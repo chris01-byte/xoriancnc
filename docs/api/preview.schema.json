@@ -7,7 +7,7 @@
   "properties": {
     "v": { "const": 1 },
     "program": {
-      "type": "string",
+      "$ref": "common.schema.json#/$defs/program_name",
       "description": "Dateiname des Programms, auf das sich die Vorschau bezieht."
     },
     "units": { "const": "mm" },

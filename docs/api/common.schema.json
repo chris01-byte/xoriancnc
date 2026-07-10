@@ -5,6 +5,11 @@
   "$defs": {
     "protocol_version": { "type": "integer", "const": 1 },
     "message_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "program_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "description": "Sicherer Dateiname eines gespeicherten Programms ohne Pfadbestandteile."
+    },
     "axis": { "enum": ["x", "y", "z"] },
     "home_target": { "enum": ["x", "y", "z", "all"] },
     "position": {
@@ -57,6 +62,8 @@
         "wrong_mode",
         "busy",
         "limit_violation",
+        "program_not_loaded",
+        "wrong_program_state",
         "invalid_params",
         "not_found",
         "internal_error"

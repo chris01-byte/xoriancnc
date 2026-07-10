@@ -13,23 +13,33 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `status.schema.json`  | Status-Stream Service→UI (Vollzustand + Deltas) |
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
 | `event.schema.json`   | Asynchrone Ereignisse Service→UI |
+| `program.schema.json` | HTTP-Programmablage und Fehlerantworten |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
 | `examples/`           | Validierbare Beispieldokumente als Referenz |
 
 ## HTTP-Schnittstelle
 
-Basis: `http://<host>:8400/api/v1`. Antworten sind JSON; Fehler haben die
-Form `{ "error": "<reason>", "message": "…" }` mit den Ablehnungsgründen
-aus `command.schema.json`.
+Basis: `http://<host>:8400/api/v1`. Programme liegen ausschließlich unter
+`~/.xoriancnc/programs/`. Ein Name ist ein ASCII-Basisdateiname gemäß
+`common.schema.json#/$defs/program_name`; Pfadbestandteile, absolute Pfade und
+URL-dekodierte Escape-Versuche werden abgewiesen.
 
-| Methode & Pfad | Zweck |
-|----------------|-------|
-| `GET /programs` | Programmliste (Name, Größe, geändert) |
-| `PUT /programs/{name}` | Programm hochladen/ersetzen (Body: G-Code, UTF-8) |
-| `GET /programs/{name}` | Programm herunterladen |
-| `DELETE /programs/{name}` | Programm löschen |
-| `GET /programs/{name}/preview?max_deviation_mm=0.05` | Vorschau-Geometrie gemäß `preview.schema.json` |
+| Methode & Pfad | Erfolg | Zweck |
+|----------------|--------|-------|
+| `GET /programs` | `200 application/json`, `program_list` | Nach Name aufsteigende Programmliste (Name, Byte-Größe, Änderungszeitpunkt) |
+| `PUT /programs/{name}` | `201 application/json`, `program_upload` | Programm hochladen/ersetzen; Body ist `text/plain; charset=utf-8`, höchstens 1 MiB |
+| `GET /programs/{name}` | `200 text/plain; charset=utf-8` | Unveränderter G-Code-Text eines Programms |
+| `DELETE /programs/{name}` | `204` | Programm löschen; keine Antwortnutzlast |
+| `GET /programs/{name}/preview?max_deviation_mm=0.05` | `200 application/json`, `preview.schema.json` | Vorschau-Geometrie eines gespeicherten Programms |
+
+HTTP-Fehler haben immer die Form aus `program.schema.json#/$defs/http_error`:
+`{ "error": "<code>", "reason": "<code>", "message": "…", "line": <optional> }`.
+`reason` ist der maschinenlesbare Vertragswert; `error` führt denselben Wert
+für einfache HTTP-Clients. Ungültige Namen, Bodies und Query-Werte liefern
+`400`, fehlende Programme `404`, und Interpreter-/Syntaxfehler der Vorschau
+`422` mit einer deutschen Meldung sowie, falls verfügbar, der 1-basierten
+Zeilennummer.
 
 Regeln zur Vorschau (ADR-0006): Die Geometrie erzeugt ausschließlich der
 Service über den LinuxCNC-Interpreter im Vorschau-Modus — Bögen werden
@@ -41,6 +51,20 @@ Fortschritt („gefahrener Weg") entsteht durch Vergleich von `paths[].line`
 mit `program.line` aus dem Status-Stream. Die Vorschau ist ein
 Schnappschuss: Nach Änderungen an Offsets oder Werkzeugtabelle fordert die
 UI eine neue an.
+
+## Meilenstein 4: Programmablage, Lauf und Vorschau
+
+Die sechs `program.*`-Kommandos werden ausschließlich über WebSocket
+korreliert. Der Status-Teilbaum `program` enthält neben Datei, Zeile und
+Zeilenzahl den vom Service bestimmten Fortschritt; die UI berechnet ihn nicht
+selbst. `preview_revision` erhöht sich bei einer Änderung des geladenen
+Programms oder des WCS-Kontexts. Clients verwerfen dann ihren bisherigen
+Vorschau-Schnappschuss und laden ihn erneut.
+
+`program_finished` ist ein nicht quittierbares Ereignis mit Programmname und
+der finalen Zeileninformation. Der bisher reservierte Ereignisname
+`program_complete` bleibt v1-kompatibel, wird vom Service jedoch nicht
+ausgeliefert.
 
 ## Regeln
 

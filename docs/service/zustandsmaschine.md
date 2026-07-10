@@ -15,30 +15,44 @@ ersetzen. Die Implementierung liegt in `service/src/core/state_machine.py`.
 | `on`, alle referenziert, `manual` oder `mdi` | `jog.start` / `jog.increment` | Service wechselt bei Leerlauf nach `manual`; anschließend kontinuierliches beziehungsweise inkrementelles Joggen. |
 | beliebig | `jog.stop` | Jog der angeforderten Achse wird sicher gestoppt. |
 | `on`, alle referenziert, `manual` oder `mdi` | WCS- oder MDI-Kommando | Der Service wechselt für die einzelne MDI-Zeile bei Leerlauf nach `mdi`. |
+| beliebig, Leerlauf | `program.load` | Öffnet ein bereits gespeichertes Programm; keine Maschinenbewegung. |
+| `on`, alle referenziert, `manual` oder `mdi`, geladen | `program.start` | Service wechselt nach `auto` und startet den Programmlauf. |
+| `on`, alle referenziert, `auto`, laufend | `program.pause` | Programmlauf wird angehalten. |
+| `on`, alle referenziert, `auto`, angehalten | `program.resume` | Programmlauf wird fortgesetzt. |
+| beliebig | `program.stop` | Programmlauf wird sofort abgebrochen. |
+| `on`, alle referenziert, geladen, Leerlauf | `program.set_single_block` | Einzelsatz wird für den nächsten Lauf gesetzt. |
 
 Die Ablehnungsreihenfolge bei mehreren gleichzeitig verletzten Voraussetzungen
 ist fest: `estop_active` → `not_enabled` → `busy` → `not_homed` →
-`wrong_mode`. Parameter- und Profilgrenzen werden danach geprüft und liefern
-`invalid_params` beziehungsweise `limit_violation`.
+`wrong_mode` → `program_not_loaded` → `wrong_program_state`. Parameter- und
+Profilgrenzen werden danach geprüft und liefern `invalid_params`
+beziehungsweise `limit_violation`.
 
 ## Zulässigkeitsmatrix
 
-| Aktion | Not-Aus | eingeschaltet | alle referenziert | erlaubter Modus | Leerlauf |
-|---|---:|---:|---:|---|---:|
-| `machine.enable` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | nicht erforderlich |
-| `machine.disable` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | nicht erforderlich |
-| `axis.home` | nein | ja | nicht erforderlich | `manual`, `mdi` | ja |
-| `jog.start` | nein | ja | ja | `manual`, `mdi` | ja |
-| `jog.stop` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | nicht erforderlich |
-| `jog.increment` | nein | ja | ja | `manual`, `mdi` | ja |
-| `wcs.set_active` | nein | ja | ja | `manual`, `mdi` | ja |
-| `wcs.zero_axis` | nein | ja | ja | `manual`, `mdi` | ja |
-| `mdi.execute` | nein | ja | ja | `manual`, `mdi` | ja |
-| `override.set` | nein | ja | nicht erforderlich | beliebig | nicht erforderlich |
+| Aktion | Not-Aus | eingeschaltet | alle referenziert | erlaubter Modus | Programmzustand | Leerlauf |
+|---|---:|---:|---:|---|---|---:|
+| `machine.enable` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | nicht erforderlich |
+| `machine.disable` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | nicht erforderlich |
+| `axis.home` | nein | ja | nicht erforderlich | `manual`, `mdi` | beliebig | ja |
+| `jog.start` | nein | ja | ja | `manual`, `mdi` | beliebig | ja |
+| `jog.stop` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | nicht erforderlich |
+| `jog.increment` | nein | ja | ja | `manual`, `mdi` | beliebig | ja |
+| `wcs.set_active` | nein | ja | ja | `manual`, `mdi` | beliebig | ja |
+| `wcs.zero_axis` | nein | ja | ja | `manual`, `mdi` | beliebig | ja |
+| `mdi.execute` | nein | ja | ja | `manual`, `mdi` | beliebig | ja |
+| `override.set` | nein | ja | nicht erforderlich | beliebig | beliebig | nicht erforderlich |
+| `program.load` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | ja |
+| `program.start` | nein | ja | ja | `manual`, `mdi` | `loaded` | ja |
+| `program.pause` | nein | ja | ja | `auto` | `running` | nein |
+| `program.resume` | nein | ja | ja | `auto` | `paused` | nein |
+| `program.stop` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | nicht erforderlich |
+| `program.set_single_block` | nein | ja | ja | `manual`, `mdi` | `loaded` | ja |
 
 `override.set` ist absichtlich während eines Programmlaufs erlaubt, weil es
-keine Achse direkt bewegt. `machine.disable` und `jog.stop` bleiben in jedem
-Zustand erlaubt, damit sie eine laufende Bewegung zuverlässig beenden können.
+keine Achse direkt bewegt. `machine.disable`, `jog.stop` und `program.stop`
+bleiben in jedem Zustand erlaubt, damit sie eine laufende Bewegung zuverlässig
+beenden können.
 
 Für Jog gelten zusätzlich die Verfahrweg- und Geschwindigkeitsgrenzen des
 geladenen Profils. `jog.increment` prüft den Zielpunkt vor dem Senden an
@@ -55,59 +69,80 @@ ausdrücklich verfügbar.
 Diese Tabelle ist absichtlich maschinenlesbar. Der Test
 `service/tests/test_state_machine.py` prüft jede Zeile direkt gegen die
 Implementierung. `estop`, `enabled`, `homed` und `busy` verwenden `yes` oder
-`no`; `expected` ist entweder `accepted` oder ein Ablehnungsgrund.
+`no`; `program` nutzt `none`, `loaded`, `running` oder `paused`; `expected`
+ist entweder `accepted` oder ein Ablehnungsgrund.
 
-| case | action | estop | enabled | homed | mode | busy | expected |
-|---|---|---|---|---|---|---|---|
-| enable_estop | machine.enable | yes | no | no | manual | no | accepted |
-| enable_off | machine.enable | no | no | no | manual | no | accepted |
-| enable_busy | machine.enable | no | yes | yes | auto | yes | accepted |
-| disable_estop | machine.disable | yes | no | no | manual | no | accepted |
-| disable_busy | machine.disable | no | yes | yes | auto | yes | accepted |
-| stop_estop | jog.stop | yes | no | no | manual | no | accepted |
-| stop_busy | jog.stop | no | yes | yes | auto | yes | accepted |
-| home_accepted | axis.home | no | yes | no | manual | no | accepted |
-| home_mdi | axis.home | no | yes | no | mdi | no | accepted |
-| home_estop | axis.home | yes | no | no | manual | no | estop_active |
-| home_disabled | axis.home | no | no | no | manual | no | not_enabled |
-| home_busy | axis.home | no | yes | no | manual | yes | busy |
-| home_wrong_mode | axis.home | no | yes | no | auto | no | wrong_mode |
-| jog_start_accepted | jog.start | no | yes | yes | manual | no | accepted |
-| jog_start_mdi | jog.start | no | yes | yes | mdi | no | accepted |
-| jog_start_estop | jog.start | yes | no | no | manual | no | estop_active |
-| jog_start_disabled | jog.start | no | no | no | manual | no | not_enabled |
-| jog_start_busy | jog.start | no | yes | yes | manual | yes | busy |
-| jog_start_unhomed | jog.start | no | yes | no | manual | no | not_homed |
-| jog_start_wrong_mode | jog.start | no | yes | yes | auto | no | wrong_mode |
-| jog_increment_accepted | jog.increment | no | yes | yes | manual | no | accepted |
-| jog_increment_mdi | jog.increment | no | yes | yes | mdi | no | accepted |
-| jog_increment_estop | jog.increment | yes | no | no | manual | no | estop_active |
-| jog_increment_disabled | jog.increment | no | no | no | manual | no | not_enabled |
-| jog_increment_busy | jog.increment | no | yes | yes | manual | yes | busy |
-| jog_increment_unhomed | jog.increment | no | yes | no | manual | no | not_homed |
-| jog_increment_wrong_mode | jog.increment | no | yes | yes | auto | no | wrong_mode |
-| wcs_set_active_manual | wcs.set_active | no | yes | yes | manual | no | accepted |
-| wcs_set_active_mdi | wcs.set_active | no | yes | yes | mdi | no | accepted |
-| wcs_set_active_estop | wcs.set_active | yes | no | no | manual | no | estop_active |
-| wcs_set_active_disabled | wcs.set_active | no | no | no | manual | no | not_enabled |
-| wcs_set_active_busy | wcs.set_active | no | yes | yes | manual | yes | busy |
-| wcs_set_active_unhomed | wcs.set_active | no | yes | no | manual | no | not_homed |
-| wcs_set_active_wrong_mode | wcs.set_active | no | yes | yes | auto | no | wrong_mode |
-| wcs_zero_axis_manual | wcs.zero_axis | no | yes | yes | manual | no | accepted |
-| wcs_zero_axis_mdi | wcs.zero_axis | no | yes | yes | mdi | no | accepted |
-| wcs_zero_axis_estop | wcs.zero_axis | yes | no | no | manual | no | estop_active |
-| wcs_zero_axis_disabled | wcs.zero_axis | no | no | no | manual | no | not_enabled |
-| wcs_zero_axis_busy | wcs.zero_axis | no | yes | yes | manual | yes | busy |
-| wcs_zero_axis_unhomed | wcs.zero_axis | no | yes | no | manual | no | not_homed |
-| wcs_zero_axis_wrong_mode | wcs.zero_axis | no | yes | yes | auto | no | wrong_mode |
-| mdi_manual | mdi.execute | no | yes | yes | manual | no | accepted |
-| mdi_mdi | mdi.execute | no | yes | yes | mdi | no | accepted |
-| mdi_estop | mdi.execute | yes | no | no | manual | no | estop_active |
-| mdi_disabled | mdi.execute | no | no | no | manual | no | not_enabled |
-| mdi_busy | mdi.execute | no | yes | yes | manual | yes | busy |
-| mdi_unhomed | mdi.execute | no | yes | no | manual | no | not_homed |
-| mdi_wrong_mode | mdi.execute | no | yes | yes | auto | no | wrong_mode |
-| override_manual | override.set | no | yes | no | manual | no | accepted |
-| override_running | override.set | no | yes | no | auto | yes | accepted |
-| override_estop | override.set | yes | no | no | manual | no | estop_active |
-| override_disabled | override.set | no | no | no | manual | no | not_enabled |
+| case | action | estop | enabled | homed | mode | busy | program | expected |
+|---|---|---|---|---|---|---|---|---|
+| enable_estop | machine.enable | yes | no | no | manual | no | none | accepted |
+| enable_off | machine.enable | no | no | no | manual | no | none | accepted |
+| enable_busy | machine.enable | no | yes | yes | auto | yes | running | accepted |
+| disable_estop | machine.disable | yes | no | no | manual | no | none | accepted |
+| disable_busy | machine.disable | no | yes | yes | auto | yes | running | accepted |
+| stop_estop | jog.stop | yes | no | no | manual | no | none | accepted |
+| stop_busy | jog.stop | no | yes | yes | auto | yes | running | accepted |
+| home_accepted | axis.home | no | yes | no | manual | no | none | accepted |
+| home_mdi | axis.home | no | yes | no | mdi | no | none | accepted |
+| home_estop | axis.home | yes | no | no | manual | no | none | estop_active |
+| home_disabled | axis.home | no | no | no | manual | no | none | not_enabled |
+| home_busy | axis.home | no | yes | no | manual | yes | running | busy |
+| home_wrong_mode | axis.home | no | yes | no | auto | no | none | wrong_mode |
+| jog_start_accepted | jog.start | no | yes | yes | manual | no | none | accepted |
+| jog_start_mdi | jog.start | no | yes | yes | mdi | no | none | accepted |
+| jog_start_estop | jog.start | yes | no | no | manual | no | none | estop_active |
+| jog_start_disabled | jog.start | no | no | no | manual | no | none | not_enabled |
+| jog_start_busy | jog.start | no | yes | yes | manual | yes | running | busy |
+| jog_start_unhomed | jog.start | no | yes | no | manual | no | none | not_homed |
+| jog_start_wrong_mode | jog.start | no | yes | yes | auto | no | none | wrong_mode |
+| jog_increment_accepted | jog.increment | no | yes | yes | manual | no | none | accepted |
+| jog_increment_mdi | jog.increment | no | yes | yes | mdi | no | none | accepted |
+| jog_increment_estop | jog.increment | yes | no | no | manual | no | none | estop_active |
+| jog_increment_disabled | jog.increment | no | no | no | manual | no | none | not_enabled |
+| jog_increment_busy | jog.increment | no | yes | yes | manual | yes | running | busy |
+| jog_increment_unhomed | jog.increment | no | yes | no | manual | no | none | not_homed |
+| jog_increment_wrong_mode | jog.increment | no | yes | yes | auto | no | none | wrong_mode |
+| wcs_set_active_manual | wcs.set_active | no | yes | yes | manual | no | none | accepted |
+| wcs_set_active_mdi | wcs.set_active | no | yes | yes | mdi | no | none | accepted |
+| wcs_set_active_estop | wcs.set_active | yes | no | no | manual | no | none | estop_active |
+| wcs_set_active_disabled | wcs.set_active | no | no | no | manual | no | none | not_enabled |
+| wcs_set_active_busy | wcs.set_active | no | yes | yes | manual | yes | running | busy |
+| wcs_set_active_unhomed | wcs.set_active | no | yes | no | manual | no | none | not_homed |
+| wcs_set_active_wrong_mode | wcs.set_active | no | yes | yes | auto | no | none | wrong_mode |
+| wcs_zero_axis_manual | wcs.zero_axis | no | yes | yes | manual | no | none | accepted |
+| wcs_zero_axis_mdi | wcs.zero_axis | no | yes | yes | mdi | no | none | accepted |
+| wcs_zero_axis_estop | wcs.zero_axis | yes | no | no | manual | no | none | estop_active |
+| wcs_zero_axis_disabled | wcs.zero_axis | no | no | no | manual | no | none | not_enabled |
+| wcs_zero_axis_busy | wcs.zero_axis | no | yes | yes | manual | yes | running | busy |
+| wcs_zero_axis_unhomed | wcs.zero_axis | no | yes | no | manual | no | none | not_homed |
+| wcs_zero_axis_wrong_mode | wcs.zero_axis | no | yes | yes | auto | no | none | wrong_mode |
+| mdi_manual | mdi.execute | no | yes | yes | manual | no | none | accepted |
+| mdi_mdi | mdi.execute | no | yes | yes | mdi | no | none | accepted |
+| mdi_estop | mdi.execute | yes | no | no | manual | no | none | estop_active |
+| mdi_disabled | mdi.execute | no | no | no | manual | no | none | not_enabled |
+| mdi_busy | mdi.execute | no | yes | yes | manual | yes | running | busy |
+| mdi_unhomed | mdi.execute | no | yes | no | manual | no | none | not_homed |
+| mdi_wrong_mode | mdi.execute | no | yes | yes | auto | no | none | wrong_mode |
+| override_manual | override.set | no | yes | no | manual | no | none | accepted |
+| override_running | override.set | no | yes | no | auto | yes | running | accepted |
+| override_estop | override.set | yes | no | no | manual | no | none | estop_active |
+| override_disabled | override.set | no | no | no | manual | no | none | not_enabled |
+| program_load_estop | program.load | yes | no | no | manual | no | none | accepted |
+| program_load_busy | program.load | no | yes | yes | auto | yes | running | busy |
+| program_start_loaded | program.start | no | yes | yes | manual | no | loaded | accepted |
+| program_start_mdi | program.start | no | yes | yes | mdi | no | loaded | accepted |
+| program_start_estop | program.start | yes | no | no | manual | no | loaded | estop_active |
+| program_start_unhomed | program.start | no | yes | no | manual | no | loaded | not_homed |
+| program_start_busy | program.start | no | yes | yes | manual | yes | loaded | busy |
+| program_start_wrong_mode | program.start | no | yes | yes | auto | no | loaded | wrong_mode |
+| program_start_no_program | program.start | no | yes | yes | manual | no | none | program_not_loaded |
+| program_pause_running | program.pause | no | yes | yes | auto | yes | running | accepted |
+| program_pause_loaded | program.pause | no | yes | yes | auto | no | loaded | wrong_program_state |
+| program_pause_estop | program.pause | yes | no | no | auto | no | loaded | estop_active |
+| program_resume_paused | program.resume | no | yes | yes | auto | yes | paused | accepted |
+| program_resume_running | program.resume | no | yes | yes | auto | yes | running | wrong_program_state |
+| program_resume_wrong_mode | program.resume | no | yes | yes | manual | yes | paused | wrong_mode |
+| program_stop_estop | program.stop | yes | no | no | manual | no | none | accepted |
+| program_stop_running | program.stop | no | yes | yes | auto | yes | running | accepted |
+| program_single_block_loaded | program.set_single_block | no | yes | yes | manual | no | loaded | accepted |
+| program_single_block_no_program | program.set_single_block | no | yes | yes | manual | no | none | program_not_loaded |
+| program_single_block_running | program.set_single_block | no | yes | yes | auto | yes | running | busy |
