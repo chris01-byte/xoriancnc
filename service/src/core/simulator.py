@@ -651,6 +651,7 @@ def _status_snapshot(interface: ModuleType, stat: object) -> dict[str, object]:
     return {
         "machine_state": _machine_state(interface, _integer(_attribute(stat, "task_state", 0))),
         "mode": _mode(interface, _integer(_attribute(stat, "task_mode", 0))),
+        "busy": _machine_busy(interface, stat),
         "homed": _axis_flags(_attribute(stat, "homed", ())),
         "position": {
             "machine": _position(machine_position),

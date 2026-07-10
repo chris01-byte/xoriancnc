@@ -29,6 +29,7 @@ def test_maps_rotated_work_position_and_modal_codes() -> None:
     assert position["dtg"] == {"x": 0.0, "y": 0.0, "z": 0.0}
     assert status["active_gcodes"] == ["G0", "G1", "G38.2", "G54"]
     assert status["active_mcodes"] == ["M3", "M5"]
+    assert status["busy"] is False
 
 
 def test_rejects_wcs_values_missing_from_the_api_contract() -> None:

@@ -26,6 +26,7 @@ class ChangingStatusSource:
         return {
             "machine_state": "off",
             "mode": "manual",
+            "busy": False,
             "homed": {"x": False, "y": False, "z": False},
             "position": {
                 "machine": {"x": position_x, "y": 0.0, "z": 0.0},

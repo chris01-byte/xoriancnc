@@ -15,6 +15,9 @@ from core.state_machine import AXES, AxisName, MachineState, RejectionReason, ch
 class MachineControl(Protocol):
     """Kleine, LinuxCNC-unabhängige Schnittstelle für Maschinenaktionen."""
 
+    def snapshot(self) -> dict[str, object]:
+        """Liefere den vollständigen Status-Schnappschuss für den API-Stream."""
+
     def read_state(self) -> MachineState:
         """Lies den aktuellen Zustand für die verbindliche Vorbedingungsprüfung."""
 
@@ -138,6 +141,12 @@ class MachineCommandService:
     def drain_error_messages(self) -> list[str]:
         """Reiche LinuxCNC-Fehlermeldungen an den Ereigniskanal weiter."""
         return self._control.drain_error_messages()
+
+    def snapshot(self) -> dict[str, object]:
+        """Liefere Status und spiegele vom Service überwachte kontinuierliche Jogs."""
+        snapshot = dict(self._control.snapshot())
+        snapshot["busy"] = bool(snapshot.get("busy", False)) or bool(self._active_jogs)
+        return snapshot
 
     async def _dispatch(
         self,

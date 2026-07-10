@@ -22,7 +22,9 @@ async def run_service(profile_path: Path, continuous_jog_timeout_seconds: float 
     profile = load_profile(profile_path)
     runtime = SimulatorRuntime(profile)
     command_service = MachineCommandService(runtime, profile, continuous_jog_timeout_seconds)
-    server = StatusWebSocketServer(runtime, ApiSchemaValidator(), command_handler=command_service)
+    server = StatusWebSocketServer(
+        command_service, ApiSchemaValidator(), command_handler=command_service
+    )
     stop_requested = asyncio.Event()
     _install_signal_handlers(asyncio.get_running_loop(), stop_requested)
     try:
