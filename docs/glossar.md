@@ -9,6 +9,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Antasten                 | `probe`             | Werkstück-/Kantenposition mit Taster ermitteln. |
 | Assistent                | `wizard`            | Geführte Einrichtung (ADR-0007). |
 | Auto-Modus               | `mode: auto`        | Programmausführung. |
+| Beschäftigt              | `busy`              | Der Service führt oder überwacht eine Aktion und lässt bestimmte Kommandos nicht zu. |
 | DRO (Positionsanzeige)   | `dro`               | Digitale Anzeige der Achspositionen. |
 | Eilgang                  | `rapid`             | Positionierbewegung ohne Zerspanung (G0). |
 | Einzelsatz               | `single_block`      | Programm satzweise abarbeiten. |
