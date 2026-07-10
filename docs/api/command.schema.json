@@ -2,77 +2,120 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "command.schema.json",
   "title": "XorianCNC commands (v1, draft)",
-  "description": "UI→Service (request) und Service→UI (result). Jede Anfrage trägt eine eindeutige id und wird genau einmal beantwortet. Die verbindliche Zulässigkeitsprüfung macht die Zustandsmaschine im Service — nie die UI (AGENTS.md §2.4).",
+  "description": "UI→Service-Kommandos und Service→UI-Antworten. Jede Anfrage trägt eine vom Client erzeugte id und erhält genau eine Antwort. Die verbindliche Zulässigkeitsprüfung macht die Zustandsmaschine im Service — nie die UI (AGENTS.md §2.4).",
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/response" }
+  ],
   "$defs": {
     "request": {
       "type": "object",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "command" },
-        "id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "Vom Client erzeugte Korrelations-id."
+        },
         "action": {
           "enum": [
-            "machine.on",
-            "machine.off",
-            "estop.reset",
-            "status.resync",
-            "axis.home_all",
+            "machine.enable",
+            "machine.disable",
             "axis.home",
             "jog.start",
             "jog.stop",
-            "jog.step",
-            "wcs.select",
-            "wcs.set_origin",
+            "jog.increment",
+            "wcs.set_active",
+            "wcs.zero_axis",
             "mdi.execute",
-            "program.load",
-            "program.run",
-            "program.pause",
-            "program.resume",
-            "program.stop",
-            "program.set_single_block",
-            "override.set",
-            "spindle.manual",
-            "tool.table_get",
-            "tool.table_set_entry",
-            "event.ack"
+            "override.set"
           ]
         },
-        "params": {
-          "type": "object",
-          "description": "Aktionsspezifisch; Details siehe params-Definitionen unten. Aktionen ohne Parameter senden {}."
-        }
+        "params": { "type": "object" }
       },
       "required": ["v", "type", "id", "action", "params"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "machine.enable" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "machine.disable" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "axis.home" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.axis.home" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "jog.start" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.start" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "jog.stop" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.stop" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "jog.increment" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.increment" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "wcs.set_active" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.wcs.set_active" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "wcs.zero_axis" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.wcs.zero_axis" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "mdi.execute" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.mdi.execute" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "override.set" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.override.set" } } }
+        }
+      ]
     },
-    "result": {
+    "response": {
       "type": "object",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
-        "type": { "const": "command_result" },
+        "type": { "const": "command.response" },
         "id": {
           "$ref": "common.schema.json#/$defs/message_id",
           "description": "id der zugehörigen Anfrage."
         },
         "status": { "enum": ["accepted", "rejected"] },
-        "reason_code": { "$ref": "common.schema.json#/$defs/reason_code" },
+        "reason": { "$ref": "common.schema.json#/$defs/rejection_reason" },
         "message": {
           "type": "string",
-          "description": "Menschlich lesbare Erläuterung (deutsch, Glossarbegriffe)."
+          "description": "Menschlich lesbare Erläuterung auf Deutsch mit Glossarbegriffen."
         },
         "data": {
           "type": "object",
-          "description": "Aktionsspezifische Rückgabe, z. B. Werkzeugtabelle bei tool.table_get."
+          "description": "Aktionsspezifische Antwortdaten."
         }
       },
       "required": ["v", "type", "id", "status"],
       "additionalProperties": false,
-      "if": { "properties": { "status": { "const": "rejected" } } },
-      "then": { "required": ["v", "type", "id", "status", "reason_code"] }
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "rejected" } }, "required": ["status"] },
+          "then": { "required": ["reason"] },
+          "else": { "not": { "required": ["reason"] } }
+        }
+      ]
+    },
+    "params.empty": {
+      "type": "object",
+      "maxProperties": 0,
+      "additionalProperties": false
     },
     "params.axis.home": {
       "type": "object",
-      "properties": { "axis": { "$ref": "common.schema.json#/$defs/axis" } },
+      "properties": { "axis": { "$ref": "common.schema.json#/$defs/home_target" } },
       "required": ["axis"],
       "additionalProperties": false
     },
@@ -92,7 +135,7 @@
       "required": ["axis"],
       "additionalProperties": false
     },
-    "params.jog.step": {
+    "params.jog.increment": {
       "type": "object",
       "properties": {
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
@@ -103,39 +146,22 @@
       "required": ["axis", "direction", "distance_mm", "velocity_mm_min"],
       "additionalProperties": false
     },
-    "params.wcs.select": {
+    "params.wcs.set_active": {
       "type": "object",
       "properties": { "wcs": { "$ref": "common.schema.json#/$defs/wcs" } },
       "required": ["wcs"],
       "additionalProperties": false
     },
-    "params.wcs.set_origin": {
+    "params.wcs.zero_axis": {
       "type": "object",
-      "description": "Setzt den Nullpunkt des WCS so, dass die aktuelle Position dem angegebenen Wert entspricht (typisch 0).",
-      "properties": {
-        "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
-        "axis": { "$ref": "common.schema.json#/$defs/axis" },
-        "value_mm": { "type": "number" }
-      },
-      "required": ["wcs", "axis", "value_mm"],
+      "properties": { "axis": { "$ref": "common.schema.json#/$defs/axis" } },
+      "required": ["axis"],
       "additionalProperties": false
     },
     "params.mdi.execute": {
       "type": "object",
-      "properties": { "line": { "type": "string", "minLength": 1, "maxLength": 256 } },
+      "properties": { "line": { "type": "string", "minLength": 1, "maxLength": 254 } },
       "required": ["line"],
-      "additionalProperties": false
-    },
-    "params.program.load": {
-      "type": "object",
-      "properties": { "name": { "type": "string", "minLength": 1 } },
-      "required": ["name"],
-      "additionalProperties": false
-    },
-    "params.program.set_single_block": {
-      "type": "object",
-      "properties": { "enabled": { "type": "boolean" } },
-      "required": ["enabled"],
       "additionalProperties": false
     },
     "params.override.set": {
@@ -145,34 +171,13 @@
         "value": { "type": "number", "minimum": 0, "maximum": 200 }
       },
       "required": ["target", "value"],
-      "additionalProperties": false
-    },
-    "params.spindle.manual": {
-      "type": "object",
-      "properties": {
-        "direction": { "$ref": "common.schema.json#/$defs/spindle_direction" },
-        "rpm": { "type": "number", "minimum": 0 }
-      },
-      "required": ["direction", "rpm"],
-      "additionalProperties": false
-    },
-    "params.tool.table_set_entry": {
-      "type": "object",
-      "properties": {
-        "number": { "type": "integer", "minimum": 1 },
-        "length_mm": { "type": "number" },
-        "radius_mm": { "type": "number", "minimum": 0 },
-        "pocket": { "type": ["integer", "null"], "minimum": 0 },
-        "comment": { "type": "string", "maxLength": 128 }
-      },
-      "required": ["number", "length_mm", "radius_mm"],
-      "additionalProperties": false
-    },
-    "params.event.ack": {
-      "type": "object",
-      "properties": { "event_id": { "$ref": "common.schema.json#/$defs/message_id" } },
-      "required": ["event_id"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "target": { "const": "rapid" } }, "required": ["target"] },
+          "then": { "properties": { "value": { "maximum": 100 } } }
+        }
+      ]
     }
   }
 }

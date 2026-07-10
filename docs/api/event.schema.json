@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "event.schema.json",
   "title": "XorianCNC events (v1, draft)",
-  "description": "Service→UI, asynchron und getrennt vom Status-Stream, weil quittierbar. Quittierung durch Kommando event.ack mit der event_id. Nicht quittierte Ereignisse werden neuen UI-Verbindungen erneut zugestellt.",
+  "description": "Service→UI, asynchron und getrennt vom Status-Stream. Meilenstein 2 sendet ausschließlich nicht quittierbare error-Ereignisse (requires_ack=false). Weitere Ereignis- und Quittierungsabläufe bleiben für spätere Meilensteine reserviert.",
   "type": "object",
   "properties": {
     "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
