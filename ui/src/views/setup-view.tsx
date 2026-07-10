@@ -1,0 +1,332 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+import { axes, wcsValues, type Axis, type StatusData } from '../api/protocol';
+import { ConfirmDialog } from '../components/confirm-dialog';
+import { TouchButton } from '../components/touch-button';
+import { de, interpolate } from '../i18n/de';
+import type { SetupActionAvailability } from '../state/action-availability';
+import {
+  type CommandSender,
+  type JogDirection,
+  type JogPointerHandlers,
+  useContinuousJog,
+} from '../features/setup/use-continuous-jog';
+
+interface SetupViewProps {
+  availability: SetupActionAvailability;
+  sendCommand: CommandSender;
+  status: StatusData | null;
+}
+
+type JogStep = 0.01 | 0.1 | 1;
+
+interface JogBinding {
+  axis: Axis;
+  direction: JogDirection;
+}
+
+const jogSteps: readonly JogStep[] = [0.01, 0.1, 1];
+const jogStepLabels: Record<JogStep, string> = {
+  0.01: de.setup.step001,
+  0.1: de.setup.step01,
+  1: de.setup.step1,
+};
+const jogVelocityMmMin = 500;
+const keyBindings: Record<string, JogBinding> = {
+  ArrowLeft: { axis: 'x', direction: 'minus' },
+  ArrowRight: { axis: 'x', direction: 'plus' },
+  ArrowUp: { axis: 'y', direction: 'plus' },
+  ArrowDown: { axis: 'y', direction: 'minus' },
+  PageUp: { axis: 'z', direction: 'plus' },
+  PageDown: { axis: 'z', direction: 'minus' },
+};
+
+/** Bedienoberfläche für Referenzfahrt, Joggen und WCS-Nullpunkte. */
+export function SetupView({ availability, sendCommand, status }: SetupViewProps) {
+  const [step, setStep] = useState<JogStep>(0.1);
+  const [axisToZero, setAxisToZero] = useState<Axis | null>(null);
+  const { isActive, pointerHandlers, start, stop } = useContinuousJog(sendCommand);
+
+  const sendWithoutWaiting = useCallback(
+    (action: Parameters<CommandSender>[0], params: Parameters<CommandSender>[1]) => {
+      void sendCommand(action, params).catch(() => undefined);
+    },
+    [sendCommand],
+  );
+
+  const increment = useCallback(
+    (axis: Axis, direction: JogDirection) => {
+      sendWithoutWaiting('jog.increment', {
+        axis,
+        direction,
+        distance_mm: step,
+        velocity_mm_min: jogVelocityMmMin,
+      });
+    },
+    [sendWithoutWaiting, step],
+  );
+
+  const dialogOpen = axisToZero !== null;
+  useKeyboardJog({
+    canJog: availability.jog,
+    dialogOpen,
+    increment,
+    start,
+    stop,
+  });
+
+  const activeWcs = status?.active_wcs ?? '';
+  const zeroDialogText = useMemo(
+    () =>
+      axisToZero === null
+        ? ''
+        : interpolate(de.setup.zeroConfirmationText, {
+            axis: de.axis[axisToZero],
+            wcs: activeWcs === '' ? de.common.unknown : activeWcs.toUpperCase(),
+          }),
+    [activeWcs, axisToZero],
+  );
+
+  const confirmZero = () => {
+    if (axisToZero === null) {
+      return;
+    }
+    sendWithoutWaiting('wcs.zero_axis', { axis: axisToZero });
+    setAxisToZero(null);
+  };
+
+  return (
+    <section aria-label={de.setup.title} className="setup-view">
+      <div className="section-heading">
+        <h1>{de.setup.title}</h1>
+        <div className="power-controls">
+          <TouchButton
+            disabled={!availability.enable}
+            onClick={() => sendWithoutWaiting('machine.enable', {})}
+            tone="primary"
+          >
+            {de.setup.enable}
+          </TouchButton>
+          <TouchButton
+            disabled={!availability.disable}
+            onClick={() => sendWithoutWaiting('machine.disable', {})}
+            tone="danger"
+          >
+            {de.setup.disable}
+          </TouchButton>
+        </div>
+      </div>
+
+      <section aria-label={de.setup.homing} className="setup-card">
+        <h2>{de.setup.homing}</h2>
+        <div className="button-grid button-grid--four">
+          <TouchButton
+            disabled={!availability.home}
+            onClick={() => sendWithoutWaiting('axis.home', { axis: 'all' })}
+          >
+            {de.setup.homeAll}
+          </TouchButton>
+          {axes.map((axis) => (
+            <TouchButton
+              disabled={!availability.home}
+              key={axis}
+              onClick={() => sendWithoutWaiting('axis.home', { axis })}
+            >
+              {interpolate(de.setup.homeAxis, { axis: de.axis[axis] })}
+            </TouchButton>
+          ))}
+        </div>
+      </section>
+
+      <section aria-label={de.setup.incrementalJog} className="setup-card">
+        <h2>{de.setup.incrementalJog}</h2>
+        <fieldset className="step-selector">
+          <legend>{de.setup.step}</legend>
+          {jogSteps.map((jogStep) => (
+            <TouchButton
+              aria-pressed={step === jogStep}
+              className="step-selector__button"
+              key={jogStep}
+              onClick={() => setStep(jogStep)}
+            >
+              {jogStepLabels[jogStep]}
+            </TouchButton>
+          ))}
+        </fieldset>
+        <JogButtonGrid disabled={!availability.jog} onJog={increment} />
+      </section>
+
+      <section aria-label={de.setup.continuousJog} className="setup-card">
+        <h2>{de.setup.continuousJog}</h2>
+        <p>{de.setup.continuousHint}</p>
+        <JogButtonGrid
+          disabledForAxis={(axis) => !availability.jog && !isActive(axis)}
+          onPointerJog={(axis, direction) => pointerHandlers(axis, direction, jogVelocityMmMin)}
+        />
+      </section>
+
+      <section aria-label={de.setup.wcs} className="setup-card">
+        <h2>{de.setup.wcs}</h2>
+        <label className="wcs-select">
+          <span>{de.setup.selectWcs}</span>
+          <select
+            aria-label={de.setup.selectWcs}
+            disabled={!availability.wcs}
+            onChange={(event) =>
+              sendWithoutWaiting('wcs.set_active', { wcs: event.currentTarget.value })
+            }
+            value={activeWcs}
+          >
+            <option disabled value="">
+              {de.common.unknown}
+            </option>
+            {wcsValues.map((wcs) => (
+              <option key={wcs} value={wcs}>
+                {wcs.toUpperCase()}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="button-grid button-grid--three">
+          {axes.map((axis) => (
+            <TouchButton
+              disabled={!availability.wcs}
+              key={axis}
+              onClick={() => setAxisToZero(axis)}
+            >
+              {interpolate(de.setup.zeroAxis, { axis: de.axis[axis] })}
+            </TouchButton>
+          ))}
+        </div>
+      </section>
+
+      {axisToZero !== null ? (
+        <ConfirmDialog
+          confirmLabel={de.setup.confirm}
+          onCancel={() => setAxisToZero(null)}
+          onConfirm={confirmZero}
+          text={zeroDialogText}
+          title={de.setup.zeroConfirmationTitle}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+interface JogButtonGridProps {
+  disabled?: boolean;
+  disabledForAxis?: (axis: Axis) => boolean;
+  onJog?: (axis: Axis, direction: JogDirection) => void;
+  onPointerJog?: (axis: Axis, direction: JogDirection) => JogPointerHandlers;
+}
+
+function JogButtonGrid({
+  disabled = false,
+  disabledForAxis,
+  onJog,
+  onPointerJog,
+}: JogButtonGridProps) {
+  return (
+    <div className="jog-grid">
+      {axes.map((axis) => (
+        <div className="jog-grid__axis" key={axis}>
+          <span>{de.axis[axis]}</span>
+          <JogButton
+            axis={axis}
+            direction="minus"
+            disabled={disabledForAxis?.(axis) ?? disabled}
+            onJog={onJog}
+            pointerHandlers={onPointerJog?.(axis, 'minus')}
+          />
+          <JogButton
+            axis={axis}
+            direction="plus"
+            disabled={disabledForAxis?.(axis) ?? disabled}
+            onJog={onJog}
+            pointerHandlers={onPointerJog?.(axis, 'plus')}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+interface JogButtonProps {
+  axis: Axis;
+  direction: JogDirection;
+  disabled: boolean;
+  onJog?: (axis: Axis, direction: JogDirection) => void;
+  pointerHandlers?: JogPointerHandlers;
+}
+
+function JogButton({ axis, direction, disabled, onJog, pointerHandlers }: JogButtonProps) {
+  const text = interpolate(direction === 'plus' ? de.setup.jogPositive : de.setup.jogNegative, {
+    axis: de.axis[axis],
+  });
+  return (
+    <TouchButton
+      aria-label={text}
+      className={`jog-button jog-button--${direction}`}
+      disabled={disabled}
+      onClick={onJog ? () => onJog(axis, direction) : undefined}
+      {...pointerHandlers}
+    >
+      {text}
+    </TouchButton>
+  );
+}
+
+interface KeyboardJogOptions {
+  canJog: boolean;
+  dialogOpen: boolean;
+  increment: (axis: Axis, direction: JogDirection) => void;
+  start: (axis: Axis, direction: JogDirection, velocityMmMin: number) => void;
+  stop: (axis: Axis) => void;
+}
+
+/** Bindet die dokumentierten Pfeil- und Bildtasten an dieselben Jog-Pfade wie die Buttons. */
+function useKeyboardJog({ canJog, dialogOpen, increment, start, stop }: KeyboardJogOptions): void {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const binding = keyBindings[event.key];
+      if (binding === undefined || dialogOpen || isEditableTarget(event.target)) {
+        return;
+      }
+      event.preventDefault();
+      if (!canJog || event.repeat) {
+        return;
+      }
+      if (event.shiftKey) {
+        increment(binding.axis, binding.direction);
+        return;
+      }
+      start(binding.axis, binding.direction, jogVelocityMmMin);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      const binding = keyBindings[event.key];
+      if (binding === undefined) {
+        return;
+      }
+      // SAFETY: Release must stop an already held jog even if focus changed in the meantime.
+      stop(binding.axis);
+      if (dialogOpen || isEditableTarget(event.target)) {
+        return;
+      }
+      event.preventDefault();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [canJog, dialogOpen, increment, start, stop]);
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return target.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName);
+}

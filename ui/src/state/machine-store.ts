@@ -1,0 +1,106 @@
+import type { ApiEvent, RejectedCommandResponse, StatusData, StatusMessage } from '../api/protocol';
+
+export type ConnectionState =
+  'connecting' | 'synchronizing' | 'online' | 'reconnecting' | 'offline';
+
+export interface MachineStoreState {
+  connection: ConnectionState;
+  status: StatusData | null;
+  lastSeq: number | null;
+  events: readonly ApiEvent[];
+  commandError: RejectedCommandResponse | null;
+}
+
+export type StatusHandling = 'accepted' | 'reconnect';
+
+type Listener = () => void;
+
+const initialState: MachineStoreState = {
+  connection: 'connecting',
+  status: null,
+  lastSeq: null,
+  events: [],
+  commandError: null,
+};
+
+/**
+ * Hält nur Nachrichten aus dem API-Vertrag. Status-Deltas werden flach auf
+ * Top-Level-Teilbäume gemergt; der Service liefert diese Teilbäume vollständig.
+ */
+export class MachineStore {
+  private state: MachineStoreState = initialState;
+  private readonly listeners = new Set<Listener>();
+
+  public subscribe = (listener: Listener): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  public getSnapshot = (): MachineStoreState => this.state;
+
+  public markConnecting(reconnecting = false): void {
+    this.setState({
+      ...this.state,
+      connection: reconnecting ? 'reconnecting' : 'connecting',
+      status: null,
+      lastSeq: null,
+    });
+  }
+
+  public markSocketOpen(): void {
+    this.setState({ ...this.state, connection: 'synchronizing', status: null, lastSeq: null });
+  }
+
+  public markSocketClosed(): void {
+    this.setState({ ...this.state, connection: 'offline', status: null, lastSeq: null });
+  }
+
+  public receiveStatus(message: StatusMessage): StatusHandling {
+    if (message.full) {
+      this.setState({
+        ...this.state,
+        connection: 'online',
+        status: message.data as StatusData,
+        lastSeq: message.seq,
+      });
+      return 'accepted';
+    }
+
+    const expectedSeq = this.state.lastSeq === null ? null : this.state.lastSeq + 1;
+    if (this.state.status === null || expectedSeq !== message.seq) {
+      this.setState({
+        ...this.state,
+        connection: 'reconnecting',
+        status: null,
+        lastSeq: null,
+      });
+      return 'reconnect';
+    }
+
+    this.setState({
+      ...this.state,
+      status: { ...this.state.status, ...message.data },
+      lastSeq: message.seq,
+    });
+    return 'accepted';
+  }
+
+  public recordEvent(event: ApiEvent): void {
+    this.setState({ ...this.state, events: [event, ...this.state.events].slice(0, 5) });
+  }
+
+  public recordCommandRejection(response: RejectedCommandResponse): void {
+    this.setState({ ...this.state, commandError: response });
+  }
+
+  public clearCommandError(): void {
+    this.setState({ ...this.state, commandError: null });
+  }
+
+  private setState(nextState: MachineStoreState): void {
+    this.state = nextState;
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+}
