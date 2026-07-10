@@ -3,9 +3,9 @@
 Moderne, aufgeräumte CNC-Steuerungsoberfläche auf Basis des
 LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
-**Status: Konzeptphase.** Es existiert noch kein Produktivcode — dieses
-Repository enthält die vollständige Architektur- und Konzeptdokumentation
-sowie das Verzeichnisgerüst.
+**Status: Meilenstein 1.** Der schreibgeschützte Machine-Service `xoriand`
+erzeugt eine LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml` und
+liefert den validierten Status-Stream über WebSocket aus.
 
 ## Idee in einem Absatz
 
@@ -23,7 +23,7 @@ geführtem Einrichtungsassistenten.
 | Pfad        | Inhalt |
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
-| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0007) |
+| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0009) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
 | `docs/ui/`  | Bildschirmstruktur und Bedienkonzept |
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |
@@ -40,6 +40,42 @@ geführtem Einrichtungsassistenten.
    ist, kein Neubau.
 2. **Stufe 2:** kuratierte Distribution mit Einrichtungsassistent für
    weitere Mesa-Hardware.
+
+## Entwicklung
+
+Voraussetzungen sind Python 3.11 oder neuer sowie eine LinuxCNC-Installation
+auf Ubuntu für den echten Simulator. Der Python-Interpreter muss das
+LinuxCNC-Modul sehen können. Mit dem LinuxCNC-System-Python ist ein virtuelles
+Environment mit Systempaketen der einfachste Weg:
+
+```bash
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install "./service[dev]"
+```
+
+Der Service wird aus dem Repository-Wurzelverzeichnis gegen das
+Simulatorprofil gestartet. Er erzeugt seine INI- und HAL-Dateien
+deterministisch unter `~/.xoriancnc/runtime/sim/` und stellt den Status unter
+`ws://localhost:8400/ws` bereit:
+
+```bash
+.venv/bin/python -m xoriand --profile profiles/sim.toml
+.venv/bin/python tools/watch_status.py
+```
+
+`watch_status.py` zeigt die DRO-Positionen an und beendet sich mit einer
+Fehlermeldung, falls eine empfangene Nachricht den API-Vertrag verletzt.
+
+Die normalen Tests laufen ohne Hardware. Der echte LinuxCNC-Integrationstest
+trägt den Marker `linuxcnc` und wird übersprungen, wenn Executable oder
+Python-Modul nicht installiert sind:
+
+```bash
+(cd service && ../.venv/bin/python -m pytest)
+(cd service && ../.venv/bin/python -m pytest -m linuxcnc)
+(cd service && ../.venv/bin/python -m ruff check .)
+(cd service && ../.venv/bin/python -m ruff format --check .)
+```
 
 ## Lizenzhinweis
 

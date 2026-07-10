@@ -1,0 +1,96 @@
+"""Zeige den XorianCNC-Status-Stream in einer Entwicklungs-Konsole an."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from collections.abc import Sequence
+
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosedError
+
+from api.schemas import ApiSchemaValidator, SchemaValidationError
+
+
+async def watch(url: str) -> int:
+    """Verbinde den WebSocket, validiere Nachrichten und zeige die DRO an."""
+    validator = ApiSchemaValidator()
+    state: dict[str, object] = {}
+    expected_sequence = 0
+    received_full_status = False
+    try:
+        async with connect(url) as websocket:
+            async for payload in websocket:
+                try:
+                    message = json.loads(payload)
+                    validator.validate_status(message)
+                except (json.JSONDecodeError, SchemaValidationError) as error:
+                    print(f"Schema violation: {error}", file=sys.stderr)
+                    return 2
+
+                if not isinstance(message, dict):
+                    print("Schema violation: status message is not an object", file=sys.stderr)
+                    return 2
+                if message["seq"] != expected_sequence:
+                    print(
+                        f"Protocol violation: expected seq {expected_sequence}, got {message['seq']}",
+                        file=sys.stderr,
+                    )
+                    return 2
+                if not received_full_status and message["full"] is not True:
+                    print("Protocol violation: first status message must be full=true", file=sys.stderr)
+                    return 2
+                data = message["data"]
+                if not isinstance(data, dict):
+                    print("Schema violation: status data is not an object", file=sys.stderr)
+                    return 2
+                if message["full"]:
+                    state = dict(data)
+                else:
+                    state.update(data)
+                print(_format_dro(state), flush=True)
+                expected_sequence += 1
+                received_full_status = True
+    except ConnectionClosedError as error:
+        print(f"Connection closed with an error: {error}", file=sys.stderr)
+        return 2
+    except OSError as error:
+        print(f"Connection failed: {error}", file=sys.stderr)
+        return 2
+    if not received_full_status:
+        print("Protocol violation: stream closed before the initial full status", file=sys.stderr)
+        return 2
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Parse Argumente und starte den Statusbeobachter."""
+    parser = argparse.ArgumentParser(description="Watch the XorianCNC status stream.")
+    parser.add_argument("--url", default="ws://127.0.0.1:8400/ws", help="WebSocket URL")
+    arguments = parser.parse_args(argv)
+    try:
+        return asyncio.run(watch(arguments.url))
+    except KeyboardInterrupt:
+        return 130
+
+
+def _format_dro(state: dict[str, object]) -> str:
+    position = state.get("position")
+    if not isinstance(position, dict):
+        return "Waiting for DRO position …"
+    work_position = position.get("work")
+    if not isinstance(work_position, dict):
+        return "Waiting for DRO position …"
+    try:
+        x = float(work_position["x"])
+        y = float(work_position["y"])
+        z = float(work_position["z"])
+    except (KeyError, TypeError, ValueError):
+        return "Waiting for complete DRO position …"
+    return f"DRO  X {x:10.3f} mm  Y {y:10.3f} mm  Z {z:10.3f} mm"
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
