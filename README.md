@@ -3,10 +3,11 @@
 Moderne, aufgeräumte CNC-Steuerungsoberfläche auf Basis des
 LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
-**Status: Meilenstein 2.** Der Machine-Service `xoriand` erzeugt eine
+**Status: Meilenstein 3.** Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert den
 validierten Status-Stream und nimmt über dieselbe WebSocket-Verbindung
-zustandsgeprüfte M2-Kommandos entgegen.
+zustandsgeprüfte Kommandos entgegen. Das React/Vite-Frontend in `ui/` zeigt
+den Statusrahmen, die DRO und die Einrichten-Ansicht gegen diesen Vertrag an.
 
 ## Idee in einem Absatz
 
@@ -104,6 +105,47 @@ Python-Modul nicht installiert sind:
 (cd service && ../.venv/bin/python -m pytest -m linuxcnc)
 (cd service && ../.venv/bin/python -m ruff check .)
 (cd service && ../.venv/bin/python -m ruff format --check .)
+```
+
+## UI-Entwicklung
+
+Für die Oberfläche werden Node.js 22 oder neuer und der laufende
+Machine-Service benötigt. Terminal 1 startet den Simulator-Service aus dem
+Repository-Wurzelverzeichnis:
+
+```bash
+.venv/bin/python -m xoriand --profile profiles/sim.toml --jog-timeout-seconds 1
+```
+
+In Terminal 2 startet Vite die UI. Der Entwicklungsserver leitet `/ws`
+einschließlich WebSocket-Upgrade an `ws://127.0.0.1:8400` weiter:
+
+```bash
+cd ui
+corepack enable
+pnpm install --frozen-lockfile
+npm run dev
+```
+
+`pnpm-lock.yaml` ist die eingecheckte, reproduzierbare Abhängigkeitsauflösung.
+`npm run dev` startet anschließend bewusst denselben Vite-Befehl und ist auch
+für eine vorhandene npm-Installation verfügbar.
+
+Für einen Service auf einem anderen Host kann `VITE_SERVICE_WS_URL` auf eine
+vollständige `ws://`- oder `wss://`-Adresse gesetzt werden. Ein gehaltener Jog
+wird standardmäßig alle 250 ms erneuert; der Service-Totmann-Timeout muss
+daher länger als dieses Intervall bleiben. Nach einem Verbindungsverlust wird
+kein Jog automatisch wieder aufgenommen.
+
+Die UI-Prüfungen laufen ohne Service mit einem WebSocket-Fake:
+
+```bash
+cd ui
+npm test
+npm run typecheck
+npm run lint
+npm run format:check
+npm run build
 ```
 
 ## Lizenzhinweis

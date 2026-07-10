@@ -1,0 +1,43 @@
+import type { StatusData, StatusMessage, StatusPatch } from '../src/api/protocol';
+
+export const baseStatus: StatusData = {
+  machine_state: 'on',
+  mode: 'manual',
+  busy: false,
+  homed: { x: true, y: true, z: true },
+  position: {
+    machine: { x: 10, y: 20, z: -5 },
+    work: { x: 1, y: 2, z: -0.5 },
+    dtg: { x: 0, y: 0, z: 0 },
+  },
+  active_wcs: 'g54',
+  tool: { number: 1, length_offset_active: false },
+  overrides: { feed: 100, rapid: 100, spindle: 100 },
+  spindle: { direction: 'stopped', rpm_set: 0, rpm_actual: null },
+  program: { state: 'none', name: null, line: null, total_lines: null, single_block: false },
+  active_gcodes: ['G54'],
+  active_mcodes: [],
+  feed_rate_set: 500,
+};
+
+export function fullStatus(seq = 0, data: StatusData = baseStatus): StatusMessage {
+  return { v: 1, type: 'status', seq, full: true, data: structuredClone(data) };
+}
+
+export function statusDelta(seq: number, data: StatusPatch): StatusMessage {
+  return { v: 1, type: 'status', seq, full: false, data };
+}
+
+export function acceptedResponse(id: string) {
+  return { v: 1 as const, type: 'command.response' as const, id, status: 'accepted' as const };
+}
+
+export function rejectedResponse(id: string, reason: string) {
+  return {
+    v: 1 as const,
+    type: 'command.response' as const,
+    id,
+    status: 'rejected' as const,
+    reason,
+  };
+}

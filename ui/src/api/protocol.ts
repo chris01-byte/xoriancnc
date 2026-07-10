@@ -1,0 +1,362 @@
+/**
+ * Typisierte Darstellung des allein verbindlichen Vertrags aus docs/api/.
+ * Die UI sendet oder interpretiert keine maschinenspezifischen Details.
+ */
+
+export const axes = ['x', 'y', 'z'] as const;
+export const wcsValues = ['g54', 'g55', 'g56', 'g57', 'g58', 'g59'] as const;
+
+export type Axis = (typeof axes)[number];
+export type Wcs = (typeof wcsValues)[number];
+export type MachinePowerState = 'estop' | 'off' | 'on';
+export type MachineMode = 'manual' | 'auto' | 'mdi';
+export type ProgramState = 'none' | 'loaded' | 'running' | 'paused';
+export type DroMode = 'machine' | 'work' | 'dtg';
+
+export interface Position {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface StatusData {
+  machine_state: MachinePowerState;
+  mode: MachineMode;
+  busy: boolean;
+  homed: Record<Axis, boolean>;
+  position: {
+    machine: Position;
+    work: Position;
+    dtg: Position;
+  };
+  active_wcs: Wcs;
+  tool: {
+    number: number;
+    length_offset_active: boolean;
+  };
+  overrides: {
+    feed: number;
+    rapid: number;
+    spindle: number;
+  };
+  spindle: {
+    direction: 'stopped' | 'cw' | 'ccw';
+    rpm_set: number;
+    rpm_actual: number | null;
+  };
+  program: {
+    state: ProgramState;
+    name: string | null;
+    line: number | null;
+    total_lines: number | null;
+    single_block: boolean;
+  };
+  active_gcodes: string[];
+  active_mcodes: string[];
+  feed_rate_set: number;
+}
+
+export type StatusPatch = Partial<StatusData>;
+
+export interface StatusMessage {
+  v: 1;
+  type: 'status';
+  seq: number;
+  full: boolean;
+  data: StatusData | StatusPatch;
+}
+
+export type CommandAction =
+  | 'machine.enable'
+  | 'machine.disable'
+  | 'axis.home'
+  | 'jog.start'
+  | 'jog.stop'
+  | 'jog.increment'
+  | 'wcs.set_active'
+  | 'wcs.zero_axis'
+  | 'mdi.execute'
+  | 'override.set';
+
+export type CommandParams = Record<string, unknown>;
+
+export interface CommandRequest {
+  v: 1;
+  type: 'command';
+  id: string;
+  action: CommandAction;
+  params: CommandParams;
+}
+
+export type CommandResponse = AcceptedCommandResponse | RejectedCommandResponse;
+
+export interface AcceptedCommandResponse {
+  v: 1;
+  type: 'command.response';
+  id: string;
+  status: 'accepted';
+  message?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface RejectedCommandResponse {
+  v: 1;
+  type: 'command.response';
+  id: string;
+  status: 'rejected';
+  reason: string;
+  message?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface ApiEvent {
+  v: 1;
+  type: 'event';
+  event_id: string;
+  name: string;
+  severity: 'info' | 'warning' | 'error';
+  message: string;
+  requires_ack: boolean;
+  timestamp: string;
+}
+
+export type ServerMessage = StatusMessage | CommandResponse | ApiEvent;
+
+export function parseServerMessage(raw: string): ServerMessage | null {
+  try {
+    const document: unknown = JSON.parse(raw);
+    return parseServerDocument(document);
+  } catch {
+    return null;
+  }
+}
+
+export function parseServerDocument(document: unknown): ServerMessage | null {
+  if (!isRecord(document) || document.v !== 1 || typeof document.type !== 'string') {
+    return null;
+  }
+  if (document.type === 'status') {
+    return parseStatusMessage(document);
+  }
+  if (document.type === 'command.response') {
+    return parseCommandResponse(document);
+  }
+  if (document.type === 'event') {
+    return parseEvent(document);
+  }
+  return null;
+}
+
+function parseStatusMessage(document: Record<string, unknown>): StatusMessage | null {
+  if (
+    !Number.isInteger(document.seq) ||
+    (document.seq as number) < 0 ||
+    typeof document.full !== 'boolean' ||
+    !isRecord(document.data)
+  ) {
+    return null;
+  }
+  const patch = parseStatusPatch(document.data);
+  if (patch === null) {
+    return null;
+  }
+  if (document.full && !isStatusData(patch)) {
+    return null;
+  }
+  return {
+    v: 1,
+    type: 'status',
+    seq: document.seq as number,
+    full: document.full,
+    data: patch,
+  };
+}
+
+function parseCommandResponse(document: Record<string, unknown>): CommandResponse | null {
+  if (typeof document.id !== 'string' || typeof document.status !== 'string') {
+    return null;
+  }
+  const base = {
+    v: 1 as const,
+    type: 'command.response' as const,
+    id: document.id,
+    message: typeof document.message === 'string' ? document.message : undefined,
+    data: isRecord(document.data) ? document.data : undefined,
+  };
+  if (document.status === 'accepted') {
+    return { ...base, status: 'accepted' };
+  }
+  if (document.status === 'rejected' && typeof document.reason === 'string') {
+    return { ...base, status: 'rejected', reason: document.reason };
+  }
+  return null;
+}
+
+function parseEvent(document: Record<string, unknown>): ApiEvent | null {
+  if (
+    typeof document.event_id !== 'string' ||
+    typeof document.name !== 'string' ||
+    !isOneOf(document.severity, ['info', 'warning', 'error']) ||
+    typeof document.message !== 'string' ||
+    typeof document.requires_ack !== 'boolean' ||
+    typeof document.timestamp !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    v: 1,
+    type: 'event',
+    event_id: document.event_id,
+    name: document.name,
+    severity: document.severity,
+    message: document.message,
+    requires_ack: document.requires_ack,
+    timestamp: document.timestamp,
+  };
+}
+
+function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null {
+  const patch: StatusPatch = {};
+  if ('machine_state' in document) {
+    if (!isOneOf(document.machine_state, ['estop', 'off', 'on'])) return null;
+    patch.machine_state = document.machine_state;
+  }
+  if ('mode' in document) {
+    if (!isOneOf(document.mode, ['manual', 'auto', 'mdi'])) return null;
+    patch.mode = document.mode;
+  }
+  if ('busy' in document) {
+    if (typeof document.busy !== 'boolean') return null;
+    patch.busy = document.busy;
+  }
+  if ('homed' in document) {
+    if (!isHomedFlags(document.homed)) return null;
+    patch.homed = document.homed;
+  }
+  if ('position' in document) {
+    if (!isPositionGroup(document.position)) return null;
+    patch.position = document.position;
+  }
+  if ('active_wcs' in document) {
+    if (!isOneOf(document.active_wcs, wcsValues)) return null;
+    patch.active_wcs = document.active_wcs;
+  }
+  if ('tool' in document) {
+    if (!isTool(document.tool)) return null;
+    patch.tool = document.tool;
+  }
+  if ('overrides' in document) {
+    if (!isOverrides(document.overrides)) return null;
+    patch.overrides = document.overrides;
+  }
+  if ('spindle' in document) {
+    if (!isSpindle(document.spindle)) return null;
+    patch.spindle = document.spindle;
+  }
+  if ('program' in document) {
+    if (!isProgram(document.program)) return null;
+    patch.program = document.program;
+  }
+  if ('active_gcodes' in document) {
+    if (!isStringArray(document.active_gcodes)) return null;
+    patch.active_gcodes = document.active_gcodes;
+  }
+  if ('active_mcodes' in document) {
+    if (!isStringArray(document.active_mcodes)) return null;
+    patch.active_mcodes = document.active_mcodes;
+  }
+  if ('feed_rate_set' in document) {
+    if (!isNumber(document.feed_rate_set)) return null;
+    patch.feed_rate_set = document.feed_rate_set;
+  }
+  return patch;
+}
+
+function isStatusData(value: StatusPatch): value is StatusData {
+  return (
+    value.machine_state !== undefined &&
+    value.mode !== undefined &&
+    value.busy !== undefined &&
+    value.homed !== undefined &&
+    value.position !== undefined &&
+    value.active_wcs !== undefined &&
+    value.tool !== undefined &&
+    value.overrides !== undefined &&
+    value.spindle !== undefined &&
+    value.program !== undefined &&
+    value.active_gcodes !== undefined &&
+    value.active_mcodes !== undefined &&
+    value.feed_rate_set !== undefined
+  );
+}
+
+function isHomedFlags(value: unknown): value is Record<Axis, boolean> {
+  return (
+    isRecord(value) &&
+    typeof value.x === 'boolean' &&
+    typeof value.y === 'boolean' &&
+    typeof value.z === 'boolean'
+  );
+}
+
+function isPositionGroup(value: unknown): value is StatusData['position'] {
+  return (
+    isRecord(value) && isPosition(value.machine) && isPosition(value.work) && isPosition(value.dtg)
+  );
+}
+
+function isPosition(value: unknown): value is Position {
+  return isRecord(value) && isNumber(value.x) && isNumber(value.y) && isNumber(value.z);
+}
+
+function isTool(value: unknown): value is StatusData['tool'] {
+  return (
+    isRecord(value) &&
+    Number.isInteger(value.number) &&
+    (value.number as number) >= 0 &&
+    typeof value.length_offset_active === 'boolean'
+  );
+}
+
+function isOverrides(value: unknown): value is StatusData['overrides'] {
+  return (
+    isRecord(value) && isNumber(value.feed) && isNumber(value.rapid) && isNumber(value.spindle)
+  );
+}
+
+function isSpindle(value: unknown): value is StatusData['spindle'] {
+  return (
+    isRecord(value) &&
+    isOneOf(value.direction, ['stopped', 'cw', 'ccw']) &&
+    isNumber(value.rpm_set) &&
+    (value.rpm_actual === null || isNumber(value.rpm_actual))
+  );
+}
+
+function isProgram(value: unknown): value is StatusData['program'] {
+  return (
+    isRecord(value) &&
+    isOneOf(value.state, ['none', 'loaded', 'running', 'paused']) &&
+    (value.name === null || typeof value.name === 'string') &&
+    (value.line === null || (Number.isInteger(value.line) && (value.line as number) >= 0)) &&
+    (value.total_lines === null ||
+      (Number.isInteger(value.total_lines) && (value.total_lines as number) >= 0)) &&
+    typeof value.single_block === 'boolean'
+  );
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
+  return typeof value === 'string' && allowed.includes(value as T);
+}
