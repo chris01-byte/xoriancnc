@@ -1,0 +1,53 @@
+# XorianCNC-Maschinenprofil: LinuxCNC-Simulator
+# Standardziel für Entwicklung und Tests (AGENTS.md §5).
+# Validiert gegen docs/api/profile.schema.json (nach TOML-Parsen).
+
+[machine]
+name = "Simulator"
+type = "mill"
+units = "mm"
+
+[connection]
+driver = "sim"
+
+# Verfahrwege und Dynamik bewusst an eine kleine, realistische
+# Portalfräse angelehnt, damit UI-Tests plausible Werte zeigen.
+
+[axes.x]
+travel_min_mm = 0.0
+travel_max_mm = 400.0
+max_velocity_mm_min = 3000.0
+max_accel_mm_s2 = 300.0
+
+[axes.x.homing]
+sequence = 1
+direction = "minus"
+velocity_mm_min = 600.0
+
+[axes.y]
+travel_min_mm = 0.0
+travel_max_mm = 300.0
+max_velocity_mm_min = 3000.0
+max_accel_mm_s2 = 300.0
+
+[axes.y.homing]
+sequence = 1
+direction = "minus"
+velocity_mm_min = 600.0
+
+[axes.z]
+travel_min_mm = -120.0
+travel_max_mm = 0.0
+max_velocity_mm_min = 1500.0
+max_accel_mm_s2 = 200.0
+
+[axes.z.homing]
+# Z referenziert zuerst (Werkzeug freifahren), daher kleinste Sequenznummer.
+sequence = 0
+direction = "plus"
+velocity_mm_min = 400.0
+
+[spindle]
+control = "sim"
+rpm_min = 0.0
+rpm_max = 24000.0
