@@ -12,7 +12,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `common.schema.json`  | Gemeinsame Definitionen (Achsen, Position, WCS, Zustände) |
 | `status.schema.json`  | Status-Stream Service→UI (Vollzustand + Deltas) |
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
-| `event.schema.json`   | Asynchrone, quittierbare Ereignisse Service→UI |
+| `event.schema.json`   | Asynchrone Ereignisse Service→UI |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
 | `examples/`           | Validierbare Beispieldokumente als Referenz |
@@ -60,3 +60,16 @@ UI eine neue an.
 5. **Status: Entwurf.** v1 deckt den Umfang der Bildschirmstruktur
    (docs/ui) ab und wird in der Prototypphase geschärft; ab dem ersten
    nutzbaren Stand gilt Regel 2 strikt.
+
+## Meilenstein 2: Kommandofehler
+
+Ein syntaktisch korrektes `command` mit lesbarer `id`, das das
+Kommando-Schema verletzt, erhält eine `command.response` mit
+`status: "rejected"` und `reason: "invalid_params"`. Ein nicht als JSON
+lesbarer Frame oder ein Frame ohne gültige `id` ist kein korrelierbares
+Kommando; der Service schließt diese Verbindung mit einem Protokollfehler,
+statt eine fremde oder erfundene `id` zu antworten.
+
+LinuxCNC kann eine schema-valide MDI-Zeile später ablehnen. Das Kommando
+wird dann angenommen und die LinuxCNC-Meldung folgt als nicht quittierbares
+`event` mit `name: "error"` und `requires_ack: false`.

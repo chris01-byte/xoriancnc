@@ -6,6 +6,7 @@
     "protocol_version": { "type": "integer", "const": 1 },
     "message_id": { "type": "string", "minLength": 1, "maxLength": 64 },
     "axis": { "enum": ["x", "y", "z"] },
+    "home_target": { "enum": ["x", "y", "z", "all"] },
     "position": {
       "type": "object",
       "description": "Achspositionen in mm.",
@@ -46,19 +47,19 @@
       "required": ["feed", "rapid", "spindle"],
       "additionalProperties": false
     },
-    "reason_code": {
+    "rejection_reason": {
       "type": "string",
-      "description": "Maschinenlesbarer Grund (snake_case) bei Ablehnung oder Fehler.",
-      "examples": [
+      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort.",
+      "enum": [
         "estop_active",
+        "not_enabled",
         "not_homed",
         "wrong_mode",
-        "program_running",
-        "limit_active",
+        "busy",
+        "limit_violation",
         "invalid_params",
-        "file_not_found",
-        "profile_invalid",
-        "unknown_action"
+        "not_found",
+        "internal_error"
       ]
     }
   }
