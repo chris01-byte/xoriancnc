@@ -1,0 +1,15 @@
+# Betriebssystem/Editor
+.DS_Store
+*.swp
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Node
+node_modules/
+dist/
+
+# Lokales
+*.local.toml
