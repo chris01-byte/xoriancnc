@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "status.schema.json",
   "title": "XorianCNC status stream (v1, draft)",
-  "description": "Service→UI. Nach Verbindungsaufbau einmal full=true (Vollzustand), danach zyklisch (~10–20 Hz) full=false mit Deltas (nur geänderte Felder in data). seq ist pro Verbindung lückenlos aufsteigend; erkennt die UI eine Lücke, fordert sie per Kommando status.resync einen neuen Vollzustand an. Die UI leitet keinen Zustand selbst ab (AGENTS.md §2.6).",
+  "description": "Service→UI. Nach Verbindungsaufbau einmal full=true (Vollzustand), danach zyklisch (~10–20 Hz) full=false mit Deltas (nur geänderte Felder in data). seq ist pro Verbindung lückenlos aufsteigend; erkennt die UI eine Lücke, verwirft sie den Schnappschuss und verbindet sich neu, damit der Service einen frischen Vollzustand sendet. Die UI leitet keinen Zustand selbst ab (AGENTS.md §2.6).",
   "type": "object",
   "properties": {
     "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
@@ -18,7 +18,7 @@
     "properties": {
       "data": {
         "required": [
-          "machine_state", "mode", "homed", "position", "active_wcs",
+          "machine_state", "mode", "busy", "homed", "position", "active_wcs",
           "tool", "overrides", "spindle", "program", "active_gcodes",
           "active_mcodes", "feed_rate_set"
         ]
@@ -32,6 +32,10 @@
       "properties": {
         "machine_state": { "$ref": "common.schema.json#/$defs/machine_state" },
         "mode": { "$ref": "common.schema.json#/$defs/mode" },
+        "busy": {
+          "type": "boolean",
+          "description": "true, wenn der Interpreter beschäftigt ist oder der Service einen kontinuierlichen Jog überwacht."
+        },
         "homed": { "$ref": "common.schema.json#/$defs/homed_flags" },
         "position": {
           "type": "object",

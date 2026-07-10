@@ -73,3 +73,16 @@ statt eine fremde oder erfundene `id` zu antworten.
 LinuxCNC kann eine schema-valide MDI-Zeile später ablehnen. Das Kommando
 wird dann angenommen und die LinuxCNC-Meldung folgt als nicht quittierbares
 `event` mit `name: "error"` und `requires_ack: false`.
+
+## Meilenstein 3: Status-Synchronisierung
+
+Die UI akzeptiert Status-Deltas nur nach einem Vollzustand und bei lückenloser
+`seq`. Bei einer Lücke oder einem Verbindungsverlust verwirft sie ihren lokalen
+Schnappschuss und baut die WebSocket-Verbindung neu auf; der Service liefert
+danach wieder `full: true` mit `seq: 0`. Es gibt kein `status.resync`-Kommando.
+
+Das Statusfeld `busy` spiegelt, ob der Service derzeit keinen weiteren
+bewegungsrelevanten Setup-Befehl zulässt. Es umfasst Interpreter-Aktivität und
+einen vom Service überwachten kontinuierlichen Jog und ermöglicht damit nur
+eine Komfortanzeige der Zustandsmaschine; die verbindliche Entscheidung bleibt
+immer im Service.
