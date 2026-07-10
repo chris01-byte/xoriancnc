@@ -1,0 +1,45 @@
+# Glossar XorianCNC
+
+Verbindliche Begriffe für Code, API und UI-Texte (AGENTS.md §3).
+Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigetext.
+
+| Begriff (UI)             | API/Code            | Bedeutung |
+|--------------------------|---------------------|-----------|
+| Achse                    | `axis`              | Physische Bewegungsachse (X, Y, Z). |
+| Antasten                 | `probe`             | Werkstück-/Kantenposition mit Taster ermitteln. |
+| Assistent                | `wizard`            | Geführte Einrichtung (ADR-0007). |
+| Auto-Modus               | `mode: auto`        | Programmausführung. |
+| DRO (Positionsanzeige)   | `dro`               | Digitale Anzeige der Achspositionen. |
+| Eilgang                  | `rapid`             | Positionierbewegung ohne Zerspanung (G0). |
+| Einzelsatz               | `single_block`      | Programm satzweise abarbeiten. |
+| Endschalter              | `limit_switch`      | Hardware-Schalter am Achsende. |
+| Ereignis                 | `event`             | Asynchrone, quittierbare Meldung des Service. |
+| Fehler                   | `error`             | Zustand/Meldung, die den Betrieb stoppt oder verhindert. |
+| Handrad                  | `mpg` / `pendant`   | Manuelles Jog-Rad, via HAL angebunden. |
+| HAL                      | `hal`               | Hardware Abstraction Layer von LinuxCNC (Signalverdrahtung). |
+| Kommando                 | `command`           | UI→Service-Anfrage mit `id` und Antwort. |
+| Konfiguration            | `configuration`     | Hauptansicht mit Assistent + Expertenmodus. |
+| Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
+| MDI                      | `mdi`               | Manual Data Input — einzelne G-Code-Zeile manuell ausführen. |
+| Nullpunkt                | `origin` / `zero`   | Werkstücknullpunkt eines WCS. |
+| Not-Aus                  | `estop`             | Hardware-Notabschaltung; UI spiegelt nur den Zustand. |
+| Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
+| Programm                 | `program`           | G-Code-Datei. |
+| Referenzfahrt            | `homing`            | Achsen auf definierte Maschinenposition fahren. |
+| Restweg                  | `dtg`               | Distance to go — verbleibender Weg des aktuellen Satzes. |
+| Satz / Zeile             | `line`              | Einzelne G-Code-Zeile. |
+| Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
+| Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
+| Status-Stream            | `status stream`     | Zyklischer Zustands-Push des Service (ADR-0002). |
+| Vorschub                 | `feed`              | Bearbeitungsgeschwindigkeit (G1/G2/G3). |
+| Vorschau                 | `preview`           | Serverseitig berechnete Bahngeometrie (ADR-0006). |
+| WCS (Nullpunktsystem)    | `wcs`               | Werkstück-Koordinatensystem (G54–G59). |
+| Werkzeug                 | `tool`              | Eintrag der Werkzeugtabelle (Nummer, Länge, Radius). |
+| Werkzeuglängenkorrektur  | `tool_length_offset`| Kompensation der Werkzeuglänge (G43). |
+| Werkzeugwechsler (ATC)   | `atc`               | Automatischer Werkzeugwechsler; Magazinplätze in der Werkzeugtabelle. |
+| Zustandsmaschine         | `state machine`     | Verbindliche Zulässigkeitsprüfung im Service. |
+
+Regeln:
+- Neue Fachbegriffe zuerst hier eintragen, dann verwenden.
+- UI-Texte verwenden ausschließlich die Spalte „Begriff (UI)".
+- API-Feldnamen verwenden ausschließlich die Spalte „API/Code".
