@@ -15,7 +15,8 @@
         "info",
         "tool_change_request",
         "probe_result",
-        "program_complete"
+        "program_complete",
+        "program_finished"
       ]
     },
     "severity": { "enum": ["info", "warning", "error"] },
@@ -35,5 +36,14 @@
     }
   },
   "required": ["v", "type", "event_id", "name", "severity", "message", "requires_ack", "timestamp"],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "properties": { "name": { "const": "program_finished" } }, "required": ["name"] },
+      "then": {
+        "properties": { "data": { "$ref": "program.schema.json#/$defs/program_finished_data" } },
+        "required": ["data"]
+      }
+    }
+  ]
 }

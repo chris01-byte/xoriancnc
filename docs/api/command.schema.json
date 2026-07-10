@@ -28,7 +28,13 @@
             "wcs.set_active",
             "wcs.zero_axis",
             "mdi.execute",
-            "override.set"
+            "override.set",
+            "program.load",
+            "program.start",
+            "program.pause",
+            "program.resume",
+            "program.stop",
+            "program.set_single_block"
           ]
         },
         "params": { "type": "object" }
@@ -75,6 +81,30 @@
         {
           "if": { "properties": { "action": { "const": "override.set" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.override.set" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "program.load" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.load" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "program.start" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "program.pause" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "program.resume" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "program.stop" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "program.set_single_block" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.set_single_block" } } }
         }
       ]
     },
@@ -178,6 +208,18 @@
           "then": { "properties": { "value": { "maximum": 100 } } }
         }
       ]
+    },
+    "params.program.load": {
+      "type": "object",
+      "properties": { "name": { "$ref": "common.schema.json#/$defs/program_name" } },
+      "required": ["name"],
+      "additionalProperties": false
+    },
+    "params.program.set_single_block": {
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean" } },
+      "required": ["enabled"],
+      "additionalProperties": false
     }
   }
 }

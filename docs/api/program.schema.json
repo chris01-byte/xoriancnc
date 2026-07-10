@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "program.schema.json",
+  "title": "XorianCNC program HTTP resources (v1, draft)",
+  "description": "JSON-Dokumente der HTTP-Programmablage unter /api/v1/programs. Der Programmtext selbst wird als text/plain; charset=utf-8 ausgeliefert.",
+  "$defs": {
+    "program_name": {
+      "$ref": "common.schema.json#/$defs/program_name"
+    },
+    "program_descriptor": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/program_name" },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "modified_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "size_bytes", "modified_at"],
+      "additionalProperties": false
+    },
+    "program_list": {
+      "type": "object",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "programs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/program_descriptor" }
+        }
+      },
+      "required": ["v", "programs"],
+      "additionalProperties": false
+    },
+    "program_upload": {
+      "type": "object",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "program": { "$ref": "#/$defs/program_descriptor" }
+      },
+      "required": ["v", "program"],
+      "additionalProperties": false
+    },
+    "http_error_reason": {
+      "enum": ["invalid_params", "not_found", "program_invalid", "internal_error"]
+    },
+    "http_error": {
+      "type": "object",
+      "properties": {
+        "error": { "$ref": "#/$defs/http_error_reason" },
+        "reason": { "$ref": "#/$defs/http_error_reason" },
+        "message": { "type": "string", "minLength": 1 },
+        "line": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["error", "reason", "message"],
+      "additionalProperties": false
+    },
+    "program_finished_data": {
+      "type": "object",
+      "properties": {
+        "program": { "$ref": "#/$defs/program_name" },
+        "line": { "type": "integer", "minimum": 1 },
+        "total_lines": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["program", "line", "total_lines"],
+      "additionalProperties": false
+    }
+  }
+}
