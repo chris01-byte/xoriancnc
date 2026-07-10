@@ -25,13 +25,25 @@ async def watch(url: str) -> int:
             async for payload in websocket:
                 try:
                     message = json.loads(payload)
-                    validator.validate_status(message)
                 except (json.JSONDecodeError, SchemaValidationError) as error:
                     print(f"Schema violation: {error}", file=sys.stderr)
                     return 2
 
                 if not isinstance(message, dict):
-                    print("Schema violation: status message is not an object", file=sys.stderr)
+                    print("Schema violation: message is not an object", file=sys.stderr)
+                    return 2
+                if message.get("type") == "event":
+                    try:
+                        validator.validate_event(message)
+                    except SchemaValidationError as error:
+                        print(f"Schema violation: {error}", file=sys.stderr)
+                        return 2
+                    print(f"Event: {message['message']}", file=sys.stderr, flush=True)
+                    continue
+                try:
+                    validator.validate_status(message)
+                except SchemaValidationError as error:
+                    print(f"Schema violation: {error}", file=sys.stderr)
                     return 2
                 if message["seq"] != expected_sequence:
                     print(
@@ -40,11 +52,17 @@ async def watch(url: str) -> int:
                     )
                     return 2
                 if not received_full_status and message["full"] is not True:
-                    print("Protocol violation: first status message must be full=true", file=sys.stderr)
+                    print(
+                        "Protocol violation: first status message must be full=true",
+                        file=sys.stderr,
+                    )
                     return 2
                 data = message["data"]
                 if not isinstance(data, dict):
-                    print("Schema violation: status data is not an object", file=sys.stderr)
+                    print(
+                        "Schema violation: status data is not an object",
+                        file=sys.stderr,
+                    )
                     return 2
                 if message["full"]:
                     state = dict(data)
@@ -60,7 +78,10 @@ async def watch(url: str) -> int:
         print(f"Connection failed: {error}", file=sys.stderr)
         return 2
     if not received_full_status:
-        print("Protocol violation: stream closed before the initial full status", file=sys.stderr)
+        print(
+            "Protocol violation: stream closed before the initial full status",
+            file=sys.stderr,
+        )
         return 2
     return 0
 

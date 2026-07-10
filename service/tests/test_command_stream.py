@@ -1,0 +1,212 @@
+"""End-to-End-Tests des Vollduplex-WebSocket-Kommandokanals."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Mapping
+from pathlib import Path
+
+from websockets.asyncio.client import ClientConnection, connect
+
+from api.schemas import ApiSchemaValidator
+from api.status_stream import StatusWebSocketServer
+from config.profile import load_profile
+from core.commands import MachineCommandService
+from tests.fakes import FakeMachineControl
+
+
+class StaticStatusSource:
+    """Liefert einen vollständigen, für den WebSocket gültigen Status."""
+
+    def snapshot(self) -> dict[str, object]:
+        return {
+            "machine_state": "on",
+            "mode": "manual",
+            "homed": {"x": True, "y": True, "z": True},
+            "position": {
+                "machine": {"x": 100.0, "y": 100.0, "z": -50.0},
+                "work": {"x": 100.0, "y": 100.0, "z": -50.0},
+                "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
+            },
+            "active_wcs": "g54",
+            "tool": {"number": 0, "length_offset_active": False},
+            "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
+            "spindle": {"direction": "stopped", "rpm_set": 0.0, "rpm_actual": None},
+            "program": {
+                "state": "none",
+                "name": None,
+                "line": None,
+                "total_lines": None,
+                "single_block": False,
+            },
+            "active_gcodes": [],
+            "active_mcodes": [],
+            "feed_rate_set": 0.0,
+        }
+
+
+def test_websocket_sends_initial_status_then_a_valid_command_response(
+    repository_root: Path,
+) -> None:
+    """Ein M2-Kommando wird auf derselben Verbindung korreliert beantwortet."""
+    control = FakeMachineControl()
+    asyncio.run(_valid_command_round_trip(repository_root, control))
+
+    assert ("set_override", "feed", 90.0) in control.calls
+
+
+def test_schema_invalid_command_returns_invalid_params(repository_root: Path) -> None:
+    """Lesbare Kommando-ids erhalten bei Schemakonflikten eine valide Ablehnung."""
+    asyncio.run(_invalid_command_round_trip(repository_root))
+
+
+def test_linuxcnc_errors_are_broadcast_as_non_acknowledged_events(repository_root: Path) -> None:
+    """Der einzige M2-Ereignistyp ist ein schema-valider LinuxCNC-Fehler."""
+    control = FakeMachineControl()
+    asyncio.run(_error_event_round_trip(repository_root, control))
+
+
+def test_websocket_disconnect_stops_owned_jog_immediately(repository_root: Path) -> None:
+    """Totmann gilt auch am echten WebSocket-Lebenszyklus, nicht nur am Core-Testdouble."""
+    control = FakeMachineControl()
+    asyncio.run(_disconnect_stops_jog(repository_root, control))
+
+    assert ("jog_stop", "x") in control.calls
+
+
+async def _valid_command_round_trip(repository_root: Path, control: FakeMachineControl) -> None:
+    server, _commands = await _server(repository_root, control)
+    try:
+        async with connect(_url(server)) as websocket:
+            initial = await _receive_json(websocket)
+            validator = ApiSchemaValidator()
+            validator.validate_status(initial)
+            assert initial["full"] is True
+            await websocket.send(
+                json.dumps(
+                    {
+                        "v": 1,
+                        "type": "command",
+                        "id": "override-1",
+                        "action": "override.set",
+                        "params": {"target": "feed", "value": 90.0},
+                    }
+                )
+            )
+            response = await _receive_type(websocket, "command.response")
+            validator.validate_command_response(response)
+            assert response == {
+                "v": 1,
+                "type": "command.response",
+                "id": "override-1",
+                "status": "accepted",
+            }
+    finally:
+        await server.close()
+
+
+async def _invalid_command_round_trip(repository_root: Path) -> None:
+    server, _commands = await _server(repository_root, FakeMachineControl())
+    try:
+        async with connect(_url(server)) as websocket:
+            await _receive_type(websocket, "status")
+            await websocket.send(
+                json.dumps(
+                    {
+                        "v": 1,
+                        "type": "command",
+                        "id": "invalid-1",
+                        "action": "jog.start",
+                        "params": {"axis": "x", "direction": "plus", "velocity_mm_min": 0},
+                    }
+                )
+            )
+            response = await _receive_type(websocket, "command.response")
+            ApiSchemaValidator().validate_command_response(response)
+            assert response["id"] == "invalid-1"
+            assert response["status"] == "rejected"
+            assert response["reason"] == "invalid_params"
+    finally:
+        await server.close()
+
+
+async def _error_event_round_trip(repository_root: Path, control: FakeMachineControl) -> None:
+    server, _commands = await _server(repository_root, control)
+    try:
+        async with connect(_url(server)) as websocket:
+            await _receive_type(websocket, "status")
+            control.errors.append("MDI-Zeile wurde von LinuxCNC abgelehnt.")
+            event = await _receive_type(websocket, "event")
+            ApiSchemaValidator().validate_event(event)
+            assert event["name"] == "error"
+            assert event["severity"] == "error"
+            assert event["requires_ack"] is False
+    finally:
+        await server.close()
+
+
+async def _disconnect_stops_jog(repository_root: Path, control: FakeMachineControl) -> None:
+    server, _commands = await _server(repository_root, control, continuous_jog_timeout_seconds=10.0)
+    try:
+        async with connect(_url(server)) as websocket:
+            await _receive_type(websocket, "status")
+            await websocket.send(
+                json.dumps(
+                    {
+                        "v": 1,
+                        "type": "command",
+                        "id": "jog-1",
+                        "action": "jog.start",
+                        "params": {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0},
+                    }
+                )
+            )
+            response = await _receive_type(websocket, "command.response")
+            assert response["status"] == "accepted"
+        await asyncio.sleep(0.05)
+    finally:
+        await server.close()
+
+
+async def _server(
+    repository_root: Path,
+    control: FakeMachineControl,
+    continuous_jog_timeout_seconds: float = 1.0,
+) -> tuple[StatusWebSocketServer, MachineCommandService]:
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    commands = MachineCommandService(control, profile, continuous_jog_timeout_seconds)
+    server = StatusWebSocketServer(
+        StaticStatusSource(),
+        ApiSchemaValidator(),
+        command_handler=commands,
+        host="127.0.0.1",
+        port=0,
+        rate_hz=20.0,
+        event_poll_interval_seconds=0.01,
+    )
+    await server.start()
+    return server, commands
+
+
+def _url(server: StatusWebSocketServer) -> str:
+    return f"ws://127.0.0.1:{server.bound_port}/ws"
+
+
+async def _receive_type(websocket: ClientConnection, message_type: str) -> dict[str, object]:
+    while True:
+        message = await _receive_json(websocket)
+        if message.get("type") == message_type:
+            return message
+
+
+async def _receive_json(websocket: ClientConnection) -> dict[str, object]:
+    payload = await asyncio.wait_for(websocket.recv(), timeout=2.0)
+    if not isinstance(payload, str):
+        message = "The WebSocket did not return a JSON text frame."
+        raise AssertionError(message)
+    document = json.loads(payload)
+    if not isinstance(document, Mapping):
+        message = "The WebSocket did not return a JSON object."
+        raise AssertionError(message)
+    return {str(key): value for key, value in document.items()}

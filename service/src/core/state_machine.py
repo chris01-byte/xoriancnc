@@ -1,0 +1,138 @@
+"""Verbindliche Zustandsmaschine für XorianCNC-Kommandos.
+
+Die Regeln in diesem Modul werden vor jeder Maschinenaktion geprüft. Sie
+kennen weder WebSocket- noch LinuxCNC-Details und bleiben dadurch direkt gegen
+die dokumentierte Zustandsmatrix testbar.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Literal
+
+AxisName = Literal["x", "y", "z"]
+MachineMode = Literal["manual", "auto", "mdi"]
+MachinePowerState = Literal["estop", "off", "on"]
+RejectionReason = Literal[
+    "estop_active",
+    "not_enabled",
+    "not_homed",
+    "wrong_mode",
+    "busy",
+    "limit_violation",
+    "invalid_params",
+    "not_found",
+    "internal_error",
+]
+
+AXES: tuple[AxisName, ...] = ("x", "y", "z")
+
+
+@dataclass(frozen=True)
+class MachineState:
+    """Der für die Zulässigkeitsentscheidung relevante Maschinenzustand."""
+
+    machine_state: MachinePowerState
+    mode: MachineMode
+    homed: Mapping[str, bool]
+    busy: bool
+    position: Mapping[str, float]
+
+    @property
+    def enabled(self) -> bool:
+        """Melde, ob die Antriebe eingeschaltet sind."""
+        return self.machine_state == "on"
+
+    @property
+    def estop_active(self) -> bool:
+        """Melde, ob der (gespiegelte) Not-Aus aktiv ist."""
+        return self.machine_state == "estop"
+
+    @property
+    def all_homed(self) -> bool:
+        """Melde, ob alle vom v1-Vertrag beschriebenen Achsen referenziert sind."""
+        return all(bool(self.homed.get(axis)) for axis in AXES)
+
+
+@dataclass(frozen=True)
+class CommandRule:
+    """Eine deklarative Berechtigungsregel für eine Kommandoaktion."""
+
+    allows_estop: bool = False
+    requires_enabled: bool = False
+    requires_homed: bool = False
+    allowed_modes: frozenset[MachineMode] | None = None
+    requires_idle: bool = False
+
+
+COMMAND_RULES: dict[str, CommandRule] = {
+    # machine.enable is the controlled simulator transition from software E-stop to on.
+    "machine.enable": CommandRule(allows_estop=True),
+    # SAFETY: disabling and stopping jog are deliberately allowed in every state.
+    "machine.disable": CommandRule(allows_estop=True),
+    # Service may safely switch from idle MDI back to manual for motion commands.
+    "axis.home": CommandRule(
+        requires_enabled=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    "jog.start": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    "jog.stop": CommandRule(allows_estop=True),
+    "jog.increment": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    # MDI commands safely switch from manual to MDI only while the interpreter is idle.
+    "wcs.set_active": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    "wcs.zero_axis": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    "mdi.execute": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    # Overrides are useful while a program runs and do not move an axis themselves.
+    "override.set": CommandRule(requires_enabled=True),
+}
+
+
+def check_command(action: str, state: MachineState) -> RejectionReason | None:
+    """Prüfe ``action`` gegen ``state`` und gib sonst den Ablehnungsgrund zurück.
+
+    Die Reihenfolge ist absichtlich stabil und in
+    ``docs/service/zustandsmaschine.md`` dokumentiert. Damit erhält ein
+    Client bei mehreren gleichzeitig verletzten Vorbedingungen immer dieselbe
+    maschinenlesbare Antwort.
+    """
+    rule = COMMAND_RULES.get(action)
+    if rule is None:
+        return "not_found"
+    if state.estop_active and not rule.allows_estop:
+        return "estop_active"
+    if rule.requires_enabled and not state.enabled:
+        return "not_enabled"
+    if rule.requires_idle and state.busy:
+        return "busy"
+    if rule.requires_homed and not state.all_homed:
+        return "not_homed"
+    if rule.allowed_modes is not None and state.mode not in rule.allowed_modes:
+        return "wrong_mode"
+    return None
