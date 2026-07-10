@@ -20,6 +20,36 @@ class FakeMachineControl:
         self._record("read_state")
         return self.state
 
+    def snapshot(self) -> dict[str, object]:
+        """Liefere einen vollständigen, API-gültigen Status für Statusquellen-Tests."""
+        state = self.state
+        position = {
+            "x": float(state.position["x"]),
+            "y": float(state.position["y"]),
+            "z": float(state.position["z"]),
+        }
+        return {
+            "machine_state": state.machine_state,
+            "mode": state.mode,
+            "busy": state.busy,
+            "homed": dict(state.homed),
+            "position": {"machine": position, "work": position, "dtg": _zero_position()},
+            "active_wcs": "g54",
+            "tool": {"number": 0, "length_offset_active": False},
+            "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
+            "spindle": {"direction": "stopped", "rpm_set": 0.0, "rpm_actual": None},
+            "program": {
+                "state": "none",
+                "name": None,
+                "line": None,
+                "total_lines": None,
+                "single_block": False,
+            },
+            "active_gcodes": [],
+            "active_mcodes": [],
+            "feed_rate_set": 0.0,
+        }
+
     def enable(self) -> None:
         self._record("enable")
         self.state = replace(self.state, machine_state="on")
@@ -92,3 +122,7 @@ def machine_state(
         busy=busy,
         position={"x": position_x, "y": 100.0, "z": -50.0},
     )
+
+
+def _zero_position() -> dict[str, float]:
+    return {"x": 0.0, "y": 0.0, "z": 0.0}

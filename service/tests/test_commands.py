@@ -202,6 +202,14 @@ def test_continuous_jog_blocks_other_motion_commands(profile: MachineProfile) ->
     assert not any(call[0] == "mdi_execute" for call in control.calls)
 
 
+def test_status_snapshot_marks_service_owned_continuous_jog_as_busy(
+    profile: MachineProfile,
+) -> None:
+    """Die UI erhält auch einen von einem anderen Client überwachten Jog als busy."""
+    control = FakeMachineControl()
+    asyncio.run(_continuous_jog_is_visible_in_snapshot(profile, control))
+
+
 async def _execute_once(
     profile: MachineProfile,
     control: FakeMachineControl,
@@ -266,6 +274,24 @@ async def _continuous_jog_blocks_mdi(profile: MachineProfile, control: FakeMachi
         response = await service.execute(_command("mdi.execute", {"line": "G0 X20"}), "client-a")
         assert response["status"] == "rejected"
         assert response["reason"] == "busy"
+    finally:
+        await service.close()
+
+
+async def _continuous_jog_is_visible_in_snapshot(
+    profile: MachineProfile,
+    control: FakeMachineControl,
+) -> None:
+    service = MachineCommandService(control, profile, continuous_jog_timeout_seconds=10.0)
+    try:
+        assert service.snapshot()["busy"] is False
+        await service.execute(
+            _command("jog.start", {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}),
+            "client-a",
+        )
+        assert service.snapshot()["busy"] is True
+        await service.client_disconnected("client-a")
+        assert service.snapshot()["busy"] is False
     finally:
         await service.close()
 

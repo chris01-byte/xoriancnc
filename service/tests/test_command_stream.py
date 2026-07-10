@@ -23,6 +23,7 @@ class StaticStatusSource:
         return {
             "machine_state": "on",
             "mode": "manual",
+            "busy": False,
             "homed": {"x": True, "y": True, "z": True},
             "position": {
                 "machine": {"x": 100.0, "y": 100.0, "z": -50.0},
