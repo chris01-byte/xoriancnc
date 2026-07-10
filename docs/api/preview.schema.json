@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "preview.schema.json",
+  "title": "XorianCNC preview geometry (v1, draft)",
+  "description": "Antwortformat von GET /api/v1/programs/{name}/preview (ADR-0006). Die Geometrie wird serverseitig vom LinuxCNC-Interpreter im Vorschau-Modus erzeugt; Boegen werden serverseitig mit der Sehnentoleranz max_deviation_mm zu Polylinien tesselliert. ui/src/viz rendert ausschliesslich - keine G-Code-Interpretation im Frontend. Koordinaten sind Werkstueckkoordinaten des zum Vorschauzeitpunkt aktiven WCS inklusive konfigurierter Werkzeuglaengenkorrektur, Einheit mm.",
+  "type": "object",
+  "properties": {
+    "v": { "const": 1 },
+    "program": {
+      "type": "string",
+      "description": "Dateiname des Programms, auf das sich die Vorschau bezieht."
+    },
+    "units": { "const": "mm" },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Erzeugungszeitpunkt (ISO 8601). Vorschau ist ein Schnappschuss: Aendern sich Offsets oder Werkzeugtabelle, fordert die UI eine neue an."
+    },
+    "max_deviation_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Verwendete Sehnentoleranz der Bogen-Tessellierung."
+    },
+    "bounds": {
+      "type": "object",
+      "description": "Achsparalleles Begrenzungsvolumen der gesamten Bahn (fuer Kamera-Fit und Verfahrweg-Pruefung).",
+      "properties": {
+        "min": { "$ref": "#/$defs/vec3" },
+        "max": { "$ref": "#/$defs/vec3" }
+      },
+      "required": ["min", "max"],
+      "additionalProperties": false
+    },
+    "stats": {
+      "type": "object",
+      "properties": {
+        "length_feed_mm": { "type": "number", "minimum": 0 },
+        "length_rapid_mm": { "type": "number", "minimum": 0 },
+        "estimated_seconds": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "Grobe Laufzeitschaetzung des Interpreters; null, wenn nicht ermittelbar. Die verbindliche Restzeit liefert der Status-Stream zur Laufzeit."
+        },
+        "path_count": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["length_feed_mm", "length_rapid_mm", "path_count"],
+      "additionalProperties": false
+    },
+    "tools": {
+      "type": "array",
+      "description": "Im Programm verwendete Werkzeuge in Reihenfolge des ersten Auftretens.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tool": { "type": "integer", "minimum": 0 },
+          "first_line": { "type": "integer", "minimum": 1 }
+        },
+        "required": ["tool", "first_line"],
+        "additionalProperties": false
+      }
+    },
+    "paths": {
+      "type": "array",
+      "description": "Renderfertige Polylinien in Programmreihenfolge. Aufeinanderfolgende Bewegungen gleicher Art und Quellzeile werden zu einem Pfad zusammengefasst. Fortschrittsdarstellung: Die UI vergleicht line mit program.line aus dem Status-Stream (gefahren: line < aktuell; aktiv: line == aktuell).",
+      "items": { "$ref": "#/$defs/path" }
+    }
+  },
+  "required": ["v", "program", "units", "generated_at", "max_deviation_mm", "bounds", "stats", "tools", "paths"],
+  "additionalProperties": false,
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "[x, y, z] in mm."
+    },
+    "path": {
+      "type": "object",
+      "properties": {
+        "motion": {
+          "enum": ["rapid", "feed"],
+          "description": "rapid = Eilgang (G0), feed = Vorschubbewegung (G1/G2/G3; Boegen bereits tesselliert)."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Quellzeile im G-Code-Programm (1-basiert), Schluessel fuer Fortschritt und Zeilen-Hervorhebung."
+        },
+        "tool": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Zum Zeitpunkt der Bewegung aktives Werkzeug (0 = keines)."
+        },
+        "points": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 6,
+          "description": "Flaches Koordinatenfeld [x0,y0,z0, x1,y1,z1, ...] in mm; Laenge ist ein Vielfaches von 3, mindestens zwei Punkte. Direkt als Float32Array in Three.js BufferGeometry verwendbar."
+        }
+      },
+      "required": ["motion", "line", "tool", "points"],
+      "additionalProperties": false
+    }
+  }
+}

@@ -3,7 +3,7 @@
 Dieser Ordner ist die **einzige Wahrheit** für die Kommunikation zwischen
 `xoriand` (Machine-Service) und `xorian-ui` (AGENTS.md §2.5). Nachrichten
 laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
-über HTTP (wird ergänzt, sobald die Vorschau konzipiert wird, ADR-0006).
+über HTTP (siehe Abschnitt „HTTP-Schnittstelle", ADR-0006).
 
 ## Dateien
 
@@ -14,6 +14,33 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
 | `event.schema.json`   | Asynchrone, quittierbare Ereignisse Service→UI |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
+| `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
+| `examples/`           | Validierbare Beispieldokumente als Referenz |
+
+## HTTP-Schnittstelle
+
+Basis: `http://<host>:8400/api/v1`. Antworten sind JSON; Fehler haben die
+Form `{ "error": "<reason>", "message": "…" }` mit den Ablehnungsgründen
+aus `command.schema.json`.
+
+| Methode & Pfad | Zweck |
+|----------------|-------|
+| `GET /programs` | Programmliste (Name, Größe, geändert) |
+| `PUT /programs/{name}` | Programm hochladen/ersetzen (Body: G-Code, UTF-8) |
+| `GET /programs/{name}` | Programm herunterladen |
+| `DELETE /programs/{name}` | Programm löschen |
+| `GET /programs/{name}/preview?max_deviation_mm=0.05` | Vorschau-Geometrie gemäß `preview.schema.json` |
+
+Regeln zur Vorschau (ADR-0006): Die Geometrie erzeugt ausschließlich der
+Service über den LinuxCNC-Interpreter im Vorschau-Modus — Bögen werden
+serverseitig mit der Sehnentoleranz `max_deviation_mm` (Standard 0,05 mm)
+tesselliert, Koordinaten sind Werkstückkoordinaten des aktiven WCS in mm.
+`points` ist ein flaches Koordinatenfeld und wird in der UI direkt als
+`Float32Array` in eine Three.js-`BufferGeometry` übernommen. Der
+Fortschritt („gefahrener Weg") entsteht durch Vergleich von `paths[].line`
+mit `program.line` aus dem Status-Stream. Die Vorschau ist ein
+Schnappschuss: Nach Änderungen an Offsets oder Werkzeugtabelle fordert die
+UI eine neue an.
 
 ## Regeln
 
