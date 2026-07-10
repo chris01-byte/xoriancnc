@@ -1,0 +1,274 @@
+"""LinuxCNC-freie Tests für alle M2-Kommando-Routen und Totmann-Regeln."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from api.schemas import ApiSchemaValidator, SchemaValidationError
+from config.profile import MachineProfile, load_profile
+from core.commands import MachineCommandService
+from tests.fakes import FakeMachineControl, machine_state
+
+
+@pytest.fixture
+def profile(repository_root: Path) -> MachineProfile:
+    """Lade das vorgeschriebene Simulatorprofil für Profilgrenzen und Homing-Reihenfolge."""
+    return load_profile(repository_root / "profiles" / "sim.toml")
+
+
+@pytest.mark.parametrize(
+    ("action", "params", "state_factory", "expected_operation"),
+    [
+        ("machine.enable", {}, lambda: machine_state(machine_power_state="estop"), "enable"),
+        ("machine.disable", {}, machine_state, "disable"),
+        ("axis.home", {"axis": "x"}, lambda: machine_state(homed=False), "home_axis"),
+        ("axis.home", {"axis": "all"}, lambda: machine_state(homed=False), "home_all"),
+        (
+            "jog.start",
+            {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0},
+            machine_state,
+            "jog_start",
+        ),
+        ("jog.stop", {"axis": "x"}, machine_state, "jog_stop"),
+        (
+            "jog.increment",
+            {"axis": "x", "direction": "plus", "distance_mm": 10.0, "velocity_mm_min": 500.0},
+            machine_state,
+            "jog_increment",
+        ),
+        ("wcs.set_active", {"wcs": "g55"}, machine_state, "set_active_wcs"),
+        ("wcs.zero_axis", {"axis": "x"}, machine_state, "zero_wcs_axis"),
+        ("mdi.execute", {"line": "G0 X20"}, machine_state, "mdi_execute"),
+        ("override.set", {"target": "feed", "value": 90.0}, machine_state, "set_override"),
+    ],
+)
+def test_each_command_is_executed_after_acceptance(
+    profile: MachineProfile,
+    action: str,
+    params: dict[str, object],
+    state_factory: Callable[[], object],
+    expected_operation: str,
+) -> None:
+    """Jede M2-Aktion ruft nach positiver Zustandsprüfung genau ihren Adapterpfad auf."""
+    control = FakeMachineControl(state_factory())  # type: ignore[arg-type]
+    response = asyncio.run(_execute_once(profile, control, action, params))
+
+    assert response["status"] == "accepted"
+    assert any(call[0] == expected_operation for call in control.calls)
+    if action == "axis.home" and params["axis"] == "all":
+        assert ("home_all", ("z", "x", "y")) in control.calls
+
+
+@pytest.mark.parametrize(
+    ("action", "params"),
+    [
+        ("axis.home", {"axis": "x"}),
+        ("jog.start", {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}),
+        (
+            "jog.increment",
+            {"axis": "x", "direction": "plus", "distance_mm": 10.0, "velocity_mm_min": 500.0},
+        ),
+        ("wcs.set_active", {"wcs": "g54"}),
+        ("wcs.zero_axis", {"axis": "x"}),
+        ("mdi.execute", {"line": "G0 X20"}),
+        ("override.set", {"target": "feed", "value": 90.0}),
+    ],
+)
+def test_state_machine_rejects_machine_actions_before_the_adapter(
+    profile: MachineProfile,
+    action: str,
+    params: dict[str, object],
+) -> None:
+    """Nicht eingeschaltete Maschine erreicht keinen Bewegungs- oder MDI-Adapter."""
+    control = FakeMachineControl(machine_state(machine_power_state="off", homed=False))
+    response = asyncio.run(_execute_once(profile, control, action, params))
+
+    assert response["status"] == "rejected"
+    assert response["reason"] == "not_enabled"
+    assert control.calls == [("read_state",)]
+
+
+@pytest.mark.parametrize(
+    ("action", "params", "failing_operation"),
+    [
+        ("machine.enable", {}, "enable"),
+        ("machine.disable", {}, "disable"),
+        ("jog.stop", {"axis": "x"}, "jog_stop"),
+    ],
+)
+def test_safety_actions_report_adapter_failures(
+    profile: MachineProfile,
+    action: str,
+    params: dict[str, object],
+    failing_operation: str,
+) -> None:
+    """Auch die in jedem Zustand erlaubten Sicherheitsaktionen antworten bei Adapterfehlern."""
+    control = FakeMachineControl()
+    control.failing_operations.add(failing_operation)
+    response = asyncio.run(_execute_once(profile, control, action, params))
+
+    assert response["status"] == "rejected"
+    assert response["reason"] == "internal_error"
+
+
+@pytest.mark.parametrize(
+    ("action", "invalid_params"),
+    [
+        ("machine.enable", {"unexpected": True}),
+        ("machine.disable", {"unexpected": True}),
+        ("axis.home", {"axis": "bad"}),
+        ("jog.start", {"axis": "x", "direction": "plus", "velocity_mm_min": 0}),
+        ("jog.stop", {"axis": "bad"}),
+        (
+            "jog.increment",
+            {"axis": "x", "direction": "plus", "distance_mm": -1, "velocity_mm_min": 1},
+        ),
+        ("wcs.set_active", {"wcs": "g60"}),
+        ("wcs.zero_axis", {"axis": "bad"}),
+        ("mdi.execute", {"line": ""}),
+        ("override.set", {"target": "rapid", "value": 101}),
+    ],
+)
+def test_each_command_has_a_schema_rejection(
+    action: str, invalid_params: dict[str, object]
+) -> None:
+    """Jede Kommando-Route weist ungültige Parameter als invalid_params am Eingang ab."""
+    command = _command(action, invalid_params)
+    with pytest.raises(SchemaValidationError):
+        ApiSchemaValidator().validate_command_request(command)
+
+
+def test_jog_motion_limits_are_checked_before_the_adapter(profile: MachineProfile) -> None:
+    """Geschwindigkeit und Zielpunkt außerhalb des Profils werden nicht an LinuxCNC gesendet."""
+    control = FakeMachineControl(machine_state(position_x=395.0))
+    velocity_response = asyncio.run(
+        _execute_once(
+            profile,
+            control,
+            "jog.start",
+            {"axis": "x", "direction": "plus", "velocity_mm_min": 3001.0},
+        )
+    )
+    increment_response = asyncio.run(
+        _execute_once(
+            profile,
+            control,
+            "jog.increment",
+            {"axis": "x", "direction": "plus", "distance_mm": 10.0, "velocity_mm_min": 500.0},
+        )
+    )
+
+    assert velocity_response["reason"] == "limit_violation"
+    assert increment_response["reason"] == "limit_violation"
+    assert not any(call[0] in {"jog_start", "jog_increment"} for call in control.calls)
+
+
+def test_disconnect_stops_the_continuous_jog_of_its_owner(profile: MachineProfile) -> None:
+    """Totmann: Ein WebSocket-Abbruch stoppt unverzüglich die vom Client gestartete Achse."""
+    control = FakeMachineControl()
+    asyncio.run(_disconnect_stops_jog(profile, control))
+
+    assert ("jog_start", "x", "plus", 500.0) in control.calls
+    assert ("jog_stop", "x") in control.calls
+
+
+def test_timeout_stops_a_continuous_jog(profile: MachineProfile) -> None:
+    """Totmann: Ohne jog.stop endet kontinuierliches Joggen nach dem konfigurierten Timeout."""
+    control = FakeMachineControl()
+    asyncio.run(_timeout_stops_jog(profile, control))
+
+    assert ("jog_stop", "x") in control.calls
+
+
+def test_machine_disable_stops_jog_before_disabling(profile: MachineProfile) -> None:
+    """Sicherheitsreihenfolge: Jog-Stopp wird vor machine.disable ausgeführt."""
+    control = FakeMachineControl()
+    asyncio.run(_disable_stops_jog(profile, control))
+
+    stop_index = control.calls.index(("jog_stop", "x"))
+    disable_index = control.calls.index(("disable",))
+    assert stop_index < disable_index
+
+
+def test_continuous_jog_blocks_other_motion_commands(profile: MachineProfile) -> None:
+    """Ein aktiver kontinuierlicher Jog kann nicht durch MDI-Bewegung überlagert werden."""
+    control = FakeMachineControl()
+    asyncio.run(_continuous_jog_blocks_mdi(profile, control))
+
+    assert not any(call[0] == "mdi_execute" for call in control.calls)
+
+
+async def _execute_once(
+    profile: MachineProfile,
+    control: FakeMachineControl,
+    action: str,
+    params: dict[str, object],
+) -> dict[str, object]:
+    service = MachineCommandService(control, profile, continuous_jog_timeout_seconds=10.0)
+    try:
+        return await service.execute(_command(action, params), "client-a")
+    finally:
+        await service.close()
+
+
+async def _disconnect_stops_jog(profile: MachineProfile, control: FakeMachineControl) -> None:
+    service = MachineCommandService(control, profile, continuous_jog_timeout_seconds=10.0)
+    try:
+        response = await service.execute(
+            _command("jog.start", {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}),
+            "client-a",
+        )
+        assert response["status"] == "accepted"
+        await service.client_disconnected("client-a")
+        assert service.active_jog_axes == frozenset()
+    finally:
+        await service.close()
+
+
+async def _timeout_stops_jog(profile: MachineProfile, control: FakeMachineControl) -> None:
+    service = MachineCommandService(control, profile, continuous_jog_timeout_seconds=0.01)
+    try:
+        response = await service.execute(
+            _command("jog.start", {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}),
+            "client-a",
+        )
+        assert response["status"] == "accepted"
+        await asyncio.sleep(0.05)
+        assert service.active_jog_axes == frozenset()
+    finally:
+        await service.close()
+
+
+async def _disable_stops_jog(profile: MachineProfile, control: FakeMachineControl) -> None:
+    service = MachineCommandService(control, profile, continuous_jog_timeout_seconds=10.0)
+    try:
+        await service.execute(
+            _command("jog.start", {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}),
+            "client-a",
+        )
+        response = await service.execute(_command("machine.disable", {}), "client-a")
+        assert response["status"] == "accepted"
+    finally:
+        await service.close()
+
+
+async def _continuous_jog_blocks_mdi(profile: MachineProfile, control: FakeMachineControl) -> None:
+    service = MachineCommandService(control, profile, continuous_jog_timeout_seconds=10.0)
+    try:
+        await service.execute(
+            _command("jog.start", {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}),
+            "client-a",
+        )
+        response = await service.execute(_command("mdi.execute", {"line": "G0 X20"}), "client-a")
+        assert response["status"] == "rejected"
+        assert response["reason"] == "busy"
+    finally:
+        await service.close()
+
+
+def _command(action: str, params: dict[str, object]) -> dict[str, object]:
+    return {"v": 1, "type": "command", "id": "command-1", "action": action, "params": params}

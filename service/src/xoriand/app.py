@@ -1,9 +1,10 @@
-"""Zusammenbau und Lebenszyklus des schreibgeschützten Machine-Service."""
+"""Zusammenbau und Lebenszyklus des zustandsgeprüften Machine-Service."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import math
 import signal
 import sys
 from collections.abc import Sequence
@@ -12,14 +13,16 @@ from pathlib import Path
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import ProfileValidationError, load_profile
+from core.commands import MachineCommandService
 from core.simulator import SimulatorRuntime, SimulatorRuntimeError
 
 
-async def run_service(profile_path: Path) -> None:
-    """Starte den Simulator und stelle seinen Status unter ``:8400/ws`` bereit."""
+async def run_service(profile_path: Path, continuous_jog_timeout_seconds: float = 1.0) -> None:
+    """Starte Simulator, Status-Stream und den validierten Kommando-Kanal."""
     profile = load_profile(profile_path)
     runtime = SimulatorRuntime(profile)
-    server = StatusWebSocketServer(runtime, ApiSchemaValidator())
+    command_service = MachineCommandService(runtime, profile, continuous_jog_timeout_seconds)
+    server = StatusWebSocketServer(runtime, ApiSchemaValidator(), command_handler=command_service)
     stop_requested = asyncio.Event()
     _install_signal_handlers(asyncio.get_running_loop(), stop_requested)
     try:
@@ -41,15 +44,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=_default_profile_path(),
         help="Path to a TOML machine profile (default: profiles/sim.toml).",
     )
+    parser.add_argument(
+        "--jog-timeout-seconds",
+        type=_positive_float,
+        default=1.0,
+        help="Maximum continuous jog duration without a renewed jog.start (default: 1.0).",
+    )
     arguments = parser.parse_args(argv)
     try:
-        asyncio.run(run_service(arguments.profile))
+        asyncio.run(run_service(arguments.profile, arguments.jog_timeout_seconds))
     except (ProfileValidationError, SimulatorRuntimeError) as error:
         print(f"xoriand: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130
     return 0
+
+
+def _positive_float(value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a number") from error
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("must be a finite value greater than zero")
+    return number
 
 
 def _default_profile_path() -> Path:

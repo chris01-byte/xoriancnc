@@ -18,8 +18,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 
 from config.profile import AxisProfile, MachineProfile
+from core.state_machine import AXES, AxisName, MachineMode, MachinePowerState, MachineState
 
 
 class SimulatorRuntimeError(RuntimeError):
@@ -105,6 +107,8 @@ class SimulatorRuntime:
         self._process: subprocess.Popen[bytes] | None = None
         self._interface: ModuleType | None = None
         self._stat: object | None = None
+        self._command: object | None = None
+        self._error_channel: object | None = None
 
     @property
     def generated_configuration(self) -> GeneratedSimulatorConfiguration | None:
@@ -146,6 +150,13 @@ class SimulatorRuntime:
                 message = "LinuxCNC python module does not expose stat()."
                 raise SimulatorUnavailableError(message)
             self._stat = stat_factory()
+            command_factory = getattr(interface, "command", None)
+            if not callable(command_factory):
+                message = "LinuxCNC python module does not expose command()."
+                raise SimulatorUnavailableError(message)
+            self._command = command_factory()
+            error_factory = getattr(interface, "error_channel", None)
+            self._error_channel = error_factory() if callable(error_factory) else None
             self._wait_until_ready()
         except SimulatorRuntimeError:
             self.stop()
@@ -165,6 +176,8 @@ class SimulatorRuntime:
         self._process = None
         self._stat = None
         self._interface = None
+        self._command = None
+        self._error_channel = None
         if process is None or process.poll() is not None:
             return
 
@@ -178,6 +191,178 @@ class SimulatorRuntime:
 
         _poll_status(self._stat)
         return _status_snapshot(self._interface, self._stat)
+
+    def read_state(self) -> MachineState:
+        """Lies den vollständigen Zustand für die verbindliche Zustandsmaschine."""
+        if self._stat is None or self._interface is None:
+            message = "The simulator is not running."
+            raise SimulatorRuntimeError(message)
+        _poll_status(self._stat)
+        actual_position = _coordinates(
+            _attribute(self._stat, "actual_position", _attribute(self._stat, "position", ()))
+        )
+        machine_state = cast(
+            MachinePowerState,
+            _machine_state(self._interface, _integer(_attribute(self._stat, "task_state", 0))),
+        )
+        mode = cast(
+            MachineMode,
+            _mode(self._interface, _integer(_attribute(self._stat, "task_mode", 0))),
+        )
+        return MachineState(
+            machine_state=machine_state,
+            mode=mode,
+            homed=_axis_flags(_attribute(self._stat, "homed", ())),
+            busy=_machine_busy(self._interface, self._stat),
+            position=_position(actual_position),
+        )
+
+    def enable(self) -> None:
+        """Bringe den Simulator vom Software-Not-Aus in den eingeschalteten Zustand."""
+        interface, command = self._command_interface()
+        # SAFETY: This requests LinuxCNC's software E-stop reset for the simulator only.
+        # A hardware E-stop input remains authoritative and cannot be overridden by this call.
+        _call_command(command, "state", _linuxcnc_constant(interface, "STATE_ESTOP_RESET"))
+        _call_command(command, "state", _linuxcnc_constant(interface, "STATE_ON"))
+
+    def disable(self) -> None:
+        """Brich Bewegungen ab und schalte die Simulator-Maschine aus."""
+        interface, command = self._command_interface()
+        # SAFETY: Abort all motion before removing machine enable.
+        _call_command(command, "abort")
+        _call_command(command, "state", _linuxcnc_constant(interface, "STATE_OFF"))
+
+    def home_axis(self, axis: AxisName) -> None:
+        """Starte die Referenzfahrt einer einzelnen Achse."""
+        interface, command = self._command_interface()
+        # SAFETY: Homing is reached only through the service state machine in manual mode.
+        _switch_mode_and_wait(interface, command, "MODE_MANUAL")
+        _call_command(command, "teleop_enable", 0)
+        _call_command(command, "home", _axis_index(axis))
+
+    def home_all(self, homing_order: tuple[AxisName, ...]) -> None:
+        """Starte die profildefinierte Referenzfahrt aller Achsen."""
+        if set(homing_order) != set(AXES):
+            message = "The homing order must contain every configured axis exactly once."
+            raise SimulatorRuntimeError(message)
+        interface, command = self._command_interface()
+        # SAFETY: LinuxCNC executes the generated, profile-owned HOME_SEQUENCE.
+        _switch_mode_and_wait(interface, command, "MODE_MANUAL")
+        _call_command(command, "teleop_enable", 0)
+        # LinuxCNC applies HOME_SEQUENCE from the generated profile INI (including Z first).
+        _call_command(command, "home", -1)
+
+    def jog_start(self, axis: AxisName, direction: str, velocity_mm_min: float) -> None:
+        """Starte einen kontinuierlichen kartesischen Jog."""
+        interface, command = self._command_interface()
+        # SAFETY: Command service owns the matching disconnect and timeout stop paths.
+        _switch_mode_and_wait(interface, command, "MODE_MANUAL")
+        _call_command(command, "teleop_enable", 1)
+        _call_command(
+            command,
+            "jog",
+            _linuxcnc_constant(interface, "JOG_CONTINUOUS"),
+            False,
+            _axis_index(axis),
+            _signed_velocity(direction, velocity_mm_min),
+        )
+
+    def jog_stop(self, axis: AxisName) -> None:
+        """Stoppe einen kontinuierlichen kartesischen Jog."""
+        interface, command = self._command_interface()
+        # SAFETY: This is the low-level stop used by disconnect and timeout paths.
+        _call_command(
+            command,
+            "jog",
+            _linuxcnc_constant(interface, "JOG_STOP"),
+            False,
+            _axis_index(axis),
+        )
+
+    def jog_increment(
+        self,
+        axis: AxisName,
+        direction: str,
+        distance_mm: float,
+        velocity_mm_min: float,
+    ) -> None:
+        """Führe einen begrenzten kartesischen Jog-Schritt aus."""
+        interface, command = self._command_interface()
+        # SAFETY: Profile limits are checked before this low-level incremental move.
+        _switch_mode_and_wait(interface, command, "MODE_MANUAL")
+        _call_command(command, "teleop_enable", 1)
+        _call_command(
+            command,
+            "jog",
+            _linuxcnc_constant(interface, "JOG_INCREMENT"),
+            False,
+            _axis_index(axis),
+            _signed_velocity(direction, velocity_mm_min),
+            _signed_distance(direction, distance_mm),
+        )
+
+    def set_active_wcs(self, wcs: str) -> None:
+        """Aktiviere ein WCS durch eine einzelne MDI-Zeile."""
+        self.mdi_execute(wcs.upper())
+
+    def zero_wcs_axis(self, axis: AxisName) -> None:
+        """Setze die aktuelle Position einer Achse im aktiven WCS auf Null."""
+        if self._stat is None:
+            message = "The simulator is not running."
+            raise SimulatorRuntimeError(message)
+        _poll_status(self._stat)
+        wcs_index = _integer(_attribute(self._stat, "g5x_index", 1))
+        _wcs(wcs_index)
+        self.mdi_execute(f"G10 L20 P{wcs_index} {axis.upper()}0")
+
+    def mdi_execute(self, line: str) -> None:
+        """Wechsle bei Leerlauf nach MDI und übermittle eine einzelne G-Code-Zeile."""
+        interface, command = self._command_interface()
+        _switch_mode_and_wait(interface, command, "MODE_MDI")
+        _call_command(command, "mdi", line)
+
+    def set_override(self, target: str, value: float) -> None:
+        """Setze Feed-, Eilgang- oder Spindel-Override in Prozent."""
+        _interface, command = self._command_interface()
+        # SAFETY: The service state machine permits only the contract's bounded override values.
+        factor = value / 100.0
+        if target == "feed":
+            _call_command(command, "feedrate", factor)
+        elif target == "rapid":
+            _call_command(command, "rapidrate", factor)
+        elif target == "spindle":
+            _call_command(command, "spindleoverride", factor, 0)
+        else:
+            message = f"Unsupported override target: {target}."
+            raise SimulatorRuntimeError(message)
+
+    def drain_error_messages(self) -> list[str]:
+        """Lies alle wartenden LinuxCNC-Fehlermeldungen aus dem NML-Kanal."""
+        error_channel = self._error_channel
+        if error_channel is None:
+            return []
+        poll = getattr(error_channel, "poll", None)
+        if not callable(poll):
+            message = "LinuxCNC error_channel object does not expose poll()."
+            raise SimulatorRuntimeError(message)
+        messages: list[str] = []
+        while (event := poll()) is not None:
+            if (
+                isinstance(event, Sequence)
+                and not isinstance(event, (bytes, str))
+                and len(event) >= 2
+            ):
+                text = event[1]
+            else:
+                text = event
+            messages.append(str(text))
+        return messages
+
+    def _command_interface(self) -> tuple[ModuleType, object]:
+        if self._interface is None or self._command is None:
+            message = "The simulator is not running."
+            raise SimulatorRuntimeError(message)
+        return self._interface, self._command
 
     def _wait_until_ready(self) -> None:
         if self._process is None or self._stat is None:
@@ -390,6 +575,56 @@ def _poll_status(stat: object) -> None:
         message = "LinuxCNC stat object does not expose poll()."
         raise SimulatorRuntimeError(message)
     poll()
+
+
+def _call_command(command: object, method_name: str, *args: object) -> object:
+    method = getattr(command, method_name, None)
+    if not callable(method):
+        message = f"LinuxCNC command object does not expose {method_name}()."
+        raise SimulatorUnavailableError(message)
+    return method(*args)
+
+
+def _linuxcnc_constant(interface: ModuleType, name: str) -> int:
+    value = getattr(interface, name, None)
+    if isinstance(value, bool) or not isinstance(value, int):
+        message = f"LinuxCNC python module does not expose integer constant {name}."
+        raise SimulatorUnavailableError(message)
+    return value
+
+
+def _axis_index(axis: AxisName) -> int:
+    return AXES.index(axis)
+
+
+def _signed_velocity(direction: str, velocity_mm_min: float) -> float:
+    velocity_mm_s = velocity_mm_min / 60.0
+    return velocity_mm_s if direction == "plus" else -velocity_mm_s
+
+
+def _signed_distance(direction: str, distance_mm: float) -> float:
+    return distance_mm if direction == "plus" else -distance_mm
+
+
+def _switch_mode_and_wait(interface: ModuleType, command: object, mode_name: str) -> None:
+    """Wechsle den LinuxCNC-Taskmodus und warte begrenzt auf die Bestätigung."""
+    _call_command(command, "mode", _linuxcnc_constant(interface, mode_name))
+    completion = _call_command(command, "wait_complete", 0.5)
+    error_status = _attribute(interface, "RCS_ERROR", None)
+    if completion == -1 or (error_status is not None and completion == error_status):
+        message = f"LinuxCNC did not complete the {mode_name} mode switch."
+        raise SimulatorRuntimeError(message)
+
+
+def _machine_busy(interface: ModuleType, stat: object) -> bool:
+    interpreter_state = _integer(_attribute(stat, "interp_state", -1))
+    busy_names = ("INTERP_READING", "INTERP_PAUSED", "INTERP_WAITING")
+    busy_states = {
+        _integer(_attribute(interface, name, -2))
+        for name in busy_names
+        if _attribute(interface, name, None) is not None
+    }
+    return interpreter_state in busy_states
 
 
 def _status_snapshot(interface: ModuleType, stat: object) -> dict[str, object]:

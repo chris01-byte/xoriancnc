@@ -17,6 +17,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Fehler                   | `error`             | Zustand/Meldung, die den Betrieb stoppt oder verhindert. |
 | Handrad                  | `mpg` / `pendant`   | Manuelles Jog-Rad, via HAL angebunden. |
 | HAL                      | `hal`               | Hardware Abstraction Layer von LinuxCNC (Signalverdrahtung). |
+| Joggen                   | `jog`               | Manuelles kontinuierliches oder inkrementelles Verfahren einer Achse. |
 | Kommando                 | `command`           | UI→Service-Anfrage mit `id` und Antwort. |
 | Konfiguration            | `configuration`     | Hauptansicht mit Assistent + Expertenmodus. |
 | Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
@@ -31,6 +32,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
 | Status-Stream            | `status stream`     | Zyklischer Zustands-Push des Service (ADR-0002). |
+| Totmann-Timeout          | `continuous_jog_timeout_seconds` | Höchstzeit eines kontinuierlichen Jogs ohne erneutes Kommando. |
 | Vorschub                 | `feed`              | Bearbeitungsgeschwindigkeit (G1/G2/G3). |
 | Vorschau                 | `preview`           | Serverseitig berechnete Bahngeometrie (ADR-0006). |
 | WCS (Nullpunktsystem)    | `wcs`               | Werkstück-Koordinatensystem (G54–G59). |

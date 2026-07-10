@@ -17,7 +17,7 @@ class SchemaValidationError(ValueError):
 
 
 class ApiSchemaValidator:
-    """Validiert Profile und Statusnachrichten gegen die versionierten Schemas."""
+    """Validiert API-Dokumente gegen die versionierten JSON-Schemas."""
 
     def __init__(self, api_directory: Path | None = None) -> None:
         self._api_directory = (api_directory or _find_api_directory()).resolve()
@@ -32,21 +32,50 @@ class ApiSchemaValidator:
         """Validiere eine Service-zu-UI-Statusnachricht."""
         self._validate(document, "status.schema.json")
 
+    def validate_command_request(self, document: object) -> None:
+        """Validiere ein UI-zu-Service-Kommando gegen genau die Anfrageform."""
+        self._validate_definition(document, "command.schema.json", "request")
+
+    def validate_command_response(self, document: object) -> None:
+        """Validiere eine Service-zu-UI-Kommandoantwort gegen genau die Antwortform."""
+        self._validate_definition(document, "command.schema.json", "response")
+
+    def validate_event(self, document: object) -> None:
+        """Validiere ein asynchrones Service-zu-UI-Ereignis."""
+        self._validate(document, "event.schema.json")
+
     def _validate(self, document: object, schema_name: str) -> None:
-        validator = self._validators.get(schema_name)
+        self._validate_with_schema(document, schema_name, schema_name)
+
+    def _validate_definition(self, document: object, schema_name: str, definition: str) -> None:
+        validator_key = f"{schema_name}#/$defs/{definition}"
+        wrapper = {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$ref": validator_key,
+        }
+        self._validate_with_schema(document, validator_key, wrapper)
+
+    def _validate_with_schema(
+        self,
+        document: object,
+        validator_key: str,
+        schema: str | dict[str, object],
+    ) -> None:
+        validator = self._validators.get(validator_key)
         if validator is None:
-            schema_path = self._api_directory / schema_name
-            schema = _read_schema(schema_path)
+            schema_document = (
+                _read_schema(self._api_directory / schema) if isinstance(schema, str) else schema
+            )
             validator = Draft202012Validator(
-                schema,
+                schema_document,
                 registry=self._registry,
                 format_checker=Draft202012Validator.FORMAT_CHECKER,
             )
-            self._validators[schema_name] = validator
+            self._validators[validator_key] = validator
         errors = sorted(validator.iter_errors(document), key=_error_sort_key)
         if errors:
             formatted_errors = "\n".join(f"- {_format_error(error)}" for error in errors)
-            raise SchemaValidationError(f"{schema_name} validation failed:\n{formatted_errors}")
+            raise SchemaValidationError(f"{validator_key} validation failed:\n{formatted_errors}")
 
 
 def _find_api_directory() -> Path:

@@ -3,9 +3,10 @@
 Moderne, aufgeräumte CNC-Steuerungsoberfläche auf Basis des
 LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
-**Status: Meilenstein 1.** Der schreibgeschützte Machine-Service `xoriand`
-erzeugt eine LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml` und
-liefert den validierten Status-Stream über WebSocket aus.
+**Status: Meilenstein 2.** Der Machine-Service `xoriand` erzeugt eine
+LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert den
+validierten Status-Stream und nimmt über dieselbe WebSocket-Verbindung
+zustandsgeprüfte M2-Kommandos entgegen.
 
 ## Idee in einem Absatz
 
@@ -23,7 +24,7 @@ geführtem Einrichtungsassistenten.
 | Pfad        | Inhalt |
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
-| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0009) |
+| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0010) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
 | `docs/ui/`  | Bildschirmstruktur und Bedienkonzept |
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |
@@ -65,6 +66,34 @@ deterministisch unter `~/.xoriancnc/runtime/sim/` und stellt den Status unter
 
 `watch_status.py` zeigt die DRO-Positionen an und beendet sich mit einer
 Fehlermeldung, falls eine empfangene Nachricht den API-Vertrag verletzt.
+
+## Meilenstein-2-Kommandos
+
+Der Service prüft jedes Kommando in seiner Zustandsmaschine und sendet die
+korrelierte Antwort auf derselben WebSocket-Verbindung. Kontinuierliches
+Joggen endet beim Verbindungsabbruch seines Clients oder nach dem
+Totmann-Timeout; dieser ist beim Start konfigurierbar (Standard eine Sekunde):
+
+```bash
+.venv/bin/python -m xoriand --profile profiles/sim.toml --jog-timeout-seconds 1
+```
+
+Für die manuelle Simulator-Abnahme steht ein CLI zur Verfügung. Die Reihenfolge
+ist: einschalten, Referenzfahrt abwarten, dann verfahren oder MDI verwenden.
+
+```bash
+.venv/bin/python tools/send_command.py machine.enable
+.venv/bin/python tools/send_command.py axis.home all
+.venv/bin/python tools/send_command.py jog.increment x plus 10 500
+.venv/bin/python tools/send_command.py wcs.zero_axis x
+.venv/bin/python tools/send_command.py mdi.execute "G0 X20"
+.venv/bin/python tools/send_command.py machine.disable
+```
+
+Die vollständigen Formen und Grenzen stehen in
+[`docs/api/command.schema.json`](docs/api/command.schema.json); die
+verbindliche Zulässigkeitsmatrix in
+[`docs/service/zustandsmaschine.md`](docs/service/zustandsmaschine.md).
 
 Die normalen Tests laufen ohne Hardware. Der echte LinuxCNC-Integrationstest
 trägt den Marker `linuxcnc` und wird übersprungen, wenn Executable oder
