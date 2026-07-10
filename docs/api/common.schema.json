@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "common.schema.json",
+  "title": "XorianCNC common definitions (v1, draft)",
+  "$defs": {
+    "protocol_version": { "type": "integer", "const": 1 },
+    "message_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "axis": { "enum": ["x", "y", "z"] },
+    "position": {
+      "type": "object",
+      "description": "Achspositionen in mm.",
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" }
+      },
+      "required": ["x", "y", "z"],
+      "additionalProperties": false
+    },
+    "wcs": { "enum": ["g54", "g55", "g56", "g57", "g58", "g59"] },
+    "machine_state": {
+      "enum": ["estop", "off", "on"],
+      "description": "estop = Not-Aus aktiv (nur gespiegelt); off = Antriebe aus; on = betriebsbereit."
+    },
+    "mode": { "enum": ["manual", "auto", "mdi"] },
+    "program_state": { "enum": ["none", "loaded", "running", "paused"] },
+    "spindle_direction": { "enum": ["stopped", "cw", "ccw"] },
+    "homed_flags": {
+      "type": "object",
+      "properties": {
+        "x": { "type": "boolean" },
+        "y": { "type": "boolean" },
+        "z": { "type": "boolean" }
+      },
+      "required": ["x", "y", "z"],
+      "additionalProperties": false
+    },
+    "overrides": {
+      "type": "object",
+      "description": "Prozentwerte, 100 = programmierter Wert.",
+      "properties": {
+        "feed": { "type": "number", "minimum": 0, "maximum": 200 },
+        "rapid": { "type": "number", "minimum": 0, "maximum": 100 },
+        "spindle": { "type": "number", "minimum": 0, "maximum": 200 }
+      },
+      "required": ["feed", "rapid", "spindle"],
+      "additionalProperties": false
+    },
+    "reason_code": {
+      "type": "string",
+      "description": "Maschinenlesbarer Grund (snake_case) bei Ablehnung oder Fehler.",
+      "examples": [
+        "estop_active",
+        "not_homed",
+        "wrong_mode",
+        "program_running",
+        "limit_active",
+        "invalid_params",
+        "file_not_found",
+        "profile_invalid",
+        "unknown_action"
+      ]
+    }
+  }
+}

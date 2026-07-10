@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "status.schema.json",
+  "title": "XorianCNC status stream (v1, draft)",
+  "description": "Service→UI. Nach Verbindungsaufbau einmal full=true (Vollzustand), danach zyklisch (~10–20 Hz) full=false mit Deltas (nur geänderte Felder in data). seq ist pro Verbindung lückenlos aufsteigend; erkennt die UI eine Lücke, fordert sie per Kommando status.resync einen neuen Vollzustand an. Die UI leitet keinen Zustand selbst ab (AGENTS.md §2.6).",
+  "type": "object",
+  "properties": {
+    "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+    "type": { "const": "status" },
+    "seq": { "type": "integer", "minimum": 0 },
+    "full": { "type": "boolean" },
+    "data": { "$ref": "#/$defs/status_data" }
+  },
+  "required": ["v", "type", "seq", "full", "data"],
+  "additionalProperties": false,
+  "if": { "properties": { "full": { "const": true } } },
+  "then": {
+    "properties": {
+      "data": {
+        "required": [
+          "machine_state", "mode", "homed", "position", "active_wcs",
+          "tool", "overrides", "spindle", "program", "active_gcodes",
+          "active_mcodes", "feed_rate_set"
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "status_data": {
+      "type": "object",
+      "description": "Bei full=true sind alle Felder vorhanden (siehe if/then oben); bei Deltas nur die geänderten.",
+      "properties": {
+        "machine_state": { "$ref": "common.schema.json#/$defs/machine_state" },
+        "mode": { "$ref": "common.schema.json#/$defs/mode" },
+        "homed": { "$ref": "common.schema.json#/$defs/homed_flags" },
+        "position": {
+          "type": "object",
+          "properties": {
+            "machine": { "$ref": "common.schema.json#/$defs/position" },
+            "work": { "$ref": "common.schema.json#/$defs/position" },
+            "dtg": { "$ref": "common.schema.json#/$defs/position" }
+          },
+          "required": ["machine", "work", "dtg"],
+          "additionalProperties": false
+        },
+        "active_wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "tool": {
+          "type": "object",
+          "properties": {
+            "number": { "type": "integer", "minimum": 0 },
+            "length_offset_active": { "type": "boolean" }
+          },
+          "required": ["number", "length_offset_active"],
+          "additionalProperties": false
+        },
+        "overrides": { "$ref": "common.schema.json#/$defs/overrides" },
+        "spindle": {
+          "type": "object",
+          "properties": {
+            "direction": { "$ref": "common.schema.json#/$defs/spindle_direction" },
+            "rpm_set": { "type": "number", "minimum": 0 },
+            "rpm_actual": {
+              "type": ["number", "null"],
+              "description": "null, wenn keine Drehzahlrückmeldung vorhanden ist."
+            }
+          },
+          "required": ["direction", "rpm_set", "rpm_actual"],
+          "additionalProperties": false
+        },
+        "program": {
+          "type": "object",
+          "properties": {
+            "state": { "$ref": "common.schema.json#/$defs/program_state" },
+            "name": { "type": ["string", "null"] },
+            "line": { "type": ["integer", "null"], "minimum": 0 },
+            "total_lines": { "type": ["integer", "null"], "minimum": 0 },
+            "single_block": { "type": "boolean" }
+          },
+          "required": ["state", "name", "line", "total_lines", "single_block"],
+          "additionalProperties": false
+        },
+        "active_gcodes": { "type": "array", "items": { "type": "string" } },
+        "active_mcodes": { "type": "array", "items": { "type": "string" } },
+        "feed_rate_set": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Programmierter Vorschub in mm/min."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "profile.schema.json",
+  "title": "XorianCNC machine profile (v1, draft)",
+  "description": "Wird nach dem TOML-Parsen auf die entstandene Struktur angewendet (ADR-0003). Der Assistent (ADR-0007) und der Expertenmodus erzeugen ausschließlich Profile, die gegen dieses Schema validieren. Stufe-1-Umfang: Simulator + eine Mesa-Ethernet-Karte; wächst additiv.",
+  "type": "object",
+  "properties": {
+    "machine": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "type": { "const": "mill" },
+        "units": { "const": "mm" }
+      },
+      "required": ["name", "type", "units"],
+      "additionalProperties": false
+    },
+    "connection": {
+      "type": "object",
+      "properties": {
+        "driver": { "enum": ["sim", "mesa"] },
+        "board": {
+          "type": "string",
+          "description": "Nur bei driver = mesa, z. B. \"7i95\"."
+        },
+        "ip": {
+          "type": "string",
+          "description": "Nur bei driver = mesa; IPv4-Adresse der Karte."
+        }
+      },
+      "required": ["driver"],
+      "additionalProperties": false,
+      "if": { "properties": { "driver": { "const": "mesa" } } },
+      "then": { "required": ["driver", "board", "ip"] }
+    },
+    "axes": {
+      "type": "object",
+      "properties": {
+        "x": { "$ref": "#/$defs/axis_config" },
+        "y": { "$ref": "#/$defs/axis_config" },
+        "z": { "$ref": "#/$defs/axis_config" }
+      },
+      "required": ["x", "y", "z"],
+      "additionalProperties": false
+    },
+    "spindle": {
+      "type": "object",
+      "properties": {
+        "control": { "enum": ["sim", "analog", "modbus_rtu"] },
+        "rpm_min": { "type": "number", "minimum": 0 },
+        "rpm_max": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "required": ["control", "rpm_min", "rpm_max"],
+      "additionalProperties": false
+    },
+    "custom_hal": {
+      "type": "object",
+      "description": "Escape-Hatch (ADR-0003): zusätzliche HAL-Zeilen, die der Generator unverändert anhängt. Bewusst gekennzeichneter Sonderweg.",
+      "properties": {
+        "lines": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["lines"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["machine", "connection", "axes", "spindle"],
+  "additionalProperties": false,
+  "$defs": {
+    "axis_config": {
+      "type": "object",
+      "properties": {
+        "travel_min_mm": { "type": "number" },
+        "travel_max_mm": { "type": "number" },
+        "max_velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+        "max_accel_mm_s2": { "type": "number", "exclusiveMinimum": 0 },
+        "homing": {
+          "type": "object",
+          "properties": {
+            "sequence": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Reihenfolge der Referenzfahrt; kleinere Zahl zuerst (typisch Z zuerst)."
+            },
+            "direction": { "enum": ["plus", "minus"] },
+            "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "required": ["sequence", "direction", "velocity_mm_min"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["travel_min_mm", "travel_max_mm", "max_velocity_mm_min", "max_accel_mm_s2", "homing"],
+      "additionalProperties": false
+    }
+  }
+}

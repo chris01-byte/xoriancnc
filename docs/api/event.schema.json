@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.schema.json",
+  "title": "XorianCNC events (v1, draft)",
+  "description": "Service→UI, asynchron und getrennt vom Status-Stream, weil quittierbar. Quittierung durch Kommando event.ack mit der event_id. Nicht quittierte Ereignisse werden neuen UI-Verbindungen erneut zugestellt.",
+  "type": "object",
+  "properties": {
+    "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+    "type": { "const": "event" },
+    "event_id": { "$ref": "common.schema.json#/$defs/message_id" },
+    "name": {
+      "enum": [
+        "error",
+        "warning",
+        "info",
+        "tool_change_request",
+        "probe_result",
+        "program_complete"
+      ]
+    },
+    "severity": { "enum": ["info", "warning", "error"] },
+    "message": {
+      "type": "string",
+      "description": "Menschlich lesbarer Text (deutsch, Glossarbegriffe)."
+    },
+    "requires_ack": { "type": "boolean" },
+    "data": {
+      "type": "object",
+      "description": "Ereignisspezifisch, z. B. { \"tool_number\": 4 } bei tool_change_request oder Antast-Koordinaten bei probe_result."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601, UTC."
+    }
+  },
+  "required": ["v", "type", "event_id", "name", "severity", "message", "requires_ack", "timestamp"],
+  "additionalProperties": false
+}
