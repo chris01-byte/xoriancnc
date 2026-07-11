@@ -28,6 +28,8 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Konfiguration            | `configuration`     | Hauptansicht mit Assistent + Expertenmodus. |
 | Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
 | MDI                      | `mdi`               | Manual Data Input — einzelne G-Code-Zeile manuell ausführen. |
+| Modbus-RTU                | `modbus`            | Lesender RS485-Komfortkanal für Umrichtertelemetrie, kein Sicherheitskanal. |
+| Motorstrom                | `current_a`         | Vom Umrichter gemessener Motorstrom in A. |
 | Nullpunkt                | `origin` / `zero`   | Werkstücknullpunkt eines WCS. |
 | Not-Aus                  | `estop`             | Hardware-Notabschaltung; UI spiegelt nur den Zustand. |
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
@@ -37,6 +39,9 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Satz / Zeile             | `line`              | Einzelne G-Code-Zeile. |
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
+| Umrichterfehler           | `drive_fault`       | Vom Spindelumrichter gemeldeter Fehlercode mit Klartext. |
+| Umrichtertemperatur       | `temp_c`            | Vom Spindelumrichter gemessene Temperatur in °C. |
+| Veraltete Telemetrie      | `stale`             | Letzter bekannter Messwert nach ausgefallener Modbus-Abfrage; keine aktuelle Messung. |
 | Status-Stream            | `status stream`     | Zyklischer Zustands-Push des Service (ADR-0002). |
 | Totmann-Timeout          | `continuous_jog_timeout_seconds` | Höchstzeit eines kontinuierlichen Jogs ohne erneutes Kommando. |
 | Vorschub                 | `feed`              | Bearbeitungsgeschwindigkeit (G1/G2/G3). |

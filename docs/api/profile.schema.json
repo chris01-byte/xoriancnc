@@ -135,7 +135,7 @@
     },
     "spindle_config": {
       "type": "object",
-      "properties": { "control": { "enum": ["sim", "analog"] }, "rpm_min": { "type": "number", "minimum": 0 }, "rpm_max": { "type": "number", "exclusiveMinimum": 0 }, "analog": { "$ref": "#/$defs/analog_spindle" } },
+      "properties": { "control": { "enum": ["sim", "analog"] }, "rpm_min": { "type": "number", "minimum": 0 }, "rpm_max": { "type": "number", "exclusiveMinimum": 0 }, "analog": { "$ref": "#/$defs/analog_spindle" }, "modbus": { "$ref": "#/$defs/modbus_config" } },
       "required": ["control", "rpm_min", "rpm_max"],
       "additionalProperties": false
     },
@@ -143,7 +143,8 @@
       "type": "object",
       "properties": {
         "control": { "const": "analog" }, "rpm_min": { "type": "number", "minimum": 0 }, "rpm_max": { "type": "number", "exclusiveMinimum": 0 },
-        "analog": { "$ref": "#/$defs/analog_spindle" }
+        "analog": { "$ref": "#/$defs/analog_spindle" },
+        "modbus": { "$ref": "#/$defs/modbus_config" }
       },
       "required": ["control", "rpm_min", "rpm_max", "analog"],
       "additionalProperties": false
@@ -153,6 +154,56 @@
       "properties": { "pwm_channel": { "type": "integer", "minimum": 0, "maximum": 31 }, "enable_gpio": { "type": "integer", "minimum": 0, "maximum": 255 }, "invert_enable": { "type": "boolean" } },
       "required": ["pwm_channel", "enable_gpio", "invert_enable"],
       "additionalProperties": false
+    },
+    "modbus_register": {
+      "type": "object",
+      "description": "Ein Messwert aus Holding-Registern. Byte- und Wortreihenfolge sind Teil des Profils, damit der Generator keine Umrichterannahmen trifft.",
+      "properties": {
+        "address": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "data_type": { "enum": ["int16", "uint16", "int32", "uint32", "float32"] },
+        "scale": { "type": "number", "exclusiveMinimum": 0 },
+        "unit": { "enum": ["rpm", "A", "C", "code"] },
+        "byte_order": { "enum": ["big", "little"] },
+        "word_order": { "enum": ["big", "little"] }
+      },
+      "required": ["address", "data_type", "scale", "unit", "byte_order", "word_order"],
+      "additionalProperties": false
+    },
+    "modbus_registers": {
+      "type": "object",
+      "properties": {
+        "rpm_actual": { "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "rpm" } } }] },
+        "current_a": { "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "A" } } }] },
+        "temp_c": { "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "C" } } }] },
+        "drive_fault": { "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "code" } } }] }
+      },
+      "required": ["rpm_actual", "current_a", "temp_c", "drive_fault"],
+      "additionalProperties": false
+    },
+    "modbus_config": {
+      "type": "object",
+      "description": "Lesende Spindeltelemetrie. Modbus kann weder E-Stop noch Spindelfreigabe ersetzen.",
+      "properties": {
+        "transport": { "enum": ["sim", "rtu"] },
+        "device": { "type": "string", "pattern": "^/dev/serial/by-id/", "minLength": 1 },
+        "baudrate": { "type": "integer", "minimum": 1200, "maximum": 1000000 },
+        "parity": { "enum": ["N", "E", "O"] },
+        "slave_id": { "type": "integer", "minimum": 1, "maximum": 247 },
+        "timeout_ms": { "type": "integer", "exclusiveMinimum": 0, "maximum": 10000 },
+        "poll_interval_ms": { "type": "integer", "exclusiveMinimum": 0, "maximum": 60000 },
+        "failure_threshold": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "registers": { "$ref": "#/$defs/modbus_registers" },
+        "fault_texts": {
+          "type": "object",
+          "patternProperties": { "^[0-9]+$": { "type": "string", "minLength": 1, "maxLength": 160 } },
+          "minProperties": 1,
+          "additionalProperties": false
+        }
+      },
+      "required": ["transport", "slave_id", "timeout_ms", "poll_interval_ms", "failure_threshold", "registers", "fault_texts"],
+      "additionalProperties": false,
+      "if": { "properties": { "transport": { "const": "rtu" } }, "required": ["transport"] },
+      "then": { "required": ["device", "baudrate", "parity", "slave_id"] }
     }
   }
 }

@@ -82,6 +82,54 @@ pwm_channel = 0 # TODO: Analogausgang/HostMot2-Kanal
 enable_gpio = 7 # TODO: Freigabepin
 invert_enable = false # TODO: Pegel prüfen
 
+# S3a-AC-Servo: reine Telemetrie über RS485/CN3, keine Modbus-Steuerbefehle.
+# Alle Werte einschließlich Registeradressen sind eine Vorlage und müssen
+# gegen das S3a-Handbuch und die reale Parametrierung geprüft werden.
+[spindle.modbus]
+transport = "rtu"
+device = "/dev/serial/by-id/TODO-s3a-usb-rs485" # TODO: stabilen by-id-Pfad eintragen
+baudrate = 9600 # TODO: gegen Handbuch prüfen
+parity = "E" # TODO: gegen Handbuch prüfen
+slave_id = 1 # TODO: gegen Handbuch prüfen
+timeout_ms = 250 # TODO: gegen Handbuch prüfen
+poll_interval_ms = 200 # TODO: gegen Handbuch prüfen
+failure_threshold = 3 # TODO: gegen Handbuch prüfen
+
+[spindle.modbus.registers.rpm_actual]
+address = 0 # TODO: gegen Handbuch prüfen; keine S3a-Registeradresse behauptet
+data_type = "int16" # TODO: gegen Handbuch prüfen
+scale = 1.0 # TODO: gegen Handbuch prüfen
+unit = "rpm"
+byte_order = "big" # TODO: gegen Handbuch prüfen
+word_order = "big" # TODO: gegen Handbuch prüfen
+
+[spindle.modbus.registers.current_a]
+address = 0 # TODO: gegen Handbuch prüfen; keine S3a-Registeradresse behauptet
+data_type = "int16" # TODO: gegen Handbuch prüfen
+scale = 1.0 # TODO: gegen Handbuch prüfen
+unit = "A"
+byte_order = "big" # TODO: gegen Handbuch prüfen
+word_order = "big" # TODO: gegen Handbuch prüfen
+
+[spindle.modbus.registers.temp_c]
+address = 0 # TODO: gegen Handbuch prüfen; keine S3a-Registeradresse behauptet
+data_type = "int16" # TODO: gegen Handbuch prüfen
+scale = 1.0 # TODO: gegen Handbuch prüfen
+unit = "C"
+byte_order = "big" # TODO: gegen Handbuch prüfen
+word_order = "big" # TODO: gegen Handbuch prüfen
+
+[spindle.modbus.registers.drive_fault]
+address = 0 # TODO: gegen Handbuch prüfen; keine S3a-Registeradresse behauptet
+data_type = "uint16" # TODO: gegen Handbuch prüfen
+scale = 1.0 # TODO: gegen Handbuch prüfen
+unit = "code"
+byte_order = "big" # TODO: gegen Handbuch prüfen
+word_order = "big" # TODO: gegen Handbuch prüfen
+
+[spindle.modbus.fault_texts]
+"0" = "Kein Umrichterfehler" # TODO: gegen Handbuch prüfen
+
 [custom_hal]
 # Zusätzliche geprüfte, maschinenspezifische HAL-Zeilen kommen ausschließlich
 # hierher und werden nach der generierten Verdrahtung angehängt.

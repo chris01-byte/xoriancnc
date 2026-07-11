@@ -69,10 +69,32 @@
             "rpm_set": { "type": "number", "minimum": 0 },
             "rpm_actual": {
               "type": ["number", "null"],
-              "description": "null, wenn keine Drehzahlrückmeldung vorhanden ist."
+              "description": "Gemessene Ist-Drehzahl der Spindel in U/min; null ohne bisherige Telemetrie."
+            },
+            "current_a": {
+              "type": ["number", "null"],
+              "description": "Gemessener Motorstrom in A; null ohne bisherige Telemetrie."
+            },
+            "temp_c": {
+              "type": ["number", "null"],
+              "description": "Gemessene Umrichtertemperatur in °C; null ohne bisherige Telemetrie."
+            },
+            "drive_fault": {
+              "type": "object",
+              "description": "Umrichterfehler aus der profildefinierten Registerkarte. Kein Sicherheitskanal.",
+              "properties": {
+                "code": { "type": ["integer", "null"], "minimum": 0 },
+                "text": { "type": ["string", "null"] }
+              },
+              "required": ["code", "text"],
+              "additionalProperties": false
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "true nach der profildefinierten Zahl aufeinanderfolgender fehlgeschlagener Modbus-Abfragen; Werte sind dann nur der letzte bekannte Stand."
             }
           },
-          "required": ["direction", "rpm_set", "rpm_actual"],
+          "required": ["direction", "rpm_set", "rpm_actual", "current_a", "temp_c", "drive_fault", "stale"],
           "additionalProperties": false
         },
         "program": {
@@ -128,9 +150,10 @@
           "properties": {
             "service": { "enum": ["connected", "disconnected"] },
             "linuxcnc": { "enum": ["connected", "disconnected", "error"] },
-            "hostmot2": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] }
+            "hostmot2": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] },
+            "modbus": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] }
           },
-          "required": ["service", "linuxcnc", "hostmot2"],
+          "required": ["service", "linuxcnc", "hostmot2", "modbus"],
           "additionalProperties": false
         }
       },
