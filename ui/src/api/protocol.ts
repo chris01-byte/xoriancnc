@@ -15,6 +15,7 @@ export type ProgramState = 'none' | 'loaded' | 'running' | 'paused' | 'tool_chan
 export type DroMode = 'machine' | 'work' | 'dtg';
 export type ToolType = (typeof toolTypes)[number];
 export type LinkState = 'connected' | 'disconnected' | 'error' | 'sim' | 'not_configured';
+export type AccessRole = 'observer' | 'operator';
 
 export interface AxisLimitState {
   min: boolean;
@@ -120,6 +121,10 @@ export interface StatusData {
     hostmot2: LinkState;
     modbus: LinkState;
   };
+  access: {
+    role: AccessRole;
+    lan_enabled: boolean;
+  };
 }
 
 export type StatusPatch = Partial<StatusData>;
@@ -202,7 +207,17 @@ export interface ApiEvent {
   timestamp: string;
 }
 
-export type ServerMessage = StatusMessage | CommandResponse | ApiEvent;
+export interface AccessResponse {
+  v: 1;
+  type: 'access.response';
+  id: string;
+  status: 'accepted' | 'rejected';
+  role?: AccessRole;
+  access_token?: string;
+  reason?: string;
+}
+
+export type ServerMessage = StatusMessage | CommandResponse | ApiEvent | AccessResponse;
 
 export function parseServerMessage(raw: string): ServerMessage | null {
   try {
@@ -225,6 +240,9 @@ export function parseServerDocument(document: unknown): ServerMessage | null {
   }
   if (document.type === 'event') {
     return parseEvent(document);
+  }
+  if (document.type === 'access.response') {
+    return parseAccessResponse(document);
   }
   return null;
 }
@@ -298,6 +316,36 @@ function parseEvent(document: Record<string, unknown>): ApiEvent | null {
   };
 }
 
+function parseAccessResponse(document: Record<string, unknown>): AccessResponse | null {
+  if (typeof document.id !== 'string') return null;
+  if (document.status === 'accepted') {
+    if (
+      !isOneOf(document.role, ['observer', 'operator']) ||
+      typeof document.access_token !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      v: 1,
+      type: 'access.response',
+      id: document.id,
+      status: 'accepted',
+      role: document.role,
+      access_token: document.access_token,
+    };
+  }
+  if (document.status === 'rejected' && typeof document.reason === 'string') {
+    return {
+      v: 1,
+      type: 'access.response',
+      id: document.id,
+      status: 'rejected',
+      reason: document.reason,
+    };
+  }
+  return null;
+}
+
 function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null {
   const patch: StatusPatch = {};
   if ('machine_state' in document) {
@@ -366,6 +414,10 @@ function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null
     if (!isLink(document.link)) return null;
     patch.link = document.link;
   }
+  if ('access' in document) {
+    if (!isAccess(document.access)) return null;
+    patch.access = document.access;
+  }
   return patch;
 }
 
@@ -386,7 +438,8 @@ function isStatusData(value: StatusPatch): value is StatusData {
     value.active_mcodes !== undefined &&
     value.feed_rate_set !== undefined &&
     value.io !== undefined &&
-    value.link !== undefined
+    value.link !== undefined &&
+    value.access !== undefined
   );
 }
 
@@ -455,6 +508,14 @@ function isProgram(value: unknown): value is StatusData['program'] {
     (value.remaining_seconds === null ||
       (isNumber(value.remaining_seconds) && value.remaining_seconds >= 0)) &&
     typeof value.remaining_paused === 'boolean'
+  );
+}
+
+function isAccess(value: unknown): value is StatusData['access'] {
+  return (
+    isRecord(value) &&
+    isOneOf(value.role, ['observer', 'operator']) &&
+    typeof value.lan_enabled === 'boolean'
   );
 }
 

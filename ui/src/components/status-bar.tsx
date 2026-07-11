@@ -8,10 +8,11 @@ interface StatusBarProps {
   availability: SetupActionAvailability;
   state: MachineStoreState;
   onOverride: (target: 'feed' | 'rapid' | 'spindle', value: number) => Promise<CommandResponse>;
+  readOnly?: boolean;
 }
 
 /** Dauerhafter Rahmen mit Service-Status und bedienbaren Override-Werten. */
-export function StatusBar({ availability, state, onOverride }: StatusBarProps) {
+export function StatusBar({ availability, state, onOverride, readOnly = false }: StatusBarProps) {
   const { status } = state;
   const connectionText = de.connection[state.connection];
   const hasInterruptedConnection =
@@ -29,6 +30,9 @@ export function StatusBar({ availability, state, onOverride }: StatusBarProps) {
       ) : null}
       {status?.program.dry_run ? (
         <strong className="status-bar__dry-run">{de.status.dryRun}</strong>
+      ) : null}
+      {status?.access.role === 'observer' ? (
+        <strong className="status-bar__observer">{de.access.observer}</strong>
       ) : null}
       <div className="status-bar__facts">
         <StatusFact
@@ -68,11 +72,13 @@ export function StatusBar({ availability, state, onOverride }: StatusBarProps) {
           value={status ? formatHomedAxes(status.homed) : de.common.unknown}
         />
       </div>
-      <OverrideControls
-        disabled={!availability.override}
-        onSet={onOverride}
-        overrides={status?.overrides ?? null}
-      />
+      {readOnly ? null : (
+        <OverrideControls
+          disabled={!availability.override}
+          onSet={onOverride}
+          overrides={status?.overrides ?? null}
+        />
+      )}
     </header>
   );
 }

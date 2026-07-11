@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from api.access import LanAccessError, LanAccessPolicy, load_lan_access_config
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import MachineProfile, ProfileValidationError, load_profile
@@ -33,11 +34,15 @@ async def run_service(
     continuous_jog_timeout_seconds: float = 1.0,
     runtime_directory: Path | None = None,
     ui_directory: Path | None = None,
+    lan_access_config_path: Path = Path("/etc/xoriancnc/lan-access.toml"),
 ) -> None:
     """Starte LinuxCNC, API und das gebaute UI auf dem gemeinsamen lokalen Port."""
     profile_store = ProfileStore()
     active_name = profile_store.initialize(profile_path)
     profile = load_profile(profile_store.path_for(active_name))
+    access_policy = LanAccessPolicy(
+        load_lan_access_config(profile.network.bind_address, lan_access_config_path)
+    )
     selected_ui_directory = _resolve_ui_directory(ui_directory)
     schema_validator = ApiSchemaValidator()
     program_store = ProgramStore()
@@ -57,6 +62,7 @@ async def run_service(
         program_store=program_store,
         preview_provider=supervisor.preview,
         profile_manager=profile_manager,
+        access_policy=access_policy,
         host=profile.network.bind_address,
         static_directory=selected_ui_directory,
     )
@@ -102,6 +108,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         help="Directory containing the production UI build (default: ui/dist).",
     )
+    parser.add_argument(
+        "--lan-access-config",
+        type=Path,
+        default=Path("/etc/xoriancnc/lan-access.toml"),
+        help="Local scrypt PIN configuration required only for a non-local bind address.",
+    )
     arguments = parser.parse_args(argv)
     try:
         if arguments.generate_only:
@@ -113,11 +125,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 arguments.jog_timeout_seconds,
                 arguments.runtime_directory,
                 arguments.ui_directory,
+                arguments.lan_access_config,
             )
         )
     except (
         ProfileStoreError,
         ProfileValidationError,
+        LanAccessError,
         SimulatorRuntimeError,
         ToolTableError,
     ) as error:

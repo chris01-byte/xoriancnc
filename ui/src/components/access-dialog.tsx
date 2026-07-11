@@ -1,0 +1,66 @@
+import { useState } from 'react';
+
+import type { AccessResponse, AccessRole } from '../api/protocol';
+import { de } from '../i18n/de';
+import { TouchButton } from './touch-button';
+
+interface AccessDialogProps {
+  onAuthenticate: (role: AccessRole, pin: string) => Promise<AccessResponse>;
+}
+
+/** LAN-Anmeldung, die den PIN ausschließlich an den WebSocket-Handshake gibt. */
+export function AccessDialog({ onAuthenticate }: AccessDialogProps) {
+  const [role, setRole] = useState<AccessRole>('observer');
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  const submit = () => {
+    if (pin.length === 0 || pending) return;
+    setPending(true);
+    setError(null);
+    void onAuthenticate(role, pin)
+      .then((response) => {
+        setPin('');
+        if (response.status === 'rejected') setError(de.access.invalidPin);
+      })
+      .catch(() => setError(de.access.failed))
+      .finally(() => setPending(false));
+  };
+
+  return (
+    <section aria-label={de.access.title} className="access-dialog" role="dialog">
+      <h1>{de.access.title}</h1>
+      <p>{de.access.text}</p>
+      <fieldset>
+        <legend>{de.access.role}</legend>
+        <label>
+          <input checked={role === 'observer'} onChange={() => setRole('observer')} type="radio" />
+          {de.access.observer}
+        </label>
+        <label>
+          <input checked={role === 'operator'} onChange={() => setRole('operator')} type="radio" />
+          {de.access.operator}
+        </label>
+      </fieldset>
+      <label>
+        <span>{de.access.pin}</span>
+        <input
+          autoComplete="current-password"
+          inputMode="numeric"
+          onChange={(event) => setPin(event.currentTarget.value)}
+          type="password"
+          value={pin}
+        />
+      </label>
+      {error === null ? null : (
+        <p className="view-error" role="alert">
+          {error}
+        </p>
+      )}
+      <TouchButton disabled={pin.length === 0 || pending} onClick={submit} tone="primary">
+        {de.access.submit}
+      </TouchButton>
+    </section>
+  );
+}

@@ -59,6 +59,18 @@ export const de = {
     unhomedAxis: '{axis}: nicht referenziert',
     dryRun: 'PROBELAUF',
   },
+  access: {
+    title: 'LAN-Anmeldung',
+    text: 'Rolle wählen und PIN eingeben. Die Freigabe ersetzt keine sichere Netztrennung.',
+    role: 'Rolle',
+    observer: 'Beobachten',
+    operator: 'Bedienen',
+    pin: 'PIN',
+    submit: 'Anmelden',
+    invalidPin: 'PIN wurde nicht akzeptiert. Der nächste Versuch wird verzögert.',
+    failed: 'Anmeldung nicht möglich.',
+    observerHint: 'Beobachten: Status und Vorschau, keine Bedienung.',
+  },
   setup: {
     title: 'Einrichten',
     power: 'Maschine',

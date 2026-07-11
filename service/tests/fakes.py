@@ -40,7 +40,7 @@ class FakeMachineControl:
         return self.state
 
     def snapshot(self) -> dict[str, object]:
-        """Liefere einen vollständigen, API-gültigen Status für Statusquellen-Tests."""
+        """Liefere einen vollständigen Rohstatus vor dem verbindungsspezifischen Zugriff."""
         state = self.state
         position = {
             "x": float(state.position["x"]),

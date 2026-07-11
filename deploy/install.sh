@@ -150,6 +150,7 @@ fi
 run usermod -aG realtime,dialout,video,render "$service_user"
 run install -d -o "$service_user" -g "$service_user" /var/lib/xoriancnc
 run install -d -o "$service_user" -g "$service_user" /var/lib/xoriancnc/chromium
+run install -d -m 0750 -o "$service_user" -g "$service_user" /etc/xoriancnc
 run chown -R "$service_user:$service_user" "$repository_root"
 run runuser -u "$service_user" -- python3 -m venv --system-site-packages "$repository_root/.venv"
 run runuser -u "$service_user" -- "$repository_root/.venv/bin/python" -m pip install --upgrade "$repository_root/service"

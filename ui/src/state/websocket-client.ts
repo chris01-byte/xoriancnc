@@ -1,5 +1,7 @@
 import {
   parseServerMessage,
+  type AccessResponse,
+  type AccessRole,
   type CommandAction,
   type CommandParams,
   type CommandRequest,
@@ -50,10 +52,15 @@ export class MachineWebSocketClient {
     string,
     { resolve: (response: CommandResponse) => void; reject: (error: ConnectionLostError) => void }
   >();
+  private readonly pendingAccess = new Map<
+    string,
+    { resolve: (response: AccessResponse) => void; reject: (error: ConnectionLostError) => void }
+  >();
   private socket: WebSocketLike | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private shouldReconnect = false;
   private fallbackId = 0;
+  private accessTokenValue: string | null = null;
 
   public constructor(options: MachineWebSocketClientOptions) {
     this.store = options.store;
@@ -75,6 +82,7 @@ export class MachineWebSocketClient {
     this.shouldReconnect = false;
     this.clearReconnectTimer();
     this.rejectPending();
+    this.accessTokenValue = null;
     if (this.socket === null) {
       this.store.markSocketClosed();
       return;
@@ -102,6 +110,33 @@ export class MachineWebSocketClient {
         this.socket?.send(JSON.stringify(request));
       } catch {
         this.pending.delete(request.id);
+        reject(new ConnectionLostError());
+      }
+    });
+  }
+
+  public get accessToken(): string | null {
+    return this.accessTokenValue;
+  }
+
+  /** Meldet eine bewusst gewählte LAN-Rolle an, bevor Statusdaten eintreffen. */
+  public authenticate(role: AccessRole, pin: string): Promise<AccessResponse> {
+    if (this.socket?.readyState !== socketOpen) {
+      return Promise.reject(new ConnectionLostError());
+    }
+    const request = {
+      v: 1 as const,
+      type: 'access.authenticate' as const,
+      id: this.idFactory(),
+      role,
+      pin,
+    };
+    return new Promise<AccessResponse>((resolve, reject) => {
+      this.pendingAccess.set(request.id, { resolve, reject });
+      try {
+        this.socket?.send(JSON.stringify(request));
+      } catch {
+        this.pendingAccess.delete(request.id);
         reject(new ConnectionLostError());
       }
     });
@@ -141,6 +176,16 @@ export class MachineWebSocketClient {
       this.store.recordEvent(message);
       return;
     }
+    if (message.type === 'access.response') {
+      const pending = this.pendingAccess.get(message.id);
+      if (pending === undefined) return;
+      this.pendingAccess.delete(message.id);
+      if (message.status === 'accepted' && message.access_token !== undefined) {
+        this.accessTokenValue = message.access_token;
+      }
+      pending.resolve(message);
+      return;
+    }
     const pending = this.pending.get(message.id);
     if (pending === undefined) {
       return;
@@ -166,6 +211,7 @@ export class MachineWebSocketClient {
     }
     this.socket = null;
     this.rejectPending();
+    this.accessTokenValue = null;
     this.store.markSocketClosed();
     if (this.shouldReconnect) {
       this.scheduleReconnect();
@@ -194,6 +240,10 @@ export class MachineWebSocketClient {
       pending.reject(new ConnectionLostError());
     }
     this.pending.clear();
+    for (const pending of this.pendingAccess.values()) {
+      pending.reject(new ConnectionLostError());
+    }
+    this.pendingAccess.clear();
   }
 
   private nextFallbackId(): string {

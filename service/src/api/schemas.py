@@ -40,6 +40,14 @@ class ApiSchemaValidator:
         """Validiere eine Service-zu-UI-Kommandoantwort gegen genau die Antwortform."""
         self._validate_definition(document, "command.schema.json", "response")
 
+    def validate_access_request(self, document: object) -> None:
+        """Validiere eine LAN-Anmeldung vor jeder Status- oder Kommandofreigabe."""
+        self._validate_definition(document, "access.schema.json", "request")
+
+    def validate_access_response(self, document: object) -> None:
+        """Validiere die service-seitige Rollenentscheidung einer LAN-Anmeldung."""
+        self._validate_definition(document, "access.schema.json", "response")
+
     def validate_event(self, document: object) -> None:
         """Validiere ein asynchrones Service-zu-UI-Ereignis."""
         self._validate(document, "event.schema.json")

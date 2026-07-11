@@ -14,7 +14,7 @@ import inspect
 import json
 import math
 import uuid
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +22,7 @@ from typing import Protocol
 
 from aiohttp import WSMsgType, web
 
+from api.access import AccessRole, LanAccessPolicy
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from core.profile_manager import ProfileStoreError
 
@@ -128,6 +129,10 @@ class _ClientSession:
     identifier: str
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     ready: bool = False
+    role: AccessRole | None = None
+    access_token: str | None = None
+    peer: str | None = None
+    status_task: asyncio.Task[None] | None = None
 
 
 class StatusWebSocketServer:
@@ -142,6 +147,8 @@ class StatusWebSocketServer:
         program_store: ProgramStore | None = None,
         preview_provider: PreviewProvider | None = None,
         profile_manager: ProfileManager | None = None,
+        access_policy: LanAccessPolicy | None = None,
+        peer_resolver: Callable[[web.Request], str | None] | None = None,
         host: str = "127.0.0.1",
         port: int = 8400,
         rate_hz: float = 10.0,
@@ -160,6 +167,8 @@ class StatusWebSocketServer:
         self._program_store = program_store
         self._preview_provider = preview_provider
         self._profile_manager = profile_manager
+        self._access_policy = access_policy or LanAccessPolicy(None)
+        self._peer_resolver = peer_resolver or (lambda request: request.remote)
         self._host = host
         self._port = port
         self._static_directory = _validated_static_directory(static_directory)
@@ -271,28 +280,32 @@ class StatusWebSocketServer:
     async def _handle_connection(self, request: web.Request) -> web.StreamResponse:
         websocket = web.WebSocketResponse(autoping=True)
         await websocket.prepare(request)
-        session = _ClientSession(websocket=websocket, identifier=uuid.uuid4().hex)
+        peer = self._peer_resolver(request)
+        access_token = request.headers.get("X-Xorian-Access")
+        session = _ClientSession(
+            websocket=websocket,
+            identifier=uuid.uuid4().hex,
+            peer=peer,
+            role=self._access_policy.initial_role(peer, access_token),
+            access_token=access_token,
+        )
         self._sessions.add(session)
-        status_task: asyncio.Task[None] | None = None
         try:
-            previous_data = await self._send_initial_status(session)
-            await self._send_pending_events(session)
-            session.ready = True
-            status_task = asyncio.create_task(
-                self._stream_status(session, previous_data, sequence=1)
-            )
+            if session.role is not None:
+                await self._activate_session(session)
             await self._receive_commands(session)
         except SchemaValidationError:
             await websocket.close(code=1011, message=b"Service produced an invalid message")
         finally:
-            await _cancel_task(status_task)
+            await _cancel_task(session.status_task)
+            self._access_policy.revoke(session.access_token)
             if self._command_handler is not None:
                 await self._command_handler.client_disconnected(session.identifier)
             self._sessions.discard(session)
         return websocket
 
     async def _send_initial_status(self, session: _ClientSession) -> dict[str, object]:
-        current_data = self._source.snapshot()
+        current_data = self._status_for_session(session)
         message = {
             "v": 1,
             "type": "status",
@@ -303,6 +316,23 @@ class StatusWebSocketServer:
         self._schema_validator.validate_status(message)
         await self._send_json(session, message)
         return copy.deepcopy(current_data)
+
+    async def _activate_session(self, session: _ClientSession) -> None:
+        """Beginne erst nach einer bestimmten Rolle mit dem Status-Stream."""
+        previous_data = await self._send_initial_status(session)
+        await self._send_pending_events(session)
+        session.ready = True
+        session.status_task = asyncio.create_task(
+            self._stream_status(session, previous_data, sequence=1)
+        )
+
+    def _status_for_session(self, session: _ClientSession) -> dict[str, object]:
+        role = session.role
+        if role is None:
+            raise RuntimeError("Unauthenticated session has no status role.")
+        data = dict(self._source.snapshot())
+        data["access"] = {"role": role, "lan_enabled": self._access_policy.lan_enabled}
+        return data
 
     async def _send_pending_events(self, session: _ClientSession) -> None:
         """Liefere offene quittierbare Ereignisse auch nach einem UI-Reload erneut."""
@@ -333,7 +363,7 @@ class StatusWebSocketServer:
                     continue
                 except TimeoutError:
                     pass
-                current_data = self._source.snapshot()
+                current_data = self._status_for_session(session)
                 full_message = {
                     "v": 1,
                     "type": "status",
@@ -369,6 +399,9 @@ class StatusWebSocketServer:
                 if not isinstance(message, Mapping):
                     await session.websocket.close(code=1008, message=b"Expected a command object")
                     return
+                if message.get("type") == "access.authenticate":
+                    await self._authenticate_session(session, message)
+                    continue
                 command_id = _valid_message_id(message)
                 if command_id is None:
                     await session.websocket.close(code=1008, message=b"Command id is required")
@@ -378,13 +411,56 @@ class StatusWebSocketServer:
                 except SchemaValidationError:
                     await self._send_json(session, _invalid_params_response(command_id))
                     continue
-                response = await self._execute_command(message, session.identifier, command_id)
+                if session.role != "operator":
+                    # SAFETY: Observer and unauthenticated LAN connections can
+                    # never enter the command handler, even with handcrafted frames.
+                    response = _rejected_response(
+                        command_id, "forbidden", "Diese Verbindung darf nicht bedienen."
+                    )
+                else:
+                    response = await self._execute_command(message, session.identifier, command_id)
                 self._schema_validator.validate_command_response(response)
                 await self._send_json(session, response)
                 continue
             if inbound.type is WSMsgType.BINARY:
                 await session.websocket.close(code=1003, message=b"Expected a JSON text frame")
             return
+
+    async def _authenticate_session(
+        self, session: _ClientSession, message: Mapping[str, object]
+    ) -> None:
+        """Verarbeite die einzige nicht-maschinelle WebSocket-Nachricht vor Status."""
+        message_id = _valid_message_id(message)
+        if message_id is None:
+            await session.websocket.close(code=1008, message=b"Authentication id is required")
+            return
+        try:
+            self._schema_validator.validate_access_request(message)
+        except SchemaValidationError:
+            response = _access_response(message_id, accepted=False, reason="internal_error")
+            self._schema_validator.validate_access_response(response)
+            await self._send_json(session, response)
+            return
+        role = message["role"]
+        pin = message["pin"]
+        if role not in {"observer", "operator"} or not isinstance(pin, str):
+            response = _access_response(message_id, accepted=False, reason="internal_error")
+        else:
+            result = await self._access_policy.authenticate(session.peer, role, pin)
+            response = _access_response(
+                message_id,
+                accepted=result.accepted,
+                role=result.role,
+                token=result.token,
+                reason=result.reason,
+            )
+            if result.accepted:
+                session.role = result.role
+                session.access_token = result.token
+        self._schema_validator.validate_access_response(response)
+        await self._send_json(session, response)
+        if session.role is not None and not session.ready:
+            await self._activate_session(session)
 
     async def _execute_command(
         self,
@@ -463,7 +539,9 @@ class StatusWebSocketServer:
                 await session.websocket.send_str(payload)
 
     async def _list_programs(self, request: web.Request) -> web.Response:
-        del request
+        denied = self._require_program_access(request, operator=False)
+        if denied is not None:
+            return denied
         store = self._require_program_store()
         if isinstance(store, web.Response):
             return store
@@ -483,7 +561,9 @@ class StatusWebSocketServer:
         return web.json_response(document, status=200 if document["service"] == "ready" else 503)
 
     async def _list_profiles(self, request: web.Request) -> web.Response:
-        del request
+        denied = self._require_profile_access(request)
+        if denied is not None:
+            return denied
         manager = self._require_profile_manager()
         if isinstance(manager, web.Response):
             return manager
@@ -496,6 +576,9 @@ class StatusWebSocketServer:
         return web.json_response(document)
 
     async def _get_profile(self, request: web.Request) -> web.Response:
+        denied = self._require_profile_access(request)
+        if denied is not None:
+            return denied
         manager = self._require_profile_manager()
         if isinstance(manager, web.Response):
             return manager
@@ -506,6 +589,9 @@ class StatusWebSocketServer:
         return web.Response(text=text, content_type="text/plain", charset="utf-8")
 
     async def _put_profile(self, request: web.Request) -> web.Response:
+        denied = self._require_profile_access(request)
+        if denied is not None:
+            return denied
         manager = self._require_profile_manager()
         if isinstance(manager, web.Response):
             return manager
@@ -540,6 +626,9 @@ class StatusWebSocketServer:
         return web.json_response(document)
 
     async def _validate_profile(self, request: web.Request) -> web.Response:
+        denied = self._require_profile_access(request)
+        if denied is not None:
+            return denied
         manager = self._require_profile_manager()
         if isinstance(manager, web.Response):
             return manager
@@ -552,6 +641,9 @@ class StatusWebSocketServer:
         return web.json_response(document)
 
     async def _activate_profile(self, request: web.Request) -> web.Response:
+        denied = self._require_profile_access(request)
+        if denied is not None:
+            return denied
         manager = self._require_profile_manager()
         if isinstance(manager, web.Response):
             return manager
@@ -565,6 +657,9 @@ class StatusWebSocketServer:
         return web.json_response(document, status=status)
 
     async def _detect_controller(self, request: web.Request) -> web.Response:
+        denied = self._require_profile_access(request)
+        if denied is not None:
+            return denied
         manager = self._require_profile_manager()
         if isinstance(manager, web.Response):
             return manager
@@ -624,6 +719,9 @@ class StatusWebSocketServer:
         }
 
     async def _put_program(self, request: web.Request) -> web.Response:
+        denied = self._require_program_access(request, operator=True)
+        if denied is not None:
+            return denied
         store = self._require_program_store()
         if isinstance(store, web.Response):
             return store
@@ -668,6 +766,9 @@ class StatusWebSocketServer:
         return web.json_response(document, status=201)
 
     async def _get_program(self, request: web.Request) -> web.Response:
+        denied = self._require_program_access(request, operator=False)
+        if denied is not None:
+            return denied
         store = self._require_program_store()
         if isinstance(store, web.Response):
             return store
@@ -678,6 +779,9 @@ class StatusWebSocketServer:
         return web.Response(text=text, content_type="text/plain", charset="utf-8")
 
     async def _delete_program(self, request: web.Request) -> web.Response:
+        denied = self._require_program_access(request, operator=True)
+        if denied is not None:
+            return denied
         store = self._require_program_store()
         if isinstance(store, web.Response):
             return store
@@ -688,6 +792,9 @@ class StatusWebSocketServer:
         return web.Response(status=204)
 
     async def _get_preview(self, request: web.Request) -> web.Response:
+        denied = self._require_program_access(request, operator=False)
+        if denied is not None:
+            return denied
         store = self._require_program_store()
         if isinstance(store, web.Response):
             return store
@@ -725,6 +832,30 @@ class StatusWebSocketServer:
                 "internal_error", "Die Programmablage ist nicht verfügbar.", status=503
             )
         return self._program_store
+
+    def _request_role(self, request: web.Request) -> AccessRole | None:
+        return self._access_policy.initial_role(
+            self._peer_resolver(request), request.headers.get("X-Xorian-Access")
+        )
+
+    def _require_program_access(
+        self, request: web.Request, *, operator: bool
+    ) -> web.Response | None:
+        role = self._request_role(request)
+        if role is None or (operator and role != "operator"):
+            return self._http_error(
+                "forbidden",
+                "Diese Verbindung darf diese Programmoperation nicht ausführen.",
+                status=403,
+            )
+        return None
+
+    def _require_profile_access(self, request: web.Request) -> web.Response | None:
+        if self._request_role(request) != "operator":
+            return self._profile_error(
+                "forbidden", "Diese Verbindung darf keine Profile bedienen.", status=403
+            )
+        return None
 
     def _require_profile_manager(self) -> ProfileManager | web.Response:
         if self._profile_manager is None:
@@ -944,6 +1075,31 @@ def _rejected_response(command_id: str, reason: str, message: str) -> dict[str, 
         "reason": reason,
         "message": message,
     }
+
+
+def _access_response(
+    message_id: str,
+    *,
+    accepted: bool,
+    role: AccessRole | None = None,
+    token: str | None = None,
+    reason: str | None = None,
+) -> dict[str, object]:
+    """Erzeuge eine PIN-freie Antwort des LAN-Anmeldehandshakes."""
+    response: dict[str, object] = {
+        "v": 1,
+        "type": "access.response",
+        "id": message_id,
+        "status": "accepted" if accepted else "rejected",
+    }
+    if accepted:
+        if role is None or token is None:
+            raise ValueError("Accepted access response requires role and token.")
+        response["role"] = role
+        response["access_token"] = token
+    else:
+        response["reason"] = reason or "internal_error"
+    return response
 
 
 def _error_event(message: str) -> dict[str, object]:

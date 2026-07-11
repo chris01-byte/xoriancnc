@@ -72,17 +72,19 @@ export class ProgramApiError extends Error {
 export interface CreateProgramApiOptions {
   baseUrl?: string;
   fetchFn?: typeof fetch;
+  accessToken?: () => string | null;
 }
 
 /** Erzeugt einen Client für `/api/v1` auf dem Machine-Service. */
 export function createProgramApi(options: CreateProgramApiOptions = {}): ProgramApi {
   const baseUrl = (options.baseUrl ?? serviceHttpBaseUrl()).replace(/\/$/, '');
   const fetchFn = options.fetchFn ?? fetch;
+  const accessToken = options.accessToken;
   const programsUrl = `${baseUrl}/api/v1/programs`;
 
   return {
     async list(signal) {
-      const response = await request(fetchFn, programsUrl, { signal });
+      const response = await request(fetchFn, programsUrl, withAccess({ signal }, accessToken));
       const document = await jsonDocument(response);
       if (!isProgramList(document)) {
         throw invalidResponse(response.status);
@@ -90,12 +92,19 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
       return document.programs;
     },
     async upload(name, content, signal) {
-      const response = await request(fetchFn, programUrl(programsUrl, name), {
-        method: 'PUT',
-        headers: { 'content-type': 'text/plain; charset=utf-8' },
-        body: content,
-        signal,
-      });
+      const response = await request(
+        fetchFn,
+        programUrl(programsUrl, name),
+        withAccess(
+          {
+            method: 'PUT',
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+            body: content,
+            signal,
+          },
+          accessToken,
+        ),
+      );
       const document = await jsonDocument(response);
       if (!isProgramUpload(document)) {
         throw invalidResponse(response.status);
@@ -103,11 +112,19 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
       return document.program;
     },
     async read(name, signal) {
-      const response = await request(fetchFn, programUrl(programsUrl, name), { signal });
+      const response = await request(
+        fetchFn,
+        programUrl(programsUrl, name),
+        withAccess({ signal }, accessToken),
+      );
       return response.text();
     },
     async remove(name, signal) {
-      await request(fetchFn, programUrl(programsUrl, name), { method: 'DELETE', signal });
+      await request(
+        fetchFn,
+        programUrl(programsUrl, name),
+        withAccess({ method: 'DELETE', signal }, accessToken),
+      );
     },
     async preview(name, previewOptions = {}) {
       const url = new URL(`${programUrl(programsUrl, name)}/preview`, window.location.origin);
@@ -117,9 +134,16 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
       if (previewOptions.dryRun === true) {
         url.searchParams.set('dry_run', 'true');
       }
-      const response = await request(fetchFn, relativeOrAbsoluteUrl(url, programsUrl), {
-        signal: previewOptions.signal,
-      });
+      const response = await request(
+        fetchFn,
+        relativeOrAbsoluteUrl(url, programsUrl),
+        withAccess(
+          {
+            signal: previewOptions.signal,
+          },
+          accessToken,
+        ),
+      );
       const document = await jsonDocument(response);
       if (!isProgramPreview(document)) {
         throw invalidResponse(response.status);
@@ -144,6 +168,16 @@ function programUrl(programsUrl: string, name: string): string {
 
 function relativeOrAbsoluteUrl(url: URL, programsUrl: string): string {
   return programsUrl.startsWith('/') ? `${url.pathname}${url.search}` : url.toString();
+}
+
+function withAccess(
+  init: RequestInit,
+  accessToken: (() => string | null) | undefined,
+): RequestInit {
+  const token = accessToken?.();
+  return token === null || token === undefined
+    ? init
+    : { ...init, headers: { ...init.headers, 'X-Xorian-Access': token } };
 }
 
 async function request(fetchFn: typeof fetch, url: string, init: RequestInit): Promise<Response> {

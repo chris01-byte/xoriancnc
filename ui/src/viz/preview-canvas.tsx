@@ -13,6 +13,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import type { ProgramPreview } from '../api/program-api';
 import { de } from '../i18n/de';
+import { previewTheme } from '../styles/theme';
 import { cameraFit, createPreviewGeometries, type PathProgress } from './preview-geometry';
 
 interface PreviewCanvasProps {
@@ -34,7 +35,7 @@ export function PreviewCanvas({ preview, currentLine }: PreviewCanvasProps) {
     }
 
     const scene = new Scene();
-    scene.background = new Color('#10161d');
+    scene.background = new Color(previewTheme.background);
     const renderer = new WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.domElement.className = 'preview-canvas__renderer';
@@ -129,10 +130,10 @@ function materialForPath(
 
 function pathColor(motion: 'rapid' | 'feed', progress: PathProgress): string {
   if (progress === 'completed') {
-    return motion === 'rapid' ? '#9d8040' : '#2dbf84';
+    return motion === 'rapid' ? previewTheme.rapidCompleted : previewTheme.feed;
   }
   if (progress === 'active') {
-    return '#f5d66d';
+    return previewTheme.active;
   }
-  return motion === 'rapid' ? '#68808f' : '#4d92b5';
+  return motion === 'rapid' ? previewTheme.rapid : previewTheme.remainingFeed;
 }
