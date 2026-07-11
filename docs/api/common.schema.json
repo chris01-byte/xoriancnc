@@ -64,6 +64,7 @@
         "limit_violation",
         "program_not_loaded",
         "wrong_program_state",
+        "forbidden",
         "invalid_params",
         "not_found",
         "profile_invalid",
