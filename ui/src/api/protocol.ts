@@ -49,8 +49,11 @@ export interface StatusData {
     name: string | null;
     line: number | null;
     total_lines: number | null;
+    progress: number | null;
     single_block: boolean;
   };
+  /** Kennzeichnet einen vom Service erneuerten Vorschau-Schnappschuss. */
+  preview_revision: number;
   active_gcodes: string[];
   active_mcodes: string[];
   feed_rate_set: number;
@@ -76,7 +79,13 @@ export type CommandAction =
   | 'wcs.set_active'
   | 'wcs.zero_axis'
   | 'mdi.execute'
-  | 'override.set';
+  | 'override.set'
+  | 'program.load'
+  | 'program.start'
+  | 'program.pause'
+  | 'program.resume'
+  | 'program.stop'
+  | 'program.set_single_block';
 
 export type CommandParams = Record<string, unknown>;
 
@@ -257,6 +266,12 @@ function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null
     if (!isProgram(document.program)) return null;
     patch.program = document.program;
   }
+  if ('preview_revision' in document) {
+    if (!Number.isInteger(document.preview_revision) || (document.preview_revision as number) < 0) {
+      return null;
+    }
+    patch.preview_revision = document.preview_revision as number;
+  }
   if ('active_gcodes' in document) {
     if (!isStringArray(document.active_gcodes)) return null;
     patch.active_gcodes = document.active_gcodes;
@@ -284,6 +299,7 @@ function isStatusData(value: StatusPatch): value is StatusData {
     value.overrides !== undefined &&
     value.spindle !== undefined &&
     value.program !== undefined &&
+    value.preview_revision !== undefined &&
     value.active_gcodes !== undefined &&
     value.active_mcodes !== undefined &&
     value.feed_rate_set !== undefined
@@ -338,9 +354,13 @@ function isProgram(value: unknown): value is StatusData['program'] {
     isRecord(value) &&
     isOneOf(value.state, ['none', 'loaded', 'running', 'paused']) &&
     (value.name === null || typeof value.name === 'string') &&
-    (value.line === null || (Number.isInteger(value.line) && (value.line as number) >= 0)) &&
+    (value.line === null || (Number.isInteger(value.line) && (value.line as number) >= 1)) &&
     (value.total_lines === null ||
-      (Number.isInteger(value.total_lines) && (value.total_lines as number) >= 0)) &&
+      (Number.isInteger(value.total_lines) && (value.total_lines as number) >= 1)) &&
+    (value.progress === null ||
+      (isNumber(value.progress) &&
+        (value.progress as number) >= 0 &&
+        (value.progress as number) <= 1)) &&
     typeof value.single_block === 'boolean'
   );
 }

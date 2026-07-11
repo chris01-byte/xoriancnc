@@ -5,12 +5,18 @@ import { EventPanel } from './components/event-panel';
 import { Navigation, type ViewId } from './components/navigation';
 import { StatusBar } from './components/status-bar';
 import { de } from './i18n/de';
-import { getSetupActionAvailability } from './state/action-availability';
+import { createProgramApi } from './api/program-api';
+import {
+  getProgramActionAvailability,
+  getSetupActionAvailability,
+} from './state/action-availability';
 import { MachineStore } from './state/machine-store';
 import { useMachineStore } from './state/use-machine-store';
 import { MachineWebSocketClient, serviceWebSocketUrl } from './state/websocket-client';
 import { type CommandSender } from './features/setup/use-continuous-jog';
 import { PlaceholderView } from './views/placeholder-view';
+import { ExecuteView } from './views/execute-view';
+import { ProgramView } from './views/program-view';
 import { SetupView } from './views/setup-view';
 
 /** Stellt den dauerhaften UI-Rahmen bereit und verbindet ihn mit dem Service. */
@@ -21,8 +27,10 @@ export function App() {
     [store],
   );
   const state = useMachineStore(store);
+  const programApi = useMemo(() => createProgramApi(), []);
   const [activeView, setActiveView] = useState<ViewId>('setup');
   const availability = getSetupActionAvailability(state);
+  const programAvailability = getProgramActionAvailability(state);
 
   useEffect(() => {
     client.connect();
@@ -49,6 +57,20 @@ export function App() {
           {activeView === 'setup' ? (
             <SetupView
               availability={availability}
+              sendCommand={sendCommand}
+              status={state.status}
+            />
+          ) : activeView === 'execute' ? (
+            <ExecuteView
+              api={programApi}
+              availability={programAvailability}
+              sendCommand={sendCommand}
+              status={state.status}
+            />
+          ) : activeView === 'program' ? (
+            <ProgramView
+              api={programApi}
+              availability={programAvailability}
               sendCommand={sendCommand}
               status={state.status}
             />
