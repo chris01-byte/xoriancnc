@@ -3,13 +3,13 @@
 Moderne, aufgeräumte CNC-Steuerungsoberfläche auf Basis des
 LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
-**Status: Meilenstein 7.** Der Machine-Service `xoriand` erzeugt eine
+**Status: Meilenstein 8.** Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
 validierten Status-Stream und nimmt über dieselbe WebSocket-Verbindung
 zustandsgeprüfte Kommandos entgegen. Er verwaltet Programme unter
 `~/.xoriancnc/programs/` und stellt serverseitig berechnete
-Vorschau-Geometrie bereit. Das React/Vite-Frontend in `ui/` enthält neben
-Statusrahmen, DRO und Einrichten nun Ausführen und Programmverwaltung.
+Vorschau-Geometrie bereit. Er liefert den Produktions-Build der UI selbst aus
+und kann mit systemd und Chromium als lokaler Kiosk betrieben werden.
 
 ## Idee in einem Absatz
 
@@ -154,7 +154,17 @@ npm run typecheck
 npm run lint
 npm run format:check
 npm run build
+shellcheck deploy/*.sh
 ```
+
+## Kiosk-Betrieb
+
+Die Installation auf dem Ubuntu-24-Maschinenrechner, sichere Updates,
+Dienstdiagnose und die zwingenden Zielsystemprüfungen stehen in
+[`docs/service/kiosk-betrieb.md`](docs/service/kiosk-betrieb.md). Der Service
+bindet standardmäßig ausschließlich an `127.0.0.1`; eine LAN-Freigabe ist
+unauthentifizierte Maschinensteuerung und nur als bewusste Profiländerung
+zulässig.
 
 ## Lizenzhinweis
 
