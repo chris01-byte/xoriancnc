@@ -3,6 +3,7 @@
 Dieses Modul ist der einzige Ort im Service, der das ``linuxcnc``-Python-
 Modul lädt oder den LinuxCNC-Prozess startet.
 """
+# ruff: noqa: E501
 
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
-from config.profile import AxisProfile, MachineProfile
+from config.profile import AxisProfile, InputSignal, MachineProfile, ServoDrive, StepDirDrive
 from core.preview import PreviewContext
 from core.state_machine import AXES, AxisName, MachineMode, MachinePowerState, MachineState
 from core.tool_table import ToolTableSnapshot, ToolTableStore
@@ -42,12 +43,13 @@ class SimulatorStartupError(SimulatorRuntimeError):
 
 @dataclass(frozen=True)
 class GeneratedSimulatorConfiguration:
-    """Pfade der deterministisch generierten Simulator-Dateien."""
+    """Pfade und sichtbare Hinweise einer deterministisch generierten Konfiguration."""
 
     runtime_directory: Path
     ini_path: Path
     hal_path: Path
     tool_table_path: Path
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -75,8 +77,8 @@ def generate_simulator_configuration(
     tool_table: ToolTableSnapshot | None = None,
 ) -> GeneratedSimulatorConfiguration:
     """Erzeuge eine byte-deterministische INI-, HAL- und Werkzeugtabellen-Datei."""
-    if profile.connection_driver != "sim":
-        message = "The simulator generator requires connection.driver = 'sim'."
+    if profile.controller_type != "sim":
+        message = "The simulator generator requires controller.type = 'sim'."
         raise SimulatorRuntimeError(message)
     if profile.spindle.control != "sim":
         message = "The simulator generator requires spindle.control = 'sim'."
@@ -100,6 +102,58 @@ def generate_simulator_configuration(
         ini_path=ini_path,
         hal_path=hal_path,
         tool_table_path=tool_table_path,
+    )
+
+
+def generate_machine_configuration(
+    profile: MachineProfile,
+    runtime_directory: Path,
+    tool_table: ToolTableSnapshot | None = None,
+) -> GeneratedSimulatorConfiguration:
+    """Erzeuge die Konfiguration für den im Profil geschlossenen Controller."""
+    if profile.controller_type == "sim":
+        return generate_simulator_configuration(profile, runtime_directory, tool_table)
+    if profile.controller_type == "mesa":
+        return generate_mesa_configuration(profile, runtime_directory, tool_table)
+    message = f"Unsupported controller.type: {profile.controller_type!r}."
+    raise SimulatorRuntimeError(message)
+
+
+def generate_mesa_configuration(
+    profile: MachineProfile,
+    runtime_directory: Path,
+    tool_table: ToolTableSnapshot | None = None,
+) -> GeneratedSimulatorConfiguration:
+    """Erzeuge HostMot2-Dateien, ohne Hardware zu starten oder zu prüfen."""
+    if profile.controller_type != "mesa":
+        message = "The Mesa generator requires controller.type = 'mesa'."
+        raise SimulatorRuntimeError(message)
+    if profile.controller_board is None or profile.controller_ip is None:
+        message = "Mesa profile is missing controller board or IP after validation."
+        raise SimulatorRuntimeError(message)
+    if profile.estop_feedback is None or profile.spindle.analog is None:
+        message = "Mesa profile is missing required E-stop feedback or analog spindle mapping."
+        raise SimulatorRuntimeError(message)
+
+    output_directory = runtime_directory.expanduser().resolve()
+    output_directory.mkdir(parents=True, exist_ok=True)
+    ini_path = output_directory / "xoriancnc.ini"
+    hal_path = output_directory / "xoriancnc.hal"
+    tool_table_path = output_directory / "xoriancnc.tbl"
+    warnings = _mesa_warnings(profile)
+
+    ini_path.write_bytes(_render_mesa_ini(profile).encode("utf-8"))
+    hal_path.write_bytes(_render_mesa_hal(profile, warnings).encode("utf-8"))
+    rendered_tool_table = (
+        tool_table.as_linuxcnc_file() if tool_table is not None else _render_tool_table()
+    )
+    tool_table_path.write_bytes(rendered_tool_table.encode("utf-8"))
+    return GeneratedSimulatorConfiguration(
+        runtime_directory=output_directory,
+        ini_path=ini_path,
+        hal_path=hal_path,
+        tool_table_path=tool_table_path,
+        warnings=warnings,
     )
 
 
@@ -139,6 +193,8 @@ class SimulatorRuntime:
         self._preview_revision = 0
         self._last_preview_context: tuple[str, int, float] | None = None
         self._tool_change_ack_pulsed = False
+        self._last_diagnostics_at = 0.0
+        self._last_diagnostics: tuple[dict[str, object], dict[str, str]] | None = None
 
     @property
     def generated_configuration(self) -> GeneratedSimulatorConfiguration | None:
@@ -147,7 +203,7 @@ class SimulatorRuntime:
 
     def generate(self) -> GeneratedSimulatorConfiguration:
         """Generiere die Laufzeitdateien ohne den Simulator zu starten."""
-        self._generated = generate_simulator_configuration(
+        self._generated = generate_machine_configuration(
             self._profile,
             self._runtime_directory,
             self._tool_table_snapshot,
@@ -220,6 +276,7 @@ class SimulatorRuntime:
         self._single_block = False
         self._preview_revision = 0
         self._last_preview_context = None
+        self._last_diagnostics = None
         if process is None or process.poll() is not None:
             return
 
@@ -241,7 +298,74 @@ class SimulatorRuntime:
         )
         self._observe_preview_context(snapshot)
         snapshot["preview_revision"] = self._preview_revision
+        diagnostics, links = self._diagnostic_snapshot(snapshot)
+        snapshot["io"] = diagnostics
+        snapshot["link"] = links
         return snapshot
+
+    def _diagnostic_snapshot(
+        self, snapshot: Mapping[str, object]
+    ) -> tuple[dict[str, object], dict[str, str]]:
+        """Liefere ausschließlich beobachtbare I/O- und Link-Informationen."""
+        if self._profile.controller_type == "sim":
+            spindle = snapshot.get("spindle")
+            direction = spindle.get("direction") if isinstance(spindle, Mapping) else "stopped"
+            return (
+                _empty_io(
+                    estop_feedback=snapshot.get("machine_state") != "estop",
+                    spindle_enable=direction != "stopped",
+                ),
+                {"service": "connected", "linuxcnc": "connected", "hostmot2": "sim"},
+            )
+
+        now = time.monotonic()
+        if self._last_diagnostics is not None and now - self._last_diagnostics_at < 0.1:
+            return self._last_diagnostics
+        diagnostics, links = self._mesa_diagnostic_snapshot()
+        self._last_diagnostics_at = now
+        self._last_diagnostics = (diagnostics, links)
+        return diagnostics, links
+
+    def _mesa_diagnostic_snapshot(self) -> tuple[dict[str, object], dict[str, str]]:
+        prefix = _mesa_prefix(self._profile)
+        values = _empty_io(warnings=list(_mesa_warnings(self._profile)))
+        try:
+            for axis_name, axis in self._profile.axes.items():
+                for name, signal_value in (axis.limits or {}).items():
+                    limits = cast(dict[str, dict[str, bool]], values["limits"])
+                    limits[axis_name][name] = self._read_hal_bit(_input_pin(prefix, signal_value))
+            estop = self._profile.estop_feedback
+            if estop is not None:
+                values["estop_feedback"] = self._read_hal_bit(_input_pin(prefix, estop))
+            analog = self._profile.spindle.analog
+            if analog is not None:
+                values["spindle_enable"] = self._read_hal_bit(
+                    _gpio_pin(prefix, analog.enable_gpio, "out")
+                )
+        except SimulatorRuntimeError as error:
+            warnings = cast(list[str], values["warnings"])
+            warnings.append(f"HostMot2 I/O read failed: {error}")
+            return values, {"service": "connected", "linuxcnc": "connected", "hostmot2": "error"}
+        return values, {"service": "connected", "linuxcnc": "connected", "hostmot2": "connected"}
+
+    def _read_hal_bit(self, pin: str) -> bool:
+        """Lese ein HAL-Bit ohne einen Wert zu schreiben oder eine Aktion auszulösen."""
+        try:
+            result = subprocess.run(
+                [self._halcmd_executable, "getp", pin],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=0.25,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise SimulatorRuntimeError(str(error)) from error
+        value = result.stdout.strip().lower()
+        if value in {"1", "true"}:
+            return True
+        if value in {"0", "false"}:
+            return False
+        raise SimulatorRuntimeError(f"Unexpected HAL boolean for {pin}: {value!r}.")
 
     def preview_context(self) -> PreviewContext:
         """Liefere den aktuellen, additive-offsetfreien Vorschaukontext.
@@ -620,7 +744,7 @@ class SimulatorRuntime:
         raise SimulatorStartupError(message)
 
 
-def _render_ini(profile: MachineProfile) -> str:
+def _render_ini(profile: MachineProfile, *, simulator: bool = True) -> str:
     axes = [profile.axes[axis_name] for axis_name in ("x", "y", "z")]
     maximum_velocity = max(axis.max_velocity_mm_min / 60.0 for axis in axes)
     maximum_acceleration = min(axis.max_accel_mm_s2 for axis in axes)
@@ -634,7 +758,7 @@ def _render_ini(profile: MachineProfile) -> str:
         "DEBUG = 0",
         "",
         "[DISPLAY]",
-        "# halui is a headless LinuxCNC user interface for this service-owned simulator.",
+        "# halui is a headless LinuxCNC user interface for this service-owned service.",
         "DISPLAY = halui",
         "CYCLE_TIME = 0.100",
         "POSITION_OFFSET = RELATIVE",
@@ -660,7 +784,7 @@ def _render_ini(profile: MachineProfile) -> str:
         "TOOL_TABLE = xoriancnc.tbl",
         "",
         "[HAL]",
-        "HALFILE = LIB:basic_sim.tcl -no_use_hal_manualtoolchange",
+        *(["HALFILE = LIB:basic_sim.tcl -no_use_hal_manualtoolchange"] if simulator else []),
         "HALFILE = xoriancnc.hal",
         "",
         "[TRAJ]",
@@ -720,6 +844,11 @@ def _render_ini(profile: MachineProfile) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _render_mesa_ini(profile: MachineProfile) -> str:
+    """Mesa benötigt keinen Simulator-HAL-Vorlauf, sonst dieselbe Kinematik."""
+    return _render_ini(profile, simulator=False)
+
+
 def _render_hal(profile: MachineProfile) -> str:
     lines = [
         "# Generated by XorianCNC. Loaded after LIB:basic_sim.tcl.",
@@ -742,6 +871,196 @@ def _render_hal(profile: MachineProfile) -> str:
         lines.extend(profile.custom_hal_lines)
 
     return "\n".join(lines) + "\n"
+
+
+def _render_mesa_hal(profile: MachineProfile, warnings: tuple[str, ...]) -> str:
+    """Rendere die geschlossene HostMot2-Verdrahtung eines Mesa-Profils."""
+    board = profile.controller_board
+    ip = profile.controller_ip
+    estop = profile.estop_feedback
+    spindle = profile.spindle.analog
+    if board is None or ip is None or estop is None or spindle is None:
+        raise SimulatorRuntimeError("Mesa profile is incomplete after validation.")
+
+    stepgens = [
+        axis.drive for axis in profile.axes.values() if isinstance(axis.drive, StepDirDrive)
+    ]
+    servos = [axis.drive for axis in profile.axes.values() if isinstance(axis.drive, ServoDrive)]
+    config_parts = [
+        f"num_stepgens={len(stepgens)}",
+        f"num_encoders={len(servos)}",
+        f"num_pwmgens={len(servos) + 1}",
+    ]
+    prefix = f"hm2_{board}.0"
+    lines = [
+        "# Generated by XorianCNC from the complete Mesa profile.",
+        "# This file describes configuration only; it does not prove hardware safety.",
+        f'loadrt hm2_eth board_ip={ip} config="{" ".join(config_parts)}"',
+    ]
+    if servos:
+        lines.append(
+            "loadrt pid names=" + ",".join(f"{axis}_pid" for axis in _servo_axis_names(profile))
+        )
+    lines.extend(
+        [
+            f"addf {prefix}.read servo-thread",
+            "addf motion-command-handler servo-thread",
+            "addf motion-controller servo-thread",
+        ]
+    )
+    if servos:
+        lines.extend(
+            f"addf {axis}_pid.do-pid-calcs servo-thread" for axis in _servo_axis_names(profile)
+        )
+    lines.append(f"addf {prefix}.write servo-thread")
+
+    for warning in warnings:
+        lines.append(f"# WARNING: {warning}")
+
+    for index, axis_name in enumerate(("x", "y", "z")):
+        axis = profile.axes[axis_name]
+        drive = axis.drive
+        if isinstance(drive, StepDirDrive):
+            channel = _channel(drive.channel)
+            lines.extend(
+                [
+                    "",
+                    f"# {axis_name.upper()}: step/dir mapping GPIO {drive.step_gpio}/{drive.dir_gpio}",
+                    f"setp {prefix}.stepgen.{channel}.position-scale {_number_text(drive.position_scale)}",
+                    f"setp {_gpio_parameter(prefix, drive.step_gpio, 'is_output')} true",
+                    f"setp {_gpio_parameter(prefix, drive.dir_gpio, 'is_output')} true",
+                    f"setp {_gpio_parameter(prefix, drive.step_gpio, 'invert_output')} {_hal_boolean(drive.invert_step)}",
+                    f"setp {_gpio_parameter(prefix, drive.dir_gpio, 'invert_output')} {_hal_boolean(drive.invert_dir)}",
+                    f"net {axis_name}-position-command joint.{index}.motor-pos-cmd => {prefix}.stepgen.{channel}.position-cmd",
+                    f"net {axis_name}-position-feedback {prefix}.stepgen.{channel}.position-fb => joint.{index}.motor-pos-fb",
+                    f"net {axis_name}-enable joint.{index}.amp-enable-out => {prefix}.stepgen.{channel}.enable",
+                ]
+            )
+        elif isinstance(drive, ServoDrive):
+            encoder = _channel(drive.encoder_channel)
+            pwm = _channel(drive.pwm_channel)
+            enable_pin = _gpio_pin(prefix, drive.enable_gpio, "out")
+            pid = drive.pid
+            lines.extend(
+                [
+                    "",
+                    f"# {axis_name.upper()}: servo mapping encoder {drive.encoder_channel}, PWM {drive.pwm_channel}",
+                    f"setp {prefix}.encoder.{encoder}.position-scale {_number_text(drive.position_scale)}",
+                    f"setp {_gpio_parameter(prefix, drive.enable_gpio, 'is_output')} true",
+                    f"setp {_gpio_parameter(prefix, drive.enable_gpio, 'invert_output')} {_hal_boolean(drive.invert_enable)}",
+                    f"setp {axis_name}_pid.Pgain {_number_text(pid.p)}",
+                    f"setp {axis_name}_pid.Igain {_number_text(pid.i)}",
+                    f"setp {axis_name}_pid.Dgain {_number_text(pid.d)}",
+                    f"setp {axis_name}_pid.FF0 {_number_text(pid.ff0)}",
+                    f"setp {axis_name}_pid.deadband {_number_text(pid.deadband)}",
+                    f"setp {axis_name}_pid.maxoutput {_number_text(pid.max_output)}",
+                    f"net {axis_name}-position-command joint.{index}.motor-pos-cmd => {axis_name}_pid.command",
+                    f"net {axis_name}-position-feedback {prefix}.encoder.{encoder}.position => {axis_name}_pid.feedback joint.{index}.motor-pos-fb",
+                    f"net {axis_name}-servo-output {axis_name}_pid.output => {prefix}.pwmgen.{pwm}.value",
+                    f"net {axis_name}-enable joint.{index}.amp-enable-out => {prefix}.pwmgen.{pwm}.enable {enable_pin}",
+                ]
+            )
+        else:
+            raise SimulatorRuntimeError(f"Mesa axis {axis_name} has no drive after validation.")
+        _append_limit_wiring(lines, prefix, axis_name, index, axis.limits or {})
+
+    estop_source = _input_pin(prefix, estop)
+    lines.extend(
+        [
+            "",
+            "# Hardware E-stop feedback is input-only; no output can bypass this chain.",
+            f"net estop-feedback {estop_source} => iocontrol.0.emc-enable-in",
+            "",
+            "# Analog spindle setpoint and explicit enable output.",
+            f"setp {prefix}.pwmgen.{_channel(spindle.pwm_channel)}.scale {_number_text(profile.spindle.rpm_max)}",
+            f"setp {_gpio_parameter(prefix, spindle.enable_gpio, 'is_output')} true",
+            f"setp {_gpio_parameter(prefix, spindle.enable_gpio, 'invert_output')} {_hal_boolean(spindle.invert_enable)}",
+            f"net spindle-speed spindle.0.speed-out => {prefix}.pwmgen.{_channel(spindle.pwm_channel)}.value",
+            f"net spindle-enable spindle.0.on => {prefix}.pwmgen.{_channel(spindle.pwm_channel)}.enable {_gpio_pin(prefix, spindle.enable_gpio, 'out')}",
+        ]
+    )
+    if profile.custom_hal_lines:
+        lines.extend(
+            ["", "# custom_hal.lines from the profile follow unchanged.", *profile.custom_hal_lines]
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _append_limit_wiring(
+    lines: list[str], prefix: str, axis_name: str, index: int, limits: Mapping[str, InputSignal]
+) -> None:
+    targets = {"min": "neg-lim-sw-in", "max": "pos-lim-sw-in", "home": "home-sw-in"}
+    for limit_name in ("min", "max", "home"):
+        signal_value = limits.get(limit_name)
+        if signal_value is None:
+            continue
+        lines.append(
+            f"net {axis_name}-{limit_name}-switch {_input_pin(prefix, signal_value)} => joint.{index}.{targets[limit_name]}"
+        )
+
+
+def _mesa_warnings(profile: MachineProfile) -> tuple[str, ...]:
+    axes_without_limits = [
+        axis_name.upper() for axis_name, axis in profile.axes.items() if not axis.limits
+    ]
+    if not axes_without_limits:
+        return ()
+    axes_text = ", ".join(axes_without_limits)
+    return (
+        f"No limit switches are configured for axis {axes_text}; its movement limits are not wired.",
+    )
+
+
+def _servo_axis_names(profile: MachineProfile) -> tuple[str, ...]:
+    return tuple(
+        axis_name for axis_name, axis in profile.axes.items() if isinstance(axis.drive, ServoDrive)
+    )
+
+
+def _channel(value: int) -> str:
+    return f"{value:02d}"
+
+
+def _gpio_pin(prefix: str, gpio: int, direction: str) -> str:
+    return f"{prefix}.gpio.{gpio:03d}.{direction}"
+
+
+def _gpio_parameter(prefix: str, gpio: int, name: str) -> str:
+    return f"{prefix}.gpio.{gpio:03d}.{name}"
+
+
+def _input_pin(prefix: str, signal_value: InputSignal) -> str:
+    suffix = "in-not" if signal_value.invert else "in"
+    return _gpio_pin(prefix, signal_value.gpio, suffix)
+
+
+def _hal_boolean(value: bool) -> str:
+    return "true" if value else "false"
+
+
+def _empty_io(
+    *,
+    estop_feedback: bool = False,
+    spindle_enable: bool = False,
+    warnings: list[str] | None = None,
+) -> dict[str, object]:
+    """Erzeuge den vollständigen, kuratierten I/O-Teilbaum ohne Ableitungen."""
+    return {
+        "limits": {
+            "x": {"min": False, "max": False, "home": False},
+            "y": {"min": False, "max": False, "home": False},
+            "z": {"min": False, "max": False, "home": False},
+        },
+        "estop_feedback": estop_feedback,
+        "spindle_enable": spindle_enable,
+        "warnings": warnings or [],
+    }
+
+
+def _mesa_prefix(profile: MachineProfile) -> str:
+    if profile.controller_board is None:
+        raise SimulatorRuntimeError("Mesa profile has no board after validation.")
+    return f"hm2_{profile.controller_board}.0"
 
 
 def _render_tool_table() -> str:

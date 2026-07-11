@@ -1,0 +1,106 @@
+[machine]
+name = "Mesa fixture"
+type = "mill"
+units = "mm"
+
+[controller]
+type = "mesa"
+board = "7i95"
+ip = "192.168.1.121"
+
+[axes.x]
+travel_min_mm = 0.0
+travel_max_mm = 400.0
+max_velocity_mm_min = 3000.0
+max_accel_mm_s2 = 300.0
+[axes.x.homing]
+sequence = 1
+direction = "minus"
+velocity_mm_min = 600.0
+[axes.x.drive]
+type = "step_dir"
+channel = 0
+position_scale = 320.0
+step_gpio = 0
+dir_gpio = 1
+invert_step = false
+invert_dir = false
+[axes.x.limits.min]
+gpio = 10
+invert = false
+[axes.x.limits.max]
+gpio = 11
+invert = false
+[axes.x.limits.home]
+gpio = 12
+invert = false
+
+[axes.y]
+travel_min_mm = 0.0
+travel_max_mm = 300.0
+max_velocity_mm_min = 3000.0
+max_accel_mm_s2 = 300.0
+[axes.y.homing]
+sequence = 1
+direction = "minus"
+velocity_mm_min = 600.0
+[axes.y.drive]
+type = "step_dir"
+channel = 1
+position_scale = 320.0
+step_gpio = 2
+dir_gpio = 3
+invert_step = false
+invert_dir = true
+[axes.y.limits.min]
+gpio = 13
+invert = true
+[axes.y.limits.max]
+gpio = 14
+invert = true
+[axes.y.limits.home]
+gpio = 15
+invert = true
+
+[axes.z]
+travel_min_mm = -120.0
+travel_max_mm = 0.0
+max_velocity_mm_min = 1500.0
+max_accel_mm_s2 = 200.0
+[axes.z.homing]
+sequence = 0
+direction = "plus"
+velocity_mm_min = 400.0
+[axes.z.drive]
+type = "step_dir"
+channel = 2
+position_scale = 640.0
+step_gpio = 4
+dir_gpio = 5
+invert_step = false
+invert_dir = false
+[axes.z.limits.min]
+gpio = 16
+invert = false
+[axes.z.limits.max]
+gpio = 17
+invert = false
+[axes.z.limits.home]
+gpio = 18
+invert = false
+
+[safety.estop_feedback]
+gpio = 20
+invert = true
+
+[spindle]
+control = "analog"
+rpm_min = 0.0
+rpm_max = 24000.0
+[spindle.analog]
+pwm_channel = 0
+enable_gpio = 21
+invert_enable = false
+
+[custom_hal]
+lines = ["# verified custom machine addition"]

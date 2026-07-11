@@ -49,6 +49,17 @@ class ChangingStatusSource:
             "active_gcodes": [],
             "active_mcodes": [],
             "feed_rate_set": 0.0,
+            "io": {
+                "limits": {
+                    "x": {"min": False, "max": False, "home": False},
+                    "y": {"min": False, "max": False, "home": False},
+                    "z": {"min": False, "max": False, "home": False},
+                },
+                "estop_feedback": True,
+                "spindle_enable": False,
+                "warnings": [],
+            },
+            "link": {"service": "connected", "linuxcnc": "connected", "hostmot2": "sim"},
         }
 
 

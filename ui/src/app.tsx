@@ -20,6 +20,7 @@ import { ExecuteView } from './views/execute-view';
 import { ProgramView } from './views/program-view';
 import { SetupView } from './views/setup-view';
 import { ToolsView } from './views/tools-view';
+import { DiagnosticsView } from './views/diagnostics-view';
 
 /** Stellt den dauerhaften UI-Rahmen bereit und verbindet ihn mit dem Service. */
 export function App() {
@@ -78,6 +79,12 @@ export function App() {
             />
           ) : activeView === 'tools' ? (
             <ToolsView events={state.events} sendCommand={sendCommand} status={state.status} />
+          ) : activeView === 'diagnostics' ? (
+            <DiagnosticsView
+              connection={state.connection}
+              events={state.events}
+              status={state.status}
+            />
           ) : (
             <PlaceholderView view={activeView} />
           )}

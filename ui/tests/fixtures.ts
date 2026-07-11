@@ -26,6 +26,17 @@ export const baseStatus: StatusData = {
   active_gcodes: ['G54'],
   active_mcodes: [],
   feed_rate_set: 500,
+  io: {
+    limits: {
+      x: { min: false, max: false, home: false },
+      y: { min: false, max: false, home: false },
+      z: { min: false, max: false, home: false },
+    },
+    estop_feedback: true,
+    spindle_enable: false,
+    warnings: [],
+  },
+  link: { service: 'connected', linuxcnc: 'connected', hostmot2: 'sim' },
 };
 
 export function fullStatus(seq = 0, data: StatusData = baseStatus): StatusMessage {

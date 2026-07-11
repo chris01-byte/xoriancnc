@@ -14,6 +14,13 @@ export type MachineMode = 'manual' | 'auto' | 'mdi';
 export type ProgramState = 'none' | 'loaded' | 'running' | 'paused' | 'tool_change';
 export type DroMode = 'machine' | 'work' | 'dtg';
 export type ToolType = (typeof toolTypes)[number];
+export type LinkState = 'connected' | 'disconnected' | 'error' | 'sim' | 'not_configured';
+
+export interface AxisLimitState {
+  min: boolean;
+  max: boolean;
+  home: boolean;
+}
 
 export interface ToolEntry {
   tool: number;
@@ -74,6 +81,19 @@ export interface StatusData {
   active_gcodes: string[];
   active_mcodes: string[];
   feed_rate_set: number;
+  /** Kuratierte, vom Service gelieferte Beobachtungssignale (keine Befehle). */
+  io: {
+    limits: Record<Axis, AxisLimitState>;
+    estop_feedback: boolean;
+    spindle_enable: boolean;
+    warnings: string[];
+  };
+  /** Verbindungszustände für die Diagnoseansicht. */
+  link: {
+    service: Extract<LinkState, 'connected' | 'disconnected'>;
+    linuxcnc: Extract<LinkState, 'connected' | 'disconnected' | 'error'>;
+    hostmot2: LinkState;
+  };
 }
 
 export type StatusPatch = Partial<StatusData>;
@@ -306,6 +326,14 @@ function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null
     if (!isNumber(document.feed_rate_set)) return null;
     patch.feed_rate_set = document.feed_rate_set;
   }
+  if ('io' in document) {
+    if (!isIo(document.io)) return null;
+    patch.io = document.io;
+  }
+  if ('link' in document) {
+    if (!isLink(document.link)) return null;
+    patch.link = document.link;
+  }
   return patch;
 }
 
@@ -324,7 +352,9 @@ function isStatusData(value: StatusPatch): value is StatusData {
     value.preview_revision !== undefined &&
     value.active_gcodes !== undefined &&
     value.active_mcodes !== undefined &&
-    value.feed_rate_set !== undefined
+    value.feed_rate_set !== undefined &&
+    value.io !== undefined &&
+    value.link !== undefined
   );
 }
 
@@ -385,6 +415,43 @@ function isProgram(value: unknown): value is StatusData['program'] {
         (value.progress as number) >= 0 &&
         (value.progress as number) <= 1)) &&
     typeof value.single_block === 'boolean'
+  );
+}
+
+function isIo(value: unknown): value is StatusData['io'] {
+  return (
+    isRecord(value) &&
+    isLimitStates(value.limits) &&
+    typeof value.estop_feedback === 'boolean' &&
+    typeof value.spindle_enable === 'boolean' &&
+    isStringArray(value.warnings)
+  );
+}
+
+function isLimitStates(value: unknown): value is Record<Axis, AxisLimitState> {
+  return (
+    isRecord(value) &&
+    isAxisLimitState(value.x) &&
+    isAxisLimitState(value.y) &&
+    isAxisLimitState(value.z)
+  );
+}
+
+function isAxisLimitState(value: unknown): value is AxisLimitState {
+  return (
+    isRecord(value) &&
+    typeof value.min === 'boolean' &&
+    typeof value.max === 'boolean' &&
+    typeof value.home === 'boolean'
+  );
+}
+
+function isLink(value: unknown): value is StatusData['link'] {
+  return (
+    isRecord(value) &&
+    isOneOf(value.service, ['connected', 'disconnected']) &&
+    isOneOf(value.linuxcnc, ['connected', 'disconnected', 'error']) &&
+    isOneOf(value.hostmot2, ['sim', 'connected', 'disconnected', 'error', 'not_configured'])
   );
 }
 
