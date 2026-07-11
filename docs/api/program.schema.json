@@ -40,7 +40,7 @@
       "additionalProperties": false
     },
     "http_error_reason": {
-      "enum": ["invalid_params", "not_found", "busy", "program_invalid", "internal_error"]
+      "enum": ["invalid_params", "not_found", "busy", "forbidden", "program_invalid", "internal_error"]
     },
     "http_error": {
       "type": "object",

@@ -12,6 +12,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `common.schema.json`  | Gemeinsame Definitionen (Achsen, Position, WCS, Zustände) |
 | `status.schema.json`  | Status-Stream Service→UI (Vollzustand + Deltas) |
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
+| `access.schema.json` | LAN-Anmeldung und Rollen für WebSocket-/HTTP-Zugriff |
 | `event.schema.json`   | Asynchrone Ereignisse Service→UI |
 | `health.schema.json`  | HTTP-Bereitschaft für Kiosk und Update |
 | `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und Wechselereignisdaten |
@@ -192,6 +193,21 @@ Speichert ein Client ein nur geladenes Programm, meldet `program_upload` mit
 serverseitig vom Interpreter berechnete Bahn um den profilierten
 `dry_run_z_lift_mm`-Abstand. Die UI verwendet dies nur für die Anzeige; sie
 berechnet oder interpretiert keine G-Code-Bewegung selbst.
+
+## Meilenstein 12: LAN-Freigabe und Rollen
+
+Ein Service, der nicht ausschließlich an localhost bindet, verlangt eine
+Anmeldung nach `access.schema.json`. `access.authenticate` erhält die Rolle
+`observer` oder `operator` und die PIN ausschließlich über den WebSocket; die
+Antwort enthält einen kurzlebigen, undurchsichtigen `access_token` für die
+zugehörigen HTTP-Anfragen. Der PIN-Wert wird weder gespeichert noch in einem
+Profil oder einer API-Antwort wiederholt.
+
+`observer` darf Status, Programmliste und serverseitige Vorschau lesen, aber
+keine Maschinenkommandos oder HTTP-Schreiboperationen ausführen. Der Service
+antwortet dabei mit `forbidden`, unabhängig davon, ob die UI ein Stellteil
+ausblendet. localhost-Sitzungen erhalten weiterhin ohne Anmeldung die Rolle
+`operator`.
 
 ## Regeln
 
