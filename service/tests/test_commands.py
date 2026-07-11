@@ -231,7 +231,7 @@ def test_program_lifecycle_dispatches_all_program_actions(
 
     assert ("program_load", "nut.ngc", tmp_path / "nut.ngc", 8) in control.calls
     assert ("program_set_single_block", True) in control.calls
-    assert ("program_start", True) in control.calls
+    assert ("program_start", True, False, 10.0) in control.calls
     assert ("program_pause",) in control.calls
     assert ("program_resume", True) in control.calls
     assert ("program_stop",) in control.calls
@@ -411,10 +411,13 @@ async def _program_lifecycle(
             "total_lines": 8,
             "progress": None,
             "single_block": False,
+            "dry_run": False,
+            "remaining_seconds": None,
+            "remaining_paused": False,
         }
         assert status["preview_revision"] == 1
         await _assert_accepted(service, "program.set_single_block", {"enabled": True})
-        await _assert_accepted(service, "program.start", {})
+        await _assert_accepted(service, "program.start", {"dry_run": False})
         await _assert_accepted(service, "program.pause", {})
         await _assert_accepted(service, "program.resume", {})
         await _assert_accepted(service, "program.stop", {})
@@ -435,7 +438,7 @@ async def _program_completion_events(
     )
     try:
         await _assert_accepted(service, "program.load", {"name": "nut.ngc"})
-        await _assert_accepted(service, "program.start", {})
+        await _assert_accepted(service, "program.start", {"dry_run": False})
         assert service.drain_events() == []
         control.program_line = 8
         control.state = machine_state(mode="auto", busy=False, program_state="loaded")
@@ -459,7 +462,7 @@ async def _program_error_suppresses_completion(
     )
     try:
         await _assert_accepted(service, "program.load", {"name": "nut.ngc"})
-        await _assert_accepted(service, "program.start", {})
+        await _assert_accepted(service, "program.start", {"dry_run": False})
         assert service.drain_events() == []
         control.errors.append("Programmfehler")
         assert service.drain_error_messages() == ["Programmfehler"]

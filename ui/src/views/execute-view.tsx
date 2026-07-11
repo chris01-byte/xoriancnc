@@ -19,8 +19,9 @@ interface ExecuteViewProps {
 /** Zeigt die Service-Vorschau und die Programmlauf-Bedienelemente. */
 export function ExecuteView({ api, availability, sendCommand, status }: ExecuteViewProps) {
   const program = status?.program ?? null;
-  const preview = useProgramPreview(api, status);
   const [confirmStart, setConfirmStart] = useState(false);
+  const [dryRun, setDryRun] = useState(false);
+  const preview = useProgramPreview(api, status, dryRun);
   const sendWithoutWaiting = useCallback(
     (action: Parameters<CommandSender>[0], params: Parameters<CommandSender>[1]) => {
       void sendCommand(action, params).catch(() => undefined);
@@ -93,6 +94,15 @@ export function ExecuteView({ api, availability, sendCommand, status }: ExecuteV
           />
           <span>{de.execute.singleBlock}</span>
         </label>
+        <label className="single-block-control">
+          <input
+            checked={dryRun}
+            disabled={!availability.start}
+            onChange={(event) => setDryRun(event.currentTarget.checked)}
+            type="checkbox"
+          />
+          <span>{de.execute.dryRun}</span>
+        </label>
       </section>
       {confirmStart ? (
         <ConfirmDialog
@@ -100,10 +110,11 @@ export function ExecuteView({ api, availability, sendCommand, status }: ExecuteV
           onCancel={() => setConfirmStart(false)}
           onConfirm={() => {
             setConfirmStart(false);
-            sendWithoutWaiting('program.start', {});
+            sendWithoutWaiting('program.start', { dry_run: dryRun });
+            setDryRun(false);
           }}
-          text={de.execute.startConfirmationText}
-          title={de.execute.startConfirmationTitle}
+          text={dryRun ? de.execute.dryRunConfirmationText : de.execute.startConfirmationText}
+          title={dryRun ? de.execute.dryRunConfirmationTitle : de.execute.startConfirmationTitle}
         />
       ) : null}
     </section>
@@ -120,6 +131,12 @@ function ProgramFacts({ program }: { program: StatusData['program'] | null }) {
         <dd>{program?.name ?? de.execute.noProgram}</dd>
       </div>
       <div>
+        <dt>{de.execute.remaining}</dt>
+        <dd>
+          {formatRemaining(program?.remaining_seconds ?? null, program?.remaining_paused ?? false)}
+        </dd>
+      </div>
+      <div>
         <dt>{de.execute.line}</dt>
         <dd>{formatLine(program?.line ?? null, program?.total_lines ?? null)}</dd>
       </div>
@@ -132,6 +149,13 @@ function ProgramFacts({ program }: { program: StatusData['program'] | null }) {
       </div>
     </dl>
   );
+}
+
+function formatRemaining(seconds: number | null, paused: boolean): string {
+  if (seconds === null) return de.common.unknown;
+  const minutes = Math.round(seconds / 60);
+  const value = minutes < 1 ? '~1 min' : `~${minutes} min`;
+  return paused ? `${value} · ${de.execute.remainingPaused}` : value;
 }
 
 function PreviewLegend() {
@@ -174,6 +198,7 @@ function formatLine(line: number | null, totalLines: number | null): string {
 function useProgramPreview(
   api: ProgramApi,
   status: StatusData | null,
+  requestedDryRun: boolean,
 ): {
   data: ProgramPreview | null;
   error: ProgramApiError | null;
@@ -189,7 +214,8 @@ function useProgramPreview(
   const activeWcs = status?.active_wcs ?? null;
   const tool = status?.tool.number ?? null;
   const lengthOffsetMm = status?.tool.length_offset_mm ?? null;
-  const key = `${programName ?? ''}:${revision ?? ''}:${activeWcs ?? ''}:${tool ?? ''}:${String(lengthOffsetMm)}`;
+  const dryRun = requestedDryRun || status?.program.dry_run === true;
+  const key = `${programName ?? ''}:${revision ?? ''}:${activeWcs ?? ''}:${tool ?? ''}:${String(lengthOffsetMm)}:${String(dryRun)}`;
 
   useEffect(() => {
     if (programName === null) {
@@ -197,7 +223,7 @@ function useProgramPreview(
     }
     const controller = new AbortController();
     void api
-      .preview(programName, { signal: controller.signal })
+      .preview(programName, { dryRun, signal: controller.signal })
       .then((nextPreview) => {
         if (!controller.signal.aborted) {
           setSnapshot({ key, data: nextPreview, error: null });
@@ -210,7 +236,7 @@ function useProgramPreview(
       });
     return () => controller.abort();
     // Der Service erhöht die Revision bei WCS-/Werkzeug-Kontext und program.load.
-  }, [api, key, programName]);
+  }, [api, dryRun, key, programName]);
 
   const currentSnapshot = snapshot?.key === key ? snapshot : null;
   return {

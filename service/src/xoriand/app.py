@@ -9,7 +9,7 @@ import math
 import signal
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from api.schemas import ApiSchemaValidator
@@ -275,6 +275,14 @@ class RuntimeSupervisor:
         """Liefere LinuxCNC-Fehler der aktiven Sitzung."""
         return self._require_session().commands.drain_error_messages()
 
+    def ensure_program_write_allowed(self, name: str) -> None:
+        """Prüfe vor HTTP-Persistenz, ob die Programmlaufdatei gesperrt ist."""
+        self._require_session().commands.ensure_program_write_allowed(name)
+
+    def program_file_saved(self, name: str) -> bool:
+        """Lade ein nach PUT geändertes, bisher nur geladenes Programm neu."""
+        return self._require_session().commands.program_file_saved(name)
+
     def drain_events(self) -> list[dict[str, object]]:
         """Liefere Lebenszyklus- und Telemetrieereignisse der aktiven Sitzung."""
         return self._require_session().commands.drain_events()
@@ -283,12 +291,19 @@ class RuntimeSupervisor:
         """Liefere offene quittierbare Ereignisse nach einem Client-Reconnect."""
         return self._require_session().commands.pending_events()
 
-    async def preview(self, name: str, path: Path, *, max_deviation_mm: float) -> dict[str, object]:
+    async def preview(
+        self, name: str, path: Path, *, dry_run: bool, max_deviation_mm: float
+    ) -> dict[str, object]:
         """Erzeuge eine Vorschau gegen den Kontext des aktuell aktiven Profils."""
         session = self._require_session()
-        return await _preview_provider(session.runtime, self._preview_service)(
-            name, path, max_deviation_mm=max_deviation_mm
+        lift = session.profile.program.dry_run_z_lift_mm if dry_run else 0.0
+        document = await _preview_provider(session.runtime, self._preview_service)(
+            name, path, dry_run_z_lift_mm=lift, max_deviation_mm=max_deviation_mm
         )
+        # Die Restzeit übernimmt ausschließlich diese vom Service erzeugte
+        # Geometrie, niemals einen vom Browser gelieferten Schätzwert.
+        session.commands.record_program_preview(name, document)
+        return document
 
     async def activate_profile(self, profile: MachineProfile) -> ProfileActivationResult:
         """Starte LinuxCNC nur in sicherem Leerlauf gegen ein geprüftes Kandidatenprofil neu."""
@@ -439,9 +454,12 @@ def _preview_provider(runtime: SimulatorRuntime, preview_service: PreviewService
         name: str,
         path: Path,
         *,
+        dry_run_z_lift_mm: float = 0.0,
         max_deviation_mm: float,
     ) -> dict[str, object]:
         context = runtime.preview_context()
+        if dry_run_z_lift_mm > 0:
+            context = replace(context, dry_run_z_lift_mm=dry_run_z_lift_mm)
         return await asyncio.to_thread(
             preview_service.generate,
             name,

@@ -53,6 +53,12 @@ def test_generates_deterministic_mesa_hal_with_limits_and_estop(
     assert "net estop-feedback hm2_7i95.0.gpio.020.in-not => iocontrol.0.emc-enable-in" in hal
     assert "setp hm2_7i95.0.gpio.000.is_output true" in hal
     assert "setp hm2_7i95.0.gpio.000.out.is_output" not in hal
+    assert "loadrt and2 count=1" in hal
+    assert "net spindle-enable-command spindle.0.on => and2.0.in0" in hal
+    assert (
+        "net spindle-enable and2.0.out => hm2_7i95.0.pwmgen.00.enable hm2_7i95.0.gpio.021.out"
+        in hal
+    )
     assert hal.rstrip().endswith("# verified custom machine addition")
     assert first.warnings == ()
 

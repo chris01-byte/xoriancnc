@@ -158,7 +158,7 @@ async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
                 state,
                 lambda status: _program_state(status) == "loaded",
             )
-            await _send_accepted(websocket, state, "start", "program.start", {})
+            await _send_accepted(websocket, state, "start", "program.start", {"dry_run": False})
             state = await _wait_for_state(
                 websocket,
                 state,
@@ -246,7 +246,7 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
             await _send_accepted(
                 websocket, state, "load", "program.load", {"name": "two-tools.ngc"}
             )
-            await _send_accepted(websocket, state, "start", "program.start", {})
+            await _send_accepted(websocket, state, "start", "program.start", {"dry_run": False})
 
             first_change = await _wait_for_event(
                 websocket, "tool_change_request", timeout_seconds=10.0

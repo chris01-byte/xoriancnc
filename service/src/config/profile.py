@@ -138,6 +138,13 @@ class NetworkProfile:
 
 
 @dataclass(frozen=True)
+class ProgramProfile:
+    """Expliziter Sicherheitsabstand für einen Probelauf."""
+
+    dry_run_z_lift_mm: float
+
+
+@dataclass(frozen=True)
 class ProbeToolsetterProfile:
     """Fester Messtaster mit bekannten Maschinenkoordinaten und Referenzhöhe."""
 
@@ -172,6 +179,7 @@ class MachineProfile:
     network: NetworkProfile
     axes: dict[str, AxisProfile]
     spindle: SpindleProfile
+    program: ProgramProfile
     probe: ProbeProfile | None
     estop_feedback: InputSignal | None
     simulated_io: bool
@@ -226,6 +234,7 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
         for axis_name in ("x", "y", "z")
     }
     spindle_data = _as_mapping(document["spindle"])
+    program_data = _as_mapping(document["program"])
     network = _as_mapping(document["network"]) if "network" in document else {}
     safety = _as_mapping(document["safety"]) if "safety" in document else None
     diagnostics = _as_mapping(document["diagnostics"]) if "diagnostics" in document else None
@@ -262,6 +271,7 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
             analog=analog,
             modbus=modbus,
         ),
+        program=ProgramProfile(dry_run_z_lift_mm=_as_number(program_data["dry_run_z_lift_mm"])),
         probe=probe,
         estop_feedback=_to_input_signal(_as_mapping(safety["estop_feedback"])) if safety else None,
         simulated_io=_as_boolean(diagnostics["simulated_io"]) if diagnostics else False,
@@ -441,6 +451,9 @@ def _validate_semantics(profile: MachineProfile) -> None:
             f'$["spindle"]: Expected rpm_min <= rpm_max; found {profile.spindle.rpm_min} > {profile.spindle.rpm_max}.'
         )
     _validate_modbus_semantics(profile.spindle.modbus, errors)
+    _append_non_finite_errors(
+        errors, {'$["program"]["dry_run_z_lift_mm"]': profile.program.dry_run_z_lift_mm}
+    )
     _validate_probe_semantics(profile, errors)
     if "\n" in profile.machine_name or "\r" in profile.machine_name:
         errors.append('$["machine"]["name"]: Expected a single-line INI value; found a newline.')

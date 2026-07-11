@@ -21,6 +21,8 @@ class FakeMachineControl:
         self.program_line: int | None = None
         self.single_block = False
         self.preview_revision = 0
+        self.feed_rate_set = 600.0
+        self.overrides = {"feed": 100.0, "rapid": 100.0, "spindle": 100.0}
         self.pending_tool_number: int | None = None
         self.telemetry_events: list[dict[str, object]] = []
         self.probe_active = False
@@ -53,7 +55,7 @@ class FakeMachineControl:
             "position": {"machine": position, "work": position, "dtg": _zero_position()},
             "active_wcs": "g54",
             "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
-            "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
+            "overrides": dict(self.overrides),
             "spindle": {
                 "direction": "stopped",
                 "rpm_set": 0.0,
@@ -70,11 +72,14 @@ class FakeMachineControl:
                 "total_lines": self.program_total_lines,
                 "progress": _program_progress(self.program_line, self.program_total_lines),
                 "single_block": self.single_block,
+                "dry_run": False,
+                "remaining_seconds": None,
+                "remaining_paused": False,
             },
             "preview_revision": self.preview_revision,
             "active_gcodes": [],
             "active_mcodes": [],
-            "feed_rate_set": 0.0,
+            "feed_rate_set": self.feed_rate_set,
             "io": {
                 "limits": {
                     "x": {"min": False, "max": False, "home": False},
@@ -149,6 +154,7 @@ class FakeMachineControl:
 
     def set_override(self, target: str, value: float) -> None:
         self._record("set_override", target, value)
+        self.overrides[target] = value
 
     def program_load(self, name: str, path: Path, total_lines: int) -> None:
         self._record("program_load", name, path, total_lines)
@@ -158,9 +164,11 @@ class FakeMachineControl:
         self.state = replace(self.state, program_state="loaded")
         self.preview_revision += 1
 
-    def program_start(self, single_block: bool) -> None:
-        self._record("program_start", single_block)
+    def program_start(self, single_block: bool, dry_run: bool, z_lift_mm: float) -> None:
+        self._record("program_start", single_block, dry_run, z_lift_mm)
         self.single_block = single_block
+        if dry_run:
+            self._record("dry_run_lift", z_lift_mm)
         self.state = replace(self.state, mode="auto", busy=True, program_state="running")
         self.program_line = 1
 

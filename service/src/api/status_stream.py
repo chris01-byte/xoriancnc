@@ -50,6 +50,7 @@ class PreviewProvider(Protocol):
         name: str,
         path: Path,
         *,
+        dry_run: bool,
         max_deviation_mm: float,
     ) -> object | Awaitable[object]:
         """Liefere ein Vorschau-Dokument synchron oder asynchron."""
@@ -644,11 +645,25 @@ class StatusWebSocketServer:
             text = body.decode("utf-8")
         except UnicodeDecodeError:
             return self._http_error("invalid_params", "Das Programm muss gültiges UTF-8 sein.")
+        handler = self._command_handler
+        guard = getattr(handler, "ensure_program_write_allowed", None)
+        if callable(guard):
+            try:
+                guard(request.match_info["name"])
+            except Exception as error:
+                return self._store_error_response(error)
         try:
             descriptor = store.put(request.match_info["name"], text)
         except Exception as error:
             return self._store_error_response(error)
-        document = {"v": 1, "program": _descriptor_document(descriptor)}
+        reloaded = False
+        reload_program = getattr(handler, "program_file_saved", None)
+        if callable(reload_program):
+            try:
+                reloaded = bool(reload_program(request.match_info["name"]))
+            except Exception as error:
+                return self._store_error_response(error)
+        document = {"v": 1, "program": _descriptor_document(descriptor), "reloaded": reloaded}
         self._schema_validator.validate_program_upload(document)
         return web.json_response(document, status=201)
 
@@ -680,16 +695,19 @@ class StatusWebSocketServer:
             return self._http_error(
                 "internal_error", "Die Vorschau ist nicht verfügbar.", status=503
             )
-        deviation = _preview_deviation(request)
-        if deviation is None:
+        preview_request = _preview_request(request)
+        if preview_request is None:
             return self._http_error(
                 "invalid_params",
-                "max_deviation_mm muss eine endliche Zahl größer als Null sein.",
+                "max_deviation_mm oder dry_run ist ungültig.",
             )
+        deviation, dry_run = preview_request
         name = request.match_info["name"]
         try:
             path = store.path_for(name)
-            document = self._preview_provider(name, path, max_deviation_mm=deviation)
+            document = self._preview_provider(
+                name, path, dry_run=dry_run, max_deviation_mm=deviation
+            )
             if inspect.isawaitable(document):
                 document = await document
             self._schema_validator.validate_preview(document)
@@ -733,6 +751,9 @@ class StatusWebSocketServer:
         elif reason == "invalid_params":
             status = 400
             fallback = "Der Programmname oder -inhalt ist ungültig."
+        elif reason == "busy":
+            status = 409
+            fallback = "Das laufende Programm darf nicht gespeichert werden."
         else:
             status = 500
             reason = "internal_error"
@@ -851,19 +872,23 @@ def _as_profile_document(value: object, *arguments: object) -> dict[str, object]
     raise RuntimeError(message)
 
 
-def _preview_deviation(request: web.Request) -> float | None:
-    if set(request.query) - {"max_deviation_mm"}:
+def _preview_request(request: web.Request) -> tuple[float, bool] | None:
+    if set(request.query) - {"max_deviation_mm", "dry_run"}:
         return None
     raw_value = request.query.get("max_deviation_mm")
     if raw_value is None:
-        return DEFAULT_MAX_DEVIATION_MM
-    try:
-        value = float(raw_value)
-    except ValueError:
-        return None
+        value = DEFAULT_MAX_DEVIATION_MM
+    else:
+        try:
+            value = float(raw_value)
+        except ValueError:
+            return None
     if not math.isfinite(value) or value <= 0:
         return None
-    return value
+    raw_dry_run = request.query.get("dry_run", "false")
+    if raw_dry_run not in {"true", "false"}:
+        return None
+    return value, raw_dry_run == "true"
 
 
 def _contract_reason(error: Exception, *, fallback: str) -> str:

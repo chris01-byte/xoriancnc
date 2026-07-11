@@ -91,6 +91,9 @@ export interface StatusData {
     total_lines: number | null;
     progress: number | null;
     single_block: boolean;
+    dry_run: boolean;
+    remaining_seconds: number | null;
+    remaining_paused: boolean;
   };
   /** Kennzeichnet einen vom Service erneuerten Vorschau-Schnappschuss. */
   preview_revision: number;
@@ -447,7 +450,11 @@ function isProgram(value: unknown): value is StatusData['program'] {
       (isNumber(value.progress) &&
         (value.progress as number) >= 0 &&
         (value.progress as number) <= 1)) &&
-    typeof value.single_block === 'boolean'
+    typeof value.single_block === 'boolean' &&
+    typeof value.dry_run === 'boolean' &&
+    (value.remaining_seconds === null ||
+      (isNumber(value.remaining_seconds) && value.remaining_seconds >= 0)) &&
+    typeof value.remaining_paused === 'boolean'
   );
 }
 

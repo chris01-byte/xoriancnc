@@ -51,6 +51,9 @@ class StaticStatusSource:
                 "total_lines": None,
                 "progress": None,
                 "single_block": False,
+                "dry_run": False,
+                "remaining_seconds": None,
+                "remaining_paused": False,
             },
             "preview_revision": 0,
             "active_gcodes": [],
@@ -262,7 +265,7 @@ async def _program_finished_round_trip(
                         "type": "command",
                         "id": "start-1",
                         "action": "program.start",
-                        "params": {},
+                        "params": {"dry_run": False},
                     }
                 )
             )
