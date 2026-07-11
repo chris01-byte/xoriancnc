@@ -18,6 +18,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `program.schema.json` | HTTP-Programmablage und Fehlerantworten |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
+| `profile-management.schema.json` | HTTP-Vertrag für Profile, Entwürfe und Aktivierung |
 | `examples/`           | Validierbare Beispieldokumente als Referenz |
 
 ## HTTP-Schnittstelle
@@ -35,6 +36,12 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /programs/{name}` | `200 text/plain; charset=utf-8` | Unveränderter G-Code-Text eines Programms |
 | `DELETE /programs/{name}` | `204` | Programm löschen; keine Antwortnutzlast |
 | `GET /programs/{name}/preview?max_deviation_mm=0.05` | `200 application/json`, `preview.schema.json` | Vorschau-Geometrie eines gespeicherten Programms |
+| `GET /profiles` | `200 application/json`, `profile_list` | Profile mit Entwurfs- und Aktivstatus |
+| `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils |
+| `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern; unvollständige Entwürfe sind erlaubt |
+| `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Schema- und Semantikprüfung mit strukturierten Fehlern |
+| `POST /profiles/{name}/activate` | `200`, `profile_activation` | Vollständiges Profil kontrolliert aktivieren und LinuxCNC neu starten; bei Sicherheitsablehnung `409` |
+| `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect` für Simulator oder Mesa-Beobachtung |
 
 HTTP-Fehler haben immer die Form aus `program.schema.json#/$defs/http_error`:
 `{ "error": "<code>", "reason": "<code>", "message": "…", "line": <optional> }`.
@@ -135,6 +142,20 @@ Nur `service: "ready"` bei verbundenem LinuxCNC liefert HTTP `200`; ein
 getrennter oder fehlerhafter LinuxCNC-Link liefert HTTP `503`, damit ein
 Kiosk nicht vor der Maschine startet. `update.sh` verweigert bei
 `running`, `paused` oder `tool_change` einen Neustart.
+
+## Meilenstein 9: Profilverwaltung
+
+Maschinenprofile werden unter `/api/v1/profiles` als TOML verwaltet.
+`PUT` speichert auch unvollständige Entwürfe; allein `POST /validate` prüft
+gegen das vollständige Profilschema und liefert jeden Fehler mit `path`,
+`expected`, `found` und `message`. `POST /activate` lehnt eine eingeschaltete
+Maschine mit `wrong_mode` und einen laufenden beziehungsweise beschäftigten
+Ablauf mit `busy` ab. Bei einem fehlgeschlagenen Neustart bleibt das zuvor
+aktive Profil aktiv und die Antwort enthält `rollback: true`.
+
+`POST /detect` ist die Aktion `controller.detect`: `sim` wird ohne Hardware
+bestätigt; Mesa-Ergebnisse bleiben Beobachtung und sind am Zielsystem zu
+prüfen.
 
 ## Regeln
 

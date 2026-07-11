@@ -7,16 +7,19 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 |--------------------------|---------------------|-----------|
 | Achse                    | `axis`              | Physische Bewegungsachse (X, Y, Z). |
 | Antasten                 | `probe`             | Werkstück-/Kantenposition mit Taster ermitteln. |
+| Aktivierung              | `activate`          | Kontrolliertes Übernehmen eines vollständig validierten Maschinenprofils. |
 | Assistent                | `wizard`            | Geführte Einrichtung (ADR-0007). |
 | Auto-Modus               | `mode: auto`        | Programmausführung. |
 | Bereitschaft              | `health`            | HTTP-Schnappschuss, ob Service und LinuxCNC für den Kiosk bereit sind. |
 | Beschäftigt              | `busy`              | Der Service führt oder überwacht eine Aktion und lässt bestimmte Kommandos nicht zu. |
 | DRO (Positionsanzeige)   | `dro`               | Digitale Anzeige der Achspositionen. |
 | Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
+| Entwurf                  | `draft`             | Gespeicherter, noch nicht aktivierter Profil-Zwischenstand. |
 | Eilgang                  | `rapid`             | Positionierbewegung ohne Zerspanung (G0). |
 | Einzelsatz               | `single_block`      | Programm satzweise abarbeiten. |
 | Endschalter              | `limit_switch`      | Hardware-Schalter am Achsende. |
 | Ereignis                 | `event`             | Asynchrone, quittierbare Meldung des Service. |
+| Erkennung                | `detect`            | Lesende Bestimmung von Steuerungstyp, Erreichbarkeit und Firmware. |
 | Fehler                   | `error`             | Zustand/Meldung, die den Betrieb stoppt oder verhindert. |
 | Handrad                  | `mpg` / `pendant`   | Manuelles Jog-Rad, via HAL angebunden. |
 | HAL                      | `hal`               | Hardware Abstraction Layer von LinuxCNC (Signalverdrahtung). |

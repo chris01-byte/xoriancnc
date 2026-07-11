@@ -66,6 +66,7 @@
         "wrong_program_state",
         "invalid_params",
         "not_found",
+        "profile_invalid",
         "internal_error"
       ]
     }
