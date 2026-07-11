@@ -1,0 +1,88 @@
+# XorianCNC Mesa-UHPC-Fräse — Vorlage, NICHT betriebsbereit.
+# Jeder # TODO-Wert muss von einer qualifizierten Person an der Maschine
+# überprüft werden. Der Loader weist diese Datei absichtlich mit einem klaren
+# Fehler zurück, bis alle TODO-Markierungen entfernt sind.
+
+[machine]
+name = "TODO: UHPC-Fräse"
+type = "mill"
+units = "mm"
+
+[controller]
+type = "mesa"
+board = "7i95" # TODO: nur 7i95 oder 7i76e
+ip = "192.168.1.121" # TODO: bestätigte Mesa-IP
+
+[axes.x]
+travel_min_mm = 0.0 # TODO: realer Verfahrweg
+travel_max_mm = 1000.0 # TODO: realer Verfahrweg
+max_velocity_mm_min = 100.0 # TODO: sicherer Maschinenwert
+max_accel_mm_s2 = 10.0 # TODO: sicherer Maschinenwert
+[axes.x.homing]
+sequence = 1 # TODO: bestätigte Reihenfolge
+direction = "minus" # TODO: bestätigte Richtung
+velocity_mm_min = 10.0 # TODO: sicherer Referenzvorschub
+[axes.x.drive]
+type = "step_dir" # TODO: oder servo
+channel = 0 # TODO: HostMot2-Kanal
+position_scale = 1.0 # TODO: Schritte pro mm
+step_gpio = 0 # TODO: physischer Step-Pin
+dir_gpio = 1 # TODO: physischer Dir-Pin
+invert_step = false # TODO: Pegel prüfen
+invert_dir = false # TODO: Richtung prüfen
+[axes.x.limits]
+# TODO: min/max/home nur nach beobachteter Verdrahtung eintragen
+
+[axes.y]
+travel_min_mm = 0.0 # TODO
+travel_max_mm = 1000.0 # TODO
+max_velocity_mm_min = 100.0 # TODO
+max_accel_mm_s2 = 10.0 # TODO
+[axes.y.homing]
+sequence = 1 # TODO
+direction = "minus" # TODO
+velocity_mm_min = 10.0 # TODO
+[axes.y.drive]
+type = "step_dir"
+channel = 1 # TODO
+position_scale = 1.0 # TODO
+step_gpio = 2 # TODO
+dir_gpio = 3 # TODO
+invert_step = false # TODO
+invert_dir = false # TODO
+
+[axes.z]
+travel_min_mm = -300.0 # TODO
+travel_max_mm = 0.0 # TODO
+max_velocity_mm_min = 100.0 # TODO
+max_accel_mm_s2 = 10.0 # TODO
+[axes.z.homing]
+sequence = 0 # TODO
+direction = "plus" # TODO
+velocity_mm_min = 10.0 # TODO
+[axes.z.drive]
+type = "step_dir"
+channel = 2 # TODO
+position_scale = 1.0 # TODO
+step_gpio = 4 # TODO
+dir_gpio = 5 # TODO
+invert_step = false # TODO
+invert_dir = false # TODO
+
+[safety.estop_feedback]
+gpio = 6 # TODO: geprüfte Rückmeldung der Hardwarekette
+invert = false # TODO: Pegel prüfen
+
+[spindle]
+control = "analog"
+rpm_min = 0.0 # TODO
+rpm_max = 24000.0 # TODO
+[spindle.analog]
+pwm_channel = 0 # TODO: Analogausgang/HostMot2-Kanal
+enable_gpio = 7 # TODO: Freigabepin
+invert_enable = false # TODO: Pegel prüfen
+
+[custom_hal]
+# Zusätzliche geprüfte, maschinenspezifische HAL-Zeilen kommen ausschließlich
+# hierher und werden nach der generierten Verdrahtung angehängt.
+lines = []

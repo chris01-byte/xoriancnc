@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "profile.schema.json",
   "title": "XorianCNC machine profile (v1, draft)",
-  "description": "Wird nach dem TOML-Parsen auf die entstandene Struktur angewendet (ADR-0003). Der Assistent (ADR-0007) und der Expertenmodus erzeugen ausschließlich Profile, die gegen dieses Schema validieren. Stufe-1-Umfang: Simulator + eine Mesa-Ethernet-Karte; wächst additiv.",
+  "description": "Wird nach dem TOML-Parsen auf die entstandene Struktur angewendet (ADR-0003). Ein Profil ist die vollständige, überprüfbare Quelle für Bewegungsgrenzen und Mesa-Verdrahtung; der Generator erfindet keine Maschinenwerte.",
   "type": "object",
   "properties": {
     "machine": {
@@ -15,56 +15,52 @@
       "required": ["name", "type", "units"],
       "additionalProperties": false
     },
-    "connection": {
+    "controller": {
       "type": "object",
       "properties": {
-        "driver": { "enum": ["sim", "mesa"] },
-        "board": {
-          "type": "string",
-          "description": "Nur bei driver = mesa, z. B. \"7i95\"."
-        },
-        "ip": {
-          "type": "string",
-          "description": "Nur bei driver = mesa; IPv4-Adresse der Karte."
-        }
+        "type": { "enum": ["sim", "mesa"] },
+        "board": { "enum": ["7i95", "7i76e"] },
+        "ip": { "type": "string", "format": "ipv4" }
       },
-      "required": ["driver"],
+      "required": ["type"],
       "additionalProperties": false,
-      "if": { "properties": { "driver": { "const": "mesa" } } },
-      "then": { "required": ["driver", "board", "ip"] }
+      "if": { "properties": { "type": { "const": "mesa" } } },
+      "then": { "required": ["type", "board", "ip"] },
+      "else": { "not": { "anyOf": [{ "required": ["board"] }, { "required": ["ip"] }] } }
     },
-    "axes": {
+    "axes": { "$ref": "#/$defs/axes_config" },
+    "spindle": { "$ref": "#/$defs/spindle_config" },
+    "safety": {
       "type": "object",
-      "properties": {
-        "x": { "$ref": "#/$defs/axis_config" },
-        "y": { "$ref": "#/$defs/axis_config" },
-        "z": { "$ref": "#/$defs/axis_config" }
-      },
-      "required": ["x", "y", "z"],
+      "properties": { "estop_feedback": { "$ref": "#/$defs/input_signal" } },
+      "required": ["estop_feedback"],
       "additionalProperties": false
     },
-    "spindle": {
+    "diagnostics": {
       "type": "object",
-      "properties": {
-        "control": { "enum": ["sim", "analog", "modbus_rtu"] },
-        "rpm_min": { "type": "number", "minimum": 0 },
-        "rpm_max": { "type": "number", "exclusiveMinimum": 0 }
-      },
-      "required": ["control", "rpm_min", "rpm_max"],
+      "properties": { "simulated_io": { "type": "boolean", "description": "Kennzeichnet reine Simulationssignale; es wird keine Hardware abgeleitet." } },
+      "required": ["simulated_io"],
       "additionalProperties": false
     },
     "custom_hal": {
       "type": "object",
-      "description": "Escape-Hatch (ADR-0003): zusätzliche HAL-Zeilen, die der Generator unverändert anhängt. Bewusst gekennzeichneter Sonderweg.",
-      "properties": {
-        "lines": { "type": "array", "items": { "type": "string" } }
-      },
+      "description": "Escape-Hatch (ADR-0003): zusätzliche HAL-Zeilen, die der Generator unverändert und erst nach seiner eigenen Verdrahtung anhängt.",
+      "properties": { "lines": { "type": "array", "items": { "type": "string" } } },
       "required": ["lines"],
       "additionalProperties": false
     }
   },
-  "required": ["machine", "connection", "axes", "spindle"],
+  "required": ["machine", "controller", "axes", "spindle"],
   "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "properties": { "controller": { "properties": { "type": { "const": "mesa" } }, "required": ["type"] } } },
+      "then": {
+        "properties": { "axes": { "$ref": "#/$defs/mesa_axes_config" }, "spindle": { "$ref": "#/$defs/mesa_spindle_config" } },
+        "required": ["safety"]
+      }
+    }
+  ],
   "$defs": {
     "axis_config": {
       "type": "object",
@@ -75,20 +71,81 @@
         "max_accel_mm_s2": { "type": "number", "exclusiveMinimum": 0 },
         "homing": {
           "type": "object",
-          "properties": {
-            "sequence": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "Reihenfolge der Referenzfahrt; kleinere Zahl zuerst (typisch Z zuerst)."
-            },
-            "direction": { "enum": ["plus", "minus"] },
-            "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 }
-          },
+          "properties": { "sequence": { "type": "integer", "minimum": 0 }, "direction": { "enum": ["plus", "minus"] }, "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 } },
           "required": ["sequence", "direction", "velocity_mm_min"],
+          "additionalProperties": false
+        },
+        "drive": { "oneOf": [{ "$ref": "#/$defs/step_dir_drive" }, { "$ref": "#/$defs/servo_drive" }] },
+        "limits": { "$ref": "#/$defs/limit_inputs" }
+      },
+      "required": ["travel_min_mm", "travel_max_mm", "max_velocity_mm_min", "max_accel_mm_s2", "homing"],
+      "additionalProperties": false
+    },
+    "axes_config": {
+      "type": "object",
+      "properties": { "x": { "$ref": "#/$defs/axis_config" }, "y": { "$ref": "#/$defs/axis_config" }, "z": { "$ref": "#/$defs/axis_config" } },
+      "required": ["x", "y", "z"],
+      "additionalProperties": false
+    },
+    "input_signal": {
+      "type": "object",
+      "properties": { "gpio": { "type": "integer", "minimum": 0, "maximum": 255 }, "invert": { "type": "boolean" } },
+      "required": ["gpio", "invert"],
+      "additionalProperties": false
+    },
+    "limit_inputs": {
+      "type": "object",
+      "properties": { "min": { "$ref": "#/$defs/input_signal" }, "max": { "$ref": "#/$defs/input_signal" }, "home": { "$ref": "#/$defs/input_signal" } },
+      "additionalProperties": false
+    },
+    "step_dir_drive": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "step_dir" }, "channel": { "type": "integer", "minimum": 0, "maximum": 31 }, "position_scale": { "type": "number", "exclusiveMinimum": 0 },
+        "step_gpio": { "type": "integer", "minimum": 0, "maximum": 255 }, "dir_gpio": { "type": "integer", "minimum": 0, "maximum": 255 }, "invert_step": { "type": "boolean" }, "invert_dir": { "type": "boolean" }
+      },
+      "required": ["type", "channel", "position_scale", "step_gpio", "dir_gpio", "invert_step", "invert_dir"],
+      "additionalProperties": false
+    },
+    "servo_drive": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "servo" }, "encoder_channel": { "type": "integer", "minimum": 0, "maximum": 31 }, "pwm_channel": { "type": "integer", "minimum": 0, "maximum": 31 }, "position_scale": { "type": "number", "exclusiveMinimum": 0 }, "enable_gpio": { "type": "integer", "minimum": 0, "maximum": 255 }, "invert_enable": { "type": "boolean" },
+        "pid": {
+          "type": "object",
+          "properties": { "p": { "type": "number", "minimum": 0 }, "i": { "type": "number", "minimum": 0 }, "d": { "type": "number", "minimum": 0 }, "ff0": { "type": "number", "minimum": 0 }, "deadband": { "type": "number", "minimum": 0 }, "max_output": { "type": "number", "exclusiveMinimum": 0 } },
+          "required": ["p", "i", "d", "ff0", "deadband", "max_output"],
           "additionalProperties": false
         }
       },
-      "required": ["travel_min_mm", "travel_max_mm", "max_velocity_mm_min", "max_accel_mm_s2", "homing"],
+      "required": ["type", "encoder_channel", "pwm_channel", "position_scale", "enable_gpio", "invert_enable", "pid"],
+      "additionalProperties": false
+    },
+    "mesa_axis_config": {
+      "allOf": [
+        { "$ref": "#/$defs/axis_config" },
+        { "type": "object", "required": ["drive"] }
+      ]
+    },
+    "mesa_axes_config": {
+      "type": "object",
+      "properties": { "x": { "$ref": "#/$defs/mesa_axis_config" }, "y": { "$ref": "#/$defs/mesa_axis_config" }, "z": { "$ref": "#/$defs/mesa_axis_config" } },
+      "required": ["x", "y", "z"],
+      "additionalProperties": false
+    },
+    "spindle_config": {
+      "type": "object",
+      "properties": { "control": { "enum": ["sim", "analog"] }, "rpm_min": { "type": "number", "minimum": 0 }, "rpm_max": { "type": "number", "exclusiveMinimum": 0 } },
+      "required": ["control", "rpm_min", "rpm_max"],
+      "additionalProperties": false
+    },
+    "mesa_spindle_config": {
+      "type": "object",
+      "properties": {
+        "control": { "const": "analog" }, "rpm_min": { "type": "number", "minimum": 0 }, "rpm_max": { "type": "number", "exclusiveMinimum": 0 },
+        "analog": { "type": "object", "properties": { "pwm_channel": { "type": "integer", "minimum": 0, "maximum": 31 }, "enable_gpio": { "type": "integer", "minimum": 0, "maximum": 255 }, "invert_enable": { "type": "boolean" } }, "required": ["pwm_channel", "enable_gpio", "invert_enable"], "additionalProperties": false }
+      },
+      "required": ["control", "rpm_min", "rpm_max", "analog"],
       "additionalProperties": false
     }
   }

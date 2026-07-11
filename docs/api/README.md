@@ -90,6 +90,22 @@ der sich während des offenen Wechsels neu verbindet, erhält das noch offene
 Ereignis erneut; der Dialog darf sich deshalb nicht auf UI-lokale Erinnerung
 stützen.
 
+## Meilenstein 6: Mesa und Diagnose
+
+`profile.schema.json` unterscheidet explizit `[controller] type = "sim"`
+und `"mesa"`. Mesa-Profile erlauben ausschließlich die geschlossenen Karten
+`7i95` und `7i76e`, benötigen IP-Adresse, einen vollständigen Achsantrieb
+(`step_dir` oder `servo`), die expliziten Bewegungswerte sowie die E-Stop-
+Rückmeldung. Endschalter sind absichtlich pro Achse optional, damit ein
+unvollständiger Bestandsumbau geladen und sichtbar geprüft werden kann; der
+Service liefert dafür zwingend eine Warnung, statt Werte oder Verdrahtung zu
+erfinden. `custom_hal.lines` wird erst nach dem generierten HAL angehängt.
+
+Der Status ergänzt die reinen Beobachtungs-Teilbäume `io` (Endschalter,
+E-Stop-Rückmeldung, Spindelfreigabe und Warnungen) und `link` (Service,
+LinuxCNC, HostMot2). Im Simulator ist `link.hostmot2 = "sim"`. Diese Werte
+sind Anzeige- und Diagnoseinformation, keine Bewegungsfreigabe.
+
 ## Regeln
 
 1. **Schema zuerst.** Neue Nachrichten oder Felder werden erst hier
