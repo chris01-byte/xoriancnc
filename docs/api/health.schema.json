@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "health.schema.json",
+  "title": "XorianCNC health (v1)",
+  "description": "Kompakter HTTP-Schnappschuss für Dienstbereitschaft, Kiosk-Start und sichere Update-Prüfung. 200 bedeutet bereit; 503 bedeutet, dass LinuxCNC oder ein notwendiger Link nicht bereit ist.",
+  "type": "object",
+  "properties": {
+    "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+    "service": { "enum": ["ready", "degraded"] },
+    "linuxcnc": { "enum": ["connected", "disconnected", "error"] },
+    "link": {
+      "type": "object",
+      "properties": {
+        "service": { "enum": ["connected", "disconnected"] },
+        "linuxcnc": { "enum": ["connected", "disconnected", "error"] },
+        "hostmot2": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] },
+        "modbus": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] }
+      },
+      "required": ["service", "linuxcnc", "hostmot2", "modbus"],
+      "additionalProperties": false
+    },
+    "program_state": { "$ref": "common.schema.json#/$defs/program_state" }
+  },
+  "required": ["v", "service", "linuxcnc", "link", "program_state"],
+  "additionalProperties": false
+}

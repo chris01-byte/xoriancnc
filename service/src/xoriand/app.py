@@ -24,10 +24,12 @@ async def run_service(
     profile_path: Path,
     continuous_jog_timeout_seconds: float = 1.0,
     runtime_directory: Path | None = None,
+    ui_directory: Path | None = None,
 ) -> None:
-    """Starte Simulator, Status-Stream und den validierten Kommando-Kanal."""
+    """Starte LinuxCNC, API und das gebaute UI auf dem gemeinsamen lokalen Port."""
     profile = load_profile(profile_path)
     selected_runtime_directory = runtime_directory or default_runtime_directory(profile)
+    selected_ui_directory = _resolve_ui_directory(ui_directory)
     tool_table_store = ToolTableStore(selected_runtime_directory)
     runtime = SimulatorRuntime(
         profile,
@@ -50,6 +52,8 @@ async def run_service(
         command_handler=command_service,
         program_store=program_store,
         preview_provider=_preview_provider(runtime, preview_service),
+        host=profile.network.bind_address,
+        static_directory=selected_ui_directory,
     )
     stop_requested = asyncio.Event()
     _install_signal_handlers(asyncio.get_running_loop(), stop_requested)
@@ -88,6 +92,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         help="Directory for generated runtime files (default: ~/.xoriancnc/runtime/<profile>).",
     )
+    parser.add_argument(
+        "--ui-directory",
+        type=Path,
+        help="Directory containing the production UI build (default: ui/dist).",
+    )
     arguments = parser.parse_args(argv)
     try:
         if arguments.generate_only:
@@ -98,6 +107,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 arguments.profile,
                 arguments.jog_timeout_seconds,
                 arguments.runtime_directory,
+                arguments.ui_directory,
             )
         )
     except (ProfileValidationError, SimulatorRuntimeError, ToolTableError) as error:
@@ -140,6 +150,25 @@ def _default_profile_path() -> Path:
         return current_directory_candidate
     repository_candidate = Path(__file__).resolve().parents[3] / "profiles" / "sim.toml"
     return repository_candidate
+
+
+def _resolve_ui_directory(ui_directory: Path | None) -> Path:
+    """Finde den produzierten Vite-Build oder brich vor dem LinuxCNC-Start klar ab."""
+    if ui_directory is not None:
+        candidate = ui_directory.expanduser()
+        if candidate.is_dir() and (candidate / "index.html").is_file():
+            return candidate
+        message = f"UI build directory does not contain index.html: {candidate}"
+        raise SimulatorRuntimeError(message)
+    candidates = (
+        Path.cwd() / "ui" / "dist",
+        Path(__file__).resolve().parents[3] / "ui" / "dist",
+    )
+    for candidate in candidates:
+        if candidate.is_dir() and (candidate / "index.html").is_file():
+            return candidate
+    message = "UI build missing. Run `pnpm --dir ui build` or pass --ui-directory."
+    raise SimulatorRuntimeError(message)
 
 
 def _program_resolver(program_store: ProgramStore):

@@ -1,0 +1,31 @@
+[Unit]
+Description=XorianCNC Machine-Service
+Documentation=file:@XORIAN_ROOT@/docs/service/kiosk-betrieb.md
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@XORIAN_USER@
+Group=@XORIAN_USER@
+SupplementaryGroups=realtime dialout
+WorkingDirectory=@XORIAN_ROOT@
+Environment=HOME=/home/@XORIAN_USER@
+ExecStart=@XORIAN_ROOT@/.venv/bin/python -m xoriand --profile @XORIAN_PROFILE@
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+KillSignal=SIGTERM
+KillMode=mixed
+LimitRTPRIO=99
+LimitMEMLOCK=infinity
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=xoriand
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=500
+
+[Install]
+WantedBy=multi-user.target

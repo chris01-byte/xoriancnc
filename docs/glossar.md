@@ -9,6 +9,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Antasten                 | `probe`             | Werkstück-/Kantenposition mit Taster ermitteln. |
 | Assistent                | `wizard`            | Geführte Einrichtung (ADR-0007). |
 | Auto-Modus               | `mode: auto`        | Programmausführung. |
+| Bereitschaft              | `health`            | HTTP-Schnappschuss, ob Service und LinuxCNC für den Kiosk bereit sind. |
 | Beschäftigt              | `busy`              | Der Service führt oder überwacht eine Aktion und lässt bestimmte Kommandos nicht zu. |
 | DRO (Positionsanzeige)   | `dro`               | Digitale Anzeige der Achspositionen. |
 | Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
@@ -26,6 +27,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Joggen                   | `jog`               | Manuelles kontinuierliches oder inkrementelles Verfahren einer Achse. |
 | Kommando                 | `command`           | UI→Service-Anfrage mit `id` und Antwort. |
 | Konfiguration            | `configuration`     | Hauptansicht mit Assistent + Expertenmodus. |
+| Kiosk                    | `kiosk`             | Vollbild-Bedienoberfläche am lokalen Maschinenrechner. |
 | Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
 | MDI                      | `mdi`               | Manual Data Input — einzelne G-Code-Zeile manuell ausführen. |
 | Modbus-RTU                | `modbus`            | Lesender RS485-Komfortkanal für Umrichtertelemetrie, kein Sicherheitskanal. |

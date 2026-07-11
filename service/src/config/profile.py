@@ -131,6 +131,13 @@ class SpindleProfile:
 
 
 @dataclass(frozen=True)
+class NetworkProfile:
+    """Bewusstes Bindeverhalten für die unauthentifizierte lokale Bedienoberfläche."""
+
+    bind_address: str
+
+
+@dataclass(frozen=True)
 class MachineProfile:
     """Typisiertes, gegen den API-Vertrag validiertes Maschinenprofil."""
 
@@ -140,6 +147,7 @@ class MachineProfile:
     controller_type: str
     controller_board: str | None
     controller_ip: str | None
+    network: NetworkProfile
     axes: dict[str, AxisProfile]
     spindle: SpindleProfile
     estop_feedback: InputSignal | None
@@ -195,6 +203,7 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
         for axis_name in ("x", "y", "z")
     }
     spindle_data = _as_mapping(document["spindle"])
+    network = _as_mapping(document["network"]) if "network" in document else {}
     safety = _as_mapping(document["safety"]) if "safety" in document else None
     diagnostics = _as_mapping(document["diagnostics"]) if "diagnostics" in document else None
 
@@ -220,6 +229,7 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
         controller_type=_as_string(controller["type"]),
         controller_board=_as_string(controller["board"]) if "board" in controller else None,
         controller_ip=_as_string(controller["ip"]) if "ip" in controller else None,
+        network=NetworkProfile(bind_address=_as_string(network.get("bind_address", "127.0.0.1"))),
         axes=axes,
         spindle=SpindleProfile(
             control=_as_string(spindle_data["control"]),

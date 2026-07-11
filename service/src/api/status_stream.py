@@ -26,6 +26,19 @@ from api.schemas import ApiSchemaValidator, SchemaValidationError
 
 MAX_PROGRAM_BYTES = 1_048_576
 DEFAULT_MAX_DEVIATION_MM = 0.05
+_HEALTH_LINK_DEFAULTS = {
+    "service": "disconnected",
+    "linuxcnc": "error",
+    "hostmot2": "error",
+    "modbus": "error",
+}
+_HEALTH_LINK_VALUES = {
+    "service": {"connected", "disconnected"},
+    "linuxcnc": {"connected", "disconnected", "error"},
+    "hostmot2": {"sim", "connected", "disconnected", "error", "not_configured"},
+    "modbus": {"sim", "connected", "disconnected", "error", "not_configured"},
+}
+_PROGRAM_STATES = {"none", "loaded", "running", "paused", "tool_change", "finished", "error"}
 
 
 class PreviewProvider(Protocol):
@@ -104,10 +117,11 @@ class StatusWebSocketServer:
         *,
         program_store: ProgramStore | None = None,
         preview_provider: PreviewProvider | None = None,
-        host: str = "0.0.0.0",
+        host: str = "127.0.0.1",
         port: int = 8400,
         rate_hz: float = 10.0,
         event_poll_interval_seconds: float = 0.1,
+        static_directory: Path | None = None,
     ) -> None:
         if not 10.0 <= rate_hz <= 20.0:
             message = "rate_hz must be between 10 and 20."
@@ -122,12 +136,14 @@ class StatusWebSocketServer:
         self._preview_provider = preview_provider
         self._host = host
         self._port = port
+        self._static_directory = _validated_static_directory(static_directory)
         self._interval_seconds = 1.0 / rate_hz
         self._event_poll_interval_seconds = event_poll_interval_seconds
         self._application = web.Application(client_max_size=MAX_PROGRAM_BYTES)
         self._application.add_routes(
             [
                 web.get("/ws", self._handle_connection),
+                web.get("/api/v1/health", self._get_health),
                 web.get("/api/v1/programs", self._list_programs),
                 # Der Platzhalter erfasst auch dekodierte Trennzeichen. Nur die
                 # Ablage validiert den Namen, sodass Escape-Versuche immer eine
@@ -138,6 +154,13 @@ class StatusWebSocketServer:
                 web.delete("/api/v1/programs/{name:.*}", self._delete_program),
             ]
         )
+        if self._static_directory is not None:
+            self._application.add_routes(
+                [
+                    web.get("/", self._get_ui_index),
+                    web.get("/{asset_path:.*}", self._get_static_asset),
+                ]
+            )
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
         self._sessions: set[_ClientSession] = set()
@@ -408,6 +431,59 @@ class StatusWebSocketServer:
         self._schema_validator.validate_program_list(document)
         return web.json_response(document)
 
+    async def _get_health(self, request: web.Request) -> web.Response:
+        """Liefere die für Kiosk und Updates relevante Bereitschaft knapp als HTTP."""
+        del request
+        document = self._health_document()
+        self._schema_validator.validate_health(document)
+        return web.json_response(document, status=200 if document["service"] == "ready" else 503)
+
+    async def _get_ui_index(self, request: web.Request) -> web.FileResponse:
+        """Liefere das gebaute Frontend nur vom gemeinsamen Service-Port aus."""
+        del request
+        static_directory = self._static_directory
+        if static_directory is None:
+            raise web.HTTPNotFound()
+        response = web.FileResponse(static_directory / "index.html")
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    async def _get_static_asset(self, request: web.Request) -> web.FileResponse:
+        """Liefere ausschließlich reguläre Dateien innerhalb des UI-Build-Verzeichnisses."""
+        static_directory = self._static_directory
+        asset_path = request.match_info["asset_path"]
+        if static_directory is None or not asset_path:
+            raise web.HTTPNotFound()
+        candidate = (static_directory / asset_path).resolve()
+        try:
+            candidate.relative_to(static_directory)
+        except ValueError as error:
+            raise web.HTTPNotFound() from error
+        if not candidate.is_file():
+            raise web.HTTPNotFound()
+        response = web.FileResponse(candidate)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+    def _health_document(self) -> dict[str, object]:
+        """Erzeuge auch bei einem fehlerhaften Statuspoll eine vertragsgültige 503-Antwort."""
+        try:
+            snapshot = self._source.snapshot()
+        except Exception:
+            return _degraded_health_document()
+        raw_link = snapshot.get("link")
+        raw_program = snapshot.get("program")
+        link = _health_link(raw_link)
+        program_state = _health_program_state(raw_program)
+        is_ready = link["service"] == "connected" and link["linuxcnc"] == "connected"
+        return {
+            "v": 1,
+            "service": "ready" if is_ready else "degraded",
+            "linuxcnc": link["linuxcnc"],
+            "link": link,
+            "program_state": program_state,
+        }
+
     async def _put_program(self, request: web.Request) -> web.Response:
         store = self._require_program_store()
         if isinstance(store, web.Response):
@@ -544,6 +620,47 @@ class StatusWebSocketServer:
             document["line"] = line
         self._schema_validator.validate_http_error(document)
         return web.json_response(document, status=status)
+
+
+def _validated_static_directory(static_directory: Path | None) -> Path | None:
+    """Erlaube statisches Hosting nur für einen vollständigen, lokalen UI-Build."""
+    if static_directory is None:
+        return None
+    resolved_directory = static_directory.expanduser().resolve()
+    if not resolved_directory.is_dir() or not (resolved_directory / "index.html").is_file():
+        message = f"UI build directory must contain index.html: {resolved_directory}"
+        raise ValueError(message)
+    return resolved_directory
+
+
+def _health_link(raw_link: object) -> dict[str, str]:
+    """Normalisiere einen möglicherweise fehlerhaften Adapterstatus für Health."""
+    link = dict(_HEALTH_LINK_DEFAULTS)
+    if not isinstance(raw_link, Mapping):
+        return link
+    for name, allowed_values in _HEALTH_LINK_VALUES.items():
+        value = raw_link.get(name)
+        if isinstance(value, str) and value in allowed_values:
+            link[name] = value
+    return link
+
+
+def _health_program_state(raw_program: object) -> str:
+    if not isinstance(raw_program, Mapping):
+        return "none"
+    value = raw_program.get("state")
+    return value if isinstance(value, str) and value in _PROGRAM_STATES else "none"
+
+
+def _degraded_health_document() -> dict[str, object]:
+    link = dict(_HEALTH_LINK_DEFAULTS)
+    return {
+        "v": 1,
+        "service": "degraded",
+        "linuxcnc": link["linuxcnc"],
+        "link": link,
+        "program_state": "none",
+    }
 
 
 def _descriptor_document(descriptor: object) -> dict[str, object]:

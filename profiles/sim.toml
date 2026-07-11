@@ -10,6 +10,10 @@ units = "mm"
 [controller]
 type = "sim"
 
+[network]
+# Unauthenzifizierte Maschinensteuerung wird im Auslieferungszustand nie im LAN angeboten.
+bind_address = "127.0.0.1"
+
 [diagnostics]
 # Diese Signale stammen aus der Simulation. Sie sind keine Hardwaremessung.
 simulated_io = true

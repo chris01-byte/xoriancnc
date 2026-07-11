@@ -28,6 +28,15 @@
       "then": { "required": ["type", "board", "ip"] },
       "else": { "not": { "anyOf": [{ "required": ["board"] }, { "required": ["ip"] }] } }
     },
+    "network": {
+      "type": "object",
+      "description": "Bewusste Bindeadresse des unauthentifizierten Machine-Service. Die Auslieferung bindet ausschließlich an localhost; eine LAN-Freigabe ist eine überprüfte Konfigurationsänderung.",
+      "properties": {
+        "bind_address": { "type": "string", "format": "ipv4" }
+      },
+      "required": ["bind_address"],
+      "additionalProperties": false
+    },
     "axes": { "$ref": "#/$defs/axes_config" },
     "spindle": { "$ref": "#/$defs/spindle_config" },
     "safety": {

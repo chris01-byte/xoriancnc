@@ -13,6 +13,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `status.schema.json`  | Status-Stream Service→UI (Vollzustand + Deltas) |
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
 | `event.schema.json`   | Asynchrone Ereignisse Service→UI |
+| `health.schema.json`  | HTTP-Bereitschaft für Kiosk und Update |
 | `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und Wechselereignisdaten |
 | `program.schema.json` | HTTP-Programmablage und Fehlerantworten |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
@@ -28,6 +29,7 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 
 | Methode & Pfad | Erfolg | Zweck |
 |----------------|--------|-------|
+| `GET /health` | `200 application/json`, `health.schema.json` | Kompakte Bereitschaft von Service und LinuxCNC; bei nicht bereitem LinuxCNC `503` mit demselben Vertragskörper |
 | `GET /programs` | `200 application/json`, `program_list` | Nach Name aufsteigende Programmliste (Name, Byte-Größe, Änderungszeitpunkt) |
 | `PUT /programs/{name}` | `201 application/json`, `program_upload` | Programm hochladen/ersetzen; Body ist `text/plain; charset=utf-8`, höchstens 1 MiB |
 | `GET /programs/{name}` | `200 text/plain; charset=utf-8` | Unveränderter G-Code-Text eines Programms |
@@ -122,6 +124,17 @@ unabhängig davon hartverdrahtet und voll funktionsfähig. Bei einem neuen
 Umrichterfehler sendet der Service einmalig `spindle_drive_fault` mit
 `requires_ack: false`; wiederholte Abfragen desselben Codes erzeugen keinen
 Ereignissturm.
+
+## Meilenstein 8: Kiosk-Bereitschaft
+
+`GET /api/v1/health` ist ein kleiner HTTP-Schnappschuss für den lokalen
+Kiosk-Start und den betrieblichen Update-Pfad. Er enthält `service`,
+`linuxcnc`, den vollständigen beobachteten `link`-Teilbaum sowie
+`program_state`. Er ist nicht die Zustandsmaschine und keine Bewegungsfreigabe.
+Nur `service: "ready"` bei verbundenem LinuxCNC liefert HTTP `200`; ein
+getrennter oder fehlerhafter LinuxCNC-Link liefert HTTP `503`, damit ein
+Kiosk nicht vor der Maschine startet. `update.sh` verweigert bei
+`running`, `paused` oder `tool_change` einen Neustart.
 
 ## Regeln
 

@@ -15,6 +15,7 @@ def test_loads_the_simulator_profile(repository_root: Path) -> None:
 
     assert profile.machine_name == "Simulator"
     assert profile.connection_driver == "sim"
+    assert profile.network.bind_address == "127.0.0.1"
     assert profile.axes["z"].homing.sequence == 0
     assert profile.spindle.rpm_max == 24000.0
 
