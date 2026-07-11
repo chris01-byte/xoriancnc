@@ -23,6 +23,7 @@ from typing import Protocol
 from aiohttp import WSMsgType, web
 
 from api.schemas import ApiSchemaValidator, SchemaValidationError
+from core.profile_manager import ProfileStoreError
 
 MAX_PROGRAM_BYTES = 1_048_576
 DEFAULT_MAX_DEVIATION_MM = 0.05
@@ -96,6 +97,28 @@ class ProgramStore(Protocol):
         """Entferne ein gespeichertes Programm."""
 
 
+class ProfileManager(Protocol):
+    """Kapselt TOML-Entwürfe und die kontrollierte Profilaktivierung."""
+
+    def list(self) -> list[object]:
+        """Liefere Profilbeschreibungen."""
+
+    def read(self, name: str) -> str:
+        """Lies unverändertes TOML."""
+
+    def put(self, name: str, text: str) -> object:
+        """Speichere einen Entwurf und liefere seine Beschreibung."""
+
+    def validate(self, name: str) -> object:
+        """Validiere ein Profil vollständig."""
+
+    async def activate(self, name: str) -> object:
+        """Aktiviere ein Profil kontrolliert."""
+
+    def detect(self, name: str) -> object:
+        """Führe die lesende Aktion ``controller.detect`` aus."""
+
+
 @dataclass(eq=False)
 class _ClientSession:
     """Pro Verbindung verwaltete Ausgabe-Synchronisation und anonyme Owner-id."""
@@ -117,6 +140,7 @@ class StatusWebSocketServer:
         *,
         program_store: ProgramStore | None = None,
         preview_provider: PreviewProvider | None = None,
+        profile_manager: ProfileManager | None = None,
         host: str = "127.0.0.1",
         port: int = 8400,
         rate_hz: float = 10.0,
@@ -134,6 +158,7 @@ class StatusWebSocketServer:
         self._command_handler = command_handler
         self._program_store = program_store
         self._preview_provider = preview_provider
+        self._profile_manager = profile_manager
         self._host = host
         self._port = port
         self._static_directory = _validated_static_directory(static_directory)
@@ -144,6 +169,12 @@ class StatusWebSocketServer:
             [
                 web.get("/ws", self._handle_connection),
                 web.get("/api/v1/health", self._get_health),
+                web.get("/api/v1/profiles", self._list_profiles),
+                web.post("/api/v1/profiles/{name:.*}/validate", self._validate_profile),
+                web.post("/api/v1/profiles/{name:.*}/activate", self._activate_profile),
+                web.post("/api/v1/profiles/{name:.*}/detect", self._detect_controller),
+                web.put("/api/v1/profiles/{name:.*}", self._put_profile),
+                web.get("/api/v1/profiles/{name:.*}", self._get_profile),
                 web.get("/api/v1/programs", self._list_programs),
                 # Der Platzhalter erfasst auch dekodierte Trennzeichen. Nur die
                 # Ablage validiert den Namen, sodass Escape-Versuche immer eine
@@ -223,6 +254,18 @@ class StatusWebSocketServer:
         self._runner = None
         if runner is not None:
             await runner.cleanup()
+
+    async def reconnect_clients(self) -> None:
+        """Trenne Clients kontrolliert, damit sie nach Profilaktivierung neu synchronisieren."""
+        sessions = tuple(self._sessions)
+        if sessions:
+            await asyncio.gather(
+                *(
+                    session.websocket.close(code=1012, message=b"Machine configuration restarting")
+                    for session in sessions
+                ),
+                return_exceptions=True,
+            )
 
     async def _handle_connection(self, request: web.Request) -> web.StreamResponse:
         websocket = web.WebSocketResponse(autoping=True)
@@ -438,6 +481,101 @@ class StatusWebSocketServer:
         self._schema_validator.validate_health(document)
         return web.json_response(document, status=200 if document["service"] == "ready" else 503)
 
+    async def _list_profiles(self, request: web.Request) -> web.Response:
+        del request
+        manager = self._require_profile_manager()
+        if isinstance(manager, web.Response):
+            return manager
+        try:
+            profiles = [_profile_descriptor_document(profile) for profile in manager.list()]
+        except ProfileStoreError as error:
+            return self._profile_store_error(error)
+        document = {"v": 1, "profiles": profiles}
+        self._schema_validator.validate_profile_list(document)
+        return web.json_response(document)
+
+    async def _get_profile(self, request: web.Request) -> web.Response:
+        manager = self._require_profile_manager()
+        if isinstance(manager, web.Response):
+            return manager
+        try:
+            text = manager.read(request.match_info["name"])
+        except ProfileStoreError as error:
+            return self._profile_store_error(error)
+        return web.Response(text=text, content_type="text/plain", charset="utf-8")
+
+    async def _put_profile(self, request: web.Request) -> web.Response:
+        manager = self._require_profile_manager()
+        if isinstance(manager, web.Response):
+            return manager
+        if request.content_type != "text/plain":
+            return self._profile_error(
+                "invalid_params",
+                "Der Profilentwurf muss text/plain; charset=utf-8 sein.",
+                status=400,
+            )
+        try:
+            body = await request.read()
+        except web.HTTPRequestEntityTooLarge:
+            return self._profile_error(
+                "invalid_params", "Der Profilentwurf darf höchstens 1 MiB groß sein.", status=400
+            )
+        if len(body) > MAX_PROGRAM_BYTES:
+            return self._profile_error(
+                "invalid_params", "Der Profilentwurf darf höchstens 1 MiB groß sein.", status=400
+            )
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            return self._profile_error(
+                "invalid_params", "Der Profilentwurf muss gültiges UTF-8 sein.", status=400
+            )
+        try:
+            descriptor = manager.put(request.match_info["name"], text)
+        except ProfileStoreError as error:
+            return self._profile_store_error(error)
+        document = {"v": 1, "profile": _profile_descriptor_document(descriptor)}
+        self._schema_validator.validate_profile_put(document)
+        return web.json_response(document)
+
+    async def _validate_profile(self, request: web.Request) -> web.Response:
+        manager = self._require_profile_manager()
+        if isinstance(manager, web.Response):
+            return manager
+        try:
+            result = manager.validate(request.match_info["name"])
+        except ProfileStoreError as error:
+            return self._profile_store_error(error)
+        document = _as_profile_document(result)
+        self._schema_validator.validate_profile_validation(document)
+        return web.json_response(document)
+
+    async def _activate_profile(self, request: web.Request) -> web.Response:
+        manager = self._require_profile_manager()
+        if isinstance(manager, web.Response):
+            return manager
+        try:
+            result = await manager.activate(request.match_info["name"])
+        except ProfileStoreError as error:
+            return self._profile_store_error(error)
+        document = _as_profile_document(result)
+        self._schema_validator.validate_profile_activation(document)
+        status = 200 if document["status"] == "accepted" else 409
+        return web.json_response(document, status=status)
+
+    async def _detect_controller(self, request: web.Request) -> web.Response:
+        manager = self._require_profile_manager()
+        if isinstance(manager, web.Response):
+            return manager
+        name = request.match_info["name"]
+        try:
+            result = manager.detect(name)
+        except ProfileStoreError as error:
+            return self._profile_store_error(error)
+        document = _as_profile_document(result, name)
+        self._schema_validator.validate_controller_detection(document)
+        return web.json_response(document)
+
     async def _get_ui_index(self, request: web.Request) -> web.FileResponse:
         """Liefere das gebaute Frontend nur vom gemeinsamen Service-Port aus."""
         del request
@@ -570,6 +708,23 @@ class StatusWebSocketServer:
             )
         return self._program_store
 
+    def _require_profile_manager(self) -> ProfileManager | web.Response:
+        if self._profile_manager is None:
+            return self._profile_error(
+                "internal_error", "Die Profilverwaltung ist nicht verfügbar.", status=503
+            )
+        return self._profile_manager
+
+    def _profile_store_error(self, error: ProfileStoreError) -> web.Response:
+        reason = error.reason
+        status = 404 if reason == "not_found" else 400 if reason == "invalid_params" else 500
+        return self._profile_error(reason, str(error), status=status)
+
+    def _profile_error(self, reason: str, message: str, *, status: int) -> web.Response:
+        document = {"v": 1, "reason": reason, "message": message}
+        self._schema_validator.validate_profile_error(document)
+        return web.json_response(document, status=status)
+
     def _store_error_response(self, error: Exception) -> web.Response:
         reason = _contract_reason(error, fallback="internal_error")
         if reason == "not_found":
@@ -677,6 +832,23 @@ def _descriptor_document(descriptor: object) -> dict[str, object]:
     if isinstance(modified_at, datetime):
         document["modified_at"] = modified_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
     return document
+
+
+def _profile_descriptor_document(descriptor: object) -> dict[str, object]:
+    document = _as_profile_document(descriptor)
+    return {"name": document["name"], "draft": document["draft"], "active": document["active"]}
+
+
+def _as_profile_document(value: object, *arguments: object) -> dict[str, object]:
+    as_document = getattr(value, "as_document", None)
+    if callable(as_document):
+        document = as_document(*arguments)
+        if isinstance(document, Mapping):
+            return dict(document)
+    if isinstance(value, Mapping):
+        return dict(value)
+    message = "Profile manager returned an invalid document."
+    raise RuntimeError(message)
 
 
 def _preview_deviation(request: web.Request) -> float | None:

@@ -48,6 +48,32 @@ class ApiSchemaValidator:
         """Validiere den kompakten HTTP-Bereitschaftsschnappschuss."""
         self._validate(document, "health.schema.json")
 
+    def validate_profile_list(self, document: object) -> None:
+        """Validiere die Liste gespeicherter Profile."""
+        self._validate_definition(document, "profile-management.schema.json", "profile_list")
+
+    def validate_profile_put(self, document: object) -> None:
+        """Validiere die Antwort eines gespeicherten Profilentwurfs."""
+        self._validate_definition(document, "profile-management.schema.json", "profile_put")
+
+    def validate_profile_validation(self, document: object) -> None:
+        """Validiere strukturierte Fehler eines vollständigen Profilchecks."""
+        self._validate_definition(document, "profile-management.schema.json", "profile_validation")
+
+    def validate_profile_activation(self, document: object) -> None:
+        """Validiere die kontrollierte Aktivierungsantwort."""
+        self._validate_definition(document, "profile-management.schema.json", "profile_activation")
+
+    def validate_controller_detection(self, document: object) -> None:
+        """Validiere die lesende Aktion ``controller.detect``."""
+        self._validate_definition(
+            document, "profile-management.schema.json", "controller_detection"
+        )
+
+    def validate_profile_error(self, document: object) -> None:
+        """Validiere eine Fehlerantwort der Profilverwaltung."""
+        self._validate_definition(document, "profile-management.schema.json", "profile_error")
+
     def validate_tool_table(self, document: object) -> None:
         """Validiere einen revisionsnummerierten Werkzeugtabellen-Schnappschuss."""
         self._validate_definition(document, "tool.schema.json", "tool_table")

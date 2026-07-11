@@ -1,0 +1,189 @@
+"""Vertragstests für Entwürfe, Profilaktivierung und Karten-Erkennung."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from aiohttp import ClientSession
+
+from api.schemas import ApiSchemaValidator
+from api.status_stream import StatusWebSocketServer
+from config.profile import MachineProfile
+from core.profile_manager import (
+    ProfileActivationResult,
+    ProfileManager,
+    ProfileStore,
+    ProfileStoreError,
+)
+from tests.fakes import FakeMachineControl, machine_state
+from xoriand.app import _activation_blocker
+
+
+def test_draft_persists_and_validation_returns_structured_profile_path(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Unvollständiges TOML bleibt ein Entwurf und nennt seine fehlenden Vertragswerte."""
+    manager = _manager(repository_root, tmp_path, _Activator())
+
+    descriptor = manager.put("draft-machine", '[machine]\nname = "Entwurf"\n')
+    validation = manager.validate("draft-machine")
+
+    assert descriptor.draft is True
+    assert descriptor.active is False
+    assert validation.valid is False
+    assert validation.errors[0].path.startswith("$")
+    assert validation.errors[0].expected
+    assert validation.errors[0].found
+    assert any(profile.name == "draft-machine" and profile.draft for profile in manager.list())
+
+
+def test_profile_http_api_handles_draft_validation_activation_and_detection(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Die HTTP-Schicht überträgt TOML, Vertragsdaten und Sicherheitsantworten stabil."""
+    asyncio.run(_profile_http_lifecycle(repository_root, tmp_path))
+
+
+def test_activation_blocker_rejects_enabled_machine_and_running_program() -> None:
+    """Die Aktivierung darf den LinuxCNC-Laufzeitadapter nie während Bearbeitung trennen."""
+    control = FakeMachineControl(machine_state(machine_power_state="on"))
+    assert _activation_blocker(control.snapshot()) == (
+        "wrong_mode",
+        "Aktivierung ist nur bei ausgeschalteter Maschine zulässig.",
+    )
+    control.state = replace(control.state, machine_state="off", busy=True, program_state="running")
+    assert _activation_blocker(control.snapshot()) == (
+        "busy",
+        "Aktivierung ist während eines laufenden oder pausierten Programms unzulässig.",
+    )
+
+
+def test_active_profile_cannot_be_overwritten_as_a_draft(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Ein unvollständiger Entwurf darf nie die Rückfallbasis überschreiben."""
+    manager = _manager(repository_root, tmp_path, _Activator())
+
+    with pytest.raises(ProfileStoreError, match="schreibgeschützt") as error:
+        manager.put("sim", '[machine]\nname = "unvollständig"\n')
+    assert error.value.reason == "invalid_params"
+    assert manager.validate("sim").valid is True
+
+
+async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None:
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    server = StatusWebSocketServer(
+        FakeMachineControl(),
+        ApiSchemaValidator(),
+        profile_manager=manager,
+        host="127.0.0.1",
+        port=0,
+    )
+    await server.start()
+    try:
+        base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/profiles"
+        sim_toml = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+        async with ClientSession() as session:
+            initial = await session.get(base_url)
+            initial_document = await initial.json()
+            assert initial.status == 200
+            ApiSchemaValidator().validate_profile_list(initial_document)
+            assert initial_document["profiles"] == [{"name": "sim", "draft": False, "active": True}]
+
+            stored = await session.put(
+                f"{base_url}/draft-machine",
+                data='[machine]\nname = "Entwurf"\n',
+                headers={"content-type": "text/plain; charset=utf-8"},
+            )
+            stored_document = await stored.json()
+            assert stored.status == 200
+            ApiSchemaValidator().validate_profile_put(stored_document)
+            assert stored_document["profile"] == {
+                "name": "draft-machine",
+                "draft": True,
+                "active": False,
+            }
+
+            validation = await session.post(f"{base_url}/draft-machine/validate")
+            validation_document = await validation.json()
+            assert validation.status == 200
+            ApiSchemaValidator().validate_profile_validation(validation_document)
+            assert validation_document["valid"] is False
+            assert validation_document["errors"][0]["path"].startswith("$")
+
+            detected = await session.post(f"{base_url}/sim/detect")
+            detected_document = await detected.json()
+            assert detected.status == 200
+            ApiSchemaValidator().validate_controller_detection(detected_document)
+            assert detected_document["controller"] == {
+                "type": "sim",
+                "board": None,
+                "reachable": True,
+                "firmware": "sim",
+                "target_check": False,
+                "message": "Simulator-Steuerung erkannt.",
+            }
+
+            await session.put(
+                f"{base_url}/new-sim",
+                data=sim_toml.replace('name = "Simulator"', 'name = "Neue Simulation"'),
+                headers={"content-type": "text/plain; charset=utf-8"},
+            )
+            activator.result = ProfileActivationResult(
+                name="new-sim",
+                status="rejected",
+                active=False,
+                restarted=False,
+                rollback=True,
+                reason="internal_error",
+                message="Generierung fehlgeschlagen; aktives Profil wiederhergestellt.",
+            )
+            rejected = await session.post(f"{base_url}/new-sim/activate")
+            rejected_document = await rejected.json()
+            assert rejected.status == 409
+            ApiSchemaValidator().validate_profile_activation(rejected_document)
+            assert rejected_document["rollback"] is True
+            assert manager.descriptor("sim").active is True
+
+            activator.result = ProfileActivationResult(
+                name="new-sim",
+                status="accepted",
+                active=True,
+                restarted=True,
+                rollback=False,
+                message="Profil aktiviert.",
+            )
+            accepted = await session.post(f"{base_url}/new-sim/activate")
+            accepted_document = await accepted.json()
+            assert accepted.status == 200
+            ApiSchemaValidator().validate_profile_activation(accepted_document)
+            assert accepted_document["active"] is True
+            assert manager.descriptor("new-sim").active is True
+    finally:
+        await server.close()
+
+
+def _manager(repository_root: Path, tmp_path: Path, activator: _Activator) -> ProfileManager:
+    store = ProfileStore(tmp_path / "profiles")
+    store.initialize(repository_root / "profiles" / "sim.toml")
+    return ProfileManager(store, activator)
+
+
+class _Activator:
+    def __init__(self) -> None:
+        self.result = ProfileActivationResult(
+            name="sim",
+            status="accepted",
+            active=True,
+            restarted=True,
+            rollback=False,
+        )
+        self.calls: list[str] = []
+
+    async def activate_profile(self, profile: MachineProfile) -> ProfileActivationResult:
+        self.calls.append(profile.runtime_name)
+        return self.result

@@ -4,17 +4,25 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
 import math
 import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
-from config.profile import ProfileValidationError, load_profile
+from config.profile import MachineProfile, ProfileValidationError, load_profile
 from core.commands import MachineCommandService, ProgramDefinition
 from core.preview import PreviewService
+from core.profile_manager import (
+    ProfileActivationResult,
+    ProfileManager,
+    ProfileStore,
+    ProfileStoreError,
+)
 from core.program_store import ProgramNotFoundError, ProgramStore
 from core.simulator import SimulatorRuntime, SimulatorRuntimeError, default_runtime_directory
 from core.tool_table import ToolTableError, ToolTableStore
@@ -27,44 +35,41 @@ async def run_service(
     ui_directory: Path | None = None,
 ) -> None:
     """Starte LinuxCNC, API und das gebaute UI auf dem gemeinsamen lokalen Port."""
-    profile = load_profile(profile_path)
-    selected_runtime_directory = runtime_directory or default_runtime_directory(profile)
+    profile_store = ProfileStore()
+    active_name = profile_store.initialize(profile_path)
+    profile = load_profile(profile_store.path_for(active_name))
     selected_ui_directory = _resolve_ui_directory(ui_directory)
-    tool_table_store = ToolTableStore(selected_runtime_directory)
-    runtime = SimulatorRuntime(
-        profile,
-        runtime_directory=selected_runtime_directory,
-        tool_table_store=tool_table_store,
-    )
     schema_validator = ApiSchemaValidator()
     program_store = ProgramStore()
     preview_service = PreviewService(schema_validator=schema_validator)
-    command_service = MachineCommandService(
-        runtime,
+    supervisor = RuntimeSupervisor(
         profile,
         continuous_jog_timeout_seconds,
-        program_resolver=_program_resolver(program_store),
-        tool_table_store=tool_table_store,
-    )
-    server = StatusWebSocketServer(
-        command_service,
-        schema_validator,
-        command_handler=command_service,
+        runtime_directory=runtime_directory,
         program_store=program_store,
-        preview_provider=_preview_provider(runtime, preview_service),
+        preview_service=preview_service,
+    )
+    profile_manager = ProfileManager(profile_store, supervisor)
+    server = StatusWebSocketServer(
+        supervisor,
+        schema_validator,
+        command_handler=supervisor,
+        program_store=program_store,
+        preview_provider=supervisor.preview,
+        profile_manager=profile_manager,
         host=profile.network.bind_address,
         static_directory=selected_ui_directory,
     )
+    supervisor.set_reconnect_callback(server.reconnect_clients)
     stop_requested = asyncio.Event()
     _install_signal_handlers(asyncio.get_running_loop(), stop_requested)
     try:
-        runtime.start()
+        supervisor.start()
         if not stop_requested.is_set():
             await server.start()
             await stop_requested.wait()
     finally:
         await server.close()
-        runtime.stop()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -110,7 +115,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 arguments.ui_directory,
             )
         )
-    except (ProfileValidationError, SimulatorRuntimeError, ToolTableError) as error:
+    except (
+        ProfileStoreError,
+        ProfileValidationError,
+        SimulatorRuntimeError,
+        ToolTableError,
+    ) as error:
         print(f"xoriand: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
@@ -189,6 +199,237 @@ def _program_resolver(program_store: ProgramStore):
         )
 
     return resolve
+
+
+@dataclass
+class _RuntimeSession:
+    """Ein laufendes Profil mit seinem LinuxCNC-Adapter und Command-Service."""
+
+    profile: MachineProfile
+    runtime: SimulatorRuntime
+    commands: MachineCommandService
+
+
+class RuntimeSupervisor:
+    """Hält genau eine aktive LinuxCNC-Sitzung und aktiviert Profile rücksetzbar."""
+
+    def __init__(
+        self,
+        profile: MachineProfile,
+        continuous_jog_timeout_seconds: float,
+        *,
+        runtime_directory: Path | None,
+        program_store: ProgramStore,
+        preview_service: PreviewService,
+    ) -> None:
+        self._initial_profile = profile
+        self._continuous_jog_timeout_seconds = continuous_jog_timeout_seconds
+        self._configured_runtime_directory = runtime_directory
+        self._program_store = program_store
+        self._preview_service = preview_service
+        self._session: _RuntimeSession | None = None
+        self._last_snapshot: dict[str, object] | None = None
+        self._restarting = False
+        self._reconnect_clients: Callable[[], Awaitable[None]] | None = None
+
+    def start(self) -> None:
+        """Starte die anfängliche LinuxCNC-Sitzung vor dem API-Server."""
+        session = self._new_session(self._initial_profile)
+        session.runtime.start()
+        self._session = session
+
+    def set_reconnect_callback(self, callback: Callable[[], Awaitable[None]]) -> None:
+        """Registriere den API-Server, der Clients vor dem Neustart trennt."""
+        self._reconnect_clients = callback
+
+    def snapshot(self) -> dict[str, object]:
+        """Liefere den aktiven Status oder während des Neustarts einen sicheren Cache."""
+        session = self._require_session()
+        try:
+            snapshot = session.commands.snapshot()
+        except Exception:
+            if not self._restarting or self._last_snapshot is None:
+                raise
+            return _restarting_snapshot(self._last_snapshot)
+        self._last_snapshot = copy.deepcopy(snapshot)
+        return snapshot
+
+    async def execute(self, command: Mapping[str, object], client_id: str) -> dict[str, object]:
+        """Leite WebSocket-Kommandos an die aktuell aktive Sitzung weiter."""
+        return await self._require_session().commands.execute(command, client_id)
+
+    async def client_disconnected(self, client_id: str) -> None:
+        """Beende einem getrennten Client zugeordnete Jogs der aktiven Sitzung."""
+        await self._require_session().commands.client_disconnected(client_id)
+
+    async def close(self) -> None:
+        """Beende Service-Kommandos und LinuxCNC geordnet."""
+        session = self._session
+        if session is None:
+            return
+        await session.commands.close()
+        session.runtime.stop()
+        self._session = None
+
+    def drain_error_messages(self) -> list[str]:
+        """Liefere LinuxCNC-Fehler der aktiven Sitzung."""
+        return self._require_session().commands.drain_error_messages()
+
+    def drain_events(self) -> list[dict[str, object]]:
+        """Liefere Lebenszyklus- und Telemetrieereignisse der aktiven Sitzung."""
+        return self._require_session().commands.drain_events()
+
+    def pending_events(self) -> list[dict[str, object]]:
+        """Liefere offene quittierbare Ereignisse nach einem Client-Reconnect."""
+        return self._require_session().commands.pending_events()
+
+    async def preview(self, name: str, path: Path, *, max_deviation_mm: float) -> dict[str, object]:
+        """Erzeuge eine Vorschau gegen den Kontext des aktuell aktiven Profils."""
+        session = self._require_session()
+        return await _preview_provider(session.runtime, self._preview_service)(
+            name, path, max_deviation_mm=max_deviation_mm
+        )
+
+    async def activate_profile(self, profile: MachineProfile) -> ProfileActivationResult:
+        """Starte LinuxCNC nur in sicherem Leerlauf gegen ein geprüftes Kandidatenprofil neu."""
+        session = self._require_session()
+        snapshot = self.snapshot()
+        blocker = _activation_blocker(snapshot)
+        if blocker is not None:
+            reason, message = blocker
+            # SAFETY: A running power stage must never be reconfigured or restarted.
+            return _activation_rejected(
+                profile.runtime_name,
+                reason,
+                message,
+            )
+
+        candidate = self._new_session(profile)
+        try:
+            candidate.runtime.generate()
+        except Exception:
+            return ProfileActivationResult(
+                name=profile.runtime_name,
+                status="rejected",
+                active=False,
+                restarted=False,
+                rollback=True,
+                reason="internal_error",
+                message="Die Generierung ist fehlgeschlagen; das aktive Profil bleibt unverändert.",
+            )
+
+        self._restarting = True
+        callback = self._reconnect_clients
+        if callback is not None:
+            await callback()
+        await session.commands.close()
+        session.runtime.stop()
+        try:
+            candidate.runtime.start()
+        except Exception:
+            candidate.runtime.stop()
+            rollback = self._restart_previous(session.profile)
+            self._restarting = False
+            return ProfileActivationResult(
+                name=profile.runtime_name,
+                status="rejected",
+                active=False,
+                restarted=False,
+                rollback=rollback,
+                reason="internal_error",
+                message=(
+                    "Der Neustart ist fehlgeschlagen; das vorherige Profil wurde wiederhergestellt."
+                ),
+            )
+        self._session = candidate
+        self._restarting = False
+        self._last_snapshot = None
+        return ProfileActivationResult(
+            name=profile.runtime_name,
+            status="accepted",
+            active=True,
+            restarted=True,
+            rollback=False,
+            message="Profil wurde aktiviert; LinuxCNC startet mit der neuen Konfiguration neu.",
+        )
+
+    def _restart_previous(self, profile: MachineProfile) -> bool:
+        """Starte das zuletzt aktive Profil nach einem gescheiterten Kandidaten erneut."""
+        try:
+            previous = self._new_session(profile)
+            previous.runtime.start()
+        except Exception:
+            return False
+        self._session = previous
+        return True
+
+    def _new_session(self, profile: MachineProfile) -> _RuntimeSession:
+        runtime_directory = self._runtime_directory_for(profile)
+        tool_table_store = ToolTableStore(runtime_directory)
+        runtime = SimulatorRuntime(
+            profile,
+            runtime_directory=runtime_directory,
+            tool_table_store=tool_table_store,
+        )
+        commands = MachineCommandService(
+            runtime,
+            profile,
+            self._continuous_jog_timeout_seconds,
+            program_resolver=_program_resolver(self._program_store),
+            tool_table_store=tool_table_store,
+        )
+        return _RuntimeSession(profile=profile, runtime=runtime, commands=commands)
+
+    def _runtime_directory_for(self, profile: MachineProfile) -> Path:
+        configured = self._configured_runtime_directory
+        if configured is None:
+            return default_runtime_directory(profile)
+        initial_name = self._initial_profile.runtime_name
+        if profile.runtime_name == initial_name:
+            return configured
+        return configured.parent / profile.runtime_name
+
+    def _require_session(self) -> _RuntimeSession:
+        if self._session is None:
+            raise SimulatorRuntimeError("LinuxCNC runtime is not available.")
+        return self._session
+
+
+def _activation_rejected(name: str, reason: str, message: str) -> ProfileActivationResult:
+    return ProfileActivationResult(
+        name=name,
+        status="rejected",
+        active=False,
+        restarted=False,
+        rollback=False,
+        reason=reason,
+        message=message,
+    )
+
+
+def _activation_blocker(snapshot: Mapping[str, object]) -> tuple[str, str] | None:
+    """Prüfe die Sicherheitsvorbedingungen vor jedem Profilneustart."""
+    if snapshot.get("machine_state") == "on":
+        return "wrong_mode", "Aktivierung ist nur bei ausgeschalteter Maschine zulässig."
+    program = snapshot.get("program")
+    program_state = program.get("state") if isinstance(program, Mapping) else "none"
+    # SAFETY: A running or paused machining cycle must never lose its LinuxCNC runtime.
+    if bool(snapshot.get("busy")) or program_state in {"running", "paused", "tool_change"}:
+        return (
+            "busy",
+            "Aktivierung ist während eines laufenden oder pausierten Programms unzulässig.",
+        )
+    return None
+
+
+def _restarting_snapshot(previous: Mapping[str, object]) -> dict[str, object]:
+    snapshot = copy.deepcopy(dict(previous))
+    link = snapshot.get("link")
+    if isinstance(link, dict):
+        link["service"] = "connected"
+        link["linuxcnc"] = "disconnected"
+        link["hostmot2"] = "disconnected"
+    return snapshot
 
 
 def _preview_provider(runtime: SimulatorRuntime, preview_service: PreviewService):
