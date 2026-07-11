@@ -14,10 +14,17 @@ interface ExecuteViewProps {
   availability: ProgramActionAvailability;
   sendCommand: CommandSender;
   status: StatusData | null;
+  readOnly?: boolean;
 }
 
 /** Zeigt die Service-Vorschau und die Programmlauf-Bedienelemente. */
-export function ExecuteView({ api, availability, sendCommand, status }: ExecuteViewProps) {
+export function ExecuteView({
+  api,
+  availability,
+  sendCommand,
+  status,
+  readOnly = false,
+}: ExecuteViewProps) {
   const program = status?.program ?? null;
   const [confirmStart, setConfirmStart] = useState(false);
   const [dryRun, setDryRun] = useState(false);
@@ -51,60 +58,64 @@ export function ExecuteView({ api, availability, sendCommand, status }: ExecuteV
         ) : null}
       </section>
 
-      <section aria-label={de.execute.program} className="execute-controls">
-        <div className="execute-controls__buttons">
-          <TouchButton
-            disabled={!availability.start}
-            onClick={() => setConfirmStart(true)}
-            tone="primary"
-          >
-            {de.execute.start}
-          </TouchButton>
-          <TouchButton
-            disabled={!availability.pause}
-            onClick={() => sendWithoutWaiting('program.pause', {})}
-          >
-            {de.execute.pause}
-          </TouchButton>
-          <TouchButton
-            disabled={!availability.resume}
-            onClick={() => sendWithoutWaiting('program.resume', {})}
-          >
-            {de.execute.resume}
-          </TouchButton>
-          <TouchButton
-            disabled={!availability.stop}
-            // SAFETY: Ein laufendes Programm wird ohne Bestätigungsdialog sofort gestoppt.
-            onClick={() => sendWithoutWaiting('program.stop', {})}
-            tone="danger"
-          >
-            {de.execute.stop}
-          </TouchButton>
-        </div>
-        <label className="single-block-control">
-          <input
-            checked={program?.single_block ?? false}
-            disabled={!availability.singleBlock}
-            onChange={(event) =>
-              sendWithoutWaiting('program.set_single_block', {
-                enabled: event.currentTarget.checked,
-              })
-            }
-            type="checkbox"
-          />
-          <span>{de.execute.singleBlock}</span>
-        </label>
-        <label className="single-block-control">
-          <input
-            checked={dryRun}
-            disabled={!availability.start}
-            onChange={(event) => setDryRun(event.currentTarget.checked)}
-            type="checkbox"
-          />
-          <span>{de.execute.dryRun}</span>
-        </label>
-      </section>
-      {confirmStart ? (
+      {readOnly ? (
+        <p className="view-status">{de.access.observerHint}</p>
+      ) : (
+        <section aria-label={de.execute.program} className="execute-controls">
+          <div className="execute-controls__buttons">
+            <TouchButton
+              disabled={!availability.start}
+              onClick={() => setConfirmStart(true)}
+              tone="primary"
+            >
+              {de.execute.start}
+            </TouchButton>
+            <TouchButton
+              disabled={!availability.pause}
+              onClick={() => sendWithoutWaiting('program.pause', {})}
+            >
+              {de.execute.pause}
+            </TouchButton>
+            <TouchButton
+              disabled={!availability.resume}
+              onClick={() => sendWithoutWaiting('program.resume', {})}
+            >
+              {de.execute.resume}
+            </TouchButton>
+            <TouchButton
+              disabled={!availability.stop}
+              // SAFETY: Ein laufendes Programm wird ohne Bestätigungsdialog sofort gestoppt.
+              onClick={() => sendWithoutWaiting('program.stop', {})}
+              tone="danger"
+            >
+              {de.execute.stop}
+            </TouchButton>
+          </div>
+          <label className="single-block-control">
+            <input
+              checked={program?.single_block ?? false}
+              disabled={!availability.singleBlock}
+              onChange={(event) =>
+                sendWithoutWaiting('program.set_single_block', {
+                  enabled: event.currentTarget.checked,
+                })
+              }
+              type="checkbox"
+            />
+            <span>{de.execute.singleBlock}</span>
+          </label>
+          <label className="single-block-control">
+            <input
+              checked={dryRun}
+              disabled={!availability.start}
+              onChange={(event) => setDryRun(event.currentTarget.checked)}
+              type="checkbox"
+            />
+            <span>{de.execute.dryRun}</span>
+          </label>
+        </section>
+      )}
+      {!readOnly && confirmStart ? (
         <ConfirmDialog
           confirmLabel={de.execute.startConfirm}
           onCancel={() => setConfirmStart(false)}

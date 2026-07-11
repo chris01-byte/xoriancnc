@@ -67,34 +67,49 @@ export class ProfileApiError extends Error {
 export interface CreateProfileApiOptions {
   baseUrl?: string;
   fetchFn?: typeof fetch;
+  accessToken?: () => string | null;
 }
 
 /** Erzeugt einen Client, der TOML ausschließlich als Text überträgt. */
 export function createProfileApi(options: CreateProfileApiOptions = {}): ProfileApi {
   const baseUrl = (options.baseUrl ?? serviceHttpBaseUrl()).replace(/\/$/, '');
   const fetchFn = options.fetchFn ?? fetch;
+  const accessToken = options.accessToken;
   const profilesUrl = `${baseUrl}/api/v1/profiles`;
 
   return {
     async list(signal) {
-      const document = await jsonDocument(await request(fetchFn, profilesUrl, { signal }));
+      const document = await jsonDocument(
+        await request(fetchFn, profilesUrl, withAccess({ signal }, accessToken)),
+      );
       if (!isProfileList(document)) {
         throw invalidResponse(200);
       }
       return document.profiles;
     },
     async read(name, signal) {
-      const response = await request(fetchFn, profileUrl(profilesUrl, name), { signal });
+      const response = await request(
+        fetchFn,
+        profileUrl(profilesUrl, name),
+        withAccess({ signal }, accessToken),
+      );
       return response.text();
     },
     async save(name, content, signal) {
       const document = await jsonDocument(
-        await request(fetchFn, profileUrl(profilesUrl, name), {
-          method: 'PUT',
-          headers: { 'content-type': 'text/plain; charset=utf-8' },
-          body: content,
-          signal,
-        }),
+        await request(
+          fetchFn,
+          profileUrl(profilesUrl, name),
+          withAccess(
+            {
+              method: 'PUT',
+              headers: { 'content-type': 'text/plain; charset=utf-8' },
+              body: content,
+              signal,
+            },
+            accessToken,
+          ),
+        ),
       );
       if (!isProfilePut(document)) {
         throw invalidResponse(200);
@@ -103,10 +118,17 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
     },
     async validate(name, signal) {
       const document = await jsonDocument(
-        await request(fetchFn, `${profileUrl(profilesUrl, name)}/validate`, {
-          method: 'POST',
-          signal,
-        }),
+        await request(
+          fetchFn,
+          `${profileUrl(profilesUrl, name)}/validate`,
+          withAccess(
+            {
+              method: 'POST',
+              signal,
+            },
+            accessToken,
+          ),
+        ),
       );
       if (!isValidation(document)) {
         throw invalidResponse(200);
@@ -117,7 +139,7 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
       const response = await requestAllowingActivationRejection(
         fetchFn,
         `${profileUrl(profilesUrl, name)}/activate`,
-        { method: 'POST', signal },
+        withAccess({ method: 'POST', signal }, accessToken),
       );
       const document = await jsonDocument(response);
       if (!isActivation(document)) {
@@ -127,10 +149,17 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
     },
     async detect(name, signal) {
       const document = await jsonDocument(
-        await request(fetchFn, `${profileUrl(profilesUrl, name)}/detect`, {
-          method: 'POST',
-          signal,
-        }),
+        await request(
+          fetchFn,
+          `${profileUrl(profilesUrl, name)}/detect`,
+          withAccess(
+            {
+              method: 'POST',
+              signal,
+            },
+            accessToken,
+          ),
+        ),
       );
       if (!isDetection(document)) {
         throw invalidResponse(200);
@@ -142,6 +171,16 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
 
 function profileUrl(profilesUrl: string, name: string): string {
   return `${profilesUrl}/${encodeURIComponent(name)}`;
+}
+
+function withAccess(
+  init: RequestInit,
+  accessToken: (() => string | null) | undefined,
+): RequestInit {
+  const token = accessToken?.();
+  return token === null || token === undefined
+    ? init
+    : { ...init, headers: { ...init.headers, 'X-Xorian-Access': token } };
 }
 
 async function request(fetchFn: typeof fetch, url: string, init: RequestInit): Promise<Response> {

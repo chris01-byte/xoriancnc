@@ -99,13 +99,30 @@ während einer Bearbeitung ausschalten oder den Prozess mit `kill -9` beenden.
 
 `profiles/sim.toml` und der Standard ohne `[network]` binden ausschließlich
 an `127.0.0.1`. Eine Freigabe etwa als
-`[network] bind_address = "192.168.1.20"` oder `0.0.0.0` macht die gesamte
-unauthentifizierte Maschinensteuerung im LAN erreichbar. Sie ist nur nach
-einer bewussten Profilprüfung, dokumentierter Netzsegmentierung und passender
-Firewall-Regeln zulässig; sie ist kein Fernzugriffskonzept.
+`[network] bind_address = "192.168.1.20"` oder `0.0.0.0` ist eine bewusste
+LAN-Öffnung und verlangt zusätzlich `/etc/xoriancnc/lan-access.toml` mit
+einem scrypt-PIN-Hash und Modus `0600`. Der Kiosk auf localhost bleibt ohne
+Anmeldung Bedienen-Rolle. LAN-Clients melden sich als Beobachten oder Bedienen
+an; Beobachten erhält Status/Vorschau, aber keine Maschinenkommandos.
 
-Authentifizierung, Mehrbenutzer, Fernzugriff über das LAN hinaus und
-automatische OS-Updates gehören nicht zu diesem Stand. Modbus-Telemetrie,
+Die PIN wird ausschließlich interaktiv gehasht und lokal abgelegt; sie gehört
+nicht in ein Profil, eine Shell-Historie oder das Repository. Nach der
+bewussten Änderung der Bind-Adresse die Freigabe als Dienstbenutzer erzeugen
+und danach den Service neu starten:
+
+```bash
+cd /opt/xoriancnc
+sudo -u xorian .venv/bin/python deploy/configure-lan-access.py
+sudo systemctl restart xoriand.service
+```
+
+Das Werkzeug fragt die PIN zweimal ab, schreibt nur einen scrypt-Hash nach
+`/etc/xoriancnc/lan-access.toml` und setzt den Modus `0600`. Ohne diese Datei
+startet ein bewusst ins LAN gebundenes Profil absichtlich nicht.
+
+Die Freigabe bedeutet weiterhin Maschinensteuerung. TLS, Zertifikate,
+Firewall und Netztrennung liegen beim Betreiber; die PIN ersetzt diese
+Schutzmaßnahmen nicht und ist kein Fernzugriffskonzept. Modbus-Telemetrie,
 Diagnose und Health sind Beobachtungskanäle und ersetzen weder Hardware-
 Not-Aus noch Spindelfreigabe.
 

@@ -1,10 +1,12 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, render } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { StatusBar } from '../src/components/status-bar';
 import type { SetupActionAvailability } from '../src/state/action-availability';
 import type { MachineStoreState } from '../src/state/machine-store';
 import { baseStatus } from './fixtures';
+
+afterEach(cleanup);
 
 const availability: SetupActionAvailability = {
   connected: true,
@@ -30,7 +32,7 @@ describe('StatusBar spindle telemetry', () => {
       commandError: null,
     };
 
-    render(
+    const statusBar = render(
       <StatusBar
         availability={availability}
         onOverride={vi
@@ -40,6 +42,32 @@ describe('StatusBar spindle telemetry', () => {
       />,
     );
 
-    expect(screen.getByText('Soll 12.000 U/min · Ist 11.980 U/min · veraltet')).toBeInTheDocument();
+    expect(
+      statusBar.getByText('Soll 12.000 U/min · Ist 11.980 U/min · veraltet'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the observer role and removes override controls', () => {
+    const observerStatusBar = render(
+      <StatusBar
+        availability={availability}
+        onOverride={vi
+          .fn()
+          .mockResolvedValue({ v: 1, type: 'command.response', id: 'x', status: 'accepted' })}
+        readOnly
+        state={{
+          connection: 'online',
+          status: { ...baseStatus, access: { role: 'observer', lan_enabled: true } },
+          lastSeq: 0,
+          events: [],
+          commandError: null,
+        }}
+      />,
+    );
+
+    expect(observerStatusBar.getByText('Beobachten')).toBeInTheDocument();
+    expect(
+      observerStatusBar.queryByRole('heading', { name: /Overrides/i }),
+    ).not.toBeInTheDocument();
   });
 });

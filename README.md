@@ -3,7 +3,7 @@
 Moderne, aufgeräumte CNC-Steuerungsoberfläche auf Basis des
 LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
-**Status: Meilenstein 9.** Der Machine-Service `xoriand` erzeugt eine
+**Status: Meilenstein 12 — Softwarestand vor der Hardware-Phase.** Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
 validierten Status-Stream und nimmt über dieselbe WebSocket-Verbindung
 zustandsgeprüfte Kommandos entgegen. Er verwaltet Programme unter
@@ -12,6 +12,15 @@ Vorschau-Geometrie bereit. Er liefert den Produktions-Build der UI selbst aus
 und kann mit systemd und Chromium als lokaler Kiosk betrieben werden.
 Maschinenprofile werden als Entwürfe unter `~/.xoriancnc/profiles/` geprüft
 und erst nach einem sicheren LinuxCNC-Neustart aktiviert.
+
+## Funktionsüberblick
+
+Die Oberfläche umfasst sechs Ansichten: **Einrichten** (Referenzieren, Jog,
+WCS und Antasten), **Ausführen** (serverseitige 3D-Vorschau, Probelauf und
+Restzeit), **Werkzeuge** (Tabelle und Werkzeugwechsel), **Programm**
+(Arbeitskopie, Prüfung und MDI), **Diagnose** (I/O, Links und Telemetrie) und
+**Konfiguration** (Assistent sowie Expertenentwurf). Alle Bewegungs- und
+Freigabeentscheidungen bleiben im Machine-Service.
 
 ## Idee in einem Absatz
 
@@ -29,7 +38,7 @@ geführtem Einrichtungsassistenten.
 | Pfad        | Inhalt |
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
-| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0016) |
+| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0022) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
 | `docs/ui/`  | Bildschirmstruktur und Bedienkonzept |
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |
@@ -165,11 +174,18 @@ Die Installation auf dem Ubuntu-24-Maschinenrechner, sichere Updates,
 Dienstdiagnose und die zwingenden Zielsystemprüfungen stehen in
 [`docs/service/kiosk-betrieb.md`](docs/service/kiosk-betrieb.md). Der Service
 bindet standardmäßig ausschließlich an `127.0.0.1`; eine LAN-Freigabe ist
-unauthentifizierte Maschinensteuerung und nur als bewusste Profiländerung
-zulässig.
+PIN-geschützte Maschinensteuerung und nur als bewusste Profiländerung
+zulässig. Simulator und Kiosk lassen sich nacheinander mit
+`.venv/bin/python -m xoriand --profile profiles/sim.toml` und
+`sudo deploy/install.sh` starten.
+
+Checklisten für Betrieb und Hardware stehen unter
+[`docs/service/`](docs/service/), die vollständige Meilenstein-Historie unter
+[`docs/tasks/`](docs/tasks/). Offene Punkte vor dem Maschinenbetrieb bündelt
+[`docs/service/offene-punkte.md`](docs/service/offene-punkte.md).
 
 ## Lizenzhinweis
 
-XorianCNC baut auf LinuxCNC (GPLv2) auf. Bei Übernahme oder Verlinkung von
-LinuxCNC-Komponenten gelten die Pflichten der GPLv2, insbesondere die
-Offenlegung des Quellcodes bei Weitergabe.
+XorianCNC steht unter GPL-2.0-or-later. Die LinuxCNC-Anbindung und die
+Laufzeitlizenzen sind in [`LICENSE`](LICENSE) und
+[`docs/lizenzen.md`](docs/lizenzen.md) dokumentiert.

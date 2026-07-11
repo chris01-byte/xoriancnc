@@ -13,7 +13,7 @@ Group=@XORIAN_USER@
 SupplementaryGroups=realtime dialout
 WorkingDirectory=@XORIAN_ROOT@
 Environment=HOME=/home/@XORIAN_USER@
-ExecStart=@XORIAN_ROOT@/.venv/bin/python -m xoriand --profile @XORIAN_PROFILE@
+ExecStart=@XORIAN_ROOT@/.venv/bin/python -m xoriand --profile @XORIAN_PROFILE@ --lan-access-config /etc/xoriancnc/lan-access.toml
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20

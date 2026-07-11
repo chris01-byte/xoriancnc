@@ -58,6 +58,7 @@ export const baseStatus: StatusData = {
     warnings: [],
   },
   link: { service: 'connected', linuxcnc: 'connected', hostmot2: 'sim', modbus: 'sim' },
+  access: { role: 'operator', lan_enabled: false },
 };
 
 export function fullStatus(seq = 0, data: StatusData = baseStatus): StatusMessage {

@@ -81,6 +81,7 @@ def test_injected_drive_fault_generates_exactly_one_event(repository_root: Path)
 
 def test_extended_fake_status_validates_against_the_contract() -> None:
     status = FakeMachineControl().snapshot()
+    status["access"] = {"role": "operator", "lan_enabled": False}
     document = {"v": 1, "type": "status", "seq": 0, "full": True, "data": status}
 
     ApiSchemaValidator().validate_status(document)

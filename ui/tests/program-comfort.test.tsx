@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ProgramApiError } from '../src/api/program-api';
 import { StatusBar } from '../src/components/status-bar';
@@ -13,6 +13,8 @@ import { baseStatus } from './fixtures';
 vi.mock('../src/viz/preview-canvas', () => ({
   PreviewCanvas: () => <div data-testid="preview-canvas" />,
 }));
+
+afterEach(cleanup);
 
 describe('program comfort', () => {
   it('requires an explicit dry-run selection and resets it after start', async () => {
@@ -64,6 +66,31 @@ describe('program comfort', () => {
     );
 
     expect(screen.getByText(de.status.dryRun)).toBeInTheDocument();
+  });
+
+  it('shows observers the preview without machine controls', () => {
+    const executeView = render(
+      <ExecuteView
+        api={api()}
+        availability={{
+          connected: true,
+          load: true,
+          start: true,
+          pause: true,
+          resume: true,
+          stop: true,
+          singleBlock: true,
+          mdi: true,
+        }}
+        readOnly
+        sendCommand={vi.fn<CommandSender>().mockImplementation(accepted)}
+        status={baseStatus}
+      />,
+    );
+
+    expect(executeView.getByText(de.access.observerHint)).toBeInTheDocument();
+    expect(executeView.queryByRole('button', { name: de.execute.start })).not.toBeInTheDocument();
+    expect(executeView.queryByLabelText(de.execute.dryRun)).not.toBeInTheDocument();
   });
 
   it('shows paused remaining runtime as an estimate', () => {

@@ -96,4 +96,42 @@ describe('MachineWebSocketClient', () => {
 
     client.close();
   });
+
+  it('keeps the LAN token only after a correlated successful authentication', async () => {
+    const store = new MachineStore();
+    const sockets = createFakeSocketFactory();
+    const client = new MachineWebSocketClient({
+      store,
+      url: 'ws://test.invalid/ws',
+      socketFactory: sockets.factory,
+      idFactory: () => 'access-1',
+    });
+
+    client.connect();
+    const socket = sockets.sockets[0];
+    socket?.open();
+    const authentication = client.authenticate('observer', '1234');
+
+    expect(socket?.sentDocuments()).toEqual([
+      {
+        v: 1,
+        type: 'access.authenticate',
+        id: 'access-1',
+        role: 'observer',
+        pin: '1234',
+      },
+    ]);
+    socket?.receive({
+      v: 1,
+      type: 'access.response',
+      id: 'access-1',
+      status: 'accepted',
+      role: 'observer',
+      access_token: 'a'.repeat(32),
+    });
+
+    await expect(authentication).resolves.toMatchObject({ status: 'accepted', role: 'observer' });
+    expect(client.accessToken).toBe('a'.repeat(32));
+    client.close();
+  });
 });

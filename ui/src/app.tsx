@@ -6,6 +6,7 @@ import { Navigation, type ViewId } from './components/navigation';
 import { StatusBar } from './components/status-bar';
 import { ToolChangeDialog } from './components/tool-change-dialog';
 import { ConfirmDialog } from './components/confirm-dialog';
+import { AccessDialog } from './components/access-dialog';
 import { de } from './i18n/de';
 import { createProgramApi } from './api/program-api';
 import { createProfileApi } from './api/profile-api';
@@ -33,18 +34,38 @@ export function App() {
     [store],
   );
   const state = useMachineStore(store);
-  const programApi = useMemo(() => createProgramApi(), []);
-  const profileApi = useMemo(() => createProfileApi(), []);
+  const programApi = useMemo(
+    () => createProgramApi({ accessToken: () => client.accessToken }),
+    [client],
+  );
+  const profileApi = useMemo(
+    () => createProfileApi({ accessToken: () => client.accessToken }),
+    [client],
+  );
   const [activeView, setActiveView] = useState<ViewId>('setup');
   const [configurationConfirmationOpen, setConfigurationConfirmationOpen] = useState(false);
   const [configurationUnlocked, setConfigurationUnlocked] = useState(false);
+  const [showAccessDialog, setShowAccessDialog] = useState(false);
   const availability = getSetupActionAvailability(state);
   const programAvailability = getProgramActionAvailability(state);
+  const isObserver = state.status?.access.role === 'observer';
+  const accessRequired = state.connection === 'synchronizing' && state.status === null;
 
   useEffect(() => {
     client.connect();
     return () => client.close();
   }, [client]);
+
+  useEffect(() => {
+    if (!accessRequired) {
+      return undefined;
+    }
+    // Der lokale Kiosk erhält seinen vollständigen Status unmittelbar. Die
+    // kurze Verzögerung verhindert, dass dort beim Verbindungsaufbau ein
+    // LAN-Dialog aufflackert; eine entfernte Sitzung bleibt ohne Rolle stehen.
+    const timer = window.setTimeout(() => setShowAccessDialog(true), 200);
+    return () => window.clearTimeout(timer);
+  }, [accessRequired]);
 
   const sendCommand = useCallback<CommandSender>(
     (action, params) => client.sendCommand(action, params),
@@ -68,12 +89,25 @@ export function App() {
 
   return (
     <main aria-label={de.appName} className="app-shell">
-      <StatusBar availability={availability} onOverride={sendOverride} state={state} />
+      <StatusBar
+        availability={availability}
+        onOverride={sendOverride}
+        readOnly={isObserver}
+        state={state}
+      />
       <div className="app-shell__workspace">
         <DroPanel status={state.status} />
-        <Navigation activeView={activeView} onChange={changeView} />
+        {isObserver ? null : <Navigation activeView={activeView} onChange={changeView} />}
         <div className="app-shell__view">
-          {activeView === 'setup' ? (
+          {isObserver ? (
+            <ExecuteView
+              api={programApi}
+              availability={programAvailability}
+              readOnly
+              sendCommand={sendCommand}
+              status={state.status}
+            />
+          ) : activeView === 'setup' ? (
             <SetupView
               availability={availability}
               events={state.events}
@@ -108,13 +142,20 @@ export function App() {
             <PlaceholderView view={activeView} />
           )}
         </div>
-        <EventPanel onDismissCommandError={() => store.clearCommandError()} state={state} />
+        {isObserver ? null : (
+          <EventPanel onDismissCommandError={() => store.clearCommandError()} state={state} />
+        )}
       </div>
-      <ToolChangeDialog
-        events={state.events}
-        onDismiss={(eventId) => store.dismissEvent(eventId)}
-        sendCommand={sendCommand}
-      />
+      {isObserver ? null : (
+        <ToolChangeDialog
+          events={state.events}
+          onDismiss={(eventId) => store.dismissEvent(eventId)}
+          sendCommand={sendCommand}
+        />
+      )}
+      {accessRequired && showAccessDialog ? (
+        <AccessDialog onAuthenticate={(role, pin) => client.authenticate(role, pin)} />
+      ) : null}
       {configurationConfirmationOpen ? (
         <ConfirmDialog
           confirmLabel={de.configuration.accessConfirm}
