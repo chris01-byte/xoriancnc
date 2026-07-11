@@ -1,4 +1,4 @@
-# Tastenkürzel — Ansicht „Einrichten"
+# Tastenkürzel
 
 Die Kürzel sind nur in der Ansicht **Einrichten** aktiv. Sie verwenden
 dieselben Kommando-Pfade wie die sichtbaren Jog-Bedienelemente und sind keine
@@ -22,3 +22,12 @@ Kürzel werden in Eingabefeldern, Auswahllisten, Textbereichen und während
 eines offenen Bestätigungsdialogs ignoriert. Ein Fensterwechsel oder ein
 versteckter Browser-Tab beendet zusätzlich jeden von der UI gehaltenen
 kontinuierlichen Jog sofort.
+
+## Werkzeugwechsel
+
+Ist der modale Dialog **Werkzeugwechsel** geöffnet, quittiert die Eingabetaste
+**Enter** den sichtbaren Button „Werkzeug eingesetzt — fortsetzen". Das
+Kürzel sendet wie der Button `event.ack` für genau die angezeigte Ereignis-ID;
+der Service entscheidet weiterhin über die Zulässigkeit. Für
+„Programm stoppen" gibt es bewusst kein Tastenkürzel, damit der sichere
+Abbruch nicht versehentlich ausgelöst wird.

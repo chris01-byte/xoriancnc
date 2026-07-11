@@ -19,8 +19,11 @@ ersetzen. Die Implementierung liegt in `service/src/core/state_machine.py`.
 | `on`, alle referenziert, `manual` oder `mdi`, geladen | `program.start` | Service wechselt nach `auto` und startet den Programmlauf. |
 | `on`, alle referenziert, `auto`, laufend | `program.pause` | Programmlauf wird angehalten. |
 | `on`, alle referenziert, `auto`, angehalten | `program.resume` | Programmlauf wird fortgesetzt. |
+| `on`, alle referenziert, `auto`, Werkzeugwechsel | `event.ack` | Quittiert ausschließlich die offene `tool_change_request` und setzt den M6-Ablauf fort. |
 | beliebig | `program.stop` | Programmlauf wird sofort abgebrochen. |
 | `on`, alle referenziert, geladen, Leerlauf | `program.set_single_block` | Einzelsatz wird für den nächsten Lauf gesetzt. |
+| beliebig | `tool.table.get` | Liefert den revisionsnummerierten Werkzeugtabellen-Schnappschuss. |
+| beliebig, Leerlauf | `tool.table.update` | Ersetzt die Werkzeugtabelle atomar, lädt LinuxCNC neu und macht die Vorschau frisch. |
 
 Die Ablehnungsreihenfolge bei mehreren gleichzeitig verletzten Voraussetzungen
 ist fest: `estop_active` → `not_enabled` → `busy` → `not_homed` →
@@ -48,11 +51,19 @@ beziehungsweise `limit_violation`.
 | `program.resume` | nein | ja | ja | `auto` | `paused` | nein |
 | `program.stop` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | nicht erforderlich |
 | `program.set_single_block` | nein | ja | ja | `manual`, `mdi` | `loaded` | ja |
+| `tool.table.get` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | nicht erforderlich |
+| `tool.table.update` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | ja |
+| `event.ack` | nein | ja | ja | `auto` | `tool_change` | nein |
 
 `override.set` ist absichtlich während eines Programmlaufs erlaubt, weil es
 keine Achse direkt bewegt. `machine.disable`, `jog.stop` und `program.stop`
 bleiben in jedem Zustand erlaubt, damit sie eine laufende Bewegung zuverlässig
 beenden können.
+
+Während eines `tool_change` sind die Bewegungen durch LinuxCNC angehalten.
+`event.ack` ist trotzdem nur für die genau offene Ereignis-ID zulässig. Ein
+`program.stop` während dieses Wartens bricht den Lauf einschließlich der
+ausstehenden Wechselquittierung ab.
 
 Für Jog gelten zusätzlich die Verfahrweg- und Geschwindigkeitsgrenzen des
 geladenen Profils. `jog.increment` prüft den Zielpunkt vor dem Senden an
@@ -69,7 +80,8 @@ ausdrücklich verfügbar.
 Diese Tabelle ist absichtlich maschinenlesbar. Der Test
 `service/tests/test_state_machine.py` prüft jede Zeile direkt gegen die
 Implementierung. `estop`, `enabled`, `homed` und `busy` verwenden `yes` oder
-`no`; `program` nutzt `none`, `loaded`, `running` oder `paused`; `expected`
+`no`; `program` nutzt `none`, `loaded`, `running`, `paused` oder
+`tool_change`; `expected`
 ist entweder `accepted` oder ein Ablehnungsgrund.
 
 | case | action | estop | enabled | homed | mode | busy | program | expected |
@@ -146,3 +158,9 @@ ist entweder `accepted` oder ein Ablehnungsgrund.
 | program_single_block_loaded | program.set_single_block | no | yes | yes | manual | no | loaded | accepted |
 | program_single_block_no_program | program.set_single_block | no | yes | yes | manual | no | none | program_not_loaded |
 | program_single_block_running | program.set_single_block | no | yes | yes | auto | yes | running | busy |
+| tool_table_get_estop | tool.table.get | yes | no | no | manual | no | none | accepted |
+| tool_table_update_idle | tool.table.update | no | no | no | manual | no | none | accepted |
+| tool_table_update_busy | tool.table.update | no | yes | yes | auto | yes | running | busy |
+| tool_ack_waiting | event.ack | no | yes | yes | auto | yes | tool_change | accepted |
+| tool_ack_wrong_state | event.ack | no | yes | yes | auto | yes | running | wrong_program_state |
+| program_stop_tool_change | program.stop | no | yes | yes | auto | yes | tool_change | accepted |

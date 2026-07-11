@@ -13,6 +13,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `status.schema.json`  | Status-Stream Service→UI (Vollzustand + Deltas) |
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
 | `event.schema.json`   | Asynchrone Ereignisse Service→UI |
+| `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und Wechselereignisdaten |
 | `program.schema.json` | HTTP-Programmablage und Fehlerantworten |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
@@ -65,6 +66,29 @@ Vorschau-Schnappschuss und laden ihn erneut.
 der finalen Zeileninformation. Der bisher reservierte Ereignisname
 `program_complete` bleibt v1-kompatibel, wird vom Service jedoch nicht
 ausgeliefert.
+
+## Meilenstein 5: Werkzeugtabelle und bestätigter Werkzeugwechsel
+
+Die Werkzeugtabelle gehört dem Service und wird ausschließlich durch
+`tool.table.get` und `tool.table.update` als vollständiger, revisionsnummerierter
+Schnappschuss gelesen beziehungsweise ersetzt. Jeder Eintrag enthält `tool`,
+`pocket`, einen geschlossenen technischen `type`-Wert, `length_mm`,
+`diameter_mm` und `comment`. Doppelte Werkzeug- oder Taschen-Nummern sind
+service-seitig ungültig, auch wenn JSON Schema sie nicht als Feldform erkennen
+kann.
+
+Ein Tabellenwechsel erzeugt `tool_table_changed` und erhöht
+`preview_revision`; dadurch laden Clients die Vorschau mit derselben
+Werkzeugtabellenaufnahme neu. `status.tool` enthält zusätzlich die wirksame
+Längenkorrektur in `length_offset_mm`.
+
+Bei `M6 Tn` hält der Service den Programmlauf im Zustand `tool_change` an und
+sendet `tool_change_request` mit `requires_ack: true`. Ausschließlich
+`event.ack` mit der zugehörigen `event_id` setzt den Wechsel fort.
+`program.stop` bleibt während des Wartens der sichere Abbruchweg. Ein Client,
+der sich während des offenen Wechsels neu verbindet, erhält das noch offene
+Ereignis erneut; der Dialog darf sich deshalb nicht auf UI-lokale Erinnerung
+stützen.
 
 ## Regeln
 

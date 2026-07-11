@@ -52,9 +52,13 @@
           "type": "object",
           "properties": {
             "number": { "type": "integer", "minimum": 0 },
-            "length_offset_active": { "type": "boolean" }
+            "length_offset_active": { "type": "boolean" },
+            "length_offset_mm": {
+              "type": "number",
+              "description": "Wirksame Werkzeuglängenkorrektur aus LinuxCNC in mm; 0 ohne aktive Korrektur."
+            }
           },
-          "required": ["number", "length_offset_active"],
+          "required": ["number", "length_offset_active", "length_offset_mm"],
           "additionalProperties": false
         },
         "overrides": { "$ref": "common.schema.json#/$defs/overrides" },

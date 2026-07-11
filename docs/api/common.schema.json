@@ -29,7 +29,7 @@
       "description": "estop = Not-Aus aktiv (nur gespiegelt); off = Antriebe aus; on = betriebsbereit."
     },
     "mode": { "enum": ["manual", "auto", "mdi"] },
-    "program_state": { "enum": ["none", "loaded", "running", "paused"] },
+    "program_state": { "enum": ["none", "loaded", "running", "paused", "tool_change"] },
     "spindle_direction": { "enum": ["stopped", "cw", "ccw"] },
     "homed_flags": {
       "type": "object",

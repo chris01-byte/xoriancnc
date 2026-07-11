@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tool.schema.json",
+  "title": "XorianCNC tool table (v1, draft)",
+  "description": "Vertrag für die vom Service geführte Werkzeugtabelle. Längen und Durchmesser sind in mm.",
+  "$defs": {
+    "tool_type": {
+      "enum": ["end_mill", "drill", "face_mill", "other"],
+      "description": "Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar."
+    },
+    "tool": {
+      "type": "object",
+      "properties": {
+        "tool": { "type": "integer", "minimum": 1, "maximum": 9999 },
+        "pocket": { "type": "integer", "minimum": 1, "maximum": 9999 },
+        "type": { "$ref": "#/$defs/tool_type" },
+        "length_mm": { "type": "number", "minimum": -1000, "maximum": 1000 },
+        "diameter_mm": { "type": "number", "exclusiveMinimum": 0, "maximum": 500 },
+        "comment": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[^\\u0000\\r\\n]*$"
+        }
+      },
+      "required": ["tool", "pocket", "type", "length_mm", "diameter_mm", "comment"],
+      "additionalProperties": false
+    },
+    "tools": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/tool" },
+      "maxItems": 200
+    },
+    "tool_table": {
+      "type": "object",
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0 },
+        "tools": { "$ref": "#/$defs/tools" }
+      },
+      "required": ["revision", "tools"],
+      "additionalProperties": false
+    },
+    "tool_change_request_data": {
+      "type": "object",
+      "properties": {
+        "tool": { "type": "integer", "minimum": 1 },
+        "pocket": { "type": "integer", "minimum": 1 },
+        "type": { "$ref": "#/$defs/tool_type" },
+        "length_mm": { "type": "number" },
+        "diameter_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "comment": { "type": "string" }
+      },
+      "required": ["tool", "pocket", "type", "length_mm", "diameter_mm", "comment"],
+      "additionalProperties": false
+    },
+    "tool_table_changed_data": {
+      "type": "object",
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["revision"],
+      "additionalProperties": false
+    }
+  }
+}
