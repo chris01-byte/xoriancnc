@@ -7,6 +7,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 |--------------------------|---------------------|-----------|
 | Achse                    | `axis`              | Physische Bewegungsachse (X, Y, Z). |
 | Antasten                 | `probe`             | Werkstück-/Kantenposition mit Taster ermitteln. |
+| Abheben                  | `retract`           | Kontrollierte Gegenbewegung nach einem Antastkontakt oder Abbruch. |
 | Aktivierung              | `activate`          | Kontrolliertes Übernehmen eines vollständig validierten Maschinenprofils. |
 | Assistent                | `wizard`            | Geführte Einrichtung (ADR-0007). |
 | Auto-Modus               | `mode: auto`        | Programmausführung. |
@@ -27,6 +28,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | I/O-Signal               | `io`                | Beobachteter Ein- oder Ausgang, etwa Endschalter oder Spindelfreigabe. |
 | Link                     | `link`              | Beobachteter Verbindungszustand von Service, LinuxCNC oder HostMot2. |
 | Mesa-Karte               | `mesa`              | Geschlossene Ethernet-Steuerungskarte für LinuxCNC. |
+| Messtaster               | `toolsetter`        | Fester Taster an einer bekannten Maschinenposition zur Werkzeuglängenvermessung. |
 | Joggen                   | `jog`               | Manuelles kontinuierliches oder inkrementelles Verfahren einer Achse. |
 | Kommando                 | `command`           | UI→Service-Anfrage mit `id` und Antwort. |
 | Konfiguration            | `configuration`     | Hauptansicht mit Assistent + Expertenmodus. |
@@ -44,6 +46,8 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Satz / Zeile             | `line`              | Einzelne G-Code-Zeile. |
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
+| Suchweg                  | `max_search_distance_mm` | Maximal zulässiger Weg eines Antastzyklus bis zum Kontakt. |
+| Tastspitze               | `probe_tip`         | Kugelförmige Spitze des Tasters; ihr gemessener Durchmesser kompensiert Kantenmessungen. |
 | Umrichterfehler           | `drive_fault`       | Vom Spindelumrichter gemeldeter Fehlercode mit Klartext. |
 | Umrichtertemperatur       | `temp_c`            | Vom Spindelumrichter gemessene Temperatur in °C. |
 | Veraltete Telemetrie      | `stale`             | Letzter bekannter Messwert nach ausgefallener Modbus-Abfrage; keine aktuelle Messung. |

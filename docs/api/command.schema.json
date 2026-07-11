@@ -37,7 +37,13 @@
             "program.set_single_block",
             "tool.table.get",
             "tool.table.update",
-            "event.ack"
+            "event.ack",
+            "probe.edge",
+            "probe.corner",
+            "probe.bore",
+            "probe.tool_length",
+            "probe.apply",
+            "probe.abort"
           ]
         },
         "params": { "type": "object" }
@@ -120,6 +126,30 @@
         {
           "if": { "properties": { "action": { "const": "event.ack" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.event.ack" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.edge" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.edge" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.corner" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.corner" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.bore" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.bore" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.tool_length" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.tool_length" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.apply" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.apply" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.abort" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
         }
       ]
     },
@@ -250,6 +280,44 @@
         "event_id": { "$ref": "common.schema.json#/$defs/message_id" }
       },
       "required": ["event_id"],
+      "additionalProperties": false
+    },
+    "params.probe.edge": {
+      "type": "object",
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "direction": { "enum": ["plus", "minus"] },
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs" }
+      },
+      "required": ["axis", "direction", "wcs"],
+      "additionalProperties": false
+    },
+    "params.probe.corner": {
+      "type": "object",
+      "properties": {
+        "x_direction": { "enum": ["plus", "minus"] },
+        "y_direction": { "enum": ["plus", "minus"] },
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs" }
+      },
+      "required": ["x_direction", "y_direction", "wcs"],
+      "additionalProperties": false
+    },
+    "params.probe.bore": {
+      "type": "object",
+      "properties": { "wcs": { "$ref": "common.schema.json#/$defs/wcs" } },
+      "required": ["wcs"],
+      "additionalProperties": false
+    },
+    "params.probe.tool_length": {
+      "type": "object",
+      "properties": { "tool": { "type": "integer", "minimum": 1, "maximum": 9999 } },
+      "required": ["tool"],
+      "additionalProperties": false
+    },
+    "params.probe.apply": {
+      "type": "object",
+      "properties": { "result_id": { "$ref": "common.schema.json#/$defs/message_id" } },
+      "required": ["result_id"],
       "additionalProperties": false
     }
   }

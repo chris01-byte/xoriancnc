@@ -39,6 +39,7 @@
     },
     "axes": { "$ref": "#/$defs/axes_config" },
     "spindle": { "$ref": "#/$defs/spindle_config" },
+    "probe": { "$ref": "#/$defs/probe_config" },
     "safety": {
       "type": "object",
       "properties": { "estop_feedback": { "$ref": "#/$defs/input_signal" } },
@@ -100,6 +101,52 @@
       "type": "object",
       "properties": { "gpio": { "type": "integer", "minimum": 0, "maximum": 255 }, "invert": { "type": "boolean" } },
       "required": ["gpio", "invert"],
+      "additionalProperties": false
+    },
+    "machine_position": {
+      "type": "object",
+      "description": "Explizite Maschinenkoordinaten in mm; sie sind nie WCS-Koordinaten.",
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" }
+      },
+      "required": ["x", "y", "z"],
+      "additionalProperties": false
+    },
+    "probe_toolsetter": {
+      "type": "object",
+      "description": "Fester Messtaster für die Werkzeuglängenvermessung.",
+      "properties": {
+        "position_machine_mm": { "$ref": "#/$defs/machine_position" },
+        "reference_height_mm": { "type": "number" }
+      },
+      "required": ["position_machine_mm", "reference_height_mm"],
+      "additionalProperties": false
+    },
+    "probe_simulation": {
+      "type": "object",
+      "description": "Deterministischer Kontaktpunkt des Simulator-Tasters; ein weiter entfernter Punkt erzeugt den No-contact-Pfad.",
+      "properties": {
+        "trigger_position_machine_mm": { "$ref": "#/$defs/machine_position" }
+      },
+      "required": ["trigger_position_machine_mm"],
+      "additionalProperties": false
+    },
+    "probe_config": {
+      "type": "object",
+      "description": "Antastparameter. Jeder Bewegungswert ist explizit, damit der Generator keine Sicherheitswerte erfindet.",
+      "properties": {
+        "tip_diameter_mm": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+        "input": { "$ref": "#/$defs/input_signal" },
+        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+        "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "retract_distance_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "toolsetter": { "$ref": "#/$defs/probe_toolsetter" },
+        "simulation": { "$ref": "#/$defs/probe_simulation" }
+      },
+      "required": ["tip_diameter_mm", "input", "fast_feed_mm_min", "fine_feed_mm_min", "max_search_distance_mm", "retract_distance_mm"],
       "additionalProperties": false
     },
     "limit_inputs": {

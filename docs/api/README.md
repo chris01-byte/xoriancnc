@@ -43,6 +43,12 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `POST /profiles/{name}/activate` | `200`, `profile_activation` | Vollständiges Profil kontrolliert aktivieren und LinuxCNC neu starten; bei Sicherheitsablehnung `409` |
 | `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect` für Simulator oder Mesa-Beobachtung |
 
+Die Antast-Kommandos `probe.edge`, `probe.corner`, `probe.bore`,
+`probe.tool_length`, `probe.apply` und `probe.abort` laufen über WebSocket.
+Ein abgeschlossener oder abgebrochener Zyklus liefert ein `probe_result`-
+Ereignis. Nur `probe.apply` übernimmt ein Ergebnis in WCS oder
+Werkzeugtabelle.
+
 Programm-HTTP-Fehler haben die Form aus
 `program.schema.json#/$defs/http_error`: `{ "error": "<code>", "reason":
 "<code>", "message": "…", "line": <optional> }`. Profil-HTTP-Fehler
@@ -158,6 +164,20 @@ aktive Profil aktiv und die Antwort enthält `rollback: true`.
 `POST /detect` ist die Aktion `controller.detect`: `sim` wird ohne Hardware
 bestätigt; Mesa-Ergebnisse bleiben Beobachtung und sind am Zielsystem zu
 prüfen.
+
+## Meilenstein 10: Antasten und Werkzeuglängenvermessung
+
+Ein optionaler Profilblock `[probe]` enthält den Tastersignal-Eingang sowie
+alle Bewegungswerte ohne Defaults. `status.io.probe` ist dessen reines
+Live-Signal. Die weiteren Statuswerte `probe_configured`,
+`toolsetter_configured` und `probe_parameters` sind vom Service gelieferte
+Anzeigeinformationen für geführte Dialoge, keine Bewegungsfreigabe.
+
+`probe.edge`, `probe.corner`, `probe.bore` und `probe.tool_length` melden
+jedes Ende über `probe_result`; ein gemessenes Ergebnis wird erst über
+`probe.apply` übernommen. `probe.abort` bleibt unabhängig vom Maschinen-
+zustand erreichbar. Der Service prüft die Voraussetzungen und führt die
+Tastspitzenkorrektur aus; die UI zeigt nur die Ergebnisdaten.
 
 ## Regeln
 
