@@ -11,6 +11,17 @@ export interface SetupActionAvailability {
   override: boolean;
 }
 
+export interface ProgramActionAvailability {
+  connected: boolean;
+  load: boolean;
+  start: boolean;
+  pause: boolean;
+  resume: boolean;
+  stop: boolean;
+  singleBlock: boolean;
+  mdi: boolean;
+}
+
 /**
  * Komfortspiegelung der dokumentierten Zustandsmatrix. Diese Werte sind keine
  * Autorisierung; jede verbindliche Prüfung findet weiterhin im Service statt.
@@ -48,5 +59,54 @@ function unavailableAvailability(): SetupActionAvailability {
     jogStop: false,
     wcs: false,
     override: false,
+  };
+}
+
+/**
+ * Komfortspiegelung der Programmlauf-Zeilen der Zustandsmatrix. Sie ersetzt
+ * niemals die serverseitige Prüfung und bleibt daher bei einem veralteten
+ * Status bewusst defensiv.
+ */
+export function getProgramActionAvailability(state: MachineStoreState): ProgramActionAvailability {
+  const status = state.status;
+  const connected = state.connection === 'online' && status !== null;
+  if (status === null) {
+    return {
+      connected: false,
+      load: false,
+      start: false,
+      pause: false,
+      resume: false,
+      stop: false,
+      singleBlock: false,
+      mdi: false,
+    };
+  }
+  const enabled = status.machine_state === 'on';
+  const allHomed = status.homed.x && status.homed.y && status.homed.z;
+  const setupMode = status.mode === 'manual' || status.mode === 'mdi';
+  const loaded = status.program.state === 'loaded';
+  const readyForStart = connected && enabled && allHomed && setupMode && !status.busy && loaded;
+
+  return {
+    connected,
+    load: connected && !status.busy,
+    start: readyForStart,
+    pause:
+      connected &&
+      enabled &&
+      allHomed &&
+      status.mode === 'auto' &&
+      status.program.state === 'running',
+    resume:
+      connected &&
+      enabled &&
+      allHomed &&
+      status.mode === 'auto' &&
+      status.program.state === 'paused',
+    // SAFETY: Stopp bleibt auch bei einem veralteten lokalen Status sofort erreichbar.
+    stop: connected,
+    singleBlock: readyForStart,
+    mdi: connected && enabled && allHomed && setupMode && !status.busy,
   };
 }
