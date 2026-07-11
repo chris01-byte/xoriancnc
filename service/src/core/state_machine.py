@@ -157,6 +157,39 @@ COMMAND_RULES: dict[str, CommandRule] = {
         allowed_modes=frozenset({"auto", "mdi"}),
         allowed_program_states=frozenset({"tool_change"}),
     ),
+    # SAFETY: Probe motion is allowed only under the same hard preconditions as jogging.
+    "probe.edge": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    "probe.corner": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    "probe.bore": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    "probe.tool_length": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    "probe.apply": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+    ),
+    # SAFETY: A probe abort remains reachable even if a preceding probe changed state.
+    "probe.abort": CommandRule(allows_estop=True),
 }
 
 

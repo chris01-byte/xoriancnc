@@ -22,10 +22,12 @@ Bedienparadigma: Hybrid — Touch und Maus/Tastatur gleichwertig (ADR-0004).
    aktueller Zeile, Restzeitschätzung, Start/Pause/Stopp, Einzelsatz,
    Probelauf (Z angehoben / Spindel aus).
 3. **Werkzeuge** — Werkzeugtabelle (Nummer, Typ, Länge, Radius, Kommentar,
-   Magazinplatz für späteren ATC), geführte Längenvermessung.
+   Magazinplatz für späteren ATC), geführte Längenvermessung nur bei einem
+   im aktiven Profil konfigurierten festen Messtaster; der Touch-off-Weg
+   bleibt alternativ verfügbar.
 4. **Programm** — G-Code-Ansicht mit Syntaxhervorhebung, einfache
    Bearbeitung, MDI-Zeile mit Historie, Dateiverwaltung (lokal + USB).
-5. **Diagnose** — HAL-Signale live (Endschalter, Spindelstatus inkl.
+5. **Diagnose** — HAL-Signale live (Endschalter, Taster, Spindelstatus inkl.
    Modbus-Daten), Fehlerlog, Verbindungsstatus Service↔LinuxCNC↔Mesa.
 6. **Konfiguration** — geführter Einrichtungsassistent + Expertenmodus
    (ADR-0007); im Alltag hinter einer Bestätigung, um versehentliche

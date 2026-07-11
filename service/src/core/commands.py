@@ -14,7 +14,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
-from config.profile import MachineProfile
+from config.profile import MachineProfile, ProbeProfile
+from core.probe import (
+    Direction,
+    ProbeControl,
+    ProbeCycleResult,
+    ProbeKind,
+    ProbeRequest,
+    run_probe_cycle,
+)
 from core.state_machine import (
     AXES,
     AxisName,
@@ -124,6 +132,37 @@ class MachineControl(Protocol):
     def drain_telemetry_events(self) -> list[dict[str, object]]:
         """Liefere einmalige, nicht bewegungsrelevante Telemetrieereignisse."""
 
+    def probe_signal_active(self) -> bool:
+        """Lies das kuratierte Tastersignal für den Antastzyklus."""
+
+    def probe_contact(
+        self,
+        kind: ProbeKind,
+        axis: AxisName,
+        direction: Direction,
+        distance_mm: float,
+        feed_mm_min: float,
+    ) -> float | None:
+        """Führe einen G38-Schritt aus und liefere die Kontaktkoordinate."""
+
+    def probe_contact_may_block(self) -> bool:
+        """Melde, ob der konkrete Adapter den G38-Abschluss synchron abwartet."""
+
+    def probe_retract(self, axis: AxisName, direction: Direction, distance_mm: float) -> None:
+        """Hebe nach Antastkontakt oder Abbruch ab."""
+
+    def probe_abort(self) -> None:
+        """Brich einen aktiven Antastschritt sicher ab."""
+
+    def probe_position(self) -> Mapping[str, float]:
+        """Liefere die letzte Maschinenposition des Antastadapters."""
+
+    def probe_limit_active(self) -> bool:
+        """Melde Endschalteraktivität während eines Antastzyklus."""
+
+    def apply_probe_wcs(self, wcs: str, values: Mapping[AxisName, float]) -> None:
+        """Übernimm ein bestätigtes Antastergebnis in ein WCS."""
+
 
 @dataclass(frozen=True)
 class _ActiveJog:
@@ -147,6 +186,15 @@ class _PendingToolChange:
 
     event_id: str
     tool: ToolDefinition
+
+
+@dataclass
+class _ActiveProbe:
+    """Laufender Antastzyklus und sein sofort auslösbarer Abbruchmarker."""
+
+    request: ProbeRequest
+    cancelled: bool = False
+    task: asyncio.Task[None] | None = None
 
 
 class _InvalidCommandParametersError(ValueError):
@@ -180,6 +228,8 @@ class MachineCommandService:
         self._pending_tool_change: _PendingToolChange | None = None
         self._acknowledged_tool_change_number: int | None = None
         self._events: deque[dict[str, object]] = deque()
+        self._active_probe: _ActiveProbe | None = None
+        self._probe_results: dict[str, ProbeCycleResult] = {}
 
     @property
     def active_jog_axes(self) -> frozenset[AxisName]:
@@ -203,6 +253,12 @@ class MachineCommandService:
         if reason is not None:
             return _rejected(command_id, reason)
         if self._active_jogs and action in _ACTIONS_BLOCKED_BY_CONTINUOUS_JOG:
+            return _rejected(command_id, "busy")
+        if self._active_probe is not None and action not in {
+            "probe.abort",
+            "program.stop",
+            "machine.disable",
+        }:
             return _rejected(command_id, "busy")
 
         try:
@@ -232,6 +288,7 @@ class MachineCommandService:
             self._control.program_stop()
         self._program_run = None
         self._pending_tool_change = None
+        await self._abort_probe(suppress_errors=True)
 
     def drain_error_messages(self) -> list[str]:
         """Reiche LinuxCNC-Fehler weiter und unterdrücke einen falschen Laufabschluss.
@@ -274,7 +331,11 @@ class MachineCommandService:
         erfinden.
         """
         snapshot = dict(self._control.snapshot())
-        snapshot["busy"] = bool(snapshot.get("busy", False)) or bool(self._active_jogs)
+        snapshot["busy"] = (
+            bool(snapshot.get("busy", False))
+            or bool(self._active_jogs)
+            or self._active_probe is not None
+        )
         snapshot["program"] = self._program_snapshot(snapshot.get("program"))
         snapshot["preview_revision"] = self._preview_revision(snapshot)
         return snapshot
@@ -436,6 +497,7 @@ class MachineCommandService:
             self._control.program_stop()
             self._program_run = None
             self._pending_tool_change = None
+            await self._abort_probe(suppress_errors=True)
             self._control.disable()
         elif action == "axis.home":
             target = _home_target(params)
@@ -507,6 +569,7 @@ class MachineCommandService:
             self._program_run = None
             self._pending_tool_change = None
             self._acknowledged_tool_change_number = None
+            await self._abort_probe(suppress_errors=True)
         elif action == "program.set_single_block":
             enabled = _single_block_enabled(params)
             self._control.program_set_single_block(enabled)
@@ -529,9 +592,118 @@ class MachineCommandService:
             self._control.acknowledge_tool_change()
             self._pending_tool_change = None
             self._acknowledged_tool_change_number = pending.tool.tool
+        elif action in {"probe.edge", "probe.corner", "probe.bore", "probe.tool_length"}:
+            request = _probe_request(action, params)
+            profile = self._profile.probe
+            if profile is None:
+                return _rejected_with_message(
+                    command_id,
+                    "not_found",
+                    "Im aktiven Profil ist kein Tastereingang konfiguriert.",
+                )
+            control = cast(ProbeControl, self._control)
+            if control.probe_signal_active():
+                return _rejected_with_message(
+                    command_id,
+                    "limit_violation",
+                    "Das Tastersignal ist bereits aktiv; Antasten wurde nicht gestartet.",
+                )
+            if request.kind == "tool_length" and profile.toolsetter is None:
+                return _rejected_with_message(
+                    command_id,
+                    "not_found",
+                    (
+                        "Im aktiven Profil ist kein Messtaster für die "
+                        "Werkzeuglängenvermessung konfiguriert."
+                    ),
+                )
+            active = _ActiveProbe(request=request)
+            self._active_probe = active
+            active.task = asyncio.create_task(self._run_probe(active, profile, control))
+        elif action == "probe.abort":
+            await self._abort_probe(suppress_errors=False)
+        elif action == "probe.apply":
+            self._apply_probe_result(_probe_result_id(params))
         else:
             return _rejected(command_id, "not_found")
         return _accepted(command_id)
+
+    async def _run_probe(
+        self, active: _ActiveProbe, profile: ProbeProfile, control: ProbeControl
+    ) -> None:
+        """Führe den asynchronen Zyklus aus und veröffentliche genau ein Ergebnisereignis."""
+        try:
+            result = await run_probe_cycle(
+                control, profile, active.request, lambda: active.cancelled
+            )
+        except Exception:
+            # SAFETY: A failed cycle implementation must still stop a possibly active G38 move.
+            with suppress(Exception):
+                control.probe_abort()
+            result = ProbeCycleResult(
+                request=active.request,
+                outcome="limit",
+                position={axis: 0.0 for axis in AXES},
+                result={},
+                wcs_values={},
+            )
+        if self._active_probe is active:
+            self._active_probe = None
+        result_id = uuid.uuid4().hex
+        if result.outcome == "measured":
+            self._probe_results[result_id] = result
+        self._events.append(_probe_result_event(result_id, profile, result))
+
+    async def _abort_probe(self, *, suppress_errors: bool) -> None:
+        """Markiere einen Zyklus, stoppe G38 und warte vor Folgebefehlen aufs Abheben."""
+        active = self._active_probe
+        if active is None:
+            return
+        active.cancelled = True
+        try:
+            # SAFETY: Stop the interpreter-owned G38 motion before the cycle retracts.
+            cast(ProbeControl, self._control).probe_abort()
+        except Exception:
+            if not suppress_errors:
+                raise
+        task = active.task
+        if task is not None and task is not asyncio.current_task():
+            with suppress(Exception):
+                await task
+
+    def _apply_probe_result(self, result_id: str) -> None:
+        """Übernimm ausschließlich ein explizit bestätigtes, erfolgreiches Ergebnis."""
+        result = self._probe_results.get(result_id)
+        if result is None or result.outcome != "measured":
+            raise FileNotFoundError(result_id)
+        if result.request.kind == "tool_length":
+            self._apply_tool_length(result)
+            self._probe_results.pop(result_id, None)
+            return
+        wcs = result.request.wcs
+        if wcs is None:
+            raise _InvalidCommandParametersError("probe result has no WCS")
+        cast(ProbeControl, self._control).apply_probe_wcs(wcs, result.wcs_values)
+        self._fallback_preview_revision += 1
+        self._probe_results.pop(result_id, None)
+
+    def _apply_tool_length(self, result: ProbeCycleResult) -> None:
+        """Schreibe eine bestätigte Werkzeuglänge atomar in die Service-Tabelle."""
+        tool_number = result.request.tool
+        value = result.result.get("length_mm")
+        if tool_number is None or value is None:
+            raise _InvalidCommandParametersError("tool-length result is incomplete")
+        table_store = self._required_tool_table_store()
+        current = table_store.snapshot()
+        if current.by_tool(tool_number) is None:
+            raise FileNotFoundError(str(tool_number))
+        tools = [tool.as_document() for tool in current.tools]
+        for tool in tools:
+            if tool["tool"] == tool_number:
+                tool["length_mm"] = value
+        snapshot = table_store.replace(tools)
+        self._control.apply_tool_table(snapshot)
+        self._events.append(_tool_table_changed_event(snapshot.revision))
 
     def _required_tool_table_store(self) -> ToolTableStore:
         """Liefere die konfigurierte Tabelle oder eine kontrollierte Ablehnung."""
@@ -603,6 +775,15 @@ def _rejected(command_id: str, reason: RejectionReason) -> dict[str, object]:
     }
 
 
+def _rejected_with_message(
+    command_id: str, reason: RejectionReason, message: str
+) -> dict[str, object]:
+    """Liefere eine vertragskonforme Ablehnung mit konkretem Antast-Hinweis."""
+    response = _rejected(command_id, reason)
+    response["message"] = message
+    return response
+
+
 _REJECTION_MESSAGES: dict[RejectionReason, str] = {
     "estop_active": "Not-Aus ist aktiv.",
     "not_enabled": "Die Maschine ist nicht eingeschaltet.",
@@ -631,6 +812,11 @@ _ACTIONS_BLOCKED_BY_CONTINUOUS_JOG = frozenset(
         "program.resume",
         "program.set_single_block",
         "tool.table.update",
+        "probe.edge",
+        "probe.corner",
+        "probe.bore",
+        "probe.tool_length",
+        "probe.apply",
     }
 )
 
@@ -658,6 +844,46 @@ def _event_id(params: Mapping[str, object]) -> str:
     if isinstance(value, str) and 1 <= len(value) <= 64:
         return value
     raise _InvalidCommandParametersError("event_id is missing or invalid")
+
+
+def _probe_result_id(params: Mapping[str, object]) -> str:
+    value = params.get("result_id")
+    if isinstance(value, str) and 1 <= len(value) <= 64:
+        return value
+    raise _InvalidCommandParametersError("result_id is missing or invalid")
+
+
+def _probe_request(action: str, params: Mapping[str, object]) -> ProbeRequest:
+    """Überführe enge WebSocket-Parameter in eine zyklusinterne Beschreibung."""
+    if action == "probe.edge":
+        return ProbeRequest(
+            kind="edge",
+            axis=_axis(params),
+            direction=_probe_direction(params, "direction"),
+            wcs=_wcs(params),
+        )
+    if action == "probe.corner":
+        return ProbeRequest(
+            kind="corner",
+            x_direction=_probe_direction(params, "x_direction"),
+            y_direction=_probe_direction(params, "y_direction"),
+            wcs=_wcs(params),
+        )
+    if action == "probe.bore":
+        return ProbeRequest(kind="bore", wcs=_wcs(params))
+    if action == "probe.tool_length":
+        tool = params.get("tool")
+        if not _is_positive_integer(tool):
+            raise _InvalidCommandParametersError("tool is missing or invalid")
+        return ProbeRequest(kind="tool_length", tool=cast(int, tool), wcs=None)
+    raise _InvalidCommandParametersError("probe action is invalid")
+
+
+def _probe_direction(params: Mapping[str, object], key: str) -> Direction:
+    value = params.get(key)
+    if value in {"plus", "minus"}:
+        return cast(Direction, value)
+    raise _InvalidCommandParametersError(f"{key} is missing or invalid")
 
 
 def _is_program_name(value: object) -> bool:
@@ -737,6 +963,46 @@ def _tool_table_changed_event(revision: int) -> dict[str, object]:
         "message": "Die Werkzeugtabelle wurde aktualisiert.",
         "requires_ack": False,
         "data": {"revision": revision},
+        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def _probe_result_event(
+    result_id: str, profile: ProbeProfile, result: ProbeCycleResult
+) -> dict[str, object]:
+    """Erzeuge das schema-definierte, nie automatisch übernommene Antastergebnis."""
+    parameters = {
+        "tip_diameter_mm": profile.tip_diameter_mm,
+        "fast_feed_mm_min": profile.fast_feed_mm_min,
+        "fine_feed_mm_min": profile.fine_feed_mm_min,
+        "max_search_distance_mm": profile.max_search_distance_mm,
+        "retract_distance_mm": profile.retract_distance_mm,
+    }
+    messages = {
+        "measured": "Antastzyklus abgeschlossen; Ergebnis vor der Übernahme prüfen.",
+        "aborted": "Antastzyklus wurde abgebrochen und sicher angehalten.",
+        "no_contact": "Kein Tastkontakt innerhalb des profilierten Suchwegs.",
+        "limit": "Antastzyklus wurde wegen aktivem Signal oder Endschalter beendet.",
+    }
+    severity = "info" if result.outcome == "measured" else "warning"
+    return {
+        "v": 1,
+        "type": "event",
+        "event_id": uuid.uuid4().hex,
+        "name": "probe_result",
+        "severity": severity,
+        "message": messages[result.outcome],
+        "requires_ack": False,
+        "data": {
+            "result_id": result_id,
+            "kind": result.request.kind,
+            "outcome": result.outcome,
+            "position": result.position,
+            "result": result.result,
+            "parameters": parameters,
+            "wcs": result.request.wcs,
+            "tool": result.request.tool,
+        },
         "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
     }
 

@@ -22,6 +22,15 @@ export interface AxisLimitState {
   home: boolean;
 }
 
+/** Lesbare, vom Service aus dem aktiven Profil gelieferte Antastwerte. */
+export interface ProbeParameters {
+  tip_diameter_mm: number;
+  fast_feed_mm_min: number;
+  fine_feed_mm_min: number;
+  max_search_distance_mm: number;
+  retract_distance_mm: number;
+}
+
 export interface ToolEntry {
   tool: number;
   pocket: number;
@@ -91,6 +100,12 @@ export interface StatusData {
   /** Kuratierte, vom Service gelieferte Beobachtungssignale (keine Befehle). */
   io: {
     limits: Record<Axis, AxisLimitState>;
+    /** Reines Live-Signal des im aktiven Profil konfigurierten Tasters. */
+    probe: boolean;
+    /** Service-seitige Profilinformation; niemals eine UI-Freigabe. */
+    probe_configured: boolean;
+    toolsetter_configured: boolean;
+    probe_parameters: ProbeParameters | null;
     estop_feedback: boolean;
     spindle_enable: boolean;
     warnings: string[];
@@ -133,7 +148,13 @@ export type CommandAction =
   | 'program.set_single_block'
   | 'tool.table.get'
   | 'tool.table.update'
-  | 'event.ack';
+  | 'event.ack'
+  | 'probe.edge'
+  | 'probe.corner'
+  | 'probe.bore'
+  | 'probe.tool_length'
+  | 'probe.apply'
+  | 'probe.abort';
 
 export type CommandParams = Record<string, unknown>;
 
@@ -434,9 +455,29 @@ function isIo(value: unknown): value is StatusData['io'] {
   return (
     isRecord(value) &&
     isLimitStates(value.limits) &&
+    typeof value.probe === 'boolean' &&
+    typeof value.probe_configured === 'boolean' &&
+    typeof value.toolsetter_configured === 'boolean' &&
+    (value.probe_parameters === null || isProbeParameters(value.probe_parameters)) &&
     typeof value.estop_feedback === 'boolean' &&
     typeof value.spindle_enable === 'boolean' &&
     isStringArray(value.warnings)
+  );
+}
+
+function isProbeParameters(value: unknown): value is ProbeParameters {
+  return (
+    isRecord(value) &&
+    isNumber(value.tip_diameter_mm) &&
+    value.tip_diameter_mm > 0 &&
+    isNumber(value.fast_feed_mm_min) &&
+    value.fast_feed_mm_min > 0 &&
+    isNumber(value.fine_feed_mm_min) &&
+    value.fine_feed_mm_min > 0 &&
+    isNumber(value.max_search_distance_mm) &&
+    value.max_search_distance_mm > 0 &&
+    isNumber(value.retract_distance_mm) &&
+    value.retract_distance_mm > 0
   );
 }
 

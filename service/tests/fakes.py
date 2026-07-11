@@ -23,6 +23,15 @@ class FakeMachineControl:
         self.preview_revision = 0
         self.pending_tool_number: int | None = None
         self.telemetry_events: list[dict[str, object]] = []
+        self.probe_active = False
+        self.probe_limit = False
+        self.probe_contacts: dict[tuple[str, str], float | None] = {
+            ("x", "minus"): 48.0,
+            ("x", "plus"): 52.0,
+            ("y", "minus"): 48.0,
+            ("y", "plus"): 52.0,
+            ("z", "minus"): -80.0,
+        }
 
     def read_state(self) -> MachineState:
         self._record("read_state")
@@ -71,6 +80,16 @@ class FakeMachineControl:
                     "x": {"min": False, "max": False, "home": False},
                     "y": {"min": False, "max": False, "home": False},
                     "z": {"min": False, "max": False, "home": False},
+                },
+                "probe": self.probe_active,
+                "probe_configured": True,
+                "toolsetter_configured": True,
+                "probe_parameters": {
+                    "tip_diameter_mm": 4.0,
+                    "fast_feed_mm_min": 120.0,
+                    "fine_feed_mm_min": 30.0,
+                    "max_search_distance_mm": 50.0,
+                    "retract_distance_mm": 2.0,
                 },
                 "estop_feedback": True,
                 "spindle_enable": False,
@@ -188,6 +207,47 @@ class FakeMachineControl:
         events = list(self.telemetry_events)
         self.telemetry_events.clear()
         return events
+
+    def probe_signal_active(self) -> bool:
+        self._record("probe_signal_active")
+        return self.probe_active
+
+    def probe_contact(
+        self,
+        kind: str,
+        axis: AxisName,
+        direction: str,
+        distance_mm: float,
+        feed_mm_min: float,
+    ) -> float | None:
+        self._record("probe_contact", kind, axis, direction, distance_mm, feed_mm_min)
+        return self.probe_contacts.get((axis, direction))
+
+    def probe_contact_may_block(self) -> bool:
+        return False
+
+    def probe_retract(self, axis: AxisName, direction: str, distance_mm: float) -> None:
+        self._record("probe_retract", axis, direction, distance_mm)
+        self.probe_active = False
+
+    def probe_abort(self) -> None:
+        self._record("probe_abort")
+        self.probe_active = False
+
+    def probe_position(self) -> dict[str, float]:
+        return {
+            "x": float(self.state.position["x"]),
+            "y": float(self.state.position["y"]),
+            "z": float(self.state.position["z"]),
+        }
+
+    def probe_limit_active(self) -> bool:
+        self._record("probe_limit_active")
+        return self.probe_limit
+
+    def apply_probe_wcs(self, wcs: str, values: dict[AxisName, float]) -> None:
+        self._record("apply_probe_wcs", wcs, values)
+        self.preview_revision += 1
 
     def _record(self, operation: str, *args: object) -> None:
         self.calls.append((operation, *args))

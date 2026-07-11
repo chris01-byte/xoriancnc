@@ -76,6 +76,7 @@ export function App() {
           {activeView === 'setup' ? (
             <SetupView
               availability={availability}
+              events={state.events}
               sendCommand={sendCommand}
               status={state.status}
             />

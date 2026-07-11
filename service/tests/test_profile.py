@@ -18,6 +18,9 @@ def test_loads_the_simulator_profile(repository_root: Path) -> None:
     assert profile.network.bind_address == "127.0.0.1"
     assert profile.axes["z"].homing.sequence == 0
     assert profile.spindle.rpm_max == 24000.0
+    assert profile.probe is not None
+    assert profile.probe.tip_diameter_mm == 4.0
+    assert profile.probe.toolsetter is not None
 
 
 def test_reports_path_expected_and_found_for_invalid_enum(
@@ -68,6 +71,64 @@ def test_rejects_non_finite_profile_numbers(repository_root: Path, tmp_path: Pat
     message = str(raised.value)
     assert '$["axes"]["x"]["max_velocity_mm_min"]' in message
     assert "finite number" in message
+
+
+@pytest.mark.parametrize(
+    ("replacement", "expected_path"),
+    [
+        ("fine_feed_mm_min = 240.0", '$["probe"]["fine_feed_mm_min"]'),
+        ("retract_distance_mm = 50.0", '$["probe"]["retract_distance_mm"]'),
+    ],
+)
+def test_rejects_unsafe_probe_motion_relationships(
+    repository_root: Path,
+    tmp_path: Path,
+    replacement: str,
+    expected_path: str,
+) -> None:
+    """# SAFETY: Profilierte Fein- und Abhebewegung darf keine Suchgrenze überfahren."""
+    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    invalid_profile = tmp_path / "unsafe-probe.toml"
+    key = (
+        "fine_feed_mm_min = 30.0" if replacement.startswith("fine") else "retract_distance_mm = 2.0"
+    )
+    invalid_profile.write_text(source.replace(key, replacement), encoding="utf-8")
+
+    with pytest.raises(ProfileValidationError) as raised:
+        load_profile(invalid_profile)
+
+    assert expected_path in str(raised.value)
+
+
+def test_probe_requires_all_movement_values_without_defaults(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Ein unvollständiger Probe-Block wird vor jedem G38-Zyklus verworfen."""
+    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    invalid_profile = tmp_path / "missing-probe-feed.toml"
+    invalid_profile.write_text(source.replace("fine_feed_mm_min = 30.0\n", ""), encoding="utf-8")
+
+    with pytest.raises(ProfileValidationError) as raised:
+        load_profile(invalid_profile)
+
+    assert '$["probe"]' in str(raised.value)
+    assert "fine_feed_mm_min" in str(raised.value)
+
+
+def test_rejects_toolsetter_position_outside_profile_travel(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Ein fester Messtaster darf nie außerhalb der profilierten Achsgrenzen liegen."""
+    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    invalid_profile = tmp_path / "outside-toolsetter.toml"
+    invalid_profile.write_text(
+        source.replace("x = 350.0, y = 250.0", "x = 450.0, y = 250.0"), encoding="utf-8"
+    )
+
+    with pytest.raises(ProfileValidationError) as raised:
+        load_profile(invalid_profile)
+
+    assert '$["probe"]["toolsetter"]["position_machine_mm"]["x"]' in str(raised.value)
 
 
 def test_loads_closed_mesa_profile(repository_root: Path) -> None:

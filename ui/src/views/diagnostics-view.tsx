@@ -42,6 +42,7 @@ export function DiagnosticsView({ status, events, connection }: DiagnosticsViewP
             ))}
           </div>
           <div className="diagnostics-signals">
+            <SignalLight active={status.io.probe} label={de.diagnostics.probe} />
             <SignalLight active={status.io.estop_feedback} label={de.diagnostics.estopFeedback} />
             <SignalLight active={status.io.spindle_enable} label={de.diagnostics.spindleEnable} />
           </div>

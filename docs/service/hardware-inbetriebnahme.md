@@ -25,6 +25,23 @@
    kompletten Referenzfahrt. Erst dann normale Geschwindigkeits- und
    Beschleunigungswerte verwenden.
 
+## Taster und Messtaster
+
+1. Polarität und Pin des Tasters im Profil gegen die reale Verdrahtung
+   prüfen. Den Taster **von Hand und ohne Bewegung** auslösen: Das
+   Tastersignal in der Diagnose muss eindeutig zwischen inaktiv und aktiv
+   wechseln. Ein bereits aktives Signal darf keinen Antastzyklus starten.
+2. Vor dem ersten G38-Zyklus Antastvorschub, Feinvorschub, Suchweg und
+   Abhebeweg auf die reale Maschine prüfen. Arbeitsbereich freihalten und
+   den Hardware-Not-Aus jederzeit erreichbar halten.
+3. Den Tastspitzen-Durchmesser mit einem geeigneten Messmittel bestimmen;
+   kein Nennmaß übernehmen. Der gemessene Durchmesser gehört als
+   `tip_diameter_mm` ins Profil und wird für die WCS-Kompensation verwendet.
+4. Bei einem festen Messtaster dessen Maschinenposition und Referenzhöhe
+   kontrolliert einmessen. Erst anschließend die geführte
+   Werkzeuglängenvermessung verwenden. Simulatorprüfungen ersetzen diese
+   Hardwareprüfung nicht.
+
 ## Abschluss
 
 Dokumentiere Datum, Profilrevision, Prüfergebnis und jede Abweichung. Bei
