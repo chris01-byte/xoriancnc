@@ -67,6 +67,13 @@ export interface StatusData {
     direction: 'stopped' | 'cw' | 'ccw';
     rpm_set: number;
     rpm_actual: number | null;
+    current_a: number | null;
+    temp_c: number | null;
+    drive_fault: {
+      code: number | null;
+      text: string | null;
+    };
+    stale: boolean;
   };
   program: {
     state: ProgramState;
@@ -93,6 +100,7 @@ export interface StatusData {
     service: Extract<LinkState, 'connected' | 'disconnected'>;
     linuxcnc: Extract<LinkState, 'connected' | 'disconnected' | 'error'>;
     hostmot2: LinkState;
+    modbus: LinkState;
   };
 }
 
@@ -398,7 +406,11 @@ function isSpindle(value: unknown): value is StatusData['spindle'] {
     isRecord(value) &&
     isOneOf(value.direction, ['stopped', 'cw', 'ccw']) &&
     isNumber(value.rpm_set) &&
-    (value.rpm_actual === null || isNumber(value.rpm_actual))
+    (value.rpm_actual === null || isNumber(value.rpm_actual)) &&
+    (value.current_a === null || isNumber(value.current_a)) &&
+    (value.temp_c === null || isNumber(value.temp_c)) &&
+    isDriveFault(value.drive_fault) &&
+    typeof value.stale === 'boolean'
   );
 }
 
@@ -451,7 +463,16 @@ function isLink(value: unknown): value is StatusData['link'] {
     isRecord(value) &&
     isOneOf(value.service, ['connected', 'disconnected']) &&
     isOneOf(value.linuxcnc, ['connected', 'disconnected', 'error']) &&
-    isOneOf(value.hostmot2, ['sim', 'connected', 'disconnected', 'error', 'not_configured'])
+    isOneOf(value.hostmot2, ['sim', 'connected', 'disconnected', 'error', 'not_configured']) &&
+    isOneOf(value.modbus, ['sim', 'connected', 'disconnected', 'error', 'not_configured'])
+  );
+}
+
+function isDriveFault(value: unknown): value is StatusData['spindle']['drive_fault'] {
+  return (
+    isRecord(value) &&
+    (value.code === null || (Number.isInteger(value.code) && (value.code as number) >= 0)) &&
+    (value.text === null || typeof value.text === 'string')
   );
 }
 

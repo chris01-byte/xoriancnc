@@ -23,7 +23,21 @@ describe('DiagnosticsView', () => {
           spindle_enable: true,
           warnings: ['Keine Endschalter an Y konfiguriert'],
         },
-        link: { service: 'connected', linuxcnc: 'disconnected', hostmot2: 'error' },
+        spindle: {
+          direction: 'cw',
+          rpm_set: 12000,
+          rpm_actual: 11980,
+          current_a: 2.4,
+          temp_c: 52.5,
+          drive_fault: { code: 42, text: 'Simulierter Umrichterfehler' },
+          stale: true,
+        },
+        link: {
+          service: 'connected',
+          linuxcnc: 'disconnected',
+          hostmot2: 'error',
+          modbus: 'error',
+        },
       }),
     );
     for (let index = 0; index < 6; index += 1) {
@@ -38,7 +52,10 @@ describe('DiagnosticsView', () => {
     expect(screen.getByLabelText('Minimum: aktiv')).toBeInTheDocument();
     expect(screen.getByLabelText('Not-Aus-Rückmeldung: aktiv')).toBeInTheDocument();
     expect(screen.getByText('unterbrochen')).toBeInTheDocument();
-    expect(screen.getByText('Fehler')).toBeInTheDocument();
+    expect(screen.getAllByText('Fehler')).toHaveLength(2);
+    expect(screen.getByText('Messwerte veraltet')).toBeInTheDocument();
+    expect(screen.getByText('2,4 A')).toBeInTheDocument();
+    expect(screen.getByText('42: Simulierter Umrichterfehler')).toBeInTheDocument();
     expect(screen.getByText('Ereignis 5')).toBeInTheDocument();
     expect(screen.queryByText('Ereignis 0')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();

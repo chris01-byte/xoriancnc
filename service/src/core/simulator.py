@@ -24,6 +24,12 @@ from types import ModuleType
 from typing import cast
 
 from config.profile import AxisProfile, InputSignal, MachineProfile, ServoDrive, StepDirDrive
+from core.modbus import (
+    ModbusRegisterSource,
+    PymodbusRtuSource,
+    SpindleTelemetryPoller,
+    simulated_source,
+)
 from core.preview import PreviewContext
 from core.state_machine import AXES, AxisName, MachineMode, MachinePowerState, MachineState
 from core.tool_table import ToolTableSnapshot, ToolTableStore
@@ -168,6 +174,7 @@ class SimulatorRuntime:
         startup_timeout_seconds: float = 15.0,
         tool_table_store: ToolTableStore | None = None,
         halcmd_executable: str = "halcmd",
+        telemetry_source: ModbusRegisterSource | None = None,
     ) -> None:
         if startup_timeout_seconds <= 0:
             message = "startup_timeout_seconds must be greater than zero."
@@ -195,6 +202,18 @@ class SimulatorRuntime:
         self._tool_change_ack_pulsed = False
         self._last_diagnostics_at = 0.0
         self._last_diagnostics: tuple[dict[str, object], dict[str, str]] | None = None
+        modbus_profile = profile.spindle.modbus
+        if modbus_profile is None:
+            self._telemetry_poller: SpindleTelemetryPoller | None = None
+        else:
+            source = telemetry_source
+            if source is None:
+                source = (
+                    simulated_source(modbus_profile)
+                    if modbus_profile.transport == "sim"
+                    else PymodbusRtuSource(modbus_profile)
+                )
+            self._telemetry_poller = SpindleTelemetryPoller(modbus_profile, source)
 
     @property
     def generated_configuration(self) -> GeneratedSimulatorConfiguration | None:
@@ -248,6 +267,8 @@ class SimulatorRuntime:
             error_factory = getattr(interface, "error_channel", None)
             self._error_channel = error_factory() if callable(error_factory) else None
             self._wait_until_ready()
+            if self._telemetry_poller is not None:
+                self._telemetry_poller.start()
         except SimulatorRuntimeError:
             self.stop()
             raise
@@ -262,6 +283,8 @@ class SimulatorRuntime:
 
     def stop(self) -> None:
         """Beende den LinuxCNC-Prozess einschließlich seiner Prozessgruppe."""
+        if self._telemetry_poller is not None:
+            self._telemetry_poller.stop()
         if self._tool_change_ack_pulsed:
             with suppress(SimulatorRuntimeError):
                 self._set_tool_changed_pin(False)
@@ -300,8 +323,36 @@ class SimulatorRuntime:
         snapshot["preview_revision"] = self._preview_revision
         diagnostics, links = self._diagnostic_snapshot(snapshot)
         snapshot["io"] = diagnostics
+        self._apply_spindle_telemetry(snapshot, links)
         snapshot["link"] = links
         return snapshot
+
+    def _apply_spindle_telemetry(self, snapshot: dict[str, object], links: dict[str, str]) -> None:
+        """Ergänze reine Messwerte; Modbus kann keinen Maschinenzustand verändern."""
+        spindle = snapshot.get("spindle")
+        if not isinstance(spindle, dict):
+            raise SimulatorRuntimeError("Status snapshot has no spindle object.")
+        poller = self._telemetry_poller
+        if poller is None:
+            spindle.update(
+                {
+                    "current_a": None,
+                    "temp_c": None,
+                    "drive_fault": {"code": None, "text": None},
+                    "stale": True,
+                }
+            )
+            links["modbus"] = "not_configured"
+            return
+        telemetry = poller.snapshot()
+        spindle.update(telemetry.as_status_fields())
+        links["modbus"] = telemetry.link
+
+    def drain_telemetry_events(self) -> list[dict[str, object]]:
+        """Liefere vom Telemetrie-Poller einmalig erzeugte Diagnoseereignisse."""
+        if self._telemetry_poller is None:
+            return []
+        return self._telemetry_poller.drain_events()
 
     def _diagnostic_snapshot(
         self, snapshot: Mapping[str, object]
@@ -1230,6 +1281,10 @@ def _status_snapshot(
             "direction": _spindle_direction(spindle_enabled, spindle_speed, spindle_direction),
             "rpm_set": abs(spindle_speed),
             "rpm_actual": _rpm_actual(actual_spindle_speed),
+            "current_a": None,
+            "temp_c": None,
+            "drive_fault": {"code": None, "text": None},
+            "stale": True,
         },
         "program": _program(
             interface,

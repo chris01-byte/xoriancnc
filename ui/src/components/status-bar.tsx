@@ -57,6 +57,10 @@ export function StatusBar({ availability, state, onOverride }: StatusBarProps) {
           value={status ? (status.busy ? de.status.busy : de.status.idle) : de.common.unknown}
         />
         <StatusFact
+          label={de.status.spindle}
+          value={status ? formatSpindleTelemetry(status.spindle) : de.common.unknown}
+        />
+        <StatusFact
           label={de.machineState.homed}
           value={status ? formatHomedAxes(status.homed) : de.common.unknown}
         />
@@ -68,6 +72,18 @@ export function StatusBar({ availability, state, onOverride }: StatusBarProps) {
       />
     </header>
   );
+}
+
+function formatSpindleTelemetry(spindle: StatusData['spindle']): string {
+  const target = formatRpm(spindle.rpm_set);
+  const actual = spindle.rpm_actual === null ? de.common.unknown : formatRpm(spindle.rpm_actual);
+  // SAFETY: Telemetry freshness is determined only by the service and must never be hidden or used as a release.
+  const freshness = spindle.stale ? ` · ${de.status.stale}` : '';
+  return `${de.status.spindleSet} ${target} · ${de.status.spindleActual} ${actual}${freshness}`;
+}
+
+function formatRpm(value: number): string {
+  return `${value.toLocaleString('de-DE')} ${de.status.rpmUnit}`;
 }
 
 function formatHomedAxes(homed: StatusData['homed']): string {
