@@ -13,7 +13,9 @@ from pathlib import Path
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import ProfileValidationError, load_profile
-from core.commands import MachineCommandService
+from core.commands import MachineCommandService, ProgramDefinition
+from core.preview import PreviewService
+from core.program_store import ProgramNotFoundError, ProgramStore
 from core.simulator import SimulatorRuntime, SimulatorRuntimeError
 
 
@@ -21,9 +23,21 @@ async def run_service(profile_path: Path, continuous_jog_timeout_seconds: float 
     """Starte Simulator, Status-Stream und den validierten Kommando-Kanal."""
     profile = load_profile(profile_path)
     runtime = SimulatorRuntime(profile)
-    command_service = MachineCommandService(runtime, profile, continuous_jog_timeout_seconds)
+    schema_validator = ApiSchemaValidator()
+    program_store = ProgramStore()
+    preview_service = PreviewService(schema_validator=schema_validator)
+    command_service = MachineCommandService(
+        runtime,
+        profile,
+        continuous_jog_timeout_seconds,
+        program_resolver=_program_resolver(program_store),
+    )
     server = StatusWebSocketServer(
-        command_service, ApiSchemaValidator(), command_handler=command_service
+        command_service,
+        schema_validator,
+        command_handler=command_service,
+        program_store=program_store,
+        preview_provider=_preview_provider(runtime, preview_service),
     )
     stop_requested = asyncio.Event()
     _install_signal_handlers(asyncio.get_running_loop(), stop_requested)
@@ -79,6 +93,47 @@ def _default_profile_path() -> Path:
         return current_directory_candidate
     repository_candidate = Path(__file__).resolve().parents[3] / "profiles" / "sim.toml"
     return repository_candidate
+
+
+def _program_resolver(program_store: ProgramStore):
+    """Löse einen schema-validen Namen zu einer geprüften Laufdatei auf."""
+
+    def resolve(name: str) -> ProgramDefinition:
+        try:
+            text = program_store.read(name)
+            path = program_store.path_for(name)
+        except ProgramNotFoundError as error:
+            # Der Command-Kern kennt keinen Speicherfehler und kann diesen
+            # Standardfehler stabil als `not_found` an den Client geben.
+            raise FileNotFoundError(name) from error
+        return ProgramDefinition(
+            name=name,
+            path=path,
+            total_lines=max(1, len(text.splitlines())),
+        )
+
+    return resolve
+
+
+def _preview_provider(runtime: SimulatorRuntime, preview_service: PreviewService):
+    """Halte den LinuxCNC-Kontext vor der nebenläufigen Vorschau fest."""
+
+    async def generate(
+        name: str,
+        path: Path,
+        *,
+        max_deviation_mm: float,
+    ) -> dict[str, object]:
+        context = runtime.preview_context()
+        return await asyncio.to_thread(
+            preview_service.generate,
+            name,
+            path,
+            max_deviation_mm=max_deviation_mm,
+            context=context,
+        )
+
+    return generate
 
 
 def _install_signal_handlers(

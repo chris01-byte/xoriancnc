@@ -14,6 +14,7 @@ from typing import Literal
 AxisName = Literal["x", "y", "z"]
 MachineMode = Literal["manual", "auto", "mdi"]
 MachinePowerState = Literal["estop", "off", "on"]
+ProgramState = Literal["none", "loaded", "running", "paused"]
 RejectionReason = Literal[
     "estop_active",
     "not_enabled",
@@ -21,6 +22,8 @@ RejectionReason = Literal[
     "wrong_mode",
     "busy",
     "limit_violation",
+    "program_not_loaded",
+    "wrong_program_state",
     "invalid_params",
     "not_found",
     "internal_error",
@@ -38,6 +41,7 @@ class MachineState:
     homed: Mapping[str, bool]
     busy: bool
     position: Mapping[str, float]
+    program_state: ProgramState = "none"
 
     @property
     def enabled(self) -> bool:
@@ -64,6 +68,7 @@ class CommandRule:
     requires_homed: bool = False
     allowed_modes: frozenset[MachineMode] | None = None
     requires_idle: bool = False
+    allowed_program_states: frozenset[ProgramState] | None = None
 
 
 COMMAND_RULES: dict[str, CommandRule] = {
@@ -111,6 +116,36 @@ COMMAND_RULES: dict[str, CommandRule] = {
     ),
     # Overrides are useful while a program runs and do not move an axis themselves.
     "override.set": CommandRule(requires_enabled=True),
+    # Opening a stored program must never interrupt a running interpreter.
+    "program.load": CommandRule(allows_estop=True, requires_idle=True),
+    "program.start": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+        allowed_program_states=frozenset({"loaded"}),
+    ),
+    "program.pause": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"auto"}),
+        allowed_program_states=frozenset({"running"}),
+    ),
+    "program.resume": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"auto"}),
+        allowed_program_states=frozenset({"paused"}),
+    ),
+    # SAFETY: Program abort remains available independently of machine state.
+    "program.stop": CommandRule(allows_estop=True),
+    "program.set_single_block": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"manual", "mdi"}),
+        requires_idle=True,
+        allowed_program_states=frozenset({"loaded"}),
+    ),
 }
 
 
@@ -135,4 +170,11 @@ def check_command(action: str, state: MachineState) -> RejectionReason | None:
         return "not_homed"
     if rule.allowed_modes is not None and state.mode not in rule.allowed_modes:
         return "wrong_mode"
+    if (
+        rule.allowed_program_states is not None
+        and state.program_state not in rule.allowed_program_states
+    ):
+        if state.program_state == "none":
+            return "program_not_loaded"
+        return "wrong_program_state"
     return None

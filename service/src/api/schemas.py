@@ -44,6 +44,22 @@ class ApiSchemaValidator:
         """Validiere ein asynchrones Service-zu-UI-Ereignis."""
         self._validate(document, "event.schema.json")
 
+    def validate_preview(self, document: object) -> None:
+        """Validiere eine serverseitig erzeugte Vorschau-Geometrie."""
+        self._validate(document, "preview.schema.json")
+
+    def validate_program_list(self, document: object) -> None:
+        """Validiere die JSON-Antwort der Programmliste."""
+        self._validate_definition(document, "program.schema.json", "program_list")
+
+    def validate_program_upload(self, document: object) -> None:
+        """Validiere die JSON-Antwort eines Programm-Uploads."""
+        self._validate_definition(document, "program.schema.json", "program_upload")
+
+    def validate_http_error(self, document: object) -> None:
+        """Validiere eine HTTP-Fehlerantwort der Programmablage."""
+        self._validate_definition(document, "program.schema.json", "http_error")
+
     def _validate(self, document: object, schema_name: str) -> None:
         self._validate_with_schema(document, schema_name, schema_name)
 

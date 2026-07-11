@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from websockets.asyncio.client import ClientConnection, connect
@@ -12,7 +13,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
-from core.commands import MachineCommandService
+from core.commands import MachineCommandService, ProgramDefinition
 from tests.fakes import FakeMachineControl
 
 
@@ -39,8 +40,10 @@ class StaticStatusSource:
                 "name": None,
                 "line": None,
                 "total_lines": None,
+                "progress": None,
                 "single_block": False,
             },
+            "preview_revision": 0,
             "active_gcodes": [],
             "active_mcodes": [],
             "feed_rate_set": 0.0,
@@ -74,6 +77,12 @@ def test_websocket_disconnect_stops_owned_jog_immediately(repository_root: Path)
     asyncio.run(_disconnect_stops_jog(repository_root, control))
 
     assert ("jog_stop", "x") in control.calls
+
+
+def test_websocket_broadcasts_program_finished_once(repository_root: Path, tmp_path: Path) -> None:
+    """Der zentrale Ereignispoller verteilt den Abschluss eines Programmlaufs an Clients."""
+    control = FakeMachineControl()
+    asyncio.run(_program_finished_round_trip(repository_root, tmp_path, control))
 
 
 async def _valid_command_round_trip(repository_root: Path, control: FakeMachineControl) -> None:
@@ -168,6 +177,73 @@ async def _disconnect_stops_jog(repository_root: Path, control: FakeMachineContr
         await asyncio.sleep(0.05)
     finally:
         await server.close()
+
+
+async def _program_finished_round_trip(
+    repository_root: Path,
+    tmp_path: Path,
+    control: FakeMachineControl,
+) -> None:
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    path = tmp_path / "nut.ngc"
+    path.write_text("G21\nG1 X10 F100\nM2\n", encoding="utf-8")
+    definition = ProgramDefinition(name="nut.ngc", path=path, total_lines=3)
+    commands = MachineCommandService(
+        control,
+        profile,
+        continuous_jog_timeout_seconds=10.0,
+        program_resolver=lambda name: definition if name == definition.name else _missing_program(),
+    )
+    server = StatusWebSocketServer(
+        commands,
+        ApiSchemaValidator(),
+        command_handler=commands,
+        host="127.0.0.1",
+        port=0,
+        rate_hz=20.0,
+        event_poll_interval_seconds=0.01,
+    )
+    await server.start()
+    try:
+        async with connect(_url(server)) as websocket:
+            await _receive_type(websocket, "status")
+            await websocket.send(
+                json.dumps(
+                    {
+                        "v": 1,
+                        "type": "command",
+                        "id": "load-1",
+                        "action": "program.load",
+                        "params": {"name": "nut.ngc"},
+                    }
+                )
+            )
+            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+            await websocket.send(
+                json.dumps(
+                    {
+                        "v": 1,
+                        "type": "command",
+                        "id": "start-1",
+                        "action": "program.start",
+                        "params": {},
+                    }
+                )
+            )
+            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+            await asyncio.sleep(0.03)
+            control.state = replace(control.state, busy=False, program_state="loaded")
+            control.program_line = 3
+            event = await _receive_type(websocket, "event")
+            ApiSchemaValidator().validate_event(event)
+            assert event["name"] == "program_finished"
+            assert event["data"] == {"program": "nut.ngc", "line": 3, "total_lines": 3}
+    finally:
+        await server.close()
+
+
+def _missing_program() -> ProgramDefinition:
+    raise FileNotFoundError
 
 
 async def _server(

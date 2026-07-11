@@ -10,6 +10,7 @@ import importlib
 import importlib.util
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -21,6 +22,7 @@ from types import ModuleType
 from typing import cast
 
 from config.profile import AxisProfile, MachineProfile
+from core.preview import PreviewContext
 from core.state_machine import AXES, AxisName, MachineMode, MachinePowerState, MachineState
 
 
@@ -44,6 +46,15 @@ class GeneratedSimulatorConfiguration:
     ini_path: Path
     hal_path: Path
     tool_table_path: Path
+
+
+@dataclass(frozen=True)
+class _LoadedProgram:
+    """Service-eigene Metadaten zum in LinuxCNC geöffneten Programm."""
+
+    name: str
+    path: Path
+    total_lines: int
 
 
 def linuxcnc_available() -> bool:
@@ -109,6 +120,10 @@ class SimulatorRuntime:
         self._stat: object | None = None
         self._command: object | None = None
         self._error_channel: object | None = None
+        self._loaded_program: _LoadedProgram | None = None
+        self._single_block = False
+        self._preview_revision = 0
+        self._last_preview_context: tuple[str, int, bool] | None = None
 
     @property
     def generated_configuration(self) -> GeneratedSimulatorConfiguration | None:
@@ -178,6 +193,10 @@ class SimulatorRuntime:
         self._interface = None
         self._command = None
         self._error_channel = None
+        self._loaded_program = None
+        self._single_block = False
+        self._preview_revision = 0
+        self._last_preview_context = None
         if process is None or process.poll() is not None:
             return
 
@@ -190,7 +209,40 @@ class SimulatorRuntime:
             raise SimulatorRuntimeError(message)
 
         _poll_status(self._stat)
-        return _status_snapshot(self._interface, self._stat)
+        snapshot = _status_snapshot(
+            self._interface,
+            self._stat,
+            loaded_program=self._loaded_program,
+            single_block=self._single_block,
+            preview_revision=self._preview_revision,
+        )
+        self._observe_preview_context(snapshot)
+        snapshot["preview_revision"] = self._preview_revision
+        return snapshot
+
+    def preview_context(self) -> PreviewContext:
+        """Liefere den aktuellen, additive-offsetfreien Vorschaukontext.
+
+        Der LinuxCNC-Vorschauinterpreter übernimmt WCS und Werkzeugkorrektur
+        aus seiner Parameter- und Werkzeugtabelle selbst. Zusätzliche Offsets
+        blieben deshalb hier bewusst bei null, damit sie nicht doppelt in die
+        Vorschau eingehen.
+        """
+        if self._stat is None:
+            message = "The simulator is not running."
+            raise SimulatorRuntimeError(message)
+        _poll_status(self._stat)
+        generated = self._generated
+        runtime_directory = (
+            generated.runtime_directory if generated is not None else self._runtime_directory
+        )
+        return PreviewContext(
+            active_wcs=_wcs(_integer(_attribute(self._stat, "g5x_index", 1))),
+            parameter_file=runtime_directory / "xoriancnc.var",
+            wcs_offset_mm=(0.0, 0.0, 0.0),
+            tool_length_offset_mm=(0.0, 0.0, 0.0),
+            tool_table=_preview_tool_table(_attribute(self._stat, "tool_table", ())),
+        )
 
     def read_state(self) -> MachineState:
         """Lies den vollständigen Zustand für die verbindliche Zustandsmaschine."""
@@ -215,6 +267,11 @@ class SimulatorRuntime:
             homed=_axis_flags(_attribute(self._stat, "homed", ())),
             busy=_machine_busy(self._interface, self._stat),
             position=_position(actual_position),
+            program_state=_program_state(
+                self._interface,
+                self._stat,
+                _loaded_program_name(self._stat, self._loaded_program),
+            ),
         )
 
     def enable(self) -> None:
@@ -229,7 +286,7 @@ class SimulatorRuntime:
         """Brich Bewegungen ab und schalte die Simulator-Maschine aus."""
         interface, command = self._command_interface()
         # SAFETY: Abort all motion before removing machine enable.
-        _call_command(command, "abort")
+        self.program_stop()
         _call_command(command, "state", _linuxcnc_constant(interface, "STATE_OFF"))
 
     def home_axis(self, axis: AxisName) -> None:
@@ -304,6 +361,7 @@ class SimulatorRuntime:
     def set_active_wcs(self, wcs: str) -> None:
         """Aktiviere ein WCS durch eine einzelne MDI-Zeile."""
         self.mdi_execute(wcs.upper())
+        self._mark_preview_changed()
 
     def zero_wcs_axis(self, axis: AxisName) -> None:
         """Setze die aktuelle Position einer Achse im aktiven WCS auf Null."""
@@ -314,6 +372,7 @@ class SimulatorRuntime:
         wcs_index = _integer(_attribute(self._stat, "g5x_index", 1))
         _wcs(wcs_index)
         self.mdi_execute(f"G10 L20 P{wcs_index} {axis.upper()}0")
+        self._mark_preview_changed()
 
     def mdi_execute(self, line: str) -> None:
         """Wechsle bei Leerlauf nach MDI und übermittle eine einzelne G-Code-Zeile."""
@@ -335,6 +394,69 @@ class SimulatorRuntime:
         else:
             message = f"Unsupported override target: {target}."
             raise SimulatorRuntimeError(message)
+
+    def program_load(self, name: str, path: Path, total_lines: int) -> None:
+        """Öffne ein bereits vom Programmspeicher autorisiertes NGC-Programm.
+
+        Der Adapter interpretiert den Dateinamen nie selbst. Der Command-Service
+        übergibt nur einen vom Speicher aufgelösten Pfad und die dort gezählte
+        Zeilenzahl; LinuxCNC bleibt allein für das Öffnen und Ausführen zuständig.
+        """
+        if not _safe_program_name(name):
+            message = "Program name does not match the API contract."
+            raise SimulatorRuntimeError(message)
+        if not isinstance(path, Path):
+            message = "Program path must be a pathlib.Path."
+            raise SimulatorRuntimeError(message)
+        if not _positive_integer(total_lines):
+            message = "Program total_lines must be a positive integer."
+            raise SimulatorRuntimeError(message)
+        _interface, command = self._command_interface()
+        # The state machine already guarantees an idle interpreter. program_open
+        # deliberately preserves the current manual/MDI mode so program.start can
+        # make the documented transition to AUTO itself.
+        _call_command(command, "program_open", str(path))
+        self._loaded_program = _LoadedProgram(name=name, path=path, total_lines=total_lines)
+        self._mark_preview_changed()
+
+    def program_start(self, single_block: bool) -> None:
+        """Wechsle nach AUTO und starte den geladenen Lauf bzw. einen Einzelsatz."""
+        if self._loaded_program is None:
+            message = "No program is loaded."
+            raise SimulatorRuntimeError(message)
+        interface, command = self._command_interface()
+        enabled = _boolean(single_block, "single_block")
+        _switch_mode_and_wait(interface, command, "MODE_AUTO")
+        if enabled:
+            _call_command(command, "auto", _linuxcnc_constant(interface, "AUTO_STEP"))
+        else:
+            _call_command(command, "auto", _linuxcnc_constant(interface, "AUTO_RUN"), 0)
+        self._single_block = enabled
+
+    def program_pause(self) -> None:
+        """Halte einen Programmlauf mit LinuxCNCs AUTO_PAUSE an."""
+        interface, command = self._command_interface()
+        _call_command(command, "auto", _linuxcnc_constant(interface, "AUTO_PAUSE"))
+
+    def program_resume(self, single_block: bool) -> None:
+        """Setze den Programmlauf normal oder als nächsten Einzelsatz fort."""
+        interface, command = self._command_interface()
+        enabled = _boolean(single_block, "single_block")
+        if enabled:
+            _call_command(command, "auto", _linuxcnc_constant(interface, "AUTO_STEP"))
+        else:
+            _call_command(command, "auto", _linuxcnc_constant(interface, "AUTO_RESUME"))
+        self._single_block = enabled
+
+    def program_stop(self) -> None:
+        """Brich jede Interpreter- bzw. Programmausführung unverzüglich ab."""
+        _interface, command = self._command_interface()
+        # SAFETY: LinuxCNC documents abort() as available irrespective of mode/state.
+        _call_command(command, "abort")
+
+    def program_set_single_block(self, enabled: bool) -> None:
+        """Merke die Einzelsatzwahl; LinuxCNC erhält sie als AUTO_STEP beim Start."""
+        self._single_block = _boolean(enabled, "enabled")
 
     def drain_error_messages(self) -> list[str]:
         """Lies alle wartenden LinuxCNC-Fehlermeldungen aus dem NML-Kanal."""
@@ -363,6 +485,21 @@ class SimulatorRuntime:
             message = "The simulator is not running."
             raise SimulatorRuntimeError(message)
         return self._interface, self._command
+
+    def _mark_preview_changed(self) -> None:
+        """Erhöhe die Vorschau-Revision nach einer service-initiierten Kontextänderung."""
+        self._preview_revision += 1
+        # The next status establishes the new context without a second increment.
+        self._last_preview_context = None
+
+    def _observe_preview_context(self, snapshot: Mapping[str, object]) -> None:
+        """Erkenne Werkzeug- und WCS-Wechsel, die außerhalb einer API-Aktion passieren."""
+        context = _preview_context(snapshot)
+        if context is None:
+            return
+        if self._last_preview_context is not None and context != self._last_preview_context:
+            self._preview_revision += 1
+        self._last_preview_context = context
 
     def _wait_until_ready(self) -> None:
         if self._process is None or self._stat is None:
@@ -627,7 +764,14 @@ def _machine_busy(interface: ModuleType, stat: object) -> bool:
     return interpreter_state in busy_states
 
 
-def _status_snapshot(interface: ModuleType, stat: object) -> dict[str, object]:
+def _status_snapshot(
+    interface: ModuleType,
+    stat: object,
+    *,
+    loaded_program: _LoadedProgram | None = None,
+    single_block: bool | None = None,
+    preview_revision: int = 0,
+) -> dict[str, object]:
     actual_position = _attribute(stat, "actual_position", _attribute(stat, "position", ()))
     machine_position = _coordinates(actual_position)
     g5x_offset = _coordinates(_attribute(stat, "g5x_offset", ()))
@@ -646,7 +790,10 @@ def _status_snapshot(interface: ModuleType, stat: object) -> dict[str, object]:
     spindle_direction = _number(_attribute(spindle, "direction", spindle_speed))
     spindle_enabled = bool(_attribute(spindle, "enabled", spindle_speed != 0.0))
     actual_spindle_speed = _first_present_attribute(spindle, ("speed_actual", "actual_speed"))
-    program_name = _program_name(_attribute(stat, "file", None))
+    program_name = _loaded_program_name(stat, loaded_program)
+    effective_loaded_program = None
+    if loaded_program is not None and loaded_program.name == program_name:
+        effective_loaded_program = loaded_program
 
     return {
         "machine_state": _machine_state(interface, _integer(_attribute(stat, "task_state", 0))),
@@ -673,7 +820,18 @@ def _status_snapshot(interface: ModuleType, stat: object) -> dict[str, object]:
             "rpm_set": abs(spindle_speed),
             "rpm_actual": _rpm_actual(actual_spindle_speed),
         },
-        "program": _program(interface, stat, program_name),
+        "program": _program(
+            interface,
+            stat,
+            program_name,
+            total_lines=(
+                effective_loaded_program.total_lines
+                if effective_loaded_program is not None
+                else None
+            ),
+            single_block=single_block,
+        ),
+        "preview_revision": max(0, preview_revision),
         "active_gcodes": _gcodes(_attribute(stat, "gcodes", ())),
         "active_mcodes": _mcodes(_attribute(stat, "mcodes", ())),
         "feed_rate_set": max(0.0, _number(_item_at(_attribute(stat, "settings", ()), 1))),
@@ -760,28 +918,71 @@ def _rpm_actual(value: object | None) -> float | None:
     return abs(_number(value))
 
 
-def _program(interface: ModuleType, stat: object, program_name: str | None) -> dict[str, object]:
-    if program_name is None:
-        state = "none"
+def _program(
+    interface: ModuleType,
+    stat: object,
+    program_name: str | None,
+    *,
+    total_lines: int | None = None,
+    single_block: bool | None = None,
+) -> dict[str, object]:
+    """Übersetze Interpreterstatus und service-eigene Metadaten in den API-Vertrag."""
+    state = _program_state(interface, stat, program_name)
+    if state == "none":
         line: int | None = None
+        total_lines = None
     else:
-        interpreter_state = _integer(_attribute(stat, "interp_state", -1))
-        if interpreter_state == _integer(_attribute(interface, "INTERP_PAUSED", -2)):
-            state = "paused"
-        elif interpreter_state == _integer(_attribute(interface, "INTERP_READING", -3)):
-            state = "running"
-        else:
-            state = "loaded"
         motion_line = _attribute(stat, "motion_line", _attribute(stat, "current_line", 0))
-        line = max(0, _integer(motion_line))
+        candidate_line = _integer(motion_line)
+        # The contract represents an unavailable initial line as null, never as 0.
+        line = candidate_line if candidate_line >= 1 else None
 
+    normalized_total_lines = total_lines if _positive_integer(total_lines) else None
+    if line is None or normalized_total_lines is None:
+        progress: float | None = None
+    else:
+        progress = min(max(line / normalized_total_lines, 0.0), 1.0)
+    effective_single_block = (
+        _boolean(single_block, "single_block")
+        if single_block is not None
+        else bool(_attribute(stat, "single_block", False))
+    )
     return {
         "state": state,
-        "name": program_name,
+        "name": program_name if state != "none" else None,
         "line": line,
-        "total_lines": None,
-        "single_block": bool(_attribute(stat, "single_block", False)),
+        "total_lines": normalized_total_lines,
+        "progress": progress,
+        "single_block": effective_single_block,
     }
+
+
+def _program_state(interface: ModuleType, stat: object, program_name: str | None) -> str:
+    """Mappe die LinuxCNC-Interpreterzustände auf die vier v1-Programmzustände."""
+    if program_name is None:
+        return "none"
+    interpreter_state = _integer(_attribute(stat, "interp_state", -1))
+    if interpreter_state == _integer(_attribute(interface, "INTERP_READING", -2)):
+        return "running"
+    paused_states = {
+        _integer(_attribute(interface, name, -3))
+        for name in ("INTERP_PAUSED", "INTERP_WAITING")
+        if _attribute(interface, name, None) is not None
+    }
+    if interpreter_state in paused_states:
+        return "paused"
+    return "loaded"
+
+
+def _loaded_program_name(stat: object, loaded_program: _LoadedProgram | None) -> str | None:
+    """Bevorzuge die vom Service geladene Datei bis LinuxCNC sie im Status spiegelt."""
+    stat_name = _program_name(_attribute(stat, "file", None))
+    if loaded_program is None:
+        return stat_name
+    if stat_name is None or stat_name == loaded_program.name:
+        return loaded_program.name
+    # An external program change is authoritative, but its total line count is unknown.
+    return stat_name
 
 
 def _gcodes(value: object) -> list[str]:
@@ -807,7 +1008,74 @@ def _mcodes(value: object) -> list[str]:
 def _program_name(value: object) -> str | None:
     if not isinstance(value, str) or not value:
         return None
-    return Path(value).name
+    name = Path(value).name
+    return name if _safe_program_name(name) else None
+
+
+_PROGRAM_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+
+
+def _safe_program_name(value: object) -> bool:
+    return isinstance(value, str) and _PROGRAM_NAME_PATTERN.fullmatch(value) is not None
+
+
+def _positive_integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _boolean(value: object, name: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    message = f"{name} must be a boolean."
+    raise SimulatorRuntimeError(message)
+
+
+def _preview_context(snapshot: Mapping[str, object]) -> tuple[str, int, bool] | None:
+    """Extrahiere die Vorschau-relevanten WCS- und Werkzeugdaten aus einem Status."""
+    active_wcs = snapshot.get("active_wcs")
+    tool = snapshot.get("tool")
+    if not isinstance(active_wcs, str) or not isinstance(tool, Mapping):
+        return None
+    number = tool.get("number")
+    length_offset_active = tool.get("length_offset_active")
+    if not _positive_or_zero_integer(number) or not isinstance(length_offset_active, bool):
+        return None
+    return active_wcs, cast(int, number), length_offset_active
+
+
+def _preview_tool_table(value: object) -> dict[int, tuple[object, ...]]:
+    """Forme LinuxCNCs nach Pocket indizierte ``tool_table`` für den Canon um."""
+    if value is None:
+        return {}
+    entries: object
+    if isinstance(value, Mapping):
+        entries = value.items()
+    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        entries = enumerate(value)
+    else:
+        message = "LinuxCNC status contains an invalid tool_table."
+        raise SimulatorRuntimeError(message)
+
+    table: dict[int, tuple[object, ...]] = {}
+    for pocket, raw_tool in cast(object, entries):
+        if not _positive_or_zero_integer(pocket):
+            message = "LinuxCNC tool_table contains an invalid pocket number."
+            raise SimulatorRuntimeError(message)
+        try:
+            tool = tuple(cast(object, raw_tool))
+        except TypeError as error:
+            message = "LinuxCNC tool_table contains a non-sequence entry."
+            raise SimulatorRuntimeError(message) from error
+        # LinuxCNC tool_result: id, nine offsets, diameter, two angles, orientation.
+        if len(tool) != 14:
+            message = "LinuxCNC tool_table entry has an unsupported format."
+            raise SimulatorRuntimeError(message)
+        table[cast(int, pocket)] = tool
+    return table
+
+
+def _positive_or_zero_integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _percentage(value: float, maximum: float) -> float:

@@ -10,7 +10,7 @@ import pytest
 
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from config.profile import MachineProfile, load_profile
-from core.commands import MachineCommandService
+from core.commands import MachineCommandService, ProgramDefinition
 from tests.fakes import FakeMachineControl, machine_state
 
 
@@ -89,7 +89,19 @@ def test_state_machine_rejects_machine_actions_before_the_adapter(
 
     assert response["status"] == "rejected"
     assert response["reason"] == "not_enabled"
-    assert control.calls == [("read_state",)]
+    assert control.calls[0] == ("read_state",)
+    action_operations = {
+        "axis.home": {"home_axis", "home_all"},
+        "jog.start": {"jog_start"},
+        "jog.increment": {"jog_increment"},
+        "wcs.set_active": {"set_active_wcs"},
+        "wcs.zero_axis": {"zero_wcs_axis"},
+        "mdi.execute": {"mdi_execute"},
+        "override.set": {"set_override"},
+    }
+    # Service cleanup may issue the independently safe program abort, but the
+    # rejected action itself must never reach its low-level adapter operation.
+    assert not any(call[0] in action_operations[action] for call in control.calls)
 
 
 @pytest.mark.parametrize(
@@ -210,6 +222,88 @@ def test_status_snapshot_marks_service_owned_continuous_jog_as_busy(
     asyncio.run(_continuous_jog_is_visible_in_snapshot(profile, control))
 
 
+def test_program_lifecycle_dispatches_all_program_actions(
+    profile: MachineProfile, tmp_path: Path
+) -> None:
+    """Laden, Einzelsatz, Start, Pause, Fortsetzen und Stopp erreichen den Adapter."""
+    control = FakeMachineControl()
+    asyncio.run(_program_lifecycle(profile, control, tmp_path))
+
+    assert ("program_load", "nut.ngc", tmp_path / "nut.ngc", 8) in control.calls
+    assert ("program_set_single_block", True) in control.calls
+    assert ("program_start", True) in control.calls
+    assert ("program_pause",) in control.calls
+    assert ("program_resume", True) in control.calls
+    assert ("program_stop",) in control.calls
+
+
+def test_program_load_without_a_resolver_is_not_found(profile: MachineProfile) -> None:
+    """Der Command-Kern kennt keinen Dateispeicher und öffnet nie freie Pfade."""
+    control = FakeMachineControl()
+    response = asyncio.run(_execute_once(profile, control, "program.load", {"name": "nut.ngc"}))
+
+    assert response["status"] == "rejected"
+    assert response["reason"] == "not_found"
+    assert not any(call[0] == "program_load" for call in control.calls)
+
+
+def test_program_stop_is_available_in_estop(profile: MachineProfile) -> None:
+    """Der sichere Program-Abbruch bleibt auch bei aktivem Not-Aus erreichbar."""
+    control = FakeMachineControl(machine_state(machine_power_state="estop", homed=False))
+    response = asyncio.run(_execute_once(profile, control, "program.stop", {}))
+
+    assert response["status"] == "accepted"
+    assert ("program_stop",) in control.calls
+
+
+def test_machine_disable_aborts_the_program_before_disabling(profile: MachineProfile) -> None:
+    """Sicherheitsreihenfolge: Program-Abbruch wird vor dem Ausschalten angefordert."""
+    control = FakeMachineControl()
+    response = asyncio.run(_execute_once(profile, control, "machine.disable", {}))
+
+    assert response["status"] == "accepted"
+    assert control.calls.index(("program_stop",)) < control.calls.index(("disable",))
+
+
+def test_program_completion_produces_one_lifecycle_event(
+    profile: MachineProfile, tmp_path: Path
+) -> None:
+    """Ein beobachteter Lauf erzeugt beim Ende genau ein program_finished-Ereignis."""
+    control = FakeMachineControl()
+    events = asyncio.run(_program_completion_events(profile, control, tmp_path))
+
+    assert len(events) == 1
+    event = events[0]
+    assert event["name"] == "program_finished"
+    assert event["requires_ack"] is False
+    assert event["data"] == {"program": "nut.ngc", "line": 8, "total_lines": 8}
+
+
+def test_program_error_suppresses_a_finished_event(profile: MachineProfile, tmp_path: Path) -> None:
+    """Ein Laufzeitfehler wird nicht zusätzlich als erfolgreicher Abschluss gemeldet."""
+    control = FakeMachineControl()
+    asyncio.run(_program_error_suppresses_completion(profile, control, tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("action", "invalid_params"),
+    [
+        ("program.load", {}),
+        ("program.start", {"unexpected": True}),
+        ("program.pause", {"unexpected": True}),
+        ("program.resume", {"unexpected": True}),
+        ("program.stop", {"unexpected": True}),
+        ("program.set_single_block", {"enabled": "yes"}),
+    ],
+)
+def test_program_commands_have_a_schema_rejection(
+    action: str, invalid_params: dict[str, object]
+) -> None:
+    """Alle neuen Programmkommandos bleiben an die Schema-Parameter gebunden."""
+    with pytest.raises(SchemaValidationError):
+        ApiSchemaValidator().validate_command_request(_command(action, invalid_params))
+
+
 async def _execute_once(
     profile: MachineProfile,
     control: FakeMachineControl,
@@ -294,6 +388,104 @@ async def _continuous_jog_is_visible_in_snapshot(
         assert service.snapshot()["busy"] is False
     finally:
         await service.close()
+
+
+async def _program_lifecycle(
+    profile: MachineProfile,
+    control: FakeMachineControl,
+    tmp_path: Path,
+) -> None:
+    service = MachineCommandService(
+        control,
+        profile,
+        continuous_jog_timeout_seconds=10.0,
+        program_resolver=_program_resolver(tmp_path),
+    )
+    try:
+        await _assert_accepted(service, "program.load", {"name": "nut.ngc"})
+        status = service.snapshot()
+        assert status["program"] == {
+            "state": "loaded",
+            "name": "nut.ngc",
+            "line": None,
+            "total_lines": 8,
+            "progress": None,
+            "single_block": False,
+        }
+        assert status["preview_revision"] == 1
+        await _assert_accepted(service, "program.set_single_block", {"enabled": True})
+        await _assert_accepted(service, "program.start", {})
+        await _assert_accepted(service, "program.pause", {})
+        await _assert_accepted(service, "program.resume", {})
+        await _assert_accepted(service, "program.stop", {})
+    finally:
+        await service.close()
+
+
+async def _program_completion_events(
+    profile: MachineProfile,
+    control: FakeMachineControl,
+    tmp_path: Path,
+) -> list[dict[str, object]]:
+    service = MachineCommandService(
+        control,
+        profile,
+        continuous_jog_timeout_seconds=10.0,
+        program_resolver=_program_resolver(tmp_path),
+    )
+    try:
+        await _assert_accepted(service, "program.load", {"name": "nut.ngc"})
+        await _assert_accepted(service, "program.start", {})
+        assert service.drain_events() == []
+        control.program_line = 8
+        control.state = machine_state(mode="auto", busy=False, program_state="loaded")
+        events = service.drain_events()
+        assert service.drain_events() == []
+        return events
+    finally:
+        await service.close()
+
+
+async def _program_error_suppresses_completion(
+    profile: MachineProfile,
+    control: FakeMachineControl,
+    tmp_path: Path,
+) -> None:
+    service = MachineCommandService(
+        control,
+        profile,
+        continuous_jog_timeout_seconds=10.0,
+        program_resolver=_program_resolver(tmp_path),
+    )
+    try:
+        await _assert_accepted(service, "program.load", {"name": "nut.ngc"})
+        await _assert_accepted(service, "program.start", {})
+        assert service.drain_events() == []
+        control.errors.append("Programmfehler")
+        assert service.drain_error_messages() == ["Programmfehler"]
+        control.program_line = 8
+        control.state = machine_state(mode="auto", busy=False, program_state="loaded")
+        assert service.drain_events() == []
+    finally:
+        await service.close()
+
+
+def _program_resolver(tmp_path: Path) -> Callable[[str], ProgramDefinition]:
+    def resolve(name: str) -> ProgramDefinition:
+        if name != "nut.ngc":
+            raise FileNotFoundError(name)
+        return ProgramDefinition(name=name, path=tmp_path / name, total_lines=8)
+
+    return resolve
+
+
+async def _assert_accepted(
+    service: MachineCommandService,
+    action: str,
+    params: dict[str, object],
+) -> None:
+    response = await service.execute(_command(action, params), "client-a")
+    assert response["status"] == "accepted", response
 
 
 def _command(action: str, params: dict[str, object]) -> dict[str, object]:

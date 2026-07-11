@@ -29,10 +29,20 @@ def test_every_action_has_an_accepted_documented_state(repository_root: Path) ->
 
 def _documented_rows(path: Path) -> list[dict[str, str]]:
     lines = path.read_text(encoding="utf-8").splitlines()
-    header = "| case | action | estop | enabled | homed | mode | busy | expected |"
+    header = "| case | action | estop | enabled | homed | mode | busy | program | expected |"
     start = lines.index(header) + 2
     rows: list[dict[str, str]] = []
-    field_names = ("case", "action", "estop", "enabled", "homed", "mode", "busy", "expected")
+    field_names = (
+        "case",
+        "action",
+        "estop",
+        "enabled",
+        "homed",
+        "mode",
+        "busy",
+        "program",
+        "expected",
+    )
     for line in lines[start:]:
         if not line.startswith("|"):
             break
@@ -54,4 +64,5 @@ def _state_from_row(row: dict[str, str]) -> MachineState:
         homed={"x": homed, "y": homed, "z": homed},
         busy=row["busy"] == "yes",
         position={"x": 100.0, "y": 100.0, "z": -50.0},
+        program_state=row["program"],  # type: ignore[arg-type]
     )
