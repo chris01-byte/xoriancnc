@@ -16,6 +16,7 @@ from config.profile import load_profile
 from core.commands import MachineCommandService, ProgramDefinition
 from core.program_store import ProgramNotFoundError, ProgramStore
 from core.simulator import SimulatorRuntime, linuxcnc_available
+from core.tool_table import ToolTableStore
 
 
 @pytest.mark.linuxcnc
@@ -30,6 +31,13 @@ def test_linuxcnc_milestone_2_command_sequence(repository_root: Path, tmp_path: 
 def test_linuxcnc_milestone_4_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
     """Simulator: Programm laden, starten, pausieren, fortsetzen und Abschlussereignis."""
     asyncio.run(_run_program_lifecycle(repository_root, tmp_path))
+
+
+@pytest.mark.linuxcnc
+@pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
+def test_linuxcnc_milestone_5_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
+    """Simulator: zwei M6-Anforderungen werden quittiert und enden in program_finished."""
+    asyncio.run(_run_two_tool_program(repository_root, tmp_path))
 
 
 async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
@@ -172,6 +180,90 @@ async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
         runtime.stop()
 
 
+async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    runtime_directory = tmp_path / "runtime"
+    tool_store = ToolTableStore(runtime_directory)
+    tool_store.replace(
+        [
+            _tool(1, 1, "end_mill", 20.0, 6.0, "Schaftfräser 6 mm"),
+            _tool(2, 2, "drill", 30.0, 4.0, "Bohrer 4 mm"),
+        ]
+    )
+    runtime = SimulatorRuntime(
+        profile,
+        runtime_directory=runtime_directory,
+        tool_table_store=tool_store,
+    )
+    program_store = ProgramStore(tmp_path / "programs")
+    program_store.put("two-tools.ngc", _TWO_TOOL_PROGRAM)
+    commands = MachineCommandService(
+        runtime,
+        profile,
+        continuous_jog_timeout_seconds=2.0,
+        program_resolver=_program_resolver(program_store),
+        tool_table_store=tool_store,
+    )
+    server = StatusWebSocketServer(
+        commands,
+        ApiSchemaValidator(),
+        command_handler=commands,
+        program_store=program_store,
+        host="127.0.0.1",
+        port=0,
+        rate_hz=10.0,
+        event_poll_interval_seconds=0.05,
+    )
+    runtime.start()
+    try:
+        await server.start()
+        async with connect(f"ws://127.0.0.1:{server.bound_port}/ws") as websocket:
+            state = await _receive_status(websocket, {})
+            await _send_accepted(websocket, state, "enable", "machine.enable", {})
+            state = await _wait_for_state(
+                websocket, state, lambda status: status["machine_state"] == "on"
+            )
+            await _send_accepted(websocket, state, "home", "axis.home", {"axis": "all"})
+            state = await _wait_for_state(
+                websocket,
+                state,
+                lambda status: all(status["homed"].values()),  # type: ignore[union-attr]
+                timeout_seconds=30.0,
+            )
+            await _send_accepted(
+                websocket, state, "load", "program.load", {"name": "two-tools.ngc"}
+            )
+            await _send_accepted(websocket, state, "start", "program.start", {})
+
+            first_change = await _wait_for_event(
+                websocket, "tool_change_request", timeout_seconds=10.0
+            )
+            assert first_change["data"]["tool"] == 1  # type: ignore[index]
+            await _send_accepted(
+                websocket,
+                state,
+                "ack-first",
+                "event.ack",
+                {"event_id": first_change["event_id"]},
+            )
+            second_change = await _wait_for_event(
+                websocket, "tool_change_request", timeout_seconds=10.0
+            )
+            assert second_change["data"]["tool"] == 2  # type: ignore[index]
+            await _send_accepted(
+                websocket,
+                state,
+                "ack-second",
+                "event.ack",
+                {"event_id": second_change["event_id"]},
+            )
+            finished = await _wait_for_event(websocket, "program_finished", timeout_seconds=20.0)
+            assert finished["data"]["program"] == "two-tools.ngc"  # type: ignore[index]
+    finally:
+        await server.close()
+        runtime.stop()
+
+
 async def _send_accepted(
     websocket: ClientConnection,
     state: dict[str, object],
@@ -303,5 +395,35 @@ G0 X10 Y10 Z-5
 G1 X20 Y10 F120
 G4 P3
 G1 X30 Y10 F120
+M2
+"""
+
+
+def _tool(
+    tool: int,
+    pocket: int,
+    type: str,
+    length_mm: float,
+    diameter_mm: float,
+    comment: str,
+) -> dict[str, object]:
+    return {
+        "tool": tool,
+        "pocket": pocket,
+        "type": type,
+        "length_mm": length_mm,
+        "diameter_mm": diameter_mm,
+        "comment": comment,
+    }
+
+
+_TWO_TOOL_PROGRAM = """G21
+G90
+T1 M6
+G43 H1
+G0 X10 Y10 Z5
+T2 M6
+G43 H2
+G0 X20 Y10 Z5
 M2
 """

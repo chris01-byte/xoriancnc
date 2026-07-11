@@ -16,13 +16,15 @@ from config.profile import ProfileValidationError, load_profile
 from core.commands import MachineCommandService, ProgramDefinition
 from core.preview import PreviewService
 from core.program_store import ProgramNotFoundError, ProgramStore
-from core.simulator import SimulatorRuntime, SimulatorRuntimeError
+from core.simulator import SimulatorRuntime, SimulatorRuntimeError, default_runtime_directory
+from core.tool_table import ToolTableError, ToolTableStore
 
 
 async def run_service(profile_path: Path, continuous_jog_timeout_seconds: float = 1.0) -> None:
     """Starte Simulator, Status-Stream und den validierten Kommando-Kanal."""
     profile = load_profile(profile_path)
-    runtime = SimulatorRuntime(profile)
+    tool_table_store = ToolTableStore(default_runtime_directory(profile))
+    runtime = SimulatorRuntime(profile, tool_table_store=tool_table_store)
     schema_validator = ApiSchemaValidator()
     program_store = ProgramStore()
     preview_service = PreviewService(schema_validator=schema_validator)
@@ -31,6 +33,7 @@ async def run_service(profile_path: Path, continuous_jog_timeout_seconds: float 
         profile,
         continuous_jog_timeout_seconds,
         program_resolver=_program_resolver(program_store),
+        tool_table_store=tool_table_store,
     )
     server = StatusWebSocketServer(
         command_service,
@@ -69,7 +72,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         asyncio.run(run_service(arguments.profile, arguments.jog_timeout_seconds))
-    except (ProfileValidationError, SimulatorRuntimeError) as error:
+    except (ProfileValidationError, SimulatorRuntimeError, ToolTableError) as error:
         print(f"xoriand: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

@@ -19,6 +19,13 @@ def test_program_http_lifecycle_and_preview_are_contract_valid(tmp_path: Path) -
     asyncio.run(_program_lifecycle(tmp_path))
 
 
+def test_preview_endpoint_response_validates_directly_against_preview_schema(
+    tmp_path: Path,
+) -> None:
+    """M4-Review: Der HTTP-Body der Vorschau wird direkt gegen preview.schema geprüft."""
+    asyncio.run(_direct_preview_schema_validation(tmp_path))
+
+
 def test_program_http_rejects_encoded_path_escape_and_missing_program(tmp_path: Path) -> None:
     """Auch URL-dekodierte Pfadtrennzeichen werden nicht vom Router versteckt."""
     asyncio.run(_path_escape_and_missing_program(tmp_path))
@@ -73,6 +80,26 @@ async def _program_lifecycle(tmp_path: Path) -> None:
             deleted = await session.delete(f"{base_url}/nut.ngc")
             assert deleted.status == 204
             assert await deleted.read() == b""
+    finally:
+        await server.close()
+
+
+async def _direct_preview_schema_validation(tmp_path: Path) -> None:
+    validator = ApiSchemaValidator()
+    server = _server(tmp_path, validator)
+    await server.start()
+    try:
+        base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs"
+        async with ClientSession() as session:
+            uploaded = await session.put(
+                f"{base_url}/schema-preview.ngc",
+                data=b"G21\nG0 X1\nM2\n",
+                headers={"content-type": "text/plain; charset=utf-8"},
+            )
+            assert uploaded.status == 201
+            response = await session.get(f"{base_url}/schema-preview.ngc/preview")
+            assert response.status == 200
+            validator.validate_preview(await response.json())
     finally:
         await server.close()
 
@@ -190,7 +217,7 @@ class _StaticStatusSource:
                 "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
             },
             "active_wcs": "g54",
-            "tool": {"number": 0, "length_offset_active": False},
+            "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
             "spindle": {"direction": "stopped", "rpm_set": 0.0, "rpm_actual": None},
             "program": {

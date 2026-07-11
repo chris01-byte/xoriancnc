@@ -21,6 +21,7 @@ class FakeMachineControl:
         self.program_line: int | None = None
         self.single_block = False
         self.preview_revision = 0
+        self.pending_tool_number: int | None = None
 
     def read_state(self) -> MachineState:
         self._record("read_state")
@@ -41,7 +42,7 @@ class FakeMachineControl:
             "homed": dict(state.homed),
             "position": {"machine": position, "work": position, "dtg": _zero_position()},
             "active_wcs": "g54",
-            "tool": {"number": 0, "length_offset_active": False},
+            "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
             "spindle": {"direction": "stopped", "rpm_set": 0.0, "rpm_actual": None},
             "program": {
@@ -139,6 +140,19 @@ class FakeMachineControl:
     def program_set_single_block(self, enabled: bool) -> None:
         self._record("program_set_single_block", enabled)
         self.single_block = enabled
+
+    def apply_tool_table(self, snapshot: object) -> None:
+        self._record("apply_tool_table", snapshot)
+        self.preview_revision += 1
+
+    def pending_tool_change_number(self) -> int | None:
+        self._record("pending_tool_change_number")
+        return getattr(self, "pending_tool_number", None)
+
+    def acknowledge_tool_change(self) -> None:
+        self._record("acknowledge_tool_change")
+        self.pending_tool_number = None
+        self.state = replace(self.state, busy=True, program_state="running")
 
     def drain_error_messages(self) -> list[str]:
         messages = list(self.errors)

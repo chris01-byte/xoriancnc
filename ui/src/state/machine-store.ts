@@ -86,7 +86,17 @@ export class MachineStore {
   }
 
   public recordEvent(event: ApiEvent): void {
+    if (this.state.events.some((knownEvent) => knownEvent.event_id === event.event_id)) {
+      return;
+    }
     this.setState({ ...this.state, events: [event, ...this.state.events].slice(0, 5) });
+  }
+
+  public dismissEvent(eventId: string): void {
+    this.setState({
+      ...this.state,
+      events: this.state.events.filter((event) => event.event_id !== eventId),
+    });
   }
 
   public recordCommandRejection(response: RejectedCommandResponse): void {

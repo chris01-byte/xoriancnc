@@ -77,6 +77,35 @@ def test_maps_waiting_program_to_paused() -> None:
     }
 
 
+def test_maps_a_waiting_m6_to_tool_change_and_reports_effective_correction() -> None:
+    """Ein vorbereiteter Werkzeugwechsel bleibt sichtbar und G43 liefert seine wirksame Länge."""
+    status = _status_snapshot(
+        _interface(),
+        _stat(
+            file="/programs/two-tools.ngc",
+            interp_state=7,
+            tool_prepped=2,
+            tool_in_spindle=1,
+            tool_offset=(0.0, 0.0, 20.0),
+        ),
+    )
+
+    assert status["program"]["state"] == "tool_change"
+    assert status["tool"] == {
+        "number": 1,
+        "length_offset_active": True,
+        "length_offset_mm": 20.0,
+    }
+
+
+def test_maps_mdi_m6_to_tool_change_without_an_open_program() -> None:
+    """Auch eine einzelne MDI-Zeile Tn M6 erhält den quittierbaren Wartezustand."""
+    status = _status_snapshot(_interface(), _stat(interp_state=7, tool_prepped=3, file=None))
+
+    assert status["program"]["state"] == "tool_change"
+    assert status["program"]["name"] is None
+
+
 def _interface() -> SimpleNamespace:
     return SimpleNamespace(
         STATE_ESTOP=1,

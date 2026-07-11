@@ -188,8 +188,8 @@ function useProgramPreview(
   const revision = status?.preview_revision ?? null;
   const activeWcs = status?.active_wcs ?? null;
   const tool = status?.tool.number ?? null;
-  const lengthOffsetActive = status?.tool.length_offset_active ?? null;
-  const key = `${programName ?? ''}:${revision ?? ''}:${activeWcs ?? ''}:${tool ?? ''}:${String(lengthOffsetActive)}`;
+  const lengthOffsetMm = status?.tool.length_offset_mm ?? null;
+  const key = `${programName ?? ''}:${revision ?? ''}:${activeWcs ?? ''}:${tool ?? ''}:${String(lengthOffsetMm)}`;
 
   useEffect(() => {
     if (programName === null) {

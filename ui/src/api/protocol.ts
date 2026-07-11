@@ -5,13 +5,29 @@
 
 export const axes = ['x', 'y', 'z'] as const;
 export const wcsValues = ['g54', 'g55', 'g56', 'g57', 'g58', 'g59'] as const;
+export const toolTypes = ['end_mill', 'drill', 'face_mill', 'other'] as const;
 
 export type Axis = (typeof axes)[number];
 export type Wcs = (typeof wcsValues)[number];
 export type MachinePowerState = 'estop' | 'off' | 'on';
 export type MachineMode = 'manual' | 'auto' | 'mdi';
-export type ProgramState = 'none' | 'loaded' | 'running' | 'paused';
+export type ProgramState = 'none' | 'loaded' | 'running' | 'paused' | 'tool_change';
 export type DroMode = 'machine' | 'work' | 'dtg';
+export type ToolType = (typeof toolTypes)[number];
+
+export interface ToolEntry {
+  tool: number;
+  pocket: number;
+  type: ToolType;
+  length_mm: number;
+  diameter_mm: number;
+  comment: string;
+}
+
+export interface ToolTable {
+  revision: number;
+  tools: ToolEntry[];
+}
 
 export interface Position {
   x: number;
@@ -33,6 +49,7 @@ export interface StatusData {
   tool: {
     number: number;
     length_offset_active: boolean;
+    length_offset_mm: number;
   };
   overrides: {
     feed: number;
@@ -85,7 +102,10 @@ export type CommandAction =
   | 'program.pause'
   | 'program.resume'
   | 'program.stop'
-  | 'program.set_single_block';
+  | 'program.set_single_block'
+  | 'tool.table.get'
+  | 'tool.table.update'
+  | 'event.ack';
 
 export type CommandParams = Record<string, unknown>;
 
@@ -126,6 +146,7 @@ export interface ApiEvent {
   severity: 'info' | 'warning' | 'error';
   message: string;
   requires_ack: boolean;
+  data?: Record<string, unknown>;
   timestamp: string;
 }
 
@@ -220,6 +241,7 @@ function parseEvent(document: Record<string, unknown>): ApiEvent | null {
     severity: document.severity,
     message: document.message,
     requires_ack: document.requires_ack,
+    data: isRecord(document.data) ? document.data : undefined,
     timestamp: document.timestamp,
   };
 }
@@ -330,7 +352,8 @@ function isTool(value: unknown): value is StatusData['tool'] {
     isRecord(value) &&
     Number.isInteger(value.number) &&
     (value.number as number) >= 0 &&
-    typeof value.length_offset_active === 'boolean'
+    typeof value.length_offset_active === 'boolean' &&
+    isNumber(value.length_offset_mm)
   );
 }
 
@@ -352,7 +375,7 @@ function isSpindle(value: unknown): value is StatusData['spindle'] {
 function isProgram(value: unknown): value is StatusData['program'] {
   return (
     isRecord(value) &&
-    isOneOf(value.state, ['none', 'loaded', 'running', 'paused']) &&
+    isOneOf(value.state, ['none', 'loaded', 'running', 'paused', 'tool_change']) &&
     (value.name === null || typeof value.name === 'string') &&
     (value.line === null || (Number.isInteger(value.line) && (value.line as number) >= 1)) &&
     (value.total_lines === null ||
