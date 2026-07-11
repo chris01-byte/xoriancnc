@@ -1,6 +1,7 @@
 # ADR-0015: Geschlossene Mesa-Profile und beobachtbare Diagnose
 
-**Status:** angenommen  
+**Status:** angenommen
+
 **Datum:** 2026-07-11
 
 ## Kontext
