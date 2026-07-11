@@ -7,6 +7,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 |--------------------------|---------------------|-----------|
 | Achse                    | `axis`              | Physische Bewegungsachse (X, Y, Z). |
 | Antasten                 | `probe`             | Werkstück-/Kantenposition mit Taster ermitteln. |
+| Arbeitskopie             | `working_copy`      | Bearbeitbare Kopie eines geladenen Programms; das Original bleibt unverändert. |
 | Abheben                  | `retract`           | Kontrollierte Gegenbewegung nach einem Antastkontakt oder Abbruch. |
 | Aktivierung              | `activate`          | Kontrolliertes Übernehmen eines vollständig validierten Maschinenprofils. |
 | Assistent                | `wizard`            | Geführte Einrichtung (ADR-0007). |
@@ -41,6 +42,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Not-Aus                  | `estop`             | Hardware-Notabschaltung; UI spiegelt nur den Zustand. |
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
 | Programm                 | `program`           | G-Code-Datei. |
+| Probelauf                | `dry_run`           | Bewusst gewählter Programmlauf mit angehobener Z-Bahn und gesperrter Spindel. |
 | Referenzfahrt            | `homing`            | Achsen auf definierte Maschinenposition fahren. |
 | Restweg                  | `dtg`               | Distance to go — verbleibender Weg des aktuellen Satzes. |
 | Satz / Zeile             | `line`              | Einzelne G-Code-Zeile. |

@@ -115,9 +115,12 @@
               "maximum": 1,
               "description": "Vom Service gelieferter Fortschritt des geladenen Programms; null ohne Programm."
             },
-            "single_block": { "type": "boolean" }
+            "single_block": { "type": "boolean" },
+            "dry_run": { "type": "boolean", "description": "true nur für den aktuell vom Service ausgeführten Probelauf." },
+            "remaining_seconds": { "type": ["number", "null"], "minimum": 0, "description": "Service-seitige, gerundete Restzeitschätzung in Sekunden; null ohne belastbare Schätzung." },
+            "remaining_paused": { "type": "boolean", "description": "Kennzeichnet eine wegen Pause oder Einzelsatz angehaltene Restzeitschätzung." }
           },
-          "required": ["state", "name", "line", "total_lines", "progress", "single_block"],
+          "required": ["state", "name", "line", "total_lines", "progress", "single_block", "dry_run", "remaining_seconds", "remaining_paused"],
           "additionalProperties": false
         },
         "preview_revision": {
