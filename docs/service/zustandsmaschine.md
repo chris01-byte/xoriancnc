@@ -15,6 +15,9 @@ ersetzen. Die Implementierung liegt in `service/src/core/state_machine.py`.
 | `on`, alle referenziert, `manual` oder `mdi` | `jog.start` / `jog.increment` | Service wechselt bei Leerlauf nach `manual`; anschließend kontinuierliches beziehungsweise inkrementelles Joggen. |
 | beliebig | `jog.stop` | Jog der angeforderten Achse wird sicher gestoppt. |
 | `on`, alle referenziert, `manual` oder `mdi` | WCS- oder MDI-Kommando | Der Service wechselt für die einzelne MDI-Zeile bei Leerlauf nach `mdi`. |
+| `on`, alle referenziert, `manual` oder `mdi`, Leerlauf | `probe.edge`, `probe.corner`, `probe.bore`, `probe.tool_length` | Service führt den profilierten G38-Suchzyklus aus und bleibt bis zum Ergebnis beschäftigt. |
+| beliebig | `probe.abort` | Bricht einen laufenden G38-Schritt sofort ab und hebt auf dem zuletzt verwendeten Suchvektor ab. |
+| `on`, alle referenziert, `manual` oder `mdi`, Leerlauf | `probe.apply` | Übernimmt ausschließlich ein zuvor gemessenes Antastergebnis in WCS oder Werkzeugtabelle. |
 | beliebig, Leerlauf | `program.load` | Öffnet ein bereits gespeichertes Programm; keine Maschinenbewegung. |
 | `on`, alle referenziert, `manual` oder `mdi`, geladen | `program.start` | Service wechselt nach `auto` und startet den Programmlauf. |
 | `on`, alle referenziert, `auto`, laufend | `program.pause` | Programmlauf wird angehalten. |
@@ -54,6 +57,12 @@ beziehungsweise `limit_violation`.
 | `tool.table.get` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | nicht erforderlich |
 | `tool.table.update` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | ja |
 | `event.ack` | nein | ja | ja | `auto`, `mdi` | `tool_change` | nein |
+| `probe.edge` | nein | ja | ja | `manual`, `mdi` | beliebig | ja |
+| `probe.corner` | nein | ja | ja | `manual`, `mdi` | beliebig | ja |
+| `probe.bore` | nein | ja | ja | `manual`, `mdi` | beliebig | ja |
+| `probe.tool_length` | nein | ja | ja | `manual`, `mdi` | beliebig | ja |
+| `probe.apply` | nein | ja | ja | `manual`, `mdi` | beliebig | ja |
+| `probe.abort` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | nicht erforderlich |
 
 `override.set` ist absichtlich während eines Programmlaufs erlaubt, weil es
 keine Achse direkt bewegt. `machine.disable`, `jog.stop` und `program.stop`
@@ -94,8 +103,8 @@ Inbetriebnahmeprüfung.
 
 Während ein kontinuierlicher Jog aktiv ist, liefert der Service für
 `axis.home`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis` und
-`mdi.execute` zusätzlich `busy`. `jog.stop` und `machine.disable` bleiben
-ausdrücklich verfügbar.
+`mdi.execute` sowie alle `probe.*`-Schritte zusätzlich `busy`. `jog.stop`,
+`machine.disable` und `probe.abort` bleiben ausdrücklich verfügbar.
 
 ## Prüffälle
 
@@ -187,3 +196,14 @@ ist entweder `accepted` oder ein Ablehnungsgrund.
 | tool_ack_waiting_mdi | event.ack | no | yes | yes | mdi | yes | tool_change | accepted |
 | tool_ack_wrong_state | event.ack | no | yes | yes | auto | yes | running | wrong_program_state |
 | program_stop_tool_change | program.stop | no | yes | yes | auto | yes | tool_change | accepted |
+| probe_edge_accepted | probe.edge | no | yes | yes | manual | no | none | accepted |
+| probe_edge_estop | probe.edge | yes | no | no | manual | no | none | estop_active |
+| probe_corner_accepted | probe.corner | no | yes | yes | mdi | no | none | accepted |
+| probe_corner_busy | probe.corner | no | yes | yes | manual | yes | none | busy |
+| probe_bore_accepted | probe.bore | no | yes | yes | manual | no | none | accepted |
+| probe_bore_unhomed | probe.bore | no | yes | no | manual | no | none | not_homed |
+| probe_tool_length_accepted | probe.tool_length | no | yes | yes | manual | no | none | accepted |
+| probe_tool_length_wrong_mode | probe.tool_length | no | yes | yes | auto | no | none | wrong_mode |
+| probe_apply_accepted | probe.apply | no | yes | yes | mdi | no | none | accepted |
+| probe_apply_disabled | probe.apply | no | no | no | manual | no | none | not_enabled |
+| probe_abort_estop | probe.abort | yes | no | no | manual | no | none | accepted |

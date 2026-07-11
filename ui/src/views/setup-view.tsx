@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { axes, wcsValues, type Axis, type StatusData } from '../api/protocol';
+import { axes, wcsValues, type ApiEvent, type Axis, type StatusData } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
+import { ProbeDialog, type ProbeDialogKind } from '../components/probe-dialog';
 import { TouchButton } from '../components/touch-button';
 import { de, interpolate } from '../i18n/de';
 import type { SetupActionAvailability } from '../state/action-availability';
@@ -14,6 +15,7 @@ import {
 
 interface SetupViewProps {
   availability: SetupActionAvailability;
+  events?: readonly ApiEvent[];
   sendCommand: CommandSender;
   status: StatusData | null;
 }
@@ -42,9 +44,10 @@ const keyBindings: Record<string, JogBinding> = {
 };
 
 /** Bedienoberfläche für Referenzfahrt, Joggen und WCS-Nullpunkte. */
-export function SetupView({ availability, sendCommand, status }: SetupViewProps) {
+export function SetupView({ availability, events = [], sendCommand, status }: SetupViewProps) {
   const [step, setStep] = useState<JogStep>(0.1);
   const [axisToZero, setAxisToZero] = useState<Axis | null>(null);
+  const [probeKind, setProbeKind] = useState<Exclude<ProbeDialogKind, 'tool_length'> | null>(null);
   const { isActive, pointerHandlers, start, stop } = useContinuousJog(sendCommand);
 
   const sendWithoutWaiting = useCallback(
@@ -200,6 +203,23 @@ export function SetupView({ availability, sendCommand, status }: SetupViewProps)
         </div>
       </section>
 
+      <section aria-label={de.setup.probing} className="setup-card">
+        <h2>{de.setup.probing}</h2>
+        {status !== null && !status.io.probe_configured ? <p>{de.setup.probeMissing}</p> : null}
+        <p>{de.setup.probeHint}</p>
+        <div className="button-grid button-grid--three">
+          <TouchButton disabled={status === null} onClick={() => setProbeKind('edge')}>
+            {de.probe.edge}
+          </TouchButton>
+          <TouchButton disabled={status === null} onClick={() => setProbeKind('corner')}>
+            {de.probe.corner}
+          </TouchButton>
+          <TouchButton disabled={status === null} onClick={() => setProbeKind('bore')}>
+            {de.probe.bore}
+          </TouchButton>
+        </div>
+      </section>
+
       {axisToZero !== null ? (
         <ConfirmDialog
           confirmLabel={de.setup.confirm}
@@ -207,6 +227,15 @@ export function SetupView({ availability, sendCommand, status }: SetupViewProps)
           onConfirm={confirmZero}
           text={zeroDialogText}
           title={de.setup.zeroConfirmationTitle}
+        />
+      ) : null}
+      {probeKind !== null ? (
+        <ProbeDialog
+          events={events}
+          kind={probeKind}
+          onClose={() => setProbeKind(null)}
+          sendCommand={sendCommand}
+          status={status}
         />
       ) : null}
     </section>

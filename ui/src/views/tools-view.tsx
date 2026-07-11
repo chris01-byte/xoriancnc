@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ApiEvent, StatusData, ToolEntry, ToolTable, ToolType } from '../api/protocol';
 import { toolTypes } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
+import { ProbeDialog } from '../components/probe-dialog';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { commandReasonText, de, interpolate } from '../i18n/de';
@@ -20,6 +21,7 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
   const [editing, setEditing] = useState<ToolEntry | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<ToolEntry | null>(null);
   const [touchOff, setTouchOff] = useState<((value: number) => void) | null>(null);
+  const [measuringLength, setMeasuringLength] = useState(false);
   const tableChangedEventId = useMemo(
     () => events.find((event) => event.name === 'tool_table_changed')?.event_id ?? null,
     [events],
@@ -94,6 +96,7 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
 
   const activeTool = status?.tool.number ?? 0;
   const updateAllowed = status !== null && !status.busy;
+  const toolsetterAvailable = status?.io.toolsetter_configured === true;
   return (
     <section aria-label={de.tools.title} className="tools-view">
       <div className="section-heading">
@@ -103,11 +106,27 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
             {interpolate(de.tools.active, { tool: activeTool || de.common.unknown })}
           </p>
         </div>
-        <TouchButton disabled={!updateAllowed} onClick={() => setEditing(null)} tone="primary">
-          {de.tools.create}
-        </TouchButton>
+        <div className="power-controls">
+          {toolsetterAvailable ? (
+            <TouchButton
+              disabled={!updateAllowed || (table?.tools.length ?? 0) === 0}
+              onClick={() => setMeasuringLength(true)}
+              tone="primary"
+            >
+              {de.tools.measureLength}
+            </TouchButton>
+          ) : null}
+          <TouchButton disabled={!updateAllowed} onClick={() => setEditing(null)} tone="primary">
+            {de.tools.create}
+          </TouchButton>
+        </div>
       </div>
       {error !== null ? <p className="view-error">{error}</p> : null}
+      {status !== null && !toolsetterAvailable ? (
+        <p className="view-status">
+          {status.io.probe_configured ? de.tools.toolsetterMissing : de.probe.noInput}
+        </p>
+      ) : null}
       <div className="tools-table-wrapper">
         <table className="tools-table">
           <thead>
@@ -182,6 +201,16 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
             z: formatMillimeters(status?.position.work.z ?? 0),
           })}
           title={de.tools.touchOffTitle}
+        />
+      ) : null}
+      {measuringLength ? (
+        <ProbeDialog
+          events={events}
+          kind="tool_length"
+          onClose={() => setMeasuringLength(false)}
+          sendCommand={sendCommand}
+          status={status}
+          tools={table?.tools ?? []}
         />
       ) : null}
     </section>

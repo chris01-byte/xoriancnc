@@ -23,7 +23,14 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
-from config.profile import AxisProfile, InputSignal, MachineProfile, ServoDrive, StepDirDrive
+from config.profile import (
+    AxisProfile,
+    InputSignal,
+    MachineProfile,
+    ProbeProfile,
+    ServoDrive,
+    StepDirDrive,
+)
 from core.modbus import (
     ModbusRegisterSource,
     PymodbusRtuSource,
@@ -31,6 +38,7 @@ from core.modbus import (
     simulated_source,
 )
 from core.preview import PreviewContext
+from core.probe import Direction, ProbeKind
 from core.state_machine import AXES, AxisName, MachineMode, MachinePowerState, MachineState
 from core.tool_table import ToolTableSnapshot, ToolTableStore
 
@@ -202,6 +210,7 @@ class SimulatorRuntime:
         self._tool_change_ack_pulsed = False
         self._last_diagnostics_at = 0.0
         self._last_diagnostics: tuple[dict[str, object], dict[str, str]] | None = None
+        self._probe_signal_active = False
         modbus_profile = profile.spindle.modbus
         if modbus_profile is None:
             self._telemetry_poller: SpindleTelemetryPoller | None = None
@@ -363,6 +372,8 @@ class SimulatorRuntime:
             direction = spindle.get("direction") if isinstance(spindle, Mapping) else "stopped"
             return (
                 _empty_io(
+                    probe=self._probe_signal_active,
+                    **_probe_configuration(self._profile.probe),
                     estop_feedback=snapshot.get("machine_state") != "estop",
                     spindle_enable=direction != "stopped",
                 ),
@@ -379,7 +390,10 @@ class SimulatorRuntime:
 
     def _mesa_diagnostic_snapshot(self) -> tuple[dict[str, object], dict[str, str]]:
         prefix = _mesa_prefix(self._profile)
-        values = _empty_io(warnings=list(_mesa_warnings(self._profile)))
+        values = _empty_io(
+            warnings=list(_mesa_warnings(self._profile)),
+            **_probe_configuration(self._profile.probe),
+        )
         try:
             for axis_name, axis in self._profile.axes.items():
                 for name, signal_value in (axis.limits or {}).items():
@@ -388,6 +402,9 @@ class SimulatorRuntime:
             estop = self._profile.estop_feedback
             if estop is not None:
                 values["estop_feedback"] = self._read_hal_bit(_input_pin(prefix, estop))
+            probe = self._profile.probe
+            if probe is not None:
+                values["probe"] = self._read_hal_bit(_input_pin(prefix, probe.input))
             analog = self._profile.spindle.analog
             if analog is not None:
                 values["spindle_enable"] = self._read_hal_bit(
@@ -577,6 +594,124 @@ class SimulatorRuntime:
         interface, command = self._command_interface()
         _switch_mode_and_wait(interface, command, "MODE_MDI")
         _call_command(command, "mdi", line)
+
+    def probe_signal_active(self) -> bool:
+        """Lies das profilierte Tastersignal als reine Beobachtung."""
+        if self._profile.controller_type == "sim":
+            return self._probe_signal_active
+        probe = self._profile.probe
+        if probe is None:
+            return False
+        return self._read_hal_bit(_input_pin(_mesa_prefix(self._profile), probe.input))
+
+    def probe_contact(
+        self,
+        kind: ProbeKind,
+        axis: AxisName,
+        direction: Direction,
+        distance_mm: float,
+        feed_mm_min: float,
+    ) -> float | None:
+        """Starte einen G38.2-Schritt; der Simulator nutzt den profilierten Kontaktpunkt."""
+        profile = self._profile.probe
+        if profile is None:
+            return None
+        if self._profile.controller_type != "sim":
+            self._probe_contact_with_linuxcnc(axis, direction, distance_mm, feed_mm_min)
+            return self._probe_contact_from_hardware(axis)
+        target = profile.simulation_trigger_position_mm
+        if target is None:
+            return None
+        current = self.read_state().position[axis]
+        target_value = target[_axis_index(axis)]
+        if abs(target_value - current) > distance_mm:
+            return None
+        if kind == "bore":
+            self._probe_signal_active = True
+            return target_value + (10.0 if direction == "plus" else -10.0)
+        delta = target_value - current
+        if (direction == "plus" and delta < 0) or (direction == "minus" and delta > 0):
+            return None
+        self._probe_signal_active = True
+        if kind == "tool_length":
+            return target_value
+        radius = profile.tip_diameter_mm / 2.0
+        return target_value - (radius if direction == "plus" else -radius)
+
+    def probe_contact_may_block(self) -> bool:
+        """Nur reale LinuxCNC-G38-Schritte werden nebenläufig abgewartet."""
+        return self._profile.controller_type != "sim"
+
+    def probe_retract(self, axis: AxisName, direction: Direction, distance_mm: float) -> None:
+        """Hebe nach einem Antastkontakt gegen die Suchrichtung ab."""
+        signed_distance = -distance_mm if direction == "plus" else distance_mm
+        # SAFETY: Retract is the only post-contact motion and is bounded by the profile.
+        self.mdi_execute(f"G91 G0 {axis.upper()}{_number_text(signed_distance)} G90")
+        self._probe_signal_active = False
+
+    def probe_abort(self) -> None:
+        """Brich den Interpreter-Schritt ab; der Cycle-Runner veranlasst anschließend Abheben."""
+        # SAFETY: Abort is the immediate escape path for every active G38 cycle.
+        self.program_stop()
+        self._probe_signal_active = False
+
+    def probe_position(self) -> Mapping[str, float]:
+        """Liefere die letzte LinuxCNC-Maschinenposition für das Ergebnisereignis."""
+        return self.read_state().position
+
+    def probe_limit_active(self) -> bool:
+        """Prüfe während des Zyklus nur beobachtend auf aktive Endschalter."""
+        snapshot = self.snapshot()
+        io = snapshot.get("io")
+        limits = io.get("limits") if isinstance(io, Mapping) else None
+        if not isinstance(limits, Mapping):
+            return False
+        return any(
+            isinstance(value, Mapping) and (value.get("min") is True or value.get("max") is True)
+            for value in limits.values()
+        )
+
+    def apply_probe_wcs(self, wcs: str, values: Mapping[AxisName, float]) -> None:
+        """Setze den gemessenen WCS-Ursprung unabhängig von der aktuellen Position."""
+        index = int(wcs.removeprefix("g")) - 53
+        coordinates = " ".join(
+            f"{axis.upper()}{_number_text(value)}" for axis, value in values.items()
+        )
+        if not coordinates:
+            return
+        # SAFETY: L2 stores the measured machine-coordinate origin, so a delayed apply
+        # cannot be distorted by the retract or by later manual positioning.
+        self.mdi_execute(f"G10 L2 P{index} {coordinates}")
+        self._mark_preview_changed()
+
+    def _probe_contact_from_hardware(self, axis: AxisName) -> float | None:
+        """Lies nach einem G38-Schritt nur einen bestätigten Hardwarekontakt aus."""
+        if not self.probe_signal_active():
+            return None
+        return float(self.read_state().position[axis])
+
+    def _probe_contact_with_linuxcnc(
+        self,
+        axis: AxisName,
+        direction: Direction,
+        distance_mm: float,
+        feed_mm_min: float,
+    ) -> None:
+        """Führe einen begrenzten G38-Schritt aus und warte auf dessen Interpreterabschluss."""
+        interface, command = self._command_interface()
+        signed_distance = distance_mm if direction == "plus" else -distance_mm
+        # SAFETY: Direction, distance and feed come only from the validated probe profile.
+        _switch_mode_and_wait(interface, command, "MODE_MDI")
+        _call_command(
+            command,
+            "mdi",
+            f"G38.2 {axis.upper()}{_number_text(signed_distance)} F{_number_text(feed_mm_min)}",
+        )
+        timeout_seconds = min(max((distance_mm / feed_mm_min) * 60.0 + 2.0, 2.0), 60.0)
+        completion = _call_command(command, "wait_complete", timeout_seconds)
+        error_status = _attribute(interface, "RCS_ERROR", None)
+        if completion == -1 or (error_status is not None and completion == error_status):
+            raise SimulatorRuntimeError("LinuxCNC did not complete the G38 probe step.")
 
     def set_override(self, target: str, value: float) -> None:
         """Setze Feed-, Eilgang- oder Spindel-Override in Prozent."""
@@ -1030,6 +1165,15 @@ def _render_mesa_hal(profile: MachineProfile, warnings: tuple[str, ...]) -> str:
             f"net spindle-enable spindle.0.on => {prefix}.pwmgen.{_channel(spindle.pwm_channel)}.enable {_gpio_pin(prefix, spindle.enable_gpio, 'out')}",
         ]
     )
+    probe = profile.probe
+    if probe is not None:
+        lines.extend(
+            [
+                "",
+                "# Probe input is observation-only until a service-owned G38 cycle is active.",
+                f"net probe-input {_input_pin(prefix, probe.input)} => motion.probe-input",
+            ]
+        )
     if profile.custom_hal_lines:
         lines.extend(
             ["", "# custom_hal.lines from the profile follow unchanged.", *profile.custom_hal_lines]
@@ -1091,6 +1235,10 @@ def _hal_boolean(value: bool) -> str:
 
 def _empty_io(
     *,
+    probe: bool = False,
+    probe_configured: bool = False,
+    toolsetter_configured: bool = False,
+    probe_parameters: dict[str, float] | None = None,
     estop_feedback: bool = False,
     spindle_enable: bool = False,
     warnings: list[str] | None = None,
@@ -1102,9 +1250,34 @@ def _empty_io(
             "y": {"min": False, "max": False, "home": False},
             "z": {"min": False, "max": False, "home": False},
         },
+        "probe": probe,
+        "probe_configured": probe_configured,
+        "toolsetter_configured": toolsetter_configured,
+        "probe_parameters": probe_parameters,
         "estop_feedback": estop_feedback,
         "spindle_enable": spindle_enable,
         "warnings": warnings or [],
+    }
+
+
+def _probe_configuration(probe: ProbeProfile | None) -> dict[str, object]:
+    """Liefere nur lesbare Profilwerte für geführte Dialoge, niemals eine Freigabe."""
+    if probe is None:
+        return {
+            "probe_configured": False,
+            "toolsetter_configured": False,
+            "probe_parameters": None,
+        }
+    return {
+        "probe_configured": True,
+        "toolsetter_configured": probe.toolsetter is not None,
+        "probe_parameters": {
+            "tip_diameter_mm": probe.tip_diameter_mm,
+            "fast_feed_mm_min": probe.fast_feed_mm_min,
+            "fine_feed_mm_min": probe.fine_feed_mm_min,
+            "max_search_distance_mm": probe.max_search_distance_mm,
+            "retract_distance_mm": probe.retract_distance_mm,
+        },
     }
 
 

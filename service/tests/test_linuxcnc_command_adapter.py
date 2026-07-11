@@ -104,6 +104,7 @@ def test_maps_mdi_wcs_and_overrides_to_linuxcnc(repository_root: Path) -> None:
     runtime.mdi_execute("G0 X10")
     runtime.set_active_wcs("g54")
     runtime.zero_wcs_axis("x")
+    runtime.apply_probe_wcs("g54", {"x": 46.0})
     runtime.set_override("feed", 90.0)
     runtime.set_override("rapid", 80.0)
     runtime.set_override("spindle", 110.0)
@@ -118,6 +119,9 @@ def test_maps_mdi_wcs_and_overrides_to_linuxcnc(repository_root: Path) -> None:
         ("mode", 4),
         ("wait_complete", 0.5),
         ("mdi", "G10 L20 P2 X0"),
+        ("mode", 4),
+        ("wait_complete", 0.5),
+        ("mdi", "G10 L2 P1 X46"),
         ("feedrate", 0.9),
         ("rapidrate", 0.8),
         ("spindleoverride", 1.1, 0),

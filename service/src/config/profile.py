@@ -138,6 +138,28 @@ class NetworkProfile:
 
 
 @dataclass(frozen=True)
+class ProbeToolsetterProfile:
+    """Fester Messtaster mit bekannten Maschinenkoordinaten und Referenzhöhe."""
+
+    position_machine_mm: tuple[float, float, float]
+    reference_height_mm: float
+
+
+@dataclass(frozen=True)
+class ProbeProfile:
+    """Vollständig profilierte Bewegungs- und Signalparameter eines Tasters."""
+
+    tip_diameter_mm: float
+    input: InputSignal
+    fast_feed_mm_min: float
+    fine_feed_mm_min: float
+    max_search_distance_mm: float
+    retract_distance_mm: float
+    toolsetter: ProbeToolsetterProfile | None = None
+    simulation_trigger_position_mm: tuple[float, float, float] | None = None
+
+
+@dataclass(frozen=True)
 class MachineProfile:
     """Typisiertes, gegen den API-Vertrag validiertes Maschinenprofil."""
 
@@ -150,6 +172,7 @@ class MachineProfile:
     network: NetworkProfile
     axes: dict[str, AxisProfile]
     spindle: SpindleProfile
+    probe: ProbeProfile | None
     estop_feedback: InputSignal | None
     simulated_io: bool
     custom_hal_lines: tuple[str, ...]
@@ -206,6 +229,7 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
     network = _as_mapping(document["network"]) if "network" in document else {}
     safety = _as_mapping(document["safety"]) if "safety" in document else None
     diagnostics = _as_mapping(document["diagnostics"]) if "diagnostics" in document else None
+    probe = _to_probe_profile(_as_mapping(document["probe"])) if "probe" in document else None
 
     custom_hal_lines: tuple[str, ...] = ()
     if "custom_hal" in document:
@@ -238,6 +262,7 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
             analog=analog,
             modbus=modbus,
         ),
+        probe=probe,
         estop_feedback=_to_input_signal(_as_mapping(safety["estop_feedback"])) if safety else None,
         simulated_io=_as_boolean(diagnostics["simulated_io"]) if diagnostics else False,
         custom_hal_lines=custom_hal_lines,
@@ -299,6 +324,48 @@ def _to_drive(raw_drive: dict[str, object]) -> StepDirDrive | ServoDrive:
 def _to_input_signal(raw_signal: dict[str, object]) -> InputSignal:
     return InputSignal(
         gpio=_as_integer(raw_signal["gpio"]), invert=_as_boolean(raw_signal["invert"])
+    )
+
+
+def _to_probe_profile(raw_probe: dict[str, object]) -> ProbeProfile:
+    """Überführe den bereits schema-validen Antastblock in feste Werte."""
+    toolsetter = (
+        _to_probe_toolsetter(_as_mapping(raw_probe["toolsetter"]))
+        if "toolsetter" in raw_probe
+        else None
+    )
+    simulation = _as_mapping(raw_probe["simulation"]) if "simulation" in raw_probe else None
+    trigger = (
+        _to_machine_position(_as_mapping(simulation["trigger_position_machine_mm"]))
+        if simulation is not None
+        else None
+    )
+    return ProbeProfile(
+        tip_diameter_mm=_as_number(raw_probe["tip_diameter_mm"]),
+        input=_to_input_signal(_as_mapping(raw_probe["input"])),
+        fast_feed_mm_min=_as_number(raw_probe["fast_feed_mm_min"]),
+        fine_feed_mm_min=_as_number(raw_probe["fine_feed_mm_min"]),
+        max_search_distance_mm=_as_number(raw_probe["max_search_distance_mm"]),
+        retract_distance_mm=_as_number(raw_probe["retract_distance_mm"]),
+        toolsetter=toolsetter,
+        simulation_trigger_position_mm=trigger,
+    )
+
+
+def _to_probe_toolsetter(raw_toolsetter: dict[str, object]) -> ProbeToolsetterProfile:
+    return ProbeToolsetterProfile(
+        position_machine_mm=_to_machine_position(
+            _as_mapping(raw_toolsetter["position_machine_mm"])
+        ),
+        reference_height_mm=_as_number(raw_toolsetter["reference_height_mm"]),
+    )
+
+
+def _to_machine_position(raw_position: dict[str, object]) -> tuple[float, float, float]:
+    return (
+        _as_number(raw_position["x"]),
+        _as_number(raw_position["y"]),
+        _as_number(raw_position["z"]),
     )
 
 
@@ -374,6 +441,7 @@ def _validate_semantics(profile: MachineProfile) -> None:
             f'$["spindle"]: Expected rpm_min <= rpm_max; found {profile.spindle.rpm_min} > {profile.spindle.rpm_max}.'
         )
     _validate_modbus_semantics(profile.spindle.modbus, errors)
+    _validate_probe_semantics(profile, errors)
     if "\n" in profile.machine_name or "\r" in profile.machine_name:
         errors.append('$["machine"]["name"]: Expected a single-line INI value; found a newline.')
     if not profile.runtime_name:
@@ -466,6 +534,97 @@ def _validate_mesa_semantics(profile: MachineProfile, errors: list[str]) -> None
         )
         _register_gpio(
             gpio_assignments, analog.enable_gpio, '$["spindle"]["analog"]["enable_gpio"]', errors
+        )
+    if profile.probe is not None:
+        _register_gpio(
+            gpio_assignments, profile.probe.input.gpio, '$["probe"]["input"]["gpio"]', errors
+        )
+
+
+def _validate_probe_semantics(profile: MachineProfile, errors: list[str]) -> None:
+    """Prüfe explizite Antastwerte, ohne sichere Bewegungswerte zu erfinden."""
+    probe = profile.probe
+    if probe is None:
+        return
+    _append_non_finite_errors(
+        errors,
+        {
+            '$["probe"]["tip_diameter_mm"]': probe.tip_diameter_mm,
+            '$["probe"]["fast_feed_mm_min"]': probe.fast_feed_mm_min,
+            '$["probe"]["fine_feed_mm_min"]': probe.fine_feed_mm_min,
+            '$["probe"]["max_search_distance_mm"]': probe.max_search_distance_mm,
+            '$["probe"]["retract_distance_mm"]': probe.retract_distance_mm,
+        },
+    )
+    if probe.fine_feed_mm_min > probe.fast_feed_mm_min:
+        errors.append(
+            '$["probe"]["fine_feed_mm_min"]: Expected a value no greater than fast_feed_mm_min; '
+            f"found {probe.fine_feed_mm_min} > {probe.fast_feed_mm_min}."
+        )
+    if probe.retract_distance_mm >= probe.max_search_distance_mm:
+        errors.append(
+            '$["probe"]["retract_distance_mm"]: Expected a value smaller than max_search_distance_mm; '
+            f"found {probe.retract_distance_mm} >= {probe.max_search_distance_mm}."
+        )
+    if probe.toolsetter is not None:
+        _append_non_finite_errors(
+            errors,
+            {
+                '$["probe"]["toolsetter"]["reference_height_mm"]': probe.toolsetter.reference_height_mm,
+                '$["probe"]["toolsetter"]["position_machine_mm"]["x"]': probe.toolsetter.position_machine_mm[
+                    0
+                ],
+                '$["probe"]["toolsetter"]["position_machine_mm"]["y"]': probe.toolsetter.position_machine_mm[
+                    1
+                ],
+                '$["probe"]["toolsetter"]["position_machine_mm"]["z"]': probe.toolsetter.position_machine_mm[
+                    2
+                ],
+            },
+        )
+        _append_position_limit_errors(
+            profile,
+            probe.toolsetter.position_machine_mm,
+            '$["probe"]["toolsetter"]["position_machine_mm"]',
+            errors,
+        )
+    if probe.simulation_trigger_position_mm is not None:
+        _append_non_finite_errors(
+            errors,
+            {
+                '$["probe"]["simulation"]["trigger_position_machine_mm"]["x"]': probe.simulation_trigger_position_mm[
+                    0
+                ],
+                '$["probe"]["simulation"]["trigger_position_machine_mm"]["y"]': probe.simulation_trigger_position_mm[
+                    1
+                ],
+                '$["probe"]["simulation"]["trigger_position_machine_mm"]["z"]': probe.simulation_trigger_position_mm[
+                    2
+                ],
+            },
+        )
+        _append_position_limit_errors(
+            profile,
+            probe.simulation_trigger_position_mm,
+            '$["probe"]["simulation"]["trigger_position_machine_mm"]',
+            errors,
+        )
+
+
+def _append_position_limit_errors(
+    profile: MachineProfile,
+    position: tuple[float, float, float],
+    path: str,
+    errors: list[str],
+) -> None:
+    """Prüfe einen profilierten Maschinenpunkt gegen die bekannten Achsgrenzen."""
+    for axis_name, value in zip(("x", "y", "z"), position, strict=True):
+        axis = profile.axes[axis_name]
+        if not math.isfinite(value) or axis.travel_min_mm <= value <= axis.travel_max_mm:
+            continue
+        errors.append(
+            f'{path}["{axis_name}"]: Expected a value within '
+            f"{axis.travel_min_mm}..{axis.travel_max_mm}; found {value}."
         )
 
 

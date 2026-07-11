@@ -18,6 +18,27 @@ bind_address = "127.0.0.1"
 # Diese Signale stammen aus der Simulation. Sie sind keine Hardwaremessung.
 simulated_io = true
 
+[probe]
+# Vollständige, bewusst langsame Werte für Antasttests im Simulator.
+tip_diameter_mm = 4.0
+fast_feed_mm_min = 120.0
+fine_feed_mm_min = 30.0
+max_search_distance_mm = 50.0
+retract_distance_mm = 2.0
+
+[probe.input]
+# Logische Zuordnung für io.probe; im Simulator virtuell.
+gpio = 0
+invert = false
+
+[probe.simulation]
+# Virtuelle Flächen-/Bohrungsmitte für wiederholbare Simulatorprüfungen.
+trigger_position_machine_mm = { x = 50.0, y = 50.0, z = -80.0 }
+
+[probe.toolsetter]
+position_machine_mm = { x = 350.0, y = 250.0, z = -80.0 }
+reference_height_mm = 100.0
+
 # Verfahrwege und Dynamik bewusst an eine kleine, realistische
 # Portalfräse angelehnt, damit UI-Tests plausible Werte zeigen.
 

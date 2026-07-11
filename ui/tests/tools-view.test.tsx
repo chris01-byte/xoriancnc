@@ -89,6 +89,46 @@ describe('ToolsView', () => {
       2,
     );
   });
+
+  it('shows guided length measurement only with a configured fixed toolsetter', async () => {
+    const sendCommand = vi.fn<CommandSender>().mockImplementation((action) => {
+      if (action === 'tool.table.get') return accepted(initialTable);
+      throw new Error(`unexpected action ${action}`);
+    });
+    const rendered = render(
+      <ToolsView
+        events={[]}
+        sendCommand={sendCommand}
+        status={{ ...baseStatus, io: { ...baseStatus.io, toolsetter_configured: false } }}
+      />,
+    );
+
+    await screen.findByText('Schaftfräser 6 mm');
+    expect(screen.getByText(de.tools.toolsetterMissing)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: de.tools.measureLength })).not.toBeInTheDocument();
+
+    rendered.rerender(<ToolsView events={[]} sendCommand={sendCommand} status={baseStatus} />);
+    expect(await screen.findByRole('button', { name: de.tools.measureLength })).toBeInTheDocument();
+  });
+
+  it('guides the selected tool through a confirmation before measuring', async () => {
+    const sendCommand = vi.fn<CommandSender>().mockImplementation((action) => {
+      if (action === 'tool.table.get') return accepted(initialTable);
+      if (action === 'probe.tool_length') return acceptedCommand();
+      throw new Error(`unexpected action ${action}`);
+    });
+    render(<ToolsView events={[]} sendCommand={sendCommand} status={baseStatus} />);
+
+    await screen.findByText('Schaftfräser 6 mm');
+    fireEvent.click(screen.getByRole('button', { name: de.tools.measureLength }));
+    expect(screen.getByLabelText(de.probe.tool)).toHaveValue('1');
+    fireEvent.click(screen.getByRole('button', { name: de.probe.start }));
+    fireEvent.click(screen.getByRole('button', { name: de.probe.startConfirm }));
+
+    await waitFor(() => {
+      expect(sendCommand).toHaveBeenCalledWith('probe.tool_length', { tool: 1 });
+    });
+  });
 });
 
 function accepted(data: ToolTable) {
@@ -98,5 +138,14 @@ function accepted(data: ToolTable) {
     id: 'tool-table',
     status: 'accepted' as const,
     data: data as unknown as Record<string, unknown>,
+  });
+}
+
+function acceptedCommand() {
+  return Promise.resolve({
+    v: 1 as const,
+    type: 'command.response' as const,
+    id: 'probe',
+    status: 'accepted' as const,
   });
 }

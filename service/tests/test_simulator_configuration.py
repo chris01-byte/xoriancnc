@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from config.profile import load_profile
 from core.simulator import (
     SimulatorRuntime,
     generate_mesa_configuration,
     generate_simulator_configuration,
 )
+from tests.fakes import machine_state
 
 
 def test_generates_byte_identical_configuration_for_the_same_profile(
@@ -81,6 +84,35 @@ def test_mesa_generator_warns_when_no_limits_are_configured(
     assert "# WARNING: No limit switches" in generated.hal_path.read_text(encoding="utf-8")
 
 
+def test_mesa_generator_wires_a_profiled_probe_input(repository_root: Path, tmp_path: Path) -> None:
+    """Ein Mesa-Taster bleibt ein Eingang und wird nur mit motion.probe-input verbunden."""
+    source = (repository_root / "service/tests/fixtures/mesa-7i95.toml").read_text(encoding="utf-8")
+    probe_profile = tmp_path / "mesa-probe.toml"
+    probe_profile.write_text(
+        source
+        + """
+[probe]
+tip_diameter_mm = 4.0
+fast_feed_mm_min = 120.0
+fine_feed_mm_min = 30.0
+max_search_distance_mm = 50.0
+retract_distance_mm = 2.0
+
+[probe.input]
+gpio = 30
+invert = false
+""",
+        encoding="utf-8",
+    )
+
+    generated = generate_mesa_configuration(load_profile(probe_profile), tmp_path / "output")
+
+    assert (
+        "net probe-input hm2_7i95.0.gpio.030.in => motion.probe-input"
+        in generated.hal_path.read_text(encoding="utf-8")
+    )
+
+
 def test_simulator_diagnostics_marks_io_as_simulation(
     repository_root: Path, tmp_path: Path
 ) -> None:
@@ -91,4 +123,21 @@ def test_simulator_diagnostics_marks_io_as_simulation(
 
     assert io["estop_feedback"] is True
     assert io["spindle_enable"] is True
+    assert io["probe"] is False
     assert link == {"service": "connected", "linuxcnc": "connected", "hostmot2": "sim"}
+
+
+def test_simulator_probe_uses_the_configured_virtual_trigger(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Der Simulator liefert einen Tastkontakt nur entlang des konfigurierten Suchwegs."""
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
+    monkeypatch.setattr(runtime, "read_state", lambda: machine_state(position_x=100.0))
+
+    contact = runtime.probe_contact("edge", "x", "minus", 50.0, 120.0)
+    wrong_direction = runtime.probe_contact("edge", "x", "plus", 50.0, 120.0)
+
+    assert contact == 52.0
+    assert runtime.probe_signal_active() is True
+    assert wrong_direction is None
