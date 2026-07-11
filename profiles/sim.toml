@@ -55,3 +55,47 @@ velocity_mm_min = 400.0
 control = "sim"
 rpm_min = 0.0
 rpm_max = 24000.0
+
+[spindle.modbus]
+# Simulierte, rein lesende Telemetrie für Entwicklung und Tests.
+transport = "sim"
+slave_id = 1
+timeout_ms = 100
+poll_interval_ms = 100
+failure_threshold = 3
+
+[spindle.modbus.registers.rpm_actual]
+address = 0
+data_type = "uint16"
+scale = 1.0
+unit = "rpm"
+byte_order = "big"
+word_order = "big"
+
+[spindle.modbus.registers.current_a]
+address = 1
+data_type = "uint16"
+scale = 0.1
+unit = "A"
+byte_order = "big"
+word_order = "big"
+
+[spindle.modbus.registers.temp_c]
+address = 2
+data_type = "int16"
+scale = 0.1
+unit = "C"
+byte_order = "big"
+word_order = "big"
+
+[spindle.modbus.registers.drive_fault]
+address = 3
+data_type = "uint16"
+scale = 1.0
+unit = "code"
+byte_order = "big"
+word_order = "big"
+
+[spindle.modbus.fault_texts]
+"0" = "Kein Umrichterfehler"
+"42" = "Simulierter Umrichterfehler"

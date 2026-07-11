@@ -106,6 +106,23 @@ E-Stop-Rückmeldung, Spindelfreigabe und Warnungen) und `link` (Service,
 LinuxCNC, HostMot2). Im Simulator ist `link.hostmot2 = "sim"`. Diese Werte
 sind Anzeige- und Diagnoseinformation, keine Bewegungsfreigabe.
 
+## Meilenstein 7: Modbus-RTU-Spindelüberwachung
+
+Die optionale `[spindle.modbus]`-Konfiguration beschreibt eine reine
+Leseverbindung einschließlich Registerkarte, Skalierung und Byte-/Wortreihenfolge.
+Die Profilwerte sind die einzige Quelle für Gerätepfad, seriellen Rahmen und
+Umrichterregister. `spindle` liefert die gemessenen Werte `rpm_actual`,
+`current_a`, `temp_c`, `drive_fault` (Code plus Klartext) und `stale`.
+Nach der im Profil festgelegten Zahl fehlgeschlagener Abfragen bleiben die
+letzten Werte sichtbar, sind aber zwingend als veraltet markiert.
+
+`link.modbus` beschreibt ausschließlich den Beobachtungskanal. Modbus ist
+kein Sicherheitskanal: E-Stop, Spindelfreigabe und jede Bewegung bleiben
+unabhängig davon hartverdrahtet und voll funktionsfähig. Bei einem neuen
+Umrichterfehler sendet der Service einmalig `spindle_drive_fault` mit
+`requires_ack: false`; wiederholte Abfragen desselben Codes erzeugen keinen
+Ereignissturm.
+
 ## Regeln
 
 1. **Schema zuerst.** Neue Nachrichten oder Felder werden erst hier

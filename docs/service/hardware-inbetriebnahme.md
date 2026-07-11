@@ -29,3 +29,19 @@
 
 Dokumentiere Datum, Profilrevision, Prüfergebnis und jede Abweichung. Bei
 einem geänderten Pin, Grenzwert oder Antrieb beginnt diese Checkliste erneut.
+
+## Modbus-RTU-Spindeltelemetrie
+
+1. RS485 A und B gemäß Umrichterhandbuch verdrahten; Abschirmung und
+   Abschlusswiderstand nur nach dessen Vorgabe prüfen. Dies ist kein Ersatz
+   für E-Stop oder die hartverdrahtete Spindelfreigabe.
+2. Den stabilen Adapterpfad mit `ls -l /dev/serial/by-id/` ermitteln und
+   genau diesen Pfad im Profil eintragen — keinen wechselnden `/dev/ttyUSB*`-
+   Namen verwenden.
+3. Baudrate, Parität, Slave-ID, Byte-/Wortreihenfolge und jede
+   Registeradresse gegen das konkrete Umrichterhandbuch prüfen. Die S3a-
+   Vorlage enthält bewusst nur `# TODO`-Platzhalter.
+4. Erstverbindung bei stillstehender Maschine ausschließlich in der Diagnose
+   prüfen: Ist-Drehzahl, Motorstrom, Temperatur und Fehlercode müssen
+   plausibel sein. Ein abgezogenes Datenkabel muss `veraltet` anzeigen und
+   darf weder die Bewegungsfreigabe noch den Hardware-Not-Aus ändern.

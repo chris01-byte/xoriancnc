@@ -11,6 +11,8 @@ requires-python = ">=3.11"
 dependencies = [
   "aiohttp>=3.11,<4",
   "jsonschema>=4.23,<5",
+  "pymodbus>=3.11,<4",
+  "pyserial>=3.5,<4",
   "referencing>=0.28.4,<1",
   "websockets>=15,<16",
 ]

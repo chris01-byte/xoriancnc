@@ -17,7 +17,8 @@
         "tool_table_changed",
         "probe_result",
         "program_complete",
-        "program_finished"
+        "program_finished",
+        "spindle_drive_fault"
       ]
     },
     "severity": { "enum": ["info", "warning", "error"] },
@@ -65,6 +66,28 @@
         "properties": { "data": { "$ref": "program.schema.json#/$defs/program_finished_data" } },
         "required": ["data"]
       }
+    },
+    {
+      "if": { "properties": { "name": { "const": "spindle_drive_fault" } }, "required": ["name"] },
+      "then": {
+        "properties": {
+          "severity": { "enum": ["warning", "error"] },
+          "requires_ack": { "const": false },
+          "data": { "$ref": "#/$defs/spindle_drive_fault_data" }
+        },
+        "required": ["data"]
+      }
     }
-  ]
+  ],
+  "$defs": {
+    "spindle_drive_fault_data": {
+      "type": "object",
+      "properties": {
+        "code": { "type": "integer", "minimum": 1 },
+        "text": { "type": "string", "minLength": 1 }
+      },
+      "required": ["code", "text"],
+      "additionalProperties": false
+    }
+  }
 }
