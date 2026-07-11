@@ -10,6 +10,7 @@ from yarl import URL
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
+from core.commands import ProgramWriteBlockedError
 from core.preview import PreviewError
 from core.program_store import ProgramStore
 
@@ -34,6 +35,11 @@ def test_program_http_rejects_encoded_path_escape_and_missing_program(tmp_path: 
 def test_preview_syntax_error_is_a_contract_error_with_its_source_line(tmp_path: Path) -> None:
     """Fehler des LinuxCNC-Interpreters bleiben für die Programmansicht lokalisierbar."""
     asyncio.run(_preview_syntax_error(tmp_path))
+
+
+def test_program_save_reloads_loaded_file_and_rejects_running_file(tmp_path: Path) -> None:
+    """M11: Die HTTP-Grenze setzt die Dateisperre auch ohne Browser durch."""
+    asyncio.run(_program_save_guard(tmp_path))
 
 
 async def _program_lifecycle(tmp_path: Path) -> None:
@@ -137,9 +143,12 @@ async def _preview_syntax_error(tmp_path: Path) -> None:
     store = ProgramStore(tmp_path / "programs")
     store.put("invalid.ngc", "G21\nG999\n")
 
-    def invalid_preview(name: str, path: Path, *, max_deviation_mm: float) -> dict[str, object]:
+    def invalid_preview(
+        name: str, path: Path, *, dry_run: bool, max_deviation_mm: float
+    ) -> dict[str, object]:
         assert name == "invalid.ngc"
         assert path.is_file()
+        assert dry_run is False
         assert max_deviation_mm > 0
         raise PreviewError("Unbekannter G-Code.", line=2)
 
@@ -169,6 +178,47 @@ async def _preview_syntax_error(tmp_path: Path) -> None:
         await server.close()
 
 
+async def _program_save_guard(tmp_path: Path) -> None:
+    validator = ApiSchemaValidator()
+    handler = _ProgramHandler()
+    server = StatusWebSocketServer(
+        _StaticStatusSource(),
+        validator,
+        command_handler=handler,
+        program_store=ProgramStore(tmp_path / "programs"),
+        preview_provider=_preview_document,
+        host="127.0.0.1",
+        port=0,
+    )
+    await server.start()
+    try:
+        base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs"
+        async with ClientSession() as session:
+            reloaded = await session.put(
+                f"{base_url}/loaded.ngc",
+                data=b"G21\nM2\n",
+                headers={"content-type": "text/plain; charset=utf-8"},
+            )
+            assert reloaded.status == 201
+            document = await reloaded.json()
+            validator.validate_program_upload(document)
+            assert document["reloaded"] is True
+            assert handler.saved == ["loaded.ngc"]
+
+            handler.blocked = True
+            blocked = await session.put(
+                f"{base_url}/loaded.ngc",
+                data=b"G21\nG0 X12\nM2\n",
+                headers={"content-type": "text/plain; charset=utf-8"},
+            )
+            assert blocked.status == 409
+            error = await blocked.json()
+            validator.validate_http_error(error)
+            assert error["reason"] == "busy"
+    finally:
+        await server.close()
+
+
 def _server(tmp_path: Path, validator: ApiSchemaValidator) -> StatusWebSocketServer:
     return StatusWebSocketServer(
         _StaticStatusSource(),
@@ -180,10 +230,13 @@ def _server(tmp_path: Path, validator: ApiSchemaValidator) -> StatusWebSocketSer
     )
 
 
-def _preview_document(name: str, path: Path, max_deviation_mm: float) -> dict[str, object]:
+def _preview_document(
+    name: str, path: Path, *, dry_run: bool, max_deviation_mm: float
+) -> dict[str, object]:
     """Testdouble: Die HTTP-Schicht bekommt bereits vom Service berechnete Geometrie."""
     assert path.name == name
     assert path.is_file()
+    assert isinstance(dry_run, bool)
     return {
         "v": 1,
         "program": name,
@@ -235,6 +288,9 @@ class _StaticStatusSource:
                 "total_lines": None,
                 "progress": None,
                 "single_block": False,
+                "dry_run": False,
+                "remaining_seconds": None,
+                "remaining_paused": False,
             },
             "preview_revision": 0,
             "active_gcodes": [],
@@ -261,3 +317,32 @@ class _StaticStatusSource:
                 "modbus": "sim",
             },
         }
+
+
+class _ProgramHandler:
+    """Kleines HTTP-Doppel für die beiden M11-Dateiübergänge."""
+
+    def __init__(self) -> None:
+        self.blocked = False
+        self.saved: list[str] = []
+
+    def ensure_program_write_allowed(self, name: str) -> None:
+        if self.blocked:
+            raise ProgramWriteBlockedError(f"{name} is running")
+
+    def program_file_saved(self, name: str) -> bool:
+        self.saved.append(name)
+        return True
+
+    async def execute(self, command: object, client_id: str) -> dict[str, object]:
+        del command, client_id
+        return {"v": 1, "type": "command.response", "id": "x", "status": "accepted"}
+
+    async def client_disconnected(self, client_id: str) -> None:
+        del client_id
+
+    async def close(self) -> None:
+        return None
+
+    def drain_error_messages(self) -> list[str]:
+        return []

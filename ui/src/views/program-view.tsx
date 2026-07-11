@@ -24,6 +24,11 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
   const [error, setError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [saveName, setSaveName] = useState('');
+  const [checkMessage, setCheckMessage] = useState<string | null>(null);
+  const [checkLine, setCheckLine] = useState<number | null>(null);
   const mdi = useMdiHistory();
   const selectedProgramName = selectedName ?? status?.program.name ?? null;
 
@@ -117,6 +122,50 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
     });
   }, [selectedProgramName, sendCommand]);
 
+  const beginEditing = useCallback(async () => {
+    if (source === null) return;
+    const name = source.name === status?.program.name ? workingCopyName(source.name) : source.name;
+    try {
+      if (name !== source.name) await api.upload(name, source.text);
+      setSelectedName(name);
+      setSource({ name, text: source.text });
+      setSaveName(name);
+      setDraft(source.text);
+      setEditing(true);
+      setCheckMessage(name === source.name ? null : de.program.workingCopy);
+      setCheckLine(null);
+    } catch (nextError) {
+      setError(interpolate(de.program.uploadError, { message: errorMessage(nextError) }));
+    }
+  }, [api, source, status?.program.name]);
+
+  const saveDraft = useCallback(
+    async (name: string) => {
+      try {
+        await api.upload(name, draft);
+        setSource({ name, text: draft });
+        setSelectedName(name);
+        setEditing(false);
+        await refreshPrograms();
+      } catch (nextError) {
+        setError(interpolate(de.program.uploadError, { message: errorMessage(nextError) }));
+      }
+    },
+    [api, draft, refreshPrograms],
+  );
+
+  const checkDraft = useCallback(async () => {
+    try {
+      await api.upload(saveName, draft);
+      await api.preview(saveName);
+      setCheckLine(null);
+      setCheckMessage(de.program.checkValid);
+    } catch (nextError) {
+      setCheckLine(nextError instanceof ProgramApiError ? nextError.line : null);
+      setCheckMessage(interpolate(de.program.checkError, { message: errorMessage(nextError) }));
+    }
+  }, [api, draft, saveName]);
+
   const submitMdi = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
@@ -195,13 +244,30 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
           <h2>{de.program.code}</h2>
           {source === null || source.name !== selectedProgramName ? (
             <p>{de.program.noSelection}</p>
-          ) : (
-            <ProgramSource
-              activeLine={
-                selectedProgramName === status?.program.name ? (status?.program.line ?? null) : null
-              }
-              source={source.text}
+          ) : editing ? (
+            <ProgramEditor
+              checkLine={checkLine}
+              checkMessage={checkMessage}
+              draft={draft}
+              onCheck={() => void checkDraft()}
+              onDraft={setDraft}
+              onSave={() => void saveDraft(source.name)}
+              onSaveAs={() => void saveDraft(saveName)}
+              onSaveName={setSaveName}
+              saveName={saveName}
             />
+          ) : (
+            <>
+              <ProgramSource
+                activeLine={
+                  selectedProgramName === status?.program.name
+                    ? (status?.program.line ?? null)
+                    : null
+                }
+                source={source.text}
+              />
+              <TouchButton onClick={() => void beginEditing()}>{de.program.edit}</TouchButton>
+            </>
           )}
         </section>
       </div>
@@ -261,7 +327,9 @@ export function ProgramSource({
             className={lineNumber === activeLine ? 'program-source__line--active' : undefined}
             key={lineNumber}
           >
-            <code>{line || ' '}</code>
+            <code>
+              <HighlightedGCode line={line || ' '} />
+            </code>
           </li>
         );
       })}
@@ -269,9 +337,140 @@ export function ProgramSource({
   );
 }
 
+/**
+ * Hebt ausschließlich bekannte Schreibweisen hervor. Diese Darstellung
+ * bewertet keinen G-Code; die verbindliche Prüfung bleibt beim Service.
+ */
+function HighlightedGCode({ line }: { line: string }) {
+  const parts = line.split(
+    /(\([^)]*\)|;.*$|\b[GMN][+-]?\d+(?:\.\d+)?\b|\b[XYZABCUVWFIJKRSPTLHDOQ][+-]?\d*(?:\.\d+)?\b)/i,
+  );
+  return parts.map((part, index) => {
+    if (/^(\([^)]*\)|;)/.test(part)) {
+      return (
+        <span className="gcode-token gcode-token--comment" key={index}>
+          {part}
+        </span>
+      );
+    }
+    if (/^[GMN]/i.test(part)) {
+      return (
+        <span className="gcode-token gcode-token--command" key={index}>
+          {part}
+        </span>
+      );
+    }
+    if (/^[XYZABCUVWFIJKRSPTLHDOQ]/i.test(part)) {
+      return (
+        <span className="gcode-token gcode-token--word" key={index}>
+          {part}
+        </span>
+      );
+    }
+    return part;
+  });
+}
+
 function errorMessage(error: unknown): string {
   if (error instanceof ProgramApiError) {
     return error.message;
   }
   return error instanceof Error ? error.message : de.common.unknown;
+}
+
+function ProgramEditor({
+  checkLine,
+  checkMessage,
+  draft,
+  onCheck,
+  onDraft,
+  onSave,
+  onSaveAs,
+  onSaveName,
+  saveName,
+}: {
+  checkLine: number | null;
+  checkMessage: string | null;
+  draft: string;
+  onCheck: () => void;
+  onDraft: (value: string) => void;
+  onSave: () => void;
+  onSaveAs: () => void;
+  onSaveName: (value: string) => void;
+  saveName: string;
+}) {
+  const [search, setSearch] = useState('');
+  const [replacement, setReplacement] = useState('');
+  const lineCount = Math.max(1, draft.split(/\r?\n/).length);
+
+  return (
+    <div className="program-editor">
+      <p>{de.program.unsaved}</p>
+      <label>
+        <span>{de.program.saveName}</span>
+        <input onChange={(event) => onSaveName(event.currentTarget.value)} value={saveName} />
+      </label>
+      <div className="program-editor__find-replace">
+        <label>
+          <span>{de.program.search}</span>
+          <input onChange={(event) => setSearch(event.currentTarget.value)} value={search} />
+        </label>
+        <label>
+          <span>{de.program.replace}</span>
+          <input
+            onChange={(event) => setReplacement(event.currentTarget.value)}
+            value={replacement}
+          />
+        </label>
+        <TouchButton
+          disabled={search.length === 0}
+          onClick={() => onDraft(draft.split(search).join(replacement))}
+        >
+          {de.program.replaceAll}
+        </TouchButton>
+      </div>
+      <div className="program-editor__code">
+        <ol aria-hidden="true" className="program-editor__line-numbers">
+          {Array.from({ length: lineCount }, (_, index) => (
+            <li
+              className={index + 1 === checkLine ? 'program-editor__line-number--error' : undefined}
+              key={index}
+            >
+              {index + 1}
+            </li>
+          ))}
+        </ol>
+        <textarea
+          aria-label={de.program.code}
+          onChange={(event) => onDraft(event.currentTarget.value)}
+          spellCheck={false}
+          value={draft}
+        />
+      </div>
+      <div className="program-editor__highlight" aria-label={de.program.syntaxPreview}>
+        <ProgramSource activeLine={checkLine} source={draft} />
+      </div>
+      {checkMessage !== null ? (
+        <p className={checkLine === null ? 'view-status' : 'view-error'}>
+          {checkLine === null
+            ? checkMessage
+            : `${interpolate(de.program.errorLine, { line: checkLine })}: ${checkMessage}`}
+        </p>
+      ) : null}
+      <div className="confirm-dialog__actions">
+        <TouchButton onClick={onCheck}>{de.program.check}</TouchButton>
+        <TouchButton onClick={onSave} tone="primary">
+          {de.program.save}
+        </TouchButton>
+        <TouchButton onClick={onSaveAs}>{de.program.saveAs}</TouchButton>
+      </div>
+    </div>
+  );
+}
+
+function workingCopyName(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot > 0
+    ? `${name.slice(0, dot)}-arbeitskopie${name.slice(dot)}`
+    : `${name}-arbeitskopie.ngc`;
 }

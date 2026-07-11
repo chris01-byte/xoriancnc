@@ -135,7 +135,7 @@ def test_maps_program_lifecycle_to_linuxcnc(repository_root: Path, tmp_path: Pat
 
     runtime.program_load("nut.ngc", tmp_path / "nut.ngc", total_lines=8)
     runtime.program_set_single_block(True)
-    runtime.program_start(single_block=True)
+    runtime.program_start(single_block=True, dry_run=False, z_lift_mm=10.0)
     runtime.program_pause()
     runtime.program_resume(single_block=False)
     runtime.program_stop()
@@ -148,6 +148,25 @@ def test_maps_program_lifecycle_to_linuxcnc(repository_root: Path, tmp_path: Pat
         ("auto", 22),
         ("auto", 23),
         ("abort",),
+    ]
+
+
+def test_dry_run_lifts_z_and_sends_m5_before_auto(repository_root: Path, tmp_path: Path) -> None:
+    """Der Simulator zeigt den profilierten Sicherheitsabstand vor AUTO an."""
+    command = RecordingCommand()
+    runtime = _runtime(repository_root, command)
+
+    runtime.program_load("nut.ngc", tmp_path / "nut.ngc", total_lines=8)
+    runtime.program_start(single_block=False, dry_run=True, z_lift_mm=10.0)
+
+    assert command.calls == [
+        ("program_open", str(tmp_path / "nut.ngc")),
+        ("mode", 4),
+        ("wait_complete", 0.5),
+        ("mdi", "G91 G0 Z10 G90 M5"),
+        ("mode", 6),
+        ("wait_complete", 0.5),
+        ("auto", 24, 0),
     ]
 
 

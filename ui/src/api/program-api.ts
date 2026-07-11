@@ -46,7 +46,7 @@ export interface ProgramApi {
   remove(name: string, signal?: AbortSignal): Promise<void>;
   preview(
     name: string,
-    options?: { maxDeviationMm?: number; signal?: AbortSignal },
+    options?: { dryRun?: boolean; maxDeviationMm?: number; signal?: AbortSignal },
   ): Promise<ProgramPreview>;
 }
 
@@ -113,6 +113,9 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
       const url = new URL(`${programUrl(programsUrl, name)}/preview`, window.location.origin);
       if (previewOptions.maxDeviationMm !== undefined) {
         url.searchParams.set('max_deviation_mm', String(previewOptions.maxDeviationMm));
+      }
+      if (previewOptions.dryRun === true) {
+        url.searchParams.set('dry_run', 'true');
       }
       const response = await request(fetchFn, relativeOrAbsoluteUrl(url, programsUrl), {
         signal: previewOptions.signal,

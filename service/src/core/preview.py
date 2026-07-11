@@ -102,6 +102,9 @@ class PreviewContext:
     initialization_code: str = ""
     wcs_offset_mm: tuple[float, float, float] = (0.0, 0.0, 0.0)
     tool_length_offset_mm: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # Der Service verschiebt nur die bereits interpreterseitig erzeugte Bahn.
+    # Die UI erhält weiterhin keine G-Code-Semantik.
+    dry_run_z_lift_mm: float = 0.0
     tool_table: Mapping[int, tuple[object, ...]] = field(default_factory=dict)
 
 
@@ -175,7 +178,13 @@ class PreviewService:
             message = "Die Bahn konnte vom LinuxCNC-Interpreter nicht erzeugt werden."
             raise PreviewError(message, line=_line_from_exception(error)) from error
 
-        document = _preview_document(program_name, capture, deviation, self._clock())
+        document = _preview_document(
+            program_name,
+            capture,
+            deviation,
+            self._clock(),
+            dry_run_z_lift_mm=preview_context.dry_run_z_lift_mm,
+        )
         _validate_preview_document(self._schema_validator, document)
         return document
 
@@ -669,12 +678,16 @@ def _preview_document(
     capture: PreviewCapture,
     max_deviation_mm: float,
     generated_at: datetime,
+    *,
+    dry_run_z_lift_mm: float = 0.0,
 ) -> dict[str, object]:
     if not isinstance(capture, PreviewCapture):
         message = "Der Vorschauinterpreter lieferte kein gültiges Bahn-Ergebnis."
         raise PreviewError(message, reason="internal_error")
 
-    normalized_moves = tuple(_normalized_move(move) for move in capture.moves)
+    normalized_moves = tuple(
+        _lifted_move(_normalized_move(move), dry_run_z_lift_mm) for move in capture.moves
+    )
     paths = _group_paths(normalized_moves)
     all_points = [point for move in normalized_moves for point in move.points_mm]
     tools = _tools_document(capture.tools, normalized_moves)
@@ -696,6 +709,20 @@ def _preview_document(
         "tools": tools,
         "paths": paths,
     }
+
+
+def _lifted_move(move: CapturedMove, z_lift_mm: float) -> CapturedMove:
+    """Verschiebe eine interpreterseitig berechnete Bahn für einen Probelauf."""
+    lift = _nonnegative_finite_number(z_lift_mm, "Probelauf-Z-Abstand")
+    if lift == 0:
+        return move
+    return CapturedMove(
+        motion=move.motion,
+        line=move.line,
+        tool=move.tool,
+        points_mm=tuple((x, y, z + lift) for x, y, z in move.points_mm),
+        feed_rate_mm_min=move.feed_rate_mm_min,
+    )
 
 
 def _normalized_move(move: CapturedMove) -> CapturedMove:
@@ -865,6 +892,17 @@ def _positive_finite_number(value: object, label: str) -> float:
     return number
 
 
+def _nonnegative_finite_number(value: object, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        message = f"{label} muss eine endliche Zahl größer oder gleich Null sein."
+        raise PreviewError(message, reason="internal_error")
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        message = f"{label} muss eine endliche Zahl größer oder gleich Null sein."
+        raise PreviewError(message, reason="internal_error")
+    return number
+
+
 def _validate_program_name(name: str) -> None:
     if not isinstance(name, str) or not _PROGRAM_NAME_PATTERN.fullmatch(name):
         message = "Der Programmname ist ungültig."
@@ -902,12 +940,14 @@ def _validated_context(context: PreviewContext) -> PreviewContext:
     tool_table = _validated_tool_table(context.tool_table)
     wcs_offset = _context_offset(context.wcs_offset_mm, "WCS-Offset")
     tool_offset = _context_offset(context.tool_length_offset_mm, "Werkzeuglängenkorrektur")
+    dry_run_lift = _nonnegative_finite_number(context.dry_run_z_lift_mm, "Probelauf-Z-Abstand")
     return PreviewContext(
         active_wcs=active_wcs,
         parameter_file=context.parameter_file,
         initialization_code=context.initialization_code,
         wcs_offset_mm=wcs_offset,
         tool_length_offset_mm=tool_offset,
+        dry_run_z_lift_mm=dry_run_lift,
         tool_table=tool_table,
     )
 

@@ -81,6 +81,10 @@ control = "sim"
 rpm_min = 0.0
 rpm_max = 24000.0
 
+[program]
+# Pflichtwert für den klar gekennzeichneten Probelauf.
+dry_run_z_lift_mm = 10.0
+
 [spindle.modbus]
 # Simulierte, rein lesende Telemetrie für Entwicklung und Tests.
 transport = "sim"

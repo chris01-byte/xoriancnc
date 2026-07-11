@@ -77,6 +77,11 @@ invert = false # TODO: Pegel prüfen
 control = "analog"
 rpm_min = 0.0 # TODO
 rpm_max = 24000.0 # TODO
+
+[program]
+# TODO: Sicherheitsabstand an Werkzeug, Spannmitteln und realem Z-Hub verifizieren.
+dry_run_z_lift_mm = 10.0
+
 [spindle.analog]
 pwm_channel = 0 # TODO: Analogausgang/HostMot2-Kanal
 enable_gpio = 7 # TODO: Freigabepin

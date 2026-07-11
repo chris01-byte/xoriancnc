@@ -27,6 +27,9 @@ export function StatusBar({ availability, state, onOverride }: StatusBarProps) {
           {de.connection.lostHint}
         </p>
       ) : null}
+      {status?.program.dry_run ? (
+        <strong className="status-bar__dry-run">{de.status.dryRun}</strong>
+      ) : null}
       <div className="status-bar__facts">
         <StatusFact
           label={de.status.machine}

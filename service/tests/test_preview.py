@@ -93,6 +93,32 @@ def test_preview_document_is_schema_valid_and_groups_path_points(tmp_path: Path)
     }
 
 
+def test_dry_run_preview_lifts_only_server_generated_geometry(tmp_path: Path) -> None:
+    """Die Probelaufansicht erhält einen Profilabstand, ohne UI-G-Code-Logik."""
+    service = PreviewService(
+        _CaptureInterpreter(
+            PreviewCapture(
+                moves=(
+                    CapturedMove(
+                        motion="feed",
+                        line=2,
+                        tool=0,
+                        points_mm=((0.0, 0.0, -5.0), (10.0, 0.0, -5.0)),
+                        feed_rate_mm_min=100.0,
+                    ),
+                )
+            )
+        )
+    )
+
+    preview = service.generate(
+        "nut.ngc", _program(tmp_path), context=PreviewContext(dry_run_z_lift_mm=10.0)
+    )
+
+    paths = cast(list[dict[str, object]], preview["paths"])
+    assert paths[0]["points"] == [0.0, 0.0, 5.0, 10.0, 0.0, 5.0]
+
+
 @pytest.mark.parametrize("deviation", [0.0, -0.1, float("inf"), float("nan")])
 def test_rejects_invalid_preview_tolerance_before_running_interpreter(
     tmp_path: Path,

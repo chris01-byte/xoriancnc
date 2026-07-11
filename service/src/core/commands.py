@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
@@ -102,7 +103,7 @@ class MachineControl(Protocol):
     def program_load(self, name: str, path: Path, total_lines: int) -> None:
         """Öffne ein bereits sicher aufgelöstes Programm ohne es zu starten."""
 
-    def program_start(self, single_block: bool) -> None:
+    def program_start(self, single_block: bool, dry_run: bool, z_lift_mm: float) -> None:
         """Starte das geladene Programm im normalen oder Einzelsatzbetrieb."""
 
     def program_pause(self) -> None:
@@ -177,6 +178,7 @@ class _ProgramRun:
     """Vom Service beobachteter Lauf, aus dem ein Abschlussereignis entsteht."""
 
     definition: ProgramDefinition
+    dry_run: bool
     has_been_active: bool = False
 
 
@@ -199,6 +201,12 @@ class _ActiveProbe:
 
 class _InvalidCommandParametersError(ValueError):
     """Signalisiert eine defensive Parameterablehnung nach Schema-Validierung."""
+
+
+class ProgramWriteBlockedError(RuntimeError):
+    """Ein laufendes Programm darf nicht über HTTP ersetzt werden."""
+
+    reason = "busy"
 
 
 class MachineCommandService:
@@ -224,6 +232,9 @@ class MachineCommandService:
         self._loaded_program: ProgramDefinition | None = None
         self._single_block = False
         self._fallback_preview_revision = 0
+        # Nur vom Service erzeugte Vorschaugeometrie: keine G-Code-Analyse im
+        # Command-Kern und niemals Daten aus dem Browser.
+        self._preview_path_lengths: dict[str, dict[int, tuple[float, float]]] = {}
         self._program_run: _ProgramRun | None = None
         self._pending_tool_change: _PendingToolChange | None = None
         self._acknowledged_tool_change_number: int | None = None
@@ -302,6 +313,54 @@ class MachineCommandService:
             self._program_run = None
         return messages
 
+    def ensure_program_write_allowed(self, name: str) -> None:
+        """Verhindere das Ersetzen einer Datei, die der Interpreter gerade benutzt."""
+        loaded = self._loaded_program
+        if loaded is None or loaded.name != name:
+            return
+        state = self._state_with_loaded_program(self._control.read_state())
+        if state.program_state in {"running", "paused", "tool_change"} or state.busy:
+            # SAFETY: Replacing bytes used by an active interpreter is forbidden.
+            raise ProgramWriteBlockedError("Das laufende Programm darf nicht gespeichert werden.")
+
+    def program_file_saved(self, name: str) -> bool:
+        """Lade ein nur geladenes Programm nach atomischem Speichern kontrolliert neu."""
+        loaded = self._loaded_program
+        if loaded is None or loaded.name != name:
+            return False
+        definition = self._resolve_program(name)
+        self._control.program_load(definition.name, definition.path, definition.total_lines)
+        self._loaded_program = definition
+        self._preview_path_lengths.pop(name, None)
+        self._fallback_preview_revision += 1
+        return True
+
+    def record_program_preview(self, name: str, document: Mapping[str, object]) -> None:
+        """Übernehme Längen aus einer bereits serverseitig validierten Vorschau.
+
+        Die Laufzeitschätzung rechnet ausschließlich mit renderfertigen
+        Geometriepunkten des Vorschau-Service. Sie liest weder Programmtext noch
+        G-Code-Wörter und kann daher keine zweite Interpreterquelle werden.
+        """
+        if document.get("program") != name:
+            return
+        paths = document.get("paths")
+        if not isinstance(paths, list):
+            return
+        lengths: dict[int, tuple[float, float]] = {}
+        for path in paths:
+            if not isinstance(path, Mapping):
+                return
+            line = _program_line(path.get("line"))
+            motion = path.get("motion")
+            points = _preview_points(path.get("points"))
+            if line is None or motion not in {"feed", "rapid"} or points is None:
+                return
+            feed, rapid = lengths.get(line, (0.0, 0.0))
+            length = _polyline_length(points)
+            lengths[line] = (feed + length, rapid) if motion == "feed" else (feed, rapid + length)
+        self._preview_path_lengths[name] = lengths
+
     def drain_events(self) -> list[dict[str, object]]:
         """Liefere einmalig Programmlauf-Ereignisse für den asynchronen API-Kanal.
 
@@ -336,7 +395,7 @@ class MachineCommandService:
             or bool(self._active_jogs)
             or self._active_probe is not None
         )
-        snapshot["program"] = self._program_snapshot(snapshot.get("program"))
+        snapshot["program"] = self._program_snapshot(snapshot.get("program"), snapshot)
         snapshot["preview_revision"] = self._preview_revision(snapshot)
         return snapshot
 
@@ -368,7 +427,9 @@ class MachineCommandService:
             raise _InvalidCommandParametersError("program resolver returned an invalid line count")
         return definition
 
-    def _program_snapshot(self, raw_program: object) -> dict[str, object]:
+    def _program_snapshot(
+        self, raw_program: object, snapshot: Mapping[str, object] | None = None
+    ) -> dict[str, object]:
         """Normalisiere Programmdaten, die den v1-Statusvertrag erfüllen müssen."""
         raw = dict(raw_program) if isinstance(raw_program, Mapping) else {}
         loaded = self._loaded_program
@@ -398,6 +459,18 @@ class MachineCommandService:
         single_block = (
             self._single_block if loaded is not None else bool(raw.get("single_block", False))
         )
+        dry_run = (
+            self._program_run.dry_run
+            if self._program_run is not None and state in {"running", "paused", "tool_change"}
+            else False
+        )
+        remaining_seconds = _remaining_seconds(
+            line,
+            snapshot.get("overrides") if snapshot is not None else None,
+            snapshot.get("feed_rate_set") if snapshot is not None else None,
+            self._preview_path_lengths.get(name) if name is not None else None,
+            min(axis.max_velocity_mm_min for axis in self._profile.axes.values()),
+        )
         return {
             "state": state,
             "name": name,
@@ -405,6 +478,10 @@ class MachineCommandService:
             "total_lines": total_lines,
             "progress": _program_progress(line, total_lines),
             "single_block": single_block,
+            "dry_run": dry_run,
+            "remaining_seconds": remaining_seconds,
+            "remaining_paused": state == "paused"
+            or (single_block and state in {"running", "tool_change"}),
         }
 
     def _preview_revision(self, snapshot: Mapping[str, object]) -> int:
@@ -557,8 +634,12 @@ class MachineCommandService:
         elif action == "program.start":
             if self._loaded_program is None:
                 return _rejected(command_id, "program_not_loaded")
-            self._control.program_start(self._single_block)
-            self._program_run = _ProgramRun(definition=self._loaded_program)
+            dry_run = _dry_run(params)
+            # SAFETY: The lift is a required profile value, never a client parameter.
+            self._control.program_start(
+                self._single_block, dry_run, self._profile.program.dry_run_z_lift_mm
+            )
+            self._program_run = _ProgramRun(definition=self._loaded_program, dry_run=dry_run)
         elif action == "program.pause":
             self._control.program_pause()
         elif action == "program.resume":
@@ -838,6 +919,13 @@ def _single_block_enabled(params: Mapping[str, object]) -> bool:
     raise _InvalidCommandParametersError("enabled is missing or invalid")
 
 
+def _dry_run(params: Mapping[str, object]) -> bool:
+    value = params.get("dry_run")
+    if isinstance(value, bool):
+        return value
+    raise _InvalidCommandParametersError("dry_run is missing or invalid")
+
+
 def _event_id(params: Mapping[str, object]) -> str:
     """Lese die schema-definierte Ereignis-ID einer Quittierung."""
     value = params.get("event_id")
@@ -910,6 +998,76 @@ def _program_progress(line: int | None, total_lines: int | None) -> float | None
     if line is None or total_lines is None:
         return None
     return min(max(line / total_lines, 0.0), 1.0)
+
+
+def _remaining_seconds(
+    line: int | None,
+    overrides: object,
+    feed_rate_set: object,
+    path_lengths: Mapping[int, tuple[float, float]] | None,
+    rapid_rate_mm_min: float,
+) -> float | None:
+    """Schätze Restzeit aus verbleibender Vorschau-Geometrie und Overrides."""
+    if line is None or not path_lengths:
+        return None
+    feed_override = _override_factor(overrides, "feed")
+    rapid_override = _override_factor(overrides, "rapid")
+    feed_rate = _positive_finite_value(feed_rate_set) or rapid_rate_mm_min
+    if not math.isfinite(rapid_rate_mm_min) or rapid_rate_mm_min <= 0:
+        return None
+    feed_length = sum(
+        feed for source_line, (feed, _rapid) in path_lengths.items() if source_line >= line
+    )
+    rapid_length = sum(
+        rapid for source_line, (_feed, rapid) in path_lengths.items() if source_line >= line
+    )
+    seconds = (
+        feed_length / (feed_rate * feed_override)
+        + rapid_length / (rapid_rate_mm_min * rapid_override)
+    ) * 60.0
+    # Der Wert ist bewusst nur auf fünf Sekunden gerundet; die UI zeigt ihn
+    # zusätzlich als grobe Minutenangabe statt als vermeintlich exakte ETA.
+    return max(5.0, float(round(seconds / 5.0) * 5)) if seconds > 0 else 0.0
+
+
+def _override_factor(overrides: object, name: str) -> float:
+    raw = overrides.get(name) if isinstance(overrides, Mapping) else 100.0
+    value = _positive_finite_value(raw)
+    return (value / 100.0) if value is not None else 1.0
+
+
+def _positive_finite_value(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def _preview_points(value: object) -> tuple[tuple[float, float, float], ...] | None:
+    if not isinstance(value, list) or len(value) < 6 or len(value) % 3 != 0:
+        return None
+    numbers = [_positive_or_zero_number(item) for item in value]
+    if any(number is None for number in numbers):
+        return None
+    return tuple(
+        (
+            cast(float, numbers[index]),
+            cast(float, numbers[index + 1]),
+            cast(float, numbers[index + 2]),
+        )
+        for index in range(0, len(numbers), 3)
+    )
+
+
+def _positive_or_zero_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _polyline_length(points: tuple[tuple[float, float, float], ...]) -> float:
+    return sum(math.dist(start, end) for start, end in pairwise(points))
 
 
 def _program_finished_event(
