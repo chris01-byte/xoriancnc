@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from core.simulator import SimulatorRuntimeError, _status_snapshot
+from core.simulator import SimulatorRuntimeError, _LoadedProgram, _status_snapshot
 
 
 def test_maps_rotated_work_position_and_modal_codes() -> None:
@@ -38,6 +39,44 @@ def test_rejects_wcs_values_missing_from_the_api_contract() -> None:
         _status_snapshot(_interface(), _stat(g5x_index=7))
 
 
+def test_maps_program_progress_single_block_and_preview_revision() -> None:
+    """Status enthält die service-eigenen Programmdaten ohne eine Zeile 0 zu erfinden."""
+    status = _status_snapshot(
+        _interface(),
+        _stat(interp_state=6, motion_line=3),
+        loaded_program=_LoadedProgram("nut.ngc", Path("/programs/nut.ngc"), total_lines=8),
+        single_block=True,
+        preview_revision=4,
+    )
+
+    assert status["program"] == {
+        "state": "running",
+        "name": "nut.ngc",
+        "line": 3,
+        "total_lines": 8,
+        "progress": 0.375,
+        "single_block": True,
+    }
+    assert status["preview_revision"] == 4
+
+
+def test_maps_waiting_program_to_paused() -> None:
+    """Ein LinuxCNC-Wartezustand bleibt für die UI ein angehaltener Programmlauf."""
+    status = _status_snapshot(
+        _interface(),
+        _stat(file="/programs/nut.ngc", interp_state=7, motion_line=0),
+    )
+
+    assert status["program"] == {
+        "state": "paused",
+        "name": "nut.ngc",
+        "line": None,
+        "total_lines": None,
+        "progress": None,
+        "single_block": False,
+    }
+
+
 def _interface() -> SimpleNamespace:
     return SimpleNamespace(
         STATE_ESTOP=1,
@@ -46,6 +85,7 @@ def _interface() -> SimpleNamespace:
         MODE_MDI=4,
         INTERP_PAUSED=5,
         INTERP_READING=6,
+        INTERP_WAITING=7,
     )
 
 

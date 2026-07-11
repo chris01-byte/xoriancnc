@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from config.profile import load_profile
-from core.simulator import SimulatorRuntime
+from core.simulator import GeneratedSimulatorConfiguration, SimulatorRuntime
 
 
 class RecordingCommand:
@@ -40,6 +40,12 @@ class RecordingCommand:
 
     def mdi(self, line: object) -> None:
         self.calls.append(("mdi", line))
+
+    def program_open(self, path: object) -> None:
+        self.calls.append(("program_open", path))
+
+    def auto(self, *args: object) -> None:
+        self.calls.append(("auto", *args))
 
     def feedrate(self, value: object) -> None:
         self.calls.append(("feedrate", value))
@@ -117,6 +123,56 @@ def test_maps_mdi_wcs_and_overrides_to_linuxcnc(repository_root: Path) -> None:
     ]
 
 
+def test_maps_program_lifecycle_to_linuxcnc(repository_root: Path, tmp_path: Path) -> None:
+    """Programmlauf nutzt LinuxCNCs program_open, AUTO_* und den sicheren Abort-Pfad."""
+    command = RecordingCommand()
+    runtime = _runtime(repository_root, command)
+
+    runtime.program_load("nut.ngc", tmp_path / "nut.ngc", total_lines=8)
+    runtime.program_set_single_block(True)
+    runtime.program_start(single_block=True)
+    runtime.program_pause()
+    runtime.program_resume(single_block=False)
+    runtime.program_stop()
+
+    assert command.calls == [
+        ("program_open", str(tmp_path / "nut.ngc")),
+        ("mode", 6),
+        ("wait_complete", 0.5),
+        ("auto", 21),
+        ("auto", 22),
+        ("auto", 23),
+        ("abort",),
+    ]
+
+
+def test_exposes_current_preview_context_without_duplicate_offsets(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Die Vorschau bekommt WCS/Dateien aus LinuxCNC, aber keine doppelt addierten Offsets."""
+    runtime = _runtime(repository_root, RecordingCommand(), g5x_index=2)
+    tool = (1, *((0.0,) * 12), 0)
+    runtime._stat = SimpleNamespace(  # type: ignore[assignment]
+        g5x_index=2,
+        tool_table=(tool,),
+        poll=lambda: None,
+    )
+    runtime._generated = GeneratedSimulatorConfiguration(  # type: ignore[assignment]
+        runtime_directory=tmp_path / "runtime",
+        ini_path=tmp_path / "runtime" / "xoriancnc.ini",
+        hal_path=tmp_path / "runtime" / "xoriancnc.hal",
+        tool_table_path=tmp_path / "runtime" / "xoriancnc.tbl",
+    )
+
+    context = runtime.preview_context()
+
+    assert context.active_wcs == "g55"
+    assert context.parameter_file == tmp_path / "runtime" / "xoriancnc.var"
+    assert context.wcs_offset_mm == (0.0, 0.0, 0.0)
+    assert context.tool_length_offset_mm == (0.0, 0.0, 0.0)
+    assert context.tool_table == {0: tool}
+
+
 def _runtime(
     repository_root: Path,
     command: RecordingCommand,
@@ -130,9 +186,14 @@ def _runtime(
         STATE_OFF=3,
         MODE_MDI=4,
         MODE_MANUAL=5,
+        MODE_AUTO=6,
         JOG_CONTINUOUS=10,
         JOG_INCREMENT=11,
         JOG_STOP=12,
+        AUTO_STEP=21,
+        AUTO_PAUSE=22,
+        AUTO_RESUME=23,
+        AUTO_RUN=24,
         RCS_ERROR=99,
     )
     runtime._command = command

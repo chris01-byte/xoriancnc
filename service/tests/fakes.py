@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 from core.state_machine import AxisName, MachineState
 
@@ -15,6 +16,11 @@ class FakeMachineControl:
         self.calls: list[tuple[object, ...]] = []
         self.errors: list[str] = []
         self.failing_operations: set[str] = set()
+        self.program_name: str | None = None
+        self.program_total_lines: int | None = None
+        self.program_line: int | None = None
+        self.single_block = False
+        self.preview_revision = 0
 
     def read_state(self) -> MachineState:
         self._record("read_state")
@@ -39,12 +45,14 @@ class FakeMachineControl:
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
             "spindle": {"direction": "stopped", "rpm_set": 0.0, "rpm_actual": None},
             "program": {
-                "state": "none",
-                "name": None,
-                "line": None,
-                "total_lines": None,
-                "single_block": False,
+                "state": state.program_state,
+                "name": self.program_name,
+                "line": self.program_line,
+                "total_lines": self.program_total_lines,
+                "progress": _program_progress(self.program_line, self.program_total_lines),
+                "single_block": self.single_block,
             },
+            "preview_revision": self.preview_revision,
             "active_gcodes": [],
             "active_mcodes": [],
             "feed_rate_set": 0.0,
@@ -85,15 +93,52 @@ class FakeMachineControl:
 
     def set_active_wcs(self, wcs: str) -> None:
         self._record("set_active_wcs", wcs)
+        self.preview_revision += 1
 
     def zero_wcs_axis(self, axis: AxisName) -> None:
         self._record("zero_wcs_axis", axis)
+        self.preview_revision += 1
 
     def mdi_execute(self, line: str) -> None:
         self._record("mdi_execute", line)
 
     def set_override(self, target: str, value: float) -> None:
         self._record("set_override", target, value)
+
+    def program_load(self, name: str, path: Path, total_lines: int) -> None:
+        self._record("program_load", name, path, total_lines)
+        self.program_name = name
+        self.program_total_lines = total_lines
+        self.program_line = None
+        self.state = replace(self.state, program_state="loaded")
+        self.preview_revision += 1
+
+    def program_start(self, single_block: bool) -> None:
+        self._record("program_start", single_block)
+        self.single_block = single_block
+        self.state = replace(self.state, mode="auto", busy=True, program_state="running")
+        self.program_line = 1
+
+    def program_pause(self) -> None:
+        self._record("program_pause")
+        self.state = replace(self.state, mode="auto", busy=True, program_state="paused")
+
+    def program_resume(self, single_block: bool) -> None:
+        self._record("program_resume", single_block)
+        self.single_block = single_block
+        self.state = replace(self.state, mode="auto", busy=True, program_state="running")
+
+    def program_stop(self) -> None:
+        self._record("program_stop")
+        self.state = replace(
+            self.state,
+            busy=False,
+            program_state="loaded" if self.program_name is not None else "none",
+        )
+
+    def program_set_single_block(self, enabled: bool) -> None:
+        self._record("program_set_single_block", enabled)
+        self.single_block = enabled
 
     def drain_error_messages(self) -> list[str]:
         messages = list(self.errors)
@@ -113,6 +158,7 @@ def machine_state(
     homed: bool = True,
     busy: bool = False,
     position_x: float = 100.0,
+    program_state: str = "none",
 ) -> MachineState:
     """Erzeuge einen vollständigen M2-Zustand für Tests."""
     return MachineState(
@@ -121,8 +167,15 @@ def machine_state(
         homed={"x": homed, "y": homed, "z": homed},
         busy=busy,
         position={"x": position_x, "y": 100.0, "z": -50.0},
+        program_state=program_state,  # type: ignore[arg-type]
     )
 
 
 def _zero_position() -> dict[str, float]:
     return {"x": 0.0, "y": 0.0, "z": 0.0}
+
+
+def _program_progress(line: int | None, total_lines: int | None) -> float | None:
+    if line is None or total_lines is None:
+        return None
+    return min(max(line / total_lines, 0.0), 1.0)

@@ -3,11 +3,13 @@
 Moderne, aufgeräumte CNC-Steuerungsoberfläche auf Basis des
 LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
-**Status: Meilenstein 3.** Der Machine-Service `xoriand` erzeugt eine
-LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert den
+**Status: Meilenstein 4.** Der Machine-Service `xoriand` erzeugt eine
+LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
 validierten Status-Stream und nimmt über dieselbe WebSocket-Verbindung
-zustandsgeprüfte Kommandos entgegen. Das React/Vite-Frontend in `ui/` zeigt
-den Statusrahmen, die DRO und die Einrichten-Ansicht gegen diesen Vertrag an.
+zustandsgeprüfte Kommandos entgegen. Er verwaltet Programme unter
+`~/.xoriancnc/programs/` und stellt serverseitig berechnete
+Vorschau-Geometrie bereit. Das React/Vite-Frontend in `ui/` enthält neben
+Statusrahmen, DRO und Einrichten nun Ausführen und Programmverwaltung.
 
 ## Idee in einem Absatz
 
@@ -25,7 +27,7 @@ geführtem Einrichtungsassistenten.
 | Pfad        | Inhalt |
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
-| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0010) |
+| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0013) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
 | `docs/ui/`  | Bildschirmstruktur und Bedienkonzept |
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |
@@ -58,7 +60,8 @@ python3 -m venv --system-site-packages .venv
 Der Service wird aus dem Repository-Wurzelverzeichnis gegen das
 Simulatorprofil gestartet. Er erzeugt seine INI- und HAL-Dateien
 deterministisch unter `~/.xoriancnc/runtime/sim/` und stellt den Status unter
-`ws://localhost:8400/ws` bereit:
+`ws://localhost:8400/ws` sowie die Programmablage unter
+`http://localhost:8400/api/v1/programs` bereit:
 
 ```bash
 .venv/bin/python -m xoriand --profile profiles/sim.toml
@@ -68,7 +71,7 @@ deterministisch unter `~/.xoriancnc/runtime/sim/` und stellt den Status unter
 `watch_status.py` zeigt die DRO-Positionen an und beendet sich mit einer
 Fehlermeldung, falls eine empfangene Nachricht den API-Vertrag verletzt.
 
-## Meilenstein-2-Kommandos
+## Kommandos und Programmlauf
 
 Der Service prüft jedes Kommando in seiner Zustandsmaschine und sendet die
 korrelierte Antwort auf derselben WebSocket-Verbindung. Kontinuierliches
@@ -95,6 +98,10 @@ Die vollständigen Formen und Grenzen stehen in
 [`docs/api/command.schema.json`](docs/api/command.schema.json); die
 verbindliche Zulässigkeitsmatrix in
 [`docs/service/zustandsmaschine.md`](docs/service/zustandsmaschine.md).
+Die HTTP-Formen für Upload, Download und Vorschau stehen in
+[`docs/api/README.md`](docs/api/README.md). Das Beispielprogramm
+[`profiles/beispiele/nut.ngc`](profiles/beispiele/nut.ngc) enthält eine
+einfache Nut mit Eilgang, Vorschub und Bögen.
 
 Die normalen Tests laufen ohne Hardware. Der echte LinuxCNC-Integrationstest
 trägt den Marker `linuxcnc` und wird übersprungen, wenn Executable oder
@@ -118,7 +125,7 @@ Repository-Wurzelverzeichnis:
 ```
 
 In Terminal 2 startet Vite die UI. Der Entwicklungsserver leitet `/ws`
-einschließlich WebSocket-Upgrade an `ws://127.0.0.1:8400` weiter:
+einschließlich WebSocket-Upgrade und `/api` an `http://127.0.0.1:8400` weiter:
 
 ```bash
 cd ui
@@ -127,15 +134,16 @@ pnpm install --frozen-lockfile
 npm run dev
 ```
 
-`pnpm-lock.yaml` ist die eingecheckte, reproduzierbare Abhängigkeitsauflösung.
-`npm run dev` startet anschließend bewusst denselben Vite-Befehl und ist auch
-für eine vorhandene npm-Installation verfügbar.
+`pnpm-lock.yaml` und `package-lock.json` sind eingecheckte, reproduzierbare
+Abhängigkeitsauflösungen. `npm run dev` startet anschließend bewusst denselben
+Vite-Befehl und ist auch für eine vorhandene npm-Installation verfügbar.
 
-Für einen Service auf einem anderen Host kann `VITE_SERVICE_WS_URL` auf eine
-vollständige `ws://`- oder `wss://`-Adresse gesetzt werden. Ein gehaltener Jog
-wird standardmäßig alle 250 ms erneuert; der Service-Totmann-Timeout muss
-daher länger als dieses Intervall bleiben. Nach einem Verbindungsverlust wird
-kein Jog automatisch wieder aufgenommen.
+Für einen Service auf einem anderen Host können `VITE_SERVICE_WS_URL` und
+`VITE_SERVICE_HTTP_URL` auf vollständige `ws://`/`wss://` beziehungsweise
+`http://`/`https://`-Adressen gesetzt werden. Ein gehaltener Jog wird
+standardmäßig alle 250 ms erneuert; der Service-Totmann-Timeout muss daher
+länger als dieses Intervall bleiben. Nach einem Verbindungsverlust wird kein
+Jog automatisch wieder aufgenommen.
 
 Die UI-Prüfungen laufen ohne Service mit einem WebSocket-Fake:
 

@@ -4,12 +4,42 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Mapping
-from dataclasses import dataclass
+import re
+import uuid
+from collections import deque
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Literal, Protocol, cast
 
 from config.profile import MachineProfile
-from core.state_machine import AXES, AxisName, MachineState, RejectionReason, check_command
+from core.state_machine import (
+    AXES,
+    AxisName,
+    MachineState,
+    ProgramState,
+    RejectionReason,
+    check_command,
+)
+
+
+@dataclass(frozen=True)
+class ProgramDefinition:
+    """Aufgelöste, gespeicherte Programmdatei für den Laufzeitadapter.
+
+    Die Auflösung des sicheren Dateinamens bleibt außerhalb des Command-Kerns.
+    Dadurch kennt dieser keine Speicherdetails und erhält nur den bereits
+    autorisierten absoluten Programmpfad.
+    """
+
+    name: str
+    path: Path
+    total_lines: int
+
+
+ProgramResolver = Callable[[str], ProgramDefinition]
 
 
 class MachineControl(Protocol):
@@ -60,6 +90,24 @@ class MachineControl(Protocol):
     def set_override(self, target: str, value: float) -> None:
         """Setze einen Override in Prozent."""
 
+    def program_load(self, name: str, path: Path, total_lines: int) -> None:
+        """Öffne ein bereits sicher aufgelöstes Programm ohne es zu starten."""
+
+    def program_start(self, single_block: bool) -> None:
+        """Starte das geladene Programm im normalen oder Einzelsatzbetrieb."""
+
+    def program_pause(self) -> None:
+        """Halte einen laufenden Programmlauf an."""
+
+    def program_resume(self, single_block: bool) -> None:
+        """Setze einen angehaltenen Programmlauf fort."""
+
+    def program_stop(self) -> None:
+        """Brich einen möglichen Programmlauf sicher ab."""
+
+    def program_set_single_block(self, enabled: bool) -> None:
+        """Setze den service-eigenen Einzelsatzmodus für den nächsten Schritt."""
+
     def drain_error_messages(self) -> list[str]:
         """Lies konsumierende LinuxCNC-Fehlermeldungen genau einmal aus."""
 
@@ -72,18 +120,27 @@ class _ActiveJog:
     timeout_task: asyncio.Task[None]
 
 
+@dataclass(frozen=True)
+class _ProgramRun:
+    """Vom Service beobachteter Lauf, aus dem ein Abschlussereignis entsteht."""
+
+    definition: ProgramDefinition
+    has_been_active: bool = False
+
+
 class _InvalidCommandParametersError(ValueError):
     """Signalisiert eine defensive Parameterablehnung nach Schema-Validierung."""
 
 
 class MachineCommandService:
-    """Prüft und führt M2-Kommandos aus, einschließlich der Totmann-Regel."""
+    """Prüft und führt API-Kommandos samt Totmann- und Programmlaufregeln aus."""
 
     def __init__(
         self,
         control: MachineControl,
         profile: MachineProfile,
         continuous_jog_timeout_seconds: float = 1.0,
+        program_resolver: ProgramResolver | None = None,
     ) -> None:
         if continuous_jog_timeout_seconds <= 0 or not math.isfinite(continuous_jog_timeout_seconds):
             message = "continuous_jog_timeout_seconds must be a finite value greater than zero."
@@ -91,7 +148,13 @@ class MachineCommandService:
         self._control = control
         self._profile = profile
         self._continuous_jog_timeout_seconds = continuous_jog_timeout_seconds
+        self._program_resolver = program_resolver
         self._active_jogs: dict[AxisName, _ActiveJog] = {}
+        self._loaded_program: ProgramDefinition | None = None
+        self._single_block = False
+        self._fallback_preview_revision = 0
+        self._program_run: _ProgramRun | None = None
+        self._events: deque[dict[str, object]] = deque()
 
     @property
     def active_jog_axes(self) -> frozenset[AxisName]:
@@ -108,7 +171,7 @@ class MachineCommandService:
             return _rejected(_fallback_command_id(command), "invalid_params")
 
         try:
-            state = self._control.read_state()
+            state = self._state_with_loaded_program(self._control.read_state())
         except Exception:
             return _rejected(command_id, "internal_error")
         reason = check_command(action, state)
@@ -119,6 +182,8 @@ class MachineCommandService:
 
         try:
             response = await self._dispatch(action, params, state, client_id, command_id)
+        except FileNotFoundError:
+            return _rejected(command_id, "not_found")
         except _InvalidCommandParametersError:
             return _rejected(command_id, "invalid_params")
         except Exception:
@@ -134,19 +199,152 @@ class MachineCommandService:
         await self._stop_axes(owned_axes, suppress_errors=True)
 
     async def close(self) -> None:
-        """Stoppe bei einem Service-Shutdown alle kontinuierlichen Jogs."""
-        # SAFETY: Shutdown is equivalent to losing every jog owner.
+        """Stoppe bei einem Service-Shutdown Jogs und einen möglichen Programmlauf."""
+        # SAFETY: Shutdown is equivalent to losing every jog owner and program operator.
         await self._stop_axes(tuple(self._active_jogs), suppress_errors=True)
+        with suppress(Exception):
+            # SAFETY: The low-level abort prevents a detached service from leaving motion active.
+            self._control.program_stop()
+        self._program_run = None
 
     def drain_error_messages(self) -> list[str]:
-        """Reiche LinuxCNC-Fehlermeldungen an den Ereigniskanal weiter."""
-        return self._control.drain_error_messages()
+        """Reiche LinuxCNC-Fehler weiter und unterdrücke einen falschen Laufabschluss.
+
+        Der Ereignispoller ruft diese Methode vor :meth:`drain_events` auf. Ein
+        Fehler aus LinuxCNC beendet die laufende Beobachtung, denn ein
+        ``program_finished``-Ereignis wäre dann semantisch falsch.
+        """
+        messages = self._control.drain_error_messages()
+        if messages:
+            self._program_run = None
+        return messages
+
+    def drain_events(self) -> list[dict[str, object]]:
+        """Liefere einmalig Programmlauf-Ereignisse für den asynchronen API-Kanal.
+
+        Der Aufrufer pollt diese Methode zentral, damit mehrere WebSocket-Clients
+        keinen Programmlauf mehrfach als beendet melden können. LinuxCNC-Fehler
+        bleiben weiterhin über :meth:`drain_error_messages` separat konsumierbar.
+        """
+        self._observe_program_completion()
+        events = list(self._events)
+        self._events.clear()
+        return events
 
     def snapshot(self) -> dict[str, object]:
-        """Liefere Status und spiegele vom Service überwachte kontinuierliche Jogs."""
+        """Liefere Status samt Programmlauf und Vorschau-Revision.
+
+        Ein generischer Laufzeitadapter darf den Programmlauf erst mit dem
+        nächsten Statuspoll spiegeln. Der Command-Service hält deshalb die beim
+        Laden bekannten Metadaten stabil, ohne selbst einen Maschinenzustand zu
+        erfinden.
+        """
         snapshot = dict(self._control.snapshot())
         snapshot["busy"] = bool(snapshot.get("busy", False)) or bool(self._active_jogs)
+        snapshot["program"] = self._program_snapshot(snapshot.get("program"))
+        snapshot["preview_revision"] = self._preview_revision(snapshot)
         return snapshot
+
+    def _state_with_loaded_program(self, state: MachineState) -> MachineState:
+        """Ergänze die unmittelbar nach ``program.load`` bekannte Metadatenlage.
+
+        LinuxCNC bestätigt ``program_open`` asynchron. Bis der nächste Poll
+        dessen Dateinamen enthält, bleibt das gerade geladene Programm dennoch
+        für die Start-Prüfung sichtbar. Ein tatsächlich gemeldeter Lauf- oder
+        Pause-Zustand wird niemals überschrieben.
+        """
+        if self._loaded_program is None or state.program_state != "none":
+            return state
+        return replace(state, program_state="loaded")
+
+    def _resolve_program(self, requested_name: str) -> ProgramDefinition:
+        """Löse einen vertraglich validierten Namen über die optionale Speichergrenze auf."""
+        resolver = self._program_resolver
+        if resolver is None:
+            raise FileNotFoundError(requested_name)
+        definition = resolver(requested_name)
+        if not isinstance(definition, ProgramDefinition):
+            raise _InvalidCommandParametersError("program resolver returned an invalid definition")
+        if definition.name != requested_name or not _is_program_name(definition.name):
+            raise _InvalidCommandParametersError("program resolver returned a mismatching name")
+        if not isinstance(definition.path, Path):
+            raise _InvalidCommandParametersError("program resolver returned an invalid path")
+        if not _is_positive_integer(definition.total_lines):
+            raise _InvalidCommandParametersError("program resolver returned an invalid line count")
+        return definition
+
+    def _program_snapshot(self, raw_program: object) -> dict[str, object]:
+        """Normalisiere Programmdaten, die den v1-Statusvertrag erfüllen müssen."""
+        raw = dict(raw_program) if isinstance(raw_program, Mapping) else {}
+        loaded = self._loaded_program
+        raw_state = raw.get("state")
+        state: ProgramState
+        if raw_state in {"none", "loaded", "running", "paused"}:
+            state = cast(ProgramState, raw_state)
+        else:
+            state = "none"
+
+        raw_name = raw.get("name")
+        name = raw_name if _is_program_name(raw_name) else None
+        line = _program_line(raw.get("line"))
+        total_lines = _program_total_lines(raw.get("total_lines"))
+
+        if loaded is not None:
+            name = loaded.name
+            total_lines = loaded.total_lines
+            if state == "none":
+                state = "loaded"
+
+        if name is None:
+            state = "none"
+            line = None
+            total_lines = None
+
+        single_block = (
+            self._single_block if loaded is not None else bool(raw.get("single_block", False))
+        )
+        return {
+            "state": state,
+            "name": name,
+            "line": line,
+            "total_lines": total_lines,
+            "progress": _program_progress(line, total_lines),
+            "single_block": single_block,
+        }
+
+    def _preview_revision(self, snapshot: Mapping[str, object]) -> int:
+        """Bevorzuge Adapter-Revisionsnummern, sichere aber Fallbacks für Testdoubles."""
+        source_revision = snapshot.get("preview_revision")
+        if _is_non_negative_integer(source_revision):
+            self._fallback_preview_revision = max(
+                self._fallback_preview_revision, cast(int, source_revision)
+            )
+        return self._fallback_preview_revision
+
+    def _observe_program_completion(self) -> None:
+        """Erzeuge genau ein Ereignis nach einem tatsächlich beobachteten Programmlauf."""
+        run = self._program_run
+        if run is None:
+            return
+        try:
+            snapshot = self.snapshot()
+        except Exception:
+            return
+        program = snapshot.get("program")
+        if not isinstance(program, Mapping):
+            return
+        state = program.get("state")
+        if state in {"running", "paused"}:
+            if not run.has_been_active:
+                self._program_run = replace(run, has_been_active=True)
+            return
+        line = _program_line(program.get("line"))
+        total_lines = _program_total_lines(program.get("total_lines"))
+        has_reached_end = line is not None and total_lines is not None and line >= total_lines
+        if not run.has_been_active and not has_reached_end:
+            return
+        self._events.append(_program_finished_event(run.definition, line, total_lines))
+        self._program_run = None
 
     async def _dispatch(
         self,
@@ -161,6 +359,9 @@ class MachineCommandService:
         elif action == "machine.disable":
             # SAFETY: Stop registered continuous jogs before disabling the machine.
             await self._stop_axes(tuple(self._active_jogs), suppress_errors=True)
+            # SAFETY: Abort a program explicitly before removing machine enable.
+            self._control.program_stop()
+            self._program_run = None
             self._control.disable()
         elif action == "axis.home":
             target = _home_target(params)
@@ -202,13 +403,38 @@ class MachineCommandService:
             self._control.jog_increment(axis, direction, distance, velocity)
         elif action == "wcs.set_active":
             self._control.set_active_wcs(_wcs(params))
+            self._fallback_preview_revision += 1
         elif action == "wcs.zero_axis":
             self._control.zero_wcs_axis(_axis(params))
+            self._fallback_preview_revision += 1
         elif action == "mdi.execute":
             self._control.mdi_execute(_mdi_line(params))
         elif action == "override.set":
             target, value = _override_parameters(params)
             self._control.set_override(target, value)
+        elif action == "program.load":
+            definition = self._resolve_program(_program_name(params))
+            self._control.program_load(definition.name, definition.path, definition.total_lines)
+            self._loaded_program = definition
+            self._program_run = None
+            self._fallback_preview_revision += 1
+        elif action == "program.start":
+            if self._loaded_program is None:
+                return _rejected(command_id, "program_not_loaded")
+            self._control.program_start(self._single_block)
+            self._program_run = _ProgramRun(definition=self._loaded_program)
+        elif action == "program.pause":
+            self._control.program_pause()
+        elif action == "program.resume":
+            self._control.program_resume(self._single_block)
+        elif action == "program.stop":
+            # SAFETY: program.stop maps to the unconditional LinuxCNC abort path.
+            self._control.program_stop()
+            self._program_run = None
+        elif action == "program.set_single_block":
+            enabled = _single_block_enabled(params)
+            self._control.program_set_single_block(enabled)
+            self._single_block = enabled
         else:
             return _rejected(command_id, "not_found")
         return _accepted(command_id)
@@ -268,6 +494,8 @@ _REJECTION_MESSAGES: dict[RejectionReason, str] = {
     "wrong_mode": "Das Kommando ist im aktuellen Modus nicht zulässig.",
     "busy": "Die Maschine ist beschäftigt.",
     "limit_violation": "Die angeforderte Bewegung überschreitet den Verfahrweg oder die Dynamik.",
+    "program_not_loaded": "Es ist kein Programm geladen.",
+    "wrong_program_state": "Das Programm ist nicht im erforderlichen Zustand.",
     "invalid_params": "Die Kommando-Parameter sind ungültig.",
     "not_found": "Das Kommando ist nicht verfügbar.",
     "internal_error": "Das Kommando konnte nicht ausgeführt werden.",
@@ -275,8 +503,87 @@ _REJECTION_MESSAGES: dict[RejectionReason, str] = {
 
 
 _ACTIONS_BLOCKED_BY_CONTINUOUS_JOG = frozenset(
-    {"axis.home", "jog.increment", "wcs.set_active", "wcs.zero_axis", "mdi.execute"}
+    {
+        "axis.home",
+        "jog.increment",
+        "wcs.set_active",
+        "wcs.zero_axis",
+        "mdi.execute",
+        "program.load",
+        "program.start",
+        "program.pause",
+        "program.resume",
+        "program.set_single_block",
+    }
 )
+
+
+_PROGRAM_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+
+
+def _program_name(params: Mapping[str, object]) -> str:
+    value = params.get("name")
+    if _is_program_name(value):
+        return value
+    raise _InvalidCommandParametersError("name is missing or invalid")
+
+
+def _single_block_enabled(params: Mapping[str, object]) -> bool:
+    value = params.get("enabled")
+    if isinstance(value, bool):
+        return value
+    raise _InvalidCommandParametersError("enabled is missing or invalid")
+
+
+def _is_program_name(value: object) -> bool:
+    return isinstance(value, str) and _PROGRAM_NAME_PATTERN.fullmatch(value) is not None
+
+
+def _is_positive_integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _is_non_negative_integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _program_line(value: object) -> int | None:
+    return cast(int, value) if _is_positive_integer(value) else None
+
+
+def _program_total_lines(value: object) -> int | None:
+    return cast(int, value) if _is_positive_integer(value) else None
+
+
+def _program_progress(line: int | None, total_lines: int | None) -> float | None:
+    if line is None or total_lines is None:
+        return None
+    return min(max(line / total_lines, 0.0), 1.0)
+
+
+def _program_finished_event(
+    definition: ProgramDefinition,
+    line: int | None,
+    total_lines: int | None,
+) -> dict[str, object]:
+    """Erzeuge das genau definierte, nicht quittierbare Abschlussereignis."""
+    final_total = total_lines if total_lines is not None else definition.total_lines
+    final_line = line if line is not None else final_total
+    return {
+        "v": 1,
+        "type": "event",
+        "event_id": uuid.uuid4().hex,
+        "name": "program_finished",
+        "severity": "info",
+        "message": f"Programm „{definition.name}“ wurde beendet.",
+        "requires_ack": False,
+        "data": {
+            "program": definition.name,
+            "line": final_line,
+            "total_lines": final_total,
+        },
+        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+    }
 
 
 def _command_id(command: Mapping[str, object]) -> str:

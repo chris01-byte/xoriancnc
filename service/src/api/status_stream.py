@@ -1,20 +1,44 @@
-"""WebSocket-Auslieferung für Status, Kommandos und Fehlerereignisse."""
+"""Gemeinsamer HTTP- und WebSocket-Server für den XorianCNC-Service.
+
+Der WebSocket bleibt der alleinige Kanal für Zustände und Maschinenkommandos.
+Die HTTP-Ressourcen dienen ausschließlich der Programmablage und der vom
+Service erzeugten Vorschau. Beide Transportwege teilen bewusst einen Port,
+damit der Browser keine zweite Service-Adresse konfigurieren muss.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import json
+import math
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Protocol
 
-from websockets.asyncio.server import Server, ServerConnection, serve
-from websockets.exceptions import ConnectionClosed
+from aiohttp import WSMsgType, web
 
 from api.schemas import ApiSchemaValidator, SchemaValidationError
+
+MAX_PROGRAM_BYTES = 1_048_576
+DEFAULT_MAX_DEVIATION_MM = 0.05
+
+
+class PreviewProvider(Protocol):
+    """Erzeugt eine Vorschau aus bereits sicher aufgelöstem Programm und Kontext."""
+
+    def __call__(
+        self,
+        name: str,
+        path: Path,
+        *,
+        max_deviation_mm: float,
+    ) -> object | Awaitable[object]:
+        """Liefere ein Vorschau-Dokument synchron oder asynchron."""
 
 
 class StatusSource(Protocol):
@@ -40,24 +64,46 @@ class CommandHandler(Protocol):
         """Liefere konsumierende LinuxCNC-Fehlermeldungen genau einmal."""
 
 
+class ProgramStore(Protocol):
+    """Kleiner Adaptervertrag für die HTTP-Programmablage."""
+
+    def list(self) -> list[object]:
+        """Liefere beschreibende Programmdokumente in stabiler Reihenfolge."""
+
+    def put(self, name: str, text: str | bytes) -> object:
+        """Speichere ein Programm und liefere dessen Beschreibung."""
+
+    def read(self, name: str) -> str:
+        """Lies den unveränderten UTF-8-Programmtext."""
+
+    def path_for(self, name: str) -> Path:
+        """Gib den gesichert aufgelösten Speicherpfad zurück."""
+
+    def delete(self, name: str) -> None:
+        """Entferne ein gespeichertes Programm."""
+
+
 @dataclass(eq=False)
 class _ClientSession:
     """Pro Verbindung verwaltete Ausgabe-Synchronisation und anonyme Owner-id."""
 
-    websocket: ServerConnection
+    websocket: web.WebSocketResponse
     identifier: str
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     ready: bool = False
 
 
 class StatusWebSocketServer:
-    """Liefert Status und nimmt M2-Kommandos unter ``/ws`` entgegen."""
+    """Liefert Status/Kommandos unter ``/ws`` und Programme unter ``/api/v1``."""
 
     def __init__(
         self,
         source: StatusSource,
         schema_validator: ApiSchemaValidator,
         command_handler: CommandHandler | None = None,
+        *,
+        program_store: ProgramStore | None = None,
+        preview_provider: PreviewProvider | None = None,
         host: str = "0.0.0.0",
         port: int = 8400,
         rate_hz: float = 10.0,
@@ -72,11 +118,28 @@ class StatusWebSocketServer:
         self._source = source
         self._schema_validator = schema_validator
         self._command_handler = command_handler
+        self._program_store = program_store
+        self._preview_provider = preview_provider
         self._host = host
         self._port = port
         self._interval_seconds = 1.0 / rate_hz
         self._event_poll_interval_seconds = event_poll_interval_seconds
-        self._server: Server | None = None
+        self._application = web.Application(client_max_size=MAX_PROGRAM_BYTES)
+        self._application.add_routes(
+            [
+                web.get("/ws", self._handle_connection),
+                web.get("/api/v1/programs", self._list_programs),
+                # Der Platzhalter erfasst auch dekodierte Trennzeichen. Nur die
+                # Ablage validiert den Namen, sodass Escape-Versuche immer eine
+                # Vertragsfehlerantwort statt einer Router-404 erhalten.
+                web.get("/api/v1/programs/{name:.*}/preview", self._get_preview),
+                web.put("/api/v1/programs/{name:.*}", self._put_program),
+                web.get("/api/v1/programs/{name:.*}", self._get_program),
+                web.delete("/api/v1/programs/{name:.*}", self._delete_program),
+            ]
+        )
+        self._runner: web.AppRunner | None = None
+        self._site: web.TCPSite | None = None
         self._sessions: set[_ClientSession] = set()
         self._stopping = asyncio.Event()
         self._event_task: asyncio.Task[None] | None = None
@@ -84,23 +147,33 @@ class StatusWebSocketServer:
     @property
     def bound_port(self) -> int:
         """Gib den tatsächlich gebundenen Port zurück, auch bei Port 0 in Tests."""
-        if self._server is None or not self._server.sockets:
+        server = self._site._server if self._site is not None else None
+        if server is None or not server.sockets:
             message = "The status server is not running."
             raise RuntimeError(message)
-        socket_name = self._server.sockets[0].getsockname()
+        socket_name = server.sockets[0].getsockname()
         if not isinstance(socket_name, tuple) or len(socket_name) < 2:
             message = "Could not determine the status server port."
             raise RuntimeError(message)
         return int(socket_name[1])
 
     async def start(self) -> None:
-        """Binde den Vollduplex-Endpunkt an ``/ws``."""
-        if self._server is not None:
+        """Binde HTTP und Vollduplex-WebSocket an denselben Port."""
+        if self._runner is not None:
             return
         self._stopping.clear()
-        self._server = await serve(self._handle_connection, self._host, self._port)
+        runner = web.AppRunner(self._application, access_log=None)
+        await runner.setup()
+        site = web.TCPSite(runner, self._host, self._port)
+        try:
+            await site.start()
+        except Exception:
+            await runner.cleanup()
+            raise
+        self._runner = runner
+        self._site = site
         if self._command_handler is not None:
-            self._event_task = asyncio.create_task(self._publish_error_events())
+            self._event_task = asyncio.create_task(self._publish_events())
 
     async def close(self) -> None:
         """Stoppe Jogs, schließe WebSockets und beende den Server sauber."""
@@ -113,21 +186,24 @@ class StatusWebSocketServer:
         if sessions:
             await asyncio.gather(
                 *(
-                    session.websocket.close(code=1001, reason="Service is stopping")
+                    session.websocket.close(
+                        code=1001,
+                        message=b"Service is stopping",
+                    )
                     for session in sessions
                 ),
                 return_exceptions=True,
             )
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
-            self._server = None
+        self._sessions.clear()
+        runner = self._runner
+        self._site = None
+        self._runner = None
+        if runner is not None:
+            await runner.cleanup()
 
-    async def _handle_connection(self, websocket: ServerConnection) -> None:
-        if websocket.request.path != "/ws":
-            await websocket.close(code=1008, reason="Only /ws is available")
-            return
-
+    async def _handle_connection(self, request: web.Request) -> web.StreamResponse:
+        websocket = web.WebSocketResponse(autoping=True)
+        await websocket.prepare(request)
         session = _ClientSession(websocket=websocket, identifier=uuid.uuid4().hex)
         self._sessions.add(session)
         status_task: asyncio.Task[None] | None = None
@@ -138,15 +214,14 @@ class StatusWebSocketServer:
                 self._stream_status(session, previous_data, sequence=1)
             )
             await self._receive_commands(session)
-        except ConnectionClosed:
-            return
         except SchemaValidationError:
-            await websocket.close(code=1011, reason="Service produced an invalid message")
+            await websocket.close(code=1011, message=b"Service produced an invalid message")
         finally:
             await _cancel_task(status_task)
             if self._command_handler is not None:
                 await self._command_handler.client_disconnected(session.identifier)
             self._sessions.discard(session)
+        return websocket
 
     async def _send_initial_status(self, session: _ClientSession) -> dict[str, object]:
         current_data = self._source.snapshot()
@@ -168,7 +243,7 @@ class StatusWebSocketServer:
         sequence: int,
     ) -> None:
         try:
-            while not self._stopping.is_set():
+            while not self._stopping.is_set() and not session.websocket.closed:
                 try:
                     await asyncio.wait_for(self._stopping.wait(), timeout=self._interval_seconds)
                     continue
@@ -194,36 +269,38 @@ class StatusWebSocketServer:
                 await self._send_json(session, message)
                 previous_data = copy.deepcopy(current_data)
                 sequence += 1
-        except ConnectionClosed:
+        except (ConnectionError, asyncio.CancelledError):
             return
         except SchemaValidationError:
-            await session.websocket.close(code=1011, reason="Service produced an invalid status")
+            await session.websocket.close(code=1011, message=b"Service produced an invalid status")
 
     async def _receive_commands(self, session: _ClientSession) -> None:
-        async for payload in session.websocket:
-            if not isinstance(payload, str):
-                await session.websocket.close(code=1003, reason="Expected a JSON text frame")
-                return
-            try:
-                message = _parse_json(payload)
-            except ValueError:
-                await session.websocket.close(code=1003, reason="Expected a JSON object")
-                return
-            if not isinstance(message, Mapping):
-                await session.websocket.close(code=1008, reason="Expected a command object")
-                return
-            command_id = _valid_message_id(message)
-            if command_id is None:
-                await session.websocket.close(code=1008, reason="Command id is required")
-                return
-            try:
-                self._schema_validator.validate_command_request(message)
-            except SchemaValidationError:
-                await self._send_json(session, _invalid_params_response(command_id))
+        async for inbound in session.websocket:
+            if inbound.type is WSMsgType.TEXT:
+                try:
+                    message = _parse_json(inbound.data)
+                except ValueError:
+                    await session.websocket.close(code=1003, message=b"Expected a JSON object")
+                    return
+                if not isinstance(message, Mapping):
+                    await session.websocket.close(code=1008, message=b"Expected a command object")
+                    return
+                command_id = _valid_message_id(message)
+                if command_id is None:
+                    await session.websocket.close(code=1008, message=b"Command id is required")
+                    return
+                try:
+                    self._schema_validator.validate_command_request(message)
+                except SchemaValidationError:
+                    await self._send_json(session, _invalid_params_response(command_id))
+                    continue
+                response = await self._execute_command(message, session.identifier, command_id)
+                self._schema_validator.validate_command_response(response)
+                await self._send_json(session, response)
                 continue
-            response = await self._execute_command(message, session.identifier, command_id)
-            self._schema_validator.validate_command_response(response)
-            await self._send_json(session, response)
+            if inbound.type is WSMsgType.BINARY:
+                await session.websocket.close(code=1003, message=b"Expected a JSON text frame")
+            return
 
     async def _execute_command(
         self,
@@ -246,16 +323,11 @@ class StatusWebSocketServer:
                 "Das Kommando konnte nicht ausgeführt werden.",
             )
 
-    async def _publish_error_events(self) -> None:
+    async def _publish_events(self) -> None:
         if self._command_handler is None:
             return
         while not self._stopping.is_set():
-            try:
-                messages = self._command_handler.drain_error_messages()
-            except Exception:
-                messages = []
-            for message in messages:
-                event = _error_event(message)
+            for event in self._drain_events():
                 self._schema_validator.validate_event(event)
                 await self._broadcast(event)
             try:
@@ -264,6 +336,32 @@ class StatusWebSocketServer:
                 )
             except TimeoutError:
                 continue
+
+    def _drain_events(self) -> list[dict[str, object]]:
+        """Kombiniere neue Lebenszyklus-Ereignisse mit LinuxCNC-Fehlern.
+
+        ``drain_events`` kam erst mit M4 hinzu. Der Fallback hält die M3-
+        Schnittstelle für schlanke Testdoubles und externe Adapter kompatibel.
+        """
+        if self._command_handler is None:
+            return []
+        events: list[dict[str, object]] = []
+        # Fehler zuerst konsumieren: Der Command-Service kann damit einen
+        # abgebrochenen Lauf von `program_finished` unterscheiden.
+        try:
+            errors = self._command_handler.drain_error_messages()
+        except Exception:
+            errors = []
+        events.extend(_error_event(message) for message in errors)
+        drain_events = getattr(self._command_handler, "drain_events", None)
+        if callable(drain_events):
+            try:
+                drained = drain_events()
+            except Exception:
+                drained = []
+            if isinstance(drained, list):
+                events.extend(event for event in drained if isinstance(event, dict))
+        return events
 
     async def _broadcast(self, message: dict[str, object]) -> None:
         sessions = tuple(session for session in self._sessions if session.ready)
@@ -277,7 +375,199 @@ class StatusWebSocketServer:
     async def _send_json(self, session: _ClientSession, message: Mapping[str, object]) -> None:
         payload = json.dumps(message, allow_nan=False, separators=(",", ":"))
         async with session.send_lock:
-            await session.websocket.send(payload)
+            if not session.websocket.closed:
+                await session.websocket.send_str(payload)
+
+    async def _list_programs(self, request: web.Request) -> web.Response:
+        del request
+        store = self._require_program_store()
+        if isinstance(store, web.Response):
+            return store
+        try:
+            programs = [_descriptor_document(descriptor) for descriptor in store.list()]
+        except Exception as error:
+            return self._store_error_response(error)
+        document = {"v": 1, "programs": programs}
+        self._schema_validator.validate_program_list(document)
+        return web.json_response(document)
+
+    async def _put_program(self, request: web.Request) -> web.Response:
+        store = self._require_program_store()
+        if isinstance(store, web.Response):
+            return store
+        if request.content_type != "text/plain":
+            return self._http_error(
+                "invalid_params", "Der Upload muss text/plain; charset=utf-8 sein."
+            )
+        try:
+            body = await request.read()
+        except web.HTTPRequestEntityTooLarge:
+            return self._http_error(
+                "invalid_params", "Das Programm darf höchstens 1 MiB groß sein."
+            )
+        if len(body) > MAX_PROGRAM_BYTES:
+            return self._http_error(
+                "invalid_params", "Das Programm darf höchstens 1 MiB groß sein."
+            )
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            return self._http_error("invalid_params", "Das Programm muss gültiges UTF-8 sein.")
+        try:
+            descriptor = store.put(request.match_info["name"], text)
+        except Exception as error:
+            return self._store_error_response(error)
+        document = {"v": 1, "program": _descriptor_document(descriptor)}
+        self._schema_validator.validate_program_upload(document)
+        return web.json_response(document, status=201)
+
+    async def _get_program(self, request: web.Request) -> web.Response:
+        store = self._require_program_store()
+        if isinstance(store, web.Response):
+            return store
+        try:
+            text = store.read(request.match_info["name"])
+        except Exception as error:
+            return self._store_error_response(error)
+        return web.Response(text=text, content_type="text/plain", charset="utf-8")
+
+    async def _delete_program(self, request: web.Request) -> web.Response:
+        store = self._require_program_store()
+        if isinstance(store, web.Response):
+            return store
+        try:
+            store.delete(request.match_info["name"])
+        except Exception as error:
+            return self._store_error_response(error)
+        return web.Response(status=204)
+
+    async def _get_preview(self, request: web.Request) -> web.Response:
+        store = self._require_program_store()
+        if isinstance(store, web.Response):
+            return store
+        if self._preview_provider is None:
+            return self._http_error(
+                "internal_error", "Die Vorschau ist nicht verfügbar.", status=503
+            )
+        deviation = _preview_deviation(request)
+        if deviation is None:
+            return self._http_error(
+                "invalid_params",
+                "max_deviation_mm muss eine endliche Zahl größer als Null sein.",
+            )
+        name = request.match_info["name"]
+        try:
+            path = store.path_for(name)
+            document = self._preview_provider(name, path, max_deviation_mm=deviation)
+            if inspect.isawaitable(document):
+                document = await document
+            self._schema_validator.validate_preview(document)
+        except Exception as error:
+            return self._preview_error_response(error)
+        if not isinstance(document, Mapping):
+            return self._http_error(
+                "internal_error", "Die Vorschauantwort ist ungültig.", status=500
+            )
+        return web.json_response(dict(document))
+
+    def _require_program_store(self) -> ProgramStore | web.Response:
+        if self._program_store is None:
+            return self._http_error(
+                "internal_error", "Die Programmablage ist nicht verfügbar.", status=503
+            )
+        return self._program_store
+
+    def _store_error_response(self, error: Exception) -> web.Response:
+        reason = _contract_reason(error, fallback="internal_error")
+        if reason == "not_found":
+            status = 404
+            fallback = "Das angeforderte Programm wurde nicht gefunden."
+        elif reason == "invalid_params":
+            status = 400
+            fallback = "Der Programmname oder -inhalt ist ungültig."
+        else:
+            status = 500
+            reason = "internal_error"
+            fallback = "Die Programmablage konnte nicht verwendet werden."
+        return self._http_error(reason, _error_message(error, fallback), status=status)
+
+    def _preview_error_response(self, error: Exception) -> web.Response:
+        reason = _contract_reason(error, fallback="program_invalid")
+        if reason == "not_found":
+            return self._http_error(
+                "not_found", _error_message(error, "Das Programm wurde nicht gefunden."), status=404
+            )
+        if reason == "internal_error":
+            return self._http_error(
+                "internal_error",
+                _error_message(error, "Die Vorschau ist derzeit nicht verfügbar."),
+                status=500,
+            )
+        if reason not in {"invalid_params", "program_invalid"}:
+            reason = "program_invalid"
+        line = getattr(error, "line", None)
+        valid_line = line if isinstance(line, int) and line >= 1 else None
+        return self._http_error(
+            reason,
+            _error_message(error, "Das Programm konnte nicht für die Vorschau gelesen werden."),
+            status=422 if reason == "program_invalid" else 400,
+            line=valid_line,
+        )
+
+    def _http_error(
+        self,
+        reason: str,
+        message: str,
+        *,
+        status: int = 400,
+        line: int | None = None,
+    ) -> web.Response:
+        document: dict[str, object] = {"error": reason, "reason": reason, "message": message}
+        if line is not None:
+            document["line"] = line
+        self._schema_validator.validate_http_error(document)
+        return web.json_response(document, status=status)
+
+
+def _descriptor_document(descriptor: object) -> dict[str, object]:
+    as_document = getattr(descriptor, "as_document", None)
+    if callable(as_document):
+        document = as_document()
+        if isinstance(document, Mapping):
+            return dict(document)
+    if isinstance(descriptor, Mapping):
+        return dict(descriptor)
+    fields = ("name", "size_bytes", "modified_at")
+    document = {field: getattr(descriptor, field) for field in fields}
+    modified_at = document["modified_at"]
+    if isinstance(modified_at, datetime):
+        document["modified_at"] = modified_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return document
+
+
+def _preview_deviation(request: web.Request) -> float | None:
+    if set(request.query) - {"max_deviation_mm"}:
+        return None
+    raw_value = request.query.get("max_deviation_mm")
+    if raw_value is None:
+        return DEFAULT_MAX_DEVIATION_MM
+    try:
+        value = float(raw_value)
+    except ValueError:
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value
+
+
+def _contract_reason(error: Exception, *, fallback: str) -> str:
+    reason = getattr(error, "reason", None)
+    return reason if isinstance(reason, str) else fallback
+
+
+def _error_message(error: Exception, fallback: str) -> str:
+    message = str(error).strip()
+    return message or fallback
 
 
 def _changed_subtrees(
