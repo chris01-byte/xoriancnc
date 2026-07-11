@@ -70,6 +70,28 @@ geladenen Profils. `jog.increment` prüft den Zielpunkt vor dem Senden an
 LinuxCNC. Kontinuierliches Joggen wird beim Verbindungsabbruch seines Owners
 und nach dem konfigurierten Totmann-Timeout gestoppt.
 
+## Profilaktivierung
+
+Die Profilaktivierung ist bewusst **kein** WebSocket-Kommando, sondern ein
+kontrollierter Lebenszyklusvorgang des Machine-Service. Das Kandidatenprofil
+wird vollständig geprüft und die LinuxCNC-Laufzeit erst dann neu gestartet.
+Die Prüfung passiert vor jedem Stoppen der bisherigen Laufzeit:
+
+| Bedingung | Ergebnis |
+|---|---|
+| Maschine ist eingeschaltet (`machine_state: on`) | `wrong_mode` |
+| Laufende oder angehaltene Bearbeitung, Werkzeugwechsel oder anderweitig beschäftigt | `busy` |
+| Kandidatenprofil ist ungültig | `profile_invalid` mit Pfad, erwartetem und gefundenem Wert |
+| Maschine aus und Leerlauf | kontrollierter Neustart |
+
+Der Service erzeugt die Kandidatenkonfiguration vor dem Herunterfahren der
+aktiven Laufzeit. Scheitert der Start danach, startet er das zuvor aktive
+Profil erneut und meldet den Rollback im Aktivierungsergebnis. Während des
+Neustarts werden WebSocket-Verbindungen mit einem Service-Neustart-Code
+geschlossen; die Oberfläche verbindet sich anschließend wieder. Dies ist
+keine Bedienfreigabe und ersetzt weder Hardware-Not-Aus noch die
+Inbetriebnahmeprüfung.
+
 Während ein kontinuierlicher Jog aktiv ist, liefert der Service für
 `axis.home`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis` und
 `mdi.execute` zusätzlich `busy`. `jog.stop` und `machine.disable` bleiben

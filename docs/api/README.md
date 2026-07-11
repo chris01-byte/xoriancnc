@@ -38,18 +38,20 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /programs/{name}/preview?max_deviation_mm=0.05` | `200 application/json`, `preview.schema.json` | Vorschau-Geometrie eines gespeicherten Programms |
 | `GET /profiles` | `200 application/json`, `profile_list` | Profile mit Entwurfs- und Aktivstatus |
 | `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils |
-| `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern; unvollständige Entwürfe sind erlaubt |
+| `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern; unvollständige Entwürfe sind erlaubt, das aktive Profil ist schreibgeschützt |
 | `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Schema- und Semantikprüfung mit strukturierten Fehlern |
 | `POST /profiles/{name}/activate` | `200`, `profile_activation` | Vollständiges Profil kontrolliert aktivieren und LinuxCNC neu starten; bei Sicherheitsablehnung `409` |
 | `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect` für Simulator oder Mesa-Beobachtung |
 
-HTTP-Fehler haben immer die Form aus `program.schema.json#/$defs/http_error`:
-`{ "error": "<code>", "reason": "<code>", "message": "…", "line": <optional> }`.
-`reason` ist der maschinenlesbare Vertragswert; `error` führt denselben Wert
-für einfache HTTP-Clients. Ungültige Namen, Bodies und Query-Werte liefern
-`400`, fehlende Programme `404`, und Interpreter-/Syntaxfehler der Vorschau
-`422` mit einer deutschen Meldung sowie, falls verfügbar, der 1-basierten
-Zeilennummer.
+Programm-HTTP-Fehler haben die Form aus
+`program.schema.json#/$defs/http_error`: `{ "error": "<code>", "reason":
+"<code>", "message": "…", "line": <optional> }`. Profil-HTTP-Fehler
+folgen dagegen `profile_error` aus `profile-management.schema.json`:
+`{ "v": 1, "reason": "<code>", "message": "…" }`. `reason` ist jeweils
+der maschinenlesbare Vertragswert. Ungültige Namen, Bodies und Query-Werte
+liefern `400`, fehlende Programme oder Profile `404`, und
+Interpreter-/Syntaxfehler der Vorschau `422` mit einer deutschen Meldung
+sowie, falls verfügbar, der 1-basierten Zeilennummer.
 
 Regeln zur Vorschau (ADR-0006): Die Geometrie erzeugt ausschließlich der
 Service über den LinuxCNC-Interpreter im Vorschau-Modus — Bögen werden

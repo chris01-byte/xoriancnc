@@ -123,6 +123,11 @@ Not-Aus noch Spindelfreigabe.
 - Der Benutzer `xorian` besitzt wirksam `realtime`-/`dialout`-Rechte und
   LinuxCNC startet mit den erforderlichen Echtzeitgrenzen. Das ist keine
   automatische Realtime- oder Sicherheitsprüfung.
+- Die Konfigurationsansicht darf ein Mesa-Board nur als erreichbar erkennen.
+  Board-Variante, Firmwarestand, Pinbelegung und die tatsächliche Wirkung von
+  Endschaltern müssen am angeschlossenen Zielsystem gegen die vorgesehene
+  Hardware geprüft werden; eine positive Erkennung ist keine Freigabe für
+  Bewegung oder Produktion.
 - Danach die vollständige reale
   [`Hardware-Inbetriebnahme`](hardware-inbetriebnahme.md) durchführen,
   einschließlich Not-Aus, Endschaltern, Richtungen und Modbus bei stehender

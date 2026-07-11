@@ -1,0 +1,189 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type {
+  ControllerDetection,
+  ProfileActivation,
+  ProfileApi,
+  ProfileDescriptor,
+  ProfileValidation,
+} from '../src/api/profile-api';
+import type { CommandSender } from '../src/features/setup/use-continuous-jog';
+import { de } from '../src/i18n/de';
+import { ConfigurationView } from '../src/views/configuration-view';
+import { baseStatus } from './fixtures';
+
+const profileToml = `[machine]
+name = "Simulator"
+type = "mill"
+units = "mm"
+
+[controller]
+type = "sim"
+`;
+
+afterEach(cleanup);
+
+describe('ConfigurationView', () => {
+  it('blockiert den nächsten Assistentenschritt bei ungültigem Profilnamen', async () => {
+    const api = fakeApi();
+    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+
+    await screen.findByText('sim');
+    fireEvent.change(screen.getByLabelText(de.configuration.profileName), {
+      target: { value: '1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.next }));
+
+    expect(
+      await screen.findByText(new RegExp(de.configuration.invalid.replace('.', '\\.'))),
+    ).toBeInTheDocument();
+    expect(screen.getByText('1/6')).toBeInTheDocument();
+  });
+
+  it('zeigt den Diff im Expertenmodus vor der Aktivierung', async () => {
+    const api = fakeApi();
+    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+
+    await screen.findByText('sim');
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.expert }));
+    const editor = screen.getByRole('textbox', { name: de.configuration.expert });
+    fireEvent.change(editor, { target: { value: `${profileToml}# geaendert\n` } });
+
+    expect(screen.getByText(de.configuration.diff)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === 'PRE' && element.textContent?.includes('+ # geaendert') === true,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('fordert vor dem Richtungstest eine zusätzliche Bestätigung an', async () => {
+    const api = fakeApi();
+    const sendCommand = vi.fn<CommandSender>().mockImplementation(acceptedCommand);
+    render(<ConfigurationView api={api} sendCommand={sendCommand} status={baseStatus} />);
+
+    await screen.findByText('sim');
+    await activateDraft(api);
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.previous }));
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.previous }));
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.previous }));
+
+    fireEvent.click(screen.getByLabelText(de.configuration.estopReady));
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.directionTest }));
+    expect(
+      await screen.findByRole('dialog', { name: de.configuration.directionConfirmTitle }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.directionConfirm }));
+    await waitFor(() => {
+      expect(sendCommand).toHaveBeenCalledWith('override.set', { target: 'feed', value: 10 });
+      expect(sendCommand).toHaveBeenCalledWith('jog.increment', {
+        axis: 'x',
+        direction: 'plus',
+        distance_mm: 0.01,
+        velocity_mm_min: 50,
+      });
+    });
+  });
+
+  it('bietet einen gespeicherten Entwurf zum Wiedereinstieg an', async () => {
+    const api = fakeApi([
+      { name: 'sim', active: true, draft: false },
+      { name: 'draft-xyz', active: false, draft: true },
+    ]);
+    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+
+    expect(await screen.findByText('draft-xyz')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.resume }));
+
+    await waitFor(() => expect(api.read).toHaveBeenCalledWith('draft-xyz'));
+  });
+});
+
+async function activateDraft(api: ReturnType<typeof fakeApi>): Promise<void> {
+  fireEvent.click(screen.getByRole('button', { name: de.configuration.next }));
+  await screen.findByText('2/6');
+  fireEvent.click(screen.getByRole('button', { name: de.configuration.next }));
+  await screen.findByText('3/6');
+  fireEvent.click(screen.getByLabelText(de.configuration.axesChecked));
+  fireEvent.click(screen.getByRole('button', { name: de.configuration.next }));
+  await screen.findByText('4/6');
+  fireEvent.click(screen.getByRole('button', { name: de.configuration.next }));
+  await screen.findByText('5/6');
+  fireEvent.click(screen.getByRole('button', { name: de.configuration.next }));
+  await screen.findByText('6/6');
+  fireEvent.click(screen.getByRole('button', { name: de.configuration.validate }));
+  await screen.findByText(de.configuration.valid);
+  fireEvent.click(screen.getByRole('button', { name: de.configuration.apply }));
+  await waitFor(() => expect(api.activate).toHaveBeenCalled());
+  await screen.findByText(de.configuration.activationSuccess);
+}
+
+function fakeApi(initial: ProfileDescriptor[] = [{ name: 'sim', active: true, draft: false }]) {
+  let profiles = [...initial];
+  const toml = new Map<string, string>([
+    ['sim', profileToml],
+    ['draft-xyz', profileToml],
+  ]);
+  return {
+    list: vi.fn<ProfileApi['list']>().mockImplementation(async () => profiles),
+    read: vi
+      .fn<ProfileApi['read']>()
+      .mockImplementation(async (name) => toml.get(name) ?? profileToml),
+    save: vi.fn<ProfileApi['save']>().mockImplementation(async (name, content) => {
+      toml.set(name, content);
+      const descriptor = { name, active: false, draft: true };
+      profiles = [...profiles.filter((profile) => profile.name !== name), descriptor];
+      return descriptor;
+    }),
+    validate: vi.fn<ProfileApi['validate']>().mockImplementation(async (name) => valid(name)),
+    activate: vi.fn<ProfileApi['activate']>().mockImplementation(async (name) => {
+      profiles = profiles.map((profile) => ({
+        ...profile,
+        active: profile.name === name,
+        draft: profile.name === name ? false : profile.draft,
+      }));
+      return activated(name);
+    }),
+    detect: vi.fn<ProfileApi['detect']>().mockImplementation(async (name) => detected(name)),
+  } satisfies ProfileApi;
+}
+
+function valid(name: string): ProfileValidation {
+  return { name, valid: true, errors: [] };
+}
+
+function activated(name: string): ProfileActivation {
+  return {
+    name,
+    status: 'accepted',
+    message: 'neu gestartet',
+    active: true,
+    restarted: true,
+    rollback: false,
+  };
+}
+
+function detected(name: string): ControllerDetection {
+  return {
+    name,
+    controller: {
+      type: 'sim',
+      board: null,
+      reachable: true,
+      firmware: 'sim',
+      target_check: false,
+      message: 'Simulator erkannt.',
+    },
+  };
+}
+
+const acceptedCommand: CommandSender = () =>
+  Promise.resolve({
+    v: 1,
+    type: 'command.response',
+    id: 'configuration-test',
+    status: 'accepted',
+  });

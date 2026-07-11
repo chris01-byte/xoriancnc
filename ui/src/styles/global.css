@@ -989,6 +989,198 @@ select:focus-visible {
   font-weight: 700;
 }
 
+.configuration-view,
+.configuration-card,
+.configuration-fields,
+.configuration-summary,
+.configuration-test-step,
+.configuration-validation {
+  display: grid;
+  gap: 14px;
+}
+
+.configuration-card {
+  padding: 16px;
+  border: 1px solid #40515e;
+  border-radius: 6px;
+  background: #1d2933;
+}
+
+.configuration-card h2,
+.configuration-card h3,
+.configuration-card p {
+  margin: 0;
+}
+
+.configuration-profiles {
+  display: grid;
+  gap: 8px;
+}
+
+.configuration-profile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid #33434f;
+  border-radius: 5px;
+}
+
+.configuration-profile span {
+  padding: 3px 6px;
+  border-radius: 4px;
+  color: #b9f5d6;
+  background: #174b3b;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.configuration-profile .touch-button {
+  margin-left: auto;
+}
+
+.configuration-steps {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: configuration-step;
+}
+
+.configuration-steps li {
+  min-height: 48px;
+  padding: 7px;
+  border: 1px solid #40515e;
+  border-radius: 5px;
+  color: #aebdca;
+  font-size: 0.78rem;
+}
+
+.configuration-steps li[aria-current='step'] {
+  border-color: #80ccf8;
+  color: #edf6ff;
+  background: #27536b;
+  font-weight: 700;
+}
+
+.configuration-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.configuration-fields label,
+.configuration-fields > label {
+  display: grid;
+  gap: 5px;
+  color: #c9d7e1;
+}
+
+.configuration-fields input,
+.configuration-fields select,
+.configuration-expert textarea {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #587080;
+  border-radius: 6px;
+  color: #edf6ff;
+  background: #263744;
+}
+
+.configuration-expert textarea {
+  min-height: 350px;
+  resize: vertical;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  line-height: 1.45;
+}
+
+.configuration-check {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  color: #d2dde8;
+}
+
+.configuration-check input {
+  width: 22px;
+  height: 22px;
+  accent-color: #56b6f7;
+}
+
+.configuration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.configuration-message,
+.configuration-validation,
+.configuration-detection {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 4px solid #56b6f7;
+  background: #21313d;
+}
+
+.configuration-message--error,
+.configuration-validation {
+  border-left-color: #ff7f8b;
+  background: #452d34;
+}
+
+.configuration-validation ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.configuration-limits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.configuration-limit {
+  display: grid;
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid #40515e;
+  border-radius: 5px;
+}
+
+.configuration-limit > strong {
+  color: #7bd7ff;
+}
+
+.configuration-limit span {
+  padding: 4px;
+  border-radius: 3px;
+  color: #b9c8d4;
+  background: #303e49;
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.configuration-limit span[data-active='true'] {
+  color: #b9f5d6;
+  background: #174b3b;
+}
+
+.configuration-diff pre {
+  max-height: 300px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  color: #d2dde8;
+  background: #10161d;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  white-space: pre-wrap;
+}
+
 @media (max-width: 1100px) {
   .status-bar {
     grid-template-columns: 1fr;
@@ -1007,6 +1199,10 @@ select:focus-visible {
 
   .program-view__workspace {
     grid-template-columns: 1fr;
+  }
+
+  .configuration-steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -1029,6 +1225,12 @@ select:focus-visible {
   }
 
   .wcs-select {
+    grid-template-columns: 1fr;
+  }
+
+  .configuration-fields,
+  .configuration-limits,
+  .configuration-steps {
     grid-template-columns: 1fr;
   }
 }

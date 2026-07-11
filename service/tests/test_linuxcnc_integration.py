@@ -8,15 +8,19 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
+from aiohttp import ClientSession
 from websockets.asyncio.client import ClientConnection, connect
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
 from core.commands import MachineCommandService, ProgramDefinition
+from core.preview import PreviewService
+from core.profile_manager import ProfileManager, ProfileStore
 from core.program_store import ProgramNotFoundError, ProgramStore
 from core.simulator import SimulatorRuntime, linuxcnc_available
 from core.tool_table import ToolTableStore
+from xoriand.app import RuntimeSupervisor
 
 
 @pytest.mark.linuxcnc
@@ -38,6 +42,15 @@ def test_linuxcnc_milestone_4_program_lifecycle(repository_root: Path, tmp_path:
 def test_linuxcnc_milestone_5_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
     """Simulator: zwei M6-Anforderungen werden quittiert und enden in program_finished."""
     asyncio.run(_run_two_tool_program(repository_root, tmp_path))
+
+
+@pytest.mark.linuxcnc
+@pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
+def test_linuxcnc_milestone_9_profile_activation_restarts_the_stream(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Simulator: Profil aktivieren trennt den Stream und liefert danach wieder Status."""
+    asyncio.run(_run_profile_activation_restart(repository_root, tmp_path))
 
 
 async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
@@ -262,6 +275,50 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
     finally:
         await server.close()
         runtime.stop()
+
+
+async def _run_profile_activation_restart(repository_root: Path, tmp_path: Path) -> None:
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    profile_store = ProfileStore(tmp_path / "profiles")
+    profile_store.initialize(repository_root / "profiles" / "sim.toml")
+    program_store = ProgramStore(tmp_path / "programs")
+    supervisor = RuntimeSupervisor(
+        profile,
+        continuous_jog_timeout_seconds=2.0,
+        runtime_directory=tmp_path / "runtime",
+        program_store=program_store,
+        preview_service=PreviewService(schema_validator=ApiSchemaValidator()),
+    )
+    manager = ProfileManager(profile_store, supervisor)
+    server = StatusWebSocketServer(
+        supervisor,
+        ApiSchemaValidator(),
+        command_handler=supervisor,
+        profile_manager=manager,
+        host="127.0.0.1",
+        port=0,
+        rate_hz=10.0,
+    )
+    supervisor.set_reconnect_callback(server.reconnect_clients)
+    supervisor.start()
+    try:
+        await server.start()
+        websocket_url = f"ws://127.0.0.1:{server.bound_port}/ws"
+        async with connect(websocket_url) as websocket:
+            await _receive_status(websocket, {})
+            async with ClientSession() as session:
+                response = await session.post(
+                    f"http://127.0.0.1:{server.bound_port}/api/v1/profiles/sim/activate"
+                )
+                document = await response.json()
+            assert response.status == 200
+            ApiSchemaValidator().validate_profile_activation(document)
+            assert document["restarted"] is True
+        async with connect(websocket_url) as restarted_websocket:
+            state = await _receive_status(restarted_websocket, {})
+            assert state["link"]["linuxcnc"] == "connected"  # type: ignore[index]
+    finally:
+        await server.close()
 
 
 async def _send_accepted(
