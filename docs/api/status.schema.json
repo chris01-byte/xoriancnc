@@ -137,11 +137,21 @@
           "description": "Kuratiertes, reines Beobachtungsbild. false bedeutet nicht aktiv; fehlende physische Eingänge werden über warnings kenntlich gemacht.",
           "properties": {
             "limits": { "$ref": "#/$defs/limit_states" },
+            "probe": { "type": "boolean", "description": "Live-Zustand des konfigurierten Tastersignals; reine Beobachtung." },
+            "probe_configured": { "type": "boolean", "description": "Ob das aktive Profil einen vollständigen Tasterblock enthält; keine Bewegungsfreigabe." },
+            "toolsetter_configured": { "type": "boolean", "description": "Ob der aktive Tasterblock einen festen Messtaster enthält; keine Bewegungsfreigabe." },
+            "probe_parameters": {
+              "description": "Vom Service gelieferte, ausschließlich anzeigbare Profilwerte für geführte Antastdialoge.",
+              "anyOf": [
+                { "$ref": "#/$defs/probe_parameters" },
+                { "type": "null" }
+              ]
+            },
             "estop_feedback": { "type": "boolean" },
             "spindle_enable": { "type": "boolean" },
             "warnings": { "type": "array", "items": { "type": "string" } }
           },
-          "required": ["limits", "estop_feedback", "spindle_enable", "warnings"],
+          "required": ["limits", "probe", "probe_configured", "toolsetter_configured", "probe_parameters", "estop_feedback", "spindle_enable", "warnings"],
           "additionalProperties": false
         },
         "link": {
@@ -177,6 +187,18 @@
         "z": { "$ref": "#/$defs/axis_limit_states" }
       },
       "required": ["x", "y", "z"],
+      "additionalProperties": false
+    },
+    "probe_parameters": {
+      "type": "object",
+      "properties": {
+        "tip_diameter_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+        "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "retract_distance_mm": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "required": ["tip_diameter_mm", "fast_feed_mm_min", "fine_feed_mm_min", "max_search_distance_mm", "retract_distance_mm"],
       "additionalProperties": false
     }
   }

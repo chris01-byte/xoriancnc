@@ -41,6 +41,16 @@
   "additionalProperties": false,
   "allOf": [
     {
+      "if": { "properties": { "name": { "const": "probe_result" } }, "required": ["name"] },
+      "then": {
+        "properties": {
+          "requires_ack": { "const": false },
+          "data": { "$ref": "#/$defs/probe_result_data" }
+        },
+        "required": ["data"]
+      }
+    },
+    {
       "if": { "properties": { "name": { "const": "tool_change_request" } }, "required": ["name"] },
       "then": {
         "properties": {
@@ -80,6 +90,41 @@
     }
   ],
   "$defs": {
+    "probe_result_data": {
+      "type": "object",
+      "properties": {
+        "result_id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "kind": { "enum": ["edge", "corner", "bore", "tool_length"] },
+        "outcome": { "enum": ["measured", "aborted", "no_contact", "limit"] },
+        "position": { "$ref": "common.schema.json#/$defs/position" },
+        "result": {
+          "type": "object",
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" },
+            "z": { "type": "number" },
+            "length_mm": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "tip_diameter_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+            "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+            "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "retract_distance_mm": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "required": ["tip_diameter_mm", "fast_feed_mm_min", "fine_feed_mm_min", "max_search_distance_mm", "retract_distance_mm"],
+          "additionalProperties": false
+        },
+        "wcs": { "anyOf": [{ "$ref": "common.schema.json#/$defs/wcs" }, { "type": "null" }] },
+        "tool": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] }
+      },
+      "required": ["result_id", "kind", "outcome", "position", "result", "parameters", "wcs", "tool"],
+      "additionalProperties": false
+    },
     "spindle_drive_fault_data": {
       "type": "object",
       "properties": {
