@@ -5,7 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from config.profile import load_profile
-from core.simulator import generate_simulator_configuration
+from core.simulator import (
+    SimulatorRuntime,
+    generate_mesa_configuration,
+    generate_simulator_configuration,
+)
 
 
 def test_generates_byte_identical_configuration_for_the_same_profile(
@@ -25,3 +29,66 @@ def test_generates_byte_identical_configuration_for_the_same_profile(
     assert "HALFILE = LIB:basic_sim.tcl -no_use_hal_manualtoolchange" in ini
     assert "MAX_FORWARD_VELOCITY = 24000" in ini
     assert "setp J0_switch.home-pos -1" in first.hal_path.read_text(encoding="utf-8")
+
+
+def test_generates_deterministic_mesa_hal_with_limits_and_estop(
+    repository_root: Path,
+    tmp_path: Path,
+) -> None:
+    profile = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
+    first = generate_mesa_configuration(profile, tmp_path / "first")
+    second = generate_mesa_configuration(profile, tmp_path / "second")
+
+    assert first.ini_path.read_bytes() == second.ini_path.read_bytes()
+    assert first.hal_path.read_bytes() == second.hal_path.read_bytes()
+    hal = first.hal_path.read_text(encoding="utf-8")
+    assert (
+        'loadrt hm2_eth board_ip=192.168.1.121 config="num_stepgens=3 num_encoders=0 num_pwmgens=1"'
+        in hal
+    )
+    assert "net x-min-switch hm2_7i95.0.gpio.010.in => joint.0.neg-lim-sw-in" in hal
+    assert "net estop-feedback hm2_7i95.0.gpio.020.in-not => iocontrol.0.emc-enable-in" in hal
+    assert "setp hm2_7i95.0.gpio.000.is_output true" in hal
+    assert "setp hm2_7i95.0.gpio.000.out.is_output" not in hal
+    assert hal.rstrip().endswith("# verified custom machine addition")
+    assert first.warnings == ()
+
+
+def test_mesa_generator_warns_when_no_limits_are_configured(
+    repository_root: Path,
+    tmp_path: Path,
+) -> None:
+    source = (repository_root / "service/tests/fixtures/mesa-7i95.toml").read_text(encoding="utf-8")
+    no_limits = tmp_path / "no-limits.toml"
+    stripped: list[str] = []
+    in_limit_table = False
+    for line in source.splitlines():
+        if line.startswith("[axes.") and ".limits." in line:
+            in_limit_table = True
+            continue
+        if in_limit_table and line.startswith("["):
+            in_limit_table = False
+        if not in_limit_table:
+            stripped.append(line)
+    no_limits.write_text("\n".join(stripped) + "\n", encoding="utf-8")
+    # Empty limit tables are valid and intentionally trigger a visible warning.
+    profile = load_profile(no_limits)
+    generated = generate_mesa_configuration(profile, tmp_path / "output")
+
+    assert generated.warnings == (
+        "No limit switches are configured for axis X, Y, Z; its movement limits are not wired.",
+    )
+    assert "# WARNING: No limit switches" in generated.hal_path.read_text(encoding="utf-8")
+
+
+def test_simulator_diagnostics_marks_io_as_simulation(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    profile = load_profile(repository_root / "profiles/sim.toml")
+    runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
+
+    io, link = runtime._diagnostic_snapshot({"machine_state": "on", "spindle": {"direction": "cw"}})
+
+    assert io["estop_feedback"] is True
+    assert io["spindle_enable"] is True
+    assert link == {"service": "connected", "linuxcnc": "connected", "hostmot2": "sim"}

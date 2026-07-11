@@ -427,9 +427,166 @@ select:focus-visible {
 
 .execute-view,
 .program-view,
-.tools-view {
+.tools-view,
+.diagnostics-view {
   display: grid;
   gap: 16px;
+}
+
+.diagnostics-view {
+  display: grid;
+  gap: 16px;
+}
+
+.diagnostics-view__notice {
+  color: #ffdb99;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.diagnostics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(220px, 0.8fr);
+  gap: 16px;
+}
+
+.diagnostics-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #40515e;
+  border-radius: 6px;
+  background: #1d2933;
+}
+
+.diagnostics-card h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.diagnostics-axis-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.diagnostics-axis {
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid #33434f;
+  border-radius: 5px;
+}
+
+.diagnostics-axis > strong {
+  color: #7bd7ff;
+}
+
+.diagnostics-signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.signal-light {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  color: #c9d7e1;
+  font-size: 0.88rem;
+}
+
+.signal-light__dot {
+  width: 12px;
+  height: 12px;
+  border: 1px solid #6c7c88;
+  border-radius: 50%;
+  background: #53626d;
+}
+
+.signal-light[data-active='true'] .signal-light__dot {
+  border-color: #68dc9d;
+  background: #2dbf84;
+  box-shadow: 0 0 8px rgb(45 191 132 / 65%);
+}
+
+.diagnostics-warnings {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 10px 10px 28px;
+  border-left: 4px solid #ffba49;
+  color: #ffe2a9;
+  background: #3d3020;
+}
+
+.diagnostics-links {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.diagnostics-links > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.diagnostics-links dt {
+  color: #c9d7e1;
+}
+
+.diagnostics-links dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.diagnostics-link--connected,
+.diagnostics-link--sim {
+  color: #8ae8b6;
+}
+
+.diagnostics-link--disconnected,
+.diagnostics-link--error {
+  color: #ff9ca5;
+}
+
+.diagnostics-link--not_configured {
+  color: #b9c8d4;
+}
+
+.diagnostics-log__entries {
+  display: grid;
+  gap: 7px;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.diagnostics-log__entry {
+  display: grid;
+  grid-template-columns: minmax(165px, auto) minmax(0, 1fr);
+  gap: 10px;
+  padding: 9px;
+  border-left: 4px solid #56b6f7;
+  background: #21313d;
+}
+
+.diagnostics-log__entry--warning {
+  border-left-color: #ffba49;
+}
+
+.diagnostics-log__entry--error {
+  border-left-color: #ff7f8b;
+}
+
+.diagnostics-log__entry time {
+  color: #aebdca;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  font-size: 0.8rem;
 }
 
 .program-facts {

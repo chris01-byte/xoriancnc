@@ -20,11 +20,20 @@ from core.simulator import SimulatorRuntime, SimulatorRuntimeError, default_runt
 from core.tool_table import ToolTableError, ToolTableStore
 
 
-async def run_service(profile_path: Path, continuous_jog_timeout_seconds: float = 1.0) -> None:
+async def run_service(
+    profile_path: Path,
+    continuous_jog_timeout_seconds: float = 1.0,
+    runtime_directory: Path | None = None,
+) -> None:
     """Starte Simulator, Status-Stream und den validierten Kommando-Kanal."""
     profile = load_profile(profile_path)
-    tool_table_store = ToolTableStore(default_runtime_directory(profile))
-    runtime = SimulatorRuntime(profile, tool_table_store=tool_table_store)
+    selected_runtime_directory = runtime_directory or default_runtime_directory(profile)
+    tool_table_store = ToolTableStore(selected_runtime_directory)
+    runtime = SimulatorRuntime(
+        profile,
+        runtime_directory=selected_runtime_directory,
+        tool_table_store=tool_table_store,
+    )
     schema_validator = ApiSchemaValidator()
     program_store = ProgramStore()
     preview_service = PreviewService(schema_validator=schema_validator)
@@ -69,15 +78,50 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=1.0,
         help="Maximum continuous jog duration without a renewed jog.start (default: 1.0).",
     )
+    parser.add_argument(
+        "--generate-only",
+        action="store_true",
+        help="Generate INI/HAL files without starting LinuxCNC or accessing hardware.",
+    )
+    parser.add_argument(
+        "--runtime-directory",
+        type=Path,
+        help="Directory for generated runtime files (default: ~/.xoriancnc/runtime/<profile>).",
+    )
     arguments = parser.parse_args(argv)
     try:
-        asyncio.run(run_service(arguments.profile, arguments.jog_timeout_seconds))
+        if arguments.generate_only:
+            _generate_only(arguments.profile, arguments.runtime_directory)
+            return 0
+        asyncio.run(
+            run_service(
+                arguments.profile,
+                arguments.jog_timeout_seconds,
+                arguments.runtime_directory,
+            )
+        )
     except (ProfileValidationError, SimulatorRuntimeError, ToolTableError) as error:
         print(f"xoriand: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130
     return 0
+
+
+def _generate_only(profile_path: Path, runtime_directory: Path | None = None) -> None:
+    """Erzeuge überprüfbare Dateien, ohne LinuxCNC oder Mesa zu starten."""
+    profile = load_profile(profile_path)
+    selected_runtime_directory = runtime_directory or default_runtime_directory(profile)
+    tool_table_store = ToolTableStore(selected_runtime_directory)
+    generated = SimulatorRuntime(
+        profile,
+        runtime_directory=selected_runtime_directory,
+        tool_table_store=tool_table_store,
+    ).generate()
+    print(f"INI: {generated.ini_path}")
+    print(f"HAL: {generated.hal_path}")
+    for warning in generated.warnings:
+        print(f"WARNING: {warning}")
 
 
 def _positive_float(value: str) -> float:

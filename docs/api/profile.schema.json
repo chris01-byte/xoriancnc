@@ -135,7 +135,7 @@
     },
     "spindle_config": {
       "type": "object",
-      "properties": { "control": { "enum": ["sim", "analog"] }, "rpm_min": { "type": "number", "minimum": 0 }, "rpm_max": { "type": "number", "exclusiveMinimum": 0 } },
+      "properties": { "control": { "enum": ["sim", "analog"] }, "rpm_min": { "type": "number", "minimum": 0 }, "rpm_max": { "type": "number", "exclusiveMinimum": 0 }, "analog": { "$ref": "#/$defs/analog_spindle" } },
       "required": ["control", "rpm_min", "rpm_max"],
       "additionalProperties": false
     },
@@ -143,9 +143,15 @@
       "type": "object",
       "properties": {
         "control": { "const": "analog" }, "rpm_min": { "type": "number", "minimum": 0 }, "rpm_max": { "type": "number", "exclusiveMinimum": 0 },
-        "analog": { "type": "object", "properties": { "pwm_channel": { "type": "integer", "minimum": 0, "maximum": 31 }, "enable_gpio": { "type": "integer", "minimum": 0, "maximum": 255 }, "invert_enable": { "type": "boolean" } }, "required": ["pwm_channel", "enable_gpio", "invert_enable"], "additionalProperties": false }
+        "analog": { "$ref": "#/$defs/analog_spindle" }
       },
       "required": ["control", "rpm_min", "rpm_max", "analog"],
+      "additionalProperties": false
+    },
+    "analog_spindle": {
+      "type": "object",
+      "properties": { "pwm_channel": { "type": "integer", "minimum": 0, "maximum": 31 }, "enable_gpio": { "type": "integer", "minimum": 0, "maximum": 255 }, "invert_enable": { "type": "boolean" } },
+      "required": ["pwm_channel", "enable_gpio", "invert_enable"],
       "additionalProperties": false
     }
   }
