@@ -34,7 +34,10 @@
             "program.pause",
             "program.resume",
             "program.stop",
-            "program.set_single_block"
+            "program.set_single_block",
+            "tool.table.get",
+            "tool.table.update",
+            "event.ack"
           ]
         },
         "params": { "type": "object" }
@@ -105,6 +108,18 @@
         {
           "if": { "properties": { "action": { "const": "program.set_single_block" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.program.set_single_block" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "tool.table.get" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "tool.table.update" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.tool.table.update" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "event.ack" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.event.ack" } } }
         }
       ]
     },
@@ -219,6 +234,22 @@
       "type": "object",
       "properties": { "enabled": { "type": "boolean" } },
       "required": ["enabled"],
+      "additionalProperties": false
+    },
+    "params.tool.table.update": {
+      "type": "object",
+      "properties": {
+        "tools": { "$ref": "tool.schema.json#/$defs/tools" }
+      },
+      "required": ["tools"],
+      "additionalProperties": false
+    },
+    "params.event.ack": {
+      "type": "object",
+      "properties": {
+        "event_id": { "$ref": "common.schema.json#/$defs/message_id" }
+      },
+      "required": ["event_id"],
       "additionalProperties": false
     }
   }

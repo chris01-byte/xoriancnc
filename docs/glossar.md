@@ -38,6 +38,9 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Vorschau                 | `preview`           | Serverseitig berechnete Bahngeometrie (ADR-0006). |
 | WCS (Nullpunktsystem)    | `wcs`               | Werkstück-Koordinatensystem (G54–G59). |
 | Werkzeug                 | `tool`              | Eintrag der Werkzeugtabelle (Nummer, Länge, Radius). |
+| Werkzeugart              | `tool_type`         | Geschlossener technischer Typ eines Werkzeugs. |
+| Werkzeugtabelle          | `tool_table`        | Persistenter, vom Service verantworteter Satz von Werkzeugen und Taschen. |
+| Werkzeugwechsel          | `tool_change`       | Angehaltener M6-Ablauf bis zur ausdrücklichen Quittierung. |
 | Werkzeuglängenkorrektur  | `tool_length_offset`| Kompensation der Werkzeuglänge (G43). |
 | Werkzeugwechsler (ATC)   | `atc`               | Automatischer Werkzeugwechsler; Magazinplätze in der Werkzeugtabelle. |
 | Zustandsmaschine         | `state machine`     | Verbindliche Zulässigkeitsprüfung im Service. |

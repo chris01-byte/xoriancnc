@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "event.schema.json",
   "title": "XorianCNC events (v1, draft)",
-  "description": "Service→UI, asynchron und getrennt vom Status-Stream. Meilenstein 2 sendet ausschließlich nicht quittierbare error-Ereignisse (requires_ack=false). Weitere Ereignis- und Quittierungsabläufe bleiben für spätere Meilensteine reserviert.",
+  "description": "Service→UI, asynchron und getrennt vom Status-Stream. Werkzeugwechsel werden erst nach event.ack fortgesetzt; Fehler bleiben nicht quittierbar.",
   "type": "object",
   "properties": {
     "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
@@ -14,6 +14,7 @@
         "warning",
         "info",
         "tool_change_request",
+        "tool_table_changed",
         "probe_result",
         "program_complete",
         "program_finished"
@@ -27,7 +28,7 @@
     "requires_ack": { "type": "boolean" },
     "data": {
       "type": "object",
-      "description": "Ereignisspezifisch, z. B. { \"tool_number\": 4 } bei tool_change_request oder Antast-Koordinaten bei probe_result."
+      "description": "Ereignisspezifische Daten aus dem jeweiligen Vertrag."
     },
     "timestamp": {
       "type": "string",
@@ -38,6 +39,26 @@
   "required": ["v", "type", "event_id", "name", "severity", "message", "requires_ack", "timestamp"],
   "additionalProperties": false,
   "allOf": [
+    {
+      "if": { "properties": { "name": { "const": "tool_change_request" } }, "required": ["name"] },
+      "then": {
+        "properties": {
+          "requires_ack": { "const": true },
+          "data": { "$ref": "tool.schema.json#/$defs/tool_change_request_data" }
+        },
+        "required": ["data"]
+      }
+    },
+    {
+      "if": { "properties": { "name": { "const": "tool_table_changed" } }, "required": ["name"] },
+      "then": {
+        "properties": {
+          "requires_ack": { "const": false },
+          "data": { "$ref": "tool.schema.json#/$defs/tool_table_changed_data" }
+        },
+        "required": ["data"]
+      }
+    },
     {
       "if": { "properties": { "name": { "const": "program_finished" } }, "required": ["name"] },
       "then": {
