@@ -11,7 +11,7 @@ export const baseStatus: StatusData = {
     dtg: { x: 0, y: 0, z: 0 },
   },
   active_wcs: 'g54',
-  tool: { number: 1, length_offset_active: false },
+  tool: { number: 1, length_offset_active: false, length_offset_mm: 0 },
   overrides: { feed: 100, rapid: 100, spindle: 100 },
   spindle: { direction: 'stopped', rpm_set: 0, rpm_actual: null },
   program: {

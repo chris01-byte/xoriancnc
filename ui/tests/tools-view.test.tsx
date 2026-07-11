@@ -1,0 +1,102 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { CommandSender } from '../src/features/setup/use-continuous-jog';
+import { de } from '../src/i18n/de';
+import type { ToolEntry, ToolTable } from '../src/api/protocol';
+import { ToolsView } from '../src/views/tools-view';
+import { baseStatus } from './fixtures';
+
+const initialTool: ToolEntry = {
+  tool: 1,
+  pocket: 1,
+  type: 'end_mill',
+  length_mm: 12.5,
+  diameter_mm: 6,
+  comment: 'Schaftfräser 6 mm',
+};
+
+const initialTable: ToolTable = {
+  revision: 1,
+  tools: [initialTool],
+};
+
+afterEach(() => cleanup());
+
+describe('ToolsView', () => {
+  it('edits a tool through the service snapshot contract', async () => {
+    let table = structuredClone(initialTable);
+    const sendCommand = vi.fn<CommandSender>().mockImplementation((action, params) => {
+      if (action === 'tool.table.get') return accepted(table);
+      if (action === 'tool.table.update') {
+        table = { revision: table.revision + 1, tools: params.tools as typeof table.tools };
+        return accepted(table);
+      }
+      throw new Error(`unexpected action ${action}`);
+    });
+    render(<ToolsView events={[]} sendCommand={sendCommand} status={baseStatus} />);
+
+    await screen.findByText('Schaftfräser 6 mm');
+    fireEvent.click(screen.getByRole('button', { name: de.tools.edit }));
+    fireEvent.change(screen.getByLabelText(de.tools.diameter), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: de.tools.save }));
+
+    await waitFor(() => {
+      expect(sendCommand).toHaveBeenCalledWith('tool.table.update', {
+        tools: [expect.objectContaining({ tool: 1, diameter_mm: 8 })],
+      });
+    });
+    expect(screen.getByText('8')).toBeInTheDocument();
+  });
+
+  it('refreshes from the service after a tool_table_changed event', async () => {
+    let table = structuredClone(initialTable);
+    const sendCommand = vi.fn<CommandSender>().mockImplementation((action) => {
+      if (action === 'tool.table.get') return accepted(table);
+      throw new Error(`unexpected action ${action}`);
+    });
+    const rendered = render(
+      <ToolsView events={[]} sendCommand={sendCommand} status={baseStatus} />,
+    );
+    await screen.findByText('Schaftfräser 6 mm');
+    table = {
+      revision: 2,
+      tools: [{ ...initialTool, comment: 'Aktualisierter Fräser' }],
+    };
+
+    rendered.rerender(
+      <ToolsView
+        events={[
+          {
+            v: 1,
+            type: 'event',
+            event_id: 'tool-table-2',
+            name: 'tool_table_changed',
+            severity: 'info',
+            message: 'aktualisiert',
+            requires_ack: false,
+            data: { revision: 2 },
+            timestamp: '2026-07-11T10:00:00Z',
+          },
+        ]}
+        sendCommand={sendCommand}
+        status={baseStatus}
+      />,
+    );
+
+    await screen.findByText('Aktualisierter Fräser');
+    expect(sendCommand.mock.calls.filter(([action]) => action === 'tool.table.get')).toHaveLength(
+      2,
+    );
+  });
+});
+
+function accepted(data: ToolTable) {
+  return Promise.resolve({
+    v: 1 as const,
+    type: 'command.response' as const,
+    id: 'tool-table',
+    status: 'accepted' as const,
+    data: data as unknown as Record<string, unknown>,
+  });
+}

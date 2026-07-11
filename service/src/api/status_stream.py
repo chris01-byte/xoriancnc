@@ -209,6 +209,7 @@ class StatusWebSocketServer:
         status_task: asyncio.Task[None] | None = None
         try:
             previous_data = await self._send_initial_status(session)
+            await self._send_pending_events(session)
             session.ready = True
             status_task = asyncio.create_task(
                 self._stream_status(session, previous_data, sequence=1)
@@ -235,6 +236,22 @@ class StatusWebSocketServer:
         self._schema_validator.validate_status(message)
         await self._send_json(session, message)
         return copy.deepcopy(current_data)
+
+    async def _send_pending_events(self, session: _ClientSession) -> None:
+        """Liefere offene quittierbare Ereignisse auch nach einem UI-Reload erneut."""
+        handler = self._command_handler
+        pending_events = getattr(handler, "pending_events", None)
+        if not callable(pending_events):
+            return
+        try:
+            events = pending_events()
+        except Exception:
+            return
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            self._schema_validator.validate_event(event)
+            await self._send_json(session, event)
 
     async def _stream_status(
         self,

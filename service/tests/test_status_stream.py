@@ -34,7 +34,7 @@ class ChangingStatusSource:
                 "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
             },
             "active_wcs": "g54",
-            "tool": {"number": 0, "length_offset_active": False},
+            "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
             "spindle": {"direction": "stopped", "rpm_set": 0.0, "rpm_actual": None},
             "program": {

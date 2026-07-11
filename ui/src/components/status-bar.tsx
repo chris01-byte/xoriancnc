@@ -45,6 +45,14 @@ export function StatusBar({ availability, state, onOverride }: StatusBarProps) {
           value={status ? `T${status.tool.number}` : de.common.unknown}
         />
         <StatusFact
+          label={de.status.toolCorrection}
+          value={
+            status
+              ? `${status.tool.length_offset_mm.toLocaleString('de-DE')} mm`
+              : de.common.unknown
+          }
+        />
+        <StatusFact
           label={de.status.busy}
           value={status ? (status.busy ? de.status.busy : de.status.idle) : de.common.unknown}
         />

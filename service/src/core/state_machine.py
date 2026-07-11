@@ -14,7 +14,7 @@ from typing import Literal
 AxisName = Literal["x", "y", "z"]
 MachineMode = Literal["manual", "auto", "mdi"]
 MachinePowerState = Literal["estop", "off", "on"]
-ProgramState = Literal["none", "loaded", "running", "paused"]
+ProgramState = Literal["none", "loaded", "running", "paused", "tool_change"]
 RejectionReason = Literal[
     "estop_active",
     "not_enabled",
@@ -145,6 +145,17 @@ COMMAND_RULES: dict[str, CommandRule] = {
         allowed_modes=frozenset({"manual", "mdi"}),
         requires_idle=True,
         allowed_program_states=frozenset({"loaded"}),
+    ),
+    # Tool data is service-owned and can be inspected even while the machine is off.
+    "tool.table.get": CommandRule(allows_estop=True),
+    # Replacing the source table must never race a running interpreter.
+    "tool.table.update": CommandRule(allows_estop=True, requires_idle=True),
+    # SAFETY: Only the waiting M6 path may release LinuxCNC's tool-change handshake.
+    "event.ack": CommandRule(
+        requires_enabled=True,
+        requires_homed=True,
+        allowed_modes=frozenset({"auto", "mdi"}),
+        allowed_program_states=frozenset({"tool_change"}),
     ),
 }
 

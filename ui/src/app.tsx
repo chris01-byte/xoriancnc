@@ -4,6 +4,7 @@ import { DroPanel } from './components/dro-panel';
 import { EventPanel } from './components/event-panel';
 import { Navigation, type ViewId } from './components/navigation';
 import { StatusBar } from './components/status-bar';
+import { ToolChangeDialog } from './components/tool-change-dialog';
 import { de } from './i18n/de';
 import { createProgramApi } from './api/program-api';
 import {
@@ -18,6 +19,7 @@ import { PlaceholderView } from './views/placeholder-view';
 import { ExecuteView } from './views/execute-view';
 import { ProgramView } from './views/program-view';
 import { SetupView } from './views/setup-view';
+import { ToolsView } from './views/tools-view';
 
 /** Stellt den dauerhaften UI-Rahmen bereit und verbindet ihn mit dem Service. */
 export function App() {
@@ -74,12 +76,19 @@ export function App() {
               sendCommand={sendCommand}
               status={state.status}
             />
+          ) : activeView === 'tools' ? (
+            <ToolsView events={state.events} sendCommand={sendCommand} status={state.status} />
           ) : (
             <PlaceholderView view={activeView} />
           )}
         </div>
         <EventPanel onDismissCommandError={() => store.clearCommandError()} state={state} />
       </div>
+      <ToolChangeDialog
+        events={state.events}
+        onDismiss={(eventId) => store.dismissEvent(eventId)}
+        sendCommand={sendCommand}
+      />
     </main>
   );
 }

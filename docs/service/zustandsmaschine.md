@@ -19,7 +19,7 @@ ersetzen. Die Implementierung liegt in `service/src/core/state_machine.py`.
 | `on`, alle referenziert, `manual` oder `mdi`, geladen | `program.start` | Service wechselt nach `auto` und startet den Programmlauf. |
 | `on`, alle referenziert, `auto`, laufend | `program.pause` | Programmlauf wird angehalten. |
 | `on`, alle referenziert, `auto`, angehalten | `program.resume` | Programmlauf wird fortgesetzt. |
-| `on`, alle referenziert, `auto`, Werkzeugwechsel | `event.ack` | Quittiert ausschließlich die offene `tool_change_request` und setzt den M6-Ablauf fort. |
+| `on`, alle referenziert, `auto` oder `mdi`, Werkzeugwechsel | `event.ack` | Quittiert ausschließlich die offene `tool_change_request` und setzt den M6-Ablauf fort. |
 | beliebig | `program.stop` | Programmlauf wird sofort abgebrochen. |
 | `on`, alle referenziert, geladen, Leerlauf | `program.set_single_block` | Einzelsatz wird für den nächsten Lauf gesetzt. |
 | beliebig | `tool.table.get` | Liefert den revisionsnummerierten Werkzeugtabellen-Schnappschuss. |
@@ -53,7 +53,7 @@ beziehungsweise `limit_violation`.
 | `program.set_single_block` | nein | ja | ja | `manual`, `mdi` | `loaded` | ja |
 | `tool.table.get` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | nicht erforderlich |
 | `tool.table.update` | erlaubt | nicht erforderlich | nicht erforderlich | beliebig | beliebig | ja |
-| `event.ack` | nein | ja | ja | `auto` | `tool_change` | nein |
+| `event.ack` | nein | ja | ja | `auto`, `mdi` | `tool_change` | nein |
 
 `override.set` ist absichtlich während eines Programmlaufs erlaubt, weil es
 keine Achse direkt bewegt. `machine.disable`, `jog.stop` und `program.stop`
@@ -162,5 +162,6 @@ ist entweder `accepted` oder ein Ablehnungsgrund.
 | tool_table_update_idle | tool.table.update | no | no | no | manual | no | none | accepted |
 | tool_table_update_busy | tool.table.update | no | yes | yes | auto | yes | running | busy |
 | tool_ack_waiting | event.ack | no | yes | yes | auto | yes | tool_change | accepted |
+| tool_ack_waiting_mdi | event.ack | no | yes | yes | mdi | yes | tool_change | accepted |
 | tool_ack_wrong_state | event.ack | no | yes | yes | auto | yes | running | wrong_program_state |
 | program_stop_tool_change | program.stop | no | yes | yes | auto | yes | tool_change | accepted |

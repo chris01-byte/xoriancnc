@@ -23,6 +23,7 @@ from core.state_machine import (
     RejectionReason,
     check_command,
 )
+from core.tool_table import ToolDefinition, ToolTableError, ToolTableSnapshot, ToolTableStore
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,15 @@ class MachineControl(Protocol):
     def program_set_single_block(self, enabled: bool) -> None:
         """Setze den service-eigenen Einzelsatzmodus für den nächsten Schritt."""
 
+    def apply_tool_table(self, snapshot: ToolTableSnapshot) -> None:
+        """Übernimm eine bereits validierte Tabelle in LinuxCNC und die Vorschau."""
+
+    def pending_tool_change_number(self) -> int | None:
+        """Liefere die von LinuxCNC für M6 angeforderte Werkzeugnummer."""
+
+    def acknowledge_tool_change(self) -> None:
+        """Quittiere den genau einen wartenden LinuxCNC-Werkzeugwechsel."""
+
     def drain_error_messages(self) -> list[str]:
         """Lies konsumierende LinuxCNC-Fehlermeldungen genau einmal aus."""
 
@@ -128,6 +138,14 @@ class _ProgramRun:
     has_been_active: bool = False
 
 
+@dataclass(frozen=True)
+class _PendingToolChange:
+    """Service-eigenes, an genau eine M6-Anforderung gebundenes Ereignis."""
+
+    event_id: str
+    tool: ToolDefinition
+
+
 class _InvalidCommandParametersError(ValueError):
     """Signalisiert eine defensive Parameterablehnung nach Schema-Validierung."""
 
@@ -141,6 +159,7 @@ class MachineCommandService:
         profile: MachineProfile,
         continuous_jog_timeout_seconds: float = 1.0,
         program_resolver: ProgramResolver | None = None,
+        tool_table_store: ToolTableStore | None = None,
     ) -> None:
         if continuous_jog_timeout_seconds <= 0 or not math.isfinite(continuous_jog_timeout_seconds):
             message = "continuous_jog_timeout_seconds must be a finite value greater than zero."
@@ -149,11 +168,14 @@ class MachineCommandService:
         self._profile = profile
         self._continuous_jog_timeout_seconds = continuous_jog_timeout_seconds
         self._program_resolver = program_resolver
+        self._tool_table_store = tool_table_store
         self._active_jogs: dict[AxisName, _ActiveJog] = {}
         self._loaded_program: ProgramDefinition | None = None
         self._single_block = False
         self._fallback_preview_revision = 0
         self._program_run: _ProgramRun | None = None
+        self._pending_tool_change: _PendingToolChange | None = None
+        self._acknowledged_tool_change_number: int | None = None
         self._events: deque[dict[str, object]] = deque()
 
     @property
@@ -206,6 +228,7 @@ class MachineCommandService:
             # SAFETY: The low-level abort prevents a detached service from leaving motion active.
             self._control.program_stop()
         self._program_run = None
+        self._pending_tool_change = None
 
     def drain_error_messages(self) -> list[str]:
         """Reiche LinuxCNC-Fehler weiter und unterdrücke einen falschen Laufabschluss.
@@ -226,10 +249,16 @@ class MachineCommandService:
         keinen Programmlauf mehrfach als beendet melden können. LinuxCNC-Fehler
         bleiben weiterhin über :meth:`drain_error_messages` separat konsumierbar.
         """
+        self._observe_tool_change()
         self._observe_program_completion()
         events = list(self._events)
         self._events.clear()
         return events
+
+    def pending_events(self) -> list[dict[str, object]]:
+        """Gib aktuell quittierbare Ereignisse für neu verbundene Clients zurück."""
+        pending = self._pending_tool_change
+        return [_tool_change_event(pending)] if pending is not None else []
 
     def snapshot(self) -> dict[str, object]:
         """Liefere Status samt Programmlauf und Vorschau-Revision.
@@ -279,7 +308,7 @@ class MachineCommandService:
         loaded = self._loaded_program
         raw_state = raw.get("state")
         state: ProgramState
-        if raw_state in {"none", "loaded", "running", "paused"}:
+        if raw_state in {"none", "loaded", "running", "paused", "tool_change"}:
             state = cast(ProgramState, raw_state)
         else:
             state = "none"
@@ -295,7 +324,7 @@ class MachineCommandService:
             if state == "none":
                 state = "loaded"
 
-        if name is None:
+        if name is None and state != "tool_change":
             state = "none"
             line = None
             total_lines = None
@@ -334,7 +363,7 @@ class MachineCommandService:
         if not isinstance(program, Mapping):
             return
         state = program.get("state")
-        if state in {"running", "paused"}:
+        if state in {"running", "paused", "tool_change"}:
             if not run.has_been_active:
                 self._program_run = replace(run, has_been_active=True)
             return
@@ -345,6 +374,45 @@ class MachineCommandService:
             return
         self._events.append(_program_finished_event(run.definition, line, total_lines))
         self._program_run = None
+
+    def _observe_tool_change(self) -> None:
+        """Spiegle einen zentral beobachteten LinuxCNC-M6-Wartezustand als Event."""
+        try:
+            requested_number = self._control.pending_tool_change_number()
+        except Exception:
+            return
+        if requested_number is None:
+            self._acknowledged_tool_change_number = None
+            return
+        if requested_number == self._acknowledged_tool_change_number:
+            return
+        pending = self._pending_tool_change
+        if pending is not None and pending.tool.tool == requested_number:
+            return
+        table_store = self._tool_table_store
+        if table_store is None:
+            return
+        try:
+            tool = table_store.snapshot().by_tool(requested_number)
+        except ToolTableError:
+            # SAFETY: A damaged table must not leave an M6 handshake blocking the interpreter.
+            with suppress(Exception):
+                self._control.program_stop()
+            self._program_run = None
+            self._events.append(_error_event("Die Werkzeugtabelle konnte nicht gelesen werden."))
+            return
+        if tool is None:
+            # SAFETY: A program must not remain stuck at an unconfigured tool request.
+            with suppress(Exception):
+                self._control.program_stop()
+            self._program_run = None
+            self._events.append(
+                _error_event(f"Werkzeug T{requested_number} ist nicht in der Werkzeugtabelle.")
+            )
+            return
+        pending = _PendingToolChange(event_id=uuid.uuid4().hex, tool=tool)
+        self._pending_tool_change = pending
+        self._events.append(_tool_change_event(pending))
 
     async def _dispatch(
         self,
@@ -362,6 +430,7 @@ class MachineCommandService:
             # SAFETY: Abort a program explicitly before removing machine enable.
             self._control.program_stop()
             self._program_run = None
+            self._pending_tool_change = None
             self._control.disable()
         elif action == "axis.home":
             target = _home_target(params)
@@ -428,16 +497,49 @@ class MachineCommandService:
         elif action == "program.resume":
             self._control.program_resume(self._single_block)
         elif action == "program.stop":
-            # SAFETY: program.stop maps to the unconditional LinuxCNC abort path.
+            # SAFETY: program.stop must also cancel an open M6 acknowledgement path.
             self._control.program_stop()
             self._program_run = None
+            self._pending_tool_change = None
+            self._acknowledged_tool_change_number = None
         elif action == "program.set_single_block":
             enabled = _single_block_enabled(params)
             self._control.program_set_single_block(enabled)
             self._single_block = enabled
+        elif action == "tool.table.get":
+            table = self._tool_table_snapshot()
+            return _accepted(command_id, table.as_document())
+        elif action == "tool.table.update":
+            table_store = self._required_tool_table_store()
+            snapshot = table_store.replace(params.get("tools"))
+            self._control.apply_tool_table(snapshot)
+            self._events.append(_tool_table_changed_event(snapshot.revision))
+            return _accepted(command_id, snapshot.as_document())
+        elif action == "event.ack":
+            event_id = _event_id(params)
+            pending = self._pending_tool_change
+            if pending is None or pending.event_id != event_id:
+                return _rejected(command_id, "not_found")
+            # SAFETY: This is the only service path that releases a waiting M6.
+            self._control.acknowledge_tool_change()
+            self._pending_tool_change = None
+            self._acknowledged_tool_change_number = pending.tool.tool
         else:
             return _rejected(command_id, "not_found")
         return _accepted(command_id)
+
+    def _required_tool_table_store(self) -> ToolTableStore:
+        """Liefere die konfigurierte Tabelle oder eine kontrollierte Ablehnung."""
+        if self._tool_table_store is None:
+            raise FileNotFoundError("tool table store is not configured")
+        return self._tool_table_store
+
+    def _tool_table_snapshot(self) -> ToolTableSnapshot:
+        """Lies die Werkzeugtabelle mit einer einheitlichen Fehlerübersetzung."""
+        try:
+            return self._required_tool_table_store().snapshot()
+        except ToolTableError as error:
+            raise _InvalidCommandParametersError(str(error)) from error
 
     async def _stop_after_timeout(self, axis: AxisName, owner: str) -> None:
         try:
@@ -472,8 +574,17 @@ class MachineCommandService:
             raise first_error
 
 
-def _accepted(command_id: str) -> dict[str, object]:
-    return {"v": 1, "type": "command.response", "id": command_id, "status": "accepted"}
+def _accepted(command_id: str, data: Mapping[str, object] | None = None) -> dict[str, object]:
+    """Erzeuge eine positive, optional datentragende Kommandoantwort."""
+    response: dict[str, object] = {
+        "v": 1,
+        "type": "command.response",
+        "id": command_id,
+        "status": "accepted",
+    }
+    if data is not None:
+        response["data"] = dict(data)
+    return response
 
 
 def _rejected(command_id: str, reason: RejectionReason) -> dict[str, object]:
@@ -514,6 +625,7 @@ _ACTIONS_BLOCKED_BY_CONTINUOUS_JOG = frozenset(
         "program.pause",
         "program.resume",
         "program.set_single_block",
+        "tool.table.update",
     }
 )
 
@@ -533,6 +645,14 @@ def _single_block_enabled(params: Mapping[str, object]) -> bool:
     if isinstance(value, bool):
         return value
     raise _InvalidCommandParametersError("enabled is missing or invalid")
+
+
+def _event_id(params: Mapping[str, object]) -> str:
+    """Lese die schema-definierte Ereignis-ID einer Quittierung."""
+    value = params.get("event_id")
+    if isinstance(value, str) and 1 <= len(value) <= 64:
+        return value
+    raise _InvalidCommandParametersError("event_id is missing or invalid")
 
 
 def _is_program_name(value: object) -> bool:
@@ -582,6 +702,50 @@ def _program_finished_event(
             "line": final_line,
             "total_lines": final_total,
         },
+        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def _tool_change_event(pending: _PendingToolChange) -> dict[str, object]:
+    """Erzeuge das schema-definierte, quittierbare M6-Ereignis."""
+    return {
+        "v": 1,
+        "type": "event",
+        "event_id": pending.event_id,
+        "name": "tool_change_request",
+        "severity": "info",
+        "message": f"Werkzeug T{pending.tool.tool} einsetzen und Werkzeugwechsel quittieren.",
+        "requires_ack": True,
+        "data": pending.tool.as_document(),
+        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def _tool_table_changed_event(revision: int) -> dict[str, object]:
+    """Melde einen neuen Tabellenschnappschuss an alle verbundenen Clients."""
+    return {
+        "v": 1,
+        "type": "event",
+        "event_id": uuid.uuid4().hex,
+        "name": "tool_table_changed",
+        "severity": "info",
+        "message": "Die Werkzeugtabelle wurde aktualisiert.",
+        "requires_ack": False,
+        "data": {"revision": revision},
+        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def _error_event(message: str) -> dict[str, object]:
+    """Erzeuge einen nicht quittierbaren Service-Fehler für den Ereigniskanal."""
+    return {
+        "v": 1,
+        "type": "event",
+        "event_id": uuid.uuid4().hex,
+        "name": "error",
+        "severity": "error",
+        "message": message,
+        "requires_ack": False,
         "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
     }
 

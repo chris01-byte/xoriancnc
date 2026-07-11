@@ -16,6 +16,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -24,6 +25,7 @@ from typing import cast
 from config.profile import AxisProfile, MachineProfile
 from core.preview import PreviewContext
 from core.state_machine import AXES, AxisName, MachineMode, MachinePowerState, MachineState
+from core.tool_table import ToolTableSnapshot, ToolTableStore
 
 
 class SimulatorRuntimeError(RuntimeError):
@@ -70,6 +72,7 @@ def default_runtime_directory(profile: MachineProfile) -> Path:
 def generate_simulator_configuration(
     profile: MachineProfile,
     runtime_directory: Path,
+    tool_table: ToolTableSnapshot | None = None,
 ) -> GeneratedSimulatorConfiguration:
     """Erzeuge eine byte-deterministische INI-, HAL- und Werkzeugtabellen-Datei."""
     if profile.connection_driver != "sim":
@@ -87,7 +90,10 @@ def generate_simulator_configuration(
 
     ini_path.write_bytes(_render_ini(profile).encode("utf-8"))
     hal_path.write_bytes(_render_hal(profile).encode("utf-8"))
-    tool_table_path.write_bytes(_render_tool_table().encode("utf-8"))
+    rendered_tool_table = (
+        tool_table.as_linuxcnc_file() if tool_table is not None else _render_tool_table()
+    )
+    tool_table_path.write_bytes(rendered_tool_table.encode("utf-8"))
 
     return GeneratedSimulatorConfiguration(
         runtime_directory=output_directory,
@@ -106,6 +112,8 @@ class SimulatorRuntime:
         runtime_directory: Path | None = None,
         executable: str = "linuxcnc",
         startup_timeout_seconds: float = 15.0,
+        tool_table_store: ToolTableStore | None = None,
+        halcmd_executable: str = "halcmd",
     ) -> None:
         if startup_timeout_seconds <= 0:
             message = "startup_timeout_seconds must be greater than zero."
@@ -113,6 +121,12 @@ class SimulatorRuntime:
         self._profile = profile
         self._runtime_directory = runtime_directory or default_runtime_directory(profile)
         self._executable = executable
+        self._halcmd_executable = halcmd_executable
+        self._tool_table_snapshot = (
+            tool_table_store.snapshot()
+            if tool_table_store is not None
+            else ToolTableSnapshot(0, ())
+        )
         self._startup_timeout_seconds = startup_timeout_seconds
         self._generated: GeneratedSimulatorConfiguration | None = None
         self._process: subprocess.Popen[bytes] | None = None
@@ -123,7 +137,8 @@ class SimulatorRuntime:
         self._loaded_program: _LoadedProgram | None = None
         self._single_block = False
         self._preview_revision = 0
-        self._last_preview_context: tuple[str, int, bool] | None = None
+        self._last_preview_context: tuple[str, int, float] | None = None
+        self._tool_change_ack_pulsed = False
 
     @property
     def generated_configuration(self) -> GeneratedSimulatorConfiguration | None:
@@ -132,7 +147,11 @@ class SimulatorRuntime:
 
     def generate(self) -> GeneratedSimulatorConfiguration:
         """Generiere die Laufzeitdateien ohne den Simulator zu starten."""
-        self._generated = generate_simulator_configuration(self._profile, self._runtime_directory)
+        self._generated = generate_simulator_configuration(
+            self._profile,
+            self._runtime_directory,
+            self._tool_table_snapshot,
+        )
         return self._generated
 
     def start(self) -> None:
@@ -187,6 +206,10 @@ class SimulatorRuntime:
 
     def stop(self) -> None:
         """Beende den LinuxCNC-Prozess einschließlich seiner Prozessgruppe."""
+        if self._tool_change_ack_pulsed:
+            with suppress(SimulatorRuntimeError):
+                self._set_tool_changed_pin(False)
+            self._tool_change_ack_pulsed = False
         process = self._process
         self._process = None
         self._stat = None
@@ -241,7 +264,7 @@ class SimulatorRuntime:
             parameter_file=runtime_directory / "xoriancnc.var",
             wcs_offset_mm=(0.0, 0.0, 0.0),
             tool_length_offset_mm=(0.0, 0.0, 0.0),
-            tool_table=_preview_tool_table(_attribute(self._stat, "tool_table", ())),
+            tool_table=self._tool_table_snapshot.as_preview_tool_table(),
         )
 
     def read_state(self) -> MachineState:
@@ -451,12 +474,60 @@ class SimulatorRuntime:
     def program_stop(self) -> None:
         """Brich jede Interpreter- bzw. Programmausführung unverzüglich ab."""
         _interface, command = self._command_interface()
-        # SAFETY: LinuxCNC documents abort() as available irrespective of mode/state.
+        if self._tool_change_ack_pulsed:
+            with suppress(SimulatorRuntimeError):
+                self._set_tool_changed_pin(False)
+            self._tool_change_ack_pulsed = False
+        # SAFETY: Abort covers a running program and an M6 wait irrespective of mode/state.
         _call_command(command, "abort")
 
     def program_set_single_block(self, enabled: bool) -> None:
         """Merke die Einzelsatzwahl; LinuxCNC erhält sie als AUTO_STEP beim Start."""
         self._single_block = _boolean(enabled, "enabled")
+
+    def apply_tool_table(self, snapshot: ToolTableSnapshot) -> None:
+        """Schreibe einen Tabellenschnappschuss und lade ihn in LinuxCNC neu."""
+        if not isinstance(snapshot, ToolTableSnapshot):
+            message = "Tool table snapshot must be a ToolTableSnapshot."
+            raise SimulatorRuntimeError(message)
+        generated = self._generated or self.generate()
+        generated.tool_table_path.write_bytes(snapshot.as_linuxcnc_file().encode("utf-8"))
+        if self._command is not None:
+            # SAFETY: The state machine permits this reload only while the interpreter is idle.
+            _call_command(self._command, "load_tool_table")
+        self._tool_table_snapshot = snapshot
+        self._mark_preview_changed()
+
+    def pending_tool_change_number(self) -> int | None:
+        """Lies eine wartende, manuell zu quittierende M6-Anforderung aus LinuxCNC."""
+        if self._stat is None or self._interface is None:
+            message = "The simulator is not running."
+            raise SimulatorRuntimeError(message)
+        _poll_status(self._stat)
+        waiting = _integer(_attribute(self._stat, "interp_state", -1)) == _integer(
+            _attribute(self._interface, "INTERP_WAITING", -2)
+        )
+        requested_tool = _integer(_attribute(self._stat, "tool_prepped", 0))
+        if not waiting or requested_tool <= 0:
+            if self._tool_change_ack_pulsed:
+                self._set_tool_changed_pin(False)
+                self._tool_change_ack_pulsed = False
+            return None
+        return requested_tool
+
+    def acknowledge_tool_change(self) -> None:
+        """Pulsiere die LinuxCNC-HAL-Quittierung für den wartenden M6-Ablauf."""
+        if self.pending_tool_change_number() is None:
+            message = "No LinuxCNC tool change is waiting."
+            raise SimulatorRuntimeError(message)
+        if self._tool_change_ack_pulsed:
+            # A fast two-tool program can reach the next M6 before a poll saw
+            # the idle interval. Restore a rising edge for that new handshake.
+            self._set_tool_changed_pin(False)
+            self._tool_change_ack_pulsed = False
+        # SAFETY: This pin is pulsed only after CommandService accepted the matching event_id.
+        self._set_tool_changed_pin(True)
+        self._tool_change_ack_pulsed = True
 
     def drain_error_messages(self) -> list[str]:
         """Lies alle wartenden LinuxCNC-Fehlermeldungen aus dem NML-Kanal."""
@@ -485,6 +556,26 @@ class SimulatorRuntime:
             message = "The simulator is not running."
             raise SimulatorRuntimeError(message)
         return self._interface, self._command
+
+    def _set_tool_changed_pin(self, active: bool) -> None:
+        """Setze den unverdrahteten Simulator-Handshake-Pin über ``halcmd``."""
+        executable = shutil.which(self._halcmd_executable)
+        if executable is None:
+            message = "halcmd executable not found for the LinuxCNC tool-change handshake."
+            raise SimulatorUnavailableError(message)
+        value = "TRUE" if active else "FALSE"
+        try:
+            subprocess.run(
+                [executable, "setp", "iocontrol.0.tool-changed", value],
+                check=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2.0,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            message = "LinuxCNC tool-change acknowledgement could not be set."
+            raise SimulatorRuntimeError(message) from error
 
     def _mark_preview_changed(self) -> None:
         """Erhöhe die Vorschau-Revision nach einer service-initiierten Kontextänderung."""
@@ -809,6 +900,7 @@ def _status_snapshot(
         "tool": {
             "number": max(0, _integer(_attribute(stat, "tool_in_spindle", 0))),
             "length_offset_active": not math.isclose(tool_offset[2], 0.0, abs_tol=1e-9),
+            "length_offset_mm": tool_offset[2],
         },
         "overrides": {
             "feed": _percentage(_number(_attribute(stat, "feedrate", 1.0)), 200.0),
@@ -958,10 +1050,13 @@ def _program(
 
 
 def _program_state(interface: ModuleType, stat: object, program_name: str | None) -> str:
-    """Mappe die LinuxCNC-Interpreterzustände auf die vier v1-Programmzustände."""
+    """Mappe LinuxCNC-Interpreterzustände einschließlich wartendem M6 auf v1."""
+    interpreter_state = _integer(_attribute(stat, "interp_state", -1))
+    waiting_state = _integer(_attribute(interface, "INTERP_WAITING", -3))
+    if interpreter_state == waiting_state and _integer(_attribute(stat, "tool_prepped", 0)) > 0:
+        return "tool_change"
     if program_name is None:
         return "none"
-    interpreter_state = _integer(_attribute(stat, "interp_state", -1))
     if interpreter_state == _integer(_attribute(interface, "INTERP_READING", -2)):
         return "running"
     paused_states = {
@@ -1030,17 +1125,19 @@ def _boolean(value: object, name: str) -> bool:
     raise SimulatorRuntimeError(message)
 
 
-def _preview_context(snapshot: Mapping[str, object]) -> tuple[str, int, bool] | None:
+def _preview_context(snapshot: Mapping[str, object]) -> tuple[str, int, float] | None:
     """Extrahiere die Vorschau-relevanten WCS- und Werkzeugdaten aus einem Status."""
     active_wcs = snapshot.get("active_wcs")
     tool = snapshot.get("tool")
     if not isinstance(active_wcs, str) or not isinstance(tool, Mapping):
         return None
     number = tool.get("number")
-    length_offset_active = tool.get("length_offset_active")
-    if not _positive_or_zero_integer(number) or not isinstance(length_offset_active, bool):
+    length_offset_mm = tool.get("length_offset_mm")
+    if not _positive_or_zero_integer(number):
         return None
-    return active_wcs, cast(int, number), length_offset_active
+    if isinstance(length_offset_mm, bool) or not isinstance(length_offset_mm, (int, float)):
+        return None
+    return active_wcs, cast(int, number), float(length_offset_mm)
 
 
 def _preview_tool_table(value: object) -> dict[int, tuple[object, ...]]:

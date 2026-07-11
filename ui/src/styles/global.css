@@ -426,7 +426,8 @@ select:focus-visible {
 }
 
 .execute-view,
-.program-view {
+.program-view,
+.tools-view {
   display: grid;
   gap: 16px;
 }
@@ -464,7 +465,8 @@ select:focus-visible {
 .execute-controls,
 .program-file-list,
 .program-source,
-.mdi-panel {
+.mdi-panel,
+.tools-table-wrapper {
   border: 1px solid #40515e;
   border-radius: 6px;
   background: #1d2933;
@@ -716,6 +718,86 @@ select:focus-visible {
 .confirm-dialog h2,
 .confirm-dialog p {
   margin: 0;
+}
+
+.tools-view__active {
+  margin: 4px 0 0;
+  color: #b9c8d4;
+}
+
+.tools-table-wrapper {
+  overflow: auto;
+}
+
+.tools-table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+}
+
+.tools-table th,
+.tools-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #40515e;
+  text-align: left;
+}
+
+.tools-table th {
+  color: #aebdca;
+  font-size: 0.78rem;
+}
+
+.tools-table__active {
+  background: #294f44;
+}
+
+.tools-table__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.tool-editor {
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+}
+
+.tool-editor label {
+  display: grid;
+  gap: 4px;
+  color: #c9d7e1;
+}
+
+.tool-editor input,
+.tool-editor select {
+  width: 100%;
+  padding: 0 10px;
+  border: 1px solid #587080;
+  border-radius: 6px;
+  color: #edf6ff;
+  background: #263744;
+}
+
+.tool-change-dialog__facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+  margin: 0;
+}
+
+.tool-change-dialog__facts div {
+  min-width: 0;
+}
+
+.tool-change-dialog__facts dt,
+.tool-change-dialog__hint {
+  color: #aebdca;
+  font-size: 0.82rem;
+}
+
+.tool-change-dialog__facts dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  font-weight: 700;
 }
 
 @media (max-width: 1100px) {

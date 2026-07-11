@@ -14,7 +14,8 @@ from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
 from core.commands import MachineCommandService, ProgramDefinition
-from tests.fakes import FakeMachineControl
+from core.tool_table import ToolTableStore
+from tests.fakes import FakeMachineControl, machine_state
 
 
 class StaticStatusSource:
@@ -32,7 +33,7 @@ class StaticStatusSource:
                 "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
             },
             "active_wcs": "g54",
-            "tool": {"number": 0, "length_offset_active": False},
+            "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
             "spindle": {"direction": "stopped", "rpm_set": 0.0, "rpm_actual": None},
             "program": {
@@ -83,6 +84,13 @@ def test_websocket_broadcasts_program_finished_once(repository_root: Path, tmp_p
     """Der zentrale Ereignispoller verteilt den Abschluss eines Programmlaufs an Clients."""
     control = FakeMachineControl()
     asyncio.run(_program_finished_round_trip(repository_root, tmp_path, control))
+
+
+def test_websocket_replays_an_open_tool_change_after_a_client_reload(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Ein offenes M6-Ereignis wird beim frischen Vollstatus erneut an die UI geliefert."""
+    asyncio.run(_tool_change_replay_round_trip(repository_root, tmp_path))
 
 
 async def _valid_command_round_trip(repository_root: Path, control: FakeMachineControl) -> None:
@@ -238,6 +246,54 @@ async def _program_finished_round_trip(
             ApiSchemaValidator().validate_event(event)
             assert event["name"] == "program_finished"
             assert event["data"] == {"program": "nut.ngc", "line": 3, "total_lines": 3}
+    finally:
+        await server.close()
+
+
+async def _tool_change_replay_round_trip(repository_root: Path, tmp_path: Path) -> None:
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    control = FakeMachineControl(machine_state(mode="auto", busy=True, program_state="tool_change"))
+    control.pending_tool_number = 1
+    tool_store = ToolTableStore(tmp_path / "runtime")
+    tool_store.replace(
+        [
+            {
+                "tool": 1,
+                "pocket": 1,
+                "type": "end_mill",
+                "length_mm": 12.5,
+                "diameter_mm": 6.0,
+                "comment": "Schaftfräser 6 mm",
+            }
+        ]
+    )
+    commands = MachineCommandService(control, profile, tool_table_store=tool_store)
+    commands.drain_events()
+    server = StatusWebSocketServer(
+        commands,
+        ApiSchemaValidator(),
+        command_handler=commands,
+        host="127.0.0.1",
+        port=0,
+        rate_hz=20.0,
+        event_poll_interval_seconds=0.01,
+    )
+    await server.start()
+    try:
+        async with connect(_url(server)) as websocket:
+            await _receive_type(websocket, "status")
+            event = await _receive_type(websocket, "event")
+            ApiSchemaValidator().validate_event(event)
+            assert event["name"] == "tool_change_request"
+            assert event["requires_ack"] is True
+            assert event["data"] == {
+                "tool": 1,
+                "pocket": 1,
+                "type": "end_mill",
+                "length_mm": 12.5,
+                "diameter_mm": 6.0,
+                "comment": "Schaftfräser 6 mm",
+            }
     finally:
         await server.close()
 

@@ -44,6 +44,10 @@ class ApiSchemaValidator:
         """Validiere ein asynchrones Service-zu-UI-Ereignis."""
         self._validate(document, "event.schema.json")
 
+    def validate_tool_table(self, document: object) -> None:
+        """Validiere einen revisionsnummerierten Werkzeugtabellen-Schnappschuss."""
+        self._validate_definition(document, "tool.schema.json", "tool_table")
+
     def validate_preview(self, document: object) -> None:
         """Validiere eine serverseitig erzeugte Vorschau-Geometrie."""
         self._validate(document, "preview.schema.json")

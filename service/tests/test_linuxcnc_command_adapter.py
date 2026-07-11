@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from config.profile import load_profile
 from core.simulator import GeneratedSimulatorConfiguration, SimulatorRuntime
+from core.tool_table import ToolTableStore
 
 
 class RecordingCommand:
@@ -150,11 +151,24 @@ def test_exposes_current_preview_context_without_duplicate_offsets(
     repository_root: Path, tmp_path: Path
 ) -> None:
     """Die Vorschau bekommt WCS/Dateien aus LinuxCNC, aber keine doppelt addierten Offsets."""
-    runtime = _runtime(repository_root, RecordingCommand(), g5x_index=2)
-    tool = (1, *((0.0,) * 12), 0)
+    tool_store = ToolTableStore(tmp_path / "tools")
+    table = tool_store.replace(
+        [
+            {
+                "tool": 1,
+                "pocket": 1,
+                "type": "end_mill",
+                "length_mm": 0.0,
+                "diameter_mm": 6.0,
+                "comment": "Testwerkzeug",
+            }
+        ]
+    )
+    runtime = _runtime(
+        repository_root, RecordingCommand(), g5x_index=2, tool_table_store=tool_store
+    )
     runtime._stat = SimpleNamespace(  # type: ignore[assignment]
         g5x_index=2,
-        tool_table=(tool,),
         poll=lambda: None,
     )
     runtime._generated = GeneratedSimulatorConfiguration(  # type: ignore[assignment]
@@ -170,16 +184,17 @@ def test_exposes_current_preview_context_without_duplicate_offsets(
     assert context.parameter_file == tmp_path / "runtime" / "xoriancnc.var"
     assert context.wcs_offset_mm == (0.0, 0.0, 0.0)
     assert context.tool_length_offset_mm == (0.0, 0.0, 0.0)
-    assert context.tool_table == {0: tool}
+    assert context.tool_table == table.as_preview_tool_table()
 
 
 def _runtime(
     repository_root: Path,
     command: RecordingCommand,
     g5x_index: int = 1,
+    tool_table_store: ToolTableStore | None = None,
 ) -> SimulatorRuntime:
     profile = load_profile(repository_root / "profiles" / "sim.toml")
-    runtime = SimulatorRuntime(profile)
+    runtime = SimulatorRuntime(profile, tool_table_store=tool_table_store)
     runtime._interface = SimpleNamespace(  # type: ignore[assignment]
         STATE_ESTOP_RESET=1,
         STATE_ON=2,
