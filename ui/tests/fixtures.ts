@@ -13,7 +13,15 @@ export const baseStatus: StatusData = {
   active_wcs: 'g54',
   tool: { number: 1, length_offset_active: false, length_offset_mm: 0 },
   overrides: { feed: 100, rapid: 100, spindle: 100 },
-  spindle: { direction: 'stopped', rpm_set: 0, rpm_actual: null },
+  spindle: {
+    direction: 'stopped',
+    rpm_set: 12000,
+    rpm_actual: 11980,
+    current_a: 2.4,
+    temp_c: 36.5,
+    drive_fault: { code: 0, text: 'Kein Umrichterfehler' },
+    stale: false,
+  },
   program: {
     state: 'none',
     name: null,
@@ -36,7 +44,7 @@ export const baseStatus: StatusData = {
     spindle_enable: false,
     warnings: [],
   },
-  link: { service: 'connected', linuxcnc: 'connected', hostmot2: 'sim' },
+  link: { service: 'connected', linuxcnc: 'connected', hostmot2: 'sim', modbus: 'sim' },
 };
 
 export function fullStatus(seq = 0, data: StatusData = baseStatus): StatusMessage {

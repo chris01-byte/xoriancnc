@@ -121,6 +121,9 @@ class MachineControl(Protocol):
     def drain_error_messages(self) -> list[str]:
         """Lies konsumierende LinuxCNC-Fehlermeldungen genau einmal aus."""
 
+    def drain_telemetry_events(self) -> list[dict[str, object]]:
+        """Liefere einmalige, nicht bewegungsrelevante Telemetrieereignisse."""
+
 
 @dataclass(frozen=True)
 class _ActiveJog:
@@ -253,6 +256,8 @@ class MachineCommandService:
         self._observe_program_completion()
         events = list(self._events)
         self._events.clear()
+        telemetry_events = self._control.drain_telemetry_events()
+        events.extend(telemetry_events)
         return events
 
     def pending_events(self) -> list[dict[str, object]]:

@@ -3,7 +3,7 @@
 Moderne, aufgeräumte CNC-Steuerungsoberfläche auf Basis des
 LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
-**Status: Meilenstein 6.** Der Machine-Service `xoriand` erzeugt eine
+**Status: Meilenstein 7.** Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
 validierten Status-Stream und nimmt über dieselbe WebSocket-Verbindung
 zustandsgeprüfte Kommandos entgegen. Er verwaltet Programme unter
@@ -27,7 +27,7 @@ geführtem Einrichtungsassistenten.
 | Pfad        | Inhalt |
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
-| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0015) |
+| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0016) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
 | `docs/ui/`  | Bildschirmstruktur und Bedienkonzept |
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |

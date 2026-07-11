@@ -92,6 +92,34 @@ class AnalogSpindle:
 
 
 @dataclass(frozen=True)
+class ModbusRegister:
+    """Profildefinierte Dekodierung eines Modbus-Holding-Registers."""
+
+    address: int
+    data_type: str
+    scale: float
+    unit: str
+    byte_order: str
+    word_order: str
+
+
+@dataclass(frozen=True)
+class ModbusProfile:
+    """Reine Leseverbindung und Registerkarte der Spindeltelemetrie."""
+
+    transport: str
+    device: str | None
+    baudrate: int | None
+    parity: str | None
+    slave_id: int | None
+    timeout_ms: int
+    poll_interval_ms: int
+    failure_threshold: int
+    registers: dict[str, ModbusRegister]
+    fault_texts: dict[int, str]
+
+
+@dataclass(frozen=True)
 class SpindleProfile:
     """Konfiguration der Spindel."""
 
@@ -99,6 +127,7 @@ class SpindleProfile:
     rpm_min: float
     rpm_max: float
     analog: AnalogSpindle | None = None
+    modbus: ModbusProfile | None = None
 
 
 @dataclass(frozen=True)
@@ -179,6 +208,11 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
         if "analog" in spindle_data
         else None
     )
+    modbus = (
+        _to_modbus_profile(_as_mapping(spindle_data["modbus"]))
+        if "modbus" in spindle_data
+        else None
+    )
     return MachineProfile(
         source_path=source_path,
         runtime_name=source_path.stem,
@@ -192,6 +226,7 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
             rpm_min=_as_number(spindle_data["rpm_min"]),
             rpm_max=_as_number(spindle_data["rpm_max"]),
             analog=analog,
+            modbus=modbus,
         ),
         estop_feedback=_to_input_signal(_as_mapping(safety["estop_feedback"])) if safety else None,
         simulated_io=_as_boolean(diagnostics["simulated_io"]) if diagnostics else False,
@@ -265,6 +300,36 @@ def _to_analog_spindle(raw_analog: dict[str, object]) -> AnalogSpindle:
     )
 
 
+def _to_modbus_profile(raw_modbus: dict[str, object]) -> ModbusProfile:
+    raw_registers = _as_mapping(raw_modbus["registers"])
+    raw_fault_texts = _as_mapping(raw_modbus["fault_texts"])
+    return ModbusProfile(
+        transport=_as_string(raw_modbus["transport"]),
+        device=_as_string(raw_modbus["device"]) if "device" in raw_modbus else None,
+        baudrate=_as_integer(raw_modbus["baudrate"]) if "baudrate" in raw_modbus else None,
+        parity=_as_string(raw_modbus["parity"]) if "parity" in raw_modbus else None,
+        slave_id=_as_integer(raw_modbus["slave_id"]) if "slave_id" in raw_modbus else None,
+        timeout_ms=_as_integer(raw_modbus["timeout_ms"]),
+        poll_interval_ms=_as_integer(raw_modbus["poll_interval_ms"]),
+        failure_threshold=_as_integer(raw_modbus["failure_threshold"]),
+        registers={
+            name: _to_modbus_register(_as_mapping(value)) for name, value in raw_registers.items()
+        },
+        fault_texts={int(key): _as_string(value) for key, value in raw_fault_texts.items()},
+    )
+
+
+def _to_modbus_register(raw_register: dict[str, object]) -> ModbusRegister:
+    return ModbusRegister(
+        address=_as_integer(raw_register["address"]),
+        data_type=_as_string(raw_register["data_type"]),
+        scale=_as_number(raw_register["scale"]),
+        unit=_as_string(raw_register["unit"]),
+        byte_order=_as_string(raw_register["byte_order"]),
+        word_order=_as_string(raw_register["word_order"]),
+    )
+
+
 def _validate_semantics(profile: MachineProfile) -> None:
     errors: list[str] = []
     for axis_name, axis in profile.axes.items():
@@ -298,6 +363,7 @@ def _validate_semantics(profile: MachineProfile) -> None:
         errors.append(
             f'$["spindle"]: Expected rpm_min <= rpm_max; found {profile.spindle.rpm_min} > {profile.spindle.rpm_max}.'
         )
+    _validate_modbus_semantics(profile.spindle.modbus, errors)
     if "\n" in profile.machine_name or "\r" in profile.machine_name:
         errors.append('$["machine"]["name"]: Expected a single-line INI value; found a newline.')
     if not profile.runtime_name:
@@ -390,6 +456,23 @@ def _validate_mesa_semantics(profile: MachineProfile, errors: list[str]) -> None
         )
         _register_gpio(
             gpio_assignments, analog.enable_gpio, '$["spindle"]["analog"]["enable_gpio"]', errors
+        )
+
+
+def _validate_modbus_semantics(modbus: ModbusProfile | None, errors: list[str]) -> None:
+    if modbus is None:
+        return
+    values: dict[str, float] = {}
+    for name, register in modbus.registers.items():
+        values[f'$["spindle"]["modbus"]["registers"]["{name}"]["scale"]'] = register.scale
+    _append_non_finite_errors(errors, values)
+    if (
+        modbus.transport == "rtu"
+        and modbus.device is not None
+        and not modbus.device.startswith("/dev/serial/by-id/")
+    ):
+        errors.append(
+            '$["spindle"]["modbus"]["device"]: Expected a stable /dev/serial/by-id/ path.'
         )
 
 

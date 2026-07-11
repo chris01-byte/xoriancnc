@@ -542,6 +542,38 @@ select:focus-visible {
   font-weight: 700;
 }
 
+.diagnostics-telemetry {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.diagnostics-telemetry > div {
+  display: grid;
+  gap: 3px;
+}
+
+.diagnostics-telemetry dt {
+  color: #aebdca;
+  font-size: 0.82rem;
+}
+
+.diagnostics-telemetry dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.diagnostics-spindle__stale {
+  padding: 5px 8px;
+  border: 1px solid #ffba49;
+  border-radius: 4px;
+  color: #ffe2a9;
+  background: #3d3020;
+  font-size: 0.82rem;
+}
+
 .diagnostics-link--connected,
 .diagnostics-link--sim {
   color: #8ae8b6;

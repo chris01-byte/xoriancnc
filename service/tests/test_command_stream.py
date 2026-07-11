@@ -35,7 +35,15 @@ class StaticStatusSource:
             "active_wcs": "g54",
             "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
-            "spindle": {"direction": "stopped", "rpm_set": 0.0, "rpm_actual": None},
+            "spindle": {
+                "direction": "stopped",
+                "rpm_set": 0.0,
+                "rpm_actual": 12000.0,
+                "current_a": 2.4,
+                "temp_c": 36.5,
+                "drive_fault": {"code": 0, "text": "Kein Umrichterfehler"},
+                "stale": False,
+            },
             "program": {
                 "state": "none",
                 "name": None,
@@ -58,7 +66,12 @@ class StaticStatusSource:
                 "spindle_enable": False,
                 "warnings": [],
             },
-            "link": {"service": "connected", "linuxcnc": "connected", "hostmot2": "sim"},
+            "link": {
+                "service": "connected",
+                "linuxcnc": "connected",
+                "hostmot2": "sim",
+                "modbus": "sim",
+            },
         }
 
 

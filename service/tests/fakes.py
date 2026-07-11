@@ -22,6 +22,7 @@ class FakeMachineControl:
         self.single_block = False
         self.preview_revision = 0
         self.pending_tool_number: int | None = None
+        self.telemetry_events: list[dict[str, object]] = []
 
     def read_state(self) -> MachineState:
         self._record("read_state")
@@ -44,7 +45,15 @@ class FakeMachineControl:
             "active_wcs": "g54",
             "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
-            "spindle": {"direction": "stopped", "rpm_set": 0.0, "rpm_actual": None},
+            "spindle": {
+                "direction": "stopped",
+                "rpm_set": 0.0,
+                "rpm_actual": 12000.0,
+                "current_a": 2.4,
+                "temp_c": 36.5,
+                "drive_fault": {"code": 0, "text": "Kein Umrichterfehler"},
+                "stale": False,
+            },
             "program": {
                 "state": state.program_state,
                 "name": self.program_name,
@@ -67,7 +76,12 @@ class FakeMachineControl:
                 "spindle_enable": False,
                 "warnings": [],
             },
-            "link": {"service": "connected", "linuxcnc": "connected", "hostmot2": "sim"},
+            "link": {
+                "service": "connected",
+                "linuxcnc": "connected",
+                "hostmot2": "sim",
+                "modbus": "sim",
+            },
         }
 
     def enable(self) -> None:
@@ -169,6 +183,11 @@ class FakeMachineControl:
         messages = list(self.errors)
         self.errors.clear()
         return messages
+
+    def drain_telemetry_events(self) -> list[dict[str, object]]:
+        events = list(self.telemetry_events)
+        self.telemetry_events.clear()
+        return events
 
     def _record(self, operation: str, *args: object) -> None:
         self.calls.append((operation, *args))
