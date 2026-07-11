@@ -179,6 +179,20 @@ jedes Ende über `probe_result`; ein gemessenes Ergebnis wird erst über
 zustand erreichbar. Der Service prüft die Voraussetzungen und führt die
 Tastspitzenkorrektur aus; die UI zeigt nur die Ergebnisdaten.
 
+## Meilenstein 11: Arbeitskopie, Probelauf und Restzeit
+
+`program.start` verlangt die explizite boolesche Wahl `dry_run`. Der
+`program`-Status enthält `dry_run`, `remaining_seconds` und
+`remaining_paused`; alle drei werden ausschließlich vom Service bestimmt.
+Ein `PUT` auf ein laufendes Programm liefert HTTP `409` mit `reason: "busy"`.
+Speichert ein Client ein nur geladenes Programm, meldet `program_upload` mit
+`reloaded: true` dessen kontrolliertes Neuladen.
+
+`GET /api/v1/programs/{name}/preview?dry_run=true` verschiebt die ausschließlich
+serverseitig vom Interpreter berechnete Bahn um den profilierten
+`dry_run_z_lift_mm`-Abstand. Die UI verwendet dies nur für die Anzeige; sie
+berechnet oder interpretiert keine G-Code-Bewegung selbst.
+
 ## Regeln
 
 1. **Schema zuerst.** Neue Nachrichten oder Felder werden erst hier

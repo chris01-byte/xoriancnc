@@ -97,7 +97,7 @@
         },
         {
           "if": { "properties": { "action": { "const": "program.start" } }, "required": ["action"] },
-          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.start" } } }
         },
         {
           "if": { "properties": { "action": { "const": "program.pause" } }, "required": ["action"] },
@@ -264,6 +264,13 @@
       "type": "object",
       "properties": { "enabled": { "type": "boolean" } },
       "required": ["enabled"],
+      "additionalProperties": false
+    },
+    "params.program.start": {
+      "type": "object",
+      "description": "Die Laufart wird für jeden Start explizit gewählt und nie still aus einer UI-Voreinstellung abgeleitet.",
+      "properties": { "dry_run": { "type": "boolean" } },
+      "required": ["dry_run"],
       "additionalProperties": false
     },
     "params.tool.table.update": {

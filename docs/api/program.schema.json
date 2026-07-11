@@ -33,13 +33,14 @@
       "type": "object",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
-        "program": { "$ref": "#/$defs/program_descriptor" }
+        "program": { "$ref": "#/$defs/program_descriptor" },
+        "reloaded": { "type": "boolean", "description": "true, wenn ein gleichnamiges geladenes Programm nach atomischem Speichern kontrolliert neu geöffnet wurde." }
       },
-      "required": ["v", "program"],
+      "required": ["v", "program", "reloaded"],
       "additionalProperties": false
     },
     "http_error_reason": {
-      "enum": ["invalid_params", "not_found", "program_invalid", "internal_error"]
+      "enum": ["invalid_params", "not_found", "busy", "program_invalid", "internal_error"]
     },
     "http_error": {
       "type": "object",

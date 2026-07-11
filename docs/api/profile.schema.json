@@ -39,6 +39,15 @@
     },
     "axes": { "$ref": "#/$defs/axes_config" },
     "spindle": { "$ref": "#/$defs/spindle_config" },
+    "program": {
+      "type": "object",
+      "description": "Explizite Sicherheitswerte für den Probelauf; der Service erfindet keinen Z-Abstand.",
+      "properties": {
+        "dry_run_z_lift_mm": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "required": ["dry_run_z_lift_mm"],
+      "additionalProperties": false
+    },
     "probe": { "$ref": "#/$defs/probe_config" },
     "safety": {
       "type": "object",
@@ -60,7 +69,7 @@
       "additionalProperties": false
     }
   },
-  "required": ["machine", "controller", "axes", "spindle"],
+  "required": ["machine", "controller", "axes", "spindle", "program"],
   "additionalProperties": false,
   "allOf": [
     {

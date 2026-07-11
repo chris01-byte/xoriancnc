@@ -19,7 +19,7 @@ ersetzen. Die Implementierung liegt in `service/src/core/state_machine.py`.
 | beliebig | `probe.abort` | Bricht einen laufenden G38-Schritt sofort ab und hebt auf dem zuletzt verwendeten Suchvektor ab. |
 | `on`, alle referenziert, `manual` oder `mdi`, Leerlauf | `probe.apply` | Übernimmt ausschließlich ein zuvor gemessenes Antastergebnis in WCS oder Werkzeugtabelle. |
 | beliebig, Leerlauf | `program.load` | Öffnet ein bereits gespeichertes Programm; keine Maschinenbewegung. |
-| `on`, alle referenziert, `manual` oder `mdi`, geladen | `program.start` | Service wechselt nach `auto` und startet den Programmlauf. |
+| `on`, alle referenziert, `manual` oder `mdi`, geladen | `program.start` | Service wechselt nach `auto` und startet den Programmlauf. Jeder Start enthält explizit `dry_run`; bei `true` gilt der profilierte Probelaufpfad. |
 | `on`, alle referenziert, `auto`, laufend | `program.pause` | Programmlauf wird angehalten. |
 | `on`, alle referenziert, `auto`, angehalten | `program.resume` | Programmlauf wird fortgesetzt. |
 | `on`, alle referenziert, `auto` oder `mdi`, Werkzeugwechsel | `event.ack` | Quittiert ausschließlich die offene `tool_change_request` und setzt den M6-Ablauf fort. |
