@@ -11,6 +11,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Auto-Modus               | `mode: auto`        | Programmausführung. |
 | Beschäftigt              | `busy`              | Der Service führt oder überwacht eine Aktion und lässt bestimmte Kommandos nicht zu. |
 | DRO (Positionsanzeige)   | `dro`               | Digitale Anzeige der Achspositionen. |
+| Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
 | Eilgang                  | `rapid`             | Positionierbewegung ohne Zerspanung (G0). |
 | Einzelsatz               | `single_block`      | Programm satzweise abarbeiten. |
 | Endschalter              | `limit_switch`      | Hardware-Schalter am Achsende. |
@@ -18,6 +19,10 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Fehler                   | `error`             | Zustand/Meldung, die den Betrieb stoppt oder verhindert. |
 | Handrad                  | `mpg` / `pendant`   | Manuelles Jog-Rad, via HAL angebunden. |
 | HAL                      | `hal`               | Hardware Abstraction Layer von LinuxCNC (Signalverdrahtung). |
+| HostMot2                 | `hostmot2`          | LinuxCNC-Treiberfamilie für Mesa-FPGA-Karten. |
+| I/O-Signal               | `io`                | Beobachteter Ein- oder Ausgang, etwa Endschalter oder Spindelfreigabe. |
+| Link                     | `link`              | Beobachteter Verbindungszustand von Service, LinuxCNC oder HostMot2. |
+| Mesa-Karte               | `mesa`              | Geschlossene Ethernet-Steuerungskarte für LinuxCNC. |
 | Joggen                   | `jog`               | Manuelles kontinuierliches oder inkrementelles Verfahren einer Achse. |
 | Kommando                 | `command`           | UI→Service-Anfrage mit `id` und Antwort. |
 | Konfiguration            | `configuration`     | Hauptansicht mit Assistent + Expertenmodus. |

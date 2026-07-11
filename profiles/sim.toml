@@ -7,8 +7,12 @@ name = "Simulator"
 type = "mill"
 units = "mm"
 
-[connection]
-driver = "sim"
+[controller]
+type = "sim"
+
+[diagnostics]
+# Diese Signale stammen aus der Simulation. Sie sind keine Hardwaremessung.
+simulated_io = true
 
 # Verfahrwege und Dynamik bewusst an eine kleine, realistische
 # Portalfräse angelehnt, damit UI-Tests plausible Werte zeigen.
