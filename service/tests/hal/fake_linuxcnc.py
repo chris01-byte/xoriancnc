@@ -22,6 +22,7 @@ from pathlib import Path
 
 SCENARIO_FILE = "scenario.txt"
 CALLS_FILE = "calls.txt"
+PID_FILE = "pid.txt"
 SERVE = "ready\nserve"
 
 _START_SCRIPT = """#!/bin/sh
@@ -76,6 +77,7 @@ def main(directory: Path, socket_path: str, ini: str) -> int:
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     connection.connect(socket_path)
     _note(directory, f"start {ini}")
+    (directory / PID_FILE).write_text(str(os.getpid()), encoding="utf-8")
     for line in (directory / SCENARIO_FILE).read_text(encoding="utf-8").splitlines():
         step, _, argument = line.partition(" ")
         if step == "ready":

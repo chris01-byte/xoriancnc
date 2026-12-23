@@ -35,7 +35,7 @@ _HOLD_LEVEL_SECONDS = 0.02
 _CALL_INTERVAL_SECONDS = 0.2
 _CALL_FAILED_AFTER_SECONDS = 4.0
 
-# LinuxCNC fragt die Not-Aus-Kette alle 0,1 s ab und reagiert gewöhnlich nach 0,2 s.
+# LinuxCNC fragt die Not-Aus-Kette alle 10 ms ab und reagiert gewöhnlich nach 60 ms.
 _ESTOP_LIMIT_SECONDS = 0.5
 # So viele Lebenszeichen darf der Echtzeitteil schuldig bleiben, zusammen 0,3 s.
 _BEATS_WITHOUT_ECHO = 15
@@ -47,6 +47,9 @@ _STANDSTILL_MM_PER_SECOND = 1e-6
 # Nach einem Ausfall so lange bleiben, bis die Freigabekette sicher abgeschaltet hat. Erst danach
 # darf LinuxCNC den Echtzeitteil entladen.
 _LINGER_SECONDS = 2 * RELEASE_ENDS_AFTER_SECONDS
+
+# So lange darf eine Achse beim Ausschalten bremsen, bevor sie stromlos wird.
+_BRAKE_BEFORE_OFF_SECONDS = 0.5
 
 # Anhalten und ausschalten. Danach endet der Prozess in jedem Fall, und mit ihm LinuxCNC.
 _STANDSTILL_TIMEOUT_SECONDS = 1.0
@@ -468,19 +471,22 @@ class MachineProcess:
             raise _SequenceError("LinuxCNC hat die Maschine nicht eingeschaltet.")
 
     def _disable(self, identifier: object) -> Sequence:
-        """Brich jede Bewegung ab, schalte sofort danach aus und bestätige erst dann."""
+        """Brich jede Bewegung ab, schalte nach dem Bremsen aus und bestätige erst dann."""
         # SAFETY: A failed step must not prevent the next one.
         with contextlib.suppress(self._linuxcnc.error):
             self._command.abort()
-        # Beides in einem Takt dauerte fast so lange, wie das Lebenszeichen ausbleiben darf.
-        yield
+        # SAFETY: Brake first. An axis that loses its power at speed loses steps, and nobody would
+        # notice. But never wait for an axis that does not stop.
+        yield from self._wait_at_most(self._stands_still, _BRAKE_BEFORE_OFF_SECONDS)
         with contextlib.suppress(self._linuxcnc.error):
             self._command.state(self._linuxcnc.STATE_OFF)
         yield from self._wait_at_most(lambda: self._stat.task_state != self._linuxcnc.STATE_ON, 1.0)
         if self._stat.task_state == self._linuxcnc.STATE_ON:
             fault = "LinuxCNC hat die Maschine nicht ausgeschaltet."
             self._respond(identifier, fault)
-            raise _SequenceError(fault)
+            # SAFETY: Without a heartbeat the realtime part takes the release away. That works
+            # even if LinuxCNC ignores every command.
+            raise ControlFailedError(fault)
         self._respond(identifier, None)
 
     def _shut_down(self) -> Sequence:

@@ -312,8 +312,34 @@ def test_switching_off_never_comes_too_late() -> None:
     assert bench.stat.task_state == "OFF"
 
 
-def test_switching_off_is_confirmed_only_when_it_has_happened() -> None:
-    """# SAFETY: „Angenommen" heißt aus. In einer Lücke davor führe ein gehaltener Jog los."""
+def test_switching_off_brakes_first() -> None:
+    """# SAFETY: Ohne Rampe verlöre eine schnelle Achse Schritte, und niemand bemerkte es."""
+    bench = Bench().ready().enabled()
+    bench.stat.velocity = 50.0
+    bench.command.on_abort = lambda: bench.clock.after(0.25, bench.stop_moving)
+    started = bench.clock.now
+
+    assert bench.switch_off()["status"] == "accepted"
+
+    assert bench.command.velocity_at_off == 0.0
+    assert bench.clock.now - started < 0.4
+
+
+def test_switching_off_waits_for_no_axis_that_keeps_moving() -> None:
+    """# SAFETY: Wirkt der Abbruch nicht, folgt das Ausschalten nach einer halben Sekunde."""
+    bench = Bench().ready().enabled()
+    bench.stat.velocity = 50.0
+    started = bench.clock.now
+
+    assert bench.switch_off()["status"] == "accepted"
+
+    assert bench.stat.task_state == "OFF"
+    assert bench.clock.now - started < 0.7
+
+
+def test_the_release_goes_when_linuxcnc_ignores_switching_off() -> None:
+    """# SAFETY: „Angenommen" heißt aus. Tut es LinuxCNC nicht, nimmt die Freigabekette den
+    Achsen die Freigabe."""
     bench = Bench().ready().enabled()
     bench.command.ignored = {"OFF"}
 
@@ -321,7 +347,9 @@ def test_switching_off_is_confirmed_only_when_it_has_happened() -> None:
 
     assert response["status"] == "rejected"
     assert response["message"] == "LinuxCNC hat die Maschine nicht ausgeschaltet."
-    assert bench.events("sequence_failed") == [response["message"]]
+    assert bench.failure() == response["message"]
+    assert bench.run_until_exit() == EXIT_CONTROL_FAILED
+    assert not bench.chain.released
 
 
 def test_no_error_keeps_the_machine_from_being_switched_off() -> None:
@@ -397,6 +425,26 @@ def test_an_estop_that_linuxcnc_notices_is_no_failure() -> None:
     bench.stat.task_state = "ESTOP"
 
     bench.run_for(2.0)
+
+    assert bench.events("control_failed") == []
+
+    # Der Not-Aus von vorhin darf das nächste Einschalten nicht beenden.
+    bench.chain.estop_chain_closed = True
+    bench.request("enable")
+    bench.run_for(2.0)
+    assert bench.stat.task_state == "ON"
+    assert bench.events("control_failed") == []
+
+
+def test_a_single_missing_echo_after_a_long_time_is_no_failure() -> None:
+    """Gezählt werden nur ausbleibende Echos hintereinander."""
+    bench = Bench().ready().enabled()
+    bench.run_for(5.0)
+
+    bench.chain.frozen = True
+    bench.run_for(3 * TICK_SECONDS)
+    bench.chain.frozen = False
+    bench.run_for(1.0)
 
     assert bench.events("control_failed") == []
 

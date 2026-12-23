@@ -61,6 +61,19 @@ def test_starts_after_everything_was_killed(
     crashed.runtime.stop()
 
 
+def test_linuxcnc_ends_even_without_its_start_script(repository_root: Path, tmp_path: Path) -> None:
+    """Das Startskript räumt sonst auf. Ohne es liefe LinuxCNC unbemerkt weiter."""
+    with Rig(repository_root, tmp_path) as rig:
+        control = rig.runtime._control
+        assert control is not None and control._process is not None
+
+        control._process.kill()
+
+        rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 1.0)
+        rig.runtime.stop()
+        assert [name for name in leftovers() if name != "lock file"] == []
+
+
 def test_offsets_survive_the_run_directory(repository_root: Path, tmp_path: Path) -> None:
     """Jeder Lauf hat seinen Ordner, aber alle dieselben Nullpunkte."""
     with Rig(repository_root, tmp_path) as rig:

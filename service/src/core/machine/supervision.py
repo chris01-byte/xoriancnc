@@ -74,6 +74,11 @@ def running_instances() -> dict[int, str]:
     return instances
 
 
+def processes_of(ini: str) -> list[int]:
+    """Nenne alle Prozesse, die mit dieser INI gestartet wurden."""
+    return [pid for pid in _process_ids() if ini in _arguments(pid)]
+
+
 def _process_ids() -> list[int]:
     return [int(entry) for entry in os.listdir(_PROC) if entry.isdigit()]
 

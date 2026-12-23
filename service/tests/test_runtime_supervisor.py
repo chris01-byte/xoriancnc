@@ -13,6 +13,7 @@ from aiohttp import ClientSession
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
+from core.commands import MachineCommandService
 from core.operation_log import LOGGER_NAME
 from core.preview import PreviewService
 from core.profile_manager import ProfileManager, ProfileStore
@@ -305,6 +306,28 @@ def test_nobody_keeps_the_tool_table_of_the_previous_profile(run) -> None:  # ty
 
         await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
         assert plant.supervisor.activating is None
+
+    run(scenario)
+
+
+def test_a_lost_announcement_does_not_stop_the_switch(run, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Sonst liefe das alte LinuxCNC unbeachtet weiter, und nichts ginge mehr."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+
+        def fail(_self: MachineCommandService) -> None:
+            raise OSError("Werkzeugtabelle nicht lesbar")
+
+        monkeypatch.setattr(MachineCommandService, "announce_tool_table", fail)
+        plant.manager.activate("neu")
+
+        status = await plant.until(
+            lambda status: status["profile_activation"]["state"] != "starting"
+        )
+        assert status["profile_activation"]["state"] == "ready"
+        assert status["link"]["linuxcnc"] == "connected"
 
     run(scenario)
 

@@ -106,21 +106,19 @@ def test_the_axis_brakes_before_the_release_falls(moving: tuple[Rig, Observer]) 
     assert switched_off.pins[SPINDLE_COMMAND] == 1.0
 
 
-@pytest.mark.parametrize("process", ["milltask", MACHINE_PROCESS])
 def test_after_a_short_freeze_the_machine_stays_off_until_enabled(
-    moving: tuple[Rig, Observer], process: str
+    moving: tuple[Rig, Observer],
 ) -> None:
     """# SAFETY: Läuft alles weiter, bleibt die Freigabe weg, bis jemand neu einschaltet.
 
     Die Kette löst nach 0,3 s aus, als Ausfall gilt Schweigen erst nach 0,5 s.
     """
     rig, observer = moving
-    pid = rig.pid(process)
+    pid = rig.pid(MACHINE_PROCESS)
 
     os.kill(pid, signal.SIGSTOP)
-    time.sleep(0.42)
+    time.sleep(0.4)
     os.kill(pid, signal.SIGCONT)
-    rig.wait(lambda: rig.runtime.control_state == "connected", "wieder bereit")
     rig.wait(lambda: rig.runtime.read_state().machine_state != "on", "ausgeschaltet")
     time.sleep(1.0)
 
@@ -132,6 +130,26 @@ def test_after_a_short_freeze_the_machine_stays_off_until_enabled(
     rig.runtime.enable()
     rig.wait(lambda: rig.runtime.read_state().machine_state == "on", "wieder eingeschaltet")
     assert observer.wait_for(lambda s: s.pins[RELEASE] == 1.0, "Freigabe zurück", 1.0)
+
+
+def test_a_milltask_that_wakes_up_does_not_go_on(moving: tuple[Rig, Observer]) -> None:
+    """# SAFETY: Was es vorher vorhatte, zählt nicht mehr, ob die Steuerung nun weiterlebt oder
+    schon als ausgefallen gilt. Beides kann sein, denn der Ruf an milltask kommt alle 0,2 s."""
+    rig, observer = moving
+    pid = rig.pid("milltask")
+
+    event = time.monotonic()
+    os.kill(pid, signal.SIGSTOP)
+    observer.wait_for(lambda sample: sample.pins[RELEASE] == 0.0, "Freigabe weg", 2.0)
+    os.kill(pid, signal.SIGCONT)
+    stop = observer.stop_after(event)
+    time.sleep(1.0)
+
+    after = [sample for sample in observer.samples() if sample.time > stop.last.time]
+    assert all(abs(sample.x - stop.last.x) < 0.001 for sample in after)
+    assert all(sample.pins[SPINDLE_OUTPUT] == 0.0 for sample in after)
+    if rig.runtime.control_state == "connected":
+        assert rig.runtime.read_state().machine_state != "on"
 
 
 def test_a_frozen_machine_process_ends_the_control_and_leaves_nothing(
@@ -212,9 +230,11 @@ def test_after_an_estop_nothing_moves_until_somebody_switches_on(
 
     rig.runtime.enable()
     rig.wait(lambda: rig.runtime.read_state().machine_state == "on", "wieder eingeschaltet")
-    time.sleep(0.5)
+    time.sleep(0.8)
     # Auch nach dem Einschalten läuft das alte Programm nicht von selbst weiter.
     assert observer.samples()[-1].x == pytest.approx(stop.last.x, abs=0.001)
+    assert rig.runtime.read_state().machine_state == "on"
+    assert rig.runtime.control_state == "connected"
 
 
 def test_an_estop_that_linuxcnc_overlooks_ends_the_control(
@@ -339,6 +359,25 @@ def test_the_death_of_the_service_stops_the_machine(repository_root: Path, tmp_p
     assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
     # LinuxCNC räumt sich danach selbst weg, es bleibt keine Instanz ohne Aufsicht zurück.
     Rig.wait(lambda: leftovers() == [], "aufgeräumt", 15.0)
+
+
+def test_switching_off_in_motion_brakes_before_the_axes_lose_power(
+    moving: tuple[Rig, Observer],
+) -> None:
+    """# SAFETY: Die Achse gilt danach weiter als referenziert und darf keine Schritte verlieren."""
+    rig, observer = moving
+
+    event = time.monotonic()
+    rig.runtime.disable()
+    stop = observer.stop_after(event)
+
+    samples = [sample for sample in observer.samples() if sample.time >= event]
+    powerless = next(sample for sample in samples if not sample.pins[AXES_ON])
+    before = [s for s in samples if powerless.time - 0.03 <= s.time <= powerless.time]
+    speed = abs(before[-1].x - before[0].x) / (before[-1].time - before[0].time)
+    assert speed < 1.0, f"{speed:.1f} mm/s beim Abschalten, gefahren wurde mit 25 mm/s"
+    assert stop.seconds < MAXIMUM_SECONDS, stop
+    assert rig.runtime.drain_control_events() == []
 
 
 def test_an_orderly_stop_brakes_and_leaves_nothing_behind(

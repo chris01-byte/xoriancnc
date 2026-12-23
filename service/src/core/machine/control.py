@@ -29,7 +29,7 @@ from typing import IO, Literal, cast
 from core.configuration import MACHINE_PROCESS_LAUNCHER
 from core.errors import SimulatorRuntimeError, SimulatorStartupError
 from core.machine.channel import SOCKET_TYPE, MessageChannel
-from core.machine.supervision import running_instances
+from core.machine.supervision import processes_of, running_instances
 from core.operation_log import journal_only, record
 from core.state_machine import ControlState
 
@@ -48,6 +48,7 @@ _DISABLED_TIMEOUT_SECONDS = 2.0
 _PREVIOUS_INSTANCE_SECONDS = 10.0
 _ORDERLY_END_SECONDS = 8.0
 _FROZEN_END_SECONDS = 1.0
+_ORPHANED_END_SECONDS = 4.0
 _FORCED_END_SECONDS = 3.0
 # Mit einer dieser Variablen fragt das Startskript in einem Fenster nach, statt aufzuräumen.
 _DESKTOP_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")
@@ -119,6 +120,7 @@ class Control:
         self._stop_requested = False
         self._was_connected = False
         self._silent = False
+        self._orphaned = False
         self._last_message_at = 0.0
         self._release: Mapping[str, object] = NO_RELEASE
         self._longest_gap_ms = 0.0
@@ -310,6 +312,11 @@ class Control:
             # already waiting and there was no silence. A false alarm would abort a program.
             asked_at = time.monotonic()
             answered = self._read_messages()
+            if self._require_process().poll() is not None:
+                # Lägen Ausfall oder Ende schon im Socket, stünde das jetzt fest. Das Startskript
+                # ist also vor dem Maschinenprozess gestorben, und niemand räumt auf.
+                self._orphaned = True
+                raise _ControlEndedError("Das Startskript von LinuxCNC hat sich beendet.")
             if not answered and asked_at - self._last_message_at > SILENT_AFTER_SECONDS:
                 # Nur ein Maschinenprozess ohne Takt schweigt so lange. Die Freigabekette hat dann
                 # schon ausgelöst. Zurück kommt er nicht: Niemand wüsste, was inzwischen lief.
@@ -413,6 +420,12 @@ class Control:
             shutil.rmtree(self._socket_directory, ignore_errors=True)
 
     def _end_process(self, process: subprocess.Popen[bytes], patience_seconds: float) -> None:
+        if self._orphaned:
+            # Der Maschinenprozess hält noch an und schaltet aus. Danach räumt niemand mehr auf.
+            if self._machine_process is not None:
+                select.select([self._machine_process], [], [], _ORPHANED_END_SECONDS)
+            self._end_group(process)
+            return
         with suppress(subprocess.TimeoutExpired):
             process.wait(patience_seconds)
             return
@@ -425,11 +438,18 @@ class Control:
             with suppress(subprocess.TimeoutExpired):
                 process.wait(_ORDERLY_END_SECONDS)
                 return
+        self._end_group(process)
+
+    def _end_group(self, process: subprocess.Popen[bytes]) -> None:
+        """Beende alles, was zu diesem Lauf gehört, und entlade den Echtzeitteil."""
         for number in (signal.SIGTERM, signal.SIGKILL):
-            with suppress(ProcessLookupError):
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, number)
-            with suppress(subprocess.TimeoutExpired):
-                process.wait(_FORCED_END_SECONDS)
+            # Manches löst sich von der Gruppe, trägt aber die INI dieses Laufs in den Argumenten.
+            for pid in processes_of(str(self._ini_path)):
+                with suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, number)
+            if self._run_ended(process):
                 break
         # Der Echtzeitteil gehört root und nimmt kein Signal an, nur diese Aufforderung.
         with suppress(OSError, subprocess.SubprocessError):
@@ -441,6 +461,20 @@ class Control:
                 timeout=_ORDERLY_END_SECONDS,
                 check=False,
             )
+
+    def _run_ended(self, process: subprocess.Popen[bytes]) -> bool:
+        """Warte, bis von diesem Lauf nichts mehr übrig ist, das auf Signale hört."""
+        deadline = time.monotonic() + _FORCED_END_SECONDS
+        while time.monotonic() < deadline:
+            process.poll()
+            try:
+                os.killpg(process.pid, 0)
+            except (ProcessLookupError, PermissionError):
+                # Ohne Berechtigung bleibt nur der Echtzeitteil, er gehört root.
+                if not processes_of(str(self._ini_path)):
+                    return True
+            time.sleep(_POLL_SECONDS)
+        return False
 
     # ---- Handgriffe ------------------------------------------------------------------------------
 

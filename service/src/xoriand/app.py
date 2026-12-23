@@ -395,7 +395,11 @@ class RuntimeSupervisor:
     def _use_other_profile(self, session: _RuntimeSession) -> None:
         """Zeige ab jetzt eine Sitzung mit anderem Profil. Dazu gehören andere Werkzeuge."""
         self._session = session
-        session.commands.announce_tool_table()
+        try:
+            session.commands.announce_tool_table()
+        except Exception:
+            # Der Wechsel geht vor. Sonst liefe die alte Steuerung unbeachtet weiter.
+            _LOGGER.exception("Die Werkzeugtabelle ließ sich nicht bekannt geben.")
 
     async def _switch(
         self, name: str, candidate: _RuntimeSession, on_ready: Callable[[], object]

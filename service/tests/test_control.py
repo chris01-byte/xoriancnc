@@ -278,6 +278,41 @@ def test_linuxcnc_cleans_up_itself_after_a_frozen_machine_process(
     assert any("wird abgebrochen" in text for _severity, text in stage.reports)
 
 
+def test_without_its_start_script_linuxcnc_is_ended_all_the_same(stage: Stage) -> None:
+    """Das Startskript räumt sonst auf. Fehlt es, liefe LinuxCNC ohne Aufsicht weiter."""
+    control = stage.connected()
+    process = control._process
+    assert process is not None
+    machine_process = (stage.directory / fake_linuxcnc.PID_FILE).read_text(encoding="utf-8")
+
+    process.kill()
+
+    assert _until(lambda: control.state == "failed", 1.0)
+    assert control.failure is not None
+    assert control.failure.cause == "Das Startskript von LinuxCNC hat sich beendet."
+    control.stop()
+    assert not Path(f"/proc/{machine_process}").exists()
+
+
+def test_the_real_reason_survives_a_long_stall_of_the_service(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ein Kommando an ein totes LinuxCNC hält alles 5 s auf. Bis dahin ist auch das Skript weg."""
+    control = stage.connected("ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
+    check_stop = Control._check_stop
+    stalls = iter([1.0])
+
+    def stalling(self: Control) -> None:
+        time.sleep(next(stalls, 0.0))
+        check_stop(self)
+
+    monkeypatch.setattr(Control, "_check_stop", stalling)
+
+    assert _until(lambda: control.state == "failed", 3.0)
+    assert control.failure is not None
+    assert control.failure.cause == "milltask hat sich beendet."
+
+
 def test_stop_during_the_start_leaves_nothing_behind(stage: Stage) -> None:
     """Der Service kann jederzeit enden, auch während LinuxCNC noch lädt."""
     control = stage.control("wait 0.3\nready\nserve")

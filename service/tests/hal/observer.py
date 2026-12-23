@@ -69,8 +69,13 @@ class Observer:
 
     def __exit__(self, *_: object) -> None:
         if self._process is not None:
-            self._process.kill()
-            self._process.wait()
+            # Nicht mit SIGKILL: Das träfe ihn vielleicht mit der Sperre des ganzen HAL in der Hand.
+            self._process.terminate()
+            try:
+                self._process.wait(5.0)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
 
     def samples(self) -> list[Sample]:
         """Lies alle bisher vollständig geschriebenen Augenblicke."""

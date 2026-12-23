@@ -139,6 +139,9 @@ def test_ini_starts_the_machine_process_and_keeps_offsets_between_runs(
 
     assert ini.get("DISPLAY", "DISPLAY") == "./machine-process"
     assert ini.get("RS274NGC", "PARAMETER_FILE") == "../../xoriancnc.var"
+    # SAFETY: So oft fragt LinuxCNC die Not-Aus-Kette ab. milltask wartet dabei mehrmals auf io,
+    # mit den üblichen 0,1 s fehlte so lange auch das Lebenszeichen.
+    assert ini.getfloat("EMCIO", "CYCLE_TIME") == 0.010
 
 
 @pytest.mark.parametrize("controller", ["sim", "mesa"])
