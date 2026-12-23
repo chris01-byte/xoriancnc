@@ -74,13 +74,31 @@ def running_instances() -> dict[int, str]:
     return instances
 
 
-def processes_of(ini: str) -> list[int]:
-    """Nenne alle Prozesse, die mit dieser INI gestartet wurden."""
-    return [pid for pid in _process_ids() if ini in _arguments(pid)]
+def processes_of(ini: str, group: int) -> list[int]:
+    """Nenne alle lebenden Prozesse eines Laufs, die auf Signale hören.
+
+    Die meisten gehören zur Prozessgruppe des Startskripts. Manche lösen sich davon, tragen aber
+    die INI in den Argumenten. Ein Zombie lebt nicht mehr: In einem Container holt ihn vielleicht
+    nie jemand ab.
+    """
+    found = []
+    for pid in _process_ids():
+        state, process_group = _state_and_group(pid)
+        if state in {"", "Z"} or _name(pid) == _WITHOUT_INI:
+            continue
+        if process_group == group or ini in _arguments(pid):
+            found.append(pid)
+    return found
 
 
 def _process_ids() -> list[int]:
     return [int(entry) for entry in os.listdir(_PROC) if entry.isdigit()]
+
+
+def _state_and_group(pid: int) -> tuple[str, int]:
+    # Der Name in Klammern kann selbst Leerzeichen und Klammern enthalten.
+    fields = _read(pid, "stat").rpartition(")")[2].split()
+    return (fields[0], int(fields[2])) if len(fields) > 2 else ("", 0)
 
 
 def _name(pid: int) -> str:

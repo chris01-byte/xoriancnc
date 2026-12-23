@@ -443,14 +443,12 @@ class Control:
     def _end_group(self, process: subprocess.Popen[bytes]) -> None:
         """Beende alles, was zu diesem Lauf gehört, und entlade den Echtzeitteil."""
         for number in (signal.SIGTERM, signal.SIGKILL):
-            with suppress(ProcessLookupError, PermissionError):
-                os.killpg(process.pid, number)
-            # Manches löst sich von der Gruppe, trägt aber die INI dieses Laufs in den Argumenten.
-            for pid in processes_of(str(self._ini_path)):
+            for pid in self._remaining(process):
                 with suppress(ProcessLookupError, PermissionError):
                     os.kill(pid, number)
-            if self._run_ended(process):
-                break
+            deadline = time.monotonic() + _FORCED_END_SECONDS
+            while self._remaining(process) and time.monotonic() < deadline:
+                time.sleep(_POLL_SECONDS)
         # Der Echtzeitteil gehört root und nimmt kein Signal an, nur diese Aufforderung.
         with suppress(OSError, subprocess.SubprocessError):
             subprocess.run(
@@ -462,19 +460,9 @@ class Control:
                 check=False,
             )
 
-    def _run_ended(self, process: subprocess.Popen[bytes]) -> bool:
-        """Warte, bis von diesem Lauf nichts mehr übrig ist, das auf Signale hört."""
-        deadline = time.monotonic() + _FORCED_END_SECONDS
-        while time.monotonic() < deadline:
-            process.poll()
-            try:
-                os.killpg(process.pid, 0)
-            except (ProcessLookupError, PermissionError):
-                # Ohne Berechtigung bleibt nur der Echtzeitteil, er gehört root.
-                if not processes_of(str(self._ini_path)):
-                    return True
-            time.sleep(_POLL_SECONDS)
-        return False
+    def _remaining(self, process: subprocess.Popen[bytes]) -> list[int]:
+        process.poll()  # holt das Startskript selbst ab
+        return processes_of(str(self._ini_path), process.pid)
 
     # ---- Handgriffe ------------------------------------------------------------------------------
 

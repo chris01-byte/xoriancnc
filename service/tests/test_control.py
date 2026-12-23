@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import os
 import resource
+import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator
@@ -20,7 +22,7 @@ import pytest
 from core.errors import SimulatorStartupError
 from core.machine.control import Control, ControlUnavailableError
 from core.machine.run_directory import create_run_directory
-from core.machine.supervision import running_instances
+from core.machine.supervision import processes_of, running_instances
 from core.operation_log import LOGGER_NAME
 from tests.hal import fake_linuxcnc
 
@@ -283,7 +285,9 @@ def test_without_its_start_script_linuxcnc_is_ended_all_the_same(stage: Stage) -
     control = stage.connected()
     process = control._process
     assert process is not None
-    machine_process = (stage.directory / fake_linuxcnc.PID_FILE).read_text(encoding="utf-8")
+    machine_process = int((stage.directory / fake_linuxcnc.PID_FILE).read_text(encoding="utf-8"))
+    ini = str(control._ini_path)
+    assert machine_process in processes_of(ini, process.pid)
 
     process.kill()
 
@@ -291,7 +295,23 @@ def test_without_its_start_script_linuxcnc_is_ended_all_the_same(stage: Stage) -
     assert control.failure is not None
     assert control.failure.cause == "Das Startskript von LinuxCNC hat sich beendet."
     control.stop()
-    assert not Path(f"/proc/{machine_process}").exists()
+    assert processes_of(ini, process.pid) == []
+
+
+def test_ended_processes_that_nobody_collects_do_not_count(tmp_path: Path) -> None:
+    """In einem Container bleiben Zombies stehen. Auf sie zu warten kostete jedes Mal Sekunden."""
+    ini = str(tmp_path / "xoriancnc.ini")
+    command = [sys.executable, "-c", "import time; time.sleep(30)", ini]
+    process = subprocess.Popen(command, start_new_session=True)
+    try:
+        assert _until(lambda: processes_of(ini, process.pid) == [process.pid])
+        process.send_signal(signal.SIGKILL)
+        # Niemand ruft wait(): Der Prozess ist jetzt ein Zombie.
+        assert _until(lambda: processes_of(ini, process.pid) == [], 1.0)
+        assert Path(f"/proc/{process.pid}").exists()
+    finally:
+        process.kill()
+        process.wait()
 
 
 def test_the_real_reason_survives_a_long_stall_of_the_service(
