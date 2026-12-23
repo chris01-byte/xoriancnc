@@ -266,8 +266,13 @@ Anzeige.
 Der Service zeichnet jedes Kommando mit Absender, Ergebnis und Dauer auf, dazu
 Zustandswechsel, Meldungen, Störungen und Änderungen an Programmen und Profilen.
 Die Einträge gehen ins Systemjournal und in eine Datei je Monat unter
-`~/.xoriancnc/log/`. Beide HTTP-Ressourcen verlangen die Rolle `operator`. Beim
-gehaltenen Jog steht nur der Beginn im Protokoll, nicht jede Erneuerung.
+`~/.xoriancnc/log/`. Beide HTTP-Ressourcen verlangen die Rolle `operator`.
+
+Damit Wichtiges nicht untergeht, steht vom gehaltenen Jog nur der Beginn im
+Protokoll und von einem verstellten Override nur der Wert, bei dem er stehen
+bleibt. Von einer Verbindung ohne Bedienrecht steht nur der erste Versuch darin,
+ohne seinen Inhalt. Lange Einzelheiten werden gekürzt (`shortened`). Ist die Datei
+eines Monats 100 MiB groß, nimmt nur noch das Systemjournal Neues auf.
 
 ## Gesperrte Funktionen
 

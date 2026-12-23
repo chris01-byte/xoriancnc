@@ -15,9 +15,11 @@ import os
 import queue
 import re
 import sys
+import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Literal
+from typing import IO, Literal, cast
 
 Kind = Literal["command", "state", "message", "control", "profile", "program", "fault"]
 Severity = Literal["info", "warning", "error"]
@@ -27,6 +29,12 @@ _LEVELS = {"info": logging.INFO, "warning": logging.WARNING, "error": logging.ER
 _MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
 _SUFFIX = ".jsonl"
 _READ_BLOCK_BYTES = 65_536
+# Grenzen, weil manches von fremden Geräten kommt und das Protokoll nicht die Platte füllen darf.
+_TEXT_LIMIT = 500
+_TRACE_LIMIT = 4_000
+_DETAILS_LIMIT = 8_000
+_MONTH_LIMIT_BYTES = 100 * 1024 * 1024
+_REPEAT_FAULT_SECONDS = 600.0
 
 
 def record(kind: Kind, severity: Severity, text: str, **data: object) -> None:
@@ -39,6 +47,22 @@ def record(kind: Kind, severity: Severity, text: str, **data: object) -> None:
 def journal_only(text: str) -> None:
     """Schreibe eine Zeile nur ins Systemjournal, etwa die Ausgabe von LinuxCNC."""
     logging.getLogger(LOGGER_NAME).info("%s", text, extra={"kind": None, "data": {}})
+
+
+class FaultLog:
+    """Protokolliert einen Fehler, der sich in jedem Takt wiederholt, nur alle paar Minuten."""
+
+    def __init__(self, logger: logging.Logger) -> None:
+        self._logger = logger
+        self._last: dict[str, tuple[str, float]] = {}
+
+    def report(self, place: str, error: Exception) -> None:
+        """Halte ``error`` mit Fehlerspur fest, wenn er neu ist oder schon lange anhält."""
+        text, now = str(error), time.monotonic()
+        last_text, last_at = self._last.get(place, (None, 0.0))
+        if text != last_text or now - last_at > _REPEAT_FAULT_SECONDS:
+            self._last[place] = (text, now)
+            self._logger.error(place, exc_info=error)
 
 
 def default_log_directory() -> Path:
@@ -138,33 +162,49 @@ class _MonthlyFileHandler(logging.Handler):
         self._file: IO[str] | None = None
 
     def emit(self, record: logging.LogRecord) -> None:
-        entry = _entry(record)
-        if entry is None:
-            return
         try:
-            file = self._file_for(str(entry["time"])[:7])
-            file.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
-            file.flush()
-        except OSError as error:
-            # Eine volle Platte beendet das Protokoll, niemals den Betrieb.
+            entry = _entry(record)
+            if entry is not None:
+                self._write(entry)
+        except Exception as error:
+            # Ein Fehler hier beendete sonst den schreibenden Thread und damit das Protokoll. Der
+            # nächste Eintrag versucht es mit einer neu geöffneten Datei.
+            self._close_file()
             print(f"Protokoll nicht geschrieben: {error}", file=sys.stderr, flush=True)
 
     def close(self) -> None:
-        if self._file is not None:
-            self._file.close()
-            self._file = None
+        self._close_file()
         super().close()
+
+    def _write(self, entry: dict[str, object]) -> None:
+        file = self._file_for(str(entry["time"])[:7])
+        if os.fstat(file.fileno()).st_size >= _MONTH_LIMIT_BYTES:
+            return
+        file.write(_line(entry))
+        file.flush()
+        if os.fstat(file.fileno()).st_size >= _MONTH_LIMIT_BYTES:
+            text = "Das Protokoll dieses Monats ist voll. Neues steht nur noch im Systemjournal."
+            notice = {"kind": "fault", "severity": "error", "text": text, "data": {}}
+            file.write(_line({"time": entry["time"], **notice}))
+            file.flush()
+
+    def _close_file(self) -> None:
+        file, self._file = self._file, None
+        if file is not None:
+            # Auf einer vollen Platte scheitert auch das Schließen am letzten Rest.
+            with contextlib.suppress(OSError):
+                file.close()
 
     def _file_for(self, month: str) -> IO[str]:
         if self._file is None or month != self._month:
-            if self._file is not None:
-                self._file.close()
+            self._close_file()
             descriptor = os.open(
                 self._directory / f"{month}{_SUFFIX}",
                 os.O_WRONLY | os.O_CREAT | os.O_APPEND,
                 0o600,
             )
-            self._file = os.fdopen(descriptor, "a", encoding="utf-8")
+            # Ein halbes Zeichenpaar lässt JSON durch, UTF-8 nicht.
+            self._file = os.fdopen(descriptor, "a", encoding="utf-8", errors="backslashreplace")
             self._month = month
         return self._file
 
@@ -197,17 +237,30 @@ def _entry(record: logging.LogRecord) -> dict[str, object] | None:
     data = dict(getattr(record, "data", {}))
     trace = getattr(record, "trace", None)
     if trace is not None:
-        data["trace"] = trace
+        data["trace"] = str(trace)[-_TRACE_LIMIT:]  # die Ursache steht am Ende
     if kind == "fault":
         data["source"] = record.name
-    time = datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds")
+    moment = datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds")
     return {
-        "time": time.replace("+00:00", "Z"),
+        "time": moment.replace("+00:00", "Z"),
         "kind": kind,
         "severity": _severity(record),
-        "text": record.getMessage() or "ohne Text",
-        "data": data,
+        "text": record.getMessage()[:_TEXT_LIMIT] or "ohne Text",
+        "data": _details(data),
     }
+
+
+def _details(data: dict[str, object]) -> dict[str, object]:
+    """Mache Einzelheiten kurz und für jedes Programm lesbar."""
+    text = json.dumps(data, ensure_ascii=False, default=str)
+    if len(text) > _DETAILS_LIMIT:
+        return {"shortened": text[:_DETAILS_LIMIT]}
+    # Python schreibt NaN und Infinity, obwohl JSON sie nicht kennt. Hier werden sie zu Text.
+    return cast(dict[str, object], json.loads(text, parse_constant=str))
+
+
+def _line(entry: Mapping[str, object]) -> str:
+    return json.dumps(entry, ensure_ascii=False) + "\n"
 
 
 def _severity(record: logging.LogRecord) -> Severity:

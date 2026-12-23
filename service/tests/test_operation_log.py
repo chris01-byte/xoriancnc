@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import stat
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -94,7 +95,87 @@ def test_only_months_name_a_file(tmp_path: Path) -> None:
         assert log.path_for(name) is None
 
 
-def test_a_full_disk_never_reaches_the_caller(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("text", "details"),
+    [
+        ("vorher", {"name": "halbes Zeichen \ud83d"}),
+        ("vorher \ud83d", {}),
+        ("vorher", {"value": float("inf"), "other": [float("nan")]}),
+        ("vorher", {"line": "x" * 1_000_000}),
+        ("vorher", {"tools": [{"tool": number} for number in range(50_000)]}),
+        ("vorher" + "x" * 1_000_000, {}),
+    ],
+    ids=["surrogate", "surrogate text", "not finite", "long line", "many items", "long text"],
+)
+def test_no_entry_can_end_or_spoil_the_log(
+    log: OperationLog, tmp_path: Path, text: str, details: dict[str, object]
+) -> None:
+    """Manches darin schicken fremde Geräte. Danach muss das Protokoll weiterlaufen."""
+    record("command", "info", text, **details)
+    record("command", "info", "nachher")
+    log.close()
+
+    after, before = log.entries(current_month(), 10)
+    assert after["text"] == "nachher"
+    assert str(before["text"]).startswith("vorher")
+    lines = (tmp_path / "log" / f"{current_month()}.jsonl").read_text("utf-8").splitlines()
+    for line in lines:
+        assert len(line) < 10_000
+        # NaN und Infinity schreibt Python ungefragt. Ein Browser liest dann gar nichts mehr.
+        json.loads(line, parse_constant=lambda name: pytest.fail(f"{name} ist kein JSON"))
+
+
+def test_a_full_disk_costs_entries_but_never_the_service(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Ist wieder Platz, geht das Protokoll weiter. Auch das Beenden scheitert nicht daran."""
+    directory = tmp_path / "log"
+    directory.mkdir()
+    file = directory / f"{current_month()}.jsonl"
+    file.symlink_to("/dev/full")
+    log = OperationLog(directory)
+    log.start()
+
+    record("state", "info", "geht verloren")
+    reported = ""
+    for _ in range(200):
+        reported += capfd.readouterr().err
+        if "Protokoll nicht geschrieben" in reported:
+            break
+        time.sleep(0.01)
+    assert "Protokoll nicht geschrieben" in reported
+    file.unlink()
+    record("state", "info", "wieder Platz")
+    log.close()
+
+    assert [entry["text"] for entry in log.entries(current_month(), 10)] == ["wieder Platz"]
+
+    file.unlink()
+    file.symlink_to("/dev/full")
+    log = OperationLog(directory)
+    log.start()
+    record("state", "info", "geht verloren")
+    log.close()
+
+
+def test_the_log_of_one_month_has_an_upper_limit(
+    log: OperationLog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Das Protokoll selbst darf die Platte nicht füllen. Das Journal nimmt weiter alles auf."""
+    monkeypatch.setattr("core.operation_log._MONTH_LIMIT_BYTES", 2_000)
+
+    for number in range(100):
+        record("state", "info", f"Eintrag {number}")
+    log.close()
+
+    assert (tmp_path / "log" / f"{current_month()}.jsonl").stat().st_size < 2_500
+    entries = log.entries(current_month(), 100)
+    assert "voll" in str(entries[0]["text"])
+    assert [entry["text"] for entry in entries[1:]][-1] == "Eintrag 0"
+    ApiSchemaValidator().validate_log(_document(log, entries))
+
+
+def test_a_missing_directory_never_reaches_the_caller(tmp_path: Path) -> None:
     """Lässt sich nichts schreiben, läuft der Service weiter."""
     directory = tmp_path / "log"
     log = OperationLog(directory)

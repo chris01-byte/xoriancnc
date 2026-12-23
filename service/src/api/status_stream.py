@@ -25,8 +25,9 @@ from typing import Literal, Protocol, cast
 from aiohttp import WSMsgType, web
 
 from api.access import AccessRole, LanAccessPolicy
+from api.command_log import CommandLog
 from api.schemas import ApiSchemaValidator, SchemaValidationError
-from core.operation_log import OperationLog, Severity, current_month, record
+from core.operation_log import FaultLog, OperationLog, Severity, current_month, record
 from core.profile_manager import ProfileStoreError
 
 _LOGGER = logging.getLogger("xoriand.api")
@@ -140,13 +141,10 @@ class _ClientSession:
     access_token: str | None = None
     peer: str | None = None
     status_task: asyncio.Task[None] | None = None
-    held_jog: tuple[object, object] | None = None
-    """Achse und Richtung des gehaltenen Jogs. Seine Erneuerungen gehören nicht ins Protokoll."""
+    log: CommandLog = field(init=False)
 
-    @property
-    def origin(self) -> dict[str, object]:
-        """Beschreibe den Absender für das Protokoll."""
-        return {"client": self.identifier[:8], "peer": self.peer, "role": self.role}
+    def __post_init__(self) -> None:
+        self.log = CommandLog(self.identifier, self.peer)
 
 
 class StatusWebSocketServer:
@@ -183,7 +181,7 @@ class StatusWebSocketServer:
         self._preview_provider = preview_provider
         self._profile_manager = profile_manager
         self._operation_log = operation_log
-        self._last_faults: dict[str, str] = {}
+        self._faults = FaultLog(_LOGGER)
         self._access_policy = access_policy or LanAccessPolicy(None)
         self._peer_resolver = peer_resolver or (lambda request: request.remote)
         self._host = host
@@ -309,6 +307,7 @@ class StatusWebSocketServer:
             if self._command_handler is not None:
                 await self._command_handler.client_disconnected(session.identifier)
             self._sessions.discard(session)
+            session.log.close()
         return websocket
 
     async def _send_initial_status(self, session: _ClientSession) -> dict[str, object]:
@@ -350,7 +349,7 @@ class StatusWebSocketServer:
         try:
             events = pending_events()
         except Exception as error:
-            self._log_fault("Offene Ereignisse ließen sich nicht lesen", error)
+            self._faults.report("Offene Ereignisse ließen sich nicht lesen", error)
             return
         for event in events:
             if not isinstance(event, dict):
@@ -419,7 +418,7 @@ class StatusWebSocketServer:
                     self._schema_validator.validate_command_request(message)
                 except SchemaValidationError:
                     response = _invalid_params_response(command_id)
-                    _log_command(session, message, response, started)
+                    session.log.add(session.role, message, response, time.monotonic() - started)
                     await self._send_json(session, response)
                     continue
                 if session.role != "operator":
@@ -431,7 +430,7 @@ class StatusWebSocketServer:
                 else:
                     response = await self._execute_command(message, session.identifier, command_id)
                 self._schema_validator.validate_command_response(response)
-                _log_command(session, message, response, started)
+                session.log.add(session.role, message, response, time.monotonic() - started)
                 await self._send_json(session, response)
                 continue
             if inbound.type is WSMsgType.BINARY:
@@ -473,7 +472,9 @@ class StatusWebSocketServer:
                 "message",
                 "info" if result.accepted else "warning",
                 f"Anmeldung als {role} {'angenommen' if result.accepted else 'abgelehnt'}.",
-                **{**session.origin, "role": role, "reason": result.reason},
+                role=role,
+                reason=result.reason,
+                **session.log.origin,
             )
         self._schema_validator.validate_access_response(response)
         await self._send_json(session, response)
@@ -537,7 +538,7 @@ class StatusWebSocketServer:
         try:
             errors = self._command_handler.drain_error_messages()
         except Exception as error:
-            self._log_fault("Die Meldungen von LinuxCNC ließen sich nicht lesen", error)
+            self._faults.report("Die Meldungen von LinuxCNC ließen sich nicht lesen", error)
             errors = []
         events.extend(_error_event(message) for message in errors)
         drain_events = getattr(self._command_handler, "drain_events", None)
@@ -545,17 +546,11 @@ class StatusWebSocketServer:
             try:
                 drained = drain_events()
             except Exception as error:
-                self._log_fault("Die Ereignisse des Service ließen sich nicht lesen", error)
+                self._faults.report("Die Ereignisse des Service ließen sich nicht lesen", error)
                 drained = []
             if isinstance(drained, list):
                 events.extend(event for event in drained if isinstance(event, dict))
         return events
-
-    def _log_fault(self, place: str, error: Exception) -> None:
-        """Protokolliere einen Fehler, der sich in jedem Takt wiederholt, nur einmal."""
-        if self._last_faults.get(place) != str(error):
-            self._last_faults[place] = str(error)
-            _LOGGER.error(place, exc_info=error)
 
     async def _broadcast(self, message: dict[str, object]) -> None:
         sessions = tuple(session for session in self._sessions if session.ready)
@@ -606,8 +601,9 @@ class StatusWebSocketServer:
             return self._http_error(
                 "invalid_params", f"limit muss zwischen 1 und {_MAXIMUM_LOG_ENTRIES} liegen."
             )
-        months = log.months()
-        if month not in months and month != current_month():
+        # Den laufenden Monat gibt es auch, wenn darin noch nichts geschehen ist.
+        months = sorted({current_month(), *log.months()}, reverse=True)
+        if month not in months:
             return self._http_error(
                 "not_found", "Zu diesem Monat gibt es kein Protokoll.", status=404
             )
@@ -744,7 +740,9 @@ class StatusWebSocketServer:
             return self._profile_store_error(error)
         document = _as_profile_document(result)
         self._schema_validator.validate_profile_activation(document)
-        if document["status"] == "rejected":
+        if document["status"] == "accepted":
+            self._log_change("profile", request, f"Aktivierung von {document['name']} verlangt.")
+        else:
             self._log_change(
                 "profile",
                 request,
@@ -802,7 +800,7 @@ class StatusWebSocketServer:
         try:
             snapshot = self._source.snapshot()
         except Exception as error:
-            self._log_fault("Der Status ließ sich nicht lesen", error)
+            self._faults.report("Der Status ließ sich nicht lesen", error)
             return _degraded_health_document()
         raw_link = snapshot.get("link")
         raw_failure = raw_link.get("linuxcnc_failure") if isinstance(raw_link, Mapping) else None
@@ -1019,7 +1017,7 @@ class StatusWebSocketServer:
                 "not_found", _error_message(error, "Das Programm wurde nicht gefunden."), status=404
             )
         if reason == "internal_error":
-            self._log_fault("Die Vorschau ist gescheitert", error)
+            self._faults.report("Die Vorschau ist gescheitert", error)
             return self._http_error(
                 "internal_error",
                 _error_message(error, "Die Vorschau ist derzeit nicht verfügbar."),
@@ -1183,43 +1181,6 @@ def _valid_message_id(message: Mapping[str, object]) -> str | None:
     if isinstance(command_id, str) and 1 <= len(command_id) <= 64:
         return command_id
     return None
-
-
-def _log_command(
-    session: _ClientSession,
-    command: Mapping[str, object],
-    response: Mapping[str, object],
-    started: float,
-) -> None:
-    """Halte ein Kommando mit Absender, Ergebnis und Dauer fest."""
-    action = command.get("action")
-    params = command.get("params")
-    accepted = response["status"] == "accepted"
-    if action == "jog.start" and accepted and isinstance(params, Mapping):
-        # Die UI erneuert einen gehaltenen Jog viermal je Sekunde. Es zählt nur der Beginn.
-        jog = (params.get("axis"), params.get("direction"))
-        if session.held_jog == jog:
-            return
-        session.held_jog = jog
-    elif action != "jog.start":
-        session.held_jog = None
-    if action == "tool.table.get" and accepted:
-        return
-    severity: Severity = "info" if accepted else "warning"
-    if response.get("reason") in {"internal_error", "control_failed"}:
-        severity = "error"
-    result = "angenommen" if accepted else f"abgelehnt: {response.get('message')}"
-    record(
-        "command",
-        severity,
-        f"{action} {result}",
-        action=action,
-        params=params,
-        status=response["status"],
-        reason=response.get("reason"),
-        duration_ms=round((time.monotonic() - started) * 1000.0, 1),
-        **session.origin,
-    )
 
 
 def _invalid_params_response(command_id: str) -> dict[str, object]:

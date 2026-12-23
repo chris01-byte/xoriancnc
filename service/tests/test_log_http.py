@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -64,9 +65,20 @@ class Client:
         ApiSchemaValidator().validate_log(document)
         return document["entries"]
 
-    async def get(self, path: str) -> tuple[int, str, dict[str, str]]:
-        response = await self._session.get(f"{self.base}{path}")
+    async def get(
+        self, path: str, headers: dict[str, str] | None = None
+    ) -> tuple[int, str, dict[str, str]]:
+        response = await self._session.get(f"{self.base}{path}", headers=headers)
         return response.status, await response.text(), dict(response.headers)
+
+    @asynccontextmanager
+    async def signed_in(self, role: str) -> AsyncIterator[dict[str, str]]:
+        """Melde ein Gerät aus dem Netz an und liefere den Ausweis für HTTP."""
+        async with self._session.ws_connect(self._url) as websocket:
+            request = {"v": 1, "type": "access.authenticate", "id": "login"}
+            await websocket.send_json({**request, "role": role, "pin": "1234"})
+            response = json.loads((await websocket.receive(timeout=5)).data)
+            yield {"X-Xorian-Access": response["access_token"]}
 
     async def put(self, path: str, text: str) -> int:
         headers = {"content-type": "text/plain; charset=utf-8"}
@@ -163,6 +175,64 @@ def test_a_held_jog_is_logged_once(run) -> None:  # type: ignore[no-untyped-def]
     run(scenario, FakeMachineControl())
 
 
+def test_two_held_jogs_are_logged_once_each(run) -> None:  # type: ignore[no-untyped-def]
+    """Bei Diagonalfahrt wechseln sich die Erneuerungen ab. Auch dann zählt nur der Beginn."""
+    jogs = [
+        ("jog.start", {"axis": axis, "direction": "plus", "velocity_mm_min": 500.0})
+        for axis in ("x", "y")
+    ]
+
+    async def scenario(client: Client) -> None:
+        await client.send(*jogs * 10, ("jog.stop", {"axis": "x"}), jogs[1])
+        texts = [entry["text"] for entry in await client.entries() if entry["kind"] == "command"]
+        assert texts == ["jog.stop angenommen", "jog.start angenommen", "jog.start angenommen"]
+
+    run(scenario, FakeMachineControl())
+
+
+def test_a_moved_slider_leaves_only_its_final_value(run, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Ein Regler schickt Dutzende Werte. Einzeln verdrängten sie alles andere."""
+    monkeypatch.setattr("api.command_log._SETTLE_SECONDS", 0.1)
+
+    async def scenario(client: Client) -> None:
+        values = [("feed", 100.0), ("feed", 95.0), ("rapid", 50.0), ("feed", 80.0)]
+        await client.send(
+            *(("override.set", {"target": target, "value": value}) for target, value in values)
+        )
+        await asyncio.sleep(0.15)
+        entries = [entry for entry in await client.entries() if entry["kind"] == "command"]
+        assert sorted(entry["data"]["params"]["value"] for entry in entries) == [50.0, 80.0]
+
+    run(scenario, FakeMachineControl())
+
+
+def test_a_value_still_settling_is_kept_when_the_connection_ends(run) -> None:  # type: ignore[no-untyped-def]
+    """Wer gleich nach dem Verstellen geht, steht trotzdem im Protokoll."""
+
+    async def scenario(client: Client) -> None:
+        await client.send(("override.set", {"target": "feed", "value": 70.0}))
+        (entry,) = [entry for entry in await client.entries() if entry["kind"] == "command"]
+        assert entry["data"]["params"] == {"target": "feed", "value": 70.0}
+
+    run(scenario, FakeMachineControl())
+
+
+def test_a_stranger_leaves_one_entry_without_content(run, log: OperationLog) -> None:  # type: ignore[no-untyped-def]
+    """Sonst könnte jedes Gerät im Netz das Protokoll füllen oder Fremdes hineinschreiben."""
+    policy = LanAccessPolicy(LanAccessConfig(make_pin_hash("1234")))
+
+    async def scenario(client: Client) -> None:
+        responses = await client.send(*[("mdi.execute", {"line": "fremder Text"})] * 50)
+        assert {response["reason"] for response in responses} == {"forbidden"}
+
+    run(scenario, FakeMachineControl(), policy, peer="192.168.1.50")
+    log.close()
+
+    (entry,) = [e for e in log.entries(current_month(), 100) if e["kind"] == "command"]
+    assert entry["data"]["peer"] == "192.168.1.50"  # type: ignore[index]
+    assert "fremder Text" not in str(entry)
+
+
 def test_messages_and_failures_are_logged(run) -> None:  # type: ignore[no-untyped-def]
     """Meldungen von LinuxCNC und Ausfälle stehen auch dann im Protokoll, wenn niemand zusieht."""
     control = FakeMachineControl()
@@ -205,7 +275,7 @@ def test_the_log_can_be_limited_and_saved(run) -> None:  # type: ignore[no-untyp
     """Die Oberfläche liest die neuesten Einträge, die ganze Datei lässt sich speichern."""
 
     async def scenario(client: Client) -> None:
-        await client.send(*[("override.set", {"target": "feed", "value": 90.0})] * 5)
+        await client.send(*[("program.stop", {})] * 5)
 
         assert len(await client.entries("?limit=2")) == 2
         status, text, headers = await client.get(f"/log/{current_month()}")
@@ -222,13 +292,29 @@ def test_the_log_can_be_limited_and_saved(run) -> None:  # type: ignore[no-untyp
     run(scenario, FakeMachineControl())
 
 
+def test_the_running_month_can_always_be_chosen(run, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    """Am Monatsersten gibt es noch keine Datei. Die Auswahl zeigte sonst den falschen Monat."""
+
+    async def scenario(client: Client) -> None:
+        (tmp_path / "log" / "2020-01.jsonl").write_text("", encoding="utf-8")
+        document = json.loads((await client.get("/log"))[1])
+        assert document["month"] == current_month()
+        assert document["months"] == [current_month(), "2020-01"]
+
+    run(scenario, FakeMachineControl())
+
+
 def test_only_operators_read_the_log(run) -> None:  # type: ignore[no-untyped-def]
     """Es nennt Adressen, Zeiten und G-Code. Beobachter und Fremde sehen nichts davon."""
     policy = LanAccessPolicy(LanAccessConfig(make_pin_hash("1234")))
 
     async def scenario(client: Client) -> None:
-        assert (await client.get("/log"))[0] == 403
-        assert (await client.get(f"/log/{current_month()}"))[0] == 403
+        for path in ("/log", f"/log/{current_month()}"):
+            assert (await client.get(path))[0] == 403
+            async with client.signed_in("observer") as headers:
+                assert (await client.get(path, headers))[0] == 403
+            async with client.signed_in("operator") as headers:
+                assert (await client.get(path, headers))[0] == 200
 
     run(scenario, FakeMachineControl(), policy, peer="192.168.1.50")
 

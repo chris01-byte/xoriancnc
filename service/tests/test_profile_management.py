@@ -13,6 +13,7 @@ from aiohttp import ClientSession
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import MachineProfile
+from core.operation_log import LOGGER_NAME
 from core.profile_manager import (
     ProfileActivationResult,
     ProfileManager,
@@ -42,10 +43,15 @@ def test_draft_persists_and_validation_returns_structured_profile_path(
 
 
 def test_profile_http_api_handles_draft_validation_activation_and_detection(
-    repository_root: Path, tmp_path: Path
+    repository_root: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Die HTTP-Schicht überträgt TOML, Vertragsdaten und Sicherheitsantworten stabil."""
+    caplog.set_level("INFO", logger=LOGGER_NAME)
     asyncio.run(_profile_http_lifecycle(repository_root, tmp_path))
+
+    # Wer ein Profil aktiviert hat, muss sich später sagen lassen.
+    (entry,) = [e for e in caplog.records if e.getMessage() == "Aktivierung von new-sim verlangt."]
+    assert entry.data == {"peer": "127.0.0.1"}  # type: ignore[attr-defined]
 
 
 def test_activation_blocker_rejects_enabled_machine_and_running_program() -> None:
