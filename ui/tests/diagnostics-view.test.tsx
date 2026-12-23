@@ -1,13 +1,17 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ApiEvent } from '../src/api/protocol';
+import type { LogApi } from '../src/api/log-api';
+import type { StatusData } from '../src/api/protocol';
+import { de } from '../src/i18n/de';
 import { MachineStore } from '../src/state/machine-store';
 import { DiagnosticsView } from '../src/views/diagnostics-view';
-import { fullStatus, statusDelta } from './fixtures';
+import { baseStatus, fullStatus, statusDelta } from './fixtures';
+
+afterEach(cleanup);
 
 describe('DiagnosticsView', () => {
-  it('renders changed stream signals, lost links and the rolling event log without controls', () => {
+  it('zeigt geänderte Signale, Verbindungen und Umrichterwerte aus dem Status', () => {
     const store = new MachineStore();
     store.markSocketOpen();
     store.receiveStatus(fullStatus());
@@ -44,43 +48,70 @@ describe('DiagnosticsView', () => {
         },
         link: {
           service: 'connected',
-          linuxcnc: 'disconnected',
-          hostmot2: 'error',
+          linuxcnc: 'connected',
+          linuxcnc_failure: null,
+          hostmot2: 'disconnected',
           modbus: 'error',
         },
       }),
     );
-    for (let index = 0; index < 6; index += 1) {
-      store.recordEvent(event(index));
-    }
     const state = store.getSnapshot();
 
-    render(
-      <DiagnosticsView connection={state.connection} events={state.events} status={state.status} />,
-    );
+    renderView(state.status);
 
     expect(screen.getByLabelText('Minimum: aktiv')).toBeInTheDocument();
     expect(screen.getByLabelText('Not-Aus-Rückmeldung: aktiv')).toBeInTheDocument();
     expect(screen.getByText('unterbrochen')).toBeInTheDocument();
-    expect(screen.getAllByText('Fehler')).toHaveLength(2);
+    expect(screen.getByText('Fehler')).toBeInTheDocument();
     expect(screen.getByText('Messwerte veraltet')).toBeInTheDocument();
     expect(screen.getByText('2,4 A')).toBeInTheDocument();
     expect(screen.getByText('42: Simulierter Umrichterfehler')).toBeInTheDocument();
-    expect(screen.getByText('Ereignis 5')).toBeInTheDocument();
-    expect(screen.queryByText('Ereignis 0')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('zeigt die Freigabekette und verwechselt „nicht überwacht“ nie mit „in Ordnung“', () => {
+    renderView({
+      ...baseStatus,
+      release: { granted: false, heartbeat: true, card: null, drives: false, estop_chain: true },
+    });
+
+    const text = de.diagnostics.releaseState;
+    expect(signal(de.diagnostics.releaseGranted)).toHaveTextContent(text.notGranted);
+    expect(signal(de.diagnostics.releaseHeartbeat)).toHaveTextContent(text.present);
+    expect(signal(de.diagnostics.releaseEstopChain)).toHaveTextContent(text.closed);
+    expect(signal(de.diagnostics.releaseCard)).toHaveTextContent(text.notMonitored);
+    expect(signal(de.diagnostics.releaseCard)).not.toHaveClass('diagnostics-link--connected');
+    expect(signal(de.diagnostics.releaseDrives)).toHaveTextContent(text.faulty);
+  });
+
+  it('zeigt ohne bereite Steuerung keine Signale, aber Verbindungen und Protokoll', () => {
+    renderView({
+      ...baseStatus,
+      link: {
+        ...baseStatus.link,
+        linuxcnc: 'failed',
+        linuxcnc_failure: { cause: 'milltask hat sich beendet.', output: [] },
+      },
+    });
+
+    expect(screen.getByText(de.diagnostics.linkState.failed)).toBeInTheDocument();
+    expect(screen.getAllByText(de.diagnostics.notReady)).toHaveLength(2);
+    expect(screen.queryByLabelText(/Not-Aus-Rückmeldung/)).not.toBeInTheDocument();
+    expect(screen.queryByText(de.diagnostics.releaseHeartbeat)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: de.diagnostics.logSave })).toBeInTheDocument();
   });
 });
 
-function event(index: number): ApiEvent {
-  return {
-    v: 1,
-    type: 'event',
-    event_id: `event-${index}`,
-    name: 'warning',
-    severity: 'warning',
-    message: `Ereignis ${index}`,
-    requires_ack: false,
-    timestamp: `2026-07-11T10:00:0${index}Z`,
+function renderView(status: StatusData | null) {
+  const logApi: LogApi = {
+    read: vi.fn<LogApi['read']>().mockReturnValue(new Promise(() => undefined)),
+    download: vi.fn<LogApi['download']>(),
   };
+  return render(
+    <DiagnosticsView connection="online" events={[]} logApi={logApi} status={status} />,
+  );
+}
+
+function signal(label: string): HTMLElement {
+  const term = screen.getByText(label);
+  return term.nextElementSibling as HTMLElement;
 }

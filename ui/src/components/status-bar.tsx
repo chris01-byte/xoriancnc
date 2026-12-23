@@ -1,7 +1,7 @@
 import { axes, type CommandResponse, type StatusData } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
 import type { MachineStoreState } from '../state/machine-store';
-import type { SetupActionAvailability } from '../state/action-availability';
+import { readyStatus, type SetupActionAvailability } from '../state/action-availability';
 import { OverrideControls } from './override-controls';
 
 interface StatusBarProps {
@@ -13,7 +13,9 @@ interface StatusBarProps {
 
 /** Dauerhafter Rahmen mit Service-Status und bedienbaren Override-Werten. */
 export function StatusBar({ availability, state, onOverride, readOnly = false }: StatusBarProps) {
-  const { status } = state;
+  const role = state.status?.access.role;
+  // Ohne bereite Steuerung bleiben alle Werte leer, statt Platzhalter wie Messwerte zu zeigen.
+  const status = readyStatus(state.status);
   const connectionText = de.connection[state.connection];
   const hasInterruptedConnection =
     state.connection === 'offline' || state.connection === 'reconnecting';
@@ -31,7 +33,7 @@ export function StatusBar({ availability, state, onOverride, readOnly = false }:
       {status?.program.dry_run ? (
         <strong className="status-bar__dry-run">{de.status.dryRun}</strong>
       ) : null}
-      {status?.access.role === 'observer' ? (
+      {role === 'observer' ? (
         <strong className="status-bar__observer">{de.access.observer}</strong>
       ) : null}
       <div className="status-bar__facts">

@@ -23,7 +23,7 @@ export function OverrideControls({ disabled, overrides, onSet }: OverrideControl
           return (
             <label className="override-slider" key={target}>
               <span>{de.status[target]}</span>
-              <output>{`${value.toFixed(0)} %`}</output>
+              <output>{overrides === null ? de.common.unknown : `${value.toFixed(0)} %`}</output>
               <input
                 aria-label={de.status[target]}
                 disabled={disabled}

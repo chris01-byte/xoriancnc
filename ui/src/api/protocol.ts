@@ -16,6 +16,31 @@ export type DroMode = 'machine' | 'work' | 'dtg';
 export type ToolType = (typeof toolTypes)[number];
 export type LinkState = 'connected' | 'disconnected' | 'error' | 'sim' | 'not_configured';
 export type AccessRole = 'observer' | 'operator';
+/** LinuxCNC samt Maschinenprozess. Der Service selbst läuft auch ohne sie. */
+export type ControlState = 'starting' | 'connected' | 'failed';
+export type ProfileActivationState = 'starting' | 'ready' | 'rolled_back' | 'failed';
+
+/** Ursache in einem Satz und die letzten Zeilen, die LinuxCNC ausgegeben hat. */
+export interface ControlFailure {
+  cause: string;
+  output: string[];
+}
+
+/** Freigabekette im Echtzeitteil, reine Anzeige. `null` heißt: wird nicht überwacht. */
+export interface ReleaseChain {
+  granted: boolean;
+  heartbeat: boolean;
+  card: boolean | null;
+  drives: boolean | null;
+  estop_chain: boolean;
+}
+
+/** Stand der letzten Profilaktivierung seit dem Start des Service. */
+export interface ProfileActivationStatus {
+  name: string;
+  state: ProfileActivationState;
+  message: string | null;
+}
 
 export interface AxisLimitState {
   min: boolean;
@@ -114,13 +139,19 @@ export interface StatusData {
     spindle_enable: boolean;
     warnings: string[];
   };
-  /** Verbindungszustände für die Diagnoseansicht. */
+  /**
+   * Verbindungszustände. Solange `linuxcnc` nicht `connected` ist, sind alle Maschinenwerte
+   * dieses Status Platzhalter, siehe `readyStatus` in `state/action-availability.ts`.
+   */
   link: {
     service: Extract<LinkState, 'connected' | 'disconnected'>;
-    linuxcnc: Extract<LinkState, 'connected' | 'disconnected' | 'error'>;
+    linuxcnc: ControlState;
+    linuxcnc_failure: ControlFailure | null;
     hostmot2: LinkState;
     modbus: LinkState;
   };
+  release: ReleaseChain;
+  profile_activation: ProfileActivationStatus | null;
   /**
    * Funktionen, die der Service in jedem Zustand ablehnt (`not_available`).
    * Unbekannte Namen eines neueren Service bleiben zulässig und ohne Wirkung.
@@ -145,6 +176,7 @@ export interface StatusMessage {
 export type CommandAction =
   | 'machine.enable'
   | 'machine.disable'
+  | 'control.restart'
   | 'axis.home'
   | 'jog.start'
   | 'jog.stop'
@@ -419,6 +451,16 @@ function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null
     if (!isLink(document.link)) return null;
     patch.link = document.link;
   }
+  if ('release' in document) {
+    if (!isRelease(document.release)) return null;
+    patch.release = document.release;
+  }
+  if ('profile_activation' in document) {
+    if (document.profile_activation !== null && !isActivation(document.profile_activation)) {
+      return null;
+    }
+    patch.profile_activation = document.profile_activation;
+  }
   if ('unavailable_functions' in document) {
     if (!isStringArray(document.unavailable_functions)) return null;
     patch.unavailable_functions = document.unavailable_functions;
@@ -448,6 +490,8 @@ function isStatusData(value: StatusPatch): value is StatusData {
     value.feed_rate_set !== undefined &&
     value.io !== undefined &&
     value.link !== undefined &&
+    value.release !== undefined &&
+    value.profile_activation !== undefined &&
     value.unavailable_functions !== undefined &&
     value.access !== undefined
   );
@@ -581,9 +625,34 @@ function isLink(value: unknown): value is StatusData['link'] {
   return (
     isRecord(value) &&
     isOneOf(value.service, ['connected', 'disconnected']) &&
-    isOneOf(value.linuxcnc, ['connected', 'disconnected', 'error']) &&
+    isOneOf(value.linuxcnc, ['starting', 'connected', 'failed']) &&
+    (value.linuxcnc_failure === null || isControlFailure(value.linuxcnc_failure)) &&
     isOneOf(value.hostmot2, ['sim', 'connected', 'disconnected', 'error', 'not_configured']) &&
     isOneOf(value.modbus, ['sim', 'connected', 'disconnected', 'error', 'not_configured'])
+  );
+}
+
+function isControlFailure(value: unknown): value is ControlFailure {
+  return isRecord(value) && typeof value.cause === 'string' && isStringArray(value.output);
+}
+
+function isRelease(value: unknown): value is ReleaseChain {
+  return (
+    isRecord(value) &&
+    typeof value.granted === 'boolean' &&
+    typeof value.heartbeat === 'boolean' &&
+    (value.card === null || typeof value.card === 'boolean') &&
+    (value.drives === null || typeof value.drives === 'boolean') &&
+    typeof value.estop_chain === 'boolean'
+  );
+}
+
+function isActivation(value: unknown): value is ProfileActivationStatus {
+  return (
+    isRecord(value) &&
+    typeof value.name === 'string' &&
+    isOneOf(value.state, ['starting', 'ready', 'rolled_back', 'failed']) &&
+    (value.message === null || typeof value.message === 'string')
   );
 }
 

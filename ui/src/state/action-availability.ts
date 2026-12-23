@@ -4,6 +4,14 @@ import type { MachineStoreState } from './machine-store';
 /** Werte aus common.schema.json#/$defs/unavailable_function, die diese UI anbietet. */
 export type UnavailableFunction = 'dry_run' | 'probe';
 
+/**
+ * Liefert den Status nur, solange die Steuerung bereit ist. Sonst sind alle Maschinenwerte darin
+ * Platzhalter und dürfen nirgends wie gemessen aussehen.
+ */
+export function readyStatus(status: StatusData | null): StatusData | null {
+  return status?.link.linuxcnc === 'connected' ? status : null;
+}
+
 /** Meldet, ob der Service eine Funktion laut Status in jedem Zustand ablehnt. */
 export function isFunctionUnavailable(
   status: StatusData | null,
@@ -39,11 +47,12 @@ export interface ProgramActionAvailability {
  * Autorisierung; jede verbindliche Prüfung findet weiterhin im Service statt.
  */
 export function getSetupActionAvailability(state: MachineStoreState): SetupActionAvailability {
-  const status = state.status;
-  const connected = state.connection === 'online' && status !== null;
+  const online = state.connection === 'online' && state.status !== null;
+  const status = readyStatus(state.status);
   if (status === null) {
-    return unavailableAvailability();
+    return { ...unavailableAvailability(), disable: online, jogStop: online };
   }
+  const connected = online;
   const enabled = status.machine_state === 'on';
   const allHomed = status.homed.x && status.homed.y && status.homed.z;
   const setupMode = status.mode === 'manual' || status.mode === 'mdi';
@@ -80,8 +89,8 @@ function unavailableAvailability(): SetupActionAvailability {
  * Status bewusst defensiv.
  */
 export function getProgramActionAvailability(state: MachineStoreState): ProgramActionAvailability {
-  const status = state.status;
-  const connected = state.connection === 'online' && status !== null;
+  const online = state.connection === 'online' && state.status !== null;
+  const status = readyStatus(state.status);
   if (status === null) {
     return {
       connected: false,
@@ -89,11 +98,13 @@ export function getProgramActionAvailability(state: MachineStoreState): ProgramA
       start: false,
       pause: false,
       resume: false,
-      stop: false,
+      // SAFETY: Auch bei ausgefallener Steuerung. Der Service sagt dann, dass Stopp nicht ankam.
+      stop: online,
       singleBlock: false,
       mdi: false,
     };
   }
+  const connected = online;
   const enabled = status.machine_state === 'on';
   const allHomed = status.homed.x && status.homed.y && status.homed.z;
   const setupMode = status.mode === 'manual' || status.mode === 'mdi';

@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type ControllerDetection,
-  type ProfileActivation,
   type ProfileApi,
   type ProfileDescriptor,
   type ProfileValidation,
 } from '../api/profile-api';
-import { axes, type Axis, type StatusData } from '../api/protocol';
+import { axes, type Axis, type ProfileActivationStatus, type StatusData } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
@@ -17,6 +16,8 @@ interface ConfigurationViewProps {
   api: ProfileApi;
   sendCommand: CommandSender;
   status: StatusData | null;
+  /** Stand der letzten Aktivierung. Er gilt auch, während die Steuerung neu startet. */
+  activation?: ProfileActivationStatus | null;
 }
 
 type ConfigurationMode = 'wizard' | 'expert';
@@ -28,7 +29,12 @@ const wizardSteps = de.configuration.steps;
  * Profil-Editor mit absichtlich schmalem Assistenten: Er speichert nur TOML
  * als Entwurf und lässt die verbindliche Profilprüfung beim Service.
  */
-export function ConfigurationView({ api, sendCommand, status }: ConfigurationViewProps) {
+export function ConfigurationView({
+  api,
+  sendCommand,
+  status,
+  activation = null,
+}: ConfigurationViewProps) {
   const [mode, setMode] = useState<ConfigurationMode>('wizard');
   const [profiles, setProfiles] = useState<ProfileDescriptor[]>([]);
   const [profileName, setProfileName] = useState('draft-maschine');
@@ -105,6 +111,18 @@ export function ConfigurationView({ api, sendCommand, status }: ConfigurationVie
     const timer = window.setTimeout(() => void loadProfiles(), 0);
     return () => window.clearTimeout(timer);
   }, [loadProfiles]);
+
+  const activationState = useRef(activation?.state);
+  useEffect(() => {
+    const finished = activationState.current === 'starting' && activation?.state === 'ready';
+    activationState.current = activation?.state;
+    if (!finished) {
+      return undefined;
+    }
+    // Erst jetzt nennt der Service das neue Profil aktiv.
+    const timer = window.setTimeout(() => void loadProfiles(activation.name), 0);
+    return () => window.clearTimeout(timer);
+  }, [activation, loadProfiles]);
 
   const saveDraft = useCallback(async () => {
     const name = toProfileName(profileName);
@@ -224,13 +242,13 @@ export function ConfigurationView({ api, sendCommand, status }: ConfigurationVie
     if (result === null || !result.valid) {
       return;
     }
-    setNotice(de.configuration.activating);
-    const name = toProfileName(profileName);
+    setNotice(null);
     try {
-      const activation = await api.activate(name);
-      setActivationNotice(activation, setNotice);
-      if (activation.status === 'accepted') {
-        await loadProfiles(name);
+      const answer = await api.activate(toProfileName(profileName));
+      if (answer.status === 'rejected') {
+        setNotice(
+          interpolate(de.configuration.activationRejected, { message: answer.message ?? '' }),
+        );
       }
     } catch (cause) {
       setError(messageFrom(cause));
@@ -275,6 +293,17 @@ export function ConfigurationView({ api, sendCommand, status }: ConfigurationVie
         </p>
       ) : null}
       {notice !== null ? <p className="configuration-message">{notice}</p> : null}
+      {activation !== null ? (
+        <p
+          className="configuration-message"
+          role={activation.state === 'failed' ? 'alert' : 'status'}
+        >
+          {interpolate(de.configuration.activation[activation.state], {
+            name: activation.name,
+            message: activation.message ?? '',
+          }).trim()}
+        </p>
+      ) : null}
 
       <section aria-labelledby="configuration-profiles-title" className="configuration-card">
         <h2 id="configuration-profiles-title">{de.configuration.profiles}</h2>
@@ -858,25 +887,6 @@ function profileDiff(active: string, candidate: string): string[] {
     }
   }
   return lines;
-}
-
-function setActivationNotice(
-  activation: ProfileActivation,
-  setNotice: (notice: string) => void,
-): void {
-  if (activation.status === 'accepted') {
-    setNotice(de.configuration.activationSuccess);
-    return;
-  }
-  if (activation.rollback) {
-    setNotice(de.configuration.activationRollback);
-    return;
-  }
-  if (activation.reason === 'internal_error') {
-    setNotice(de.configuration.activationRollbackFailed);
-    return;
-  }
-  setNotice(interpolate(de.configuration.activationRejected, { message: activation.message }));
 }
 
 function messageFrom(cause: unknown): string {

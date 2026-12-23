@@ -163,6 +163,58 @@ select:focus-visible {
   background: var(--palette-3d3020);
 }
 
+/* Bleibt auch beim Scrollen im Bild. Dialoge (ab z-index 10) liegen darüber. */
+.control-banner {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--color-border);
+  border-left: 6px solid var(--color-info);
+  background: var(--palette-21313d);
+}
+
+.control-banner h2,
+.control-banner p {
+  margin: 0;
+}
+
+.control-banner--failed {
+  border-left-color: var(--color-danger);
+  background: var(--palette-452d34);
+  color: var(--palette-ffe1e4);
+}
+
+.control-banner__cause {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+}
+
+.control-banner details {
+  justify-self: stretch;
+}
+
+.control-banner summary {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  cursor: pointer;
+}
+
+.control-banner pre {
+  max-height: 220px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--palette-11191f);
+  color: var(--palette-c9d7e1);
+  white-space: pre-wrap;
+}
+
 .status-bar__facts {
   display: grid;
   grid-template-columns: repeat(6, minmax(100px, 1fr));
@@ -536,6 +588,11 @@ select:focus-visible {
   background: var(--palette-1d2933);
 }
 
+.diagnostics-card p {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
 .diagnostics-card h2 {
   margin: 0;
   font-size: 1rem;
@@ -656,13 +713,25 @@ select:focus-visible {
   color: var(--palette-8ae8b6);
 }
 
+.diagnostics-link--starting {
+  color: var(--palette-ffe2a9);
+}
+
 .diagnostics-link--disconnected,
+.diagnostics-link--failed,
 .diagnostics-link--error {
   color: var(--palette-ff9ca5);
 }
 
 .diagnostics-link--not_configured {
   color: var(--palette-b9c8d4);
+}
+
+.diagnostics-log__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
 }
 
 .diagnostics-log__entries {
@@ -682,6 +751,24 @@ select:focus-visible {
   padding: 9px;
   border-left: 4px solid var(--color-info);
   background: var(--palette-21313d);
+}
+
+.diagnostics-log__entry details {
+  grid-column: 1 / -1;
+}
+
+.diagnostics-log__entry summary {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  cursor: pointer;
+}
+
+.diagnostics-log__entry pre {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
 }
 
 .diagnostics-log__entry--warning {

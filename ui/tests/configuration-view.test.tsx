@@ -8,6 +8,7 @@ import type {
   ProfileDescriptor,
   ProfileValidation,
 } from '../src/api/profile-api';
+import type { ProfileActivationStatus } from '../src/api/protocol';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
 import { ConfigurationView } from '../src/views/configuration-view';
@@ -62,10 +63,24 @@ describe('ConfigurationView', () => {
   it('fordert vor dem Richtungstest eine zusätzliche Bestätigung an', async () => {
     const api = fakeApi();
     const sendCommand = vi.fn<CommandSender>().mockImplementation(acceptedCommand);
-    render(<ConfigurationView api={api} sendCommand={sendCommand} status={baseStatus} />);
+    const view = (activation: ProfileActivationStatus | null) => (
+      <ConfigurationView
+        activation={activation}
+        api={api}
+        sendCommand={sendCommand}
+        status={baseStatus}
+      />
+    );
+    const { rerender } = render(view(null));
 
     await screen.findByText('sim');
     await activateDraft(api);
+    const name = api.activate.mock.calls[0]?.[0] ?? '';
+    const loaded = api.list.mock.calls.length;
+    rerender(view({ name, state: 'starting', message: null }));
+    rerender(view({ name, state: 'ready', message: null }));
+    // Erst mit der neuen Liste gilt der Entwurf als aktiv, und die Funktionstests werden frei.
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(loaded + 1));
     fireEvent.click(screen.getByRole('button', { name: de.configuration.previous }));
     fireEvent.click(screen.getByRole('button', { name: de.configuration.previous }));
     fireEvent.click(screen.getByRole('button', { name: de.configuration.previous }));
@@ -86,6 +101,51 @@ describe('ConfigurationView', () => {
         velocity_mm_min: 50,
       });
     });
+  });
+
+  it('zeigt jeden Stand der Aktivierung und lädt danach die Profilliste neu', async () => {
+    const api = fakeApi();
+    const view = (activation: ProfileActivationStatus | null) => (
+      <ConfigurationView
+        activation={activation}
+        api={api}
+        sendCommand={acceptedCommand}
+        status={null}
+      />
+    );
+    const { rerender } = render(view(null));
+    await screen.findByText('sim');
+    const loaded = api.list.mock.calls.length;
+
+    rerender(view({ name: 'neu', state: 'starting', message: null }));
+    expect(screen.getByText(/Profil „neu“ wird aktiviert/)).toBeInTheDocument();
+    expect(api.list).toHaveBeenCalledTimes(loaded);
+
+    rerender(view({ name: 'neu', state: 'ready', message: null }));
+    expect(screen.getByText(/Profil „neu“ ist aktiv/)).toBeInTheDocument();
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(loaded + 1));
+
+    rerender(view({ name: 'neu', state: 'rolled_back', message: 'Pin fehlt.' }));
+    expect(screen.getByText(/Pin fehlt. Das vorherige Profil läuft wieder/)).toBeInTheDocument();
+
+    rerender(view({ name: 'neu', state: 'failed', message: 'Pin fehlt.' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('keine Steuerung ist aktiv');
+  });
+
+  it('nennt den Grund, wenn der Service die Aktivierung ablehnt', async () => {
+    const api = fakeApi();
+    api.activate.mockResolvedValue({
+      name: 'neu',
+      status: 'rejected',
+      reason: 'wrong_mode',
+      message: 'Aktivierung ist nur bei ausgeschalteter Maschine zulässig.',
+    });
+    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await screen.findByText('sim');
+
+    await activateDraft(api);
+
+    expect(await screen.findByText(/nur bei ausgeschalteter Maschine/)).toBeInTheDocument();
   });
 
   it('bietet einen gespeicherten Entwurf zum Wiedereinstieg an', async () => {
@@ -118,7 +178,6 @@ async function activateDraft(api: ReturnType<typeof fakeApi>): Promise<void> {
   await screen.findByText(de.configuration.valid);
   fireEvent.click(screen.getByRole('button', { name: de.configuration.apply }));
   await waitFor(() => expect(api.activate).toHaveBeenCalled());
-  await screen.findByText(de.configuration.activationSuccess);
 }
 
 function fakeApi(initial: ProfileDescriptor[] = [{ name: 'sim', active: true, draft: false }]) {
@@ -156,14 +215,7 @@ function valid(name: string): ProfileValidation {
 }
 
 function activated(name: string): ProfileActivation {
-  return {
-    name,
-    status: 'accepted',
-    message: 'neu gestartet',
-    active: true,
-    restarted: true,
-    rollback: false,
-  };
+  return { name, status: 'accepted' };
 }
 
 function detected(name: string): ControllerDetection {

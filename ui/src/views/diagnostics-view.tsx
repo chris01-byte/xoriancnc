@@ -1,15 +1,19 @@
-import { axes, type ApiEvent, type StatusData } from '../api/protocol';
+import type { LogApi } from '../api/log-api';
+import { axes, type ApiEvent, type ReleaseChain, type StatusData } from '../api/protocol';
+import { LogPanel } from '../components/log-panel';
 import { de } from '../i18n/de';
+import { readyStatus } from '../state/action-availability';
 import type { ConnectionState } from '../state/machine-store';
 
 interface DiagnosticsViewProps {
   status: StatusData | null;
   events: readonly ApiEvent[];
   connection: ConnectionState;
+  logApi: LogApi;
 }
 
 /** Reine M6-Beobachtungsansicht: kein Schalter kann hier eine Maschine ändern. */
-export function DiagnosticsView({ status, events, connection }: DiagnosticsViewProps) {
+export function DiagnosticsView({ status, events, connection, logApi }: DiagnosticsViewProps) {
   if (status === null) {
     return (
       <section aria-labelledby="diagnostics-title" className="diagnostics-view">
@@ -21,6 +25,9 @@ export function DiagnosticsView({ status, events, connection }: DiagnosticsViewP
     );
   }
 
+  // Nur Verbindungen und Protokoll gelten auch ohne bereite Steuerung.
+  const machine = readyStatus(status);
+
   return (
     <section aria-labelledby="diagnostics-title" className="diagnostics-view">
       <div className="section-heading">
@@ -31,28 +38,7 @@ export function DiagnosticsView({ status, events, connection }: DiagnosticsViewP
       <div className="diagnostics-grid">
         <section aria-labelledby="diagnostics-io-title" className="diagnostics-card">
           <h2 id="diagnostics-io-title">{de.diagnostics.io}</h2>
-          <div className="diagnostics-axis-grid">
-            {axes.map((axis) => (
-              <div className="diagnostics-axis" key={axis}>
-                <strong>{de.axis[axis]}</strong>
-                <SignalLight active={status.io.limits[axis].min} label={de.diagnostics.limitMin} />
-                <SignalLight active={status.io.limits[axis].max} label={de.diagnostics.limitMax} />
-                <SignalLight active={status.io.limits[axis].home} label={de.diagnostics.home} />
-              </div>
-            ))}
-          </div>
-          <div className="diagnostics-signals">
-            <SignalLight active={status.io.probe} label={de.diagnostics.probe} />
-            <SignalLight active={status.io.estop_feedback} label={de.diagnostics.estopFeedback} />
-            <SignalLight active={status.io.spindle_enable} label={de.diagnostics.spindleEnable} />
-          </div>
-          {status.io.warnings.length > 0 ? (
-            <ul aria-label={de.diagnostics.warnings} className="diagnostics-warnings">
-              {status.io.warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
-              ))}
-            </ul>
-          ) : null}
+          {machine === null ? <p>{de.diagnostics.notReady}</p> : <IoSignals io={machine.io} />}
         </section>
 
         <section aria-labelledby="diagnostics-link-title" className="diagnostics-card">
@@ -64,8 +50,19 @@ export function DiagnosticsView({ status, events, connection }: DiagnosticsViewP
             <LinkState label={de.diagnostics.modbus} value={status.link.modbus} />
           </dl>
         </section>
+
+        <section aria-labelledby="diagnostics-release-title" className="diagnostics-card">
+          <h2 id="diagnostics-release-title">{de.diagnostics.release}</h2>
+          <p>{de.diagnostics.releaseHint}</p>
+          {machine === null ? (
+            <p>{de.diagnostics.notReady}</p>
+          ) : (
+            <ReleaseSignals release={machine.release} />
+          )}
+        </section>
       </div>
 
+      {/* Die Umrichterwerte kommen über Modbus, also auch ohne LinuxCNC. */}
       <section aria-labelledby="diagnostics-spindle-title" className="diagnostics-card">
         <div className="section-heading">
           <h2 id="diagnostics-spindle-title">{de.diagnostics.spindle}</h2>
@@ -86,22 +83,98 @@ export function DiagnosticsView({ status, events, connection }: DiagnosticsViewP
         </dl>
       </section>
 
-      <section aria-labelledby="diagnostics-log-title" className="diagnostics-card diagnostics-log">
-        <h2 id="diagnostics-log-title">{de.diagnostics.log}</h2>
-        {events.length === 0 ? <p>{de.diagnostics.noLog}</p> : null}
-        <ol aria-label={de.diagnostics.log} className="diagnostics-log__entries">
-          {events.map((event) => (
-            <li
-              className={`diagnostics-log__entry diagnostics-log__entry--${event.severity}`}
-              key={event.event_id}
-            >
-              <time dateTime={event.timestamp}>{event.timestamp}</time>
-              <span>{event.message}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
+      <LogPanel
+        api={logApi}
+        refreshKey={`${events[0]?.event_id ?? ''}/${status.link.linuxcnc}/${status.machine_state}`}
+      />
     </section>
+  );
+}
+
+function IoSignals({ io }: { io: StatusData['io'] }) {
+  return (
+    <>
+      <div className="diagnostics-axis-grid">
+        {axes.map((axis) => (
+          <div className="diagnostics-axis" key={axis}>
+            <strong>{de.axis[axis]}</strong>
+            <SignalLight active={io.limits[axis].min} label={de.diagnostics.limitMin} />
+            <SignalLight active={io.limits[axis].max} label={de.diagnostics.limitMax} />
+            <SignalLight active={io.limits[axis].home} label={de.diagnostics.home} />
+          </div>
+        ))}
+      </div>
+      <div className="diagnostics-signals">
+        <SignalLight active={io.probe} label={de.diagnostics.probe} />
+        <SignalLight active={io.estop_feedback} label={de.diagnostics.estopFeedback} />
+        <SignalLight active={io.spindle_enable} label={de.diagnostics.spindleEnable} />
+      </div>
+      {io.warnings.length > 0 ? (
+        <ul aria-label={de.diagnostics.warnings} className="diagnostics-warnings">
+          {io.warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
+function ReleaseSignals({ release }: { release: ReleaseChain }) {
+  const text = de.diagnostics.releaseState;
+  return (
+    <dl className="diagnostics-links">
+      <ReleaseSignal
+        good={release.granted}
+        label={de.diagnostics.releaseGranted}
+        otherwise="not_configured"
+        texts={[text.granted, text.notGranted]}
+      />
+      <ReleaseSignal
+        good={release.heartbeat}
+        label={de.diagnostics.releaseHeartbeat}
+        texts={[text.present, text.missing]}
+      />
+      <ReleaseSignal
+        good={release.estop_chain}
+        label={de.diagnostics.releaseEstopChain}
+        texts={[text.closed, text.open]}
+      />
+      <ReleaseSignal
+        good={release.card}
+        label={de.diagnostics.releaseCard}
+        texts={[text.healthy, text.faulty]}
+      />
+      <ReleaseSignal
+        good={release.drives}
+        label={de.diagnostics.releaseDrives}
+        texts={[text.healthy, text.faulty]}
+      />
+    </dl>
+  );
+}
+
+function ReleaseSignal({
+  good,
+  label,
+  otherwise = 'failed',
+  texts,
+}: {
+  good: boolean | null;
+  label: string;
+  /** Eine ausgeschaltete Maschine hat keine Freigabe. Das ist keine Störung. */
+  otherwise?: 'failed' | 'not_configured';
+  texts: readonly [string, string];
+}) {
+  // SAFETY: „Wird nicht überwacht" darf nie wie „in Ordnung" aussehen.
+  const state = good === null ? 'not_configured' : good ? 'connected' : otherwise;
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd className={`diagnostics-link diagnostics-link--${state}`}>
+        {good === null ? de.diagnostics.releaseState.notMonitored : good ? texts[0] : texts[1]}
+      </dd>
+    </div>
   );
 }
 
@@ -123,7 +196,7 @@ function LinkState({
   value,
 }: {
   label: string;
-  value: StatusData['link'][keyof StatusData['link']];
+  value: keyof typeof de.diagnostics.linkState;
 }) {
   return (
     <div>

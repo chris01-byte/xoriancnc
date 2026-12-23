@@ -57,7 +57,15 @@ export const baseStatus: StatusData = {
     spindle_enable: false,
     warnings: [],
   },
-  link: { service: 'connected', linuxcnc: 'connected', hostmot2: 'sim', modbus: 'sim' },
+  link: {
+    service: 'connected',
+    linuxcnc: 'connected',
+    linuxcnc_failure: null,
+    hostmot2: 'sim',
+    modbus: 'sim',
+  },
+  release: { granted: true, heartbeat: true, card: null, drives: null, estop_chain: true },
+  profile_activation: null,
   unavailable_functions: [],
   access: { role: 'operator', lan_enabled: false },
 };
