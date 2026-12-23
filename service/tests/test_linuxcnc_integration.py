@@ -26,7 +26,7 @@ from xoriand.app import RuntimeSupervisor
 @pytest.mark.linuxcnc
 @pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
 def test_linuxcnc_milestone_2_command_sequence(repository_root: Path, tmp_path: Path) -> None:
-    """Simulator: einschalten, referenzieren, joggen und MDI erreicht X10."""
+    """Simulator: einschalten, referenzieren, 10 mm joggen und mit MDI nach X25 fahren."""
     asyncio.run(_run_command_sequence(repository_root, tmp_path))
 
 
@@ -101,11 +101,12 @@ async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
                 ),
             )
 
-            await _send_accepted(websocket, state, "mdi", "mdi.execute", {"line": "G0 X10"})
+            # Ein anderes Ziel als das des Jogs, sonst bliebe eine verschluckte Zeile unbemerkt.
+            await _send_accepted(websocket, state, "mdi", "mdi.execute", {"line": "G0 X25"})
             await _wait_for_state(
                 websocket,
                 state,
-                lambda status: abs(_machine_x(status) - 10.0) < 0.1,
+                lambda status: abs(_machine_x(status) - 25.0) < 0.1,
             )
     finally:
         await server.close()

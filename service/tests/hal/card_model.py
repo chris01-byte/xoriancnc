@@ -7,8 +7,10 @@ Karte anlegt. In einem erzeugten HAL ersetzt es nur die Treiberzeilen::
 
     loadusr -Wn hm2_7i95.0 python3 <Pfad>/card_model.py 7i95 <Verdrahtung>.json
 
-Ein falscher Pinname fällt damit beim Laden auf, eine falsche Verdrahtung im
-Verhalten. An einer echten Karte wurde das Modell nicht geprüft.
+Ein falscher Pinname fällt damit beim Laden auf, eine falsche Verdrahtung oder
+eine vergessene Einstellung im Verhalten. An einer echten Karte wurde das Modell
+nicht geprüft. Vereinfacht ist unter anderem: Die Firmware zählt nach einem
+Watchdog weiter, obwohl die Achse steht. Das Modell hält dann beides an.
 
 Die zweite Komponente ``card-model`` ist die Außenwelt der Karte:
 
@@ -21,14 +23,28 @@ Die zweite Komponente ``card-model`` ist die Außenwelt der Karte:
 from __future__ import annotations
 
 import json
+import math
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 CYCLE_SECONDS = 0.001
 AXES = 3
+
+# Damit startet der Treiber, solange niemand etwas anderes setzt (stepgen.c, hostmot2(9)).
+# 163830 ns sind 0x3FFF Takte bei 100 MHz.
+DRIVER_DEFAULTS: Mapping[str, float] = {
+    "position-scale": 1.0,
+    "maxvel": 0.0,
+    "maxaccel": 1.0,
+    "steplen": 163830,
+    "stepspace": 163830,
+    "dirsetup": 163830,
+    "dirhold": 163830,
+    "timeout_ns": 5_000_000,
+}
 
 
 @dataclass(frozen=True)
@@ -81,6 +97,57 @@ class Switch:
         return actuated != self.normally_closed
 
 
+def input_level(
+    switch: Switch | None, axis_position: Sequence[float], *, current: bool, broken: bool
+) -> bool:
+    """Bestimme den Pegel eines Eingangs: Schalter oder ``current``, bei Drahtbruch nie Strom."""
+    if broken:
+        return False
+    return current if switch is None else switch.conducts(axis_position[switch.axis])
+
+
+@dataclass(frozen=True)
+class Limits:
+    """Grenzen eines Schrittgenerators in mm; Beschleunigung null heißt unbegrenzt."""
+
+    velocity: float
+    acceleration: float
+
+
+def step_limits(parameters: Mapping[str, float]) -> Limits:
+    """Bilde die Grenzen wie der Treiber: Die Pulszeiten gelten immer, ``maxvel`` zusätzlich."""
+    pulse = max(parameters["steplen"] + parameters["stepspace"], 1.0)
+    physical = 1e9 / pulse / max(abs(parameters["position-scale"]), 1e-9)
+    chosen = parameters["maxvel"]
+    return Limits(
+        velocity=min(physical, chosen) if chosen > 0.0 else physical,
+        acceleration=parameters["maxaccel"],
+    )
+
+
+def approach_velocity(
+    error: float, target_velocity: float, limits: Limits, elapsed: float
+) -> float:
+    """Wähle die Geschwindigkeit, die einem Sollwert folgt und vor ihm rechtzeitig bremst.
+
+    ``error`` ist der Abstand zum Sollwert, ``target_velocity`` dessen eigene
+    Geschwindigkeit. Ohne Beschleunigungsgrenze springt die Achse wie beim Treiber.
+    """
+    direct = error / elapsed
+    if limits.acceleration <= 0.0:
+        return direct
+    braking = math.sqrt(2.0 * limits.acceleration * abs(error))
+    return target_velocity + max(-braking, min(braking, direct))
+
+
+def limit_velocity(wanted: float, velocity: float, limits: Limits, elapsed: float) -> float:
+    """Begrenze einen Wunsch auf das, was der Kanal im nächsten Takt erreichen kann."""
+    if limits.acceleration > 0.0:
+        change = limits.acceleration * elapsed
+        wanted = max(velocity - change, min(velocity + change, wanted))
+    return max(-limits.velocity, min(limits.velocity, wanted))
+
+
 def pin_table(card: Card) -> dict[str, tuple[str, str]]:
     """Liefere alle nachgebildeten Pins als ``Name: (Typ, Richtung)`` aus Sicht der Karte."""
     pins: dict[str, tuple[str, str]] = {
@@ -120,11 +187,42 @@ def pin_table(card: Card) -> dict[str, tuple[str, str]]:
     return pins
 
 
-def fastest_travel_mm_s(steplen_ns: int, stepspace_ns: int, steps_per_mm: float) -> float:
-    """Berechne, wie schnell die Achse mit diesen Pulszeiten höchstens fahren kann."""
-    if steps_per_mm == 0.0:
-        return 0.0
-    return 1e9 / max(steplen_ns + stepspace_ns, 1) / abs(steps_per_mm)
+class StepGenerator:
+    """Ein Schrittkanal: folgt je nach ``control-type`` einer Lage oder einer Geschwindigkeit."""
+
+    INPUTS = (
+        "enable",
+        "control-type",
+        "position-cmd",
+        "position-fb",
+        "velocity-cmd",
+        "position-scale",
+        "maxvel",
+        "maxaccel",
+        "steplen",
+        "stepspace",
+    )
+
+    def __init__(self) -> None:
+        self.velocity = 0.0
+        self._last_target: float | None = None
+
+    def advance(self, pins: Mapping[str, float], elapsed: float) -> float:
+        """Rechne ``elapsed`` Sekunden weiter und liefere den gefahrenen Weg in mm."""
+        target = pins["position-cmd"]
+        last_target, self._last_target = self._last_target, target
+        if not pins["enable"]:
+            self.velocity = 0.0
+            return 0.0
+        limits = step_limits(pins)
+        if pins["control-type"]:
+            wanted = pins["velocity-cmd"]
+        else:
+            target_velocity = 0.0 if last_target is None else (target - last_target) / elapsed
+            error = target - pins["position-fb"]
+            wanted = approach_velocity(error, target_velocity, limits, elapsed)
+        self.velocity = limit_velocity(wanted, self.velocity, limits, elapsed)
+        return self.velocity * elapsed
 
 
 def read_wiring(path: Path) -> tuple[list[float], dict[int, Switch]]:
@@ -162,55 +260,42 @@ def main() -> None:
     for name, (kind, direction) in pin_table(card).items():
         if direction == "parameter":
             board.newparam(name, types[kind], hal.HAL_RW)
+            board[name] = DRIVER_DEFAULTS.get(name.rsplit(".", 1)[-1], 0)
         else:
             board.newpin(name, types[kind], directions[direction])
     board.ready()
 
+    generators = [StepGenerator() for _ in range(card.step_channels)]
     previous = time.monotonic()
     while True:
+        time.sleep(CYCLE_SECONDS)
         now = time.monotonic()
         elapsed, previous = now - previous, now
         if world["bite-watchdog"]:
             board["watchdog.has_bit"] = True
         board["packet-error-exceeded"] = world["lose-packets"]
-        for channel in range(card.step_channels):
-            moved = _step(board, f"stepgen.{channel:02d}", elapsed)
+        # Ein ausgelöster Watchdog trennt alle Ausgänge und beendet den Datenverkehr:
+        # Die Achsen stehen, und alle Pins der Karte behalten ihren letzten Wert.
+        if board["watchdog.has_bit"]:
+            continue
+        for channel, generator in enumerate(generators):
+            prefix = f"stepgen.{channel:02d}."
+            pins = {name: board[prefix + name] for name in generator.INPUTS}
+            moved = generator.advance(pins, elapsed)
+            board[prefix + "position-fb"] += moved
+            board[prefix + "velocity-fb"] = generator.velocity
             if channel < AXES:
                 axis_position[channel] += moved
                 world[f"axis-{channel}"] = axis_position[channel]
         for number in range(card.inputs):
-            switch = switches.get(number)
-            level = (
-                switch.conducts(axis_position[switch.axis])
-                if switch is not None
-                else world[f"input-{number:02d}"]
+            level = input_level(
+                switches.get(number),
+                axis_position,
+                current=world[f"input-{number:02d}"],
+                broken=world[f"broken-{number:02d}"],
             )
-            level = level and not world[f"broken-{number:02d}"]
             name = card.input_pin.format(number)
             board[name], board[f"{name}-not"] = level, not level
-        time.sleep(CYCLE_SECONDS)
-
-
-def _step(board: object, prefix: str, elapsed: float) -> float:
-    """Führe einen Schrittgenerator nach und liefere den gefahrenen Weg in mm."""
-    pins: dict[str, float] = board  # type: ignore[assignment]
-    # Ein ausgelöster Watchdog trennt alle Ausgänge der Karte, auch die Schritte.
-    if not pins[f"{prefix}.enable"] or pins["watchdog.has_bit"]:
-        pins[f"{prefix}.velocity-fb"] = 0.0
-        return 0.0
-    limit = elapsed * fastest_travel_mm_s(
-        int(pins[f"{prefix}.steplen"]),
-        int(pins[f"{prefix}.stepspace"]),
-        pins[f"{prefix}.position-scale"],
-    )
-    if pins[f"{prefix}.control-type"]:
-        wanted = pins[f"{prefix}.velocity-cmd"] * elapsed
-    else:
-        wanted = pins[f"{prefix}.position-cmd"] - pins[f"{prefix}.position-fb"]
-    moved = max(-limit, min(limit, wanted))
-    pins[f"{prefix}.position-fb"] += moved
-    pins[f"{prefix}.velocity-fb"] = moved / elapsed if elapsed > 0.0 else 0.0
-    return moved
 
 
 if __name__ == "__main__":

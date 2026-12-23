@@ -8,7 +8,8 @@ Drei Dinge gelten als Fehler (Exit-Code 1):
 
 * Ein Fehler bleibt unbemerkt, der nicht als bekannte Lücke eingetragen ist.
 * Eine bekannte Lücke ist geschlossen. Dann gehört ihr ``gap`` entfernt.
-* Eine Stelle gibt es nicht mehr. Wer Code ersetzt, passt die Liste an.
+* Eine Änderung ist unbrauchbar: Die Stelle gibt es nicht mehr, oder der
+  geänderte Code lässt sich gar nicht laden. Wer Code ersetzt, passt die Liste an.
 
 Zusätzlich dürfen richtige Korrekturen (``CORRECTIONS``) nicht an Tests
 scheitern, die nur das heutige falsche Verhalten festschreiben.
@@ -30,8 +31,8 @@ from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 COPIED = ("service", "docs/api", "docs/service", "profiles", "deploy")
-# Prüft nur ein Werkzeug, nicht den Service, und kostet je Durchlauf über eine Sekunde.
-UNRELATED = "tests/test_integration_guard.py"
+# Prüfen nur Werkzeuge, nicht den Service, und kosten je Durchlauf mehrere Sekunden.
+UNRELATED = ("tests/test_integration_guard.py", "tests/test_mutation_check.py")
 TEST_TIMEOUT_SECONDS = 120
 
 COMMANDS = "core/commands.py"
@@ -418,8 +419,19 @@ CORRECTIONS: tuple[Mutation, ...] = (
 )
 
 
-class NotApplicableError(RuntimeError):
-    """Die zu ändernde Stelle gibt es im heutigen Quelltext nicht mehr."""
+class UnusableMutationError(RuntimeError):
+    """Die Änderung passt nicht zum heutigen Quelltext oder ergibt keinen lauffähigen Code."""
+
+
+def first_red_test(returncode: int, stdout: str) -> str | None:
+    """Lies aus einem Lauf mit ``pytest -q -x``, welcher Test zuerst rot wurde."""
+    if returncode == 0:
+        return None
+    match = re.search(r"^(?:FAILED|ERROR) \S+?::([^\s\[]+)", stdout, re.MULTILINE)
+    if match is None:
+        # Lässt sich schon eine Testdatei nicht laden, hat kein Test etwas bemerkt.
+        raise UnusableMutationError("Tests lassen sich mit der Änderung nicht laden")
+    return match.group(1)
 
 
 def first_failing_test(mutation: Mutation | None) -> str | None:
@@ -440,17 +452,14 @@ def first_failing_test(mutation: Mutation | None) -> str | None:
             _apply(mutation, copy / "service" / "src" / mutation.file)
         options = ("-q", "-x", "-m", "not linuxcnc", "-p", "no:cacheprovider")
         result = subprocess.run(
-            [sys.executable, "-m", "pytest", *options, f"--ignore={UNRELATED}"],
+            [sys.executable, "-m", "pytest", *options, *(f"--ignore={name}" for name in UNRELATED)],
             cwd=copy / "service",
             capture_output=True,
             text=True,
             timeout=TEST_TIMEOUT_SECONDS,
             check=False,
         )
-    if result.returncode == 0:
-        return None
-    match = re.search(r"^(?:FAILED|ERROR) (?:\S+::)?([^\s\[]+)", result.stdout, re.MULTILINE)
-    return match.group(1) if match else f"Testlauf endete mit {result.returncode}"
+    return first_red_test(result.returncode, result.stdout)
 
 
 def _apply(mutation: Mutation, path: Path) -> None:
@@ -458,7 +467,7 @@ def _apply(mutation: Mutation, path: Path) -> None:
     found = text.count(mutation.old)
     if found != mutation.occurrences:
         message = f"Stelle {found}-mal gefunden, erwartet {mutation.occurrences}-mal"
-        raise NotApplicableError(message)
+        raise UnusableMutationError(message)
     path.write_text(text.replace(mutation.old, mutation.new), encoding="utf-8")
 
 
@@ -466,8 +475,8 @@ def judge(mutation: Mutation, *, correction: bool) -> tuple[str, str | None]:
     """Liefere die Anzeigezeile und, falls etwas nicht stimmt, die Beanstandung."""
     try:
         test = first_failing_test(mutation)
-    except NotApplicableError as error:
-        return f"NICHT ANWENDBAR  {mutation.name}", f"{mutation.name}: {error}"
+    except UnusableMutationError as error:
+        return f"UNBRAUCHBAR      {mutation.name}", f"{mutation.name}: {error}"
     if correction:
         if test is None:
             return f"zugelassen       {mutation.name}", None
@@ -495,7 +504,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     faults = [item for item in FAULTS if arguments.only.lower() in item.name.lower()]
     corrections = [item for item in CORRECTIONS if arguments.only.lower() in item.name.lower()]
-    broken = first_failing_test(None)
+    if not faults and not corrections:
+        parser.error(f"no change contains {arguments.only!r}")
+    try:
+        broken = first_failing_test(None)
+    except UnusableMutationError:
+        broken = "Testdateien lassen sich nicht laden"
     if broken is not None:
         print(f"Tests sind schon ohne absichtlichen Fehler rot: {broken}", file=sys.stderr)
         return 1

@@ -1,18 +1,23 @@
 """Prüfstand: echtes LinuxCNC ohne den Service, gesteuert von einem kurzen Skript.
 
 LinuxCNC startet als Letztes das Programm aus ``[DISPLAY]DISPLAY`` und räumt auf,
-sobald es endet. Der Prüfstand trägt dort das Skript des Tests ein. So muss
-nichts von außen beendet werden, und es bleibt nichts zurück.
+sobald es endet. Der Prüfstand trägt dort das Skript des Tests ein. Hängt ein
+Lauf trotzdem, beendet ihn der Prüfstand nach Ablauf der Zeit samt Echtzeitteil,
+damit der nächste Test wieder eine saubere Umgebung vorfindet.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import textwrap
+from collections.abc import Sequence
 from pathlib import Path
 
-TIMEOUT_SECONDS = 60
+TIMEOUT_SECONDS = 60.0
+CLEANUP_SECONDS = 15.0
 
 _INI = """[EMC]
 VERSION = 1.1
@@ -109,7 +114,9 @@ with open("result.json", "w") as file:
 """
 
 
-def run_linuxcnc(directory: Path, script: str, hal: str = "") -> dict[str, object]:
+def run_linuxcnc(
+    directory: Path, script: str, hal: str = "", *, timeout_seconds: float = TIMEOUT_SECONDS
+) -> dict[str, object]:
     """Führe ``script`` auf einer eingeschalteten, referenzierten Simulation aus.
 
     Das Skript findet ``stat`` und ``command`` vor. ``mdi(line)`` wartet bis zum Ende
@@ -123,20 +130,12 @@ def run_linuxcnc(directory: Path, script: str, hal: str = "") -> dict[str, objec
     (directory / "bench.ini").write_text(_INI.format(display=display) + axes, encoding="utf-8")
     (directory / "bench.hal").write_text(textwrap.dedent(hal), encoding="utf-8")
     (directory / "bench.tbl").write_text("", encoding="utf-8")
-    process = subprocess.run(
-        ["linuxcnc", "-r", str(directory / "bench.ini")],
-        cwd=directory,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=TIMEOUT_SECONDS,
-        check=False,
-    )
     result = directory / "result.json"
-    output = process.stdout + process.stderr
-    assert result.is_file(), (
-        f"LinuxCNC-Lauf ohne Ergebnis, Exit-Code {process.returncode}:\n{output}"
+    result.unlink(missing_ok=True)
+    stdout, stderr = _run(
+        ["linuxcnc", "-r", str(directory / "bench.ini")], directory, timeout_seconds
     )
+    assert result.is_file(), f"LinuxCNC-Lauf ohne Ergebnis:\n{stdout}{stderr}"
     return json.loads(result.read_text(encoding="utf-8"))
 
 
@@ -147,14 +146,45 @@ def run_hal(directory: Path, commands: str) -> list[str]:
     """
     script = directory / "bench.hal"
     script.write_text(textwrap.dedent(commands), encoding="utf-8")
-    process = subprocess.run(
-        ["halrun", str(script)],
+    stdout, _ = _run(["halrun", str(script)], directory, TIMEOUT_SECONDS)
+    return stdout.split()
+
+
+def _run(command: Sequence[str], directory: Path, timeout_seconds: float) -> tuple[str, str]:
+    """Führe ``command`` aus und hinterlasse auch nach einem Zeitablauf keinen Prozess."""
+    process = subprocess.Popen(
+        command,
+        cwd=directory,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        return process.communicate(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired:
+        stdout, stderr = _terminate(process, directory)
+        message = f"{command[0]} hing länger als {timeout_seconds:g} s:\n{stdout}{stderr}"
+        raise TimeoutError(message) from None
+
+
+def _terminate(process: subprocess.Popen[str], directory: Path) -> tuple[str, str]:
+    """Beende die ganze Prozessgruppe und danach den Echtzeitteil."""
+    # Das Startskript räumt selbst auf, sobald sein DISPLAY-Programm beendet ist.
+    os.killpg(process.pid, signal.SIGTERM)
+    try:
+        output = process.communicate(timeout=CLEANUP_SECONDS)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        output = process.communicate()
+    # Der Echtzeitteil läuft als root und nimmt kein Signal an, nur diese Aufforderung.
+    subprocess.run(
+        ["halrun", "-U"],
         cwd=directory,
         stdin=subprocess.DEVNULL,
         capture_output=True,
-        text=True,
-        timeout=TIMEOUT_SECONDS,
+        timeout=CLEANUP_SECONDS,
         check=False,
     )
-    assert process.returncode == 0, process.stdout + process.stderr
-    return process.stdout.split()
+    return output

@@ -1,0 +1,69 @@
+"""Die Mutationsprüfung zählt nur, was ein Test wirklich bemerkt hat (B-60)."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+
+@pytest.fixture
+def tool(repository_root: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """Lade das Werkzeug aus ``tools/``, das nicht zum Service-Paket gehört."""
+    path = repository_root / "tools" / "mutation_check.py"
+    spec = importlib.util.spec_from_file_location("mutation_check", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "mutation_check", module)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("tests", "expected"),
+    [
+        ("def test_a(): pass\n", None),
+        ("def test_a(): pass\ndef test_b(): assert False\n", "test_b"),
+        (
+            "import pytest\n@pytest.fixture\ndef machine(): raise OSError\n"
+            "def test_c(machine): pass\n",
+            "test_c",
+        ),
+    ],
+    ids=["green", "failed", "failed in a fixture"],
+)
+def test_names_the_test_that_noticed_the_fault(
+    tool: ModuleType, tmp_path: Path, tests: str, expected: str | None
+) -> None:
+    """Geprüft wird an echten Ausgaben der installierten pytest-Version."""
+    assert tool.first_red_test(*_pytest(tmp_path, tests)) == expected
+
+
+@pytest.mark.parametrize("tests", ["def test_a(:\n", "import does_not_exist\n"])
+def test_code_that_cannot_be_loaded_is_no_proof(
+    tool: ModuleType, tmp_path: Path, tests: str
+) -> None:
+    """Sonst gälte ein Tippfehler in der Liste als bemerkter Fehler."""
+    with pytest.raises(tool.UnusableMutationError):
+        tool.first_red_test(*_pytest(tmp_path, tests))
+
+
+def test_a_selection_without_a_match_is_an_error(tool: ModuleType) -> None:
+    """„0 von 0“ darf nicht wie ein bestandener Lauf aussehen."""
+    with pytest.raises(SystemExit) as raised:
+        tool.main(["--only", "gibt es nicht"])
+
+    assert raised.value.code == 2
+
+
+def _pytest(directory: Path, tests: str) -> tuple[int, str]:
+    (directory / "test_sample.py").write_text(tests, encoding="utf-8")
+    command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"]
+    result = subprocess.run(
+        [*command, str(directory)], cwd=directory, capture_output=True, text=True, check=False
+    )
+    return result.returncode, result.stdout
