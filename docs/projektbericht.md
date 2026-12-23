@@ -2,6 +2,15 @@
 
 Stand: 11. Juli 2026 · Repository: github.com/chris01-byte/xoriancnc
 
+> **Überholt seit dem 23. Dezember 2026.** Dieser Bericht beschreibt, was gebaut
+> wurde, nicht was geprüft ist. Die externe Prüfung fand 65 Mängel, davon 22 der
+> höchsten Stufe, und gibt keine Betriebsstufe frei. Unter anderem startet der
+> Service nicht mit echtem LinuxCNC, und die Vorschau zeigt nicht garantiert,
+> was die Maschine fährt. Maßgeblich sind der
+> [Prüfbericht](../audit/2026-12-23/pruefbericht.md) und das
+> [Lösungskonzept](loesungskonzept/loesungskonzept.md). Der Text unten bleibt
+> unverändert als Zeitdokument stehen.
+
 ## Was ist XorianCNC?
 
 Eine moderne, aufgeräumte CNC-Steuerungsoberfläche auf dem bewährten

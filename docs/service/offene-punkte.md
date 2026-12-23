@@ -1,5 +1,10 @@
 # Offene Punkte für die Hardware-Phase
 
+> **Diese Liste ist vom Juli 2026 und unvollständig.** Sie nennt keinen der 65
+> Mängel aus dem [Prüfbericht](../../audit/2026-12-23/pruefbericht.md) vom
+> 23. Dezember 2026. Was zu tun ist und in welcher Reihenfolge, steht im
+> [Lösungskonzept](../loesungskonzept/loesungskonzept.md), Abschnitt 7.
+
 Diese Liste inventarisiert absichtlich offene TODO- und SAFETY-Stellen. Sie
 ist kein Ersatz für die vollständige
 [Hardware-Inbetriebnahme](hardware-inbetriebnahme.md).

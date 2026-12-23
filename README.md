@@ -10,7 +10,13 @@ LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 > [Prüfbericht](audit/2026-12-23/pruefbericht.md), die Abhilfe im
 > [Lösungskonzept](docs/loesungskonzept/loesungskonzept.md).
 
-**Status: Meilenstein 12 — Softwarestand vor der Hardware-Phase.** Der Machine-Service `xoriand` erzeugt eine
+**Stand:** Die zwölf Meilensteine sind programmiert, aber noch nicht
+betriebsreif. Der Umbau folgt den Paketen des Lösungskonzepts. Fertig sind
+LP-0 (Sperren) und LP-1 (Tests und automatische Prüfung). Als Nächstes kommt
+LP-2. Bis dahin startet der Service nicht mit LinuxCNC 2.9.4, siehe
+[Schnellstart](#schnellstart-am-simulator).
+
+Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
 validierten Status-Stream und nimmt über dieselbe WebSocket-Verbindung
 zustandsgeprüfte Kommandos entgegen. Er verwaltet Programme unter
@@ -27,7 +33,9 @@ WCS und Antasten), **Ausführen** (serverseitige 3D-Vorschau, Probelauf und
 Restzeit), **Werkzeuge** (Tabelle und Werkzeugwechsel), **Programm**
 (Arbeitskopie, Prüfung und MDI), **Diagnose** (I/O, Links und Telemetrie) und
 **Konfiguration** (Assistent sowie Expertenentwurf). Alle Bewegungs- und
-Freigabeentscheidungen bleiben im Machine-Service.
+Freigabeentscheidungen bleiben im Machine-Service. Gesperrt sind derzeit
+Probelauf, Antasten und die geführte Längenvermessung
+([Gründe](docs/api/README.md#gesperrte-funktionen)).
 
 ## Idee in einem Absatz
 
@@ -63,31 +71,56 @@ geführtem Einrichtungsassistenten.
 2. **Stufe 2:** kuratierte Distribution mit Einrichtungsassistent für
    weitere Mesa-Hardware.
 
+## Schnellstart am Simulator
+
+Ausprobiert unter Ubuntu 26.04. Dort liegen LinuxCNC 2.9.4 und Node.js 22 im
+normalen Archiv. Alle Befehle laufen im Wurzelverzeichnis des Repositorys.
+
+1. Programme installieren:
+
+   ```bash
+   sudo apt install linuxcnc-uspace python3-venv nodejs npm
+   ```
+
+2. Service einrichten. Mit `--system-site-packages` sieht er das
+   Python-Modul von LinuxCNC:
+
+   ```bash
+   python3 -m venv --system-site-packages .venv
+   .venv/bin/python -m pip install "./service[dev]"
+   ```
+
+3. Oberfläche bauen. Ohne sie startet der Service nicht:
+
+   ```bash
+   npm --prefix ui ci
+   npm --prefix ui run build
+   ```
+
+4. Service starten und <http://localhost:8400> öffnen:
+
+   ```bash
+   .venv/bin/python -m xoriand --profile profiles/sim.toml
+   ```
+
+> [!IMPORTANT]
+> **Schritt 4 scheitert derzeit** mit „Timed out after 15.0 seconds waiting for
+> LinuxCNC". LinuxCNC läuft, aber der Service erkennt es nicht (Befunde B-23 und
+> B-24 im [Prüfbericht](audit/2026-12-23/pruefbericht.md)). Das behebt LP-2.
+> Die Tests von Service und Oberfläche laufen auch so.
+
 ## Entwicklung
 
-Voraussetzungen sind Python 3.11 oder neuer sowie eine LinuxCNC-Installation
-auf Ubuntu für den echten Simulator. Der Python-Interpreter muss das
-LinuxCNC-Modul sehen können. Mit dem LinuxCNC-System-Python ist ein virtuelles
-Environment mit Systempaketen der einfachste Weg:
-
-```bash
-python3 -m venv --system-site-packages .venv
-.venv/bin/python -m pip install "./service[dev]"
-```
-
-Der Service wird aus dem Repository-Wurzelverzeichnis gegen das
-Simulatorprofil gestartet. Er erzeugt seine INI- und HAL-Dateien
+Der Service läuft ab Python 3.11. Er erzeugt seine INI- und HAL-Dateien
 deterministisch unter `~/.xoriancnc/runtime/sim/` und stellt den Status unter
 `ws://localhost:8400/ws` sowie die Programmablage unter
-`http://localhost:8400/api/v1/programs` bereit:
+`http://localhost:8400/api/v1/programs` bereit. Der Statusbeobachter zeigt die
+DRO-Positionen an und beendet sich mit einer Fehlermeldung, falls eine
+empfangene Nachricht den API-Vertrag verletzt:
 
 ```bash
-.venv/bin/python -m xoriand --profile profiles/sim.toml
 .venv/bin/python tools/watch_status.py
 ```
-
-`watch_status.py` zeigt die DRO-Positionen an und beendet sich mit einer
-Fehlermeldung, falls eine empfangene Nachricht den API-Vertrag verletzt.
 
 ## Kommandos und Programmlauf
 
@@ -121,22 +154,48 @@ Die HTTP-Formen für Upload, Download und Vorschau stehen in
 [`profiles/beispiele/nut.ngc`](profiles/beispiele/nut.ngc) enthält eine
 einfache Nut mit Eilgang, Vorschub und Bögen.
 
-Die normalen Tests laufen ohne Hardware. Der echte LinuxCNC-Integrationstest
-trägt den Marker `linuxcnc` und wird übersprungen, wenn Executable oder
-Python-Modul nicht installiert sind:
+## Automatische Prüfung
+
+Jeder Pull Request und jeder Stand von `main` läuft durch
+[drei Aufträge](.github/workflows/ci.yml):
+
+| Auftrag | Prüft | Soll-Ergebnis |
+|---|---|---|
+| Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket, absichtlich eingebaute Fehler | grün |
+| Oberfläche und Shell-Skripte | Typen, Stil, Tests, Produktions-Build | grün |
+| Integration mit echtem LinuxCNC | Tests mit dem Marker `linuxcnc` unter Ubuntu 26.04, keiner darf fehlen oder übersprungen sein | **rot bis LP-6** |
+
+Rot sein dürfen nur diese Tests. Ihre Ursachen sind bekannt:
+
+| Test | Ursache | Grün mit |
+|---|---|---|
+| Meilenstein 2 und 9 | Service erkennt den Start von LinuxCNC nicht (B-23, B-24) | LP-2 |
+| Meilenstein 4 | wie zuvor, danach falsch gemeldeter Programmzustand (B-14) | LP-3 |
+| Meilenstein 5 | wie zuvor, danach nicht erkannter Werkzeugwechsel (B-15) | LP-6 |
+
+Sind auch die Tests in `test_hal_models.py` rot, liegt es an der Umgebung: Sie
+prüfen LinuxCNC ohne den Service.
+
+Dieselben Prüfungen auf dem eigenen Rechner:
 
 ```bash
-(cd service && ../.venv/bin/python -m pytest)
+(cd service && ../.venv/bin/python -m ruff check . ../tools)
+(cd service && ../.venv/bin/python -m ruff format --check . ../tools)
+(cd service && ../.venv/bin/python -m pytest -m "not linuxcnc")
 (cd service && ../.venv/bin/python -m pytest -m linuxcnc)
-(cd service && ../.venv/bin/python -m ruff check .)
-(cd service && ../.venv/bin/python -m ruff format --check .)
+.venv/bin/python tools/mutation_check.py
 ```
+
+`mutation_check.py` baut absichtlich Fehler in Kopien des Service ein und
+meldet, welche kein Test bemerkt. Wer geschützten Code ersetzt, passt die Liste
+darin an. Wer eine neue Schutzfunktion baut, ergänzt einen Fehler dafür.
 
 ## UI-Entwicklung
 
 Für die Oberfläche werden Node.js 22 oder neuer und der laufende
-Machine-Service benötigt. Terminal 1 startet den Simulator-Service aus dem
-Repository-Wurzelverzeichnis:
+Machine-Service benötigt, eingerichtet wie im
+[Schnellstart](#schnellstart-am-simulator). Terminal 1 startet den
+Simulator-Service aus dem Repository-Wurzelverzeichnis:
 
 ```bash
 .venv/bin/python -m xoriand --profile profiles/sim.toml --jog-timeout-seconds 1
@@ -146,15 +205,12 @@ In Terminal 2 startet Vite die UI. Der Entwicklungsserver leitet `/ws`
 einschließlich WebSocket-Upgrade und `/api` an `http://127.0.0.1:8400` weiter:
 
 ```bash
-cd ui
-corepack enable
-pnpm install --frozen-lockfile
-npm run dev
+npm --prefix ui run dev
 ```
 
-`pnpm-lock.yaml` und `package-lock.json` sind eingecheckte, reproduzierbare
-Abhängigkeitsauflösungen. `npm run dev` startet anschließend bewusst denselben
-Vite-Befehl und ist auch für eine vorhandene npm-Installation verfügbar.
+Entwicklung und CI benutzen npm mit `package-lock.json`, die Skripte in
+`deploy/` noch pnpm mit `pnpm-lock.yaml`. Wer eine Abhängigkeit ändert, muss
+beide Dateien erneuern.
 
 Für einen Service auf einem anderen Host können `VITE_SERVICE_WS_URL` und
 `VITE_SERVICE_HTTP_URL` auf vollständige `ws://`/`wss://` beziehungsweise
@@ -172,7 +228,7 @@ npm run typecheck
 npm run lint
 npm run format:check
 npm run build
-shellcheck deploy/*.sh
+shellcheck ../deploy/*.sh
 ```
 
 ## Kiosk-Betrieb
@@ -185,6 +241,9 @@ PIN-geschützte Maschinensteuerung und nur als bewusste Profiländerung
 zulässig. Simulator und Kiosk lassen sich nacheinander mit
 `.venv/bin/python -m xoriand --profile profiles/sim.toml` und
 `sudo deploy/install.sh` starten.
+
+Kiosk und Installation sind noch nicht freigegeben, sie werden mit LP-15 auf
+Ubuntu 26.04 umgestellt.
 
 Checklisten für Betrieb und Hardware stehen unter
 [`docs/service/`](docs/service/), die vollständige Meilenstein-Historie unter

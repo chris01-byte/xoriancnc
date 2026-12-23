@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "preview.schema.json",
   "title": "XorianCNC preview geometry (v1, draft)",
-  "description": "Antwortformat von GET /api/v1/programs/{name}/preview (ADR-0006). Die Geometrie wird serverseitig vom LinuxCNC-Interpreter im Vorschau-Modus erzeugt; Boegen werden serverseitig mit der Sehnentoleranz max_deviation_mm zu Polylinien tesselliert. ui/src/viz rendert ausschliesslich - keine G-Code-Interpretation im Frontend. Koordinaten sind Werkstueckkoordinaten des zum Vorschauzeitpunkt aktiven WCS inklusive konfigurierter Werkzeuglaengenkorrektur, Einheit mm.",
+  "description": "Antwortformat von GET /api/v1/programs/{name}/preview (ADR-0006). Die Geometrie wird serverseitig vom LinuxCNC-Interpreter im Vorschau-Modus erzeugt; Boegen werden serverseitig mit der Sehnentoleranz max_deviation_mm zu Polylinien tesselliert. ui/src/viz rendert ausschliesslich - keine G-Code-Interpretation im Frontend. Koordinaten sind Maschinenkoordinaten der Werkzeugspitze in mm: Der zum Vorschauzeitpunkt gueltige Nullpunkt (WCS und G92) ist eingerechnet. Bei aktiver Laengenkorrektur (G43) steht die Z-Achse selbst um die Werkzeuglaenge hoeher.",
   "type": "object",
   "properties": {
     "v": { "const": 1 },

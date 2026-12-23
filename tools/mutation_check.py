@@ -471,7 +471,10 @@ def judge(mutation: Mutation, *, correction: bool) -> tuple[str, str | None]:
     if correction:
         if test is None:
             return f"zugelassen       {mutation.name}", None
-        return f"BLOCKIERT        {mutation.name}  [{test}]", f"{mutation.name}: verhindert {test}"
+        return (
+            f"BLOCKIERT        {mutation.name}  [{test}]",
+            f"{mutation.name}: Diese richtige Korrektur scheitert an {test}",
+        )
     if test is not None:
         line = f"bemerkt          {mutation.name}  [{test}]"
         if mutation.gap is None:

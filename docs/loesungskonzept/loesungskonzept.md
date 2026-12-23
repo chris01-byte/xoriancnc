@@ -1066,6 +1066,26 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
   kommen.
 - Nach jeder Etappe prüft ein Agent nach, der nicht daran mitgeschrieben hat.
 
+**Stand der Umsetzung**
+
+| Paket | Stand | Was dabei herauskam |
+|---|---|---|
+| LP-0 | umgesetzt am 23.12.2026 | Der Service nennt gesperrte Funktionen im Statusfeld `unavailable_functions`. LP-11 und LP-12 entfernen den jeweiligen Eintrag |
+| LP-1 | umgesetzt am 23.12.2026 | Die Tests bemerken 38 statt 21 der 42 absichtlichen Fehler, die übrigen vier liegen in Code, den LP-3, LP-6 und LP-11 ersetzen |
+
+Hinweise aus LP-1 für die nächsten Pakete:
+
+- LinuxCNC startet in einem Container nur mit dem Recht `IPC_OWNER`. Zwei
+  Kontrollversuche in `test_hal_models.py` zeigen, ob die Umgebung taugt.
+- Mit behobenem Start (B-23, B-24) besteht neben Meilenstein 9 auch Meilenstein 2,
+  also schon mit LP-2. Meilenstein 4 braucht LP-3, Meilenstein 5 braucht LP-6.
+- `service/tests/hal/bench.py` führt kurze Skripte ohne den Service am echten
+  LinuxCNC aus. Taster- und Kartenmodell liegen daneben.
+- Wer geschützten Code ersetzt, passt `tools/mutation_check.py` an.
+- Für LP-4: Der Interpreter der Vorschau liest Werkzeugdaten aus dem Speicher
+  eines laufenden LinuxCNC. Fehlt es, stürzt der Prozess beim ersten `T` ab. Der
+  getrennte Vorschauprozess muss diesen Fall als Fehlermeldung auffangen.
+
 ### 7.2 Die Pakete
 
 **LP-0 Sofort sperren**

@@ -22,6 +22,10 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `profile-management.schema.json` | HTTP-Vertrag für Profile, Entwürfe und Aktivierung |
 | `examples/`           | Validierbare Beispieldokumente als Referenz |
 
+Das Service-Paket liefert dieselben Schemata mit. Unter
+`service/src/api/contracts/` liegt dafür je Datei ein Verweis hierher. Fehlt
+einer, schlägt `service/tests/test_contracts.py` an.
+
 ## HTTP-Schnittstelle
 
 Basis: `http://<host>:8400/api/v1`. Programme liegen ausschließlich unter
@@ -63,7 +67,9 @@ sowie, falls verfügbar, der 1-basierten Zeilennummer.
 Regeln zur Vorschau (ADR-0006): Die Geometrie erzeugt ausschließlich der
 Service über den LinuxCNC-Interpreter im Vorschau-Modus — Bögen werden
 serverseitig mit der Sehnentoleranz `max_deviation_mm` (Standard 0,05 mm)
-tesselliert, Koordinaten sind Werkstückkoordinaten des aktiven WCS in mm.
+tesselliert. Koordinaten sind **Maschinenkoordinaten der Werkzeugspitze** in mm:
+Der Nullpunkt (WCS und `G92`) ist eingerechnet. Bei aktiver Längenkorrektur
+(`G43`) steht die Z-Achse selbst um die Werkzeuglänge höher.
 `points` ist ein flaches Koordinatenfeld und wird in der UI direkt als
 `Float32Array` in eine Three.js-`BufferGeometry` übernommen. Der
 Fortschritt („gefahrener Weg") entsteht durch Vergleich von `paths[].line`
