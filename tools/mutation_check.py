@@ -37,6 +37,7 @@ TEST_TIMEOUT_SECONDS = 120
 
 COMMANDS = "core/commands.py"
 SIMULATOR = "core/simulator.py"
+CONFIGURATION = "core/configuration.py"
 PROBE = "core/probe.py"
 STATE_MACHINE = "core/state_machine.py"
 STATUS_STREAM = "api/status_stream.py"
@@ -217,29 +218,29 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Referenzfahrt in Gegenrichtung",
-        SIMULATOR,
+        CONFIGURATION,
         'return -velocity if axis.homing.direction == "minus" else velocity',
         'return velocity if axis.homing.direction == "minus" else -velocity',
     ),
     Mutation(
         "Endschalter min/max vertauscht verdrahtet",
-        SIMULATOR,
+        CONFIGURATION,
         '{"min": "neg-lim-sw-in", "max": "pos-lim-sw-in"',
         '{"min": "pos-lim-sw-in", "max": "neg-lim-sw-in"',
     ),
     Mutation(
         "Eingangspolarität umgekehrt (auch Not-Aus)",
-        SIMULATOR,
+        CONFIGURATION,
         'suffix = "in-not" if signal_value.invert else "in"',
         'suffix = "in" if signal_value.invert else "in-not"',
     ),
     Mutation(
         "Softwaregrenzen der Gelenke weit offen",
-        SIMULATOR,
+        CONFIGURATION,
         (
             '                "OUTPUT_SCALE = 1",\n'
-            '                f"MIN_LIMIT = {_number_text(axis.travel_min_mm)}",\n'
-            '                f"MAX_LIMIT = {_number_text(axis.travel_max_mm)}",'
+            '                f"MIN_LIMIT = {number_text(axis.travel_min_mm)}",\n'
+            '                f"MAX_LIMIT = {number_text(axis.travel_max_mm)}",'
         ),
         (
             '                "OUTPUT_SCALE = 1",\n'
@@ -404,15 +405,15 @@ CORRECTIONS: tuple[Mutation, ...] = (
     Mutation(
         "Anhebung als gültige G-Code-Zeile",
         SIMULATOR,
-        'self.mdi_execute(f"G91 G0 Z{_number_text(z_lift_mm)} G90 M5")',
+        'self.mdi_execute(f"G91 G0 Z{number_text(z_lift_mm)} G90 M5")',
         (
-            'for line in ("M5", f"G91 G0 Z{_number_text(z_lift_mm)}", "G90"):\n'
+            'for line in ("M5", f"G91 G0 Z{number_text(z_lift_mm)}", "G90"):\n'
             "                self.mdi_execute(line)"
         ),
     ),
     Mutation(
         "hm2-Pinname in_not",
-        SIMULATOR,
+        CONFIGURATION,
         'suffix = "in-not" if',
         'suffix = "in_not" if',
     ),

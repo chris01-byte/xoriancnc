@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.simulator import SimulatorRuntimeError, _LoadedProgram, _status_snapshot
+from core.errors import SimulatorRuntimeError
+from core.simulator import _LoadedProgram, _status_snapshot
 
 
 def test_maps_rotated_work_position_and_modal_codes() -> None:

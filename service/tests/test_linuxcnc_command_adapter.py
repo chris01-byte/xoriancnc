@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from config.profile import load_profile
-from core.simulator import GeneratedSimulatorConfiguration, SimulatorRuntime
+from core.configuration import GeneratedSimulatorConfiguration
+from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
 
 

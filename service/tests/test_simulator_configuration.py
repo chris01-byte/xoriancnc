@@ -9,11 +9,8 @@ from pathlib import Path
 import pytest
 
 from config.profile import load_profile
-from core.simulator import (
-    SimulatorRuntime,
-    generate_mesa_configuration,
-    generate_simulator_configuration,
-)
+from core.configuration import generate_mesa_configuration, generate_simulator_configuration
+from core.simulator import SimulatorRuntime
 from tests.fakes import machine_state
 
 

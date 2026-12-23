@@ -17,6 +17,8 @@ from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import MachineProfile, ProfileValidationError, load_profile
 from core.commands import MachineCommandService, ProgramDefinition
+from core.configuration import default_runtime_directory
+from core.errors import SimulatorRuntimeError
 from core.preview import PreviewService
 from core.profile_manager import (
     ProfileActivationResult,
@@ -25,7 +27,7 @@ from core.profile_manager import (
     ProfileStoreError,
 )
 from core.program_store import ProgramNotFoundError, ProgramStore
-from core.simulator import SimulatorRuntime, SimulatorRuntimeError, default_runtime_directory
+from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableError, ToolTableStore
 
 
