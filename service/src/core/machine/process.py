@@ -35,6 +35,11 @@ _HOLD_LEVEL_SECONDS = 0.02
 _CALL_INTERVAL_SECONDS = 0.2
 _CALL_FAILED_AFTER_SECONDS = 4.0
 
+# LinuxCNC fragt die Not-Aus-Kette alle 0,1 s ab und reagiert gewöhnlich nach 0,2 s.
+_ESTOP_LIMIT_SECONDS = 0.5
+# So viele Lebenszeichen darf der Echtzeitteil schuldig bleiben, zusammen 0,3 s.
+_BEATS_WITHOUT_ECHO = 15
+
 _READY_TIMEOUT_SECONDS = 15.0
 _TROUBLE_LIMIT_SECONDS = 1.0
 _STANDSTILL_MM_PER_SECOND = 1e-6
@@ -96,6 +101,9 @@ class ReleaseChain(Protocol):
     def released(self) -> bool: ...
 
     @property
+    def heartbeat_echo(self) -> bool: ...
+
+    @property
     def estop_chain_closed(self) -> bool: ...
 
 
@@ -141,6 +149,9 @@ class MachineProcess:
         self._last_beat: float | None = None
         self._longest_gap = 0.0
         self._was_released = False
+        self._last_echo = False
+        self._beats_without_echo = 0
+        self._estop_opened_at: float | None = None
 
     # ---- Leben des Prozesses -----------------------------------------------------------------
 
@@ -218,6 +229,8 @@ class MachineProcess:
             raise ControlFailedError(f"{names} hat sich beendet.")
         self._call_milltask()
         self._stat.poll()
+        self._check_realtime()
+        self._check_estop()
         self._advance()
         self._observe_release()
         if self._ticks % _STATUS_EVERY_TICKS == 0:
@@ -308,15 +321,25 @@ class MachineProcess:
             self._answer(message)
 
     def _answer(self, message: Mapping[str, object]) -> None:
+        identifier, name = message.get("id"), message.get("name")
         age = self._clock() - float(message["sent_at"])  # type: ignore[arg-type]
-        if age > COMMAND_EXPIRES_AFTER_SECONDS:
-            fault: str | None = f"Das Kommando kam {age:.1f} s zu spät und wurde verworfen."
+        if self._stop_deadline is not None:
+            self._respond(identifier, "Die Steuerung wird gerade beendet.")
+        elif name == "disable":
+            # SAFETY: Switching off never comes too late, and it replaces a running enable
+            # sequence, whose last step would switch on again.
+            self._sequence = self._disable(identifier)
+        elif age > COMMAND_EXPIRES_AFTER_SECONDS:
+            fault = f"Das Kommando kam {age:.1f} s zu spät und wurde verworfen."
+            self._respond(identifier, fault)
         else:
-            fault = self._begin(message.get("name"))
+            self._respond(identifier, self._begin(name))
+
+    def _respond(self, identifier: object, fault: str | None) -> None:
         self._channel.send(
             {
                 "type": "response",
-                "id": message.get("id"),
+                "id": identifier,
                 "status": "accepted" if fault is None else "rejected",
                 "message": fault,
             }
@@ -324,8 +347,6 @@ class MachineProcess:
 
     def _begin(self, name: object) -> str | None:
         """Beginne ein Kommando. Zurück kommt der Grund, falls es nicht geht."""
-        if self._stop_deadline is not None:
-            return "Die Steuerung wird gerade beendet."
         if name != "enable":
             return f"Der Maschinenprozess kennt {name!r} nicht."
         if self._stat.task_state != self._linuxcnc.STATE_ON or not self._chain.released:
@@ -342,6 +363,32 @@ class MachineProcess:
         if self._called_at - now > _CALL_FAILED_AFTER_SECONDS:
             raise ControlFailedError("milltask antwortet nicht.")
 
+    def _check_realtime(self) -> None:
+        """Verlange, dass der Echtzeitteil jedes Lebenszeichen zurückgibt."""
+        echo = self._chain.heartbeat_echo
+        if echo != self._last_echo:
+            self._last_echo, self._beats_without_echo = echo, 0
+        elif self._beats_without_echo > _BEATS_WITHOUT_ECHO:
+            # SAFETY: A standing servo thread keeps its outputs and would simply go on later. Only
+            # ending LinuxCNC takes the outputs away.
+            raise ControlFailedError("Der Echtzeitteil von LinuxCNC steht.")
+
+    def _check_estop(self) -> None:
+        """Verlange, dass LinuxCNC eine offene Not-Aus-Kette bemerkt."""
+        if self._stat.task_state != self._linuxcnc.STATE_ON:
+            self._estop_opened_at = None
+            return
+        now = self._clock()
+        if self._estop_opened_at is None:
+            if not self._chain.estop_chain_closed:
+                self._estop_opened_at = now
+            return
+        # SAFETY: Without this the program goes on while the drives have no power, and the machine
+        # moves as soon as the E-stop is released. A short opening counts, the contactor has
+        # dropped out even if the contact is closed again.
+        if now - self._estop_opened_at > _ESTOP_LIMIT_SECONDS:
+            raise ControlFailedError("LinuxCNC hat den Not-Aus nicht bemerkt.")
+
     def _advance(self) -> None:
         """Führe den laufenden Ablauf einen Schritt weiter."""
         if self._sequence is None:
@@ -353,6 +400,11 @@ class MachineProcess:
         except _SequenceError as error:
             self._sequence = None
             self._event("sequence_failed", str(error))
+        except self._linuxcnc.error as error:
+            # Ein Ablauf, den ein Fehler verlässt, ist zu Ende. Ohne Meldung merkte es niemand.
+            self._sequence = None
+            self._event("sequence_failed", f"LinuxCNC hat ein Kommando nicht angenommen: {error}")
+            raise
 
     def _observe_release(self) -> None:
         """Melde, wenn die Kette ausgelöst hat, obwohl die Steuerung wieder läuft."""
@@ -362,12 +414,13 @@ class MachineProcess:
             self._event(
                 "release_lost",
                 "Die Freigabekette hat Achsen und Spindel abgeschaltet: Das Lebenszeichen blieb "
-                f"{gap:.2f} s aus. Zum Weiterarbeiten neu einschalten.",
+                f"{gap:.2f} s aus. Zum Weiterarbeiten neu einschalten und referenzieren.",
             )
         self._was_released = released
 
     def _beat(self) -> None:
         self._chain.beat()
+        self._beats_without_echo += 1
         now = self._clock()
         if self._last_beat is not None:
             self._longest_gap = max(self._longest_gap, now - self._last_beat)
@@ -413,6 +466,22 @@ class MachineProcess:
             raise _SequenceError("Der Not-Aus steht noch an.")
         if self._stat.task_state != linuxcnc.STATE_ON:
             raise _SequenceError("LinuxCNC hat die Maschine nicht eingeschaltet.")
+
+    def _disable(self, identifier: object) -> Sequence:
+        """Brich jede Bewegung ab, schalte sofort danach aus und bestätige erst dann."""
+        # SAFETY: A failed step must not prevent the next one.
+        with contextlib.suppress(self._linuxcnc.error):
+            self._command.abort()
+        # Beides in einem Takt dauerte fast so lange, wie das Lebenszeichen ausbleiben darf.
+        yield
+        with contextlib.suppress(self._linuxcnc.error):
+            self._command.state(self._linuxcnc.STATE_OFF)
+        yield from self._wait_at_most(lambda: self._stat.task_state != self._linuxcnc.STATE_ON, 1.0)
+        if self._stat.task_state == self._linuxcnc.STATE_ON:
+            fault = "LinuxCNC hat die Maschine nicht ausgeschaltet."
+            self._respond(identifier, fault)
+            raise _SequenceError(fault)
+        self._respond(identifier, None)
 
     def _shut_down(self) -> Sequence:
         """Halte geregelt an, schalte aus und beende den Prozess. LinuxCNC räumt danach auf."""

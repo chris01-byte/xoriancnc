@@ -228,7 +228,7 @@ def test_a_short_hang_releases_nothing_by_itself() -> None:
     assert bench.process.exit_code is None
     assert not bench.chain.released
     (event,) = [event for event in bench.sent("event") if event["name"] == "release_lost"]
-    assert "neu einschalten" in event["message"]
+    assert "neu einschalten und referenzieren" in event["message"]
 
 
 def test_enabling_arms_the_chain_before_the_machine() -> None:
@@ -286,6 +286,140 @@ def test_enabling_without_release_never_switches_on() -> None:
 
     assert ("state", "ON") not in bench.command.calls
     assert bench.events("sequence_failed") == ["Die Freigabekette gibt die Maschine nicht frei."]
+
+
+def test_switching_off_replaces_a_running_enable_sequence() -> None:
+    """# SAFETY: Sonst schaltete dessen letzter Schritt nach dem „Aus" doch noch ein."""
+    bench = Bench().ready()
+    bench.request("enable")
+    bench.run_for(2 * TICK_SECONDS)
+    assert ("state", "ON") not in bench.command.calls
+
+    assert bench.switch_off()["status"] == "accepted"
+    bench.run_for(2.0)
+
+    assert ("state", "ON") not in bench.command.calls
+    assert bench.command.calls[-2:] == [("abort",), ("state", "OFF")]
+    assert bench.events("sequence_failed") == []
+
+
+def test_switching_off_never_comes_too_late() -> None:
+    """# SAFETY: Einschalten verfällt nach einem Hänger, Ausschalten nie."""
+    bench = Bench().ready().enabled()
+
+    assert bench.switch_off(age=5.0)["status"] == "accepted"
+
+    assert bench.stat.task_state == "OFF"
+
+
+def test_switching_off_is_confirmed_only_when_it_has_happened() -> None:
+    """# SAFETY: „Angenommen" heißt aus. In einer Lücke davor führe ein gehaltener Jog los."""
+    bench = Bench().ready().enabled()
+    bench.command.ignored = {"OFF"}
+
+    response = bench.switch_off()
+
+    assert response["status"] == "rejected"
+    assert response["message"] == "LinuxCNC hat die Maschine nicht ausgeschaltet."
+    assert bench.events("sequence_failed") == [response["message"]]
+
+
+def test_no_error_keeps_the_machine_from_being_switched_off() -> None:
+    """# SAFETY: Scheitert der Abbruch, folgt das Ausschalten trotzdem."""
+    bench = Bench().ready().enabled()
+
+    def refuse() -> None:
+        raise LinuxCncError("abort refused")
+
+    bench.command.on_abort = refuse
+
+    assert bench.switch_off()["status"] == "accepted"
+    assert bench.stat.task_state == "OFF"
+
+
+def test_an_enable_sequence_that_linuxcnc_breaks_off_is_reported() -> None:
+    """Der Bediener wartete sonst auf eine Maschine, die niemand mehr einschaltet."""
+    bench = Bench().ready()
+    bench.command.refused = {"ON"}
+
+    bench.request("enable")
+    bench.run_for(0.5)
+
+    (message,) = bench.events("sequence_failed")
+    assert "nicht angenommen" in str(message)
+
+
+def test_switching_off_costs_no_release() -> None:
+    """LinuxCNC quittiert das Ausschalten erst nach 0,18 s, unter Last später. In einem Takt mit
+    dem Abbruch löste die Freigabekette aus, und der Bediener bekäme eine falsche Meldung."""
+    bench = Bench().ready().enabled()
+    bench.command.abort_takes, bench.command.state_takes = 0.1, 0.24
+
+    bench.switch_off()
+    bench.run_for(1.0)
+
+    assert bench.stat.task_state == "OFF"
+    assert bench.chain.released
+    assert bench.events("release_lost") == []
+
+
+def test_linuxcnc_must_notice_an_open_estop_chain() -> None:
+    """# SAFETY: Hängt io, läuft das Programm weiter und die Maschine nach dem Entriegeln los."""
+    bench = Bench().ready().enabled()
+    bench.chain.estop_chain_closed = False
+    bench.run_for(0.4)
+    assert bench.events("control_failed") == []
+
+    bench.run_for(0.2)
+
+    assert bench.failure() == "LinuxCNC hat den Not-Aus nicht bemerkt."
+    assert bench.run_until_exit() == EXIT_CONTROL_FAILED
+    assert not bench.chain.released
+
+
+def test_a_short_opening_of_the_estop_chain_counts_as_well() -> None:
+    """# SAFETY: Das Schütz ist dann abgefallen, auch wenn der Kontakt schon wieder schließt."""
+    bench = Bench().ready().enabled()
+    bench.chain.estop_chain_closed = False
+    bench.run_for(2 * TICK_SECONDS)
+    bench.chain.estop_chain_closed = True
+
+    bench.run_for(0.6)
+
+    assert bench.failure() == "LinuxCNC hat den Not-Aus nicht bemerkt."
+
+
+def test_an_estop_that_linuxcnc_notices_is_no_failure() -> None:
+    """Der gewöhnliche Fall: LinuxCNC geht in den Not-Aus und bleibt dort."""
+    bench = Bench().ready().enabled()
+    bench.chain.estop_chain_closed = False
+    bench.run_for(0.2)
+    bench.stat.task_state = "ESTOP"
+
+    bench.run_for(2.0)
+
+    assert bench.events("control_failed") == []
+
+
+def test_a_realtime_part_that_stands_still_is_a_failure() -> None:
+    """# SAFETY: Seine Ausgänge bleiben stehen, wie sie sind. Die Kette kann nichts abschalten."""
+    bench = Bench().ready().enabled()
+    bench.chain.frozen = True
+
+    bench.run_for(0.5)
+
+    assert bench.failure() == "Der Echtzeitteil von LinuxCNC steht."
+
+
+def test_a_late_tick_is_not_mistaken_for_a_standing_realtime_part() -> None:
+    """Stockt der Maschinenprozess selbst, hat der Echtzeitteil trotzdem gerechnet."""
+    bench = Bench().ready().enabled()
+
+    for _ in range(20):
+        bench.clock.now += 0.1
+        bench.process.tick()
+
+    assert bench.events("control_failed") == []
 
 
 @pytest.mark.parametrize("reason", ["service_gone", "sigterm"])
@@ -419,10 +553,15 @@ class Chain:
         self.beats = 0
         self.fault: str | None = None
         self.broken = False
+        self.frozen = False
+        self.estop_chain_closed = True
+        self.heartbeat_echo = False
 
     def beat(self) -> None:
         self._update()
         self.beats += 1
+        if not self.frozen:
+            self.heartbeat_echo = not self.heartbeat_echo
         if self._clock.now - self._last_beat >= self._SAMPLED_EVERY:
             self._seen_beat = self._clock.now
         self._last_beat = self._clock.now
@@ -463,10 +602,6 @@ class Chain:
             return self.armed and self._watchdog_ok and self._age() < 0.3
         return self.fault != "dead" and self.armed and self._watchdog_ok
 
-    @property
-    def estop_chain_closed(self) -> bool:
-        return True
-
 
 class Stat:
     """Die Felder von ``linuxcnc.stat``, die der Prozess liest."""
@@ -497,8 +632,9 @@ class Command:
         self._stat = stat
         self._clock = clock
         self.calls: list[tuple[object, ...]] = []
-        self.call_takes = 0.0
+        self.call_takes = self.abort_takes = self.state_takes = 0.0
         self.ignored: set[str] = set()
+        self.refused: set[str] = set()
         self.raises = False
         self.on_abort: Callable[[], None] = lambda: None
         self.velocity_at_off: float | None = None
@@ -509,8 +645,9 @@ class Command:
             raise LinuxCncError("no")
 
     def state(self, value: str) -> None:
+        self._clock.now += self.state_takes
         self.calls.append(("state", value))
-        if self.raises:
+        if self.raises or value in self.refused:
             raise LinuxCncError("no")
         if value == "OFF":
             self.velocity_at_off = self._stat.velocity
@@ -518,6 +655,7 @@ class Command:
             self._stat.task_state = value
 
     def abort(self) -> None:
+        self._clock.now += self.abort_takes
         self.calls.append(("abort",))
         if self.raises:
             raise LinuxCncError("no")
@@ -628,6 +766,22 @@ class Bench:
     def run_until_exit(self) -> int | None:
         self.run_for(20.0)
         return self.process.exit_code
+
+    def switch_off(self, *, age: float = 0.0) -> dict[str, object]:
+        """Schalte aus und warte wie der Service auf die Bestätigung."""
+        self.send("disable", age=age)
+        for _ in range(100):
+            self.run_for(TICK_SECONDS)
+            for response in self.sent("response"):
+                if response["id"] == "disable":
+                    return response
+        raise AssertionError("keine Antwort auf das Ausschalten")
+
+    def send(self, name: str, *, age: float) -> None:
+        command = {"v": 1, "type": "command", "id": name, "name": name}
+        command["sent_at"] = self.clock.now - age
+        self.channel.validate(command)
+        self.channel.incoming.append(command)
 
     def request(self, name: str, *, age: float = 0.0) -> dict[str, object]:
         identifier = f"c{len(self.channel.messages)}"

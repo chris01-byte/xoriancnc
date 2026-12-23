@@ -152,8 +152,10 @@ def test_both_generators_contain_the_same_release_chain(
     for line in (
         "setp xorian-pulse.width 0.15",
         "setp watchdog.timeout-0 0.3",
-        "net xorian-heartbeat => watchdog.input-0 xorian-pulse.in",
-        "net xorian-brake xorian-pulse.out-not => motion.feed-inhibit",
+        "net xorian-heartbeat => watchdog.input-0 xorian-pulse.in xorian-echo.in-00",
+        "net xorian-heartbeat-echo xorian-echo.and",
+        # feed-inhibit hält nur Programme an, einen Jog hält erst jog-stop an.
+        "net xorian-brake xorian-pulse.out-not => motion.feed-inhibit motion.jog-stop",
         "net xorian-arm => watchdog.enable-in xorian-gate.in-00",
         "net xorian-watchdog-ok watchdog.ok-out => xorian-gate.in-01",
         "net xorian-release xorian-gate.and => motion.enable xorian-spindle.in-00",
@@ -161,7 +163,8 @@ def test_both_generators_contain_the_same_release_chain(
         "net xorian-spindle-enable xorian-spindle.and",
     ):
         assert lines.count(line) == 1, line
-    for function in ("xorian-pulse", "watchdog.process", "xorian-gate", "xorian-spindle"):
+    functions = ("xorian-pulse", "watchdog.process", "xorian-gate", "xorian-spindle", "xorian-echo")
+    for function in functions:
         assert f"addf {function} servo-thread" in lines
 
 

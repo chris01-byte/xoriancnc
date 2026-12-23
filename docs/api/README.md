@@ -256,9 +256,9 @@ allein startet nichts neu. `control.restart` ist nur bei `failed` erlaubt, sonst
 folgt `busy` (startet gerade) oder `wrong_mode` (läuft). Danach ist die Maschine
 im Not-Aus, nicht referenziert, und ein geladenes Programm ist vergessen.
 
-Meldet sich eine Steuerung ohne Antwort von selbst zurück, etwa nach einer
-Überlastung des Rechners, wird sie wieder `connected`. Die Freigabekette hat dann
-abgeschaltet, die Maschine muss neu eingeschaltet werden.
+Ein Ausfall ist endgültig. Der Service beendet die Steuerung, auch wenn sie sich noch
+einmal meldet. Stockt sie nur kurz (0,3 bis 0,5 s), löst die Freigabekette aus, der
+Wert bleibt `connected`, und eine Meldung verlangt, neu einzuschalten.
 
 `release` zeigt die Freigabekette im Echtzeitteil (ADR-0024). Das Feld ist reine
 Anzeige.

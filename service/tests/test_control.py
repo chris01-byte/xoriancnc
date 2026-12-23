@@ -6,8 +6,10 @@ Am echten LinuxCNC prüfen ``test_control_start.py`` und ``test_release_chain.py
 from __future__ import annotations
 
 import os
+import resource
 import stat
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -167,19 +169,112 @@ def test_notices_a_machine_process_that_dies_without_a_word(stage: Stage) -> Non
     assert control.failure.cause == "Der Maschinenprozess hat sich beendet."
 
 
-def test_a_silent_control_counts_as_failed_until_it_returns(stage: Stage) -> None:
-    """# SAFETY: Nach 0,5 s ohne Nachricht gilt die Steuerung als ausgefallen, nie als bereit."""
-    control = stage.connected("ready\nhang 1.6\nserve")
+def test_a_silent_control_is_ended_and_never_returns(stage: Stage) -> None:
+    """# SAFETY: Nach 0,5 s ohne Nachricht ist sie ausgefallen, auch wenn sie sich wieder meldet.
 
-    assert _until(lambda: control.state == "failed", 1.3)
+    Niemand wüsste, was in der Zwischenzeit lief, etwa ein Jog ohne Totmann.
+    """
+    control = stage.connected("ready\nhang 0.9\nserve")
+
+    assert _until(lambda: control.state == "failed", 1.0)
     assert control.failure is not None
     assert control.failure.cause == "Die Steuerung antwortet nicht."
     with pytest.raises(ControlUnavailableError):
         control.enable()
 
-    assert _until(lambda: control.state == "connected", 1.5)
-    assert control.failure is None
-    assert ("warning", "Die Steuerung antwortet wieder. Die Maschine ist aus.") in stage.reports
+    # Der Maschinenprozess kommt zurück und findet die Verbindung geschlossen.
+    assert _until(lambda: "service gone" in stage.calls, 2.0)
+    assert control.state == "failed"
+    assert [event["name"] for event in control.drain_events()] == ["control_failed"]
+
+
+def test_a_stalled_service_is_not_a_silent_control(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Hält etwa eine Vorschau den Service auf, liegen die Nachrichten schon bereit.
+
+    Ein falscher Ausfall bräche ein laufendes Programm ab.
+    """
+    control = stage.connected()
+    read_messages = Control._read_messages
+    stalls = iter([0.7, 0.7])
+
+    def stalling(self: Control) -> bool:
+        answered = read_messages(self)
+        time.sleep(next(stalls, 0.0))
+        return answered
+
+    monkeypatch.setattr(Control, "_read_messages", stalling)
+    time.sleep(2.0)
+
+    assert control.state == "connected"
+    assert control.drain_events() == []
+
+
+def test_too_many_open_files_never_hide_a_failure(stage: Stage) -> None:
+    """# SAFETY: Tausend leere Verbindungen genügten, und der Service meldete ein totes LinuxCNC
+    weiter als bereit."""
+    control = stage.connected("ready\nwait 0.4\nfail milltask hat sich beendet.\nexit 4")
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (len(os.listdir("/proc/self/fd")) - 1, hard))
+    try:
+        assert _until(lambda: control.state == "failed", 2.0)
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+    assert control.failure is not None
+    assert control.failure.cause == "milltask hat sich beendet."
+
+
+def test_an_unreadable_output_ends_no_running_program(stage: Stage) -> None:
+    """Fällt der Datenträger aus, fehlen im Fehlerfall ein paar Zeilen, mehr nicht."""
+    control = stage.connected()
+
+    class Broken:
+        """Eine Datei auf einem Datenträger, der nicht mehr antwortet."""
+
+        def read(self) -> bytes:
+            raise OSError("Input/output error")
+
+        def close(self) -> None:
+            pass
+
+    control._output_file = Broken()  # type: ignore[assignment]
+    time.sleep(0.4)
+
+    assert control.state == "connected"
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+@pytest.mark.parametrize("places", [["_read_output"], ["_read_output", "_fail"]])
+def test_no_error_of_the_supervision_leaves_the_control_ready(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch, places: list[str]
+) -> None:
+    """# SAFETY: Endet die Aufsicht, ganz gleich warum, gilt die Steuerung nicht mehr als bereit."""
+    control = stage.connected()
+
+    def broken(*_: object) -> None:
+        raise RuntimeError("damit rechnet niemand")
+
+    for place in places:
+        monkeypatch.setattr(Control, place, broken)
+
+    assert _until(lambda: control.state == "failed", 2.0)
+
+
+def test_linuxcnc_cleans_up_itself_after_a_frozen_machine_process(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wer gleich alles tötet, lässt den Echtzeitteil und eine Sperrdatei zurück."""
+    monkeypatch.setattr("core.machine.control._FROZEN_END_SECONDS", 0.2)
+    control = stage.connected("ready\nhang 30")
+
+    assert _until(lambda: control.state == "failed", 2.0)
+    control.stop()
+
+    assert control.failure is not None
+    assert control.failure.output[-1] == "Shutting down and cleaning up LinuxCNC..."
+    assert any("wird abgebrochen" in text for _severity, text in stage.reports)
 
 
 def test_stop_during_the_start_leaves_nothing_behind(stage: Stage) -> None:
@@ -225,16 +320,22 @@ def test_never_starts_beside_a_foreign_linuxcnc(
 
 
 def test_only_the_service_user_can_reach_the_socket(stage: Stage) -> None:
-    """Der Socket liegt in einem Ordner, in den sonst niemand hineinsieht."""
-    control = stage.connected()
-    launcher = Path(stage.calls[0].removeprefix("start ")).parent / "machine-process"
-    socket_path = Path(launcher.read_text(encoding="utf-8").split("--socket ")[1].split()[0])
+    """Bis zur Verbindung liegt der Socket in einem privaten Ordner, danach nirgends mehr."""
+    control = stage.control("wait 0.2\nready\nserve")
+    before = set(Path(tempfile.gettempdir()).glob("xorian-*"))
+    control.start()
+    folders: set[Path] = set()
 
-    assert stat.S_IMODE(socket_path.parent.stat().st_mode) == 0o700
-    assert socket_path.parent.stat().st_uid == os.getuid()
+    def appeared() -> bool:
+        folders.update(set(Path(tempfile.gettempdir()).glob("xorian-*")) - before)
+        return bool(folders)
 
-    control.stop()
-    assert not socket_path.parent.exists()
+    assert _until(appeared)
+    assert all(stat.S_IMODE(folder.stat().st_mode) == 0o700 for folder in folders)
+
+    control.wait_until_connected()
+    # So bleibt auch nach kill -9 nichts davon liegen.
+    assert not any(folder.exists() for folder in folders)
 
 
 def test_every_start_gets_its_own_directory(tmp_path: Path) -> None:

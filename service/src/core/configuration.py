@@ -409,6 +409,7 @@ def _append_limit_wiring(
 
 
 def mesa_warnings(profile: MachineProfile) -> tuple[str, ...]:
+    """Nenne, was einem Mesa-Profil für den Betrieb noch fehlt."""
     axes_without_limits = [
         axis_name.upper() for axis_name, axis in profile.axes.items() if not axis.limits
     ]
@@ -431,6 +432,7 @@ def _channel(value: int) -> str:
 
 
 def gpio_pin(prefix: str, gpio: int, direction: str) -> str:
+    """Baue den HAL-Namen eines Ein- oder Ausgangs der Karte."""
     return f"{prefix}.gpio.{gpio:03d}.{direction}"
 
 
@@ -439,6 +441,7 @@ def _gpio_parameter(prefix: str, gpio: int, name: str) -> str:
 
 
 def input_pin(prefix: str, signal_value: InputSignal) -> str:
+    """Baue den HAL-Namen eines Eingangs. Einen invertierten liefert die Karte als ``in-not``."""
     suffix = "in-not" if signal_value.invert else "in"
     return gpio_pin(prefix, signal_value.gpio, suffix)
 
@@ -448,6 +451,7 @@ def _hal_boolean(value: bool) -> str:
 
 
 def mesa_prefix(profile: MachineProfile) -> str:
+    """Nenne den Anfang aller HAL-Namen der Karte, etwa ``hm2_7i95.0``."""
     if profile.controller_board is None:
         raise SimulatorRuntimeError("Mesa profile has no board after validation.")
     return f"hm2_{profile.controller_board}.0"
@@ -475,4 +479,5 @@ def _signed_homing_velocity(axis: AxisProfile) -> float:
 
 
 def number_text(value: float) -> str:
+    """Schreibe eine Zahl so, dass INI, HAL und G-Code sie ohne Verlust lesen."""
     return format(value, ".15g")

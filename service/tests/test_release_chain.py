@@ -21,7 +21,15 @@ import pytest
 
 from core.errors import SimulatorStartupError
 from core.simulator import linuxcnc_available
-from tests.hal.observer import AXES_ON, BRAKE, RELEASE, SPINDLE_COMMAND, SPINDLE_OUTPUT, Observer
+from tests.hal.observer import (
+    AXES_ON,
+    BRAKE,
+    RELEASE,
+    SPINDLE_COMMAND,
+    SPINDLE_OUTPUT,
+    Observer,
+    Sample,
+)
 from tests.hal.rig import MACHINE_PROCESS, Rig, leftovers
 
 pytestmark = [
@@ -91,37 +99,26 @@ def test_the_axis_brakes_before_the_release_falls(moving: tuple[Rig, Observer]) 
     os.kill(rig.pid("milltask"), signal.SIGKILL)
     observer.stop_after(event)
 
-    samples = [sample for sample in observer.samples() if sample.time >= event]
-    braking = next(sample for sample in samples if sample.pins[BRAKE])
-    switched_off = next(sample for sample in samples if not sample.pins[RELEASE])
-    shortly_before = [s for s in samples if switched_off.time - 0.03 <= s.time <= switched_off.time]
-    speed = abs(shortly_before[-1].x - shortly_before[0].x) / (
-        shortly_before[-1].time - shortly_before[0].time
-    )
+    braking, switched_off, speed = _switch_off(observer, event)
     assert 0.05 < switched_off.time - braking.time < 0.25
     assert speed < 5.0, f"{speed:.1f} mm/s beim Abschalten, gefahren wurde mit 25 mm/s"
     # milltask ist tot und nimmt den Spindelbefehl nie zurück. Nur die Kette schaltet sie aus.
     assert switched_off.pins[SPINDLE_COMMAND] == 1.0
 
 
-@pytest.mark.parametrize(
-    ("process", "seconds", "expected"),
-    [
-        # Nur gestockt: Die Kette löst nach 0,3 s aus, als Ausfall gilt Schweigen erst nach 0,5 s.
-        ("milltask", 0.42, ["release_lost"]),
-        # Länger weg und von selbst zurück: erst Ausfall, dann wieder bereit, aber ausgeschaltet.
-        (MACHINE_PROCESS, 1.0, ["control_failed", "release_lost"]),
-    ],
-)
-def test_after_a_freeze_the_machine_stays_off_until_enabled(
-    moving: tuple[Rig, Observer], process: str, seconds: float, expected: list[str]
+@pytest.mark.parametrize("process", ["milltask", MACHINE_PROCESS])
+def test_after_a_short_freeze_the_machine_stays_off_until_enabled(
+    moving: tuple[Rig, Observer], process: str
 ) -> None:
-    """# SAFETY: Läuft alles weiter, bleibt die Freigabe weg, bis jemand neu einschaltet."""
+    """# SAFETY: Läuft alles weiter, bleibt die Freigabe weg, bis jemand neu einschaltet.
+
+    Die Kette löst nach 0,3 s aus, als Ausfall gilt Schweigen erst nach 0,5 s.
+    """
     rig, observer = moving
     pid = rig.pid(process)
 
     os.kill(pid, signal.SIGSTOP)
-    time.sleep(seconds)
+    time.sleep(0.42)
     os.kill(pid, signal.SIGCONT)
     rig.wait(lambda: rig.runtime.control_state == "connected", "wieder bereit")
     rig.wait(lambda: rig.runtime.read_state().machine_state != "on", "ausgeschaltet")
@@ -130,11 +127,90 @@ def test_after_a_freeze_the_machine_stays_off_until_enabled(
     assert rig.runtime.control_state == "connected"
     assert rig.runtime.control_failure is None
     assert observer.samples()[-1].pins[RELEASE] == 0.0
-    assert [event["name"] for event in rig.runtime.drain_control_events()] == expected
+    assert [event["name"] for event in rig.runtime.drain_control_events()] == ["release_lost"]
 
     rig.runtime.enable()
     rig.wait(lambda: rig.runtime.read_state().machine_state == "on", "wieder eingeschaltet")
     assert observer.wait_for(lambda s: s.pins[RELEASE] == 1.0, "Freigabe zurück", 1.0)
+
+
+def test_a_frozen_machine_process_ends_the_control_and_leaves_nothing(
+    moving: tuple[Rig, Observer], repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Er kehrt nie zurück. LinuxCNC räumt selbst auf, der nächste Start gelingt."""
+    rig, _observer = moving
+
+    os.kill(rig.pid(MACHINE_PROCESS), signal.SIGSTOP)
+    rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 1.0)
+    assert rig.runtime.control_failure is not None
+    assert rig.runtime.control_failure.cause == "Die Steuerung antwortet nicht."
+    rig.runtime.stop()
+
+    assert leftovers() == []
+    with Rig(repository_root, tmp_path) as next_rig:
+        assert next_rig.runtime.control_state == "connected"
+
+
+def test_switching_off_right_after_switching_on_wins(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: „Aus" ist das letzte Wort, auch mitten im Einschalten.
+
+    Aus dem Not-Aus dauert das Einschalten am längsten. Ging das Ausschalten auf einem anderen Weg
+    an LinuxCNC, war die Maschine danach trotzdem ein.
+    """
+    with Rig(repository_root, tmp_path) as rig:
+        interface, command = rig.runtime._command_interface()
+        for pause in (0.0, 0.02, 0.05, 0.1, 0.15, 0.2):
+            command.state(interface.STATE_ESTOP)  # type: ignore[attr-defined]
+            rig.wait(lambda: rig.runtime.read_state().machine_state == "estop", "im Not-Aus")
+            rig.runtime.enable()
+            time.sleep(pause)
+
+            rig.runtime.disable()
+
+            # Zurück kommt der Aufruf erst, wenn wirklich ausgeschaltet ist.
+            assert rig.runtime.read_state().machine_state != "on", f"{pause:g} s später sofort"
+            time.sleep(0.6)
+            assert rig.runtime.read_state().machine_state != "on", f"{pause:g} s später"
+
+
+def test_an_estop_that_linuxcnc_overlooks_ends_the_control(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Hängt io, liefe das Programm weiter und die Maschine nach dem Entriegeln los."""
+    # Eine Not-Aus-Kette, die der Test öffnen und schließen kann.
+    chain = ["unlinkp iocontrol.0.emc-enable-in", "net estop-chain iocontrol.0.emc-enable-in"]
+    with (
+        Rig(repository_root, tmp_path, [*chain, "sets estop-chain 1"]) as rig,
+        Observer(tmp_path / "samples.jsonl") as observer,
+    ):
+        rig.make_ready()
+        rig.start_program()
+        observer.wait_for(lambda sample: sample.x > 30.0, "Achse fährt")
+        frozen = rig.pid("io")
+        os.kill(frozen, signal.SIGSTOP)
+        try:
+            event = time.monotonic()
+            _halcmd("sets", "estop-chain", "0")
+            stop = observer.stop_after(event)
+        finally:
+            os.kill(frozen, signal.SIGCONT)
+
+        assert stop.seconds < 1.2, stop
+        rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 2.0)
+        assert rig.runtime.control_failure is not None
+        assert rig.runtime.control_failure.cause == "LinuxCNC hat den Not-Aus nicht bemerkt."
+
+
+def test_a_standing_realtime_part_ends_the_control(moving: tuple[Rig, Observer]) -> None:
+    """# SAFETY: Seine Ausgänge bleiben stehen. Liefe er weiter, führe auch die Achse weiter."""
+    rig, _observer = moving
+
+    _halcmd("stop")
+
+    rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 1.5)
+    assert rig.runtime.control_failure is not None
+    assert rig.runtime.control_failure.cause == "Der Echtzeitteil von LinuxCNC steht."
+    rig.wait(lambda: leftovers() == [], "aufgeräumt")
 
 
 def test_without_heartbeat_linuxcnc_refuses_to_switch_on(rig: Rig, tmp_path: Path) -> None:
@@ -188,7 +264,10 @@ def test_sigterm_ends_the_machine_process_in_order(moving: tuple[Rig, Observer])
 
 
 def test_the_death_of_the_service_stops_the_machine(repository_root: Path, tmp_path: Path) -> None:
-    """# SAFETY: Mit kill -9 beendet, wie es systemd oder der Speicherwächter tut (B-09)."""
+    """# SAFETY: Mit kill -9 beendet, wie es der Speicherwächter tut (B-09).
+
+    Unter systemd gilt dasselbe nur mit ``KillMode=process``, das prüft ``test_deploy_scripts.py``.
+    """
     script = textwrap.dedent(
         """
         import sys, time
@@ -257,6 +336,8 @@ def test_the_chain_does_not_trip_under_full_load(moving: tuple[Rig, Observer]) -
     samples = [sample for sample in observer.samples() if sample.time >= begin]
     assert len(samples) > 200
     assert all(sample.pins[RELEASE] == 1.0 for sample in samples)
+    # Auch gebremst werden darf nicht, sonst stottert das Programm.
+    assert all(sample.pins[BRAKE] == 0.0 for sample in samples)
 
 
 @pytest.mark.parametrize(
@@ -265,6 +346,7 @@ def test_the_chain_does_not_trip_under_full_load(moving: tuple[Rig, Observer]) -
         (["unlinkp motion.enable", "setp motion.enable 1"], "gibt frei, ohne scharf zu sein"),
         (["unlinkp motion.enable"], "gibt nicht frei"),
         (["unlinkp motion.feed-inhibit"], "bremst nicht ohne Lebenszeichen"),
+        (["unlinkp motion.jog-stop"], "bremst nicht ohne Lebenszeichen"),
         (["setp watchdog.timeout-0 5"], "schaltet nicht ab ohne Lebenszeichen"),
     ],
 )
@@ -284,7 +366,7 @@ def test_a_profile_cannot_bypass_the_chain_unnoticed(
 
 
 def test_a_jog_stops_when_milltask_dies(rig: Rig, tmp_path: Path) -> None:
-    """# SAFETY: Auch ohne Programm hält die Kette die Achse an."""
+    """# SAFETY: Auch ohne Programm bremst die Kette erst und schaltet dann ab."""
     with Observer(tmp_path / "samples.jsonl") as observer:
         rig.runtime.jog_start("x", "plus", 1500.0)
         observer.wait_for(lambda sample: sample.x > 30.0, "Achse fährt")
@@ -292,9 +374,26 @@ def test_a_jog_stops_when_milltask_dies(rig: Rig, tmp_path: Path) -> None:
         event = time.monotonic()
         os.kill(rig.pid("milltask"), signal.SIGKILL)
         stop = observer.stop_after(event)
+        _braking, _switched_off, speed = _switch_off(observer, event)
 
     assert stop.seconds < MAXIMUM_SECONDS, stop
     assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
+    # feed-inhibit allein wirkt nicht auf Jogs. Dann endete die Achse aus voller Fahrt.
+    assert speed < 5.0, f"{speed:.1f} mm/s beim Abschalten, gefahren wurde mit 25 mm/s"
+
+
+def _switch_off(observer: Observer, event: float) -> tuple[Sample, Sample, float]:
+    """Nenne den Beginn des Bremsens, das Abschalten und die Geschwindigkeit dabei in mm/s."""
+    samples = [sample for sample in observer.samples() if sample.time >= event]
+    braking = next(sample for sample in samples if sample.pins[BRAKE])
+    switched_off = next(sample for sample in samples if not sample.pins[RELEASE])
+    before = [s for s in samples if switched_off.time - 0.03 <= s.time <= switched_off.time]
+    speed = abs(before[-1].x - before[0].x) / (before[-1].time - before[0].time)
+    return braking, switched_off, speed
+
+
+def _halcmd(*arguments: str) -> None:
+    subprocess.run(["halcmd", *arguments], check=True, capture_output=True, timeout=5.0)
 
 
 def _burn(seconds: float) -> None:

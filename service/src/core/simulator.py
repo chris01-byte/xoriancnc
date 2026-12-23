@@ -11,6 +11,7 @@ import math
 import re
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
@@ -59,6 +60,9 @@ from core.state_machine import (
     MachineState,
 )
 from core.tool_table import ToolTableSnapshot, ToolTableStore
+
+# Das Python-Modul von LinuxCNC wartet 5 s auf eine Quittung und meldet danach keinen Fehler.
+_COMMAND_LOST_AFTER_SECONDS = 4.0
 
 
 @dataclass(frozen=True)
@@ -176,7 +180,9 @@ class SimulatorRuntime:
             )
             # ``stop`` kann aus einem anderen Thread kommen. Es setzt erst den Merker und sieht
             # dann nach der Steuerung, hier ist es umgekehrt. Eine Seite bemerkt die andere immer.
-            if not self._stopped:
+            if self._stopped:
+                self._control.stop()  # sonst wartete die nächste Zeile auf einen Start ohne Ende
+            else:
                 self._control.start()
             self._control.wait_until_connected()
             self._attach(interface)
@@ -367,17 +373,7 @@ class SimulatorRuntime:
 
     def _read_hal_bit(self, pin: str) -> bool:
         """Lese ein HAL-Bit ohne einen Wert zu schreiben oder eine Aktion auszulösen."""
-        try:
-            result = subprocess.run(
-                [self._halcmd_executable, "getp", pin],
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=0.25,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            raise SimulatorRuntimeError(str(error)) from error
-        value = result.stdout.strip().lower()
+        value = self._halcmd("getp", pin, timeout_seconds=0.25).strip().lower()
         if value in {"1", "true"}:
             return True
         if value in {"0", "false"}:
@@ -440,11 +436,12 @@ class SimulatorRuntime:
         self._control.enable()
 
     def disable(self) -> None:
-        """Brich Bewegungen ab und schalte die Simulator-Maschine aus."""
-        interface, command = self._command_interface()
-        # SAFETY: Abort all motion before removing machine enable.
-        self.program_stop()
-        _call_command(command, "state", _linuxcnc_constant(interface, "STATE_OFF"))
+        """Brich Bewegungen ab und schalte die Maschine aus. Kehrt erst danach zurück."""
+        if self._control is None or not self._connected:
+            raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
+        # SAFETY: First of all, nothing may delay it. The machine process aborts every motion.
+        self._control.disable()
+        self._withdraw_tool_change()
 
     def home_axis(self, axis: AxisName) -> None:
         """Starte die Referenzfahrt einer einzelnen Achse."""
@@ -736,12 +733,16 @@ class SimulatorRuntime:
     def program_stop(self) -> None:
         """Brich jede Interpreter- bzw. Programmausführung unverzüglich ab."""
         _interface, command = self._command_interface()
+        # SAFETY: Abort covers a running program and an M6 wait irrespective of mode/state.
+        _call_command(command, "abort")
+        self._withdraw_tool_change()
+
+    def _withdraw_tool_change(self) -> None:
+        """Nimm eine Quittung zurück, die nach einem Abbruch für den nächsten Wechsel gälte."""
         if self._tool_change_ack_pulsed:
             with suppress(SimulatorRuntimeError):
                 self._set_tool_changed_pin(False)
             self._tool_change_ack_pulsed = False
-        # SAFETY: Abort covers a running program and an M6 wait irrespective of mode/state.
-        _call_command(command, "abort")
 
     def program_set_single_block(self, enabled: bool) -> None:
         """Merke die Einzelsatzwahl; LinuxCNC erhält sie als AUTO_STEP beim Start."""
@@ -826,25 +827,33 @@ class SimulatorRuntime:
             raise ControlUnavailableError(message)
         return interface, command
 
+    def _halcmd(self, *arguments: str, timeout_seconds: float = 2.0) -> str:
+        """Führe ``halcmd`` aus und liefere seine Ausgabe."""
+        try:
+            process = subprocess.Popen(
+                [self._halcmd_executable, *arguments],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+        except OSError as error:
+            raise SimulatorUnavailableError(f"halcmd lässt sich nicht starten: {error}") from error
+        try:
+            output, errors = process.communicate(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            # SAFETY: Never SIGKILL. It could hit halcmd while it holds the lock of the whole HAL,
+            # and then every program that uses HAL hangs. SIGTERM waits for the lock.
+            process.terminate()
+            threading.Thread(target=process.communicate, daemon=True).start()
+            raise SimulatorRuntimeError(f"halcmd {arguments[0]} antwortet nicht.") from None
+        if process.returncode != 0:
+            raise SimulatorRuntimeError(errors.strip() or f"halcmd {arguments[0]} ist gescheitert.")
+        return output
+
     def _set_tool_changed_pin(self, active: bool) -> None:
         """Setze den unverdrahteten Simulator-Handshake-Pin über ``halcmd``."""
-        executable = shutil.which(self._halcmd_executable)
-        if executable is None:
-            message = "halcmd executable not found for the LinuxCNC tool-change handshake."
-            raise SimulatorUnavailableError(message)
-        value = "TRUE" if active else "FALSE"
-        try:
-            subprocess.run(
-                [executable, "setp", "iocontrol.0.tool-changed", value],
-                check=True,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=2.0,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            message = "LinuxCNC tool-change acknowledgement could not be set."
-            raise SimulatorRuntimeError(message) from error
+        self._halcmd("setp", "iocontrol.0.tool-changed", "TRUE" if active else "FALSE")
 
     def _set_dry_run_spindle_gate(self, *, enabled: bool) -> None:
         """Schalte die Mesa-HAL-Sperre für die physische Spindelfreigabe.
@@ -856,23 +865,7 @@ class SimulatorRuntime:
         """
         if self._profile.controller_type != "mesa":
             return
-        executable = shutil.which(self._halcmd_executable)
-        if executable is None:
-            message = "halcmd executable not found for the dry-run spindle gate."
-            raise SimulatorUnavailableError(message)
-        value = "TRUE" if enabled else "FALSE"
-        try:
-            subprocess.run(
-                [executable, "setp", SPINDLE_ALLOWED_PIN, value],
-                check=True,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=2.0,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            message = "Die Probelauf-Spindelsperre konnte nicht gesetzt werden."
-            raise SimulatorRuntimeError(message) from error
+        self._halcmd("setp", SPINDLE_ALLOWED_PIN, "TRUE" if enabled else "FALSE")
 
     def _mark_preview_changed(self) -> None:
         """Erhöhe die Vorschau-Revision nach einer service-initiierten Kontextänderung."""
@@ -970,7 +963,14 @@ def _call_command(command: object, method_name: str, *args: object) -> object:
     if not callable(method):
         message = f"LinuxCNC command object does not expose {method_name}()."
         raise SimulatorUnavailableError(message)
-    return method(*args)
+    started = time.monotonic()
+    result = method(*args)
+    if time.monotonic() - started > _COMMAND_LOST_AFTER_SECONDS:
+        # SAFETY: The module gives up after five seconds and reports nothing. The operator must
+        # not read "accepted" for a stop that never arrived.
+        message = f"LinuxCNC hat {method_name} nicht angenommen."
+        raise ControlUnavailableError(message)
+    return result
 
 
 def _linuxcnc_constant(interface: ModuleType, name: str) -> int:

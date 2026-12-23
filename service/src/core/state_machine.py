@@ -45,6 +45,10 @@ UNAVAILABLE_FUNCTIONS: tuple[UnavailableFunction, ...] = ("dry_run", "probe")
 ACTIONS_WITHOUT_CONTROL = frozenset({"tool.table.get"})
 
 
+# SAFETY: Allowed in every state, so they never depend on being able to read the state (B-13).
+STOPPING_ACTIONS = frozenset({"machine.disable", "program.stop", "jog.stop", "probe.abort"})
+
+
 @dataclass(frozen=True)
 class MachineState:
     """Der für die Zulässigkeitsentscheidung relevante Maschinenzustand."""

@@ -13,6 +13,7 @@ Service die Verbindung schließt.
 from __future__ import annotations
 
 import json
+import os
 import socket
 import stat
 import sys
@@ -78,7 +79,7 @@ def main(directory: Path, socket_path: str, ini: str) -> int:
     for line in (directory / SCENARIO_FILE).read_text(encoding="utf-8").splitlines():
         step, _, argument = line.partition(" ")
         if step == "ready":
-            _send(connection, type="ready", ini=ini, pid=1, linuxcnc_version="2.9.4")
+            _send(connection, type="ready", ini=ini, pid=os.getpid(), linuxcnc_version="2.9.4")
             _send_status(connection)
         elif step == "wait":
             time.sleep(float(argument))

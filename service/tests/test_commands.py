@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,7 +12,8 @@ import pytest
 
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from config.profile import MachineProfile, load_profile
-from core.commands import MachineCommandService, ProgramDefinition
+from core.commands import MachineCommandService, ProgramDefinition, _ProgramRun
+from tests import fakes
 from tests.fakes import FakeMachineControl, machine_state
 
 
@@ -225,14 +228,56 @@ def test_timeout_stops_a_continuous_jog(profile: MachineProfile) -> None:
     assert ("jog_stop", "x") in control.calls
 
 
-def test_machine_disable_stops_jog_before_disabling(profile: MachineProfile) -> None:
-    """Sicherheitsreihenfolge: Jog-Stopp wird vor machine.disable ausgeführt."""
-    control = FakeMachineControl()
-    asyncio.run(_disable_stops_jog(profile, control))
+# Alles, was die Nachbildung einer Maschine kann, und damit alles, was scheitern kann.
+_OPERATIONS = sorted(set(re.findall(r'_record\("(\w+)"', Path(fakes.__file__).read_text("utf-8"))))
 
-    stop_index = control.calls.index(("jog_stop", "x"))
-    disable_index = control.calls.index(("disable",))
-    assert stop_index < disable_index
+
+@pytest.mark.parametrize("broken", [name for name in _OPERATIONS if name != "disable"])
+def test_switching_off_comes_first_and_unconditionally(
+    profile: MachineProfile, tmp_path: Path, broken: str
+) -> None:
+    """# SAFETY: Abnahme zu B-13. Was auch scheitert, ausgeschaltet wird sofort, danach folgt
+    keine Bewegung mehr. Abbrechen und Ausschalten übernimmt der Maschinenprozess (ADR-0023)."""
+    control = FakeMachineControl()
+    response, seconds = asyncio.run(_switch_off_with_a_fault(profile, control, tmp_path, broken))
+
+    assert response["status"] == "accepted"
+    assert seconds < 0.1
+    after = control.calls[control.calls.index(("disable",)) + 1 :]
+    assert {call[0] for call in after} <= {"read_state", "program_stop", "jog_stop"}
+
+
+@pytest.mark.parametrize(
+    ("action", "params"),
+    [
+        ("machine.disable", {}),
+        ("program.stop", {}),
+        ("jog.stop", {"axis": "x"}),
+        ("probe.abort", {}),
+    ],
+)
+def test_stopping_works_even_if_the_state_is_unreadable(
+    profile: MachineProfile, action: str, params: dict[str, object]
+) -> None:
+    """# SAFETY: Gerade wenn die Anzeige nicht mehr stimmt, will jemand anhalten."""
+    control = FakeMachineControl()
+    control.failing_operations = {"read_state"}
+
+    response = asyncio.run(_execute_once(profile, control, action, params))
+
+    assert response["status"] == "accepted"
+
+
+@pytest.mark.parametrize("cause", ["failure", "disable"])
+def test_nothing_of_a_run_survives_its_end(
+    profile: MachineProfile, tmp_path: Path, cause: str
+) -> None:
+    """# SAFETY: Weder gilt das Programm als fertig, noch greift später ein alter Jog ein."""
+    control = FakeMachineControl()
+    events = asyncio.run(_run_ends_early(profile, control, tmp_path, cause))
+
+    assert [event["name"] for event in events] == (["control_failed"] if cause == "failure" else [])
+    assert ("jog_stop", "x") not in control.calls
 
 
 def test_continuous_jog_blocks_other_motion_commands(profile: MachineProfile) -> None:
@@ -283,15 +328,6 @@ def test_program_stop_is_available_in_estop(profile: MachineProfile) -> None:
 
     assert response["status"] == "accepted"
     assert ("program_stop",) in control.calls
-
-
-def test_machine_disable_aborts_the_program_before_disabling(profile: MachineProfile) -> None:
-    """Sicherheitsreihenfolge: Program-Abbruch wird vor dem Ausschalten angefordert."""
-    control = FakeMachineControl()
-    response = asyncio.run(_execute_once(profile, control, "machine.disable", {}))
-
-    assert response["status"] == "accepted"
-    assert control.calls.index(("program_stop",)) < control.calls.index(("disable",))
 
 
 def test_service_shutdown_aborts_a_running_program(profile: MachineProfile, tmp_path: Path) -> None:
@@ -406,15 +442,45 @@ async def _timeout_stops_jog(profile: MachineProfile, control: FakeMachineContro
         await service.close()
 
 
-async def _disable_stops_jog(profile: MachineProfile, control: FakeMachineControl) -> None:
-    service = MachineCommandService(control, profile, continuous_jog_timeout_seconds=10.0)
+async def _switch_off_with_a_fault(
+    profile: MachineProfile, control: FakeMachineControl, tmp_path: Path, broken: str
+) -> tuple[dict[str, object], float]:
+    service = MachineCommandService(control, profile, program_resolver=_program_resolver(tmp_path))
     try:
-        await service.execute(
-            _command("jog.start", {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}),
-            "client-a",
-        )
+        await _assert_accepted(service, "program.load", {"name": "nut.ngc"})
+        await _assert_accepted(service, "program.start", {"dry_run": False})
+        control.failing_operations = {broken}
+        started = time.monotonic()
         response = await service.execute(_command("machine.disable", {}), "client-a")
-        assert response["status"] == "accepted"
+        return response, time.monotonic() - started
+    finally:
+        control.failing_operations = set()
+        await service.close()
+
+
+async def _run_ends_early(
+    profile: MachineProfile, control: FakeMachineControl, tmp_path: Path, cause: str
+) -> list[dict[str, object]]:
+    service = MachineCommandService(
+        control,
+        profile,
+        continuous_jog_timeout_seconds=0.05,
+        program_resolver=_program_resolver(tmp_path),
+    )
+    jog = {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}
+    try:
+        await _assert_accepted(service, "jog.start", jog)
+        control.state = machine_state()
+        definition = _program_resolver(tmp_path)("nut.ngc")
+        service._program_run = _ProgramRun(definition, dry_run=False, has_been_active=True)
+        if cause == "failure":
+            control.control_events = [{"name": "control_failed", "message": "milltask fehlt."}]
+        else:
+            await _assert_accepted(service, "machine.disable", {})
+        events = service.drain_events()
+        await asyncio.sleep(0.1)
+        await service.client_disconnected("client-a")
+        return [*events, *service.drain_events()]
     finally:
         await service.close()
 

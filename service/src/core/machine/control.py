@@ -24,7 +24,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal
+from typing import IO, Literal, cast
 
 from core.configuration import MACHINE_PROCESS_LAUNCHER
 from core.errors import SimulatorRuntimeError, SimulatorStartupError
@@ -43,8 +43,11 @@ _OUTPUT_LINE_LENGTH = 300
 _CONFIGURATION_ERROR = re.compile(r"\.(?:hal|tcl|ini):\d+: ")
 _POLL_SECONDS = 0.05
 _RESPONSE_TIMEOUT_SECONDS = 1.0
+# Diese Antwort kommt erst nach dem Ausschalten, gewöhnlich nach 0,3 s.
+_DISABLED_TIMEOUT_SECONDS = 2.0
 _PREVIOUS_INSTANCE_SECONDS = 10.0
 _ORDERLY_END_SECONDS = 8.0
+_FROZEN_END_SECONDS = 1.0
 _FORCED_END_SECONDS = 3.0
 # Mit einer dieser Variablen fragt das Startskript in einem Fenster nach, statt aufzuräumen.
 _DESKTOP_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")
@@ -104,6 +107,8 @@ class Control:
         # sein. mkdtemp legt ihn so an, dass nur der Dienstbenutzer hineinsieht.
         self._socket_directory: Path | None = None
         self._process: subprocess.Popen[bytes] | None = None
+        self._machine_process: int | None = None
+        """Ein ``pidfd``. Anders als eine Nummer meint es nie einen anderen Prozess."""
         self._channel: MessageChannel | None = None
         self._thread: threading.Thread | None = None
 
@@ -120,7 +125,7 @@ class Control:
         self._responses: dict[str, Mapping[str, object]] = {}
         self._events: list[dict[str, str]] = []
 
-        self._output_position = 0
+        self._output_file: IO[bytes] | None = None
         self._output_rest = b""
         self._output: deque[str] = deque(maxlen=_OUTPUT_LINES)
 
@@ -169,6 +174,15 @@ class Control:
     def enable(self) -> None:
         """Lass den Maschinenprozess einschalten. Er meldet sich, falls es scheitert."""
         # SAFETY: Only the machine process may switch on, because it re-arms the release chain.
+        self._request("enable", _RESPONSE_TIMEOUT_SECONDS)
+
+    def disable(self) -> None:
+        """Lass den Maschinenprozess alles anhalten und ausschalten. Kehrt erst danach zurück."""
+        # SAFETY: On the same way as switching on. Sent directly to LinuxCNC it could be overtaken
+        # by the last step of a running enable sequence.
+        self._request("disable", _DISABLED_TIMEOUT_SECONDS)
+
+    def _request(self, name: str, timeout_seconds: float) -> None:
         identifier = uuid.uuid4().hex
         with self._changed:
             channel = self._channel
@@ -178,13 +192,13 @@ class Control:
                 {
                     "type": "command",
                     "id": identifier,
-                    "name": "enable",
+                    "name": name,
                     "sent_at": time.monotonic(),
                 }
             )
             self._changed.wait_for(
                 lambda: identifier in self._responses or self._state != "connected",
-                timeout=_RESPONSE_TIMEOUT_SECONDS,
+                timeout=timeout_seconds,
             )
             response = self._responses.pop(identifier, None)
         if response is None:
@@ -219,6 +233,10 @@ class Control:
         except Exception as error:
             self._fail(f"Unerwarteter Fehler beim Beaufsichtigen der Steuerung: {error!r}")
         finally:
+            with self._changed:
+                # SAFETY: Whatever went wrong above, nobody may take this control for ready.
+                self._state = "failed"
+                self._changed.notify_all()
             self._clean_up()
 
     def _launch(self) -> None:
@@ -241,7 +259,11 @@ class Control:
             listener.settimeout(_POLL_SECONDS)
             # Eine Datei statt einer Pipe: Stirbt der Service, darf LinuxCNC beim Aufräumen nicht
             # an einer geschlossenen Ausgabe scheitern.
-            with (self._run_directory / _OUTPUT_FILE).open("wb") as output:
+            output_path = self._run_directory / _OUTPUT_FILE
+            with output_path.open("wb") as output:
+                # Einmal geöffnet und behalten: Gehen dem Service die Dateinummern aus, darf die
+                # Aufsicht nicht daran scheitern.
+                self._output_file = output_path.open("rb", buffering=0)
                 self._process = subprocess.Popen(
                     [executable, "-r", str(self._ini_path)],
                     cwd=self._run_directory,
@@ -257,6 +279,8 @@ class Control:
                     connection, _ = listener.accept()
                     self._channel = MessageChannel(connection)
                 self._check_progress(deadline)
+        # Es gibt nur diese eine Verbindung. So bleibt auch nach kill -9 kein Ordner liegen.
+        self._remove_socket_directory()
         while self.state == "starting":
             self._check_progress(deadline)
             self._read_messages()
@@ -282,24 +306,34 @@ class Control:
         """Beobachte die laufende Steuerung bis zu ihrem Ende."""
         while True:
             self._check_stop()
-            self._read_messages()
+            # SAFETY: First the clock, then the socket. If this thread was stuck, the messages are
+            # already waiting and there was no silence. A false alarm would abort a program.
+            asked_at = time.monotonic()
+            answered = self._read_messages()
+            if not answered and asked_at - self._last_message_at > SILENT_AFTER_SECONDS:
+                # Nur ein Maschinenprozess ohne Takt schweigt so lange. Die Freigabekette hat dann
+                # schon ausgelöst. Zurück kommt er nicht: Niemand wüsste, was inzwischen lief.
+                self._silent = True
+                raise _ControlEndedError("Die Steuerung antwortet nicht.")
             self._read_output()
-            self._judge_silence()
 
     def _check_stop(self) -> None:
         with self._changed:
             if self._stop_requested:
                 raise _ControlEndedError
 
-    def _read_messages(self) -> None:
+    def _read_messages(self) -> bool:
+        """Verarbeite, was der Maschinenprozess geschickt hat. Melde, ob es etwas gab."""
         channel = self._channel
         if channel is None:
-            return
+            return False
         select.select([channel], [], [], _POLL_SECONDS)
-        for message in channel.receive():
+        messages = channel.receive()
+        for message in messages:
             self._handle(message)
         if channel.closed:
             raise _ControlEndedError("Der Maschinenprozess hat sich beendet.")
+        return bool(messages)
 
     def _handle(self, message: Mapping[str, object]) -> None:
         kind = message["type"]
@@ -311,6 +345,8 @@ class Control:
                 self._events.append({"name": str(message["name"]), "message": text})
             return
         if kind == "ready":
+            with suppress(OSError):
+                self._machine_process = os.pidfd_open(cast(int, message["pid"]))
             record("control", "info", f"Steuerung bereit, LinuxCNC {message['linuxcnc_version']}.")
         with self._changed:
             self._last_message_at = time.monotonic()
@@ -323,30 +359,12 @@ class Control:
                 self._responses[str(message["id"])] = message
             self._changed.notify_all()
 
-    def _judge_silence(self) -> None:
-        """Unterscheide eine Steuerung, die gerade nicht antwortet, von einer beendeten.
-
-        Kehrt sie von selbst zurück, etwa nach einer Überlastung, gilt sie wieder als bereit.
-        Die Freigabekette hat dann längst abgeschaltet (ADR-0024).
-        """
-        silent = time.monotonic() - self._last_message_at > SILENT_AFTER_SECONDS
-        if silent == self._silent:
-            return
-        self._silent = silent
-        if silent:
-            self._fail("Die Steuerung antwortet nicht.")
-            return
-        record("control", "warning", "Die Steuerung antwortet wieder. Die Maschine ist aus.")
-        with self._changed:
-            self._state, self._failure = "connected", None
-            self._changed.notify_all()
-
     def _fail(self, cause: str) -> None:
         """Halte den Ausfall fest. Ohne Ursache war das Ende verlangt.
 
         Wer auf den Zustand wartet, findet den Eintrag im Protokoll schon vor.
         """
-        self._read_output()
+        self._read_last_output()
         during: Literal["start", "operation"] = "operation" if self._was_connected else "start"
         failure = ControlFailure(cause, tuple(self._output), during)
         if cause:
@@ -371,8 +389,10 @@ class Control:
         process = self._process
         if process is not None:
             # Eine Steuerung ohne Antwort nimmt auch das Ende der Verbindung nicht wahr.
-            self._end_process(process, 1.0 if self._silent else _ORDERLY_END_SECONDS)
-            self._read_output()
+            self._end_process(
+                process, _FROZEN_END_SECONDS if self._silent else _ORDERLY_END_SECONDS
+            )
+            self._read_last_output()
             record(
                 "control",
                 "info",
@@ -382,6 +402,13 @@ class Control:
         with self._changed:
             if self._failure is not None:
                 self._failure = replace(self._failure, output=tuple(self._output))
+        if self._output_file is not None:
+            self._output_file.close()
+        if self._machine_process is not None:
+            os.close(self._machine_process)
+        self._remove_socket_directory()
+
+    def _remove_socket_directory(self) -> None:
         if self._socket_directory is not None:
             shutil.rmtree(self._socket_directory, ignore_errors=True)
 
@@ -390,6 +417,14 @@ class Control:
             process.wait(patience_seconds)
             return
         record("control", "warning", "LinuxCNC beendet sich nicht von selbst und wird abgebrochen.")
+        if self._machine_process is not None:
+            # Zuerst nur der Maschinenprozess. Ist er weg, räumt LinuxCNC selbst auf, auch den
+            # Echtzeitteil.
+            with suppress(ProcessLookupError):
+                signal.pidfd_send_signal(self._machine_process, signal.SIGKILL)
+            with suppress(subprocess.TimeoutExpired):
+                process.wait(_ORDERLY_END_SECONDS)
+                return
         for number in (signal.SIGTERM, signal.SIGKILL):
             with suppress(ProcessLookupError):
                 os.killpg(process.pid, number)
@@ -449,15 +484,20 @@ class Control:
         )
         launcher.chmod(0o700)
 
+    def _read_last_output(self) -> None:
+        # SAFETY: A failure must become known and everything must be cleaned up, whatever happens
+        # to the output.
+        with suppress(Exception):
+            self._read_output()
+
     def _read_output(self) -> None:
         """Gib neue Zeilen von LinuxCNC weiter und merke dir die letzten."""
-        try:
-            with (self._run_directory / _OUTPUT_FILE).open("rb") as output:
-                output.seek(self._output_position)
-                data = output.read()
-        except FileNotFoundError:
+        if self._output_file is None:
             return
-        self._output_position += len(data)
+        try:
+            data = self._output_file.read()
+        except OSError:
+            return  # Eine unlesbare Ausgabe ist kein Grund, ein laufendes Programm abzubrechen.
         *lines, self._output_rest = (self._output_rest + data).split(b"\n")
         for line in lines:
             text = line.decode("utf-8", errors="replace").strip()[:_OUTPUT_LINE_LENGTH]

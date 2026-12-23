@@ -26,15 +26,15 @@
     },
     "command": {
       "type": "object",
-      "description": "Service→Maschinenprozess. Bis LP-3 nur das Einschalten, danach alle Kommandos.",
+      "description": "Service→Maschinenprozess. Bis LP-3 nur Ein- und Ausschalten, danach alle Kommandos. disable ersetzt ein laufendes enable.",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "command" },
         "id": { "$ref": "common.schema.json#/$defs/message_id" },
-        "name": { "enum": ["enable"] },
+        "name": { "enum": ["enable", "disable"] },
         "sent_at": {
           "type": "number",
-          "description": "Zeit des Absendens in Sekunden, CLOCK_MONOTONIC des Rechners. Ein Kommando, das älter als 0,5 s ist, lehnt der Maschinenprozess ab: Der Service hat es dann schon als gescheitert gemeldet."
+          "description": "Zeit des Absendens in Sekunden, CLOCK_MONOTONIC des Rechners. Ein Kommando, das älter als 0,5 s ist, lehnt der Maschinenprozess ab: Der Service hat es dann schon als gescheitert gemeldet. disable verfällt nie."
         }
       },
       "required": ["v", "type", "id", "name", "sent_at"],
@@ -42,7 +42,7 @@
     },
     "response": {
       "type": "object",
-      "description": "Maschinenprozess→Service, im selben Takt. accepted heißt: Der Ablauf hat begonnen und wird überwacht. Scheitert er, folgt sequence_failed.",
+      "description": "Maschinenprozess→Service. enable beantwortet er im selben Takt. accepted heißt: Der Ablauf hat begonnen und wird überwacht. Scheitert er, folgt sequence_failed. disable beantwortet er erst, wenn LinuxCNC ausgeschaltet hat.",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "response" },

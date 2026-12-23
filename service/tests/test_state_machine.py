@@ -7,6 +7,7 @@ from pathlib import Path
 
 from core.state_machine import (
     COMMAND_RULES,
+    STOPPING_ACTIONS,
     CommandRule,
     MachineState,
     check_command,
@@ -33,6 +34,12 @@ def test_documented_matrix_equals_the_rules_cell_by_cell(repository_root: Path) 
     documented = _documented_rules(repository_root / "docs" / "service" / "zustandsmaschine.md")
 
     assert documented == COMMAND_RULES
+
+
+def test_stopping_actions_need_no_state_because_every_state_allows_them() -> None:
+    """# SAFETY: Vor ihnen fragt der Service keinen Zustand ab. Eine Bedingung wäre wirkungslos."""
+    for action in STOPPING_ACTIONS:
+        assert COMMAND_RULES[action] == CommandRule(allows_estop=True), action
 
 
 def test_every_action_has_an_accepted_documented_state(repository_root: Path) -> None:

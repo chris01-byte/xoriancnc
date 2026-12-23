@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from config.profile import load_profile
-from core.machine.control import NO_RELEASE, ControlUnavailableError
+from core.errors import SimulatorRuntimeError
+from core.machine.control import NO_RELEASE, Control, ControlUnavailableError
 from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
 
@@ -69,21 +72,109 @@ class _ConnectedControl:
         self.state = "connected"
         self.failure = None
         self.release = dict(NO_RELEASE)
-        self.enabled = 0
+        self.requests: list[str] = []
 
     def enable(self) -> None:
-        self.enabled += 1
+        self.requests.append("enable")
+
+    def disable(self) -> None:
+        self.requests.append("disable")
+
+    def stop(self) -> None:
+        self.requests.append("stop")
 
 
-def test_only_the_machine_process_switches_on(repository_root: Path) -> None:
-    """# SAFETY: Der Service schaltet nie selbst ein, sonst bliebe die Freigabekette entschärft."""
+def test_only_the_machine_process_switches_on_and_off(repository_root: Path) -> None:
+    """# SAFETY: Auf getrennten Wegen könnte ein laufendes Einschalten das Ausschalten überholen."""
     command = RecordingCommand()
     runtime = _runtime(repository_root, command)
 
     runtime.enable()
+    runtime.disable()
 
     assert command.calls == []
-    assert runtime._control.enabled == 1  # type: ignore[union-attr]
+    assert runtime._control.requests == ["enable", "disable"]  # type: ignore[union-attr]
+
+
+def test_a_command_that_linuxcnc_never_took_is_not_accepted(
+    repository_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Hängt milltask, kehrt der Aufruf nach 5 s ohne Fehler zurück. „Angenommen" wäre
+    dann eine Lüge, gerade bei Stopp."""
+    monkeypatch.setattr("core.simulator._COMMAND_LOST_AFTER_SECONDS", 0.05)
+    command = RecordingCommand()
+    command.abort = lambda: time.sleep(0.1)  # type: ignore[method-assign]
+    runtime = _runtime(repository_root, command)
+
+    with pytest.raises(ControlUnavailableError, match="nicht angenommen"):
+        runtime.program_stop()
+
+
+def test_a_slow_halcmd_is_asked_to_end_and_never_killed(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: SIGKILL träfe es vielleicht mit der Sperre des ganzen HAL in der Hand."""
+    halcmd = tmp_path / "halcmd"
+    halcmd.write_text(
+        f"#!/bin/sh\ntrap 'echo released > {tmp_path}/done; exit 0' TERM\nsleep 2 & wait $!\n",
+        encoding="utf-8",
+    )
+    halcmd.chmod(0o755)
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    runtime = SimulatorRuntime(profile, halcmd_executable=str(halcmd))
+
+    with pytest.raises(SimulatorRuntimeError, match="antwortet nicht"):
+        runtime._read_hal_bit("motion.enable")
+
+    for _ in range(100):
+        if (tmp_path / "done").exists():
+            break
+        time.sleep(0.01)
+    assert (tmp_path / "done").read_text(encoding="utf-8") == "released\n"
+
+
+def test_after_the_end_the_status_of_linuxcnc_no_longer_counts(repository_root: Path) -> None:
+    """# SAFETY: Der gemeinsame Speicher bleibt lesbar und zeigt den letzten Stand (B-09)."""
+    command = RecordingCommand()
+    runtime = _runtime(repository_root, command)
+    runtime._stat.task_state = 2  # type: ignore[union-attr]
+
+    runtime.stop()
+
+    assert runtime.snapshot()["machine_state"] == "off"
+    for action in (runtime.program_stop, runtime.read_state):
+        with pytest.raises(ControlUnavailableError):
+            action()
+    assert command.calls == []
+
+
+def test_ending_during_the_start_neither_hangs_nor_starts(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kommt SIGTERM in den ersten Millisekunden, blieb der Service bis zum SIGKILL hängen."""
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    runtime = SimulatorRuntime(profile, runtime_directory=tmp_path, executable="/bin/false")
+    monkeypatch.setattr("core.simulator._load_linuxcnc_interface", SimpleNamespace)
+
+    def stopped_meanwhile(*arguments: object, **options: object) -> Control:
+        runtime._stopped = True
+        return Control(*arguments, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("core.simulator.Control", stopped_meanwhile)
+    failures: list[Exception] = []
+
+    def start() -> None:
+        try:
+            runtime.start()
+        except SimulatorRuntimeError as error:
+            failures.append(error)
+
+    thread = threading.Thread(target=start, daemon=True)
+    thread.start()
+    thread.join(3.0)
+
+    assert not thread.is_alive()
+    assert "abgebrochen" in str(failures[0])
 
 
 @pytest.mark.parametrize("state", ["starting", "failed"])
@@ -115,7 +206,7 @@ def test_the_machine_stops_before_the_telemetry_ends(repository_root: Path) -> N
     """# SAFETY: Ein träger Umrichter am Modbus darf das Abschalten nicht verzögern."""
     runtime = _runtime(repository_root, RecordingCommand())
     order: list[str] = []
-    runtime._control.stop = lambda: order.append("machine")  # type: ignore[union-attr]
+    runtime._control.stop = lambda: order.append("machine")  # type: ignore[union-attr,method-assign]
     runtime._telemetry_poller = SimpleNamespace(  # type: ignore[assignment]
         stop=lambda: order.append("telemetry")
     )
@@ -139,12 +230,11 @@ def test_a_failure_in_the_middle_of_a_status_query_shows_placeholders(
     assert runtime.snapshot()["machine_state"] == "off"
 
 
-def test_maps_disable_homing_and_jog_to_linuxcnc(repository_root: Path) -> None:
-    """Die Adaptergrenze setzt Off, HOME_SEQUENCE und kartesisches Jog korrekt um."""
+def test_maps_homing_and_jog_to_linuxcnc(repository_root: Path) -> None:
+    """Die Adaptergrenze setzt HOME_SEQUENCE und kartesisches Jog korrekt um."""
     command = RecordingCommand()
     runtime = _runtime(repository_root, command)
 
-    runtime.disable()
     runtime.home_axis("x")
     runtime.home_all(("z", "x", "y"))
     runtime.jog_start("x", "minus", 600.0)
@@ -152,8 +242,6 @@ def test_maps_disable_homing_and_jog_to_linuxcnc(repository_root: Path) -> None:
     runtime.jog_stop("z")
 
     assert command.calls == [
-        ("abort",),
-        ("state", 3),
         ("mode", 5),
         ("wait_complete", 0.5),
         ("teleop_enable", 0),

@@ -8,7 +8,7 @@ import math
 import re
 import uuid
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -30,6 +30,7 @@ from core.probe import (
 from core.state_machine import (
     ACTIONS_WITHOUT_CONTROL,
     AXES,
+    STOPPING_ACTIONS,
     UNAVAILABLE_FUNCTIONS,
     AxisName,
     ControlState,
@@ -287,6 +288,8 @@ class MachineCommandService:
             return control_rejection(command_id, reason, self._control.control_failure)
         if action in ACTIONS_WITHOUT_CONTROL:
             return self._answer_without_control(action, command_id)
+        if action in STOPPING_ACTIONS:
+            return await self._answer(command_id, action, self._stop(action, params, command_id))
         try:
             state = self._state_with_loaded_program(self._control.read_state())
         except Exception:
@@ -297,15 +300,18 @@ class MachineCommandService:
             return _rejected(command_id, reason)
         if self._active_jogs and action in _ACTIONS_BLOCKED_BY_CONTINUOUS_JOG:
             return _rejected(command_id, "busy")
-        if self._active_probe is not None and action not in {
-            "probe.abort",
-            "program.stop",
-            "machine.disable",
-        }:
+        if self._active_probe is not None:
             return _rejected(command_id, "busy")
+        return await self._answer(
+            command_id, action, self._dispatch(action, params, state, client_id, command_id)
+        )
 
+    async def _answer(
+        self, command_id: str, action: str, execution: Awaitable[dict[str, object]]
+    ) -> dict[str, object]:
+        """Führe ein geprüftes Kommando aus und übersetze jeden Fehler in eine Ablehnung."""
         try:
-            response = await self._dispatch(action, params, state, client_id, command_id)
+            return await execution
         except FileNotFoundError:
             return _rejected(command_id, "not_found")
         except _InvalidCommandParametersError:
@@ -316,7 +322,30 @@ class MachineCommandService:
         except Exception:
             _LOGGER.exception("%s ist gescheitert.", action)
             return _rejected(command_id, "internal_error")
-        return response
+
+    async def _stop(
+        self, action: str, params: Mapping[str, object], command_id: str
+    ) -> dict[str, object]:
+        """Halte an oder schalte aus. Das gilt in jedem Zustand und fragt deshalb keinen ab."""
+        if action == "machine.disable":
+            # SAFETY: First and unconditionally (B-13). It aborts every motion and returns only
+            # when the machine is off. Everything after it is mere bookkeeping.
+            self._control.disable()
+            self._forget_run()
+        elif action == "program.stop":
+            # SAFETY: program.stop must also cancel an open M6 acknowledgement path.
+            self._control.program_stop()
+            self._program_run = None
+            self._pending_tool_change = None
+            self._acknowledged_tool_change_number = None
+            await self._abort_probe(suppress_errors=True)
+        elif action == "probe.abort":
+            await self._abort_probe(suppress_errors=False)
+        elif self._active_probe is not None:
+            return _rejected(command_id, "busy")
+        else:
+            await self._stop_axes((_axis(params),))
+        return accepted_response(command_id)
 
     def _answer_without_control(self, action: str, command_id: str) -> dict[str, object]:
         """Beantworte, was der Service allein weiß, in jedem Zustand der Maschine."""
@@ -437,13 +466,17 @@ class MachineCommandService:
         self._events.append(_tool_table_changed_event(self._tool_table_snapshot().revision))
 
     def _forget_run(self) -> None:
-        """Vergiss alles, was an der ausgefallenen Steuerung hing."""
+        """Vergiss, was mit der Steuerung oder dem Ausschalten geendet hat."""
         self._program_run = None
         self._pending_tool_change = None
         self._acknowledged_tool_change_number = None
         for active_jog in self._active_jogs.values():
             active_jog.timeout_task.cancel()
         self._active_jogs.clear()
+        probe, self._active_probe = self._active_probe, None
+        if probe is not None and probe.task is not None:
+            # SAFETY: Without lifting off. Nothing may move after switching off (B-13).
+            probe.task.cancel()
 
     def pending_events(self) -> list[dict[str, object]]:
         """Gib aktuell quittierbare Ereignisse für neu verbundene Clients zurück."""
@@ -639,15 +672,6 @@ class MachineCommandService:
     ) -> dict[str, object]:
         if action == "machine.enable":
             self._control.enable()
-        elif action == "machine.disable":
-            # SAFETY: Stop registered continuous jogs before disabling the machine.
-            await self._stop_axes(tuple(self._active_jogs), suppress_errors=True)
-            # SAFETY: Abort a program explicitly before removing machine enable.
-            self._control.program_stop()
-            self._program_run = None
-            self._pending_tool_change = None
-            await self._abort_probe(suppress_errors=True)
-            self._control.disable()
         elif action == "axis.home":
             target = _home_target(params)
             if target == "all":
@@ -671,8 +695,6 @@ class MachineCommandService:
                 owner=client_id,
                 timeout_task=asyncio.create_task(self._stop_after_timeout(axis, client_id)),
             )
-        elif action == "jog.stop":
-            await self._stop_axes((_axis(params),))
         elif action == "jog.increment":
             axis, direction, distance, velocity = _jog_increment_parameters(params)
             motion_reason = _increment_motion_reason(
@@ -716,13 +738,6 @@ class MachineCommandService:
             self._control.program_pause()
         elif action == "program.resume":
             self._control.program_resume(self._single_block)
-        elif action == "program.stop":
-            # SAFETY: program.stop must also cancel an open M6 acknowledgement path.
-            self._control.program_stop()
-            self._program_run = None
-            self._pending_tool_change = None
-            self._acknowledged_tool_change_number = None
-            await self._abort_probe(suppress_errors=True)
         elif action == "program.set_single_block":
             enabled = _single_block_enabled(params)
             self._control.program_set_single_block(enabled)
@@ -770,8 +785,6 @@ class MachineCommandService:
             active = _ActiveProbe(request=request)
             self._active_probe = active
             active.task = asyncio.create_task(self._run_probe(active, profile, control))
-        elif action == "probe.abort":
-            await self._abort_probe(suppress_errors=False)
         elif action == "probe.apply":
             self._apply_probe_result(_probe_result_id(params))
         else:

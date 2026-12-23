@@ -191,14 +191,13 @@ def test_probe_abort_is_always_available_and_retracts(profile: MachineProfile) -
     assert ("probe_retract", "x", "minus", 2.0) in control.calls
 
 
-def test_machine_disable_waits_for_probe_abort_and_retract(profile: MachineProfile) -> None:
-    """# SAFETY: Ausschalten darf nicht vor dem Abheben eines aktiven Zyklus erfolgen."""
+def test_switching_off_does_not_wait_for_a_probe_cycle(profile: MachineProfile) -> None:
+    """# SAFETY: Wer ausschaltet, erwartet Stillstand. Auch das Abheben entfällt dann (B-13)."""
     control = FakeMachineControl()
     asyncio.run(_disable_running_edge(profile, control))
 
-    assert control.calls.index(("probe_retract", "x", "minus", 2.0)) < control.calls.index(
-        ("disable",)
-    )
+    assert ("disable",) in control.calls
+    assert not [call for call in control.calls if call[0] == "probe_retract"]
 
 
 def test_probe_routes_are_rejected_by_the_state_machine_before_motion(
