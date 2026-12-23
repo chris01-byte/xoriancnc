@@ -33,9 +33,7 @@ async def send(url: str, command: dict[str, object]) -> int:
         raise RuntimeError(message)
     try:
         async with connect(url) as websocket:
-            await websocket.send(
-                json.dumps(command, allow_nan=False, separators=(",", ":"))
-            )
+            await websocket.send(json.dumps(command, allow_nan=False, separators=(",", ":")))
             async for payload in websocket:
                 message = _decode_message(payload)
                 message_type = message.get("type")
@@ -83,9 +81,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Send an XorianCNC command over WebSocket."
-    )
+    parser = argparse.ArgumentParser(description="Send an XorianCNC command over WebSocket.")
     parser.add_argument("--url", default="ws://127.0.0.1:8400/ws", help="WebSocket URL")
     subparsers = parser.add_subparsers(dest="action", required=True)
 

@@ -47,7 +47,8 @@ async def watch(url: str) -> int:
                     return 2
                 if message["seq"] != expected_sequence:
                     print(
-                        f"Protocol violation: expected seq {expected_sequence}, got {message['seq']}",
+                        f"Protocol violation: expected seq {expected_sequence}, "
+                        f"got {message['seq']}",
                         file=sys.stderr,
                     )
                     return 2
