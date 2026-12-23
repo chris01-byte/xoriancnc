@@ -106,10 +106,7 @@ def test_linuxcnc_errors_are_broadcast_as_non_acknowledged_events(repository_roo
 
 def test_websocket_disconnect_stops_owned_jog_immediately(repository_root: Path) -> None:
     """Totmann gilt auch am echten WebSocket-Lebenszyklus, nicht nur am Core-Testdouble."""
-    control = FakeMachineControl()
-    asyncio.run(_disconnect_stops_jog(repository_root, control))
-
-    assert ("jog_stop", "x") in control.calls
+    asyncio.run(_disconnect_stops_jog(repository_root, FakeMachineControl()))
 
 
 def test_websocket_broadcasts_program_finished_once(repository_root: Path, tmp_path: Path) -> None:
@@ -215,6 +212,8 @@ async def _disconnect_stops_jog(repository_root: Path, control: FakeMachineContr
             response = await _receive_type(websocket, "command.response")
             assert response["status"] == "accepted"
         await asyncio.sleep(0.05)
+        # Vor dem Beenden prüfen: Auch server.close() stoppt Jogs und verdeckte sonst den Fehler.
+        assert ("jog_stop", "x") in control.calls
     finally:
         await server.close()
 

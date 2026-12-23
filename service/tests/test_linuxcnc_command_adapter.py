@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from config.profile import load_profile
 from core.simulator import GeneratedSimulatorConfiguration, SimulatorRuntime
@@ -152,22 +155,37 @@ def test_maps_program_lifecycle_to_linuxcnc(repository_root: Path, tmp_path: Pat
 
 
 def test_dry_run_lifts_z_and_sends_m5_before_auto(repository_root: Path, tmp_path: Path) -> None:
-    """Der Simulator zeigt den profilierten Sicherheitsabstand vor AUTO an."""
+    """Spindel aus und Z angehoben, bevor AUTO beginnt.
+
+    Der Wortlaut der Zeilen ist absichtlich nicht festgeschrieben: Die heutige
+    Zeile lehnt LinuxCNC ab (B-01). Der Probelauf ist deshalb gesperrt.
+    """
     command = RecordingCommand()
     runtime = _runtime(repository_root, command)
 
     runtime.program_load("nut.ngc", tmp_path / "nut.ngc", total_lines=8)
     runtime.program_start(single_block=False, dry_run=True, z_lift_mm=10.0)
 
-    assert command.calls == [
-        ("program_open", str(tmp_path / "nut.ngc")),
-        ("mode", 4),
-        ("wait_complete", 0.5),
-        ("mdi", "G91 G0 Z10 G90 M5"),
-        ("mode", 6),
-        ("wait_complete", 0.5),
-        ("auto", 24, 0),
-    ]
+    names = [call[0] for call in command.calls]
+    lines = " ".join(str(call[1]) for call in command.calls if call[0] == "mdi")
+    assert "M5" in lines
+    assert "Z10" in lines
+    assert names.index("auto") > max(index for index, name in enumerate(names) if name == "mdi")
+
+
+@pytest.mark.parametrize(("direction", "expected_mm"), [("plus", -2.0), ("minus", 2.0)])
+def test_retract_moves_away_from_the_contact(
+    repository_root: Path, direction: str, expected_mm: float
+) -> None:
+    """# SAFETY: Abheben führt nie weiter in das Werkstück hinein."""
+    command = RecordingCommand()
+    runtime = _runtime(repository_root, command)
+
+    runtime.probe_retract("x", direction, 2.0)  # type: ignore[arg-type]
+
+    lines = [str(call[1]) for call in command.calls if call[0] == "mdi"]
+    distances = [float(value) for value in re.findall(r"X(-?[\d.]+)", " ".join(lines))]
+    assert distances == [expected_mm]
 
 
 def test_exposes_current_preview_context_without_duplicate_offsets(

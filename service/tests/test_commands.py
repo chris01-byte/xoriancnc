@@ -179,6 +179,35 @@ def test_jog_motion_limits_are_checked_before_the_adapter(profile: MachineProfil
     assert not any(call[0] in {"jog_start", "jog_increment"} for call in control.calls)
 
 
+@pytest.mark.parametrize(("direction", "position_x"), [("plus", 400.0), ("minus", 0.0)])
+def test_continuous_jog_never_starts_beyond_the_end_of_travel(
+    profile: MachineProfile, direction: str, position_x: float
+) -> None:
+    """# SAFETY: Am Ende des Verfahrwegs geht es nur noch zurück."""
+    control = FakeMachineControl(machine_state(position_x=position_x))
+    outward = {"axis": "x", "direction": direction, "velocity_mm_min": 500.0}
+    inward = {**outward, "direction": "minus" if direction == "plus" else "plus"}
+
+    rejected = asyncio.run(_execute_once(profile, control, "jog.start", outward))
+    accepted = asyncio.run(_execute_once(profile, control, "jog.start", inward))
+
+    assert rejected["reason"] == "limit_violation"
+    assert accepted["status"] == "accepted"
+    assert [call for call in control.calls if call[0] == "jog_start"] == [
+        ("jog_start", "x", inward["direction"], 500.0)
+    ]
+
+
+def test_another_client_cannot_take_over_a_running_jog(profile: MachineProfile) -> None:
+    """# SAFETY: Sonst hinge der Totmann am falschen Bediener."""
+    control = FakeMachineControl()
+    asyncio.run(_foreign_jog_start_is_rejected(profile, control))
+
+    assert [call for call in control.calls if call[0] == "jog_start"] == [
+        ("jog_start", "x", "plus", 500.0)
+    ]
+
+
 def test_disconnect_stops_the_continuous_jog_of_its_owner(profile: MachineProfile) -> None:
     """Totmann: Ein WebSocket-Abbruch stoppt unverzüglich die vom Client gestartete Achse."""
     control = FakeMachineControl()
@@ -265,6 +294,14 @@ def test_machine_disable_aborts_the_program_before_disabling(profile: MachinePro
     assert control.calls.index(("program_stop",)) < control.calls.index(("disable",))
 
 
+def test_service_shutdown_aborts_a_running_program(profile: MachineProfile, tmp_path: Path) -> None:
+    """# SAFETY: Endet der Service, läuft kein Programm unbeaufsichtigt weiter."""
+    control = FakeMachineControl()
+    asyncio.run(_close_during_a_program_run(profile, control, tmp_path))
+
+    assert ("program_stop",) in control.calls
+
+
 def test_program_completion_produces_one_lifecycle_event(
     profile: MachineProfile, tmp_path: Path
 ) -> None:
@@ -315,6 +352,30 @@ async def _execute_once(
         return await service.execute(_command(action, params), "client-a")
     finally:
         await service.close()
+
+
+async def _foreign_jog_start_is_rejected(
+    profile: MachineProfile, control: FakeMachineControl
+) -> None:
+    service = MachineCommandService(control, profile, continuous_jog_timeout_seconds=10.0)
+    params = {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}
+    try:
+        own = await service.execute(_command("jog.start", params), "client-a")
+        foreign = await service.execute(_command("jog.start", params), "client-b")
+        assert own["status"] == "accepted"
+        assert foreign["reason"] == "busy"
+    finally:
+        await service.close()
+
+
+async def _close_during_a_program_run(
+    profile: MachineProfile, control: FakeMachineControl, tmp_path: Path
+) -> None:
+    service = MachineCommandService(control, profile, program_resolver=_program_resolver(tmp_path))
+    await _assert_accepted(service, "program.load", {"name": "nut.ngc"})
+    await _assert_accepted(service, "program.start", {"dry_run": False})
+    assert ("program_stop",) not in control.calls
+    await service.close()
 
 
 async def _disconnect_stops_jog(profile: MachineProfile, control: FakeMachineControl) -> None:

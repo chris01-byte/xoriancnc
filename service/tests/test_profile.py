@@ -56,6 +56,23 @@ def test_reports_missing_required_profile_value(repository_root: Path, tmp_path:
     assert "rpm_max" in message
 
 
+@pytest.mark.parametrize("travel_max_mm", ["0.0", "-10.0"])
+def test_rejects_an_empty_or_reversed_travel(
+    repository_root: Path, tmp_path: Path, travel_max_mm: str
+) -> None:
+    """# SAFETY: Ohne sinnvollen Verfahrweg gäbe es keine wirksamen Softwaregrenzen."""
+    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    assert "travel_max_mm = 400.0" in source
+    invalid_profile = tmp_path / "travel.toml"
+    invalid_profile.write_text(
+        source.replace("travel_max_mm = 400.0", f"travel_max_mm = {travel_max_mm}"),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ProfileValidationError, match="travel_min_mm < travel_max_mm"):
+        load_profile(invalid_profile)
+
+
 def test_rejects_non_finite_profile_numbers(repository_root: Path, tmp_path: Path) -> None:
     """TOML nan darf keine ungültige INI-Konfiguration erzeugen."""
     source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")

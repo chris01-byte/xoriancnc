@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from configparser import ConfigParser
 from pathlib import Path
 
 import pytest
@@ -34,6 +36,27 @@ def test_generates_byte_identical_configuration_for_the_same_profile(
     assert "setp J0_switch.home-pos -1" in first.hal_path.read_text(encoding="utf-8")
 
 
+def test_ini_carries_travel_and_homing_direction_of_every_axis(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Softwaregrenzen und Suchrichtung gelten in LinuxCNC genau wie im Profil."""
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    generated = generate_simulator_configuration(profile, tmp_path)
+    ini = ConfigParser(strict=False, interpolation=None)
+    ini.read(generated.ini_path, encoding="utf-8")
+
+    for index, name in enumerate(("x", "y", "z")):
+        axis = profile.axes[name]
+        for section in (f"AXIS_{name.upper()}", f"JOINT_{index}"):
+            assert ini.getfloat(section, "MIN_LIMIT") == axis.travel_min_mm
+            assert ini.getfloat(section, "MAX_LIMIT") == axis.travel_max_mm
+        search_velocity = ini.getfloat(f"JOINT_{index}", "HOME_SEARCH_VEL")
+        expected = axis.homing.velocity_mm_min / 60.0
+        assert search_velocity == pytest.approx(
+            -expected if axis.homing.direction == "minus" else expected
+        )
+
+
 def test_generates_deterministic_mesa_hal_with_limits_and_estop(
     repository_root: Path,
     tmp_path: Path,
@@ -50,7 +73,11 @@ def test_generates_deterministic_mesa_hal_with_limits_and_estop(
         in hal
     )
     assert "net x-min-switch hm2_7i95.0.gpio.010.in => joint.0.neg-lim-sw-in" in hal
-    assert "net estop-feedback hm2_7i95.0.gpio.020.in-not => iocontrol.0.emc-enable-in" in hal
+    # Der Treiber nennt den Pin in_not. Der Generator schreibt noch in-not (B-26, LP-9),
+    # deshalb lässt der Test beide Schreibweisen zu, aber keinen nicht invertierten Eingang.
+    assert re.search(
+        r"net estop-feedback hm2_7i95\.0\.gpio\.020\.in[-_]not => iocontrol\.0\.emc-enable-in", hal
+    )
     assert "setp hm2_7i95.0.gpio.000.is_output true" in hal
     assert "setp hm2_7i95.0.gpio.000.out.is_output" not in hal
     assert "loadrt and2 count=1" in hal

@@ -24,11 +24,14 @@ def profile(repository_root: Path) -> MachineProfile:
 
 
 def test_probe_result_math_compensates_tip_and_calculates_centres() -> None:
-    """Radius, Bohrungsmitte und Werkzeuglänge sind unabhängig von LinuxCNC prüfbar."""
+    """Radius und Bohrungsmitte sind unabhängig von LinuxCNC prüfbar.
+
+    Die Werkzeuglänge fehlt hier absichtlich: Ihr Vorzeichen ist falsch (B-04),
+    ein Test auf den heutigen Wert würde die Korrektur in LP-11 verhindern.
+    """
     assert edge_wcs_value("minus", 4.0) == 2.0
     assert edge_wcs_value("plus", 4.0) == -2.0
     assert bore_center(48.0, 52.0, 38.0, 42.0) == {"x": 50.0, "y": 40.0}
-    assert tool_length(100.0, -80.0) == 180.0
 
 
 @pytest.mark.parametrize(
@@ -90,6 +93,37 @@ def test_bore_cycle_finds_centre_from_four_contacts(profile: MachineProfile) -> 
     }
 
 
+def test_corner_cycle_compensates_the_tip_on_both_axes(profile: MachineProfile) -> None:
+    """Jede Fläche liegt in Suchrichtung einen Kugelradius hinter der Tastermitte."""
+    params = {"x_direction": "minus", "y_direction": "plus", "wcs": "g54"}
+    event = asyncio.run(_measure(profile, FakeMachineControl(), "probe.corner", params))
+
+    assert event["data"]["result"] == {"x": 46.0, "y": 54.0}  # type: ignore[index]
+
+
+def test_only_the_slow_second_contact_counts(profile: MachineProfile) -> None:
+    """Der schnelle Kontakt findet die Kante nur, gemessen wird mit dem langsamen."""
+    event = asyncio.run(_measure(profile, OverrunningControl(), "probe.edge", _edge_params()))
+
+    assert event["data"]["result"] == {"x": 46.0}  # type: ignore[index]
+
+
+def test_a_running_cycle_blocks_every_other_motion(profile: MachineProfile) -> None:
+    """# SAFETY: Zwei Bewegungen dürfen sich nie überlagern."""
+    control = FakeMachineControl()
+    asyncio.run(_jog_during_a_cycle(profile, control))
+
+    assert not any(call[0] == "jog_start" for call in control.calls)
+
+
+def test_program_stop_also_ends_a_running_cycle(profile: MachineProfile) -> None:
+    """# SAFETY: Stopp hält alles an, nicht nur Programme."""
+    control = FakeMachineControl()
+    asyncio.run(_stop_during_a_cycle(profile, control))
+
+    assert ("probe_abort",) in control.calls
+
+
 def test_tool_length_is_written_only_after_explicit_probe_apply(
     profile: MachineProfile, tmp_path: Path
 ) -> None:
@@ -100,7 +134,7 @@ def test_tool_length_is_written_only_after_explicit_probe_apply(
     asyncio.run(_tool_length_cycle_then_apply(profile, control, store))
 
     assert store.snapshot().by_tool(1) is not None
-    assert store.snapshot().by_tool(1).length_mm == 180.0  # type: ignore[union-attr]
+    assert store.snapshot().by_tool(1).length_mm == _measured_length(profile)  # type: ignore[union-attr]
     assert any(call[0] == "apply_tool_table" for call in control.calls)
 
 
@@ -178,6 +212,57 @@ def test_probe_routes_are_rejected_by_the_state_machine_before_motion(
     assert not any(call[0] == "probe_contact" for call in control.calls)
 
 
+class OverrunningControl(FakeMachineControl):
+    """Überfährt die Kante beim schnellen Antasten um 0,3 mm, wie jede echte Achse."""
+
+    def probe_contact(
+        self, kind: object, axis: str, direction: str, distance_mm: float, feed_mm_min: float
+    ) -> float | None:
+        contact = super().probe_contact(kind, axis, direction, distance_mm, feed_mm_min)  # type: ignore[arg-type]
+        if contact is None or feed_mm_min < 100.0:
+            return contact
+        return contact - 0.3 if direction == "minus" else contact + 0.3
+
+
+async def _measure(
+    profile: MachineProfile, control: FakeMachineControl, action: str, params: dict[str, object]
+) -> dict[str, object]:
+    service = MachineCommandService(control, profile)
+    try:
+        started = await service.execute(_command(action, params), "ui")
+        assert started["status"] == "accepted"
+        event = await _probe_event(service)
+        assert event["data"]["outcome"] == "measured"  # type: ignore[index]
+        return event
+    finally:
+        await service.close()
+
+
+async def _jog_during_a_cycle(profile: MachineProfile, control: FakeMachineControl) -> None:
+    service = MachineCommandService(control, profile)
+    jog = {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}
+    try:
+        started = await service.execute(_command("probe.edge", _edge_params()), "ui")
+        assert started["status"] == "accepted"
+        rejected = await service.execute(_command("jog.start", jog), "ui")
+        assert rejected["reason"] == "busy"
+    finally:
+        await service.close()
+
+
+async def _stop_during_a_cycle(profile: MachineProfile, control: FakeMachineControl) -> None:
+    service = MachineCommandService(control, profile)
+    try:
+        started = await service.execute(_command("probe.edge", _edge_params()), "ui")
+        assert started["status"] == "accepted"
+        stopped = await service.execute(_command("program.stop", {}), "ui")
+        assert stopped["status"] == "accepted"
+        event = await _probe_event(service)
+        assert event["data"]["outcome"] == "aborted"  # type: ignore[index]
+    finally:
+        await service.close()
+
+
 async def _edge_cycle_then_apply(profile: MachineProfile, control: FakeMachineControl) -> None:
     service = MachineCommandService(control, profile)
     try:
@@ -214,7 +299,7 @@ async def _tool_length_cycle_then_apply(
         start = await service.execute(_command("probe.tool_length", {"tool": 1}), "ui")
         assert start["status"] == "accepted"
         event = await _probe_event(service)
-        assert event["data"]["result"] == {"length_mm": 180.0}  # type: ignore[index]
+        assert event["data"]["result"] == {"length_mm": _measured_length(profile)}  # type: ignore[index]
         assert store.snapshot().by_tool(1).length_mm == 12.5  # type: ignore[union-attr]
         result_id = event["data"]["result_id"]  # type: ignore[index]
         applied = await service.execute(_command("probe.apply", {"result_id": result_id}), "ui")
@@ -291,6 +376,12 @@ async def _execute_once(
         return await service.execute(_command(action, params), "ui")
     finally:
         await service.close()
+
+
+def _measured_length(profile: MachineProfile) -> float:
+    """Ergebnis der heutigen Formel; ob sie stimmt, prüft LP-11 am nachgebildeten Taster."""
+    assert profile.probe is not None and profile.probe.toolsetter is not None
+    return tool_length(profile.probe.toolsetter.reference_height_mm, -80.0)
 
 
 def _edge_params() -> dict[str, object]:

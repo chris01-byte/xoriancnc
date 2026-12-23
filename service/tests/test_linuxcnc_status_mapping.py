@@ -106,6 +106,26 @@ def test_maps_mdi_m6_to_tool_change_without_an_open_program() -> None:
     assert status["program"]["name"] is None
 
 
+@pytest.mark.parametrize(
+    ("task_state", "expected"), [(1, "estop"), (2, "on"), (3, "off"), (0, "off")]
+)
+def test_never_shows_an_active_estop_as_switched_off(task_state: int, expected: str) -> None:
+    """# SAFETY: Not-Aus, ein und aus bleiben für den Bediener unterscheidbar."""
+    status = _status_snapshot(_interface(), _stat(task_state=task_state))
+
+    assert status["machine_state"] == expected
+
+
+@pytest.mark.parametrize(
+    ("interp_state", "expected"), [(5, True), (6, True), (7, True), (1, False)]
+)
+def test_is_busy_while_the_interpreter_works(interp_state: int, expected: bool) -> None:
+    """Pause, Einlesen und Warten sind kein Leerlauf."""
+    status = _status_snapshot(_interface(), _stat(interp_state=interp_state))
+
+    assert status["busy"] is expected
+
+
 def _interface() -> SimpleNamespace:
     return SimpleNamespace(
         STATE_ESTOP=1,
