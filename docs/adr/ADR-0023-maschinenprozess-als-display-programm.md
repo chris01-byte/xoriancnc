@@ -47,7 +47,8 @@ LinuxCNC.
   inzwischen lief, etwa ein Jog ohne Totmann.
 - **LinuxCNC muss mitarbeiten.** Zwei Fälle bemerkt sonst niemand, weil alle Prozesse
   noch leben. Meldet LinuxCNC 0,5 s nach dem Öffnen der Not-Aus-Kette noch „ein",
-  hängt sein Teil für Ein- und Ausgänge. Das Programm liefe weiter, und nach dem
+  hängt sein Teil für Ein- und Ausgänge. Gewöhnlich reagiert es nach 0,06 s, denn der
+  Generator lässt es die Kette alle 10 statt der üblichen 100 ms abfragen. Das Programm liefe weiter, und nach dem
   Entriegeln führe die Maschine los. Gibt der Echtzeitteil 0,3 s lang kein
   Lebenszeichen zurück, steht er, und seine Ausgänge bleiben, wie sie sind. In beiden
   Fällen endet die Steuerung.
@@ -64,10 +65,12 @@ LinuxCNC.
 - **Starten, Neustarten und Profilwechsel** laufen im Hintergrund. Der Service
   antwortet währenddessen auf jede Anfrage.
 
-- **Ausschalten gewinnt immer.** Es bricht zuerst jede Bewegung ab, ersetzt ein
-  laufendes Einschalten, verfällt nie und gilt erst als erledigt, wenn LinuxCNC aus
-  ist. Der Service fragt davor nicht einmal den Zustand ab: Ist der unlesbar, muss
-  Anhalten erst recht gehen (B-13).
+- **Ausschalten gewinnt immer.** Es bricht jede Bewegung ab, lässt den Achsen
+  höchstens 0,5 s zum Bremsen und schaltet dann aus. Es ersetzt ein laufendes
+  Einschalten, verfällt nie und gilt erst als erledigt, wenn LinuxCNC aus ist.
+  Ignoriert LinuxCNC den Befehl, nimmt die Freigabekette den Achsen die Freigabe. Der
+  Service fragt davor nicht einmal den Zustand ab: Ist der unlesbar, muss Anhalten
+  erst recht gehen (B-13).
 
 Übergang: Bis LP-3 sendet der Service die übrigen Kommandos noch selbst an
 LinuxCNC. Ein- und Ausschalten laufen schon über den Maschinenprozess: Einschalten

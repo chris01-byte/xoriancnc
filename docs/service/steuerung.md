@@ -46,7 +46,8 @@ weiter, meldet „Das Lebenszeichen blieb … s aus", und die Maschine muss neu
 eingeschaltet und referenziert werden.
 
 Einen Jog hält sie genauso an wie ein Programm. Eine Referenzfahrt endet dagegen ohne
-Bremsrampe.
+Bremsrampe. Schon ein Stocken von 0,15 s beendet einen Schritt-Jog vor seinem Ziel,
+LinuxCNC meldet dann „Jog aborted by jog-stop".
 
 Zwei weitere Meldungen kommen, obwohl kein Prozess gestorben ist:
 

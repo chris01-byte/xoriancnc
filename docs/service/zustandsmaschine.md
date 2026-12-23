@@ -10,7 +10,7 @@ ersetzen. Die Implementierung liegt in `service/src/core/state_machine.py`.
 |---|---|---|
 | `estop` | `machine.enable` | Fordert beim Simulator Software-Not-Aus-Reset und Einschalten an. Ein aktiver Hardware-Not-Aus bleibt maßgeblich. |
 | `off` | `machine.enable` | Antriebe werden eingeschaltet. |
-| beliebig | `machine.disable` | Alle Bewegungen werden abgebrochen, sofort danach wird ausgeschaltet. Angenommen heißt: Die Maschine ist aus. |
+| beliebig | `machine.disable` | Alle Bewegungen werden abgebrochen, nach dem Bremsen, spätestens nach 0,5 s, wird ausgeschaltet. Angenommen heißt: Die Maschine ist aus. |
 | `on`, `manual` oder `mdi` | `axis.home` | Service wechselt bei Leerlauf nach `manual`; anschließend Referenzfahrt gemäß Profilreihenfolge. |
 | `on`, alle referenziert, `manual` oder `mdi` | `jog.start` / `jog.increment` | Service wechselt bei Leerlauf nach `manual`; anschließend kontinuierliches beziehungsweise inkrementelles Joggen. |
 | beliebig | `jog.stop` | Jog der angeforderten Achse wird sicher gestoppt. |

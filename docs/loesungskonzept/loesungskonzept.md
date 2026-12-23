@@ -1116,6 +1116,9 @@ Hinweise aus LP-2 für die nächsten Pakete:
 - LP-5: Tausend leere Verbindungen verbrauchen alle Dateinummern des Service. Die
   Aufsicht übersteht das, neue Verbindungen und die Diagnose nicht. Die Zahl der
   Verbindungen je Gerät braucht eine Grenze.
+- LP-5: Holt niemand die Meldungen von LinuxCNC ab, bleibt `milltask` nach etwa 25
+  davon stehen, und die Steuerung fällt aus. Die Ereignisverteilung (B-33) darf also
+  nie sterben.
 - LP-9: `release.card` und `release.drives` melden `null`. Ihre Signale gehören als
   weitere Eingänge an das Tor in `core/machine/release_chain.py`.
 - LP-9: Bei einer Mesa-Karte fragt der Service jeden Eingang mit einem eigenen
