@@ -40,18 +40,20 @@ LinuxCNC.
   Hängt `milltask`, bleibt die Quittung auf den Ruf alle 0,2 s aus, und mit ihr das
   Lebenszeichen. Als Ruf dient `set_optional_stop` mit unverändertem Wert.
 - **Kommandos verfallen.** Jedes trägt seine Sendezeit. Kommt es mehr als 0,5 s zu
-  spät an, etwa nach einem Hänger, wird es abgelehnt statt ausgeführt.
+  spät an, etwa nach einem Hänger, wird es abgelehnt statt ausgeführt. Nur das
+  Ausschalten verfällt nie.
 - **Schweigen.** Hört der Service 0,5 s nichts, gilt die Steuerung als ausgefallen,
   und er beendet sie. So lange schweigt nur ein Maschinenprozess ohne Takt, die
   Freigabekette hat dann schon ausgelöst. Zurück kehrt er nicht: Niemand wüsste, was
   inzwischen lief, etwa ein Jog ohne Totmann.
 - **LinuxCNC muss mitarbeiten.** Zwei Fälle bemerkt sonst niemand, weil alle Prozesse
-  noch leben. Meldet LinuxCNC 0,5 s nach dem Öffnen der Not-Aus-Kette noch „ein",
-  hängt sein Teil für Ein- und Ausgänge. Gewöhnlich reagiert es nach 0,06 s, denn der
-  Generator lässt es die Kette alle 10 statt der üblichen 100 ms abfragen. Das Programm liefe weiter, und nach dem
-  Entriegeln führe die Maschine los. Gibt der Echtzeitteil 0,3 s lang kein
-  Lebenszeichen zurück, steht er, und seine Ausgänge bleiben, wie sie sind. In beiden
-  Fällen endet die Steuerung.
+  noch leben. In beiden endet die Steuerung.
+  - LinuxCNC meldet 0,5 s nach dem Öffnen der Not-Aus-Kette noch „ein". Dann hängt
+    sein Teil für Ein- und Ausgänge, das Programm liefe weiter, und nach dem
+    Entriegeln führe die Maschine los. Gewöhnlich reagiert es nach 0,06 s: Der
+    Generator lässt es die Kette alle 10 statt der üblichen 100 ms abfragen.
+  - Der Echtzeitteil gibt 0,3 s lang kein Lebenszeichen zurück. Dann steht er, und
+    seine Ausgänge bleiben, wie sie sind.
 - **Ende des Service.** Schließt sich die Verbindung, bricht der Maschinenprozess
   die Bewegung ab, wartet auf Stillstand, schaltet aus und endet, spätestens nach 3 s.
   Dafür muss er den Service überleben. systemd beendet deshalb nur den Service selbst
@@ -64,10 +66,9 @@ LinuxCNC.
   neu, der Bediener löst `control.restart` aus.
 - **Starten, Neustarten und Profilwechsel** laufen im Hintergrund. Der Service
   antwortet währenddessen auf jede Anfrage.
-
 - **Ausschalten gewinnt immer.** Es bricht jede Bewegung ab, lässt den Achsen
   höchstens 0,5 s zum Bremsen und schaltet dann aus. Es ersetzt ein laufendes
-  Einschalten, verfällt nie und gilt erst als erledigt, wenn LinuxCNC aus ist.
+  Einschalten und gilt erst als erledigt, wenn LinuxCNC aus ist.
   Ignoriert LinuxCNC den Befehl, nimmt die Freigabekette den Achsen die Freigabe. Der
   Service fragt davor nicht einmal den Zustand ab: Ist der unlesbar, muss Anhalten
   erst recht gehen (B-13).

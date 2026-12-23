@@ -67,7 +67,7 @@ Ursachen:
 | Das Python-Modul von LinuxCNC fehlt | `.venv` ohne `--system-site-packages` angelegt |
 | Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es läuft ohne XorianCNC. Der Service beendet es absichtlich nicht |
 | … hat sich beim Start beendet (Exit-Code …) | meist ein Fehler in der HAL-Datei. Datei und Zeile stehen in der Ausgabe |
-| Die Freigabekette … | Der Selbsttest ist gescheitert. Eigene HAL-Zeilen verdrahten `motion.enable` oder `motion.feed-inhibit` anders |
+| Die Freigabekette … | Der Selbsttest ist gescheitert. Eigene HAL-Zeilen verdrahten `motion.enable`, `motion.feed-inhibit` oder `motion.jog-stop` anders |
 
 Alles zu einem Start liegt in seinem Laufordner
 `~/.xoriancnc/runtime/<Profil>/run/<Zeitpunkt in UTC>/`: INI, HAL,

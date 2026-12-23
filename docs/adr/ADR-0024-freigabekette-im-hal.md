@@ -44,16 +44,17 @@ LinuxCNC-Bausteinen und läuft im Takt der Achsregelung.
   sicher, dass er überhaupt rechnet.
 - **Selbsttest bei jedem Start.** Vor der Bereitschaft setzt der Maschinenprozess
   das Lebenszeichen absichtlich aus und prüft an `motion.feed-inhibit`,
-  `motion.jog-stop` und `motion.enable`, dass beide Stufen greifen. Tun sie es nicht, etwa weil eigene
-  HAL-Zeilen die Kette überbrücken, wird die Steuerung nicht bereit.
+  `motion.jog-stop` und `motion.enable`, dass beide Stufen greifen. Tun sie es nicht,
+  etwa weil eigene HAL-Zeilen die Kette überbrücken, wird die Steuerung nicht bereit.
 
 Der Status zeigt die Kette im Feld `release`. Es ist reine Anzeige.
 
 ## Konsequenzen
 
 - Ein Start dauert durch den Selbsttest etwa eine halbe Sekunde länger.
-- Setzt das Lebenszeichen kurz aus (0,15 bis 0,3 s), bremst die Maschine und fährt
-  von selbst weiter. Der längste Takt unter Volllast lag bei 71 ms.
+- Setzt das Lebenszeichen kurz aus (0,15 bis 0,3 s), bremst die Maschine. Ein
+  Programm fährt danach von selbst weiter, ein Jog endet. Der längste Takt unter
+  Volllast lag bei 87 ms.
 - Beim Abschalten endet die Schrittausgabe ohne Rampe. Deshalb bremst die erste
   Stufe vorher. Nach einem Auslösen trotzdem neu referenzieren.
 - **Die Referenzfahrt hat keine erste Stufe**, LinuxCNC bietet dafür keinen Eingang.
