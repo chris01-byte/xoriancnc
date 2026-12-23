@@ -65,6 +65,23 @@ describe('functions the service declares unavailable', () => {
     );
   });
 
+  it('never turns a confirmed dry run into a real start', async () => {
+    const sendCommand = vi.fn<CommandSender>().mockImplementation(accepted);
+    const api = programApi();
+    const rendered = render(executeView(api, sendCommand, loaded));
+    fireEvent.click(screen.getByLabelText(de.execute.dryRun));
+    fireEvent.click(screen.getByRole('button', { name: de.execute.start }));
+    expect(screen.getByText(de.execute.dryRunConfirmationText)).toBeInTheDocument();
+
+    // Die Sperre trifft ein, während der Dialog offen ist.
+    rendered.rerender(executeView(api, sendCommand, locked));
+
+    expect(screen.getByText(de.execute.dryRunConfirmationText)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: de.execute.startConfirm }));
+    await waitFor(() => expect(sendCommand).toHaveBeenCalled());
+    expect(sendCommand.mock.calls).toEqual([['program.start', { dry_run: true }]]);
+  });
+
   it('greys out every probing cycle in the setup view and says why', () => {
     render(
       <SetupView

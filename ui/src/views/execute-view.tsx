@@ -29,7 +29,8 @@ export function ExecuteView({
   readOnly = false,
 }: ExecuteViewProps) {
   const program = status?.program ?? null;
-  const [confirmStart, setConfirmStart] = useState(false);
+  // Der Dialog hält fest, wofür er gefragt hat. Gesendet wird genau das.
+  const [confirming, setConfirming] = useState<'normal' | 'dry_run' | null>(null);
   const [dryRunSelected, setDryRunSelected] = useState(false);
   const dryRunLocked = isFunctionUnavailable(status, 'dry_run');
   // Eine frühere Auswahl gilt nicht mehr, sobald der Service den Probelauf sperrt.
@@ -71,7 +72,7 @@ export function ExecuteView({
           <div className="execute-controls__buttons">
             <TouchButton
               disabled={!availability.start}
-              onClick={() => setConfirmStart(true)}
+              onClick={() => setConfirming(dryRun ? 'dry_run' : 'normal')}
               tone="primary"
             >
               {de.execute.start}
@@ -127,17 +128,27 @@ export function ExecuteView({
           ) : null}
         </section>
       )}
-      {!readOnly && confirmStart ? (
+      {!readOnly && confirming !== null ? (
         <ConfirmDialog
           confirmLabel={de.execute.startConfirm}
-          onCancel={() => setConfirmStart(false)}
+          onCancel={() => setConfirming(null)}
           onConfirm={() => {
-            setConfirmStart(false);
-            sendWithoutWaiting('program.start', { dry_run: dryRun });
+            // SAFETY: Ein bestätigter Probelauf wird nie zum echten Start. Ist er
+            // inzwischen gesperrt, lehnt ihn der Service ab.
+            sendWithoutWaiting('program.start', { dry_run: confirming === 'dry_run' });
+            setConfirming(null);
             setDryRunSelected(false);
           }}
-          text={dryRun ? de.execute.dryRunConfirmationText : de.execute.startConfirmationText}
-          title={dryRun ? de.execute.dryRunConfirmationTitle : de.execute.startConfirmationTitle}
+          text={
+            confirming === 'dry_run'
+              ? de.execute.dryRunConfirmationText
+              : de.execute.startConfirmationText
+          }
+          title={
+            confirming === 'dry_run'
+              ? de.execute.dryRunConfirmationTitle
+              : de.execute.startConfirmationTitle
+          }
         />
       ) : null}
     </section>
