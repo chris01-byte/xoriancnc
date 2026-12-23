@@ -11,6 +11,10 @@ from jsonschema.exceptions import ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
+# Im Repository verweisen diese Dateien auf docs/api, beim Bauen des Pakets werden sie kopiert.
+# So gehört zu jedem installierten Service genau der Vertrag, mit dem er gebaut wurde.
+_CONTRACTS_DIRECTORY = Path(__file__).resolve().parent / "contracts"
+
 
 class SchemaValidationError(ValueError):
     """Beschreibt verständlich, warum ein API-Dokument nicht valide ist."""
@@ -19,9 +23,8 @@ class SchemaValidationError(ValueError):
 class ApiSchemaValidator:
     """Validiert API-Dokumente gegen die versionierten JSON-Schemas."""
 
-    def __init__(self, api_directory: Path | None = None) -> None:
-        self._api_directory = (api_directory or _find_api_directory()).resolve()
-        self._registry = _schema_registry(self._api_directory)
+    def __init__(self) -> None:
+        self._registry = _schema_registry(_CONTRACTS_DIRECTORY)
         self._validators: dict[str, Draft202012Validator] = {}
 
     def validate_profile(self, document: object) -> None:
@@ -122,7 +125,7 @@ class ApiSchemaValidator:
         validator = self._validators.get(validator_key)
         if validator is None:
             schema_document = (
-                _read_schema(self._api_directory / schema) if isinstance(schema, str) else schema
+                _read_schema(_CONTRACTS_DIRECTORY / schema) if isinstance(schema, str) else schema
             )
             validator = Draft202012Validator(
                 schema_document,
@@ -134,19 +137,6 @@ class ApiSchemaValidator:
         if errors:
             formatted_errors = "\n".join(f"- {_format_error(error)}" for error in errors)
             raise SchemaValidationError(f"{validator_key} validation failed:\n{formatted_errors}")
-
-
-def _find_api_directory() -> Path:
-    candidates = (Path.cwd(), *Path(__file__).resolve().parents)
-    for candidate in candidates:
-        api_directory = candidate / "docs" / "api"
-        if api_directory.is_dir():
-            return api_directory
-    packaged_contracts = Path(__file__).resolve().parent / "contracts"
-    if packaged_contracts.is_dir():
-        return packaged_contracts
-    message = "Could not find docs/api for the XorianCNC API contract."
-    raise FileNotFoundError(message)
 
 
 def _read_schema(schema_path: Path) -> dict[str, Any]:
