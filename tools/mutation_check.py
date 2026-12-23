@@ -902,9 +902,17 @@ def _tests_in_order(directory: Path, mutation: Mutation | None) -> list[str]:
     ändert sie nichts.
     """
     module = mutation.file.removesuffix(".py").replace("/", ".") if mutation else ""
+    own_tests = f"test_{module.rpartition('.')[2]}.py"
+
+    def later(path: Path) -> tuple[bool, bool, bool]:
+        return (
+            path.name != own_tests,
+            module not in path.read_text("utf-8"),
+            path.name in WAITING,
+        )
+
     files = [path for path in sorted(directory.glob("test_*.py")) if path.name not in UNRELATED]
-    files.sort(key=lambda path: (module not in path.read_text("utf-8"), path.name in WAITING))
-    return [str(path) for path in files]
+    return [str(path) for path in sorted(files, key=later)]
 
 
 def _apply(mutation: Mutation, path: Path) -> None:
