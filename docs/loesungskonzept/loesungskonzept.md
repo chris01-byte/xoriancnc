@@ -1039,8 +1039,8 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 |---|---|---|
 | LP-0 Sofort sperren | klein | entschärft B-01 bis B-06 |
 | LP-1 Testfundament und CI | mittel | B-58, B-59, B-60, B-61 |
-| LP-2 Maschinenprozess und Freigabekette | **groß** | B-09, B-23, B-24, B-50, B-55 |
-| LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-13, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
+| LP-2 Maschinenprozess und Freigabekette | **groß** | B-09, B-13, B-23, B-24, B-50, B-55 |
+| LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
 | LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, Teile von B-11 und B-29 |
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16 |
@@ -1072,7 +1072,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 |---|---|---|
 | LP-0 | umgesetzt am 23.12.2026 | Der Service nennt gesperrte Funktionen im Statusfeld `unavailable_functions`. LP-11 und LP-12 entfernen den jeweiligen Eintrag |
 | LP-1 | umgesetzt am 23.12.2026 | Die Tests bemerken 38 statt 21 der 42 absichtlichen Fehler, die übrigen vier liegen in Code, den LP-3, LP-6 und LP-11 ersetzen |
-| LP-2 | umgesetzt am 23.12.2026 | P01, P02 und P06 sind Integrationstests und bestehen, ebenso Meilenstein 2 und 9. Zwei Fehler der Prototypen fielen dabei auf, siehe unten |
+| LP-2 | umgesetzt am 23.12.2026 | P01, P02 und P06 sind Integrationstests und bestehen, ebenso Meilenstein 2 und 9. Zwei Fehler der Prototypen fielen dabei auf. Zwei unabhängige Gegenprüfungen fanden danach weitere Lücken, alle sind behoben oder unten einem Paket zugeordnet. B-13 kam aus LP-3 dazu |
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
@@ -1097,9 +1097,15 @@ Hinweise aus LP-2 für die nächsten Pakete:
 - **Der HAL-Baustein `watchdog` überwacht nichts, solange er nicht scharf ist, und
   behält dabei seine Freigabe.** Das Handbuch behauptet das Gegenteil. Die Kette hat
   deshalb ein zusätzliches Tor, und nur eine ausgelöste Kette wird neu geschärft.
-- LP-3: Außer dem Einschalten sendet der Service alle Kommandos noch selbst. Sie
+- **`motion.feed-inhibit` hält nur Programme an.** Einen Jog hält `motion.jog-stop`
+  an, eine Referenzfahrt nichts von beidem. Die Prototypen maßen nur Programme.
+- **systemd darf nur den Service selbst beenden** (`KillMode=process`). Sonst stirbt
+  nach einem Absturz auch der Echtzeitteil, die Achsen enden ohne Rampe, und seine
+  Ausgänge bleiben stehen, wie sie waren.
+- LP-3: Außer Ein- und Ausschalten sendet der Service alle Kommandos noch selbst. Sie
   gehören in `core/machine/process.py`. Jedes trägt schon seine Sendezeit und verfällt
-  nach 0,5 s, das braucht auch der Totmann.
+  nach 0,5 s, das braucht auch der Totmann. Hängt `milltask`, meldet der Service bis
+  dahin nach 5 s einen Fehler, solange steht er.
 - LP-3: Ein Zustandswechsel hält den Sender bis zu 0,18 s auf, weil LinuxCNC auf seinen
   Werkzeugteil wartet. Zwei solche Befehle in einem Takt kommen der Grenze von 0,3 s
   nahe. Die Stopp-Leiter muss sie auf mehrere Takte verteilen.
@@ -1107,15 +1113,21 @@ Hinweise aus LP-2 für die nächsten Pakete:
   betrifft nur das gesperrte Antasten.
 - LP-4: Eine Vorschau gibt es nur bei bereiter Steuerung. Sonst stürzte der Service mit
   dem Interpreter ab.
+- LP-5: Tausend leere Verbindungen verbrauchen alle Dateinummern des Service. Die
+  Aufsicht übersteht das, neue Verbindungen und die Diagnose nicht. Die Zahl der
+  Verbindungen je Gerät braucht eine Grenze.
 - LP-9: `release.card` und `release.drives` melden `null`. Ihre Signale gehören als
   weitere Eingänge an das Tor in `core/machine/release_chain.py`.
+- LP-9: Bei einer Mesa-Karte fragt der Service jeden Eingang mit einem eigenen
+  `halcmd` ab. Der Maschinenprozess kann sie im Takt mitlesen.
 - LP-10: Laufordner und Protokoll liegen noch unter `~/.xoriancnc/`, die Nullpunkte in
   `runtime/<Profil>/xoriancnc.var`.
 
 Abweichungen von diesem Konzept: Der Socket überträgt ganze Pakete
 (`SOCK_SEQPACKET`) statt Zeilen. Es gibt einen zweiten Ablehnungsgrund
-`control_starting`. Ohne Antwort gilt die Steuerung nach 0,5 s als ausgefallen. Bei
-jedem Start prüft ein Selbsttest die Freigabekette. Die Nachrichtenversion bleibt 1,
+`control_starting`. Ohne Antwort gilt die Steuerung nach 0,5 s als ausgefallen und wird
+beendet. Bei jedem Start prüft ein Selbsttest die Freigabekette. Der Maschinenprozess
+überwacht zusätzlich, ob LinuxCNC den Not-Aus bemerkt und der Echtzeitteil rechnet. Die Nachrichtenversion bleibt 1,
 bis das erste Mal eine Oberfläche getrennt vom Service ausgeliefert wird.
 
 ### 7.2 Die Pakete
@@ -1395,7 +1407,7 @@ Die Spalte „Lösung“ nennt den Abschnitt in Kapitel 5.
 | B-10 | S1 | Anzeige friert unbemerkt ein | F | LP-5 | – | Entwurf |
 | B-11 | S1 | Totmann versagt, wenn der Service ausgelastet ist | B | LP-3, LP-4 | P03, P11 | erprobt |
 | B-12 | S1 | Scheitert ein Jog-Kommando, stoppt nichts mehr | B, C | LP-3 | P02, P03 | erprobt |
-| B-13 | S1 | Ausschalten bleibt aus oder kommt zu spät | C | LP-3 | P02 | erprobt |
+| B-13 | S1 | Ausschalten bleibt aus oder kommt zu spät | C | LP-2 (vorgezogen) | P02 | erprobt |
 | B-14 | S1 | Fahrendes Programm erscheint als pausiert oder als bereit | D | LP-3 | P04 | erprobt |
 | B-15 | S1 | Werkzeugwechsel wird nie erkannt | G | LP-6 | P05 | erprobt |
 | B-16 | S1 | Enter setzt das Programm fort, auch auf „Programm stoppen“ | G, L | LP-6 | – | Entwurf |

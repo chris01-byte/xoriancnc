@@ -21,7 +21,7 @@ LinuxCNC-Bausteinen und läuft im Takt der Achsregelung.
 
 | Lebenszeichen fehlt seit | Baustein | Wirkung |
 |---|---|---|
-| 0,15 s | `oneshot` | `motion.feed-inhibit`: Die Achsen bremsen geregelt |
+| 0,15 s | `oneshot` | `motion.feed-inhibit` und `motion.jog-stop`: Programme und Jogs bremsen geregelt |
 | 0,30 s | `watchdog` und Tor `logic` | `motion.enable` aus: Achsen und Spindelausgang werden abgeschaltet |
 
 - **Ein Tor hinter dem Watchdog.** Solange der Baustein `watchdog` nicht scharf ist,
@@ -40,9 +40,11 @@ LinuxCNC-Bausteinen und läuft im Takt der Achsregelung.
   und der Pegel zum Schärfen steht 20 ms.
 - **Der Generator erzeugt sie immer**, für Simulator und Mesa-Karte aus demselben
   Baustein. Es gibt keinen Schalter, der sie weglässt.
+- **Der Echtzeitteil gibt das Lebenszeichen zurück** (`xorian-echo`). Nur so ist
+  sicher, dass er überhaupt rechnet.
 - **Selbsttest bei jedem Start.** Vor der Bereitschaft setzt der Maschinenprozess
-  das Lebenszeichen absichtlich aus und prüft an `motion.feed-inhibit` und
-  `motion.enable`, dass beide Stufen greifen. Tun sie es nicht, etwa weil eigene
+  das Lebenszeichen absichtlich aus und prüft an `motion.feed-inhibit`,
+  `motion.jog-stop` und `motion.enable`, dass beide Stufen greifen. Tun sie es nicht, etwa weil eigene
   HAL-Zeilen die Kette überbrücken, wird die Steuerung nicht bereit.
 
 Der Status zeigt die Kette im Feld `release`. Es ist reine Anzeige.
@@ -54,6 +56,9 @@ Der Status zeigt die Kette im Feld `release`. Es ist reine Anzeige.
   von selbst weiter. Der längste Takt unter Volllast lag bei 71 ms.
 - Beim Abschalten endet die Schrittausgabe ohne Rampe. Deshalb bremst die erste
   Stufe vorher. Nach einem Auslösen trotzdem neu referenzieren.
+- **Die Referenzfahrt hat keine erste Stufe**, LinuxCNC bietet dafür keinen Eingang.
+  Sie endet nach 0,3 s aus voller Fahrt. Wer sie danach wiederholt, bekommt die
+  richtige Lage trotzdem.
 - Störungen der Karte und der Antriebe kommen mit LP-9 in dieselbe Kette. Bis dahin
   meldet `release` dafür `null`.
 - Die Kette **ersetzt keinen Not-Aus**. Der trennt die Motorleistung in Hardware.

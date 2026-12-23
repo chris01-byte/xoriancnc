@@ -10,7 +10,7 @@ ersetzen. Die Implementierung liegt in `service/src/core/state_machine.py`.
 |---|---|---|
 | `estop` | `machine.enable` | Fordert beim Simulator Software-Not-Aus-Reset und Einschalten an. Ein aktiver Hardware-Not-Aus bleibt maßgeblich. |
 | `off` | `machine.enable` | Antriebe werden eingeschaltet. |
-| beliebig | `machine.disable` | Alle Bewegungen werden abgebrochen, anschließend werden die Antriebe ausgeschaltet. |
+| beliebig | `machine.disable` | Alle Bewegungen werden abgebrochen, sofort danach wird ausgeschaltet. Angenommen heißt: Die Maschine ist aus. |
 | `on`, `manual` oder `mdi` | `axis.home` | Service wechselt bei Leerlauf nach `manual`; anschließend Referenzfahrt gemäß Profilreihenfolge. |
 | `on`, alle referenziert, `manual` oder `mdi` | `jog.start` / `jog.increment` | Service wechselt bei Leerlauf nach `manual`; anschließend kontinuierliches beziehungsweise inkrementelles Joggen. |
 | beliebig | `jog.stop` | Jog der angeforderten Achse wird sicher gestoppt. |
@@ -49,6 +49,12 @@ gilt die Zulässigkeitsmatrix erst wieder, wenn ihre Sperre aufgehoben ist:
 
 `probe.abort` ist nie gesperrt. Gründe und Zeitpunkt der Aufhebung nennt
 [`docs/api/README.md`](../api/README.md), Abschnitt „Gesperrte Funktionen".
+
+## Anhalten geht immer
+
+`machine.disable`, `program.stop`, `jog.stop` und `probe.abort` fragen den
+Maschinenzustand gar nicht erst ab. Sie sind in jedem Zustand erlaubt und wirken
+deshalb auch, wenn er sich nicht lesen lässt.
 
 ## Zustand der Steuerung
 

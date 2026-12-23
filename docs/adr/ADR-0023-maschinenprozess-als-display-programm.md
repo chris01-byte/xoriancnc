@@ -41,9 +41,16 @@ LinuxCNC.
   Lebenszeichen. Als Ruf dient `set_optional_stop` mit unverändertem Wert.
 - **Kommandos verfallen.** Jedes trägt seine Sendezeit. Kommt es mehr als 0,5 s zu
   spät an, etwa nach einem Hänger, wird es abgelehnt statt ausgeführt.
-- **Schweigen.** Hört der Service 0,5 s nichts, gilt die Steuerung als ausgefallen.
-  Meldet sie sich von selbst wieder, gilt sie wieder als bereit. Die Maschine ist
-  dann aus, denn die Freigabekette hat ausgelöst.
+- **Schweigen.** Hört der Service 0,5 s nichts, gilt die Steuerung als ausgefallen,
+  und er beendet sie. So lange schweigt nur ein Maschinenprozess ohne Takt, die
+  Freigabekette hat dann schon ausgelöst. Zurück kehrt er nicht: Niemand wüsste, was
+  inzwischen lief, etwa ein Jog ohne Totmann.
+- **LinuxCNC muss mitarbeiten.** Zwei Fälle bemerkt sonst niemand, weil alle Prozesse
+  noch leben. Meldet LinuxCNC 0,5 s nach dem Öffnen der Not-Aus-Kette noch „ein",
+  hängt sein Teil für Ein- und Ausgänge. Das Programm liefe weiter, und nach dem
+  Entriegeln führe die Maschine los. Gibt der Echtzeitteil 0,3 s lang kein
+  Lebenszeichen zurück, steht er, und seine Ausgänge bleiben, wie sie sind. In beiden
+  Fällen endet die Steuerung.
 - **Ende des Service.** Schließt sich die Verbindung, bricht der Maschinenprozess
   die Bewegung ab, wartet auf Stillstand, schaltet aus und endet, spätestens nach 3 s.
   Dafür muss er den Service überleben. systemd beendet deshalb nur den Service selbst
@@ -57,9 +64,15 @@ LinuxCNC.
 - **Starten, Neustarten und Profilwechsel** laufen im Hintergrund. Der Service
   antwortet währenddessen auf jede Anfrage.
 
+- **Ausschalten gewinnt immer.** Es bricht zuerst jede Bewegung ab, ersetzt ein
+  laufendes Einschalten, verfällt nie und gilt erst als erledigt, wenn LinuxCNC aus
+  ist. Der Service fragt davor nicht einmal den Zustand ab: Ist der unlesbar, muss
+  Anhalten erst recht gehen (B-13).
+
 Übergang: Bis LP-3 sendet der Service die übrigen Kommandos noch selbst an
-LinuxCNC. Nur das Einschalten läuft schon über den Maschinenprozess, weil es die
-Freigabekette scharf schaltet.
+LinuxCNC. Ein- und Ausschalten laufen schon über den Maschinenprozess: Einschalten
+schaltet die Freigabekette scharf, und auf getrennten Wegen überholte das eine das
+andere.
 
 ## Konsequenzen
 
@@ -70,7 +83,8 @@ Freigabekette scharf schaltet.
 - Bis LP-3 kann ein Kommando, das genau im Augenblick eines Ausfalls eintrifft, den
   Service bis zu 5 s aufhalten: So lange wartet das Python-Modul von LinuxCNC auf
   eine Quittung und gibt dabei den Interpreter nicht frei. Die Achsen stehen
-  trotzdem, denn die Freigabekette hängt nicht am Service.
+  trotzdem, denn die Freigabekette hängt nicht am Service. Als angenommen gilt ein
+  solches Kommando nicht.
 
 ## Verworfen
 

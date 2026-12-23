@@ -9,8 +9,12 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 |---|---|---|
 | Steuerung wird gestartet | dauert etwa zwei Sekunden, höchstens 20 je Versuch | warten |
 | keine besondere | bereit | – |
-| Steuerung ausgefallen | Ursache steht darunter, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren |
+| Steuerung ausgefallen | Ursache steht darunter, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren, **Nullpunkte prüfen** |
 | Verbindung unterbrochen | Netz oder Browser fehlen, oder der Service ist beendet. Nur im zweiten Fall hält die Maschine von selbst an, sonst läuft ein Programm weiter | Soll sie stehen: **Not-Aus** |
+
+Die Nullpunkte gehören dazu, weil LinuxCNC eine Änderung erst mit dem nächsten Befehl
+oder beim geordneten Ende auf die Platte schreibt. Nach einem Ausfall kann deshalb der
+zuletzt gesetzte fehlen, ohne Meldung (B-29, kommt mit LP-10).
 
 Von allein startet nichts neu. Stopp und Ausschalten bleiben auch nach einem
 Ausfall anklickbar. Der Service antwortet dann aber ehrlich, dass sie die
@@ -39,7 +43,17 @@ stehen, bis die Karte selbst abschaltet.
 
 Stockt der Rechner nur kurz, löst sie ebenfalls aus. Die Steuerung läuft dann
 weiter, meldet „Das Lebenszeichen blieb … s aus", und die Maschine muss neu
-eingeschaltet werden.
+eingeschaltet und referenziert werden.
+
+Einen Jog hält sie genauso an wie ein Programm. Eine Referenzfahrt endet dagegen ohne
+Bremsrampe.
+
+Zwei weitere Meldungen kommen, obwohl kein Prozess gestorben ist:
+
+| Meldung | Bedeutung |
+|---|---|
+| LinuxCNC hat den Not-Aus nicht bemerkt | Die Not-Aus-Kette war offen, LinuxCNC meldete 0,5 s später noch „ein". Kommt das wieder, die Rückmeldung am Eingang der Karte prüfen: Auch ein kurzer Wackler zählt |
+| Der Echtzeitteil von LinuxCNC steht | Er rechnet nicht mehr, seine Ausgänge blieben stehen. Die Steuerung wird deshalb beendet |
 
 ## Wenn die Steuerung nicht startet
 

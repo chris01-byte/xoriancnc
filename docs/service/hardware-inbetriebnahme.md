@@ -41,7 +41,10 @@ neues Einschalten bewegt sich nichts.
 2. Ebenso `sudo pkill -STOP xorian-machine`, danach `sudo pkill -CONT xorian-machine`.
 3. Ebenso `sudo systemctl kill --kill-whom=main --signal=KILL xoriand.service`. Ohne
    `--kill-whom=main` stirbt auch der Echtzeitteil, und die Kette wird nicht geprüft.
-4. Nach jedem Versuch neu referenzieren und eine bekannte Position mit der Messuhr
+4. Ebenso den Not-Aus drücken. Die Maschine muss auch nach dem Entriegeln stehen
+   bleiben, bis jemand neu einschaltet.
+5. Dieselben Versuche beim gehaltenen Jog.
+6. Nach jedem Versuch neu referenzieren und eine bekannte Position mit der Messuhr
    prüfen. Weicht sie ab, verliert der Antrieb beim Abschalten Schritte.
 
 ## Taster und Messtaster
