@@ -37,6 +37,8 @@ jobs:
       - run: python -m ruff check . ../tools
       - run: python -m ruff format --check . ../tools
       - run: python -m pytest -m "not linuxcnc"
+      - name: Tests bemerken absichtlich eingebaute Fehler
+        run: python ../tools/mutation_check.py
 
   ui:
     name: Oberfläche und Shell-Skripte
@@ -63,7 +65,11 @@ jobs:
   linuxcnc:
     name: Integration mit echtem LinuxCNC
     runs-on: ubuntu-latest
-    container: ubuntu:26.04
+    container:
+      image: ubuntu:26.04
+      # Der Echtzeitteil läuft als root und muss auf den gemeinsamen Speicher
+      # des Benutzers zugreifen. Ohne dieses Recht startet LinuxCNC nicht.
+      options: --cap-add=IPC_OWNER
     timeout-minutes: 20
     steps:
       - name: LinuxCNC aus dem Ubuntu-Archiv installieren
@@ -85,4 +91,4 @@ jobs:
       # Ohne diesen Schritt gälten übersprungene Tests als bestanden.
       - name: Alle Integrationstests wurden wirklich ausgeführt
         if: ${{ !cancelled() }}
-        run: python3 tools/require_integration_tests.py service/linuxcnc.xml --minimum 4
+        run: python3 tools/require_integration_tests.py service/linuxcnc.xml --minimum 8
