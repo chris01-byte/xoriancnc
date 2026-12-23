@@ -1,0 +1,58 @@
+# ADR-0024: Freigabekette im HAL
+
+**Status:** angenommen
+
+**Datum:** 2026-12-23
+
+**Verhältnis:** ergänzt ADR-0015
+
+## Kontext
+
+Kein Programm kann sich selbst zuverlässig überwachen. Stirbt oder hängt die
+Steuerung, muss etwas anderes die Maschine anhalten. Bisher tat das niemand: Nach
+dem Ende von `milltask` fuhr die Achse ihr Restprogramm weiter, und der
+Spindelbefehl blieb stehen (B-09).
+
+## Entscheidung
+
+Der Echtzeitteil hält die Maschine an, sobald das Lebenszeichen des
+Maschinenprozesses (ADR-0023) ausbleibt. Die Kette besteht aus fertigen
+LinuxCNC-Bausteinen und läuft im Takt der Achsregelung.
+
+| Lebenszeichen fehlt seit | Baustein | Wirkung |
+|---|---|---|
+| 0,15 s | `oneshot` | `motion.feed-inhibit`: Die Achsen bremsen geregelt |
+| 0,30 s | `watchdog` | `motion.enable` aus: Achsen und Spindelausgang werden abgeschaltet |
+
+- **Der Spindelausgang** ist nur an, wenn die Achsen freigegeben sind *und* der
+  Spindelbefehl ansteht. `motion.enable` allein genügt nicht: Stirbt `milltask`,
+  bleibt der Spindelbefehl im HAL stehen.
+- **Nach dem Auslösen bleibt die Kette aus**, bis jemand „Maschine ein" wählt. Nur
+  das Einschalten schärft sie neu, und nur bei laufendem Lebenszeichen.
+- **Der Generator erzeugt sie immer**, für Simulator und Mesa-Karte aus demselben
+  Baustein. Es gibt keinen Schalter, der sie weglässt.
+- **Selbsttest bei jedem Start.** Vor der Bereitschaft setzt der Maschinenprozess
+  das Lebenszeichen absichtlich aus und prüft an `motion.feed-inhibit` und
+  `motion.enable`, dass beide Stufen greifen. Tun sie es nicht, etwa weil eigene
+  HAL-Zeilen die Kette überbrücken, wird die Steuerung nicht bereit.
+
+Der Status zeigt die Kette im Feld `release`. Es ist reine Anzeige.
+
+## Konsequenzen
+
+- Ein Start dauert durch den Selbsttest etwa eine halbe Sekunde länger.
+- Setzt das Lebenszeichen kurz aus (0,15 bis 0,3 s), bremst die Maschine und fährt
+  von selbst weiter. Der längste Takt unter Volllast lag bei 71 ms.
+- Beim Abschalten endet die Schrittausgabe ohne Rampe. Deshalb bremst die erste
+  Stufe vorher. Nach einem Auslösen trotzdem neu referenzieren.
+- Störungen der Karte und der Antriebe kommen mit LP-9 in dieselbe Kette. Bis dahin
+  meldet `release` dafür `null`.
+- Die Kette **ersetzt keinen Not-Aus**. Der trennt die Motorleistung in Hardware.
+
+## Verworfen
+
+- **Nur `motion.enable` ohne Vorstufe:** Eine schnelle Achse verliert beim
+  schlagartigen Ende der Schrittausgabe leicht Schritte. Bei 1500 mm/min war die
+  Achse mit Vorstufe beim Abschalten schon fast gestoppt (0,2 statt 25 mm/s).
+- **Watchdog der Mesa-Karte allein:** Er bemerkt nur den Ausfall des Echtzeitteils,
+  nicht den der Programme darüber.

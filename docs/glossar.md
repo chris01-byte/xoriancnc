@@ -25,6 +25,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Erkennung                | `detect`            | Lesende Bestimmung von Steuerungstyp, Erreichbarkeit und Firmware. |
 | Fehler                   | `error`             | Zustand/Meldung, die den Betrieb stoppt oder verhindert. |
 | Freigabe                 | `lan_access`        | Bewusste LAN-Öffnung mit PIN-Hash in der lokalen Deploy-Konfiguration. |
+| Freigabekette            | `release`           | Schaltung im Echtzeitteil, die Achsen und Spindel nur bei laufendem Lebenszeichen freigibt (ADR-0024). |
 | Gesperrte Funktion       | `unavailable_functions` | Funktion, die der Service wegen eines bekannten Sicherheitsmangels in jedem Zustand ablehnt. |
 | Handrad                  | `mpg` / `pendant`   | Manuelles Jog-Rad, via HAL angebunden. |
 | HAL                      | `hal`               | Hardware Abstraction Layer von LinuxCNC (Signalverdrahtung). |
@@ -37,7 +38,10 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Kommando                 | `command`           | UI→Service-Anfrage mit `id` und Antwort. |
 | Konfiguration            | `configuration`     | Hauptansicht mit Assistent + Expertenmodus. |
 | Kiosk                    | `kiosk`             | Vollbild-Bedienoberfläche am lokalen Maschinenrechner. |
+| Laufordner               | `run_directory`     | Ordner eines Starts mit INI, HAL, Werkzeugtabelle und Ausgabe von LinuxCNC. |
+| Lebenszeichen            | `heartbeat`         | Wechselndes Signal des Maschinenprozesses, alle 20 ms, nur nach einem gelungenen Takt. |
 | Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
+| Maschinenprozess         | `machine_process`   | Eigener Prozess, der LinuxCNC überwacht und das Lebenszeichen gibt (ADR-0023). |
 | MDI                      | `mdi`               | Manual Data Input — einzelne G-Code-Zeile manuell ausführen. |
 | Modbus-RTU                | `modbus`            | Lesender RS485-Komfortkanal für Umrichtertelemetrie, kein Sicherheitskanal. |
 | Motorstrom                | `current_a`         | Vom Umrichter gemessener Motorstrom in A. |
@@ -46,12 +50,14 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
 | Programm                 | `program`           | G-Code-Datei. |
 | Probelauf                | `dry_run`           | Bewusst gewählter Programmlauf mit angehobener Z-Bahn und gesperrter Spindel. |
+| Protokoll                | `log`               | Aufzeichnung von Kommandos, Zustandswechseln, Meldungen und Störungen, eine Datei je Monat. |
 | Beobachten               | `observer`          | LAN-Rolle für Status- und Vorschauanzeige ohne Maschinenkommando. |
 | Referenzfahrt            | `homing`            | Achsen auf definierte Maschinenposition fahren. |
 | Restweg                  | `dtg`               | Distance to go — verbleibender Weg des aktuellen Satzes. |
 | Satz / Zeile             | `line`              | Einzelne G-Code-Zeile. |
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
+| Steuerung                | `control`           | LinuxCNC samt Maschinenprozess. Sie startet, ist bereit oder ausgefallen, unabhängig vom Service. |
 | Suchweg                  | `max_search_distance_mm` | Maximal zulässiger Weg eines Antastzyklus bis zum Kontakt. |
 | Tastspitze               | `probe_tip`         | Kugelförmige Spitze des Tasters; ihr gemessener Durchmesser kompensiert Kantenmessungen. |
 | Umrichterfehler           | `drive_fault`       | Vom Spindelumrichter gemeldeter Fehlercode mit Klartext. |

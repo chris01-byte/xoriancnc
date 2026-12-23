@@ -1,6 +1,7 @@
 # ADR-0018: Profilverwaltung und kontrollierte Aktivierung
 
-**Status:** angenommen
+**Status:** angenommen; seit 2026-12-23 läuft die Aktivierung im Hintergrund, ohne
+WebSocket-Verbindungen zu trennen ([ADR-0023](ADR-0023-maschinenprozess-als-display-programm.md))
 
 **Datum:** 2026-07-11
 
