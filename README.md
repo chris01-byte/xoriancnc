@@ -157,14 +157,16 @@ einfache Nut mit Eilgang, Vorschub und Bögen.
 ## Automatische Prüfung
 
 Jeder Pull Request und jeder Stand von `main` läuft durch
-[drei Aufträge](.github/workflows/ci.yml):
+[vier Aufträge](.github/workflows/ci.yml):
 
 | Auftrag | Prüft | Soll-Ergebnis |
 |---|---|---|
 | Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket, absichtlich eingebaute Fehler | grün |
 | Oberfläche und Shell-Skripte | Typen, Stil, Tests, Produktions-Build | grün |
-| Integration mit echtem LinuxCNC | Tests mit dem Marker `linuxcnc` unter Ubuntu 26.04, keiner darf fehlen oder übersprungen sein | **rot bis LP-6** |
+| LinuxCNC, Umgebung und Modelle | alle Tests auf Ubuntu 26.04, Prüfstand sowie Taster- und Kartenmodell am echten LinuxCNC | grün |
+| LinuxCNC, Service | der Service am echten LinuxCNC | **rot bis LP-6** |
 
+In den beiden LinuxCNC-Aufträgen darf kein Test fehlen oder übersprungen sein.
 Rot sein dürfen nur diese Tests. Ihre Ursachen sind bekannt:
 
 | Test | Ursache | Grün mit |
@@ -173,8 +175,8 @@ Rot sein dürfen nur diese Tests. Ihre Ursachen sind bekannt:
 | Meilenstein 4 | wie zuvor, danach falsch gemeldeter Programmzustand (B-14) | LP-3 |
 | Meilenstein 5 | wie zuvor, danach nicht erkannter Werkzeugwechsel (B-15) | LP-6 |
 
-Sind auch die Tests in `test_hal_models.py` rot, liegt es an der Umgebung: Sie
-prüfen LinuxCNC ohne den Service.
+Ist auch „Umgebung und Modelle" rot, liegt es nicht am Service: Dieser Auftrag
+benutzt LinuxCNC ohne ihn.
 
 Dieselben Prüfungen auf dem eigenen Rechner:
 

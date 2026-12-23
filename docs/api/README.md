@@ -232,8 +232,8 @@ LinuxCNC geprüft ist.
 | `dry_run` | `program.start` mit `dry_run: true` | Z fährt auf volle Tiefe (B-01) | LP-12 |
 | `probe` | `probe.edge`, `probe.corner`, `probe.bore`, `probe.tool_length`, `probe.apply` | Abheben fällt aus, falsche Suchrichtung, kein Abbruch während der Suchfahrt, falsche Länge und Höhe (B-01 bis B-06) | LP-11 |
 
-`probe.abort` bleibt immer zulässig, ebenso `program.start` mit
-`dry_run: false`. Die Befunde B-01 bis B-06 stehen im
+`probe.abort` ist nie gesperrt. Für `program.start` mit `dry_run: false` gilt
+unverändert die normale Zulässigkeitsprüfung. Die Befunde B-01 bis B-06 stehen im
 [Prüfbericht](../../audit/2026-12-23/pruefbericht.md), die Pakete im
 [Lösungskonzept](../loesungskonzept/loesungskonzept.md).
 

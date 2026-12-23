@@ -117,7 +117,8 @@ Inbetriebnahmeprüfung.
 
 Während ein kontinuierlicher Jog aktiv ist, liefert der Service für
 `axis.home`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis` und
-`mdi.execute` sowie alle `probe.*`-Schritte zusätzlich `busy`. `jog.stop`,
+`mdi.execute` zusätzlich `busy`, ebenso für alle `probe.*`-Schritte, sobald sie
+nicht mehr gesperrt sind. `jog.stop`,
 `machine.disable` und `probe.abort` bleiben ausdrücklich verfügbar.
 
 ## Prüffälle

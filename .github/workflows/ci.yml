@@ -12,8 +12,10 @@ on:
 permissions:
   contents: read
 
+# Ein neuer Stand eines Pull Requests ersetzt den laufenden. Auf main wird jeder
+# Stand zu Ende geprüft.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'latest' }}
   cancel-in-progress: true
 
 jobs:
@@ -62,8 +64,23 @@ jobs:
       - run: npm run build
       - run: shellcheck ../deploy/*.sh
 
+  # Zwei getrennte Aufträge: Der erste muss immer grün sein. Stünde beides in
+  # einem, verdeckten die bekannten roten Meilensteine jeden neuen Fehler.
   linuxcnc:
-    name: Integration mit echtem LinuxCNC
+    name: LinuxCNC, ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Umgebung und Modelle
+            platform-tests: true
+            selection: tests/test_hal_models.py
+            minimum: 7
+          - name: Service
+            platform-tests: false
+            # Alles Übrige: Eine neue Testdatei läuft so von allein mit.
+            selection: --ignore=tests/test_hal_models.py
+            minimum: 4
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
@@ -85,10 +102,11 @@ jobs:
           su tester -c 'python3 -m venv --system-site-packages .venv'
           su tester -c '.venv/bin/python -m pip install "./service[dev]"'
       - name: Tests ohne LinuxCNC auf der Zielplattform
+        if: matrix.platform-tests
         run: su tester -c 'cd service && ../.venv/bin/python -m pytest -m "not linuxcnc"'
       - name: Integrationstests
-        run: su tester -c 'cd service && ../.venv/bin/python -m pytest -m linuxcnc --junitxml=linuxcnc.xml'
+        run: su tester -c 'cd service && ../.venv/bin/python -m pytest -m linuxcnc --junitxml=linuxcnc.xml ${{ matrix.selection }}'
       # Ohne diesen Schritt gälten übersprungene Tests als bestanden.
       - name: Alle Integrationstests wurden wirklich ausgeführt
         if: ${{ !cancelled() }}
-        run: python3 tools/require_integration_tests.py service/linuxcnc.xml --minimum 8
+        run: python3 tools/require_integration_tests.py service/linuxcnc.xml --minimum ${{ matrix.minimum }}

@@ -1075,12 +1075,14 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
-- LinuxCNC startet in einem Container nur mit dem Recht `IPC_OWNER`. Zwei
-  Kontrollversuche in `test_hal_models.py` zeigen, ob die Umgebung taugt.
+- LinuxCNC startet in einem Container nur mit dem Recht `IPC_OWNER`. Der Auftrag
+  „Umgebung und Modelle" zeigt, ob die Umgebung taugt, und muss immer grün sein.
 - Mit behobenem Start (B-23, B-24) besteht neben Meilenstein 9 auch Meilenstein 2,
   also schon mit LP-2. Meilenstein 4 braucht LP-3, Meilenstein 5 braucht LP-6.
 - `service/tests/hal/bench.py` führt kurze Skripte ohne den Service am echten
-  LinuxCNC aus. Taster- und Kartenmodell liegen daneben.
+  LinuxCNC aus. Taster- und Kartenmodell liegen daneben. Das Kartenmodell startet
+  mit den Vorgabewerten des Treibers: Fehlen im HAL die Pulszeiten, bricht
+  LinuxCNC wie an der echten Karte die erste Fahrt ab (B-21, für LP-9).
 - Wer geschützten Code ersetzt, passt `tools/mutation_check.py` an.
 - Für LP-4: Der Interpreter der Vorschau liest Werkzeugdaten aus dem Speicher
   eines laufenden LinuxCNC. Fehlt es, stürzt der Prozess beim ersten `T` ab. Der
