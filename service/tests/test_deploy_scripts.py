@@ -5,7 +5,63 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture
+def degraded_service() -> Iterator[str]:
+    """Ein Service, der läuft, dessen Steuerung aber ausgefallen ist: Health liefert 503."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(503)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}/api/v1/health"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize(("goal", "expected"), [("ready", 1), ("reachable", 0), ("fertig", 2)])
+def test_kiosk_starts_without_a_control_but_an_update_does_not_count_as_done(
+    repository_root: Path, degraded_service: str, goal: str, expected: int
+) -> None:
+    """Der Kiosk muss zeigen, warum die Steuerung fehlt. Ein Update verlangt mehr."""
+    assert _wait_for_health(repository_root, degraded_service, goal) == expected
+
+
+def test_nobody_waits_for_a_missing_service_forever(repository_root: Path) -> None:
+    """Ohne Service ist auch die Oberfläche nicht erreichbar."""
+    assert _wait_for_health(repository_root, "http://127.0.0.1:1/", "reachable") == 1
+
+
+def test_only_the_kiosk_is_content_with_a_reachable_service(repository_root: Path) -> None:
+    """Die beiden Aufrufer benutzen das richtige Ziel."""
+    (kiosk,) = (repository_root / "deploy" / "systemd").glob("*kiosk*")
+    update = (repository_root / "deploy" / "update.sh").read_text(encoding="utf-8")
+    assert "/api/v1/health 60 reachable" in kiosk.read_text(encoding="utf-8")
+    assert "reachable" not in update
+
+
+def _wait_for_health(repository_root: Path, url: str, goal: str) -> int:
+    return subprocess.run(
+        ["bash", "deploy/wait-for-health.sh", url, "1", goal],
+        cwd=repository_root,
+        check=False,
+        capture_output=True,
+        env={key: value for key, value in os.environ.items() if "proxy" not in key.lower()},
+    ).returncode
 
 
 def test_install_dry_run_lists_prerequisites_and_actions(repository_root: Path) -> None:

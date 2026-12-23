@@ -16,7 +16,7 @@ Environment=DISPLAY=:0
 Environment=XAUTHORITY=/home/@XORIAN_USER@/.Xauthority
 Environment=XORIAN_CHROMIUM=@CHROMIUM_BINARY@
 Environment=XORIAN_URL=http://127.0.0.1:8400/
-ExecStartPre=@XORIAN_ROOT@/deploy/wait-for-health.sh http://127.0.0.1:8400/api/v1/health 60
+ExecStartPre=@XORIAN_ROOT@/deploy/wait-for-health.sh http://127.0.0.1:8400/api/v1/health 60 reachable
 ExecStart=@XORIAN_ROOT@/deploy/kiosk-session.sh
 Restart=always
 RestartSec=5

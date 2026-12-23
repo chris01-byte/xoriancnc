@@ -63,10 +63,13 @@ journalctl -u xoriand.service -u xorian-kiosk.service -f
 
 Der Health-Vertrag steht in
 [`docs/api/health.schema.json`](../api/health.schema.json). `200` mit
-`service: ready` bedeutet, dass LinuxCNC verbunden ist. `503` liefert einen
-diagnostischen Vertragskörper, etwa bei `linuxcnc: disconnected`; der Kiosk
-startet dann nicht. `program_state` wird nur für die sichere Update-Sperre
-gemeldet und ist keine Steuerfreigabe.
+`service: ready` bedeutet, dass die Steuerung bereit ist. `503` heißt, dass sie
+noch startet oder ausgefallen ist, die Ursache steht in `cause`. Der Kiosk startet
+auch dann, denn die Oberfläche zeigt, was fehlt. `program_state` wird nur für die
+sichere Update-Sperre gemeldet und ist keine Steuerfreigabe.
+
+Start, Ausfall, Neustart und das Protokoll des Service beschreibt
+[`steuerung.md`](steuerung.md).
 
 Die Datei `deploy/journald/xoriancnc.conf` begrenzt das Systemjournal auf
 200 MiB, einzelne Dateien auf 25 MiB und die Aufbewahrung auf 30 Tage. Diese
@@ -91,9 +94,10 @@ auf Health und startet den Kiosk wieder.
 Ein manuelles Stoppen des Service ist kein normaler Bedienweg. Falls es für
 Wartung nötig ist, Programm zuvor sicher stoppen und dann `systemctl stop
 xoriand.service` verwenden. Der Service behandelt SIGTERM als Shutdown:
-kontinuierliche Jogs und ein möglicher Programmlauf werden über den
-Service-Abbruch beendet, bevor LinuxCNC beendet wird. Niemals den Rechner
-während einer Bearbeitung ausschalten oder den Prozess mit `kill -9` beenden.
+kontinuierliche Jogs und ein möglicher Programmlauf werden abgebrochen, die
+Maschine wird ausgeschaltet, dann endet LinuxCNC. Auch ein Absturz des Service
+hält die Achsen an, das ist aber kein Bedienweg. Niemals den Rechner während einer
+Bearbeitung ausschalten.
 
 ## Netzwerk und bekannte Grenzen
 

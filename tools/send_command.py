@@ -87,6 +87,7 @@ def _parser() -> argparse.ArgumentParser:
 
     _action_parser(subparsers, "machine.enable")
     _action_parser(subparsers, "machine.disable")
+    _action_parser(subparsers, "control.restart")
 
     axis_home = _action_parser(subparsers, "axis.home")
     axis_home.add_argument("axis", choices=("x", "y", "z", "all"))
