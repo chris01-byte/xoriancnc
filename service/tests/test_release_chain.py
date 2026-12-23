@@ -173,32 +173,68 @@ def test_switching_off_right_after_switching_on_wins(repository_root: Path, tmp_
             assert rig.runtime.read_state().machine_state != "on", f"{pause:g} s später"
 
 
-def test_an_estop_that_linuxcnc_overlooks_ends_the_control(
-    repository_root: Path, tmp_path: Path
-) -> None:
-    """# SAFETY: Hängt io, liefe das Programm weiter und die Maschine nach dem Entriegeln los."""
-    # Eine Not-Aus-Kette, die der Test öffnen und schließen kann.
-    chain = ["unlinkp iocontrol.0.emc-enable-in", "net estop-chain iocontrol.0.emc-enable-in"]
+@pytest.fixture
+def moving_with_estop(repository_root: Path, tmp_path: Path) -> Iterator[tuple[Rig, Observer]]:
+    """Wie ``moving``, aber mit einer Not-Aus-Kette, die der Test öffnen und schließen kann."""
+    chain = [
+        "unlinkp iocontrol.0.emc-enable-in",
+        "net estop-chain iocontrol.0.emc-enable-in",
+        "sets estop-chain 1",
+    ]
     with (
-        Rig(repository_root, tmp_path, [*chain, "sets estop-chain 1"]) as rig,
+        Rig(repository_root, tmp_path, chain) as rig,
         Observer(tmp_path / "samples.jsonl") as observer,
     ):
         rig.make_ready()
         rig.start_program()
         observer.wait_for(lambda sample: sample.x > 30.0, "Achse fährt")
-        frozen = rig.pid("io")
-        os.kill(frozen, signal.SIGSTOP)
-        try:
-            event = time.monotonic()
-            _halcmd("sets", "estop-chain", "0")
-            stop = observer.stop_after(event)
-        finally:
-            os.kill(frozen, signal.SIGCONT)
+        yield rig, observer
 
-        assert stop.seconds < 1.2, stop
-        rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 2.0)
-        assert rig.runtime.control_failure is not None
-        assert rig.runtime.control_failure.cause == "LinuxCNC hat den Not-Aus nicht bemerkt."
+
+def test_after_an_estop_nothing_moves_until_somebody_switches_on(
+    moving_with_estop: tuple[Rig, Observer],
+) -> None:
+    """# SAFETY: Der gewöhnliche Not-Aus: anhalten, auch nach dem Entriegeln, und kein Ausfall."""
+    rig, observer = moving_with_estop
+
+    event = time.monotonic()
+    _halcmd("sets", "estop-chain", "0")
+    stop = observer.stop_after(event)
+    assert stop.seconds < MAXIMUM_SECONDS, stop
+    assert rig.runtime.read_state().machine_state == "estop"
+
+    _halcmd("sets", "estop-chain", "1")
+    time.sleep(1.0)
+    assert observer.samples()[-1].x == pytest.approx(stop.last.x, abs=0.001)
+    assert observer.samples()[-1].pins[SPINDLE_OUTPUT] == 0.0
+    assert rig.runtime.control_state == "connected"
+    assert rig.runtime.drain_control_events() == []
+
+    rig.runtime.enable()
+    rig.wait(lambda: rig.runtime.read_state().machine_state == "on", "wieder eingeschaltet")
+    time.sleep(0.5)
+    # Auch nach dem Einschalten läuft das alte Programm nicht von selbst weiter.
+    assert observer.samples()[-1].x == pytest.approx(stop.last.x, abs=0.001)
+
+
+def test_an_estop_that_linuxcnc_overlooks_ends_the_control(
+    moving_with_estop: tuple[Rig, Observer],
+) -> None:
+    """# SAFETY: Hängt io, liefe das Programm weiter und die Maschine nach dem Entriegeln los."""
+    rig, observer = moving_with_estop
+    frozen = rig.pid("io")
+    os.kill(frozen, signal.SIGSTOP)
+    try:
+        event = time.monotonic()
+        _halcmd("sets", "estop-chain", "0")
+        stop = observer.stop_after(event)
+    finally:
+        os.kill(frozen, signal.SIGCONT)
+
+    assert stop.seconds < 1.2, stop
+    rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 2.0)
+    assert rig.runtime.control_failure is not None
+    assert rig.runtime.control_failure.cause == "LinuxCNC hat den Not-Aus nicht bemerkt."
 
 
 def test_a_standing_realtime_part_ends_the_control(moving: tuple[Rig, Observer]) -> None:
