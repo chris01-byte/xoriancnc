@@ -1,6 +1,9 @@
 # ADR-0017: Kiosk-Deployment und Betriebshärtung
 
-**Status:** angenommen
+**Status:** angenommen; seit 2026-12-23 geändert durch
+[ADR-0023](ADR-0023-maschinenprozess-als-display-programm.md): Der Kiosk wartet nur
+noch auf einen erreichbaren Service, nicht auf eine bereite Steuerung, und systemd
+beendet nur den Service selbst (`KillMode=process` statt `mixed`)
 
 **Datum:** 2026-07-11
 

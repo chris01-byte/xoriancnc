@@ -4,7 +4,7 @@
 
 **Datum:** 2026-12-23
 
-**Verhältnis:** ergänzt ADR-0001, löst ADR-0009 ab, ändert ADR-0018
+**Verhältnis:** ergänzt ADR-0001, löst ADR-0009 ab, ändert ADR-0017 und ADR-0018
 
 ## Kontext
 
@@ -46,6 +46,9 @@ LinuxCNC.
   dann aus, denn die Freigabekette hat ausgelöst.
 - **Ende des Service.** Schließt sich die Verbindung, bricht der Maschinenprozess
   die Bewegung ab, wartet auf Stillstand, schaltet aus und endet, spätestens nach 3 s.
+  Dafür muss er den Service überleben. systemd beendet deshalb nur den Service selbst
+  (`KillMode=process`). Stirbt der Echtzeitteil mit, enden die Achsen ohne Rampe, und
+  seine Ausgänge bleiben stehen, wie sie waren.
 - **Nie neben einem fremden LinuxCNC.** Das Startskript beendet jedes laufende
   LinuxCNC. Fährt gerade eines ohne XorianCNC, startet der Service seine Steuerung
   deshalb nicht und nennt den Grund.

@@ -39,7 +39,8 @@ neues Einschalten bewegt sich nichts.
 
 1. Während einer langsamen Fahrt mit drehender Spindel `sudo pkill -KILL milltask`.
 2. Ebenso `sudo pkill -STOP xorian-machine`, danach `sudo pkill -CONT xorian-machine`.
-3. Ebenso `sudo systemctl kill --signal=KILL xoriand.service`.
+3. Ebenso `sudo systemctl kill --kill-whom=main --signal=KILL xoriand.service`. Ohne
+   `--kill-whom=main` stirbt auch der Echtzeitteil, und die Kette wird nicht geprüft.
 4. Nach jedem Versuch neu referenzieren und eine bekannte Position mit der Messuhr
    prüfen. Weicht sie ab, verliert der Antrieb beim Abschalten Schritte.
 

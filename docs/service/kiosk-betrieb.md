@@ -96,8 +96,9 @@ Wartung nötig ist, Programm zuvor sicher stoppen und dann `systemctl stop
 xoriand.service` verwenden. Der Service behandelt SIGTERM als Shutdown:
 kontinuierliche Jogs und ein möglicher Programmlauf werden abgebrochen, die
 Maschine wird ausgeschaltet, dann endet LinuxCNC. Auch ein Absturz des Service
-hält die Achsen an, das ist aber kein Bedienweg. Niemals den Rechner während einer
-Bearbeitung ausschalten.
+hält die Achsen an, das ist aber kein Bedienweg: systemd beendet dabei nur den
+Service selbst (`KillMode=process`), alles Übrige räumt der Maschinenprozess auf.
+Niemals den Rechner während einer Bearbeitung ausschalten.
 
 ## Netzwerk und bekannte Grenzen
 

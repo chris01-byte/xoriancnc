@@ -64,6 +64,17 @@ def _wait_for_health(repository_root: Path, url: str, goal: str) -> int:
     ).returncode
 
 
+def test_systemd_never_kills_the_realtime_part_with_the_service(repository_root: Path) -> None:
+    """# SAFETY: Nach einem Absturz des Service braucht der Maschinenprozess Zeit zum Bremsen.
+
+    Mit ``KillMode=mixed`` tötet systemd sofort alles. Am echten LinuxCNC endete die Achse dann
+    ohne Rampe, und Freigabe und Spindelausgang blieben im HAL auf „an" stehen.
+    """
+    unit = (repository_root / "deploy/systemd/xoriand.service").read_text("utf-8").splitlines()
+
+    assert [line for line in unit if line.startswith("KillMode=")] == ["KillMode=process"]
+
+
 def test_install_dry_run_lists_prerequisites_and_actions(repository_root: Path) -> None:
     """Der Pflicht-Trockenlauf bleibt auch ohne LinuxCNC erfolgreich und schreibfrei."""
     result = subprocess.run(

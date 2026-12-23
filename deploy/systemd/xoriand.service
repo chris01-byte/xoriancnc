@@ -18,7 +18,10 @@ Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20
 KillSignal=SIGTERM
-KillMode=mixed
+# SAFETY: Signals go to the service only. After a crash "mixed" would kill the realtime part at
+# once: the axes end without a ramp and the outputs keep their last state. The machine process
+# notices that the service is gone, stops, switches off and ends LinuxCNC (ADR-0023).
+KillMode=process
 LimitRTPRIO=99
 LimitMEMLOCK=infinity
 StandardOutput=journal
