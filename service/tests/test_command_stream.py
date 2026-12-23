@@ -79,6 +79,7 @@ class StaticStatusSource:
                 "hostmot2": "sim",
                 "modbus": "sim",
             },
+            "unavailable_functions": [],
         }
 
 

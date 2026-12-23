@@ -11,3 +11,14 @@ import pytest
 def repository_root() -> Path:
     """Gib das Wurzelverzeichnis des Repositorys zurück."""
     return Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def functions_unlocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hebe die Sperre aus LP-0 nur im Test auf.
+
+    Der Code hinter der Sperre bleibt so geprüft, bis LP-11 und LP-12 ihn ersetzen.
+    Im Betrieb gibt es bewusst keinen Weg, sie aufzuheben.
+    """
+    monkeypatch.setattr("core.state_machine.UNAVAILABLE_FUNCTIONS", ())
+    monkeypatch.setattr("core.commands.UNAVAILABLE_FUNCTIONS", ())

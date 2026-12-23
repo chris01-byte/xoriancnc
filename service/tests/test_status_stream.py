@@ -80,6 +80,7 @@ class ChangingStatusSource:
                 "hostmot2": "sim",
                 "modbus": "sim",
             },
+            "unavailable_functions": [],
         }
 
 

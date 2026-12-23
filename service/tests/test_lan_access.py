@@ -20,6 +20,8 @@ from api.access import (
 )
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
+from config.profile import load_profile
+from core.commands import MachineCommandService
 from core.program_store import ProgramStore
 from tests.fakes import FakeMachineControl
 
@@ -62,15 +64,18 @@ def test_lan_config_requires_a_private_deploy_file(tmp_path: Path) -> None:
         load_lan_access_config("192.0.2.7", path)
 
 
-def test_observer_command_is_forbidden_but_localhost_is_operator(tmp_path: Path) -> None:
+def test_observer_command_is_forbidden_but_localhost_is_operator(
+    repository_root: Path, tmp_path: Path
+) -> None:
     """# SAFETY: Eine Handcrafted-Command-Frame umgeht die Beobachterrolle nicht."""
-    asyncio.run(_observer_and_localhost_round_trip(tmp_path))
+    asyncio.run(_observer_and_localhost_round_trip(repository_root, tmp_path))
 
 
-async def _observer_and_localhost_round_trip(tmp_path: Path) -> None:
+async def _observer_and_localhost_round_trip(repository_root: Path, tmp_path: Path) -> None:
     policy = LanAccessPolicy(LanAccessConfig(make_pin_hash("1234")))
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
     remote_server = StatusWebSocketServer(
-        FakeMachineControl(),
+        MachineCommandService(FakeMachineControl(), profile),
         ApiSchemaValidator(),
         access_policy=policy,
         peer_resolver=lambda _request: "192.0.2.7",
@@ -136,7 +141,7 @@ async def _observer_and_localhost_round_trip(tmp_path: Path) -> None:
         await remote_server.close()
 
     localhost_server = StatusWebSocketServer(
-        FakeMachineControl(),
+        MachineCommandService(FakeMachineControl(), profile),
         ApiSchemaValidator(),
         access_policy=policy,
         host="127.0.0.1",

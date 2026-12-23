@@ -14,6 +14,8 @@ from core.probe import bore_center, edge_wcs_value, tool_length
 from core.tool_table import ToolTableStore
 from tests.fakes import FakeMachineControl, machine_state
 
+pytestmark = pytest.mark.usefixtures("functions_unlocked")
+
 
 @pytest.fixture
 def profile(repository_root: Path) -> MachineProfile:

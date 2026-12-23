@@ -26,10 +26,12 @@ from core.probe import (
 )
 from core.state_machine import (
     AXES,
+    UNAVAILABLE_FUNCTIONS,
     AxisName,
     MachineState,
     ProgramState,
     RejectionReason,
+    check_availability,
     check_command,
 )
 from core.tool_table import ToolDefinition, ToolTableError, ToolTableSnapshot, ToolTableStore
@@ -256,6 +258,10 @@ class MachineCommandService:
         except _InvalidCommandParametersError:
             return _rejected(_fallback_command_id(command), "invalid_params")
 
+        # SAFETY: Locked functions are rejected before anything touches the machine.
+        reason = check_availability(action, params)
+        if reason is not None:
+            return _rejected(command_id, reason)
         try:
             state = self._state_with_loaded_program(self._control.read_state())
         except Exception:
@@ -397,6 +403,7 @@ class MachineCommandService:
         )
         snapshot["program"] = self._program_snapshot(snapshot.get("program"), snapshot)
         snapshot["preview_revision"] = self._preview_revision(snapshot)
+        snapshot["unavailable_functions"] = list(UNAVAILABLE_FUNCTIONS)
         return snapshot
 
     def _state_with_loaded_program(self, state: MachineState) -> MachineState:
@@ -876,6 +883,7 @@ _REJECTION_MESSAGES: dict[RejectionReason, str] = {
     "wrong_program_state": "Das Programm ist nicht im erforderlichen Zustand.",
     "invalid_params": "Die Kommando-Parameter sind ungültig.",
     "not_found": "Das Kommando ist nicht verfügbar.",
+    "not_available": "Diese Funktion ist in dieser Version gesperrt.",
     "internal_error": "Das Kommando konnte nicht ausgeführt werden.",
 }
 

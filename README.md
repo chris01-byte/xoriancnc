@@ -3,6 +3,13 @@
 Moderne, aufgeräumte CNC-Steuerungsoberfläche auf Basis des
 LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
+> [!WARNING]
+> **Nicht mit angeschlossenen Motoren betreiben.** Die externe Prüfung vom
+> 23. Dezember 2026 fand 22 Fehler der höchsten Stufe. Probelauf, Antasten und
+> Längenvermessung sind seitdem gesperrt. Einzelheiten stehen im
+> [Prüfbericht](audit/2026-12-23/pruefbericht.md), die Abhilfe im
+> [Lösungskonzept](docs/loesungskonzept/loesungskonzept.md).
+
 **Status: Meilenstein 12 — Softwarestand vor der Hardware-Phase.** Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
 validierten Status-Stream und nimmt über dieselbe WebSocket-Verbindung

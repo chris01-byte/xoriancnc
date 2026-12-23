@@ -3,6 +3,11 @@
 > Diese Checkliste wird von einer qualifizierten Person an der realen Maschine
 > durchgeführt. XorianCNC kann hier keine Hardware- oder Sicherheitsfreigabe
 > erteilen; automatisiert geprüft ist ausschließlich der Simulator.
+>
+> **Derzeit nicht durchführen.** Diese Softwareversion darf keine Motoren
+> bewegen ([Prüfbericht](../../audit/2026-12-23/pruefbericht.md)). Eine
+> durchführbare Fassung entsteht mit LP-13 des
+> [Lösungskonzepts](../loesungskonzept/loesungskonzept.md).
 
 ## Vor dem Einschalten
 

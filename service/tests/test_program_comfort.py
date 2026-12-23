@@ -13,6 +13,7 @@ from core.commands import MachineCommandService, ProgramDefinition, ProgramWrite
 from tests.fakes import FakeMachineControl, machine_state
 
 
+@pytest.mark.usefixtures("functions_unlocked")
 def test_dry_run_is_explicit_lifts_z_and_is_visible_in_status(
     repository_root: Path, tmp_path: Path
 ) -> None:

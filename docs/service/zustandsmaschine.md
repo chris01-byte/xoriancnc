@@ -29,10 +29,24 @@ ersetzen. Die Implementierung liegt in `service/src/core/state_machine.py`.
 | beliebig, Leerlauf | `tool.table.update` | Ersetzt die Werkzeugtabelle atomar, lädt LinuxCNC neu und macht die Vorschau frisch. |
 
 Die Ablehnungsreihenfolge bei mehreren gleichzeitig verletzten Voraussetzungen
-ist fest: `estop_active` → `not_enabled` → `busy` → `not_homed` →
-`wrong_mode` → `program_not_loaded` → `wrong_program_state`. Parameter- und
-Profilgrenzen werden danach geprüft und liefern `invalid_params`
+ist fest: `not_available` → `estop_active` → `not_enabled` → `busy` →
+`not_homed` → `wrong_mode` → `program_not_loaded` → `wrong_program_state`.
+Parameter- und Profilgrenzen werden danach geprüft und liefern `invalid_params`
 beziehungsweise `limit_violation`.
+
+## Gesperrte Funktionen
+
+Bevor der Service den Maschinenzustand liest, lehnt er gesperrte Funktionen mit
+`not_available` ab. Die Sperre hängt nie vom Zustand ab. Für diese Kommandos
+gilt die Zulässigkeitsmatrix erst wieder, wenn ihre Sperre aufgehoben ist:
+
+| Funktion | Kommandos |
+|---|---|
+| `dry_run` | `program.start` mit `dry_run: true` |
+| `probe` | `probe.edge`, `probe.corner`, `probe.bore`, `probe.tool_length`, `probe.apply` |
+
+`probe.abort` ist nie gesperrt. Gründe und Zeitpunkt der Aufhebung nennt
+[`docs/api/README.md`](../api/README.md), Abschnitt „Gesperrte Funktionen".
 
 ## Zulässigkeitsmatrix
 

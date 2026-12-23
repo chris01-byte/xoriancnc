@@ -67,9 +67,14 @@
         "forbidden",
         "invalid_params",
         "not_found",
+        "not_available",
         "profile_invalid",
         "internal_error"
       ]
+    },
+    "unavailable_function": {
+      "enum": ["dry_run", "probe"],
+      "description": "Gesperrte Funktion: dry_run = Probelauf, probe = Antasten einschließlich Werkzeuglängenmessung."
     }
   }
 }

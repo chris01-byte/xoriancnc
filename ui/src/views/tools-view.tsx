@@ -7,6 +7,7 @@ import { ProbeDialog } from '../components/probe-dialog';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { commandReasonText, de, interpolate } from '../i18n/de';
+import { isFunctionUnavailable } from '../state/action-availability';
 
 interface ToolsViewProps {
   events: readonly ApiEvent[];
@@ -97,6 +98,7 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
   const activeTool = status?.tool.number ?? 0;
   const updateAllowed = status !== null && !status.busy;
   const toolsetterAvailable = status?.io.toolsetter_configured === true;
+  const probeLocked = isFunctionUnavailable(status, 'probe');
   return (
     <section aria-label={de.tools.title} className="tools-view">
       <div className="section-heading">
@@ -109,7 +111,7 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
         <div className="power-controls">
           {toolsetterAvailable ? (
             <TouchButton
-              disabled={!updateAllowed || (table?.tools.length ?? 0) === 0}
+              disabled={!updateAllowed || probeLocked || (table?.tools.length ?? 0) === 0}
               onClick={() => setMeasuringLength(true)}
               tone="primary"
             >
@@ -122,6 +124,9 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
         </div>
       </div>
       {error !== null ? <p className="view-error">{error}</p> : null}
+      {toolsetterAvailable && probeLocked ? (
+        <p className="function-locked">{de.tools.measureLengthUnavailable}</p>
+      ) : null}
       {status !== null && !toolsetterAvailable ? (
         <p className="view-status">
           {status.io.probe_configured ? de.tools.toolsetterMissing : de.probe.noInput}

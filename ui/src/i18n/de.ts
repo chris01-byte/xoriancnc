@@ -135,6 +135,8 @@ export const de = {
     busy: 'Maschine ist beschäftigt.',
     noInput: 'Kein Tastereingang im aktiven Profil konfiguriert.',
     noToolsetter: 'Kein fester Messtaster im aktiven Profil konfiguriert.',
+    unavailable:
+      'Antasten ist in dieser Version gesperrt: Der Taster kann in die falsche Richtung fahren, und der Abbruch wirkt nicht rechtzeitig. Nullpunkte bitte von Hand setzen.',
     result: 'Messergebnis',
     resultMeasured: 'Messung abgeschlossen. Ergebnis vor der Übernahme prüfen.',
     resultNoContact: 'Kein Tastkontakt innerhalb des Suchwegs; keine Werte wurden übernommen.',
@@ -259,6 +261,8 @@ export const de = {
     stop: 'Stopp',
     singleBlock: 'Einzelsatz',
     dryRun: 'Probelauf (Z angehoben, Spindel aus)',
+    dryRunUnavailable:
+      'Der Probelauf ist in dieser Version gesperrt: Z fährt dabei auf volle Tiefe.',
     dryRunConfirmationTitle: 'Probelauf starten',
     dryRunConfirmationText:
       'Probelauf bewusst starten: Z-Bahn ist angehoben, die Spindel bleibt aus.',
@@ -294,6 +298,8 @@ export const de = {
     touchOffText: 'Soll die aktuelle Z-Position von {z} mm als Werkzeuglänge übernommen werden?',
     touchOffConfirm: 'Länge übernehmen',
     measureLength: 'Geführte Längenvermessung',
+    measureLengthUnavailable:
+      'Die geführte Längenvermessung ist in dieser Version gesperrt: Sie misst an der falschen Stelle und liefert falsche Längen. Länge bitte von Hand eintragen.',
     toolsetterMissing:
       'Geführte Längenvermessung ist nicht verfügbar: kein fester Messtaster im Profil.',
     invalid: 'Bitte alle Werkzeugwerte gültig eingeben.',
@@ -398,6 +404,7 @@ export const de = {
     limit_violation: 'Die angeforderte Bewegung überschreitet eine Maschinenbegrenzung.',
     invalid_params: 'Die Kommando-Parameter sind ungültig.',
     not_found: 'Das Kommando ist nicht verfügbar.',
+    not_available: 'Diese Funktion ist in dieser Version gesperrt.',
     internal_error: 'Das Kommando konnte nicht ausgeführt werden.',
     program_not_loaded: 'Es ist kein Programm geladen.',
     wrong_program_state: 'Das Programm ist nicht im erforderlichen Zustand.',

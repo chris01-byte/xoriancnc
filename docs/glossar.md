@@ -25,6 +25,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Erkennung                | `detect`            | Lesende Bestimmung von Steuerungstyp, Erreichbarkeit und Firmware. |
 | Fehler                   | `error`             | Zustand/Meldung, die den Betrieb stoppt oder verhindert. |
 | Freigabe                 | `lan_access`        | Bewusste LAN-Öffnung mit PIN-Hash in der lokalen Deploy-Konfiguration. |
+| Gesperrte Funktion       | `unavailable_functions` | Funktion, die der Service wegen eines bekannten Sicherheitsmangels in jedem Zustand ablehnt. |
 | Handrad                  | `mpg` / `pendant`   | Manuelles Jog-Rad, via HAL angebunden. |
 | HAL                      | `hal`               | Hardware Abstraction Layer von LinuxCNC (Signalverdrahtung). |
 | HostMot2                 | `hostmot2`          | LinuxCNC-Treiberfamilie für Mesa-FPGA-Karten. |

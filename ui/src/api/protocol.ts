@@ -121,6 +121,11 @@ export interface StatusData {
     hostmot2: LinkState;
     modbus: LinkState;
   };
+  /**
+   * Funktionen, die der Service in jedem Zustand ablehnt (`not_available`).
+   * Unbekannte Namen eines neueren Service bleiben zulässig und ohne Wirkung.
+   */
+  unavailable_functions: string[];
   access: {
     role: AccessRole;
     lan_enabled: boolean;
@@ -414,6 +419,10 @@ function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null
     if (!isLink(document.link)) return null;
     patch.link = document.link;
   }
+  if ('unavailable_functions' in document) {
+    if (!isStringArray(document.unavailable_functions)) return null;
+    patch.unavailable_functions = document.unavailable_functions;
+  }
   if ('access' in document) {
     if (!isAccess(document.access)) return null;
     patch.access = document.access;
@@ -439,6 +448,7 @@ function isStatusData(value: StatusPatch): value is StatusData {
     value.feed_rate_set !== undefined &&
     value.io !== undefined &&
     value.link !== undefined &&
+    value.unavailable_functions !== undefined &&
     value.access !== undefined
   );
 }

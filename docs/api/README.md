@@ -168,6 +168,8 @@ prüfen.
 
 ## Meilenstein 10: Antasten und Werkzeuglängenvermessung
 
+**Derzeit gesperrt**, siehe „Gesperrte Funktionen".
+
 Ein optionaler Profilblock `[probe]` enthält den Tastersignal-Eingang sowie
 alle Bewegungswerte ohne Defaults. `status.io.probe` ist dessen reines
 Live-Signal. Die weiteren Statuswerte `probe_configured`,
@@ -181,6 +183,8 @@ zustand erreichbar. Der Service prüft die Voraussetzungen und führt die
 Tastspitzenkorrektur aus; die UI zeigt nur die Ergebnisdaten.
 
 ## Meilenstein 11: Arbeitskopie, Probelauf und Restzeit
+
+**Der Probelauf ist derzeit gesperrt**, siehe „Gesperrte Funktionen".
 
 `program.start` verlangt die explizite boolesche Wahl `dry_run`. Der
 `program`-Status enthält `dry_run`, `remaining_seconds` und
@@ -208,6 +212,24 @@ keine Maschinenkommandos oder HTTP-Schreiboperationen ausführen. Der Service
 antwortet dabei mit `forbidden`, unabhängig davon, ob die UI ein Stellteil
 ausblendet. localhost-Sitzungen erhalten weiterhin ohne Anmeldung die Rolle
 `operator`.
+
+## Gesperrte Funktionen
+
+Funktionen, die nachweislich gefährlich arbeiten, lehnt der Service in jedem
+Maschinenzustand mit `reason: "not_available"` ab. Er nennt sie im Statusfeld
+`unavailable_functions`. Die UI graut die Stellteile aus und zeigt den Grund.
+Ein Eintrag fällt erst weg, wenn die Funktion neu gebaut und am echten
+LinuxCNC geprüft ist.
+
+| Wert | Abgelehnt wird | Grund | Wieder verfügbar mit |
+|---|---|---|---|
+| `dry_run` | `program.start` mit `dry_run: true` | Z fährt auf volle Tiefe (B-01) | LP-12 |
+| `probe` | `probe.edge`, `probe.corner`, `probe.bore`, `probe.tool_length`, `probe.apply` | Abheben fällt aus, falsche Suchrichtung, kein Abbruch während der Suchfahrt, falsche Länge und Höhe (B-01 bis B-06) | LP-11 |
+
+`probe.abort` bleibt immer zulässig, ebenso `program.start` mit
+`dry_run: false`. Die Befunde B-01 bis B-06 stehen im
+[Prüfbericht](../../audit/2026-12-23/pruefbericht.md), die Pakete im
+[Lösungskonzept](../loesungskonzept/loesungskonzept.md).
 
 ## Regeln
 

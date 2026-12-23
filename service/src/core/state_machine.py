@@ -26,10 +26,17 @@ RejectionReason = Literal[
     "wrong_program_state",
     "invalid_params",
     "not_found",
+    "not_available",
     "internal_error",
 ]
+UnavailableFunction = Literal["dry_run", "probe"]
 
 AXES: tuple[AxisName, ...] = ("x", "y", "z")
+
+# SAFETY: The dry run moves Z to full depth, probing can search in the wrong direction and
+# cannot be aborted (findings B-01 to B-06, audit/2026-12-23). Both stay locked until
+# LP-12 and LP-11 have replaced them. Never unlock them by configuration.
+UNAVAILABLE_FUNCTIONS: tuple[UnavailableFunction, ...] = ("dry_run", "probe")
 
 
 @dataclass(frozen=True)
@@ -191,6 +198,16 @@ COMMAND_RULES: dict[str, CommandRule] = {
     # SAFETY: A probe abort remains reachable even if a preceding probe changed state.
     "probe.abort": CommandRule(allows_estop=True),
 }
+
+
+def check_availability(action: str, params: Mapping[str, object]) -> RejectionReason | None:
+    """Lehne Kommandos gesperrter Funktionen unabhängig vom Maschinenzustand ab."""
+    function: UnavailableFunction | None = None
+    if action == "program.start" and params.get("dry_run") is True:
+        function = "dry_run"
+    elif action.startswith("probe.") and action != "probe.abort":
+        function = "probe"
+    return "not_available" if function in UNAVAILABLE_FUNCTIONS else None
 
 
 def check_command(action: str, state: MachineState) -> RejectionReason | None:

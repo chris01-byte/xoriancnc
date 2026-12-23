@@ -6,7 +6,10 @@ import { ConfirmDialog } from '../components/confirm-dialog';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
-import type { ProgramActionAvailability } from '../state/action-availability';
+import {
+  isFunctionUnavailable,
+  type ProgramActionAvailability,
+} from '../state/action-availability';
 import { PreviewCanvas } from '../viz/preview-canvas';
 
 interface ExecuteViewProps {
@@ -27,7 +30,10 @@ export function ExecuteView({
 }: ExecuteViewProps) {
   const program = status?.program ?? null;
   const [confirmStart, setConfirmStart] = useState(false);
-  const [dryRun, setDryRun] = useState(false);
+  const [dryRunSelected, setDryRunSelected] = useState(false);
+  const dryRunLocked = isFunctionUnavailable(status, 'dry_run');
+  // Eine frühere Auswahl gilt nicht mehr, sobald der Service den Probelauf sperrt.
+  const dryRun = dryRunSelected && !dryRunLocked;
   const preview = useProgramPreview(api, status, dryRun);
   const sendWithoutWaiting = useCallback(
     (action: Parameters<CommandSender>[0], params: Parameters<CommandSender>[1]) => {
@@ -106,13 +112,19 @@ export function ExecuteView({
           </label>
           <label className="single-block-control">
             <input
+              aria-describedby={dryRunLocked ? 'dry-run-locked' : undefined}
               checked={dryRun}
-              disabled={!availability.start}
-              onChange={(event) => setDryRun(event.currentTarget.checked)}
+              disabled={!availability.start || dryRunLocked}
+              onChange={(event) => setDryRunSelected(event.currentTarget.checked)}
               type="checkbox"
             />
             <span>{de.execute.dryRun}</span>
           </label>
+          {dryRunLocked ? (
+            <p className="function-locked" id="dry-run-locked">
+              {de.execute.dryRunUnavailable}
+            </p>
+          ) : null}
         </section>
       )}
       {!readOnly && confirmStart ? (
@@ -122,7 +134,7 @@ export function ExecuteView({
           onConfirm={() => {
             setConfirmStart(false);
             sendWithoutWaiting('program.start', { dry_run: dryRun });
-            setDryRun(false);
+            setDryRunSelected(false);
           }}
           text={dryRun ? de.execute.dryRunConfirmationText : de.execute.startConfirmationText}
           title={dryRun ? de.execute.dryRunConfirmationTitle : de.execute.startConfirmationTitle}

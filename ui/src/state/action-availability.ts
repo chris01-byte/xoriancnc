@@ -1,4 +1,16 @@
+import type { StatusData } from '../api/protocol';
 import type { MachineStoreState } from './machine-store';
+
+/** Werte aus common.schema.json#/$defs/unavailable_function, die diese UI anbietet. */
+export type UnavailableFunction = 'dry_run' | 'probe';
+
+/** Meldet, ob der Service eine Funktion laut Status in jedem Zustand ablehnt. */
+export function isFunctionUnavailable(
+  status: StatusData | null,
+  name: UnavailableFunction,
+): boolean {
+  return status?.unavailable_functions.includes(name) ?? false;
+}
 
 export interface SetupActionAvailability {
   connected: boolean;

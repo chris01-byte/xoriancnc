@@ -5,7 +5,7 @@ import { ConfirmDialog } from '../components/confirm-dialog';
 import { ProbeDialog, type ProbeDialogKind } from '../components/probe-dialog';
 import { TouchButton } from '../components/touch-button';
 import { de, interpolate } from '../i18n/de';
-import type { SetupActionAvailability } from '../state/action-availability';
+import { isFunctionUnavailable, type SetupActionAvailability } from '../state/action-availability';
 import {
   type CommandSender,
   type JogDirection,
@@ -78,6 +78,8 @@ export function SetupView({ availability, events = [], sendCommand, status }: Se
     stop,
   });
 
+  const probeLocked = isFunctionUnavailable(status, 'probe');
+  const probeDisabled = status === null || probeLocked;
   const activeWcs = status?.active_wcs ?? '';
   const zeroDialogText = useMemo(
     () =>
@@ -205,16 +207,22 @@ export function SetupView({ availability, events = [], sendCommand, status }: Se
 
       <section aria-label={de.setup.probing} className="setup-card">
         <h2>{de.setup.probing}</h2>
-        {status !== null && !status.io.probe_configured ? <p>{de.setup.probeMissing}</p> : null}
-        <p>{de.setup.probeHint}</p>
+        {probeLocked ? (
+          <p className="function-locked">{de.probe.unavailable}</p>
+        ) : (
+          <>
+            {status !== null && !status.io.probe_configured ? <p>{de.setup.probeMissing}</p> : null}
+            <p>{de.setup.probeHint}</p>
+          </>
+        )}
         <div className="button-grid button-grid--three">
-          <TouchButton disabled={status === null} onClick={() => setProbeKind('edge')}>
+          <TouchButton disabled={probeDisabled} onClick={() => setProbeKind('edge')}>
             {de.probe.edge}
           </TouchButton>
-          <TouchButton disabled={status === null} onClick={() => setProbeKind('corner')}>
+          <TouchButton disabled={probeDisabled} onClick={() => setProbeKind('corner')}>
             {de.probe.corner}
           </TouchButton>
-          <TouchButton disabled={status === null} onClick={() => setProbeKind('bore')}>
+          <TouchButton disabled={probeDisabled} onClick={() => setProbeKind('bore')}>
             {de.probe.bore}
           </TouchButton>
         </div>

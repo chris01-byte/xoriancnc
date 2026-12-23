@@ -20,7 +20,7 @@
         "required": [
           "machine_state", "mode", "busy", "homed", "position", "active_wcs",
           "tool", "overrides", "spindle", "program", "preview_revision", "active_gcodes",
-          "active_mcodes", "feed_rate_set", "io", "link", "access"
+          "active_mcodes", "feed_rate_set", "io", "link", "unavailable_functions", "access"
         ]
       }
     }
@@ -168,6 +168,12 @@
           },
           "required": ["service", "linuxcnc", "hostmot2", "modbus"],
           "additionalProperties": false
+        },
+        "unavailable_functions": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/unavailable_function" },
+          "uniqueItems": true,
+          "description": "Funktionen, die der Service in jedem Maschinenzustand mit not_available ablehnt. Die UI graut deren Stellteile aus und nennt den Grund; verbindlich ist allein die Ablehnung im Service."
         },
         "access": {
           "type": "object",

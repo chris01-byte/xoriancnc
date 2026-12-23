@@ -1,6 +1,7 @@
 # ADR-0019: Service-geführte Antastzyklen und getrennte Ergebnisübernahme
 
-**Status:** angenommen
+**Status:** angenommen; Umsetzung seit 2026-12-23 gesperrt (`not_available`),
+Ablösung durch LP-11 des [Lösungskonzepts](../loesungskonzept/loesungskonzept.md)
 
 **Datum:** 2026-07-11
 
