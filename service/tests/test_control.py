@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -319,23 +320,26 @@ def test_never_starts_beside_a_foreign_linuxcnc(
         process.wait()
 
 
-def test_only_the_service_user_can_reach_the_socket(stage: Stage) -> None:
+def test_only_the_service_user_can_reach_the_socket(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Bis zur Verbindung liegt der Socket in einem privaten Ordner, danach nirgends mehr."""
-    control = stage.control("wait 0.2\nready\nserve")
-    before = set(Path(tempfile.gettempdir()).glob("xorian-*"))
-    control.start()
-    folders: set[Path] = set()
+    modes: set[int] = set()
+    # Nur die Ordner dieses Tests zählen. Kurz muss der Pfad sein, sonst passt er in keinen Socket.
+    with tempfile.TemporaryDirectory(prefix="t-") as private:
+        monkeypatch.setattr(tempfile, "tempdir", private)
+        control = stage.control("wait 0.2\nready\nserve")
 
-    def appeared() -> bool:
-        folders.update(set(Path(tempfile.gettempdir()).glob("xorian-*")) - before)
-        return bool(folders)
+        control.start()
+        while control.state == "starting":
+            for folder in Path(private).iterdir():
+                with suppress(FileNotFoundError):
+                    modes.add(stat.S_IMODE(folder.stat().st_mode))
+            time.sleep(0.002)
 
-    assert _until(appeared)
-    assert all(stat.S_IMODE(folder.stat().st_mode) == 0o700 for folder in folders)
-
-    control.wait_until_connected()
-    # So bleibt auch nach kill -9 nichts davon liegen.
-    assert not any(folder.exists() for folder in folders)
+        assert modes == {0o700}
+        # Schon mit der Verbindung ist er weg. So bleibt auch nach kill -9 nichts davon liegen.
+        assert list(Path(private).iterdir()) == []
 
 
 def test_every_start_gets_its_own_directory(tmp_path: Path) -> None:
