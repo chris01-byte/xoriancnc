@@ -34,7 +34,7 @@ from core.operation_log import journal_only, record
 from core.state_machine import ControlState
 
 STARTUP_TIMEOUT_SECONDS = 20.0
-# Der Maschinenprozess meldet sich alle 40 ms, unter Volllast mit Lücken bis 71 ms.
+# Der Maschinenprozess meldet sich alle 40 ms, unter Volllast mit Lücken bis 87 ms.
 SILENT_AFTER_SECONDS = 0.5
 
 _OUTPUT_FILE = "linuxcnc.log"

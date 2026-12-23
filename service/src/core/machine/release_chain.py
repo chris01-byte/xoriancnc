@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # SAFETY: Zuerst geregelt bremsen, dann abschalten. Beide Zeiten sind mit P02 am echten
-# LinuxCNC erprobt. Der längste Takt des Maschinenprozesses lag unter Volllast bei 71 ms.
+# LinuxCNC erprobt. Zwischen zwei Lebenszeichen lagen unter Volllast höchstens 87 ms.
 BRAKE_AFTER_SECONDS = 0.15
 RELEASE_ENDS_AFTER_SECONDS = 0.3
 

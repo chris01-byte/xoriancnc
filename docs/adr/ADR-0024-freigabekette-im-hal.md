@@ -53,8 +53,8 @@ Der Status zeigt die Kette im Feld `release`. Es ist reine Anzeige.
 
 - Ein Start dauert durch den Selbsttest etwa eine halbe Sekunde länger.
 - Setzt das Lebenszeichen kurz aus (0,15 bis 0,3 s), bremst die Maschine. Ein
-  Programm fährt danach von selbst weiter, ein Jog endet. Der längste Takt unter
-  Volllast lag bei 87 ms.
+  Programm fährt danach von selbst weiter, ein Jog endet. Gemessen wurden zwischen
+  zwei Lebenszeichen höchstens 87 ms unter Volllast und 91 ms nach einem Not-Aus.
 - Beim Abschalten endet die Schrittausgabe ohne Rampe. Deshalb bremst die erste
   Stufe vorher. Nach einem Auslösen trotzdem neu referenzieren.
 - **Die Referenzfahrt hat keine erste Stufe**, LinuxCNC bietet dafür keinen Eingang.
