@@ -97,6 +97,7 @@ def test_a_failed_start_names_cause_and_output(stage: Stage) -> None:
     assert control.state == "failed"
     assert control.failure is not None
     assert control.failure.cause == "LinuxCNC hat sich beim Start beendet (Exit-Code 1)."
+    assert control.failure.during == "start"
     assert "Pin 'nonsense' does not exist" in "\n".join(control.failure.output)
     # Protokoll und Ereignis nennen gleich die Stelle in der Konfiguration.
     assert control.failure.summary.endswith("xoriancnc.hal:12: Pin 'nonsense' does not exist")
@@ -136,6 +137,8 @@ def test_reports_the_cause_given_by_the_machine_process(stage: Stage) -> None:
 
     assert control.failure is not None
     assert control.failure.cause == "milltask hat sich beendet."
+    # Erst jetzt kann die Freigabekette etwas abgeschaltet haben.
+    assert control.failure.during == "operation"
     assert [event["name"] for event in control.drain_events()] == ["control_failed"]
     assert control.drain_events() == []
     with pytest.raises(ControlUnavailableError):

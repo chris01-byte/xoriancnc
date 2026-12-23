@@ -108,12 +108,7 @@ class FakeMachineControl:
                 "service": "connected",
                 "linuxcnc": self.control_state,
                 "linuxcnc_failure": (
-                    {
-                        "cause": self.control_failure.cause,
-                        "output": list(self.control_failure.output),
-                    }
-                    if self.control_failure is not None
-                    else None
+                    self.control_failure.as_document() if self.control_failure is not None else None
                 ),
                 "hostmot2": "sim",
                 "modbus": "sim",

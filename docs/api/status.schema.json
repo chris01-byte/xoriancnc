@@ -209,6 +209,10 @@
           "minLength": 1,
           "description": "Ein deutscher Satz für den Bediener, etwa „milltask hat sich beendet.“"
         },
+        "during": {
+          "enum": ["start", "operation"],
+          "description": "start = die Steuerung war noch nie bereit, über die Maschine sagt der Ausfall nichts; operation = sie lief, die Freigabekette schaltet Achsen und Spindel ab."
+        },
         "output": {
           "type": "array",
           "items": { "type": "string" },
@@ -216,7 +220,7 @@
           "description": "Die letzten Zeilen, die LinuxCNC ausgegeben hat, älteste zuerst."
         }
       },
-      "required": ["cause", "output"],
+      "required": ["cause", "during", "output"],
       "additionalProperties": false
     },
     "profile_activation": {

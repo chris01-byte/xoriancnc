@@ -48,6 +48,21 @@ class Plant:
             port=0,
         )
         self.status = self.supervisor.snapshot
+        # Auch der Server holt Ereignisse ab. Hier stehen alle, egal wer schneller war.
+        self.events: list[dict[str, object]] = []
+        drain_events = self.supervisor.drain_events
+
+        def recorded() -> list[dict[str, object]]:
+            events = drain_events()
+            self.events.extend(events)
+            return events
+
+        self.supervisor.drain_events = recorded  # type: ignore[method-assign]
+
+    @property
+    def event_names(self) -> list[object]:
+        self.supervisor.drain_events()
+        return [event["name"] for event in self.events]
 
     def add_profile(self, name: str) -> None:
         text = self.store.read("sim")
@@ -133,6 +148,7 @@ def test_a_failure_rejects_every_command_until_the_restart(run) -> None:  # type
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
         status = await plant.until(lambda status: status["link"]["linuxcnc"] == "failed", 1.0)
         assert status["link"]["linuxcnc_failure"]["cause"] == "milltask hat sich beendet."
+        assert status["link"]["linuxcnc_failure"]["during"] == "operation"
         assert status["machine_state"] == "off"
         for action in ("program.stop", "machine.disable", "machine.enable"):
             response = await plant.command(action)
@@ -141,7 +157,7 @@ def test_a_failure_rejects_every_command_until_the_restart(run) -> None:  # type
             assert "Not-Aus" in str(response["message"])
         # Was der Service allein weiß, geht weiter.
         assert (await plant.command("tool.table.get"))["status"] == "accepted"
-        assert [event["name"] for event in plant.supervisor.drain_events()] == ["control_failed"]
+        assert plant.event_names == ["control_failed"]
 
         fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
         assert (await plant.command("control.restart"))["status"] == "accepted"
@@ -246,6 +262,76 @@ def test_a_failed_activation_reports_what_is_running_now(run, recovers: bool) ->
         assert status["link"]["linuxcnc"] == ("connected" if recovers else "failed")
         assert plant.store.active_name() == "sim"
         assert len(_starts(plant)) == 3
+
+    run(scenario)
+
+
+def test_after_a_restart_the_failed_activation_no_longer_claims_that_nothing_runs(run) -> None:  # type: ignore[no-untyped-def]
+    """„Keine Steuerung ist aktiv" stünde sonst neben einer eingeschalteten Maschine."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        fake_linuxcnc.play(plant.fake, "fail Pin fehlt.\nexit 3")
+        plant.manager.activate("neu")
+        await plant.until(lambda status: status["profile_activation"]["state"] == "failed")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
+
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        status = await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+
+        assert status["profile_activation"] == {
+            "name": "neu",
+            "state": "rolled_back",
+            "message": "Pin fehlt.",
+        }
+
+    run(scenario)
+
+
+def test_nobody_keeps_the_tool_table_of_the_previous_profile(run) -> None:  # type: ignore[no-untyped-def]
+    """Ein zweites Gerät schriebe sonst die Werkzeuge des alten Profils ins neue."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert plant.event_names == []
+
+        fake_linuxcnc.play(plant.fake, "wait 0.2\nready\nserve")
+        plant.manager.activate("neu")
+        await plant.until(lambda _status: plant.event_names == ["tool_table_changed"], 0.15)
+        assert plant.supervisor.activating == "neu"
+
+        await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
+        assert plant.supervisor.activating is None
+
+    run(scenario)
+
+
+def test_messages_arrive_even_while_the_status_is_unreadable(run, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Gerade dann muss der Bediener erfahren, dass die Freigabekette abgeschaltet hat."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+
+        def unreadable(*_: object) -> None:
+            raise ValueError("G59.1 kennt der Status nicht")
+
+        monkeypatch.setattr(plant.supervisor, "snapshot", unreadable)
+        for operation in ("read_state", "pending_tool_change_number"):
+            monkeypatch.setattr(SimulatorRuntime, operation, unreadable)
+        waiting = [{"name": "release_lost", "message": "Die Freigabekette hat abgeschaltet."}]
+        monkeypatch.setattr(
+            SimulatorRuntime,
+            "drain_control_events",
+            lambda _self: [waiting.pop()] if waiting else [],
+        )
+
+        plant.supervisor.drain_events()
+        assert [event["message"] for event in plant.events] == [
+            "Die Freigabekette hat abgeschaltet."
+        ]
 
     run(scenario)
 

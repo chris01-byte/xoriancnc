@@ -25,7 +25,7 @@ from core.commands import (
 )
 from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
-from core.operation_log import OperationLog, Severity, default_log_directory, record
+from core.operation_log import FaultLog, OperationLog, Severity, default_log_directory, record
 from core.preview import PreviewService
 from core.profile_manager import (
     ProfileActivationResult,
@@ -289,6 +289,7 @@ class RuntimeSupervisor:
         self._transition: asyncio.Task[None] | None = None
         self._activation: dict[str, object] | None = None
         self._observed: dict[str, str] = {}
+        self._faults = FaultLog(_LOGGER)
         self._closing = False
 
     # ---- Vorgänge im Hintergrund -------------------------------------------------------------
@@ -321,6 +322,14 @@ class RuntimeSupervisor:
         self._begin(self._switch(name, candidate, on_ready))
         return ProfileActivationResult(name, "accepted")
 
+    @property
+    def activating(self) -> str | None:
+        """Nenne das Profil, auf das die Steuerung gerade wechselt."""
+        activation = self._activation
+        if activation is None or activation["state"] != "starting":
+            return None
+        return str(activation["name"])
+
     def _restart(self, command_id: str) -> dict[str, object]:
         """Beantworte ``control.restart``: neue Steuerung, gleiches Profil."""
         state: ControlState = "starting" if self._in_transition else self._control_state
@@ -329,7 +338,7 @@ class RuntimeSupervisor:
             return rejected_response(command_id, reason, _RESTART_REJECTIONS[reason])
         previous = self._session
         self._session = self._new_session(previous.profile)
-        self._begin(self._replace(previous, self._session))
+        self._begin(self._renew(previous, self._session))
         return accepted_response(command_id)
 
     def _begin(self, transition: Coroutine[object, object, object]) -> None:
@@ -373,12 +382,27 @@ class RuntimeSupervisor:
         await self._take_down(previous)
         return await self._bring_up(session)
 
+    async def _renew(self, previous: _RuntimeSession, session: _RuntimeSession) -> None:
+        """Starte dasselbe Profil neu."""
+        ready = await self._replace(previous, session)
+        activation = self._activation
+        if ready and activation is not None and activation["state"] == "failed":
+            # Jetzt läuft das vorherige Profil wieder. „Keine Steuerung aktiv" wäre falsch.
+            self._set_activation(
+                str(activation["name"]), "rolled_back", cast(str | None, activation["message"])
+            )
+
+    def _use_other_profile(self, session: _RuntimeSession) -> None:
+        """Zeige ab jetzt eine Sitzung mit anderem Profil. Dazu gehören andere Werkzeuge."""
+        self._session = session
+        session.commands.announce_tool_table()
+
     async def _switch(
         self, name: str, candidate: _RuntimeSession, on_ready: Callable[[], object]
     ) -> None:
         """Wechsle auf den Kandidaten und bei Misserfolg zurück zum vorherigen Profil."""
         previous = self._session
-        self._session = candidate
+        self._use_other_profile(candidate)
         if await self._replace(previous, candidate):
             try:
                 on_ready()
@@ -393,7 +417,7 @@ class RuntimeSupervisor:
             return
         failure = candidate.runtime.control_failure
         cause = failure.summary if failure is not None else "Der Start wurde abgebrochen."
-        self._session = self._new_session(previous.profile)
+        self._use_other_profile(self._new_session(previous.profile))
         recovered = await self._replace(candidate, self._session)
         self._set_activation(name, "rolled_back" if recovered else "failed", cause)
 
@@ -446,8 +470,13 @@ class RuntimeSupervisor:
 
     def drain_events(self) -> list[dict[str, object]]:
         """Liefere Lebenszyklus- und Telemetrieereignisse der aktiven Sitzung."""
-        self._log_changes()
-        return self._session.commands.drain_events()
+        events = self._session.commands.drain_events()
+        try:
+            self._log_changes()
+        except Exception as error:
+            # Ein unlesbarer Status darf keine Meldung aufhalten, die schon vorliegt.
+            self._faults.report("Der Zustand der Maschine ließ sich nicht beobachten", error)
+        return events
 
     def _log_changes(self) -> None:
         """Halte Zustandswechsel fest. Der API-Server ruft das alle 0,1 s auf, auch ohne Client."""

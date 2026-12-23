@@ -8,7 +8,9 @@ from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import InvalidStatus
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
@@ -17,6 +19,50 @@ from core.commands import MachineCommandService, ProgramDefinition
 from core.machine.control import NO_RELEASE
 from core.tool_table import ToolTableStore
 from tests.fakes import FakeMachineControl, machine_state
+
+
+def test_clients_learn_at_once_that_the_service_ends(repository_root: Path) -> None:
+    """Das Aufräumen dauert Sekunden. So lange stünde sonst „Verbunden, Maschine ein" da."""
+    asyncio.run(_service_ends(repository_root))
+
+
+async def _service_ends(repository_root: Path) -> None:
+    control = FakeMachineControl(machine_state(machine_power_state="on"))
+    commands = MachineCommandService(control, load_profile(repository_root / "profiles/sim.toml"))
+    order: list[str] = []
+
+    class SlowHandler:
+        """Beendet die Steuerung so gemächlich wie LinuxCNC."""
+
+        async def close(self) -> None:
+            order.append("machine stops")
+            await asyncio.sleep(0.5)
+            await commands.close()
+            order.append("cleaned up")
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(commands, name)
+
+    server = StatusWebSocketServer(
+        commands,
+        ApiSchemaValidator(),
+        command_handler=SlowHandler(),  # type: ignore[arg-type]
+        host="127.0.0.1",
+        port=0,
+    )
+    await server.start()
+    url = f"ws://127.0.0.1:{server.bound_port}/ws"
+    async with connect(url) as websocket:
+        await websocket.recv()
+        closing = asyncio.create_task(server.close())
+        await asyncio.wait_for(websocket.wait_closed(), 0.3)
+        # SAFETY: Das Anhalten wartet auf keinen Client.
+        assert order == ["machine stops"]
+        # Wer sich jetzt neu verbindet, bekäme gleich wieder Werte, die niemand mehr pflegt.
+        with pytest.raises(InvalidStatus):
+            await connect(url)
+        await closing
+    assert order == ["machine stops", "cleaned up"]
 
 
 class StaticStatusSource:

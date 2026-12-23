@@ -274,10 +274,9 @@ class SimulatorRuntime:
             "hostmot2": "sim" if self._profile.controller_type == "sim" else "disconnected",
         }
         if self.control_state == "failed":
-            links["linuxcnc_failure"] = {
-                "cause": failure.cause if failure else "Die Steuerung wurde beendet.",
-                "output": list(failure.output) if failure else [],
-            }
+            if failure is None:
+                failure = ControlFailure("Die Steuerung wurde beendet.", during="operation")
+            links["linuxcnc_failure"] = failure.as_document()
         snapshot["io"] = _empty_io(**_probe_configuration(self._profile.probe))
         self._apply_spindle_telemetry(snapshot, links)
         snapshot["link"] = links

@@ -22,8 +22,9 @@ import uuid
 from collections import deque
 from collections.abc import Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Literal
 
 from core.configuration import MACHINE_PROCESS_LAUNCHER
 from core.errors import SimulatorRuntimeError, SimulatorStartupError
@@ -63,6 +64,12 @@ class ControlFailure:
 
     cause: str
     output: tuple[str, ...] = ()
+    during: Literal["start", "operation"] = "start"
+    """Ob sie vorher schon lief. Nur dann hat die Freigabekette etwas abzuschalten."""
+
+    def as_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``status.schema.json``."""
+        return {"cause": self.cause, "during": self.during, "output": list(self.output)}
 
     @property
     def summary(self) -> str:
@@ -105,6 +112,7 @@ class Control:
         self._state: ControlState = "starting"
         self._failure: ControlFailure | None = None
         self._stop_requested = False
+        self._was_connected = False
         self._silent = False
         self._last_message_at = 0.0
         self._release: Mapping[str, object] = NO_RELEASE
@@ -304,7 +312,7 @@ class Control:
         with self._changed:
             self._last_message_at = time.monotonic()
             if kind == "ready":
-                self._state = "connected"
+                self._state, self._was_connected = "connected", True
             elif kind == "status":
                 self._release = dict(message["release"])  # type: ignore[call-overload]
                 self._longest_gap_ms = float(message["longest_gap_ms"])  # type: ignore[arg-type]
@@ -336,7 +344,8 @@ class Control:
         Wer auf den Zustand wartet, findet den Eintrag im Protokoll schon vor.
         """
         self._read_output()
-        failure = ControlFailure(cause, tuple(self._output))
+        during: Literal["start", "operation"] = "operation" if self._was_connected else "start"
+        failure = ControlFailure(cause, tuple(self._output), during)
         if cause:
             record("control", "error", failure.summary, output=list(failure.output))
         with self._changed:
@@ -369,7 +378,7 @@ class Control:
             )
         with self._changed:
             if self._failure is not None:
-                self._failure = ControlFailure(self._failure.cause, tuple(self._output))
+                self._failure = replace(self._failure, output=tuple(self._output))
         if self._socket_directory is not None:
             shutil.rmtree(self._socket_directory, ignore_errors=True)
 

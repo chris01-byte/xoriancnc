@@ -18,6 +18,7 @@ from typing import Literal, Protocol, cast
 
 from config.profile import MachineProfile, ProbeProfile
 from core.machine.control import ControlFailure, ControlUnavailableError
+from core.operation_log import FaultLog
 from core.probe import (
     Direction,
     ProbeControl,
@@ -259,6 +260,7 @@ class MachineCommandService:
         self._pending_tool_change: _PendingToolChange | None = None
         self._acknowledged_tool_change_number: int | None = None
         self._events: deque[dict[str, object]] = deque()
+        self._faults = FaultLog(_LOGGER)
         self._active_probe: _ActiveProbe | None = None
         self._probe_results: dict[str, ProbeCycleResult] = {}
 
@@ -418,13 +420,21 @@ class MachineCommandService:
             if event["name"] == "control_failed":
                 self._forget_run()
             self._events.append(_control_event(event["name"], event["message"]))
-        self._observe_tool_change()
-        self._observe_program_completion()
+        try:
+            self._observe_tool_change()
+            self._observe_program_completion()
+        except Exception as error:
+            # Ein unlesbarer Status darf keine Meldung aufhalten, die schon vorliegt.
+            self._faults.report("Der Programmlauf ließ sich nicht beobachten", error)
         events = list(self._events)
         self._events.clear()
         telemetry_events = self._control.drain_telemetry_events()
         events.extend(telemetry_events)
         return events
+
+    def announce_tool_table(self) -> None:
+        """Lass alle Clients die Werkzeugtabelle neu laden, etwa nach einem Profilwechsel."""
+        self._events.append(_tool_table_changed_event(self._tool_table_snapshot().revision))
 
     def _forget_run(self) -> None:
         """Vergiss alles, was an der ausgefallenen Steuerung hing."""

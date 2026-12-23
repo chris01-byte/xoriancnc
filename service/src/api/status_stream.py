@@ -257,24 +257,22 @@ class StatusWebSocketServer:
             self._event_task = asyncio.create_task(self._publish_events())
 
     async def close(self) -> None:
-        """Stoppe Jogs, schließe WebSockets und beende den Server sauber."""
+        """Halte die Maschine an, verabschiede die Clients und beende den Server sauber."""
         self._stopping.set()
+        # Das Aufräumen dauert Sekunden. Kein Client soll so lange veraltete Werte zeigen.
+        farewell = asyncio.gather(
+            *(
+                session.websocket.close(code=1001, message=b"Service is stopping")
+                for session in tuple(self._sessions)
+            ),
+            return_exceptions=True,
+        )
         if self._command_handler is not None:
+            # SAFETY: Stopping the machine waits for no client, a farewell may take seconds.
             await self._command_handler.close()
+        await farewell
         await _cancel_task(self._event_task)
         self._event_task = None
-        sessions = tuple(self._sessions)
-        if sessions:
-            await asyncio.gather(
-                *(
-                    session.websocket.close(
-                        code=1001,
-                        message=b"Service is stopping",
-                    )
-                    for session in sessions
-                ),
-                return_exceptions=True,
-            )
         self._sessions.clear()
         runner = self._runner
         self._site = None
@@ -283,6 +281,8 @@ class StatusWebSocketServer:
             await runner.cleanup()
 
     async def _handle_connection(self, request: web.Request) -> web.StreamResponse:
+        if self._stopping.is_set():
+            raise web.HTTPServiceUnavailable
         websocket = web.WebSocketResponse(autoping=True)
         await websocket.prepare(request)
         peer = self._peer_resolver(request)
@@ -983,9 +983,8 @@ class StatusWebSocketServer:
         return self._profile_manager
 
     def _profile_store_error(self, error: ProfileStoreError) -> web.Response:
-        reason = error.reason
-        status = 404 if reason == "not_found" else 400 if reason == "invalid_params" else 500
-        return self._profile_error(reason, str(error), status=status)
+        status = {"not_found": 404, "invalid_params": 400, "busy": 409}.get(error.reason, 500)
+        return self._profile_error(error.reason, str(error), status=status)
 
     def _profile_error(self, reason: str, message: str, *, status: int) -> web.Response:
         document = {"v": 1, "reason": reason, "message": message}

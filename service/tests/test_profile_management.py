@@ -54,6 +54,26 @@ def test_profile_http_api_handles_draft_validation_activation_and_detection(
     assert entry.data == {"peer": "127.0.0.1"}  # type: ignore[attr-defined]
 
 
+def test_a_profile_cannot_change_while_the_control_switches_to_it(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Sonst gälte danach eine Datei als aktiv, mit der die Maschine gar nicht läuft."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    text = manager.read("sim")
+    manager.put("neu", text)
+    activator.activating = "neu"
+
+    with pytest.raises(ProfileStoreError) as raised:
+        manager.put("neu", text.replace("400.0", "900.0"))
+
+    assert raised.value.reason == "busy"
+    assert manager.read("neu") == text
+    manager.put("anderes", text)
+    activator.activating = None
+    manager.put("neu", text)
+
+
 def test_activation_blocker_rejects_enabled_machine_and_running_program() -> None:
     """Die Aktivierung darf den LinuxCNC-Laufzeitadapter nie während Bearbeitung trennen."""
     control = FakeMachineControl(machine_state(machine_power_state="on"))
@@ -144,6 +164,16 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
                 data=sim_toml.replace('name = "Simulator"', 'name = "Neue Simulation"'),
                 headers={"content-type": "text/plain; charset=utf-8"},
             )
+            activator.activating = "new-sim"
+            locked = await session.put(
+                f"{base_url}/new-sim",
+                data="[machine]",
+                headers={"content-type": "text/plain; charset=utf-8"},
+            )
+            assert locked.status == 409
+            ApiSchemaValidator().validate_profile_error(await locked.json())
+            activator.activating = None
+
             activator.result = ProfileActivationResult(
                 name="new-sim",
                 status="rejected",
@@ -179,6 +209,7 @@ class _Activator:
     def __init__(self) -> None:
         self.result = ProfileActivationResult(name="sim", status="accepted")
         self.on_ready: Callable[[], object] = lambda: None
+        self.activating: str | None = None
 
     def activate_profile(
         self, name: str, profile: MachineProfile, on_ready: Callable[[], object]

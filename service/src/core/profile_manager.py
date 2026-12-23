@@ -24,7 +24,7 @@ _ISSUE_PATTERN: Final[re.Pattern[str]] = re.compile(
     re.MULTILINE,
 )
 
-ProfileReason = Literal["invalid_params", "not_found", "profile_invalid", "internal_error"]
+ProfileReason = Literal["invalid_params", "not_found", "profile_invalid", "busy", "internal_error"]
 
 
 class ProfileStoreError(RuntimeError):
@@ -110,6 +110,10 @@ class ProfileActivationResult:
 
 class ProfileActivator(Protocol):
     """Wechselt die laufende Steuerung im Hintergrund auf ein geprüftes Profil."""
+
+    @property
+    def activating(self) -> str | None:
+        """Nenne das Profil, auf das die Steuerung gerade wechselt."""
 
     def activate_profile(
         self, name: str, profile: MachineProfile, on_ready: Callable[[], object]
@@ -379,6 +383,10 @@ class ProfileManager:
 
     def put(self, name: str, text: str) -> ProfileDescriptor:
         """Speichere einen Entwurf unabhängig von seiner Vollständigkeit."""
+        if name == self._activator.activating:
+            # SAFETY: The machine would run with other limits than the file that is about to be
+            # marked as active, and the next start of the service would silently use that file.
+            raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")
         return self._store.put(name, text)
 
     def validate(self, name: str) -> ProfileValidationResult:

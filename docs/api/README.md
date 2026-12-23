@@ -177,10 +177,12 @@ im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
 | `starting` | Die Steuerung startet mit dem neuen Profil |
 | `ready` | Das neue Profil ist aktiv |
 | `rolled_back` | Gescheitert, das vorherige Profil läuft wieder |
-| `failed` | Gescheitert, keine Steuerung ist aktiv. `control.restart` versucht es mit dem vorherigen Profil erneut |
+| `failed` | Gescheitert, keine Steuerung ist aktiv. `control.restart` versucht es mit dem vorherigen Profil erneut, danach gilt `rolled_back` |
 
 Der Service antwortet währenddessen auf jede Anfrage, WebSocket-Verbindungen
-bleiben bestehen.
+bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy` ab
+(`409`). Zum anderen Profil gehört eine andere Werkzeugtabelle, deshalb folgt auf
+jeden Wechsel das Ereignis `tool_table_changed`.
 
 `POST /detect` ist die Aktion `controller.detect`: `sim` wird ohne Hardware
 bestätigt; Mesa-Ergebnisse bleiben Beobachtung und sind am Zielsystem zu
@@ -240,9 +242,9 @@ Maschinenprozess (ADR-0023). `link.linuxcnc` nennt ihren Zustand:
 
 | Wert | Bedeutung |
 |---|---|
-| `starting` | wird gestartet, höchstens 20 s |
+| `starting` | wird gestartet, höchstens 20 s je Versuch |
 | `connected` | der Maschinenprozess meldet sich laufend |
-| `failed` | nicht gestartet, beendet oder seit 0,5 s ohne Antwort. `linuxcnc_failure` nennt die Ursache und die letzten Zeilen von LinuxCNC |
+| `failed` | nicht gestartet, beendet oder seit 0,5 s ohne Antwort. `linuxcnc_failure` nennt die Ursache, die letzten Zeilen von LinuxCNC und mit `during`, ob sie vorher lief |
 
 **Solange der Wert nicht `connected` ist, sind alle Maschinenwerte im Status
 Platzhalter.** Die UI zeigt sie nicht an. Jedes Kommando an die Maschine wird
