@@ -101,7 +101,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
-            ca-certificates git linuxcnc-uspace procps psmisc python3-venv
+            ca-certificates curl git linuxcnc-uspace procps psmisc python3-venv
       - uses: actions/checkout@v6
       - name: Service als gewöhnlicher Benutzer installieren
         run: |
