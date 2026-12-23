@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from aiohttp import web
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import InvalidStatus
 
@@ -63,6 +65,39 @@ async def _service_ends(repository_root: Path) -> None:
             await connect(url)
         await closing
     assert order == ["machine stops", "cleaned up"]
+
+
+def test_a_clogged_client_delays_neither_the_stop_nor_the_end(
+    repository_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Ein Tablet ohne Empfang darf die Maschine nicht weiterlaufen lassen."""
+
+    async def clogged(*_: object, **__: object) -> bool:
+        await asyncio.sleep(30.0)
+        return True
+
+    monkeypatch.setattr(web.WebSocketResponse, "close", clogged)
+    asyncio.run(_client_is_clogged(repository_root))
+
+
+async def _client_is_clogged(repository_root: Path) -> None:
+    control = FakeMachineControl(machine_state(machine_power_state="on"))
+    commands = MachineCommandService(control, load_profile(repository_root / "profiles/sim.toml"))
+    server = StatusWebSocketServer(
+        commands, ApiSchemaValidator(), command_handler=commands, host="127.0.0.1", port=0
+    )
+    await server.start()
+    async with connect(f"ws://127.0.0.1:{server.bound_port}/ws") as websocket:
+        await websocket.recv()
+        control.calls.clear()
+
+        started = time.monotonic()
+        closing = asyncio.create_task(server.close())
+        await asyncio.sleep(0.05)
+        assert ("program_stop",) in control.calls
+        await asyncio.wait_for(closing, 10.0)
+        # systemd wartet 20 s. Ohne Grenze wären es allein im Webserver 60 s.
+        assert time.monotonic() - started < 6.0
 
 
 class StaticStatusSource:

@@ -17,6 +17,7 @@ import math
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,6 +47,8 @@ _HEALTH_LINK_VALUES = {
     "hostmot2": {"sim", "connected", "disconnected", "error", "not_configured"},
     "modbus": {"sim", "connected", "disconnected", "error", "not_configured"},
 }
+# Ein Client mit verstopfter Leitung nimmt nichts mehr an, auch keinen Abschied.
+_FAREWELL_SECONDS = 1.0
 _DEFAULT_LOG_ENTRIES = 200
 _MAXIMUM_LOG_ENTRIES = 1000
 _PROGRAM_STATES = {"none", "loaded", "running", "paused", "tool_change", "finished", "error"}
@@ -243,7 +246,9 @@ class StatusWebSocketServer:
         if self._runner is not None:
             return
         self._stopping.clear()
-        runner = web.AppRunner(self._application, access_log=None)
+        runner = web.AppRunner(
+            self._application, access_log=None, shutdown_timeout=_FAREWELL_SECONDS
+        )
         await runner.setup()
         site = web.TCPSite(runner, self._host, self._port)
         try:
@@ -270,7 +275,8 @@ class StatusWebSocketServer:
         if self._command_handler is not None:
             # SAFETY: Stopping the machine waits for no client, a farewell may take seconds.
             await self._command_handler.close()
-        await farewell
+        with suppress(TimeoutError):
+            await asyncio.wait_for(farewell, _FAREWELL_SECONDS)
         await _cancel_task(self._event_task)
         self._event_task = None
         self._sessions.clear()
