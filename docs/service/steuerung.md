@@ -21,9 +21,10 @@ Gemessen im Simulator, X-Achse mit 1500 mm/min, wahre Achslage aus dem HAL:
 
 | Ausfall | Wer hält an | Achse steht nach | Weg |
 |---|---|---|---|
-| `milltask` beendet oder eingefroren | Freigabekette | 0,35 bis 0,4 s | 5 bis 6 mm |
-| Maschinenprozess eingefroren | Freigabekette | 0,35 s | 5 mm |
-| Maschinenprozess beendet | LinuxCNC räumt sich weg | 0,1 s | 1 mm |
+| `milltask` beendet | Freigabekette | 0,25 s | 5 mm |
+| `milltask` eingefroren | Freigabekette | 0,25 bis 0,35 s | 5 bis 7,5 mm |
+| Maschinenprozess eingefroren | Freigabekette | 0,25 s | 5 mm |
+| Maschinenprozess beendet | LinuxCNC beendet sich, ohne Bremsrampe | 0,05 s | 1 mm |
 | Service beendet, auch mit `kill -9` | Maschinenprozess, geregelt | 0,15 s | 2 mm |
 
 Die [Freigabekette](../adr/ADR-0024-freigabekette-im-hal.md) bremst 0,15 s nach
