@@ -1,0 +1,7 @@
+[  3.19] bereit, referenziert
+[ 15.58] OK     Kante X+: {'x': 100.0008}, größte Abweichung 0.0008 mm, Dauer 6.2 s, längste Statuslücke 65 ms
+[ 29.70] OK     Kante X-: {'x': 160.0002}, größte Abweichung 0.0002 mm, Dauer 6.2 s, längste Statuslücke 81 ms
+[ 43.49] OK     Kante Y+ mit G55 und G92 aktiv: {'y': 80.0008}, größte Abweichung 0.0008 mm, Dauer 6.2 s, längste Statuslücke 72 ms
+[ 57.28] OK     Kante Y- mit G55 und G92 aktiv: {'y': 120.0002}, größte Abweichung 0.0002 mm, Dauer 6.2 s, längste Statuslücke 60 ms
+[ 70.02] OK     Oberkante Z-: {'z': -60.0007}, größte Abweichung 0.0007 mm, Dauer 6.1 s, längste Statuslücke 59 ms
+[ 70.64] beendet nach 0.6 s, Exit 0

@@ -1,0 +1,12 @@
+[  3.64] bereit, referenziert
+[  4.72] losgelassen: Stillstand nach 68 ms, 0.6 mm
+[  5.98] losgelassen: Stillstand nach 68 ms, 0.6 mm
+[  7.27] losgelassen: Stillstand nach 67 ms, 0.6 mm
+[  8.52] losgelassen: Stillstand nach 75 ms, 0.7 mm
+[ 10.15] Service blockiert, keine Erneuerung: Stillstand nach 0.46 s, 10.3 mm; Meldung Achse x gestoppt
+[ 11.75] Service blockiert, keine Erneuerung: Stillstand nach 0.45 s, 10.2 mm; Meldung Achse x gestoppt
+[ 13.36] Service blockiert, keine Erneuerung: Stillstand nach 0.45 s, 10.2 mm; Meldung Achse x gestoppt
+[ 13.57] bereit für den nächsten Befehl: True
+[ 14.45] jog_stop {'achse': 'x'} -> KEINE ANTWORT
+[ 14.80] losgelassen, aber milltask nimmt den Stopp nicht an: Stillstand nach 0.25 s, 6.2 mm, motion-ok False
+[ 15.92] beendet nach 0.6 s, Exit 0

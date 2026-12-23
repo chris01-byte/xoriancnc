@@ -1,0 +1,4 @@
+[  3.69] bereit, referenziert
+[ 42.15] Schleife 12-fach: 50 Bewegungen, vorhergesagt 42.4 s, wirklich 38.1 s; Restzeit höchstens 4.2 s daneben (11 %), größter Rücksprung 1.04 s, Zeiger am Ende 50/50
+[ 54.42] Unterprogramm und Bögen: 14 Bewegungen, vorhergesagt 11.1 s, wirklich 12.0 s; Restzeit höchstens 2.1 s daneben (18 %), größter Rücksprung 0.87 s, Zeiger am Ende 14/14
+[ 54.99] beendet nach 0.6 s, Exit 0

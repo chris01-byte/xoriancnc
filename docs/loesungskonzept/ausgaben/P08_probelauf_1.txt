@@ -1,0 +1,6 @@
+[  4.09] bereit, referenziert
+[ 11.73] OK     einfach        : Z wirklich 0.001, Bewegung 0.000000 mm; gedacht bis -40.0; X gefahren 60 mm; Spindelbefehl kam True, Ausgang je an False; danach gelöst True, Sprung beim Lösen 0.0000 mm; Ende beendet []
+[ 16.97] OK     G55            : Z wirklich 0.001, Bewegung 0.000000 mm; gedacht bis -30.0; X gefahren 40 mm; Spindelbefehl kam True, Ausgang je an False; danach gelöst True, Sprung beim Lösen 0.0000 mm; Ende beendet []
+[ 25.62] OK     G53 Z0         : Z wirklich 0.001, Bewegung 0.000000 mm; gedacht bis -60.0; X gefahren 45 mm; Spindelbefehl kam True, Ausgang je an False; danach gelöst True, Sprung beim Lösen 0.0000 mm; Ende beendet []
+[ 31.46] OK     G28            : Z wirklich 0.001, Bewegung 0.000000 mm; gedacht bis -30.0; X gefahren 60 mm; Spindelbefehl kam True, Ausgang je an False; danach gelöst True, Sprung beim Lösen 0.0000 mm; Ende beendet []
+[ 32.07] beendet nach 0.6 s, Exit 0

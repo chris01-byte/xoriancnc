@@ -1,0 +1,7 @@
+klein                          0.1 s  {'bewegungen': 11}  | Service höchstens 2 ms verzögert
+gross (52 000 Zeilen)          1.2 s  {'bewegungen': 52000}  | Service höchstens 3 ms verzögert
+endlos mit Bewegung           15.0 s  {'fehler': 'nach 15 s abgebrochen: rechnet endlos'}  | Service höchstens 3 ms verzögert
+rechenschleife endlos         15.0 s  {'fehler': 'nach 15 s abgebrochen: rechnet endlos'}  | Service höchstens 1 ms verzögert
+bogen mit winziger Toleranz    0.1 s  {'fehler': 'Der LinuxCNC-Interpreter konnte das Programm nicht lesen.'}  | Service höchstens 1 ms verzögert
+klein                          0.1 s  {'bewegungen': 11}  | Service höchstens 1 ms verzögert
+Speicher des Service am Ende: 27 MiB

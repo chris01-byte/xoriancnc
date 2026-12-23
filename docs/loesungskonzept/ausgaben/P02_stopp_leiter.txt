@@ -1,0 +1,7 @@
+Jog losgelassen            wirkungslos: -                    -> steht nach 0.07 s,   0.6 mm | Zustand bereit | []
+Jog losgelassen            wirkungslos: jog_stop             -> steht nach 0.31 s,   6.7 mm | Zustand bereit | ['jog_stop wirkt nicht']
+Jog losgelassen            wirkungslos: jog_stop,abort       -> steht nach 0.63 s,  15.7 mm | Zustand aus | ['jog_stop wirkt nicht', 'abbrechen wirkt nicht']
+Jog losgelassen            wirkungslos: jog_stop,abort,aus   -> steht nach 1.31 s,  32.6 mm | Zustand ausgefallen | ['jog_stop wirkt nicht', 'abbrechen wirkt nicht', 'ausschalten wirkt nicht']
+Stopp im Programm          wirkungslos: abort                -> steht nach 0.43 s,  10.7 mm | Zustand aus | ['abbrechen wirkt nicht']
+Stopp im Programm          wirkungslos: abort,aus            -> steht nach 1.11 s,  25.9 mm | Zustand ausgefallen | ['abbrechen wirkt nicht', 'ausschalten wirkt nicht']
+Maschine aus im Programm   wirkungslos: aus                  -> steht nach 0.71 s,  15.9 mm | Zustand ausgefallen | ['ausschalten wirkt nicht']

@@ -1,0 +1,19 @@
+[  4.39] bereit, referenziert
+[  4.61] start  -> ok (0.2 ms)
+[  7.50] Aufforderung T1 (erwartet T1), Z steht oben: 0.0, X -0.0, 1,5 s ohne Bewegung: True
+[  7.54]    falsche Nummer quittiert: kein_wechsel_offen | Schritt: beschaeftigt:werkzeugwechsel | weiter: falscher_zustand:werkzeugwechsel
+[  7.56] wechsel_fertig {'werkzeug': 1} -> ok (0.1 ms)
+[ 10.28]    T2 vorgewählt, Achse fährt bei X 61 -> Aufforderung: None Zustand programm
+[ 14.53] Aufforderung T2 (erwartet T2), Z steht oben: 0.0, X 40.0, 1,5 s ohne Bewegung: True
+[ 14.53] wechsel_fertig {'werkzeug': 2} -> ok (0.0 ms)
+[ 17.40] Aufforderung T0 (erwartet T0), Z steht oben: 0.0, X 20.0, 1,5 s ohne Bewegung: True
+[ 17.40] wechsel_fertig {'werkzeug': 0} -> ok (0.0 ms)
+[ 17.65] Ende: beendet | Aufforderungen nur für [1, 2]
+[ 18.11] zweiter Lauf wartet auf T 1
+[ 18.13] stopp  -> ok (0.0 ms)
+[ 18.40] nach Stopp: bereit abgebrochen Pin tool-change False | verspätete Quittung: kein_wechsel_offen
+[ 18.42] mdi {'zeile': 'T3 M6'} -> ok (0.1 ms)
+[ 18.82] MDI fordert T 3
+[ 18.84] wechsel_fertig {'werkzeug': 3} -> ok (0.0 ms)
+[ 18.94] fertig: bereit []
+[ 19.56] beendet nach 0.6 s, Exit 0

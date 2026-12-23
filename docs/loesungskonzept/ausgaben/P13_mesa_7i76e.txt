@@ -1,0 +1,11 @@
+[  0.02] ersetzte Treiberzeilen: 4 von 133
+[  0.97] 7i76e: Generat geladen, bereit nach 0.9 s, Zustand aus
+[ 14.96] bereit, referenziert
+[ 17.63] Vorschub wartet auf 'Drehzahl erreicht': True, danach fährt er: True; Spindelfreigabe True, Sollwert 12000 U/min
+[ 23.14] Störung am Antrieb Y: alle Achsen stehen nach 4 ms, 0.0 mm | Zustand aus gestoert ['joint 1 amplifier fault']
+[ 26.40] Watchdog der Karte: alle Achsen stehen nach 4 ms, 0.0 mm | Zustand aus gestoert ['motion stopped by enable input']
+[ 29.60] Pakete verloren: alle Achsen stehen nach 4 ms, 0.0 mm | Zustand aus gestoert ['motion stopped by enable input']
+[ 32.82] Draht am Endschalter Y ab: alle Achsen stehen nach 4 ms, 0.0 mm | Zustand aus gestoert ['joint 1 on limit switch error']
+[ 36.14] Draht an der Not-Aus-Rückmeldung ab: alle Achsen stehen nach 4 ms, 0.0 mm | Zustand not_aus gestoert []
+[ 47.11] Probelauf an der Karte: Z-Schritte während des Laufs 0.000000 mm, Ende beendet
+[ 47.73] beendet nach 0.6 s, Exit 0

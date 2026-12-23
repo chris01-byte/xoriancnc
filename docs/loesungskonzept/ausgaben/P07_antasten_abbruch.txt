@@ -1,0 +1,8 @@
+[  3.17] bereit, referenziert
+[ 13.27] OK     kein Werkstück im Suchweg: ['kein Kontakt innerhalb des Suchwegs'] (erwartet: kein Kontakt), Dauer 5.2 s, längste Statuslücke 40 ms
+[ 13.27]        danach: bereit
+[ 23.68] stopp  -> ok (0.1 ms)
+[ 23.82]        Abbruch: Stillstand nach 33 ms, 0.05 mm, Zustand bereit
+[ 36.51] OK     Taster schon ausgelöst: ['Taster ist schon ausgelöst'] (erwartet: schon ausgelöst), Dauer 1.1 s, längste Statuslücke 0 ms
+[ 39.28]        G90/G21 noch aktiv, Schritt möglich: ok
+[ 40.05] beendet nach 0.8 s, Exit 0
