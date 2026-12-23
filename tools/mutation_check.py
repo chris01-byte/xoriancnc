@@ -100,8 +100,56 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ausschalten bricht Bewegungen nicht ab",
         PROCESS,
-        ("            self._command.abort()\n        # Beides in einem Takt dauerte fast so lange"),
-        "            pass\n        # Beides in einem Takt dauerte fast so lange",
+        "            self._command.abort()\n        # SAFETY: Brake first.",
+        "            pass\n        # SAFETY: Brake first.",
+    ),
+    Mutation(
+        "Ausschalten schneidet die Bremsrampe ab",
+        PROCESS,
+        "        yield from self._wait_at_most(self._stands_still, _BRAKE_BEFORE_OFF_SECONDS)\n",
+        "        yield\n",
+    ),
+    Mutation(
+        "Ausschalten wartet beliebig lange auf den Stillstand",
+        PROCESS,
+        "_BRAKE_BEFORE_OFF_SECONDS = 0.5\n",
+        "_BRAKE_BEFORE_OFF_SECONDS = 1e9\n",
+    ),
+    Mutation(
+        "Ignoriert LinuxCNC das Ausschalten, bleibt die Freigabe",
+        PROCESS,
+        "            raise ControlFailedError(fault)\n        self._respond(identifier, None)\n",
+        "            raise _SequenceError(fault)\n        self._respond(identifier, None)\n",
+    ),
+    Mutation(
+        "Ein früherer Not-Aus beendet das nächste Einschalten",
+        PROCESS,
+        "            self._estop_opened_at = None\n            return\n",
+        "            return\n",
+    ),
+    Mutation(
+        "Echos werden nie wieder auf null gezählt",
+        PROCESS,
+        "            self._last_echo, self._beats_without_echo = echo, 0\n",
+        "            self._last_echo = echo\n",
+    ),
+    Mutation(
+        "LinuxCNC fragt den Not-Aus zu selten ab",
+        CONFIGURATION,
+        'for it several times.",\n        "CYCLE_TIME = 0.010",\n',
+        'for it several times.",\n        "CYCLE_TIME = 0.100",\n',
+    ),
+    Mutation(
+        "Totes Startskript bleibt unbemerkt",
+        CONTROL,
+        "            if self._require_process().poll() is not None:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Fehler beim Bekanntgeben der Werkzeugtabelle verwaist LinuxCNC",
+        APP,
+        "            session.commands.announce_tool_table()\n        except Exception:\n",
+        "            session.commands.announce_tool_table()\n        except ArithmeticError:\n",
     ),
     Mutation(
         "Ausschalten hängt davon ab, dass der Status lesbar ist",
@@ -140,8 +188,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Abbruch und Ausschalten in einem Takt",
         PROCESS,
-        "wie das Lebenszeichen ausbleiben darf.\n        yield\n",
-        "wie das Lebenszeichen ausbleiben darf.\n",
+        "        yield from self._wait_at_most(self._stands_still, _BRAKE_BEFORE_OFF_SECONDS)\n",
+        "",
     ),
     Mutation(
         "Ausfall und Ausschalten vergessen Programm und Jogs nicht",

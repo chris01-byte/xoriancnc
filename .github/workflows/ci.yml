@@ -83,7 +83,7 @@ jobs:
             selection: >-
               --ignore=tests/test_hal_models.py
               -k "not milestone_4 and not milestone_5"
-            minimum: 34
+            minimum: 36
           - name: noch rot
             platform-tests: false
             # Meilenstein 4 wird mit LP-3 grün, Meilenstein 5 mit LP-6.
