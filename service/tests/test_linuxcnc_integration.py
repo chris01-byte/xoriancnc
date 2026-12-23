@@ -57,8 +57,9 @@ async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
     profile = load_profile(repository_root / "profiles" / "sim.toml")
     runtime = SimulatorRuntime(profile, runtime_directory=tmp_path / "runtime")
     commands = MachineCommandService(runtime, profile, continuous_jog_timeout_seconds=2.0)
+    # Wie im Betrieb: Erst der Command-Service macht aus dem Rohstatus einen vertragsgemäßen.
     server = StatusWebSocketServer(
-        runtime,
+        commands,
         ApiSchemaValidator(),
         command_handler=commands,
         host="127.0.0.1",
@@ -91,10 +92,13 @@ async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
                 "jog.increment",
                 {"axis": "x", "direction": "plus", "distance_mm": 10.0, "velocity_mm_min": 500.0},
             )
+            # Erst am Ziel und im Leerlauf ist das nächste Kommando überhaupt zulässig.
             state = await _wait_for_state(
                 websocket,
                 state,
-                lambda status: _machine_x(status) >= before_x + 9.0,
+                lambda status: (
+                    abs(_machine_x(status) - before_x - 10.0) < 0.001 and status["busy"] is False
+                ),
             )
 
             await _send_accepted(websocket, state, "mdi", "mdi.execute", {"line": "G0 X10"})
