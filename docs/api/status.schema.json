@@ -20,7 +20,8 @@
         "required": [
           "machine_state", "mode", "busy", "homed", "position", "active_wcs",
           "tool", "overrides", "spindle", "program", "preview_revision", "active_gcodes",
-          "active_mcodes", "feed_rate_set", "io", "link", "unavailable_functions", "access"
+          "active_mcodes", "feed_rate_set", "io", "link", "release", "profile_activation",
+          "unavailable_functions", "access"
         ]
       }
     }
@@ -159,15 +160,27 @@
         },
         "link": {
           "type": "object",
-          "description": "Verbindungszustand für Diagnosezwecke, niemals eine Freigabe für Bewegung.",
+          "description": "Verbindungszustand für Diagnosezwecke, niemals eine Freigabe für Bewegung. Solange linuxcnc nicht connected ist, sind alle Maschinenwerte dieses Status Platzhalter: Die UI zeigt sie nicht an.",
           "properties": {
             "service": { "enum": ["connected", "disconnected"] },
-            "linuxcnc": { "enum": ["connected", "disconnected", "error"] },
+            "linuxcnc": { "$ref": "common.schema.json#/$defs/control_state" },
+            "linuxcnc_failure": {
+              "description": "Ursache, wenn linuxcnc failed ist, sonst null.",
+              "anyOf": [{ "$ref": "#/$defs/control_failure" }, { "type": "null" }]
+            },
             "hostmot2": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] },
             "modbus": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] }
           },
-          "required": ["service", "linuxcnc", "hostmot2", "modbus"],
-          "additionalProperties": false
+          "required": ["service", "linuxcnc", "linuxcnc_failure", "hostmot2", "modbus"],
+          "additionalProperties": false,
+          "if": { "properties": { "linuxcnc": { "const": "failed" } } },
+          "then": { "properties": { "linuxcnc_failure": { "type": "object" } } },
+          "else": { "properties": { "linuxcnc_failure": { "type": "null" } } }
+        },
+        "release": { "$ref": "common.schema.json#/$defs/release" },
+        "profile_activation": {
+          "description": "Letzte Profilaktivierung seit dem Dienststart; null ohne Aktivierung.",
+          "anyOf": [{ "$ref": "#/$defs/profile_activation" }, { "type": "null" }]
         },
         "unavailable_functions": {
           "type": "array",
@@ -186,6 +199,40 @@
           "additionalProperties": false
         }
       },
+      "additionalProperties": false
+    },
+    "control_failure": {
+      "type": "object",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Ein deutscher Satz für den Bediener, etwa „milltask hat sich beendet.“"
+        },
+        "output": {
+          "type": "array",
+          "items": { "type": "string" },
+          "maxItems": 20,
+          "description": "Die letzten Zeilen, die LinuxCNC ausgegeben hat, älteste zuerst."
+        }
+      },
+      "required": ["cause", "output"],
+      "additionalProperties": false
+    },
+    "profile_activation": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "profile-management.schema.json#/$defs/profile_name" },
+        "state": {
+          "enum": ["starting", "ready", "rolled_back", "failed"],
+          "description": "starting = wird gestartet; ready = Profil ist aktiv; rolled_back = gescheitert, das vorherige Profil läuft wieder; failed = gescheitert, keine Steuerung aktiv."
+        },
+        "message": {
+          "type": ["string", "null"],
+          "description": "Ursache auf Deutsch, wenn die Aktivierung nicht wie gewünscht endete, sonst null."
+        }
+      },
+      "required": ["name", "state", "message"],
       "additionalProperties": false
     },
     "axis_limit_states": {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -59,6 +60,10 @@ def test_activation_blocker_rejects_enabled_machine_and_running_program() -> Non
         "busy",
         "Aktivierung ist während eines laufenden oder pausierten Programms unzulässig.",
     )
+    control.state = machine_state(machine_power_state="off")
+    assert _activation_blocker(control.snapshot()) is None
+    blocker = _activation_blocker(control.snapshot(), in_transition=True)
+    assert blocker is not None and blocker[0] == "busy"
 
 
 def test_active_profile_cannot_be_overwritten_as_a_draft(
@@ -136,32 +141,23 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             activator.result = ProfileActivationResult(
                 name="new-sim",
                 status="rejected",
-                active=False,
-                restarted=False,
-                rollback=True,
-                reason="internal_error",
-                message="Generierung fehlgeschlagen; aktives Profil wiederhergestellt.",
+                reason="wrong_mode",
+                message="Aktivierung ist nur bei ausgeschalteter Maschine zulässig.",
             )
             rejected = await session.post(f"{base_url}/new-sim/activate")
             rejected_document = await rejected.json()
             assert rejected.status == 409
             ApiSchemaValidator().validate_profile_activation(rejected_document)
-            assert rejected_document["rollback"] is True
-            assert manager.descriptor("sim").active is True
+            assert rejected_document["reason"] == "wrong_mode"
 
-            activator.result = ProfileActivationResult(
-                name="new-sim",
-                status="accepted",
-                active=True,
-                restarted=True,
-                rollback=False,
-                message="Profil aktiviert.",
-            )
+            activator.result = ProfileActivationResult(name="new-sim", status="accepted")
             accepted = await session.post(f"{base_url}/new-sim/activate")
             accepted_document = await accepted.json()
-            assert accepted.status == 200
+            assert accepted.status == 202
             ApiSchemaValidator().validate_profile_activation(accepted_document)
-            assert accepted_document["active"] is True
+            # Aktiv ist ein Profil erst, wenn die Steuerung damit wirklich läuft.
+            assert manager.descriptor("sim").active is True
+            activator.on_ready()
             assert manager.descriptor("new-sim").active is True
     finally:
         await server.close()
@@ -175,15 +171,12 @@ def _manager(repository_root: Path, tmp_path: Path, activator: _Activator) -> Pr
 
 class _Activator:
     def __init__(self) -> None:
-        self.result = ProfileActivationResult(
-            name="sim",
-            status="accepted",
-            active=True,
-            restarted=True,
-            rollback=False,
-        )
-        self.calls: list[str] = []
+        self.result = ProfileActivationResult(name="sim", status="accepted")
+        self.on_ready: Callable[[], object] = lambda: None
 
-    async def activate_profile(self, profile: MachineProfile) -> ProfileActivationResult:
-        self.calls.append(profile.runtime_name)
+    def activate_profile(
+        self, name: str, profile: MachineProfile, on_ready: Callable[[], object]
+    ) -> ProfileActivationResult:
+        assert name == profile.runtime_name or name == "new-sim"
+        self.on_ready = on_ready
         return self.result

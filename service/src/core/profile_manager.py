@@ -10,7 +10,7 @@ import stat
 import tempfile
 import tomllib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
@@ -91,26 +91,16 @@ class ProfileValidationResult:
 
 @dataclass(frozen=True)
 class ProfileActivationResult:
-    """Antwort einer kontrollierten Laufzeitaktivierung."""
+    """Antwort auf den Auftrag zur Aktivierung. Das Ergebnis folgt im Status."""
 
     name: str
     status: Literal["accepted", "rejected"]
-    active: bool
-    restarted: bool
-    rollback: bool
     reason: str | None = None
     message: str | None = None
 
     def as_document(self) -> dict[str, object]:
-        """Liefere die vertragliche Aktivierungsantwort."""
-        document: dict[str, object] = {
-            "v": 1,
-            "name": self.name,
-            "status": self.status,
-            "active": self.active,
-            "restarted": self.restarted,
-            "rollback": self.rollback,
-        }
+        """Liefere die vertragliche Antwort."""
+        document: dict[str, object] = {"v": 1, "name": self.name, "status": self.status}
         if self.reason is not None:
             document["reason"] = self.reason
         if self.message is not None:
@@ -119,10 +109,15 @@ class ProfileActivationResult:
 
 
 class ProfileActivator(Protocol):
-    """Startet eine bereits vollständig geprüfte Profilaufnahme kontrolliert."""
+    """Wechselt die laufende Steuerung im Hintergrund auf ein geprüftes Profil."""
 
-    async def activate_profile(self, profile: MachineProfile) -> ProfileActivationResult:
-        """Aktiviere das Profil oder liefere eine sichere Ablehnung zurück."""
+    def activate_profile(
+        self, name: str, profile: MachineProfile, on_ready: Callable[[], object]
+    ) -> ProfileActivationResult:
+        """Beginne den Wechsel oder lehne ihn ab.
+
+        ``on_ready`` wird genau dann aufgerufen, wenn die Steuerung mit dem Profil bereit ist.
+        """
 
 
 @dataclass(frozen=True)
@@ -395,36 +390,24 @@ class ProfileManager:
             return ProfileValidationResult(name=name, errors=_issues_from_error(str(error)))
         return ProfileValidationResult(name=name, errors=())
 
-    async def activate(self, name: str) -> ProfileActivationResult:
-        """Aktiviere nur ein vollständiges Profil und aktualisiere Metadaten erst bei Erfolg."""
-        validation = self.validate(name)
-        if not validation.valid:
-            return ProfileActivationResult(
-                name=name,
-                status="rejected",
-                active=False,
-                restarted=False,
-                rollback=False,
-                reason="profile_invalid",
-                message="Das Maschinenprofil ist noch nicht vollständig validiert.",
-            )
+    def activate(self, name: str) -> ProfileActivationResult:
+        """Beginne den Wechsel auf ein vollständiges Profil.
+
+        Als aktiv gilt es erst, wenn die Steuerung damit wirklich läuft.
+        """
+        path = self._store.path_for(name)
         try:
-            profile = load_profile(self._store.path_for(name))
+            profile = load_profile(path)
         except ProfileValidationError:
             return ProfileActivationResult(
                 name=name,
                 status="rejected",
-                active=False,
-                restarted=False,
-                rollback=False,
                 reason="profile_invalid",
                 message="Das Maschinenprofil ist noch nicht vollständig validiert.",
             )
-        result = await self._activator.activate_profile(profile)
-        if result.status == "accepted":
-            self._store.mark_active(name)
-            return replace(result, active=True, rollback=False)
-        return result
+        return self._activator.activate_profile(
+            name, profile, lambda: self._store.mark_active(name)
+        )
 
     def detect(self, name: str) -> ControllerDetection:
         """Führe die lesende Aktion ``controller.detect`` für einen Entwurf aus."""

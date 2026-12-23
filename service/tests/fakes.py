@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from core.state_machine import AxisName, MachineState
+from core.machine.control import ControlFailure
+from core.state_machine import AxisName, ControlState, MachineState
 
 
 class FakeMachineControl:
@@ -13,6 +14,9 @@ class FakeMachineControl:
 
     def __init__(self, state: MachineState | None = None) -> None:
         self.state = state or machine_state()
+        self.control_state: ControlState = "connected"
+        self.control_failure: ControlFailure | None = None
+        self.control_events: list[dict[str, str]] = []
         self.calls: list[tuple[object, ...]] = []
         self.errors: list[str] = []
         self.failing_operations: set[str] = set()
@@ -102,11 +106,30 @@ class FakeMachineControl:
             },
             "link": {
                 "service": "connected",
-                "linuxcnc": "connected",
+                "linuxcnc": self.control_state,
+                "linuxcnc_failure": (
+                    {
+                        "cause": self.control_failure.cause,
+                        "output": list(self.control_failure.output),
+                    }
+                    if self.control_failure is not None
+                    else None
+                ),
                 "hostmot2": "sim",
                 "modbus": "sim",
             },
+            "release": {
+                "granted": state.machine_state == "on",
+                "heartbeat": self.control_state == "connected",
+                "card": None,
+                "drives": None,
+                "estop_chain": state.machine_state != "estop",
+            },
         }
+
+    def drain_control_events(self) -> list[dict[str, str]]:
+        events, self.control_events = self.control_events, []
+        return events
 
     def enable(self) -> None:
         self._record("enable")
@@ -207,6 +230,8 @@ class FakeMachineControl:
         self.state = replace(self.state, busy=True, program_state="running")
 
     def drain_error_messages(self) -> list[str]:
+        if "drain_error_messages" in self.failing_operations:
+            raise RuntimeError("forced failure in drain_error_messages")
         messages = list(self.errors)
         self.errors.clear()
         return messages

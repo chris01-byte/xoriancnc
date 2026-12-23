@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import signal
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -15,11 +17,13 @@ from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
 from core.commands import MachineCommandService, ProgramDefinition
+from core.machine.supervision import running_instances
 from core.preview import PreviewService
 from core.profile_manager import ProfileManager, ProfileStore
 from core.program_store import ProgramNotFoundError, ProgramStore
 from core.simulator import SimulatorRuntime, linuxcnc_available
 from core.tool_table import ToolTableStore
+from tests.hal.rig import LONG_PROGRAM
 from xoriand.app import RuntimeSupervisor
 
 
@@ -46,11 +50,20 @@ def test_linuxcnc_milestone_5_two_tool_program(repository_root: Path, tmp_path: 
 
 @pytest.mark.linuxcnc
 @pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
-def test_linuxcnc_milestone_9_profile_activation_restarts_the_stream(
+def test_linuxcnc_milestone_9_profile_activation_restarts_the_control(
     repository_root: Path, tmp_path: Path
 ) -> None:
-    """Simulator: Profil aktivieren trennt den Stream und liefert danach wieder Status."""
+    """Simulator: Profil aktivieren startet LinuxCNC neu, der Service antwortet durchgehend."""
     asyncio.run(_run_profile_activation_restart(repository_root, tmp_path))
+
+
+@pytest.mark.linuxcnc
+@pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
+def test_linuxcnc_failure_is_visible_within_a_second_and_restartable(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Abnahme zu B-09: Ausfall im Programmlauf sehen, nichts vortäuschen, neu starten."""
+    asyncio.run(_run_failure_and_restart(repository_root, tmp_path))
 
 
 async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
@@ -282,46 +295,114 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
         runtime.stop()
 
 
-async def _run_profile_activation_restart(repository_root: Path, tmp_path: Path) -> None:
-    profile = load_profile(repository_root / "profiles" / "sim.toml")
+def _supervised_server(
+    repository_root: Path, tmp_path: Path
+) -> tuple[RuntimeSupervisor, StatusWebSocketServer, ProgramStore]:
+    """Baue den Service so zusammen, wie ``xoriand`` es tut."""
     profile_store = ProfileStore(tmp_path / "profiles")
     profile_store.initialize(repository_root / "profiles" / "sim.toml")
     program_store = ProgramStore(tmp_path / "programs")
     supervisor = RuntimeSupervisor(
-        profile,
+        load_profile(repository_root / "profiles" / "sim.toml"),
         continuous_jog_timeout_seconds=2.0,
         runtime_directory=tmp_path / "runtime",
         program_store=program_store,
         preview_service=PreviewService(schema_validator=ApiSchemaValidator()),
     )
-    manager = ProfileManager(profile_store, supervisor)
     server = StatusWebSocketServer(
         supervisor,
         ApiSchemaValidator(),
         command_handler=supervisor,
-        profile_manager=manager,
+        profile_manager=ProfileManager(profile_store, supervisor),
         host="127.0.0.1",
         port=0,
         rate_hz=10.0,
     )
-    supervisor.set_reconnect_callback(server.reconnect_clients)
-    supervisor.start()
+    return supervisor, server, program_store
+
+
+async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> None:
+    supervisor, server, program_store = _supervised_server(repository_root, tmp_path)
+    program_store.put("long.ngc", LONG_PROGRAM)
     try:
         await server.start()
-        websocket_url = f"ws://127.0.0.1:{server.bound_port}/ws"
-        async with connect(websocket_url) as websocket:
-            await _receive_status(websocket, {})
-            async with ClientSession() as session:
-                response = await session.post(
-                    f"http://127.0.0.1:{server.bound_port}/api/v1/profiles/sim/activate"
-                )
-                document = await response.json()
-            assert response.status == 200
+        supervisor.start()
+        base = f"127.0.0.1:{server.bound_port}"
+        async with ClientSession() as session, connect(f"ws://{base}/ws") as websocket:
+            state = await _wait_for_state(
+                websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
+            )
+            await _send_accepted(websocket, state, "enable", "machine.enable", {})
+            await _wait_for_state(websocket, state, lambda s: s["machine_state"] == "on")
+            await _send_accepted(websocket, state, "home", "axis.home", {"axis": "all"})
+            await _wait_for_state(
+                websocket,
+                state,
+                lambda status: all(status["homed"].values()),  # type: ignore[union-attr]
+                timeout_seconds=30.0,
+            )
+            await _send_accepted(websocket, state, "load", "program.load", {"name": "long.ngc"})
+            await _send_accepted(websocket, state, "start", "program.start", {"dry_run": False})
+            await _wait_for_state(websocket, state, lambda s: _machine_x(s) > 30.0)
+
+            (milltask,) = running_instances()
+            died = asyncio.get_running_loop().time()
+            os.kill(milltask, signal.SIGKILL)
+            event = await _wait_for_event(
+                websocket, "control_failed", timeout_seconds=2.0, state=state
+            )
+            assert event["message"] == "milltask hat sich beendet."
+            while _control(state) != "failed":
+                await _receive_status(websocket, state)
+            assert asyncio.get_running_loop().time() - died < 1.0
+
+            health = await session.get(f"http://{base}/api/v1/health")
+            assert health.status == 503
+            assert (await health.json())["cause"] == "milltask hat sich beendet."
+            for action in ("program.stop", "machine.disable"):
+                rejected = await _send(websocket, state, action, action, {})
+                assert rejected["reason"] == "control_failed"
+
+            await _send_accepted(websocket, state, "restart", "control.restart", {})
+            await _wait_for_state(
+                websocket, state, lambda s: _control(s) == "connected", timeout_seconds=25.0
+            )
+            assert state["machine_state"] == "estop"
+            assert not any(state["homed"].values())  # type: ignore[union-attr]
+            assert _program_state(state) == "none"
+            await _send_accepted(websocket, state, "enable-2", "machine.enable", {})
+            await _wait_for_state(websocket, state, lambda s: s["machine_state"] == "on")
+    finally:
+        await server.close()
+
+
+async def _run_profile_activation_restart(repository_root: Path, tmp_path: Path) -> None:
+    supervisor, server, _program_store = _supervised_server(repository_root, tmp_path)
+    try:
+        await server.start()
+        supervisor.start()
+        base = f"127.0.0.1:{server.bound_port}"
+        async with ClientSession() as session, connect(f"ws://{base}/ws") as websocket:
+            state = await _wait_for_state(
+                websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
+            )
+            response = await session.post(f"http://{base}/api/v1/profiles/sim/activate")
+            assert response.status == 202
+            document = await response.json()
             ApiSchemaValidator().validate_profile_activation(document)
-            assert document["restarted"] is True
-        async with connect(websocket_url) as restarted_websocket:
-            state = await _receive_status(restarted_websocket, {})
-            assert state["link"]["linuxcnc"] == "connected"  # type: ignore[index]
+
+            # Health antwortet während des ganzen Wechsels, auf derselben Verbindung.
+            health: set[int] = set()
+            while (await _receive_status(websocket, state))["profile_activation"] != {
+                "name": "sim",
+                "state": "ready",
+                "message": None,
+            }:
+                answer = await session.get(f"http://{base}/api/v1/health")
+                health.add(answer.status)
+            assert health == {503}
+            assert _control(state) == "connected"
+            assert (await session.get(f"http://{base}/api/v1/health")).status == 200
     finally:
         await server.close()
 
@@ -333,6 +414,17 @@ async def _send_accepted(
     action: str,
     params: dict[str, object],
 ) -> None:
+    response = await _send(websocket, state, command_id, action, params)
+    assert response["status"] == "accepted", response
+
+
+async def _send(
+    websocket: ClientConnection,
+    state: dict[str, object],
+    command_id: str,
+    action: str,
+    params: dict[str, object],
+) -> dict[str, object]:
     await websocket.send(
         json.dumps(
             {"v": 1, "type": "command", "id": command_id, "action": action, "params": params}
@@ -347,8 +439,7 @@ async def _send_accepted(
             raise AssertionError(f"LinuxCNC error event: {message['message']}")
         if message["type"] == "command.response" and message["id"] == command_id:
             ApiSchemaValidator().validate_command_response(message)
-            assert message["status"] == "accepted", message
-            return
+            return message
 
 
 async def _wait_for_state(
@@ -408,6 +499,11 @@ def _apply_status(state: dict[str, object], message: Mapping[str, object]) -> No
     state.update(data)
 
 
+def _control(state: Mapping[str, object]) -> object:
+    link = state["link"]
+    return link["linuxcnc"] if isinstance(link, Mapping) else None
+
+
 def _machine_x(state: Mapping[str, object]) -> float:
     position = state["position"]
     if not isinstance(position, Mapping):
@@ -423,7 +519,9 @@ async def _wait_for_event(
     name: str,
     *,
     timeout_seconds: float,
+    state: dict[str, object] | None = None,
 ) -> dict[str, object]:
+    """Warte auf ein Ereignis. ``state`` übernimmt die Statusänderungen, die vorher kommen."""
     deadline = asyncio.get_running_loop().time() + timeout_seconds
     while asyncio.get_running_loop().time() < deadline:
         message = await _receive_json(
@@ -431,6 +529,8 @@ async def _wait_for_event(
         )
         if message.get("type") == "event" and message.get("name") == name:
             return message
+        if message.get("type") == "status" and state is not None:
+            _apply_status(state, message)
     raise AssertionError(f"Timed out waiting for event {name}.")
 
 
@@ -479,13 +579,14 @@ def _tool(
     }
 
 
+# Z bleibt auch mit Werkzeuglänge (20 und 30 mm) unter dem oberen Ende des Verfahrwegs.
 _TWO_TOOL_PROGRAM = """G21
 G90
 T1 M6
 G43 H1
-G0 X10 Y10 Z5
+G0 X10 Y10 Z-50
 T2 M6
 G43 H2
-G0 X20 Y10 Z5
+G0 X20 Y10 Z-50
 M2
 """

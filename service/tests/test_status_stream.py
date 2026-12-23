@@ -11,6 +11,7 @@ from websockets.exceptions import ConnectionClosedError
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
+from core.machine.control import NO_RELEASE
 
 
 class ChangingStatusSource:
@@ -77,10 +78,13 @@ class ChangingStatusSource:
             "link": {
                 "service": "connected",
                 "linuxcnc": "connected",
+                "linuxcnc_failure": None,
                 "hostmot2": "sim",
                 "modbus": "sim",
             },
             "unavailable_functions": [],
+            "release": dict(NO_RELEASE),
+            "profile_activation": None,
         }
 
 

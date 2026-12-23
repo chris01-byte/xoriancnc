@@ -11,6 +11,7 @@ from yarl import URL
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.commands import ProgramWriteBlockedError
+from core.machine.control import NO_RELEASE
 from core.preview import PreviewError
 from core.program_store import ProgramStore
 
@@ -313,10 +314,13 @@ class _StaticStatusSource:
             "link": {
                 "service": "connected",
                 "linuxcnc": "connected",
+                "linuxcnc_failure": None,
                 "hostmot2": "sim",
                 "modbus": "sim",
             },
             "unavailable_functions": [],
+            "release": dict(NO_RELEASE),
+            "profile_activation": None,
         }
 
 

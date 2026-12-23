@@ -1,0 +1,324 @@
+"""Start, Neustart und Profilwechsel im Hintergrund, mit nachgebildetem LinuxCNC."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Coroutine
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from aiohttp import ClientSession
+
+from api.schemas import ApiSchemaValidator
+from api.status_stream import StatusWebSocketServer
+from config.profile import load_profile
+from core.operation_log import LOGGER_NAME
+from core.preview import PreviewService
+from core.profile_manager import ProfileManager, ProfileStore
+from core.program_store import ProgramStore
+from core.simulator import SimulatorRuntime
+from tests.hal import fake_linuxcnc
+from xoriand.app import RuntimeSupervisor
+
+
+class Plant:
+    """Service samt HTTP-Server über einem nachgebildeten LinuxCNC."""
+
+    def __init__(self, repository_root: Path, directory: Path) -> None:
+        self.fake = directory / "fake"
+        validator = ApiSchemaValidator()
+        self.store = ProfileStore(directory / "profiles")
+        self.store.initialize(repository_root / "profiles" / "sim.toml")
+        self.supervisor = RuntimeSupervisor(
+            load_profile(repository_root / "profiles" / "sim.toml"),
+            continuous_jog_timeout_seconds=1.0,
+            runtime_directory=directory / "runtime" / "sim",
+            program_store=ProgramStore(directory / "programs"),
+            preview_service=PreviewService(schema_validator=validator),
+        )
+        self.manager = ProfileManager(self.store, self.supervisor)
+        self.server = StatusWebSocketServer(
+            self.supervisor,
+            validator,
+            command_handler=self.supervisor,
+            profile_manager=self.manager,
+            preview_provider=self.supervisor.preview,
+            host="127.0.0.1",
+            port=0,
+        )
+        self.status = self.supervisor.snapshot
+
+    def add_profile(self, name: str) -> None:
+        text = self.store.read("sim")
+        self.store.put(name, text.replace('name = "Simulator"', f'name = "{name}"'))
+
+    async def command(self, action: str) -> dict[str, object]:
+        command = {"v": 1, "type": "command", "id": action, "action": action, "params": {}}
+        response = await self.supervisor.execute(command, "client")
+        ApiSchemaValidator().validate_command_response(response)
+        return response
+
+    async def until(self, condition: Callable[[dict], bool], seconds: float = 5.0) -> dict:
+        """Warte auf einen Status. Jeder unterwegs muss den Vertrag erfüllen."""
+        validator = ApiSchemaValidator()
+        for _ in range(int(seconds / 0.01)):
+            status = self.status()
+            document = {**status, "access": {"role": "operator", "lan_enabled": False}}
+            validator.validate_status(
+                {"v": 1, "type": "status", "seq": 0, "full": True, "data": document}
+            )
+            if condition(status):
+                return status
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"Zustand nicht erreicht: {status['link']}")
+
+
+@pytest.fixture
+def run(
+    repository_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    no_other_linuxcnc: None,
+) -> Callable[[Callable[[Plant], Coroutine[object, object, None]], str], None]:
+    """Führe einen Testablauf mit laufendem Service aus und beende ihn danach geordnet."""
+    executable = fake_linuxcnc.install(tmp_path / "fake")
+    original = SimulatorRuntime.__init__
+
+    def with_fake(self: SimulatorRuntime, *arguments: object, **options: object) -> None:
+        original(self, *arguments, **{**options, "executable": executable})  # type: ignore[arg-type]
+
+    monkeypatch.setattr(SimulatorRuntime, "__init__", with_fake)
+    monkeypatch.setattr("core.simulator._load_linuxcnc_interface", _interface)
+
+    def execute(
+        scenario: Callable[[Plant], Coroutine[object, object, None]],
+        first_start: str = fake_linuxcnc.SERVE,
+    ) -> None:
+        async def main() -> None:
+            fake_linuxcnc.play(tmp_path / "fake", first_start)
+            plant = Plant(repository_root, tmp_path)
+            await plant.server.start()
+            try:
+                plant.supervisor.start()
+                await scenario(plant)
+            finally:
+                await plant.server.close()
+
+        asyncio.run(main())
+
+    return execute
+
+
+def test_the_service_answers_while_the_control_is_starting(run) -> None:  # type: ignore[no-untyped-def]
+    """Der Status zeigt starting, dann connected. Kommandos nennen den Grund der Ablehnung."""
+
+    async def scenario(plant: Plant) -> None:
+        assert plant.status()["link"]["linuxcnc"] == "starting"
+        response = await plant.command("machine.enable")
+        assert (response["status"], response["reason"]) == ("rejected", "control_starting")
+        assert (await plant.command("control.restart"))["reason"] == "busy"
+
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert (await plant.command("machine.enable"))["status"] == "accepted"
+        assert (await plant.command("control.restart"))["reason"] == "wrong_mode"
+
+    run(scenario, "wait 0.3\nready\nserve")
+
+
+def test_a_failure_rejects_every_command_until_the_restart(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Stopp meldet nach einem Ausfall einen Fehler statt „angenommen" (B-09)."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        status = await plant.until(lambda status: status["link"]["linuxcnc"] == "failed", 1.0)
+        assert status["link"]["linuxcnc_failure"]["cause"] == "milltask hat sich beendet."
+        assert status["machine_state"] == "off"
+        for action in ("program.stop", "machine.disable", "machine.enable"):
+            response = await plant.command(action)
+            assert (response["status"], response["reason"]) == ("rejected", "control_failed")
+            assert "milltask hat sich beendet." in str(response["message"])
+            assert "Not-Aus" in str(response["message"])
+        # Was der Service allein weiß, geht weiter.
+        assert (await plant.command("tool.table.get"))["status"] == "accepted"
+        assert [event["name"] for event in plant.supervisor.drain_events()] == ["control_failed"]
+
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        assert plant.status()["link"]["linuxcnc"] == "starting"
+        status = await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert status["link"]["linuxcnc_failure"] is None
+
+    run(scenario, "ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
+
+
+def test_state_changes_and_activations_reach_the_log(run, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Der API-Server fragt zehnmal je Sekunde nach Ereignissen. Dabei fallen Wechsel auf."""
+    caplog.set_level("INFO", logger=LOGGER_NAME)
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        await asyncio.sleep(0.15)
+        fake_linuxcnc.play(plant.fake, "wait 0.3\nready\nserve")
+        plant.manager.activate("neu")
+        await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
+        await asyncio.sleep(0.15)
+
+    run(scenario)
+
+    texts = [entry.getMessage() for entry in caplog.records]
+    assert "Steuerung: startet → bereit" in texts
+    assert "Steuerung: bereit → startet" in texts
+    assert texts.index("Profil neu wird aktiviert.") < texts.index("Profil neu ist aktiv.")
+    # Platzhalter einer startenden Steuerung sind keine Zustandswechsel der Maschine.
+    assert not any(text.startswith("Maschine:") for text in texts)
+
+
+def test_health_answers_during_a_failing_start(run) -> None:  # type: ignore[no-untyped-def]
+    """Health nennt die Ursache. Der Service bleibt da, statt sich zu beenden (B-24)."""
+
+    async def scenario(plant: Plant) -> None:
+        url = f"http://127.0.0.1:{plant.server.bound_port}/api/v1/health"
+        async with ClientSession() as session:
+            assert (await session.get(url)).status == 503
+            await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
+            response = await session.get(url)
+            document = await response.json()
+        assert response.status == 503
+        assert document["cause"].startswith("LinuxCNC hat sich beim Start beendet")
+
+    run(scenario, "broken")
+
+
+def test_activation_runs_in_the_background_and_marks_the_profile(run) -> None:  # type: ignore[no-untyped-def]
+    """Der Auftrag ist sofort beantwortet, aktiv ist das Profil erst nach dem Start."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        assert plant.manager.activate("neu").reason == "busy"  # die Steuerung startet noch
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert plant.status()["profile_activation"] is None
+
+        assert plant.manager.activate("neu").status == "accepted"
+
+        assert plant.status()["profile_activation"]["state"] == "starting"
+        assert plant.store.active_name() == "sim"
+        assert plant.manager.activate("neu").reason == "busy"
+        status = await plant.until(
+            lambda status: status["profile_activation"]["state"] != "starting"
+        )
+        assert status["profile_activation"] == {"name": "neu", "state": "ready", "message": None}
+        assert status["link"]["linuxcnc"] == "connected"
+        assert plant.store.active_name() == "neu"
+        assert len([call for call in fake_linuxcnc.calls(plant.fake) if "start" in call]) == 2
+
+    run(scenario)
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_a_failed_activation_reports_what_is_running_now(run, recovers: bool) -> None:  # type: ignore[no-untyped-def]
+    """Beide Fälle bekommen einen zutreffenden Text, Health antwortet durchgehend (B-55)."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        # Der erste neue Lauf scheitert, der Rückfall je nach Testfall auch.
+        fake_linuxcnc.play(plant.fake, "wait 0.2\nfail Pin fehlt.\nexit 3")
+        assert plant.manager.activate("neu").status == "accepted"
+        url = f"http://127.0.0.1:{plant.server.bound_port}/api/v1/health"
+        async with ClientSession() as session:
+            while len(_starts(plant)) < 2:
+                assert (await asyncio.wait_for(session.get(url), 0.5)).status in {200, 503}
+                await asyncio.sleep(0.02)
+        if recovers:
+            fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+
+        status = await plant.until(
+            lambda status: status["profile_activation"]["state"] != "starting"
+        )
+
+        assert status["profile_activation"] == {
+            "name": "neu",
+            "state": "rolled_back" if recovers else "failed",
+            "message": "Pin fehlt.",
+        }
+        assert status["link"]["linuxcnc"] == ("connected" if recovers else "failed")
+        assert plant.store.active_name() == "sim"
+        assert len(_starts(plant)) == 3
+
+    run(scenario)
+
+
+@pytest.mark.parametrize("place", ["attach", "session"])
+def test_an_unexpected_error_never_leaves_the_control_starting(
+    run, monkeypatch, place: str
+) -> None:  # type: ignore[no-untyped-def]
+    """Auch ein Fehler, mit dem niemand rechnet, endet in einem ehrlichen Zustand."""
+
+    class LinuxCncError(Exception):
+        """Entspricht ``linuxcnc.error``, einem eigenen Fehlertyp des Moduls."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+
+        def fail(*_: object) -> None:
+            raise LinuxCncError("emcStatusBuffer invalid")
+
+        if place == "attach":
+            monkeypatch.setattr("core.simulator._interface_object", fail)
+        else:
+            fake_linuxcnc.play(plant.fake, "wait 0.1\nfail Pin fehlt.\nexit 3")
+        assert plant.manager.activate("neu").status == "accepted"
+        if place == "session":
+            monkeypatch.setattr(plant.supervisor, "_new_session", fail)
+
+        status = await plant.until(
+            lambda status: status["profile_activation"]["state"] != "starting"
+        )
+        assert status["profile_activation"]["state"] == "failed"
+        assert status["link"]["linuxcnc"] == "failed"
+
+    run(scenario)
+
+
+def test_the_service_can_end_in_the_middle_of_a_transition(run) -> None:  # type: ignore[no-untyped-def]
+    """Beim Beenden läuft nichts weiter und nichts Neues an."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        fake_linuxcnc.play(plant.fake, "wait 0.2\nready\nserve")
+        plant.manager.activate("neu")
+        while len(_starts(plant)) < 2:
+            await asyncio.sleep(0.01)
+
+        await plant.supervisor.close()
+
+        assert len(_starts(plant)) == 2
+        assert plant.status()["link"]["linuxcnc"] == "failed"
+
+    run(scenario)
+
+
+def _starts(plant: Plant) -> list[str]:
+    return [call for call in fake_linuxcnc.calls(plant.fake) if call.startswith("start ")]
+
+
+def _interface() -> SimpleNamespace:
+    """Das Python-Modul von LinuxCNC mit einer Maschine im Leerlauf."""
+    stat = SimpleNamespace(poll=lambda: None, task_state=1, g5x_index=1, interp_state=1)
+    return SimpleNamespace(
+        stat=lambda: stat,
+        command=SimpleNamespace,
+        error_channel=lambda: SimpleNamespace(poll=lambda: None),
+        STATE_ESTOP=1,
+        STATE_ON=4,
+        MODE_AUTO=2,
+        MODE_MDI=3,
+        INTERP_IDLE=1,
+        INTERP_READING=2,
+        INTERP_PAUSED=3,
+        INTERP_WAITING=4,
+    )

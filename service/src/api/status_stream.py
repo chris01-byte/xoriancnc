@@ -12,34 +12,41 @@ import asyncio
 import copy
 import inspect
 import json
+import logging
 import math
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol, cast
 
 from aiohttp import WSMsgType, web
 
 from api.access import AccessRole, LanAccessPolicy
 from api.schemas import ApiSchemaValidator, SchemaValidationError
+from core.operation_log import OperationLog, Severity, current_month, record
 from core.profile_manager import ProfileStoreError
+
+_LOGGER = logging.getLogger("xoriand.api")
 
 MAX_PROGRAM_BYTES = 1_048_576
 DEFAULT_MAX_DEVIATION_MM = 0.05
 _HEALTH_LINK_DEFAULTS = {
     "service": "disconnected",
-    "linuxcnc": "error",
+    "linuxcnc": "failed",
     "hostmot2": "error",
     "modbus": "error",
 }
 _HEALTH_LINK_VALUES = {
     "service": {"connected", "disconnected"},
-    "linuxcnc": {"connected", "disconnected", "error"},
+    "linuxcnc": {"starting", "connected", "failed"},
     "hostmot2": {"sim", "connected", "disconnected", "error", "not_configured"},
     "modbus": {"sim", "connected", "disconnected", "error", "not_configured"},
 }
+_DEFAULT_LOG_ENTRIES = 200
+_MAXIMUM_LOG_ENTRIES = 1000
 _PROGRAM_STATES = {"none", "loaded", "running", "paused", "tool_change", "finished", "error"}
 
 
@@ -114,8 +121,8 @@ class ProfileManager(Protocol):
     def validate(self, name: str) -> object:
         """Validiere ein Profil vollständig."""
 
-    async def activate(self, name: str) -> object:
-        """Aktiviere ein Profil kontrolliert."""
+    def activate(self, name: str) -> object:
+        """Beginne den kontrollierten Wechsel auf ein Profil."""
 
     def detect(self, name: str) -> object:
         """Führe die lesende Aktion ``controller.detect`` aus."""
@@ -133,6 +140,13 @@ class _ClientSession:
     access_token: str | None = None
     peer: str | None = None
     status_task: asyncio.Task[None] | None = None
+    held_jog: tuple[object, object] | None = None
+    """Achse und Richtung des gehaltenen Jogs. Seine Erneuerungen gehören nicht ins Protokoll."""
+
+    @property
+    def origin(self) -> dict[str, object]:
+        """Beschreibe den Absender für das Protokoll."""
+        return {"client": self.identifier[:8], "peer": self.peer, "role": self.role}
 
 
 class StatusWebSocketServer:
@@ -147,6 +161,7 @@ class StatusWebSocketServer:
         program_store: ProgramStore | None = None,
         preview_provider: PreviewProvider | None = None,
         profile_manager: ProfileManager | None = None,
+        operation_log: OperationLog | None = None,
         access_policy: LanAccessPolicy | None = None,
         peer_resolver: Callable[[web.Request], str | None] | None = None,
         host: str = "127.0.0.1",
@@ -167,6 +182,8 @@ class StatusWebSocketServer:
         self._program_store = program_store
         self._preview_provider = preview_provider
         self._profile_manager = profile_manager
+        self._operation_log = operation_log
+        self._last_faults: dict[str, str] = {}
         self._access_policy = access_policy or LanAccessPolicy(None)
         self._peer_resolver = peer_resolver or (lambda request: request.remote)
         self._host = host
@@ -179,6 +196,8 @@ class StatusWebSocketServer:
             [
                 web.get("/ws", self._handle_connection),
                 web.get("/api/v1/health", self._get_health),
+                web.get("/api/v1/log", self._get_log),
+                web.get("/api/v1/log/{month}", self._get_log_file),
                 web.get("/api/v1/profiles", self._list_profiles),
                 web.post("/api/v1/profiles/{name:.*}/validate", self._validate_profile),
                 web.post("/api/v1/profiles/{name:.*}/activate", self._activate_profile),
@@ -265,18 +284,6 @@ class StatusWebSocketServer:
         if runner is not None:
             await runner.cleanup()
 
-    async def reconnect_clients(self) -> None:
-        """Trenne Clients kontrolliert, damit sie nach Profilaktivierung neu synchronisieren."""
-        sessions = tuple(self._sessions)
-        if sessions:
-            await asyncio.gather(
-                *(
-                    session.websocket.close(code=1012, message=b"Machine configuration restarting")
-                    for session in sessions
-                ),
-                return_exceptions=True,
-            )
-
     async def _handle_connection(self, request: web.Request) -> web.StreamResponse:
         websocket = web.WebSocketResponse(autoping=True)
         await websocket.prepare(request)
@@ -342,7 +349,8 @@ class StatusWebSocketServer:
             return
         try:
             events = pending_events()
-        except Exception:
+        except Exception as error:
+            self._log_fault("Offene Ereignisse ließen sich nicht lesen", error)
             return
         for event in events:
             if not isinstance(event, dict):
@@ -406,10 +414,13 @@ class StatusWebSocketServer:
                 if command_id is None:
                     await session.websocket.close(code=1008, message=b"Command id is required")
                     return
+                started = time.monotonic()
                 try:
                     self._schema_validator.validate_command_request(message)
                 except SchemaValidationError:
-                    await self._send_json(session, _invalid_params_response(command_id))
+                    response = _invalid_params_response(command_id)
+                    _log_command(session, message, response, started)
+                    await self._send_json(session, response)
                     continue
                 if session.role != "operator":
                     # SAFETY: Observer and unauthenticated LAN connections can
@@ -420,6 +431,7 @@ class StatusWebSocketServer:
                 else:
                     response = await self._execute_command(message, session.identifier, command_id)
                 self._schema_validator.validate_command_response(response)
+                _log_command(session, message, response, started)
                 await self._send_json(session, response)
                 continue
             if inbound.type is WSMsgType.BINARY:
@@ -457,6 +469,12 @@ class StatusWebSocketServer:
             if result.accepted:
                 session.role = result.role
                 session.access_token = result.token
+            record(
+                "message",
+                "info" if result.accepted else "warning",
+                f"Anmeldung als {role} {'angenommen' if result.accepted else 'abgelehnt'}.",
+                **{**session.origin, "role": role, "reason": result.reason},
+            )
         self._schema_validator.validate_access_response(response)
         await self._send_json(session, response)
         if session.role is not None and not session.ready:
@@ -477,6 +495,7 @@ class StatusWebSocketServer:
             self._schema_validator.validate_command_response(response)
             return response
         except Exception:
+            _LOGGER.exception("%s ist gescheitert.", command.get("action"))
             return _rejected_response(
                 command_id,
                 "internal_error",
@@ -489,6 +508,13 @@ class StatusWebSocketServer:
         while not self._stopping.is_set():
             for event in self._drain_events():
                 self._schema_validator.validate_event(event)
+                if event["name"] != "control_failed":  # steht schon mit Ausgabe im Protokoll
+                    record(
+                        "message",
+                        cast(Severity, event["severity"]),
+                        str(event["message"]),
+                        name=event["name"],
+                    )
                 await self._broadcast(event)
             try:
                 await asyncio.wait_for(
@@ -510,18 +536,26 @@ class StatusWebSocketServer:
         # abgebrochenen Lauf von `program_finished` unterscheiden.
         try:
             errors = self._command_handler.drain_error_messages()
-        except Exception:
+        except Exception as error:
+            self._log_fault("Die Meldungen von LinuxCNC ließen sich nicht lesen", error)
             errors = []
         events.extend(_error_event(message) for message in errors)
         drain_events = getattr(self._command_handler, "drain_events", None)
         if callable(drain_events):
             try:
                 drained = drain_events()
-            except Exception:
+            except Exception as error:
+                self._log_fault("Die Ereignisse des Service ließen sich nicht lesen", error)
                 drained = []
             if isinstance(drained, list):
                 events.extend(event for event in drained if isinstance(event, dict))
         return events
+
+    def _log_fault(self, place: str, error: Exception) -> None:
+        """Protokolliere einen Fehler, der sich in jedem Takt wiederholt, nur einmal."""
+        if self._last_faults.get(place) != str(error):
+            self._last_faults[place] = str(error)
+            _LOGGER.error(place, exc_info=error)
 
     async def _broadcast(self, message: dict[str, object]) -> None:
         sessions = tuple(session for session in self._sessions if session.ready)
@@ -559,6 +593,62 @@ class StatusWebSocketServer:
         document = self._health_document()
         self._schema_validator.validate_health(document)
         return web.json_response(document, status=200 if document["service"] == "ready" else 503)
+
+    async def _get_log(self, request: web.Request) -> web.Response:
+        """Liefere die neuesten Einträge des Protokolls."""
+        log = self._require_log(request)
+        if isinstance(log, web.Response):
+            return log
+        month = request.query.get("month", current_month())
+        raw_limit = request.query.get("limit", str(_DEFAULT_LOG_ENTRIES))
+        limit = int(raw_limit) if raw_limit.isascii() and raw_limit.isdigit() else 0
+        if not 1 <= limit <= _MAXIMUM_LOG_ENTRIES:
+            return self._http_error(
+                "invalid_params", f"limit muss zwischen 1 und {_MAXIMUM_LOG_ENTRIES} liegen."
+            )
+        months = log.months()
+        if month not in months and month != current_month():
+            return self._http_error(
+                "not_found", "Zu diesem Monat gibt es kein Protokoll.", status=404
+            )
+        document = {
+            "v": 1,
+            "months": months,
+            "month": month,
+            "entries": await asyncio.to_thread(log.entries, month, limit),
+        }
+        self._schema_validator.validate_log(document)
+        return web.json_response(document)
+
+    async def _get_log_file(self, request: web.Request) -> web.StreamResponse:
+        """Liefere die Datei eines Monats zum Speichern."""
+        log = self._require_log(request)
+        if isinstance(log, web.Response):
+            return log
+        month = request.match_info["month"]
+        path = log.path_for(month)
+        if path is None:
+            return self._http_error(
+                "not_found", "Zu diesem Monat gibt es kein Protokoll.", status=404
+            )
+        return web.FileResponse(
+            path,
+            headers={
+                "Content-Type": "application/x-ndjson; charset=utf-8",
+                "Content-Disposition": f'attachment; filename="xoriancnc-{month}.jsonl"',
+            },
+        )
+
+    def _require_log(self, request: web.Request) -> OperationLog | web.Response:
+        if self._request_role(request) != "operator":
+            return self._http_error(
+                "forbidden", "Diese Verbindung darf das Protokoll nicht lesen.", status=403
+            )
+        if self._operation_log is None:
+            return self._http_error(
+                "internal_error", "Das Protokoll ist nicht verfügbar.", status=503
+            )
+        return self._operation_log
 
     async def _list_profiles(self, request: web.Request) -> web.Response:
         denied = self._require_profile_access(request)
@@ -621,6 +711,7 @@ class StatusWebSocketServer:
             descriptor = manager.put(request.match_info["name"], text)
         except ProfileStoreError as error:
             return self._profile_store_error(error)
+        self._log_change("profile", request, f"Profil {request.match_info['name']} gespeichert.")
         document = {"v": 1, "profile": _profile_descriptor_document(descriptor)}
         self._schema_validator.validate_profile_put(document)
         return web.json_response(document)
@@ -648,12 +739,19 @@ class StatusWebSocketServer:
         if isinstance(manager, web.Response):
             return manager
         try:
-            result = await manager.activate(request.match_info["name"])
+            result = manager.activate(request.match_info["name"])
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         document = _as_profile_document(result)
         self._schema_validator.validate_profile_activation(document)
-        status = 200 if document["status"] == "accepted" else 409
+        if document["status"] == "rejected":
+            self._log_change(
+                "profile",
+                request,
+                f"Aktivierung von {document['name']} abgelehnt: {document['message']}",
+                severity="warning",
+            )
+        status = 202 if document["status"] == "accepted" else 409
         return web.json_response(document, status=status)
 
     async def _detect_controller(self, request: web.Request) -> web.Response:
@@ -703,9 +801,12 @@ class StatusWebSocketServer:
         """Erzeuge auch bei einem fehlerhaften Statuspoll eine vertragsgültige 503-Antwort."""
         try:
             snapshot = self._source.snapshot()
-        except Exception:
+        except Exception as error:
+            self._log_fault("Der Status ließ sich nicht lesen", error)
             return _degraded_health_document()
         raw_link = snapshot.get("link")
+        raw_failure = raw_link.get("linuxcnc_failure") if isinstance(raw_link, Mapping) else None
+        cause = raw_failure.get("cause") if isinstance(raw_failure, Mapping) else None
         raw_program = snapshot.get("program")
         link = _health_link(raw_link)
         program_state = _health_program_state(raw_program)
@@ -714,6 +815,8 @@ class StatusWebSocketServer:
             "v": 1,
             "service": "ready" if is_ready else "degraded",
             "linuxcnc": link["linuxcnc"],
+            # Nur die Ursache, nicht die Ausgabe von LinuxCNC: Health liest jeder ohne Anmeldung.
+            "cause": cause if isinstance(cause, str) else None,
             "link": link,
             "program_state": program_state,
         }
@@ -761,6 +864,11 @@ class StatusWebSocketServer:
                 reloaded = bool(reload_program(request.match_info["name"]))
             except Exception as error:
                 return self._store_error_response(error)
+        self._log_change(
+            "program",
+            request,
+            f"Programm {request.match_info['name']} gespeichert, {len(body)} Byte.",
+        )
         document = {"v": 1, "program": _descriptor_document(descriptor), "reloaded": reloaded}
         self._schema_validator.validate_program_upload(document)
         return web.json_response(document, status=201)
@@ -789,6 +897,7 @@ class StatusWebSocketServer:
             store.delete(request.match_info["name"])
         except Exception as error:
             return self._store_error_response(error)
+        self._log_change("program", request, f"Programm {request.match_info['name']} gelöscht.")
         return web.Response(status=204)
 
     async def _get_preview(self, request: web.Request) -> web.Response:
@@ -825,6 +934,17 @@ class StatusWebSocketServer:
                 "internal_error", "Die Vorschauantwort ist ungültig.", status=500
             )
         return web.json_response(dict(document))
+
+    def _log_change(
+        self,
+        kind: Literal["program", "profile"],
+        request: web.Request,
+        text: str,
+        *,
+        severity: Severity = "info",
+    ) -> None:
+        """Halte eine Änderung über HTTP fest."""
+        record(kind, severity, text, peer=self._peer_resolver(request))
 
     def _require_program_store(self) -> ProgramStore | web.Response:
         if self._program_store is None:
@@ -889,6 +1009,7 @@ class StatusWebSocketServer:
             status = 500
             reason = "internal_error"
             fallback = "Die Programmablage konnte nicht verwendet werden."
+            _LOGGER.error(fallback, exc_info=error)
         return self._http_error(reason, _error_message(error, fallback), status=status)
 
     def _preview_error_response(self, error: Exception) -> web.Response:
@@ -898,6 +1019,7 @@ class StatusWebSocketServer:
                 "not_found", _error_message(error, "Das Programm wurde nicht gefunden."), status=404
             )
         if reason == "internal_error":
+            self._log_fault("Die Vorschau ist gescheitert", error)
             return self._http_error(
                 "internal_error",
                 _error_message(error, "Die Vorschau ist derzeit nicht verfügbar."),
@@ -965,6 +1087,7 @@ def _degraded_health_document() -> dict[str, object]:
         "v": 1,
         "service": "degraded",
         "linuxcnc": link["linuxcnc"],
+        "cause": "Der Status ließ sich nicht lesen.",
         "link": link,
         "program_state": "none",
     }
@@ -1060,6 +1183,43 @@ def _valid_message_id(message: Mapping[str, object]) -> str | None:
     if isinstance(command_id, str) and 1 <= len(command_id) <= 64:
         return command_id
     return None
+
+
+def _log_command(
+    session: _ClientSession,
+    command: Mapping[str, object],
+    response: Mapping[str, object],
+    started: float,
+) -> None:
+    """Halte ein Kommando mit Absender, Ergebnis und Dauer fest."""
+    action = command.get("action")
+    params = command.get("params")
+    accepted = response["status"] == "accepted"
+    if action == "jog.start" and accepted and isinstance(params, Mapping):
+        # Die UI erneuert einen gehaltenen Jog viermal je Sekunde. Es zählt nur der Beginn.
+        jog = (params.get("axis"), params.get("direction"))
+        if session.held_jog == jog:
+            return
+        session.held_jog = jog
+    elif action != "jog.start":
+        session.held_jog = None
+    if action == "tool.table.get" and accepted:
+        return
+    severity: Severity = "info" if accepted else "warning"
+    if response.get("reason") in {"internal_error", "control_failed"}:
+        severity = "error"
+    result = "angenommen" if accepted else f"abgelehnt: {response.get('message')}"
+    record(
+        "command",
+        severity,
+        f"{action} {result}",
+        action=action,
+        params=params,
+        status=response["status"],
+        reason=response.get("reason"),
+        duration_ms=round((time.monotonic() - started) * 1000.0, 1),
+        **session.origin,
+    )
 
 
 def _invalid_params_response(command_id: str) -> dict[str, object]:

@@ -9,23 +9,27 @@ from aiohttp import ClientSession
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
+from core.machine.control import ControlFailure
 from tests.fakes import FakeMachineControl
 
 
-def test_health_endpoint_reports_ready_and_disconnected_linuxcnc() -> None:
-    """Health ist für den Kiosk nur bei verbundenem LinuxCNC erfolgreich."""
-    ready, disconnected = asyncio.run(_health_documents())
+def test_health_is_ready_only_with_a_running_control() -> None:
+    """Startet die Steuerung noch oder ist sie ausgefallen, antwortet Health mit 503 (B-09)."""
+    documents = asyncio.run(_health_documents())
     validator = ApiSchemaValidator()
+    for _status, document in documents.values():
+        validator.validate_health(document)
 
-    assert ready[0] == 200
-    validator.validate_health(ready[1])
-    assert ready[1]["service"] == "ready"
-    assert ready[1]["linuxcnc"] == "connected"
-
-    assert disconnected[0] == 503
-    validator.validate_health(disconnected[1])
-    assert disconnected[1]["service"] == "degraded"
-    assert disconnected[1]["linuxcnc"] == "disconnected"
+    assert documents["connected"][0] == 200
+    assert documents["connected"][1]["service"] == "ready"
+    assert documents["connected"][1]["cause"] is None
+    for state in ("starting", "failed"):
+        assert documents[state][0] == 503
+        assert documents[state][1]["service"] == "degraded"
+        assert documents[state][1]["linuxcnc"] == state
+    assert documents["failed"][1]["cause"] == "milltask hat sich beendet."
+    # Die Ausgabe von LinuxCNC nennt Pfade und Namen. Health liest jeder ohne Anmeldung.
+    assert "geheim" not in str(documents["failed"][1])
 
 
 def test_service_hosts_ui_index_and_asset_from_the_same_port(tmp_path: Path) -> None:
@@ -33,23 +37,25 @@ def test_service_hosts_ui_index_and_asset_from_the_same_port(tmp_path: Path) -> 
     asyncio.run(_static_files_are_served(tmp_path))
 
 
-async def _health_documents() -> tuple[
-    tuple[int, dict[str, object]], tuple[int, dict[str, object]]
-]:
-    source = _HealthSource()
+async def _health_documents() -> dict[str, tuple[int, dict[str, object]]]:
+    source = FakeMachineControl()
+    documents: dict[str, tuple[int, dict[str, object]]] = {}
     server = StatusWebSocketServer(source, ApiSchemaValidator(), host="127.0.0.1", port=0)
     await server.start()
     try:
         base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/health"
         async with ClientSession() as session:
-            ready_response = await session.get(base_url)
-            ready = (ready_response.status, await ready_response.json())
-            source.linuxcnc = "disconnected"
-            disconnected_response = await session.get(base_url)
-            disconnected = (disconnected_response.status, await disconnected_response.json())
+            for state in ("connected", "starting", "failed"):
+                source.control_state = state
+                if state == "failed":
+                    source.control_failure = ControlFailure(
+                        "milltask hat sich beendet.", ("/home/geheim/run",)
+                    )
+                response = await session.get(base_url)
+                documents[state] = (response.status, await response.json())
     finally:
         await server.close()
-    return ready, disconnected
+    return documents
 
 
 async def _static_files_are_served(tmp_path: Path) -> None:
@@ -59,7 +65,7 @@ async def _static_files_are_served(tmp_path: Path) -> None:
     (ui_directory / "index.html").write_text("<main>XorianCNC</main>", encoding="utf-8")
     (assets_directory / "app.js").write_text("console.log('xorian');", encoding="utf-8")
     server = StatusWebSocketServer(
-        _HealthSource(),
+        FakeMachineControl(),
         ApiSchemaValidator(),
         host="127.0.0.1",
         port=0,
@@ -81,16 +87,3 @@ async def _static_files_are_served(tmp_path: Path) -> None:
             assert health.status == 200
     finally:
         await server.close()
-
-
-class _HealthSource:
-    def __init__(self) -> None:
-        self.linuxcnc = "connected"
-        self._control = FakeMachineControl()
-
-    def snapshot(self) -> dict[str, object]:
-        snapshot = self._control.snapshot()
-        link = dict(snapshot["link"])
-        link["linuxcnc"] = self.linuxcnc
-        snapshot["link"] = link
-        return snapshot

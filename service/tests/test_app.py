@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from api.status_stream import StatusWebSocketServer
 from core.preview import PreviewContext
 from core.program_store import ProgramStore
-from xoriand.app import _preview_provider, _program_resolver
+from xoriand.app import RuntimeSupervisor, _preview_provider, _program_resolver, main
 
 
 def test_program_resolver_returns_only_a_store_authorized_path(tmp_path: Path) -> None:
@@ -46,6 +47,34 @@ def test_preview_provider_captures_machine_context_before_rendering_in_a_worker(
         0.1,
         runtime.context,
     )
+
+
+def test_a_busy_port_ends_the_service_before_linuxcnc_starts(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Ein zweiter Service darf dem ersten nicht das LinuxCNC beenden.
+
+    Das Startskript räumt jedes laufende LinuxCNC weg, auch eines, das gerade fährt.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path))
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "index.html").write_text("<main></main>", encoding="utf-8")
+    started: list[str] = []
+
+    async def occupied(_server: StatusWebSocketServer) -> None:
+        raise OSError("address already in use")
+
+    monkeypatch.setattr(StatusWebSocketServer, "start", occupied)
+    monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: started.append("control"))
+
+    exit_code = main(
+        ["--profile", str(repository_root / "profiles" / "sim.toml"), "--ui-directory", str(ui)]
+    )
+
+    assert exit_code == 2
+    assert started == []
+    assert "address already in use" in capsys.readouterr().err
 
 
 class _Runtime:

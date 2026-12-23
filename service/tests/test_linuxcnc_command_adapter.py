@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from config.profile import load_profile
-from core.configuration import GeneratedSimulatorConfiguration
+from core.machine.control import NO_RELEASE, ControlUnavailableError
 from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
 
@@ -62,12 +62,88 @@ class RecordingCommand:
         self.calls.append(("spindleoverride", value, spindle))
 
 
-def test_maps_enable_disable_homing_and_jog_to_linuxcnc(repository_root: Path) -> None:
-    """Die Adaptergrenze setzt Reset/Off, HOME_SEQUENCE und kartesisches Jog korrekt um."""
+class _ConnectedControl:
+    """Eine bereite Steuerung, die nur mitzählt."""
+
+    def __init__(self) -> None:
+        self.state = "connected"
+        self.failure = None
+        self.release = dict(NO_RELEASE)
+        self.enabled = 0
+
+    def enable(self) -> None:
+        self.enabled += 1
+
+
+def test_only_the_machine_process_switches_on(repository_root: Path) -> None:
+    """# SAFETY: Der Service schaltet nie selbst ein, sonst bliebe die Freigabekette entschärft."""
     command = RecordingCommand()
     runtime = _runtime(repository_root, command)
 
     runtime.enable()
+
+    assert command.calls == []
+    assert runtime._control.enabled == 1  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("state", ["starting", "failed"])
+def test_a_failed_control_never_gets_a_command_nor_counts_as_status(
+    repository_root: Path, state: str
+) -> None:
+    """# SAFETY: Ein Kommando an ein totes LinuxCNC hinge 5 s, sein Status wäre alt (B-09)."""
+    command = RecordingCommand()
+    runtime = _runtime(repository_root, command)
+    runtime._control.state = state  # type: ignore[union-attr]
+
+    for action in (runtime.program_stop, runtime.disable, runtime.enable, runtime.read_state):
+        with pytest.raises(ControlUnavailableError):
+            action()
+    with pytest.raises(ControlUnavailableError):
+        runtime.jog_stop("x")
+    with pytest.raises(ControlUnavailableError):
+        runtime.preview_context()
+
+    assert command.calls == []
+    assert runtime.pending_tool_change_number() is None
+    snapshot = runtime.snapshot()
+    assert snapshot["machine_state"] == "off"
+    assert snapshot["link"]["linuxcnc"] == state  # type: ignore[index]
+    assert snapshot["release"]["granted"] is False  # type: ignore[index]
+
+
+def test_the_machine_stops_before_the_telemetry_ends(repository_root: Path) -> None:
+    """# SAFETY: Ein träger Umrichter am Modbus darf das Abschalten nicht verzögern."""
+    runtime = _runtime(repository_root, RecordingCommand())
+    order: list[str] = []
+    runtime._control.stop = lambda: order.append("machine")  # type: ignore[union-attr]
+    runtime._telemetry_poller = SimpleNamespace(  # type: ignore[assignment]
+        stop=lambda: order.append("telemetry")
+    )
+
+    runtime.stop()
+
+    assert order == ["machine", "telemetry"]
+
+
+def test_a_failure_in_the_middle_of_a_status_query_shows_placeholders(
+    repository_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Die Steuerung endet in einem anderen Thread, der Status-Strom läuft trotzdem weiter."""
+    runtime = _runtime(repository_root, RecordingCommand())
+
+    def gone(_runtime: SimulatorRuntime) -> None:
+        raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
+
+    monkeypatch.setattr(SimulatorRuntime, "_live_status", gone)
+
+    assert runtime.snapshot()["machine_state"] == "off"
+
+
+def test_maps_disable_homing_and_jog_to_linuxcnc(repository_root: Path) -> None:
+    """Die Adaptergrenze setzt Off, HOME_SEQUENCE und kartesisches Jog korrekt um."""
+    command = RecordingCommand()
+    runtime = _runtime(repository_root, command)
+
     runtime.disable()
     runtime.home_axis("x")
     runtime.home_all(("z", "x", "y"))
@@ -76,8 +152,6 @@ def test_maps_enable_disable_homing_and_jog_to_linuxcnc(repository_root: Path) -
     runtime.jog_stop("z")
 
     assert command.calls == [
-        ("state", 1),
-        ("state", 2),
         ("abort",),
         ("state", 3),
         ("mode", 5),
@@ -213,12 +287,7 @@ def test_exposes_current_preview_context_without_duplicate_offsets(
         g5x_index=2,
         poll=lambda: None,
     )
-    runtime._generated = GeneratedSimulatorConfiguration(  # type: ignore[assignment]
-        runtime_directory=tmp_path / "runtime",
-        ini_path=tmp_path / "runtime" / "xoriancnc.ini",
-        hal_path=tmp_path / "runtime" / "xoriancnc.hal",
-        tool_table_path=tmp_path / "runtime" / "xoriancnc.tbl",
-    )
+    runtime._runtime_directory = tmp_path / "runtime"
 
     context = runtime.preview_context()
 
@@ -254,5 +323,6 @@ def _runtime(
         RCS_ERROR=99,
     )
     runtime._command = command
+    runtime._control = _ConnectedControl()  # type: ignore[assignment]
     runtime._stat = SimpleNamespace(g5x_index=g5x_index, poll=lambda: None)
     return runtime

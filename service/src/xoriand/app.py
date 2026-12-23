@@ -4,21 +4,28 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import copy
+import logging
 import math
 import signal
 import sys
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import cast
 
 from api.access import LanAccessError, LanAccessPolicy, load_lan_access_config
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import MachineProfile, ProfileValidationError, load_profile
-from core.commands import MachineCommandService, ProgramDefinition
+from core.commands import (
+    MachineCommandService,
+    ProgramDefinition,
+    accepted_response,
+    rejected_response,
+)
 from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
+from core.operation_log import OperationLog, Severity, default_log_directory, record
 from core.preview import PreviewService
 from core.profile_manager import (
     ProfileActivationResult,
@@ -28,7 +35,10 @@ from core.profile_manager import (
 )
 from core.program_store import ProgramNotFoundError, ProgramStore
 from core.simulator import SimulatorRuntime
+from core.state_machine import ControlState, RejectionReason, check_restart
 from core.tool_table import ToolTableError, ToolTableStore
+
+_LOGGER = logging.getLogger("xoriand.supervisor")
 
 
 async def run_service(
@@ -38,7 +48,30 @@ async def run_service(
     ui_directory: Path | None = None,
     lan_access_config_path: Path = Path("/etc/xoriancnc/lan-access.toml"),
 ) -> None:
-    """Starte LinuxCNC, API und das gebaute UI auf dem gemeinsamen lokalen Port."""
+    """Starte API und UI, danach im Hintergrund die Steuerung."""
+    operation_log = OperationLog(default_log_directory())
+    operation_log.start()
+    try:
+        await _run_with_log(
+            operation_log,
+            profile_path,
+            continuous_jog_timeout_seconds,
+            runtime_directory,
+            ui_directory,
+            lan_access_config_path,
+        )
+    finally:
+        operation_log.close()
+
+
+async def _run_with_log(
+    operation_log: OperationLog,
+    profile_path: Path,
+    continuous_jog_timeout_seconds: float,
+    runtime_directory: Path | None,
+    ui_directory: Path | None,
+    lan_access_config_path: Path,
+) -> None:
     profile_store = ProfileStore()
     active_name = profile_store.initialize(profile_path)
     profile = load_profile(profile_store.path_for(active_name))
@@ -65,17 +98,18 @@ async def run_service(
         preview_provider=supervisor.preview,
         profile_manager=profile_manager,
         access_policy=access_policy,
+        operation_log=operation_log,
         host=profile.network.bind_address,
         static_directory=selected_ui_directory,
     )
-    supervisor.set_reconnect_callback(server.reconnect_clients)
     stop_requested = asyncio.Event()
     _install_signal_handlers(asyncio.get_running_loop(), stop_requested)
     try:
+        # SAFETY: The port comes first. A second service fails here, before its LinuxCNC start
+        # script could terminate the LinuxCNC of the first one.
+        await server.start()
         supervisor.start()
-        if not stop_requested.is_set():
-            await server.start()
-            await stop_requested.wait()
+        await stop_requested.wait()
     finally:
         await server.close()
 
@@ -138,6 +172,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         ToolTableError,
     ) as error:
         print(f"xoriand: {error}", file=sys.stderr)
+        return 2
+    except OSError as error:
+        # Meist ist der Port belegt, weil schon ein Service läuft.
+        print(f"xoriand: Der Service konnte nicht starten: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130
@@ -227,7 +265,11 @@ class _RuntimeSession:
 
 
 class RuntimeSupervisor:
-    """Hält genau eine aktive LinuxCNC-Sitzung und aktiviert Profile rücksetzbar."""
+    """Hält genau eine Steuerung und startet, erneuert oder wechselt sie im Hintergrund.
+
+    Es läuft immer höchstens ein solcher Vorgang. Der Service antwortet währenddessen weiter und
+    zeigt den Stand der Sitzung, die gerade startet.
+    """
 
     def __init__(
         self,
@@ -243,75 +285,188 @@ class RuntimeSupervisor:
         self._configured_runtime_directory = runtime_directory
         self._program_store = program_store
         self._preview_service = preview_service
-        self._session: _RuntimeSession | None = None
-        self._last_snapshot: dict[str, object] | None = None
-        self._restarting = False
-        self._reconnect_clients: Callable[[], Awaitable[None]] | None = None
+        self._session = self._new_session(profile)
+        self._transition: asyncio.Task[None] | None = None
+        self._activation: dict[str, object] | None = None
+        self._observed: dict[str, str] = {}
+        self._closing = False
+
+    # ---- Vorgänge im Hintergrund -------------------------------------------------------------
 
     def start(self) -> None:
-        """Starte die anfängliche LinuxCNC-Sitzung vor dem API-Server."""
-        session = self._new_session(self._initial_profile)
-        session.runtime.start()
-        self._session = session
+        """Beginne mit dem Start der Steuerung. Den Stand zeigt der Status."""
+        self._begin(self._bring_up(self._session))
 
-    def set_reconnect_callback(self, callback: Callable[[], Awaitable[None]]) -> None:
-        """Registriere den API-Server, der Clients vor dem Neustart trennt."""
-        self._reconnect_clients = callback
+    def activate_profile(
+        self, name: str, profile: MachineProfile, on_ready: Callable[[], object]
+    ) -> ProfileActivationResult:
+        """Beginne den Wechsel auf ein geprüftes Profil, aber nur bei ausgeschalteter Maschine."""
+        blocker = _activation_blocker(self.snapshot(), in_transition=self._in_transition)
+        if blocker is not None:
+            # SAFETY: A running power stage must never be reconfigured or restarted.
+            reason, message = blocker
+            return ProfileActivationResult(name, "rejected", reason, message)
+        try:
+            candidate = self._new_session(profile)
+            candidate.runtime.generate()
+        except Exception:
+            _LOGGER.exception("Die Konfiguration für %s ließ sich nicht erzeugen.", name)
+            return ProfileActivationResult(
+                name,
+                "rejected",
+                "internal_error",
+                "Die Konfiguration ließ sich nicht erzeugen. Das aktive Profil läuft weiter.",
+            )
+        self._set_activation(name, "starting")
+        self._begin(self._switch(name, candidate, on_ready))
+        return ProfileActivationResult(name, "accepted")
+
+    def _restart(self, command_id: str) -> dict[str, object]:
+        """Beantworte ``control.restart``: neue Steuerung, gleiches Profil."""
+        state: ControlState = "starting" if self._in_transition else self._control_state
+        reason = check_restart(state)
+        if reason is not None:
+            return rejected_response(command_id, reason, _RESTART_REJECTIONS[reason])
+        previous = self._session
+        self._session = self._new_session(previous.profile)
+        self._begin(self._replace(previous, self._session))
+        return accepted_response(command_id)
+
+    def _begin(self, transition: Coroutine[object, object, object]) -> None:
+        async def run() -> None:
+            try:
+                await transition
+            except Exception:
+                _LOGGER.exception("Der Wechsel der Steuerung ist unerwartet gescheitert.")
+                activation = self._activation
+                if activation is not None and activation["state"] == "starting":
+                    self._set_activation(
+                        str(activation["name"]), "failed", "Unerwarteter Fehler, siehe Protokoll."
+                    )
+
+        self._transition = asyncio.get_running_loop().create_task(run())
+
+    @property
+    def _in_transition(self) -> bool:
+        return self._transition is not None and not self._transition.done()
+
+    @property
+    def _control_state(self) -> ControlState:
+        return self._session.runtime.control_state
+
+    async def _bring_up(self, session: _RuntimeSession) -> bool:
+        """Starte die Steuerung der Sitzung. Warum es scheitert, steht danach in der Sitzung."""
+        if self._closing:
+            return False
+        try:
+            await asyncio.to_thread(session.runtime.start)
+        except SimulatorRuntimeError:
+            return False
+        return True
+
+    async def _take_down(self, session: _RuntimeSession) -> None:
+        """Beende die Steuerung der Sitzung. Danach ist von ihr nichts mehr übrig."""
+        await session.commands.close()
+        await asyncio.to_thread(session.runtime.stop)
+
+    async def _replace(self, previous: _RuntimeSession, session: _RuntimeSession) -> bool:
+        await self._take_down(previous)
+        return await self._bring_up(session)
+
+    async def _switch(
+        self, name: str, candidate: _RuntimeSession, on_ready: Callable[[], object]
+    ) -> None:
+        """Wechsle auf den Kandidaten und bei Misserfolg zurück zum vorherigen Profil."""
+        previous = self._session
+        self._session = candidate
+        if await self._replace(previous, candidate):
+            try:
+                on_ready()
+            except ProfileStoreError as error:
+                self._set_activation(
+                    name, "ready", f"Das Profil läuft, ist aber nicht als aktiv vermerkt: {error}"
+                )
+                return
+            self._set_activation(name, "ready")
+            return
+        if self._closing:
+            return
+        failure = candidate.runtime.control_failure
+        cause = failure.summary if failure is not None else "Der Start wurde abgebrochen."
+        self._session = self._new_session(previous.profile)
+        recovered = await self._replace(candidate, self._session)
+        self._set_activation(name, "rolled_back" if recovered else "failed", cause)
+
+    def _set_activation(self, name: str, state: str, message: str | None = None) -> None:
+        self._activation = {"name": name, "state": state, "message": message}
+        severity, text = _ACTIVATION_LOG[state]
+        record("profile", severity, text.format(name=name), state=state, message=message)
+
+    # ---- Was API-Server und Oberfläche sehen ---------------------------------------------------
 
     def snapshot(self) -> dict[str, object]:
-        """Liefere den aktiven Status oder während des Neustarts einen sicheren Cache."""
-        session = self._require_session()
-        try:
-            snapshot = session.commands.snapshot()
-        except Exception:
-            if not self._restarting or self._last_snapshot is None:
-                raise
-            return _restarting_snapshot(self._last_snapshot)
-        self._last_snapshot = copy.deepcopy(snapshot)
+        """Liefere den Status der aktuellen Sitzung, ohne Steuerung mit Platzhaltern."""
+        snapshot = self._session.commands.snapshot()
+        snapshot["profile_activation"] = self._activation
+        if self._in_transition:
+            # Erst wenn der Vorgang ganz fertig ist, samt Aufräumen nach einem Fehlschlag, nimmt
+            # die Aufsicht den nächsten Auftrag an. Bis dahin heißt der Zustand „startet".
+            link = cast(Mapping[str, object], snapshot["link"])
+            snapshot["link"] = {**link, "linuxcnc": "starting", "linuxcnc_failure": None}
         return snapshot
 
     async def execute(self, command: Mapping[str, object], client_id: str) -> dict[str, object]:
-        """Leite WebSocket-Kommandos an die aktuell aktive Sitzung weiter."""
-        return await self._require_session().commands.execute(command, client_id)
+        """Führe ein Kommando aus. ``control.restart`` richtet sich an die Aufsicht selbst."""
+        if command.get("action") == "control.restart":
+            return self._restart(str(command.get("id")))
+        return await self._session.commands.execute(command, client_id)
 
     async def client_disconnected(self, client_id: str) -> None:
         """Beende einem getrennten Client zugeordnete Jogs der aktiven Sitzung."""
-        await self._require_session().commands.client_disconnected(client_id)
+        await self._session.commands.client_disconnected(client_id)
 
     async def close(self) -> None:
-        """Beende Service-Kommandos und LinuxCNC geordnet."""
-        session = self._session
-        if session is None:
-            return
-        await session.commands.close()
-        session.runtime.stop()
-        self._session = None
+        """Halte die Maschine an und beende die Steuerung, auch mitten in einem Vorgang."""
+        self._closing = True
+        await self._take_down(self._session)
+        if self._transition is not None:
+            await asyncio.gather(self._transition, return_exceptions=True)
 
     def drain_error_messages(self) -> list[str]:
         """Liefere LinuxCNC-Fehler der aktiven Sitzung."""
-        return self._require_session().commands.drain_error_messages()
+        return self._session.commands.drain_error_messages()
 
     def ensure_program_write_allowed(self, name: str) -> None:
         """Prüfe vor HTTP-Persistenz, ob die Programmlaufdatei gesperrt ist."""
-        self._require_session().commands.ensure_program_write_allowed(name)
+        self._session.commands.ensure_program_write_allowed(name)
 
     def program_file_saved(self, name: str) -> bool:
         """Lade ein nach PUT geändertes, bisher nur geladenes Programm neu."""
-        return self._require_session().commands.program_file_saved(name)
+        return self._session.commands.program_file_saved(name)
 
     def drain_events(self) -> list[dict[str, object]]:
         """Liefere Lebenszyklus- und Telemetrieereignisse der aktiven Sitzung."""
-        return self._require_session().commands.drain_events()
+        self._log_changes()
+        return self._session.commands.drain_events()
+
+    def _log_changes(self) -> None:
+        """Halte Zustandswechsel fest. Der API-Server ruft das alle 0,1 s auf, auch ohne Client."""
+        observed = _observed_state(self.snapshot())
+        for name, value in observed.items():
+            before = self._observed.get(name)
+            if before is not None and before != value:
+                record("state", "info", f"{name}: {before} → {value}", before=before, after=value)
+        self._observed.update(observed)
 
     def pending_events(self) -> list[dict[str, object]]:
         """Liefere offene quittierbare Ereignisse nach einem Client-Reconnect."""
-        return self._require_session().commands.pending_events()
+        return self._session.commands.pending_events()
 
     async def preview(
         self, name: str, path: Path, *, dry_run: bool, max_deviation_mm: float
     ) -> dict[str, object]:
         """Erzeuge eine Vorschau gegen den Kontext des aktuell aktiven Profils."""
-        session = self._require_session()
+        session = self._session
         lift = session.profile.program.dry_run_z_lift_mm if dry_run else 0.0
         document = await _preview_provider(session.runtime, self._preview_service)(
             name, path, dry_run_z_lift_mm=lift, max_deviation_mm=max_deviation_mm
@@ -320,79 +475,6 @@ class RuntimeSupervisor:
         # Geometrie, niemals einen vom Browser gelieferten Schätzwert.
         session.commands.record_program_preview(name, document)
         return document
-
-    async def activate_profile(self, profile: MachineProfile) -> ProfileActivationResult:
-        """Starte LinuxCNC nur in sicherem Leerlauf gegen ein geprüftes Kandidatenprofil neu."""
-        session = self._require_session()
-        snapshot = self.snapshot()
-        blocker = _activation_blocker(snapshot)
-        if blocker is not None:
-            reason, message = blocker
-            # SAFETY: A running power stage must never be reconfigured or restarted.
-            return _activation_rejected(
-                profile.runtime_name,
-                reason,
-                message,
-            )
-
-        candidate = self._new_session(profile)
-        try:
-            candidate.runtime.generate()
-        except Exception:
-            return ProfileActivationResult(
-                name=profile.runtime_name,
-                status="rejected",
-                active=False,
-                restarted=False,
-                rollback=True,
-                reason="internal_error",
-                message="Die Generierung ist fehlgeschlagen; das aktive Profil bleibt unverändert.",
-            )
-
-        self._restarting = True
-        callback = self._reconnect_clients
-        if callback is not None:
-            await callback()
-        await session.commands.close()
-        session.runtime.stop()
-        try:
-            candidate.runtime.start()
-        except Exception:
-            candidate.runtime.stop()
-            rollback = self._restart_previous(session.profile)
-            self._restarting = False
-            return ProfileActivationResult(
-                name=profile.runtime_name,
-                status="rejected",
-                active=False,
-                restarted=False,
-                rollback=rollback,
-                reason="internal_error",
-                message=(
-                    "Der Neustart ist fehlgeschlagen; das vorherige Profil wurde wiederhergestellt."
-                ),
-            )
-        self._session = candidate
-        self._restarting = False
-        self._last_snapshot = None
-        return ProfileActivationResult(
-            name=profile.runtime_name,
-            status="accepted",
-            active=True,
-            restarted=True,
-            rollback=False,
-            message="Profil wurde aktiviert; LinuxCNC startet mit der neuen Konfiguration neu.",
-        )
-
-    def _restart_previous(self, profile: MachineProfile) -> bool:
-        """Starte das zuletzt aktive Profil nach einem gescheiterten Kandidaten erneut."""
-        try:
-            previous = self._new_session(profile)
-            previous.runtime.start()
-        except Exception:
-            return False
-        self._session = previous
-        return True
 
     def _new_session(self, profile: MachineProfile) -> _RuntimeSession:
         runtime_directory = self._runtime_directory_for(profile)
@@ -420,26 +502,71 @@ class RuntimeSupervisor:
             return configured
         return configured.parent / profile.runtime_name
 
-    def _require_session(self) -> _RuntimeSession:
-        if self._session is None:
-            raise SimulatorRuntimeError("LinuxCNC runtime is not available.")
-        return self._session
+
+_ACTIVATION_LOG: Mapping[str, tuple[Severity, str]] = {
+    "starting": ("info", "Profil {name} wird aktiviert."),
+    "ready": ("info", "Profil {name} ist aktiv."),
+    "rolled_back": ("warning", "Profil {name} startet nicht, das vorherige läuft wieder."),
+    "failed": ("error", "Profil {name} startet nicht, und keine Steuerung ist aktiv."),
+}
 
 
-def _activation_rejected(name: str, reason: str, message: str) -> ProfileActivationResult:
-    return ProfileActivationResult(
-        name=name,
-        status="rejected",
-        active=False,
-        restarted=False,
-        rollback=False,
-        reason=reason,
-        message=message,
-    )
+def _observed_state(snapshot: Mapping[str, object]) -> dict[str, str]:
+    """Fasse zusammen, wessen Wechsel ins Protokoll gehören."""
+    link = cast(Mapping[str, object], snapshot["link"])
+    observed = {"Steuerung": _name(link["linuxcnc"])}
+    if link["linuxcnc"] != "connected":
+        return observed  # alles Übrige sind nur Platzhalter
+    release = cast(Mapping[str, object], snapshot["release"])
+    program = cast(Mapping[str, object], snapshot["program"])
+    homed = cast(Mapping[str, object], snapshot["homed"])
+    axes = "".join(axis.upper() for axis, done in homed.items() if done)
+    program_state = _name(program["state"])
+    return {
+        **observed,
+        "Maschine": _name(snapshot["machine_state"]),
+        "Modus": _name(snapshot["mode"]),
+        "Referenziert": axes or "keine",
+        "Freigabekette": "frei" if release["granted"] else "aus",
+        "Programm": " ".join(str(part) for part in (program["name"], program_state) if part),
+    }
 
 
-def _activation_blocker(snapshot: Mapping[str, object]) -> tuple[str, str] | None:
-    """Prüfe die Sicherheitsvorbedingungen vor jedem Profilneustart."""
+_STATE_NAMES = {
+    "starting": "startet",
+    "connected": "bereit",
+    "failed": "ausgefallen",
+    "estop": "Not-Aus",
+    "off": "aus",
+    "on": "ein",
+    "manual": "Manuell",
+    "auto": "Auto-Modus",
+    "mdi": "MDI",
+    "none": "keins",
+    "loaded": "geladen",
+    "running": "läuft",
+    "paused": "Pause",
+    "tool_change": "Werkzeugwechsel",
+}
+
+
+def _name(value: object) -> str:
+    """Nenne einen Vertragswert so, wie ihn auch die Oberfläche nennt."""
+    return _STATE_NAMES.get(str(value), str(value))
+
+
+_RESTART_REJECTIONS: Mapping[RejectionReason, str] = {
+    "busy": "Die Steuerung startet bereits.",
+    "wrong_mode": "Die Steuerung läuft. Ein Neustart ist nur nach einem Ausfall möglich.",
+}
+
+
+def _activation_blocker(
+    snapshot: Mapping[str, object], *, in_transition: bool = False
+) -> tuple[str, str] | None:
+    """Prüfe die Sicherheitsvorbedingungen vor jedem Profilwechsel."""
+    if in_transition:
+        return "busy", "Die Steuerung startet gerade. Bitte warten, bis sie bereit ist."
     if snapshot.get("machine_state") == "on":
         return "wrong_mode", "Aktivierung ist nur bei ausgeschalteter Maschine zulässig."
     program = snapshot.get("program")
@@ -451,16 +578,6 @@ def _activation_blocker(snapshot: Mapping[str, object]) -> tuple[str, str] | Non
             "Aktivierung ist während eines laufenden oder pausierten Programms unzulässig.",
         )
     return None
-
-
-def _restarting_snapshot(previous: Mapping[str, object]) -> dict[str, object]:
-    snapshot = copy.deepcopy(dict(previous))
-    link = snapshot.get("link")
-    if isinstance(link, dict):
-        link["service"] = "connected"
-        link["linuxcnc"] = "disconnected"
-        link["hostmot2"] = "disconnected"
-    return snapshot
 
 
 def _preview_provider(runtime: SimulatorRuntime, preview_service: PreviewService):

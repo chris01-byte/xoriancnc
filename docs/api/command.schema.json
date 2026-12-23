@@ -21,6 +21,7 @@
           "enum": [
             "machine.enable",
             "machine.disable",
+            "control.restart",
             "axis.home",
             "jog.start",
             "jog.stop",
@@ -57,6 +58,10 @@
         },
         {
           "if": { "properties": { "action": { "const": "machine.disable" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "control.restart" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
         },
         {

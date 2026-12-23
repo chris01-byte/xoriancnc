@@ -14,6 +14,7 @@ from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
 from core.commands import MachineCommandService, ProgramDefinition
+from core.machine.control import NO_RELEASE
 from core.tool_table import ToolTableStore
 from tests.fakes import FakeMachineControl, machine_state
 
@@ -76,10 +77,13 @@ class StaticStatusSource:
             "link": {
                 "service": "connected",
                 "linuxcnc": "connected",
+                "linuxcnc_failure": None,
                 "hostmot2": "sim",
                 "modbus": "sim",
             },
             "unavailable_functions": [],
+            "release": dict(NO_RELEASE),
+            "profile_activation": None,
         }
 
 

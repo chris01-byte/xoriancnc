@@ -277,7 +277,9 @@ def test_simulator_diagnostics_marks_io_as_simulation(
     assert io["estop_feedback"] is True
     assert io["spindle_enable"] is True
     assert io["probe"] is False
-    assert link == {"service": "connected", "linuxcnc": "connected", "hostmot2": "sim"}
+    assert link["linuxcnc"] == "connected"
+    assert link["linuxcnc_failure"] is None
+    assert link["hostmot2"] == "sim"
 
 
 def test_simulator_probe_uses_the_configured_virtual_trigger(

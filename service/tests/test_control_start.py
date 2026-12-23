@@ -1,0 +1,131 @@
+"""Start und Ende der Steuerung am echten LinuxCNC, auch nach einem harten Absturz.
+
+Aus den Prototypen P01 und P06.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from core.errors import SimulatorStartupError
+from core.simulator import linuxcnc_available
+from tests.hal.rig import Rig, kill_everything, leftovers
+
+pytestmark = [
+    pytest.mark.linuxcnc,
+    pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed"),
+]
+
+
+def test_ten_starts_in_a_row_leave_nothing_behind(repository_root: Path, tmp_path: Path) -> None:
+    """Früher gelang kein einziger (B-23, B-24)."""
+    durations = []
+    for _ in range(10):
+        started = time.monotonic()
+        with Rig(repository_root, tmp_path) as rig:
+            durations.append(time.monotonic() - started)
+            state = rig.runtime.read_state()
+            assert state.machine_state == "estop"
+            assert not state.all_homed
+        assert leftovers() == []
+
+    # Der erste Start liest noch von der Platte, die übrigen zeigen den Normalfall.
+    assert max(durations[1:]) < 5.0, durations
+
+
+@pytest.mark.parametrize("attempt", range(3))
+def test_starts_after_everything_was_killed(
+    repository_root: Path, tmp_path: Path, attempt: int
+) -> None:
+    """# SAFETY: Nach einem Absturz gilt nie der alte Stand: Not-Aus, nicht referenziert (B-09)."""
+    crashed = Rig(repository_root, tmp_path)
+    crashed.runtime.start()
+    crashed.make_ready()
+    crashed.runtime.mdi_execute(f"G53 G0 X{50 + 10 * attempt}")
+    crashed.wait(lambda: crashed.runtime.read_state().position["x"] > 49.0, "verfahren")
+
+    kill_everything(crashed)
+    crashed.wait(lambda: crashed.runtime.control_state == "failed", "als Ausfall erkannt", 1.0)
+    assert crashed.runtime.snapshot()["machine_state"] == "off"
+
+    with Rig(repository_root, tmp_path) as rig:
+        state = rig.runtime.read_state()
+        assert state.machine_state == "estop"
+        assert not any(state.homed.values())
+        assert state.position["x"] == 0.0
+        rig.make_ready()
+    crashed.runtime.stop()
+
+
+def test_offsets_survive_the_run_directory(repository_root: Path, tmp_path: Path) -> None:
+    """Jeder Lauf hat seinen Ordner, aber alle dieselben Nullpunkte."""
+    with Rig(repository_root, tmp_path) as rig:
+        rig.make_ready()
+        rig.runtime.mdi_execute("G10 L2 P1 X12.5")
+        rig.wait(lambda: _g54_x(rig) == 12.5, "Nullpunkt gesetzt")
+        first = rig.ini
+
+    with Rig(repository_root, tmp_path) as rig:
+        assert rig.ini != first
+        assert _g54_x(rig) == 12.5
+
+
+def test_a_broken_configuration_shows_the_reason(repository_root: Path, tmp_path: Path) -> None:
+    """Die Fehlermeldung von LinuxCNC erreicht den Bediener (B-50)."""
+    rig = Rig(repository_root, tmp_path, custom_hal=["net nonsense no-such-pin.out"])
+
+    with pytest.raises(SimulatorStartupError, match="no-such-pin"):
+        rig.runtime.start()
+
+    failure = rig.runtime.control_failure
+    assert failure is not None
+    assert "beim Start beendet" in failure.cause
+    assert any("no-such-pin" in line for line in failure.output)
+    assert leftovers() == []
+
+
+def test_the_call_to_milltask_never_disturbs_the_machine(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """In jedem Zustand quittiert, nie so spät, dass die Kette bremst, und ohne Meldung (P06)."""
+    # Im Simulator bestätigt sich ein Werkzeugwechsel sonst selbst. Hier soll M6 warten.
+    waiting_change = ["unlinkp iocontrol.0.tool-changed"]
+    tools = "T1 P1 D6 Z10 ;\n"
+    with Rig(repository_root, tmp_path, custom_hal=waiting_change) as rig:
+        configuration = rig.runtime.generated_configuration
+        assert configuration is not None
+        configuration.tool_table_path.write_text(tools, encoding="utf-8")
+        time.sleep(0.5)  # Not-Aus
+        rig.make_ready()  # Einschalten, Referenzfahrt
+        rig.runtime._command.load_tool_table()  # type: ignore[union-attr]
+        rig.runtime.drain_error_messages()
+        rig.runtime.jog_start("x", "plus", 600.0)
+        time.sleep(0.6)
+        rig.runtime.jog_stop("x")
+        time.sleep(0.4)
+        stat = rig.runtime._stat
+        assert stat is not None
+        rig.start_program("G21 G90\nG1 X60 F3000\nG4 P0.6\nT1 M6\nG1 X0\nM2\n")
+        rig.wait(lambda: _pin("iocontrol.0.tool-change"), "Werkzeugwechsel angefordert", 15.0)
+        time.sleep(1.0)  # M6 wartet
+        rig.runtime.program_stop()
+        time.sleep(0.5)
+
+        gap = rig.runtime._control.longest_gap_ms  # type: ignore[union-attr]
+        assert 20.0 <= gap < 150.0, f"längste Lücke {gap:.0f} ms"
+        assert rig.runtime.drain_error_messages() == []
+        assert rig.runtime.drain_control_events() == []
+
+
+def _g54_x(rig: Rig) -> float:
+    rig.runtime.read_state()  # liest den Status frisch ein
+    return float(rig.runtime._stat.g5x_offset[0])  # type: ignore[union-attr]
+
+
+def _pin(name: str) -> bool:
+    output = subprocess.run(["halcmd", "getp", name], capture_output=True, text=True, check=True)
+    return output.stdout.strip() == "TRUE"

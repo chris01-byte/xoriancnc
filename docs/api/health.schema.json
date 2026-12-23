@@ -2,17 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "health.schema.json",
   "title": "XorianCNC health (v1)",
-  "description": "Kompakter HTTP-Schnappschuss für Dienstbereitschaft, Kiosk-Start und sichere Update-Prüfung. 200 bedeutet bereit; 503 bedeutet, dass LinuxCNC oder ein notwendiger Link nicht bereit ist.",
+  "description": "Kompakter HTTP-Schnappschuss für Dienstbereitschaft, Kiosk-Start und sichere Update-Prüfung. 200 bedeutet bereit; 503 bedeutet, dass die Steuerung startet oder ausgefallen ist. Jede Antwort zeigt, dass der Service selbst läuft.",
   "type": "object",
   "properties": {
     "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
     "service": { "enum": ["ready", "degraded"] },
-    "linuxcnc": { "enum": ["connected", "disconnected", "error"] },
+    "linuxcnc": { "$ref": "common.schema.json#/$defs/control_state" },
+    "cause": {
+      "type": ["string", "null"],
+      "description": "Ursache auf Deutsch, wenn linuxcnc failed ist, sonst null."
+    },
     "link": {
       "type": "object",
       "properties": {
         "service": { "enum": ["connected", "disconnected"] },
-        "linuxcnc": { "enum": ["connected", "disconnected", "error"] },
+        "linuxcnc": { "$ref": "common.schema.json#/$defs/control_state" },
         "hostmot2": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] },
         "modbus": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] }
       },
@@ -21,6 +25,6 @@
     },
     "program_state": { "$ref": "common.schema.json#/$defs/program_state" }
   },
-  "required": ["v", "service", "linuxcnc", "link", "program_state"],
+  "required": ["v", "service", "linuxcnc", "cause", "link", "program_state"],
   "additionalProperties": false
 }

@@ -20,6 +20,8 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
 | `profile-management.schema.json` | HTTP-Vertrag für Profile, Entwürfe und Aktivierung |
+| `log.schema.json`     | Protokoll: Eintrag der Monatsdatei und HTTP-Antwort |
+| `machine-process.schema.json` | Interne Verbindung zwischen Service und Maschinenprozess (ADR-0023) |
 | `examples/`           | Validierbare Beispieldokumente als Referenz |
 
 Das Service-Paket liefert dieselben Schemata mit. Unter
@@ -45,8 +47,10 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils |
 | `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern; unvollständige Entwürfe sind erlaubt, das aktive Profil ist schreibgeschützt |
 | `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Schema- und Semantikprüfung mit strukturierten Fehlern |
-| `POST /profiles/{name}/activate` | `200`, `profile_activation` | Vollständiges Profil kontrolliert aktivieren und LinuxCNC neu starten; bei Sicherheitsablehnung `409` |
+| `POST /profiles/{name}/activate` | `202`, `profile_activation` | Wechsel auf ein vollständiges Profil beginnen; bei Sicherheitsablehnung `409`. Verlauf und Ergebnis stehen im Statusfeld `profile_activation` |
 | `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect` für Simulator oder Mesa-Beobachtung |
+| `GET /log?month=…&limit=…` | `200 application/json`, `log` | Neueste Einträge des Protokolls; ohne `month` der laufende Monat, `limit` höchstens 1000, Standard 200 |
+| `GET /log/{month}` | `200 application/x-ndjson` | Protokolldatei eines Monats zum Speichern, ein Eintrag je Zeile |
 
 Die Antast-Kommandos `probe.edge`, `probe.corner`, `probe.bore`,
 `probe.tool_length`, `probe.apply` und `probe.abort` laufen über WebSocket.
@@ -153,10 +157,10 @@ Ereignissturm.
 Kiosk-Start und den betrieblichen Update-Pfad. Er enthält `service`,
 `linuxcnc`, den vollständigen beobachteten `link`-Teilbaum sowie
 `program_state`. Er ist nicht die Zustandsmaschine und keine Bewegungsfreigabe.
-Nur `service: "ready"` bei verbundenem LinuxCNC liefert HTTP `200`; ein
-getrennter oder fehlerhafter LinuxCNC-Link liefert HTTP `503`, damit ein
-Kiosk nicht vor der Maschine startet. `update.sh` verweigert bei
-`running`, `paused` oder `tool_change` einen Neustart.
+Nur `service: "ready"` bei bereiter Steuerung liefert HTTP `200`. Startet sie
+noch oder ist sie ausgefallen, liefert Health `503` mit der Ursache in `cause`.
+Auch dann läuft der Service, und die Oberfläche zeigt, was fehlt. `update.sh`
+verweigert bei `running`, `paused` oder `tool_change` einen Neustart.
 
 ## Meilenstein 9: Profilverwaltung
 
@@ -165,8 +169,18 @@ Maschinenprofile werden unter `/api/v1/profiles` als TOML verwaltet.
 gegen das vollständige Profilschema und liefert jeden Fehler mit `path`,
 `expected`, `found` und `message`. `POST /activate` lehnt eine eingeschaltete
 Maschine mit `wrong_mode` und einen laufenden beziehungsweise beschäftigten
-Ablauf mit `busy` ab. Bei einem fehlgeschlagenen Neustart bleibt das zuvor
-aktive Profil aktiv und die Antwort enthält `rollback: true`.
+Ablauf mit `busy` ab. Sonst antwortet er sofort mit `202`, und der Wechsel läuft
+im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
+
+| `state` | Bedeutung |
+|---|---|
+| `starting` | Die Steuerung startet mit dem neuen Profil |
+| `ready` | Das neue Profil ist aktiv |
+| `rolled_back` | Gescheitert, das vorherige Profil läuft wieder |
+| `failed` | Gescheitert, keine Steuerung ist aktiv. `control.restart` versucht es mit dem vorherigen Profil erneut |
+
+Der Service antwortet währenddessen auf jede Anfrage, WebSocket-Verbindungen
+bleiben bestehen.
 
 `POST /detect` ist die Aktion `controller.detect`: `sim` wird ohne Hardware
 bestätigt; Mesa-Ergebnisse bleiben Beobachtung und sind am Zielsystem zu
@@ -219,6 +233,42 @@ antwortet dabei mit `forbidden`, unabhängig davon, ob die UI ein Stellteil
 ausblendet. localhost-Sitzungen erhalten weiterhin ohne Anmeldung die Rolle
 `operator`.
 
+## Steuerung: Start, Ausfall und Neustart
+
+Der Service läuft unabhängig von der Steuerung, also von LinuxCNC samt
+Maschinenprozess (ADR-0023). `link.linuxcnc` nennt ihren Zustand:
+
+| Wert | Bedeutung |
+|---|---|
+| `starting` | wird gestartet, höchstens 20 s |
+| `connected` | der Maschinenprozess meldet sich laufend |
+| `failed` | nicht gestartet, beendet oder seit 0,5 s ohne Antwort. `linuxcnc_failure` nennt die Ursache und die letzten Zeilen von LinuxCNC |
+
+**Solange der Wert nicht `connected` ist, sind alle Maschinenwerte im Status
+Platzhalter.** Die UI zeigt sie nicht an. Jedes Kommando an die Maschine wird
+abgelehnt, auch Stopp und Ausschalten: mit `control_starting` oder
+`control_failed`. Nur `tool.table.get` bleibt möglich.
+
+Der Übergang nach `failed` erzeugt einmal das Ereignis `control_failed`. Von
+allein startet nichts neu. `control.restart` ist nur bei `failed` erlaubt, sonst
+folgt `busy` (startet gerade) oder `wrong_mode` (läuft). Danach ist die Maschine
+im Not-Aus, nicht referenziert, und ein geladenes Programm ist vergessen.
+
+Meldet sich eine Steuerung ohne Antwort von selbst zurück, etwa nach einer
+Überlastung des Rechners, wird sie wieder `connected`. Die Freigabekette hat dann
+abgeschaltet, die Maschine muss neu eingeschaltet werden.
+
+`release` zeigt die Freigabekette im Echtzeitteil (ADR-0024). Das Feld ist reine
+Anzeige.
+
+## Protokoll
+
+Der Service zeichnet jedes Kommando mit Absender, Ergebnis und Dauer auf, dazu
+Zustandswechsel, Meldungen, Störungen und Änderungen an Programmen und Profilen.
+Die Einträge gehen ins Systemjournal und in eine Datei je Monat unter
+`~/.xoriancnc/log/`. Beide HTTP-Ressourcen verlangen die Rolle `operator`. Beim
+gehaltenen Jog steht nur der Beginn im Protokoll, nicht jede Erneuerung.
+
 ## Gesperrte Funktionen
 
 Funktionen, die nachweislich gefährlich arbeiten, lehnt der Service in jedem
@@ -254,7 +304,9 @@ unverändert die normale Zulässigkeitsprüfung. Die Befunde B-01 bis B-06 stehe
    keine impliziten Umrechnungen.
 5. **Status: Entwurf.** v1 deckt den Umfang der Bildschirmstruktur
    (docs/ui) ab und wird in der Prototypphase geschärft; ab dem ersten
-   nutzbaren Stand gilt Regel 2 strikt.
+   nutzbaren Stand gilt Regel 2 strikt. Bis dahin werden Service und UI nur
+   zusammen ausgeliefert. LP-2 hat so die Werte von `link.linuxcnc` und die
+   Antwort der Profilaktivierung geändert, `v` bleibt 1.
 
 ## Meilenstein 2: Kommandofehler
 

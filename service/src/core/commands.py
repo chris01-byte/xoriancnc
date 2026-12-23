@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import re
 import uuid
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Literal, Protocol, cast
 
 from config.profile import MachineProfile, ProbeProfile
+from core.machine.control import ControlFailure, ControlUnavailableError
 from core.probe import (
     Direction,
     ProbeControl,
@@ -25,16 +27,21 @@ from core.probe import (
     run_probe_cycle,
 )
 from core.state_machine import (
+    ACTIONS_WITHOUT_CONTROL,
     AXES,
     UNAVAILABLE_FUNCTIONS,
     AxisName,
+    ControlState,
     MachineState,
     ProgramState,
     RejectionReason,
     check_availability,
     check_command,
+    check_control,
 )
 from core.tool_table import ToolDefinition, ToolTableError, ToolTableSnapshot, ToolTableStore
+
+_LOGGER = logging.getLogger("xoriand.commands")
 
 
 @dataclass(frozen=True)
@@ -56,6 +63,14 @@ ProgramResolver = Callable[[str], ProgramDefinition]
 
 class MachineControl(Protocol):
     """Kleine, LinuxCNC-unabhängige Schnittstelle für Maschinenaktionen."""
+
+    @property
+    def control_state(self) -> ControlState:
+        """Melde, ob die Steuerung startet, bereit oder ausgefallen ist."""
+
+    @property
+    def control_failure(self) -> ControlFailure | None:
+        """Nenne die Ursache, wenn die Steuerung ausgefallen ist."""
 
     def snapshot(self) -> dict[str, object]:
         """Liefere den vollständigen Status-Schnappschuss für den API-Stream."""
@@ -131,6 +146,9 @@ class MachineControl(Protocol):
 
     def drain_error_messages(self) -> list[str]:
         """Lies konsumierende LinuxCNC-Fehlermeldungen genau einmal aus."""
+
+    def drain_control_events(self) -> list[dict[str, str]]:
+        """Liefere Ausfälle und gescheiterte Abläufe der Steuerung genau einmal."""
 
     def drain_telemetry_events(self) -> list[dict[str, object]]:
         """Liefere einmalige, nicht bewegungsrelevante Telemetrieereignisse."""
@@ -262,9 +280,15 @@ class MachineCommandService:
         reason = check_availability(action, params)
         if reason is not None:
             return _rejected(command_id, reason)
+        reason = check_control(action, self._control.control_state)
+        if reason is not None:
+            return control_rejection(command_id, reason, self._control.control_failure)
+        if action in ACTIONS_WITHOUT_CONTROL:
+            return self._answer_without_control(action, command_id)
         try:
             state = self._state_with_loaded_program(self._control.read_state())
         except Exception:
+            _LOGGER.exception("Der Zustand der Maschine ließ sich nicht lesen.")
             return _rejected(command_id, "internal_error")
         reason = check_command(action, state)
         if reason is not None:
@@ -284,9 +308,24 @@ class MachineCommandService:
             return _rejected(command_id, "not_found")
         except _InvalidCommandParametersError:
             return _rejected(command_id, "invalid_params")
+        except ControlUnavailableError:
+            # Die Steuerung ist zwischen Prüfung und Ausführung ausgefallen.
+            return control_rejection(command_id, "control_failed", self._control.control_failure)
         except Exception:
+            _LOGGER.exception("%s ist gescheitert.", action)
             return _rejected(command_id, "internal_error")
         return response
+
+    def _answer_without_control(self, action: str, command_id: str) -> dict[str, object]:
+        """Beantworte, was der Service allein weiß, in jedem Zustand der Maschine."""
+        if action == "tool.table.get":
+            try:
+                return accepted_response(command_id, self._tool_table_snapshot().as_document())
+            except FileNotFoundError:
+                return _rejected(command_id, "not_found")
+            except _InvalidCommandParametersError:
+                return _rejected(command_id, "invalid_params")
+        return _rejected(command_id, "not_found")
 
     async def client_disconnected(self, client_id: str) -> None:
         """Stoppe jedes kontinuierliche Jog des getrennten Clients sofort."""
@@ -322,7 +361,7 @@ class MachineCommandService:
     def ensure_program_write_allowed(self, name: str) -> None:
         """Verhindere das Ersetzen einer Datei, die der Interpreter gerade benutzt."""
         loaded = self._loaded_program
-        if loaded is None or loaded.name != name:
+        if loaded is None or loaded.name != name or self._control.control_state != "connected":
             return
         state = self._state_with_loaded_program(self._control.read_state())
         if state.program_state in {"running", "paused", "tool_change"} or state.busy:
@@ -332,7 +371,7 @@ class MachineCommandService:
     def program_file_saved(self, name: str) -> bool:
         """Lade ein nur geladenes Programm nach atomischem Speichern kontrolliert neu."""
         loaded = self._loaded_program
-        if loaded is None or loaded.name != name:
+        if loaded is None or loaded.name != name or self._control.control_state != "connected":
             return False
         definition = self._resolve_program(name)
         self._control.program_load(definition.name, definition.path, definition.total_lines)
@@ -374,6 +413,11 @@ class MachineCommandService:
         keinen Programmlauf mehrfach als beendet melden können. LinuxCNC-Fehler
         bleiben weiterhin über :meth:`drain_error_messages` separat konsumierbar.
         """
+        for event in self._control.drain_control_events():
+            # SAFETY: After a failure nothing of the old run may continue or count as finished.
+            if event["name"] == "control_failed":
+                self._forget_run()
+            self._events.append(_control_event(event["name"], event["message"]))
         self._observe_tool_change()
         self._observe_program_completion()
         events = list(self._events)
@@ -381,6 +425,15 @@ class MachineCommandService:
         telemetry_events = self._control.drain_telemetry_events()
         events.extend(telemetry_events)
         return events
+
+    def _forget_run(self) -> None:
+        """Vergiss alles, was an der ausgefallenen Steuerung hing."""
+        self._program_run = None
+        self._pending_tool_change = None
+        self._acknowledged_tool_change_number = None
+        for active_jog in self._active_jogs.values():
+            active_jog.timeout_task.cancel()
+        self._active_jogs.clear()
 
     def pending_events(self) -> list[dict[str, object]]:
         """Gib aktuell quittierbare Ereignisse für neu verbundene Clients zurück."""
@@ -404,6 +457,8 @@ class MachineCommandService:
         snapshot["program"] = self._program_snapshot(snapshot.get("program"), snapshot)
         snapshot["preview_revision"] = self._preview_revision(snapshot)
         snapshot["unavailable_functions"] = list(UNAVAILABLE_FUNCTIONS)
+        # Von einer Aktivierung weiß nur die Aufsicht über die Steuerung. Sie trägt sie ein.
+        snapshot["profile_activation"] = None
         return snapshot
 
     def _state_with_loaded_program(self, state: MachineState) -> MachineState:
@@ -662,15 +717,12 @@ class MachineCommandService:
             enabled = _single_block_enabled(params)
             self._control.program_set_single_block(enabled)
             self._single_block = enabled
-        elif action == "tool.table.get":
-            table = self._tool_table_snapshot()
-            return _accepted(command_id, table.as_document())
         elif action == "tool.table.update":
             table_store = self._required_tool_table_store()
             snapshot = table_store.replace(params.get("tools"))
             self._control.apply_tool_table(snapshot)
             self._events.append(_tool_table_changed_event(snapshot.revision))
-            return _accepted(command_id, snapshot.as_document())
+            return accepted_response(command_id, snapshot.as_document())
         elif action == "event.ack":
             event_id = _event_id(params)
             pending = self._pending_tool_change
@@ -684,20 +736,20 @@ class MachineCommandService:
             request = _probe_request(action, params)
             profile = self._profile.probe
             if profile is None:
-                return _rejected_with_message(
+                return rejected_response(
                     command_id,
                     "not_found",
                     "Im aktiven Profil ist kein Tastereingang konfiguriert.",
                 )
             control = cast(ProbeControl, self._control)
             if control.probe_signal_active():
-                return _rejected_with_message(
+                return rejected_response(
                     command_id,
                     "limit_violation",
                     "Das Tastersignal ist bereits aktiv; Antasten wurde nicht gestartet.",
                 )
             if request.kind == "tool_length" and profile.toolsetter is None:
-                return _rejected_with_message(
+                return rejected_response(
                     command_id,
                     "not_found",
                     (
@@ -714,7 +766,7 @@ class MachineCommandService:
             self._apply_probe_result(_probe_result_id(params))
         else:
             return _rejected(command_id, "not_found")
-        return _accepted(command_id)
+        return accepted_response(command_id)
 
     async def _run_probe(
         self, active: _ActiveProbe, profile: ProbeProfile, control: ProbeControl
@@ -725,6 +777,7 @@ class MachineCommandService:
                 control, profile, active.request, lambda: active.cancelled
             )
         except Exception:
+            _LOGGER.exception("Der Antastzyklus ist gescheitert.")
             # SAFETY: A failed cycle implementation must still stop a possibly active G38 move.
             with suppress(Exception):
                 control.probe_abort()
@@ -833,13 +886,17 @@ class MachineCommandService:
                 # SAFETY: The service owns the definitive stop for every continuous jog.
                 self._control.jog_stop(axis)
             except Exception as error:
+                if self._control.control_state == "connected":
+                    _LOGGER.exception("Der Jog-Stopp der Achse %s ist gescheitert.", axis.upper())
                 first_error = first_error or error
                 continue
         if first_error is not None and not suppress_errors:
             raise first_error
 
 
-def _accepted(command_id: str, data: Mapping[str, object] | None = None) -> dict[str, object]:
+def accepted_response(
+    command_id: str, data: Mapping[str, object] | None = None
+) -> dict[str, object]:
     """Erzeuge eine positive, optional datentragende Kommandoantwort."""
     response: dict[str, object] = {
         "v": 1,
@@ -863,10 +920,18 @@ def _rejected(command_id: str, reason: RejectionReason) -> dict[str, object]:
     }
 
 
-def _rejected_with_message(
-    command_id: str, reason: RejectionReason, message: str
+def control_rejection(
+    command_id: str, reason: RejectionReason, failure: ControlFailure | None
 ) -> dict[str, object]:
-    """Liefere eine vertragskonforme Ablehnung mit konkretem Antast-Hinweis."""
+    """Lehne ein Kommando an eine nicht bereite Steuerung ab und nenne die Ursache."""
+    message = _REJECTION_MESSAGES[reason]
+    if reason == "control_failed" and failure is not None:
+        message = f"{failure.cause} {message}"
+    return rejected_response(command_id, reason, message)
+
+
+def rejected_response(command_id: str, reason: RejectionReason, message: str) -> dict[str, object]:
+    """Liefere eine vertragskonforme Ablehnung mit einer genaueren Meldung als der üblichen."""
     response = _rejected(command_id, reason)
     response["message"] = message
     return response
@@ -884,6 +949,10 @@ _REJECTION_MESSAGES: dict[RejectionReason, str] = {
     "invalid_params": "Die Kommando-Parameter sind ungültig.",
     "not_found": "Das Kommando ist nicht verfügbar.",
     "not_available": "Diese Funktion ist in dieser Version gesperrt.",
+    "control_starting": "Die Steuerung startet noch.",
+    "control_failed": (
+        "Das Kommando hat die Maschine nicht erreicht. Bewegt sich noch etwas, Not-Aus drücken."
+    ),
     "internal_error": "Das Kommando konnte nicht ausgeführt werden.",
 }
 
@@ -1184,6 +1253,14 @@ def _error_event(message: str) -> dict[str, object]:
         "message": message,
         "requires_ack": False,
         "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def _control_event(name: str, message: str) -> dict[str, object]:
+    """Übersetze eine Meldung des Maschinenprozesses in ein Ereignis für die UI."""
+    return {
+        **_error_event(message),
+        "name": "control_failed" if name == "control_failed" else "error",
     }
 
 

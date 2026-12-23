@@ -18,7 +18,8 @@
         "probe_result",
         "program_complete",
         "program_finished",
-        "spindle_drive_fault"
+        "spindle_drive_fault",
+        "control_failed"
       ]
     },
     "severity": { "enum": ["info", "warning", "error"] },
@@ -75,6 +76,15 @@
       "then": {
         "properties": { "data": { "$ref": "program.schema.json#/$defs/program_finished_data" } },
         "required": ["data"]
+      }
+    },
+    {
+      "if": { "properties": { "name": { "const": "control_failed" } }, "required": ["name"] },
+      "then": {
+        "properties": {
+          "severity": { "const": "error" },
+          "requires_ack": { "const": false }
+        }
       }
     },
     {

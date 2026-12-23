@@ -8,13 +8,11 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import math
-import os
 import re
 import shutil
-import signal
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +21,7 @@ from typing import cast
 
 from config.profile import MachineProfile, ProbeProfile
 from core.configuration import (
+    PARAMETER_FILE_NAME,
     GeneratedSimulatorConfiguration,
     default_runtime_directory,
     generate_machine_configuration,
@@ -33,15 +32,32 @@ from core.configuration import (
     number_text,
 )
 from core.errors import SimulatorRuntimeError, SimulatorStartupError, SimulatorUnavailableError
+from core.machine.control import (
+    NO_RELEASE,
+    STARTUP_TIMEOUT_SECONDS,
+    Control,
+    ControlFailure,
+    ControlUnavailableError,
+)
+from core.machine.release_chain import SPINDLE_ALLOWED_PIN
+from core.machine.run_directory import create_run_directory
 from core.modbus import (
     ModbusRegisterSource,
     PymodbusRtuSource,
     SpindleTelemetryPoller,
     simulated_source,
 )
+from core.operation_log import record
 from core.preview import PreviewContext
 from core.probe import Direction, ProbeKind
-from core.state_machine import AXES, AxisName, MachineMode, MachinePowerState, MachineState
+from core.state_machine import (
+    AXES,
+    AxisName,
+    ControlState,
+    MachineMode,
+    MachinePowerState,
+    MachineState,
+)
 from core.tool_table import ToolTableSnapshot, ToolTableStore
 
 
@@ -60,14 +76,14 @@ def linuxcnc_available() -> bool:
 
 
 class SimulatorRuntime:
-    """Startet den Simulator und bildet seinen Status auf den API-Vertrag ab."""
+    """Verbindet den Service mit einem Lauf der Steuerung und übersetzt Status und Kommandos."""
 
     def __init__(
         self,
         profile: MachineProfile,
         runtime_directory: Path | None = None,
         executable: str = "linuxcnc",
-        startup_timeout_seconds: float = 15.0,
+        startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
         tool_table_store: ToolTableStore | None = None,
         halcmd_executable: str = "halcmd",
         telemetry_source: ModbusRegisterSource | None = None,
@@ -86,7 +102,9 @@ class SimulatorRuntime:
         )
         self._startup_timeout_seconds = startup_timeout_seconds
         self._generated: GeneratedSimulatorConfiguration | None = None
-        self._process: subprocess.Popen[bytes] | None = None
+        self._control: Control | None = None
+        self._start_failure: ControlFailure | None = None
+        self._stopped = False
         self._interface: ModuleType | None = None
         self._stat: object | None = None
         self._command: object | None = None
@@ -97,7 +115,7 @@ class SimulatorRuntime:
         self._last_preview_context: tuple[str, int, float] | None = None
         self._tool_change_ack_pulsed = False
         self._last_diagnostics_at = 0.0
-        self._last_diagnostics: tuple[dict[str, object], dict[str, str]] | None = None
+        self._last_diagnostics: tuple[dict[str, object], dict[str, object]] | None = None
         self._probe_signal_active = False
         modbus_profile = profile.spindle.modbus
         if modbus_profile is None:
@@ -118,100 +136,118 @@ class SimulatorRuntime:
         return self._generated
 
     def generate(self) -> GeneratedSimulatorConfiguration:
-        """Generiere die Laufzeitdateien ohne den Simulator zu starten."""
+        """Lege einen neuen Laufordner an, ohne LinuxCNC zu starten."""
         self._generated = generate_machine_configuration(
             self._profile,
-            self._runtime_directory,
+            create_run_directory(self._runtime_directory),
             self._tool_table_snapshot,
         )
         return self._generated
 
+    @property
+    def control_state(self) -> ControlState:
+        """Melde, ob die Steuerung startet, bereit oder ausgefallen ist."""
+        if self._start_failure is not None:
+            return "failed"
+        if self._control is None:
+            return "starting"
+        state = self._control.state
+        # Bereit ist sie für den Service erst, wenn er selbst mit LinuxCNC verbunden ist.
+        return "starting" if state == "connected" and self._stat is None else state
+
+    @property
+    def control_failure(self) -> ControlFailure | None:
+        """Nenne die Ursache, wenn die Steuerung ausgefallen ist."""
+        if self._start_failure is not None or self._control is None:
+            return self._start_failure
+        return self._control.failure
+
     def start(self) -> None:
-        """Starte LinuxCNC und warte bis der Statuskanal erreichbar ist."""
-        if self._process is not None:
-            message = "The simulator is already running."
+        """Starte die Steuerung und warte, bis sie bereit ist."""
+        if self._control is not None or self._stopped:
+            message = "Every runtime starts its control only once."
             raise SimulatorRuntimeError(message)
-
-        generated = self.generate()
-        executable_path = shutil.which(self._executable)
-        if executable_path is None:
-            message = (
-                "LinuxCNC executable not found. Install LinuxCNC and run xoriand "
-                "with an interpreter that can import its python module."
-            )
-            raise SimulatorUnavailableError(message)
-
-        interface = _load_linuxcnc_interface()
         try:
-            self._process = subprocess.Popen(
-                [executable_path, "-r", str(generated.ini_path)],
-                cwd=generated.runtime_directory,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
+            interface = _load_linuxcnc_interface()
+            self._control = Control(
+                (self._generated or self.generate()).ini_path,
+                executable=self._executable,
+                startup_timeout_seconds=self._startup_timeout_seconds,
             )
-            self._interface = interface
-            stat_factory = getattr(interface, "stat", None)
-            if not callable(stat_factory):
-                message = "LinuxCNC python module does not expose stat()."
-                raise SimulatorUnavailableError(message)
-            self._stat = stat_factory()
-            command_factory = getattr(interface, "command", None)
-            if not callable(command_factory):
-                message = "LinuxCNC python module does not expose command()."
-                raise SimulatorUnavailableError(message)
-            self._command = command_factory()
-            error_factory = getattr(interface, "error_channel", None)
-            self._error_channel = error_factory() if callable(error_factory) else None
-            self._wait_until_ready()
-            if self._telemetry_poller is not None:
-                self._telemetry_poller.start()
-        except SimulatorRuntimeError:
-            self.stop()
-            raise
-        except OSError as error:
-            self.stop()
-            message = f"Could not start LinuxCNC: {error}"
-            raise SimulatorStartupError(message) from error
+            # ``stop`` kann aus einem anderen Thread kommen. Es setzt erst den Merker und sieht
+            # dann nach der Steuerung, hier ist es umgekehrt. Eine Seite bemerkt die andere immer.
+            if not self._stopped:
+                self._control.start()
+            self._control.wait_until_connected()
+            self._attach(interface)
         except Exception as error:
-            self.stop()
-            message = f"LinuxCNC did not become ready: {error}"
-            raise SimulatorStartupError(message) from error
+            # Alles, auch der eigene Fehlertyp des Moduls linuxcnc: Sonst bliebe der Zustand für
+            # immer „startet".
+            # Kennt die Aufsicht die Ursache, steht sie schon dort, samt Ausgabe von LinuxCNC.
+            if self._control is None or self._control.failure is None:
+                self._start_failure = ControlFailure(str(error))
+                record("control", "error", str(error))
+            if self._control is not None:
+                # Erst wenn vom gescheiterten Lauf nichts mehr übrig ist, darf ein neuer beginnen.
+                self._control.stop()
+            if isinstance(error, SimulatorRuntimeError):
+                raise
+            raise SimulatorStartupError(f"LinuxCNC ist nicht erreichbar: {error}") from error
+        if self._telemetry_poller is not None:
+            self._telemetry_poller.start()
+
+    def _attach(self, interface: ModuleType) -> None:
+        """Verbinde den Service mit dem laufenden LinuxCNC. Vorher gäbe es nur alten Speicher."""
+        self._interface = interface
+        self._command = _interface_object(interface, "command")
+        self._error_channel = _interface_object(interface, "error_channel")
+        stat = _interface_object(interface, "stat")
+        _poll_status(stat)
+        self._stat = stat
 
     def stop(self) -> None:
-        """Beende den LinuxCNC-Prozess einschließlich seiner Prozessgruppe."""
-        if self._telemetry_poller is not None:
-            self._telemetry_poller.stop()
-        if self._tool_change_ack_pulsed:
-            with suppress(SimulatorRuntimeError):
-                self._set_tool_changed_pin(False)
-            self._tool_change_ack_pulsed = False
-        process = self._process
-        self._process = None
+        """Halte die Maschine an und beende LinuxCNC. Kehrt erst danach zurück."""
+        self._stopped = True
+        # SAFETY: From here on no command and no status may touch the old instance any more.
         self._stat = None
-        self._interface = None
         self._command = None
         self._error_channel = None
+        self._interface = None
         self._loaded_program = None
-        self._single_block = False
-        self._preview_revision = 0
-        self._last_preview_context = None
-        self._last_diagnostics = None
-        if process is None or process.poll() is not None:
-            return
+        if self._control is not None:
+            # SAFETY: Stops all motion and switches off before LinuxCNC ends. Nothing that can
+            # wait, like the telemetry below, may come first.
+            self._control.stop()
+        if self._telemetry_poller is not None:
+            self._telemetry_poller.stop()
 
-        _terminate_process_group(process)
+    @property
+    def _connected(self) -> bool:
+        return self.control_state == "connected"
+
+    def _live_status(self) -> tuple[ModuleType, object]:
+        """Liefere den frisch gelesenen Status, aber nie den einer ausgefallenen Steuerung.
+
+        Nach einem Ausfall bleibt der gemeinsame Speicher lesbar und zeigt den letzten Stand der
+        toten Instanz (B-09).
+        """
+        # Erst festhalten, dann prüfen: ``stop`` verwirft beides in einem anderen Thread.
+        interface, stat = self._interface, self._stat
+        if not self._connected or interface is None or stat is None:
+            message = "Die Steuerung ist nicht bereit."
+            raise ControlUnavailableError(message)
+        _poll_status(stat)
+        return interface, stat
 
     def snapshot(self) -> dict[str, object]:
-        """Pollen und in einen vollständigen API-Status-Schnappschuss übersetzen."""
-        if self._stat is None or self._interface is None:
-            message = "The simulator is not running."
-            raise SimulatorRuntimeError(message)
-
-        _poll_status(self._stat)
+        """Liefere den vollständigen Status. Ohne Steuerung enthält er nur Platzhalter."""
+        try:
+            interface, stat = self._live_status()
+        except ControlUnavailableError:
+            return self._placeholder_snapshot()
         snapshot = _status_snapshot(
-            self._interface,
-            self._stat,
+            interface,
+            stat,
             loaded_program=self._loaded_program,
             single_block=self._single_block,
             preview_revision=self._preview_revision,
@@ -222,9 +258,35 @@ class SimulatorRuntime:
         snapshot["io"] = diagnostics
         self._apply_spindle_telemetry(snapshot, links)
         snapshot["link"] = links
+        snapshot["release"] = self._control.release if self._control else dict(NO_RELEASE)
         return snapshot
 
-    def _apply_spindle_telemetry(self, snapshot: dict[str, object], links: dict[str, str]) -> None:
+    def _placeholder_snapshot(self) -> dict[str, object]:
+        """Baue einen vertragsgültigen Status ohne LinuxCNC. Kein Wert darin ist gemessen."""
+        failure = self.control_failure
+        # Ohne ein einziges Statusfeld liefert die Übersetzung lauter Ruhewerte: aus, manuell,
+        # nicht referenziert, kein Programm.
+        snapshot = _status_snapshot({}, {}, preview_revision=self._preview_revision)
+        links: dict[str, object] = {
+            "service": "connected",
+            "linuxcnc": self.control_state,
+            "linuxcnc_failure": None,
+            "hostmot2": "sim" if self._profile.controller_type == "sim" else "disconnected",
+        }
+        if self.control_state == "failed":
+            links["linuxcnc_failure"] = {
+                "cause": failure.cause if failure else "Die Steuerung wurde beendet.",
+                "output": list(failure.output) if failure else [],
+            }
+        snapshot["io"] = _empty_io(**_probe_configuration(self._profile.probe))
+        self._apply_spindle_telemetry(snapshot, links)
+        snapshot["link"] = links
+        snapshot["release"] = dict(NO_RELEASE)
+        return snapshot
+
+    def _apply_spindle_telemetry(
+        self, snapshot: dict[str, object], links: dict[str, object]
+    ) -> None:
         """Ergänze reine Messwerte; Modbus kann keinen Maschinenzustand verändern."""
         spindle = snapshot.get("spindle")
         if not isinstance(spindle, dict):
@@ -253,7 +315,7 @@ class SimulatorRuntime:
 
     def _diagnostic_snapshot(
         self, snapshot: Mapping[str, object]
-    ) -> tuple[dict[str, object], dict[str, str]]:
+    ) -> tuple[dict[str, object], dict[str, object]]:
         """Liefere ausschließlich beobachtbare I/O- und Link-Informationen."""
         if self._profile.controller_type == "sim":
             spindle = snapshot.get("spindle")
@@ -265,7 +327,7 @@ class SimulatorRuntime:
                     estop_feedback=snapshot.get("machine_state") != "estop",
                     spindle_enable=direction != "stopped",
                 ),
-                {"service": "connected", "linuxcnc": "connected", "hostmot2": "sim"},
+                _connected_links("sim"),
             )
 
         now = time.monotonic()
@@ -276,7 +338,7 @@ class SimulatorRuntime:
         self._last_diagnostics = (diagnostics, links)
         return diagnostics, links
 
-    def _mesa_diagnostic_snapshot(self) -> tuple[dict[str, object], dict[str, str]]:
+    def _mesa_diagnostic_snapshot(self) -> tuple[dict[str, object], dict[str, object]]:
         prefix = mesa_prefix(self._profile)
         values = _empty_io(
             warnings=list(mesa_warnings(self._profile)),
@@ -301,8 +363,8 @@ class SimulatorRuntime:
         except SimulatorRuntimeError as error:
             warnings = cast(list[str], values["warnings"])
             warnings.append(f"HostMot2 I/O read failed: {error}")
-            return values, {"service": "connected", "linuxcnc": "connected", "hostmot2": "error"}
-        return values, {"service": "connected", "linuxcnc": "connected", "hostmot2": "connected"}
+            return values, _connected_links("error")
+        return values, _connected_links("connected")
 
     def _read_hal_bit(self, pin: str) -> bool:
         """Lese ein HAL-Bit ohne einen Wert zu schreiben oder eine Aktion auszulösen."""
@@ -331,17 +393,13 @@ class SimulatorRuntime:
         blieben deshalb hier bewusst bei null, damit sie nicht doppelt in die
         Vorschau eingehen.
         """
-        if self._stat is None:
-            message = "The simulator is not running."
-            raise SimulatorRuntimeError(message)
-        _poll_status(self._stat)
-        generated = self._generated
-        runtime_directory = (
-            generated.runtime_directory if generated is not None else self._runtime_directory
-        )
+        # Ohne laufendes LinuxCNC stürzt der Vorschauinterpreter beim ersten Werkzeug ab, und mit
+        # ihm der ganze Service. Bis LP-4 ihn in einen eigenen Prozess verlegt, gilt deshalb:
+        # keine Steuerung, keine Vorschau.
+        _interface, stat = self._live_status()
         return PreviewContext(
-            active_wcs=_wcs(_integer(_attribute(self._stat, "g5x_index", 1))),
-            parameter_file=runtime_directory / "xoriancnc.var",
+            active_wcs=_wcs(_integer(_attribute(stat, "g5x_index", 1))),
+            parameter_file=self._runtime_directory / PARAMETER_FILE_NAME,
             wcs_offset_mm=(0.0, 0.0, 0.0),
             tool_length_offset_mm=(0.0, 0.0, 0.0),
             tool_table=self._tool_table_snapshot.as_preview_tool_table(),
@@ -349,41 +407,38 @@ class SimulatorRuntime:
 
     def read_state(self) -> MachineState:
         """Lies den vollständigen Zustand für die verbindliche Zustandsmaschine."""
-        if self._stat is None or self._interface is None:
-            message = "The simulator is not running."
-            raise SimulatorRuntimeError(message)
-        _poll_status(self._stat)
+        interface, stat = self._live_status()
         actual_position = _coordinates(
-            _attribute(self._stat, "actual_position", _attribute(self._stat, "position", ()))
+            _attribute(stat, "actual_position", _attribute(stat, "position", ()))
         )
         machine_state = cast(
             MachinePowerState,
-            _machine_state(self._interface, _integer(_attribute(self._stat, "task_state", 0))),
+            _machine_state(interface, _integer(_attribute(stat, "task_state", 0))),
         )
         mode = cast(
             MachineMode,
-            _mode(self._interface, _integer(_attribute(self._stat, "task_mode", 0))),
+            _mode(interface, _integer(_attribute(stat, "task_mode", 0))),
         )
         return MachineState(
             machine_state=machine_state,
             mode=mode,
-            homed=_axis_flags(_attribute(self._stat, "homed", ())),
-            busy=_machine_busy(self._interface, self._stat),
+            homed=_axis_flags(_attribute(stat, "homed", ())),
+            busy=_machine_busy(interface, stat),
             position=_position(actual_position),
             program_state=_program_state(
-                self._interface,
-                self._stat,
-                _loaded_program_name(self._stat, self._loaded_program),
+                interface,
+                stat,
+                _loaded_program_name(stat, self._loaded_program),
             ),
         )
 
     def enable(self) -> None:
-        """Bringe den Simulator vom Software-Not-Aus in den eingeschalteten Zustand."""
-        interface, command = self._command_interface()
-        # SAFETY: This requests LinuxCNC's software E-stop reset for the simulator only.
-        # A hardware E-stop input remains authoritative and cannot be overridden by this call.
-        _call_command(command, "state", _linuxcnc_constant(interface, "STATE_ESTOP_RESET"))
-        _call_command(command, "state", _linuxcnc_constant(interface, "STATE_ON"))
+        """Lass den Maschinenprozess einschalten. Er meldet sich, falls es scheitert."""
+        # SAFETY: Never switch on from here. Only the machine process re-arms the release chain,
+        # and a hardware E-stop input remains authoritative for LinuxCNC.
+        if self._control is None or not self._connected:
+            raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
+        self._control.enable()
 
     def disable(self) -> None:
         """Brich Bewegungen ab und schalte die Simulator-Maschine aus."""
@@ -700,22 +755,22 @@ class SimulatorRuntime:
             raise SimulatorRuntimeError(message)
         generated = self._generated or self.generate()
         generated.tool_table_path.write_bytes(snapshot.as_linuxcnc_file().encode("utf-8"))
-        if self._command is not None:
+        if self._connected:
+            _interface, command = self._command_interface()
             # SAFETY: The state machine permits this reload only while the interpreter is idle.
-            _call_command(self._command, "load_tool_table")
+            _call_command(command, "load_tool_table")
         self._tool_table_snapshot = snapshot
         self._mark_preview_changed()
 
     def pending_tool_change_number(self) -> int | None:
         """Lies eine wartende, manuell zu quittierende M6-Anforderung aus LinuxCNC."""
-        if self._stat is None or self._interface is None:
-            message = "The simulator is not running."
-            raise SimulatorRuntimeError(message)
-        _poll_status(self._stat)
-        waiting = _integer(_attribute(self._stat, "interp_state", -1)) == _integer(
-            _attribute(self._interface, "INTERP_WAITING", -2)
+        if not self._connected:
+            return None
+        interface, stat = self._live_status()
+        waiting = _integer(_attribute(stat, "interp_state", -1)) == _integer(
+            _attribute(interface, "INTERP_WAITING", -2)
         )
-        requested_tool = _integer(_attribute(self._stat, "tool_prepped", 0))
+        requested_tool = _integer(_attribute(stat, "tool_prepped", 0))
         if not waiting or requested_tool <= 0:
             if self._tool_change_ack_pulsed:
                 self._set_tool_changed_pin(False)
@@ -740,7 +795,7 @@ class SimulatorRuntime:
     def drain_error_messages(self) -> list[str]:
         """Lies alle wartenden LinuxCNC-Fehlermeldungen aus dem NML-Kanal."""
         error_channel = self._error_channel
-        if error_channel is None:
+        if error_channel is None or not self._connected:
             return []
         poll = getattr(error_channel, "poll", None)
         if not callable(poll):
@@ -759,11 +814,18 @@ class SimulatorRuntime:
             messages.append(str(text))
         return messages
 
+    def drain_control_events(self) -> list[dict[str, str]]:
+        """Liefere Ausfälle und gescheiterte Abläufe der Steuerung genau einmal."""
+        return self._control.drain_events() if self._control is not None else []
+
     def _command_interface(self) -> tuple[ModuleType, object]:
-        if self._interface is None or self._command is None:
-            message = "The simulator is not running."
-            raise SimulatorRuntimeError(message)
-        return self._interface, self._command
+        # SAFETY: A command to a dead milltask blocks this process for five seconds and does
+        # nothing. Until LP-3 moves all commands, at least never send one to a failed control.
+        interface, command = self._interface, self._command
+        if not self._connected or interface is None or command is None:
+            message = "Die Steuerung ist nicht bereit."
+            raise ControlUnavailableError(message)
+        return interface, command
 
     def _set_tool_changed_pin(self, active: bool) -> None:
         """Setze den unverdrahteten Simulator-Handshake-Pin über ``halcmd``."""
@@ -789,7 +851,7 @@ class SimulatorRuntime:
         """Schalte die Mesa-HAL-Sperre für die physische Spindelfreigabe.
 
         Simulatorprofile haben keine physische Spindelfreigabe. Für Mesa führt
-        die generierte HAL-Datei ``spindle.0.on`` nur über ``and2.0.in1`` zur
+        die generierte HAL-Datei ``spindle.0.on`` nur über die Freigabekette zur
         Hardware. Schlägt das Setzen fehl, scheitert der Start, statt einen
         Probelauf ohne nachweisbare Sperre auszuführen.
         """
@@ -802,7 +864,7 @@ class SimulatorRuntime:
         value = "TRUE" if enabled else "FALSE"
         try:
             subprocess.run(
-                [executable, "setp", "and2.0.in1", value],
+                [executable, "setp", SPINDLE_ALLOWED_PIN, value],
                 check=True,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
@@ -827,33 +889,6 @@ class SimulatorRuntime:
         if self._last_preview_context is not None and context != self._last_preview_context:
             self._preview_revision += 1
         self._last_preview_context = context
-
-    def _wait_until_ready(self) -> None:
-        if self._process is None or self._stat is None:
-            message = "Simulator startup state is incomplete."
-            raise SimulatorStartupError(message)
-
-        deadline = time.monotonic() + self._startup_timeout_seconds
-        last_error: Exception | None = None
-        while time.monotonic() < deadline:
-            exit_code = self._process.poll()
-            if exit_code is not None:
-                message = f"LinuxCNC exited during startup with exit code {exit_code}."
-                raise SimulatorStartupError(message)
-            try:
-                _poll_status(self._stat)
-            except Exception as error:
-                last_error = error
-                time.sleep(0.1)
-            else:
-                return
-
-        details = f" Last status error: {last_error}" if last_error is not None else ""
-        message = (
-            f"Timed out after {self._startup_timeout_seconds:.1f} seconds waiting for LinuxCNC."
-            f"{details}"
-        )
-        raise SimulatorStartupError(message)
 
 
 def _empty_io(
@@ -909,27 +944,18 @@ def _load_linuxcnc_interface() -> ModuleType:
         return importlib.import_module("linuxcnc")
     except ModuleNotFoundError as error:
         message = (
-            "LinuxCNC python module not found. Use the LinuxCNC system Python or a virtual "
-            "environment created with --system-site-packages."
+            "Das Python-Modul von LinuxCNC fehlt. Entweder ist LinuxCNC nicht installiert, oder "
+            "die virtuelle Umgebung wurde ohne --system-site-packages angelegt."
         )
         raise SimulatorUnavailableError(message) from error
 
 
-def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
-    try:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGTERM)
-        else:
-            process.terminate()
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGKILL)
-        else:
-            process.kill()
-        process.wait(timeout=5)
-    except ProcessLookupError:
-        return
+def _interface_object(interface: ModuleType, name: str) -> object:
+    factory = cast("Callable[[], object] | None", getattr(interface, name, None))
+    if not callable(factory):
+        message = f"LinuxCNC python module does not expose {name}()."
+        raise SimulatorUnavailableError(message)
+    return factory()
 
 
 def _poll_status(stat: object) -> None:
@@ -979,7 +1005,7 @@ def _switch_mode_and_wait(interface: ModuleType, command: object, mode_name: str
         raise SimulatorRuntimeError(message)
 
 
-def _machine_busy(interface: ModuleType, stat: object) -> bool:
+def _machine_busy(interface: ModuleType | Mapping[str, object], stat: object) -> bool:
     interpreter_state = _integer(_attribute(stat, "interp_state", -1))
     busy_names = ("INTERP_READING", "INTERP_PAUSED", "INTERP_WAITING")
     busy_states = {
@@ -990,8 +1016,18 @@ def _machine_busy(interface: ModuleType, stat: object) -> bool:
     return interpreter_state in busy_states
 
 
+def _connected_links(hostmot2: str) -> dict[str, object]:
+    """Beschreibe die Verbindungen einer bereiten Steuerung."""
+    return {
+        "service": "connected",
+        "linuxcnc": "connected",
+        "linuxcnc_failure": None,
+        "hostmot2": hostmot2,
+    }
+
+
 def _status_snapshot(
-    interface: ModuleType,
+    interface: ModuleType | Mapping[str, object],
     stat: object,
     *,
     loaded_program: _LoadedProgram | None = None,
@@ -1069,7 +1105,7 @@ def _status_snapshot(
     }
 
 
-def _machine_state(interface: ModuleType, value: int) -> str:
+def _machine_state(interface: ModuleType | Mapping[str, object], value: int) -> str:
     if value == _integer(_attribute(interface, "STATE_ESTOP", -1)):
         return "estop"
     if value == _integer(_attribute(interface, "STATE_ON", -1)):
@@ -1077,7 +1113,7 @@ def _machine_state(interface: ModuleType, value: int) -> str:
     return "off"
 
 
-def _mode(interface: ModuleType, value: int) -> str:
+def _mode(interface: ModuleType | Mapping[str, object], value: int) -> str:
     if value == _integer(_attribute(interface, "MODE_AUTO", -1)):
         return "auto"
     if value == _integer(_attribute(interface, "MODE_MDI", -1)):
@@ -1150,7 +1186,7 @@ def _rpm_actual(value: object | None) -> float | None:
 
 
 def _program(
-    interface: ModuleType,
+    interface: ModuleType | Mapping[str, object],
     stat: object,
     program_name: str | None,
     *,
@@ -1188,7 +1224,9 @@ def _program(
     }
 
 
-def _program_state(interface: ModuleType, stat: object, program_name: str | None) -> str:
+def _program_state(
+    interface: ModuleType | Mapping[str, object], stat: object, program_name: str | None
+) -> str:
     """Mappe LinuxCNC-Interpreterzustände einschließlich wartendem M6 auf v1."""
     interpreter_state = _integer(_attribute(stat, "interp_state", -1))
     waiting_state = _integer(_attribute(interface, "INTERP_WAITING", -3))

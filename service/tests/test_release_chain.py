@@ -1,0 +1,303 @@
+"""Freigabekette am echten LinuxCNC: Steht die Maschine, wenn ein Teil der Steuerung ausfällt?
+
+Aus Prototyp P02. Gemessen wird die wahre Achslage im HAL, nicht der Status. Vorlage waren bei
+1500 mm/min: höchstens 0,36 s und 6,2 mm. Die Grenzen hier lassen einem langsamen Rechner Luft,
+liegen aber weit unter dem, was ohne Kette geschah: Die Achse fuhr ihr ganzes Restprogramm.
+"""
+
+from __future__ import annotations
+
+import multiprocessing
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from core.errors import SimulatorStartupError
+from core.simulator import linuxcnc_available
+from tests.hal.observer import AXES_ON, BRAKE, RELEASE, SPINDLE_COMMAND, SPINDLE_OUTPUT, Observer
+from tests.hal.rig import MACHINE_PROCESS, Rig, leftovers
+
+pytestmark = [
+    pytest.mark.linuxcnc,
+    pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed"),
+]
+
+MAXIMUM_SECONDS = 0.6
+MAXIMUM_DISTANCE_MM = 10.0
+
+
+@pytest.fixture
+def rig(repository_root: Path, tmp_path: Path) -> Iterator[Rig]:
+    with Rig(repository_root, tmp_path) as rig:
+        rig.make_ready()
+        yield rig
+
+
+@pytest.fixture
+def moving(rig: Rig, tmp_path: Path) -> Iterator[tuple[Rig, Observer]]:
+    """Ein Programm fährt mit 1500 mm/min, die Spindel dreht."""
+    with Observer(tmp_path / "samples.jsonl") as observer:
+        rig.start_program()
+        sample = observer.wait_for(lambda sample: sample.x > 30.0, "Achse fährt")
+        assert sample.pins[SPINDLE_OUTPUT] == 1.0
+        assert sample.pins[RELEASE] == 1.0
+        yield rig, observer
+
+
+@pytest.mark.parametrize(
+    ("process", "number"),
+    [
+        ("milltask", signal.SIGKILL),
+        ("milltask", signal.SIGSTOP),
+        (MACHINE_PROCESS, signal.SIGSTOP),
+        (MACHINE_PROCESS, signal.SIGKILL),
+    ],
+)
+def test_the_machine_stops_when_a_part_of_the_control_fails(
+    moving: tuple[Rig, Observer], process: str, number: signal.Signals
+) -> None:
+    """# SAFETY: Tot oder eingefroren, Achse und Spindelausgang gehen ohne jedes Programm aus."""
+    rig, observer = moving
+    pid = rig.pid(process)
+
+    event = time.monotonic()
+    os.kill(pid, number)
+    try:
+        stop = observer.stop_after(event)
+    finally:
+        if number == signal.SIGSTOP:
+            os.kill(pid, signal.SIGCONT)
+
+    assert stop.seconds < MAXIMUM_SECONDS, stop
+    assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
+    if not stop.unloaded:
+        # Endet der Maschinenprozess, entlädt LinuxCNC den Echtzeitteil, bevor die Kette dran ist.
+        assert stop.last.pins[SPINDLE_OUTPUT] == 0.0
+        assert stop.last.pins[AXES_ON] == 0.0
+
+
+def test_the_axis_brakes_before_the_release_falls(moving: tuple[Rig, Observer]) -> None:
+    """# SAFETY: Die Vorstufe bremst geregelt. Sonst verlöre eine schnelle Achse Schritte."""
+    rig, observer = moving
+
+    event = time.monotonic()
+    os.kill(rig.pid("milltask"), signal.SIGKILL)
+    observer.stop_after(event)
+
+    samples = [sample for sample in observer.samples() if sample.time >= event]
+    braking = next(sample for sample in samples if sample.pins[BRAKE])
+    switched_off = next(sample for sample in samples if not sample.pins[RELEASE])
+    shortly_before = [s for s in samples if switched_off.time - 0.03 <= s.time <= switched_off.time]
+    speed = abs(shortly_before[-1].x - shortly_before[0].x) / (
+        shortly_before[-1].time - shortly_before[0].time
+    )
+    assert 0.05 < switched_off.time - braking.time < 0.25
+    assert speed < 5.0, f"{speed:.1f} mm/s beim Abschalten, gefahren wurde mit 25 mm/s"
+    # milltask ist tot und nimmt den Spindelbefehl nie zurück. Nur die Kette schaltet sie aus.
+    assert switched_off.pins[SPINDLE_COMMAND] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("process", "seconds", "expected"),
+    [
+        # Nur gestockt: Die Kette löst nach 0,3 s aus, als Ausfall gilt Schweigen erst nach 0,5 s.
+        ("milltask", 0.42, ["release_lost"]),
+        # Länger weg und von selbst zurück: erst Ausfall, dann wieder bereit, aber ausgeschaltet.
+        (MACHINE_PROCESS, 1.0, ["control_failed", "release_lost"]),
+    ],
+)
+def test_after_a_freeze_the_machine_stays_off_until_enabled(
+    moving: tuple[Rig, Observer], process: str, seconds: float, expected: list[str]
+) -> None:
+    """# SAFETY: Läuft alles weiter, bleibt die Freigabe weg, bis jemand neu einschaltet."""
+    rig, observer = moving
+    pid = rig.pid(process)
+
+    os.kill(pid, signal.SIGSTOP)
+    time.sleep(seconds)
+    os.kill(pid, signal.SIGCONT)
+    rig.wait(lambda: rig.runtime.control_state == "connected", "wieder bereit")
+    rig.wait(lambda: rig.runtime.read_state().machine_state != "on", "ausgeschaltet")
+    time.sleep(1.0)
+
+    assert rig.runtime.control_state == "connected"
+    assert rig.runtime.control_failure is None
+    assert observer.samples()[-1].pins[RELEASE] == 0.0
+    assert [event["name"] for event in rig.runtime.drain_control_events()] == expected
+
+    rig.runtime.enable()
+    rig.wait(lambda: rig.runtime.read_state().machine_state == "on", "wieder eingeschaltet")
+    assert observer.wait_for(lambda s: s.pins[RELEASE] == 1.0, "Freigabe zurück", 1.0)
+
+
+def test_without_heartbeat_linuxcnc_refuses_to_switch_on(rig: Rig, tmp_path: Path) -> None:
+    """# SAFETY: Auch wer am Maschinenprozess vorbei einschaltet, bekommt keine Freigabe."""
+    import linuxcnc
+
+    rig.runtime.disable()
+    pid = rig.pid(MACHINE_PROCESS)
+    with Observer(tmp_path / "samples.jsonl") as observer:
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            observer.wait_for(lambda sample: not sample.pins[RELEASE], "Freigabe weg")
+            command = linuxcnc.command()
+            command.state(linuxcnc.STATE_ESTOP_RESET)
+            command.state(linuxcnc.STATE_ON)
+            time.sleep(0.3)
+            assert observer.samples()[-1].pins[AXES_ON] == 0.0
+        finally:
+            os.kill(pid, signal.SIGCONT)
+
+
+def test_an_open_hardware_estop_is_the_reason_not_to_switch_on(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Bei offener Not-Aus-Kette bleibt die Maschine aus, und der Bediener liest warum."""
+    # Im Simulator schließt basic_sim die Kette selbst. Ohne diese Verbindung ist sie offen.
+    with Rig(repository_root, tmp_path, ["unlinkp iocontrol.0.emc-enable-in"]) as rig:
+        rig.runtime.enable()
+        events: list[dict[str, str]] = []
+        rig.wait(lambda: bool(events.extend(rig.runtime.drain_control_events()) or events), "Grund")
+
+        assert [event["message"] for event in events] == ["Der Not-Aus steht noch an."]
+        assert rig.runtime.read_state().machine_state == "estop"
+        assert rig.runtime.snapshot()["release"]["estop_chain"] is False  # type: ignore[index]
+
+
+def test_sigterm_ends_the_machine_process_in_order(moving: tuple[Rig, Observer]) -> None:
+    """# SAFETY: Wer den Prozess beendet, bekommt dieselbe geregelte Abschaltung."""
+    rig, observer = moving
+
+    event = time.monotonic()
+    os.kill(rig.pid(MACHINE_PROCESS), signal.SIGTERM)
+    stop = observer.stop_after(event)
+
+    assert stop.seconds < MAXIMUM_SECONDS, stop
+    assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
+    rig.wait(lambda: rig.runtime.control_state == "failed", "als Ende erkannt", 3.0)
+    assert rig.runtime.control_failure is not None
+    assert rig.runtime.control_failure.cause == "Der Maschinenprozess hat sich beendet."
+    rig.wait(lambda: leftovers() == [], "aufgeräumt")
+
+
+def test_the_death_of_the_service_stops_the_machine(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: Mit kill -9 beendet, wie es systemd oder der Speicherwächter tut (B-09)."""
+    script = textwrap.dedent(
+        """
+        import sys, time
+        from pathlib import Path
+        from tests.hal.rig import Rig
+        rig = Rig(Path(sys.argv[1]), Path(sys.argv[2]))
+        rig.__enter__()
+        rig.make_ready()
+        rig.start_program()
+        print(rig.ini, flush=True)
+        time.sleep(60)
+        """
+    )
+    service = repository_root / "service"
+    environment = {**os.environ, "PYTHONPATH": f"{service / 'src'}:{service}"}
+    process = subprocess.Popen(
+        [sys.executable, "-c", script, str(repository_root), str(tmp_path)],
+        stdout=subprocess.PIPE,
+        env=environment,
+    )
+    assert process.stdout is not None
+    assert process.stdout.readline(), "Der Service im Kindprozess kam nicht bis zum Programmlauf"
+    with Observer(tmp_path / "samples.jsonl") as observer:
+        observer.wait_for(lambda sample: sample.x > 30.0, "Achse fährt")
+
+        event = time.monotonic()
+        process.kill()
+        stop = observer.stop_after(event)
+    process.wait()
+    process.stdout.close()
+
+    assert stop.seconds < MAXIMUM_SECONDS, stop
+    assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
+    # LinuxCNC räumt sich danach selbst weg, es bleibt keine Instanz ohne Aufsicht zurück.
+    Rig.wait(lambda: leftovers() == [], "aufgeräumt", 15.0)
+
+
+def test_an_orderly_stop_brakes_and_leaves_nothing_behind(
+    moving: tuple[Rig, Observer],
+) -> None:
+    """Beenden im Lauf: abbrechen, Stillstand, ausschalten, aufräumen."""
+    rig, observer = moving
+
+    event = time.monotonic()
+    rig.runtime.stop()
+
+    stop = observer.stop_after(event)
+    assert stop.seconds < MAXIMUM_SECONDS, stop
+    assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
+    assert leftovers() == []
+
+
+def test_the_chain_does_not_trip_under_full_load(moving: tuple[Rig, Observer]) -> None:
+    """Ein ausgelasteter Rechner darf ein laufendes Programm nicht abbrechen."""
+    _rig, observer = moving
+    begin = time.monotonic()
+    load = [
+        multiprocessing.get_context("spawn").Process(target=_burn, args=(8.0,), daemon=True)
+        for _ in range(2 * (os.cpu_count() or 1))
+    ]
+    for process in load:
+        process.start()
+    for process in load:
+        process.join()
+
+    samples = [sample for sample in observer.samples() if sample.time >= begin]
+    assert len(samples) > 200
+    assert all(sample.pins[RELEASE] == 1.0 for sample in samples)
+
+
+@pytest.mark.parametrize(
+    ("lines", "cause"),
+    [
+        (["unlinkp motion.enable", "setp motion.enable 1"], "gibt frei, ohne scharf zu sein"),
+        (["unlinkp motion.enable"], "gibt nicht frei"),
+        (["unlinkp motion.feed-inhibit"], "bremst nicht ohne Lebenszeichen"),
+        (["setp watchdog.timeout-0 5"], "schaltet nicht ab ohne Lebenszeichen"),
+    ],
+)
+def test_a_profile_cannot_bypass_the_chain_unnoticed(
+    repository_root: Path, tmp_path: Path, lines: list[str], cause: str
+) -> None:
+    """# SAFETY: Überbrücken eigene HAL-Zeilen die Kette, wird die Steuerung nicht bereit."""
+    rig = Rig(repository_root, tmp_path, custom_hal=lines)
+
+    with pytest.raises(SimulatorStartupError, match=cause):
+        rig.runtime.start()
+
+    failure = rig.runtime.control_failure
+    assert failure is not None
+    assert failure.cause == f"Die Freigabekette {cause}."
+    assert leftovers() == []
+
+
+def test_a_jog_stops_when_milltask_dies(rig: Rig, tmp_path: Path) -> None:
+    """# SAFETY: Auch ohne Programm hält die Kette die Achse an."""
+    with Observer(tmp_path / "samples.jsonl") as observer:
+        rig.runtime.jog_start("x", "plus", 1500.0)
+        observer.wait_for(lambda sample: sample.x > 30.0, "Achse fährt")
+
+        event = time.monotonic()
+        os.kill(rig.pid("milltask"), signal.SIGKILL)
+        stop = observer.stop_after(event)
+
+    assert stop.seconds < MAXIMUM_SECONDS, stop
+    assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
+
+
+def _burn(seconds: float) -> None:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        pass
