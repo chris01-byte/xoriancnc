@@ -23,6 +23,8 @@ export type ProfileActivationState = 'starting' | 'ready' | 'rolled_back' | 'fai
 /** Ursache in einem Satz und die letzten Zeilen, die LinuxCNC ausgegeben hat. */
 export interface ControlFailure {
   cause: string;
+  /** Nur nach `operation` hatte die Freigabekette etwas abzuschalten. */
+  during: 'start' | 'operation';
   output: string[];
 }
 
@@ -633,7 +635,12 @@ function isLink(value: unknown): value is StatusData['link'] {
 }
 
 function isControlFailure(value: unknown): value is ControlFailure {
-  return isRecord(value) && typeof value.cause === 'string' && isStringArray(value.output);
+  return (
+    isRecord(value) &&
+    typeof value.cause === 'string' &&
+    isOneOf(value.during, ['start', 'operation']) &&
+    isStringArray(value.output)
+  );
 }
 
 function isRelease(value: unknown): value is ReleaseChain {

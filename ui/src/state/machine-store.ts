@@ -1,4 +1,10 @@
-import type { ApiEvent, RejectedCommandResponse, StatusData, StatusMessage } from '../api/protocol';
+import type {
+  ApiEvent,
+  ControlState,
+  RejectedCommandResponse,
+  StatusData,
+  StatusMessage,
+} from '../api/protocol';
 
 export type ConnectionState =
   'connecting' | 'synchronizing' | 'online' | 'reconnecting' | 'offline';
@@ -22,6 +28,17 @@ const initialState: MachineStoreState = {
   events: [],
   commandError: null,
 };
+
+const controlReasons = new Set<string | undefined>(['control_failed', 'control_starting']);
+
+/** Nimm Meldungen zurück, die zur jetzigen Lage der Steuerung nicht mehr passen. */
+function stillApplies(event: ApiEvent, control: ControlState, recovered: boolean): boolean {
+  if (event.name === 'control_failed') {
+    return !recovered;
+  }
+  // Ein Werkzeugwechsel endet mit der Steuerung, die auf ihn gewartet hat.
+  return event.name !== 'tool_change_request' || control === 'connected';
+}
 
 /**
  * Hält nur Nachrichten aus dem API-Vertrag. Status-Deltas werden flach auf
@@ -57,12 +74,7 @@ export class MachineStore {
 
   public receiveStatus(message: StatusMessage): StatusHandling {
     if (message.full) {
-      this.setState({
-        ...this.state,
-        connection: 'online',
-        status: message.data as StatusData,
-        lastSeq: message.seq,
-      });
+      this.showStatus(message.data as StatusData, message.seq);
       return 'accepted';
     }
 
@@ -77,11 +89,7 @@ export class MachineStore {
       return 'reconnect';
     }
 
-    this.setState({
-      ...this.state,
-      status: { ...this.state.status, ...message.data },
-      lastSeq: message.seq,
-    });
+    this.showStatus({ ...this.state.status, ...message.data }, message.seq);
     return 'accepted';
   }
 
@@ -105,6 +113,21 @@ export class MachineStore {
 
   public clearCommandError(): void {
     this.setState({ ...this.state, commandError: null });
+  }
+
+  private showStatus(status: StatusData, lastSeq: number): void {
+    const control = status.link.linuxcnc;
+    const recovered = control === 'connected' && this.state.status?.link.linuxcnc !== 'connected';
+    this.setState({
+      connection: 'online',
+      status,
+      lastSeq,
+      events: this.state.events.filter((event) => stillApplies(event, control, recovered)),
+      commandError:
+        recovered && controlReasons.has(this.state.commandError?.reason)
+          ? null
+          : this.state.commandError,
+    });
   }
 
   private setState(nextState: MachineStoreState): void {

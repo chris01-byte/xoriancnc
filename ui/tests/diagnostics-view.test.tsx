@@ -89,7 +89,11 @@ describe('DiagnosticsView', () => {
       link: {
         ...baseStatus.link,
         linuxcnc: 'failed',
-        linuxcnc_failure: { cause: 'milltask hat sich beendet.', output: [] },
+        linuxcnc_failure: {
+          cause: 'milltask hat sich beendet.',
+          during: 'operation',
+          output: [],
+        },
       },
     });
 

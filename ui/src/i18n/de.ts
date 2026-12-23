@@ -17,8 +17,12 @@ export const de = {
     startingTitle: 'Steuerung wird gestartet',
     startingHint: 'Das dauert wenige Sekunden. Die Maschine bleibt aus.',
     failedTitle: 'Steuerung ausgefallen',
-    failedHint:
-      'Die Freigabekette schaltet Achsen und Spindel ab. Bewegt sich noch etwas, sofort Not-Aus drücken. Nach dem Neustart die Maschine einschalten und neu referenzieren.',
+    failedHint: {
+      start:
+        'XorianCNC steuert die Maschine gerade nicht. Bewegt sich trotzdem etwas, sofort Not-Aus drücken. Erst die Ursache beheben, dann neu starten.',
+      operation:
+        'Die Freigabekette schaltet Achsen und Spindel ab. Bewegt sich noch etwas, sofort Not-Aus drücken. Nach dem Neustart die Maschine einschalten und neu referenzieren.',
+    },
     output: 'Letzte Ausgabe von LinuxCNC',
     restart: 'Steuerung neu starten',
   },
@@ -355,14 +359,14 @@ export const de = {
     release: 'Freigabekette',
     releaseHint:
       'Der Echtzeitteil gibt Achsen und Spindel nur frei, solange das Lebenszeichen kommt.',
-    releaseGranted: 'Freigabe',
+    releaseGranted: 'Achsen und Spindel',
     releaseHeartbeat: 'Lebenszeichen',
     releaseCard: 'Mesa-Karte',
     releaseDrives: 'Antriebe',
     releaseEstopChain: 'Not-Aus-Kette',
     releaseState: {
-      granted: 'erteilt',
-      notGranted: 'nicht erteilt',
+      granted: 'freigegeben',
+      notGranted: 'gesperrt',
       present: 'kommt an',
       missing: 'fehlt',
       closed: 'geschlossen',

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -130,6 +130,58 @@ describe('ConfigurationView', () => {
 
     rerender(view({ name: 'neu', state: 'failed', message: 'Pin fehlt.' }));
     expect(screen.getByRole('alert')).toHaveTextContent('keine Steuerung ist aktiv');
+  });
+
+  it('lässt ungespeicherten Text stehen, wenn ein anderes Gerät ein Profil aktiviert', async () => {
+    const api = fakeApi();
+    const view = (activation: ProfileActivationStatus | null) => (
+      <ConfigurationView
+        activation={activation}
+        api={api}
+        sendCommand={acceptedCommand}
+        status={null}
+      />
+    );
+    const { rerender } = render(view(null));
+    await screen.findByText('sim');
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.expert }));
+    const editor = screen.getByRole('textbox', { name: de.configuration.expert });
+    fireEvent.change(editor, { target: { value: `${profileToml}# eine Stunde Arbeit\n` } });
+    const loaded = api.list.mock.calls.length;
+
+    rerender(view({ name: 'fremd', state: 'starting', message: null }));
+    rerender(view({ name: 'fremd', state: 'ready', message: null }));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(loaded + 1));
+
+    expect(editor).toHaveValue(`${profileToml}# eine Stunde Arbeit\n`);
+  });
+
+  it('lädt die Liste auch neu, wenn die Verbindung während der Aktivierung abriss', async () => {
+    const api = fakeApi();
+    const view = (activation: ProfileActivationStatus | null) => (
+      <ConfigurationView
+        activation={activation}
+        api={api}
+        sendCommand={acceptedCommand}
+        status={null}
+      />
+    );
+    const { rerender } = render(view(null));
+    await screen.findByText('sim');
+    const loaded = api.list.mock.calls.length;
+
+    rerender(view({ name: 'neu', state: 'starting', message: null }));
+    rerender(view(null));
+    rerender(view({ name: 'neu', state: 'ready', message: null }));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(loaded + 1));
+
+    // Dieselbe Nachricht noch einmal, etwa nach einem weiteren Abriss, ändert nichts.
+    rerender(view(null));
+    rerender(view({ name: 'neu', state: 'ready', message: null }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(api.list).toHaveBeenCalledTimes(loaded + 1);
   });
 
   it('nennt den Grund, wenn der Service die Aktivierung ablehnt', async () => {

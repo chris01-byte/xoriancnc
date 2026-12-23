@@ -44,7 +44,7 @@ export function ControlBanner({ status, sendCommand, readOnly = false }: Control
     <section className="control-banner control-banner--failed" role="alert">
       <h2>{de.control.failedTitle}</h2>
       {failure === null ? null : <p className="control-banner__cause">{failure.cause}</p>}
-      <p>{de.control.failedHint}</p>
+      <p>{de.control.failedHint[failure?.during ?? 'operation']}</p>
       {failure === null || failure.output.length === 0 ? null : (
         <details>
           <summary>{de.control.output}</summary>

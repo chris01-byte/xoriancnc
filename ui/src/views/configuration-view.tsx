@@ -112,17 +112,38 @@ export function ConfigurationView({
     return () => window.clearTimeout(timer);
   }, [loadProfiles]);
 
-  const activationState = useRef(activation?.state);
+  const refreshList = useCallback(async () => {
+    try {
+      const descriptors = await api.list();
+      setProfiles(descriptors);
+      const active = descriptors.find((profile) => profile.active);
+      if (active !== undefined) {
+        setActiveToml(await api.read(active.name));
+      }
+    } catch (cause) {
+      setError(messageFrom(cause));
+    }
+  }, [api]);
+
+  // Beim Öffnen der Ansicht ist die Liste schon frisch. Ohne Verbindung fehlt die Aktivierung nur.
+  const seenActivation = useRef(activation);
   useEffect(() => {
-    const finished = activationState.current === 'starting' && activation?.state === 'ready';
-    activationState.current = activation?.state;
-    if (!finished) {
+    const seen = seenActivation.current;
+    if (
+      activation === null ||
+      (activation.name === seen?.name && activation.state === seen.state)
+    ) {
       return undefined;
     }
-    // Erst jetzt nennt der Service das neue Profil aktiv.
-    const timer = window.setTimeout(() => void loadProfiles(activation.name), 0);
+    seenActivation.current = activation;
+    if (activation.state !== 'ready') {
+      return undefined;
+    }
+    // Erst jetzt nennt der Service das neue Profil aktiv. Der Text im Editor bleibt, vielleicht
+    // hat ein anderes Gerät das Profil aktiviert.
+    const timer = window.setTimeout(() => void refreshList(), 0);
     return () => window.clearTimeout(timer);
-  }, [activation, loadProfiles]);
+  }, [activation, refreshList]);
 
   const saveDraft = useCallback(async () => {
     const name = toProfileName(profileName);
