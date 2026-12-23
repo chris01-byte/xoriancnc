@@ -178,8 +178,8 @@ dürfen nur diese beiden. Ihre Ursachen sind bekannt:
 | Meilenstein 4 | falsch gemeldeter Programmzustand (B-14) | LP-3 |
 | Meilenstein 5 | nicht erkannter Werkzeugwechsel (B-15) | LP-6 |
 
-Ist auch „Umgebung und Modelle" rot, liegt es nicht am Service: Dieser Auftrag
-benutzt LinuxCNC ohne ihn.
+Die Integrationstests in „Umgebung und Modelle" benutzen LinuxCNC ohne den
+Service. Scheitern sie, liegt es an der Umgebung, nicht am Service.
 
 Dieselben Prüfungen auf dem eigenen Rechner:
 

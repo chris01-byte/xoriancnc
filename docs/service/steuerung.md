@@ -7,9 +7,10 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 
 | Anzeige | Bedeutung | Was zu tun ist |
 |---|---|---|
-| Steuerung wird gestartet | dauert etwa zwei Sekunden, höchstens 20 | warten |
+| Steuerung wird gestartet | dauert etwa zwei Sekunden, höchstens 20 je Versuch | warten |
 | keine besondere | bereit | – |
 | Steuerung ausgefallen | Ursache steht darunter, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren |
+| Verbindung unterbrochen | Netz oder Browser fehlen, oder der Service ist beendet. Nur im zweiten Fall hält die Maschine von selbst an, sonst läuft ein Programm weiter | Soll sie stehen: **Not-Aus** |
 
 Von allein startet nichts neu. Stopp und Ausschalten bleiben auch nach einem
 Ausfall anklickbar. Der Service antwortet dann aber ehrlich, dass sie die
@@ -30,6 +31,11 @@ Gemessen im Simulator, X-Achse mit 1500 mm/min, wahre Achslage aus dem HAL:
 Die [Freigabekette](../adr/ADR-0024-freigabekette-im-hal.md) bremst 0,15 s nach
 dem letzten Lebenszeichen und nimmt nach 0,3 s die Freigabe weg. Sie ersetzt
 keinen Not-Aus und ist **noch an keiner Maschine geprüft**.
+
+Die letzte Zeile gilt auch unter systemd, weil `xoriand.service` nur den Hauptprozess
+beendet (`KillMode=process`). Ein `systemctl kill` ohne `--kill-whom=main` tötet
+dagegen auch den Echtzeitteil. Dann bremst niemand mehr, und die Ausgänge bleiben
+stehen, bis die Karte selbst abschaltet.
 
 Stockt der Rechner nur kurz, löst sie ebenfalls aus. Die Steuerung läuft dann
 weiter, meldet „Das Lebenszeichen blieb … s aus", und die Maschine muss neu
