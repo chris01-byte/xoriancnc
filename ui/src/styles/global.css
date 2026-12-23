@@ -204,6 +204,18 @@ select:focus-visible {
   cursor: pointer;
 }
 
+/* Als Flexbox zeigt summary kein Dreieck mehr. Ohne eines sieht man nicht, dass sich etwas öffnet. */
+.control-banner summary::before,
+.diagnostics-log__entry summary::before {
+  margin-right: 8px;
+  content: '▸';
+}
+
+.control-banner details[open] > summary::before,
+.diagnostics-log__entry details[open] > summary::before {
+  content: '▾';
+}
+
 .control-banner pre {
   max-height: 220px;
   margin: 0;
