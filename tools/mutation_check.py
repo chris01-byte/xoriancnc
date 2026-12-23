@@ -49,6 +49,8 @@ PROCESS = "core/machine/process.py"
 RELEASE_CHAIN = "core/machine/release_chain.py"
 CONTROL = "core/machine/control.py"
 APP = "xoriand/app.py"
+PROFILE_MANAGER = "core/profile_manager.py"
+OPERATION_LOG = "core/operation_log.py"
 
 
 @dataclass(frozen=True)
@@ -562,6 +564,57 @@ FAULTS: tuple[Mutation, ...] = (
         APP,
         '    if snapshot.get("machine_state") == "on":\n',
         "    if False:\n",
+    ),
+    Mutation(
+        "Beenden wartet erst auf jeden Client",
+        STATUS_STREAM,
+        "        if self._command_handler is not None:\n            # SAFETY: Stopping the machine",
+        (
+            "        await asyncio.wait({farewell}, timeout=_FAREWELL_SECONDS)\n"
+            "        if self._command_handler is not None:\n"
+            "            # SAFETY: Stopping the machine"
+        ),
+    ),
+    Mutation(
+        "Beobachter dürfen das Protokoll lesen",
+        STATUS_STREAM,
+        (
+            '        if self._request_role(request) != "operator":\n'
+            "            return self._http_error(\n"
+            '                "forbidden", "Diese Verbindung darf das Protokoll nicht lesen."'
+        ),
+        (
+            "        if self._request_role(request) is None:\n"
+            "            return self._http_error(\n"
+            '                "forbidden", "Diese Verbindung darf das Protokoll nicht lesen."'
+        ),
+    ),
+    Mutation(
+        "Ein unmöglicher Eintrag beendet das Protokoll",
+        OPERATION_LOG,
+        "        except Exception as error:\n            # Ein Fehler hier beendete",
+        "        except ArithmeticError as error:\n            # Ein Fehler hier beendete",
+    ),
+    Mutation(
+        "Profil lässt sich während seiner Aktivierung ändern",
+        PROFILE_MANAGER,
+        "        if name == self._activator.activating:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Unlesbarer Status hält die Meldung der Freigabekette zurück",
+        APP,
+        (
+            "        events = self._session.commands.drain_events()\n"
+            "        try:\n"
+            "            self._log_changes()\n"
+        ),
+        (
+            "        self._log_changes()\n"
+            "        events = self._session.commands.drain_events()\n"
+            "        try:\n"
+            "            pass\n"
+        ),
     ),
     Mutation(
         "Health meldet bereit trotz ausgefallener Steuerung",
