@@ -299,6 +299,8 @@ class Control:
             with self._changed:
                 self._events.append({"name": str(message["name"]), "message": text})
             return
+        if kind == "ready":
+            record("control", "info", f"Steuerung bereit, LinuxCNC {message['linuxcnc_version']}.")
         with self._changed:
             self._last_message_at = time.monotonic()
             if kind == "ready":
@@ -309,8 +311,6 @@ class Control:
             elif kind == "response":
                 self._responses[str(message["id"])] = message
             self._changed.notify_all()
-        if kind == "ready":
-            record("control", "info", f"Steuerung bereit, LinuxCNC {message['linuxcnc_version']}.")
 
     def _judge_silence(self) -> None:
         """Unterscheide eine Steuerung, die gerade nicht antwortet, von einer beendeten.
@@ -325,15 +325,20 @@ class Control:
         if silent:
             self._fail("Die Steuerung antwortet nicht.")
             return
+        record("control", "warning", "Die Steuerung antwortet wieder. Die Maschine ist aus.")
         with self._changed:
             self._state, self._failure = "connected", None
             self._changed.notify_all()
-        record("control", "warning", "Die Steuerung antwortet wieder. Die Maschine ist aus.")
 
     def _fail(self, cause: str) -> None:
-        """Halte den Ausfall fest. Ohne Ursache war das Ende verlangt."""
+        """Halte den Ausfall fest. Ohne Ursache war das Ende verlangt.
+
+        Wer auf den Zustand wartet, findet den Eintrag im Protokoll schon vor.
+        """
         self._read_output()
         failure = ControlFailure(cause, tuple(self._output))
+        if cause:
+            record("control", "error", failure.summary, output=list(failure.output))
         with self._changed:
             self._state = "failed"
             self._release = NO_RELEASE
@@ -341,8 +346,6 @@ class Control:
                 self._failure = failure
                 self._events.append({"name": "control_failed", "message": failure.summary})
             self._changed.notify_all()
-        if cause:
-            record("control", "error", failure.summary, output=list(failure.output))
 
     # ---- Ende ------------------------------------------------------------------------------------
 
