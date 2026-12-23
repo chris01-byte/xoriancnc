@@ -27,9 +27,11 @@ ersetzen. Die Implementierung liegt in `service/src/core/state_machine.py`.
 | `on`, alle referenziert, geladen, Leerlauf | `program.set_single_block` | Einzelsatz wird für den nächsten Lauf gesetzt. |
 | beliebig | `tool.table.get` | Liefert den revisionsnummerierten Werkzeugtabellen-Schnappschuss. |
 | beliebig, Leerlauf | `tool.table.update` | Ersetzt die Werkzeugtabelle atomar, lädt LinuxCNC neu und macht die Vorschau frisch. |
+| Steuerung ausgefallen | `control.restart` | Startet die Steuerung mit demselben Profil neu. Danach gilt `estop`, keine Achse ist referenziert und kein Programm geladen. |
 
 Die Ablehnungsreihenfolge bei mehreren gleichzeitig verletzten Voraussetzungen
-ist fest: `not_available` → `estop_active` → `not_enabled` → `busy` →
+ist fest: `not_available` → `control_starting` oder `control_failed` →
+`estop_active` → `not_enabled` → `busy` →
 `not_homed` → `wrong_mode` → `program_not_loaded` → `wrong_program_state`.
 Parameter- und Profilgrenzen werden danach geprüft und liefern `invalid_params`
 beziehungsweise `limit_violation`.
@@ -47,6 +49,22 @@ gilt die Zulässigkeitsmatrix erst wieder, wenn ihre Sperre aufgehoben ist:
 
 `probe.abort` ist nie gesperrt. Gründe und Zeitpunkt der Aufhebung nennt
 [`docs/api/README.md`](../api/README.md), Abschnitt „Gesperrte Funktionen".
+
+## Zustand der Steuerung
+
+Vor dem Maschinenzustand prüft der Service, ob die Steuerung überhaupt bereit ist
+(siehe [`steuerung.md`](steuerung.md)). Stopp und Ausschalten machen keine
+Ausnahme: Sie hätten keine Wirkung, und der Bediener muss das erfahren. Auch diese
+Tabelle prüft `service/tests/test_state_machine.py` Zeile für Zeile.
+
+| Steuerung | `control.restart` | `tool.table.get` | `program.stop` | `machine.enable` |
+|---|---|---|---|---|
+| `starting` | `busy` | erlaubt | `control_starting` | `control_starting` |
+| `connected` | `wrong_mode` | erlaubt | erlaubt | erlaubt |
+| `failed` | erlaubt | erlaubt | `control_failed` | `control_failed` |
+
+„Erlaubt" heißt hier: Danach gilt die Zulässigkeitsmatrix. Alle übrigen Kommandos
+verhalten sich wie `machine.enable`.
 
 ## Zulässigkeitsmatrix
 
@@ -107,13 +125,12 @@ Die Prüfung passiert vor jedem Stoppen der bisherigen Laufzeit:
 | Kandidatenprofil ist ungültig | `profile_invalid` mit Pfad, erwartetem und gefundenem Wert |
 | Maschine aus und Leerlauf | kontrollierter Neustart |
 
-Der Service erzeugt die Kandidatenkonfiguration vor dem Herunterfahren der
-aktiven Laufzeit. Scheitert der Start danach, startet er das zuvor aktive
-Profil erneut und meldet den Rollback im Aktivierungsergebnis. Während des
-Neustarts werden WebSocket-Verbindungen mit einem Service-Neustart-Code
-geschlossen; die Oberfläche verbindet sich anschließend wieder. Dies ist
-keine Bedienfreigabe und ersetzt weder Hardware-Not-Aus noch die
-Inbetriebnahmeprüfung.
+Startet oder wechselt die Steuerung gerade, lehnt der Service ebenfalls mit `busy`
+ab. Sonst antwortet er sofort, und der Wechsel läuft im Hintergrund. Die
+Kandidatenkonfiguration erzeugt er vor dem Herunterfahren der aktiven Steuerung.
+Scheitert der Start danach, startet er das zuvor aktive Profil erneut. Verlauf und
+Ergebnis stehen im Statusfeld `profile_activation`. Dies ist keine Bedienfreigabe
+und ersetzt weder Hardware-Not-Aus noch die Inbetriebnahmeprüfung.
 
 Während ein kontinuierlicher Jog aktiv ist, liefert der Service für
 `axis.home`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis` und

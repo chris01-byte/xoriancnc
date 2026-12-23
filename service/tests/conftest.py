@@ -14,6 +14,15 @@ def repository_root() -> Path:
 
 
 @pytest.fixture
+def no_other_linuxcnc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verdecke ein LinuxCNC, das auf dem Entwicklungsrechner gerade läuft.
+
+    Die Aufsicht startet sonst zu Recht nicht. Tests am echten LinuxCNC benutzen das nicht.
+    """
+    monkeypatch.setattr("core.machine.control.running_instances", dict)
+
+
+@pytest.fixture
 def functions_unlocked(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hebe die Sperre aus LP-0 nur im Test auf.
 

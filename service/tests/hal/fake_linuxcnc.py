@@ -1,0 +1,139 @@
+"""Nachgebildetes LinuxCNC für die Aufsicht des Service, ohne Echtzeitteil und ohne HAL.
+
+``install`` legt ein Programm ``linuxcnc`` an, das sich gegenüber dem Service verhält wie das
+echte: Es startet das DISPLAY-Programm mit ``-ini`` und räumt auf, sobald es endet. An die Stelle
+des Maschinenprozesses tritt :func:`main`, der ein Drehbuch abspielt. So lassen sich Ausfälle
+auslösen, die es am echten LinuxCNC nur mit Glück gibt.
+
+Drehbuch: eine Zeile je Schritt. ``ready``, ``wait SEKUNDEN``, ``say TEXT``, ``hang SEKUNDEN``,
+``fail URSACHE``, ``exit CODE``, ``serve``. Nach ``serve`` antwortet er auf Kommandos, bis der
+Service die Verbindung schließt.
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import stat
+import sys
+import time
+from pathlib import Path
+
+SCENARIO_FILE = "scenario.txt"
+CALLS_FILE = "calls.txt"
+SERVE = "ready\nserve"
+
+_START_SCRIPT = """#!/bin/sh
+# Aufruf: linuxcnc -r INI
+ini="$2"
+cd "$(dirname "$ini")" || exit 1
+echo "Starting LinuxCNC..."
+if grep -q "^broken" "{directory}/{scenario}"; then
+    echo "xoriancnc.hal:12: Pin 'nonsense' does not exist"
+    exit 1
+fi
+# Nur Drehbuch und Buchführung kommen von hier. Den Socket nennt das Startprogramm des Service.
+socket=$(sed -n "s/.*--socket \\([^ ]*\\) .*/\\1/p" ./machine-process)
+"{python}" "{module}" "{directory}" "$socket" "$ini"
+code=$?
+echo "Shutting down and cleaning up LinuxCNC..."
+exit $code
+"""
+
+
+def install(directory: Path, scenario: str = SERVE) -> str:
+    """Lege das Programm an und liefere seinen Pfad für ``executable``."""
+    directory.mkdir(parents=True, exist_ok=True)
+    script = directory / "linuxcnc"
+    script.write_text(
+        _START_SCRIPT.format(
+            directory=directory,
+            scenario=SCENARIO_FILE,
+            python=sys.executable,
+            module=Path(__file__).resolve(),
+        ),
+        encoding="utf-8",
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    play(directory, scenario)
+    return str(script)
+
+
+def play(directory: Path, scenario: str) -> None:
+    """Lege fest, was der nächste gestartete Lauf tut."""
+    (directory / SCENARIO_FILE).write_text(scenario, encoding="utf-8")
+
+
+def calls(directory: Path) -> list[str]:
+    """Nenne, was die Läufe bisher erlebt haben, in zeitlicher Reihenfolge."""
+    file = directory / CALLS_FILE
+    return file.read_text(encoding="utf-8").splitlines() if file.exists() else []
+
+
+def main(directory: Path, socket_path: str, ini: str) -> int:
+    """Spiele das Drehbuch ab. Läuft im Kindprozess."""
+    connection = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    connection.connect(socket_path)
+    _note(directory, f"start {ini}")
+    for line in (directory / SCENARIO_FILE).read_text(encoding="utf-8").splitlines():
+        step, _, argument = line.partition(" ")
+        if step == "ready":
+            _send(connection, type="ready", ini=ini, pid=1, linuxcnc_version="2.9.4")
+            _send_status(connection)
+        elif step == "wait":
+            time.sleep(float(argument))
+        elif step == "say":
+            print(argument, flush=True)
+        elif step == "hang":
+            time.sleep(float(argument))
+            _send_status(connection)
+        elif step == "fail":
+            _send(connection, type="event", name="control_failed", message=argument)
+        elif step == "exit":
+            return int(argument)
+        elif step == "serve":
+            _serve(directory, connection)
+    _note(directory, "end")
+    return 0
+
+
+def _serve(directory: Path, connection: socket.socket) -> None:
+    connection.settimeout(0.04)
+    while True:
+        try:
+            data = connection.recv(65_536)
+        except TimeoutError:
+            _send_status(connection)
+            continue
+        if not data:
+            _note(directory, "service gone")
+            return
+        command = json.loads(data)
+        _note(directory, f"command {command['name']}")
+        _send(connection, type="response", id=command["id"], status="accepted", message=None)
+
+
+def _send_status(connection: socket.socket) -> None:
+    release = {"granted": True, "heartbeat": True, "card": None, "drives": None}
+    _send(
+        connection,
+        type="status",
+        release={**release, "estop_chain": True},
+        longest_gap_ms=21.0,
+    )
+
+
+def _send(connection: socket.socket, **message: object) -> None:
+    try:
+        connection.send(json.dumps({"v": 1, **message}).encode("utf-8"))
+    except OSError:
+        return
+
+
+def _note(directory: Path, text: str) -> None:
+    with (directory / CALLS_FILE).open("a", encoding="utf-8") as file:
+        file.write(f"{text}\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main(Path(sys.argv[1]), sys.argv[2], sys.argv[3]))

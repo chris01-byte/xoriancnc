@@ -1,0 +1,252 @@
+"""Aufsicht des Service über die Steuerung, mit nachgebildetem LinuxCNC.
+
+Am echten LinuxCNC prüfen ``test_control_start.py`` und ``test_release_chain.py``.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+from core.errors import SimulatorStartupError
+from core.machine.control import Control, ControlUnavailableError
+from core.machine.run_directory import create_run_directory
+from core.machine.supervision import running_instances
+from core.operation_log import LOGGER_NAME
+from tests.hal import fake_linuxcnc
+
+
+class Stage:
+    """Ein nachgebildetes LinuxCNC und alles, was die Aufsicht darüber protokolliert."""
+
+    def __init__(self, directory: Path, caplog: pytest.LogCaptureFixture) -> None:
+        self.directory = directory / "fake"
+        self.runtime = directory / "runtime"
+        self._caplog = caplog
+        self.controls: list[Control] = []
+
+    def control(self, scenario: str = fake_linuxcnc.SERVE, *, timeout: float = 10.0) -> Control:
+        run_directory = create_run_directory(self.runtime)
+        ini = run_directory / "xoriancnc.ini"
+        ini.write_text("[EMC]\n", encoding="utf-8")
+        control = Control(
+            ini,
+            executable=fake_linuxcnc.install(self.directory, scenario),
+            startup_timeout_seconds=timeout,
+        )
+        self.controls.append(control)
+        return control
+
+    def connected(self, scenario: str = fake_linuxcnc.SERVE) -> Control:
+        control = self.control(scenario)
+        control.start()
+        control.wait_until_connected()
+        return control
+
+    @property
+    def reports(self) -> list[tuple[str, str]]:
+        return [(entry.levelname.lower(), entry.getMessage()) for entry in self._caplog.records]
+
+    @property
+    def calls(self) -> list[str]:
+        return fake_linuxcnc.calls(self.directory)
+
+
+@pytest.fixture
+def stage(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, no_other_linuxcnc: None
+) -> Iterator[Stage]:
+    caplog.set_level("INFO", logger=LOGGER_NAME)
+    stage = Stage(tmp_path, caplog)
+    yield stage
+    for control in stage.controls:
+        control.stop()
+
+
+def test_connects_commands_and_ends_in_order(stage: Stage) -> None:
+    """Gutfall: bereit, Kommando beantwortet, geordnetes Ende ohne Rest."""
+    control = stage.connected()
+    assert control.state == "connected"
+    assert control.failure is None
+    assert _until(lambda: control.release["granted"] is True)
+
+    control.enable()
+    control.stop()
+
+    assert stage.calls[1:] == ["command enable", "service gone", "end"]
+    assert control.failure is None
+    assert control.release["granted"] is False
+    with pytest.raises(ControlUnavailableError):
+        control.enable()
+
+
+def test_a_failed_start_names_cause_and_output(stage: Stage) -> None:
+    """Der Grund steht in der Ausgabe von LinuxCNC. Früher ging sie verloren (B-50)."""
+    control = stage.control("broken")
+    control.start()
+
+    with pytest.raises(SimulatorStartupError, match="nonsense"):
+        control.wait_until_connected()
+
+    assert control.state == "failed"
+    assert control.failure is not None
+    assert control.failure.cause == "LinuxCNC hat sich beim Start beendet (Exit-Code 1)."
+    assert "Pin 'nonsense' does not exist" in "\n".join(control.failure.output)
+    # Protokoll und Ereignis nennen gleich die Stelle in der Konfiguration.
+    assert control.failure.summary.endswith("xoriancnc.hal:12: Pin 'nonsense' does not exist")
+    assert ("error", control.failure.summary) in stage.reports
+    assert [event["message"] for event in control.drain_events()] == [control.failure.summary]
+
+
+def test_a_start_without_end_is_given_up(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wird es nicht bereit, endet das Warten nach der Frist, und LinuxCNC wird abgebrochen."""
+    monkeypatch.setattr("core.machine.control._ORDERLY_END_SECONDS", 0.2)
+    control = stage.control("wait 30", timeout=0.5)
+    control.start()
+
+    with pytest.raises(SimulatorStartupError, match=r"nach 0.5 s nicht bereit"):
+        control.wait_until_connected()
+
+    started = time.monotonic()
+    control.stop()
+    assert time.monotonic() - started < 2.0
+    assert any("wird abgebrochen" in text for _severity, text in stage.reports)
+
+
+def test_missing_linuxcnc_is_a_readable_cause(tmp_path: Path, no_other_linuxcnc: None) -> None:
+    """Ohne LinuxCNC läuft der Service trotzdem und sagt, was fehlt."""
+    control = Control(tmp_path / "xoriancnc.ini", executable="no-such-linuxcnc")
+    control.start()
+
+    with pytest.raises(SimulatorStartupError, match="nicht installiert"):
+        control.wait_until_connected()
+
+
+def test_reports_the_cause_given_by_the_machine_process(stage: Stage) -> None:
+    """# SAFETY: Fällt milltask aus, weiß es der Service sofort und genau einmal (B-09)."""
+    control = stage.connected("ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
+
+    assert _until(lambda: control.state == "failed", 1.0)
+
+    assert control.failure is not None
+    assert control.failure.cause == "milltask hat sich beendet."
+    assert [event["name"] for event in control.drain_events()] == ["control_failed"]
+    assert control.drain_events() == []
+    with pytest.raises(ControlUnavailableError):
+        control.enable()
+
+
+def test_notices_a_machine_process_that_dies_without_a_word(stage: Stage) -> None:
+    """Das Ende der Verbindung genügt als Beweis."""
+    control = stage.connected("ready\nwait 0.3\nexit 137")
+
+    assert _until(lambda: control.state == "failed", 1.0)
+    assert control.failure is not None
+    assert control.failure.cause == "Der Maschinenprozess hat sich beendet."
+
+
+def test_a_silent_control_counts_as_failed_until_it_returns(stage: Stage) -> None:
+    """# SAFETY: Nach 0,5 s ohne Nachricht gilt die Steuerung als ausgefallen, nie als bereit."""
+    control = stage.connected("ready\nhang 1.6\nserve")
+
+    assert _until(lambda: control.state == "failed", 1.3)
+    assert control.failure is not None
+    assert control.failure.cause == "Die Steuerung antwortet nicht."
+    with pytest.raises(ControlUnavailableError):
+        control.enable()
+
+    assert _until(lambda: control.state == "connected", 1.5)
+    assert control.failure is None
+    assert ("warning", "Die Steuerung antwortet wieder. Die Maschine ist aus.") in stage.reports
+
+
+def test_stop_during_the_start_leaves_nothing_behind(stage: Stage) -> None:
+    """Der Service kann jederzeit enden, auch während LinuxCNC noch lädt."""
+    control = stage.control("wait 0.3\nready\nserve")
+    control.start()
+    assert _until(lambda: stage.calls != [])
+
+    started = time.monotonic()
+    control.stop()
+
+    assert time.monotonic() - started < 3.0
+    assert control.failure is None
+    with pytest.raises(SimulatorStartupError, match="abgebrochen"):
+        control.wait_until_connected()
+
+
+def test_never_starts_beside_a_foreign_linuxcnc(
+    stage: Stage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Das Startskript beendet jedes laufende LinuxCNC. Ein fremdes fährt vielleicht."""
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    milltask = foreign / "milltask"
+    milltask.write_text("#!/bin/sh\nwhile :; do sleep 0.05; done\n", encoding="utf-8")
+    milltask.chmod(0o755)
+    process = subprocess.Popen([str(milltask), "-ini", str(foreign / "machine.ini")])
+    # Nur der eigene Stellvertreter zählt, nicht ein LinuxCNC, das hier zufällig läuft.
+    monkeypatch.setattr(
+        "core.machine.control.running_instances",
+        lambda: {pid: ini for pid, ini in running_instances().items() if pid == process.pid},
+    )
+    try:
+        control = stage.control()
+        control.start()
+        with pytest.raises(SimulatorStartupError, match="schon ein anderes LinuxCNC"):
+            control.wait_until_connected()
+        assert stage.calls == []
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_only_the_service_user_can_reach_the_socket(stage: Stage) -> None:
+    """Der Socket liegt in einem Ordner, in den sonst niemand hineinsieht."""
+    control = stage.connected()
+    launcher = Path(stage.calls[0].removeprefix("start ")).parent / "machine-process"
+    socket_path = Path(launcher.read_text(encoding="utf-8").split("--socket ")[1].split()[0])
+
+    assert stat.S_IMODE(socket_path.parent.stat().st_mode) == 0o700
+    assert socket_path.parent.stat().st_uid == os.getuid()
+
+    control.stop()
+    assert not socket_path.parent.exists()
+
+
+def test_every_start_gets_its_own_directory(tmp_path: Path) -> None:
+    """Der Name der INI wiederholt sich nie, auch nicht in derselben Sekunde."""
+    created = [create_run_directory(tmp_path) for _ in range(3)]
+
+    assert len(set(created)) == 3
+    assert all(directory.parent == tmp_path / "run" for directory in created)
+
+
+def test_only_old_runs_are_removed_and_the_newest_stay(tmp_path: Path) -> None:
+    """Nach 30 Tagen verschwinden Laufordner, die letzten fünf und Fremdes bleiben."""
+    runs = tmp_path / "run"
+    for name in [f"202401{day:02d}-120000" for day in range(1, 9)] + ["notizen"]:
+        (runs / name).mkdir(parents=True)
+
+    newest = create_run_directory(tmp_path)
+
+    remaining = sorted(entry.name for entry in runs.iterdir())
+    assert remaining == [f"202401{day:02d}-120000" for day in range(4, 9)] + [
+        newest.name,
+        "notizen",
+    ]
+
+
+def _until(condition: Callable[[], bool], seconds: float = 3.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.005)
+    return False

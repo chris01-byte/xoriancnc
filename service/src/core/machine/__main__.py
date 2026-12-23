@@ -1,0 +1,53 @@
+"""Einstieg des Maschinenprozesses. LinuxCNC startet ihn als ``[DISPLAY]DISPLAY``."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import os
+import signal
+import socket
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from core.machine.channel import SOCKET_TYPE, MessageChannel
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    """Verbinde Service und LinuxCNC und halte den Takt, bis eine Seite endet."""
+    parser = argparse.ArgumentParser(description="XorianCNC machine process")
+    parser.add_argument("-ini", required=True, help="INI file, passed by the LinuxCNC script")
+    parser.add_argument("--socket", required=True, help="Unix socket of the service")
+    options = parser.parse_args(arguments)
+
+    # Damit er in ps und top nicht als eines von vielen „python" steht.
+    with contextlib.suppress(OSError):
+        Path("/proc/self/comm").write_text("xorian-machine", encoding="ascii")
+
+    connection = socket.socket(socket.AF_UNIX, SOCKET_TYPE)
+    connection.connect(options.socket)
+
+    # Erst jetzt, damit der Service auch einen Fehler beim Laden dieser Module bemerkt.
+    import hal
+    import linuxcnc
+
+    from core.machine.pins import Pins
+    from core.machine.process import MachineProcess
+    from core.machine.supervision import ProcessWatch
+
+    process = MachineProcess(
+        linuxcnc,
+        Pins(hal),
+        ProcessWatch(options.ini),
+        MessageChannel(connection),
+        options.ini,
+    )
+    # Das Modul hal macht aus SIGTERM sonst ein KeyboardInterrupt mitten im Takt.
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: process.request_stop())
+    return process.run(os.getpid())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

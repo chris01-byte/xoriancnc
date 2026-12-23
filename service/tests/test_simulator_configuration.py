@@ -13,6 +13,62 @@ from core.configuration import generate_mesa_configuration, generate_simulator_c
 from core.simulator import SimulatorRuntime
 from tests.fakes import machine_state
 
+# Abschnitte und Einträge aus sim/axis/axis_mm.ini, der Vorlage im Paket von LinuxCNC 2.9.4.
+_REFERENCE_INI = {
+    "EMC": ("VERSION", "MACHINE", "DEBUG"),
+    "DISPLAY": (
+        "DISPLAY",
+        "CYCLE_TIME",
+        "POSITION_OFFSET",
+        "POSITION_FEEDBACK",
+        "MAX_FEED_OVERRIDE",
+        "MAX_SPINDLE_OVERRIDE",
+        "PROGRAM_PREFIX",
+    ),
+    "TASK": ("TASK", "CYCLE_TIME"),
+    "RS274NGC": ("PARAMETER_FILE",),
+    "EMCMOT": ("EMCMOT", "COMM_TIMEOUT", "BASE_PERIOD", "SERVO_PERIOD"),
+    "EMCIO": ("EMCIO", "CYCLE_TIME", "TOOL_TABLE"),
+    "HAL": ("HALFILE",),
+    "TRAJ": (
+        "COORDINATES",
+        "LINEAR_UNITS",
+        "ANGULAR_UNITS",
+        "DEFAULT_LINEAR_VELOCITY",
+        "MAX_LINEAR_VELOCITY",
+        "DEFAULT_LINEAR_ACCELERATION",
+        "MAX_LINEAR_ACCELERATION",
+    ),
+    "KINS": ("KINEMATICS", "JOINTS"),
+    **{
+        f"AXIS_{name}": ("MAX_VELOCITY", "MAX_ACCELERATION", "MIN_LIMIT", "MAX_LIMIT")
+        for name in "XYZ"
+    },
+    **{
+        f"JOINT_{index}": (
+            "TYPE",
+            "HOME",
+            "MAX_VELOCITY",
+            "MAX_ACCELERATION",
+            "BACKLASH",
+            "MIN_LIMIT",
+            "MAX_LIMIT",
+            "FERROR",
+            "MIN_FERROR",
+            "HOME_OFFSET",
+            "HOME_SEARCH_VEL",
+            "HOME_LATCH_VEL",
+            "HOME_USE_INDEX",
+            "HOME_IGNORE_LIMITS",
+            "HOME_SEQUENCE",
+        )
+        for index in range(3)
+    },
+}
+# Bewusst nicht übernommen: Hilfe, Startbild und Schrittweiten gehören zur Oberfläche AXIS,
+# FILTER wandelt Bilder in Programme, halui ersetzt der Maschinenprozess, POSITION_FILE merkt
+# sich eine Lage, die ohne Referenzfahrt nicht gilt, TOOL_CHANGE_POSITION fährt vor M6 weg.
+
 
 def test_generates_byte_identical_configuration_for_the_same_profile(
     repository_root: Path,
@@ -54,6 +110,79 @@ def test_ini_carries_travel_and_homing_direction_of_every_axis(
         )
 
 
+@pytest.mark.parametrize("controller", ["sim", "mesa"])
+def test_ini_is_as_complete_as_the_template_of_linuxcnc(
+    repository_root: Path, tmp_path: Path, controller: str
+) -> None:
+    """Ein fehlender Eintrag ließ LinuxCNC starten, aber nie aus dem Not-Aus kommen (B-23)."""
+    ini = ConfigParser(strict=False, interpolation=None)
+    ini.read(_generate(repository_root, tmp_path, controller).ini_path, encoding="utf-8")
+
+    missing = [
+        f"[{section}]{key}"
+        for section, keys in _REFERENCE_INI.items()
+        for key in keys
+        if not ini.has_option(section, key)
+    ]
+
+    assert missing == []
+    assert ini.get("EMCIO", "EMCIO") == "io"
+
+
+@pytest.mark.parametrize("controller", ["sim", "mesa"])
+def test_ini_starts_the_machine_process_and_keeps_offsets_between_runs(
+    repository_root: Path, tmp_path: Path, controller: str
+) -> None:
+    """Das DISPLAY-Programm gehört zum Laufordner, die Nullpunkte überdauern ihn."""
+    ini = ConfigParser(strict=False, interpolation=None)
+    ini.read(_generate(repository_root, tmp_path, controller).ini_path, encoding="utf-8")
+
+    assert ini.get("DISPLAY", "DISPLAY") == "./machine-process"
+    assert ini.get("RS274NGC", "PARAMETER_FILE") == "../../xoriancnc.var"
+
+
+@pytest.mark.parametrize("controller", ["sim", "mesa"])
+def test_both_generators_contain_the_same_release_chain(
+    repository_root: Path, tmp_path: Path, controller: str
+) -> None:
+    """# SAFETY: Ohne Lebenszeichen bremst der Echtzeitteil und nimmt dann die Freigabe weg."""
+    hal = _generate(repository_root, tmp_path, controller).hal_path.read_text(encoding="utf-8")
+    lines = hal.splitlines()
+
+    for line in (
+        "setp xorian-pulse.width 0.15",
+        "setp watchdog.timeout-0 0.3",
+        "net xorian-heartbeat => watchdog.input-0 xorian-pulse.in",
+        "net xorian-brake xorian-pulse.out-not => motion.feed-inhibit",
+        "net xorian-arm => watchdog.enable-in xorian-gate.in-00",
+        "net xorian-watchdog-ok watchdog.ok-out => xorian-gate.in-01",
+        "net xorian-release xorian-gate.and => motion.enable xorian-spindle.in-00",
+        "net xorian-spindle-command spindle.0.on => xorian-spindle.in-02",
+        "net xorian-spindle-enable xorian-spindle.and",
+    ):
+        assert lines.count(line) == 1, line
+    for function in ("xorian-pulse", "watchdog.process", "xorian-gate", "xorian-spindle"):
+        assert f"addf {function} servo-thread" in lines
+
+
+def test_mesa_outputs_follow_the_release_chain_in_the_same_cycle(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Die Karte bekommt das Ergebnis der Kette, nie den rohen Spindelbefehl."""
+    hal = _generate(repository_root, tmp_path, "mesa").hal_path.read_text(encoding="utf-8")
+    lines = hal.splitlines()
+
+    assert (
+        "net xorian-spindle-enable => hm2_7i95.0.pwmgen.00.enable hm2_7i95.0.gpio.021.out" in lines
+    )
+    assert [line for line in lines if "spindle.0.on" in line] == [
+        "net xorian-spindle-command spindle.0.on => xorian-spindle.in-02"
+    ]
+    write = lines.index("addf hm2_7i95.0.write servo-thread")
+    for function in ("xorian-pulse", "watchdog.process", "xorian-gate", "xorian-spindle"):
+        assert lines.index(f"addf {function} servo-thread") < write
+
+
 def test_generates_deterministic_mesa_hal_with_limits_and_estop(
     repository_root: Path,
     tmp_path: Path,
@@ -77,12 +206,6 @@ def test_generates_deterministic_mesa_hal_with_limits_and_estop(
     )
     assert "setp hm2_7i95.0.gpio.000.is_output true" in hal
     assert "setp hm2_7i95.0.gpio.000.out.is_output" not in hal
-    assert "loadrt and2 count=1" in hal
-    assert "net spindle-enable-command spindle.0.on => and2.0.in0" in hal
-    assert (
-        "net spindle-enable and2.0.out => hm2_7i95.0.pwmgen.00.enable hm2_7i95.0.gpio.021.out"
-        in hal
-    )
     assert hal.rstrip().endswith("# verified custom machine addition")
     assert first.warnings == ()
 
@@ -171,3 +294,11 @@ def test_simulator_probe_uses_the_configured_virtual_trigger(
     assert contact == 52.0
     assert runtime.probe_signal_active() is True
     assert wrong_direction is None
+
+
+def _generate(repository_root: Path, directory: Path, controller: str):  # type: ignore[no-untyped-def]
+    if controller == "sim":
+        profile = load_profile(repository_root / "profiles" / "sim.toml")
+        return generate_simulator_configuration(profile, directory)
+    profile = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
+    return generate_mesa_configuration(profile, directory)

@@ -27,8 +27,11 @@ RejectionReason = Literal[
     "invalid_params",
     "not_found",
     "not_available",
+    "control_starting",
+    "control_failed",
     "internal_error",
 ]
+ControlState = Literal["starting", "connected", "failed"]
 UnavailableFunction = Literal["dry_run", "probe"]
 
 AXES: tuple[AxisName, ...] = ("x", "y", "z")
@@ -37,6 +40,9 @@ AXES: tuple[AxisName, ...] = ("x", "y", "z")
 # cannot be aborted (findings B-01 to B-06, audit/2026-12-23). Both stay locked until
 # LP-12 and LP-11 have replaced them. Never unlock them by configuration.
 UNAVAILABLE_FUNCTIONS: tuple[UnavailableFunction, ...] = ("dry_run", "probe")
+
+# Nur was der Service allein beantwortet, geht auch ohne bereite Steuerung.
+ACTIONS_WITHOUT_CONTROL = frozenset({"tool.table.get"})
 
 
 @dataclass(frozen=True)
@@ -208,6 +214,26 @@ def check_availability(action: str, params: Mapping[str, object]) -> RejectionRe
     elif action.startswith("probe.") and action != "probe.abort":
         function = "probe"
     return "not_available" if function in UNAVAILABLE_FUNCTIONS else None
+
+
+def check_control(action: str, control: ControlState) -> RejectionReason | None:
+    """Lehne jedes Kommando an die Maschine ab, solange die Steuerung nicht bereit ist.
+
+    Das gilt auch für Stopp und Ausschalten: Sie hätten keine Wirkung, und der Bediener muss das
+    erfahren. Angehalten hat dann schon die Freigabekette (ADR-0024).
+    """
+    # SAFETY: Never report a command as accepted that LinuxCNC cannot receive (B-09).
+    if control == "connected" or action in ACTIONS_WITHOUT_CONTROL:
+        return None
+    return "control_starting" if control == "starting" else "control_failed"
+
+
+def check_restart(control: ControlState) -> RejectionReason | None:
+    """Erlaube ``control.restart`` nur nach einem Ausfall."""
+    # SAFETY: Restarting a running control would drop the references of a possibly moving machine.
+    if control == "failed":
+        return None
+    return "busy" if control == "starting" else "wrong_mode"
 
 
 def check_command(action: str, state: MachineState) -> RejectionReason | None:

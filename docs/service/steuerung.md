@@ -1,0 +1,91 @@
+# Steuerung: Start, Überwachung, Neustart
+
+Die Steuerung ist LinuxCNC samt [Maschinenprozess](../adr/ADR-0023-maschinenprozess-als-display-programm.md).
+Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie fehlt.
+
+## Was der Bediener sieht
+
+| Anzeige | Bedeutung | Was zu tun ist |
+|---|---|---|
+| Steuerung wird gestartet | dauert etwa zwei Sekunden, höchstens 20 | warten |
+| keine besondere | bereit | – |
+| Steuerung ausgefallen | Ursache steht darunter, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren |
+
+Von allein startet nichts neu. Stopp und Ausschalten bleiben auch nach einem
+Ausfall anklickbar. Der Service antwortet dann aber ehrlich, dass sie die
+Maschine nicht erreicht haben.
+
+## Was bei einem Ausfall geschieht
+
+Gemessen im Simulator, X-Achse mit 1500 mm/min, wahre Achslage aus dem HAL:
+
+| Ausfall | Wer hält an | Achse steht nach | Weg |
+|---|---|---|---|
+| `milltask` beendet oder eingefroren | Freigabekette | 0,35 bis 0,4 s | 5 bis 6 mm |
+| Maschinenprozess eingefroren | Freigabekette | 0,35 s | 5 mm |
+| Maschinenprozess beendet | LinuxCNC räumt sich weg | 0,1 s | 1 mm |
+| Service beendet, auch mit `kill -9` | Maschinenprozess, geregelt | 0,15 s | 2 mm |
+
+Die [Freigabekette](../adr/ADR-0024-freigabekette-im-hal.md) bremst 0,15 s nach
+dem letzten Lebenszeichen und nimmt nach 0,3 s die Freigabe weg. Sie ersetzt
+keinen Not-Aus und ist **noch an keiner Maschine geprüft**.
+
+Stockt der Rechner nur kurz, löst sie ebenfalls aus. Die Steuerung läuft dann
+weiter, meldet „Das Lebenszeichen blieb … s aus", und die Maschine muss neu
+eingeschaltet werden.
+
+## Wenn die Steuerung nicht startet
+
+Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Häufige
+Ursachen:
+
+| Meldung | Ursache |
+|---|---|
+| LinuxCNC ist auf diesem Rechner nicht installiert | Paket `linuxcnc-uspace` fehlt |
+| Das Python-Modul von LinuxCNC fehlt | `.venv` ohne `--system-site-packages` angelegt |
+| Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es läuft ohne XorianCNC. Der Service beendet es absichtlich nicht |
+| … hat sich beim Start beendet (Exit-Code …) | meist ein Fehler in der HAL-Datei. Datei und Zeile stehen in der Ausgabe |
+| Die Freigabekette … | Der Selbsttest ist gescheitert. Eigene HAL-Zeilen verdrahten `motion.enable` oder `motion.feed-inhibit` anders |
+
+Alles zu einem Start liegt in seinem Laufordner
+`~/.xoriancnc/runtime/<Profil>/run/<Zeitpunkt in UTC>/`: INI, HAL,
+Werkzeugtabelle und `linuxcnc.log`. Laufordner verschwinden nach 30 Tagen, die
+letzten fünf bleiben immer. Die Nullpunkte liegen darüber in `xoriancnc.var` und
+gelten für alle Läufe.
+
+## Protokoll
+
+Der Service zeichnet Kommandos mit Absender, Ergebnis und Dauer auf, dazu
+Zustandswechsel, Meldungen und Störungen:
+
+- in der Oberfläche unter „Diagnose", auch zum Speichern,
+- als Datei je Monat unter `~/.xoriancnc/log/`, eine JSON-Zeile je Eintrag,
+- im Systemjournal, dort auch jede Zeile von LinuxCNC:
+  `journalctl -u xoriand.service -p warning` zeigt nur Warnungen und Fehler.
+
+## Für Entwickler
+
+| Datei in `service/src/core/machine/` | Aufgabe |
+|---|---|
+| `release_chain.py` | Freigabekette als HAL-Baustein beider Generatoren |
+| `process.py`, `__main__.py` | Takt, Abläufe und Einstieg des Maschinenprozesses |
+| `pins.py`, `supervision.py` | HAL-Anschlüsse und Aufsicht über die LinuxCNC-Prozesse |
+| `channel.py` | Socket zwischen beiden Seiten |
+| `control.py`, `run_directory.py` | Start, Beobachtung und Ende im Service, Laufordner |
+
+Wer am Takt arbeitet, muss drei Eigenheiten von LinuxCNC 2.9.4 kennen:
+
+- **Der Echtzeitteil tastet jede Millisekunde ab.** Wechselt ein Signal schneller
+  hin und zurück, ist es für ihn nie geschehen. Ein verspäteter Takt wird deshalb
+  nicht sofort nachgeholt.
+- **Der HAL-Baustein `watchdog` überwacht nichts, solange `enable-in` aus ist, und
+  behält dabei seinen Ausgang.** Das Handbuch sagt etwas anderes. Deshalb gibt die
+  Kette nur frei, wenn sie zugleich scharf ist, und nur eine ausgelöste Kette wird
+  neu geschärft.
+- **Ein Kommando an ein totes `milltask` blockiert 5 s** und meldet keinen Fehler.
+  Der Maschinenprozess verliert dadurch nur sein Lebenszeichen. Den Service hält es
+  bis LP-3 so lange auf, falls ein Kommando genau im Augenblick des Ausfalls kommt.
+
+Die Tests am echten LinuxCNC stehen in `service/tests/test_control_start.py` und
+`service/tests/test_release_chain.py`. Ohne LinuxCNC spielt
+`service/tests/hal/fake_linuxcnc.py` ein Drehbuch ab.

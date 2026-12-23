@@ -5,7 +5,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from core.state_machine import COMMAND_RULES, CommandRule, MachineState, check_command
+from core.state_machine import (
+    COMMAND_RULES,
+    CommandRule,
+    MachineState,
+    check_command,
+    check_control,
+    check_restart,
+)
 
 
 def test_documented_permission_matrix_matches_the_state_machine(repository_root: Path) -> None:
@@ -33,6 +40,27 @@ def test_every_action_has_an_accepted_documented_state(repository_root: Path) ->
     rows = _documented_rows(repository_root / "docs" / "service" / "zustandsmaschine.md")
     accepted_actions = {row["action"] for row in rows if row["expected"] == "accepted"}
     assert accepted_actions == set(COMMAND_RULES)
+
+
+def test_documented_control_states_match_the_state_machine(repository_root: Path) -> None:
+    """# SAFETY: Ohne bereite Steuerung gilt kein Kommando als angenommen, auch kein Stopp."""
+    text = (repository_root / "docs" / "service" / "zustandsmaschine.md").read_text("utf-8")
+    section = text.split("## Zustand der Steuerung\n")[1].split("\n## ")[0]
+    header, _separator, *lines = [line for line in section.splitlines() if line.startswith("|")]
+    _control, *actions = (cell.strip(" `") for cell in header.strip("|").split("|"))
+    assert "program.stop" in actions
+
+    documented = set()
+    for line in lines:
+        control, *expectations = (cell.strip(" `") for cell in line.strip("|").split("|"))
+        documented.add(control)
+        for action, expectation in zip(actions, expectations, strict=True):
+            if action == "control.restart":
+                actual = check_restart(control)  # type: ignore[arg-type]
+            else:
+                actual = check_control(action, control)  # type: ignore[arg-type]
+            assert (actual or "erlaubt") == expectation, (control, action)
+    assert documented == {"starting", "connected", "failed"}
 
 
 def _documented_rules(path: Path) -> dict[str, CommandRule]:
