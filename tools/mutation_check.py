@@ -98,13 +98,126 @@ FAULTS: tuple[Mutation, ...] = (
         "        pass\n",
     ),
     Mutation(
-        "Ausschalten bricht Programm nicht ab",
+        "Ausschalten bricht Bewegungen nicht ab",
+        PROCESS,
+        ("            self._command.abort()\n        # Beides in einem Takt dauerte fast so lange"),
+        "            pass\n        # Beides in einem Takt dauerte fast so lange",
+    ),
+    Mutation(
+        "Ausschalten hängt davon ab, dass der Status lesbar ist",
         COMMANDS,
+        "        if action in STOPPING_ACTIONS:\n",
+        "        if self._control.read_state() and action in STOPPING_ACTIONS:\n",
+    ),
+    Mutation(
+        "Ausschalten wartet auf den Antastzyklus",
+        COMMANDS,
+        "            self._control.disable()\n            self._forget_run()\n",
         (
-            "            # SAFETY: Abort a program explicitly before removing machine enable.\n"
-            "            self._control.program_stop()\n"
+            "            await self._abort_probe(suppress_errors=True)\n"
+            "            self._control.disable()\n"
+            "            self._forget_run()\n"
+        ),
+    ),
+    Mutation(
+        "Ausschalten ersetzt ein laufendes Einschalten nicht",
+        PROCESS,
+        "            self._sequence = self._disable(identifier)\n",
+        "            self._sequence = self._sequence or self._disable(identifier)\n",
+    ),
+    Mutation(
+        "Ausschalten gilt als erledigt, bevor es geschehen ist",
+        PROCESS,
+        "        if self._stat.task_state == self._linuxcnc.STATE_ON:\n            fault =",
+        "        if False:\n            fault =",
+    ),
+    Mutation(
+        "Ausschalten verfällt nach einem Hänger",
+        PROCESS,
+        '        elif name == "disable":\n',
+        '        elif name == "disable" and age < COMMAND_EXPIRES_AFTER_SECONDS:\n',
+    ),
+    Mutation(
+        "Abbruch und Ausschalten in einem Takt",
+        PROCESS,
+        "wie das Lebenszeichen ausbleiben darf.\n        yield\n",
+        "wie das Lebenszeichen ausbleiben darf.\n",
+    ),
+    Mutation(
+        "Ausfall und Ausschalten vergessen Programm und Jogs nicht",
+        COMMANDS,
+        "        self._program_run = None\n        self._pending_tool_change = None\n"
+        "        self._acknowledged_tool_change_number = None\n        for active_jog",
+        "        for active_jog",
+    ),
+    Mutation(
+        "Nicht bemerkter Not-Aus bleibt unbemerkt",
+        PROCESS,
+        "        if now - self._estop_opened_at > _ESTOP_LIMIT_SECONDS:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Kurz geöffneter Not-Aus zählt nicht",
+        PROCESS,
+        (
+            "        if self._estop_opened_at is None:\n"
+            "            if not self._chain.estop_chain_closed:\n"
+        ),
+        (
+            "        if self._estop_opened_at is None or self._chain.estop_chain_closed:\n"
+            "            self._estop_opened_at = None\n"
+            "            if not self._chain.estop_chain_closed:\n"
+        ),
+    ),
+    Mutation(
+        "Stehender Echtzeitteil bleibt unbemerkt",
+        PROCESS,
+        "        elif self._beats_without_echo > _BEATS_WITHOUT_ECHO:\n",
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Abgebrochener Ablauf bleibt ohne Meldung",
+        PROCESS,
+        (
+            '            self._event("sequence_failed", '
+            'f"LinuxCNC hat ein Kommando nicht angenommen: {error}")\n'
         ),
         "",
+    ),
+    Mutation(
+        "Jogs bremst die Freigabekette nicht",
+        RELEASE_CHAIN,
+        '("motion.feed-inhibit", "motion.jog-stop")',
+        '("motion.feed-inhibit",)',
+    ),
+    Mutation(
+        "Verlorenes Kommando gilt als angenommen",
+        SIMULATOR,
+        "    if time.monotonic() - started > _COMMAND_LOST_AFTER_SECONDS:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Nach dem Ende gilt der alte Status weiter",
+        SIMULATOR,
+        (
+            "        self._stat = None\n"
+            "        self._command = None\n"
+            "        self._error_channel = None\n"
+            "        self._interface = None\n"
+        ),
+        "",
+    ),
+    Mutation(
+        "Ende während des Starts verklemmt den Service",
+        SIMULATOR,
+        "            if self._stopped:\n                self._control.stop()",
+        "            if self._stopped:\n                pass",
+    ),
+    Mutation(
+        "halcmd wird mitten in der Arbeit getötet",
+        SIMULATOR,
+        "            process.terminate()\n",
+        "            process.kill()\n",
     ),
     Mutation(
         "Jog: Geschwindigkeitsgrenze entfällt",
@@ -149,8 +262,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Während Antasten sind andere Kommandos erlaubt",
         COMMANDS,
-        "        if self._active_probe is not None and action not in {",
-        "        if False and action not in {",
+        "        if self._active_probe is not None:\n",
+        "        if False:\n",
     ),
     Mutation(
         "Fremder Client übernimmt laufenden Jog",
@@ -263,10 +376,18 @@ FAULTS: tuple[Mutation, ...] = (
         "    velocity_mm_s = velocity_mm_min\n",
     ),
     Mutation(
-        "Adapter: Ausschalten sendet kein STATE_OFF",
-        SIMULATOR,
-        '        _call_command(command, "state", _linuxcnc_constant(interface, "STATE_OFF"))\n',
-        "",
+        "Ausschalten sendet kein STATE_OFF",
+        PROCESS,
+        (
+            "            self._command.state(self._linuxcnc.STATE_OFF)\n"
+            "        yield from self._wait_at_most("
+            "lambda: self._stat.task_state != self._linuxcnc.STATE_ON, 1.0)\n"
+        ),
+        (
+            "            pass\n"
+            "        yield from self._wait_at_most("
+            "lambda: self._stat.task_state != self._linuxcnc.STATE_ON, 1.0)\n"
+        ),
     ),
     Mutation(
         "busy meldet immer Leerlauf",
@@ -434,8 +555,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Verspätetes Kommando wird noch ausgeführt",
         PROCESS,
-        "        if age > COMMAND_EXPIRES_AFTER_SECONDS:\n",
-        "        if False:\n",
+        "        elif age > COMMAND_EXPIRES_AFTER_SECONDS:\n",
+        "        elif False:\n",
     ),
     Mutation(
         "Verspäteter Takt wird sofort nachgeholt",
@@ -463,14 +584,22 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ende des Service bricht die Bewegung nicht ab",
         PROCESS,
-        "            self._command.abort()\n",
-        "            pass\n",
+        "            self._command.abort()\n        yield from",
+        "            pass\n        yield from",
     ),
     Mutation(
         "Ende des Service schaltet nicht aus",
         PROCESS,
-        "            self._command.state(self._linuxcnc.STATE_OFF)\n",
-        "            pass\n",
+        (
+            "            self._command.state(self._linuxcnc.STATE_OFF)\n"
+            "        yield from self._wait_at_most("
+            "lambda: self._stat.task_state != self._linuxcnc.STATE_ON, 0.5)\n"
+        ),
+        (
+            "            pass\n"
+            "        yield from self._wait_at_most("
+            "lambda: self._stat.task_state != self._linuxcnc.STATE_ON, 0.5)\n"
+        ),
     ),
     Mutation(
         "Ohne Service läuft der Maschinenprozess weiter, wenn das Abschalten scheitert",
@@ -499,8 +628,29 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Schweigende Steuerung gilt weiter als bereit",
         CONTROL,
-        '            self._fail("Die Steuerung antwortet nicht.")\n',
-        "            pass\n",
+        "            if not answered and asked_at - self._last_message_at > SILENT",
+        "            if False and asked_at - self._last_message_at > SILENT",
+    ),
+    Mutation(
+        "Ein stockender Service hält die Steuerung für ausgefallen",
+        CONTROL,
+        "            if not answered and asked_at - self._last_message_at > SILENT",
+        "            if time.monotonic() - self._last_message_at > SILENT",
+    ),
+    Mutation(
+        "Endet die Aufsicht an einem Fehler, gilt die Steuerung weiter als bereit",
+        CONTROL,
+        (
+            "                # SAFETY: Whatever went wrong above, nobody may take this control for "
+            'ready.\n                self._state = "failed"\n'
+        ),
+        "",
+    ),
+    Mutation(
+        "Eingefrorene Steuerung hinterlässt den Echtzeitteil",
+        CONTROL,
+        "        if self._machine_process is not None:\n            # Zuerst nur",
+        "        if False:\n            # Zuerst nur",
     ),
     Mutation(
         "Ausfallmeldung des Maschinenprozesses wird ignoriert",
