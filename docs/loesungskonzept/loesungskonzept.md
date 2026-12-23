@@ -1463,6 +1463,12 @@ Die Spalte „Lösung“ nennt den Abschnitt in Kapitel 5.
 | B-63 | S3 | Neue Werkzeugtabelle kommt gelegentlich nicht an | H | LP-10 | – | Entwurf |
 | B-64 | S4 | 23 Meldungen zu Entwicklungsabhängigkeiten | M | LP-8 | – | Entwurf |
 | B-65 | S4 | Texte, toter Code, Lizenzhinweise | L, O | LP-7, LP-15 | – | Entwurf |
+| B-66 | **S1** | Ein Schritt nach minus fährt nach plus | D | LP-3 | Meilenstein 2 | behoben |
+
+B-66 steht nicht im Prüfbericht. Er fiel erst zu Beginn von LP-3 am echten LinuxCNC
+auf: Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
+die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs,
+der Dauer-Jog nicht.
 
 ---
 

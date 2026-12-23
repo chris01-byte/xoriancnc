@@ -239,6 +239,7 @@ def test_maps_homing_and_jog_to_linuxcnc(repository_root: Path) -> None:
     runtime.home_all(("z", "x", "y"))
     runtime.jog_start("x", "minus", 600.0)
     runtime.jog_increment("y", "plus", 10.0, 300.0)
+    runtime.jog_increment("y", "minus", 10.0, 300.0)
     runtime.jog_stop("z")
 
     assert command.calls == [
@@ -258,6 +259,11 @@ def test_maps_homing_and_jog_to_linuxcnc(repository_root: Path) -> None:
         ("wait_complete", 0.5),
         ("teleop_enable", 1),
         ("jog", 11, False, 1, 5.0, 10.0),
+        ("mode", 5),
+        ("wait_complete", 0.5),
+        ("teleop_enable", 1),
+        # Die Richtung steckt allein im Vorzeichen der Geschwindigkeit (B-66).
+        ("jog", 11, False, 1, -5.0, 10.0),
         ("jog", 12, False, 2),
     ]
 

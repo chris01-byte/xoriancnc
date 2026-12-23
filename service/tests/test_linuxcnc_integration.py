@@ -114,6 +114,22 @@ async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
                 ),
             )
 
+            # SAFETY: Ein Schritt nach minus muss auch nach minus führen (B-66).
+            await _send_accepted(
+                websocket,
+                state,
+                "jog-back",
+                "jog.increment",
+                {"axis": "x", "direction": "minus", "distance_mm": 4.0, "velocity_mm_min": 500.0},
+            )
+            state = await _wait_for_state(
+                websocket,
+                state,
+                lambda status: (
+                    abs(_machine_x(status) - before_x - 6.0) < 0.001 and status["busy"] is False
+                ),
+            )
+
             # Ein anderes Ziel als das des Jogs, sonst bliebe eine verschluckte Zeile unbemerkt.
             await _send_accepted(websocket, state, "mdi", "mdi.execute", {"line": "G0 X25"})
             await _wait_for_state(

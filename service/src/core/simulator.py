@@ -508,8 +508,10 @@ class SimulatorRuntime:
             _linuxcnc_constant(interface, "JOG_INCREMENT"),
             False,
             _axis_index(axis),
+            # SAFETY: LinuxCNC takes the direction from the sign of the velocity alone. A negative
+            # distance on top turns the step around (B-66).
             _signed_velocity(direction, velocity_mm_min),
-            _signed_distance(direction, distance_mm),
+            distance_mm,
         )
 
     def set_active_wcs(self, wcs: str) -> None:
@@ -988,10 +990,6 @@ def _axis_index(axis: AxisName) -> int:
 def _signed_velocity(direction: str, velocity_mm_min: float) -> float:
     velocity_mm_s = velocity_mm_min / 60.0
     return velocity_mm_s if direction == "plus" else -velocity_mm_s
-
-
-def _signed_distance(direction: str, distance_mm: float) -> float:
-    return distance_mm if direction == "plus" else -distance_mm
 
 
 def _switch_mode_and_wait(interface: ModuleType, command: object, mode_name: str) -> None:
