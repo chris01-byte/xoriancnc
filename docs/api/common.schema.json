@@ -68,9 +68,43 @@
         "invalid_params",
         "not_found",
         "not_available",
+        "control_starting",
+        "control_failed",
         "profile_invalid",
         "internal_error"
       ]
+    },
+    "control_state": {
+      "enum": ["starting", "connected", "failed"],
+      "description": "Zustand der Steuerung (LinuxCNC samt Maschinenprozess): starting = wird gestartet; connected = Maschinenprozess meldet sich laufend; failed = beendet, nicht gestartet oder ohne Antwort."
+    },
+    "release": {
+      "type": "object",
+      "description": "Freigabekette im Echtzeitteil (ADR-0024). Reine Anzeige, niemals eine Freigabe für Bewegung. null bedeutet: wird nicht überwacht.",
+      "properties": {
+        "granted": {
+          "type": "boolean",
+          "description": "true, solange die Kette Achsen und Spindel freigibt. Nach dem Auslösen false, bis jemand die Maschine neu einschaltet."
+        },
+        "heartbeat": {
+          "type": "boolean",
+          "description": "true, solange das Lebenszeichen des Maschinenprozesses im Echtzeitteil ankommt."
+        },
+        "card": {
+          "type": ["boolean", "null"],
+          "description": "true, solange die Mesa-Karte weder ihren Watchdog noch Paketverluste meldet. Bis LP-9 immer null."
+        },
+        "drives": {
+          "type": ["boolean", "null"],
+          "description": "true, solange kein Antrieb eine Störung meldet. Bis LP-9 immer null."
+        },
+        "estop_chain": {
+          "type": "boolean",
+          "description": "true, wenn die Not-Aus-Kette geschlossen ist, so wie LinuxCNC sie sieht."
+        }
+      },
+      "required": ["granted", "heartbeat", "card", "drives", "estop_chain"],
+      "additionalProperties": false
     },
     "unavailable_function": {
       "enum": ["dry_run", "probe"],

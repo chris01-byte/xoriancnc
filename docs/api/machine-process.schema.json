@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "machine-process.schema.json",
+  "title": "XorianCNC machine process (v1)",
+  "description": "Interne Verbindung zwischen Service und Maschinenprozess (ADR-0023): Unix-Socket vom Typ SOCK_SEQPACKET, ein JSON-Objekt je Paket. Der Service öffnet den Socket, der Maschinenprozess verbindet sich. Das Ende der Verbindung ist der Auftrag zum geordneten Abschalten. Die UI sieht diese Nachrichten nie.",
+  "oneOf": [
+    { "$ref": "#/$defs/ready" },
+    { "$ref": "#/$defs/command" },
+    { "$ref": "#/$defs/response" },
+    { "$ref": "#/$defs/status" },
+    { "$ref": "#/$defs/event" }
+  ],
+  "$defs": {
+    "ready": {
+      "type": "object",
+      "description": "Maschinenprozess→Service, genau einmal: Die Steuerung ist bereit, der Selbsttest der Freigabekette ist bestanden.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "ready" },
+        "ini": { "type": "string", "minLength": 1, "description": "INI, mit der diese LinuxCNC-Instanz läuft." },
+        "pid": { "type": "integer", "minimum": 1 },
+        "linuxcnc_version": { "type": "string", "minLength": 1 }
+      },
+      "required": ["v", "type", "ini", "pid", "linuxcnc_version"],
+      "additionalProperties": false
+    },
+    "command": {
+      "type": "object",
+      "description": "Service→Maschinenprozess. Bis LP-3 nur das Einschalten, danach alle Kommandos.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "command" },
+        "id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "name": { "enum": ["enable"] },
+        "sent_at": {
+          "type": "number",
+          "description": "Zeit des Absendens in Sekunden, CLOCK_MONOTONIC des Rechners. Ein Kommando, das älter als 0,5 s ist, lehnt der Maschinenprozess ab: Der Service hat es dann schon als gescheitert gemeldet."
+        }
+      },
+      "required": ["v", "type", "id", "name", "sent_at"],
+      "additionalProperties": false
+    },
+    "response": {
+      "type": "object",
+      "description": "Maschinenprozess→Service, im selben Takt. accepted heißt: Der Ablauf hat begonnen und wird überwacht. Scheitert er, folgt sequence_failed.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "response" },
+        "id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "status": { "enum": ["accepted", "rejected"] },
+        "message": { "type": ["string", "null"], "description": "Grund einer Ablehnung auf Deutsch, sonst null." }
+      },
+      "required": ["v", "type", "id", "status", "message"],
+      "additionalProperties": false
+    },
+    "status": {
+      "type": "object",
+      "description": "Maschinenprozess→Service, alle 40 ms.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "status" },
+        "release": { "$ref": "common.schema.json#/$defs/release" },
+        "longest_gap_ms": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Längster Abstand zweier Lebenszeichen seit der Bereitschaft. Ab 150 ms bremst die Freigabekette, ab 300 ms schaltet sie ab."
+        }
+      },
+      "required": ["v", "type", "release", "longest_gap_ms"],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "description": "Maschinenprozess→Service, sofort.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "event" },
+        "name": {
+          "enum": ["control_failed", "sequence_failed", "release_lost"],
+          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter."
+        },
+        "message": { "type": "string", "minLength": 1, "description": "Ursache in einem deutschen Satz." }
+      },
+      "required": ["v", "type", "name", "message"],
+      "additionalProperties": false
+    }
+  }
+}

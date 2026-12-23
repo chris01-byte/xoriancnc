@@ -55,9 +55,17 @@ class ApiSchemaValidator:
         """Validiere ein asynchrones Service-zu-UI-Ereignis."""
         self._validate(document, "event.schema.json")
 
+    def validate_machine_process(self, document: object) -> None:
+        """Validiere eine Nachricht zwischen Service und Maschinenprozess."""
+        self._validate(document, "machine-process.schema.json")
+
     def validate_health(self, document: object) -> None:
         """Validiere den kompakten HTTP-Bereitschaftsschnappschuss."""
         self._validate(document, "health.schema.json")
+
+    def validate_log(self, document: object) -> None:
+        """Validiere eine Antwort mit Einträgen des Protokolls."""
+        self._validate_definition(document, "log.schema.json", "log")
 
     def validate_profile_list(self, document: object) -> None:
         """Validiere die Liste gespeicherter Profile."""
