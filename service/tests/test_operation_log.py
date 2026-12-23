@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import stat
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -13,7 +12,13 @@ import pytest
 from jsonschema.exceptions import ValidationError
 
 from api.schemas import ApiSchemaValidator, SchemaValidationError
-from core.operation_log import OperationLog, current_month, journal_only, record
+from core.operation_log import (
+    OperationLog,
+    _MonthlyFileHandler,
+    current_month,
+    journal_only,
+    record,
+)
 
 
 @pytest.fixture
@@ -128,34 +133,31 @@ def test_no_entry_can_end_or_spoil_the_log(
 def test_a_full_disk_costs_entries_but_never_the_service(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Ist wieder Platz, geht das Protokoll weiter. Auch das Beenden scheitert nicht daran."""
-    directory = tmp_path / "log"
-    directory.mkdir()
-    file = directory / f"{current_month()}.jsonl"
-    file.symlink_to("/dev/full")
-    log = OperationLog(directory)
+    """Weder das Schreiben noch das Beenden scheitert nach außen. Im Journal steht der Grund."""
+    (tmp_path / f"{current_month()}.jsonl").symlink_to("/dev/full")
+    log = OperationLog(tmp_path)
     log.start()
 
     record("state", "info", "geht verloren")
-    reported = ""
-    for _ in range(200):
-        reported += capfd.readouterr().err
-        if "Protokoll nicht geschrieben" in reported:
-            break
-        time.sleep(0.01)
-    assert "Protokoll nicht geschrieben" in reported
-    file.unlink()
-    record("state", "info", "wieder Platz")
     log.close()
 
-    assert [entry["text"] for entry in log.entries(current_month(), 10)] == ["wieder Platz"]
+    assert "Protokoll nicht geschrieben" in capfd.readouterr().err
 
-    file.unlink()
+
+def test_the_log_goes_on_as_soon_as_there_is_space_again(tmp_path: Path) -> None:
+    """Ohne neu geöffnete Datei hinge noch der Rest des gescheiterten Eintrags daran."""
+    file = tmp_path / f"{current_month()}.jsonl"
     file.symlink_to("/dev/full")
-    log = OperationLog(directory)
-    log.start()
-    record("state", "info", "geht verloren")
-    log.close()
+    handler = _MonthlyFileHandler(tmp_path)
+
+    state = {"kind": "state", "levelno": logging.INFO}
+    handler.emit(logging.makeLogRecord({"msg": "geht verloren", **state}))
+    file.unlink()
+    handler.emit(logging.makeLogRecord({"msg": "wieder Platz", **state}))
+    handler.close()
+
+    (entry,) = OperationLog(tmp_path).entries(current_month(), 10)
+    assert entry["text"] == "wieder Platz"
 
 
 def test_the_log_of_one_month_has_an_upper_limit(

@@ -145,6 +145,19 @@ def test_reports_the_cause_given_by_the_machine_process(stage: Stage) -> None:
         control.enable()
 
 
+def test_the_reason_beats_the_exit_code_when_both_arrive_together(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Der Exit-Code sagt dem Bediener nichts. Die Meldung davor liegt schon bereit."""
+    # Die Aufsicht kommt erst wieder dran, wenn LinuxCNC schon beendet ist.
+    monkeypatch.setattr(Control, "_read_messages", lambda _control: time.sleep(0.4))
+    control = stage.control("fail Pin fehlt.\nexit 3")
+    control.start()
+
+    with pytest.raises(SimulatorStartupError, match=r"Pin fehlt\."):
+        control.wait_until_connected()
+
+
 def test_notices_a_machine_process_that_dies_without_a_word(stage: Stage) -> None:
     """Das Ende der Verbindung genügt als Beweis."""
     control = stage.connected("ready\nwait 0.3\nexit 137")
@@ -194,6 +207,7 @@ def test_never_starts_beside_a_foreign_linuxcnc(
     milltask.write_text("#!/bin/sh\nwhile :; do sleep 0.05; done\n", encoding="utf-8")
     milltask.chmod(0o755)
     process = subprocess.Popen([str(milltask), "-ini", str(foreign / "machine.ini")])
+    assert _until(lambda: process.pid in running_instances())
     # Nur der eigene Stellvertreter zählt, nicht ein LinuxCNC, das hier zufällig läuft.
     monkeypatch.setattr(
         "core.machine.control.running_instances",

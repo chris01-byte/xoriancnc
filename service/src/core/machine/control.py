@@ -253,10 +253,10 @@ class Control:
                 )
             record("control", "info", f"LinuxCNC startet mit {self._ini_path}.")
             while self._channel is None:
-                self._check_progress(deadline)
                 with suppress(TimeoutError):
                     connection, _ = listener.accept()
                     self._channel = MessageChannel(connection)
+                self._check_progress(deadline)
         while self.state == "starting":
             self._check_progress(deadline)
             self._read_messages()
@@ -267,6 +267,9 @@ class Control:
         self._read_output()
         exit_code = self._require_process().poll()
         if exit_code is not None:
+            # Was der Maschinenprozess zuletzt gemeldet hat, sagt mehr als ein Exit-Code.
+            for message in self._channel.receive() if self._channel is not None else ():
+                self._handle(message)
             raise _ControlEndedError(
                 f"LinuxCNC hat sich beim Start beendet (Exit-Code {exit_code})."
             )
