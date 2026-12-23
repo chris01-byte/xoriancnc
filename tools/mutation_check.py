@@ -31,9 +31,11 @@ from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 COPIED = ("service", "docs/api", "docs/service", "profiles", "deploy")
-# Prüfen nur Werkzeuge, nicht den Service, und kosten je Durchlauf mehrere Sekunden.
-UNRELATED = ("tests/test_integration_guard.py", "tests/test_mutation_check.py")
-TEST_TIMEOUT_SECONDS = 120
+# Prüfen nur Werkzeuge und Skripte, nicht den Service, und kosten je Durchlauf mehrere Sekunden.
+UNRELATED = ("test_deploy_scripts.py", "test_integration_guard.py", "test_mutation_check.py")
+# Starten Prozesse und warten auf sie. Sie laufen zuletzt, meist ist der Fehler dann schon bemerkt.
+WAITING = ("test_control.py", "test_runtime_supervisor.py")
+TEST_TIMEOUT_SECONDS = 90
 
 COMMANDS = "core/commands.py"
 SIMULATOR = "core/simulator.py"
@@ -43,6 +45,10 @@ STATE_MACHINE = "core/state_machine.py"
 STATUS_STREAM = "api/status_stream.py"
 ACCESS = "api/access.py"
 PROFILE = "config/profile.py"
+PROCESS = "core/machine/process.py"
+RELEASE_CHAIN = "core/machine/release_chain.py"
+CONTROL = "core/machine/control.py"
+APP = "xoriand/app.py"
 
 
 @dataclass(frozen=True)
@@ -393,6 +399,176 @@ FAULTS: tuple[Mutation, ...] = (
         ("    existing = assignments.setdefault(gpio, path)\n    if existing != path:\n"),
         ("    existing = assignments.setdefault(gpio, path)\n    if False:\n"),
     ),
+    Mutation(
+        "Lebenszeichen kommt vor dem Takt statt danach",
+        PROCESS,
+        "        try:\n            self._work()\n",
+        "        self._beat()\n        try:\n            self._work()\n",
+    ),
+    Mutation(
+        "Ende eines LinuxCNC-Prozesses bleibt unbemerkt",
+        PROCESS,
+        "        self._receive()\n        ended = self._watch.ended()\n",
+        "        self._receive()\n        ended = ()\n",
+    ),
+    Mutation(
+        "Hängender milltask bleibt unbemerkt",
+        PROCESS,
+        "        if self._called_at - now > _CALL_FAILED_AFTER_SECONDS:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Selbsttest der Freigabekette entfällt",
+        PROCESS,
+        "            self._prove_release_chain()\n",
+        "",
+    ),
+    Mutation(
+        "Selbsttest: Abschalten ohne Lebenszeichen wird nicht geprüft",
+        PROCESS,
+        '            "schaltet nicht ab ohne Lebenszeichen",\n        )\n',
+        ('            "schaltet nicht ab ohne Lebenszeichen",\n        ) if False else None\n'),
+    ),
+    Mutation(
+        "Verspätetes Kommando wird noch ausgeführt",
+        PROCESS,
+        "        if age > COMMAND_EXPIRES_AFTER_SECONDS:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Verspäteter Takt wird sofort nachgeholt",
+        PROCESS,
+        "now + _MINIMUM_PAUSE_SECONDS)",
+        "now)",
+    ),
+    Mutation(
+        "Freigegebene Kette wird entschärft",
+        PROCESS,
+        "        if not self._chain.released:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Einschalten wartet nicht auf die Freigabekette",
+        PROCESS,
+        (
+            "            yield from self._wait_for(\n"
+            "                lambda: self._chain.released, 0.5, "
+            '"Die Freigabekette gibt die Maschine nicht frei."\n'
+            "            )\n"
+        ),
+        "            yield\n",
+    ),
+    Mutation(
+        "Ende des Service bricht die Bewegung nicht ab",
+        PROCESS,
+        "            self._command.abort()\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Ende des Service schaltet nicht aus",
+        PROCESS,
+        "            self._command.state(self._linuxcnc.STATE_OFF)\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Ohne Service läuft der Maschinenprozess weiter, wenn das Abschalten scheitert",
+        PROCESS,
+        "        if self._stop_deadline is not None and self._clock() >= self._stop_deadline:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Freigabekette bremst zu spät",
+        RELEASE_CHAIN,
+        "BRAKE_AFTER_SECONDS = 0.15\n",
+        "BRAKE_AFTER_SECONDS = 1.5\n",
+    ),
+    Mutation(
+        "Freigabekette schaltet zu spät ab",
+        RELEASE_CHAIN,
+        "RELEASE_ENDS_AFTER_SECONDS = 0.3\n",
+        "RELEASE_ENDS_AFTER_SECONDS = 3.0\n",
+    ),
+    Mutation(
+        "Spindelausgang hängt nicht an der Freigabekette",
+        RELEASE_CHAIN,
+        "=> {RELEASE_PIN} xorian-spindle.in-00",
+        "=> {RELEASE_PIN}",
+    ),
+    Mutation(
+        "Schweigende Steuerung gilt weiter als bereit",
+        CONTROL,
+        '            self._fail("Die Steuerung antwortet nicht.")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Ausfallmeldung des Maschinenprozesses wird ignoriert",
+        CONTROL,
+        '            if message["name"] == "control_failed":\n',
+        "            if False:\n",
+    ),
+    Mutation(
+        "Fremdes LinuxCNC wird beim Start beendet",
+        CONTROL,
+        "                if not (Path(ini).parent / MACHINE_PROCESS_LAUNCHER).is_file():\n",
+        "                if False:\n",
+    ),
+    Mutation(
+        "Socket ist für andere Benutzer erreichbar",
+        CONTROL,
+        'self._socket_directory = Path(tempfile.mkdtemp(prefix="xorian-"))\n',
+        (
+            'self._socket_directory = Path(tempfile.mkdtemp(prefix="xorian-"))\n'
+            "        self._socket_directory.chmod(0o755)\n"
+        ),
+    ),
+    Mutation(
+        "Kommando gilt trotz ausgefallener Steuerung als angenommen",
+        STATE_MACHINE,
+        '    if control == "connected" or action in ACTIONS_WITHOUT_CONTROL:\n',
+        "    if True:\n",
+    ),
+    Mutation(
+        "Neustart unterbricht eine laufende Steuerung",
+        STATE_MACHINE,
+        '    if control == "failed":\n        return None\n',
+        "    if True:\n        return None\n",
+    ),
+    Mutation(
+        "Status einer toten Instanz gilt als aktuell",
+        SIMULATOR,
+        "        if not self._connected or interface is None or stat is None:\n",
+        "        if interface is None or stat is None:\n",
+    ),
+    Mutation(
+        "Kommando geht an ein ausgefallenes LinuxCNC",
+        SIMULATOR,
+        "        if not self._connected or interface is None or command is None:\n",
+        "        if interface is None or command is None:\n",
+    ),
+    Mutation(
+        "LinuxCNC startet, bevor der Port sicher ist",
+        APP,
+        "        await server.start()\n        supervisor.start()\n",
+        "        supervisor.start()\n        await server.start()\n",
+    ),
+    Mutation(
+        "Profil gilt schon vor dem Start als aktiv",
+        APP,
+        '        self._set_activation(name, "starting")\n',
+        '        on_ready()\n        self._set_activation(name, "starting")\n',
+    ),
+    Mutation(
+        "Profilwechsel bei eingeschalteter Maschine erlaubt",
+        APP,
+        '    if snapshot.get("machine_state") == "on":\n',
+        "    if False:\n",
+    ),
+    Mutation(
+        "Health meldet bereit trotz ausgefallener Steuerung",
+        STATUS_STREAM,
+        '        is_ready = link["service"] == "connected" and link["linuxcnc"] == "connected"\n',
+        "        is_ready = True\n",
+    ),
 )
 
 CORRECTIONS: tuple[Mutation, ...] = (
@@ -452,15 +628,32 @@ def first_failing_test(mutation: Mutation | None) -> str | None:
         if mutation is not None:
             _apply(mutation, copy / "service" / "src" / mutation.file)
         options = ("-q", "-x", "-m", "not linuxcnc", "-p", "no:cacheprovider")
-        result = subprocess.run(
-            [sys.executable, "-m", "pytest", *options, *(f"--ignore={name}" for name in UNRELATED)],
-            cwd=copy / "service",
-            capture_output=True,
-            text=True,
-            timeout=TEST_TIMEOUT_SECONDS,
-            check=False,
-        )
+        tests = _tests_in_order(copy / "service" / "tests", mutation)
+        try:
+            result = subprocess.run(
+                [sys.executable, "-m", "pytest", *options, *tests],
+                cwd=copy / "service",
+                capture_output=True,
+                text=True,
+                timeout=TEST_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            message = f"Tests finden mit der Änderung in {TEST_TIMEOUT_SECONDS} s kein Ende"
+            raise UnusableMutationError(message) from None
     return first_red_test(result.returncode, result.stdout)
+
+
+def _tests_in_order(directory: Path, mutation: Mutation | None) -> list[str]:
+    """Nenne alle Testdateien, zuerst die für die geänderte Datei, zuletzt die wartenden.
+
+    Der Lauf endet beim ersten roten Test. Die Reihenfolge spart deshalb viel Zeit, am Ergebnis
+    ändert sie nichts.
+    """
+    module = mutation.file.removesuffix(".py").replace("/", ".") if mutation else ""
+    files = [path for path in sorted(directory.glob("test_*.py")) if path.name not in UNRELATED]
+    files.sort(key=lambda path: (module not in path.read_text("utf-8"), path.name in WAITING))
+    return [str(path) for path in files]
 
 
 def _apply(mutation: Mutation, path: Path) -> None:
@@ -514,13 +707,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if broken is not None:
         print(f"Tests sind schon ohne absichtlichen Fehler rot: {broken}", file=sys.stderr)
         return 1
+    results: list[tuple[str, str | None]] = []
+    changes = [*((item, False) for item in faults), *((item, True) for item in corrections)]
     with ThreadPoolExecutor(max_workers=arguments.jobs) as executor:
-        fault_results = list(executor.map(lambda item: judge(item, correction=False), faults))
-        fix_results = list(executor.map(lambda item: judge(item, correction=True), corrections))
-    results = [*fault_results, *fix_results]
-    for line, _ in results:
-        print(line)
-    noticed = sum(line.startswith("bemerkt") for line, _ in fault_results)
+        for result in executor.map(lambda change: judge(change[0], correction=change[1]), changes):
+            print(result[0], flush=True)
+            results.append(result)
+    noticed = sum(line.startswith("bemerkt") for line, _ in results)
     print(f"\nBemerkt: {noticed} von {len(faults)} absichtlichen Fehlern")
     problems = [problem for _, problem in results if problem is not None]
     if problems:

@@ -52,6 +52,16 @@ def test_code_that_cannot_be_loaded_is_no_proof(
         tool.first_red_test(*_pytest(tmp_path, tests))
 
 
+def test_tests_that_never_end_are_no_proof(
+    tool: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In der CI hinge sonst der ganze Auftrag, ohne einen einzigen Test zu nennen."""
+    monkeypatch.setattr(tool, "TEST_TIMEOUT_SECONDS", 0.05)
+
+    with pytest.raises(tool.UnusableMutationError, match="kein Ende"):
+        tool.first_failing_test(None)
+
+
 def test_a_selection_without_a_match_is_an_error(tool: ModuleType) -> None:
     """„0 von 0“ darf nicht wie ein bestandener Lauf aussehen."""
     with pytest.raises(SystemExit) as raised:

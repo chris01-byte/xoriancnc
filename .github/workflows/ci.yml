@@ -64,8 +64,9 @@ jobs:
       - run: npm run build
       - run: shellcheck ../deploy/*.sh
 
-  # Zwei getrennte Aufträge: Der erste muss immer grün sein. Stünde beides in
-  # einem, verdeckten die bekannten roten Meilensteine jeden neuen Fehler.
+  # Getrennte Aufträge: Die ersten beiden müssen immer grün sein. Im dritten
+  # stehen nur die Tests, die ein späteres Paket noch rot lässt. In einem
+  # gemeinsamen Auftrag verdeckten sie jeden neuen Fehler.
   linuxcnc:
     name: LinuxCNC, ${{ matrix.name }}
     strategy:
@@ -76,11 +77,18 @@ jobs:
             platform-tests: true
             selection: tests/test_hal_models.py
             minimum: 7
-          - name: Service
+          - name: Steuerung
             platform-tests: false
             # Alles Übrige: Eine neue Testdatei läuft so von allein mit.
-            selection: --ignore=tests/test_hal_models.py
-            minimum: 4
+            selection: >-
+              --ignore=tests/test_hal_models.py
+              -k "not milestone_4 and not milestone_5"
+            minimum: 28
+          - name: noch rot
+            platform-tests: false
+            # Meilenstein 4 wird mit LP-3 grün, Meilenstein 5 mit LP-6.
+            selection: tests/test_linuxcnc_integration.py -k "milestone_4 or milestone_5"
+            minimum: 2
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
@@ -105,7 +113,7 @@ jobs:
         if: matrix.platform-tests
         run: su tester -c 'cd service && ../.venv/bin/python -m pytest -m "not linuxcnc"'
       - name: Integrationstests
-        run: su tester -c 'cd service && ../.venv/bin/python -m pytest -m linuxcnc --junitxml=linuxcnc.xml ${{ matrix.selection }}'
+        run: su tester -c 'cd service && ../.venv/bin/python -m pytest -m linuxcnc --durations=5 --junitxml=linuxcnc.xml ${{ matrix.selection }}'
       # Ohne diesen Schritt gälten übersprungene Tests als bestanden.
       - name: Alle Integrationstests wurden wirklich ausgeführt
         if: ${{ !cancelled() }}
