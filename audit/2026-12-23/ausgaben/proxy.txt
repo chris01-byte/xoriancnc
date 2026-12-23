@@ -1,0 +1,2 @@
+[  1.50] LAN-Gerät direkt, ohne PIN: keine Daten, Anmeldung verlangt
+[  1.51] LAN-Gerät über Proxy, ohne PIN: Rolle operator

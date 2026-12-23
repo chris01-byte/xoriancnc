@@ -1,0 +1,8 @@
+[  1.25] Statusabfrage mit Mesa-Profil blockiert den Service je Takt: Mittel 36 ms, Maximum 39 ms (Takt 100 ms)
+[  1.25] Zustand off Links {'service': 'connected', 'linuxcnc': 'connected', 'hostmot2': 'connected', 'modbus': 'not_configured'} Warnungen []
+[  1.47] machine.enable {} -> accepted  (214 ms)
+[  2.00] ein Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z0.000
+[  2.00] jog.increment {'axis': 'x', 'direction': 'plus', 'distance_mm': 1.0, 'velocity_mm_min': 100.0} -> rejected not_homed (0 ms)
+[  2.07] axis.home {'axis': 'all'} -> accepted  (71 ms)
+[ 16.38] Endzustand: homed (1, 1, 1) homing [0, 0, 0] tatsächliche Lage X/Y/Z [-0.0, -0.0, 0.0] | Verfahrweg Z -120..0
+[ 16.41] Ende Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z0.000

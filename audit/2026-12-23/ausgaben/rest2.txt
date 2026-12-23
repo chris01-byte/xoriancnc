@@ -1,0 +1,17 @@
+[  0.00] bereit (referenziert)
+[  0.09] mdi.execute {'line': 'G53 G0 X5\nG53 G0 X9'} -> accepted  (92 ms)
+[  0.39] X nach MDI mit Zeilenumbruch: 0.0
+[  0.39]    LinuxCNC Null missing after newline
+[  0.39] --- zwei Bediener gleichzeitig
+[  0.49] jog.start {'axis': 'x', 'direction': 'plus', 'velocity_mm_min': 600.0} -> accepted  (92 ms)
+[  0.56] jog.start {'axis': 'y', 'direction': 'plus', 'velocity_mm_min': 600.0} -> accepted  (72 ms)
+[  0.56] jog.start {'axis': 'x', 'direction': 'minus', 'velocity_mm_min': 600.0} -> rejected busy (0 ms)
+[  0.58] jog.stop {'axis': 'x'} -> accepted  (21 ms)
+[  0.95] nach Ende Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.910 Y0.400 Z-5.000
+[  0.95]    LinuxCNC Ignoring task mode change while jogging
+[  0.95] --- Stopp während einer langen Rechenschleife im Programm
+[  1.37] program.start {'dry_run': False} -> accepted  (72 ms)
+[  3.37] rechnet Zustand on Modus auto busy True Programm running dry_run False interp 2 X0.910 Y0.400 Z-5.000
+[  3.42] program.stop {} -> accepted  (51 ms)
+[  3.42] Stopp-Kommando blockierte 0.1 s
+[  4.42] danach Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X0.910 Y0.400 Z-5.000

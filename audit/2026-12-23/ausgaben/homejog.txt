@@ -1,0 +1,15 @@
+[  0.66] axis.home {'axis': 'all'} -> accepted  (72 ms)
+[  2.45] erste Referenzfahrt: Dauer-Jog X   rejected not_homed (32x)
+[  2.45] erste Referenzfahrt: MDI           rejected not_homed (32x)
+[  2.45] erste Referenzfahrt: Programmstart rejected not_homed (32x)
+[  2.45] erste Referenzfahrt: Schritt Y     rejected not_homed (32x)
+[  2.75] danach Zustand on Modus manual busy False Programm loaded dry_run False interp 1 X0.000 Y0.000 Z0.000
+[  2.75] homed {'x': True, 'y': True, 'z': True}
+[  2.82] mdi.execute {'line': 'G53 G0 X60 Y60 Z-20'} -> accepted  (72 ms)
+[  5.23] axis.home {'axis': 'all'} -> accepted  (82 ms)
+[  7.42] erneute Referenzfahrt: Dauer-Jog X   rejected not_homed (40x)
+[  7.42] erneute Referenzfahrt: MDI           rejected not_homed (40x)
+[  7.42] erneute Referenzfahrt: Programmstart rejected not_homed (40x)
+[  7.42] erneute Referenzfahrt: Schritt Y     rejected not_homed (40x)
+[ 16.31] danach Zustand on Modus manual busy False Programm loaded dry_run False interp 1 X0.000 Y0.000 Z0.000
+[ 16.31] homed {'x': True, 'y': True, 'z': True}

@@ -1,0 +1,11 @@
+[  5.54] Vorschau vor dem Nullen (max X/Y): [30.0, 20.0]
+[  9.69] Achse x nullen: accepted
+[ 10.15] Achse y nullen: accepted
+[ 10.62] Achse z nullen: accepted
+[ 12.02] Statusanzeige: G54, Arbeitsposition {'x': 0.0, 'y': 0.0, 'z': 0.0} preview_revision 4
+[ 12.03] Vorschau nach dem Nullen: X/Y max [130.0, 100.0] Z min -0.9999999999999999 | Soll X/Y max [130, 100], Z min -31
+[ 12.58] nach erneutem Laden: [130.0, 100.0]
+[ 12.58] Parameterdatei G54 X (5221): ['100.000000'] LinuxCNC tatsächlich: 100.0
+[ 12.65] Start: accepted
+[ 18.71] tatsächlich gefahren bis X=130.0 Y=100.0
+[ 18.72] Vorschau nach dem Lauf: [130.0, 100.0]

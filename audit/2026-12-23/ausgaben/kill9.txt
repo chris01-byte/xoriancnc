@@ -1,0 +1,4 @@
+läuft: Prozesse [1 halui 1 io 1 linuxcnc 1 linuxcncsvr 1 milltask 1 rtapi_app] Sperrdatei True Speichersegmente 8
+nach kill -9 xoriand: Prozesse [1 halui 1 io 1 linuxcnc 1 linuxcncsvr 1 milltask 1 rtapi_app] Sperrdatei True Speichersegmente 8
+Neustart: gelingt, Prozesse [1 halui 1 io 2 linuxcnc 1 linuxcncsvr 1 milltask 1 rtapi_app] Sperrdatei True Speichersegmente 8
+Beenden 0.16428356000005806 Prozesse [1 halui 1 io 1 linuxcnc 1 linuxcncsvr 1 milltask 1 rtapi_app] Sperrdatei True Speichersegmente 8

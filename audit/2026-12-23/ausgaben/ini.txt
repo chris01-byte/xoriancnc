@@ -1,0 +1,5 @@
+14 Beispielkonfigurationen aus sim/axis
+[DISPLAY] fehlend, aber in mindestens 70 % der Beispiele: ['INCREMENTS', 'INTRO_GRAPHIC', 'INTRO_TIME', 'MAX_LINEAR_VELOCITY']
+[EMCIO] fehlend, aber in mindestens 70 % der Beispiele: ['CYCLE_TIME', 'EMCIO', 'TOOL_CHANGE_POSITION']
+[FILTER] fehlend, aber in mindestens 70 % der Beispiele: ganzer Abschnitt
+[HAL] fehlend, aber in mindestens 70 % der Beispiele: ['HALUI']

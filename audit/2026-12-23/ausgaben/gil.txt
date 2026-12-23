@@ -1,0 +1,7 @@
+[  0.00] bereit (referenziert)
+[  1.48] Suchfahrt X plus, 5 mm, 60 mm/min ab X=20 (Soll: höchstens bis X=25)
+[  8.61] probe_abort ausgeführt, geplant bei t+1.0 s
+[  8.61] G38-Funktion: SimulatorRuntimeError LinuxCNC did not complete the G38 probe step.
+[  8.61] Dauer 7.13 s, X jetzt 12.962
+[  8.92] längste Blockade des Service (Ereignisschleife): 7.00 s
+[  8.92]    LinuxCNC G38.2 move finished without making contact.

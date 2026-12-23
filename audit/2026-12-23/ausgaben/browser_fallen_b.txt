@@ -1,0 +1,6 @@
+Expertenmodus eingegeben: name = "UHPC-Fräse" ; type = "mill" ; type = "mesa" ; board = "7i95" ; ip = "192.168.1.122"
+nach Speichern im Editor: name = "Simulator" ; type = "mill" ; type = "sim"
+auf dem Server gespeichert: name = "Simulator" ; type = "mill" ; type = "sim"
+Arbeitskopie gespeichert: G21 G90|G0 X2|(eine Stunde Arbeit)|M2|
+nach erneutem 'Bearbeiten' des Originals: G21 G90|G0 X1|M2|
+nur 'Prüfen' mit Dateiname anderes.ngc -> Inhalt von anderes.ngc: G21 G90|G0 X3|M2|

@@ -1,0 +1,24 @@
+tool_prepped: FEHLT
+pocket_prepped: int
+tool_in_spindle: int
+actual_position: tuple
+probed_position: tuple
+g5x_index: int
+motion_line: int
+rotation_xy: float
+dtg: tuple
+homed: tuple
+task_state: int
+interp_state: int
+feedrate: float
+rapidrate: float
+single_block: FEHLT
+file: str
+inpos: bool
+probe_tripped: bool
+probing: bool
+probe_val: int
+tool_table: tuple
+spindle[0]: ['brake', 'direction', 'enabled', 'homed', 'orient_fault', 'orient_state', 'override', 'override_enabled', 'speed']
+tool_table[0..1]: (tool_result(id=-1, xoffset=0.0, yoffset=0.0, zoffset=0.0, aoffset=0.0, boffset=0.0, coffset=0.0, uoffset=0.0, voffset=0.0, woffset=0.0, diameter=0.0, frontangle=0.0, backangle=0.0, orientation=0),)
+INTERP: {'INTERP_IDLE': 1, 'INTERP_READING': 2, 'INTERP_PAUSED': 3, 'INTERP_WAITING': 4}

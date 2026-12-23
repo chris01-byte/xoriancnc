@@ -1,0 +1,5 @@
+Schemaordner außerhalb des Repositorys: /home/pruefer/pruefung/site/api/contracts
+status SchemaValidationError status.schema.json validation failed: - $: Expected ["v", "type", "seq", "full", "data"]; found {}. 
+health FileNotFoundError [Errno 2] No such file or directory: '/home/pruefer/pruefung/site/api/contracts/health.schema.json'
+access _WrappedReferencingError Unresolvable: access.schema.json#/$defs/request
+profile-management _WrappedReferencingError Unresolvable: profile-management.schema.json#/$defs/profile_list

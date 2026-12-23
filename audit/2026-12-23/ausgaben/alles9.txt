@@ -1,0 +1,3 @@
+nach kill -9 der ganzen Gruppe (wie systemd): Prozesse [] Sperrdatei True Speichersegmente 8
+Neustart: gelingt, Prozesse [1 linuxcnc] Sperrdatei True Speichersegmente 8
+Beenden 5.487051734000033 Prozesse [] Sperrdatei False Speichersegmente 0

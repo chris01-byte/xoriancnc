@@ -1,0 +1,5 @@
+Antastdialog offen, Taste Bild-ab gehalten -> gesendet: [
+  'jog.start {"axis":"z","direction":"minus","velocity_mm_min":500}',
+  'jog.stop {"axis":"z"}'
+]
+Enter auf 'Start' 0,4 s gehalten -> gesendet: [ 'program.start {"dry_run":false}' ]

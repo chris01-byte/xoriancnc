@@ -1,0 +1,3 @@
+ohne_hm2 : HAL: ERROR: function 'motion-command-handler' not found
+ohne_hm2 : ./xoriancnc.hal:5: addf failed
+ohne_hm2 : LinuxCNC terminated with an error.  You can find more information in the log:

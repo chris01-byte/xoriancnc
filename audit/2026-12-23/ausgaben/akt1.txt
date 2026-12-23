@@ -1,0 +1,6 @@
+[  0.51] Prüfung: b'{"v": 1, "name": "kaputt", "valid": true, "errors": []}'
+[ 16.86] Aktivieren: 409 {'v': 1, 'name': 'kaputt', 'status': 'rejected', 'active': False, 'restarted': False, 'rollback': True, 'reason': 'internal_error', 'message': 'Der Neustart ist fehlgeschlagen; das vorherige Profil wurde wiederhergestellt.'} 16.3 s
+[ 16.86] Health während der Aktivierung antwortet nach 14.8 s mit 200
+[ 17.87] danach: estop milltask-Prozesse 1 Health 200
+[ 18.39] Beenden 0.5162335770000936
+übrig: milltask 0

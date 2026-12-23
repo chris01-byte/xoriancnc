@@ -1,0 +1,3 @@
+[  0.69] axis.home {'axis': 'all'} -> accepted  (72 ms)
+[  7.69] Folge X,Y,Z = ['2', '2', '0'] Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z0.000
+[  7.69] homed {'x': False, 'y': False, 'z': True}

@@ -1,0 +1,11 @@
+[  0.61] axis.home {'axis': 'all'} -> accepted  (72 ms)
+[  1.81] während Zustand on Modus manual busy False Programm none dry_run False interp 1 X-1.245 Y-1.245 Z0.000
+[  1.81] homed {'x': False, 'y': False, 'z': True} homing [1, 1, 0]
+[  1.88] axis.home {'axis': 'y'} -> accepted  (72 ms)
+[  1.98] X-0.2 Y-1.2 Z0.0 homed [False, False, True] homing [1, 1, 0] vel [10.0, 0.0, 0.0]
+[  7.91] X59.1 Y0.0 Z0.0 homed [False, True, True] homing [1, 0, 0] vel [10.0, 0.0, 0.0]
+[  7.91] größter Betrag je Achse: {'x': 59.1, 'y': 1.2, 'z': 0.0}
+[  8.09] machine.disable {} -> accepted  (184 ms)
+[ 10.09] nach machine.disable: Y 0.0 -> 0.0 -> 0.0 steht
+[ 10.09] Ende Zustand off Modus manual busy False Programm none dry_run False interp 1 X59.455 Y0.000 Z0.000
+[ 10.09]    LinuxCNC Cannot unhome while homing, joint 0

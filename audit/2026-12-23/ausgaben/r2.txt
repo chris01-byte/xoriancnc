@@ -1,0 +1,2 @@
+[  1.81] Referenzfahrt läuft, homing [1, 1, 0]
+[  7.86] mode_teleop: nach 6 s X0.0 Y0.0 homed (1, 1, 1) -> NORMAL

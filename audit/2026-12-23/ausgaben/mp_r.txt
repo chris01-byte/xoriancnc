@@ -1,0 +1,8 @@
+[  6.78] vor dem Antasten Zustand on Modus mdi busy False Programm none dry_run False interp 1 X120.000 Y20.000 Z-20.000
+[  6.78] probe.edge {'axis': 'x', 'direction': 'plus', 'wcs': 'g54'} -> accepted  (4 ms)
+[  8.70]    LinuxCNC: Two g codes used from same modal group
+[  8.85]    LinuxCNC: Probe is already tripped when starting G38.2 or G38.3 move
+[  8.85] Ergebnis: limit {} | Antastzyklus wurde wegen aktivem Signal oder Endschalter beendet.
+[  8.86] längste Blockade des Service: 1.7 s; Dauer 2.1 s
+[  8.86] probed_position LinuxCNC: [128.002, 20.0, -20.0]
+[  9.20] danach Zustand on Modus mdi busy False Programm none dry_run False interp 1 X128.095 Y20.000 Z-20.000

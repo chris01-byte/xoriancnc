@@ -1,0 +1,32 @@
+"""VB-11: busy während Bewegung, und was sich währenddessen kommandieren lässt."""
+from labor import *
+async def main():
+    async with Labor({"p.ngc": "G21 G90\nG0 X5\nM2\n"}) as l:
+        await l.send("machine.enable", quiet=True); await asyncio.sleep(0.4)
+        await l.send("axis.home", axis="all"); await asyncio.sleep(0.6)
+        s = l.show("während Referenzfahrt"); l.log("homed", s["homed"])
+        await l.send("program.load", name="p.ngc")
+        while not all(l.service.snapshot()["homed"].values()): await asyncio.sleep(0.05)
+        await l.wait_still(); l.drain(); l.show("Referenzfahrt fertig")
+        await l.send("mdi.execute", line="G53 G0 Z-5"); await l.wait_still()
+        l.log("--- Schrittbewegung 50 mm, währenddessen weitere Kommandos")
+        await l.send("jog.increment", axis="x", direction="plus", distance_mm=50.0, velocity_mm_min=600.0)
+        await asyncio.sleep(1.0); l.show("während Schritt")
+        await l.send("wcs.zero_axis", axis="x"); await asyncio.sleep(0.3)
+        st = l.stat; l.log("   G54-Versatz X nach Nullen in der Bewegung:", round(st.g5x_offset[0], 3)); l.drain()
+        await l.wait_still(); l.show("Stillstand (Ziel war X=50)")
+        l.log("--- zweites Beispiel: MDI während Schritt")
+        await l.send("jog.increment", axis="y", direction="plus", distance_mm=50.0, velocity_mm_min=600.0)
+        await asyncio.sleep(1.0); y0 = l.pos()["y"]
+        await l.send("mdi.execute", line="G53 G0 X100"); await asyncio.sleep(0.5); l.drain()
+        await l.wait_still(); l.show(f"MDI kam bei Y={y0:.2f}")
+        l.log("--- Programmstart während Schritt")
+        await l.send("jog.increment", axis="y", direction="plus", distance_mm=50.0, velocity_mm_min=600.0)
+        await asyncio.sleep(1.0)
+        await l.send("program.start", dry_run=False); await asyncio.sleep(0.5); l.drain(); l.show("nach Start")
+        await l.wait_still(); l.show("Ende"); l.drain()
+        l.log("--- Grenzprüfung gegen veraltete Position: X auf 395, dann 3x +4 mm schnell hintereinander (Grenze 400)")
+        await l.send("mdi.execute", quiet=True, line="G53 G0 X395"); await l.wait_still(); l.drain()
+        for _ in range(3): await l.send("jog.increment", axis="x", direction="plus", distance_mm=4.0, velocity_mm_min=600.0)
+        await l.wait_still(); l.drain(); l.show("Ende")
+run(main())

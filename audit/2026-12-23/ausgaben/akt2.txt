@@ -1,0 +1,5 @@
+[ 15.87] Aktivieren: 409 {'v': 1, 'name': 'kaputt', 'status': 'rejected', 'active': False, 'restarted': False, 'rollback': False, 'reason': 'internal_error', 'message': 'Der Neustart ist fehlgeschlagen; das vorherige Profil wurde wiederhergestellt.'} 15.4 s
+[ 15.87] Health: (503, b'{"v": 1, "service": "degraded", "linuxcnc": "error", "link": {"service": "disconnected", "linuxcnc": "error", "hostmot2": "error", "modbus": "error"}, "program_state": "none"}')
+[ 16.88] Oberfläche: Statusnachrichten 0 geschlossen (<CloseCode.ABNORMAL_CLOSURE: 1006>, '') | milltask 0 | Dienst lebt True
+[ 17.00] Beenden 0.11425147299996752
+übrig: milltask 0

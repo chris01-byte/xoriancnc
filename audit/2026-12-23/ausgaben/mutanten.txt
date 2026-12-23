@@ -1,0 +1,47 @@
+bemerkt        Ausschalten sendet kein disable  [test_each_command_is_executed_after_acceptance]
+bemerkt        Totmann-Zeitablauf stoppt nicht  [test_timeout_stops_a_continuous_jog]
+bemerkt        Verbindungsverlust stoppt Jog nicht
+bemerkt        Ausschalten bricht Programm nicht ab
+bemerkt        Jog: Geschwindigkeitsgrenze entfällt
+bemerkt        Schritt-Jog: Verfahrgrenze entfällt
+NICHT BEMERKT  Dauer-Jog: Endlage nicht geprüft
+bemerkt        Werkzeugwechsel: beliebige Ereignis-ID quittiert  [test_m6_request_requires_matching_ack_and_resumes]
+NICHT BEMERKT  Beenden des Dienstes bricht Programm nicht ab
+NICHT BEMERKT  Während Antasten sind andere Kommandos erlaubt
+NICHT BEMERKT  Fremder Client übernimmt laufenden Jog
+bemerkt        Laufende Programmdatei darf ersetzt werden
+bemerkt        Antasten startet trotz aktivem Taster (Kommando)
+NICHT BEMERKT  program.stop bricht Antasten nicht ab
+bemerkt        Stopp sendet kein abort an LinuxCNC
+NICHT BEMERKT  Probelauf: Spindelsperre bleibt offen
+NICHT BEMERKT  Probelauf: Sperre nach Anhebung nicht geschlossen
+NICHT BEMERKT  Abheben fährt INS Werkstück
+NICHT BEMERKT  Suchfahrt in Gegenrichtung
+NICHT BEMERKT  Referenzfahrt in Gegenrichtung
+bemerkt        Endschalter min/max vertauscht verdrahtet
+bemerkt        Eingangspolarität umgekehrt (auch Not-Aus)
+NICHT BEMERKT  Softwaregrenzen der Gelenke weit offen
+bemerkt        Jog 60-mal zu schnell
+bemerkt        Adapter: Ausschalten sendet kein STATE_OFF
+NICHT BEMERKT  busy meldet immer Leerlauf
+NICHT BEMERKT  Not-Aus-Zustand wird als 'aus' angezeigt
+NICHT BEMERKT  M6-Wartezustand nie erkannt
+bemerkt        Kante: Tastradius mit falschem Vorzeichen
+NICHT BEMERKT  Ecke: Y-Radius mit falschem Vorzeichen
+bemerkt        Abbruch des Antastens hebt nicht ab
+bemerkt        Endschalter im Antastzyklus ignoriert
+NICHT BEMERKT  Feinantasten entfällt (schneller Wert zählt)
+bemerkt        jog.start ohne Referenz erlaubt
+NICHT BEMERKT  probe.corner ohne Referenz erlaubt
+NICHT BEMERKT  probe.apply bei laufender Bewegung erlaubt
+NICHT BEMERKT  program.resume im Not-Aus/aus erlaubt
+bemerkt        Beobachter darf bedienen
+NICHT BEMERKT  Verbindungsende wird dem Kern nicht gemeldet
+bemerkt        PIN-Bremse entfällt
+NICHT BEMERKT  Verfahrweg min >= max wird akzeptiert
+bemerkt        doppelte Pinbelegung wird akzeptiert
+bemerkt        KORREKTUR: Werkzeuglänge mit richtigem Vorzeichen
+bemerkt        KORREKTUR: Anhebung als gültige G-Code-Zeile
+bemerkt        KORREKTUR: hm2-Pinname in_not
+
+Bemerkt: 21 von 42

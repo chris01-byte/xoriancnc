@@ -1,0 +1,3 @@
+Profil jetzt X max 360; LinuxCNC-Grenze vorher 400 | nach Neustart des Dienstes: 400 | Health 200
+Prozesse [1 halui 1 io 2 linuxcnc 1 linuxcncsvr 1 milltask 1 rtapi_app] Sperrdatei True Speichersegmente 8
+nach Beenden: Prozesse [1 halui 1 io 1 linuxcnc 1 linuxcncsvr 1 milltask 1 rtapi_app] Sperrdatei True Speichersegmente 8
