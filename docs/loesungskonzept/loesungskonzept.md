@@ -1072,6 +1072,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 |---|---|---|
 | LP-0 | umgesetzt am 23.12.2026 | Der Service nennt gesperrte Funktionen im Statusfeld `unavailable_functions`. LP-11 und LP-12 entfernen den jeweiligen Eintrag |
 | LP-1 | umgesetzt am 23.12.2026 | Die Tests bemerken 38 statt 21 der 42 absichtlichen Fehler, die übrigen vier liegen in Code, den LP-3, LP-6 und LP-11 ersetzen |
+| LP-2 | umgesetzt am 23.12.2026 | P01, P02 und P06 sind Integrationstests und bestehen, ebenso Meilenstein 2 und 9. Zwei Fehler der Prototypen fielen dabei auf, siehe unten |
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
@@ -1087,6 +1088,35 @@ Hinweise aus LP-1 für die nächsten Pakete:
 - Für LP-4: Der Interpreter der Vorschau liest Werkzeugdaten aus dem Speicher
   eines laufenden LinuxCNC. Fehlt es, stürzt der Prozess beim ersten `T` ab. Der
   getrennte Vorschauprozess muss diesen Fall als Fehlermeldung auffangen.
+
+Hinweise aus LP-2 für die nächsten Pakete:
+
+- **Ein verspäteter Takt darf nicht sofort nachgeholt werden.** Der Prototyp tat das.
+  Zwei Wechsel in einer Millisekunde sieht der Echtzeitteil nicht: Das Lebenszeichen
+  fiel aus, und die Maschine ließ sich nach einem Hänger nicht mehr einschalten.
+- **Der HAL-Baustein `watchdog` überwacht nichts, solange er nicht scharf ist, und
+  behält dabei seine Freigabe.** Das Handbuch behauptet das Gegenteil. Die Kette hat
+  deshalb ein zusätzliches Tor, und nur eine ausgelöste Kette wird neu geschärft.
+- LP-3: Außer dem Einschalten sendet der Service alle Kommandos noch selbst. Sie
+  gehören in `core/machine/process.py`. Jedes trägt schon seine Sendezeit und verfällt
+  nach 0,5 s, das braucht auch der Totmann.
+- LP-3: Ein Zustandswechsel hält den Sender bis zu 0,18 s auf, weil LinuxCNC auf seinen
+  Werkzeugteil wartet. Zwei solche Befehle in einem Takt kommen der Grenze von 0,3 s
+  nahe. Die Stopp-Leiter muss sie auf mehrere Takte verteilen.
+- LP-3: Der Ruf alle 0,2 s lässt `wait_complete()` im Service zu früh zurückkehren. Das
+  betrifft nur das gesperrte Antasten.
+- LP-4: Eine Vorschau gibt es nur bei bereiter Steuerung. Sonst stürzte der Service mit
+  dem Interpreter ab.
+- LP-9: `release.card` und `release.drives` melden `null`. Ihre Signale gehören als
+  weitere Eingänge an das Tor in `core/machine/release_chain.py`.
+- LP-10: Laufordner und Protokoll liegen noch unter `~/.xoriancnc/`, die Nullpunkte in
+  `runtime/<Profil>/xoriancnc.var`.
+
+Abweichungen von diesem Konzept: Der Socket überträgt ganze Pakete
+(`SOCK_SEQPACKET`) statt Zeilen. Es gibt einen zweiten Ablehnungsgrund
+`control_starting`. Ohne Antwort gilt die Steuerung nach 0,5 s als ausgefallen. Bei
+jedem Start prüft ein Selbsttest die Freigabekette. Die Nachrichtenversion bleibt 1,
+bis das erste Mal eine Oberfläche getrennt vom Service ausgeliefert wird.
 
 ### 7.2 Die Pakete
 

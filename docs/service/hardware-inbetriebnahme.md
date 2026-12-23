@@ -30,6 +30,19 @@
    kompletten Referenzfahrt. Erst dann normale Geschwindigkeits- und
    Beschleunigungswerte verwenden.
 
+## Freigabekette
+
+Bisher nur im Simulator geprüft. An der Maschine zuerst ohne Werkzeug, mit wenig
+Vorschub und der Hand am Not-Aus. Erwartet wird jedes Mal: Achse und Spindel gehen
+in weniger als einer halben Sekunde aus, die Oberfläche nennt die Ursache, und ohne
+neues Einschalten bewegt sich nichts.
+
+1. Während einer langsamen Fahrt mit drehender Spindel `sudo pkill -KILL milltask`.
+2. Ebenso `sudo pkill -STOP xorian-machine`, danach `sudo pkill -CONT xorian-machine`.
+3. Ebenso `sudo systemctl kill --signal=KILL xoriand.service`.
+4. Nach jedem Versuch neu referenzieren und eine bekannte Position mit der Messuhr
+   prüfen. Weicht sie ab, verliert der Antrieb beim Abschalten Schritte.
+
 ## Taster und Messtaster
 
 1. Polarität und Pin des Tasters im Profil gegen die reale Verdrahtung

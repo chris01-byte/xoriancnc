@@ -22,13 +22,22 @@ LinuxCNC-Bausteinen und läuft im Takt der Achsregelung.
 | Lebenszeichen fehlt seit | Baustein | Wirkung |
 |---|---|---|
 | 0,15 s | `oneshot` | `motion.feed-inhibit`: Die Achsen bremsen geregelt |
-| 0,30 s | `watchdog` | `motion.enable` aus: Achsen und Spindelausgang werden abgeschaltet |
+| 0,30 s | `watchdog` und Tor `logic` | `motion.enable` aus: Achsen und Spindelausgang werden abgeschaltet |
 
+- **Ein Tor hinter dem Watchdog.** Solange der Baustein `watchdog` nicht scharf ist,
+  überwacht er nichts und behält seinen Ausgang. Das Handbuch sagt etwas anderes.
+  Frei gibt die Kette deshalb nur, wenn sie zugleich scharf ist *und* der Watchdog
+  zustimmt.
 - **Der Spindelausgang** ist nur an, wenn die Achsen freigegeben sind *und* der
   Spindelbefehl ansteht. `motion.enable` allein genügt nicht: Stirbt `milltask`,
   bleibt der Spindelbefehl im HAL stehen.
 - **Nach dem Auslösen bleibt die Kette aus**, bis jemand „Maschine ein" wählt. Nur
-  das Einschalten schärft sie neu, und nur bei laufendem Lebenszeichen.
+  das Einschalten schärft sie neu, und nur bei laufendem Lebenszeichen. Eine Kette,
+  die freigibt, fasst es nicht an.
+- **Kein Signal kürzer als ein Takt der Achsregelung.** Wechselt ein Pegel innerhalb
+  einer Millisekunde hin und zurück, sieht der Echtzeitteil nichts davon. Zwischen
+  zwei Lebenszeichen liegen deshalb mindestens 5 ms, auch nach einem verspäteten Takt,
+  und der Pegel zum Schärfen steht 20 ms.
 - **Der Generator erzeugt sie immer**, für Simulator und Mesa-Karte aus demselben
   Baustein. Es gibt keinen Schalter, der sie weglässt.
 - **Selbsttest bei jedem Start.** Vor der Bereitschaft setzt der Maschinenprozess

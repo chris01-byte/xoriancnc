@@ -39,8 +39,16 @@ LinuxCNC.
 - **Überwachung.** Das Ende eines Prozesses meldet ein `pidfd` im nächsten Takt.
   Hängt `milltask`, bleibt die Quittung auf den Ruf alle 0,2 s aus, und mit ihr das
   Lebenszeichen. Als Ruf dient `set_optional_stop` mit unverändertem Wert.
+- **Kommandos verfallen.** Jedes trägt seine Sendezeit. Kommt es mehr als 0,5 s zu
+  spät an, etwa nach einem Hänger, wird es abgelehnt statt ausgeführt.
+- **Schweigen.** Hört der Service 0,5 s nichts, gilt die Steuerung als ausgefallen.
+  Meldet sie sich von selbst wieder, gilt sie wieder als bereit. Die Maschine ist
+  dann aus, denn die Freigabekette hat ausgelöst.
 - **Ende des Service.** Schließt sich die Verbindung, bricht der Maschinenprozess
-  die Bewegung ab, wartet auf Stillstand, schaltet aus und endet.
+  die Bewegung ab, wartet auf Stillstand, schaltet aus und endet, spätestens nach 3 s.
+- **Nie neben einem fremden LinuxCNC.** Das Startskript beendet jedes laufende
+  LinuxCNC. Fährt gerade eines ohne XorianCNC, startet der Service seine Steuerung
+  deshalb nicht und nennt den Grund.
 - **Nach einem Ausfall** nennt der Service die Ursache. Von allein startet nichts
   neu, der Bediener löst `control.restart` aus.
 - **Starten, Neustarten und Profilwechsel** laufen im Hintergrund. Der Service

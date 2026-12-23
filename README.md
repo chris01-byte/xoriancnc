@@ -12,9 +12,11 @@ LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
 **Stand:** Die zwölf Meilensteine sind programmiert, aber noch nicht
 betriebsreif. Der Umbau folgt den Paketen des Lösungskonzepts. Fertig sind
-LP-0 (Sperren) und LP-1 (Tests und automatische Prüfung). Als Nächstes kommt
-LP-2. Bis dahin startet der Service nicht mit LinuxCNC 2.9.4, siehe
-[Schnellstart](#schnellstart-am-simulator).
+LP-0 (Sperren), LP-1 (Tests und automatische Prüfung) und LP-2 (Start,
+Überwachung und Freigabekette). Seitdem läuft der Service mit LinuxCNC 2.9.4 im
+Simulator, und fällt ein Teil der Steuerung aus, stehen die Achsen. Als Nächstes
+kommt LP-3. Bis dahin zeigt die Oberfläche den Programmzustand zeitweise falsch
+an (B-14).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
@@ -53,7 +55,7 @@ geführtem Einrichtungsassistenten.
 | Pfad        | Inhalt |
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
-| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0022) |
+| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0024) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
 | `docs/ui/`  | Bildschirmstruktur und Bedienkonzept |
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |
@@ -103,16 +105,16 @@ normalen Archiv. Alle Befehle laufen im Wurzelverzeichnis des Repositorys.
    .venv/bin/python -m xoriand --profile profiles/sim.toml
    ```
 
-> [!IMPORTANT]
-> **Schritt 4 scheitert derzeit** mit „Timed out after 15.0 seconds waiting for
-> LinuxCNC". LinuxCNC läuft, aber der Service erkennt es nicht (Befunde B-23 und
-> B-24 im [Prüfbericht](audit/2026-12-23/pruefbericht.md)). Das behebt LP-2.
-> Die Tests von Service und Oberfläche laufen auch so.
+Die Oberfläche antwortet sofort und zeigt „Steuerung wird gestartet". Nach etwa
+zwei Sekunden ist sie bereit, die Maschine steht dann im Not-Aus. Startet die
+Steuerung nicht, nennt die Oberfläche die Ursache und die letzten Zeilen von
+LinuxCNC. Wie Start, Überwachung und Neustart arbeiten, steht in
+[`docs/service/steuerung.md`](docs/service/steuerung.md).
 
 ## Entwicklung
 
-Der Service läuft ab Python 3.11. Er erzeugt seine INI- und HAL-Dateien
-deterministisch unter `~/.xoriancnc/runtime/sim/` und stellt den Status unter
+Der Service läuft ab Python 3.11. Für jeden Start erzeugt er INI und HAL in einem
+eigenen Laufordner unter `~/.xoriancnc/runtime/sim/run/`. Den Status stellt er unter
 `ws://localhost:8400/ws` sowie die Programmablage unter
 `http://localhost:8400/api/v1/programs` bereit. Der Statusbeobachter zeigt die
 DRO-Positionen an und beendet sich mit einer Fehlermeldung, falls eine
@@ -143,6 +145,7 @@ ist: einschalten, Referenzfahrt abwarten, dann verfahren oder MDI verwenden.
 .venv/bin/python tools/send_command.py wcs.zero_axis x
 .venv/bin/python tools/send_command.py mdi.execute "G0 X20"
 .venv/bin/python tools/send_command.py machine.disable
+.venv/bin/python tools/send_command.py control.restart   # nur nach einem Ausfall
 ```
 
 Die vollständigen Formen und Grenzen stehen in
@@ -157,23 +160,23 @@ einfache Nut mit Eilgang, Vorschub und Bögen.
 ## Automatische Prüfung
 
 Jeder Pull Request und jeder Stand von `main` läuft durch
-[vier Aufträge](.github/workflows/ci.yml):
+[fünf Aufträge](.github/workflows/ci.yml):
 
 | Auftrag | Prüft | Soll-Ergebnis |
 |---|---|---|
 | Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket, absichtlich eingebaute Fehler | grün |
 | Oberfläche und Shell-Skripte | Typen, Stil, Tests, Produktions-Build | grün |
 | LinuxCNC, Umgebung und Modelle | alle Tests auf Ubuntu 26.04, Prüfstand sowie Taster- und Kartenmodell am echten LinuxCNC | grün |
-| LinuxCNC, Service | der Service am echten LinuxCNC | **rot bis LP-6** |
+| LinuxCNC, Steuerung | der Service am echten LinuxCNC: Starts, Ausfälle, Freigabekette, Meilensteine | grün |
+| LinuxCNC, noch rot | nur die beiden Tests, die ein späteres Paket behebt | **rot bis LP-6** |
 
-In den beiden LinuxCNC-Aufträgen darf kein Test fehlen oder übersprungen sein.
-Rot sein dürfen nur diese Tests. Ihre Ursachen sind bekannt:
+In den LinuxCNC-Aufträgen darf kein Test fehlen oder übersprungen sein. Rot sein
+dürfen nur diese beiden. Ihre Ursachen sind bekannt:
 
 | Test | Ursache | Grün mit |
 |---|---|---|
-| Meilenstein 2 und 9 | Service erkennt den Start von LinuxCNC nicht (B-23, B-24) | LP-2 |
-| Meilenstein 4 | wie zuvor, danach falsch gemeldeter Programmzustand (B-14) | LP-3 |
-| Meilenstein 5 | wie zuvor, danach nicht erkannter Werkzeugwechsel (B-15) | LP-6 |
+| Meilenstein 4 | falsch gemeldeter Programmzustand (B-14) | LP-3 |
+| Meilenstein 5 | nicht erkannter Werkzeugwechsel (B-15) | LP-6 |
 
 Ist auch „Umgebung und Modelle" rot, liegt es nicht am Service: Dieser Auftrag
 benutzt LinuxCNC ohne ihn.
