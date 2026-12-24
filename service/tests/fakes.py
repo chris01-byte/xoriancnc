@@ -40,6 +40,8 @@ from core.tool_table import ToolTableSnapshot, ToolTableStore, read_linuxcnc_tab
 
 _VALIDATOR = ApiSchemaValidator()
 _SIM_PROFILE = Path(__file__).resolve().parents[2] / "profiles" / "sim.toml"
+# Diesen Ordner kann niemand anlegen, auch root nicht. Tests mit Programmen nennen einen eigenen.
+_NO_PROGRAMS = Path("/dev/null/programs")
 
 
 class FakeMachineControl:
@@ -369,7 +371,7 @@ def command_service(
     return MachineCommandService(
         control,
         profile or load_profile(_SIM_PROFILE),
-        programs or ProgramStore(Path("/nonexistent/programs")),
+        programs or ProgramStore(_NO_PROGRAMS),
         previews or FakePreviews(),  # type: ignore[arg-type]
         tools,
     )
@@ -389,7 +391,7 @@ class FakeService(MachineCommandService):
         super().__init__(
             self.control,
             load_profile(_SIM_PROFILE),
-            ProgramStore(Path("/nonexistent/programs")),
+            ProgramStore(_NO_PROGRAMS),
             FakePreviews(),  # type: ignore[arg-type]
             tools,
         )

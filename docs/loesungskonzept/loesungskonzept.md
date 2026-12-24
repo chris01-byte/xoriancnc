@@ -440,7 +440,7 @@ die Oberfläche zeigt dann „Original geändert, geladene Fassung von 14:02“.
 | Programm enthält Befehle, die Dateien schreiben | Start gesperrt |
 | Vorschau war nicht möglich | Start nur mit ausdrücklicher Bestätigung |
 | Es gilt ein anderes Nullpunktsystem als zuletzt, etwa nach `M2` (B-75) | Warnung mit Bestätigung |
-| Programm tastet an | Warnung mit Bestätigung |
+| Programm tastet an, ändert Werkzeuglängen oder liest Parameter, die es nicht selbst setzt: Die Bahn ist dann nicht sicher bekannt | Warnung mit Bestätigung |
 | Geltender Nullpunkt mit Uhrzeit der letzten Änderung | wird angezeigt |
 
 Die Prüfung liefert eine Kennung. `program.start` gilt nur mit der Kennung der
@@ -1111,9 +1111,9 @@ Hinweise aus LP-2 für die nächsten Pakete:
 - LP-5: Tausend leere Verbindungen verbrauchen alle Dateinummern des Service. Die
   Aufsicht übersteht das, neue Verbindungen und die Diagnose nicht. Die Zahl der
   Verbindungen je Gerät braucht eine Grenze.
-- LP-5: Holt niemand die Meldungen von LinuxCNC ab, bleibt `milltask` nach etwa 25
-  davon stehen, und die Steuerung fällt aus. Die Ereignisverteilung (B-33) darf also
-  nie sterben.
+- LP-5: Holt niemand die Meldungen von LinuxCNC ab, bleibt `milltask` stehen, sobald ihr
+  Puffer voll ist, und die Steuerung fällt aus. Das Abholen darf also nie enden (B-33). Seit
+  LP-4 hat der Puffer Platz für Tausende statt für 25.
 - LP-9: `release.card` und `release.drives` melden `null`. Ihre Signale gehören als
   weitere Eingänge an das Tor in `core/machine/release_chain.py`.
 - LP-9: Bei einer Mesa-Karte fragt der Service jeden Eingang mit einem eigenen
@@ -1170,8 +1170,9 @@ Hinweise aus LP-4 für die nächsten Pakete:
   (`core/unsafe_code.py`), hochladen lässt er sich noch. Befehle in Namen von
   Unterprogrammen (B-73) waren im Konzept nicht vorgesehen.
 - LP-10: Der Zeitpunkt, zu dem ein Nullpunkt gesetzt wurde, gilt nur bis zum Neustart der
-  Steuerung und gehört in den Verlauf. `G10 L1` im Programm ändert die Tabelle in LinuxCNC,
-  die nächste Startprüfung rechnet noch mit der alten Länge.
+  Steuerung und gehört in den Verlauf. Die Startprüfung liest die Werkzeuglängen schon aus
+  der Datei von LinuxCNC und kennt damit auch `G10 L1`. Nur die Werkzeugtabelle in der
+  Oberfläche zeigt weiter die alte Länge.
 - LP-11: Nach einem `G38` ist der Weg unbekannt. Die Startprüfung verlangt dafür eine
   Bestätigung, eigene Antastabläufe brauchen sie nicht.
 - LP-12: `program.start` hat schon die Laufart `z_locked`. Es fehlt nur, dass der Service

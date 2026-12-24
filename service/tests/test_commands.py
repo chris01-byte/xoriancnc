@@ -364,12 +364,14 @@ def test_a_program_from_loading_to_its_end(profile: MachineProfile, tmp_path: Pa
     assert control.names == ["program.load", "program.start"]
 
 
-def test_a_program_that_does_not_exist_is_never_sent(profile: MachineProfile) -> None:
+def test_a_program_that_does_not_exist_is_never_sent(
+    profile: MachineProfile, tmp_path: Path
+) -> None:
     """Der Dienst öffnet nie freie Pfade."""
     control = FakeMachineControl()
-    without_store = command_service(control, profile)
+    service = command_service(control, profile, stored_programs(tmp_path, "andere.ngc"))
 
-    response = asyncio.run(execute(without_store, "program.load", {"name": "nut.ngc"}))
+    response = asyncio.run(execute(service, "program.load", {"name": "nut.ngc"}))
 
     assert response["reason"] == "not_found"
     assert control.requests == []
