@@ -209,3 +209,23 @@ describe('ProgramView', () => {
     expect(api.read).not.toHaveBeenCalled();
   });
 });
+
+describe('MDI', () => {
+  const panel = () => screen.getByRole('region', { name: de.program.mdi });
+
+  it('zeigt, was für die nächste Zeile gilt, und warnt vor Zoll und relativen Wegen', () => {
+    const { rerender } = render(view(withProgram({}, { active_gcodes: ['G0', 'G21', 'G90'] })));
+    expect(panel()).toHaveTextContent('G0 G21 G90');
+    expect(panel()).not.toHaveTextContent(de.program.inches);
+    expect(panel()).not.toHaveTextContent(de.program.relative);
+
+    rerender(view(withProgram({}, { active_gcodes: ['G0', 'G20', 'G91'] })));
+    expect(panel()).toHaveTextContent(de.program.inches);
+    expect(panel()).toHaveTextContent(de.program.relative);
+
+    const { active_gcodes, ...unreadable } = withProgram();
+    expect(active_gcodes).toBeDefined();
+    rerender(view(unreadable));
+    expect(panel()).toHaveTextContent(`${de.program.modes}: ${de.common.unknown}`);
+  });
+});

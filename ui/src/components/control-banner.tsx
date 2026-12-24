@@ -15,10 +15,11 @@ interface ControlBannerProps {
 export function ControlBanner({ status, sendCommand, readOnly = false }: ControlBannerProps) {
   const [requested, setRequested] = useState(false);
 
-  if (status === null || status.link.linuxcnc === 'connected') {
+  const link = status?.link;
+  if (link === undefined || link.linuxcnc === 'connected') {
     return null;
   }
-  if (status.link.linuxcnc === 'starting') {
+  if (link.linuxcnc === 'starting') {
     return (
       <section className="control-banner control-banner--starting" role="status">
         <h2>{de.control.startingTitle}</h2>
@@ -27,7 +28,7 @@ export function ControlBanner({ status, sendCommand, readOnly = false }: Control
     );
   }
 
-  const failure = status.link.linuxcnc_failure;
+  const failure = link.linuxcnc_failure;
   const restart = async () => {
     setRequested(true);
     try {

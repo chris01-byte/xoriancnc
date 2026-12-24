@@ -1,10 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { parseServerDocument, type StatusData } from '../src/api/protocol';
+import { parseServerDocument, type StatusFields } from '../src/api/protocol';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { commandReasonText, de } from '../src/i18n/de';
-import type { SetupActionAvailability } from '../src/state/action-availability';
+import {
+  isFunctionUnavailable,
+  type SetupActionAvailability,
+} from '../src/state/action-availability';
 import { ExecuteView } from '../src/views/execute-view';
 import { SetupView } from '../src/views/setup-view';
 import { ToolsView } from '../src/views/tools-view';
@@ -24,7 +27,7 @@ vi.mock('../src/viz/preview-canvas', () => ({
 afterEach(() => cleanup());
 
 const loaded = withProgram();
-const locked: StatusData = { ...loaded, unavailable_functions: ['dry_run', 'probe'] };
+const locked: StatusFields = { ...loaded, unavailable_functions: ['dry_run', 'probe'] };
 
 describe('functions the service declares unavailable', () => {
   it('says why there is no dry run, and never sends anything but a normal start', async () => {
@@ -74,7 +77,7 @@ describe('functions the service declares unavailable', () => {
 
   it('greys out the guided length measurement but keeps the tool table usable', async () => {
     const sendCommand = vi.fn<CommandSender>().mockImplementation(toolTable);
-    render(<ToolsView events={[]} sendCommand={sendCommand} status={locked} />);
+    render(<ToolsView messages={[]} sendCommand={sendCommand} status={locked} />);
 
     await screen.findByText('Schaftfräser 6 mm');
     expect(screen.getByRole('button', { name: de.tools.measureLength })).toBeDisabled();
@@ -83,7 +86,7 @@ describe('functions the service declares unavailable', () => {
   });
 
   it('offers everything again once the service no longer lists a lock', async () => {
-    render(<ToolsView events={[]} sendCommand={toolTable} status={loaded} />);
+    render(<ToolsView messages={[]} sendCommand={toolTable} status={loaded} />);
 
     await screen.findByText('Schaftfräser 6 mm');
     expect(screen.getByRole('button', { name: de.tools.measureLength })).toBeEnabled();
@@ -91,12 +94,16 @@ describe('functions the service declares unavailable', () => {
   });
 
   it('reads the list from the contract and names the rejection reason', () => {
-    const parsed = parseServerDocument(fullStatus(0, locked));
+    const parsed = parseServerDocument(fullStatus(locked));
     expect(parsed).toMatchObject({ data: { unavailable_functions: ['dry_run', 'probe'] } });
 
-    const incomplete = fullStatus(0, locked);
-    delete (incomplete.data as Partial<StatusData>).unavailable_functions;
-    expect(parseServerDocument(incomplete)).toBeNull();
+    // SAFETY: Lässt sich die Liste nicht lesen, bietet die Oberfläche nichts davon an.
+    const { unavailable_functions, ...unknown } = locked;
+    expect(unavailable_functions.every((name) => name === 'dry_run' || name === 'probe')).toBe(
+      true,
+    );
+    expect(isFunctionUnavailable(unknown, 'probe')).toBe(true);
+    expect(isFunctionUnavailable(loaded, 'probe')).toBe(false);
     expect(commandReasonText('not_available')).toBe(de.commandReasons.not_available);
   });
 });

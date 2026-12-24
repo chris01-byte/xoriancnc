@@ -6,7 +6,7 @@ import {
   type ProgramCheck,
   type ProgramOrigin,
 } from '../api/program-check';
-import { axes, type StatusData } from '../api/protocol';
+import { axes, type StatusFields } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { commandReasonText, de, interpolate } from '../i18n/de';
 import { formatDuration, formatMillimetres, formatMoment } from '../i18n/format';
@@ -16,7 +16,7 @@ interface StartDialogProps {
   /** `false`, sobald ein Start laut Status gar nicht mehr möglich ist. */
   canStart: boolean;
   onClose: () => void;
-  program: StatusData['program'] | null;
+  program: StatusFields['program'] | null;
   sendCommand: CommandSender;
 }
 
@@ -97,7 +97,8 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
     if (!next.delete(finding)) next.add(finding);
     setConfirmed(next);
   };
-  const isOpen = (finding: Finding) => finding.severity === 'block' || !confirmed.has(finding);
+  const isOpen = (finding: Finding) =>
+    finding.severity === 'block' || (finding.severity === 'confirm' && !confirmed.has(finding));
   const endedEarly = program?.state === 'aborted' || program?.state === 'failed';
   // Lädt inzwischen ein anderes Gerät etwas, gehören die Zahlen hier trotzdem zum geprüften.
   const name = check?.program ?? program?.name;
@@ -169,13 +170,14 @@ function Findings({
   findings: readonly Finding[];
   onToggle: (finding: Finding) => void;
 }) {
-  if (findings.length === 0) {
-    return <p className="start-dialog__clean">{de.start.nothingFound}</p>;
-  }
   const blocking = findings.filter(({ severity }) => severity === 'block');
   const toConfirm = findings.filter(({ severity }) => severity === 'confirm');
+  const notes = findings.filter(({ severity }) => severity === 'note');
   return (
     <>
+      {blocking.length + toConfirm.length > 0 ? null : (
+        <p className="start-dialog__clean">{de.start.nothingFound}</p>
+      )}
       {blocking.length === 0 ? null : (
         <section className="start-dialog__blocking" role="alert">
           <h3>{de.start.blocked}</h3>
@@ -200,6 +202,16 @@ function Findings({
             </label>
           ))}
         </fieldset>
+      )}
+      {notes.length === 0 ? null : (
+        <section className="start-dialog__notes">
+          <h3>{de.start.notes}</h3>
+          <ul>
+            {notes.map((finding, index) => (
+              <li key={index}>{findingText(finding)}</li>
+            ))}
+          </ul>
+        </section>
       )}
     </>
   );

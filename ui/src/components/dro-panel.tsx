@@ -14,7 +14,7 @@ const droModes: readonly DroMode[] = ['machine', 'work', 'dtg'];
 /** Zeigt die vom Service gelieferten Maschinen-, Werkstück- oder Restwegwerte. */
 export function DroPanel({ status }: DroPanelProps) {
   const [mode, setMode] = useState<DroMode>('machine');
-  const position = status?.position[mode] ?? null;
+  const position = status?.position?.[mode] ?? null;
 
   return (
     <section aria-label={de.dro.title} className="dro-panel">

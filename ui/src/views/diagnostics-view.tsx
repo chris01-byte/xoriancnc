@@ -1,19 +1,19 @@
 import type { LogApi } from '../api/log-api';
-import { axes, type ApiEvent, type ReleaseChain, type StatusData } from '../api/protocol';
+import { axes, type ReleaseChain, type StatusData, type StatusFields } from '../api/protocol';
 import { LogPanel } from '../components/log-panel';
 import { de } from '../i18n/de';
 import { readyStatus } from '../state/action-availability';
-import type { ConnectionState } from '../state/machine-store';
+import type { ConnectionState, Message } from '../state/machine-store';
 
 interface DiagnosticsViewProps {
   status: StatusData | null;
-  events: readonly ApiEvent[];
+  messages: readonly Message[];
   connection: ConnectionState;
   logApi: LogApi;
 }
 
 /** Reine M6-Beobachtungsansicht: kein Schalter kann hier eine Maschine ändern. */
-export function DiagnosticsView({ status, events, connection, logApi }: DiagnosticsViewProps) {
+export function DiagnosticsView({ status, messages, connection, logApi }: DiagnosticsViewProps) {
   if (status === null) {
     return (
       <section aria-labelledby="diagnostics-title" className="diagnostics-view">
@@ -27,6 +27,7 @@ export function DiagnosticsView({ status, events, connection, logApi }: Diagnost
 
   // Nur Verbindungen und Protokoll gelten auch ohne bereite Steuerung.
   const machine = readyStatus(status);
+  const { link, spindle } = status;
 
   return (
     <section aria-labelledby="diagnostics-title" className="diagnostics-view">
@@ -38,17 +39,27 @@ export function DiagnosticsView({ status, events, connection, logApi }: Diagnost
       <div className="diagnostics-grid">
         <section aria-labelledby="diagnostics-io-title" className="diagnostics-card">
           <h2 id="diagnostics-io-title">{de.diagnostics.io}</h2>
-          {machine === null ? <p>{de.diagnostics.notReady}</p> : <IoSignals io={machine.io} />}
+          {machine === null ? (
+            <p>{de.diagnostics.notReady}</p>
+          ) : machine.io === undefined ? (
+            <p>{de.diagnostics.unreadable}</p>
+          ) : (
+            <IoSignals io={machine.io} />
+          )}
         </section>
 
         <section aria-labelledby="diagnostics-link-title" className="diagnostics-card">
           <h2 id="diagnostics-link-title">{de.diagnostics.links}</h2>
-          <dl className="diagnostics-links">
-            <LinkState label={de.diagnostics.service} value={status.link.service} />
-            <LinkState label={de.diagnostics.linuxcnc} value={status.link.linuxcnc} />
-            <LinkState label={de.diagnostics.hostmot2} value={status.link.hostmot2} />
-            <LinkState label={de.diagnostics.modbus} value={status.link.modbus} />
-          </dl>
+          {link === undefined ? (
+            <p>{de.diagnostics.unreadable}</p>
+          ) : (
+            <dl className="diagnostics-links">
+              <LinkState label={de.diagnostics.service} value={link.service} />
+              <LinkState label={de.diagnostics.linuxcnc} value={link.linuxcnc} />
+              <LinkState label={de.diagnostics.hostmot2} value={link.hostmot2} />
+              <LinkState label={de.diagnostics.modbus} value={link.modbus} />
+            </dl>
+          )}
         </section>
 
         <section aria-labelledby="diagnostics-release-title" className="diagnostics-card">
@@ -56,6 +67,8 @@ export function DiagnosticsView({ status, events, connection, logApi }: Diagnost
           <p>{de.diagnostics.releaseHint}</p>
           {machine === null ? (
             <p>{de.diagnostics.notReady}</p>
+          ) : machine.release === undefined ? (
+            <p>{de.diagnostics.unreadable}</p>
           ) : (
             <ReleaseSignals release={machine.release} />
           )}
@@ -66,32 +79,32 @@ export function DiagnosticsView({ status, events, connection, logApi }: Diagnost
       <section aria-labelledby="diagnostics-spindle-title" className="diagnostics-card">
         <div className="section-heading">
           <h2 id="diagnostics-spindle-title">{de.diagnostics.spindle}</h2>
-          {status.spindle.stale ? (
+          {spindle?.stale === true ? (
             <strong className="diagnostics-spindle__stale">{de.diagnostics.stale}</strong>
           ) : null}
         </div>
         <dl className="diagnostics-telemetry">
           <TelemetryValue
             label={de.diagnostics.current}
-            value={formatMeasurement(status.spindle.current_a, de.diagnostics.currentUnit)}
+            value={formatMeasurement(spindle?.current_a, de.diagnostics.currentUnit)}
           />
           <TelemetryValue
             label={de.diagnostics.temperature}
-            value={formatMeasurement(status.spindle.temp_c, de.diagnostics.temperatureUnit)}
+            value={formatMeasurement(spindle?.temp_c, de.diagnostics.temperatureUnit)}
           />
-          <TelemetryValue label={de.diagnostics.driveFault} value={formatDriveFault(status)} />
+          <TelemetryValue label={de.diagnostics.driveFault} value={formatDriveFault(spindle)} />
         </dl>
       </section>
 
       <LogPanel
         api={logApi}
-        refreshKey={`${events[0]?.event_id ?? ''}/${status.link.linuxcnc}/${status.machine_state}`}
+        refreshKey={`${messages[0]?.event.event_id ?? ''}/${link?.linuxcnc}/${status.machine_state}`}
       />
     </section>
   );
 }
 
-function IoSignals({ io }: { io: StatusData['io'] }) {
+function IoSignals({ io }: { io: StatusFields['io'] }) {
   return (
     <>
       <div className="diagnostics-axis-grid">
@@ -217,13 +230,13 @@ function TelemetryValue({ label, value }: { label: string; value: string }) {
   );
 }
 
-function formatMeasurement(value: number | null, unit: string): string {
-  return value === null ? de.common.unknown : `${value.toLocaleString('de-DE')} ${unit}`;
+function formatMeasurement(value: number | null | undefined, unit: string): string {
+  return value == null ? de.common.unknown : `${value.toLocaleString('de-DE')} ${unit}`;
 }
 
-function formatDriveFault(status: StatusData): string {
-  const fault = status.spindle.drive_fault;
-  if (fault.code === null || fault.text === null) {
+function formatDriveFault(spindle: StatusFields['spindle'] | undefined): string {
+  const fault = spindle?.drive_fault;
+  if (fault === undefined || fault.code === null || fault.text === null) {
     return de.common.unknown;
   }
   if (fault.code === 0) {

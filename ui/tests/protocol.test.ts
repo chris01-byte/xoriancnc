@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseProgramCheck } from '../src/api/program-check';
-import { parseServerDocument } from '../src/api/protocol';
-import { fullStatus, programCheck, withProgram } from './fixtures';
+import { parseServerDocument, statusFieldNames, type StatusFields } from '../src/api/protocol';
+import { baseStatus, fullStatus, parsed, programCheck, statusDelta, withProgram } from './fixtures';
 
 describe('Vertrag', () => {
   it.each([
@@ -12,12 +12,39 @@ describe('Vertrag', () => {
     ['loaded_at', 5],
     ['source', 'gone'],
     ['progress', 1.5],
-  ])('nimmt keinen Status mit program.%s = %s', (name, value) => {
-    const status = withProgram({ path_index: 3 });
-    expect(parseServerDocument(fullStatus(0, status))).not.toBeNull();
+  ])('hält program.%s = %s für unlesbar, den Rest aber nicht', (name, value) => {
+    const { program, ...others } = withProgram({ path_index: 3 });
+    expect(parsed(fullStatus({ ...others, program }))).toMatchObject({
+      data: { ...others, program },
+      unreadable: [],
+    });
 
-    const broken = { ...status, program: { ...status.program, [name]: value } };
-    expect(parseServerDocument(fullStatus(0, broken))).toBeNull();
+    const broken = { ...others, program: { ...program, [name]: value } };
+    const message = parsed(fullStatus(broken as StatusFields));
+    expect(message.data).toEqual(others);
+    expect(message.unreadable).toEqual(['program']);
+  });
+
+  it('SAFETY: findet in keinem Feld etwas, das der Vertrag nicht erlaubt', () => {
+    for (const name of statusFieldNames) {
+      for (const value of ['x', 5.5, [7], { a: 1 }, true]) {
+        if (name === 'feed_rate_set' && value === 5.5) continue;
+        if (name === 'tool_table_checksum' && value === 'x') continue;
+        const document = statusDelta(1, { [name]: value });
+        expect(parsed(document), `${name}: ${JSON.stringify(value)}`).toMatchObject({
+          data: {},
+          unreadable: [name],
+        });
+      }
+    }
+  });
+
+  it.each<[string, object]>([
+    ['ohne Zeit', { sent_at: undefined }],
+    ['ohne Nummer', { seq: undefined }],
+    ['ohne Rolle', { data: { ...baseStatus, access: undefined } }],
+  ])('nimmt keinen ersten Status %s', (_case, change) => {
+    expect(parseServerDocument({ ...fullStatus(), ...change })).toBeNull();
   });
 
   it.each<[string, object]>([

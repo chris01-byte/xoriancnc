@@ -1,5 +1,6 @@
 import type { RejectedCommandResponse } from '../api/protocol';
-import { commandReasonText, de, eventNameText } from '../i18n/de';
+import { commandReasonText, de, eventTitle } from '../i18n/de';
+import { formatMoment } from '../i18n/format';
 import type { MachineStoreState } from '../state/machine-store';
 import { TouchButton } from './touch-button';
 
@@ -17,9 +18,9 @@ function rejectionText({ reason, message }: RejectedCommandResponse): string {
   return namesTheCause && message ? message : commandReasonText(reason);
 }
 
-/** Zeigt vom Service gelieferte Ereignisse und übersetzte Kommandoablehnungen. */
+/** Zeigt die Meldungen des Service, die neueste zuerst, und übersetzte Kommandoablehnungen. */
 export function EventPanel({ state, onDismissCommandError }: EventPanelProps) {
-  const { commandError, events } = state;
+  const { commandError, messages } = state;
 
   return (
     <aside aria-label={de.event.title} className="event-panel">
@@ -33,15 +34,17 @@ export function EventPanel({ state, onDismissCommandError }: EventPanelProps) {
           </TouchButton>
         </div>
       ) : null}
-      {events.length === 0 ? <p>{de.event.noEvents}</p> : null}
+      {messages.length === 0 ? <p>{de.event.noEvents}</p> : null}
       <ul className="event-panel__events">
-        {events.map((event) => (
+        {messages.map(({ afterGap, event }) => (
           <li
             className={`event-panel__event event-panel__event--${event.severity}`}
             key={event.event_id}
           >
-            <strong>{eventNameText(event.name)}</strong>
+            <strong>{eventTitle(event)}</strong>
+            <time dateTime={event.timestamp}>{formatMoment(event.timestamp, undefined, true)}</time>
             <span>{event.message}</span>
+            {afterGap ? <em>{de.event.gap}</em> : null}
           </li>
         ))}
       </ul>

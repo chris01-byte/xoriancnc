@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { ConnectionLost } from './components/connection-lost';
 import { DroPanel } from './components/dro-panel';
 import { EventPanel } from './components/event-panel';
 import { Navigation, type ViewId } from './components/navigation';
 import { StatusBar } from './components/status-bar';
+import { StopNoticeBar } from './components/stop-notice';
 import { ToolChangeDialog } from './components/tool-change-dialog';
+import { UnreadableNotice } from './components/unreadable-notice';
 import { ConfirmDialog } from './components/confirm-dialog';
 import { ControlBanner } from './components/control-banner';
 import { AccessDialog } from './components/access-dialog';
@@ -16,6 +19,7 @@ import {
   getProgramActionAvailability,
   getSetupActionAvailability,
   readyStatus,
+  visibleStatus,
 } from './state/action-availability';
 import { MachineStore } from './state/machine-store';
 import { useMachineStore } from './state/use-machine-store';
@@ -49,29 +53,18 @@ export function App() {
   const [activeView, setActiveView] = useState<ViewId>('setup');
   const [configurationConfirmationOpen, setConfigurationConfirmationOpen] = useState(false);
   const [configurationUnlocked, setConfigurationUnlocked] = useState(false);
-  const [showAccessDialog, setShowAccessDialog] = useState(false);
   const availability = getSetupActionAvailability(state);
   const programAvailability = getProgramActionAvailability(state);
   const isObserver = state.status?.access.role === 'observer';
+  const visible = visibleStatus(state);
   // Alle Ansichten bekommen nur Werte einer bereiten Steuerung. Sonst zeigen sie keine.
-  const machine = readyStatus(state.status);
-  const accessRequired = state.connection === 'synchronizing' && state.status === null;
+  const machine = readyStatus(visible);
+  const isLost = state.freshness === 'lost';
 
   useEffect(() => {
     client.connect();
     return () => client.close();
   }, [client]);
-
-  useEffect(() => {
-    if (!accessRequired) {
-      return undefined;
-    }
-    // Der lokale Kiosk erhält seinen vollständigen Status unmittelbar. Die
-    // kurze Verzögerung verhindert, dass dort beim Verbindungsaufbau ein
-    // LAN-Dialog aufflackert; eine entfernte Sitzung bleibt ohne Rolle stehen.
-    const timer = window.setTimeout(() => setShowAccessDialog(true), 200);
-    return () => window.clearTimeout(timer);
-  }, [accessRequired]);
 
   const sendCommand = useCallback<CommandSender>(
     (action, params) => client.sendCommand(action, params),
@@ -94,94 +87,103 @@ export function App() {
   );
 
   return (
-    <main aria-label={de.appName} className="app-shell">
-      <StatusBar
-        availability={availability}
-        onOverride={sendOverride}
-        readOnly={isObserver}
-        state={state}
-      />
-      <ControlBanner readOnly={isObserver} sendCommand={sendCommand} status={state.status} />
-      <div className="app-shell__workspace">
-        <DroPanel status={machine} />
-        {isObserver ? null : <Navigation activeView={activeView} onChange={changeView} />}
-        <div className="app-shell__view">
-          {isObserver ? (
-            <ExecuteView
-              api={programApi}
-              availability={programAvailability}
-              readOnly
-              sendCommand={sendCommand}
-              status={machine}
-            />
-          ) : activeView === 'setup' ? (
-            <SetupView
-              availability={availability}
-              events={state.events}
-              sendCommand={sendCommand}
-              status={machine}
-            />
-          ) : activeView === 'execute' ? (
-            <ExecuteView
-              api={programApi}
-              availability={programAvailability}
-              sendCommand={sendCommand}
-              status={machine}
-            />
-          ) : activeView === 'program' ? (
-            <ProgramView
-              api={programApi}
-              availability={programAvailability}
-              sendCommand={sendCommand}
-              status={machine}
-            />
-          ) : activeView === 'tools' ? (
-            <ToolsView events={state.events} sendCommand={sendCommand} status={machine} />
-          ) : activeView === 'diagnostics' ? (
-            <DiagnosticsView
-              connection={state.connection}
-              events={state.events}
-              logApi={logApi}
-              status={state.status}
-            />
-          ) : activeView === 'configuration' ? (
-            <ConfigurationView
-              activation={state.status?.profile_activation ?? null}
-              api={profileApi}
-              sendCommand={sendCommand}
-              status={machine}
-            />
-          ) : (
-            <PlaceholderView view={activeView} />
+    <main aria-label={de.appName} className="app-shell" data-freshness={state.freshness}>
+      {/* SAFETY: Unter der Tafel „Keine Verbindung“ lässt sich nichts bedienen, auch nicht mit Tasten. */}
+      <div inert={isLost}>
+        <StatusBar
+          availability={availability}
+          onOverride={sendOverride}
+          readOnly={isObserver}
+          state={state}
+        />
+        <ControlBanner readOnly={isObserver} sendCommand={sendCommand} status={visible} />
+        <div className="app-shell__workspace">
+          <DroPanel status={machine} />
+          {isObserver ? null : <Navigation activeView={activeView} onChange={changeView} />}
+          <div className="app-shell__view">
+            {isObserver ? (
+              <ExecuteView
+                api={programApi}
+                availability={programAvailability}
+                readOnly
+                sendCommand={sendCommand}
+                status={machine}
+              />
+            ) : activeView === 'setup' ? (
+              <SetupView
+                availability={availability}
+                messages={state.messages}
+                sendCommand={sendCommand}
+                status={machine}
+              />
+            ) : activeView === 'execute' ? (
+              <ExecuteView
+                api={programApi}
+                availability={programAvailability}
+                sendCommand={sendCommand}
+                status={machine}
+              />
+            ) : activeView === 'program' ? (
+              <ProgramView
+                api={programApi}
+                availability={programAvailability}
+                sendCommand={sendCommand}
+                status={machine}
+              />
+            ) : activeView === 'tools' ? (
+              <ToolsView messages={state.messages} sendCommand={sendCommand} status={machine} />
+            ) : activeView === 'diagnostics' ? (
+              <DiagnosticsView
+                connection={state.connection}
+                logApi={logApi}
+                messages={state.messages}
+                status={visible}
+              />
+            ) : activeView === 'configuration' ? (
+              <ConfigurationView
+                activation={visible?.profile_activation ?? null}
+                api={profileApi}
+                sendCommand={sendCommand}
+                status={machine}
+              />
+            ) : (
+              <PlaceholderView view={activeView} />
+            )}
+          </div>
+          {isObserver ? null : (
+            <EventPanel onDismissCommandError={() => store.clearCommandError()} state={state} />
           )}
         </div>
+        <UnreadableNotice status={visible} />
         {isObserver ? null : (
-          <EventPanel onDismissCommandError={() => store.clearCommandError()} state={state} />
+          <ToolChangeDialog pending={machine?.pending?.[0]} sendCommand={sendCommand} />
         )}
+        {configurationConfirmationOpen ? (
+          <ConfirmDialog
+            confirmLabel={de.configuration.accessConfirm}
+            onCancel={() => setConfigurationConfirmationOpen(false)}
+            onConfirm={() => {
+              setConfigurationConfirmationOpen(false);
+              setConfigurationUnlocked(true);
+              setActiveView('configuration');
+            }}
+            text={de.configuration.accessText}
+            title={de.configuration.accessTitle}
+          />
+        ) : null}
       </div>
-      {isObserver ? null : (
-        <ToolChangeDialog
-          events={state.events}
-          onDismiss={(eventId) => store.dismissEvent(eventId)}
-          sendCommand={sendCommand}
-        />
-      )}
-      {accessRequired && showAccessDialog ? (
+      {state.connection === 'login' ? (
         <AccessDialog onAuthenticate={(role, pin) => client.authenticate(role, pin)} />
       ) : null}
-      {configurationConfirmationOpen ? (
-        <ConfirmDialog
-          confirmLabel={de.configuration.accessConfirm}
-          onCancel={() => setConfigurationConfirmationOpen(false)}
-          onConfirm={() => {
-            setConfigurationConfirmationOpen(false);
-            setConfigurationUnlocked(true);
-            setActiveView('configuration');
-          }}
-          text={de.configuration.accessText}
-          title={de.configuration.accessTitle}
+      {isLost ? (
+        <ConnectionLost
+          measuredAt={state.measuredAt}
+          onStop={
+            isObserver ? null : () => void sendCommand('program.stop', {}).catch(() => undefined)
+          }
         />
       ) : null}
+      <StopNoticeBar notice={state.stopNotice} onDismiss={() => client.dismissStopNotice()} />
     </main>
   );
 }

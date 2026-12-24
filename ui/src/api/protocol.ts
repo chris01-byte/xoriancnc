@@ -67,6 +67,14 @@ export interface ReleaseChain {
   estop_chain: boolean;
 }
 
+/** Offene Bestätigung eines Werkzeugwechsels. Steht nur die Nummer 0 da, soll die Spindel leer werden. */
+export interface PendingToolChange {
+  event_id: string;
+  kind: 'tool_change';
+  tool: ToolEntry | { tool: number };
+  since: string;
+}
+
 /** Stand der letzten Profilaktivierung seit dem Start des Service. */
 export interface ProfileActivationStatus {
   name: string;
@@ -109,7 +117,8 @@ export interface Position {
   z: number;
 }
 
-export interface StatusData {
+/** Alles, was der Status sagen kann. */
+export interface StatusFields {
   activity: Activity;
   machine_state: MachinePowerState;
   mode: MachineMode;
@@ -188,6 +197,10 @@ export interface StatusData {
     modbus: LinkState;
   };
   release: ReleaseChain;
+  /** Worauf die Maschine wartet, bis jemand bestätigt. */
+  pending: PendingToolChange[];
+  /** Ändert sie sich, ist die Werkzeugtabelle eine andere. */
+  tool_table_checksum: string | null;
   profile_activation: ProfileActivationStatus | null;
   /**
    * Funktionen, die der Service in jedem Zustand ablehnt (`not_available`).
@@ -200,14 +213,24 @@ export interface StatusData {
   };
 }
 
-export type StatusPatch = Partial<StatusData>;
+/**
+ * Was gerade gilt. Ein Feld fehlt, solange es sich nicht lesen lässt. Alle anderen stimmen dann
+ * trotzdem.
+ */
+export type StatusData = Partial<StatusFields> & Pick<StatusFields, 'access'>;
+
+export type StatusPatch = Partial<StatusFields>;
 
 export interface StatusMessage {
   v: 1;
   type: 'status';
   seq: number;
   full: boolean;
-  data: StatusData | StatusPatch;
+  /** Wann die Werte gemessen wurden, in ms nach der Uhr des Service. */
+  sent_at: number;
+  data: StatusPatch;
+  /** Diese Felder lassen sich gerade nicht lesen. Ihr früherer Wert gilt nicht mehr. */
+  unreadable: string[];
 }
 
 export type CommandAction =
@@ -248,6 +271,8 @@ export interface CommandRequest {
   id: string;
   action: CommandAction;
   params: CommandParams;
+  /** `sent_at` der Werte, die der Bediener vor sich hatte. */
+  seen_at?: number;
 }
 
 export type CommandResponse = AcceptedCommandResponse | RejectedCommandResponse;
@@ -275,10 +300,12 @@ export interface ApiEvent {
   v: 1;
   type: 'event';
   event_id: string;
+  /** Fortlaufend seit dem Start des Service. */
+  number: number;
   name: string;
   severity: 'info' | 'warning' | 'error';
+  sender: 'service' | 'linuxcnc';
   message: string;
-  requires_ack: boolean;
   data?: Record<string, unknown>;
   timestamp: string;
 }
@@ -293,7 +320,14 @@ export interface AccessResponse {
   reason?: string;
 }
 
-export type ServerMessage = StatusMessage | CommandResponse | ApiEvent | AccessResponse;
+/** Der Service verlangt eine Anmeldung, bevor er etwas schickt. */
+export interface AccessDemand {
+  v: 1;
+  type: 'access.required';
+}
+
+export type ServerMessage =
+  StatusMessage | CommandResponse | ApiEvent | AccessResponse | AccessDemand;
 
 export function parseServerMessage(raw: string): ServerMessage | null {
   try {
@@ -320,31 +354,42 @@ export function parseServerDocument(document: unknown): ServerMessage | null {
   if (document.type === 'access.response') {
     return parseAccessResponse(document);
   }
+  if (document.type === 'access.required') {
+    return { v: 1, type: 'access.required' };
+  }
   return null;
 }
 
 function parseStatusMessage(document: Record<string, unknown>): StatusMessage | null {
+  const { data, full, sent_at, seq } = document;
   if (
-    !Number.isInteger(document.seq) ||
-    (document.seq as number) < 0 ||
-    typeof document.full !== 'boolean' ||
-    !isRecord(document.data)
+    !Number.isInteger(seq) ||
+    (seq as number) < 0 ||
+    typeof full !== 'boolean' ||
+    !isNumber(sent_at) ||
+    !isRecord(data)
   ) {
     return null;
   }
-  const patch = parseStatusPatch(document.data);
-  if (patch === null) {
-    return null;
-  }
-  if (document.full && !isStatusData(patch)) {
+  // Ein Feld, das diese Oberfläche nicht versteht, nimmt die anderen nicht mit.
+  const known = statusFieldNames.filter((name) => name in data);
+  const patch = Object.fromEntries(
+    known.filter((name) => statusFields[name](data[name])).map((name) => [name, data[name]]),
+  ) as StatusPatch;
+  if (full && patch.access === undefined) {
     return null;
   }
   return {
     v: 1,
     type: 'status',
-    seq: document.seq as number,
-    full: document.full,
+    seq: seq as number,
+    full,
+    sent_at,
     data: patch,
+    unreadable: [
+      ...(isStringArray(data.invalid) ? data.invalid : []),
+      ...known.filter((name) => !(name in patch)),
+    ],
   };
 }
 
@@ -372,9 +417,10 @@ function parseEvent(document: Record<string, unknown>): ApiEvent | null {
   if (
     typeof document.event_id !== 'string' ||
     typeof document.name !== 'string' ||
+    !isCount(document.number) ||
     !isOneOf(document.severity, ['info', 'warning', 'error']) ||
+    !isOneOf(document.sender, ['service', 'linuxcnc']) ||
     typeof document.message !== 'string' ||
-    typeof document.requires_ack !== 'boolean' ||
     typeof document.timestamp !== 'string'
   ) {
     return null;
@@ -383,10 +429,11 @@ function parseEvent(document: Record<string, unknown>): ApiEvent | null {
     v: 1,
     type: 'event',
     event_id: document.event_id,
+    number: document.number,
     name: document.name,
     severity: document.severity,
+    sender: document.sender,
     message: document.message,
-    requires_ack: document.requires_ack,
     data: isRecord(document.data) ? document.data : undefined,
     timestamp: document.timestamp,
   };
@@ -422,117 +469,61 @@ function parseAccessResponse(document: Record<string, unknown>): AccessResponse 
   return null;
 }
 
-function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null {
-  const patch: StatusPatch = {};
-  if ('activity' in document) {
-    if (!isOneOf(document.activity, activities)) return null;
-    patch.activity = document.activity;
-  }
-  if ('machine_state' in document) {
-    if (!isOneOf(document.machine_state, ['estop', 'off', 'on'])) return null;
-    patch.machine_state = document.machine_state;
-  }
-  if ('mode' in document) {
-    if (!isOneOf(document.mode, ['manual', 'auto', 'mdi'])) return null;
-    patch.mode = document.mode;
-  }
-  if ('homed' in document) {
-    if (!isHomedFlags(document.homed)) return null;
-    patch.homed = document.homed;
-  }
-  if ('position' in document) {
-    if (!isPositionGroup(document.position)) return null;
-    patch.position = document.position;
-  }
-  if ('active_wcs' in document) {
-    if (!isOneOf(document.active_wcs, wcsValues)) return null;
-    patch.active_wcs = document.active_wcs;
-  }
-  if ('tool' in document) {
-    if (!isTool(document.tool)) return null;
-    patch.tool = document.tool;
-  }
-  if ('overrides' in document) {
-    if (!isOverrides(document.overrides)) return null;
-    patch.overrides = document.overrides;
-  }
-  if ('spindle' in document) {
-    if (!isSpindle(document.spindle)) return null;
-    patch.spindle = document.spindle;
-  }
-  if ('program' in document) {
-    if (!isProgram(document.program)) return null;
-    patch.program = document.program;
-  }
-  if ('preview_revision' in document) {
-    if (!Number.isInteger(document.preview_revision) || (document.preview_revision as number) < 0) {
-      return null;
-    }
-    patch.preview_revision = document.preview_revision as number;
-  }
-  if ('active_gcodes' in document) {
-    if (!isStringArray(document.active_gcodes)) return null;
-    patch.active_gcodes = document.active_gcodes;
-  }
-  if ('active_mcodes' in document) {
-    if (!isStringArray(document.active_mcodes)) return null;
-    patch.active_mcodes = document.active_mcodes;
-  }
-  if ('feed_rate_set' in document) {
-    if (!isNumber(document.feed_rate_set)) return null;
-    patch.feed_rate_set = document.feed_rate_set;
-  }
-  if ('io' in document) {
-    if (!isIo(document.io)) return null;
-    patch.io = document.io;
-  }
-  if ('link' in document) {
-    if (!isLink(document.link)) return null;
-    patch.link = document.link;
-  }
-  if ('release' in document) {
-    if (!isRelease(document.release)) return null;
-    patch.release = document.release;
-  }
-  if ('profile_activation' in document) {
-    if (document.profile_activation !== null && !isActivation(document.profile_activation)) {
-      return null;
-    }
-    patch.profile_activation = document.profile_activation;
-  }
-  if ('unavailable_functions' in document) {
-    if (!isStringArray(document.unavailable_functions)) return null;
-    patch.unavailable_functions = document.unavailable_functions;
-  }
-  if ('access' in document) {
-    if (!isAccess(document.access)) return null;
-    patch.access = document.access;
-  }
-  return patch;
+type StatusFieldName = keyof StatusFields;
+
+/** Prüft je Feld, ob die Oberfläche damit etwas anfangen kann. */
+const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
+  activity: (value) => isOneOf(value, activities),
+  machine_state: (value) => isOneOf(value, ['estop', 'off', 'on']),
+  mode: (value) => isOneOf(value, ['manual', 'auto', 'mdi']),
+  homed: isHomedFlags,
+  position: isPositionGroup,
+  active_wcs: (value) => isOneOf(value, wcsValues),
+  tool: isTool,
+  overrides: isOverrides,
+  spindle: isSpindle,
+  program: isProgram,
+  preview_revision: isCount,
+  active_gcodes: isStringArray,
+  active_mcodes: isStringArray,
+  feed_rate_set: isNumber,
+  io: isIo,
+  link: isLink,
+  release: isRelease,
+  pending: (value) => Array.isArray(value) && value.every(isPendingToolChange),
+  tool_table_checksum: (value) => value === null || typeof value === 'string',
+  profile_activation: (value) => value === null || isActivation(value),
+  unavailable_functions: isStringArray,
+  access: isAccess,
+};
+
+export const statusFieldNames = Object.keys(statusFields) as StatusFieldName[];
+
+function isCount(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 0;
 }
 
-function isStatusData(value: StatusPatch): value is StatusData {
+function isPendingToolChange(value: unknown): value is PendingToolChange {
   return (
-    value.activity !== undefined &&
-    value.machine_state !== undefined &&
-    value.mode !== undefined &&
-    value.homed !== undefined &&
-    value.position !== undefined &&
-    value.active_wcs !== undefined &&
-    value.tool !== undefined &&
-    value.overrides !== undefined &&
-    value.spindle !== undefined &&
-    value.program !== undefined &&
-    value.preview_revision !== undefined &&
-    value.active_gcodes !== undefined &&
-    value.active_mcodes !== undefined &&
-    value.feed_rate_set !== undefined &&
-    value.io !== undefined &&
-    value.link !== undefined &&
-    value.release !== undefined &&
-    value.profile_activation !== undefined &&
-    value.unavailable_functions !== undefined &&
-    value.access !== undefined
+    isRecord(value) &&
+    typeof value.event_id === 'string' &&
+    value.kind === 'tool_change' &&
+    typeof value.since === 'string' &&
+    isRecord(value.tool) &&
+    (value.tool.tool === 0 || isToolEntry(value.tool))
+  );
+}
+
+/** Prüft einen Eintrag der Werkzeugtabelle. */
+export function isToolEntry(value: unknown): value is ToolEntry {
+  return (
+    isRecord(value) &&
+    Number.isInteger(value.tool) &&
+    Number.isInteger(value.pocket) &&
+    isOneOf(value.type, toolTypes) &&
+    isNumber(value.length_mm) &&
+    isNumber(value.diameter_mm) &&
+    typeof value.comment === 'string'
   );
 }
 
@@ -545,7 +536,7 @@ function isHomedFlags(value: unknown): value is Record<Axis, boolean> {
   );
 }
 
-function isPositionGroup(value: unknown): value is StatusData['position'] {
+function isPositionGroup(value: unknown): value is StatusFields['position'] {
   return (
     isRecord(value) && isPosition(value.machine) && isPosition(value.work) && isPosition(value.dtg)
   );
@@ -555,7 +546,7 @@ function isPosition(value: unknown): value is Position {
   return isRecord(value) && isNumber(value.x) && isNumber(value.y) && isNumber(value.z);
 }
 
-function isTool(value: unknown): value is StatusData['tool'] {
+function isTool(value: unknown): value is StatusFields['tool'] {
   return (
     isRecord(value) &&
     Number.isInteger(value.number) &&
@@ -565,13 +556,13 @@ function isTool(value: unknown): value is StatusData['tool'] {
   );
 }
 
-function isOverrides(value: unknown): value is StatusData['overrides'] {
+function isOverrides(value: unknown): value is StatusFields['overrides'] {
   return (
     isRecord(value) && isNumber(value.feed) && isNumber(value.rapid) && isNumber(value.spindle)
   );
 }
 
-function isSpindle(value: unknown): value is StatusData['spindle'] {
+function isSpindle(value: unknown): value is StatusFields['spindle'] {
   return (
     isRecord(value) &&
     isOneOf(value.direction, ['stopped', 'cw', 'ccw']) &&
@@ -584,7 +575,7 @@ function isSpindle(value: unknown): value is StatusData['spindle'] {
   );
 }
 
-function isProgram(value: unknown): value is StatusData['program'] {
+function isProgram(value: unknown): value is StatusFields['program'] {
   return (
     isRecord(value) &&
     isOneOf(value.state, programStates) &&
@@ -608,7 +599,7 @@ function isProgram(value: unknown): value is StatusData['program'] {
   );
 }
 
-function isAccess(value: unknown): value is StatusData['access'] {
+function isAccess(value: unknown): value is StatusFields['access'] {
   return (
     isRecord(value) &&
     isOneOf(value.role, ['observer', 'operator']) &&
@@ -616,7 +607,7 @@ function isAccess(value: unknown): value is StatusData['access'] {
   );
 }
 
-function isIo(value: unknown): value is StatusData['io'] {
+function isIo(value: unknown): value is StatusFields['io'] {
   return (
     isRecord(value) &&
     isLimitStates(value.limits) &&
@@ -664,7 +655,7 @@ function isAxisLimitState(value: unknown): value is AxisLimitState {
   );
 }
 
-function isLink(value: unknown): value is StatusData['link'] {
+function isLink(value: unknown): value is StatusFields['link'] {
   return (
     isRecord(value) &&
     isOneOf(value.service, ['connected', 'disconnected']) &&
@@ -704,7 +695,7 @@ function isActivation(value: unknown): value is ProfileActivationStatus {
   );
 }
 
-function isDriveFault(value: unknown): value is StatusData['spindle']['drive_fault'] {
+function isDriveFault(value: unknown): value is StatusFields['spindle']['drive_fault'] {
   return (
     isRecord(value) &&
     (value.code === null || (Number.isInteger(value.code) && (value.code as number) >= 0)) &&

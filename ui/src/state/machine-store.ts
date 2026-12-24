@@ -1,53 +1,65 @@
-import type { ApiEvent, RejectedCommandResponse, StatusData, StatusMessage } from '../api/protocol';
+import {
+  statusFieldNames,
+  type ApiEvent,
+  type RejectedCommandResponse,
+  type StatusData,
+  type StatusMessage,
+} from '../api/protocol';
+import type { StopNotice } from './stop-courier';
 
-export type ConnectionState =
-  'connecting' | 'synchronizing' | 'online' | 'reconnecting' | 'offline';
+/** `login`: Der Service verlangt eine Anmeldung. */
+export type ConnectionState = 'connecting' | 'online' | 'interrupted' | 'login';
+
+/** Wie alt die Werte sind: aktuell, seit einer halben Sekunde nicht mehr, oder zu alt zum Zeigen. */
+export type Freshness = 'fresh' | 'stale' | 'lost';
+
+/** Eine Meldung in der Liste. */
+export interface Message {
+  event: ApiEvent;
+  /** Direkt vor ihr fehlen Meldungen, die dieses Gerät nie bekommen hat. */
+  afterGap: boolean;
+}
 
 export interface MachineStoreState {
   connection: ConnectionState;
+  /**
+   * Was der Service zuletzt sagte, auch nach einer Unterbrechung. Zeigen darf man davon nur, was
+   * `visibleStatus` in `action-availability.ts` herausgibt.
+   */
   status: StatusData | null;
+  freshness: Freshness;
+  /** Wann die Werte gemessen wurden, nach der Uhr dieses Geräts. */
+  measuredAt: number | null;
   lastSeq: number | null;
-  events: readonly ApiEvent[];
+  /** Die neueste zuerst. */
+  messages: readonly Message[];
   commandError: RejectedCommandResponse | null;
+  stopNotice: StopNotice | null;
 }
 
 export type StatusHandling = 'accepted' | 'reconnect';
 
 type Listener = () => void;
 
-const initialState: MachineStoreState = {
+/** Mehr liest niemand. Alle stehen im Protokoll. */
+const keptMessages = 200;
+
+export const initialState: MachineStoreState = {
   connection: 'connecting',
   status: null,
+  freshness: 'fresh',
+  measuredAt: null,
   lastSeq: null,
-  events: [],
+  messages: [],
   commandError: null,
+  stopNotice: null,
 };
 
 const controlReasons = new Set<string | undefined>(['control_failed', 'control_starting']);
 
-const toolChange = 'tool_change_request';
-
-/** Nimm Meldungen zurück, die zur jetzigen Lage der Maschine nicht mehr passen. */
-function stillApplies(event: ApiEvent, before: StatusData | null, now: StatusData): boolean {
-  if (event.name === 'control_failed') {
-    return !hasRecovered(before, now);
-  }
-  if (event.name !== toolChange) {
-    return true;
-  }
-  // Bestätigt oder gestoppt hat vielleicht ein anderes Gerät. Das Ereignis kommt manchmal vor dem
-  // Status, deshalb zählt erst das Ende des Wartens.
-  const waited = before?.activity === 'tool_change';
-  return now.link.linuxcnc === 'connected' && (!waited || now.activity === 'tool_change');
-}
-
-function hasRecovered(before: StatusData | null, now: StatusData): boolean {
-  return now.link.linuxcnc === 'connected' && before?.link.linuxcnc !== 'connected';
-}
-
 /**
- * Hält nur Nachrichten aus dem API-Vertrag. Status-Deltas werden flach auf
- * Top-Level-Teilbäume gemergt; der Service liefert diese Teilbäume vollständig.
+ * Hält nur Nachrichten aus dem API-Vertrag. Ein Delta ersetzt ganze Felder; der Service liefert
+ * jedes geänderte vollständig.
  */
 export class MachineStore {
   private state: MachineStoreState = initialState;
@@ -60,86 +72,79 @@ export class MachineStore {
 
   public getSnapshot = (): MachineStoreState => this.state;
 
-  public markConnecting(reconnecting = false): void {
-    this.setState({
-      ...this.state,
-      connection: reconnecting ? 'reconnecting' : 'connecting',
-      status: null,
-      lastSeq: null,
-    });
+  /** Die Verbindung ist weg. Die letzten Werte bleiben stehen und altern. */
+  public markInterrupted(): void {
+    this.setState({ connection: 'interrupted', lastSeq: null });
   }
 
-  public markSocketOpen(): void {
-    this.setState({ ...this.state, connection: 'synchronizing', status: null, lastSeq: null });
+  /** Ohne Anmeldung gibt es weder Status noch Meldungen, auch keine alten. */
+  public markLoginRequired(): void {
+    this.setState({ connection: 'login', status: null, messages: [], commandError: null });
   }
 
-  public markSocketClosed(): void {
-    this.setState({ ...this.state, connection: 'offline', status: null, lastSeq: null });
-  }
-
-  public receiveStatus(message: StatusMessage): StatusHandling {
-    if (message.full) {
-      this.showStatus(message.data as StatusData, message.seq);
-      return 'accepted';
+  public showAge(freshness: Freshness, measuredAt: number | null): void {
+    if (freshness !== this.state.freshness || measuredAt !== this.state.measuredAt) {
+      this.setState({ freshness, measuredAt });
     }
+  }
 
-    const expectedSeq = this.state.lastSeq === null ? null : this.state.lastSeq + 1;
-    if (this.state.status === null || expectedSeq !== message.seq) {
-      this.setState({
-        ...this.state,
-        connection: 'reconnecting',
-        status: null,
-        lastSeq: null,
-      });
+  public showStopNotice(stopNotice: StopNotice | null): void {
+    this.setState({ stopNotice });
+  }
+
+  public receiveStatus({ data, full, seq, unreadable }: StatusMessage): StatusHandling {
+    const { lastSeq, status: before } = this.state;
+    let status: StatusData;
+    if (full) {
+      status = data as StatusData;
+    } else if (before !== null && lastSeq !== null && seq === lastSeq + 1) {
+      status = { ...before, ...data };
+    } else {
+      // Was dazwischen geschah, ist unbekannt. Auch als alter Wert taugt der letzte nicht mehr.
+      this.setState({ connection: 'interrupted', status: null, lastSeq: null });
       return 'reconnect';
     }
-
-    this.showStatus({ ...this.state.status, ...message.data }, message.seq);
-    return 'accepted';
-  }
-
-  public recordEvent(event: ApiEvent): void {
-    if (this.state.events.some((knownEvent) => knownEvent.event_id === event.event_id)) {
-      return;
+    for (const name of statusFieldNames) {
+      if (name !== 'access' && unreadable.includes(name)) delete status[name];
     }
-    // Auf einen neuen Werkzeugwechsel wartet LinuxCNC erst, wenn der vorige vorbei ist.
-    const earlier = this.state.events.filter(
-      (known) => event.name !== toolChange || known.name !== toolChange,
-    );
-    this.setState({ ...this.state, events: [event, ...earlier].slice(0, 5) });
-  }
-
-  public dismissEvent(eventId: string): void {
-    this.setState({
-      ...this.state,
-      events: this.state.events.filter((event) => event.event_id !== eventId),
-    });
-  }
-
-  public recordCommandRejection(response: RejectedCommandResponse): void {
-    this.setState({ ...this.state, commandError: response });
-  }
-
-  public clearCommandError(): void {
-    this.setState({ ...this.state, commandError: null });
-  }
-
-  private showStatus(status: StatusData, lastSeq: number): void {
-    const before = this.state.status;
+    const recovered =
+      status.link?.linuxcnc === 'connected' && before?.link?.linuxcnc !== 'connected';
+    const outdated = recovered && controlReasons.has(this.state.commandError?.reason);
+    // Nach dem Neustart steht die Maschine im Not-Aus. Anzuhalten gibt es nichts mehr.
+    const { stopNotice } = this.state;
     this.setState({
       connection: 'online',
       status,
-      lastSeq,
-      events: this.state.events.filter((event) => stillApplies(event, before, status)),
-      commandError:
-        hasRecovered(before, status) && controlReasons.has(this.state.commandError?.reason)
-          ? null
-          : this.state.commandError,
+      lastSeq: seq,
+      commandError: outdated ? null : this.state.commandError,
+      stopNotice: recovered && stopNotice?.state === 'refused' ? null : stopNotice,
     });
+    return 'accepted';
   }
 
-  private setState(nextState: MachineStoreState): void {
-    this.state = nextState;
+  /** Nimm eine Meldung auf. Nach dem Verbinden schickt der Service auch bekannte noch einmal. */
+  public recordEvent(event: ApiEvent): void {
+    const { messages } = this.state;
+    if (messages.some((known) => known.event.event_id === event.event_id)) {
+      return;
+    }
+    const latest = messages[0]?.event.number;
+    // Ist die Nummer nicht größer, zählt ein neu gestarteter Service wieder von vorn.
+    const expected = latest === undefined || event.number > latest ? latest : 0;
+    const afterGap = expected !== undefined && event.number > expected + 1;
+    this.setState({ messages: [{ event, afterGap }, ...messages].slice(0, keptMessages) });
+  }
+
+  public recordCommandRejection(response: RejectedCommandResponse): void {
+    this.setState({ commandError: response });
+  }
+
+  public clearCommandError(): void {
+    this.setState({ commandError: null });
+  }
+
+  private setState(change: Partial<MachineStoreState>): void {
+    this.state = { ...this.state, ...change };
     for (const listener of this.listeners) {
       listener();
     }

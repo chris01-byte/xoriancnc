@@ -1,32 +1,32 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
-import type { ApiEvent, StatusData, ToolEntry, ToolTable, ToolType } from '../api/protocol';
-import { toolTypes } from '../api/protocol';
+import type { StatusData, ToolEntry, ToolTable, ToolType } from '../api/protocol';
+import { isToolEntry, toolTypes } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { ProbeDialog } from '../components/probe-dialog';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { commandReasonText, de, interpolate } from '../i18n/de';
 import { isAllowed, isFunctionUnavailable } from '../state/action-availability';
+import type { Message } from '../state/machine-store';
 
 interface ToolsViewProps {
-  events: readonly ApiEvent[];
+  messages: readonly Message[];
   sendCommand: CommandSender;
   status: StatusData | null;
 }
 
 /** Bearbeitet ausschließlich die revisionsnummerierte, service-geführte Werkzeugtabelle. */
-export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
+export function ToolsView({ messages, sendCommand, status }: ToolsViewProps) {
   const [table, setTable] = useState<ToolTable | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ToolEntry | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<ToolEntry | null>(null);
   const [touchOff, setTouchOff] = useState<((value: number) => void) | null>(null);
   const [measuringLength, setMeasuringLength] = useState(false);
-  const tableChangedEventId = useMemo(
-    () => events.find((event) => event.name === 'tool_table_changed')?.event_id ?? null,
-    [events],
-  );
+  // Eine andere Prüfsumme heißt: Ein anderes Gerät oder ein Profilwechsel hat die Tabelle ersetzt.
+  const checksum = status?.tool_table_checksum ?? null;
+  const workZ = status?.position?.work.z;
 
   const refresh = useCallback(async () => {
     try {
@@ -47,7 +47,7 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), 0);
     return () => window.clearTimeout(timer);
-  }, [refresh, tableChangedEventId]);
+  }, [refresh, checksum]);
 
   const save = useCallback(
     async (nextEntry: ToolEntry) => {
@@ -95,9 +95,10 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
     }
   }, [deleting, sendCommand, table]);
 
-  const activeTool = status?.tool.number ?? 0;
+  const activeTool = status?.tool?.number ?? 0;
   const updateAllowed = isAllowed(status, 'tool.table.update');
-  const toolsetterAvailable = status?.io.toolsetter_configured === true;
+  const io = status?.io;
+  const toolsetterAvailable = io?.toolsetter_configured === true;
   const probeLocked = isFunctionUnavailable(status, 'probe');
   return (
     <section aria-label={de.tools.title} className="tools-view">
@@ -127,9 +128,9 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
       {toolsetterAvailable && probeLocked ? (
         <p className="function-locked">{de.tools.measureLengthUnavailable}</p>
       ) : null}
-      {status !== null && !toolsetterAvailable ? (
+      {io !== undefined && !toolsetterAvailable ? (
         <p className="view-status">
-          {status.io.probe_configured ? de.tools.toolsetterMissing : de.probe.noInput}
+          {io.probe_configured ? de.tools.toolsetterMissing : de.probe.noInput}
         </p>
       ) : null}
       <div className="tools-table-wrapper">
@@ -179,6 +180,7 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
       </div>
       {editing !== undefined ? (
         <ToolEditor
+          canTouchOff={workZ !== undefined}
           entry={editing}
           onCancel={() => setEditing(undefined)}
           onRequestTouchOff={(apply) => setTouchOff(() => apply)}
@@ -194,24 +196,23 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
           title={de.tools.deleteTitle}
         />
       ) : null}
-      {touchOff !== null ? (
+      {/* SAFETY: Without a known position there is no length to take, least of all 0. */}
+      {touchOff !== null && workZ !== undefined ? (
         <ConfirmDialog
           confirmLabel={de.tools.touchOffConfirm}
           onCancel={() => setTouchOff(null)}
           onConfirm={() => {
-            touchOff(status?.position.work.z ?? 0);
+            touchOff(workZ);
             setTouchOff(null);
           }}
-          text={interpolate(de.tools.touchOffText, {
-            z: formatMillimeters(status?.position.work.z ?? 0),
-          })}
+          text={interpolate(de.tools.touchOffText, { z: formatMillimeters(workZ) })}
           title={de.tools.touchOffTitle}
         />
       ) : null}
       {measuringLength ? (
         <ProbeDialog
-          events={events}
           kind="tool_length"
+          messages={messages}
           onClose={() => setMeasuringLength(false)}
           sendCommand={sendCommand}
           status={status}
@@ -223,13 +224,14 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
 }
 
 interface ToolEditorProps {
+  canTouchOff: boolean;
   entry: ToolEntry | null;
   onCancel: () => void;
   onRequestTouchOff: (apply: (value: number) => void) => void;
   onSave: (entry: ToolEntry) => void;
 }
 
-function ToolEditor({ entry, onCancel, onRequestTouchOff, onSave }: ToolEditorProps) {
+function ToolEditor({ canTouchOff, entry, onCancel, onRequestTouchOff, onSave }: ToolEditorProps) {
   const [draft, setDraft] = useState<ToolDraft>(() => toDraft(entry));
   const [invalid, setInvalid] = useState(false);
   const isEdit = entry !== null;
@@ -292,6 +294,7 @@ function ToolEditor({ entry, onCancel, onRequestTouchOff, onSave }: ToolEditorPr
           />
         </label>
         <TouchButton
+          disabled={!canTouchOff}
           onClick={() => onRequestTouchOff((value) => update('length_mm', String(value)))}
         >
           {de.tools.touchOff}
@@ -388,21 +391,6 @@ function isToolTable(value: unknown): value is ToolTable {
     (document.revision as number) >= 0 &&
     Array.isArray(document.tools) &&
     document.tools.every(isToolEntry)
-  );
-}
-
-function isToolEntry(value: unknown): value is ToolEntry {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const entry = value as Record<string, unknown>;
-  return (
-    Number.isInteger(entry.tool) &&
-    Number.isInteger(entry.pocket) &&
-    toolTypes.includes(entry.type as ToolType) &&
-    typeof entry.length_mm === 'number' &&
-    Number.isFinite(entry.length_mm) &&
-    typeof entry.diameter_mm === 'number' &&
-    Number.isFinite(entry.diameter_mm) &&
-    typeof entry.comment === 'string'
   );
 }
 

@@ -4,15 +4,22 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { activities, programStates, type Activity } from '../src/api/protocol';
+import {
+  activities,
+  programStates,
+  type Activity,
+  type StatusData,
+  type StatusFields,
+} from '../src/api/protocol';
 import { de } from '../src/i18n/de';
 import {
   getProgramActionAvailability,
   getSetupActionAvailability,
   isAllowed,
   ruledActions,
+  unreadableFields,
 } from '../src/state/action-availability';
-import { baseStatus } from './fixtures';
+import { baseStatus, storeState, withProgram } from './fixtures';
 
 const document = readFileSync(
   resolve(import.meta.dirname, '../../docs/service/zustandsmaschine.md'),
@@ -79,23 +86,41 @@ describe('Knöpfe und Regeln', () => {
   });
 
   it('lässt ohne bereite Steuerung nur das Anhalten zu', () => {
-    const state = {
-      connection: 'online' as const,
-      status: { ...baseStatus, link: { ...baseStatus.link, linuxcnc: 'failed' as const } },
-      lastSeq: 0,
-      events: [],
-      commandError: null,
-    };
+    const state = storeState({
+      status: { ...baseStatus, link: { ...baseStatus.link, linuxcnc: 'failed' } },
+    });
     const open = (availability: object) =>
       Object.entries(availability)
         .filter(([, value]) => value)
         .map(([name]) => name);
 
-    // SAFETY: Der Service antwortet dann, dass das Kommando die Maschine nicht erreicht hat.
-    expect(open(getSetupActionAvailability(state))).toEqual(['disable', 'jogStop']);
-    expect(open(getProgramActionAvailability(state))).toEqual(['stop']);
-    const offline = { ...state, connection: 'offline' as const, status: null };
-    expect(open(getSetupActionAvailability(offline))).toEqual([]);
-    expect(open(getProgramActionAvailability(offline))).toEqual([]);
+    // SAFETY: Kommt das Anhalten nicht an, sagt es der Service oder die Oberfläche selbst.
+    for (const useless of [
+      state,
+      storeState({ connection: 'interrupted' }),
+      storeState({ connection: 'connecting', status: null }),
+      storeState({ freshness: 'lost' }),
+    ]) {
+      expect(open(getSetupActionAvailability(useless))).toEqual(['disable', 'jogStop']);
+      expect(open(getProgramActionAvailability(useless))).toEqual(['stop']);
+    }
+    expect(open(getSetupActionAvailability(storeState({ freshness: 'stale' })))).toContain('jog');
+  });
+
+  const loaded = withProgram();
+  it.each<[keyof StatusFields, StatusFields | null]>([
+    ['activity', null],
+    ['link', null],
+    ['homed', { ...loaded, homed: { x: false, y: false, z: false } }],
+    ['program', baseStatus],
+    ['position', loaded],
+  ])('SAFETY: unlesbar erlaubt %s nicht mehr als sein schlechtester Wert', (name, worst) => {
+    const allowed = (status: StatusData | null) =>
+      ruledActions.filter((action) => isAllowed(status, action));
+    const status: StatusData = { ...loaded };
+    delete status[name as Exclude<keyof StatusFields, 'access'>];
+
+    expect(allowed(status)).toEqual(allowed(worst));
+    expect(unreadableFields(status)).toEqual([name]);
   });
 });

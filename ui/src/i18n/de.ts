@@ -1,4 +1,5 @@
 /** Alle statischen Bedienertexte der Oberfläche. */
+import type { ApiEvent } from '../api/protocol';
 
 export const de = {
   appName: 'XorianCNC',
@@ -12,11 +13,61 @@ export const de = {
   },
   connection: {
     connecting: 'Verbindung wird aufgebaut',
-    synchronizing: 'Status wird synchronisiert',
     online: 'Verbunden',
-    reconnecting: 'Verbindung wird erneuert',
-    offline: 'Verbindung unterbrochen',
-    lostHint: 'Die Maschine kann weiterhin über ihre Hardware bedient werden.',
+    outdated: 'Werte nicht aktuell',
+    interrupted: 'Verbindung unterbrochen',
+    login: 'Anmeldung nötig',
+  },
+  connectionLost: {
+    title: 'Keine Verbindung zur Maschine',
+    since: 'Seit {seconds} Sekunden kommen keine neuen Werte.',
+    never: 'Es kommen noch keine Werte.',
+    hint: 'Was die Maschine gerade tut, ist hier nicht zu sehen. Sie kann sich weiter bewegen. Sicher anhalten lässt sie sich nur mit Not-Aus.',
+    retrying: 'Die Verbindung wird ständig neu versucht. Danach geht es hier weiter.',
+  },
+  stopNotice: {
+    undelivered: {
+      'program.stop': 'Stopp nicht zugestellt',
+      'machine.disable': 'Ausschalten nicht zugestellt',
+    },
+    refused: {
+      'program.stop': 'Stopp nicht ausgeführt',
+      'machine.disable': 'Ausschalten nicht ausgeführt',
+    },
+    useEstop: 'Not-Aus benutzen!',
+    retrying: 'Sobald die Verbindung steht, wird er nachgeholt.',
+    dismiss: 'Gelesen',
+  },
+  unreadable: {
+    title: 'Nicht lesbar: {fields}',
+    everything: 'Der Status der Maschine ist nicht lesbar.',
+    hint: 'Alle anderen Angaben stimmen. Die Ursache steht im Protokoll.',
+    blind:
+      'Ob sich etwas bewegt, ist damit unbekannt. Stopp geht weiter, alles andere ist gesperrt.',
+  },
+  statusField: {
+    activity: 'Tätigkeit',
+    machine_state: 'Maschine',
+    mode: 'Modus',
+    homed: 'Referenz',
+    position: 'Position',
+    active_wcs: 'WCS',
+    tool: 'Werkzeug',
+    overrides: 'Overrides',
+    spindle: 'Spindel',
+    program: 'Programm',
+    preview_revision: 'Vorschau',
+    active_gcodes: 'Modale G-Codes',
+    active_mcodes: 'M-Codes',
+    feed_rate_set: 'Vorschub',
+    io: 'I/O-Signale',
+    link: 'Verbindungen',
+    release: 'Freigabekette',
+    pending: 'Werkzeugwechsel',
+    tool_table_checksum: 'Werkzeugtabelle',
+    profile_activation: 'Profilwechsel',
+    unavailable_functions: 'Gesperrte Funktionen',
+    access: 'Rolle',
   },
   control: {
     startingTitle: 'Steuerung wird gestartet',
@@ -188,22 +239,23 @@ export const de = {
   },
   event: {
     title: 'Meldungen',
-    noEvents: 'Keine aktuellen Meldungen',
+    noEvents: 'Keine Meldungen',
     commandRejected: 'Kommando abgelehnt',
     dismiss: 'Schließen',
+    gap: 'Davor fehlen Meldungen. Alle stehen im Protokoll unter „Diagnose“.',
+    fromLinuxCnc: '{title} von LinuxCNC',
   },
-  eventName: {
+  severity: {
     error: 'Fehler',
     warning: 'Warnung',
     info: 'Hinweis',
-    tool_change_request: 'Werkzeugwechsel erforderlich',
+  },
+  eventName: {
     probe_result: 'Antast-Ergebnis',
     program_ended: 'Programmende',
     deadman_stop: 'Jog angehalten',
-    tool_table_changed: 'Werkzeugtabelle aktualisiert',
     spindle_drive_fault: 'Umrichterfehler',
     control_failed: 'Steuerung ausgefallen',
-    unknown: 'Ereignis',
   },
   dialog: {
     close: 'Dialog schließen',
@@ -328,6 +380,7 @@ export const de = {
       'Der letzte Lauf endete vorzeitig, das Teil ist nicht fertig. Ein neuer Start beginnt wieder mit der ersten Zeile.',
     blocked: 'Start gesperrt',
     toConfirm: 'Vor dem Start bestätigen',
+    notes: 'Hinweise',
     nothingFound: 'Die Bahn liegt im Verfahrweg, alle Werkzeuge stehen in der Tabelle.',
     findingInLine: 'Zeile {line}: {message}',
     ranges: 'Fahrbereich in Maschinenkoordinaten',
@@ -416,6 +469,7 @@ export const de = {
     active: 'aktiv',
     inactive: 'inaktiv',
     notReady: 'Keine gültigen Werte, solange die Steuerung nicht bereit ist.',
+    unreadable: 'Gerade nicht lesbar.',
     release: 'Freigabekette',
     releaseHint:
       'Der Echtzeitteil gibt Achsen und Spindel nur frei, solange das Lebenszeichen kommt.',
@@ -508,6 +562,9 @@ export const de = {
     mdiPlaceholder: 'G-Code-Zeile eingeben',
     mdiExecute: 'Ausführen',
     mdiHistoryHint: 'Mit Pfeil hoch und Pfeil runter durch die Historie blättern.',
+    modes: 'Gerade gilt',
+    inches: 'G20: Alle Maße zählen in Zoll.',
+    relative: 'G91: Alle Wege zählen ab der jetzigen Position.',
   },
   commandReasons: {
     estop_active: 'Not-Aus ist aktiv.',
@@ -555,6 +612,8 @@ export function commandReasonText(reason: string): string {
   return de.commandReasons[reason as keyof typeof de.commandReasons] ?? de.commandReasons.unknown;
 }
 
-export function eventNameText(name: string): string {
-  return de.eventName[name as keyof typeof de.eventName] ?? de.eventName.unknown;
+/** Überschrift einer Meldung: ihr eigener Name oder, wie schwer sie wiegt. */
+export function eventTitle({ name, sender, severity }: ApiEvent): string {
+  const title = de.eventName[name as keyof typeof de.eventName] ?? de.severity[severity];
+  return sender === 'linuxcnc' ? interpolate(de.event.fromLinuxCnc, { title }) : title;
 }

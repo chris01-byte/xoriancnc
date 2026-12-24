@@ -131,6 +131,31 @@ describe('StartDialog', () => {
     );
   });
 
+  it('zeigt einen Hinweis, ohne dafür eine Bestätigung zu verlangen', async () => {
+    const note: Finding = {
+      code: 'corners_rounded',
+      severity: 'note',
+      message: 'Ab hier gilt keine Bahntoleranz.',
+      line: 1,
+    };
+    answer({ findings: [note] });
+    render(dialog());
+
+    const hint = await screen.findByText('Zeile 1: Ab hier gilt keine Bahntoleranz.');
+    expect(hint.closest('section')).toHaveTextContent(de.start.notes);
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    // Gefunden wurde nichts, was den Start betrifft. Das steht weiter da.
+    expect(screen.getByText(de.start.nothingFound)).toBeInTheDocument();
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sendCommand).toHaveBeenLastCalledWith('program.start', {
+      check_id: 'check-1',
+      mode: 'normal',
+      confirmed: [],
+    });
+  });
+
   it('SAFETY: lässt sich mit keiner Taste starten, die noch vom Startknopf gedrückt ist', async () => {
     answer({});
     render(<button>Start</button>);

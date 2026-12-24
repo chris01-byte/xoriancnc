@@ -148,18 +148,96 @@ select:focus-visible {
   color: var(--palette-b9f5d6);
 }
 
-.connection-state--offline,
-.connection-state--reconnecting {
+.connection-state--outdated,
+.connection-state--login {
+  background: var(--palette-554d24);
+  color: var(--palette-fff8cd);
+}
+
+.connection-state--interrupted {
   background: var(--palette-6e2d35);
   color: var(--palette-ffe1e4);
 }
 
-.connection-hint {
-  grid-column: 1 / -1;
+/* Werte, die nicht mehr aktuell sind. Zu lesen sind sie noch, zu verwechseln nicht. */
+[data-freshness='stale'] :is(.status-fact, .program-facts, .diagnostics-telemetry) dd,
+[data-freshness='stale'] :is(.dro-value, .override-slider) output {
+  color: var(--palette-6c7c88);
+  font-style: italic;
+}
+
+/* Liegt über allem, auch über Dialogen (z-index 10). Nur der Hinweis zum Stopp liegt höher. */
+.connection-lost {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  padding: 120px 24px 24px;
+  overflow: auto;
+  background: var(--color-bg);
+  text-align: center;
+}
+
+.connection-lost > * {
+  max-width: 42rem;
   margin: 0;
-  padding: 10px 14px;
-  border-left: 4px solid var(--color-warning);
-  background: var(--palette-3d3020);
+}
+
+.connection-lost h1 {
+  color: var(--palette-ff9ca5);
+  font-size: 2.2rem;
+}
+
+.connection-lost__hint {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+}
+
+.connection-lost > .connection-lost__stop {
+  min-width: min(420px, 100%);
+  min-height: 120px;
+  font-size: 2rem;
+}
+
+.stop-notice {
+  position: fixed;
+  z-index: 30;
+  inset: 0 0 auto;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 14px 18px;
+  border-bottom: 4px solid var(--color-danger);
+  background: var(--palette-6e2d35);
+  color: var(--palette-ffe1e4);
+  text-align: center;
+}
+
+.stop-notice h2,
+.stop-notice p {
+  margin: 0;
+}
+
+.stop-notice__estop {
+  font-size: var(--font-size-xl);
+  font-weight: 800;
+}
+
+/* Am unteren Rand: Erscheint oder verschwindet es, bleibt jeder Knopf an seinem Platz. */
+.unreadable-notice {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 14px 18px;
+  border-top: 4px solid var(--color-danger);
+  background: var(--palette-452d34);
+  color: var(--palette-ffe1e4);
 }
 
 /* Bleibt auch beim Scrollen im Bild. Dialoge (ab z-index 10) liegen darüber. */
@@ -362,9 +440,20 @@ select:focus-visible {
   background: var(--palette-1e6b50);
 }
 
-.touch-button--danger {
+/* Hier beginnt kein Wischen: Wer den Knopf berührt, will anhalten. */
+.stop-button {
+  touch-action: none;
+}
+
+/* Auch unter dem Finger oder Mauszeiger bleibt Rot rot. */
+.touch-button--danger,
+.touch-button--danger:hover:not(:disabled) {
   border-color: var(--palette-dc727d);
   background: var(--palette-71313a);
+}
+
+.touch-button--danger:hover:not(:disabled) {
+  border-color: var(--palette-ffe1e4);
 }
 
 .touch-button:disabled {
@@ -423,8 +512,15 @@ select:focus-visible {
   padding: 18px;
 }
 
+/* Bleibt beim Scrollen im Bild und wird nie höher als dieses. */
 .event-panel {
+  position: sticky;
+  top: 16px;
+  display: grid;
   grid-area: events;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  align-self: start;
+  max-height: calc(100vh - 32px);
   padding: 16px;
 }
 
@@ -441,17 +537,36 @@ select:focus-visible {
 
 .event-panel__events {
   display: grid;
+  align-content: start;
   gap: 8px;
+  margin: 12px 0 0;
   padding: 0;
+  overflow: auto;
   list-style: none;
 }
 
 .event-panel__event {
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
   padding: 10px;
   border-left: 4px solid var(--color-info);
   background: var(--palette-21313d);
+}
+
+.event-panel__event time {
+  color: var(--color-text-muted);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.event-panel__event :is(span, em) {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
+.event-panel__event em {
+  color: var(--palette-ffe2a9);
 }
 
 .event-panel__event--warning {
@@ -1217,6 +1332,19 @@ select:focus-visible {
   box-shadow: inset 3px 0 var(--color-warning);
 }
 
+.mdi-panel__modes {
+  display: grid;
+  gap: 6px;
+  color: var(--palette-b9c8d4);
+}
+
+.mdi-panel__modes strong {
+  padding: 8px 12px;
+  border-left: 4px solid var(--color-warning);
+  background: var(--palette-3d3020);
+  color: var(--palette-ffe2a9);
+}
+
 .mdi-panel form {
   display: flex;
   flex-wrap: wrap;
@@ -1333,7 +1461,14 @@ select:focus-visible {
   background: var(--palette-452d34);
 }
 
-.start-dialog__blocking ul {
+.start-dialog__notes {
+  padding: 12px;
+  border-left: 4px solid var(--color-info);
+  background: var(--palette-21313d);
+}
+
+.start-dialog__blocking ul,
+.start-dialog__notes ul {
   display: grid;
   gap: 8px;
   margin: 8px 0 0;

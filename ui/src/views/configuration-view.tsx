@@ -730,13 +730,21 @@ function ValidationResult({ validation }: { validation: ProfileValidation | null
 }
 
 function LimitState({ axis, status }: { axis: Axis; status: StatusData | null }) {
-  const limits = status?.io.limits[axis];
+  const limits = status?.io?.limits[axis];
+  if (limits === undefined) {
+    // SAFETY: Was niemand lesen kann, ist nicht „nicht betätigt“.
+    return (
+      <div className="configuration-limit">
+        <strong>{axis.toUpperCase()}</strong> {de.common.unknown}
+      </div>
+    );
+  }
   return (
     <div className="configuration-limit">
       <strong>{axis.toUpperCase()}</strong>
-      <span data-active={limits?.min === true}>Min</span>
-      <span data-active={limits?.max === true}>Max</span>
-      <span data-active={limits?.home === true}>Home</span>
+      <span data-active={limits.min}>Min</span>
+      <span data-active={limits.max}>Max</span>
+      <span data-active={limits.home}>Home</span>
     </div>
   );
 }

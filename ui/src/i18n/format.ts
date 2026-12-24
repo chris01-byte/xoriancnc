@@ -11,9 +11,13 @@ export function formatMillimetres(value: number): string {
 }
 
 /** Uhrzeit, davor das Datum, wenn es nicht heute war. */
-export function formatMoment(iso: string, now: Date = new Date()): string {
+export function formatMoment(iso: string, now: Date = new Date(), withSeconds = false): string {
   const moment = new Date(iso);
-  const time = moment.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const time = moment.toLocaleTimeString('de-DE', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: withSeconds ? '2-digit' : undefined,
+  });
   if (moment.toDateString() === now.toDateString()) return time;
   const day = moment.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
   return `${day}, ${time}`;

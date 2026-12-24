@@ -1,14 +1,14 @@
 import { useCallback, useRef } from 'react';
 
-import type { CommandResponse, StatusData } from '../api/protocol';
+import type { CommandResponse, StatusFields } from '../api/protocol';
 import { de } from '../i18n/de';
 
-type OverrideTarget = keyof StatusData['overrides'];
+type OverrideTarget = keyof StatusFields['overrides'];
 type OverrideSender = (target: OverrideTarget, value: number) => Promise<CommandResponse>;
 
 interface OverrideControlsProps {
   disabled: boolean;
-  overrides: StatusData['overrides'] | null;
+  overrides: StatusFields['overrides'] | null;
   onSet: OverrideSender;
 }
 

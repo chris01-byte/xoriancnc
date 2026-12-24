@@ -12,10 +12,12 @@ export interface ProgramCheck {
   estimated_seconds: number | null;
 }
 
+const severities = ['block', 'confirm', 'note'] as const;
+
 export interface Finding {
   code: string;
-  /** `block` sperrt den Start, `confirm` verlangt eine Bestätigung. */
-  severity: 'block' | 'confirm';
+  /** `block` sperrt den Start, `confirm` verlangt eine Bestätigung, `note` ist nur ein Hinweis. */
+  severity: (typeof severities)[number];
   message: string;
   line: number | null;
 }
@@ -69,7 +71,7 @@ function isFinding(value: unknown): value is Finding {
   return (
     isRecord(value) &&
     typeof value.code === 'string' &&
-    (value.severity === 'block' || value.severity === 'confirm') &&
+    severities.includes(value.severity as Finding['severity']) &&
     typeof value.message === 'string' &&
     (value.line === null || Number.isInteger(value.line))
   );

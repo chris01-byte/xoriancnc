@@ -7,9 +7,27 @@ import {
   type CommandRequest,
   type CommandResponse,
 } from '../api/protocol';
-import { type MachineStore, type StatusHandling } from './machine-store';
+import type { Freshness, MachineStore } from './machine-store';
+import { lostAfterMs, staleAfterMs, StatusAge } from './status-age';
+import { StopCourier, type StopAction } from './stop-courier';
 
 const socketOpen = 1;
+/** So oft sieht die Oberfläche nach, wie alt ihre Werte sind. */
+const checkIntervalMs = 100;
+/** Kam die Prüfung selbst so viel zu spät, stand die Seite. Dann warten noch ungelesene Werte. */
+const pageStoodStillMs = 400;
+/** Ohne Netz meldet der Browser eine Verbindung erst nach Minuten als gescheitert. */
+const openingMs = 3000;
+/** Der Service schickt zehnmal je Sekunde etwas. Schweigt er so lange, gibt es ihn dort nicht mehr. */
+const silenceMs = 5000;
+
+/** Das alles hält an. SAFETY: Es geht auch dann hinaus, wenn die Werte veraltet sind. */
+const stoppingActions: ReadonlySet<CommandAction> = new Set<CommandAction>([
+  'program.stop',
+  'machine.disable',
+  'jog.stop',
+  'probe.abort',
+]);
 
 export interface WebSocketLike {
   readonly readyState: number;
@@ -38,9 +56,15 @@ export class ConnectionLostError extends Error {
   }
 }
 
+interface Waiting<Response> {
+  resolve: (response: Response) => void;
+  reject: (error: ConnectionLostError) => void;
+}
+
 /**
- * Besitzt den WebSocket-Lebenszyklus und korreliert Kommandos ausschließlich
- * über deren API-id. Nie werden Kommandos nach einem Reconnect wiederholt.
+ * Besitzt den WebSocket, ordnet Antworten ihren Kommandos zu und misst das Alter der Werte.
+ *
+ * Nach einer Unterbrechung wiederholt er kein Kommando, außer Stopp und Ausschalten.
  */
 export class MachineWebSocketClient {
   private readonly store: MachineStore;
@@ -48,17 +72,20 @@ export class MachineWebSocketClient {
   private readonly socketFactory: SocketFactory;
   private readonly reconnectDelayMs: number;
   private readonly idFactory: () => string;
-  private readonly pending = new Map<
-    string,
-    { resolve: (response: CommandResponse) => void; reject: (error: ConnectionLostError) => void }
-  >();
-  private readonly pendingAccess = new Map<
-    string,
-    { resolve: (response: AccessResponse) => void; reject: (error: ConnectionLostError) => void }
-  >();
+  private readonly pending = new Map<string, Waiting<CommandResponse>>();
+  private readonly pendingAccess = new Map<string, Waiting<AccessResponse>>();
+  private age = new StatusAge();
+  private readonly stops: StopCourier;
   private socket: WebSocketLike | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private shouldReconnect = false;
+  private checkTimer: ReturnType<typeof setInterval> | null = null;
+  /** Seit wann es Werte geben sollte. */
+  private startedAt = 0;
+  private checkedAt = 0;
+  private skippedCheck = false;
+  /** Wann zuletzt etwas ankam oder ein Versuch begann. */
+  private heardAt = 0;
+  private seenAt: number | null = null;
   private fallbackId = 0;
   private accessTokenValue: string | null = null;
 
@@ -68,51 +95,48 @@ export class MachineWebSocketClient {
     this.socketFactory = options.socketFactory ?? browserSocketFactory;
     this.reconnectDelayMs = options.reconnectDelayMs ?? 250;
     this.idFactory = options.idFactory ?? (() => this.nextFallbackId());
+    this.stops = new StopCourier(
+      (action) => this.transmit(action, {}),
+      (notice) => this.store.showStopNotice(notice),
+      now,
+    );
   }
 
   public connect(): void {
-    this.shouldReconnect = true;
-    if (this.socket !== null || this.reconnectTimer !== null) {
+    if (this.checkTimer !== null) {
       return;
     }
-    this.openSocket(false);
+    this.startedAt = this.checkedAt = now();
+    this.checkTimer = setInterval(() => this.check(), checkIntervalMs);
+    this.openSocket();
   }
 
   public close(): void {
-    this.shouldReconnect = false;
-    this.clearReconnectTimer();
-    this.rejectPending();
-    this.accessTokenValue = null;
-    if (this.socket === null) {
-      this.store.markSocketClosed();
-      return;
+    if (this.checkTimer !== null) {
+      clearInterval(this.checkTimer);
+      this.checkTimer = null;
     }
-    this.socket.close();
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.dropSocket();
   }
 
   public sendCommand(action: CommandAction, params: CommandParams): Promise<CommandResponse> {
-    if (
-      this.socket?.readyState !== socketOpen ||
-      this.store.getSnapshot().connection !== 'online'
-    ) {
+    if (action === 'program.stop' || action === 'machine.disable') {
+      return this.stop(action);
+    }
+    const { connection, freshness } = this.store.getSnapshot();
+    if (!stoppingActions.has(action) && (connection !== 'online' || freshness === 'lost')) {
       return Promise.reject(new ConnectionLostError());
     }
-    const request: CommandRequest = {
-      v: 1,
-      type: 'command',
-      id: this.idFactory(),
-      action,
-      params,
-    };
-    return new Promise<CommandResponse>((resolve, reject) => {
-      this.pending.set(request.id, { resolve, reject });
-      try {
-        this.socket?.send(JSON.stringify(request));
-      } catch {
-        this.pending.delete(request.id);
-        reject(new ConnectionLostError());
-      }
-    });
+    return this.transmit(action, params);
+  }
+
+  /** Nimm den Hinweis auf einen nicht zugestellten Stopp weg. */
+  public dismissStopNotice(): void {
+    this.stops.dismiss();
   }
 
   public get accessToken(): string | null {
@@ -121,54 +145,85 @@ export class MachineWebSocketClient {
 
   /** Meldet eine bewusst gewählte LAN-Rolle an, bevor Statusdaten eintreffen. */
   public authenticate(role: AccessRole, pin: string): Promise<AccessResponse> {
-    if (this.socket?.readyState !== socketOpen) {
-      return Promise.reject(new ConnectionLostError());
-    }
-    const request = {
-      v: 1 as const,
-      type: 'access.authenticate' as const,
-      id: this.idFactory(),
+    const id = this.idFactory();
+    this.heardAt = now();
+    return this.exchange(this.pendingAccess, id, {
+      v: 1,
+      type: 'access.authenticate',
+      id,
       role,
       pin,
-    };
-    return new Promise<AccessResponse>((resolve, reject) => {
-      this.pendingAccess.set(request.id, { resolve, reject });
+    });
+  }
+
+  /** SAFETY: Whatever the state of connection and values, a stop is never simply refused here. */
+  private stop(action: StopAction): Promise<CommandResponse> {
+    return this.stops.request(action);
+  }
+
+  private transmit(action: CommandAction, params: CommandParams): Promise<CommandResponse> {
+    const request: CommandRequest = { v: 1, type: 'command', id: this.idFactory(), action, params };
+    if (this.seenAt !== null) {
+      request.seen_at = this.seenAt;
+    }
+    return this.exchange(this.pending, request.id, request);
+  }
+
+  private exchange<Response>(
+    waiting: Map<string, Waiting<Response>>,
+    id: string,
+    request: object,
+  ): Promise<Response> {
+    const { socket } = this;
+    if (socket?.readyState !== socketOpen) {
+      return Promise.reject(new ConnectionLostError());
+    }
+    return new Promise<Response>((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
       try {
-        this.socket?.send(JSON.stringify(request));
+        socket.send(JSON.stringify(request));
       } catch {
-        this.pendingAccess.delete(request.id);
+        waiting.delete(id);
         reject(new ConnectionLostError());
       }
     });
   }
 
-  private openSocket(reconnecting: boolean): void {
-    this.store.markConnecting(reconnecting);
+  private openSocket(): void {
     const socket = this.socketFactory(this.url);
     this.socket = socket;
+    this.heardAt = now();
     socket.onopen = () => {
-      if (this.socket !== socket) return;
-      this.store.markSocketOpen();
+      if (this.socket === socket) this.heardAt = now();
     };
-    socket.onmessage = (event) => this.handleMessage(socket, event.data);
-    socket.onerror = () => socket.close();
-    socket.onclose = () => this.handleClose(socket);
+    socket.onmessage = (event) => {
+      if (this.socket === socket) this.handleMessage(event.data);
+    };
+    socket.onerror = () => this.giveUp(socket);
+    socket.onclose = () => this.giveUp(socket);
   }
 
-  private handleMessage(socket: WebSocketLike, raw: unknown): void {
-    if (this.socket !== socket || typeof raw !== 'string') {
-      this.forceReconnect();
-      return;
-    }
-    const message = parseServerMessage(raw);
+  private handleMessage(raw: unknown): void {
+    this.heardAt = now();
+    const message = typeof raw === 'string' ? parseServerMessage(raw) : null;
     if (message === null) {
-      this.forceReconnect();
+      this.giveUp(this.socket);
       return;
     }
     if (message.type === 'status') {
-      const handling: StatusHandling = this.store.receiveStatus(message);
-      if (handling === 'reconnect') {
-        this.forceReconnect();
+      const connects = this.store.getSnapshot().connection !== 'online';
+      if (this.store.receiveStatus(message) === 'reconnect') {
+        this.giveUp(this.socket);
+        return;
+      }
+      if (message.full) {
+        this.age.restart();
+      }
+      this.age.receive(message.sent_at, this.heardAt);
+      this.seenAt = message.sent_at;
+      this.showAge();
+      if (connects) {
+        this.stops.connected();
       }
       return;
     }
@@ -176,79 +231,119 @@ export class MachineWebSocketClient {
       this.store.recordEvent(message);
       return;
     }
+    if (message.type === 'access.required') {
+      this.age = new StatusAge();
+      this.store.markLoginRequired();
+      return;
+    }
     if (message.type === 'access.response') {
-      const pending = this.pendingAccess.get(message.id);
-      if (pending === undefined) return;
-      this.pendingAccess.delete(message.id);
       if (message.status === 'accepted' && message.access_token !== undefined) {
         this.accessTokenValue = message.access_token;
       }
-      pending.resolve(message);
+      settle(this.pendingAccess, message.id, message);
       return;
     }
-    const pending = this.pending.get(message.id);
-    if (pending === undefined) {
-      return;
-    }
-    this.pending.delete(message.id);
-    if (message.status === 'rejected') {
+    if (message.status === 'rejected' && this.pending.has(message.id)) {
       this.store.recordCommandRejection(message);
     }
-    pending.resolve(message);
+    settle(this.pending, message.id, message);
   }
 
-  private forceReconnect(): void {
-    if (this.socket === null) {
-      this.scheduleReconnect();
+  /** Sieh nach, ob noch etwas kommt, wie alt die Werte sind und ob ein Stopp aussteht. */
+  private check(): void {
+    const lateMs = now() - this.checkedAt - checkIntervalMs;
+    this.checkedAt = now();
+    if (lateMs > pageStoodStillMs && !this.skippedCheck) {
+      // Was inzwischen ankam, liest der Browser gleich danach. Zweimal hintereinander gilt das
+      // nicht: Eine überlastete Seite sagte sonst nie, dass ihre Werte alt sind.
+      this.skippedCheck = true;
       return;
     }
-    this.socket.close();
+    this.skippedCheck = false;
+    if (this.socket !== null && this.isSilent()) {
+      this.giveUp(this.socket);
+    }
+    this.showAge();
+    this.stops.check();
   }
 
-  private handleClose(socket: WebSocketLike): void {
-    if (this.socket !== socket) {
+  private isSilent(): boolean {
+    const silentMs = now() - this.heardAt;
+    if (this.socket?.readyState !== socketOpen) {
+      return silentMs >= openingMs;
+    }
+    // Vor der Anmeldung hat der Service nichts zu sagen, außer auf eine Frage.
+    const expectsNothing =
+      this.store.getSnapshot().connection === 'login' && this.pendingAccess.size === 0;
+    return !expectsNothing && silentMs >= silenceMs;
+  }
+
+  private showAge(): void {
+    const measuredAt = this.age.lastMeasurement;
+    this.store.showAge(this.freshness(measuredAt), measuredAt);
+  }
+
+  private freshness(measuredAt: number | null): Freshness {
+    if (this.store.getSnapshot().connection === 'login') {
+      // Wer sich noch anmelden muss, wartet nicht auf Werte. Danach beginnt das Warten neu.
+      this.startedAt = now();
+    }
+    const ageMs = now() - (measuredAt ?? this.startedAt);
+    if (ageMs >= lostAfterMs) return 'lost';
+    return ageMs >= staleAfterMs && measuredAt !== null ? 'stale' : 'fresh';
+  }
+
+  /** Gib eine Verbindung auf und versuche es gleich noch einmal. */
+  private giveUp(socket: WebSocketLike | null): void {
+    if (socket === null || this.socket !== socket) {
       return;
     }
+    this.dropSocket();
+    if (this.checkTimer !== null && this.reconnectTimer === null) {
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        this.openSocket();
+      }, this.reconnectDelayMs);
+    }
+  }
+
+  private dropSocket(): void {
+    const { socket } = this;
+    // Zuerst vergessen: Ohne Netz meldet der Browser das Ende erst viel später.
     this.socket = null;
-    this.rejectPending();
+    socket?.close();
     this.accessTokenValue = null;
-    this.store.markSocketClosed();
-    if (this.shouldReconnect) {
-      this.scheduleReconnect();
-    }
-  }
-
-  private scheduleReconnect(): void {
-    if (!this.shouldReconnect || this.reconnectTimer !== null) {
-      return;
-    }
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      this.openSocket(true);
-    }, this.reconnectDelayMs);
-  }
-
-  private clearReconnectTimer(): void {
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-  }
-
-  private rejectPending(): void {
-    for (const pending of this.pending.values()) {
-      pending.reject(new ConnectionLostError());
-    }
-    this.pending.clear();
-    for (const pending of this.pendingAccess.values()) {
-      pending.reject(new ConnectionLostError());
-    }
-    this.pendingAccess.clear();
+    this.store.markInterrupted();
+    rejectAll(this.pending);
+    rejectAll(this.pendingAccess);
   }
 
   private nextFallbackId(): string {
     this.fallbackId += 1;
     return globalThis.crypto?.randomUUID?.() ?? `ui-command-${this.fallbackId}`;
+  }
+}
+
+/** Uhr dieses Geräts in ms. Sie springt nicht, wenn jemand die Zeit stellt. */
+function now(): number {
+  return performance.now();
+}
+
+function settle<Response>(
+  waiting: Map<string, Waiting<Response>>,
+  id: string,
+  response: Response,
+): void {
+  const found = waiting.get(id);
+  waiting.delete(id);
+  found?.resolve(response);
+}
+
+function rejectAll<Response>(waiting: Map<string, Waiting<Response>>): void {
+  const rejected = [...waiting.values()];
+  waiting.clear();
+  for (const { reject } of rejected) {
+    reject(new ConnectionLostError());
   }
 }
 

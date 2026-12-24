@@ -1,23 +1,40 @@
-import type { Activity, StatusData } from '../api/protocol';
+import { statusFieldNames, type Activity, type StatusData } from '../api/protocol';
 import type { MachineStoreState } from './machine-store';
 
 /** Werte aus common.schema.json#/$defs/unavailable_function, die diese UI anbietet. */
 export type UnavailableFunction = 'dry_run' | 'probe';
 
-/**
- * Liefert den Status nur, solange die Steuerung bereit ist. Sonst sind alle Maschinenwerte darin
- * Platzhalter und dürfen nirgends wie gemessen aussehen.
- */
-export function readyStatus(status: StatusData | null): StatusData | null {
-  return status?.link.linuxcnc === 'connected' ? status : null;
+/** Liefert den Status, solange seine Werte noch jemand sehen darf. */
+export function visibleStatus({
+  connection,
+  freshness,
+  status,
+}: MachineStoreState): StatusData | null {
+  return freshness === 'lost' || connection === 'login' ? null : status;
 }
 
-/** Meldet, ob der Service eine Funktion laut Status in jedem Zustand ablehnt. */
+/**
+ * Liefert den Status nur, solange die Steuerung bereit ist. Sonst sind alle Maschinenwerte darin
+ * Platzhalter und dürfen nirgends wie gemessen aussehen. Lässt sich nicht einmal das lesen, auch.
+ */
+export function readyStatus(status: StatusData | null): StatusData | null {
+  return status?.link?.linuxcnc === 'connected' ? status : null;
+}
+
+/** Nennt die Felder, die der Service gerade nicht lesen kann. */
+export function unreadableFields(status: StatusData | null) {
+  return status === null ? [] : statusFieldNames.filter((name) => !(name in status));
+}
+
+/**
+ * Meldet, ob der Service eine Funktion laut Status in jedem Zustand ablehnt. Ist seine Liste nicht
+ * lesbar, gilt jede als gesperrt.
+ */
 export function isFunctionUnavailable(
   status: StatusData | null,
   name: UnavailableFunction,
 ): boolean {
-  return status?.unavailable_functions.includes(name) ?? false;
+  return status !== null && (status.unavailable_functions?.includes(name) ?? true);
 }
 
 interface Rule {
@@ -74,11 +91,13 @@ export function isAllowed(status: StatusData | null, action: RuledAction): boole
     return false;
   }
   const rule: Rule = rules[action];
-  const { homed, program } = ready;
+  const { activity, homed, program } = ready;
+  // SAFETY: Was sich nicht lesen lässt, erlaubt nichts.
   return (
-    rule.during.includes(ready.activity) &&
-    (!rule.needsReference || (homed.x && homed.y && homed.z)) &&
-    (!rule.needsProgram || program.state !== 'none')
+    activity !== undefined &&
+    rule.during.includes(activity) &&
+    (!rule.needsReference || (homed !== undefined && homed.x && homed.y && homed.z)) &&
+    (!rule.needsProgram || (program !== undefined && program.state !== 'none'))
   );
 }
 
@@ -111,12 +130,12 @@ export function getSetupActionAvailability(state: MachineStoreState): SetupActio
   return {
     connected: readyStatus(status) !== null,
     enable: isAllowed(status, 'machine.enable'),
-    // SAFETY: Auch bei ausgefallener Steuerung. Der Service sagt dann, dass nichts ankam.
-    disable: status !== null,
+    // SAFETY: Immer, auch ohne Verbindung. Dann sagt die Oberfläche, dass nichts ankam.
+    disable: true,
     home: isAllowed(status, 'axis.home'),
     jog: isAllowed(status, 'jog.start'),
     step: isAllowed(status, 'jog.increment'),
-    jogStop: status !== null,
+    jogStop: true,
     wcs: isAllowed(status, 'wcs.zero_axis'),
     override: isAllowed(status, 'override.set'),
   };
@@ -131,13 +150,14 @@ export function getProgramActionAvailability(state: MachineStoreState): ProgramA
     start: isAllowed(status, 'program.start'),
     pause: isAllowed(status, 'program.pause'),
     resume: isAllowed(status, 'program.resume'),
-    // SAFETY: Auch bei ausgefallener Steuerung. Der Service sagt dann, dass Stopp nicht ankam.
-    stop: status !== null,
+    // SAFETY: Immer, auch ohne Verbindung. Dann sagt die Oberfläche, dass Stopp nicht ankam.
+    stop: true,
     singleBlock: isAllowed(status, 'program.set_single_block'),
     mdi: isAllowed(status, 'mdi.execute'),
   };
 }
 
+/** Ohne Verbindung käme kein Kommando an, auch wenn die Werte noch zu sehen sind. */
 function onlineStatus(state: MachineStoreState): StatusData | null {
-  return state.connection === 'online' ? state.status : null;
+  return state.connection === 'online' ? visibleStatus(state) : null;
 }

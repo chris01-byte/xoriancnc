@@ -1,35 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import type { ApiEvent, ToolEntry } from '../api/protocol';
+import { isToolEntry, type PendingToolChange } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
+import { StopButton } from './stop-button';
 import { TouchButton } from './touch-button';
 
 interface ToolChangeDialogProps {
-  events: readonly ApiEvent[];
-  onDismiss: (eventId: string) => void;
+  /** Steht im Status, solange die Maschine wartet. Danach verschwindet der Dialog von selbst. */
+  pending: PendingToolChange | undefined;
   sendCommand: CommandSender;
 }
 
-/** Ein verlangtes Werkzeug. Ohne `details` soll die Spindel leer werden (T0). */
-interface RequestedTool {
-  details: ToolEntry | null;
-  tool: number;
-}
-
 /**
- * Zeigt einen vom Service erneut lieferbaren, quittierbaren M6-Werkzeugwechsel.
+ * Lässt den Bediener einen Werkzeugwechsel bestätigen oder das Programm stoppen.
  *
  * SAFETY: No key confirms it. Enter used to do so everywhere on the page, even on „Programm
  * stoppen“ (B-16), and axes and spindle started while a hand was at the tool.
  */
-export function ToolChangeDialog({ events, onDismiss, sendCommand }: ToolChangeDialogProps) {
-  const event = events.find(
-    (candidate) => candidate.name === 'tool_change_request' && candidate.requires_ack,
-  );
-  const tool = event === undefined ? null : toolFromEvent(event);
-  const eventId = event?.event_id;
-  const [submitting, setSubmitting] = useState(false);
+export function ToolChangeDialog({ pending, sendCommand }: ToolChangeDialogProps) {
+  const eventId = pending?.event_id;
+  /** Diese Anforderung ist bestätigt. Bis der Status das zeigt, geht es kein zweites Mal. */
+  const [confirmed, setConfirmed] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -37,40 +29,22 @@ export function ToolChangeDialog({ events, onDismiss, sendCommand }: ToolChangeD
     dialogRef.current?.focus();
   }, [eventId]);
 
-  const acknowledge = useCallback(async () => {
-    if (event === undefined || tool === null || submitting) return;
-    setSubmitting(true);
-    try {
-      const response = await sendCommand('event.ack', { event_id: event.event_id });
-      if (response.status === 'accepted') {
-        onDismiss(event.event_id);
-      }
-    } catch {
-      // The persistent event is replayed by the service after a reconnect.
-    } finally {
-      setSubmitting(false);
-    }
-  }, [event, onDismiss, sendCommand, submitting, tool]);
-
-  const stopProgram = useCallback(async () => {
-    if (event === undefined || submitting) return;
-    setSubmitting(true);
-    try {
-      // SAFETY: This remains an immediate program.abort path while M6 is waiting.
-      const response = await sendCommand('program.stop', {});
-      if (response.status === 'accepted') {
-        onDismiss(event.event_id);
-      }
-    } catch {
-      // The operator can retry the service-owned stop action after reconnect.
-    } finally {
-      setSubmitting(false);
-    }
-  }, [event, onDismiss, sendCommand, submitting]);
-
-  if (event === undefined || tool === null) {
+  if (pending === undefined) {
     return null;
   }
+
+  const confirm = async () => {
+    setConfirmed(pending.event_id);
+    try {
+      const response = await sendCommand('event.ack', { event_id: pending.event_id });
+      if (response.status === 'rejected') setConfirmed(null);
+    } catch {
+      // Wartet die Maschine nach dem Wiederverbinden noch, steht der Wechsel wieder im Status.
+      setConfirmed(null);
+    }
+  };
+  // Ohne Eintrag aus der Tabelle steht nur die 0 da: Die Spindel soll leer werden.
+  const details = isToolEntry(pending.tool) ? pending.tool : null;
 
   return (
     <div
@@ -83,67 +57,39 @@ export function ToolChangeDialog({ events, onDismiss, sendCommand }: ToolChangeD
     >
       <section className="confirm-dialog tool-change-dialog">
         <h2>{de.toolChange.title}</h2>
-        {tool.details === null ? (
+        {details === null ? (
           <p>{de.toolChange.emptySpindle}</p>
         ) : (
           <>
-            <p>{interpolate(de.toolChange.instruction, { tool: tool.tool })}</p>
+            <p>{interpolate(de.toolChange.instruction, { tool: details.tool })}</p>
             <dl className="tool-change-dialog__facts">
               <div>
                 <dt>{de.tools.type}</dt>
-                <dd>{de.tools.types[tool.details.type]}</dd>
+                <dd>{de.tools.types[details.type]}</dd>
               </div>
               <div>
                 <dt>{de.tools.comment}</dt>
-                <dd>{tool.details.comment || de.common.unknown}</dd>
+                <dd>{details.comment || de.common.unknown}</dd>
               </div>
             </dl>
           </>
         )}
         <div className="confirm-dialog__actions">
-          <TouchButton disabled={submitting} onClick={() => void stopProgram()} tone="danger">
+          <StopButton
+            // SAFETY: Stopping never waits for the answer to the confirmation.
+            onStop={() => void sendCommand('program.stop', {}).catch(() => undefined)}
+          >
             {de.toolChange.stop}
-          </TouchButton>
-          <TouchButton disabled={submitting} onClick={() => void acknowledge()} tone="primary">
-            {tool.details === null ? de.toolChange.continueEmpty : de.toolChange.continue}
+          </StopButton>
+          <TouchButton
+            disabled={confirmed === pending.event_id}
+            onClick={() => void confirm()}
+            tone="primary"
+          >
+            {details === null ? de.toolChange.continueEmpty : de.toolChange.continue}
           </TouchButton>
         </div>
       </section>
     </div>
   );
-}
-
-function toolFromEvent(event: ApiEvent): RequestedTool | null {
-  const value = event.data;
-  if (value?.tool === 0) {
-    return { details: null, tool: 0 };
-  }
-  if (
-    value === undefined ||
-    !Number.isInteger(value.tool) ||
-    !Number.isInteger(value.pocket) ||
-    !isToolType(value.type) ||
-    !isFiniteNumber(value.length_mm) ||
-    !isFiniteNumber(value.diameter_mm) ||
-    typeof value.comment !== 'string'
-  ) {
-    return null;
-  }
-  const details: ToolEntry = {
-    tool: value.tool as number,
-    pocket: value.pocket as number,
-    type: value.type,
-    length_mm: value.length_mm as number,
-    diameter_mm: value.diameter_mm as number,
-    comment: value.comment,
-  };
-  return { details, tool: details.tool };
-}
-
-function isToolType(value: unknown): value is keyof typeof de.tools.types {
-  return value === 'end_mill' || value === 'drill' || value === 'face_mill' || value === 'other';
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
 }

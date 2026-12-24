@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { ProgramApiError, type ProgramApi, type ProgramPreview } from '../api/program-api';
-import type { StatusData } from '../api/protocol';
+import type { StatusData, StatusFields } from '../api/protocol';
 import { SourceNotice } from '../components/source-notice';
 import { StartDialog } from '../components/start-dialog';
+import { StopButton } from '../components/stop-button';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
@@ -72,14 +73,13 @@ export function ExecuteView({
             >
               {de.execute.resume}
             </TouchButton>
-            <TouchButton
+            <StopButton
               disabled={!availability.stop}
               // SAFETY: Ein laufendes Programm wird ohne Bestätigungsdialog sofort gestoppt.
-              onClick={() => sendWithoutWaiting('program.stop', {})}
-              tone="danger"
+              onStop={() => sendWithoutWaiting('program.stop', {})}
             >
               {de.execute.stop}
-            </TouchButton>
+            </StopButton>
           </div>
           <label className="single-block-control">
             <input
@@ -133,7 +133,7 @@ export function ExecuteView({
   );
 }
 
-function ProgramFacts({ program }: { program: StatusData['program'] | null }) {
+function ProgramFacts({ program }: { program: StatusFields['program'] | null }) {
   const progress = program?.progress;
   const percent = progress === null || progress === undefined ? null : Math.round(progress * 100);
   return (
@@ -229,7 +229,7 @@ function useLoadedPreview(
     data: ProgramPreview | null;
     error: ProgramApiError | null;
   } | null>(null);
-  const checksum = status?.program.checksum ?? null;
+  const checksum = status?.program?.checksum ?? null;
   const key = `${checksum ?? ''}:${status?.preview_revision ?? ''}`;
 
   useEffect(() => {

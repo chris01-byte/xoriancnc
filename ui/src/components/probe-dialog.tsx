@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react';
 
-import type { ApiEvent, Axis, ProbeParameters, StatusData, ToolEntry } from '../api/protocol';
+import type { Axis, ProbeParameters, StatusData, ToolEntry } from '../api/protocol';
 import { axes } from '../api/protocol';
 import { commandReasonText, de, interpolate } from '../i18n/de';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
+import type { Message } from '../state/machine-store';
+import { StopButton } from './stop-button';
 import { TouchButton } from './touch-button';
 
 export type ProbeDialogKind = 'edge' | 'corner' | 'bore' | 'tool_length';
 
 interface ProbeDialogProps {
-  events: readonly ApiEvent[];
   kind: ProbeDialogKind;
+  messages: readonly Message[];
   onClose: () => void;
   sendCommand: CommandSender;
   status: StatusData | null;
@@ -28,8 +30,8 @@ interface ProbeResult {
  * aber der Service bleibt alleiniger Besitzer von G38, Grenzen und Übernahme.
  */
 export function ProbeDialog({
-  events,
   kind,
+  messages,
   onClose,
   sendCommand,
   status,
@@ -39,7 +41,7 @@ export function ProbeDialog({
   const [direction, setDirection] = useState<'minus' | 'plus'>('minus');
   const [xDirection, setXDirection] = useState<'minus' | 'plus'>('minus');
   const [yDirection, setYDirection] = useState<'minus' | 'plus'>('minus');
-  const [tool, setTool] = useState<number>(() => tools[0]?.tool ?? status?.tool.number ?? 0);
+  const [tool, setTool] = useState<number>(() => tools[0]?.tool ?? status?.tool?.number ?? 0);
   const [confirming, setConfirming] = useState(false);
   const [started, setStarted] = useState(false);
   const [knownEventIds, setKnownEventIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -47,11 +49,11 @@ export function ProbeDialog({
 
   const prerequisite = probePrerequisite(status, kind, tool);
   const result = useMemo(
-    () => (started ? findNewProbeResult(events, knownEventIds, kind) : null),
-    [events, kind, knownEventIds, started],
+    () => (started ? findNewProbeResult(messages, knownEventIds, kind) : null),
+    [kind, knownEventIds, messages, started],
   );
   const running = started && result === null;
-  const profileParameters = status?.io.probe_parameters ?? null;
+  const profileParameters = status?.io?.probe_parameters ?? null;
 
   const requestStart = () => {
     setFeedback(null);
@@ -60,7 +62,7 @@ export function ProbeDialog({
 
   const start = async () => {
     setConfirming(false);
-    setKnownEventIds(new Set(events.map((event) => event.event_id)));
+    setKnownEventIds(new Set(messages.map(({ event }) => event.event_id)));
     const response = await sendCommand(
       actionFor(kind),
       parametersFor(kind, axis, direction, xDirection, yDirection, tool, status),
@@ -124,9 +126,9 @@ export function ProbeDialog({
         {running ? (
           <div className="probe-dialog__running" role="status">
             <p>{de.probe.running}</p>
-            <TouchButton className="probe-dialog__abort" onClick={() => void abort()} tone="danger">
+            <StopButton className="probe-dialog__abort" onStop={() => void abort()}>
               {de.probe.abort}
-            </TouchButton>
+            </StopButton>
           </div>
         ) : null}
 
@@ -167,7 +169,7 @@ function ProbePrerequisite({ text }: { text: string | null }) {
 }
 
 function ProbeSignal({ status }: { status: StatusData | null }) {
-  const active = status?.io.probe ?? false;
+  const active = status?.io?.probe ?? false;
   return (
     <p
       aria-label={`${de.probe.liveSignal}: ${active ? de.diagnostics.active : de.diagnostics.inactive}`}
@@ -328,7 +330,7 @@ function probePrerequisite(
   kind: ProbeDialogKind,
   tool: number,
 ): string | null {
-  if (status === null) return de.probe.waiting;
+  if (status?.io === undefined || status.homed === undefined) return de.probe.waiting;
   if (!status.io.probe_configured) return de.probe.noInput;
   if (kind === 'tool_length' && !status.io.toolsetter_configured) return de.probe.noToolsetter;
   if (kind === 'tool_length' && tool < 1) return de.probe.unknownResult;
@@ -339,17 +341,17 @@ function probePrerequisite(
 }
 
 function findNewProbeResult(
-  events: readonly ApiEvent[],
+  messages: readonly Message[],
   knownEventIds: ReadonlySet<string>,
   kind: ProbeDialogKind,
 ): ProbeResult | null {
-  const event = events.find(
-    (candidate) =>
-      candidate.name === 'probe_result' &&
-      !knownEventIds.has(candidate.event_id) &&
-      candidate.data?.kind === kind,
+  const found = messages.find(
+    ({ event }) =>
+      event.name === 'probe_result' &&
+      !knownEventIds.has(event.event_id) &&
+      event.data?.kind === kind,
   );
-  return event === undefined ? null : toProbeResult(event.data);
+  return found === undefined ? null : toProbeResult(found.event.data);
 }
 
 function toProbeResult(data: Record<string, unknown> | undefined): ProbeResult | null {

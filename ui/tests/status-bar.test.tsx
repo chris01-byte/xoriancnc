@@ -4,8 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StatusBar } from '../src/components/status-bar';
 import { de } from '../src/i18n/de';
 import type { SetupActionAvailability } from '../src/state/action-availability';
-import type { MachineStoreState } from '../src/state/machine-store';
-import { baseStatus } from './fixtures';
+import { baseStatus, storeState } from './fixtures';
 
 afterEach(cleanup);
 
@@ -23,16 +22,8 @@ const availability: SetupActionAvailability = {
 
 describe('StatusBar spindle telemetry', () => {
   it('shows actual rpm beside target rpm and marks stale values visibly', () => {
-    const state: MachineStoreState = {
-      connection: 'online',
-      status: {
-        ...baseStatus,
-        spindle: { ...baseStatus.spindle, stale: true },
-      },
-      lastSeq: 0,
-      events: [],
-      commandError: null,
-    };
+    const spindle = { ...baseStatus.spindle, stale: true };
+    const state = storeState({ status: { ...baseStatus, spindle } });
 
     const statusBar = render(
       <StatusBar
@@ -58,13 +49,7 @@ describe('StatusBar spindle telemetry', () => {
       <StatusBar
         availability={availability}
         onOverride={vi.fn()}
-        state={{
-          connection: 'online',
-          status: { ...baseStatus, homed },
-          lastSeq: 0,
-          events: [],
-          commandError: null,
-        }}
+        state={storeState({ status: { ...baseStatus, homed } })}
       />,
     );
 
@@ -79,13 +64,9 @@ describe('StatusBar spindle telemetry', () => {
           .fn()
           .mockResolvedValue({ v: 1, type: 'command.response', id: 'x', status: 'accepted' })}
         readOnly
-        state={{
-          connection: 'online',
+        state={storeState({
           status: { ...baseStatus, access: { role: 'observer', lan_enabled: true } },
-          lastSeq: 0,
-          events: [],
-          commandError: null,
-        }}
+        })}
       />,
     );
 

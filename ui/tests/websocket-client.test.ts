@@ -1,15 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MachineStore } from '../src/state/machine-store';
-import { MachineWebSocketClient } from '../src/state/websocket-client';
-import {
-  acceptedResponse,
-  baseStatus,
-  fullStatus,
-  rejectedResponse,
-  statusDelta,
-} from './fixtures';
-import { createFakeSocketFactory } from './fake-websocket';
+import { ConnectionLostError, MachineWebSocketClient } from '../src/state/websocket-client';
+import { acceptedResponse, fullStatus, rejectedResponse, statusDelta } from './fixtures';
+import { createFakeSocketFactory, type FakeWebSocket } from './fake-websocket';
 
 describe('MachineWebSocketClient', () => {
   afterEach(() => {
@@ -56,47 +50,6 @@ describe('MachineWebSocketClient', () => {
     client.close();
   });
 
-  it('reconnects after a sequence gap and accepts only a fresh full status', () => {
-    vi.useFakeTimers();
-    const store = new MachineStore();
-    const sockets = createFakeSocketFactory();
-    const client = new MachineWebSocketClient({
-      store,
-      url: 'ws://test.invalid/ws',
-      socketFactory: sockets.factory,
-      reconnectDelayMs: 25,
-    });
-
-    client.connect();
-    const firstSocket = sockets.sockets[0];
-    firstSocket?.open();
-    firstSocket?.receive(fullStatus());
-    firstSocket?.receive(statusDelta(2, { activity: 'moving' }));
-
-    expect(firstSocket?.readyState).toBe(3);
-    expect(store.getSnapshot().status).toBeNull();
-    vi.advanceTimersByTime(25);
-
-    const secondSocket = sockets.sockets[1];
-    expect(secondSocket).toBeDefined();
-    secondSocket?.open();
-    secondSocket?.receive(
-      fullStatus(0, {
-        ...baseStatus,
-        active_wcs: 'g55',
-        position: { ...baseStatus.position, machine: { x: 42, y: 20, z: -5 } },
-      }),
-    );
-
-    expect(store.getSnapshot()).toMatchObject({
-      connection: 'online',
-      lastSeq: 0,
-      status: { active_wcs: 'g55', position: { machine: { x: 42 } } },
-    });
-
-    client.close();
-  });
-
   it('keeps the LAN token only after a correlated successful authentication', async () => {
     const store = new MachineStore();
     const sockets = createFakeSocketFactory();
@@ -134,4 +87,236 @@ describe('MachineWebSocketClient', () => {
     expect(client.accessToken).toBe('a'.repeat(32));
     client.close();
   });
+});
+
+/** Eine Verbindung, deren Zeit der Test selbst ablaufen lässt. */
+describe('Alter der Verbindung', () => {
+  let sockets: FakeWebSocket[];
+  let store: MachineStore;
+  let client: MachineWebSocketClient;
+  let sequence: number;
+  /** So lange stand die Seite schon still. */
+  let stalledMs: number;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    stalledMs = 0;
+    const clock = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => clock() + stalledMs);
+    const factory = createFakeSocketFactory();
+    sockets = factory.sockets;
+    store = new MachineStore();
+    client = new MachineWebSocketClient({
+      store,
+      url: 'ws://test.invalid/ws',
+      socketFactory: factory.factory,
+    });
+    client.connect();
+  });
+
+  afterEach(() => {
+    client.close();
+    vi.restoreAllMocks();
+  });
+
+  const socket = (): FakeWebSocket => {
+    const latest = sockets.at(-1);
+    if (latest === undefined) throw new Error('Es gibt keine Verbindung.');
+    return latest;
+  };
+  const connect = () => {
+    socket().open();
+    sequence = 0;
+    socket().receive(fullStatus(undefined, now()));
+  };
+  /** Lass Zeit vergehen, in der alle 100 ms ein Status kommt. `lagMs` alt ist er bei der Ankunft. */
+  const receiveFor = (durationMs: number, lagMs = 0) => {
+    for (let passed = 0; passed < durationMs; passed += 100) {
+      vi.advanceTimersByTime(100);
+      sequence += 1;
+      socket().receive(statusDelta(sequence, {}, now() - lagMs));
+    }
+  };
+  /** Die Uhr des Service hat einen anderen Nullpunkt. */
+  const now = () => Math.round(performance.now()) + 7_000_000;
+  const freshness = () => store.getSnapshot().freshness;
+  const sent = () => sockets.flatMap((each) => each.sentDocuments()) as { action: string }[];
+
+  it('macht Werte nach 0,5 s grau und nimmt sie nach 2 s weg', () => {
+    connect();
+    receiveFor(3000);
+    expect(freshness()).toBe('fresh');
+
+    vi.advanceTimersByTime(400);
+    expect(freshness()).toBe('fresh');
+    vi.advanceTimersByTime(200);
+    expect(freshness()).toBe('stale');
+    vi.advanceTimersByTime(1300);
+    expect(freshness()).toBe('stale');
+    vi.advanceTimersByTime(200);
+    expect(freshness()).toBe('lost');
+
+    receiveFor(100);
+    expect(freshness()).toBe('fresh');
+  });
+
+  it('SAFETY: lässt sich von regelmäßigen, aber alten Werten nicht täuschen', () => {
+    connect();
+    receiveFor(1000);
+    receiveFor(1000, 2500);
+
+    expect(freshness()).toBe('lost');
+  });
+
+  it('SAFETY: schickt vor veralteten Werten nur noch, was anhält', async () => {
+    connect();
+    receiveFor(500);
+    receiveFor(500, 2500);
+
+    for (const action of ['jog.start', 'jog.renew', 'program.start', 'event.ack'] as const) {
+      await expect(client.sendCommand(action, {})).rejects.toThrow(ConnectionLostError);
+    }
+    for (const action of ['program.stop', 'machine.disable', 'jog.stop', 'probe.abort'] as const) {
+      void client.sendCommand(action, {}).catch(() => undefined);
+    }
+    expect(sent().map(({ action }) => action)).toEqual([
+      'program.stop',
+      'machine.disable',
+      'jog.stop',
+      'probe.abort',
+    ]);
+  });
+
+  it('SAFETY: nennt mit jedem Kommando, von wann die Werte auf dem Schirm sind', () => {
+    connect();
+    receiveFor(300);
+    const seen = now();
+    vi.advanceTimersByTime(900);
+    void client.sendCommand('jog.start', {}).catch(() => undefined);
+
+    // Verbindlich prüft der Service. Dafür muss er das Alter kennen, nicht nur die Ankunft.
+    expect(sent()).toEqual([expect.objectContaining({ action: 'jog.start', seen_at: seen })]);
+  });
+
+  it('SAFETY: holt einen Stopp nach, der ohne Verbindung gedrückt wurde', async () => {
+    connect();
+    socket().disconnect();
+    void client.sendCommand('program.stop', {}).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot().stopNotice).toMatchObject({ state: 'undelivered', retrying: true });
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(sockets).toHaveLength(2);
+    connect();
+    const [command] = socket().sentDocuments() as { action: string; id: string }[];
+    expect(command?.action).toBe('program.stop');
+    socket().receive(acceptedResponse(command?.id ?? ''));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot().stopNotice).toBeNull();
+  });
+
+  it('wiederholt sonst kein Kommando', async () => {
+    connect();
+    const step = client.sendCommand('jog.increment', {});
+    const failed = expect(step).rejects.toThrow(ConnectionLostError);
+    socket().disconnect();
+    await failed;
+    vi.advanceTimersByTime(300);
+    connect();
+    receiveFor(500);
+
+    expect(socket().sentDocuments()).toEqual([]);
+  });
+
+  it('SAFETY: bewegt nichts, bevor die neue Verbindung Werte gebracht hat', async () => {
+    connect();
+    socket().disconnect();
+    vi.advanceTimersByTime(300);
+    socket().open();
+
+    await expect(client.sendCommand('jog.start', {})).rejects.toThrow(ConnectionLostError);
+    expect(socket().sentDocuments()).toEqual([]);
+  });
+
+  it('verbindet sich nach einer Lücke neu', () => {
+    connect();
+    socket().receive(statusDelta(2, { activity: 'moving' }, now()));
+    expect(socket().readyState).toBe(3);
+    expect(store.getSnapshot().status).toBeNull();
+
+    vi.advanceTimersByTime(300);
+    expect(sockets).toHaveLength(2);
+    connect();
+    expect(store.getSnapshot().connection).toBe('online');
+  });
+
+  it('gibt eine stumme Verbindung auf, ohne auf den Browser zu warten', () => {
+    connect();
+    // Ohne Netz kommt das Ende der alten Verbindung nie an.
+    const silent = socket();
+    silent.close = () => undefined;
+    vi.advanceTimersByTime(4800);
+    expect(sockets).toHaveLength(1);
+    vi.advanceTimersByTime(600);
+    expect(sockets).toHaveLength(2);
+
+    connect();
+    // Was von der alten jetzt noch kommt, zählt nicht mehr.
+    silent.receive(statusDelta(1, { activity: 'moving' }, now()));
+    silent.onclose?.();
+    expect(store.getSnapshot()).toMatchObject({ connection: 'online' });
+    expect(store.getSnapshot().status?.activity).toBe('idle');
+  });
+
+  it('wartet nicht minutenlang auf eine Verbindung, die nicht zustande kommt', () => {
+    vi.advanceTimersByTime(2900);
+    expect(sockets).toHaveLength(1);
+    vi.advanceTimersByTime(500);
+    expect(sockets).toHaveLength(2);
+    expect(freshness()).toBe('lost');
+  });
+
+  it('erschrickt nicht, wenn nur die Seite selbst kurz stand', () => {
+    connect();
+    receiveFor(500);
+    // Der Browser holt danach zuerst den Zeitgeber nach, dann die wartenden Nachrichten.
+    stall(3000);
+    expect(freshness()).toBe('fresh');
+    sequence += 1;
+    socket().receive(statusDelta(sequence, {}, now()));
+    vi.advanceTimersByTime(100);
+    expect(freshness()).toBe('fresh');
+  });
+
+  it('SAFETY: sagt es trotzdem, wenn eine überlastete Seite nie hinterherkommt', () => {
+    connect();
+    stall(3000);
+    stall(3000);
+    expect(freshness()).toBe('lost');
+  });
+
+  it('verlangt vor der Anmeldung keine Werte und beginnt danach neu zu warten', () => {
+    connect();
+    receiveFor(500);
+    socket().disconnect();
+    vi.advanceTimersByTime(300);
+    socket().open();
+    socket().receive({ v: 1, type: 'access.required' });
+
+    vi.advanceTimersByTime(60_000);
+    expect(store.getSnapshot()).toMatchObject({ connection: 'login', freshness: 'fresh' });
+    expect(sockets).toHaveLength(2);
+
+    socket().disconnect();
+    vi.advanceTimersByTime(300);
+    expect(freshness()).toBe('fresh');
+    vi.advanceTimersByTime(2000);
+    expect(freshness()).toBe('lost');
+  });
+
+  /** Halte die Seite an: Die Zeit vergeht, aber kein Zeitgeber kommt dazwischen dran. */
+  function stall(durationMs: number) {
+    stalledMs += durationMs;
+    vi.advanceTimersByTime(100);
+  }
 });

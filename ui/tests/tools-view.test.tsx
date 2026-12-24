@@ -34,7 +34,7 @@ describe('ToolsView', () => {
       }
       throw new Error(`unexpected action ${action}`);
     });
-    render(<ToolsView events={[]} sendCommand={sendCommand} status={baseStatus} />);
+    render(<ToolsView messages={[]} sendCommand={sendCommand} status={baseStatus} />);
 
     await screen.findByText('Schaftfräser 6 mm');
     fireEvent.click(screen.getByRole('button', { name: de.tools.edit }));
@@ -49,14 +49,14 @@ describe('ToolsView', () => {
     expect(screen.getByText('8')).toBeInTheDocument();
   });
 
-  it('refreshes from the service after a tool_table_changed event', async () => {
+  it('lädt die Tabelle neu, sobald ihre Prüfsumme im Status eine andere ist', async () => {
     let table = structuredClone(initialTable);
     const sendCommand = vi.fn<CommandSender>().mockImplementation((action) => {
       if (action === 'tool.table.get') return accepted(table);
       throw new Error(`unexpected action ${action}`);
     });
     const rendered = render(
-      <ToolsView events={[]} sendCommand={sendCommand} status={baseStatus} />,
+      <ToolsView messages={[]} sendCommand={sendCommand} status={baseStatus} />,
     );
     await screen.findByText('Schaftfräser 6 mm');
     table = {
@@ -64,25 +64,8 @@ describe('ToolsView', () => {
       tools: [{ ...initialTool, comment: 'Aktualisierter Fräser' }],
     };
 
-    rendered.rerender(
-      <ToolsView
-        events={[
-          {
-            v: 1,
-            type: 'event',
-            event_id: 'tool-table-2',
-            name: 'tool_table_changed',
-            severity: 'info',
-            message: 'aktualisiert',
-            requires_ack: false,
-            data: { revision: 2 },
-            timestamp: '2026-07-11T10:00:00Z',
-          },
-        ]}
-        sendCommand={sendCommand}
-        status={baseStatus}
-      />,
-    );
+    const changed = { ...baseStatus, tool_table_checksum: 'd'.repeat(64) };
+    rendered.rerender(<ToolsView messages={[]} sendCommand={sendCommand} status={changed} />);
 
     await screen.findByText('Aktualisierter Fräser');
     expect(sendCommand.mock.calls.filter(([action]) => action === 'tool.table.get')).toHaveLength(
@@ -97,7 +80,7 @@ describe('ToolsView', () => {
     });
     const rendered = render(
       <ToolsView
-        events={[]}
+        messages={[]}
         sendCommand={sendCommand}
         status={{ ...baseStatus, io: { ...baseStatus.io, toolsetter_configured: false } }}
       />,
@@ -107,8 +90,26 @@ describe('ToolsView', () => {
     expect(screen.getByText(de.tools.toolsetterMissing)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: de.tools.measureLength })).not.toBeInTheDocument();
 
-    rendered.rerender(<ToolsView events={[]} sendCommand={sendCommand} status={baseStatus} />);
+    rendered.rerender(<ToolsView messages={[]} sendCommand={sendCommand} status={baseStatus} />);
     expect(await screen.findByRole('button', { name: de.tools.measureLength })).toBeInTheDocument();
+  });
+
+  it('SAFETY: übernimmt als Länge nur eine Position, die es gibt', async () => {
+    const sendCommand = vi.fn<CommandSender>().mockImplementation(() => accepted(initialTable));
+    const rendered = render(
+      <ToolsView messages={[]} sendCommand={sendCommand} status={baseStatus} />,
+    );
+    await screen.findByText('Schaftfräser 6 mm');
+    fireEvent.click(screen.getByRole('button', { name: de.tools.edit }));
+    const touchOff = () => screen.getByRole('button', { name: de.tools.touchOff });
+    fireEvent.click(touchOff());
+    expect(screen.getByText(/-0,5 mm als Werkzeuglänge/)).toBeInTheDocument();
+
+    // Früher galt ohne Status einfach 0 mm.
+    rendered.rerender(<ToolsView messages={[]} sendCommand={sendCommand} status={null} />);
+    expect(screen.queryByText(de.tools.touchOffTitle)).not.toBeInTheDocument();
+    expect(touchOff()).toBeDisabled();
+    expect(screen.getByLabelText(de.tools.length)).toHaveValue('12.5');
   });
 
   it('guides the selected tool through a confirmation before measuring', async () => {
@@ -117,7 +118,7 @@ describe('ToolsView', () => {
       if (action === 'probe.tool_length') return acceptedCommand();
       throw new Error(`unexpected action ${action}`);
     });
-    render(<ToolsView events={[]} sendCommand={sendCommand} status={baseStatus} />);
+    render(<ToolsView messages={[]} sendCommand={sendCommand} status={baseStatus} />);
 
     await screen.findByText('Schaftfräser 6 mm');
     fireEvent.click(screen.getByRole('button', { name: de.tools.measureLength }));

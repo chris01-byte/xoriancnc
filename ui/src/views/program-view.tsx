@@ -327,6 +327,7 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
             {de.program.mdiExecute}
           </TouchButton>
         </form>
+        <ActiveModes gcodes={status?.active_gcodes} />
         <p>{de.program.mdiHistoryHint}</p>
       </section>
 
@@ -352,6 +353,22 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
         />
       )}
     </section>
+  );
+}
+
+/**
+ * Sagt, wie LinuxCNC die nächste Zeile versteht. In Zoll oder relativ fährt dieselbe Zeile
+ * woandershin.
+ */
+function ActiveModes({ gcodes }: { gcodes: readonly string[] | undefined }) {
+  return (
+    <div className="mdi-panel__modes">
+      <span>
+        {de.program.modes}: <output>{gcodes?.join(' ') || de.common.unknown}</output>
+      </span>
+      {gcodes?.includes('G20') === true ? <strong>{de.program.inches}</strong> : null}
+      {gcodes?.includes('G91') === true ? <strong>{de.program.relative}</strong> : null}
+    </div>
   );
 }
 

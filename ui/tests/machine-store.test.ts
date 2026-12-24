@@ -1,79 +1,122 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ApiEvent } from '../src/api/protocol';
 import { MachineStore } from '../src/state/machine-store';
-import { baseStatus, fullStatus, statusDelta } from './fixtures';
+import {
+  baseStatus,
+  apiEvent,
+  fullStatus,
+  parsed,
+  rejectedResponse,
+  statusDelta,
+} from './fixtures';
 
-describe('MachineStore', () => {
-  it('merges a valid delta without inventing omitted status fields', () => {
-    const store = new MachineStore();
-    store.markSocketOpen();
-    store.receiveStatus(fullStatus());
+function connected(): MachineStore {
+  const store = new MachineStore();
+  store.receiveStatus(parsed(fullStatus()));
+  return store;
+}
 
-    const result = store.receiveStatus(
-      statusDelta(1, {
-        position: {
-          ...baseStatus.position,
-          machine: { x: 12.5, y: 20, z: -5 },
-        },
-      }),
+const shown = (store: MachineStore) =>
+  store.getSnapshot().messages.map(({ event }) => event.message);
+
+describe('Status', () => {
+  it('ersetzt mit einem Delta nur, was darin steht', () => {
+    const store = connected();
+    const position = { ...baseStatus.position, machine: { x: 12.5, y: 20, z: -5 } };
+
+    expect(store.receiveStatus(parsed(statusDelta(1, { position })))).toBe('accepted');
+
+    expect(store.getSnapshot()).toMatchObject({ connection: 'online', lastSeq: 1 });
+    expect(store.getSnapshot().status).toEqual({ ...baseStatus, position });
+  });
+
+  it('SAFETY: zeigt ein unlesbares Feld nicht weiter mit seinem alten Wert', () => {
+    const store = connected();
+    const { position, ...others } = baseStatus;
+
+    store.receiveStatus(parsed(statusDelta(1, { invalid: ['position'] })));
+    expect(store.getSnapshot().status).toEqual(others);
+    // Dass es weiter unlesbar ist, steht nicht in jeder Nachricht.
+    store.receiveStatus(parsed(statusDelta(2, { feed_rate_set: 7 })));
+    expect(store.getSnapshot().status).toEqual({ ...others, feed_rate_set: 7 });
+
+    store.receiveStatus(parsed(statusDelta(3, { invalid: [], position, feed_rate_set: 500 })));
+    expect(store.getSnapshot().status).toEqual(baseStatus);
+  });
+
+  it('verwirft nach einer Lücke alles und verlangt eine neue Verbindung', () => {
+    const store = connected();
+
+    expect(store.receiveStatus(parsed(statusDelta(2, { activity: 'moving' })))).toBe('reconnect');
+
+    expect(store.getSnapshot()).toMatchObject({ connection: 'interrupted', status: null });
+  });
+
+  it('behält nach einer Unterbrechung die letzten Werte, bis neue da sind', () => {
+    const store = connected();
+
+    store.markInterrupted();
+    expect(store.getSnapshot()).toMatchObject({ connection: 'interrupted', status: baseStatus });
+    // Ein Delta gehört zur alten Verbindung. Nur ein vollständiger Status macht weiter.
+    expect(store.receiveStatus(parsed(statusDelta(1)))).toBe('reconnect');
+    store.receiveStatus(parsed(fullStatus({ ...baseStatus, active_wcs: 'g55' })));
+    expect(store.getSnapshot()).toMatchObject({ connection: 'online', lastSeq: 0 });
+    expect(store.getSnapshot().status?.active_wcs).toBe('g55');
+  });
+
+  it('zeigt vor einer Anmeldung nichts mehr aus der Zeit davor', () => {
+    const store = connected();
+    store.recordEvent(apiEvent(1));
+
+    store.markLoginRequired();
+
+    expect(store.getSnapshot()).toMatchObject({ connection: 'login', status: null, messages: [] });
+  });
+
+  it('nimmt eine Ablehnung zurück, die nur am Ausfall lag', () => {
+    const store = connected();
+    const link = { ...baseStatus.link, linuxcnc: 'starting' as const };
+    store.receiveStatus(parsed(statusDelta(1, { link })));
+    store.recordCommandRejection(rejectedResponse('x', 'control_starting'));
+    store.receiveStatus(parsed(statusDelta(2, { link: baseStatus.link })));
+    expect(store.getSnapshot().commandError).toBeNull();
+
+    store.recordCommandRejection(rejectedResponse('y', 'busy'));
+    store.receiveStatus(parsed(statusDelta(3)));
+    expect(store.getSnapshot().commandError?.reason).toBe('busy');
+  });
+});
+
+describe('Meldungen', () => {
+  it('stehen mit der neuesten zuerst da, auch hundert', () => {
+    const store = connected();
+    for (let number = 1; number <= 100; number += 1) store.recordEvent(apiEvent(number));
+
+    expect(shown(store)).toHaveLength(100);
+    expect(shown(store).slice(0, 2)).toEqual(['Meldung 100', 'Meldung 99']);
+  });
+
+  it('erscheinen nach dem Wiederverbinden nicht doppelt', () => {
+    const store = connected();
+    for (const number of [1, 2, 3]) store.recordEvent(apiEvent(number));
+    for (const number of [2, 3, 4]) store.recordEvent(apiEvent(number));
+
+    expect(shown(store)).toEqual(['Meldung 4', 'Meldung 3', 'Meldung 2', 'Meldung 1']);
+    expect(store.getSnapshot().messages.some(({ afterGap }) => afterGap)).toBe(false);
+  });
+
+  it.each([
+    ['dieselben, aber eine fehlt', [5, 6, 8], [false, false, true]],
+    ['nach einem Neustart des Service', [70, 1, 2], [false, false, false]],
+    ['nach einem Neustart, mehr als 50 später', [70, 11, 12], [false, true, false]],
+    ['beim ersten Verbinden', [451, 452], [false, false]],
+  ])('sagen, wo welche fehlen: %s', (_case, numbers, gaps) => {
+    const store = connected();
+    numbers.forEach((number, index) =>
+      store.recordEvent(apiEvent(number, { event_id: `${index}` })),
     );
 
-    expect(result).toBe('accepted');
-    expect(store.getSnapshot()).toMatchObject({
-      connection: 'online',
-      lastSeq: 1,
-      status: {
-        position: { machine: { x: 12.5 } },
-        active_wcs: 'g54',
-        overrides: { feed: 100, rapid: 100, spindle: 100 },
-      },
-    });
-  });
-
-  it('nimmt einen Werkzeugwechsel zurück, den ein anderes Gerät erledigt hat', () => {
-    const store = new MachineStore();
-    const request = (id: string): ApiEvent => ({
-      v: 1,
-      type: 'event',
-      event_id: id,
-      name: 'tool_change_request',
-      severity: 'info',
-      message: id,
-      requires_ack: true,
-      timestamp: '2026-12-24T00:00:00Z',
-    });
-    const open = () => store.getSnapshot().events.map((event) => event.event_id);
-    store.markSocketOpen();
-    store.receiveStatus(fullStatus());
-
-    // Das Ereignis ist schneller als der Status und muss trotzdem stehen bleiben.
-    store.recordEvent(request('first'));
-    store.receiveStatus(statusDelta(1, { activity: 'program' }));
-    store.receiveStatus(statusDelta(2, { activity: 'tool_change' }));
-    expect(open()).toEqual(['first']);
-    store.receiveStatus(statusDelta(3, { activity: 'program' }));
-    expect(open()).toEqual([]);
-
-    // Zwei Wechsel so dicht hintereinander, dass der Status die Lücke nicht zeigt.
-    store.recordEvent(request('second'));
-    store.receiveStatus(statusDelta(4, { activity: 'tool_change' }));
-    store.recordEvent(request('third'));
-    expect(open()).toEqual(['third']);
-  });
-
-  it('discards its snapshot when a status sequence has a gap', () => {
-    const store = new MachineStore();
-    store.markSocketOpen();
-    store.receiveStatus(fullStatus());
-
-    const result = store.receiveStatus(statusDelta(2, { activity: 'moving' }));
-
-    expect(result).toBe('reconnect');
-    expect(store.getSnapshot()).toMatchObject({
-      connection: 'reconnecting',
-      status: null,
-      lastSeq: null,
-    });
+    const found = store.getSnapshot().messages.map(({ afterGap }) => afterGap);
+    expect(found.reverse()).toEqual(gaps);
   });
 });

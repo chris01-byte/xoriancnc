@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { axes, wcsValues, type ApiEvent, type Axis, type StatusData } from '../api/protocol';
+import { axes, wcsValues, type Axis, type StatusData } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { ProbeDialog, type ProbeDialogKind } from '../components/probe-dialog';
+import { StopButton } from '../components/stop-button';
 import { TouchButton } from '../components/touch-button';
 import { de, interpolate } from '../i18n/de';
 import { isFunctionUnavailable, type SetupActionAvailability } from '../state/action-availability';
+import type { Message } from '../state/machine-store';
 import {
   type CommandSender,
   type JogDirection,
@@ -15,7 +17,7 @@ import {
 
 interface SetupViewProps {
   availability: SetupActionAvailability;
-  events?: readonly ApiEvent[];
+  messages?: readonly Message[];
   sendCommand: CommandSender;
   status: StatusData | null;
 }
@@ -44,7 +46,7 @@ const keyBindings: Record<string, JogBinding> = {
 };
 
 /** Bedienoberfläche für Referenzfahrt, Joggen und WCS-Nullpunkte. */
-export function SetupView({ availability, events = [], sendCommand, status }: SetupViewProps) {
+export function SetupView({ availability, messages = [], sendCommand, status }: SetupViewProps) {
   const [step, setStep] = useState<JogStep>(0.1);
   const [axisToZero, setAxisToZero] = useState<Axis | null>(null);
   const [probeKind, setProbeKind] = useState<Exclude<ProbeDialogKind, 'tool_length'> | null>(null);
@@ -113,13 +115,12 @@ export function SetupView({ availability, events = [], sendCommand, status }: Se
           >
             {de.setup.enable}
           </TouchButton>
-          <TouchButton
+          <StopButton
             disabled={!availability.disable}
-            onClick={() => sendWithoutWaiting('machine.disable', {})}
-            tone="danger"
+            onStop={() => sendWithoutWaiting('machine.disable', {})}
           >
             {de.setup.disable}
-          </TouchButton>
+          </StopButton>
         </div>
       </div>
 
@@ -213,7 +214,7 @@ export function SetupView({ availability, events = [], sendCommand, status }: Se
           <p className="function-locked">{de.probe.unavailable}</p>
         ) : (
           <>
-            {status !== null && !status.io.probe_configured ? <p>{de.setup.probeMissing}</p> : null}
+            {status?.io?.probe_configured === false ? <p>{de.setup.probeMissing}</p> : null}
             <p>{de.setup.probeHint}</p>
           </>
         )}
@@ -241,8 +242,8 @@ export function SetupView({ availability, events = [], sendCommand, status }: Se
       ) : null}
       {probeKind !== null ? (
         <ProbeDialog
-          events={events}
           kind={probeKind}
+          messages={messages}
           onClose={() => setProbeKind(null)}
           sendCommand={sendCommand}
           status={status}

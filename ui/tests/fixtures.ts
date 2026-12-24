@@ -2,10 +2,19 @@ import { vi, type Mock } from 'vitest';
 
 import type { ProgramApi, ProgramPreview } from '../src/api/program-api';
 import type { ProgramCheck } from '../src/api/program-check';
-import type { StatusData, StatusMessage, StatusPatch } from '../src/api/protocol';
+import {
+  parseServerDocument,
+  type ApiEvent,
+  type PendingToolChange,
+  type StatusFields,
+  type StatusMessage,
+  type StatusPatch,
+} from '../src/api/protocol';
 import type { ProgramActionAvailability } from '../src/state/action-availability';
+import { initialState, type MachineStoreState, type Message } from '../src/state/machine-store';
 
-export const baseStatus: StatusData = {
+/** Ein Status, in dem alles lesbar ist. */
+export const baseStatus: StatusFields = {
   activity: 'idle',
   machine_state: 'on',
   mode: 'manual',
@@ -73,18 +82,77 @@ export const baseStatus: StatusData = {
     modbus: 'sim',
   },
   release: { granted: true, heartbeat: true, card: null, drives: null, estop_chain: true },
+  pending: [],
+  tool_table_checksum: 'c'.repeat(64),
   profile_activation: null,
   unavailable_functions: [],
   access: { role: 'operator', lan_enabled: false },
 };
 
-export function fullStatus(seq = 0, data: StatusData = baseStatus): StatusMessage {
-  return { v: 1, type: 'status', seq, full: true, data: structuredClone(data) };
+/** Die erste Nachricht einer Verbindung, so wie der Service sie schickt. */
+export function fullStatus(data: StatusFields = baseStatus, sentAt = 0) {
+  return {
+    v: 1,
+    type: 'status',
+    seq: 0,
+    full: true,
+    sent_at: sentAt,
+    data: { ...structuredClone(data), invalid: [] },
+  };
 }
 
-export function statusDelta(seq: number, data: StatusPatch): StatusMessage {
-  return { v: 1, type: 'status', seq, full: false, data };
+/** Jede weitere Nachricht. Unter `invalid` stehen die Felder, die sich nicht lesen lassen. */
+export function statusDelta(
+  seq: number,
+  data: StatusPatch & { invalid?: string[] } = {},
+  sentAt = 0,
+) {
+  return { v: 1, type: 'status', seq, full: false, sent_at: sentAt, data };
 }
+
+/** Lies eine Statusnachricht so, wie es die Verbindung tut. */
+export function parsed(document: unknown): StatusMessage {
+  const message = parseServerDocument(document);
+  if (message?.type !== 'status') throw new Error('Das ist kein Status.');
+  return message;
+}
+
+export function storeState(changes: Partial<MachineStoreState> = {}): MachineStoreState {
+  return { ...initialState, connection: 'online', status: baseStatus, lastSeq: 0, ...changes };
+}
+
+export function apiEvent(number: number, changes: Partial<ApiEvent> = {}): ApiEvent {
+  return {
+    v: 1,
+    type: 'event',
+    event_id: `event-${number}`,
+    number,
+    name: 'message',
+    severity: 'info',
+    sender: 'service',
+    message: `Meldung ${number}`,
+    timestamp: '2026-12-24T10:00:00Z',
+    ...changes,
+  };
+}
+
+export function message(event: ApiEvent): Message {
+  return { event, afterGap: false };
+}
+
+export const pendingToolChange: PendingToolChange = {
+  event_id: 'change-1',
+  kind: 'tool_change',
+  tool: {
+    tool: 2,
+    pocket: 2,
+    type: 'drill',
+    length_mm: 20,
+    diameter_mm: 4,
+    comment: 'Bohrer 4 mm',
+  },
+  since: '2026-12-24T10:00:00Z',
+};
 
 export function acceptedResponse(id: string) {
   return { v: 1 as const, type: 'command.response' as const, id, status: 'accepted' as const };
@@ -103,9 +171,9 @@ export function rejectedResponse(id: string, reason: string, message?: string) {
 
 /** Status mit geladenem Programm. */
 export function withProgram(
-  program: Partial<StatusData['program']> = {},
-  status: Partial<StatusData> = {},
-): StatusData {
+  program: Partial<StatusFields['program']> = {},
+  status: Partial<StatusFields> = {},
+): StatusFields {
   return {
     ...baseStatus,
     ...status,

@@ -1,11 +1,18 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ControlFailure, ControlState, StatusData } from '../src/api/protocol';
+import type { ControlFailure, ControlState, StatusFields } from '../src/api/protocol';
 import { App } from '../src/app';
 import { de } from '../src/i18n/de';
 import { FakeWebSocket } from './fake-websocket';
-import { baseStatus, fullStatus, rejectedResponse, statusDelta } from './fixtures';
+import {
+  apiEvent,
+  baseStatus,
+  fullStatus,
+  pendingToolChange,
+  rejectedResponse,
+  statusDelta,
+} from './fixtures';
 
 const cause = 'milltask hat sich beendet.';
 const output = ['Starting LinuxCNC...', 'task: Segmentation fault'];
@@ -61,11 +68,10 @@ describe('Steuerung nicht bereit', () => {
     expect(banner).not.toHaveTextContent('Freigabekette');
   });
 
-  it('nimmt nach dem Neustart zurück, was nur zum Ausfall gehörte', () => {
+  it('nimmt nach dem Neustart zurück, was nur zum Ausfall gehörte', async () => {
     const socket = open(baseStatus);
     act(() => {
-      socket.receive(event('release_lost', 'error', 'Das Lebenszeichen blieb aus.'));
-      socket.receive(event('stopped', 'control_failed', cause));
+      socket.receive(apiEvent(1, { name: 'control_failed', message: cause }));
       socket.receive(statusDelta(1, { link: link('failed') }));
     });
     fireEvent.click(screen.getByRole('button', { name: de.setup.disable }));
@@ -74,37 +80,24 @@ describe('Steuerung nicht bereit', () => {
     const panel = screen.getByRole('complementary', { name: de.event.title });
     expect(within(panel).getByText(cause)).toBeInTheDocument();
     expect(within(panel).getByRole('alert')).toBeInTheDocument();
+    expect(await screen.findByText(de.stopNotice.refused['machine.disable'])).toBeInTheDocument();
 
     act(() => socket.receive(statusDelta(2, { link: link('starting') })));
     act(() => socket.receive(statusDelta(3, { link: link('connected') })));
 
-    expect(within(panel).queryByText(cause)).not.toBeInTheDocument();
-    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument();
-    expect(within(panel).getByText('Das Lebenszeichen blieb aus.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // Die Meldung sagt, was war. Ob es noch gilt, sagt nur der Status.
+    expect(within(panel).getByText(cause)).toBeInTheDocument();
   });
 
   it('schließt einen offenen Werkzeugwechsel, der die Steuerung überlebt hätte', () => {
-    const socket = open(baseStatus);
-    act(() =>
-      socket.receive({
-        ...event('wechsel', 'tool_change_request', 'Werkzeug T2 einsetzen.'),
-        requires_ack: true,
-        data: {
-          tool: 2,
-          pocket: 2,
-          type: 'drill',
-          length_mm: 30,
-          diameter_mm: 4,
-          comment: 'Bohrer 4 mm',
-        },
-      }),
-    );
+    const socket = open({ ...baseStatus, pending: [pendingToolChange] });
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     act(() => socket.receive(statusDelta(1, { link: link('failed') })));
     // Sonst verdeckt er den Neustart, und keiner seiner Knöpfe hat noch eine Wirkung.
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    act(() => socket.receive(statusDelta(2, { link: link('connected') })));
+    act(() => socket.receive(statusDelta(2, { link: link('connected'), pending: [] })));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
@@ -157,7 +150,7 @@ describe('Steuerung nicht bereit', () => {
     expect(screen.queryByRole('button', { name: de.control.restart })).not.toBeInTheDocument();
   });
 
-  it('hält einen unbekannten Zustand der Steuerung für eine ungültige Nachricht', () => {
+  it('SAFETY: zeigt keinen Maschinenwert, wenn der Zustand der Steuerung unbekannt ist', () => {
     const socket = open(baseStatus);
     act(() =>
       socket.receive({
@@ -166,16 +159,18 @@ describe('Steuerung nicht bereit', () => {
       }),
     );
 
-    expect(socket.readyState).toBe(3);
+    expect(dro()).toEqual([de.common.unknown, de.common.unknown, de.common.unknown]);
+    expect(screen.getByRole('alert')).toHaveTextContent('Nicht lesbar: Verbindungen');
+    expect(socket.readyState).toBe(1);
   });
 
-  function open(status: StatusData): FakeWebSocket {
+  function open(status: StatusFields): FakeWebSocket {
     render(<App />);
     const socket = sockets.at(-1);
     if (socket === undefined) throw new Error('Die App hat keine Verbindung geöffnet.');
     act(() => {
       socket.open();
-      socket.receive(fullStatus(0, status));
+      socket.receive(fullStatus(status));
     });
     return socket;
   }
@@ -184,25 +179,11 @@ describe('Steuerung nicht bereit', () => {
 function link(
   linuxcnc: ControlState,
   during: ControlFailure['during'] = 'operation',
-): StatusData['link'] {
+): StatusFields['link'] {
   return {
     ...baseStatus.link,
     linuxcnc,
     linuxcnc_failure: linuxcnc === 'failed' ? { cause, during, output } : null,
-  };
-}
-
-function event(eventId: string, name: string, message: string) {
-  return {
-    v: 1,
-    type: 'event',
-    event_id: eventId,
-    name,
-    severity: 'error',
-    message,
-    requires_ack: false,
-    data: null,
-    timestamp: '2026-12-23T12:00:00Z',
   };
 }
 
