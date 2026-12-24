@@ -2,34 +2,54 @@ import { describe, expect, it } from 'vitest';
 
 import previewExample from '../../docs/api/examples/preview.example.json';
 import type { ProgramPreview } from '../src/api/program-api';
-import { cameraFit, createPreviewGeometries, pathProgress } from '../src/viz/preview-geometry';
+import { cameraFit, createLane, drawRanges, motions } from '../src/viz/preview-geometry';
 
 const preview = previewExample as ProgramPreview;
 
 describe('Vorschau-Geometrie', () => {
-  it('übernimmt die Beispielpunkte direkt als Float32Array in BufferGeometry', () => {
-    const geometries = createPreviewGeometries(preview, 8);
+  it('legt alle Strecken einer Bewegungsart in ein Feld, je Strecke zwei Endpunkte', () => {
+    const paths: ProgramPreview['paths'] = [
+      { motion: 'rapid', line: 1, tool: 0, points: [0, 0, 0, 1, 0, 0] },
+      { motion: 'feed', line: 2, tool: 0, points: [1, 0, 0, 2, 0, 0, 2, 3, 0] },
+      { motion: 'rapid', line: 3, tool: 0, points: [2, 3, 0, 0, 0, 0] },
+    ];
 
-    expect(geometries).toHaveLength(preview.paths.length);
-    expect(geometries[0]?.geometry.getAttribute('position').array).toBeInstanceOf(Float32Array);
-    expect(Array.from(geometries[0]?.geometry.getAttribute('position').array ?? [])).toEqual(
-      preview.paths[0]?.points,
-    );
-    expect(geometries.map((geometry) => geometry.progress)).toEqual([
-      'completed',
-      'completed',
-      'active',
-      'remaining',
-    ]);
-
-    geometries.forEach(({ geometry }) => geometry.dispose());
+    const feed = createLane(paths, 'feed');
+    expect(Array.from(feed.positions)).toEqual([1, 0, 0, 2, 0, 0, 2, 0, 0, 2, 3, 0]);
+    expect(Array.from(feed.starts)).toEqual([0, 0, 4, 4]);
+    const rapid = createLane(paths, 'rapid');
+    expect(Array.from(rapid.positions)).toEqual([0, 0, 0, 1, 0, 0, 2, 3, 0, 0, 0, 0]);
+    expect(Array.from(rapid.starts)).toEqual([0, 2, 2, 4]);
   });
 
-  it('hebt nur die Service-Zeile als aktiv hervor', () => {
-    expect(pathProgress(4, 5)).toBe('completed');
-    expect(pathProgress(5, 5)).toBe('active');
-    expect(pathProgress(6, 5)).toBe('remaining');
-    expect(pathProgress(6, null)).toBe('remaining');
+  it('verliert keine Strecke des Beispiels aus dem Vertrag', () => {
+    const segments = preview.paths.map((path) => path.points.length / 3 - 1);
+    const drawn = motions.map((motion) => createLane(preview.paths, motion).positions.length / 6);
+
+    expect(drawn.reduce((sum, count) => sum + count)).toBe(
+      segments.reduce((sum, count) => sum + count),
+    );
+  });
+
+  it.each([
+    // Ohne Angabe gilt nichts als gefahren.
+    [null, [0, 0, 6]],
+    [0, [0, 0, 6]],
+    [1, [0, 4, 2]],
+    [2, [4, 0, 2]],
+    [3, [4, 2, 0]],
+    // So nennt der Status ein Programm, das zu Ende ist.
+    [4, [6, 0, 0]],
+    [99, [6, 0, 0]],
+  ])('teilt die Bahn beim Pfad %s nach gefahren, aktiv und offen', (pathIndex, counts) => {
+    const lane = { positions: new Float32Array(18), starts: Uint32Array.from([0, 0, 4, 4, 6]) };
+
+    const { completed, active, remaining } = drawRanges(lane, pathIndex);
+
+    expect([completed.count, active.count, remaining.count]).toEqual(counts);
+    expect(completed.start).toBe(0);
+    expect(active.start).toBe(completed.count);
+    expect(remaining.start).toBe(completed.count + active.count);
   });
 
   it('richtet die Kamera an den Bounds des Service aus', () => {

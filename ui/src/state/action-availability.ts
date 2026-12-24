@@ -57,6 +57,7 @@ const rules = {
   'override.set': { during: switchedOn },
   'program.load': { during: nothingMoves },
   'program.set_single_block': { during: ['idle', 'program_paused'] },
+  'program.check': { during: idle, needsReference: true, needsProgram: true },
   'program.start': { during: idle, needsReference: true, needsProgram: true },
   'program.pause': { during: ['program'] },
   'program.resume': { during: ['program_paused'] },

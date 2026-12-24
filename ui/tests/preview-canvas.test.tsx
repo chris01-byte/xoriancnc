@@ -1,0 +1,58 @@
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { de } from '../src/i18n/de';
+import { PreviewCanvas } from '../src/viz/preview-canvas';
+import { preview } from './fixtures';
+
+const scene = vi.hoisted(() => ({
+  create: vi.fn(),
+  showProgress: vi.fn(),
+  dispose: vi.fn(),
+}));
+
+vi.mock('../src/viz/preview-scene', () => ({
+  PreviewScene: class {
+    public constructor(...args: unknown[]) {
+      scene.create(...args);
+    }
+    public showProgress = scene.showProgress;
+    public dispose = scene.dispose;
+  },
+}));
+
+beforeEach(() => vi.clearAllMocks());
+afterEach(cleanup);
+
+describe('PreviewCanvas', () => {
+  it('baut die Bahn nur einmal auf, egal wie oft sich der Fortschritt ändert', () => {
+    // Früher entstand bei jeder Zeile alles neu. Bei großen Programmen stand der Browser.
+    const rendered = render(<PreviewCanvas pathIndex={null} preview={preview} />);
+    for (const pathIndex of [0, 1, 2]) {
+      rendered.rerender(<PreviewCanvas pathIndex={pathIndex} preview={preview} />);
+    }
+
+    expect(scene.create).toHaveBeenCalledTimes(1);
+    expect(scene.showProgress.mock.calls).toEqual([[null], [0], [1], [2]]);
+
+    rendered.rerender(<PreviewCanvas pathIndex={2} preview={{ ...preview }} />);
+    expect(scene.dispose).toHaveBeenCalledTimes(1);
+    expect(scene.create).toHaveBeenCalledTimes(2);
+    expect(scene.showProgress).toHaveBeenLastCalledWith(2);
+  });
+
+  it('SAFETY: lässt ohne WebGL den Rest der Seite stehen', () => {
+    scene.create.mockImplementation(() => {
+      throw new Error('Error creating WebGL context.');
+    });
+    render(
+      <>
+        <button>{de.execute.stop}</button>
+        <PreviewCanvas pathIndex={null} preview={preview} />
+      </>,
+    );
+
+    expect(screen.getByRole('button', { name: de.execute.stop })).toBeEnabled();
+    expect(screen.getByText(de.execute.previewWithoutWebGl)).toBeInTheDocument();
+  });
+});

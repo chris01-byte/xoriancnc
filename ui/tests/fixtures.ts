@@ -1,4 +1,9 @@
+import { vi, type Mock } from 'vitest';
+
+import type { ProgramApi, ProgramPreview } from '../src/api/program-api';
+import type { ProgramCheck } from '../src/api/program-check';
 import type { StatusData, StatusMessage, StatusPatch } from '../src/api/protocol';
+import type { ProgramActionAvailability } from '../src/state/action-availability';
 
 export const baseStatus: StatusData = {
   activity: 'idle',
@@ -28,9 +33,13 @@ export const baseStatus: StatusData = {
     line: null,
     total_lines: null,
     progress: null,
+    path_index: null,
     single_block: false,
     remaining_seconds: null,
     remaining_paused: false,
+    checksum: null,
+    loaded_at: null,
+    source: null,
   },
   preview_revision: 0,
   active_gcodes: ['G54'],
@@ -89,5 +98,88 @@ export function rejectedResponse(id: string, reason: string, message?: string) {
     status: 'rejected' as const,
     reason,
     message,
+  };
+}
+
+/** Status mit geladenem Programm. */
+export function withProgram(
+  program: Partial<StatusData['program']> = {},
+  status: Partial<StatusData> = {},
+): StatusData {
+  return {
+    ...baseStatus,
+    ...status,
+    program: {
+      ...baseStatus.program,
+      state: 'loaded',
+      name: 'part.ngc',
+      total_lines: 10,
+      checksum: 'a'.repeat(64),
+      loaded_at: '2026-07-11T10:02:00.000Z',
+      source: 'unchanged',
+      ...program,
+    },
+  };
+}
+
+export const programCheck: ProgramCheck = {
+  check_id: 'check-1',
+  program: 'part.ngc',
+  findings: [],
+  axes: {
+    x: { min_mm: 5, max_mm: 120.5, travel_min_mm: 0, travel_max_mm: 400 },
+    y: { min_mm: 5, max_mm: 60, travel_min_mm: 0, travel_max_mm: 300 },
+    z: { min_mm: -30.25, max_mm: 0, travel_min_mm: -120, travel_max_mm: 0 },
+  },
+  tools: [
+    { tool: 5, length_mm: 50 },
+    { tool: 9, length_mm: null },
+  ],
+  origin: {
+    wcs: 'g54',
+    position: { x: 12.5, y: 20, z: -60 },
+    rotation_deg: 0,
+    g92_active: false,
+    changed_at: null,
+  },
+  estimated_seconds: 754,
+};
+
+export const preview: ProgramPreview = {
+  v: 1,
+  program: 'part.ngc',
+  units: 'mm',
+  generated_at: '2026-07-11T10:00:00Z',
+  max_deviation_mm: 0.05,
+  bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+  stats: { length_feed_mm: 1, length_rapid_mm: 0, path_count: 1 },
+  tools: [],
+  paths: [{ motion: 'feed', line: 1, tool: 1, points: [0, 0, 0, 1, 1, 1] }],
+};
+
+export const everythingAllowed: ProgramActionAvailability = {
+  connected: true,
+  load: true,
+  start: true,
+  pause: true,
+  resume: true,
+  stop: true,
+  singleBlock: true,
+  mdi: true,
+};
+
+/** Programmablage, die alles annimmt. Einzelne Antworten legt der Test fest. */
+export function fakeProgramApi(): { [Name in keyof ProgramApi]: Mock<ProgramApi[Name]> } {
+  const saved = { name: 'part.ngc', size_bytes: 10, modified_at: '2026-07-11T00:00:00Z' };
+  return {
+    list: vi.fn<ProgramApi['list']>().mockResolvedValue([saved]),
+    upload: vi
+      .fn<ProgramApi['upload']>()
+      .mockImplementation((name) => Promise.resolve({ ...saved, name })),
+    read: vi.fn<ProgramApi['read']>().mockResolvedValue('G21\nG999\nM2'),
+    remove: vi.fn<ProgramApi['remove']>().mockResolvedValue(undefined),
+    checkDraft: vi.fn<ProgramApi['checkDraft']>().mockResolvedValue(undefined),
+    readLoaded: vi.fn<ProgramApi['readLoaded']>().mockResolvedValue('G21\nG0 X7\nM2'),
+    loadedPreview: vi.fn<ProgramApi['loadedPreview']>().mockResolvedValue(preview),
   };
 }

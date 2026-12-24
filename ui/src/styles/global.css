@@ -880,6 +880,21 @@ select:focus-visible {
   color: var(--palette-c9d7e1);
 }
 
+.source-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-left: 4px solid var(--color-warning);
+  background: var(--palette-3d3020);
+}
+
+.source-notice p {
+  margin: 0;
+}
+
 .view-error {
   border-left: 4px solid var(--color-danger);
   color: var(--palette-ffe1e4);
@@ -1058,22 +1073,30 @@ select:focus-visible {
   background: var(--color-surface-raised);
 }
 
+/* Nummern und Text brauchen dieselbe Zeilenhöhe, sonst laufen sie auseinander. */
+.program-editor__code textarea,
+.program-editor__line-numbers {
+  height: 320px;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  font-size: 0.88rem;
+  line-height: 22px;
+}
+
 .program-editor__code textarea {
   min-width: 0;
   border: 0;
   border-radius: 0;
+  resize: none;
 }
 
 .program-editor__line-numbers {
   min-width: 3rem;
-  max-height: 320px;
   margin: 0;
-  padding: 8px 8px 8px 2.25rem;
+  padding: 8px;
   overflow: hidden;
   color: var(--palette-9aabb8);
   background: var(--palette-1b2933);
-  font-family: 'SFMono-Regular', Consolas, monospace;
-  line-height: 1.55;
+  text-align: right;
 }
 
 .program-editor__line-number--error {
@@ -1160,16 +1183,18 @@ select:focus-visible {
 
 .program-source__lines {
   max-height: 520px;
-  margin: 0;
-  padding: 0 0 0 3.5rem;
   overflow: auto;
   border: 1px solid var(--palette-33434f);
   color: var(--palette-dce8f1);
   background: var(--palette-11191f);
   font-family: 'SFMono-Regular', Consolas, monospace;
   font-size: 0.88rem;
-  line-height: 1.55;
   tab-size: 2;
+}
+
+.program-source__lines ol {
+  margin: 0;
+  padding-left: 4.5rem;
 }
 
 .program-source__lines li {
@@ -1231,6 +1256,127 @@ select:focus-visible {
 .confirm-dialog h2,
 .confirm-dialog p {
   margin: 0;
+}
+
+.start-dialog {
+  width: min(100%, 720px);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+}
+
+.start-dialog h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.start-dialog .view-error,
+.start-dialog .view-status {
+  margin: 0;
+}
+
+.start-dialog__clean {
+  padding: 12px;
+  border-left: 4px solid var(--color-feed);
+}
+
+.start-dialog__notice,
+.start-dialog__confirm {
+  padding: 12px;
+  border: 0;
+  border-left: 4px solid var(--color-warning);
+  background: var(--palette-3d3020);
+}
+
+.start-dialog__confirm {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+
+/* Sonst säße die Überschrift auf dem Rand der Fläche. */
+.start-dialog__confirm legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-weight: 700;
+}
+
+.start-dialog__confirm label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 48px;
+}
+
+.start-dialog__confirm input {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  accent-color: var(--color-info);
+}
+
+.start-dialog__blocking {
+  padding: 12px;
+  border-left: 4px solid var(--color-danger);
+  color: var(--palette-ffe1e4);
+  background: var(--palette-452d34);
+}
+
+.start-dialog__blocking ul {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.start-dialog__ranges {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.start-dialog__ranges caption {
+  padding-bottom: 4px;
+  color: var(--color-text-muted);
+  font-size: 0.82rem;
+  text-align: left;
+}
+
+.start-dialog__ranges th,
+.start-dialog__ranges td {
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--palette-40515e);
+  text-align: left;
+}
+
+.start-dialog__facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.start-dialog__facts div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.start-dialog__facts dt {
+  color: var(--color-text-muted);
+}
+
+.start-dialog__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Bei vielen Befunden scrollt der Inhalt, die Knöpfe bleiben sichtbar. */
+.start-dialog__actions {
+  position: sticky;
+  bottom: -24px;
+  margin: 0 -24px -24px;
+  padding: 16px 24px 24px;
+  background: var(--palette-1d2933);
 }
 
 .probe-dialog {

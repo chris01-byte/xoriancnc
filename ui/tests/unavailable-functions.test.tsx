@@ -1,18 +1,21 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ProgramApi } from '../src/api/program-api';
 import { parseServerDocument, type StatusData } from '../src/api/protocol';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { commandReasonText, de } from '../src/i18n/de';
-import type {
-  ProgramActionAvailability,
-  SetupActionAvailability,
-} from '../src/state/action-availability';
+import type { SetupActionAvailability } from '../src/state/action-availability';
 import { ExecuteView } from '../src/views/execute-view';
 import { SetupView } from '../src/views/setup-view';
 import { ToolsView } from '../src/views/tools-view';
-import { baseStatus, fullStatus } from './fixtures';
+import {
+  acceptedResponse,
+  everythingAllowed,
+  fakeProgramApi,
+  fullStatus,
+  programCheck,
+  withProgram,
+} from './fixtures';
 
 vi.mock('../src/viz/preview-canvas', () => ({
   PreviewCanvas: () => <div data-testid="preview-canvas" />,
@@ -20,66 +23,37 @@ vi.mock('../src/viz/preview-canvas', () => ({
 
 afterEach(() => cleanup());
 
-const loaded: StatusData = {
-  ...baseStatus,
-  program: { ...baseStatus.program, state: 'loaded', name: 'part.ngc', total_lines: 10 },
-};
+const loaded = withProgram();
 const locked: StatusData = { ...loaded, unavailable_functions: ['dry_run', 'probe'] };
 
 describe('functions the service declares unavailable', () => {
-  it('greys out the dry run, says why, and starts normally', async () => {
-    const sendCommand = vi.fn<CommandSender>().mockImplementation(accepted);
-    const api = programApi();
-    render(executeView(api, sendCommand, locked));
+  it('says why there is no dry run, and never sends anything but a normal start', async () => {
+    const sendCommand = vi.fn<CommandSender>().mockImplementation((action) =>
+      Promise.resolve({
+        ...acceptedResponse('command'),
+        data: action === 'program.check' ? { ...programCheck } : undefined,
+      }),
+    );
+    render(
+      <ExecuteView
+        api={fakeProgramApi()}
+        availability={everythingAllowed}
+        sendCommand={sendCommand}
+        status={locked}
+      />,
+    );
+    expect(screen.getByText(de.execute.dryRunUnavailable)).toBeInTheDocument();
 
-    const dryRun = screen.getByLabelText(de.execute.dryRun);
-    expect(dryRun).toBeDisabled();
-    expect(dryRun).toHaveAccessibleDescription(de.execute.dryRunUnavailable);
     fireEvent.click(screen.getByRole('button', { name: de.execute.start }));
-    expect(screen.getByText(de.execute.startConfirmationText)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: de.execute.startConfirm }));
+    await screen.findByText(de.start.nothingFound);
+    fireEvent.click(screen.getByRole('button', { name: de.start.confirm }));
 
     await waitFor(() =>
-      expect(sendCommand).toHaveBeenCalledWith('program.start', { dry_run: false }),
+      expect(sendCommand).toHaveBeenLastCalledWith(
+        'program.start',
+        expect.objectContaining({ mode: 'normal' }),
+      ),
     );
-  });
-
-  it('drops an earlier dry-run selection as soon as the service locks it', async () => {
-    const sendCommand = vi.fn<CommandSender>().mockImplementation(accepted);
-    const api = programApi();
-    const rendered = render(executeView(api, sendCommand, loaded));
-    fireEvent.click(screen.getByLabelText(de.execute.dryRun));
-    expect(screen.getByLabelText(de.execute.dryRun)).toBeChecked();
-
-    rendered.rerender(executeView(api, sendCommand, locked));
-
-    expect(screen.getByLabelText(de.execute.dryRun)).not.toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: de.execute.start }));
-    fireEvent.click(screen.getByRole('button', { name: de.execute.startConfirm }));
-    await waitFor(() =>
-      expect(sendCommand).toHaveBeenCalledWith('program.start', { dry_run: false }),
-    );
-    expect(api.preview).toHaveBeenLastCalledWith(
-      'part.ngc',
-      expect.objectContaining({ dryRun: false }),
-    );
-  });
-
-  it('never turns a confirmed dry run into a real start', async () => {
-    const sendCommand = vi.fn<CommandSender>().mockImplementation(accepted);
-    const api = programApi();
-    const rendered = render(executeView(api, sendCommand, loaded));
-    fireEvent.click(screen.getByLabelText(de.execute.dryRun));
-    fireEvent.click(screen.getByRole('button', { name: de.execute.start }));
-    expect(screen.getByText(de.execute.dryRunConfirmationText)).toBeInTheDocument();
-
-    // Die Sperre trifft ein, während der Dialog offen ist.
-    rendered.rerender(executeView(api, sendCommand, locked));
-
-    expect(screen.getByText(de.execute.dryRunConfirmationText)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: de.execute.startConfirm }));
-    await waitFor(() => expect(sendCommand).toHaveBeenCalled());
-    expect(sendCommand.mock.calls).toEqual([['program.start', { dry_run: true }]]);
   });
 
   it('greys out every probing cycle in the setup view and says why', () => {
@@ -139,28 +113,6 @@ const setupAvailability: SetupActionAvailability = {
   override: true,
 };
 
-const programAvailability: ProgramActionAvailability = {
-  connected: true,
-  load: true,
-  start: true,
-  pause: false,
-  resume: false,
-  stop: true,
-  singleBlock: true,
-  mdi: true,
-};
-
-function executeView(api: ProgramApi, sendCommand: CommandSender, status: StatusData) {
-  return (
-    <ExecuteView
-      api={api}
-      availability={programAvailability}
-      sendCommand={sendCommand}
-      status={status}
-    />
-  );
-}
-
 function accepted() {
   return Promise.resolve({
     v: 1 as const,
@@ -190,14 +142,4 @@ function toolTable() {
       ],
     },
   });
-}
-
-function programApi(): ProgramApi & { preview: ReturnType<typeof vi.fn> } {
-  return {
-    list: vi.fn(),
-    upload: vi.fn(),
-    read: vi.fn(),
-    remove: vi.fn(),
-    preview: vi.fn().mockRejectedValue(new Error('Keine Vorschau im Test.')),
-  };
 }

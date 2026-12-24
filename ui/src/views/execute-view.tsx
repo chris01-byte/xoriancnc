@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { ProgramApiError, type ProgramApi, type ProgramPreview } from '../api/program-api';
 import type { StatusData } from '../api/protocol';
-import { ConfirmDialog } from '../components/confirm-dialog';
+import { SourceNotice } from '../components/source-notice';
+import { StartDialog } from '../components/start-dialog';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
+import { formatDuration } from '../i18n/format';
 import {
   isFunctionUnavailable,
   type ProgramActionAvailability,
@@ -29,14 +31,8 @@ export function ExecuteView({
   readOnly = false,
 }: ExecuteViewProps) {
   const program = status?.program ?? null;
-  // Der Dialog hält fest, wofür er gefragt hat. Gesendet wird genau das.
-  const [confirming, setConfirming] = useState<'normal' | 'dry_run' | null>(null);
-  const [dryRunSelected, setDryRunSelected] = useState(false);
-  const dryRunLocked = isFunctionUnavailable(status, 'dry_run');
-  // Eine frühere Auswahl gilt nicht mehr, sobald der Service den Probelauf sperrt.
-  const dryRun = dryRunSelected && !dryRunLocked;
-  const preview = useProgramPreview(api, status, dryRun);
-  const endedEarly = program?.state === 'aborted' || program?.state === 'failed';
+  const [starting, setStarting] = useState(false);
+  const preview = useLoadedPreview(api, status);
   const sendWithoutWaiting = useCallback(
     (action: Parameters<CommandSender>[0], params: Parameters<CommandSender>[1]) => {
       void sendCommand(action, params).catch(() => undefined);
@@ -50,6 +46,11 @@ export function ExecuteView({
         <h1>{de.execute.title}</h1>
         <ProgramFacts program={program} />
       </div>
+      <SourceNotice
+        canLoad={availability.load && !readOnly}
+        program={program}
+        sendCommand={sendCommand}
+      />
 
       <section aria-label={de.execute.preview} className="execute-preview">
         <div className="execute-preview__heading">
@@ -59,7 +60,7 @@ export function ExecuteView({
         {preview.loading ? <p className="view-status">{de.execute.previewLoading}</p> : null}
         {preview.error !== null ? <PreviewError error={preview.error} /> : null}
         {preview.data !== null ? (
-          <PreviewCanvas currentLine={program?.line ?? null} preview={preview.data} />
+          <PreviewCanvas pathIndex={program?.path_index ?? null} preview={preview.data} />
         ) : null}
         {!preview.loading && preview.error === null && preview.data === null ? (
           <p className="view-status">{de.execute.previewUnavailable}</p>
@@ -73,7 +74,7 @@ export function ExecuteView({
           <div className="execute-controls__buttons">
             <TouchButton
               disabled={!availability.start}
-              onClick={() => setConfirming(dryRun ? 'dry_run' : 'normal')}
+              onClick={() => setStarting(true)}
               tone="primary"
             >
               {de.execute.start}
@@ -112,46 +113,17 @@ export function ExecuteView({
             />
             <span>{de.execute.singleBlock}</span>
           </label>
-          <label className="single-block-control">
-            <input
-              aria-describedby={dryRunLocked ? 'dry-run-locked' : undefined}
-              checked={dryRun}
-              disabled={!availability.start || dryRunLocked}
-              onChange={(event) => setDryRunSelected(event.currentTarget.checked)}
-              type="checkbox"
-            />
-            <span>{de.execute.dryRun}</span>
-          </label>
-          {dryRunLocked ? (
-            <p className="function-locked" id="dry-run-locked">
-              {de.execute.dryRunUnavailable}
-            </p>
+          {isFunctionUnavailable(status, 'dry_run') ? (
+            <p className="function-locked">{de.execute.dryRunUnavailable}</p>
           ) : null}
         </section>
       )}
-      {!readOnly && confirming !== null ? (
-        <ConfirmDialog
-          confirmLabel={de.execute.startConfirm}
-          onCancel={() => setConfirming(null)}
-          onConfirm={() => {
-            // SAFETY: Ein bestätigter Probelauf wird nie zum echten Start. Ist er
-            // inzwischen gesperrt, lehnt ihn der Service ab.
-            sendWithoutWaiting('program.start', { dry_run: confirming === 'dry_run' });
-            setConfirming(null);
-            setDryRunSelected(false);
-          }}
-          text={
-            confirming === 'dry_run'
-              ? de.execute.dryRunConfirmationText
-              : endedEarly
-                ? de.execute.startAgainText
-                : de.execute.startConfirmationText
-          }
-          title={
-            confirming === 'dry_run'
-              ? de.execute.dryRunConfirmationTitle
-              : de.execute.startConfirmationTitle
-          }
+      {!readOnly && starting ? (
+        <StartDialog
+          canStart={availability.start}
+          onClose={() => setStarting(false)}
+          program={program}
+          sendCommand={sendCommand}
         />
       ) : null}
     </section>
@@ -185,7 +157,9 @@ function ProgramFacts({ program }: { program: StatusData['program'] | null }) {
         <dt>{de.execute.progress}</dt>
         <dd>
           {percent === null ? de.common.unknown : `${percent} %`}
-          <progress aria-label={de.execute.progress} max={1} value={progress ?? 0} />
+          {percent === null ? null : (
+            <progress aria-label={de.execute.progress} max={1} value={progress ?? 0} />
+          )}
         </dd>
       </div>
     </dl>
@@ -194,8 +168,7 @@ function ProgramFacts({ program }: { program: StatusData['program'] | null }) {
 
 function formatRemaining(seconds: number | null, paused: boolean): string {
   if (seconds === null) return de.common.unknown;
-  const minutes = Math.round(seconds / 60);
-  const value = minutes < 1 ? '~1 min' : `~${minutes} min`;
+  const value = formatDuration(seconds);
   return paused ? `${value} · ${de.execute.remainingPaused}` : value;
 }
 
@@ -236,10 +209,10 @@ function formatLine(line: number | null, totalLines: number | null): string {
   return `${line} / ${totalLines}`;
 }
 
-function useProgramPreview(
+/** Lädt die Vorschau der Laufkopie neu, sobald der Service eine andere Nummer nennt. */
+function useLoadedPreview(
   api: ProgramApi,
   status: StatusData | null,
-  dryRun: boolean,
 ): {
   data: ProgramPreview | null;
   error: ProgramApiError | null;
@@ -250,20 +223,16 @@ function useProgramPreview(
     data: ProgramPreview | null;
     error: ProgramApiError | null;
   } | null>(null);
-  const programName = status?.program.name ?? null;
-  const revision = status?.preview_revision ?? null;
-  const activeWcs = status?.active_wcs ?? null;
-  const tool = status?.tool.number ?? null;
-  const lengthOffsetMm = status?.tool.length_offset_mm ?? null;
-  const key = `${programName ?? ''}:${revision ?? ''}:${activeWcs ?? ''}:${tool ?? ''}:${String(lengthOffsetMm)}:${String(dryRun)}`;
+  const checksum = status?.program.checksum ?? null;
+  const key = `${checksum ?? ''}:${status?.preview_revision ?? ''}`;
 
   useEffect(() => {
-    if (programName === null) {
+    if (checksum === null) {
       return undefined;
     }
     const controller = new AbortController();
     void api
-      .preview(programName, { dryRun, signal: controller.signal })
+      .loadedPreview(controller.signal)
       .then((nextPreview) => {
         if (!controller.signal.aborted) {
           setSnapshot({ key, data: nextPreview, error: null });
@@ -275,14 +244,13 @@ function useProgramPreview(
         }
       });
     return () => controller.abort();
-    // Der Service erhöht die Revision bei WCS-/Werkzeug-Kontext und program.load.
-  }, [api, dryRun, key, programName]);
+  }, [api, checksum, key]);
 
   const currentSnapshot = snapshot?.key === key ? snapshot : null;
   return {
     data: currentSnapshot?.data ?? null,
     error: currentSnapshot?.error ?? null,
-    loading: programName !== null && currentSnapshot === null,
+    loading: checksum !== null && currentSnapshot === null,
   };
 }
 

@@ -1,0 +1,33 @@
+/** Zahlen und Zeiten so, wie sie in deutschen Texten stehen. */
+import { de, interpolate } from './de';
+
+/** Länge ohne überflüssige Nullen, höchstens auf Tausendstel. */
+export function formatMillimetres(value: number): string {
+  // Das Plus macht aus -0 eine 0.
+  return (Math.round(value * 1000) / 1000 + 0).toLocaleString('de-DE', {
+    maximumFractionDigits: 3,
+    useGrouping: false,
+  });
+}
+
+/** Uhrzeit, davor das Datum, wenn es nicht heute war. */
+export function formatMoment(iso: string, now: Date = new Date()): string {
+  const moment = new Date(iso);
+  const time = moment.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (moment.toDateString() === now.toDateString()) return time;
+  const day = moment.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+  return `${day}, ${time}`;
+}
+
+/** Geschätzte Dauer. Genauer als auf fünf Sekunden ist sie nie. */
+export function formatDuration(seconds: number): string {
+  if (seconds < 100) {
+    return interpolate(de.duration.seconds, { seconds: Math.max(5, Math.round(seconds / 5) * 5) });
+  }
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return interpolate(de.duration.minutes, { minutes });
+  return interpolate(de.duration.hours, {
+    hours: Math.floor(minutes / 60),
+    minutes: String(minutes % 60).padStart(2, '0'),
+  });
+}

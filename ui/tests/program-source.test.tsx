@@ -1,7 +1,9 @@
-import { render, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { ProgramSource } from '../src/views/program-view';
+import { ProgramSource } from '../src/components/program-source';
+
+afterEach(cleanup);
 
 describe('ProgramSource', () => {
   it('markiert ausschließlich die aktuelle Service-Zeile', () => {
@@ -23,6 +25,28 @@ describe('ProgramSource', () => {
         .closest('li'),
     ).toHaveClass('program-source__line--active');
     expect(code.getByText('M2').closest('li')).not.toHaveClass('program-source__line--active');
+  });
+
+  it('SAFETY: zeichnet von einem großen Programm nur den sichtbaren Teil', () => {
+    // 1 MiB hielt den Browser über eine Minute an, samt Stoppknopf (B-44).
+    const source = Array.from({ length: 50_000 }, (_, index) => `G1 X${index + 1}`).join('\n');
+    const { container } = render(<ProgramSource activeLine={40_001} source={source} />);
+    const shown = () => Array.from(container.querySelectorAll('li'), (line) => line.textContent);
+    expect(shown()[0]).toBe('G1 X1');
+    expect(shown().length).toBeLessThan(200);
+
+    const box = container.querySelector('.program-source__lines')!;
+    fireEvent.scroll(box, { target: { scrollTop: 22 * 40_000 } });
+
+    // Die Nummern zählt der Browser ab hier weiter.
+    const start = Number(container.querySelector('ol')?.getAttribute('start'));
+    expect(shown()[0]).toBe(`G1 X${start}`);
+    expect(start).toBeLessThan(40_001);
+    expect(container.querySelector('.program-source__line--active')).toHaveTextContent('G1 X40001');
+    expect(shown().length).toBeLessThan(200);
+
+    fireEvent.scroll(box, { target: { scrollTop: 22 * 60_000 } });
+    expect(shown().at(-1)).toBe('G1 X50000');
   });
 
   it('hebt G-Code-Wörter nur zur Anzeige hervor', () => {

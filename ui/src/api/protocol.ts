@@ -31,6 +31,8 @@ export const activities = [
 ] as const;
 /** Das geladene Programm und was aus seinem letzten Lauf geworden ist. */
 export const programStates = ['none', 'loaded', 'active', 'finished', 'aborted', 'failed'] as const;
+/** Was seit dem Laden aus der gespeicherten Datei geworden ist. */
+export const sourceStates = ['unchanged', 'changed', 'deleted'] as const;
 export const toolTypes = ['end_mill', 'drill', 'face_mill', 'other'] as const;
 
 export type Axis = (typeof axes)[number];
@@ -39,6 +41,7 @@ export type MachinePowerState = 'estop' | 'off' | 'on';
 export type MachineMode = 'manual' | 'auto' | 'mdi';
 export type Activity = (typeof activities)[number];
 export type ProgramState = (typeof programStates)[number];
+export type SourceState = (typeof sourceStates)[number];
 export type DroMode = 'machine' | 'work' | 'dtg';
 export type ToolType = (typeof toolTypes)[number];
 export type LinkState = 'connected' | 'disconnected' | 'error' | 'sim' | 'not_configured';
@@ -145,9 +148,15 @@ export interface StatusData {
     line: number | null;
     total_lines: number | null;
     progress: number | null;
+    /** Pfad der Vorschau mit der Nummer `preview_revision`. Alle davor sind gefahren. */
+    path_index: number | null;
     single_block: boolean;
     remaining_seconds: number | null;
     remaining_paused: boolean;
+    /** Kennzeichen der Laufkopie, also der Fassung, die LinuxCNC geöffnet hat. */
+    checksum: string | null;
+    loaded_at: string | null;
+    source: SourceState | null;
   };
   /** Kennzeichnet einen vom Service erneuerten Vorschau-Schnappschuss. */
   preview_revision: number;
@@ -215,6 +224,7 @@ export type CommandAction =
   | 'mdi.execute'
   | 'override.set'
   | 'program.load'
+  | 'program.check'
   | 'program.start'
   | 'program.pause'
   | 'program.resume'
@@ -586,10 +596,15 @@ function isProgram(value: unknown): value is StatusData['program'] {
       (isNumber(value.progress) &&
         (value.progress as number) >= 0 &&
         (value.progress as number) <= 1)) &&
+    (value.path_index === null ||
+      (Number.isInteger(value.path_index) && (value.path_index as number) >= 0)) &&
     typeof value.single_block === 'boolean' &&
     (value.remaining_seconds === null ||
       (isNumber(value.remaining_seconds) && value.remaining_seconds >= 0)) &&
-    typeof value.remaining_paused === 'boolean'
+    typeof value.remaining_paused === 'boolean' &&
+    (value.checksum === null || typeof value.checksum === 'string') &&
+    (value.loaded_at === null || typeof value.loaded_at === 'string') &&
+    (value.source === null || isOneOf(value.source, sourceStates))
   );
 }
 

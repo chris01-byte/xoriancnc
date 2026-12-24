@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { type ProgramApi, ProgramApiError, type ProgramDescriptor } from '../api/program-api';
 import type { StatusData } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
+import { ProgramSource } from '../components/program-source';
+import { SourceNotice } from '../components/source-notice';
 import { TouchButton } from '../components/touch-button';
 import { useMdiHistory } from '../features/program/use-mdi-history';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
@@ -30,7 +32,10 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
   const [checkMessage, setCheckMessage] = useState<string | null>(null);
   const [checkLine, setCheckLine] = useState<number | null>(null);
   const mdi = useMdiHistory();
-  const selectedProgramName = selectedName ?? status?.program.name ?? null;
+  const loaded = status?.program ?? null;
+  const selectedProgramName = selectedName ?? loaded?.name ?? null;
+  // Von einem gelöschten Original gibt es noch die Laufkopie.
+  const showsLoaded = selectedProgramName === loaded?.name && loaded?.source === 'deleted';
 
   const refreshPrograms = useCallback(async () => {
     try {
@@ -65,8 +70,10 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
       return undefined;
     }
     const controller = new AbortController();
-    void api
-      .read(selectedProgramName, controller.signal)
+    const reading = showsLoaded
+      ? api.readLoaded(controller.signal)
+      : api.read(selectedProgramName, controller.signal);
+    void reading
       .then((nextSource) => {
         if (!controller.signal.aborted) {
           setSource({ name: selectedProgramName, text: nextSource });
@@ -79,7 +86,7 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
         }
       });
     return () => controller.abort();
-  }, [api, selectedProgramName]);
+  }, [api, selectedProgramName, showsLoaded]);
 
   const upload = useCallback(
     async (file: File | null) => {
@@ -122,22 +129,16 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
     });
   }, [selectedProgramName, sendCommand]);
 
-  const beginEditing = useCallback(async () => {
+  const beginEditing = useCallback(() => {
     if (source === null) return;
-    const name = source.name === status?.program.name ? workingCopyName(source.name) : source.name;
-    try {
-      if (name !== source.name) await api.upload(name, source.text);
-      setSelectedName(name);
-      setSource({ name, text: source.text });
-      setSaveName(name);
-      setDraft(source.text);
-      setEditing(true);
-      setCheckMessage(name === source.name ? null : de.program.workingCopy);
-      setCheckLine(null);
-    } catch (nextError) {
-      setError(interpolate(de.program.uploadError, { message: errorMessage(nextError) }));
-    }
-  }, [api, source, status?.program.name]);
+    // Ab jetzt bleibt genau dieses Programm ausgewählt, auch wenn ein anderes geladen wird.
+    setSelectedName(source.name);
+    setSaveName(source.name);
+    setDraft(source.text);
+    setCheckMessage(null);
+    setCheckLine(null);
+    setEditing(true);
+  }, [source]);
 
   const saveDraft = useCallback(
     async (name: string) => {
@@ -156,8 +157,7 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
 
   const checkDraft = useCallback(async () => {
     try {
-      await api.upload(saveName, draft);
-      await api.preview(saveName);
+      await api.checkDraft(saveName, draft);
       setCheckLine(null);
       setCheckMessage(de.program.checkValid);
     } catch (nextError) {
@@ -206,6 +206,7 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
           {error}
         </p>
       )}
+      <SourceNotice canLoad={availability.load} program={loaded} sendCommand={sendCommand} />
 
       <div className="program-view__workspace">
         <section aria-label={de.program.files} className="program-file-list">
@@ -249,7 +250,9 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
               checkLine={checkLine}
               checkMessage={checkMessage}
               draft={draft}
+              isLoaded={source.name === loaded?.name}
               onCheck={() => void checkDraft()}
+              onDiscard={() => setEditing(false)}
               onDraft={setDraft}
               onSave={() => void saveDraft(source.name)}
               onSaveAs={() => void saveDraft(saveName)}
@@ -258,15 +261,17 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
             />
           ) : (
             <>
+              {showsLoaded ? <p>{de.program.showsLoaded}</p> : null}
               <ProgramSource
                 activeLine={
-                  selectedProgramName === status?.program.name
-                    ? (status?.program.line ?? null)
+                  // In einem geänderten Original steht unter dieser Nummer etwas anderes.
+                  selectedProgramName === loaded?.name && loaded.source !== 'changed'
+                    ? loaded.line
                     : null
                 }
                 source={source.text}
               />
-              <TouchButton onClick={() => void beginEditing()}>{de.program.edit}</TouchButton>
+              <TouchButton onClick={beginEditing}>{de.program.edit}</TouchButton>
             </>
           )}
         </section>
@@ -310,67 +315,6 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
   );
 }
 
-/** Rendert den unveränderten Text mit seinen physischen Zeilennummern. */
-export function ProgramSource({
-  activeLine,
-  source,
-}: {
-  activeLine: number | null;
-  source: string;
-}) {
-  return (
-    <ol className="program-source__lines">
-      {source.split(/\r?\n/).map((line, index) => {
-        const lineNumber = index + 1;
-        return (
-          <li
-            className={lineNumber === activeLine ? 'program-source__line--active' : undefined}
-            key={lineNumber}
-          >
-            <code>
-              <HighlightedGCode line={line || ' '} />
-            </code>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-/**
- * Hebt ausschließlich bekannte Schreibweisen hervor. Diese Darstellung
- * bewertet keinen G-Code; die verbindliche Prüfung bleibt beim Service.
- */
-function HighlightedGCode({ line }: { line: string }) {
-  const parts = line.split(
-    /(\([^)]*\)|;.*$|\b[GMN][+-]?\d+(?:\.\d+)?\b|\b[XYZABCUVWFIJKRSPTLHDOQ][+-]?\d*(?:\.\d+)?\b)/i,
-  );
-  return parts.map((part, index) => {
-    if (/^(\([^)]*\)|;)/.test(part)) {
-      return (
-        <span className="gcode-token gcode-token--comment" key={index}>
-          {part}
-        </span>
-      );
-    }
-    if (/^[GMN]/i.test(part)) {
-      return (
-        <span className="gcode-token gcode-token--command" key={index}>
-          {part}
-        </span>
-      );
-    }
-    if (/^[XYZABCUVWFIJKRSPTLHDOQ]/i.test(part)) {
-      return (
-        <span className="gcode-token gcode-token--word" key={index}>
-          {part}
-        </span>
-      );
-    }
-    return part;
-  });
-}
-
 function errorMessage(error: unknown): string {
   if (error instanceof ProgramApiError) {
     return error.message;
@@ -382,7 +326,9 @@ function ProgramEditor({
   checkLine,
   checkMessage,
   draft,
+  isLoaded,
   onCheck,
+  onDiscard,
   onDraft,
   onSave,
   onSaveAs,
@@ -392,7 +338,9 @@ function ProgramEditor({
   checkLine: number | null;
   checkMessage: string | null;
   draft: string;
+  isLoaded: boolean;
   onCheck: () => void;
+  onDiscard: () => void;
   onDraft: (value: string) => void;
   onSave: () => void;
   onSaveAs: () => void;
@@ -402,10 +350,12 @@ function ProgramEditor({
   const [search, setSearch] = useState('');
   const [replacement, setReplacement] = useState('');
   const lineCount = Math.max(1, draft.split(/\r?\n/).length);
+  const numbersRef = useRef<HTMLPreElement>(null);
 
   return (
     <div className="program-editor">
       <p>{de.program.unsaved}</p>
+      {isLoaded ? <p>{de.program.editingLoaded}</p> : null}
       <label>
         <span>{de.program.saveName}</span>
         <input onChange={(event) => onSaveName(event.currentTarget.value)} value={saveName} />
@@ -430,19 +380,23 @@ function ProgramEditor({
         </TouchButton>
       </div>
       <div className="program-editor__code">
-        <ol aria-hidden="true" className="program-editor__line-numbers">
-          {Array.from({ length: lineCount }, (_, index) => (
-            <li
-              className={index + 1 === checkLine ? 'program-editor__line-number--error' : undefined}
-              key={index}
-            >
-              {index + 1}
-            </li>
-          ))}
-        </ol>
+        <pre aria-hidden="true" className="program-editor__line-numbers" ref={numbersRef}>
+          {checkLine === null || checkLine > lineCount ? (
+            lineNumbers(1, lineCount)
+          ) : (
+            <>
+              {lineNumbers(1, checkLine - 1)}
+              <span className="program-editor__line-number--error">{`${checkLine}\n`}</span>
+              {lineNumbers(checkLine + 1, lineCount)}
+            </>
+          )}
+        </pre>
         <textarea
           aria-label={de.program.code}
           onChange={(event) => onDraft(event.currentTarget.value)}
+          onScroll={({ currentTarget }) => {
+            if (numbersRef.current !== null) numbersRef.current.scrollTop = currentTarget.scrollTop;
+          }}
           spellCheck={false}
           value={draft}
         />
@@ -463,14 +417,15 @@ function ProgramEditor({
           {de.program.save}
         </TouchButton>
         <TouchButton onClick={onSaveAs}>{de.program.saveAs}</TouchButton>
+        <TouchButton onClick={onDiscard}>{de.program.discard}</TouchButton>
       </div>
     </div>
   );
 }
 
-function workingCopyName(name: string): string {
-  const dot = name.lastIndexOf('.');
-  return dot > 0
-    ? `${name.slice(0, dot)}-arbeitskopie${name.slice(dot)}`
-    : `${name}-arbeitskopie.ngc`;
+/** Ein einziger Text statt eines Elements je Zeile, sonst hinge die Seite bei großen Programmen. */
+function lineNumbers(from: number, to: number): string {
+  let text = '';
+  for (let number = from; number <= to; number += 1) text += `${number}\n`;
+  return text;
 }

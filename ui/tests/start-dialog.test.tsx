@@ -1,0 +1,241 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { Finding, ProgramCheck } from '../src/api/program-check';
+import type { CommandResponse, StatusData } from '../src/api/protocol';
+import { StartDialog } from '../src/components/start-dialog';
+import type { CommandSender } from '../src/features/setup/use-continuous-jog';
+import { commandReasonText, de, interpolate } from '../src/i18n/de';
+import { formatMoment } from '../src/i18n/format';
+import { acceptedResponse, programCheck, rejectedResponse, withProgram } from './fixtures';
+
+const block: Finding = {
+  code: 'travel_exceeded',
+  severity: 'block',
+  message: 'Achse X fährt bis 402 mm.',
+  line: 2,
+};
+const noLength: Finding = {
+  code: 'tool_length_zero',
+  severity: 'confirm',
+  message: 'Werkzeug T3 hat die Länge 0.',
+  line: 4,
+};
+const otherWcs: Finding = {
+  code: 'wcs_changed',
+  severity: 'confirm',
+  message: 'Zuletzt galt G55, jetzt gilt G54.',
+  line: null,
+};
+
+let sendCommand: ReturnType<typeof vi.fn<CommandSender>>;
+let onClose: ReturnType<typeof vi.fn<() => void>>;
+
+beforeEach(() => {
+  sendCommand = vi.fn<CommandSender>();
+  onClose = vi.fn<() => void>();
+});
+afterEach(cleanup);
+
+/** Was der Service auf die nächste Prüfung antwortet. Einen Start nimmt er an. */
+function answer(check: Partial<ProgramCheck>) {
+  sendCommand.mockImplementation((action) =>
+    Promise.resolve(
+      action === 'program.check'
+        ? { ...acceptedResponse('check'), data: { ...programCheck, ...check } }
+        : acceptedResponse('start'),
+    ),
+  );
+}
+
+function dialog(program: Partial<StatusData['program']> = {}, canStart = true) {
+  return (
+    <StartDialog
+      canStart={canStart}
+      onClose={onClose}
+      program={withProgram(program).program}
+      sendCommand={sendCommand}
+    />
+  );
+}
+
+const startButton = () => screen.getByRole('button', { name: de.start.confirm });
+
+describe('StartDialog', () => {
+  it('prüft zuerst und startet dann genau das Geprüfte', async () => {
+    answer({});
+    render(dialog());
+    expect(screen.getByText(de.start.checking)).toBeInTheDocument();
+    expect(startButton()).toBeDisabled();
+
+    expect(await screen.findByText(de.start.nothingFound)).toBeInTheDocument();
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sendCommand.mock.calls).toEqual([
+      ['program.check', {}],
+      ['program.start', { check_id: 'check-1', mode: 'normal', confirmed: [] }],
+    ]);
+  });
+
+  it('zeigt Fahrbereich, Nullpunkt, Werkzeuge und Dauer in Zahlen', async () => {
+    const changed_at = '2026-07-11T08:15:00.000Z';
+    answer({
+      origin: { ...programCheck.origin, changed_at, rotation_deg: 7.5, g92_active: true },
+    });
+    render(dialog());
+
+    const row = await screen.findByRole('row', { name: /^Z/ });
+    expect(row).toHaveTextContent('-30,25 bis 0 mm');
+    expect(row).toHaveTextContent('-120 bis 0 mm');
+    expect(screen.getByText(/^G54 bei X 12,5, Y 20, Z -60/)).toHaveTextContent(
+      `zuletzt geändert ${formatMoment(changed_at)}, um 7,5° gedreht, mit G92 verschoben`,
+    );
+    expect(screen.getByText('T5 (50 mm lang), T9 (nicht in der Tabelle)')).toBeInTheDocument();
+    expect(screen.getByText('etwa 13 min')).toBeInTheDocument();
+  });
+
+  it('SAFETY: lässt sich bei einem sperrenden Befund nicht starten, auch nicht bestätigt', async () => {
+    answer({ findings: [block, noLength] });
+    render(dialog());
+
+    expect(await screen.findByText('Zeile 2: Achse X fährt bis 402 mm.')).toBeInTheDocument();
+    expect(screen.queryByText(de.start.nothingFound)).not.toBeInTheDocument();
+    // Zu bestätigen gibt es nur die Warnung.
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(startButton()).toBeDisabled();
+  });
+
+  it('SAFETY: verlangt für jede Warnung einen eigenen Haken und nennt sie beim Start', async () => {
+    answer({ findings: [noLength, { ...noLength, message: 'Werkzeug T4 …' }, otherWcs] });
+    render(dialog());
+
+    const boxes = await screen.findAllByRole('checkbox');
+    expect(boxes).toHaveLength(3);
+    for (const box of boxes) {
+      expect(startButton()).toBeDisabled();
+      fireEvent.click(box);
+    }
+    expect(startButton()).toBeEnabled();
+    fireEvent.click(boxes[0]!);
+    expect(startButton()).toBeDisabled();
+    fireEvent.click(boxes[0]!);
+    fireEvent.click(startButton());
+
+    await waitFor(() =>
+      expect(sendCommand).toHaveBeenLastCalledWith('program.start', {
+        check_id: 'check-1',
+        mode: 'normal',
+        confirmed: ['tool_length_zero', 'wcs_changed'],
+      }),
+    );
+  });
+
+  it('SAFETY: lässt sich mit keiner Taste starten, die noch vom Startknopf gedrückt ist', async () => {
+    answer({});
+    render(<button>Start</button>);
+    screen.getByRole('button', { name: 'Start' }).focus();
+    render(dialog());
+
+    await screen.findByText(de.start.nothingFound);
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it('prüft neu, wenn der Service den Start ablehnt', async () => {
+    const message = 'Seit der Startprüfung hat sich etwas geändert.';
+    answer({ findings: [otherWcs] });
+    render(dialog());
+    fireEvent.click(await screen.findByRole('checkbox'));
+    sendCommand.mockResolvedValueOnce(rejectedResponse('start', 'check_outdated', message));
+    fireEvent.click(startButton());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(startButton()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: de.start.checkAgain }));
+
+    // SAFETY: Eine Bestätigung gilt nur für die Prüfung, zu der sie gehört.
+    expect(await screen.findByRole('checkbox')).not.toBeChecked();
+    expect(startButton()).toBeDisabled();
+  });
+
+  it.each<[string, () => Promise<CommandResponse>, string]>([
+    [
+      'einer Ablehnung',
+      () => Promise.resolve(rejectedResponse('check', 'not_homed')),
+      commandReasonText('not_homed'),
+    ],
+    [
+      'einer unlesbaren Antwort',
+      () =>
+        Promise.resolve({
+          ...acceptedResponse('check'),
+          data: { ...programCheck, findings: [{ ...block, severity: 'fatal' }] },
+        }),
+      de.localErrors.invalidServiceResponse,
+    ],
+    [
+      'unterbrochener Verbindung',
+      () => Promise.reject(new Error('gone')),
+      de.localErrors.connectionLost,
+    ],
+  ])('startet nichts nach %s', async (_case, reply, text) => {
+    sendCommand.mockImplementation(reply);
+    render(dialog());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(text);
+    expect(startButton()).toBeDisabled();
+    expect(screen.getByRole('button', { name: de.start.checkAgain })).toBeEnabled();
+  });
+
+  it('sendet den Start auch bei schnellem Doppelklick nur einmal', async () => {
+    answer({});
+    render(dialog());
+    await screen.findByText(de.start.nothingFound);
+
+    fireEvent.click(startButton());
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sendCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it('graut den Start aus, sobald ihn der Status nicht mehr zulässt', async () => {
+    answer({});
+    const rendered = render(dialog());
+    await screen.findByText(de.start.nothingFound);
+
+    rendered.rerender(dialog({}, false));
+
+    expect(startButton()).toBeDisabled();
+  });
+
+  it('vergisst eine Prüfung, die nach dem Schließen ankommt', async () => {
+    let arrive: (response: CommandResponse) => void = () => undefined;
+    sendCommand.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    const rendered = render(dialog());
+    fireEvent.click(screen.getByRole('button', { name: de.setup.cancel }));
+    expect(onClose).toHaveBeenCalled();
+    rendered.unmount();
+
+    await act(async () => arrive({ ...acceptedResponse('check'), data: { ...programCheck } }));
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it('erinnert an ein halbes Teil und an ein geändertes Original', async () => {
+    answer({});
+    const loaded_at = '2026-07-11T10:02:00.000Z';
+    const rendered = render(dialog({ state: 'aborted', source: 'changed', loaded_at }));
+
+    expect(screen.getByText(de.start.endedEarly)).toBeInTheDocument();
+    expect(
+      screen.getByText(interpolate(de.source.changed, { moment: formatMoment(loaded_at) })),
+    ).toBeInTheDocument();
+
+    rendered.rerender(dialog({ state: 'finished' }));
+    expect(screen.queryByText(de.start.endedEarly)).not.toBeInTheDocument();
+    await screen.findByText(de.start.nothingFound);
+  });
+});
