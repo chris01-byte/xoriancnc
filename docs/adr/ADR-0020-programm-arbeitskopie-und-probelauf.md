@@ -1,7 +1,8 @@
 # ADR-0020: Arbeitskopie und expliziter Probelauf
 
 **Status:** angenommen; Probelauf seit 2026-12-23 gesperrt (`not_available`),
-Neubau mit LP-12 des [Lösungskonzepts](../loesungskonzept/loesungskonzept.md)
+Neubau mit LP-12 des [Lösungskonzepts](../loesungskonzept/loesungskonzept.md).
+Die alte Umsetzung ist mit ADR-0025 gelöscht
 
 **Datum:** 2026-07-11
 

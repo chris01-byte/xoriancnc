@@ -126,14 +126,10 @@ empfangene Nachricht den API-Vertrag verletzt:
 
 ## Kommandos und Programmlauf
 
-Der Service prüft jedes Kommando in seiner Zustandsmaschine und sendet die
-korrelierte Antwort auf derselben WebSocket-Verbindung. Kontinuierliches
-Joggen endet beim Verbindungsabbruch seines Clients oder nach dem
-Totmann-Timeout; dieser ist beim Start konfigurierbar (Standard eine Sekunde):
-
-```bash
-.venv/bin/python -m xoriand --profile profiles/sim.toml --jog-timeout-seconds 1
-```
+Der Service reicht jedes Kommando an den Maschinenprozess weiter, den einzigen, der
+mit LinuxCNC spricht. Dieser prüft es gegen das, was die Maschine gerade tut, führt es
+aus und antwortet auf derselben WebSocket-Verbindung. Ein gehaltener Jog endet beim
+Loslassen, beim Ende der Verbindung und spätestens 0,5 s nach der letzten Erneuerung.
 
 Für die manuelle Simulator-Abnahme steht ein CLI zur Verfügung. Die Reihenfolge
 ist: einschalten, Referenzfahrt abwarten, dann verfahren oder MDI verwenden.
@@ -167,16 +163,11 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 | Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket, absichtlich eingebaute Fehler | grün |
 | Oberfläche und Shell-Skripte | Typen, Stil, Tests, Produktions-Build | grün |
 | LinuxCNC, Umgebung und Modelle | alle Tests auf Ubuntu 26.04, Prüfstand sowie Taster- und Kartenmodell am echten LinuxCNC | grün |
-| LinuxCNC, Steuerung | der Service am echten LinuxCNC: Starts, Ausfälle, Freigabekette, Meilensteine | grün |
-| LinuxCNC, noch rot | nur die beiden Tests, die ein späteres Paket behebt | **rot bis LP-6** |
+| LinuxCNC, Start und Ausfälle | der Service am echten LinuxCNC: Starts, Freigabekette, Ausfall jedes einzelnen Teils | grün |
+| LinuxCNC, Bewegung | Status gegen die wirkliche Achslage, Totmann, Stopp-Leiter, Referenz, Meilensteine | grün |
 
-In den LinuxCNC-Aufträgen darf kein Test fehlen oder übersprungen sein. Rot sein
-dürfen nur diese beiden. Ihre Ursachen sind bekannt:
-
-| Test | Ursache | Grün mit |
-|---|---|---|
-| Meilenstein 4 | falsch gemeldeter Programmzustand (B-14) | LP-3 |
-| Meilenstein 5 | nicht erkannter Werkzeugwechsel (B-15) | LP-6 |
+In den LinuxCNC-Aufträgen darf kein Test fehlen oder übersprungen sein. Seit LP-3 ist
+keiner mehr bekannt rot.
 
 Die Integrationstests in „Umgebung und Modelle" benutzen LinuxCNC ohne den
 Service. Scheitern sie, liegt es an der Umgebung, nicht am Service.
@@ -203,7 +194,7 @@ Machine-Service benötigt, eingerichtet wie im
 Simulator-Service aus dem Repository-Wurzelverzeichnis:
 
 ```bash
-.venv/bin/python -m xoriand --profile profiles/sim.toml --jog-timeout-seconds 1
+.venv/bin/python -m xoriand --profile profiles/sim.toml
 ```
 
 In Terminal 2 startet Vite die UI. Der Entwicklungsserver leitet `/ws`
@@ -219,10 +210,9 @@ beide Dateien erneuern.
 
 Für einen Service auf einem anderen Host können `VITE_SERVICE_WS_URL` und
 `VITE_SERVICE_HTTP_URL` auf vollständige `ws://`/`wss://` beziehungsweise
-`http://`/`https://`-Adressen gesetzt werden. Ein gehaltener Jog wird
-standardmäßig alle 250 ms erneuert; der Service-Totmann-Timeout muss daher
-länger als dieses Intervall bleiben. Nach einem Verbindungsverlust wird kein
-Jog automatisch wieder aufgenommen.
+`http://`/`https://`-Adressen gesetzt werden. Einen gehaltenen Jog erneuert die
+Oberfläche alle 150 ms. Bleibt das 0,5 s aus, hält der Maschinenprozess die Achse an.
+Danach fährt sie erst nach einem neuen Druck, nie von selbst.
 
 Die UI-Prüfungen laufen ohne Service mit einem WebSocket-Fake:
 

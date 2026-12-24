@@ -21,6 +21,7 @@ if str(SERVICE_SOURCE) not in sys.path:
     sys.path.insert(0, str(SERVICE_SOURCE))
 
 from api.schemas import ApiSchemaValidator, SchemaValidationError  # noqa: E402
+from core.state_machine import COORDINATE_SYSTEMS  # noqa: E402
 
 
 async def send(url: str, command: dict[str, object]) -> int:
@@ -92,12 +93,7 @@ def _parser() -> argparse.ArgumentParser:
     axis_home = _action_parser(subparsers, "axis.home")
     axis_home.add_argument("axis", choices=("x", "y", "z", "all"))
 
-    jog_start = _action_parser(subparsers, "jog.start")
-    _add_jog_start_arguments(jog_start)
-
-    jog_stop = _action_parser(subparsers, "jog.stop")
-    jog_stop.add_argument("axis", choices=("x", "y", "z"))
-
+    # Kein jog.start: Ein gehaltener Jog braucht eine Verbindung, die ihn erneuert.
     jog_increment = _action_parser(subparsers, "jog.increment")
     jog_increment.add_argument("axis", choices=("x", "y", "z"))
     jog_increment.add_argument("direction", choices=("plus", "minus"))
@@ -105,7 +101,7 @@ def _parser() -> argparse.ArgumentParser:
     jog_increment.add_argument("velocity_mm_min", type=_positive_float)
 
     wcs_active = _action_parser(subparsers, "wcs.set_active")
-    wcs_active.add_argument("wcs", choices=("g54", "g55", "g56", "g57", "g58", "g59"))
+    wcs_active.add_argument("wcs", choices=COORDINATE_SYSTEMS)
 
     wcs_zero = _action_parser(subparsers, "wcs.zero_axis")
     wcs_zero.add_argument("axis", choices=("x", "y", "z"))
@@ -126,26 +122,12 @@ def _action_parser(
     return subparsers.add_parser(action, help=f"Send {action}")
 
 
-def _add_jog_start_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("axis", choices=("x", "y", "z"))
-    parser.add_argument("direction", choices=("plus", "minus"))
-    parser.add_argument("velocity_mm_min", type=_positive_float)
-
-
 def _command_from_arguments(arguments: argparse.Namespace) -> dict[str, object]:
     action = arguments.action
     params: dict[str, object]
-    if action in {"machine.enable", "machine.disable"}:
+    if action in {"machine.enable", "machine.disable", "control.restart"}:
         params = {}
     elif action == "axis.home":
-        params = {"axis": arguments.axis}
-    elif action == "jog.start":
-        params = {
-            "axis": arguments.axis,
-            "direction": arguments.direction,
-            "velocity_mm_min": arguments.velocity_mm_min,
-        }
-    elif action == "jog.stop":
         params = {"axis": arguments.axis}
     elif action == "jog.increment":
         params = {

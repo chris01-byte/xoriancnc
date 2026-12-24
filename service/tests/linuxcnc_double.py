@@ -15,7 +15,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 INI = "/run/20261223-140211/xoriancnc.ini"
-BRAKING_SECONDS = 0.08
+# Wie im Simulatorprofil. Aus 25 mm/s bremst eine Achse also in 0,083 s.
+ACCELERATIONS = (300.0, 300.0, 200.0)
 # So lange liest der Interpreter nach einem Einzelschritt, bevor eine Bewegung ansteht.
 READING_SECONDS = 0.03
 
@@ -80,10 +81,16 @@ class _Travel:
 class Joint:
     """Ein Gelenk mit gleichförmiger Bewegung und kurzer Bremszeit."""
 
+    acceleration: float
     position: float = 0.0
     homed: bool = False
     homing: bool = False
     travel: _Travel | None = None
+
+    def brake(self, now: float) -> None:
+        """Beginne zu bremsen. Wer schon bremst, hält dadurch nicht später."""
+        if self.travel is not None and self.travel.brakes_until is None:
+            self.travel.brakes_until = now + self.travel.speed / self.acceleration
 
     @property
     def velocity(self) -> float:
@@ -135,7 +142,7 @@ class LinuxCncDouble:
         self.task_mode = self.MODE_MANUAL
         self.motion_mode = self.TRAJ_MODE_FREE
         self.joints = 3
-        self.axes = [Joint(), Joint(), Joint()]
+        self.axes = [Joint(acceleration) for acceleration in ACCELERATIONS]
         self.volatile_home = True
         self.file = ""
         self.motion_line = 0
@@ -333,8 +340,8 @@ class LinuxCncDouble:
                 axis.homing = False
                 self._homing_until.pop(index, None)
                 axis.travel = None
-            elif axis.travel is not None and axis.travel.brakes_until is None:
-                axis.travel.brakes_until = now + BRAKING_SECONDS
+            else:
+                axis.brake(now)
         self._blocks.clear()
         self._block_until, self._mdi_moving = None, False
         self._interp, self.task_paused = self.INTERP_IDLE, 0
@@ -439,8 +446,7 @@ class CommandDouble:
         machine = self.machine
         axis, (lowest, highest) = machine.axes[index], machine.limits[index]
         if kind == machine.JOG_STOP:
-            if axis.travel is not None and axis.travel.brakes_until is None:
-                axis.travel.brakes_until = machine._clock() + BRAKING_SECONDS
+            axis.brake(machine._clock())
             return
         speed = values[0]
         if kind == machine.JOG_CONTINUOUS:
@@ -496,8 +502,7 @@ class CommandDouble:
     def _hold(self) -> None:
         # Beim Weiterfahren beginnt der Satz mit dem Rest seines Weges.
         machine = self.machine
-        if machine.axes[0].travel is not None:
-            machine.axes[0].travel.brakes_until = machine._clock() + BRAKING_SECONDS
+        machine.axes[0].brake(machine._clock())
 
     def _open(self, *, stepping: bool) -> None:
         machine = self.machine

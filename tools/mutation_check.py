@@ -40,17 +40,37 @@ TEST_TIMEOUT_SECONDS = 90
 COMMANDS = "core/commands.py"
 SIMULATOR = "core/simulator.py"
 CONFIGURATION = "core/configuration.py"
-PROBE = "core/probe.py"
 STATE_MACHINE = "core/state_machine.py"
 STATUS_STREAM = "api/status_stream.py"
 ACCESS = "api/access.py"
 PROFILE = "config/profile.py"
 PROCESS = "core/machine/process.py"
+OPERATIONS = "core/machine/operations.py"
+JOGS = "core/machine/jogs.py"
+DRIVER = "core/machine/driver.py"
+ACTIVITY = "core/machine/activity.py"
+TOOL_CHANGE = "core/machine/tool_change.py"
+READINGS = "core/machine/readings.py"
+PREVIEW = "core/preview.py"
 RELEASE_CHAIN = "core/machine/release_chain.py"
 CONTROL = "core/machine/control.py"
 APP = "xoriand/app.py"
 PROFILE_MANAGER = "core/profile_manager.py"
 OPERATION_LOG = "core/operation_log.py"
+
+# Womit ein Durchlauf beginnt, wenn die passende Testdatei nicht heißt wie das Modul.
+FIRST_TESTS = {
+    PROCESS: ("test_machine_process.py", "test_operations.py"),
+    JOGS: ("test_operations.py",),
+    DRIVER: ("test_operations.py",),
+    TOOL_CHANGE: ("test_operations.py",),
+    SIMULATOR: ("test_simulator_runtime.py",),
+    CONFIGURATION: ("test_simulator_configuration.py",),
+    RELEASE_CHAIN: ("test_simulator_configuration.py",),
+    STATE_MACHINE: ("test_state_machine.py", "test_unavailable_functions.py"),
+    STATUS_STREAM: ("test_command_stream.py", "test_status_stream.py"),
+    COMMANDS: ("test_commands.py", "test_tool_table.py", "test_program_comfort.py"),
+}
 
 
 @dataclass(frozen=True)
@@ -78,48 +98,6 @@ FAULTS: tuple[Mutation, ...] = (
         STATE_MACHINE,
         '= ("dry_run", "probe")\n',
         '= ("dry_run",)\n',
-    ),
-    Mutation(
-        "Ausschalten sendet kein disable",
-        COMMANDS,
-        "            self._control.disable()\n",
-        "            pass\n",
-    ),
-    Mutation(
-        "Totmann-Zeitablauf stoppt nicht",
-        COMMANDS,
-        "        await self._stop_axes((axis,), cancel_timeout=False, suppress_errors=True)\n",
-        "        pass\n",
-    ),
-    Mutation(
-        "Verbindungsverlust stoppt Jog nicht",
-        COMMANDS,
-        "        await self._stop_axes(owned_axes, suppress_errors=True)\n",
-        "        pass\n",
-    ),
-    Mutation(
-        "Ausschalten bricht Bewegungen nicht ab",
-        PROCESS,
-        "            self._command.abort()\n        # SAFETY: Brake first.",
-        "            pass\n        # SAFETY: Brake first.",
-    ),
-    Mutation(
-        "Ausschalten schneidet die Bremsrampe ab",
-        PROCESS,
-        "        yield from self._wait_at_most(self._stands_still, _BRAKE_BEFORE_OFF_SECONDS)\n",
-        "        yield\n",
-    ),
-    Mutation(
-        "Ausschalten wartet beliebig lange auf den Stillstand",
-        PROCESS,
-        "_BRAKE_BEFORE_OFF_SECONDS = 0.5\n",
-        "_BRAKE_BEFORE_OFF_SECONDS = 1e9\n",
-    ),
-    Mutation(
-        "Ignoriert LinuxCNC das Ausschalten, bleibt die Freigabe",
-        PROCESS,
-        "            raise ControlFailedError(fault)\n        self._respond(identifier, None)\n",
-        "            raise _SequenceError(fault)\n        self._respond(identifier, None)\n",
     ),
     Mutation(
         "Ein früherer Not-Aus beendet das nächste Einschalten",
@@ -158,47 +136,6 @@ FAULTS: tuple[Mutation, ...] = (
         "        if self._control.read_state() and action in STOPPING_ACTIONS:\n",
     ),
     Mutation(
-        "Ausschalten wartet auf den Antastzyklus",
-        COMMANDS,
-        "            self._control.disable()\n            self._forget_run()\n",
-        (
-            "            await self._abort_probe(suppress_errors=True)\n"
-            "            self._control.disable()\n"
-            "            self._forget_run()\n"
-        ),
-    ),
-    Mutation(
-        "Ausschalten ersetzt ein laufendes Einschalten nicht",
-        PROCESS,
-        "            self._sequence = self._disable(identifier)\n",
-        "            self._sequence = self._sequence or self._disable(identifier)\n",
-    ),
-    Mutation(
-        "Ausschalten gilt als erledigt, bevor es geschehen ist",
-        PROCESS,
-        "        if self._stat.task_state == self._linuxcnc.STATE_ON:\n            fault =",
-        "        if False:\n            fault =",
-    ),
-    Mutation(
-        "Ausschalten verfällt nach einem Hänger",
-        PROCESS,
-        '        elif name == "disable":\n',
-        '        elif name == "disable" and age < COMMAND_EXPIRES_AFTER_SECONDS:\n',
-    ),
-    Mutation(
-        "Abbruch und Ausschalten in einem Takt",
-        PROCESS,
-        "        yield from self._wait_at_most(self._stands_still, _BRAKE_BEFORE_OFF_SECONDS)\n",
-        "",
-    ),
-    Mutation(
-        "Ausfall und Ausschalten vergessen Programm und Jogs nicht",
-        COMMANDS,
-        "        self._program_run = None\n        self._pending_tool_change = None\n"
-        "        self._acknowledged_tool_change_number = None\n        for active_jog",
-        "        for active_jog",
-    ),
-    Mutation(
         "Nicht bemerkter Not-Aus bleibt unbemerkt",
         PROCESS,
         "        if now - self._estop_opened_at > _ESTOP_LIMIT_SECONDS:\n",
@@ -224,36 +161,10 @@ FAULTS: tuple[Mutation, ...] = (
         "        elif False:\n",
     ),
     Mutation(
-        "Abgebrochener Ablauf bleibt ohne Meldung",
-        PROCESS,
-        (
-            '            self._event("sequence_failed", '
-            'f"LinuxCNC hat ein Kommando nicht angenommen: {error}")\n'
-        ),
-        "",
-    ),
-    Mutation(
         "Jogs bremst die Freigabekette nicht",
         RELEASE_CHAIN,
         '("motion.feed-inhibit", "motion.jog-stop")',
         '("motion.feed-inhibit",)',
-    ),
-    Mutation(
-        "Verlorenes Kommando gilt als angenommen",
-        SIMULATOR,
-        "    if time.monotonic() - started > _COMMAND_LOST_AFTER_SECONDS:\n",
-        "    if False:\n",
-    ),
-    Mutation(
-        "Nach dem Ende gilt der alte Status weiter",
-        SIMULATOR,
-        (
-            "        self._stat = None\n"
-            "        self._command = None\n"
-            "        self._error_channel = None\n"
-            "        self._interface = None\n"
-        ),
-        "",
     ),
     Mutation(
         "Ende während des Starts verklemmt den Service",
@@ -268,122 +179,10 @@ FAULTS: tuple[Mutation, ...] = (
         "            process.kill()\n",
     ),
     Mutation(
-        "Jog: Geschwindigkeitsgrenze entfällt",
-        COMMANDS,
-        "    if velocity_mm_min > axis_profile.max_velocity_mm_min:\n",
-        "    if False:\n",
-    ),
-    Mutation(
-        "Schritt-Jog: Verfahrgrenze entfällt",
-        COMMANDS,
-        "    if not axis_profile.travel_min_mm <= target <= axis_profile.travel_max_mm:\n",
-        "    if False:\n",
-    ),
-    Mutation(
-        "Dauer-Jog: Endlage nicht geprüft",
-        COMMANDS,
-        '    if direction == "plus" and position >= axis_profile.travel_max_mm:\n',
-        "    if False:\n",
-    ),
-    Mutation(
         "Werkzeugwechsel: beliebige Ereignis-ID quittiert",
         COMMANDS,
         "if pending is None or pending.event_id != event_id:",
         "if pending is None:",
-    ),
-    Mutation(
-        "Beenden des Dienstes bricht Programm nicht ab",
-        COMMANDS,
-        (
-            "            self._control.program_stop()\n"
-            "        self._program_run = None\n"
-            "        self._pending_tool_change = None\n"
-            "        await self._abort_probe"
-        ),
-        (
-            "            pass\n"
-            "        self._program_run = None\n"
-            "        self._pending_tool_change = None\n"
-            "        await self._abort_probe"
-        ),
-    ),
-    Mutation(
-        "Während Antasten sind andere Kommandos erlaubt",
-        COMMANDS,
-        "        if self._active_probe is not None:\n",
-        "        if False:\n",
-    ),
-    Mutation(
-        "Fremder Client übernimmt laufenden Jog",
-        COMMANDS,
-        "            if active_jog is not None and active_jog.owner != client_id:\n",
-        "            if False:\n",
-    ),
-    Mutation(
-        "Laufende Programmdatei darf ersetzt werden",
-        COMMANDS,
-        '        if state.program_state in {"running", "paused", "tool_change"} or state.busy:\n',
-        "        if False:\n",
-    ),
-    Mutation(
-        "Antasten startet trotz aktivem Taster (Kommando)",
-        COMMANDS,
-        "            if control.probe_signal_active():\n",
-        "            if False:\n",
-    ),
-    Mutation(
-        "program.stop bricht Antasten nicht ab",
-        COMMANDS,
-        (
-            "            self._acknowledged_tool_change_number = None\n"
-            "            await self._abort_probe(suppress_errors=True)\n"
-        ),
-        "            self._acknowledged_tool_change_number = None\n",
-    ),
-    Mutation(
-        "Stopp sendet kein abort an LinuxCNC",
-        SIMULATOR,
-        '        _call_command(command, "abort")\n',
-        "        pass\n",
-    ),
-    Mutation(
-        "Probelauf: Spindelsperre bleibt offen",
-        SIMULATOR,
-        "        self._set_dry_run_spindle_gate(enabled=not dry_run)\n",
-        "        self._set_dry_run_spindle_gate(enabled=True)\n",
-        gap="LP-3",
-    ),
-    Mutation(
-        "Probelauf: Sperre nach Anhebung nicht geschlossen",
-        SIMULATOR,
-        "            self._set_dry_run_spindle_gate(enabled=False)\n",
-        "",
-        gap="LP-3",
-    ),
-    Mutation(
-        "Abheben fährt INS Werkstück",
-        SIMULATOR,
-        (
-            '        signed_distance = -distance_mm if direction == "plus" else distance_mm\n'
-            "        # SAFETY: Retract"
-        ),
-        (
-            '        signed_distance = distance_mm if direction == "plus" else -distance_mm\n'
-            "        # SAFETY: Retract"
-        ),
-    ),
-    Mutation(
-        "Suchfahrt in Gegenrichtung",
-        SIMULATOR,
-        (
-            '        signed_distance = distance_mm if direction == "plus" else -distance_mm\n'
-            "        # SAFETY: Direction"
-        ),
-        (
-            '        signed_distance = -distance_mm if direction == "plus" else distance_mm\n'
-            "        # SAFETY: Direction"
-        ),
-        gap="LP-11",
     ),
     Mutation(
         "Referenzfahrt in Gegenrichtung",
@@ -416,135 +215,6 @@ FAULTS: tuple[Mutation, ...] = (
             '                "MIN_LIMIT = -99999",\n'
             '                "MAX_LIMIT = 99999",'
         ),
-    ),
-    Mutation(
-        "Jog 60-mal zu schnell",
-        SIMULATOR,
-        "    velocity_mm_s = velocity_mm_min / 60.0\n",
-        "    velocity_mm_s = velocity_mm_min\n",
-    ),
-    Mutation(
-        "Ausschalten sendet kein STATE_OFF",
-        PROCESS,
-        (
-            "            self._command.state(self._linuxcnc.STATE_OFF)\n"
-            "        yield from self._wait_at_most("
-            "lambda: self._stat.task_state != self._linuxcnc.STATE_ON, 1.0)\n"
-        ),
-        (
-            "            pass\n"
-            "        yield from self._wait_at_most("
-            "lambda: self._stat.task_state != self._linuxcnc.STATE_ON, 1.0)\n"
-        ),
-    ),
-    Mutation(
-        "busy meldet immer Leerlauf",
-        SIMULATOR,
-        "    return interpreter_state in busy_states\n",
-        "    return False\n",
-    ),
-    Mutation(
-        "Not-Aus-Zustand wird als 'aus' angezeigt",
-        SIMULATOR,
-        '        return "estop"\n',
-        '        return "off"\n',
-    ),
-    Mutation(
-        "M6-Wartezustand nie erkannt",
-        SIMULATOR,
-        "        if not waiting or requested_tool <= 0:\n",
-        "        if True:\n",
-        gap="LP-6",
-    ),
-    Mutation(
-        "Kante: Tastradius mit falschem Vorzeichen",
-        PROBE,
-        "            surface = contact_position + _direction_sign(direction) * radius\n",
-        "            surface = contact_position - _direction_sign(direction) * radius\n",
-    ),
-    Mutation(
-        "Ecke: Y-Radius mit falschem Vorzeichen",
-        PROBE,
-        '"y": y_contact + _direction_sign(y_direction) * radius',
-        '"y": y_contact - _direction_sign(y_direction) * radius',
-        occurrences=2,
-    ),
-    Mutation(
-        "Abbruch des Antastens hebt nicht ab",
-        PROBE,
-        "        control.probe_retract(*retract, profile.retract_distance_mm)\n",
-        "        pass\n",
-    ),
-    Mutation(
-        "Endschalter im Antastzyklus ignoriert",
-        PROBE,
-        "    if control.probe_limit_active():\n",
-        "    if False:\n",
-        occurrences=4,
-    ),
-    Mutation(
-        "Feinantasten entfällt (schneller Wert zählt)",
-        PROBE,
-        "    return fine\n",
-        "    return fast\n",
-    ),
-    Mutation(
-        "jog.start ohne Referenz erlaubt",
-        STATE_MACHINE,
-        (
-            '    "jog.start": CommandRule(\n'
-            "        requires_enabled=True,\n"
-            "        requires_homed=True,"
-        ),
-        (
-            '    "jog.start": CommandRule(\n'
-            "        requires_enabled=True,\n"
-            "        requires_homed=False,"
-        ),
-    ),
-    Mutation(
-        "probe.corner ohne Referenz erlaubt",
-        STATE_MACHINE,
-        (
-            '    "probe.corner": CommandRule(\n'
-            "        requires_enabled=True,\n"
-            "        requires_homed=True,"
-        ),
-        (
-            '    "probe.corner": CommandRule(\n'
-            "        requires_enabled=True,\n"
-            "        requires_homed=False,"
-        ),
-    ),
-    Mutation(
-        "probe.apply bei laufender Bewegung erlaubt",
-        STATE_MACHINE,
-        (
-            '    "probe.apply": CommandRule(\n'
-            "        requires_enabled=True,\n"
-            "        requires_homed=True,\n"
-            '        allowed_modes=frozenset({"manual", "mdi"}),\n'
-            "        requires_idle=True,"
-        ),
-        (
-            '    "probe.apply": CommandRule(\n'
-            "        requires_enabled=True,\n"
-            "        requires_homed=True,\n"
-            '        allowed_modes=frozenset({"manual", "mdi"}),\n'
-            "        requires_idle=False,"
-        ),
-    ),
-    Mutation(
-        "program.resume im Not-Aus/aus erlaubt",
-        STATE_MACHINE,
-        ('    "program.resume": CommandRule(\n        requires_enabled=True,'),
-        ('    "program.resume": CommandRule(\n        requires_enabled=False,'),
-    ),
-    Mutation(
-        "Beobachter darf bedienen",
-        STATUS_STREAM,
-        '                if session.role != "operator":\n',
-        "                if False:\n",
     ),
     Mutation(
         "Verbindungsende wird dem Kern nicht gemeldet",
@@ -601,53 +271,10 @@ FAULTS: tuple[Mutation, ...] = (
         ('            "schaltet nicht ab ohne Lebenszeichen",\n        ) if False else None\n'),
     ),
     Mutation(
-        "Verspätetes Kommando wird noch ausgeführt",
-        PROCESS,
-        "        elif age > COMMAND_EXPIRES_AFTER_SECONDS:\n",
-        "        elif False:\n",
-    ),
-    Mutation(
         "Verspäteter Takt wird sofort nachgeholt",
         PROCESS,
         "now + _MINIMUM_PAUSE_SECONDS)",
         "now)",
-    ),
-    Mutation(
-        "Freigegebene Kette wird entschärft",
-        PROCESS,
-        "        if not self._chain.released:\n",
-        "        if True:\n",
-    ),
-    Mutation(
-        "Einschalten wartet nicht auf die Freigabekette",
-        PROCESS,
-        (
-            "            yield from self._wait_for(\n"
-            "                lambda: self._chain.released, 0.5, "
-            '"Die Freigabekette gibt die Maschine nicht frei."\n'
-            "            )\n"
-        ),
-        "            yield\n",
-    ),
-    Mutation(
-        "Ende des Service bricht die Bewegung nicht ab",
-        PROCESS,
-        "            self._command.abort()\n        yield from",
-        "            pass\n        yield from",
-    ),
-    Mutation(
-        "Ende des Service schaltet nicht aus",
-        PROCESS,
-        (
-            "            self._command.state(self._linuxcnc.STATE_OFF)\n"
-            "        yield from self._wait_at_most("
-            "lambda: self._stat.task_state != self._linuxcnc.STATE_ON, 0.5)\n"
-        ),
-        (
-            "            pass\n"
-            "        yield from self._wait_at_most("
-            "lambda: self._stat.task_state != self._linuxcnc.STATE_ON, 0.5)\n"
-        ),
     ),
     Mutation(
         "Ohne Service läuft der Maschinenprozess weiter, wenn das Abschalten scheitert",
@@ -722,28 +349,10 @@ FAULTS: tuple[Mutation, ...] = (
         ),
     ),
     Mutation(
-        "Kommando gilt trotz ausgefallener Steuerung als angenommen",
-        STATE_MACHINE,
-        '    if control == "connected" or action in ACTIONS_WITHOUT_CONTROL:\n',
-        "    if True:\n",
-    ),
-    Mutation(
         "Neustart unterbricht eine laufende Steuerung",
         STATE_MACHINE,
         '    if control == "failed":\n        return None\n',
         "    if True:\n        return None\n",
-    ),
-    Mutation(
-        "Status einer toten Instanz gilt als aktuell",
-        SIMULATOR,
-        "        if not self._connected or interface is None or stat is None:\n",
-        "        if interface is None or stat is None:\n",
-    ),
-    Mutation(
-        "Kommando geht an ein ausgefallenes LinuxCNC",
-        SIMULATOR,
-        "        if not self._connected or interface is None or command is None:\n",
-        "        if interface is None or command is None:\n",
     ),
     Mutation(
         "LinuxCNC startet, bevor der Port sicher ist",
@@ -756,12 +365,6 @@ FAULTS: tuple[Mutation, ...] = (
         APP,
         '        self._set_activation(name, "starting")\n',
         '        on_ready()\n        self._set_activation(name, "starting")\n',
-    ),
-    Mutation(
-        "Profilwechsel bei eingeschalteter Maschine erlaubt",
-        APP,
-        '    if snapshot.get("machine_state") == "on":\n',
-        "    if False:\n",
     ),
     Mutation(
         "Beenden wartet erst auf jeden Client",
@@ -820,24 +423,574 @@ FAULTS: tuple[Mutation, ...] = (
         '        is_ready = link["service"] == "connected" and link["linuxcnc"] == "connected"\n',
         "        is_ready = True\n",
     ),
+    # ---- LP-3: Zustand, Kommandos, Totmann, Stopp-Leiter
+    Mutation(
+        "Joggen ohne Referenz erlaubt",
+        STATE_MACHINE,
+        '"jog.start": CommandRule(frozenset({"idle", "jogging"}), requires_homed=True)',
+        '"jog.start": CommandRule(frozenset({"idle", "jogging"}))',
+    ),
+    Mutation(
+        "Zweite Referenzfahrt während der ersten erlaubt",
+        STATE_MACHINE,
+        '"axis.home": CommandRule(_IDLE),',
+        '"axis.home": CommandRule(_POWERED),',
+    ),
+    Mutation(
+        "Eine referenzierte Achse genügt",
+        STATE_MACHINE,
+        "return all(bool(self.homed",
+        "return any(bool(self.homed",
+    ),
+    Mutation(
+        "Zwei Vorgänge gleichzeitig erlaubt",
+        STATE_MACHINE,
+        "    if state.occupied and action not in _ALONGSIDE:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Programm fortsetzen im Not-Aus erlaubt",
+        STATE_MACHINE,
+        '"program.resume": CommandRule(frozenset({"program_paused"})),',
+        '"program.resume": CommandRule(_EVERY),',
+    ),
+    Mutation(
+        "Kommando gilt trotz startender Steuerung als angenommen",
+        STATE_MACHINE,
+        'return None if control == "connected" else',
+        'return None if control != "failed" else',
+    ),
+    Mutation(
+        "Bewegung zählt nicht als Tätigkeit",
+        ACTIVITY,
+        "and not (self.moving or self.homing or self.tool_change)",
+        "and not (self.homing or self.tool_change)",
+    ),
+    Mutation(
+        "Anstehende Bewegung zählt nicht als Tätigkeit",
+        ACTIVITY,
+        "            and self.queued == 0\n            and not (",
+        "            and not (",
+    ),
+    Mutation(
+        "Pause, während die Achse noch bremst",
+        ACTIVITY,
+        "        if self.moving:\n            return False\n",
+        "",
+    ),
+    Mutation(
+        "Warten auf die Spindel gilt als Pause",
+        ACTIVITY,
+        (
+            "            and self.in_position\n"
+            "            and self.queued == 0\n"
+            "        )\n"
+            "\n"
+            "    @property\n"
+            "    def all_homed"
+        ),
+        "        )\n\n    @property\n    def all_homed",
+    ),
+    Mutation(
+        "Gleich nach einem Einzelschritt gilt Pause",
+        ACTIVITY,
+        "        paused = held_ticks >= QUIET_TICKS and sequence is None\n",
+        "        paused = observation.held and sequence is None\n",
+    ),
+    Mutation(
+        "Zwischen zwei Referenzfahrten gilt bereit",
+        ACTIVITY,
+        '    if observation.homing or sequence == "axis.home":\n',
+        "    if observation.homing:\n",
+    ),
+    Mutation(
+        "Bereit trotz falscher Betriebsart",
+        ACTIVITY,
+        '        return self.mode == "manual" and (self.teleop or not self.all_homed)\n',
+        "        return True\n",
+    ),
+    Mutation(
+        "Not-Aus im Programm gilt als regulärer Abschluss",
+        ACTIVITY,
+        '        if observation.power != "on":\n            self.interrupt("failed")\n',
+        "",
+    ),
+    Mutation(
+        "Der letzte Grund für ein Programmende zählt",
+        ACTIVITY,
+        "        self._interrupted = self._interrupted or why\n",
+        "        self._interrupted = why\n",
+    ),
+    Mutation(
+        "Unbekannter Interpreterzustand gilt als fertig",
+        READINGS,
+        'if state == linuxcnc.INTERP_WAITING else "reading"',
+        'if state == linuxcnc.INTERP_WAITING else "idle"',
+    ),
+    Mutation(
+        "Not-Aus-Zustand wird als „aus“ angezeigt",
+        READINGS,
+        '        return "estop"\n',
+        '        return "off"\n',
+    ),
+    Mutation(
+        "Stopp bricht nicht ab",
+        OPERATIONS,
+        '            driver.send("abort")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Ein gescheiterter Abbruch beendet das Stoppen",
+        OPERATIONS,
+        '        with suppress(driver.linuxcnc.error):\n            driver.send("abort")\n',
+        '        driver.send("abort")\n',
+    ),
+    Mutation(
+        "Wirkungsloser Abbruch führt nicht zum Ausschalten",
+        OPERATIONS,
+        "        if not self._at_rest() and not switch_off:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Stopp wartet beliebig lange auf den Stillstand",
+        OPERATIONS,
+        "_ABORT_MARGIN_SECONDS = 0.35\n",
+        "_ABORT_MARGIN_SECONDS = 1e9\n",
+    ),
+    Mutation(
+        "Ausschalten schneidet die Bremsrampe ab",
+        OPERATIONS,
+        "        yield from driver.wait_at_most(self._at_rest, patience)\n",
+        "        yield\n",
+    ),
+    Mutation(
+        "Ausschalten sendet kein STATE_OFF",
+        OPERATIONS,
+        '            driver.send("state", driver.linuxcnc.STATE_OFF)\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Ignoriert LinuxCNC das Ausschalten, bleibt die Freigabe",
+        OPERATIONS,
+        '            raise ControlFailedError("LinuxCNC hat die Maschine nicht ausgeschaltet.")\n',
+        "            return\n",
+    ),
+    Mutation(
+        "Stehende Achsen genügen als Stillstand",
+        OPERATIONS,
+        "        return not self._driver.powered or self._driver.quiet_ticks > 0\n",
+        "        return not self._driver.now.moving\n",
+    ),
+    Mutation(
+        "Wiederholtes Stoppen beginnt die Leiter von vorn",
+        OPERATIONS,
+        "        if running is not None and name in _ALREADY_COVERED_BY.get(running.name, ()):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ausschalten ersetzt ein laufendes Einschalten nicht",
+        OPERATIONS,
+        "            operation.steps.close()\n            for command_id in operation.waiting:\n",
+        (
+            "            self._operation = operation\n"
+            "            for command_id in operation.waiting:\n"
+        ),
+    ),
+    Mutation(
+        "Gescheiterter Vorgang lässt die Maschine weiterfahren",
+        OPERATIONS,
+        "            yield from self._halt()\n        if fault is not None or not keeps_running:\n",
+        "        if fault is not None or not keeps_running:\n",
+    ),
+    Mutation(
+        "Verspätetes Kommando wird noch ausgeführt",
+        OPERATIONS,
+        "            if age > COMMAND_EXPIRES_AFTER_SECONDS:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Stopp verfällt nach einem Hänger",
+        OPERATIONS,
+        "        elif name not in STOPPING_ACTIONS:\n",
+        "        else:\n",
+    ),
+    Mutation(
+        "Alte Referenz gilt nach dem Einschalten weiter",
+        OPERATIONS,
+        "        if any(driver.now.homed):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Referenz gilt auch ohne Strom",
+        OPERATIONS,
+        "            axis: self._driver.powered and homed\n",
+        "            axis: homed\n",
+    ),
+    Mutation(
+        "Freigegebene Kette wird entschärft",
+        OPERATIONS,
+        "        if not chain.released:\n            # SAFETY: Only a chain",
+        "        if True:\n            # SAFETY: Only a chain",
+    ),
+    Mutation(
+        "Einschalten wartet nicht auf die Freigabekette",
+        OPERATIONS,
+        '                lambda: chain.released, 0.5, "Die Freigabekette',
+        '                lambda: True, 0.5, "Die Freigabekette',
+    ),
+    Mutation(
+        "Als gescheitert gemeldetes Einschalten wirkt später doch",
+        OPERATIONS,
+        '        driver.send("state", linuxcnc.STATE_OFF)\n        if in_estop:\n',
+        "        if in_estop:\n",
+    ),
+    Mutation(
+        "Referenzfahrt gilt nach der ersten Achse als beendet",
+        OPERATIONS,
+        (
+            "        while driver.now.homing or not all(driver.now.homed[joint] "
+            "for joint in joints):\n"
+        ),
+        "        while driver.now.homing:\n",
+    ),
+    Mutation(
+        "Schritt fährt in die Gegenrichtung",
+        OPERATIONS,
+        "False, index, velocity, distance_mm)\n",
+        "False, index, velocity, _signed(direction, distance_mm))\n",
+    ),
+    Mutation(
+        "Verworfener Schritt bleibt unbemerkt",
+        OPERATIONS,
+        "_TOLERANCE_MM = 0.001\n",
+        "_TOLERANCE_MM = 1e9\n",
+    ),
+    Mutation(
+        "Jog 60-mal zu schnell",
+        OPERATIONS,
+        'params["velocity_mm_min"] / 60.0)\n',
+        'params["velocity_mm_min"])\n',
+    ),
+    Mutation(
+        "Schritt 60-mal zu schnell",
+        OPERATIONS,
+        "_signed(direction, velocity_mm_min / 60.0)",
+        "_signed(direction, velocity_mm_min)",
+    ),
+    Mutation(
+        "Vorgang läuft nach dem Not-Aus weiter",
+        OPERATIONS,
+        "            if operation.needs_power and not self._driver.powered:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Fehler im Programm gilt als regulärer Abschluss",
+        OPERATIONS,
+        '            if self._driver.errors:\n                self._run.interrupt("failed")\n',
+        "",
+    ),
+    Mutation(
+        "Nach dem Programm bleibt der Auto-Modus",
+        OPERATIONS,
+        '                yield from driver.switch_mode("manual")\n',
+        "",
+    ),
+    Mutation(
+        "Jog ohne Stillstand bleibt unbeachtet",
+        OPERATIONS,
+        "        if disobedient is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Verweigerte Werkzeugbestätigung bleibt unbeachtet",
+        OPERATIONS,
+        "            if not taken:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Totmann löst nie aus",
+        JOGS,
+        "                if now >= jog.expires_at:\n",
+        "                if False:\n",
+    ),
+    Mutation(
+        "Totmann mit fünf Sekunden Frist",
+        JOGS,
+        "JOG_LEASE_SECONDS = 0.5\n",
+        "JOG_LEASE_SECONDS = 5.0\n",
+    ),
+    Mutation(
+        "Frist des Totmanns läuft ab der Ankunft",
+        JOGS,
+        "        jog.expires_at = max(jog.expires_at, sent_at + JOG_LEASE_SECONDS)\n",
+        "        jog.expires_at = self._driver.clock() + JOG_LEASE_SECONDS\n",
+    ),
+    Mutation(
+        "Erneuerung belebt einen angehaltenen Jog",
+        JOGS,
+        (
+            "        if jog is None or jog.stands_by is not None or jog.owner != owner:\n"
+            '            return "jog_ended"\n'
+        ),
+        (
+            "        if jog is None or jog.owner != owner:\n"
+            '            return "jog_ended"\n'
+            "        jog.stands_by = None\n"
+        ),
+    ),
+    Mutation(
+        "Fremder Client erneuert einen Jog",
+        JOGS,
+        " or jog.owner != owner:\n",
+        ":\n",
+    ),
+    Mutation(
+        "Fremder Client joggt eine weitere Achse",
+        JOGS,
+        "        if any(jog.owner != owner for jog in self._jogs.values()):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Bremsen eines Jogs wird nicht überwacht",
+        JOGS,
+        "            elif now > jog.stands_by:\n",
+        "            elif False:\n",
+    ),
+    Mutation(
+        "Gescheiterter Jog-Stopp beendet die Aufsicht",
+        JOGS,
+        "        with suppress(self._driver.linuxcnc.error):\n            self._driver.send(",
+        "        if True:\n            self._driver.send(",
+    ),
+    Mutation(
+        "Gescheiterter Jog-Beginn wird nicht angehalten",
+        JOGS,
+        "            self._end(axis, jog)\n            raise\n",
+        "            raise\n",
+    ),
+    Mutation(
+        "Jog überdauert den Not-Aus",
+        JOGS,
+        "            if not self._driver.powered:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Ruhe vor einem Kommando zählt danach weiter",
+        DRIVER,
+        "        self.quiet_ticks = self.held_ticks = 0\n        getattr",
+        "        getattr",
+    ),
+    Mutation(
+        "Meldungen von LinuxCNC werden nicht abgeholt",
+        DRIVER,
+        "_MESSAGES_PER_TICK = 20\n",
+        "_MESSAGES_PER_TICK = 0\n",
+    ),
+    Mutation(
+        "Hinweistext im Programm gilt als Störung",
+        DRIVER,
+        "            (self.errors if is_error else notes).append(text)\n",
+        "            self.errors.append(text)\n",
+    ),
+    Mutation(
+        "Schnelle Achse bekommt keine Zeit zum Bremsen",
+        DRIVER,
+        "        times = [v / a for v, a in",
+        "        times = [0.0 for v, a in",
+    ),
+    Mutation(
+        "Werkzeugbestätigung bleibt stehen",
+        TOOL_CHANGE,
+        "        self._confirmation = None\n        self._changer.confirm_tool(False)\n",
+        "        self._confirmation = None\n",
+    ),
+    Mutation(
+        "Verspätete Werkzeugbestätigung gilt",
+        TOOL_CHANGE,
+        " or request != self._request:\n",
+        ":\n",
+    ),
+    Mutation(
+        "Viele Kommandos verlängern den Takt ohne Grenze",
+        PROCESS,
+        "            if self._clock() >= until:\n                if not any(",
+        "            if False:\n                if not any(",
+    ),
+    Mutation(
+        "Stopp wartet hinter anderen Kommandos",
+        PROCESS,
+        (
+            '                if not any(command["name"] in STOPPING_ACTIONS for '
+            "command in self._inbox):\n"
+        ),
+        "                if True:\n",
+    ),
+    Mutation(
+        "Ende des Service hält die Maschine nicht an",
+        PROCESS,
+        "            self._operations.shut_down()\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Wartende Kommandos erfahren nichts vom Ausfall",
+        CONTROL,
+        "            self._refuse_waiting()\n",
+        "",
+    ),
+    Mutation(
+        "Status einer ausgefallenen Steuerung gilt als aktuell",
+        CONTROL,
+        '            return self._status if self._state == "connected" else None\n',
+        "            return self._status\n",
+    ),
+    Mutation(
+        "Kommando geht an eine ausgefallene Steuerung",
+        CONTROL,
+        '            if self._state != "connected" or channel is None:\n',
+        "            if channel is None:\n",
+    ),
+    Mutation(
+        "Ausschalten hält nur an",
+        COMMANDS,
+        '"machine.disable" if action == "machine.disable" else "program.stop"',
+        '"program.stop"',
+    ),
+    Mutation(
+        "Stopp verlangt einen lesbaren Zustand",
+        COMMANDS,
+        "        if action in STOPPING_ACTIONS:\n",
+        "        if self._control.read_state() and action in STOPPING_ACTIONS:\n",
+    ),
+    Mutation(
+        "Verbindungsverlust stoppt Jog nicht",
+        COMMANDS,
+        '            await self._send("jog.stop", {"owner": client_id})\n',
+        "            return\n",
+    ),
+    Mutation(
+        "Alle Verbindungen teilen sich ihre Jogs",
+        COMMANDS,
+        '            await self._send(action, {**params, "owner": client_id})\n',
+        '            await self._send(action, {**params, "owner": "ui"})\n',
+    ),
+    Mutation(
+        "Jog: Geschwindigkeitsgrenze entfällt",
+        COMMANDS,
+        "        if velocity_mm_min > limits.max_velocity_mm_min:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Schritt: Verfahrgrenze entfällt",
+        COMMANDS,
+        "        return None if room and inside else",
+        "        return None if room else",
+    ),
+    Mutation(
+        "Jog: Endlage nicht geprüft",
+        COMMANDS,
+        "        return None if room and inside else",
+        "        return None if inside else",
+    ),
+    Mutation(
+        "Ablehnung des Maschinenprozesses gilt als angenommen",
+        COMMANDS,
+        "        if result.reason is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ausbleibende Antwort gilt als angenommen",
+        COMMANDS,
+        (
+            '            raise ControlUnavailableError("Der Maschinenprozess hat '
+            'nicht geantwortet.") from error\n'
+        ),
+        "            return\n",
+    ),
+    Mutation(
+        "Abgelehnte Werkzeugtabelle bleibt im Laufordner",
+        COMMANDS,
+        "            self._control.write_tool_table(before)\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Laufende Programmdatei darf ersetzt werden",
+        COMMANDS,
+        (
+            "        if self._is_loaded(name) and "
+            'self._control.read_state().program_state == "active":\n'
+        ),
+        "        if False:\n",
+    ),
+    Mutation(
+        "Unbekanntes Werkzeug lässt das Programm hängen",
+        COMMANDS,
+        '            self._control.request("program.stop", {})\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Fremde Quittung bestätigt den Werkzeugwechsel",
+        COMMANDS,
+        "        if pending is None or pending.event_id != event_id:\n",
+        "        if pending is None:\n",
+    ),
+    Mutation(
+        "Ausfall im Programm bleibt ohne Programmende",
+        COMMANDS,
+        "            if self._running_program is not None:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Beobachter darf bedienen",
+        STATUS_STREAM,
+        '            if session.role != "operator":\n',
+        "            if False:\n",
+    ),
+    Mutation(
+        "Stopp wartet auf die Antwort des vorigen Kommandos",
+        STATUS_STREAM,
+        "                task.add_done_callback(session.commands.discard)\n",
+        (
+            "                task.add_done_callback(session.commands.discard)\n"
+            "                await task\n"
+        ),
+    ),
+    Mutation(
+        "Verbindungsende vergisst begonnene Kommandos",
+        STATUS_STREAM,
+        "                await asyncio.wait(session.commands)\n            self._sessions",
+        (
+            "                for task in session.commands:\n"
+            "                    task.cancel()\n"
+            "            self._sessions"
+        ),
+    ),
+    Mutation(
+        "Profilwechsel bei eingeschalteter Maschine erlaubt",
+        APP,
+        '    if snapshot["activity"] not in {"estop", "off", "failed"}:\n',
+        "    if False:\n",
+    ),
+    Mutation(
+        "Referenz überdauert das Ausschalten (INI)",
+        CONFIGURATION,
+        '                "VOLATILE_HOME = 1",\n',
+        '                "VOLATILE_HOME = 0",\n',
+    ),
+    Mutation(
+        "Der Simulator bestätigt Werkzeugwechsel selbst",
+        CONFIGURATION,
+        '            "unlinkp iocontrol.0.tool-changed",\n            *_tool',
+        "            *_tool",
+    ),
+    Mutation(
+        "Vorschau läuft ohne Werkzeugdaten von LinuxCNC",
+        PREVIEW,
+        "        self._map_tool_data()\n",
+        "",
+    ),
 )
 
 CORRECTIONS: tuple[Mutation, ...] = (
-    Mutation(
-        "Werkzeuglänge mit richtigem Vorzeichen",
-        PROBE,
-        "    return reference_height_mm - contact_z_mm\n",
-        "    return contact_z_mm - reference_height_mm\n",
-    ),
-    Mutation(
-        "Anhebung als gültige G-Code-Zeile",
-        SIMULATOR,
-        'self.mdi_execute(f"G91 G0 Z{number_text(z_lift_mm)} G90 M5")',
-        (
-            'for line in ("M5", f"G91 G0 Z{number_text(z_lift_mm)}", "G90"):\n'
-            "                self.mdi_execute(line)"
-        ),
-    ),
     Mutation(
         "hm2-Pinname in_not",
         CONFIGURATION,
@@ -902,11 +1055,12 @@ def _tests_in_order(directory: Path, mutation: Mutation | None) -> list[str]:
     ändert sie nichts.
     """
     module = mutation.file.removesuffix(".py").replace("/", ".") if mutation else ""
-    own_tests = f"test_{module.rpartition('.')[2]}.py"
+    named_alike = f"test_{module.rpartition('.')[2]}.py"
+    first = FIRST_TESTS.get(mutation.file, (named_alike,)) if mutation else ()
 
-    def later(path: Path) -> tuple[bool, bool, bool]:
+    def later(path: Path) -> tuple[int, bool, bool]:
         return (
-            path.name != own_tests,
+            first.index(path.name) if path.name in first else len(first),
             module not in path.read_text("utf-8"),
             path.name in WAITING,
         )

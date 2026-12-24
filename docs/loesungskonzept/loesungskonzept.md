@@ -103,14 +103,13 @@ ab, ändert sich nur, was in der letzten Spalte steht.
 | E5 | Störungsausgang der CL57Y-Antriebe anschließen? | ja, je Achse ein Eingang | eine Achse mit Fehler hält alle an | Schrittverlust bliebe unbemerkt |
 | E6 | Woher kommt „Drehzahl erreicht“? | Klemme am S3a | der Vorschub wartet auf die Spindel | feste Hochlaufzeit im Profil |
 | E7 | Z gegen Absinken sichern, bevor sie zum ersten Mal fährt? | ja, Gewichtsausgleich vor F3 | 20 kg ohne Bremse. Software kann das Absinken nur melden, nicht verhindern | Z vor jedem Ausschalten auf eine Stütze fahren, als Pflichtschritt |
-| E8 | Nach jedem Ausschalten neu referenzieren? | ja | Takt/Richtung hat keine Rückmeldung, stromlose Achsen lassen sich verschieben | nur für Achsen, die nachweislich stehen bleiben |
+| E8 | Nach jedem Ausschalten neu referenzieren? | **ja, so entschieden am 23.12.2026** | Takt/Richtung hat keine Rückmeldung, stromlose Achsen lassen sich verschieben | nur für Achsen, die nachweislich stehen bleiben |
 | E9 | Probelauf mit festgehaltener Z-Achse statt mit Anhebung? | ja | 10 mm Anhebung reichen für ein 20 mm tiefes Programm nicht (Abschnitt 5 J) | Funktion ganz streichen |
 | E10 | Aus dem LAN nur beobachten? | ja | kein Fremder kann fahren | Bedienen nur mit eigenem Geheimnis und Bestätigung am Kiosk |
 | E11 | Zielplattform Ubuntu 26.04? | ja | bringt LinuxCNC 2.9.4, einen Echtzeitkernel und einen Wayland-Kiosk aus dem normalen Archiv | LP-15 neu prüfen |
 | E12 | GitHub Pro? | ja | nur dann verhindert GitHub das Zusammenführen bei roten Tests | Regel von Hand: nie zusammenführen, solange ein Test rot ist |
 
-E1 bis E6 braucht erst LP-9, E7 vor Etappe 3. **Für den Beginn genügen E8, E9
-und E12.**
+E1 bis E6 braucht erst LP-9, E7 vor Etappe 3, E9 vor LP-12.
 
 ---
 
@@ -1078,8 +1077,8 @@ Hinweise aus LP-1 für die nächsten Pakete:
 
 - LinuxCNC startet in einem Container nur mit dem Recht `IPC_OWNER`. Der Auftrag
   „Umgebung und Modelle" zeigt, ob die Umgebung taugt, und muss immer grün sein.
-- Mit behobenem Start (B-23, B-24) besteht neben Meilenstein 9 auch Meilenstein 2,
-  also schon mit LP-2. Meilenstein 4 braucht LP-3, Meilenstein 5 braucht LP-6.
+- Mit behobenem Start (B-23, B-24) bestehen Meilenstein 9 und 2 seit LP-2. Seit LP-3
+  bestehen auch 4 und 5.
 - `service/tests/hal/bench.py` führt kurze Skripte ohne den Service am echten
   LinuxCNC aus. Taster- und Kartenmodell liegen daneben. Das Kartenmodell startet
   mit den Vorgabewerten des Treibers: Fehlen im HAL die Pulszeiten, bricht
@@ -1102,17 +1101,8 @@ Hinweise aus LP-2 für die nächsten Pakete:
 - **systemd darf nur den Service selbst beenden** (`KillMode=process`). Sonst stirbt
   nach einem Absturz auch der Echtzeitteil, die Achsen enden ohne Rampe, und seine
   Ausgänge bleiben stehen, wie sie waren.
-- LP-3: Außer Ein- und Ausschalten sendet der Service alle Kommandos noch selbst. Sie
-  gehören in `core/machine/process.py`. Jedes trägt schon seine Sendezeit und verfällt
-  nach 0,5 s, das braucht auch der Totmann. Hängt `milltask`, meldet der Service bis
-  dahin nach 5 s einen Fehler, solange steht er.
-- LP-3: Ein Zustandswechsel hält den Sender bis zu 0,18 s auf, weil LinuxCNC auf seinen
-  Werkzeugteil wartet. Zwei solche Befehle in einem Takt kommen der Grenze von 0,3 s
-  nahe. Die Stopp-Leiter muss sie auf mehrere Takte verteilen.
-- LP-3: Der Ruf alle 0,2 s lässt `wait_complete()` im Service zu früh zurückkehren. Das
-  betrifft nur das gesperrte Antasten.
-- LP-4: Eine Vorschau gibt es nur bei bereiter Steuerung. Sonst stürzte der Service mit
-  dem Interpreter ab.
+- LP-4: Eine Vorschau gibt es nur bei bereiter Steuerung. Ohne die Werkzeugdaten eines
+  laufenden LinuxCNC stürzte der Service mit dem Interpreter ab.
 - LP-5: Tausend leere Verbindungen verbrauchen alle Dateinummern des Service. Die
   Aufsicht übersteht das, neue Verbindungen und die Diagnose nicht. Die Zahl der
   Verbindungen je Gerät braucht eine Grenze.
@@ -1126,12 +1116,37 @@ Hinweise aus LP-2 für die nächsten Pakete:
 - LP-10: Laufordner und Protokoll liegen noch unter `~/.xoriancnc/`, die Nullpunkte in
   `runtime/<Profil>/xoriancnc.var`.
 
+Hinweise aus LP-3 für die nächsten Pakete:
+
+- LP-4: Die Vorschau läuft weiter im Service und blockiert ihn. Die Achsen betrifft das
+  nicht mehr, Anzeige und Antworten schon. LinuxCNC bindet seine Werkzeugdaten nur beim
+  ersten Statusabruf eines Prozesses ein. Der Service holt das vor jeder Vorschau nach.
+  Nach einem Neustart der Steuerung prüft sie trotzdem gegen die Werkzeuge des vorigen
+  Laufs. Erst ein eigener Prozess je Vorschau behebt das.
+- LP-4: LinuxCNC liest die Programmdatei bei jedem Start neu von der Platte. Die
+  Laufkopie muss also schon beim Laden geöffnet werden.
+- LP-4: Steht eine Achse genau am Ende ihres Verfahrwegs, lehnt LinuxCNC durch Rundung
+  manchmal eine Bewegung ab, die dort beginnt. Die Startprüfung muss Grenzfälle melden,
+  nicht nur Überschreitungen.
+- LP-5: Alle neun Nullpunktsysteme stehen schon im Vertrag und in der Auswahl. Ein
+  Ereignis, das dem Vertrag widerspricht, beendet die Verteilung nicht mehr.
+- LP-6: Der Werkzeugwechsel hängt schon an den HAL-Pins, und jede Anforderung hat eine
+  Nummer. Es fehlen `TOOL_CHANGE_QUILL_UP`, `tool_change.confirm` und der neue Dialog.
+- LP-11: Ein Ablauf im Maschinenprozess ist ein Generator in `operations.py`. Scheitert
+  er, hält `_conduct` die Maschine an, das gilt auch für jeden neuen.
+- LP-12: Der Eingang „Spindel erlaubt" der Freigabekette ist entfernt, er gehörte zum
+  alten Probelauf. Die Z-Sperre braucht dort einen neuen.
+
 Abweichungen von diesem Konzept: Der Socket überträgt ganze Pakete
 (`SOCK_SEQPACKET`) statt Zeilen. Es gibt einen zweiten Ablehnungsgrund
 `control_starting`. Ohne Antwort gilt die Steuerung nach 0,5 s als ausgefallen und wird
 beendet. Bei jedem Start prüft ein Selbsttest die Freigabekette. Der Maschinenprozess
-überwacht zusätzlich, ob LinuxCNC den Not-Aus bemerkt und der Echtzeitteil rechnet. Die Nachrichtenversion bleibt 1,
-bis das erste Mal eine Oberfläche getrennt vom Service ausgeliefert wird.
+überwacht zusätzlich, ob LinuxCNC den Not-Aus bemerkt und der Echtzeitteil rechnet. Die
+Nachrichtenversion bleibt 1, bis das erste Mal eine Oberfläche getrennt vom Service
+ausgeliefert wird. Den Jog erneuert ein eigenes Kommando `jog.renew`, damit eine
+verspätete Erneuerung nie eine Bewegung beginnt. Programme und Werkzeugtabelle lassen
+sich auch ausgeschaltet laden. Die Referenz verwirft zusätzlich der Maschinenprozess,
+weil `VOLATILE_HOME` nicht jeden Fall abdeckt.
 
 ### 7.2 Die Pakete
 
@@ -1394,38 +1409,39 @@ Softwarearbeit ohne offene technische Frage.
 
 ## 10. Rückverfolgung aller Befunde
 
-Die Spalte „Lösung“ nennt den Abschnitt in Kapitel 5.
+Die Spalte „Lösung“ nennt den Abschnitt in Kapitel 5. „behoben“ heißt: umgesetzt und am
+LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 
 | Nr. | Stufe | Befund | Lösung | Paket | Nachweis | Stand |
 |---|---|---|---|---|---|---|
 | B-01 | S1 | Probelauf fährt auf volle Tiefe, Abheben nach dem Antasten fällt aus | I, J | LP-11, LP-12 | P07, P08 | erprobt |
 | B-02 | S1 | Antasten sucht in die falsche Richtung | I | LP-11 | P07 | erprobt |
-| B-03 | S1 | Während der Suchfahrt wirkt kein Stopp der Software | B, I | LP-3 | P07 | erprobt |
+| B-03 | S1 | Während der Suchfahrt wirkt kein Stopp der Software | B, I | LP-3 | P07 | behoben, Antasten mit LP-11 |
 | B-04 | S1 | Werkzeuglänge hat das falsche Vorzeichen | I | LP-11 | P07 | erprobt |
 | B-05 | S1 | Längenmessung fährt nicht zum Messtaster | I | LP-11 | P07 | erprobt |
 | B-06 | S1 | Z-Antasten legt den Nullpunkt um den Kugelradius zu tief | I | LP-11 | P07 | erprobt |
-| B-07 | S1 | Zweites Referenzkommando lässt eine Achse weglaufen | D | LP-3 | P04 | erprobt |
+| B-07 | S1 | Zweites Referenzkommando lässt eine Achse weglaufen | D | LP-3 | P04 | behoben |
 | B-08 | S1 | Referenzfahrt überfährt den Endschalter | K | LP-9 | P10 | erprobt |
-| B-09 | S1 | Ausfall von LinuxCNC bleibt unbemerkt, Stopp wirkt nicht | A, C | LP-2 | P01, P02 | erprobt |
+| B-09 | S1 | Ausfall von LinuxCNC bleibt unbemerkt, Stopp wirkt nicht | A, C | LP-2 | P01, P02 | behoben |
 | B-10 | S1 | Anzeige friert unbemerkt ein | F | LP-5 | – | Entwurf |
-| B-11 | S1 | Totmann versagt, wenn der Service ausgelastet ist | B | LP-3, LP-4 | P03, P11 | erprobt |
-| B-12 | S1 | Scheitert ein Jog-Kommando, stoppt nichts mehr | B, C | LP-3 | P02, P03 | erprobt |
-| B-13 | S1 | Ausschalten bleibt aus oder kommt zu spät | C | LP-2 (vorgezogen) | P02 | erprobt |
-| B-14 | S1 | Fahrendes Programm erscheint als pausiert oder als bereit | D | LP-3 | P04 | erprobt |
-| B-15 | S1 | Werkzeugwechsel wird nie erkannt | G | LP-6 | P05 | erprobt |
+| B-11 | S1 | Totmann versagt, wenn der Service ausgelastet ist | B | LP-3, LP-4 | P03, P11 | behoben, Vorschau mit LP-4 |
+| B-12 | S1 | Scheitert ein Jog-Kommando, stoppt nichts mehr | B, C | LP-3 | P02, P03 | behoben |
+| B-13 | S1 | Ausschalten bleibt aus oder kommt zu spät | C | LP-2 (vorgezogen) | P02 | behoben |
+| B-14 | S1 | Fahrendes Programm erscheint als pausiert oder als bereit | D | LP-3 | P04 | behoben |
+| B-15 | S1 | Werkzeugwechsel wird nie erkannt | G | LP-6 | P05 | behoben, Dialog mit LP-6 |
 | B-16 | S1 | Enter setzt das Programm fort, auch auf „Programm stoppen“ | G, L | LP-6 | – | Entwurf |
 | B-17 | S1 | Stopp-Knopf nur in einer Ansicht und dort nicht sichtbar | L | LP-7 | Bild | Entwurf |
-| B-18 | S1 | Kennzeichnung „PROBELAUF“ verschwindet sofort | J | LP-3, LP-12 | P08 | erprobt |
+| B-18 | S1 | Kennzeichnung „PROBELAUF“ verschwindet sofort | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
 | B-19 | S1 | Jede offene Webseite kann die Maschine fahren | M | LP-8 | P14 | teilweise |
-| B-20 | S1 | Nach Not-Aus gilt die abgesunkene Z-Achse als referenziert | D, K | LP-3 | P10 | erprobt |
+| B-20 | S1 | Nach Not-Aus gilt die abgesunkene Z-Achse als referenziert | D, K | LP-3 | P10 | behoben |
 | B-21 | S1 | Mesa-Generat ohne Schutz- und Zeitwerte | C, K | LP-9 | P13 | erprobt |
-| B-22 | S1 | Spindel kann nach einem Probelauf durch „Achse nullen“ anlaufen | J | LP-3, LP-12 | P08 | erprobt |
-| B-23 | S2 | Maschine lässt sich nicht einschalten (`EMCIO` fehlt) | A | LP-2 | P01 | erprobt |
-| B-24 | S2 | Start bricht nach 15 Sekunden ab | A | LP-2 | P01 | erprobt |
-| B-25 | S2 | Nach jedem Programmlauf ist die Bedienung gesperrt | D | LP-3 | P04 | erprobt |
+| B-22 | S1 | Spindel kann nach einem Probelauf durch „Achse nullen“ anlaufen | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
+| B-23 | S2 | Maschine lässt sich nicht einschalten (`EMCIO` fehlt) | A | LP-2 | P01 | behoben |
+| B-24 | S2 | Start bricht nach 15 Sekunden ab | A | LP-2 | P01 | behoben |
+| B-25 | S2 | Nach jedem Programmlauf ist die Bedienung gesperrt | D | LP-3 | P04 | behoben |
 | B-26 | S2 | Mesa-HAL nicht ladbar, Pinmodell passt nicht zu den Karten | K | LP-9 | P13 | erprobt |
-| B-27 | S2 | Kommandos werden angenommen und wirken nicht | D | LP-3 | P04 | erprobt |
-| B-28 | S2 | Not-Aus im Programm wird als „Programm abgeschlossen“ gemeldet | D | LP-3 | P04 | erprobt |
+| B-27 | S2 | Kommandos werden angenommen und wirken nicht | D | LP-3 | P04 | behoben |
+| B-28 | S2 | Not-Aus im Programm wird als „Programm abgeschlossen“ gemeldet | D | LP-3 | P04 | behoben |
 | B-29 | S2 | Zuletzt gesetzter Nullpunkt fehlt in Vorschau und nach Absturz | E, H | LP-4, LP-10 | P09 | teilweise |
 | B-30 | S2 | Profilwechsel leert Nullpunkte und Werkzeugtabelle | H | LP-10 | – | Entwurf |
 | B-31 | S2 | Geänderte Profildatei wirkt nach dem ersten Start nicht | H | LP-10 | – | Entwurf |
@@ -1447,18 +1463,18 @@ Die Spalte „Lösung“ nennt den Abschnitt in Kapitel 5.
 | B-47 | S2 | Update kann eine laufende Bewegung abbrechen | O | LP-15 | – | Entwurf |
 | B-48 | S3 | `update.sh` scheitert immer an Git | O | LP-15 | – | Entwurf |
 | B-49 | S3 | Installation nach Anleitung gelingt nicht | O | LP-15 | P14 | teilweise |
-| B-50 | S3 | Der Dienst schreibt kein Protokoll | A | LP-2 | – | Entwurf |
+| B-50 | S3 | Der Dienst schreibt kein Protokoll | A | LP-2 | – | behoben |
 | B-51 | S3 | Not-Aus und veraltete Werte fallen nicht auf | L | LP-7 | Bild | Entwurf |
 | B-52 | S3 | Profilprüfung lässt Unsinn durch | K | LP-9 | P13 | teilweise |
 | B-53 | S3 | Assistent führt nicht zu einem lauffähigen Mesa-Profil | N | LP-13 | – | Entwurf |
 | B-54 | S3 | Kartenerkennung meldet immer „nicht erreichbar“ | K | LP-9 | – | Entwurf |
-| B-55 | S3 | Aktivierung blockiert lange und meldet Falsches | A | LP-2 | – | Entwurf |
+| B-55 | S3 | Aktivierung blockiert lange und meldet Falsches | A | LP-2 | – | behoben |
 | B-56 | S3 | Alte Antastergebnisse bleiben unbegrenzt gültig | I | LP-11 | – | Entwurf |
 | B-57 | S3 | Sehr kleine Zahlen machen G-Code ungültig | H | LP-10 | – | Entwurf |
-| B-58 | S3 | Mitgelieferte Schemata sind unvollständig | P | LP-1 | – | Entwurf |
-| B-59 | S3 | Keine automatische Prüfung (CI) | P | LP-1 | Prüfbericht 8.5 | teilweise |
-| B-60 | S3 | Tests übersehen die Hälfte der Fehler und schützen falsche | P | LP-1 | – | Entwurf |
-| B-61 | S3 | Schnellstart und Projektbericht stimmen nicht | P | LP-1 | – | Entwurf |
+| B-58 | S3 | Mitgelieferte Schemata sind unvollständig | P | LP-1 | – | behoben |
+| B-59 | S3 | Keine automatische Prüfung (CI) | P | LP-1 | Prüfbericht 8.5 | behoben |
+| B-60 | S3 | Tests übersehen die Hälfte der Fehler und schützen falsche | P | LP-1 | – | behoben |
+| B-61 | S3 | Schnellstart und Projektbericht stimmen nicht | P | LP-1 | – | behoben |
 | B-62 | S3 | Fortschritt und Restzeit sind bei Schleifen falsch | E | LP-4 | P15 | erprobt |
 | B-63 | S3 | Neue Werkzeugtabelle kommt gelegentlich nicht an | H | LP-10 | – | Entwurf |
 | B-64 | S4 | 23 Meldungen zu Entwicklungsabhängigkeiten | M | LP-8 | – | Entwurf |

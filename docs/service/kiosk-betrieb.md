@@ -65,7 +65,7 @@ Der Health-Vertrag steht in
 [`docs/api/health.schema.json`](../api/health.schema.json). `200` mit
 `service: ready` bedeutet, dass die Steuerung bereit ist. `503` heißt, dass sie
 noch startet oder ausgefallen ist, die Ursache steht in `cause`. Der Kiosk startet
-auch dann, denn die Oberfläche zeigt, was fehlt. `program_state` wird nur für die
+auch dann, denn die Oberfläche zeigt, was fehlt. `activity` wird nur für die
 sichere Update-Sperre gemeldet und ist keine Steuerfreigabe.
 
 Start, Ausfall, Neustart und das Protokoll des Service beschreibt
@@ -85,8 +85,9 @@ cd /opt/xoriancnc
 sudo deploy/update.sh
 ```
 
-`update.sh` liest zuerst Health. Bei `running`, `paused` oder `tool_change`
-bricht es mit einer klaren Meldung ab; bei nicht bereitem Service ebenfalls.
+`update.sh` liest zuerst Health. Nur wenn die Maschine bereit, ausgeschaltet oder
+im Not-Aus ist, geht es weiter. Sonst bricht es mit einer klaren Meldung ab, auch
+bei nicht bereitem Service.
 Erst danach stoppt es den Kiosk, zieht mit `git pull --ff-only` den Stand,
 installiert Service-Abhängigkeiten, baut das UI neu, startet `xoriand`, wartet
 auf Health und startet den Kiosk wieder.

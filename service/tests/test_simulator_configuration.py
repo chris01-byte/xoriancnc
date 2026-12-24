@@ -271,6 +271,32 @@ invert = false
     )
 
 
+@pytest.mark.parametrize("controller", ["sim", "mesa"])
+def test_no_axis_keeps_its_reference_without_power(
+    repository_root: Path, tmp_path: Path, controller: str
+) -> None:
+    """# SAFETY: Entscheidung E8. Stromlos kann eine Achse absinken, ohne dass es jemand merkt."""
+    ini = ConfigParser(strict=False, interpolation=None)
+    ini.read(_generate(repository_root, tmp_path, controller).ini_path, encoding="utf-8")
+
+    assert [ini.get(f"JOINT_{index}", "VOLATILE_HOME") for index in range(3)] == ["1"] * 3
+
+
+@pytest.mark.parametrize("controller", ["sim", "mesa"])
+def test_only_the_machine_process_confirms_a_tool_change(
+    repository_root: Path, tmp_path: Path, controller: str
+) -> None:
+    """# SAFETY: basic_sim.tcl bestätigt jeden Wechsel selbst. Die Maschine führe einfach weiter."""
+    hal = _generate(repository_root, tmp_path, controller).hal_path.read_text("utf-8").splitlines()
+
+    confirmation = [line for line in hal if "iocontrol.0.tool-changed" in line]
+    wired = "net xorian-tool-changed => iocontrol.0.tool-changed"
+    freed = "unlinkp iocontrol.0.tool-changed"
+    assert confirmation == ([freed, wired] if controller == "sim" else [wired])
+    assert "net xorian-tool-change <= iocontrol.0.tool-change" in hal
+    assert "net xorian-tool-number <= iocontrol.0.tool-prep-number" in hal
+
+
 def test_simulator_diagnostics_marks_io_as_simulation(
     repository_root: Path, tmp_path: Path
 ) -> None:

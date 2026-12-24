@@ -90,10 +90,13 @@ selbst. `preview_revision` erhöht sich bei einer Änderung des geladenen
 Programms oder des WCS-Kontexts. Clients verwerfen dann ihren bisherigen
 Vorschau-Schnappschuss und laden ihn erneut.
 
-`program_finished` ist ein nicht quittierbares Ereignis mit Programmname und
-der finalen Zeileninformation. Der bisher reservierte Ereignisname
-`program_complete` bleibt v1-kompatibel, wird vom Service jedoch nicht
-ausgeliefert.
+`program.state` sagt, was aus dem geladenen Programm geworden ist: `none`,
+`loaded`, `active`, `finished`, `aborted` oder `failed`. Ob ein aktives Programm
+fährt, pausiert oder auf ein Werkzeug wartet, sagt `activity`.
+
+`program_ended` ist ein nicht quittierbares Ereignis mit Programmname, Ausgang
+(`outcome`) und letzter Zeile. Es kommt für jeden Lauf genau einmal, auch nach
+Stopp, Not-Aus und Ausfall der Steuerung.
 
 ## Meilenstein 5: Werkzeugtabelle und bestätigter Werkzeugwechsel
 
@@ -107,10 +110,12 @@ kann.
 
 Ein Tabellenwechsel erzeugt `tool_table_changed` und erhöht
 `preview_revision`; dadurch laden Clients die Vorschau mit derselben
-Werkzeugtabellenaufnahme neu. `status.tool` enthält zusätzlich die wirksame
-Längenkorrektur in `length_offset_mm`.
+Werkzeugtabellenaufnahme neu. Gespeichert wird eine Tabelle erst, wenn LinuxCNC sie
+geladen hat. Sonst bleibt überall die alte. `status.tool` enthält zusätzlich die
+wirksame Längenkorrektur in `length_offset_mm`.
 
-Bei `M6 Tn` hält der Service den Programmlauf im Zustand `tool_change` an und
+Bei `Tn M6`, im Programm wie in einer MDI-Zeile, wartet LinuxCNC. `activity` wird
+`tool_change`, und der Service
 sendet `tool_change_request` mit `requires_ack: true`. Ausschließlich
 `event.ack` mit der zugehörigen `event_id` setzt den Wechsel fort.
 `program.stop` bleibt während des Wartens der sichere Abbruchweg. Ein Client,
@@ -156,20 +161,20 @@ Ereignissturm.
 `GET /api/v1/health` ist ein kleiner HTTP-Schnappschuss für den lokalen
 Kiosk-Start und den betrieblichen Update-Pfad. Er enthält `service`,
 `linuxcnc`, den vollständigen beobachteten `link`-Teilbaum sowie
-`program_state`. Er ist nicht die Zustandsmaschine und keine Bewegungsfreigabe.
+`activity`. Er ist nicht die Zustandsmaschine und keine Bewegungsfreigabe.
 Nur `service: "ready"` bei bereiter Steuerung liefert HTTP `200`. Startet sie
 noch oder ist sie ausgefallen, liefert Health `503` mit der Ursache in `cause`.
 Auch dann läuft der Service, und die Oberfläche zeigt, was fehlt. `update.sh`
-verweigert bei `running`, `paused` oder `tool_change` einen Neustart.
+startet nur bei `idle`, `off` oder `estop` neu.
 
 ## Meilenstein 9: Profilverwaltung
 
 Maschinenprofile werden unter `/api/v1/profiles` als TOML verwaltet.
 `PUT` speichert auch unvollständige Entwürfe; allein `POST /validate` prüft
 gegen das vollständige Profilschema und liefert jeden Fehler mit `path`,
-`expected`, `found` und `message`. `POST /activate` lehnt eine eingeschaltete
-Maschine mit `wrong_mode` und einen laufenden beziehungsweise beschäftigten
-Ablauf mit `busy` ab. Sonst antwortet er sofort mit `202`, und der Wechsel läuft
+`expected`, `found` und `message`. `POST /activate` geht nur bei ausgeschalteter
+Maschine (sonst `wrong_mode`) und nicht, während die Steuerung schon startet
+(`busy`). Er antwortet sofort mit `202`, und der Wechsel läuft
 im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
 
 | `state` | Bedeutung |
@@ -209,11 +214,13 @@ Tastspitzenkorrektur aus; die UI zeigt nur die Ergebnisdaten.
 **Der Probelauf ist derzeit gesperrt**, siehe „Gesperrte Funktionen".
 
 `program.start` verlangt die explizite boolesche Wahl `dry_run`. Der
-`program`-Status enthält `dry_run`, `remaining_seconds` und
-`remaining_paused`; alle drei werden ausschließlich vom Service bestimmt.
-Ein `PUT` auf ein laufendes Programm liefert HTTP `409` mit `reason: "busy"`.
-Speichert ein Client ein nur geladenes Programm, meldet `program_upload` mit
-`reloaded: true` dessen kontrolliertes Neuladen.
+`program`-Status enthält `remaining_seconds` und `remaining_paused`; beide
+werden ausschließlich vom Service bestimmt.
+Ein `PUT` auf ein laufendes oder pausiertes Programm liefert HTTP `409` mit
+`reason: "busy"`. Speichert ein Client ein nur geladenes Programm, meldet
+`program_upload` mit `reloaded: true` dessen kontrolliertes Neuladen. Geht das
+gerade nicht, etwa beim Joggen, steht dort `false`. LinuxCNC liest die Datei
+spätestens beim Start neu.
 
 `GET /api/v1/programs/{name}/preview?dry_run=true` verschiebt die ausschließlich
 serverseitig vom Interpreter berechnete Bahn um den profilierten
@@ -234,6 +241,30 @@ keine Maschinenkommandos oder HTTP-Schreiboperationen ausführen. Der Service
 antwortet dabei mit `forbidden`, unabhängig davon, ob die UI ein Stellteil
 ausblendet. localhost-Sitzungen erhalten weiterhin ohne Anmeldung die Rolle
 `operator`.
+
+## Was die Maschine tut
+
+`activity` beantwortet das mit genau einem Wert. Namen, Belege und was wann erlaubt
+ist, stehen in [`zustandsmaschine.md`](../service/zustandsmaschine.md). Die UI graut
+danach Knöpfe aus, verbindlich prüft der Maschinenprozess (ADR-0025).
+
+**Kommandos.** `accepted` heißt: belegt oder begonnen. Was ohne Bewegung geht, wird erst
+beantwortet, wenn LinuxCNC die Wirkung zeigt. Eine Bewegung wird bei ihrem Beginn
+beantwortet, scheitert sie später, folgt ein Ereignis `error`. Führt LinuxCNC ein
+erlaubtes Kommando nicht aus, ist `reason` `not_executed`, und `message` nennt die
+Ursache.
+
+**Reihenfolge.** Kommandos einer Verbindung erreichen die Maschine in der Reihenfolge, in
+der sie ankommen. Keines wartet auf die Antwort eines früheren, damit nichts einen Stopp
+aufhält. Antworten können deshalb in anderer Reihenfolge eintreffen, die `id` ordnet sie
+zu. Wer auf ein Ergebnis aufbaut, wartet dessen Antwort ab.
+
+**Gehaltener Jog.** `jog.start` beginnt ihn, `jog.stop` beendet ihn. Dazwischen
+verlängert `jog.renew` eine Frist von 0,5 s, die UI schickt es alle 0,15 s. Läuft die
+Frist ab, hält der Maschinenprozess die Achse an und meldet `deadman_stop`. Danach
+antwortet er auf `jog.renew` mit `jog_ended`: Eine Erneuerung beginnt nie eine
+Bewegung, auch nicht nach einer Verbindungslücke. Jeder Jog gehört zu seiner
+Verbindung und endet mit ihr.
 
 ## Steuerung: Start, Ausfall und Neustart
 
@@ -313,7 +344,8 @@ unverändert die normale Zulässigkeitsprüfung. Die Befunde B-01 bis B-06 stehe
    (docs/ui) ab und wird in der Prototypphase geschärft; ab dem ersten
    nutzbaren Stand gilt Regel 2 strikt. Bis dahin werden Service und UI nur
    zusammen ausgeliefert. LP-2 hat so die Werte von `link.linuxcnc` und die
-   Antwort der Profilaktivierung geändert, `v` bleibt 1.
+   Antwort der Profilaktivierung geändert, LP-3 `busy` durch `activity` und
+   `program_finished` durch `program_ended` ersetzt. `v` bleibt 1.
 
 ## Meilenstein 2: Kommandofehler
 
@@ -324,9 +356,8 @@ lesbarer Frame oder ein Frame ohne gültige `id` ist kein korrelierbares
 Kommando; der Service schließt diese Verbindung mit einem Protokollfehler,
 statt eine fremde oder erfundene `id` zu antworten.
 
-LinuxCNC kann eine schema-valide MDI-Zeile später ablehnen. Das Kommando
-wird dann angenommen und die LinuxCNC-Meldung folgt als nicht quittierbares
-`event` mit `name: "error"` und `requires_ack: false`.
+Lehnt LinuxCNC eine schema-valide MDI-Zeile ab, wird auch das Kommando abgelehnt:
+mit `not_executed` und der Meldung von LinuxCNC.
 
 ## Meilenstein 3: Status-Synchronisierung
 
@@ -334,9 +365,3 @@ Die UI akzeptiert Status-Deltas nur nach einem Vollzustand und bei lückenloser
 `seq`. Bei einer Lücke oder einem Verbindungsverlust verwirft sie ihren lokalen
 Schnappschuss und baut die WebSocket-Verbindung neu auf; der Service liefert
 danach wieder `full: true` mit `seq: 0`. Es gibt kein `status.resync`-Kommando.
-
-Das Statusfeld `busy` spiegelt, ob der Service derzeit keinen weiteren
-bewegungsrelevanten Setup-Befehl zulässt. Es umfasst Interpreter-Aktivität und
-einen vom Service überwachten kontinuierlichen Jog und ermöglicht damit nur
-eine Komfortanzeige der Zustandsmaschine; die verbindliche Entscheidung bleibt
-immer im Service.

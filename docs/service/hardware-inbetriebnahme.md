@@ -47,6 +47,24 @@ neues Einschalten bewegt sich nichts.
 6. Nach jedem Versuch neu referenzieren und eine bekannte Position mit der Messuhr
    prüfen. Weicht sie ab, verliert der Antrieb beim Abschalten Schritte.
 
+## Stopp, Totmann und Referenz
+
+Ebenfalls bisher nur im Simulator geprüft. Ohne Werkzeug, mit wenig Vorschub und der
+Hand am Not-Aus, jede Achse einzeln:
+
+1. Achse mit dem gehaltenen Knopf joggen und loslassen. Sie muss sofort bremsen.
+2. Knopf halten und dabei die Netzverbindung trennen oder die Browserseite schließen.
+   Die Achse muss nach spätestens einer halben Sekunde stehen und nach dem
+   Wiederverbinden stehen bleiben, auch wenn der Knopf noch gedrückt ist.
+3. Im laufenden Programm „Stopp" drücken. Alle Achsen müssen stehen, und die Anzeige muss
+   danach „Bereit" melden.
+4. Während einer Bewegung „Maschine ausschalten" drücken. Die Achse muss erst bremsen und
+   dann stromlos werden.
+5. Nach jedem Ausschalten darf ohne neue Referenzfahrt weder ein Jog noch eine MDI-Zeile
+   angenommen werden.
+6. Mit der Anzeige „Pause" und „Bereit" darf sich nichts bewegen. Das über mehrere
+   Programme mit Verweilzeit, `M0`, Spindelhochlauf und Einzelsatz beobachten.
+
 ## Taster und Messtaster
 
 1. Polarität und Pin des Tasters im Profil gegen die reale Verdrahtung

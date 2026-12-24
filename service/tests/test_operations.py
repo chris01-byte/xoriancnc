@@ -341,6 +341,23 @@ def _step(bench: Bench) -> None:
     bench.request("jog.increment", **{**STEP, "distance_mm": 200.0})
 
 
+def test_a_fast_axis_gets_the_time_it_needs_to_brake() -> None:
+    """Sonst schaltete jeder Stopp aus voller Fahrt die Maschine aus."""
+    bench = Bench().ready().homed()
+    bench.request("jog.start", **{**JOG, "velocity_mm_min": 3000.0})
+    bench.hold_jog(0.3)
+    bench.request("jog.stop", axis="x")
+    bench.run_until("idle", 0.5)
+    assert "abort" not in bench.commands
+
+    bench.loaded([Move(1, 300.0, speed=150.0)])
+    bench.request("program.start")
+    bench.run_for(0.3)
+    assert bench.request("program.stop")["status"] == "accepted"
+    assert bench.activity == "idle"
+    assert bench.events("sequence_failed") == []
+
+
 MOTIONS: dict[str, Callable[[Bench], object]] = {
     "program": lambda bench: (bench.loaded([Move(1, 300.0)]), bench.request("program.start")),
     "jog": lambda bench: bench.request("jog.start", **JOG),

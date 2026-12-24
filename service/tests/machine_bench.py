@@ -10,10 +10,9 @@ from collections.abc import Callable, Mapping, Sequence
 
 from api.schemas import ApiSchemaValidator
 from core.machine.process import TICK_SECONDS, MachineProcess
-from tests.linuxcnc_double import INI, Block, LinuxCncDouble
+from tests.linuxcnc_double import ACCELERATIONS, INI, Block, LinuxCncDouble
 
 PROGRAM = "/programs/part.ngc"
-ACCELERATIONS = (300.0, 300.0, 200.0)
 
 
 class Clock:

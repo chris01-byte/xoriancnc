@@ -4,7 +4,8 @@ Bedienparadigma: Hybrid — Touch und Maus/Tastatur gleichwertig (ADR-0004).
 
 ## Dauerhaft sichtbarer Rahmen
 
-- **Statusleiste (oben):** Maschinenzustand (Aus/Ein/Referenziert), Modus
+- **Statusleiste (oben):** Tätigkeit (was die Maschine gerade tut, siehe
+  `docs/service/zustandsmaschine.md`), Maschinenzustand (Aus/Ein/Referenziert), Modus
   (Manuell/Auto/MDI), aktives WCS, aktuelles Werkzeug, Overrides
   (Vorschub/Eilgang/Spindel) als Slider mit Wert, Fehler-/Meldungsbereich.
 - **DRO:** X/Y/Z, umschaltbar Absolut / Relativ / Restweg.

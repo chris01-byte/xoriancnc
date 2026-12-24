@@ -20,9 +20,9 @@ ist kein Ersatz für die vollständige
 
 ## Sicherheitsmarkierungen im Code
 
-- Totmann-Jog, Stop/Disable, Werkzeugwechsel-Quittierung, Probelauf-
-  Spindelsperre und Antast-Abbruch sind im Service mit `# SAFETY:` markiert.
-  Ihre Simulator-Tests ersetzen keine Prüfung an der Hardware.
+- Einschalten, Totmann, Stopp-Leiter, Referenz und Werkzeugbestätigung sind im
+  Maschinenprozess mit `# SAFETY:` markiert. Ihre Simulator-Tests ersetzen keine
+  Prüfung an der Hardware.
 - Die neue LAN-Rollensperre schützt den Kommandohandler. TLS, Firewall,
   Netzsegmentierung und die sichere Aufbewahrung von
   `/etc/xoriancnc/lan-access.toml` bleiben Betreiberaufgaben.

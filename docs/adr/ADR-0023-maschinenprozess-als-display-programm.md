@@ -40,8 +40,8 @@ LinuxCNC.
   Hängt `milltask`, bleibt die Quittung auf den Ruf alle 0,2 s aus, und mit ihr das
   Lebenszeichen. Als Ruf dient `set_optional_stop` mit unverändertem Wert.
 - **Kommandos verfallen.** Jedes trägt seine Sendezeit. Kommt es mehr als 0,5 s zu
-  spät an, etwa nach einem Hänger, wird es abgelehnt statt ausgeführt. Nur das
-  Ausschalten verfällt nie.
+  spät an, etwa nach einem Hänger, wird es abgelehnt statt ausgeführt. Nur was
+  anhält, verfällt nie.
 - **Schweigen.** Hört der Service 0,5 s nichts, gilt die Steuerung als ausgefallen,
   und er beendet sie. So lange schweigt nur ein Maschinenprozess ohne Takt, die
   Freigabekette hat dann schon ausgelöst. Zurück kehrt er nicht: Niemand wüsste, was
@@ -67,16 +67,14 @@ LinuxCNC.
 - **Starten, Neustarten und Profilwechsel** laufen im Hintergrund. Der Service
   antwortet währenddessen auf jede Anfrage.
 - **Ausschalten gewinnt immer.** Es bricht jede Bewegung ab, lässt den Achsen
-  höchstens 0,5 s zum Bremsen und schaltet dann aus. Es ersetzt ein laufendes
-  Einschalten und gilt erst als erledigt, wenn LinuxCNC aus ist.
+  ihre Bremszeit und schaltet dann aus, auch wenn sie nicht stehen. Es ersetzt ein
+  laufendes Einschalten und gilt erst als erledigt, wenn LinuxCNC aus ist.
   Ignoriert LinuxCNC den Befehl, nimmt die Freigabekette den Achsen die Freigabe. Der
   Service fragt davor nicht einmal den Zustand ab: Ist der unlesbar, muss Anhalten
   erst recht gehen (B-13).
 
-Übergang: Bis LP-3 sendet der Service die übrigen Kommandos noch selbst an
-LinuxCNC. Ein- und Ausschalten laufen schon über den Maschinenprozess: Einschalten
-schaltet die Freigabekette scharf, und auf getrennten Wegen überholte das eine das
-andere.
+Mit [ADR-0025](ADR-0025-zustandsmodell-und-kommandos-im-maschinenprozess.md) laufen
+alle Kommandos über den Maschinenprozess.
 
 ## Konsequenzen
 
@@ -84,11 +82,6 @@ andere.
   Health liefert `503`.
 - `halui` entfällt, es gab keine Auskunft über den Zustand.
 - Es entstehen keine neuen Laufzeitabhängigkeiten.
-- Bis LP-3 kann ein Kommando, das genau im Augenblick eines Ausfalls eintrifft, den
-  Service bis zu 5 s aufhalten: So lange wartet das Python-Modul von LinuxCNC auf
-  eine Quittung und gibt dabei den Interpreter nicht frei. Die Achsen stehen
-  trotzdem, denn die Freigabekette hängt nicht am Service. Als angenommen gilt ein
-  solches Kommando nicht.
 
 ## Verworfen
 

@@ -47,7 +47,7 @@ eingeschaltet und referenziert werden.
 
 Einen Jog hält sie genauso an wie ein Programm. Eine Referenzfahrt endet dagegen ohne
 Bremsrampe. Schon ein Stocken von 0,15 s beendet einen Schritt-Jog vor seinem Ziel,
-LinuxCNC meldet dann „Jog aborted by jog-stop".
+die Oberfläche nennt dann den Grund.
 
 Zwei weitere Meldungen kommen, obwohl kein Prozess gestorben ist:
 
@@ -55,6 +55,26 @@ Zwei weitere Meldungen kommen, obwohl kein Prozess gestorben ist:
 |---|---|
 | LinuxCNC hat den Not-Aus nicht bemerkt | Die Not-Aus-Kette war offen, LinuxCNC meldete 0,5 s später noch „ein". Kommt das wieder, die Rückmeldung am Eingang der Karte prüfen: Auch ein kurzer Wackler zählt |
 | Der Echtzeitteil von LinuxCNC steht | Er rechnet nicht mehr, seine Ausgänge blieben stehen. Die Steuerung wird deshalb beendet |
+
+## Anhalten
+
+„Stopp" bricht alles ab und meldet sich erst zurück, wenn alle Achsen stehen. Wirkt ein
+Schritt nicht, folgt von allein der nächste
+([ADR-0025](../adr/ADR-0025-zustandsmodell-und-kommandos-im-maschinenprozess.md)):
+
+| Meldung | Was geschehen ist |
+|---|---|
+| Der Jog der Achse … endet nicht, alles wird abgebrochen | LinuxCNC nahm das Loslassen nicht an |
+| Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet | LinuxCNC fuhr nach dem Abbruch weiter |
+| LinuxCNC hat die Maschine nicht ausgeschaltet | Es reagiert auf nichts mehr. Die Freigabekette hat abgeschaltet, die Steuerung ist ausgefallen |
+| Achse … angehalten: Der Jog wurde nicht mehr erneuert | Der Totmann: Browser, Netz oder Service haben gestockt. Zum Weiterfahren neu drücken |
+
+Die ersten drei dürfen im Betrieb nie vorkommen. Erscheint eine davon, die Maschine nicht
+weiter benutzen, sondern das Protokoll sichern und die Ursache suchen.
+
+**Nach jedem Ausschalten ist eine neue Referenzfahrt nötig**, auch nach Not-Aus und
+nachdem die Freigabekette abgeschaltet hat. Stromlose Achsen lassen sich verschieben, und
+die Steuerung merkt es nicht.
 
 ## Wenn die Steuerung nicht startet
 
@@ -90,12 +110,19 @@ Zustandswechsel, Meldungen und Störungen:
 | Datei in `service/src/core/machine/` | Aufgabe |
 |---|---|
 | `release_chain.py` | Freigabekette als HAL-Baustein beider Generatoren |
-| `process.py`, `__main__.py` | Takt, Abläufe und Einstieg des Maschinenprozesses |
+| `process.py`, `__main__.py` | Takt, Lebenszeichen, Selbsttest und Einstieg des Maschinenprozesses |
+| `operations.py` | Kommandos prüfen, ausführen, verfolgen, Stopp-Leiter, Programmende |
+| `jogs.py`, `tool_change.py` | gehaltene Jogs mit Totmann, Werkzeugbestätigung |
+| `activity.py`, `readings.py` | Zustandsmodell und Übersetzung der Statuswerte von LinuxCNC |
+| `driver.py` | der einzige Ort, der LinuxCNC Kommandos gibt |
 | `pins.py`, `supervision.py` | HAL-Anschlüsse und Aufsicht über die LinuxCNC-Prozesse |
 | `channel.py` | Socket zwischen beiden Seiten |
 | `control.py`, `run_directory.py` | Start, Beobachtung und Ende im Service, Laufordner |
 
-Wer am Takt arbeitet, muss drei Eigenheiten von LinuxCNC 2.9.4 kennen:
+Die Regeln, was wann erlaubt ist, stehen in `service/src/core/state_machine.py` und gelten
+für Service und Maschinenprozess.
+
+Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 
 - **Der Echtzeitteil tastet jede Millisekunde ab.** Wechselt ein Signal schneller
   hin und zurück, ist es für ihn nie geschehen. Ein verspäteter Takt wird deshalb
@@ -105,9 +132,26 @@ Wer am Takt arbeitet, muss drei Eigenheiten von LinuxCNC 2.9.4 kennen:
   Kette nur frei, wenn sie zugleich scharf ist, und nur eine ausgelöste Kette wird
   neu geschärft.
 - **Ein Kommando an ein totes `milltask` blockiert 5 s** und meldet keinen Fehler.
-  Der Maschinenprozess verliert dadurch nur sein Lebenszeichen. Den Service hält es
-  bis LP-3 so lange auf, falls ein Kommando genau im Augenblick des Ausfalls kommt.
+  Der Maschinenprozess verliert dadurch sein Lebenszeichen, die Kette schaltet ab.
+- **Jedes Kommando dauert 20 bis 50 ms**, ein Zustandswechsel bis zu 180 ms. In einem
+  Vorgang folgt deshalb auf jedes ein Takt, und Kommandos des Service warten, sobald ein
+  Takt 40 ms gedauert hat.
+- **Beim Joggen meldet LinuxCNC die ganze Zeit „fertig, in Position".** Nur die
+  Geschwindigkeit der Gelenke belegt die Bewegung.
+- **Die Richtung eines Schritts steckt allein im Vorzeichen der Geschwindigkeit.** Ein
+  negativer Weg dazu dreht sie wieder um (B-66).
+- **`VOLATILE_HOME` wirkt nur, wenn LinuxCNC selbst ausschaltet.** Schaltet der
+  Echtzeitteil ab, bleibt die Referenz stehen. Vor dem Einschalten wird sie deshalb
+  ausdrücklich verworfen.
+- **Die Werkzeugdaten bindet LinuxCNC beim ersten `stat.poll()` in einen Prozess ein.**
+  Ohne sie stürzt der Vorschauinterpreter beim ersten Werkzeug ab.
 
-Die Tests am echten LinuxCNC stehen in `service/tests/test_control_start.py` und
-`service/tests/test_release_chain.py`. Ohne LinuxCNC spielt
-`service/tests/hal/fake_linuxcnc.py` ein Drehbuch ab.
+| Tests in `service/tests/` | Prüfen |
+|---|---|
+| `test_status_truth.py` | Status gegen die wirkliche Achslage in 18 Lagen, Referenz nach dem Ausschalten |
+| `test_stop_ladder.py` | Totmann und Stopp-Leiter, auch wenn LinuxCNC Kommandos überhört |
+| `test_release_chain.py`, `test_control_start.py` | Ausfälle, Freigabekette, Starts |
+| `test_operations.py`, `test_machine_process.py`, `test_activity.py` | dasselbe ohne LinuxCNC. Die Nachbildung verhält sich wie an 2.9.4 gemessen, die Statusfolgen sind dort aufgezeichnet |
+
+Nach einem Wechsel der LinuxCNC-Version die Statusfolgen mit
+`service/tests/hal/record_status.py` neu aufzeichnen.
