@@ -360,7 +360,7 @@ class Recorder:
 
         SAFETY: He asks after the line with M6, and the module only knows the end of the last
         straight move, in the zero point and unit of that time. Every relative move, and every axis
-        a line leaves out, went somewhere else than on the machine (B-83).
+        a line leaves out, went somewhere else than on the machine (B-82).
         """
         if self._tool_changed_in != self._sequence or not self._begun:
             return

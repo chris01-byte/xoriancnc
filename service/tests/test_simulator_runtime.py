@@ -259,6 +259,18 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
     assert list(basis.tools) == [1]
 
 
+def test_a_program_begins_where_the_axes_were_sent(
+    runtime: SimulatorRuntime, control: ReadyControl
+) -> None:
+    """# SAFETY: Die gemessene Lage liegt an jeder wirklichen Achse daneben. Mit ihr sperrte die
+    Prüfung fast jeden Start nach der Referenzfahrt."""
+    machine = control.last["machine"]
+    machine["position"]["machine"] = {"x": -0.004, "y": 0.0, "z": 0.003}  # type: ignore[index]
+    machine["commanded_position"] = {"x": 0.0, "y": 0.0, "z": 0.0}  # type: ignore[index]
+
+    assert runtime.basis().start.position_mm == (0.0, 0.0, 0.0)
+
+
 def test_the_basis_reads_files_only_after_the_status(
     runtime: SimulatorRuntime, control: ReadyControl, monkeypatch: pytest.MonkeyPatch
 ) -> None:

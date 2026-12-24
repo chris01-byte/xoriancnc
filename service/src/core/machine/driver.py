@@ -125,7 +125,7 @@ class Driver:
 
         SAFETY: LinuxCNC cuts messages after 254 bytes, also in the middle of an umlaut. Its Python
         module then returns a broken tuple, and touching it kills this process. Called through
-        ``iter``, Python checks the result first and raises an error instead.
+        ``iter``, Python checks the result first and raises an error instead (B-84).
         """
         try:
             message = next(iter(self._error_channel.poll, None), None)

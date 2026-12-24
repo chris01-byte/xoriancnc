@@ -274,7 +274,7 @@ class _Reading:
 
         SAFETY: Whether a program sets a value before it reads it depends on conditions and loops.
         „#100=30“ under „if #100 EQ 0“ looked fine, and the machine went to the 120 of an earlier
-        run (B-84).
+        run (B-83).
         """
         try:
             other = self.run(missing, other_values=True)

@@ -1043,7 +1043,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-1 Testfundament und CI | mittel | B-58, B-59, B-60, B-61 |
 | LP-2 Maschinenprozess und Freigabekette | **groß** | B-09, B-13, B-23, B-24, B-50, B-55 |
 | LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
-| LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-80, Teile von B-11 und B-29 |
+| LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-85, Teile von B-11 und B-29 |
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65 |
@@ -1076,7 +1076,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-1 | umgesetzt am 23.12.2026 | Die Tests bemerken 38 statt 21 der 42 absichtlichen Fehler, die übrigen vier liegen in Code, den LP-3, LP-6 und LP-11 ersetzen |
 | LP-2 | umgesetzt am 23.12.2026 | P01, P02 und P06 sind Integrationstests und bestehen, ebenso Meilenstein 2 und 9. Zwei Fehler der Prototypen fielen dabei auf. Zwei unabhängige Gegenprüfungen fanden danach weitere Lücken, alle sind behoben oder unten einem Paket zugeordnet. B-13 kam aus LP-3 dazu |
 | LP-3 | umgesetzt am 24.12.2026 | P03, P04 und P10 sind Integrationstests und bestehen, ebenso alle Meilensteine. B-15 und B-16 kamen aus LP-6 dazu, B-29 zum größten Teil aus LP-10. Zwei unabhängige Gegenprüfungen fanden vier Fahrfehler, die auch auf `main` stecken (B-67 bis B-70). Alle Funde sind behoben oder unten einem Paket zugeordnet |
-| LP-4 | umgesetzt am 24.12.2026 | P11 und P15 sind Integrationstests und bestehen. Ein Start mit veralteter Prüfung wird abgelehnt, der Fortschritt einer zwölffachen Schleife steigt gleichmäßig. Dabei fielen sieben weitere Fehler auf, die auch auf `main` stecken (B-71 bis B-77). B-44 kam aus LP-7 dazu, die Sperre für gefährlichen G-Code aus LP-8 |
+| LP-4 | umgesetzt am 24.12.2026 | P11 und P15 sind Integrationstests und bestehen. Ein Start mit veralteter Prüfung wird abgelehnt, der Fortschritt einer zwölffachen Schleife steigt gleichmäßig. B-44 kam aus LP-7 dazu, die Sperre für gefährlichen G-Code aus LP-8. Dabei und bei drei unabhängigen Gegenprüfungen fielen 15 weitere Fehler auf, die auch auf `main` stecken (B-71 bis B-85). Alle Funde sind behoben oder unten einem Paket zugeordnet. Die Sperre für gefährlichen G-Code (B-73) hat nur eigene Tests, kein Unabhängiger hat sie angesehen |
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
@@ -1174,10 +1174,23 @@ Hinweise aus LP-4 für die nächsten Pakete:
 - LP-8: Gefährlicher G-Code wird beim Prüfen, in der Vorschau und in MDI gesperrt
   (`core/unsafe_code.py`), hochladen lässt er sich noch. Befehle in Namen von
   Unterprogrammen (B-73) waren im Konzept nicht vorgesehen.
+- **LinuxCNC führt Nullpunkt und Werkzeuglänge doppelt.** Der Status nennt, was ausgeführt
+  ist, der Interpreter rechnet mit seinem eigenen Stand. Nach jedem Abbruch gehen beide
+  auseinander (B-81). Wer im Maschinenprozess einen Ablauf abbricht (LP-6, LP-11, LP-12),
+  verlässt sich auf `core/machine/offsets.py`.
+- **Was die Vorschau meldet, ist nur so gut wie das Modul `gcode`.** Es kennt die Achslage nur
+  nach Geraden, weiß nichts von `M61` und beendet ein Programm bei `M99`. Für jeden Befehl,
+  den ein Paket neu benutzt, gehört ein Vergleich mit der gefahrenen Bahn in
+  `tests/test_checked_path.py`.
+- LP-5: Meldungen eines Programms sind auf zehn je Sekunde begrenzt, 32 offene Kommandos je
+  Verbindung sind das Höchste. Beides ersetzt keine Grenze für die Zahl der Verbindungen.
 - LP-10: Der Zeitpunkt, zu dem ein Nullpunkt gesetzt wurde, gilt nur bis zum Neustart der
-  Steuerung und gehört in den Verlauf. Die Startprüfung liest die Werkzeuglängen schon aus
-  der Datei von LinuxCNC und kennt damit auch `G10 L1`. Nur die Werkzeugtabelle in der
-  Oberfläche zeigt weiter die alte Länge.
+  Steuerung und gehört in den Verlauf. Der Service kennt die Werkzeuglängen aus dem Speicher
+  von LinuxCNC und damit auch `G10 L1`. Nur die Werkzeugtabelle in der Oberfläche zeigt weiter
+  die alte Länge.
+- LP-10: Ist der Arbeitsspeicher voll, sichert LinuxCNC seine Nullpunkte nicht und merkt es
+  nicht. Der Service lehnt dann jede Startprüfung ab und behält die letzte gute Fassung. Der
+  Verlauf muss diesen Fall anzeigen.
 - LP-11: Nach einem `G38` ist der Weg unbekannt. Die Startprüfung verlangt dafür eine
   Bestätigung, eigene Antastabläufe brauchen sie nicht.
 - LP-12: `program.start` hat schon die Laufart `z_locked`. Es fehlt nur, dass der Service
@@ -1546,9 +1559,14 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-78 | S2 | Programmansicht zeigt nach einem Upload den alten Text, „Speichern“ vernichtet den neuen | L | LP-4 | `program-view.test.tsx` | behoben |
 | B-79 | S2 | Der Editor speichert einen Entwurf in ein anderes Programm | L | LP-4 | `program-view.test.tsx` | behoben |
 | B-80 | S2 | „Stopp“ springt genau beim Start bis zu 87 Pixel weit | L | LP-4 | `execute-view.test.tsx` | behoben |
+| B-81 | **S1** | Nach einem Stopp fährt LinuxCNC mit einem anderen Nullpunkt, als angezeigt wird | D | LP-4 | `test_after_an_abort.py` | behoben |
+| B-82 | S2 | Die Vorschau zeigt nach einem Werkzeugwechsel, bei `M61`, `M99` und manchen vollen Kreisen eine andere Bahn, als die Maschine fährt | E | LP-4 | `test_checked_path.py` | behoben |
+| B-83 | S2 | Die Vorschau rechnet Werte, die von einem früheren Programm übrig sind, als 0 | E | LP-4 | `test_checked_path.py` | behoben (Warnung) |
+| B-84 | S2 | Eine Meldung, die LinuxCNC mitten im Umlaut abschneidet, lässt den Leser abstürzen | F | LP-4 | `test_program_run.py` | behoben |
+| B-85 | S2 | Speichern auf einer langsamen Platte hält jeden Stopp auf | D | LP-4 | `test_program_http.py` | behoben |
 
-B-66 bis B-80 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 und LP-4 auf, B-67 bis
-B-70 und B-78 bis B-80 durch die unabhängige Gegenprüfung. Der Quelltext auf `main` hat
+B-66 bis B-85 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 und LP-4 auf, B-67 bis
+B-70 und B-78 bis B-85 durch die unabhängige Gegenprüfung. Der Quelltext auf `main` hat
 dieselben Fehler.
 
 - **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
@@ -1581,6 +1599,22 @@ dieselben Fehler.
 - **B-79:** Es genügte, beim Bearbeiten ein anderes Programm in der Liste anzutippen.
 - **B-80:** Beim Start lud die Vorschau neu, und der Fortschritt erschien. Beides stand über
   dem Knopf und änderte dabei seine Höhe.
+- **B-81:** Der Interpreter liest weit voraus. Ein Abbruch setzt ihn auf den Stand einer
+  früheren Bewegung zurück, der Status behält den neuen. Nach „Stopp" im Spindelhochlauf stand
+  `G55` in der Anzeige, das nächste Programm fuhr in `G54`, im Versuch 100 mm daneben.
+- **B-82:** LinuxCNC fragt nach einem Wechsel, wo die Achsen stehen. Das Vorschaumodul nennt
+  dafür das Ende der letzten Geraden, in deren Nullpunkt und Einheit. Danach lagen relative
+  Wege im Versuch 30 mm daneben, und Zollprogramme mit einem Wechsel zeigte es außerhalb der
+  Maschine. `M61` wechselt das Werkzeug, ohne dass die Vorschau davon erfährt: Z fuhr 40 mm
+  tiefer als gezeigt. Und liegt das Ende eines vollen Kreises 0,02 mm weiter außen, fährt
+  LinuxCNC ihn, die Vorschau zeigte ihn nicht.
+- **B-83:** Ein Programm, das `#100` nur unter einer Bedingung setzt, fuhr nach X 120 statt wie
+  geprüft nach X 30. Bis LP-4 gab es auch keine Prüfung, die davor hätte warnen können.
+- **B-84:** LinuxCNC schneidet nach 254 Byte ab. Fällt der Schnitt in ein „ä", liefert das
+  Python-Modul ein kaputtes Ergebnis, und der Prozess endet beim Zugriff. Auf `main` war das
+  der Service, seit LP-3 der Maschinenprozess samt Freigabe.
+- **B-85:** Programme, Werkzeugtabelle und Profile speicherte der Service in derselben
+  Schleife, die auch „Stopp" annimmt. Wartet die Platte 2 s, wartet der Stopp mit.
 
 ---
 

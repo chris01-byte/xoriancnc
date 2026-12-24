@@ -856,6 +856,16 @@ def test_after_an_estop_linuxcnc_calculates_like_the_status() -> None:
     assert bench.events("sequence_failed") == []
 
 
+def test_after_every_reference_linuxcnc_calculates_like_the_status() -> None:
+    """Auch nach dem allerersten Einschalten, und ohne dass etwas abgebrochen wurde."""
+    bench = Bench().ready()
+    bench.machine.interpreter.tool_offset = (0.0, 0.0, 30.0, *(0.0,) * 6)
+
+    bench.homed()
+
+    assert _calculates_like_the_status(bench)
+
+
 def test_a_line_after_an_abort_calculates_like_the_status() -> None:
     """Gelingt der Abgleich nach dem Stopp nicht, muss er vor der nächsten Zeile gelingen."""
     bench = _in_program()
@@ -1459,7 +1469,7 @@ def test_a_new_tool_table_is_proven_even_while_switched_off() -> None:
 @pytest.mark.parametrize("stop", ["program.stop", "machine.disable"])
 def test_a_stop_never_calls_a_table_refused_that_linuxcnc_has(stop: str) -> None:
     """# SAFETY: Der Service stellte sonst die alte Tabelle zurück, und die Prüfung rechnete mit
-    30 mm, während LinuxCNC mit 10 mm fuhr (B-82)."""
+    30 mm, während LinuxCNC mit 10 mm fuhr."""
     bench = Bench().ready().homed()
     updating = _update_tools(bench, ToolEntry(5, 10.0))
     bench.run_for(TICK_SECONDS)

@@ -223,11 +223,9 @@ def test_hundreds_of_messages_do_not_end_the_control(rig: Rig) -> None:
     rig.start_program("(DEBUG,Zeile)\n" * 300 + "G1 X20 F3000\nM2\n")
     rig.until("idle")
 
-    events = rig.runtime.drain_events()
-    messages = [str(event["message"]) for event in events]
-    omitted = sum(int(text.split()[0]) for text in messages if "ausgelassen" in text)
-    assert messages.count("Zeile") + omitted == 300
-    assert messages.count("Zeile") <= 60, "so viele liest niemand, und sie belasten den Service"
+    events = _events_with_notes(rig, 300)
+    shown = [event["message"] for event in events].count("Zeile")
+    assert shown <= 60, "so viele liest niemand, und sie belasten den Service"
     assert _ended(events) == ["finished"]
 
 
@@ -254,9 +252,21 @@ def test_linuxcnc_never_waits_for_the_reader_of_its_messages(rig: Rig, observer:
 
     assert went_on
     rig.until("idle")
-    events = rig.runtime.drain_events()
-    assert [event["message"] for event in events].count("Zeile") == 1000
-    assert _ended(events) == ["finished"]
+    assert _ended(_events_with_notes(rig, 1000)) == ["finished"]
+
+
+def test_a_message_cut_inside_an_umlaut_does_not_end_the_control(rig: Rig) -> None:
+    """# SAFETY: LinuxCNC schneidet nach 254 Byte ab, notfalls mitten im Zeichen. Daran stürzte der
+    Maschinenprozess ab, und die Maschine verlor ihre Freigabe."""
+    # Eine der beiden Zeilen trifft die zweite Hälfte eines Umlauts, gleich welche Zahl dort steht.
+    for begin in ("(DEBUG,", "(DEBUG, "):
+        rig.request("mdi.execute", line=f"{begin}{'#5220' * 20}{'ä' * 60})")
+        rig.until("idle")
+
+    assert rig.runtime.control_state == "connected"
+    messages = [str(event["message"]) for event in rig.runtime.drain_events()]
+    assert sum("äää" in message for message in messages) >= 1
+    rig.move("G0 X20")
 
 
 # ---- Werkzeugwechsel -----------------------------------------------------------------------------
@@ -310,19 +320,19 @@ def _outcomes(rig: Rig) -> list[object]:
     return _ended(rig.runtime.drain_events())
 
 
+def _events_with_notes(rig: Rig, expected: int) -> list[dict[str, object]]:
+    """Keine Meldung geht verloren: Was nicht einzeln kommt, nennt eine Zusammenfassung."""
+    events: list[dict[str, object]] = []
+    until = time.monotonic() + 3.0
+    while True:
+        events += rig.runtime.drain_events()
+        messages = [str(event["message"]) for event in events]
+        omitted = sum(int(text.split()[0]) for text in messages if "ausgelassen" in text)
+        if messages.count("Zeile") + omitted == expected:
+            return events
+        assert time.monotonic() < until, (messages.count("Zeile"), omitted)
+        time.sleep(0.02)
+
+
 def _ended(events: list[dict[str, object]]) -> list[object]:
     return [event["data"]["outcome"] for event in events if event["name"] == "program_ended"]  # type: ignore[index]
-
-
-def test_a_message_cut_inside_an_umlaut_does_not_end_the_control(rig: Rig) -> None:
-    """# SAFETY: LinuxCNC schneidet nach 254 Byte ab, notfalls mitten im Zeichen. Daran stürzte der
-    Maschinenprozess ab, und die Maschine verlor ihre Freigabe."""
-    # Eine der beiden Zeilen trifft die zweite Hälfte eines Umlauts, gleich welche Zahl dort steht.
-    for begin in ("(DEBUG,", "(DEBUG, "):
-        rig.request("mdi.execute", line=f"{begin}{'#5220' * 20}{'ä' * 60})")
-        rig.until("idle")
-
-    assert rig.runtime.control_state == "connected"
-    messages = [str(event["message"]) for event in rig.runtime.drain_events()]
-    assert sum("äää" in message for message in messages) >= 1
-    rig.move("G0 X20")

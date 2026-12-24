@@ -883,7 +883,8 @@ class StatusWebSocketServer:
         if isinstance(text, web.Response):
             return text
         try:
-            # SAFETY: On a busy disk this takes seconds. In the event loop every stop would wait.
+            # SAFETY: On a busy disk this takes seconds. In the event loop every stop would wait
+            # (B-85).
             descriptor = await asyncio.to_thread(store.put, request.match_info["name"], text)
         except Exception as error:
             return self._store_error_response(error)

@@ -338,7 +338,10 @@ def test_a_draft_goes_on_as_long_as_one_device_waits() -> None:
     _run(scenario)
 
 
-def test_a_killed_service_leaves_neither_processes_nor_files_behind(tmp_path: Path) -> None:
+@pytest.mark.parametrize("seconds", [0.0, 1.0], ids=["while it starts", "while it calculates"])
+def test_a_killed_service_leaves_neither_processes_nor_files_behind(
+    tmp_path: Path, seconds: float
+) -> None:
     """Der neue Service startet sofort, und eine Endlosvorschau rechnete daneben 15 s weiter."""
     script = tmp_path / "service.py"
     script.write_text(
@@ -362,6 +365,7 @@ def test_a_killed_service_leaves_neither_processes_nor_files_behind(tmp_path: Pa
         await _until(lambda: bool(_children(process.pid)))
         (worker_pid,) = _children(process.pid)
         assert list(tmp_path.glob("xorian-preview-*"))
+        await asyncio.sleep(seconds)
         process.kill()
         process.wait()
         await _until(lambda: not _runs(worker_pid))

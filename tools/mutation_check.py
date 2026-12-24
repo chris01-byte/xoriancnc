@@ -50,6 +50,7 @@ PROCESS = "core/machine/process.py"
 OPERATIONS = "core/machine/operations.py"
 JOGS = "core/machine/jogs.py"
 DRIVER = "core/machine/driver.py"
+OFFSETS = "core/machine/offsets.py"
 ACTIVITY = "core/machine/activity.py"
 TOOL_CHANGE = "core/machine/tool_change.py"
 READINGS = "core/machine/readings.py"
@@ -76,6 +77,7 @@ FIRST_TESTS = {
     PROCESS: ("test_machine_process.py", "test_operations.py"),
     JOGS: ("test_operations.py",),
     DRIVER: ("test_operations.py",),
+    OFFSETS: ("test_operations.py",),
     TOOL_CHANGE: ("test_operations.py",),
     SIMULATOR: ("test_simulator_runtime.py",),
     CONFIGURATION: ("test_simulator_configuration.py",),
@@ -83,6 +85,7 @@ FIRST_TESTS = {
     STATE_MACHINE: ("test_state_machine.py", "test_unavailable_functions.py"),
     STATUS_STREAM: (
         "test_command_stream.py",
+        "test_program_http.py",
         "test_log_http.py",
         "test_health_and_static_hosting.py",
         "test_status_stream.py",
@@ -93,6 +96,7 @@ FIRST_TESTS = {
     PROGRAM_TEXT: ("test_preview.py",),
     WORKER: ("test_preview.py", "test_preview_service.py"),
     PREVIEWS: ("test_preview_service.py",),
+    PROFILE_MANAGER: ("test_profile_management.py",),
 }
 
 
@@ -918,7 +922,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Abgelehnte Werkzeugtabelle bleibt im Laufordner",
         COMMANDS,
-        "            self._control.write_tool_table(before)\n",
+        "            await asyncio.to_thread(self._control.write_tool_file, previous)\n",
         "            pass\n",
     ),
     Mutation(
@@ -1064,8 +1068,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "LinuxCNC behält eine Tabelle, die nicht gespeichert ist",
         COMMANDS,
-        "                    await self._load_tool_table(before, before, None)\n",
-        "",
+        "            if self._control.tools != before:\n",
+        "            if False:\n",
     ),
     Mutation(
         "T0 beendet das Programm",
@@ -1094,8 +1098,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Absturz des Service gelten alte Nullpunkte",
         PARAMETERS,
-        "        if self.path.exists() and self.path.stat().st_size > 0:\n",
-        "        if False:\n",
+        "        if not self._is_usable(self.path) and self._stored.exists():\n",
+        "        if self._stored.exists():\n",
     ),
     Mutation(
         "Ein untergeschobener Ordner im Speicher wird benutzt",
@@ -1221,7 +1225,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Programm außerhalb des Verfahrwegs startet",
         PROGRAM_CHECK,
-        "            if outside:\n",
+        "            if outside and line is not None:\n",
         "            if False:\n",
     ),
     Mutation(
@@ -1257,14 +1261,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein fehlendes G43 nach dem Wechsel fällt nicht auf",
         RECORDER,
-        "            if abs(now.excess_mm - first.excess_mm) > _SAME_LENGTH_MM:\n",
-        "            if False:\n",
+        "            differs = abs(now.excess_mm - first.excess_mm) > _SAME_LENGTH_MM\n",
+        "            differs = False\n",
     ),
     Mutation(
         "Schon das Anfahren vor G43 gilt als Fehler",
         RECORDER,
-        "        if works and tool.length_mm > 0:\n",
-        "        if tool.length_mm > 0:\n",
+        "        if works and (tool.length_mm > 0 or offset != 0):\n",
+        "        if tool.length_mm > 0 or offset != 0:\n",
     ),
     Mutation(
         "Ohne G43 am Anfang wird das falsche Werkzeug genannt",
@@ -1348,13 +1352,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "G43 mit einem Werkzeug ohne Länge gilt als G49",
         RECORDER,
-        "any(offset) or not self._cancels_compensation(self.line)",
+        "any(offset) or not self._text.cancels_compensation(self.line)",
         "any(offset)",
     ),
     Mutation(
         "Ein Bogen zählt nur bis zu seinem Ende",
         RECORDER,
-        "        self._stretch_arc(middle, u, v, rise, begin, sweep)\n",
+        "        self._stretch_arc(arc)\n",
         "",
     ),
     Mutation(
@@ -1378,10 +1382,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Werkzeuge werden mit ihrer Tasche verwechselt",
         INTERPRETER,
-        "            place: known.get(number, ToolData(number, 0.0, 0.0)) "
-        "for place, number in index.items()\n",
-        "            number: known.get(number, ToolData(number, 0.0, 0.0)) "
-        "for place, number in index.items()\n",
+        "            place: known.get(number, ToolData(number, 0.0, 0.0))\n",
+        "            number: known.get(number, ToolData(number, 0.0, 0.0))\n",
     ),
     Mutation(
         "Ändert ein Programm Werkzeuglängen, merkt es niemand",
@@ -1392,8 +1394,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Parameter von früher gilt als 0",
         INTERPRETER,
-        "unset_parameter=text.first_unset_parameter()",
-        "unset_parameter=None",
+        "    unset = text.first_unset_parameter()\n",
+        "    unset = None\n",
     ),
     Mutation(
         "Ein Zähler, der sich selbst fortschreibt, gilt als gesetzt",
@@ -1404,15 +1406,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Prüfung kennt Längen aus G10 L1 nicht",
         SIMULATOR,
-        "        if self._generated is None:\n            return self._tool_table_snapshot",
-        "        if True:\n            return self._tool_table_snapshot",
+        "        return reported or ToolsInUse(",
+        "        return ToolsInUse(",
     ),
     Mutation(
         "Die Prüfung rechnet mit einer Tabelle, die LinuxCNC noch ablehnen kann",
-        COMMANDS,
-        "            async with self._replacing_tool_table:\n"
-        "                basis = self._control.basis()\n",
-        "            basis = self._control.basis()\n",
+        SIMULATOR,
+        "        reported = self._control.tools if self._control is not None else None\n",
+        "        reported = None\n",
     ),
     Mutation(
         "Keine Vorschau ab G59.1",
@@ -1495,9 +1496,10 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Grundlage der Prüfung mischt zwei Lagen",
         SIMULATOR,
-        "        status = self._status()\n        machine = _INTERNAL_PLACEHOLDER",
-        "        self._parameters.read()\n        status = self._status()\n"
-        "        machine = _INTERNAL_PLACEHOLDER",
+        "        status = self._status()\n        tools = self.tools\n",
+        "        self._parameters.read()\n"
+        "        status = self._status()\n"
+        "        tools = self.tools\n",
     ),
     Mutation(
         "Ein neuer Nullpunkt lässt die Vorschau stehen",
@@ -1512,6 +1514,236 @@ FAULTS: tuple[Mutation, ...] = (
         "        denied = self._require_program_access(request, operator=True)\n",
         'ohne ihn zu speichern."""\n'
         "        denied = self._require_program_access(request, operator=False)\n",
+    ),
+    Mutation(
+        "Nach einem Abbruch rechnet LinuxCNC anders als angezeigt",
+        OPERATIONS,
+        "                yield from self._align_if_possible()\n",
+        "",
+    ),
+    Mutation(
+        "Ein Stopp stellt auf das Nullpunktsystem des vorigen Laufs zurück",
+        OPERATIONS,
+        "            self._before_the_abort = self._before_the_abort or Offsets.of(driver.stat)\n",
+        "",
+    ),
+    Mutation(
+        "Nach dem Einschalten bleibt der Interpreter, wo er war",
+        OPERATIONS,
+        "            self._aligned = self._alignment_failed = False\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Vor dem Start gleicht niemand den Interpreter ab",
+        OPERATIONS,
+        "        # whatever reason it may have come to think otherwise.\n"
+        "        yield from self._align_interpreter()\n",
+        "        # whatever reason it may have come to think otherwise.\n",
+    ),
+    Mutation(
+        "Ein Programm startet mit einem anderen Nullpunkt als geprüft",
+        OPERATIONS,
+        "        if not checked.same_as(Offsets.of(driver.stat)):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine MDI-Zeile fährt trotz misslungenem Abgleich",
+        OPERATIONS,
+        "        if not self._aligned:\n            yield from",
+        "        if False:\n            yield from",
+    ),
+    Mutation(
+        "Der Abgleich glaubt dem Status und fragt den Interpreter nicht",
+        OFFSETS,
+        "            and not interpreter_uses_another_system(stat)\n",
+        "",
+    ),
+    Mutation(
+        "Ein Stopp nennt eine Werkzeugtabelle abgelehnt, die LinuxCNC hat",
+        OPERATIONS,
+        "        if self._operation is not None and self._operation.cannot_be_undone:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine Werkzeugtabelle gilt, die LinuxCNC nicht übernahm",
+        OPERATIONS,
+        "        if not readings.tools_in_use(driver.stat).holds(tools):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Neue Werkzeuglängen erreichen den Service erst nach dem neuen Zähler",
+        PROCESS,
+        "            self._channel.send(tools)\n",
+        "            self._outbox.append(tools)\n",
+    ),
+    Mutation(
+        "Ein Programm startet mit Längen, die der Service nicht kennt",
+        OPERATIONS,
+        "        if self._notice_tools():\n            raise",
+        "        if False:\n            raise",
+    ),
+    Mutation(
+        "Ein Programm verlässt den geprüften Bereich und fährt weiter",
+        OPERATIONS,
+        "            self._watch_range()\n",
+        "",
+    ),
+    Mutation(
+        "Der geprüfte Bereich erreicht den Maschinenprozess nicht",
+        PROGRAM_RUNNER,
+        '            "checked_range": checked.check.checked_range,\n',
+        '            "checked_range": None,\n',
+    ),
+    Mutation(
+        "Ein Bereich, der nicht feststeht, bricht ein bestätigtes Programm ab",
+        PROGRAM_CHECK,
+        "any(f.code in _RANGE_UNKNOWN for f in self.findings)",
+        "False",
+    ),
+    Mutation(
+        "Eine zerschnittene Meldung beendet den Maschinenprozess",
+        DRIVER,
+        "            if not isinstance(cause, UnicodeDecodeError):\n",
+        "            if True:\n",
+    ),
+    Mutation(
+        "Meldungen ohne Ende überschwemmen den Service",
+        OPERATIONS,
+        "            if self._notes.admit():\n",
+        "            if True:\n",
+    ),
+    Mutation(
+        "Nach einem Werkzeugwechsel rechnet die Vorschau mit alter Lage",
+        RECORDER,
+        "self._memory.set_position(self._sequence, (x * scale, y * scale, z * scale))",
+        "pass",
+    ),
+    Mutation(
+        "Ein Zollprogramm steht nach dem Wechsel woanders",
+        RECORDER,
+        "        scale = 1 / _MM if self._in_inches else 1.0\n"
+        "        x, y, z = self._program_position",
+        "        scale = 1.0\n        x, y, z = self._program_position",
+    ),
+    Mutation(
+        "Ein G20 allein in seiner Zeile verstellt die Werkzeuglänge",
+        RECORDER,
+        "        elif self._offset_untold or self._told_in_inches != (state.units == _INCHES):\n",
+        "        elif self._offset_untold:\n",
+    ),
+    Mutation(
+        "Ein voller Kreis mit etwas anderem Halbmesser am Ende fehlt",
+        RECORDER,
+        "    if small or math.dist(start, end) < _SAME_PLACE:\n",
+        "    if math.dist(start, end) < _SAME_PLACE:\n",
+    ),
+    Mutation(
+        "Ein Halbkreis gilt als voller Kreis",
+        RECORDER,
+        "    small = angle < 1.0 and",
+        "    small = angle < math.pi and",
+    ),
+    Mutation(
+        "Ein vertipptes H fällt bei nur einem Werkzeug nicht auf",
+        RECORDER,
+        "            if differs or (offset != 0 and abs(now.excess_mm) > _SAME_LENGTH_MM):\n",
+        "            if differs:\n",
+    ),
+    Mutation(
+        "Eigene M-Befehle fallen erst mitten im Programm auf",
+        RECORDER,
+        '        self._refuse("user_code")\n',
+        "        pass\n",
+    ),
+    Mutation(
+        "M6 ohne T nimmt, was zufällig vorgewählt ist",
+        RECORDER,
+        "        if index == 0 and not self._text.names_a_tool_until(self.line):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "M61 im Programm fällt nicht auf",
+        INTERPRETER,
+        '    if line is not None:\n        found.append(Unsupported("tool_number", line))\n',
+        "",
+    ),
+    Mutation(
+        "Ein Programm mit M99 läuft endlos",
+        INTERPRETER,
+        "    if text.repeats(recorder.line):\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein bedingt gesetzter Wert von früher fällt nicht auf",
+        INTERPRETER,
+        "    if unset is None and text.reads_parameters:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein befehlswidriges Programm startet trotzdem",
+        PROGRAM_CHECK,
+        "        if preview.unsupported is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Fehlende Werkzeuge verschwinden, wenn die Vorschau aufgibt",
+        PROGRAM_CHECK,
+        "        findings.extend(_missing(preview.missing_tools))\n",
+        "",
+    ),
+    Mutation(
+        "Die Prüfung beginnt an der gemessenen statt der befohlenen Lage",
+        SIMULATOR,
+        '                position_mm=_vector(machine["commanded_position"]),\n',
+        '                position_mm=_vector(machine["position"]["machine"]),\n',
+    ),
+    Mutation(
+        "Eine Parameterdatei mit Lücken gilt als vollständig",
+        PARAMETERS,
+        "            raise ParametersLostError\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Das Speichern eines Programms hält jeden Stopp auf",
+        STATUS_STREAM,
+        'await asyncio.to_thread(store.put, request.match_info["name"], text)',
+        'store.put(request.match_info["name"], text)',
+    ),
+    Mutation(
+        "Viele offene Kommandos halten den eigenen Stopp auf",
+        STATUS_STREAM,
+        '                is_stop = message.get("action") in STOPPING_ACTIONS\n',
+        "                is_stop = False\n",
+    ),
+    Mutation(
+        "Ein Profil wird aktiviert, während jemand es überschreibt",
+        PROFILE_MANAGER,
+        "        with self._writing:\n            if name",
+        "        if True:\n            if name",
+    ),
+    Mutation(
+        "Ein alter Befund sperrt den Start weiter",
+        PROGRAM_RUNNER,
+        "        if checked is None or checked.check.revision != self._machine.revision:\n",
+        "        if checked is None:\n",
+    ),
+    Mutation(
+        "Verlassene Entwürfe halten die Vorschau besetzt",
+        PREVIEWS,
+        '            if not rendering.waiting and rendering.purposes == {"library"}:\n',
+        "            if False:\n",
+    ),
+    Mutation(
+        "Eine Vorschau überlebt den Service, für den sie rechnet",
+        WORKER,
+        "    ctypes.CDLL(None).prctl(1, signal.SIGKILL)\n",
+        "",
+    ),
+    Mutation(
+        "Der Status nennt Fortschritt neben der Bahn",
+        ROUTE,
+        "        self._lost = expected - end > _LOST_AFTER_MM\n",
+        "        self._lost = False\n",
     ),
 )
 

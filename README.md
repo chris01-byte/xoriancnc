@@ -172,7 +172,7 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 | LinuxCNC, Umgebung und Modelle | alle Tests auf Ubuntu 26.04, Prüfstand sowie Taster- und Kartenmodell am echten LinuxCNC | grün |
 | LinuxCNC, Start und Ausfälle | der Service am echten LinuxCNC: Starts, Freigabekette, Ausfall jedes einzelnen Teils | grün |
 | LinuxCNC, Programme | Startprüfung und Vorschau gegen die wirkliche Bahn, Laufkopie, Fortschritt, Programmende, Werkzeugwechsel, endlose und abgeschossene Vorschauen | grün |
-| LinuxCNC, Bewegung | Status gegen die wirkliche Achslage, Totmann, Stopp-Leiter, Referenz, Meilensteine | grün |
+| LinuxCNC, Bewegung | Status und Startprüfung gegen die wirkliche Achslage, auch nach jedem Abbruch, Totmann, Stopp-Leiter, Referenz, Meilensteine | grün |
 
 In den LinuxCNC-Aufträgen darf kein Test fehlen oder übersprungen sein. Seit LP-3 ist
 keiner mehr bekannt rot.

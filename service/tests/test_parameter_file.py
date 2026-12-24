@@ -250,7 +250,7 @@ def test_a_file_that_did_not_fit_into_memory_is_never_believed(
     memory: Path, stored: Path, link: Path, what_fitted: str
 ) -> None:
     """# SAFETY: LinuxCNC bemerkt das nicht. Geprüft wurde mit Nullpunkt 0, gefahren mit dem
-    wirklichen (B-85)."""
+    wirklichen."""
     file = ParameterFile(stored, memory)
     file.open(link)
     version = file.version

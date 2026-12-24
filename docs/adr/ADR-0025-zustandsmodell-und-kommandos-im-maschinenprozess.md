@@ -47,6 +47,11 @@ Ein- und Ausschalten, Stopp, Nullpunkt, Programm laden, Werkzeugtabelle. Wer ein
 Bewegung beginnt, bekommt die Antwort beim Beginn. Scheitert sie später, folgt eine
 Meldung. Ein gescheiterter Vorgang hält die Maschine immer an.
 
+Bei der Werkzeugtabelle vergleicht er dafür die Werte im Speicher von LinuxCNC mit denen,
+die gelten sollen. Ein Stopp in diesem Augenblick geht vor, aber er hält das Laden nicht
+mehr auf. Die Antwort folgt danach und sagt, was LinuxCNC wirklich hat. Dieselben Werte
+bekommt der Service nach jeder Änderung, denn `G10 L1` geht an ihm vorbei.
+
 ### Stopp-Leiter
 
 Es gibt eine einzige Stopp-Funktion. Wirkt eine Stufe nicht, folgt von allein die nächste:
@@ -68,7 +73,8 @@ Damit nichts einen Stopp aufhält:
 - Ein weiterer Stopp schließt sich dem laufenden an. Er beginnt die Leiter nicht von vorn.
 - Ein Takt nimmt höchstens 40 ms lang Kommandos an. Sonst käme das Lebenszeichen zu spät.
 - Im Service wartet kein Kommando auf die Antwort eines früheren, auch nicht auf derselben
-  Verbindung.
+  Verbindung. Sind dort schon 32 offen, lehnt er weitere ab, nur einen Stopp nicht.
+- Er wartet nie in der Ereignisschleife auf die Festplatte.
 
 Alles andere verfällt nach 0,5 s. Hing der Service, gilt ein Kommando als so alt wie der
 Hänger: Ein Schritt fährt nie Sekunden nach dem Druck los.
@@ -83,9 +89,33 @@ Netz oder Service hängt.
 der Totmann einmal ausgelöst, muss der Bediener neu drücken, auch wenn die Verbindung
 wiederkommt.
 
+### Nach einem Abbruch gilt, was der Status nennt
+
+LinuxCNC führt Nullpunktsystem, Werkzeuglänge und `G92` doppelt. Der Status nennt, womit
+die Achsen gerade fahren. Der Interpreter rechnet jede neue Zeile mit seinem eigenen Stand,
+und der eilt weit voraus. Bei einem Abbruch setzt LinuxCNC ihn auf eine Marke aus einer
+früheren Bewegung zurück, nach einem Not-Aus gar nicht. Am HAL gemessen: Nach „Stopp" im
+Spindelhochlauf stand die Anzeige auf `G55`, gefahren wurde in `G54` (B-81).
+
+Der Maschinenprozess merkt sich deshalb die Versätze von vor dem Abbruch und lässt den
+Interpreter wieder damit rechnen. Das geschieht nach jedem Abbruch, nach jeder
+Referenzfahrt und noch einmal vor jedem Start. Danach vergleicht er. Weicht etwas von der
+Startprüfung ab, fährt das Programm nicht los.
+
+Was der Interpreter mit `G10` schon gespeichert hat, bleibt gespeichert. Der Status nennt
+dann den neuen Nullpunkt, und die Startprüfung zeigt ihn.
+
+### Der geprüfte Bereich gilt auch im Lauf
+
+`program.start` nennt den Bereich, den die Achsen laut Startprüfung nicht verlassen.
+Verlässt eine ihn um mehr als 0,1 mm, bricht der Maschinenprozess das Programm ab. Bei
+3000 mm/min steht die Achse nach etwa 10 mm. Das ist ein Netz für alles, was die Vorschau
+über LinuxCNC nicht weiß, kein Ersatz für sie. Kennt die Prüfung den Bereich nicht sicher,
+etwa beim Antasten, entfällt es: Der Bediener hat das vorher bestätigt.
+
 ### Programmanfang
 
-Vorschau und Programm beginnen im selben Zustand: `G17 G21 G40 G64 G80 G90 G91.1 G94 G97
+Vorschau und Programm beginnen im selben Zustand: `G8 G17 G21 G40 G64 G80 G90 G91.1 G94 G97
 G98`. Der Maschinenprozess stellt ihn vor jedem Start her. Sonst führe ein liegen
 gebliebenes `G91` oder `G20` die Achsen woandershin, als die Vorschau zeigt. Sätze mit einem
 Schrägstrich am Anfang überspringen beide. Nullpunktsystem und Längenkorrektur (`G43`)
@@ -103,6 +133,9 @@ mit der letzten Zeile. Eine Störung ist jede Fehlermeldung von LinuxCNC währen
 Laufs, jeder Not-Aus und jedes Abschalten, das der Bediener nicht verlangt hat. Danach
 schaltet der Maschinenprozess auf Manuell zurück und, falls das Programm es nicht getan
 hat, Spindel und Kühlmittel aus.
+
+Hinweise eines Programms (`MSG`, `DEBUG`) gehen an alle Bediengeräte und ins Protokoll, nach
+den ersten 30 höchstens zehn je Sekunde. Der Rest wird gezählt und gemeldet.
 
 ### Ohne Strom keine Referenz
 

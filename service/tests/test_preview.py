@@ -354,7 +354,7 @@ def test_what_is_known_counts_even_if_the_preview_gives_up(tmp_path: Path) -> No
 
 def test_after_a_change_the_interpreter_knows_where_the_machine_stands(tmp_path: Path) -> None:
     """# SAFETY: Er kannte nur das Ende der letzten Geraden. Nach Bogen und Wechsel führte ein
-    relativer Weg woandershin als auf der Maschine (B-83)."""
+    relativer Weg woandershin als auf der Maschine (B-82)."""
     gcode = _module(tmp_path, "F600\nG1 X10\nG2 X30 I10 J0\nT5 M6\nM2\n")
 
     assert gcode.positions == [pytest.approx((30.0, 6.0, -2.0))]
@@ -439,7 +439,7 @@ def test_the_length_waits_in_the_other_unit() -> None:
 def test_a_value_left_behind_by_an_earlier_program_is_noticed(
     tmp_path: Path, text: str, found: ParameterUse | None
 ) -> None:
-    """# SAFETY: Gesetzt wird #100 irgendwo, gelten kann trotzdem der alte Wert (B-84)."""
+    """# SAFETY: Gesetzt wird #100 irgendwo, gelten kann trotzdem der alte Wert (B-83)."""
     _, summary = _interpret(tmp_path, text, parameters=b"5220\t1.0\n5221\t12.5\n")
 
     assert summary.unset_parameter == found

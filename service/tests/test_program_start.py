@@ -170,7 +170,7 @@ def test_a_stop_while_the_tools_load_leaves_one_truth(
     workplace: Workplace, observer: Observer, gap: float
 ) -> None:
     """# SAFETY: Der Service hielt die neue Tabelle für abgelehnt, LinuxCNC rechnete schon damit.
-    Geprüft war Z -10, gefahren -30 (B-82)."""
+    Geprüft war Z -10, gefahren -30."""
 
     async def both() -> tuple[dict[str, Any], dict[str, Any]]:
         shorter = [_tool(5, 12, 30.0), *TOOLS[1:]]

@@ -93,7 +93,7 @@ Kommando nicht aus, heißt der Grund `not_executed`, und `message` nennt die Urs
 |---|---|---|
 | `machine.enable` | Not-Aus zurücksetzen, alte Referenz verwerfen, Freigabekette schärfen, einschalten | Die Maschine ist ein |
 | `machine.disable` | Alles abbrechen, bremsen, ausschalten, auch wenn eine Achse nicht zum Stehen kommt | Die Maschine ist aus |
-| `program.stop`, `probe.abort` | Stopp-Leiter ab Stufe 2 | Alle Achsen stehen, nichts steht mehr aus |
+| `program.stop`, `probe.abort` | Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025) | Alle Achsen stehen, nichts steht mehr aus |
 | `jog.stop` | Stopp-Leiter ab Stufe 1 | Die Achse bremst, das wird überwacht |
 | `axis.home` | Referenzfahrt in der Reihenfolge des Profils | Sie hat begonnen |
 | `jog.start` | Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft | Die Achse fährt |
@@ -103,9 +103,9 @@ Kommando nicht aus, heißt der Grund `not_executed`, und `message` nennt die Urs
 | `wcs.set_active`, `wcs.zero_axis` | Dasselbe mit einer Zeile, die sich nicht bewegt | Der Nullpunkt gilt |
 | `program.load` | Laufkopie anlegen und öffnen, keine Bewegung | LinuxCNC hat die Laufkopie |
 | `program.check` | Laufkopie vom jetzigen Stand aus prüfen, keine Bewegung | Das Ergebnis steht in `data`, auch wenn es den Start sperrt |
-| `program.start` | Grundzustand herstellen, dann das Programm von vorn, im Einzelsatz zuerst angehalten | Es läuft |
+| `program.start` | Grundzustand herstellen, Nullpunkt und Werkzeuglängen mit der Prüfung vergleichen, dann das Programm von vorn, im Einzelsatz zuerst angehalten | Es läuft |
 | `program.pause`, `program.resume` | Anhalten und Weiter, im Einzelsatz ein Satz | LinuxCNC hat das Kommando |
-| `tool.table.update` | Tabelle speichern und in LinuxCNC laden | LinuxCNC hat sie geladen |
+| `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat | LinuxCNC rechnet mit ihr |
 | `event.ack` | Werkzeugwechsel bestätigen, nur mit der passenden Anforderung | LinuxCNC setzt fort |
 | `control.restart` | Steuerung mit demselben Profil neu starten | Sie startet. Danach gilt Not-Aus, nichts ist referenziert, kein Programm geladen |
 
@@ -130,7 +130,8 @@ jedem Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann:
 | `machine.enable`, `machine.disable`, `axis.home`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `event.ack` |
 
 Gezählt wird im Maschinenprozess, dem einzigen, durch den jedes Kommando geht. Er
-vergleicht den Zähler im selben Takt, in dem das Programm startet.
+vergleicht den Zähler im selben Takt, in dem das Programm startet. Hat ein Programm mit
+`G10 L1` Werkzeuglängen geändert, zählt auch das.
 
 ## Referenz
 

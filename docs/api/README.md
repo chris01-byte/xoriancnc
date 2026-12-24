@@ -68,9 +68,10 @@ folgen dagegen `profile_error` aus `profile-management.schema.json`:
 `{ "v": 1, "reason": "<code>", "message": "…" }`. `reason` ist jeweils
 der maschinenlesbare Vertragswert. Ungültige Namen, Bodies und Query-Werte
 liefern `400`, fehlende Programme oder Profile `404`. Fehler im Programm liefern bei der
-Vorschau `422` mit einer deutschen Meldung und, falls verfügbar, der 1-basierten
-Zeilennummer: `program_invalid`, wenn LinuxCNC es nicht lesen kann oder es gesperrte
-Befehle enthält, `preview_limit`, wenn es endlos oder sehr groß ist.
+Vorschau `422` mit einer Meldung und, falls verfügbar, der 1-basierten Zeilennummer:
+`program_invalid`, wenn LinuxCNC es nicht lesen kann oder es gesperrte Befehle enthält,
+`preview_limit`, wenn es endlos oder sehr groß ist. Was am G-Code nicht stimmt, sagt die
+Meldung im englischen Wortlaut von LinuxCNC.
 
 Regeln zur Vorschau (ADR-0006): Die Geometrie erzeugt ausschließlich der
 Service über den LinuxCNC-Interpreter im Vorschau-Modus — Bögen werden
@@ -107,6 +108,10 @@ fährt, pausiert oder auf ein Werkzeug wartet, sagt `activity`.
 `program_ended` ist ein nicht quittierbares Ereignis mit Programmname, Ausgang
 (`outcome`) und letzter Zeile. Es kommt für jeden Lauf genau einmal, auch nach
 Stopp, Not-Aus und Ausfall der Steuerung.
+
+**Hinweise.** Was ein Programm mit `MSG` oder `DEBUG` ausgibt, kommt als Ereignis
+`linuxcnc_message`, nach den ersten 30 höchstens zehnmal je Sekunde. Danach nennt eines, wie
+viele fehlen.
 
 **Laufkopie.** `program.load` legt eine Kopie an, und nur sie öffnet LinuxCNC. `PUT` und
 `DELETE` sind deshalb jederzeit erlaubt, auch im Lauf. Weicht die gespeicherte Datei ab,
@@ -146,6 +151,11 @@ Befund, der eine Bestätigung braucht. Der Service prüft das selbst:
 zurück. `path_index` nennt den Pfad der Vorschau, auf dem die Maschine ist, auch im
 richtigen Durchlauf einer Schleife. Alle drei Werte samt `remaining_seconds` sind `null`,
 wenn es keine Vorschau gibt oder die Maschine ihre Bahn verlässt.
+
+**Geprüfter Bereich.** Verlässt eine Achse im Lauf den Bereich aus `axes`, bricht die Maschine
+das Programm ab (`outcome: failed`). Das entfällt nach `probing`, `tapping`,
+`unset_parameter`, `tool_table_changed` und `preview_failed`: Dort steht der Bereich nicht
+fest.
 
 ## Meilenstein 5: Werkzeugtabelle und bestätigter Werkzeugwechsel
 
@@ -298,7 +308,8 @@ Ursache.
 **Reihenfolge.** Kommandos einer Verbindung erreichen die Maschine in der Reihenfolge, in
 der sie ankommen. Keines wartet auf die Antwort eines früheren, damit nichts einen Stopp
 aufhält. Antworten können deshalb in anderer Reihenfolge eintreffen, die `id` ordnet sie
-zu. Wer auf ein Ergebnis aufbaut, wartet dessen Antwort ab.
+zu. Wer auf ein Ergebnis aufbaut, wartet dessen Antwort ab. Sind auf einer Verbindung schon
+32 Kommandos offen, folgt auf jedes weitere `busy`, nur nicht auf eines, das anhält.
 
 **Gehaltener Jog.** `jog.start` beginnt ihn, `jog.stop` beendet ihn. Dazwischen
 verlängert `jog.renew` eine Frist von 0,5 s, die UI schickt es alle 0,15 s. Läuft die
