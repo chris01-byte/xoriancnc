@@ -68,6 +68,31 @@ def test_linuxcnc_works_in_memory_and_every_change_reaches_the_disk(
     assert list(memory.iterdir()) == []
 
 
+def test_the_last_coordinate_system_outlives_a_restart(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """# SAFETY: Abends in G55 gefräst, am Morgen gilt G54. Ohne Warnung führe es woandershin."""
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    assert file.last_wcs is None
+    file.remember_wcs("g55")
+    assert file.last_wcs == "g55"
+    assert _soon(stored.with_suffix(".wcs").exists)
+    file.remember_wcs("g57")
+    file.close()
+
+    again = ParameterFile(stored, memory)
+    again.open(link)
+    assert again.last_wcs == "g57"
+    again.close()
+
+    stored.with_suffix(".wcs").write_text("g99\n", encoding="utf-8")
+    broken = ParameterFile(stored, memory)
+    broken.open(link)
+    assert broken.last_wcs is None
+    broken.close()
+
+
 def test_after_a_crash_of_the_service_the_newer_zero_points_count(
     memory: Path, stored: Path, link: Path
 ) -> None:

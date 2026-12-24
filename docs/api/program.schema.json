@@ -55,10 +55,11 @@
     },
     "finding_code": {
       "enum": [
-        "travel_exceeded", "tool_missing", "unsafe_code", "tool_length_zero", "tool_table_changed",
-        "wcs_changed", "probing", "unset_parameter", "preview_failed"
+        "travel_exceeded", "tool_missing", "unsafe_code", "tool_length_zero",
+        "tool_length_mismatch", "tool_table_changed", "wcs_changed", "probing", "unset_parameter",
+        "preview_failed"
       ],
-      "description": "Befund der Startprüfung. travel_exceeded = die Bahn verlässt den Verfahrweg; tool_missing = ein Werkzeug steht nicht in der Tabelle; unsafe_code = das Programm schreibt Dateien oder führt Befehle des Rechners aus; tool_length_zero = ein benutztes Werkzeug hat die Länge 0; tool_table_changed = das Programm ändert Werkzeuglängen; wcs_changed = es gilt ein anderes Nullpunktsystem als zuletzt; probing = das Programm tastet an, die Bahn danach ist unbekannt; unset_parameter = es liest einen Parameter, den es nicht selbst setzt; preview_failed = ohne Vorschau ist nichts davon geprüft."
+      "description": "Befund der Startprüfung. travel_exceeded = die Bahn verlässt den Verfahrweg; tool_missing = ein Werkzeug steht nicht in der Tabelle; unsafe_code = das Programm schreibt Dateien oder führt Befehle des Rechners aus; tool_length_zero = LinuxCNC rechnet mit der Werkzeuglänge 0; tool_length_mismatch = ein Werkzeug arbeitet mit der Länge eines anderen; tool_table_changed = das Programm ändert Werkzeuglängen; wcs_changed = es gilt ein anderes Nullpunktsystem als zuletzt; probing = das Programm tastet an, die Bahn danach ist unbekannt; unset_parameter = es liest einen Parameter, den es nicht selbst setzt; preview_failed = ohne Vorschau ist nichts davon geprüft."
     },
     "finding": {
       "type": "object",

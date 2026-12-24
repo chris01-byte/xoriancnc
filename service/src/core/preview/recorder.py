@@ -23,6 +23,7 @@ from core.preview.job import (
     ToolData,
     UsedTool,
     Vector,
+    WrongLength,
 )
 from core.preview.timing import Corner, Move, Stopwatch
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
@@ -30,6 +31,7 @@ from core.state_machine import SKIPS_OPTIONAL_BLOCKS
 _MM: Final = 25.4
 _NOWHERE_MM: Final = 1e-6
 """Kürzere Wege sind Rundung."""
+_SAME_LENGTH_MM: Final = 0.01
 
 # So zählt LinuxCNC die aktiven G-Codes, in Zehnteln.
 _EXACT_PATH_MODES: Final = frozenset({610, 611})
@@ -143,7 +145,15 @@ class Recorder:
         self._lowest_lines: list[int | None] = [None, None, None]
         self._highest_lines: list[int | None] = [None, None, None]
         self._used: dict[int, UsedTool] = {}
+        self._without_length: dict[int, UsedTool] = {}
+        self._wrong_lengths: dict[int, WrongLength] = {}
+        self._first_length: WrongLength | None = None
+        """Mit welcher Länge das erste Werkzeug arbeitet, ob richtig oder falsch."""
+        self._noted: Literal["rapid", "feed"] | None = None
+        """Bis zu dieser Bewegungsart ist das jetzige Werkzeug samt Länge vermerkt."""
         self._probing_line: int | None = None
+        self._early_dwell_seconds = 0.0
+        """Verweilen, bevor sich das erste Mal etwas bewegt."""
 
     def finish(self, missing_tools: Iterable[UsedTool] = ()) -> Summary:
         """Schließe die Aufzeichnung ab und fasse zusammen. Die Dauer steht danach in den Pfaden."""
@@ -160,8 +170,16 @@ class Recorder:
             extents=(extents[0], extents[1], extents[2]),
             tools=tuple(self._used.values()),
             missing_tools=tuple(missing_tools),
+            without_length=tuple(self._without_length.values()),
+            wrong_lengths=tuple(self._wrong_lengths.values()),
             probing_line=self._probing_line,
-            seconds=Seconds(feed, rapid, math.fsum(path.dwell_seconds for path in self.paths)),
+            seconds=Seconds(
+                feed,
+                rapid,
+                math.fsum(path.dwell_seconds for path in self.paths)
+                if self.paths
+                else self._early_dwell_seconds,
+            ),
         )
 
     # ---- Was der Interpreter fragt -----------------------------------------------------------
@@ -228,6 +246,7 @@ class Recorder:
             t + before - after for t, before, after in zip(tip, old, offset, strict=True)
         )
         self._tool_offset = offset
+        self._noted = None
 
     def set_plane(self, plane: int) -> None:
         """Bögen liegen in dieser Ebene."""
@@ -245,6 +264,7 @@ class Recorder:
         self._stopwatch.stand()
         tool = self._tools.get(index, ToolData(0, 0.0, 0.0)) if index else ToolData(0, 0.0, 0.0)
         self._tools[0] = tool
+        self._noted = None
         if tool.number > 0:
             self._used.setdefault(tool.number, UsedTool(tool.number, self.line))
 
@@ -253,6 +273,8 @@ class Recorder:
         self._stopwatch.stand()
         if self.paths:
             self.paths[-1].dwell_seconds += max(0.0, seconds)
+        else:
+            self._early_dwell_seconds += max(0.0, seconds)
 
     def comment(self, _text: str) -> None:
         """Kommentare bewegen nichts."""
@@ -394,10 +416,9 @@ class Recorder:
     def _path(self, motion: Literal["rapid", "feed"]) -> Path:
         """Setze den letzten Pfad fort oder beginne einen neuen am jetzigen Ort."""
         tool, last = max(0, self._tools[0].number), self.paths[-1] if self.paths else None
-        if tool > 0:
-            used = self._used.setdefault(tool, UsedTool(tool, self.line))
-            if not used.compensated and self._compensated:
-                self._used[tool] = UsedTool(used.number, used.line, compensated=True)
+        if self._noted != motion and self._noted != "feed":
+            self._note_tool(works=motion == "feed")
+            self._noted = motion
         if (
             last is not None
             and last.motion == motion
@@ -407,9 +428,30 @@ class Recorder:
         ):
             return last
         path = Path(motion, self.line, tool, len(self.points) // 3)
+        if last is None:
+            path.dwell_seconds = self._early_dwell_seconds
         self.paths.append(path)
         self.points.extend(self._tip)
         return path
+
+    def _note_tool(self, *, works: bool) -> None:
+        """Merke dir, mit welchem Werkzeug und welcher Länge das Programm ab hier fährt."""
+        tool, offset = self._tools[0], self._tool_offset[2]
+        used = UsedTool(max(0, tool.number), self.line)
+        if used.number > 0:
+            self._used.setdefault(used.number, used)
+        if self._compensated and offset == 0:
+            self._without_length.setdefault(used.number, used)
+        if works and tool.length_mm > 0:
+            # SAFETY: With a single tool and no G43 the zero point is set with that tool, its length
+            # does not matter. But the tips of all tools have to be off by the same amount. If not,
+            # a G43 is missing after the change, and the longer tool plunges by the difference.
+            # Rapids do not count: Many programs approach first and compensate after that.
+            now = WrongLength(used.number, self.line, offset, tool.length_mm)
+            first = self._first_length = self._first_length or now
+            if abs(now.excess_mm - first.excess_mm) > _SAME_LENGTH_MM:
+                wrong = now if abs(now.excess_mm) > _SAME_LENGTH_MM else first
+                self._wrong_lengths.setdefault(wrong.number, wrong)
 
     def _stretch(self, tip: Vector) -> None:
         """Merke dir, wie weit die Achsen kommen."""

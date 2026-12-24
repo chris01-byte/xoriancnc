@@ -16,9 +16,9 @@ import sys
 import tempfile
 from collections import OrderedDict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal, get_args
 
 from core.preview.job import (
     DOCUMENT_FILE,
@@ -40,6 +40,8 @@ _SOURCE: Final = Path(__file__).resolve().parents[2]
 # Der Prozess gibt nach 15 s Rechnen selbst auf und schreibt dann noch. Danach hängt er.
 _PATIENCE_SECONDS: Final = 25.0
 _REMEMBERED: Final = 6
+Purpose = Literal["display", "check", "library"]
+"""Anzeige des geladenen Programms, Startprüfung oder irgendein anderes Programm."""
 _OUTPUT_FILE: Final = "output.log"
 _OUTPUT_BYTES: Final = 2000
 
@@ -56,6 +58,18 @@ class Preview:
     summary: Summary
 
 
+class PreviewOutdatedError(Exception):
+    """Während die Vorschau rechnete, wurde zum selben Zweck eine neuere verlangt."""
+
+
+@dataclass
+class _Rendering:
+    """Ein Auftrag und wofür er verlangt wurde."""
+
+    task: asyncio.Task[Preview]
+    purposes: set[Purpose] = field(default_factory=set)
+
+
 class PreviewService:
     """Nimmt Aufträge an. Gleiche Aufträge rechnet er nur einmal, auch solche, die scheitern."""
 
@@ -68,35 +82,48 @@ class PreviewService:
         self._patience_seconds = patience_seconds
         self._worker = tuple(worker)
         self._directory: Path | None = None
-        self._results: OrderedDict[str, asyncio.Task[Preview]] = OrderedDict()
-        # Wer nur in fremden Programmen blättert, soll den Start nie aufhalten.
-        self._slots = {True: asyncio.Semaphore(2), False: asyncio.Semaphore(1)}
+        self._results: OrderedDict[str, _Rendering] = OrderedDict()
+        # Jeder Zweck hat seinen eigenen Platz. So hält eine Anzeige nie eine Startprüfung auf.
+        self._slots = {purpose: asyncio.Semaphore(1) for purpose in get_args(Purpose)}
+        self._closed = False
 
-    async def render(self, job: PreviewJob, *, urgent: bool = False) -> Preview:
+    async def render(self, job: PreviewJob, purpose: Purpose) -> Preview:
         """Rechne eine Vorschau oder nimm eine gemerkte. Scheitert mit :class:`PreviewError`.
 
-        ``urgent`` ist, worauf der Bediener an der Maschine wartet.
+        Zum geladenen Programm zählt je Zweck nur der neueste Auftrag. Wer noch auf einen älteren
+        wartet, bekommt :class:`PreviewOutdatedError`.
         """
         if not job.max_deviation_mm >= MINIMUM_DEVIATION_MM:
             raise PreviewError(
                 f"max_deviation_mm muss mindestens {MINIMUM_DEVIATION_MM} sein.",
                 reason="invalid_params",
             )
+        if self._closed:
+            raise PreviewError("Der Service wird gerade beendet.", reason="internal_error")
         key = job.key
-        task = self._results.get(key)
-        if task is None or task.cancelled():
-            task = asyncio.create_task(self._render(job, key, self._slots[urgent]))
+        self._give_up_outdated(key, purpose)
+        rendering = self._results.get(key)
+        if rendering is None or _is_gone(rendering.task):
+            task = asyncio.create_task(self._render(job, key, self._slots[purpose]))
             # Sonst meldet asyncio einen Fehlschlag, den niemand mehr abholt, als vergessen.
             task.add_done_callback(lambda done: done.cancelled() or done.exception())
-            self._results[key] = task
+            rendering = self._results[key] = _Rendering(task)
+        rendering.purposes.add(purpose)
         self._results.move_to_end(key)
         self._forget_old_results(key)
-        # Geht der Anfragende, rechnet der Prozess weiter: Gleich fragt jemand noch einmal.
-        return await asyncio.shield(task)
+        try:
+            # Geht der Anfragende, rechnet der Prozess weiter: Gleich fragt jemand noch einmal.
+            return await asyncio.shield(rendering.task)
+        except asyncio.CancelledError:
+            caller = asyncio.current_task()
+            if caller is None or caller.cancelling() or not rendering.task.cancelled():
+                raise
+            raise PreviewOutdatedError from None
 
     async def close(self) -> None:
         """Beende alle Prozesse und räume auf."""
-        tasks = list(self._results.values())
+        self._closed = True
+        tasks = [rendering.task for rendering in self._results.values()]
         self._results.clear()
         for task in tasks:
             task.cancel()
@@ -105,11 +132,29 @@ class PreviewService:
             shutil.rmtree(self._directory, ignore_errors=True)
             self._directory = None
 
+    def _give_up_outdated(self, wanted: str, purpose: Purpose) -> None:
+        """Beende, worauf zum selben Zweck niemand mehr wartet.
+
+        Sonst hielte ein Endlosprogramm nach jedem geänderten Nullpunkt 15 s lang seinen Platz, und
+        die Startprüfung käme erst danach an die Reihe.
+        """
+        if purpose == "library":
+            return  # Zwei Bediengeräte blättern in verschiedenen Programmen.
+        for key, rendering in self._results.items():
+            if key != wanted and not rendering.task.done():
+                rendering.purposes.discard(purpose)
+                if not rendering.purposes:
+                    rendering.task.cancel()
+
     def _forget_old_results(self, wanted: str) -> None:
         """Behalte die letzten Ergebnisse, auf jeden Fall aber das gerade verlangte."""
-        finished = [key for key, task in self._results.items() if task.done() and key != wanted]
+        finished = [
+            key
+            for key, rendering in self._results.items()
+            if rendering.task.done() and key != wanted
+        ]
         for key in finished[: max(0, len(self._results) - _REMEMBERED)]:
-            task = self._results.pop(key)
+            task = self._results.pop(key).task
             if not task.cancelled() and task.exception() is None:
                 shutil.rmtree(task.result().document.parent, ignore_errors=True)
 
@@ -120,11 +165,18 @@ class PreviewService:
             line, reason = unsafe
             raise PreviewError(f"Diese Zeile ist gesperrt. {reason}", line=line)
         async with slot:
-            directory = self._new_directory()
+            directory: Path | None = None
             try:
+                directory = self._new_directory()
                 outcome = await self._run(job, directory)
-            except BaseException:
-                shutil.rmtree(directory, ignore_errors=True)
+            except BaseException as error:
+                if directory is not None:
+                    shutil.rmtree(directory, ignore_errors=True)
+                if isinstance(error, OSError):
+                    raise PreviewError(
+                        f"Die Vorschau kann ihre Dateien nicht anlegen ({error.strerror}).",
+                        reason="internal_error",
+                    ) from error
                 raise
         error = outcome.get("error")
         if error is not None:
@@ -140,7 +192,8 @@ class PreviewService:
         )
 
     def _new_directory(self) -> Path:
-        if self._directory is None:
+        # Nach Wochen ohne Neustart räumt Ubuntu unbenutzte Ordner aus /tmp weg.
+        if self._directory is None or not self._directory.is_dir():
             self._directory = Path(tempfile.mkdtemp(prefix="xorian-preview-"))
         return Path(tempfile.mkdtemp(dir=self._directory))
 
@@ -185,6 +238,13 @@ class PreviewService:
             output = _last_output(directory)
             _LOGGER.error("Vorschau von %s ohne Ergebnis. %s", job.name, output)
             raise _crash(code) from error
+
+
+def _is_gone(task: asyncio.Task[Preview]) -> bool:
+    """Melde, ob es dieses Ergebnis nicht mehr gibt."""
+    if not task.done():
+        return bool(task.cancelling())
+    return task.cancelled() or (task.exception() is None and not task.result().document.is_file())
 
 
 def _environment(directory: Path, *, has_ini: bool) -> dict[str, str]:

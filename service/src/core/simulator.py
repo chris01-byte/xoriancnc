@@ -431,6 +431,15 @@ class SimulatorRuntime:
         return self._parameters.version
 
     @property
+    def last_wcs(self) -> str | None:
+        """Nenne das Nullpunktsystem, mit dem zuletzt gearbeitet wurde, auch vor einem Neustart."""
+        return self._parameters.last_wcs
+
+    def remember_wcs(self, wcs: str) -> None:
+        """Merke es dir für den nächsten Start."""
+        self._parameters.remember_wcs(wcs)
+
+    @property
     def machine(self) -> Mapping[str, object] | None:
         """Liefere, was der Maschinenprozess zuletzt über LinuxCNC sagte, ``None`` ohne ihn."""
         status = self._status()

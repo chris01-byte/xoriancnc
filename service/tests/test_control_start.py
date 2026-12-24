@@ -16,7 +16,7 @@ from core.configuration import BUFFER_FILE_NAME
 from core.errors import SimulatorStartupError
 from core.simulator import linuxcnc_available
 from tests.hal.rig import Rig, kill_everything, leftovers
-from tests.hal.workplace import Workplace
+from tests.hal.workplace import Workplace, codes
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -120,6 +120,24 @@ def test_offsets_survive_the_run_directory(repository_root: Path, tmp_path: Path
     with Rig(repository_root, tmp_path) as rig:
         assert rig.ini != first
         assert _g54_x(rig) == 12.5
+
+
+def test_a_restart_does_not_hide_another_coordinate_system(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Abends in G55 gefräst. Am Morgen gilt G54, und niemand hat etwas umgestellt."""
+    with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        workplace.accept("wcs.set_active", wcs="g55")
+        assert workplace.run_to_the_end("G0 X20\nM2\n") == "finished"
+
+    with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        workplace.load("G0 X20\nM2\n")
+        check = workplace.check()
+
+        assert check["origin"]["wcs"] == "g54"
+        assert codes(check) == ["wcs_changed"]
 
 
 def test_only_the_room_for_messages_differs_from_linuxcnc(

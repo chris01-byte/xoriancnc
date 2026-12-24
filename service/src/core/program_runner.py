@@ -16,7 +16,7 @@ from typing import Final, Protocol, cast
 from config.profile import MachineProfile
 from core.errors import CommandRejectedError
 from core.preview.job import Dynamics, PreviewError, PreviewJob, StartState, Summary, ToolData
-from core.preview.service import Preview, PreviewService
+from core.preview.service import Preview, PreviewOutdatedError, PreviewService
 from core.program_check import (
     Origin,
     ProgramCheck,
@@ -31,8 +31,8 @@ from core.run_copy import RunCopies, RunCopy, SourceWatch
 from core.state_machine import AXES, MachineState, check_command
 from core.unsafe_code import first_unsafe_line
 
-# Mehrere Bediengeräte dürfen gleichzeitig prüfen. Verfallen sind Prüfungen meist ohnehin sofort.
-_REMEMBERED_CHECKS: Final = 4
+# Mehrere Bediengeräte dürfen gleichzeitig prüfen. Gemerkt sind nur Prüfungen, die noch gelten.
+_REMEMBERED_CHECKS: Final = 20
 
 Send = Callable[[str, Mapping[str, object], float | None], Awaitable[None]]
 
@@ -68,6 +68,13 @@ class ProgramMachine(Protocol):
     @property
     def parameters_version(self) -> int:
         """Zähle die Änderungen an Nullpunkten."""
+
+    @property
+    def last_wcs(self) -> str | None:
+        """Nenne das Nullpunktsystem, mit dem zuletzt gearbeitet wurde, auch vor einem Neustart."""
+
+    def remember_wcs(self, wcs: str) -> None:
+        """Merke es dir für den nächsten Start."""
 
 
 @dataclass(frozen=True)
@@ -114,10 +121,11 @@ class ProgramRunner:
         self._checks: OrderedDict[str, _Checked] = OrderedDict()
         self._run: _Run | None = None
         self._running = False
-        self._last_wcs: str | None = None
+        self._loading = asyncio.Lock()
         self._preview_revision = 0
         self._shown_context: object = None
-        self._shown_job: str | None = None
+        self._shown_jobs: set[str] = set()
+        """Aufträge, deren Vorschau unter der jetzigen Nummer schon jemand bekommen hat."""
 
     # ---- Laden, prüfen, starten --------------------------------------------------------------
 
@@ -128,21 +136,24 @@ class ProgramRunner:
 
     async def load(self, name: str, sent_at: float | None) -> None:
         """Lege die Laufkopie an und lass LinuxCNC sie öffnen."""
-        content = self._programs.read(name).encode("utf-8")
-        source = self._programs.path_for(name)
-        copy = self._copies.create(name, content, source)
-        try:
-            await self._send("program.load", {"name": name, "path": str(copy.path)}, sent_at)
-        except CommandRejectedError:
-            self._copies.keep_only(self._copy)
-            raise
-        self._copy = copy
-        self._copies.keep_only(copy)
-        self._source = SourceWatch(copy, time.monotonic)
-        self._unsafe = first_unsafe_line(content.decode("utf-8"))
-        self._run, self._running = None, False
-        self._checks.clear()
-        self._preview_revision += 1
+        # SAFETY: One after the other. A second load, from another device or a bouncing touch
+        # screen, otherwise removed the copy that LinuxCNC had just opened for the first.
+        async with self._loading:
+            content = self._programs.read(name).encode("utf-8")
+            source = self._programs.path_for(name)
+            copy = self._copies.create(name, content, source)
+            try:
+                await self._send("program.load", {"name": name, "path": str(copy.path)}, sent_at)
+            except CommandRejectedError:
+                self._copies.remove(copy)
+                raise
+            self._copy = copy
+            self._copies.keep_only(copy)
+            self._source = SourceWatch(copy, time.monotonic)
+            self._unsafe = first_unsafe_line(content.decode("utf-8"))
+            self._run, self._running = None, False
+            self._checks.clear()
+            self._new_preview()
 
     async def check(self, basis: MachineBasis) -> dict[str, object]:
         """Prüfe das geladene Programm von diesem Stand der Maschine aus."""
@@ -158,11 +169,13 @@ class ProgramRunner:
         result: Summary | PreviewError
         route: Route | None = None
         try:
-            preview = await self._previews.render(job, urgent=True)
+            preview = await self._previews.render(job, "check")
             result = preview.summary
-            route = await asyncio.to_thread(Route.load, preview.route)
+            route = await self._route_of(preview, job)
         except PreviewError as error:
             result = error
+        except PreviewOutdatedError:
+            raise CommandRejectedError("check_outdated") from None
         if self._copy is not copy:
             raise CommandRejectedError("check_outdated", "Inzwischen ist ein Programm neu geladen.")
         check = ProgramCheck(
@@ -174,7 +187,7 @@ class ProgramRunner:
                 self._profile.axes,
                 basis.tools,
                 basis.start.wcs,
-                self._last_wcs,
+                self._machine.last_wcs,
             ),
             origin=basis.origin,
             axes=self._profile.axes,
@@ -184,10 +197,20 @@ class ProgramRunner:
                 result, basis.overrides["feed"] / 100.0, basis.overrides["rapid"] / 100.0
             ),
         )
+        for check_id, older in list(self._checks.items()):
+            if older.check.revision != check.revision:
+                del self._checks[check_id]
         self._checks[check.check_id] = _Checked(check, job, route)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
+
+    async def _route_of(self, preview: Preview, job: PreviewJob) -> Route:
+        """Lies die Pfade für den Fortschritt. Gleiche Prüfungen teilen sie sich."""
+        for checked in self._checks.values():
+            if checked.job.key == job.key and checked.route is not None:
+                return checked.route
+        return await asyncio.to_thread(Route.load, preview.route)
 
     async def start(self, params: Mapping[str, object], sent_at: float | None) -> None:
         """Starte, was geprüft ist, und nur das."""
@@ -204,9 +227,10 @@ class ProgramRunner:
             raise CommandRejectedError("confirmation_required", open_finding.text)
         await self._send("program.start", {"revision": checked.check.revision}, sent_at)
         self._checks.clear()
-        self._last_wcs = checked.check.origin.wcs
-        if checked.job.key != self._shown_job:
-            self._preview_revision += 1
+        self._machine.remember_wcs(checked.check.origin.wcs)
+        if self._shown_jobs - {checked.job.key}:
+            # Mindestens ein Bediengerät zeigt eine Bahn von woanders.
+            self._new_preview()
         tracker = RouteTracker(checked.route) if checked.route is not None else None
         self._run = _Run(
             checked.job, tracker, self._preview_revision, None if tracker is None else 0.0
@@ -215,7 +239,7 @@ class ProgramRunner:
 
     def wcs_chosen(self, wcs: str) -> None:
         """Der Bediener hat ein Nullpunktsystem gewählt. Damit rechnet er auch beim Start."""
-        self._last_wcs = wcs
+        self._machine.remember_wcs(wcs)
 
     def source_changed(self, name: str) -> None:
         """Eine gespeicherte Datei ist neu, geändert oder gelöscht."""
@@ -225,16 +249,24 @@ class ProgramRunner:
     # ---- Vorschau ----------------------------------------------------------------------------
 
     async def preview(self) -> Preview:
-        """Liefere die Vorschau der Laufkopie. Im Lauf ist es die vom Start."""
-        copy = self._copy
-        if copy is None:
-            raise PreviewError("Es ist kein Programm geladen.", reason="not_found")
-        if self._running and self._run is not None:
-            job = self._run.job
-        else:
-            job = self._job(copy.name, copy.content, self._machine.basis())
-        self._shown_job = job.key
-        return await self._previews.render(job, urgent=True)
+        """Liefere die Vorschau der Laufkopie.
+
+        Im Lauf und danach ist es die vom Start, bis zum Programm eine andere gehört. Sonst nennte
+        der Status einen Pfad, der in dieser Vorschau etwas anderes ist.
+        """
+        while True:
+            copy, run = self._copy, self._run
+            if copy is None:
+                raise PreviewError("Es ist kein Programm geladen.", reason="not_found")
+            if run is not None and run.preview_revision == self._preview_revision:
+                job = run.job
+            else:
+                job = self._job(copy.name, copy.content, self._machine.basis())
+            self._shown_jobs.add(job.key)
+            try:
+                return await self._previews.render(job, "display")
+            except PreviewOutdatedError:
+                continue  # Inzwischen hat sich etwas geändert. Gefragt ist der jetzige Stand.
 
     async def preview_stored(self, name: str, max_deviation_mm: float) -> Preview:
         """Liefere die Vorschau eines gespeicherten Programms."""
@@ -244,7 +276,7 @@ class ProgramRunner:
         """Liefere die Vorschau eines Textes, ohne ihn zu speichern. So prüft der Editor."""
         self._programs.check_name(name)
         job = self._job(name, text.encode("utf-8"), self._machine.basis(), max_deviation_mm)
-        return await self._previews.render(job)
+        return await self._previews.render(job, "library")
 
     def _job(
         self,
@@ -302,12 +334,17 @@ class ProgramRunner:
             self._machine.parameters_version,
         )
         if self._shown_context is not None and context != self._shown_context:
-            self._preview_revision += 1
+            self._new_preview()
         self._shown_context = context
 
     def tools_changed(self) -> None:
         """Die Werkzeugtabelle ist neu."""
+        self._new_preview()
+
+    def _new_preview(self) -> None:
+        """Zum Programm gehört ab jetzt eine andere Vorschau. Alle Bediengeräte holen sie neu."""
         self._preview_revision += 1
+        self._shown_jobs.clear()
 
     @property
     def preview_revision(self) -> int:

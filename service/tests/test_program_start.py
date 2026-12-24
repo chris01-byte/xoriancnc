@@ -5,6 +5,7 @@ Jeder Test steht für etwas, das LinuxCNC selbst nicht prüft oder erst merkt, w
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -48,6 +49,7 @@ def shared(repository_root: Path, tmp_path_factory: pytest.TempPathFactory) -> I
 @pytest.fixture
 def workplace(shared: Workplace) -> Workplace:
     shared.tidy_up()
+    shared.accept("tool.table.update", tools=TOOLS)
     return shared
 
 
@@ -71,14 +73,51 @@ def test_tools_count_by_their_number(workplace: Workplace, observer: Observer) -
     assert codes(check) == []
 
     assert workplace.start(check)["status"] == "accepted"
-    for tool in (5, 7):
-        workplace.rig.until("tool_change")
-        requested = workplace.rig.runtime.tool_change
-        assert requested is not None and requested["tool"] == tool
-        workplace.rig.accept("event.ack", **requested)
-        workplace.rig.wait(lambda now=requested: workplace.rig.runtime.tool_change != now, "weiter")
+    _change_tools(workplace, 5, 7)
     assert workplace.finish() == "finished"
     assert _reached(observer, 2, min) == pytest.approx(-50.0, abs=0.01)
+
+
+def test_a_missing_g43_after_a_change_is_noticed(workplace: Workplace, observer: Observer) -> None:
+    """# SAFETY: In LinuxCNC gilt nach dem Wechsel die Länge des vorigen Werkzeugs weiter. T5 ist
+    30 mm länger und taucht um so viel zu tief ein."""
+    part = "G0 Z-30\nG1 X30\nG0 X5\n"
+    workplace.load(f"F3000\nT7 M6\nG43\n{part}T5 M6\n{part}M2\n")
+    check = workplace.check()
+
+    (finding,) = check["findings"]
+    assert (finding["code"], finding["line"]) == ("tool_length_mismatch", 9)
+    assert "T5" in finding["message"]
+    assert workplace.start(check)["reason"] == "confirmation_required"
+    assert workplace.start(check, "tool_length_mismatch")["status"] == "accepted"
+    _change_tools(workplace, 7, 5)
+    assert workplace.finish() == "finished"
+    # Beide fahren auf dieselbe Höhe der Achse, obwohl sie verschieden lang sind.
+    assert _reached(observer, 2, min) == pytest.approx(-10.0, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("spindle", "code", "words"),
+    [
+        # Es steckt noch, steht aber nicht mehr in der Tabelle.
+        ("M61 Q5", "tool_missing", "T5 steht nicht"),
+        # So ist es nach jedem Neustart, was auch immer wirklich steckt.
+        ("M61 Q0", "tool_length_zero", "kein Werkzeug in der Spindel"),
+    ],
+)
+def test_a_tool_nobody_knows_the_length_of(
+    workplace: Workplace, spindle: str, code: str, words: str
+) -> None:
+    """# SAFETY: LinuxCNC rechnet dann mit 0. Die Prüfung meldete nichts, und die Achse fuhr um die
+    ganze Werkzeuglänge zu tief."""
+    workplace.rig.move(spindle)
+    workplace.accept("tool.table.update", tools=TOOLS[1:])
+    workplace.load("G43\nG0 X20 Z-50\nG1 X30 F900\nM2\n")
+    check = workplace.check()
+
+    assert codes(check) == [code]
+    assert words in check["findings"][0]["message"]
+    assert workplace.start(check)["reason"] in {"start_blocked", "confirmation_required"}
 
 
 @pytest.mark.parametrize(
@@ -343,6 +382,25 @@ def test_what_is_loaded_runs_no_matter_what_becomes_of_the_file(
     assert _reached(observer, 0, max) == pytest.approx(20.0, abs=0.01)
 
 
+@pytest.mark.parametrize("gap", [0.0, 0.03, 0.08])
+def test_two_loads_at_once_leave_a_program_that_starts(workplace: Workplace, gap: float) -> None:
+    """# SAFETY: Zwei Bediengeräte oder ein prellender Touchscreen. LinuxCNC hatte danach eine Datei
+    offen, die es nicht mehr gab: „geladen“, und der Start scheiterte."""
+    for name in ("a.ngc", "b.ngc"):
+        workplace.store.put(name, "G0 X20\nM2\n")
+
+    async def both() -> list[dict[str, Any]]:
+        first = asyncio.create_task(workplace.execute("program.load", name="a.ngc"))
+        await asyncio.sleep(gap)
+        return await asyncio.gather(first, workplace.execute("program.load", name="b.ngc"))
+
+    assert workplace.run(both())[0]["status"] == "accepted"
+    check = workplace.check()
+    assert codes(check) == []
+    assert workplace.start(check)["status"] == "accepted"
+    assert workplace.finish() == "finished"
+
+
 def test_a_failed_load_leaves_the_checked_program(workplace: Workplace, observer: Observer) -> None:
     """# SAFETY: LinuxCNC lässt die neue Datei dabei offen, nennt im Status aber die alte."""
     workplace.load("G1 X20 F3000\nM2\n")
@@ -386,3 +444,13 @@ def _reached(
     time.sleep(0.05)
     samples: list[Any] = [sample for sample in observer.samples() if sample.time >= since]
     return extreme([sample.pins[POSITIONS[axis]] for sample in samples])
+
+
+def _change_tools(workplace: Workplace, *tools: int) -> None:
+    """Bestätige die Werkzeugwechsel eines laufenden Programms in dieser Reihenfolge."""
+    for tool in tools:
+        workplace.rig.until("tool_change")
+        requested = workplace.rig.runtime.tool_change
+        assert requested is not None and requested["tool"] == tool
+        workplace.rig.accept("event.ack", **requested)
+        workplace.rig.wait(lambda now=requested: workplace.rig.runtime.tool_change != now, "weiter")

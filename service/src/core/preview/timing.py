@@ -2,7 +2,7 @@
 
 Gerechnet wird wie in seinem Bahnplaner, nur gröber: Er fährt über flache Ecken hinweg und bremst
 vor scharfen. Je Achse gelten Geschwindigkeit und Beschleunigung des Profils. An sechs echten
-Läufen lag die Summe höchstens 12 % daneben.
+Läufen lag die Gesamtdauer höchstens 12 % daneben, die Restzeit unterwegs höchstens 15 %.
 """
 
 from __future__ import annotations

@@ -58,11 +58,15 @@ class RunCopies:
         copy.path.chmod(0o400)
         return copy
 
-    def keep_only(self, copy: RunCopy | None) -> None:
+    def keep_only(self, copy: RunCopy) -> None:
         """Entferne alle anderen. Erst aufrufen, wenn LinuxCNC diese hier geöffnet hat."""
         for folder in self._folder.glob("*"):
-            if copy is None or folder != copy.path.parent:
+            if folder != copy.path.parent:
                 shutil.rmtree(folder, ignore_errors=True)
+
+    def remove(self, copy: RunCopy) -> None:
+        """Entferne eine Kopie, die LinuxCNC nie geöffnet hat."""
+        shutil.rmtree(copy.path.parent, ignore_errors=True)
 
     @property
     def _folder(self) -> Path:

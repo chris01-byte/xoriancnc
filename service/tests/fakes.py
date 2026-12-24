@@ -23,7 +23,7 @@ from core.preview.job import (
     StartState,
     Summary,
 )
-from core.preview.service import Preview
+from core.preview.service import Preview, PreviewOutdatedError, Purpose
 from core.program_check import Origin
 from core.program_runner import MachineBasis
 from core.program_store import ProgramStore
@@ -74,6 +74,7 @@ class FakeMachineControl:
         self.tool_number = 0
         self.tool_length_mm = 0.0
         self.parameters_version = 0
+        self.last_wcs: str | None = None
         self.parameters = b"5220\t1.000000\n"
         self.tool_table = ToolTableSnapshot(0, ())
         self._memory = tempfile.TemporaryDirectory()
@@ -179,6 +180,9 @@ class FakeMachineControl:
             }
         )
         return machine
+
+    def remember_wcs(self, wcs: str) -> None:
+        self.last_wcs = wcs
 
     def basis(self) -> MachineBasis:
         x, y, z = (self.positions[axis] for axis in ("x", "y", "z"))
@@ -334,17 +338,18 @@ class FakePreviews:
 
     def __init__(self) -> None:
         self.jobs: list[PreviewJob] = []
+        self.purposes: list[Purpose] = []
         self.summary = Summary((Extent(0.0, 10.0), Extent(0.0, 10.0), Extent(-10.0, 0.0)))
         self.route: Sequence[tuple[float, ...]] = ((1, 10.0, 1.0, 0.0, 0.0),)
         """Je Pfad Zeile, Länge, Vorschub-, Eilgang- und Verweilzeit."""
-        self.error: PreviewError | None = None
+        self.error: PreviewError | PreviewOutdatedError | None = None
         self.meanwhile: Callable[[], Awaitable[object]] | None = None
         """Was geschieht, während die Vorschau rechnet."""
         self._directory = tempfile.TemporaryDirectory()
 
-    async def render(self, job: PreviewJob, *, urgent: bool = False) -> Preview:
-        del urgent
+    async def render(self, job: PreviewJob, purpose: Purpose) -> Preview:
         self.jobs.append(job)
+        self.purposes.append(purpose)
         if self.meanwhile is not None:
             await self.meanwhile()
         if self.error is not None:

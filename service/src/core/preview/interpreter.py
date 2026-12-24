@@ -88,6 +88,11 @@ def interpret(
     except ImportError as error:
         raise _unavailable() from error
     text = ProgramText(job.program)
+    too_long = text.line_that_prevents_opening()
+    if too_long is not None:
+        raise PreviewError(
+            "Diese Zeile ist zu lang. LinuxCNC öffnet das Programm deshalb nicht.", line=too_long
+        )
     known = {tool.number: tool for tool in job.tools}
     missing: dict[int, UsedTool] = {}
     while True:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from core.preview.job import (
     Summary,
     ToolData,
     UsedTool,
+    WrongLength,
 )
 from core.program_check import Finding, Origin, ProgramCheck, find_problems, seconds_of, tools_of
 
@@ -114,14 +116,26 @@ def test_every_missing_tool_is_named(
     assert tools_of(preview, TOOLS) == ((5, 50.0), (9, None))
 
 
+def test_a_tool_that_is_already_in_the_spindle_may_be_missing_as_well(
+    profile: MachineProfile,
+) -> None:
+    """# SAFETY: Der Interpreter vermisst nur, was das Programm verlangt. T3 war gelöscht, die
+    Prüfung meldete nichts, und die Achse stand um seine ganze Länge zu tief."""
+    preview = Summary(INSIDE, tools=(UsedTool(3, 2),), without_length=(UsedTool(3, 2),))
+
+    (finding,) = _find(profile, preview, TOOLS)
+
+    assert (finding.code, finding.line, finding.blocks) == ("tool_missing", 2, True)
+    assert "T3" in finding.message
+
+
 @pytest.mark.parametrize(
     ("tools", "expected"),
     [
         # Ein Werkzeug ohne G43: Der Nullpunkt ist mit ihm gesetzt, die Länge zählt nicht.
         ((UsedTool(7, 2),), []),
-        ((UsedTool(7, 2, compensated=True),), [2]),
         ((UsedTool(5, 1), UsedTool(7, 2)), [2]),
-        ((UsedTool(5, 1, compensated=True),), []),
+        ((UsedTool(5, 1),), []),
     ],
 )
 def test_a_tool_without_length_must_be_confirmed(
@@ -136,6 +150,49 @@ def test_a_tool_without_length_must_be_confirmed(
     for finding in findings:
         assert finding.code == "tool_length_zero"
         assert not finding.blocks
+
+
+@pytest.mark.parametrize(
+    ("number", "words"),
+    [
+        (7, "Werkzeug T7 hat in der Werkzeugtabelle die Länge 0."),
+        (5, "mit der Länge 0"),  # G43 H7: die Länge eines anderen
+        (0, "kein Werkzeug in der Spindel"),  # so ist es nach jedem Neustart
+    ],
+)
+def test_compensating_with_nothing_must_be_confirmed(
+    profile: MachineProfile, number: int, words: str
+) -> None:
+    """# SAFETY: Das Programm verlässt sich auf eine Länge, und LinuxCNC rechnet mit 0."""
+    tools = (UsedTool(number, 1),) if number else ()
+    preview = Summary(INSIDE, tools=tools, without_length=(UsedTool(number, 4),))
+
+    (finding,) = _find(profile, preview, TOOLS)
+
+    assert (finding.code, finding.line, finding.blocks) == ("tool_length_zero", 4, False)
+    assert words in finding.message
+    assert tools_of(preview, TOOLS) == tuple(
+        (used.number, TOOLS[used.number].length_mm) for used in tools
+    )
+
+
+def test_the_length_of_another_tool_must_be_confirmed(profile: MachineProfile) -> None:
+    """# SAFETY: Nach dem Wechsel fehlt ein G43. Die Spitze steht 38 mm zu tief."""
+    preview = Summary(
+        INSIDE,
+        tools=(UsedTool(6, 1), UsedTool(5, 8)),
+        wrong_lengths=(WrongLength(5, 9, 12.0, 50.0),),
+    )
+    tools = {**TOOLS, 6: ToolData(6, 12.0, 3.0)}
+
+    (finding,) = _find(profile, preview, tools)
+
+    assert (finding.code, finding.line, finding.blocks) == ("tool_length_mismatch", 9, False)
+    assert "T5" in finding.message
+    assert "12 mm" in finding.message and "50 mm" in finding.message
+    # Setzt das Programm selbst Längen, kennt die Vorschau sie nicht. Das ist schon ein Befund.
+    changing = replace(preview, tool_table_line=3)
+    assert [found.code for found in _find(profile, changing, tools)] == ["tool_table_changed"]
 
 
 # ---- Übrige Befunde ------------------------------------------------------------------------------
@@ -197,7 +254,7 @@ def test_blocking_findings_come_first(
 ) -> None:
     preview = Summary(
         (Extent(0.0, 900.0, None, 9), *INSIDE[1:]),
-        tools=(UsedTool(7, 2, compensated=True),),
+        without_length=(UsedTool(7, 2),),
         missing_tools=(UsedTool(9, 4),),
         probing_line=8,
     )

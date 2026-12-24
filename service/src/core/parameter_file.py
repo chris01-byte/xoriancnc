@@ -6,7 +6,9 @@ Werkzeugwechsel und wartet jedes Mal, bis sie auf der Platte ist (``fdatasync`` 
 0,3 s schaltet dann die Freigabekette ab, und das Werkstück ist verloren (ADR-0024).
 
 Im Speicher kostet das Schreiben nichts. Auf die Platte bringt die Datei der Service, auf den
-niemand wartet. Verlauf, Rücknahme und Rückfrage nach einem Absturz kommen mit LP-10.
+niemand wartet. Daneben merkt er sich, mit welchem Nullpunktsystem zuletzt gearbeitet wurde:
+LinuxCNC selbst weiß nach ``M2`` nur noch von G54. Verlauf, Rücknahme und Rückfrage nach einem
+Absturz kommen mit LP-10.
 """
 
 from __future__ import annotations
@@ -54,6 +56,9 @@ class ParameterFile:
         self._parameters: dict[int, bytes] | None = None
         self._changed_at: dict[str, datetime] = {}
         self._version = 0
+        self._wcs_store = stored.with_suffix(".wcs")
+        self._last_wcs: str | None = None
+        self._saved_wcs: str | None = None
 
     @property
     def path(self) -> Path:
@@ -83,6 +88,17 @@ class ParameterFile:
             moments = [self._changed_at[name] for name in (wcs, _G92) if name in self._changed_at]
         return max(moments, default=None)
 
+    @property
+    def last_wcs(self) -> str | None:
+        """Nenne das Nullpunktsystem, mit dem zuletzt gearbeitet wurde."""
+        with self._watching:
+            return self._last_wcs
+
+    def remember_wcs(self, wcs: str) -> None:
+        """Merke es dir. Auf die Platte kommt es mit der nächsten Sicherung."""
+        with self._watching:
+            self._last_wcs = wcs
+
     def open(self, link: Path) -> None:
         """Lege die Arbeitskopie an und verweise von ``link`` auf ihren Ordner."""
         with self._lock:
@@ -99,6 +115,7 @@ class ParameterFile:
             link.unlink(missing_ok=True)
             link.symlink_to(self._directory, target_is_directory=True)
             self.read()
+            self._recall_wcs()
             self._thread = threading.Thread(target=self._keep_saving, daemon=True)
             self._thread.start()
 
@@ -135,22 +152,29 @@ class ParameterFile:
         try:
             content = self.path.read_bytes()
             self._notice(content)
-            if self._directory == self._stored.parent:
-                return True  # Dann schreibt LinuxCNC selbst auf die Platte.
-            if content and content != self._saved:
-                temporary = self._stored.with_suffix(".saving")
-                with temporary.open("wb") as file:
-                    file.write(content)
-                    file.flush()
-                    os.fsync(file.fileno())
-                temporary.replace(self._stored)
+            # Ohne Arbeitskopie schreibt LinuxCNC selbst auf die Platte.
+            if self._directory != self._stored.parent and content and content != self._saved:
+                _write(self._stored, content)
                 self._saved = content
+            wcs = self.last_wcs
+            if wcs is not None and wcs != self._saved_wcs:
+                _write(self._wcs_store, wcs.encode("ascii"))
+                self._saved_wcs = wcs
         except FileNotFoundError:
             pass  # LinuxCNC hat noch keine geschrieben.
         except OSError as error:
             self._faults.report("Die Nullpunkte ließen sich nicht sichern", error)
             return False
         return True
+
+    def _recall_wcs(self) -> None:
+        try:
+            stored = self._wcs_store.read_text(encoding="ascii", errors="replace").strip()
+        except OSError:
+            return
+        if stored in COORDINATE_SYSTEMS:
+            self._saved_wcs = stored
+            self.remember_wcs(stored)
 
     def _notice(self, content: bytes) -> None:
         """Merke dir, welcher Nullpunkt sich seit dem letzten Mal geändert hat."""
@@ -166,6 +190,16 @@ class ParameterFile:
             for name, numbers in _ORIGINS.items():
                 if any(before.get(number) != parameters.get(number) for number in numbers):
                     self._changed_at[name] = now
+
+
+def _write(path: Path, content: bytes) -> None:
+    """Ersetze eine Datei auf der Platte, ohne dass je eine halbe zu sehen ist."""
+    temporary = path.with_suffix(".saving")
+    with temporary.open("wb") as file:
+        file.write(content)
+        file.flush()
+        os.fsync(file.fileno())
+    temporary.replace(path)
 
 
 _ORIGINS = {

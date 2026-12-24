@@ -12,6 +12,8 @@ from typing import Final
 
 from core.preview.job import ParameterUse
 
+# LinuxCNC liest Zeilen bis 252 Byte, dazu den Zeilenumbruch.
+_LONGEST_LINE: Final = 252
 _NO_CODE: Final = re.compile(rb"\([^)]*\)|;.*|\s")
 # Ein P hinter G64 ist die Bahntoleranz. Ohne sie rundet LinuxCNC jede Ecke, so weit es will.
 _PATH_TOLERANCE: Final = re.compile(rb"g0*64(?![.\d]).*p")
@@ -34,7 +36,21 @@ class ProgramText:
     """Ein Programm ohne Kommentare, Leerzeichen und Großbuchstaben, Zeile für Zeile."""
 
     def __init__(self, program: bytes) -> None:
-        self._lines = [_NO_CODE.sub(b"", line).lower() for line in program.split(b"\n")]
+        self._original = program.split(b"\n")
+        self._lines = [_NO_CODE.sub(b"", line).lower() for line in self._original]
+
+    def line_that_prevents_opening(self) -> int | None:
+        """Nenne eine überlange Zeile am Anfang.
+
+        Beim Öffnen liest LinuxCNC bis zur ersten Zeile, in der etwas steht. Ist sie zu lang, lädt
+        es das Programm nicht. Spätere bemerkt der Interpreter selbst.
+        """
+        for number, line in enumerate(self._original, start=1):
+            if len(line) > _LONGEST_LINE:
+                return number
+            if line.strip():
+                return None
+        return None
 
     @property
     def limits_corner_rounding(self) -> bool:

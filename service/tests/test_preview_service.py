@@ -6,11 +6,13 @@ import asyncio
 import json
 import os
 import resource
+import shutil
+import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
@@ -18,7 +20,7 @@ from api.schemas import ApiSchemaValidator
 from core.preview import service as service_module
 from core.preview import worker
 from core.preview.job import PreviewError, PreviewJob
-from core.preview.service import PreviewService
+from core.preview.service import PreviewOutdatedError, PreviewService, Purpose
 from core.route import Route
 from tests import preview_double
 
@@ -66,7 +68,7 @@ def _run(scenario: Callable[[], Awaitable[None]]) -> None:
 def test_a_preview_arrives_as_a_valid_document() -> None:
     async def scenario() -> None:
         async with _service() as service:
-            preview = await service.render(_job("G0 X10\nG1 X20 F600\nM2\n"))
+            preview = await service.render(_job("G0 X10\nG1 X20 F600\nM2\n"), "library")
 
             document = json.loads(preview.document.read_text(encoding="utf-8"))
             ApiSchemaValidator().validate_preview(document)
@@ -95,11 +97,11 @@ def test_whatever_happens_in_there_ends_with_a_message(
 
     async def scenario() -> None:
         async with _service(patience_seconds=2.0) as service:
-            error = await _error(service.render(_job(text)))
+            error = await _error(service.render(_job(text), "library"))
             assert (error.reason, error.line) == (reason, line)
             assert message in str(error)
 
-            await service.render(_job("G0 X10\nM2\n"))
+            await service.render(_job("G0 X10\nM2\n"), "library")
 
     _run(scenario)
 
@@ -115,7 +117,7 @@ def test_dangerous_code_never_reaches_an_interpreter(monkeypatch: pytest.MonkeyP
 
     async def scenario() -> None:
         async with _service() as service:
-            await _error(service.render(_job("o<$(reboot)> call\nM2\n")))
+            await _error(service.render(_job("o<$(reboot)> call\nM2\n"), "library"))
 
     _run(scenario)
     assert started == []
@@ -127,8 +129,8 @@ def test_the_service_answers_while_previews_run() -> None:
     async def scenario() -> None:
         async with _service(patience_seconds=1.0) as service:
             tasks = [
-                asyncio.create_task(service.render(_job(f"G0 X{x}\nHANG\n"), urgent=x > 0))
-                for x in range(3)
+                asyncio.create_task(service.render(_job(f"G0 X{x}\nHANG\n"), purpose))
+                for x, purpose in enumerate(get_args(Purpose))
             ]
             longest = 0.0
             while not all(task.done() for task in tasks):
@@ -146,14 +148,18 @@ def test_equal_jobs_are_only_calculated_once() -> None:
         async with _service() as service:
             starts = _count_processes(service)
             job = _job("G0 X10\nM2\n")
-            first, second = await asyncio.gather(service.render(job), service.render(job))
-            assert first is second is await service.render(_job("G0 X10\nM2\n"))
-            await service.render(_job("G0 X10\nM2\n", parameters=b"5221 1\n"))
+            first, second = await asyncio.gather(
+                service.render(job, "library"), service.render(job, "library")
+            )
+            assert first is second is await service.render(_job("G0 X10\nM2\n"), "library")
+            await service.render(_job("G0 X10\nM2\n", parameters=b"5221 1\n"), "library")
             assert len(starts) == 2
 
             # Auch ein Fehlschlag kostet nur einmal Zeit.
             bad = _job("G999\n")
-            assert str(await _error(service.render(bad))) == str(await _error(service.render(bad)))
+            assert str(await _error(service.render(bad, "library"))) == str(
+                await _error(service.render(bad, "library"))
+            )
             assert len(starts) == 3
 
     _run(scenario)
@@ -162,9 +168,9 @@ def test_equal_jobs_are_only_calculated_once() -> None:
 def test_old_previews_leave_no_files() -> None:
     async def scenario() -> None:
         async with _service() as service:
-            first = await service.render(_job("G0 X0.5\nM2\n"))
+            first = await service.render(_job("G0 X0.5\nM2\n"), "library")
             for x in range(1, 8):
-                await service.render(_job(f"G0 X{x}\nM2\n"))
+                await service.render(_job(f"G0 X{x}\nM2\n"), "library")
             directory = first.document.parent.parent
             assert not first.document.exists()
             assert len(list(directory.iterdir())) <= 7
@@ -179,12 +185,13 @@ def test_the_wanted_preview_is_never_the_forgotten_one() -> None:
     async def scenario() -> None:
         async with _service(patience_seconds=1.0) as service:
             wanted = _job("G0 X10\nM2\n")
-            await service.render(wanted)
+            await service.render(wanted, "library")
             others = [
-                asyncio.create_task(service.render(_job(f"G0 X{x}\nHANG\n"))) for x in range(8)
+                asyncio.create_task(service.render(_job(f"G0 X{x}\nHANG\n"), "library"))
+                for x in range(8)
             ]
             await asyncio.sleep(0)
-            assert (await service.render(wanted)).document.exists()
+            assert (await service.render(wanted, "library")).document.exists()
             for task in others:
                 task.cancel()
 
@@ -197,14 +204,85 @@ def test_browsing_never_holds_up_the_operator() -> None:
     async def scenario() -> None:
         async with _service(patience_seconds=3.0) as service:
             browsing = [
-                asyncio.create_task(service.render(_job(f"G0 X{x}\nHANG\n"))) for x in range(4)
+                asyncio.create_task(service.render(_job(f"G0 X{x}\nHANG\n"), "library"))
+                for x in range(4)
             ]
             await asyncio.sleep(0.1)
             begin = time.monotonic()
-            await service.render(_job("G0 X10\nM2\n"), urgent=True)
+            await service.render(_job("G0 X10\nM2\n"), "check")
             assert time.monotonic() - begin < 2.0
             for task in browsing:
                 task.cancel()
+
+    _run(scenario)
+
+
+def test_an_outdated_preview_ends_at_once() -> None:
+    """Nach vier geänderten Nullpunkten wartete die Prüfung sonst 44 s auf ein Endlosprogramm."""
+
+    async def scenario() -> None:
+        async with _service(patience_seconds=30.0) as service:
+            shown = [
+                asyncio.create_task(service.render(_job("HANG\n", parameters=bytes(x)), "display"))
+                for x in range(4)
+            ]
+            checked = asyncio.create_task(service.render(_job("G1\nHANG\n"), "check"))
+            await _until(lambda: len(_children()) == 2)
+            assert [task.done() for task in (*shown, checked)] == [True] * 3 + [False] * 2
+            for task in shown[:3]:
+                assert isinstance(task.exception(), PreviewOutdatedError)
+
+            begin = time.monotonic()
+            await service.render(_job("G0 X10\nM2\n"), "check")
+            assert time.monotonic() - begin < 2.0
+            assert isinstance((await asyncio.gather(checked, return_exceptions=True))[0], Exception)
+            assert not shown[3].done()
+
+    _run(scenario)
+
+
+def test_a_preview_goes_on_as_long_as_one_purpose_needs_it() -> None:
+    """# SAFETY: Ein zweites Gerät, das nur schaut, darf keine Startprüfung abbrechen."""
+
+    async def scenario() -> None:
+        async with _service() as service:
+            starts = _count_processes(service)
+            job = _job("G0 X10\nM2\n")
+            for others in (("display", "check"), ("display", "library")):
+                waiting = [asyncio.create_task(service.render(job, other)) for other in others]
+                await asyncio.sleep(0)
+                await service.render(_job("G0 X20\nM2\n"), "display")
+                first, second = await asyncio.gather(*waiting)
+                assert first is second
+            assert len(starts) == 2
+
+    _run(scenario)
+
+
+def test_a_full_disk_is_no_fault_of_the_program(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def scenario() -> None:
+        async with _service() as service:
+            with monkeypatch.context() as patch:
+                patch.setattr(tempfile, "tempdir", str(tmp_path / "fehlt"))
+                error = await _error(service.render(_job("M2\n"), "check"))
+            assert error.reason == "internal_error"
+            assert "No such file" in str(error)
+            await service.render(_job("G0 X10\nM2\n"), "check")
+
+    _run(scenario)
+
+
+def test_a_tidied_up_folder_is_simply_made_again() -> None:
+    """Ubuntu räumt nach Wochen unbenutzte Ordner aus /tmp weg."""
+
+    async def scenario() -> None:
+        async with _service() as service:
+            job = _job("G0 X10\nM2\n")
+            shutil.rmtree((await service.render(job, "display")).document.parent.parent)
+
+            assert (await service.render(job, "display")).document.exists()
 
     _run(scenario)
 
@@ -216,11 +294,11 @@ def test_the_calculation_goes_on_when_nobody_waits_any_more() -> None:
         async with _service() as service:
             starts = _count_processes(service)
             job = _job("G0 X10\nM2\n")
-            asked = asyncio.create_task(service.render(job))
+            asked = asyncio.create_task(service.render(job, "library"))
             await asyncio.sleep(0)
             asked.cancel()
             await asyncio.gather(asked, return_exceptions=True)
-            await service.render(job)
+            await service.render(job, "library")
             assert len(starts) == 1
 
     _run(scenario)
@@ -229,9 +307,9 @@ def test_the_calculation_goes_on_when_nobody_waits_any_more() -> None:
 def test_closing_ends_every_process(tmp_path: Path) -> None:
     async def scenario() -> None:
         service = PreviewService(worker=(DOUBLE,), patience_seconds=30.0)
-        task = asyncio.create_task(service.render(_job("HANG\n")))
-        while not (children := _children()):
-            await asyncio.sleep(0.01)
+        task = asyncio.create_task(service.render(_job("HANG\n"), "library"))
+        await _until(lambda: bool(_children()))
+        children = _children()
         begin = time.monotonic()
         await service.close()
         assert time.monotonic() - begin < 2.0
@@ -247,7 +325,9 @@ def test_too_fine_a_tolerance_is_refused() -> None:
     async def scenario() -> None:
         async with _service() as service:
             for deviation in (0.0, 0.0049, float("nan")):
-                error = await _error(service.render(_job("M2\n", max_deviation_mm=deviation)))
+                error = await _error(
+                    service.render(_job("M2\n", max_deviation_mm=deviation), "library")
+                )
                 assert error.reason == "invalid_params"
 
     _run(scenario)
@@ -303,6 +383,13 @@ def _count_processes(service: PreviewService) -> list[PreviewJob]:
 
     service._run = counted  # type: ignore[method-assign]
     return starts
+
+
+async def _until(condition: Callable[[], bool], seconds: float = 5.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline
+        await asyncio.sleep(0.01)
 
 
 def _children() -> list[str]:

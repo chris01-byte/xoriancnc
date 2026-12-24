@@ -320,5 +320,5 @@ def test_run_copies_lie_where_linuxcnc_keeps_its_parameters(
     copy = runtime.run_copies.create("part.ngc", b"M2\n", tmp_path / "part.ngc")
 
     assert copy.path.is_relative_to(runtime._parameters.path.parent)
-    runtime.run_copies.keep_only(None)
+    runtime.run_copies.remove(copy)
     assert not copy.path.exists()

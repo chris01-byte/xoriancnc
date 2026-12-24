@@ -27,6 +27,8 @@ from core.preview.job import (
     StartState,
     Summary,
     ToolData,
+    UsedTool,
+    WrongLength,
     job_from_options,
 )
 from core.preview.program_text import ProgramText
@@ -108,10 +110,7 @@ def test_tools_have_their_own_number_and_length(tmp_path: Path) -> None:
 
     recorder, summary = _interpret(tmp_path, text)
 
-    assert [(tool.number, tool.line, tool.compensated) for tool in summary.tools] == [
-        (7, 1, True),
-        (5, 4, True),
-    ]
+    assert summary.tools == (UsedTool(7, 1), UsedTool(5, 4))
     assert [path.tool for path in recorder.paths] == [7, 5]
     # Die Achse steht um die Werkzeuglänge höher als die Spitze.
     assert summary.extents[2].min_mm == pytest.approx(-20.0)
@@ -119,21 +118,67 @@ def test_tools_have_their_own_number_and_length(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("compensation", "compensated"),
+    ("before", "found"),
     [
-        ("G43", True),
-        ("G43 (nicht G49)", True),
-        ("G40 G49 G80", False),  # steht am Anfang fast jedes Programms
-        ("", False),
+        ("T9 M6\nG43", UsedTool(9, 3)),
+        ("T9 M6\nG43 (nicht G49)", UsedTool(9, 3)),
+        ("T5 M6\nG43 H9", UsedTool(5, 3)),  # die Länge eines anderen, und das hat keine
+        ("(leere Spindel)\nG43", UsedTool(0, 3)),  # so ist es nach jedem Neustart
+        ("T9 M6\nG40 G49 G80", None),  # steht am Anfang fast jedes Programms
+        ("T9 M6\n", None),
+        ("T5 M6\nG43", None),
     ],
 )
-def test_compensating_a_tool_without_a_length_is_noticed(
-    tmp_path: Path, compensation: str, compensated: bool
+def test_compensating_without_a_length_is_noticed(
+    tmp_path: Path, before: str, found: UsedTool | None
 ) -> None:
     """# SAFETY: LinuxCNC nennt G43 mit der Länge 0 selbst „G49“. Die Warnung blieb so aus."""
-    _, summary = _interpret(tmp_path, f"T9 M6\n{compensation}\nG0 Z-10\nM2\n")
+    _, summary = _interpret(tmp_path, f"{before}\nG0 Z-10\nM2\n")
 
-    assert [(tool.number, tool.compensated) for tool in summary.tools] == [(9, compensated)]
+    assert summary.without_length == (() if found is None else (found,))
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "found"),
+    [
+        ("G43", "G43", ()),
+        ("G43", "", (WrongLength(7, 7, 50.0, 70.0),)),  # G43 gilt nach dem Wechsel weiter
+        ("G43", "G43 H5", (WrongLength(7, 7, 50.0, 70.0),)),
+        ("G43", "G49", (WrongLength(7, 7, 0.0, 70.0),)),
+        # Ganz ohne G43 stimmt der Nullpunkt nur für das erste.
+        ("", "", (WrongLength(7, 7, 0.0, 70.0),)),
+        # Hier ist das zweite richtig und das erste nicht.
+        ("", "G43", (WrongLength(5, 3, 0.0, 50.0),)),
+    ],
+)
+def test_a_length_that_belongs_to_another_tool_is_noticed(
+    tmp_path: Path, first: str, second: str, found: tuple[WrongLength, ...]
+) -> None:
+    """# SAFETY: Das längere Werkzeug tauchte um den Unterschied zu tief ein."""
+    text = f"F600\nT5 M6 {first}\nG1 Z-60\nT7 M6\n{second}\nG0 X20\nG1 Z-70\nG1 X30\nM2\n"
+
+    _, summary = _interpret(tmp_path, text)
+
+    assert [
+        (wrong.number, wrong.line, round(wrong.offset_mm, 6), wrong.length_mm)
+        for wrong in summary.wrong_lengths
+    ] == [(wrong.number, wrong.line, wrong.offset_mm, wrong.length_mm) for wrong in found]
+
+
+def test_approaching_before_the_length_applies_is_no_mistake(tmp_path: Path) -> None:
+    """So beginnt fast jedes Programm aus einem CAM: erst über das Werkstück, dann G43."""
+    part = "G0 X10 Y10\nG43 Z-20\nG1 Z-30 F600\nG0 Z-20\n"
+
+    _, summary = _interpret(tmp_path, f"T5 M6\n{part}T7 M6\n{part}M2\n")
+
+    assert (summary.without_length, summary.wrong_lengths) == ((), ())
+
+
+def test_a_single_tool_needs_no_compensation(tmp_path: Path) -> None:
+    """Der Nullpunkt ist dann mit ihm selbst gesetzt."""
+    _, summary = _interpret(tmp_path, "T5 M6\nG1 Z-10 F600\nT5 M6\nG1 Z-20\nM2\n")
+
+    assert (summary.without_length, summary.wrong_lengths) == ((), ())
 
 
 @pytest.mark.parametrize(
@@ -217,6 +262,16 @@ def test_the_tool_in_the_spindle_counts_from_the_first_move(tmp_path: Path) -> N
     assert summary.extents[2].max_mm == pytest.approx(-2.0)
 
 
+def test_waiting_before_the_first_move_counts_as_well(tmp_path: Path) -> None:
+    """Etwa bis die Spindel dreht. In der Dauer und in der Restzeit fehlte das."""
+    recorder, summary = _interpret(tmp_path, "G4 P5\nG0 X20\nG4 P2\nM2\n")
+
+    assert summary.seconds.dwell == pytest.approx(7.0)
+    assert [path.dwell_seconds for path in recorder.paths] == [7.0]
+    _, only_waiting = _interpret(tmp_path, "G4 P5\nM2\n")
+    assert only_waiting.seconds.total() == pytest.approx(5.0)
+
+
 def test_all_missing_tools_are_found_at_once(tmp_path: Path) -> None:
     """LinuxCNC bricht beim ersten ab. Der Rest des Programms ist trotzdem geprüft."""
     _, summary = _interpret(tmp_path, "T5 M6\nT12 M6\nG0 X450\nT13 M6\nG0 X1\nM2\n")
@@ -227,6 +282,31 @@ def test_all_missing_tools_are_found_at_once(tmp_path: Path) -> None:
 
 
 # ---- Fehler und Grenzen --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        (f"({'x' * 251})\nM2\n", 1),
+        (f"\n \r\n({'x' * 251})\nM2\n", 3),
+        (f"({'x' * 250})\nM2\n", None),
+        ("\n" * 2000 + "M2\n", None),
+        # Ab der zweiten bemerkt es der Interpreter, und hinter M2 stört es niemanden.
+        (f"G0 X1\nM2\n({'x' * 300})\n", None),
+    ],
+)
+def test_what_linuxcnc_does_not_even_open_is_no_valid_program(
+    tmp_path: Path, text: str, line: int | None
+) -> None:
+    """„Prüfen“ im Editor war zufrieden, und das Laden scheiterte dann."""
+    if line is None:
+        _interpret(tmp_path, text)
+        return
+    with pytest.raises(PreviewError) as error:
+        _interpret(tmp_path, text)
+
+    assert (error.value.reason, error.value.line) == ("program_invalid", line)
+    assert "zu lang" in str(error.value)
 
 
 def test_an_error_names_its_line_and_never_a_path_of_this_computer(tmp_path: Path) -> None:
@@ -466,7 +546,7 @@ def test_the_duration_knows_feed_axes_and_curves() -> None:
     assert seconds(0.1, feed_x, feed_mode=950, speed=6000.0) == pytest.approx(10.05)
     # Im engen Kreis bremst die Fliehkraft auf 10 mm/s.
     assert seconds(6000.0, small_circle) == pytest.approx(math.pi / 10.0 + 10.0 / 200.0)
-    assert seconds(600.0, lambda recorder: recorder.dwell(2.0)) == 0.0
+    assert seconds(600.0, lambda recorder: recorder.dwell(2.0)) == 2.0
     assert seconds(600.0, feed_x, lambda recorder: recorder.dwell(2.0)) == pytest.approx(12.05)
 
 

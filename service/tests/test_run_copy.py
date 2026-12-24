@@ -56,8 +56,15 @@ def test_only_the_loaded_copy_stays(copies: RunCopies, source: Path, tmp_path: P
     copies.keep_only(second)
 
     assert [path for path in (tmp_path / "memory").rglob("*") if path.is_file()] == [second.path]
-    copies.keep_only(None)
-    assert not second.path.exists()
+
+
+def test_a_refused_copy_goes_alone(copies: RunCopies, source: Path) -> None:
+    """# SAFETY: LinuxCNC hat vielleicht gerade eine andere geöffnet, von der hier niemand weiß."""
+    opened, refused = (copies.create("part.ngc", TEXT, source) for _ in range(2))
+
+    copies.remove(refused)
+
+    assert opened.path.exists() and not refused.path.parent.exists()
 
 
 def test_the_status_tells_what_became_of_the_source(copies: RunCopies, source: Path) -> None:

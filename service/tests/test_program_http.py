@@ -43,6 +43,11 @@ def test_a_preview_that_gave_up_is_no_server_error(tmp_path: Path) -> None:
     asyncio.run(_preview_limit(tmp_path))
 
 
+def test_a_fault_of_the_server_never_blames_the_program(tmp_path: Path) -> None:
+    """Bei voller Platte stand dort „Programm ungültig: [Errno 28]“."""
+    asyncio.run(_server_fault(tmp_path))
+
+
 def test_a_draft_is_checked_without_being_saved(tmp_path: Path) -> None:
     """Der Editor überschrieb zum Prüfen das gespeicherte Programm."""
     asyncio.run(_draft(tmp_path))
@@ -176,6 +181,20 @@ async def _preview_limit(tmp_path: Path) -> None:
     assert (status, document["reason"]) == (422, "preview_limit")
 
 
+async def _server_fault(tmp_path: Path) -> None:
+    programs = _Programs(tmp_path)
+    programs.failure = OSError(28, "No space left on device")
+    status, document = await _ask_for_preview(tmp_path, programs)
+
+    assert (status, document["reason"]) == (500, "internal_error")
+    assert document["message"] == "Die Vorschau ist derzeit nicht verfügbar."
+
+    explained = "Die Vorschau kann ihre Dateien nicht anlegen (No space left on device)."
+    programs.failure = PreviewError(explained, reason="internal_error")
+    status, document = await _ask_for_preview(tmp_path, programs)
+    assert (status, document["message"]) == (500, explained)
+
+
 async def _ask_for_preview(tmp_path: Path, programs: _Programs) -> tuple[int, dict[str, object]]:
     validator = ApiSchemaValidator()
     server = _server(tmp_path, validator, programs)
@@ -209,11 +228,14 @@ async def _draft(tmp_path: Path) -> None:
             assert await (await session.get(f"{base_url}/part.ngc")).text() == "M2\n"
             assert programs.changed == ["part.ngc"]
 
-            for wrong in ({"data": b"\xff"}, {"data": b"x" * (1024 * 1024 + 1)}, {"json": {}}):
+            too_big = b"x" * (1024 * 1024 + 1)
+            for wrong in ({"data": b"\xff"}, {"data": b"M2\x00"}, {"data": too_big}, {"json": {}}):
                 options = wrong if "json" in wrong else {**wrong, "headers": headers}
-                refused = await session.post(url, **options)
-                assert refused.status == 400
-                validator.validate_http_error(await refused.json())
+                # Was sich nicht speichern lässt, gilt auch als Entwurf nicht.
+                for request in (session.post(url, **options), session.put(url[:-8], **options)):
+                    refused = await request
+                    assert refused.status == 400
+                    validator.validate_http_error(await refused.json())
     finally:
         await server.close()
 
@@ -268,7 +290,7 @@ class _Programs:
     def __init__(self, directory: Path) -> None:
         self._document = directory / "preview.json"
         self.loaded: bytes | None = None
-        self.failure: PreviewError | None = None
+        self.failure: Exception | None = None
         self.changed: list[str] = []
         self.drafts: list[tuple[str, str]] = []
 

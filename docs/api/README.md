@@ -85,7 +85,8 @@ wo die Achsen gerade stehen.
 
 Jede Vorschau rechnet in einem eigenen Prozess, höchstens 15 s lang, mit 600 MiB
 Speicher und zwei Millionen Punkten (ADR-0026). Der Service merkt sich die letzten
-Ergebnisse, solange sich Programm, Nullpunkte, Werkzeuge und Startlage nicht ändern.
+Ergebnisse, solange sich Programm, Nullpunkte, Werkzeuge und Startlage nicht ändern. Zum
+geladenen Programm rechnet er immer nur die neueste, eine überholte bricht er ab.
 
 ## Meilenstein 4: Programmablage, Lauf und Vorschau
 
@@ -94,9 +95,10 @@ korreliert. Der Status-Teilbaum `program` enthält neben Datei, Zeile und
 Zeilenzahl den vom Service bestimmten Fortschritt; die UI berechnet ihn nicht
 selbst. `preview_revision` erhöht sich, wenn zum geladenen Programm eine andere Vorschau
 gehört: nach dem Laden und nach Änderungen an Nullpunkten oder Werkzeugen, beim Start
-auch, wenn die Achsen seit der letzten Vorschau woanders stehen. Clients verwerfen dann
-ihren bisherigen Vorschau-Schnappschuss und laden ihn erneut. Während ein Programm läuft,
-ändert sie sich nicht: Die Vorschau zeigt den Lauf von seinem Anfang an.
+auch, wenn irgendein Client noch eine Bahn von einer anderen Startlage zeigt. Clients
+verwerfen dann ihren bisherigen Vorschau-Schnappschuss und laden ihn erneut. Unter
+derselben Nummer bekommen alle dieselbe Vorschau: im Lauf und danach die vom Start, bis
+sich Programm, Nullpunkt oder Werkzeug ändern.
 
 `program.state` sagt, was aus dem geladenen Programm geworden ist: `none`,
 `loaded`, `active`, `finished`, `aborted` oder `failed`. Ob ein aktives Programm
@@ -119,9 +121,10 @@ zu 20 s dauern und trägt in `data` das Dokument
 | `findings[].code` | `severity` | Bedeutung |
 |---|---|---|
 | `travel_exceeded` | `block` | Die Bahn verlässt den Verfahrweg einer Achse |
-| `tool_missing` | `block` | Ein Werkzeug steht nicht in der Werkzeugtabelle |
+| `tool_missing` | `block` | Ein Werkzeug steht nicht in der Werkzeugtabelle, auch das schon eingesetzte |
 | `unsafe_code` | `block` | Das Programm schreibt Dateien oder führt Befehle des Rechners aus |
-| `tool_length_zero` | `confirm` | Ein benutztes Werkzeug hat die Länge 0 |
+| `tool_length_zero` | `confirm` | Ein benutztes Werkzeug hat die Länge 0, oder das Programm schaltet die Längenkorrektur bei leerer Spindel ein |
+| `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen, meist fehlt nach dem Wechsel ein `G43` |
 | `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
 | `wcs_changed` | `confirm` | Es gilt ein anderes Nullpunktsystem als zuletzt |
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |

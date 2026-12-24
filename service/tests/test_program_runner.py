@@ -12,6 +12,7 @@ import pytest
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
 from core.preview.job import Extent, PreviewError, Summary
+from core.preview.service import PreviewOutdatedError
 from core.program_store import ProgramStore, ProgramStoreError
 from core.tool_table import ToolTableStore
 from tests.fakes import (
@@ -158,6 +159,33 @@ def test_a_refused_program_leaves_the_loaded_one(shop: Shop) -> None:
 
     assert shop.program["name"] == "part.ngc"
     assert path.exists()
+
+
+@pytest.mark.parametrize("second", [None, "busy"], ids=["accepted", "refused"])
+def test_two_loads_at_once_never_remove_the_open_copy(shop: Shop, second: str | None) -> None:
+    """# SAFETY: Zwei Geräte oder ein prellender Touchscreen. Der Status sagte „geladen“, und der
+    Start scheiterte, weil die Datei fehlte."""
+
+    async def scenario() -> None:
+        loads = [
+            asyncio.create_task(execute(shop.service, "program.load", {"name": name}))
+            for name in ("part.ngc", "other.ngc")
+        ]
+        await asyncio.sleep(0.01)
+        while waiting := [answer for answer in shop.control.open if not answer.done()]:
+            # Eine Ablehnung kommt sofort, das Öffnen eines Programms dauert.
+            is_first = waiting[-1] is shop.control.open[0]
+            waiting[-1].set_result(Answer(None if is_first else second))
+            await asyncio.sleep(0.01)
+        await asyncio.gather(*loads)
+
+    shop.control.silent = {"program.load"}
+    asyncio.run(scenario())
+
+    opened = shop.service.programs.copy
+    assert opened is not None and opened.path.exists()
+    assert opened.name == ("other.ngc" if second is None else "part.ngc")
+    assert len(list(opened.path.parent.parent.iterdir())) == 1
 
 
 def test_the_old_copy_goes_once_the_new_one_is_open(shop: Shop) -> None:
@@ -399,13 +427,32 @@ def test_dangerous_code_never_starts(shop: Shop) -> None:
 
 def test_two_operators_can_check_at_the_same_time(shop: Shop) -> None:
     shop.load()
-    first, second = shop.check(), shop.check()
-    for _ in range(3):
+    first = shop.check()
+    for _ in range(10):
         shop.check()
 
-    # Ganz alte Prüfungen vergisst der Service.
-    assert shop.run("program.start", start_params(first))["reason"] == "check_outdated"
-    assert shop.run("program.start", start_params(second))["status"] == "accepted"
+    # Solange sich an der Maschine nichts ändert, gilt auch die erste noch.
+    assert shop.run("program.start", start_params(first))["status"] == "accepted"
+
+
+def test_only_checks_that_still_count_are_remembered(shop: Shop) -> None:
+    """Jede hält ihre Bahn fest, bei großen Programmen viele Megabyte."""
+    shop.load()
+    outdated = shop.check()
+    shop.control.revision += 1
+
+    shop.check()
+
+    assert len(shop.service.programs._checks) == 1
+    assert shop.run("program.start", start_params(outdated))["reason"] == "check_outdated"
+
+
+def test_a_check_overtaken_by_another_one_is_outdated(shop: Shop) -> None:
+    """Dann hat ein zweites Gerät etwas geändert und selbst geprüft."""
+    shop.load()
+    shop.previews.error = PreviewOutdatedError()
+
+    assert shop.run("program.check")["reason"] == "check_outdated"
 
 
 # ---- Nullpunktsystem -----------------------------------------------------------------------------
@@ -522,6 +569,57 @@ def test_the_preview_revision_changes_with_its_context(shop: Shop) -> None:
     # Beim Joggen bliebe sie sonst nie stehen.
     shop.control.positions["x"] += 10.0
     assert not changed()
+
+
+def test_after_a_run_the_preview_still_belongs_to_the_pointer(running: Shop) -> None:
+    """Nach Stopp in Zeile 6 war nach einem Wechsel der Ansicht Zeile 4 hervorgehoben."""
+    job = running.previews.jobs[-1]
+    running.control.program.update(line=3, travelled_mm=105.0)
+    assert running.program["path_index"] == 10
+    running.control.activity, running.control.program["state"] = "idle", "aborted"
+    running.control.positions["x"] += 50.0
+    revision = running.revision
+
+    asyncio.run(running.service.programs.preview())
+
+    assert running.previews.jobs[-1] == job
+    assert (running.revision, running.program["path_index"]) == (revision, 10)
+    # Ändert sich der Nullpunkt, gehört eine andere Vorschau zum Programm und kein Zeiger mehr.
+    running.control.parameters_version += 1
+    assert running.revision != revision
+    assert running.program["path_index"] is None
+    asyncio.run(running.service.programs.preview())
+    assert running.previews.jobs[-1] != job
+
+
+def test_a_second_screen_never_points_into_an_older_preview(shop: Shop) -> None:
+    """Gerät B fuhr woandershin, öffnete die Vorschau und startete. Gerät A zeigte noch die alte
+    und markierte darin den ganzen Lauf über den falschen Pfad."""
+    shop.load()
+    asyncio.run(shop.service.programs.preview())  # A
+    shop.control.positions["x"] += 10.0
+    asyncio.run(shop.service.programs.preview())  # B, von der neuen Stelle aus
+    revision = shop.revision
+
+    shop.start()
+
+    assert shop.revision != revision
+
+
+def test_a_preview_overtaken_by_another_one_is_the_newer_one(shop: Shop) -> None:
+    """Der Nullpunkt änderte sich, während sie rechnete."""
+    shop.load()
+    shop.previews.error = PreviewOutdatedError()
+
+    async def changes() -> None:
+        shop.control.active_wcs = "g55"
+        if len(shop.previews.jobs) > 1:
+            shop.previews.error = None
+
+    shop.previews.meanwhile = changes
+    asyncio.run(shop.service.programs.preview())
+
+    assert [job.start.wcs for job in shop.previews.jobs] == ["g54", "g55"]
 
 
 def test_during_a_run_the_preview_is_the_one_from_the_start(shop: Shop) -> None:

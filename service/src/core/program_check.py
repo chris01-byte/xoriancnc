@@ -21,6 +21,7 @@ FindingCode = Literal[
     "tool_missing",
     "unsafe_code",
     "tool_length_zero",
+    "tool_length_mismatch",
     "tool_table_changed",
     "wcs_changed",
     "probing",
@@ -32,6 +33,7 @@ FindingCode = Literal[
 _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
     {
         "tool_length_zero",
+        "tool_length_mismatch",
         "tool_table_changed",
         "wcs_changed",
         "probing",
@@ -39,6 +41,7 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "preview_failed",
     }
 )
+_NO_LENGTH: Final = "Werkzeug T{tool} hat in der Werkzeugtabelle die Länge 0."
 # LinuxCNC rechnet beim Umrechnen in Zoll und zurück auf weniger genau.
 _ROUNDING_MM: Final = 1e-6
 
@@ -169,10 +172,10 @@ def find_problems(
         findings.extend(
             Finding(
                 "tool_missing",
-                f"Werkzeug T{tool.number} steht nicht in der Werkzeugtabelle.",
-                tool.line,
+                f"Werkzeug T{number} steht nicht in der Werkzeugtabelle.",
+                line,
             )
-            for tool in preview.missing_tools
+            for number, line in _missing_tools(preview, tools).items()
         )
         findings.extend(_lengths(preview, tools))
         if preview.tool_table_line is not None:
@@ -241,21 +244,58 @@ def _travel(
                 )
 
 
-def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Finding]:
-    """Finde Werkzeuge ohne Länge, wo die Länge zählt.
+def _missing_tools(preview: Summary, tools: Mapping[int, ToolData]) -> dict[int, int]:
+    """Nenne jedes Werkzeug ohne Eintrag in der Tabelle mit seiner ersten Zeile.
 
-    Fährt das Programm mit einem einzigen Werkzeug und ohne G43, zählt sie nicht: Dann ist der
+    SAFETY: The interpreter only misses what the program asks for. The tool that is already in the
+    spindle may be missing as well. LinuxCNC then calculates with length 0.
+    """
+    missing: dict[int, int] = {}
+    for tool in (*preview.missing_tools, *preview.tools):
+        if tool.number not in tools:
+            missing[tool.number] = min(tool.line, missing.get(tool.number, tool.line))
+    return missing
+
+
+def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Finding]:
+    """Finde Werkzeuge, mit deren Länge LinuxCNC nicht richtig rechnet.
+
+    Fährt das Programm mit einem einzigen Werkzeug und ohne G43, zählt die Länge nicht: Dann ist der
     Nullpunkt mit diesem Werkzeug gesetzt.
     """
-    several = len(preview.tools) > 1
-    for used in preview.tools:
+    warned = set()
+    for used in preview.without_length:
+        warned.add(used.number)
         tool = tools.get(used.number)
-        if tool is not None and tool.length_mm == 0 and (used.compensated or several):
-            yield Finding(
-                "tool_length_zero",
-                f"Werkzeug T{used.number} hat in der Werkzeugtabelle die Länge 0.",
-                used.line,
+        if used.number == 0:
+            message = (
+                "Laut Steuerung ist kein Werkzeug in der Spindel. Die Längenkorrektur (G43) "
+                "rechnet deshalb mit 0."
             )
+        elif tool is None:
+            continue  # Das sperrt den Start ohnehin.
+        elif tool.length_mm == 0:
+            message = _NO_LENGTH.format(tool=used.number)
+        else:
+            message = (
+                f"Werkzeug T{used.number} fährt mit Längenkorrektur (G43), aber mit der Länge 0."
+            )
+        yield Finding("tool_length_zero", message, used.line)
+    if len(preview.tools) > 1:
+        for used in preview.tools:
+            tool = tools.get(used.number)
+            if used.number not in warned and tool is not None and tool.length_mm == 0:
+                yield Finding("tool_length_zero", _NO_LENGTH.format(tool=used.number), used.line)
+    if preview.tool_table_line is not None:
+        return  # Welche Längen dann gelten, weiß die Vorschau nicht. Das ist ein eigener Befund.
+    for wrong in preview.wrong_lengths:
+        yield Finding(
+            "tool_length_mismatch",
+            f"Werkzeug T{wrong.number} arbeitet mit der Längenkorrektur "
+            f"{_number(wrong.offset_mm)} mm, laut Werkzeugtabelle ist es "
+            f"{_number(wrong.length_mm)} mm lang. Fehlt im Programm ein G43?",
+            wrong.line,
+        )
 
 
 def tools_of(

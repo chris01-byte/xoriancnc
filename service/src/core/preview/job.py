@@ -149,12 +149,27 @@ class Extent:
 
 @dataclass(frozen=True)
 class UsedTool:
-    """Ein Werkzeug, mit dem das Programm fährt oder das es wenigstens verlangt."""
+    """Ein Werkzeug und seine erste Zeile. Nummer 0 heißt: Die Spindel ist leer."""
 
     number: int
     line: int
-    compensated: bool = False
-    """Das Programm fährt damit bei eingeschalteter Längenkorrektur (G43)."""
+
+
+@dataclass(frozen=True)
+class WrongLength:
+    """Hier arbeitet ein Werkzeug mit einer Längenkorrektur, die nicht zu ihm gehört."""
+
+    number: int
+    line: int
+    offset_mm: float
+    """Mit dieser Länge rechnet LinuxCNC."""
+    length_mm: float
+    """So lang ist es laut Tabelle."""
+
+    @property
+    def excess_mm(self) -> float:
+        """Um so viel steht die Spitze tiefer, als LinuxCNC rechnet."""
+        return self.length_mm - self.offset_mm
 
 
 @dataclass(frozen=True)
@@ -190,8 +205,12 @@ class Summary:
 
     extents: tuple[Extent, Extent, Extent]
     tools: tuple[UsedTool, ...] = ()
+    """Damit fährt das Programm, oder es verlangt sie wenigstens."""
     missing_tools: tuple[UsedTool, ...] = ()
-    """Diese Werkzeuge stehen nicht in der Tabelle. Gerechnet ist mit Länge 0."""
+    """Diese Werkzeuge kennt der Interpreter nicht. Gerechnet ist mit Länge 0."""
+    without_length: tuple[UsedTool, ...] = ()
+    """Damit fährt das Programm bei eingeschalteter Längenkorrektur (G43), und die ist 0."""
+    wrong_lengths: tuple[WrongLength, ...] = ()
     probing_line: int | None = None
     tool_table_line: int | None = None
     """Hier ändert das Programm Werkzeuglängen. Die Vorschau erfährt nicht, auf welchen Wert."""
@@ -211,6 +230,11 @@ class Summary:
             extents=(extents[0], extents[1], extents[2]),
             tools=_used_tools(document["tools"]),
             missing_tools=_used_tools(document["missing_tools"]),
+            without_length=_used_tools(document["without_length"]),
+            wrong_lengths=tuple(
+                WrongLength(**wrong)
+                for wrong in document["wrong_lengths"]  # type: ignore[attr-defined]
+            ),
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tool_table_line=document["tool_table_line"],  # type: ignore[arg-type]
             unset_parameter=(

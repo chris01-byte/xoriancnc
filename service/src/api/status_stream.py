@@ -29,8 +29,9 @@ from api.command_log import CommandLog
 from api.loop_lag import LoopLag
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from core.operation_log import FaultLog, OperationLog, Severity, current_month, record
-from core.preview.job import DEFAULT_MAX_DEVIATION_MM
+from core.preview.job import DEFAULT_MAX_DEVIATION_MM, PreviewError
 from core.profile_manager import ProfileStoreError
+from core.program_store import ProgramStoreError
 
 _LOGGER = logging.getLogger("xoriand.api")
 
@@ -882,9 +883,12 @@ class StatusWebSocketServer:
         if len(body) > MAX_PROGRAM_BYTES:
             return self._http_error("invalid_params", too_big)
         try:
-            return body.decode("utf-8")
+            text = body.decode("utf-8")
         except UnicodeDecodeError:
             return self._http_error("invalid_params", "Das Programm muss gültiges UTF-8 sein.")
+        if "\x00" in text:
+            return self._http_error("invalid_params", "Das Programm darf kein Null-Byte enthalten.")
+        return text
 
     async def _get_program(self, request: web.Request) -> web.Response:
         denied = self._require_program_access(request, operator=False)
@@ -897,7 +901,9 @@ class StatusWebSocketServer:
             text = store.read(request.match_info["name"])
         except Exception as error:
             return self._store_error_response(error)
-        return web.Response(text=text, content_type="text/plain", charset="utf-8")
+        return web.Response(
+            text=text, content_type="text/plain", charset="utf-8", headers=_NEVER_CACHED
+        )
 
     async def _delete_program(self, request: web.Request) -> web.Response:
         denied = self._require_program_access(request, operator=True)
@@ -1062,20 +1068,18 @@ class StatusWebSocketServer:
         return self._http_error(reason, _error_message(error, fallback), status=status)
 
     def _preview_error_response(self, error: Exception) -> web.Response:
-        reason = _contract_reason(error, fallback="program_invalid")
+        # Was keinen Grund nennt, liegt nie am Programm.
+        reason = _contract_reason(error, fallback="internal_error")
         if reason == "not_found":
             return self._http_error(
                 "not_found", _error_message(error, "Das Programm wurde nicht gefunden."), status=404
             )
-        if reason == "internal_error":
-            self._faults.report("Die Vorschau ist gescheitert", error)
-            return self._http_error(
-                "internal_error",
-                _error_message(error, "Die Vorschau ist derzeit nicht verfügbar."),
-                status=500,
-            )
         if reason not in {"invalid_params", "program_invalid", "preview_limit"}:
-            reason = "program_invalid"
+            self._faults.report("Die Vorschau ist gescheitert", error)
+            message = "Die Vorschau ist derzeit nicht verfügbar."
+            if isinstance(error, (PreviewError, ProgramStoreError)):
+                message = str(error)  # Alles andere ist kein Satz für den Bediener.
+            return self._http_error("internal_error", message, status=500)
         line = getattr(error, "line", None)
         valid_line = line if isinstance(line, int) and line >= 1 else None
         return self._http_error(

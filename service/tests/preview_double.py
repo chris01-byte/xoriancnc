@@ -88,15 +88,16 @@ class FakeGcode:
         code = words.get("G") if "G49" not in line else "49"
         if "F" in words:
             canon.set_feed_rate(float(words["F"]) / MM)
-        if "T" in words:
-            tool = int(words["T"])
-            place = next((place for place, number in self._index.items() if number == tool), None)
-            if tool and place is None:
+        places = {number: place for place, number in self._index.items()} | {0: 0}
+        for tool in (int(words[letter]) for letter in "TH" if letter in words):
+            if tool not in places:
                 self._error = MISSING_TOOL.format(tool)
                 return False
-            canon.change_tool(place or 0)
+        if "T" in words:
+            canon.change_tool(places[int(words["T"])])
         if code == "43":
-            length = float(str(canon.get_tool(0)[3]))
+            # Ohne H zählt das Werkzeug in der Spindel, und das liegt auf Platz 0.
+            length = float(str(canon.get_tool(places[int(words.get("H", 0))])[3]))
             canon.tool_offset(0.0, 0.0, length / MM, *(0.0,) * 6)
         elif code == "49":
             canon.tool_offset(*(0.0,) * 9)
