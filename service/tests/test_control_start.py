@@ -5,6 +5,7 @@ Aus den Prototypen P01 und P06.
 
 from __future__ import annotations
 
+import ctypes
 import subprocess
 import time
 from pathlib import Path
@@ -21,6 +22,8 @@ pytestmark = [
     pytest.mark.linuxcnc,
     pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed"),
 ]
+
+_IPC_CREAT, _IPC_RMID = 0o1000, 0
 
 
 def test_ten_starts_in_a_row_leave_nothing_behind(repository_root: Path, tmp_path: Path) -> None:
@@ -128,10 +131,28 @@ def test_only_the_room_for_messages_differs_from_linuxcnc(
         ours = rig.ini.with_name(BUFFER_FILE_NAME).read_text(encoding="utf-8")
 
     def lines(text: str) -> list[list[str]]:
+        """Ohne Größe und Schlüssel des Puffers für Meldungen."""
         words = [line.split() for line in text.splitlines() if line[:2] in {"B ", "P "}]
-        return sorted([*line[:4], *line[5:]] if line[1] == "emcError" else line for line in words)
+        for line in words:
+            if line[:2] == ["B", "emcError"]:
+                line[4] = line[9] = "…"
+        return sorted(words)
 
     assert lines(ours) == lines(template)
+
+
+def test_a_buffer_left_by_another_linuxcnc_does_not_prevent_the_start(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Nach einem Absturz bleibt er bis zum Neustart des Rechners liegen, und er ist kleiner."""
+    libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    left_behind = libc.shmget(1003, 8192, _IPC_CREAT | 0o600)
+    assert left_behind >= 0
+    try:
+        with Rig(repository_root, tmp_path) as rig:
+            rig.make_ready()
+    finally:
+        libc.shmctl(left_behind, _IPC_RMID, None)
 
 
 def test_a_broken_configuration_shows_the_reason(repository_root: Path, tmp_path: Path) -> None:

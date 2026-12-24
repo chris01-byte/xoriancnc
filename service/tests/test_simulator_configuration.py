@@ -129,6 +129,8 @@ def test_linuxcnc_has_room_for_thousands_of_messages(
     (errors,) = [line.split() for line in buffers.splitlines() if line.startswith("B emcError")]
     # Eine Meldung braucht rund 300 Byte. In einem Zug liest LinuxCNC höchstens 1000 Zeilen.
     assert int(errors[4]) >= 3 * 1000 * 300
+    # Unter dem üblichen Schlüssel kann ein alter, kleiner Puffer liegen.
+    assert errors[9] != "1003"
 
 
 @pytest.mark.parametrize("controller", ["sim", "mesa"])
