@@ -71,7 +71,8 @@ liefern `400`, fehlende Programme oder Profile `404`. Fehler im Programm liefern
 Vorschau `422` mit einer Meldung und, falls verfügbar, der 1-basierten Zeilennummer:
 `program_invalid`, wenn LinuxCNC es nicht lesen kann oder es gesperrte Befehle enthält,
 `preview_limit`, wenn es endlos oder sehr groß ist. Was am G-Code nicht stimmt, sagt die
-Meldung im englischen Wortlaut von LinuxCNC.
+Meldung im englischen Wortlaut von LinuxCNC. `500` mit `internal_error` heißt: Am Programm
+liegt es nicht. Ein zweiter Versuch kann gelingen, etwa wenn der Rechner überlastet war.
 
 Regeln zur Vorschau (ADR-0006): Die Geometrie erzeugt ausschließlich der
 Service über den LinuxCNC-Interpreter im Vorschau-Modus — Bögen werden
@@ -84,7 +85,7 @@ wo die Achsen gerade stehen.
 `Float32Array` in eine Three.js-`BufferGeometry` übernommen. Den gefahrenen Weg nennt
 `program.path_index` aus dem Status-Stream: Alle Pfade davor sind gefahren.
 
-Jede Vorschau rechnet in einem eigenen Prozess, höchstens 15 s lang, mit 600 MiB
+Jede Vorschau rechnet in einem eigenen Prozess, mit höchstens 15 s Rechenzeit, 600 MiB
 Speicher und zwei Millionen Punkten (ADR-0026). Der Service merkt sich die letzten
 Ergebnisse, solange sich Programm, Nullpunkte, Werkzeuge und Startlage nicht ändern. Zum
 geladenen Programm rechnet er immer nur die neueste, eine überholte bricht er ab.
@@ -120,7 +121,7 @@ sagt das `program.source` (`changed` oder `deleted`). `program.checksum` und
 
 **Startprüfung.** `program.check` prüft die Laufkopie vom jetzigen Stand der Maschine aus.
 Es ist erlaubt, wann `program.start` erlaubt ist, und bewegt nichts. Die Antwort kann bis
-zu 20 s dauern und trägt in `data` das Dokument
+zu 25 s dauern und trägt in `data` das Dokument
 `program.schema.json#/$defs/program_check`:
 
 | `findings[].code` | `severity` | Bedeutung |
@@ -128,14 +129,14 @@ zu 20 s dauern und trägt in `data` das Dokument
 | `travel_exceeded` | `block` | Die Bahn verlässt den Verfahrweg einer Achse |
 | `tool_missing` | `block` | Ein Werkzeug steht nicht in der Werkzeugtabelle, auch das schon eingesetzte |
 | `unsafe_code` | `block` | Das Programm schreibt Dateien oder führt Befehle des Rechners aus |
-| `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M100` bis `M199`, `M6` ohne `T` |
+| `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, ein Weg im selben Satz wie `M6` oder `M66`, ein berechneter Befehl wie `M#1` |
 | `tool_length_zero` | `confirm` | Ein benutztes Werkzeug hat die Länge 0, oder das Programm schaltet die Längenkorrektur bei leerer Spindel ein |
 | `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen: Nach dem Wechsel fehlt ein `G43`, oder das `H` ist falsch |
 | `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
 | `wcs_changed` | `confirm` | Es gilt ein anderes Nullpunktsystem als zuletzt |
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
-| `unset_parameter` | `confirm` | Die Bahn hängt von einem Wert ab, den das Programm nicht selbst setzt, etwa `#100`. Geprüft ist sie für 0 |
+| `unset_parameter` | `confirm` | Das Programm liest einen Wert, den es nicht selbst gesetzt hat, etwa `#100`. Geprüft ist es für 0 |
 | `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft |
 
 `program.start` verlangt die `check_id`, die Laufart `mode` und in `confirmed` jeden
@@ -309,7 +310,8 @@ Ursache.
 der sie ankommen. Keines wartet auf die Antwort eines früheren, damit nichts einen Stopp
 aufhält. Antworten können deshalb in anderer Reihenfolge eintreffen, die `id` ordnet sie
 zu. Wer auf ein Ergebnis aufbaut, wartet dessen Antwort ab. Sind auf einer Verbindung schon
-32 Kommandos offen, folgt auf jedes weitere `busy`, nur nicht auf eines, das anhält.
+32 Kommandos offen, folgt auf jedes weitere `busy`, nur nicht auf eines, das anhält. Sind es
+64, bekommt jedes weitere außer einem Stopp gar keine Antwort.
 
 **Gehaltener Jog.** `jog.start` beginnt ihn, `jog.stop` beendet ihn. Dazwischen
 verlängert `jog.renew` eine Frist von 0,5 s, die UI schickt es alle 0,15 s. Läuft die

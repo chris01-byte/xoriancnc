@@ -3,7 +3,7 @@
 - Status: angenommen
 - Datum: 2026-12-23
 - Beziehungen: ergänzt ADR-0023 und ADR-0024, löst ADR-0011 ab, ändert ADR-0010.
-  Behebt B-03, B-07, B-11, B-12, B-14, B-20, B-25, B-27, B-28 und B-66. Probelauf und
+  Behebt B-03, B-07, B-11, B-12, B-14, B-20, B-25, B-27, B-28, B-66 und B-81. Probelauf und
   Antasten in ihrer alten Form entfallen, damit auch B-18 und B-22
 
 ## Kontext
@@ -74,10 +74,13 @@ Damit nichts einen Stopp aufhält:
 - Ein Takt nimmt höchstens 40 ms lang Kommandos an. Sonst käme das Lebenszeichen zu spät.
 - Im Service wartet kein Kommando auf die Antwort eines früheren, auch nicht auf derselben
   Verbindung. Sind dort schon 32 offen, lehnt er weitere ab, nur einen Stopp nicht.
-- Er wartet nie in der Ereignisschleife auf die Festplatte.
+- Auf die Festplatte wartet er in eigenen Threads. In der Ereignisschleife bleiben nur kurze
+  Zugriffe auf die temporären Dateien einer Vorschau (B-85).
 
 Alles andere verfällt nach 0,5 s. Hing der Service, gilt ein Kommando als so alt wie der
-Hänger: Ein Schritt fährt nie Sekunden nach dem Druck los.
+Hänger: Ein Schritt fährt nie Sekunden nach dem Druck los. Nur was der Service selbst zum
+Lesen oder Schreiben einer Datei brauchte, zählt nicht mit. Sonst ließe sich an einer
+langsamen Platte nie ein Programm laden.
 
 ### Totmann
 
@@ -89,29 +92,45 @@ Netz oder Service hängt.
 der Totmann einmal ausgelöst, muss der Bediener neu drücken, auch wenn die Verbindung
 wiederkommt.
 
-### Nach einem Abbruch gilt, was der Status nennt
+### Abgleich: Nach jedem Lauf gilt, was der Status nennt
 
-LinuxCNC führt Nullpunktsystem, Werkzeuglänge und `G92` doppelt. Der Status nennt, womit
+LinuxCNC führt Nullpunkt, Werkzeuglänge und modale G-Codes doppelt. Der Status nennt, womit
 die Achsen gerade fahren. Der Interpreter rechnet jede neue Zeile mit seinem eigenen Stand,
-und der eilt weit voraus. Bei einem Abbruch setzt LinuxCNC ihn auf eine Marke aus einer
-früheren Bewegung zurück, nach einem Not-Aus gar nicht. Am HAL gemessen: Nach „Stopp" im
-Spindelhochlauf stand die Anzeige auf `G55`, gefahren wurde in `G54` (B-81).
+und der eilt weit voraus. Bei einem Abbruch setzt LinuxCNC ihn auf den Stand einer früheren
+Bewegung zurück, auch einer aus dem vorigen Programm, nach einem Not-Aus gar nicht. Am HAL
+gemessen (B-81):
 
-Der Maschinenprozess merkt sich deshalb die Versätze von vor dem Abbruch und lässt den
-Interpreter wieder damit rechnen. Das geschieht nach jedem Abbruch, nach jeder
-Referenzfahrt und noch einmal vor jedem Start. Danach vergleicht er. Weicht etwas von der
-Startprüfung ab, fährt das Programm nicht los.
+- Nach „Stopp" im Spindelhochlauf stand die Anzeige auf `G55`, gefahren wurde in `G54`.
+- Ein `G92` oder `G10`, das das Programm nie erreicht hatte, verschob den Nullpunkt des
+  Bedieners.
+- Ein nie erreichtes `G20` machte aus getippten 3 mm eine Fahrt auf 76 mm.
+- `G91 G28 Z0` steht am Ende vieler Programme. Ein Stopp im nächsten, noch vor dessen erster
+  Bewegung, brachte dieses `G91` zurück.
 
-Was der Interpreter mit `G10` schon gespeichert hat, bleibt gespeichert. Der Status nennt
-dann den neuen Nullpunkt, und die Startprüfung zeigt ihn.
+Der Maschinenprozess merkt sich deshalb vor dem Abbruch, was der Status nennt, und gibt es
+danach wieder vor: Nullpunkt mit Drehung, `G52` oder `G92`, Werkzeuglänge und die modalen
+G-Codes. Jeder Wert steht ausdrücklich da, denn auch was der Interpreter gespeichert hat,
+kann aus einer nie erreichten Zeile stammen. Das geschieht nach jedem Programm, jedem
+Abbruch, jeder Referenzfahrt und jedem Einschalten, und noch einmal vor jedem Start. Danach
+vergleicht er. Weicht etwas ab, fährt weder ein Programm noch eine MDI-Zeile.
+
+Danach gelten die modalen G-Codes des Programmanfangs, also Millimeter und absolute Maße.
+Auch ein getipptes `G20` endet mit dem nächsten Programm. Nach dem Stopp einer MDI-Zeile
+bleiben dagegen die, die der Bediener getippt hat.
+
+Ein `G10` für ein anderes als das aktive Nullpunktsystem bleibt gespeichert, auch wenn das
+Programm es noch nicht erreicht hatte. Bevor ein Programm dieses System benutzt, rechnet die
+Startprüfung mit dem neuen Wert.
 
 ### Der geprüfte Bereich gilt auch im Lauf
 
 `program.start` nennt den Bereich, den die Achsen laut Startprüfung nicht verlassen.
 Verlässt eine ihn um mehr als 0,1 mm, bricht der Maschinenprozess das Programm ab. Bei
 3000 mm/min steht die Achse nach etwa 10 mm. Das ist ein Netz für alles, was die Vorschau
-über LinuxCNC nicht weiß, kein Ersatz für sie. Kennt die Prüfung den Bereich nicht sicher,
-etwa beim Antasten, entfällt es: Der Bediener hat das vorher bestätigt.
+über LinuxCNC nicht weiß, kein Ersatz für sie. Es bleibt gespannt, bis die Stopp-Leiter
+beginnt, also auch nach einer Fehlermeldung: LinuxCNC fährt dann noch, was es schon gelesen
+hat. Kennt die Prüfung den Bereich nicht sicher, etwa beim Antasten, entfällt das Netz: Der
+Bediener hat das vorher bestätigt.
 
 ### Programmanfang
 
@@ -130,9 +149,9 @@ der Takt: Zwischen zwei Wechseln verschwindet die Anforderung nur für 50 ms.
 
 Ein Programm endet als `finished`, `aborted` (Bediener) oder `failed` (Störung), jeweils
 mit der letzten Zeile. Eine Störung ist jede Fehlermeldung von LinuxCNC während des
-Laufs, jeder Not-Aus und jedes Abschalten, das der Bediener nicht verlangt hat. Danach
-schaltet der Maschinenprozess auf Manuell zurück und, falls das Programm es nicht getan
-hat, Spindel und Kühlmittel aus.
+Laufs, auch eine ohne Text, jeder Not-Aus und jedes Abschalten, das der Bediener nicht
+verlangt hat. Danach schaltet der Maschinenprozess auf Manuell zurück und, falls das
+Programm es nicht getan hat, Spindel und Kühlmittel aus.
 
 Hinweise eines Programms (`MSG`, `DEBUG`) gehen an alle Bediengeräte und ins Protokoll, nach
 den ersten 30 höchstens zehn je Sekunde. Der Rest wird gezählt und gemeldet.
@@ -153,9 +172,8 @@ Deshalb verwirft sie auch der Maschinenprozess, bevor er einschaltet.
   `wait_complete()` gibt es nicht mehr.
 - `core/probe.py` und der Probelauf im Adapter sind gelöscht. Die Kommandos bleiben im
   Vertrag und werden mit `not_available` abgelehnt, bis LP-11 und LP-12 sie neu bauen.
-- Die Vorschau rechnet bis LP-4 weiter im Service und blockiert ihn. Die Achsen betrifft
-  das nicht mehr. Ihr Interpreter braucht die Werkzeugdaten eines laufenden LinuxCNC, der
-  Service bindet sie vorher ein und lehnt die Vorschau sonst ab.
+- Die Vorschau rechnete bei Annahme noch im Service und blockierte ihn. Seit ADR-0026 hat sie
+  einen eigenen Prozess.
 - Während sich etwas bewegt, sind nur Stopp, Ausschalten, Overrides und bei Programmen
   Pause möglich. Ein zweiter Schritt während eines Schritts wird abgelehnt statt
   verschluckt.

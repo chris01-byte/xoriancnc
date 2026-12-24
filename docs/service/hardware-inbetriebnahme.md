@@ -80,7 +80,9 @@ Bisher nur im Simulator geprüft. Ohne Rohteil und mit einem kurzen, bekannten W
 5. Im Lauf das Original speichern und löschen. Die Maschine muss unverändert weiterfahren.
 6. Zwei Nullpunkte `G54` und `G55` weit auseinander setzen und in `G55` ein Programm starten.
    Einmal „Stopp" und einmal den Not-Aus drücken, während die Spindel hochläuft. Danach muss
-   `G0 X0 Y0` in MDI dorthin fahren, wo die Anzeige den Nullpunkt nennt.
+   `G0 X0 Y0` in MDI dorthin fahren, wo die Anzeige den Nullpunkt nennt. Dasselbe mit einem
+   Programm, das nach der ersten langen Bewegung `G91` und `G20` enthält: Danach muss
+   `G0 X10` genau 10 mm neben dem Nullpunkt enden.
 7. Ein Programm mit zwei verschieden langen Werkzeugen in sicherer Höhe laufen lassen. Beide
    Spitzen müssen gleich hoch über dem Tisch stehen, und Z darf den Fahrbereich aus dem
    Startdialog nicht verlassen.

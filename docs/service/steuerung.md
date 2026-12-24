@@ -67,16 +67,20 @@ Schritt nicht, folgt von allein der nächste
 | Der Jog der Achse … endet nicht, alles wird abgebrochen | LinuxCNC nahm das Loslassen nicht an |
 | Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet | LinuxCNC fuhr nach dem Abbruch weiter |
 | LinuxCNC hat die Maschine nicht ausgeschaltet | Es reagiert auf nichts mehr. Die Freigabekette hat abgeschaltet, die Steuerung ist ausgefallen |
+| LinuxCNC übernimmt Nullpunkt, Werkzeuglänge oder modale G-Codes nicht wie angezeigt | Nach einem Lauf ließ sich LinuxCNC nicht auf den angezeigten Stand bringen. Bis das gelingt, fährt kein Programm und keine MDI-Zeile |
 | Achse … angehalten: Der Jog wurde nicht mehr erneuert | Der Totmann: Browser, Netz oder Service haben gestockt. Zum Weiterfahren neu drücken |
 
-| LinuxCNC übernimmt den angezeigten Nullpunkt oder die Werkzeuglänge nicht | Nach einem Abbruch ließ sich LinuxCNC nicht auf den angezeigten Stand bringen. Bis das gelingt, fährt kein Programm und keine MDI-Zeile |
-
-Die ersten drei dürfen im Betrieb nie vorkommen. Erscheint eine davon, die Maschine nicht
+Die ersten vier dürfen im Betrieb nie vorkommen. Erscheint eine davon, die Maschine nicht
 weiter benutzen, sondern das Protokoll sichern und die Ursache suchen.
 
 **Nach jedem Ausschalten ist eine neue Referenzfahrt nötig**, auch nach Not-Aus und
 nachdem die Freigabekette abgeschaltet hat. Stromlose Achsen lassen sich verschieben, und
 die Steuerung merkt es nicht.
+
+**Nach jedem Programm gelten wieder Millimeter und absolute Maße** (`G21 G90`), gleich ob es
+zu Ende lief oder gestoppt wurde. Auch die Overrides wirken dann wieder. Wer in MDI mit `G20`
+oder `G91` arbeitet, tippt es danach neu. Nullpunktsystem, `G92` und Längenkorrektur bleiben
+nach einem Stopp, wie die Anzeige sie nennt.
 
 ## Programm laden, prüfen, starten
 
@@ -92,15 +96,16 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Achse … fährt bis … mm | Nullpunkt, Werkzeuglänge oder Programm stimmen nicht. Der Start ist gesperrt |
 | Werkzeug T… steht nicht in der Werkzeugtabelle | Werkzeug eintragen, neu prüfen |
 | Diese Zeile ist gesperrt | Das Programm schreibt Dateien oder führt Befehle des Rechners aus. Zeile entfernen |
-| M61, M99, M100 bis M199, M6 ohne T | Damit fährt die Maschine etwas anderes als die Vorschau, oder sie bricht mitten im Programm ab. Zeile ändern |
+| M61, M99, M100 bis M199, M6 ohne T, G10 L0, ein berechneter Befehl | Damit fährt die Maschine etwas anderes als die Vorschau, oder sie bricht mitten im Programm ab. Zeile ändern |
+| Eine Bewegung im selben Satz wie M6 oder M66 führt LinuxCNC nicht aus | Den Satz teilen: erst der Wechsel, in der nächsten Zeile die Bewegung |
 | Werkzeug T… hat … die Länge 0 | Länge messen und eintragen. Bestätigen nur, wenn der Nullpunkt mit diesem Werkzeug gesetzt ist |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. In MDI mit `M61 Q…` nennen, neu prüfen |
 | Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen, im Programm fehlt ein `G43`. Oder hinter `G43` steht das `H` eines anderen |
 | Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück. Das richtige System wählen, neu prüfen |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
-| Das Programm benutzt den Parameter #…, oder es hängt von Werten eines früheren Programms ab | Geprüft ist die Bahn für 0. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
+| Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
-| Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder sehr groß. Der Grund steht dahinter |
+| Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder sehr groß, oder der Rechner ist überlastet. Der Grund steht dahinter |
 | Seit der Startprüfung hat sich etwas geändert | Jemand hat bewegt, genullt oder geladen, vielleicht an einem zweiten Gerät. Neu prüfen |
 
 **Die Prüfung sagt nichts über Spannmittel, Rohteil und Werkzeugdurchmesser.** Sie rechnet
@@ -153,7 +158,7 @@ Zustandswechsel, Meldungen und Störungen:
 | `operations.py` | Kommandos prüfen, ausführen, verfolgen, Stopp-Leiter, Programmende |
 | `jogs.py`, `tool_change.py` | gehaltene Jogs mit Totmann, Werkzeugbestätigung |
 | `activity.py`, `readings.py` | Zustandsmodell und Übersetzung der Statuswerte von LinuxCNC |
-| `offsets.py` | Abgleich zwischen Status und Interpreter nach einem Abbruch |
+| `offsets.py` | Abgleich zwischen Status und Interpreter nach jedem Lauf |
 | `note_limit.py` | begrenzt die Hinweise eines Programms |
 | `driver.py` | der einzige Ort, der LinuxCNC Kommandos gibt |
 | `pins.py`, `supervision.py` | HAL-Anschlüsse und Aufsicht über die LinuxCNC-Prozesse |
@@ -170,7 +175,7 @@ für Service und Maschinenprozess.
 | `program_check.py`, `route.py` | Befunde der Startprüfung, Ort und Restzeit im Lauf |
 | `preview/service.py`, `preview/worker.py` | Auftrag, Grenzen und Zwischenspeicher, der Vorschauprozess selbst |
 | `preview/interpreter.py`, `preview/recorder.py`, `preview/timing.py` | Aufruf des Interpreters von LinuxCNC, Bahn, Ausdehnung und Dauer |
-| `preview/program_text.py` | was der Interpreter nicht verrät und nur im Text steht |
+| `preview/program_text.py` | Abschrift mit Marken: was der Interpreter nicht verrät und nur im Text steht |
 
 Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 
@@ -207,14 +212,22 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **`G43` mit einem Werkzeug der Länge 0 meldet LinuxCNC als `G49`.**
 - **Status und Interpreter sind zweierlei.** `g5x_index` und `tool_offset` nennen, was
   ausgeführt ist, `gcodes` nennt im Stillstand den Stand des Interpreters. Ein Nullpunktsystem,
-  mit dem er selbst schon rechnet, übergeht er. `G10 L2 Pn` ohne Werte setzt es trotzdem neu
-  (B-81).
+  mit dem er selbst schon rechnet, übergeht er. `G10 L2 Pn` setzt es trotzdem neu (B-81).
+- **`gcodes[0]` ist die Zeilennummer, kein G-Code.** Wer die ganze Liste nach 200 durchsucht,
+  hält Zeile 200 für `G20`.
+- **Ein Abbruch stellt den Interpreter auf die letzte Bewegung zurück**, auch auf eine aus dem
+  vorigen Programm. Endete das mit `G91 G28 Z0`, gilt danach `G91`.
+- **Nach `M6`, `M61`, `M66`, `G38` und `G10 L0` vergisst LinuxCNC Wege im Vorschub**, die noch
+  auf den nächsten warten (B-86).
+- **Mit einer Leerzeile vor dem ersten `%` zählt LinuxCNC die Zeilen erst ab dort.** Die
+  Laufkopie rückt es deshalb in Zeile 1.
 - **`stat.tool_table` ist die Tabelle, mit der LinuxCNC rechnet.** In der Datei rundet es auf
   sechs Stellen. Beim Laden steht dort für Augenblicke überall 0. Gelesen wird sie deshalb nur
   in Ruhe.
 - **Meldungen schneidet LinuxCNC nach 254 Byte ab, auch mitten im Umlaut.** Das Python-Modul
   liefert dann ein kaputtes Tupel, und der Zugriff darauf beendet den Prozess (B-84). Abgeholt
-  werden sie deshalb über `iter()`, dann prüft Python das Ergebnis vorher.
+  werden sie deshalb über `iter()`, dann prüft Python das Ergebnis vorher. Ob es ein Hinweis
+  oder ein Fehler war, ist dann verloren, und der Lauf gilt als gescheitert.
 - **Passt die Parameterdatei nicht mehr in den Speicher, legt LinuxCNC eine leere an** und
   meldet nichts.
 - **Beim Laden der Werkzeugtabelle liest es Zeilen über 255 Byte als zwei.** Kommentare stehen
@@ -246,6 +259,8 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 | `test_status_truth.py` | Status gegen die wirkliche Achslage in 19 Lagen, Referenz nach dem Ausschalten |
 | `test_program_run.py` | Startprüfung gegen die gefahrene Bahn, Programmende, Einzelsatz, Werkzeugwechsel |
 | `test_program_start.py` | was die Startprüfung finden muss, veraltete Prüfungen, Laufkopie, gesperrter Code |
+| `test_checked_path.py` | gefahren gegen geprüft, Satz für Satz, auch mit Zufallsprogrammen, dazu das Netz im Lauf |
+| `test_after_an_abort.py` | nach Stopp, Not-Aus und Abschalten fährt die nächste Zeile dahin, wo die Anzeige es sagt |
 | `test_preview_process.py`, `test_progress.py` | endlose und abgeschossene Vorschauen im Lauf, Fortschritt und Restzeit |
 | `test_stop_ladder.py` | Totmann und Stopp-Leiter, auch wenn LinuxCNC Kommandos überhört |
 | `test_release_chain.py`, `test_control_start.py` | Ausfälle, Freigabekette, Starts |
