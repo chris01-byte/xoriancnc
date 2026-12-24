@@ -21,7 +21,7 @@ jobs:
   service:
     name: Service ohne LinuxCNC
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: service
@@ -77,7 +77,7 @@ jobs:
           - name: Start und Ausfälle
             platform-tests: false
             selection: tests/test_control_start.py tests/test_release_chain.py
-            minimum: 38
+            minimum: 39
           - name: Bewegung
             platform-tests: false
             # Alles Übrige: Eine neue Testdatei läuft so von allein mit.

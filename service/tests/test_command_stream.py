@@ -341,7 +341,8 @@ async def _started(service: FakeService) -> StatusWebSocketServer:
 async def _connected(service: FakeService) -> AsyncIterator[ClientConnection]:
     server = await _started(service)
     try:
-        async with connect(_url(server)) as websocket:
+        # Manche Tests lesen die Antworten nicht. Ein voller Puffer hielte das Ende 10 s auf.
+        async with connect(_url(server), max_queue=None) as websocket:
             yield websocket
     finally:
         await server.close()

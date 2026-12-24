@@ -29,6 +29,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 COPIED = ("service", "docs/api", "docs/service", "profiles", "deploy")
 # Prüfen nur Werkzeuge und Skripte, nicht den Service, und kosten je Durchlauf mehrere Sekunden.
@@ -58,6 +60,7 @@ APP = "xoriand/app.py"
 PROFILE_MANAGER = "core/profile_manager.py"
 OPERATION_LOG = "core/operation_log.py"
 LOOP_LAG = "api/loop_lag.py"
+PARAMETERS = "core/parameter_file.py"
 
 # Womit ein Durchlauf beginnt, wenn die passende Testdatei nicht heißt wie das Modul.
 FIRST_TESTS = {
@@ -1115,6 +1118,24 @@ FAULTS: tuple[Mutation, ...] = (
         "        if normalized_wcs not in COORDINATE_SYSTEMS:\n",
         "        if normalized_wcs not in COORDINATE_SYSTEMS[:6]:\n",
     ),
+    Mutation(
+        "Nullpunkte werden nicht auf die Platte gesichert",
+        PARAMETERS,
+        "                temporary.replace(self._stored)\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem Absturz des Service gelten alte Nullpunkte",
+        PARAMETERS,
+        "        if self.path.exists() and self.path.stat().st_size > 0:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein untergeschobener Ordner im Speicher wird benutzt",
+        PARAMETERS,
+        "        if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():\n",
+        "        if False:\n",
+    ),
 )
 
 CORRECTIONS: tuple[Mutation, ...] = (
@@ -1158,42 +1179,45 @@ def first_failing_test(mutation: Mutation | None) -> str | None:
             )
         if mutation is not None:
             _apply(mutation, copy / "service" / "src" / mutation.file)
-        options = ("-q", "-x", "-m", "not linuxcnc", "-p", "no:cacheprovider")
-        tests = _tests_in_order(copy / "service" / "tests", mutation)
-        try:
-            result = subprocess.run(
-                [sys.executable, "-m", "pytest", *options, *tests],
-                cwd=copy / "service",
-                capture_output=True,
-                text=True,
-                timeout=TEST_TIMEOUT_SECONDS,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            message = f"Tests finden mit der Änderung in {TEST_TIMEOUT_SECONDS} s kein Ende"
-            raise UnusableMutationError(message) from None
+        own, others = _tests_in_order(copy / "service" / "tests", mutation)
+        return _first_red_test_in(own, copy) or _first_red_test_in(others, copy)
+
+
+def _first_red_test_in(files: Sequence[Path], copy: Path) -> str | None:
+    if not files:
+        return None
+    options = ("-q", "-x", "-m", "not linuxcnc", "-p", "no:cacheprovider")
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", *options, *map(str, files)],
+            cwd=copy / "service",
+            capture_output=True,
+            text=True,
+            timeout=TEST_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        message = f"Tests finden mit der Änderung in {TEST_TIMEOUT_SECONDS} s kein Ende"
+        raise UnusableMutationError(message) from None
+    if result.returncode == pytest.ExitCode.NO_TESTS_COLLECTED:
+        return None  # In diesen Dateien braucht jeder Test LinuxCNC.
     return first_red_test(result.returncode, result.stdout)
 
 
-def _tests_in_order(directory: Path, mutation: Mutation | None) -> list[str]:
-    """Nenne alle Testdateien, zuerst die für die geänderte Datei, zuletzt die wartenden.
+def _tests_in_order(directory: Path, mutation: Mutation | None) -> tuple[list[Path], list[Path]]:
+    """Nenne die Testdateien für die geänderte Datei und danach alle übrigen.
 
-    Der Lauf endet beim ersten roten Test. Die Reihenfolge spart deshalb viel Zeit, am Ergebnis
-    ändert sie nichts.
+    Meist genügen die eigenen, dann laden die übrigen gar nicht erst. Von denen kommen die
+    wartenden zuletzt. Am Ergebnis ändert die Reihenfolge nichts.
     """
     module = mutation.file.removesuffix(".py").replace("/", ".") if mutation else ""
     named_alike = f"test_{module.rpartition('.')[2]}.py"
     first = FIRST_TESTS.get(mutation.file, (named_alike,)) if mutation else ()
-
-    def later(path: Path) -> tuple[int, bool, bool]:
-        return (
-            first.index(path.name) if path.name in first else len(first),
-            module not in path.read_text("utf-8"),
-            path.name in WAITING,
-        )
-
     files = [path for path in sorted(directory.glob("test_*.py")) if path.name not in UNRELATED]
-    return [str(path) for path in sorted(files, key=later)]
+    own = [path for name in first for path in files if path.name == name]
+    others = [path for path in files if path not in own]
+    others.sort(key=lambda path: (module not in path.read_text("utf-8"), path.name in WAITING))
+    return own, others
 
 
 def _apply(mutation: Mutation, path: Path) -> None:

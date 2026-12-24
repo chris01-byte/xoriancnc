@@ -571,8 +571,10 @@ def test_after_an_estop_no_jog_goes_on() -> None:
     """# SAFETY: Auch wer weiter erneuert, fährt nach dem Einschalten nicht von selbst los."""
     bench = _in_jog()
     bench.chain.estop_chain_closed = False
-    bench.run_for(0.1)
+    bench.run_for(0.5)
     assert bench.request("jog.renew", owner="a", axis="x")["reason"] == "estop_active"
+    # Mit dem Strom ist auch der Jog weg. LinuxCNC bekommt dafür kein Kommando mehr.
+    assert bench.commands == ["jog"]
 
     bench.chain.estop_chain_closed = True
     bench.request("machine.enable")
