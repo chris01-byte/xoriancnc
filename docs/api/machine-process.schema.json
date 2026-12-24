@@ -8,6 +8,7 @@
     { "$ref": "#/$defs/command" },
     { "$ref": "#/$defs/response" },
     { "$ref": "#/$defs/status" },
+    { "$ref": "#/$defs/tools" },
     { "$ref": "#/$defs/event" }
   ],
   "$defs": {
@@ -26,7 +27,7 @@
     },
     "command": {
       "type": "object",
-      "description": "Service→Maschinenprozess, mit denselben Namen wie in command.schema.json. Er prüft jedes Kommando gegen activity, bevor er es ausführt (ADR-0025). Anhaltende Kommandos (machine.disable, program.stop, jog.stop) sind immer erlaubt und ersetzen, was gerade läuft. tool.table.update lädt die Datei neu, die der Service im Laufordner geschrieben hat. program.load öffnet die Laufkopie (ADR-0026).",
+      "description": "Service→Maschinenprozess, mit denselben Namen wie in command.schema.json. Er prüft jedes Kommando gegen activity, bevor er es ausführt (ADR-0025). Anhaltende Kommandos (machine.disable, program.stop, jog.stop) sind immer erlaubt und ersetzen, was gerade läuft. tool.table.update lädt die Datei neu, die der Service im Laufordner geschrieben hat, und wird erst angenommen, wenn LinuxCNC mit genau diesen Werten rechnet. program.load öffnet die Laufkopie (ADR-0026).",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "command" },
@@ -67,14 +68,15 @@
           "if": {
             "properties": {
               "name": {
-                "enum": [
-                  "machine.enable", "machine.disable", "program.pause", "program.resume",
-                  "tool.table.update"
-                ]
+                "enum": ["machine.enable", "machine.disable", "program.pause", "program.resume"]
               }
             }
           },
           "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "tool.table.update" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.tool.table.update" } } }
         },
         {
           "if": { "properties": { "name": { "const": "program.start" } } },
@@ -133,6 +135,43 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/tool_change" } } }
         }
       ]
+    },
+    "params.tool.table.update": {
+      "type": "object",
+      "description": "Was in der neuen Datei steht. Daran erkennt der Maschinenprozess, ob LinuxCNC sie übernommen hat.",
+      "properties": {
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/tool_data" } }
+      },
+      "required": ["tools"],
+      "additionalProperties": false
+    },
+    "tool_data": {
+      "type": "object",
+      "description": "Womit LinuxCNC bei einem Werkzeug rechnet.",
+      "properties": {
+        "number": { "type": "integer", "minimum": 0 },
+        "length_mm": { "type": "number" },
+        "diameter_mm": { "type": "number" },
+        "x_mm": { "type": "number" },
+        "y_mm": { "type": "number" }
+      },
+      "required": ["number", "length_mm", "diameter_mm", "x_mm", "y_mm"],
+      "additionalProperties": false
+    },
+    "tools": {
+      "type": "object",
+      "description": "Maschinenprozess→Service: die Werkzeugtabelle, mit der LinuxCNC rechnet, samt allem, was G10 L1 daran geändert hat. Kommt vor dem ersten status und nach jeder Änderung, immer vor dem status, für dessen revision sie gilt.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "tools" },
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/tool_data" } },
+        "spindle": {
+          "description": "Werte des Werkzeugs in der Spindel. LinuxCNC führt sie getrennt, G43 ohne H benutzt sie. null bei leerer Spindel.",
+          "anyOf": [{ "$ref": "#/$defs/tool_data" }, { "type": "null" }]
+        }
+      },
+      "required": ["v", "type", "tools", "spindle"],
+      "additionalProperties": false
     },
     "params.program.start": {
       "type": "object",

@@ -13,8 +13,9 @@ from typing import Final, Literal
 
 from config.profile import AxisProfile
 from core.configuration import LIMIT_MARGIN_MM
-from core.preview.job import Extent, PreviewError, Seconds, Summary, ToolData
+from core.preview.job import Extent, PreviewError, Seconds, Summary
 from core.state_machine import AXES, AxisName
+from core.tool_data import ToolData
 
 FindingCode = Literal[
     "travel_exceeded",
@@ -289,13 +290,16 @@ def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Findin
     if preview.tool_table_line is not None:
         return  # Welche Längen dann gelten, weiß die Vorschau nicht. Das ist ein eigener Befund.
     for wrong in preview.wrong_lengths:
-        yield Finding(
-            "tool_length_mismatch",
-            f"Werkzeug T{wrong.number} arbeitet mit der Längenkorrektur "
-            f"{_number(wrong.offset_mm)} mm, laut Werkzeugtabelle ist es "
-            f"{_number(wrong.length_mm)} mm lang. Fehlt im Programm ein G43?",
-            wrong.line,
-        )
+        offset = f"mit der Längenkorrektur {_number(wrong.offset_mm)} mm"
+        if wrong.number == 0:
+            message = f"Das Programm arbeitet {offset}, aber laut Steuerung ohne Werkzeug."
+        else:
+            message = (
+                f"Werkzeug T{wrong.number} arbeitet {offset}, laut Werkzeugtabelle ist es "
+                f"{_number(wrong.length_mm)} mm lang. Fehlt im Programm ein G43, oder steht dort "
+                "ein falsches H?"
+            )
+        yield Finding("tool_length_mismatch", message, wrong.line)
 
 
 def tools_of(

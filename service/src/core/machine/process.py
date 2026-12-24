@@ -384,6 +384,11 @@ class MachineProcess:
 
         Wer eine Antwort bekommt, soll ihre Wirkung im Status schon sehen.
         """
+        tools = self._operations.new_tools()
+        if tools is not None:
+            # SAFETY: Before the status with the new revision. A check for that revision would
+            # otherwise use the old lengths and still count.
+            self._channel.send(tools)
         if self._outbox or self._ticks % _STATUS_EVERY_TICKS == 0:
             self._channel.send(self._status(), droppable=True)
         self._send_outbox()

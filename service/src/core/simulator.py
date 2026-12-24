@@ -51,7 +51,8 @@ from core.program_check import Origin
 from core.program_runner import MachineBasis
 from core.run_copy import RunCopies
 from core.state_machine import AXES, Activity, AxisName, ControlState, MachineState, ProgramState
-from core.tool_table import ToolTableSnapshot, ToolTableStore, read_linuxcnc_table
+from core.tool_data import ToolsInUse
+from core.tool_table import ToolTableSnapshot, ToolTableStore
 
 _NOWHERE = {axis: 0.0 for axis in AXES}
 
@@ -218,13 +219,26 @@ class SimulatorRuntime:
             raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
         return self._control.request(name, params, sent_at)
 
-    def write_tool_table(self, snapshot: ToolTableSnapshot) -> None:
-        """Schreibe die Tabelle in den Laufordner. Laden muss sie danach der Maschinenprozess."""
+    @property
+    def tools(self) -> ToolsInUse:
+        """Nenne die Werkzeuge, mit denen LinuxCNC rechnet.
+
+        SAFETY: ``G10 L1`` changes lengths there. The table of the service knows nothing of that.
+        """
+        reported = self._control.tools if self._control is not None else None
+        return reported or ToolsInUse(self._tool_table_snapshot.as_tool_data())
+
+    def write_tool_file(self, content: bytes) -> bytes:
+        """Ersetze die Datei, aus der LinuxCNC die Tabelle lädt. Zurück kommt ihr alter Inhalt.
+
+        Laden muss sie danach der Maschinenprozess.
+        """
         path = (self._generated or self.generate()).tool_table_path
+        previous = path.read_bytes()
         new = path.with_suffix(".new")
-        new.write_bytes(snapshot.as_linuxcnc_file().encode("utf-8"))
+        new.write_bytes(content)
         new.replace(path)
-        self._tool_table_snapshot = snapshot
+        return previous
 
     def drain_events(self) -> list[dict[str, object]]:
         """Liefere Ausfälle und Meldungen des Maschinenprozesses genau einmal."""
@@ -447,8 +461,10 @@ class SimulatorRuntime:
 
     def basis(self) -> MachineBasis:
         """Lies den Stand der Maschine, siehe ``MachineBasis``."""
-        # SAFETY: One status for everything, and the files only afterwards.
+        # SAFETY: One status for everything, and tools and files only afterwards. Whatever changed
+        # since then, its revision is outdated.
         status = self._status()
+        tools = self.tools
         machine = _INTERNAL_PLACEHOLDER if status is None else _machine(status)
         wcs = str(machine["active_wcs"])
         origin = cast(Mapping[str, object], machine["origin"])
@@ -460,6 +476,7 @@ class SimulatorRuntime:
                 position_mm=_vector(cast(Mapping[str, object], machine["position"])["machine"]),
                 wcs=wcs,
                 tool=cast(int, cast(Mapping[str, object], machine["tool"])["number"]),
+                spindle=tools.spindle,
                 tool_offset_mm=_vector(machine["tool_offset"]),
             ),
             # Diese Zeile liest die Parameterdatei, die nächste ihren letzten Wechsel.
@@ -472,19 +489,9 @@ class SimulatorRuntime:
                 changed_at=self._parameters.origin_changed_at(wcs),
             ),
             overrides=cast(Mapping[str, float], machine["overrides"]),
-            tools={tool.number: tool for tool in read_linuxcnc_table(self._linuxcnc_table())},
+            tools={tool.number: tool for tool in tools.tools},
             ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",
         )
-
-    def _linuxcnc_table(self) -> str:
-        """Lies die Werkzeugtabelle, mit der LinuxCNC rechnet.
-
-        SAFETY: ``G10 L1`` changes lengths there, and LinuxCNC writes them back to its file at once.
-        The table of the service knows nothing of that.
-        """
-        if self._generated is None:
-            return self._tool_table_snapshot.as_linuxcnc_file()
-        return self._generated.tool_table_path.read_text(encoding="utf-8", errors="replace")
 
 
 def _vector(position: object) -> Vector:

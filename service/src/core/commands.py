@@ -13,9 +13,8 @@ import math
 import re
 import uuid
 from collections import deque
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol, cast
@@ -41,7 +40,14 @@ from core.state_machine import (
     check_command,
     check_control,
 )
-from core.tool_table import ToolDefinition, ToolTableError, ToolTableSnapshot, ToolTableStore
+from core.tool_data import ToolData, ToolsInUse, tool_documents
+from core.tool_table import (
+    StagedToolTable,
+    ToolDefinition,
+    ToolTableError,
+    ToolTableSnapshot,
+    ToolTableStore,
+)
 
 _LOGGER = logging.getLogger("xoriand.commands")
 
@@ -89,8 +95,12 @@ class MachineControl(ProgramMachine, Protocol):
     def snapshot(self) -> dict[str, object]:
         """Liefere den Status der Maschine ohne die Felder, die dieser Dienst ergänzt."""
 
-    def write_tool_table(self, snapshot: ToolTableSnapshot) -> None:
-        """Schreibe die Tabelle dorthin, wo LinuxCNC sie beim Laden findet."""
+    @property
+    def tools(self) -> ToolsInUse:
+        """Nenne die Werkzeuge, mit denen LinuxCNC rechnet."""
+
+    def write_tool_file(self, content: bytes) -> bytes:
+        """Ersetze die Datei, aus der LinuxCNC die Tabelle lädt. Zurück kommt ihr alter Inhalt."""
 
     def drain_events(self) -> list[dict[str, object]]:
         """Liefere Ausfälle und Meldungen des Maschinenprozesses genau einmal."""
@@ -188,11 +198,7 @@ class MachineCommandService:
         if action == "tool.table.get":
             return self._tool_table_snapshot().as_document()
         if action == "program.check":
-            # SAFETY: While a new tool table is on its way, its file is ahead of LinuxCNC. Should
-            # LinuxCNC refuse it, the check would have used lengths that never came into force.
-            async with self._replacing_tool_table:
-                basis = self._control.basis()
-            return await self.programs.check(basis)
+            return await self.programs.check(self._control.basis())
         if action in STOPPING_ACTIONS:
             # SAFETY: Stopping asks for no state. It only fails if nobody can receive it.
             _raise_if(check_control(self._control.control_state))
@@ -264,30 +270,51 @@ class MachineCommandService:
             raise CommandRejectedError("busy")
         async with self._replacing_tool_table:
             store = self._required_tool_table_store()
-            before = self._tool_table_snapshot()
             candidate = _checked_tool_table(store, tools)
-            # SAFETY: On the disk first, but not in force yet. If there is no room for the table,
-            # LinuxCNC never gets it.
-            with _staged(store, candidate) as put_in_force:
-                await self._load_tool_table(candidate, before, sent_at)
+            try:
+                # SAFETY: On the disk first, but not in force yet. If there is no room for the
+                # table, LinuxCNC never gets it.
+                staged = await asyncio.to_thread(store.stage, candidate)
                 try:
-                    put_in_force()
-                except OSError:
-                    await self._load_tool_table(before, before, None)
-                    raise
-        self.programs.tools_changed()
+                    await self._put_tools_in_force(candidate, staged, sent_at)
+                finally:
+                    await asyncio.to_thread(staged.discard)
+            except ToolTableError as error:
+                raise CommandRejectedError("internal_error", str(error)) from error
         self._events.append(_tool_table_changed_event(candidate.revision))
         return candidate.as_document()
 
-    async def _load_tool_table(
-        self, candidate: ToolTableSnapshot, before: ToolTableSnapshot, sent_at: float | None
+    async def _put_tools_in_force(
+        self, table: ToolTableSnapshot, staged: StagedToolTable, sent_at: float | None
     ) -> None:
-        self._control.write_tool_table(candidate)
+        before = self._control.tools
+        content = table.as_linuxcnc_file().encode("utf-8")
+        previous = await asyncio.to_thread(self._control.write_tool_file, content)
         try:
-            await self._send("tool.table.update", sent_at=sent_at)
+            await self._load_tools(table.as_tool_data(), sent_at)
+            await asyncio.to_thread(staged.put_in_force)
         except Exception:
-            self._control.write_tool_table(before)
+            # SAFETY: The file as LinuxCNC had left it, not as stored here: ``G10 L1`` may have
+            # changed it in between.
+            await asyncio.to_thread(self._control.write_tool_file, previous)
+            if self._control.tools != before:
+                await self._return_to(before)
             raise
+
+    async def _return_to(self, before: ToolsInUse) -> None:
+        """LinuxCNC rechnet schon mit der neuen Tabelle, gespeichert ist weiter die alte."""
+        try:
+            await self._load_tools(before.tools, None)
+        except (CommandRejectedError, ControlUnavailableError):
+            # Vorschau und Startprüfung nehmen, was LinuxCNC hat. Nur die Anzeige stimmt nicht.
+            message = (
+                "LinuxCNC rechnet mit einer anderen Werkzeugtabelle als angezeigt. "
+                "Bitte die Werkzeugtabelle noch einmal speichern."
+            )
+            self._events.append(_event("error", "error", message))
+
+    async def _load_tools(self, tools: Sequence[ToolData], sent_at: float | None) -> None:
+        await self._send("tool.table.update", {"tools": tool_documents(tools)}, sent_at)
 
     async def _confirm_tool(self, event_id: str, sent_at: float | None) -> None:
         pending = self._pending_tool_change
@@ -375,7 +402,7 @@ class MachineCommandService:
         machine, loaded = self._control.machine, self.programs.copy
         if machine is None:
             return
-        self.programs.observe(machine)
+        self.programs.observe(machine, self._control.read_state().activity)
         state = cast(Mapping[str, object], machine["program"])["state"]
         if loaded is not None and state == "active":
             self._running_program = loaded.name
@@ -468,16 +495,6 @@ def _checked_tool_table(store: ToolTableStore, tools: object) -> ToolTableSnapsh
         return store.check(tools)
     except ToolTableError as error:
         raise _InvalidCommandParametersError(str(error)) from error
-
-
-@contextmanager
-def _staged(store: ToolTableStore, snapshot: ToolTableSnapshot) -> Iterator[Callable[[], None]]:
-    """Wie ``store.staged``, nennt dem Bediener aber den Grund, wenn das Speichern scheitert."""
-    try:
-        with store.staged(snapshot) as put_in_force:
-            yield put_in_force
-    except ToolTableError as error:
-        raise CommandRejectedError("internal_error", str(error)) from error
 
 
 def accepted_response(

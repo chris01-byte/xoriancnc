@@ -20,13 +20,13 @@ from core.preview.job import (
     Seconds,
     StartState,
     Summary,
-    ToolData,
     UsedTool,
     Vector,
     WrongLength,
 )
 from core.preview.timing import Corner, Move, Stopwatch
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
+from core.tool_data import ToolData
 
 _MM: Final = 25.4
 _NOWHERE_MM: Final = 1e-6
@@ -116,8 +116,7 @@ class Recorder:
         self.failure: Exception | None = None
         """Was die Aufzeichnung beendet hat."""
         self._tools = dict(tools)
-        in_spindle = next((tool for tool in tools.values() if tool.number == start.tool), None)
-        self._tools[0] = in_spindle or ToolData(start.tool, 0.0, 0.0)
+        self._tools[0] = start.spindle or ToolData(start.tool, 0.0, 0.0)
         self._dynamics = dynamics
         self._max_deviation_mm = max_deviation_mm
         self._rounds_corners = rounds_corners
@@ -442,14 +441,16 @@ class Recorder:
             self._used.setdefault(used.number, used)
         if self._compensated and offset == 0:
             self._without_length.setdefault(used.number, used)
-        if works and tool.length_mm > 0:
+        if works and (tool.length_mm > 0 or offset != 0):
             # SAFETY: With a single tool and no G43 the zero point is set with that tool, its length
             # does not matter. But the tips of all tools have to be off by the same amount. If not,
-            # a G43 is missing after the change, and the longer tool plunges by the difference.
+            # a G43 is missing after the change, and the longer tool plunges by the difference. An
+            # active offset has to be that of the tool in any case, T5 with G43 H7 is wrong alone.
             # Rapids do not count: Many programs approach first and compensate after that.
             now = WrongLength(used.number, self.line, offset, tool.length_mm)
             first = self._first_length = self._first_length or now
-            if abs(now.excess_mm - first.excess_mm) > _SAME_LENGTH_MM:
+            differs = abs(now.excess_mm - first.excess_mm) > _SAME_LENGTH_MM
+            if differs or (offset != 0 and abs(now.excess_mm) > _SAME_LENGTH_MM):
                 wrong = now if abs(now.excess_mm) > _SAME_LENGTH_MM else first
                 self._wrong_lengths.setdefault(wrong.number, wrong)
 

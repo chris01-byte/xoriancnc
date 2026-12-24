@@ -258,8 +258,8 @@ def test_a_check_is_possible_whenever_a_start_is(
     assert shop.previews.jobs == []
 
 
-def test_a_check_never_uses_a_tool_table_on_its_way(tmp_path: Path) -> None:
-    """# SAFETY: Lehnt LinuxCNC sie ab, hätte die Prüfung mit Längen gerechnet, die nie galten."""
+def test_a_check_uses_the_tools_linuxcnc_has(tmp_path: Path) -> None:
+    """# SAFETY: Nicht die einer Tabelle, die erst unterwegs ist oder abgelehnt wird."""
     shop = Shop(tmp_path)
     shop.service = command_service(
         shop.control,
@@ -275,13 +275,11 @@ def test_a_check_never_uses_a_tool_table_on_its_way(tmp_path: Path) -> None:
     async def both() -> None:
         update = {"tools": [{**tool, "length_mm": 10.0}]}
         updating = asyncio.create_task(execute(shop.service, "tool.table.update", update))
-        checking = asyncio.create_task(execute(shop.service, "program.check"))
         while not shop.control.open:
-            await asyncio.sleep(0)
-        await asyncio.sleep(0.01)
+            await asyncio.sleep(0.001)
+        assert (await execute(shop.service, "program.check"))["status"] == "accepted"
         shop.control.open[-1].set_result(Answer("not_executed"))
         assert (await updating)["reason"] == "not_executed"
-        assert (await checking)["status"] == "accepted"
 
     asyncio.run(both())
 

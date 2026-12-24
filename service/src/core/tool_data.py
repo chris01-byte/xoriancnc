@@ -1,0 +1,78 @@
+"""Womit LinuxCNC bei Werkzeugen rechnet.
+
+Die Werkzeugtabelle des Service weiß nicht, was ``G10 L1`` in LinuxCNC geändert hat. Auch die Datei
+sagt es nicht genau: LinuxCNC rundet darin. Verbindlich ist nur, was es im Speicher hat.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, dataclass
+from typing import Any, Final
+
+_SAME_MM: Final = 1e-6
+
+
+@dataclass(frozen=True)
+class ToolData:
+    """Was der Interpreter von einem Werkzeug wissen muss."""
+
+    number: int
+    length_mm: float
+    diameter_mm: float
+    x_mm: float = 0.0
+    y_mm: float = 0.0
+
+    def same_as(self, other: ToolData) -> bool:
+        """Melde, ob LinuxCNC mit beiden gleich rechnet. Gerundet hat es beim Lesen der Datei."""
+        return self.number == other.number and all(
+            abs(mine - theirs) <= _SAME_MM
+            for mine, theirs in (
+                (self.length_mm, other.length_mm),
+                (self.diameter_mm, other.diameter_mm),
+                (self.x_mm, other.x_mm),
+                (self.y_mm, other.y_mm),
+            )
+        )
+
+
+@dataclass(frozen=True)
+class ToolsInUse:
+    """Die Werkzeugtabelle im Speicher von LinuxCNC."""
+
+    tools: tuple[ToolData, ...] = ()
+    spindle: ToolData | None = None
+    """LinuxCNC führt das Werkzeug in der Spindel getrennt. ``G43`` ohne H benutzt diese Werte."""
+
+    def as_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``machine-process.schema.json``."""
+        return {
+            "tools": tool_documents(self.tools),
+            "spindle": asdict(self.spindle) if self.spindle is not None else None,
+        }
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> ToolsInUse:
+        """Lies, was :meth:`as_document` geschrieben hat."""
+        spindle = document["spindle"]
+        return cls(
+            tools_from(document["tools"]), ToolData(**spindle) if spindle is not None else None
+        )
+
+    def holds(self, tools: Iterable[ToolData]) -> bool:
+        """Melde, ob genau diese Werkzeuge in der Tabelle stehen, gleich in welcher Reihenfolge."""
+        mine = sorted(self.tools, key=lambda tool: tool.number)
+        theirs = sorted(tools, key=lambda tool: tool.number)
+        return len(mine) == len(theirs) and all(
+            one.same_as(other) for one, other in zip(mine, theirs, strict=True)
+        )
+
+
+def tool_documents(tools: Iterable[ToolData]) -> list[dict[str, object]]:
+    """Schreibe Werkzeuge für ein Kommando oder eine Meldung."""
+    return [asdict(tool) for tool in tools]
+
+
+def tools_from(documents: Iterable[Mapping[str, Any]]) -> tuple[ToolData, ...]:
+    """Lies, was :func:`tool_documents` geschrieben hat."""
+    return tuple(ToolData(**document) for document in documents)

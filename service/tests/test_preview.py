@@ -165,6 +165,25 @@ def test_a_length_that_belongs_to_another_tool_is_noticed(
     ] == [(wrong.number, wrong.line, wrong.offset_mm, wrong.length_mm) for wrong in found]
 
 
+@pytest.mark.parametrize(
+    ("before", "found"),
+    [
+        ("T5 M6\nG43 H7", WrongLength(5, 3, 70.0, 50.0)),
+        ("T9 M6\nG43 H7", WrongLength(9, 3, 70.0, 0.0)),
+        ("(leere Spindel)\nG43 H7", WrongLength(0, 3, 70.0, 0.0)),
+    ],
+)
+def test_a_wrong_h_is_noticed_without_any_other_tool(
+    tmp_path: Path, before: str, found: WrongLength
+) -> None:
+    """# SAFETY: Ein vertipptes H ist auch dann falsch, wenn es nur ein Werkzeug gibt."""
+    _, summary = _interpret(tmp_path, f"{before}\nG1 Z-60 F600\nM2\n")
+
+    (wrong,) = summary.wrong_lengths
+    assert (wrong.number, wrong.line, wrong.length_mm) == (found.number, 3, found.length_mm)
+    assert wrong.offset_mm == pytest.approx(found.offset_mm)
+
+
 def test_approaching_before_the_length_applies_is_no_mistake(tmp_path: Path) -> None:
     """So beginnt fast jedes Programm aus einem CAM: erst über das Werkstück, dann G43."""
     part = "G0 X10 Y10\nG43 Z-20\nG1 Z-30 F600\nG0 Z-20\n"

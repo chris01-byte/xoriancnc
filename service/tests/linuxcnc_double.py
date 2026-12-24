@@ -9,6 +9,8 @@ darauf baut:
   dem Programmende weiter.
 * Ein Fehler im Programm schaltet die Spindel nicht aus.
 * Ein Moduswechsel nach MDI oder Auto bricht ab. Der Abbruch eines Jogs bremst.
+* Der Interpreter liest voraus und rechnet nach einem Abbruch mit anderen Versätzen, als der Status
+  nennt. ``G55`` übergeht er, wenn er selbst schon damit rechnet.
 * Holt niemand die Meldungen ab, nimmt es kein Kommando mehr an, sobald der Puffer voll ist.
   Hier ist er es schon nach 25, wie in der Vorgabe von LinuxCNC.
 
@@ -19,7 +21,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 INI = "/run/20261223-140211/xoriancnc.ini"
 # Wie im Simulatorprofil. Aus 25 mm/s bremst eine Achse also in 0,083 s.
@@ -125,6 +127,30 @@ class Joint:
         return self.travel.speed if self.travel.target >= self.position else -self.travel.speed
 
 
+@dataclass
+class Interpreter:
+    """Womit die nächste Zeile rechnet. Der Status nennt, was zuletzt ausgeführt wurde."""
+
+    system: int = 1
+    origins: dict[int, list[float]] = field(
+        default_factory=lambda: {index: [0.0] * 9 for index in range(1, 10)}
+    )
+    tool_offset: tuple[float, ...] = (0.0,) * 9
+    g92: tuple[float, ...] = (0.0,) * 9
+    inches: bool = False
+
+
+@dataclass(frozen=True)
+class ToolEntry:
+    """Ein Eintrag von ``stat.tool_table``. Freie Plätze haben die Nummer -1."""
+
+    id: int = -1
+    zoffset: float = 0.0
+    diameter: float = 0.0
+    xoffset: float = 0.0
+    yoffset: float = 0.0
+
+
 class LinuxCncDouble:
     """Das Modul, sein ``stat``, sein ``command`` und sein ``error_channel`` in einem Objekt."""
 
@@ -182,8 +208,15 @@ class LinuxCncDouble:
         self.flood = self.mist = 0
         self.block_delete = True
         self.feedrate_value = self.rapidrate_value = self.spindle_value = 1.0
-        self.offsets = {index: [0.0] * 9 for index in range(1, 10)}
-        self.tool_table_loads = 0
+        self.interpreter = Interpreter()
+        self.g5x_offset: Sequence[float] = [0.0] * 9
+        self.tool_offset: Sequence[float] = (0.0,) * 9
+        self.g92_offset: Sequence[float] = (0.0,) * 9
+        self.read_ahead: Callable[[Interpreter], None] = lambda _interpreter: None
+        """Was der Interpreter bei einem Abbruch schon gelesen hat oder wohin er zurückfällt."""
+        self.tool_file: Sequence[ToolEntry] = ()
+        """Was in der Datei steht. Gelesen wird sie erst mit ``load_tool_table``."""
+        self.tool_table: tuple[ToolEntry, ...] = (ToolEntry(),)
         self.requested_tool: int | None = None
         self.tool_confirmed = False
         self.tools_taken: list[int] = []
@@ -260,13 +293,14 @@ class LinuxCncDouble:
         return int(moving)
 
     @property
-    def g5x_offset(self) -> list[float]:
-        return self.offsets[self.g5x_index]
+    def gcodes(self) -> tuple[int, ...]:
+        """Die nennt LinuxCNC nach dem Interpreter, nicht nach dem Status."""
+        system = (540, 550, 560, 570, 580, 590, 591, 592, 593)[self.interpreter.system - 1]
+        return (0, 0, system, 200 if self.interpreter.inches else 210, -1)
 
-    g92_offset = tool_offset = dtg = (0.0,) * 9
+    dtg = (0.0,) * 9
     rotation_xy = 0.0
     tool_in_spindle = 0
-    gcodes = (0, 0, 540, 210, -1)
     mcodes = (0, 5, -1)
     settings = (0.0, 600.0, 0.0)
 
@@ -421,6 +455,8 @@ class LinuxCncDouble:
 
     def abort_everything(self) -> None:
         now = self._clock()
+        if self.task_mode == self.MODE_AUTO:
+            self.read_ahead(self.interpreter)
         for index, axis in enumerate(self.axes):
             if axis.homing:
                 axis.homing = False
@@ -560,14 +596,22 @@ class CommandDouble:
         if machine.task_mode != machine.MODE_MDI:
             machine.report("Must be in MDI mode to issue MDI command")
         elif line.startswith("G10 L20"):
+            origin = machine.interpreter.origins[machine.interpreter.system]
             for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line):
                 index = "XYZ".index(name)
-                machine.offsets[machine.g5x_index][index] = machine.position[index] - float(value)
+                origin[index] = machine.position[index] - float(value)
+            machine.g5x_offset = tuple(origin)
+        elif match := re.fullmatch(r"G10 L1 P(\d+) Z(-?[\d.]+)", line):
+            changed = ToolEntry(int(match[1]), float(match[2]))
+            others = [tool for tool in machine.tool_table[1:] if tool.id != changed.id]
+            machine.tool_table = (machine.tool_table[0], *others, changed)
+        elif re.search(r"\bG(?:49|43\.1|92\.[23]|10 L2 |2[01]\b)", line):
+            self._set_offsets(line)
         elif match := re.fullmatch(r"T(\d+) M6", line):
             machine.requested_tool = int(match[1])
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
         elif match := re.fullmatch(r"G5([4-9])", line):
-            machine.g5x_index = int(match[1]) - 3
+            self._select_system(int(match[1]) - 3)
         elif match := re.search(r"\bX(-?[\d.]+)", line):
             target = float(match[1])
             if target > machine.limits[0][1]:
@@ -577,6 +621,33 @@ class CommandDouble:
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
         elif not re.match(r"[GM]\d", line):
             machine.report("Bad character used")
+
+    def _select_system(self, system: int) -> None:
+        machine, interpreter = self.machine, self.machine.interpreter
+        if system != interpreter.system:
+            interpreter.system = machine.g5x_index = system
+            machine.g5x_offset = tuple(interpreter.origins[system])
+
+    def _set_offsets(self, line: str) -> None:
+        """Verstehe die Zeilen, die nur Versätze setzen. Erst danach nennt sie auch der Status."""
+        machine, interpreter = self.machine, self.machine.interpreter
+        words = line.split()
+        if "G20" in words or "G21" in words:
+            interpreter.inches = "G20" in words
+        for word in words:
+            if match := re.fullmatch(r"G5([4-9])", word):
+                self._select_system(int(match[1]) - 3)
+        if "L2" in words and f"P{interpreter.system}" in words:
+            machine.g5x_index = interpreter.system
+            machine.g5x_offset = tuple(interpreter.origins[interpreter.system])
+        if "G49" in words or "G43.1" in words:
+            values = dict(re.findall(r"\b([XYZ])(-?[\d.]+)", line))
+            interpreter.tool_offset = (*(float(values.get(axis, 0)) for axis in "XYZ"), *(0.0,) * 6)
+            machine.tool_offset = interpreter.tool_offset
+        if "G92.2" in words:
+            interpreter.g92 = (0.0,) * 9
+        if "G92.2" in words or "G92.3" in words:
+            machine.g92_offset = interpreter.g92
 
     def _do_auto(self, how: int, *_line: int) -> None:
         machine = self.machine
@@ -629,7 +700,11 @@ class CommandDouble:
             self.machine.report(f"can't open {path}")
 
     def _do_load_tool_table(self) -> None:
-        self.machine.tool_table_loads += 1
+        machine = self.machine
+        loaded = next(
+            (tool for tool in machine.tool_file if tool.id == machine.tool_in_spindle), None
+        )
+        machine.tool_table = (loaded or ToolEntry(), *machine.tool_file)
 
     def _do_feedrate(self, factor: float) -> None:
         self.machine.feedrate_value = factor

@@ -15,7 +15,7 @@ from typing import Final, Protocol, cast
 
 from config.profile import MachineProfile
 from core.errors import CommandRejectedError
-from core.preview.job import Dynamics, PreviewError, PreviewJob, StartState, Summary, ToolData
+from core.preview.job import Dynamics, PreviewError, PreviewJob, StartState, Summary
 from core.preview.service import Preview, PreviewOutdatedError, PreviewService
 from core.program_check import (
     Origin,
@@ -28,11 +28,14 @@ from core.program_check import (
 from core.program_store import ProgramStore
 from core.route import Route, RouteTracker
 from core.run_copy import RunCopies, RunCopy, SourceWatch
-from core.state_machine import AXES, MachineState, check_command
+from core.state_machine import AXES, Activity, MachineState, check_command
+from core.tool_data import ToolData, ToolsInUse
 from core.unsafe_code import first_unsafe_line
 
 # Mehrere Bediengeräte dürfen gleichzeitig prüfen. Gemerkt sind nur Prüfungen, die noch gelten.
 _REMEMBERED_CHECKS: Final = 20
+# Solange sich noch etwas tut, ist offen, welche Vorschau danach gilt.
+_CHANGING: Final[frozenset[Activity]] = frozenset({"moving", "homing", "jogging"})
 
 Send = Callable[[str, Mapping[str, object], float | None], Awaitable[None]]
 
@@ -64,6 +67,10 @@ class ProgramMachine(Protocol):
 
     def basis(self) -> MachineBasis:
         """Lies den jetzigen Stand. Ohne bereite Steuerung mit Platzhaltern."""
+
+    @property
+    def tools(self) -> ToolsInUse:
+        """Nenne die Werkzeuge, mit denen LinuxCNC rechnet."""
 
     @property
     def parameters_version(self) -> int:
@@ -308,7 +315,7 @@ class ProgramRunner:
 
     # ---- Status ------------------------------------------------------------------------------
 
-    def observe(self, machine: Mapping[str, object]) -> None:
+    def observe(self, machine: Mapping[str, object], activity: Activity) -> None:
         """Verfolge den Lauf. Der Service ruft das zehnmal je Sekunde auf, auch ohne Client."""
         program = cast(Mapping[str, object], machine["program"])
         active = program["state"] == "active"
@@ -320,8 +327,9 @@ class ProgramRunner:
             run.progress = run.tracker.progress
         if self._running and not active:
             self._running = False
-        if not active:
-            # Im Lauf gilt weiter die Vorschau vom Start: Sie beginnt am Programmanfang.
+        if not active and activity not in _CHANGING:
+            # Im Lauf gilt weiter die Vorschau vom Start: Sie beginnt am Programmanfang. Nach einem
+            # Stopp nennt LinuxCNC für einen Augenblick ein anderes Nullpunktsystem.
             self._watch_context(machine)
 
     def _watch_context(self, machine: Mapping[str, object]) -> None:
@@ -332,14 +340,11 @@ class ProgramRunner:
             tool["number"],
             machine["tool_offset"],
             self._machine.parameters_version,
+            self._machine.tools,
         )
         if self._shown_context is not None and context != self._shown_context:
             self._new_preview()
         self._shown_context = context
-
-    def tools_changed(self) -> None:
-        """Die Werkzeugtabelle ist neu."""
-        self._new_preview()
 
     def _new_preview(self) -> None:
         """Zum Programm gehört ab jetzt eine andere Vorschau. Alle Bediengeräte holen sie neu."""

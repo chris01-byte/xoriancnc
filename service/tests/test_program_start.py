@@ -122,13 +122,13 @@ def test_a_tool_nobody_knows_the_length_of(
 
 @pytest.mark.parametrize(
     ("line", "findings"),
-    [("G43", ["tool_length_zero"]), ("G40 G49 G80", []), ("G43 H7", ["tool_length_zero"])],
+    [("G43", ["tool_length_zero"]), ("G40 G49 G80", []), ("G43 H7", ["tool_length_mismatch"])],
 )
 def test_a_tool_without_a_length_is_no_surprise(
     workplace: Workplace, line: str, findings: list[str]
 ) -> None:
     """# SAFETY: Mit G43 führe es um die fehlende Länge zu tief. LinuxCNC nennt das selbst „G49“."""
-    workplace.load(f"T9 M6\n{line}\nG0 Z-30\nM2\n")
+    workplace.load(f"T9 M6\n{line}\nG1 Z-30 F900\nM2\n")
     check = workplace.check()
 
     assert codes(check) == findings
@@ -165,9 +165,35 @@ def test_a_new_length_counts_at_once(
     assert check["axes"]["z"]["min_mm"] == pytest.approx(-32.0)
 
 
+@pytest.mark.parametrize("gap", [0.03, 0.08])
+def test_a_stop_while_the_tools_load_leaves_one_truth(
+    workplace: Workplace, observer: Observer, gap: float
+) -> None:
+    """# SAFETY: Der Service hielt die neue Tabelle für abgelehnt, LinuxCNC rechnete schon damit.
+    Geprüft war Z -10, gefahren -30 (B-82)."""
+
+    async def both() -> tuple[dict[str, Any], dict[str, Any]]:
+        shorter = [_tool(5, 12, 30.0), *TOOLS[1:]]
+        updating = asyncio.create_task(workplace.execute("tool.table.update", tools=shorter))
+        await asyncio.sleep(gap)
+        return await workplace.execute("program.stop"), await updating
+
+    stopped, updated = workplace.run(both())
+
+    assert (stopped["status"], updated["status"]) == ("accepted", "accepted")
+    workplace.load("G53 G0 Z0\nT5 M6\nG43\nG0 Z-60\nM2\n")
+    check = workplace.check()
+    assert check["tools"] == [{"tool": 5, "length_mm": 30.0}]
+    assert workplace.start(check)["status"] == "accepted"
+    _change_tools(workplace, 5)
+    assert workplace.finish() == "finished"
+    assert _reached(observer, 2, min) == pytest.approx(check["axes"]["z"]["min_mm"], abs=0.01)
+    assert check["axes"]["z"]["min_mm"] == pytest.approx(-30.0)
+
+
 def test_a_program_that_changes_a_length_has_to_be_confirmed(workplace: Workplace) -> None:
     """# SAFETY: Davon erfährt die Vorschau nichts. Im Versuch lag die Achse 6 mm daneben."""
-    workplace.load("G10 L1 P5 Z14\nT5 M6\nG43\nG0 Z-40\nM2\n")
+    workplace.load("G10 L1 P5 Z14\nT5 M6\nG43\nG0 Z-60\nM2\n")
     check = workplace.check()
 
     assert codes(check) == ["tool_table_changed"]

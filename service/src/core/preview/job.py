@@ -11,6 +11,8 @@ import json
 from dataclasses import asdict, dataclass, field
 from typing import Final, Literal
 
+from core.tool_data import ToolData, tool_documents, tools_from
+
 Vector = tuple[float, float, float]
 PreviewErrorReason = Literal[
     "invalid_params", "not_found", "program_invalid", "preview_limit", "internal_error"
@@ -45,17 +47,6 @@ class PreviewError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class ToolData:
-    """Was der Interpreter von einem Werkzeug wissen muss."""
-
-    number: int
-    length_mm: float
-    diameter_mm: float
-    x_mm: float = 0.0
-    y_mm: float = 0.0
-
-
-@dataclass(frozen=True)
 class StartState:
     """Der Stand der Maschine, bei dem das Programm begänne."""
 
@@ -63,7 +54,10 @@ class StartState:
     """Lage der Achsen in Maschinenkoordinaten."""
     wcs: str = "g54"
     tool: int = 0
+    """Nummer des Werkzeugs in der Spindel. Es muss nicht in der Tabelle stehen."""
     tool_offset_mm: Vector = (0.0, 0.0, 0.0)
+    spindle: ToolData | None = None
+    """Werte des Werkzeugs in der Spindel, ``None`` ohne Eintrag in der Tabelle."""
 
 
 @dataclass(frozen=True)
@@ -93,7 +87,7 @@ class PreviewJob:
         options = {
             "name": self.name,
             "start": asdict(self.start),
-            "tools": [asdict(tool) for tool in self.tools],
+            "tools": tool_documents(self.tools),
             "dynamics": asdict(self.dynamics),
             "max_deviation_mm": self.max_deviation_mm,
         }
@@ -120,9 +114,10 @@ def job_from_options(raw: bytes) -> PreviewJob:
             position_mm=_vector(start["position_mm"]),
             wcs=start["wcs"],
             tool=start["tool"],
+            spindle=ToolData(**start["spindle"]) if start["spindle"] is not None else None,
             tool_offset_mm=_vector(start["tool_offset_mm"]),
         ),
-        tools=tuple(ToolData(**tool) for tool in options["tools"]),
+        tools=tools_from(options["tools"]),
         dynamics=Dynamics(
             velocities_mm_s=_vector(dynamics["velocities_mm_s"]),
             accelerations_mm_s2=_vector(dynamics["accelerations_mm_s2"]),

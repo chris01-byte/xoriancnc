@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from core.machine.activity import Observation
 from core.state_machine import AXES, COORDINATE_SYSTEMS, MachineMode, MachinePowerState
+from core.tool_data import ToolData, ToolsInUse
 
 STANDSTILL_MM_PER_SECOND = 1e-6
 
@@ -110,6 +111,17 @@ def machine_document(linuxcnc: ModuleType, stat: Any) -> dict[str, object]:
         "active_mcodes": [f"M{code}" for code in stat.mcodes[1:] if code != -1],
         "feed_rate_set": max(0.0, float(stat.settings[1])),
     }
+
+
+def tools_in_use(stat: Any) -> ToolsInUse:
+    """Lies die Werkzeugtabelle, mit der LinuxCNC rechnet. Sie steht im gemeinsamen Speicher."""
+    entries = [
+        ToolData(entry.id, entry.zoffset, entry.diameter, entry.xoffset, entry.yoffset)
+        for entry in stat.tool_table
+    ]
+    # Der erste Eintrag ist das Werkzeug in der Spindel. Freie Plätze haben die Nummer -1.
+    spindle = entries[0] if entries and entries[0].number > 0 else None
+    return ToolsInUse(tuple(tool for tool in entries[1:] if tool.number > 0), spindle)
 
 
 def commanded_position(stat: Any) -> tuple[float, float, float]:

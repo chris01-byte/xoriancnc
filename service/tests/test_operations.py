@@ -12,16 +12,19 @@ import pytest
 
 from core.machine.process import EXIT_CONTROL_FAILED, TICK_SECONDS
 from core.state_machine import PROGRAM_START_CODES
+from core.tool_data import ToolData, ToolsInUse, tool_documents
 from tests.linuxcnc_double import (
     Block,
     Dwell,
     End,
     Fault,
+    Interpreter,
     LinuxCncDouble,
     Move,
     Spindle,
     Stop,
     ToolChange,
+    ToolEntry,
 )
 from tests.machine_bench import PROGRAM, Bench
 
@@ -623,7 +626,7 @@ def test_a_step_that_linuxcnc_drops_is_reported() -> None:
         ("wcs.zero_axis", {"axis": "x"}),
         ("program.start", {}),
         ("program.load", {"name": "part.ngc", "path": PROGRAM}),
-        ("tool.table.update", {}),
+        ("tool.table.update", {"tools": []}),
     ],
 )
 @pytest.mark.parametrize("motion", list(MOTIONS))
@@ -754,7 +757,7 @@ def test_a_zeroed_axis_is_proven() -> None:
     bench.machine.axes[0].position = 42.0
 
     assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
-    assert bench.machine.offsets[1][0] == 42.0
+    assert bench.machine.g5x_offset[0] == 42.0
 
     bench.machine.axes[0].position = 60.0
     bench.machine.ignored = {"mdi"}
@@ -770,6 +773,136 @@ def test_a_selected_coordinate_system_is_proven() -> None:
     bench.machine.ignored = {"mdi"}
     response = bench.request("wcs.set_active", wcs="g54")
     assert response["message"] == "LinuxCNC hat G54 nicht übernommen."
+
+
+# ---- Der Interpreter von LinuxCNC nach einem Abbruch -------------------------------------------
+
+
+def _reads_g55_ahead(interpreter: Interpreter) -> None:
+    """So weit war der Interpreter schon. Der Status nennt weiter G54 ohne Länge."""
+    interpreter.system = 2
+    interpreter.tool_offset = (0.0, 0.0, 30.0, *(0.0,) * 6)
+    interpreter.inches = True
+
+
+def _calculates_like_the_status(bench: Bench) -> bool:
+    machine, interpreter = bench.machine, bench.machine.interpreter
+    return (
+        interpreter.system == machine.g5x_index
+        and interpreter.tool_offset[:3] == tuple(machine.tool_offset[:3])
+        and tuple(interpreter.origins[interpreter.system]) == tuple(machine.g5x_offset)
+        and interpreter.g92 == tuple(machine.g92_offset)
+    )
+
+
+def _stop(bench: Bench) -> None:
+    assert bench.request("program.stop")["status"] == "accepted"
+
+
+def _lose_the_program(bench: Bench) -> None:
+    bench.machine.report("Linear move on line 3 would exceed X's positive limit")
+    bench.machine.abort_everything()
+
+
+@pytest.mark.parametrize("how", [_stop, _lose_the_program])
+def test_after_an_abort_linuxcnc_calculates_like_the_status(how: Callable[[Bench], None]) -> None:
+    """# SAFETY: Sonst führe das nächste Programm mit einem anderen Nullpunkt (B-81)."""
+    bench = _in_program()
+    bench.machine.read_ahead = _reads_g55_ahead
+    checked = bench.revision
+
+    how(bench)
+    bench.run_until("idle")
+
+    assert _calculates_like_the_status(bench)
+    assert bench.machine.g5x_index == 1
+    assert bench.machine.interpreter.inches, "die Einheit bleibt, wie sie war"
+    assert bench.revision > checked
+
+
+def test_a_stop_keeps_the_selected_system_and_length() -> None:
+    """LinuxCNC fiele sonst auf den Stand des vorigen Laufs zurück, samt Anzeige."""
+    bench = Bench().ready().homed()
+    assert bench.request("wcs.set_active", wcs="g55")["status"] == "accepted"
+    bench.machine.tool_offset = (0.0, 0.0, 12.345678, *(0.0,) * 6)
+    bench.loaded([Move(1, 300.0)])
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_for(0.2)
+
+    def fall_back(interpreter: Interpreter) -> None:
+        interpreter.system = bench.machine.g5x_index = 1
+        interpreter.tool_offset = bench.machine.tool_offset = (0.0,) * 9
+
+    bench.machine.read_ahead = fall_back
+    _stop(bench)
+    bench.machine.read_ahead = lambda _interpreter: None
+
+    assert bench.machine.g5x_index == bench.machine.interpreter.system == 2
+    assert bench.machine.tool_offset[2] == bench.machine.interpreter.tool_offset[2] == 12.345678
+
+
+def test_after_an_estop_linuxcnc_calculates_like_the_status() -> None:
+    """Nach einem Not-Aus geht das erst, wenn alle Achsen wieder referenziert sind."""
+    bench = _in_program()
+    bench.machine.read_ahead = _reads_g55_ahead
+    bench.chain.estop_chain_closed = False
+    bench.run_until("estop")
+    bench.chain.estop_chain_closed = True
+    bench.machine.read_ahead = lambda _interpreter: None
+
+    bench.homed()
+
+    assert _calculates_like_the_status(bench)
+    assert bench.events("sequence_failed") == []
+
+
+def test_a_line_after_an_abort_calculates_like_the_status() -> None:
+    """Gelingt der Abgleich nach dem Stopp nicht, muss er vor der nächsten Zeile gelingen."""
+    bench = _in_program()
+    bench.machine.read_ahead = _reads_g55_ahead
+    bench.machine.ignored = {"mdi"}
+    _stop(bench)
+    bench.run_until("idle")
+    [failure] = bench.events("sequence_failed")
+    assert "übernimmt den angezeigten Nullpunkt" in failure
+    bench.machine.calls.clear()
+
+    refused = bench.request("mdi.execute", line="G0 X20")
+    assert refused["status"] == "rejected"
+    assert ("mdi", "G0 X20") not in bench.machine.calls
+
+    bench.machine.ignored = set()
+    assert bench.request("mdi.execute", line="G0 X20")["status"] == "accepted"
+    bench.run_until("idle")
+    assert _calculates_like_the_status(bench)
+
+
+def test_a_program_that_would_use_another_system_does_not_start() -> None:
+    """# SAFETY: Geprüft ist, was der Status nennt. Vor jedem Start wird es verglichen."""
+    bench = Bench().ready().homed().loaded(PART)
+    checked = bench.revision
+    # Niemand hat es bemerkt: Eine vorausgelesene Zeile hat G54 im Interpreter verschoben.
+    bench.machine.interpreter.origins[1][0] = 25.0
+
+    response = bench.request("program.start", revision=checked)
+
+    assert response["reason"] == "check_outdated"
+    assert "anderen Nullpunkt" in str(response["message"])
+    assert bench.program["state"] == "loaded"
+    assert bench.machine.g5x_offset[0] == 25.0
+    assert bench.request("program.start")["status"] == "accepted"
+
+
+def test_a_running_program_is_not_disturbed_by_the_alignment() -> None:
+    """Solange der Interpreter vorausliest, nennt er zu Recht ein anderes System."""
+    bench = _in_program()
+    bench.machine.interpreter.system = 2
+    bench.machine.calls.clear()
+
+    bench.run_for(2.0)
+
+    assert bench.machine.calls == []
+    assert bench.program["state"] == "active"
 
 
 # ---- Programm ------------------------------------------------------------------------------------
@@ -982,6 +1115,9 @@ def test_every_program_begins_like_its_preview() -> None:
         ("set_block_delete", True),
         ("mode", linuxcnc.MODE_MDI),
         ("mdi", PROGRAM_START_CODES),
+        ("mdi", "G40 G54 G10 L2 P1"),
+        ("mdi", "G21 G49"),
+        ("mdi", "G92.2"),
         ("mode", linuxcnc.MODE_AUTO),
         ("auto", linuxcnc.AUTO_RUN, 0),
     ]
@@ -1228,11 +1364,100 @@ def test_the_false_alarm_about_external_offsets_stays_away() -> None:
     assert bench.events("linuxcnc_message") == []
 
 
-def test_the_tool_table_is_reloaded_even_while_switched_off() -> None:
+# ---- Werkzeugtabelle ---------------------------------------------------------------------------
+
+
+def _update_tools(bench: Bench, *entries: ToolEntry) -> str:
+    """Schreibe die Datei wie der Service und lass sie laden."""
+    bench.machine.tool_file = entries
+    tools = ToolsInUse(
+        tuple(ToolData(entry.id, entry.zoffset, entry.diameter) for entry in entries)
+    )
+    return bench.send("tool.table.update", tools=tool_documents(tools.tools))
+
+
+def _reported_lengths(bench: Bench) -> dict[int, float]:
+    tools = ToolsInUse.from_document(bench.sent("tools")[-1]).tools
+    return {tool.number: tool.length_mm for tool in tools}
+
+
+def test_a_new_tool_table_is_proven_even_while_switched_off() -> None:
+    """# SAFETY: Angenommen heißt: LinuxCNC rechnet mit genau diesen Längen."""
     bench = Bench().ready()
 
-    assert bench.request("tool.table.update")["status"] == "accepted"
-    assert bench.machine.tool_table_loads == 1
+    assert bench.answer(_update_tools(bench, ToolEntry(5, 50.0)))["status"] == "accepted"
+    assert _reported_lengths(bench) == {5: 50.0}
+
+    bench.machine.ignored = {"load_tool_table"}
+    refused = bench.answer(_update_tools(bench, ToolEntry(5, 20.0)))
+    assert refused["message"] == "LinuxCNC hat die Werkzeugtabelle nicht übernommen."
+    assert _reported_lengths(bench) == {5: 50.0}
+
+
+@pytest.mark.parametrize("stop", ["program.stop", "machine.disable"])
+def test_a_stop_never_calls_a_table_refused_that_linuxcnc_has(stop: str) -> None:
+    """# SAFETY: Der Service stellte sonst die alte Tabelle zurück, und die Prüfung rechnete mit
+    30 mm, während LinuxCNC mit 10 mm fuhr (B-82)."""
+    bench = Bench().ready().homed()
+    updating = _update_tools(bench, ToolEntry(5, 10.0))
+    bench.run_for(TICK_SECONDS)
+
+    assert bench.request(stop)["status"] == "accepted"
+
+    assert bench.answer(updating)["status"] == "accepted"
+    assert _reported_lengths(bench) == {5: 10.0}
+
+
+def test_a_failing_control_leaves_no_command_about_tools_open() -> None:
+    bench = Bench().ready().homed()
+    updating = _update_tools(bench, ToolEntry(5, 10.0))
+    bench.run_for(TICK_SECONDS)
+    bench.send("program.stop")
+    bench.run_for(TICK_SECONDS)
+
+    bench.watch.ended_names = ("milltask",)
+
+    assert bench.answer(updating)["reason"] == "not_executed"
+
+
+def test_a_length_changed_in_linuxcnc_is_reported_and_ends_the_check() -> None:
+    """``G10 L1`` geht am Service vorbei. Er erfährt es, bevor er wieder prüfen darf."""
+    bench = Bench().ready().homed().loaded(PART)
+    checked = bench.revision
+
+    assert bench.request("mdi.execute", line="G10 L1 P5 Z33.25")["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert _reported_lengths(bench) == {5: 33.25}
+    assert bench.request("program.start", revision=checked)["reason"] == "check_outdated"
+    kinds = [
+        message["type"]
+        for message in bench.channel.messages
+        if message["type"] == "tools" or message["type"] == "status"
+    ]
+    last = len(kinds) - 1 - kinds[::-1].index("tools")
+    statuses = bench.sent("status")
+    before = kinds[:last].count("status")
+    revisions = [status["machine"]["revision"] for status in statuses]  # type: ignore[index]
+    assert revisions[before] > revisions[before - 1], "die Werkzeuge kommen vor dem neuen Zähler"
+
+
+def test_no_program_starts_with_lengths_the_service_does_not_know() -> None:
+    """# SAFETY: Auch wenn niemand sagen kann, woher sie kommen."""
+    bench = Bench().ready().homed().loaded(PART)
+    checked = bench.revision
+    bench.machine.tool_table = (ToolEntry(), ToolEntry(5, 80.0))
+
+    response = bench.request("program.start", revision=checked)
+
+    assert response["reason"] == "check_outdated"
+    assert "Werkzeuglängen" in str(response["message"])
+    assert _reported_lengths(bench) == {5: 80.0}
+    assert bench.program["state"] == "loaded"
+    assert bench.request("program.start")["status"] == "accepted"
+
+
+# ---- Reihenfolge der Meldungen ------------------------------------------------------------------
 
 
 def test_a_response_never_comes_before_the_status_that_shows_its_effect() -> None:
@@ -1315,7 +1540,7 @@ def _tool_change(bench: Bench) -> object:
         ("wcs.zero_axis", {"axis": "z"}),
         ("program.load", {"name": "part.ngc", "path": PROGRAM}),
         ("program.stop", {}),
-        ("tool.table.update", {}),
+        ("tool.table.update", {"tools": []}),
     ],
 )
 def test_a_start_check_ends_with_every_change(name: str, params: dict[str, object]) -> None:

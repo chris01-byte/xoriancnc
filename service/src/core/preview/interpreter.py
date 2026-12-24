@@ -21,12 +21,12 @@ from core.preview.job import (
     PreviewJob,
     StartState,
     Summary,
-    ToolData,
     UsedTool,
 )
 from core.preview.program_text import ProgramText
 from core.preview.recorder import LimitReached, Limits, Recorder
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES
+from core.tool_data import ToolData
 
 _TOOL_TABLE_FILE: Final = "tools.tbl"
 _MISSING_TOOL: Final = re.compile(r"Requested tool (\d+) not found in the tool table")

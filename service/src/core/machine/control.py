@@ -33,6 +33,7 @@ from core.machine.channel import SOCKET_TYPE, MessageChannel
 from core.machine.supervision import processes_of, running_instances
 from core.operation_log import journal_only, record
 from core.state_machine import ControlState, RejectionReason
+from core.tool_data import ToolsInUse
 
 STARTUP_TIMEOUT_SECONDS = 20.0
 # Der Maschinenprozess meldet sich alle 40 ms, unter Volllast mit Lücken bis 87 ms.
@@ -131,6 +132,7 @@ class Control:
         self._orphaned = False
         self._last_message_at = 0.0
         self._status: Mapping[str, object] | None = None
+        self._tools: ToolsInUse | None = None
         self._waiting: dict[str, Future[Answer]] = {}
         self._events: list[dict[str, object]] = []
 
@@ -157,6 +159,15 @@ class Control:
         """Liefere, was der Maschinenprozess zuletzt gemeldet hat, aber nie nach einem Ausfall."""
         with self._changed:
             return self._status if self._state == "connected" else None
+
+    @property
+    def tools(self) -> ToolsInUse | None:
+        """Liefere die Werkzeuge, mit denen LinuxCNC rechnet, mindestens so neu wie ``status``.
+
+        ``None``, solange noch keine Meldung kam. Nach einem Ausfall gilt die letzte.
+        """
+        with self._changed:
+            return self._tools
 
     def start(self) -> None:
         """Beginne den Start. Die Bereitschaft zeigt ``state``."""
@@ -354,6 +365,8 @@ class Control:
             self._last_message_at = time.monotonic()
             if kind == "ready":
                 self._ready = True
+            elif kind == "tools":
+                self._tools = ToolsInUse.from_document(message)
             else:
                 self._status = message
             if self._ready and self._status is not None and self._state == "starting":

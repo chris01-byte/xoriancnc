@@ -8,7 +8,7 @@ from array import array
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import Future
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from api.schemas import ApiSchemaValidator
 from config.profile import MachineProfile, load_profile
@@ -36,7 +36,8 @@ from core.state_machine import (
     MachineState,
     ProgramState,
 )
-from core.tool_table import ToolTableSnapshot, ToolTableStore, read_linuxcnc_table
+from core.tool_data import ToolsInUse, tools_from
+from core.tool_table import ToolTableStore
 
 _VALIDATOR = ApiSchemaValidator()
 _SIM_PROFILE = Path(__file__).resolve().parents[2] / "profiles" / "sim.toml"
@@ -76,7 +77,9 @@ class FakeMachineControl:
         self.parameters_version = 0
         self.last_wcs: str | None = None
         self.parameters = b"5220\t1.000000\n"
-        self.tool_table = ToolTableSnapshot(0, ())
+        self.tools = ToolsInUse()
+        """Womit LinuxCNC rechnet."""
+        self.tool_file = b""
         self._memory = tempfile.TemporaryDirectory()
         self.positions: dict[AxisName, float] = {"x": x, "y": 100.0, "z": -50.0}
         self.active_wcs = "g54"
@@ -95,7 +98,7 @@ class FakeMachineControl:
         self.open: list[Future[Answer]] = []
         self.sent_at: list[float | None] = []
         """Je Kommando die Zeit, ab der es zählt."""
-        self.tool_tables: list[ToolTableSnapshot] = []
+        self.tool_files: list[bytes] = []
         self.events: list[dict[str, object]] = []
         self.telemetry_events: list[dict[str, object]] = []
 
@@ -191,21 +194,23 @@ class FakeMachineControl:
             revision=self.revision,
             program_path=cast(str | None, self.program["path"]),
             start=StartState(
-                (x, y, z), self.active_wcs, self.tool_number, (0.0, 0.0, self.tool_length_mm)
+                (x, y, z),
+                self.active_wcs,
+                self.tool_number,
+                (0.0, 0.0, self.tool_length_mm),
+                next((tool for tool in self.tools.tools if tool.number == self.tool_number), None),
             ),
             origin=Origin(self.active_wcs, dict(self.origin), 0.0, False, None),
             overrides=dict(self.overrides),
-            tools={
-                tool.number: tool
-                for tool in read_linuxcnc_table(self.tool_table.as_linuxcnc_file())
-            },
+            tools={tool.number: tool for tool in self.tools.tools},
             parameters=self.parameters,
             ini=b"",
         )
 
-    def write_tool_table(self, snapshot: ToolTableSnapshot) -> None:
-        self.tool_tables.append(snapshot)
-        self.tool_table = snapshot
+    def write_tool_file(self, content: bytes) -> bytes:
+        previous, self.tool_file = self.tool_file, content
+        self.tool_files.append(content)
+        return previous
 
     def drain_events(self) -> list[dict[str, object]]:
         events, self.events = self.events, []
@@ -314,6 +319,8 @@ class FakeMachineControl:
             self.activity = "idle"
         elif name == "override.set":
             self.overrides[str(params["target"])] = float(str(params["value"]))
+        elif name == "tool.table.update":
+            self.tools = ToolsInUse(tools_from(cast(list[dict[str, Any]], params["tools"])))
         elif name == "wcs.set_active":
             self.active_wcs = str(params["wcs"])
         elif name == "program.load":

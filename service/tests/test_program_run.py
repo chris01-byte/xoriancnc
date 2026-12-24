@@ -16,7 +16,7 @@ import pytest
 from core.simulator import linuxcnc_available
 from tests.hal.observer import COOLANT, POSITIONS, SPINDLE_COMMAND, Observer
 from tests.hal.rig import MACHINE_PROCESS, Rig
-from tests.hal.workplace import Workplace
+from tests.hal.workplace import Workplace, codes
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -99,7 +99,8 @@ def test_the_machine_moves_where_the_preview_shows(
         shown = [end for axis in ("x", "y", "z") for end in list(check["axes"][axis].values())[:2]]
 
         begin = time.monotonic()
-        assert workplace.start(check)["status"] == "accepted"
+        # Auf manches davon weist die Prüfung hin. Fahren muss die Maschine trotzdem wie gezeigt.
+        assert workplace.start(check, *codes(check))["status"] == "accepted"
         rig.until("idle", 20.0)
 
     assert _outcomes(rig) == ["finished"]

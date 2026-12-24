@@ -15,8 +15,8 @@ import pytest
 from config.profile import load_profile
 from core.errors import SimulatorRuntimeError
 from core.machine.control import Answer, Control, ControlUnavailableError
-from core.preview.job import ToolData
 from core.simulator import SimulatorRuntime
+from core.tool_data import ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
 from tests.machine_bench import Bench
 
@@ -26,12 +26,13 @@ class ReadyControl:
 
     def __init__(self) -> None:
         bench = Bench().ready().homed()
-        bench.machine.g5x_index = 2
+        assert bench.request("wcs.set_active", wcs="g55")["status"] == "accepted"
         bench.machine.axes[0].position = 42.0
         bench.run_for(0.1)
         self.state = "connected"
         self.failure = None
         self.last = copy.deepcopy(bench.status)
+        self.tools: ToolsInUse | None = None
         self.requests: list[tuple[str, Mapping[str, object]]] = []
         self.order: list[str] = []
 
@@ -223,26 +224,13 @@ def test_ending_during_the_start_neither_hangs_nor_starts(
 def test_the_tool_table_is_written_where_linuxcnc_reads_it(
     runtime: SimulatorRuntime, tmp_path: Path
 ) -> None:
-    store = ToolTableStore(tmp_path / "other")
-    table = store.replace(
-        [
-            {
-                "tool": 7,
-                "pocket": 3,
-                "type": "drill",
-                "length_mm": 81.5,
-                "diameter_mm": 4.0,
-                "comment": "",
-            }
-        ]
-    )
-
-    runtime.write_tool_table(table)
+    previous = runtime.write_tool_file(b"T7 P3 Z81.5 D4\n")
 
     generated = runtime.generated_configuration
     assert generated is not None
-    line = generated.tool_table_path.read_text(encoding="utf-8")
-    assert "T7" in line and "P3" in line and "81.5" in line
+    assert generated.tool_table_path.read_bytes() == b"T7 P3 Z81.5 D4\n"
+    assert b"T1 " in previous
+    assert runtime.write_tool_file(previous) == b"T7 P3 Z81.5 D4\n"
 
 
 def test_the_basis_of_a_start_check_comes_from_one_status(
@@ -294,23 +282,19 @@ def test_the_basis_reads_files_only_after_the_status(
     assert order == ["status", "parameters"]
 
 
-def test_the_basis_holds_the_table_linuxcnc_has(runtime: SimulatorRuntime, tmp_path: Path) -> None:
-    """Auf der Platte gilt eine neue Tabelle erst, nachdem LinuxCNC sie geladen hat."""
-    tool = {"tool": 7, "pocket": 3, "type": "drill", "length_mm": 81.5, "diameter_mm": 4.0}
-    runtime.write_tool_table(ToolTableStore(tmp_path / "other").replace([{**tool, "comment": ""}]))
+def test_the_basis_holds_the_tools_linuxcnc_reports(
+    runtime: SimulatorRuntime, control: ReadyControl
+) -> None:
+    """# SAFETY: Eine Datei auf der Platte sagt nicht, womit LinuxCNC rechnet."""
+    runtime.write_tool_file(b"T9 P9 Z99 D9\n")
+    assert list(runtime.basis().tools) == [1], "ohne Meldung gilt die gespeicherte Tabelle"
 
-    assert list(runtime.basis().tools) == [7]
-    generated = runtime.generated_configuration
-    assert generated is not None
-    # So schreibt LinuxCNC sie nach „G10 L1 P7 Z33.25" zurück.
-    generated.tool_table_path.write_bytes(
-        b"T7   P3   X+1.500000 D+4.000000 Z+33.250000 ; Fr\xc3\xa4ser, T9 Z1\n"
-        b"T12  P1   Z-2.000000 ; \xc3\n"
-    )
-    assert runtime.basis().tools == {
-        7: ToolData(7, 33.25, 4.0, 1.5),
-        12: ToolData(12, -2.0, 0.0),
-    }
+    longer = ToolData(7, 33.25, 4.0, 1.5)
+    control.tools = ToolsInUse((longer, ToolData(12, -2.0, 0.0)), longer)
+    basis = runtime.basis()
+
+    assert basis.tools == {7: longer, 12: ToolData(12, -2.0, 0.0)}
+    assert basis.start.spindle == longer
 
 
 def test_run_copies_lie_where_linuxcnc_keeps_its_parameters(

@@ -190,6 +190,9 @@ def test_the_length_of_another_tool_must_be_confirmed(profile: MachineProfile) -
     assert (finding.code, finding.line, finding.blocks) == ("tool_length_mismatch", 9, False)
     assert "T5" in finding.message
     assert "12 mm" in finding.message and "50 mm" in finding.message
+    without = replace(preview, wrong_lengths=(WrongLength(0, 9, 12.0, 0.0),))
+    (finding,) = _find(profile, without, tools)
+    assert "ohne Werkzeug" in finding.message
     # Setzt das Programm selbst Längen, kennt die Vorschau sie nicht. Das ist schon ein Befund.
     changing = replace(preview, tool_table_line=3)
     assert [found.code for found in _find(profile, changing, tools)] == ["tool_table_changed"]
