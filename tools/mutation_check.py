@@ -36,7 +36,12 @@ import pytest
 REPOSITORY = Path(__file__).resolve().parents[1]
 COPIED = ("service", "docs/api", "docs/service", "profiles", "deploy")
 # Prüfen nur Werkzeuge und Skripte, nicht den Service, und kosten je Durchlauf mehrere Sekunden.
-UNRELATED = ("test_deploy_scripts.py", "test_integration_guard.py", "test_mutation_check.py")
+UNRELATED = (
+    "test_console_tools.py",
+    "test_deploy_scripts.py",
+    "test_integration_guard.py",
+    "test_mutation_check.py",
+)
 # Starten Prozesse und warten auf sie. Sie laufen zuletzt, meist ist der Fehler dann schon bemerkt.
 WAITING = ("test_control.py", "test_runtime_supervisor.py", "test_preview_service.py")
 TEST_TIMEOUT_SECONDS = 90

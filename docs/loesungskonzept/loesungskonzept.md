@@ -884,8 +884,8 @@ deshalb ersetzt, nicht mitgeschleppt. Die Nachrichtenversion steigt auf 2.
 | `invalid` | Namen der Felder, die gerade nicht lesbar sind | – | LP-5 |
 | `sent_at` | Zeitpunkt der Messung | – | LP-5 |
 | `wcs` | alle neun Systeme bis `g59.3` | sechs | LP-5 |
-| `pending` | offene Bestätigungen | Ereignisse mit `requires_ack` | LP-5 |
-| `tool_change` | leer oder Nummer, Bezeichnung, seit wann | Ereignis `tool_change_request` | LP-6 |
+| `pending` | worauf die Maschine wartet, beim Werkzeugwechsel mit Nummer, Bezeichnung und seit wann | Ereignisse mit `requires_ack`, `tool_change_request` | LP-5 |
+| `tool_table_checksum` | Kennung der geltenden Werkzeugtabelle | Ereignis `tool_table_changed` | LP-5 |
 | `z_lock` | Z wird gerade festgehalten | `program.dry_run` | LP-12 |
 
 **Kommandos**
@@ -1006,6 +1006,7 @@ schaltet aus und beendet LinuxCNC.
 | 0031 | Antastzyklen mit absoluten Zielen | löst 0019 ab | LP-11 |
 | 0032 | Probelauf mit Z-Sperre | ändert 0020 | LP-12 |
 | 0033 | Ubuntu 26.04, Wayland-Kiosk, Update | löst 0017 ab | LP-15 |
+| 0034 | Status Feld für Feld, nachgelieferte Meldungen, Alter der Werte | ergänzt 0002, ändert 0014 und 0016 | LP-5 |
 
 **Neue Begriffe fürs Glossar:** Freigabekette (`release`), Lebenszeichen
 (`heartbeat`), Tätigkeit (`activity`), Laufkopie (`run_copy`), Startprüfung
@@ -1218,6 +1219,31 @@ Hinweise aus LP-4 für die nächsten Pakete:
   Entwurfs beim Wechsel der Ansicht.
 - LP-15: Fehlt dem Browser WebGL, sagt die Vorschau das. Auf dem Kiosk nachmessen.
 
+Hinweise aus LP-5 für die nächsten Pakete:
+
+- **Ein neues Statusfeld** kommt zuerst in den Vertrag, dann mit `add_field`
+  (`core/status_fields.py`) in den Status. Nur so nimmt es bei einem Fehler kein anderes mit. Für die Oberfläche ist jedes
+  Feld eines, das fehlen kann: Der Typ zwingt dazu, und was daran hängt, ist dann gesperrt.
+- **Eine Meldung sagt, was war, der Status, was ist.** Wer auf den Bediener wartet, trägt sich in
+  `pending` ein und verlässt sich nicht darauf, dass eine Meldung ankommt.
+- **Eine neue Schleife im Service** läuft in `_repeat` und endet mit keinem Fehler.
+- **Klicks gibt es nicht für jeden Finger.** Liegt schon einer auf dem Bildschirm, meldet der
+  Browser den zweiten nur als Druck. Das fiel erst im echten Browser auf, die Tests der
+  Oberfläche bilden es nur nach. Was anhält, benutzt deshalb `StopButton`.
+- LP-6: Der offene Wechsel steht mit Nummer und Werkzeug in `pending`, der Dialog folgt ihm. Ein
+  eigenes Feld `tool_change` braucht es nicht mehr. `tool_change.confirm` löst dann `event.ack` ab,
+  das bis dahin bleibt.
+- LP-7: Die Tafel „Keine Verbindung zur Maschine" hat ihren eigenen Stopp-Knopf und deckt alles
+  andere zu. Der Hinweis „Stopp nicht zugestellt" steht am oberen Rand, unlesbare Angaben am
+  unteren. Der feste Rahmen muss beiden Platz lassen.
+- LP-8: Verlangt der Service eine Anmeldung, sagt er es jetzt von sich aus (`access.required`).
+  Vor der Anmeldung nimmt er Nachrichten bis 4 MB an, das ist zu viel. Die Grenze von 32
+  Verbindungen gilt je Adresse: Geräte hinter einem gemeinsamen Zugang zählen als eines.
+- LP-9: Die Eingänge einer Mesa-Karte liest der Service noch mit `halcmd`. Hängt das, hält es ihn
+  jedes Mal eine Viertelsekunde auf, danach versucht er es 1 s lang nicht wieder. Im
+  Maschinenprozess entfällt das.
+- LP-9: Ist ein Eingang nicht lesbar, fehlt `io` ganz, statt „nicht betätigt" zu melden.
+
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
 keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
 0,0001 mm Luft. Der Socket überträgt ganze Pakete
@@ -1229,7 +1255,9 @@ Nachrichtenversion bleibt 1, bis das erste Mal eine Oberfläche getrennt vom Ser
 ausgeliefert wird. Den Jog erneuert ein eigenes Kommando `jog.renew`, damit eine
 verspätete Erneuerung nie eine Bewegung beginnt. Programme und Werkzeugtabelle lassen
 sich auch ausgeschaltet laden. Die Referenz verwirft zusätzlich der Maschinenprozess,
-weil `VOLATILE_HOME` nicht jeden Fall abdeckt.
+weil `VOLATILE_HOME` nicht jeden Fall abdeckt. Das Alter der Werte prüft auch der Service: Jedes
+Kommando nennt, von wann die Anzeige davor war. Gedrückte Jog-Knöpfe und Kommandos aus einem
+langsamen Netz verfallen damit, ohne dass jemand der Oberfläche vertrauen muss.
 
 ### 7.2 Die Pakete
 
