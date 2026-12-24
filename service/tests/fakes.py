@@ -2,17 +2,41 @@
 
 from __future__ import annotations
 
+import tempfile
 import time
-from collections.abc import Mapping
+from array import array
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import Future
 from pathlib import Path
+from typing import cast
 
 from api.schemas import ApiSchemaValidator
-from config.profile import load_profile
-from core.commands import MachineCommandService, ProgramDefinition
+from config.profile import MachineProfile, load_profile
+from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
-from core.state_machine import Activity, AxisName, ControlState, MachineState, ProgramState
-from core.tool_table import ToolTableSnapshot, ToolTableStore
+from core.preview.job import (
+    DOCUMENT_FILE,
+    ROUTE_FILE,
+    Extent,
+    PreviewError,
+    PreviewJob,
+    StartState,
+    Summary,
+)
+from core.preview.service import Preview
+from core.program_check import Origin
+from core.program_runner import MachineBasis
+from core.program_store import ProgramStore
+from core.run_copy import RunCopies
+from core.state_machine import (
+    KEEPS_THE_CHECK_VALID,
+    Activity,
+    AxisName,
+    ControlState,
+    MachineState,
+    ProgramState,
+)
+from core.tool_table import ToolTableSnapshot, ToolTableStore, read_linuxcnc_table
 
 _VALIDATOR = ApiSchemaValidator()
 _SIM_PROFILE = Path(__file__).resolve().parents[2] / "profiles" / "sim.toml"
@@ -38,9 +62,19 @@ class FakeMachineControl:
         self.program: dict[str, object] = {
             "state": program_state,
             "name": "part.ngc" if program_state != "none" else None,
+            "path": "/run/programs/part.ngc" if program_state != "none" else None,
             "line": None,
             "single_block": False,
+            "travelled_mm": 0.0,
         }
+        self.revision = 0
+        self.origin = {"x": 10.0, "y": 20.0, "z": -60.0}
+        self.tool_number = 0
+        self.tool_length_mm = 0.0
+        self.parameters_version = 0
+        self.parameters = b"5220\t1.000000\n"
+        self.tool_table = ToolTableSnapshot(0, ())
+        self._memory = tempfile.TemporaryDirectory()
         self.positions: dict[AxisName, float] = {"x": x, "y": 100.0, "z": -50.0}
         self.active_wcs = "g54"
         self.overrides = {"feed": 100.0, "rapid": 100.0, "spindle": 100.0}
@@ -83,6 +117,10 @@ class FakeMachineControl:
         self.requests.append((name, dict(params)))
         future: Future[Answer] = Future()
         prepared = self.answers.get(name)
+        if name == "program.start" and params["revision"] != self.revision:
+            prepared = Answer("check_outdated")
+        if name not in KEEPS_THE_CHECK_VALID:
+            self.revision += 1
         if name in self.silent:
             self.open.append(future)
         elif isinstance(prepared, Exception):
@@ -103,8 +141,65 @@ class FakeMachineControl:
     def position(self) -> Mapping[AxisName, float]:
         return self.positions
 
+    @property
+    def run_copies(self) -> RunCopies:
+        return RunCopies(lambda: Path(self._memory.name))
+
+    @property
+    def machine(self) -> Mapping[str, object] | None:
+        """Der Teil des Status, der vom Maschinenprozess kommt, geprüft gegen dessen Vertrag."""
+        if self.control_state != "connected":
+            return None
+        status = self.snapshot()
+        spindle = status["spindle"]
+        assert isinstance(spindle, dict)
+        machine = {
+            name: status[name]
+            for name in (
+                *("machine_state", "mode", "homed", "position", "active_wcs", "tool", "overrides"),
+                *("program", "active_gcodes", "active_mcodes", "feed_rate_set"),
+            )
+        } | {
+            "spindle": {"direction": spindle["direction"], "rpm_set": spindle["rpm_set"]},
+            "origin": {"position": self.origin, "rotation_deg": 0.0, "g92_active": False},
+            "tool_offset": {"x": 0.0, "y": 0.0, "z": self.tool_length_mm},
+            "tool_change": self.tool_change,
+            "revision": self.revision,
+        }
+        _VALIDATOR.validate_machine_process(
+            {
+                "v": 1,
+                "type": "status",
+                "activity": self.activity,
+                "machine": machine,
+                "release": status["release"],
+                "longest_gap_ms": 0.0,
+            }
+        )
+        return machine
+
+    def basis(self) -> MachineBasis:
+        x, y, z = (self.positions[axis] for axis in ("x", "y", "z"))
+        return MachineBasis(
+            state=self.read_state(),
+            revision=self.revision,
+            program_path=cast(str | None, self.program["path"]),
+            start=StartState(
+                (x, y, z), self.active_wcs, self.tool_number, (0.0, 0.0, self.tool_length_mm)
+            ),
+            origin=Origin(self.active_wcs, dict(self.origin), 0.0, False, None),
+            overrides=dict(self.overrides),
+            tools={
+                tool.number: tool
+                for tool in read_linuxcnc_table(self.tool_table.as_linuxcnc_file())
+            },
+            parameters=self.parameters,
+            ini=b"",
+        )
+
     def write_tool_table(self, snapshot: ToolTableSnapshot) -> None:
         self.tool_tables.append(snapshot)
+        self.tool_table = snapshot
 
     def drain_events(self) -> list[dict[str, object]]:
         events, self.events = self.events, []
@@ -131,7 +226,11 @@ class FakeMachineControl:
                 "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
             },
             "active_wcs": self.active_wcs,
-            "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
+            "tool": {
+                "number": self.tool_number,
+                "length_offset_active": self.tool_length_mm != 0,
+                "length_offset_mm": self.tool_length_mm,
+            },
             "overrides": dict(self.overrides),
             "spindle": {
                 "direction": "stopped",
@@ -212,18 +311,68 @@ class FakeMachineControl:
         elif name == "wcs.set_active":
             self.active_wcs = str(params["wcs"])
         elif name == "program.load":
-            self.program.update(state="loaded", name=params["name"], line=None)
+            self.program.update(state="loaded", **params, line=None, travelled_mm=0.0)
         elif name == "program.set_single_block":
             self.program["single_block"] = params["enabled"]
         elif name in {"program.start", "program.resume"}:
             self.activity = "program"
             self.program["state"] = "active"
+            if name == "program.start":
+                self.program.update(line=None, travelled_mm=0.0)
         elif name == "program.pause":
             self.activity = "program_paused"
         elif name == "program.stop" and self.program["state"] == "active":
             self.activity, self.program["state"] = "idle", "aborted"
         elif name == "event.ack":
             self.activity, self.tool_change = "program", None
+
+
+class FakePreviews:
+    """Vorschauen ohne LinuxCNC. Was herauskommt, bestimmt der Test."""
+
+    def __init__(self) -> None:
+        self.jobs: list[PreviewJob] = []
+        self.summary = Summary((Extent(0.0, 10.0), Extent(0.0, 10.0), Extent(-10.0, 0.0)))
+        self.route: Sequence[tuple[float, ...]] = ((1, 10.0, 1.0, 0.0, 0.0),)
+        """Je Pfad Zeile, Länge, Vorschub-, Eilgang- und Verweilzeit."""
+        self.error: PreviewError | None = None
+        self.meanwhile: Callable[[], Awaitable[object]] | None = None
+        """Was geschieht, während die Vorschau rechnet."""
+        self._directory = tempfile.TemporaryDirectory()
+
+    async def render(self, job: PreviewJob, *, urgent: bool = False) -> Preview:
+        del urgent
+        self.jobs.append(job)
+        if self.meanwhile is not None:
+            await self.meanwhile()
+        if self.error is not None:
+            raise self.error
+        directory = Path(self._directory.name)
+        with (directory / ROUTE_FILE).open("wb") as file:
+            array("f", [value for row in self.route for value in row]).tofile(file)
+        (directory / DOCUMENT_FILE).write_text(f'{{"program": "{job.name}"}}', encoding="ascii")
+        return Preview(job.key, directory / DOCUMENT_FILE, directory / ROUTE_FILE, self.summary)
+
+    async def close(self) -> None:
+        """Der echte Dienst beendet hier seine Prozesse."""
+
+
+def command_service(
+    control: FakeMachineControl,
+    profile: MachineProfile | None = None,
+    programs: ProgramStore | None = None,
+    *,
+    previews: FakePreviews | None = None,
+    tools: ToolTableStore | None = None,
+) -> MachineCommandService:
+    """Baue den Kommandodienst über einer nachgebildeten Maschine."""
+    return MachineCommandService(
+        control,
+        profile or load_profile(_SIM_PROFILE),
+        programs or ProgramStore(Path("/nonexistent/programs")),
+        previews or FakePreviews(),  # type: ignore[arg-type]
+        tools,
+    )
 
 
 class FakeService(MachineCommandService):
@@ -233,7 +382,6 @@ class FakeService(MachineCommandService):
         self,
         control: FakeMachineControl | None = None,
         *,
-        programs: Path | None = None,
         tools: ToolTableStore | None = None,
     ) -> None:
         self.control = control or FakeMachineControl()
@@ -241,7 +389,8 @@ class FakeService(MachineCommandService):
         super().__init__(
             self.control,
             load_profile(_SIM_PROFILE),
-            stored_program(programs, "nut.ngc", lines=3) if programs is not None else None,
+            ProgramStore(Path("/nonexistent/programs")),
+            FakePreviews(),  # type: ignore[arg-type]
             tools,
         )
 
@@ -267,15 +416,28 @@ def process_event(
     return event
 
 
-def stored_program(directory: Path, *names: str, lines: int = 8):
-    """Löse nur diese Programmnamen auf, so wie die Programmablage es täte."""
+def stored_programs(directory: Path, *names: str, lines: int = 8) -> ProgramStore:
+    """Lege Programme mit so vielen Zeilen ab."""
+    store = ProgramStore(directory / "programs")
+    for name in names:
+        store.put(name, "G0 X1\n" * (lines - 1) + "M2\n")
+    return store
 
-    def resolve(name: str) -> ProgramDefinition:
-        if name not in names:
-            raise FileNotFoundError(name)
-        return ProgramDefinition(name=name, path=directory / name, total_lines=lines)
 
-    return resolve
+async def start_program(
+    service: MachineCommandService, confirmed: Sequence[str] = ()
+) -> dict[str, object]:
+    """Prüfe und starte das geladene Programm."""
+    checked = await execute(service, "program.check")
+    assert checked["status"] == "accepted", checked
+    return await execute(service, "program.start", start_params(checked, confirmed))
+
+
+def start_params(checked: Mapping[str, object], confirmed: Sequence[str] = ()) -> dict[str, object]:
+    """Baue aus der Antwort auf ``program.check`` die Parameter für den Start."""
+    check = checked["data"]
+    assert isinstance(check, dict)
+    return {"check_id": check["check_id"], "mode": "normal", "confirmed": list(confirmed)}
 
 
 async def execute(
@@ -295,4 +457,6 @@ async def execute(
     _VALIDATOR.validate_command_request(command)
     response = await service.execute(command, client, time.monotonic())
     _VALIDATOR.validate_command_response(response)
+    if action == "program.check" and response["status"] == "accepted":
+        _VALIDATOR.validate_program_check(response["data"])
     return response

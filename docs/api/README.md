@@ -16,7 +16,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `event.schema.json`   | Asynchrone Ereignisse Service→UI |
 | `health.schema.json`  | HTTP-Bereitschaft für Kiosk und Update |
 | `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und Wechselereignisdaten |
-| `program.schema.json` | HTTP-Programmablage und Fehlerantworten |
+| `program.schema.json` | HTTP-Programmablage, Fehlerantworten und Ergebnis der Startprüfung |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
 | `profile-management.schema.json` | HTTP-Vertrag für Profile, Entwürfe und Aktivierung |
@@ -43,6 +43,9 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /programs/{name}` | `200 text/plain; charset=utf-8` | Unveränderter G-Code-Text eines Programms |
 | `DELETE /programs/{name}` | `204` | Programm löschen; keine Antwortnutzlast |
 | `GET /programs/{name}/preview?max_deviation_mm=0.05` | `200 application/json`, `preview.schema.json` | Vorschau-Geometrie eines gespeicherten Programms |
+| `POST /programs/{name}/preview?max_deviation_mm=0.05` | `200 application/json`, `preview.schema.json` | Vorschau eines Entwurfs, etwa um ihn zu prüfen. Body wie bei `PUT`, gespeichert wird nichts |
+| `GET /loaded-program` | `200 text/plain; charset=utf-8` | Text der Laufkopie, also der Fassung, die LinuxCNC geöffnet hat |
+| `GET /loaded-program/preview` | `200 application/json`, `preview.schema.json` | Vorschau der Laufkopie. Im Lauf ist es die vom Start |
 | `GET /profiles` | `200 application/json`, `profile_list` | Profile mit Entwurfs- und Aktivstatus |
 | `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils |
 | `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern; unvollständige Entwürfe sind erlaubt, das aktive Profil ist schreibgeschützt |
@@ -64,32 +67,36 @@ Programm-HTTP-Fehler haben die Form aus
 folgen dagegen `profile_error` aus `profile-management.schema.json`:
 `{ "v": 1, "reason": "<code>", "message": "…" }`. `reason` ist jeweils
 der maschinenlesbare Vertragswert. Ungültige Namen, Bodies und Query-Werte
-liefern `400`, fehlende Programme oder Profile `404`, und
-Interpreter-/Syntaxfehler der Vorschau `422` mit einer deutschen Meldung
-sowie, falls verfügbar, der 1-basierten Zeilennummer.
+liefern `400`, fehlende Programme oder Profile `404`. Fehler im Programm liefern bei der
+Vorschau `422` mit einer deutschen Meldung und, falls verfügbar, der 1-basierten
+Zeilennummer: `program_invalid`, wenn LinuxCNC es nicht lesen kann oder es gesperrte
+Befehle enthält, `preview_limit`, wenn es endlos oder sehr groß ist.
 
 Regeln zur Vorschau (ADR-0006): Die Geometrie erzeugt ausschließlich der
 Service über den LinuxCNC-Interpreter im Vorschau-Modus — Bögen werden
-serverseitig mit der Sehnentoleranz `max_deviation_mm` (Standard 0,05 mm)
-tesselliert. Koordinaten sind **Maschinenkoordinaten der Werkzeugspitze** in mm:
+serverseitig mit der Sehnentoleranz `max_deviation_mm` (Standard 0,05 mm, mindestens
+0,005 mm) tesselliert. Koordinaten sind **Maschinenkoordinaten der Werkzeugspitze** in mm:
 Der Nullpunkt (WCS und `G92`) ist eingerechnet. Bei aktiver Längenkorrektur
-(`G43`) steht die Z-Achse selbst um die Werkzeuglänge höher.
+(`G43`) steht die Z-Achse selbst um die Werkzeuglänge höher. Die Bahn beginnt dort,
+wo die Achsen gerade stehen.
 `points` ist ein flaches Koordinatenfeld und wird in der UI direkt als
-`Float32Array` in eine Three.js-`BufferGeometry` übernommen. Der
-Fortschritt („gefahrener Weg") entsteht durch Vergleich von `paths[].line`
-mit `program.line` aus dem Status-Stream. Die Vorschau ist ein
-Schnappschuss: Nach Änderungen an Offsets oder Werkzeugtabelle fordert die
-UI eine neue an.
+`Float32Array` in eine Three.js-`BufferGeometry` übernommen. Den gefahrenen Weg nennt
+`program.path_index` aus dem Status-Stream: Alle Pfade davor sind gefahren.
+
+Jede Vorschau rechnet in einem eigenen Prozess, höchstens 15 s lang, mit 600 MiB
+Speicher und zwei Millionen Punkten (ADR-0026). Der Service merkt sich die letzten
+Ergebnisse, solange sich Programm, Nullpunkte, Werkzeuge und Startlage nicht ändern.
 
 ## Meilenstein 4: Programmablage, Lauf und Vorschau
 
-Die sechs `program.*`-Kommandos werden ausschließlich über WebSocket
+Die `program.*`-Kommandos werden ausschließlich über WebSocket
 korreliert. Der Status-Teilbaum `program` enthält neben Datei, Zeile und
 Zeilenzahl den vom Service bestimmten Fortschritt; die UI berechnet ihn nicht
-selbst. `preview_revision` erhöht sich bei einer Änderung des geladenen
-Programms oder des WCS-Kontexts. Clients verwerfen dann ihren bisherigen
-Vorschau-Schnappschuss und laden ihn erneut. Während ein Programm läuft, ändert sie sich
-nicht: Die Vorschau zeigt den Lauf von seinem Anfang an.
+selbst. `preview_revision` erhöht sich, wenn zum geladenen Programm eine andere Vorschau
+gehört: nach dem Laden und nach Änderungen an Nullpunkten oder Werkzeugen, beim Start
+auch, wenn die Achsen seit der letzten Vorschau woanders stehen. Clients verwerfen dann
+ihren bisherigen Vorschau-Schnappschuss und laden ihn erneut. Während ein Programm läuft,
+ändert sie sich nicht: Die Vorschau zeigt den Lauf von seinem Anfang an.
 
 `program.state` sagt, was aus dem geladenen Programm geworden ist: `none`,
 `loaded`, `active`, `finished`, `aborted` oder `failed`. Ob ein aktives Programm
@@ -98,6 +105,42 @@ fährt, pausiert oder auf ein Werkzeug wartet, sagt `activity`.
 `program_ended` ist ein nicht quittierbares Ereignis mit Programmname, Ausgang
 (`outcome`) und letzter Zeile. Es kommt für jeden Lauf genau einmal, auch nach
 Stopp, Not-Aus und Ausfall der Steuerung.
+
+**Laufkopie.** `program.load` legt eine Kopie an, und nur sie öffnet LinuxCNC. `PUT` und
+`DELETE` sind deshalb jederzeit erlaubt, auch im Lauf. Weicht die gespeicherte Datei ab,
+sagt das `program.source` (`changed` oder `deleted`). `program.checksum` und
+`program.loaded_at` nennen die geladene Fassung. Neu geladen wird nur auf Kommando.
+
+**Startprüfung.** `program.check` prüft die Laufkopie vom jetzigen Stand der Maschine aus.
+Es ist erlaubt, wann `program.start` erlaubt ist, und bewegt nichts. Die Antwort kann bis
+zu 20 s dauern und trägt in `data` das Dokument
+`program.schema.json#/$defs/program_check`:
+
+| `findings[].code` | `severity` | Bedeutung |
+|---|---|---|
+| `travel_exceeded` | `block` | Die Bahn verlässt den Verfahrweg einer Achse |
+| `tool_missing` | `block` | Ein Werkzeug steht nicht in der Werkzeugtabelle |
+| `unsafe_code` | `block` | Das Programm schreibt Dateien oder führt Befehle des Rechners aus |
+| `tool_length_zero` | `confirm` | Ein benutztes Werkzeug hat die Länge 0 |
+| `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
+| `wcs_changed` | `confirm` | Es gilt ein anderes Nullpunktsystem als zuletzt |
+| `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
+| `unset_parameter` | `confirm` | Das Programm liest einen Parameter wie `#100`, den es nicht selbst setzt. Geprüft ist die Bahn für 0 |
+| `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft |
+
+`program.start` verlangt die `check_id`, die Laufart `mode` und in `confirmed` jeden
+Befund, der eine Bestätigung braucht. Der Service prüft das selbst:
+
+| `reason` | Bedeutung |
+|---|---|
+| `check_outdated` | Unbekannte Kennung, oder seit der Prüfung kam ein Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann. Neu prüfen |
+| `start_blocked` | Ein Befund sperrt den Start |
+| `confirmation_required` | Ein Befund ist nicht bestätigt |
+
+**Fortschritt.** `progress` ist der Anteil der geschätzten Laufzeit und geht im Lauf nie
+zurück. `path_index` nennt den Pfad der Vorschau, auf dem die Maschine ist, auch im
+richtigen Durchlauf einer Schleife. Alle drei Werte samt `remaining_seconds` sind `null`,
+wenn es keine Vorschau gibt oder die Maschine ihre Bahn verlässt.
 
 ## Meilenstein 5: Werkzeugtabelle und bestätigter Werkzeugwechsel
 
@@ -211,23 +254,14 @@ jedes Ende über `probe_result`; ein gemessenes Ergebnis wird erst über
 zustand erreichbar. Der Service prüft die Voraussetzungen und führt die
 Tastspitzenkorrektur aus; die UI zeigt nur die Ergebnisdaten.
 
-## Meilenstein 11: Arbeitskopie, Probelauf und Restzeit
+## Meilenstein 11: Probelauf und Restzeit
 
 **Der Probelauf ist derzeit gesperrt**, siehe „Gesperrte Funktionen".
 
-`program.start` verlangt die explizite boolesche Wahl `dry_run`. Der
-`program`-Status enthält `remaining_seconds` und `remaining_paused`; beide
-werden ausschließlich vom Service bestimmt.
-Ein `PUT` auf ein laufendes oder pausiertes Programm liefert HTTP `409` mit
-`reason: "busy"`. Speichert ein Client ein nur geladenes Programm, meldet
-`program_upload` mit `reloaded: true` dessen kontrolliertes Neuladen. Geht das
-gerade nicht, etwa beim Joggen, steht dort `false`. LinuxCNC liest die Datei
-spätestens beim Start neu.
-
-`GET /api/v1/programs/{name}/preview?dry_run=true` verschiebt die ausschließlich
-serverseitig vom Interpreter berechnete Bahn um den profilierten
-`dry_run_z_lift_mm`-Abstand. Die UI verwendet dies nur für die Anzeige; sie
-berechnet oder interpretiert keine G-Code-Bewegung selbst.
+`program.start` verlangt die ausdrückliche Laufart `mode`: `normal` oder `z_locked` für
+den Probelauf mit festgehaltener Z-Achse. Der `program`-Status enthält
+`remaining_seconds` und `remaining_paused`; beide werden ausschließlich vom Service
+bestimmt.
 
 ## Meilenstein 12: LAN-Freigabe und Rollen
 
@@ -319,10 +353,10 @@ LinuxCNC geprüft ist.
 
 | Wert | Abgelehnt wird | Grund | Wieder verfügbar mit |
 |---|---|---|---|
-| `dry_run` | `program.start` mit `dry_run: true` | Z fährt auf volle Tiefe (B-01) | LP-12 |
+| `dry_run` | `program.start` mit `mode: "z_locked"` | Z fährt auf volle Tiefe (B-01) | LP-12 |
 | `probe` | `probe.edge`, `probe.corner`, `probe.bore`, `probe.tool_length`, `probe.apply` | Abheben fällt aus, falsche Suchrichtung, kein Abbruch während der Suchfahrt, falsche Länge und Höhe (B-01 bis B-06) | LP-11 |
 
-`probe.abort` ist nie gesperrt. Für `program.start` mit `dry_run: false` gilt
+`probe.abort` ist nie gesperrt. Für `program.start` mit `mode: "normal"` gilt
 unverändert die normale Zulässigkeitsprüfung. Die Befunde B-01 bis B-06 stehen im
 [Prüfbericht](../../audit/2026-12-23/pruefbericht.md), die Pakete im
 [Lösungskonzept](../loesungskonzept/loesungskonzept.md).
@@ -347,7 +381,8 @@ unverändert die normale Zulässigkeitsprüfung. Die Befunde B-01 bis B-06 stehe
    nutzbaren Stand gilt Regel 2 strikt. Bis dahin werden Service und UI nur
    zusammen ausgeliefert. LP-2 hat so die Werte von `link.linuxcnc` und die
    Antwort der Profilaktivierung geändert, LP-3 `busy` durch `activity` und
-   `program_finished` durch `program_ended` ersetzt. `v` bleibt 1.
+   `program_finished` durch `program_ended` ersetzt, LP-4 `dry_run` durch `check_id`,
+   `mode` und `confirmed`. `v` bleibt 1.
 
 ## Meilenstein 2: Kommandofehler
 
@@ -359,8 +394,9 @@ Kommando; der Service schließt diese Verbindung mit einem Protokollfehler,
 statt eine fremde oder erfundene `id` zu antworten.
 
 Lehnt LinuxCNC eine schema-valide MDI-Zeile ab, wird auch das Kommando abgelehnt:
-mit `not_executed` und der Meldung von LinuxCNC. `M99` und Zeilen über 254 Byte (Umlaute
-zählen doppelt) lehnt schon der Maschinenprozess ab, mit `invalid_params`.
+mit `not_executed` und der Meldung von LinuxCNC. `M99`, Zeilen über 254 Byte (Umlaute
+zählen doppelt) und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen,
+lehnt schon der Maschinenprozess ab, mit `invalid_params`.
 
 ## Meilenstein 3: Status-Synchronisierung
 

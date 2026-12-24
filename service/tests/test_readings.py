@@ -27,6 +27,32 @@ def test_the_work_position_follows_offsets_and_rotation() -> None:
     assert position["dtg"] == {"x": 0.0, "y": 0.0, "z": 0.0}
 
 
+def test_the_origin_is_where_the_work_position_is_zero() -> None:
+    """Der Startdialog zeigt ihn, also muss er zu den angezeigten Positionen passen."""
+    shifts = {
+        "g5x_offset": (3.0, 4.0, -7.0),
+        "g92_offset": (1.0, 2.0, 0.5),
+        "rotation_xy": 90.0,
+    }
+    origin = _document(**shifts)["origin"]
+    position = origin["position"]
+    assert isinstance(position, dict)
+    x, y, z = position.values()
+
+    there = _document(actual_position=(x, y, z), **shifts)
+
+    assert there["position"]["work"] == pytest.approx({"x": 0.0, "y": 0.0, "z": 0.0})
+    assert (origin["rotation_deg"], origin["g92_active"]) == (90.0, True)
+    assert _document()["origin"]["g92_active"] is False
+
+
+def test_the_whole_tool_offset_reaches_the_service() -> None:
+    """Mit G43.1 kann auch eine Korrektur in X und Y gelten."""
+    machine = _document(tool_offset=(1.0, 2.0, 20.0, 0.0))
+
+    assert machine["tool_offset"] == {"x": 1.0, "y": 2.0, "z": 20.0}
+
+
 def test_active_codes_are_named_as_in_the_program() -> None:
     machine = _document(gcodes=(999, 0, 10, 382, 540, 591, -1), mcodes=(999, 3, 5, -1))
 

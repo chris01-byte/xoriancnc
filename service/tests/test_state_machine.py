@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from itertools import product
 from pathlib import Path
 from typing import get_args
@@ -10,6 +11,7 @@ import pytest
 
 from core.state_machine import (
     COMMAND_RULES,
+    KEEPS_THE_CHECK_VALID,
     STOPPING_ACTIONS,
     Activity,
     MachineState,
@@ -103,6 +105,18 @@ def test_a_restart_is_only_possible_after_a_failure() -> None:
     assert check_restart("failed") is None
     assert check_restart("starting") == "busy"
     assert check_restart("connected") == "wrong_mode"
+
+
+def test_the_document_names_what_ends_a_start_check(document: str) -> None:
+    """# SAFETY: Ein neues Kommando muss jemand bewusst in eine der beiden Spalten setzen."""
+    ((ends, keeps),) = _table(document, "## Startprüfung")
+    ending, keeping = ({name.strip(" `") for name in cell.split(",")} for cell in (ends, keeps))
+
+    schema = Path(__file__).resolve().parents[2] / "docs" / "api" / "machine-process.schema.json"
+    commands = json.loads(schema.read_text(encoding="utf-8"))["$defs"]["command"]
+    assert keeping == KEEPS_THE_CHECK_VALID
+    assert ending | keeping == set(commands["properties"]["name"]["enum"])
+    assert not ending & keeping
 
 
 def test_an_unknown_action_is_never_allowed() -> None:

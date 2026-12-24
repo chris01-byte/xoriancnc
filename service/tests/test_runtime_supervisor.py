@@ -15,7 +15,7 @@ from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
 from core.commands import MachineCommandService
 from core.operation_log import LOGGER_NAME
-from core.preview import PreviewService
+from core.preview.service import PreviewService
 from core.profile_manager import ProfileManager, ProfileStore
 from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime
@@ -36,7 +36,7 @@ class Plant:
             load_profile(repository_root / "profiles" / "sim.toml"),
             runtime_directory=directory / "runtime" / "sim",
             program_store=ProgramStore(directory / "programs"),
-            preview_service=PreviewService(schema_validator=validator),
+            preview_service=PreviewService(),
         )
         self.manager = ProfileManager(self.store, self.supervisor)
         self.server = StatusWebSocketServer(
@@ -44,7 +44,7 @@ class Plant:
             validator,
             command_handler=self.supervisor,
             profile_manager=self.manager,
-            preview_provider=self.supervisor.preview,
+            program_service=self.supervisor,
             host="127.0.0.1",
             port=0,
         )

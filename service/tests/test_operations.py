@@ -784,8 +784,10 @@ def test_a_program_runs_until_its_end_is_certain() -> None:
     assert bench.program == {
         "state": "finished",
         "name": "part.ngc",
+        "path": PROGRAM,
         "line": 3,
         "single_block": False,
+        "travelled_mm": pytest.approx(55.0),
     }
     assert bench.events("program_ended") == ["Programm „part.ngc“ ist fertig."]
 
@@ -1293,3 +1295,99 @@ def _note_speed_at_off(bench: Bench) -> list[float]:
 
 def _tool_change(bench: Bench) -> object:
     return bench.status["machine"]["tool_change"]  # type: ignore[index]
+
+
+# ---- Startprüfung --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "params"),
+    [
+        ("machine.enable", {}),
+        ("axis.home", {"axis": "all"}),
+        ("jog.start", {"owner": "a", "axis": "x", "direction": "plus", "velocity_mm_min": 600.0}),
+        (
+            "jog.increment",
+            {"axis": "x", "direction": "plus", "distance_mm": 1.0, "velocity_mm_min": 600.0},
+        ),
+        ("mdi.execute", {"line": "G0 X1"}),
+        ("wcs.set_active", {"wcs": "g55"}),
+        ("wcs.zero_axis", {"axis": "z"}),
+        ("program.load", {"name": "part.ngc", "path": PROGRAM}),
+        ("program.stop", {}),
+        ("tool.table.update", {}),
+    ],
+)
+def test_a_start_check_ends_with_every_change(name: str, params: dict[str, object]) -> None:
+    """# SAFETY: Verglichen wird hier und nicht im Service. Nichts kann dazwischenkommen."""
+    bench = Bench().ready().homed().loaded(PART)
+    checked = bench.revision
+    assert bench.request(name, **params)["status"] == "accepted"
+    if name == "jog.start":
+        bench.send("jog.stop", axis="x")
+    bench.run_until("idle")
+
+    response = bench.request("program.start", revision=checked)
+
+    assert response["reason"] == "check_outdated"
+    assert bench.program["state"] != "active"
+    assert bench.request("program.start")["status"] == "accepted"
+
+
+def test_a_start_check_survives_what_moves_nothing() -> None:
+    bench = Bench().ready().homed().loaded(PART)
+    checked = bench.revision
+    bench.request("override.set", target="feed", value=50.0)
+    bench.request("program.set_single_block", enabled=True)
+    bench.request("jog.stop", axis="x")
+    # Abgelehnt heißt: Es ist nichts geschehen.
+    assert bench.request("program.pause")["status"] == "rejected"
+    assert bench.request("mdi.execute", line="M99")["status"] == "rejected"
+
+    assert bench.request("program.start", revision=checked)["status"] == "accepted"
+
+
+def test_a_change_right_before_the_start_counts() -> None:
+    """# SAFETY: Zwei Bediengeräte, zwei Kommandos im selben Takt: Der Start verliert."""
+    bench = Bench().ready().homed().loaded(PART)
+    checked = bench.revision
+
+    bench.send("wcs.zero_axis", axis="z")
+    start = bench.send("program.start", revision=checked)
+
+    assert bench.answer(start)["status"] == "rejected"
+    bench.run_for(1.0)
+    assert bench.program["state"] == "loaded"
+
+
+def test_only_what_this_process_opened_is_started() -> None:
+    """# SAFETY: Eine andere Oberfläche von LinuxCNC könnte selbst ein Programm öffnen."""
+    bench = Bench().ready().homed().loaded(PART)
+    bench.machine.file = "/tmp/somebody-else.ngc"
+
+    response = bench.request("program.start")
+
+    assert (response["status"], response["reason"]) == ("rejected", "not_executed")
+    assert "andere Datei" in str(response["message"])
+    assert not [call for call in bench.machine.calls if call[0] == "auto"]
+
+
+def test_no_check_starts_a_second_run() -> None:
+    bench = Bench().ready().homed().loaded(PART)
+    checked = bench.revision
+    assert bench.request("program.start", revision=checked)["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert bench.request("program.start", revision=checked)["reason"] == "check_outdated"
+
+
+@pytest.mark.parametrize("line", ["o<$(id)> call", "(LOGOPEN,/tmp/x)", "o</tmp/part> call"])
+def test_a_typed_line_never_leaves_the_machine(line: str) -> None:
+    """# SAFETY: LinuxCNC führte den Befehl aus (B-73)."""
+    bench = Bench().ready().homed()
+
+    response = bench.request("mdi.execute", line=line)
+
+    assert response["reason"] == "invalid_params"
+    assert "gesperrt" in str(response["message"])
+    assert not [call for call in bench.machine.calls if call[0] == "mdi"]

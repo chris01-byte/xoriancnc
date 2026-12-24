@@ -6,6 +6,8 @@ lässt.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -112,14 +114,19 @@ def activity_of(
 
 
 class ProgramRun:
-    """Ein gestartetes Programm: letzte Zeile und Grund für sein Ende."""
+    """Ein gestartetes Programm: letzte Zeile, gefahrener Weg und Grund für sein Ende."""
 
     def __init__(self) -> None:
         self.line: int | None = None
+        self.travelled_mm = 0.0
+        self._position: tuple[float, ...] | None = None
         self._interrupted: Literal["aborted", "failed"] | None = None
 
-    def observe(self, observation: Observation) -> None:
-        """Merke dir die Zeile, solange es sie gibt, und bemerke eine Maschine ohne Strom."""
+    def observe(self, observation: Observation, position: Sequence[float]) -> None:
+        """Merke dir Zeile und Weg, solange es sie gibt, und bemerke eine Maschine ohne Strom."""
+        if self._position is not None:
+            self.travelled_mm += math.dist(position, self._position)
+        self._position = tuple(position)
         if observation.line > 0:
             # LinuxCNC vergisst sie beim Abbruch.
             self.line = observation.line

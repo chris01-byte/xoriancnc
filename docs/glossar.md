@@ -7,13 +7,13 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 |--------------------------|---------------------|-----------|
 | Achse                    | `axis`              | Physische Bewegungsachse (X, Y, Z). |
 | Antasten                 | `probe`             | Werkstück-/Kantenposition mit Taster ermitteln. |
-| Arbeitskopie             | `working_copy`      | Bearbeitbare Kopie eines geladenen Programms; das Original bleibt unverändert. |
 | Bedienen                 | `operator`          | LAN-Rolle mit vollständigem, weiterhin service-seitig geprüftem Bedienumfang. |
 | Abheben                  | `retract`           | Kontrollierte Gegenbewegung nach einem Antastkontakt oder Abbruch. |
 | Aktivierung              | `activate`          | Kontrolliertes Übernehmen eines vollständig validierten Maschinenprofils. |
 | Assistent                | `wizard`            | Geführte Einrichtung (ADR-0007). |
 | Auto-Modus               | `mode: auto`        | Programmausführung. |
 | Bereitschaft              | `health`            | HTTP-Schnappschuss, ob Service und LinuxCNC für den Kiosk bereit sind. |
+| Befund                   | `finding`           | Einzelnes Ergebnis der Startprüfung. Es sperrt den Start oder verlangt eine Bestätigung (ADR-0026). |
 | Beschäftigt              | `busy`              | Ablehnungsgrund: Die Maschine ist nicht bereit, sie tut gerade etwas anderes. |
 | Bereit                   | `activity: idle`    | Nichts bewegt sich, nichts steht aus, Betriebsart Manuell. Nur dann nimmt die Maschine neue Aufgaben an. |
 | DRO (Positionsanzeige)   | `dro`               | Digitale Anzeige der Achspositionen. |
@@ -39,6 +39,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Kommando                 | `command`           | UI→Service-Anfrage mit `id` und Antwort. |
 | Konfiguration            | `configuration`     | Hauptansicht mit Assistent + Expertenmodus. |
 | Kiosk                    | `kiosk`             | Vollbild-Bedienoberfläche am lokalen Maschinenrechner. |
+| Laufkopie                | `run_copy`          | Unveränderliche Kopie eines Programms, angelegt beim Laden. Nur sie öffnet LinuxCNC (ADR-0026). |
 | Laufordner               | `run_directory`     | Ordner eines Starts mit INI, HAL, Werkzeugtabelle und Ausgabe von LinuxCNC. |
 | Lebenszeichen            | `heartbeat`         | Wechselndes Signal des Maschinenprozesses, alle 20 ms, nur nach einem gelungenen Takt. |
 | Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
@@ -50,7 +51,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Not-Aus                  | `estop`             | Hardware-Notabschaltung; UI spiegelt nur den Zustand. |
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
 | Programm                 | `program`           | G-Code-Datei. |
-| Probelauf                | `dry_run`           | Bewusst gewählter Programmlauf mit angehobener Z-Bahn und gesperrter Spindel. |
+| Probelauf                | `dry_run`, `z_locked` | Bewusst gewählter Programmlauf mit festgehaltener Z-Achse und gesperrter Spindel. Bis LP-12 gesperrt. |
 | Protokoll                | `log`               | Aufzeichnung von Kommandos, Zustandswechseln, Meldungen und Störungen, eine Datei je Monat. |
 | Beobachten               | `observer`          | LAN-Rolle für Status- und Vorschauanzeige ohne Maschinenkommando. |
 | Referenzfahrt            | `homing`            | Achsen auf definierte Maschinenposition fahren. |
@@ -66,6 +67,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Veraltete Telemetrie      | `stale`             | Letzter bekannter Messwert nach ausgefallener Modbus-Abfrage; keine aktuelle Messung. |
 | Stopp-Leiter             | `stop_ladder`       | Reihenfolge der Maßnahmen beim Anhalten. Wirkt eine nicht, folgt von allein die nächste (ADR-0025). |
 | Tätigkeit                | `activity`          | Was die Maschine gerade tut, genau ein belegter Wert (ADR-0025). |
+| Startprüfung             | `program_check`     | Prüfung der Laufkopie gegen Verfahrweg, Werkzeuge und Nullpunkt. Ohne gültige Prüfung kein Start (ADR-0026). |
 | Status-Stream            | `status stream`     | Zyklischer Zustands-Push des Service (ADR-0002). |
 | Totmann                  | `deadman`           | Hält einen gehaltenen Jog an, wenn die Oberfläche ihn 0,5 s lang nicht erneuert (ADR-0025). |
 | Vorschub                 | `feed`              | Bearbeitungsgeschwindigkeit (G1/G2/G3). |

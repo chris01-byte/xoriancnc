@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -139,3 +140,97 @@ def test_two_machines_do_not_share_their_zero_points(memory: Path, tmp_path: Pat
     first, second = (ParameterFile(tmp_path / name / NAME, memory) for name in ("a", "b"))
 
     assert first.path != second.path
+
+
+# ---- Wann hat sich welcher Nullpunkt geändert? ---------------------------------------------------
+
+
+def _parameters(**changes: float) -> str:
+    """Eine Parameterdatei, wie LinuxCNC sie schreibt, mit einzelnen anderen Werten."""
+    values = {str(number): 0.0 for number in (*range(5161, 5170), *range(5210, 5400))}
+    values |= {name.removeprefix("p"): value for name, value in changes.items()}
+    return "".join(f"{number}\t{value:.6f}\n" for number, value in values.items())
+
+
+def test_the_time_of_a_new_zero_point_is_known(memory: Path, stored: Path, link: Path) -> None:
+    """Der Startdialog zeigt sie. G54 beginnt bei 5221, G55 bei 5241."""
+    stored.write_text(_parameters(), encoding="utf-8")
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    assert file.origin_changed_at("g54") is None
+    before, version = datetime.now(UTC), file.version
+
+    _linuxcnc_saves(link, _parameters(p5243=-12.5))
+    file.read()  # So wartet eine Startprüfung nicht auf den nächsten Blick in die Datei.
+
+    changed = file.origin_changed_at("g55")
+    assert changed is not None and before <= changed <= datetime.now(UTC)
+    assert file.origin_changed_at("g54") is None
+    assert file.version == version + 1
+    file.close()
+
+
+def test_g92_moves_every_zero_point(memory: Path, stored: Path, link: Path) -> None:
+    stored.write_text(_parameters(), encoding="utf-8")
+    file = ParameterFile(stored, memory)
+    file.open(link)
+
+    _linuxcnc_saves(link, _parameters(p5210=1.0, p5211=5.0))
+    file.read()
+
+    assert file.origin_changed_at("g54") is not None
+    assert file.origin_changed_at("g59.3") is not None
+    file.close()
+
+
+def test_a_file_that_is_only_written_again_changes_nothing(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """LinuxCNC schreibt sie bei jedem Wechsel der Betriebsart, auch ohne Änderung."""
+    stored.write_text(_parameters(p5221=1.0), encoding="utf-8")
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    version = file.version
+
+    # 5220 ist das aktive System. Das steht schon im Status.
+    _linuxcnc_saves(link, _parameters(p5221=1.0, p5220=2.0))
+    file.read()
+
+    assert file.version == version
+    # 5161 ist die Lage von G28. Eine Bahn kann das verschieben, einen Nullpunkt nicht.
+    _linuxcnc_saves(link, _parameters(p5221=1.0, p5220=2.0, p5161=9.0))
+    file.read()
+
+    assert file.version == version + 1
+    assert file.origin_changed_at("g54") is None
+    file.close()
+
+
+def test_changes_are_noticed_even_when_nobody_asks(memory: Path, stored: Path, link: Path) -> None:
+    """Danach lädt die Oberfläche die Vorschau neu."""
+    stored.write_text(_parameters(), encoding="utf-8")
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    version = file.version
+
+    _linuxcnc_saves(link, _parameters(p5383=3.0))
+
+    assert _soon(lambda: file.version == version + 1)
+    assert file.origin_changed_at("g59.3") is not None
+    file.close()
+
+
+def test_the_content_is_readable_before_and_after_linuxcnc_runs(
+    memory: Path, tmp_path: Path, link: Path
+) -> None:
+    """Auch ohne laufende Steuerung soll der Editor die Syntax prüfen können."""
+    stored = tmp_path / "new" / NAME
+    file = ParameterFile(stored, memory)
+    assert file.read() == b""
+
+    file.open(link)
+    _linuxcnc_saves(link, _parameters(p5221=1.0))
+    assert b"5221\t1.000000" in file.read()
+    file.close()
+
+    assert b"5221\t1.000000" in file.read()

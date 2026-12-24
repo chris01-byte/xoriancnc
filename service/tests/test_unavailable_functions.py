@@ -10,12 +10,17 @@ import pytest
 
 from api.schemas import ApiSchemaValidator
 from config.profile import MachineProfile, load_profile
-from core.commands import MachineCommandService
 from core.state_machine import UNAVAILABLE_FUNCTIONS, Activity
-from tests.fakes import FakeMachineControl, execute
+from tests.fakes import (
+    FakeMachineControl,
+    command_service,
+    execute,
+    start_program,
+    stored_programs,
+)
 
 LOCKED_COMMANDS: list[tuple[str, dict[str, object]]] = [
-    ("program.start", {"dry_run": True}),
+    ("program.start", {"check_id": "x", "mode": "z_locked", "confirmed": []}),
     ("probe.edge", {"axis": "x", "direction": "plus", "wcs": "g54"}),
     ("probe.corner", {"x_direction": "plus", "y_direction": "minus", "wcs": "g54"}),
     ("probe.bore", {"wcs": "g54"}),
@@ -40,7 +45,7 @@ def test_a_locked_command_never_reaches_the_machine(
     if activity in {"starting", "failed"}:
         control.control_state = activity  # type: ignore[assignment]
 
-    response = asyncio.run(execute(MachineCommandService(control, profile), action, params))
+    response = asyncio.run(execute(command_service(control, profile), action, params))
 
     assert response["reason"] == "not_available"
     assert control.requests == []
@@ -55,20 +60,21 @@ def test_the_contract_knows_no_other_way_to_probe() -> None:
     assert known == {action.removeprefix("probe.") for action, _ in LOCKED_COMMANDS[1:]} | {"abort"}
 
 
-def test_the_normal_program_start_is_not_affected(profile: MachineProfile) -> None:
+def test_the_normal_program_start_is_not_affected(profile: MachineProfile, tmp_path: Path) -> None:
     """Gesperrt ist nur der Probelauf, nicht der Programmlauf."""
-    control = FakeMachineControl(program_state="loaded")
-    service = MachineCommandService(control, profile)
+    control = FakeMachineControl()
+    service = command_service(control, profile, stored_programs(tmp_path, "part.ngc"))
+    asyncio.run(execute(service, "program.load", {"name": "part.ngc"}))
 
-    response = asyncio.run(execute(service, "program.start", {"dry_run": False}))
+    response = asyncio.run(start_program(service))
 
     assert response["status"] == "accepted"
-    assert control.names == ["program.start"]
+    assert control.names == ["program.load", "program.start"]
 
 
 def test_the_status_names_the_locked_functions(profile: MachineProfile) -> None:
     """Die Oberfläche erfährt die Sperre aus dem Status und muss sie nicht selbst kennen."""
-    snapshot = MachineCommandService(FakeMachineControl(), profile).snapshot()
+    snapshot = command_service(FakeMachineControl(), profile).snapshot()
 
     assert snapshot["unavailable_functions"] == ["dry_run", "probe"] == list(UNAVAILABLE_FUNCTIONS)
     access = {"role": "operator", "lan_enabled": False}

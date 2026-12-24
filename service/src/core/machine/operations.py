@@ -27,6 +27,7 @@ from core.machine.tool_change import ToolChange, ToolChanger
 from core.state_machine import (
     AXES,
     COORDINATE_SYSTEMS,
+    KEEPS_THE_CHECK_VALID,
     PROGRAM_START_CODES,
     SKIPS_OPTIONAL_BLOCKS,
     STOPPING_ACTIONS,
@@ -37,6 +38,7 @@ from core.state_machine import (
     RejectionReason,
     check_command,
 )
+from core.unsafe_code import first_unsafe_line
 
 # SAFETY: A command that waited while this process was stuck is no longer what the operator wants.
 COMMAND_EXPIRES_AFTER_SECONDS = 0.5
@@ -98,8 +100,10 @@ class _Program:
     """Das geladene Programm und was aus ihm geworden ist."""
 
     name: str
+    path: str
     state: ProgramState = "loaded"
     line: int | None = None
+    travelled_mm: float = 0.0
 
 
 @dataclass
@@ -132,6 +136,7 @@ class Operations:
         self._program: _Program | None = None
         self._run: ProgramRun | None = None
         self._single_block = False
+        self._revision = 0
         self._tidy_after = float("-inf")
         self._ending = False
         self._shut_down_complete = False
@@ -162,7 +167,7 @@ class Operations:
         for text in self._driver.observe(tool_change=self._tool_change.waiting):
             self._event("linuxcnc_message", "info", text)
         if self._run is not None:
-            self._run.observe(self._driver.now)
+            self._run.observe(self._driver.now, readings.commanded_position(self._driver.stat))
             if self._driver.errors:
                 self._run.interrupt("failed")
         if confirmed is not None:
@@ -222,9 +227,15 @@ class Operations:
         if reason is None and name == "mdi.execute":
             text = _why_unusable(message["params"]["line"])
             reason = "invalid_params" if text is not None else None
+        if reason is None and name == "program.start":
+            # SAFETY: Compared in the very tick that starts the program. Nothing can come between.
+            outdated = message["params"]["revision"] != self._revision
+            reason = "check_outdated" if outdated else None
         if reason is not None:
             self._respond(command_id, reason, text)
             return
+        if name not in KEEPS_THE_CHECK_VALID:
+            self._revision += 1
         try:
             self._start(name, message["params"], command_id, sent_at)
         except self._driver.linuxcnc.error as error:
@@ -242,11 +253,14 @@ class Operations:
         return {
             **readings.machine_document(self._driver.linuxcnc, self._driver.stat),
             "homed": self._homed(),
+            "revision": self._revision,
             "program": {
                 "state": program.state if program is not None else "none",
                 "name": program.name if program is not None else None,
+                "path": program.path if program is not None else None,
                 "line": run.line if run is not None else program.line if program else None,
                 "single_block": self._single_block,
+                "travelled_mm": (run or program).travelled_mm if program is not None else 0.0,
             },
             "tool_change": self._tool_change.document(),
         }
@@ -543,12 +557,16 @@ class Operations:
             1.0,
             "LinuxCNC hat das Programm nicht geöffnet.",
         )
-        self._program = _Program(name)
+        self._program = _Program(name, path)
 
     def _start_program(self) -> Steps:
         driver, program = self._driver, self._program
         if program is None:
             raise OperationError("Es ist kein Programm geladen.", "program_not_loaded")
+        if driver.stat.file != program.path:
+            # SAFETY: Only this process loads programs. Should another interface of LinuxCNC have
+            # done it, nobody has checked what would run now.
+            raise OperationError("LinuxCNC hat eine andere Datei geöffnet. Bitte neu laden.")
         driver.send("set_block_delete", SKIPS_OPTIONAL_BLOCKS)
         yield
         yield from self._issue(PROGRAM_START_CODES)
@@ -684,6 +702,7 @@ class Operations:
             return
         self._run = None
         program.state, program.line = run.outcome, run.line
+        program.travelled_mm = run.travelled_mm
         severity, text = _OUTCOMES[run.outcome]
         where = f" in Zeile {run.line}" if run.line is not None else ""
         self._event(
@@ -766,7 +785,8 @@ def _why_unusable(line: str) -> str | None:
     code = re.sub(r"\([^)]*\)|;.*|\s", "", line)
     if re.search(r"M0*99(\.0*)?(?![.\d])", code, re.IGNORECASE):
         return "M99 gibt es nur im Programm."
-    return None
+    unsafe = first_unsafe_line(line)
+    return f"Diese Zeile ist gesperrt. {unsafe[1]}" if unsafe is not None else None
 
 
 def _signed(direction: str, value: float) -> float:

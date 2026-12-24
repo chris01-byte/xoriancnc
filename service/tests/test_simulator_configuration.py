@@ -9,7 +9,11 @@ from pathlib import Path
 import pytest
 
 from config.profile import load_profile
-from core.configuration import generate_mesa_configuration, generate_simulator_configuration
+from core.configuration import (
+    LIMIT_MARGIN_MM,
+    generate_mesa_configuration,
+    generate_simulator_configuration,
+)
 from core.simulator import SimulatorRuntime
 
 # Abschnitte und Einträge aus sim/axis/axis_mm.ini, der Vorlage im Paket von LinuxCNC 2.9.4.
@@ -100,8 +104,10 @@ def test_ini_carries_travel_and_homing_direction_of_every_axis(
     for index, name in enumerate(("x", "y", "z")):
         axis = profile.axes[name]
         for section in (f"AXIS_{name.upper()}", f"JOINT_{index}"):
-            assert ini.getfloat(section, "MIN_LIMIT") == axis.travel_min_mm
-            assert ini.getfloat(section, "MAX_LIMIT") == axis.travel_max_mm
+            # Mit etwas Luft, sonst scheiterte G53 G0 Z0 an der Rundung (B-76).
+            assert ini.getfloat(section, "MIN_LIMIT") == axis.travel_min_mm - LIMIT_MARGIN_MM
+            assert ini.getfloat(section, "MAX_LIMIT") == axis.travel_max_mm + LIMIT_MARGIN_MM
+            assert 1e-9 < LIMIT_MARGIN_MM <= 0.001
         search_velocity = ini.getfloat(f"JOINT_{index}", "HOME_SEARCH_VEL")
         expected = axis.homing.velocity_mm_min / 60.0
         assert search_velocity == pytest.approx(

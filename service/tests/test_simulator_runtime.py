@@ -15,6 +15,7 @@ import pytest
 from config.profile import load_profile
 from core.errors import SimulatorRuntimeError
 from core.machine.control import Answer, Control, ControlUnavailableError
+from core.preview.job import ToolData
 from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
 from tests.machine_bench import Bench
@@ -83,18 +84,21 @@ def runtime(repository_root: Path, tmp_path: Path, control: ReadyControl) -> Sim
 def test_the_service_never_talks_to_linuxcnc_itself() -> None:
     """# SAFETY: Zwei Sender überholen sich, und nur einer trägt Totmann und Lebenszeichen.
 
-    Die Vorschau braucht bis LP-4 die Werkzeugdaten von LinuxCNC. Sie sendet nichts.
+    Auch die Vorschau berührt das laufende LinuxCNC nicht (ADR-0026).
     """
     source = Path(__file__).resolve().parents[1] / "src"
     users = {
         str(path.relative_to(source))
         for path in source.rglob("*.py")
         if any(
-            line.startswith(("import linuxcnc", "from linuxcnc")) or 'er("linuxcnc")' in line
+            line.startswith(("import linuxcnc", "from linuxcnc")) or '("linuxcnc")' in line
             for line in map(str.strip, path.read_text(encoding="utf-8").splitlines())
         )
     }
-    assert users == {"core/machine/__main__.py", "core/preview.py"}
+    assert users == {"core/machine/__main__.py", "core/simulator.py"}
+    simulator = (source / "core" / "simulator.py").read_text(encoding="utf-8")
+    # Der Laufzeitadapter fragt nur, ob es das Modul und das Programm überhaupt gibt.
+    assert simulator.count('("linuxcnc")') == simulator.count('find_spec("linuxcnc")') + 1
     waiting = [
         path
         for path in source.rglob("*.py")
@@ -136,7 +140,9 @@ def test_without_a_control_nothing_old_is_shown(
     assert snapshot["release"]["granted"] is False  # type: ignore[index]
     assert runtime.read_state().activity == state
     assert runtime.tool_change is None
-    for call in (runtime.position, runtime.preview_context, lambda: runtime.request("x", {})):
+    assert runtime.machine is None
+    assert runtime.basis().state.activity == state
+    for call in (runtime.position, lambda: runtime.request("x", {})):
         with pytest.raises(ControlUnavailableError):
             call()
 
@@ -239,31 +245,80 @@ def test_the_tool_table_is_written_where_linuxcnc_reads_it(
     assert "T7" in line and "P3" in line and "81.5" in line
 
 
-def test_the_preview_gets_the_current_context_without_double_offsets(
-    runtime: SimulatorRuntime, tmp_path: Path
-) -> None:
-    """Nullpunkte und Werkzeuglängen liest der Vorschauinterpreter selbst aus den Dateien."""
-    context = runtime.preview_context()
-
-    assert context.active_wcs == "g55"
-    # Dieselbe Datei, die auch LinuxCNC benutzt.
-    assert context.parameter_file == runtime._parameters.path
-    assert context.wcs_offset_mm == (0.0, 0.0, 0.0)
-    assert context.tool_length_offset_mm == (0.0, 0.0, 0.0)
-    assert len(context.tool_table) == 1
-
-
-def test_during_a_program_the_preview_keeps_its_beginning(
+def test_the_basis_of_a_start_check_comes_from_one_status(
     runtime: SimulatorRuntime, control: ReadyControl
 ) -> None:
-    """Mitten im Lauf gelten schon andere Nullpunkte und Werkzeuge als am Programmanfang."""
-    before = runtime.preview_context()
-    runtime.request("program.start", {})
+    """# SAFETY: Lage, Nullpunkt und Zähler aus zwei Lagen gemischt ließen einen Start durch."""
     machine = control.last["machine"]
-    machine["program"]["state"] = "active"  # type: ignore[index]
-    machine["active_wcs"] = "g57"  # type: ignore[index]
+    machine["revision"] = 7  # type: ignore[index]
+    reads: list[None] = []
 
-    assert runtime.preview_context() == before
+    class Counted(type(control)):  # type: ignore[misc]
+        @property
+        def status(self) -> Mapping[str, object] | None:
+            reads.append(None)
+            return super().status
 
-    machine["program"]["state"] = "finished"  # type: ignore[index]
-    assert runtime.preview_context().active_wcs == "g57"
+    control.__class__ = Counted
+
+    basis = runtime.basis()
+
+    assert len(reads) == 1
+    assert (basis.state.activity, basis.revision) == ("idle", 7)
+    assert (basis.start.wcs, basis.origin.wcs) == ("g55", "g55")
+    assert basis.start.position_mm[0] == 42.0
+    assert basis.overrides["feed"] == 100.0
+    assert list(basis.tools) == [1]
+
+
+def test_the_basis_reads_files_only_after_the_status(
+    runtime: SimulatorRuntime, control: ReadyControl, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Umgekehrt gehörte der alte Nullpunkt zum neuen Zähler. Der Start ginge durch."""
+    order: list[str] = []
+    parameters = runtime._parameters
+    status = runtime._status
+
+    def read_status() -> Mapping[str, object] | None:
+        order.append("status")
+        return status()
+
+    def read_parameters() -> bytes:
+        order.append("parameters")
+        return b"5221 1.0\n"
+
+    monkeypatch.setattr(runtime, "_status", read_status)
+    monkeypatch.setattr(parameters, "read", read_parameters)
+
+    assert runtime.basis().parameters == b"5221 1.0\n"
+    assert order == ["status", "parameters"]
+
+
+def test_the_basis_holds_the_table_linuxcnc_has(runtime: SimulatorRuntime, tmp_path: Path) -> None:
+    """Auf der Platte gilt eine neue Tabelle erst, nachdem LinuxCNC sie geladen hat."""
+    tool = {"tool": 7, "pocket": 3, "type": "drill", "length_mm": 81.5, "diameter_mm": 4.0}
+    runtime.write_tool_table(ToolTableStore(tmp_path / "other").replace([{**tool, "comment": ""}]))
+
+    assert list(runtime.basis().tools) == [7]
+    generated = runtime.generated_configuration
+    assert generated is not None
+    # So schreibt LinuxCNC sie nach „G10 L1 P7 Z33.25" zurück.
+    generated.tool_table_path.write_bytes(
+        b"T7   P3   X+1.500000 D+4.000000 Z+33.250000 ; Fr\xc3\xa4ser, T9 Z1\n"
+        b"T12  P1   Z-2.000000 ; \xc3\n"
+    )
+    assert runtime.basis().tools == {
+        7: ToolData(7, 33.25, 4.0, 1.5),
+        12: ToolData(12, -2.0, 0.0),
+    }
+
+
+def test_run_copies_lie_where_linuxcnc_keeps_its_parameters(
+    runtime: SimulatorRuntime, tmp_path: Path
+) -> None:
+    """Im Arbeitsspeicher: Eine stockende Platte hielte sonst die Maschine an."""
+    copy = runtime.run_copies.create("part.ngc", b"M2\n", tmp_path / "part.ngc")
+
+    assert copy.path.is_relative_to(runtime._parameters.path.parent)
+    runtime.run_copies.keep_only(None)
+    assert not copy.path.exists()

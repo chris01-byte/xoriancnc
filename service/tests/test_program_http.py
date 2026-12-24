@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 from aiohttp import ClientSession
@@ -10,8 +11,7 @@ from yarl import URL
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
-from core.commands import ProgramWriteBlockedError
-from core.preview import PreviewError
+from core.preview.job import PreviewError
 from core.program_store import ProgramStore
 from tests.fakes import FakeService
 
@@ -38,9 +38,19 @@ def test_preview_syntax_error_is_a_contract_error_with_its_source_line(tmp_path:
     asyncio.run(_preview_syntax_error(tmp_path))
 
 
-def test_program_save_reloads_loaded_file_and_rejects_running_file(tmp_path: Path) -> None:
-    """M11: Die HTTP-Grenze setzt die Dateisperre auch ohne Browser durch."""
-    asyncio.run(_program_save_guard(tmp_path))
+def test_a_preview_that_gave_up_is_no_server_error(tmp_path: Path) -> None:
+    """Ein Endlosprogramm ist erlaubt. Es hat nur keine Vorschau."""
+    asyncio.run(_preview_limit(tmp_path))
+
+
+def test_a_draft_is_checked_without_being_saved(tmp_path: Path) -> None:
+    """Der Editor überschrieb zum Prüfen das gespeicherte Programm."""
+    asyncio.run(_draft(tmp_path))
+
+
+def test_the_loaded_program_has_its_own_text_and_preview(tmp_path: Path) -> None:
+    """Die gespeicherte Datei darf inzwischen anders aussehen oder fehlen (B-36)."""
+    asyncio.run(_loaded_program(tmp_path))
 
 
 async def _program_lifecycle(tmp_path: Path) -> None:
@@ -83,6 +93,11 @@ async def _program_lifecycle(tmp_path: Path) -> None:
             validator.validate_preview(preview_document)
             assert preview_document["program"] == "nut.ngc"
             assert preview_document["max_deviation_mm"] == 25.0
+
+            assert preview.headers["Cache-Control"] == "no-store"
+            for wrong in ("0", "nan", "abc", "0.05&dry_run=true"):
+                refused = await session.get(f"{base_url}/nut.ngc/preview?max_deviation_mm={wrong}")
+                assert refused.status == 400
 
             deleted = await session.delete(f"{base_url}/nut.ngc")
             assert deleted.status == 204
@@ -140,150 +155,156 @@ async def _path_escape_and_missing_program(tmp_path: Path) -> None:
 
 
 async def _preview_syntax_error(tmp_path: Path) -> None:
+    programs = _Programs(tmp_path)
+    programs.failure = PreviewError("Unbekannter G-Code.", line=2)
+    status, document = await _ask_for_preview(tmp_path, programs)
+
+    assert status == 422
+    assert document == {
+        "error": "program_invalid",
+        "reason": "program_invalid",
+        "message": "Unbekannter G-Code.",
+        "line": 2,
+    }
+
+
+async def _preview_limit(tmp_path: Path) -> None:
+    programs = _Programs(tmp_path)
+    programs.failure = PreviewError("Das Programm ist endlos.", reason="preview_limit")
+    status, document = await _ask_for_preview(tmp_path, programs)
+
+    assert (status, document["reason"]) == (422, "preview_limit")
+
+
+async def _ask_for_preview(tmp_path: Path, programs: _Programs) -> tuple[int, dict[str, object]]:
     validator = ApiSchemaValidator()
-    store = ProgramStore(tmp_path / "programs")
-    store.put("invalid.ngc", "G21\nG999\n")
-
-    def invalid_preview(
-        name: str, path: Path, *, dry_run: bool, max_deviation_mm: float
-    ) -> dict[str, object]:
-        assert name == "invalid.ngc"
-        assert path.is_file()
-        assert dry_run is False
-        assert max_deviation_mm > 0
-        raise PreviewError("Unbekannter G-Code.", line=2)
-
-    server = StatusWebSocketServer(
-        FakeService(),
-        validator,
-        program_store=store,
-        preview_provider=invalid_preview,
-        host="127.0.0.1",
-        port=0,
-    )
+    server = _server(tmp_path, validator, programs)
     await server.start()
     try:
-        url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs/invalid.ngc/preview"
+        url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs/part.ngc/preview"
         async with ClientSession() as session:
             response = await session.get(url)
-            assert response.status == 422
             document = await response.json()
             validator.validate_http_error(document)
-            assert document == {
-                "error": "program_invalid",
-                "reason": "program_invalid",
-                "message": "Unbekannter G-Code.",
-                "line": 2,
-            }
+            return response.status, document
     finally:
         await server.close()
 
 
-async def _program_save_guard(tmp_path: Path) -> None:
+async def _draft(tmp_path: Path) -> None:
     validator = ApiSchemaValidator()
-    handler = _ProgramHandler()
-    server = StatusWebSocketServer(
-        FakeService(),
-        validator,
-        command_handler=handler,
-        program_store=ProgramStore(tmp_path / "programs"),
-        preview_provider=_preview_document,
-        host="127.0.0.1",
-        port=0,
-    )
+    programs = _Programs(tmp_path)
+    server = _server(tmp_path, validator, programs)
     await server.start()
     try:
         base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs"
+        headers = {"content-type": "text/plain; charset=utf-8"}
         async with ClientSession() as session:
-            reloaded = await session.put(
-                f"{base_url}/loaded.ngc",
-                data=b"G21\nM2\n",
-                headers={"content-type": "text/plain; charset=utf-8"},
-            )
-            assert reloaded.status == 201
-            document = await reloaded.json()
-            validator.validate_program_upload(document)
-            assert document["reloaded"] is True
-            assert handler.saved == ["loaded.ngc"]
+            saved = await session.put(f"{base_url}/part.ngc", data=b"M2\n", headers=headers)
+            assert saved.status == 201
+            url = f"{base_url}/part.ngc/preview"
+            answer = await session.post(url, data="G0 X1 (für später)\n".encode(), headers=headers)
+            validator.validate_preview(await answer.json())
+            assert programs.drafts == [("part.ngc", "G0 X1 (für später)\n")]
+            assert await (await session.get(f"{base_url}/part.ngc")).text() == "M2\n"
+            assert programs.changed == ["part.ngc"]
 
-            handler.blocked = True
-            blocked = await session.put(
-                f"{base_url}/loaded.ngc",
-                data=b"G21\nG0 X12\nM2\n",
-                headers={"content-type": "text/plain; charset=utf-8"},
-            )
-            assert blocked.status == 409
-            error = await blocked.json()
-            validator.validate_http_error(error)
-            assert error["reason"] == "busy"
+            for wrong in ({"data": b"\xff"}, {"data": b"x" * (1024 * 1024 + 1)}, {"json": {}}):
+                options = wrong if "json" in wrong else {**wrong, "headers": headers}
+                refused = await session.post(url, **options)
+                assert refused.status == 400
+                validator.validate_http_error(await refused.json())
     finally:
         await server.close()
 
 
-def _server(tmp_path: Path, validator: ApiSchemaValidator) -> StatusWebSocketServer:
+async def _loaded_program(tmp_path: Path) -> None:
+    validator = ApiSchemaValidator()
+    programs = _Programs(tmp_path)
+    server = _server(tmp_path, validator, programs)
+    await server.start()
+    try:
+        base_url = f"http://127.0.0.1:{server.bound_port}/api/v1"
+        async with ClientSession() as session:
+            missing = await session.get(f"{base_url}/loaded-program")
+            assert missing.status == 404
+            validator.validate_http_error(await missing.json())
+
+            programs.loaded = b"G21\nM2\n"
+            text = await session.get(f"{base_url}/loaded-program")
+            assert (text.content_type, await text.read()) == ("text/plain", programs.loaded)
+            preview = await session.get(f"{base_url}/loaded-program/preview")
+            validator.validate_preview(await preview.json())
+
+            for request in (session.put, session.delete):
+                answer = await request(
+                    f"{base_url}/programs/part.ngc",
+                    data=b"G21\nG0 X12\nM2\n",
+                    headers={"content-type": "text/plain; charset=utf-8"},
+                )
+                assert answer.status in {201, 204}
+            assert programs.changed == ["part.ngc", "part.ngc"]
+            assert await (await session.get(f"{base_url}/loaded-program")).read() == programs.loaded
+    finally:
+        await server.close()
+
+
+def _server(
+    tmp_path: Path, validator: ApiSchemaValidator, programs: _Programs | None = None
+) -> StatusWebSocketServer:
     return StatusWebSocketServer(
         FakeService(),
         validator,
         program_store=ProgramStore(tmp_path / "programs"),
-        preview_provider=_preview_document,
+        program_service=programs or _Programs(tmp_path),
         host="127.0.0.1",
         port=0,
     )
 
 
-def _preview_document(
-    name: str, path: Path, *, dry_run: bool, max_deviation_mm: float
-) -> dict[str, object]:
-    """Testdouble: Die HTTP-Schicht bekommt bereits vom Service berechnete Geometrie."""
-    assert path.name == name
-    assert path.is_file()
-    assert isinstance(dry_run, bool)
-    return {
-        "v": 1,
-        "program": name,
-        "units": "mm",
-        "generated_at": "2026-07-10T12:00:00Z",
-        "max_deviation_mm": max_deviation_mm,
-        "bounds": {"min": [0.0, 0.0, -1.0], "max": [1.0, 2.0, 0.0]},
-        "stats": {
-            "length_feed_mm": 2.0,
-            "length_rapid_mm": 1.0,
-            "estimated_seconds": None,
-            "path_count": 1,
-        },
-        "tools": [],
-        "paths": [
-            {"motion": "feed", "line": 2, "tool": 0, "points": [0.0, 0.0, 0.0, 1.0, 2.0, -1.0]}
-        ],
-    }
+class _Programs:
+    """Testdouble: Die HTTP-Schicht bekommt vom Vorschaudienst fertige Dateien."""
 
+    def __init__(self, directory: Path) -> None:
+        self._document = directory / "preview.json"
+        self.loaded: bytes | None = None
+        self.failure: PreviewError | None = None
+        self.changed: list[str] = []
+        self.drafts: list[tuple[str, str]] = []
 
-class _ProgramHandler:
-    """Kleines HTTP-Doppel für die beiden M11-Dateiübergänge."""
+    def loaded_program(self) -> bytes | None:
+        return self.loaded
 
-    def __init__(self) -> None:
-        self.blocked = False
-        self.saved: list[str] = []
+    def program_source_changed(self, name: str) -> None:
+        self.changed.append(name)
 
-    def ensure_program_write_allowed(self, name: str) -> None:
-        if self.blocked:
-            raise ProgramWriteBlockedError(f"{name} is running")
+    async def loaded_program_preview(self) -> Path:
+        return await self.stored_program_preview("loaded.ngc", 0.05)
 
-    async def program_file_saved(self, name: str) -> bool:
-        self.saved.append(name)
-        return True
+    async def draft_preview(self, name: str, text: str, max_deviation_mm: float) -> Path:
+        self.drafts.append((name, text))
+        return await self.stored_program_preview(name, max_deviation_mm)
 
-    async def execute(
-        self, command: object, client_id: str, arrived_at: float
-    ) -> dict[str, object]:
-        del command, client_id, arrived_at
-        return {"v": 1, "type": "command.response", "id": "x", "status": "accepted"}
-
-    async def client_disconnected(self, client_id: str) -> None:
-        del client_id
-
-    async def close(self) -> None:
-        return None
-
-    def drain_events(self) -> list[dict[str, object]]:
-        return []
+    async def stored_program_preview(self, name: str, max_deviation_mm: float) -> Path:
+        if self.failure is not None:
+            raise self.failure
+        document = {
+            "v": 1,
+            "program": name,
+            "units": "mm",
+            "generated_at": "2026-07-10T12:00:00Z",
+            "max_deviation_mm": max_deviation_mm,
+            "bounds": {"min": [0.0, 0.0, -1.0], "max": [1.0, 2.0, 0.0]},
+            "stats": {
+                "length_feed_mm": 2.0,
+                "length_rapid_mm": 1.0,
+                "estimated_seconds": None,
+                "path_count": 1,
+            },
+            "tools": [],
+            "paths": [
+                {"motion": "feed", "line": 2, "tool": 0, "points": [0.0, 0.0, 0.0, 1.0, 2.0, -1.0]}
+            ],
+        }
+        self._document.write_text(json.dumps(document), encoding="utf-8")
+        return self._document

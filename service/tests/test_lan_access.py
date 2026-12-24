@@ -21,9 +21,8 @@ from api.access import (
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
-from core.commands import MachineCommandService
 from core.program_store import ProgramStore
-from tests.fakes import FakeMachineControl
+from tests.fakes import FakeMachineControl, command_service
 
 
 def test_wrong_pin_is_delayed_more_after_each_attempt() -> None:
@@ -75,7 +74,7 @@ async def _observer_and_localhost_round_trip(repository_root: Path, tmp_path: Pa
     policy = LanAccessPolicy(LanAccessConfig(make_pin_hash("1234")))
     profile = load_profile(repository_root / "profiles" / "sim.toml")
     remote_server = StatusWebSocketServer(
-        MachineCommandService(FakeMachineControl(), profile),
+        command_service(FakeMachineControl(), profile),
         ApiSchemaValidator(),
         access_policy=policy,
         peer_resolver=lambda _request: "192.0.2.7",
@@ -123,6 +122,16 @@ async def _observer_and_localhost_round_trip(repository_root: Path, tmp_path: Pa
                 denied_document = await denied_http.json()
                 ApiSchemaValidator().validate_http_error(denied_document)
                 assert denied_document["reason"] == "forbidden"
+                # Auch einen Entwurf rechnen lassen darf nur, wer bedient.
+                draft = await http.post(
+                    f"{base_url}/observer.ngc/preview",
+                    data=b"G21\nM2\n",
+                    headers={
+                        "X-Xorian-Access": token,
+                        "content-type": "text/plain; charset=utf-8",
+                    },
+                )
+                assert draft.status == 403
             await websocket.send(
                 json.dumps(
                     {
@@ -141,7 +150,7 @@ async def _observer_and_localhost_round_trip(repository_root: Path, tmp_path: Pa
         await remote_server.close()
 
     localhost_server = StatusWebSocketServer(
-        MachineCommandService(FakeMachineControl(), profile),
+        command_service(FakeMachineControl(), profile),
         ApiSchemaValidator(),
         access_policy=policy,
         host="127.0.0.1",

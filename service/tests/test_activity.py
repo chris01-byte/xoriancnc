@@ -207,10 +207,19 @@ def test_the_first_reason_for_the_end_counts() -> None:
 def test_a_machine_without_power_never_finishes_a_program() -> None:
     """Ein halbfertiges Teil galt früher als fertig (B-28)."""
     run = ProgramRun()
-    run.observe(replace(IDLE, line=7))
-    run.observe(replace(IDLE, power="estop", line=0))
+    run.observe(replace(IDLE, line=7), (0.0, 0.0, 0.0))
+    run.observe(replace(IDLE, power="estop", line=0), (0.0, 0.0, 0.0))
 
     assert (run.outcome, run.line) == ("failed", 7)
+
+
+def test_a_run_counts_its_way_from_where_it_begins() -> None:
+    """Daran erkennt der Service, im wievielten Durchlauf einer Schleife es ist (B-62)."""
+    run = ProgramRun()
+    for position in ((50.0, 0.0, -5.0), (53.0, 4.0, -5.0), (53.0, 4.0, -5.0), (50.0, 0.0, -5.0)):
+        run.observe(IDLE, position)
+
+    assert run.travelled_mm == pytest.approx(10.0)
 
 
 # ---- Handgriffe ----------------------------------------------------------------------------------

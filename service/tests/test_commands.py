@@ -12,7 +12,15 @@ from config.profile import MachineProfile, load_profile
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
 from core.state_machine import COMMAND_RULES, STOPPING_ACTIONS
-from tests.fakes import FakeMachineControl, execute, process_event, stored_program
+from tests.fakes import (
+    FakeMachineControl,
+    command_service,
+    execute,
+    process_event,
+    start_params,
+    start_program,
+    stored_programs,
+)
 
 JOG = {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}
 STEP = {**JOG, "distance_mm": 10.0}
@@ -47,7 +55,6 @@ def profile(repository_root: Path) -> MachineProfile:
             "override.set",
             {"target": "feed", "value": 90.0},
         ),
-        ("idle", "program.start", {"dry_run": False}, "program.start", {}),
         ("program", "program.pause", {}, "program.pause", {}),
         ("program_paused", "program.resume", {}, "program.resume", {}),
         ("program", "program.stop", {}, "program.stop", {}),
@@ -71,7 +78,7 @@ def test_a_permitted_command_reaches_the_machine_process(
 ) -> None:
     control = FakeMachineControl(activity, program_state="loaded")  # type: ignore[arg-type]
 
-    response = asyncio.run(execute(MachineCommandService(control, profile), action, params))
+    response = asyncio.run(execute(command_service(control, profile), action, params))
 
     assert response["status"] == "accepted"
     assert control.requests == [(name, passed_on)]
@@ -89,7 +96,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
     "override.set": {"target": "feed", "value": 90.0},
     "program.load": {"name": "part.ngc"},
     "program.set_single_block": {"enabled": True},
-    "program.start": {"dry_run": False},
+    "program.start": {"check_id": "x", "mode": "normal", "confirmed": []},
     "event.ack": {"event_id": "x"},
     "tool.table.update": {"tools": []},
 }
@@ -104,16 +111,17 @@ def test_a_forbidden_command_is_refused_before_it_is_sent(
 ) -> None:
     control = FakeMachineControl("off", homed=False)
 
-    response = asyncio.run(
-        execute(MachineCommandService(control, profile), action, EXAMPLES.get(action))
-    )
+    response = asyncio.run(execute(command_service(control, profile), action, EXAMPLES.get(action)))
 
     assert response["reason"] == "not_enabled"
     assert control.requests == []
 
 
-# Für die beiden Übrigen siehe test_tool_table.py.
-@pytest.mark.parametrize("action", sorted(set(COMMAND_RULES) - {"event.ack", "tool.table.update"}))
+# Für zwei der Übrigen siehe test_tool_table.py. program.check erreicht die Maschine nie.
+@pytest.mark.parametrize(
+    "action",
+    sorted(set(COMMAND_RULES) - {"event.ack", "tool.table.update", "program.check"}),
+)
 def test_a_refusal_of_the_machine_process_reaches_the_operator(
     profile: MachineProfile, tmp_path: Path, action: str
 ) -> None:
@@ -123,13 +131,18 @@ def test_a_refusal_of_the_machine_process_reaches_the_operator(
         "program.pause": "program",
         "program.resume": "program_paused",
     }.get(action, "idle")
-    control = FakeMachineControl(activity, program_state="loaded")  # type: ignore[arg-type]
-    service = MachineCommandService(control, profile, stored_program(tmp_path, "part.ngc"))
+    control = FakeMachineControl()
+    service = command_service(control, profile, stored_programs(tmp_path, "part.ngc"))
+    asyncio.run(execute(service, "program.load", {"name": "part.ngc"}))
+    params = EXAMPLES.get(action)
+    if action == "program.start":
+        params = start_params(asyncio.run(execute(service, "program.check")))
+    control.activity = activity  # type: ignore[assignment]
     refusal = Answer("not_executed", "LinuxCNC meldet: Probe")
     for name in (action, "program.stop" if action == "probe.abort" else action):
         control.answers[name] = refusal
 
-    response = asyncio.run(execute(service, action, EXAMPLES.get(action)))
+    response = asyncio.run(execute(service, action, params))
 
     assert (response["reason"], response["message"]) == ("not_executed", "LinuxCNC meldet: Probe")
 
@@ -139,7 +152,7 @@ def test_a_reason_without_text_gets_the_usual_one(profile: MachineProfile) -> No
     control.answers["mdi.execute"] = Answer("busy")
 
     response = asyncio.run(
-        execute(MachineCommandService(control, profile), "mdi.execute", {"line": "G0 X1"})
+        execute(command_service(control, profile), "mdi.execute", {"line": "G0 X1"})
     )
 
     assert (response["reason"], response["message"]) == ("busy", "Die Maschine ist beschäftigt.")
@@ -151,9 +164,7 @@ def test_stopping_asks_for_no_state(profile: MachineProfile, action: str) -> Non
     control = FakeMachineControl("program")
     control.unreadable = True
 
-    response = asyncio.run(
-        execute(MachineCommandService(control, profile), action, EXAMPLES.get(action))
-    )
+    response = asyncio.run(execute(command_service(control, profile), action, EXAMPLES.get(action)))
 
     assert response["status"] == "accepted"
     assert len(control.requests) == 1
@@ -167,9 +178,7 @@ def test_a_command_to_a_failed_control_is_never_accepted(
     control = FakeMachineControl()
     control.fail("milltask hat sich beendet.")
 
-    response = asyncio.run(
-        execute(MachineCommandService(control, profile), action, EXAMPLES.get(action))
-    )
+    response = asyncio.run(execute(command_service(control, profile), action, EXAMPLES.get(action)))
 
     assert response["reason"] == "control_failed"
     assert str(response["message"]).startswith("milltask hat sich beendet. ")
@@ -182,7 +191,7 @@ def test_a_failure_while_waiting_for_the_answer_is_no_success(profile: MachinePr
     control.answers["mdi.execute"] = ControlUnavailableError("Die Steuerung ist ausgefallen.")
 
     response = asyncio.run(
-        execute(MachineCommandService(control, profile), "mdi.execute", {"line": "G0 X1"})
+        execute(command_service(control, profile), "mdi.execute", {"line": "G0 X1"})
     )
 
     assert response["reason"] == "control_failed"
@@ -195,7 +204,7 @@ def test_an_answer_that_never_comes_is_no_success(
     control = FakeMachineControl()
     control.silent = {"program.stop"}
 
-    response = asyncio.run(execute(MachineCommandService(control, profile), "program.stop"))
+    response = asyncio.run(execute(command_service(control, profile), "program.stop"))
 
     assert response["reason"] == "control_failed"
 
@@ -215,7 +224,11 @@ def test_an_answer_that_never_comes_is_no_success(
         ("mdi.execute", {"line": ""}),
         ("override.set", {"target": "rapid", "value": 101}),
         ("program.load", {}),
-        ("program.start", {}),
+        ("program.check", {"unexpected": True}),
+        ("program.start", {"dry_run": False}),
+        ("program.start", {"check_id": "x", "mode": "normal"}),
+        ("program.start", {"check_id": "x", "mode": "fast", "confirmed": []}),
+        ("program.start", {"check_id": "x", "mode": "normal", "confirmed": ["anything"]}),
         ("program.pause", {"unexpected": True}),
         ("program.resume", {"unexpected": True}),
         ("program.stop", {"unexpected": True}),
@@ -247,7 +260,7 @@ def test_a_jog_beyond_the_limits_of_the_profile_is_refused(
     """# SAFETY: 395 + 10 mm liegt hinter dem Ende, 3001 mm/min ist zu schnell."""
     control = FakeMachineControl(x=395.0)
 
-    response = asyncio.run(execute(MachineCommandService(control, profile), action, params))
+    response = asyncio.run(execute(command_service(control, profile), action, params))
 
     assert response["reason"] == "limit_violation"
     assert control.requests == []
@@ -261,16 +274,30 @@ def test_at_the_end_of_travel_only_the_way_back_is_open(
     outward = {**JOG, "direction": direction}
     inward = {**JOG, "direction": "minus" if direction == "plus" else "plus"}
     control = FakeMachineControl(x=x)
-    service = MachineCommandService(control, profile)
+    service = command_service(control, profile)
 
     assert asyncio.run(execute(service, "jog.start", outward))["reason"] == "limit_violation"
     assert asyncio.run(execute(service, "jog.start", inward))["status"] == "accepted"
 
 
+def test_a_step_right_to_the_end_of_travel_does_not_fail_by_rounding(
+    profile: MachineProfile,
+) -> None:
+    """399,7 und 0,1 dreimal ergeben als Gleitkommazahl etwas mehr als 400."""
+    control = FakeMachineControl(x=399.7 + 0.1 + 0.1)
+    assert control.positions["x"] + 0.1 > 400.0
+
+    response = asyncio.run(
+        execute(command_service(control, profile), "jog.increment", {**STEP, "distance_mm": 0.1})
+    )
+
+    assert response["status"] == "accepted"
+
+
 def test_every_connection_owns_its_jogs(profile: MachineProfile) -> None:
     """# SAFETY: Sonst hinge der Totmann am falschen Bediener."""
     control = FakeMachineControl()
-    service = MachineCommandService(control, profile)
+    service = command_service(control, profile)
 
     async def two_clients() -> None:
         await execute(service, "jog.start", JOG, client="a")
@@ -295,7 +322,7 @@ def test_a_lost_connection_never_raises(profile: MachineProfile, trouble: str) -
     else:
         control.fail()
 
-    asyncio.run(MachineCommandService(control, profile).client_disconnected("a"))
+    asyncio.run(command_service(control, profile).client_disconnected("a"))
 
 
 # ---- Programm ------------------------------------------------------------------------------------
@@ -303,14 +330,12 @@ def test_a_lost_connection_never_raises(profile: MachineProfile, trouble: str) -
 
 def test_a_program_from_loading_to_its_end(profile: MachineProfile, tmp_path: Path) -> None:
     control = FakeMachineControl()
-    service = MachineCommandService(control, profile, stored_program(tmp_path, "nut.ngc"))
+    service = command_service(control, profile, stored_programs(tmp_path, "nut.ngc"))
 
     async def life() -> None:
         assert (await execute(service, "program.load", {"name": "nut.ngc"}))["status"] == "accepted"
         assert _program(service)["total_lines"] == 8
-        await execute(service, "program.start", {"dry_run": False})
-        control.program["line"] = 2
-        assert _program(service)["progress"] == 0.25
+        assert (await start_program(service))["status"] == "accepted"
 
     asyncio.run(life())
     assert service.drain_events() == []
@@ -336,16 +361,13 @@ def test_a_program_from_loading_to_its_end(profile: MachineProfile, tmp_path: Pa
         "total_lines": 8,
     }
     assert _program(service)["progress"] == 1.0
-    assert control.requests[0] == (
-        "program.load",
-        {"name": "nut.ngc", "path": str(tmp_path / "nut.ngc")},
-    )
+    assert control.names == ["program.load", "program.start"]
 
 
 def test_a_program_that_does_not_exist_is_never_sent(profile: MachineProfile) -> None:
     """Der Dienst öffnet nie freie Pfade."""
     control = FakeMachineControl()
-    without_store = MachineCommandService(control, profile)
+    without_store = command_service(control, profile)
 
     response = asyncio.run(execute(without_store, "program.load", {"name": "nut.ngc"}))
 
@@ -356,13 +378,13 @@ def test_a_program_that_does_not_exist_is_never_sent(profile: MachineProfile) ->
 def test_a_refused_program_is_not_shown_as_loaded(profile: MachineProfile, tmp_path: Path) -> None:
     control = FakeMachineControl()
     control.answers["program.load"] = Answer("not_executed", "Probe")
-    service = MachineCommandService(control, profile, stored_program(tmp_path, "nut.ngc"))
+    service = command_service(control, profile, stored_programs(tmp_path, "nut.ngc"))
 
     response = asyncio.run(execute(service, "program.load", {"name": "nut.ngc"}))
 
     assert response["reason"] == "not_executed"
     assert _program(service)["state"] == "none"
-    assert asyncio.run(service.program_file_saved("nut.ngc")) is False
+    assert service.programs.copy is None
 
 
 def test_a_failure_during_a_program_ends_it_as_well(
@@ -370,9 +392,9 @@ def test_a_failure_during_a_program_ends_it_as_well(
 ) -> None:
     """Kam der Maschinenprozess selbst nicht mehr dazu, sagt es der Service (B-28)."""
     control = FakeMachineControl()
-    service = MachineCommandService(control, profile, stored_program(tmp_path, "nut.ngc"))
+    service = command_service(control, profile, stored_programs(tmp_path, "nut.ngc"))
     asyncio.run(execute(service, "program.load", {"name": "nut.ngc"}))
-    asyncio.run(execute(service, "program.start", {"dry_run": False}))
+    asyncio.run(start_program(service))
     service.drain_events()
 
     control.fail()
@@ -389,9 +411,9 @@ def test_a_failure_with_an_announced_end_is_not_reported_twice(
     profile: MachineProfile, tmp_path: Path
 ) -> None:
     control = FakeMachineControl()
-    service = MachineCommandService(control, profile, stored_program(tmp_path, "nut.ngc"))
+    service = command_service(control, profile, stored_programs(tmp_path, "nut.ngc"))
     asyncio.run(execute(service, "program.load", {"name": "nut.ngc"}))
-    asyncio.run(execute(service, "program.start", {"dry_run": False}))
+    asyncio.run(start_program(service))
     service.drain_events()
 
     ended = {"program": "nut.ngc", "outcome": "failed", "line": 3}
@@ -422,7 +444,7 @@ def test_every_message_of_the_machine_process_reaches_the_clients(
     control = FakeMachineControl()
     control.events = [process_event(name, "Probe", severity)]
 
-    (event,) = MachineCommandService(control, profile).drain_events()
+    (event,) = command_service(control, profile).drain_events()
 
     ApiSchemaValidator().validate_event(event)
     assert (event["name"], event["severity"]) == expected
@@ -431,7 +453,7 @@ def test_every_message_of_the_machine_process_reaches_the_clients(
 
 def test_an_unreadable_status_holds_up_no_message(profile: MachineProfile, tmp_path: Path) -> None:
     control = FakeMachineControl()
-    service = MachineCommandService(control, profile, stored_program(tmp_path, "nut.ngc"))
+    service = command_service(control, profile, stored_programs(tmp_path, "nut.ngc"))
     asyncio.run(execute(service, "program.load", {"name": "nut.ngc"}))
     control.events = [process_event("release_lost", "Probe")]
     control.unreadable = True
@@ -447,7 +469,7 @@ def test_the_status_is_complete_in_every_state(
     profile: MachineProfile, tmp_path: Path, control_state: str
 ) -> None:
     control = FakeMachineControl()
-    service = MachineCommandService(control, profile, stored_program(tmp_path, "nut.ngc"))
+    service = command_service(control, profile, stored_programs(tmp_path, "nut.ngc"))
     asyncio.run(execute(service, "program.load", {"name": "nut.ngc"}))
     if control_state == "failed":
         control.fail()
@@ -458,21 +480,6 @@ def test_the_status_is_complete_in_every_state(
     ApiSchemaValidator().validate_status(
         {"v": 1, "type": "status", "seq": 0, "full": True, "data": data}
     )
-
-
-def test_a_changed_zero_point_makes_the_preview_stale(profile: MachineProfile) -> None:
-    """Auch dann, wenn ein Programm das Nullpunktsystem wechselt."""
-    control = FakeMachineControl()
-    service = MachineCommandService(control, profile)
-    before = service.snapshot()["preview_revision"]
-    assert service.snapshot()["preview_revision"] == before
-
-    control.active_wcs = "g55"
-    changed = service.snapshot()["preview_revision"]
-    asyncio.run(execute(service, "wcs.zero_axis", {"axis": "x"}))
-
-    assert changed != before
-    assert service.snapshot()["preview_revision"] != changed
 
 
 def _program(service: MachineCommandService) -> dict[str, object]:

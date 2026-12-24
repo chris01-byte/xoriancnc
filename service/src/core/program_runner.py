@@ -1,0 +1,372 @@
+"""Lädt, prüft, startet und verfolgt das Programm der Maschine (ADR-0026).
+
+Hier kommen Laufkopie, Vorschau, Startprüfung und Fortschritt zusammen. Was LinuxCNC tut, sagt
+allein der Maschinenprozess.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Final, Protocol, cast
+
+from config.profile import MachineProfile
+from core.errors import CommandRejectedError
+from core.preview.job import Dynamics, PreviewError, PreviewJob, StartState, Summary, ToolData
+from core.preview.service import Preview, PreviewService
+from core.program_check import (
+    Origin,
+    ProgramCheck,
+    find_problems,
+    seconds_of,
+    timestamp,
+    tools_of,
+)
+from core.program_store import ProgramStore
+from core.route import Route, RouteTracker
+from core.run_copy import RunCopies, RunCopy, SourceWatch
+from core.state_machine import AXES, MachineState, check_command
+from core.unsafe_code import first_unsafe_line
+
+# Mehrere Bediengeräte dürfen gleichzeitig prüfen. Verfallen sind Prüfungen meist ohnehin sofort.
+_REMEMBERED_CHECKS: Final = 4
+
+Send = Callable[[str, Mapping[str, object], float | None], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class MachineBasis:
+    """Der Stand der Maschine, auf den sich Vorschau und Startprüfung stützen.
+
+    SAFETY: Position, zero point, tool and ``revision`` come from one and the same status. Files
+    are read afterwards. If a command changes something in between, ``revision`` is outdated, and
+    the machine process refuses the start.
+    """
+
+    state: MachineState
+    revision: int
+    program_path: str | None
+    """Die Datei, die LinuxCNC offen hat."""
+    start: StartState
+    origin: Origin
+    overrides: Mapping[str, float]
+    tools: Mapping[int, ToolData]
+    """Die Werkzeuge, mit denen LinuxCNC rechnet, nach ihrer Nummer."""
+    parameters: bytes
+    ini: bytes
+
+
+class ProgramMachine(Protocol):
+    """Was dieser Dienst von der Steuerung braucht."""
+
+    def basis(self) -> MachineBasis:
+        """Lies den jetzigen Stand. Ohne bereite Steuerung mit Platzhaltern."""
+
+    @property
+    def parameters_version(self) -> int:
+        """Zähle die Änderungen an Nullpunkten."""
+
+
+@dataclass(frozen=True)
+class _Checked:
+    """Eine Prüfung und alles, was der Start daraus braucht."""
+
+    check: ProgramCheck
+    job: PreviewJob
+    route: Route | None
+
+
+@dataclass
+class _Run:
+    """Der letzte Lauf des geladenen Programms."""
+
+    job: PreviewJob
+    tracker: RouteTracker | None
+    preview_revision: int
+    """Zu dieser Vorschau gehört ``tracker.index``."""
+    progress: float | None = field(default=0.0)
+
+
+class ProgramRunner:
+    """Hält höchstens ein Programm, seine Laufkopie und seinen letzten Lauf."""
+
+    def __init__(
+        self,
+        machine: ProgramMachine,
+        profile: MachineProfile,
+        programs: ProgramStore,
+        copies: RunCopies,
+        previews: PreviewService,
+        send: Send,
+    ) -> None:
+        self._machine = machine
+        self._profile = profile
+        self._programs = programs
+        self._copies = copies
+        self._previews = previews
+        self._send = send
+        self._copy: RunCopy | None = None
+        self._source: SourceWatch | None = None
+        self._unsafe: tuple[int, str] | None = None
+        self._checks: OrderedDict[str, _Checked] = OrderedDict()
+        self._run: _Run | None = None
+        self._running = False
+        self._last_wcs: str | None = None
+        self._preview_revision = 0
+        self._shown_context: object = None
+        self._shown_job: str | None = None
+
+    # ---- Laden, prüfen, starten --------------------------------------------------------------
+
+    @property
+    def copy(self) -> RunCopy | None:
+        """Nenne die Laufkopie des geladenen Programms."""
+        return self._copy
+
+    async def load(self, name: str, sent_at: float | None) -> None:
+        """Lege die Laufkopie an und lass LinuxCNC sie öffnen."""
+        content = self._programs.read(name).encode("utf-8")
+        source = self._programs.path_for(name)
+        copy = self._copies.create(name, content, source)
+        try:
+            await self._send("program.load", {"name": name, "path": str(copy.path)}, sent_at)
+        except CommandRejectedError:
+            self._copies.keep_only(self._copy)
+            raise
+        self._copy = copy
+        self._copies.keep_only(copy)
+        self._source = SourceWatch(copy, time.monotonic)
+        self._unsafe = first_unsafe_line(content.decode("utf-8"))
+        self._run, self._running = None, False
+        self._checks.clear()
+        self._preview_revision += 1
+
+    async def check(self, basis: MachineBasis) -> dict[str, object]:
+        """Prüfe das geladene Programm von diesem Stand der Maschine aus."""
+        copy = self._copy
+        reason = check_command("program.check", basis.state)
+        if reason is not None:
+            raise CommandRejectedError(reason)
+        if copy is None or str(copy.path) != basis.program_path:
+            # SAFETY: What is checked has to be what LinuxCNC has open. If the answer to a load
+            # got lost, it may have a newer version than this service knows of.
+            raise CommandRejectedError("program_not_loaded")
+        job = self._job(copy.name, copy.content, basis)
+        result: Summary | PreviewError
+        route: Route | None = None
+        try:
+            preview = await self._previews.render(job, urgent=True)
+            result = preview.summary
+            route = await asyncio.to_thread(Route.load, preview.route)
+        except PreviewError as error:
+            result = error
+        if self._copy is not copy:
+            raise CommandRejectedError("check_outdated", "Inzwischen ist ein Programm neu geladen.")
+        check = ProgramCheck(
+            program=copy.name,
+            revision=basis.revision,
+            findings=find_problems(
+                result,
+                self._unsafe,
+                self._profile.axes,
+                basis.tools,
+                basis.start.wcs,
+                self._last_wcs,
+            ),
+            origin=basis.origin,
+            axes=self._profile.axes,
+            extents=result.extents if isinstance(result, Summary) else None,
+            tools=tools_of(result, basis.tools),
+            seconds=seconds_of(
+                result, basis.overrides["feed"] / 100.0, basis.overrides["rapid"] / 100.0
+            ),
+        )
+        self._checks[check.check_id] = _Checked(check, job, route)
+        while len(self._checks) > _REMEMBERED_CHECKS:
+            self._checks.popitem(last=False)
+        return check.as_document()
+
+    async def start(self, params: Mapping[str, object], sent_at: float | None) -> None:
+        """Starte, was geprüft ist, und nur das."""
+        checked = self._checks.get(str(params["check_id"]))
+        if checked is None:
+            raise CommandRejectedError("check_outdated")
+        # SAFETY: The interface greys out the button, but this is what keeps the program from
+        # starting.
+        blocking = checked.check.blocking
+        if blocking is not None:
+            raise CommandRejectedError("start_blocked", blocking.text)
+        open_finding = checked.check.unconfirmed(cast(list[str], params["confirmed"]))
+        if open_finding is not None:
+            raise CommandRejectedError("confirmation_required", open_finding.text)
+        await self._send("program.start", {"revision": checked.check.revision}, sent_at)
+        self._checks.clear()
+        self._last_wcs = checked.check.origin.wcs
+        if checked.job.key != self._shown_job:
+            self._preview_revision += 1
+        tracker = RouteTracker(checked.route) if checked.route is not None else None
+        self._run = _Run(
+            checked.job, tracker, self._preview_revision, None if tracker is None else 0.0
+        )
+        self._running = True
+
+    def wcs_chosen(self, wcs: str) -> None:
+        """Der Bediener hat ein Nullpunktsystem gewählt. Damit rechnet er auch beim Start."""
+        self._last_wcs = wcs
+
+    def source_changed(self, name: str) -> None:
+        """Eine gespeicherte Datei ist neu, geändert oder gelöscht."""
+        if self._source is not None and self._copy is not None and self._copy.name == name:
+            self._source.look_again()
+
+    # ---- Vorschau ----------------------------------------------------------------------------
+
+    async def preview(self) -> Preview:
+        """Liefere die Vorschau der Laufkopie. Im Lauf ist es die vom Start."""
+        copy = self._copy
+        if copy is None:
+            raise PreviewError("Es ist kein Programm geladen.", reason="not_found")
+        if self._running and self._run is not None:
+            job = self._run.job
+        else:
+            job = self._job(copy.name, copy.content, self._machine.basis())
+        self._shown_job = job.key
+        return await self._previews.render(job, urgent=True)
+
+    async def preview_stored(self, name: str, max_deviation_mm: float) -> Preview:
+        """Liefere die Vorschau eines gespeicherten Programms."""
+        return await self.preview_draft(name, self._programs.read(name), max_deviation_mm)
+
+    async def preview_draft(self, name: str, text: str, max_deviation_mm: float) -> Preview:
+        """Liefere die Vorschau eines Textes, ohne ihn zu speichern. So prüft der Editor."""
+        self._programs.check_name(name)
+        job = self._job(name, text.encode("utf-8"), self._machine.basis(), max_deviation_mm)
+        return await self._previews.render(job)
+
+    def _job(
+        self,
+        name: str,
+        content: bytes,
+        basis: MachineBasis,
+        max_deviation_mm: float | None = None,
+    ) -> PreviewJob:
+        axes = [self._profile.axes[axis] for axis in AXES]
+        job = PreviewJob(
+            name=name,
+            program=content,
+            start=basis.start,
+            tools=tuple(basis.tools.values()),
+            dynamics=Dynamics(
+                (
+                    axes[0].max_velocity_mm_min / 60.0,
+                    axes[1].max_velocity_mm_min / 60.0,
+                    axes[2].max_velocity_mm_min / 60.0,
+                ),
+                (axes[0].max_accel_mm_s2, axes[1].max_accel_mm_s2, axes[2].max_accel_mm_s2),
+            ),
+            parameters=basis.parameters,
+            ini=basis.ini,
+        )
+        if max_deviation_mm is None:
+            return job
+        return PreviewJob(**{**vars(job), "max_deviation_mm": max_deviation_mm})
+
+    # ---- Status ------------------------------------------------------------------------------
+
+    def observe(self, machine: Mapping[str, object]) -> None:
+        """Verfolge den Lauf. Der Service ruft das zehnmal je Sekunde auf, auch ohne Client."""
+        program = cast(Mapping[str, object], machine["program"])
+        active = program["state"] == "active"
+        run = self._run
+        if run is not None and run.tracker is not None and active:
+            run.tracker.follow(
+                cast(int | None, program["line"]), cast(float, program["travelled_mm"])
+            )
+            run.progress = run.tracker.progress
+        if self._running and not active:
+            self._running = False
+        if not active:
+            # Im Lauf gilt weiter die Vorschau vom Start: Sie beginnt am Programmanfang.
+            self._watch_context(machine)
+
+    def _watch_context(self, machine: Mapping[str, object]) -> None:
+        """Bemerke, wenn zum geladenen Programm eine andere Vorschau gehört."""
+        tool = cast(Mapping[str, object], machine["tool"])
+        context = (
+            machine["active_wcs"],
+            tool["number"],
+            machine["tool_offset"],
+            self._machine.parameters_version,
+        )
+        if self._shown_context is not None and context != self._shown_context:
+            self._preview_revision += 1
+        self._shown_context = context
+
+    def tools_changed(self) -> None:
+        """Die Werkzeugtabelle ist neu."""
+        self._preview_revision += 1
+
+    @property
+    def preview_revision(self) -> int:
+        """Nummer der Vorschau, die zum geladenen Programm gehört."""
+        return self._preview_revision
+
+    def status(
+        self, program: Mapping[str, object], overrides: Mapping[str, float], *, held: bool
+    ) -> dict[str, object]:
+        """Ergänze den Programmteil des Status um alles, was nur der Service weiß."""
+        copy = self._copy
+        if copy is None or program["path"] != str(copy.path):
+            return {**_line_and_state(program), **_NOTHING_LOADED}
+        run, state = self._run, program["state"]
+        index = progress = remaining = None
+        if state == "finished":
+            progress = 1.0
+        elif run is not None and state != "loaded":
+            progress = run.progress
+        if run is not None and run.tracker is not None:
+            if run.preview_revision == self._preview_revision:
+                index = run.tracker.count if state == "finished" else run.tracker.index
+            if state == "active":
+                remaining = _rounded(
+                    run.tracker.remaining_seconds(
+                        overrides["feed"] / 100.0, overrides["rapid"] / 100.0
+                    )
+                )
+        return {
+            **_line_and_state(program),
+            "total_lines": copy.total_lines,
+            "progress": None if progress is None else round(progress, 3),
+            "path_index": index,
+            "remaining_seconds": remaining,
+            "remaining_paused": state == "active" and held,
+            "checksum": copy.checksum,
+            "loaded_at": timestamp(copy.loaded_at),
+            "source": self._source.state if self._source is not None else None,
+        }
+
+
+_NOTHING_LOADED: Final[Mapping[str, object]] = {
+    "total_lines": None,
+    "progress": None,
+    "path_index": None,
+    "remaining_seconds": None,
+    "remaining_paused": False,
+    "checksum": None,
+    "loaded_at": None,
+    "source": None,
+}
+
+
+def _line_and_state(program: Mapping[str, object]) -> dict[str, object]:
+    return {name: program[name] for name in ("state", "name", "line", "single_block")}
+
+
+def _rounded(seconds: float | None) -> float | None:
+    """Runde auf fünf Sekunden. Genauer ist die Schätzung nicht."""
+    if seconds is None:
+        return None
+    return max(5.0, float(round(seconds / 5.0) * 5)) if seconds > 0 else 0.0

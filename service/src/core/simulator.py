@@ -1,7 +1,7 @@
 """Verbindet den Service mit einem Lauf der Steuerung.
 
 Status und Kommandos gehen durch den Maschinenprozess (ADR-0025). Der Service selbst ruft
-LinuxCNC nie auf. Einzige Ausnahme ist bis LP-4 der Vorschauinterpreter in ``core.preview``.
+LinuxCNC nie auf.
 """
 
 from __future__ import annotations
@@ -46,9 +46,12 @@ from core.modbus import (
 )
 from core.operation_log import record
 from core.parameter_file import ParameterFile
-from core.preview import PreviewContext
+from core.preview.job import StartState, Vector
+from core.program_check import Origin
+from core.program_runner import MachineBasis
+from core.run_copy import RunCopies
 from core.state_machine import AXES, Activity, AxisName, ControlState, MachineState, ProgramState
-from core.tool_table import ToolTableSnapshot, ToolTableStore
+from core.tool_table import ToolTableSnapshot, ToolTableStore, read_linuxcnc_table
 
 _NOWHERE = {axis: 0.0 for axis in AXES}
 
@@ -62,10 +65,17 @@ _PLACEHOLDER: Mapping[str, object] = {
     "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
     "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
     "spindle": {"direction": "stopped", "rpm_set": 0.0},
-    "program": {"state": "none", "name": None, "line": None, "single_block": False},
+    "program": {"state": "none", "name": None, "path": None, "line": None, "single_block": False},
     "active_gcodes": [],
     "active_mcodes": [],
     "feed_rate_set": 0.0,
+}
+# Dasselbe für die Felder, die der Service nicht weitergibt.
+_INTERNAL_PLACEHOLDER: Mapping[str, object] = {
+    **_PLACEHOLDER,
+    "origin": {"position": _NOWHERE, "rotation_deg": 0.0, "g92_active": False},
+    "tool_offset": _NOWHERE,
+    "revision": 0,
 }
 
 
@@ -105,7 +115,6 @@ class SimulatorRuntime:
         self._control: Control | None = None
         self._start_failure: ControlFailure | None = None
         self._stopped = False
-        self._start_context: PreviewContext | None = None
         self._last_diagnostics_at = 0.0
         self._last_diagnostics: tuple[dict[str, object], dict[str, object]] | None = None
         modbus_profile = profile.spindle.modbus
@@ -207,8 +216,6 @@ class SimulatorRuntime:
         """Schicke dem Maschinenprozess ein Kommando, siehe ``Control.request``."""
         if self._control is None:
             raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
-        if name == "program.start":
-            self._start_context = self.preview_context()
         return self._control.request(name, params, sent_at)
 
     def write_tool_table(self, snapshot: ToolTableSnapshot) -> None:
@@ -233,7 +240,9 @@ class SimulatorRuntime:
 
     def read_state(self) -> MachineState:
         """Liefere, was für die Zulässigkeit eines Kommandos zählt, nach dem letzten Status."""
-        status = self._status()
+        return self._state_of(self._status())
+
+    def _state_of(self, status: Mapping[str, object] | None) -> MachineState:
         if status is None:
             return MachineState(self._activity_without_control(), {})
         machine = _machine(status)
@@ -409,33 +418,69 @@ class SimulatorRuntime:
             raise SimulatorRuntimeError(errors.strip() or f"halcmd {arguments[0]} ist gescheitert.")
         return output
 
-    # ---- Vorschau ----------------------------------------------------------------------------
+    # ---- Vorschau und Startprüfung -------------------------------------------------------------
 
-    def preview_context(self) -> PreviewContext:
-        """Nenne den Zustand, in dem das Programm begänne. Im laufenden Programm gilt der vom Start.
+    @property
+    def run_copies(self) -> RunCopies:
+        """Der Platz für Laufkopien, im Speicher neben der Parameterdatei."""
+        return RunCopies(lambda: self._parameters.path.parent)
 
-        Der LinuxCNC-Vorschauinterpreter übernimmt WCS und Werkzeugkorrektur
-        aus seiner Parameter- und Werkzeugtabelle selbst. Zusätzliche Offsets
-        blieben deshalb hier bewusst bei null, damit sie nicht doppelt in die
-        Vorschau eingehen.
-        """
-        # Ohne laufendes LinuxCNC stürzt der Vorschauinterpreter beim ersten Werkzeug ab, und mit
-        # ihm der ganze Service. Bis LP-4 ihn in einen eigenen Prozess verlegt, gilt deshalb:
-        # keine Steuerung, keine Vorschau.
+    @property
+    def parameters_version(self) -> int:
+        """Zähle die Änderungen an Nullpunkten."""
+        return self._parameters.version
+
+    @property
+    def machine(self) -> Mapping[str, object] | None:
+        """Liefere, was der Maschinenprozess zuletzt über LinuxCNC sagte, ``None`` ohne ihn."""
         status = self._status()
-        if status is None:
-            raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
-        machine = _machine(status)
-        program = cast(Mapping[str, object], machine["program"])
-        if program["state"] == "active" and self._start_context is not None:
-            return self._start_context
-        return PreviewContext(
-            active_wcs=str(machine["active_wcs"]),
-            parameter_file=self._parameters.path,
-            wcs_offset_mm=(0.0, 0.0, 0.0),
-            tool_length_offset_mm=(0.0, 0.0, 0.0),
-            tool_table=self._tool_table_snapshot.as_preview_tool_table(),
+        return None if status is None else _machine(status)
+
+    def basis(self) -> MachineBasis:
+        """Lies den Stand der Maschine, siehe ``MachineBasis``."""
+        # SAFETY: One status for everything, and the files only afterwards.
+        status = self._status()
+        machine = _INTERNAL_PLACEHOLDER if status is None else _machine(status)
+        wcs = str(machine["active_wcs"])
+        origin = cast(Mapping[str, object], machine["origin"])
+        return MachineBasis(
+            state=self._state_of(status),
+            revision=cast(int, machine["revision"]),
+            program_path=cast(str | None, cast(Mapping[str, object], machine["program"])["path"]),
+            start=StartState(
+                position_mm=_vector(cast(Mapping[str, object], machine["position"])["machine"]),
+                wcs=wcs,
+                tool=cast(int, cast(Mapping[str, object], machine["tool"])["number"]),
+                tool_offset_mm=_vector(machine["tool_offset"]),
+            ),
+            # Diese Zeile liest die Parameterdatei, die nächste ihren letzten Wechsel.
+            parameters=self._parameters.read(),
+            origin=Origin(
+                wcs=wcs,
+                position=cast(Mapping[str, float], origin["position"]),
+                rotation_deg=cast(float, origin["rotation_deg"]),
+                g92_active=cast(bool, origin["g92_active"]),
+                changed_at=self._parameters.origin_changed_at(wcs),
+            ),
+            overrides=cast(Mapping[str, float], machine["overrides"]),
+            tools={tool.number: tool for tool in read_linuxcnc_table(self._linuxcnc_table())},
+            ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",
         )
+
+    def _linuxcnc_table(self) -> str:
+        """Lies die Werkzeugtabelle, mit der LinuxCNC rechnet.
+
+        SAFETY: ``G10 L1`` changes lengths there, and LinuxCNC writes them back to its file at once.
+        The table of the service knows nothing of that.
+        """
+        if self._generated is None:
+            return self._tool_table_snapshot.as_linuxcnc_file()
+        return self._generated.tool_table_path.read_text(encoding="utf-8", errors="replace")
+
+
+def _vector(position: object) -> Vector:
+    axes = cast(Mapping[str, float], position)
+    return axes["x"], axes["y"], axes["z"]
 
 
 def _machine(status: Mapping[str, object]) -> Mapping[str, object]:

@@ -15,12 +15,12 @@ from websockets.asyncio.client import ClientConnection, connect
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
-from config.profile import load_profile
-from core.commands import MachineCommandService, ProgramDefinition
+from config.profile import MachineProfile, load_profile
+from core.commands import MachineCommandService
 from core.machine.supervision import running_instances
-from core.preview import PreviewService
+from core.preview.service import PreviewService
 from core.profile_manager import ProfileManager, ProfileStore
-from core.program_store import ProgramNotFoundError, ProgramStore
+from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime, linuxcnc_available
 from core.tool_table import ToolTableStore
 from tests.hal.rig import LONG_PROGRAM
@@ -69,14 +69,26 @@ def test_linuxcnc_failure_is_visible_within_a_second_and_restartable(
 class _Service(MachineCommandService):
     """Der Kommandodienst ohne die Aufsicht, die im Betrieb die Steuerung beendet."""
 
+    def __init__(
+        self,
+        runtime: SimulatorRuntime,
+        profile: MachineProfile,
+        directory: Path,
+        tools: ToolTableStore | None = None,
+    ) -> None:
+        self.stored = ProgramStore(directory / "programs")
+        self._previews = PreviewService()
+        super().__init__(runtime, profile, self.stored, self._previews, tools)
+
     async def close(self) -> None:
         """Den Lauf beendet hier der Test."""
+        await self._previews.close()
 
 
 async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
     profile = load_profile(repository_root / "profiles" / "sim.toml")
     runtime = SimulatorRuntime(profile, runtime_directory=tmp_path / "runtime")
-    commands = _Service(runtime, profile)
+    commands = _Service(runtime, profile, tmp_path)
     # Wie im Betrieb: Erst der Command-Service macht aus dem Rohstatus einen vertragsgemäßen.
     server = StatusWebSocketServer(
         commands,
@@ -151,18 +163,13 @@ async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
 async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
     profile = load_profile(repository_root / "profiles" / "sim.toml")
     runtime = SimulatorRuntime(profile, runtime_directory=tmp_path / "runtime")
-    program_store = ProgramStore(tmp_path / "programs")
-    program_store.put("lifecycle.ngc", _PROGRAM_WITH_DWELL)
-    commands = _Service(
-        runtime,
-        profile,
-        program_resolver=_program_resolver(program_store),
-    )
+    commands = _Service(runtime, profile, tmp_path)
+    commands.stored.put("lifecycle.ngc", _PROGRAM_WITH_DWELL)
     server = StatusWebSocketServer(
         commands,
         ApiSchemaValidator(),
         command_handler=commands,
-        program_store=program_store,
+        program_store=commands.stored,
         host="127.0.0.1",
         port=0,
         rate_hz=10.0,
@@ -196,9 +203,7 @@ async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
             )
             # Zweimal nacheinander: Nach dem ersten Lauf war früher alles gesperrt (B-25).
             for run in ("first", "second"):
-                await _send_accepted(
-                    websocket, state, f"start-{run}", "program.start", {"dry_run": False}
-                )
+                await _check_and_start(websocket, state)
                 await _wait_for_state(websocket, state, lambda s: s["activity"] == "program")
                 await _send_accepted(websocket, state, f"pause-{run}", "program.pause", {})
                 await _wait_for_state(websocket, state, lambda s: s["activity"] == "program_paused")
@@ -239,19 +244,13 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
         runtime_directory=runtime_directory,
         tool_table_store=tool_store,
     )
-    program_store = ProgramStore(tmp_path / "programs")
-    program_store.put("two-tools.ngc", _TWO_TOOL_PROGRAM)
-    commands = _Service(
-        runtime,
-        profile,
-        program_resolver=_program_resolver(program_store),
-        tool_table_store=tool_store,
-    )
+    commands = _Service(runtime, profile, tmp_path, tool_store)
+    commands.stored.put("two-tools.ngc", _TWO_TOOL_PROGRAM)
     server = StatusWebSocketServer(
         commands,
         ApiSchemaValidator(),
         command_handler=commands,
-        program_store=program_store,
+        program_store=commands.stored,
         host="127.0.0.1",
         port=0,
         rate_hz=10.0,
@@ -273,7 +272,7 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
             await _send_accepted(
                 websocket, state, "load", "program.load", {"name": "two-tools.ngc"}
             )
-            await _send_accepted(websocket, state, "start", "program.start", {"dry_run": False})
+            await _check_and_start(websocket, state)
 
             first_change = await _wait_for_event(
                 websocket, "tool_change_request", timeout_seconds=10.0
@@ -315,14 +314,14 @@ def _supervised_server(
         load_profile(repository_root / "profiles" / "sim.toml"),
         runtime_directory=tmp_path / "runtime",
         program_store=program_store,
-        preview_service=PreviewService(schema_validator=ApiSchemaValidator()),
+        preview_service=PreviewService(),
     )
     server = StatusWebSocketServer(
         supervisor,
         ApiSchemaValidator(),
         command_handler=supervisor,
         program_store=program_store,
-        preview_provider=supervisor.preview,
+        program_service=supervisor,
         profile_manager=ProfileManager(profile_store, supervisor),
         host="127.0.0.1",
         port=0,
@@ -344,7 +343,7 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
             state = await _wait_for_state(
                 websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
             )
-            # Ohne die Werkzeugdaten von LinuxCNC stürzte hier der ganze Service ab.
+            # Eine Vorschau brauchte früher das laufende LinuxCNC und stürzte ohne es ab.
             preview = f"http://{base}/api/v1/programs/tools.ngc/preview"
             assert (await session.get(preview)).status == 200
             await _send_accepted(websocket, state, "enable", "machine.enable", {})
@@ -356,8 +355,14 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
                 timeout_seconds=30.0,
             )
             await _send_accepted(websocket, state, "load", "program.load", {"name": "long.ngc"})
-            await _send_accepted(websocket, state, "start", "program.start", {"dry_run": False})
+            loaded = f"http://{base}/api/v1/loaded-program"
+            assert await (await session.get(loaded)).text() == LONG_PROGRAM
+            document = await (await session.get(f"{loaded}/preview")).json()
+            ApiSchemaValidator().validate_preview(document)
+            await _check_and_start(websocket, state)
             await _wait_for_state(websocket, state, lambda s: _machine_x(s) > 30.0)
+            position = state["program"]["path_index"]  # type: ignore[index]
+            assert document["paths"][position]["motion"] == "feed"
 
             (milltask,) = running_instances()
             died = asyncio.get_running_loop().time()
@@ -376,6 +381,8 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
 
             health = await session.get(f"http://{base}/api/v1/health")
             assert health.status == 503
+            # Der Editor prüft die Syntax auch ohne Steuerung.
+            assert (await session.get(preview)).status == 200
             assert (await health.json())["cause"] == "milltask hat sich beendet."
             for action in ("program.stop", "machine.disable"):
                 rejected = await _send(websocket, state, action, action, {})
@@ -387,8 +394,6 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
             )
             assert state["machine_state"] == "estop"
             assert not _homed(state)
-            # Das neue LinuxCNC hat neue Werkzeugdaten.
-            assert (await session.get(preview)).status == 200
             assert _program_state(state) == "none"
             await _send_accepted(websocket, state, "enable-2", "machine.enable", {})
             await _wait_for_state(websocket, state, lambda s: s["activity"] == "idle")
@@ -439,6 +444,17 @@ async def _send_accepted(
         # Schaltet sich die Maschine ab, steht der Grund erst danach im Protokoll des Tests.
         await asyncio.sleep(1.0)
     assert response["status"] == "accepted", response
+
+
+async def _check_and_start(websocket: ClientConnection, state: dict[str, object]) -> None:
+    """Prüfe das geladene Programm und starte es, so wie der Startdialog."""
+    response = await _send(websocket, state, "check", "program.check", {})
+    check = response["data"]
+    assert isinstance(check, dict), response
+    ApiSchemaValidator().validate_program_check(check)
+    assert check["findings"] == []
+    params = {"check_id": check["check_id"], "mode": "normal", "confirmed": []}
+    await _send_accepted(websocket, state, "start", "program.start", params)
 
 
 async def _send(
@@ -561,18 +577,6 @@ async def _wait_for_event(
         if message.get("type") == "status" and state is not None:
             _apply_status(state, message)
     raise AssertionError(f"Timed out waiting for event {name}.")
-
-
-def _program_resolver(store: ProgramStore) -> Callable[[str], ProgramDefinition]:
-    def resolve(name: str) -> ProgramDefinition:
-        try:
-            text = store.read(name)
-            path = store.path_for(name)
-        except ProgramNotFoundError as error:
-            raise FileNotFoundError(name) from error
-        return ProgramDefinition(name=name, path=path, total_lines=max(1, len(text.splitlines())))
-
-    return resolve
 
 
 def _program_state(status: Mapping[str, object]) -> str | None:

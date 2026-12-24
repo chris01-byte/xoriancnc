@@ -26,7 +26,7 @@
     },
     "command": {
       "type": "object",
-      "description": "Service→Maschinenprozess, mit denselben Namen wie in command.schema.json. Er prüft jedes Kommando gegen activity, bevor er es ausführt (ADR-0025). Anhaltende Kommandos (machine.disable, program.stop, jog.stop) sind immer erlaubt und ersetzen, was gerade läuft. tool.table.update lädt die Datei neu, die der Service im Laufordner geschrieben hat.",
+      "description": "Service→Maschinenprozess, mit denselben Namen wie in command.schema.json. Er prüft jedes Kommando gegen activity, bevor er es ausführt (ADR-0025). Anhaltende Kommandos (machine.disable, program.stop, jog.stop) sind immer erlaubt und ersetzen, was gerade läuft. tool.table.update lädt die Datei neu, die der Service im Laufordner geschrieben hat. program.load öffnet die Laufkopie (ADR-0026).",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "command" },
@@ -68,13 +68,17 @@
             "properties": {
               "name": {
                 "enum": [
-                  "machine.enable", "machine.disable", "program.start", "program.pause",
-                  "program.resume", "tool.table.update"
+                  "machine.enable", "machine.disable", "program.pause", "program.resume",
+                  "tool.table.update"
                 ]
               }
             }
           },
           "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "program.start" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.start" } } }
         },
         {
           "if": { "properties": { "name": { "const": "program.stop" } } },
@@ -130,6 +134,18 @@
         }
       ]
     },
+    "params.program.start": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/revision",
+          "description": "Stand, bei dem die Startprüfung begann. Ist er nicht mehr der jetzige, folgt check_outdated."
+        }
+      },
+      "required": ["revision"],
+      "additionalProperties": false
+    },
+    "revision": { "type": "integer", "minimum": 0 },
     "params.program.stop": {
       "type": "object",
       "description": "outcome failed, wenn der Service das Programm wegen einer Störung anhält. Ohne Angabe hat es der Bediener beendet.",
@@ -245,6 +261,25 @@
         "homed": { "$ref": "common.schema.json#/$defs/homed_flags" },
         "position": { "$ref": "status.schema.json#/$defs/status_data/properties/position" },
         "active_wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "origin": {
+          "type": "object",
+          "description": "Geltender Nullpunkt in Maschinenkoordinaten, eine Verschiebung durch G92 eingerechnet.",
+          "properties": {
+            "position": { "$ref": "common.schema.json#/$defs/position" },
+            "rotation_deg": { "type": "number" },
+            "g92_active": { "type": "boolean" }
+          },
+          "required": ["position", "rotation_deg", "g92_active"],
+          "additionalProperties": false
+        },
+        "tool_offset": {
+          "$ref": "common.schema.json#/$defs/position",
+          "description": "Wirksame Werkzeugkorrektur aller Achsen in mm."
+        },
+        "revision": {
+          "$ref": "#/$defs/revision",
+          "description": "Zählt jedes Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann. Eine Startprüfung gilt nur für den Stand, bei dem sie begann."
+        },
         "tool": { "$ref": "status.schema.json#/$defs/status_data/properties/tool" },
         "overrides": { "$ref": "common.schema.json#/$defs/overrides" },
         "spindle": {
@@ -263,10 +298,19 @@
             "name": {
               "anyOf": [{ "$ref": "common.schema.json#/$defs/program_name" }, { "type": "null" }]
             },
+            "path": {
+              "type": ["string", "null"],
+              "description": "Datei aus dem letzten erfolgreichen program.load. Der Service prüft damit, dass seine Laufkopie wirklich die geöffnete ist."
+            },
             "line": { "type": ["integer", "null"], "minimum": 1 },
-            "single_block": { "type": "boolean" }
+            "single_block": { "type": "boolean" },
+            "travelled_mm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Weg, den die Achsen seit dem letzten Programmstart gefahren sind. Daran erkennt der Service, im wievielten Durchlauf einer Schleife das Programm ist."
+            }
           },
-          "required": ["state", "name", "line", "single_block"],
+          "required": ["state", "name", "path", "line", "single_block", "travelled_mm"],
           "additionalProperties": false
         },
         "tool_change": {
@@ -278,8 +322,9 @@
         "feed_rate_set": { "type": "number", "minimum": 0 }
       },
       "required": [
-        "machine_state", "mode", "homed", "position", "active_wcs", "tool", "overrides", "spindle",
-        "program", "tool_change", "active_gcodes", "active_mcodes", "feed_rate_set"
+        "machine_state", "mode", "homed", "position", "active_wcs", "origin", "tool_offset", "revision",
+        "tool", "overrides", "spindle", "program", "tool_change", "active_gcodes", "active_mcodes",
+        "feed_rate_set"
       ],
       "additionalProperties": false
     },

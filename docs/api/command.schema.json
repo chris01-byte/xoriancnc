@@ -32,6 +32,7 @@
             "mdi.execute",
             "override.set",
             "program.load",
+            "program.check",
             "program.start",
             "program.pause",
             "program.resume",
@@ -104,6 +105,10 @@
         {
           "if": { "properties": { "action": { "const": "program.load" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.program.load" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "program.check" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
         },
         {
           "if": { "properties": { "action": { "const": "program.start" } }, "required": ["action"] },
@@ -180,7 +185,7 @@
         },
         "data": {
           "type": "object",
-          "description": "Aktionsspezifische Antwortdaten."
+          "description": "Aktionsspezifische Antwortdaten: bei tool.table.* die Werkzeugtabelle, bei program.check program.schema.json#/$defs/program_check."
         }
       },
       "required": ["v", "type", "id", "status"],
@@ -286,9 +291,24 @@
     },
     "params.program.start": {
       "type": "object",
-      "description": "Die Laufart wird für jeden Start explizit gewählt und nie still aus einer UI-Voreinstellung abgeleitet.",
-      "properties": { "dry_run": { "type": "boolean" } },
-      "required": ["dry_run"],
+      "description": "Startet nur, was program.check zuletzt geprüft hat (ADR-0026). Laufart und Bestätigungen stehen in jedem Start ausdrücklich, nie still aus einer UI-Voreinstellung.",
+      "properties": {
+        "check_id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "Kennung aus program_check. Sie verfällt, sobald sich Lage, Nullpunkt, Werkzeug oder Programm ändern können."
+        },
+        "mode": {
+          "enum": ["normal", "z_locked"],
+          "description": "z_locked = Probelauf mit festgehaltener Z-Achse, bis LP-12 immer not_available."
+        },
+        "confirmed": {
+          "type": "array",
+          "items": { "$ref": "program.schema.json#/$defs/finding_code" },
+          "uniqueItems": true,
+          "description": "Befunde, die der Bediener bestätigt hat. Fehlt einer, folgt confirmation_required."
+        }
+      },
+      "required": ["check_id", "mode", "confirmed"],
       "additionalProperties": false
     },
     "params.tool.table.update": {

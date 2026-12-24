@@ -287,6 +287,9 @@ class Bench:
 
     def send(self, name: str, /, *, age: float = 0.0, **params: object) -> str:
         """Schicke ein Kommando ab, ohne auf die Antwort zu warten."""
+        if name == "program.start":
+            # Wie nach einer Startprüfung von eben.
+            params.setdefault("revision", self.revision)
         self._commands += 1
         command = {
             "v": 1,
@@ -323,6 +326,11 @@ class Bench:
             self.run_for(min(0.16, end - self.clock.now))
 
     # ---- Was der Service sieht ---------------------------------------------------------------
+
+    @property
+    def revision(self) -> object:
+        """Der Stand, auf den sich eine Startprüfung jetzt beriefe."""
+        return self.process._operations.document()["revision"]
 
     def sent(self, kind: str) -> list[dict[str, object]]:
         return [message for message in self.channel.messages if message["type"] == kind]

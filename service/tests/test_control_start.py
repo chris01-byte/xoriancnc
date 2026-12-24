@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 
 from core.errors import SimulatorStartupError
-from core.preview import LinuxCncPreviewInterpreter, PreviewService
 from core.simulator import linuxcnc_available
 from tests.hal.rig import Rig, kill_everything, leftovers
+from tests.hal.workplace import Workplace
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -75,13 +75,13 @@ def test_a_zero_point_needs_no_disk_and_survives_a_crash(
         folder = str(rig.ini.parent / "parameters")
         kind = subprocess.run(["stat", "-f", "-c", "%T", folder], capture_output=True, text=True)
         assert kind.stdout.strip() == "tmpfs"
-        # Die Vorschau liest dieselbe Datei und kennt den Nullpunkt deshalb sofort (B-29).
-        program = tmp_path / "part.ngc"
-        program.write_text("G1 X10 F600\nM2\n", encoding="utf-8")
-        shown = PreviewService(LinuxCncPreviewInterpreter()).generate(
-            "part.ngc", program, context=rig.runtime.preview_context()
-        )
-        assert shown["bounds"]["max"][0] == pytest.approx(40.0)  # type: ignore[index]
+        # Die Startprüfung liest dieselbe Datei und kennt den Nullpunkt deshalb sofort (B-29).
+        with Workplace(rig) as workplace:
+            workplace.load("G1 X10 F600\nM2\n")
+            check = workplace.check()
+        assert check["axes"]["x"]["max_mm"] == pytest.approx(40.0)
+        assert check["origin"]["position"]["x"] == pytest.approx(30.0)
+        assert check["origin"]["changed_at"] is not None
 
         time.sleep(0.5)
         kill_everything(rig)

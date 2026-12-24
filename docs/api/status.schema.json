@@ -118,19 +118,41 @@
               "type": ["number", "null"],
               "minimum": 0,
               "maximum": 1,
-              "description": "Vom Service gelieferter Fortschritt des geladenen Programms; null ohne Programm."
+              "description": "Anteil der geschätzten Laufzeit, der schon gefahren ist. Geht im Lauf nie zurück; null ohne Lauf, ohne Vorschau und wenn die Maschine die Bahn der Vorschau verlassen hat."
+            },
+            "path_index": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "Pfad der Vorschau, den die Maschine gerade fährt, gezählt ab 0 in paths, nach einem vollständigen Lauf die Zahl aller Pfade; null, wenn unbekannt. Gilt für die Vorschau mit der Nummer preview_revision."
             },
             "single_block": { "type": "boolean" },
             "remaining_seconds": { "type": ["number", "null"], "minimum": 0, "description": "Service-seitige, gerundete Restzeitschätzung in Sekunden; null ohne belastbare Schätzung." },
-            "remaining_paused": { "type": "boolean", "description": "Kennzeichnet eine wegen Pause oder Einzelsatz angehaltene Restzeitschätzung." }
+            "remaining_paused": { "type": "boolean", "description": "Kennzeichnet eine wegen Pause oder Einzelsatz angehaltene Restzeitschätzung." },
+            "checksum": {
+              "type": ["string", "null"],
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "SHA-256 der Laufkopie, also der Fassung, die LinuxCNC geöffnet hat; null ohne Programm."
+            },
+            "loaded_at": {
+              "type": ["string", "null"],
+              "format": "date-time",
+              "description": "Zeitpunkt, zu dem die Laufkopie entstand; null ohne Programm."
+            },
+            "source": {
+              "enum": ["unchanged", "changed", "deleted", null],
+              "description": "Was seitdem aus der gespeicherten Datei geworden ist. changed und deleted betreffen das geladene Programm nicht; null ohne Programm."
+            }
           },
-          "required": ["state", "name", "line", "total_lines", "progress", "single_block", "remaining_seconds", "remaining_paused"],
+          "required": [
+            "state", "name", "line", "total_lines", "progress", "path_index", "single_block",
+            "remaining_seconds", "remaining_paused", "checksum", "loaded_at", "source"
+          ],
           "additionalProperties": false
         },
         "preview_revision": {
           "type": "integer",
           "minimum": 0,
-          "description": "Erhöht sich bei Änderungen des Vorschau-Kontexts, damit Clients einen Schnappschuss erneuern."
+          "description": "Nummer der Vorschau, die zum geladenen Programm gehört. Ändert sie sich, lädt die UI /loaded-program/preview neu."
         },
         "active_gcodes": { "type": "array", "items": { "type": "string" } },
         "active_mcodes": { "type": "array", "items": { "type": "string" } },

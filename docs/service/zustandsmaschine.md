@@ -52,6 +52,7 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 | `override.set` | eingeschaltet | nein | nein |
 | `program.load` | `idle`, `off`, `estop` | nein | nein |
 | `program.set_single_block` | `idle`, `program_paused` | nein | nein |
+| `program.check` | `idle` | ja | ja |
 | `program.start` | `idle` | ja | ja |
 | `program.pause` | `program` | nein | nein |
 | `program.resume` | `program_paused` | nein | nein |
@@ -63,9 +64,9 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 das Einschalten, folgt auf alles andere `busy`, ausgenommen Anhalten, `override.set`,
 `jog.renew` und `event.ack`.
 
-Drei Kommandos beantwortet der Service allein: `tool.table.get` immer,
-`control.restart` nur bei `failed` (sonst `busy` oder `wrong_mode`), und die gesperrten
-Funktionen lehnt er mit `not_available` ab.
+Vier Fälle beantwortet der Service allein: `tool.table.get` immer, `program.check` nach
+der Tabelle, `control.restart` nur bei `failed` (sonst `busy` oder `wrong_mode`), und die
+gesperrten Funktionen lehnt er mit `not_available` ab.
 
 ### Ablehnungsgründe
 
@@ -80,8 +81,9 @@ Bei jeder anderen Tätigkeit ist der Grund `busy`, bei `program.pause`, `program
 und `event.ack` `wrong_program_state` und bei `jog.renew` `jog_ended`.
 
 Die Reihenfolge ist fest: `not_available`, dann die Tätigkeit, dann `not_homed`, dann
-`program_not_loaded`. Danach prüft der Service Parameter und Profilgrenzen
-(`invalid_params`, `limit_violation`). Er benutzt dieselben Regeln mit dem letzten Status,
+`program_not_loaded`. Danach prüft der Service Parameter, Profilgrenzen und beim Start die
+Startprüfung (`invalid_params`, `limit_violation`, `check_outdated`, `start_blocked`,
+`confirmation_required`). Er benutzt dieselben Regeln mit dem letzten Status,
 das letzte Wort hat der Maschinenprozess mit dem aktuellen. Führt LinuxCNC ein erlaubtes
 Kommando nicht aus, heißt der Grund `not_executed`, und `message` nennt die Ursache.
 
@@ -97,9 +99,10 @@ Kommando nicht aus, heißt der Grund `not_executed`, und `message` nennt die Urs
 | `jog.start` | Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft | Die Achse fährt |
 | `jog.renew` | Frist verlängern, startet nie eine Bewegung | Der Jog läuft noch |
 | `jog.increment` | Ein Schritt. Ob er ganz gefahren wurde, wird geprüft | Er hat begonnen |
-| `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen und `M99` lehnt er mit `invalid_params` ab, LinuxCNC bliebe daran hängen | LinuxCNC hat die Zeile angenommen |
+| `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen, `M99` und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen, lehnt er mit `invalid_params` ab | LinuxCNC hat die Zeile angenommen |
 | `wcs.set_active`, `wcs.zero_axis` | Dasselbe mit einer Zeile, die sich nicht bewegt | Der Nullpunkt gilt |
-| `program.load` | Programm öffnen, keine Bewegung | LinuxCNC hat die Datei |
+| `program.load` | Laufkopie anlegen und öffnen, keine Bewegung | LinuxCNC hat die Laufkopie |
+| `program.check` | Laufkopie vom jetzigen Stand aus prüfen, keine Bewegung | Das Ergebnis steht in `data`, auch wenn es den Start sperrt |
 | `program.start` | Grundzustand herstellen, dann das Programm von vorn, im Einzelsatz zuerst angehalten | Es läuft |
 | `program.pause`, `program.resume` | Anhalten und Weiter, im Einzelsatz ein Satz | LinuxCNC hat das Kommando |
 | `tool.table.update` | Tabelle speichern und in LinuxCNC laden | LinuxCNC hat sie geladen |
@@ -116,6 +119,18 @@ der Bediener muss das erfahren. Angehalten hat dann schon die Freigabekette (ADR
 Wirkt eine Stufe der Stopp-Leiter nicht, folgt von allein die nächste, und eine Meldung
 sagt es. Stufen und Zeiten nennt
 [ADR-0025](../adr/ADR-0025-zustandsmodell-und-kommandos-im-maschinenprozess.md).
+
+## Startprüfung
+
+`program.start` gilt nur mit der Kennung einer Startprüfung (ADR-0026). Sie verfällt mit
+jedem Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann:
+
+| Verfällt mit | Verfällt nicht mit |
+|---|---|
+| `machine.enable`, `machine.disable`, `axis.home`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `event.ack` |
+
+Gezählt wird im Maschinenprozess, dem einzigen, durch den jedes Kommando geht. Er
+vergleicht den Zähler im selben Takt, in dem das Programm startet.
 
 ## Referenz
 
@@ -146,7 +161,7 @@ Bevor der Service irgendetwas anderes prüft, lehnt er gesperrte Funktionen mit
 
 | Funktion | Kommandos |
 |---|---|
-| `dry_run` | `program.start` mit `dry_run: true` |
+| `dry_run` | `program.start` mit `mode: "z_locked"` |
 | `probe` | `probe.edge`, `probe.corner`, `probe.bore`, `probe.tool_length`, `probe.apply` |
 
 Ihre alte Umsetzung ist gelöscht. Gründe und Zeitpunkt der Aufhebung nennt

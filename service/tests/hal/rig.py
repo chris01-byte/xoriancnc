@@ -41,13 +41,14 @@ class Rig:
         tools: Sequence[Mapping[str, object]] = (),
     ) -> None:
         self.directory = directory
-        store = ToolTableStore(directory / "runtime")
+        self.profile = _profile(repository_root, directory, custom_hal)
+        self.tool_table = ToolTableStore(directory / "runtime")
         if tools:
-            store.replace([dict(tool) for tool in tools])
+            self.tool_table.replace([dict(tool) for tool in tools])
         self.runtime = SimulatorRuntime(
-            _profile(repository_root, directory, custom_hal),
+            self.profile,
             runtime_directory=directory / "runtime",
-            tool_table_store=store,
+            tool_table_store=self.tool_table,
         )
 
     def __enter__(self) -> Rig:
@@ -75,6 +76,11 @@ class Rig:
 
     def request(self, name: str, /, **params: object) -> Answer:
         """Schicke ein Kommando und warte auf die Antwort."""
+        if name == "program.start":
+            # Wie nach einer Startprüfung von eben.
+            machine = self.runtime.machine
+            assert machine is not None
+            params.setdefault("revision", machine["revision"])
         return self.runtime.request(name, params).result(10.0)
 
     def accept(self, name: str, /, **params: object) -> None:
@@ -102,6 +108,16 @@ class Rig:
         self.accept("program.set_single_block", enabled=False)
         self.accept("override.set", target="feed", value=100.0)
         # Nicht genau an die Grenze: Durch Rundung läge der Start dann knapp dahinter.
+        self.move("G53 G0 X5 Y5 Z-5")
+        self.runtime.drain_events()
+
+    def tidy_up(self) -> None:
+        """Wie :meth:`reset`, dazu wie frisch gestartet: ohne Nullpunkte und mit leerer Spindel."""
+        self.reset()
+        self.move("G40 G49 G54 G80 G90 G91.1 G92.1 G94 G97 G98")
+        self.move("G17 G21")
+        self.move("G10 L2 P1 X0 Y0 Z0 R0")
+        self.move("M61 Q0")
         self.move("G53 G0 X5 Y5 Z-5")
         self.runtime.drain_events()
 

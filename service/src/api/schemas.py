@@ -109,6 +109,10 @@ class ApiSchemaValidator:
         """Validiere die JSON-Antwort eines Programm-Uploads."""
         self._validate_definition(document, "program.schema.json", "program_upload")
 
+    def validate_program_check(self, document: object) -> None:
+        """Validiere die Antwortdaten einer Startprüfung."""
+        self._validate_definition(document, "program.schema.json", "program_check")
+
     def validate_http_error(self, document: object) -> None:
         """Validiere eine HTTP-Fehlerantwort der Programmablage."""
         self._validate_definition(document, "program.schema.json", "http_error")

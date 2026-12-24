@@ -223,9 +223,14 @@ class ProgramStore:
             raise ProgramStoreError(message, reason="internal_error")
         return self._root
 
-    def _target_for_name(self, name: str) -> Path:
+    @staticmethod
+    def check_name(name: str) -> None:
+        """Lehne einen unzulässigen Programmnamen ab, ob es das Programm gibt oder nicht."""
         if not isinstance(name, str) or not _PROGRAM_NAME_PATTERN.fullmatch(name):
             raise InvalidProgramNameError()
+
+    def _target_for_name(self, name: str) -> Path:
+        self.check_name(name)
         target = self._root / name
         self._assert_within_root(target)
         return target

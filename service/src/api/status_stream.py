@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import inspect
 import json
 import logging
 import math
@@ -30,12 +29,12 @@ from api.command_log import CommandLog
 from api.loop_lag import LoopLag
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from core.operation_log import FaultLog, OperationLog, Severity, current_month, record
+from core.preview.job import DEFAULT_MAX_DEVIATION_MM
 from core.profile_manager import ProfileStoreError
 
 _LOGGER = logging.getLogger("xoriand.api")
 
 MAX_PROGRAM_BYTES = 1_048_576
-DEFAULT_MAX_DEVIATION_MM = 0.05
 _HEALTH_LINK_DEFAULTS = {
     "service": "disconnected",
     "linuxcnc": "failed",
@@ -48,6 +47,7 @@ _HEALTH_LINK_VALUES = {
     "hostmot2": {"sim", "connected", "disconnected", "error", "not_configured"},
     "modbus": {"sim", "connected", "disconnected", "error", "not_configured"},
 }
+_NEVER_CACHED = {"Cache-Control": "no-store"}
 # Ein Client mit verstopfter Leitung nimmt nichts mehr an, auch keinen Abschied.
 _FAREWELL_SECONDS = 1.0
 _DEFAULT_LOG_ENTRIES = 200
@@ -56,18 +56,23 @@ _MAXIMUM_LOG_ENTRIES = 1000
 _MAXIMUM_OPEN_COMMANDS = 32
 
 
-class PreviewProvider(Protocol):
-    """Erzeugt eine Vorschau aus bereits sicher aufgelöstem Programm und Kontext."""
+class ProgramService(Protocol):
+    """Kennt das geladene Programm und rechnet Vorschauen."""
 
-    def __call__(
-        self,
-        name: str,
-        path: Path,
-        *,
-        dry_run: bool,
-        max_deviation_mm: float,
-    ) -> object | Awaitable[object]:
-        """Liefere ein Vorschau-Dokument synchron oder asynchron."""
+    def loaded_program(self) -> bytes | None:
+        """Liefere den Text der Laufkopie, ``None`` ohne geladenes Programm."""
+
+    def program_source_changed(self, name: str) -> None:
+        """Ein gespeichertes Programm ist neu, geändert oder gelöscht."""
+
+    async def loaded_program_preview(self) -> Path:
+        """Rechne die Vorschau der Laufkopie. Zurück kommt das fertige Dokument."""
+
+    async def draft_preview(self, name: str, text: str, max_deviation_mm: float) -> Path:
+        """Rechne die Vorschau eines noch nicht gespeicherten Textes."""
+
+    async def stored_program_preview(self, name: str, max_deviation_mm: float) -> Path:
+        """Rechne die Vorschau eines gespeicherten Programms."""
 
 
 class StatusSource(Protocol):
@@ -165,7 +170,7 @@ class StatusWebSocketServer:
         command_handler: CommandHandler | None = None,
         *,
         program_store: ProgramStore | None = None,
-        preview_provider: PreviewProvider | None = None,
+        program_service: ProgramService | None = None,
         profile_manager: ProfileManager | None = None,
         operation_log: OperationLog | None = None,
         access_policy: LanAccessPolicy | None = None,
@@ -186,7 +191,7 @@ class StatusWebSocketServer:
         self._schema_validator = schema_validator
         self._command_handler = command_handler
         self._program_store = program_store
-        self._preview_provider = preview_provider
+        self._program_service = program_service
         self._profile_manager = profile_manager
         self._operation_log = operation_log
         self._faults = FaultLog(_LOGGER)
@@ -215,9 +220,12 @@ class StatusWebSocketServer:
                 # Ablage validiert den Namen, sodass Escape-Versuche immer eine
                 # Vertragsfehlerantwort statt einer Router-404 erhalten.
                 web.get("/api/v1/programs/{name:.*}/preview", self._get_preview),
+                web.post("/api/v1/programs/{name:.*}/preview", self._post_preview),
                 web.put("/api/v1/programs/{name:.*}", self._put_program),
                 web.get("/api/v1/programs/{name:.*}", self._get_program),
                 web.delete("/api/v1/programs/{name:.*}", self._delete_program),
+                web.get("/api/v1/loaded-program", self._get_loaded_program),
+                web.get("/api/v1/loaded-program/preview", self._get_loaded_preview),
             ]
         )
         if self._static_directory is not None:
@@ -844,50 +852,39 @@ class StatusWebSocketServer:
         store = self._require_program_store()
         if isinstance(store, web.Response):
             return store
-        if request.content_type != "text/plain":
-            return self._http_error(
-                "invalid_params", "Der Upload muss text/plain; charset=utf-8 sein."
-            )
-        try:
-            body = await request.read()
-        except web.HTTPRequestEntityTooLarge:
-            return self._http_error(
-                "invalid_params", "Das Programm darf höchstens 1 MiB groß sein."
-            )
-        if len(body) > MAX_PROGRAM_BYTES:
-            return self._http_error(
-                "invalid_params", "Das Programm darf höchstens 1 MiB groß sein."
-            )
-        try:
-            text = body.decode("utf-8")
-        except UnicodeDecodeError:
-            return self._http_error("invalid_params", "Das Programm muss gültiges UTF-8 sein.")
-        handler = self._command_handler
-        guard = getattr(handler, "ensure_program_write_allowed", None)
-        if callable(guard):
-            try:
-                guard(request.match_info["name"])
-            except Exception as error:
-                return self._store_error_response(error)
+        text = await self._read_program_text(request)
+        if isinstance(text, web.Response):
+            return text
         try:
             descriptor = store.put(request.match_info["name"], text)
         except Exception as error:
             return self._store_error_response(error)
-        reloaded = False
-        reload_program = getattr(handler, "program_file_saved", None)
-        if callable(reload_program):
-            try:
-                reloaded = bool(await reload_program(request.match_info["name"]))
-            except Exception as error:
-                return self._store_error_response(error)
+        self._source_changed(request)
+        size = len(text.encode("utf-8"))
         self._log_change(
-            "program",
-            request,
-            f"Programm {request.match_info['name']} gespeichert, {len(body)} Byte.",
+            "program", request, f"Programm {request.match_info['name']} gespeichert, {size} Byte."
         )
-        document = {"v": 1, "program": _descriptor_document(descriptor), "reloaded": reloaded}
+        document = {"v": 1, "program": _descriptor_document(descriptor)}
         self._schema_validator.validate_program_upload(document)
         return web.json_response(document, status=201)
+
+    async def _read_program_text(self, request: web.Request) -> str | web.Response:
+        """Lies den Programmtext aus einer Anfrage oder liefere, was daran falsch ist."""
+        if request.content_type != "text/plain":
+            return self._http_error(
+                "invalid_params", "Der Programmtext muss text/plain; charset=utf-8 sein."
+            )
+        too_big = "Das Programm darf höchstens 1 MiB groß sein."
+        try:
+            body = await request.read()
+        except web.HTTPRequestEntityTooLarge:
+            return self._http_error("invalid_params", too_big)
+        if len(body) > MAX_PROGRAM_BYTES:
+            return self._http_error("invalid_params", too_big)
+        try:
+            return body.decode("utf-8")
+        except UnicodeDecodeError:
+            return self._http_error("invalid_params", "Das Programm muss gültiges UTF-8 sein.")
 
     async def _get_program(self, request: web.Request) -> web.Response:
         denied = self._require_program_access(request, operator=False)
@@ -913,44 +910,83 @@ class StatusWebSocketServer:
             store.delete(request.match_info["name"])
         except Exception as error:
             return self._store_error_response(error)
+        self._source_changed(request)
         self._log_change("program", request, f"Programm {request.match_info['name']} gelöscht.")
         return web.Response(status=204)
 
-    async def _get_preview(self, request: web.Request) -> web.Response:
+    def _source_changed(self, request: web.Request) -> None:
+        """Das geladene Programm bleibt, wie es ist. Der Status sagt, dass die Datei abweicht."""
+        if self._program_service is not None:
+            self._program_service.program_source_changed(request.match_info["name"])
+
+    async def _get_preview(self, request: web.Request) -> web.StreamResponse:
         denied = self._require_program_access(request, operator=False)
         if denied is not None:
             return denied
-        store = self._require_program_store()
-        if isinstance(store, web.Response):
-            return store
-        if self._preview_provider is None:
-            return self._http_error(
-                "internal_error", "Die Vorschau ist nicht verfügbar.", status=503
-            )
-        preview_request = _preview_request(request)
-        if preview_request is None:
-            return self._http_error(
-                "invalid_params",
-                "max_deviation_mm oder dry_run ist ungültig.",
-            )
-        deviation, dry_run = preview_request
-        name = request.match_info["name"]
+        deviation = _max_deviation(request)
+        if deviation is None:
+            return self._http_error("invalid_params", "max_deviation_mm ist ungültig.")
+        service = self._program_service
+        if service is None:
+            return self._no_program_service()
+        return await self._send_preview(
+            service.stored_program_preview(request.match_info["name"], deviation)
+        )
+
+    async def _post_preview(self, request: web.Request) -> web.StreamResponse:
+        """Liefere die Vorschau eines Entwurfs, ohne ihn zu speichern."""
+        denied = self._require_program_access(request, operator=True)
+        if denied is not None:
+            return denied
+        deviation = _max_deviation(request)
+        if deviation is None:
+            return self._http_error("invalid_params", "max_deviation_mm ist ungültig.")
+        text = await self._read_program_text(request)
+        if isinstance(text, web.Response):
+            return text
+        service = self._program_service
+        if service is None:
+            return self._no_program_service()
+        return await self._send_preview(
+            service.draft_preview(request.match_info["name"], text, deviation)
+        )
+
+    async def _get_loaded_preview(self, request: web.Request) -> web.StreamResponse:
+        """Liefere die Vorschau der Laufkopie."""
+        denied = self._require_program_access(request, operator=False)
+        if denied is not None:
+            return denied
+        if self._program_service is None:
+            return self._no_program_service()
+        return await self._send_preview(self._program_service.loaded_program_preview())
+
+    async def _get_loaded_program(self, request: web.Request) -> web.Response:
+        """Liefere den Text, den LinuxCNC geöffnet hat."""
+        denied = self._require_program_access(request, operator=False)
+        if denied is not None:
+            return denied
+        service = self._program_service
+        text = service.loaded_program() if service is not None else None
+        if text is None:
+            return self._http_error("not_found", "Es ist kein Programm geladen.", status=404)
+        return web.Response(
+            body=text, content_type="text/plain", charset="utf-8", headers=_NEVER_CACHED
+        )
+
+    async def _send_preview(self, rendering: Awaitable[Path]) -> web.StreamResponse:
+        """Schicke die Datei ungelesen weiter.
+
+        SAFETY: A preview can have many megabytes. Reading it here would hold up the event loop,
+        and with it every stop.
+        """
         try:
-            path = store.path_for(name)
-            document = self._preview_provider(
-                name, path, dry_run=dry_run, max_deviation_mm=deviation
-            )
-            if inspect.isawaitable(document):
-                document = await document
-            # Geprüft hat sie schon der Vorschaudienst. SAFETY: Checking a long path here once more
-            # would hold up the event loop for seconds, and with it every stop.
+            document = await rendering
         except Exception as error:
             return self._preview_error_response(error)
-        if not isinstance(document, Mapping):
-            return self._http_error(
-                "internal_error", "Die Vorschauantwort ist ungültig.", status=500
-            )
-        return web.json_response(dict(document))
+        return web.FileResponse(document, headers=_NEVER_CACHED)
+
+    def _no_program_service(self) -> web.Response:
+        return self._http_error("internal_error", "Die Vorschau ist nicht verfügbar.", status=503)
 
     def _log_change(
         self,
@@ -1018,9 +1054,6 @@ class StatusWebSocketServer:
         elif reason == "invalid_params":
             status = 400
             fallback = "Der Programmname oder -inhalt ist ungültig."
-        elif reason == "busy":
-            status = 409
-            fallback = "Das laufende Programm darf nicht gespeichert werden."
         else:
             status = 500
             reason = "internal_error"
@@ -1041,14 +1074,14 @@ class StatusWebSocketServer:
                 _error_message(error, "Die Vorschau ist derzeit nicht verfügbar."),
                 status=500,
             )
-        if reason not in {"invalid_params", "program_invalid"}:
+        if reason not in {"invalid_params", "program_invalid", "preview_limit"}:
             reason = "program_invalid"
         line = getattr(error, "line", None)
         valid_line = line if isinstance(line, int) and line >= 1 else None
         return self._http_error(
             reason,
             _error_message(error, "Das Programm konnte nicht für die Vorschau gelesen werden."),
-            status=422 if reason == "program_invalid" else 400,
+            status=400 if reason == "invalid_params" else 422,
             line=valid_line,
         )
 
@@ -1135,8 +1168,8 @@ def _as_profile_document(value: object, *arguments: object) -> dict[str, object]
     raise RuntimeError(message)
 
 
-def _preview_request(request: web.Request) -> tuple[float, bool] | None:
-    if set(request.query) - {"max_deviation_mm", "dry_run"}:
+def _max_deviation(request: web.Request) -> float | None:
+    if set(request.query) - {"max_deviation_mm"}:
         return None
     raw_value = request.query.get("max_deviation_mm")
     if raw_value is None:
@@ -1146,12 +1179,7 @@ def _preview_request(request: web.Request) -> tuple[float, bool] | None:
             value = float(raw_value)
         except ValueError:
             return None
-    if not math.isfinite(value) or value <= 0:
-        return None
-    raw_dry_run = request.query.get("dry_run", "false")
-    if raw_dry_run not in {"true", "false"}:
-        return None
-    return value, raw_dry_run == "true"
+    return value if math.isfinite(value) and value > 0 else None
 
 
 def _contract_reason(error: Exception, *, fallback: str) -> str:

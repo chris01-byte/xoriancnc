@@ -1,6 +1,6 @@
 # ADR-0013: Programm-API, Vorschau-Frische und gemeinsamer HTTP/WS-Server
 
-- Status: angenommen
+- Status: angenommen, ergänzt durch ADR-0026 (Laufkopie, `program.check`, eigener Prozess)
 - Datum: 2026-07-10
 
 ## Kontext

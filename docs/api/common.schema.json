@@ -65,7 +65,7 @@
     },
     "rejection_reason": {
       "type": "string",
-      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort. jog_ended = der Jog ist schon beendet, zum Weiterfahren neu drücken; not_executed = LinuxCNC hat das Kommando nicht ausgeführt oder Stopp hat es beendet, message nennt den Grund.",
+      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort. jog_ended = der Jog ist schon beendet, zum Weiterfahren neu drücken; not_executed = LinuxCNC hat das Kommando nicht ausgeführt oder Stopp hat es beendet, message nennt den Grund; check_outdated = seit der Startprüfung hat sich etwas geändert; start_blocked = ein Befund der Startprüfung sperrt den Start; confirmation_required = ein Befund ist nicht bestätigt.",
       "enum": [
         "estop_active",
         "not_enabled",
@@ -77,6 +77,9 @@
         "wrong_program_state",
         "jog_ended",
         "not_executed",
+        "check_outdated",
+        "start_blocked",
+        "confirmation_required",
         "forbidden",
         "invalid_params",
         "not_found",

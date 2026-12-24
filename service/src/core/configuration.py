@@ -19,6 +19,11 @@ from core.tool_table import ToolTableSnapshot
 # denn das Startskript trennt dort Programm und Argumente.
 MACHINE_PROCESS_LAUNCHER = "machine-process"
 
+# SAFETY: LinuxCNC refuses a move that ends behind the limit by the last digit of a double. Adding
+# zero point and tool length rounds like that in one of ten cases, and G53 G0 Z0, the way up to a
+# tool change, ended the program (B-76). No machine notices a tenth of a micrometre.
+LIMIT_MARGIN_MM = 0.0001
+
 PARAMETER_FILE_NAME = "xoriancnc.var"
 # Ein Verweis im Laufordner. Wohin er zeigt, bestimmt ``core.parameter_file``.
 PARAMETER_DIRECTORY = "parameters"
@@ -196,14 +201,17 @@ def _render_ini(profile: MachineProfile, *, simulator: bool = True) -> str:
         home_offset, home_position = _home_values(axis)
         search_velocity = _signed_homing_velocity(axis)
         latch_velocity = search_velocity / 4.0
+        limits = (
+            f"MIN_LIMIT = {number_text(axis.travel_min_mm - LIMIT_MARGIN_MM)}",
+            f"MAX_LIMIT = {number_text(axis.travel_max_mm + LIMIT_MARGIN_MM)}",
+        )
         lines.extend(
             [
                 "",
                 f"[AXIS_{axis_name.upper()}]",
                 f"MAX_VELOCITY = {number_text(axis.max_velocity_mm_min / 60.0)}",
                 f"MAX_ACCELERATION = {number_text(axis.max_accel_mm_s2)}",
-                f"MIN_LIMIT = {number_text(axis.travel_min_mm)}",
-                f"MAX_LIMIT = {number_text(axis.travel_max_mm)}",
+                *limits,
                 "",
                 f"[JOINT_{index}]",
                 "TYPE = LINEAR",
@@ -213,8 +221,7 @@ def _render_ini(profile: MachineProfile, *, simulator: bool = True) -> str:
                 "BACKLASH = 0",
                 "INPUT_SCALE = 1",
                 "OUTPUT_SCALE = 1",
-                f"MIN_LIMIT = {number_text(axis.travel_min_mm)}",
-                f"MAX_LIMIT = {number_text(axis.travel_max_mm)}",
+                *limits,
                 "FERROR = 1",
                 "MIN_FERROR = 0.25",
                 f"HOME_OFFSET = {number_text(home_offset)}",

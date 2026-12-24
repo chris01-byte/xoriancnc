@@ -1,8 +1,8 @@
 """Kommandos zwischen API und Maschinenprozess.
 
-Dieser Dienst löst auf, was der Maschinenprozess nicht wissen kann: Programme, Profilgrenzen,
-Werkzeugtabelle, Ereignisse. Ob ein Kommando zulässig ist, entscheidet der Maschinenprozess
-(ADR-0025). Vorab gilt hier dieselbe Regel mit dem letzten Status.
+Dieser Dienst löst auf, was der Maschinenprozess nicht wissen kann: Profilgrenzen, Werkzeugtabelle,
+Ereignisse und, mit ``core.program_runner``, das Programm. Ob ein Kommando zulässig ist,
+entscheidet der Maschinenprozess (ADR-0025). Vorab gilt hier dieselbe Regel mit dem letzten Status.
 """
 
 from __future__ import annotations
@@ -18,13 +18,17 @@ from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from itertools import pairwise
-from pathlib import Path
 from typing import Protocol, cast
 
 from config.profile import MachineProfile
+from core.configuration import LIMIT_MARGIN_MM
+from core.errors import CommandRejectedError
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
 from core.operation_log import FaultLog
+from core.preview.service import PreviewService
+from core.program_runner import ProgramMachine, ProgramRunner
+from core.program_store import ProgramStore, ProgramStoreError
+from core.run_copy import RunCopies
 from core.state_machine import (
     AXES,
     STOPPING_ACTIONS,
@@ -45,24 +49,7 @@ _LOGGER = logging.getLogger("xoriand.commands")
 _ANSWER_TIMEOUT_SECONDS = 10.0
 
 
-@dataclass(frozen=True)
-class ProgramDefinition:
-    """Aufgelöste, gespeicherte Programmdatei für den Laufzeitadapter.
-
-    Die Auflösung des sicheren Dateinamens bleibt außerhalb des Command-Kerns.
-    Dadurch kennt dieser keine Speicherdetails und erhält nur den bereits
-    autorisierten absoluten Programmpfad.
-    """
-
-    name: str
-    path: Path
-    total_lines: int
-
-
-ProgramResolver = Callable[[str], ProgramDefinition]
-
-
-class MachineControl(Protocol):
+class MachineControl(ProgramMachine, Protocol):
     """Die Steuerung, so wie dieser Dienst sie braucht. Kennt kein LinuxCNC."""
 
     @property
@@ -76,6 +63,14 @@ class MachineControl(Protocol):
     @property
     def tool_change(self) -> Mapping[str, int] | None:
         """Nenne die offene Anforderung eines Werkzeugs."""
+
+    @property
+    def machine(self) -> Mapping[str, object] | None:
+        """Liefere, was der Maschinenprozess zuletzt über LinuxCNC sagte, ``None`` ohne ihn."""
+
+    @property
+    def run_copies(self) -> RunCopies:
+        """Der Platz für Laufkopien."""
 
     def request(
         self, name: str, params: Mapping[str, object], sent_at: float | None = None
@@ -119,21 +114,6 @@ class _InvalidCommandParametersError(ValueError):
     """Signalisiert eine defensive Parameterablehnung nach Schema-Validierung."""
 
 
-class _RejectedError(Exception):
-    """Das Kommando ist abgelehnt. Trägt Grund und, falls bekannt, eine genauere Meldung."""
-
-    def __init__(self, reason: RejectionReason, message: str | None = None) -> None:
-        super().__init__(reason)
-        self.reason: RejectionReason = reason
-        self.message = message
-
-
-class ProgramWriteBlockedError(RuntimeError):
-    """Ein laufendes Programm darf nicht über HTTP ersetzt werden."""
-
-    reason = "busy"
-
-
 class MachineCommandService:
     """Nimmt API-Kommandos an und ergänzt Status und Ereignisse der Steuerung."""
 
@@ -141,21 +121,18 @@ class MachineCommandService:
         self,
         control: MachineControl,
         profile: MachineProfile,
-        program_resolver: ProgramResolver | None = None,
+        program_store: ProgramStore,
+        previews: PreviewService,
         tool_table_store: ToolTableStore | None = None,
     ) -> None:
         self._control = control
         self._profile = profile
-        self._program_resolver = program_resolver
         self._tool_table_store = tool_table_store
         self._replacing_tool_table = asyncio.Lock()
-        self._loaded_program: ProgramDefinition | None = None
+        self.programs = ProgramRunner(
+            control, profile, program_store, control.run_copies, previews, self._send
+        )
         self._running_program: str | None = None
-        self._preview_revision = 0
-        self._preview_context: object = None
-        # Nur vom Service erzeugte Vorschaugeometrie: keine G-Code-Analyse im
-        # Command-Kern und niemals Daten aus dem Browser.
-        self._preview_path_lengths: dict[str, dict[int, tuple[float, float]]] = {}
         self._pending_tool_change: _PendingToolChange | None = None
         self._refused_tool_request: int | None = None
         self._events: deque[dict[str, object]] = deque()
@@ -179,12 +156,14 @@ class MachineCommandService:
             return _rejected(_fallback_command_id(command), "invalid_params")
         try:
             data = await self._execute(action, params, client_id, arrived_at)
-        except _RejectedError as error:
+        except CommandRejectedError as error:
             if error.reason in {"control_failed", "control_starting"}:
                 return control_rejection(command_id, error.reason, self._control.control_failure)
             if error.message is not None:
                 return rejected_response(command_id, error.reason, error.message)
             return _rejected(command_id, error.reason)
+        except ProgramStoreError as error:
+            return rejected_response(command_id, error.reason, str(error))
         except FileNotFoundError:
             return _rejected(command_id, "not_found")
         except _InvalidCommandParametersError:
@@ -208,6 +187,12 @@ class MachineCommandService:
         _raise_if(check_availability(action, params))
         if action == "tool.table.get":
             return self._tool_table_snapshot().as_document()
+        if action == "program.check":
+            # SAFETY: While a new tool table is on its way, its file is ahead of LinuxCNC. Should
+            # LinuxCNC refuse it, the check would have used lengths that never came into force.
+            async with self._replacing_tool_table:
+                basis = self._control.basis()
+            return await self.programs.check(basis)
         if action in STOPPING_ACTIONS:
             # SAFETY: Stopping asks for no state. It only fails if nobody can receive it.
             _raise_if(check_control(self._control.control_state))
@@ -239,14 +224,14 @@ class MachineCommandService:
             axis, direction, distance, velocity = _jog_increment_parameters(params)
             _raise_if(self._limit_reason(axis, direction, velocity, distance))
             await self._send(action, params, arrived_at)
-        elif action in {"wcs.set_active", "wcs.zero_axis"}:
+        elif action == "wcs.set_active":
             await self._send(action, params, arrived_at)
-            self._preview_revision += 1
+            self.programs.wcs_chosen(str(params["wcs"]))
         elif action == "program.load":
-            await self._load(self._resolve_program(_program_name(params)), arrived_at)
+            await self.programs.load(_program_name(params), arrived_at)
         elif action == "program.start":
             # Die Laufart ist geprüft. Bis LP-12 gibt es nur den normalen Lauf.
-            await self._send(action, sent_at=arrived_at)
+            await self.programs.start(params, arrived_at)
         elif action == "tool.table.update":
             return await self._replace_tool_table(params.get("tools"), arrived_at)
         elif action == "event.ack":
@@ -268,13 +253,7 @@ class MachineCommandService:
         except TimeoutError as error:
             raise ControlUnavailableError("Der Maschinenprozess hat nicht geantwortet.") from error
         if result.reason is not None:
-            raise _RejectedError(result.reason, result.message)
-
-    async def _load(self, definition: ProgramDefinition, sent_at: float | None = None) -> None:
-        params = {"name": definition.name, "path": str(definition.path)}
-        await self._send("program.load", params, sent_at)
-        self._loaded_program = definition
-        self._preview_revision += 1
+            raise CommandRejectedError(result.reason, result.message)
 
     async def _replace_tool_table(
         self, tools: object, sent_at: float | None
@@ -282,7 +261,7 @@ class MachineCommandService:
         """Ersetze die Tabelle in LinuxCNC und auf der Platte, oder nirgends."""
         if self._replacing_tool_table.locked():
             # SAFETY: Both would write the one file LinuxCNC reads. The refused table could win.
-            raise _RejectedError("busy")
+            raise CommandRejectedError("busy")
         async with self._replacing_tool_table:
             store = self._required_tool_table_store()
             before = self._tool_table_snapshot()
@@ -296,7 +275,7 @@ class MachineCommandService:
                 except OSError:
                     await self._load_tool_table(before, before, None)
                     raise
-        self._preview_revision += 1
+        self.programs.tools_changed()
         self._events.append(_tool_table_changed_event(candidate.revision))
         return candidate.as_document()
 
@@ -313,7 +292,7 @@ class MachineCommandService:
     async def _confirm_tool(self, event_id: str, sent_at: float | None) -> None:
         pending = self._pending_tool_change
         if pending is None or pending.event_id != event_id:
-            raise _RejectedError("not_found")
+            raise CommandRejectedError("not_found")
         # SAFETY: The machine process checks once more that LinuxCNC waits for this very request.
         params = {"request": pending.request, "tool": pending.number}
         await self._send("event.ack", params, sent_at)
@@ -325,84 +304,9 @@ class MachineCommandService:
             await self._send("jog.stop", {"owner": client_id})
         except ControlUnavailableError:
             return  # Ohne Steuerung läuft auch kein Jog.
-        except _RejectedError as error:
+        except CommandRejectedError as error:
             # SAFETY: Then the deadman in the machine process stops them.
             _LOGGER.error("Die Jogs eines getrennten Clients ließen sich nicht beenden: %s", error)
-
-    # ---- Programmdateien ---------------------------------------------------------------------
-
-    def ensure_program_write_allowed(self, name: str) -> None:
-        """Verhindere das Ersetzen einer Datei, die der Interpreter gerade benutzt."""
-        # SAFETY: Replacing bytes used by an active interpreter is forbidden.
-        if self._is_loaded(name) and self._control.read_state().program_state == "active":
-            raise ProgramWriteBlockedError("Das laufende Programm darf nicht gespeichert werden.")
-
-    async def program_file_saved(self, name: str) -> bool:
-        """Lade ein geladenes Programm neu, nachdem seine Datei ersetzt wurde.
-
-        Geht das gerade nicht, etwa beim Joggen, schadet es nicht: Vor jedem Start öffnet der
-        Maschinenprozess die Datei ohnehin neu.
-        """
-        if not self._is_loaded(name):
-            return False
-        self._loaded_program = self._resolve_program(name)
-        self._preview_path_lengths.pop(name, None)
-        self._preview_revision += 1
-        try:
-            await self._load(self._loaded_program)
-        except (_RejectedError, ControlUnavailableError):
-            return False
-        return True
-
-    def _is_loaded(self, name: str) -> bool:
-        loaded = self._loaded_program
-        return (
-            loaded is not None
-            and loaded.name == name
-            and self._control.control_state == "connected"
-        )
-
-    def _resolve_program(self, requested_name: str) -> ProgramDefinition:
-        """Löse einen vertraglich validierten Namen über die optionale Speichergrenze auf."""
-        resolver = self._program_resolver
-        if resolver is None:
-            raise FileNotFoundError(requested_name)
-        definition = resolver(requested_name)
-        if not isinstance(definition, ProgramDefinition):
-            raise _InvalidCommandParametersError("program resolver returned an invalid definition")
-        if definition.name != requested_name or not _is_program_name(definition.name):
-            raise _InvalidCommandParametersError("program resolver returned a mismatching name")
-        if not isinstance(definition.path, Path):
-            raise _InvalidCommandParametersError("program resolver returned an invalid path")
-        if not _is_positive_integer(definition.total_lines):
-            raise _InvalidCommandParametersError("program resolver returned an invalid line count")
-        return definition
-
-    def record_program_preview(self, name: str, document: Mapping[str, object]) -> None:
-        """Übernehme Längen aus einer bereits serverseitig validierten Vorschau.
-
-        Die Laufzeitschätzung rechnet ausschließlich mit renderfertigen
-        Geometriepunkten des Vorschau-Service. Sie liest weder Programmtext noch
-        G-Code-Wörter und kann daher keine zweite Interpreterquelle werden.
-        """
-        if document.get("program") != name:
-            return
-        paths = document.get("paths")
-        if not isinstance(paths, list):
-            return
-        lengths: dict[int, tuple[float, float]] = {}
-        for path in paths:
-            if not isinstance(path, Mapping):
-                return
-            line = _program_line(path.get("line"))
-            motion = path.get("motion")
-            points = _preview_points(path.get("points"))
-            if line is None or motion not in {"feed", "rapid"} or points is None:
-                return
-            feed, rapid = lengths.get(line, (0.0, 0.0))
-            length = _polyline_length(points)
-            lengths[line] = (feed + length, rapid) if motion == "feed" else (feed, rapid + length)
-        self._preview_path_lengths[name] = lengths
 
     # ---- Ereignisse --------------------------------------------------------------------------
 
@@ -463,13 +367,17 @@ class MachineCommandService:
         return _event("program_ended", "error", message, data)
 
     def _total_lines(self, name: str) -> int:
-        loaded = self._loaded_program
+        loaded = self.programs.copy
         return loaded.total_lines if loaded is not None and loaded.name == name else 1
 
     def _observe_program(self) -> None:
-        """Merke dir ein laufendes Programm für den Fall, dass die Steuerung mittendrin ausfällt."""
-        loaded = self._loaded_program
-        if loaded is not None and self._control.read_state().program_state == "active":
+        """Verfolge den Lauf und merke ihn dir, falls die Steuerung mittendrin ausfällt."""
+        machine, loaded = self._control.machine, self.programs.copy
+        if machine is None:
+            return
+        self.programs.observe(machine)
+        state = cast(Mapping[str, object], machine["program"])["state"]
+        if loaded is not None and state == "active":
             self._running_program = loaded.name
 
     def _observe_tool_change(self) -> None:
@@ -503,46 +411,17 @@ class MachineCommandService:
     def snapshot(self) -> dict[str, object]:
         """Ergänze den Status der Steuerung um alles, was nur der Service weiß."""
         snapshot = dict(self._control.snapshot())
-        # Nullpunktsystem und Werkzeug verschieben die Bahn. Im laufenden Programm gilt weiter die
-        # Vorschau vom Start: Sie beginnt am Programmanfang, nicht mitten darin.
-        if cast(Mapping[str, object], snapshot["program"])["state"] != "active":
-            context = (snapshot["active_wcs"], snapshot["tool"])
-            if self._preview_context is not None and context != self._preview_context:
-                self._preview_revision += 1
-            self._preview_context = context
-        snapshot["program"] = self._program_snapshot(snapshot)
-        snapshot["preview_revision"] = self._preview_revision
+        program = cast(Mapping[str, object], snapshot["program"])
+        snapshot["program"] = self.programs.status(
+            program,
+            cast(Mapping[str, float], snapshot["overrides"]),
+            held=snapshot["activity"] == "program_paused" or bool(program["single_block"]),
+        )
+        snapshot["preview_revision"] = self.programs.preview_revision
         snapshot["unavailable_functions"] = list(UNAVAILABLE_FUNCTIONS)
         # Von einer Aktivierung weiß nur die Aufsicht über die Steuerung. Sie trägt sie ein.
         snapshot["profile_activation"] = None
         return snapshot
-
-    def _program_snapshot(self, snapshot: Mapping[str, object]) -> dict[str, object]:
-        program = dict(cast(Mapping[str, object], snapshot["program"]))
-        name, line = program["name"], cast(int | None, program["line"])
-        loaded = self._loaded_program
-        total_lines = loaded.total_lines if loaded is not None and loaded.name == name else None
-        running = program["state"] == "active"
-        return {
-            **program,
-            "total_lines": total_lines,
-            "progress": (
-                1.0 if program["state"] == "finished" else _program_progress(line, total_lines)
-            ),
-            "remaining_seconds": (
-                _remaining_seconds(
-                    line,
-                    snapshot["overrides"],
-                    snapshot["feed_rate_set"],
-                    self._preview_path_lengths.get(str(name)),
-                    min(axis.max_velocity_mm_min for axis in self._profile.axes.values()),
-                )
-                if running
-                else None
-            ),
-            "remaining_paused": running
-            and (snapshot["activity"] == "program_paused" or bool(program["single_block"])),
-        }
 
     # ---- Handgriffe --------------------------------------------------------------------------
 
@@ -560,7 +439,9 @@ class MachineCommandService:
             if direction == "plus"
             else position > limits.travel_min_mm
         )
-        inside = limits.travel_min_mm <= target <= limits.travel_max_mm
+        # Ein Schritt genau bis zur Grenze darf nicht an der Rundung scheitern.
+        low = limits.travel_min_mm - LIMIT_MARGIN_MM
+        inside = low <= target <= limits.travel_max_mm + LIMIT_MARGIN_MM
         return None if room and inside else "limit_violation"
 
     def _required_tool_table_store(self) -> ToolTableStore:
@@ -579,7 +460,7 @@ class MachineCommandService:
 
 def _raise_if(reason: RejectionReason | None) -> None:
     if reason is not None:
-        raise _RejectedError(reason)
+        raise CommandRejectedError(reason)
 
 
 def _checked_tool_table(store: ToolTableStore, tools: object) -> ToolTableSnapshot:
@@ -596,7 +477,7 @@ def _staged(store: ToolTableStore, snapshot: ToolTableSnapshot) -> Iterator[Call
         with store.staged(snapshot) as put_in_force:
             yield put_in_force
     except ToolTableError as error:
-        raise _RejectedError("internal_error", str(error)) from error
+        raise CommandRejectedError("internal_error", str(error)) from error
 
 
 def accepted_response(
@@ -653,6 +534,9 @@ _REJECTION_MESSAGES: dict[RejectionReason, str] = {
     "wrong_program_state": "Das Programm ist nicht im erforderlichen Zustand.",
     "jog_ended": "Der Jog ist schon beendet. Zum Weiterfahren neu drücken.",
     "not_executed": "LinuxCNC hat das Kommando nicht ausgeführt.",
+    "check_outdated": "Seit der Startprüfung hat sich etwas geändert. Bitte neu prüfen.",
+    "start_blocked": "Die Startprüfung hat den Start gesperrt.",
+    "confirmation_required": "Ein Befund der Startprüfung ist noch nicht bestätigt.",
     "invalid_params": "Die Kommando-Parameter sind ungültig.",
     "not_found": "Das Kommando ist nicht verfügbar.",
     "not_available": "Diese Funktion ist in dieser Version gesperrt.",
@@ -684,90 +568,6 @@ def _event_id(params: Mapping[str, object]) -> str:
 
 def _is_program_name(value: object) -> bool:
     return isinstance(value, str) and _PROGRAM_NAME_PATTERN.fullmatch(value) is not None
-
-
-def _is_positive_integer(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
-
-
-def _program_line(value: object) -> int | None:
-    return cast(int, value) if _is_positive_integer(value) else None
-
-
-def _program_progress(line: int | None, total_lines: int | None) -> float | None:
-    if line is None or total_lines is None:
-        return None
-    return min(max(line / total_lines, 0.0), 1.0)
-
-
-def _remaining_seconds(
-    line: int | None,
-    overrides: object,
-    feed_rate_set: object,
-    path_lengths: Mapping[int, tuple[float, float]] | None,
-    rapid_rate_mm_min: float,
-) -> float | None:
-    """Schätze Restzeit aus verbleibender Vorschau-Geometrie und Overrides."""
-    if line is None or not path_lengths:
-        return None
-    feed_override = _override_factor(overrides, "feed")
-    rapid_override = _override_factor(overrides, "rapid")
-    feed_rate = _positive_finite_value(feed_rate_set) or rapid_rate_mm_min
-    if not math.isfinite(rapid_rate_mm_min) or rapid_rate_mm_min <= 0:
-        return None
-    feed_length = sum(
-        feed for source_line, (feed, _rapid) in path_lengths.items() if source_line >= line
-    )
-    rapid_length = sum(
-        rapid for source_line, (_feed, rapid) in path_lengths.items() if source_line >= line
-    )
-    seconds = (
-        feed_length / (feed_rate * feed_override)
-        + rapid_length / (rapid_rate_mm_min * rapid_override)
-    ) * 60.0
-    # Der Wert ist bewusst nur auf fünf Sekunden gerundet; die UI zeigt ihn
-    # zusätzlich als grobe Minutenangabe statt als vermeintlich exakte ETA.
-    return max(5.0, float(round(seconds / 5.0) * 5)) if seconds > 0 else 0.0
-
-
-def _override_factor(overrides: object, name: str) -> float:
-    raw = overrides.get(name) if isinstance(overrides, Mapping) else 100.0
-    value = _positive_finite_value(raw)
-    return (value / 100.0) if value is not None else 1.0
-
-
-def _positive_finite_value(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return number if math.isfinite(number) and number > 0 else None
-
-
-def _preview_points(value: object) -> tuple[tuple[float, float, float], ...] | None:
-    if not isinstance(value, list) or len(value) < 6 or len(value) % 3 != 0:
-        return None
-    numbers = [_positive_or_zero_number(item) for item in value]
-    if any(number is None for number in numbers):
-        return None
-    return tuple(
-        (
-            cast(float, numbers[index]),
-            cast(float, numbers[index + 1]),
-            cast(float, numbers[index + 2]),
-        )
-        for index in range(0, len(numbers), 3)
-    )
-
-
-def _positive_or_zero_number(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return number if math.isfinite(number) else None
-
-
-def _polyline_length(points: tuple[tuple[float, float, float], ...]) -> float:
-    return sum(math.dist(start, end) for start, end in pairwise(points))
 
 
 def _event(

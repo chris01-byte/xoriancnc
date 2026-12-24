@@ -1,0 +1,288 @@
+"""Startprüfung: Passt das Programm zu Maschine, Werkzeugen und Nullpunkt? (ADR-0026)
+
+Reine Rechnung. Woher Vorschau und Zustand kommen, weiß ``core.program_runner``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Final, Literal
+
+from config.profile import AxisProfile
+from core.configuration import LIMIT_MARGIN_MM
+from core.preview.job import Extent, PreviewError, Seconds, Summary, ToolData
+from core.state_machine import AXES, AxisName
+
+FindingCode = Literal[
+    "travel_exceeded",
+    "tool_missing",
+    "unsafe_code",
+    "tool_length_zero",
+    "tool_table_changed",
+    "wcs_changed",
+    "probing",
+    "unset_parameter",
+    "preview_failed",
+]
+
+# Diese Befunde darf der Bediener bestätigen, alle anderen sperren den Start.
+_TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
+    {
+        "tool_length_zero",
+        "tool_table_changed",
+        "wcs_changed",
+        "probing",
+        "unset_parameter",
+        "preview_failed",
+    }
+)
+# LinuxCNC rechnet beim Umrechnen in Zoll und zurück auf weniger genau.
+_ROUNDING_MM: Final = 1e-6
+
+
+@dataclass(frozen=True)
+class Finding:
+    """Ein Befund. Der Text geht an den Bediener."""
+
+    code: FindingCode
+    message: str
+    line: int | None = None
+
+    @property
+    def blocks(self) -> bool:
+        """Melde, ob er den Start sperrt."""
+        return self.code not in _TO_CONFIRM
+
+    @property
+    def text(self) -> str:
+        """Nenne ihn mit seiner Zeile, für eine Meldung ohne den Startdialog."""
+        return self.message if self.line is None else f"Zeile {self.line}: {self.message}"
+
+    def as_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``program.schema.json``."""
+        return {
+            "code": self.code,
+            "severity": "block" if self.blocks else "confirm",
+            "message": self.message,
+            "line": self.line,
+        }
+
+
+@dataclass(frozen=True)
+class Origin:
+    """Der Nullpunkt, mit dem das Programm beginnt."""
+
+    wcs: str
+    position: Mapping[str, float]
+    rotation_deg: float
+    g92_active: bool
+    changed_at: datetime | None
+
+    def as_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``program.schema.json``."""
+        return {
+            "wcs": self.wcs,
+            "position": dict(self.position),
+            "rotation_deg": self.rotation_deg,
+            "g92_active": self.g92_active,
+            "changed_at": None if self.changed_at is None else timestamp(self.changed_at),
+        }
+
+
+@dataclass(frozen=True)
+class ProgramCheck:
+    """Ergebnis einer Startprüfung. Es gilt nur für ``revision``."""
+
+    program: str
+    revision: int
+    """Stand des Maschinenprozesses, bei dem die Prüfung begann."""
+    findings: tuple[Finding, ...]
+    origin: Origin
+    axes: Mapping[AxisName, AxisProfile]
+    extents: tuple[Extent, Extent, Extent] | None = None
+    tools: tuple[tuple[int, float | None], ...] = ()
+    seconds: float | None = None
+    check_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+
+    @property
+    def blocking(self) -> Finding | None:
+        """Nenne einen Befund, der den Start sperrt."""
+        return next((finding for finding in self.findings if finding.blocks), None)
+
+    def unconfirmed(self, confirmed: Sequence[str]) -> Finding | None:
+        """Nenne einen Befund, der noch bestätigt werden muss."""
+        return next(
+            (
+                finding
+                for finding in self.findings
+                if not finding.blocks and finding.code not in confirmed
+            ),
+            None,
+        )
+
+    def as_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``program.schema.json``."""
+        return {
+            "check_id": self.check_id,
+            "program": self.program,
+            "findings": [finding.as_document() for finding in self.findings],
+            "axes": self._ranges(),
+            "tools": [{"tool": number, "length_mm": length} for number, length in self.tools],
+            "origin": self.origin.as_document(),
+            "estimated_seconds": self.seconds,
+        }
+
+    def _ranges(self) -> dict[str, object] | None:
+        if self.extents is None:
+            return None
+        return {
+            axis: {
+                "min_mm": round(extent.min_mm, 4),
+                "max_mm": round(extent.max_mm, 4),
+                "travel_min_mm": self.axes[axis].travel_min_mm,
+                "travel_max_mm": self.axes[axis].travel_max_mm,
+            }
+            for axis, extent in zip(AXES, self.extents, strict=True)
+        }
+
+
+def find_problems(
+    preview: Summary | PreviewError,
+    unsafe: tuple[int, str] | None,
+    axes: Mapping[AxisName, AxisProfile],
+    tools: Mapping[int, ToolData],
+    wcs: str,
+    last_wcs: str | None,
+) -> tuple[Finding, ...]:
+    """Prüfe eine Vorschau vom jetzigen Stand aus. Sperrende Befunde kommen zuerst."""
+    findings: list[Finding] = []
+    if unsafe is not None:
+        line, reason = unsafe
+        findings.append(Finding("unsafe_code", f"Diese Zeile ist gesperrt. {reason}", line))
+    elif isinstance(preview, PreviewError):
+        findings.append(_without_preview(preview))
+    else:
+        findings.extend(_travel(preview.extents, axes))
+        findings.extend(
+            Finding(
+                "tool_missing",
+                f"Werkzeug T{tool.number} steht nicht in der Werkzeugtabelle.",
+                tool.line,
+            )
+            for tool in preview.missing_tools
+        )
+        findings.extend(_lengths(preview, tools))
+        if preview.tool_table_line is not None:
+            findings.append(
+                Finding(
+                    "tool_table_changed",
+                    "Das Programm ändert die Werkzeugtabelle. Mit welchen Längen es danach fährt, "
+                    "ist nicht geprüft.",
+                    preview.tool_table_line,
+                )
+            )
+        if preview.probing_line is not None:
+            findings.append(
+                Finding(
+                    "probing",
+                    "Das Programm tastet an. Wohin es danach fährt, hängt vom Messwert ab und ist "
+                    "nicht geprüft.",
+                    preview.probing_line,
+                )
+            )
+        if preview.unset_parameter is not None:
+            name, line = preview.unset_parameter.name, preview.unset_parameter.line
+            findings.append(
+                Finding(
+                    "unset_parameter",
+                    f"Das Programm benutzt den Parameter {name}, setzt ihn aber nicht selbst. "
+                    "Geprüft ist die Bahn für den Wert 0.",
+                    line,
+                )
+            )
+    if last_wcs is not None and last_wcs != wcs:
+        findings.append(
+            Finding(
+                "wcs_changed",
+                f"Zuletzt galt {last_wcs.upper()}, jetzt gilt {wcs.upper()}. LinuxCNC stellt am "
+                "Ende jedes Programms auf G54 zurück.",
+            )
+        )
+    return tuple(sorted(findings, key=lambda finding: not finding.blocks))
+
+
+def _without_preview(error: PreviewError) -> Finding:
+    message = f"Verfahrweg und Werkzeuge sind nicht geprüft. {error}"
+    return Finding("preview_failed", message, error.line)
+
+
+def _travel(
+    extents: tuple[Extent, Extent, Extent], axes: Mapping[AxisName, AxisProfile]
+) -> Iterator[Finding]:
+    """Finde Achsen, die ihren Verfahrweg verlassen."""
+    # SAFETY: Whatever passes here LinuxCNC has to accept, too. Its limits have the same margin.
+    margin = LIMIT_MARGIN_MM + _ROUNDING_MM
+    for axis, extent in zip(AXES, extents, strict=True):
+        low, high = axes[axis].travel_min_mm, axes[axis].travel_max_mm
+        ends = (
+            (extent.max_mm, extent.max_line, extent.max_mm > high + margin),
+            (extent.min_mm, extent.min_line, extent.min_mm < low - margin),
+        )
+        for reached, line, outside in ends:
+            if outside:
+                yield Finding(
+                    "travel_exceeded",
+                    f"Achse {axis.upper()} fährt bis {_number(reached)} mm. Erlaubt sind "
+                    f"{_number(low)} bis {_number(high)} mm.",
+                    line,
+                )
+
+
+def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Finding]:
+    """Finde Werkzeuge ohne Länge, wo die Länge zählt.
+
+    Fährt das Programm mit einem einzigen Werkzeug und ohne G43, zählt sie nicht: Dann ist der
+    Nullpunkt mit diesem Werkzeug gesetzt.
+    """
+    several = len(preview.tools) > 1
+    for used in preview.tools:
+        tool = tools.get(used.number)
+        if tool is not None and tool.length_mm == 0 and (used.compensated or several):
+            yield Finding(
+                "tool_length_zero",
+                f"Werkzeug T{used.number} hat in der Werkzeugtabelle die Länge 0.",
+                used.line,
+            )
+
+
+def tools_of(
+    preview: Summary | PreviewError, tools: Mapping[int, ToolData]
+) -> tuple[tuple[int, float | None], ...]:
+    """Nenne die benutzten Werkzeuge mit ihrer Länge, ``None`` ohne Eintrag."""
+    if isinstance(preview, PreviewError):
+        return ()
+    used = ((tool.number, tools.get(tool.number)) for tool in preview.tools)
+    return tuple((number, tool.length_mm if tool is not None else None) for number, tool in used)
+
+
+def seconds_of(preview: Summary | PreviewError, feed: float, rapid: float) -> float | None:
+    """Schätze die Dauer mit den jetzigen Overrides."""
+    if isinstance(preview, PreviewError):
+        return None
+    seconds: Seconds = preview.seconds
+    total = seconds.total(feed, rapid)
+    return None if total is None else round(total, 1)
+
+
+def timestamp(moment: datetime) -> str:
+    """Schreibe einen Zeitpunkt so, wie ihn der Vertrag verlangt."""
+    return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _number(value: float) -> str:
+    """Schreibe eine Länge mit Dezimalkomma und ohne überflüssige Nullen."""
+    text = f"{value:.4f}".rstrip("0").rstrip(".")
+    return (text if text not in {"-0", ""} else "0").replace(".", ",")

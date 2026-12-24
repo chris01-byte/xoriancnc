@@ -40,6 +40,9 @@ RejectionReason = Literal[
     "wrong_program_state",
     "jog_ended",
     "not_executed",
+    "check_outdated",
+    "start_blocked",
+    "confirmation_required",
     "invalid_params",
     "not_found",
     "not_available",
@@ -135,6 +138,7 @@ COMMAND_RULES: dict[str, CommandRule] = {
     "override.set": CommandRule(_POWERED),
     "program.load": CommandRule(_NOTHING_MOVES),
     "program.set_single_block": CommandRule(frozenset({"idle", "program_paused"})),
+    "program.check": CommandRule(_IDLE, requires_homed=True, requires_program=True),
     "program.start": CommandRule(_IDLE, requires_homed=True, requires_program=True),
     "program.pause": CommandRule(frozenset({"program"})),
     "program.resume": CommandRule(frozenset({"program_paused"})),
@@ -142,6 +146,20 @@ COMMAND_RULES: dict[str, CommandRule] = {
     "event.ack": CommandRule(frozenset({"tool_change"})),
     "tool.table.update": CommandRule(_NOTHING_MOVES),
 }
+
+# SAFETY: Everything else can change where the axes are, the zero point, the tool or the program. A
+# start check made before is worthless then. New commands belong here only on purpose.
+KEEPS_THE_CHECK_VALID = frozenset(
+    {
+        "jog.stop",
+        "jog.renew",
+        "override.set",
+        "program.set_single_block",
+        "program.pause",
+        "program.resume",
+        "event.ack",
+    }
+)
 
 _WITHOUT_MACHINE: Mapping[str, RejectionReason] = {
     "starting": "control_starting",
@@ -155,7 +173,7 @@ _BELONGS_TO_A_RUN = frozenset({"program.pause", "program.resume", "event.ack"})
 def check_availability(action: str, params: Mapping[str, object]) -> RejectionReason | None:
     """Lehne Kommandos gesperrter Funktionen unabhängig vom Maschinenzustand ab."""
     function: UnavailableFunction | None = None
-    if action == "program.start" and params.get("dry_run") is True:
+    if action == "program.start" and params.get("mode") == "z_locked":
         function = "dry_run"
     elif action.startswith("probe.") and action != "probe.abort":
         function = "probe"

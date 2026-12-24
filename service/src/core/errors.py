@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from core.state_machine import RejectionReason
+
 
 class SimulatorRuntimeError(RuntimeError):
     """Basisfehler der Anbindung an LinuxCNC."""
@@ -16,3 +18,12 @@ class SimulatorUnavailableError(SimulatorRuntimeError):
 
 class SimulatorStartupError(SimulatorRuntimeError):
     """Der gestartete LinuxCNC-Simulator wurde nicht betriebsbereit."""
+
+
+class CommandRejectedError(Exception):
+    """Ein Kommando ist abgelehnt. Trägt Grund und, falls bekannt, eine genauere Meldung."""
+
+    def __init__(self, reason: RejectionReason, message: str | None = None) -> None:
+        super().__init__(reason)
+        self.reason: RejectionReason = reason
+        self.message = message

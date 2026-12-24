@@ -75,6 +75,7 @@ def machine_document(linuxcnc: ModuleType, stat: Any) -> dict[str, object]:
     spindle = stat.spindle[0]
     tool_offset = _coordinates(stat.tool_offset)
     machine = _coordinates(stat.actual_position)
+    g92 = _coordinates(stat.g92_offset)
     return {
         "machine_state": _power(linuxcnc, stat.task_state),
         "mode": _mode(linuxcnc, stat.task_mode),
@@ -85,6 +86,12 @@ def machine_document(linuxcnc: ModuleType, stat: Any) -> dict[str, object]:
         },
         # 0 gibt es nur, bevor der Interpreter bereit ist.
         "active_wcs": COORDINATE_SYSTEMS[max(0, stat.g5x_index - 1)],
+        "origin": {
+            "position": _by_axis(origin(stat)),
+            "rotation_deg": float(stat.rotation_xy),
+            "g92_active": any(g92),
+        },
+        "tool_offset": _by_axis(tool_offset),
         "tool": {
             "number": max(0, stat.tool_in_spindle),
             "length_offset_active": not math.isclose(tool_offset[2], 0.0, abs_tol=1e-9),
@@ -103,6 +110,20 @@ def machine_document(linuxcnc: ModuleType, stat: Any) -> dict[str, object]:
         "active_mcodes": [f"M{code}" for code in stat.mcodes[1:] if code != -1],
         "feed_rate_set": max(0.0, float(stat.settings[1])),
     }
+
+
+def commanded_position(stat: Any) -> tuple[float, float, float]:
+    """Nenne die Sollposition der Achsen. Sie steht wirklich still, wenn die Maschine steht."""
+    return _coordinates(stat.position)
+
+
+def origin(stat: Any) -> tuple[float, float, float]:
+    """Nenne den Punkt der Maschine, der in Werkstückkoordinaten Null ist, ohne Werkzeuglänge."""
+    x, y, z = _coordinates(stat.g92_offset)
+    wcs = _coordinates(stat.g5x_offset)
+    rotation = math.radians(float(stat.rotation_xy))
+    cosine, sine = math.cos(rotation), math.sin(rotation)
+    return (x * cosine - y * sine + wcs[0], x * sine + y * cosine + wcs[1], z + wcs[2])
 
 
 def work_position(stat: Any, position: Sequence[float]) -> tuple[float, float, float]:

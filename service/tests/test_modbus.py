@@ -9,7 +9,6 @@ import pytest
 
 from api.schemas import ApiSchemaValidator
 from config.profile import ModbusRegister, ProfileValidationError, load_profile
-from core.commands import MachineCommandService
 from core.modbus import (
     SpindleTelemetryPoller,
     decode_register_value,
@@ -17,7 +16,7 @@ from core.modbus import (
     simulated_source,
 )
 from core.simulator import SimulatorRuntime
-from tests.fakes import FakeMachineControl
+from tests.fakes import FakeMachineControl, command_service
 
 
 def test_decodes_signed_scaled_and_reordered_register_types() -> None:
@@ -81,7 +80,7 @@ def test_injected_drive_fault_generates_exactly_one_event(repository_root: Path)
 
 def test_extended_fake_status_validates_against_the_contract(repository_root: Path) -> None:
     profile = load_profile(repository_root / "profiles/sim.toml")
-    status = MachineCommandService(FakeMachineControl(), profile).snapshot()
+    status = command_service(FakeMachineControl(), profile).snapshot()
     status["access"] = {"role": "operator", "lan_enabled": False}
     document = {"v": 1, "type": "status", "seq": 0, "full": True, "data": status}
 
@@ -104,7 +103,7 @@ def test_command_service_forwards_telemetry_events_once(repository_root: Path) -
             "timestamp": "2026-07-11T12:00:00Z",
         }
     )
-    service = MachineCommandService(control, load_profile(repository_root / "profiles/sim.toml"))
+    service = command_service(control, load_profile(repository_root / "profiles/sim.toml"))
 
     events = service.drain_events()
 

@@ -14,17 +14,26 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
 import stat
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 
 from core.operation_log import LOGGER_NAME, FaultLog
+from core.state_machine import COORDINATE_SYSTEMS
 
 _LOGGER = logging.getLogger(LOGGER_NAME)
 # Liegt unter Linux immer im Speicher. LinuxCNC selbst braucht es auch.
 _MEMORY = Path("/dev/shm")
 _SAVE_EVERY_SECONDS = 0.25
+
+# So nummeriert LinuxCNC seine Parameter: 5210 bis 5219 ist G92, 5220 das aktive Nullpunktsystem,
+# und ab 5221 folgt je System ein Block von 20.
+_PARAMETER = re.compile(rb"^(\d+)\s+(\S+)", re.MULTILINE)
+_ACTIVE_SYSTEM = 5220
+_G92 = "g92"
 
 
 class ParameterFile:
@@ -40,11 +49,39 @@ class ParameterFile:
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
         self._faults = FaultLog(_LOGGER)
+        # Diese drei liest auch der übrige Service.
+        self._watching = threading.Lock()
+        self._parameters: dict[int, bytes] | None = None
+        self._changed_at: dict[str, datetime] = {}
+        self._version = 0
 
     @property
     def path(self) -> Path:
         """Nenne die Datei, die LinuxCNC benutzt."""
         return self._directory / self._stored.name
+
+    @property
+    def version(self) -> int:
+        """Zählt Änderungen, die eine Bahn verschieben können. Hinkt höchstens 0,25 s nach."""
+        with self._watching:
+            return self._version
+
+    def read(self) -> bytes:
+        """Liefere den jetzigen Inhalt. Solange LinuxCNC noch keinen schrieb, ist er leer."""
+        for path in (self.path, self._stored):
+            try:
+                content = path.read_bytes()
+            except FileNotFoundError:
+                continue
+            self._notice(content)
+            return content
+        return b""
+
+    def origin_changed_at(self, wcs: str) -> datetime | None:
+        """Sage, wann sich dieser Nullpunkt zuletzt änderte, ``None``, wenn vor dem Start."""
+        with self._watching:
+            moments = [self._changed_at[name] for name in (wcs, _G92) if name in self._changed_at]
+        return max(moments, default=None)
 
     def open(self, link: Path) -> None:
         """Lege die Arbeitskopie an und verweise von ``link`` auf ihren Ordner."""
@@ -61,9 +98,9 @@ class ParameterFile:
                 self._directory = self._stored.parent
             link.unlink(missing_ok=True)
             link.symlink_to(self._directory, target_is_directory=True)
-            if self._directory != self._stored.parent:
-                self._thread = threading.Thread(target=self._keep_saving, daemon=True)
-                self._thread.start()
+            self.read()
+            self._thread = threading.Thread(target=self._keep_saving, daemon=True)
+            self._thread.start()
 
     def close(self) -> None:
         """Sichere den letzten Stand. Erst aufrufen, wenn LinuxCNC beendet ist."""
@@ -73,7 +110,7 @@ class ParameterFile:
             self._stopping.set()
             self._thread.join()
             self._thread = None
-            if self._save():
+            if self._save() and self._directory != self._stored.parent:
                 shutil.rmtree(self._directory, ignore_errors=True)
 
     def _fill_memory(self) -> None:
@@ -97,6 +134,9 @@ class ParameterFile:
         """Sichere die Arbeitskopie, falls sie neu ist. Melde, ob die Platte auf dem Stand ist."""
         try:
             content = self.path.read_bytes()
+            self._notice(content)
+            if self._directory == self._stored.parent:
+                return True  # Dann schreibt LinuxCNC selbst auf die Platte.
             if content and content != self._saved:
                 temporary = self._stored.with_suffix(".saving")
                 with temporary.open("wb") as file:
@@ -111,3 +151,28 @@ class ParameterFile:
             self._faults.report("Die Nullpunkte ließen sich nicht sichern", error)
             return False
         return True
+
+    def _notice(self, content: bytes) -> None:
+        """Merke dir, welcher Nullpunkt sich seit dem letzten Mal geändert hat."""
+        parameters = {int(number): value for number, value in _PARAMETER.findall(content)}
+        # Welches System gilt, sagt schon der Status.
+        parameters.pop(_ACTIVE_SYSTEM, None)
+        with self._watching:
+            before, self._parameters = self._parameters, parameters
+            if before is None or before == parameters:
+                return
+            self._version += 1
+            now = datetime.now(UTC)
+            for name, numbers in _ORIGINS.items():
+                if any(before.get(number) != parameters.get(number) for number in numbers):
+                    self._changed_at[name] = now
+
+
+_ORIGINS = {
+    _G92: range(5210, 5220),
+    **{
+        wcs: range(5221 + 20 * place, 5231 + 20 * place)
+        for place, wcs in enumerate(COORDINATE_SYSTEMS)
+    },
+}
+"""Zu jedem Nullpunkt die Parameter, die ihn beschreiben."""

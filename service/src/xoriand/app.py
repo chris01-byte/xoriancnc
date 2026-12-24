@@ -8,7 +8,7 @@ import logging
 import signal
 import sys
 from collections.abc import Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -16,23 +16,18 @@ from api.access import LanAccessError, LanAccessPolicy, load_lan_access_config
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import MachineProfile, ProfileValidationError, load_profile
-from core.commands import (
-    MachineCommandService,
-    ProgramDefinition,
-    accepted_response,
-    rejected_response,
-)
+from core.commands import MachineCommandService, accepted_response, rejected_response
 from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
 from core.operation_log import FaultLog, OperationLog, Severity, default_log_directory, record
-from core.preview import PreviewService
+from core.preview.service import PreviewService
 from core.profile_manager import (
     ProfileActivationResult,
     ProfileManager,
     ProfileStore,
     ProfileStoreError,
 )
-from core.program_store import ProgramNotFoundError, ProgramStore
+from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime
 from core.state_machine import ControlState, RejectionReason, check_restart
 from core.tool_table import ToolTableError, ToolTableStore
@@ -77,7 +72,7 @@ async def _run_with_log(
     selected_ui_directory = _resolve_ui_directory(ui_directory)
     schema_validator = ApiSchemaValidator()
     program_store = ProgramStore()
-    preview_service = PreviewService(schema_validator=schema_validator)
+    preview_service = PreviewService()
     supervisor = RuntimeSupervisor(
         profile,
         runtime_directory=runtime_directory,
@@ -90,7 +85,7 @@ async def _run_with_log(
         schema_validator,
         command_handler=supervisor,
         program_store=program_store,
-        preview_provider=supervisor.preview,
+        program_service=supervisor,
         profile_manager=profile_manager,
         access_policy=access_policy,
         operation_log=operation_log,
@@ -107,6 +102,7 @@ async def _run_with_log(
         await stop_requested.wait()
     finally:
         await server.close()
+        await preview_service.close()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -211,26 +207,6 @@ def _resolve_ui_directory(ui_directory: Path | None) -> Path:
             return candidate
     message = "UI build missing. Run `pnpm --dir ui build` or pass --ui-directory."
     raise SimulatorRuntimeError(message)
-
-
-def _program_resolver(program_store: ProgramStore):
-    """Löse einen schema-validen Namen zu einer geprüften Laufdatei auf."""
-
-    def resolve(name: str) -> ProgramDefinition:
-        try:
-            text = program_store.read(name)
-            path = program_store.path_for(name)
-        except ProgramNotFoundError as error:
-            # Der Command-Kern kennt keinen Speicherfehler und kann diesen
-            # Standardfehler stabil als `not_found` an den Client geben.
-            raise FileNotFoundError(name) from error
-        return ProgramDefinition(
-            name=name,
-            path=path,
-            total_lines=max(1, len(text.splitlines())),
-        )
-
-    return resolve
 
 
 @dataclass
@@ -439,13 +415,28 @@ class RuntimeSupervisor:
         if self._transition is not None:
             await asyncio.gather(self._transition, return_exceptions=True)
 
-    def ensure_program_write_allowed(self, name: str) -> None:
-        """Prüfe vor HTTP-Persistenz, ob die Programmlaufdatei gesperrt ist."""
-        self._session.commands.ensure_program_write_allowed(name)
+    def program_source_changed(self, name: str) -> None:
+        """Ein gespeichertes Programm ist neu, geändert oder gelöscht."""
+        self._session.commands.programs.source_changed(name)
 
-    async def program_file_saved(self, name: str) -> bool:
-        """Lade ein nach PUT geändertes, bisher nur geladenes Programm neu."""
-        return await self._session.commands.program_file_saved(name)
+    def loaded_program(self) -> bytes | None:
+        """Liefere den Text der Laufkopie."""
+        copy = self._session.commands.programs.copy
+        return None if copy is None else copy.content
+
+    async def loaded_program_preview(self) -> Path:
+        """Rechne die Vorschau der Laufkopie."""
+        return (await self._session.commands.programs.preview()).document
+
+    async def draft_preview(self, name: str, text: str, max_deviation_mm: float) -> Path:
+        """Rechne die Vorschau eines noch nicht gespeicherten Textes."""
+        programs = self._session.commands.programs
+        return (await programs.preview_draft(name, text, max_deviation_mm)).document
+
+    async def stored_program_preview(self, name: str, max_deviation_mm: float) -> Path:
+        """Rechne die Vorschau eines gespeicherten Programms vom jetzigen Stand der Maschine aus."""
+        programs = self._session.commands.programs
+        return (await programs.preview_stored(name, max_deviation_mm)).document
 
     def drain_events(self) -> list[dict[str, object]]:
         """Liefere alle neuen Ereignisse der aktiven Sitzung."""
@@ -470,20 +461,6 @@ class RuntimeSupervisor:
         """Liefere offene quittierbare Ereignisse nach einem Client-Reconnect."""
         return self._session.commands.pending_events()
 
-    async def preview(
-        self, name: str, path: Path, *, dry_run: bool, max_deviation_mm: float
-    ) -> dict[str, object]:
-        """Erzeuge eine Vorschau gegen den Kontext des aktuell aktiven Profils."""
-        session = self._session
-        lift = session.profile.program.dry_run_z_lift_mm if dry_run else 0.0
-        document = await _preview_provider(session.runtime, self._preview_service)(
-            name, path, dry_run_z_lift_mm=lift, max_deviation_mm=max_deviation_mm
-        )
-        # Die Restzeit übernimmt ausschließlich diese vom Service erzeugte
-        # Geometrie, niemals einen vom Browser gelieferten Schätzwert.
-        session.commands.record_program_preview(name, document)
-        return document
-
     def _new_session(self, profile: MachineProfile) -> _RuntimeSession:
         runtime_directory = self._runtime_directory_for(profile)
         tool_table_store = ToolTableStore(runtime_directory)
@@ -495,7 +472,8 @@ class RuntimeSupervisor:
         commands = MachineCommandService(
             runtime,
             profile,
-            program_resolver=_program_resolver(self._program_store),
+            self._program_store,
+            self._preview_service,
             tool_table_store=tool_table_store,
         )
         return _RuntimeSession(profile=profile, runtime=runtime, commands=commands)
@@ -580,30 +558,6 @@ def _activation_blocker(
     if snapshot["activity"] not in {"estop", "off", "failed"}:
         return "wrong_mode", "Aktivierung ist nur bei ausgeschalteter Maschine zulässig."
     return None
-
-
-def _preview_provider(runtime: SimulatorRuntime, preview_service: PreviewService):
-    """Halte den LinuxCNC-Kontext vor der nebenläufigen Vorschau fest."""
-
-    async def generate(
-        name: str,
-        path: Path,
-        *,
-        dry_run_z_lift_mm: float = 0.0,
-        max_deviation_mm: float,
-    ) -> dict[str, object]:
-        context = runtime.preview_context()
-        if dry_run_z_lift_mm > 0:
-            context = replace(context, dry_run_z_lift_mm=dry_run_z_lift_mm)
-        return await asyncio.to_thread(
-            preview_service.generate,
-            name,
-            path,
-            max_deviation_mm=max_deviation_mm,
-            context=context,
-        )
-
-    return generate
 
 
 def _install_signal_handlers(

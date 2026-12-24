@@ -9,10 +9,9 @@ import pytest
 
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from config.profile import MachineProfile, load_profile
-from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
 from core.tool_table import ToolTableError, ToolTableStore
-from tests.fakes import FakeMachineControl, execute
+from tests.fakes import FakeMachineControl, command_service, execute
 
 
 def _tool(tool: int, pocket: int, *, type: str = "end_mill") -> dict[str, object]:
@@ -74,7 +73,7 @@ def test_a_new_table_is_loaded_by_linuxcnc_and_then_stored(
 ) -> None:
     """Update lädt sie in LinuxCNC, liefert den Schnappschuss und macht die Vorschau frisch."""
     control = FakeMachineControl()
-    service = MachineCommandService(control, profile, tool_table_store=ToolTableStore(tmp_path))
+    service = command_service(control, profile, tools=ToolTableStore(tmp_path))
     revision = service.snapshot()["preview_revision"]
 
     update = asyncio.run(execute(service, "tool.table.update", {"tools": [_tool(1, 1)]}))
@@ -103,7 +102,7 @@ def test_a_table_that_linuxcnc_does_not_load_changes_nothing(
     store.replace([_tool(1, 1)])
     control = FakeMachineControl()
     control.answers["tool.table.update"] = answer
-    service = MachineCommandService(control, profile, tool_table_store=store)
+    service = command_service(control, profile, tools=store)
 
     response = asyncio.run(execute(service, "tool.table.update", {"tools": [_tool(2, 2)]}))
 
@@ -119,7 +118,7 @@ def test_two_tables_at_once_never_mix(profile: MachineProfile, tmp_path: Path) -
     store = ToolTableStore(tmp_path)
     control = FakeMachineControl()
     control.silent = {"tool.table.update"}
-    service = MachineCommandService(control, profile, tool_table_store=store)
+    service = command_service(control, profile, tools=store)
 
     async def scenario() -> tuple[dict[str, object], dict[str, object]]:
         first = asyncio.create_task(
@@ -147,7 +146,7 @@ def test_a_table_that_cannot_be_stored_does_not_stay_in_linuxcnc(
     store = ToolTableStore(tmp_path)
     store.replace([_tool(1, 1)])
     control = FakeMachineControl()
-    service = MachineCommandService(control, profile, tool_table_store=store)
+    service = command_service(control, profile, tools=store)
 
     def full(*_arguments: object, **_options: object) -> None:
         raise OSError(28, "No space left on device")
@@ -165,7 +164,7 @@ def test_a_table_that_cannot_be_stored_does_not_stay_in_linuxcnc(
 
 def test_an_invalid_table_never_reaches_linuxcnc(profile: MachineProfile, tmp_path: Path) -> None:
     control = FakeMachineControl()
-    service = MachineCommandService(control, profile, tool_table_store=ToolTableStore(tmp_path))
+    service = command_service(control, profile, tools=ToolTableStore(tmp_path))
     twice = {"tools": [_tool(1, 1), _tool(1, 2)]}
 
     assert asyncio.run(execute(service, "tool.table.update", twice))["reason"] == "invalid_params"
@@ -189,7 +188,7 @@ def test_a_tool_change_needs_the_matching_confirmation(
     control.tool_change = {"request": 7, "tool": 2}
     store = ToolTableStore(tmp_path)
     store.replace([_tool(2, 2, type="face_mill")])
-    service = MachineCommandService(control, profile, tool_table_store=store)
+    service = command_service(control, profile, tools=store)
 
     (event,) = service.drain_events()
     assert service.drain_events() == []
@@ -212,7 +211,7 @@ def test_a_refused_confirmation_can_be_repeated(profile: MachineProfile, tmp_pat
     control.answers["event.ack"] = Answer("not_executed", "Probe")
     store = ToolTableStore(tmp_path)
     store.replace([_tool(2, 2)])
-    service = MachineCommandService(control, profile, tool_table_store=store)
+    service = command_service(control, profile, tools=store)
     (event,) = service.drain_events()
 
     ack = {"event_id": str(event["event_id"])}
@@ -230,7 +229,7 @@ def test_the_same_tool_twice_in_a_row_is_asked_for_twice(
     control.tool_change = {"request": 1, "tool": 2}
     store = ToolTableStore(tmp_path)
     store.replace([_tool(2, 2)])
-    service = MachineCommandService(control, profile, tool_table_store=store)
+    service = command_service(control, profile, tools=store)
     (first,) = service.drain_events()
 
     control.tool_change = {"request": 2, "tool": 2}
@@ -246,7 +245,7 @@ def test_after_a_stop_nothing_is_left_to_confirm(profile: MachineProfile, tmp_pa
     control.tool_change = {"request": 1, "tool": 1}
     store = ToolTableStore(tmp_path)
     store.replace([_tool(1, 1)])
-    service = MachineCommandService(control, profile, tool_table_store=store)
+    service = command_service(control, profile, tools=store)
     service.drain_events()
 
     assert asyncio.run(execute(service, "program.stop"))["status"] == "accepted"
@@ -260,7 +259,7 @@ def test_an_unknown_tool_ends_the_waiting_program(profile: MachineProfile, tmp_p
     """# SAFETY: Niemand könnte sie bestätigen. Das Programm wartete für immer."""
     control = FakeMachineControl("tool_change", program_state="active")
     control.tool_change = {"request": 1, "tool": 99}
-    service = MachineCommandService(control, profile, tool_table_store=ToolTableStore(tmp_path))
+    service = command_service(control, profile, tools=ToolTableStore(tmp_path))
 
     (event,) = service.drain_events()
     assert service.drain_events() == []
@@ -275,7 +274,7 @@ def test_tool_zero_asks_for_an_empty_spindle(profile: MachineProfile, tmp_path: 
     """``T0 M6`` steht am Ende vieler Programme. In der Tabelle gibt es kein T0."""
     control = FakeMachineControl("tool_change", program_state="active")
     control.tool_change = {"request": 3, "tool": 0}
-    service = MachineCommandService(control, profile, tool_table_store=ToolTableStore(tmp_path))
+    service = command_service(control, profile, tools=ToolTableStore(tmp_path))
 
     (event,) = service.drain_events()
     ApiSchemaValidator().validate_event(event)

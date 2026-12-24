@@ -8,15 +8,15 @@ from __future__ import annotations
 import os
 import signal
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from core.preview import LinuxCncPreviewInterpreter, PreviewService
 from core.simulator import linuxcnc_available
 from tests.hal.observer import COOLANT, POSITIONS, SPINDLE_COMMAND, Observer
 from tests.hal.rig import MACHINE_PROCESS, Rig
+from tests.hal.workplace import Workplace
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -44,14 +44,7 @@ def shared(repository_root: Path, tmp_path_factory: pytest.TempPathFactory) -> I
 
 @pytest.fixture
 def rig(shared: Rig) -> Rig:
-    if shared.activity not in {"idle", "off", "estop"}:
-        shared.accept("program.stop")
-    if shared.activity == "idle":
-        # Wieder wie frisch gestartet, mit leerer Spindel.
-        shared.move("G40 G49 G54 G80 G90 G91.1 G92.1 G94 G97 G98")
-        shared.move("G17 G21")
-        shared.move("M61 Q0")
-    shared.reset()
+    shared.tidy_up()
     return shared
 
 
@@ -100,19 +93,54 @@ def test_the_machine_moves_where_the_preview_shows(
     unbemerkt (B-67). Sätze mit Schrägstrich überspringen beide."""
     if left_behind:
         rig.move(left_behind)
-    rig.load_program(_PART)
-    shown = _shown(rig)
+    with Workplace(rig) as workplace:
+        workplace.load(_PART)
+        check = workplace.check()
+        shown = [end for axis in ("x", "y", "z") for end in list(check["axes"][axis].values())[:2]]
 
-    begin = time.monotonic()
-    rig.accept("program.start")
-    rig.until("idle", 20.0)
+        begin = time.monotonic()
+        assert workplace.start(check)["status"] == "accepted"
+        rig.until("idle", 20.0)
 
     assert _outcomes(rig) == ["finished"]
     samples = [sample for sample in observer.samples() if sample.time >= begin]
-    x, y, z = ([sample.pins[pin] for sample in samples] for pin in POSITIONS)
-    # Die Vorschau zeigt die Spitze des Werkzeugs, das HAL die Lage der Achse.
-    tip = min(z) - rig.machine["tool"]["length_offset_mm"]  # type: ignore[index]
-    assert (max(x), max(y), tip) == pytest.approx(shown, abs=0.1)
+    lanes = [[sample.pins[pin] for sample in samples] for pin in POSITIONS]
+    assert [end for lane in lanes for end in (min(lane), max(lane))] == pytest.approx(
+        shown, abs=0.1
+    )
+
+
+_EVERY_PLANE = """G10 L2 P1 X100 Y100 Z-40 R30
+G92 X5 Y-5 Z2
+G0 X0 Y0 Z0
+F3000
+G2 X20 Y0 I10 J0
+G18 G3 X0 Z10 I-10 K5
+G19 G2 Y16 Z-2 J8 K-6
+G17 G3 X12 Y16 Z-10 I6 J0 P2
+G98 G81 X0 Y0 Z-15 R0
+G80
+M2
+"""
+
+
+def test_the_preview_knows_every_plane_and_every_shift(rig: Rig, observer: Observer) -> None:
+    """# SAFETY: Bögen in allen drei Ebenen, dazu Drehung, G92, Schraube und Bohrzyklus."""
+    with Workplace(rig) as workplace:
+        workplace.load(_EVERY_PLANE)
+        check = workplace.check()
+        begin = time.monotonic()
+        assert workplace.start(check)["status"] == "accepted"
+        rig.until("idle", 30.0)
+
+    assert _outcomes(rig) == ["finished"]
+    samples = [sample for sample in observer.samples() if sample.time >= begin]
+    for axis, pin in zip(("x", "y", "z"), POSITIONS, strict=True):
+        lane = [sample.pins[pin] for sample in samples]
+        shown = check["axes"][axis]
+        assert (min(lane), max(lane)) == pytest.approx(
+            (shown["min_mm"], shown["max_mm"]), abs=0.1
+        ), axis
 
 
 def test_a_program_stopped_in_relative_mode_starts_anew_in_absolute_mode(
@@ -240,16 +268,6 @@ def test_the_spindle_can_be_emptied(rig: Rig) -> None:
 
 
 # ---- Hilfen --------------------------------------------------------------------------------------
-
-
-def _shown(rig: Rig) -> tuple[float, float, float]:
-    """Größtes X und Y und kleinstes Z der Vorschau, berechnet wie im Service."""
-    document = PreviewService(LinuxCncPreviewInterpreter()).generate(
-        "program.ngc", rig.directory / "program.ngc", context=rig.runtime.preview_context()
-    )
-    bounds = document["bounds"]
-    assert isinstance(bounds, Mapping)
-    return bounds["max"][0], bounds["max"][1], bounds["min"][2]
 
 
 def _outcomes(rig: Rig) -> list[object]:

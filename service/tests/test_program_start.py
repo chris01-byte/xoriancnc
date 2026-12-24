@@ -1,0 +1,388 @@
+"""Startprüfung und Laufkopie am echten LinuxCNC, gemessen am HAL (ADR-0026).
+
+Jeder Test steht für etwas, das LinuxCNC selbst nicht prüft oder erst merkt, wenn es fährt.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from core.simulator import linuxcnc_available
+from tests.hal.observer import POSITIONS, Observer
+from tests.hal.rig import Rig
+from tests.hal.workplace import Workplace, codes
+
+pytestmark = [
+    pytest.mark.linuxcnc,
+    pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed"),
+]
+
+
+def _tool(number: int, pocket: int, length_mm: float) -> dict[str, object]:
+    return {
+        "tool": number,
+        "pocket": pocket,
+        "type": "end_mill",
+        "length_mm": length_mm,
+        "diameter_mm": 6.0,
+        "comment": "",
+    }
+
+
+# Mit Lücken und nicht nach Taschen geordnet, wie an jeder benutzten Maschine.
+TOOLS = [_tool(5, 12, 50.0), _tool(7, 3, 20.0), _tool(9, 1, 0.0)]
+
+
+@pytest.fixture(scope="module")
+def shared(repository_root: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Workplace]:
+    directory = tmp_path_factory.mktemp("rig")
+    with Rig(repository_root, directory, tools=TOOLS) as rig, Workplace(rig) as workplace:
+        yield workplace
+
+
+@pytest.fixture
+def workplace(shared: Workplace) -> Workplace:
+    shared.tidy_up()
+    return shared
+
+
+@pytest.fixture
+def observer(workplace: Workplace, tmp_path: Path) -> Iterator[Observer]:
+    with Observer(tmp_path / "samples.jsonl") as observer:
+        yield observer
+
+
+# ---- Was die Prüfung sagt, das fährt die Maschine ------------------------------------------------
+
+
+def test_tools_count_by_their_number(workplace: Workplace, observer: Observer) -> None:
+    """# SAFETY: LinuxCNC zählt sie nach ihrer Zeile in der Tabelle. Die Vorschau verstand das als
+    Tasche und rechnete mit fremden Längen (B-72)."""
+    workplace.load("T5 M6\nG43\nG0 Z-70\nT7 M6\nG43\nG0 Z-70\nG1 X30 F3000\nM2\n")
+    check = workplace.check()
+
+    assert check["tools"] == [{"tool": 5, "length_mm": 50.0}, {"tool": 7, "length_mm": 20.0}]
+    assert check["axes"]["z"]["min_mm"] == pytest.approx(-50.0)
+    assert codes(check) == []
+
+    assert workplace.start(check)["status"] == "accepted"
+    for tool in (5, 7):
+        workplace.rig.until("tool_change")
+        requested = workplace.rig.runtime.tool_change
+        assert requested is not None and requested["tool"] == tool
+        workplace.rig.accept("event.ack", **requested)
+        workplace.rig.wait(lambda now=requested: workplace.rig.runtime.tool_change != now, "weiter")
+    assert workplace.finish() == "finished"
+    assert _reached(observer, 2, min) == pytest.approx(-50.0, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("line", "findings"),
+    [("G43", ["tool_length_zero"]), ("G40 G49 G80", []), ("G43 H7", ["tool_length_zero"])],
+)
+def test_a_tool_without_a_length_is_no_surprise(
+    workplace: Workplace, line: str, findings: list[str]
+) -> None:
+    """# SAFETY: Mit G43 führe es um die fehlende Länge zu tief. LinuxCNC nennt das selbst „G49“."""
+    workplace.load(f"T9 M6\n{line}\nG0 Z-30\nM2\n")
+    check = workplace.check()
+
+    assert codes(check) == findings
+    if findings:
+        assert workplace.start(check)["reason"] == "confirmation_required"
+
+
+@pytest.mark.parametrize(
+    "changed_by",
+    [
+        lambda workplace: workplace.rig.move("G10 L1 P5 X3 Z28"),
+        lambda workplace: workplace.accept(
+            "tool.table.update", tools=[_tool(5, 12, 28.0), *TOOLS[1:]]
+        ),
+    ],
+    ids=["typed line", "tool table"],
+)
+def test_a_new_length_counts_at_once(
+    workplace: Workplace, observer: Observer, changed_by: Callable[[Workplace], None]
+) -> None:
+    """# SAFETY: Auch für das Werkzeug, das schon in der Spindel steckt. ``G10 L1`` ändert die
+    Länge nur in LinuxCNC, und die Achse stand danach tiefer, als die Prüfung sagte."""
+    workplace.accept("tool.table.update", tools=TOOLS)
+    workplace.rig.move("M61 Q5")
+    changed_by(workplace)
+    workplace.load("G43\nG0 X20 Z-60\nM2\n")
+    check = workplace.check()
+
+    assert check["tools"] == [{"tool": 5, "length_mm": 28.0}]
+    assert workplace.start(check)["status"] == "accepted"
+    assert workplace.finish() == "finished"
+    assert _reached(observer, 2, min) == pytest.approx(check["axes"]["z"]["min_mm"], abs=0.01)
+    assert _reached(observer, 0, max) == pytest.approx(check["axes"]["x"]["max_mm"], abs=0.01)
+    assert check["axes"]["z"]["min_mm"] == pytest.approx(-32.0)
+
+
+def test_a_program_that_changes_a_length_has_to_be_confirmed(workplace: Workplace) -> None:
+    """# SAFETY: Davon erfährt die Vorschau nichts. Im Versuch lag die Achse 6 mm daneben."""
+    workplace.load("G10 L1 P5 Z14\nT5 M6\nG43\nG0 Z-40\nM2\n")
+    check = workplace.check()
+
+    assert codes(check) == ["tool_table_changed"]
+    assert workplace.start(check)["reason"] == "confirmation_required"
+
+
+def test_a_value_from_an_earlier_line_has_to_be_confirmed(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Die Vorschau rechnet mit 0, die Maschine mit dem alten Wert."""
+    workplace.rig.move("#100=30")
+    workplace.load("G0 X#100\nM2\n")
+    check = workplace.check()
+
+    assert codes(check) == ["unset_parameter"]
+    assert "#100" in check["findings"][0]["message"]
+    assert workplace.start(check, "unset_parameter")["status"] == "accepted"
+    assert workplace.finish() == "finished"
+    # Genau deshalb wird gefragt:
+    assert check["axes"]["x"]["max_mm"] == pytest.approx(5.0)
+    assert _reached(observer, 0, max) == pytest.approx(30.0, abs=0.01)
+
+
+def test_the_very_first_move_counts_even_from_zero(workplace: Workplace) -> None:
+    """# SAFETY: Die Vorschau stellt vorher selbst die Lage her. Das darf nie die Bewegung des
+    Programms verschlucken, auch nicht, wenn schon alles auf null steht."""
+    workplace.rig.move("G53 G0 X0 Y0 Z0")
+    workplace.load("G0 X450\nG0 X5\nM2\n")
+    check = workplace.check()
+
+    (finding,) = check["findings"]
+    assert (finding["code"], finding["line"]) == ("travel_exceeded", 1)
+
+
+def test_a_program_begins_where_the_machine_stands(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Mit einem relativen Weg am Anfang entscheidet allein das (B-72)."""
+    workplace.rig.move("G53 G0 X50 Y20 Z-30")
+    workplace.load("G91\nG1 X10 F3000\nG1 Z-10\nM2\n")
+    check = workplace.check()
+
+    ranges = {axis: (r["min_mm"], r["max_mm"]) for axis, r in check["axes"].items()}
+    assert ranges == {"x": (50.0, 60.0), "y": (20.0, 20.0), "z": (-40.0, -30.0)}
+
+    begin = time.monotonic()
+    assert workplace.start(check)["status"] == "accepted"
+    assert workplace.finish() == "finished"
+    assert _reached(observer, 0, max, begin) == pytest.approx(60.0, abs=0.01)
+    assert _reached(observer, 2, min, begin) == pytest.approx(-40.0, abs=0.01)
+
+
+def test_an_arc_beyond_the_travel_never_starts(workplace: Workplace, observer: Observer) -> None:
+    """# SAFETY: LinuxCNC prüft nur das Ende. Es fuhr los und brach hinter der Grenze ab (B-74)."""
+    workplace.load("G0 X392 Y100\nG3 X392 Y120 I0 J10 F3000\nM2\n")
+    check = workplace.check()
+
+    (finding,) = check["findings"]
+    assert (finding["code"], finding["severity"], finding["line"]) == (
+        "travel_exceeded",
+        "block",
+        2,
+    )
+    assert "bis 402 mm" in finding["message"]
+    assert workplace.start(check, "travel_exceeded")["reason"] == "start_blocked"
+    time.sleep(0.3)
+    assert _reached(observer, 0, max) < 6.0
+
+
+@pytest.mark.parametrize(
+    ("zero_point", "tool_length"),
+    # Bei diesen Zahlen fällt die Rundung im letzten Bit nach oben.
+    [(-107.39, 33.281), (-79.006, 27.74), (-101.794, 27.037)],
+)
+def test_the_upper_end_is_reachable_with_every_zero_point(
+    workplace: Workplace, observer: Observer, zero_point: float, tool_length: float
+) -> None:
+    """# SAFETY: So fährt jedes Programm vor dem Werkzeugwechsel frei. Jedes zehnte Zahlenpaar
+    ließ LinuxCNC mitten im Programm stehen (B-76)."""
+    assert (0.0 - zero_point - tool_length) + zero_point + tool_length > 0
+    workplace.rig.move(f"G10 L2 P1 Z{zero_point}")
+
+    outcome = workplace.run_to_the_end(f"G43.1 Z{tool_length}\nG53 G0 Z0\nG0 X20\nG53 G0 Z0\nM2\n")
+
+    assert outcome == "finished"
+    assert _reached(observer, 2, max) == pytest.approx(0.0, abs=0.001)
+    assert _reached(observer, 0, max) == pytest.approx(20.0, abs=0.01)
+
+
+# Nach diesen Programmen fragt der Bediener sich, warum das Teil daneben liegt.
+@pytest.mark.parametrize("end", ["M2", "M30", "%"])
+def test_a_second_start_in_g55_asks_first(
+    workplace: Workplace, observer: Observer, end: str
+) -> None:
+    """# SAFETY: Das Programmende stellt auf G54 zurück. Das zweite Teil entstand daneben (B-75)."""
+    workplace.rig.move("G10 L2 P2 X50 Y0 Z0 R0")
+    workplace.accept("wcs.set_active", wcs="g55")
+    first = "%\n" if end == "%" else ""
+    assert workplace.run_to_the_end(f"{first}G1 X20 F3000\n{end}\n") == "finished"
+    assert _reached(observer, 0, max) == pytest.approx(70.0, abs=0.01)
+    in_force = workplace.rig.machine["active_wcs"]
+
+    check = workplace.check()
+
+    assert check["origin"]["wcs"] == in_force
+    if in_force == "g55":  # Nach „%“ stellt LinuxCNC nichts zurück.
+        assert codes(check) == []
+        return
+    assert codes(check) == ["wcs_changed"]
+    assert workplace.start(check)["reason"] == "confirmation_required"
+    workplace.accept("wcs.set_active", wcs="g55")
+    assert codes(workplace.check()) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("G1 X20\nM2\n", 1),  # ohne Vorschub
+        ("G0 X6\nG1 X1 Y\nM2\n", 2),
+        ("G0 X6\nX5 X6\nM2\n", 2),
+        ("G0 X6\nG0 X#<unknown>\nM2\n", 2),
+    ],
+)
+def test_the_check_finds_the_errors_the_machine_finds(
+    workplace: Workplace, text: str, line: int
+) -> None:
+    workplace.load(text)
+    check = workplace.check()
+
+    (finding,) = check["findings"]
+    assert (finding["code"], finding["line"]) == ("preview_failed", line)
+    assert check["axes"] is None
+
+    workplace.rig.runtime.drain_events()
+    response = workplace.start(check, "preview_failed")
+    if response["status"] == "accepted":
+        assert workplace.finish() == "failed"
+    else:
+        assert response["reason"] == "not_executed"
+
+
+# ---- Eine veraltete Prüfung startet nichts -------------------------------------------------------
+
+
+def _second_zero_point(workplace: Workplace) -> None:
+    workplace.accept("wcs.zero_axis", axis="z")
+
+
+def _shorter_tool(workplace: Workplace) -> None:
+    tools = [_tool(5, 12, 5.0), *TOOLS[1:]]
+    workplace.accept("tool.table.update", tools=tools)
+
+
+def _off_and_on(workplace: Workplace) -> None:
+    workplace.accept("machine.disable")
+    workplace.rig.make_ready()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda workplace: workplace.rig.move("G0 X6"),
+        _second_zero_point,
+        _shorter_tool,
+        _off_and_on,
+        lambda workplace: workplace.accept("program.load", name="part.ngc"),
+    ],
+    ids=["moved", "zeroed", "other tools", "off and on", "loaded again"],
+)
+def test_an_outdated_check_moves_nothing(
+    workplace: Workplace, observer: Observer, change: Callable[[Workplace], None]
+) -> None:
+    """# SAFETY: Zwischen Prüfung und Start hat jemand etwas getan, vielleicht am Tablet."""
+    workplace.load("G1 X100 F3000\nM2\n")
+    check = workplace.check()
+    change(workplace)
+    workplace.rig.until("idle")
+    before = observer.wait_for(lambda _sample: True, "die Lage vorher")
+
+    assert workplace.start(check)["reason"] == "check_outdated"
+
+    time.sleep(0.3)
+    assert not observer.samples()[-1].moved_since(before)
+    # Mit einer neuen Prüfung geht es sofort weiter.
+    assert workplace.start(workplace.check())["status"] == "accepted"
+    assert workplace.finish() == "finished"
+
+
+# ---- Laufkopie -----------------------------------------------------------------------------------
+
+
+def test_what_is_loaded_runs_no_matter_what_becomes_of_the_file(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: LinuxCNC öffnete früher beim Start die geänderte Datei, geprüft und angezeigt war
+    die alte (B-36)."""
+    workplace.load("G1 X20 F3000\nM2\n")
+    workplace.store.put("part.ngc", "G1 X100 F3000\nM2\n")
+    workplace.service.programs.source_changed("part.ngc")
+    assert workplace.program["source"] == "changed"
+
+    check = workplace.check()
+    assert check["axes"]["x"]["max_mm"] == pytest.approx(20.0)
+    assert workplace.start(check)["status"] == "accepted"
+    workplace.store.delete("part.ngc")
+    assert workplace.finish() == "finished"
+
+    # Auch nach dem Löschen läuft es noch einmal.
+    assert workplace.start(workplace.check())["status"] == "accepted"
+    assert workplace.finish() == "finished"
+    assert workplace.program["source"] == "deleted"
+    assert _reached(observer, 0, max) == pytest.approx(20.0, abs=0.01)
+
+
+def test_a_failed_load_leaves_the_checked_program(workplace: Workplace, observer: Observer) -> None:
+    """# SAFETY: LinuxCNC lässt die neue Datei dabei offen, nennt im Status aber die alte."""
+    workplace.load("G1 X20 F3000\nM2\n")
+    workplace.store.put("long.ngc", f"({'x' * 300})\nG1 X60 F3000\nM2\n")
+    assert workplace.request("program.load", name="long.ngc")["reason"] == "not_executed"
+
+    assert workplace.program["name"] == "part.ngc"
+    assert workplace.start(workplace.check())["status"] == "accepted"
+    assert workplace.finish() == "finished"
+    assert _reached(observer, 0, max) == pytest.approx(20.0, abs=0.01)
+
+
+# ---- Befehle im Programm -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line", ["o<$(touch {proof})> call", "o<`touch {proof}`> call", "(LOGOPEN,{proof})"]
+)
+def test_a_program_never_reaches_beyond_the_machine(
+    workplace: Workplace, tmp_path: Path, line: str
+) -> None:
+    """# SAFETY: LinuxCNC gibt den Namen eines Unterprogramms an eine Shell, schon in der Vorschau
+    (B-73)."""
+    proof = tmp_path / "proof"
+    line = line.format(proof=proof)
+    workplace.load(f"G0 X6\n{line}\n(LOG,x)\n(LOGCLOSE)\nM2\n")
+    check = workplace.check()
+
+    assert codes(check) == ["unsafe_code"]
+    assert check["findings"][0]["line"] == 2
+    assert workplace.start(check, "unsafe_code")["reason"] == "start_blocked"
+    assert workplace.request("mdi.execute", line=line)["reason"] == "invalid_params"
+    time.sleep(0.2)
+    assert not proof.exists()
+
+
+def _reached(
+    observer: Observer, axis: int, extreme: Callable[[list[float]], float], since: float = 0.0
+) -> float:
+    """Nenne den äußersten Ort einer Achse, wie ihn das HAL gesehen hat."""
+    time.sleep(0.05)
+    samples: list[Any] = [sample for sample in observer.samples() if sample.time >= since]
+    return extreme([sample.pins[POSITIONS[axis]] for sample in samples])
