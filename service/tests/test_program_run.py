@@ -110,7 +110,10 @@ def test_the_machine_moves_where_the_preview_shows(
     )
 
 
-_EVERY_PLANE = """G10 L2 P1 X100 Y100 Z-40 R30
+# Mit G61, sonst rundet LinuxCNC die Ecken ab, hier um 2 mm.
+_EVERY_PLANE = """G61
+G10 L2 P1 X100 Y100 Z-40 R30
+G53 G0 X90 Y120 Z-45
 G92 X5 Y-5 Z2
 G0 X0 Y0 Z0
 F3000
@@ -129,6 +132,7 @@ def test_the_preview_knows_every_plane_and_every_shift(rig: Rig, observer: Obser
     with Workplace(rig) as workplace:
         workplace.load(_EVERY_PLANE)
         check = workplace.check()
+        assert check["findings"] == []
         begin = time.monotonic()
         assert workplace.start(check)["status"] == "accepted"
         rig.until("idle", 30.0)
