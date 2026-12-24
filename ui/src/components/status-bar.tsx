@@ -1,5 +1,5 @@
 import { axes, type CommandResponse, type StatusData } from '../api/protocol';
-import { de, interpolate } from '../i18n/de';
+import { de } from '../i18n/de';
 import type { MachineStoreState } from '../state/machine-store';
 import { readyStatus, type SetupActionAvailability } from '../state/action-availability';
 import { OverrideControls } from './override-controls';
@@ -95,13 +95,8 @@ function formatRpm(value: number): string {
 }
 
 function formatHomedAxes(homed: StatusData['homed']): string {
-  return axes
-    .map((axis) =>
-      interpolate(homed[axis] ? de.status.homedAxis : de.status.unhomedAxis, {
-        axis: de.axis[axis],
-      }),
-    )
-    .join(' · ');
+  const names = axes.filter((axis) => homed[axis]).map((axis) => de.axis[axis]);
+  return names.length === 0 ? de.status.noAxisHomed : names.join(' ');
 }
 
 function StatusFact({ label, value }: { label: string; value: string }) {

@@ -321,6 +321,8 @@ def _supervised_server(
         supervisor,
         ApiSchemaValidator(),
         command_handler=supervisor,
+        program_store=program_store,
+        preview_provider=supervisor.preview,
         profile_manager=ProfileManager(profile_store, supervisor),
         host="127.0.0.1",
         port=0,
@@ -330,8 +332,10 @@ def _supervised_server(
 
 
 async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> None:
+    ToolTableStore(tmp_path / "runtime").replace([_tool(1, 1, "end_mill", 20.0, 6.0, "")])
     supervisor, server, program_store = _supervised_server(repository_root, tmp_path)
     program_store.put("long.ngc", LONG_PROGRAM)
+    program_store.put("tools.ngc", "G21 G90\nT1 M6\nG43 H1\nG0 X10 Y10 Z-20\nM2\n")
     try:
         await server.start()
         supervisor.start()
@@ -340,6 +344,9 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
             state = await _wait_for_state(
                 websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
             )
+            # Ohne die Werkzeugdaten von LinuxCNC stürzte hier der ganze Service ab.
+            preview = f"http://{base}/api/v1/programs/tools.ngc/preview"
+            assert (await session.get(preview)).status == 200
             await _send_accepted(websocket, state, "enable", "machine.enable", {})
             await _send_accepted(websocket, state, "home", "axis.home", {"axis": "all"})
             await _wait_for_state(
@@ -380,6 +387,8 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
             )
             assert state["machine_state"] == "estop"
             assert not _homed(state)
+            # Das neue LinuxCNC hat neue Werkzeugdaten.
+            assert (await session.get(preview)).status == 200
             assert _program_state(state) == "none"
             await _send_accepted(websocket, state, "enable-2", "machine.enable", {})
             await _wait_for_state(websocket, state, lambda s: s["activity"] == "idle")

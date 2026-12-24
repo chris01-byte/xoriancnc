@@ -67,8 +67,7 @@ export const de = {
     rpmUnit: 'U/min',
     stale: 'veraltet',
     activity: 'Tätigkeit',
-    homedAxis: '{axis}: referenziert',
-    unhomedAxis: '{axis}: nicht referenziert',
+    noAxisHomed: 'keine',
   },
   activity: {
     starting: 'Steuerung startet',
@@ -111,6 +110,8 @@ export const de = {
     homing: 'Referenzfahrt',
     homeAll: 'Alle Achsen referenzieren',
     homeAxis: 'Achse {axis} referenzieren',
+    homeFirst:
+      'Vor dem Fahren alle Achsen referenzieren. Das ist nach jedem Ausschalten wieder nötig.',
     incrementalJog: 'Inkrementelles Joggen',
     continuousJog: 'Kontinuierliches Joggen',
     step: 'Schrittweite',

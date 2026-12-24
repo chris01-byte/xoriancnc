@@ -229,6 +229,7 @@ class LinuxCncPreviewInterpreter:
         arc_to_segments = getattr(gcode, "arc_to_segments", None)
         if not callable(parse) or not callable(arc_to_segments):
             raise PreviewUnavailableError()
+        self._map_tool_data()
         canon = _LinuxCncPreviewCanon(
             arc_to_segments=arc_to_segments,
             max_deviation_mm=deviation,
@@ -263,6 +264,20 @@ class LinuxCncPreviewInterpreter:
         try:
             return self._module_loader("gcode")
         except (ImportError, ModuleNotFoundError) as error:
+            raise PreviewUnavailableError() from error
+
+    def _map_tool_data(self) -> None:
+        """Binde die Werkzeugdaten von LinuxCNC in diesen Prozess ein.
+
+        LinuxCNC tut das nur beim ersten ``poll()``. Ohne sie greift der Interpreter beim ersten
+        Werkzeug ins Leere, und der ganze Service stürzt ab. Gibt es sie nicht, scheitert erst der
+        zweite Aufruf. Der Status selbst wird hier nicht gelesen.
+        """
+        try:
+            stat = self._module_loader("linuxcnc").stat()
+            stat.poll()
+            stat.poll()
+        except Exception as error:
             raise PreviewUnavailableError() from error
 
 

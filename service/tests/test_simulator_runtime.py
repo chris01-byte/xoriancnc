@@ -80,19 +80,18 @@ def runtime(repository_root: Path, tmp_path: Path, control: ReadyControl) -> Sim
 def test_the_service_never_talks_to_linuxcnc_itself() -> None:
     """# SAFETY: Zwei Sender überholen sich, und nur einer trägt Totmann und Lebenszeichen.
 
-    Die Vorschau ist bis LP-4 ausgenommen. Sie bewegt nichts.
+    Die Vorschau braucht bis LP-4 die Werkzeugdaten von LinuxCNC. Sie sendet nichts.
     """
     source = Path(__file__).resolve().parents[1] / "src"
     users = {
         str(path.relative_to(source))
         for path in source.rglob("*.py")
         if any(
-            line.startswith(("import linuxcnc", "from linuxcnc"))
-            or 'import_module("linuxcnc")' in line
+            line.startswith(("import linuxcnc", "from linuxcnc")) or 'er("linuxcnc")' in line
             for line in map(str.strip, path.read_text(encoding="utf-8").splitlines())
         )
     }
-    assert users == {"core/machine/__main__.py"}
+    assert users == {"core/machine/__main__.py", "core/preview.py"}
     waiting = [
         path
         for path in source.rglob("*.py")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -18,6 +19,7 @@ from core.preview import (
     PreviewError,
     PreviewService,
     PreviewTool,
+    PreviewUnavailableError,
 )
 
 
@@ -140,7 +142,7 @@ def test_linuxcnc_interpreter_tessellates_arcs_on_the_server_and_applies_context
 ) -> None:
     """Die gcode-Grenze liefert einen Polygonzug; die UI erhält nie einen Bogenparameter."""
     gcode = _FakeGcode()
-    interpreter = LinuxCncPreviewInterpreter(module_loader=lambda _name: cast(ModuleType, gcode))
+    interpreter = LinuxCncPreviewInterpreter(module_loader=_modules(gcode))
     service = PreviewService(interpreter)
 
     preview = service.generate(
@@ -170,7 +172,7 @@ def test_linuxcnc_interpreter_tessellates_arcs_on_the_server_and_applies_context
 def test_linuxcnc_interpreter_reports_its_error_text_and_line(tmp_path: Path) -> None:
     """Ein G-Code-Fehler wird mit seiner vom Interpreter gemeldeten Zeile weitergereicht."""
     gcode = _FailingGcode()
-    interpreter = LinuxCncPreviewInterpreter(module_loader=lambda _name: cast(ModuleType, gcode))
+    interpreter = LinuxCncPreviewInterpreter(module_loader=_modules(gcode))
 
     with pytest.raises(PreviewError) as error:
         interpreter.render(_program(tmp_path), 0.05)
@@ -263,3 +265,40 @@ class _BrokenInterpreter:
 def _call(receiver: object, method_name: str, *arguments: object) -> None:
     method = getattr(receiver, method_name)
     method(*arguments)
+
+
+@pytest.mark.parametrize("available_polls", [0, 1, 2])
+def test_the_interpreter_only_runs_with_the_tool_data_of_linuxcnc(
+    tmp_path: Path, available_polls: int
+) -> None:
+    """Sonst griffe er beim ersten Werkzeug ins Leere, und der ganze Service stürzte ab.
+
+    LinuxCNC bindet sie beim ersten ``poll()`` ein. Fehlen sie, scheitert erst das zweite.
+    """
+    steps: list[str] = []
+
+    def poll() -> None:
+        steps.append("poll")
+        if len(steps) > available_polls:
+            raise SystemError("returned NULL without setting an exception")
+
+    def parse(*_: object) -> tuple[int, int]:
+        steps.append("parse")
+        return 0, 0
+
+    gcode = SimpleNamespace(parse=parse, arc_to_segments=lambda *_: [], MIN_ERROR=5)
+    interpreter = LinuxCncPreviewInterpreter(module_loader=_modules(gcode, poll))
+
+    if available_polls == 2:
+        interpreter.render(_program(tmp_path), 0.05)
+        assert steps == ["poll", "poll", "parse"]
+    else:
+        with pytest.raises(PreviewUnavailableError):
+            interpreter.render(_program(tmp_path), 0.05)
+        assert "parse" not in steps
+
+
+def _modules(gcode: object, poll: Callable[[], None] = lambda: None) -> Callable[[str], ModuleType]:
+    """Ersetze die beiden Python-Module, die LinuxCNC mitbringt."""
+    linuxcnc = SimpleNamespace(stat=lambda: SimpleNamespace(poll=poll))
+    return lambda name: cast(ModuleType, {"gcode": gcode, "linuxcnc": linuxcnc}[name])

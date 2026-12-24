@@ -125,6 +125,7 @@ export function SetupView({ availability, events = [], sendCommand, status }: Se
 
       <section aria-label={de.setup.homing} className="setup-card">
         <h2>{de.setup.homing}</h2>
+        {availability.home && !availability.step ? <p>{de.setup.homeFirst}</p> : null}
         <div className="button-grid button-grid--four">
           <TouchButton
             disabled={!availability.home}

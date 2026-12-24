@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
+import { de } from '../src/i18n/de';
 import type { SetupActionAvailability } from '../src/state/action-availability';
 import { SetupView } from '../src/views/setup-view';
 import { baseStatus } from './fixtures';
@@ -43,6 +44,22 @@ describe('SetupView keyboard jog', () => {
       ['jog.start', { axis: 'x', direction: 'plus', velocity_mm_min: 500 }],
       ['jog.stop', { axis: 'x' }],
     ]);
+  });
+
+  it('sagt, warum ohne Referenz noch nichts fährt', () => {
+    const waiting = { ...available, jog: false, step: false, wcs: false };
+    const view = (availability: SetupActionAvailability) => (
+      <SetupView
+        availability={availability}
+        sendCommand={vi.fn<CommandSender>()}
+        status={baseStatus}
+      />
+    );
+    const rendered = render(view(waiting));
+    expect(rendered.getByText(de.setup.homeFirst)).toBeInTheDocument();
+
+    rendered.rerender(view(available));
+    expect(rendered.queryByText(de.setup.homeFirst)).not.toBeInTheDocument();
   });
 
   it('routes shift plus a direction key through one incremental jog', () => {
