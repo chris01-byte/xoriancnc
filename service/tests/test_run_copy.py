@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from core.errors import CommandRejectedError
-from core.run_copy import RunCopies, RunCopy, SourceWatch
+from core.run_copy import RunCopies, RunCopy, SourceWatch, for_linuxcnc
 
 TEXT = b"G21\nG0 X1\nM2\n"
 
@@ -47,6 +47,33 @@ def test_lines_are_counted_like_linuxcnc_does(
     copies: RunCopies, source: Path, text: bytes, lines: int
 ) -> None:
     assert copies.create("part.ngc", text, source).total_lines == lines
+
+
+@pytest.mark.parametrize(
+    ("text", "read"),
+    [
+        (b"\n%\nG0 X1\n%\n", b"%\n\nG0 X1\n%\n"),
+        (b" \r\n\t\n % \r\nG0 X1", b" % \r\n \r\n\t\nG0 X1"),
+        (b"\n%", b"%\n"),
+        (b"%\nG0 X1\n%\n", None),
+        (b"\nG0 X1\n%\n", None),
+        (b"\n%O100\nG0 X1\n", None),
+        (b"(Kopf)\n%\nG0 X1\n", None),
+    ],
+)
+def test_linuxcnc_counts_the_lines_like_everybody_else(
+    copies: RunCopies, source: Path, text: bytes, read: bytes | None
+) -> None:
+    """Stehen Leerzeilen vor dem ``%``, zählt es erst ab dort. Jede Meldung und die markierte Zeile
+    in der Oberfläche waren dann um so viele Zeilen daneben."""
+    source.write_bytes(text)
+    copy = copies.create("part.ngc", text, source)
+
+    assert copy.path.read_bytes() == for_linuxcnc(text) == (text if read is None else read)
+    assert len(for_linuxcnc(text)) == len(text)
+    # Verglichen und angezeigt wird trotzdem das Programm, wie es gespeichert ist.
+    assert SourceWatch(copy, lambda: 0.0).state == "unchanged"
+    assert copy.content == text
 
 
 def test_a_full_memory_names_the_reason_and_leaves_nothing_behind(

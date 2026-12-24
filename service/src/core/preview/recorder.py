@@ -17,15 +17,18 @@ from typing import Any, Final, Literal, Protocol
 from core.preview.job import (
     Dynamics,
     Extent,
+    ParameterUse,
+    PreviewError,
     Seconds,
     StartState,
     Summary,
     Unsupported,
+    UnsupportedKind,
     UsedTool,
     Vector,
     WrongLength,
 )
-from core.preview.program_text import ProgramText
+from core.preview.program_text import MARK, Block, ProgramText
 from core.preview.timing import Move, Stopwatch
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
 from core.tool_data import ToolData
@@ -34,15 +37,18 @@ _MM: Final = 25.4
 _NOWHERE_MM: Final = 1e-6
 """Kürzere Wege sind Rundung."""
 _SAME_LENGTH_MM: Final = 0.01
+_SAME_PLACE_MM: Final = 0.001
 
 _TURN: Final = 2 * math.pi
 # So nahe beieinander sind für den Bahnplaner von LinuxCNC Anfang und Ende eines vollen Kreises.
-_SAME_PLACE: Final = 1e-8
+_FULL_CIRCLE: Final = 1e-8
 
 # So zählt LinuxCNC die aktiven G-Codes, in Zehnteln.
-_INCHES: Final = 200
 _EXACT_PATH_MODES: Final = frozenset({610, 611})
 _CANNED_CYCLES: Final = frozenset({730, 810, 820, 830, 840, 850, 860, 870, 880, 890})
+_THREADS: Final = (33.0, 33.1, 76.0)
+"""Hier bestimmt die Spindel, wie schnell die Achse fährt."""
+_SPLINES: Final = (5.0, 5.1, 5.2)
 _FEED_PER_REVOLUTION: Final = 950
 # Achsen der Bogenebene und die senkrecht dazu, nach der Zählung von LinuxCNC.
 _PLANES: Final[Mapping[int, tuple[int, int, int]]] = {1: (0, 1, 2), 2: (1, 2, 0), 3: (2, 0, 1)}
@@ -56,14 +62,36 @@ _TOO_MANY: Final = (
 )
 
 
-class MachineMemory(Protocol):
-    """Was der Interpreter über die Maschine erfährt, wenn er danach fragt."""
+_LOST_TRACK: Final = (
+    "Ab hier ist nicht sicher, wo LinuxCNC die Werkzeugspitze vermutet. Ein Fehler im Programm ist "
+    "das nicht."
+)
+_NO_FEED: Final = "Hier gilt noch kein Vorschub (F). LinuxCNC bricht das Programm deshalb ab."
 
-    def set_position(self, line: int, position: Vector) -> None:
-        """Hier steht die Spitze, in den Koordinaten und in der Einheit des Programms."""
 
-    def set_tool_offset(self, offset: Vector) -> None:
+class InterpreterView(Protocol):
+    """Blick in den Interpreter. Alles gilt in den Koordinaten und in der Einheit des Programms."""
+
+    @property
+    def in_inches(self) -> bool:
+        """Melde, ob er gerade in Zoll rechnet."""
+
+    @property
+    def position(self) -> Vector:
+        """Nenne die Lage, von der aus er den nächsten Weg berechnet."""
+
+    @property
+    def tool_offset(self) -> Vector:
+        """Nenne die Längenkorrektur, mit der er rechnet."""
+
+    def tell_position(self, line: int, position: Vector) -> None:
+        """Hier steht die Spitze, wenn er danach fragt."""
+
+    def tell_tool_offset(self, offset: Vector) -> None:
         """Diese Längenkorrektur gilt, sobald das Programm die Einheit wechselt."""
+
+    def move_to(self, position: Vector) -> None:
+        """Rechne ab jetzt von hier aus weiter, ohne dass sich etwas bewegt."""
 
 
 @dataclass(frozen=True)
@@ -72,10 +100,6 @@ class Limits:
 
     seconds: float = 15.0
     points: int = 2_000_000
-
-
-class LimitReached(Exception):  # noqa: N818 - kein Fehler des Programms
-    """Eine Grenze ist erreicht. Der Text geht an den Bediener."""
 
 
 @dataclass(slots=True)
@@ -121,7 +145,7 @@ class Recorder:
         max_deviation_mm: float,
         parameter_file: str,
         text: ProgramText,
-        memory: MachineMemory,
+        view: InterpreterView,
         *,
         limits: Limits,
         deadline: float,
@@ -131,8 +155,6 @@ class Recorder:
         """Von hier liest der Interpreter Nullpunkte und Parameter, und hierhin schreibt er sie."""
         self.points = array("d")
         self.paths: list[Path] = []
-        self.conditions: list[tuple[int, str, object]] = []
-        """Vorschub, Drehzahl und Längenkorrektur, jeweils ab der Zeile, in der sie sich ändern."""
         self.failure: Exception | None = None
         """Was die Aufzeichnung beendet hat."""
         self._tools = dict(tools)
@@ -141,7 +163,7 @@ class Recorder:
         self._max_deviation_mm = max_deviation_mm
         self._text = text
         self._rounds_corners = not text.limits_corner_rounding
-        self._memory = memory
+        self._view = view
         self._limits = limits
         self._clock = clock
         self._deadline = deadline
@@ -155,12 +177,17 @@ class Recorder:
         self._sequence = 0
         """Dasselbe, wie LinuxCNC zählt. 0 ist noch vor dem Programm."""
         self._state: Any = None
-        self._speed = 0.0
-        self._offset_untold = False
-        self._told_in_inches = False
-        self._tool_changed_in: int | None = None
+        self._marked: tuple[int, Block] | None = None
+        """Der letzte Satz mit einer Marke und seine Zeile."""
+        self._told_in_inches: bool | None = None
+        """Für diese Einheit weiß das Modul, wo die Spitze steht."""
         self._answering = False
         """LinuxCNC ruft gerade zurück, weil es eine Lage erfährt. Es fährt nicht."""
+        self._position_asked = False
+        """Der Interpreter hat das Modul nach der Lage gefragt."""
+        self._tool_selected = False
+        self._tool_changed_in: int | None = None
+        self._spline_seen = False
         self._plane = _PLANES[1]
         self._feed_mm_min = 0.0
         self._cosine, self._sine = 1.0, 0.0
@@ -184,7 +211,10 @@ class Recorder:
         """Bis zu dieser Bewegungsart ist das jetzige Werkzeug samt Länge vermerkt."""
         self._probing_line: int | None = None
         self._tapping_line: int | None = None
+        self._tool_table_line: int | None = None
         self.unsupported: Unsupported | None = None
+        """Der erste Befehl, mit dem die Bahn nicht zu prüfen ist."""
+        self.inherited_value: ParameterUse | None = None
         self._early_dwell_seconds = 0.0
         """Verweilen, bevor sich das erste Mal etwas bewegt."""
 
@@ -208,6 +238,7 @@ class Recorder:
             wrong_lengths=tuple(self._wrong_lengths.values()),
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
+            tool_table_line=self._tool_table_line,
             seconds=Seconds(
                 feed,
                 rapid,
@@ -247,11 +278,12 @@ class Recorder:
         """Melde, ob die Zeit um ist. Danach fragt LinuxCNC auch ohne jede Bewegung."""
         if self._clock() < self._deadline:
             return False
-        self.failure = LimitReached(_TOO_LONG.format(seconds=self._limits.seconds))
+        self.failure = self._too_long()
         return True
 
     # ---- Zustand -----------------------------------------------------------------------------
 
+    @_remembering
     def next_line(self, state: Any) -> None:
         """Eine neue Zeile beginnt. ``state`` nennt die Betriebsarten nach der vorigen."""
         if self._untimed:
@@ -259,29 +291,24 @@ class Recorder:
         self._state = state
         self._sequence = int(state.sequence_number)
         self.line = max(1, self._sequence)
-        if state.speed != self._speed:
-            self._speed = state.speed
-            self.conditions.append((self.line, "speed", self._speed))
-        if self._text.units_named_in(self._sequence) is not None:
-            # Ob die Zeile schon umgeschaltet hat, weiß hier niemand. Bei ihrer Bewegung schon.
-            self._offset_untold = True
-        elif self._offset_untold or self._told_in_inches != (state.units == _INCHES):
-            self._tell_tool_offset()  # Von einer Zeile nur mit G20 erfährt hier niemand.
+        self._verify()
+        if self._view.in_inches != self._told_in_inches:
+            self._tell()
 
     def set_g5x_offset(self, _index: int, x: float, y: float, z: float, *_: float) -> None:
         """Ein Nullpunktsystem gilt."""
         self._wcs = (x * _MM, y * _MM, z * _MM)
-        self._tell_position_after_a_change()
+        self._tell_position()
 
     def set_g92_offset(self, x: float, y: float, z: float, *_: float) -> None:
         """Eine Verschiebung durch G92 gilt."""
         self._g92 = (x * _MM, y * _MM, z * _MM)
-        self._tell_position_after_a_change()
+        self._tell_position()
 
     def set_xy_rotation(self, degrees: float) -> None:
         """Das Nullpunktsystem ist um Z gedreht."""
         self._cosine, self._sine = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
-        self._tell_position_after_a_change()
+        self._tell_position()
 
     def tool_offset(self, x: float, y: float, z: float, *_: float) -> None:
         """Eine andere Längenkorrektur gilt. Die Achsen stehen, nur die Spitze ist woanders."""
@@ -289,16 +316,15 @@ class Recorder:
         if self._begun:
             # SAFETY: With a tool of length 0 LinuxCNC calls G43 „G49“. That is the very case the
             # operator has to be warned of, so only the line itself can tell.
-            self._compensated = any(offset) or not self._text.cancels_compensation(self.line)
+            block = self._block
+            self._compensated = any(offset) or block is None or not block.has("g", 49.0)
         tip, old = self._tip, self._tool_offset
         self._tip = tuple(  # type: ignore[assignment]
             t + before - after for t, before, after in zip(tip, old, offset, strict=True)
         )
         self._tool_offset = offset
         self._noted = None
-        self.conditions.append((self.line, "tool offset", offset))
-        self._tell_tool_offset()
-        self._tell_position_after_a_change()
+        self._tell()
 
     def set_plane(self, plane: int) -> None:
         """Bögen liegen in dieser Ebene."""
@@ -306,9 +332,7 @@ class Recorder:
 
     def set_feed_rate(self, rate: float) -> None:
         """Ein Vorschub gilt, je Minute oder je Umdrehung."""
-        if rate * _MM != self._feed_mm_min:
-            self._feed_mm_min = rate * _MM
-            self.conditions.append((self.line, "feed", self._feed_mm_min))
+        self._feed_mm_min = rate * _MM
 
     def set_traverse_rate(self, _rate: float) -> None:
         """Eilgänge fahren so schnell, wie das Profil es erlaubt."""
@@ -316,15 +340,18 @@ class Recorder:
     def change_tool(self, index: int) -> None:
         """Ein Werkzeug kommt in die Spindel."""
         self._untimed.append(None)
-        if index == 0 and not self._text.names_a_tool_until(self.line):
+        if not self._tool_selected:
+            # Beim ersten Wechsel käme, was von Hand vorgewählt war. Jeden weiteren lehnt LinuxCNC
+            # mitten im Programm ab.
             self._refuse("tool_change")
+        self._tool_selected = False
         tool = self._tools.get(index, ToolData(0, 0.0, 0.0)) if index else ToolData(0, 0.0, 0.0)
         self._tools[0] = tool
         self._noted = None
         if tool.number > 0:
             self._used.setdefault(tool.number, UsedTool(tool.number, self.line))
         self._tool_changed_in = self._sequence
-        self._tell_position_after_a_change()
+        self._position_asked = True
 
     def dwell(self, seconds: float) -> None:
         """Die Maschine verweilt."""
@@ -337,48 +364,121 @@ class Recorder:
     def comment(self, _text: str) -> None:
         """Kommentare bewegen nichts."""
 
-    def message(self, _text: str) -> None:
-        """Meldungen bewegen nichts."""
+    @_remembering
+    def message(self, text: str) -> None:
+        """Eine Meldung des Programms bewegt nichts. Eine Marke kündigt einen Satz an."""
+        block = self._text.block(self._sequence) if text == MARK else None
+        if block is None:
+            return
+        self._marked = (self._sequence, block)
+        self._foresee(block)
+        self._tell()
 
     def user_defined_function(self, _number: int, _p: float, _q: float) -> None:
         """Eigene M-Befehle gibt es hier nicht. LinuxCNC bräche mitten im Programm ab."""
         self._refuse("user_code")
 
-    def _refuse(self, kind: Literal["user_code", "tool_change"]) -> None:
+    def _foresee(self, block: Block) -> None:
+        """Erkenne an seinen Wörtern, was ein Satz bewirkt, ohne es zu melden."""
+        table = block.has("g", 10.0)
+        if (
+            block.has("m", None)
+            or (block.has("g", None) and block.has("l"))
+            or (table and block.has("l", None))
+        ):
+            self._refuse("computed_code")
+        if block.has("t"):
+            self._tool_selected = True
+        if block.has("m", 61.0):
+            # SAFETY: From here the preview would go on with the length of the old tool.
+            self._refuse("tool_number")
+        if table:
+            if block.has("l", 0.0):
+                # SAFETY: LinuxCNC drops every feed move that is still waiting, in this line and
+                # before it.
+                self._refuse("tool_table_reload")
+            elif block.has("l", 1.0, 10.0, 11.0) and self._tool_table_line is None:
+                # SAFETY: After the next change the machine uses the new length, the preview still
+                # the old one.
+                self._tool_table_line = self.line
+        if block.has("m", 66.0):
+            if block.has("gxyz"):
+                self._refuse("lost_move")
+            else:
+                # Die Maschine wartet, und danach fragt LinuxCNC, wo sie steht. Nach einem G40 ohne
+                # Weg ist das nicht der Punkt, den das Programm genannt hat.
+                self._view.move_to(self._told_position())
+        if block.has("g", *_SPLINES):
+            # SAFETY: When G10 turns the zero point under an active G52 or G92, LinuxCNC misjudges
+            # its own position. Straight moves and arcs go wrong in the preview just as much. But a
+            # spline begins at that point, and there the machine took a detour of 240 mm.
+            self._verify_position()
+        if block.has("g", 5.0):
+            if not self._spline_seen and not block.has("ij"):
+                self.inherited_value = ParameterUse(None, self.line)
+            self._spline_seen = True
+
+    def _refuse(self, kind: UnsupportedKind) -> None:
         self.unsupported = self.unsupported or Unsupported(kind, self.line)
 
     # ---- Was der Interpreter über die Maschine erfährt ------------------------------------------
 
     @property
-    def _in_inches(self) -> bool:
-        """Melde, ob das Programm nach dieser Zeile in Zoll rechnet."""
-        named = self._text.units_named_in(self._sequence)
-        return self._state.units == _INCHES if named is None else named == 20
+    def _block(self) -> Block | None:
+        """Nenne den laufenden Satz, wenn er eine Marke hat."""
+        marked = self._marked
+        return marked[1] if marked is not None and marked[0] == self._sequence else None
 
-    def _tell_position_after_a_change(self) -> None:
-        """Sag dem Interpreter nach einem Werkzeugwechsel, wo die Spitze steht.
-
-        SAFETY: He asks after the line with M6, and the module only knows the end of the last
-        straight move, in the zero point and unit of that time. Every relative move, and every axis
-        a line leaves out, went somewhere else than on the machine (B-82).
-        """
-        if self._tool_changed_in != self._sequence or not self._begun:
-            return
-        scale = 1 / _MM if self._in_inches else 1.0
-        x, y, z = self._program_position(self._tip)
-        self._answering = True
-        try:
-            self._memory.set_position(self._sequence, (x * scale, y * scale, z * scale))
-        finally:
-            self._answering = False
-
-    def _tell_tool_offset(self) -> None:
+    def _tell(self) -> None:
         """Halte die Längenkorrektur in der anderen Einheit bereit. Gefragt wird beim Umschalten."""
-        self._offset_untold = False
-        self._told_in_inches = self._in_inches
+        self._told_in_inches = self._view.in_inches
         scale = 1.0 if self._told_in_inches else 1 / _MM
         x, y, z = self._tool_offset
-        self._memory.set_tool_offset((x * scale, y * scale, z * scale))
+        self._view.tell_tool_offset((x * scale, y * scale, z * scale))
+        self._tell_position()
+
+    def _tell_position(self) -> None:
+        """Trage dem Modul nach, wo die Spitze steht, sooft es davon nichts mitbekommt.
+
+        SAFETY: The interpreter asks after a tool change and before a spline, and the module only
+        knows the end of the last straight move, in the zero point and unit of that time. Every
+        relative move, and every axis a line leaves out, went somewhere else than on the machine
+        (B-82).
+        """
+        if self._begun:
+            self._answering = True
+            try:
+                self._view.tell_position(self._sequence, self._told_position())
+            finally:
+                self._answering = False
+
+    def _told_position(self) -> Vector:
+        """Nenne die Lage der Spitze so, wie das Programm nach dieser Zeile rechnet."""
+        named = self._block.units if self._block is not None else None
+        scale = 1 / _MM if (self._view.in_inches if named is None else named == 20) else 1.0
+        x, y, z = self._program_position(self._tip)
+        return x * scale, y * scale, z * scale
+
+    def _verify(self) -> None:
+        """Vergleiche nach jeder Zeile, was der Interpreter vom Modul erfahren hat.
+
+        SAFETY: He computes every move from that. Whatever combination of commands made the module
+        give a wrong answer, the preview gives up here instead of showing a path that LinuxCNC does
+        not take.
+        """
+        self._compare(self._view.tool_offset, self._tool_offset)
+        if self._position_asked or self._state.motion_mode in {10 * code for code in _SPLINES}:
+            self._position_asked = False
+            self._verify_position()
+
+    def _verify_position(self) -> None:
+        self._compare(self._view.position, self._program_position(self._tip))
+
+    def _compare(self, his: Vector, mine_mm: Vector) -> None:
+        scale = _MM if self._view.in_inches else 1.0
+        for value, truth in zip(his, mine_mm, strict=True):
+            if abs(value * scale - truth) > _SAME_PLACE_MM:
+                raise PreviewError(_LOST_TRACK, line=self.line, reason="internal_error")
 
     # ---- Bewegungen --------------------------------------------------------------------------
 
@@ -411,7 +511,8 @@ class Recorder:
         """Gewinde hinein und wieder heraus."""
         if self._tapping_line is None:
             self._tapping_line = self.line
-        pitch = (self._text.thread_pitch(self.line) or 0.0) * (_MM if self._in_inches else 1.0)
+        pitch = (self._block.number("k") if self._block is not None else None) or 0.0
+        pitch *= _MM if self._view.in_inches else 1.0
         start, end = self._tip, self._machine_position((x * _MM, y * _MM, z * _MM))
         self._straight("feed", end, pitch)
         self._straight("feed", start, pitch)
@@ -463,15 +564,15 @@ class Recorder:
         shares = [1.0, 1.0, 1.0]
         shares[normal] = abs(height) / length if length > _NOWHERE_MM else 0.0
         self._curve(points, length, radius, (shares[0], shares[1], shares[2]))
-        self._tell_position_after_a_change()
+        self._tell_position()
 
     # ---- Aufzeichnen -------------------------------------------------------------------------
 
     def _straight(
         self, motion: Literal["rapid", "feed"], end: Vector, pitch_mm: float = 0.0
     ) -> None:
-        if self._offset_untold:
-            self._tell_tool_offset()
+        if motion == "feed":
+            self._begin_feed()
         start = self._tip
         direction = (end[0] - start[0], end[1] - start[1], end[2] - start[2])
         length = math.sqrt(
@@ -492,8 +593,7 @@ class Recorder:
         self._untimed.append((move, feed, pitch_mm > 0))
 
     def _curve(self, points: list[Vector], length: float, radius: float, shares: Vector) -> None:
-        if self._offset_untold:
-            self._tell_tool_offset()
+        self._begin_feed()
         if length < _NOWHERE_MM:
             return
         start = self._tip
@@ -510,6 +610,24 @@ class Recorder:
         speed = min(speed, math.sqrt(acceleration * max(radius, _NOWHERE_MM)))
         move = Move(length, speed, acceleration, first, last, "exact", path.charge)
         self._untimed.append((move, self._feed_mm_min, False))
+
+    def _begin_feed(self) -> None:
+        """Erkenne, was LinuxCNC an einem Weg im Vorschub anders macht."""
+        if self._tool_changed_in == self._sequence:
+            # SAFETY: LinuxCNC holds a feed move back until the next one. After a tool change it
+            # asks where the machine stands and forgets what is waiting. „T5 M6 G1 Z-5“ stayed at
+            # Z-30, and the next rapid went through the workpiece (B-86).
+            self._refuse("lost_move")
+        if self._feed_mm_min == 0 and not self._cuts_a_thread:
+            # Nach einem Wechsel der Einheit nennt das Modul dem Interpreter irgendeinen Vorschub.
+            raise PreviewError(_NO_FEED, line=self.line)
+
+    @property
+    def _cuts_a_thread(self) -> bool:
+        block = self._block
+        return self._state.motion_mode in {10 * code for code in _THREADS} or (
+            block is not None and block.has("g", *_THREADS)
+        )
 
     def _path(self, motion: Literal["rapid", "feed"]) -> Path:
         """Setze den letzten Pfad fort oder beginne einen neuen am jetzigen Ort."""
@@ -540,7 +658,7 @@ class Recorder:
             self._used.setdefault(used.number, used)
         if self._compensated and offset == 0:
             self._without_length.setdefault(used.number, used)
-        if works and (tool.length_mm > 0 or offset != 0):
+        if works and (tool.length_mm != 0 or offset != 0):
             # SAFETY: With a single tool and no G43 the zero point is set with that tool, its length
             # does not matter. But the tips of all tools have to be off by the same amount. If not,
             # a G43 is missing after the change, and the longer tool plunges by the difference. An
@@ -577,11 +695,13 @@ class Recorder:
     def _check_limits(self, points: int) -> None:
         if len(self.points) // 3 + points > self._limits.points:
             text = f"{self._limits.points:,}".replace(",", ".")
-            self.failure = LimitReached(_TOO_MANY.format(points=text))
-        elif self._clock() >= self._deadline:
-            self.failure = LimitReached(_TOO_LONG.format(seconds=self._limits.seconds))
-        if self.failure is not None:
-            raise self.failure
+            raise PreviewError(_TOO_MANY.format(points=text), reason="preview_limit")
+        if self._clock() >= self._deadline:
+            raise self._too_long()
+
+    def _too_long(self) -> PreviewError:
+        text = _TOO_LONG.format(seconds=self._limits.seconds)
+        return PreviewError(text, reason="preview_limit")
 
     # ---- Umrechnen ---------------------------------------------------------------------------
 
@@ -713,8 +833,8 @@ def _sweep(start: tuple[float, float], end: tuple[float, float], turns: int) -> 
     """
     direction = -1 if turns < 0 else 1
     angle = (math.atan2(end[1], end[0]) - math.atan2(start[1], start[0])) * direction % _TURN
-    small = angle < 1.0 and math.hypot(*start) ** 2 * math.sin(angle) < _SAME_PLACE
-    if small or math.dist(start, end) < _SAME_PLACE:
+    small = angle < 1.0 and math.hypot(*start) ** 2 * math.sin(angle) < _FULL_CIRCLE
+    if small or math.dist(start, end) < _FULL_CIRCLE:
         angle = _TURN
     return direction * (angle + _TURN * (max(abs(turns), 1) - 1))
 

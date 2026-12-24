@@ -17,6 +17,15 @@ Vector = tuple[float, float, float]
 PreviewErrorReason = Literal[
     "invalid_params", "not_found", "program_invalid", "preview_limit", "internal_error"
 ]
+UnsupportedKind = Literal[
+    "tool_number",
+    "repeat",
+    "user_code",
+    "tool_change",
+    "lost_move",
+    "tool_table_reload",
+    "computed_code",
+]
 
 DEFAULT_MAX_DEVIATION_MM: Final = 0.05
 # Feiner zeigt kein Bildschirm, und jede Halbierung kostet das 1,4-fache an Punkten.
@@ -223,7 +232,7 @@ class ParameterUse:
 class Unsupported:
     """Ein Befehl, den es an dieser Maschine nicht gibt oder der die Bahn unprüfbar macht."""
 
-    kind: Literal["tool_number", "repeat", "user_code", "tool_change"]
+    kind: UnsupportedKind
     line: int
 
 

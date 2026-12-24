@@ -9,10 +9,10 @@ import ctypes
 import importlib
 import os
 import re
+import sys
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
-from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Final, Protocol
 
@@ -29,7 +29,7 @@ from core.preview.job import (
     Vector,
 )
 from core.preview.program_text import ProgramText
-from core.preview.recorder import LimitReached, Limits, MachineMemory, Recorder
+from core.preview.recorder import InterpreterView, Limits, Recorder
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES
 from core.tool_data import ToolData
 
@@ -37,8 +37,12 @@ _TOOL_TABLE_FILE: Final = "tools.tbl"
 _MISSING_TOOL: Final = re.compile(r"Requested tool (\d+) not found in the tool table")
 _MISSING_SUBPROGRAM: Final = re.compile(r"EOF in file:.* seeking o-word: o<(.*)> from line: \d+")
 
-# Womit der zweite Durchgang rechnet. Keine ganze Zahl, damit auch Vergleiche auffallen.
-_OTHER_VALUE: Final = 7.5
+# So zählt LinuxCNC seine Einheiten.
+_INCHES: Final = 1
+
+# Wer so einen Wert liest, bekommt von LinuxCNC einen Fehler.
+_UNKNOWN: Final = b"nan"
+_UNKNOWN_WAS_READ: Final = "Calculation resulted in 'not a number'"
 _PARAMETER_LINE: Final = re.compile(rb"^(\d+)\s+(\S+)", re.MULTILINE)
 _PARAMETERS_END: Final = 5600
 # Diese Parameter pflegt LinuxCNC: G28, G30, G92 und Nullpunkte, Werkzeug, Lage. In der Vorschau
@@ -51,16 +55,6 @@ _KEPT_BY_LINUXCNC: Final = (
     range(5420, 5429),
     range(5599, 5600),
 )
-# Namen, die LinuxCNC selbst vergibt. Setzen lassen sie sich nicht.
-_NAMES_OF_LINUXCNC: Final = """
-_vmajor _vminor _line _motion_mode _plane _ccomp _metric _imperial _absolute _incremental
-_inverse_time _units_per_minute _units_per_rev _coord_system _tool_offset _retract_r_plane
-_retract_old_z _control_mode _spindle_rpm_mode _spindle_css_mode _ijk_absolute_mode
-_lathe_diameter_mode _lathe_radius_mode _spindle_on _spindle_cw _mist _flood _speed_override
-_feed_override _adaptive_feed _feed_hold _feed _rpm _current_tool _current_pocket _selected_pocket
-_selected_tool _x _y _z _a _b _c _u _v _w _abs_x _abs_y _abs_z _abs_a _abs_b _abs_c _value
-_value_returned _task _call_level _remap_level
-"""
 
 
 class ToolLookup(Protocol):
@@ -103,8 +97,8 @@ class PrivateToolData:
         return {self._find(number): number for number in numbers}
 
 
-class ModuleMemory:
-    """Was das Modul ``gcode`` dem Interpreter über die Maschine sagt.
+class ModuleView:
+    """Blick in den Interpreter des Moduls ``gcode``, und was das Modul ihm antwortet.
 
     Im Betrieb antwortet LinuxCNC. Das Modul kennt nur das Ende der letzten Geraden und die
     Längenkorrektur in der Einheit, in der sie gesetzt wurde. Beides wird hier nachgetragen.
@@ -116,7 +110,7 @@ class ModuleMemory:
             library = ctypes.PyDLL(gcode.__file__)
             # So heißt in C++ STRAIGHT_TRAVERSE. Es ist der einzige Weg, die Lage zu setzen.
             self._traverse = library["_Z17STRAIGHT_TRAVERSEiddddddddd"]
-            self._tool_offset = (ctypes.c_double * 9).in_dll(library, "tool_offset")
+            self._waiting_offset = (ctypes.c_double * 9).in_dll(library, "tool_offset")
             # Danach fragen Programme mit ``#<_task>``. Auf der Maschine steht hier 1.
             ctypes.c_int.in_dll(library, "_task").value = 1
         except (OSError, AttributeError, ValueError) as error:
@@ -124,13 +118,40 @@ class ModuleMemory:
         self._traverse.argtypes = (ctypes.c_int, *(ctypes.c_double,) * 9)
         self._traverse.restype = None
 
-    def set_position(self, line: int, position: Vector) -> None:
-        """Hier steht die Spitze, in den Koordinaten und in der Einheit des Programms."""
+    @property
+    def _interpreter(self) -> Any:
+        # Jeder Durchgang hat einen eigenen, und der vorige ist dann gelöscht. Also nie merken.
+        return sys.modules["interpreter"].this
+
+    @property
+    def in_inches(self) -> bool:
+        """Melde, ob er gerade in Zoll rechnet."""
+        return self._interpreter.length_units == _INCHES
+
+    @property
+    def position(self) -> Vector:
+        """Nenne die Lage, von der aus er den nächsten Weg berechnet."""
+        interpreter = self._interpreter
+        return interpreter.current_x, interpreter.current_y, interpreter.current_z
+
+    @property
+    def tool_offset(self) -> Vector:
+        """Nenne die Längenkorrektur, mit der er rechnet."""
+        offset = self._interpreter.tool_offset
+        return offset.x, offset.y, offset.z
+
+    def tell_position(self, line: int, position: Vector) -> None:
+        """Hier steht die Spitze, wenn er danach fragt."""
         self._traverse(line, *position, *(0.0,) * 6)
 
-    def set_tool_offset(self, offset: Vector) -> None:
+    def tell_tool_offset(self, offset: Vector) -> None:
         """Diese Längenkorrektur gilt, sobald das Programm die Einheit wechselt."""
-        self._tool_offset[0], self._tool_offset[1], self._tool_offset[2] = offset
+        self._waiting_offset[0], self._waiting_offset[1], self._waiting_offset[2] = offset
+
+    def move_to(self, position: Vector) -> None:
+        """Rechne ab jetzt von hier aus weiter, ohne dass sich etwas bewegt."""
+        interpreter = self._interpreter
+        interpreter.current_x, interpreter.current_y, interpreter.current_z = position
 
 
 def interpret(
@@ -140,7 +161,7 @@ def interpret(
     limits: Limits | None = None,
     load_module: Callable[[str], Any] = importlib.import_module,
     tool_lookup: Callable[[Path], ToolLookup] = PrivateToolData,
-    machine_memory: Callable[[Any], MachineMemory] = ModuleMemory,
+    interpreter_view: Callable[[Any], InterpreterView] = ModuleView,
 ) -> tuple[Recorder, Summary]:
     """Lies das Programm aus ``directory`` und zeichne seine Bahn auf."""
     lookup = tool_lookup(directory)
@@ -155,7 +176,7 @@ def interpret(
             "Diese Zeile ist zu lang. LinuxCNC öffnet das Programm deshalb nicht.", line=too_long
         )
     reading = _Reading(
-        job, directory, text, gcode, lookup, machine_memory(gcode), limits or Limits()
+        job, directory, text, gcode, lookup, interpreter_view(gcode), limits or Limits()
     )
     known = {tool.number for tool in job.tools}
     missing: dict[int, UsedTool] = {}
@@ -176,29 +197,27 @@ def interpret(
         except PreviewError as fault:
             fault.missing_tools = tuple(missing.values())
             raise
-    unset = text.first_unset_parameter()
-    if unset is None and text.reads_parameters:
-        unset = reading.dependence_on_earlier_values(recorder, missing)
+    open_values = (text.first_open_value(), recorder.inherited_value, reading.unset_parameter)
     return recorder, replace(
         recorder.finish(missing.values()),
-        unsupported=_first_unsupported(text, recorder),
-        tool_table_line=text.first_tool_setting(),
-        unset_parameter=unset,
+        unsupported=recorder.unsupported or _repeat(text, recorder.line),
+        unset_parameter=min(
+            (use for use in open_values if use is not None),
+            key=lambda use: use.line,
+            default=None,
+        ),
     )
 
 
-def _first_unsupported(text: ProgramText, recorder: Recorder) -> Unsupported | None:
-    """Nenne den ersten Befehl, mit dem die Bahn nicht zu prüfen ist."""
-    found = [recorder.unsupported] if recorder.unsupported is not None else []
-    # SAFETY: The preview learns nothing of M61. It would go on with the length of the old tool.
-    line = text.first_tool_number_setting()
-    if line is not None:
-        found.append(Unsupported("tool_number", line))
-    if text.repeats(recorder.line):
-        # SAFETY: Here the preview ends. The machine begins again, with every relative move further
-        # away.
-        found.append(Unsupported("repeat", recorder.line))
-    return min(found, key=lambda unsupported: unsupported.line, default=None)
+def _repeat(text: ProgramText, last_line: int) -> Unsupported | None:
+    """Finde ein ``M99``, mit dem das Hauptprogramm von vorn beginnt.
+
+    SAFETY: Here the preview ends. The machine begins again, with every relative move further away.
+    """
+    block = text.block(last_line)
+    if block is None or not block.has("m", 99.0) or text.begins_with_percent:
+        return None
+    return Unsupported("repeat", last_line)
 
 
 class _MissingToolError(PreviewError):
@@ -207,6 +226,10 @@ class _MissingToolError(PreviewError):
     def __init__(self, message: str, tool: UsedTool) -> None:
         super().__init__(message, line=tool.line)
         self.tool = tool
+
+
+class _UnknownValueError(PreviewError):
+    """Das Programm liest einen Wert, der von früher stammt."""
 
 
 class _Reading:
@@ -219,40 +242,49 @@ class _Reading:
         text: ProgramText,
         gcode: Any,
         lookup: ToolLookup,
-        memory: MachineMemory,
+        view: InterpreterView,
         limits: Limits,
     ) -> None:
         self._job = job
         self._program = directory / PROGRAM_FILE
+        self._program.write_bytes(text.with_marks())
         self._parameters = directory / PARAMETER_FILE
         self._initial_parameters = self._parameters.read_bytes()
         self._text = text
         self._gcode = gcode
         self._lookup = lookup
-        self._memory = memory
+        self._view = view
         self._limits = limits
         self._deadline = time.monotonic() + limits.seconds
         """Gilt für alle Durchgänge zusammen."""
+        self.unset_parameter: ParameterUse | None = None
+        """Hier las das Programm zum ersten Mal einen Wert, den es nicht selbst gesetzt hat."""
 
-    def run(self, missing: Iterable[int], *, other_values: bool = False) -> Recorder:
-        """Lass den Interpreter das Programm einmal lesen.
+    def run(self, missing: Iterable[int]) -> Recorder:
+        """Lass den Interpreter das Programm lesen.
 
-        Mit ``other_values`` steht überall, wo etwas von früher stehen kann, etwas anderes als 0.
+        SAFETY: Whether a program sets a value before it reads it depends on conditions and loops.
+        „#100=30“ under „if #100 EQ 0“ looked fine, and the machine went to the 120 of an earlier
+        run (B-83). Values of unknown origin are therefore no numbers at first, and LinuxCNC itself
+        stops at the line that reads one, whatever it is needed for.
         """
+        if self.unset_parameter is None:
+            try:
+                return self._read(missing, _without_earlier_values(self._initial_parameters))
+            except _UnknownValueError as fault:
+                line = fault.line or 1
+                self.unset_parameter = ParameterUse(self._text.only_parameter_in(line), line)
+        return self._read(missing, self._initial_parameters)
+
+    def _read(self, missing: Iterable[int], parameters: bytes) -> Recorder:
         job = self._job
         known = {tool.number: tool for tool in job.tools}
         tools = {
             place: known.get(number, ToolData(number, 0.0, 0.0))
             for place, number in self._lookup.load([*known, *missing]).items()
         }
-        start_codes = _start_codes(job.start)
-        parameters = self._initial_parameters
-        if other_values:
-            parameters = _with_other_values(parameters)
-            names = self._text.parameter_names().difference(_NAMES_OF_LINUXCNC.split())
-            start_codes += [f"#<{name}>={_OTHER_VALUE}" for name in sorted(names)]
         self._parameters.write_bytes(parameters)
-        self._memory.set_tool_offset((0.0, 0.0, 0.0))
+        self._view.tell_tool_offset((0.0, 0.0, 0.0))
         recorder = Recorder(
             job.start,
             tools,
@@ -260,28 +292,12 @@ class _Reading:
             job.max_deviation_mm,
             str(self._parameters),
             self._text,
-            self._memory,
+            self._view,
             limits=self._limits,
             deadline=self._deadline,
         )
-        self._parse(recorder, start_codes)
+        self._parse(recorder, _start_codes(job.start))
         return recorder
-
-    def dependence_on_earlier_values(
-        self, recorder: Recorder, missing: Iterable[int]
-    ) -> ParameterUse | None:
-        """Lies noch einmal, mit anderen Werten von früher, und vergleiche.
-
-        SAFETY: Whether a program sets a value before it reads it depends on conditions and loops.
-        „#100=30“ under „if #100 EQ 0“ looked fine, and the machine went to the 120 of an earlier
-        run (B-83).
-        """
-        try:
-            other = self.run(missing, other_values=True)
-        except PreviewError as error:
-            return ParameterUse(None, error.line or 1)
-        line = _first_difference(recorder, other)
-        return ParameterUse(None, line) if line is not None else None
 
     def _parse(self, recorder: Recorder, start_codes: list[str]) -> None:
         try:
@@ -289,9 +305,7 @@ class _Reading:
         except (Exception, KeyboardInterrupt) as error:
             # Ein KeyboardInterrupt ist hier die Antwort von LinuxCNC auf ``check_abort``.
             cause = recorder.failure or error
-            if isinstance(cause, LimitReached):
-                raise PreviewError(str(cause), reason="preview_limit") from error
-            if isinstance(cause, MemoryError):
+            if isinstance(cause, PreviewError | MemoryError):
                 raise cause from error
             message = f"Die Vorschau ist unerwartet gescheitert: {cause!r}"
             raise PreviewError(message, reason="internal_error") from error
@@ -302,46 +316,22 @@ class _Reading:
         absent = _MISSING_TOOL.search(text)
         if absent is not None:
             raise _MissingToolError(_explained(text), UsedTool(int(absent[1]), recorder.line))
+        if _UNKNOWN_WAS_READ in text:
+            raise _UnknownValueError(_explained(text), line=recorder.line)
         raise PreviewError(_explained(text), line=recorder.line)
 
 
-def _with_other_values(parameters: bytes) -> bytes:
-    """Setze jeden Parameter, den LinuxCNC nicht selbst pflegt, auf einen anderen Wert als 0."""
-    kept = {int(number): value for number, value in _PARAMETER_LINE.findall(parameters)}
-    other = str(_OTHER_VALUE).encode("ascii")
-    values = kept | {number: other for number in range(1, _PARAMETERS_END) if not _is_own(number)}
+def _without_earlier_values(parameters: bytes) -> bytes:
+    """Mache alles unlesbar, was LinuxCNC nicht selbst pflegt."""
+    known = {int(number): value for number, value in _PARAMETER_LINE.findall(parameters)}
+    values = known | {
+        number: _UNKNOWN for number in range(1, _PARAMETERS_END) if not _is_own(number)
+    }
     return b"".join(b"%d\t%s\n" % (number, values[number]) for number in sorted(values))
 
 
 def _is_own(number: int) -> bool:
     return any(number in group for group in _KEPT_BY_LINUXCNC)
-
-
-def _first_difference(some: Recorder, other: Recorder) -> int | None:
-    """Nenne die erste Zeile, in der sich zwei Durchgänge unterscheiden."""
-    lines = []
-    for mine, theirs in zip_longest(some.conditions, other.conditions):
-        if mine != theirs:
-            lines.append((mine or theirs)[0])
-            break
-    if some.points != other.points or len(some.paths) != len(other.paths):
-        lines.append(_first_different_path(some, other))
-    return min(lines, default=None)
-
-
-def _first_different_path(some: Recorder, other: Recorder) -> int:
-    ends = [
-        [*(path.first_point for path in recorder.paths[1:]), len(recorder.points) // 3]
-        for recorder in (some, other)
-    ]
-    for index, (mine, theirs) in enumerate(zip(some.paths, other.paths, strict=False)):
-        same = (mine.motion, mine.line, mine.tool) == (theirs.motion, theirs.line, theirs.tool)
-        begin = 3 * mine.first_point
-        end, their_end = 3 * ends[0][index], 3 * ends[1][index]
-        if not same or end != their_end or some.points[begin:end] != other.points[begin:end]:
-            return mine.line
-    longer = max(some.paths, other.paths, key=len)
-    return longer[min(len(some.paths), len(other.paths))].line
 
 
 def _explained(text: str) -> str:

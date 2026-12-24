@@ -59,10 +59,24 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
         "M99 lässt das Programm von vorn beginnen, ohne Ende. Geprüft ist nur der erste Durchlauf."
     ),
     "user_code": "Eigene Befehle M100 bis M199 gibt es an dieser Maschine nicht.",
-    "tool_change": "Hier steht M6, aber bis dahin kein T. Welches Werkzeug kommt, ist offen.",
+    "tool_change": (
+        "Zu diesem M6 fehlt ein T. LinuxCNC verlangt vor jedem Wechsel ein neues, sonst ist offen, "
+        "welches Werkzeug kommt."
+    ),
+    "lost_move": (
+        "Eine Bewegung im selben Satz wie M6 oder M66 führt LinuxCNC nicht aus. Sie gehört in "
+        "einen eigenen Satz."
+    ),
+    "tool_table_reload": (
+        "G10 L0 lädt die Werkzeugtabelle neu, und LinuxCNC lässt dabei Bewegungen aus, die noch "
+        "ausstehen. Im Programm ist das gesperrt."
+    ),
+    "computed_code": (
+        "Welcher Befehl hier steht, wird erst berechnet. Was er bewirkt, lässt sich nicht prüfen."
+    ),
 }
-# Ergebnisse von G38 und M66. In der Vorschau steht dort das Ende des Suchwegs.
-_MEASURED: Final = re.compile(r"#50(?:6\d|70)")
+# Ergebnisse von G38 und M66. In der Vorschau steht dort das Ende des Suchwegs oder ein alter Wert.
+_MEASURED: Final = re.compile(r"#(?:50(?:6\d|70)|5399)")
 _NO_LENGTH: Final = "Werkzeug T{tool} hat in der Werkzeugtabelle die Länge 0."
 # LinuxCNC rechnet beim Umrechnen in Zoll und zurück auf weniger genau.
 _ROUNDING_MM: Final = 1e-6
@@ -257,8 +271,8 @@ def _unset(use: ParameterUse) -> Finding:
         message = f"Das Programm benutzt den Messwert {use.name}. Den gibt es erst im Lauf."
     else:
         message = (
-            f"Das Programm benutzt den Parameter {use.name}, setzt ihn aber nicht selbst. "
-            "Geprüft ist die Bahn für den Wert 0."
+            f"Das Programm benutzt den Parameter {use.name}, ohne ihn vorher zu setzen. Geprüft "
+            "ist die Bahn für den Wert 0."
         )
     return Finding("unset_parameter", message, use.line)
 

@@ -10,6 +10,7 @@ Was er sonst noch kann, sind die Unfälle, die der Service überstehen muss: ``C
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import signal
@@ -20,11 +21,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from core.preview.program_text import MARK
+
 MM = 25.4
 _WORD = re.compile(r"([A-Z])([-+]?\d*\.?\d+)")
+_COMMENT = re.compile(r"\([^)]*\)")
 _PARAMETER = re.compile(r"#(\d+)")
 _SETS = re.compile(r"(\?)?#(\d+)=([-+]?\d*\.?\d+)")
 MISSING_TOOL = "Requested tool {} not found in the tool table"
+NOT_A_NUMBER = "Calculation resulted in 'not a number'"
 
 
 _NO_STATE = ("motion_mode", "path_mode", "feed_mode", "speed")
@@ -33,17 +38,18 @@ _NO_STATE = ("motion_mode", "path_mode", "feed_mode", "speed")
 class FakeGcode:
     """Versteht Geraden, Bögen in XY, Werkzeugwechsel, G43, G4, G38.2, M100 und M2.
 
-    ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist.
+    ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist. Das Modul und der Blick
+    in seinen Interpreter sind hier dasselbe. Er rechnet immer in Millimetern.
     """
 
     MIN_ERROR = 3
+    in_inches = False
 
     def __init__(self, index: dict[int, int]) -> None:
         self._index = index
         """Werkzeugnummer nach Platz, so wie LinuxCNC die Tabelle zählt."""
         self.positions: list[tuple[float, ...]] = []
         """Alle Lagen, die der Aufzeichner gemeldet hat."""
-        self.tool_offset = (0.0, 0.0, 0.0)
         self._error = ""
         self.start_codes: list[str] = []
 
@@ -53,28 +59,26 @@ class FakeGcode:
     def parse(self, path: str, canon: Any, start_codes: list[str]) -> tuple[int, int]:
         self.start_codes = start_codes
         self._canon = canon
-        canon.next_line(
-            SimpleNamespace(sequence_number=0, units=200, **dict.fromkeys(_NO_STATE, 0))
-        )
+        self._place = dict.fromkeys("XYZ", 0.0)
+        """Wo der Interpreter die Spitze glaubt."""
+        self._offset = dict.fromkeys("XYZ", 0.0)
+        self._selected = 0
+        canon.next_line(SimpleNamespace(sequence_number=0, **dict.fromkeys(_NO_STATE, 0)))
         canon.set_g5x_offset(1, *(0.0,) * 9)
         canon.set_g92_offset(*(0.0,) * 9)
         canon.set_xy_rotation(0.0)
-        self._place = dict.fromkeys("XYZ", 0.0)
-        offset = dict.fromkeys("XYZ", 0.0)
         for code in start_codes:
             words = dict(_WORD.findall(code))
             if code.startswith("G43.1"):
-                offset = {axis: float(words[axis]) for axis in "XYZ"}
-                canon.tool_offset(*(offset[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
+                self._compensate(canon, {axis: float(words[axis]) for axis in "XYZ"})
             if code.startswith("G53"):
                 # G53 meint die Achse. Weitergegeben wird, wo dann die Spitze ist.
-                self._place = {axis: float(words[axis]) - offset[axis] for axis in "XYZ"}
-                self._go(canon.straight_traverse)
+                target = {axis: float(words[axis]) - self._offset[axis] for axis in "XYZ"}
+                self._go(canon.straight_traverse, target)
         lines = Path(path).read_text(encoding="utf-8").splitlines()
         saved = Path(canon.parameter_file).read_text(encoding="ascii").split()
         values = {name: float(value) for name, value in zip(saved[::2], saved[1::2], strict=False)}
         state = {"motion_mode": 800, "path_mode": 640, "feed_mode": 940, "speed": 0.0}
-        state["units"] = 210
         number = 0
         begin = time.monotonic()
         while number < len(lines):
@@ -83,9 +87,17 @@ class FakeGcode:
             canon.next_line(SimpleNamespace(sequence_number=number, **state))
             if time.monotonic() > begin + 0.05 and canon.check_abort():
                 raise KeyboardInterrupt("Load aborted")
-            if match := _SETS.fullmatch(line):
-                if not match[1] or not values.get(match[2]):
-                    values[match[2]] = float(match[3])
+            if line.endswith(f"(msg,{MARK})"):
+                canon.message(MARK)
+            line = _COMMENT.sub("", line).strip()
+            sets = _SETS.fullmatch(line)
+            read = [sets[2]] if sets and sets[1] else [] if sets else _PARAMETER.findall(line)
+            if any(math.isnan(values.get(parameter, 0.0)) for parameter in read):
+                self._error = NOT_A_NUMBER
+                return 5, number + 1
+            if sets:
+                if not sets[1] or not values.get(sets[2]):
+                    values[sets[2]] = float(sets[3])
                 continue
             line = _PARAMETER.sub(lambda found: str(values.get(found[1], 0.0)), line)
             words = dict(_WORD.findall(line))
@@ -106,13 +118,24 @@ class FakeGcode:
         self._error = "File ended with no percent sign or program end"
         return 5, number + 1
 
-    def set_position(self, _line: int, position: tuple[float, ...]) -> None:
+    @property
+    def position(self) -> tuple[float, ...]:
+        return tuple(self._place[axis] for axis in "XYZ")
+
+    @property
+    def tool_offset(self) -> tuple[float, ...]:
+        return tuple(self._offset[axis] for axis in "XYZ")
+
+    def tell_position(self, _line: int, position: tuple[float, ...]) -> None:
         """Das Modul ruft dabei STRAIGHT_TRAVERSE auf, und das meldet eine Bewegung."""
         self.positions.append(position)
         self._canon.straight_traverse(*(value / MM for value in position), *(0.0,) * 6)
 
-    def set_tool_offset(self, offset: tuple[float, float, float]) -> None:
-        self.tool_offset = offset
+    def tell_tool_offset(self, offset: tuple[float, float, float]) -> None:
+        """Danach fragte er erst bei einem Wechsel der Einheit."""
+
+    def move_to(self, position: tuple[float, ...]) -> None:
+        self._place = dict(zip("XYZ", position, strict=True))
 
     def _block(self, canon: Any, line: str, words: dict[str, str]) -> bool:
         """Führe einen Satz aus. Scheitert er, steht der Grund in ``strerror``."""
@@ -125,27 +148,29 @@ class FakeGcode:
                 self._error = MISSING_TOOL.format(tool)
                 return False
         if "T" in words:
-            canon.change_tool(places[int(words["T"])])
+            self._selected = places[int(words["T"])]
+        if words.get("M") == "6":
+            canon.change_tool(self._selected)
         if code == "43":
             # Ohne H zählt das Werkzeug in der Spindel, und das liegt auf Platz 0.
             length = float(str(canon.get_tool(places[int(words.get("H", 0))])[3]))
-            canon.tool_offset(0.0, 0.0, length / MM, *(0.0,) * 6)
+            self._compensate(canon, {"X": 0.0, "Y": 0.0, "Z": length})
         elif code == "49":
-            canon.tool_offset(*(0.0,) * 9)
+            self._compensate(canon, dict.fromkeys("XYZ", 0.0))
         elif code == "4":
             canon.dwell(float(words["P"]))
         elif code in {"0", "1", "38.2"}:
-            self._place |= {axis: float(words[axis]) for axis in "XYZ" if axis in words}
             moves = {"0": "straight_traverse", "1": "straight_feed", "38.2": "straight_probe"}
-            self._go(getattr(canon, moves[code]))
+            self._go(getattr(canon, moves[code]), self._target(words))
         elif code in {"2", "3"}:
             center = [self._place["X"] + float(words["I"]), self._place["Y"] + float(words["J"])]
-            self._place |= {axis: float(words[axis]) for axis in "XYZ" if axis in words}
-            end = [self._place[axis] / MM for axis in "XYZ"]
+            target = self._target(words)
+            end = [target[axis] / MM for axis in "XYZ"]
             turn = -1 if code == "2" else 1
             canon.arc_feed(
                 end[0], end[1], center[0] / MM, center[1] / MM, turn, end[2], *(0.0,) * 6
             )
+            self._place = target
         elif words.get("M", "").startswith("1") and len(words["M"]) == 3:
             canon.user_defined_function(int(words["M"]) - 100, 0.0, 0.0)
         elif code not in {None, "10"}:
@@ -153,8 +178,20 @@ class FakeGcode:
             return False
         return True
 
-    def _go(self, move: Any) -> None:
-        move(*(self._place[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
+    def _compensate(self, canon: Any, offset: dict[str, float]) -> None:
+        """Die Achsen bleiben stehen. Nur die Spitze ist danach woanders."""
+        canon.tool_offset(*(offset[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
+        self._place = {
+            axis: self._place[axis] + self._offset[axis] - offset[axis] for axis in "XYZ"
+        }
+        self._offset = offset
+
+    def _target(self, words: dict[str, str]) -> dict[str, float]:
+        return self._place | {axis: float(words[axis]) for axis in "XYZ" if axis in words}
+
+    def _go(self, move: Any, target: dict[str, float]) -> None:
+        move(*(target[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
+        self._place = target  # Bis dahin steht er noch am Anfang, so wie LinuxCNC.
 
 
 class FakeToolData:
@@ -175,8 +212,7 @@ def doubles() -> dict[str, Any]:
     return {
         "load_module": lambda _name: FakeGcode(lookup.index),
         "tool_lookup": lambda _directory: lookup,
-        # Das Modul und sein Gedächtnis sind hier dasselbe.
-        "machine_memory": lambda gcode: gcode,
+        "interpreter_view": lambda gcode: gcode,
     }
 
 

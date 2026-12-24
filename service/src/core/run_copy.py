@@ -8,19 +8,32 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 from core.errors import CommandRejectedError
 
 SourceState = Literal["unchanged", "changed", "deleted"]
 
 _FOLDER = "programs"
+_BLANK_LINES_BEFORE_PERCENT: Final = re.compile(rb"((?:[^\S\n]*\n)+)([^\S\n]*%[^\S\n]*)(?=\n|\Z)")
+
+
+def for_linuxcnc(content: bytes) -> bytes:
+    """Stelle ein ``%`` hinter Leerzeilen in die erste Zeile. Alle anderen behalten ihre Nummer.
+
+    LinuxCNC zählt sonst erst ab dem ``%``. Jede Zeile, die es nennt, wäre eine andere.
+    """
+    match = _BLANK_LINES_BEFORE_PERCENT.match(content)
+    if match is None:
+        return content
+    return match[2] + b"\n" + match[1][:-1] + content[match.end() :]
 
 
 @dataclass(frozen=True)
@@ -57,7 +70,7 @@ class RunCopies:
         copy = RunCopy(name, self._folder / os.urandom(4).hex() / name, content, source)
         try:
             copy.path.parent.mkdir(parents=True, mode=0o700)
-            copy.path.write_bytes(content)
+            copy.path.write_bytes(for_linuxcnc(content))
             copy.path.chmod(0o400)
         except OSError as error:
             self.remove(copy)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
@@ -18,6 +18,7 @@ from core.preview.job import (
     Summary,
     ToolData,
     Unsupported,
+    UnsupportedKind,
     UsedTool,
     WrongLength,
 )
@@ -220,7 +221,15 @@ def test_dangerous_code_blocks_the_start(profile: MachineProfile) -> None:
 
 @pytest.mark.parametrize(
     ("kind", "word"),
-    [("tool_number", "M61"), ("repeat", "M99"), ("user_code", "M100"), ("tool_change", "kein T")],
+    [
+        ("tool_number", "M61"),
+        ("repeat", "M99"),
+        ("user_code", "M100"),
+        ("tool_change", "fehlt ein T"),
+        ("lost_move", "eigenen Satz"),
+        ("tool_table_reload", "G10 L0"),
+        ("computed_code", "erst berechnet"),
+    ],
 )
 def test_a_command_that_makes_the_path_uncheckable_blocks_the_start(
     profile: MachineProfile, kind: Any, word: str
@@ -230,6 +239,14 @@ def test_a_command_that_makes_the_path_uncheckable_blocks_the_start(
 
     assert (finding.code, finding.line, finding.blocks) == ("unsupported_code", 7, True)
     assert word in finding.message
+
+
+def test_every_uncheckable_command_has_its_own_explanation(profile: MachineProfile) -> None:
+    kinds = get_args(UnsupportedKind)
+
+    findings = [_find(profile, Summary(INSIDE, unsupported=Unsupported(k, 7))) for k in kinds]
+
+    assert len({finding.message for (finding,) in findings}) == len(kinds)
 
 
 def test_tapping_must_be_confirmed(profile: MachineProfile) -> None:
@@ -244,6 +261,7 @@ def test_tapping_must_be_confirmed(profile: MachineProfile) -> None:
         (ParameterUse("#100", 3), "Parameter #100"),
         (ParameterUse(None, 3), "Ab hier hängt das Programm von Werten ab"),
         (ParameterUse("#5061", 3), "Messwert #5061"),
+        (ParameterUse("#5399", 3), "Messwert #5399"),
     ],
 )
 def test_a_value_from_elsewhere_must_be_confirmed(
@@ -253,7 +271,7 @@ def test_a_value_from_elsewhere_must_be_confirmed(
 
     assert (finding.code, finding.line, finding.blocks) == ("unset_parameter", 3, False)
     assert words in finding.message
-    assert ("Wert 0" in finding.message) == (use.name != "#5061")
+    assert ("Wert 0" in finding.message) == ("Messwert" not in words)
 
 
 def test_missing_tools_block_the_start_even_without_a_preview(profile: MachineProfile) -> None:
