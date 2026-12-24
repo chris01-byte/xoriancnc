@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import resource
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -244,6 +246,28 @@ def test_a_start_check_never_waits_behind_the_library() -> None:
     _run(scenario)
 
 
+def test_a_start_check_does_not_wait_for_a_shared_display() -> None:
+    """Anzeige und Prüfung verlangten dasselbe. Dann kam ein Jog, und die nächste Prüfung wartete,
+    bis die Anzeige zu Ende gerechnet hatte."""
+
+    async def scenario() -> None:
+        for _ in range(6):  # Welcher Platz frei blieb, war Zufall.
+            async with _service(patience_seconds=30.0) as service:
+                shared = _job("G0 X5\nHANG\n")
+                waiting = [
+                    asyncio.create_task(service.render(shared, purpose))
+                    for purpose in ("display", "check")
+                ]
+                await _until(lambda: len(_children()) == 1)
+
+                begin = time.monotonic()
+                await service.render(_job("G0 X10\nM2\n"), "check")
+                assert time.monotonic() - begin < 2.0
+                await _cancel(*waiting)
+
+    _run(scenario)
+
+
 def test_an_overloaded_computer_gets_another_chance() -> None:
     """Der Zeitablauf galt sonst weiter, auch nach neuem Laden, bis sich die Startlage änderte."""
 
@@ -418,9 +442,61 @@ def test_a_killed_service_leaves_neither_processes_nor_files_behind(
         assert list(tmp_path.glob("xorian-preview-*")) == [foreign]
 
 
-async def _cancel(task: asyncio.Task[Any]) -> None:
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
+async def _cancel(*tasks: asyncio.Task[Any]) -> None:
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def test_a_draft_given_up_early_leaves_no_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Der Editor bricht beim Tippen ab. Noch schrieb ein Thread, und sein Ordner blieb liegen."""
+    begun, written = threading.Event(), threading.Event()
+    removed_too_early: list[bool] = []
+    write_job, remove = service_module._write_job, service_module._remove
+
+    def slowly(job: PreviewJob, directory: Path) -> None:
+        begun.set()
+        time.sleep(0.3)
+        write_job(job, directory)
+        written.set()
+
+    def watched(directory: Path) -> None:
+        removed_too_early.append(not written.is_set())
+        remove(directory)
+
+    monkeypatch.setattr(service_module, "_write_job", slowly)
+    monkeypatch.setattr(service_module, "_remove", watched)
+
+    async def scenario() -> None:
+        async with _service() as service:
+            draft = asyncio.create_task(service.render(_job("M2\n"), "library"))
+            await asyncio.to_thread(begun.wait, 5.0)
+            await _cancel(draft)
+            await asyncio.sleep(0.5)
+
+            assert service._directory is not None
+            await _until(lambda: list(service._directory.iterdir()) == [])
+            assert removed_too_early == [False]
+
+    _run(scenario)
+
+
+def test_a_failure_nobody_waits_for_makes_no_noise() -> None:
+    """Jede geschlossene Seite hinterließ sonst einen Fehler samt Traceback im Protokoll."""
+    noise: list[dict[str, Any]] = []
+
+    async def scenario() -> None:
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, what: noise.append(what))
+        async with _service() as service:
+            job = _job("NAP\nG999\n")
+            asking = asyncio.create_task(service.render(job, "display"))
+            await _until(lambda: len(_children()) == 1)
+            await _cancel(asking)
+            assert "Unknown g code" in str(await _error(service.render(job, "display")))
+            gc.collect()
+
+    _run(scenario)
+    assert noise == []
 
 
 def test_closing_ends_every_process(tmp_path: Path) -> None:

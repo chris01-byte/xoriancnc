@@ -17,7 +17,6 @@ from typing import Any, Final, Literal, Protocol
 from core.preview.job import (
     Dynamics,
     Extent,
-    ParameterUse,
     PreviewError,
     Seconds,
     StartState,
@@ -42,13 +41,15 @@ _SAME_PLACE_MM: Final = 0.001
 _TURN: Final = 2 * math.pi
 # So nahe beieinander sind für den Bahnplaner von LinuxCNC Anfang und Ende eines vollen Kreises.
 _FULL_CIRCLE: Final = 1e-8
+# Dasselbe dort, wo es kurze Bögen durch Geraden ersetzt.
+_WHOLE_TURN: Final = 1e-5
 
 # So zählt LinuxCNC die aktiven G-Codes, in Zehnteln.
 _EXACT_PATH_MODES: Final = frozenset({610, 611})
 _CANNED_CYCLES: Final = frozenset({730, 810, 820, 830, 840, 850, 860, 870, 880, 890})
 _THREADS: Final = (33.0, 33.1, 76.0)
 """Hier bestimmt die Spindel, wie schnell die Achse fährt."""
-_SPLINES: Final = (5.0, 5.1, 5.2)
+_SPLINES: Final = (5.0, 5.1, 5.2, 5.3)
 _FEED_PER_REVOLUTION: Final = 950
 # Achsen der Bogenebene und die senkrecht dazu, nach der Zählung von LinuxCNC.
 _PLANES: Final[Mapping[int, tuple[int, int, int]]] = {1: (0, 1, 2), 2: (1, 2, 0), 3: (2, 0, 1)}
@@ -92,6 +93,9 @@ class InterpreterView(Protocol):
 
     def move_to(self, position: Vector) -> None:
         """Rechne ab jetzt von hier aus weiter, ohne dass sich etwas bewegt."""
+
+    def forget_earlier_values(self) -> None:
+        """Mache unlesbar, was auf der Maschine noch vom vorigen Programm stammt."""
 
 
 @dataclass(frozen=True)
@@ -150,6 +154,7 @@ class Recorder:
         *,
         limits: Limits,
         deadline: float,
+        earlier_values_unknown: bool = False,
         clock: Callable[[], float] = time.process_time,
     ) -> None:
         self.parameter_file = parameter_file
@@ -163,8 +168,8 @@ class Recorder:
         self._dynamics = dynamics
         self._max_deviation_mm = max_deviation_mm
         self._text = text
-        self._rounds_corners = not text.limits_corner_rounding
         self._view = view
+        self._earlier_values_unknown = earlier_values_unknown
         self._limits = limits
         self._clock = clock
         self._deadline = deadline
@@ -175,6 +180,8 @@ class Recorder:
 
         self.line = 1
         """Zeile, die der Interpreter gerade liest."""
+        self.announced: int | None = None
+        """Dieselbe Zeile, wenn die Abschrift jede ankündigt."""
         self._sequence = 0
         """Dasselbe, wie LinuxCNC zählt. 0 ist noch vor dem Programm."""
         self._state: Any = None
@@ -188,14 +195,17 @@ class Recorder:
         """Der Interpreter hat das Modul nach der Lage gefragt."""
         self._tool_selected = False
         self._tool_changed_in: int | None = None
-        self._spline_seen = False
+        self._cuts_corners = False
+        """``G64`` ohne ``P``: LinuxCNC rundet jede Ecke, so weit es will. Am Anfang gilt eines."""
+        self._straightens_arcs = False
+        """``G64 P``: Es ersetzt Bögen durch Geraden, wenn sie nur wenig davon abweichen."""
         self._plane = _PLANES[1]
         self._feed_mm_min = 0.0
         self._cosine, self._sine = 1.0, 0.0
         self._wcs: Vector = (0.0, 0.0, 0.0)
         self._g92: Vector = (0.0, 0.0, 0.0)
         self._tool_offset: Vector = (0.0, 0.0, 0.0)
-        self._compensated = any(start.tool_offset_mm)
+        self._compensated = any(start.offsets.tool)
         self._tip: Vector = (0.0, 0.0, 0.0)
         self._begun = False
 
@@ -215,7 +225,6 @@ class Recorder:
         self._tool_table_line: int | None = None
         self.unsupported: Unsupported | None = None
         """Der erste Befehl, mit dem die Bahn nicht zu prüfen ist."""
-        self.inherited_value: ParameterUse | None = None
         self._early_dwell_seconds = 0.0
         """Verweilen, bevor sich das erste Mal etwas bewegt."""
 
@@ -239,6 +248,7 @@ class Recorder:
             wrong_lengths=tuple(self._wrong_lengths.values()),
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
+            unsupported=self.unsupported,
             tool_table_line=self._tool_table_line,
             seconds=Seconds(
                 feed,
@@ -368,6 +378,8 @@ class Recorder:
     @_remembering
     def message(self, text: str) -> None:
         """Eine Meldung des Programms bewegt nichts. Eine Marke kündigt einen Satz an."""
+        if text.startswith(MARK) and text != MARK:
+            self.announced = int(text[len(MARK) :])
         block = self._text.block(self._sequence) if text == MARK else None
         if block is None:
             return
@@ -378,6 +390,10 @@ class Recorder:
     def user_defined_function(self, _number: int, _p: float, _q: float) -> None:
         """Eigene M-Befehle gibt es hier nicht. LinuxCNC bräche mitten im Programm ab."""
         self._refuse("user_code")
+
+    def note_missing_end(self) -> None:
+        """Der Interpreter hat alles gelesen, aber kein Programmende gefunden."""
+        self._refuse("no_end")
 
     def _foresee(self, block: Block) -> None:
         """Erkenne an seinen Wörtern, was ein Satz bewirkt, ohne es zu melden."""
@@ -403,21 +419,21 @@ class Recorder:
                 # the old one.
                 self._tool_table_line = self.line
         if block.has("m", 66.0):
-            if block.has("gxyz"):
+            if block.has("xyz") or block.has("g", 28.0, 30.0):
                 self._refuse("lost_move")
             else:
                 # Die Maschine wartet, und danach fragt LinuxCNC, wo sie steht. Nach einem G40 ohne
                 # Weg ist das nicht der Punkt, den das Programm genannt hat.
                 self._view.move_to(self._told_position())
         if block.has("g", *_SPLINES):
-            # SAFETY: When G10 turns the zero point under an active G52 or G92, LinuxCNC misjudges
-            # its own position. Straight moves and arcs go wrong in the preview just as much. But a
-            # spline begins at that point, and there the machine took a detour of 240 mm.
-            self._verify_position()
-        if block.has("g", 5.0):
-            if not self._spline_seen and not block.has("ij"):
-                self.inherited_value = ParameterUse(None, self.line)
-            self._spline_seen = True
+            # SAFETY: LinuxCNC leaves straight ones out and begins the next rapid at their start,
+            # 9.5 mm beside the checked path. Points of a G5.2 without G5.3 go into the next
+            # program (B-89). The preview calculates splines in another way than the machine.
+            self._refuse("spline")
+        if block.has("g", 61.0, 61.1, 64.0):
+            blends = block.has("g", 64.0)
+            self._cuts_corners = blends and (not block.has("p") or block.number("p") == 0)
+            self._straightens_arcs = blends and block.has("pq") and block.number("q") != 0
 
     def _refuse(self, kind: UnsupportedKind) -> None:
         self.unsupported = self.unsupported or Unsupported(kind, self.line)
@@ -441,10 +457,9 @@ class Recorder:
     def _tell_position(self) -> None:
         """Trage dem Modul nach, wo die Spitze steht, sooft es davon nichts mitbekommt.
 
-        SAFETY: The interpreter asks after a tool change and before a spline, and the module only
-        knows the end of the last straight move, in the zero point and unit of that time. Every
-        relative move, and every axis a line leaves out, went somewhere else than on the machine
-        (B-82).
+        SAFETY: The interpreter asks after a tool change, and the module only knows the end of the
+        last straight move, in the zero point and unit of that time. Every relative move, and every
+        axis a line leaves out, went somewhere else than on the machine (B-82).
         """
         if self._begun:
             self._answering = True
@@ -467,13 +482,12 @@ class Recorder:
         give a wrong answer, the preview gives up here instead of showing a path that LinuxCNC does
         not take.
         """
+        if self._text.is_control(self._sequence):
+            return  # Hier stellt M73 beim Verlassen Versätze zurück. Die nächste Zeile zeigt es.
         self._compare(self._view.tool_offset, self._tool_offset)
-        if self._position_asked or self._state.motion_mode in {10 * code for code in _SPLINES}:
+        if self._position_asked:
             self._position_asked = False
-            self._verify_position()
-
-    def _verify_position(self) -> None:
-        self._compare(self._view.position, self._program_position(self._tip))
+            self._compare(self._view.position, self._program_position(self._tip))
 
     def _compare(self, his: Vector, mine_mm: Vector) -> None:
         scale = _MM if self._view.in_inches else 1.0
@@ -492,6 +506,8 @@ class Recorder:
         if not self._begun:
             # Die erste Bewegung kommt noch nicht aus dem Programm. Sie stellt nur die Lage her.
             self._begun, self._tip = True, end
+            if self._earlier_values_unknown:
+                self._view.forget_earlier_values()
             return
         self._straight("rapid", end)
 
@@ -541,6 +557,15 @@ class Recorder:
         radius, growth = math.hypot(*reach), math.hypot(*leave) - math.hypot(*reach)
         sweep = _sweep(reach, leave, turns)
         height = end[normal] - start[normal]
+        if (
+            abs(turns) > 1
+            and self._straightens_arcs
+            and self._plane is _PLANES[1]
+            and _WHOLE_TURN < abs(sweep) % _TURN < _TURN - _WHOLE_TURN
+        ):
+            # SAFETY: LinuxCNC looks at the last turn only. If that is short, a helix of three turns
+            # became a plunge of 6 mm (B-88).
+            self._refuse("several_turns")
 
         u, v, rise = [0.0] * 3, [0.0] * 3, [0.0] * 3
         u[first], v[second], rise[normal] = 1.0, 1.0, height / sweep
@@ -572,6 +597,7 @@ class Recorder:
     def _straight(
         self, motion: Literal["rapid", "feed"], end: Vector, pitch_mm: float = 0.0
     ) -> None:
+        self._check_limits(1)
         if motion == "feed":
             self._begin_feed()
         start = self._tip
@@ -581,7 +607,6 @@ class Recorder:
         )
         if length < _NOWHERE_MM:
             return
-        self._check_limits(1)
         path = self._path(motion)
         self.points.extend(end)
         path.length_mm += length
@@ -756,7 +781,7 @@ class Recorder:
         if state.path_mode in _EXACT_PATH_MODES or state.motion_mode in _CANNED_CYCLES:
             corner = "exact"
         else:
-            corner = "free" if self._rounds_corners else "tolerance"
+            corner = "free" if self._cuts_corners else "tolerance"
         by_the_turn = state.feed_mode == _FEED_PER_REVOLUTION
         for item in self._untimed:
             if item is None:

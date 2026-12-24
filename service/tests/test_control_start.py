@@ -6,6 +6,8 @@ Aus den Prototypen P01 und P06.
 from __future__ import annotations
 
 import ctypes
+import os
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -14,8 +16,9 @@ import pytest
 
 from core.configuration import BUFFER_FILE_NAME
 from core.errors import SimulatorStartupError
+from core.machine.offsets import Offsets
 from core.simulator import linuxcnc_available
-from tests.hal.rig import Rig, kill_everything, leftovers
+from tests.hal.rig import MACHINE_PROCESS, Rig, kill_everything, leftovers
 from tests.hal.workplace import Workplace, codes
 
 pytestmark = [
@@ -120,6 +123,32 @@ def test_offsets_survive_the_run_directory(repository_root: Path, tmp_path: Path
     with Rig(repository_root, tmp_path) as rig:
         assert rig.ini != first
         assert _g54_x(rig) == 12.5
+
+
+@pytest.mark.parametrize("dies", [False, True], ids=["ends", "crashes"])
+def test_a_zero_point_only_read_ahead_never_survives_a_restart(
+    repository_root: Path, tmp_path: Path, dies: bool
+) -> None:
+    """# SAFETY: Ein nie erreichtes G92 stand nach Not-Aus oder Absturz im Lauf in der Datei von
+    LinuxCNC. Am nächsten Morgen lag der Nullpunkt 60 mm daneben (B-90)."""
+    # Genug Zeilen, dass LinuxCNC nicht schon am Ende angekommen ist.
+    rest = "G1 X20\nG1 X21\n" * 2500
+    with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        rig.move("G10 L2 P1 X10 Y10 Z-5 R0")
+        workplace.load(f"G61\nG1 X60 F1500\nG92 X0 Y0 Z0\nG10 L2 P1 X200 R30\n{rest}M2\n")
+        assert workplace.start(workplace.check())["status"] == "accepted"
+        time.sleep(1.0)
+        if dies:
+            os.kill(rig.pid(MACHINE_PROCESS), signal.SIGKILL)
+            rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 1.0)
+        else:
+            rig.accept("machine.disable")
+            rig.until("off")
+
+    with Rig(repository_root, tmp_path) as rig:
+        offsets = rig.runtime.basis().start.offsets
+        assert offsets == Offsets(1, (10.0, 10.0, -5.0))
 
 
 def test_a_restart_does_not_hide_another_coordinate_system(

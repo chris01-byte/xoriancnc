@@ -3,11 +3,13 @@
 LinuxCNC führt das doppelt. Der Status nennt, was gilt. Der Interpreter rechnet jede neue Zeile mit
 seinem eigenen Stand, und der eilt der Bewegung weit voraus. Nach einem Abbruch können beide
 auseinanderliegen (ADR-0025).
+
+Auch die Vorschau beginnt mit diesen Zeilen, und der Service sichert danach die Nullpunkte.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,17 +24,24 @@ _SYSTEM_AT = 8
 _MODES_AT = (3, 5, 6, 7, 10, 11, 14, 15)
 
 Vector = tuple[float, float, float]
+_NONE: Vector = (0.0, 0.0, 0.0)
 
 
 @dataclass(frozen=True)
 class Offsets:
     """Die Versätze, mit denen die Achsen gerade fahren, so wie der Status sie nennt."""
 
-    system: int
-    origin: Vector
-    rotation_deg: float
-    g92: Vector
-    tool: Vector
+    system: int = 1
+    """So zählt LinuxCNC: 1 ist G54, 9 ist G59.3."""
+    origin: Vector = _NONE
+    rotation_deg: float = 0.0
+    g92: Vector = _NONE
+    tool: Vector = _NONE
+
+    @property
+    def wcs(self) -> str:
+        """Nenne das Nullpunktsystem so wie im Vertrag."""
+        return COORDINATE_SYSTEMS[self.system - 1]
 
     @classmethod
     def of(cls, stat: Any) -> Offsets:
@@ -46,19 +55,38 @@ class Offsets:
             _vector(stat.tool_offset),
         )
 
+    def as_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``machine-process.schema.json``."""
+        return {
+            "wcs": self.wcs,
+            "origin": _by_axis(self.origin),
+            "rotation_deg": self.rotation_deg,
+            "g92": _by_axis(self.g92),
+            "tool": _by_axis(self.tool),
+        }
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> Offsets:
+        """Lies, was :meth:`as_document` geliefert hat."""
+        origin, g92, tool = (
+            _vector([document[name][axis] for axis in "xyz"]) for name in ("origin", "g92", "tool")
+        )
+        system = COORDINATE_SYSTEMS.index(document["wcs"]) + 1
+        return cls(system, origin, float(document["rotation_deg"]), g92, tool)
+
     def lines_to_restore(self, modes: str) -> list[str]:
         """Nenne die Zeilen, nach denen auch der Interpreter so rechnet.
 
         Jeder Wert steht ausdrücklich da. Was er sich selbst gemerkt hat, kann aus einer Zeile
         stammen, die das Programm nie erreicht hat.
         """
-        system = COORDINATE_SYSTEMS[self.system - 1].upper()
         lines = [
             # Mit Fräserradiuskorrektur nimmt er keine andere Ebene an.
             "G40",
             # Ohne M48 blieben die Overrides nach einem abgebrochenen Programm mit M49 wirkungslos.
             f"{PROGRAM_START_CODES} M48",
-            f"{system} G10 L2 P{self.system} {_words(self.origin)} R{self.rotation_deg:.9f}",
+            f"{self.wcs.upper()} G10 L2 P{self.system} {_words(self.origin)} "
+            f"R{self.rotation_deg:.9f}",
             f"G43.1 {_words(self.tool)}" if any(self.tool) else "G49",
             f"G52 {_words(self.g92)}" if any(self.g92) else "G92.2",
         ]
@@ -102,6 +130,10 @@ def interpreter_uses_another_system(stat: Any) -> bool:
 
 def _words(values: Vector) -> str:
     return " ".join(f"{axis}{value:.9f}" for axis, value in zip("XYZ", values, strict=True))
+
+
+def _by_axis(values: Vector) -> dict[str, float]:
+    return dict(zip("xyz", values, strict=True))
 
 
 def _is_close(some: Sequence[float], others: Sequence[float]) -> bool:

@@ -255,8 +255,8 @@ def test_a_check_uses_the_state_of_the_machine(shop: Shop) -> None:
 
     job = shop.previews.jobs[-1]
     assert job.start.position_mm == (12.0, 34.0, -5.0)
-    assert (job.start.wcs, job.start.tool) == ("g55", 5)
-    assert job.start.tool_offset_mm == (0.0, 0.0, 42.0)
+    assert (job.start.offsets, job.start.tool) == (shop.control.offsets, 5)
+    assert (job.start.offsets.wcs, job.start.offsets.tool[2]) == ("g55", 42.0)
     assert job.parameters == b"5241\t7.0\n"
     assert job.program == shop.store.read("part.ngc").encode()
     # Aus dem Simulatorprofil: 3000 und 1500 mm/min.
@@ -688,7 +688,7 @@ def test_a_preview_overtaken_by_another_one_is_the_newer_one(shop: Shop) -> None
     shop.previews.meanwhile = changes
     asyncio.run(shop.service.programs.preview())
 
-    assert [job.start.wcs for job in shop.previews.jobs] == ["g54", "g55"]
+    assert [job.start.offsets.wcs for job in shop.previews.jobs] == ["g54", "g55"]
 
 
 def test_during_a_run_the_preview_is_the_one_from_the_start(shop: Shop) -> None:
@@ -711,7 +711,7 @@ def test_during_a_run_the_preview_is_the_one_from_the_start(shop: Shop) -> None:
     # Die neue Vorschau hat andere Pfade, der alte Zeiger passt nicht mehr dazu.
     assert shop.program["path_index"] is None
     asyncio.run(shop.service.programs.preview())
-    assert shop.previews.jobs[-1].start.wcs == "g57"
+    assert shop.previews.jobs[-1].start.offsets.wcs == "g57"
 
 
 def test_a_start_from_another_place_has_another_preview(shop: Shop) -> None:

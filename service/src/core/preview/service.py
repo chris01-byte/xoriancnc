@@ -45,6 +45,7 @@ _PATIENCE_SECONDS: Final = 25.0
 _REMEMBERED: Final = 6
 Purpose = Literal["display", "check", "library"]
 """Anzeige des geladenen Programms, Startprüfung oder irgendein anderes Programm."""
+_LEAST_URGENT_LAST: Final[tuple[Purpose, ...]] = ("check", "display", "library")
 _FOLDER_PREFIX: Final = "xorian-preview-"
 """Danach folgt die Nummer des Prozesses, dem der Ordner gehört."""
 _OUTPUT_FILE: Final = "output.log"
@@ -97,7 +98,9 @@ class _Slots:
                 await woken
             finally:
                 self._waiting.remove(woken)
-        purpose = usable.pop()
+        # Den Platz der Startprüfung zuletzt. Sonst wartet die nächste darauf, dass eine Anzeige
+        # zu Ende rechnet.
+        purpose = max(usable, key=_LEAST_URGENT_LAST.index)
         self._free.remove(purpose)
         return purpose
 
@@ -157,12 +160,10 @@ class PreviewService:
         rendering.waiting += 1
         try:
             # Geht einer der Anfragenden, rechnet der Prozess für die anderen weiter.
-            return await asyncio.shield(rendering.task)
-        except asyncio.CancelledError:
-            caller = asyncio.current_task()
-            if caller is None or caller.cancelling() or not rendering.task.cancelled():
-                raise
-            raise PreviewOutdatedError from None
+            await asyncio.wait({rendering.task})
+            if rendering.task.cancelled():
+                raise PreviewOutdatedError
+            return rendering.task.result()
         finally:
             rendering.waiting -= 1
             if not rendering.waiting and rendering.purposes == {"library"}:
@@ -253,7 +254,13 @@ class PreviewService:
 
     async def _run(self, job: PreviewJob, directory: Path) -> dict[str, dict]:
         """Starte den Prozess und warte auf sein Ergebnis."""
-        await asyncio.to_thread(_write_job, job, directory)
+        writing = asyncio.create_task(asyncio.to_thread(_write_job, job, directory))
+        try:
+            await asyncio.shield(writing)
+        except asyncio.CancelledError:
+            # Den Thread hält niemand auf. Erst danach lässt sich der Ordner wegräumen.
+            await asyncio.wait({writing})
+            raise
         with (directory / _OUTPUT_FILE).open("wb") as output:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,

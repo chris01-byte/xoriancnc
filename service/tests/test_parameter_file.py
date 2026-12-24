@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from core.machine.offsets import Offsets
 from core.parameter_file import ParameterFile, ParametersLostError
 
 NAME = "xoriancnc.var"
@@ -94,18 +95,102 @@ def test_the_last_coordinate_system_outlives_a_restart(
 
 
 def test_after_a_crash_of_the_service_the_newer_zero_points_count(
-    memory: Path, stored: Path, link: Path
+    memory: Path, stored: Path, link: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ein Nullpunkt, der mit dem Service verschwindet, fährt das nächste Teil daneben (B-29)."""
-    file = ParameterFile(stored, memory)
-    file.path.parent.mkdir()
-    file.path.write_text(_parameters(p5221=7.0), encoding="utf-8")
+    crashed = ParameterFile(stored, memory)
+    crashed.open(link)
+    with monkeypatch.context() as patch:
+        patch.setattr("core.parameter_file.os.fsync", _slow_disk)
+        _linuxcnc_saves(link, _parameters(p5221=7.0))
+        time.sleep(0.4)
+    assert stored.read_text("utf-8") == _parameters(p5221=1.0)
+    _die(crashed)
+    # SAFETY: Im Lauf schreibt LinuxCNC beim Beenden hinein, was es schon gelesen hatte.
+    _linuxcnc_saves(link, _parameters(p5221=99.0))
 
+    file = ParameterFile(stored, memory)
     file.open(link)
 
     assert (link / NAME).read_text("utf-8") == _parameters(p5221=7.0)
     assert stored.read_text("utf-8") == _parameters(p5221=7.0)
     file.close()
+
+
+def _slow_disk(_descriptor: int) -> None:
+    raise OSError(5, "Input/output error")
+
+
+def _die(file: ParameterFile) -> None:
+    """Der Service ist weg, ohne aufgeräumt zu haben."""
+    file._stopping.set()
+    assert file._thread is not None
+    file._thread.join()
+
+
+_VALID = Offsets(2, (10.0, 20.0, -5.5), 15.0, (1.0, 0.0, 2.0))
+_READ_AHEAD = {"p5220": 1.0, "p5241": 70.0, "p5250": 0.0, "p5211": 60.0, "p5221": 3.0}
+
+
+@pytest.mark.parametrize("ends", ["saved", "closed"])
+def test_what_linuxcnc_only_read_ahead_never_reaches_the_disk(
+    memory: Path, stored: Path, link: Path, ends: str
+) -> None:
+    """# SAFETY: Not-Aus im Programm und danach den Rechner ausschalten: Ein nie erreichtes G92
+    verschob den Nullpunkt für immer (B-90)."""
+    file = ParameterFile(stored, memory, lambda: _VALID)
+    file.open(link)
+    _linuxcnc_saves(link, _parameters(**_READ_AHEAD))
+    if ends == "saved":
+        assert _soon(lambda: b"5241\t10.000000" in stored.read_bytes())
+    file.close()
+
+    saved = dict(line.split("\t") for line in stored.read_text("utf-8").splitlines())
+    assert [saved[str(number)] for number in (5220, 5241, 5242, 5243, 5250)] == [
+        *("2.000000", "10.000000", "20.000000", "-5.500000", "15.000000")
+    ]
+    assert [saved[str(number)] for number in (5210, 5211, 5212, 5213)] == [
+        *("1.000000", "1.000000", "0.000000", "2.000000")
+    ]
+    assert saved["5221"] == "3.000000"  # Über die anderen Systeme sagt der Status nichts.
+
+
+def test_the_preview_calculates_with_the_zero_points_that_count(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    file = ParameterFile(stored, memory, lambda: _VALID)
+    file.open(link)
+    before = file.read()
+    version = file.version
+
+    _linuxcnc_saves(link, _parameters(**_READ_AHEAD | {"p5221": 1.0}))
+
+    assert file.read() == before
+    assert (file.version, file.origin_changed_at("g55")) == (version, None)
+    file.close()
+
+
+def test_a_suspended_g92_stays_where_it_was(memory: Path, stored: Path, link: Path) -> None:
+    """Nach G92.2 merkt sich LinuxCNC die Werte für G92.3."""
+    file = ParameterFile(stored, memory, lambda: Offsets(1, (1.0, 0.0, 0.0)))
+    file.open(link)
+    suspended = _parameters(p5210=0.0, p5211=7.0, p5221=1.0, p5220=1.0)
+    _linuxcnc_saves(link, suspended)
+    file.close()
+
+    assert stored.read_text("utf-8") == suspended
+
+
+def test_without_a_place_in_memory_the_last_word_is_still_right(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """Dann schreibt LinuxCNC selbst auf die Platte. Berichtigen lässt es sich erst am Ende."""
+    file = ParameterFile(stored, memory / "missing", lambda: _VALID)
+    file.open(link)
+    _linuxcnc_saves(link, _parameters(**_READ_AHEAD))
+    file.close()
+
+    assert b"5241\t10.000000" in stored.read_bytes()
 
 
 def test_a_disk_that_is_full_loses_nothing(

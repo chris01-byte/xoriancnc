@@ -159,7 +159,8 @@ class Operations:
         self._aligned = True
         """Der Interpreter rechnet mit den Versätzen, die der Status nennt."""
         self._alignment_failed = False
-        self._before_the_abort: Offsets | None = None
+        self._to_restore: Offsets | None = None
+        """Diese Versätze gelten, bis der nächste Abgleich gelungen ist."""
         self._typed_modes: str | None = None
         """Modale G-Codes des Bedieners, die ein Abbruch verstellt haben kann."""
         self._tidy_after = float("-inf")
@@ -323,6 +324,7 @@ class Operations:
         program, run = self._program, self._run
         return {
             **readings.machine_document(self._driver.linuxcnc, self._driver.stat),
+            "offsets": self._offsets.as_document(),
             "homed": self._homed(),
             "revision": self._revision,
             "program": {
@@ -335,6 +337,11 @@ class Operations:
             },
             "tool_change": self._tool_change.document(),
         }
+
+    @property
+    def _offsets(self) -> Offsets:
+        """Nenne die Versätze, mit denen die nächste Bewegung rechnet."""
+        return self._to_restore or Offsets.of(self._driver.stat)
 
     def shut_down(self) -> None:
         """Halte an und schalte aus. Danach kommt kein Kommando mehr durch."""
@@ -460,7 +467,7 @@ class Operations:
                 self._typed_modes = modes_of(driver.stat)
             self._aligned = False
             # Der Abbruch kann auch den Status verstellen, etwa auf das System des vorigen Laufs.
-            self._before_the_abort = self._before_the_abort or Offsets.of(driver.stat)
+            self._to_restore = self._offsets
         # SAFETY: A failed step must never prevent the next one.
         with suppress(driver.linuxcnc.error):
             driver.send("abort")
@@ -643,7 +650,10 @@ class Operations:
         went somewhere else (B-81).
         """
         driver = self._driver
-        wanted = self._before_the_abort or Offsets.of(driver.stat)
+        # SAFETY: Remembered until it has worked. While these lines run the status shows for some
+        # 50 ms what LinuxCNC had read ahead. A stop just then took that for the zero point of the
+        # operator.
+        wanted = self._to_restore = self._offsets
         modes = self._typed_modes or PROGRAM_START_CODES
         for line in wanted.lines_to_restore(modes):
             yield from self._enter(line)
@@ -653,7 +663,7 @@ class Operations:
                 "LinuxCNC übernimmt Nullpunkt, Werkzeuglänge oder modale G-Codes nicht wie "
                 "angezeigt. Bitte die Steuerung neu starten."
             )
-        self._aligned, self._before_the_abort, self._typed_modes = True, None, None
+        self._aligned, self._to_restore, self._typed_modes = True, None, None
         self._revision += 1
 
     # ---- Programm und Werkzeugtabelle --------------------------------------------------------
@@ -699,6 +709,9 @@ class Operations:
         before = (program.state, program.line)
         self._run = ProgramRun()
         self._checked_range = checked_range
+        # SAFETY: From here LinuxCNC reads the program, and it may end in inches. Even if it never
+        # moves, its G20 is none that the operator has typed.
+        self._aligned = False
         program.state, program.line = "active", None
         # Im Einzelsatz hält LinuxCNC vor der ersten Zeile an.
         linuxcnc = driver.linuxcnc
@@ -707,8 +720,9 @@ class Operations:
         )
         yield
         if driver.errors and driver.now.quiet:
-            # Es ist nie gelaufen. Steht der Fehler weiter hinten, fährt es dagegen bis dorthin.
-            self._run = None
+            # Es ist nie gelaufen, also gilt auch nichts davon. Steht der Fehler weiter hinten,
+            # fährt es dagegen bis dorthin.
+            self._run, self._to_restore = None, checked
             program.state, program.line = before
             driver.raise_on_error()
 
@@ -730,9 +744,9 @@ class Operations:
     def _end_program(self) -> Steps:
         """Schließe einen Programmlauf ab. Danach drehen Spindel und Kühlmittelpumpe nicht mehr."""
         failed = self._run is not None and self._run.outcome == "failed"
-        # SAFETY: Also after a regular end. A program may end in inches, and not every abort says
-        # that it was one.
-        self._aligned = False
+        if self._run is not None and self._driver.powered:
+            # Was jetzt noch kommt, etwa ein Not-Aus beim Aufräumen, macht das Teil nicht kaputt.
+            self._run.complete()
         # SAFETY: LinuxCNC only stops reading at a fault. The spindle would go on turning while the
         # status says „ready“, just as after a program without M2.
         if self._driver.powered and (failed or self._driver.spindle_or_coolant_on):

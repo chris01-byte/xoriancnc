@@ -40,6 +40,10 @@ class ReadyControl:
     def status(self) -> Mapping[str, object] | None:
         return self.last if self.state == "connected" else None
 
+    @property
+    def last_status(self) -> Mapping[str, object]:
+        return self.last
+
     def request(
         self, name: str, params: Mapping[str, object], sent_at: float | None = None
     ) -> Future[Answer]:
@@ -253,10 +257,24 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
 
     assert len(reads) == 1
     assert (basis.state.activity, basis.revision) == ("idle", 7)
-    assert (basis.start.wcs, basis.origin.wcs) == ("g55", "g55")
+    assert (basis.start.offsets.wcs, basis.origin.wcs) == ("g55", "g55")
     assert basis.start.position_mm[0] == 42.0
     assert basis.overrides["feed"] == 100.0
     assert list(basis.tools) == [1]
+
+
+def test_the_zero_points_that_count_are_known_after_the_end(
+    runtime: SimulatorRuntime, control: ReadyControl
+) -> None:
+    """# SAFETY: LinuxCNC schreibt beim Beenden noch einmal seine eigenen. Auf die Platte kommen die
+    aus der letzten Meldung."""
+    before = runtime._parameters._offsets()
+    assert before is not None and before.wcs == "g55"
+
+    control.state = "failed"
+
+    assert runtime.machine is None
+    assert runtime._parameters._offsets() == before
 
 
 def test_a_program_begins_where_the_axes_were_sent(

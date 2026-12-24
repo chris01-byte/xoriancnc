@@ -6,6 +6,7 @@ einer anderen Werkzeuglänge weiter, als der Status nannte.
 
 from __future__ import annotations
 
+import importlib
 import os
 import signal
 import subprocess
@@ -19,7 +20,7 @@ import pytest
 from core.simulator import linuxcnc_available
 from tests.hal.observer import POSITIONS, Observer
 from tests.hal.rig import ESTOP_CHAIN, MACHINE_PROCESS, Rig
-from tests.hal.workplace import Workplace
+from tests.hal.workplace import Workplace, codes
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -191,6 +192,53 @@ def test_a_stop_keeps_the_zero_point_of_the_operator(workplace: Workplace, read_
     after = _origin(workplace)
     assert after["position"] == pytest.approx(origin["position"], abs=0.001)
     assert after["g92_active"] is True
+
+
+@pytest.mark.parametrize(
+    "program", ["G20 G90 G17\nM3 S1000\nG0 X\nM2\n", "G91\nG28 Z\nG90\nM2\n"], ids=["G20", "G91"]
+)
+def test_a_program_that_never_ran_leaves_nothing_behind(workplace: Workplace, program: str) -> None:
+    """# SAFETY: Der Start war abgelehnt, das Programm hieß weiter „geladen“, und aus getippten 2 mm
+    wurden 50,8. Ein G91 blieb nur in jedem zweiten Versuch liegen."""
+    for _attempt in range(4):
+        workplace.rig.move("G53 G0 X20 Y20 Z-10")
+        workplace.load(program)
+        check = workplace.check()
+        assert codes(check) == ["preview_failed"]
+        workplace.start(check, "preview_failed")
+        workplace.rig.until("idle")
+
+        workplace.rig.move("G0 X2")
+
+        assert _machine_position(workplace)["x"] == pytest.approx(2.0, abs=0.01)
+
+
+def test_a_stop_while_aligning_keeps_the_zero_point_of_the_operator(workplace: Workplace) -> None:
+    """# SAFETY: Nach dem Not-Aus nennt LinuxCNC beim Abgleich 50 ms lang ein G92, das es nur
+    vorausgelesen hatte. Kam genau da ein Stopp, galt es ab jetzt."""
+    linuxcnc = importlib.import_module("linuxcnc")  # Unser Status käme dafür zu spät.
+    rig, stat = workplace.rig, linuxcnc.stat()
+    rig.move("G53 G0 X50 Y50 Z-20")
+    rig.move("G92 X0 Y0")
+    before = _origin(workplace)
+    _run_into(workplace, f"G1 X20 F300\nG92 X0 Z0\nG55\nG1 X0\n{_REST}")
+    _set_estop_chain(closed=False)
+    rig.until("estop")
+    _set_estop_chain(closed=True)
+    rig.accept("machine.enable")
+    rig.accept("axis.home", axis="all")
+    rig.until("homing")
+
+    stat.poll()
+    g92 = stat.g92_offset
+    while stat.g92_offset == g92:
+        assert rig.activity != "idle", "den Augenblick verpasst"
+        time.sleep(0.002)
+        stat.poll()
+    rig.accept("program.stop")
+    rig.until("idle")
+
+    assert _origin(workplace)["position"] == pytest.approx(before["position"], abs=0.001)
 
 
 def test_after_a_stop_nothing_moves(workplace: Workplace, observer: Observer) -> None:

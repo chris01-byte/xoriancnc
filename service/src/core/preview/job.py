@@ -11,6 +11,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from typing import Final, Literal
 
+from core.machine.offsets import Offsets
 from core.tool_data import ToolData, tool_documents, tools_from
 
 Vector = tuple[float, float, float]
@@ -25,6 +26,10 @@ UnsupportedKind = Literal[
     "lost_move",
     "tool_table_reload",
     "computed_code",
+    "counted_call",
+    "several_turns",
+    "spline",
+    "no_end",
 ]
 
 DEFAULT_MAX_DEVIATION_MM: Final = 0.05
@@ -52,12 +57,14 @@ class PreviewError(RuntimeError):
         line: int | None = None,
         reason: PreviewErrorReason = "program_invalid",
         missing_tools: tuple[UsedTool, ...] = (),
+        unsupported: Unsupported | None = None,
     ) -> None:
         super().__init__(message)
         self.line = line
         self.reason: PreviewErrorReason = reason
+        # Was bis dahin schon feststand:
         self.missing_tools = missing_tools
-        """Was bis dahin schon feststand."""
+        self.unsupported = unsupported
 
     def as_document(self) -> dict[str, object]:
         """Schreibe ihn für den Service."""
@@ -66,6 +73,7 @@ class PreviewError(RuntimeError):
             "line": self.line,
             "reason": self.reason,
             "missing_tools": [asdict(tool) for tool in self.missing_tools],
+            "unsupported": asdict(self.unsupported) if self.unsupported is not None else None,
         }
 
     @classmethod
@@ -76,6 +84,7 @@ class PreviewError(RuntimeError):
             line=document["line"],  # type: ignore[arg-type]
             reason=document["reason"],  # type: ignore[arg-type]
             missing_tools=_used_tools(document["missing_tools"]),
+            unsupported=_unsupported(document["unsupported"]),
         )
 
 
@@ -85,10 +94,9 @@ class StartState:
 
     position_mm: Vector = (0.0, 0.0, 0.0)
     """Lage der Achsen in Maschinenkoordinaten."""
-    wcs: str = "g54"
+    offsets: Offsets = field(default_factory=Offsets)
     tool: int = 0
     """Nummer des Werkzeugs in der Spindel. Es muss nicht in der Tabelle stehen."""
-    tool_offset_mm: Vector = (0.0, 0.0, 0.0)
     spindle: ToolData | None = None
     """Werte des Werkzeugs in der Spindel, ``None`` ohne Eintrag in der Tabelle."""
 
@@ -119,7 +127,7 @@ class PreviewJob:
         """Liefere alles außer den drei Dateien als JSON."""
         options = {
             "name": self.name,
-            "start": asdict(self.start),
+            "start": {**asdict(self.start), "offsets": self.start.offsets.as_document()},
             "tools": tool_documents(self.tools),
             "dynamics": asdict(self.dynamics),
             "max_deviation_mm": self.max_deviation_mm,
@@ -145,10 +153,9 @@ def job_from_options(raw: bytes) -> PreviewJob:
         program=b"",
         start=StartState(
             position_mm=_vector(start["position_mm"]),
-            wcs=start["wcs"],
+            offsets=Offsets.from_document(start["offsets"]),
             tool=start["tool"],
             spindle=ToolData(**start["spindle"]) if start["spindle"] is not None else None,
-            tool_offset_mm=_vector(start["tool_offset_mm"]),
         ),
         tools=tools_from(options["tools"]),
         dynamics=Dynamics(
@@ -276,11 +283,7 @@ class Summary:
             ),
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
-            unsupported=(
-                Unsupported(**document["unsupported"])  # type: ignore[arg-type]
-                if document["unsupported"]
-                else None
-            ),
+            unsupported=_unsupported(document["unsupported"]),
             tool_table_line=document["tool_table_line"],  # type: ignore[arg-type]
             unset_parameter=(
                 ParameterUse(**document["unset_parameter"])  # type: ignore[arg-type]
@@ -289,6 +292,10 @@ class Summary:
             ),
             seconds=Seconds(**document["seconds"]),  # type: ignore[arg-type]
         )
+
+
+def _unsupported(document: object) -> Unsupported | None:
+    return Unsupported(**document) if document else None  # type: ignore[arg-type]
 
 
 def _used_tools(documents: object) -> tuple[UsedTool, ...]:

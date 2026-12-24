@@ -26,6 +26,7 @@ from core.preview.program_text import MARK
 MM = 25.4
 _WORD = re.compile(r"([A-Z])([-+]?\d*\.?\d+)")
 _COMMENT = re.compile(r"\([^)]*\)")
+_ANNOUNCED = re.compile(rf"\(msg,({MARK}\d*)\)$")
 _PARAMETER = re.compile(r"#(\d+)")
 _SETS = re.compile(r"(\?)?#(\d+)=([-+]?\d*\.?\d+)")
 MISSING_TOOL = "Requested tool {} not found in the tool table"
@@ -38,8 +39,9 @@ _NO_STATE = ("motion_mode", "path_mode", "feed_mode", "speed")
 class FakeGcode:
     """Versteht Geraden, Bögen in XY, Werkzeugwechsel, G43, G4, G38.2, M100 und M2.
 
-    ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist. Das Modul und der Blick
-    in seinen Interpreter sind hier dasselbe. Er rechnet immer in Millimetern.
+    ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist. Es gibt ein einziges
+    Unterprogramm, von ``o1 sub`` bis ``o1 endsub``. Das Modul und der Blick in seinen Interpreter
+    sind hier dasselbe. Er rechnet immer in Millimetern.
     """
 
     MIN_ERROR = 3
@@ -50,6 +52,8 @@ class FakeGcode:
         """Werkzeugnummer nach Platz, so wie LinuxCNC die Tabelle zählt."""
         self.positions: list[tuple[float, ...]] = []
         """Alle Lagen, die der Aufzeichner gemeldet hat."""
+        self.forgotten = 0
+        """So oft sollte er vergessen, was von früher stammt."""
         self._error = ""
         self.start_codes: list[str] = []
 
@@ -57,6 +61,16 @@ class FakeGcode:
         return self._error
 
     def parse(self, path: str, canon: Any, start_codes: list[str]) -> tuple[int, int]:
+        self._caller: int | None = None
+        code, line = self._read(path, canon, start_codes)
+        if code > self.MIN_ERROR and self._caller is not None:
+            # Beim Aufräumen kehrt LinuxCNC zum Aufruf zurück und nennt dessen Zeile.
+            canon.next_line(
+                SimpleNamespace(sequence_number=self._caller, **dict.fromkeys(_NO_STATE, 0))
+            )
+        return code, line
+
+    def _read(self, path: str, canon: Any, start_codes: list[str]) -> tuple[int, int]:
         self.start_codes = start_codes
         self._canon = canon
         self._place = dict.fromkeys("XYZ", 0.0)
@@ -87,8 +101,9 @@ class FakeGcode:
             canon.next_line(SimpleNamespace(sequence_number=number, **state))
             if time.monotonic() > begin + 0.05 and canon.check_abort():
                 raise KeyboardInterrupt("Load aborted")
-            if line.endswith(f"(msg,{MARK})"):
-                canon.message(MARK)
+            announced = _ANNOUNCED.search(line)
+            if announced is not None:
+                canon.message(announced[1])
             line = _COMMENT.sub("", line).strip()
             sets = _SETS.fullmatch(line)
             read = [sets[2]] if sets and sets[1] else [] if sets else _PARAMETER.findall(line)
@@ -103,6 +118,13 @@ class FakeGcode:
             words = dict(_WORD.findall(line))
             if line == "AGAIN":  # eine Endlosschleife
                 number = 0
+            elif line == "o1 sub":
+                number = _place_of("o1 endsub", lines)
+            elif line == "o1 call":
+                self._caller, number = number, _place_of("o1 sub", lines)
+            elif line == "o1 endsub":
+                assert self._caller is not None
+                number, self._caller = self._caller, None
             elif line in {"M2", "M99"}:
                 return 1, number
             elif line == "CRASH":
@@ -117,7 +139,7 @@ class FakeGcode:
                 bytearray(2 * 1024**3)
             elif not self._block(canon, line, words):
                 return 5, number + 1
-        self._error = "File ended with no percent sign or program end"
+        self._error = "File ended with no percent sign (%) or program end (M2)"
         return 5, number + 1
 
     @property
@@ -138,6 +160,10 @@ class FakeGcode:
 
     def move_to(self, position: tuple[float, ...]) -> None:
         self._place = dict(zip("XYZ", position, strict=True))
+
+    def forget_earlier_values(self) -> None:
+        """Benannte Werte gibt es hier nicht."""
+        self.forgotten += 1
 
     def _block(self, canon: Any, line: str, words: dict[str, str]) -> bool:
         """Führe einen Satz aus. Scheitert er, steht der Grund in ``strerror``."""
@@ -175,7 +201,7 @@ class FakeGcode:
             self._place = target
         elif words.get("M", "").startswith("1") and len(words["M"]) == 3:
             canon.user_defined_function(int(words["M"]) - 100, 0.0, 0.0)
-        elif code not in {None, "10"}:
+        elif code not in {None, "10", "90"}:
             self._error = "Unknown g code used"
             return False
         return True
@@ -194,6 +220,11 @@ class FakeGcode:
     def _go(self, move: Any, target: dict[str, float]) -> None:
         move(*(target[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
         self._place = target  # Bis dahin steht er noch am Anfang, so wie LinuxCNC.
+
+
+def _place_of(wanted: str, lines: list[str]) -> int:
+    """Nenne die Nummer der Zeile, ab 1 gezählt."""
+    return 1 + [_COMMENT.sub("", line).strip() for line in lines].index(wanted)
 
 
 class FakeToolData:

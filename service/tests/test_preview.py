@@ -6,7 +6,6 @@ import io
 import json
 import math
 from array import array
-from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -17,6 +16,7 @@ from typing import Any
 import pytest
 
 from api.schemas import ApiSchemaValidator
+from core.machine.offsets import Offsets
 from core.preview.interpreter import interpret
 from core.preview.job import (
     PARAMETER_FILE,
@@ -39,6 +39,7 @@ from core.preview.worker import write_document, write_route
 from core.route import Route
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES, SKIPS_OPTIONAL_BLOCKS
 from tests.preview_double import MM, FakeGcode, doubles
+from tests.recorder_rig import View, arc_to, begin_line, inches, make_recorder
 
 TOOLS = (ToolData(5, 50.0, 6.0), ToolData(7, 70.0, 8.0), ToolData(9, 0.0, 3.0))
 START = StartState(position_mm=(5.0, 6.0, -2.0))
@@ -104,11 +105,13 @@ def test_the_path_begins_where_the_machine_stands(tmp_path: Path) -> None:
     ]
 
 
-@pytest.mark.parametrize("wcs", COORDINATE_SYSTEMS)
-def test_the_interpreter_begins_like_the_machine(tmp_path: Path, wcs: str) -> None:
-    """# SAFETY: Mit einem liegen gebliebenen G91 oder G20 führe es woandershin (B-67)."""
+@pytest.mark.parametrize(("system", "wcs"), list(enumerate(COORDINATE_SYSTEMS, start=1)))
+def test_the_interpreter_begins_like_the_machine(tmp_path: Path, system: int, wcs: str) -> None:
+    """# SAFETY: Mit denselben Zeilen wie die Maschine. Mit einem liegen gebliebenen G91 oder G20
+    führe es woandershin (B-67), mit dem Nullpunkt aus der Parameterdatei manchmal auch."""
     gcode = FakeGcode({})
-    start = StartState((1.0, 2.0, -3.0), wcs, 0, (0.0, 0.0, 12.5))
+    offsets = Offsets(system, (10.0, 20.5, -5.0), 30.0, (1.0, 0.0, 0.0), (0.0, 0.0, 12.5))
+    start = StartState((1.0, 2.0, -3.0), offsets)
     (tmp_path / PROGRAM_FILE).write_text("M2\n")
     (tmp_path / PARAMETER_FILE).write_text("")
 
@@ -118,20 +121,16 @@ def test_the_interpreter_begins_like_the_machine(tmp_path: Path, wcs: str) -> No
         **{**doubles(), "load_module": lambda _name: gcode},
     )
 
+    place = f"{wcs.upper()} G10 L2 P{system}"
     assert gcode.start_codes == [
-        PROGRAM_START_CODES,
-        wcs.upper(),
-        "G43.1 X0.000000 Y0.000000 Z12.500000",
+        "G40",
+        f"{PROGRAM_START_CODES} M48",
+        f"{place} X10.000000000 Y20.500000000 Z-5.000000000 R30.000000000",
+        "G43.1 X0.000000000 Y0.000000000 Z12.500000000",
+        "G52 X1.000000000 Y0.000000000 Z0.000000000",
         "G53 G0 X1.000000 Y2.000000 Z-3.000000",
         "G80 F0",
     ]
-
-
-def test_an_unknown_coordinate_system_never_reaches_the_interpreter(tmp_path: Path) -> None:
-    with pytest.raises(PreviewError) as error:
-        _interpret(tmp_path, "M2\n", start=StartState(wcs="g54 (LOGOPEN,x)"))
-
-    assert error.value.reason == "invalid_params"
 
 
 # ---- Werkzeuge -----------------------------------------------------------------------------------
@@ -250,7 +249,7 @@ def test_two_tools_need_the_same_reference_whatever_the_sign(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     ("line", "words"),
     [
-        ("G1 X10 M3", (("g", 1.0), ("x", 10.0), ("m", 3.0))),
+        ("G1 X10 M6", (("g", 1.0), ("x", 10.0), ("m", 6.0))),
         ("m 0 6 1 . q-5", (("m", 61.0), ("q", -5.0))),
         ("M61.00001", (("m", 61.0),)),  # LinuxCNC lässt so viel Abstand zur ganzen Zahl
         ("G[10+#1] L#<_l> M#[2*[3]]", (("g", None), ("l", None), ("m", None))),
@@ -260,8 +259,24 @@ def test_two_tools_need_the_same_reference_whatever_the_sign(tmp_path: Path) -> 
         ("o1 while [#1 LT 3]", None),
         ("N10 o<m6> call [1]", None),
         ("G0 X#1 (T5 M6)", None),
+        # Sätze, die in fast jeder Zeile stehen können und nichts Verstecktes tun.
         ("G01 Y2", None),
-        ("G1.5 Y2", (("g", 1.5), ("y", 2.0))),
+        ("G90 G1 X1 M8", None),
+        ("G53 G0 X1 M03 S5000", None),
+        ("G91.1 M48 M60 M68", None),
+        # So ähnlich sehen welche aus, die auffallen müssen.
+        ("G10 L0", (("g", 10.0), ("l", 0.0))),
+        ("G5.1 X1", (("g", 5.1), ("x", 1.0))),
+        ("G49 M66", (("g", 49.0), ("m", 66.0))),
+        # Danach glaubt der Interpreter die Spitze woanders, ohne dass sich etwas bewegt.
+        ("G52 X1", (("g", 52.0), ("x", 1.0))),
+        ("G59.1", (("g", 59.1),)),
+        ("G92.1", (("g", 92.1),)),
+        ("G43 G41", (("g", 43.0), ("g", 41.0))),
+        ("M02", (("m", 2.0),)),
+        ("M30", (("m", 30.0),)),
+        ("M100", (("m", 100.0),)),
+        ("M[3]", (("m", None),)),
     ],
 )
 def test_a_block_is_read_like_linuxcnc_reads_it(
@@ -274,8 +289,8 @@ def test_a_block_is_read_like_linuxcnc_reads_it(
 def test_the_marks_stand_where_linuxcnc_reports_them() -> None:
     """Hinter einem Semikolon gälte die Marke als Teil des Kommentars, und niemand meldete sie."""
     mark = f"(msg,{MARK})"
-    long = "M3" + " " * 247
-    program = f"T5 M6\r\nG1 X1\n\nM3 (a;b) ; aus\n(M5)\no1 if [#1 LT 2]\n{long}\nM{'0' * 252}\nM2"
+    long = "M6" + " " * 247
+    program = f"T5 M6\r\nG1 X1\n\nM6 (a;b) ; aus\n(M6)\no1 if [#1 LT 2]\n{long}\nM{'0' * 252}\nM2"
 
     lines = ProgramText(program.encode()).with_marks().decode().split("\n")
 
@@ -283,15 +298,15 @@ def test_the_marks_stand_where_linuxcnc_reports_them() -> None:
         f"T5 M6\r{mark}",
         "G1 X1",
         "",
-        f"M3 (a;b) {mark}",
-        "(M5)",
+        f"M6 (a;b) {mark}",
+        "(M6)",
         "o1 if [#1 LT 2]",
-        f"m3{mark}",
+        f"m6{mark}",
         f"M{'0' * 252}",  # LinuxCNC liest sie nicht, und das soll auch die Vorschau melden
         f"M2{mark}",
     ]
     with pytest.raises(PreviewError, match="zu lang") as error:
-        ProgramText(f"\nM{'0' * 248}3".encode()).with_marks()
+        ProgramText(f"\nM{'0' * 248}6".encode()).with_marks()
     assert error.value.line == 2
 
 
@@ -320,9 +335,9 @@ def test_a_percent_sign_below_blank_lines_does_not_shift_the_numbers(tmp_path: P
 )
 def test_a_program_that_changes_tools_is_noticed(line: str, found: int | None) -> None:
     """# SAFETY: Nach dem nächsten Wechsel führe die Maschine anders als die Vorschau."""
-    recorder = _recorder(text=ProgramText(f"G0 X1\n\n{line}".encode()))
+    recorder = make_recorder(text=ProgramText(f"G0 X1\n\n{line}".encode()))
 
-    _line(recorder, 3)
+    begin_line(recorder, 3)
 
     summary = recorder.finish()
     assert (summary.tool_table_line, recorder.unsupported) == (found, None)
@@ -336,9 +351,17 @@ def test_a_program_that_changes_tools_is_noticed(line: str, found: int | None) -
         ("G38.2 Z-9 F50\nG0 Z#5063", "#5063", 2),
         ("o1 if [EXISTS[#<_Shift>]]\nG0 X1\no1 endif", "#<_shift>", 1),
         ("G0 X1\no1 if [#<_spindle_on> EQ 1]", "#<_spindle_on>", 2),
+        ("o1 call\no2 if [#<_value_returned> EQ 1]", "#<_value_returned>", 2),
+        ("G0 X1\nG0 X[#<_rpm>/100]", "#<_rpm>", 2),
+        # LinuxCNC versteht mehr als eine Schreibweise.
+        ("M66 P0 L0\nG0 X#05399", "#5399", 2),
+        ("G0 X1\nM066 P0 L0\nG0 X#[5000+399]", None, 3),
+        ("G38.3 Z-9 F50\nG0 Z##7", None, 2),
     ],
 )
-def test_a_value_that_only_the_machine_knows_is_noticed(program: str, name: str, line: int) -> None:
+def test_a_value_that_only_the_machine_knows_is_noticed(
+    program: str, name: str | None, line: int
+) -> None:
     """# SAFETY: Der Interpreter nennt irgendetwas dafür, und die Maschine nimmt den anderen Weg."""
     assert ProgramText(program.encode()).first_open_value() == ParameterUse(name, line)
 
@@ -352,18 +375,11 @@ def test_a_value_that_only_the_machine_knows_is_noticed(program: str, name: str,
         "G0 X1 (Tiefe #5063) ; #5399",
         "#<depth>=3\nG1 Z-#<depth> F100",
         "G0 X#100",  # Ob es den vorher setzt, weiß nur der Interpreter.
+        "#1=5\nG0 X#[100+#1]",  # Ohne G38 und M66 misst die Maschine nichts.
     ],
 )
 def test_what_the_preview_knows_is_no_reason_to_ask(program: str) -> None:
     assert ProgramText(program.encode()).first_open_value() is None
-
-
-@pytest.mark.parametrize(
-    ("program", "limited"),
-    [("G64 P0.01", True), ("g 64 p.1", True), ("G64", False), ("G64 (P0.1)\nG4 P1", False)],
-)
-def test_only_a_tolerance_limits_the_rounding_of_corners(program: str, limited: bool) -> None:
-    assert ProgramText(program.encode()).limits_corner_rounding is limited
 
 
 def test_offsets_in_x_and_y_count_as_well(tmp_path: Path) -> None:
@@ -376,7 +392,7 @@ def test_offsets_in_x_and_y_count_as_well(tmp_path: Path) -> None:
 
 
 def test_the_tool_in_the_spindle_counts_from_the_first_move(tmp_path: Path) -> None:
-    start = replace(START, tool=5, tool_offset_mm=(0.0, 0.0, 50.0))
+    start = replace(START, tool=5, offsets=Offsets(tool=(0.0, 0.0, 50.0)))
 
     recorder, summary = _interpret(tmp_path, "G0 X10\nM2\n", start=start)
 
@@ -447,16 +463,16 @@ def test_the_module_learns_of_everything_it_does_not_notice() -> None:
     """# SAFETY: Auch ein Spline nimmt von dort die Höhe. Nach einer Schraube fuhr er in der
     Vorschau 15 mm höher als auf der Maschine."""
     view = View()
-    recorder = _recorder(view=view)
-    recorder.straight_traverse(*_inches(10.0, 20.0, -30.0), *(0.0,) * 6)
-    recorder.tool_offset(*_inches(0.0, 0.0, 50.0), *(0.0,) * 6)
+    recorder = make_recorder(view=view)
+    recorder.straight_traverse(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
+    recorder.tool_offset(*inches(0.0, 0.0, 50.0), *(0.0,) * 6)
     assert view.told_position == pytest.approx((10.0, 20.0, -80.0))
-    recorder.set_g5x_offset(2, *_inches(1.0, 2.0, 5.0), *(0.0,) * 6)
+    recorder.set_g5x_offset(2, *inches(1.0, 2.0, 5.0), *(0.0,) * 6)
     recorder.set_xy_rotation(90.0)
-    recorder.set_g92_offset(*_inches(0.0, 0.0, 1.0), *(0.0,) * 6)
+    recorder.set_g92_offset(*inches(0.0, 0.0, 1.0), *(0.0,) * 6)
     # Die Achsen stehen noch immer. Nur die Zahlen dafür sind neue.
     assert view.told_position == pytest.approx((18.0, -9.0, -86.0))
-    _arc(recorder, (18.0, -9.0, -90.0), (8.0, -9.0), 1)
+    arc_to(recorder, (18.0, -9.0, -90.0), (8.0, -9.0), 1)
     assert view.told_position == pytest.approx((18.0, -9.0, -90.0))
 
 
@@ -475,11 +491,11 @@ def test_the_position_is_told_in_the_unit_of_the_program(
 ) -> None:
     """Ein Zollprogramm stand nach dem Wechsel scheinbar 1,8 m weiter oben."""
     view = View()
-    recorder = _recorder(view=view, text=ProgramText(b"G0 X1\n" + program))
-    recorder.straight_traverse(*_inches(10.0, 20.0, -30.0), *(0.0,) * 6)
+    recorder = make_recorder(view=view, text=ProgramText(b"G0 X1\n" + program))
+    recorder.straight_traverse(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
     view.in_inches = in_inches
 
-    _line(recorder, 2)
+    begin_line(recorder, 2)
 
     assert view.told_position == pytest.approx((10.0 * scale, 20.0 * scale, -30.0 * scale))
 
@@ -488,17 +504,17 @@ def test_the_length_waits_in_the_other_unit() -> None:
     """LinuxCNC fragt danach nur, wenn das Programm die Einheit wechselt. Zweimal nacheinander
     galt beim zweiten Mal die falsche."""
     view = View()
-    recorder = _recorder(view=view, text=ProgramText(b"G43\nG20\nG21\nG1 X1"))
-    recorder.tool_offset(*_inches(0.0, 0.0, 50.8), *(0.0,) * 6)
+    recorder = make_recorder(view=view, text=ProgramText(b"G43\nG20\nG21\nG1 X1"))
+    recorder.tool_offset(*inches(0.0, 0.0, 50.8), *(0.0,) * 6)
     assert view.told_offset[2] == pytest.approx(2.0)
 
-    _line(recorder, 2)
+    begin_line(recorder, 2)
     assert view.told_offset[2] == pytest.approx(2.0)
     view.in_inches = True
-    _line(recorder, 3)
+    begin_line(recorder, 3)
     assert view.told_offset[2] == pytest.approx(50.8)
     view.in_inches = False
-    _line(recorder, 4)
+    begin_line(recorder, 4)
     assert view.told_offset[2] == pytest.approx(2.0)
 
 
@@ -506,11 +522,11 @@ def test_waiting_for_an_input_continues_where_the_machine_stands() -> None:
     """# SAFETY: Nach G40 ohne Weg steht die Spitze neben der Bahn. LinuxCNC merkt es beim Warten,
     die Vorschau nicht, und danach fehlte ihr der Halbmesser des Fräsers."""
     view = View()
-    recorder = _recorder(view=view, text=ProgramText(b"G40\nM66 P0 L0\nG91 G1 X10"))
-    recorder.straight_feed(*_inches(103.0, 50.0, 0.0), *(0.0,) * 6)
+    recorder = make_recorder(view=view, text=ProgramText(b"G40\nM66 P0 L0\nG91 G1 X10"))
+    recorder.straight_feed(*inches(103.0, 50.0, 0.0), *(0.0,) * 6)
     assert view.moved_to is None
 
-    _line(recorder, 2)
+    begin_line(recorder, 2)
 
     assert view.moved_to == pytest.approx((103.0, 50.0, 0.0))
     assert recorder.unsupported is None
@@ -520,32 +536,75 @@ def test_a_preview_that_linuxcnc_contradicts_gives_up() -> None:
     """# SAFETY: Das Netz für alles, was dieses Modul über LinuxCNC nicht weiß."""
     for wrong in ("tool_offset_error", "position_error"):
         view = View()
-        recorder = _recorder(view=view, text=ProgramText(b"T5 M6\nG1\nG1"), tools={1: TOOLS[0]})
+        recorder = make_recorder(view=view, text=ProgramText(b"T5 M6\nG1\nG1"), tools={1: TOOLS[0]})
         setattr(view, wrong, (0.0, 0.0, 0.0005))
         recorder.change_tool(1)
-        _line(recorder, 2)  # So viel rundet LinuxCNC.
+        begin_line(recorder, 2)  # So viel rundet LinuxCNC.
 
         setattr(view, wrong, (0.0, 0.0, 0.01))
         recorder.change_tool(1)
         with pytest.raises(PreviewError) as error:
-            _line(recorder, 3)
+            begin_line(recorder, 3)
 
         assert (error.value.line, error.value.reason) == (3, "internal_error")
 
 
-def test_a_spline_begins_where_linuxcnc_believes_the_tip() -> None:
-    """# SAFETY: Dreht G10 den Nullpunkt unter einem G52, verrechnet es sich dabei. Geraden und
-    Bögen fährt die Maschine trotzdem wie gezeigt, für einen Spline holte sie 240 mm weit aus."""
+@pytest.mark.parametrize("line", ["o1 endsub", "N5 o<x> return", "M99", "n 7 M 98 P1"])
+def test_leaving_a_subprogram_is_checked_one_line_later(line: str) -> None:
+    """Dort stellt M73 Versätze zurück, bevor der Interpreter die Zeile meldet."""
     view = View()
-    recorder = _recorder(view=view, text=ProgramText(b"G1 X1\nG1 X2\nG5.2 X9 Y9 P1"))
-    view.position_error = (3.0, 0.0, 0.0)
+    text = ProgramText(f"T5 M6\n{line}\nG1".encode())
+    recorder = make_recorder(view=view, text=text, tools={1: TOOLS[0]})
+    recorder.change_tool(1)
+    view.position_error = view.tool_offset_error = (9.0, 0.0, 0.0)
+    begin_line(recorder, 2)
 
-    _line(recorder, 2)
     with pytest.raises(PreviewError) as error:
-        _line(recorder, 3)
+        begin_line(recorder, 3)
+
     assert error.value.line == 3
-    with pytest.raises(PreviewError):
-        _line(recorder, 2, motion_mode=50)  # der nächste Spline, ohne eigenes G5
+
+
+@pytest.mark.parametrize("spline", ["G5 X9 I1 J1 P1 Q1", "G5.1 X9 I1 J1", "G5.2 X9 Y9 P1", "G5.3"])
+def test_no_spline_is_believed(spline: str) -> None:
+    """# SAFETY: LinuxCNC lässt gerade Splines aus und fährt den nächsten Eilgang von ihrem Anfang
+    aus, 9,5 mm neben der gezeigten Bahn (B-89)."""
+    recorder = make_recorder(text=ProgramText(f"G1 X1\n{spline}".encode()))
+
+    begin_line(recorder, 2)
+
+    assert recorder.unsupported == Unsupported("spline", 2)
+
+
+@pytest.mark.parametrize(
+    ("mode", "turns", "end", "plane", "refused"),
+    [
+        ("G64 P0.05", 3, 5.0, 1, True),
+        ("G64 P0.05", -2, -5.0, 1, True),
+        ("G64 Q0.01", 2, 5.0, 1, True),
+        ("G64 P#1", 2, 5.0, 1, True),
+        ("G64 P0.05", 3, 0.0, 1, False),  # genau volle fährt es
+        ("G64 P0.05", 1, 5.0, 1, False),
+        ("G64 P0.05", 3, 5.0, 2, False),  # nur in XY ersetzt es Bögen
+        ("G64 P0.05 Q0", 3, 5.0, 1, False),
+        ("G64", 3, 5.0, 1, False),
+        ("G61", 3, 5.0, 1, False),
+        ("G1 X0", 3, 5.0, 1, False),  # So beginnt jedes Programm.
+    ],
+)
+def test_turns_that_linuxcnc_leaves_out_are_noticed(
+    mode: str, turns: int, end: float, plane: int, refused: bool
+) -> None:
+    """# SAFETY: Drei Umdrehungen hinab, und LinuxCNC stach geradeaus 6 mm tief ein (B-88)."""
+    recorder = make_recorder(text=ProgramText(f"G1 X0\n{mode}\nG3".encode()))
+    recorder.set_plane(plane)
+    begin_line(recorder, 2)
+    begin_line(recorder, 3)
+    angle = math.radians(end)
+
+    arc_to(recorder, (20 - 20 * math.cos(angle), -20 * math.sin(angle), -6.0), (20.0, 0.0), turns)
+
+    assert recorder.unsupported == (Unsupported("several_turns", 3) if refused else None)
 
 
 # ---- Werte von früher und Befehle, die es nicht gibt --------------------------------------------
@@ -576,13 +635,57 @@ def test_a_value_left_behind_by_an_earlier_program_is_noticed(
     assert summary.extents[0].max_mm == pytest.approx(farthest)
 
 
-def test_a_first_spline_without_its_own_tangent_is_noticed() -> None:
-    """LinuxCNC nimmt dann die des letzten Splines, und der stand in einem anderen Programm."""
-    for first, found in ((b"G5 X9 I1 J1", None), (b"G5 X9 P1 Q1", ParameterUse(None, 1))):
-        recorder = _recorder(text=ProgramText(first + b" P1 Q1\nG5 X19 P1 Q1"))
-        _line(recorder, 1)
-        _line(recorder, 2)
-        assert recorder.inherited_value == found
+@pytest.mark.parametrize(("text", "forgotten"), [("G0 X9\nM2\n", 1), ("G0 X#100\nM2\n", 1)])
+def test_results_of_earlier_programs_are_forgotten_as_well(
+    tmp_path: Path, text: str, forgotten: int
+) -> None:
+    """# SAFETY: „#<_value>“ nannte in der Vorschau 0 und auf der Maschine das Ergebnis von vorhin.
+    Im zweiten Durchgang wird gerechnet, da darf nichts mehr fehlen."""
+    assert _module(tmp_path, text).forgotten == forgotten
+
+
+@pytest.mark.parametrize(
+    ("text", "used"),
+    [
+        ("o1 sub\nG0 X9\nG0 X#100\no1 endsub\no1 call\nM2\n", ParameterUse("#100", 3)),
+        ("%\no1 sub\nG0 X#100\no1 endsub\no1 call\nM2\n%\n", ParameterUse("#100", 3)),
+        ("o1 sub\nG0 X9\no1 endsub\no1 call\nG0 X#100\nM2\n", ParameterUse("#100", 5)),
+    ],
+)
+def test_a_value_read_in_a_subprogram_is_named_there(
+    tmp_path: Path, text: str, used: ParameterUse
+) -> None:
+    """LinuxCNC nennt die Zeile des Aufrufs, und die Warnung galt dann einem anderen Parameter."""
+    _, summary = _interpret(tmp_path, text)
+
+    assert summary.unset_parameter == used
+
+
+def test_a_fault_in_a_subprogram_is_named_there(tmp_path: Path) -> None:
+    with pytest.raises(PreviewError) as error:
+        _interpret(tmp_path, "o1 sub\nG0 X9\nG999\no1 endsub\no1 call\nM2\n")
+
+    assert error.value.line == 3
+
+
+def test_a_tool_missing_in_a_subprogram_is_named_there(tmp_path: Path) -> None:
+    _, summary = _interpret(tmp_path, "o1 sub\nG0 X9\nT3 M6\no1 endsub\no1 call\nM2\n")
+
+    assert summary.missing_tools == (UsedTool(3, 3),)
+
+
+def test_what_is_refused_stays_refused_without_a_preview(tmp_path: Path) -> None:
+    """# SAFETY: „Nicht geprüft“ lässt sich bestätigen. Diese Befehle verstellen auch noch, was das
+    nächste Programm fährt."""
+    for text, found in (
+        ("G0 X9\nM61 Q5\nG999\n", Unsupported("tool_number", 2)),
+        ("G999\nG0 X9\nM98 P1 L3\n", Unsupported("counted_call", 3)),
+        ("G999\nM61 Q5\n", None),  # Bis dorthin kommt es nicht.
+    ):
+        with pytest.raises(PreviewError) as error:
+            _interpret(tmp_path, text)
+
+        assert error.value.unsupported == found
 
 
 @pytest.mark.parametrize(
@@ -606,6 +709,11 @@ def test_a_first_spline_without_its_own_tangent_is_noticed() -> None:
         ("F600\nT5 M6 G0 Z-5\nG1 X9\nM2\n", None),
         ("G0 X9\nM66 P0 L0 X12\nM2\n", Unsupported("lost_move", 2)),
         ("G0 X9\nM66 P0 L0\nM2\n", None),
+        ("G0 X9\nG90 M66 P0 L0\nM2\n", None),
+        ("G0 X9\nM98 P1 L3\nM2\n", Unsupported("counted_call", 2)),
+        ("G0 X9\nN5 M98 P1 L#1\nM2\n", Unsupported("counted_call", 2)),
+        ("G0 X9\nM98 P1\nM2\n", None),
+        ("G0 X9\nG0 X12\n", Unsupported("no_end", 2)),
         ("G0 X9\nG10 L0\nM2\n", Unsupported("tool_table_reload", 2)),
         ("G0 X9 (M61 M99 M101)\nM2\n", None),
         ("M101\nM61 Q5\nM2\n", Unsupported("user_code", 1)),
@@ -624,16 +732,16 @@ def test_what_cannot_be_checked_is_named(
 def test_without_a_feed_rate_the_program_would_not_run() -> None:
     """Nach einem Wechsel der Einheit nennt das Modul dem Interpreter irgendeinen. Die Prüfung war
     zufrieden, und die Maschine brach ab."""
-    recorder = _recorder(text=ProgramText(b"G1 X1\nG33 Z-5 K1\nX2"))
+    recorder = make_recorder(text=ProgramText(b"G1 X1\nG33 Z-5 K1\nX2"))
     recorder.set_feed_rate(0.0)
-    _line(recorder, 2)
-    recorder.straight_feed(*_inches(0.0, 0.0, -5.0), *(0.0,) * 6)  # den gibt die Spindel vor
-    _line(recorder, 3, motion_mode=330)
-    recorder.straight_feed(*_inches(0.0, 0.0, -6.0), *(0.0,) * 6)
+    begin_line(recorder, 2)
+    recorder.straight_feed(*inches(0.0, 0.0, -5.0), *(0.0,) * 6)  # den gibt die Spindel vor
+    begin_line(recorder, 3, motion_mode=330)
+    recorder.straight_feed(*inches(0.0, 0.0, -6.0), *(0.0,) * 6)
 
-    _line(recorder, 1)
+    begin_line(recorder, 1)
     with pytest.raises(PreviewError, match="Vorschub") as error:
-        recorder.straight_feed(*_inches(1.0, 0.0, 0.0), *(0.0,) * 6)
+        recorder.straight_feed(*inches(1.0, 0.0, 0.0), *(0.0,) * 6)
 
     assert (error.value.line, error.value.reason) == (1, "program_invalid")
 
@@ -755,81 +863,30 @@ def test_without_linuxcnc_the_message_says_so(tmp_path: Path) -> None:
 # ---- Aufzeichner ---------------------------------------------------------------------------------
 
 
-class View:
-    """Ein Interpreter, der genau dort steht, wo die Aufzeichnung ihn vermutet."""
-
-    def __init__(self) -> None:
-        self.recorder: Recorder | None = None
-        self.in_inches = False
-        self.told_position: Sequence[float] | None = None
-        self.told_offset: Sequence[float] = (0.0, 0.0, 0.0)
-        self.moved_to: Sequence[float] | None = None
-        # So weit ist er doch daneben.
-        self.position_error = self.tool_offset_error = (0.0, 0.0, 0.0)
-
-    @property
-    def position(self) -> tuple[float, ...]:
-        assert self.recorder is not None
-        return self._off(self.recorder._told_position(), self.position_error)
-
-    @property
-    def tool_offset(self) -> tuple[float, ...]:
-        assert self.recorder is not None
-        scale = MM if self.in_inches else 1.0
-        offset = [value / scale for value in self.recorder._tool_offset]
-        return self._off(offset, self.tool_offset_error)
-
-    @staticmethod
-    def _off(truth: Sequence[float], error: Sequence[float]) -> tuple[float, ...]:
-        return tuple(value + wrong for value, wrong in zip(truth, error, strict=True))
-
-    def tell_position(self, _line: int, position: Sequence[float]) -> None:
-        self.told_position = position
-
-    def tell_tool_offset(self, offset: Sequence[float]) -> None:
-        self.told_offset = offset
-
-    def move_to(self, position: Sequence[float]) -> None:
-        self.moved_to = position
+def _corner_seconds(mode: str) -> float:
+    recorder = make_recorder(text=ProgramText(f"{mode}\nG1".encode()))
+    begin_line(recorder, 2, path_mode=610 if mode == "G61" else 640)
+    for step in range(1, 9):
+        x, y = 2.0 * ((step + 1) // 2), 2.0 * (step // 2)
+        recorder.straight_feed(*inches(x, y, 0.0), *(0.0,) * 6)
+    return recorder.finish().seconds.feed
 
 
-def _recorder(**options: Any) -> Recorder:
-    """Ein Aufzeichner, der bei (0, 0, 0) steht und schon beim Programm ist."""
-    view = options.pop("view", None) or View()
-    arguments: dict[str, Any] = {
-        "start": StartState(),
-        "tools": {},
-        "dynamics": Dynamics((50.0, 50.0, 25.0), (200.0, 200.0, 100.0)),
-        "max_deviation_mm": 0.05,
-        "parameter_file": "",
-        "text": ProgramText(b"G64 P0.01"),
-        "view": view,
-        "limits": Limits(),
-        "deadline": float("inf"),
-        **options,
-    }
-    recorder = view.recorder = Recorder(**arguments)
-    _line(recorder, 0)
-    recorder.straight_traverse(*(0.0,) * 9)
-    _line(recorder, 1)
-    recorder.set_feed_rate(3000.0 / MM)
-    return recorder
+def test_every_program_begins_with_sharp_corners() -> None:
+    """# SAFETY: Ohne P rundet LinuxCNC jede Ecke, so weit es will, 1,5 mm bei 3000 mm/min. Ohne Q0
+    ersetzte es dafür ganze Bögen durch Geraden."""
+    block = ProgramText(PROGRAM_START_CODES.encode()).block(1)
+
+    assert block is not None and block.has("g", 64.0)
+    assert (block.number("p"), block.number("q")) == (0.05, 0.0)
 
 
-def _line(recorder: Recorder, number: int, **codes: Any) -> None:
-    """Beginne eine Zeile so, wie LinuxCNC es meldet. Eine Marke zählt nur, wo eine steht."""
-    state = {"motion_mode": 10, "path_mode": 640, "feed_mode": 940, "speed": 0.0} | codes
-    recorder.next_line(SimpleNamespace(sequence_number=number, **state))
-    recorder.message(MARK)
+def test_a_corner_takes_as_long_as_its_tolerance_demands() -> None:
+    """Ohne Toleranz rundet LinuxCNC jede Ecke, so weit es will, und bremst dafür kaum."""
+    limited = _corner_seconds("G64 P0.01")
 
-
-def _inches(*values: float) -> tuple[float, ...]:
-    return tuple(value / MM for value in values)
-
-
-def _arc(recorder: Recorder, end: Sequence[float], center: Sequence[float], turns: int) -> None:
-    """Bogen in der aktiven Ebene: Ende und Mitte in ihren beiden Achsen, dann die dritte."""
-    recorder.arc_feed(*_inches(end[0], end[1], *center), turns, end[2] / MM, *(0.0,) * 6)
+    assert _corner_seconds("G1 X0") == _corner_seconds("G61") == limited  # G1: So beginnt jedes.
+    assert _corner_seconds("G64") == _corner_seconds("G64 P0") < limited
 
 
 def test_an_arc_reaches_farther_than_its_ends(tmp_path: Path) -> None:
@@ -842,8 +899,8 @@ def test_an_arc_reaches_farther_than_its_ends(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("deviation", [0.05, 5.0])
 def test_the_reach_of_an_arc_does_not_depend_on_how_finely_it_is_drawn(deviation: float) -> None:
-    recorder = _recorder(max_deviation_mm=deviation)
-    _arc(recorder, (0.0, 0.0, 0.0), (10.0, 0.0), 1)
+    recorder = make_recorder(max_deviation_mm=deviation)
+    arc_to(recorder, (0.0, 0.0, 0.0), (10.0, 0.0), 1)
 
     x, y, _ = recorder.finish().extents
     assert (x.min_mm, x.max_mm) == pytest.approx((0.0, 20.0), abs=1e-6)
@@ -873,8 +930,8 @@ def test_the_reach_of_an_arc_does_not_depend_on_how_finely_it_is_drawn(deviation
 def test_arcs_turn_the_right_way(
     end: tuple[float, float], turns: int, reach: tuple[float, float, float, float]
 ) -> None:
-    recorder = _recorder()
-    _arc(recorder, (*end, 0.0), (10.0, 0.0), turns)
+    recorder = make_recorder()
+    arc_to(recorder, (*end, 0.0), (10.0, 0.0), turns)
 
     x, y, _ = recorder.finish().extents
     assert (x.min_mm, x.max_mm, y.min_mm, y.max_mm) == pytest.approx(reach, abs=0.02)
@@ -889,13 +946,13 @@ def test_the_reach_of_a_screw_is_exact(plane: int, turns: int, rotation: float) 
 
     Gedreht steigt dieselbe Achse, die auch im Kreis fährt.
     """
-    recorder = _recorder(max_deviation_mm=0.0001)
+    recorder = make_recorder(max_deviation_mm=0.0001)
     recorder.set_xy_rotation(rotation)
     recorder.set_plane(plane)
     # Am Ende 5 µm weiter außen, so ungenau wie ein Programm mit drei Nachkommastellen.
     radius = math.hypot(3.0, 8.0) + 0.005
     end = (3.0 + radius * math.cos(1.0), 8.0 + radius * math.sin(1.0), 25.0)
-    _arc(recorder, end, (3.0, 8.0), turns)
+    arc_to(recorder, end, (3.0, 8.0), turns)
 
     for axis, extent in enumerate(recorder.finish().extents):
         drawn = recorder.points[axis::3]
@@ -904,9 +961,9 @@ def test_the_reach_of_a_screw_is_exact(plane: int, turns: int, rotation: float) 
 
 
 def test_arcs_in_the_other_planes_and_helices() -> None:
-    recorder = _recorder()
+    recorder = make_recorder()
     recorder.set_plane(3)  # G18: Z und X, Y steigt dabei an
-    _arc(recorder, (0.0, 0.0, 6.0), (-10.0, 0.0), 2)
+    arc_to(recorder, (0.0, 0.0, 6.0), (-10.0, 0.0), 2)
 
     x, y, z = recorder.finish().extents
     assert (z.min_mm, z.max_mm) == pytest.approx((-20.0, 0.0), abs=1e-6)
@@ -918,22 +975,22 @@ def test_arcs_in_the_other_planes_and_helices() -> None:
 
 def test_zero_point_shift_and_rotation_are_applied_like_on_the_machine() -> None:
     """Erst G92, dann drehen, dann das Nullpunktsystem. So rechnet auch LinuxCNC."""
-    recorder = _recorder()
-    recorder.set_g5x_offset(2, *_inches(100.0, 50.0, -10.0), *(0.0,) * 6)
-    recorder.set_g92_offset(*_inches(5.0, 0.0, 0.0), *(0.0,) * 6)
+    recorder = make_recorder()
+    recorder.set_g5x_offset(2, *inches(100.0, 50.0, -10.0), *(0.0,) * 6)
+    recorder.set_g92_offset(*inches(5.0, 0.0, 0.0), *(0.0,) * 6)
     recorder.set_xy_rotation(90.0)
-    recorder.straight_feed(*_inches(10.0, 0.0, 0.0), *(0.0,) * 6)
+    recorder.straight_feed(*inches(10.0, 0.0, 0.0), *(0.0,) * 6)
 
     assert tuple(recorder.points[-3:]) == pytest.approx((100.0, 65.0, -10.0))
     # Der Bogen beginnt dort, wo die Gerade endet, und bleibt in derselben gedrehten Ebene.
-    _arc(recorder, (10.0, 20.0, 0.0), (10.0, 10.0), 1)
+    arc_to(recorder, (10.0, 20.0, 0.0), (10.0, 10.0), 1)
     assert tuple(recorder.points[-3:]) == pytest.approx((80.0, 65.0, -10.0))
     assert recorder.finish().extents[1].max_mm == pytest.approx(75.0, abs=1e-6)
 
 
 def test_the_drawn_arc_stays_within_the_tolerance() -> None:
-    recorder = _recorder(max_deviation_mm=0.01)
-    _arc(recorder, (0.0, 0.0, 0.0), (30.0, 0.0), 1)
+    recorder = make_recorder(max_deviation_mm=0.01)
+    arc_to(recorder, (0.0, 0.0, 0.0), (30.0, 0.0), 1)
 
     points = list(zip(*(recorder.points[axis::3] for axis in range(3)), strict=True))
     for first, second in pairwise(points):
@@ -943,13 +1000,13 @@ def test_the_drawn_arc_stays_within_the_tolerance() -> None:
 
 def test_moves_of_one_line_become_one_path() -> None:
     """Ein Bohrzyklus fährt in einer Zeile mehrmals. Eilgang und Vorschub bleiben getrennt."""
-    recorder = _recorder()
+    recorder = make_recorder()
     for x in (1.0, 2.0, 3.0):
-        recorder.straight_feed(*_inches(x, 0.0, 0.0), *(0.0,) * 6)
-    recorder.straight_feed(*_inches(3.0, 0.0, 0.0), *(0.0,) * 6)  # bewegt nichts
-    recorder.straight_traverse(*_inches(3.0, 0.0, 5.0), *(0.0,) * 6)
-    _line(recorder, 2)
-    recorder.straight_traverse(*_inches(0.0, 0.0, 5.0), *(0.0,) * 6)
+        recorder.straight_feed(*inches(x, 0.0, 0.0), *(0.0,) * 6)
+    recorder.straight_feed(*inches(3.0, 0.0, 0.0), *(0.0,) * 6)  # bewegt nichts
+    recorder.straight_traverse(*inches(3.0, 0.0, 5.0), *(0.0,) * 6)
+    begin_line(recorder, 2)
+    recorder.straight_traverse(*inches(0.0, 0.0, 5.0), *(0.0,) * 6)
 
     assert [(path.motion, path.line, path.length_mm) for path in recorder.paths] == [
         ("feed", 1, pytest.approx(3.0)),
@@ -959,8 +1016,8 @@ def test_moves_of_one_line_become_one_path() -> None:
 
 
 def test_a_tapping_cycle_goes_in_and_out() -> None:
-    recorder = _recorder()
-    recorder.rigid_tap(*_inches(0.0, 0.0, -10.0))
+    recorder = make_recorder()
+    recorder.rigid_tap(*inches(0.0, 0.0, -10.0))
 
     assert recorder.paths[0].length_mm == pytest.approx(20.0)
     assert tuple(recorder.points[-3:]) == pytest.approx((0.0, 0.0, 0.0))
@@ -982,20 +1039,20 @@ def test_a_mode_counts_for_the_line_that_sets_it(
     line: bytes, codes: dict[str, float], seconds: float
 ) -> None:
     """LinuxCNC nennt die Betriebsarten nach der vorigen Zeile. Aus 8 s wurden so 80 min."""
-    recorder = _recorder(text=ProgramText(b"G64 P0.01\n" + line))
-    _line(recorder, 2)
+    recorder = make_recorder(text=ProgramText(b"G64 P0.01\n" + line))
+    begin_line(recorder, 2)
     recorder.set_feed_rate(0.1 / MM)
-    recorder.straight_feed(*_inches(100.0, 0.0, 0.0), *(0.0,) * 6)
-    _line(recorder, 3, **codes)
+    recorder.straight_feed(*inches(100.0, 0.0, 0.0), *(0.0,) * 6)
+    begin_line(recorder, 3, **codes)
 
     assert recorder.finish().seconds.feed == pytest.approx(seconds, rel=0.001)
 
 
 def test_the_duration_of_tapping_follows_the_pitch() -> None:
-    recorder = _recorder(text=ProgramText(b"G33.1 Z-10 K1.5"))
+    recorder = make_recorder(text=ProgramText(b"G33.1 Z-10 K1.5"))
     recorder.set_feed_rate(0.0)
-    recorder.rigid_tap(*_inches(0.0, 0.0, -15.0))
-    _line(recorder, 2, speed=600.0)
+    recorder.rigid_tap(*inches(0.0, 0.0, -15.0))
+    begin_line(recorder, 2, speed=600.0)
 
     # Zweimal zehn Umdrehungen mit zehn je Sekunde, dazu Anfahren und Bremsen.
     assert recorder.finish().seconds.feed == pytest.approx(2.0 + 2 * 15.0 / 100.0, abs=0.01)
@@ -1003,8 +1060,8 @@ def test_the_duration_of_tapping_follows_the_pitch() -> None:
 
 def test_the_duration_knows_feed_axes_and_curves() -> None:
     def seconds(feed: float, *moves: Any, **codes: Any) -> float:
-        recorder = _recorder()
-        _line(recorder, 1, **codes)
+        recorder = make_recorder()
+        begin_line(recorder, 1, **codes)
         recorder.set_feed_rate(feed / MM)
         for move in moves:
             move(recorder)
@@ -1013,13 +1070,13 @@ def test_the_duration_knows_feed_axes_and_curves() -> None:
         return total
 
     def feed_x(recorder: Recorder) -> None:
-        recorder.straight_feed(*_inches(100.0, 0.0, 0.0), *(0.0,) * 6)
+        recorder.straight_feed(*inches(100.0, 0.0, 0.0), *(0.0,) * 6)
 
     def feed_z(recorder: Recorder) -> None:
-        recorder.straight_feed(*_inches(0.0, 0.0, -100.0), *(0.0,) * 6)
+        recorder.straight_feed(*inches(0.0, 0.0, -100.0), *(0.0,) * 6)
 
     def small_circle(recorder: Recorder) -> None:
-        _arc(recorder, (0.0, 0.0, 0.0), (0.5, 0.0), 1)
+        arc_to(recorder, (0.0, 0.0, 0.0), (0.5, 0.0), 1)
 
     # 600 mm/min sind 10 mm/s, dazu Anfahren und Bremsen.
     assert seconds(600.0, feed_x) == pytest.approx(10.0 + 10.0 / 200.0)
@@ -1036,7 +1093,7 @@ def test_the_duration_knows_feed_axes_and_curves() -> None:
 def test_the_machine_skips_what_the_preview_skips() -> None:
     """# SAFETY: Ein gezeichnetes, aber übersprungenes Abheben wäre eine Fahrt durchs Werkstück."""
     # Genau das stellt der Maschinenprozess vor jedem Start ein.
-    assert _recorder().get_block_delete() is SKIPS_OPTIONAL_BLOCKS is True
+    assert make_recorder().get_block_delete() is SKIPS_OPTIONAL_BLOCKS is True
 
 
 # ---- Dokument und Dateien ------------------------------------------------------------------------
@@ -1111,9 +1168,12 @@ def test_everything_that_changes_the_result_changes_the_key() -> None:
         replace(job, dynamics=Dynamics(accelerations_mm_s2=(1.0, 1.0, 1.0))),
         replace(job, max_deviation_mm=0.1),
         replace(job, start=replace(START, position_mm=(5.0, 6.0, -2.001))),
-        replace(job, start=replace(START, wcs="g55")),
+        replace(job, start=replace(START, offsets=Offsets(2))),
+        replace(job, start=replace(START, offsets=Offsets(origin=(0.0, 1.0, 0.0)))),
+        replace(job, start=replace(START, offsets=Offsets(rotation_deg=1.0))),
+        replace(job, start=replace(START, offsets=Offsets(g92=(0.0, 1.0, 0.0)))),
         replace(job, start=replace(START, tool=5)),
-        replace(job, start=replace(START, tool_offset_mm=(0.0, 0.0, 1.0))),
+        replace(job, start=replace(START, offsets=Offsets(tool=(0.0, 0.0, 1.0)))),
     ]
 
     assert len({job.key, *(other.key for other in others)}) == len(others) + 1
@@ -1121,7 +1181,9 @@ def test_everything_that_changes_the_result_changes_the_key() -> None:
 
 
 def test_a_job_survives_the_way_to_the_other_process() -> None:
-    job = PreviewJob("part.ngc", b"", START, TOOLS, max_deviation_mm=0.2)
+    offsets = Offsets(3, (1.0, 2.0, 3.0), 4.0, (5.0, 6.0, 7.0), (8.0, 9.0, 10.0))
+    start = StartState((1.0, 2.0, 3.0), offsets, 5, TOOLS[0])
+    job = PreviewJob("part.ngc", b"", start, TOOLS, max_deviation_mm=0.2)
 
     assert job_from_options(job.options()) == job
 
@@ -1137,7 +1199,7 @@ def test_a_summary_survives_the_way_back(tmp_path: Path) -> None:
 
 def test_a_failing_move_is_not_lost(monkeypatch: pytest.MonkeyPatch) -> None:
     """LinuxCNC ersetzt jede Ausnahme durch „parse_file interp_error“."""
-    recorder = _recorder()
+    recorder = make_recorder()
 
     def full(*_: object) -> None:
         raise MemoryError
@@ -1151,4 +1213,4 @@ def test_a_failing_move_is_not_lost(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_points_of_a_recorder_are_compact() -> None:
     """Zwei Millionen Punkte müssen in den Speicher des Prozesses passen."""
-    assert isinstance(_recorder().points, array)
+    assert isinstance(make_recorder().points, array)

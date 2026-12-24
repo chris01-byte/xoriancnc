@@ -147,6 +147,13 @@ def status(activity: str) -> dict[str, object]:
             "origin": {"position": nowhere, "rotation_deg": 0.0, "g92_active": False},
             "commanded_position": nowhere,
             "tool_offset": nowhere,
+            "offsets": {
+                "wcs": "g54",
+                "origin": nowhere,
+                "rotation_deg": 0.0,
+                "g92": nowhere,
+                "tool": nowhere,
+            },
             "revision": 0,
             "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},

@@ -78,6 +78,8 @@ class Fault:
 
     line: int
     text: str = "Bad character 'Q' used"
+    after: tuple[str, ...] = ()
+    """Modale G-Codes, die er vorher schon gelesen hat."""
 
 
 @dataclass(frozen=True)
@@ -674,6 +676,7 @@ class CommandDouble:
             interpreter.rotation = float(values["R"])
             machine.g5x_index, machine.g5x_offset = interpreter.system, vector
             machine.rotation_xy = interpreter.rotation
+            machine.g92_offset = interpreter.g92  # auch wenn G10 es gar nicht nennt
         if "G49" in words or "G43.1" in words:
             interpreter.tool_offset = machine.tool_offset = vector
         if "G92.2" in words or "G52" in words:
@@ -715,6 +718,8 @@ class CommandDouble:
         for block in blocks:
             if isinstance(block, Fault):
                 machine.report(block.text)
+                for word in block.after:
+                    machine.interpreter.set_mode(word)
         machine._blocks, machine._block_until = list(blocks), None
         machine._stepping, machine._motion_step = stepping, False
         machine.current_line = 0

@@ -241,6 +241,16 @@ def test_a_command_that_makes_the_path_uncheckable_blocks_the_start(
     assert word in finding.message
 
 
+def test_such_a_command_also_blocks_a_program_without_a_preview(profile: MachineProfile) -> None:
+    """# SAFETY: „Nicht geprüft" allein ließe sich bestätigen."""
+    error = PreviewError("Zeile 9: Fehler.", line=9, unsupported=Unsupported("counted_call", 3))
+
+    first, second = _find(profile, error)
+
+    assert (first.code, first.line, first.blocks) == ("unsupported_code", 3, True)
+    assert (second.code, second.blocks) == ("preview_failed", False)
+
+
 def test_every_uncheckable_command_has_its_own_explanation(profile: MachineProfile) -> None:
     kinds = get_args(UnsupportedKind)
 

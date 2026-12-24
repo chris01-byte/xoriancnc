@@ -161,6 +161,16 @@ class Control:
             return self._status if self._state == "connected" else None
 
     @property
+    def last_status(self) -> Mapping[str, object] | None:
+        """Liefere die letzte Meldung, auch nach einem Ausfall.
+
+        SAFETY: Only to save the zero points that were valid then. It says nothing about what the
+        machine is doing.
+        """
+        with self._changed:
+            return self._status
+
+    @property
     def tools(self) -> ToolsInUse | None:
         """Liefere die Werkzeuge, mit denen LinuxCNC rechnet, mindestens so neu wie ``status``.
 

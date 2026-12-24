@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+from core.machine.offsets import Offsets
 from core.preview.job import (
     Dynamics,
     ParameterUse,
@@ -99,6 +101,16 @@ def _preview(text: str, start: StartState | None = None, parameters: bytes = b""
         ),
         pytest.param("G7\nG0 X100\nG8\nG0 X60\nM2\n", *(0, 5.0, 60.0), id="diameters"),
         pytest.param(
+            "G0 X100 Y50\nG92 X0 Y0\nT5 M6\nM2\n",
+            *(0, 5.0, 100.0),
+            id="change right before the end",
+        ),
+        pytest.param(
+            "o100 sub\nM73\nG0 X100\nG92 X0\nG55\nG91\nT5 M6\no100 endsub\no100 call\nG0 X20\nM2\n",
+            *(0, 5.0, 120.0),
+            id="subprogram that restores its modes",
+        ),
+        pytest.param(
             "o<p> sub\nG21\nG0 X[#1]\nG28.1\nG20\no<p> endsub\n"
             "G20\nT5 M6\nG43\nG0 Z-2.2\no<p> call [10]\no<p> call [20]\nG28\nM2\n",
             *(2, -5.88, -5.0),
@@ -109,12 +121,6 @@ def _preview(text: str, start: StartState | None = None, parameters: bytes = b""
             "M66 P0 L0\nG91\nG1 X10\nM2\n",
             *(0, 5.0, 173.0),
             id="waits for an input beside the programmed path",
-        ),
-        pytest.param(
-            "F3000\nG0 X50 Y50\nG2 X50 Y50 I10 J0 Z-20\nG5 X70 Y70 I5 J5 P-5 Q-5\n"
-            "T5 M6\nG91\nG0 Z-1\nM2\n",
-            *(2, -21.0, -5.0),
-            id="spline after a screw",
         ),
         pytest.param(
             "\n%\nG61\nG20 T5 M6\nG0 X1\nM2\n%\n",
@@ -154,7 +160,15 @@ _TABLE = "#101=10\n#102=20\n#1=1\no10 while [#1 LE 2]\nG0 X#[100+#1]\n#1=[#1+1]\
             ("#<_shift>", 1),
         ),
         ("#5399=0\nM66 P0 L0\no10 if [#5399 EQ 1]\nG0 X9\no10 endif\nM2\n", ("#5399", 3)),
-        ("G5 X20 Y20 P-5 Q-5 F600\nM2\n", (None, 1)),  # zum ersten Mal ohne I und J
+        ("M66 P0 L0\no10 if [#[5399] EQ 1]\nG0 X9\no10 endif\nM2\n", (None, 2)),
+        ("o10 if [#<_rpm> GT 100]\nG0 X9\no10 endif\nM2\n", ("#<_rpm>", 1)),
+        # M73 schreibt am Ende des Unterprogramms alles zurück, auch die Drehzahl.
+        ("o100 sub\nM73\nG91\nG0 X3\no100 endsub\no100 call\nG0 X9\nM2\n", None),
+        ("G0 X#<_value>\nM2\n", (None, 1)),
+        ("o100 sub\no100 endsub [7]\no100 call\nG0 X#<_value>\nM2\n", None),
+        # Beim Aufräumen nennt LinuxCNC die Zeile des Aufrufs.
+        ("o100 sub\nG0 X[#100+10]\no100 endsub\n#5=3\no100 call [#5]\nM2\n", ("#100", 2)),
+        ("M98 P7\nM2\nO7\nG91\nG0 X#100\nG90\nM99\n", ("#100", 5)),
         ("#1=0\no100 while [#1 LT 5]\nG0 X[#1*10]\n#1=[#1+1]\no100 endwhile\nM2\n", None),
         ("o100 sub\nG1 X[#1] F3000\no100 endsub\n#50=20\no100 call [#50]\nM2\n", None),
         ("#<_depth>=-20\nT5 M6\nG43\nG0 Z[#<_depth>-#5403]\nM2\n", None),
@@ -185,9 +199,21 @@ def test_a_value_from_an_earlier_run_is_noticed(
         ("F600\nG1 X9\nT5 M6 X20\nM2\n", Unsupported("lost_move", 3)),
         ("F600\nG1 X9\nM66 P0 L0 X20\nM2\n", Unsupported("lost_move", 3)),
         ("F600\nG1 X9\nG10 L0\nM2\n", Unsupported("tool_table_reload", 3)),
+        # Den Zähler behält LinuxCNC nach einem Stopp, auch für das nächste Programm.
+        ("O1\nM98 P100 L2\nM2\nO100\nG1 X20 F3000\nM99\n", Unsupported("counted_call", 2)),
+        ("G5 X20 Y20 I5 J5 P-5 Q-5 F600\nM2\n", Unsupported("spline", 1)),
+        ("G5.2 X9 Y9 P1 L3 F600\nX20 Y9 P1\nG5.3\nM2\n", Unsupported("spline", 1)),
+        (
+            "F600\nG0 X40\nG64 P0.05\nG3 X39.9 Y6.7 I-20 J0 P3\nM2\n",
+            Unsupported("several_turns", 4),
+        ),
+        ("F600\nG0 X40\nG64 P0.05\nG3 X40 Y5 I-20 J0 P3\nM2\n", None),
+        ("F600\nG0 X40\nG3 X39.9 Y6.7 I-20 J0 P3\nM2\n", None),
+        ("G0 X9\nG0 X12\n", Unsupported("no_end", 2)),
+        ("%\nG0 X9\nG0 X12\n", Unsupported("no_end", 3)),
         # Hier kehrt M99 aus einem Unterprogramm zurück, und das ist in Ordnung. Nach einem % fängt
         # LinuxCNC nicht noch einmal an.
-        ("O1\nM98 P100 L2\nM2\nO100\nG1 X20 F3000\nM99\n", None),
+        ("O1\nM98 P100\nM2\nO100\nG1 X20 F3000\nM99\n", None),
         ("%\nG91\nG1 X9 F600\nM99\n%\n", None),
         ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nG0 X30\nM6\nM2\n", None),
         ("G0 X9\nM2\nM61 Q5\n", None),
@@ -199,16 +225,26 @@ def test_what_the_machine_would_do_differently_is_refused(
     assert _preview(text).unsupported == found
 
 
-def test_a_spline_from_an_uncertain_place_has_no_preview() -> None:
-    """# SAFETY: LinuxCNC dreht den Nullpunkt, übergeht dabei das G52 und fährt den Spline von
-    irgendwo her. Ohne Spline ist die Bahn trotzdem richtig."""
-    turned = "F3000\nG0 X9 Y9\nG52 X3\nG10 L2 P1 R40\n"
-    assert _preview(turned + "G1 X20 Y20\nM2\n").extents[0].max_mm > 5.0
-
+def test_a_fault_in_a_subprogram_names_its_own_line() -> None:
     with pytest.raises(PreviewError) as error:
-        _preview(turned + "G5 X20 Y20 I5 J5 P-5 Q-5\nM2\n")
+        _preview("G0 X9\nM98 P7\nM2\nO7\nG0 X12\nG999\nM99\n")
 
-    assert error.value.line == 5
+    assert error.value.line == 6
+
+
+def test_a_preview_begins_with_the_offsets_that_count() -> None:
+    """# SAFETY: Von Hand getippt steht ``#5221=77`` nur in der Parameterdatei. Der Status nennt
+    X 0, und damit fährt LinuxCNC."""
+    parameters = b"".join(
+        b"%d\t%f\n" % (number, {5220: 1, 5221: 77, 5210: 1, 5212: 33}.get(number, 0))
+        for number in (*range(5161, 5170), *range(5181, 5190), *range(5210, 5391))
+    )
+    offsets = Offsets(1, (0.0, 10.0, 0.0), 90.0, (1.0, 0.0, 0.0))
+
+    summary = _preview("G0 X20 Y0\nM2\n", StartState((5.0, 5.0, -5.0), offsets), parameters)
+
+    x, y, _ = summary.extents
+    assert (x.max_mm, y.max_mm) == pytest.approx((5.0, 31.0))
 
 
 # ---- Am HAL --------------------------------------------------------------------------------------
@@ -272,6 +308,20 @@ def test_random_programs_run_as_checked(
         extent = check["axes"][name]
         assert min(places) == pytest.approx(extent["min_mm"], abs=0.05), name
         assert max(places) == pytest.approx(extent["max_mm"], abs=0.05), name
+
+
+def test_a_corner_is_as_sharp_as_the_preview_shows(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """Ohne eigene Angabe rundete LinuxCNC jede Ecke, so weit es wollte, hier um 1,5 mm (B-91)."""
+    workplace.run_to_the_end("G0 X20 Y20\nG1 X60 F3000\nG1 Y60\nM2\n")
+
+    time.sleep(0.05)
+    x, y = POSITIONS[:2]
+    nearest = min(
+        math.hypot(sample.pins[x] - 60.0, sample.pins[y] - 20.0) for sample in observer.samples()
+    )
+    assert nearest < 0.06
 
 
 @pytest.mark.parametrize("last", ["M2", "G1 X\nM2"], ids=["fine", "faulty"])

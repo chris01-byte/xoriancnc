@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import stat
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from core.errors import CommandRejectedError
-from core.run_copy import RunCopies, RunCopy, SourceWatch, for_linuxcnc
+from core.run_copy import RunCopies, RunCopy, SourceWatch, _in_a_thread, for_linuxcnc
 
 TEXT = b"G21\nG0 X1\nM2\n"
 
@@ -189,3 +190,18 @@ def test_a_copy_does_not_print_its_text(copies: RunCopies, source: Path) -> None
     copy: RunCopy = copies.create("part.ngc", TEXT, source)
 
     assert "G0 X1" not in repr(copy)
+
+
+def test_a_disk_that_hangs_does_not_keep_the_service_alive() -> None:
+    """Nach SIGTERM wartete Python sonst auf den Thread, bis systemd ihn tötete."""
+    seen: list[bool] = []
+    looked = threading.Event()
+
+    def look() -> None:
+        seen.append(threading.current_thread().daemon)
+        looked.set()
+
+    _in_a_thread(look)
+
+    assert looked.wait(5.0)
+    assert seen == [True]

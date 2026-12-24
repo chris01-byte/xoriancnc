@@ -808,6 +808,11 @@ def _modes(bench: Bench) -> str:
     return modes_of(bench.machine)
 
 
+def _offsets(bench: Bench) -> dict[str, object]:
+    bench.run_for(3 * TICK_SECONDS)
+    return bench.status["machine"]["offsets"]  # type: ignore[index]
+
+
 def _stop(bench: Bench) -> None:
     assert bench.request("program.stop")["status"] == "accepted"
 
@@ -943,6 +948,60 @@ def test_after_an_estop_linuxcnc_calculates_like_the_status() -> None:
 
     assert _calculates_like_the_status(bench)
     assert bench.events("sequence_failed") == []
+
+
+@pytest.mark.parametrize("again", ["stop", "estop"])
+def test_an_alignment_cut_short_never_takes_over_what_was_read_ahead(again: str) -> None:
+    """# SAFETY: Nach der Zeile mit G10 nennt LinuxCNC 50 ms lang das G92, das es vorausgelesen
+    hatte. Kam da ein Stopp, galt es ab jetzt, und der Nullpunkt lag 270 mm daneben."""
+    bench = _in_program()
+    bench.machine.read_ahead = _reads_g55_ahead
+    bench.chain.estop_chain_closed = False
+    bench.run_until("estop")
+    bench.chain.estop_chain_closed = True
+    bench.machine.read_ahead = lambda _interpreter: None
+    bench.request("machine.enable")
+    assert bench.request("axis.home", axis="all")["status"] == "accepted"
+    while bench.machine.g92_offset[0] == 0.0:
+        bench.run_for(TICK_SECONDS)
+
+    if again == "stop":
+        _stop(bench)
+        bench.run_until("idle")
+    else:
+        bench.chain.estop_chain_closed = False
+        bench.run_until("estop")
+        bench.run_for(0.2)
+        bench.chain.estop_chain_closed = True
+        bench.homed()
+
+    assert _calculates_like_the_status(bench)
+    assert (bench.machine.g5x_index, bench.machine.g92_offset[0]) == (1, 0.0)
+
+
+def test_the_status_names_the_offsets_that_count_and_not_those_read_ahead() -> None:
+    """# SAFETY: So kommen die Nullpunkte auf die Platte. Ein nie erreichtes G92 wäre sonst nach
+    Not-Aus und Ausschalten des Rechners für immer der Nullpunkt."""
+    bench = Bench().ready().homed()
+    bench.machine.interpreter.origins[1][:3] = [50.0, 40.0, -30.0]
+    bench.machine.g5x_offset = (50.0, 40.0, -30.0, *(0.0,) * 6)
+    before = _offsets(bench)
+    assert before["origin"] == {"x": 50.0, "y": 40.0, "z": -30.0}
+    bench.loaded([Move(1, 300.0)])
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_for(0.2)
+
+    def read_ahead(interpreter: Interpreter) -> None:
+        _reads_g55_ahead(interpreter)
+        bench.machine.g5x_index, bench.machine.g92_offset = 2, interpreter.g92
+
+    bench.machine.read_ahead = read_ahead
+    mark = len(bench.sent("status"))
+    _stop(bench)
+    bench.machine.read_ahead = lambda _interpreter: None
+    bench.run_until("idle")
+
+    assert all(status["machine"]["offsets"] == before for status in bench.sent("status")[mark:])  # type: ignore[index]
 
 
 def test_after_every_reference_linuxcnc_calculates_like_the_status() -> None:
@@ -1327,6 +1386,46 @@ def test_a_program_that_never_ran_is_refused_and_stays_loaded() -> None:
     assert bench.program["state"] == "loaded"
     assert bench.activity == "idle"
     assert bench.events("program_ended") == []
+
+
+def test_a_program_that_never_ran_leaves_nothing_behind() -> None:
+    """# SAFETY: Ein Programm in Zoll wurde abgelehnt und hieß weiter „geladen“. Seine Einheit galt
+    als getippt, und aus 2 mm wurden 50,8."""
+    codes = ("G20", "G91", "G93")
+    bench = Bench().ready().homed().loaded([Fault(1, "Unknown word", after=codes)])
+    assert bench.request("program.start")["status"] == "rejected"
+    bench.run_until("idle")
+
+    assert _modes(bench) == _START
+
+
+def test_a_program_that_never_ran_leaves_the_selected_system() -> None:
+    bench = Bench().ready().homed().loaded([Fault(1, "Unknown word")])
+
+    def begins_with_g55(_interpreter: Interpreter) -> None:
+        # Nichts wartete davor, also war es schon ausgeführt.
+        bench.machine.interpreter.system = bench.machine.g5x_index = 2
+
+    bench.machine.read_ahead = begins_with_g55
+    bench.request("program.start")
+    bench.machine.read_ahead = lambda _interpreter: None
+    bench.run_until("idle")
+
+    assert (bench.machine.g5x_index, bench.machine.interpreter.system) == (1, 1)
+
+
+def test_an_estop_while_tidying_up_does_not_spoil_a_finished_part() -> None:
+    """Steht alles und steht nichts mehr aus, ist das Teil fertig, was auch immer danach kommt."""
+    bench = _in_program([Move(1, 10.0), End(2)])
+    bench.machine.calls.clear()
+    while "mdi" not in bench.commands:
+        bench.run_for(TICK_SECONDS)
+
+    bench.chain.estop_chain_closed = False
+    bench.run_until("estop")
+    bench.run_for(0.2)
+
+    assert bench.program["state"] == "finished"
 
 
 def test_an_error_without_a_word_is_still_an_error() -> None:

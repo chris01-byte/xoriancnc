@@ -37,6 +37,7 @@ from core.machine.control import (
     ControlFailure,
     ControlUnavailableError,
 )
+from core.machine.offsets import Offsets
 from core.machine.run_directory import create_run_directory
 from core.modbus import (
     ModbusRegisterSource,
@@ -77,6 +78,7 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     "commanded_position": _NOWHERE,
     "origin": {"position": _NOWHERE, "rotation_deg": 0.0, "g92_active": False},
     "tool_offset": _NOWHERE,
+    "offsets": Offsets().as_document(),
     "revision": 0,
 }
 
@@ -104,7 +106,9 @@ class SimulatorRuntime:
             raise ValueError(message)
         self._profile = profile
         self._runtime_directory = runtime_directory or default_runtime_directory(profile)
-        self._parameters = ParameterFile(self._runtime_directory / PARAMETER_FILE_NAME)
+        self._parameters = ParameterFile(
+            self._runtime_directory / PARAMETER_FILE_NAME, offsets=self._valid_offsets
+        )
         self._executable = executable
         self._halcmd_executable = halcmd_executable
         self._tool_table_snapshot = (
@@ -314,6 +318,13 @@ class SimulatorRuntime:
         # machine, whatever the real one is doing (B-09).
         return self._control.status if self._control is not None else None
 
+    def _valid_offsets(self) -> Offsets | None:
+        """Nenne die Versätze, die gelten, auch nach dem Ende der Steuerung noch die letzten."""
+        status = self._control.last_status if self._control is not None else None
+        if status is None:
+            return None
+        return Offsets.from_document(cast(Mapping[str, object], _machine(status)["offsets"]))
+
     def _activity_without_control(self) -> Activity:
         return "failed" if self.control_state == "failed" else "starting"
 
@@ -473,7 +484,7 @@ class SimulatorRuntime:
         status = self._status()
         tools = self.tools
         machine = _INTERNAL_PLACEHOLDER if status is None else _machine(status)
-        wcs = str(machine["active_wcs"])
+        offsets = Offsets.from_document(cast(Mapping[str, object], machine["offsets"]))
         origin = cast(Mapping[str, object], machine["origin"])
         return MachineBasis(
             state=self._state_of(status),
@@ -483,19 +494,18 @@ class SimulatorRuntime:
                 # Von der Solllage aus rechnet auch LinuxCNC. Die gemessene liegt an jeder
                 # wirklichen Achse ein paar Mikrometer daneben.
                 position_mm=_vector(machine["commanded_position"]),
-                wcs=wcs,
+                offsets=offsets,
                 tool=cast(int, cast(Mapping[str, object], machine["tool"])["number"]),
                 spindle=tools.spindle,
-                tool_offset_mm=_vector(machine["tool_offset"]),
             ),
             # Diese Zeile liest die Parameterdatei, die nächste ihren letzten Wechsel.
             parameters=self._parameters.read(),
             origin=Origin(
-                wcs=wcs,
+                wcs=offsets.wcs,
                 position=cast(Mapping[str, float], origin["position"]),
                 rotation_deg=cast(float, origin["rotation_deg"]),
                 g92_active=cast(bool, origin["g92_active"]),
-                changed_at=self._parameters.origin_changed_at(wcs),
+                changed_at=self._parameters.origin_changed_at(offsets.wcs),
             ),
             overrides=cast(Mapping[str, float], machine["overrides"]),
             tools={tool.number: tool for tool in tools.tools},

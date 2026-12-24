@@ -74,6 +74,22 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
     "computed_code": (
         "Welcher Befehl hier steht, wird erst berechnet. Was er bewirkt, lässt sich nicht prüfen."
     ),
+    "counted_call": (
+        "M98 mit L zählt LinuxCNC nach einem Stopp falsch weiter und wiederholt zu oft oder zu "
+        "selten. Bitte eine Schleife (o… repeat) benutzen oder den Aufruf mehrmals schreiben."
+    ),
+    "several_turns": (
+        "Bei G64 mit P lässt LinuxCNC volle Umdrehungen eines Bogens aus und fährt geradeaus zum "
+        "Ende. Bitte jede Umdrehung einzeln schreiben oder davor auf G61 umschalten."
+    ),
+    "spline": (
+        "Splines (G5, G5.1, G5.2) fährt LinuxCNC anders als programmiert oder lässt sie aus. Bitte "
+        "als Bögen oder kurze Geraden ausgeben lassen."
+    ),
+    "no_end": (
+        "Hier endet die Datei ohne M2, M30 oder %. LinuxCNC führe alles und bräche dann mit einem "
+        "Fehler ab."
+    ),
 }
 # Ergebnisse von G38 und M66. In der Vorschau steht dort das Ende des Suchwegs oder ein alter Wert.
 _MEASURED: Final = re.compile(r"#(?:50(?:6\d|70)|5399)")
@@ -213,11 +229,10 @@ def find_problems(
         findings.append(Finding("unsafe_code", f"Diese Zeile ist gesperrt. {reason}", line))
     elif isinstance(preview, PreviewError):
         findings.append(_without_preview(preview))
+        findings.extend(_unsupported(preview))
         findings.extend(_missing(preview.missing_tools))
     else:
-        if preview.unsupported is not None:
-            text = _UNSUPPORTED[preview.unsupported.kind]
-            findings.append(Finding("unsupported_code", text, preview.unsupported.line))
+        findings.extend(_unsupported(preview))
         findings.extend(_travel(preview.extents, axes))
         findings.extend(_missing(_missing_tools(preview, tools)))
         findings.extend(_lengths(preview, tools))
@@ -261,11 +276,18 @@ def find_problems(
     return tuple(sorted(findings, key=lambda finding: not finding.blocks))
 
 
+def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:
+    found = preview.unsupported
+    if found is not None:
+        yield Finding("unsupported_code", _UNSUPPORTED[found.kind], found.line)
+
+
 def _unset(use: ParameterUse) -> Finding:
     if use.name is None:
         message = (
             "Ab hier hängt das Programm von Werten ab, die ein früheres Programm oder eine "
-            "MDI-Zeile hinterlassen hat. Geprüft ist es für den Wert 0."
+            "MDI-Zeile hinterlassen hat, oder von einer Messung im Lauf. Geprüft ist es für den "
+            "Wert 0."
         )
     elif _MEASURED.fullmatch(use.name):
         message = f"Das Programm benutzt den Messwert {use.name}. Den gibt es erst im Lauf."

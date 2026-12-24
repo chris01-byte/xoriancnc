@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import ctypes
 import importlib
+import math
 import os
 import re
 import sys
 import time
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -30,12 +32,13 @@ from core.preview.job import (
 )
 from core.preview.program_text import ProgramText
 from core.preview.recorder import InterpreterView, Limits, Recorder
-from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES
+from core.state_machine import PROGRAM_START_CODES
 from core.tool_data import ToolData
 
 _TOOL_TABLE_FILE: Final = "tools.tbl"
 _MISSING_TOOL: Final = re.compile(r"Requested tool (\d+) not found in the tool table")
 _MISSING_SUBPROGRAM: Final = re.compile(r"EOF in file:.* seeking o-word: o<(.*)> from line: \d+")
+_MISSING_END: Final = "File ended with no percent sign"
 
 # So zählt LinuxCNC seine Einheiten.
 _INCHES: Final = 1
@@ -153,6 +156,14 @@ class ModuleView:
         interpreter = self._interpreter
         interpreter.current_x, interpreter.current_y, interpreter.current_z = position
 
+    def forget_earlier_values(self) -> None:
+        """Mache unlesbar, was auf der Maschine noch vom vorigen Programm stammt.
+
+        Das ist ``#<_value>``, das Ergebnis des letzten Unterprogramms. Mit der Drehzahl geht das
+        nicht, ``M72`` schriebe sie als ``Snan`` zurück.
+        """
+        self._interpreter.return_value = math.nan
+
 
 def interpret(
     job: PreviewJob,
@@ -196,11 +207,13 @@ def interpret(
                     missing.setdefault(tool.number, tool)
         except PreviewError as fault:
             fault.missing_tools = tuple(missing.values())
+            fault.unsupported = fault.unsupported or text.counted_call()
             raise
-    open_values = (text.first_open_value(), recorder.inherited_value, reading.unset_parameter)
+    summary = recorder.finish(missing.values())
+    open_values = (text.first_open_value(), reading.unset_parameter)
     return recorder, replace(
-        recorder.finish(missing.values()),
-        unsupported=recorder.unsupported or _repeat(text, recorder.line),
+        summary,
+        unsupported=summary.unsupported or text.counted_call() or _repeat(text, recorder.line),
         unset_parameter=min(
             (use for use in open_values if use is not None),
             key=lambda use: use.line,
@@ -220,6 +233,10 @@ def _repeat(text: ProgramText, last_line: int) -> Unsupported | None:
     return Unsupported("repeat", last_line)
 
 
+class _InterpreterError(PreviewError):
+    """Der Interpreter bricht das Programm mit einer Meldung ab."""
+
+
 class _MissingToolError(PreviewError):
     """Der Interpreter kennt dieses Werkzeug nicht."""
 
@@ -228,7 +245,7 @@ class _MissingToolError(PreviewError):
         self.tool = tool
 
 
-class _UnknownValueError(PreviewError):
+class _UnknownValueError(_InterpreterError):
     """Das Programm liest einen Wert, der von früher stammt."""
 
 
@@ -247,7 +264,6 @@ class _Reading:
     ) -> None:
         self._job = job
         self._program = directory / PROGRAM_FILE
-        self._program.write_bytes(text.with_marks())
         self._parameters = directory / PARAMETER_FILE
         self._initial_parameters = self._parameters.read_bytes()
         self._text = text
@@ -268,38 +284,69 @@ class _Reading:
         run (B-83). Values of unknown origin are therefore no numbers at first, and LinuxCNC itself
         stops at the line that reads one, whatever it is needed for.
         """
+        missing = tuple(missing)
         if self.unset_parameter is None:
             try:
-                return self._read(missing, _without_earlier_values(self._initial_parameters))
+                return self._read(missing, earlier_values_unknown=True)
             except _UnknownValueError as fault:
                 line = fault.line or 1
                 self.unset_parameter = ParameterUse(self._text.only_parameter_in(line), line)
-        return self._read(missing, self._initial_parameters)
+        return self._read(missing, earlier_values_unknown=False)
 
-    def _read(self, missing: Iterable[int], parameters: bytes) -> Recorder:
+    def _read(self, missing: Iterable[int], *, earlier_values_unknown: bool) -> Recorder:
+        recorder = self._new_recorder(self._text, missing, earlier_values_unknown)
+        try:
+            self._parse(recorder)
+        except PreviewError as fault:
+            fault.unsupported = recorder.unsupported
+            if isinstance(fault, _InterpreterError) and self._text.has_calls:
+                fault.line = self._line_of_the_fault(missing, earlier_values_unknown) or fault.line
+            raise
+        return recorder
+
+    def _line_of_the_fault(
+        self, missing: Iterable[int], earlier_values_unknown: bool
+    ) -> int | None:
+        """Lies noch einmal, diesmal mit einer Meldung vor jeder Zeile.
+
+        Scheitert ein Unterprogramm, nennt LinuxCNC die Zeile, die es aufrief.
+        """
+        announcing = ProgramText(self._text.with_every_line_announced())
+        recorder = self._new_recorder(announcing, missing, earlier_values_unknown)
+        with suppress(PreviewError):
+            self._parse(recorder)
+        return recorder.announced
+
+    def _new_recorder(
+        self, text: ProgramText, missing: Iterable[int], earlier_values_unknown: bool
+    ) -> Recorder:
         job = self._job
         known = {tool.number: tool for tool in job.tools}
         tools = {
             place: known.get(number, ToolData(number, 0.0, 0.0))
             for place, number in self._lookup.load([*known, *missing]).items()
         }
-        self._parameters.write_bytes(parameters)
+        initial = self._initial_parameters
+        self._program.write_bytes(text.with_marks())
+        self._parameters.write_bytes(
+            _without_earlier_values(initial) if earlier_values_unknown else initial
+        )
         self._view.tell_tool_offset((0.0, 0.0, 0.0))
-        recorder = Recorder(
+        return Recorder(
             job.start,
             tools,
             job.dynamics,
             job.max_deviation_mm,
             str(self._parameters),
-            self._text,
+            text,
             self._view,
             limits=self._limits,
             deadline=self._deadline,
+            earlier_values_unknown=earlier_values_unknown,
         )
-        self._parse(recorder, _start_codes(job.start))
-        return recorder
 
-    def _parse(self, recorder: Recorder, start_codes: list[str]) -> None:
+    def _parse(self, recorder: Recorder) -> None:
+        start_codes = _start_codes(self._job.start)
         try:
             code, _ = self._gcode.parse(str(self._program), recorder, start_codes)
         except (Exception, KeyboardInterrupt) as error:
@@ -313,12 +360,20 @@ class _Reading:
             return
         # Die Zeile, die LinuxCNC dazu nennt, ist bei Lesefehlern die nächste.
         text = str(self._gcode.strerror(code)).strip()
+        if _MISSING_END in text:
+            # Bis hierher ist alles gelesen, und auch die Maschine führe alles.
+            recorder.note_missing_end()
+            return
         absent = _MISSING_TOOL.search(text)
         if absent is not None:
-            raise _MissingToolError(_explained(text), UsedTool(int(absent[1]), recorder.line))
+            number, line = int(absent[1]), recorder.line
+            if self._text.has_calls:
+                wanted = (tool.line for tool in self._text.tools() if tool.number == number)
+                line = next(wanted, line)
+            raise _MissingToolError(_explained(text), UsedTool(number, line))
         if _UNKNOWN_WAS_READ in text:
             raise _UnknownValueError(_explained(text), line=recorder.line)
-        raise PreviewError(_explained(text), line=recorder.line)
+        raise _InterpreterError(_explained(text), line=recorder.line)
 
 
 def _without_earlier_values(parameters: bytes) -> bytes:
@@ -351,18 +406,14 @@ def _explained(text: str) -> str:
 
 def _start_codes(start: StartState) -> list[str]:
     """Bringe den Interpreter in den Zustand, in dem das Programm auf der Maschine begänne."""
-    if start.wcs not in COORDINATE_SYSTEMS:
-        raise PreviewError("Das Nullpunktsystem ist unbekannt.", reason="invalid_params")
-    offset = " ".join(
-        f"{axis}{value:.6f}" for axis, value in zip("XYZ", start.tool_offset_mm, strict=True)
-    )
     place = " ".join(
         f"{axis}{value:.6f}" for axis, value in zip("XYZ", start.position_mm, strict=True)
     )
     return [
-        PROGRAM_START_CODES,
-        start.wcs.upper(),
-        f"G43.1 {offset}" if any(start.tool_offset_mm) else "G49",
+        # SAFETY: The very lines that the machine process gives LinuxCNC before every start. The
+        # parameter file may say something else: „#5221=77“ typed by hand moved the preview by
+        # 77 mm and the machine not at all.
+        *start.offsets.lines_to_restore(PROGRAM_START_CODES),
         # SAFETY: Without its place a program that begins with a relative move, or leaves out an
         # axis, would seem to go somewhere else.
         f"G53 G0 {place}",

@@ -210,7 +210,7 @@ class ProgramRunner:
                 self._unsafe,
                 self._profile.axes,
                 basis.tools,
-                basis.start.wcs,
+                basis.start.offsets.wcs,
                 self._machine.last_wcs,
             ),
             origin=basis.origin,

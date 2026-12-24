@@ -121,6 +121,7 @@ class ProgramRun:
         self.travelled_mm = 0.0
         self._position: tuple[float, ...] | None = None
         self._interrupted: Literal["aborted", "failed"] | None = None
+        self._complete = False
 
     def observe(self, observation: Observation, position: Sequence[float]) -> None:
         """Merke dir Zeile und Weg, solange es sie gibt, und bemerke eine Maschine ohne Strom."""
@@ -135,7 +136,12 @@ class ProgramRun:
 
     def interrupt(self, why: Literal["aborted", "failed"]) -> None:
         """Halte fest, warum das Programm nicht regulär endet. Der erste Grund zählt."""
-        self._interrupted = self._interrupted or why
+        if not self._complete:
+            self._interrupted = self._interrupted or why
+
+    def complete(self) -> None:
+        """Es steht alles, und nichts steht mehr aus. Ab jetzt ändert sich das Ergebnis nicht."""
+        self._complete = True
 
     @property
     def outcome(self) -> ProgramOutcome:

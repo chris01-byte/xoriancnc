@@ -109,6 +109,7 @@ def test_connects_commands_and_ends_in_order(stage: Stage) -> None:
     ]
     assert control.failure is None
     assert control.status is None
+    assert control.last_status is not None  # Daraus liest der Service, welche Nullpunkte galten.
     with pytest.raises(ControlUnavailableError):
         control.request("machine.enable", {})
 

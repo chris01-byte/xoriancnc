@@ -332,6 +332,10 @@
           "$ref": "common.schema.json#/$defs/position",
           "description": "Wirksame Werkzeugkorrektur aller Achsen in mm."
         },
+        "offsets": {
+          "$ref": "#/$defs/offsets",
+          "description": "Versätze, mit denen die nächste Bewegung rechnet. Zwischen Abbruch und Abgleich sind es die von vor dem Abbruch, auch wenn LinuxCNC gerade andere nennt. Damit beginnt die Startprüfung, und so sichert der Service die Nullpunkte."
+        },
         "revision": {
           "$ref": "#/$defs/revision",
           "description": "Zählt jedes Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann. Eine Startprüfung gilt nur für den Stand, bei dem sie begann."
@@ -379,10 +383,28 @@
       },
       "required": [
         "machine_state", "mode", "homed", "position", "commanded_position", "active_wcs", "origin",
-        "tool_offset", "revision",
+        "tool_offset", "offsets", "revision",
         "tool", "overrides", "spindle", "program", "tool_change", "active_gcodes", "active_mcodes",
         "feed_rate_set"
       ],
+      "additionalProperties": false
+    },
+    "offsets": {
+      "type": "object",
+      "properties": {
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "origin": {
+          "$ref": "common.schema.json#/$defs/position",
+          "description": "Nullpunkt dieses Systems, ohne G92."
+        },
+        "rotation_deg": { "type": "number" },
+        "g92": {
+          "$ref": "common.schema.json#/$defs/position",
+          "description": "Verschiebung durch G92 oder G52, überall 0, wenn keine gilt."
+        },
+        "tool": { "$ref": "common.schema.json#/$defs/position" }
+      },
+      "required": ["wcs", "origin", "rotation_deg", "g92", "tool"],
       "additionalProperties": false
     },
     "event": {

@@ -14,6 +14,7 @@ from api.schemas import ApiSchemaValidator
 from config.profile import MachineProfile, load_profile
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
+from core.machine.offsets import Offsets
 from core.preview.job import (
     DOCUMENT_FILE,
     ROUTE_FILE,
@@ -29,6 +30,7 @@ from core.program_runner import MachineBasis
 from core.program_store import ProgramStore
 from core.run_copy import RunCopies
 from core.state_machine import (
+    COORDINATE_SYSTEMS,
     KEEPS_THE_CHECK_VALID,
     Activity,
     AxisName,
@@ -170,6 +172,7 @@ class FakeMachineControl:
             "commanded_position": dict(self.positions),
             "origin": {"position": self.origin, "rotation_deg": 0.0, "g92_active": False},
             "tool_offset": {"x": 0.0, "y": 0.0, "z": self.tool_length_mm},
+            "offsets": self.offsets.as_document(),
             "tool_change": self.tool_change,
             "revision": self.revision,
         }
@@ -185,6 +188,15 @@ class FakeMachineControl:
         )
         return machine
 
+    @property
+    def offsets(self) -> Offsets:
+        """Die Versätze, mit denen die nächste Bewegung rechnet."""
+        return Offsets(
+            COORDINATE_SYSTEMS.index(self.active_wcs) + 1,
+            (self.origin["x"], self.origin["y"], self.origin["z"]),
+            tool=(0.0, 0.0, self.tool_length_mm),
+        )
+
     def remember_wcs(self, wcs: str) -> None:
         self.last_wcs = wcs
 
@@ -196,9 +208,8 @@ class FakeMachineControl:
             program_path=cast(str | None, self.program["path"]),
             start=StartState(
                 (x, y, z),
-                self.active_wcs,
+                self.offsets,
                 self.tool_number,
-                (0.0, 0.0, self.tool_length_mm),
                 next((tool for tool in self.tools.tools if tool.number == self.tool_number), None),
             ),
             origin=Origin(self.active_wcs, dict(self.origin), 0.0, False, None),

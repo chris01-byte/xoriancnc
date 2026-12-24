@@ -61,7 +61,9 @@ COORDINATE_SYSTEMS = ("g54", "g55", "g56", "g57", "g58", "g59", "g59.1", "g59.2"
 # line or a stopped program, would move the axes somewhere else than the preview shows (B-67).
 # G43 is not among them: Without its length the tool would go too deep. The preview shows the path
 # of its tip in either case.
-PROGRAM_START_CODES = "G8 G17 G21 G40 G64 G80 G90 G91.1 G94 G97 G98"
+# G64 without P would let LinuxCNC cut every corner as far as it likes, 1.5 mm at 3000 mm/min. The
+# preview shows sharp ones. Q0: With a tolerance here it also replaces whole arcs by straight moves.
+PROGRAM_START_CODES = "G8 G17 G21 G40 G64 P0.05 Q0 G80 G90 G91.1 G94 G97 G98"
 # LinuxCNC überspringt Sätze mit einem Schrägstrich am Anfang, die Vorschau ebenso.
 SKIPS_OPTIONAL_BLOCKS = True
 

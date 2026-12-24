@@ -10,8 +10,8 @@ import hashlib
 import os
 import re
 import shutil
+import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cached_property
@@ -23,7 +23,13 @@ from core.errors import CommandRejectedError
 SourceState = Literal["unchanged", "changed", "deleted"]
 
 _FOLDER = "programs"
-_background = ThreadPoolExecutor(max_workers=1, thread_name_prefix="source")
+
+
+def _in_a_thread(look: Callable[[], None]) -> None:
+    # Hängt die Platte, soll der Service trotzdem enden können.
+    threading.Thread(target=look, name="source", daemon=True).start()
+
+
 _BLANK_LINES_BEFORE_PERCENT: Final = re.compile(rb"((?:[^\S\n]*\n)+)([^\S\n]*%[^\S\n]*)(?=\n|\Z)")
 
 
@@ -105,7 +111,7 @@ class SourceWatch:
         copy: RunCopy,
         clock: Callable[[], float],
         every_seconds: float = 1.0,
-        in_background: Callable[[Callable[[], None]], object] = _background.submit,
+        in_background: Callable[[Callable[[], None]], object] = _in_a_thread,
     ) -> None:
         self._copy = copy
         self._clock = clock

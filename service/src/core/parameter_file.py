@@ -6,9 +6,15 @@ Werkzeugwechsel und wartet jedes Mal, bis sie auf der Platte ist (``fdatasync`` 
 0,3 s schaltet dann die Freigabekette ab, und das Werkstück ist verloren (ADR-0024).
 
 Im Speicher kostet das Schreiben nichts. Auf die Platte bringt die Datei der Service, auf den
-niemand wartet. Daneben merkt er sich, mit welchem Nullpunktsystem zuletzt gearbeitet wurde:
-LinuxCNC selbst weiß nach ``M2`` nur noch von G54. Verlauf, Rücknahme und Rückfrage nach einem
-Absturz kommen mit LP-10.
+niemand wartet.
+
+SAFETY: Nach einem Abbruch schreibt LinuxCNC hinein, was es schon gelesen hatte. Ein nie erreichtes
+``G92`` wäre sonst nach Not-Aus und Ausschalten des Rechners für immer der Nullpunkt. Auf die Platte
+kommt deshalb, was laut Maschinenprozess gilt.
+
+Daneben merkt sich der Service, mit welchem Nullpunktsystem zuletzt gearbeitet wurde: LinuxCNC
+selbst weiß nach ``M2`` nur noch von G54. Verlauf, Rücknahme und Rückfrage nach einem Absturz kommen
+mit LP-10.
 """
 
 from __future__ import annotations
@@ -20,10 +26,12 @@ import re
 import shutil
 import stat
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 from core.errors import SimulatorRuntimeError
+from core.machine.offsets import Offsets
 from core.operation_log import LOGGER_NAME, FaultLog
 from core.state_machine import COORDINATE_SYSTEMS
 
@@ -37,6 +45,8 @@ _SAVE_EVERY_SECONDS = 0.25
 _PARAMETER = re.compile(rb"^(\d+)\s+(\S+)", re.MULTILINE)
 _ACTIVE_SYSTEM = 5220
 _G92 = "g92"
+# LinuxCNC schreibt sechs Stellen. Was näher beieinander liegt, ist gerundet.
+_ROUNDING = 2e-6
 # LinuxCNC schreibt seine Parameter der Reihe nach. Fehlt der letzte, passte die Datei nicht mehr in
 # den Speicher. Es bemerkt das selbst nicht und legt auch eine leere an.
 _LAST_ALWAYS_WRITTEN = 5390
@@ -56,8 +66,15 @@ class ParametersLostError(SimulatorRuntimeError):
 class ParameterFile:
     """Hält die Datei, die LinuxCNC benutzt, und sichert jede Änderung nach ``stored``."""
 
-    def __init__(self, stored: Path, memory: Path = _MEMORY) -> None:
+    def __init__(
+        self,
+        stored: Path,
+        memory: Path = _MEMORY,
+        offsets: Callable[[], Offsets | None] = lambda: None,
+    ) -> None:
+        """``offsets`` nennt, was gilt, auch noch nach dem Ende von LinuxCNC."""
         self._stored = stored
+        self._offsets = offsets
         owner = hashlib.sha256(os.fsencode(stored)).hexdigest()[:16]
         self._directory = memory / f"xoriancnc-{os.getuid()}-{owner}"
         self._saved: bytes | None = None
@@ -81,6 +98,14 @@ class ParameterFile:
         return self._directory / self._stored.name
 
     @property
+    def _valid(self) -> Path:
+        """Dieselbe Datei mit den Nullpunkten, die gelten. Auch sie liegt im Speicher.
+
+        Stirbt der Service im Lauf, schreibt LinuxCNC beim Beenden noch einmal seinen eigenen Stand.
+        """
+        return self._directory / f"{self._stored.name}.valid"
+
+    @property
     def version(self) -> int:
         """Zählt Änderungen, die eine Bahn verschieben können. Hinkt höchstens 0,25 s nach."""
         with self._watching:
@@ -97,6 +122,7 @@ class ParameterFile:
                 content = path.read_bytes()
             except FileNotFoundError:
                 continue
+            content = self._corrected(content)
             self._notice(content)
             return content
         return b""
@@ -146,7 +172,7 @@ class ParameterFile:
             self._stopping.set()
             self._thread.join()
             self._thread = None
-            if self._save() and self._directory != self._stored.parent:
+            if self._save(last=True) and self._directory != self._stored.parent:
                 shutil.rmtree(self._directory, ignore_errors=True)
 
     def _fill_memory(self) -> None:
@@ -158,7 +184,9 @@ class ParameterFile:
             raise PermissionError(f"{self._directory} gehört jemand anderem")
         # Kam der vorige Service nicht mehr zum Sichern, liegt hier noch eine Datei, und sie ist die
         # neuere. Unvollständig oder gar nicht da, zählt die von der Platte.
-        if not self._is_usable(self.path) and self._stored.exists():
+        if self._is_usable(self._valid):
+            shutil.copyfile(self._valid, self.path)
+        elif self._stored.exists():
             shutil.copyfile(self._stored, self.path)
         self._save()
 
@@ -170,13 +198,16 @@ class ParameterFile:
         while not self._stopping.wait(_SAVE_EVERY_SECONDS):
             self._save()
 
-    def _save(self) -> bool:
+    def _save(self, *, last: bool = False) -> bool:
         """Sichere die Arbeitskopie, falls sie neu ist. Melde, ob die Platte auf dem Stand ist."""
         try:
-            content = self.path.read_bytes()
+            content = self._corrected(self.path.read_bytes())
             self._notice(content)
-            # Ohne Arbeitskopie schreibt LinuxCNC selbst auf die Platte.
-            if self._directory != self._stored.parent and content != self._saved:
+            # Ohne Arbeitskopie schreibt LinuxCNC selbst auf die Platte, solange es läuft.
+            has_copy = self._directory != self._stored.parent
+            if content != self._saved and (has_copy or last):
+                if has_copy:
+                    _replace(self._valid, content)
                 _write(self._stored, content)
                 self._saved = content
             wcs = self.last_wcs
@@ -189,6 +220,29 @@ class ParameterFile:
             self._faults.report("Die Nullpunkte ließen sich nicht sichern", error)
             return False
         return True
+
+    def _corrected(self, content: bytes) -> bytes:
+        """Setze das aktive Nullpunktsystem und G92 ein, die laut Maschinenprozess gelten."""
+        offsets = self._offsets()
+        if offsets is None:
+            return content
+        origin, shift = _ORIGINS[offsets.wcs], _ORIGINS[_G92]
+        wanted: dict[int, float] = {
+            _ACTIVE_SYSTEM: offsets.system,
+            **dict(zip(origin, offsets.origin, strict=False)),
+            origin[-1]: offsets.rotation_deg,
+            shift[0]: float(any(offsets.g92)),
+        }
+        if any(offsets.g92):
+            wanted |= zip(shift[1:], offsets.g92, strict=False)
+
+        def correct(line: re.Match[bytes]) -> bytes:
+            value = wanted.get(int(line[1]))
+            if value is None or abs(float(line[2]) - value) < _ROUNDING:
+                return line[0]
+            return b"%s\t%.6f" % (line[1], value)
+
+        return _PARAMETER.sub(correct, content)
 
     def _recall_wcs(self) -> None:
         try:
@@ -223,11 +277,16 @@ def _parameters_in(content: bytes) -> dict[int, bytes]:
 
 def _write(path: Path, content: bytes) -> None:
     """Ersetze eine Datei auf der Platte, ohne dass je eine halbe zu sehen ist."""
-    temporary = path.with_suffix(".saving")
+    _replace(path, content, wait_for_the_disk=True)
+
+
+def _replace(path: Path, content: bytes, *, wait_for_the_disk: bool = False) -> None:
+    temporary = path.with_name(f"{path.name}.saving")
     with temporary.open("wb") as file:
         file.write(content)
-        file.flush()
-        os.fsync(file.fileno())
+        if wait_for_the_disk:
+            file.flush()
+            os.fsync(file.fileno())
     temporary.replace(path)
 
 
@@ -238,4 +297,5 @@ _ORIGINS = {
         for place, wcs in enumerate(COORDINATE_SYSTEMS)
     },
 }
-"""Zu jedem Nullpunkt die Parameter, die ihn beschreiben."""
+"""Zu jedem Nullpunkt die Parameter, die ihn beschreiben: neun Achsen, am Ende die Drehung. Bei G92
+steht zuerst, ob es gilt, und dann kommen die Achsen."""
