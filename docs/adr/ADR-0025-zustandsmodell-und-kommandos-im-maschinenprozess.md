@@ -3,8 +3,8 @@
 - Status: angenommen
 - Datum: 2026-12-23
 - Beziehungen: ergänzt ADR-0023 und ADR-0024, löst ADR-0011 ab, ändert ADR-0010.
-  Behebt B-03, B-07, B-11, B-12, B-14, B-20, B-25, B-27, B-28, B-66 und B-81. Probelauf und
-  Antasten in ihrer alten Form entfallen, damit auch B-18 und B-22
+  Behebt B-03, B-07, B-11, B-12, B-14, B-20, B-25, B-27, B-28, B-66, B-81, B-90 und B-91.
+  Probelauf und Antasten in ihrer alten Form entfallen, damit auch B-18 und B-22
 
 ## Kontext
 
@@ -112,15 +112,23 @@ danach wieder vor: Nullpunkt mit Drehung, `G52` oder `G92`, Werkzeuglänge und d
 G-Codes. Jeder Wert steht ausdrücklich da, denn auch was der Interpreter gespeichert hat,
 kann aus einer nie erreichten Zeile stammen. Das geschieht nach jedem Programm, jedem
 Abbruch, jeder Referenzfahrt und jedem Einschalten, und noch einmal vor jedem Start. Danach
-vergleicht er. Weicht etwas ab, fährt weder ein Programm noch eine MDI-Zeile.
+vergleicht er. Weicht etwas ab, fährt weder ein Programm noch eine MDI-Zeile. Unterbricht ein
+Stopp den Abgleich, bleibt gemerkt, was gilt. Ein Programm, das nie losgefahren ist,
+hinterlässt nichts, weder Einheit noch Nullpunktsystem.
 
 Danach gelten die modalen G-Codes des Programmanfangs, also Millimeter und absolute Maße.
 Auch ein getipptes `G20` endet mit dem nächsten Programm. Nach dem Stopp einer MDI-Zeile
 bleiben dagegen die, die der Bediener getippt hat.
 
 Ein `G10` für ein anderes als das aktive Nullpunktsystem bleibt gespeichert, auch wenn das
-Programm es noch nicht erreicht hatte. Bevor ein Programm dieses System benutzt, rechnet die
-Startprüfung mit dem neuen Wert.
+Programm es noch nicht erreicht hatte, ebenso ein `G28.1` oder `G30.1` und der Wert, den
+`G92.3` zurückholt. Die Startprüfung rechnet mit dem neuen Wert.
+
+**So kommen die Nullpunkte auch auf die Platte.** LinuxCNC schreibt nach einem Abbruch hinein,
+was es schon gelesen hatte. Wer nach einem Not-Aus den Rechner ausschaltete, hatte am nächsten
+Morgen einen Nullpunkt aus einer nie erreichten Zeile, im Versuch 60 mm daneben (B-90). Der
+Maschinenprozess meldet deshalb, welche Versätze gelten, und der Service setzt sie beim Sichern
+ein. Stirbt der Service im Lauf, beginnt der nächste mit dem zuletzt gesicherten Stand.
 
 ### Der geprüfte Bereich gilt auch im Lauf
 
@@ -134,11 +142,18 @@ Bediener hat das vorher bestätigt.
 
 ### Programmanfang
 
-Vorschau und Programm beginnen im selben Zustand: `G8 G17 G21 G40 G64 G80 G90 G91.1 G94 G97
-G98`. Der Maschinenprozess stellt ihn vor jedem Start her. Sonst führe ein liegen
+Vorschau und Programm beginnen im selben Zustand: `G8 G17 G21 G40 G64 P0.05 Q0 G80 G90 G91.1
+G94 G97 G98`. Der Maschinenprozess stellt ihn vor jedem Start her. Sonst führe ein liegen
 gebliebenes `G91` oder `G20` die Achsen woandershin, als die Vorschau zeigt. Sätze mit einem
 Schrägstrich am Anfang überspringen beide. Nullpunktsystem und Längenkorrektur (`G43`)
 bleiben, wie der Bediener sie gewählt hat.
+
+**Ecken fährt die Maschine auf 0,05 mm genau, wenn das Programm nichts anderes verlangt.**
+`G64` ohne `P`, die Vorgabe von LinuxCNC, rundet jede Ecke, so weit es will: gemessen 0,65 mm
+bei 1000 mm/min und 1,5 mm bei 3000 mm/min, und eine V-Nut blieb 0,55 mm zu flach. Die Vorschau
+zeigte scharfe Ecken (B-91). Der Preis ist Zeit: An Ecken bremst die Maschine jetzt. Nennt ein
+Programm selbst `G64` oder `G61`, gilt das. `Q0` hält LinuxCNC davon ab, Bögen durch Geraden zu
+ersetzen.
 
 ### Werkzeugwechsel
 

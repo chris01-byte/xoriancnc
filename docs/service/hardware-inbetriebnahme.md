@@ -88,6 +88,11 @@ Bisher nur im Simulator geprüft. Ohne Rohteil und mit einem kurzen, bekannten W
    Startdialog nicht verlassen.
 8. An Restzeit und Fortschritt ablesen, ob die Beschleunigungen im Profil stimmen. Liegt die
    Restzeit weit daneben, passen sie nicht zur Maschine.
+9. Ein Programm starten, in dem nach einer langen Bewegung `G92 X0 Y0` steht. Während dieser
+   Bewegung den Not-Aus drücken, den Service beenden und den Rechner neu starten. Der Nullpunkt
+   muss derselbe sein wie vor dem Programm.
+10. Eine Ecke aus zwei langen Wegen mit 3000 mm/min in ein Reststück fräsen. Sie muss auf 0,05 mm
+    scharf sein. Ist sie runder, folgt die Achse ihrem Sollweg nicht.
 
 ## Taster und Messtaster
 

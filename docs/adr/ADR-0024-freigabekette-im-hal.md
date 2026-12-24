@@ -59,7 +59,7 @@ Der Status zeigt die Kette im Feld `release`. Es ist reine Anzeige.
   MDI-Zeile, jedem Stopp und jedem Werkzeugwechsel und wartete, bis sie dort war. Auf einem
   Rechner mit träger Platte dauerte das 0,4 s, und die Kette schaltete ab. Die Datei liegt
   deshalb im Speicher (`/dev/shm`), der Service sichert jede Änderung binnen 0,3 s auf die
-  Platte (`core/parameter_file.py`).
+  Platte (`core/parameter_file.py`), mit den Nullpunkten, die gelten (ADR-0025).
 - Beim Abschalten endet die Schrittausgabe ohne Rampe. Deshalb bremst die erste
   Stufe vorher. Nach einem Auslösen trotzdem neu referenzieren.
 - **Die Referenzfahrt hat keine erste Stufe**, LinuxCNC bietet dafür keinen Eingang.

@@ -98,6 +98,11 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Diese Zeile ist gesperrt | Das Programm schreibt Dateien oder führt Befehle des Rechners aus. Zeile entfernen |
 | M61, M99, M100 bis M199, M6 ohne T, G10 L0, ein berechneter Befehl | Damit fährt die Maschine etwas anderes als die Vorschau, oder sie bricht mitten im Programm ab. Zeile ändern |
 | Eine Bewegung im selben Satz wie M6 oder M66 führt LinuxCNC nicht aus | Den Satz teilen: erst der Wechsel, in der nächsten Zeile die Bewegung |
+| M98 mit L zählt LinuxCNC nach einem Stopp falsch weiter | `o100 repeat [5]`, Aufruf ohne L, `o100 endrepeat` |
+| Splines fährt LinuxCNC anders als programmiert | Im CAM Bögen oder kurze Geraden ausgeben lassen |
+| Bei G64 mit P lässt LinuxCNC volle Umdrehungen aus | Jede Umdrehung als eigenen Bogen schreiben |
+| Diesen vollen Kreis lässt LinuxCNC je nach Rundung aus | Den Kreis als zwei Halbkreise schreiben. Im CAM: Bögen bis höchstens 180° |
+| Hier endet die Datei ohne M2, M30 oder % | `M2` anhängen |
 | Werkzeug T… hat … die Länge 0 | Länge messen und eintragen. Bestätigen nur, wenn der Nullpunkt mit diesem Werkzeug gesetzt ist |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. In MDI mit `M61 Q…` nennen, neu prüfen |
 | Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen, im Programm fehlt ein `G43`. Oder hinter `G43` steht das `H` eines anderen |
@@ -115,8 +120,12 @@ mit den Zahlen aus Tabelle und Nullpunkt. Sind die falsch, ist es auch ihr Ergeb
 etwas anderes als geprüft und wurde angehalten. Das darf nie vorkommen. Das Programm und das
 Protokoll sichern und den Fehler melden.
 
+**Ecken fährt die Maschine auf 0,05 mm genau** und bremst dafür. Wer mehr Tempo braucht, schreibt
+`G64 P…` mit einer größeren Bahntoleranz ins Programm. `G64` ohne `P` rundet jede Ecke, so weit
+LinuxCNC will, bei 3000 mm/min um 1,5 mm, und die Vorschau zeigt das nicht.
+
 Fortschritt und Restzeit kommen aus der Vorschau. Im Simulator war die Zeit meist 5 bis 20 %
-zu kurz, bei Splines und Gewinden mit `G33` viel zu lang. Werkzeugwechsel zählen nicht mit.
+zu kurz, bei Gewinden mit `G33` viel zu lang. Werkzeugwechsel zählen nicht mit.
 Ein endloses Programm hat keinen Fortschritt.
 
 ## Wenn die Steuerung nicht startet
@@ -221,6 +230,16 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   auf den nächsten warten (B-86).
 - **Mit einer Leerzeile vor dem ersten `%` zählt LinuxCNC die Zeilen erst ab dort.** Die
   Laufkopie rückt es deshalb in Zeile 1.
+- **Nach einem Abbruch steht in der Parameterdatei, was LinuxCNC vorausgelesen hatte** (B-90).
+  Welche Versätze gelten, sagt der Maschinenprozess mit `machine.offsets`.
+- **Diese Werte überleben auch das Programmende:** der Zähler von `M98 … L` (B-87), Punkte eines
+  `G5.2` ohne `G5.3` (B-89), `#<_value>`, `#<_rpm>`, der Stand von `M70` und jeder Parameter. `F`
+  dagegen gilt im nächsten Programm nicht mehr.
+- **`G64 P` ersetzt Bögen durch Geraden**, wenn die letzte Umdrehung kurz ist (B-88). `Q0`
+  schaltet das ab.
+- **Der Bahnplaner trifft das Ende eines Halbkreises nicht genau** (B-92). Er bestimmt den Winkel
+  mit `acos`, und der ist nahe 180° nur auf 4e-8 rad genau. Nach einer Geraden stimmt die Lage
+  wieder. `tests/planner_double.py` rechnet es auf jede Stelle genauso.
 - **`stat.tool_table` ist die Tabelle, mit der LinuxCNC rechnet.** In der Datei rundet es auf
   sechs Stellen. Beim Laden steht dort für Augenblicke überall 0. Gelesen wird sie deshalb nur
   in Ruhe.
