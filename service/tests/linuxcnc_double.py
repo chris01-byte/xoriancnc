@@ -127,6 +127,19 @@ class Joint:
         return self.travel.speed if self.travel.target >= self.position else -self.travel.speed
 
 
+_MODE_GROUPS = {
+    3: (170, 180, 190),
+    5: (200, 210),
+    6: (900, 910),
+    7: (930, 940, 950),
+    10: (980, 990),
+    11: (610, 611, 640),
+    14: (901, 911),
+    15: (70, 80),
+}
+_START_MODES = {3: 170, 5: 210, 6: 900, 7: 940, 10: 980, 11: 640, 14: 911, 15: 80}
+
+
 @dataclass
 class Interpreter:
     """Womit die nächste Zeile rechnet. Der Status nennt, was zuletzt ausgeführt wurde."""
@@ -135,9 +148,18 @@ class Interpreter:
     origins: dict[int, list[float]] = field(
         default_factory=lambda: {index: [0.0] * 9 for index in range(1, 10)}
     )
+    rotation: float = 0.0
     tool_offset: tuple[float, ...] = (0.0,) * 9
     g92: tuple[float, ...] = (0.0,) * 9
-    inches: bool = False
+    modes: dict[int, int] = field(default_factory=lambda: dict(_START_MODES))
+    """Betriebsart nach ihrer Stelle in ``stat.gcodes``."""
+
+    def set_mode(self, word: str) -> None:
+        """Verstehe etwa ``G91``. Andere Wörter ändern hier nichts."""
+        code = round(float(word[1:]) * 10) if re.fullmatch(r"G[\d.]+", word) else None
+        for index, group in _MODE_GROUPS.items():
+            if code in group:
+                self.modes[index] = code
 
 
 @dataclass(frozen=True)
@@ -168,6 +190,7 @@ class LinuxCncDouble:
 
     def __init__(self, clock: Callable[[], float]) -> None:
         self._clock = clock
+        self.rotation_xy = 0.0
         self._updated_at = clock()
         self.calls: list[tuple[object, ...]] = []
         self.ignored: set[str] = set()
@@ -294,12 +317,16 @@ class LinuxCncDouble:
 
     @property
     def gcodes(self) -> tuple[int, ...]:
-        """Die nennt LinuxCNC nach dem Interpreter, nicht nach dem Status."""
-        system = (540, 550, 560, 570, 580, 590, 591, 592, 593)[self.interpreter.system - 1]
-        return (0, 0, system, 200 if self.interpreter.inches else 210, -1)
+        """Die nennt LinuxCNC im Stillstand nach dem Interpreter, nicht nach dem Status."""
+        codes = [self.interpreter_line, 800, *(-1,) * 15]
+        for index, code in self.interpreter.modes.items():
+            codes[index] = code
+        codes[8] = (540, 550, 560, 570, 580, 590, 591, 592, 593)[self.interpreter.system - 1]
+        return tuple(codes)
 
+    interpreter_line = 200
+    """Zeile 200, damit niemand sie mit G20 verwechselt."""
     dtg = (0.0,) * 9
-    rotation_xy = 0.0
     tool_in_spindle = 0
     mcodes = (0, 5, -1)
     settings = (0.0, 600.0, 0.0)
@@ -455,7 +482,7 @@ class LinuxCncDouble:
 
     def abort_everything(self) -> None:
         now = self._clock()
-        if self.task_mode == self.MODE_AUTO:
+        if self.task_mode != self.MODE_MANUAL:
             self.read_ahead(self.interpreter)
         for index, axis in enumerate(self.axes):
             if axis.homing:
@@ -605,7 +632,7 @@ class CommandDouble:
             changed = ToolEntry(int(match[1]), float(match[2]))
             others = [tool for tool in machine.tool_table[1:] if tool.id != changed.id]
             machine.tool_table = (machine.tool_table[0], *others, changed)
-        elif re.search(r"\bG(?:49|43\.1|92\.[23]|10 L2 |2[01]\b)", line):
+        elif re.search(r"\bG(?:40|49|43\.1|52|92\.2|10 L2 |[29][01]\b)", line):
             self._set_offsets(line)
         elif match := re.fullmatch(r"T(\d+) M6", line):
             machine.requested_tool = int(match[1])
@@ -632,22 +659,21 @@ class CommandDouble:
         """Verstehe die Zeilen, die nur Versätze setzen. Erst danach nennt sie auch der Status."""
         machine, interpreter = self.machine, self.machine.interpreter
         words = line.split()
-        if "G20" in words or "G21" in words:
-            interpreter.inches = "G20" in words
+        values = dict(re.findall(r"\b([XYZR])(-?[\d.]+)", line))
+        vector = (*(float(values.get(axis, 0)) for axis in "XYZ"), *(0.0,) * 6)
         for word in words:
+            interpreter.set_mode(word)
             if match := re.fullmatch(r"G5([4-9])", word):
                 self._select_system(int(match[1]) - 3)
         if "L2" in words and f"P{interpreter.system}" in words:
-            machine.g5x_index = interpreter.system
-            machine.g5x_offset = tuple(interpreter.origins[interpreter.system])
+            interpreter.origins[interpreter.system] = list(vector)
+            interpreter.rotation = float(values["R"])
+            machine.g5x_index, machine.g5x_offset = interpreter.system, vector
+            machine.rotation_xy = interpreter.rotation
         if "G49" in words or "G43.1" in words:
-            values = dict(re.findall(r"\b([XYZ])(-?[\d.]+)", line))
-            interpreter.tool_offset = (*(float(values.get(axis, 0)) for axis in "XYZ"), *(0.0,) * 6)
-            machine.tool_offset = interpreter.tool_offset
-        if "G92.2" in words:
-            interpreter.g92 = (0.0,) * 9
-        if "G92.2" in words or "G92.3" in words:
-            machine.g92_offset = interpreter.g92
+            interpreter.tool_offset = machine.tool_offset = vector
+        if "G92.2" in words or "G52" in words:
+            interpreter.g92 = machine.g92_offset = vector
 
     def _do_auto(self, how: int, *_line: int) -> None:
         machine = self.machine

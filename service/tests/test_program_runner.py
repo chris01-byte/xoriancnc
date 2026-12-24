@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -63,6 +64,13 @@ class Shop:
         assert isinstance(program, dict)
         return program
 
+    def source_becomes(self, state: str) -> None:
+        """Nach der gespeicherten Datei sieht der Service nebenher."""
+        deadline = time.monotonic() + 5.0
+        while self.program["source"] != state:
+            assert time.monotonic() < deadline, self.program["source"]
+            time.sleep(0.01)
+
     @property
     def revision(self) -> object:
         self.service.drain_events()
@@ -117,13 +125,36 @@ def test_the_status_describes_the_loaded_version(shop: Shop) -> None:
 
     shop.store.put("part.ngc", "M2\n")
     shop.service.programs.source_changed("part.ngc")
-    changed = shop.program
-    assert changed["source"] == "changed"
-    assert changed["checksum"] == loaded["checksum"]
+    shop.source_becomes("changed")
+    assert shop.program["checksum"] == loaded["checksum"]
 
     shop.store.delete("part.ngc")
     shop.service.programs.source_changed("part.ngc")
-    assert shop.program["source"] == "deleted"
+    shop.source_becomes("deleted")
+
+
+def test_a_slow_disk_does_not_make_a_command_late(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Der Maschinenprozess verwirft, was über 0,5 s unterwegs war. Brauchte schon das Lesen so
+    lang, ließ sich gar kein Programm mehr laden."""
+    read = shop.store.read
+
+    def slowly(name: str) -> str:
+        time.sleep(0.2)
+        return read(name)
+
+    monkeypatch.setattr(shop.store, "read", slowly)
+    arrived_at = time.monotonic() - 0.1
+    command = {"v": 1, "type": "command", "id": "load", "action": "program.load"}
+
+    response = asyncio.run(
+        shop.service.execute({**command, "params": {"name": "part.ngc"}}, "ui", arrived_at)
+    )
+
+    assert response["status"] == "accepted"
+    (sent_at,) = shop.control.sent_at
+    assert sent_at is not None and arrived_at + 0.2 <= sent_at <= time.monotonic() - 0.09
 
 
 def test_a_load_whose_answer_got_lost_is_not_startable(shop: Shop) -> None:

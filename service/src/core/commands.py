@@ -11,6 +11,7 @@ import asyncio
 import logging
 import math
 import re
+import time
 import uuid
 from collections import deque
 from collections.abc import Mapping, Sequence
@@ -26,7 +27,7 @@ from core.machine.control import Answer, ControlFailure, ControlUnavailableError
 from core.operation_log import FaultLog
 from core.parameter_file import ParametersLostError
 from core.preview.service import PreviewService
-from core.program_runner import ProgramMachine, ProgramRunner
+from core.program_runner import ProgramMachine, ProgramRunner, without_own_delay
 from core.program_store import ProgramStore, ProgramStoreError
 from core.run_copy import RunCopies
 from core.state_machine import (
@@ -272,6 +273,7 @@ class MachineCommandService:
             # SAFETY: Both would write the one file LinuxCNC reads. The refused table could win.
             raise CommandRejectedError("busy")
         async with self._replacing_tool_table:
+            began_at = time.monotonic()
             store = self._required_tool_table_store()
             candidate = _checked_tool_table(store, tools)
             try:
@@ -279,6 +281,7 @@ class MachineCommandService:
                 # table, LinuxCNC never gets it.
                 staged = await asyncio.to_thread(store.stage, candidate)
                 try:
+                    sent_at = without_own_delay(sent_at, began_at)
                     await self._put_tools_in_force(candidate, staged, sent_at)
                 finally:
                     await asyncio.to_thread(staged.discard)

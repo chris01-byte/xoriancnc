@@ -5,7 +5,7 @@ auf wie ``gcodemodule.cc``, in Zoll und mit denselben Eigenheiten. Alles andere 
 Grenzen, Dateien.
 
 Was er sonst noch kann, sind die Unfälle, die der Service überstehen muss: ``CRASH``, ``HANG``,
-``EAT`` und ``EXIT``.
+``NAP``, ``EAT`` und ``EXIT``.
 """
 
 from __future__ import annotations
@@ -111,6 +111,8 @@ class FakeGcode:
                 sys.exit(1)
             elif line == "HANG":
                 time.sleep(60)
+            elif line == "NAP":
+                time.sleep(0.3)
             elif line == "EAT":
                 bytearray(2 * 1024**3)
             elif not self._block(canon, line, words):

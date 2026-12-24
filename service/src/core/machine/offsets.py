@@ -1,4 +1,4 @@
-"""Was zwischen Programm und Achsen liegt: Nullpunkt, Drehung, G92 und Werkzeuglänge.
+"""Was zwischen Programm und Achsen liegt: Nullpunkt, Drehung, G92, Werkzeuglänge, Betriebsarten.
 
 LinuxCNC führt das doppelt. Der Status nennt, was gilt. Der Interpreter rechnet jede neue Zeile mit
 seinem eigenen Stand, und der eilt der Bewegung weit voraus. Nach einem Abbruch können beide
@@ -11,13 +11,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from core.state_machine import COORDINATE_SYSTEMS
+from core.machine.readings import g_code_name
+from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES
 
 # So viel darf durch Rundung verloren gehen.
 _SAME_MM = 1e-4
-# So zählt LinuxCNC aktive G-Codes, in Zehnteln.
-_INCHES = 200
-_SYSTEM_CODES = (540, 550, 560, 570, 580, 590, 591, 592, 593)
+# Hier nennt LinuxCNC seine aktiven G-Codes. Ganz vorn steht keiner, sondern die Zeilennummer.
+_SYSTEM_AT = 8
+# Ebene, Einheit, Maßangabe, Vorschubart, Rückzug, Bahnsteuerung, Kreismitte, Durchmesser.
+_MODES_AT = (3, 5, 6, 7, 10, 11, 14, 15)
 
 Vector = tuple[float, float, float]
 
@@ -44,33 +46,32 @@ class Offsets:
             _vector(stat.tool_offset),
         )
 
-    def lines_to_restore(self, stat: Any) -> list[str]:
-        """Nenne die Zeilen, nach denen auch der Interpreter mit diesen Versätzen rechnet."""
-        length = "G43.1 " + " ".join(f"{a}{v:.9f}" for a, v in zip("XYZ", self.tool, strict=True))
+    def lines_to_restore(self, modes: str) -> list[str]:
+        """Nenne die Zeilen, nach denen auch der Interpreter so rechnet.
+
+        Jeder Wert steht ausdrücklich da. Was er sich selbst gemerkt hat, kann aus einer Zeile
+        stammen, die das Programm nie erreicht hat.
+        """
         system = COORDINATE_SYSTEMS[self.system - 1].upper()
         lines = [
-            # Ein System, mit dem er schon rechnet, übergeht der Interpreter. G10 L2 ohne Werte
-            # lässt es ihn trotzdem neu setzen. G40 muss davor gelten.
-            f"G40 {system} G10 L2 P{self.system}",
-            f"G21 {length if any(self.tool) else 'G49'}",
+            # Mit Fräserradiuskorrektur nimmt er keine andere Ebene an.
+            "G40",
             # Ohne M48 blieben die Overrides nach einem abgebrochenen Programm mit M49 wirkungslos.
-            f"{'G92.3' if any(self.g92) else 'G92.2'} M48",
+            f"{PROGRAM_START_CODES} M48",
+            f"{system} G10 L2 P{self.system} {_words(self.origin)} R{self.rotation_deg:.9f}",
+            f"G43.1 {_words(self.tool)}" if any(self.tool) else "G49",
+            f"G52 {_words(self.g92)}" if any(self.g92) else "G92.2",
         ]
-        if _INCHES in stat.gcodes:
-            lines.append("G20")
+        if modes != PROGRAM_START_CODES:
+            lines.append(modes)
         return lines
 
-    def restored(self, stat: Any) -> bool:
-        """Melde, ob System und Werkzeuglänge wieder gelten, für den Status wie den Interpreter.
-
-        Der Nullpunkt selbst kann ein neuer sein: Eine vorausgelesene Zeile mit ``G10`` hat ihn
-        schon gespeichert. Dann nennt ihn jetzt auch der Status.
-        """
-        now = Offsets.of(stat)
+    def restored(self, stat: Any, modes: str) -> bool:
+        """Melde, ob alles wieder gilt, für den Status wie für den Interpreter."""
         return (
-            now.system == self.system
-            and _is_close(now.tool, self.tool)
+            self.same_as(Offsets.of(stat))
             and not interpreter_uses_another_system(stat)
+            and set(modes_of(stat).split()) <= set(modes.split())
         )
 
     def same_as(self, other: Offsets) -> bool:
@@ -84,13 +85,23 @@ class Offsets:
         )
 
 
+def modes_of(stat: Any) -> str:
+    """Nenne die Betriebsarten, mit denen der Interpreter die nächste Zeile liest."""
+    codes = (stat.gcodes[index] for index in _MODES_AT)
+    return " ".join(g_code_name(code) for code in codes if code != -1)
+
+
 def interpreter_uses_another_system(stat: Any) -> bool:
     """Melde, ob der Interpreter ein anderes Nullpunktsystem nennt als der Status.
 
     Nur im Stillstand. Solange ein Programm läuft, liest er zu Recht voraus.
     """
-    systems = [code for code in stat.gcodes[1:] if code in _SYSTEM_CODES]
-    return bool(systems) and systems[0] != _SYSTEM_CODES[max(1, stat.g5x_index) - 1]
+    wanted = COORDINATE_SYSTEMS[max(1, stat.g5x_index) - 1].upper()
+    return g_code_name(stat.gcodes[_SYSTEM_AT]) != wanted
+
+
+def _words(values: Vector) -> str:
+    return " ".join(f"{axis}{value:.9f}" for axis, value in zip("XYZ", values, strict=True))
 
 
 def _is_close(some: Sequence[float], others: Sequence[float]) -> bool:

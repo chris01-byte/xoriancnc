@@ -446,7 +446,8 @@ class StatusWebSocketServer:
                 # up a stop. They still reach the machine process in the order of their arrival:
                 # Tasks start in the order of their creation and hand over before they first wait.
                 # A stop that overtook its jog would let the axis move on.
-                is_stop = message.get("action") in STOPPING_ACTIONS
+                action = message.get("action")
+                is_stop = isinstance(action, str) and action in STOPPING_ACTIONS
                 is_open = len(session.commands)
                 if is_open >= 2 * _MAXIMUM_OPEN_COMMANDS and not is_stop:
                     continue  # Wer so viel schickt und nichts liest, bekommt auch keine Antwort.

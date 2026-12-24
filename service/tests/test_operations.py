@@ -10,6 +10,7 @@ from itertools import product
 
 import pytest
 
+from core.machine.offsets import modes_of
 from core.machine.process import EXIT_CONTROL_FAILED, TICK_SECONDS
 from core.state_machine import PROGRAM_START_CODES
 from core.tool_data import ToolData, ToolsInUse, tool_documents
@@ -780,9 +781,12 @@ def test_a_selected_coordinate_system_is_proven() -> None:
 
 def _reads_g55_ahead(interpreter: Interpreter) -> None:
     """So weit war der Interpreter schon. Der Status nennt weiter G54 ohne Länge."""
+    interpreter.origins[1][0] = 25.0
     interpreter.system = 2
     interpreter.tool_offset = (0.0, 0.0, 30.0, *(0.0,) * 6)
-    interpreter.inches = True
+    interpreter.g92 = (7.0, *(0.0,) * 8)
+    for code in ("G7", "G18", "G20", "G91", "G90.1", "G93", "G99", "G61"):
+        interpreter.set_mode(code)
 
 
 def _calculates_like_the_status(bench: Bench) -> bool:
@@ -791,8 +795,16 @@ def _calculates_like_the_status(bench: Bench) -> bool:
         interpreter.system == machine.g5x_index
         and interpreter.tool_offset[:3] == tuple(machine.tool_offset[:3])
         and tuple(interpreter.origins[interpreter.system]) == tuple(machine.g5x_offset)
+        and interpreter.rotation == machine.rotation_xy
         and interpreter.g92 == tuple(machine.g92_offset)
     )
+
+
+_START = "G17 G21 G90 G94 G98 G64 G91.1 G8"
+
+
+def _modes(bench: Bench) -> str:
+    return modes_of(bench.machine)
 
 
 def _stop(bench: Bench) -> None:
@@ -815,9 +827,85 @@ def test_after_an_abort_linuxcnc_calculates_like_the_status(how: Callable[[Bench
     bench.run_until("idle")
 
     assert _calculates_like_the_status(bench)
-    assert bench.machine.g5x_index == 1
-    assert bench.machine.interpreter.inches, "die Einheit bleibt, wie sie war"
+    assert (bench.machine.g5x_index, bench.machine.g5x_offset[0]) == (1, 0.0)
+    assert _modes(bench) == _START
     assert bench.revision > checked
+
+
+def test_a_stop_restores_what_the_operator_has_set() -> None:
+    """# SAFETY: Ein ``G92 X0``, das nur vorausgelesen war, verschob den Nullpunkt des Bedieners um
+    20 mm, und die Drehung ging denselben Weg."""
+    bench = Bench().ready().homed()
+    machine, interpreter = bench.machine, bench.machine.interpreter
+    interpreter.origins[1][:3] = [50.0, 40.0, -30.0]
+    machine.g5x_offset = (50.0, 40.0, -30.0, *(0.0,) * 6)
+    machine.g92_offset = interpreter.g92 = (1.0, -2.0, 0.5, *(0.0,) * 6)
+    machine.rotation_xy = interpreter.rotation = 12.5
+    bench.loaded([Move(1, 300.0)])
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_for(0.2)
+
+    def read_ahead(interpreter: Interpreter) -> None:
+        _reads_g55_ahead(interpreter)
+        interpreter.rotation = 0.0
+
+    machine.read_ahead = read_ahead
+    _stop(bench)
+    bench.run_until("idle")
+
+    assert _calculates_like_the_status(bench)
+    assert machine.g5x_offset[:3] == (50.0, 40.0, -30.0)
+    assert (machine.g92_offset[:3], machine.rotation_xy) == ((1.0, -2.0, 0.5), 12.5)
+
+
+@pytest.mark.parametrize("line_number", [200, 0])
+def test_a_line_number_is_no_unit(line_number: int) -> None:
+    """# SAFETY: Ganz vorn nennt LinuxCNC die Zeile. Nach einem Programm mit 200 Zeilen galt sie als
+    G20, und getippte 12 mm wurden 304,8."""
+    bench = _in_program()
+    bench.machine.interpreter_line = line_number
+    _stop(bench)
+    bench.run_until("idle")
+
+    assert "G21" in _modes(bench)
+
+
+def test_a_regular_end_leaves_millimetres_as_well() -> None:
+    """# SAFETY: Ein Zollprogramm endet in Zoll. Getippte 3 mm wären danach 76,2."""
+    bench = _in_program([Move(1, 10.0)])
+    _reads_g55_ahead(bench.machine.interpreter)
+    bench.machine.interpreter.system = 1
+
+    bench.run_until("idle")
+
+    assert bench.program["state"] == "finished"
+    assert (_calculates_like_the_status(bench), _modes(bench)) == (True, _START)
+
+
+def test_stopping_a_typed_line_keeps_the_modes_of_the_operator() -> None:
+    """# SAFETY: Wer G91 tippt, rechnet mit relativen Wegen. LinuxCNC fällt beim Abbruch auf die
+    Marke irgendeiner früheren Bewegung zurück, auch der eines Programms."""
+    bench = Bench().ready().homed()
+    bench.request("mdi.execute", line="G20 G91")
+    bench.run_until("idle")
+    typed = _modes(bench)
+    assert typed.split()[1:3] == ["G20", "G91"]
+    bench.request("mdi.execute", line="G0 X300")
+    bench.run_for(0.2)
+
+    def fall_back(interpreter: Interpreter) -> None:
+        interpreter.modes.update({5: 210, 6: 900, 3: 180})
+
+    bench.machine.read_ahead = fall_back
+    _stop(bench)
+    bench.machine.read_ahead = lambda _interpreter: None
+    bench.run_until("idle")
+    assert _modes(bench) == typed
+
+    # Ein Programm beginnt trotzdem wie seine Vorschau.
+    bench.loaded([Move(1, 5.0)])
+    assert bench.request("program.start")["status"] == "accepted"
+    assert _modes(bench) == _START
 
 
 def test_a_stop_keeps_the_selected_system_and_length() -> None:
@@ -874,7 +962,7 @@ def test_a_line_after_an_abort_calculates_like_the_status() -> None:
     _stop(bench)
     bench.run_until("idle")
     [failure] = bench.events("sequence_failed")
-    assert "übernimmt den angezeigten Nullpunkt" in failure
+    assert "nicht wie angezeigt" in failure
     bench.machine.calls.clear()
 
     refused = bench.request("mdi.execute", line="G0 X20")
@@ -887,19 +975,44 @@ def test_a_line_after_an_abort_calculates_like_the_status() -> None:
     assert _calculates_like_the_status(bench)
 
 
-def test_a_program_that_would_use_another_system_does_not_start() -> None:
-    """# SAFETY: Geprüft ist, was der Status nennt. Vor jedem Start wird es verglichen."""
+def test_a_program_runs_with_the_zero_point_that_was_checked() -> None:
+    """# SAFETY: Geprüft ist, was der Status nennt. Vor jedem Start gilt genau das wieder."""
     bench = Bench().ready().homed().loaded(PART)
     checked = bench.revision
     # Niemand hat es bemerkt: Eine vorausgelesene Zeile hat G54 im Interpreter verschoben.
     bench.machine.interpreter.origins[1][0] = 25.0
 
-    response = bench.request("program.start", revision=checked)
+    assert bench.request("program.start", revision=checked)["status"] == "accepted"
+
+    assert (_calculates_like_the_status(bench), bench.machine.g5x_offset[0]) == (True, 0.0)
+
+
+def test_a_zero_point_that_returns_only_at_the_start_needs_a_new_check() -> None:
+    """# SAFETY: Der Abbruch hat auch die Anzeige verstellt, und der Abgleich gelingt erst jetzt.
+    Geprüft wäre dann das falsche System."""
+    bench = Bench().ready().homed()
+    bench.request("wcs.set_active", wcs="g55")
+    bench.loaded([Move(1, 300.0)])
+    bench.machine.g5x_offset = (8.0, *(0.0,) * 8)
+    bench.machine.interpreter.origins[2] = list(bench.machine.g5x_offset)
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_for(0.2)
+
+    def fall_back(interpreter: Interpreter) -> None:
+        interpreter.system = bench.machine.g5x_index = 1
+        bench.machine.g5x_offset = (0.0,) * 9
+
+    bench.machine.read_ahead, bench.machine.ignored = fall_back, {"mdi"}
+    _stop(bench)
+    bench.run_until("idle")
+    bench.machine.read_ahead, bench.machine.ignored = lambda _interpreter: None, set()
+
+    response = bench.request("program.start", revision=bench.revision)
 
     assert response["reason"] == "check_outdated"
-    assert "anderen Nullpunkt" in str(response["message"])
-    assert bench.program["state"] == "loaded"
-    assert bench.machine.g5x_offset[0] == 25.0
+    assert "neu prüfen" in str(response["message"])
+    assert (bench.machine.g5x_index, bench.machine.g5x_offset[0]) == (2, 8.0)
+    assert bench.program["state"] == "aborted"
     assert bench.request("program.start")["status"] == "accepted"
 
 
@@ -1124,10 +1237,11 @@ def test_every_program_begins_like_its_preview() -> None:
     assert bench.machine.calls == [
         ("set_block_delete", True),
         ("mode", linuxcnc.MODE_MDI),
-        ("mdi", PROGRAM_START_CODES),
-        ("mdi", "G40 G54 G10 L2 P1"),
-        ("mdi", "G21 G49"),
-        ("mdi", "G92.2 M48"),
+        ("mdi", "G40"),
+        ("mdi", f"{PROGRAM_START_CODES} M48"),
+        ("mdi", "G54 G10 L2 P1 X0.000000000 Y0.000000000 Z0.000000000 R0.000000000"),
+        ("mdi", "G49"),
+        ("mdi", "G92.2"),
         ("mode", linuxcnc.MODE_AUTO),
         ("auto", linuxcnc.AUTO_RUN, 0),
     ]
@@ -1153,6 +1267,19 @@ def test_a_program_that_leaves_the_checked_range_is_stopped() -> None:
     assert reason.startswith("Achse X verlässt den geprüften Bereich von 0,00 bis 40,00 mm.")
 
 
+def test_the_net_still_holds_after_an_error() -> None:
+    """# SAFETY: Nach einem Fehler beim Vorauslesen fährt LinuxCNC weiter bis zu dieser Zeile. Bis
+    dahin sah niemand mehr nach, und X fuhr bis 300 statt 50."""
+    bench = Bench().ready().homed()
+    bench.loaded([Move(1, 40.0), Move(2, 200.0), Fault(3, "No characters found")])
+
+    assert bench.request("program.start", checked_range=_RANGE)["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert bench.program["state"] == "failed"
+    assert 40.1 < bench.x < 45.0
+
+
 @pytest.mark.parametrize("checked_range", [_RANGE, None])
 def test_a_program_inside_its_range_is_left_alone(checked_range: object) -> None:
     """``None`` heißt: Die Prüfung kennt den Bereich nicht, und der Bediener hat das bestätigt."""
@@ -1174,6 +1301,16 @@ def test_a_program_that_never_ran_is_refused_and_stays_loaded() -> None:
     assert bench.program["state"] == "loaded"
     assert bench.activity == "idle"
     assert bench.events("program_ended") == []
+
+
+def test_an_error_without_a_word_is_still_an_error() -> None:
+    """# SAFETY: Mit ``(ABORT,)`` bricht sich ein Programm selbst ab. Es hieß trotzdem „fertig“."""
+    bench = _in_program([Move(1, 30.0), Fault(2, " "), Move(3, 0.0)])
+
+    bench.run_until("idle")
+
+    assert bench.program["state"] == "failed"
+    assert bench.events("linuxcnc_message") == ["Abbruch ohne Angabe eines Grundes."]
 
 
 def test_a_note_from_the_program_is_no_fault() -> None:
@@ -1642,6 +1779,19 @@ def test_a_start_check_survives_what_moves_nothing() -> None:
     assert bench.request("mdi.execute", line="M99")["status"] == "rejected"
 
     assert bench.request("program.start", revision=checked)["status"] == "accepted"
+
+
+def test_a_stop_while_zeroing_admits_that_the_outcome_is_open() -> None:
+    """Der neue Wert galt schon, und die Antwort hieß trotzdem nur „abgelehnt“."""
+    bench = Bench().ready().homed()
+    zeroing = bench.send("wcs.zero_axis", axis="z")
+    bench.run_for(0.04)
+    _stop(bench)
+
+    answer = bench.answer(zeroing)
+
+    assert answer["reason"] == "not_executed"
+    assert "steht in der Anzeige" in str(answer["message"])
 
 
 def test_a_change_right_before_the_start_counts() -> None:

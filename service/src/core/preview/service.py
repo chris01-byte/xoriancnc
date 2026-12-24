@@ -39,7 +39,8 @@ from core.unsafe_code import first_unsafe_line
 
 _LOGGER = logging.getLogger("xoriand.preview")
 _SOURCE: Final = Path(__file__).resolve().parents[2]
-# Der Prozess gibt nach 15 s Rechnen selbst auf und schreibt dann noch. Danach hängt er.
+# Der Prozess gibt nach 15 s Rechnen selbst auf und schreibt dann noch. Braucht er länger, bekommt
+# er zu wenig Rechenzeit, oder er hängt.
 _PATIENCE_SECONDS: Final = 25.0
 _REMEMBERED: Final = 6
 Purpose = Literal["display", "check", "library"]
@@ -70,10 +71,46 @@ class PreviewOutdatedError(Exception):
 class _Rendering:
     """Ein Auftrag und wofür er verlangt wurde."""
 
-    task: asyncio.Task[Preview]
+    task: asyncio.Task[Preview] = field(init=False)
     purposes: set[Purpose] = field(default_factory=set)
     waiting: int = 0
     """So viele Anfragende warten gerade darauf."""
+
+
+class _Slots:
+    """Je Zweck rechnet ein Auftrag zugleich. So hält eine Anzeige nie eine Startprüfung auf."""
+
+    def __init__(self) -> None:
+        self._free: set[Purpose] = set(get_args(Purpose))
+        self._waiting: list[asyncio.Future[None]] = []
+
+    async def take(self, rendering: _Rendering) -> Purpose:
+        """Warte auf den ersten freien Platz.
+
+        Die Zwecke können beim Warten mehr werden: Was in der Bibliothek ansteht und jetzt gestartet
+        werden soll, wartet nicht weiter auf das Programm davor.
+        """
+        while not (usable := rendering.purposes & self._free):
+            woken = asyncio.get_running_loop().create_future()
+            self._waiting.append(woken)
+            try:
+                await woken
+            finally:
+                self._waiting.remove(woken)
+        purpose = usable.pop()
+        self._free.remove(purpose)
+        return purpose
+
+    def give_back(self, purpose: Purpose) -> None:
+        """Gib den Platz frei."""
+        self._free.add(purpose)
+        self.look_again()
+
+    def look_again(self) -> None:
+        """Wecke alle Wartenden, der Reihe nach."""
+        for woken in self._waiting:
+            if not woken.done():
+                woken.set_result(None)
 
 
 class PreviewService:
@@ -89,8 +126,7 @@ class PreviewService:
         self._worker = tuple(worker)
         self._directory: Path | None = None
         self._results: OrderedDict[str, _Rendering] = OrderedDict()
-        # Jeder Zweck hat seinen eigenen Platz. So hält eine Anzeige nie eine Startprüfung auf.
-        self._slots = {purpose: asyncio.Semaphore(1) for purpose in get_args(Purpose)}
+        self._slots = _Slots()
         self._closed = False
 
     async def render(self, job: PreviewJob, purpose: Purpose) -> Preview:
@@ -110,11 +146,12 @@ class PreviewService:
         self._give_up_outdated(key, purpose)
         rendering = self._results.get(key)
         if rendering is None or _is_gone(rendering.task):
-            task = asyncio.create_task(self._render(job, key, self._slots[purpose]))
+            rendering = self._results[key] = _Rendering()
+            rendering.task = asyncio.create_task(self._render(job, key, rendering))
             # Sonst meldet asyncio einen Fehlschlag, den niemand mehr abholt, als vergessen.
-            task.add_done_callback(lambda done: done.cancelled() or done.exception())
-            rendering = self._results[key] = _Rendering(task)
+            rendering.task.add_done_callback(lambda done: done.cancelled() or done.exception())
         rendering.purposes.add(purpose)
+        self._slots.look_again()
         self._results.move_to_end(key)
         self._forget_old_results(key)
         rendering.waiting += 1
@@ -172,26 +209,28 @@ class PreviewService:
             if not task.cancelled() and task.exception() is None:
                 shutil.rmtree(task.result().document.parent, ignore_errors=True)
 
-    async def _render(self, job: PreviewJob, key: str, slot: asyncio.Semaphore) -> Preview:
+    async def _render(self, job: PreviewJob, key: str, rendering: _Rendering) -> Preview:
         text = job.program.decode("utf-8", errors="replace")
         unsafe = await asyncio.to_thread(first_unsafe_line, text)
         if unsafe is not None:
             line, reason = unsafe
             raise PreviewError(f"Diese Zeile ist gesperrt. {reason}", line=line)
-        async with slot:
-            directory: Path | None = None
-            try:
-                directory = self._new_directory()
-                outcome = await self._run(job, directory)
-            except BaseException as error:
-                if directory is not None:
-                    shutil.rmtree(directory, ignore_errors=True)
-                if isinstance(error, OSError):
-                    raise PreviewError(
-                        f"Die Vorschau kann ihre Dateien nicht anlegen ({error.strerror}).",
-                        reason="internal_error",
-                    ) from error
-                raise
+        slot = await self._slots.take(rendering)
+        directory: Path | None = None
+        try:
+            directory = self._new_directory()
+            outcome = await self._run(job, directory)
+        except BaseException as error:
+            if directory is not None:
+                shutil.rmtree(directory, ignore_errors=True)
+            if isinstance(error, OSError):
+                raise PreviewError(
+                    f"Die Vorschau kann ihre Dateien nicht anlegen ({error.strerror}).",
+                    reason="internal_error",
+                ) from error
+            raise
+        finally:
+            self._slots.give_back(slot)
         error = outcome.get("error")
         if error is not None:
             shutil.rmtree(directory, ignore_errors=True)
@@ -214,13 +253,7 @@ class PreviewService:
 
     async def _run(self, job: PreviewJob, directory: Path) -> dict[str, dict]:
         """Starte den Prozess und warte auf sein Ergebnis."""
-        for name, content in (
-            (PROGRAM_FILE, job.program),
-            (PARAMETER_FILE, job.parameters),
-            (INI_FILE, _without_hal(job.ini)),
-            (JOB_FILE, job.options()),
-        ):
-            (directory / name).write_bytes(content)
+        await asyncio.to_thread(_write_job, job, directory)
         with (directory / _OUTPUT_FILE).open("wb") as output:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
@@ -237,10 +270,12 @@ class PreviewService:
         try:
             code = await asyncio.wait_for(process.wait(), self._patience_seconds)
         except TimeoutError as error:
+            # Zu lange gerechnet hat er nicht, das merkt er selbst. Beim nächsten Mal hat er
+            # vielleicht den Rechner für sich.
             raise PreviewError(
-                "Die Vorschau antwortet nicht und wurde beendet. Das Programm ist endlos oder "
-                "sehr groß.",
-                reason="preview_limit",
+                "Die Vorschau antwortet nicht und wurde beendet. Vielleicht ist der Rechner gerade "
+                "überlastet.",
+                reason="internal_error",
             ) from error
         finally:
             if process.returncode is None:
@@ -253,6 +288,16 @@ class PreviewService:
             output = _last_output(directory)
             _LOGGER.error("Vorschau von %s ohne Ergebnis. %s", job.name, output)
             raise _crash(code) from error
+
+
+def _write_job(job: PreviewJob, directory: Path) -> None:
+    for name, content in (
+        (PROGRAM_FILE, job.program),
+        (PARAMETER_FILE, job.parameters),
+        (INI_FILE, _without_hal(job.ini)),
+        (JOB_FILE, job.options()),
+    ):
+        (directory / name).write_bytes(content)
 
 
 def _remove_leftovers() -> None:

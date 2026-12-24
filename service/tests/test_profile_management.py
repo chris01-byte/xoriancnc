@@ -105,6 +105,43 @@ def test_nothing_is_activated_while_a_draft_is_being_written(
     assert manager.activate("sim").status == "accepted"
 
 
+def test_a_draft_never_undoes_an_activation(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Das Speichern schrieb den alten Namen zurück. Die Maschine lief mit den Grenzen des
+    neuen Profils, und der nächste Start des Service nahm wieder die alten."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    text = manager.read("sim")
+    manager.put("neu", text)
+    assert manager.activate("neu").status == "accepted"
+    writing, finish = threading.Event(), threading.Event()
+    fsync = os.fsync
+
+    def slow(descriptor: int) -> None:
+        writing.set()
+        assert finish.wait(5.0)
+        fsync(descriptor)
+
+    monkeypatch.setattr("core.profile_manager.os.fsync", slow)
+    saving = threading.Thread(target=manager.put, args=("entwurf", text))
+    saving.start()
+    assert writing.wait(5.0)
+    marking = threading.Thread(target=activator.on_ready)
+    marking.start()
+    marking.join(0.2)
+    assert marking.is_alive(), "wartet auf den Entwurf"
+
+    finish.set()
+    saving.join()
+    marking.join()
+
+    assert {(p.name, p.active, p.draft) for p in manager.list() if p.name != "sim"} == {
+        ("entwurf", False, True),
+        ("neu", True, False),
+    }
+
+
 @pytest.mark.parametrize("activity", get_args(Activity))
 def test_a_profile_is_only_activated_while_the_machine_is_off(activity: Activity) -> None:
     """# SAFETY: Eine eingeschaltete Maschine verliert nie ihre Steuerung, auch nicht in Ruhe."""

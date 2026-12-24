@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 
 import pytest
@@ -177,6 +178,44 @@ def test_a_table_that_cannot_be_stored_does_not_stay_in_linuxcnc(
     assert len(control.names) == (0 if fails == "writing" else 2)
     assert control.tools == ToolsInUse()
     assert [tool.tool for tool in store.snapshot().tools] == [1]
+
+
+def test_a_table_in_force_is_never_called_refused(
+    profile: MachineProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Scheiterte nur der letzte Schritt auf der Platte, hieß es „abgelehnt“. LinuxCNC
+    bekam die alten Längen zurück, Anzeige und Datei behielten die neuen."""
+    store = ToolTableStore(tmp_path)
+    control = FakeMachineControl()
+    service = command_service(control, profile, tools=store)
+
+    def refuse(_directory: Path) -> None:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr("core.tool_table._sync_directory", refuse)
+    response = asyncio.run(execute(service, "tool.table.update", {"tools": [_tool(2, 2)]}))
+
+    assert response["status"] == "accepted"
+    assert [tool.number for tool in control.tools.tools] == [2]
+    assert [tool.tool for tool in store.snapshot().tools] == [2]
+    assert _written(control) == [[2]]
+
+
+def test_a_slow_disk_does_not_make_a_table_late(
+    profile: MachineProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An einer langsamen Platte wurde jedes Speichern abgelehnt: „kam 0,6 s zu spät“."""
+    control = FakeMachineControl()
+    service = command_service(control, profile, tools=ToolTableStore(tmp_path))
+    monkeypatch.setattr("core.tool_table.os.fsync", lambda _descriptor: time.sleep(0.2))
+    arrived_at = time.monotonic()
+    command = _command("slow", "tool.table.update", {"tools": [_tool(1, 1)]})
+
+    response = asyncio.run(service.execute(command, "ui", arrived_at))
+
+    assert response["status"] == "accepted"
+    (sent_at,) = control.sent_at
+    assert sent_at is not None and sent_at >= arrived_at + 0.2
 
 
 def test_a_table_linuxcnc_keeps_against_our_will_is_announced(

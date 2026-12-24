@@ -361,7 +361,8 @@ class RuntimeSupervisor:
         self._use_other_profile(candidate)
         if await self._replace(previous, candidate):
             try:
-                on_ready()
+                # Im Thread: Es wartet auf einen Entwurf, der gerade gespeichert wird.
+                await asyncio.to_thread(on_ready)
             except ProfileStoreError as error:
                 self._set_activation(
                     name, "ready", f"Das Profil läuft, ist aber nicht als aktiv vermerkt: {error}"

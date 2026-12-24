@@ -731,6 +731,11 @@ def test_an_endless_program_ends_at_a_limit(
     assert message in str(error.value)
 
 
+def test_only_its_own_computing_time_counts(tmp_path: Path) -> None:
+    """An einem überlasteten Rechner hieß ein gewöhnliches Programm „endlos oder sehr groß“."""
+    _interpret(tmp_path, "NAP\nG0 X9\nM2\n", limits=Limits(seconds=0.2))
+
+
 def test_without_linuxcnc_the_message_says_so(tmp_path: Path) -> None:
     def missing(_name: str) -> Any:
         raise ImportError

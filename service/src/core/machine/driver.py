@@ -116,8 +116,11 @@ class Driver:
         while self.clock() < until and (message := self._next_message()) is not None:
             self.ticks_without_message = 0
             kind, text = message[0], message[1].strip()
+            is_error = kind in (linuxcnc.NML_ERROR, linuxcnc.OPERATOR_ERROR)
+            if is_error and not text:
+                # Ein Programm kann sich ohne ein Wort selbst abbrechen: „(ABORT,)“.
+                text = "Abbruch ohne Angabe eines Grundes."
             if text and not text.startswith(_FALSE_ALARM):
-                is_error = kind in (linuxcnc.NML_ERROR, linuxcnc.OPERATOR_ERROR)
                 self._messages.append((is_error, text))
 
     def _next_message(self) -> tuple[int, str] | None:

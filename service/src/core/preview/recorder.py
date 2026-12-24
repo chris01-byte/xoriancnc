@@ -99,6 +99,7 @@ class Limits:
     """Wann die Aufzeichnung aufgibt."""
 
     seconds: float = 15.0
+    """Rechenzeit. Was der Rechner sonst noch tut, macht ein Programm nicht größer."""
     points: int = 2_000_000
 
 
@@ -149,7 +150,7 @@ class Recorder:
         *,
         limits: Limits,
         deadline: float,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.process_time,
     ) -> None:
         self.parameter_file = parameter_file
         """Von hier liest der Interpreter Nullpunkte und Parameter, und hierhin schreibt er sie."""

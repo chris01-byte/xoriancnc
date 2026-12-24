@@ -108,6 +108,15 @@ class _Run:
     progress: float | None = field(default=0.0)
 
 
+def without_own_delay(sent_at: float | None, began_at: float) -> float | None:
+    """Zähle nicht als Verspätung, was der Service seit ``began_at`` selbst gebraucht hat.
+
+    Der Maschinenprozess verwirft Kommandos, die lange unterwegs waren. Eine langsame Festplatte
+    ließ so kein Speichern der Werkzeugtabelle und kein Laden mehr zu.
+    """
+    return None if sent_at is None else sent_at + time.monotonic() - began_at
+
+
 class ProgramRunner:
     """Hält höchstens ein Programm, seine Laufkopie und seinen letzten Lauf."""
 
@@ -150,13 +159,15 @@ class ProgramRunner:
         # SAFETY: One after the other. A second load, from another device or a bouncing touch
         # screen, otherwise removed the copy that LinuxCNC had just opened for the first.
         async with self._loading:
+            began_at = time.monotonic()
             # SAFETY: A disk can take seconds to answer. Meanwhile stops have to get through.
             text = await asyncio.to_thread(self._programs.read, name)
             source = await asyncio.to_thread(self._programs.path_for, name)
             unsafe = await asyncio.to_thread(first_unsafe_line, text)
             copy = self._copies.create(name, text.encode("utf-8"), source)
+            opened = {"name": name, "path": str(copy.path)}
             try:
-                await self._send("program.load", {"name": name, "path": str(copy.path)}, sent_at)
+                await self._send("program.load", opened, without_own_delay(sent_at, began_at))
             except CommandRejectedError:
                 self._copies.remove(copy)
                 raise

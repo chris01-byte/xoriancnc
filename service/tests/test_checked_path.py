@@ -274,12 +274,14 @@ def test_random_programs_run_as_checked(
         assert max(places) == pytest.approx(extent["max_mm"], abs=0.05), name
 
 
+@pytest.mark.parametrize("last", ["M2", "G1 X\nM2"], ids=["fine", "faulty"])
 def test_the_machine_stops_soon_after_leaving_the_checked_range(
-    workplace: Workplace, observer: Observer
+    workplace: Workplace, observer: Observer, last: str
 ) -> None:
-    """# SAFETY: Das letzte Netz für alles, was die Prüfung nicht weiß."""
+    """# SAFETY: Das letzte Netz für alles, was die Prüfung nicht weiß. Bis zu einer fehlerhaften
+    Zeile fährt LinuxCNC weiter, und auch dann muss es halten."""
     rig = workplace.rig
-    rig.load_program("G1 X60 F3000\nG1 X300\nM2\n")
+    rig.load_program(f"G1 X60 F3000\nG1 X200\nG1 X300\nG1 X390\n{last}\n")
     checked = {"min": {"x": 5.0, "y": 5.0, "z": -5.0}, "max": {"x": 60.0, "y": 5.0, "z": -5.0}}
 
     rig.accept("program.start", checked_range=checked)

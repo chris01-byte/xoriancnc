@@ -218,6 +218,15 @@ def test_after_a_program_nothing_turns_any_more(
     assert _outcomes(rig) == [outcome]
 
 
+def test_a_program_that_gives_up_without_a_word_has_failed(rig: Rig) -> None:
+    """# SAFETY: LinuxCNC meldet einen Fehler ohne Text. Das Programm hieß trotzdem „fertig“."""
+    # M66 wartet, bis die Achse steht. Sonst käme der Abbruch noch vor der ersten Bewegung.
+    rig.start_program("G1 X20 F3000\nM66 P0 L0\n(ABORT,)\nG1 X60\nM2\n")
+    rig.until("idle")
+
+    assert rig.machine["program"]["state"] == "failed"  # type: ignore[index]
+
+
 def test_hundreds_of_messages_do_not_end_the_control(rig: Rig) -> None:
     """milltask wartet auf den Leser seiner Meldungen, der Leser durfte nicht auf ihn warten."""
     rig.start_program("(DEBUG,Zeile)\n" * 300 + "G1 X20 F3000\nM2\n")

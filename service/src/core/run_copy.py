@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cached_property
@@ -22,6 +23,7 @@ from core.errors import CommandRejectedError
 SourceState = Literal["unchanged", "changed", "deleted"]
 
 _FOLDER = "programs"
+_background = ThreadPoolExecutor(max_workers=1, thread_name_prefix="source")
 _BLANK_LINES_BEFORE_PERCENT: Final = re.compile(rb"((?:[^\S\n]*\n)+)([^\S\n]*%[^\S\n]*)(?=\n|\Z)")
 
 
@@ -98,21 +100,33 @@ class RunCopies:
 class SourceWatch:
     """Vergleicht die gespeicherte Datei mit der Laufkopie, ohne sie jedes Mal zu lesen."""
 
-    def __init__(self, copy: RunCopy, clock: Callable[[], float], every_seconds: float = 1.0):
+    def __init__(
+        self,
+        copy: RunCopy,
+        clock: Callable[[], float],
+        every_seconds: float = 1.0,
+        in_background: Callable[[Callable[[], None]], object] = _background.submit,
+    ) -> None:
         self._copy = copy
         self._clock = clock
         self._every_seconds = every_seconds
+        self._in_background = in_background
+        self._looking = False
         self._looked_at = float("-inf")
         self._seen: tuple[int, int, int] | None = None
         self._state: SourceState = "unchanged"
 
     @property
     def state(self) -> SourceState:
-        """Sage, was seit dem Laden aus der Datei geworden ist."""
+        """Sage, was seit dem Laden aus der Datei geworden ist.
+
+        SAFETY: Asked for every status. A disk that takes its time must not hold up a stop, so this
+        never waits for the file and tells what was seen last.
+        """
         now = self._clock()
-        if now - self._looked_at >= self._every_seconds:
-            self._looked_at = now
-            self._look()
+        if not self._looking and now - self._looked_at >= self._every_seconds:
+            self._looked_at, self._looking = now, True
+            self._in_background(self._look)
         return self._state
 
     def look_again(self) -> None:
@@ -120,7 +134,12 @@ class SourceWatch:
         self._looked_at = float("-inf")
 
     def _look(self) -> None:
-        source = self._copy.source
+        try:
+            self._compare(self._copy.source)
+        finally:
+            self._looking = False
+
+    def _compare(self, source: Path) -> None:
         try:
             found = source.stat()
             seen = (found.st_mtime_ns, found.st_size, found.st_ino)

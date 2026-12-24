@@ -11,6 +11,7 @@ weiß die JSON-Datei nicht, was ``G10 L1`` dort geändert hat.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import tempfile
@@ -20,6 +21,8 @@ from pathlib import Path
 from typing import Final, Literal, cast
 
 from core.tool_data import ToolData
+
+_LOGGER = logging.getLogger("xoriand.tools")
 
 ToolType = Literal["end_mill", "drill", "face_mill", "other"]
 
@@ -203,7 +206,12 @@ class ToolTableStore:
     def _replace_file(self, snapshot: ToolTableSnapshot, path: Path) -> None:
         os.replace(path, self._path)
         self._in_force = snapshot
-        _sync_directory(self._runtime_directory)
+        try:
+            _sync_directory(self._runtime_directory)
+        except OSError as error:
+            # SAFETY: From here on the table is in force, for everybody who reads it. „Not stored“
+            # would give LinuxCNC the old lengths back while the display shows the new ones.
+            _LOGGER.warning("Die Werkzeugtabelle übersteht einen Stromausfall nicht: %s", error)
 
 
 @dataclass(frozen=True)

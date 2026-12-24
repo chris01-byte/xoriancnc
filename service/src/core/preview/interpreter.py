@@ -255,7 +255,7 @@ class _Reading:
         self._lookup = lookup
         self._view = view
         self._limits = limits
-        self._deadline = time.monotonic() + limits.seconds
+        self._deadline = time.process_time() + limits.seconds
         """Gilt für alle Durchgänge zusammen."""
         self.unset_parameter: ParameterUse | None = None
         """Hier las das Programm zum ersten Mal einen Wert, den es nicht selbst gesetzt hat."""

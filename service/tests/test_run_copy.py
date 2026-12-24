@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,12 @@ def source(tmp_path: Path) -> Path:
 @pytest.fixture
 def copies(tmp_path: Path) -> RunCopies:
     return RunCopies(lambda: tmp_path / "memory")
+
+
+def _watch(copy: RunCopy, now: list[float] | None = None) -> SourceWatch:
+    """Eine, die sofort nachsieht statt nebenher."""
+    time = now or [0.0]
+    return SourceWatch(copy, lambda: time[0], in_background=lambda look: look())
 
 
 def test_a_copy_never_changes_with_its_source(copies: RunCopies, source: Path) -> None:
@@ -72,7 +79,7 @@ def test_linuxcnc_counts_the_lines_like_everybody_else(
     assert copy.path.read_bytes() == for_linuxcnc(text) == (text if read is None else read)
     assert len(for_linuxcnc(text)) == len(text)
     # Verglichen und angezeigt wird trotzdem das Programm, wie es gespeichert ist.
-    assert SourceWatch(copy, lambda: 0.0).state == "unchanged"
+    assert _watch(copy).state == "unchanged"
     assert copy.content == text
 
 
@@ -113,7 +120,7 @@ def test_a_refused_copy_goes_alone(copies: RunCopies, source: Path) -> None:
 
 def test_the_status_tells_what_became_of_the_source(copies: RunCopies, source: Path) -> None:
     now = [0.0]
-    watch = SourceWatch(copies.create("part.ngc", TEXT, source), lambda: now[0])
+    watch = _watch(copies.create("part.ngc", TEXT, source), now)
     assert watch.state == "unchanged"
 
     source.write_bytes(b"G21\nG0 X2\nM2\n")
@@ -138,7 +145,7 @@ def test_an_untouched_source_is_not_read_again(
     copies: RunCopies, source: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     now = [0.0]
-    watch = SourceWatch(copies.create("part.ngc", TEXT, source), lambda: now[0])
+    watch = _watch(copies.create("part.ngc", TEXT, source), now)
     assert watch.state == "unchanged"
     monkeypatch.setattr(Path, "read_bytes", lambda _self: pytest.fail("gelesen"))
 
@@ -146,10 +153,28 @@ def test_an_untouched_source_is_not_read_again(
     assert watch.state == "unchanged"
 
 
+def test_a_slow_disk_holds_nothing_up(copies: RunCopies, source: Path) -> None:
+    """# SAFETY: Danach fragt jeder Status. Stand die Platte, stand der ganze Service, und mit ihm
+    jeder Stopp (B-85)."""
+    looks: list[Callable[[], None]] = []
+    now = [0.0]
+    copy = copies.create("part.ngc", TEXT, source)
+    watch = SourceWatch(copy, lambda: now[0], in_background=looks.append)
+    source.write_bytes(b"M2\n")
+
+    assert watch.state == "unchanged"
+    now[0] += 5.0
+    assert (watch.state, len(looks)) == ("unchanged", 1), "die erste sucht noch"
+
+    looks[0]()
+    assert watch.state == "changed"
+    assert len(looks) == 2
+
+
 def test_an_unreadable_source_keeps_the_last_state(
     copies: RunCopies, source: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    watch = SourceWatch(copies.create("part.ngc", TEXT, source), lambda: 0.0)
+    watch = _watch(copies.create("part.ngc", TEXT, source))
 
     def refuse(*_: object, **__: object) -> None:
         raise PermissionError("Zugriff verweigert")

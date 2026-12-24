@@ -108,7 +108,8 @@ def machine_document(linuxcnc: ModuleType, stat: Any) -> dict[str, object]:
             "direction": _spindle_direction(spindle),
             "rpm_set": abs(float(spindle["speed"])),
         },
-        "active_gcodes": _gcodes(stat.gcodes),
+        # Ganz vorn steht kein Code, sondern die Zeilennummer.
+        "active_gcodes": [g_code_name(code) for code in stat.gcodes[1:] if code != -1],
         "active_mcodes": [f"M{code}" for code in stat.mcodes[1:] if code != -1],
         "feed_rate_set": max(0.0, float(stat.settings[1])),
     }
@@ -184,15 +185,10 @@ def _spindle_direction(spindle: Mapping[str, Any]) -> str:
     return "ccw" if spindle["direction"] < 0 else "cw"
 
 
-def _gcodes(codes: Sequence[int]) -> list[str]:
+def g_code_name(code: int) -> str:
     """Übersetze die Zählung in Zehnteln: 540 ist G54, 591 ist G59.1."""
-    names = []
-    for code in codes[1:]:
-        if code == -1:
-            continue
-        whole, tenth = divmod(code, 10)
-        names.append(f"G{whole}.{tenth}" if tenth else f"G{whole}")
-    return names
+    whole, tenth = divmod(code, 10)
+    return f"G{whole}.{tenth}" if tenth else f"G{whole}"
 
 
 def _percentage(factor: float, maximum: float) -> float:

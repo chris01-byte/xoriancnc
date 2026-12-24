@@ -88,7 +88,7 @@ def test_a_preview_arrives_as_a_valid_document() -> None:
         ("CRASH\n", "internal_error", "abgestürzt (Signal 11)", None),
         ("EXIT\n", "internal_error", "abgestürzt (Exit-Code 1)", None),
         ("EAT\n", "preview_limit", "zu viel Speicher", None),
-        ("HANG\n", "preview_limit", "antwortet nicht", None),
+        ("HANG\n", "internal_error", "antwortet nicht", None),
         ("G0 X1\no<$(id)> call\n", "program_invalid", "gesperrt", 2),
     ],
 )
@@ -215,6 +215,44 @@ def test_browsing_never_holds_up_the_operator() -> None:
             assert time.monotonic() - begin < 2.0
             for task in browsing:
                 task.cancel()
+
+    _run(scenario)
+
+
+def test_a_start_check_never_waits_behind_the_library() -> None:
+    """Dasselbe Programm stand dort schon in der Schlange. Die Prüfung wartete mit, bis das davor
+    nach 25 s aufgab."""
+
+    async def scenario() -> None:
+        async with _service(patience_seconds=30.0) as service:
+            endless = asyncio.create_task(service.render(_job("G0 X5\nHANG\n"), "library"))
+            await _until(lambda: len(_children()) == 1)
+            job = _job("G0 X10\nM2\n")
+            browsing = asyncio.create_task(service.render(job, "library"))
+            await asyncio.sleep(0.05)
+
+            begin = time.monotonic()
+            checked = await service.render(job, "check")
+            assert time.monotonic() - begin < 2.0
+
+            assert await browsing is checked
+            await _cancel(endless)
+            # Beide Plätze sind wieder frei.
+            for purpose in ("library", "check"):
+                await service.render(_job(f"G0 X1\nM2\n({purpose})\n"), purpose)
+
+    _run(scenario)
+
+
+def test_an_overloaded_computer_gets_another_chance() -> None:
+    """Der Zeitablauf galt sonst weiter, auch nach neuem Laden, bis sich die Startlage änderte."""
+
+    async def scenario() -> None:
+        async with _service(patience_seconds=0.3) as service:
+            starts = _count_processes(service)
+            for _ in range(2):
+                await _error(service.render(_job("HANG\n"), "check"))
+            assert len(starts) == 2
 
     _run(scenario)
 

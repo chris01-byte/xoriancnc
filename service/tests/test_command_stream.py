@@ -130,6 +130,20 @@ def test_an_invalid_command_is_refused_with_its_id() -> None:
     assert "jog.start" not in service.control.names
 
 
+@pytest.mark.parametrize("action", [["program.stop"], {"a": 1}, 5, None])
+def test_an_action_of_any_shape_gets_an_answer(action: object) -> None:
+    """Eine Liste trennte die Verbindung, und mit ihr endeten alle Jogs dieses Geräts."""
+
+    async def scenario() -> None:
+        async with _connected(FakeService()) as websocket:
+            command = {"v": 1, "type": "command", "id": "odd", "action": action, "params": {}}
+            await websocket.send(json.dumps(command))
+            response = await _receive_type(websocket, "command.response")
+            assert (response["id"], response["reason"]) == ("odd", "invalid_params")
+
+    asyncio.run(scenario())
+
+
 def test_a_stop_never_waits_behind_another_command() -> None:
     """# SAFETY: Das Einschalten kann Sekunden dauern. Stopp und Aus müssen sofort durch."""
     service = FakeService()

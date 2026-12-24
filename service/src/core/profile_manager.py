@@ -426,9 +426,13 @@ class ProfileManager:
                 reason="profile_invalid",
                 message="Das Maschinenprofil ist noch nicht vollständig validiert.",
             )
-        return self._activator.activate_profile(
-            name, profile, lambda: self._store.mark_active(name)
-        )
+        return self._activator.activate_profile(name, profile, lambda: self._mark_active(name))
+
+    def _mark_active(self, name: str) -> None:
+        # SAFETY: A draft that was being saved just then wrote the old name back. The machine ran
+        # with the new limits, and the next start of the service would have used the old ones.
+        with self._writing:
+            self._store.mark_active(name)
 
     def detect(self, name: str) -> ControllerDetection:
         """Führe die lesende Aktion ``controller.detect`` für einen Entwurf aus."""
