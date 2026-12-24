@@ -164,7 +164,9 @@ bleiben, wie der Bediener sie gewählt hat.
 bei 1000 mm/min und 1,5 mm bei 3000 mm/min, und eine V-Nut blieb 0,55 mm zu flach. Die Vorschau
 zeigte scharfe Ecken (B-91). Der Preis ist Zeit: An Ecken bremst die Maschine jetzt. Nennt ein
 Programm selbst `G64` oder `G61`, gilt das. `Q0` hält LinuxCNC davon ab, Bögen durch Geraden zu
-ersetzen.
+ersetzen. Nur wo eine steile Schraubenlinie umkehrt, rechnet LinuxCNC die Ecke falsch: In seinem
+eigenen Belastungstest `tort.ngc` fehlten an einer Stelle 0,44 mm. An Spitzen zwischen üblichen
+Bögen und Geraden waren es höchstens 0,06 mm.
 
 ### Werkzeugwechsel
 

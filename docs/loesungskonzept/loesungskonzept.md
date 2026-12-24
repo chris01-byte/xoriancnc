@@ -1162,6 +1162,9 @@ Hinweise aus LP-4 für die nächsten Pakete:
   Meldungspuffer, der Maschinenprozess auf die Antwort von LinuxCNC. Der Puffer ist jetzt
   500-mal so groß, und ein Test stellt den Augenblick gezielt her.
 - LP-5: Fortschritt und Restzeit stehen im Status und sind `null`, wenn sie unbekannt sind.
+- LP-5: Schreibt ein Programm selbst `G64` ohne `P`, rundet LinuxCNC jede Ecke, so weit es will. In
+  vier Beispielprogrammen von LinuxCNC waren es im Versuch 0,3 bis 2 mm. Das steht nur in der
+  Anleitung, die Startprüfung könnte es sagen.
 - LP-6: Werkzeugwechsel zählen nicht zur Restzeit. Der Dialog kann sie aus der
   Werkzeugliste der Startprüfung ankündigen.
 - LP-7: Der Startdialog verdeckt den Stopp-Knopf noch wie jeder Dialog, schließt sich aber,
