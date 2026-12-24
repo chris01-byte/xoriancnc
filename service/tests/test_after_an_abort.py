@@ -140,9 +140,12 @@ def test_a_typed_line_after_an_abort_is_absolute_and_in_millimetres(
     workplace: Workplace, read_ahead: str, steps: str, abort: Callable[[Workplace], None]
 ) -> None:
     """# SAFETY: Das Programm hatte die Zeile nie erreicht. Aus getippten 3 mm wurden 76,2."""
-    _run_into(workplace, f"G1 X100 F1500\n{read_ahead}\n{steps * 1000}G90 G21\nM2\n")
+    # LinuxCNC liest rund 3000 Sätze voraus. Am Ende stellte M2 alles wieder zurück.
+    _run_into(workplace, f"G1 X100 F1500\n{read_ahead}\n{steps * 2500}M2\n")
 
     abort(workplace)
+    # Nach einer Referenzfahrt steht X auf 0. Der erste Weg allein zeigte dort kein G91.
+    workplace.rig.move("G0 X5")
     workplace.rig.move("G0 X3")
 
     assert _machine_position(workplace)["x"] == pytest.approx(3.0, abs=0.01)

@@ -286,7 +286,7 @@ class Recorder:
 
     @_remembering
     def next_line(self, state: Any) -> None:
-        """Eine neue Zeile beginnt. ``state`` nennt die Betriebsarten nach der vorigen."""
+        """Eine neue Zeile beginnt. ``state`` nennt die modalen G-Codes nach der vorigen."""
         if self._untimed:
             self._time_moves(state)
         self._state = state

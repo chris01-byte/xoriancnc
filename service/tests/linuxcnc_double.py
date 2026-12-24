@@ -152,7 +152,7 @@ class Interpreter:
     tool_offset: tuple[float, ...] = (0.0,) * 9
     g92: tuple[float, ...] = (0.0,) * 9
     modes: dict[int, int] = field(default_factory=lambda: dict(_START_MODES))
-    """Betriebsart nach ihrer Stelle in ``stat.gcodes``."""
+    """Modale G-Codes nach ihrer Stelle in ``stat.gcodes``."""
 
     def set_mode(self, word: str) -> None:
         """Verstehe etwa ``G91``. Andere Wörter ändern hier nichts."""
@@ -481,6 +481,11 @@ class LinuxCncDouble:
         return axis.travel is None
 
     def abort_everything(self) -> None:
+        self.abort_motion()
+        self.spindle_speed, self.flood, self.mist = 0.0, 0, 0
+
+    def abort_motion(self) -> None:
+        """Mehr bricht ein Wechsel der Betriebsart nicht ab. Die Spindel dreht weiter."""
         now = self._clock()
         if self.task_mode != self.MODE_MANUAL:
             self.read_ahead(self.interpreter)
@@ -496,7 +501,6 @@ class LinuxCncDouble:
         self._interp, self.task_paused = self.INTERP_IDLE, 0
         self.requested_tool, self.tool_confirmed = None, False
         self._stepping = self._motion_step = False
-        self.spindle_speed, self.flood, self.mist = 0.0, 0, 0
 
     def lose_power(self, state: int, *, by_linuxcnc: bool = True) -> None:
         """Schalte aus. Nur wenn LinuxCNC selbst ausschaltet, verwirft es die Referenz."""
@@ -576,7 +580,7 @@ class CommandDouble:
             machine.report("Can't switch mode while mode is AUTO and interpreter is not IDLE")
             return
         if mode != machine.MODE_MANUAL:
-            machine.abort_everything()
+            machine.abort_motion()
             machine.motion_mode = machine.TRAJ_MODE_COORD
         elif all(axis.homed for axis in machine.axes):
             machine.motion_mode = machine.TRAJ_MODE_TELEOP

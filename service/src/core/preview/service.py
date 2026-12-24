@@ -207,7 +207,7 @@ class PreviewService:
         for key in finished[: max(0, len(self._results) - _REMEMBERED)]:
             task = self._results.pop(key).task
             if not task.cancelled() and task.exception() is None:
-                shutil.rmtree(task.result().document.parent, ignore_errors=True)
+                _discard(task.result().document.parent)
 
     async def _render(self, job: PreviewJob, key: str, rendering: _Rendering) -> Preview:
         text = job.program.decode("utf-8", errors="replace")
@@ -222,7 +222,7 @@ class PreviewService:
             outcome = await self._run(job, directory)
         except BaseException as error:
             if directory is not None:
-                shutil.rmtree(directory, ignore_errors=True)
+                _discard(directory)
             if isinstance(error, OSError):
                 raise PreviewError(
                     f"Die Vorschau kann ihre Dateien nicht anlegen ({error.strerror}).",
@@ -233,7 +233,7 @@ class PreviewService:
             self._slots.give_back(slot)
         error = outcome.get("error")
         if error is not None:
-            shutil.rmtree(directory, ignore_errors=True)
+            _discard(directory)
             if error["reason"] == "internal_error":
                 _LOGGER.error("Vorschau von %s: %s", job.name, error["message"])
             raise PreviewError.from_document(error)
@@ -288,6 +288,15 @@ class PreviewService:
             output = _last_output(directory)
             _LOGGER.error("Vorschau von %s ohne Ergebnis. %s", job.name, output)
             raise _crash(code) from error
+
+
+def _discard(directory: Path) -> None:
+    """Räume einen Ordner nebenher weg. Bis zu 100 MB zu löschen kann dauern."""
+    asyncio.get_running_loop().run_in_executor(None, _remove, directory)
+
+
+def _remove(directory: Path) -> None:
+    shutil.rmtree(directory, ignore_errors=True)
 
 
 def _write_job(job: PreviewJob, directory: Path) -> None:

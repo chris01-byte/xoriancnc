@@ -73,6 +73,7 @@ PROFILE_MANAGER = "core/profile_manager.py"
 OPERATION_LOG = "core/operation_log.py"
 LOOP_LAG = "api/loop_lag.py"
 PARAMETERS = "core/parameter_file.py"
+TOOL_TABLE_STORE = "core/tool_table.py"
 
 # Womit ein Durchlauf beginnt, wenn die passende Testdatei nicht heißt wie das Modul.
 FIRST_TESTS = {
@@ -1021,9 +1022,9 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Programm beginnt nicht im Zustand der Vorschau",
-        OPERATIONS,
-        "        yield from self._issue(PROGRAM_START_CODES)\n",
-        "",
+        OFFSETS,
+        'f"{PROGRAM_START_CODES} M48"',
+        '"M48"',
     ),
     Mutation(
         "M99 erreicht LinuxCNC als MDI-Zeile",
@@ -1474,8 +1475,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer in Vorschauen blättert, hält den Start auf",
         PREVIEWS,
-        "self._slots[purpose]",
-        'self._slots["library"]',
+        "        rendering.purposes.add(purpose)\n        self._slots",
+        '        rendering.purposes.add("library")\n        self._slots',
+    ),
+    Mutation(
+        "Die Startprüfung wartet hinter der Bibliothek auf dasselbe Programm",
+        PREVIEWS,
+        "        rendering.purposes.add(purpose)\n        self._slots.look_again()\n",
+        "        rendering.purposes.add(purpose)\n",
+    ),
+    Mutation(
+        "Ein überlasteter Rechner bekommt keinen zweiten Versuch",
+        PREVIEWS,
+        '                "überlastet.",\n                reason="internal_error",\n',
+        '                "überlastet.",\n                reason="preview_limit",\n',
     ),
     Mutation(
         "Leerzeichen verstecken LOGOPEN",
@@ -1556,9 +1569,86 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Vor dem Start gleicht niemand den Interpreter ab",
         OPERATIONS,
-        "        # whatever reason it may have come to think otherwise.\n"
-        "        yield from self._align_interpreter()\n",
-        "        # whatever reason it may have come to think otherwise.\n",
+        "        self._typed_modes = None\n        yield from self._align_interpreter()\n",
+        "        self._typed_modes = None\n",
+    ),
+    Mutation(
+        "Nach einem Programm gelten dessen modale G-Codes weiter",
+        OPERATIONS,
+        "        # that it was one.\n        self._aligned = False\n",
+        "        # that it was one.\n",
+    ),
+    Mutation(
+        "Ein Stopp vergisst die modalen G-Codes des Bedieners",
+        OPERATIONS,
+        "                self._typed_modes = modes_of(driver.stat)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Ein Stopp hält die modalen G-Codes des Programms für getippt",
+        OPERATIONS,
+        "            if self._run is None and self._aligned:\n",
+        "            if True:\n",
+    ),
+    Mutation(
+        "Der Abgleich nimmt den Nullpunkt, den der Interpreter gespeichert hat",
+        OFFSETS,
+        " {_words(self.origin)} R{self.rotation_deg:.9f}",
+        "",
+    ),
+    Mutation(
+        "Ein nie erreichtes G92 verschiebt den Nullpunkt des Bedieners",
+        OFFSETS,
+        'f"G52 {_words(self.g92)}"',
+        '"G92.3"',
+    ),
+    Mutation(
+        "Der Abgleich prüft die modalen G-Codes nicht",
+        OFFSETS,
+        "            and set(modes_of(stat).split()) <= set(modes.split())\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem Fehler sieht niemand mehr nach dem geprüften Bereich",
+        OPERATIONS,
+        "        if self._run is None or wanted is None:\n",
+        '        if self._run is None or wanted is None or self._run.outcome != "finished":\n',
+    ),
+    Mutation(
+        "Ein Fehler ohne Text gilt als gelungener Lauf",
+        DRIVER,
+        "            if is_error and not text:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Ein Entwurf macht die Aktivierung eines Profils rückgängig",
+        PROFILE_MANAGER,
+        "        with self._writing:\n            self._store.mark_active(name)\n",
+        "        self._store.mark_active(name)\n",
+    ),
+    Mutation(
+        "An einer langsamen Platte lässt sich kein Programm laden",
+        PROGRAM_RUNNER,
+        "opened, without_own_delay(sent_at, began_at))",
+        "opened, sent_at)",
+    ),
+    Mutation(
+        "An einer langsamen Platte lässt sich keine Werkzeugtabelle speichern",
+        COMMANDS,
+        "                    sent_at = without_own_delay(sent_at, began_at)\n",
+        "",
+    ),
+    Mutation(
+        "Eine geltende Werkzeugtabelle heißt abgelehnt",
+        TOOL_TABLE_STORE,
+        "        except OSError as error:\n            # SAFETY: From here on",
+        "        except ValueError as error:\n            # SAFETY: From here on",
+    ),
+    Mutation(
+        "Jeder Status wartet auf die Festplatte",
+        RUN_COPY,
+        "            self._in_background(self._look)\n",
+        "            self._look()\n",
     ),
     Mutation(
         "Ein Programm startet mit einem anderen Nullpunkt als geprüft",
@@ -1804,8 +1894,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Viele offene Kommandos halten den eigenen Stopp auf",
         STATUS_STREAM,
-        '                is_stop = message.get("action") in STOPPING_ACTIONS\n',
+        "                is_stop = isinstance(action, str) and action in STOPPING_ACTIONS\n",
         "                is_stop = False\n",
+    ),
+    Mutation(
+        "Eine Liste als Kommando trennt die Verbindung",
+        STATUS_STREAM,
+        "isinstance(action, str) and action in STOPPING_ACTIONS",
+        "action in STOPPING_ACTIONS",
     ),
     Mutation(
         "Ein Profil wird aktiviert, während jemand es überschreibt",

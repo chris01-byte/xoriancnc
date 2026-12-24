@@ -16,6 +16,7 @@ from core.state_machine import PROGRAM_START_CODES
 from core.tool_data import ToolData, ToolsInUse, tool_documents
 from tests.linuxcnc_double import (
     Block,
+    CommandDouble,
     Dwell,
     End,
     Fault,
@@ -952,6 +953,31 @@ def test_after_every_reference_linuxcnc_calculates_like_the_status() -> None:
     bench.homed()
 
     assert _calculates_like_the_status(bench)
+
+
+@pytest.mark.parametrize(
+    ("place", "method"),
+    [(Interpreter, "set_mode"), (CommandDouble, "_select_system")],
+    ids=["modes", "system"],
+)
+def test_an_interpreter_that_goes_its_own_way_is_not_trusted(
+    monkeypatch: pytest.MonkeyPatch, place: type, method: str
+) -> None:
+    """# SAFETY: Bleibt er in G91 oder G55, darf keine Zeile und kein Programm beginnen. Der Status
+    nennt dabei G54, also muss er selbst gefragt werden."""
+    bench = _in_program()
+
+    def read_ahead(interpreter: Interpreter) -> None:
+        _reads_g55_ahead(interpreter)
+        monkeypatch.setattr(place, method, lambda _self, _what: None)
+
+    bench.machine.read_ahead = read_ahead
+    _stop(bench)
+    bench.run_until("idle")
+
+    [failure] = bench.events("sequence_failed")
+    assert "modale G-Codes" in failure
+    assert bench.request("mdi.execute", line="G0 X20")["status"] == "rejected"
 
 
 def test_a_line_after_an_abort_calculates_like_the_status() -> None:

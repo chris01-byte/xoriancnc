@@ -202,13 +202,13 @@ def test_two_loads_at_once_never_remove_the_open_copy(shop: Shop, second: str | 
             asyncio.create_task(execute(shop.service, "program.load", {"name": name}))
             for name in ("part.ngc", "other.ngc")
         ]
-        while not all(load.done() for load in loads):
-            await asyncio.sleep(0.01)
-            waiting = [answer for answer in shop.control.open if not answer.done()]
-            if waiting:
-                # Eine Ablehnung kommt sofort, das Öffnen eines Programms dauert.
-                is_first = waiting[-1] is shop.control.open[0]
-                waiting[-1].set_result(Answer(None if is_first else second))
+        opening = shop.control.open
+        for number, reason in enumerate((None, second), start=1):
+            while len(opening) < number:
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.3)  # So lange hätte das andere Zeit, dazwischenzukommen.
+            assert len(opening) == number, "eins nach dem anderen"
+            opening[-1].set_result(Answer(reason))
         await asyncio.gather(*loads)
 
     shop.control.silent = {"program.load"}

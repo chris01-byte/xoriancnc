@@ -174,8 +174,8 @@ def test_old_previews_leave_no_files() -> None:
             for x in range(1, 8):
                 await service.render(_job(f"G0 X{x}\nM2\n"), "library")
             directory = first.document.parent.parent
-            assert not first.document.exists()
-            assert len(list(directory.iterdir())) <= 7
+            await _until(lambda: not first.document.exists())
+            await _until(lambda: len(list(directory.iterdir())) <= 7)
         assert not directory.exists()
 
     _run(scenario)
@@ -224,7 +224,7 @@ def test_a_start_check_never_waits_behind_the_library() -> None:
     nach 25 s aufgab."""
 
     async def scenario() -> None:
-        async with _service(patience_seconds=30.0) as service:
+        async with _service(patience_seconds=5.0) as service:
             endless = asyncio.create_task(service.render(_job("G0 X5\nHANG\n"), "library"))
             await _until(lambda: len(_children()) == 1)
             job = _job("G0 X10\nM2\n")

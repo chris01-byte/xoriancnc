@@ -1,4 +1,4 @@
-"""Was zwischen Programm und Achsen liegt: Nullpunkt, Drehung, G92, Werkzeuglänge, Betriebsarten.
+"""Was zwischen Programm und Achsen liegt: Nullpunkt, Drehung, G92, Werkzeuglänge, modale G-Codes.
 
 LinuxCNC führt das doppelt. Der Status nennt, was gilt. Der Interpreter rechnet jede neue Zeile mit
 seinem eigenen Stand, und der eilt der Bewegung weit voraus. Nach einem Abbruch können beide
@@ -86,7 +86,7 @@ class Offsets:
 
 
 def modes_of(stat: Any) -> str:
-    """Nenne die Betriebsarten, mit denen der Interpreter die nächste Zeile liest."""
+    """Nenne die modalen G-Codes, mit denen der Interpreter die nächste Zeile liest."""
     codes = (stat.gcodes[index] for index in _MODES_AT)
     return " ".join(g_code_name(code) for code in codes if code != -1)
 

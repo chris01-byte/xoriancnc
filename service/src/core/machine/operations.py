@@ -161,7 +161,7 @@ class Operations:
         self._alignment_failed = False
         self._before_the_abort: Offsets | None = None
         self._typed_modes: str | None = None
-        """Betriebsarten des Bedieners, die ein Abbruch verstellt haben kann."""
+        """Modale G-Codes des Bedieners, die ein Abbruch verstellt haben kann."""
         self._tidy_after = float("-inf")
         self._ending = False
         self._shut_down_complete = False
@@ -650,7 +650,7 @@ class Operations:
         yield from driver.until_settled()
         if not wanted.restored(driver.stat, modes):
             raise OperationError(
-                "LinuxCNC übernimmt Nullpunkt, Werkzeuglänge oder Betriebsarten nicht wie "
+                "LinuxCNC übernimmt Nullpunkt, Werkzeuglänge oder modale G-Codes nicht wie "
                 "angezeigt. Bitte die Steuerung neu starten."
             )
         self._aligned, self._before_the_abort, self._typed_modes = True, None, None
