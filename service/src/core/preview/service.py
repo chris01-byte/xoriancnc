@@ -241,10 +241,16 @@ class PreviewService:
 
 
 def _is_gone(task: asyncio.Task[Preview]) -> bool:
-    """Melde, ob es dieses Ergebnis nicht mehr gibt."""
+    """Melde, ob es dieses Ergebnis nicht mehr gibt oder es nicht mehr gelten muss."""
     if not task.done():
         return bool(task.cancelling())
-    return task.cancelled() or (task.exception() is None and not task.result().document.is_file())
+    if task.cancelled():
+        return True
+    error = task.exception()
+    if error is not None:
+        # Eine volle Platte kann inzwischen wieder Platz haben. Ein falsches Programm bleibt falsch.
+        return not isinstance(error, PreviewError) or error.reason == "internal_error"
+    return not task.result().document.is_file()
 
 
 def _environment(directory: Path, *, has_ini: bool) -> dict[str, str]:

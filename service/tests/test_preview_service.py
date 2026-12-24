@@ -262,14 +262,18 @@ def test_a_preview_goes_on_as_long_as_one_purpose_needs_it() -> None:
 def test_a_full_disk_is_no_fault_of_the_program(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """Und ist wieder Platz, gilt derselbe Auftrag nicht mehr als gescheitert."""
+
     async def scenario() -> None:
         async with _service() as service:
+            job = _job("G0 X10\nM2\n")
             with monkeypatch.context() as patch:
                 patch.setattr(tempfile, "tempdir", str(tmp_path / "fehlt"))
-                error = await _error(service.render(_job("M2\n"), "check"))
+                error = await _error(service.render(job, "check"))
             assert error.reason == "internal_error"
             assert "No such file" in str(error)
-            await service.render(_job("G0 X10\nM2\n"), "check")
+
+            await service.render(job, "check")
 
     _run(scenario)
 

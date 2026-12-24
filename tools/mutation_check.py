@@ -1315,6 +1315,12 @@ FAULTS: tuple[Mutation, ...] = (
         "                    pass\n",
     ),
     Mutation(
+        "Eine volle Platte gilt für immer als Fehlschlag",
+        PREVIEWS,
+        'return not isinstance(error, PreviewError) or error.reason == "internal_error"',
+        "return False",
+    ),
+    Mutation(
         "Eine Anzeige bricht die Startprüfung ab",
         PREVIEWS,
         "                if not rendering.purposes:\n                    rendering.task.cancel()\n",
