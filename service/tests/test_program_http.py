@@ -57,9 +57,13 @@ def test_a_draft_is_checked_without_being_saved(tmp_path: Path) -> None:
     asyncio.run(_draft(tmp_path))
 
 
-def test_a_client_that_leaves_ends_its_preview(tmp_path: Path) -> None:
-    """Der Editor bricht die Anfrage ab, sobald der Text sich ändert."""
+def test_a_client_that_leaves_ends_its_preview(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Der Editor bricht die Anfrage ab, sobald der Text sich ändert. Ein Fehler ist das nicht."""
     asyncio.run(_client_that_leaves(tmp_path))
+
+    assert [record.getMessage() for record in caplog.records if record.levelname != "DEBUG"] == []
 
 
 @pytest.mark.parametrize("method", ["put", "get", "delete"])

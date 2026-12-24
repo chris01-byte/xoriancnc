@@ -239,6 +239,7 @@ def test_an_outdated_preview_ends_at_once() -> None:
             assert time.monotonic() - begin < 2.0
             assert isinstance((await asyncio.gather(checked, return_exceptions=True))[0], Exception)
             assert not shown[3].done()
+            await _cancel(shown[3])
 
     _run(scenario)
 

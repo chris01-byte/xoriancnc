@@ -1019,8 +1019,9 @@ class StatusWebSocketServer:
         try:
             while not (await asyncio.wait({task}, timeout=_LISTENS_EVERY_SECONDS))[0]:
                 if request.transport is None:
-                    # Der Editor hat inzwischen einen neueren Entwurf geschickt.
-                    raise ConnectionResetError
+                    # Der Editor hat inzwischen einen neueren Entwurf geschickt. Das ist kein
+                    # Fehler, und diese Antwort liest niemand mehr.
+                    return web.Response(status=499)
             document = task.result()
         except Exception as error:
             return self._preview_error_response(error)
