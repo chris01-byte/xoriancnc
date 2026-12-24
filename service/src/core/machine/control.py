@@ -21,6 +21,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Mapping
+from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -31,7 +32,7 @@ from core.errors import SimulatorRuntimeError, SimulatorStartupError
 from core.machine.channel import SOCKET_TYPE, MessageChannel
 from core.machine.supervision import processes_of, running_instances
 from core.operation_log import journal_only, record
-from core.state_machine import ControlState
+from core.state_machine import ControlState, RejectionReason
 
 STARTUP_TIMEOUT_SECONDS = 20.0
 # Der Maschinenprozess meldet sich alle 40 ms, unter Volllast mit Lücken bis 87 ms.
@@ -42,9 +43,6 @@ _OUTPUT_LINES = 20
 _OUTPUT_LINE_LENGTH = 300
 _CONFIGURATION_ERROR = re.compile(r"\.(?:hal|tcl|ini):\d+: ")
 _POLL_SECONDS = 0.05
-_RESPONSE_TIMEOUT_SECONDS = 1.0
-# Diese Antwort kommt erst nach dem Ausschalten, gewöhnlich nach 0,3 s.
-_DISABLED_TIMEOUT_SECONDS = 2.0
 _PREVIOUS_INSTANCE_SECONDS = 10.0
 _ORDERLY_END_SECONDS = 8.0
 _FROZEN_END_SECONDS = 1.0
@@ -82,6 +80,15 @@ class ControlFailure:
         return self.cause if place is None else f"{self.cause} {place}"
 
 
+@dataclass(frozen=True)
+class Answer:
+    """Antwort des Maschinenprozesses auf ein Kommando."""
+
+    reason: RejectionReason | None = None
+    """Warum er es abgelehnt hat. ``None`` heißt angenommen."""
+    message: str | None = None
+
+
 class ControlUnavailableError(SimulatorRuntimeError):
     """Die Steuerung ist nicht bereit, das Kommando hat sie nicht erreicht."""
 
@@ -116,16 +123,16 @@ class Control:
         # Alles ab hier schützt diese Bedingung.
         self._changed = threading.Condition()
         self._state: ControlState = "starting"
+        self._ready = False
         self._failure: ControlFailure | None = None
         self._stop_requested = False
         self._was_connected = False
         self._silent = False
         self._orphaned = False
         self._last_message_at = 0.0
-        self._release: Mapping[str, object] = NO_RELEASE
-        self._longest_gap_ms = 0.0
-        self._responses: dict[str, Mapping[str, object]] = {}
-        self._events: list[dict[str, str]] = []
+        self._status: Mapping[str, object] | None = None
+        self._waiting: dict[str, Future[Answer]] = {}
+        self._events: list[dict[str, object]] = []
 
         self._output_file: IO[bytes] | None = None
         self._output_rest = b""
@@ -146,16 +153,10 @@ class Control:
             return self._failure
 
     @property
-    def release(self) -> dict[str, object]:
-        """Liefere die Freigabekette, wie der Maschinenprozess sie zuletzt gemeldet hat."""
+    def status(self) -> Mapping[str, object] | None:
+        """Liefere, was der Maschinenprozess zuletzt gemeldet hat, aber nie nach einem Ausfall."""
         with self._changed:
-            return dict(self._release if self._state == "connected" else NO_RELEASE)
-
-    @property
-    def longest_gap_ms(self) -> float:
-        """Nenne die längste Lücke im Lebenszeichen seit der Bereitschaft."""
-        with self._changed:
-            return self._longest_gap_ms
+            return self._status if self._state == "connected" else None
 
     def start(self) -> None:
         """Beginne den Start. Die Bereitschaft zeigt ``state``."""
@@ -173,42 +174,30 @@ class Control:
             failure = self._failure or ControlFailure("Der Start wurde abgebrochen.")
         raise SimulatorStartupError("\n".join((failure.cause, *failure.output)))
 
-    def enable(self) -> None:
-        """Lass den Maschinenprozess einschalten. Er meldet sich, falls es scheitert."""
-        # SAFETY: Only the machine process may switch on, because it re-arms the release chain.
-        self._request("enable", _RESPONSE_TIMEOUT_SECONDS)
+    def request(self, name: str, params: Mapping[str, object]) -> Future[Answer]:
+        """Schicke dem Maschinenprozess ein Kommando, ohne auf die Antwort zu warten.
 
-    def disable(self) -> None:
-        """Lass den Maschinenprozess alles anhalten und ausschalten. Kehrt erst danach zurück."""
-        # SAFETY: On the same way as switching on. Sent directly to LinuxCNC it could be overtaken
-        # by the last step of a running enable sequence.
-        self._request("disable", _DISABLED_TIMEOUT_SECONDS)
-
-    def _request(self, name: str, timeout_seconds: float) -> None:
+        Fällt die Steuerung vorher aus, scheitert die Antwort mit ``ControlUnavailableError``.
+        """
         identifier = uuid.uuid4().hex
+        answer: Future[Answer] = Future()
         with self._changed:
             channel = self._channel
             if self._state != "connected" or channel is None:
                 raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
+            self._waiting[identifier] = answer
             channel.send(
                 {
                     "type": "command",
                     "id": identifier,
                     "name": name,
+                    "params": dict(params),
                     "sent_at": time.monotonic(),
                 }
             )
-            self._changed.wait_for(
-                lambda: identifier in self._responses or self._state != "connected",
-                timeout=timeout_seconds,
-            )
-            response = self._responses.pop(identifier, None)
-        if response is None:
-            raise ControlUnavailableError("Der Maschinenprozess hat nicht geantwortet.")
-        if response["status"] != "accepted":
-            raise ControlUnavailableError(str(response["message"]))
+        return answer
 
-    def drain_events(self) -> list[dict[str, str]]:
+    def drain_events(self) -> list[dict[str, object]]:
         """Liefere Meldungen des Maschinenprozesses und Ausfälle genau einmal."""
         with self._changed:
             events, self._events = self._events, []
@@ -239,6 +228,7 @@ class Control:
                 # SAFETY: Whatever went wrong above, nobody may take this control for ready.
                 self._state = "failed"
                 self._changed.notify_all()
+            self._refuse_waiting()
             self._clean_up()
 
     def _launch(self) -> None:
@@ -345,11 +335,13 @@ class Control:
     def _handle(self, message: Mapping[str, object]) -> None:
         kind = message["type"]
         if kind == "event":
-            text = str(message["message"])
             if message["name"] == "control_failed":
-                raise _ControlEndedError(text)
+                raise _ControlEndedError(str(message["message"]))
             with self._changed:
-                self._events.append({"name": str(message["name"]), "message": text})
+                self._events.append(dict(message))
+            return
+        if kind == "response":
+            self._resolve(message)
             return
         if kind == "ready":
             with suppress(OSError):
@@ -358,13 +350,30 @@ class Control:
         with self._changed:
             self._last_message_at = time.monotonic()
             if kind == "ready":
+                self._ready = True
+            else:
+                self._status = message
+            if self._ready and self._status is not None and self._state == "starting":
+                # Bereit heißt auch: Es gibt schon Werte, die jemand anzeigen darf.
                 self._state, self._was_connected = "connected", True
-            elif kind == "status":
-                self._release = dict(message["release"])  # type: ignore[call-overload]
-                self._longest_gap_ms = float(message["longest_gap_ms"])  # type: ignore[arg-type]
-            elif kind == "response":
-                self._responses[str(message["id"])] = message
             self._changed.notify_all()
+
+    def _resolve(self, response: Mapping[str, object]) -> None:
+        with self._changed:
+            self._last_message_at = time.monotonic()
+            answer = self._waiting.pop(str(response["id"]), None)
+        if answer is not None and answer.set_running_or_notify_cancel():
+            reason = cast(RejectionReason | None, response["reason"])
+            answer.set_result(Answer(reason, cast(str | None, response["message"])))
+
+    def _refuse_waiting(self) -> None:
+        """Lass niemanden auf eine Antwort warten, die nicht mehr kommt. Neue Fragen gibt es dann
+        keine mehr."""
+        with self._changed:
+            waiting, self._waiting = self._waiting, {}
+        for answer in waiting.values():
+            if answer.set_running_or_notify_cancel():
+                answer.set_exception(ControlUnavailableError("Die Steuerung ist ausgefallen."))
 
     def _fail(self, cause: str) -> None:
         """Halte den Ausfall fest. Ohne Ursache war das Ende verlangt.
@@ -378,10 +387,11 @@ class Control:
             record("control", "error", failure.summary, output=list(failure.output))
         with self._changed:
             self._state = "failed"
-            self._release = NO_RELEASE
             if cause:
                 self._failure = failure
-                self._events.append({"name": "control_failed", "message": failure.summary})
+                self._events.append(
+                    {"name": "control_failed", "severity": "error", "message": failure.summary}
+                )
             self._changed.notify_all()
 
     # ---- Ende ------------------------------------------------------------------------------------
@@ -404,7 +414,7 @@ class Control:
                 "control",
                 "info",
                 f"LinuxCNC beendet, Exit-Code {process.returncode}.",
-                longest_gap_ms=self._longest_gap_ms,
+                longest_gap_ms=self._status["longest_gap_ms"] if self._status else 0.0,
             )
         with self._changed:
             if self._failure is not None:

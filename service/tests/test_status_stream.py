@@ -11,81 +11,16 @@ from websockets.exceptions import ConnectionClosedError
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
-from core.machine.control import NO_RELEASE
+from tests.fakes import FakeService
 
 
-class ChangingStatusSource:
-    """Kleine Statusquelle, die nur die Position pro Poll verändert."""
-
-    def __init__(self) -> None:
-        self._position_x = 0.0
+class ChangingStatusSource(FakeService):
+    """Verändert je Abfrage nur die Position."""
 
     def snapshot(self) -> dict[str, object]:
-        """Liefere einen vollständigen, gültigen Status."""
-        position_x = self._position_x
-        self._position_x += 1.0
-        return {
-            "machine_state": "off",
-            "mode": "manual",
-            "busy": False,
-            "homed": {"x": False, "y": False, "z": False},
-            "position": {
-                "machine": {"x": position_x, "y": 0.0, "z": 0.0},
-                "work": {"x": position_x, "y": 0.0, "z": 0.0},
-                "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
-            },
-            "active_wcs": "g54",
-            "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
-            "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
-            "spindle": {
-                "direction": "stopped",
-                "rpm_set": 0.0,
-                "rpm_actual": 12000.0,
-                "current_a": 2.4,
-                "temp_c": 36.5,
-                "drive_fault": {"code": 0, "text": "Kein Umrichterfehler"},
-                "stale": False,
-            },
-            "program": {
-                "state": "none",
-                "name": None,
-                "line": None,
-                "total_lines": None,
-                "progress": None,
-                "single_block": False,
-                "dry_run": False,
-                "remaining_seconds": None,
-                "remaining_paused": False,
-            },
-            "preview_revision": 0,
-            "active_gcodes": [],
-            "active_mcodes": [],
-            "feed_rate_set": 0.0,
-            "io": {
-                "limits": {
-                    "x": {"min": False, "max": False, "home": False},
-                    "y": {"min": False, "max": False, "home": False},
-                    "z": {"min": False, "max": False, "home": False},
-                },
-                "probe": False,
-                "probe_configured": False,
-                "toolsetter_configured": False,
-                "probe_parameters": None,
-                "estop_feedback": True,
-                "spindle_enable": False,
-                "warnings": [],
-            },
-            "link": {
-                "service": "connected",
-                "linuxcnc": "connected",
-                "linuxcnc_failure": None,
-                "hostmot2": "sim",
-                "modbus": "sim",
-            },
-            "unavailable_functions": [],
-            "release": dict(NO_RELEASE),
-            "profile_activation": None,
-        }
+        status = super().snapshot()
+        self.control.positions["x"] += 1.0
+        return status
 
 
 class IncompleteSecondStatusSource:
@@ -117,8 +52,8 @@ def test_status_websocket_sends_schema_valid_full_and_delta_messages() -> None:
     assert second["seq"] == 1
     assert second["data"] == {
         "position": {
-            "machine": {"x": 1.0, "y": 0.0, "z": 0.0},
-            "work": {"x": 1.0, "y": 0.0, "z": 0.0},
+            "machine": {"x": 101.0, "y": 100.0, "z": -50.0},
+            "work": {"x": 101.0, "y": 100.0, "z": -50.0},
             "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
         }
     }

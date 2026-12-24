@@ -1,14 +1,18 @@
-"""Prüfstand für Ausfälle: der echte Service-Adapter an einem echten LinuxCNC, in Bewegung."""
+"""Prüfstand am echten LinuxCNC: der Service ab seiner Grenze zum Maschinenprozess."""
 
 from __future__ import annotations
 
 import subprocess
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+import pytest
+
 from config.profile import MachineProfile, load_profile
+from core.machine.control import Answer
 from core.simulator import SimulatorRuntime
+from core.tool_table import ToolTableStore
 
 # 40 lange Wege mit 1500 mm/min: Die X-Achse fährt noch, wenn der Ausfall kommt.
 LONG_PROGRAM = (
@@ -17,18 +21,33 @@ LONG_PROGRAM = (
     + "M2\n"
 )
 MACHINE_PROCESS = "xorian-machine"
+# Im Simulator schließt basic_sim die Not-Aus-Kette selbst. So kann ein Test sie öffnen.
+ESTOP_CHAIN = (
+    "unlinkp iocontrol.0.emc-enable-in",
+    "net estop-chain iocontrol.0.emc-enable-in",
+    "sets estop-chain 1",
+)
+SHIM = Path(__file__).resolve().parent / "shim"
 
 
 class Rig:
     """Ein Lauf der Steuerung mit kurzen Wegen zu den Zuständen, die ein Test braucht."""
 
     def __init__(
-        self, repository_root: Path, directory: Path, custom_hal: Sequence[str] = ()
+        self,
+        repository_root: Path,
+        directory: Path,
+        custom_hal: Sequence[str] = (),
+        tools: Sequence[Mapping[str, object]] = (),
     ) -> None:
         self.directory = directory
+        store = ToolTableStore(directory / "runtime")
+        if tools:
+            store.replace([dict(tool) for tool in tools])
         self.runtime = SimulatorRuntime(
             _profile(repository_root, directory, custom_hal),
             runtime_directory=directory / "runtime",
+            tool_table_store=store,
         )
 
     def __enter__(self) -> Rig:
@@ -44,20 +63,81 @@ class Rig:
         assert configuration is not None
         return configuration.ini_path
 
+    @property
+    def activity(self) -> str:
+        """Was die Maschine laut Status gerade tut."""
+        return self.runtime.read_state().activity
+
+    @property
+    def machine(self) -> Mapping[str, object]:
+        """Der letzte Status, so wie ihn der Service sieht."""
+        return self.runtime.snapshot()
+
+    def request(self, name: str, /, **params: object) -> Answer:
+        """Schicke ein Kommando und warte auf die Antwort."""
+        return self.runtime.request(name, params).result(10.0)
+
+    def accept(self, name: str, /, **params: object) -> None:
+        """Schicke ein Kommando, das angenommen werden muss."""
+        answer = self.request(name, **params)
+        assert answer.reason is None, f"{name}: {answer}"
+
+    def until(self, activity: str, seconds: float = 10.0) -> None:
+        """Warte auf eine Tätigkeit."""
+        self.wait(lambda: self.activity == activity, activity, seconds)
+
     def make_ready(self) -> None:
         """Einschalten und referenzieren."""
-        self.runtime.enable()
-        self.wait(lambda: self.runtime.read_state().machine_state == "on", "eingeschaltet", 5.0)
-        self.runtime.home_all(("z", "x", "y"))
-        self.wait(lambda: self.runtime.read_state().all_homed, "referenziert", 40.0)
+        self.accept("machine.enable")
+        self.accept("axis.home", axis="all")
+        self.until("idle", 40.0)
+        assert self.runtime.read_state().all_homed
+
+    def reset(self) -> None:
+        """Stelle die Ausgangslage her, ohne LinuxCNC neu zu starten."""
+        if self.activity not in {"idle", "off", "estop"}:
+            self.accept("program.stop")
+        if self.activity != "idle" or not self.runtime.read_state().all_homed:
+            self.make_ready()
+        self.accept("program.set_single_block", enabled=False)
+        self.accept("override.set", target="feed", value=100.0)
+        # Nicht genau an die Grenze: Durch Rundung läge der Start dann knapp dahinter.
+        self.move("G53 G0 X5 Y5 Z-5")
+        self.runtime.drain_events()
+
+    def move(self, line: str) -> None:
+        """Führe eine G-Code-Zeile bis zum Ende aus."""
+        self.accept("mdi.execute", line=line)
+        self.until("idle", 20.0)
+
+    def hold_jog(self, seconds: float, axis: str = "x", direction: str = "plus") -> None:
+        """Jogge wie die Oberfläche, die alle 0,15 s erneuert. Losgelassen wird hier nicht."""
+        self.start_jog(axis, direction, 1500.0)
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            time.sleep(0.1)
+            self.accept("jog.renew", owner="test", axis=axis)
+
+    def start_jog(self, axis: str, direction: str, velocity_mm_min: float) -> None:
+        """Beginne einen Jog. Ohne ``jog.renew`` endet er nach 0,5 s."""
+        self.accept(
+            "jog.start",
+            owner="test",
+            axis=axis,
+            direction=direction,
+            velocity_mm_min=velocity_mm_min,
+        )
+
+    def load_program(self, text: str) -> None:
+        """Lade ein Programm."""
+        path = self.directory / "program.ngc"
+        path.write_text(text, encoding="utf-8")
+        self.accept("program.load", name=path.name, path=str(path))
 
     def start_program(self, text: str = LONG_PROGRAM) -> None:
         """Lade und starte ein Programm."""
-        path = self.directory / "program.ngc"
-        path.write_text(text, encoding="utf-8")
-        self.runtime.program_load("program.ngc", path, len(text.splitlines()))
-        time.sleep(0.1)
-        self.runtime.program_start(single_block=False, dry_run=False, z_lift_mm=10.0)
+        self.load_program(text)
+        self.accept("program.start")
 
     def pid(self, name: str) -> int:
         """Finde einen Prozess dieses Laufs an seinem Namen und seiner INI."""
@@ -79,6 +159,18 @@ class Rig:
         while not condition():
             assert time.monotonic() < deadline, f"nach {seconds:g} s nicht {what}"
             time.sleep(0.01)
+
+
+def use_shim(monkeypatch: pytest.MonkeyPatch, directory: Path) -> Path:
+    """Schiebe ``shim/linuxcnc.py`` vor das echte Modul, aber nur im Maschinenprozess.
+
+    Zurück kommt die Datei für die Kommandos, die LinuxCNC nicht erreichen sollen.
+    """
+    ignored = directory / "ignored.txt"
+    ignored.write_text("", encoding="utf-8")
+    monkeypatch.setenv("XORIAN_SHIM_DEAF", str(ignored))
+    monkeypatch.setenv("PYTHONPATH", str(SHIM))
+    return ignored
 
 
 def leftovers() -> list[str]:

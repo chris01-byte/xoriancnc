@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from aiohttp import ClientSession
@@ -19,6 +18,7 @@ from core.preview import PreviewService
 from core.profile_manager import ProfileManager, ProfileStore
 from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime
+from tests.fakes import process_event
 from tests.hal import fake_linuxcnc
 from xoriand.app import RuntimeSupervisor
 
@@ -33,7 +33,6 @@ class Plant:
         self.store.initialize(repository_root / "profiles" / "sim.toml")
         self.supervisor = RuntimeSupervisor(
             load_profile(repository_root / "profiles" / "sim.toml"),
-            continuous_jog_timeout_seconds=1.0,
             runtime_directory=directory / "runtime" / "sim",
             program_store=ProgramStore(directory / "programs"),
             preview_service=PreviewService(schema_validator=validator),
@@ -105,7 +104,7 @@ def run(
         original(self, *arguments, **{**options, "executable": executable})  # type: ignore[arg-type]
 
     monkeypatch.setattr(SimulatorRuntime, "__init__", with_fake)
-    monkeypatch.setattr("core.simulator._load_linuxcnc_interface", _interface)
+    monkeypatch.setattr("core.simulator._require_linuxcnc_module", lambda: None)
 
     def execute(
         scenario: Callable[[Plant], Coroutine[object, object, None]],
@@ -135,8 +134,12 @@ def test_the_service_answers_while_the_control_is_starting(run) -> None:  # type
         assert (response["status"], response["reason"]) == ("rejected", "control_starting")
         assert (await plant.command("control.restart"))["reason"] == "busy"
 
+        assert plant.status()["activity"] == "starting"
+
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert plant.status()["activity"] == "estop"
         assert (await plant.command("machine.enable"))["status"] == "accepted"
+        assert plant.status()["activity"] == "idle"
         assert (await plant.command("control.restart"))["reason"] == "wrong_mode"
 
     run(scenario, "wait 0.3\nready\nserve")
@@ -150,7 +153,7 @@ def test_a_failure_rejects_every_command_until_the_restart(run) -> None:  # type
         status = await plant.until(lambda status: status["link"]["linuxcnc"] == "failed", 1.0)
         assert status["link"]["linuxcnc_failure"]["cause"] == "milltask hat sich beendet."
         assert status["link"]["linuxcnc_failure"]["during"] == "operation"
-        assert status["machine_state"] == "off"
+        assert (status["activity"], status["machine_state"]) == ("failed", "off")
         for action in ("program.stop", "machine.disable", "machine.enable"):
             response = await plant.command(action)
             assert (response["status"], response["reason"]) == ("rejected", "control_failed")
@@ -177,6 +180,9 @@ def test_state_changes_and_activations_reach_the_log(run, caplog) -> None:  # ty
         plant.add_profile("neu")
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
         await asyncio.sleep(0.15)
+        for action in ("machine.enable", "machine.disable"):
+            await plant.command(action)
+            await asyncio.sleep(0.15)
         fake_linuxcnc.play(plant.fake, "wait 0.3\nready\nserve")
         plant.manager.activate("neu")
         await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
@@ -189,7 +195,11 @@ def test_state_changes_and_activations_reach_the_log(run, caplog) -> None:  # ty
     assert "Steuerung: bereit → startet" in texts
     assert texts.index("Profil neu wird aktiviert.") < texts.index("Profil neu ist aktiv.")
     # Platzhalter einer startenden Steuerung sind keine Zustandswechsel der Maschine.
-    assert not any(text.startswith("Maschine:") for text in texts)
+    assert [text for text in texts if text.startswith("Tätigkeit:")] == [
+        "Tätigkeit: Not-Aus → Bereit",
+        "Tätigkeit: Bereit → Maschine aus",
+        "Tätigkeit: Maschine aus → Not-Aus",
+    ]
 
 
 def test_health_answers_during_a_failing_start(run) -> None:  # type: ignore[no-untyped-def]
@@ -342,13 +352,11 @@ def test_messages_arrive_even_while_the_status_is_unreadable(run, monkeypatch) -
             raise ValueError("G59.1 kennt der Status nicht")
 
         monkeypatch.setattr(plant.supervisor, "snapshot", unreadable)
-        for operation in ("read_state", "pending_tool_change_number"):
-            monkeypatch.setattr(SimulatorRuntime, operation, unreadable)
-        waiting = [{"name": "release_lost", "message": "Die Freigabekette hat abgeschaltet."}]
+        monkeypatch.setattr(SimulatorRuntime, "read_state", unreadable)
+        monkeypatch.setattr(SimulatorRuntime, "tool_change", property(unreadable))
+        waiting = [process_event("release_lost", "Die Freigabekette hat abgeschaltet.")]
         monkeypatch.setattr(
-            SimulatorRuntime,
-            "drain_control_events",
-            lambda _self: [waiting.pop()] if waiting else [],
+            SimulatorRuntime, "drain_events", lambda _self: [waiting.pop()] if waiting else []
         )
 
         plant.supervisor.drain_events()
@@ -359,7 +367,22 @@ def test_messages_arrive_even_while_the_status_is_unreadable(run, monkeypatch) -
     run(scenario)
 
 
-@pytest.mark.parametrize("place", ["attach", "session"])
+def test_a_switched_on_machine_never_loses_its_control(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Ein Profilwechsel beendete sonst eine Maschine, die vielleicht gerade fährt."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        await plant.command("machine.enable")
+
+        assert plant.manager.activate("neu").reason == "wrong_mode"
+        await plant.command("machine.disable")
+        assert plant.manager.activate("neu").status == "accepted"
+
+    run(scenario)
+
+
+@pytest.mark.parametrize("place", ["control", "session"])
 def test_an_unexpected_error_never_leaves_the_control_starting(
     run, monkeypatch, place: str
 ) -> None:  # type: ignore[no-untyped-def]
@@ -375,8 +398,8 @@ def test_an_unexpected_error_never_leaves_the_control_starting(
         def fail(*_: object) -> None:
             raise LinuxCncError("emcStatusBuffer invalid")
 
-        if place == "attach":
-            monkeypatch.setattr("core.simulator._interface_object", fail)
+        if place == "control":
+            monkeypatch.setattr("core.simulator.Control", fail)
         else:
             fake_linuxcnc.play(plant.fake, "wait 0.1\nfail Pin fehlt.\nexit 3")
         assert plant.manager.activate("neu").status == "accepted"
@@ -413,21 +436,3 @@ def test_the_service_can_end_in_the_middle_of_a_transition(run) -> None:  # type
 
 def _starts(plant: Plant) -> list[str]:
     return [call for call in fake_linuxcnc.calls(plant.fake) if call.startswith("start ")]
-
-
-def _interface() -> SimpleNamespace:
-    """Das Python-Modul von LinuxCNC mit einer Maschine im Leerlauf."""
-    stat = SimpleNamespace(poll=lambda: None, task_state=1, g5x_index=1, interp_state=1)
-    return SimpleNamespace(
-        stat=lambda: stat,
-        command=SimpleNamespace,
-        error_channel=lambda: SimpleNamespace(poll=lambda: None),
-        STATE_ESTOP=1,
-        STATE_ON=4,
-        MODE_AUTO=2,
-        MODE_MDI=3,
-        INTERP_IDLE=1,
-        INTERP_READING=2,
-        INTERP_PAUSED=3,
-        INTERP_WAITING=4,
-    )

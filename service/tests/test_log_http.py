@@ -15,12 +15,9 @@ from aiohttp import ClientSession, WSMsgType
 from api.access import LanAccessConfig, LanAccessPolicy, make_pin_hash
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
-from config.profile import load_profile
-from core.commands import MachineCommandService
-from core.machine.control import ControlFailure
 from core.operation_log import OperationLog, current_month
 from core.program_store import ProgramStore
-from tests.fakes import FakeMachineControl, machine_state
+from tests.fakes import FakeMachineControl, FakeService, process_event
 
 
 @pytest.fixture
@@ -99,9 +96,7 @@ def run(repository_root: Path, tmp_path: Path, log: OperationLog) -> Callable[..
         peer: str = "127.0.0.1",
     ) -> None:
         async def main() -> None:
-            commands = MachineCommandService(
-                control, load_profile(repository_root / "profiles" / "sim.toml")
-            )
+            commands = FakeService(control)
             server = StatusWebSocketServer(
                 commands,
                 ApiSchemaValidator(),
@@ -128,8 +123,8 @@ def run(repository_root: Path, tmp_path: Path, log: OperationLog) -> Callable[..
 
 def test_every_command_is_logged_with_sender_result_and_duration(run) -> None:  # type: ignore[no-untyped-def]
     """Angenommen, abgelehnt und gescheitert, jeweils mit Zeit, Client und Ursache."""
-    control = FakeMachineControl(machine_state(machine_power_state="off", homed=False))
-    control.failing_operations = {"disable"}
+    control = FakeMachineControl("off", homed=False)
+    control.answers["machine.disable"] = RuntimeError("Probe")
 
     async def scenario(client: Client) -> None:
         await client.send(
@@ -164,28 +159,19 @@ def test_every_command_is_logged_with_sender_result_and_duration(run) -> None:  
 
 
 def test_a_held_jog_is_logged_once(run) -> None:  # type: ignore[no-untyped-def]
-    """Die UI erneuert viermal je Sekunde. Im Protokoll stehen Beginn und Ende."""
+    """Die Oberfläche erneuert ihn siebenmal je Sekunde. Im Protokoll stehen Beginn und Ende."""
     jog = ("jog.start", {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0})
+    renewal, end = ("jog.renew", {"axis": "x"}), ("jog.stop", {"axis": "x"})
 
     async def scenario(client: Client) -> None:
-        await client.send(jog, jog, jog, ("jog.stop", {"axis": "x"}), jog)
+        await client.send(jog, *[renewal] * 10, end, renewal)
         texts = [entry["text"] for entry in await client.entries() if entry["kind"] == "command"]
-        assert texts == ["jog.start angenommen", "jog.stop angenommen", "jog.start angenommen"]
-
-    run(scenario, FakeMachineControl())
-
-
-def test_two_held_jogs_are_logged_once_each(run) -> None:  # type: ignore[no-untyped-def]
-    """Bei Diagonalfahrt wechseln sich die Erneuerungen ab. Auch dann zählt nur der Beginn."""
-    jogs = [
-        ("jog.start", {"axis": axis, "direction": "plus", "velocity_mm_min": 500.0})
-        for axis in ("x", "y")
-    ]
-
-    async def scenario(client: Client) -> None:
-        await client.send(*jogs * 10, ("jog.stop", {"axis": "x"}), jogs[1])
-        texts = [entry["text"] for entry in await client.entries() if entry["kind"] == "command"]
-        assert texts == ["jog.stop angenommen", "jog.start angenommen", "jog.start angenommen"]
+        assert texts == [
+            # Eine Erneuerung ohne Jog ist dagegen auffällig.
+            "jog.renew abgelehnt: Der Jog ist schon beendet. Zum Weiterfahren neu drücken.",
+            "jog.stop angenommen",
+            "jog.start angenommen",
+        ]
 
     run(scenario, FakeMachineControl())
 
@@ -236,7 +222,7 @@ def test_a_stranger_leaves_one_entry_without_content(run, log: OperationLog) -> 
 def test_messages_and_failures_are_logged(run) -> None:  # type: ignore[no-untyped-def]
     """Meldungen von LinuxCNC und Ausfälle stehen auch dann im Protokoll, wenn niemand zusieht."""
     control = FakeMachineControl()
-    control.errors = ["joint 0 following error"]
+    control.events = [process_event("linuxcnc_message", "joint 0 following error")]
 
     async def scenario(client: Client) -> None:
         await asyncio.sleep(0.05)
@@ -244,8 +230,7 @@ def test_messages_and_failures_are_logged(run) -> None:  # type: ignore[no-untyp
         assert message["text"] == "joint 0 following error"
         assert message["severity"] == "error"
 
-        control.control_state = "failed"
-        control.control_failure = ControlFailure("milltask hat sich beendet.")
+        control.fail("milltask hat sich beendet.")
         (response,) = await client.send(("program.stop", {}))
         assert response["reason"] == "control_failed"
         newest = (await client.entries())[0]
@@ -322,7 +307,11 @@ def test_only_operators_read_the_log(run) -> None:  # type: ignore[no-untyped-de
 def test_a_fault_in_every_cycle_is_logged_once(run, caplog: pytest.LogCaptureFixture) -> None:  # type: ignore[no-untyped-def]
     """Ein Fehler, der zehnmal je Sekunde auftritt, füllt nicht die Platte."""
     control = FakeMachineControl()
-    control.failing_operations = {"drain_error_messages"}
+
+    def broken() -> list[dict[str, object]]:
+        raise RuntimeError("Probe")
+
+    control.drain_events = broken  # type: ignore[method-assign]
 
     async def scenario(client: Client) -> None:
         await asyncio.sleep(0.3)

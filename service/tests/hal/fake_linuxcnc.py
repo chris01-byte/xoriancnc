@@ -91,7 +91,8 @@ def main(directory: Path, socket_path: str, ini: str) -> int:
             time.sleep(float(argument))
             _send_status(connection)
         elif step == "fail":
-            _send(connection, type="event", name="control_failed", message=argument)
+            event = {"type": "event", "name": "control_failed", "severity": "error"}
+            _send(connection, **event, message=argument)
         elif step == "exit":
             return int(argument)
         elif step == "serve":
@@ -102,28 +103,59 @@ def main(directory: Path, socket_path: str, ini: str) -> int:
 
 def _serve(directory: Path, connection: socket.socket) -> None:
     connection.settimeout(0.04)
+    activity = "estop"
     while True:
         try:
             data = connection.recv(65_536)
         except TimeoutError:
-            _send_status(connection)
+            _send(connection, **status(activity))
             continue
         if not data:
             _note(directory, "service gone")
             return
         command = json.loads(data)
         _note(directory, f"command {command['name']}")
-        _send(connection, type="response", id=command["id"], status="accepted", message=None)
+        if command["name"] == "ignored":
+            continue
+        activity = {"machine.enable": "idle", "machine.disable": "off"}.get(
+            command["name"], activity
+        )
+        _send(connection, **status(activity))
+        answer = {"status": "accepted", "reason": None, "message": None}
+        if command["name"] == "program.start":
+            answer = {"status": "rejected", "reason": "not_homed", "message": "Probe"}
+        _send(connection, type="response", id=command["id"], **answer)
 
 
 def _send_status(connection: socket.socket) -> None:
+    _send(connection, **status("estop"))
+
+
+def status(activity: str) -> dict[str, object]:
+    """Eine Statusmeldung, wie sie der Maschinenprozess alle 40 ms schickt."""
+    nowhere = {"x": 0.0, "y": 0.0, "z": 0.0}
     release = {"granted": True, "heartbeat": True, "card": None, "drives": None}
-    _send(
-        connection,
-        type="status",
-        release={**release, "estop_chain": True},
-        longest_gap_ms=21.0,
-    )
+    return {
+        "type": "status",
+        "activity": activity,
+        "machine": {
+            "machine_state": {"estop": "estop", "off": "off"}.get(activity, "on"),
+            "mode": "manual",
+            "homed": {"x": False, "y": False, "z": False},
+            "position": {"machine": nowhere, "work": nowhere, "dtg": nowhere},
+            "active_wcs": "g54",
+            "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
+            "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
+            "spindle": {"direction": "stopped", "rpm_set": 0.0},
+            "program": {"state": "none", "name": None, "line": None, "single_block": False},
+            "tool_change": None,
+            "active_gcodes": [],
+            "active_mcodes": [],
+            "feed_rate_set": 0.0,
+        },
+        "release": {**release, "estop_chain": True},
+        "longest_gap_ms": 21.0,
+    }
 
 
 def _send(connection: socket.socket, **message: object) -> None:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Aktualisiert XorianCNC nur außerhalb eines laufenden oder fortsetzbaren Programmlaufs.
+# Aktualisiert XorianCNC nur, während die Maschine nichts tut.
 set -euo pipefail
 
 script_directory="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,13 +28,15 @@ command -v "$python_binary" >/dev/null 2>&1 || die "Voraussetzung fehlt: $python
 
 health_document="$("$curl_binary" --fail --silent --show-error --max-time 3 "$health_url")" \
   || die 'Update abgebrochen: Der Machine-Service ist nicht bereit.'
-program_state="$("$python_binary" -c 'import json, sys; print(json.loads(sys.argv[1])["program_state"])' "$health_document")" \
-  || die 'Update abgebrochen: Health-Antwort enthält keinen gültigen Programmzustand.'
+activity="$("$python_binary" -c 'import json, sys; print(json.loads(sys.argv[1])["activity"])' "$health_document")" \
+  || die 'Update abgebrochen: Health-Antwort nennt nicht, was die Maschine tut.'
 
-case "$program_state" in
-  running|paused|tool_change)
-    # SAFETY: Ein Service-Neustart darf weder eine laufende noch eine fortsetzbare Bearbeitung trennen.
-    die "Update verweigert: Programmzustand ist $program_state. Programm zuerst sicher stoppen."
+case "$activity" in
+  idle|off|estop) ;;
+  *)
+    # SAFETY: Ein Service-Neustart darf keine Bewegung und keine Bearbeitung trennen, auch keine
+    # angehaltene. Erlaubt ist nur, was sicher ruht.
+    die "Update verweigert: Die Maschine ist beschäftigt ($activity). Zuerst sicher stoppen."
     ;;
 esac
 

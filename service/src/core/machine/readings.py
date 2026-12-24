@@ -1,0 +1,145 @@
+"""Liest den Status von LinuxCNC: für das Zustandsmodell und für den Service (ADR-0025).
+
+Läuft im Maschinenprozess, also vor jedem Lebenszeichen. Nichts hier darf an einem unerwarteten
+Wert scheitern, sonst hielte ein Anzeigefehler die Maschine an.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from types import ModuleType
+from typing import Any, Literal
+
+from core.machine.activity import Observation
+from core.state_machine import AXES, COORDINATE_SYSTEMS, MachineMode, MachinePowerState
+
+STANDSTILL_MM_PER_SECOND = 1e-6
+
+
+def observe(linuxcnc: ModuleType, stat: Any, *, tool_change: bool) -> Observation:
+    """Fasse zusammen, was das Zustandsmodell braucht."""
+    joints = stat.joint[: stat.joints]
+    return Observation(
+        power=_power(linuxcnc, stat.task_state),
+        mode=_mode(linuxcnc, stat.task_mode),
+        interpreter=_interpreter(linuxcnc, stat.interp_state),
+        executed=stat.exec_state == linuxcnc.EXEC_DONE,
+        task_paused=bool(stat.task_paused),
+        in_position=bool(stat.inpos),
+        queued=stat.queue,
+        moving=any(abs(joint["velocity"]) > STANDSTILL_MM_PER_SECOND for joint in joints),
+        homing=any(joint["homing"] for joint in joints),
+        homed=tuple(bool(homed) for homed in stat.homed[: stat.joints]),
+        teleop=stat.motion_mode == linuxcnc.TRAJ_MODE_TELEOP,
+        tool_change=tool_change,
+        line=max(0, stat.motion_line),
+    )
+
+
+def speeds(stat: Any) -> tuple[float, ...]:
+    """Nenne die Geschwindigkeit jedes Gelenks in mm/s, ohne Vorzeichen."""
+    return tuple(abs(joint["velocity"]) for joint in stat.joint[: stat.joints])
+
+
+def machine_document(linuxcnc: ModuleType, stat: Any) -> dict[str, object]:
+    """Übersetze den Status in die Namen und Einheiten von ``status.schema.json``."""
+    spindle = stat.spindle[0]
+    tool_offset = _coordinates(stat.tool_offset)
+    machine = _coordinates(stat.actual_position)
+    return {
+        "machine_state": _power(linuxcnc, stat.task_state),
+        "mode": _mode(linuxcnc, stat.task_mode),
+        "position": {
+            "machine": _by_axis(machine),
+            "work": _by_axis(work_position(stat, machine)),
+            "dtg": _by_axis(_coordinates(stat.dtg)),
+        },
+        # 0 gibt es nur, bevor der Interpreter bereit ist.
+        "active_wcs": COORDINATE_SYSTEMS[max(0, stat.g5x_index - 1)],
+        "tool": {
+            "number": max(0, stat.tool_in_spindle),
+            "length_offset_active": not math.isclose(tool_offset[2], 0.0, abs_tol=1e-9),
+            "length_offset_mm": tool_offset[2],
+        },
+        "overrides": {
+            "feed": _percentage(stat.feedrate, 200.0),
+            "rapid": _percentage(stat.rapidrate, 100.0),
+            "spindle": _percentage(spindle["override"], 200.0),
+        },
+        "spindle": {
+            "direction": _spindle_direction(spindle),
+            "rpm_set": abs(float(spindle["speed"])),
+        },
+        "active_gcodes": _gcodes(stat.gcodes),
+        "active_mcodes": [f"M{code}" for code in stat.mcodes[1:] if code != -1],
+        "feed_rate_set": max(0.0, float(stat.settings[1])),
+    }
+
+
+def work_position(stat: Any, position: Sequence[float]) -> tuple[float, float, float]:
+    """Rechne eine Maschinenposition in Werkstückkoordinaten um, so wie LinuxCNC selbst."""
+    machine = _coordinates(position)
+    tool = _coordinates(stat.tool_offset)
+    wcs = _coordinates(stat.g5x_offset)
+    g92 = _coordinates(stat.g92_offset)
+    x, y, z = (machine[index] - tool[index] - wcs[index] for index in range(3))
+    rotation = math.radians(-float(stat.rotation_xy))
+    cosine, sine = math.cos(rotation), math.sin(rotation)
+    return (
+        x * cosine - y * sine - g92[0],
+        x * sine + y * cosine - g92[1],
+        z - g92[2],
+    )
+
+
+def _interpreter(
+    linuxcnc: ModuleType, state: int
+) -> Literal["idle", "reading", "paused", "waiting"]:
+    if state == linuxcnc.INTERP_IDLE:
+        return "idle"
+    if state == linuxcnc.INTERP_PAUSED:
+        return "paused"
+    # Alles Unbekannte gilt als „noch nicht fertig".
+    return "waiting" if state == linuxcnc.INTERP_WAITING else "reading"
+
+
+def _power(linuxcnc: ModuleType, task_state: int) -> MachinePowerState:
+    if task_state == linuxcnc.STATE_ESTOP:
+        return "estop"
+    return "on" if task_state == linuxcnc.STATE_ON else "off"
+
+
+def _mode(linuxcnc: ModuleType, task_mode: int) -> MachineMode:
+    if task_mode == linuxcnc.MODE_AUTO:
+        return "auto"
+    return "mdi" if task_mode == linuxcnc.MODE_MDI else "manual"
+
+
+def _spindle_direction(spindle: Mapping[str, Any]) -> str:
+    if not spindle["enabled"] or math.isclose(spindle["speed"], 0.0, abs_tol=1e-9):
+        return "stopped"
+    return "ccw" if spindle["direction"] < 0 else "cw"
+
+
+def _gcodes(codes: Sequence[int]) -> list[str]:
+    """Übersetze die Zählung in Zehnteln: 540 ist G54, 591 ist G59.1."""
+    names = []
+    for code in codes[1:]:
+        if code == -1:
+            continue
+        whole, tenth = divmod(code, 10)
+        names.append(f"G{whole}.{tenth}" if tenth else f"G{whole}")
+    return names
+
+
+def _percentage(factor: float, maximum: float) -> float:
+    return min(max(float(factor) * 100.0, 0.0), maximum)
+
+
+def _coordinates(values: Sequence[float]) -> tuple[float, float, float]:
+    return float(values[0]), float(values[1]), float(values[2])
+
+
+def _by_axis(values: Sequence[float]) -> dict[str, float]:
+    return dict(zip(AXES, values, strict=True))

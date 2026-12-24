@@ -9,8 +9,11 @@ import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import get_args
 
 import pytest
+
+from core.state_machine import Activity
 
 
 @pytest.fixture
@@ -92,16 +95,18 @@ def test_install_dry_run_lists_prerequisites_and_actions(repository_root: Path) 
     assert "configure GDM autologin" in result.stdout
 
 
-def test_update_refuses_a_running_program_before_any_system_mutation(
-    repository_root: Path,
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "activity", [*sorted(set(get_args(Activity)) - {"idle", "off", "estop"}), "etwas Neues"]
+)
+def test_update_refuses_a_busy_machine_before_any_system_mutation(
+    repository_root: Path, tmp_path: Path, activity: str
 ) -> None:
-    """Ein laufendes Programm ist ein harter Sicherheitsblocker für Updates."""
+    """# SAFETY: Auch eine Pause, ein Jog oder etwas Unbekanntes verhindert das Update."""
     fake_curl = tmp_path / "curl"
     health_document = (
         '{"v":1,"service":"ready","linuxcnc":"connected",'
         '"link":{"service":"connected","linuxcnc":"connected",'
-        '"hostmot2":"sim","modbus":"sim"},"program_state":"running"}'
+        '"hostmot2":"sim","modbus":"sim"},"activity":"' + activity + '"}'
     )
     fake_curl.write_text(
         "#!/usr/bin/env bash\nprintf '%s' '" + health_document + "'\n",
@@ -121,4 +126,4 @@ def test_update_refuses_a_running_program_before_any_system_mutation(
 
     assert result.returncode != 0
     assert "Update verweigert" in result.stderr
-    assert "running" in result.stderr
+    assert activity in result.stderr

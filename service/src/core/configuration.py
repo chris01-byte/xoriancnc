@@ -223,6 +223,9 @@ def _render_ini(profile: MachineProfile, *, simulator: bool = True) -> str:
                 "HOME_USE_INDEX = NO",
                 "HOME_IGNORE_LIMITS = YES",
                 f"HOME_SEQUENCE = {axis.homing.sequence}",
+                "# Without power an axis can be moved or sink. Step and direction have no feedback,",
+                "# so the reference is void after every switching off (E8, ADR-0025).",
+                "VOLATILE_HOME = 1",
             ]
         )
 
@@ -257,6 +260,11 @@ def _render_hal(profile: MachineProfile) -> str:
             *release_chain.function_lines(),
             # basic_sim.tcl already connects motion.motion-enabled to this signal.
             *release_chain.wiring_lines("sample:enable"),
+            "",
+            "# basic_sim.tcl confirms every tool change by itself. The operator has to do that.",
+            "unlinkp iocontrol.0.tool-change",
+            "unlinkp iocontrol.0.tool-changed",
+            *_tool_change_lines(),
         ]
     )
 
@@ -313,6 +321,15 @@ def _render_mesa_hal(profile: MachineProfile, warnings: tuple[str, ...]) -> str:
 
     lines.extend(
         ["", *release_chain.wiring_lines("xorian-axes-enabled motion.motion-enabled")],
+    )
+
+    lines.extend(
+        [
+            "",
+            "# There is nothing to prepare for a manual tool change.",
+            "net xorian-tool-prepare iocontrol.0.tool-prepare => iocontrol.0.tool-prepared",
+            *_tool_change_lines(),
+        ]
     )
 
     for warning in warnings:
@@ -394,6 +411,15 @@ def _render_mesa_hal(profile: MachineProfile, warnings: tuple[str, ...]) -> str:
             ["", "# custom_hal.lines from the profile follow unchanged.", *profile.custom_hal_lines]
         )
     return "\n".join(lines) + "\n"
+
+
+def _tool_change_lines() -> list[str]:
+    """Lege die Signale an, über die der Maschinenprozess den Werkzeugwechsel bedient."""
+    return [
+        "net xorian-tool-change <= iocontrol.0.tool-change",
+        "net xorian-tool-number <= iocontrol.0.tool-prep-number",
+        "net xorian-tool-changed => iocontrol.0.tool-changed",
+    ]
 
 
 def _append_limit_wiring(

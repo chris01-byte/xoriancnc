@@ -1,63 +1,130 @@
-"""LinuxCNC-freie Testdoubles für Kommando- und WebSocket-Tests."""
+"""Testdoubles für alles oberhalb des Maschinenprozesses."""
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Mapping
+from concurrent.futures import Future
 from pathlib import Path
 
-from core.machine.control import ControlFailure
-from core.state_machine import AxisName, ControlState, MachineState
+from api.schemas import ApiSchemaValidator
+from config.profile import load_profile
+from core.commands import MachineCommandService, ProgramDefinition
+from core.machine.control import Answer, ControlFailure, ControlUnavailableError
+from core.state_machine import Activity, AxisName, ControlState, MachineState, ProgramState
+from core.tool_table import ToolTableSnapshot, ToolTableStore
+
+_VALIDATOR = ApiSchemaValidator()
+_SIM_PROFILE = Path(__file__).resolve().parents[2] / "profiles" / "sim.toml"
 
 
 class FakeMachineControl:
-    """Zeichnet Maschinenaktionen auf und hält einen kontrollierbaren Zustand."""
+    """Der Maschinenprozess aus Sicht des Service.
 
-    def __init__(self, state: MachineState | None = None) -> None:
-        self.state = state or machine_state()
+    Er prüft jedes Kommando gegen den Vertrag, vermerkt es und ändert seinen Status so, wie es
+    der echte nach getaner Arbeit täte.
+    """
+
+    def __init__(
+        self,
+        activity: Activity = "idle",
+        *,
+        homed: bool = True,
+        program_state: ProgramState = "none",
+        x: float = 100.0,
+    ) -> None:
+        self.activity: Activity = activity
+        self.homed: dict[AxisName, bool] = {"x": homed, "y": homed, "z": homed}
+        self.program: dict[str, object] = {
+            "state": program_state,
+            "name": "part.ngc" if program_state != "none" else None,
+            "line": None,
+            "single_block": False,
+        }
+        self.positions: dict[AxisName, float] = {"x": x, "y": 100.0, "z": -50.0}
+        self.active_wcs = "g54"
+        self.overrides = {"feed": 100.0, "rapid": 100.0, "spindle": 100.0}
+        self.feed_rate_set = 600.0
+        self.tool_change: Mapping[str, int] | None = None
+
         self.control_state: ControlState = "connected"
         self.control_failure: ControlFailure | None = None
-        self.control_events: list[dict[str, str]] = []
-        self.calls: list[tuple[object, ...]] = []
-        self.errors: list[str] = []
-        self.failing_operations: set[str] = set()
-        self.program_name: str | None = None
-        self.program_total_lines: int | None = None
-        self.program_line: int | None = None
-        self.single_block = False
-        self.preview_revision = 0
-        self.feed_rate_set = 600.0
-        self.overrides = {"feed": 100.0, "rapid": 100.0, "spindle": 100.0}
-        self.pending_tool_number: int | None = None
+        self.unreadable = False
+        self.requests: list[tuple[str, Mapping[str, object]]] = []
+        self.answers: dict[str, Answer | Exception] = {}
+        """Womit er ein Kommando beantwortet, statt es auszuführen."""
+        self.silent: set[str] = set()
+        """Kommandos, auf die noch keine Antwort kommt."""
+        self.open: list[Future[Answer]] = []
+        self.tool_tables: list[ToolTableSnapshot] = []
+        self.events: list[dict[str, object]] = []
         self.telemetry_events: list[dict[str, object]] = []
-        self.probe_active = False
-        self.probe_limit = False
-        self.probe_contacts: dict[tuple[str, str], float | None] = {
-            ("x", "minus"): 48.0,
-            ("x", "plus"): 52.0,
-            ("y", "minus"): 48.0,
-            ("y", "plus"): 52.0,
-            ("z", "minus"): -80.0,
-        }
+
+    # ---- Was der Service aufruft --------------------------------------------------------------
+
+    def request(self, name: str, params: Mapping[str, object]) -> Future[Answer]:
+        _VALIDATOR.validate_machine_process(
+            {
+                "v": 1,
+                "type": "command",
+                "id": "fake",
+                "name": name,
+                "params": dict(params),
+                "sent_at": 0.0,
+            }
+        )
+        if self.control_state != "connected":
+            raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
+        self.requests.append((name, dict(params)))
+        future: Future[Answer] = Future()
+        prepared = self.answers.get(name)
+        if name in self.silent:
+            self.open.append(future)
+        elif isinstance(prepared, Exception):
+            future.set_exception(prepared)
+        else:
+            if prepared is None or prepared.reason is None:
+                self._take_effect(name, params)
+            future.set_result(prepared or Answer())
+        return future
 
     def read_state(self) -> MachineState:
-        self._record("read_state")
-        return self.state
+        if self.unreadable:
+            raise RuntimeError("Der Status ist nicht lesbar.")
+        if self.control_state != "connected":
+            return MachineState(self._activity_without_control(), {})
+        return MachineState(self.activity, self.homed, self.program["state"])  # type: ignore[arg-type]
+
+    def position(self) -> Mapping[AxisName, float]:
+        return self.positions
+
+    def write_tool_table(self, snapshot: ToolTableSnapshot) -> None:
+        self.tool_tables.append(snapshot)
+
+    def drain_events(self) -> list[dict[str, object]]:
+        events, self.events = self.events, []
+        return events
+
+    def drain_telemetry_events(self) -> list[dict[str, object]]:
+        events, self.telemetry_events = self.telemetry_events, []
+        return events
 
     def snapshot(self) -> dict[str, object]:
-        """Liefere einen vollständigen Rohstatus vor dem verbindungsspezifischen Zugriff."""
-        state = self.state
-        position = {
-            "x": float(state.position["x"]),
-            "y": float(state.position["y"]),
-            "z": float(state.position["z"]),
-        }
+        """Liefere einen vollständigen Status ohne die Felder, die der Service ergänzt."""
+        connected = self.control_state == "connected"
+        activity = self.activity if connected else self._activity_without_control()
+        power = {"estop": "estop", "off": "off"}.get(activity, "on")
+        failure = self.control_failure
         return {
-            "machine_state": state.machine_state,
-            "mode": state.mode,
-            "busy": state.busy,
-            "homed": dict(state.homed),
-            "position": {"machine": position, "work": position, "dtg": _zero_position()},
-            "active_wcs": "g54",
+            "activity": activity,
+            "machine_state": power if connected else "off",
+            "mode": "manual",
+            "homed": dict(self.homed),
+            "position": {
+                "machine": dict(self.positions),
+                "work": dict(self.positions),
+                "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
+            },
+            "active_wcs": self.active_wcs,
             "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": dict(self.overrides),
             "spindle": {
@@ -69,28 +136,15 @@ class FakeMachineControl:
                 "drive_fault": {"code": 0, "text": "Kein Umrichterfehler"},
                 "stale": False,
             },
-            "program": {
-                "state": state.program_state,
-                "name": self.program_name,
-                "line": self.program_line,
-                "total_lines": self.program_total_lines,
-                "progress": _program_progress(self.program_line, self.program_total_lines),
-                "single_block": self.single_block,
-                "dry_run": False,
-                "remaining_seconds": None,
-                "remaining_paused": False,
-            },
-            "preview_revision": self.preview_revision,
+            "program": dict(self.program),
             "active_gcodes": [],
             "active_mcodes": [],
             "feed_rate_set": self.feed_rate_set,
             "io": {
                 "limits": {
-                    "x": {"min": False, "max": False, "home": False},
-                    "y": {"min": False, "max": False, "home": False},
-                    "z": {"min": False, "max": False, "home": False},
+                    axis: {"min": False, "max": False, "home": False} for axis in ("x", "y", "z")
                 },
-                "probe": self.probe_active,
+                "probe": False,
                 "probe_configured": True,
                 "toolsetter_configured": True,
                 "probe_parameters": {
@@ -107,207 +161,132 @@ class FakeMachineControl:
             "link": {
                 "service": "connected",
                 "linuxcnc": self.control_state,
-                "linuxcnc_failure": (
-                    self.control_failure.as_document() if self.control_failure is not None else None
-                ),
+                "linuxcnc_failure": failure.as_document() if failure is not None else None,
                 "hostmot2": "sim",
                 "modbus": "sim",
             },
             "release": {
-                "granted": state.machine_state == "on",
-                "heartbeat": self.control_state == "connected",
+                "granted": connected and power == "on",
+                "heartbeat": connected,
                 "card": None,
                 "drives": None,
-                "estop_chain": state.machine_state != "estop",
+                "estop_chain": power != "estop",
             },
         }
 
-    def drain_control_events(self) -> list[dict[str, str]]:
-        events, self.control_events = self.control_events, []
-        return events
+    # ---- Handgriffe für Tests -------------------------------------------------------------------
 
-    def enable(self) -> None:
-        self._record("enable")
-        self.state = replace(self.state, machine_state="on")
+    @property
+    def names(self) -> list[str]:
+        """Nur die Namen der empfangenen Kommandos."""
+        return [name for name, _ in self.requests]
 
-    def disable(self) -> None:
-        self._record("disable")
-        self.state = replace(self.state, machine_state="off")
+    def fail(self, cause: str = "milltask hat sich beendet.") -> None:
+        """Lass die Steuerung ausfallen, so wie die Aufsicht es meldet."""
+        self.control_state = "failed"
+        self.control_failure = ControlFailure(cause, during="operation")
+        self.events.append(process_event("control_failed", cause))
 
-    def home_axis(self, axis: AxisName) -> None:
-        self._record("home_axis", axis)
-        homed = dict(self.state.homed)
-        homed[axis] = True
-        self.state = replace(self.state, homed=homed)
+    def _activity_without_control(self) -> Activity:
+        return "starting" if self.control_state == "starting" else "failed"
 
-    def home_all(self, homing_order: tuple[AxisName, ...]) -> None:
-        self._record("home_all", homing_order)
-        self.state = replace(self.state, homed={"x": True, "y": True, "z": True})
+    def _take_effect(self, name: str, params: Mapping[str, object]) -> None:
+        if name == "machine.enable" and self.activity in {"off", "estop"}:
+            self.activity = "idle"
+        elif name == "machine.disable":
+            self.activity = "off"
+        elif name == "axis.home":
+            self.homed = {"x": True, "y": True, "z": True}
+        elif name == "jog.start":
+            self.activity = "jogging"
+        elif name == "jog.stop":
+            self.activity = "idle"
+        elif name == "override.set":
+            self.overrides[str(params["target"])] = float(str(params["value"]))
+        elif name == "wcs.set_active":
+            self.active_wcs = str(params["wcs"])
+        elif name == "program.load":
+            self.program.update(state="loaded", name=params["name"], line=None)
+        elif name == "program.set_single_block":
+            self.program["single_block"] = params["enabled"]
+        elif name in {"program.start", "program.resume"}:
+            self.activity = "program"
+            self.program["state"] = "active"
+        elif name == "program.pause":
+            self.activity = "program_paused"
+        elif name == "program.stop" and self.program["state"] == "active":
+            self.activity, self.program["state"] = "idle", "aborted"
+        elif name == "event.ack":
+            self.activity, self.tool_change = "program", None
 
-    def jog_start(self, axis: AxisName, direction: str, velocity_mm_min: float) -> None:
-        self._record("jog_start", axis, direction, velocity_mm_min)
 
-    def jog_stop(self, axis: AxisName) -> None:
-        self._record("jog_stop", axis)
+class FakeService(MachineCommandService):
+    """Der echte Kommandodienst über einer nachgebildeten Maschine, für Tests der Verbindung."""
 
-    def jog_increment(
+    def __init__(
         self,
-        axis: AxisName,
-        direction: str,
-        distance_mm: float,
-        velocity_mm_min: float,
+        control: FakeMachineControl | None = None,
+        *,
+        programs: Path | None = None,
+        tools: ToolTableStore | None = None,
     ) -> None:
-        self._record("jog_increment", axis, direction, distance_mm, velocity_mm_min)
-
-    def set_active_wcs(self, wcs: str) -> None:
-        self._record("set_active_wcs", wcs)
-        self.preview_revision += 1
-
-    def zero_wcs_axis(self, axis: AxisName) -> None:
-        self._record("zero_wcs_axis", axis)
-        self.preview_revision += 1
-
-    def mdi_execute(self, line: str) -> None:
-        self._record("mdi_execute", line)
-
-    def set_override(self, target: str, value: float) -> None:
-        self._record("set_override", target, value)
-        self.overrides[target] = value
-
-    def program_load(self, name: str, path: Path, total_lines: int) -> None:
-        self._record("program_load", name, path, total_lines)
-        self.program_name = name
-        self.program_total_lines = total_lines
-        self.program_line = None
-        self.state = replace(self.state, program_state="loaded")
-        self.preview_revision += 1
-
-    def program_start(self, single_block: bool, dry_run: bool, z_lift_mm: float) -> None:
-        self._record("program_start", single_block, dry_run, z_lift_mm)
-        self.single_block = single_block
-        if dry_run:
-            self._record("dry_run_lift", z_lift_mm)
-        self.state = replace(self.state, mode="auto", busy=True, program_state="running")
-        self.program_line = 1
-
-    def program_pause(self) -> None:
-        self._record("program_pause")
-        self.state = replace(self.state, mode="auto", busy=True, program_state="paused")
-
-    def program_resume(self, single_block: bool) -> None:
-        self._record("program_resume", single_block)
-        self.single_block = single_block
-        self.state = replace(self.state, mode="auto", busy=True, program_state="running")
-
-    def program_stop(self) -> None:
-        self._record("program_stop")
-        self.state = replace(
-            self.state,
-            busy=False,
-            program_state="loaded" if self.program_name is not None else "none",
+        self.control = control or FakeMachineControl()
+        self.closed = False
+        super().__init__(
+            self.control,
+            load_profile(_SIM_PROFILE),
+            stored_program(programs, "nut.ngc", lines=3) if programs is not None else None,
+            tools,
         )
 
-    def program_set_single_block(self, enabled: bool) -> None:
-        self._record("program_set_single_block", enabled)
-        self.single_block = enabled
-
-    def apply_tool_table(self, snapshot: object) -> None:
-        self._record("apply_tool_table", snapshot)
-        self.preview_revision += 1
-
-    def pending_tool_change_number(self) -> int | None:
-        self._record("pending_tool_change_number")
-        return getattr(self, "pending_tool_number", None)
-
-    def acknowledge_tool_change(self) -> None:
-        self._record("acknowledge_tool_change")
-        self.pending_tool_number = None
-        self.state = replace(self.state, busy=True, program_state="running")
-
-    def drain_error_messages(self) -> list[str]:
-        if "drain_error_messages" in self.failing_operations:
-            raise RuntimeError("forced failure in drain_error_messages")
-        messages = list(self.errors)
-        self.errors.clear()
-        return messages
-
-    def drain_telemetry_events(self) -> list[dict[str, object]]:
-        events = list(self.telemetry_events)
-        self.telemetry_events.clear()
-        return events
-
-    def probe_signal_active(self) -> bool:
-        self._record("probe_signal_active")
-        return self.probe_active
-
-    def probe_contact(
-        self,
-        kind: str,
-        axis: AxisName,
-        direction: str,
-        distance_mm: float,
-        feed_mm_min: float,
-    ) -> float | None:
-        self._record("probe_contact", kind, axis, direction, distance_mm, feed_mm_min)
-        return self.probe_contacts.get((axis, direction))
-
-    def probe_contact_may_block(self) -> bool:
-        return False
-
-    def probe_retract(self, axis: AxisName, direction: str, distance_mm: float) -> None:
-        self._record("probe_retract", axis, direction, distance_mm)
-        self.probe_active = False
-
-    def probe_abort(self) -> None:
-        self._record("probe_abort")
-        self.probe_active = False
-
-    def probe_position(self) -> dict[str, float]:
-        return {
-            "x": float(self.state.position["x"]),
-            "y": float(self.state.position["y"]),
-            "z": float(self.state.position["z"]),
-        }
-
-    def probe_limit_active(self) -> bool:
-        self._record("probe_limit_active")
-        return self.probe_limit
-
-    def apply_probe_wcs(self, wcs: str, values: dict[AxisName, float]) -> None:
-        self._record("apply_probe_wcs", wcs, values)
-        self.preview_revision += 1
-
-    def _record(self, operation: str, *args: object) -> None:
-        self.calls.append((operation, *args))
-        if operation in self.failing_operations:
-            raise RuntimeError(f"forced failure in {operation}")
+    async def close(self) -> None:
+        """Im Betrieb beendet hier die Aufsicht die Steuerung."""
+        self.closed = True
 
 
-def machine_state(
-    *,
-    machine_power_state: str = "on",
-    mode: str = "manual",
-    homed: bool = True,
-    busy: bool = False,
-    position_x: float = 100.0,
-    program_state: str = "none",
-) -> MachineState:
-    """Erzeuge einen vollständigen M2-Zustand für Tests."""
-    return MachineState(
-        machine_state=machine_power_state,  # type: ignore[arg-type]
-        mode=mode,  # type: ignore[arg-type]
-        homed={"x": homed, "y": homed, "z": homed},
-        busy=busy,
-        position={"x": position_x, "y": 100.0, "z": -50.0},
-        program_state=program_state,  # type: ignore[arg-type]
-    )
+def process_event(
+    name: str, message: str, severity: str = "error", data: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    """Erzeuge ein Ereignis des Maschinenprozesses und prüfe es gegen den Vertrag."""
+    event: dict[str, object] = {
+        "v": 1,
+        "type": "event",
+        "name": name,
+        "severity": severity,
+        "message": message,
+    }
+    if data is not None:
+        event["data"] = dict(data)
+    _VALIDATOR.validate_machine_process(event)
+    return event
 
 
-def _zero_position() -> dict[str, float]:
-    return {"x": 0.0, "y": 0.0, "z": 0.0}
+def stored_program(directory: Path, *names: str, lines: int = 8):
+    """Löse nur diese Programmnamen auf, so wie die Programmablage es täte."""
+
+    def resolve(name: str) -> ProgramDefinition:
+        if name not in names:
+            raise FileNotFoundError(name)
+        return ProgramDefinition(name=name, path=directory / name, total_lines=lines)
+
+    return resolve
 
 
-def _program_progress(line: int | None, total_lines: int | None) -> float | None:
-    if line is None or total_lines is None:
-        return None
-    return min(max(line / total_lines, 0.0), 1.0)
+async def execute(
+    service: MachineCommandService,
+    action: str,
+    params: Mapping[str, object] | None = None,
+    client: str = "ui",
+) -> dict[str, object]:
+    """Führe ein Kommando so aus, wie es über die Verbindung käme, mit Prüfung beider Seiten."""
+    command = {
+        "v": 1,
+        "type": "command",
+        "id": "test",
+        "action": action,
+        "params": dict(params or {}),
+    }
+    _VALIDATOR.validate_command_request(command)
+    response = await service.execute(command, client)
+    _VALIDATOR.validate_command_response(response)
+    return response

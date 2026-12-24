@@ -1,0 +1,709 @@
+"""Was der Maschinenprozess mit LinuxCNC tut: Kommandos prüfen, ausführen, verfolgen (ADR-0025).
+
+Mehrschrittiges ist ein Vorgang: ein Generator, der je Takt einen Schritt macht. Es läuft
+höchstens einer. Was scheitert, wirft :class:`OperationError`, und :meth:`Operations._conduct`
+hält dann die Maschine an. Das gilt für jeden Vorgang, auch für neue.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, field
+from typing import Any, Protocol, cast
+
+from core.machine import readings
+from core.machine.activity import ProgramRun, activity_of
+from core.machine.driver import ControlFailedError, Driver, OperationError, Steps
+from core.machine.jogs import HeldJogs
+from core.machine.tool_change import ToolChange, ToolChanger
+from core.state_machine import (
+    AXES,
+    COORDINATE_SYSTEMS,
+    STOPPING_ACTIONS,
+    Activity,
+    AxisName,
+    MachineState,
+    ProgramState,
+    RejectionReason,
+    check_command,
+)
+
+# SAFETY: A command that waited while this process was stuck is no longer what the operator wants.
+COMMAND_EXPIRES_AFTER_SECONDS = 0.5
+
+# SAFETY: Second and third step of the stop ladder. To the first of these comes the time the axes
+# need for braking.
+_ABORT_MARGIN_SECONDS = 0.35
+_OFF_TIMEOUT_SECONDS = 0.4
+
+# SAFETY: The realtime part samples every millisecond, so every level is held long enough.
+_HOLD_LEVEL_SECONDS = 0.02
+
+# So lange darf zwischen zwei Achsgruppen der Referenzfahrt alles stillstehen.
+_HOMING_PAUSE_SECONDS = 0.5
+_TOLERANCE_MM = 0.001
+_TIDY_AGAIN_SECONDS = 5.0
+
+# Was der offene Vorgang schon tut, muss nicht noch einmal beginnen.
+_ALREADY_COVERED_BY: Mapping[str, frozenset[str]] = {
+    "program.stop": frozenset({"program.stop"}),
+    "machine.disable": frozenset({"program.stop", "machine.disable"}),
+}
+_WORKS_WITHOUT_POWER = frozenset(
+    {"machine.enable", "machine.disable", "program.stop", "program.load", "tool.table.update"}
+)
+# Danach läuft ein Programm weiter. Alle anderen Vorgänge enden mit einer bereiten Maschine.
+_BELONGS_TO_A_RUN = frozenset({"program.start", "program.pause", "program.resume"})
+
+
+class ReleaseChain(Protocol):
+    """Anschluss an die Freigabekette, siehe ``core.machine.pins``."""
+
+    def beat(self) -> None: ...
+
+    def arm(self, active: bool) -> None: ...
+
+    @property
+    def heartbeat_seen(self) -> bool: ...
+
+    @property
+    def braking(self) -> bool: ...
+
+    @property
+    def released(self) -> bool: ...
+
+    @property
+    def heartbeat_echo(self) -> bool: ...
+
+    @property
+    def estop_chain_closed(self) -> bool: ...
+
+
+@dataclass
+class _Program:
+    """Das geladene Programm und was aus ihm geworden ist."""
+
+    name: str
+    state: ProgramState = "loaded"
+    line: int | None = None
+
+
+@dataclass
+class _Operation:
+    """Der offene Vorgang."""
+
+    name: str
+    steps: Steps
+    waiting: list[object] = field(default_factory=list)
+    """Kommandos, die noch auf ihre Antwort warten."""
+    needs_power: bool = False
+
+
+class Operations:
+    """Nimmt Kommandos an, führt den offenen Vorgang weiter und verfolgt Jogs und Programm."""
+
+    def __init__(
+        self,
+        driver: Driver,
+        chain: ReleaseChain,
+        tools: ToolChanger,
+        send: Callable[[Mapping[str, object]], None],
+    ) -> None:
+        self._driver = driver
+        self._chain = chain
+        self._send = send
+        self._jogs = HeldJogs(driver, self._report_deadman)
+        self._tool_change = ToolChange(tools, driver.clock)
+        self._operation: _Operation | None = None
+        self._program: _Program | None = None
+        self._run: ProgramRun | None = None
+        self._single_block = False
+        self._tidy_after = float("-inf")
+        self._ending = False
+        self._shut_down_complete = False
+
+    # ---- Sicht des Taktes --------------------------------------------------------------------
+
+    @property
+    def activity(self) -> Activity:
+        """Nenne, was die Maschine gerade tut."""
+        name = self._operation.name if self._operation is not None else None
+        return activity_of(
+            self._driver.now,
+            quiet_ticks=self._driver.quiet_ticks,
+            held_ticks=self._driver.held_ticks,
+            sequence=name,
+            jogging=bool(self._jogs),
+            program_active=self._run is not None or name == "program.start",
+        )
+
+    @property
+    def shut_down_complete(self) -> bool:
+        """Melde, ob nach ``shut_down`` alles Mögliche getan ist."""
+        return self._shut_down_complete
+
+    def observe(self) -> None:
+        """Nimm den frisch gelesenen Status auf. Kommt in jedem Takt zuerst."""
+        confirmed = self._tool_change.observe()
+        for text in self._driver.observe(tool_change=self._tool_change.waiting):
+            self._event("linuxcnc_message", "info", text)
+        if self._run is not None:
+            self._run.observe(self._driver.now)
+            if self._driver.errors:
+                self._run.interrupt("failed")
+        if confirmed is not None:
+            command_id, taken = confirmed
+            self._respond(command_id, None if taken else "not_executed")
+            if not taken:
+                self._stop_by_itself("LinuxCNC nimmt die Bestätigung des Werkzeugs nicht an.")
+        disobedient = self._jogs.watch()
+        if disobedient is not None:
+            self._stop_by_itself(
+                f"Der Jog der Achse {disobedient.upper()} endet nicht, alles wird abgebrochen."
+            )
+
+    def advance(self) -> None:
+        """Führe den offenen Vorgang einen Schritt weiter oder beginne, was von selbst folgt."""
+        if self._operation is None:
+            self._begin_what_follows()
+        operation = self._operation
+        if operation is None:
+            self._forward_errors()
+            return
+        try:
+            if operation.needs_power and not self._driver.powered:
+                operation.needs_power = False
+                operation.steps.throw(OperationError("Abgebrochen, die Maschine ging dabei aus."))
+            else:
+                next(operation.steps)
+        except StopIteration:
+            self._close(operation, None)
+        except OperationError as error:
+            self._close(operation, error)
+        except self._driver.linuxcnc.error as error:
+            self._close(operation, _not_accepted(error))
+        except ControlFailedError as error:
+            # Den Ausfall meldet der Takt. Hier fehlt nur die Antwort auf das Kommando.
+            self._drop_operation(str(error))
+            raise
+
+    def execute(self, message: Mapping[str, Any]) -> None:
+        """Prüfe ein Kommando gegen den Zustand dieses Taktes und beginne es."""
+        name, command_id = message["name"], message["id"]
+        sent_at = float(message["sent_at"])
+        reason: RejectionReason | None = None
+        text: str | None = None
+        if self._ending:
+            reason, text = "control_failed", "Die Steuerung wird gerade beendet."
+        elif name not in STOPPING_ACTIONS:
+            # SAFETY: Stopping needs no permission and never comes too late.
+            age = self._driver.clock() - sent_at
+            if age > COMMAND_EXPIRES_AFTER_SECONDS:
+                reason = "not_executed"
+                text = f"Das Kommando kam {age:.1f} s zu spät und wurde verworfen."
+            else:
+                reason = check_command(name, self._state())
+        if reason is not None:
+            self._respond(command_id, reason, text)
+            return
+        try:
+            self._start(name, message["params"], command_id, sent_at)
+        except self._driver.linuxcnc.error as error:
+            self._respond(command_id, "not_executed", str(_not_accepted(error)))
+
+    def refuse(self, message: Mapping[str, Any], why: str) -> None:
+        """Lehne ein Kommando ab, ohne es zu prüfen."""
+        self._respond(message["id"], "not_executed", why)
+
+    def document(self) -> dict[str, object]:
+        """Liefere den Teil des Status, den LinuxCNC und dieses Modul kennen."""
+        program, run = self._program, self._run
+        return {
+            **readings.machine_document(self._driver.linuxcnc, self._driver.stat),
+            "homed": self._homed(),
+            "program": {
+                "state": program.state if program is not None else "none",
+                "name": program.name if program is not None else None,
+                "line": run.line if run is not None else program.line if program else None,
+                "single_block": self._single_block,
+            },
+            "tool_change": self._tool_change.document(),
+        }
+
+    def shut_down(self) -> None:
+        """Halte an und schalte aus. Danach kommt kein Kommando mehr durch."""
+        self._ending = True
+        self._begin("shut_down", self._shut_down())
+
+    def abandon(self) -> None:
+        """Vergiss nach einem Ausfall alles. Anhalten kann jetzt nur noch die Freigabekette."""
+        self._ending = True
+        if self._run is not None:
+            self._run.interrupt("failed")
+        self._drop_operation("Die Steuerung ist ausgefallen.")
+        self._jogs.forget()
+        self._end_run()
+
+    def _homed(self) -> dict[AxisName, bool]:
+        # SAFETY: Without power an axis can be moved or sink. A reference counts only while the
+        # machine is on (E8).
+        now = self._driver.now
+        return {
+            axis: self._driver.powered and homed
+            for axis, homed in zip(AXES, now.homed, strict=True)
+        }
+
+    def _state(self) -> MachineState:
+        return MachineState(
+            activity=self.activity,
+            homed=self._homed(),
+            program_state=self._program.state if self._program is not None else "none",
+            occupied=self._operation is not None,
+        )
+
+    # ---- Kommandos ---------------------------------------------------------------------------
+
+    def _start(
+        self, name: str, params: Mapping[str, Any], command_id: object, sent_at: float
+    ) -> None:
+        """Führe ein geprüftes Kommando sofort aus oder beginne seinen Vorgang."""
+        reason: RejectionReason | None = None
+        running = self._operation
+        if running is not None and name in _ALREADY_COVERED_BY.get(running.name, ()):
+            # SAFETY: Pressing stop again and again must not start the ladder anew each time. Its
+            # last steps would never come.
+            running.waiting.append(command_id)
+            return
+        if name == "machine.enable" and self._driver.powered and self._chain.released:
+            pass  # Schon ein. Ein laufendes Programm bleibt unberührt.
+        elif name == "jog.start":
+            velocity = _signed(params["direction"], params["velocity_mm_min"] / 60.0)
+            reason = self._jogs.start(params["owner"], params["axis"], velocity, sent_at)
+        elif name == "jog.renew":
+            reason = self._jogs.renew(params["owner"], params["axis"], sent_at)
+        elif name == "jog.stop":
+            self._jogs.stop(axis=params.get("axis"), owner=params.get("owner"))
+        elif name == "override.set":
+            self._set_override(params["target"], params["value"] / 100.0)
+        elif name == "program.set_single_block":
+            self._single_block = params["enabled"]
+        elif name == "event.ack":
+            if self._tool_change.confirm(params["request"], command_id):
+                return  # Die Antwort folgt, sobald LinuxCNC die Bestätigung genommen hat.
+            reason = "wrong_program_state"
+        else:
+            steps = self._conduct(
+                self._steps_for(name, params), keeps_running=name in _BELONGS_TO_A_RUN
+            )
+            self._begin(name, steps, command_id, needs_power=name not in _WORKS_WITHOUT_POWER)
+            return
+        self._respond(command_id, reason)
+
+    def _steps_for(self, name: str, params: Mapping[str, Any]) -> Steps:
+        linuxcnc = self._driver.linuxcnc
+        match name:
+            case "machine.enable":
+                return self._enable()
+            case "machine.disable":
+                return self._stop(switch_off=True)
+            case "program.stop":
+                return self._stop()
+            case "axis.home":
+                return self._home(params["axis"])
+            case "jog.increment":
+                return self._step(**params)
+            case "mdi.execute":
+                return self._mdi(params["line"])
+            case "wcs.set_active":
+                return self._select_wcs(params["wcs"])
+            case "wcs.zero_axis":
+                return self._zero_axis(params["axis"])
+            case "program.load":
+                return self._load(params["name"], params["path"])
+            case "program.start":
+                return self._start_program()
+            case "program.pause":
+                return self._direct_program(linuxcnc.AUTO_PAUSE)
+            case "program.resume":
+                step = linuxcnc.AUTO_STEP if self._single_block else linuxcnc.AUTO_RESUME
+                return self._direct_program(step)
+            case "tool.table.update":
+                return self._load_tool_table()
+        raise ControlFailedError(f"Der Maschinenprozess kennt {name!r} nicht.")
+
+    def _set_override(self, target: str, factor: float) -> None:
+        if target == "feed":
+            self._driver.adjust("feedrate", factor)
+        elif target == "rapid":
+            self._driver.adjust("rapidrate", factor)
+        else:
+            self._driver.adjust("spindleoverride", factor, 0)
+
+    # ---- Anhalten ----------------------------------------------------------------------------
+
+    def _halt(self, *, switch_off: bool = False) -> Steps:
+        """Stopp-Leiter ab Stufe 2: abbrechen, ausschalten, Freigabe nehmen lassen."""
+        driver = self._driver
+        patience = driver.braking_seconds() + _ABORT_MARGIN_SECONDS
+        self._jogs.forget()
+        # SAFETY: A failed step must never prevent the next one.
+        with suppress(driver.linuxcnc.error):
+            driver.send("abort")
+        # SAFETY: Brake first, even for switching off: An axis that loses its power at speed loses
+        # steps. But never wait for an axis that does not stop.
+        yield from driver.wait_at_most(self._at_rest, patience)
+        if not self._at_rest() and not switch_off:
+            self._report_failure("Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet.")
+            switch_off = True
+        if not switch_off:
+            return
+        with suppress(driver.linuxcnc.error):
+            driver.send("state", driver.linuxcnc.STATE_OFF)
+        yield from driver.wait_at_most(lambda: not driver.powered, _OFF_TIMEOUT_SECONDS)
+        if driver.powered:
+            # SAFETY: The last step. Without a heartbeat the realtime part takes the release away,
+            # even if LinuxCNC ignores every command.
+            raise ControlFailedError("LinuxCNC hat die Maschine nicht ausgeschaltet.")
+
+    def _at_rest(self) -> bool:
+        """Melde, ob alles steht und nichts mehr aussteht.
+
+        Stehende Achsen allein genügen nicht: Nach einer Verweilzeit führe ein Programm weiter.
+        """
+        return not self._driver.powered or self._driver.quiet_ticks > 0
+
+    def _stop_by_itself(self, why: str) -> None:
+        """Halte ohne Kommando an, weil etwas nicht wirkt."""
+        self._report_failure(why)
+        if self._run is not None:
+            self._run.interrupt("failed")
+        self._begin("program.stop", self._conduct(self._halt()))
+
+    def _stop(self, *, switch_off: bool = False) -> Steps:
+        if self._run is not None:
+            self._run.interrupt("aborted")
+        yield from self._halt(switch_off=switch_off)
+
+    def _shut_down(self) -> Steps:
+        # SAFETY: Runs when the service is gone. Whatever happens, the process ends afterwards.
+        with suppress(ControlFailedError):
+            yield from self._halt(switch_off=True)
+        self._shut_down_complete = True
+
+    # ---- Einschalten und Referenz ------------------------------------------------------------
+
+    def _enable(self) -> Steps:
+        """Schalte ein. Das ist der einzige Weg, die Freigabekette neu zu schärfen."""
+        driver, chain, linuxcnc = self._driver, self._chain, self._driver.linuxcnc
+        driver.send("state", linuxcnc.STATE_ESTOP_RESET)
+        yield from driver.wait_for(
+            lambda: driver.now.power != "estop", 1.0, "Der Not-Aus steht noch an.", "estop_active"
+        )
+        if any(driver.now.homed):
+            # SAFETY: Every switching on starts without a reference (E8). VOLATILE_HOME alone is
+            # not enough: If the realtime part switched off by itself, LinuxCNC keeps it.
+            driver.send("unhome", -1)
+            yield from driver.wait_for(
+                lambda: not any(driver.now.homed),
+                0.5,
+                "LinuxCNC verwirft die alte Referenz nicht.",
+            )
+        if not chain.released:
+            # SAFETY: Only a chain that has tripped is armed again. The HAL watchdog restarts on a
+            # rising edge, and while disarmed it does not watch the heartbeat at all.
+            chain.arm(False)
+            held_since = driver.clock()
+            while driver.clock() - held_since < _HOLD_LEVEL_SECONDS:
+                yield
+            chain.arm(True)
+            yield from driver.wait_for(
+                lambda: chain.released, 0.5, "Die Freigabekette gibt die Maschine nicht frei."
+            )
+        driver.send("state", linuxcnc.STATE_ON)
+        yield from driver.wait_at_most(lambda: driver.powered, 1.0)
+        if driver.powered:
+            return
+        # Bei offener Hardwarekette verlässt LinuxCNC den Not-Aus nur für einen Augenblick.
+        in_estop = driver.now.power == "estop"
+        # SAFETY: Reported as failed, so it must not switch on later after all.
+        driver.send("state", linuxcnc.STATE_OFF)
+        if in_estop:
+            raise OperationError("Der Not-Aus steht noch an.", "estop_active")
+        raise OperationError("LinuxCNC hat die Maschine nicht eingeschaltet.")
+
+    def _home(self, target: str) -> Steps:
+        driver = self._driver
+        joints = range(len(AXES)) if target == "all" else (AXES.index(cast(AxisName, target)),)
+        if driver.now.teleop:
+            driver.send("teleop_enable", 0)
+            yield from driver.wait_for(
+                lambda: not driver.now.teleop, 1.0, "LinuxCNC wechselt nicht in den Gelenkbetrieb."
+            )
+        # Bei allen Achsen gilt die Reihenfolge aus dem Profil (HOME_SEQUENCE).
+        driver.send("home", -1 if target == "all" else joints[0])
+        yield from driver.wait_for(
+            lambda: driver.now.homing, 1.0, "Die Referenzfahrt beginnt nicht."
+        )
+        self._accept_early()
+        paused_since: float | None = None
+        while driver.now.homing or not all(driver.now.homed[joint] for joint in joints):
+            driver.raise_on_error()
+            if driver.now.homing:
+                paused_since = None
+            elif paused_since is None:
+                paused_since = driver.clock()
+            elif driver.clock() - paused_since > _HOMING_PAUSE_SECONDS:
+                raise OperationError("Die Referenzfahrt wurde nicht vollständig beendet.")
+            yield
+
+    # ---- Bewegungen --------------------------------------------------------------------------
+
+    def _step(
+        self, axis: AxisName, direction: str, distance_mm: float, velocity_mm_min: float
+    ) -> Steps:
+        driver, index = self._driver, AXES.index(axis)
+        target = driver.stat.position[index] + _signed(direction, distance_mm)
+        # SAFETY: LinuxCNC takes the direction from the sign of the velocity alone. A negative
+        # distance on top would turn the step around (B-66).
+        velocity = _signed(direction, velocity_mm_min / 60.0)
+        driver.send("jog", driver.linuxcnc.JOG_INCREMENT, False, index, velocity, distance_mm)
+        self._accept_early()
+        yield from driver.until_settled()
+        if abs(driver.stat.position[index] - target) > _TOLERANCE_MM:
+            raise OperationError(f"Der Schritt der Achse {axis.upper()} wurde nicht ausgeführt.")
+
+    def _mdi(self, line: str) -> Steps:
+        yield from self._issue(line)
+        self._accept_early()
+        yield from self._driver.until_settled()
+
+    def _select_wcs(self, wcs: str) -> Steps:
+        yield from self._issue(wcs.upper())
+        yield from self._driver.until_settled()
+        if self._driver.stat.g5x_index != COORDINATE_SYSTEMS.index(wcs) + 1:
+            raise OperationError(f"LinuxCNC hat {wcs.upper()} nicht übernommen.")
+
+    def _zero_axis(self, axis: AxisName) -> Steps:
+        stat = self._driver.stat
+        yield from self._issue(f"G10 L20 P{stat.g5x_index} {axis.upper()}0")
+        yield from self._driver.until_settled()
+        # Der Bediener startet gleich mit diesem Nullpunkt. Ein alter wäre gefährlich (B-27).
+        if abs(readings.work_position(stat, stat.position)[AXES.index(axis)]) > _TOLERANCE_MM:
+            raise OperationError(f"Der Nullpunkt der Achse {axis.upper()} wurde nicht gesetzt.")
+
+    def _issue(self, line: str) -> Steps:
+        """Gib eine G-Code-Zeile ein. Lehnt LinuxCNC sie ab, scheitert der Vorgang damit."""
+        yield from self._driver.switch_mode("mdi")
+        self._driver.send("mdi", line)
+        yield
+        self._driver.raise_on_error()
+
+    # ---- Programm und Werkzeugtabelle --------------------------------------------------------
+
+    def _load(self, name: str, path: str) -> Steps:
+        self._driver.send("program_open", path)
+        yield
+        self._driver.raise_on_error()
+        yield from self._driver.wait_for(
+            lambda: self._driver.stat.file == path,
+            1.0,
+            "LinuxCNC hat das Programm nicht geöffnet.",
+        )
+        self._program = _Program(name)
+
+    def _start_program(self) -> Steps:
+        driver, program = self._driver, self._program
+        if program is None:
+            raise OperationError("Es ist kein Programm geladen.", "program_not_loaded")
+        yield from driver.switch_mode("auto")
+        before = (program.state, program.line)
+        self._run = ProgramRun()
+        program.state, program.line = "active", None
+        # Im Einzelsatz hält LinuxCNC vor der ersten Zeile an.
+        linuxcnc = driver.linuxcnc
+        driver.send(
+            "auto", *((linuxcnc.AUTO_STEP,) if self._single_block else (linuxcnc.AUTO_RUN, 0))
+        )
+        yield
+        if driver.errors and driver.now.quiet:
+            # Es ist nie gelaufen. Steht der Fehler weiter hinten, fährt es dagegen bis dorthin.
+            self._run = None
+            program.state, program.line = before
+            driver.raise_on_error()
+
+    def _direct_program(self, how: int) -> Steps:
+        self._driver.send("auto", how)
+        yield
+
+    def _load_tool_table(self) -> Steps:
+        self._driver.send("load_tool_table")
+        yield
+        self._driver.raise_on_error()
+        yield from self._driver.wait_for(
+            lambda: self._driver.settled, 2.0, "LinuxCNC hat die Werkzeugtabelle nicht geladen."
+        )
+
+    # ---- Ein Vorgang von Anfang bis Ende -----------------------------------------------------
+
+    def _begin(
+        self, name: str, steps: Steps, command_id: object = None, *, needs_power: bool = False
+    ) -> None:
+        """Beginne einen Vorgang. Ersetzt wird ein offener nur, um anzuhalten oder auszuschalten."""
+        self._drop_operation("Stopp oder Ausschalten hat den Vorgang beendet.")
+        # Was LinuxCNC vorher gemeldet hat, ist keine Antwort auf diesen Vorgang.
+        self._forward_errors()
+        waiting = [command_id] if command_id is not None else []
+        self._operation = _Operation(name, steps, waiting, needs_power)
+
+    def _drop_operation(self, why: str) -> None:
+        operation, self._operation = self._operation, None
+        if operation is not None:
+            operation.steps.close()
+            for command_id in operation.waiting:
+                self._respond(command_id, "not_executed", why)
+
+    def _conduct(self, steps: Steps, *, keeps_running: bool = False) -> Steps:
+        """Führe ``steps`` aus und hinterlasse die Maschine bereit oder im Programmlauf."""
+        fault: OperationError | None = None
+        try:
+            yield from steps
+        except OperationError as error:
+            fault = error
+        except self._driver.linuxcnc.error as error:
+            fault = _not_accepted(error)
+        if fault is not None:
+            # SAFETY: Whatever failed, nothing may go on moving. This covers every operation.
+            if self._run is not None:
+                self._run.interrupt("failed")
+            yield from self._halt()
+        if fault is not None or not keeps_running:
+            yield from self._settle()
+        if fault is not None:
+            raise fault
+
+    def _settle(self) -> Steps:
+        """Warte auf Ruhe, kehre zum Handbetrieb zurück und schließe den Programmlauf ab."""
+        driver = self._driver
+        # Meldungen von LinuxCNC ändern hier nichts mehr. Der Bediener bekommt sie danach.
+        try:
+            if driver.powered:
+                yield from driver.until_settled(tolerant=True)
+                yield from driver.switch_mode("manual")
+                if driver.now.all_homed and not driver.now.teleop:
+                    driver.send("teleop_enable", 1)
+                    yield from driver.wait_for(
+                        lambda: driver.now.teleop,
+                        1.0,
+                        "LinuxCNC wechselt nicht in den Achsbetrieb.",
+                    )
+                yield from driver.until_settled(tolerant=True)
+        finally:
+            self._end_run()
+
+    def _begin_what_follows(self) -> None:
+        """Beginne, was ohne Kommando geschehen muss: Programmende, Rückkehr auf Manuell."""
+        driver = self._driver
+        if self._run is not None:
+            if driver.settled or not driver.powered:
+                self._begin("program_end", self._settle())
+            return
+        untidy = driver.settled and driver.powered and not driver.now.ready_for_the_operator
+        if untidy and driver.clock() >= self._tidy_after:
+            self._tidy_after = driver.clock() + _TIDY_AGAIN_SECONDS
+            self._begin("tidy_up", self._settle())
+
+    def _close(self, operation: _Operation, error: OperationError | None) -> None:
+        self._operation = None
+        reason, text = (None, None) if error is None else (error.reason, str(error))
+        for command_id in operation.waiting:
+            self._respond(command_id, reason, text)
+        if text is not None and not operation.waiting:
+            self._report_failure(text)
+
+    def _end_run(self) -> None:
+        run, program = self._run, self._program
+        if run is None or program is None:
+            return
+        self._run = None
+        program.state, program.line = run.outcome, run.line
+        severity, text = _OUTCOMES[run.outcome]
+        where = f" in Zeile {run.line}" if run.line is not None else ""
+        self._event(
+            "program_ended",
+            severity,
+            text.format(name=program.name, where=where),
+            {"program": program.name, "outcome": run.outcome, "line": run.line},
+        )
+
+    # ---- Nachrichten -------------------------------------------------------------------------
+
+    def _accept_early(self) -> None:
+        """Beantworte das Kommando schon beim Beginn. Scheitert es später, folgt eine Meldung."""
+        if self._operation is not None:
+            waiting, self._operation.waiting = self._operation.waiting, []
+            for command_id in waiting:
+                self._respond(command_id, None)
+
+    def _respond(
+        self, command_id: object, reason: RejectionReason | None, message: str | None = None
+    ) -> None:
+        self._send(
+            {
+                "type": "response",
+                "id": command_id,
+                "status": "accepted" if reason is None else "rejected",
+                "reason": reason,
+                "message": message,
+            }
+        )
+
+    def _forward_errors(self) -> None:
+        """Gib dem Bediener die Fehler weiter, die kein Vorgang ausgewertet hat."""
+        for text in self._driver.errors:
+            self._event("linuxcnc_message", "error", text)
+        self._driver.errors.clear()
+
+    def _report_deadman(self, axis: AxisName) -> None:
+        self._event(
+            "deadman_stop",
+            "warning",
+            f"Achse {axis.upper()} angehalten: Der Jog wurde nicht mehr erneuert.",
+        )
+
+    def _report_failure(self, message: str) -> None:
+        self._event("sequence_failed", "error", message)
+
+    def _event(
+        self, name: str, severity: str, message: str, data: Mapping[str, object] | None = None
+    ) -> None:
+        event: dict[str, object] = {
+            "type": "event",
+            "name": name,
+            "severity": severity,
+            "message": message,
+        }
+        if data is not None:
+            event["data"] = data
+        self._send(event)
+
+
+_OUTCOMES: Mapping[str, tuple[str, str]] = {
+    "finished": ("info", "Programm „{name}“ ist fertig."),
+    "aborted": (
+        "warning",
+        "Programm „{name}“ wurde{where} vom Bediener beendet. Das Teil ist nicht fertig.",
+    ),
+    "failed": (
+        "error",
+        "Programm „{name}“ wurde{where} durch eine Störung beendet. Das Teil ist nicht fertig.",
+    ),
+}
+
+
+def _signed(direction: str, value: float) -> float:
+    return value if direction == "plus" else -value
+
+
+def _not_accepted(error: Exception) -> OperationError:
+    return OperationError(f"LinuxCNC hat ein Kommando nicht angenommen: {error}")

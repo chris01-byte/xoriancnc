@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import math
 import signal
 import sys
 from collections.abc import Callable, Coroutine, Mapping, Sequence
@@ -43,7 +42,6 @@ _LOGGER = logging.getLogger("xoriand.supervisor")
 
 async def run_service(
     profile_path: Path,
-    continuous_jog_timeout_seconds: float = 1.0,
     runtime_directory: Path | None = None,
     ui_directory: Path | None = None,
     lan_access_config_path: Path = Path("/etc/xoriancnc/lan-access.toml"),
@@ -55,7 +53,6 @@ async def run_service(
         await _run_with_log(
             operation_log,
             profile_path,
-            continuous_jog_timeout_seconds,
             runtime_directory,
             ui_directory,
             lan_access_config_path,
@@ -67,7 +64,6 @@ async def run_service(
 async def _run_with_log(
     operation_log: OperationLog,
     profile_path: Path,
-    continuous_jog_timeout_seconds: float,
     runtime_directory: Path | None,
     ui_directory: Path | None,
     lan_access_config_path: Path,
@@ -84,7 +80,6 @@ async def _run_with_log(
     preview_service = PreviewService(schema_validator=schema_validator)
     supervisor = RuntimeSupervisor(
         profile,
-        continuous_jog_timeout_seconds,
         runtime_directory=runtime_directory,
         program_store=program_store,
         preview_service=preview_service,
@@ -124,12 +119,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Path to a TOML machine profile (default: profiles/sim.toml).",
     )
     parser.add_argument(
-        "--jog-timeout-seconds",
-        type=_positive_float,
-        default=1.0,
-        help="Maximum continuous jog duration without a renewed jog.start (default: 1.0).",
-    )
-    parser.add_argument(
         "--generate-only",
         action="store_true",
         help="Generate INI/HAL files without starting LinuxCNC or accessing hardware.",
@@ -158,7 +147,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(
             run_service(
                 arguments.profile,
-                arguments.jog_timeout_seconds,
                 arguments.runtime_directory,
                 arguments.ui_directory,
                 arguments.lan_access_config,
@@ -196,16 +184,6 @@ def _generate_only(profile_path: Path, runtime_directory: Path | None = None) ->
     print(f"HAL: {generated.hal_path}")
     for warning in generated.warnings:
         print(f"WARNING: {warning}")
-
-
-def _positive_float(value: str) -> float:
-    try:
-        number = float(value)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError("must be a number") from error
-    if not math.isfinite(number) or number <= 0:
-        raise argparse.ArgumentTypeError("must be a finite value greater than zero")
-    return number
 
 
 def _default_profile_path() -> Path:
@@ -274,14 +252,12 @@ class RuntimeSupervisor:
     def __init__(
         self,
         profile: MachineProfile,
-        continuous_jog_timeout_seconds: float,
         *,
         runtime_directory: Path | None,
         program_store: ProgramStore,
         preview_service: PreviewService,
     ) -> None:
         self._initial_profile = profile
-        self._continuous_jog_timeout_seconds = continuous_jog_timeout_seconds
         self._configured_runtime_directory = runtime_directory
         self._program_store = program_store
         self._preview_service = preview_service
@@ -375,7 +351,7 @@ class RuntimeSupervisor:
 
     async def _take_down(self, session: _RuntimeSession) -> None:
         """Beende die Steuerung der Sitzung. Danach ist von ihr nichts mehr übrig."""
-        await session.commands.close()
+        # SAFETY: The machine process stops all motion and switches off before LinuxCNC ends.
         await asyncio.to_thread(session.runtime.stop)
 
     async def _replace(self, previous: _RuntimeSession, session: _RuntimeSession) -> bool:
@@ -441,6 +417,7 @@ class RuntimeSupervisor:
             # die Aufsicht den nächsten Auftrag an. Bis dahin heißt der Zustand „startet".
             link = cast(Mapping[str, object], snapshot["link"])
             snapshot["link"] = {**link, "linuxcnc": "starting", "linuxcnc_failure": None}
+            snapshot["activity"] = "starting"
         return snapshot
 
     async def execute(self, command: Mapping[str, object], client_id: str) -> dict[str, object]:
@@ -460,20 +437,16 @@ class RuntimeSupervisor:
         if self._transition is not None:
             await asyncio.gather(self._transition, return_exceptions=True)
 
-    def drain_error_messages(self) -> list[str]:
-        """Liefere LinuxCNC-Fehler der aktiven Sitzung."""
-        return self._session.commands.drain_error_messages()
-
     def ensure_program_write_allowed(self, name: str) -> None:
         """Prüfe vor HTTP-Persistenz, ob die Programmlaufdatei gesperrt ist."""
         self._session.commands.ensure_program_write_allowed(name)
 
-    def program_file_saved(self, name: str) -> bool:
+    async def program_file_saved(self, name: str) -> bool:
         """Lade ein nach PUT geändertes, bisher nur geladenes Programm neu."""
-        return self._session.commands.program_file_saved(name)
+        return await self._session.commands.program_file_saved(name)
 
     def drain_events(self) -> list[dict[str, object]]:
-        """Liefere Lebenszyklus- und Telemetrieereignisse der aktiven Sitzung."""
+        """Liefere alle neuen Ereignisse der aktiven Sitzung."""
         events = self._session.commands.drain_events()
         try:
             self._log_changes()
@@ -520,7 +493,6 @@ class RuntimeSupervisor:
         commands = MachineCommandService(
             runtime,
             profile,
-            self._continuous_jog_timeout_seconds,
             program_resolver=_program_resolver(self._program_store),
             tool_table_store=tool_table_store,
         )
@@ -547,45 +519,46 @@ _ACTIVATION_LOG: Mapping[str, tuple[Severity, str]] = {
 def _observed_state(snapshot: Mapping[str, object]) -> dict[str, str]:
     """Fasse zusammen, wessen Wechsel ins Protokoll gehören."""
     link = cast(Mapping[str, object], snapshot["link"])
-    observed = {"Steuerung": _name(link["linuxcnc"])}
+    observed = {"Steuerung": _CONTROL_NAMES[str(link["linuxcnc"])]}
     if link["linuxcnc"] != "connected":
         return observed  # alles Übrige sind nur Platzhalter
     release = cast(Mapping[str, object], snapshot["release"])
     program = cast(Mapping[str, object], snapshot["program"])
     homed = cast(Mapping[str, object], snapshot["homed"])
     axes = "".join(axis.upper() for axis, done in homed.items() if done)
-    program_state = _name(program["state"])
+    program_state = _PROGRAM_STATE_NAMES[str(program["state"])]
     return {
         **observed,
-        "Maschine": _name(snapshot["machine_state"]),
-        "Modus": _name(snapshot["mode"]),
+        "Tätigkeit": _ACTIVITY_NAMES[str(snapshot["activity"])],
         "Referenziert": axes or "keine",
         "Freigabekette": "frei" if release["granted"] else "aus",
         "Programm": " ".join(str(part) for part in (program["name"], program_state) if part),
     }
 
 
-_STATE_NAMES = {
-    "starting": "startet",
-    "connected": "bereit",
-    "failed": "ausgefallen",
+# Dieselben Namen wie in der Oberfläche.
+_CONTROL_NAMES = {"starting": "startet", "connected": "bereit", "failed": "ausgefallen"}
+_ACTIVITY_NAMES = {
+    "starting": "Steuerung startet",
+    "failed": "Steuerung ausgefallen",
     "estop": "Not-Aus",
-    "off": "aus",
-    "on": "ein",
-    "manual": "Manuell",
-    "auto": "Auto-Modus",
-    "mdi": "MDI",
+    "off": "Maschine aus",
+    "tool_change": "Werkzeug wechseln",
+    "homing": "Referenzfahrt",
+    "jogging": "Joggen",
+    "program_paused": "Pause",
+    "program": "Programm läuft",
+    "moving": "Vorgang läuft",
+    "idle": "Bereit",
+}
+_PROGRAM_STATE_NAMES = {
     "none": "keins",
     "loaded": "geladen",
-    "running": "läuft",
-    "paused": "Pause",
-    "tool_change": "Werkzeugwechsel",
+    "active": "aktiv",
+    "finished": "fertig",
+    "aborted": "abgebrochen",
+    "failed": "gestört",
 }
-
-
-def _name(value: object) -> str:
-    """Nenne einen Vertragswert so, wie ihn auch die Oberfläche nennt."""
-    return _STATE_NAMES.get(str(value), str(value))
 
 
 _RESTART_REJECTIONS: Mapping[RejectionReason, str] = {
@@ -600,16 +573,10 @@ def _activation_blocker(
     """Prüfe die Sicherheitsvorbedingungen vor jedem Profilwechsel."""
     if in_transition:
         return "busy", "Die Steuerung startet gerade. Bitte warten, bis sie bereit ist."
-    if snapshot.get("machine_state") == "on":
+    # SAFETY: Whatever the machine does while it is switched on, a program included, never loses
+    # its LinuxCNC runtime.
+    if snapshot["activity"] not in {"estop", "off", "failed"}:
         return "wrong_mode", "Aktivierung ist nur bei ausgeschalteter Maschine zulässig."
-    program = snapshot.get("program")
-    program_state = program.get("state") if isinstance(program, Mapping) else "none"
-    # SAFETY: A running or paused machining cycle must never lose its LinuxCNC runtime.
-    if bool(snapshot.get("busy")) or program_state in {"running", "paused", "tool_change"}:
-        return (
-            "busy",
-            "Aktivierung ist während eines laufenden oder pausierten Programms unzulässig.",
-        )
     return None
 
 

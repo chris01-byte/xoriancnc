@@ -51,7 +51,8 @@ _HEALTH_LINK_VALUES = {
 _FAREWELL_SECONDS = 1.0
 _DEFAULT_LOG_ENTRIES = 200
 _MAXIMUM_LOG_ENTRIES = 1000
-_PROGRAM_STATES = {"none", "loaded", "running", "paused", "tool_change", "finished", "error"}
+# Mehr Kommandos hat kein Bediener gleichzeitig offen.
+_MAXIMUM_OPEN_COMMANDS = 32
 
 
 class PreviewProvider(Protocol):
@@ -87,8 +88,8 @@ class CommandHandler(Protocol):
     async def close(self) -> None:
         """Stoppe sicherheitsrelevante, noch laufende Operationen."""
 
-    def drain_error_messages(self) -> list[str]:
-        """Liefere konsumierende LinuxCNC-Fehlermeldungen genau einmal."""
+    def drain_events(self) -> list[dict[str, object]]:
+        """Liefere jedes neue Ereignis genau einmal."""
 
 
 class ProgramStore(Protocol):
@@ -144,6 +145,7 @@ class _ClientSession:
     access_token: str | None = None
     peer: str | None = None
     status_task: asyncio.Task[None] | None = None
+    commands: set[asyncio.Task[None]] = field(default_factory=set)
     log: CommandLog = field(init=False)
 
     def __post_init__(self) -> None:
@@ -312,6 +314,9 @@ class StatusWebSocketServer:
             self._access_policy.revoke(session.access_token)
             if self._command_handler is not None:
                 await self._command_handler.client_disconnected(session.identifier)
+            if session.commands:
+                # Was begonnen hat, läuft zu Ende, auch wenn niemand mehr auf die Antwort wartet.
+                await asyncio.wait(session.commands)
             self._sessions.discard(session)
             session.log.close()
         return websocket
@@ -419,29 +424,41 @@ class StatusWebSocketServer:
                 if command_id is None:
                     await session.websocket.close(code=1008, message=b"Command id is required")
                     return
-                started = time.monotonic()
-                try:
-                    self._schema_validator.validate_command_request(message)
-                except SchemaValidationError:
-                    response = _invalid_params_response(command_id)
-                    session.log.add(session.role, message, response, time.monotonic() - started)
-                    await self._send_json(session, response)
-                    continue
-                if session.role != "operator":
-                    # SAFETY: Observer and unauthenticated LAN connections can
-                    # never enter the command handler, even with handcrafted frames.
-                    response = _rejected_response(
-                        command_id, "forbidden", "Diese Verbindung darf nicht bedienen."
-                    )
-                else:
-                    response = await self._execute_command(message, session.identifier, command_id)
-                self._schema_validator.validate_command_response(response)
-                session.log.add(session.role, message, response, time.monotonic() - started)
-                await self._send_json(session, response)
+                # SAFETY: No command waits for the answer to an earlier one, so nothing ever holds
+                # up a stop. They still reach the machine process in the order of their arrival:
+                # Tasks start in the order of their creation and hand over before they first wait.
+                # A stop that overtook its jog would let the axis move on.
+                task = asyncio.create_task(self._answer_command(session, message, command_id))
+                session.commands.add(task)
+                task.add_done_callback(session.commands.discard)
+                while len(session.commands) >= _MAXIMUM_OPEN_COMMANDS:
+                    await asyncio.wait(session.commands, return_when=asyncio.FIRST_COMPLETED)
                 continue
             if inbound.type is WSMsgType.BINARY:
                 await session.websocket.close(code=1003, message=b"Expected a JSON text frame")
             return
+
+    async def _answer_command(
+        self, session: _ClientSession, message: Mapping[str, object], command_id: str
+    ) -> None:
+        """Prüfe ein Kommando, führe es aus, halte es fest und beantworte es."""
+        started = time.monotonic()
+        try:
+            self._schema_validator.validate_command_request(message)
+        except SchemaValidationError:
+            response = _invalid_params_response(command_id)
+        else:
+            if session.role != "operator":
+                # SAFETY: Observer and unauthenticated LAN connections can
+                # never enter the command handler, even with handcrafted frames.
+                response = _rejected_response(
+                    command_id, "forbidden", "Diese Verbindung darf nicht bedienen."
+                )
+            else:
+                response = await self._execute_command(message, session.identifier, command_id)
+        session.log.add(session.role, message, response, time.monotonic() - started)
+        with suppress(ConnectionError):  # Der Client ist schon weg.
+            await self._send_json(session, response)
 
     async def _authenticate_session(
         self, session: _ClientSession, message: Mapping[str, object]
@@ -514,7 +531,11 @@ class StatusWebSocketServer:
             return
         while not self._stopping.is_set():
             for event in self._drain_events():
-                self._schema_validator.validate_event(event)
+                try:
+                    self._schema_validator.validate_event(event)
+                except SchemaValidationError as error:
+                    self._faults.report("Ein Ereignis passt nicht zum Vertrag", error)
+                    continue
                 if event["name"] != "control_failed":  # steht schon mit Ausgabe im Protokoll
                     record(
                         "message",
@@ -531,32 +552,14 @@ class StatusWebSocketServer:
                 continue
 
     def _drain_events(self) -> list[dict[str, object]]:
-        """Kombiniere neue Lebenszyklus-Ereignisse mit LinuxCNC-Fehlern.
-
-        ``drain_events`` kam erst mit M4 hinzu. Der Fallback hält die M3-
-        Schnittstelle für schlanke Testdoubles und externe Adapter kompatibel.
-        """
+        """Lies die neuen Ereignisse. Ein Fehler dabei darf die Verteilung nicht beenden."""
         if self._command_handler is None:
             return []
-        events: list[dict[str, object]] = []
-        # Fehler zuerst konsumieren: Der Command-Service kann damit einen
-        # abgebrochenen Lauf von `program_finished` unterscheiden.
         try:
-            errors = self._command_handler.drain_error_messages()
+            return self._command_handler.drain_events()
         except Exception as error:
-            self._faults.report("Die Meldungen von LinuxCNC ließen sich nicht lesen", error)
-            errors = []
-        events.extend(_error_event(message) for message in errors)
-        drain_events = getattr(self._command_handler, "drain_events", None)
-        if callable(drain_events):
-            try:
-                drained = drain_events()
-            except Exception as error:
-                self._faults.report("Die Ereignisse des Service ließen sich nicht lesen", error)
-                drained = []
-            if isinstance(drained, list):
-                events.extend(event for event in drained if isinstance(event, dict))
-        return events
+            self._faults.report("Die Ereignisse des Service ließen sich nicht lesen", error)
+            return []
 
     async def _broadcast(self, message: dict[str, object]) -> None:
         sessions = tuple(session for session in self._sessions if session.ready)
@@ -811,9 +814,7 @@ class StatusWebSocketServer:
         raw_link = snapshot.get("link")
         raw_failure = raw_link.get("linuxcnc_failure") if isinstance(raw_link, Mapping) else None
         cause = raw_failure.get("cause") if isinstance(raw_failure, Mapping) else None
-        raw_program = snapshot.get("program")
         link = _health_link(raw_link)
-        program_state = _health_program_state(raw_program)
         is_ready = link["service"] == "connected" and link["linuxcnc"] == "connected"
         return {
             "v": 1,
@@ -822,7 +823,7 @@ class StatusWebSocketServer:
             # Nur die Ursache, nicht die Ausgabe von LinuxCNC: Health liest jeder ohne Anmeldung.
             "cause": cause if isinstance(cause, str) else None,
             "link": link,
-            "program_state": program_state,
+            "activity": snapshot["activity"],
         }
 
     async def _put_program(self, request: web.Request) -> web.Response:
@@ -865,7 +866,7 @@ class StatusWebSocketServer:
         reload_program = getattr(handler, "program_file_saved", None)
         if callable(reload_program):
             try:
-                reloaded = bool(reload_program(request.match_info["name"]))
+                reloaded = bool(await reload_program(request.match_info["name"]))
             except Exception as error:
                 return self._store_error_response(error)
         self._log_change(
@@ -1077,13 +1078,6 @@ def _health_link(raw_link: object) -> dict[str, str]:
     return link
 
 
-def _health_program_state(raw_program: object) -> str:
-    if not isinstance(raw_program, Mapping):
-        return "none"
-    value = raw_program.get("state")
-    return value if isinstance(value, str) and value in _PROGRAM_STATES else "none"
-
-
 def _degraded_health_document() -> dict[str, object]:
     link = dict(_HEALTH_LINK_DEFAULTS)
     return {
@@ -1092,7 +1086,7 @@ def _degraded_health_document() -> dict[str, object]:
         "linuxcnc": link["linuxcnc"],
         "cause": "Der Status ließ sich nicht lesen.",
         "link": link,
-        "program_state": "none",
+        "activity": "failed",
     }
 
 
@@ -1226,19 +1220,6 @@ def _access_response(
     else:
         response["reason"] = reason or "internal_error"
     return response
-
-
-def _error_event(message: str) -> dict[str, object]:
-    return {
-        "v": 1,
-        "type": "event",
-        "event_id": uuid.uuid4().hex,
-        "name": "error",
-        "severity": "error",
-        "message": message or "LinuxCNC hat einen Fehler gemeldet.",
-        "requires_ack": False,
-        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-    }
 
 
 async def _cancel_task(task: asyncio.Task[None] | None) -> None:

@@ -10,7 +10,7 @@ from aiohttp import ClientSession
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.machine.control import ControlFailure
-from tests.fakes import FakeMachineControl
+from tests.fakes import FakeMachineControl, FakeService
 
 
 def test_health_is_ready_only_with_a_running_control() -> None:
@@ -40,7 +40,9 @@ def test_service_hosts_ui_index_and_asset_from_the_same_port(tmp_path: Path) -> 
 async def _health_documents() -> dict[str, tuple[int, dict[str, object]]]:
     source = FakeMachineControl()
     documents: dict[str, tuple[int, dict[str, object]]] = {}
-    server = StatusWebSocketServer(source, ApiSchemaValidator(), host="127.0.0.1", port=0)
+    server = StatusWebSocketServer(
+        FakeService(source), ApiSchemaValidator(), host="127.0.0.1", port=0
+    )
     await server.start()
     try:
         base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/health"
@@ -65,7 +67,7 @@ async def _static_files_are_served(tmp_path: Path) -> None:
     (ui_directory / "index.html").write_text("<main>XorianCNC</main>", encoding="utf-8")
     (assets_directory / "app.js").write_text("console.log('xorian');", encoding="utf-8")
     server = StatusWebSocketServer(
-        FakeMachineControl(),
+        FakeService(),
         ApiSchemaValidator(),
         host="127.0.0.1",
         port=0,

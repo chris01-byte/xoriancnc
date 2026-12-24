@@ -1,0 +1,133 @@
+"""Was tut die Maschine? Ein belegter Wert aus dem, was LinuxCNC über sich sagt (ADR-0025).
+
+Reine Rechnung ohne Zugriff auf LinuxCNC, damit sie sich an aufgezeichneten Statusfolgen prüfen
+lässt.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from core.state_machine import Activity, MachineMode, MachinePowerState, ProgramOutcome
+
+# So viele Takte muss alles stehen, bevor es als fertig oder als Pause gilt. Zwischen zwei
+# Bewegungen und gleich nach einem Kommando steht sonst kurz alles still.
+QUIET_TICKS = 3
+
+
+@dataclass(frozen=True)
+class Observation:
+    """Was LinuxCNC in einem Takt über sich sagt."""
+
+    power: MachinePowerState
+    mode: MachineMode
+    interpreter: Literal["idle", "reading", "paused", "waiting"]
+    executed: bool
+    """Kein Befehl des Interpreters ist mehr in Ausführung."""
+    task_paused: bool
+    """LinuxCNC hält das Programm an, auch zwischen zwei Sätzen im Einzelsatz."""
+    in_position: bool
+    queued: int
+    """Bewegungen, die LinuxCNC noch vor sich hat."""
+    moving: bool
+    """Mindestens eine Achse hat eine Geschwindigkeit. Beim Joggen der einzige Beleg."""
+    homing: bool
+    homed: tuple[bool, ...]
+    teleop: bool
+    """Handbetrieb in Achsen statt Gelenken. Nur dort gibt es den Jog mit Verfahrgrenzen."""
+    tool_change: bool
+    line: int
+    """Zeile der laufenden Bewegung, 0 ohne."""
+
+    @property
+    def quiet(self) -> bool:
+        """Melde, ob sich nichts bewegt und LinuxCNC auch nichts mehr vorhat."""
+        return (
+            self.interpreter == "idle"
+            and self.executed
+            and self.in_position
+            and self.queued == 0
+            and not (self.moving or self.homing or self.tool_change)
+        )
+
+    @property
+    def held(self) -> bool:
+        """Melde, ob ein Programm auf „Weiter“ wartet und sich vorher nichts bewegt."""
+        if self.moving:
+            return False
+        if self.interpreter == "paused":
+            return True
+        # Im Einzelsatz steht die Achse auch, während sie auf die Spindeldrehzahl wartet. Sie
+        # fährt dann gleich von selbst los, und LinuxCNC hat die Bewegung schon in der Schlange.
+        return (
+            self.task_paused
+            and self.interpreter != "idle"
+            and self.in_position
+            and self.queued == 0
+        )
+
+    @property
+    def all_homed(self) -> bool:
+        """Melde, ob alle Gelenke referenziert sind."""
+        return all(self.homed)
+
+    @property
+    def ready_for_the_operator(self) -> bool:
+        """Melde, ob LinuxCNC im Handbetrieb ist, so wie jedes Kommando es vorfinden soll."""
+        return self.mode == "manual" and (self.teleop or not self.all_homed)
+
+
+def activity_of(
+    observation: Observation,
+    *,
+    quiet_ticks: int,
+    held_ticks: int,
+    sequence: str | None,
+    jogging: bool,
+    program_active: bool,
+) -> Activity:
+    """Nenne die Tätigkeit. Die erste zutreffende Zeile aus ``zustandsmaschine.md`` gilt.
+
+    ``quiet_ticks`` und ``held_ticks`` sagen, seit wie vielen Takten ``quiet`` und ``held`` gelten.
+    """
+    if observation.power != "on":
+        return "estop" if observation.power == "estop" else "off"
+    if observation.tool_change:
+        return "tool_change"
+    # Zwischen zwei Achsgruppen steht kurz alles still. Fertig ist erst der ganze Ablauf.
+    if observation.homing or sequence == "axis.home":
+        return "homing"
+    if jogging:
+        return "jogging"
+    if program_active:
+        # SAFETY: Right after a step nothing moves yet, but it is about to. That is no pause.
+        paused = held_ticks >= QUIET_TICKS and sequence is None
+        return "program_paused" if paused else "program"
+    settled = quiet_ticks >= QUIET_TICKS and observation.ready_for_the_operator
+    return "idle" if settled and sequence is None else "moving"
+
+
+class ProgramRun:
+    """Ein gestartetes Programm: letzte Zeile und Grund für sein Ende."""
+
+    def __init__(self) -> None:
+        self.line: int | None = None
+        self._interrupted: Literal["aborted", "failed"] | None = None
+
+    def observe(self, observation: Observation) -> None:
+        """Merke dir die Zeile, solange es sie gibt, und bemerke eine Maschine ohne Strom."""
+        if observation.line > 0:
+            # LinuxCNC vergisst sie beim Abbruch.
+            self.line = observation.line
+        if observation.power != "on":
+            self.interrupt("failed")
+
+    def interrupt(self, why: Literal["aborted", "failed"]) -> None:
+        """Halte fest, warum das Programm nicht regulär endet. Der erste Grund zählt."""
+        self._interrupted = self._interrupted or why
+
+    @property
+    def outcome(self) -> ProgramOutcome:
+        """Nenne das Ergebnis, wenn es jetzt zu Ende ist."""
+        return self._interrupted or "finished"

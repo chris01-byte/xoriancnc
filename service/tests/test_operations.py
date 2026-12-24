@@ -1,0 +1,1059 @@
+"""Kommandos, Stopp-Leiter, Totmann und Programmlauf im Maschinenprozess (ADR-0025).
+
+LinuxCNC ist hier nachgebildet. Dieselben Wege am echten LinuxCNC prüft ``test_motion.py``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from itertools import product
+
+import pytest
+
+from core.machine.process import EXIT_CONTROL_FAILED, TICK_SECONDS
+from tests.linuxcnc_double import (
+    Block,
+    Dwell,
+    Fault,
+    LinuxCncDouble,
+    Move,
+    Stop,
+    ToolChange,
+)
+from tests.machine_bench import PROGRAM, Bench
+
+ON, RESET, OFF = LinuxCncDouble.STATE_ON, LinuxCncDouble.STATE_ESTOP_RESET, LinuxCncDouble.STATE_OFF
+PART: list[Block] = [Move(1, 30.0), Dwell(2, 0.5), Move(3, 5.0)]
+JOG = {"owner": "a", "axis": "x", "direction": "plus", "velocity_mm_min": 1500.0}
+STEP = {"axis": "x", "direction": "plus", "distance_mm": 5.0, "velocity_mm_min": 600.0}
+
+
+# ---- Einschalten ---------------------------------------------------------------------------------
+
+
+def test_switching_on_arms_the_chain_first_and_answers_when_it_is_done() -> None:
+    """# SAFETY: Erst Not-Aus zurücksetzen, dann Kette neu schärfen, zuletzt einschalten."""
+    bench = Bench().ready()
+
+    response = bench.request("machine.enable")
+
+    assert response["status"] == "accepted"
+    assert bench.activity == "idle"
+    assert [call for call in bench.machine.calls if call[0] == "state"] == [
+        ("state", RESET),
+        ("state", ON),
+    ]
+    assert bench.chain.released
+    assert bench.chain.arm_edges == [True]
+
+
+def test_switching_on_twice_touches_nothing_not_even_a_running_program() -> None:
+    bench = Bench().ready().homed().loaded(PART)
+    bench.request("program.start")
+    bench.machine.calls.clear()
+
+    assert bench.request("machine.enable")["status"] == "accepted"
+    assert bench.commands == []
+    assert bench.request("program.pause")["status"] == "accepted"
+
+
+def test_an_active_estop_is_the_reason_not_to_switch_on() -> None:
+    """# SAFETY: Ein anstehender Not-Aus schärft weder die Kette, noch schaltet er ein."""
+    bench = Bench().ready()
+    bench.chain.estop_chain_closed = False
+
+    response = bench.request("machine.enable")
+
+    assert response["reason"] == "estop_active"
+    assert response["message"] == "Der Not-Aus steht noch an."
+    assert ("state", ON) not in bench.machine.calls
+    assert not bench.chain.armed
+
+
+def test_an_estop_that_returns_while_switching_on_is_named_as_the_cause() -> None:
+    """LinuxCNC verlässt den Not-Aus kurz und fällt zurück, solange die Hardwarekette offen ist."""
+    bench = Bench().ready()
+    bench.machine.ignored = {f"state {ON}"}
+    command = bench.send("machine.enable")
+    bench.run_for(0.2)
+    bench.chain.estop_chain_closed = False
+
+    assert bench.answer(command)["reason"] == "estop_active"
+
+
+def test_without_the_release_nothing_is_switched_on() -> None:
+    """# SAFETY: Gibt die Kette nicht frei, bekommt LinuxCNC keinen Einschaltbefehl."""
+    bench = Bench().ready()
+    bench.chain.fault = "dead"
+
+    response = bench.request("machine.enable")
+
+    assert response["message"] == "Die Freigabekette gibt die Maschine nicht frei."
+    assert ("state", ON) not in bench.machine.calls
+
+
+def test_a_machine_that_does_not_switch_on_does_not_do_so_later() -> None:
+    """# SAFETY: Als gescheitert gemeldet heißt: Sie geht auch danach nicht mehr von selbst an."""
+    bench = Bench().ready()
+    bench.machine.ignored = {f"state {ON}"}
+
+    response = bench.request("machine.enable")
+
+    assert response["message"] == "LinuxCNC hat die Maschine nicht eingeschaltet."
+    assert [call for call in bench.machine.calls if call[0] == "state"][-1] == ("state", OFF)
+
+
+def test_every_switching_on_voids_the_reference() -> None:
+    """# SAFETY: Schaltet der Echtzeitteil selbst ab, behält LinuxCNC die Referenz (E8, B-20)."""
+    bench = Bench().ready().homed()
+    bench.clock.now += 0.4  # Der Maschinenprozess hing, die Freigabekette hat ausgelöst.
+    bench.run_for(0.2)
+    assert bench.activity == "off"
+    assert bench.machine.homed[:3] == (1, 1, 1)
+    assert bench.status["machine"]["homed"] == {"x": False, "y": False, "z": False}  # type: ignore[index]
+
+    assert bench.request("machine.enable")["status"] == "accepted"
+
+    assert bench.machine.homed[:3] == (0, 0, 0)
+    assert bench.commands.index("unhome") < bench.machine.calls.index(("state", ON))
+    assert bench.request("mdi.execute", line="G0 X10")["reason"] == "not_homed"
+
+
+def test_a_reference_that_cannot_be_voided_keeps_the_machine_off() -> None:
+    """# SAFETY: Sonst führe sie mit einer Lage, die nicht mehr stimmt."""
+    bench = Bench().ready().homed()
+    bench.clock.now += 0.4
+    bench.run_for(0.2)
+    bench.machine.ignored = {"unhome"}
+
+    response = bench.request("machine.enable")
+
+    assert response["message"] == "LinuxCNC verwirft die alte Referenz nicht."
+    assert bench.activity == "off"
+
+
+def test_switches_on_again_right_after_a_late_tick() -> None:
+    """# SAFETY: Das Scharfschalten muss im Echtzeitteil ankommen, auch wenn ein Takt hing."""
+    bench = Bench().ready().enabled()
+    bench.machine.takes["set_optional_stop"] = 0.5
+    bench.run_for(0.6)
+    bench.machine.takes.clear()
+    bench.run_for(0.5)
+    assert not bench.chain.released
+
+    command = bench.send("machine.enable")
+    # Die nächsten Takte folgen ohne Pause aufeinander, wie nach einem blockierenden Befehl.
+    for _ in range(5):
+        bench.process.tick()
+
+    assert bench.answer(command)["status"] == "accepted"
+    assert bench.chain.released
+
+
+def test_a_released_chain_is_never_disarmed() -> None:
+    """# SAFETY: Entschärft überwacht der Watchdog nichts. Dieser Zustand darf nie nötig sein."""
+    bench = Bench().ready().enabled()
+    bench.machine.lose_power(RESET)
+    disarmed: list[bool] = []
+    original = bench.chain.arm
+
+    def note(active: bool) -> None:
+        if not active and bench.chain.released:
+            disarmed.append(True)
+        original(active)
+
+    bench.chain.arm = note  # type: ignore[method-assign]
+    assert bench.request("machine.enable")["status"] == "accepted"
+    assert disarmed == []
+
+
+# ---- Ausschalten ---------------------------------------------------------------------------------
+
+
+def test_switching_off_replaces_a_running_switching_on() -> None:
+    """# SAFETY: Sonst schaltete dessen letzter Schritt nach dem „Aus" doch noch ein."""
+    bench = Bench().ready()
+    enabling = bench.send("machine.enable")
+    bench.run_for(2 * TICK_SECONDS)
+    assert ("state", ON) not in bench.machine.calls
+
+    assert bench.request("machine.disable")["status"] == "accepted"
+    bench.run_for(2.0)
+
+    assert ("state", ON) not in bench.machine.calls
+    replaced = bench.answer(enabling)
+    assert replaced["reason"] == "not_executed"
+    assert "Stopp oder Ausschalten" in str(replaced["message"])
+
+
+@pytest.mark.parametrize("name", ["machine.disable", "program.stop"])
+def test_stopping_never_comes_too_late(name: str) -> None:
+    """# SAFETY: Jedes andere Kommando verfällt nach einem Hänger, Anhalten nie."""
+    bench = _in_program()
+
+    assert bench.request(name, age=5.0)["status"] == "accepted"
+    assert _moves(bench) is False
+
+
+def test_switching_off_brakes_first() -> None:
+    """# SAFETY: Ohne Rampe verlöre eine schnelle Achse Schritte, und niemand bemerkte es."""
+    bench = _in_program()
+    speeds = _note_speed_at_off(bench)
+    started = bench.clock.now
+
+    assert bench.request("machine.disable")["status"] == "accepted"
+
+    assert bench.activity == "off"
+    assert speeds == [0.0]
+    assert bench.clock.now - started < 0.4
+
+
+def test_switching_off_waits_for_no_axis_that_keeps_moving() -> None:
+    """# SAFETY: Wirkt der Abbruch nicht, folgt das Ausschalten nach einer halben Sekunde."""
+    bench = _in_program()
+    bench.machine.ignored = {"abort"}
+    started = bench.clock.now
+
+    assert bench.request("machine.disable")["status"] == "accepted"
+
+    assert bench.activity == "off"
+    assert bench.clock.now - started < 0.7
+
+
+def test_the_release_goes_when_linuxcnc_ignores_switching_off() -> None:
+    """# SAFETY: „Angenommen" heißt aus. Tut es LinuxCNC nicht, nimmt die Freigabekette den
+    Achsen die Freigabe."""
+    bench = Bench().ready().enabled()
+    bench.machine.ignored = {f"state {OFF}"}
+
+    response = bench.request("machine.disable")
+
+    assert response["status"] == "rejected"
+    assert response["message"] == "LinuxCNC hat die Maschine nicht ausgeschaltet."
+    assert bench.failure() == response["message"]
+    assert bench.run_until_exit() == EXIT_CONTROL_FAILED
+    assert not bench.chain.released
+
+
+def test_switching_off_costs_no_release() -> None:
+    """LinuxCNC quittiert manches Kommando erst spät. Zwei davon in einem Takt lösten die
+    Freigabekette aus, und der Bediener bekäme eine falsche Meldung."""
+    bench = Bench().ready().enabled()
+    bench.machine.takes = {"abort": 0.1, "state": 0.24}
+
+    bench.request("machine.disable")
+    bench.run_for(1.0)
+
+    assert bench.activity == "off"
+    assert bench.chain.released
+    assert bench.events("release_lost") == []
+
+
+# ---- Stopp-Leiter --------------------------------------------------------------------------------
+
+
+def test_stop_ends_the_program_and_leaves_the_machine_ready() -> None:
+    """Angenommen heißt: Alles steht, und das nächste Kommando ist sofort möglich (B-25)."""
+    bench = _in_program()
+    started = bench.clock.now
+
+    assert bench.request("program.stop")["status"] == "accepted"
+
+    assert bench.activity == "idle"
+    assert bench.program["state"] == "aborted"
+    assert bench.clock.now - started < 0.5
+    assert bench.request("jog.start", **JOG)["status"] == "accepted"
+
+
+def test_a_standing_axis_alone_does_not_mean_stopped() -> None:
+    """# SAFETY: In einer Verweilzeit steht die Achse auch. Danach führe das Programm weiter."""
+    bench = _in_program([Move(1, 5.0), Dwell(2, 3.0), Move(3, 200.0)])
+    bench.run_for(0.8)
+    assert not _moves(bench)
+    bench.machine.ignored = {"abort"}
+
+    bench.request("program.stop")
+    bench.run_for(4.0)
+
+    assert bench.activity == "off"
+    assert bench.x == 5.0
+
+
+def test_pressing_stop_again_and_again_does_not_hold_up_the_ladder() -> None:
+    """# SAFETY: Begänne sie jedes Mal von vorn, käme das Ausschalten nie."""
+    bench = _in_program()
+    bench.machine.ignored = {"abort"}
+
+    pressed = []
+    for _ in range(8):
+        pressed.append(bench.send("program.stop"))
+        bench.run_for(0.1)
+
+    assert bench.activity == "off"
+    assert [bench.answer(command)["status"] for command in pressed] == ["accepted"] * 8
+
+
+def test_switching_off_goes_further_than_a_running_stop() -> None:
+    bench = _in_program()
+    stop = bench.send("program.stop")
+    bench.run_for(TICK_SECONDS)
+
+    off, stop_again = bench.send("machine.disable"), bench.send("program.stop")
+
+    assert bench.answer(off)["status"] == "accepted"
+    assert bench.answer(stop)["reason"] == "not_executed"
+    assert bench.answer(stop_again)["status"] == "accepted"
+    assert bench.activity == "off"
+
+
+@pytest.mark.parametrize(
+    ("without_effect", "ends_as", "seconds"),
+    [
+        (set(), "idle", 0.2),
+        ({f"jog {LinuxCncDouble.JOG_STOP}"}, "idle", 0.6),
+        ({f"jog {LinuxCncDouble.JOG_STOP}", "abort"}, "off", 1.1),
+        ({f"jog {LinuxCncDouble.JOG_STOP}", "abort", f"state {OFF}"}, None, 1.9),
+    ],
+)
+def test_each_step_of_the_stop_ladder_is_checked(
+    without_effect: set[str], ends_as: str | None, seconds: float
+) -> None:
+    """# SAFETY: Wirkt eine Stufe nicht, kommt die nächste von allein (B-12)."""
+    bench = _in_jog()
+    bench.machine.ignored = without_effect
+    started = bench.clock.now
+
+    assert bench.request("jog.stop", axis="x")["status"] == "accepted"
+    while _moves(bench):
+        bench.run_for(TICK_SECONDS)
+        assert bench.clock.now - started < seconds
+
+    bench.run_for(1.0)
+    if ends_as is None:
+        assert bench.failure() == "LinuxCNC hat die Maschine nicht ausgeschaltet."
+        assert not bench.chain.released
+    else:
+        assert bench.activity == ends_as
+    assert len(bench.events("sequence_failed")) == min(len(without_effect), 2)
+
+
+def _step(bench: Bench) -> None:
+    bench.request("jog.increment", **{**STEP, "distance_mm": 200.0})
+
+
+MOTIONS: dict[str, Callable[[Bench], object]] = {
+    "program": lambda bench: (bench.loaded([Move(1, 300.0)]), bench.request("program.start")),
+    "jog": lambda bench: bench.request("jog.start", **JOG),
+    "step": _step,
+    "mdi": lambda bench: bench.request("mdi.execute", line="G1 X300 F1500"),
+    "homing": lambda bench: bench.request("axis.home", axis="x"),
+}
+OPERATIONS = ("jog", "abort", "state", "mode", "teleop_enable", "home", "mdi", "auto")
+
+
+@pytest.mark.parametrize("how", ["ignored", "refused"])
+@pytest.mark.parametrize(
+    ("motion", "operation"), list(product(MOTIONS, OPERATIONS)), ids=lambda value: str(value)
+)
+def test_no_single_failure_keeps_the_machine_moving(motion: str, operation: str, how: str) -> None:
+    """# SAFETY: Jedes Kommando darf einzeln scheitern oder verpuffen. Stopp hält trotzdem an."""
+    bench = Bench().ready().homed()
+    bench.machine.homing_seconds = 60.0
+    MOTIONS[motion](bench)
+    bench.run_for(0.2)
+    assert _moves(bench)
+    getattr(bench.machine, how).add(operation)
+
+    bench.send("program.stop")
+    bench.run_for(2.5)
+
+    assert not _moves(bench)
+
+
+@pytest.mark.parametrize("operation", OPERATIONS)
+@pytest.mark.parametrize("motion", list(MOTIONS))
+def test_a_motion_that_fails_at_its_beginning_ends_by_itself(motion: str, operation: str) -> None:
+    """# SAFETY: Verpufft beim Beginn ein Kommando, bleibt nichts unbeobachtet in Fahrt."""
+    bench = Bench().ready().homed()
+    bench.machine.homing_seconds = 60.0
+    bench.machine.programs[PROGRAM] = [Move(1, 300.0)]
+    if motion == "program":
+        bench.request("program.load", name="part.ngc", path=PROGRAM)
+    bench.machine.ignored.add(operation)
+
+    start = {
+        "program": lambda: bench.send("program.start"),
+        "jog": lambda: bench.send("jog.start", **JOG),
+        "step": lambda: bench.send("jog.increment", **STEP),
+        "mdi": lambda: bench.send("mdi.execute", line="G1 X300 F1500"),
+        "homing": lambda: bench.send("axis.home", axis="x"),
+    }[motion]
+    command = start()
+    bench.run_for(3.0)
+
+    response = bench.answer(command)
+    if response["status"] == "rejected":
+        assert not _moves(bench)
+    if motion == "jog":
+        assert not _moves(bench), "der Totmann hat nicht angehalten"
+    # Was noch fährt, hat LinuxCNC angenommen, und die Tätigkeit sagt es.
+    assert _moves(bench) == (bench.activity in {"program", "moving", "homing"})
+
+
+# ---- Totmann -------------------------------------------------------------------------------------
+
+
+def test_a_jog_runs_only_while_it_is_renewed() -> None:
+    """# SAFETY: Schweigt der Service, hält der Maschinenprozess nach 0,5 s an (B-11)."""
+    bench = _in_jog()
+    bench.hold_jog(2.0)
+    assert bench.activity == "jogging"
+
+    silent_since = bench.clock.now
+    bench.run_until("idle", 2.0)
+
+    assert bench.clock.now - silent_since < 0.8
+    assert bench.events("deadman_stop") == [
+        "Achse X angehalten: Der Jog wurde nicht mehr erneuert."
+    ]
+
+
+def test_a_late_renewal_never_starts_a_motion() -> None:
+    """# SAFETY: Kommt die Verbindung wieder, während der Knopf noch gedrückt ist, bleibt die Achse
+    stehen, bis jemand neu drückt."""
+    bench = _in_jog()
+    bench.run_until("idle", 2.0)
+    stood_at = bench.x
+
+    for _ in range(5):
+        renewal = bench.request("jog.renew", owner="a", axis="x")
+        assert renewal["reason"] == "jog_ended"
+        bench.run_for(0.15)
+
+    assert bench.x == stood_at
+
+
+def test_a_renewal_that_waited_too_long_does_not_count() -> None:
+    """# SAFETY: Die Frist läuft ab dem Absenden, nicht ab der Ankunft."""
+    bench = _in_jog()
+    bench.run_for(0.35)
+
+    bench.send("jog.renew", owner="a", axis="x", age=0.4)
+    bench.run_for(0.3)
+
+    assert bench.events("deadman_stop")
+
+
+def test_release_stops_the_axis_at_once() -> None:
+    bench = _in_jog()
+    started = bench.clock.now
+
+    assert bench.request("jog.stop", axis="x")["status"] == "accepted"
+    while _moves(bench):
+        bench.run_for(TICK_SECONDS)
+
+    assert bench.clock.now - started < 0.15
+    assert bench.events("deadman_stop") == []
+
+
+def test_only_the_same_operator_may_add_a_second_axis() -> None:
+    bench = _in_jog()
+
+    second = {**JOG, "axis": "y"}
+    assert bench.request("jog.start", **{**second, "owner": "b"})["reason"] == "busy"
+    assert bench.request("jog.start", **second)["status"] == "accepted"
+    assert bench.request("jog.start", **second)["reason"] == "busy"
+    assert bench.request("jog.renew", owner="b", axis="y")["reason"] == "jog_ended"
+
+
+def test_a_lost_connection_ends_its_own_jogs_only() -> None:
+    """# SAFETY: Der Service meldet das Ende einer Verbindung, bevor die Frist abläuft."""
+    bench = _in_jog()
+
+    bench.request("jog.stop", owner="b")
+    bench.hold_jog(0.4)
+    assert bench.activity == "jogging"
+
+    bench.request("jog.stop", owner="a")
+    bench.run_until("idle", 0.4)
+
+
+def test_a_jog_command_that_fails_is_stopped_at_once() -> None:
+    """# SAFETY: Vielleicht hat LinuxCNC es doch bekommen (B-12)."""
+    bench = Bench().ready().homed()
+    bench.machine.refused = {f"jog {LinuxCncDouble.JOG_CONTINUOUS}"}
+
+    assert bench.request("jog.start", **JOG)["reason"] == "not_executed"
+
+    assert bench.machine.calls[-1] == ("jog", LinuxCncDouble.JOG_STOP, False, 0)
+    assert bench.request("jog.renew", owner="a", axis="x")["reason"] == "jog_ended"
+
+
+def test_after_an_estop_no_jog_goes_on() -> None:
+    """# SAFETY: Auch wer weiter erneuert, fährt nach dem Einschalten nicht von selbst los."""
+    bench = _in_jog()
+    bench.chain.estop_chain_closed = False
+    bench.run_for(0.1)
+    assert bench.request("jog.renew", owner="a", axis="x")["reason"] == "estop_active"
+
+    bench.chain.estop_chain_closed = True
+    bench.request("machine.enable")
+    stood_at = bench.x
+    assert bench.request("jog.renew", owner="a", axis="x")["reason"] == "jog_ended"
+    bench.run_for(1.0)
+    assert bench.x == stood_at
+
+
+# ---- Schritt, Referenzfahrt, MDI -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("direction", "expected"), [("plus", 105.0), ("minus", 95.0)])
+def test_a_step_moves_in_the_requested_direction(direction: str, expected: float) -> None:
+    """# SAFETY: LinuxCNC nimmt die Richtung nur aus der Geschwindigkeit (B-66)."""
+    bench = Bench().ready().homed()
+    bench.machine.axes[0].position = 100.0
+
+    bench.request("jog.increment", **{**STEP, "direction": direction})
+    bench.run_until("idle")
+
+    assert bench.x == expected
+    assert bench.events("sequence_failed") == []
+
+
+def test_a_step_that_linuxcnc_drops_is_reported() -> None:
+    """An der Grenze des Verfahrwegs verwirft LinuxCNC einen Schritt ohne jede Meldung (B-27)."""
+    bench = Bench().ready().homed()
+
+    bench.request("jog.increment", **{**STEP, "direction": "minus"})
+    bench.run_until("idle")
+
+    assert bench.events("sequence_failed") == ["Der Schritt der Achse X wurde nicht ausgeführt."]
+
+
+@pytest.mark.parametrize(
+    ("name", "params"),
+    [
+        ("axis.home", {"axis": "x"}),
+        ("jog.increment", STEP),
+        ("jog.start", JOG),
+        ("mdi.execute", {"line": "G0 X10"}),
+        ("wcs.zero_axis", {"axis": "x"}),
+        ("program.start", {}),
+        ("program.load", {"name": "part.ngc", "path": PROGRAM}),
+        ("tool.table.update", {}),
+    ],
+)
+@pytest.mark.parametrize("motion", list(MOTIONS))
+def test_nothing_new_begins_while_something_moves(
+    motion: str, name: str, params: dict[str, object]
+) -> None:
+    """# SAFETY: Ein zweites Referenzkommando ließ früher eine Achse weglaufen (B-07, B-27)."""
+    bench = Bench().ready().homed()
+    bench.machine.homing_seconds = 60.0
+    MOTIONS[motion](bench)
+    bench.run_for(0.1)
+    bench.machine.calls.clear()
+
+    assert bench.request(name, **params)["reason"] == "busy"
+    assert bench.commands == []
+
+
+def test_homing_is_not_over_between_two_axes() -> None:
+    """Zwischen zwei Achsgruppen steht kurz alles still. „Bereit" wäre dann falsch."""
+    bench = Bench().ready().enabled()
+
+    assert bench.request("axis.home", axis="all")["status"] == "accepted"
+    assert not all(bench.machine.homed[:3])
+    bench.run_until("idle")
+
+    assert bench.machine.homed[:3] == (1, 1, 1)
+    assert bench.activities[-2:] == ["homing", "idle"]
+    assert bench.request("jog.start", **JOG)["status"] == "accepted"
+
+
+def test_homing_that_never_begins_is_refused() -> None:
+    bench = Bench().ready().enabled()
+    bench.machine.ignored = {"home"}
+
+    response = bench.request("axis.home", axis="all")
+
+    assert response["message"] == "Die Referenzfahrt beginnt nicht."
+    assert bench.activity == "idle"
+
+
+def test_homing_that_ends_halfway_stops_everything() -> None:
+    """# SAFETY: Eine Achse ohne Referenz darf nicht unbemerkt bleiben."""
+    bench = Bench().ready().enabled()
+    bench.request("axis.home", axis="all")
+
+    bench.machine.axes[2].homing, bench.machine.axes[2].travel = False, None
+    bench.machine._homing_until.clear()
+    for axis in bench.machine.axes:
+        axis.homing, axis.travel = False, None
+    bench.run_for(1.5)
+
+    assert bench.events("sequence_failed") == ["Die Referenzfahrt wurde nicht vollständig beendet."]
+    assert "abort" in bench.commands
+
+
+def test_a_fault_during_homing_stops_at_once() -> None:
+    bench = Bench().ready().enabled()
+    bench.machine.homing_seconds = 60.0
+    bench.request("axis.home", axis="x")
+
+    bench.machine.report("joint 0 on limit switch error")
+    bench.run_for(0.3)
+
+    assert not _moves(bench)
+    assert bench.events("sequence_failed") == ["LinuxCNC meldet: joint 0 on limit switch error"]
+
+
+@pytest.mark.parametrize("line", ["Q", "G0 X9000"])
+def test_a_line_that_linuxcnc_refuses_is_rejected_with_its_reason(line: str) -> None:
+    bench = Bench().ready().homed()
+
+    response = bench.request("mdi.execute", line=line)
+
+    assert response["reason"] == "not_executed"
+    assert str(response["message"]).startswith("LinuxCNC meldet: ")
+    assert bench.activity == "idle"
+    assert bench.events("linuxcnc_message") == []
+
+
+def test_after_a_line_the_machine_is_back_in_manual_mode() -> None:
+    bench = Bench().ready().homed()
+
+    assert bench.request("mdi.execute", line="G1 X50 F1500")["status"] == "accepted"
+    assert bench.activity == "moving"
+    bench.run_until("idle")
+
+    assert bench.x == 50.0
+    assert bench.machine.task_mode == LinuxCncDouble.MODE_MANUAL
+    assert bench.request("jog.start", **JOG)["status"] == "accepted"
+
+
+def test_a_zeroed_axis_is_proven() -> None:
+    """Angenommen heißt: Der Nullpunkt gilt. Der Bediener startet gleich damit (B-27)."""
+    bench = Bench().ready().homed()
+    bench.machine.axes[0].position = 42.0
+
+    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
+    assert bench.machine.offsets[1][0] == 42.0
+
+    bench.machine.axes[0].position = 60.0
+    bench.machine.ignored = {"mdi"}
+    response = bench.request("wcs.zero_axis", axis="x")
+    assert response["message"] == "Der Nullpunkt der Achse X wurde nicht gesetzt."
+
+
+def test_a_selected_coordinate_system_is_proven() -> None:
+    bench = Bench().ready().homed()
+    assert bench.request("wcs.set_active", wcs="g56")["status"] == "accepted"
+    assert bench.machine.g5x_index == 3
+
+    bench.machine.ignored = {"mdi"}
+    response = bench.request("wcs.set_active", wcs="g54")
+    assert response["message"] == "LinuxCNC hat G54 nicht übernommen."
+
+
+# ---- Programm ------------------------------------------------------------------------------------
+
+
+def test_a_program_runs_until_its_end_is_certain() -> None:
+    """Auch in der Verweilzeit heißt es „läuft", und danach ist die Maschine bereit (B-14, B-25)."""
+    bench = _in_program(PART)
+    bench.run_until("idle")
+
+    assert bench.activities[-3:] == ["idle", "program", "idle"]
+    assert bench.program == {
+        "state": "finished",
+        "name": "part.ngc",
+        "line": 3,
+        "single_block": False,
+    }
+    assert bench.events("program_ended") == ["Programm „part.ngc“ ist fertig."]
+
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_until("idle")
+    assert len(bench.events("program_ended")) == 2
+
+
+@pytest.mark.parametrize("blocks", [[], [Dwell(1, 0.01)]])
+def test_a_program_too_short_to_be_seen_still_ends(blocks: list[Block]) -> None:
+    """LinuxCNC ist damit schneller fertig, als der nächste Takt hinsieht."""
+    bench = Bench().ready().homed().loaded(blocks)
+
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert bench.program["state"] == "finished"
+
+
+def test_pause_is_shown_only_when_everything_stands() -> None:
+    bench = _in_program([Move(1, 60.0), Move(2, 0.0)])
+
+    assert bench.request("program.pause")["status"] == "accepted"
+    assert bench.activity == "program"
+    bench.run_until("program_paused")
+    assert not _moves(bench)
+    stood_at = bench.x
+    bench.run_for(2.0)
+    assert bench.x == stood_at
+    assert bench.program["state"] == "active"
+
+    assert bench.request("program.resume")["status"] == "accepted"
+    assert bench.activity == "program"
+    bench.run_until("idle")
+    assert bench.program["state"] == "finished"
+
+
+def test_a_stop_in_the_program_waits_for_the_operator() -> None:
+    """``M0``"""
+    bench = _in_program([Move(1, 10.0), Stop(2), Move(3, 0.0)])
+    bench.run_until("program_paused")
+
+    assert bench.request("program.resume")["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert bench.program["line"] == 3
+
+
+def test_single_block_stops_after_every_block_and_really_ends() -> None:
+    """Nach dem Ende meldet LinuxCNC weiter „angehalten". Ein weiterer Schritt begänne von vorn."""
+    bench = Bench().ready().homed().loaded([Move(1, 10.0), Move(2, 0.0)])
+    bench.request("program.set_single_block", enabled=True)
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_until("program_paused")
+    assert bench.x == 0.0
+
+    for expected in (10.0, 0.0):
+        bench.request("program.resume")
+        bench.run_for(1.0)
+        assert bench.x == expected
+
+    assert bench.activity == "idle"
+    assert bench.program["state"] == "finished"
+    assert bench.request("program.resume")["reason"] == "wrong_program_state"
+
+
+def test_after_a_step_it_is_no_pause_until_the_block_is_done() -> None:
+    """# SAFETY: Noch steht alles, aber die Achse fährt gleich los (B-14)."""
+    bench = Bench().ready().homed().loaded([Move(1, 10.0), Move(2, 0.0)])
+    bench.request("program.set_single_block", enabled=True)
+    bench.request("program.start")
+    bench.run_until("program_paused")
+
+    assert bench.request("program.resume")["status"] == "accepted"
+
+    assert bench.activity == "program"
+    seen = len(bench.activities)
+    bench.run_until("program_paused")
+    assert bench.x == 10.0
+    assert bench.activities[seen:] == ["program_paused"]
+
+
+def test_single_block_can_be_left_during_a_pause() -> None:
+    bench = Bench().ready().homed().loaded([Move(1, 10.0), Move(2, 0.0), Move(3, 5.0)])
+    bench.request("program.set_single_block", enabled=True)
+    bench.request("program.start")
+    bench.run_until("program_paused")
+
+    assert bench.request("program.set_single_block", enabled=False)["status"] == "accepted"
+    bench.request("program.resume")
+    bench.run_until("idle")
+
+    assert bench.x == 5.0
+
+
+def test_an_axis_waiting_for_the_spindle_is_not_a_pause() -> None:
+    """# SAFETY: Sie steht, fährt aber gleich von selbst los. „Pause" lüde zum Hineingreifen ein."""
+    bench = Bench().ready().homed().loaded([Move(1, 10.0, waits_for_spindle=1.0), Move(2, 0.0)])
+    bench.request("program.set_single_block", enabled=True)
+    bench.request("program.start")
+    bench.run_until("program_paused")
+
+    bench.request("program.resume")
+    bench.run_for(0.5)
+
+    assert not _moves(bench)
+    assert bench.activity == "program"
+
+
+def test_a_fault_in_the_program_is_no_regular_end() -> None:
+    """LinuxCNC fährt noch bis vor die fehlerhafte Zeile (B-28)."""
+    bench = _in_program([Move(1, 30.0), Fault(2, "Bad character 'Q' used"), Move(3, 0.0)])
+    bench.run_until("idle")
+
+    assert bench.program["state"] == "failed"
+    assert bench.events("linuxcnc_message") == ["Bad character 'Q' used"]
+    assert bench.events("program_ended") == [
+        "Programm „part.ngc“ wurde in Zeile 1 durch eine Störung beendet. "
+        "Das Teil ist nicht fertig."
+    ]
+
+
+def test_a_program_that_never_ran_is_refused_and_stays_loaded() -> None:
+    bench = Bench().ready().homed().loaded([Fault(1, "Unknown word")])
+
+    response = bench.request("program.start")
+
+    assert response["message"] == "LinuxCNC meldet: Unknown word"
+    assert bench.program["state"] == "loaded"
+    assert bench.activity == "idle"
+    assert bench.events("program_ended") == []
+
+
+def test_a_note_from_the_program_is_no_fault() -> None:
+    """``(MSG,…)`` machte früher aus jedem Lauf einen gestörten (B-18)."""
+    bench = _in_program(PART)
+    bench.machine.report("Bitte Spannung prüfen", LinuxCncDouble.OPERATOR_DISPLAY)
+    bench.run_until("idle")
+
+    (event,) = [event for event in bench.sent("event") if event["name"] == "linuxcnc_message"]
+    assert (event["severity"], event["message"]) == ("info", "Bitte Spannung prüfen")
+    assert bench.program["state"] == "finished"
+
+
+@pytest.mark.parametrize(
+    ("how", "outcome"),
+    [
+        ("estop", "failed"),
+        ("following error", "failed"),
+        ("machine.disable", "aborted"),
+        ("program.stop", "aborted"),
+    ],
+)
+def test_the_outcome_names_who_ended_the_program(how: str, outcome: str) -> None:
+    """Ein halbfertiges Teil galt früher als fertig (B-28)."""
+    bench = _in_program()
+    if how == "estop":
+        bench.chain.estop_chain_closed = False
+    elif how == "following error":
+        bench.machine.report("joint 0 following error")
+        bench.machine.lose_power(RESET, by_linuxcnc=False)
+    else:
+        bench.request(how)
+    bench.run_for(1.0)
+
+    assert bench.program["state"] == outcome
+    assert bench.program["line"] == 1
+    assert len(bench.events("program_ended")) == 1
+
+
+def test_a_program_can_be_loaded_while_the_machine_is_off() -> None:
+    bench = Bench().ready()
+    bench.machine.programs[PROGRAM] = PART
+    assert bench.activity == "estop"
+
+    load = {"name": "part.ngc", "path": PROGRAM}
+    assert bench.request("program.load", **load)["status"] == "accepted"
+    assert bench.program["state"] == "loaded"
+    assert bench.request("program.start")["reason"] == "estop_active"
+
+
+def test_a_file_that_linuxcnc_cannot_open_is_refused() -> None:
+    bench = Bench().ready().homed()
+
+    response = bench.request("program.load", name="gone.ngc", path="/programs/gone.ngc")
+
+    assert response["reason"] == "not_executed"
+    assert bench.program["state"] == "none"
+    assert bench.request("program.start")["reason"] == "program_not_loaded"
+
+
+# ---- Werkzeug, Overrides, Übriges ----------------------------------------------------------------
+
+
+def test_a_tool_change_waits_for_the_matching_confirmation() -> None:
+    """# SAFETY: Zwei Wechsel nacheinander sind zwei Anforderungen, auch beim selben Werkzeug."""
+    bench = _in_program([ToolChange(1, 5), Move(2, 5.0), ToolChange(3, 5), Move(4, 0.0)])
+    bench.run_until("tool_change")
+    assert _tool_change(bench) == {"request": 1, "tool": 5}
+    bench.run_for(3.0)
+    assert bench.x == 0.0
+
+    assert bench.request("event.ack", request=1, tool=5)["status"] == "accepted"
+    assert bench.machine.tool_confirmed is False
+    bench.run_until("tool_change")
+    assert _tool_change(bench) == {"request": 2, "tool": 5}
+
+    late = bench.request("event.ack", request=1, tool=5)
+    assert late["reason"] == "wrong_program_state"
+    assert bench.activity == "tool_change"
+
+    bench.request("event.ack", request=2, tool=5)
+    bench.run_until("idle")
+    assert bench.program["state"] == "finished"
+
+
+def test_stop_ends_the_wait_for_a_tool() -> None:
+    bench = _in_program([ToolChange(1, 5), Move(2, 50.0)])
+    bench.run_until("tool_change")
+
+    assert bench.request("program.stop")["status"] == "accepted"
+
+    assert bench.activity == "idle"
+    assert _tool_change(bench) is None
+    assert bench.request("event.ack", request=1, tool=5)["reason"] == "wrong_program_state"
+
+
+def test_a_confirmation_never_stays_behind() -> None:
+    """# SAFETY: Sonst bestätigte sie den nächsten Wechsel von allein (B-16)."""
+    bench = _in_program([ToolChange(1, 5), Move(2, 50.0)])
+    bench.run_until("tool_change")
+    bench.machine._run_blocks = lambda _now: None  # type: ignore[method-assign]
+
+    response = bench.request("event.ack", request=1, tool=5)
+    bench.run_until("idle")
+
+    assert response["reason"] == "not_executed"
+    assert bench.machine.tool_confirmed is False
+    assert bench.program["state"] == "failed"
+
+
+def test_a_tool_change_from_a_typed_line_can_be_confirmed() -> None:
+    bench = Bench().ready().homed()
+    assert bench.request("mdi.execute", line="T5 M6")["status"] == "accepted"
+    bench.run_until("tool_change")
+
+    assert bench.request("event.ack", request=1, tool=5)["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert bench.events("sequence_failed") == []
+
+
+def test_overrides_work_during_a_program_and_only_when_switched_on() -> None:
+    bench = _in_program()
+
+    for target, value in (("feed", 50.0), ("rapid", 25.0), ("spindle", 120.0)):
+        response = bench.request("override.set", target=target, value=value)
+        assert response["status"] == "accepted"
+    assert bench.machine.feedrate_value == 0.5
+    assert bench.machine.rapidrate_value == 0.25
+    assert bench.machine.spindle_value == 1.2
+    assert bench.activity == "program"
+
+    bench.request("machine.disable")
+    response = bench.request("override.set", target="feed", value=100.0)
+    assert response["reason"] == "not_enabled"
+
+
+def test_a_command_that_comes_too_late_is_not_carried_out() -> None:
+    """# SAFETY: Nach einem Hänger schaltet kein altes Kommando die Maschine plötzlich ein."""
+    bench = Bench().ready()
+
+    response = bench.request("machine.enable", age=0.6)
+    bench.run_for(1.0)
+
+    assert response["reason"] == "not_executed"
+    assert "zu spät" in str(response["message"])
+    assert bench.commands == []
+
+
+def test_answers_every_command_while_shutting_down() -> None:
+    """Der Service wartet auf jede Antwort, auch beim Abschalten."""
+    bench = _in_program()
+    pending = bench.send("program.pause")
+    bench.process.request_stop()
+
+    assert bench.answer(pending)["reason"] == "control_failed"
+
+
+def test_no_flood_of_commands_delays_the_heartbeat() -> None:
+    """# SAFETY: Jedes Kommando hält LinuxCNC auf. Alle in einem Takt lösten die Kette aus."""
+    bench = _in_program()
+    bench.machine.takes = {"feedrate": 0.021, "abort": 0.05}
+
+    for _ in range(100):
+        for value in (50.0, 60.0, 70.0):
+            bench.send("override.set", target="feed", value=value)
+        bench.run_for(TICK_SECONDS)
+    assert float(str(bench.status["longest_gap_ms"])) < 100.0
+
+    # SAFETY: Ein Stopp steht trotzdem nie an.
+    waiting = bench.send("override.set", target="feed", value=80.0)
+    stop = bench.send("program.stop")
+    bench.run_for(TICK_SECONDS)
+    assert "abort" in bench.commands
+    assert "überholt" in str(bench.answer(waiting)["message"])
+    assert bench.answer(stop)["status"] == "accepted"
+    assert bench.chain.released
+
+
+def test_two_commands_at_once_do_not_both_begin() -> None:
+    """Der zweite sieht schon, was der erste begonnen hat, auch im selben Takt (B-27)."""
+    bench = Bench().ready().homed()
+
+    first = bench.send("jog.increment", **STEP)
+    second = bench.send("jog.increment", **{**STEP, "axis": "y"})
+
+    assert bench.answer(first)["status"] == "accepted"
+    assert bench.answer(second)["reason"] == "busy"
+
+
+def test_the_false_alarm_about_external_offsets_stays_away() -> None:
+    """LinuxCNC meldet sie bei jedem Einschalten mit einer Achse am Ende ihres Verfahrwegs."""
+    bench = Bench().ready()
+    bench.machine.report(
+        "Note: Motion enabled after reaching a coordinate soft limit with active external offsets"
+    )
+
+    assert bench.request("machine.enable")["status"] == "accepted"
+    assert bench.events("linuxcnc_message") == []
+
+
+def test_the_tool_table_is_reloaded_even_while_switched_off() -> None:
+    bench = Bench().ready()
+
+    assert bench.request("tool.table.update")["status"] == "accepted"
+    assert bench.machine.tool_table_loads == 1
+
+
+def test_a_response_never_comes_before_the_status_that_shows_its_effect() -> None:
+    bench = Bench().ready()
+
+    bench.request("machine.enable")
+
+    kinds = [message["type"] for message in bench.channel.messages]
+    answered = len(kinds) - 1 - kinds[::-1].index("response")
+    before = [m for m in bench.channel.messages[:answered] if m["type"] == "status"]
+    assert before[-1]["activity"] == "idle"
+
+
+# ---- Hilfen --------------------------------------------------------------------------------------
+
+
+def _in_program(blocks: list[Block] | None = None) -> Bench:
+    bench = Bench().ready().homed().loaded(blocks or [Move(1, 300.0)])
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_for(0.2 if blocks is None else 0.0)
+    return bench
+
+
+def _in_jog() -> Bench:
+    bench = Bench().ready().homed()
+    assert bench.request("jog.start", **JOG)["status"] == "accepted"
+    bench.run_for(0.1)
+    assert _moves(bench)
+    return bench
+
+
+def _moves(bench: Bench) -> bool:
+    """Bewegt sich wirklich etwas? Ohne Freigabe bekommt keine Achse mehr Schritte."""
+    return bench.chain.released and any(axis.velocity for axis in bench.machine.axes)
+
+
+def _note_speed_at_off(bench: Bench) -> list[float]:
+    speeds: list[float] = []
+    original = bench.machine.lose_power
+
+    def note(state: int, *, by_linuxcnc: bool = True) -> None:
+        speeds.append(bench.machine.axes[0].velocity)
+        original(state, by_linuxcnc=by_linuxcnc)
+
+    bench.machine.lose_power = note  # type: ignore[method-assign]
+    return speeds
+
+
+def _tool_change(bench: Bench) -> object:
+    return bench.status["machine"]["tool_change"]  # type: ignore[index]

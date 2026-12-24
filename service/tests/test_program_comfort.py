@@ -1,4 +1,4 @@
-"""Meilenstein-11-Tests für Probelauf, Restzeit und sichere Programmänderungen."""
+"""Restzeit und das Speichern eines geladenen Programms."""
 
 from __future__ import annotations
 
@@ -7,96 +7,92 @@ from pathlib import Path
 
 import pytest
 
-from api.schemas import ApiSchemaValidator, SchemaValidationError
-from config.profile import MachineProfile, load_profile
-from core.commands import MachineCommandService, ProgramDefinition, ProgramWriteBlockedError
-from tests.fakes import FakeMachineControl, machine_state
+from config.profile import load_profile
+from core.commands import MachineCommandService, ProgramWriteBlockedError
+from core.machine.control import Answer
+from tests.fakes import FakeMachineControl, execute, stored_program
 
 
-@pytest.mark.usefixtures("functions_unlocked")
-def test_dry_run_is_explicit_lifts_z_and_is_visible_in_status(
-    repository_root: Path, tmp_path: Path
+@pytest.fixture
+def control() -> FakeMachineControl:
+    return FakeMachineControl()
+
+
+@pytest.fixture
+def service(
+    repository_root: Path, tmp_path: Path, control: FakeMachineControl
+) -> MachineCommandService:
+    """Ein Service mit einem geladenen Programm von zehn Zeilen."""
+    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    service = MachineCommandService(
+        control, profile, stored_program(tmp_path, "part.ngc", lines=10)
+    )
+    loaded = asyncio.run(execute(service, "program.load", {"name": "part.ngc"}))
+    assert loaded["status"] == "accepted"
+    return service
+
+
+def test_the_remaining_time_follows_the_feed_override(
+    service: MachineCommandService, control: FakeMachineControl
 ) -> None:
-    profile = load_profile(repository_root / "profiles" / "sim.toml")
-    control = FakeMachineControl()
-    service = _service(profile, control, tmp_path)
-    try:
-        asyncio.run(_accepted(service, "program.load", {"name": "part.ngc"}))
-        asyncio.run(_accepted(service, "program.start", {"dry_run": True}))
-        assert ("program_start", False, True, 10.0) in control.calls
-        assert ("dry_run_lift", 10.0) in control.calls
-        assert service.snapshot()["program"]["dry_run"] is True  # type: ignore[index]
-        asyncio.run(_accepted(service, "program.stop", {}))
-        assert service.snapshot()["program"]["dry_run"] is False  # type: ignore[index]
-    finally:
-        asyncio.run(service.close())
+    service.record_program_preview("part.ngc", _preview("part.ngc"))
+    assert _program(service)["remaining_seconds"] is None
+
+    asyncio.run(execute(service, "program.start", {"dry_run": False}))
+    control.program["line"] = 4
+    normal = _program(service)["remaining_seconds"]
+    asyncio.run(execute(service, "override.set", {"target": "feed", "value": 50.0}))
+    slower = _program(service)["remaining_seconds"]
+
+    assert isinstance(normal, float) and isinstance(slower, float)
+    assert slower > normal
+    assert _program(service)["remaining_paused"] is False
+    control.activity = "program_paused"
+    assert _program(service)["remaining_paused"] is True
 
 
-def test_remaining_estimate_reacts_to_feed_override(repository_root: Path, tmp_path: Path) -> None:
-    profile = load_profile(repository_root / "profiles" / "sim.toml")
-    control = FakeMachineControl()
-    service = _service(profile, control, tmp_path)
-    try:
-        asyncio.run(_accepted(service, "program.load", {"name": "part.ngc"}))
-        service.record_program_preview("part.ngc", _preview("part.ngc"))
-        asyncio.run(_accepted(service, "program.start", {"dry_run": False}))
-        control.program_line = 4
-        normal = service.snapshot()["program"]["remaining_seconds"]  # type: ignore[index]
-        asyncio.run(_accepted(service, "override.set", {"target": "feed", "value": 50.0}))
-        slower = service.snapshot()["program"]["remaining_seconds"]  # type: ignore[index]
-        assert normal is not None
-        assert slower is not None
-        assert slower > normal
-        control.state = machine_state(mode="auto", busy=True, program_state="paused")
-        assert service.snapshot()["program"]["remaining_paused"] is True  # type: ignore[index]
-    finally:
-        asyncio.run(service.close())
-
-
-def test_running_program_cannot_be_replaced_but_loaded_program_reloads(
-    repository_root: Path, tmp_path: Path
+def test_a_running_program_cannot_be_replaced(
+    service: MachineCommandService, control: FakeMachineControl
 ) -> None:
-    profile = load_profile(repository_root / "profiles" / "sim.toml")
-    control = FakeMachineControl()
-    service = _service(profile, control, tmp_path)
-    try:
-        asyncio.run(_accepted(service, "program.load", {"name": "part.ngc"}))
-        assert service.program_file_saved("part.ngc") is True
-        assert len([call for call in control.calls if call[0] == "program_load"]) == 2
-        asyncio.run(_accepted(service, "program.start", {"dry_run": False}))
+    """# SAFETY: LinuxCNC liest die Datei, während sie läuft. Auch in der Pause."""
+    service.ensure_program_write_allowed("part.ngc")
+    asyncio.run(execute(service, "program.start", {"dry_run": False}))
+
+    for activity in ("program", "program_paused", "tool_change"):
+        control.activity = activity  # type: ignore[assignment]
         with pytest.raises(ProgramWriteBlockedError):
             service.ensure_program_write_allowed("part.ngc")
-    finally:
-        asyncio.run(service.close())
+    service.ensure_program_write_allowed("other.ngc")
 
 
-def test_program_start_requires_explicit_dry_run_choice() -> None:
-    with pytest.raises(SchemaValidationError):
-        ApiSchemaValidator().validate_command_request(_command("program.start", {}))
+def test_a_saved_program_is_loaded_again(
+    service: MachineCommandService, control: FakeMachineControl
+) -> None:
+    revision = service.snapshot()["preview_revision"]
+
+    assert asyncio.run(service.program_file_saved("part.ngc")) is True
+    assert asyncio.run(service.program_file_saved("other.ngc")) is False
+
+    assert control.names == ["program.load", "program.load"]
+    assert service.snapshot()["preview_revision"] != revision
 
 
-def _service(
-    profile: MachineProfile, control: FakeMachineControl, tmp_path: Path
-) -> MachineCommandService:
-    definition = ProgramDefinition(name="part.ngc", path=tmp_path / "part.ngc", total_lines=10)
-    return MachineCommandService(
-        control,
-        profile,
-        program_resolver=lambda name: definition if name == "part.ngc" else _missing(),
-    )
+def test_saving_while_the_machine_is_busy_is_no_error(
+    service: MachineCommandService, control: FakeMachineControl
+) -> None:
+    """Vor dem Start öffnet LinuxCNC die Datei ohnehin neu."""
+    revision = service.snapshot()["preview_revision"]
+    control.answers["program.load"] = Answer("busy")
+
+    assert asyncio.run(service.program_file_saved("part.ngc")) is False
+
+    assert service.snapshot()["preview_revision"] != revision
 
 
-async def _accepted(service: MachineCommandService, action: str, params: dict[str, object]) -> None:
-    response = await service.execute(_command(action, params), "ui")
-    assert response["status"] == "accepted", response
-
-
-def _command(action: str, params: dict[str, object]) -> dict[str, object]:
-    return {"v": 1, "type": "command", "id": "m11", "action": action, "params": params}
-
-
-def _missing() -> ProgramDefinition:
-    raise FileNotFoundError
+def _program(service: MachineCommandService) -> dict[str, object]:
+    program = service.snapshot()["program"]
+    assert isinstance(program, dict)
+    return program
 
 
 def _preview(name: str) -> dict[str, object]:

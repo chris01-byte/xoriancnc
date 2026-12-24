@@ -1,4 +1,4 @@
-"""Beobachter am HAL: Was tun Achsen und Ausgänge wirklich, während die Steuerung ausfällt?
+"""Beobachter am HAL: Was tun Achsen und Ausgänge wirklich, gleich was die Steuerung meldet?
 
 Er läuft als eigener Prozess. Beim Aufräumen beendet LinuxCNC jeden HAL-Teilnehmer, im selben
 Prozess träfe das den Test. Die Zeitstempel stammen aus ``CLOCK_MONOTONIC`` und lassen sich
@@ -20,13 +20,22 @@ INTERVAL_SECONDS = 0.004
 _MOVED_MM = 2e-4
 _STANDS_FOR_SECONDS = 0.1
 
-POSITION = "joint.0.motor-pos-fb"
+POSITIONS = ("joint.0.motor-pos-fb", "joint.1.motor-pos-fb", "joint.2.motor-pos-fb")
 AXES_ON = "joint.0.amp-enable-out"
 RELEASE = "motion.enable"
 BRAKE = "motion.feed-inhibit"
 SPINDLE_COMMAND = "spindle.0.on"
 SPINDLE_OUTPUT = "xorian-spindle.and"
-_PINS = (POSITION, AXES_ON, RELEASE, BRAKE, SPINDLE_COMMAND, SPINDLE_OUTPUT)
+TOOL_CHANGE = "iocontrol.0.tool-change"
+_PINS = (
+    *POSITIONS,
+    AXES_ON,
+    RELEASE,
+    BRAKE,
+    SPINDLE_COMMAND,
+    SPINDLE_OUTPUT,
+    TOOL_CHANGE,
+)
 
 
 @dataclass(frozen=True)
@@ -38,7 +47,11 @@ class Sample:
 
     @property
     def x(self) -> float:
-        return self.pins[POSITION]
+        return self.pins[POSITIONS[0]]
+
+    def moved_since(self, earlier: Sample) -> bool:
+        """Melde, ob sich zwischen zwei Augenblicken irgendeine Achse bewegt hat."""
+        return any(abs(self.pins[pin] - earlier.pins[pin]) > _MOVED_MM for pin in POSITIONS)
 
 
 @dataclass(frozen=True)

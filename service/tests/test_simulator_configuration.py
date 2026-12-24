@@ -11,7 +11,6 @@ import pytest
 from config.profile import load_profile
 from core.configuration import generate_mesa_configuration, generate_simulator_configuration
 from core.simulator import SimulatorRuntime
-from tests.fakes import machine_state
 
 # Abschnitte und Einträge aus sim/axis/axis_mm.ini, der Vorlage im Paket von LinuxCNC 2.9.4.
 _REFERENCE_INI = {
@@ -286,22 +285,6 @@ def test_simulator_diagnostics_marks_io_as_simulation(
     assert link["linuxcnc"] == "connected"
     assert link["linuxcnc_failure"] is None
     assert link["hostmot2"] == "sim"
-
-
-def test_simulator_probe_uses_the_configured_virtual_trigger(
-    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Der Simulator liefert einen Tastkontakt nur entlang des konfigurierten Suchwegs."""
-    profile = load_profile(repository_root / "profiles" / "sim.toml")
-    runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
-    monkeypatch.setattr(runtime, "read_state", lambda: machine_state(position_x=100.0))
-
-    contact = runtime.probe_contact("edge", "x", "minus", 50.0, 120.0)
-    wrong_direction = runtime.probe_contact("edge", "x", "plus", 50.0, 120.0)
-
-    assert contact == 52.0
-    assert runtime.probe_signal_active() is True
-    assert wrong_direction is None
 
 
 def _generate(repository_root: Path, directory: Path, controller: str):  # type: ignore[no-untyped-def]

@@ -13,9 +13,6 @@ RELEASE_ENDS_AFTER_SECONDS = 0.3
 BRAKE_PINS = ("motion.feed-inhibit", "motion.jog-stop")
 RELEASE_PIN = "motion.enable"
 
-# Bis LP-3: Der alte Probelauf nimmt der Spindel über diesen Eingang die Freigabe.
-SPINDLE_ALLOWED_PIN = "xorian-spindle.in-03"
-
 
 def load_lines() -> list[str]:
     """Lade die Bausteine der Kette."""
@@ -23,7 +20,7 @@ def load_lines() -> list[str]:
         "# Release chain (ADR-0024): without the heartbeat brake first, then switch off.",
         "loadrt oneshot names=xorian-pulse",
         "loadrt watchdog num_inputs=1",
-        "loadrt logic names=xorian-gate,xorian-spindle,xorian-echo personality=0x102,0x104,0x101",
+        "loadrt logic names=xorian-gate,xorian-spindle,xorian-echo personality=0x102,0x103,0x101",
     ]
 
 
@@ -63,6 +60,5 @@ def wiring_lines(axes_enabled: str) -> list[str]:
         "# A dead milltask leaves the spindle command set, so the output needs the chain, too.",
         f"net {axes_enabled} => xorian-spindle.in-01",
         "net xorian-spindle-command spindle.0.on => xorian-spindle.in-02",
-        f"setp {SPINDLE_ALLOWED_PIN} true",
         "net xorian-spindle-enable xorian-spindle.and",
     ]

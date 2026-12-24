@@ -1,0 +1,118 @@
+"""Übersetzung der Statuswerte von LinuxCNC in Zustandsmodell und Vertrag."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from core.machine import readings
+from core.state_machine import COORDINATE_SYSTEMS
+from tests.linuxcnc_double import LinuxCncDouble
+
+
+def test_the_work_position_follows_offsets_and_rotation() -> None:
+    """Dieselbe Rechnung wie in LinuxCNC selbst."""
+    machine = _document(
+        actual_position=(10.0, 20.0, 5.0),
+        tool_offset=(1.0, 2.0, 0.0),
+        g5x_offset=(3.0, 4.0, 0.0),
+        g92_offset=(1.0, 1.0, 0.0),
+        rotation_xy=90.0,
+    )
+
+    position = machine["position"]
+    assert position["machine"] == {"x": 10.0, "y": 20.0, "z": 5.0}
+    assert position["work"] == pytest.approx({"x": 13.0, "y": -7.0, "z": 5.0})
+    assert position["dtg"] == {"x": 0.0, "y": 0.0, "z": 0.0}
+
+
+def test_active_codes_are_named_as_in_the_program() -> None:
+    machine = _document(gcodes=(999, 0, 10, 382, 540, 591, -1), mcodes=(999, 3, 5, -1))
+
+    assert machine["active_gcodes"] == ["G0", "G1", "G38.2", "G54", "G59.1"]
+    assert machine["active_mcodes"] == ["M3", "M5"]
+
+
+@pytest.mark.parametrize(("index", "name"), list(enumerate(COORDINATE_SYSTEMS, start=1)))
+def test_every_coordinate_system_has_its_own_name(index: int, name: str) -> None:
+    """G59.1 bis G59.3 dürfen nicht als ein anderes erscheinen."""
+    assert _document(g5x_index=index)["active_wcs"] == name
+
+
+@pytest.mark.parametrize(
+    ("task_state", "expected"), [(1, "estop"), (2, "off"), (3, "off"), (4, "on"), (0, "off")]
+)
+def test_an_active_estop_never_looks_like_switched_off(task_state: int, expected: str) -> None:
+    """# SAFETY: Not-Aus, ein und aus bleiben für den Bediener unterscheidbar."""
+    assert _document(task_state=task_state)["machine_state"] == expected
+    assert _observe(task_state=task_state).power == expected
+
+
+@pytest.mark.parametrize(
+    "spindle, direction",
+    [
+        ({"enabled": 1, "speed": 500.0, "direction": 1, "override": 1.0}, "cw"),
+        ({"enabled": 1, "speed": -500.0, "direction": -1, "override": 1.0}, "ccw"),
+        ({"enabled": 0, "speed": 500.0, "direction": 1, "override": 1.0}, "stopped"),
+        ({"enabled": 1, "speed": 0.0, "direction": 0, "override": 1.0}, "stopped"),
+    ],
+)
+def test_the_spindle_direction(spindle: dict[str, float], direction: str) -> None:
+    machine = _document(spindle=(spindle,))
+
+    assert machine["spindle"] == {"direction": direction, "rpm_set": abs(spindle["speed"])}
+
+
+def test_the_effective_tool_length_is_visible() -> None:
+    machine = _document(tool_in_spindle=1, tool_offset=(0.0, 0.0, 20.0, 0.0))
+
+    assert machine["tool"] == {
+        "number": 1,
+        "length_offset_active": True,
+        "length_offset_mm": 20.0,
+    }
+
+
+def test_only_the_joints_of_the_machine_count() -> None:
+    """LinuxCNC liefert immer sechzehn. Was in den übrigen steht, bedeutet nichts."""
+    unused = [{"velocity": 5.0, "homing": 1}] * 13
+    joints = ({"velocity": 0.0, "homing": 0},) * 3
+
+    observation = _observe(joint=(*joints, *unused), homed=(1, 1, 1, *(0,) * 13))
+
+    assert not observation.moving
+    assert not observation.homing
+    assert observation.all_homed
+    assert readings.speeds(_stat(joint=(*joints, *unused))) == (0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [(1, "idle"), (2, "reading"), (3, "paused"), (4, "waiting"), (9, "reading")],
+)
+def test_an_unknown_interpreter_state_counts_as_unfinished(state: int, expected: str) -> None:
+    """# SAFETY: „Fertig" sagt nur, was LinuxCNC ausdrücklich so nennt."""
+    assert _observe(interp_state=state).interpreter == expected
+
+
+def _document(**overrides: object) -> dict[str, dict[str, object]]:
+    return readings.machine_document(LinuxCncDouble, _stat(**overrides))  # type: ignore[arg-type,return-value]
+
+
+def _observe(**overrides: object) -> readings.Observation:
+    return readings.observe(LinuxCncDouble, _stat(**overrides), tool_change=False)  # type: ignore[arg-type]
+
+
+def _stat(**overrides: object) -> SimpleNamespace:
+    """Kopiere den Status der Nachbildung und ändere einzelne Werte."""
+    double = LinuxCncDouble(lambda: 0.0)
+    names = (
+        "actual_position", "dtg", "exec_state", "feedrate", "g5x_index", "g5x_offset",
+        "g92_offset", "gcodes", "homed", "inpos", "interp_state", "joint", "joints", "mcodes",
+        "motion_line", "motion_mode", "queue", "rapidrate", "rotation_xy", "settings", "spindle",
+        "task_mode", "task_paused", "task_state", "tool_in_spindle", "tool_offset",
+    )  # fmt: skip
+    values = {name: getattr(double, name) for name in names}
+    assert set(overrides) <= set(values)
+    return SimpleNamespace(**{**values, **overrides})

@@ -127,13 +127,11 @@ def test_simulator_profile_exposes_plausible_telemetry_in_status(
     poller = runtime._telemetry_poller
     assert poller is not None
     poller.poll_once()
-    status: dict[str, object] = {"spindle": {"rpm_actual": None}}
-    links: dict[str, str] = {}
 
-    runtime._apply_spindle_telemetry(status, links)
+    status = runtime.snapshot()
 
-    spindle = status["spindle"]
-    assert isinstance(spindle, dict)
+    spindle, links = status["spindle"], status["link"]
+    assert isinstance(spindle, dict) and isinstance(links, dict)
     assert spindle["rpm_actual"] == pytest.approx(12000.0)
     assert spindle["current_a"] == pytest.approx(2.4)
     assert spindle["temp_c"] == pytest.approx(36.5)

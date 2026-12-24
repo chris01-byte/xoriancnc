@@ -1,4 +1,4 @@
-"""HAL-Anschlüsse des Maschinenprozesses an der Freigabekette (ADR-0024)."""
+"""HAL-Anschlüsse des Maschinenprozesses: Freigabekette (ADR-0024) und Werkzeugwechsel."""
 
 from __future__ import annotations
 
@@ -11,19 +11,26 @@ _ESTOP_CHAIN_PIN = "iocontrol.0.emc-enable-in"
 
 
 class Pins:
-    """Gibt das Lebenszeichen und liest, was die Freigabekette daraus macht."""
+    """Gibt das Lebenszeichen, liest die Freigabekette und bedient den Werkzeugwechsel."""
 
     def __init__(self, hal: ModuleType) -> None:
         self._hal = hal
         self._component = hal.component(_COMPONENT)
-        self._component.newpin("heartbeat", hal.HAL_BIT, hal.HAL_OUT)
-        self._component.newpin("arm", hal.HAL_BIT, hal.HAL_OUT)
-        self._component.newpin("heartbeat-ok", hal.HAL_BIT, hal.HAL_IN)
-        self._component.newpin("heartbeat-echo", hal.HAL_BIT, hal.HAL_IN)
+        pins = {
+            "heartbeat": (hal.HAL_BIT, hal.HAL_OUT),
+            "arm": (hal.HAL_BIT, hal.HAL_OUT),
+            "heartbeat-ok": (hal.HAL_BIT, hal.HAL_IN),
+            "heartbeat-echo": (hal.HAL_BIT, hal.HAL_IN),
+            "tool-change": (hal.HAL_BIT, hal.HAL_IN),
+            "tool-number": (hal.HAL_S32, hal.HAL_IN),
+            "tool-changed": (hal.HAL_BIT, hal.HAL_OUT),
+        }
+        for name, (kind, direction) in pins.items():
+            self._component.newpin(name, kind, direction)
         self._component.ready()
-        for pin in ("heartbeat", "arm", "heartbeat-ok", "heartbeat-echo"):
-            # Die Signale legt der Generator mit release_chain.wiring_lines an.
-            hal.connect(f"{_COMPONENT}.{pin}", f"{_COMPONENT}-{pin}")
+        for name in pins:
+            # Die Signale legt der Generator an, siehe release_chain und configuration.
+            hal.connect(f"{_COMPONENT}.{name}", f"{_COMPONENT}-{name}")
 
     def beat(self) -> None:
         """Gib ein Lebenszeichen: Der Echtzeitteil achtet auf den Wechsel, nicht auf den Wert."""
@@ -42,6 +49,15 @@ class Pins:
     def heartbeat_echo(self) -> bool:
         """Lies das Lebenszeichen, wie der Echtzeitteil es zuletzt weitergegeben hat."""
         return bool(self._component["heartbeat-echo"])
+
+    @property
+    def requested_tool(self) -> int | None:
+        """Nenne das Werkzeug, auf das LinuxCNC wartet. ``None``, solange es nicht wartet."""
+        return int(self._component["tool-number"]) if self._component["tool-change"] else None
+
+    def confirm_tool(self, active: bool) -> None:
+        """Melde LinuxCNC, dass das Werkzeug eingesetzt ist."""
+        self._component["tool-changed"] = active
 
     # Diese drei lesen absichtlich die Pins von LinuxCNC selbst, nicht die Signale der Kette.
     # Nur so fällt auf, wenn eigene HAL-Zeilen sie anders verdrahten.

@@ -37,14 +37,14 @@ def test_linuxcnc_milestone_2_command_sequence(repository_root: Path, tmp_path: 
 @pytest.mark.linuxcnc
 @pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
 def test_linuxcnc_milestone_4_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
-    """Simulator: Programm laden, starten, pausieren, fortsetzen und Abschlussereignis."""
+    """Simulator: Programm laden, starten, pausieren, fortsetzen und Ende, zweimal nacheinander."""
     asyncio.run(_run_program_lifecycle(repository_root, tmp_path))
 
 
 @pytest.mark.linuxcnc
 @pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
 def test_linuxcnc_milestone_5_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
-    """Simulator: zwei M6-Anforderungen werden quittiert und enden in program_finished."""
+    """Simulator: zwei M6-Anforderungen werden quittiert, danach endet das Programm regulär."""
     asyncio.run(_run_two_tool_program(repository_root, tmp_path))
 
 
@@ -66,10 +66,17 @@ def test_linuxcnc_failure_is_visible_within_a_second_and_restartable(
     asyncio.run(_run_failure_and_restart(repository_root, tmp_path))
 
 
+class _Service(MachineCommandService):
+    """Der Kommandodienst ohne die Aufsicht, die im Betrieb die Steuerung beendet."""
+
+    async def close(self) -> None:
+        """Den Lauf beendet hier der Test."""
+
+
 async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
     profile = load_profile(repository_root / "profiles" / "sim.toml")
     runtime = SimulatorRuntime(profile, runtime_directory=tmp_path / "runtime")
-    commands = MachineCommandService(runtime, profile, continuous_jog_timeout_seconds=2.0)
+    commands = _Service(runtime, profile)
     # Wie im Betrieb: Erst der Command-Service macht aus dem Rohstatus einen vertragsgemäßen.
     server = StatusWebSocketServer(
         commands,
@@ -85,15 +92,12 @@ async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
         async with connect(f"ws://127.0.0.1:{server.bound_port}/ws") as websocket:
             state = await _receive_status(websocket, {})
             await _send_accepted(websocket, state, "enable", "machine.enable", {})
-            state = await _wait_for_state(
-                websocket, state, lambda status: status["machine_state"] == "on"
-            )
 
             await _send_accepted(websocket, state, "home", "axis.home", {"axis": "all"})
             state = await _wait_for_state(
                 websocket,
                 state,
-                lambda status: all(status["homed"].values()),  # type: ignore[union-attr]
+                lambda status: status["activity"] == "idle" and _homed(status),
                 timeout_seconds=30.0,
             )
 
@@ -110,7 +114,8 @@ async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
                 websocket,
                 state,
                 lambda status: (
-                    abs(_machine_x(status) - before_x - 10.0) < 0.001 and status["busy"] is False
+                    abs(_machine_x(status) - before_x - 10.0) < 0.001
+                    and status["activity"] == "idle"
                 ),
             )
 
@@ -126,7 +131,8 @@ async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
                 websocket,
                 state,
                 lambda status: (
-                    abs(_machine_x(status) - before_x - 6.0) < 0.001 and status["busy"] is False
+                    abs(_machine_x(status) - before_x - 6.0) < 0.001
+                    and status["activity"] == "idle"
                 ),
             )
 
@@ -147,10 +153,9 @@ async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
     runtime = SimulatorRuntime(profile, runtime_directory=tmp_path / "runtime")
     program_store = ProgramStore(tmp_path / "programs")
     program_store.put("lifecycle.ngc", _PROGRAM_WITH_DWELL)
-    commands = MachineCommandService(
+    commands = _Service(
         runtime,
         profile,
-        continuous_jog_timeout_seconds=2.0,
         program_resolver=_program_resolver(program_store),
     )
     server = StatusWebSocketServer(
@@ -169,14 +174,11 @@ async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
         async with connect(f"ws://127.0.0.1:{server.bound_port}/ws") as websocket:
             state = await _receive_status(websocket, {})
             await _send_accepted(websocket, state, "enable", "machine.enable", {})
-            state = await _wait_for_state(
-                websocket, state, lambda status: status["machine_state"] == "on"
-            )
             await _send_accepted(websocket, state, "home", "axis.home", {"axis": "all"})
             state = await _wait_for_state(
                 websocket,
                 state,
-                lambda status: all(status["homed"].values()),  # type: ignore[union-attr]
+                lambda status: status["activity"] == "idle" and _homed(status),
                 timeout_seconds=30.0,
             )
 
@@ -192,36 +194,31 @@ async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
                 state,
                 lambda status: _program_state(status) == "loaded",
             )
-            await _send_accepted(websocket, state, "start", "program.start", {"dry_run": False})
-            state = await _wait_for_state(
-                websocket,
-                state,
-                lambda status: _program_state(status) == "running",
-                timeout_seconds=10.0,
-            )
-            await _send_accepted(websocket, state, "pause", "program.pause", {})
-            state = await _wait_for_state(
-                websocket,
-                state,
-                lambda status: _program_state(status) == "paused",
-                timeout_seconds=10.0,
-            )
-            await _send_accepted(websocket, state, "resume", "program.resume", {})
-            await _wait_for_state(
-                websocket,
-                state,
-                lambda status: _program_state(status) == "running",
-                timeout_seconds=10.0,
-            )
+            # Zweimal nacheinander: Nach dem ersten Lauf war früher alles gesperrt (B-25).
+            for run in ("first", "second"):
+                await _send_accepted(
+                    websocket, state, f"start-{run}", "program.start", {"dry_run": False}
+                )
+                await _wait_for_state(websocket, state, lambda s: s["activity"] == "program")
+                await _send_accepted(websocket, state, f"pause-{run}", "program.pause", {})
+                await _wait_for_state(websocket, state, lambda s: s["activity"] == "program_paused")
+                assert _program_state(state) == "active"
+                await _send_accepted(websocket, state, f"resume-{run}", "program.resume", {})
+                await _wait_for_state(websocket, state, lambda s: s["activity"] == "program")
 
-            finished = await _wait_for_event(websocket, "program_finished", timeout_seconds=20.0)
-            assert finished["requires_ack"] is False
-            data = finished["data"]
-            assert isinstance(data, Mapping)
-            assert data["program"] == "lifecycle.ngc"
-            assert data["total_lines"] == len(_PROGRAM_WITH_DWELL.splitlines())
-            assert isinstance(data["line"], int)
-            assert 1 <= data["line"] <= data["total_lines"]
+                ended = await _wait_for_event(
+                    websocket, "program_ended", timeout_seconds=20.0, state=state
+                )
+                assert ended["requires_ack"] is False
+                assert ended["data"] == {
+                    "program": "lifecycle.ngc",
+                    "outcome": "finished",
+                    "line": 6,
+                    "total_lines": len(_PROGRAM_WITH_DWELL.splitlines()),
+                }
+                await _wait_for_state(websocket, state, lambda s: s["activity"] == "idle")
+                assert _program_state(state) == "finished"
+                assert _machine_x(state) == pytest.approx(30.0, abs=0.001)
     finally:
         await server.close()
         runtime.stop()
@@ -244,10 +241,9 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
     )
     program_store = ProgramStore(tmp_path / "programs")
     program_store.put("two-tools.ngc", _TWO_TOOL_PROGRAM)
-    commands = MachineCommandService(
+    commands = _Service(
         runtime,
         profile,
-        continuous_jog_timeout_seconds=2.0,
         program_resolver=_program_resolver(program_store),
         tool_table_store=tool_store,
     )
@@ -267,14 +263,11 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
         async with connect(f"ws://127.0.0.1:{server.bound_port}/ws") as websocket:
             state = await _receive_status(websocket, {})
             await _send_accepted(websocket, state, "enable", "machine.enable", {})
-            state = await _wait_for_state(
-                websocket, state, lambda status: status["machine_state"] == "on"
-            )
             await _send_accepted(websocket, state, "home", "axis.home", {"axis": "all"})
             state = await _wait_for_state(
                 websocket,
                 state,
-                lambda status: all(status["homed"].values()),  # type: ignore[union-attr]
+                lambda status: status["activity"] == "idle" and _homed(status),
                 timeout_seconds=30.0,
             )
             await _send_accepted(
@@ -304,8 +297,8 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
                 "event.ack",
                 {"event_id": second_change["event_id"]},
             )
-            finished = await _wait_for_event(websocket, "program_finished", timeout_seconds=20.0)
-            assert finished["data"]["program"] == "two-tools.ngc"  # type: ignore[index]
+            ended = await _wait_for_event(websocket, "program_ended", timeout_seconds=20.0)
+            assert ended["data"]["outcome"] == "finished"  # type: ignore[index]
     finally:
         await server.close()
         runtime.stop()
@@ -320,7 +313,6 @@ def _supervised_server(
     program_store = ProgramStore(tmp_path / "programs")
     supervisor = RuntimeSupervisor(
         load_profile(repository_root / "profiles" / "sim.toml"),
-        continuous_jog_timeout_seconds=2.0,
         runtime_directory=tmp_path / "runtime",
         program_store=program_store,
         preview_service=PreviewService(schema_validator=ApiSchemaValidator()),
@@ -349,12 +341,11 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
                 websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
             )
             await _send_accepted(websocket, state, "enable", "machine.enable", {})
-            await _wait_for_state(websocket, state, lambda s: s["machine_state"] == "on")
             await _send_accepted(websocket, state, "home", "axis.home", {"axis": "all"})
             await _wait_for_state(
                 websocket,
                 state,
-                lambda status: all(status["homed"].values()),  # type: ignore[union-attr]
+                lambda status: status["activity"] == "idle" and _homed(status),
                 timeout_seconds=30.0,
             )
             await _send_accepted(websocket, state, "load", "program.load", {"name": "long.ngc"})
@@ -364,10 +355,14 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
             (milltask,) = running_instances()
             died = asyncio.get_running_loop().time()
             os.kill(milltask, signal.SIGKILL)
+            interrupted = await _wait_for_event(
+                websocket, "program_ended", timeout_seconds=2.0, state=state
+            )
             event = await _wait_for_event(
                 websocket, "control_failed", timeout_seconds=2.0, state=state
             )
             assert event["message"] == "milltask hat sich beendet."
+            assert interrupted["data"]["outcome"] == "failed"  # type: ignore[index]
             while _control(state) != "failed":
                 await _receive_status(websocket, state)
             assert asyncio.get_running_loop().time() - died < 1.0
@@ -384,10 +379,10 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
                 websocket, state, lambda s: _control(s) == "connected", timeout_seconds=25.0
             )
             assert state["machine_state"] == "estop"
-            assert not any(state["homed"].values())  # type: ignore[union-attr]
+            assert not _homed(state)
             assert _program_state(state) == "none"
             await _send_accepted(websocket, state, "enable-2", "machine.enable", {})
-            await _wait_for_state(websocket, state, lambda s: s["machine_state"] == "on")
+            await _wait_for_state(websocket, state, lambda s: s["activity"] == "idle")
     finally:
         await server.close()
 
@@ -515,6 +510,12 @@ def _apply_status(state: dict[str, object], message: Mapping[str, object]) -> No
     state.update(data)
 
 
+def _homed(state: Mapping[str, object]) -> bool:
+    homed = state["homed"]
+    assert isinstance(homed, Mapping)
+    return all(homed.values())
+
+
 def _control(state: Mapping[str, object]) -> object:
     link = state["link"]
     return link["linuxcnc"] if isinstance(link, Mapping) else None
@@ -570,9 +571,9 @@ def _program_state(status: Mapping[str, object]) -> str | None:
 _PROGRAM_WITH_DWELL = """G21
 G90
 G0 X10 Y10 Z-5
-G1 X20 Y10 F120
-G4 P3
-G1 X30 Y10 F120
+G1 X20 Y10 F400
+G4 P1
+G1 X30 Y10 F400
 M2
 """
 

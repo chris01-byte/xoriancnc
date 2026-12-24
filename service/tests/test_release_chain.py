@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from core.errors import SimulatorStartupError
+from core.machine.control import Answer
 from core.simulator import linuxcnc_available
 from tests.hal.observer import (
     AXES_ON,
@@ -30,7 +31,7 @@ from tests.hal.observer import (
     Observer,
     Sample,
 )
-from tests.hal.rig import MACHINE_PROCESS, Rig, leftovers
+from tests.hal.rig import ESTOP_CHAIN, MACHINE_PROCESS, Rig, leftovers, use_shim
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -119,16 +120,17 @@ def test_after_a_short_freeze_the_machine_stays_off_until_enabled(
     os.kill(pid, signal.SIGSTOP)
     time.sleep(0.4)
     os.kill(pid, signal.SIGCONT)
-    rig.wait(lambda: rig.runtime.read_state().machine_state != "on", "ausgeschaltet")
+    rig.until("off")
     time.sleep(1.0)
 
     assert rig.runtime.control_state == "connected"
     assert rig.runtime.control_failure is None
     assert observer.samples()[-1].pins[RELEASE] == 0.0
-    assert [event["name"] for event in rig.runtime.drain_control_events()] == ["release_lost"]
+    events = {event["name"]: event["message"] for event in rig.runtime.drain_events()}
+    assert set(events) == {"release_lost", "program_ended", "linuxcnc_message"}
+    assert events["linuxcnc_message"] == "motion stopped by enable input"
 
-    rig.runtime.enable()
-    rig.wait(lambda: rig.runtime.read_state().machine_state == "on", "wieder eingeschaltet")
+    rig.accept("machine.enable")
     assert observer.wait_for(lambda s: s.pins[RELEASE] == 1.0, "Freigabe zurück", 1.0)
 
 
@@ -149,7 +151,7 @@ def test_a_milltask_that_wakes_up_does_not_go_on(moving: tuple[Rig, Observer]) -
     assert all(abs(sample.x - stop.last.x) < 0.001 for sample in after)
     assert all(sample.pins[SPINDLE_OUTPUT] == 0.0 for sample in after)
     if rig.runtime.control_state == "connected":
-        assert rig.runtime.read_state().machine_state != "on"
+        assert rig.activity == "off"
 
 
 def test_a_frozen_machine_process_ends_the_control_and_leaves_nothing(
@@ -175,32 +177,30 @@ def test_switching_off_right_after_switching_on_wins(repository_root: Path, tmp_
     Aus dem Not-Aus dauert das Einschalten am längsten. Ging das Ausschalten auf einem anderen Weg
     an LinuxCNC, war die Maschine danach trotzdem ein.
     """
+    import linuxcnc
+
     with Rig(repository_root, tmp_path) as rig:
-        interface, command = rig.runtime._command_interface()
+        command = linuxcnc.command()
         for pause in (0.0, 0.02, 0.05, 0.1, 0.15, 0.2):
-            command.state(interface.STATE_ESTOP)  # type: ignore[attr-defined]
-            rig.wait(lambda: rig.runtime.read_state().machine_state == "estop", "im Not-Aus")
-            rig.runtime.enable()
+            command.state(linuxcnc.STATE_ESTOP)
+            rig.until("estop")
+            enabling = rig.runtime.request("machine.enable", {})
             time.sleep(pause)
 
-            rig.runtime.disable()
+            rig.accept("machine.disable")
 
-            # Zurück kommt der Aufruf erst, wenn wirklich ausgeschaltet ist.
-            assert rig.runtime.read_state().machine_state != "on", f"{pause:g} s später sofort"
+            # Die Antwort kommt erst, wenn wirklich ausgeschaltet ist.
+            assert rig.activity in {"off", "estop"}, f"{pause:g} s später sofort"
             time.sleep(0.6)
-            assert rig.runtime.read_state().machine_state != "on", f"{pause:g} s später"
+            assert rig.activity in {"off", "estop"}, f"{pause:g} s später"
+            assert enabling.done()
 
 
 @pytest.fixture
 def moving_with_estop(repository_root: Path, tmp_path: Path) -> Iterator[tuple[Rig, Observer]]:
     """Wie ``moving``, aber mit einer Not-Aus-Kette, die der Test öffnen und schließen kann."""
-    chain = [
-        "unlinkp iocontrol.0.emc-enable-in",
-        "net estop-chain iocontrol.0.emc-enable-in",
-        "sets estop-chain 1",
-    ]
     with (
-        Rig(repository_root, tmp_path, chain) as rig,
+        Rig(repository_root, tmp_path, ESTOP_CHAIN) as rig,
         Observer(tmp_path / "samples.jsonl") as observer,
     ):
         rig.make_ready()
@@ -219,21 +219,21 @@ def test_after_an_estop_nothing_moves_until_somebody_switches_on(
     _halcmd("sets", "estop-chain", "0")
     stop = observer.stop_after(event)
     assert stop.seconds < MAXIMUM_SECONDS, stop
-    assert rig.runtime.read_state().machine_state == "estop"
+    assert rig.activity == "estop"
 
     _halcmd("sets", "estop-chain", "1")
     time.sleep(1.0)
     assert observer.samples()[-1].x == pytest.approx(stop.last.x, abs=0.001)
     assert observer.samples()[-1].pins[SPINDLE_OUTPUT] == 0.0
     assert rig.runtime.control_state == "connected"
-    assert rig.runtime.drain_control_events() == []
+    (ended,) = rig.runtime.drain_events()
+    assert ended["data"]["outcome"] == "failed"  # type: ignore[index]
 
-    rig.runtime.enable()
-    rig.wait(lambda: rig.runtime.read_state().machine_state == "on", "wieder eingeschaltet")
+    rig.accept("machine.enable")
     time.sleep(0.8)
     # Auch nach dem Einschalten läuft das alte Programm nicht von selbst weiter.
     assert observer.samples()[-1].x == pytest.approx(stop.last.x, abs=0.001)
-    assert rig.runtime.read_state().machine_state == "on"
+    assert rig.activity == "idle"
     assert rig.runtime.control_state == "connected"
 
 
@@ -273,7 +273,7 @@ def test_without_heartbeat_linuxcnc_refuses_to_switch_on(rig: Rig, tmp_path: Pat
     """# SAFETY: Auch wer am Maschinenprozess vorbei einschaltet, bekommt keine Freigabe."""
     import linuxcnc
 
-    rig.runtime.disable()
+    rig.accept("machine.disable")
     pid = rig.pid(MACHINE_PROCESS)
     with Observer(tmp_path / "samples.jsonl") as observer:
         os.kill(pid, signal.SIGSTOP)
@@ -294,12 +294,10 @@ def test_an_open_hardware_estop_is_the_reason_not_to_switch_on(
     """# SAFETY: Bei offener Not-Aus-Kette bleibt die Maschine aus, und der Bediener liest warum."""
     # Im Simulator schließt basic_sim die Kette selbst. Ohne diese Verbindung ist sie offen.
     with Rig(repository_root, tmp_path, ["unlinkp iocontrol.0.emc-enable-in"]) as rig:
-        rig.runtime.enable()
-        events: list[dict[str, str]] = []
-        rig.wait(lambda: bool(events.extend(rig.runtime.drain_control_events()) or events), "Grund")
+        answer = rig.request("machine.enable")
 
-        assert [event["message"] for event in events] == ["Der Not-Aus steht noch an."]
-        assert rig.runtime.read_state().machine_state == "estop"
+        assert answer == Answer("estop_active", "Der Not-Aus steht noch an.")
+        assert rig.activity == "estop"
         assert rig.runtime.snapshot()["release"]["estop_chain"] is False  # type: ignore[index]
 
 
@@ -364,11 +362,11 @@ def test_the_death_of_the_service_stops_the_machine(repository_root: Path, tmp_p
 def test_switching_off_in_motion_brakes_before_the_axes_lose_power(
     moving: tuple[Rig, Observer],
 ) -> None:
-    """# SAFETY: Die Achse gilt danach weiter als referenziert und darf keine Schritte verlieren."""
+    """# SAFETY: Aus voller Fahrt stromlos liefe sie ungebremst weiter, womöglich ins Werkstück."""
     rig, observer = moving
 
     event = time.monotonic()
-    rig.runtime.disable()
+    rig.accept("machine.disable")
     stop = observer.stop_after(event)
 
     samples = [sample for sample in observer.samples() if sample.time >= event]
@@ -377,7 +375,7 @@ def test_switching_off_in_motion_brakes_before_the_axes_lose_power(
     speed = abs(before[-1].x - before[0].x) / (before[-1].time - before[0].time)
     assert speed < 1.0, f"{speed:.1f} mm/s beim Abschalten, gefahren wurde mit 25 mm/s"
     assert stop.seconds < MAXIMUM_SECONDS, stop
-    assert rig.runtime.drain_control_events() == []
+    assert [event["name"] for event in rig.runtime.drain_events()] == ["program_ended"]
 
 
 def test_an_orderly_stop_brakes_and_leaves_nothing_behind(
@@ -443,8 +441,8 @@ def test_a_profile_cannot_bypass_the_chain_unnoticed(
 def test_a_jog_stops_when_milltask_dies(rig: Rig, tmp_path: Path) -> None:
     """# SAFETY: Auch ohne Programm bremst die Kette erst und schaltet dann ab."""
     with Observer(tmp_path / "samples.jsonl") as observer:
-        rig.runtime.jog_start("x", "plus", 1500.0)
-        observer.wait_for(lambda sample: sample.x > 30.0, "Achse fährt")
+        rig.hold_jog(1.4)
+        assert observer.samples()[-1].x > 30.0
 
         event = time.monotonic()
         os.kill(rig.pid("milltask"), signal.SIGKILL)
@@ -455,6 +453,99 @@ def test_a_jog_stops_when_milltask_dies(rig: Rig, tmp_path: Path) -> None:
     assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
     # feed-inhibit allein wirkt nicht auf Jogs. Dann endete die Achse aus voller Fahrt.
     assert speed < 5.0, f"{speed:.1f} mm/s beim Abschalten, gefahren wurde mit 25 mm/s"
+
+
+def test_a_frozen_service_stops_the_axis(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: Er rechnet etwa an einer Vorschau. Anhalten muss der Maschinenprozess (B-11)."""
+    script = textwrap.dedent(
+        """
+        import sys, time
+        from pathlib import Path
+        from tests.hal.rig import Rig
+        rig = Rig(Path(sys.argv[1]), Path(sys.argv[2]))
+        rig.__enter__()
+        rig.make_ready()
+        rig.start_jog("x", "plus", 1500.0)
+        print("jogging", flush=True)
+        while True:
+            rig.accept("jog.renew", owner="test", axis="x")
+            time.sleep(0.15)
+        """
+    )
+    service = repository_root / "service"
+    environment = {**os.environ, "PYTHONPATH": f"{service / 'src'}:{service}"}
+    process = subprocess.Popen(
+        [sys.executable, "-c", script, str(repository_root), str(tmp_path)],
+        stdout=subprocess.PIPE,
+        env=environment,
+    )
+    assert process.stdout is not None
+    try:
+        assert process.stdout.readline() == b"jogging\n"
+        with Observer(tmp_path / "samples.jsonl") as observer:
+            observer.wait_for(lambda sample: sample.x > 30.0, "Achse fährt")
+            event = time.monotonic()
+            process.send_signal(signal.SIGSTOP)
+            stop = observer.stop_after(event)
+            # Angehalten hat der Totmann, nicht die Freigabekette. LinuxCNC läuft weiter.
+            assert observer.samples()[-1].pins[RELEASE] == 1.0
+    finally:
+        process.kill()
+        process.wait()
+        process.stdout.close()
+
+    assert stop.seconds < 0.75, stop
+    assert stop.distance_mm < 16.0, stop
+
+
+def test_a_jog_stops_even_if_milltask_does_not_take_the_stop(rig: Rig, tmp_path: Path) -> None:
+    """# SAFETY: Der Takt hängt dann mit, und mit ihm bleibt das Lebenszeichen aus."""
+    with Observer(tmp_path / "samples.jsonl") as observer:
+        rig.hold_jog(0.8)
+        pid = rig.pid("milltask")
+
+        event = time.monotonic()
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            rig.runtime.request("jog.stop", {"axis": "x"})
+            stop = observer.stop_after(event)
+        finally:
+            os.kill(pid, signal.SIGCONT)
+
+    assert stop.seconds < MAXIMUM_SECONDS, stop
+    assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
+
+
+@pytest.mark.parametrize("motion", ["program", "typed line", "homing"])
+def test_the_chain_is_the_last_step_of_every_stop(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, motion: str
+) -> None:
+    """# SAFETY: Überhört LinuxCNC Abbruch und Ausschalten, bleibt das Lebenszeichen aus."""
+    ignored = use_shim(monkeypatch, tmp_path)
+    with (
+        Rig(repository_root, tmp_path) as rig,
+        Observer(tmp_path / "samples.jsonl") as observer,
+    ):
+        rig.make_ready()
+        rig.move("G53 G0 X100")
+        if motion == "program":
+            rig.start_program()
+        elif motion == "typed line":
+            rig.accept("mdi.execute", line="G1 X350 F1500")
+        else:
+            rig.accept("axis.home", axis="x")
+        time.sleep(0.3)
+        ignored.write_text("abort\nstate 3", encoding="utf-8")
+
+        event = time.monotonic()
+        rig.runtime.request("program.stop", {})
+        stop = observer.stop_after(event)
+
+        assert stop.seconds < 1.9, stop
+        rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 3.0)
+        assert rig.runtime.control_failure is not None
+        cause = "LinuxCNC hat die Maschine nicht ausgeschaltet."
+        assert rig.runtime.control_failure.cause == cause
 
 
 def _switch_off(observer: Observer, event: float) -> tuple[Sample, Sample, float]:

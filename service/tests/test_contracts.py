@@ -30,7 +30,7 @@ def test_service_uses_its_own_contract_in_any_working_directory(tmp_path: Path) 
         "link = {'service': 'connected', 'linuxcnc': 'connected',"
         " 'hostmot2': 'sim', 'modbus': 'sim'};"
         "ApiSchemaValidator().validate_health({'v': 1, 'service': 'ready', 'cause': None,"
-        " 'linuxcnc': 'connected', 'link': link, 'program_state': 'none'})"
+        " 'linuxcnc': 'connected', 'link': link, 'activity': 'idle'})"
     )
 
     result = subprocess.run(

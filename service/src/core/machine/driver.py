@@ -1,0 +1,177 @@
+"""Liest und bedient LinuxCNC im Takt des Maschinenprozesses (ADR-0023, ADR-0025).
+
+Hier und nirgends sonst gehen Kommandos an LinuxCNC. ``wait_complete()`` ist verboten, ebenso
+jedes andere Warten außer ``yield``.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable, Generator, Sequence
+from types import ModuleType
+from typing import Any
+
+from core.machine import readings
+from core.machine.activity import QUIET_TICKS, Observation
+from core.state_machine import RejectionReason
+
+_MESSAGES_PER_TICK = 20
+
+# LinuxCNC meldet das bei jedem Einschalten mit einer Achse am Ende ihres Verfahrwegs. Externe
+# Versätze benutzt XorianCNC nicht.
+_FALSE_ALARM = "Note: Motion enabled after reaching a coordinate soft limit"
+
+Steps = Generator[None, None, None]
+"""Die Schritte eines Vorgangs, je Takt einer."""
+
+
+class ControlFailedError(Exception):
+    """Die Steuerung ist ausgefallen oder gar nicht erst bereit. Der Text nennt die Ursache."""
+
+
+class OperationError(Exception):
+    """Ein Vorgang ist gescheitert. Der Text geht an den Bediener."""
+
+    def __init__(self, message: str, reason: RejectionReason = "not_executed") -> None:
+        super().__init__(message)
+        self.reason: RejectionReason = reason
+
+
+class Driver:
+    """Der Stand dieses Taktes und die Handgriffe, aus denen Vorgänge bestehen."""
+
+    def __init__(
+        self,
+        linuxcnc: ModuleType,
+        stat: Any,
+        command: Any,
+        accelerations: Sequence[float],
+        clock: Callable[[], float],
+    ) -> None:
+        self.linuxcnc = linuxcnc
+        self.stat = stat
+        self.clock = clock
+        self._command = command
+        self._error_channel = linuxcnc.error_channel()
+        self._accelerations = tuple(accelerations)
+        self._now: Observation | None = None
+        self._speeds: tuple[float, ...] = ()
+        self.quiet_ticks = 0
+        """So viele Takte ist seit dem letzten Kommando schon alles ruhig."""
+        self.held_ticks = 0
+        """So viele Takte wartet das Programm seit dem letzten Kommando schon auf „Weiter“."""
+        self.errors: list[str] = []
+        """Fehlermeldungen von LinuxCNC, die noch niemand ausgewertet hat."""
+
+    @property
+    def now(self) -> Observation:
+        """Was LinuxCNC in diesem Takt über sich sagt."""
+        if self._now is None:
+            raise ControlFailedError("LinuxCNC wurde noch nicht gelesen.")
+        return self._now
+
+    @property
+    def powered(self) -> bool:
+        """Melde, ob die Maschine eingeschaltet ist."""
+        return self.now.power == "on"
+
+    @property
+    def settled(self) -> bool:
+        """Melde, ob lange genug alles ruhig ist, um als fertig zu gelten."""
+        return self.quiet_ticks >= QUIET_TICKS
+
+    def observe(self, *, tool_change: bool) -> list[str]:
+        """Nimm den frisch gelesenen Status auf. Zurück kommen Hinweistexte von LinuxCNC."""
+        self._now = readings.observe(self.linuxcnc, self.stat, tool_change=tool_change)
+        self._speeds = readings.speeds(self.stat)
+        self.quiet_ticks = self.quiet_ticks + 1 if self._now.quiet else 0
+        self.held_ticks = self.held_ticks + 1 if self._now.held else 0
+        return self._read_messages()
+
+    def _read_messages(self) -> list[str]:
+        """Hole ab, was LinuxCNC meldet. Bliebe es liegen, stünde milltask nach 25 Meldungen."""
+        linuxcnc, notes = self.linuxcnc, []
+        for _ in range(_MESSAGES_PER_TICK):
+            message = self._error_channel.poll()
+            if message is None:
+                break
+            kind, text = message[0], str(message[1]).strip()
+            if not text or text.startswith(_FALSE_ALARM):
+                continue
+            is_error = kind in (linuxcnc.NML_ERROR, linuxcnc.OPERATOR_ERROR)
+            (self.errors if is_error else notes).append(text)
+        return notes
+
+    def stands(self, joint: int) -> bool:
+        """Melde, ob dieses Gelenk steht."""
+        return self._speeds[joint] <= readings.STANDSTILL_MM_PER_SECOND
+
+    def braking_seconds(self, joint: int | None = None) -> float:
+        """Sage, wie lange ein Gelenk aus seiner jetzigen Geschwindigkeit bremst, sonst alle."""
+        times = [v / a for v, a in zip(self._speeds, self._accelerations, strict=True)]
+        return max(times) if joint is None else times[joint]
+
+    # ---- Kommandos ---------------------------------------------------------------------------
+
+    def send(self, name: str, *arguments: object) -> None:
+        """Gib LinuxCNC ein Kommando.
+
+        Das dauert 20 bis 50 ms, in einem Vorgang folgt deshalb auf jedes ein ``yield``. Was
+        vorher ruhig war, sagt danach nichts mehr aus.
+        """
+        self.quiet_ticks = self.held_ticks = 0
+        getattr(self._command, name)(*arguments)
+
+    def adjust(self, name: str, *arguments: object) -> None:
+        """Verstelle etwas, das selbst nichts bewegt, etwa einen Override."""
+        getattr(self._command, name)(*arguments)
+
+    # ---- Schritte, aus denen Vorgänge bestehen --------------------------------------------------
+
+    def switch_mode(self, mode: str) -> Steps:
+        """Wechsle die Betriebsart, falls sie eine andere ist."""
+        if self.now.mode == mode:
+            return
+        self.send("mode", getattr(self.linuxcnc, f"MODE_{mode.upper()}"))
+        yield from self.wait_for(
+            lambda: self.now.mode == mode, 1.0, "LinuxCNC wechselt die Betriebsart nicht."
+        )
+
+    def wait_for(
+        self,
+        condition: Callable[[], bool],
+        seconds: float,
+        fault: str,
+        reason: RejectionReason = "not_executed",
+    ) -> Steps:
+        """Warte über Takte hinweg auf ``condition`` oder scheitere mit ``fault``."""
+        yield from self.wait_at_most(condition, seconds)
+        if not condition():
+            self.raise_on_error()
+            raise OperationError(fault, reason)
+
+    def wait_at_most(self, condition: Callable[[], bool], seconds: float) -> Steps:
+        """Warte mindestens einen Takt und höchstens ``seconds`` auf ``condition``."""
+        deadline = self.clock() + seconds
+        yield
+        while not condition() and self.clock() < deadline:
+            yield
+
+    def until_settled(self, *, tolerant: bool = False) -> Steps:
+        """Warte ohne Frist, bis alles steht. Eine lange Fahrt ist kein Fehler, Stopp geht immer.
+
+        Meldet LinuxCNC dabei einen Fehler, scheitert der Vorgang, außer mit ``tolerant``.
+        """
+        while not self.settled:
+            if not tolerant:
+                self.raise_on_error()
+            yield
+        if not tolerant:
+            self.raise_on_error()
+
+    def raise_on_error(self) -> None:
+        """Scheitere mit dem ersten Fehler, den LinuxCNC gemeldet hat. Er nennt die Ursache."""
+        if self.errors:
+            errors, self.errors = self.errors, []
+            print("LinuxCNC meldet:", *errors, sep="\n  ", file=sys.stderr, flush=True)
+            raise OperationError(f"LinuxCNC meldet: {errors[0]}")

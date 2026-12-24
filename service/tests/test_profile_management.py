@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from aiohttp import ClientSession
@@ -20,7 +20,8 @@ from core.profile_manager import (
     ProfileStore,
     ProfileStoreError,
 )
-from tests.fakes import FakeMachineControl, machine_state
+from core.state_machine import Activity
+from tests.fakes import FakeMachineControl, FakeService
 from xoriand.app import _activation_blocker
 
 
@@ -74,21 +75,19 @@ def test_a_profile_cannot_change_while_the_control_switches_to_it(
     manager.put("neu", text)
 
 
-def test_activation_blocker_rejects_enabled_machine_and_running_program() -> None:
-    """Die Aktivierung darf den LinuxCNC-Laufzeitadapter nie während Bearbeitung trennen."""
-    control = FakeMachineControl(machine_state(machine_power_state="on"))
-    assert _activation_blocker(control.snapshot()) == (
-        "wrong_mode",
-        "Aktivierung ist nur bei ausgeschalteter Maschine zulässig.",
-    )
-    control.state = replace(control.state, machine_state="off", busy=True, program_state="running")
-    assert _activation_blocker(control.snapshot()) == (
-        "busy",
-        "Aktivierung ist während eines laufenden oder pausierten Programms unzulässig.",
-    )
-    control.state = machine_state(machine_power_state="off")
-    assert _activation_blocker(control.snapshot()) is None
-    blocker = _activation_blocker(control.snapshot(), in_transition=True)
+@pytest.mark.parametrize("activity", get_args(Activity))
+def test_a_profile_is_only_activated_while_the_machine_is_off(activity: Activity) -> None:
+    """# SAFETY: Eine eingeschaltete Maschine verliert nie ihre Steuerung, auch nicht in Ruhe."""
+    snapshot = FakeMachineControl(activity).snapshot()
+
+    if activity in {"estop", "off", "failed"}:
+        assert _activation_blocker(snapshot) is None
+    else:
+        assert _activation_blocker(snapshot) == (
+            "wrong_mode",
+            "Aktivierung ist nur bei ausgeschalteter Maschine zulässig.",
+        )
+    blocker = _activation_blocker(snapshot, in_transition=True)
     assert blocker is not None and blocker[0] == "busy"
 
 
@@ -108,7 +107,7 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
     activator = _Activator()
     manager = _manager(repository_root, tmp_path, activator)
     server = StatusWebSocketServer(
-        FakeMachineControl(),
+        FakeService(),
         ApiSchemaValidator(),
         profile_manager=manager,
         host="127.0.0.1",

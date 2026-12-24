@@ -11,9 +11,9 @@ from yarl import URL
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.commands import ProgramWriteBlockedError
-from core.machine.control import NO_RELEASE
 from core.preview import PreviewError
 from core.program_store import ProgramStore
+from tests.fakes import FakeService
 
 
 def test_program_http_lifecycle_and_preview_are_contract_valid(tmp_path: Path) -> None:
@@ -154,7 +154,7 @@ async def _preview_syntax_error(tmp_path: Path) -> None:
         raise PreviewError("Unbekannter G-Code.", line=2)
 
     server = StatusWebSocketServer(
-        _StaticStatusSource(),
+        FakeService(),
         validator,
         program_store=store,
         preview_provider=invalid_preview,
@@ -183,7 +183,7 @@ async def _program_save_guard(tmp_path: Path) -> None:
     validator = ApiSchemaValidator()
     handler = _ProgramHandler()
     server = StatusWebSocketServer(
-        _StaticStatusSource(),
+        FakeService(),
         validator,
         command_handler=handler,
         program_store=ProgramStore(tmp_path / "programs"),
@@ -222,7 +222,7 @@ async def _program_save_guard(tmp_path: Path) -> None:
 
 def _server(tmp_path: Path, validator: ApiSchemaValidator) -> StatusWebSocketServer:
     return StatusWebSocketServer(
-        _StaticStatusSource(),
+        FakeService(),
         validator,
         program_store=ProgramStore(tmp_path / "programs"),
         preview_provider=_preview_document,
@@ -258,72 +258,6 @@ def _preview_document(
     }
 
 
-class _StaticStatusSource:
-    def snapshot(self) -> dict[str, object]:
-        return {
-            "machine_state": "off",
-            "mode": "manual",
-            "busy": False,
-            "homed": {"x": False, "y": False, "z": False},
-            "position": {
-                "machine": {"x": 0.0, "y": 0.0, "z": 0.0},
-                "work": {"x": 0.0, "y": 0.0, "z": 0.0},
-                "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
-            },
-            "active_wcs": "g54",
-            "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
-            "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
-            "spindle": {
-                "direction": "stopped",
-                "rpm_set": 0.0,
-                "rpm_actual": 12000.0,
-                "current_a": 2.4,
-                "temp_c": 36.5,
-                "drive_fault": {"code": 0, "text": "Kein Umrichterfehler"},
-                "stale": False,
-            },
-            "program": {
-                "state": "none",
-                "name": None,
-                "line": None,
-                "total_lines": None,
-                "progress": None,
-                "single_block": False,
-                "dry_run": False,
-                "remaining_seconds": None,
-                "remaining_paused": False,
-            },
-            "preview_revision": 0,
-            "active_gcodes": [],
-            "active_mcodes": [],
-            "feed_rate_set": 0.0,
-            "io": {
-                "limits": {
-                    "x": {"min": False, "max": False, "home": False},
-                    "y": {"min": False, "max": False, "home": False},
-                    "z": {"min": False, "max": False, "home": False},
-                },
-                "probe": False,
-                "probe_configured": False,
-                "toolsetter_configured": False,
-                "probe_parameters": None,
-                "estop_feedback": True,
-                "spindle_enable": False,
-                "warnings": [],
-            },
-            "link": {
-                "service": "connected",
-                "linuxcnc": "connected",
-                "linuxcnc_failure": None,
-                "hostmot2": "sim",
-                "modbus": "sim",
-            },
-            "unavailable_functions": [],
-            "release": dict(NO_RELEASE),
-            "profile_activation": None,
-        }
-
-
 class _ProgramHandler:
     """Kleines HTTP-Doppel für die beiden M11-Dateiübergänge."""
 
@@ -335,7 +269,7 @@ class _ProgramHandler:
         if self.blocked:
             raise ProgramWriteBlockedError(f"{name} is running")
 
-    def program_file_saved(self, name: str) -> bool:
+    async def program_file_saved(self, name: str) -> bool:
         self.saved.append(name)
         return True
 
@@ -349,5 +283,5 @@ class _ProgramHandler:
     async def close(self) -> None:
         return None
 
-    def drain_error_messages(self) -> list[str]:
+    def drain_events(self) -> list[dict[str, object]]:
         return []

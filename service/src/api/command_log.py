@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from collections.abc import Callable, Mapping
 from functools import partial
 from typing import cast
@@ -11,8 +10,8 @@ from typing import cast
 from api.access import AccessRole
 from core.operation_log import Severity, record
 
-# Ein gehaltener Jog erneuert sich viermal je Sekunde. Nach einer längeren Pause ist es ein neuer.
-_RENEWAL_SECONDS = 1.0
+# Angenommen sagen diese Kommandos nichts Neues. Ein gehaltener Jog erneuert sich ständig.
+_ROUTINE_ACTIONS = {"jog.renew", "tool.table.get"}
 # So lange muss ein Regler stehen, bis sein Wert als eingestellt gilt.
 _SETTLE_SECONDS = 1.0
 
@@ -22,7 +21,6 @@ class CommandLog:
 
     def __init__(self, client: str, peer: str | None) -> None:
         self.origin: dict[str, object] = {"client": client[:8], "peer": peer}
-        self._jogs: dict[object, tuple[object, float]] = {}
         self._settling: dict[object, tuple[asyncio.TimerHandle, Callable[[], None]]] = {}
         self._stranger_noted = False
 
@@ -42,7 +40,7 @@ class CommandLog:
             if self._stranger_noted:
                 return
             self._stranger_noted, params = True, None
-        elif accepted and self._is_routine(action, params):
+        elif accepted and action in _ROUTINE_ACTIONS:
             return
         severity: Severity = "info" if accepted else "warning"
         if response.get("reason") in {"internal_error", "control_failed"}:
@@ -72,19 +70,6 @@ class CommandLog:
         for handle, entry in settling.values():
             handle.cancel()
             entry()
-
-    def _is_routine(self, action: object, params: object) -> bool:
-        """Erkenne angenommene Kommandos, die nichts Neues sagen."""
-        details = params if isinstance(params, Mapping) else {}
-        axis = details.get("axis")
-        if action == "jog.stop":
-            self._jogs.pop(axis, None)
-        if action != "jog.start":
-            return action == "tool.table.get"
-        now = time.monotonic()
-        direction, seen_at = self._jogs.get(axis, (None, 0.0))
-        self._jogs[axis] = (details.get("direction"), now)
-        return direction == details.get("direction") and now - seen_at < _RENEWAL_SECONDS
 
     def _record_when_settled(self, target: object, entry: Callable[[], None]) -> None:
         """Ein Regler schickt beim Ziehen Dutzende Werte. Es zählt der, bei dem er stehen bleibt."""

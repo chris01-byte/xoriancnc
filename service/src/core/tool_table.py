@@ -166,11 +166,14 @@ class ToolTableStore:
             raise ToolTableError("Die gespeicherte Werkzeugtabelle ist nicht lesbar.") from error
         return _snapshot_from_document(raw)
 
+    def check(self, raw_tools: object) -> ToolTableSnapshot:
+        """Prüfe eine Tabelle und liefere den Schnappschuss, der beim Speichern entstünde."""
+        tools = _tools_from_document(raw_tools)
+        return ToolTableSnapshot(revision=self.snapshot().revision + 1, tools=tools)
+
     def replace(self, raw_tools: object) -> ToolTableSnapshot:
         """Prüfe und speichere den vollständigen Tabellenschnappschuss atomar."""
-        tools = _tools_from_document(raw_tools)
-        current = self.snapshot()
-        snapshot = ToolTableSnapshot(revision=current.revision + 1, tools=tools)
+        snapshot = self.check(raw_tools)
         self._write(snapshot)
         return snapshot
 

@@ -35,13 +35,22 @@ def main(arguments: Sequence[str] | None = None) -> int:
     from core.machine.pins import Pins
     from core.machine.process import MachineProcess
     from core.machine.supervision import ProcessWatch
+    from core.state_machine import AXES
 
+    pins = Pins(hal)
+    configuration = linuxcnc.ini(options.ini)
     process = MachineProcess(
         linuxcnc,
-        Pins(hal),
+        pins,
+        pins,
         ProcessWatch(options.ini),
         MessageChannel(connection),
         options.ini,
+        # Daraus folgt, wie lange eine Achse bremst, bevor die nächste Stufe der Leiter kommt.
+        [
+            float(configuration.find(f"JOINT_{joint}", "MAX_ACCELERATION"))
+            for joint in range(len(AXES))
+        ],
     )
     # Das Modul hal macht aus SIGTERM sonst ein KeyboardInterrupt mitten im Takt.
     for number in (signal.SIGTERM, signal.SIGINT):

@@ -19,8 +19,9 @@ from pathlib import Path
 
 import pytest
 
+from api.schemas import ApiSchemaValidator
 from core.errors import SimulatorStartupError
-from core.machine.control import Control, ControlUnavailableError
+from core.machine.control import Answer, Control, ControlUnavailableError
 from core.machine.run_directory import create_run_directory
 from core.machine.supervision import processes_of, running_instances
 from core.operation_log import LOGGER_NAME
@@ -62,6 +63,10 @@ class Stage:
     def calls(self) -> list[str]:
         return fake_linuxcnc.calls(self.directory)
 
+    @property
+    def machine_process(self) -> int:
+        return int((self.directory / fake_linuxcnc.PID_FILE).read_text(encoding="utf-8"))
+
 
 @pytest.fixture
 def stage(
@@ -74,21 +79,62 @@ def stage(
         control.stop()
 
 
+def test_the_stand_in_speaks_the_contract() -> None:
+    """Sonst prüften die Tests hier etwas, das es nicht gibt."""
+    for activity in ("estop", "off", "idle"):
+        ApiSchemaValidator().validate_machine_process({"v": 1, **fake_linuxcnc.status(activity)})
+
+
 def test_connects_commands_and_ends_in_order(stage: Stage) -> None:
     """Gutfall: bereit, Kommando beantwortet, geordnetes Ende ohne Rest."""
     control = stage.connected()
     assert control.state == "connected"
     assert control.failure is None
-    assert _until(lambda: control.release["granted"] is True)
+    # Bereit heißt: Es gibt schon einen Status, den jemand anzeigen darf.
+    assert control.status is not None
+    assert control.status["activity"] == "estop"
 
-    control.enable()
+    assert control.request("machine.enable", {}).result(2.0) == Answer()
+    # Wer die Antwort hat, sieht ihre Wirkung.
+    assert control.status["activity"] == "idle"
+    refused = control.request("program.start", {}).result(2.0)
     control.stop()
 
-    assert stage.calls[1:] == ["command enable", "service gone", "end"]
+    assert refused == Answer("not_homed", "Probe")
+    assert stage.calls[1:] == [
+        "command machine.enable",
+        "command program.start",
+        "service gone",
+        "end",
+    ]
     assert control.failure is None
-    assert control.release["granted"] is False
+    assert control.status is None
     with pytest.raises(ControlUnavailableError):
-        control.enable()
+        control.request("machine.enable", {})
+
+
+def test_nobody_waits_for_an_answer_that_never_comes(stage: Stage) -> None:
+    """# SAFETY: Fällt die Steuerung aus, erfährt es jeder, der noch auf eine Antwort wartet."""
+    control = stage.connected()
+    answers = [control.request("ignored", {}) for _ in range(3)]
+    assert _until(lambda: stage.calls.count("command ignored") == 3)
+    assert not any(answer.done() for answer in answers)
+
+    os.kill(stage.machine_process, signal.SIGKILL)
+
+    for answer in answers:
+        with pytest.raises(ControlUnavailableError):
+            answer.result(2.0)
+
+
+def test_a_given_up_command_disturbs_no_other(stage: Stage) -> None:
+    """Der Service wartet nicht ewig. Eine späte Antwort darf die Aufsicht nicht beenden."""
+    control = stage.connected()
+    given_up = control.request("machine.enable", {})
+    given_up.cancel()
+
+    assert control.request("machine.disable", {}).result(2.0) == Answer()
+    assert control.state == "connected"
 
 
 def test_a_failed_start_names_cause_and_output(stage: Stage) -> None:
@@ -147,7 +193,7 @@ def test_reports_the_cause_given_by_the_machine_process(stage: Stage) -> None:
     assert [event["name"] for event in control.drain_events()] == ["control_failed"]
     assert control.drain_events() == []
     with pytest.raises(ControlUnavailableError):
-        control.enable()
+        control.request("program.stop", {})
 
 
 def test_the_reason_beats_the_exit_code_when_both_arrive_together(
@@ -183,7 +229,7 @@ def test_a_silent_control_is_ended_and_never_returns(stage: Stage) -> None:
     assert control.failure is not None
     assert control.failure.cause == "Die Steuerung antwortet nicht."
     with pytest.raises(ControlUnavailableError):
-        control.enable()
+        control.request("program.stop", {})
 
     # Der Maschinenprozess kommt zurück und findet die Verbindung geschlossen.
     assert _until(lambda: "service gone" in stage.calls, 2.0)

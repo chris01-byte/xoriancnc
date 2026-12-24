@@ -10,8 +10,9 @@ import pytest
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from config.profile import MachineProfile, load_profile
 from core.commands import MachineCommandService
+from core.machine.control import Answer, ControlUnavailableError
 from core.tool_table import ToolTableError, ToolTableStore
-from tests.fakes import FakeMachineControl, machine_state
+from tests.fakes import FakeMachineControl, execute
 
 
 def _tool(tool: int, pocket: int, *, type: str = "end_mill") -> dict[str, object]:
@@ -68,36 +69,58 @@ def test_tool_table_rejects_unknown_or_unsafe_values(
         ToolTableStore(tmp_path / "runtime").replace(tools)
 
 
-def test_tool_table_commands_update_preview_and_emit_a_valid_event(
+def test_a_new_table_is_loaded_by_linuxcnc_and_then_stored(
     profile: MachineProfile, tmp_path: Path
 ) -> None:
-    """Update lädt den Adapter, liefert den Schnappschuss und macht die Vorschau frisch."""
+    """Update lädt sie in LinuxCNC, liefert den Schnappschuss und macht die Vorschau frisch."""
     control = FakeMachineControl()
-    commands = MachineCommandService(
-        control,
-        profile,
-        tool_table_store=ToolTableStore(tmp_path / "runtime"),
-    )
-    try:
-        update = asyncio.run(
-            commands.execute(
-                _command("update", "tool.table.update", {"tools": [_tool(1, 1)]}), "ui"
-            )
-        )
-        read = asyncio.run(commands.execute(_command("get", "tool.table.get", {}), "ui"))
-        events = commands.drain_events()
-    finally:
-        asyncio.run(commands.close())
+    service = MachineCommandService(control, profile, tool_table_store=ToolTableStore(tmp_path))
+    revision = service.snapshot()["preview_revision"]
+
+    update = asyncio.run(execute(service, "tool.table.update", {"tools": [_tool(1, 1)]}))
+    read = asyncio.run(execute(service, "tool.table.get"))
+    (event,) = service.drain_events()
 
     validator = ApiSchemaValidator()
     assert update["status"] == "accepted"
     validator.validate_tool_table(update["data"])
     assert read["data"] == update["data"]
-    assert any(call[0] == "apply_tool_table" for call in control.calls)
-    assert control.preview_revision == 1
-    assert len(events) == 1
-    validator.validate_event(events[0])
-    assert events[0]["name"] == "tool_table_changed"
+    assert [table.revision for table in control.tool_tables] == [1]
+    assert control.names == ["tool.table.update"]
+    assert service.snapshot()["preview_revision"] != revision
+    validator.validate_event(event)
+    assert event["name"] == "tool_table_changed"
+
+
+@pytest.mark.parametrize(
+    "answer", [Answer("not_executed", "Probe"), ControlUnavailableError("Probe")]
+)
+def test_a_table_that_linuxcnc_does_not_load_changes_nothing(
+    profile: MachineProfile, tmp_path: Path, answer: Answer | Exception
+) -> None:
+    """# SAFETY: Anzeige und LinuxCNC dürfen nie verschiedene Werkzeuglängen haben."""
+    store = ToolTableStore(tmp_path)
+    store.replace([_tool(1, 1)])
+    control = FakeMachineControl()
+    control.answers["tool.table.update"] = answer
+    service = MachineCommandService(control, profile, tool_table_store=store)
+
+    response = asyncio.run(execute(service, "tool.table.update", {"tools": [_tool(2, 2)]}))
+
+    assert response["status"] == "rejected"
+    assert [tool.tool for tool in store.snapshot().tools] == [1]
+    # Der Laufordner enthält wieder die alte Tabelle.
+    assert [[tool.tool for tool in table.tools] for table in control.tool_tables] == [[2], [1]]
+    assert service.drain_events() == []
+
+
+def test_an_invalid_table_never_reaches_linuxcnc(profile: MachineProfile, tmp_path: Path) -> None:
+    control = FakeMachineControl()
+    service = MachineCommandService(control, profile, tool_table_store=ToolTableStore(tmp_path))
+    twice = {"tools": [_tool(1, 1), _tool(1, 2)]}
+
+    assert asyncio.run(execute(service, "tool.table.update", twice))["reason"] == "invalid_params"
+    assert (control.requests, control.tool_tables) == ([], [])
 
 
 def test_tool_table_schema_rejects_unknown_tool_type() -> None:
@@ -109,77 +132,93 @@ def test_tool_table_schema_rejects_unknown_tool_type() -> None:
         ApiSchemaValidator().validate_command_request(command)
 
 
-@pytest.mark.parametrize("mode", ["auto", "mdi"])
-def test_m6_request_requires_matching_ack_and_resumes(
-    profile: MachineProfile, tmp_path: Path, mode: str
-) -> None:
-    """Ein M6 erzeugt genau ein quittierbares Event; nur seine ID setzt den Lauf fort."""
-    control = FakeMachineControl(machine_state(mode=mode, busy=True, program_state="tool_change"))
-    control.pending_tool_number = 2
-    store = ToolTableStore(tmp_path / "runtime")
-    store.replace([_tool(2, 2, type="face_mill")])
-    commands = MachineCommandService(control, profile, tool_table_store=store)
-    try:
-        events = commands.drain_events()
-        event = events[0]
-        wrong = asyncio.run(
-            commands.execute(_command("wrong", "event.ack", {"event_id": "other"}), "ui")
-        )
-        acknowledged = asyncio.run(
-            commands.execute(_command("ack", "event.ack", {"event_id": event["event_id"]}), "ui")
-        )
-        resumed = control.state.program_state
-    finally:
-        asyncio.run(commands.close())
-
-    ApiSchemaValidator().validate_event(event)
-    assert event["name"] == "tool_change_request"
-    assert event["requires_ack"] is True
-    assert event["data"] == _tool(2, 2, type="face_mill")
-    assert wrong["reason"] == "not_found"
-    assert acknowledged["status"] == "accepted"
-    assert ("acknowledge_tool_change",) in control.calls
-    assert resumed == "running"
-
-
-def test_program_stop_is_available_while_m6_is_waiting(
+def test_a_tool_change_needs_the_matching_confirmation(
     profile: MachineProfile, tmp_path: Path
 ) -> None:
-    """Der sichere Abbruch entfernt eine offene Quittierung und ruft den Adapter-Abort auf."""
-    control = FakeMachineControl(machine_state(mode="auto", busy=True, program_state="tool_change"))
-    control.pending_tool_number = 1
-    store = ToolTableStore(tmp_path / "runtime")
+    """Jede Anforderung erzeugt genau ein Ereignis, und nur dessen Kennung bestätigt sie."""
+    control = FakeMachineControl("tool_change", program_state="active")
+    control.tool_change = {"request": 7, "tool": 2}
+    store = ToolTableStore(tmp_path)
+    store.replace([_tool(2, 2, type="face_mill")])
+    service = MachineCommandService(control, profile, tool_table_store=store)
+
+    (event,) = service.drain_events()
+    assert service.drain_events() == []
+    assert [pending["event_id"] for pending in service.pending_events()] == [event["event_id"]]
+    wrong = asyncio.run(execute(service, "event.ack", {"event_id": "other"}))
+    right = asyncio.run(execute(service, "event.ack", {"event_id": str(event["event_id"])}))
+
+    ApiSchemaValidator().validate_event(event)
+    assert (event["name"], event["requires_ack"]) == ("tool_change_request", True)
+    assert event["data"] == _tool(2, 2, type="face_mill")
+    assert wrong["reason"] == "not_found"
+    assert right["status"] == "accepted"
+    assert control.requests == [("event.ack", {"request": 7, "tool": 2})]
+    assert service.pending_events() == []
+
+
+def test_a_refused_confirmation_can_be_repeated(profile: MachineProfile, tmp_path: Path) -> None:
+    control = FakeMachineControl("tool_change", program_state="active")
+    control.tool_change = {"request": 1, "tool": 2}
+    control.answers["event.ack"] = Answer("not_executed", "Probe")
+    store = ToolTableStore(tmp_path)
+    store.replace([_tool(2, 2)])
+    service = MachineCommandService(control, profile, tool_table_store=store)
+    (event,) = service.drain_events()
+
+    ack = {"event_id": str(event["event_id"])}
+    assert asyncio.run(execute(service, "event.ack", ack))["message"] == "Probe"
+    control.answers.clear()
+
+    assert asyncio.run(execute(service, "event.ack", ack))["status"] == "accepted"
+
+
+def test_the_same_tool_twice_in_a_row_is_asked_for_twice(
+    profile: MachineProfile, tmp_path: Path
+) -> None:
+    """# SAFETY: Eine Bestätigung gilt nie für den nächsten Wechsel (B-16)."""
+    control = FakeMachineControl("tool_change", program_state="active")
+    control.tool_change = {"request": 1, "tool": 2}
+    store = ToolTableStore(tmp_path)
+    store.replace([_tool(2, 2)])
+    service = MachineCommandService(control, profile, tool_table_store=store)
+    (first,) = service.drain_events()
+
+    control.tool_change = {"request": 2, "tool": 2}
+    (second,) = service.drain_events()
+    late = asyncio.run(execute(service, "event.ack", {"event_id": str(first["event_id"])}))
+
+    assert second["event_id"] != first["event_id"]
+    assert late["reason"] == "not_found"
+
+
+def test_after_a_stop_nothing_is_left_to_confirm(profile: MachineProfile, tmp_path: Path) -> None:
+    control = FakeMachineControl("tool_change", program_state="active")
+    control.tool_change = {"request": 1, "tool": 1}
+    store = ToolTableStore(tmp_path)
     store.replace([_tool(1, 1)])
-    commands = MachineCommandService(control, profile, tool_table_store=store)
-    try:
-        commands.drain_events()
-        response = asyncio.run(commands.execute(_command("stop", "program.stop", {}), "ui"))
-        replay = commands.pending_events()
-    finally:
-        asyncio.run(commands.close())
+    service = MachineCommandService(control, profile, tool_table_store=store)
+    service.drain_events()
 
-    assert response["status"] == "accepted"
-    assert ("program_stop",) in control.calls
-    assert replay == []
+    assert asyncio.run(execute(service, "program.stop"))["status"] == "accepted"
+    control.tool_change = None
+    service.drain_events()
+
+    assert service.pending_events() == []
 
 
-def test_unknown_m6_tool_stops_the_waiting_program(profile: MachineProfile, tmp_path: Path) -> None:
-    """Eine unbekannte M6-Nummer kann nicht quittiert werden und wird sicher abgebrochen."""
-    control = FakeMachineControl(machine_state(mode="auto", busy=True, program_state="tool_change"))
-    control.pending_tool_number = 99
-    commands = MachineCommandService(
-        control,
-        profile,
-        tool_table_store=ToolTableStore(tmp_path / "runtime"),
-    )
-    try:
-        events = commands.drain_events()
-    finally:
-        asyncio.run(commands.close())
+def test_an_unknown_tool_ends_the_waiting_program(profile: MachineProfile, tmp_path: Path) -> None:
+    """# SAFETY: Niemand könnte sie bestätigen. Das Programm wartete für immer."""
+    control = FakeMachineControl("tool_change", program_state="active")
+    control.tool_change = {"request": 1, "tool": 99}
+    service = MachineCommandService(control, profile, tool_table_store=ToolTableStore(tmp_path))
 
-    assert [event["name"] for event in events] == ["error"]
-    assert "T99" in str(events[0]["message"])
-    assert ("program_stop",) in control.calls
+    (event,) = service.drain_events()
+    assert service.drain_events() == []
+
+    assert event["name"] == "error"
+    assert "T99" in str(event["message"])
+    assert control.names == ["program.stop"]
 
 
 def _command(command_id: str, action: str, params: dict[str, object]) -> dict[str, object]:
