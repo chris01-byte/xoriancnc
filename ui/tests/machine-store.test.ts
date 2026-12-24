@@ -96,6 +96,14 @@ describe('Meldungen', () => {
     expect(shown(store).slice(0, 2)).toEqual(['Meldung 100', 'Meldung 99']);
   });
 
+  it('füllen in einer langen Schicht nicht den Speicher', () => {
+    const store = connected();
+    for (let number = 1; number <= 300; number += 1) store.recordEvent(apiEvent(number));
+
+    expect(shown(store)).toHaveLength(200);
+    expect(shown(store)[0]).toBe('Meldung 300');
+  });
+
   it('erscheinen nach dem Wiederverbinden nicht doppelt', () => {
     const store = connected();
     for (const number of [1, 2, 3]) store.recordEvent(apiEvent(number));

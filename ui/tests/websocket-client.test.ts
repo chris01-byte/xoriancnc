@@ -215,6 +215,15 @@ describe('Alter der Verbindung', () => {
     expect(store.getSnapshot().stopNotice).toBeNull();
   });
 
+  it('schickt einen Stopp nur einmal, solange die Verbindung steht', () => {
+    connect();
+    void client.sendCommand('program.stop', {}).catch(() => undefined);
+    receiveFor(1500);
+
+    expect(sent().map(({ action }) => action)).toEqual(['program.stop']);
+    expect(store.getSnapshot().stopNotice).toMatchObject({ state: 'undelivered' });
+  });
+
   it('wiederholt sonst kein Kommando', async () => {
     connect();
     const step = client.sendCommand('jog.increment', {});
@@ -248,6 +257,15 @@ describe('Alter der Verbindung', () => {
     expect(sockets).toHaveLength(2);
     connect();
     expect(store.getSnapshot().connection).toBe('online');
+  });
+
+  it('verbindet sich neu, wenn eine Nachricht nicht zu verstehen ist', () => {
+    connect();
+    socket().receive({ v: 1, type: 'status', data: 'unsinn' });
+    expect(store.getSnapshot().connection).toBe('interrupted');
+
+    vi.advanceTimersByTime(300);
+    expect(sockets).toHaveLength(2);
   });
 
   it('gibt eine stumme Verbindung auf, ohne auf den Browser zu warten', () => {
