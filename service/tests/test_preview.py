@@ -560,6 +560,8 @@ def test_a_spline_begins_where_linuxcnc_believes_the_tip() -> None:
         ("G0 X9\nG0 X#100\nM2\n", ParameterUse("#100", 2), 9.0),
         ("G0 X#100 Y#101\nM2\n", ParameterUse(None, 1), 5.0),
         ("G38.2 X9 F50\nG0 X#5063\nM2\n", ParameterUse("#5063", 2), 9.0),
+        # Hier setzt ihn das Programm, aber M66 überschreibt ihn erst auf der Maschine.
+        ("#5399=0\nM66 P0 L0\nG0 X#5399\nM2\n", ParameterUse("#5399", 3), 5.0),
         ("G0 X#5221\nM2\n", None, 12.5),  # der Nullpunkt, und den kennt die Vorschau
     ],
 )
