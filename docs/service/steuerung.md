@@ -102,6 +102,8 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Splines fährt LinuxCNC anders als programmiert | Im CAM Bögen oder kurze Geraden ausgeben lassen |
 | Bei G64 mit P lässt LinuxCNC volle Umdrehungen aus | Jede Umdrehung als eigenen Bogen schreiben |
 | Diesen vollen Kreis lässt LinuxCNC je nach Rundung aus | Den Kreis als zwei Halbkreise schreiben. Im CAM: Bögen bis höchstens 180° |
+| Mit Radiuskorrektur (G41, G42) lässt LinuxCNC diesen vollen Kreis aus | Den Kreis als zwei Halbkreise schreiben, oder das CAM die Korrektur selbst rechnen lassen |
+| Das Programm endet mit % und eingeschalteter Radiuskorrektur | `G40` und `M30` vor das `%` schreiben |
 | Hier endet die Datei ohne M2, M30 oder % | `M2` anhängen |
 | Werkzeug T… hat … die Länge 0 | Länge messen und eintragen. Bestätigen nur, wenn der Nullpunkt mit diesem Werkzeug gesetzt ist |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. In MDI mit `M61 Q…` nennen, neu prüfen |
@@ -232,11 +234,24 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   Laufkopie rückt es deshalb in Zeile 1.
 - **Nach einem Abbruch steht in der Parameterdatei, was LinuxCNC vorausgelesen hatte** (B-90).
   Welche Versätze gelten, sagt der Maschinenprozess mit `machine.offsets`.
+- **Beim Beenden schreibt LinuxCNC die Parameterdatei noch einmal**, auch wenn der Service längst
+  tot ist und ein neuer schon läuft. Jeder Lauf hat deshalb seinen eigenen Ordner.
+- **Stirbt `milltask`, während es den Status schreibt, bleibt dessen Sperre gesetzt.** Wer ihn
+  danach liest, wartet. So hing der Maschinenprozess in 6 von 68 Versuchen. Der Service meldet dann
+  nach 0,5 s „Die Steuerung antwortet nicht", die Kette hat die Achsen da schon angehalten.
+- **Nach „Aus" fällt der Status auf einen früheren Nullpunkt zurück**, manchmal auf den des
+  vorigen Programms. Anzeigen und sichern darf man nur `machine.offsets`.
 - **Diese Werte überleben auch das Programmende:** der Zähler von `M98 … L` (B-87), Punkte eines
   `G5.2` ohne `G5.3` (B-89), `#<_value>`, `#<_rpm>`, der Stand von `M70` und jeder Parameter. `F`
   dagegen gilt im nächsten Programm nicht mehr.
 - **`G64 P` ersetzt Bögen durch Geraden**, wenn die letzte Umdrehung kurz ist (B-88). `Q0`
-  schaltet das ab.
+  schaltet das ab. `M72` und das Ende eines Unterprogramms mit `M73` holen ein früheres `G64 P`
+  zurück, und das Vorschaumodul meldet das nicht.
+- **Mit `G41` und `G42` beginnt ein Bogen, wo der Weg davor endet, und endet, wo er selbst
+  rechnet.** Ein voller Kreis kann dabei verschwinden (B-93). `interpreter.this` nennt mit
+  `program_x` den Punkt, den das Programm meint.
+- **Wege für die Radiuskorrektur hält LinuxCNC zurück**, bis der nächste kommt. `G40` und `M2`
+  geben sie frei, ein `%` nicht.
 - **Der Bahnplaner trifft das Ende eines Halbkreises nicht genau** (B-92). Er bestimmt den Winkel
   mit `acos`, und der ist nahe 180° nur auf 4e-8 rad genau. Nach einer Geraden stimmt die Lage
   wieder. `tests/planner_double.py` rechnet es auf jede Stelle genauso.

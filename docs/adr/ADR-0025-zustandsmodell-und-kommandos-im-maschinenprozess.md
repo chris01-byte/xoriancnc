@@ -127,8 +127,19 @@ Programm es noch nicht erreicht hatte, ebenso ein `G28.1` oder `G30.1` und der W
 **So kommen die Nullpunkte auch auf die Platte.** LinuxCNC schreibt nach einem Abbruch hinein,
 was es schon gelesen hatte. Wer nach einem Not-Aus den Rechner ausschaltete, hatte am nächsten
 Morgen einen Nullpunkt aus einer nie erreichten Zeile, im Versuch 60 mm daneben (B-90). Der
-Maschinenprozess meldet deshalb, welche Versätze gelten, und der Service setzt sie beim Sichern
-ein. Stirbt der Service im Lauf, beginnt der nächste mit dem zuletzt gesicherten Stand.
+Maschinenprozess meldet deshalb, welche Versätze gelten. Der Service führt damit im Speicher eine
+eigene Fassung der Datei, die er alle 20 ms nachzieht, und sichert nur diese auf die Platte. Stockt
+die Platte, folgt die Fassung im Speicher trotzdem.
+
+Stirbt der Service, endet LinuxCNC erst etwas später und schreibt dabei noch einmal, was es
+vorausgelesen hatte. Ein neuer Service, der bis dahin schon lief, übernahm das als Nullpunkt.
+LinuxCNC bekommt deshalb für jeden Lauf einen eigenen Ordner. Der nächste Service beginnt mit der
+Fassung, die gilt.
+
+**Auch die Anzeige nennt, was gilt.** Nach „Aus" und nach einem Not-Aus fällt der Status von
+LinuxCNC auf einen früheren Stand zurück, und abgleichen lässt es sich erst wieder mit Strom. Bis
+dahin stand dort `G54` ohne Werkzeuglänge, gewählt waren `G55` und 5 mm. Nullpunkt, Länge und
+Werkstückposition kommen deshalb aus denselben Versätzen, mit denen die nächste Bewegung rechnet.
 
 ### Der geprüfte Bereich gilt auch im Lauf
 

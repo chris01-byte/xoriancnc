@@ -1043,7 +1043,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-1 Testfundament und CI | mittel | B-58, B-59, B-60, B-61 |
 | LP-2 Maschinenprozess und Freigabekette | **groß** | B-09, B-13, B-23, B-24, B-50, B-55 |
 | LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
-| LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-92, Teile von B-11 und B-29 |
+| LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-93, Teile von B-11 und B-29 |
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65 |
@@ -1076,7 +1076,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-1 | umgesetzt am 23.12.2026 | Die Tests bemerken 38 statt 21 der 42 absichtlichen Fehler, die übrigen vier liegen in Code, den LP-3, LP-6 und LP-11 ersetzen |
 | LP-2 | umgesetzt am 23.12.2026 | P01, P02 und P06 sind Integrationstests und bestehen, ebenso Meilenstein 2 und 9. Zwei Fehler der Prototypen fielen dabei auf. Zwei unabhängige Gegenprüfungen fanden danach weitere Lücken, alle sind behoben oder unten einem Paket zugeordnet. B-13 kam aus LP-3 dazu |
 | LP-3 | umgesetzt am 24.12.2026 | P03, P04 und P10 sind Integrationstests und bestehen, ebenso alle Meilensteine. B-15 und B-16 kamen aus LP-6 dazu, B-29 zum größten Teil aus LP-10. Zwei unabhängige Gegenprüfungen fanden vier Fahrfehler, die auch auf `main` stecken (B-67 bis B-70). Alle Funde sind behoben oder unten einem Paket zugeordnet |
-| LP-4 | umgesetzt am 24.12.2026 | P11 und P15 sind Integrationstests und bestehen. Ein Start mit veralteter Prüfung wird abgelehnt, der Fortschritt einer zwölffachen Schleife steigt gleichmäßig. B-44 kam aus LP-7 dazu, die Sperre für gefährlichen G-Code aus LP-8. Dabei und bei drei unabhängigen Gegenprüfungen fielen 22 weitere Fehler auf, die auch auf `main` stecken (B-71 bis B-92). Zwei Runden mit je zwei Nachprüfern fanden in den Korrekturen noch Lücken und drei neue Fahrfehler, eine eigene Zufallsreihe am Ende noch einen. Alle Funde sind behoben oder unten einem Paket zugeordnet. Die Sperre für gefährlichen G-Code (B-73) hat nur eigene Tests, kein Unabhängiger hat sie angesehen |
+| LP-4 | umgesetzt am 24.12.2026 | P11 und P15 sind Integrationstests und bestehen. Ein Start mit veralteter Prüfung wird abgelehnt, der Fortschritt einer zwölffachen Schleife steigt gleichmäßig. B-44 kam aus LP-7 dazu, die Sperre für gefährlichen G-Code aus LP-8. Dabei und bei drei unabhängigen Gegenprüfungen fielen 23 weitere Fehler auf, die auch auf `main` stecken (B-71 bis B-93). Drei Runden mit je zwei Nachprüfern fanden in den Korrekturen noch Lücken und vier neue Fahrfehler, eine eigene Zufallsreihe einen weiteren. Alle Funde sind behoben oder unten einem Paket zugeordnet. Die Sperre für gefährlichen G-Code (B-73) hat nur eigene Tests, kein Unabhängiger hat sie angesehen |
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
@@ -1586,10 +1586,11 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-90 | S2 | Nach Not-Aus im Lauf und Ausschalten gilt ein Nullpunkt, den das Programm nie erreicht hat | D | LP-4 | `test_control_start.py` | behoben |
 | B-91 | S2 | LinuxCNC rundet jede Ecke, so weit es will, und die Vorschau zeigt sie scharf | E | LP-4 | `test_checked_path.py` | behoben |
 | B-92 | S2 | LinuxCNC lässt einen vollen Kreis nach einem Halbkreis je nach Rundung aus | E | LP-4 | `test_checked_path.py`, `test_arcs.py` | behoben (Start gesperrt) |
+| B-93 | **S1** | Mit `G41` oder `G42` lässt LinuxCNC volle Kreise aus, eine Helix wird zum Stich | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
 
-B-66 bis B-92 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 und LP-4 auf, B-67 bis
-B-70 und B-78 bis B-91 durch die unabhängige Gegenprüfung, B-92 durch zufällige Programme. Der
-Quelltext auf `main` hat dieselben Fehler.
+B-66 bis B-93 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 und LP-4 auf, B-67 bis
+B-70, B-78 bis B-91 und B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige Programme.
+Der Quelltext auf `main` hat dieselben Fehler.
 
 - **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
   die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs.
@@ -1656,6 +1657,11 @@ Quelltext auf `main` hat dieselben Fehler.
 - **B-92:** Eine Bohrung in Halbkreisen hinab und unten ein voller Kreis: In einem gedrehten
   Nullpunktsystem fehlte im Versuch einer von zwanzig dieser Kreise, ohne jede Meldung. Das
   nächste Werkzeug hätte dort volles Material vorgefunden.
+- **B-93:** Mit Radiuskorrektur setzt LinuxCNC den Anfang eines Bogens aus dem Weg davor und sein
+  Ende aus dem Bogen selbst zusammen. Weil das Programm gerundete Zahlen enthält, passen beide
+  nicht genau aufeinander. Von 360 schräg angefahrenen vollen Kreisen fehlten 164, und aus einer
+  Helix wurde ein Stich senkrecht nach unten. Endete ein Programm mit `%` statt mit `M2`, fehlten
+  außerdem die letzten Schnitte.
 
 ---
 

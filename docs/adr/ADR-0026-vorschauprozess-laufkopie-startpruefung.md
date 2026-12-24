@@ -3,8 +3,8 @@
 - Status: angenommen
 - Datum: 2026-12-24
 - Beziehungen: ergänzt ADR-0006 und ADR-0013, ändert ADR-0020 (die Arbeitskopie entfällt).
-  Behebt B-36, B-38, B-44, B-62, B-71 bis B-80, B-82, B-83 und B-86 bis B-89 und B-92, dazu
-  die Reste von B-11 und B-29
+  Behebt B-36, B-38, B-44, B-62, B-71 bis B-80, B-82, B-83, B-86 bis B-89, B-92 und B-93,
+  dazu die Reste von B-11 und B-29
 
 ## Kontext
 
@@ -53,10 +53,14 @@ Nullpunktsystem, dem Werkzeug in der Spindel und seiner Längenkorrektur. Ein Pr
 mit einem relativen Weg anfängt oder eine Achse nicht nennt, führe sonst woandershin. Die
 Werkzeuglängen kommen aus dem Speicher von LinuxCNC: `G10 L1` ändert sie dort, ohne dass die
 Tabelle des Service davon weiß. Die gemessene Lage taugt nicht, sie liegt an jeder
-wirklichen Achse ein paar Mikrometer daneben. Nullpunkt, Länge und modale G-Codes bekommt der
-Interpreter mit denselben Zeilen vorgegeben, mit denen der Maschinenprozess LinuxCNC vor dem
-Start abgleicht (ADR-0025). Was nur in der Parameterdatei steht, zählt nicht: Nach einem
-getippten `#5221=77` war X 87 geprüft und X 10 gefahren.
+wirklichen Achse ein paar Mikrometer daneben. Die Solllage zählt auf neun Stellen: Auf sechs
+gerundet fehlte in der Vorschau ein voller Kreis, mit dem ein Programm gleich nach dem Setzen des
+Nullpunkts begann, und die Überwachung hielt die Maschine an.
+
+Nullpunkt, Länge und modale G-Codes bekommt der Interpreter mit denselben Zeilen vorgegeben, mit
+denen der Maschinenprozess LinuxCNC vor dem Start abgleicht (ADR-0025). Was nur in der
+Parameterdatei steht, zählt nicht: Nach einem getippten `#5221=77` war X 87 geprüft und X 10
+gefahren.
 
 **Unterwegs erfährt der Interpreter, was im Betrieb LinuxCNC antwortet.** Nach einem
 Werkzeugwechsel und vor einem Spline fragt er, wo die Achsen stehen, beim Wechsel der
@@ -107,7 +111,7 @@ sonst erst ab dort, und jede Zeile, die es nennt, wäre eine andere.
 | `travel_exceeded`: Die Bahn verlässt den Verfahrweg einer Achse | Start gesperrt |
 | `tool_missing`: Ein Werkzeug steht nicht in der Tabelle, auch das schon eingesetzte | Start gesperrt |
 | `unsafe_code`: Das Programm schreibt Dateien oder führt Befehle aus | Start gesperrt |
-| `unsupported_code`: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines (`G5` bis `G5.3`), mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein Weg im selben Satz wie `M6` oder `M66`, ein berechneter Befehl wie `M#1`, kein Programmende | Start gesperrt |
+| `unsupported_code`: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines (`G5` bis `G5.3`), mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur | Start gesperrt |
 | `tool_length_zero`: LinuxCNC rechnet mit der Länge 0, weil sie in der Tabelle fehlt oder laut Steuerung kein Werkzeug steckt | bestätigen |
 | `tool_length_mismatch`: Ein Werkzeug arbeitet mit der Länge eines anderen, oder das `H` ist falsch | bestätigen |
 | `tool_table_changed`: Das Programm ändert Werkzeuglängen mit `G10 L1` | bestätigen |
@@ -148,7 +152,8 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
 - **Verlorene Wege.** LinuxCNC hält einen Weg im Vorschub zurück, bis der nächste kommt.
   Nach `M6`, `M66` und `G10 L0` fragt es die Maschine nach ihrer Lage und vergisst dabei,
   was noch wartet. Die Achse blieb bei `T5 M6 G1 Z-5` auf Z -30 stehen, und der nächste
-  Eilgang begann in dieser Tiefe (B-86). Solche Sätze sind gesperrt.
+  Eilgang begann in dieser Tiefe (B-86). Solche Sätze sind gesperrt. Endet einer mit einem
+  Eilgang, etwa `T5 M6 G81 …`, geht nichts verloren, und er bleibt erlaubt.
 - **Was LinuxCNC in das nächste Programm mitnimmt.** `M98` mit `L` zählt nach einem Stopp
   dort weiter, wo es war. Das nächste Programm hob Z viermal statt sechsmal an, und sein Eilgang
   fuhr 4 mm tiefer als geprüft (B-87). Punkte eines `G5.2` ohne `G5.3` gehen in dessen ersten Spline ein.
@@ -157,9 +162,11 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   anderen Verfahren als die Maschine. Sie sind gesperrt.
 - **Mehrere Umdrehungen in einem Bogen.** Mit `G64 P` ersetzt LinuxCNC kurze Bögen durch
   Geraden und sieht dabei nur die letzte Umdrehung. Aus drei Umdrehungen hinab wurde ein Stich
-  6 mm geradeaus nach unten (B-88). Gesperrt ist das nur, solange `G64 P` gilt und die letzte
-  Umdrehung keine ganze ist.
-- **Volle Kreise direkt nach einem Halbkreis.** Der Bahnplaner rechnet das Ende eines Halbkreises
+  6 mm geradeaus nach unten (B-88). Gesperrt ist das nur, wenn die letzte Umdrehung weniger als
+  die Toleranz von einer Geraden abweicht, so rechnet auch LinuxCNC. `M72` und das Ende eines
+  Unterprogramms mit `M73` holen eine frühere Toleranz zurück, und das Vorschaumodul meldet davon
+  nichts. Kommt so etwas vor, zählt deshalb die gröbste, die im Programm steht.
+- **Volle Kreise nach einem Halbkreis.** Der Bahnplaner rechnet das Ende eines Halbkreises
   bis zu 0,000006 mm daneben und beginnt dort den nächsten Bogen. Bei einem vollen Kreis fallen
   Anfang und Ende dann nicht mehr zusammen, und je nach letzter Ziffer fährt er nur das winzige
   Stück dazwischen (B-92). Von 2236 Kreisen in zufälligen Mustern fehlten 258.
@@ -167,7 +174,18 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   sperrt nur, was wirklich verloren gehen kann. Die übliche Bohrung (im Halbkreis an die Wand, ein
   voller Kreis, im Halbkreis zurück) bleibt frei, ebenso Halbkreise entlang einer Maschinenachse.
   Verglichen ist das mit dem Quelltext des Planers an 44 Millionen vollen Kreisen und mit den
-  2236 am echten LinuxCNC. Keiner fehlte ohne Meldung.
+  2236 am echten LinuxCNC. Keiner davon fehlte ohne Meldung.
+- **Volle Kreise mit Radiuskorrektur.** Bei `G41` und `G42` verschiebt LinuxCNC jeden Bogen um
+  den Halbmesser des Fräsers. Den Anfang nimmt es dabei aus dem Weg davor, das Ende aus dem Bogen
+  selbst. Weil die Zahlen im Programm gerundet sind, liegen beide eine Spur auseinander, und liegt
+  das Ende kurz hinter dem Anfang, bleibt vom vollen Kreis nichts übrig. Aus einer Helix wird ein
+  Stich senkrecht nach unten (B-93). Von 360 schräg angefahrenen Kreisen fehlten 164. Die Vorschau
+  rechnet mit demselben Interpreter und lässt sie ebenso aus, ein Vergleich der beiden hilft hier
+  also nicht. Der Vorschauprozess zählt deshalb mit: Verlangt der Text einen vollen Kreis, muss
+  der Interpreter auch einen melden.
+- **Ein Ende mitten in der Radiuskorrektur.** Auch dafür hält LinuxCNC Wege zurück, bis der
+  nächste kommt. `G40` und `M2` geben sie frei, ein `%` nicht: Die letzten Schnitte fehlten, und
+  das Programm hieß „fertig". Gesperrt ist nur dieser Fall.
 - **Namen von Unterprogrammen.** Erlaubt sind Buchstaben, Ziffern, Punkt, Strich und
   Unterstrich. Damit gibt es auch keine Unterprogramme in anderen Dateien: Sie gehörten
   nicht zur Laufkopie. Dieselbe Regel gilt für MDI.
