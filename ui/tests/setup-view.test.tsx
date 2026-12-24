@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
@@ -44,6 +44,30 @@ describe('SetupView keyboard jog', () => {
       ['jog.start', { axis: 'x', direction: 'plus', velocity_mm_min: 500 }],
       ['jog.stop', { axis: 'x' }],
     ]);
+  });
+
+  it('hält an, wenn dieselbe Taste beim Loslassen anders heißt', () => {
+    // SAFETY: NumLock macht aus „Pfeil rechts“ auf dem Ziffernblock beim Loslassen eine „6“.
+    const sendCommand = vi.fn<CommandSender>().mockImplementation(acceptedCommand);
+    render(<SetupView availability={available} sendCommand={sendCommand} status={baseStatus} />);
+
+    fireEvent.keyDown(window, { code: 'Numpad6', key: 'ArrowRight' });
+    fireEvent.keyUp(window, { code: 'Numpad6', key: '6' });
+
+    expect(sendCommand.mock.calls.at(-1)).toEqual(['jog.stop', { axis: 'x' }]);
+  });
+
+  it('hält beim Loslassen auch an, wenn inzwischen ein Dialog offen ist', () => {
+    const sendCommand = vi.fn<CommandSender>().mockImplementation(acceptedCommand);
+    render(<SetupView availability={available} sendCommand={sendCommand} status={baseStatus} />);
+
+    fireEvent.keyDown(window, { code: 'ArrowRight', key: 'ArrowRight' });
+    const [zero] = screen.getAllByRole('button', { name: /null/i });
+    fireEvent.click(zero!);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.keyUp(window, { code: 'ArrowRight', key: 'ArrowRight' });
+
+    expect(sendCommand.mock.calls.at(-1)).toEqual(['jog.stop', { axis: 'x' }]);
   });
 
   it('sagt, warum ohne Referenz noch nichts fährt', () => {

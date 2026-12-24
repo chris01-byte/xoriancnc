@@ -355,9 +355,10 @@ export const de = {
   toolChange: {
     title: 'Werkzeugwechsel',
     instruction: 'Bitte Werkzeug T{tool} einsetzen.',
+    emptySpindle: 'Bitte die Spindel leeren.',
     continue: 'Werkzeug eingesetzt — fortsetzen',
+    continueEmpty: 'Spindel ist leer — fortsetzen',
     stop: 'Programm stoppen',
-    keyboardHint: 'Enter: Werkzeugwechsel fortsetzen',
   },
   diagnostics: {
     title: 'Diagnose',

@@ -24,6 +24,20 @@ function press(answer: (action: string) => Promise<CommandResponse>) {
   return { calls: sendCommand.mock.calls, unmount: rendered.unmount };
 }
 
+function hidePage() {
+  const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  state.mockRestore();
+}
+
+/** Der Browser meldet das Kontextmenü, bevor er es öffnet. */
+function openMenu(target: HTMLElement, pointerType: string): Event {
+  const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'pointerType', { value: pointerType });
+  fireEvent(target, event);
+  return event;
+}
+
 const accept = () => Promise.resolve(acceptedResponse('test'));
 const wait = (milliseconds: number) =>
   act(async () => {
@@ -78,12 +92,43 @@ describe('gehaltener Jog', () => {
     expect(screen.getByRole('button')).toHaveTextContent('steht');
   });
 
-  it('hält an, wenn das Fenster den Fokus verliert', () => {
+  // SAFETY: Jedes dieser Ereignisse kann das einzige sein, das vom Loslassen übrig bleibt.
+  it.each<[string, (button: HTMLElement) => void]>([
+    ['das Fenster den Fokus verliert', () => fireEvent.blur(window)],
+    ['die Seite verlassen wird', () => fireEvent(window, new Event('pagehide'))],
+    ['die Seite in den Hintergrund geht', hidePage],
+    ['der Browser die Berührung abbricht', (b) => fireEvent.pointerCancel(b, { pointerId: 1 })],
+    ['der Knopf den Zeiger verliert', (b) => fireEvent.lostPointerCapture(b, { pointerId: 1 })],
+    ['der Zeiger den Knopf verlässt', (b) => fireEvent.pointerLeave(b, { pointerId: 1 })],
+    ['ein Kontextmenü aufginge', (b) => openMenu(b, 'mouse')],
+    ['ein Kontextmenü über die Tastatur aufginge', (b) => openMenu(b, '')],
+    [
+      'nur noch die rechte Taste gedrückt ist',
+      (b) => fireEvent.pointerMove(b, { buttons: 2, pointerId: 1 }),
+    ],
+  ])('hält an, wenn %s', async (_name, happens) => {
     const { calls } = press(accept);
 
-    fireEvent.blur(window);
+    happens(screen.getByRole('button'));
+    await wait(1000);
 
     expect(calls).toEqual([start, stop]);
+  });
+
+  it('fährt beim langen Drücken auf dem Touchscreen weiter, ohne dass ein Menü aufgeht', () => {
+    const { calls } = press(accept);
+
+    const menu = openMenu(screen.getByRole('button'), 'touch');
+    fireEvent.pointerMove(screen.getByRole('button'), { buttons: 1, pointerId: 1 });
+
+    expect(menu.defaultPrevented).toBe(true);
+    expect(calls).toEqual([start]);
+  });
+
+  it('lässt das Kontextmenü in Ruhe, solange nichts fährt', () => {
+    render(<Harness sendCommand={vi.fn<CommandSender>()} />);
+
+    expect(openMenu(screen.getByRole('button'), 'mouse').defaultPrevented).toBe(false);
   });
 
   it('hält an, wenn die Ansicht verschwindet', async () => {

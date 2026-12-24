@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { axes, wcsValues, type ApiEvent, type Axis, type StatusData } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
@@ -333,6 +333,8 @@ function useKeyboardJog({
   start,
   stop,
 }: KeyboardJogOptions): void {
+  const heldKeys = useRef(new Map<string, Axis>());
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const binding = keyBindings[event.key];
@@ -346,16 +348,19 @@ function useKeyboardJog({
       if (event.shiftKey) {
         if (canStep) increment(binding.axis, binding.direction);
       } else if (canJog) {
+        heldKeys.current.set(event.code, binding.axis);
         start(binding.axis, binding.direction, jogVelocityMmMin);
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      const binding = keyBindings[event.key];
-      if (binding === undefined) {
+      // SAFETY: NumLock renames a held key of the number pad, its place stays the same.
+      const axis = heldKeys.current.get(event.code) ?? keyBindings[event.key]?.axis;
+      if (axis === undefined) {
         return;
       }
+      heldKeys.current.delete(event.code);
       // SAFETY: Release must stop an already held jog even if focus changed in the meantime.
-      stop(binding.axis);
+      stop(axis);
       if (dialogOpen || isEditableTarget(event.target)) {
         return;
       }

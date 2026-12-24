@@ -26,9 +26,7 @@ kontinuierlichen Jog sofort.
 
 ## Werkzeugwechsel
 
-Ist der modale Dialog **Werkzeugwechsel** geöffnet, quittiert die Eingabetaste
-**Enter** den sichtbaren Button „Werkzeug eingesetzt — fortsetzen". Das
-Kürzel sendet wie der Button `event.ack` für genau die angezeigte Ereignis-ID;
-der Service entscheidet weiterhin über die Zulässigkeit. Für
-„Programm stoppen" gibt es bewusst kein Tastenkürzel, damit der sichere
-Abbruch nicht versehentlich ausgelöst wird.
+Der Dialog **Werkzeugwechsel** hat bewusst kein Tastenkürzel. Nach dem Bestätigen
+laufen Spindel und Achsen an, das darf keine versehentlich gedrückte Taste auslösen.
+Er übernimmt beim Öffnen den Fokus. Eine gehaltene Eingabetaste löst in keinem Dialog
+einen weiteren Knopf aus.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ApiEvent, ToolEntry } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
@@ -11,13 +11,31 @@ interface ToolChangeDialogProps {
   sendCommand: CommandSender;
 }
 
-/** Zeigt einen vom Service erneut lieferbaren, quittierbaren M6-Werkzeugwechsel. */
+/** Ein verlangtes Werkzeug. Ohne `details` soll die Spindel leer werden (T0). */
+interface RequestedTool {
+  details: ToolEntry | null;
+  tool: number;
+}
+
+/**
+ * Zeigt einen vom Service erneut lieferbaren, quittierbaren M6-Werkzeugwechsel.
+ *
+ * SAFETY: No key confirms it. Enter used to do so everywhere on the page, even on „Programm
+ * stoppen“ (B-16), and axes and spindle started while a hand was at the tool.
+ */
 export function ToolChangeDialog({ events, onDismiss, sendCommand }: ToolChangeDialogProps) {
   const event = events.find(
     (candidate) => candidate.name === 'tool_change_request' && candidate.requires_ack,
   );
   const tool = event === undefined ? null : toolFromEvent(event);
+  const eventId = event?.event_id;
   const [submitting, setSubmitting] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // Sonst bekäme noch der zuletzt benutzte Knopf der Ansicht darunter die Tasten.
+    dialogRef.current?.focus();
+  }, [eventId]);
 
   const acknowledge = useCallback(async () => {
     if (event === undefined || tool === null || submitting) return;
@@ -50,25 +68,6 @@ export function ToolChangeDialog({ events, onDismiss, sendCommand }: ToolChangeD
     }
   }, [event, onDismiss, sendCommand, submitting]);
 
-  useEffect(() => {
-    if (event === undefined || tool === null) return undefined;
-    const onKeyDown = (keyboardEvent: KeyboardEvent) => {
-      const target = keyboardEvent.target;
-      if (
-        keyboardEvent.key !== 'Enter' ||
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLSelectElement ||
-        target instanceof HTMLTextAreaElement
-      ) {
-        return;
-      }
-      keyboardEvent.preventDefault();
-      void acknowledge();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [acknowledge, event, tool]);
-
   if (event === undefined || tool === null) {
     return null;
   }
@@ -78,28 +77,35 @@ export function ToolChangeDialog({ events, onDismiss, sendCommand }: ToolChangeD
       aria-label={de.toolChange.title}
       aria-modal="true"
       className="dialog-backdrop"
+      ref={dialogRef}
       role="dialog"
+      tabIndex={-1}
     >
       <section className="confirm-dialog tool-change-dialog">
         <h2>{de.toolChange.title}</h2>
-        <p>{interpolate(de.toolChange.instruction, { tool: tool.tool })}</p>
-        <dl className="tool-change-dialog__facts">
-          <div>
-            <dt>{de.tools.type}</dt>
-            <dd>{de.tools.types[tool.type]}</dd>
-          </div>
-          <div>
-            <dt>{de.tools.comment}</dt>
-            <dd>{tool.comment || de.common.unknown}</dd>
-          </div>
-        </dl>
-        <p className="tool-change-dialog__hint">{de.toolChange.keyboardHint}</p>
+        {tool.details === null ? (
+          <p>{de.toolChange.emptySpindle}</p>
+        ) : (
+          <>
+            <p>{interpolate(de.toolChange.instruction, { tool: tool.tool })}</p>
+            <dl className="tool-change-dialog__facts">
+              <div>
+                <dt>{de.tools.type}</dt>
+                <dd>{de.tools.types[tool.details.type]}</dd>
+              </div>
+              <div>
+                <dt>{de.tools.comment}</dt>
+                <dd>{tool.details.comment || de.common.unknown}</dd>
+              </div>
+            </dl>
+          </>
+        )}
         <div className="confirm-dialog__actions">
           <TouchButton disabled={submitting} onClick={() => void stopProgram()} tone="danger">
             {de.toolChange.stop}
           </TouchButton>
           <TouchButton disabled={submitting} onClick={() => void acknowledge()} tone="primary">
-            {de.toolChange.continue}
+            {tool.details === null ? de.toolChange.continueEmpty : de.toolChange.continue}
           </TouchButton>
         </div>
       </section>
@@ -107,8 +113,11 @@ export function ToolChangeDialog({ events, onDismiss, sendCommand }: ToolChangeD
   );
 }
 
-function toolFromEvent(event: ApiEvent): ToolEntry | null {
+function toolFromEvent(event: ApiEvent): RequestedTool | null {
   const value = event.data;
+  if (value?.tool === 0) {
+    return { details: null, tool: 0 };
+  }
   if (
     value === undefined ||
     !Number.isInteger(value.tool) ||
@@ -120,7 +129,7 @@ function toolFromEvent(event: ApiEvent): ToolEntry | null {
   ) {
     return null;
   }
-  return {
+  const details: ToolEntry = {
     tool: value.tool as number,
     pocket: value.pocket as number,
     type: value.type,
@@ -128,6 +137,7 @@ function toolFromEvent(event: ApiEvent): ToolEntry | null {
     diameter_mm: value.diameter_mm as number,
     comment: value.comment,
   };
+  return { details, tool: details.tool };
 }
 
 function isToolType(value: unknown): value is keyof typeof de.tools.types {

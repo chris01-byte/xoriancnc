@@ -15,6 +15,7 @@ export interface JogPointerHandlers {
   onPointerCancel: PointerEventHandler<HTMLButtonElement>;
   onPointerDown: PointerEventHandler<HTMLButtonElement>;
   onPointerLeave: PointerEventHandler<HTMLButtonElement>;
+  onPointerMove: PointerEventHandler<HTMLButtonElement>;
   onPointerUp: PointerEventHandler<HTMLButtonElement>;
 }
 
@@ -31,6 +32,7 @@ export interface ContinuousJogController {
 
 // Die Frist im Maschinenprozess beträgt 0,5 s. Zwei Erneuerungen dürfen also ausbleiben.
 const renewalIntervalMs = 150;
+const primaryButton = 1;
 
 /**
  * Bedienseite des Totmanns: Solange der Knopf gehalten wird, erneuert die Oberfläche den Jog.
@@ -39,6 +41,7 @@ const renewalIntervalMs = 150;
  */
 export function useContinuousJog(sendCommand: CommandSender): ContinuousJogController {
   const activeJogs = useRef(new Map<Axis, ReturnType<typeof setInterval>>());
+  const heldPointers = useRef(new Map<Axis, number>());
   const [activeAxes, setActiveAxes] = useState<ReadonlySet<Axis>>(() => new Set());
 
   const publishActiveAxes = useCallback(() => {
@@ -112,10 +115,25 @@ export function useContinuousJog(sendCommand: CommandSender): ContinuousJogContr
       }
     };
 
+    // SAFETY: An open context menu swallows the release of the button or key. The axis would go on
+    // to the end of its travel with nothing pressed.
+    const stopBeforeMenu = (event: MouseEvent) => {
+      if (activeJogs.current.size === 0) {
+        return;
+      }
+      event.preventDefault();
+      // Langes Halten auf dem Touchscreen meldet dasselbe Ereignis, und dort ist es gewollt.
+      if ((event as Partial<PointerEvent>).pointerType !== 'touch') {
+        stopAll();
+      }
+    };
+
     window.addEventListener('blur', stopAll);
     window.addEventListener('pagehide', stopAll);
+    window.addEventListener('contextmenu', stopBeforeMenu, true);
     document.addEventListener('visibilitychange', stopWhenHidden);
     return () => {
+      window.removeEventListener('contextmenu', stopBeforeMenu, true);
       window.removeEventListener('blur', stopAll);
       window.removeEventListener('pagehide', stopAll);
       document.removeEventListener('visibilitychange', stopWhenHidden);
@@ -133,6 +151,7 @@ export function useContinuousJog(sendCommand: CommandSender): ContinuousJogContr
         ) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
+        heldPointers.current.delete(axis);
         stop(axis);
       };
 
@@ -144,7 +163,15 @@ export function useContinuousJog(sendCommand: CommandSender): ContinuousJogContr
           if (typeof event.currentTarget.setPointerCapture === 'function') {
             event.currentTarget.setPointerCapture(event.pointerId);
           }
+          heldPointers.current.set(axis, event.pointerId);
           start(axis, direction, velocityMmMin);
+        },
+        onPointerMove: (event) => {
+          // SAFETY: While another mouse button is held, letting go of this one reports only a move.
+          const held = heldPointers.current.get(axis) === event.pointerId;
+          if (held && (event.buttons & primaryButton) === 0) {
+            stopFromPointer(event);
+          }
         },
         onPointerUp: stopFromPointer,
         onPointerCancel: stopFromPointer,
