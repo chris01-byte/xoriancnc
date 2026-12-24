@@ -373,7 +373,10 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
             event = await _wait_for_event(
                 websocket, "control_failed", timeout_seconds=2.0, state=state
             )
-            assert event["message"] == "milltask hat sich beendet."
+            # Stirbt milltask, während es den Status schreibt, bleibt dessen Sperre gesetzt. Dann
+            # hängt der Maschinenprozess daran, und der Service bemerkt die Stille.
+            cause = event["message"]
+            assert cause in {"milltask hat sich beendet.", "Die Steuerung antwortet nicht."}
             assert interrupted["data"]["outcome"] == "failed"  # type: ignore[index]
             while _control(state) != "failed":
                 await _receive_status(websocket, state)
@@ -383,7 +386,7 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
             assert health.status == 503
             # Der Editor prüft die Syntax auch ohne Steuerung.
             assert (await session.get(preview)).status == 200
-            assert (await health.json())["cause"] == "milltask hat sich beendet."
+            assert (await health.json())["cause"] == cause
             for action in ("program.stop", "machine.disable"):
                 rejected = await _send(websocket, state, action, action, {})
                 assert rejected["reason"] == "control_failed"

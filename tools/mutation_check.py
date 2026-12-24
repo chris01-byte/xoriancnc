@@ -1113,6 +1113,24 @@ FAULTS: tuple[Mutation, ...] = (
         "        if self._is_usable(self.path):\n            pass\n",
     ),
     Mutation(
+        "Was das alte LinuxCNC beim Ende schreibt, gilt für den neuen Service",
+        PARAMETERS,
+        'Path(tempfile.mkdtemp(prefix="run-", dir=self._directory))',
+        "self._directory",
+    ),
+    Mutation(
+        "Eine hängende Platte hält auch die gültige Kopie im Speicher auf",
+        PARAMETERS,
+        "                self._content = content\n",
+        "                self._content = content\n                self._save()\n",
+    ),
+    Mutation(
+        "Nach einem Stromausfall gilt noch der alte Nullpunkt",
+        PARAMETERS,
+        "        sync_directory(path.parent)\n",
+        "        pass\n",
+    ),
+    Mutation(
         "Ein nie erreichtes G92 kommt auf die Platte",
         PARAMETERS,
         "            content = self._corrected(self.path.read_bytes())\n",
@@ -1387,8 +1405,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "G43 mit einem Werkzeug ohne Länge gilt als G49",
         RECORDER,
-        'any(offset) or block is None or not block.has("g", 49.0)',
-        "any(offset)",
+        'block is not None and block.has("g", 43.0, 43.1, 43.2)',
+        "False",
+    ),
+    Mutation(
+        "Stellt ein Unterprogramm G49 wieder her, heißt es „mit G43“",
+        RECORDER,
+        'block is not None and block.has("g", 43.0, 43.1, 43.2)',
+        'block is None or not block.has("g", 49.0)',
     ),
     Mutation(
         "Ein Bogen zählt nur bis zu seinem Ende",
@@ -1475,6 +1499,30 @@ FAULTS: tuple[Mutation, ...] = (
         "",
     ),
     Mutation(
+        "Der Bahnanfang ist auf sechs Stellen gerundet",
+        INTERPRETER,
+        'f"{axis}{value:.9f}"',
+        'f"{axis}{value:.6f}"',
+    ),
+    Mutation(
+        "Auch ein ausgeblendetes M98 mit L sperrt",
+        PROGRAM_TEXT,
+        ' and not line.startswith(b"/")',
+        "",
+    ),
+    Mutation(
+        "Hinter dem letzten % zählt noch jede Zeile",
+        PROGRAM_TEXT,
+        "                break  # Weiter liest LinuxCNC nicht.\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Ein berechnetes G64 oder G41 fällt nicht auf",
+        RECORDER,
+        'block.has("dlpq")',
+        'block.has("l")',
+    ),
+    Mutation(
         "Nach M66 fällt ein berechneter Parameter nicht auf",
         PROGRAM_TEXT,
         "            if measures and _READ_BY_NUMBER.search(line) is not None:\n",
@@ -1513,8 +1561,86 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Volle Umdrehungen, die LinuxCNC auslässt, fallen nicht auf",
         RECORDER,
-        '            self._refuse("several_turns")\n',
-        "            pass\n",
+        '                self._refuse("several_turns")\n',
+        "                pass\n",
+    ),
+    Mutation(
+        "Mehrere Umdrehungen sperren auch, wenn LinuxCNC sie fährt",
+        RECORDER,
+        "radius * (1 - math.cos(last_turn / 2)) < self._straightens_below_mm",
+        "self._straightens_below_mm",
+    ),
+    Mutation(
+        "Ganze Umdrehungen gelten als letzte Umdrehung ohne Länge",
+        RECORDER,
+        "                last_turn += TURN\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "M72 holt eine Bahntoleranz zurück, von der niemand weiß",
+        RECORDER,
+        "self._straightens_below_mm = self._restored_mm = text.coarsest_restored_mm",
+        "self._straightens_below_mm = self._restored_mm = 0.0",
+    ),
+    Mutation(
+        "Eine Bahntoleranz in Zoll kommt in Millimetern zurück",
+        PROGRAM_TEXT,
+        "coarsest * (25.4 if in_inches else 1.0)",
+        "coarsest",
+    ),
+    Mutation(
+        "Eine berechnete Bahntoleranz gilt als keine",
+        PROGRAM_TEXT,
+        "math.inf if value is None else value",
+        "value or 0.0",
+    ),
+    Mutation(
+        "Bei G64 P Q zählt für Bögen das P",
+        PROGRAM_TEXT,
+        'for letter in "qp":',
+        'for letter in "pq":',
+    ),
+    Mutation(
+        "Eine Bahntoleranz unter 0,005 gilt als keine",
+        PROGRAM_TEXT,
+        ' if letter in b"gmtl" else float(number)',
+        "",
+    ),
+    Mutation(
+        "Mit Radiuskorrektur verschwindet ein voller Kreis unbemerkt",
+        RECORDER,
+        "            if self._circles_seen[line] < wanted:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Von zwei Kreisen derselben Zeile genügt einer",
+        RECORDER,
+        "            if self._circles_seen[line] < wanted:\n",
+        "            if not self._circles_seen[line]:\n",
+    ),
+    Mutation(
+        "Endet ein Programm mitten in der Radiuskorrektur, fehlt der Schluss",
+        RECORDER,
+        "        if self._view.is_compensating:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Nach einem Unterprogramm sieht niemand nach dem Kreis",
+        PROGRAM_TEXT,
+        "before = is_arc or _CONTROL.match(line) is not None",
+        "before = is_arc",
+    ),
+    Mutation(
+        "Eine berechnete Nummer versteckt die Radiuskorrektur",
+        PROGRAM_TEXT,
+        r're.compile(rb"g(?:0*4[12](?!\d)|\D)")',
+        r're.compile(rb"g0*4[12](?!\d)")',
+    ),
+    Mutation(
+        "Hinter dem letzten % steht noch eine Marke",
+        PROGRAM_TEXT,
+        ' and not line.startswith(b"%")',
+        "",
     ),
     Mutation(
         "Ein Kreis, den LinuxCNC auslassen kann, startet trotzdem",
@@ -1531,8 +1657,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass ein Bogen ungenau endet, bleibt ohne Folgen",
         ARCS,
-        "            or gap_mm >= _ROUNDING_MM + 2 * miss\n",
-        "            or True\n",
+        "            driven = certain or onwards\n",
+        "            driven = True\n",
+    ),
+    Mutation(
+        "Ein voller Kreis, der ein wenig weiter außen endet, gilt als Bogen",
+        RECORDER,
+        "aside = abs(reach[0] * leave[1] - reach[1] * leave[0]) / max(radius, _NOWHERE_MM)",
+        "aside = math.dist(reach, leave)",
+    ),
+    Mutation(
+        "Ein voller Kreis, der eine Spur daneben beginnt, gilt als sicher",
+        ARCS,
+        "aside > max(_NOWHERE_MM, 2 * miss)",
+        "aside > 2 * miss",
+    ),
+    Mutation(
+        "Ein Weg, den LinuxCNC weglässt, gilt als Gerade",
+        ARCS,
+        "max(map(abs, distance)) >= _DROPPED_MM",
+        "True",
     ),
     Mutation(
         "Ein Kreis gegen die Fahrtrichtung geht unbemerkt verloren",
@@ -1543,14 +1687,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Kreis nach zwei Halbkreisen geht unbemerkt verloren",
         ARCS,
-        "(closed and self._beyond and _dot",
-        "(closed and _dot",
+        "onwards = self._beyond and _dot(",
+        "onwards = _dot(",
     ),
     Mutation(
         "Der zweite von zwei Kreisen geht unbemerkt verloren",
         ARCS,
-        "        if closed and miss <= _HARMLESS:\n",
-        "        if closed:\n            miss = 0.0\n",
+        "        if same_place and miss <= _HARMLESS:\n",
+        "        if same_place:\n            miss = 0.0\n",
     ),
     Mutation(
         "Nach sehr vielen Kreisen fällt die letzte Stelle nicht auf",
@@ -1597,13 +1741,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch nach einer Geraden gilt das Ende als ungenau",
         ARCS,
-        ('        """Eine Gerade endet genau dort, wo sie soll."""\n        self._miss_mm = 0.0\n'),
-        '        """Eine Gerade endet genau dort, wo sie soll."""\n',
+        "max(map(abs, distance)) >= _DROPPED_MM:\n            self._miss_mm = 0.0\n",
+        "max(map(abs, distance)) >= _DROPPED_MM:\n            pass\n",
     ),
     Mutation(
         "Eine flache Spirale gilt als Halbkreis",
         ARCS,
-        "is_half = math.cos(turned) < 0 and ",
+        "is_half = not returns and ",
         "is_half = ",
     ),
     Mutation(
@@ -1790,8 +1934,22 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Service erfährt vorausgelesene Versätze statt der geltenden",
         OPERATIONS,
-        '            "offsets": self._offsets.as_document(),\n',
+        '            "offsets": offsets.as_document(),\n',
         '            "offsets": Offsets.of(self._driver.stat).as_document(),\n',
+    ),
+    Mutation(
+        "Nach einem Abbruch zeigt der Bildschirm Versätze, die nicht gelten",
+        OPERATIONS,
+        "readings.machine_document(self._driver.linuxcnc, self._driver.stat, offsets)",
+        "readings.machine_document(\n"
+        "                self._driver.linuxcnc, self._driver.stat, Offsets.of(self._driver.stat)\n"
+        "            )",
+    ),
+    Mutation(
+        "Nach jedem Not-Aus steht da, dass das Aufräumen scheiterte",
+        OPERATIONS,
+        "        if self._driver.powered:\n            # Ausgeschaltet kann es nicht gelingen.",
+        "        if True:\n            # Ausgeschaltet kann es nicht gelingen.",
     ),
     Mutation(
         "Nach dem Einschalten bleibt der Interpreter, wo er war",
@@ -1989,14 +2147,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Vorschub im Satz des Werkzeugwechsels fällt nicht auf",
         RECORDER,
-        "        if self._tool_changed_in == self._sequence:\n",
-        "        if False:\n",
+        "        self._asks_after = self._sequence\n        self._position_asked = True\n",
+        "        self._position_asked = True\n",
     ),
     Mutation(
         "Eine Bewegung im Satz von M66 fällt nicht auf",
         RECORDER,
-        '            if block.has("xyz") or block.has("g", 28.0, 30.0):\n',
-        "            if False:\n",
+        "            self._asks_after = self._sequence\n            if not (",
+        "            if not (",
+    ),
+    Mutation(
+        "Auch ein Eilgang im Satz des Werkzeugwechsels sperrt",
+        RECORDER,
+        " and moves and moves[-1][1] is not None:",
+        " and moves:",
+    ),
+    Mutation(
+        "Nach einem winzigen Weg fehlt der Kreis im Bild",
+        RECORDER,
+        "self._tip = end  # Von dort geht es weiter",
+        "pass  # Von dort geht es weiter",
     ),
     Mutation(
         "Ein Programm ohne Vorschub besteht die Startprüfung",
@@ -2013,7 +2183,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Zollprogramm steht nach dem Wechsel woanders",
         RECORDER,
-        "1 / _MM if (self._view.in_inches if named is None else named == 20) else 1.0",
+        "_MM if (self._view.in_inches if named is None else named == 20) else 1.0",
         "1.0",
     ),
     Mutation(
@@ -2160,6 +2330,18 @@ FAULTS: tuple[Mutation, ...] = (
         PREVIEWS,
         '            if not rendering.waiting and rendering.purposes == {"library"}:\n',
         "            if False:\n",
+    ),
+    Mutation(
+        "Ein Ergebnis verschwindet, bevor es jemand gelesen hat",
+        PREVIEWS,
+        " and rendering.finished_at < read_by_now",
+        "",
+    ),
+    Mutation(
+        "Ein zweiter Abbruch räumt den Ordner unter dem Schreibenden weg",
+        PREVIEWS,
+        "            while not writing.done():\n",
+        "            if not writing.done():\n",
     ),
     Mutation(
         "Eine Vorschau überlebt den Service, für den sie rechnet",
