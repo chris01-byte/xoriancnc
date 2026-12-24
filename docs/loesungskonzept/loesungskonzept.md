@@ -1135,6 +1135,9 @@ Hinweise aus LP-3 für die nächsten Pakete:
 - LP-6: Der Werkzeugwechsel hängt schon an den HAL-Pins, jede Anforderung hat eine Nummer, und
   eine Bestätigung gilt nur für einen Wechsel. Der Dialog hat kein Tastenkürzel mehr (B-16).
   Es fehlen `TOOL_CHANGE_QUILL_UP` und `tool_change.confirm`.
+- LP-10: LinuxCNC arbeitet mit einer Kopie der Nullpunkte im Speicher, der Service sichert
+  sie laufend (`core/parameter_file.py`). Ein gesetzter Nullpunkt gilt damit sofort in der
+  Vorschau und übersteht einen Absturz. Es fehlen Verlauf, Rücknahme und Rückfrage.
 - LP-10: `G10 L1` ändert die Werkzeuglänge in LinuxCNC, die Oberfläche zeigt weiter die alte.
   Das Zurücklesen der Tabelle muss auch das bemerken.
 - LP-11: Ein Ablauf im Maschinenprozess ist ein Generator in `operations.py`. Scheitert
@@ -1447,7 +1450,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-26 | S2 | Mesa-HAL nicht ladbar, Pinmodell passt nicht zu den Karten | K | LP-9 | P13 | erprobt |
 | B-27 | S2 | Kommandos werden angenommen und wirken nicht | D | LP-3 | P04 | behoben |
 | B-28 | S2 | Not-Aus im Programm wird als „Programm abgeschlossen“ gemeldet | D | LP-3 | P04 | behoben |
-| B-29 | S2 | Zuletzt gesetzter Nullpunkt fehlt in Vorschau und nach Absturz | E, H | LP-4, LP-10 | P09 | teilweise |
+| B-29 | S2 | Zuletzt gesetzter Nullpunkt fehlt in Vorschau und nach Absturz | E, H | LP-3, LP-10 | P09 | behoben, Rückfrage mit LP-10 |
 | B-30 | S2 | Profilwechsel leert Nullpunkte und Werkzeugtabelle | H | LP-10 | – | Entwurf |
 | B-31 | S2 | Geänderte Profildatei wirkt nach dem ersten Start nicht | H | LP-10 | – | Entwurf |
 | B-32 | S2 | Antasten liefert praktisch nie ein Ergebnis | I | LP-11 | P07 | erprobt |

@@ -246,7 +246,8 @@ def test_the_preview_gets_the_current_context_without_double_offsets(
     context = runtime.preview_context()
 
     assert context.active_wcs == "g55"
-    assert context.parameter_file == tmp_path / "runtime" / "xoriancnc.var"
+    # Dieselbe Datei, die auch LinuxCNC benutzt.
+    assert context.parameter_file == runtime._parameters.path
     assert context.wcs_offset_mm == (0.0, 0.0, 0.0)
     assert context.tool_length_offset_mm == (0.0, 0.0, 0.0)
     assert len(context.tool_table) == 1

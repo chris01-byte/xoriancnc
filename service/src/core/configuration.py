@@ -19,9 +19,9 @@ from core.tool_table import ToolTableSnapshot
 # denn das Startskript trennt dort Programm und Argumente.
 MACHINE_PROCESS_LAUNCHER = "machine-process"
 
-# Vom Laufordner <Laufzeitordner>/run/<Start>/ aus gesehen: Nullpunkte überdauern den Lauf.
 PARAMETER_FILE_NAME = "xoriancnc.var"
-_PARAMETER_FILE = f"../../{PARAMETER_FILE_NAME}"
+# Ein Verweis im Laufordner. Wohin er zeigt, bestimmt ``core.parameter_file``.
+PARAMETER_DIRECTORY = "parameters"
 
 
 @dataclass(frozen=True)
@@ -154,7 +154,7 @@ def _render_ini(profile: MachineProfile, *, simulator: bool = True) -> str:
         "CYCLE_TIME = 0.010",
         "",
         "[RS274NGC]",
-        f"PARAMETER_FILE = {_PARAMETER_FILE}",
+        f"PARAMETER_FILE = {PARAMETER_DIRECTORY}/{PARAMETER_FILE_NAME}",
         "",
         "[EMCMOT]",
         "EMCMOT = motmod",

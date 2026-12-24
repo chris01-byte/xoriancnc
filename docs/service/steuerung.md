@@ -12,9 +12,9 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Steuerung ausgefallen | Ursache steht darunter, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren, **Nullpunkte prüfen** |
 | Verbindung unterbrochen | Netz oder Browser fehlen, oder der Service ist beendet. Nur im zweiten Fall hält die Maschine von selbst an, sonst läuft ein Programm weiter | Soll sie stehen: **Not-Aus** |
 
-Die Nullpunkte gehören dazu, weil LinuxCNC eine Änderung erst mit dem nächsten Befehl
-oder beim geordneten Ende auf die Platte schreibt. Nach einem Ausfall kann deshalb der
-zuletzt gesetzte fehlen, ohne Meldung (B-29, kommt mit LP-10).
+Die Nullpunkte gehören dazu: Fällt der Strom des Rechners in dem Augenblick aus, in dem
+sie gesetzt werden, können die letzten 0,3 s fehlen, ohne Meldung. Die Rückfrage danach
+kommt mit LP-10.
 
 Von allein startet nichts neu. Stopp und Ausschalten bleiben auch nach einem
 Ausfall anklickbar. Der Service antwortet dann aber ehrlich, dass sie die
@@ -93,7 +93,8 @@ Alles zu einem Start liegt in seinem Laufordner
 `~/.xoriancnc/runtime/<Profil>/run/<Zeitpunkt in UTC>/`: INI, HAL,
 Werkzeugtabelle und `linuxcnc.log`. Laufordner verschwinden nach 30 Tagen, die
 letzten fünf bleiben immer. Die Nullpunkte liegen darüber in `xoriancnc.var` und
-gelten für alle Läufe.
+gelten für alle Läufe. LinuxCNC arbeitet mit einer Kopie im Speicher, die der Service
+laufend dorthin sichert.
 
 ## Protokoll
 
@@ -155,6 +156,9 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   Bestätigung deshalb, sobald LinuxCNC sie genommen hat.
 - **Nach 25 ungelesenen Meldungen wartet `milltask` auf den Leser.** Ein Kommando in dem
   Augenblick bliebe hängen. Jeder Takt holt deshalb zuerst alle Meldungen ab.
+- **`milltask` wartet bei jedem Schreiben der Parameterdatei auf die Platte.** Sie liegt
+  deshalb im Speicher, siehe `core/parameter_file.py`. Steht im Protokoll „Lebenszeichen …
+  ausgeblieben, davon … in LinuxCNC", hat etwas anderes es aufgehalten.
 - **Ein Fehler im Programm schaltet die Spindel nicht aus**, ein Ende nur mit `%` auch
   nicht (B-70).
 

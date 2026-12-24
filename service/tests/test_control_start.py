@@ -5,12 +5,14 @@ Aus den Prototypen P01 und P06.
 
 from __future__ import annotations
 
+import subprocess
 import time
 from pathlib import Path
 
 import pytest
 
 from core.errors import SimulatorStartupError
+from core.preview import LinuxCncPreviewInterpreter, PreviewService
 from core.simulator import linuxcnc_available
 from tests.hal.rig import Rig, kill_everything, leftovers
 
@@ -59,6 +61,35 @@ def test_starts_after_everything_was_killed(
         assert rig.runtime.position()["x"] == 0.0
         rig.make_ready()
     crashed.runtime.stop()
+
+
+def test_a_zero_point_needs_no_disk_and_survives_a_crash(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """LinuxCNC wartet bei jedem Schreiben auf die Platte. Stockte sie, schaltete die Kette ab."""
+    with Rig(repository_root, tmp_path) as rig:
+        rig.make_ready()
+        rig.move("G53 G0 X30")
+        rig.accept("wcs.zero_axis", axis="x")
+
+        folder = str(rig.ini.parent / "parameters")
+        kind = subprocess.run(["stat", "-f", "-c", "%T", folder], capture_output=True, text=True)
+        assert kind.stdout.strip() == "tmpfs"
+        # Die Vorschau liest dieselbe Datei und kennt den Nullpunkt deshalb sofort (B-29).
+        program = tmp_path / "part.ngc"
+        program.write_text("G1 X10 F600\nM2\n", encoding="utf-8")
+        shown = PreviewService(LinuxCncPreviewInterpreter()).generate(
+            "part.ngc", program, context=rig.runtime.preview_context()
+        )
+        assert shown["bounds"]["max"][0] == pytest.approx(40.0)  # type: ignore[index]
+
+        time.sleep(0.5)
+        kill_everything(rig)
+        rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 1.0)
+
+    with Rig(repository_root, tmp_path) as rig:
+        position = rig.machine["position"]
+        assert position["machine"]["x"] - position["work"]["x"] == pytest.approx(30.0)  # type: ignore[index]
 
 
 def test_linuxcnc_ends_even_without_its_start_script(repository_root: Path, tmp_path: Path) -> None:

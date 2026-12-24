@@ -18,6 +18,7 @@ from typing import cast
 
 from config.profile import MachineProfile, ProbeProfile
 from core.configuration import (
+    PARAMETER_DIRECTORY,
     PARAMETER_FILE_NAME,
     GeneratedSimulatorConfiguration,
     default_runtime_directory,
@@ -44,6 +45,7 @@ from core.modbus import (
     simulated_source,
 )
 from core.operation_log import record
+from core.parameter_file import ParameterFile
 from core.preview import PreviewContext
 from core.state_machine import AXES, Activity, AxisName, ControlState, MachineState, ProgramState
 from core.tool_table import ToolTableSnapshot, ToolTableStore
@@ -90,6 +92,7 @@ class SimulatorRuntime:
             raise ValueError(message)
         self._profile = profile
         self._runtime_directory = runtime_directory or default_runtime_directory(profile)
+        self._parameters = ParameterFile(self._runtime_directory / PARAMETER_FILE_NAME)
         self._executable = executable
         self._halcmd_executable = halcmd_executable
         self._tool_table_snapshot = (
@@ -155,8 +158,10 @@ class SimulatorRuntime:
             raise SimulatorRuntimeError(message)
         try:
             _require_linuxcnc_module()
+            generated = self._generated or self.generate()
+            self._parameters.open(generated.runtime_directory / PARAMETER_DIRECTORY)
             self._control = Control(
-                (self._generated or self.generate()).ini_path,
+                generated.ini_path,
                 executable=self._executable,
                 startup_timeout_seconds=self._startup_timeout_seconds,
             )
@@ -176,6 +181,7 @@ class SimulatorRuntime:
             if self._control is not None:
                 # Erst wenn vom gescheiterten Lauf nichts mehr übrig ist, darf ein neuer beginnen.
                 self._control.stop()
+            self._parameters.close()
             if isinstance(error, SimulatorRuntimeError):
                 raise
             raise SimulatorStartupError(f"LinuxCNC ist nicht erreichbar: {error}") from error
@@ -189,6 +195,7 @@ class SimulatorRuntime:
             # SAFETY: Stops all motion and switches off before LinuxCNC ends. Nothing that can
             # wait, like the telemetry below, may come first.
             self._control.stop()
+        self._parameters.close()
         if self._telemetry_poller is not None:
             self._telemetry_poller.stop()
 
@@ -424,7 +431,7 @@ class SimulatorRuntime:
             return self._start_context
         return PreviewContext(
             active_wcs=str(machine["active_wcs"]),
-            parameter_file=self._runtime_directory / PARAMETER_FILE_NAME,
+            parameter_file=self._parameters.path,
             wcs_offset_mm=(0.0, 0.0, 0.0),
             tool_length_offset_mm=(0.0, 0.0, 0.0),
             tool_table=self._tool_table_snapshot.as_preview_tool_table(),
