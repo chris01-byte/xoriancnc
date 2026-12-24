@@ -51,4 +51,6 @@ einer Maschine: Konfiguration (Assistent) vor allem anderen.
   die noch von vorher gedrückt ist.
 - Große Listen und Bahnen dürfen die Seite nie anhalten, sonst hängt auch
   „Stopp": Gezeichnet wird nur, was sichtbar ist oder sich geändert hat.
+- Über „Stopp" steht nichts, was erscheint, verschwindet oder seine Größe ändert. Der Knopf
+  liegt während eines Laufs immer an derselben Stelle.
 - UI-Texte gemäß Glossar, zentral in `ui/src/i18n/de.ts`.

@@ -20,6 +20,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
 | Entwurf                  | `draft`             | Gespeicherter, noch nicht aktivierter Profil-Zwischenstand. |
 | Eilgang                  | `rapid`             | Positionierbewegung ohne Zerspanung (G0). |
+| Fahrbereich              | `axis_range`        | Wie weit ein Programm jede Achse bewegt, in Maschinenkoordinaten. Er muss im Verfahrweg liegen. |
 | Einzelsatz               | `single_block`      | Programm satzweise abarbeiten. |
 | Endschalter              | `limit_switch`      | Hardware-Schalter am Achsende. |
 | Ereignis                 | `event`             | Asynchrone, quittierbare Meldung des Service. |
@@ -49,6 +50,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Motorstrom                | `current_a`         | Vom Umrichter gemessener Motorstrom in A. |
 | Nullpunkt                | `origin` / `zero`   | Werkstücknullpunkt eines WCS. |
 | Not-Aus                  | `estop`             | Hardware-Notabschaltung; UI spiegelt nur den Zustand. |
+| Original                 | `source`            | Gespeichertes Programm, aus dem eine Laufkopie entstand. Es darf sich danach ändern. |
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
 | Programm                 | `program`           | G-Code-Datei. |
 | Probelauf                | `dry_run`, `z_locked` | Bewusst gewählter Programmlauf mit festgehaltener Z-Achse und gesperrter Spindel. Bis LP-12 gesperrt. |
@@ -70,6 +72,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Startprüfung             | `program_check`     | Prüfung der Laufkopie gegen Verfahrweg, Werkzeuge und Nullpunkt. Ohne gültige Prüfung kein Start (ADR-0026). |
 | Status-Stream            | `status stream`     | Zyklischer Zustands-Push des Service (ADR-0002). |
 | Totmann                  | `deadman`           | Hält einen gehaltenen Jog an, wenn die Oberfläche ihn 0,5 s lang nicht erneuert (ADR-0025). |
+| Verfahrweg               | `travel`            | Erlaubter Bereich einer Achse laut Maschinenprofil. |
 | Vorschub                 | `feed`              | Bearbeitungsgeschwindigkeit (G1/G2/G3). |
 | Vorschau                 | `preview`           | Serverseitig berechnete Bahngeometrie (ADR-0006). |
 | WCS (Nullpunktsystem)    | `wcs`               | Werkstück-Koordinatensystem (G54–G59). |
@@ -77,7 +80,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Werkzeugart              | `tool_type`         | Geschlossener technischer Typ eines Werkzeugs. |
 | Werkzeugtabelle          | `tool_table`        | Persistenter, vom Service verantworteter Satz von Werkzeugen und Taschen. |
 | Werkzeugwechsel          | `tool_change`       | Angehaltener M6-Ablauf bis zur ausdrücklichen Quittierung. |
-| Werkzeuglängenkorrektur  | `tool_length_offset`| Kompensation der Werkzeuglänge (G43). |
+| Werkzeuglängenkorrektur, kurz Längenkorrektur | `tool_length_offset` | Kompensation der Werkzeuglänge (G43). |
 | Werkzeugwechsler (ATC)   | `atc`               | Automatischer Werkzeugwechsler; Magazinplätze in der Werkzeugtabelle. |
 | Zustandsmaschine         | `state machine`     | Verbindliche Zulässigkeitsprüfung im Service. |
 

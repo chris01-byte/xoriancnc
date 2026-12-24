@@ -436,7 +436,7 @@ die Oberfläche zeigt dann „Original geändert, geladene Fassung von 14:02“.
 |---|---|
 | Bahn liegt mit dem geltenden Nullpunkt im Verfahrweg, je Achse mit Zahlen | Start gesperrt |
 | Alle Werkzeuge stehen in der Tabelle | Start gesperrt |
-| Benutztes Werkzeug hat die Länge 0 | Warnung mit Bestätigung |
+| LinuxCNC rechnet mit der Werkzeuglänge 0 oder mit der des vorigen Werkzeugs | Warnung mit Bestätigung |
 | Programm enthält Befehle, die Dateien schreiben | Start gesperrt |
 | Vorschau war nicht möglich | Start nur mit ausdrücklicher Bestätigung |
 | Es gilt ein anderes Nullpunktsystem als zuletzt, etwa nach `M2` (B-75) | Warnung mit Bestätigung |
@@ -1043,7 +1043,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-1 Testfundament und CI | mittel | B-58, B-59, B-60, B-61 |
 | LP-2 Maschinenprozess und Freigabekette | **groß** | B-09, B-13, B-23, B-24, B-50, B-55 |
 | LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
-| LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-77, Teile von B-11 und B-29 |
+| LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-80, Teile von B-11 und B-29 |
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65 |
@@ -1164,8 +1164,13 @@ Hinweise aus LP-4 für die nächsten Pakete:
 - LP-5: Fortschritt und Restzeit stehen im Status und sind `null`, wenn sie unbekannt sind.
 - LP-6: Werkzeugwechsel zählen nicht zur Restzeit. Der Dialog kann sie aus der
   Werkzeugliste der Startprüfung ankündigen.
-- LP-7: Der Startdialog verdeckt den Stopp-Knopf noch wie jeder Dialog. Die Zeilenanzeige
-  zeichnet schon nur den sichtbaren Teil.
+- LP-7: Der Startdialog verdeckt den Stopp-Knopf noch wie jeder Dialog, schließt sich aber,
+  sobald ein Programm läuft. Mit der Tabulatortaste erreicht man die Knöpfe dahinter.
+- LP-7: In „Ausführen" steht „Stopp" jetzt ganz oben und bewegt sich nicht mehr. Bei 1280×800
+  ist er ohne Scrollen zu sehen, bei 1024×600 nicht: Positionsanzeige und Navigation nehmen
+  zu viel Höhe, und bei 1280 px verdeckt die Navigation die Umschalter der Positionsanzeige.
+- LP-7: Der Editor hält die Seite bei 100 000 Zeilen 1 s beim Öffnen und 0,2 bis 0,5 s je Taste
+  an. Steht „Stopp" in jeder Ansicht, braucht er eine Größengrenze oder einen eigenen Aufbau.
 - LP-8: Gefährlicher G-Code wird beim Prüfen, in der Vorschau und in MDI gesperrt
   (`core/unsafe_code.py`), hochladen lässt er sich noch. Befehle in Namen von
   Unterprogrammen (B-73) waren im Konzept nicht vorgesehen.
@@ -1177,7 +1182,9 @@ Hinweise aus LP-4 für die nächsten Pakete:
   Bestätigung, eigene Antastabläufe brauchen sie nicht.
 - LP-12: `program.start` hat schon die Laufart `z_locked`. Es fehlt nur, dass der Service
   sie annimmt.
-- LP-14: „Prüfen" im Editor speichert nicht mehr. Die Rückfrage vor dem Überschreiben fehlt.
+- LP-14: „Prüfen" im Editor speichert nicht mehr, und vor dem Überschreiben einer fremden
+  Änderung kommt eine Rückfrage. Es fehlen die Rückfrage beim Hochladen und der Schutz des
+  Entwurfs beim Wechsel der Ansicht.
 - LP-15: Fehlt dem Browser WebGL, sagt die Vorschau das. Auf dem Kiosk nachmessen.
 
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
@@ -1498,7 +1505,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | P12 | G-Code behoben, Profile mit LP-8 |
 | B-38 | S2 | Vorschau eines Endlosprogramms füllt den Speicher | B | LP-4 | P11 | behoben |
 | B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-14 | – | Entwurf |
-| B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | – | teilweise („Prüfen“ speichert nicht mehr) |
+| B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | `program-view.test.tsx` | teilweise (Hochladen und Ansichtswechsel fehlen) |
 | B-41 | S2 | Werkzeuglänge kann als 0 übernommen werden | H | LP-10 | – | Entwurf |
 | B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | Entwurf |
 | B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-7 | – | Entwurf |
@@ -1536,9 +1543,13 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-75 | **S1** | Zweiter Start in G55 fährt mit G54 | E | LP-4 | `test_program_start.py` | behoben (Warnung) |
 | B-76 | S2 | `G53 G0 Z0` scheitert bei jedem zehnten Nullpunkt mitten im Programm | E | LP-4 | `test_program_start.py` | behoben |
 | B-77 | S2 | Die 3D-Vorschau baut sich bei jeder Zeile neu auf und hält den Browser an | L | LP-4 | `preview-canvas.test.tsx` | behoben |
+| B-78 | S2 | Programmansicht zeigt nach einem Upload den alten Text, „Speichern“ vernichtet den neuen | L | LP-4 | `program-view.test.tsx` | behoben |
+| B-79 | S2 | Der Editor speichert einen Entwurf in ein anderes Programm | L | LP-4 | `program-view.test.tsx` | behoben |
+| B-80 | S2 | „Stopp“ springt genau beim Start bis zu 87 Pixel weit | L | LP-4 | `execute-view.test.tsx` | behoben |
 
-B-66 bis B-77 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 und LP-4 auf, B-67 bis
-B-70 durch die unabhängige Gegenprüfung. Der Quelltext auf `main` hat dieselben Fehler.
+B-66 bis B-80 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 und LP-4 auf, B-67 bis
+B-70 und B-78 bis B-80 durch die unabhängige Gegenprüfung. Der Quelltext auf `main` hat
+dieselben Fehler.
 
 - **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
   die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs.
@@ -1565,6 +1576,11 @@ B-70 durch die unabhängige Gegenprüfung. Der Quelltext auf `main` hat dieselbe
   Ergebnis in der 15. Stelle über der Grenze, blieb das Programm vor dem Werkzeugwechsel stehen.
 - **B-77:** Bei 20 000 Zeilen stand der Browser nach jeder Zeile 0,85 s, und mit ihm der
   Stopp-Knopf. Jetzt sind es zwei Bilder, auch bei 300 000 Zeilen.
+- **B-78:** Hervorgehoben war „G1 X90 (Tiefe 5)", gefahren wurde Tiefe 25. Wer den Text dann
+  ohne jede Änderung speicherte, überschrieb die neue Fassung mit der alten.
+- **B-79:** Es genügte, beim Bearbeiten ein anderes Programm in der Liste anzutippen.
+- **B-80:** Beim Start lud die Vorschau neu, und der Fortschritt erschien. Beides stand über
+  dem Knopf und änderte dabei seine Höhe.
 
 ---
 

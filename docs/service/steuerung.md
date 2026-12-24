@@ -91,6 +91,8 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Werkzeug T… steht nicht in der Werkzeugtabelle | Werkzeug eintragen, neu prüfen |
 | Diese Zeile ist gesperrt | Das Programm schreibt Dateien oder führt Befehle des Rechners aus. Zeile entfernen |
 | Werkzeug T… hat … die Länge 0 | Länge messen und eintragen. Bestätigen nur, wenn der Nullpunkt mit diesem Werkzeug gesetzt ist |
+| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. In MDI mit `M61 Q…` nennen, neu prüfen |
+| Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen. Im Programm fehlt ein `G43` |
 | Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück. Das richtige System wählen, neu prüfen |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #… | Sein Wert stammt von einer früheren Zeile. Besser im Programm setzen |
@@ -100,7 +102,7 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 **Die Prüfung sagt nichts über Spannmittel, Rohteil und Werkzeugdurchmesser.** Sie rechnet
 mit den Zahlen aus Tabelle und Nullpunkt. Sind die falsch, ist es auch ihr Ergebnis.
 
-Fortschritt und Restzeit kommen aus der Vorschau und lagen im Simulator höchstens 20 %
+Fortschritt und Restzeit kommen aus der Vorschau und lagen im Simulator höchstens 15 %
 daneben. Werkzeugwechsel zählen nicht mit. Ein endloses Programm hat keinen Fortschritt.
 
 ## Wenn die Steuerung nicht startet
@@ -187,6 +189,10 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **Der Interpreter schreibt die Parameterdatei schon beim Einlesen** und führt Namen von
   Unterprogrammen durch eine Shell (B-71, B-73). Er bekommt nur Kopien, und solche Namen
   sind gesperrt.
+- **Nach einem Werkzeugwechsel gilt die Länge des vorigen Werkzeugs weiter**, bis das
+  nächste `G43` kommt.
+- **Ein Programm, dessen erste Zeile länger als 252 Zeichen ist, öffnet LinuxCNC nicht.** Es
+  behält dann das vorige.
 - **`G43` mit einem Werkzeug der Länge 0 meldet LinuxCNC als `G49`.**
 - **Bögen prüft LinuxCNC nur an ihrem Ende.** Ragt einer über die Grenze, fährt es los und
   bricht dahinter ab (B-74).
