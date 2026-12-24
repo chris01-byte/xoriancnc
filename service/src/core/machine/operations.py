@@ -56,6 +56,8 @@ _HOLD_LEVEL_SECONDS = 0.02
 # So lange darf zwischen zwei Achsgruppen der Referenzfahrt alles stillstehen.
 _HOMING_PAUSE_SECONDS = 0.5
 _TOLERANCE_MM = 0.001
+# So weit darf eine Achse neben dem geprüften Bereich liegen, etwa durch Rundung im Bogen.
+_RANGE_MARGIN_MM = 0.1
 _TIDY_AGAIN_SECONDS = 5.0
 _ESTOP_ACTIVE = "Der Not-Aus steht noch an."
 
@@ -147,6 +149,7 @@ class Operations:
         self._tools_unsent = False
         self._program: _Program | None = None
         self._run: ProgramRun | None = None
+        self._checked_range: Mapping[str, Any] | None = None
         self._single_block = False
         self._revision = 0
         self._aligned = True
@@ -186,6 +189,7 @@ class Operations:
             self._run.observe(self._driver.now, readings.commanded_position(self._driver.stat))
             if self._driver.errors:
                 self._run.interrupt("failed")
+            self._watch_range()
         if confirmed is not None:
             command_id, taken = confirmed
             self._respond(command_id, None if taken else "not_executed")
@@ -198,6 +202,25 @@ class Operations:
             self._stop_by_itself(
                 f"Der Jog der Achse {disobedient.upper()} endet nicht, alles wird abgebrochen."
             )
+
+    def _watch_range(self) -> None:
+        """Beende das Programm, sobald eine Achse weiter fährt, als die Startprüfung sagte.
+
+        SAFETY: The last net. Whatever preview and check do not know about LinuxCNC, the axis stops
+        soon after leaving the range the operator has seen, at 3000 mm/min after about 10 mm.
+        """
+        wanted = self._checked_range
+        if self._run is None or self._run.outcome != "finished" or wanted is None:
+            return
+        position = readings.commanded_position(self._driver.stat)
+        for axis, place in zip(AXES, position, strict=True):
+            low, high = wanted["min"][axis], wanted["max"][axis]
+            if not low - _RANGE_MARGIN_MM <= place <= high + _RANGE_MARGIN_MM:
+                self._stop_by_itself(
+                    f"Achse {axis.upper()} verlässt den geprüften Bereich von {_mm(low)} bis "
+                    f"{_mm(high)} mm. Das Programm ist abgebrochen."
+                )
+                return
 
     def advance(self) -> None:
         """Führe den offenen Vorgang einen Schritt weiter oder beginne, was von selbst folgt."""
@@ -393,7 +416,7 @@ class Operations:
             case "program.load":
                 return self._load(params["name"], params["path"])
             case "program.start":
-                return self._start_program()
+                return self._start_program(params["checked_range"])
             case "program.pause":
                 return self._pause_program()
             case "program.resume":
@@ -627,7 +650,7 @@ class Operations:
         )
         self._program = _Program(name, path)
 
-    def _start_program(self) -> Steps:
+    def _start_program(self, checked_range: Mapping[str, Any] | None) -> Steps:
         driver, program = self._driver, self._program
         if program is None:
             raise OperationError("Es ist kein Programm geladen.", "program_not_loaded")
@@ -657,6 +680,7 @@ class Operations:
         yield from driver.switch_mode("auto")
         before = (program.state, program.line)
         self._run = ProgramRun()
+        self._checked_range = checked_range
         program.state, program.line = "active", None
         # Im Einzelsatz hält LinuxCNC vor der ersten Zeile an.
         linuxcnc = driver.linuxcnc
@@ -905,6 +929,10 @@ def _why_unusable(line: str) -> str | None:
         return "M99 gibt es nur im Programm."
     unsafe = first_unsafe_line(line)
     return f"Diese Zeile ist gesperrt. {unsafe[1]}" if unsafe is not None else None
+
+
+def _mm(value: float) -> str:
+    return f"{value:.2f}".replace(".", ",")
 
 
 def _signed(direction: str, value: float) -> float:

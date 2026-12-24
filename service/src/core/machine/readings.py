@@ -85,6 +85,7 @@ def machine_document(linuxcnc: ModuleType, stat: Any) -> dict[str, object]:
             "work": _by_axis(work_position(stat, machine)),
             "dtg": _by_axis(_coordinates(stat.dtg)),
         },
+        "commanded_position": _by_axis(commanded_position(stat)),
         # 0 gibt es nur, bevor der Interpreter bereit ist.
         "active_wcs": COORDINATE_SYSTEMS[max(0, stat.g5x_index - 1)],
         "origin": {

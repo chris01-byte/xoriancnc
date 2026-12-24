@@ -74,6 +74,7 @@ _PLACEHOLDER: Mapping[str, object] = {
 # Dasselbe für die Felder, die der Service nicht weitergibt.
 _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     **_PLACEHOLDER,
+    "commanded_position": _NOWHERE,
     "origin": {"position": _NOWHERE, "rotation_deg": 0.0, "g92_active": False},
     "tool_offset": _NOWHERE,
     "revision": 0,
@@ -473,7 +474,9 @@ class SimulatorRuntime:
             revision=cast(int, machine["revision"]),
             program_path=cast(str | None, cast(Mapping[str, object], machine["program"])["path"]),
             start=StartState(
-                position_mm=_vector(cast(Mapping[str, object], machine["position"])["machine"]),
+                # Von der Solllage aus rechnet auch LinuxCNC. Die gemessene liegt an jeder
+                # wirklichen Achse ein paar Mikrometer daneben.
+                position_mm=_vector(machine["commanded_position"]),
                 wcs=wcs,
                 tool=cast(int, cast(Mapping[str, object], machine["tool"])["number"]),
                 spindle=tools.spindle,

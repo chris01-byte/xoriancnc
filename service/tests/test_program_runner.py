@@ -310,10 +310,17 @@ def test_a_command_during_the_check_makes_it_worthless(shop: Shop) -> None:
 def test_a_checked_program_starts_with_the_revision_of_its_check(shop: Shop) -> None:
     shop.load()
     revision = shop.control.revision
+    checked = shop.check()
 
-    assert shop.start()["status"] == "accepted"
+    assert shop.run("program.start", start_params(checked))["status"] == "accepted"
 
-    assert shop.control.requests[-1] == ("program.start", {"revision": revision})
+    name, order = shop.control.requests[-1]
+    assert (name, order["revision"]) == ("program.start", revision)
+    # SAFETY: Verlässt eine Achse diesen Bereich, hält der Maschinenprozess an.
+    assert order["checked_range"] == {
+        "min": {"x": 0.0, "y": 0.0, "z": -10.0},
+        "max": {"x": 10.0, "y": 10.0, "z": 0.0},
+    }
 
 
 @pytest.mark.parametrize(
@@ -540,6 +547,23 @@ def test_a_new_run_starts_from_zero(running: Shop) -> None:
     assert running.start()["status"] == "accepted"
 
     assert running.program["progress"] == 0.0
+
+
+def test_the_last_run_never_speaks_for_the_next_one(running: Shop) -> None:
+    """Die Maschine fährt schon, die Antwort auf den Start ist noch unterwegs."""
+    running.control.program.update(line=4, travelled_mm=200.0)
+    assert running.program["path_index"] == 19
+    running.control.activity, running.control.program["state"] = "idle", "finished"
+    running.service.drain_events()
+
+    running.control.program.update(state="active", line=1, travelled_mm=3.0)
+    program = running.program
+
+    assert (program["progress"], program["path_index"], program["remaining_seconds"]) == (
+        None,
+        None,
+        None,
+    )
 
 
 # ---- Vorschau ------------------------------------------------------------------------------------

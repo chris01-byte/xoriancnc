@@ -5,15 +5,16 @@ Reine Rechnung. Woher Vorschau und Zustand kommen, weiß ``core.program_runner``
 
 from __future__ import annotations
 
+import re
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Final, Literal
 
 from config.profile import AxisProfile
 from core.configuration import LIMIT_MARGIN_MM
-from core.preview.job import Extent, PreviewError, Seconds, Summary
+from core.preview.job import Extent, ParameterUse, PreviewError, Seconds, Summary, UsedTool
 from core.state_machine import AXES, AxisName
 from core.tool_data import ToolData
 
@@ -21,11 +22,13 @@ FindingCode = Literal[
     "travel_exceeded",
     "tool_missing",
     "unsafe_code",
+    "unsupported_code",
     "tool_length_zero",
     "tool_length_mismatch",
     "tool_table_changed",
     "wcs_changed",
     "probing",
+    "tapping",
     "unset_parameter",
     "preview_failed",
 ]
@@ -38,10 +41,28 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "tool_table_changed",
         "wcs_changed",
         "probing",
+        "tapping",
         "unset_parameter",
         "preview_failed",
     }
 )
+# Damit steht nicht fest, wohin die Achsen wirklich fahren.
+_RANGE_UNKNOWN: Final[frozenset[FindingCode]] = frozenset(
+    {"tool_table_changed", "probing", "tapping", "unset_parameter", "preview_failed"}
+)
+_UNSUPPORTED: Final[Mapping[str, str]] = {
+    "tool_number": (
+        "M61 nennt ein anderes Werkzeug, ohne es zu wechseln. Im Programm ist das gesperrt, weil "
+        "seine Länge dann ungeprüft bleibt. Als MDI-Zeile ist es möglich."
+    ),
+    "repeat": (
+        "M99 lässt das Programm von vorn beginnen, ohne Ende. Geprüft ist nur der erste Durchlauf."
+    ),
+    "user_code": "Eigene Befehle M100 bis M199 gibt es an dieser Maschine nicht.",
+    "tool_change": "Hier steht M6, aber bis dahin kein T. Welches Werkzeug kommt, ist offen.",
+}
+# Ergebnisse von G38 und M66. In der Vorschau steht dort das Ende des Suchwegs.
+_MEASURED: Final = re.compile(r"#50(?:6\d|70)")
 _NO_LENGTH: Final = "Werkzeug T{tool} hat in der Werkzeugtabelle die Länge 0."
 # LinuxCNC rechnet beim Umrechnen in Zoll und zurück auf weniger genau.
 _ROUNDING_MM: Final = 1e-6
@@ -127,6 +148,16 @@ class ProgramCheck:
             None,
         )
 
+    @property
+    def checked_range(self) -> dict[str, dict[str, float]] | None:
+        """Nenne den Bereich, den die Achsen nicht verlassen, ``None``, wenn er nicht feststeht."""
+        if self.extents is None or any(f.code in _RANGE_UNKNOWN for f in self.findings):
+            return None
+        return {
+            "min": {axis: e.min_mm for axis, e in zip(AXES, self.extents, strict=True)},
+            "max": {axis: e.max_mm for axis, e in zip(AXES, self.extents, strict=True)},
+        }
+
     def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``program.schema.json``."""
         return {
@@ -168,16 +199,13 @@ def find_problems(
         findings.append(Finding("unsafe_code", f"Diese Zeile ist gesperrt. {reason}", line))
     elif isinstance(preview, PreviewError):
         findings.append(_without_preview(preview))
+        findings.extend(_missing(preview.missing_tools))
     else:
+        if preview.unsupported is not None:
+            text = _UNSUPPORTED[preview.unsupported.kind]
+            findings.append(Finding("unsupported_code", text, preview.unsupported.line))
         findings.extend(_travel(preview.extents, axes))
-        findings.extend(
-            Finding(
-                "tool_missing",
-                f"Werkzeug T{number} steht nicht in der Werkzeugtabelle.",
-                line,
-            )
-            for number, line in _missing_tools(preview, tools).items()
-        )
+        findings.extend(_missing(_missing_tools(preview, tools)))
         findings.extend(_lengths(preview, tools))
         if preview.tool_table_line is not None:
             findings.append(
@@ -197,16 +225,17 @@ def find_problems(
                     preview.probing_line,
                 )
             )
-        if preview.unset_parameter is not None:
-            name, line = preview.unset_parameter.name, preview.unset_parameter.line
+        if preview.tapping_line is not None:
             findings.append(
                 Finding(
-                    "unset_parameter",
-                    f"Das Programm benutzt den Parameter {name}, setzt ihn aber nicht selbst. "
-                    "Geprüft ist die Bahn für den Wert 0.",
-                    line,
+                    "tapping",
+                    "Gewindebohren (G33.1): Beim Umkehren läuft die Spindel nach. Die Achse fährt "
+                    "deshalb etwas tiefer als programmiert.",
+                    preview.tapping_line,
                 )
             )
+        if preview.unset_parameter is not None:
+            findings.append(_unset(preview.unset_parameter))
     if last_wcs is not None and last_wcs != wcs:
         findings.append(
             Finding(
@@ -216,6 +245,28 @@ def find_problems(
             )
         )
     return tuple(sorted(findings, key=lambda finding: not finding.blocks))
+
+
+def _unset(use: ParameterUse) -> Finding:
+    if use.name is None:
+        message = (
+            "Ab hier hängt das Programm von Werten ab, die ein früheres Programm oder eine "
+            "MDI-Zeile hinterlassen hat. Geprüft ist es für den Wert 0."
+        )
+    elif _MEASURED.fullmatch(use.name):
+        message = f"Das Programm benutzt den Messwert {use.name}. Den gibt es erst im Lauf."
+    else:
+        message = (
+            f"Das Programm benutzt den Parameter {use.name}, setzt ihn aber nicht selbst. "
+            "Geprüft ist die Bahn für den Wert 0."
+        )
+    return Finding("unset_parameter", message, use.line)
+
+
+def _missing(tools: Iterable[UsedTool]) -> Iterator[Finding]:
+    for tool in tools:
+        text = f"Werkzeug T{tool.number} steht nicht in der Werkzeugtabelle."
+        yield Finding("tool_missing", text, tool.line)
 
 
 def _without_preview(error: PreviewError) -> Finding:
@@ -231,12 +282,14 @@ def _travel(
     margin = LIMIT_MARGIN_MM + _ROUNDING_MM
     for axis, extent in zip(AXES, extents, strict=True):
         low, high = axes[axis].travel_min_mm, axes[axis].travel_max_mm
+        # Ohne Zeile ist es die Startlage. Sie kann eine Spur jenseits der Grenze liegen, und das
+        # Programm ändert daran nichts.
         ends = (
             (extent.max_mm, extent.max_line, extent.max_mm > high + margin),
             (extent.min_mm, extent.min_line, extent.min_mm < low - margin),
         )
         for reached, line, outside in ends:
-            if outside:
+            if outside and line is not None:
                 yield Finding(
                     "travel_exceeded",
                     f"Achse {axis.upper()} fährt bis {_number(reached)} mm. Erlaubt sind "
@@ -245,17 +298,18 @@ def _travel(
                 )
 
 
-def _missing_tools(preview: Summary, tools: Mapping[int, ToolData]) -> dict[int, int]:
+def _missing_tools(preview: Summary, tools: Mapping[int, ToolData]) -> tuple[UsedTool, ...]:
     """Nenne jedes Werkzeug ohne Eintrag in der Tabelle mit seiner ersten Zeile.
 
     SAFETY: The interpreter only misses what the program asks for. The tool that is already in the
     spindle may be missing as well. LinuxCNC then calculates with length 0.
     """
-    missing: dict[int, int] = {}
+    missing: dict[int, UsedTool] = {}
     for tool in (*preview.missing_tools, *preview.tools):
+        first = missing.get(tool.number, tool)
         if tool.number not in tools:
-            missing[tool.number] = min(tool.line, missing.get(tool.number, tool.line))
-    return missing
+            missing[tool.number] = tool if tool.line < first.line else first
+    return tuple(missing.values())
 
 
 def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Finding]:

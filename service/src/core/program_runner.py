@@ -232,7 +232,11 @@ class ProgramRunner:
         open_finding = checked.check.unconfirmed(cast(list[str], params["confirmed"]))
         if open_finding is not None:
             raise CommandRejectedError("confirmation_required", open_finding.text)
-        await self._send("program.start", {"revision": checked.check.revision}, sent_at)
+        order = {
+            "revision": checked.check.revision,
+            "checked_range": checked.check.checked_range,
+        }
+        await self._send("program.start", order, sent_at)
         self._checks.clear()
         self._machine.remember_wcs(checked.check.origin.wcs)
         if self._shown_jobs - {checked.job.key}:
@@ -320,7 +324,7 @@ class ProgramRunner:
         program = cast(Mapping[str, object], machine["program"])
         active = program["state"] == "active"
         run = self._run
-        if run is not None and run.tracker is not None and active:
+        if run is not None and run.tracker is not None and active and self._running:
             run.tracker.follow(
                 cast(int | None, program["line"]), cast(float, program["travelled_mm"])
             )
@@ -364,6 +368,8 @@ class ProgramRunner:
         if copy is None or program["path"] != str(copy.path):
             return {**_line_and_state(program), **_NOTHING_LOADED}
         run, state = self._run, program["state"]
+        if state == "active" and not self._running:
+            run = None  # Er läuft schon, nur die Antwort auf den Start steht noch aus.
         index = progress = remaining = None
         if state == "finished":
             progress = 1.0

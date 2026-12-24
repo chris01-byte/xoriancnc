@@ -145,6 +145,7 @@ def status(activity: str) -> dict[str, object]:
             "position": {"machine": nowhere, "work": nowhere, "dtg": nowhere},
             "active_wcs": "g54",
             "origin": {"position": nowhere, "rotation_deg": 0.0, "g92_active": False},
+            "commanded_position": nowhere,
             "tool_offset": nowhere,
             "revision": 0,
             "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},

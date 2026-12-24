@@ -1,8 +1,7 @@
 """Schätzt, wie lange LinuxCNC für die Bahn braucht.
 
 Gerechnet wird wie in seinem Bahnplaner, nur gröber: Er fährt über flache Ecken hinweg und bremst
-vor scharfen. Je Achse gelten Geschwindigkeit und Beschleunigung des Profils. An sechs echten
-Läufen lag die Gesamtdauer höchstens 12 % daneben, die Restzeit unterwegs höchstens 15 %.
+vor scharfen. Je Achse gelten Geschwindigkeit und Beschleunigung des Profils.
 """
 
 from __future__ import annotations
@@ -37,6 +36,9 @@ class Move:
     """Wie die Maschine in diese Bewegung hineinfährt."""
     charge: Callable[[float], None]
     """Nimmt die Dauer in Sekunden entgegen."""
+    overlaps: bool = False
+    """Bremsen und Anfahren überlappen sich mit einer Nachbarin. Der Bahnplaner hält dafür die
+    Hälfte der Beschleunigung zurück."""
 
 
 class Stopwatch:
@@ -54,8 +56,10 @@ class Stopwatch:
             previous = self._chain[-1].last_direction
             cosine = sum(a * b for a, b in zip(previous, move.first_direction, strict=True))
             if cosine < (_STRAIGHT_ON if move.corner == "exact" else _FLAT_CORNER):
+                self._chain[-1].overlaps |= move.corner == "free"
+                move.overlaps = move.corner == "free"
                 self.stand()
-                self._overlaps = move.corner == "free"
+                self._overlaps = move.overlaps
         self._chain.append(move)
 
     def stand(self) -> None:
@@ -64,6 +68,9 @@ class Stopwatch:
         if not chain:
             self._overlaps = False
             return
+        for move in chain:
+            if move.overlaps:
+                move.acceleration_mm_s2 /= 2
         speeds = _corner_speeds(chain)
         for index, move in enumerate(chain):
             entry, leave, acceleration = speeds[index], speeds[index + 1], move.acceleration_mm_s2

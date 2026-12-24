@@ -40,10 +40,32 @@ class PreviewError(RuntimeError):
         *,
         line: int | None = None,
         reason: PreviewErrorReason = "program_invalid",
+        missing_tools: tuple[UsedTool, ...] = (),
     ) -> None:
         super().__init__(message)
         self.line = line
         self.reason: PreviewErrorReason = reason
+        self.missing_tools = missing_tools
+        """Was bis dahin schon feststand."""
+
+    def as_document(self) -> dict[str, object]:
+        """Schreibe ihn für den Service."""
+        return {
+            "message": str(self),
+            "line": self.line,
+            "reason": self.reason,
+            "missing_tools": [asdict(tool) for tool in self.missing_tools],
+        }
+
+    @classmethod
+    def from_document(cls, document: dict[str, object]) -> PreviewError:
+        """Lies, was :meth:`as_document` geschrieben hat."""
+        return cls(
+            str(document["message"]),
+            line=document["line"],  # type: ignore[arg-type]
+            reason=document["reason"],  # type: ignore[arg-type]
+            missing_tools=_used_tools(document["missing_tools"]),
+        )
 
 
 @dataclass(frozen=True)
@@ -188,9 +210,18 @@ class Seconds:
 
 @dataclass(frozen=True)
 class ParameterUse:
-    """Eine Stelle, an der das Programm einen Parameter liest."""
+    """Eine Stelle, an der das Programm von einem Wert abhängt, den es nicht selbst setzt."""
 
-    name: str
+    name: str | None
+    """``None``: Welcher Parameter es ist, steht nicht fest, nur dass die Bahn sich ändert."""
+    line: int
+
+
+@dataclass(frozen=True)
+class Unsupported:
+    """Ein Befehl, den es an dieser Maschine nicht gibt oder der die Bahn unprüfbar macht."""
+
+    kind: Literal["tool_number", "repeat", "user_code", "tool_change"]
     line: int
 
 
@@ -207,6 +238,8 @@ class Summary:
     """Damit fährt das Programm bei eingeschalteter Längenkorrektur (G43), und die ist 0."""
     wrong_lengths: tuple[WrongLength, ...] = ()
     probing_line: int | None = None
+    tapping_line: int | None = None
+    unsupported: Unsupported | None = None
     tool_table_line: int | None = None
     """Hier ändert das Programm Werkzeuglängen. Die Vorschau erfährt nicht, auf welchen Wert."""
     unset_parameter: ParameterUse | None = None
@@ -231,6 +264,12 @@ class Summary:
                 for wrong in document["wrong_lengths"]  # type: ignore[attr-defined]
             ),
             probing_line=document["probing_line"],  # type: ignore[arg-type]
+            tapping_line=document["tapping_line"],  # type: ignore[arg-type]
+            unsupported=(
+                Unsupported(**document["unsupported"])  # type: ignore[arg-type]
+                if document["unsupported"]
+                else None
+            ),
             tool_table_line=document["tool_table_line"],  # type: ignore[arg-type]
             unset_parameter=(
                 ParameterUse(**document["unset_parameter"])  # type: ignore[arg-type]

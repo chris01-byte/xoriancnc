@@ -137,7 +137,8 @@ def _stat(**overrides: object) -> SimpleNamespace:
     names = (
         "actual_position", "current_line", "dtg", "exec_state", "feedrate", "g5x_index",
         "g5x_offset", "g92_offset", "gcodes", "homed", "inpos", "interp_state", "joint",
-        "joints", "mcodes", "motion_line", "motion_mode", "queue", "rapidrate", "rotation_xy",
+        "joints", "mcodes", "motion_line", "motion_mode", "position", "queue", "rapidrate",
+        "rotation_xy",
         "settings", "spindle", "task_mode", "task_paused", "task_state", "tool_in_spindle",
         "tool_offset",
     )  # fmt: skip

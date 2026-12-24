@@ -150,6 +150,18 @@ def test_a_different_way_is_unknown_and_not_a_wrong_number() -> None:
     assert tracker.progress is not None
 
 
+def test_a_way_longer_than_the_path_is_no_progress() -> None:
+    """Die Zeile stimmt, die Fahrt nicht. Der Status nannte weiter Pfad und Anteil."""
+    tracker = RouteTracker(_route((3, 20.0, 2.0), (4, 10.0, 1.0)))
+    for travelled in range(0, 40, 2):
+        tracker.follow(3, float(travelled))
+    assert tracker.index == 0, "eine Spur mehr ist noch kein Zeichen"
+
+    for travelled in range(40, 60, 2):
+        tracker.follow(3, float(travelled))
+    assert (tracker.index, tracker.progress) == (None, None)
+
+
 def test_a_line_far_ahead_is_not_believed() -> None:
     """Sonst spränge der Fortschritt wegen eines einzigen Ausreißers ans Ende."""
     tracker = RouteTracker(LOOP)
@@ -222,8 +234,10 @@ def test_flat_corners_cost_nothing_and_sharp_ones_a_stop() -> None:
         straight + 0.25
     )
     assert _seconds((100.0, 0, "exact"), (100.0, 30, "exact")) == pytest.approx(straight + 0.25)
-    # G64 ohne P: Bremsen und Anfahren überlappen.
-    assert _seconds((100.0, 0, "free"), (100.0, 90, "free")) == pytest.approx(straight)
+    # G64 ohne P: Bremsen und Anfahren überlappen, dafür mit halber Beschleunigung.
+    assert _seconds((100.0, 0, "free"), (100.0, 90, "free")) == pytest.approx(
+        2 * (75.0 / 50.0) + 3 * 0.5
+    )
 
 
 def test_many_short_moves_are_as_fast_as_one_long_one() -> None:

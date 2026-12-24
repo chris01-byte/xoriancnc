@@ -179,9 +179,22 @@
         "revision": {
           "$ref": "#/$defs/revision",
           "description": "Stand, bei dem die Startprüfung begann. Ist er nicht mehr der jetzige, folgt check_outdated."
+        },
+        "checked_range": {
+          "description": "Bereich der Achsen laut Startprüfung, in Maschinenkoordinaten. Verlässt eine Achse ihn, endet das Programm als failed. null, wenn die Prüfung ihn nicht sicher kennt, etwa beim Antasten.",
+          "anyOf": [{ "$ref": "#/$defs/checked_range" }, { "type": "null" }]
         }
       },
-      "required": ["revision"],
+      "required": ["revision", "checked_range"],
+      "additionalProperties": false
+    },
+    "checked_range": {
+      "type": "object",
+      "properties": {
+        "min": { "$ref": "common.schema.json#/$defs/position" },
+        "max": { "$ref": "common.schema.json#/$defs/position" }
+      },
+      "required": ["min", "max"],
       "additionalProperties": false
     },
     "revision": { "type": "integer", "minimum": 0 },
@@ -299,6 +312,10 @@
         "mode": { "$ref": "common.schema.json#/$defs/mode" },
         "homed": { "$ref": "common.schema.json#/$defs/homed_flags" },
         "position": { "$ref": "status.schema.json#/$defs/status_data/properties/position" },
+        "commanded_position": {
+          "$ref": "common.schema.json#/$defs/position",
+          "description": "Solllage der Achsen in Maschinenkoordinaten. Von hier beginnt ein Programm; position.machine nennt die gemessene Lage."
+        },
         "active_wcs": { "$ref": "common.schema.json#/$defs/wcs" },
         "origin": {
           "type": "object",
@@ -361,7 +378,8 @@
         "feed_rate_set": { "type": "number", "minimum": 0 }
       },
       "required": [
-        "machine_state", "mode", "homed", "position", "active_wcs", "origin", "tool_offset", "revision",
+        "machine_state", "mode", "homed", "position", "commanded_position", "active_wcs", "origin",
+        "tool_offset", "revision",
         "tool", "overrides", "spindle", "program", "tool_change", "active_gcodes", "active_mcodes",
         "feed_rate_set"
       ],

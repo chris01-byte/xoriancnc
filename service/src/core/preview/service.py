@@ -183,7 +183,7 @@ class PreviewService:
             shutil.rmtree(directory, ignore_errors=True)
             if error["reason"] == "internal_error":
                 _LOGGER.error("Vorschau von %s: %s", job.name, error["message"])
-            raise PreviewError(error["message"], line=error["line"], reason=error["reason"])
+            raise PreviewError.from_document(error)
         return Preview(
             key=key,
             document=directory / DOCUMENT_FILE,

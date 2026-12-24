@@ -81,6 +81,7 @@ class Rig:
             machine = self.runtime.machine
             assert machine is not None
             params.setdefault("revision", machine["revision"])
+            params.setdefault("checked_range", None)
         return self.runtime.request(name, params).result(10.0)
 
     def accept(self, name: str, /, **params: object) -> None:

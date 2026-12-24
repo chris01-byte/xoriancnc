@@ -100,11 +100,14 @@ class RouteTracker:
         if index is None or route.starts[index] - expected > _SLACK_MM + _SLACK_SHARE * since:
             self._lost = self._lost or since > _LOST_AFTER_MM
             return
-        self._lost = False
+        end = route.starts[index + 1]
+        self._lost = expected - end > _LOST_AFTER_MM
+        if self._lost:
+            return
         self._index = index
-        place = min(max(expected, route.starts[index]), route.starts[index + 1])
-        self._position_mm = max(self._position_mm, place)
-        self._counter_mm = travelled_mm
+        self._position_mm = max(self._position_mm, min(max(expected, route.starts[index]), end))
+        # Fährt sie über das Ende dieses Pfads hinaus, darf das nicht in Vergessenheit geraten.
+        self._counter_mm = travelled_mm - max(0.0, expected - self._position_mm)
 
     def _nearest(self, line: int, expected_mm: float) -> int | None:
         """Suche unter den Pfaden dieser Zeile, die noch kommen, den nächstgelegenen."""

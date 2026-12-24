@@ -290,6 +290,7 @@ class Bench:
         if name == "program.start":
             # Wie nach einer Startprüfung von eben.
             params.setdefault("revision", self.revision)
+            params.setdefault("checked_range", None)
         self._commands += 1
         command = {
             "v": 1,

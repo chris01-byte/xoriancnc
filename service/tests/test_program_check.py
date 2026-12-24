@@ -17,6 +17,7 @@ from core.preview.job import (
     Seconds,
     Summary,
     ToolData,
+    Unsupported,
     UsedTool,
     WrongLength,
 )
@@ -86,6 +87,14 @@ def test_every_axis_is_checked_on_both_sides(profile: MachineProfile) -> None:
     findings = _find(profile, Summary((far, far, far)))
 
     assert [finding.message.split()[1] for finding in findings] == ["X", "X", "Y", "Y", "Z", "Z"]
+
+
+def test_the_starting_place_alone_is_no_reason_to_refuse(profile: MachineProfile) -> None:
+    """Nach der Referenzfahrt kann eine Achse ein paar Mikrometer jenseits ihrer Grenze stehen. Das
+    Programm fährt von dort weg, nicht dorthin."""
+    extents = (Extent(-0.004, 10.0, None, 2), INSIDE[1], INSIDE[2])
+
+    assert _find(profile, Summary(extents)) == ()
 
 
 def test_rounding_at_the_limit_is_no_finding(profile: MachineProfile) -> None:
@@ -207,6 +216,78 @@ def test_dangerous_code_blocks_the_start(profile: MachineProfile) -> None:
         (finding,) = _find(profile, preview, unsafe=(3, "Sie schreibt eine Datei."))
 
         assert (finding.code, finding.line, finding.blocks) == ("unsafe_code", 3, True)
+
+
+@pytest.mark.parametrize(
+    ("kind", "word"),
+    [("tool_number", "M61"), ("repeat", "M99"), ("user_code", "M100"), ("tool_change", "kein T")],
+)
+def test_a_command_that_makes_the_path_uncheckable_blocks_the_start(
+    profile: MachineProfile, kind: Any, word: str
+) -> None:
+    """# SAFETY: Mit M61 fuhr T1 40 mm tiefer als geprüft, mit M99 lief das Programm endlos."""
+    (finding,) = _find(profile, Summary(INSIDE, unsupported=Unsupported(kind, 7)))
+
+    assert (finding.code, finding.line, finding.blocks) == ("unsupported_code", 7, True)
+    assert word in finding.message
+
+
+def test_tapping_must_be_confirmed(profile: MachineProfile) -> None:
+    (finding,) = _find(profile, Summary(INSIDE, tapping_line=5))
+
+    assert (finding.code, finding.line, finding.blocks) == ("tapping", 5, False)
+
+
+@pytest.mark.parametrize(
+    ("use", "words"),
+    [
+        (ParameterUse("#100", 3), "Parameter #100"),
+        (ParameterUse(None, 3), "Ab hier hängt das Programm von Werten ab"),
+        (ParameterUse("#5061", 3), "Messwert #5061"),
+    ],
+)
+def test_a_value_from_elsewhere_must_be_confirmed(
+    profile: MachineProfile, use: ParameterUse, words: str
+) -> None:
+    (finding,) = _find(profile, Summary(INSIDE, unset_parameter=use))
+
+    assert (finding.code, finding.line, finding.blocks) == ("unset_parameter", 3, False)
+    assert words in finding.message
+    assert ("Wert 0" in finding.message) == (use.name != "#5061")
+
+
+def test_missing_tools_block_the_start_even_without_a_preview(profile: MachineProfile) -> None:
+    """Sonst ließe sich ein Programm bestätigen und starten, dem sicher ein Werkzeug fehlt."""
+    error = PreviewError("Zu groß.", reason="preview_limit", missing_tools=(UsedTool(12, 4),))
+
+    findings = _find(profile, error)
+
+    assert [(finding.code, finding.line) for finding in findings] == [
+        ("tool_missing", 4),
+        ("preview_failed", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("preview", "known"),
+    [
+        (Summary(INSIDE), True),
+        (Summary(INSIDE, tapping_line=1), False),
+        (Summary(INSIDE, probing_line=1), False),
+        (Summary(INSIDE, tool_table_line=1), False),
+        (Summary(INSIDE, unset_parameter=ParameterUse(None, 1)), False),
+    ],
+)
+def test_only_a_certain_range_is_guarded(
+    profile: MachineProfile, preview: Summary, known: bool
+) -> None:
+    """Sonst bräche der Maschinenprozess ein Programm ab, das der Bediener bestätigt hat."""
+    origin = Origin("g54", dict.fromkeys("xyz", 0.0), 0.0, False, None)
+    check = ProgramCheck(
+        "part.ngc", 1, _find(profile, preview), origin, profile.axes, preview.extents
+    )
+
+    assert (check.checked_range is not None) == known
 
 
 def test_without_a_preview_nothing_is_checked_and_that_must_be_confirmed(

@@ -1123,6 +1123,38 @@ def test_every_program_begins_like_its_preview() -> None:
     ]
 
 
+_RANGE = {
+    "min": {"x": 0.0, "y": -1.0, "z": -5.0},
+    "max": {"x": 40.0, "y": 1.0, "z": 0.0},
+}
+
+
+def test_a_program_that_leaves_the_checked_range_is_stopped() -> None:
+    """# SAFETY: Das letzte Netz. Was auch immer die Prüfung nicht wusste, die Achse hält kurz
+    hinter dem Bereich an, den der Bediener gesehen hat."""
+    bench = Bench().ready().homed().loaded([Move(1, 40.0), Move(2, 200.0)])
+
+    assert bench.request("program.start", checked_range=_RANGE)["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert bench.program["state"] == "failed"
+    assert 40.1 < bench.x < 45.0
+    (reason,) = bench.events("sequence_failed")
+    assert reason.startswith("Achse X verlässt den geprüften Bereich von 0,00 bis 40,00 mm.")
+
+
+@pytest.mark.parametrize("checked_range", [_RANGE, None])
+def test_a_program_inside_its_range_is_left_alone(checked_range: object) -> None:
+    """``None`` heißt: Die Prüfung kennt den Bereich nicht, und der Bediener hat das bestätigt."""
+    target = 40.05 if checked_range else 200.0
+    bench = Bench().ready().homed().loaded([Move(1, target)])
+
+    assert bench.request("program.start", checked_range=checked_range)["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert (bench.program["state"], bench.x) == ("finished", target)
+
+
 def test_a_program_that_never_ran_is_refused_and_stays_loaded() -> None:
     bench = Bench().ready().homed().loaded([Fault(1, "Unknown word")])
 

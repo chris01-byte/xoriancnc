@@ -123,12 +123,14 @@ zu 20 s dauern und trägt in `data` das Dokument
 | `travel_exceeded` | `block` | Die Bahn verlässt den Verfahrweg einer Achse |
 | `tool_missing` | `block` | Ein Werkzeug steht nicht in der Werkzeugtabelle, auch das schon eingesetzte |
 | `unsafe_code` | `block` | Das Programm schreibt Dateien oder führt Befehle des Rechners aus |
+| `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M100` bis `M199`, `M6` ohne `T` |
 | `tool_length_zero` | `confirm` | Ein benutztes Werkzeug hat die Länge 0, oder das Programm schaltet die Längenkorrektur bei leerer Spindel ein |
-| `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen, meist fehlt nach dem Wechsel ein `G43` |
+| `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen: Nach dem Wechsel fehlt ein `G43`, oder das `H` ist falsch |
 | `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
 | `wcs_changed` | `confirm` | Es gilt ein anderes Nullpunktsystem als zuletzt |
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
-| `unset_parameter` | `confirm` | Das Programm liest einen Parameter wie `#100`, den es nicht selbst setzt. Geprüft ist die Bahn für 0 |
+| `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
+| `unset_parameter` | `confirm` | Die Bahn hängt von einem Wert ab, den das Programm nicht selbst setzt, etwa `#100`. Geprüft ist sie für 0 |
 | `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft |
 
 `program.start` verlangt die `check_id`, die Laufart `mode` und in `confirmed` jeden

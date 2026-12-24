@@ -167,6 +167,7 @@ class FakeMachineControl:
             )
         } | {
             "spindle": {"direction": spindle["direction"], "rpm_set": spindle["rpm_set"]},
+            "commanded_position": dict(self.positions),
             "origin": {"position": self.origin, "rotation_deg": 0.0, "g92_active": False},
             "tool_offset": {"x": 0.0, "y": 0.0, "z": self.tool_length_mm},
             "tool_change": self.tool_change,

@@ -50,10 +50,10 @@ def main(arguments: Sequence[str]) -> int:
         write_route(directory / ROUTE_FILE, recorder)
         outcome = {"summary": json.loads(summary.as_json())}
     except PreviewError as error:
-        outcome = {"error": {"message": str(error), "line": error.line, "reason": error.reason}}
+        outcome = {"error": error.as_document()}
     except MemoryError:
         text = "Die Vorschau braucht zu viel Speicher. Das Programm ist endlos oder sehr groß."
-        outcome = {"error": {"message": text, "line": None, "reason": "preview_limit"}}
+        outcome = {"error": PreviewError(text, reason="preview_limit").as_document()}
     (directory / SUMMARY_FILE).write_text(json.dumps(outcome), encoding="ascii")
     return 0
 
