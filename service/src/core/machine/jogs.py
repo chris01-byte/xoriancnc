@@ -20,11 +20,16 @@ JOG_LEASE_SECONDS = 0.5
 # SAFETY: First step of the stop ladder. To this comes the time the axis needs for braking.
 _STOP_MARGIN_SECONDS = 0.15
 
+# So lange darf eine Achse nach dem Drücken noch stehen. Danach heißt Stillstand: Der Jog ist aus.
+_STARTS_WITHIN_SECONDS = 0.3
+
 
 @dataclass
 class _Jog:
     owner: str
     expires_at: float
+    moves_by: float
+    """Ab dann muss sich die Achse bewegen, sonst ist der Jog zu Ende."""
     stands_by: float | None = None
     """Bis dann muss die Achse stehen. ``None``, solange der Jog läuft."""
     quiet_ticks: int = 0
@@ -51,7 +56,8 @@ class HeldJogs:
         if any(jog.owner != owner for jog in self._jogs.values()):
             return "busy"
         # SAFETY: The deadline comes first, so the deadman covers whatever happens next.
-        jog = self._jogs[axis] = _Jog(owner, sent_at + JOG_LEASE_SECONDS)
+        moves_by = self._driver.clock() + _STARTS_WITHIN_SECONDS
+        jog = self._jogs[axis] = _Jog(owner, sent_at + JOG_LEASE_SECONDS, moves_by)
         linuxcnc = self._driver.linuxcnc
         try:
             self._driver.send(
@@ -92,6 +98,10 @@ class HeldJogs:
                 if now >= jog.expires_at:
                     # SAFETY: The deadman. Whoever held this jog is silent.
                     self._on_deadman(axis)
+                    self._end(axis, jog)
+                elif now >= jog.moves_by and self._driver.stands(AXES.index(axis)):
+                    # Am Ende des Verfahrwegs, bei 0 % Vorschub oder nachdem die Freigabekette
+                    # gebremst hat. Danach darf die Achse nicht von selbst wieder anlaufen.
                     self._end(axis, jog)
             elif self._driver.stands(AXES.index(axis)):
                 jog.quiet_ticks += 1

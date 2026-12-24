@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from types import ModuleType
 from typing import Protocol
 
-from core.machine.driver import ControlFailedError, Driver
+from core.machine.driver import ControlFailedError, Driver, seconds_text
 from core.machine.operations import Operations, ReleaseChain
 from core.machine.release_chain import BRAKE_AFTER_SECONDS, RELEASE_ENDS_AFTER_SECONDS
 from core.machine.tool_change import ToolChanger
@@ -38,6 +38,8 @@ _COMMANDS_UNTIL_SECONDS = 0.04
 # Modul von LinuxCNC gibt nach 5 s auf, ohne einen Fehler zu melden.
 _CALL_INTERVAL_SECONDS = 0.2
 _CALL_FAILED_AFTER_SECONDS = 4.0
+# Solange milltask Meldungen ausgibt, lebt er und kann nicht antworten.
+_CALL_POSTPONED_SECONDS = 1.0
 
 # LinuxCNC fragt die Not-Aus-Kette alle 10 ms ab und reagiert gewöhnlich nach 60 ms.
 _ESTOP_LIMIT_SECONDS = 0.5
@@ -105,9 +107,9 @@ class MachineProcess:
         self._ini = ini
         self._clock = clock
         self._sleep = sleep
-        driver = Driver(linuxcnc, self._stat, self._command, accelerations, clock)
+        self._driver = Driver(linuxcnc, self._stat, self._command, accelerations, clock)
         self._outbox: deque[Mapping[str, object]] = deque()
-        self._operations = Operations(driver, chain, tools, self._outbox.append)
+        self._operations = Operations(self._driver, chain, tools, self._outbox.append)
         self._inbox: deque[dict[str, object]] = deque()
         self._stop_requested = False
         self._stop_deadline: float | None = None
@@ -198,6 +200,7 @@ class MachineProcess:
         if ended:
             names = " und ".join(ended)
             raise ControlFailedError(f"{names} hat sich beendet.")
+        self._driver.collect_messages()
         self._call_milltask()
         self._stat.poll()
         self._check_realtime()
@@ -309,9 +312,12 @@ class MachineProcess:
     def _call_milltask(self) -> None:
         """Rufe milltask. Hängt er, hängt dieser Takt, und das Lebenszeichen bleibt aus."""
         now = self._clock()
-        if now - self._called_at < _CALL_INTERVAL_SECONDS:
+        silent_for = now - self._called_at
+        if silent_for < _CALL_INTERVAL_SECONDS:
             return
-        self._command.set_optional_stop(self._stat.optional_stop)
+        if self._driver.ticks_without_message < 2 and silent_for < _CALL_POSTPONED_SECONDS:
+            return
+        self._driver.adjust("set_optional_stop", self._stat.optional_stop)
         self._called_at = self._clock()
         if self._called_at - now > _CALL_FAILED_AFTER_SECONDS:
             raise ControlFailedError("milltask antwortet nicht.")
@@ -346,13 +352,12 @@ class MachineProcess:
         """Melde, wenn die Kette ausgelöst hat, obwohl die Steuerung wieder läuft."""
         released = self._chain.released
         if self._was_released and not released:
-            seconds = self._clock() - (self._last_beat or self._clock())
-            gap = f"{seconds:.2f}".replace(".", ",")
+            gap = seconds_text(self._clock() - (self._last_beat or self._clock()))
             self._outbox.append(
                 _event(
                     "release_lost",
                     "Die Freigabekette hat Achsen und Spindel abgeschaltet: Das Lebenszeichen "
-                    f"blieb {gap} s aus. Zum Weiterarbeiten neu einschalten und referenzieren.",
+                    f"blieb {gap} aus. Zum Weiterarbeiten neu einschalten und referenzieren.",
                 )
             )
         self._was_released = released
@@ -362,8 +367,17 @@ class MachineProcess:
         self._beats_without_echo += 1
         now = self._clock()
         if self._last_beat is not None:
-            self._longest_gap = max(self._longest_gap, now - self._last_beat)
+            gap = now - self._last_beat
+            self._longest_gap = max(self._longest_gap, gap)
+            if gap > BRAKE_AFTER_SECONDS:
+                # Für das Protokoll: Hat LinuxCNC gestockt oder der Rechner diesen Prozess?
+                waited = seconds_text(self._driver.waited_seconds)
+                text = (
+                    f"Lebenszeichen {seconds_text(gap)} ausgeblieben, davon {waited} in LinuxCNC."
+                )
+                print(text, file=sys.stderr, flush=True)
         self._last_beat = now
+        self._driver.waited_seconds = 0.0
 
     def _report(self) -> None:
         """Schicke den Status, danach Antworten und Ereignisse.

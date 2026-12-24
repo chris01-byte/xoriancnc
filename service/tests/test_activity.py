@@ -30,6 +30,7 @@ IDLE = Observation(
     interpreter="idle",
     executed=True,
     task_paused=False,
+    step_open=False,
     in_position=True,
     queued=0,
     moving=False,
@@ -83,11 +84,22 @@ def test_a_program_pauses_only_where_somebody_paused_it(situation: str) -> None:
     }
 
     expected = {"program"}
-    if situation in {"pause", "pause in a long program", "M0", "single block"}:
+    if "pause" in situation or "single block" in situation or situation == "M0":
         expected.add("program_paused")
     if situation == "tool change":
         expected.add("tool_change")
     assert seen == expected
+
+
+def test_a_dwell_within_a_single_step_is_no_pause() -> None:
+    """# SAFETY: Im Bohrzyklus steht alles, danach fährt Z ohne Bediener hoch."""
+    looks_held = [
+        observation
+        for observation, _quiet, _held, _moves in _ticks("drill cycle in single block")
+        if observation.step_open and replace(observation, step_open=False).held
+    ]
+    assert len(looks_held) > 30
+    assert not any(observation.held for observation in looks_held)
 
 
 def test_only_the_velocity_proves_a_jog() -> None:
@@ -166,6 +178,8 @@ def test_every_single_sign_of_work_prevents_rest(changes: dict[str, object]) -> 
         # Wartet auf die Spindeldrehzahl und fährt dann von selbst los.
         ({"interpreter": "waiting", "task_paused": True, "queued": 1}, False),
         ({"interpreter": "waiting", "task_paused": True, "in_position": False}, False),
+        ({"interpreter": "waiting", "task_paused": True, "step_open": True}, False),
+        ({"interpreter": "paused", "step_open": True}, False),
         # Nach dem Ende im Einzelsatz bleibt das stehen.
         ({"interpreter": "idle", "task_paused": True}, False),
         ({"interpreter": "waiting"}, False),
@@ -224,6 +238,7 @@ def _activity(
 def _ticks(situation: str) -> Iterator[tuple[Observation, int, int, bool]]:
     """Spiele eine Aufzeichnung ab: Beobachtung, ruhige und gehaltene Takte, wahre Bewegung."""
     quiet_ticks = held_ticks = 0
+    step_from: tuple[int, int] | None = None
     for count, values in SITUATIONS[situation]:
         row = dict(zip(RECORDING["fields"], values, strict=True))
         joints = zip(row["velocity"], row["homing"], strict=True)
@@ -236,8 +251,13 @@ def _ticks(situation: str) -> Iterator[tuple[Observation, int, int, bool]]:
             LinuxCncDouble,  # type: ignore[arg-type]
             stat,
             tool_change=bool(row["tool_change"]),
+            step_from=step_from,
         )
         for _ in range(count):
             quiet_ticks = quiet_ticks + 1 if observation.quiet else 0
             held_ticks = held_ticks + 1 if observation.held else 0
             yield observation, quiet_ticks, held_ticks, bool(row["really_moves"])
+        if row["auto"] is not None:
+            # So merkt es sich auch der Maschinenprozess, siehe Driver.run_program.
+            stepping = row["auto"] == LinuxCncDouble.AUTO_STEP
+            step_from = readings.place(stat) if stepping else None

@@ -69,12 +69,16 @@
               "name": {
                 "enum": [
                   "machine.enable", "machine.disable", "program.start", "program.pause",
-                  "program.resume", "program.stop", "tool.table.update"
+                  "program.resume", "tool.table.update"
                 ]
               }
             }
           },
           "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "program.stop" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.stop" } } }
         },
         {
           "if": { "properties": { "name": { "const": "axis.home" } } },
@@ -125,6 +129,12 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/tool_change" } } }
         }
       ]
+    },
+    "params.program.stop": {
+      "type": "object",
+      "description": "outcome failed, wenn der Service das Programm wegen einer Störung anhält. Ohne Angabe hat es der Bediener beendet.",
+      "properties": { "outcome": { "const": "failed" } },
+      "additionalProperties": false
     },
     "params.jog.start": {
       "type": "object",

@@ -18,6 +18,9 @@ class ToolChanger(Protocol):
     @property
     def requested_tool(self) -> int | None: ...
 
+    @property
+    def tool_confirmed(self) -> bool: ...
+
     def confirm_tool(self, active: bool) -> None: ...
 
 
@@ -55,16 +58,22 @@ class ToolChange:
 
         Ist eine Bestätigung erledigt, kommt ihr Kommando zurück und ob LinuxCNC sie nahm.
         """
+        # In dieser Reihenfolge: Sonst sähe eine gerade genommene Bestätigung aus wie eine neue
+        # Anforderung.
+        confirmed = self._changer.tool_confirmed
         tool = self._changer.requested_tool
-        if tool is not None and self._tool is None:
+        pending = self._confirmation
+        # SAFETY: The confirmation is gone as soon as LinuxCNC has taken it. A request without it
+        # is the next one, even if the gap between the two was too short to be seen here.
+        taken = pending is not None and (tool is None or not confirmed)
+        if tool is not None and (self._tool is None or taken):
             self._request += 1
         self._tool = tool
-        if self._confirmation is None:
+        if pending is None:
             return None
-        command_id, expires_at = self._confirmation
-        if tool is not None and self._clock() < expires_at:
+        command_id, expires_at = pending
+        if not taken and self._clock() < expires_at:
             return None
-        # SAFETY: Left standing it would confirm the next change on its own (B-16).
         self._confirmation = None
         self._changer.confirm_tool(False)
-        return command_id, tool is None
+        return command_id, taken

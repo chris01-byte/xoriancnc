@@ -290,11 +290,33 @@ def test_only_the_machine_process_confirms_a_tool_change(
     hal = _generate(repository_root, tmp_path, controller).hal_path.read_text("utf-8").splitlines()
 
     confirmation = [line for line in hal if "iocontrol.0.tool-changed" in line]
-    wired = "net xorian-tool-changed => iocontrol.0.tool-changed"
+    wired = "net xorian-tool-changed xorian-tool.out => iocontrol.0.tool-changed"
     freed = "unlinkp iocontrol.0.tool-changed"
     assert confirmation == ([freed, wired] if controller == "sim" else [wired])
-    assert "net xorian-tool-change <= iocontrol.0.tool-change" in hal
-    assert "net xorian-tool-number <= iocontrol.0.tool-prep-number" in hal
+    assert "net xorian-tool-number iocontrol.0.tool-prep-number" in hal
+
+
+@pytest.mark.parametrize("controller", ["sim", "mesa"])
+def test_the_request_of_linuxcnc_clears_the_confirmation(
+    repository_root: Path, tmp_path: Path, controller: str
+) -> None:
+    """# SAFETY: Sonst gälte eine Bestätigung auch für das nächste Werkzeug. Ob die Bausteine so
+    wirken, prüft ``test_hal_models.py`` am echten Echtzeitteil."""
+    hal = _generate(repository_root, tmp_path, controller).hal_path.read_text("utf-8").splitlines()
+
+    assert (
+        "loadrt logic names=xorian-gate,xorian-spindle,xorian-echo,xorian-no-tool-change "
+        "personality=0x102,0x103,0x101,0x801"
+    ) in hal
+    for line in (
+        "addf xorian-no-tool-change servo-thread",
+        "addf xorian-tool servo-thread",
+        "net xorian-tool-change iocontrol.0.tool-change => xorian-no-tool-change.in-00",
+        "net xorian-tool-idle xorian-no-tool-change.nand => xorian-tool.reset",
+        "setp xorian-tool.data true",
+        "net xorian-tool-confirm => xorian-tool.clk",
+    ):
+        assert line in hal
 
 
 def test_simulator_diagnostics_marks_io_as_simulation(

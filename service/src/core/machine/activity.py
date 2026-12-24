@@ -27,6 +27,9 @@ class Observation:
     """Kein Befehl des Interpreters ist mehr in Ausführung."""
     task_paused: bool
     """LinuxCNC hält das Programm an, auch zwischen zwei Sätzen im Einzelsatz."""
+    step_open: bool
+    """Der letzte Einzelschritt ist noch nicht zu Ende. Es steht vielleicht trotzdem alles still,
+    etwa in der Verweilzeit eines Bohrzyklus."""
     in_position: bool
     queued: int
     """Bewegungen, die LinuxCNC noch vor sich hat."""
@@ -54,7 +57,7 @@ class Observation:
     @property
     def held(self) -> bool:
         """Melde, ob ein Programm auf „Weiter“ wartet und sich vorher nichts bewegt."""
-        if self.moving:
+        if self.moving or self.step_open:
             return False
         if self.interpreter == "paused":
             return True

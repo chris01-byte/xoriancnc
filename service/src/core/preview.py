@@ -19,6 +19,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Final, Literal, Protocol, cast
 
+from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES, SKIPS_OPTIONAL_BLOCKS
+
 PreviewMotion = Literal["rapid", "feed"]
 PreviewErrorReason = Literal["invalid_params", "not_found", "program_invalid", "internal_error"]
 
@@ -243,7 +245,7 @@ class LinuxCncPreviewInterpreter:
                 result = parse(
                     str(program_path),
                     canon,
-                    "G21",
+                    PROGRAM_START_CODES,
                     _initialization_code(self._initialization_code, preview_context),
                 )
         except PreviewError:
@@ -534,8 +536,8 @@ class _LinuxCncPreviewCanon:
         """Benutzer-M-Codes werden im reinen Vorschau-Canon nicht ausgeführt."""
 
     def get_block_delete(self) -> bool:
-        """Vorschauen führen keine optional ausgelassenen Blöcke aus."""
-        return False
+        """Überspringe Sätze mit einem Schrägstrich am Anfang genau so wie die Maschine."""
+        return SKIPS_OPTIONAL_BLOCKS
 
     def get_tool(self, pocket: int) -> tuple[object, ...]:
         """Liefere Werkzeugdaten für die LinuxCNC-Interpreter-Schnittstelle."""
@@ -942,7 +944,7 @@ def _validated_context(context: PreviewContext) -> PreviewContext:
     active_wcs = context.active_wcs
     if active_wcs is not None:
         normalized_wcs = active_wcs.lower()
-        if normalized_wcs not in {"g54", "g55", "g56", "g57", "g58", "g59"}:
+        if normalized_wcs not in COORDINATE_SYSTEMS:
             message = "Das aktive Werkstückkoordinatensystem ist ungültig."
             raise PreviewError(message, reason="invalid_params")
         active_wcs = normalized_wcs

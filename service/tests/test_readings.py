@@ -101,17 +101,19 @@ def _document(**overrides: object) -> dict[str, dict[str, object]]:
 
 
 def _observe(**overrides: object) -> readings.Observation:
-    return readings.observe(LinuxCncDouble, _stat(**overrides), tool_change=False)  # type: ignore[arg-type]
+    stat = _stat(**overrides)
+    return readings.observe(LinuxCncDouble, stat, tool_change=False, step_from=None)  # type: ignore[arg-type]
 
 
 def _stat(**overrides: object) -> SimpleNamespace:
     """Kopiere den Status der Nachbildung und ändere einzelne Werte."""
     double = LinuxCncDouble(lambda: 0.0)
     names = (
-        "actual_position", "dtg", "exec_state", "feedrate", "g5x_index", "g5x_offset",
-        "g92_offset", "gcodes", "homed", "inpos", "interp_state", "joint", "joints", "mcodes",
-        "motion_line", "motion_mode", "queue", "rapidrate", "rotation_xy", "settings", "spindle",
-        "task_mode", "task_paused", "task_state", "tool_in_spindle", "tool_offset",
+        "actual_position", "current_line", "dtg", "exec_state", "feedrate", "g5x_index",
+        "g5x_offset", "g92_offset", "gcodes", "homed", "inpos", "interp_state", "joint",
+        "joints", "mcodes", "motion_line", "motion_mode", "queue", "rapidrate", "rotation_xy",
+        "settings", "spindle", "task_mode", "task_paused", "task_state", "tool_in_spindle",
+        "tool_offset",
     )  # fmt: skip
     values = {name: getattr(double, name) for name in names}
     assert set(overrides) <= set(values)

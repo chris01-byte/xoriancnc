@@ -21,6 +21,11 @@ from core.preview import (
     PreviewTool,
     PreviewUnavailableError,
 )
+from core.state_machine import (
+    COORDINATE_SYSTEMS,
+    PROGRAM_START_CODES,
+    SKIPS_OPTIONAL_BLOCKS,
+)
 
 
 class _CaptureInterpreter:
@@ -157,7 +162,8 @@ def test_linuxcnc_interpreter_tessellates_arcs_on_the_server_and_applies_context
     )
 
     assert gcode.parse_arguments is not None
-    assert gcode.parse_arguments[2] == "G21"
+    # SAFETY: So beginnt auch das Programm (B-67).
+    assert gcode.parse_arguments[2] == PROGRAM_START_CODES
     assert gcode.parse_arguments[3] == "G55 G43 H3"
     assert gcode.arc_divisions is not None
     assert gcode.arc_divisions > 3
@@ -167,6 +173,30 @@ def test_linuxcnc_interpreter_tessellates_arcs_on_the_server_and_applies_context
     assert len(cast(list[float], paths[1]["points"])) == 9
     assert cast(list[float], paths[0]["points"])[0:3] == [5.0, 7.0, 9.0]
     ApiSchemaValidator().validate_preview(preview)
+
+
+def test_the_preview_skips_what_the_machine_skips(tmp_path: Path) -> None:
+    """# SAFETY: Ein gezeichnetes, aber übersprungenes Abheben wäre eine Fahrt durchs Werkstück."""
+    gcode = _FakeGcode()
+    PreviewService(LinuxCncPreviewInterpreter(module_loader=_modules(gcode))).generate(
+        "nut.ngc", _program(tmp_path)
+    )
+
+    assert gcode.parse_arguments is not None
+    canon = cast(SimpleNamespace, gcode.parse_arguments[1])
+    # Genau das stellt der Maschinenprozess vor jedem Start ein.
+    assert canon.get_block_delete() is SKIPS_OPTIONAL_BLOCKS is True
+
+
+@pytest.mark.parametrize("wcs", COORDINATE_SYSTEMS)
+def test_every_coordinate_system_has_a_preview(tmp_path: Path, wcs: str) -> None:
+    gcode = _FakeGcode()
+    PreviewService(LinuxCncPreviewInterpreter(module_loader=_modules(gcode))).generate(
+        "nut.ngc", _program(tmp_path), context=PreviewContext(active_wcs=wcs)
+    )
+
+    assert gcode.parse_arguments is not None
+    assert gcode.parse_arguments[3] == wcs.upper()
 
 
 def test_linuxcnc_interpreter_reports_its_error_text_and_line(tmp_path: Path) -> None:

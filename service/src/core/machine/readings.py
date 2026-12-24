@@ -17,8 +17,13 @@ from core.state_machine import AXES, COORDINATE_SYSTEMS, MachineMode, MachinePow
 STANDSTILL_MM_PER_SECOND = 1e-6
 
 
-def observe(linuxcnc: ModuleType, stat: Any, *, tool_change: bool) -> Observation:
-    """Fasse zusammen, was das Zustandsmodell braucht."""
+def observe(
+    linuxcnc: ModuleType, stat: Any, *, tool_change: bool, step_from: tuple[int, int] | None
+) -> Observation:
+    """Fasse zusammen, was das Zustandsmodell braucht.
+
+    ``step_from`` ist die Stelle, an der der letzte Einzelschritt begann, siehe :func:`place`.
+    """
     joints = stat.joint[: stat.joints]
     return Observation(
         power=_power(linuxcnc, stat.task_state),
@@ -26,6 +31,7 @@ def observe(linuxcnc: ModuleType, stat: Any, *, tool_change: bool) -> Observatio
         interpreter=_interpreter(linuxcnc, stat.interp_state),
         executed=stat.exec_state == linuxcnc.EXEC_DONE,
         task_paused=bool(stat.task_paused),
+        step_open=step_from is not None and _is_still_at(linuxcnc, stat, step_from),
         in_position=bool(stat.inpos),
         queued=stat.queue,
         moving=any(abs(joint["velocity"]) > STANDSTILL_MM_PER_SECOND for joint in joints),
@@ -35,6 +41,28 @@ def observe(linuxcnc: ModuleType, stat: Any, *, tool_change: bool) -> Observatio
         tool_change=tool_change,
         line=max(0, stat.motion_line),
     )
+
+
+def place(stat: Any) -> tuple[int, int]:
+    """Nenne die Zeile, die LinuxCNC als Nächstes ausführt, und die seiner jetzigen Bewegung."""
+    return stat.current_line, stat.motion_line
+
+
+def _is_still_at(linuxcnc: ModuleType, stat: Any, step_from: tuple[int, int]) -> bool:
+    """Melde, ob ein Einzelschritt noch läuft. So entscheidet auch LinuxCNC selbst.
+
+    Es hält an, sobald der nächste Satz eine andere Zeile hat. Begann der Schritt in einer Pause
+    mitten in der Warteschlange, zählt stattdessen die Zeile der nächsten Bewegung.
+    """
+    line, motion_line = step_from
+    if stat.interp_state == linuxcnc.INTERP_PAUSED:
+        return bool(stat.queue > 0 and stat.motion_line == motion_line)
+    return bool(stat.current_line == line)
+
+
+def spindle_or_coolant_on(stat: Any) -> bool:
+    """Melde, ob Spindel oder Kühlmittel eingeschaltet sind."""
+    return bool(stat.spindle[0]["enabled"] or stat.flood or stat.mist)
 
 
 def speeds(stat: Any) -> tuple[float, ...]:

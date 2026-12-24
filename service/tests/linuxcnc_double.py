@@ -1,9 +1,15 @@
 """Nachbildung des Python-Moduls ``linuxcnc`` für Tests ohne LinuxCNC.
 
 Sie verhält sich, wie es an LinuxCNC 2.9.4 gemessen wurde (LP-3), soweit der Maschinenprozess
-darauf baut: Beim Joggen bleibt alles „fertig, in Position", nur die Geschwindigkeit zeigt die
-Bewegung. Im Einzelsatz bleibt ``task_paused`` nach dem Ende stehen. Ein Moduswechsel nach MDI
-oder Auto bricht ab. Der Abbruch eines Jogs bremst.
+darauf baut:
+
+* Beim Joggen bleibt alles „fertig, in Position", nur die Geschwindigkeit zeigt die Bewegung.
+* Im Einzelsatz hält es erst vor einem Satz mit anderer Zeile. ``task_paused`` bleibt auch nach dem
+  Ende stehen. „Weiter" ohne Pause davor setzt einen alten Lesezustand ein, dann liest es hinter
+  dem Programmende weiter.
+* Ein Fehler im Programm schaltet die Spindel nicht aus.
+* Ein Moduswechsel nach MDI oder Auto bricht ab. Der Abbruch eines Jogs bremst.
+* Holt niemand die Meldungen ab, nimmt es nach 25 davon kein Kommando mehr an.
 
 Was die Nachbildung nicht kann, prüfen die Integrationstests am echten LinuxCNC.
 """
@@ -21,6 +27,8 @@ ACCELERATIONS = (300.0, 300.0, 200.0)
 READING_SECONDS = 0.03
 # So spät bemerkt LinuxCNC gewöhnlich, dass die Not-Aus-Kette offen ist.
 ESTOP_NOTICED_SECONDS = 0.06
+MESSAGES_WITHOUT_READER = 25
+LONGEST_LINE = 254
 
 
 class LinuxCncError(Exception):
@@ -69,7 +77,22 @@ class Fault:
     text: str = "Bad character 'Q' used"
 
 
-Block = Move | Dwell | Stop | ToolChange | Fault
+@dataclass(frozen=True)
+class Spindle:
+    """``M3 S…``"""
+
+    line: int
+    speed: float = 3000.0
+
+
+@dataclass(frozen=True)
+class End:
+    """``M2``. Ohne diesen Satz endet ein Programm wie eines mit ``%``: Die Spindel dreht weiter."""
+
+    line: int
+
+
+Block = Move | Dwell | Stop | ToolChange | Fault | Spindle | End
 
 
 @dataclass
@@ -129,11 +152,15 @@ class LinuxCncDouble:
         self.pass_time: Callable[[float], None] = lambda _seconds: None
         self.released: Callable[[], bool] = lambda: True
         """Lässt die Freigabekette die Achsen frei?"""
+        self.braking: Callable[[], bool] = lambda: False
+        """Hält die Freigabekette Jogs an?"""
         self.estop_chain_closed: Callable[[], bool] = lambda: True
         self.overlooks_estop = False
         self._estop_open_since: float | None = None
         self.programs: dict[str, Sequence[Block]] = {}
         self.messages: list[tuple[int, str]] = []
+        self.unsaid: list[tuple[int, str]] = []
+        """Meldungen, für die kein Platz ist. Solange hängt milltask."""
         self.unreadable = 0
         self.limits = [(0.0, 400.0), (0.0, 300.0), (-120.0, 0.0)]
         self.homing_seconds = 0.3
@@ -148,20 +175,26 @@ class LinuxCncDouble:
         self.axes = [Joint(acceleration) for acceleration in ACCELERATIONS]
         self.volatile_home = True
         self.file = ""
-        self.motion_line = 0
+        self.motion_line = self.current_line = 0
         self.task_paused = 0
+        self.spindle_speed = 0.0
+        self.flood = self.mist = 0
+        self.block_delete = True
         self.feedrate_value = self.rapidrate_value = self.spindle_value = 1.0
         self.offsets = {index: [0.0] * 9 for index in range(1, 10)}
         self.tool_table_loads = 0
         self.requested_tool: int | None = None
         self.tool_confirmed = False
+        self.tools_taken: list[int] = []
 
         self._interp = self.INTERP_IDLE
+        self._resumes_reading = self._reads_on = False
         self._blocks: list[Block] = []
         self._block_until: float | None = None
-        self._step_allowed = False
-        self._step_at = 0.0
         self._stepping = False
+        self._stepped_line = 0
+        self._step_at = 0.0
+        self._motion_step = False
         self._mdi_moving = False
         self._homing_until: dict[int, float] = {}
 
@@ -246,13 +279,23 @@ class LinuxCncDouble:
 
     @property
     def spindle(self) -> tuple[dict[str, float], ...]:
-        return ({"enabled": 0, "speed": 0.0, "direction": 0, "override": self.spindle_value},)
+        turning = int(self.spindle_speed > 0)
+        return (
+            {
+                "enabled": turning,
+                "speed": self.spindle_speed,
+                "direction": turning,
+                "override": self.spindle_value,
+            },
+        )
 
     # ---- Ablauf ----------------------------------------------------------------------------------
 
     def _update(self) -> None:
         now = self._clock()
         elapsed, self._updated_at = now - self._updated_at, now
+        while self.unsaid and len(self.messages) < MESSAGES_WITHOUT_READER:
+            self.messages.append(self.unsaid.pop(0))
         if self.estop_chain_closed():
             self._estop_open_since = None
         elif self._estop_open_since is None:
@@ -264,6 +307,10 @@ class LinuxCncDouble:
         if self.task_state == self.STATE_ON and not self.released():
             # Hier schaltet der Echtzeitteil ab. LinuxCNC verwirft dabei keine Referenz.
             self.lose_power(self.STATE_ESTOP_RESET, by_linuxcnc=False)
+        jogging = self.motion_mode == self.TRAJ_MODE_TELEOP and not self._mdi_moving
+        if jogging and self.braking():
+            for axis in self.axes:
+                axis.brake(now)
         for index, axis in enumerate(self.axes):
             until = self._homing_until.get(index)
             if until is not None and now >= until:
@@ -273,7 +320,7 @@ class LinuxCncDouble:
                     self.motion_mode = self.TRAJ_MODE_TELEOP
             self._travel(axis, now, elapsed)
         if self._mdi_moving and self.requested_tool is not None and self.tool_confirmed:
-            self.requested_tool = None
+            self._take_tool()
         stands = all(axis.travel is None for axis in self.axes)
         if self._mdi_moving and stands and self.requested_tool is None:
             self._mdi_moving, self._interp = False, self.INTERP_IDLE
@@ -296,33 +343,61 @@ class LinuxCncDouble:
             axis.position += step if remaining > 0 else -step
 
     def _run_blocks(self, now: float) -> None:
-        while self._blocks and self._interp != self.INTERP_PAUSED:
+        while self._blocks and (self._interp != self.INTERP_PAUSED or self._motion_step):
             block = self._blocks[0]
-            waits_for_step = self._stepping and not (self._step_allowed and now >= self._step_at)
-            if waits_for_step and self._block_until is None and self.axes[0].travel is None:
+            if self._block_until is None and self._waits_for_step(block, now):
                 return
             if isinstance(block, Fault):
                 # Schon beim Start gemeldet. Bis hierher wurde noch gefahren.
                 self._blocks.clear()
                 break
+            if isinstance(block, End) and not self._reads_on:
+                self._blocks.clear()
+                self.spindle_speed = 0.0
+                break
             if isinstance(block, Stop):
-                self._interp, self.task_paused = self.INTERP_PAUSED, 1
+                self._pause()
                 self._blocks.pop(0)
                 return
-            if isinstance(block, ToolChange):
+            if isinstance(block, Spindle):
+                self.spindle_speed = block.speed
+            elif isinstance(block, ToolChange):
                 if self.requested_tool is None and self._block_until is None:
                     self.requested_tool, self._block_until = block.tool, now
                     return
                 if not self.tool_confirmed:
                     return
-                self.requested_tool = None
-            elif not self._finish(block, now):
+                self._take_tool()
+            elif isinstance(block, Move | Dwell) and not self._finish(block, now):
                 return
             self._blocks.pop(0)
-            self._block_until, self._step_allowed = None, False
+            self._block_until = None
+            if self._motion_step:
+                self._motion_step = False
+                return
         in_auto = self.task_mode == self.MODE_AUTO and not self._mdi_moving
         if in_auto and not self._blocks and self._interp != self.INTERP_PAUSED:
             self._interp = self.INTERP_IDLE
+
+    def _waits_for_step(self, block: Block, now: float) -> bool:
+        """Lies den nächsten Satz ein und halte an, wenn er eine andere Zeile hat."""
+        if self._motion_step:
+            return False
+        if self._stepping and now < self._step_at:
+            return True
+        self.current_line = block.line
+        return self._stepping and block.line != self._stepped_line
+
+    def _pause(self) -> None:
+        """Merke dir, wie es weitergeht. Nur hier erneuert LinuxCNC diesen Merker."""
+        self._resumes_reading = False
+        self._interp, self.task_paused = self.INTERP_PAUSED, 1
+
+    def _take_tool(self) -> None:
+        """Nimm die Bestätigung. Ihren Speicher löscht der Echtzeitteil im selben Augenblick."""
+        assert self.requested_tool is not None
+        self.tools_taken.append(self.requested_tool)
+        self.requested_tool, self.tool_confirmed = None, False
 
     def _finish(self, block: Move | Dwell, now: float) -> bool:
         """Beginne den Satz oder prüfe, ob er fertig ist."""
@@ -333,6 +408,8 @@ class LinuxCncDouble:
             return now >= self._block_until
         if self._block_until is None:
             self._block_until = now + block.waits_for_spindle
+            # Während sie fährt, liest LinuxCNC schon den nächsten Satz ein.
+            self.current_line = self._blocks[1].line if len(self._blocks) > 1 else block.line
         if axis.travel is None and axis.position != block.x:
             if now >= self._block_until:
                 self.motion_line = block.line
@@ -353,8 +430,9 @@ class LinuxCncDouble:
         self._blocks.clear()
         self._block_until, self._mdi_moving = None, False
         self._interp, self.task_paused = self.INTERP_IDLE, 0
-        self.requested_tool = None
-        self._stepping = self._step_allowed = False
+        self.requested_tool, self.tool_confirmed = None, False
+        self._stepping = self._motion_step = False
+        self.spindle_speed, self.flood, self.mist = 0.0, 0, 0
 
     def lose_power(self, state: int, *, by_linuxcnc: bool = True) -> None:
         """Schalte aus. Nur wenn LinuxCNC selbst ausschaltet, verwirft es die Referenz."""
@@ -366,7 +444,8 @@ class LinuxCncDouble:
                 axis.homed = False
 
     def report(self, text: str, kind: int = OPERATOR_ERROR) -> None:
-        self.messages.append((kind, text))
+        full = len(self.messages) >= MESSAGES_WITHOUT_READER
+        (self.unsaid if full else self.messages).append((kind, text))
 
 
 @dataclass
@@ -390,9 +469,12 @@ class CommandDouble:
         machine = self.machine
 
         def send(*arguments: object) -> None:
+            for argument in arguments:
+                if isinstance(argument, str) and len(argument.encode("utf-8")) > LONGEST_LINE:
+                    raise ValueError("MDI commands limited to 254 characters")
             if name != "set_optional_stop":
                 machine.calls.append((name, *arguments))
-            machine.pass_time(machine.takes.get(name, 0.0))
+            machine.pass_time(5.0 if machine.unsaid else machine.takes.get(name, 0.0))
             label = f"{name} {arguments[0]}" if arguments else name
             if machine.refused & {name, label}:
                 raise LinuxCncError(f"{name} refused")
@@ -404,6 +486,9 @@ class CommandDouble:
 
     def _do_set_optional_stop(self, _value: object) -> None:
         return
+
+    def _do_set_block_delete(self, active: bool) -> None:
+        self.machine.block_delete = active
 
     def _do_state(self, state: int) -> None:
         machine = self.machine
@@ -494,20 +579,25 @@ class CommandDouble:
 
     def _do_auto(self, how: int, *_line: int) -> None:
         machine = self.machine
-        idle = machine._interp == machine.INTERP_IDLE
+        paused = machine._interp == machine.INTERP_PAUSED
         if how == machine.AUTO_PAUSE:
-            machine._interp, machine.task_paused = machine.INTERP_PAUSED, 1
+            machine._pause()
             self._hold()
         elif how == machine.AUTO_RESUME:
+            machine._reads_on = machine._resumes_reading and not paused
             machine._interp, machine.task_paused = machine.INTERP_WAITING, 0
-            machine._stepping = False
-        elif how == machine.AUTO_RUN or idle:
+            machine._stepping = machine._motion_step = False
+        elif how == machine.AUTO_RUN or machine._interp == machine.INTERP_IDLE:
             self._open(stepping=how == machine.AUTO_STEP)
         else:
+            machine._stepping, machine.task_paused = True, 1
+            if paused and machine._block_until is not None:
+                # Mitten in einer Bewegung angehalten: Der Schritt führt sie nur zu Ende.
+                machine._motion_step = True
+                return
             machine._interp = machine.INTERP_WAITING
-            machine._stepping = machine._step_allowed = True
+            machine._stepped_line = machine.current_line
             machine._step_at = machine._clock() + READING_SECONDS
-            machine.task_paused = 1
 
     def _hold(self) -> None:
         # Beim Weiterfahren beginnt der Satz mit dem Rest seines Weges.
@@ -524,7 +614,10 @@ class CommandDouble:
             if isinstance(block, Fault):
                 machine.report(block.text)
         machine._blocks, machine._block_until = list(blocks), None
-        machine._stepping, machine._step_allowed = stepping, False
+        machine._stepping, machine._motion_step = stepping, False
+        machine.current_line = 0
+        # Ein Start im Einzelsatz merkt sich „liest noch“. Das gilt, bis wieder jemand anhält.
+        machine._resumes_reading, machine._reads_on = stepping, False
         machine.task_paused = int(stepping)
         machine._interp = machine.INTERP_PAUSED if stepping else machine.INTERP_WAITING
 

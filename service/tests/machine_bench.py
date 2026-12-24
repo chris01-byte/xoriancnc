@@ -177,17 +177,25 @@ class Channel:
 
 
 class Tools:
-    """Der Werkzeugwechsel im HAL, wie ihn LinuxCNC anbietet."""
+    """Der Werkzeugwechsel im HAL, wie ihn LinuxCNC und der Generator anbieten."""
 
     def __init__(self, machine: LinuxCncDouble) -> None:
         self._machine = machine
+        self._level = False
 
     @property
     def requested_tool(self) -> int | None:
         return self._machine.requested_tool
 
+    @property
+    def tool_confirmed(self) -> bool:
+        return self._machine.tool_confirmed
+
     def confirm_tool(self, active: bool) -> None:
-        self._machine.tool_confirmed = active
+        # Das Flipflop im Echtzeitteil: Nur die Flanke zählt, und nur während einer Anforderung.
+        if active and not self._level and self._machine.requested_tool is not None:
+            self._machine.tool_confirmed = True
+        self._level = active
 
 
 class Bench:
@@ -199,6 +207,7 @@ class Bench:
         self.machine = LinuxCncDouble(self.clock)
         self.machine.pass_time = self.clock.pass_time
         self.machine.released = lambda: self.chain.released
+        self.machine.braking = lambda: self.chain.braking
         self.machine.estop_chain_closed = lambda: self.chain.estop_chain_closed
         self.watch = Watch()
         self.channel = Channel()
@@ -267,6 +276,7 @@ class Bench:
         end = self.clock.now + seconds
         while self.activity != activity:
             assert self.clock.now < end, f"nach {seconds:g} s {self.activity}, nicht {activity}"
+            assert self.process.exit_code is None, "der Maschinenprozess hat sich beendet"
             self.run_for(TICK_SECONDS)
 
     def run_until_exit(self) -> int | None:
@@ -298,6 +308,7 @@ class Bench:
                 if response["id"] == command_id:
                     return response
             assert self.clock.now < end, "keine Antwort"
+            assert self.process.exit_code is None, "der Maschinenprozess hat sich beendet"
             self.run_for(TICK_SECONDS)
 
     def request(self, name: str, /, *, age: float = 0.0, **params: object) -> dict[str, object]:

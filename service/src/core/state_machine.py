@@ -54,6 +54,14 @@ AXES: tuple[AxisName, ...] = ("x", "y", "z")
 # In der Reihenfolge, in der LinuxCNC sie ab 1 zählt.
 COORDINATE_SYSTEMS = ("g54", "g55", "g56", "g57", "g58", "g59", "g59.1", "g59.2", "g59.3")
 
+# SAFETY: Preview and program both begin like this. Otherwise inches or G91, left over from a typed
+# line or a stopped program, would move the axes somewhere else than the preview shows (B-67).
+# G43 is not among them: Without its length the tool would go too deep. The preview shows the path
+# of its tip in either case.
+PROGRAM_START_CODES = "G17 G21 G40 G64 G80 G90 G91.1 G94 G97 G98"
+# LinuxCNC überspringt Sätze mit einem Schrägstrich am Anfang, die Vorschau ebenso.
+SKIPS_OPTIONAL_BLOCKS = True
+
 # SAFETY: The dry run moves Z to full depth, probing can search in the wrong direction and
 # cannot be aborted (findings B-01 to B-06, audit/2026-12-23). Both stay locked until
 # LP-12 and LP-11 have built them anew. Never unlock them by configuration.

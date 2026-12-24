@@ -27,6 +27,7 @@ BRAKE = "motion.feed-inhibit"
 SPINDLE_COMMAND = "spindle.0.on"
 SPINDLE_OUTPUT = "xorian-spindle.and"
 TOOL_CHANGE = "iocontrol.0.tool-change"
+COOLANT = "iocontrol.0.coolant-flood"
 _PINS = (
     *POSITIONS,
     AXES_ON,
@@ -35,6 +36,7 @@ _PINS = (
     SPINDLE_COMMAND,
     SPINDLE_OUTPUT,
     TOOL_CHANGE,
+    COOLANT,
 )
 
 

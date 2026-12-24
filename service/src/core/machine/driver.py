@@ -15,7 +15,8 @@ from core.machine import readings
 from core.machine.activity import QUIET_TICKS, Observation
 from core.state_machine import RejectionReason
 
-_MESSAGES_PER_TICK = 20
+# Ein Programm kann Hunderte Meldungen auf einmal ausgeben.
+_MESSAGES_UNTIL_SECONDS = 0.01
 
 # LinuxCNC meldet das bei jedem Einschalten mit einer Achse am Ende ihres Verfahrwegs. Externe
 # Versätze benutzt XorianCNC nicht.
@@ -37,6 +38,11 @@ class OperationError(Exception):
         self.reason: RejectionReason = reason
 
 
+def seconds_text(seconds: float, digits: int = 2) -> str:
+    """Schreibe eine Dauer mit Dezimalkomma."""
+    return f"{seconds:.{digits}f} s".replace(".", ",")
+
+
 class Driver:
     """Der Stand dieses Taktes und die Handgriffe, aus denen Vorgänge bestehen."""
 
@@ -56,6 +62,12 @@ class Driver:
         self._accelerations = tuple(accelerations)
         self._now: Observation | None = None
         self._speeds: tuple[float, ...] = ()
+        self._step_from: tuple[int, int] | None = None
+        self._messages: list[tuple[bool, str]] = []
+        self.ticks_without_message = 0
+        """So viele Takte hat LinuxCNC schon nichts mehr gemeldet."""
+        self.waited_seconds = 0.0
+        """So lange haben Kommandos seit dem letzten Lebenszeichen auf LinuxCNC gewartet."""
         self.quiet_ticks = 0
         """So viele Takte ist seit dem letzten Kommando schon alles ruhig."""
         self.held_ticks = 0
@@ -82,25 +94,30 @@ class Driver:
 
     def observe(self, *, tool_change: bool) -> list[str]:
         """Nimm den frisch gelesenen Status auf. Zurück kommen Hinweistexte von LinuxCNC."""
-        self._now = readings.observe(self.linuxcnc, self.stat, tool_change=tool_change)
+        self._now = readings.observe(
+            self.linuxcnc, self.stat, tool_change=tool_change, step_from=self._step_from
+        )
         self._speeds = readings.speeds(self.stat)
         self.quiet_ticks = self.quiet_ticks + 1 if self._now.quiet else 0
         self.held_ticks = self.held_ticks + 1 if self._now.held else 0
-        return self._read_messages()
+        messages, self._messages = self._messages, []
+        self.errors.extend(text for is_error, text in messages if is_error)
+        return [text for is_error, text in messages if not is_error]
 
-    def _read_messages(self) -> list[str]:
-        """Hole ab, was LinuxCNC meldet. Bliebe es liegen, stünde milltask nach 25 Meldungen."""
-        linuxcnc, notes = self.linuxcnc, []
-        for _ in range(_MESSAGES_PER_TICK):
-            message = self._error_channel.poll()
-            if message is None:
-                break
+    def collect_messages(self) -> None:
+        """Hole ab, was LinuxCNC meldet. Kommt in jedem Takt vor jedem Kommando.
+
+        SAFETY: With 25 messages waiting milltask stops until somebody reads them. A command sent
+        meanwhile would wait for milltask, and nobody would read any more.
+        """
+        linuxcnc, until = self.linuxcnc, self.clock() + _MESSAGES_UNTIL_SECONDS
+        self.ticks_without_message += 1
+        while self.clock() < until and (message := self._error_channel.poll()) is not None:
+            self.ticks_without_message = 0
             kind, text = message[0], str(message[1]).strip()
-            if not text or text.startswith(_FALSE_ALARM):
-                continue
-            is_error = kind in (linuxcnc.NML_ERROR, linuxcnc.OPERATOR_ERROR)
-            (self.errors if is_error else notes).append(text)
-        return notes
+            if text and not text.startswith(_FALSE_ALARM):
+                is_error = kind in (linuxcnc.NML_ERROR, linuxcnc.OPERATOR_ERROR)
+                self._messages.append((is_error, text))
 
     def stands(self, joint: int) -> bool:
         """Melde, ob dieses Gelenk steht."""
@@ -120,11 +137,29 @@ class Driver:
         vorher ruhig war, sagt danach nichts mehr aus.
         """
         self.quiet_ticks = self.held_ticks = 0
-        getattr(self._command, name)(*arguments)
+        self.adjust(name, *arguments)
 
     def adjust(self, name: str, *arguments: object) -> None:
         """Verstelle etwas, das selbst nichts bewegt, etwa einen Override."""
-        getattr(self._command, name)(*arguments)
+        began_at = self.clock()
+        try:
+            getattr(self._command, name)(*arguments)
+        except (TypeError, ValueError, OverflowError) as error:
+            # Das Python-Modul konnte die Werte nicht umwandeln und hat nichts abgeschickt.
+            raise OperationError(f"LinuxCNC versteht das Kommando nicht: {error}") from error
+        finally:
+            self.waited_seconds += self.clock() - began_at
+
+    def run_program(self, how: int, *arguments: int) -> None:
+        """Lass das Programm laufen, anhalten oder einen einzelnen Satz fahren."""
+        stepping = how == self.linuxcnc.AUTO_STEP
+        self._step_from = readings.place(self.stat) if stepping else None
+        self.send("auto", how, *arguments)
+
+    @property
+    def spindle_or_coolant_on(self) -> bool:
+        """Melde, ob Spindel oder Kühlmittel eingeschaltet sind."""
+        return readings.spindle_or_coolant_on(self.stat)
 
     # ---- Schritte, aus denen Vorgänge bestehen --------------------------------------------------
 

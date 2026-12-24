@@ -144,6 +144,21 @@ def test_names_the_ended_process_and_leaves_after_the_chain_has_switched_off() -
     assert 0.55 < bench.clock.now - failed_at < 0.75
 
 
+def test_a_late_heartbeat_says_what_it_waited_for(capsys: pytest.CaptureFixture[str]) -> None:
+    """Sonst bliebe offen, ob LinuxCNC gestockt hat oder der Rechner."""
+    bench = _moving()
+    bench.machine.takes["set_optional_stop"] = 0.21
+    bench.run_for(0.2)
+    bench.machine.takes.clear()
+    bench.run_for(0.2)
+    bench.clock.pass_time(0.25)
+    bench.run_for(0.1)
+
+    printed = capsys.readouterr().err
+    assert "Lebenszeichen 0,23 s ausgeblieben, davon 0,21 s in LinuxCNC." in printed
+    assert "Lebenszeichen 0,27 s ausgeblieben, davon 0,00 s in LinuxCNC." in printed
+
+
 def test_a_late_tick_is_not_followed_by_another_one_at_once() -> None:
     """# SAFETY: Zwei Wechsel in einer Millisekunde heben sich für den Echtzeitteil auf."""
     bench = Bench()

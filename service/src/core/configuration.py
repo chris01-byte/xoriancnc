@@ -257,6 +257,7 @@ def _render_hal(profile: MachineProfile) -> str:
         [
             "",
             *release_chain.load_lines(),
+            *_tool_change_load_lines(),
             *release_chain.function_lines(),
             # basic_sim.tcl already connects motion.motion-enabled to this signal.
             *release_chain.wiring_lines("sample:enable"),
@@ -264,7 +265,7 @@ def _render_hal(profile: MachineProfile) -> str:
             "# basic_sim.tcl confirms every tool change by itself. The operator has to do that.",
             "unlinkp iocontrol.0.tool-change",
             "unlinkp iocontrol.0.tool-changed",
-            *_tool_change_lines(),
+            *_tool_change_wiring_lines(),
         ]
     )
 
@@ -300,6 +301,7 @@ def _render_mesa_hal(profile: MachineProfile, warnings: tuple[str, ...]) -> str:
         "# This file describes configuration only; it does not prove hardware safety.",
         f'loadrt hm2_eth board_ip={ip} config="{" ".join(config_parts)}"',
         *release_chain.load_lines(),
+        *_tool_change_load_lines(),
     ]
     if servos:
         lines.append(
@@ -328,7 +330,7 @@ def _render_mesa_hal(profile: MachineProfile, warnings: tuple[str, ...]) -> str:
             "",
             "# There is nothing to prepare for a manual tool change.",
             "net xorian-tool-prepare iocontrol.0.tool-prepare => iocontrol.0.tool-prepared",
-            *_tool_change_lines(),
+            *_tool_change_wiring_lines(),
         ]
     )
 
@@ -413,12 +415,35 @@ def _render_mesa_hal(profile: MachineProfile, warnings: tuple[str, ...]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _tool_change_lines() -> list[str]:
-    """Lege die Signale an, über die der Maschinenprozess den Werkzeugwechsel bedient."""
+def _tool_change_load_lines() -> list[str]:
+    """Lade den Speicher für die Werkzeugbestätigung und alle logischen Glieder."""
+    # 0x801: ein Eingang, umgekehrt.
+    gates = {**release_chain.GATES, "xorian-no-tool-change": 0x801}
+    personalities = ",".join(f"{personality:#x}" for personality in gates.values())
     return [
-        "net xorian-tool-change <= iocontrol.0.tool-change",
-        "net xorian-tool-number <= iocontrol.0.tool-prep-number",
-        "net xorian-tool-changed => iocontrol.0.tool-changed",
+        f"loadrt logic names={','.join(gates)} personality={personalities}",
+        "loadrt flipflop names=xorian-tool",
+    ]
+
+
+def _tool_change_wiring_lines() -> list[str]:
+    """Verdrahte den Werkzeugwechsel mit dem Maschinenprozess, siehe ``core.machine.pins``.
+
+    SAFETY: LinuxCNC takes a standing confirmation for the next tool change as well, and between
+    two of them it withdraws its request for only 50 ms. So the realtime part forgets the
+    confirmation the moment LinuxCNC has taken it, whatever the machine process is doing.
+    """
+    return [
+        "# One confirmation counts for one tool change: LinuxCNC's own request clears it.",
+        "addf xorian-no-tool-change servo-thread",
+        "addf xorian-tool servo-thread",
+        "net xorian-tool-change iocontrol.0.tool-change => xorian-no-tool-change.in-00",
+        "net xorian-tool-idle xorian-no-tool-change.nand => xorian-tool.reset",
+        "setp xorian-tool.data true",
+        "newsig xorian-tool-confirm bit",
+        "net xorian-tool-confirm => xorian-tool.clk",
+        "net xorian-tool-changed xorian-tool.out => iocontrol.0.tool-changed",
+        "net xorian-tool-number iocontrol.0.tool-prep-number",
     ]
 
 

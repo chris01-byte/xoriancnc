@@ -22,7 +22,8 @@ from tests.test_status_truth import SITUATIONS, TOOL
 
 FIELDS = (
     "task_state", "task_mode", "interp_state", "exec_state", "task_paused", "inpos", "queue",
-    "motion_mode", "motion_line", "velocity", "homing", "homed", "tool_change", "really_moves",
+    "motion_mode", "motion_line", "current_line", "velocity", "homing", "homed", "auto",
+    "tool_change", "really_moves",
 )  # fmt: skip
 CONSTANTS = (
     "STATE_ESTOP", "STATE_ESTOP_RESET", "STATE_OFF", "STATE_ON",
@@ -57,8 +58,7 @@ def main(target: Path) -> int:
                 action(rig)
                 rig.until("idle", 25.0)
                 time.sleep(0.2)
-                rows = [json.loads(line) for line in record.read_text("utf-8").splitlines()]
-                ticks = [row for row in rows if row["time"] >= begin]
+                ticks = _ticks(record, begin)
                 samples = [s for s in observer.samples() if s.time >= begin - 0.1]
                 situations[situation] = _encoded(ticks, samples)
                 print(f"{situation}: {len(ticks)} Takte", flush=True)
@@ -72,6 +72,20 @@ def main(target: Path) -> int:
     return 0
 
 
+def _ticks(record: Path, begin: float) -> list[dict[str, object]]:
+    """Lies je Takt den Status und das Programmkommando, das der Takt danach gegeben hat."""
+    ticks: list[dict[str, object]] = []
+    for line in record.read_text("utf-8").splitlines():
+        row = json.loads(line)
+        if row["time"] < begin:
+            continue
+        if "auto" not in row:
+            ticks.append({**row, "auto": None})
+        elif ticks:
+            ticks[-1]["auto"] = row["auto"]
+    return ticks
+
+
 def _encoded(ticks: Sequence[dict[str, object]], samples: Sequence[Sample]) -> list[object]:
     """Fasse gleiche Takte zusammen: ``[Anzahl, Werte]``."""
     moves = [(b.time, b.moved_since(a)) for a, b in pairwise(samples)]
@@ -83,10 +97,11 @@ def _encoded(ticks: Sequence[dict[str, object]], samples: Sequence[Sample]) -> l
         velocity = [int(abs(v) > 1e-6) for v in tick["velocity"]]  # type: ignore[attr-defined]
         rows.append(
             [
-                *(tick[name] for name in FIELDS[:9]),
+                *(tick[name] for name in FIELDS[:10]),
                 velocity,
                 tick["homing"],
                 tick["homed"],
+                tick["auto"],
                 int(following.pins[TOOL_CHANGE]),
                 int(any(near)),
             ]

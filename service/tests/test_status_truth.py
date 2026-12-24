@@ -180,9 +180,9 @@ def _estop(rig: Rig) -> None:
     rig.make_ready()
 
 
-def _single_block(rig: Rig) -> None:
+def _single_block(rig: Rig, text: str = "G21 G90\nG1 X20 F1500\nG1 X40\nG1 X5\nM2\n") -> None:
     rig.accept("program.set_single_block", enabled=True)
-    rig.load_program("G21 G90\nG1 X20 F1500\nG1 X40\nG1 X5\nM2\n")
+    rig.load_program(text)
     rig.accept("program.start")
     while rig.activity != "idle":
         rig.until("program_paused", 5.0)
@@ -253,6 +253,12 @@ SITUATIONS: dict[str, tuple[Callable[[Rig], None], set[str], str | None]] = {
         "finished",
     ),
     "single block": (_single_block, {"program", "program_paused"}, "finished"),
+    # In der Verweilzeit steht alles, danach fährt Z von selbst hoch.
+    "drill cycle in single block": (
+        lambda rig: _single_block(rig, "G21 G90\nG82 X30 Y9 Z-9 R-5 P0.8 F900\nG80\nM2\n"),
+        {"program", "program_paused"},
+        "finished",
+    ),
     "tool change": (
         lambda rig: _run(rig, "G21 G90\nG1 X20 F1500\nT1 M6\nG1 X40\nM2\n", _confirm_the_tool),
         {"program", "tool_change"},

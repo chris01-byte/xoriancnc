@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 # SAFETY: Zuerst geregelt bremsen, dann abschalten. Beide Zeiten sind mit P02 am echten
 # LinuxCNC erprobt. Zwischen zwei Lebenszeichen lagen unter Volllast höchstens 87 ms.
 BRAKE_AFTER_SECONDS = 0.15
@@ -13,14 +15,17 @@ RELEASE_ENDS_AFTER_SECONDS = 0.3
 BRAKE_PINS = ("motion.feed-inhibit", "motion.jog-stop")
 RELEASE_PIN = "motion.enable"
 
+# Und-Glieder mit zwei, drei und einem Eingang, siehe ``man logic``. LinuxCNC lädt ``logic`` nur
+# einmal, deshalb lädt sie der Generator zusammen mit seinen eigenen.
+GATES: Mapping[str, int] = {"xorian-gate": 0x102, "xorian-spindle": 0x103, "xorian-echo": 0x101}
+
 
 def load_lines() -> list[str]:
-    """Lade die Bausteine der Kette."""
+    """Lade die Bausteine der Kette, außer ihren logischen Gliedern."""
     return [
         "# Release chain (ADR-0024): without the heartbeat brake first, then switch off.",
         "loadrt oneshot names=xorian-pulse",
         "loadrt watchdog num_inputs=1",
-        "loadrt logic names=xorian-gate,xorian-spindle,xorian-echo personality=0x102,0x103,0x101",
     ]
 
 

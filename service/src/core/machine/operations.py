@@ -7,19 +7,28 @@ hält dann die Maschine an. Das gilt für jeden Vorgang, auch für neue.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from core.machine import readings
 from core.machine.activity import ProgramRun, activity_of
-from core.machine.driver import ControlFailedError, Driver, OperationError, Steps
+from core.machine.driver import (
+    ControlFailedError,
+    Driver,
+    OperationError,
+    Steps,
+    seconds_text,
+)
 from core.machine.jogs import HeldJogs
 from core.machine.tool_change import ToolChange, ToolChanger
 from core.state_machine import (
     AXES,
     COORDINATE_SYSTEMS,
+    PROGRAM_START_CODES,
+    SKIPS_OPTIONAL_BLOCKS,
     STOPPING_ACTIONS,
     Activity,
     AxisName,
@@ -45,6 +54,9 @@ _HOMING_PAUSE_SECONDS = 0.5
 _TOLERANCE_MM = 0.001
 _TIDY_AGAIN_SECONDS = 5.0
 _ESTOP_ACTIVE = "Der Not-Aus steht noch an."
+
+# So viele Byte nimmt LinuxCNC für eine MDI-Zeile an.
+_LONGEST_LINE = 254
 
 # Was der offene Vorgang schon tut, muss nicht noch einmal beginnen.
 _ALREADY_COVERED_BY: Mapping[str, frozenset[str]] = {
@@ -192,7 +204,8 @@ class Operations:
     def execute(self, message: Mapping[str, Any]) -> None:
         """Prüfe ein Kommando gegen den Zustand dieses Taktes und beginne es."""
         name, command_id = message["name"], message["id"]
-        sent_at = float(message["sent_at"])
+        # SAFETY: A time in the future would prolong every deadline that counts from it.
+        sent_at = min(float(message["sent_at"]), self._driver.clock())
         reason: RejectionReason | None = None
         text: str | None = None
         if self._ending:
@@ -202,10 +215,13 @@ class Operations:
             age = self._driver.clock() - sent_at
             if age > COMMAND_EXPIRES_AFTER_SECONDS:
                 reason = "not_executed"
-                late = f"{age:.1f}".replace(".", ",")
-                text = f"Das Kommando kam {late} s zu spät und wurde verworfen."
+                late = seconds_text(age, digits=1)
+                text = f"Das Kommando kam {late} zu spät und wurde verworfen."
             else:
                 reason = check_command(name, self._state())
+        if reason is None and name == "mdi.execute":
+            text = _why_unusable(message["params"]["line"])
+            reason = "invalid_params" if text is not None else None
         if reason is not None:
             self._respond(command_id, reason, text)
             return
@@ -213,6 +229,8 @@ class Operations:
             self._start(name, message["params"], command_id, sent_at)
         except self._driver.linuxcnc.error as error:
             self._respond(command_id, "not_executed", str(_not_accepted(error)))
+        except OperationError as error:
+            self._respond(command_id, error.reason, str(error))
 
     def refuse(self, message: Mapping[str, Any], why: str) -> None:
         """Lehne ein Kommando ab, ohne es zu prüfen."""
@@ -303,14 +321,13 @@ class Operations:
         self._respond(command_id, reason)
 
     def _steps_for(self, name: str, params: Mapping[str, Any]) -> Steps:
-        linuxcnc = self._driver.linuxcnc
         match name:
             case "machine.enable":
                 return self._enable()
             case "machine.disable":
                 return self._stop(switch_off=True)
             case "program.stop":
-                return self._stop()
+                return self._stop(outcome=params.get("outcome", "aborted"))
             case "axis.home":
                 return self._home(params["axis"])
             case "jog.increment":
@@ -326,10 +343,9 @@ class Operations:
             case "program.start":
                 return self._start_program()
             case "program.pause":
-                return self._direct_program(linuxcnc.AUTO_PAUSE)
+                return self._pause_program()
             case "program.resume":
-                step = linuxcnc.AUTO_STEP if self._single_block else linuxcnc.AUTO_RESUME
-                return self._direct_program(step)
+                return self._resume_program()
             case "tool.table.update":
                 return self._load_tool_table()
         raise ControlFailedError(f"Der Maschinenprozess kennt {name!r} nicht.")
@@ -382,9 +398,11 @@ class Operations:
             self._run.interrupt("failed")
         self._begin("program.stop", self._conduct(self._halt()))
 
-    def _stop(self, *, switch_off: bool = False) -> Steps:
+    def _stop(
+        self, *, switch_off: bool = False, outcome: Literal["aborted", "failed"] = "aborted"
+    ) -> Steps:
         if self._run is not None:
-            self._run.interrupt("aborted")
+            self._run.interrupt(outcome)
         yield from self._halt(switch_off=switch_off)
 
     def _shut_down(self) -> Steps:
@@ -531,14 +549,18 @@ class Operations:
         driver, program = self._driver, self._program
         if program is None:
             raise OperationError("Es ist kein Programm geladen.", "program_not_loaded")
+        driver.send("set_block_delete", SKIPS_OPTIONAL_BLOCKS)
+        yield
+        yield from self._issue(PROGRAM_START_CODES)
+        yield from driver.until_settled()
         yield from driver.switch_mode("auto")
         before = (program.state, program.line)
         self._run = ProgramRun()
         program.state, program.line = "active", None
         # Im Einzelsatz hält LinuxCNC vor der ersten Zeile an.
         linuxcnc = driver.linuxcnc
-        driver.send(
-            "auto", *((linuxcnc.AUTO_STEP,) if self._single_block else (linuxcnc.AUTO_RUN, 0))
+        driver.run_program(
+            *((linuxcnc.AUTO_STEP,) if self._single_block else (linuxcnc.AUTO_RUN, 0))
         )
         yield
         if driver.errors and driver.now.quiet:
@@ -547,9 +569,29 @@ class Operations:
             program.state, program.line = before
             driver.raise_on_error()
 
-    def _direct_program(self, how: int) -> Steps:
-        self._driver.send("auto", how)
+    def _pause_program(self) -> Steps:
+        self._driver.run_program(self._driver.linuxcnc.AUTO_PAUSE)
         yield
+
+    def _resume_program(self) -> Steps:
+        driver, linuxcnc = self._driver, self._driver.linuxcnc
+        if self._single_block:
+            driver.run_program(linuxcnc.AUTO_STEP)
+        else:
+            # SAFETY: LinuxCNC goes on as it was at the last pause. After single steps that is
+            # long ago, and it would read on behind the end of the program. So pause here first.
+            yield from self._pause_program()
+            driver.run_program(linuxcnc.AUTO_RESUME)
+        yield
+
+    def _end_program(self) -> Steps:
+        """Schließe einen Programmlauf ab. Danach drehen Spindel und Kühlmittelpumpe nicht mehr."""
+        failed = self._run is not None and self._run.outcome == "failed"
+        # SAFETY: LinuxCNC only stops reading at a fault. The spindle would go on turning while the
+        # status says „ready“, just as after a program without M2.
+        if self._driver.powered and (failed or self._driver.spindle_or_coolant_on):
+            yield from self._halt()
+        yield from self._settle()
 
     def _load_tool_table(self) -> Steps:
         self._driver.send("load_tool_table")
@@ -621,7 +663,7 @@ class Operations:
         driver = self._driver
         if self._run is not None:
             if driver.settled or not driver.powered:
-                self._begin("program_end", self._settle())
+                self._begin("program_end", self._end_program())
             return
         untidy = driver.settled and driver.powered and not driver.now.ready_for_the_operator
         if untidy and driver.clock() >= self._tidy_after:
@@ -714,6 +756,17 @@ _OUTCOMES: Mapping[str, tuple[str, str]] = {
         "Programm „{name}“ wurde{where} durch eine Störung beendet. Das Teil ist nicht fertig.",
     ),
 }
+
+
+def _why_unusable(line: str) -> str | None:
+    """Sage, warum eine MDI-Zeile gar nicht erst an LinuxCNC gehen darf."""
+    if len(line.encode("utf-8")) > _LONGEST_LINE:
+        return f"Die Zeile ist zu lang. Es passen {_LONGEST_LINE} Zeichen, Umlaute zählen doppelt."
+    # M99 wiederholt ein Programm. Ohne Programm dreht sich LinuxCNC damit endlos im Kreis.
+    code = re.sub(r"\([^)]*\)|;.*|\s", "", line)
+    if re.search(r"M0*99(\.0*)?(?![.\d])", code, re.IGNORECASE):
+        return "M99 gibt es nur im Programm."
+    return None
 
 
 def _signed(direction: str, value: float) -> float:

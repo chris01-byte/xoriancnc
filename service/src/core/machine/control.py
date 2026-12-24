@@ -174,9 +174,12 @@ class Control:
             failure = self._failure or ControlFailure("Der Start wurde abgebrochen.")
         raise SimulatorStartupError("\n".join((failure.cause, *failure.output)))
 
-    def request(self, name: str, params: Mapping[str, object]) -> Future[Answer]:
+    def request(
+        self, name: str, params: Mapping[str, object], sent_at: float | None = None
+    ) -> Future[Answer]:
         """Schicke dem Maschinenprozess ein Kommando, ohne auf die Antwort zu warten.
 
+        Ab ``sent_at`` zählt, ob es zu spät kommt. Ohne Angabe ist das jetzt.
         Fällt die Steuerung vorher aus, scheitert die Antwort mit ``ControlUnavailableError``.
         """
         identifier = uuid.uuid4().hex
@@ -192,7 +195,7 @@ class Control:
                     "id": identifier,
                     "name": name,
                     "params": dict(params),
-                    "sent_at": time.monotonic(),
+                    "sent_at": time.monotonic() if sent_at is None else sent_at,
                 }
             )
         return answer

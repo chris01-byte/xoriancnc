@@ -23,7 +23,8 @@ class Pins:
             "heartbeat-echo": (hal.HAL_BIT, hal.HAL_IN),
             "tool-change": (hal.HAL_BIT, hal.HAL_IN),
             "tool-number": (hal.HAL_S32, hal.HAL_IN),
-            "tool-changed": (hal.HAL_BIT, hal.HAL_OUT),
+            "tool-confirm": (hal.HAL_BIT, hal.HAL_OUT),
+            "tool-changed": (hal.HAL_BIT, hal.HAL_IN),
         }
         for name, (kind, direction) in pins.items():
             self._component.newpin(name, kind, direction)
@@ -55,9 +56,14 @@ class Pins:
         """Nenne das Werkzeug, auf das LinuxCNC wartet. ``None``, solange es nicht wartet."""
         return int(self._component["tool-number"]) if self._component["tool-change"] else None
 
+    @property
+    def tool_confirmed(self) -> bool:
+        """Melde, ob LinuxCNC eine Bestätigung sieht. Sie verfällt, sobald es sie genommen hat."""
+        return bool(self._component["tool-changed"])
+
     def confirm_tool(self, active: bool) -> None:
-        """Melde LinuxCNC, dass das Werkzeug eingesetzt ist."""
-        self._component["tool-changed"] = active
+        """Bestätige das eingesetzte Werkzeug. Nur die steigende Flanke zählt."""
+        self._component["tool-confirm"] = active
 
     # Diese drei lesen absichtlich die Pins von LinuxCNC selbst, nicht die Signale der Kette.
     # Nur so fällt auf, wenn eigene HAL-Zeilen sie anders verdrahten.
