@@ -64,6 +64,10 @@ Hand am Not-Aus, jede Achse einzeln:
    angenommen werden.
 6. Mit der Anzeige „Pause" und „Bereit" darf sich nichts bewegen. Das über mehrere
    Programme mit Verweilzeit, `M0`, Spindelhochlauf und Einzelsatz beobachten.
+7. An einem Gerät im Netz ein langes Programm starten und dessen Funk ausschalten. Nach 2 s muss
+   „Keine Verbindung zur Maschine" die Seite decken. „Stopp" darauf drücken: Es muss „Stopp
+   nicht zugestellt" erscheinen, und das Programm läuft weiter. Funk binnen 60 s wieder
+   einschalten: Alle Achsen müssen dann anhalten.
 
 ## Startprüfung und Programmlauf
 
@@ -131,3 +135,6 @@ einem geänderten Pin, Grenzwert oder Antrieb beginnt diese Checkliste erneut.
    prüfen: Ist-Drehzahl, Motorstrom, Temperatur und Fehlercode müssen
    plausibel sein. Ein abgezogenes Datenkabel muss `veraltet` anzeigen und
    darf weder die Bewegungsfreigabe noch den Hardware-Not-Aus ändern.
+5. Meldet der Umrichter „einen unmöglichen Wert", stimmen Registeradresse, Datentyp,
+   Skalierung oder Bytefolge nicht. Bleibt die Meldung aus, heißt das nicht, dass alles
+   stimmt: Die Ist-Drehzahl mit einem Drehzahlmesser vergleichen.

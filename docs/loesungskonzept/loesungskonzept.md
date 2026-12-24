@@ -1506,7 +1506,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-07 | S1 | Zweites Referenzkommando lässt eine Achse weglaufen | D | LP-3 | P04 | behoben |
 | B-08 | S1 | Referenzfahrt überfährt den Endschalter | K | LP-9 | P10 | erprobt |
 | B-09 | S1 | Ausfall von LinuxCNC bleibt unbemerkt, Stopp wirkt nicht | A, C | LP-2 | P01, P02 | behoben |
-| B-10 | S1 | Anzeige friert unbemerkt ein | F | LP-5 | – | Entwurf |
+| B-10 | S1 | Anzeige friert unbemerkt ein | F | LP-5 | – | behoben |
 | B-11 | S1 | Totmann versagt, wenn der Service ausgelastet ist | B | LP-3, LP-4 | P03, P11 | behoben |
 | B-12 | S1 | Scheitert ein Jog-Kommando, stoppt nichts mehr | B, C | LP-3 | P02, P03 | behoben |
 | B-13 | S1 | Ausschalten bleibt aus oder kommt zu spät | C | LP-2 (vorgezogen) | P02 | behoben |
@@ -1529,8 +1529,8 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-30 | S2 | Profilwechsel leert Nullpunkte und Werkzeugtabelle | H | LP-10 | – | Entwurf |
 | B-31 | S2 | Geänderte Profildatei wirkt nach dem ersten Start nicht | H | LP-10 | – | Entwurf |
 | B-32 | S2 | Antasten liefert praktisch nie ein Ergebnis | I | LP-11 | P07 | erprobt |
-| B-33 | S2 | Meldungen gehen verloren oder bleiben für alle hängen | F | LP-5 | – | Entwurf |
-| B-34 | S2 | Ein unsinniger Umrichterwert legt die Oberfläche lahm | F | LP-5 | – | Entwurf |
+| B-33 | S2 | Meldungen gehen verloren oder bleiben für alle hängen | F | LP-5 | – | behoben |
+| B-34 | S2 | Ein unsinniger Umrichterwert legt die Oberfläche lahm | F | LP-5 | – | behoben |
 | B-35 | S2 | LAN-Freigabe: PIN und Rollen schützen kaum | M | LP-8 | – | Entwurf |
 | B-36 | S2 | Laufendes Programm lässt sich löschen | E | LP-4 | `test_program_start.py` | behoben |
 | B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | P12 | G-Code behoben, Profile mit LP-8 |
@@ -1538,7 +1538,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-14 | – | Entwurf |
 | B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | `program-view.test.tsx` | teilweise (Hochladen und Ansichtswechsel fehlen) |
 | B-41 | S2 | Werkzeuglänge kann als 0 übernommen werden | H | LP-10 | – | Entwurf |
-| B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | Entwurf |
+| B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | behoben |
 | B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-7 | – | Entwurf |
 | B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-4 (vorgezogen) | `program-source.test.tsx` | behoben |
 | B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10 | teilweise |

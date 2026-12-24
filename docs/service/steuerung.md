@@ -10,7 +10,10 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Steuerung wird gestartet | dauert etwa zwei Sekunden, höchstens 20 je Versuch | warten |
 | keine besondere | bereit | – |
 | Steuerung ausgefallen | Ursache steht darunter, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren, **Nullpunkte prüfen** |
-| Verbindung unterbrochen | Netz oder Browser fehlen, oder der Service ist beendet. Nur im zweiten Fall hält die Maschine von selbst an, sonst läuft ein Programm weiter | Soll sie stehen: **Not-Aus** |
+| Werte grau, oben „Werte nicht aktuell" | Sie sind älter als eine halbe Sekunde | warten, meist ist es gleich vorbei |
+| Keine Verbindung zur Maschine | Seit 2 s kommt nichts Neues: Netz oder Browser stocken, oder der Service ist beendet. Nur im zweiten Fall hält die Maschine von selbst an, sonst läuft ein Programm weiter. Ein gehaltener Jog endet immer | Soll sie stehen: **Not-Aus** |
+| Stopp nicht zugestellt | Der Service hat ihn binnen 1 s nicht bestätigt. Steht die Verbindung wieder, wird er nachgeholt, höchstens 60 s nach dem Drücken | **Not-Aus** |
+| Nicht lesbar: … | Diese Angaben fehlen, alle anderen stimmen. Der Grund steht im Protokoll | Stopp und Ausschalten gehen. Fehlt die Tätigkeit, ist unbekannt, ob sich etwas bewegt |
 
 Die Nullpunkte gehören dazu: Fällt der Strom des Rechners in dem Augenblick aus, in dem
 sie gesetzt werden, können die letzten 0,3 s fehlen, ohne Meldung. Die Rückfrage danach
@@ -150,6 +153,21 @@ letzten fünf bleiben immer. Die Nullpunkte liegen darüber in `xoriancnc.var` u
 gelten für alle Läufe. LinuxCNC arbeitet mit einer Kopie im Speicher, die der Service
 laufend dorthin sichert.
 
+## Meldungen
+
+Die Liste nennt zu jeder Meldung Zeit und Herkunft, die neueste steht oben. Wer sich
+verbindet, bekommt die letzten 50, auch die aus der Zeit, in der niemand verbunden war
+([ADR-0034](../adr/ADR-0034-status-meldungen-und-alter-der-werte.md)). „Davor fehlen
+Meldungen" heißt: Es waren mehr. Alle stehen im Protokoll. Nach einem Neustart des Service
+beginnt die Liste neu.
+
+Eine Meldung sagt, was war. Worauf die Maschine wartet, etwa auf ein Werkzeug, steht im
+Status. Der Dialog bleibt deshalb stehen, bis jemand den Wechsel bestätigt oder das Programm
+stoppt, wie viele Meldungen auch kommen.
+
+„Der Umrichter meldet für … einen unmöglichen Wert": Dieser Wert bleibt leer, die anderen
+gelten. Meist stimmen Registeradresse, Datentyp, Skalierung oder Bytefolge im Profil nicht.
+
 ## Protokoll
 
 Der Service zeichnet Kommandos mit Absender, Ergebnis und Dauer auf, dazu
@@ -187,6 +205,13 @@ für Service und Maschinenprozess.
 | `preview/service.py`, `preview/worker.py` | Auftrag, Grenzen und Zwischenspeicher, der Vorschauprozess selbst |
 | `preview/interpreter.py`, `preview/recorder.py`, `preview/timing.py` | Aufruf des Interpreters von LinuxCNC, Bahn, Ausdehnung und Dauer |
 | `preview/program_text.py` | Abschrift mit Marken: was der Interpreter nicht verrät und nur im Text steht |
+
+| Datei in `service/src/api/` | Aufgabe |
+|---|---|
+| `status_reader.py` | Status einmal je Takt für alle, jedes Feld für sich gelesen und geprüft |
+| `outbox.py` | Warteschlange einer Verbindung: Nachrichten der Reihe nach, vom Status nur der neueste |
+| `message_store.py` | Meldungen mit Nummer, die letzten 50 zum Nachliefern |
+| `status_stream.py` | Verbindungen und ihre Grenzen, Kommandos, Alter der Anzeige |
 
 Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 

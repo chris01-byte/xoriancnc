@@ -7,11 +7,20 @@ Bedienparadigma: Hybrid — Touch und Maus/Tastatur gleichwertig (ADR-0004).
 - **Statusleiste (oben):** Tätigkeit (was die Maschine gerade tut, siehe
   `docs/service/zustandsmaschine.md`), Maschinenzustand (Aus/Ein/Referenziert), Modus
   (Manuell/Auto/MDI), aktives WCS, aktuelles Werkzeug, Overrides
-  (Vorschub/Eilgang/Spindel) als Slider mit Wert, Fehler-/Meldungsbereich.
+  (Vorschub/Eilgang/Spindel) als Slider mit Wert.
+- **Meldungen:** Liste mit Zeit und Herkunft, die neueste oben. Sie sagt, was war. Worauf die
+  Maschine wartet, zeigt ein Dialog, solange der Status es nennt.
 - **DRO:** X/Y/Z, umschaltbar Absolut / Relativ / Restweg.
 - **Navigationsleiste:** sechs Hauptansichten (Reihenfolge = typischer
   Arbeitsablauf von links nach rechts).
 - Not-Aus-Zustand wird nur gespiegelt, nie aus der UI ausgelöst.
+
+Drei Anzeigen erscheinen nur, wenn etwas nicht stimmt (ADR-0034):
+
+- **Tafel „Keine Verbindung zur Maschine":** deckt die ganze Seite, sobald die Werte 2 s alt
+  sind. Darauf steht kein einziger alter Wert, nur „Stopp".
+- **„Stopp nicht zugestellt":** oben über allem, auch über der Tafel.
+- **„Nicht lesbar":** am unteren Rand, nennt die fehlenden Angaben. An ihrer Stelle steht „—".
 
 ## Hauptansichten
 
@@ -53,4 +62,7 @@ einer Maschine: Konfiguration (Assistent) vor allem anderen.
   „Stopp": Gezeichnet wird nur, was sichtbar ist oder sich geändert hat.
 - Über „Stopp" steht nichts, was erscheint, verschwindet oder seine Größe ändert. Der Knopf
   liegt während eines Laufs immer an derselben Stelle.
+- Was anhält, wirkt beim Drücken, nicht beim Loslassen, und ist nie gesperrt: `StopButton` statt
+  `TouchButton`.
+- Ein fehlender Wert sperrt, was von ihm abhängt. Er zählt nie als „nein" oder „null".
 - UI-Texte gemäß Glossar, zentral in `ui/src/i18n/de.ts`.

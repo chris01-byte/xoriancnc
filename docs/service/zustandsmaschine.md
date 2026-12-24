@@ -87,6 +87,9 @@ Startprüfung (`invalid_params`, `limit_violation`, `check_outdated`, `start_blo
 das letzte Wort hat der Maschinenprozess mit dem aktuellen. Führt LinuxCNC ein erlaubtes
 Kommando nicht aus, heißt der Grund `not_executed`, und `message` nennt die Ursache.
 
+Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando gab, älter als
+2 s, führt der Service es nicht aus (`not_executed`, ADR-0034). Ausgenommen ist, was anhält.
+
 ## Was die Kommandos bewirken
 
 | Aktion | Wirkung | Angenommen heißt |
