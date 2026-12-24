@@ -1088,7 +1088,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nullpunkte werden nicht auf die Platte gesichert",
         PARAMETERS,
-        "                temporary.replace(self._stored)\n",
+        "    temporary.replace(path)\n",
         "",
     ),
     Mutation(
@@ -1197,20 +1197,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Prüfung gilt für beliebig viele Starts",
         PROGRAM_RUNNER,
-        "        self._checks.clear()\n        self._last_wcs",
-        "        self._last_wcs",
+        "        self._checks.clear()\n        self._machine.remember_wcs(",
+        "        self._machine.remember_wcs(",
     ),
     Mutation(
         "Nach M2 fehlt die Warnung vor G54",
         PROGRAM_RUNNER,
-        "        self._last_wcs = checked.check.origin.wcs\n",
+        "        self._machine.remember_wcs(checked.check.origin.wcs)\n",
         "",
     ),
     Mutation(
         "Die Vorschau im Lauf beginnt mitten im Programm",
         PROGRAM_RUNNER,
-        "        if self._running and self._run is not None:\n",
-        "        if False:\n",
+        "            if run is not None and run.preview_revision == self._preview_revision:\n",
+        "            if False:\n",
     ),
     Mutation(
         "Der Zeiger zählt die Pfade einer anderen Vorschau",
@@ -1244,9 +1244,100 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Ein Werkzeug ohne Länge fällt mit G43 nicht auf",
+        RECORDER,
+        "        if self._compensated and offset == 0:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein gelöschtes Werkzeug in der Spindel fällt nicht auf",
         PROGRAM_CHECK,
-        "(used.compensated or several)",
-        "several",
+        "(*preview.missing_tools, *preview.tools)",
+        "preview.missing_tools",
+    ),
+    Mutation(
+        "Ein fehlendes G43 nach dem Wechsel fällt nicht auf",
+        RECORDER,
+        "            if abs(now.excess_mm - first.excess_mm) > _SAME_LENGTH_MM:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Schon das Anfahren vor G43 gilt als Fehler",
+        RECORDER,
+        "        if works and tool.length_mm > 0:\n",
+        "        if tool.length_mm > 0:\n",
+    ),
+    Mutation(
+        "Ohne G43 am Anfang wird das falsche Werkzeug genannt",
+        RECORDER,
+        "wrong = now if abs(now.excess_mm) > _SAME_LENGTH_MM else first",
+        "wrong = now",
+    ),
+    Mutation(
+        "Verweilen am Anfang fehlt in der Dauer",
+        RECORDER,
+        "            self._early_dwell_seconds += max(0.0, seconds)\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Zwei Lade-Kommandos laufen ineinander",
+        PROGRAM_RUNNER,
+        "        async with self._loading:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Ein abgelehntes Laden löscht auch die geöffnete Laufkopie",
+        RUN_COPY,
+        "        shutil.rmtree(copy.path.parent, ignore_errors=True)\n",
+        "        shutil.rmtree(self._folder, ignore_errors=True)\n",
+    ),
+    Mutation(
+        "Ein zweites Gerät behält beim Start eine alte Vorschau",
+        PROGRAM_RUNNER,
+        "        if self._shown_jobs - {checked.job.key}:\n",
+        "        if checked.job.key not in self._shown_jobs:\n",
+    ),
+    Mutation(
+        "Eine überholte Vorschau liefert einen Fehler statt der neuen",
+        PROGRAM_RUNNER,
+        "            except PreviewOutdatedError:\n                continue",
+        "            except PreviewOutdatedError:\n                raise",
+    ),
+    Mutation(
+        "Veraltete Prüfungen füllen den Speicher",
+        PROGRAM_RUNNER,
+        "                del self._checks[check_id]\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Überholte Vorschauen halten die Startprüfung auf",
+        PREVIEWS,
+        "                    rendering.task.cancel()\n",
+        "                    pass\n",
+    ),
+    Mutation(
+        "Eine Anzeige bricht die Startprüfung ab",
+        PREVIEWS,
+        "                if not rendering.purposes:\n                    rendering.task.cancel()\n",
+        "                rendering.task.cancel()\n",
+    ),
+    Mutation(
+        "Nach einem Neustart fehlt die Warnung vor G54",
+        PARAMETERS,
+        "            self._recall_wcs()\n",
+        "",
+    ),
+    Mutation(
+        "Eine überlange erste Zeile gilt als gültig",
+        INTERPRETER,
+        "    if too_long is not None:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein Fehler des Servers gilt als Fehler im Programm",
+        STATUS_STREAM,
+        "        # Was keinen Grund nennt, liegt nie am Programm.\n"
+        '        reason = _contract_reason(error, fallback="internal_error")\n',
+        '        reason = _contract_reason(error, fallback="program_invalid")\n',
     ),
     Mutation(
         "G43 mit einem Werkzeug ohne Länge gilt als G49",
@@ -1356,8 +1447,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer in Vorschauen blättert, hält den Start auf",
         PREVIEWS,
-        "self._slots[urgent]",
-        "self._slots[False]",
+        "self._slots[purpose]",
+        'self._slots["library"]',
     ),
     Mutation(
         "Leerzeichen verstecken LOGOPEN",
