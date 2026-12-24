@@ -39,7 +39,7 @@ from core.preview.worker import write_document, write_route
 from core.route import Route
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES, SKIPS_OPTIONAL_BLOCKS
 from tests.preview_double import MM, FakeGcode, doubles
-from tests.recorder_rig import View, arc_to, begin_line, inches, make_recorder
+from tests.recorder_rig import View, arc_to, begin_line, inches, make_recorder, state_of
 
 TOOLS = (ToolData(5, 50.0, 6.0), ToolData(7, 70.0, 8.0), ToolData(9, 0.0, 3.0))
 START = StartState(position_mm=(5.0, 6.0, -2.0))
@@ -128,7 +128,7 @@ def test_the_interpreter_begins_like_the_machine(tmp_path: Path, system: int, wc
         f"{place} X10.000000000 Y20.500000000 Z-5.000000000 R30.000000000",
         "G43.1 X0.000000000 Y0.000000000 Z12.500000000",
         "G52 X1.000000000 Y0.000000000 Z0.000000000",
-        "G53 G0 X1.000000 Y2.000000 Z-3.000000",
+        "G53 G0 X1.000000000 Y2.000000000 Z-3.000000000",
         "G80 F0",
     ]
 
@@ -214,6 +214,20 @@ def test_a_wrong_h_is_noticed_without_any_other_tool(
     (wrong,) = summary.wrong_lengths
     assert (wrong.number, wrong.line, wrong.length_mm) == (found.number, 3, found.length_mm)
     assert wrong.offset_mm == pytest.approx(found.offset_mm)
+
+
+def test_leaving_a_subprogram_may_restore_g49() -> None:
+    """Mit ``M73`` gilt danach wieder, was vorher galt. Es hieß „fährt mit G43, Länge 0“."""
+    text = ProgramText(b"T5 M6\nG43\nM99")
+    recorder = make_recorder(text=text, tools={1: ToolData(5, 50.0, 6.0)})
+    recorder.change_tool(1)
+    begin_line(recorder, 2)
+    recorder.tool_offset(*inches(0.0, 0.0, 50.0), *(0.0,) * 6)
+    begin_line(recorder, 3)
+    recorder.tool_offset(*(0.0,) * 9)
+    recorder.straight_traverse(*inches(0.0, 0.0, 10.0), *(0.0,) * 6)
+
+    assert recorder.finish().without_length == ()
 
 
 def test_approaching_before_the_length_applies_is_no_mistake(tmp_path: Path) -> None:
@@ -577,11 +591,90 @@ def test_no_spline_is_believed(spline: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("passes", "ends", "refused"),
+    [
+        (1, [0.001], True),
+        (1, [-0.001], False),
+        (1, [0.0], False),
+        (2, [-0.001, 0.001], True),
+        (2, [-0.001, -0.001], False),
+    ],
+)
+def test_a_circle_that_compensation_swallows_is_noticed(
+    passes: int, ends: list[float], refused: bool
+) -> None:
+    """# SAFETY: Mit G41 und G42 nimmt LinuxCNC den Anfang eines Bogens aus dem Weg davor und das
+    Ende aus dem Bogen selbst. Liegt es in Fahrtrichtung eine Spur hinter dem Anfang, bleibt vom
+    vollen Kreis nichts übrig, und aus einer Helix wird ein Stich senkrecht nach unten (B-93)."""
+    view = View()
+    text = "G42 D5\nG1 X20\nG3 X20 Y0 I-10 Z-3\nG1 X20 Y5\nG40\nM2"
+    recorder = make_recorder(view=view, text=ProgramText(text.encode()))
+    recorder.straight_feed(*inches(13.0, 0.0, 0.0), *(0.0,) * 6)
+    for _pass, end in zip(range(passes), ends, strict=True):
+        view.programmed = (20.0, 0.0, 0.0)
+        begin_line(recorder, 3)
+        # Das Ende steht schon fest, den Bogen meldet LinuxCNC erst mit dem nächsten Satz.
+        view.programmed = (20.0, 0.0, -3.0)
+        begin_line(recorder, 4, motion_mode=30)
+        recorder.next_line(state_of(3))
+        angle = math.radians(end)
+        arc_to(recorder, (6 + 7 * math.cos(angle), 7 * math.sin(angle), -3.0), (6.0, 0.0), 1)
+        recorder.straight_feed(*inches(13.0, 0.0, 0.0), *(0.0,) * 6)
+
+    assert recorder.finish().unsupported == (
+        Unsupported("compensated_circle", 3) if refused else None
+    )
+
+
+def test_an_end_with_compensation_still_on_is_noticed() -> None:
+    """# SAFETY: Bis „%“ hält LinuxCNC die letzten Bewegungen noch zurück, und dann verwirft es
+    sie. Vom Kreis fehlte alles, und das Programm war „fertig“."""
+    view = View()
+    recorder = make_recorder(view=view)
+    view.is_compensating = True
+
+    assert recorder.finish().unsupported == Unsupported("open_compensation", 1)
+
+
+@pytest.mark.parametrize("compensation", [b"G41 D1", b"G 042.1 D8", b"G[40+1]", b"G#1"])
+def test_every_arc_of_a_compensated_program_is_watched(compensation: bytes) -> None:
+    """Davor und danach fragt der Aufzeichner, wo das Programm steht. Hinter „%“ darf nichts
+    stehen, sonst erkennt LinuxCNC es nicht."""
+    plain = b"%\nG1 X1\nG2 X5 I2\nX9\no1 call\nX3\nX4\nM2\no1 sub\nX7\nX8\no1 endsub\nG3 I1\n%\n"
+
+    def watched(program: bytes) -> list[bytes]:
+        lines = ProgramText(program).with_marks().split(b"\n")
+        return [line.partition(b"(")[0] for line in lines if MARK.encode() in line]
+
+    assert watched(plain) == [b"M2"]
+    assert watched(plain.replace(b"X4", compensation)) == [
+        *(b"G2 X5 I2", b"X9", b"X3", compensation, b"M2", b"X7", b"G3 I1")
+    ]
+
+
+def test_a_tiny_move_still_moves_the_tip() -> None:
+    """# SAFETY: „G0 X0 Y0“ gleich nach dem Setzen des Nullpunkts. Der Kreis danach fehlte im Bild,
+    und die Überwachung hielt das richtige Programm an."""
+    recorder = make_recorder(text=ProgramText(b"G61\nG2"))
+    recorder.straight_feed(*inches(0.0, 5e-7, 0.0), *(0.0,) * 6)
+    begin_line(recorder, 2)
+
+    arc_to(recorder, (0.0, 5e-7, 0.0), (6.0, 5e-7), -1)
+
+    x, y, _ = recorder.finish().extents
+    assert (x.max_mm, y.min_mm, y.max_mm) == pytest.approx((12.0, -6.0, 6.0), abs=0.01)
+    assert recorder.unsupported is None
+
+
+@pytest.mark.parametrize(
     ("mode", "turns", "end", "plane", "refused"),
     [
         ("G64 P0.05", 3, 5.0, 1, True),
         ("G64 P0.05", -2, -5.0, 1, True),
-        ("G64 Q0.01", 2, 5.0, 1, True),
+        ("G64 Q0.02", 2, 5.0, 1, True),
+        ("G64 P0.05 Q0.01", 2, 5.0, 1, False),  # so weit, 0,019 mm, weicht der Bogen ab
+        ("G64 P0.1", 2, 180.0, 1, False),
+        ("G20 G64 P0.001", 2, 5.0, 1, True),
         ("G64 P#1", 2, 5.0, 1, True),
         ("G64 P0.05", 3, 0.0, 1, False),  # genau volle fährt es
         ("G64 P0.05", 1, 5.0, 1, False),
@@ -605,6 +698,29 @@ def test_turns_that_linuxcnc_leaves_out_are_noticed(
     arc_to(recorder, (20 - 20 * math.cos(angle), -20 * math.sin(angle), -6.0), (20.0, 0.0), turns)
 
     assert recorder.unsupported == (Unsupported("several_turns", 3) if refused else None)
+
+
+@pytest.mark.parametrize(
+    ("program", "refused"),
+    [
+        ("G64 P0.05\nM70\nG61\nM72\nG3", True),
+        ("O7\nM73\nG61\nM99\nG20\nG64 P0.001\nM98 P7\nG3", True),
+        ("G64 P0.05\nG61\nM98 P7\nG3", False),
+        ("M70\nG61\nM72\nG3", False),
+    ],
+)
+def test_a_restored_tolerance_counts_as_well(program: str, refused: bool) -> None:
+    """# SAFETY: ``M72`` und das Ende eines Unterprogramms mit ``M73`` holen ``G64 P`` zurück, und
+    das Vorschaumodul meldet nichts davon. Aus drei Umdrehungen wurde wieder ein Stich."""
+    recorder = make_recorder(text=ProgramText(program.encode()))
+    last = program.count("\n") + 1
+    for line in range(2, last + 1):
+        begin_line(recorder, line)
+    angle = math.radians(5.0)
+
+    arc_to(recorder, (20 - 20 * math.cos(angle), -20 * math.sin(angle), -6.0), (20.0, 0.0), 3)
+
+    assert recorder.unsupported == (Unsupported("several_turns", last) if refused else None)
 
 
 # ---- Werte von früher und Befehle, die es nicht gibt --------------------------------------------
@@ -696,6 +812,8 @@ def test_what_is_refused_stays_refused_without_a_preview(tmp_path: Path) -> None
         ("G0 X9\nM2\nM61 Q5\n", None),
         ("G0 X9\nM[60+1] Q5\nM2\n", Unsupported("computed_code", 2)),
         ("G0 X9\nG[5+5] L1 P5 Z3\nM2\n", Unsupported("computed_code", 2)),
+        ("G0 X9\nG[60+4] P0.05\nM2\n", Unsupported("computed_code", 2)),
+        ("G0 X9\nG[40+1] D8\nM2\n", Unsupported("computed_code", 2)),
         ("G0 X9\nG10 L[1-1]\nM2\n", Unsupported("computed_code", 2)),
         ("G1 X9 F600\nM99\n", Unsupported("repeat", 2)),
         ("%\nG1 X9 F600\nM99\n%\n", None),  # nach dem % ist dort Schluss
@@ -707,12 +825,15 @@ def test_what_is_refused_stays_refused_without_a_preview(tmp_path: Path) -> None
         ("F600\nT5 M6 G1 Z-5\nM2\n", Unsupported("lost_move", 2)),
         ("F600\nT5 M6 G2 X30 I10 J0\nM2\n", Unsupported("lost_move", 2)),
         ("F600\nT5 M6 G0 Z-5\nG1 X9\nM2\n", None),
-        ("G0 X9\nM66 P0 L0 X12\nM2\n", Unsupported("lost_move", 2)),
+        ("F600\nG0 X9\nM66 P0 L0 G1 X12\nM2\n", Unsupported("lost_move", 3)),
+        ("G0 X9\nM66 P0 L0 G0 X12\nM2\n", None),  # Einen Eilgang hält LinuxCNC nicht zurück.
         ("G0 X9\nM66 P0 L0\nM2\n", None),
         ("G0 X9\nG90 M66 P0 L0\nM2\n", None),
         ("G0 X9\nM98 P1 L3\nM2\n", Unsupported("counted_call", 2)),
         ("G0 X9\nN5 M98 P1 L#1\nM2\n", Unsupported("counted_call", 2)),
         ("G0 X9\nM98 P1\nM2\n", None),
+        ("G0 X9\n/M98 P1 L3\nM2\n", None),
+        ("%\nG0 X9\nM2\n%\nM98 P1 L3\n", None),
         ("G0 X9\nG0 X12\n", Unsupported("no_end", 2)),
         ("G0 X9\nG10 L0\nM2\n", Unsupported("tool_table_reload", 2)),
         ("G0 X9 (M61 M99 M101)\nM2\n", None),

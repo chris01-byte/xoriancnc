@@ -83,8 +83,18 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
         "Ende. Bitte jede Umdrehung einzeln schreiben oder davor auf G61 umschalten."
     ),
     "lost_circle": (
-        "Diesen vollen Kreis lässt LinuxCNC je nach Rundung aus, weil direkt davor ein Halbkreis "
-        "steht. Bitte als zwei Halbkreise schreiben. Im CAM hilft: Bögen bis höchstens 180°."
+        "Diesen vollen Kreis lässt LinuxCNC je nach Rundung aus, weil seit der letzten Geraden "
+        "schon ein Halbkreis kam. Bitte als zwei Halbkreise schreiben. Im CAM hilft: Bögen bis "
+        "höchstens 180°."
+    ),
+    "compensated_circle": (
+        "Mit Radiuskorrektur (G41, G42) lässt LinuxCNC diesen vollen Kreis aus, weil der Weg davor "
+        "nicht genau an seinem Anfang ankommt. Eine Helix wird dabei zum Stich. Bitte als zwei "
+        "Halbkreise schreiben."
+    ),
+    "open_compensation": (
+        "Das Programm endet mit % und eingeschalteter Radiuskorrektur (G41, G42). LinuxCNC lässt "
+        "dann die letzten Bewegungen aus. Bitte G40 und M30 davor schreiben."
     ),
     "spline": (
         "Splines (G5, G5.1, G5.2) fährt LinuxCNC anders als programmiert oder lässt sie aus. Bitte "

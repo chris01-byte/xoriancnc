@@ -26,6 +26,8 @@ _LAST_DIGIT: Final = 1e-15
 # So wenig entscheidet noch nichts, denn es bleibt unter der Grenze für volle Kreise.
 _HARMLESS: Final = _FULL_CIRCLE / 2
 _ROUNDING_MM: Final = 1e-9
+# Bewegt sich keine Achse weiter, schickt LinuxCNC den Weg gar nicht an den Planer.
+_DROPPED_MM: Final = 1e-7
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,30 +110,36 @@ class PlannedEnd:
         """Es liegt sicher in Fahrtrichtung dahinter."""
         self._heading: Vector = (0.0, 0.0, 0.0)
 
-    def follow_straight(self) -> None:
-        """Eine Gerade endet genau dort, wo sie soll."""
-        self._miss_mm = 0.0
+    def follow_straight(self, distance: Vector) -> None:
+        """Eine Gerade endet genau dort, wo sie soll. Winzige lässt LinuxCNC ganz aus."""
+        if max(map(abs, distance)) >= _DROPPED_MM:
+            self._miss_mm = 0.0
+        else:
+            self._miss_mm, self._beyond = self._miss_mm + math.hypot(*distance), False
 
-    def follow_arc(self, arc: Arc, gap_mm: float) -> bool:
+    def follow_arc(self, arc: Arc, aside: float) -> bool:
         """Nimm den nächsten Bogen auf und melde, ob der Planer ihn fährt wie programmiert.
 
-        ``gap_mm`` ist der Abstand von Anfang und Ende in der Ebene. Verglichen mit dem Quelltext
-        des Planers an 44 Millionen vollen Kreisen in zufälligen Ketten.
+        ``aside`` sagt, wie viele Millimeter das Ende neben der Geraden durch Anfang und Mitte
+        liegt. Nur das zählt: Liegt es weiter innen oder außen, ist es für den Planer trotzdem ein
+        voller Kreis. Verglichen mit seinem Quelltext an 44 Millionen davon in zufälligen Ketten.
         """
         radius, miss = max(arc.radius, _NOWHERE_MM), self._miss_mm
-        closed = gap_mm < _ROUNDING_MM
-        driven = (
-            min(miss, miss * radius) <= _HARMLESS
-            or gap_mm >= _ROUNDING_MM + 2 * miss
-            or (closed and self._beyond and _dot(arc.heading(0.0), self._heading) > -1e-6)
-        )
+        returns = math.cos(arc.sweep) > 0
+        closed = returns and aside < _ROUNDING_MM
+        same_place = closed and abs(arc.growth * arc.sweep) < _ROUNDING_MM
+        if closed:
+            certain = miss * radius <= _HARMLESS or (same_place and miss <= _HARMLESS)
+            onwards = self._beyond and _dot(arc.heading(0.0), self._heading) > -1e-6
+            driven = certain or onwards
+        else:
+            # So nahe beieinander stehen Anfang und Ende in keinem Programm. Dann begann es schon
+            # ein wenig daneben, etwa nach einer MDI-Zeile.
+            driven = not returns or aside > max(_NOWHERE_MM, 2 * miss)
 
-        turned = math.fmod(abs(arc.sweep), TURN)
-        # So weit liegt das Ende neben der Geraden durch Anfang und Mitte.
-        aside = abs(math.sin(turned)) * radius
-        is_half = math.cos(turned) < 0 and (aside + miss) * max(radius, 1.0) < _HARMLESS
+        is_half = not returns and (aside + miss) * max(radius, 1.0) < _HARMLESS
         self._beyond = False
-        if closed and miss <= _HARMLESS:
+        if same_place and miss <= _HARMLESS:
             # Den erkennt er und rechnet mit genau 360 Grad.
             self._miss_mm = miss + radius * _LAST_DIGIT
         elif is_half and sorted(map(abs, arc.outward(0.0)))[1] < _ROUNDING_MM:

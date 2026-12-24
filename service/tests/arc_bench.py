@@ -73,6 +73,10 @@ LOST: Final[dict[str, tuple[Chain, dict[str, Any]]]] = {
         [((0.0084, 0.0112), (21.0, 28.0), 1), ((0.0084, 0.0112), (21.008, 28.011), 1)],
         {},
     ),
+    "one that ends a little further out": (
+        [((-5.406, -4.896), (-2.703, -2.448), 1), ((-5.405, -4.896), (-0.406, -4.896), -1)],
+        {},
+    ),
     "after a tiny half": (
         [
             ((0.822, 13.218), (0.411, 6.609), 1),
@@ -114,7 +118,9 @@ class ArcBench:
     def line_to(self, first: float, second: float) -> None:
         self._next_line()
         self.at = (first, second)
-        self._planner = self._machine(self.at)
+        place = self._machine(self.at)
+        if max(abs(new - old) for new, old in zip(place, self._planner, strict=True)) >= 1e-7:
+            self._planner = place  # Kürzere Wege schickt LinuxCNC nicht an den Planer.
         point = self._program(self.at)
         self.recorder.straight_feed(*inches(*(value * self._zoom for value in point)), *(0.0,) * 6)
 

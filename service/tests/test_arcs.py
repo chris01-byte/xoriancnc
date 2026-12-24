@@ -112,6 +112,28 @@ def test_a_straight_move_between_them_helps() -> None:
     assert not bench.reported
 
 
+def test_a_move_that_linuxcnc_leaves_out_does_not_help() -> None:
+    """Unter 0,0000001 mm schickt es den Weg gar nicht erst an den Planer."""
+    bench = ArcBench()
+    assert bench.arc((-5.406, -4.896), (-2.703, -2.448), 1)
+    bench.line_to(-5.40600005, -4.896)
+
+    assert not bench.arc((-5.40600005, -4.896), (-3.907, -3.538), -1)
+    assert bench.reported
+
+
+@pytest.mark.parametrize(
+    ("aside", "driven"), [(0.0, True), (3e-10, True), (2e-7, False), (0.001, True)]
+)
+def test_a_circle_that_begins_a_trifle_off_is_not_certain(aside: float, driven: bool) -> None:
+    """# SAFETY: So beginnt ein Programm nach einer MDI-Zeile, die in einem Halbkreis endete. Ohne
+    Anfahrt fuhr LinuxCNC von seinem ersten vollen Kreis gar nichts."""
+    axes = (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 0.0)
+    nearly_nothing = Arc(*axes, begin=0.7, sweep=aside / 5 or TURN, radius=5.0, growth=0.0)
+
+    assert PlannedEnd().follow_arc(nearly_nothing, aside) == driven
+
+
 def test_a_thread_between_them_does_not_help() -> None:
     bench = ArcBench()
     assert bench.arc((-5.406, -4.896), (-2.703, -2.448), 1)

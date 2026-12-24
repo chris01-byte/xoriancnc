@@ -147,6 +147,15 @@ class FakeGcode:
         return tuple(self._place[axis] for axis in "XYZ")
 
     @property
+    def programmed_position(self) -> tuple[float, ...]:
+        """Fräserradiuskorrektur gibt es hier nicht."""
+        return self.position
+
+    @property
+    def is_compensating(self) -> bool:
+        return False
+
+    @property
     def tool_offset(self) -> tuple[float, ...]:
         return tuple(self._offset[axis] for axis in "XYZ")
 

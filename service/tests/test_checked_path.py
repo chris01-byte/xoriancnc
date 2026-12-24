@@ -46,6 +46,15 @@ _RANDOM_PROGRAMS = json.loads(
 Werkzeuge und Längen bunt gemischt."""
 
 
+# Mit G42 im Bogen hinein, eine Umdrehung hinab, im Bogen hinaus. Alle Zahlen sind gerundet.
+_COMPENSATED = (
+    "F600\nG0 X12.359 Y27.578\nG42.1 D8\nG1 X18.768 Y20.004\nG2 X14.710 Y14.213 I-4.924 J-0.867\n"
+    "{}\nG2 X8.919 Y18.271 I-0.866 J4.924\nG40\nG1 X13.052 Y23.638\nM2\n"
+)
+_SWALLOWED = Unsupported("compensated_circle", 6)
+_IN_HALVES = "G2 X11.394 Y33.063 I-1.658 J9.425 Z-6\nG2 X14.710 Y14.213 I1.658 J-9.425 Z-8"
+
+
 # ---- Der echte Interpreter, ohne laufendes LinuxCNC ----------------------------------------------
 
 
@@ -199,9 +208,13 @@ def test_a_value_from_an_earlier_run_is_noticed(
         ("T5 M6\nG0 X9\nM6\nM2\n", Unsupported("tool_change", 3)),
         ("F600\nG1 X9\nT5 M6 X20\nM2\n", Unsupported("lost_move", 3)),
         ("F600\nG1 X9\nM66 P0 L0 X20\nM2\n", Unsupported("lost_move", 3)),
+        # Einen Eilgang hält LinuxCNC nicht zurück, und mit einem endet auch jeder Zyklus.
+        ("F600\nG1 X9\nM66 P0 L0 G0 X20\nM2\n", None),
+        ("F600\nT5 M6 G81 X9 Y9 Z-9 R-5\nM2\n", None),
         ("F600\nG1 X9\nG10 L0\nM2\n", Unsupported("tool_table_reload", 3)),
         # Den Zähler behält LinuxCNC nach einem Stopp, auch für das nächste Programm.
         ("O1\nM98 P100 L2\nM2\nO100\nG1 X20 F3000\nM99\n", Unsupported("counted_call", 2)),
+        ("O1\n/M98 P100 L2\nM2\nO100\nG1 X20 F3000\nM99\n", None),
         ("G5 X20 Y20 I5 J5 P-5 Q-5 F600\nM2\n", Unsupported("spline", 1)),
         ("G5.2 X9 Y9 P1 L3 F600\nX20 Y9 P1\nG5.3\nM2\n", Unsupported("spline", 1)),
         (
@@ -211,7 +224,33 @@ def test_a_value_from_an_earlier_run_is_noticed(
         ("F600\nG0 X40\nG64 P0.05\nG3 X40 Y5 I-20 J0 P3\nM2\n", None),
         ("F600\nG0 X40\nG3 X39.9 Y6.7 I-20 J0 P3\nM2\n", None),
         (
+            "F600\nG0 X40\nG64 P0.05\nM70\nG61\nM72\nG3 X39.9 Y6.7 I-20 J0 P3\nM2\n",
+            Unsupported("several_turns", 7),
+        ),
+        (
+            "o7 sub\nM73\nG61\no7 endsub\nF600\nG0 X40\nG64 P0.05\no7 call\n"
+            "G3 X39.9 Y6.7 I-20 J0 P3\nM2\n",
+            Unsupported("several_turns", 9),
+        ),
+        (_COMPENSATED.format("G2 X14.710 Y14.213 I-1.658 J9.425 Z-8"), _SWALLOWED),
+        (_COMPENSATED.format(_IN_HALVES), None),
+        ("%\n" + _COMPENSATED.format(_IN_HALVES) + "%\n", None),
+        (
+            "%\nF600\nG0 X0 Y0\nG42.1 D8\nG1 X10 Y10\nG1 X30\n%\n",
+            Unsupported("open_compensation", 7),
+        ),
+        ("%\nF600\nG0 X0 Y0\nG42.1 D8\nG1 X10 Y10\nG1 X30\nM30\n%\n", None),
+        (
+            "F600\nG0 X20 Y20\nG42.1 D8\nG1 X30 Y30\nG2 X40 Y20 I0 J-10\nG2 X40 Y20 I-10 J0 Z-8\n"
+            "G2 X30 Y10 I-10 J0\nG40\nG1 X20\nM2\n",
+            None,
+        ),
+        (
             "F600\nG0 X0 Y0\nG3 X-5.4 Y-4.9 I-2.7 J-2.45\nG2 X-5.4 Y-4.9 I1.5 J1.36\nM2\n",
+            Unsupported("lost_circle", 4),
+        ),
+        (
+            "F600\nG0 X0 Y0\nG3 X-5.406 Y-4.896 I-2.703 J-2.448\nG2 X-5.405 Y-4.896 I5 J0\nM2\n",
             Unsupported("lost_circle", 4),
         ),
         # So fräst man Bohrungen, und das fährt LinuxCNC auch.
@@ -230,6 +269,20 @@ def test_what_the_machine_would_do_differently_is_refused(
     text: str, found: Unsupported | None
 ) -> None:
     assert _preview(text).unsupported == found
+
+
+@pytest.mark.parametrize("approach", ["", "G0 X0 Y0\n"])
+@pytest.mark.parametrize("x", [150.7681781542, 163.4969863395, 147.8965230953])
+def test_a_program_may_begin_with_a_circle_at_a_new_zero_point(x: float, approach: str) -> None:
+    """# SAFETY: Nach dem Joggen Nullpunkt gesetzt, Start. Die Vorschau zeigte keinen Kreis, und die
+    Überwachung hielt die Maschine nach 1,2 mm an."""
+    position = (x, 112.6126834593, -16.6905863149)
+    start = StartState(position, Offsets(1, (round(x, 9), 112.612683459, -16.690586315)))
+
+    summary = _preview(f"F1500\n{approach}G2 X0 Y0 Z-1 I6 J0\nM2\n", start)
+
+    assert summary.unsupported is None
+    assert summary.extents[0].max_mm == pytest.approx(x + 12.0, abs=0.01)
 
 
 def test_a_fault_in_a_subprogram_names_its_own_line() -> None:
@@ -315,6 +368,20 @@ def test_random_programs_run_as_checked(
         extent = check["axes"][name]
         assert min(places) == pytest.approx(extent["min_mm"], abs=0.05), name
         assert max(places) == pytest.approx(extent["max_mm"], abs=0.05), name
+
+
+def test_a_circle_right_after_zeroing_runs_to_the_end(workplace: Workplace) -> None:
+    """# SAFETY: Joggen, Nullpunkt setzen, Start: Das Programm hielt nach 1,2 mm an. So krumm steht
+    eine Achse nach dem Joggen, an jeder zweiten Stelle ging es schief."""
+    rig = workplace.rig
+    rig.move("G53 G0 X150.76817815453578 Y112.61268345859254 Z-24.690586310017537")
+    for axis in "xyz":
+        rig.accept("wcs.zero_axis", axis=axis)
+
+    ended = workplace.run_to_the_end("F1500\nG2 X0 Y0 Z-1 I6 J0\nG0 Z0\nM2\n")
+
+    assert ended == "finished"
+    assert rig.runtime.machine["program"]["travelled_mm"] == pytest.approx(38.7, abs=0.2)
 
 
 def test_a_corner_is_as_sharp_as_the_preview_shows(

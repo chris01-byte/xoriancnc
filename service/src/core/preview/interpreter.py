@@ -138,6 +138,22 @@ class ModuleView:
         return interpreter.current_x, interpreter.current_y, interpreter.current_z
 
     @property
+    def programmed_position(self) -> Vector:
+        """Nenne das Ende des letzten Wegs so, wie es im Programm steht.
+
+        Mit Fräserradiuskorrektur ist ``position`` um den Halbmesser daneben.
+        """
+        him = self._interpreter
+        if self.is_compensating and not him.cutter_comp_firstmove:
+            return him.program_x, him.program_y, him.program_z
+        return self.position
+
+    @property
+    def is_compensating(self) -> bool:
+        """Melde, ob die Fräserradiuskorrektur gerade eingeschaltet ist."""
+        return bool(self._interpreter.cutter_comp_side)
+
+    @property
     def tool_offset(self) -> Vector:
         """Nenne die Längenkorrektur, mit der er rechnet."""
         offset = self._interpreter.tool_offset
@@ -407,7 +423,7 @@ def _explained(text: str) -> str:
 def _start_codes(start: StartState) -> list[str]:
     """Bringe den Interpreter in den Zustand, in dem das Programm auf der Maschine begänne."""
     place = " ".join(
-        f"{axis}{value:.6f}" for axis, value in zip("XYZ", start.position_mm, strict=True)
+        f"{axis}{value:.9f}" for axis, value in zip("XYZ", start.position_mm, strict=True)
     )
     return [
         # SAFETY: The very lines that the machine process gives LinuxCNC before every start. The

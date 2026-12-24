@@ -7,6 +7,7 @@ die meldet er, bevor er den Satz ausführt.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -52,6 +53,12 @@ _READ_BY_NUMBER: Final = re.compile(rb"#[\[#]")
 # Das misst erst die Maschine: G38 und M66.
 _MEASURED: Final = re.compile(rb"#0*(506[1-9]|5070|5399)(?!\d|=)")
 _MEASURES: Final = re.compile(rb"g0*38\.|m0*66(?!\d)")
+# Eine berechnete Nummer kann jede sein.
+_COMPENSATION: Final = re.compile(rb"g(?:0*4[12](?!\d)|\D)")
+_INCHES: Final = re.compile(rb"g(?:0*20(?!\d)|\D)")
+_RESTORES_MODES: Final = re.compile(rb"m0*7[023](?!\d)")
+# Jeder Bogen mit Mittelpunkt hat einen dieser Buchstaben. Ein Kreis mit R kann nicht voll sein.
+_ARC: Final = re.compile(rb"[ijk]")
 _NAMED: Final = re.compile(rb"(exists\[)?#<([^>\[]+)>")
 # Diese Werte gibt LinuxCNC vor, aber wie es sie beim Start vorfindet, weiß die Vorschau nicht.
 _AS_FOUND: Final = frozenset(
@@ -84,6 +91,18 @@ class Block:
             return 20
         return 21 if self.has("g", 21.0) else None
 
+    @property
+    def straightens_below(self) -> float:
+        """Nenne die Abweichung, bis zu der ``G64`` Bögen durch Geraden ersetzt.
+
+        Sie zählt in der Einheit des Programms. Steht dort etwas Berechnetes, ist sie unendlich.
+        """
+        for letter in "qp":
+            if self.has("g", 64.0) and self.has(letter):
+                value = self.number(letter)
+                return math.inf if value is None else value
+        return 0.0
+
 
 class ProgramText:
     """Ein Programm, Zeile für Zeile so gezählt wie von LinuxCNC."""
@@ -99,6 +118,10 @@ class ProgramText:
             for line in self._codes
         )
         self._blocks: dict[int, Block] = {}
+        self.compensates = any(_COMPENSATION.search(line) for line in self._codes)
+        """Es benutzt die Fräserradiuskorrektur."""
+        if self.compensates:
+            self._watch_arcs()
 
     def line_that_prevents_opening(self) -> int | None:
         """Nenne eine überlange Zeile am Anfang.
@@ -121,6 +144,31 @@ class ProgramText:
                 zip(self._original, self._watched, strict=True), start=1
             )
         )
+
+    def _watch_arcs(self) -> None:
+        """Markiere auch jeden Bogen und was nach ihm an die Reihe kommt.
+
+        Das ist die nächste Zeile, oder nach einem Sprung eine, vor der ein O-Wort steht.
+        """
+        before = False
+        for index, line in enumerate(self._codes):
+            is_arc = _ARC.search(line) is not None
+            if (is_arc or before) and not line.startswith(b"%") and _O_WORD.match(line) is None:
+                self._watched[index] = 1
+            before = is_arc or _CONTROL.match(line) is not None
+
+    @property
+    def coarsest_restored_mm(self) -> float:
+        """Nenne die gröbste Bahntoleranz, die ``M72`` oder das Ende einer ``M73`` zurückholen kann.
+
+        Das Vorschaumodul meldet davon nichts.
+        """
+        if not any(_RESTORES_MODES.search(line) for line in self._codes):
+            return 0.0
+        found = [self.block(n) for n, line in enumerate(self._codes, start=1) if b"64" in line]
+        coarsest = max((block.straightens_below for block in found if block is not None), default=0)
+        in_inches = any(_INCHES.search(line) for line in self._codes)
+        return coarsest * (25.4 if in_inches else 1.0)
 
     def _marked(self, number: int) -> bytes:
         line = self._original[number - 1]
@@ -174,7 +222,9 @@ class ProgramText:
         lifted Z four times instead of six, and its rapid went 4 mm deeper than checked (B-87).
         """
         for number, line in enumerate(self._codes, start=1):
-            if b"98" in line and b"l" in line:
+            if line == b"%" and number > 1 and self.begins_with_percent:
+                break  # Weiter liest LinuxCNC nicht.
+            if b"98" in line and b"l" in line and not line.startswith(b"/"):
                 block = self.block(number)
                 if block is not None and block.has("m", 98.0) and block.has("l"):
                     return Unsupported("counted_call", number)
@@ -232,10 +282,14 @@ def _parsed(code: bytes) -> Block:
             break
         code = shorter
     code = _FUNCTIONS.sub(b"@", _PARAMETERS.sub(b"@", code))
-    # LinuxCNC nimmt auch 61.00001 für M61.
     return Block(
         tuple(
-            (letter.decode("ascii"), round(float(number), 2) if number else None)
+            (letter.decode("ascii"), _value(letter, number) if number else None)
             for letter, number in _WORD.findall(code)
         )
     )
+
+
+def _value(letter: bytes, number: bytes) -> float:
+    # LinuxCNC nimmt auch 61.00001 für M61. Eine Bahntoleranz zählt dagegen genau.
+    return round(float(number), 2) if letter in b"gmtl" else float(number)

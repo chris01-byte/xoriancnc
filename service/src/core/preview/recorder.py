@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import time
 from array import array
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import wraps
@@ -44,6 +45,7 @@ _WHOLE_TURN: Final = 1e-5
 
 # So zählt LinuxCNC die aktiven G-Codes, in Zehnteln.
 _EXACT_PATH_MODES: Final = frozenset({610, 611})
+_ARC_MODES: Final = frozenset({20, 30})
 _CANNED_CYCLES: Final = frozenset({730, 810, 820, 830, 840, 850, 860, 870, 880, 890})
 _THREADS: Final = (33.0, 33.1, 76.0)
 """Hier bestimmt die Spindel, wie schnell die Achse fährt."""
@@ -82,6 +84,14 @@ class InterpreterView(Protocol):
     @property
     def tool_offset(self) -> Vector:
         """Nenne die Längenkorrektur, mit der er rechnet."""
+
+    @property
+    def programmed_position(self) -> Vector:
+        """Nenne das Ende des letzten Wegs so, wie es im Programm steht."""
+
+    @property
+    def is_compensating(self) -> bool:
+        """Melde, ob die Fräserradiuskorrektur gerade eingeschaltet ist."""
 
     def tell_position(self, line: int, position: Vector) -> None:
         """Hier steht die Spitze, wenn er danach fragt."""
@@ -192,11 +202,17 @@ class Recorder:
         self._position_asked = False
         """Der Interpreter hat das Modul nach der Lage gefragt."""
         self._tool_selected = False
-        self._tool_changed_in: int | None = None
+        self._asks_after: int | None = None
+        """Nach diesem Satz fragt LinuxCNC die Maschine, wo sie steht."""
         self._cuts_corners = False
         """``G64`` ohne ``P``: LinuxCNC rundet jede Ecke, so weit es will. Am Anfang gilt eines."""
-        self._straightens_arcs = False
-        """``G64 P``: Es ersetzt Bögen durch Geraden, wenn sie nur wenig davon abweichen."""
+        self._straightens_below_mm = self._restored_mm = text.coarsest_restored_mm
+        """``G64 P``: Bögen, die nicht weiter von einer Geraden abweichen, ersetzt es dadurch."""
+        self._arc_before: tuple[int, Vector] | None = None
+        """War der Satz davor ein Bogen, seine Zeile und wo er im Programm beginnt."""
+        self._circles_wanted: Counter[int] = Counter()
+        """So oft verlangt eine Zeile einen vollen Kreis. Nur bei Fräserradiuskorrektur."""
+        self._circles_seen: Counter[int] = Counter()
         self._plane = _PLANES[1]
         self._feed_mm_min = 0.0
         self._cosine, self._sine = 1.0, 0.0
@@ -229,7 +245,18 @@ class Recorder:
 
     def finish(self, missing_tools: Iterable[UsedTool] = ()) -> Summary:
         """Schließe die Aufzeichnung ab und fasse zusammen. Die Dauer steht danach in den Pfaden."""
-        self._time_moves(self._state)
+        self._end_line(self._state)
+        for line, wanted in self._circles_wanted.items():
+            if self._circles_seen[line] < wanted:
+                # SAFETY: With cutter compensation LinuxCNC takes the start of an arc from the move
+                # before it, and the end from the arc itself. If they are not quite the same point,
+                # nothing is left of a full circle, and a helix plunges straight down (B-93).
+                self.unsupported = self.unsupported or Unsupported("compensated_circle", line)
+                break
+        if self._view.is_compensating:
+            # SAFETY: With cutter compensation LinuxCNC holds moves back until it knows the next
+            # ones. Only G40 and M2 let them go, a „%“ does not: The last cuts are missing.
+            self._refuse("open_compensation")
         self._stopwatch.stand()
         feed = math.fsum(path.seconds for path in self.paths if path.motion == "feed")
         rapid = math.fsum(path.seconds for path in self.paths if path.motion == "rapid")
@@ -296,8 +323,7 @@ class Recorder:
     @_remembering
     def next_line(self, state: Any) -> None:
         """Eine neue Zeile beginnt. ``state`` nennt die modalen G-Codes nach der vorigen."""
-        if self._untimed:
-            self._time_moves(state)
+        self._end_line(state)
         self._state = state
         self._sequence = int(state.sequence_number)
         self.line = max(1, self._sequence)
@@ -327,7 +353,9 @@ class Recorder:
             # SAFETY: With a tool of length 0 LinuxCNC calls G43 „G49“. That is the very case the
             # operator has to be warned of, so only the line itself can tell.
             block = self._block
-            self._compensated = any(offset) or block is None or not block.has("g", 49.0)
+            self._compensated = any(offset) or (
+                block is not None and block.has("g", 43.0, 43.1, 43.2)
+            )
         tip, old = self._tip, self._tool_offset
         self._tip = tuple(  # type: ignore[assignment]
             t + before - after for t, before, after in zip(tip, old, offset, strict=True)
@@ -360,7 +388,7 @@ class Recorder:
         self._noted = None
         if tool.number > 0:
             self._used.setdefault(tool.number, UsedTool(tool.number, self.line))
-        self._tool_changed_in = self._sequence
+        self._asks_after = self._sequence
         self._position_asked = True
 
     def dwell(self, seconds: float) -> None:
@@ -383,6 +411,8 @@ class Recorder:
         if block is None:
             return
         self._marked = (self._sequence, block)
+        if self._text.compensates:
+            self._expect_circle(block)
         self._foresee(block)
         self._tell()
 
@@ -399,7 +429,7 @@ class Recorder:
         table = block.has("g", 10.0)
         if (
             block.has("m", None)
-            or (block.has("g", None) and block.has("l"))
+            or (block.has("g", None) and block.has("dlpq"))
             or (table and block.has("l", None))
         ):
             self._refuse("computed_code")
@@ -418,9 +448,8 @@ class Recorder:
                 # the old one.
                 self._tool_table_line = self.line
         if block.has("m", 66.0):
-            if block.has("xyz") or block.has("g", 28.0, 30.0):
-                self._refuse("lost_move")
-            else:
+            self._asks_after = self._sequence
+            if not (block.has("xyz") or block.has("g", 28.0, 30.0)):
                 # Die Maschine wartet, und danach fragt LinuxCNC, wo sie steht. Nach einem G40 ohne
                 # Weg ist das nicht der Punkt, den das Programm genannt hat.
                 self._view.move_to(self._told_position())
@@ -432,7 +461,25 @@ class Recorder:
         if block.has("g", 61.0, 61.1, 64.0):
             blends = block.has("g", 64.0)
             self._cuts_corners = blends and (not block.has("p") or block.number("p") == 0)
-            self._straightens_arcs = blends and block.has("pq") and block.number("q") != 0
+            tolerance = block.straightens_below * self._unit_mm(block)
+            self._straightens_below_mm = max(tolerance, self._restored_mm)
+
+    def _expect_circle(self, block: Block) -> None:
+        """Merke dir, ob der Satz vor diesem einen vollen Kreis verlangte."""
+        scale = self._unit_mm(None)
+        x, y, z = self._view.programmed_position
+        here = (x * scale, y * scale, z * scale)
+        if self._arc_before is not None and self._state.motion_mode in _ARC_MODES:
+            line, start = self._arc_before
+            first, second, _ = self._plane
+            if math.dist((start[first], start[second]), (here[first], here[second])) < _NOWHERE_MM:
+                self._circles_wanted[line] += 1
+        self._arc_before = (self._sequence, here) if block.has("ijk") else None
+
+    def _unit_mm(self, block: Block | None) -> float:
+        """Nenne die Einheit, in der ein Satz rechnet. Er kann sie selbst umschalten."""
+        named = block.units if block is not None else None
+        return _MM if (self._view.in_inches if named is None else named == 20) else 1.0
 
     def _refuse(self, kind: UnsupportedKind) -> None:
         self.unsupported = self.unsupported or Unsupported(kind, self.line)
@@ -469,8 +516,7 @@ class Recorder:
 
     def _told_position(self) -> Vector:
         """Nenne die Lage der Spitze so, wie das Programm nach dieser Zeile rechnet."""
-        named = self._block.units if self._block is not None else None
-        scale = 1 / _MM if (self._view.in_inches if named is None else named == 20) else 1.0
+        scale = 1 / self._unit_mm(self._block)
         x, y, z = self._program_position(self._tip)
         return x * scale, y * scale, z * scale
 
@@ -556,15 +602,14 @@ class Recorder:
         radius, growth = math.hypot(*reach), math.hypot(*leave) - math.hypot(*reach)
         sweep = swept_angle(reach, leave, turns)
         height = end[normal] - start[normal]
-        if (
-            abs(turns) > 1
-            and self._straightens_arcs
-            and self._plane is _PLANES[1]
-            and _WHOLE_TURN < abs(sweep) % TURN < TURN - _WHOLE_TURN
-        ):
+        if abs(turns) > 1 and self._plane is _PLANES[1]:
             # SAFETY: LinuxCNC looks at the last turn only. If that is short, a helix of three turns
             # became a plunge of 6 mm (B-88).
-            self._refuse("several_turns")
+            last_turn = abs(sweep) % TURN
+            if last_turn < _WHOLE_TURN:
+                last_turn += TURN
+            if radius * (1 - math.cos(last_turn / 2)) < self._straightens_below_mm:
+                self._refuse("several_turns")
 
         u, v, rise = [0.0] * 3, [0.0] * 3, [0.0] * 3
         u[first], v[second], rise[normal] = 1.0, 1.0, height / sweep
@@ -578,7 +623,9 @@ class Recorder:
             radius,
             growth / sweep,
         )
-        if not self._planned_end.follow_arc(arc, math.dist(reach, leave)):
+        self._circles_seen[self.line] += abs(sweep) > math.pi
+        aside = abs(reach[0] * leave[1] - reach[1] * leave[0]) / max(radius, _NOWHERE_MM)
+        if not self._planned_end.follow_arc(arc, aside):
             # SAFETY: The bore was never cut, and the next tool met solid material (B-92).
             self._refuse("lost_circle")
         self._stretch_arc(arc)
@@ -607,11 +654,12 @@ class Recorder:
         length = math.sqrt(
             direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]
         )
-        if length < _NOWHERE_MM:
-            return
         if not pitch_mm:
             # Das Ende einer Gewindebohrung merkt sich der Bahnplaner nicht.
-            self._planned_end.follow_straight()
+            self._planned_end.follow_straight(direction)
+        if length < _NOWHERE_MM:
+            self._tip = end  # Von dort geht es weiter, auch wenn nichts zu zeichnen ist.
+            return
         path = self._path(motion)
         self.points.extend(end)
         path.length_mm += length
@@ -626,6 +674,7 @@ class Recorder:
     def _curve(self, points: list[Vector], length: float, radius: float, shares: Vector) -> None:
         self._begin_feed()
         if length < _NOWHERE_MM:
+            self._tip = points[-1]
             return
         start = self._tip
         path = self._path("feed")
@@ -643,12 +692,7 @@ class Recorder:
         self._untimed.append((move, self._feed_mm_min, False))
 
     def _begin_feed(self) -> None:
-        """Erkenne, was LinuxCNC an einem Weg im Vorschub anders macht."""
-        if self._tool_changed_in == self._sequence:
-            # SAFETY: LinuxCNC holds a feed move back until the next one. After a tool change it
-            # asks where the machine stands and forgets what is waiting. „T5 M6 G1 Z-5“ stayed at
-            # Z-30, and the next rapid went through the workpiece (B-86).
-            self._refuse("lost_move")
+        """Gib auf, wo LinuxCNC es auch täte."""
         if self._feed_mm_min == 0 and not self._cuts_a_thread:
             # Nach einem Wechsel der Einheit nennt das Modul dem Interpreter irgendeinen Vorschub.
             raise PreviewError(_NO_FEED, line=self.line)
@@ -780,6 +824,18 @@ class Recorder:
                 speed = min(speed, axis_speed / share)
                 acceleration = min(acceleration, axis_acceleration / share)
         return speed, acceleration
+
+    def _end_line(self, state: Any) -> None:
+        """Schließe die laufende Zeile ab. ``state`` gilt nach ihr."""
+        if not self._untimed:
+            return
+        moves = [item for item in self._untimed if item is not None]
+        if self._asks_after == self._sequence and moves and moves[-1][1] is not None:
+            # SAFETY: LinuxCNC holds a feed move back until the next one. After a tool change, and
+            # after M66, it asks where the machine stands and forgets what is waiting. „T5 M6 G1
+            # Z-5“ stayed at Z-30, and the next rapid went through the workpiece (B-86).
+            self._refuse("lost_move")
+        self._time_moves(state)
 
     def _time_moves(self, state: Any) -> None:
         """Gib die Bewegungen einer Zeile an die Uhr. ``state`` gilt, nachdem sie zu Ende ist."""

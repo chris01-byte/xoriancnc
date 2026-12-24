@@ -21,6 +21,9 @@ class View:
         self.told_position: Sequence[float] | None = None
         self.told_offset: Sequence[float] = (0.0, 0.0, 0.0)
         self.moved_to: Sequence[float] | None = None
+        self.programmed: tuple[float, ...] | None = None
+        """Nur bei Fräserradiuskorrektur: So steht es im Programm."""
+        self.is_compensating = False
         # So weit ist er doch daneben.
         self.position_error = self.tool_offset_error = (0.0, 0.0, 0.0)
 
@@ -28,6 +31,10 @@ class View:
     def position(self) -> tuple[float, ...]:
         assert self.recorder is not None
         return self._off(self.recorder._told_position(), self.position_error)
+
+    @property
+    def programmed_position(self) -> tuple[float, ...]:
+        return self.programmed or self.position
 
     @property
     def tool_offset(self) -> tuple[float, ...]:
@@ -78,9 +85,14 @@ def make_recorder(**options: Any) -> Recorder:
 
 def begin_line(recorder: Recorder, number: int, **codes: Any) -> None:
     """Beginne eine Zeile so, wie LinuxCNC es meldet. Eine Marke zählt nur, wo eine steht."""
-    state = {"motion_mode": 10, "path_mode": 640, "feed_mode": 940, "speed": 0.0} | codes
-    recorder.next_line(SimpleNamespace(sequence_number=number, **state))
+    recorder.next_line(state_of(number, **codes))
     recorder.message(MARK)
+
+
+def state_of(number: int, **codes: Any) -> SimpleNamespace:
+    """Was LinuxCNC zu Beginn einer Zeile über sich sagt."""
+    state = {"motion_mode": 10, "path_mode": 640, "feed_mode": 940, "speed": 0.0}
+    return SimpleNamespace(sequence_number=number, **state | codes)
 
 
 def inches(*values: float) -> tuple[float, ...]:
