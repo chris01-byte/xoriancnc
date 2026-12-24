@@ -365,6 +365,23 @@ MOTIONS: dict[str, Callable[[Bench], object]] = {
     "mdi": lambda bench: bench.request("mdi.execute", line="G1 X300 F1500"),
     "homing": lambda bench: bench.request("axis.home", axis="x"),
 }
+
+
+@pytest.mark.parametrize("motion", ["step", "mdi", "homing"])
+def test_a_motion_cut_off_by_an_estop_is_never_reported_as_done(motion: str) -> None:
+    """# SAFETY: Danach steht alles still. Das sähe sonst aus wie ein regulärer Abschluss."""
+    bench = Bench().ready().homed()
+    bench.machine.homing_seconds = 60.0
+    MOTIONS[motion](bench)
+    bench.run_for(0.2)
+
+    bench.chain.estop_chain_closed = False
+    bench.run_for(0.3)
+
+    assert bench.activity == "estop"
+    assert bench.events("sequence_failed") == ["Abgebrochen, die Maschine ging dabei aus."]
+
+
 OPERATIONS = ("jog", "abort", "state", "mode", "teleop_enable", "home", "mdi", "auto")
 
 
@@ -506,6 +523,19 @@ def test_a_jog_command_that_fails_is_stopped_at_once() -> None:
     assert bench.request("jog.renew", owner="a", axis="x")["reason"] == "jog_ended"
 
 
+def test_a_refused_jog_stop_is_followed_by_an_abort() -> None:
+    """# SAFETY: Das Loslassen gilt trotzdem. Weiter geht es mit der nächsten Stufe (B-12)."""
+    bench = _in_jog()
+    bench.machine.refused = {f"jog {LinuxCncDouble.JOG_STOP}"}
+
+    assert bench.request("jog.stop", axis="x")["status"] == "accepted"
+    bench.run_until("idle", 1.0)
+
+    assert bench.events("sequence_failed") == [
+        "Der Jog der Achse X endet nicht, alles wird abgebrochen."
+    ]
+
+
 def test_after_an_estop_no_jog_goes_on() -> None:
     """# SAFETY: Auch wer weiter erneuert, fährt nach dem Einschalten nicht von selbst los."""
     bench = _in_jog()
@@ -535,6 +565,9 @@ def test_a_step_moves_in_the_requested_direction(direction: str, expected: float
 
     assert bench.x == expected
     assert bench.events("sequence_failed") == []
+    # 600 mm/min sind 10 mm/s.
+    speed = 10.0 if direction == "plus" else -10.0
+    assert ("jog", LinuxCncDouble.JOG_INCREMENT, False, 0, speed, 5.0) in bench.machine.calls
 
 
 def test_a_step_that_linuxcnc_drops_is_reported() -> None:

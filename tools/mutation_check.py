@@ -590,10 +590,10 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ausschalten ersetzt ein laufendes Einschalten nicht",
         OPERATIONS,
-        "            operation.steps.close()\n            for command_id in operation.waiting:\n",
+        '    "program.stop": frozenset({"program.stop"}),\n',
         (
-            "            self._operation = operation\n"
-            "            for command_id in operation.waiting:\n"
+            '    "program.stop": frozenset({"program.stop"}),\n'
+            '    "machine.enable": frozenset({"machine.disable"}),\n'
         ),
     ),
     Mutation(

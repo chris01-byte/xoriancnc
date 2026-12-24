@@ -113,6 +113,20 @@ def test_connects_commands_and_ends_in_order(stage: Stage) -> None:
         control.request("machine.enable", {})
 
 
+def test_nothing_is_sent_before_the_control_is_ready(stage: Stage) -> None:
+    """# SAFETY: Verbunden heißt noch nicht bereit. Das Kommando käme mitten in den Selbsttest."""
+    control = stage.control("wait 0.4\nready\nserve")
+    control.start()
+    assert _until(lambda: control._channel is not None)
+
+    with pytest.raises(ControlUnavailableError):
+        control.request("machine.enable", {})
+
+    control.wait_until_connected()
+    assert control.request("machine.disable", {}).result(2.0) == Answer()
+    assert "command machine.enable" not in stage.calls
+
+
 def test_nobody_waits_for_an_answer_that_never_comes(stage: Stage) -> None:
     """# SAFETY: Fällt die Steuerung aus, erfährt es jeder, der noch auf eine Antwort wartet."""
     control = stage.connected()
