@@ -28,6 +28,7 @@ UnsupportedKind = Literal[
     "computed_code",
     "counted_call",
     "several_turns",
+    "lost_circle",
     "spline",
     "no_end",
 ]

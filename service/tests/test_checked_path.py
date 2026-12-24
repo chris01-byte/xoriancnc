@@ -27,6 +27,7 @@ from core.preview.job import (
 from core.preview.service import PreviewService
 from core.simulator import linuxcnc_available
 from core.tool_data import ToolData
+from tests.arc_bench import LOST, ArcBench
 from tests.hal.observer import POSITIONS, Observer
 from tests.hal.rig import Rig
 from tests.hal.workplace import Workplace, codes
@@ -209,6 +210,12 @@ def test_a_value_from_an_earlier_run_is_noticed(
         ),
         ("F600\nG0 X40\nG64 P0.05\nG3 X40 Y5 I-20 J0 P3\nM2\n", None),
         ("F600\nG0 X40\nG3 X39.9 Y6.7 I-20 J0 P3\nM2\n", None),
+        (
+            "F600\nG0 X0 Y0\nG3 X-5.4 Y-4.9 I-2.7 J-2.45\nG2 X-5.4 Y-4.9 I1.5 J1.36\nM2\n",
+            Unsupported("lost_circle", 4),
+        ),
+        # So fräst man Bohrungen, und das fährt LinuxCNC auch.
+        ("F600\nG0 X0 Y0\nG3 X6 Y8 I3 J4\nG3 X6 Y8 I-6 J-8\nG3 X0 Y0 I-3 J-4\nM2\n", None),
         ("G0 X9\nG0 X12\n", Unsupported("no_end", 2)),
         ("%\nG0 X9\nG0 X12\n", Unsupported("no_end", 3)),
         # Hier kehrt M99 aus einem Unterprogramm zurück, und das ist in Ordnung. Nach einem % fängt
@@ -322,6 +329,43 @@ def test_a_corner_is_as_sharp_as_the_preview_shows(
         math.hypot(sample.pins[x] - 60.0, sample.pins[y] - 20.0) for sample in observer.samples()
     )
     assert nearest < 0.06
+
+
+def test_the_circles_that_linuxcnc_leaves_out_are_the_ones_foretold(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """Darauf beruht die Sperre für solche Kreise (B-92). Fährt eine neue Version sie alle, kann die
+    Sperre weg."""
+    half = ((-5.406, -4.896), (-2.703, -2.448), 1)
+    chains = [
+        LOST["back again"][0],
+        LOST["after not quite 180 degrees"][0],
+        [half, ((-5.406, -4.896), (-3.907, -3.538), 1)],
+        [half, ((-5.406, -4.896), (-3.906, -3.538), -1)],
+    ]
+    lines, foretold = ["G90.1"], []
+    for height, chain in enumerate(chains):
+        bench = ArcBench()
+        foretold.append([bench.arc(*arc) for arc in chain][-1])
+        lines += ["G0 Z20", "G0 X0 Y0", f"G0 Z{height}"]
+        lines += [
+            f"G{3 if turns > 0 else 2} X{x} Y{y} I{i} J{j} F3000" for (x, y), (i, j), turns in chain
+        ]
+    workplace.rig.move("G10 L2 P1 X151.234 Y142.567 Z-40 R0")
+
+    workplace.rig.start_program("\n".join([*lines, "M2", ""]))
+    workplace.rig.until("idle", 50.0)
+
+    time.sleep(0.05)
+    assert workplace.program["state"] == "finished"
+    driven = []
+    for height, chain in enumerate(chains):
+        (x, y), (i, j), _ = chain[-1]
+        opposite = (2 * i - x + 151.234, 2 * j - y + 142.567, height - 40.0)
+        places = ([sample.pins[pin] for pin in POSITIONS] for sample in observer.samples())
+        driven.append(min(math.dist(place, opposite) for place in places) < 0.5)
+    assert driven == foretold
+    assert set(driven) == {True, False}, "sonst beweist es nichts"
 
 
 @pytest.mark.parametrize("last", ["M2", "G1 X\nM2"], ids=["fine", "faulty"])

@@ -82,6 +82,10 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
         "Bei G64 mit P lässt LinuxCNC volle Umdrehungen eines Bogens aus und fährt geradeaus zum "
         "Ende. Bitte jede Umdrehung einzeln schreiben oder davor auf G61 umschalten."
     ),
+    "lost_circle": (
+        "Diesen vollen Kreis lässt LinuxCNC je nach Rundung aus, weil direkt davor ein Halbkreis "
+        "steht. Bitte als zwei Halbkreise schreiben. Im CAM hilft: Bögen bis höchstens 180°."
+    ),
     "spline": (
         "Splines (G5, G5.1, G5.2) fährt LinuxCNC anders als programmiert oder lässt sie aus. Bitte "
         "als Bögen oder kurze Geraden ausgeben lassen."

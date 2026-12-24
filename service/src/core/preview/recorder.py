@@ -9,11 +9,12 @@ from __future__ import annotations
 import math
 import time
 from array import array
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import wraps
 from typing import Any, Final, Literal, Protocol
 
+from core.preview.arcs import TURN, Arc, PlannedEnd, arc_steps, swept_angle
 from core.preview.job import (
     Dynamics,
     Extent,
@@ -38,10 +39,7 @@ _NOWHERE_MM: Final = 1e-6
 _SAME_LENGTH_MM: Final = 0.01
 _SAME_PLACE_MM: Final = 0.001
 
-_TURN: Final = 2 * math.pi
-# So nahe beieinander sind für den Bahnplaner von LinuxCNC Anfang und Ende eines vollen Kreises.
-_FULL_CIRCLE: Final = 1e-8
-# Dasselbe dort, wo es kurze Bögen durch Geraden ersetzt.
+# So nahe an 360 Grad ist es für LinuxCNC ein voller Kreis, wo es Bögen durch Geraden ersetzt.
 _WHOLE_TURN: Final = 1e-5
 
 # So zählt LinuxCNC die aktiven G-Codes, in Zehnteln.
@@ -207,6 +205,7 @@ class Recorder:
         self._tool_offset: Vector = (0.0, 0.0, 0.0)
         self._compensated = any(start.offsets.tool)
         self._tip: Vector = (0.0, 0.0, 0.0)
+        self._planned_end = PlannedEnd()
         self._begun = False
 
         self._lowest = list(start.position_mm)
@@ -555,13 +554,13 @@ class Recorder:
         reach = (start[first] - center[first], start[second] - center[second])
         leave = (end[first] - center[first], end[second] - center[second])
         radius, growth = math.hypot(*reach), math.hypot(*leave) - math.hypot(*reach)
-        sweep = _sweep(reach, leave, turns)
+        sweep = swept_angle(reach, leave, turns)
         height = end[normal] - start[normal]
         if (
             abs(turns) > 1
             and self._straightens_arcs
             and self._plane is _PLANES[1]
-            and _WHOLE_TURN < abs(sweep) % _TURN < _TURN - _WHOLE_TURN
+            and _WHOLE_TURN < abs(sweep) % TURN < TURN - _WHOLE_TURN
         ):
             # SAFETY: LinuxCNC looks at the last turn only. If that is short, a helix of three turns
             # became a plunge of 6 mm (B-88).
@@ -569,7 +568,7 @@ class Recorder:
 
         u, v, rise = [0.0] * 3, [0.0] * 3, [0.0] * 3
         u[first], v[second], rise[normal] = 1.0, 1.0, height / sweep
-        arc = _Arc(
+        arc = Arc(
             self._machine_position((center[0], center[1], center[2])),
             self._turned(u),
             self._turned(v),
@@ -579,9 +578,12 @@ class Recorder:
             radius,
             growth / sweep,
         )
+        if not self._planned_end.follow_arc(arc, math.dist(reach, leave)):
+            # SAFETY: The bore was never cut, and the next tool met solid material (B-92).
+            self._refuse("lost_circle")
         self._stretch_arc(arc)
 
-        steps = _arc_steps(radius, abs(sweep), self._max_deviation_mm)
+        steps = arc_steps(radius, abs(sweep), self._max_deviation_mm)
         self._check_limits(steps)
         points = [arc.at(sweep * step / steps) for step in range(1, steps)]
         points.append(self._machine_position((end[0], end[1], end[2])))
@@ -607,6 +609,9 @@ class Recorder:
         )
         if length < _NOWHERE_MM:
             return
+        if not pitch_mm:
+            # Das Ende einer Gewindebohrung merkt sich der Bahnplaner nicht.
+            self._planned_end.follow_straight()
         path = self._path(motion)
         self.points.extend(end)
         path.length_mm += length
@@ -702,7 +707,7 @@ class Recorder:
         for axis in range(3):
             self._reach(axis, tip[axis] + self._tool_offset[axis])
 
-    def _stretch_arc(self, arc: _Arc) -> None:
+    def _stretch_arc(self, arc: Arc) -> None:
         """Rechne den äußersten Punkt des Bogens je Achse genau aus.
 
         SAFETY: LinuxCNC checks only the end point of an arc before it moves. An arc that bulges
@@ -796,80 +801,6 @@ class Recorder:
             move.corner = corner  # type: ignore[assignment]
             self._stopwatch.add(move)
         self._untimed.clear()
-
-
-@dataclass(frozen=True, slots=True)
-class _Arc:
-    """Ein Bogen in Maschinenkoordinaten, auch als Schraube oder flache Spirale.
-
-    ``P(w) = middle + r(w)·(u·cos(w) + v·sin(w)) + rise·(w - begin)``, ``r`` wächst gleichmäßig.
-    """
-
-    middle: Vector
-    u: Vector
-    v: Vector
-    rise: Vector
-    """Weg senkrecht zum Bogen je Radiant."""
-    begin: float
-    sweep: float
-    radius: float
-    growth: float
-    """Um so viel wächst der Halbmesser je Radiant."""
-
-    def at(self, turned: float) -> Vector:
-        """Nenne den Punkt nach diesem Winkel."""
-        radius, angle = self.radius + self.growth * turned, self.begin + turned
-        cosine, sine = radius * math.cos(angle), radius * math.sin(angle)
-        m, u, v, rise = self.middle, self.u, self.v, self.rise
-        return (
-            m[0] + u[0] * cosine + v[0] * sine + rise[0] * turned,
-            m[1] + u[1] * cosine + v[1] * sine + rise[1] * turned,
-            m[2] + u[2] * cosine + v[2] * sine + rise[2] * turned,
-        )
-
-    def turning_points(self, axis: int) -> Iterator[float]:
-        """Nenne die Winkel, bei denen diese Achse umkehrt.
-
-        Von vielen Umdrehungen zählen nur die erste und die letzte: Dazwischen wandern die
-        Umkehrpunkte gleichmäßig in eine Richtung.
-        """
-        amplitude = math.hypot(self.u[axis], self.v[axis])
-        radius = min(self.radius, self.radius + self.growth * self.sweep) * amplitude
-        rise = self.rise[axis]
-        if radius < _NOWHERE_MM or abs(rise) >= radius:
-            return  # Sie steht, oder sie wird nur schneller und langsamer.
-        top = math.atan2(self.v[axis], self.u[axis]) - self.begin
-        low, high = min(0.0, self.sweep), max(0.0, self.sweep)
-        growth = self.growth * amplitude
-        # Steigung und Wachstum schieben den höchsten und den tiefsten Punkt ein wenig weiter.
-        highest = top + math.asin(max(-1.0, min(1.0, (rise + growth) / radius)))
-        lowest = top + math.pi - math.asin(max(-1.0, min(1.0, (rise - growth) / radius)))
-        for angle in (highest, lowest):
-            begin = angle + math.ceil((low - angle) / _TURN) * _TURN
-            if begin <= high:
-                yield begin
-                yield begin + math.floor((high - begin) / _TURN) * _TURN
-
-
-def _sweep(start: tuple[float, float], end: tuple[float, float], turns: int) -> float:
-    """Bestimme den überstrichenen Winkel, mit den Grenzen des Bahnplaners (``pmCircleInit``).
-
-    SAFETY: An end that lies on the same ray as the start is a full circle, also if its radius is a
-    little different. LinuxCNC allows about 0.03 mm for that.
-    """
-    direction = -1 if turns < 0 else 1
-    angle = (math.atan2(end[1], end[0]) - math.atan2(start[1], start[0])) * direction % _TURN
-    small = angle < 1.0 and math.hypot(*start) ** 2 * math.sin(angle) < _FULL_CIRCLE
-    if small or math.dist(start, end) < _FULL_CIRCLE:
-        angle = _TURN
-    return direction * (angle + _TURN * (max(abs(turns), 1) - 1))
-
-
-def _arc_steps(radius: float, sweep: float, max_deviation: float) -> int:
-    """So viele Sehnen braucht der Bogen, um höchstens ``max_deviation`` abzuweichen."""
-    if radius <= max_deviation:
-        return max(3, math.ceil(sweep / math.pi * 2))
-    return max(3, math.ceil(sweep / (2 * math.acos(1 - max_deviation / radius))))
 
 
 def _unit(start: Vector, end: Vector) -> Vector:
