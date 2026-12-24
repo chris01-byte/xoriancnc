@@ -346,12 +346,13 @@ class MachineProcess:
         """Melde, wenn die Kette ausgelöst hat, obwohl die Steuerung wieder läuft."""
         released = self._chain.released
         if self._was_released and not released:
-            gap = self._clock() - (self._last_beat or self._clock())
+            seconds = self._clock() - (self._last_beat or self._clock())
+            gap = f"{seconds:.2f}".replace(".", ",")
             self._outbox.append(
                 _event(
                     "release_lost",
                     "Die Freigabekette hat Achsen und Spindel abgeschaltet: Das Lebenszeichen "
-                    f"blieb {gap:.2f} s aus. Zum Weiterarbeiten neu einschalten und referenzieren.",
+                    f"blieb {gap} s aus. Zum Weiterarbeiten neu einschalten und referenzieren.",
                 )
             )
         self._was_released = released

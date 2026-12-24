@@ -44,6 +44,7 @@ _HOLD_LEVEL_SECONDS = 0.02
 _HOMING_PAUSE_SECONDS = 0.5
 _TOLERANCE_MM = 0.001
 _TIDY_AGAIN_SECONDS = 5.0
+_ESTOP_ACTIVE = "Der Not-Aus steht noch an."
 
 # Was der offene Vorgang schon tut, muss nicht noch einmal beginnen.
 _ALREADY_COVERED_BY: Mapping[str, frozenset[str]] = {
@@ -201,7 +202,8 @@ class Operations:
             age = self._driver.clock() - sent_at
             if age > COMMAND_EXPIRES_AFTER_SECONDS:
                 reason = "not_executed"
-                text = f"Das Kommando kam {age:.1f} s zu spät und wurde verworfen."
+                late = f"{age:.1f}".replace(".", ",")
+                text = f"Das Kommando kam {late} s zu spät und wurde verworfen."
             else:
                 reason = check_command(name, self._state())
         if reason is not None:
@@ -398,8 +400,9 @@ class Operations:
         driver, chain, linuxcnc = self._driver, self._chain, self._driver.linuxcnc
         driver.send("state", linuxcnc.STATE_ESTOP_RESET)
         yield from driver.wait_for(
-            lambda: driver.now.power != "estop", 1.0, "Der Not-Aus steht noch an.", "estop_active"
+            lambda: driver.now.power != "estop", 1.0, _ESTOP_ACTIVE, "estop_active"
         )
+        yield from self._require_closed_estop_chain()
         if any(driver.now.homed):
             # SAFETY: Every switching on starts without a reference (E8). VOLATILE_HOME alone is
             # not enough: If the realtime part switched off by itself, LinuxCNC keeps it.
@@ -420,17 +423,29 @@ class Operations:
             yield from driver.wait_for(
                 lambda: chain.released, 0.5, "Die Freigabekette gibt die Maschine nicht frei."
             )
+        yield from self._require_closed_estop_chain()
         driver.send("state", linuxcnc.STATE_ON)
         yield from driver.wait_at_most(lambda: driver.powered, 1.0)
         if driver.powered:
             return
-        # Bei offener Hardwarekette verlässt LinuxCNC den Not-Aus nur für einen Augenblick.
         in_estop = driver.now.power == "estop"
         # SAFETY: Reported as failed, so it must not switch on later after all.
         driver.send("state", linuxcnc.STATE_OFF)
         if in_estop:
-            raise OperationError("Der Not-Aus steht noch an.", "estop_active")
+            raise OperationError(_ESTOP_ACTIVE, "estop_active")
         raise OperationError("LinuxCNC hat die Maschine nicht eingeschaltet.")
+
+    def _require_closed_estop_chain(self) -> Steps:
+        """Lehne das Einschalten ab, solange die Not-Aus-Kette offen ist.
+
+        SAFETY: LinuxCNC leaves the E-stop even then and notices the open chain only 60 ms later.
+        In between it would switch on.
+        """
+        if self._chain.estop_chain_closed:
+            return
+        # So nennt der Status gleich nach der Antwort wieder den Not-Aus.
+        yield from self._driver.wait_at_most(lambda: self._driver.now.power == "estop", 0.5)
+        raise OperationError(_ESTOP_ACTIVE, "estop_active")
 
     def _home(self, target: str) -> Steps:
         driver = self._driver

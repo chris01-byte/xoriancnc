@@ -325,6 +325,18 @@ def test_the_shutdown_does_not_wait_for_every_slow_step() -> None:
     assert bench.clock.now - started < 5.0
 
 
+def test_a_shutdown_that_gets_stuck_ends_anyway() -> None:
+    """# SAFETY: Die Frist liegt außerhalb des Ablaufs. Kein Fehler darin hält den Prozess am
+    Leben, wenn der Service weg ist."""
+    bench = _moving()
+    bench.process._operations.advance = lambda: None  # type: ignore[method-assign]
+    bench.channel.closed = True
+    started = bench.clock.now
+
+    assert bench.run_until_exit() == EXIT_REQUESTED
+    assert bench.clock.now - started < 3.5
+
+
 def test_a_failure_during_a_program_names_the_last_line() -> None:
     """Fällt die Steuerung aus, erfährt der Bediener trotzdem, wo das Teil unfertig blieb."""
     bench = _moving()

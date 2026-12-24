@@ -19,6 +19,8 @@ INI = "/run/20261223-140211/xoriancnc.ini"
 ACCELERATIONS = (300.0, 300.0, 200.0)
 # So lange liest der Interpreter nach einem Einzelschritt, bevor eine Bewegung ansteht.
 READING_SECONDS = 0.03
+# So spät bemerkt LinuxCNC gewöhnlich, dass die Not-Aus-Kette offen ist.
+ESTOP_NOTICED_SECONDS = 0.06
 
 
 class LinuxCncError(Exception):
@@ -129,6 +131,7 @@ class LinuxCncDouble:
         """Lässt die Freigabekette die Achsen frei?"""
         self.estop_chain_closed: Callable[[], bool] = lambda: True
         self.overlooks_estop = False
+        self._estop_open_since: float | None = None
         self.programs: dict[str, Sequence[Block]] = {}
         self.messages: list[tuple[int, str]] = []
         self.unreadable = 0
@@ -250,8 +253,13 @@ class LinuxCncDouble:
     def _update(self) -> None:
         now = self._clock()
         elapsed, self._updated_at = now - self._updated_at, now
-        notices_estop = not self.overlooks_estop and not self.estop_chain_closed()
-        if notices_estop and self.task_state != self.STATE_ESTOP:
+        if self.estop_chain_closed():
+            self._estop_open_since = None
+        elif self._estop_open_since is None:
+            self._estop_open_since = now
+        open_for = 0.0 if self._estop_open_since is None else now - self._estop_open_since
+        noticed = open_for >= ESTOP_NOTICED_SECONDS and not self.overlooks_estop
+        if noticed and self.task_state != self.STATE_ESTOP:
             self.lose_power(self.STATE_ESTOP)
         if self.task_state == self.STATE_ON and not self.released():
             # Hier schaltet der Echtzeitteil ab. LinuxCNC verwirft dabei keine Referenz.
@@ -405,6 +413,8 @@ class CommandDouble:
         elif state == machine.STATE_ESTOP_RESET:
             machine.abort_everything()
             machine.task_state = state
+            # Ob die Kette offen ist, sieht LinuxCNC erst danach wieder nach.
+            machine._estop_open_since = None
         elif machine.task_state != machine.STATE_ESTOP:
             machine.lose_power(machine.STATE_ESTOP_RESET)
 

@@ -1,10 +1,4 @@
-import type {
-  ApiEvent,
-  ControlState,
-  RejectedCommandResponse,
-  StatusData,
-  StatusMessage,
-} from '../api/protocol';
+import type { ApiEvent, RejectedCommandResponse, StatusData, StatusMessage } from '../api/protocol';
 
 export type ConnectionState =
   'connecting' | 'synchronizing' | 'online' | 'reconnecting' | 'offline';
@@ -31,13 +25,24 @@ const initialState: MachineStoreState = {
 
 const controlReasons = new Set<string | undefined>(['control_failed', 'control_starting']);
 
-/** Nimm Meldungen zurück, die zur jetzigen Lage der Steuerung nicht mehr passen. */
-function stillApplies(event: ApiEvent, control: ControlState, recovered: boolean): boolean {
+const toolChange = 'tool_change_request';
+
+/** Nimm Meldungen zurück, die zur jetzigen Lage der Maschine nicht mehr passen. */
+function stillApplies(event: ApiEvent, before: StatusData | null, now: StatusData): boolean {
   if (event.name === 'control_failed') {
-    return !recovered;
+    return !hasRecovered(before, now);
   }
-  // Ein Werkzeugwechsel endet mit der Steuerung, die auf ihn gewartet hat.
-  return event.name !== 'tool_change_request' || control === 'connected';
+  if (event.name !== toolChange) {
+    return true;
+  }
+  // Bestätigt oder gestoppt hat vielleicht ein anderes Gerät. Das Ereignis kommt manchmal vor dem
+  // Status, deshalb zählt erst das Ende des Wartens.
+  const waited = before?.activity === 'tool_change';
+  return now.link.linuxcnc === 'connected' && (!waited || now.activity === 'tool_change');
+}
+
+function hasRecovered(before: StatusData | null, now: StatusData): boolean {
+  return now.link.linuxcnc === 'connected' && before?.link.linuxcnc !== 'connected';
 }
 
 /**
@@ -97,7 +102,11 @@ export class MachineStore {
     if (this.state.events.some((knownEvent) => knownEvent.event_id === event.event_id)) {
       return;
     }
-    this.setState({ ...this.state, events: [event, ...this.state.events].slice(0, 5) });
+    // Auf einen neuen Werkzeugwechsel wartet LinuxCNC erst, wenn der vorige vorbei ist.
+    const earlier = this.state.events.filter(
+      (known) => event.name !== toolChange || known.name !== toolChange,
+    );
+    this.setState({ ...this.state, events: [event, ...earlier].slice(0, 5) });
   }
 
   public dismissEvent(eventId: string): void {
@@ -116,15 +125,14 @@ export class MachineStore {
   }
 
   private showStatus(status: StatusData, lastSeq: number): void {
-    const control = status.link.linuxcnc;
-    const recovered = control === 'connected' && this.state.status?.link.linuxcnc !== 'connected';
+    const before = this.state.status;
     this.setState({
       connection: 'online',
       status,
       lastSeq,
-      events: this.state.events.filter((event) => stillApplies(event, control, recovered)),
+      events: this.state.events.filter((event) => stillApplies(event, before, status)),
       commandError:
-        recovered && controlReasons.has(this.state.commandError?.reason)
+        hasRecovered(before, status) && controlReasons.has(this.state.commandError?.reason)
           ? null
           : this.state.commandError,
     });
