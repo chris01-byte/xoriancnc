@@ -378,8 +378,11 @@ def test_an_unknown_or_used_check_starts_nothing(shop: Shop) -> None:
     assert shop.run("program.start", made_up)["reason"] == "check_outdated"
 
     checked = shop.check()
+    revision = shop.control.revision
     assert shop.run("program.start", start_params(checked))["status"] == "accepted"
     shop.control.activity, shop.control.program["state"] = "idle", "finished"
+    # Der Status hinkt bis zu 40 ms hinterher. Der Zähler darin ist dann noch der alte.
+    shop.control.revision = revision
 
     assert shop.run("program.start", start_params(checked))["reason"] == "check_outdated"
     assert shop.control.names.count("program.start") == 1
