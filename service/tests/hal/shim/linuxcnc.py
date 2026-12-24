@@ -18,6 +18,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from types import ModuleType
 
 _HERE = Path(__file__).resolve().parent
 
@@ -100,3 +101,14 @@ class Stat:
 
 # Unter diesen Namen sucht der Maschinenprozess sie.
 command, stat = Command, Stat
+
+
+class _Shim(ModuleType):
+    """Reicht Einstellungen wie ``nmlfile`` an das echte Modul weiter."""
+
+    def __setattr__(self, name: str, value: object) -> None:
+        super().__setattr__(name, value)
+        setattr(_real, name, value)
+
+
+sys.modules[__name__].__class__ = _Shim
