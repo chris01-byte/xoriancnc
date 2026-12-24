@@ -44,8 +44,18 @@ def test_linuxcnc_milestone_4_program_lifecycle(repository_root: Path, tmp_path:
 @pytest.mark.linuxcnc
 @pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
 def test_linuxcnc_milestone_5_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
-    """Simulator: zwei M6-Anforderungen werden quittiert, danach endet das Programm regulär."""
+    """Simulator: zwei M6-Anforderungen werden bestätigt, danach endet das Programm regulär."""
     asyncio.run(_run_two_tool_program(repository_root, tmp_path))
+
+
+@pytest.mark.linuxcnc
+@pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
+def test_linuxcnc_nothing_is_lost_while_nobody_is_connected(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Abnahme zu B-33 und B-42: Meldungen, offener Wechsel und Programmende warten auf das nächste
+    Gerät."""
+    asyncio.run(_run_without_a_listener(repository_root, tmp_path))
 
 
 @pytest.mark.linuxcnc
@@ -77,8 +87,14 @@ class _Service(MachineCommandService):
         tools: ToolTableStore | None = None,
     ) -> None:
         self.stored = ProgramStore(directory / "programs")
+        self._runtime = runtime
         self._previews = PreviewService()
         super().__init__(runtime, profile, self.stored, self._previews, tools)
+
+    @property
+    def measured_at(self) -> float:
+        """Auch das nennt im Betrieb die Aufsicht."""
+        return self._runtime.measured_at
 
     async def close(self) -> None:
         """Den Lauf beendet hier der Test."""
@@ -153,8 +169,20 @@ async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
             await _wait_for_state(
                 websocket,
                 state,
-                lambda status: abs(_machine_x(status) - 25.0) < 0.1,
+                lambda status: (
+                    abs(_machine_x(status) - 25.0) < 0.1 and status["activity"] == "idle"
+                ),
             )
+
+            # Danach stand früher die Anzeige still, und die Achse fuhr unbemerkt weiter (B-10).
+            await _send_accepted(websocket, state, "wcs", "mdi.execute", {"line": "G59.1"})
+            await _wait_for_state(
+                websocket,
+                state,
+                lambda s: s["active_wcs"] == "g59.1" and s["activity"] == "idle",
+            )
+            await _send_accepted(websocket, state, "on", "mdi.execute", {"line": "G53 G0 X30"})
+            await _wait_for_state(websocket, state, lambda s: abs(_machine_x(s) - 30.0) < 0.1)
     finally:
         await server.close()
         runtime.stop()
@@ -214,7 +242,6 @@ async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
                 ended = await _wait_for_event(
                     websocket, "program_ended", timeout_seconds=20.0, state=state
                 )
-                assert ended["requires_ack"] is False
                 assert ended["data"] == {
                     "program": "lifecycle.ngc",
                     "outcome": "finished",
@@ -274,33 +301,65 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
             )
             await _check_and_start(websocket, state)
 
-            first_change = await _wait_for_event(
-                websocket, "tool_change_request", timeout_seconds=10.0
-            )
-            assert first_change["data"]["tool"] == 1  # type: ignore[index]
-            await _send_accepted(
-                websocket,
-                state,
-                "ack-first",
-                "event.ack",
-                {"event_id": first_change["event_id"]},
-            )
-            second_change = await _wait_for_event(
-                websocket, "tool_change_request", timeout_seconds=10.0
-            )
-            assert second_change["data"]["tool"] == 2  # type: ignore[index]
-            await _send_accepted(
-                websocket,
-                state,
-                "ack-second",
-                "event.ack",
-                {"event_id": second_change["event_id"]},
-            )
+            for tool in (1, 2):
+                await _wait_for_state(websocket, state, lambda s, n=tool: _requested(s) == [n])
+                await _confirm(websocket, state)
             ended = await _wait_for_event(websocket, "program_ended", timeout_seconds=20.0)
             assert ended["data"]["outcome"] == "finished"  # type: ignore[index]
     finally:
         await server.close()
         runtime.stop()
+
+
+async def _run_without_a_listener(repository_root: Path, tmp_path: Path) -> None:
+    ToolTableStore(tmp_path / "runtime").replace([_tool(1, 1, "end_mill", 20.0, 6.0, "")])
+    supervisor, server, program_store = _supervised_server(repository_root, tmp_path)
+    notes = [f"Zeile {number}" for number in range(20)]
+    program_store.put(
+        "talkative.ngc", "\n".join([*(f"(MSG, {note})" for note in notes), "T1 M6", "M2", ""])
+    )
+    try:
+        await server.start()
+        supervisor.start()
+        url = f"ws://127.0.0.1:{server.bound_port}/ws"
+        async with connect(url) as websocket:
+            state = await _wait_for_state(
+                websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
+            )
+            await _send_accepted(websocket, state, "enable", "machine.enable", {})
+            await _send_accepted(websocket, state, "home", "axis.home", {"axis": "all"})
+            await _wait_for_state(
+                websocket,
+                state,
+                lambda status: status["activity"] == "idle" and _homed(status),
+                timeout_seconds=30.0,
+            )
+            await _send_accepted(
+                websocket, state, "load", "program.load", {"name": "talkative.ngc"}
+            )
+            await _check_and_start(websocket, state)
+        await asyncio.sleep(2.0)
+
+        async with connect(url) as websocket:
+            state = await _receive_status(websocket, {})
+            assert (state["activity"], _requested(state)) == ("tool_change", [1])
+            messages = [
+                await _wait_for_event(websocket, "message", timeout_seconds=2.0) for _ in range(21)
+            ]
+            assert [message["message"] for message in messages] == [
+                *notes,
+                "LinuxCNC wartet auf Werkzeug T1.",
+            ]
+            assert {message["sender"] for message in messages[:-1]} == {"linuxcnc"}
+            await _confirm(websocket, state)
+        await asyncio.sleep(1.0)
+
+        async with connect(url) as websocket:
+            ended = await _wait_for_event(websocket, "program_ended", timeout_seconds=2.0)
+            assert ended["data"]["outcome"] == "finished"  # type: ignore[index]
+            assert ended["number"] == 22
+    finally:
+        await server.close()
 
 
 def _supervised_server(
@@ -481,10 +540,26 @@ async def _send(
             _apply_status(state, message)
             continue
         if message["type"] == "event":
-            raise AssertionError(f"LinuxCNC error event: {message['message']}")
+            _check_harmless(message)
         if message["type"] == "command.response" and message["id"] == command_id:
             ApiSchemaValidator().validate_command_response(message)
             return message
+
+
+def _check_harmless(event: Mapping[str, object]) -> None:
+    """Ein Hinweis darf dazwischenkommen, eine Störung nicht."""
+    assert event["severity"] == "info", f"LinuxCNC meldet: {event['message']}"
+
+
+def _requested(state: Mapping[str, object]) -> list[int]:
+    """Nenne die Werkzeuge, auf deren Bestätigung die Maschine wartet."""
+    return [entry["tool"]["tool"] for entry in state["pending"]]  # type: ignore[attr-defined]
+
+
+async def _confirm(websocket: ClientConnection, state: dict[str, object]) -> None:
+    """Bestätige den offenen Werkzeugwechsel aus dem Status."""
+    (pending,) = state["pending"]  # type: ignore[misc]
+    await _send_accepted(websocket, state, "ack", "event.ack", {"event_id": pending["event_id"]})
 
 
 async def _wait_for_state(
@@ -503,7 +578,7 @@ async def _wait_for_state(
             if predicate(state):
                 return state
         elif message["type"] == "event":
-            raise AssertionError(f"LinuxCNC error event: {message['message']}")
+            _check_harmless(message)
     raise AssertionError("Timed out waiting for the requested LinuxCNC state.")
 
 

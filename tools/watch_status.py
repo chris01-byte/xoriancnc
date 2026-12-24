@@ -40,6 +40,9 @@ async def watch(url: str) -> int:
                         return 2
                     print(f"Event: {message['message']}", file=sys.stderr, flush=True)
                     continue
+                if message.get("type") == "access.required":
+                    print("Login required; run this on the machine itself.", file=sys.stderr)
+                    return 2
                 try:
                     validator.validate_status(message)
                 except SchemaValidationError as error:
@@ -65,10 +68,7 @@ async def watch(url: str) -> int:
                         file=sys.stderr,
                     )
                     return 2
-                if message["full"]:
-                    state = dict(data)
-                else:
-                    state.update(data)
+                state = _updated(state, data, full=message["full"] is True)
                 print(_format_dro(state), flush=True)
                 expected_sequence += 1
                 received_full_status = True
@@ -98,7 +98,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 130
 
 
+def _updated(state: dict[str, object], data: dict[str, object], *, full: bool) -> dict[str, object]:
+    """Übernimm eine Nachricht. Was gerade nicht lesbar ist, gilt auch mit altem Wert nicht mehr."""
+    merged = data if full else {**state, **data}
+    invalid = merged.get("invalid")
+    missing = invalid if isinstance(invalid, list) else []
+    return {name: value for name, value in merged.items() if name not in missing}
+
+
 def _format_dro(state: dict[str, object]) -> str:
+    if "position" not in state:
+        return "DRO not readable"
     position = state.get("position")
     if not isinstance(position, dict):
         return "Waiting for DRO position …"

@@ -10,6 +10,7 @@ import math
 import sys
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ async def send(url: str, command: dict[str, object]) -> int:
     if not isinstance(command_id, str):
         message = "The command id must be a string after schema validation."
         raise RuntimeError(message)
+    started_at = datetime.now(UTC)
     try:
         async with connect(url) as websocket:
             await websocket.send(json.dumps(command, allow_nan=False, separators=(",", ":")))
@@ -43,6 +45,8 @@ async def send(url: str, command: dict[str, object]) -> int:
                     continue
                 if message_type == "event":
                     validator.validate_event(message)
+                    if datetime.fromisoformat(str(message["timestamp"])) < started_at:
+                        continue  # Der Service liefert jedem Neuen die letzten 50 nach.
                     print(
                         json.dumps(message, ensure_ascii=False),
                         file=sys.stderr,

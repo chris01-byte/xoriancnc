@@ -46,6 +46,11 @@ SIMULATOR = "core/simulator.py"
 CONFIGURATION = "core/configuration.py"
 STATE_MACHINE = "core/state_machine.py"
 STATUS_STREAM = "api/status_stream.py"
+STATUS_READER = "api/status_reader.py"
+STATUS_FIELDS = "core/status_fields.py"
+OUTBOX = "api/outbox.py"
+MESSAGE_STORE = "api/message_store.py"
+MODBUS = "core/modbus.py"
 ACCESS = "api/access.py"
 PROFILE = "config/profile.py"
 PROCESS = "core/machine/process.py"
@@ -94,6 +99,9 @@ FIRST_TESTS = {
         "test_health_and_static_hosting.py",
         "test_status_stream.py",
     ),
+    STATUS_READER: ("test_status_stream.py",),
+    STATUS_FIELDS: ("test_commands.py", "test_tool_table.py"),
+    MESSAGE_STORE: ("test_command_stream.py",),
     COMMANDS: ("test_commands.py", "test_tool_table.py", "test_program_runner.py"),
     RECORDER: ("test_preview.py",),
     INTERPRETER: ("test_preview.py",),
@@ -118,6 +126,277 @@ class Mutation:
 
 
 FAULTS: tuple[Mutation, ...] = (
+    Mutation(
+        "Keine Zahl im Status fällt nicht auf",
+        STATUS_READER,
+        "allow_nan=False",
+        "allow_nan=True",
+    ),
+    Mutation(
+        "Ein Feld gegen den Vertrag geht hinaus",
+        STATUS_READER,
+        "                self._validator.validate_status_field(name, value)\n",
+        "",
+    ),
+    Mutation(
+        "Ein unlesbares Feld nimmt den ganzen Status mit",
+        STATUS_READER,
+        "        except Exception as error:\n            self._faults.report(f",
+        "        except ArithmeticError as error:\n            self._faults.report(f",
+    ),
+    Mutation(
+        "Ohne Status kommt niemand mehr herein",
+        STATUS_READER,
+        '        except Exception as error:\n            self._faults.report("Der Status',
+        '        except ArithmeticError as error:\n            self._faults.report("Der Status',
+    ),
+    Mutation(
+        "Alte Werte tragen eine neue Zeit",
+        SIMULATOR,
+        "        return time.monotonic() if measured_at is None else measured_at\n",
+        "        return time.monotonic()\n",
+    ),
+    Mutation(
+        "Nach dem Ende gelten die letzten Werte weiter",
+        CONTROL,
+        '            return self._status_at if self._state == "connected" else None\n',
+        "            return self._status_at\n",
+    ),
+    Mutation(
+        "Ein wieder lesbares Feld fehlt für immer",
+        OUTBOX,
+        "        self._sent = fields\n",
+        "        self._sent = {**self._sent, **fields}\n",
+    ),
+    Mutation(
+        "Ein stummes Gerät füllt den Speicher",
+        OUTBOX,
+        "        if len(self._waiting) >= MAXIMUM_WAITING:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein langsames Gerät bekommt einen alten Status",
+        OUTBOX,
+        "        self._status = status\n",
+        "        self._status = self._status or status\n",
+    ),
+    Mutation(
+        "Ein Ereignis gegen den Vertrag beendet die Verteilung",
+        MESSAGE_STORE,
+        "            except Exception as error:\n",
+        "            except ArithmeticError as error:\n",
+    ),
+    Mutation(
+        "Ein Ereignis gegen den Vertrag verliert seinen Text",
+        MESSAGE_STORE,
+        "in (event, _plain_message(event)):",
+        "in (event,):",
+    ),
+    Mutation(
+        "Meldungen ohne Zuhörer gehen verloren",
+        MESSAGE_STORE,
+        "            self._recent.append(text)\n",
+        "",
+    ),
+    Mutation(
+        "Die Nummern der Meldungen haben Lücken",
+        MESSAGE_STORE,
+        "            self._number += 1\n",
+        "            self._number += 2\n",
+    ),
+    Mutation(
+        "Neue Geräte bekommen keine alten Meldungen",
+        STATUS_STREAM,
+        "        for message in self._messages.recent:\n",
+        "        for message in ():\n",
+    ),
+    Mutation(
+        "Niemand fragt, ob ein Gerät noch da ist",
+        STATUS_STREAM,
+        "heartbeat=_PING_SECONDS",
+        "heartbeat=None",
+    ),
+    Mutation(
+        "Ein voller Puffer hält die Verbindung für immer offen",
+        STATUS_STREAM,
+        "sonst ewig offen.\n            transport.abort()\n",
+        "sonst ewig offen.\n",
+    ),
+    Mutation(
+        "Eine Verbindung ohne Nachschub bleibt offen",
+        STATUS_STREAM,
+        "                session.transport.abort()\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Ein Fehler beendet die Verteilung an alle",
+        STATUS_STREAM,
+        '            except Exception as error:\n                self._faults.report(f"{work',
+        '            except ArithmeticError as error:\n                self._faults.report(f"{work',
+    ),
+    Mutation(
+        "Viele Meldungen auf einmal trennen jedes Gerät",
+        STATUS_STREAM,
+        "            await asyncio.sleep(0)\n",
+        "",
+    ),
+    Mutation(
+        "Kommandos vor alten Werten gehen durch",
+        STATUS_STREAM,
+        "    if age <= _OUTDATED_AFTER_SECONDS:\n",
+        "    if True:\n",
+    ),
+    Mutation(
+        "Stopp verfällt vor alten Werten",
+        STATUS_STREAM,
+        ' or command.get("action") in STOPPING_ACTIONS:\n        return None\n    age',
+        ":\n        return None\n    age",
+    ),
+    Mutation(
+        "Ein Gerät verbraucht alle Verbindungen",
+        STATUS_STREAM,
+        "kept[device] >= _CONNECTIONS_PER_DEVICE or (",
+        "False or (",
+    ),
+    Mutation(
+        "Leere Verbindungen sperren neue Geräte aus",
+        STATUS_STREAM,
+        "for transport in reversed(transports) if",
+        "for transport in transports if",
+    ),
+    Mutation(
+        "Wer bedient, verliert seine Verbindung zuerst",
+        STATUS_STREAM,
+        "        serving = {session.transport for session in self._sessions if session.ready}\n",
+        "        serving: set[asyncio.Transport] = set()\n",
+    ),
+    Mutation(
+        "Andere Geräte sperren den Bildschirm der Maschine aus",
+        STATUS_STREAM,
+        "            is_remote = not is_loopback(device)\n",
+        "            is_remote = True\n",
+    ),
+    Mutation(
+        "Der Service verlangt die Anmeldung nicht ausdrücklich",
+        STATUS_STREAM,
+        '                session.outbox.post(_json_text({"v": 1, "type": "access.required"}))\n',
+        "                pass\n",
+    ),
+    Mutation(
+        "Health hält eine unbekannte Tätigkeit für bereit",
+        STATUS_STREAM,
+        '        if "activity" not in snapshot:\n',
+        "        if not snapshot:\n",
+    ),
+    Mutation(
+        "Ein unlesbares Feld reißt den Status im Kern ab",
+        STATUS_FIELDS,
+        "    except Exception as error:\n",
+        "    except ArithmeticError as error:\n",
+    ),
+    Mutation(
+        "Ein gescheitertes Feld behält seinen halben Wert",
+        STATUS_FIELDS,
+        "        status.pop(name, None)\n",
+        "",
+    ),
+    Mutation(
+        "Ein erledigter Werkzeugwechsel steht weiter im Status",
+        COMMANDS,
+        "        if pending is None or requested is None"
+        ' or requested["request"] != pending.request:\n',
+        "        if pending is None:\n",
+    ),
+    Mutation(
+        "Meldungen von LinuxCNC sehen aus wie eigene",
+        COMMANDS,
+        '"linuxcnc" if name == "linuxcnc_message" else "service"',
+        '"service"',
+    ),
+    Mutation(
+        "Ein unlesbarer Eingang gilt als nicht betätigt",
+        SIMULATOR,
+        "            raise SimulatorRuntimeError(self._mesa_io)\n",
+        "            return _empty_io()\n",
+    ),
+    Mutation(
+        "Ein hängendes halcmd hält den Service ständig auf",
+        SIMULATOR,
+        "str(error), 1.0\n",
+        "str(error), 0.1\n",
+    ),
+    Mutation(
+        "Eine andere Werkzeugtabelle mit derselben Nummer fällt nicht auf",
+        TOOL_TABLE_STORE,
+        "        tools = json.dumps([tool.as_document() for tool in self.tools], sort_keys=True)\n",
+        "        tools = json.dumps(self.revision)\n",
+    ),
+    Mutation(
+        "Ein Fehler mit wechselndem Text füllt das Protokoll",
+        OPERATION_LOG,
+        "else _CHANGED_FAULT_SECONDS\n",
+        "else 0.0\n",
+    ),
+    Mutation(
+        "Viele Verbindungen verbrauchen alle Dateinummern",
+        APP,
+        "soft < wanted:\n",
+        "soft > wanted:\n",
+    ),
+    Mutation(
+        "Eine unlesbare Tätigkeit erlaubt den Profilwechsel",
+        APP,
+        'snapshot.get("activity") not in',
+        'snapshot.get("activity", "off") not in',
+    ),
+    Mutation(
+        "Unmögliche Umrichterwerte gelten",
+        MODBUS,
+        "        if low <= value <= high and (",
+        "        if math.isfinite(value) and (",
+    ),
+    Mutation(
+        "Ein halber Fehlercode wird gerundet",
+        MODBUS,
+        "(not is_code or math.isclose(value, round(value)))",
+        "(not is_code or value >= 0)",
+    ),
+    Mutation(
+        "Ein Fehler beendet die Abfrage des Umrichters",
+        MODBUS,
+        "            except Exception as error:\n                # Endete",
+        "            except OSError as error:\n                # Endete",
+    ),
+    Mutation(
+        "Ein Wackelkontakt füllt die Meldungsliste",
+        MODBUS,
+        "        return since > _GAP_SECONDS\n",
+        "        return True\n",
+    ),
+    Mutation(
+        "Derselbe Umrichterfehler kommt nach jeder Lücke wieder",
+        MODBUS,
+        "            lasts = now - self._fault_seen_at <= _GAP_SECONDS\n",
+        "            lasts = False\n",
+    ),
+    Mutation(
+        "Ein zählendes Register meldet sich bei jeder Abfrage",
+        MODBUS,
+        "        if now - self._fault_reported_at > _BETWEEN_FAULTS_SECONDS:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Runde Ecken bleiben unerwähnt",
+        RECORDER,
+        "                self._rounding_line = self._cuts_corners_since\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Ein Hinweis sperrt den Start",
+        PROGRAM_CHECK,
+        '        return "note" if self.code in _ONLY_TO_READ else "block"\n',
+        '        return "block"\n',
+    ),
     Mutation(
         "Probelauf ist nicht mehr gesperrt",
         STATE_MACHINE,
@@ -153,12 +432,6 @@ FAULTS: tuple[Mutation, ...] = (
         CONTROL,
         "            if self._require_process().poll() is not None:\n",
         "            if False:\n",
-    ),
-    Mutation(
-        "Fehler beim Bekanntgeben der Werkzeugtabelle verwaist LinuxCNC",
-        APP,
-        "            session.commands.announce_tool_table()\n        except Exception:\n",
-        "            session.commands.announce_tool_table()\n        except ArithmeticError:\n",
     ),
     Mutation(
         "Ausschalten hängt davon ab, dass der Status lesbar ist",
@@ -975,7 +1248,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Profilwechsel bei eingeschalteter Maschine erlaubt",
         APP,
-        '    if snapshot["activity"] not in {"estop", "off", "failed"}:\n',
+        '    if snapshot.get("activity") not in {"estop", "off", "failed"}:\n',
         "    if False:\n",
     ),
     Mutation(

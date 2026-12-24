@@ -117,7 +117,7 @@ jobs:
               --ignore=tests/test_program_start.py
               --ignore=tests/test_preview_process.py
               --ignore=tests/test_progress.py
-            minimum: 152
+            minimum: 154
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
