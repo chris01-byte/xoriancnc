@@ -417,15 +417,18 @@ async def _run_profile_activation_restart(repository_root: Path, tmp_path: Path)
             ApiSchemaValidator().validate_profile_activation(document)
 
             # Health antwortet während des ganzen Wechsels, auf derselben Verbindung.
-            health: set[int] = set()
+            health: list[int] = []
             while (await _receive_status(websocket, state))["profile_activation"] != {
                 "name": "sim",
                 "state": "ready",
                 "message": None,
             }:
                 answer = await session.get(f"http://{base}/api/v1/health")
-                health.add(answer.status)
-            assert health == {503}
+                health.append(answer.status)
+            # Ist die Steuerung bereit, weiß Health es etwas früher als der nächste Status. Davor
+            # und dazwischen darf es das nie behaupten.
+            assert health[0] == 503
+            assert health == sorted(health, reverse=True)
             assert _control(state) == "connected"
             assert (await session.get(f"http://{base}/api/v1/health")).status == 200
     finally:
