@@ -20,14 +20,15 @@ Das Statusfeld `activity` hat immer genau einen Wert. Die erste zutreffende Zeil
 | `off` | Maschine aus | LinuxCNC ist nicht eingeschaltet |
 | `tool_change` | Werkzeug wechseln | HAL-Pin `iocontrol.0.tool-change` |
 | `homing` | Referenzfahrt | ein Gelenk referenziert, oder der Ablauf ist noch offen |
-| `jogging` | Joggen | ein gehaltener Jog läuft oder bremst noch |
-| `program_paused` | Pause | LinuxCNC meldet Pause, alle Achsen stehen, keine Bewegung steht aus, seit drei Takten |
+| `jogging` | Joggen | ein gehaltener Jog läuft oder bremst noch. Steht seine Achse, ist er zu Ende |
+| `program_paused` | Pause | LinuxCNC meldet Pause, alle Achsen stehen, keine Bewegung steht aus, der letzte Einzelschritt ist zu Ende, seit drei Takten |
 | `program` | Programm läuft | gestartet, und das Ende ist noch nicht festgestellt |
 | `moving` | Vorgang läuft | Interpreter, Ausführung, Warteschlange, Position oder Geschwindigkeit sagen „noch nicht fertig", oder ein Ablauf ist offen |
 | `idle` | Bereit | nichts davon, seit drei Takten, Betriebsart Manuell |
 
 Von allein schaltet der Maschinenprozess nach jedem Programm, jeder MDI-Zeile und jeder
-Störung auf Manuell zurück, sobald alles steht.
+Störung auf Manuell zurück, sobald alles steht. Nach einem Programm schaltet er auch
+Spindel und Kühlmittel aus, falls es das nicht selbst getan hat.
 
 ## Was wann erlaubt ist
 
@@ -96,10 +97,10 @@ Kommando nicht aus, heißt der Grund `not_executed`, und `message` nennt die Urs
 | `jog.start` | Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft | Die Achse fährt |
 | `jog.renew` | Frist verlängern, startet nie eine Bewegung | Der Jog läuft noch |
 | `jog.increment` | Ein Schritt. Ob er ganz gefahren wurde, wird geprüft | Er hat begonnen |
-| `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell | LinuxCNC hat die Zeile angenommen |
+| `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen und `M99` lehnt er mit `invalid_params` ab, LinuxCNC bliebe daran hängen | LinuxCNC hat die Zeile angenommen |
 | `wcs.set_active`, `wcs.zero_axis` | Dasselbe mit einer Zeile, die sich nicht bewegt | Der Nullpunkt gilt |
 | `program.load` | Programm öffnen, keine Bewegung | LinuxCNC hat die Datei |
-| `program.start` | Programm von vorn, im Einzelsatz zuerst angehalten | Es läuft |
+| `program.start` | Grundzustand herstellen, dann das Programm von vorn, im Einzelsatz zuerst angehalten | Es läuft |
 | `program.pause`, `program.resume` | Anhalten und Weiter, im Einzelsatz ein Satz | LinuxCNC hat das Kommando |
 | `tool.table.update` | Tabelle speichern und in LinuxCNC laden | LinuxCNC hat sie geladen |
 | `event.ack` | Werkzeugwechsel bestätigen, nur mit der passenden Anforderung | LinuxCNC setzt fort |

@@ -1125,13 +1125,18 @@ Hinweise aus LP-3 für die nächsten Pakete:
   Laufs. Erst ein eigener Prozess je Vorschau behebt das.
 - LP-4: LinuxCNC liest die Programmdatei bei jedem Start neu von der Platte. Die
   Laufkopie muss also schon beim Laden geöffnet werden.
+- LP-4: Die Vorschau zeigt die Spitze des Werkzeugs. Die Startprüfung gegen den Verfahrweg
+  braucht zusätzlich die Längenkorrektur, die beim Start gilt.
 - LP-4: Steht eine Achse genau am Ende ihres Verfahrwegs, lehnt LinuxCNC durch Rundung
   manchmal eine Bewegung ab, die dort beginnt. Die Startprüfung muss Grenzfälle melden,
   nicht nur Überschreitungen.
 - LP-5: Alle neun Nullpunktsysteme stehen schon im Vertrag und in der Auswahl. Ein
   Ereignis, das dem Vertrag widerspricht, beendet die Verteilung nicht mehr.
-- LP-6: Der Werkzeugwechsel hängt schon an den HAL-Pins, und jede Anforderung hat eine
-  Nummer. Es fehlen `TOOL_CHANGE_QUILL_UP`, `tool_change.confirm` und der neue Dialog.
+- LP-6: Der Werkzeugwechsel hängt schon an den HAL-Pins, jede Anforderung hat eine Nummer, und
+  eine Bestätigung gilt nur für einen Wechsel. Der Dialog hat kein Tastenkürzel mehr (B-16).
+  Es fehlen `TOOL_CHANGE_QUILL_UP` und `tool_change.confirm`.
+- LP-10: `G10 L1` ändert die Werkzeuglänge in LinuxCNC, die Oberfläche zeigt weiter die alte.
+  Das Zurücklesen der Tabelle muss auch das bemerken.
 - LP-11: Ein Ablauf im Maschinenprozess ist ein Generator in `operations.py`. Scheitert
   er, hält `_conduct` die Maschine an, das gilt auch für jeden neuen.
 - LP-12: Der Eingang „Spindel erlaubt" der Freigabekette ist entfernt, er gehörte zum
@@ -1429,7 +1434,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-13 | S1 | Ausschalten bleibt aus oder kommt zu spät | C | LP-2 (vorgezogen) | P02 | behoben |
 | B-14 | S1 | Fahrendes Programm erscheint als pausiert oder als bereit | D | LP-3 | P04 | behoben |
 | B-15 | S1 | Werkzeugwechsel wird nie erkannt | G | LP-6 | P05 | behoben, Dialog mit LP-6 |
-| B-16 | S1 | Enter setzt das Programm fort, auch auf „Programm stoppen“ | G, L | LP-6 | – | Entwurf |
+| B-16 | S1 | Enter setzt das Programm fort, auch auf „Programm stoppen“ | G, L | LP-6 | – | behoben (vorgezogen) |
 | B-17 | S1 | Stopp-Knopf nur in einer Ansicht und dort nicht sichtbar | L | LP-7 | Bild | Entwurf |
 | B-18 | S1 | Kennzeichnung „PROBELAUF“ verschwindet sofort | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
 | B-19 | S1 | Jede offene Webseite kann die Maschine fahren | M | LP-8 | P14 | teilweise |
@@ -1480,11 +1485,23 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-64 | S4 | 23 Meldungen zu Entwicklungsabhängigkeiten | M | LP-8 | – | Entwurf |
 | B-65 | S4 | Texte, toter Code, Lizenzhinweise | L, O | LP-7, LP-15 | – | Entwurf |
 | B-66 | **S1** | Ein Schritt nach minus fährt nach plus | D | LP-3 | Meilenstein 2 | behoben |
+| B-67 | **S1** | Programm beginnt in einem anderen Zustand als seine Vorschau | E | LP-3 | `test_program_run.py` | behoben |
+| B-68 | **S1** | Gehaltener Jog läuft nach dem Loslassen weiter | B, L | LP-3 | `continuous-jog.test.tsx` | behoben |
+| B-69 | **S1** | Nach Einzelschritten liest LinuxCNC hinter dem Programmende weiter | D | LP-3 | `test_program_run.py` | behoben |
+| B-70 | **S1** | Nach einem Programmfehler drehen Spindel und Pumpe weiter | D | LP-3 | `test_program_run.py` | behoben |
 
-B-66 steht nicht im Prüfbericht. Er fiel erst zu Beginn von LP-3 am echten LinuxCNC
-auf: Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
-die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs,
-der Dauer-Jog nicht.
+B-66 bis B-70 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 auf, B-67 bis B-70
+durch die unabhängige Gegenprüfung. Der Quelltext auf `main` hat dieselben Fehler.
+
+- **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
+  die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs.
+- **B-67:** Ein `G91` oder `G20` aus einer MDI-Zeile oder einem gestoppten Programm galt beim
+  nächsten Start weiter. Im selben Programm fuhr Z so nach Stopp und neuem Start doppelt so
+  tief. Außerdem zeichnete die Vorschau Sätze mit Schrägstrich, die Maschine übersprang sie.
+- **B-68:** Ein Kontextmenü oder NumLock verschluckt das Loslassen. Die Achse fuhr bis ans
+  Ende ihres Verfahrwegs.
+- **B-69:** „Weiter" nach dem Ausschalten des Einzelsatzes fuhr, was hinter `M2` noch stand.
+- **B-70:** Die Anzeige sagte „bereit", während die Spindel lief.
 
 ---
 

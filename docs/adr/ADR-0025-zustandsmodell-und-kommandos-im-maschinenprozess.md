@@ -35,6 +35,8 @@ Am echten LinuxCNC zeigte sich, worauf es ankommt:
   Einzelsatz eine Bewegung auf die Spindeldrehzahl, steht die Maschine auch, fährt aber
   gleich von selbst los.
 - Im Einzelsatz bleibt „Pause" nach dem Programmende stehen.
+- Ein Bohrzyklus steht im Einzelsatz während seiner Verweilzeit, danach fährt Z von
+  selbst hoch. Eine Pause beginnt deshalb erst, wenn der nächste Satz an der Reihe ist.
 - „Bereit" braucht drei ruhige Takte und die Betriebsart Manuell. Zwischen zwei
   Bewegungen steht sonst kurz alles still.
 
@@ -68,6 +70,9 @@ Damit nichts einen Stopp aufhält:
 - Im Service wartet kein Kommando auf die Antwort eines früheren, auch nicht auf derselben
   Verbindung.
 
+Alles andere verfällt nach 0,5 s. Hing der Service, gilt ein Kommando als so alt wie der
+Hänger: Ein Schritt fährt nie Sekunden nach dem Druck los.
+
 ### Totmann
 
 Ein gehaltener Jog hat eine Frist von 0,5 s. Die Oberfläche erneuert sie alle 0,15 s mit
@@ -78,12 +83,26 @@ Netz oder Service hängt.
 der Totmann einmal ausgelöst, muss der Bediener neu drücken, auch wenn die Verbindung
 wiederkommt.
 
+### Programmanfang
+
+Vorschau und Programm beginnen im selben Zustand: `G17 G21 G40 G64 G80 G90 G91.1 G94 G97
+G98`. Der Maschinenprozess stellt ihn vor jedem Start her. Sonst führe ein liegen
+gebliebenes `G91` oder `G20` die Achsen woandershin, als die Vorschau zeigt. Sätze mit einem
+Schrägstrich am Anfang überspringen beide. Nullpunktsystem und Längenkorrektur (`G43`)
+bleiben, wie der Bediener sie gewählt hat.
+
+### Werkzeugwechsel
+
+Die Bestätigung gehört zu genau einer Anforderung. Das stellt der Echtzeitteil sicher, nicht
+der Takt: Zwischen zwei Wechseln verschwindet die Anforderung nur für 50 ms.
+
 ### Programmende
 
 Ein Programm endet als `finished`, `aborted` (Bediener) oder `failed` (Störung), jeweils
 mit der letzten Zeile. Eine Störung ist jede Fehlermeldung von LinuxCNC während des
 Laufs, jeder Not-Aus und jedes Abschalten, das der Bediener nicht verlangt hat. Danach
-schaltet der Maschinenprozess auf Manuell zurück.
+schaltet der Maschinenprozess auf Manuell zurück und, falls das Programm es nicht getan
+hat, Spindel und Kühlmittel aus.
 
 ### Ohne Strom keine Referenz
 

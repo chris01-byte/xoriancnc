@@ -145,10 +145,23 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   ausdrücklich verworfen.
 - **Die Werkzeugdaten bindet LinuxCNC beim ersten `stat.poll()` in einen Prozess ein.**
   Ohne sie stürzt der Vorschauinterpreter beim ersten Werkzeug ab.
+- **`AUTO_RESUME` setzt den Lesezustand der letzten Pause wieder ein.** Nach Einzelschritten
+  ist der veraltet, und LinuxCNC liest hinter `M2` weiter. Vor jedem Fortsetzen kommt
+  deshalb eine Pause (B-69).
+- **Im Einzelsatz sieht eine Verweilzeit aus wie eine Pause.** Zu Ende ist ein Schritt erst,
+  wenn `current_line` eine andere Zeile nennt. So entscheidet auch LinuxCNC.
+- **Eine stehende Werkzeugbestätigung gilt auch für den nächsten Wechsel.** Dazwischen zieht
+  LinuxCNC die Anforderung nur 50 ms lang zurück. Ein Flipflop im Echtzeitteil vergisst die
+  Bestätigung deshalb, sobald LinuxCNC sie genommen hat.
+- **Nach 25 ungelesenen Meldungen wartet `milltask` auf den Leser.** Ein Kommando in dem
+  Augenblick bliebe hängen. Jeder Takt holt deshalb zuerst alle Meldungen ab.
+- **Ein Fehler im Programm schaltet die Spindel nicht aus**, ein Ende nur mit `%` auch
+  nicht (B-70).
 
 | Tests in `service/tests/` | Prüfen |
 |---|---|
-| `test_status_truth.py` | Status gegen die wirkliche Achslage in 18 Lagen, Referenz nach dem Ausschalten |
+| `test_status_truth.py` | Status gegen die wirkliche Achslage in 19 Lagen, Referenz nach dem Ausschalten |
+| `test_program_run.py` | Vorschau gegen die gefahrene Bahn, Programmende, Einzelsatz, Werkzeugwechsel |
 | `test_stop_ladder.py` | Totmann und Stopp-Leiter, auch wenn LinuxCNC Kommandos überhört |
 | `test_release_chain.py`, `test_control_start.py` | Ausfälle, Freigabekette, Starts |
 | `test_operations.py`, `test_machine_process.py`, `test_activity.py` | dasselbe ohne LinuxCNC. Die Nachbildung verhält sich wie an 2.9.4 gemessen, die Statusfolgen sind dort aufgezeichnet |

@@ -88,7 +88,8 @@ korreliert. Der Status-Teilbaum `program` enthält neben Datei, Zeile und
 Zeilenzahl den vom Service bestimmten Fortschritt; die UI berechnet ihn nicht
 selbst. `preview_revision` erhöht sich bei einer Änderung des geladenen
 Programms oder des WCS-Kontexts. Clients verwerfen dann ihren bisherigen
-Vorschau-Schnappschuss und laden ihn erneut.
+Vorschau-Schnappschuss und laden ihn erneut. Während ein Programm läuft, ändert sie sich
+nicht: Die Vorschau zeigt den Lauf von seinem Anfang an.
 
 `program.state` sagt, was aus dem geladenen Programm geworden ist: `none`,
 `loaded`, `active`, `finished`, `aborted` oder `failed`. Ob ein aktives Programm
@@ -116,7 +117,8 @@ wirksame Längenkorrektur in `length_offset_mm`.
 
 Bei `Tn M6`, im Programm wie in einer MDI-Zeile, wartet LinuxCNC. `activity` wird
 `tool_change`, und der Service
-sendet `tool_change_request` mit `requires_ack: true`. Ausschließlich
+sendet `tool_change_request` mit `requires_ack: true`. `data` enthält das Werkzeug, bei
+`T0` nur `tool: 0`: Die Spindel soll leer werden. Ausschließlich
 `event.ack` mit der zugehörigen `event_id` setzt den Wechsel fort.
 `program.stop` bleibt während des Wartens der sichere Abbruchweg. Ein Client,
 der sich während des offenen Wechsels neu verbindet, erhält das noch offene
@@ -357,7 +359,8 @@ Kommando; der Service schließt diese Verbindung mit einem Protokollfehler,
 statt eine fremde oder erfundene `id` zu antworten.
 
 Lehnt LinuxCNC eine schema-valide MDI-Zeile ab, wird auch das Kommando abgelehnt:
-mit `not_executed` und der Meldung von LinuxCNC.
+mit `not_executed` und der Meldung von LinuxCNC. `M99` und Zeilen über 254 Byte (Umlaute
+zählen doppelt) lehnt schon der Maschinenprozess ab, mit `invalid_params`.
 
 ## Meilenstein 3: Status-Synchronisierung
 

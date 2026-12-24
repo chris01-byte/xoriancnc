@@ -57,6 +57,7 @@ CONTROL = "core/machine/control.py"
 APP = "xoriand/app.py"
 PROFILE_MANAGER = "core/profile_manager.py"
 OPERATION_LOG = "core/operation_log.py"
+LOOP_LAG = "api/loop_lag.py"
 
 # Womit ein Durchlauf beginnt, wenn die passende Testdatei nicht heißt wie das Modul.
 FIRST_TESTS = {
@@ -480,8 +481,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Pause, während die Achse noch bremst",
         ACTIVITY,
-        "        if self.moving:\n            return False\n",
-        "",
+        "        if self.moving or self.step_open:\n",
+        "        if self.step_open:\n",
     ),
     Mutation(
         "Warten auf die Spindel gilt als Pause",
@@ -782,20 +783,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ruhe vor einem Kommando zählt danach weiter",
         DRIVER,
-        "        self.quiet_ticks = self.held_ticks = 0\n        getattr",
-        "        getattr",
+        "        self.quiet_ticks = self.held_ticks = 0\n        self.adjust",
+        "        self.adjust",
     ),
     Mutation(
         "Meldungen von LinuxCNC werden nicht abgeholt",
         DRIVER,
-        "_MESSAGES_PER_TICK = 20\n",
-        "_MESSAGES_PER_TICK = 0\n",
+        "_MESSAGES_UNTIL_SECONDS = 0.01\n",
+        "_MESSAGES_UNTIL_SECONDS = 0.0\n",
     ),
     Mutation(
         "Hinweistext im Programm gilt als Störung",
         DRIVER,
-        "            (self.errors if is_error else notes).append(text)\n",
-        "            self.errors.append(text)\n",
+        "                self._messages.append((is_error, text))\n",
+        "                self._messages.append((True, text))\n",
     ),
     Mutation(
         "Schnelle Achse bekommt keine Zeit zum Bremsen",
@@ -875,8 +876,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Alle Verbindungen teilen sich ihre Jogs",
         COMMANDS,
-        '            await self._send(action, {**params, "owner": client_id})\n',
-        '            await self._send(action, {**params, "owner": "ui"})\n',
+        '            await self._send(action, {**params, "owner": client_id}, arrived_at)\n',
+        '            await self._send(action, {**params, "owner": "ui"}, arrived_at)\n',
     ),
     Mutation(
         "Jog: Geschwindigkeitsgrenze entfällt",
@@ -929,7 +930,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Unbekanntes Werkzeug lässt das Programm hängen",
         COMMANDS,
-        '            self._control.request("program.stop", {})\n',
+        '            self._control.request("program.stop", {"outcome": "failed"})\n',
         "            pass\n",
     ),
     Mutation(
@@ -992,6 +993,127 @@ FAULTS: tuple[Mutation, ...] = (
         PREVIEW,
         "        self._map_tool_data()\n",
         "",
+    ),
+    # ---- Gefunden bei der Gegenprüfung von LP-3
+    Mutation(
+        "Eine Bestätigung gilt auch für das nächste Werkzeug",
+        TOOL_CHANGE,
+        "        taken = pending is not None and (tool is None or not confirmed)\n",
+        "        taken = pending is not None and tool is None\n",
+    ),
+    Mutation(
+        "Der Echtzeitteil vergisst die Werkzeugbestätigung nicht",
+        CONFIGURATION,
+        '        "net xorian-tool-idle xorian-no-tool-change.nand => xorian-tool.reset",\n',
+        "",
+    ),
+    Mutation(
+        "Verweilzeit im Einzelsatz gilt als Pause",
+        ACTIVITY,
+        "        if self.moving or self.step_open:\n",
+        "        if self.moving:\n",
+    ),
+    Mutation(
+        "Nach Einzelschritten geht es hinter dem Programmende weiter",
+        OPERATIONS,
+        "            yield from self._pause_program()\n",
+        "",
+    ),
+    Mutation(
+        "Spindel dreht nach einem Programmfehler weiter",
+        OPERATIONS,
+        "        if self._driver.powered and (failed or self._driver.spindle_or_coolant_on):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Programm beginnt nicht im Zustand der Vorschau",
+        OPERATIONS,
+        "        yield from self._issue(PROGRAM_START_CODES)\n",
+        "",
+    ),
+    Mutation(
+        "Vorschau zeichnet Sätze, die die Maschine überspringt",
+        PREVIEW,
+        "        return SKIPS_OPTIONAL_BLOCKS\n",
+        "        return False\n",
+    ),
+    Mutation(
+        "M99 erreicht LinuxCNC als MDI-Zeile",
+        OPERATIONS,
+        '        return "M99 gibt es nur im Programm."\n',
+        "        return None\n",
+    ),
+    Mutation(
+        "Länge einer MDI-Zeile zählt Zeichen statt Byte",
+        OPERATIONS,
+        '    if len(line.encode("utf-8")) > _LONGEST_LINE:\n',
+        "    if len(line) > _LONGEST_LINE:\n",
+    ),
+    Mutation(
+        "Ein Wert, den das Python-Modul nicht nimmt, beendet die Steuerung",
+        DRIVER,
+        "        except (TypeError, ValueError, OverflowError) as error:\n",
+        "        except OverflowError as error:\n",
+    ),
+    Mutation(
+        "Der Ruf an milltask wartet nicht, bis alle Meldungen abgeholt sind",
+        PROCESS,
+        "        if self._driver.ticks_without_message < 2 and silent_for",
+        "        if False and silent_for",
+    ),
+    Mutation(
+        "Ein Jog mit stehender Achse gilt weiter",
+        JOGS,
+        "                elif now >= jog.moves_by and self._driver.stands(AXES.index(axis)):\n",
+        "                elif False:\n",
+    ),
+    Mutation(
+        "Eine falsche Uhr verlängert den Totmann",
+        OPERATIONS,
+        '        sent_at = min(float(message["sent_at"]), self._driver.clock())\n',
+        '        sent_at = float(message["sent_at"])\n',
+    ),
+    Mutation(
+        "Zwei Werkzeugtabellen werden zugleich geschrieben",
+        COMMANDS,
+        "        if self._replacing_tool_table.locked():\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "LinuxCNC behält eine Tabelle, die nicht gespeichert ist",
+        COMMANDS,
+        "                    await self._load_tool_table(before, before, None)\n",
+        "",
+    ),
+    Mutation(
+        "T0 beendet das Programm",
+        COMMANDS,
+        "        if tool is None and number:\n",
+        "        if tool is None:\n",
+    ),
+    Mutation(
+        "Ein Stopp des Service zählt als Stopp des Bedieners",
+        COMMANDS,
+        '            self._control.request("program.stop", {"outcome": "failed"})\n',
+        '            self._control.request("program.stop", {})\n',
+    ),
+    Mutation(
+        "Ein Kommando aus einem Hänger gilt als neu",
+        LOOP_LAG,
+        "        return self._stalled_from if catching_up else self._running_at\n",
+        "        return self._running_at\n",
+    ),
+    Mutation(
+        "Vorschau beginnt mitten im laufenden Programm",
+        SIMULATOR,
+        '        if program["state"] == "active" and self._start_context is not None:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Keine Vorschau ab G59.1",
+        PREVIEW,
+        "        if normalized_wcs not in COORDINATE_SYSTEMS:\n",
+        "        if normalized_wcs not in COORDINATE_SYSTEMS[:6]:\n",
     ),
 )
 
