@@ -1,6 +1,8 @@
 # ADR-0010: Präzisierung des Kommandovertrags vor Meilenstein 2
 
-- Status: angenommen
+- Status: angenommen, geändert durch
+  [ADR-0025](ADR-0025-zustandsmodell-und-kommandos-im-maschinenprozess.md): Die
+  Zulässigkeit prüft der Maschinenprozess gegen `activity`
 - Datum: 2026-07-10
 
 ## Kontext

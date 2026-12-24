@@ -14,7 +14,8 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Assistent                | `wizard`            | Geführte Einrichtung (ADR-0007). |
 | Auto-Modus               | `mode: auto`        | Programmausführung. |
 | Bereitschaft              | `health`            | HTTP-Schnappschuss, ob Service und LinuxCNC für den Kiosk bereit sind. |
-| Beschäftigt              | `busy`              | Der Service führt oder überwacht eine Aktion und lässt bestimmte Kommandos nicht zu. |
+| Beschäftigt              | `busy`              | Ablehnungsgrund: Die Maschine ist nicht bereit, sie tut gerade etwas anderes. |
+| Bereit                   | `activity: idle`    | Nichts bewegt sich, nichts steht aus, Betriebsart Manuell. Nur dann nimmt die Maschine neue Aufgaben an. |
 | DRO (Positionsanzeige)   | `dro`               | Digitale Anzeige der Achspositionen. |
 | Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
 | Entwurf                  | `draft`             | Gespeicherter, noch nicht aktivierter Profil-Zwischenstand. |
@@ -63,8 +64,10 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Umrichterfehler           | `drive_fault`       | Vom Spindelumrichter gemeldeter Fehlercode mit Klartext. |
 | Umrichtertemperatur       | `temp_c`            | Vom Spindelumrichter gemessene Temperatur in °C. |
 | Veraltete Telemetrie      | `stale`             | Letzter bekannter Messwert nach ausgefallener Modbus-Abfrage; keine aktuelle Messung. |
+| Stopp-Leiter             | `stop_ladder`       | Reihenfolge der Maßnahmen beim Anhalten. Wirkt eine nicht, folgt von allein die nächste (ADR-0025). |
+| Tätigkeit                | `activity`          | Was die Maschine gerade tut, genau ein belegter Wert (ADR-0025). |
 | Status-Stream            | `status stream`     | Zyklischer Zustands-Push des Service (ADR-0002). |
-| Totmann-Timeout          | `continuous_jog_timeout_seconds` | Höchstzeit eines kontinuierlichen Jogs ohne erneutes Kommando. |
+| Totmann                  | `deadman`           | Hält einen gehaltenen Jog an, wenn die Oberfläche ihn 0,5 s lang nicht erneuert (ADR-0025). |
 | Vorschub                 | `feed`              | Bearbeitungsgeschwindigkeit (G1/G2/G3). |
 | Vorschau                 | `preview`           | Serverseitig berechnete Bahngeometrie (ADR-0006). |
 | WCS (Nullpunktsystem)    | `wcs`               | Werkstück-Koordinatensystem (G54–G59). |

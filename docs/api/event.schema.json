@@ -16,8 +16,8 @@
         "tool_change_request",
         "tool_table_changed",
         "probe_result",
-        "program_complete",
-        "program_finished",
+        "program_ended",
+        "deadman_stop",
         "spindle_drive_fault",
         "control_failed"
       ]
@@ -72,10 +72,22 @@
       }
     },
     {
-      "if": { "properties": { "name": { "const": "program_finished" } }, "required": ["name"] },
+      "if": { "properties": { "name": { "const": "program_ended" } }, "required": ["name"] },
       "then": {
-        "properties": { "data": { "$ref": "program.schema.json#/$defs/program_finished_data" } },
+        "properties": {
+          "requires_ack": { "const": false },
+          "data": { "$ref": "program.schema.json#/$defs/program_ended_data" }
+        },
         "required": ["data"]
+      }
+    },
+    {
+      "if": { "properties": { "name": { "const": "deadman_stop" } }, "required": ["name"] },
+      "then": {
+        "properties": {
+          "severity": { "const": "warning" },
+          "requires_ack": { "const": false }
+        }
       }
     },
     {

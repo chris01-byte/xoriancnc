@@ -23,13 +23,24 @@
       "required": ["x", "y", "z"],
       "additionalProperties": false
     },
-    "wcs": { "enum": ["g54", "g55", "g56", "g57", "g58", "g59"] },
+    "wcs": { "enum": ["g54", "g55", "g56", "g57", "g58", "g59", "g59.1", "g59.2", "g59.3"] },
     "machine_state": {
       "enum": ["estop", "off", "on"],
       "description": "estop = Not-Aus aktiv (nur gespiegelt); off = Antriebe aus; on = betriebsbereit."
     },
     "mode": { "enum": ["manual", "auto", "mdi"] },
-    "program_state": { "enum": ["none", "loaded", "running", "paused", "tool_change"] },
+    "activity": {
+      "enum": [
+        "starting", "failed", "estop", "off", "tool_change", "homing", "jogging",
+        "program_paused", "program", "moving", "idle"
+      ],
+      "description": "Was die Maschine gerade tut (ADR-0025), genau ein belegter Wert. starting = die Steuerung startet; failed = sie ist ausgefallen; estop = Not-Aus; off = ausgeschaltet; tool_change = LinuxCNC wartet auf ein Werkzeug; homing = Referenzfahrt; jogging = gehaltener Jog, bis die Achse steht; program_paused = Programm angehalten, alle Achsen stehen, nichts bewegt sich von selbst; program = Programm läuft; moving = eine andere Bewegung oder ein Ablauf ist noch nicht fertig; idle = bereit für die nächste Aufgabe."
+    },
+    "program_state": {
+      "enum": ["none", "loaded", "active", "finished", "aborted", "failed"],
+      "description": "Was aus dem geladenen Programm geworden ist. active = gestartet, auch in einer Pause; finished = regulär zu Ende; aborted = vom Bediener abgebrochen; failed = durch eine Störung beendet. Ob es gerade fährt oder steht, sagt activity."
+    },
+    "program_outcome": { "enum": ["finished", "aborted", "failed"] },
     "spindle_direction": { "enum": ["stopped", "cw", "ccw"] },
     "homed_flags": {
       "type": "object",
@@ -54,7 +65,7 @@
     },
     "rejection_reason": {
       "type": "string",
-      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort.",
+      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort. jog_ended = der Jog ist schon beendet, zum Weiterfahren neu drücken; not_executed = LinuxCNC hat das Kommando nicht ausgeführt oder Stopp hat es beendet, message nennt den Grund.",
       "enum": [
         "estop_active",
         "not_enabled",
@@ -64,6 +75,8 @@
         "limit_violation",
         "program_not_loaded",
         "wrong_program_state",
+        "jog_ended",
+        "not_executed",
         "forbidden",
         "invalid_params",
         "not_found",

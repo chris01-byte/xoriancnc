@@ -1,6 +1,6 @@
 # ADR-0011: Statusfeld `busy` für die UI-Spiegelung
 
-- Status: angenommen
+- Status: abgelöst durch [ADR-0025](ADR-0025-zustandsmodell-und-kommandos-im-maschinenprozess.md)
 - Datum: 2026-07-10
 
 ## Kontext

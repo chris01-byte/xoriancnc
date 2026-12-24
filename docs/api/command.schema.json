@@ -24,6 +24,7 @@
             "control.restart",
             "axis.home",
             "jog.start",
+            "jog.renew",
             "jog.stop",
             "jog.increment",
             "wcs.set_active",
@@ -71,6 +72,10 @@
         {
           "if": { "properties": { "action": { "const": "jog.start" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.start" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "jog.renew" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.renew" } } }
         },
         {
           "if": { "properties": { "action": { "const": "jog.stop" } }, "required": ["action"] },
@@ -201,12 +206,20 @@
     },
     "params.jog.start": {
       "type": "object",
+      "description": "Beginnt einen gehaltenen Jog mit einer Frist von 0,5 s. Ohne jog.renew hält ihn der Totmann danach an.",
       "properties": {
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
         "direction": { "enum": ["plus", "minus"] },
         "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 }
       },
       "required": ["axis", "direction", "velocity_mm_min"],
+      "additionalProperties": false
+    },
+    "params.jog.renew": {
+      "type": "object",
+      "description": "Verlängert die Frist eines laufenden eigenen Jogs, die Oberfläche tut das alle 0,15 s. Startet nie eine Bewegung: Ist der Jog schon beendet, folgt jog_ended.",
+      "properties": { "axis": { "$ref": "common.schema.json#/$defs/axis" } },
+      "required": ["axis"],
       "additionalProperties": false
     },
     "params.jog.stop": {

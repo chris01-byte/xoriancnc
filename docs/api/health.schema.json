@@ -23,8 +23,8 @@
       "required": ["service", "linuxcnc", "hostmot2", "modbus"],
       "additionalProperties": false
     },
-    "program_state": { "$ref": "common.schema.json#/$defs/program_state" }
+    "activity": { "$ref": "common.schema.json#/$defs/activity" }
   },
-  "required": ["v", "service", "linuxcnc", "cause", "link", "program_state"],
+  "required": ["v", "service", "linuxcnc", "cause", "link", "activity"],
   "additionalProperties": false
 }

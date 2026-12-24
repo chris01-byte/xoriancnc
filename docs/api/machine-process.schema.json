@@ -26,32 +26,187 @@
     },
     "command": {
       "type": "object",
-      "description": "Service→Maschinenprozess. Bis LP-3 nur Ein- und Ausschalten, danach alle Kommandos. disable ersetzt ein laufendes enable.",
+      "description": "Service→Maschinenprozess, mit denselben Namen wie in command.schema.json. Er prüft jedes Kommando gegen activity, bevor er es ausführt (ADR-0025). Anhaltende Kommandos (machine.disable, program.stop, jog.stop) sind immer erlaubt und ersetzen, was gerade läuft. tool.table.update lädt die Datei neu, die der Service im Laufordner geschrieben hat.",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "command" },
         "id": { "$ref": "common.schema.json#/$defs/message_id" },
-        "name": { "enum": ["enable", "disable"] },
+        "name": {
+          "enum": [
+            "machine.enable",
+            "machine.disable",
+            "axis.home",
+            "jog.start",
+            "jog.renew",
+            "jog.stop",
+            "jog.increment",
+            "wcs.set_active",
+            "wcs.zero_axis",
+            "mdi.execute",
+            "override.set",
+            "program.load",
+            "program.start",
+            "program.pause",
+            "program.resume",
+            "program.stop",
+            "program.set_single_block",
+            "tool.table.update",
+            "event.ack"
+          ]
+        },
+        "params": { "type": "object" },
         "sent_at": {
           "type": "number",
-          "description": "Zeit des Absendens in Sekunden, CLOCK_MONOTONIC des Rechners. Ein Kommando, das älter als 0,5 s ist, lehnt der Maschinenprozess ab: Der Service hat es dann schon als gescheitert gemeldet. disable verfällt nie."
+          "description": "Zeit des Absendens in Sekunden, CLOCK_MONOTONIC des Rechners. Ein Kommando, das älter als 0,5 s ist, lehnt der Maschinenprozess ab: Der Bediener wartet dann schon zu lange. Anhaltende Kommandos verfallen nie."
         }
       },
-      "required": ["v", "type", "id", "name", "sent_at"],
+      "required": ["v", "type", "id", "name", "params", "sent_at"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "name": {
+                "enum": [
+                  "machine.enable", "machine.disable", "program.start", "program.pause",
+                  "program.resume", "program.stop", "tool.table.update"
+                ]
+              }
+            }
+          },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "axis.home" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.axis.home" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "jog.start" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.start" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "jog.renew" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.renew" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "jog.stop" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.stop" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "jog.increment" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.jog.increment" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "wcs.set_active" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.wcs.set_active" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "wcs.zero_axis" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.wcs.zero_axis" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "mdi.execute" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.mdi.execute" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "override.set" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.override.set" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "program.load" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.load" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "program.set_single_block" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.program.set_single_block" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "event.ack" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/tool_change" } } }
+        }
+      ]
+    },
+    "params.jog.start": {
+      "type": "object",
+      "properties": {
+        "owner": { "$ref": "#/$defs/owner" },
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "direction": { "enum": ["plus", "minus"] },
+        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "required": ["owner", "axis", "direction", "velocity_mm_min"],
+      "additionalProperties": false
+    },
+    "params.jog.renew": {
+      "type": "object",
+      "properties": {
+        "owner": { "$ref": "#/$defs/owner" },
+        "axis": { "$ref": "common.schema.json#/$defs/axis" }
+      },
+      "required": ["owner", "axis"],
+      "additionalProperties": false
+    },
+    "params.jog.stop": {
+      "type": "object",
+      "description": "Hält den Jog einer Achse an, gleich wem er gehört, oder alle Jogs eines Absenders, dessen Verbindung endete.",
+      "oneOf": [
+        {
+          "properties": { "axis": { "$ref": "common.schema.json#/$defs/axis" } },
+          "required": ["axis"],
+          "additionalProperties": false
+        },
+        {
+          "properties": { "owner": { "$ref": "#/$defs/owner" } },
+          "required": ["owner"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "params.program.load": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "common.schema.json#/$defs/program_name" },
+        "path": { "type": "string", "minLength": 1, "maxLength": 254, "description": "Absoluter Pfad. LinuxCNC nimmt höchstens 254 Zeichen." }
+      },
+      "required": ["name", "path"],
+      "additionalProperties": false
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Verbindung, von der ein Jog kommt. Nur sie darf ihn erneuern."
+    },
+    "tool_change": {
+      "type": "object",
+      "properties": {
+        "request": { "type": "integer", "minimum": 1, "description": "Laufende Nummer der Anforderung seit dem Start der Steuerung." },
+        "tool": { "type": "integer", "minimum": 0, "description": "Verlangtes Werkzeug; 0 = Spindel leeren." }
+      },
+      "required": ["request", "tool"],
       "additionalProperties": false
     },
     "response": {
       "type": "object",
-      "description": "Maschinenprozess→Service. enable beantwortet er im selben Takt. accepted heißt: Der Ablauf hat begonnen und wird überwacht. Scheitert er, folgt sequence_failed. disable beantwortet er erst, wenn LinuxCNC ausgeschaltet hat.",
+      "description": "Maschinenprozess→Service, genau eine je Kommando, immer nach einem status, der die Wirkung schon zeigt. accepted heißt: Die Wirkung ist belegt oder, bei Bewegungen, sie hat begonnen und wird verfolgt. Scheitert sie später, folgt sequence_failed.",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "response" },
         "id": { "$ref": "common.schema.json#/$defs/message_id" },
         "status": { "enum": ["accepted", "rejected"] },
-        "message": { "type": ["string", "null"], "description": "Grund einer Ablehnung auf Deutsch, sonst null." }
+        "reason": {
+          "anyOf": [{ "$ref": "common.schema.json#/$defs/rejection_reason" }, { "type": "null" }]
+        },
+        "message": {
+          "type": ["string", "null"],
+          "description": "Genauerer Grund einer Ablehnung in einem deutschen Satz, sonst null."
+        }
       },
-      "required": ["v", "type", "id", "status", "message"],
-      "additionalProperties": false
+      "required": ["v", "type", "id", "status", "reason", "message"],
+      "additionalProperties": false,
+      "if": { "properties": { "status": { "const": "rejected" } } },
+      "then": { "properties": { "reason": { "type": "string" } } },
+      "else": { "properties": { "reason": { "type": "null" }, "message": { "type": "null" } } }
     },
     "status": {
       "type": "object",
@@ -59,6 +214,8 @@
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "status" },
+        "activity": { "$ref": "common.schema.json#/$defs/activity" },
+        "machine": { "$ref": "#/$defs/machine" },
         "release": { "$ref": "common.schema.json#/$defs/release" },
         "longest_gap_ms": {
           "type": "number",
@@ -66,7 +223,54 @@
           "description": "Längster Abstand zweier Lebenszeichen seit der Bereitschaft. Ab 150 ms bremst die Freigabekette, ab 300 ms schaltet sie ab."
         }
       },
-      "required": ["v", "type", "release", "longest_gap_ms"],
+      "required": ["v", "type", "activity", "machine", "release", "longest_gap_ms"],
+      "additionalProperties": false
+    },
+    "machine": {
+      "type": "object",
+      "description": "Was LinuxCNC im selben Takt meldete, in den Einheiten und Namen des Status-Streams.",
+      "properties": {
+        "machine_state": { "$ref": "common.schema.json#/$defs/machine_state" },
+        "mode": { "$ref": "common.schema.json#/$defs/mode" },
+        "homed": { "$ref": "common.schema.json#/$defs/homed_flags" },
+        "position": { "$ref": "status.schema.json#/$defs/status_data/properties/position" },
+        "active_wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "tool": { "$ref": "status.schema.json#/$defs/status_data/properties/tool" },
+        "overrides": { "$ref": "common.schema.json#/$defs/overrides" },
+        "spindle": {
+          "type": "object",
+          "properties": {
+            "direction": { "$ref": "common.schema.json#/$defs/spindle_direction" },
+            "rpm_set": { "type": "number", "minimum": 0 }
+          },
+          "required": ["direction", "rpm_set"],
+          "additionalProperties": false
+        },
+        "program": {
+          "type": "object",
+          "properties": {
+            "state": { "$ref": "common.schema.json#/$defs/program_state" },
+            "name": {
+              "anyOf": [{ "$ref": "common.schema.json#/$defs/program_name" }, { "type": "null" }]
+            },
+            "line": { "type": ["integer", "null"], "minimum": 1 },
+            "single_block": { "type": "boolean" }
+          },
+          "required": ["state", "name", "line", "single_block"],
+          "additionalProperties": false
+        },
+        "tool_change": {
+          "description": "Offene Anforderung, solange activity tool_change ist, sonst null.",
+          "anyOf": [{ "$ref": "#/$defs/tool_change" }, { "type": "null" }]
+        },
+        "active_gcodes": { "type": "array", "items": { "type": "string" } },
+        "active_mcodes": { "type": "array", "items": { "type": "string" } },
+        "feed_rate_set": { "type": "number", "minimum": 0 }
+      },
+      "required": [
+        "machine_state", "mode", "homed", "position", "active_wcs", "tool", "overrides", "spindle",
+        "program", "tool_change", "active_gcodes", "active_mcodes", "feed_rate_set"
+      ],
       "additionalProperties": false
     },
     "event": {
@@ -76,12 +280,32 @@
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "event" },
         "name": {
-          "enum": ["control_failed", "sequence_failed", "release_lost"],
-          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter."
+          "enum": [
+            "control_failed", "sequence_failed", "release_lost", "deadman_stop", "program_ended",
+            "linuxcnc_message"
+          ],
+          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, oder eine Stufe der Stopp-Leiter hat nicht gewirkt; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; linuxcnc_message = Meldung von LinuxCNC im Wortlaut."
         },
-        "message": { "type": "string", "minLength": 1, "description": "Ursache in einem deutschen Satz." }
+        "severity": { "enum": ["info", "warning", "error"] },
+        "message": { "type": "string", "minLength": 1 },
+        "data": { "type": "object", "description": "Nur bei program_ended." }
       },
-      "required": ["v", "type", "name", "message"],
+      "required": ["v", "type", "name", "severity", "message"],
+      "additionalProperties": false,
+      "if": { "properties": { "name": { "const": "program_ended" } } },
+      "then": {
+        "properties": { "data": { "$ref": "#/$defs/program_ended" } },
+        "required": ["data"]
+      }
+    },
+    "program_ended": {
+      "type": "object",
+      "properties": {
+        "program": { "$ref": "common.schema.json#/$defs/program_name" },
+        "outcome": { "$ref": "common.schema.json#/$defs/program_outcome" },
+        "line": { "type": ["integer", "null"], "minimum": 1 }
+      },
+      "required": ["program", "outcome", "line"],
       "additionalProperties": false
     }
   }

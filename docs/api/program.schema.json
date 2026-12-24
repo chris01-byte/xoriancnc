@@ -53,14 +53,19 @@
       "required": ["error", "reason", "message"],
       "additionalProperties": false
     },
-    "program_finished_data": {
+    "program_ended_data": {
       "type": "object",
       "properties": {
         "program": { "$ref": "#/$defs/program_name" },
-        "line": { "type": "integer", "minimum": 1 },
+        "outcome": { "$ref": "common.schema.json#/$defs/program_outcome" },
+        "line": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Letzte ausgeführte Zeile; null, wenn keine Bewegung ausgeführt wurde."
+        },
         "total_lines": { "type": "integer", "minimum": 1 }
       },
-      "required": ["program", "line", "total_lines"],
+      "required": ["program", "outcome", "line", "total_lines"],
       "additionalProperties": false
     }
   }

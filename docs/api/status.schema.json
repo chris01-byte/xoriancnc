@@ -18,7 +18,7 @@
     "properties": {
       "data": {
         "required": [
-          "machine_state", "mode", "busy", "homed", "position", "active_wcs",
+          "activity", "machine_state", "mode", "homed", "position", "active_wcs",
           "tool", "overrides", "spindle", "program", "preview_revision", "active_gcodes",
           "active_mcodes", "feed_rate_set", "io", "link", "release", "profile_activation",
           "unavailable_functions", "access"
@@ -31,13 +31,13 @@
       "type": "object",
       "description": "Bei full=true sind alle Felder vorhanden (siehe if/then oben); bei Deltas nur die geänderten.",
       "properties": {
+        "activity": { "$ref": "common.schema.json#/$defs/activity" },
         "machine_state": { "$ref": "common.schema.json#/$defs/machine_state" },
         "mode": { "$ref": "common.schema.json#/$defs/mode" },
-        "busy": {
-          "type": "boolean",
-          "description": "true, wenn der Interpreter beschäftigt ist oder der Service einen kontinuierlichen Jog überwacht."
+        "homed": {
+          "$ref": "common.schema.json#/$defs/homed_flags",
+          "description": "Gilt nur, solange die Maschine eingeschaltet ist. Ausgeschaltet ist keine Achse referenziert (ADR-0025)."
         },
-        "homed": { "$ref": "common.schema.json#/$defs/homed_flags" },
         "position": {
           "type": "object",
           "properties": {
@@ -108,7 +108,11 @@
                 { "type": "null" }
               ]
             },
-            "line": { "type": ["integer", "null"], "minimum": 1 },
+            "line": {
+              "type": ["integer", "null"],
+              "minimum": 1,
+              "description": "Zeile, die gerade ausgeführt wird, nach dem Ende die letzte."
+            },
             "total_lines": { "type": ["integer", "null"], "minimum": 1 },
             "progress": {
               "type": ["number", "null"],
@@ -117,11 +121,10 @@
               "description": "Vom Service gelieferter Fortschritt des geladenen Programms; null ohne Programm."
             },
             "single_block": { "type": "boolean" },
-            "dry_run": { "type": "boolean", "description": "true nur für den aktuell vom Service ausgeführten Probelauf." },
             "remaining_seconds": { "type": ["number", "null"], "minimum": 0, "description": "Service-seitige, gerundete Restzeitschätzung in Sekunden; null ohne belastbare Schätzung." },
             "remaining_paused": { "type": "boolean", "description": "Kennzeichnet eine wegen Pause oder Einzelsatz angehaltene Restzeitschätzung." }
           },
-          "required": ["state", "name", "line", "total_lines", "progress", "single_block", "dry_run", "remaining_seconds", "remaining_paused"],
+          "required": ["state", "name", "line", "total_lines", "progress", "single_block", "remaining_seconds", "remaining_paused"],
           "additionalProperties": false
         },
         "preview_revision": {
