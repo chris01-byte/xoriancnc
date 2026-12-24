@@ -68,7 +68,12 @@ FIRST_TESTS = {
     CONFIGURATION: ("test_simulator_configuration.py",),
     RELEASE_CHAIN: ("test_simulator_configuration.py",),
     STATE_MACHINE: ("test_state_machine.py", "test_unavailable_functions.py"),
-    STATUS_STREAM: ("test_command_stream.py", "test_status_stream.py"),
+    STATUS_STREAM: (
+        "test_command_stream.py",
+        "test_log_http.py",
+        "test_health_and_static_hosting.py",
+        "test_status_stream.py",
+    ),
     COMMANDS: ("test_commands.py", "test_tool_table.py", "test_program_comfort.py"),
 }
 

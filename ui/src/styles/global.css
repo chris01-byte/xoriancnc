@@ -15,7 +15,6 @@
   --color-dry-run: #ffcd69;
   --palette-11191f: #11191f;
   --palette-174b3b: #174b3b;
-  --palette-1a1110: #1a1110;
   --palette-1b2933: #1b2933;
   --palette-1d2933: #1d2933;
   --palette-1e6b50: #1e6b50;
@@ -1097,14 +1096,6 @@ select:focus-visible {
 .gcode-token--comment {
   color: var(--palette-86a391);
   font-style: italic;
-}
-
-.status-bar__dry-run {
-  padding: 8px 12px;
-  border: 2px solid var(--color-dry-run);
-  border-radius: 6px;
-  color: var(--palette-1a1110);
-  background: var(--color-dry-run);
 }
 
 .status-bar__observer {

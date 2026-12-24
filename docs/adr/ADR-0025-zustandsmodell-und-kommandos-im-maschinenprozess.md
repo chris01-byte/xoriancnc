@@ -60,6 +60,14 @@ Die Bremszeit folgt aus der gefahrenen Geschwindigkeit und der Beschleunigung de
 bei 1500 mm/min sind es 0,08 s. Stopp ist erst fertig, wenn alle Achsen stehen und
 LinuxCNC nichts mehr vorhat. Eine Verweilzeit im Programm genügt also nicht.
 
+Damit nichts einen Stopp aufhält:
+
+- Ein wartender Stopp überholt alles, was vor ihm kam, und verwirft es.
+- Ein weiterer Stopp schließt sich dem laufenden an. Er beginnt die Leiter nicht von vorn.
+- Ein Takt nimmt höchstens 40 ms lang Kommandos an. Sonst käme das Lebenszeichen zu spät.
+- Im Service wartet kein Kommando auf die Antwort eines früheren, auch nicht auf derselben
+  Verbindung.
+
 ### Totmann
 
 Ein gehaltener Jog hat eine Frist von 0,5 s. Die Oberfläche erneuert sie alle 0,15 s mit
@@ -93,6 +101,9 @@ Deshalb verwirft sie auch der Maschinenprozess, bevor er einschaltet.
   `wait_complete()` gibt es nicht mehr.
 - `core/probe.py` und der Probelauf im Adapter sind gelöscht. Die Kommandos bleiben im
   Vertrag und werden mit `not_available` abgelehnt, bis LP-11 und LP-12 sie neu bauen.
+- Die Vorschau rechnet bis LP-4 weiter im Service und blockiert ihn. Die Achsen betrifft
+  das nicht mehr. Ihr Interpreter braucht die Werkzeugdaten eines laufenden LinuxCNC, der
+  Service bindet sie vorher ein und lehnt die Vorschau sonst ab.
 - Während sich etwas bewegt, sind nur Stopp, Ausschalten, Overrides und bei Programmen
   Pause möglich. Ein zweiter Schritt während eines Schritts wird abgelehnt statt
   verschluckt.
