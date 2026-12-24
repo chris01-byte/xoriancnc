@@ -116,7 +116,7 @@ class PlannedEnd:
         """Nimm den nächsten Bogen auf und melde, ob der Planer ihn fährt wie programmiert.
 
         ``gap_mm`` ist der Abstand von Anfang und Ende in der Ebene. Verglichen mit dem Quelltext
-        des Planers an 40 Millionen vollen Kreisen in zufälligen Ketten.
+        des Planers an 44 Millionen vollen Kreisen in zufälligen Ketten.
         """
         radius, miss = max(arc.radius, _NOWHERE_MM), self._miss_mm
         closed = gap_mm < _ROUNDING_MM

@@ -57,6 +57,7 @@ ACTIVITY = "core/machine/activity.py"
 TOOL_CHANGE = "core/machine/tool_change.py"
 READINGS = "core/machine/readings.py"
 RECORDER = "core/preview/recorder.py"
+ARCS = "core/preview/arcs.py"
 INTERPRETER = "core/preview/interpreter.py"
 PROGRAM_TEXT = "core/preview/program_text.py"
 WORKER = "core/preview/worker.py"
@@ -1101,8 +1102,33 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Absturz des Service gelten alte Nullpunkte",
         PARAMETERS,
-        "        if not self._is_usable(self.path) and self._stored.exists():\n",
-        "        if self._stored.exists():\n",
+        "        if self._is_usable(self._valid):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Nach einem Absturz im Lauf gilt ein nie erreichter Nullpunkt",
+        PARAMETERS,
+        "        if self._is_usable(self._valid):\n"
+        "            shutil.copyfile(self._valid, self.path)\n",
+        "        if self._is_usable(self.path):\n            pass\n",
+    ),
+    Mutation(
+        "Ein nie erreichtes G92 kommt auf die Platte",
+        PARAMETERS,
+        "            content = self._corrected(self.path.read_bytes())\n",
+        "            content = self.path.read_bytes()\n",
+    ),
+    Mutation(
+        "Die Startprüfung rechnet mit einem nie erreichten Nullpunkt",
+        PARAMETERS,
+        "            content = self._corrected(content)\n",
+        "",
+    ),
+    Mutation(
+        "Nach dem Ende der Steuerung weiß niemand mehr, welcher Nullpunkt galt",
+        SIMULATOR,
+        "self._control.last_status if",
+        "self._control.status if",
     ),
     Mutation(
         "Ein untergeschobener Ordner im Speicher wird benutzt",
@@ -1409,8 +1435,68 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Parameter von früher gilt als 0",
         INTERPRETER,
-        "return self._read(missing, _without_earlier_values(self._initial_parameters))",
-        "return self._read(missing, self._initial_parameters)",
+        "_without_earlier_values(initial) if earlier_values_unknown else initial\n",
+        "initial\n",
+    ),
+    Mutation(
+        "Das Ergebnis eines früheren Unterprogramms gilt als 0",
+        RECORDER,
+        "                self._view.forget_earlier_values()\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Eine Warnung im Unterprogramm nennt die Zeile des Aufrufs",
+        INTERPRETER,
+        "isinstance(fault, _InterpreterError) and self._text.has_calls",
+        "False",
+    ),
+    Mutation(
+        "Die Vorschau beginnt mit dem Nullpunkt aus der Parameterdatei",
+        INTERPRETER,
+        "        *start.offsets.lines_to_restore(PROGRAM_START_CODES),\n",
+        "        PROGRAM_START_CODES,\n        start.offsets.wcs.upper(),\n",
+    ),
+    Mutation(
+        "Ohne M2 am Ende ist gar nichts geprüft",
+        INTERPRETER,
+        "            recorder.note_missing_end()\n            return\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Was sperrt, lässt sich ohne Vorschau bestätigen",
+        INTERPRETER,
+        "            fault.unsupported = recorder.unsupported\n",
+        "",
+    ),
+    Mutation(
+        "Eine Wiederholung mit M98 L startet ohne Vorschau",
+        INTERPRETER,
+        "            fault.unsupported = fault.unsupported or text.counted_call()\n",
+        "",
+    ),
+    Mutation(
+        "Nach M66 fällt ein berechneter Parameter nicht auf",
+        PROGRAM_TEXT,
+        "            if measures and _READ_BY_NUMBER.search(line) is not None:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "LinuxCNC zählt Wiederholungen nach einem Stopp falsch weiter",
+        PROGRAM_TEXT,
+        '                    return Unsupported("counted_call", number)\n',
+        "                    return None\n",
+    ),
+    Mutation(
+        "Vor dem Programmende vergleicht niemand mehr die Lage",
+        PROGRAM_TEXT,
+        "m(?!0*(?:[013-57-9]|",
+        "m(?!0*(?:[0-57-9]|",
+    ),
+    Mutation(
+        "Beim Verlassen eines Unterprogramms schlägt der Vergleich fehl",
+        RECORDER,
+        "        if self._text.is_control(self._sequence):\n",
+        "        if False:\n",
     ),
     Mutation(
         "Ein Wert, den erst die Maschine misst, fällt nicht auf",
@@ -1419,10 +1505,112 @@ FAULTS: tuple[Mutation, ...] = (
         "    open_values = (None, ",
     ),
     Mutation(
-        "Ein Spline nimmt unbemerkt die Richtung eines früheren Programms",
+        "Ein Spline startet, obwohl LinuxCNC ihn anders fährt",
         RECORDER,
-        "                self.inherited_value = ParameterUse(None, self.line)\n",
-        "                pass\n",
+        '            self._refuse("spline")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Volle Umdrehungen, die LinuxCNC auslässt, fallen nicht auf",
+        RECORDER,
+        '            self._refuse("several_turns")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Ein Kreis, den LinuxCNC auslassen kann, startet trotzdem",
+        RECORDER,
+        '            self._refuse("lost_circle")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Ein Gewinde dazwischen soll den Kreis retten",
+        RECORDER,
+        ("        if not pitch_mm:\n            # Das Ende einer"),
+        ("        if True:\n            # Das Ende einer"),
+    ),
+    Mutation(
+        "Dass ein Bogen ungenau endet, bleibt ohne Folgen",
+        ARCS,
+        "            or gap_mm >= _ROUNDING_MM + 2 * miss\n",
+        "            or True\n",
+    ),
+    Mutation(
+        "Ein Kreis gegen die Fahrtrichtung geht unbemerkt verloren",
+        ARCS,
+        " and _dot(arc.heading(0.0), self._heading) > -1e-6",
+        "",
+    ),
+    Mutation(
+        "Ein Kreis nach zwei Halbkreisen geht unbemerkt verloren",
+        ARCS,
+        "(closed and self._beyond and _dot",
+        "(closed and _dot",
+    ),
+    Mutation(
+        "Der zweite von zwei Kreisen geht unbemerkt verloren",
+        ARCS,
+        "        if closed and miss <= _HARMLESS:\n",
+        "        if closed:\n            miss = 0.0\n",
+    ),
+    Mutation(
+        "Nach sehr vielen Kreisen fällt die letzte Stelle nicht auf",
+        ARCS,
+        "            self._miss_mm = miss + radius * _LAST_DIGIT\n",
+        "            self._miss_mm = miss\n",
+    ),
+    Mutation(
+        "Im gedrehten System gilt jeder Halbkreis als genau",
+        ARCS,
+        "        elif is_half and sorted(map(abs, arc.outward(0.0)))[1] < _ROUNDING_MM:\n",
+        "        elif is_half:\n",
+    ),
+    Mutation(
+        "Übliche Halbkreise entlang einer Achse gelten als ungenau",
+        ARCS,
+        "        elif is_half and sorted(map(abs, arc.outward(0.0)))[1] < _ROUNDING_MM:\n",
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Ein Halbkreis, der ungenau beginnt, gilt als genau",
+        ARCS,
+        "(aside + miss) * max(radius, 1.0) < _HARMLESS",
+        "aside * max(radius, 1.0) < _HARMLESS",
+    ),
+    Mutation(
+        "Ein kleiner Halbkreis nach einem großen gilt als genau",
+        ARCS,
+        "nearest = max(aside - 2 * miss, ",
+        "nearest = max(aside, ",
+    ),
+    Mutation(
+        "Nur Bögen von genau 180 Grad gelten als ungenau",
+        ARCS,
+        "radius * min(_WORST_ANGLE, _LAST_DIGIT * radius / nearest)",
+        "radius * (_WORST_ANGLE if aside < _ROUNDING_MM else 0.0)",
+    ),
+    Mutation(
+        "Winzige Halbkreise gelten als genau",
+        ARCS,
+        "            if nearest * radius < 2 * _FULL_CIRCLE:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Auch nach einer Geraden gilt das Ende als ungenau",
+        ARCS,
+        ('        """Eine Gerade endet genau dort, wo sie soll."""\n        self._miss_mm = 0.0\n'),
+        '        """Eine Gerade endet genau dort, wo sie soll."""\n',
+    ),
+    Mutation(
+        "Eine flache Spirale gilt als Halbkreis",
+        ARCS,
+        "is_half = math.cos(turned) < 0 and ",
+        "is_half = ",
+    ),
+    Mutation(
+        "LinuxCNC rundet jede Ecke, so weit es will",
+        STATE_MACHINE,
+        "G64 P0.05 Q0",
+        "G64",
     ),
     Mutation(
         "Die Prüfung kennt Längen aus G10 L1 nicht",
@@ -1437,10 +1625,10 @@ FAULTS: tuple[Mutation, ...] = (
         "        reported = None\n",
     ),
     Mutation(
-        "Keine Vorschau ab G59.1",
-        INTERPRETER,
-        "    if start.wcs not in COORDINATE_SYSTEMS:\n",
-        "    if start.wcs not in COORDINATE_SYSTEMS[:6]:\n",
+        "Die Vorschau hält jedes Nullpunktsystem für G54",
+        OFFSETS,
+        '        system = COORDINATE_SYSTEMS.index(document["wcs"]) + 1\n',
+        "        system = 1\n",
     ),
     Mutation(
         "Ein Vorschauprozess darf weitere Prozesse starten",
@@ -1483,6 +1671,18 @@ FAULTS: tuple[Mutation, ...] = (
         PREVIEWS,
         "        rendering.purposes.add(purpose)\n        self._slots.look_again()\n",
         "        rendering.purposes.add(purpose)\n",
+    ),
+    Mutation(
+        "Eine geteilte Anzeige besetzt den Platz der Startprüfung",
+        PREVIEWS,
+        "purpose = max(usable, ",
+        "purpose = min(usable, ",
+    ),
+    Mutation(
+        "Ein abgebrochener Entwurf lässt seinen Ordner liegen",
+        PREVIEWS,
+        "            await asyncio.wait({writing})\n",
+        "",
     ),
     Mutation(
         "Ein überlasteter Rechner bekommt keinen zweiten Versuch",
@@ -1557,8 +1757,41 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Stopp stellt auf das Nullpunktsystem des vorigen Laufs zurück",
         OPERATIONS,
-        "            self._before_the_abort = self._before_the_abort or Offsets.of(driver.stat)\n",
+        "            self._to_restore = self._offsets\n",
         "",
+    ),
+    Mutation(
+        "Ein Stopp während des Abgleichs übernimmt ein nie erreichtes G92",
+        OPERATIONS,
+        "        wanted = self._to_restore = self._offsets\n",
+        "        wanted = self._offsets\n",
+    ),
+    Mutation(
+        "Ein Programm hinterlässt seine modalen G-Codes",
+        OPERATIONS,
+        (
+            "        # moves, its G20 is none that the operator has typed.\n"
+            "        self._aligned = False\n"
+        ),
+        "        # moves, its G20 is none that the operator has typed.\n",
+    ),
+    Mutation(
+        "Ein abgelehntes Programm hinterlässt sein Nullpunktsystem",
+        OPERATIONS,
+        "            self._run, self._to_restore = None, checked\n",
+        "            self._run = None\n",
+    ),
+    Mutation(
+        "Ein Not-Aus beim Aufräumen macht ein fertiges Teil schlecht",
+        OPERATIONS,
+        "            self._run.complete()\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Der Service erfährt vorausgelesene Versätze statt der geltenden",
+        OPERATIONS,
+        '            "offsets": self._offsets.as_document(),\n',
+        '            "offsets": Offsets.of(self._driver.stat).as_document(),\n',
     ),
     Mutation(
         "Nach dem Einschalten bleibt der Interpreter, wo er war",
@@ -1571,12 +1804,6 @@ FAULTS: tuple[Mutation, ...] = (
         OPERATIONS,
         "        self._typed_modes = None\n        yield from self._align_interpreter()\n",
         "        self._typed_modes = None\n",
-    ),
-    Mutation(
-        "Nach einem Programm gelten dessen modale G-Codes weiter",
-        OPERATIONS,
-        "        # that it was one.\n        self._aligned = False\n",
-        "        # that it was one.\n",
     ),
     Mutation(
         "Ein Stopp vergisst die modalen G-Codes des Bedieners",
@@ -1593,8 +1820,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Abgleich nimmt den Nullpunkt, den der Interpreter gespeichert hat",
         OFFSETS,
-        " {_words(self.origin)} R{self.rotation_deg:.9f}",
-        "",
+        '{self.system} {_words(self.origin)} "\n            f"R{self.rotation_deg:.9f}",\n',
+        '{self.system}",\n',
     ),
     Mutation(
         "Ein nie erreichtes G92 verschiebt den Nullpunkt des Bedieners",
@@ -1649,6 +1876,12 @@ FAULTS: tuple[Mutation, ...] = (
         RUN_COPY,
         "            self._in_background(self._look)\n",
         "            self._look()\n",
+    ),
+    Mutation(
+        "Eine hängende Platte hält das Ende des Service auf",
+        RUN_COPY,
+        "daemon=True",
+        "daemon=False",
     ),
     Mutation(
         "Ein Programm startet mit einem anderen Nullpunkt als geprüft",
@@ -1762,7 +1995,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Bewegung im Satz von M66 fällt nicht auf",
         RECORDER,
-        '            if block.has("gxyz"):\n',
+        '            if block.has("xyz") or block.has("g", 28.0, 30.0):\n',
         "            if False:\n",
     ),
     Mutation(
@@ -1791,13 +2024,13 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Ein voller Kreis mit etwas anderem Halbmesser am Ende fehlt",
-        RECORDER,
+        ARCS,
         "    if small or math.dist(start, end) < _FULL_CIRCLE:\n",
         "    if math.dist(start, end) < _FULL_CIRCLE:\n",
     ),
     Mutation(
         "Ein Halbkreis gilt als voller Kreis",
-        RECORDER,
+        ARCS,
         "    small = angle < 1.0 and",
         "    small = angle < math.pi and",
     ),
@@ -1858,14 +2091,21 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Programm mit M99 läuft endlos",
         INTERPRETER,
-        "recorder.unsupported or _repeat(text, recorder.line)",
-        "recorder.unsupported",
+        " or _repeat(text, recorder.line)",
+        "",
     ),
     Mutation(
         "Ein befehlswidriges Programm startet trotzdem",
         PROGRAM_CHECK,
-        "        if preview.unsupported is not None:\n",
-        "        if False:\n",
+        '    if found is not None:\n        yield Finding("unsupported_code"',
+        '    if False:\n        yield Finding("unsupported_code"',
+    ),
+    Mutation(
+        "Ein befehlswidriges Programm ohne Vorschau startet trotzdem",
+        PROGRAM_CHECK,
+        "        findings.append(_without_preview(preview))\n"
+        "        findings.extend(_unsupported(preview))\n",
+        "        findings.append(_without_preview(preview))\n",
     ),
     Mutation(
         "Fehlende Werkzeuge verschwinden, wenn die Vorschau aufgibt",

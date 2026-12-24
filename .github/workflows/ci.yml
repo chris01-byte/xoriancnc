@@ -97,7 +97,7 @@ jobs:
           - name: Start und Ausfälle
             platform-tests: false
             selection: tests/test_control_start.py tests/test_release_chain.py
-            minimum: 42
+            minimum: 44
           - name: Programme
             platform-tests: false
             selection: >-
@@ -117,7 +117,7 @@ jobs:
               --ignore=tests/test_program_start.py
               --ignore=tests/test_preview_process.py
               --ignore=tests/test_progress.py
-            minimum: 109
+            minimum: 132
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
