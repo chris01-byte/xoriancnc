@@ -393,7 +393,8 @@ def test_what_is_loaded_runs_no_matter_what_becomes_of_the_file(
     workplace.load("G1 X20 F3000\nM2\n")
     workplace.store.put("part.ngc", "G1 X100 F3000\nM2\n")
     workplace.service.programs.source_changed("part.ngc")
-    assert workplace.program["source"] == "changed"
+    # Nach dem Original sieht der Service nebenher.
+    workplace.rig.wait(lambda: workplace.program["source"] == "changed", "geändert")
 
     check = workplace.check()
     assert check["axes"]["x"]["max_mm"] == pytest.approx(20.0)
@@ -404,7 +405,7 @@ def test_what_is_loaded_runs_no_matter_what_becomes_of_the_file(
     # Auch nach dem Löschen läuft es noch einmal.
     assert workplace.start(workplace.check())["status"] == "accepted"
     assert workplace.finish() == "finished"
-    assert workplace.program["source"] == "deleted"
+    workplace.rig.wait(lambda: workplace.program["source"] == "deleted", "gelöscht")
     assert _reached(observer, 0, max) == pytest.approx(20.0, abs=0.01)
 
 
