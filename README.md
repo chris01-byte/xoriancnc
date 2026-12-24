@@ -12,11 +12,11 @@ LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
 **Stand:** Die zwölf Meilensteine sind programmiert, aber noch nicht
 betriebsreif. Der Umbau folgt den Paketen des Lösungskonzepts. Fertig sind
-LP-0 (Sperren), LP-1 (Tests und automatische Prüfung) und LP-2 (Start,
-Überwachung und Freigabekette). Seitdem läuft der Service mit LinuxCNC 2.9.4 im
-Simulator, und fällt ein Teil der Steuerung aus, stehen die Achsen. Als Nächstes
-kommt LP-3. Bis dahin zeigt die Oberfläche den Programmzustand zeitweise falsch
-an (B-14).
+LP-0 (Sperren), LP-1 (Tests und automatische Prüfung), LP-2 (Start, Überwachung
+und Freigabekette), LP-3 (Zustand, Kommandos, Totmann) und LP-4 (Vorschau,
+Laufkopie, Startprüfung). Alles davon läuft mit LinuxCNC 2.9.4 im Simulator,
+nichts davon ist an einer Maschine geprüft. Als Nächstes kommt LP-5 (Status,
+Meldungen, Messwerte).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
@@ -31,9 +31,10 @@ und erst nach einem sicheren LinuxCNC-Neustart aktiviert.
 ## Funktionsüberblick
 
 Die Oberfläche umfasst sechs Ansichten: **Einrichten** (Referenzieren, Jog,
-WCS und Antasten), **Ausführen** (serverseitige 3D-Vorschau, Probelauf und
-Restzeit), **Werkzeuge** (Tabelle und Werkzeugwechsel), **Programm**
-(Arbeitskopie, Prüfung und MDI), **Diagnose** (I/O, Links und Telemetrie) und
+WCS und Antasten), **Ausführen** (serverseitige 3D-Vorschau, Startprüfung,
+Fortschritt und Restzeit), **Werkzeuge** (Tabelle und Werkzeugwechsel),
+**Programm** (Bearbeiten, Prüfen und MDI), **Diagnose** (I/O, Links und
+Telemetrie) und
 **Konfiguration** (Assistent sowie Expertenentwurf). Alle Bewegungs- und
 Freigabeentscheidungen bleiben im Machine-Service. Gesperrt sind derzeit
 Probelauf, Antasten und die geführte Längenvermessung
@@ -55,7 +56,7 @@ geführtem Einrichtungsassistenten.
 | Pfad        | Inhalt |
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
-| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0024) |
+| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0026) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
 | `docs/ui/`  | Bildschirmstruktur und Bedienkonzept |
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |
@@ -131,6 +132,12 @@ mit LinuxCNC spricht. Dieser prüft es gegen das, was die Maschine gerade tut, f
 aus und antwortet auf derselben WebSocket-Verbindung. Ein gehaltener Jog endet beim
 Loslassen, beim Ende der Verbindung und spätestens 0,5 s nach der letzten Erneuerung.
 
+Beim Laden eines Programms entsteht eine unveränderliche Laufkopie, und nur sie öffnet
+LinuxCNC. Vor jedem Start prüft der Service sie gegen Verfahrweg, Werkzeugtabelle und
+Nullpunkt. Ohne gültige Prüfung startet nichts. Die Vorschau dafür rechnet ein eigener
+Prozess, den kein Programm aufhalten kann
+([ADR-0026](docs/adr/ADR-0026-vorschauprozess-laufkopie-startpruefung.md)).
+
 Für die manuelle Simulator-Abnahme steht ein CLI zur Verfügung. Die Reihenfolge
 ist: einschalten, Referenzfahrt abwarten, dann verfahren oder MDI verwenden.
 
@@ -156,7 +163,7 @@ einfache Nut mit Eilgang, Vorschub und Bögen.
 ## Automatische Prüfung
 
 Jeder Pull Request und jeder Stand von `main` läuft durch
-[fünf Aufträge](.github/workflows/ci.yml):
+[sechs Aufträge](.github/workflows/ci.yml):
 
 | Auftrag | Prüft | Soll-Ergebnis |
 |---|---|---|
@@ -164,7 +171,8 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 | Oberfläche und Shell-Skripte | Typen, Stil, Tests, Produktions-Build | grün |
 | LinuxCNC, Umgebung und Modelle | alle Tests auf Ubuntu 26.04, Prüfstand sowie Taster- und Kartenmodell am echten LinuxCNC | grün |
 | LinuxCNC, Start und Ausfälle | der Service am echten LinuxCNC: Starts, Freigabekette, Ausfall jedes einzelnen Teils | grün |
-| LinuxCNC, Bewegung | Status und Vorschau gegen die wirkliche Achslage, Totmann, Stopp-Leiter, Referenz, Programmende, Werkzeugwechsel, Meilensteine | grün |
+| LinuxCNC, Programme | Startprüfung und Vorschau gegen die wirkliche Bahn, Laufkopie, Fortschritt, Programmende, Werkzeugwechsel, endlose und abgeschossene Vorschauen | grün |
+| LinuxCNC, Bewegung | Status gegen die wirkliche Achslage, Totmann, Stopp-Leiter, Referenz, Meilensteine | grün |
 
 In den LinuxCNC-Aufträgen darf kein Test fehlen oder übersprungen sein. Seit LP-3 ist
 keiner mehr bekannt rot.

@@ -372,7 +372,8 @@ erlaubt sind 150 bis zum Bremsen und 300 bis zum Abschalten.
 600 MiB, zwei Millionen Punkte, niedrige Priorität. Ein gewöhnliches Programm
 dauert mit Prozessstart 0,1 s, 52 000 Zeilen rund eine Sekunde. Endlosprogramme enden mit einer
 verständlichen Meldung. Das Ergebnis wird gespeichert und gilt, solange sich
-Programm, Nullpunkte und Werkzeuge nicht ändern.
+Programm, Nullpunkte, Werkzeuge und Startlage nicht ändern. Mit dem laufenden LinuxCNC
+teilt der Prozess nichts, sonst könnte sein Ende die Maschine anhalten (LP-4).
 
 ### C. Freigabekette und Stopp
 
@@ -438,6 +439,8 @@ die Oberfläche zeigt dann „Original geändert, geladene Fassung von 14:02“.
 | Benutztes Werkzeug hat die Länge 0 | Warnung mit Bestätigung |
 | Programm enthält Befehle, die Dateien schreiben | Start gesperrt |
 | Vorschau war nicht möglich | Start nur mit ausdrücklicher Bestätigung |
+| Es gilt ein anderes Nullpunktsystem als zuletzt, etwa nach `M2` (B-75) | Warnung mit Bestätigung |
+| Programm tastet an | Warnung mit Bestätigung |
 | Geltender Nullpunkt mit Uhrzeit der letzten Änderung | wird angezeigt |
 
 Die Prüfung liefert eine Kennung. `program.start` gilt nur mit der Kennung der
@@ -746,7 +749,7 @@ ist.
 | PIN durchprobieren (B-35) | Nach fünf Fehlversuchen insgesamt 60 s Sperre, danach jedes Mal doppelt so lang. Mindestens acht Zeichen. Geprüft wird außerhalb der Hauptschleife |
 | Beobachter macht sich zum Bediener (B-35) | Aus dem LAN gibt es nur Beobachten (E10). Wird Bedienen gewünscht, dann mit eigenem Geheimnis und Bestätigung am Kiosk |
 | Mitlesen im Netz (B-35) | LAN nur verschlüsselt, das Zertifikat erzeugt die Installation |
-| G-Code schreibt Dateien (B-37) | `LOGOPEN`, `LOGAPPEND` und `PROBEOPEN` werden beim Hochladen, Laden und in MDI abgelehnt, in jeder Groß- und Kleinschreibung. `PROBEOPEN` stand noch nicht im Prüfbericht |
+| G-Code schreibt Dateien oder führt Befehle aus (B-37, B-73) | `LOGOPEN`, `LOGAPPEND`, `PROBEOPEN`, Python und Namen von Unterprogrammen mit Sonderzeichen starten nicht und gehen weder in die Vorschau noch in MDI, in jeder Schreibweise (LP-4). Beim Hochladen werden sie mit LP-8 abgelehnt |
 | Profil führt Befehle aus (B-37) | `custom_hal` verschwindet aus dem Profil. Eigene HAL-Zeilen kommen aus `/etc/xoriancnc/custom.hal`, die nur root ändern kann |
 | Vom Dienstbenutzer zu Systemrechten (B-37) | Der Programmordner gehört root, der Dienst darf nur in seinen Datenordner schreiben |
 | Veraltete Bausteine (B-64) | Monatliche Prüfung in der CI |
@@ -1040,7 +1043,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-1 Testfundament und CI | mittel | B-58, B-59, B-60, B-61 |
 | LP-2 Maschinenprozess und Freigabekette | **groß** | B-09, B-13, B-23, B-24, B-50, B-55 |
 | LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
-| LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, Teile von B-11 und B-29 |
+| LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-77, Teile von B-11 und B-29 |
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65 |
@@ -1073,6 +1076,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-1 | umgesetzt am 23.12.2026 | Die Tests bemerken 38 statt 21 der 42 absichtlichen Fehler, die übrigen vier liegen in Code, den LP-3, LP-6 und LP-11 ersetzen |
 | LP-2 | umgesetzt am 23.12.2026 | P01, P02 und P06 sind Integrationstests und bestehen, ebenso Meilenstein 2 und 9. Zwei Fehler der Prototypen fielen dabei auf. Zwei unabhängige Gegenprüfungen fanden danach weitere Lücken, alle sind behoben oder unten einem Paket zugeordnet. B-13 kam aus LP-3 dazu |
 | LP-3 | umgesetzt am 24.12.2026 | P03, P04 und P10 sind Integrationstests und bestehen, ebenso alle Meilensteine. B-15 und B-16 kamen aus LP-6 dazu, B-29 zum größten Teil aus LP-10. Zwei unabhängige Gegenprüfungen fanden vier Fahrfehler, die auch auf `main` stecken (B-67 bis B-70). Alle Funde sind behoben oder unten einem Paket zugeordnet |
+| LP-4 | umgesetzt am 24.12.2026 | P11 und P15 sind Integrationstests und bestehen. Ein Start mit veralteter Prüfung wird abgelehnt, der Fortschritt einer zwölffachen Schleife steigt gleichmäßig. Dabei fielen sieben weitere Fehler auf, die auch auf `main` stecken (B-71 bis B-77). B-44 kam aus LP-7 dazu, die Sperre für gefährlichen G-Code aus LP-8 |
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
@@ -1146,7 +1150,38 @@ Hinweise aus LP-3 für die nächsten Pakete:
 - LP-12: Der Eingang „Spindel erlaubt" der Freigabekette ist entfernt, er gehörte zum
   alten Probelauf. Die Z-Sperre braucht dort einen neuen.
 
-Abweichungen von diesem Konzept: Der Socket überträgt ganze Pakete
+Hinweise aus LP-4 für die nächsten Pakete:
+
+- **Der Interpreter hält Sperren, die `milltask` braucht.** Endet er mit der Sperre der
+  Werkzeugdaten in der Hand, fällt nach 0,6 s die Steuerung aus. Der Prototyp P11 teilte sie
+  mit der laufenden Steuerung und hätte beim Abbruch nach 15 s die Maschine anhalten können.
+  Wer künftig etwas aus LinuxCNC in einem eigenen Prozess benutzt, muss ihn abschotten wie
+  `core/preview/interpreter.py`.
+- **Nachtrag zu LP-3:** Gibt ein Programm viele Meldungen am Stück aus, konnte die Steuerung
+  beim Start ausfallen, im Versuch etwa jedes dreißigste Mal. LinuxCNC wartete auf Platz im
+  Meldungspuffer, der Maschinenprozess auf die Antwort von LinuxCNC. Der Puffer ist jetzt
+  500-mal so groß, und ein Test stellt den Augenblick gezielt her.
+- LP-5: Fortschritt und Restzeit stehen im Status und sind `null`, wenn sie unbekannt sind.
+- LP-6: Werkzeugwechsel zählen nicht zur Restzeit. Der Dialog kann sie aus der
+  Werkzeugliste der Startprüfung ankündigen.
+- LP-7: Der Startdialog verdeckt den Stopp-Knopf noch wie jeder Dialog. Die Zeilenanzeige
+  zeichnet schon nur den sichtbaren Teil.
+- LP-8: Gefährlicher G-Code wird beim Prüfen, in der Vorschau und in MDI gesperrt
+  (`core/unsafe_code.py`), hochladen lässt er sich noch. Befehle in Namen von
+  Unterprogrammen (B-73) waren im Konzept nicht vorgesehen.
+- LP-10: Der Zeitpunkt, zu dem ein Nullpunkt gesetzt wurde, gilt nur bis zum Neustart der
+  Steuerung und gehört in den Verlauf. `G10 L1` im Programm ändert die Tabelle in LinuxCNC,
+  die nächste Startprüfung rechnet noch mit der alten Länge.
+- LP-11: Nach einem `G38` ist der Weg unbekannt. Die Startprüfung verlangt dafür eine
+  Bestätigung, eigene Antastabläufe brauchen sie nicht.
+- LP-12: `program.start` hat schon die Laufart `z_locked`. Es fehlt nur, dass der Service
+  sie annimmt.
+- LP-14: „Prüfen" im Editor speichert nicht mehr. Die Rückfrage vor dem Überschreiben fehlt.
+- LP-15: Fehlt dem Browser WebGL, sagt die Vorschau das. Auf dem Kiosk nachmessen.
+
+Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
+keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
+0,0001 mm Luft. Der Socket überträgt ganze Pakete
 (`SOCK_SEQPACKET`) statt Zeilen. Es gibt einen zweiten Ablehnungsgrund
 `control_starting`. Ohne Antwort gilt die Steuerung nach 0,5 s als ausgefallen und wird
 beendet. Bei jedem Start prüft ein Selbsttest die Freigabekette. Der Maschinenprozess
@@ -1433,7 +1468,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-08 | S1 | Referenzfahrt überfährt den Endschalter | K | LP-9 | P10 | erprobt |
 | B-09 | S1 | Ausfall von LinuxCNC bleibt unbemerkt, Stopp wirkt nicht | A, C | LP-2 | P01, P02 | behoben |
 | B-10 | S1 | Anzeige friert unbemerkt ein | F | LP-5 | – | Entwurf |
-| B-11 | S1 | Totmann versagt, wenn der Service ausgelastet ist | B | LP-3, LP-4 | P03, P11 | behoben, Vorschau mit LP-4 |
+| B-11 | S1 | Totmann versagt, wenn der Service ausgelastet ist | B | LP-3, LP-4 | P03, P11 | behoben |
 | B-12 | S1 | Scheitert ein Jog-Kommando, stoppt nichts mehr | B, C | LP-3 | P02, P03 | behoben |
 | B-13 | S1 | Ausschalten bleibt aus oder kommt zu spät | C | LP-2 (vorgezogen) | P02 | behoben |
 | B-14 | S1 | Fahrendes Programm erscheint als pausiert oder als bereit | D | LP-3 | P04 | behoben |
@@ -1458,15 +1493,15 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-33 | S2 | Meldungen gehen verloren oder bleiben für alle hängen | F | LP-5 | – | Entwurf |
 | B-34 | S2 | Ein unsinniger Umrichterwert legt die Oberfläche lahm | F | LP-5 | – | Entwurf |
 | B-35 | S2 | LAN-Freigabe: PIN und Rollen schützen kaum | M | LP-8 | – | Entwurf |
-| B-36 | S2 | Laufendes Programm lässt sich löschen | E | LP-4 | – | Entwurf |
-| B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-8 | P12 | teilweise |
-| B-38 | S2 | Vorschau eines Endlosprogramms füllt den Speicher | B | LP-4 | P11 | erprobt |
+| B-36 | S2 | Laufendes Programm lässt sich löschen | E | LP-4 | `test_program_start.py` | behoben |
+| B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | P12 | G-Code behoben, Profile mit LP-8 |
+| B-38 | S2 | Vorschau eines Endlosprogramms füllt den Speicher | B | LP-4 | P11 | behoben |
 | B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-14 | – | Entwurf |
-| B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | – | Entwurf |
+| B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | – | teilweise („Prüfen“ speichert nicht mehr) |
 | B-41 | S2 | Werkzeuglänge kann als 0 übernommen werden | H | LP-10 | – | Entwurf |
 | B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | Entwurf |
 | B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-7 | – | Entwurf |
-| B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-7 | – | Entwurf |
+| B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-4 (vorgezogen) | `program-source.test.tsx` | behoben |
 | B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10 | teilweise |
 | B-46 | S2 | Drahtbruch an Not-Aus- und Endschaltern bleibt unbemerkt | K | LP-9 | P13 | erprobt |
 | B-47 | S2 | Update kann eine laufende Bewegung abbrechen | O | LP-15 | – | Entwurf |
@@ -1484,7 +1519,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-59 | S3 | Keine automatische Prüfung (CI) | P | LP-1 | Prüfbericht 8.5 | behoben |
 | B-60 | S3 | Tests übersehen die Hälfte der Fehler und schützen falsche | P | LP-1 | – | behoben |
 | B-61 | S3 | Schnellstart und Projektbericht stimmen nicht | P | LP-1 | – | behoben |
-| B-62 | S3 | Fortschritt und Restzeit sind bei Schleifen falsch | E | LP-4 | P15 | erprobt |
+| B-62 | S3 | Fortschritt und Restzeit sind bei Schleifen falsch | E | LP-4 | P15 | behoben |
 | B-63 | S3 | Neue Werkzeugtabelle kommt gelegentlich nicht an | H | LP-10 | – | Entwurf |
 | B-64 | S4 | 23 Meldungen zu Entwicklungsabhängigkeiten | M | LP-8 | – | Entwurf |
 | B-65 | S4 | Texte, toter Code, Lizenzhinweise | L, O | LP-7, LP-15 | – | Entwurf |
@@ -1493,9 +1528,16 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-68 | **S1** | Gehaltener Jog läuft nach dem Loslassen weiter | B, L | LP-3 | `continuous-jog.test.tsx` | behoben |
 | B-69 | **S1** | Nach Einzelschritten liest LinuxCNC hinter dem Programmende weiter | D | LP-3 | `test_program_run.py` | behoben |
 | B-70 | **S1** | Nach einem Programmfehler drehen Spindel und Pumpe weiter | D | LP-3 | `test_program_run.py` | behoben |
+| B-71 | S2 | Jede Vorschau schreibt in die Nullpunktdatei der laufenden Steuerung | B | LP-4 | `test_preview_process.py` | behoben |
+| B-72 | S2 | Vorschau rechnet mit fremden Werkzeugen und vom falschen Ort aus | E | LP-4 | `test_program_start.py` | behoben |
+| B-73 | **S1** | G-Code führt beliebige Befehle des Rechners aus, schon in der Vorschau | M | LP-4 | `test_program_start.py` | behoben |
+| B-74 | S2 | Bögen, die über den Verfahrweg ragen, starten | E | LP-4 | `test_program_start.py` | behoben |
+| B-75 | **S1** | Zweiter Start in G55 fährt mit G54 | E | LP-4 | `test_program_start.py` | behoben (Warnung) |
+| B-76 | S2 | `G53 G0 Z0` scheitert bei jedem zehnten Nullpunkt mitten im Programm | E | LP-4 | `test_program_start.py` | behoben |
+| B-77 | S2 | Die 3D-Vorschau baut sich bei jeder Zeile neu auf und hält den Browser an | L | LP-4 | `preview-canvas.test.tsx` | behoben |
 
-B-66 bis B-70 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 auf, B-67 bis B-70
-durch die unabhängige Gegenprüfung. Der Quelltext auf `main` hat dieselben Fehler.
+B-66 bis B-77 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 und LP-4 auf, B-67 bis
+B-70 durch die unabhängige Gegenprüfung. Der Quelltext auf `main` hat dieselben Fehler.
 
 - **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
   die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs.
@@ -1506,6 +1548,22 @@ durch die unabhängige Gegenprüfung. Der Quelltext auf `main` hat dieselben Feh
   Ende ihres Verfahrwegs.
 - **B-69:** „Weiter" nach dem Ausschalten des Einzelsatzes fuhr, was hinter `M2` noch stand.
 - **B-70:** Die Anzeige sagte „bereit", während die Spindel lief.
+- **B-71:** Der Interpreter schreibt beim Einlesen alle Parameter zurück. Ein Nullpunkt, den
+  der Bediener im selben Augenblick setzte, konnte so verschwinden.
+- **B-72:** LinuxCNC zählt Werkzeuge nach ihrer Zeile in der Tabelle, die Vorschau verstand
+  die Zahl als Tasche. Mit T5 in Tasche 12 und T7 in Tasche 3 zeigte sie T1 und T2. Außerdem
+  begann sie am Maschinennullpunkt statt an der Achslage: Ein relativer Weg am Anfang endete
+  woanders.
+- **B-73:** LinuxCNC gibt den Namen in `o<…> call` an eine Shell. Im Versuch legte ein
+  Programm so eine Datei an, einmal beim Betrachten der Vorschau und einmal im Lauf.
+- **B-74:** LinuxCNC prüft nur das Ende eines Bogens. Im Versuch fuhr X 2 mm über den
+  Verfahrweg und brach dort ab, danach galt die Achse als nicht referenziert.
+- **B-75:** `M2` und `M30` stellen auf `G54` zurück. Dasselbe Programm fuhr beim ersten Start
+  nach X 70, beim zweiten nach X 20.
+- **B-76:** Nullpunkt und Werkzeuglänge heben sich beim Rechnen nicht genau auf. Lag das
+  Ergebnis in der 15. Stelle über der Grenze, blieb das Programm vor dem Werkzeugwechsel stehen.
+- **B-77:** Bei 20 000 Zeilen stand der Browser nach jeder Zeile 0,85 s, und mit ihm der
+  Stopp-Knopf. Jetzt sind es zwei Bilder, auch bei 300 000 Zeilen.
 
 ---
 

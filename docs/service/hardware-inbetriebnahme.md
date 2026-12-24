@@ -65,6 +65,22 @@ Hand am Not-Aus, jede Achse einzeln:
 6. Mit der Anzeige „Pause" und „Bereit" darf sich nichts bewegen. Das über mehrere
    Programme mit Verweilzeit, `M0`, Spindelhochlauf und Einzelsatz beobachten.
 
+## Startprüfung und Programmlauf
+
+Bisher nur im Simulator geprüft. Ohne Rohteil und mit einem kurzen, bekannten Werkzeug:
+
+1. Nullpunkt setzen, ein kleines Programm laden und „Start" drücken. Der Fahrbereich im
+   Startdialog muss zu dem passen, was die Achsen gleich tun, mit Maßstab nachgemessen.
+2. Den Nullpunkt so weit verschieben, dass das Programm den Verfahrweg verlässt. Der Start
+   muss gesperrt sein und die Achse nennen. Danach zurückstellen.
+3. Programm mit reduziertem Vorschub und der Hand am Not-Aus über dem Werkstück laufen
+   lassen: Nullpunkt in Z um eine bekannte Höhe anheben, dann im Startdialog kontrollieren.
+4. Den Startdialog offen lassen und an einem zweiten Gerät eine Achse verfahren. „Programm
+   starten" muss danach ablehnen.
+5. Im Lauf das Original speichern und löschen. Die Maschine muss unverändert weiterfahren.
+6. An Restzeit und Fortschritt ablesen, ob die Beschleunigungen im Profil stimmen. Liegt die
+   Restzeit weit daneben, passen sie nicht zur Maschine.
+
 ## Taster und Messtaster
 
 1. Polarität und Pin des Tasters im Profil gegen die reale Verdrahtung

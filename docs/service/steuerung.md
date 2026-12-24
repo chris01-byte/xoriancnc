@@ -76,6 +76,33 @@ weiter benutzen, sondern das Protokoll sichern und die Ursache suchen.
 nachdem die Freigabekette abgeschaltet hat. Stromlose Achsen lassen sich verschieben, und
 die Steuerung merkt es nicht.
 
+## Programm laden, prüfen, starten
+
+Beim Laden legt der Service eine **Laufkopie** an. Nur sie öffnet LinuxCNC. Das Original
+darf danach bearbeitet oder gelöscht werden, auch während es läuft
+([ADR-0026](../adr/ADR-0026-vorschauprozess-laufkopie-startpruefung.md)). Die Oberfläche
+sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
+
+„Start" prüft zuerst und fragt dann. Nichts davon bewegt die Maschine:
+
+| Anzeige im Startdialog | Was zu tun ist |
+|---|---|
+| Achse … fährt bis … mm | Nullpunkt, Werkzeuglänge oder Programm stimmen nicht. Der Start ist gesperrt |
+| Werkzeug T… steht nicht in der Werkzeugtabelle | Werkzeug eintragen, neu prüfen |
+| Diese Zeile ist gesperrt | Das Programm schreibt Dateien oder führt Befehle des Rechners aus. Zeile entfernen |
+| Werkzeug T… hat … die Länge 0 | Länge messen und eintragen. Bestätigen nur, wenn der Nullpunkt mit diesem Werkzeug gesetzt ist |
+| Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück. Das richtige System wählen, neu prüfen |
+| Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
+| Das Programm benutzt den Parameter #… | Sein Wert stammt von einer früheren Zeile. Besser im Programm setzen |
+| Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder sehr groß. Der Grund steht dahinter |
+| Seit der Startprüfung hat sich etwas geändert | Jemand hat bewegt, genullt oder geladen, vielleicht an einem zweiten Gerät. Neu prüfen |
+
+**Die Prüfung sagt nichts über Spannmittel, Rohteil und Werkzeugdurchmesser.** Sie rechnet
+mit den Zahlen aus Tabelle und Nullpunkt. Sind die falsch, ist es auch ihr Ergebnis.
+
+Fortschritt und Restzeit kommen aus der Vorschau und lagen im Simulator höchstens 20 %
+daneben. Werkzeugwechsel zählen nicht mit. Ein endloses Programm hat keinen Fortschritt.
+
 ## Wenn die Steuerung nicht startet
 
 Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Häufige
@@ -123,6 +150,15 @@ Zustandswechsel, Meldungen und Störungen:
 Die Regeln, was wann erlaubt ist, stehen in `service/src/core/state_machine.py` und gelten
 für Service und Maschinenprozess.
 
+| Datei in `service/src/core/` | Aufgabe |
+|---|---|
+| `program_runner.py` | Laden, prüfen, starten und verfolgen, führt die folgenden zusammen |
+| `run_copy.py`, `unsafe_code.py` | Laufkopie, gesperrter G-Code |
+| `program_check.py`, `route.py` | Befunde der Startprüfung, Ort und Restzeit im Lauf |
+| `preview/service.py`, `preview/worker.py` | Auftrag, Grenzen und Zwischenspeicher, der Vorschauprozess selbst |
+| `preview/interpreter.py`, `preview/recorder.py`, `preview/timing.py` | Aufruf des Interpreters von LinuxCNC, Bahn, Ausdehnung und Dauer |
+| `preview/program_text.py` | was der Interpreter nicht verrät und nur im Text steht |
+
 Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 
 - **Der Echtzeitteil tastet jede Millisekunde ab.** Wechselt ein Signal schneller
@@ -144,8 +180,18 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **`VOLATILE_HOME` wirkt nur, wenn LinuxCNC selbst ausschaltet.** Schaltet der
   Echtzeitteil ab, bleibt die Referenz stehen. Vor dem Einschalten wird sie deshalb
   ausdrücklich verworfen.
-- **Die Werkzeugdaten bindet LinuxCNC beim ersten `stat.poll()` in einen Prozess ein.**
-  Ohne sie stürzt der Vorschauinterpreter beim ersten Werkzeug ab.
+- **Alle Prozesse teilen sich die Werkzeugdaten in `~/.tool.mmap` samt einer Sperre.** Endet
+  einer, der sie gerade hält, steht `milltask`, und die Freigabekette schaltet ab. Der
+  Vorschauprozess bekommt deshalb einen eigenen Heimatordner.
+- **Werkzeuge zählt LinuxCNC nach ihrer Zeile in der Tabelle**, nicht nach der Tasche (B-72).
+- **Der Interpreter schreibt die Parameterdatei schon beim Einlesen** und führt Namen von
+  Unterprogrammen durch eine Shell (B-71, B-73). Er bekommt nur Kopien, und solche Namen
+  sind gesperrt.
+- **`G43` mit einem Werkzeug der Länge 0 meldet LinuxCNC als `G49`.**
+- **Bögen prüft LinuxCNC nur an ihrem Ende.** Ragt einer über die Grenze, fährt es los und
+  bricht dahinter ab (B-74).
+- **An der Verfahrgrenze entscheidet die 15. Stelle.** Die Grenzen in der INI haben deshalb
+  0,0001 mm Luft (B-76).
 - **`AUTO_RESUME` setzt den Lesezustand der letzten Pause wieder ein.** Nach Einzelschritten
   ist der veraltet, und LinuxCNC liest hinter `M2` weiter. Vor jedem Fortsetzen kommt
   deshalb eine Pause (B-69).
@@ -154,8 +200,10 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **Eine stehende Werkzeugbestätigung gilt auch für den nächsten Wechsel.** Dazwischen zieht
   LinuxCNC die Anforderung nur 50 ms lang zurück. Ein Flipflop im Echtzeitteil vergisst die
   Bestätigung deshalb, sobald LinuxCNC sie genommen hat.
-- **Nach 25 ungelesenen Meldungen wartet `milltask` auf den Leser.** Ein Kommando in dem
-  Augenblick bliebe hängen. Jeder Takt holt deshalb zuerst alle Meldungen ab.
+- **Ist der Puffer für Meldungen voll, wartet `milltask` auf den Leser.** Ein Kommando in
+  dem Augenblick bleibt hängen, denn auch der Leser wartet dann. Üblich sind 25 Meldungen.
+  Die eigene `xoriancnc.nml` im Laufordner hat Platz für Tausende, und jeder Takt holt
+  zuerst alle ab.
 - **`milltask` wartet bei jedem Schreiben der Parameterdatei auf die Platte.** Sie liegt
   deshalb im Speicher, siehe `core/parameter_file.py`. Steht im Protokoll „Lebenszeichen …
   ausgeblieben, davon … in LinuxCNC", hat etwas anderes es aufgehalten.
@@ -165,10 +213,12 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 | Tests in `service/tests/` | Prüfen |
 |---|---|
 | `test_status_truth.py` | Status gegen die wirkliche Achslage in 19 Lagen, Referenz nach dem Ausschalten |
-| `test_program_run.py` | Vorschau gegen die gefahrene Bahn, Programmende, Einzelsatz, Werkzeugwechsel |
+| `test_program_run.py` | Startprüfung gegen die gefahrene Bahn, Programmende, Einzelsatz, Werkzeugwechsel |
+| `test_program_start.py` | was die Startprüfung finden muss, veraltete Prüfungen, Laufkopie, gesperrter Code |
+| `test_preview_process.py`, `test_progress.py` | endlose und abgeschossene Vorschauen im Lauf, Fortschritt und Restzeit |
 | `test_stop_ladder.py` | Totmann und Stopp-Leiter, auch wenn LinuxCNC Kommandos überhört |
 | `test_release_chain.py`, `test_control_start.py` | Ausfälle, Freigabekette, Starts |
-| `test_operations.py`, `test_machine_process.py`, `test_activity.py` | dasselbe ohne LinuxCNC. Die Nachbildung verhält sich wie an 2.9.4 gemessen, die Statusfolgen sind dort aufgezeichnet |
+| `test_operations.py`, `test_machine_process.py`, `test_activity.py`, `test_program_runner.py` | dasselbe ohne LinuxCNC. Die Nachbildung verhält sich wie an 2.9.4 gemessen, die Statusfolgen sind dort aufgezeichnet |
 
 Nach einem Wechsel der LinuxCNC-Version die Statusfolgen mit
 `service/tests/hal/record_status.py` neu aufzeichnen.
