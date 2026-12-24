@@ -369,7 +369,8 @@ class ProfileManager:
         self._store = store
         self._activator = activator
         self._detector = detector or _detect_controller
-        self._writing = threading.Lock()
+        # Wiedereintretend, falls ein Aktivator schon während des Aufrufs fertig meldet.
+        self._writing = threading.RLock()
 
     def list(self) -> list[ProfileDescriptor]:
         """Liefere alle Profile einschließlich Entwurfs- und Aktivstatus."""
