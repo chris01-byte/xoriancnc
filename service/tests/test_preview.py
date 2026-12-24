@@ -655,6 +655,11 @@ def test_the_reach_of_an_arc_does_not_depend_on_how_finely_it_is_drawn(deviation
         ((10.0, -10.0), -1, (0.0, 20.0, -10.0, 10.0)),
         ((10.0, 10.0), 2, (0.0, 20.0, -10.0, 10.0)),
         ((0.0, 0.0), -1, (0.0, 20.0, -10.0, 10.0)),
+        # Ein genauer Halbkreis: Durch Rundung fehlt am Winkel eine Spur, und der ist kein ganzer.
+        ((20.0, 0.0), -1, (0.0, 20.0, 0.0, 10.0)),
+        ((20.0, 0.0), 1, (0.0, 20.0, -10.0, 0.0)),
+        ((20.0 - 1e-12, 1e-12), -1, (0.0, 20.0, 0.0, 10.0)),
+        ((20.0 - 1e-12, -1e-12), -1, (0.0, 20.0, 0.0, 10.0)),
         # LinuxCNC lässt den Halbmesser am Ende ein wenig abweichen. Auch das ist ein voller Kreis.
         ((-0.02, 0.0), -1, (-0.02, 20.0, -10.0, 10.0)),
         ((0.02, 0.0), 1, (0.0, 20.0, -10.0, 10.0)),

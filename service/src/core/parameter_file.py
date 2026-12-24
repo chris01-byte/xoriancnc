@@ -23,6 +23,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from core.errors import SimulatorRuntimeError
 from core.operation_log import LOGGER_NAME, FaultLog
 from core.state_machine import COORDINATE_SYSTEMS
 
@@ -36,6 +37,20 @@ _SAVE_EVERY_SECONDS = 0.25
 _PARAMETER = re.compile(rb"^(\d+)\s+(\S+)", re.MULTILINE)
 _ACTIVE_SYSTEM = 5220
 _G92 = "g92"
+# LinuxCNC schreibt seine Parameter der Reihe nach. Fehlt der letzte, passte die Datei nicht mehr in
+# den Speicher. Es bemerkt das selbst nicht und legt auch eine leere an.
+_LAST_ALWAYS_WRITTEN = 5390
+
+
+class ParametersLostError(SimulatorRuntimeError):
+    """LinuxCNC konnte seine Nullpunkte nicht aufschreiben."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "LinuxCNC konnte seine Nullpunkte nicht speichern, weil der Arbeitsspeicher voll ist. "
+            "Geprüft werden kann so nichts. Bitte den Rechner neu starten und die Nullpunkte "
+            "nachsehen."
+        )
 
 
 class ParameterFile:
@@ -72,7 +87,11 @@ class ParameterFile:
             return self._version
 
     def read(self) -> bytes:
-        """Liefere den jetzigen Inhalt. Solange LinuxCNC noch keinen schrieb, ist er leer."""
+        """Liefere den jetzigen Inhalt. Solange LinuxCNC noch keinen schrieb, ist er leer.
+
+        SAFETY: A file with holes would mean zero point 0 for whatever is missing. The check would
+        calculate with that, the machine with the real one.
+        """
         for path in (self.path, self._stored):
             try:
                 content = path.read_bytes()
@@ -137,11 +156,15 @@ class ParameterFile:
         found = self._directory.lstat()
         if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
             raise PermissionError(f"{self._directory} gehört jemand anderem")
-        if self.path.exists() and self.path.stat().st_size > 0:
-            # Der vorige Service kam nicht mehr zum Sichern. Diese Datei ist also die neuere.
-            self._save()
-        elif self._stored.exists():
+        # Kam der vorige Service nicht mehr zum Sichern, liegt hier noch eine Datei, und sie ist die
+        # neuere. Unvollständig oder gar nicht da, zählt die von der Platte.
+        if not self._is_usable(self.path) and self._stored.exists():
             shutil.copyfile(self._stored, self.path)
+        self._save()
+
+    @staticmethod
+    def _is_usable(path: Path) -> bool:
+        return path.exists() and _LAST_ALWAYS_WRITTEN in _parameters_in(path.read_bytes())
 
     def _keep_saving(self) -> None:
         while not self._stopping.wait(_SAVE_EVERY_SECONDS):
@@ -153,7 +176,7 @@ class ParameterFile:
             content = self.path.read_bytes()
             self._notice(content)
             # Ohne Arbeitskopie schreibt LinuxCNC selbst auf die Platte.
-            if self._directory != self._stored.parent and content and content != self._saved:
+            if self._directory != self._stored.parent and content != self._saved:
                 _write(self._stored, content)
                 self._saved = content
             wcs = self.last_wcs
@@ -162,7 +185,7 @@ class ParameterFile:
                 self._saved_wcs = wcs
         except FileNotFoundError:
             pass  # LinuxCNC hat noch keine geschrieben.
-        except OSError as error:
+        except (OSError, ParametersLostError) as error:
             self._faults.report("Die Nullpunkte ließen sich nicht sichern", error)
             return False
         return True
@@ -178,7 +201,9 @@ class ParameterFile:
 
     def _notice(self, content: bytes) -> None:
         """Merke dir, welcher Nullpunkt sich seit dem letzten Mal geändert hat."""
-        parameters = {int(number): value for number, value in _PARAMETER.findall(content)}
+        parameters = _parameters_in(content)
+        if _LAST_ALWAYS_WRITTEN not in parameters:
+            raise ParametersLostError
         # Welches System gilt, sagt schon der Status.
         parameters.pop(_ACTIVE_SYSTEM, None)
         with self._watching:
@@ -190,6 +215,10 @@ class ParameterFile:
             for name, numbers in _ORIGINS.items():
                 if any(before.get(number) != parameters.get(number) for number in numbers):
                     self._changed_at[name] = now
+
+
+def _parameters_in(content: bytes) -> dict[int, bytes]:
+    return {int(number): value for number, value in _PARAMETER.findall(content)}
 
 
 def _write(path: Path, content: bytes) -> None:

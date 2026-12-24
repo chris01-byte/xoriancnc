@@ -8,6 +8,7 @@ import re
 import socket
 import stat
 import tempfile
+import threading
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -368,6 +369,7 @@ class ProfileManager:
         self._store = store
         self._activator = activator
         self._detector = detector or _detect_controller
+        self._writing = threading.Lock()
 
     def list(self) -> list[ProfileDescriptor]:
         """Liefere alle Profile einschließlich Entwurfs- und Aktivstatus."""
@@ -382,12 +384,13 @@ class ProfileManager:
         return self._store.read(name)
 
     def put(self, name: str, text: str) -> ProfileDescriptor:
-        """Speichere einen Entwurf unabhängig von seiner Vollständigkeit."""
-        if name == self._activator.activating:
-            # SAFETY: The machine would run with other limits than the file that is about to be
-            # marked as active, and the next start of the service would silently use that file.
-            raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")
-        return self._store.put(name, text)
+        """Speichere einen Entwurf unabhängig von seiner Vollständigkeit. Darf im Thread laufen."""
+        with self._writing:
+            if name == self._activator.activating:
+                # SAFETY: The machine would run with other limits than the file that is about to be
+                # marked as active, and the next start of the service would silently use that file.
+                raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")
+            return self._store.put(name, text)
 
     def validate(self, name: str) -> ProfileValidationResult:
         """Prüfe ein gespeichertes Profil vollständig, ohne es zu aktivieren."""
@@ -403,6 +406,16 @@ class ProfileManager:
 
         Als aktiv gilt es erst, wenn die Steuerung damit wirklich läuft.
         """
+        # SAFETY: Never while a draft is being written, for the same reason as above. Without
+        # waiting: Whoever holds the lock may be waiting for the disk.
+        if not self._writing.acquire(blocking=False):
+            raise ProfileStoreError("Gerade wird ein Profil gespeichert.", reason="busy")
+        try:
+            return self._activate(name)
+        finally:
+            self._writing.release()
+
+    def _activate(self, name: str) -> ProfileActivationResult:
         path = self._store.path_for(name)
         try:
             profile = load_profile(path)

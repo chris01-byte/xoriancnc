@@ -460,6 +460,12 @@ class SimulatorRuntime:
         status = self._status()
         return None if status is None else _machine(status)
 
+    @property
+    def revision(self) -> int | None:
+        """Nenne den Stand, für den eine Startprüfung jetzt gälte, ``None`` ohne Steuerung."""
+        machine = self.machine
+        return None if machine is None else cast(int, machine["revision"])
+
     def basis(self) -> MachineBasis:
         """Lies den Stand der Maschine, siehe ``MachineBasis``."""
         # SAFETY: One status for everything, and tools and files only afterwards. Whatever changed

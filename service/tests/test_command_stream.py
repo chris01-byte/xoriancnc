@@ -195,23 +195,28 @@ def test_a_command_that_waited_for_the_service_is_as_old_as_the_wait() -> None:
     asyncio.run(scenario())
 
 
-def test_no_client_piles_up_commands_without_end() -> None:
-    """Wer nur schickt und nie auf Antworten wartet, wird gebremst."""
+def test_no_client_piles_up_commands_and_none_of_them_holds_up_a_stop() -> None:
+    """# SAFETY: Ab 32 offenen Kommandos wartete auch der Stopp derselben Verbindung."""
     service = FakeService()
-    service.control.silent = {"program.stop"}
+    service.control.silent = {"override.set"}
 
     async def scenario() -> None:
         async with _connected(service) as websocket:
-            for index in range(60):
-                await _send(websocket, f"stop-{index}", "program.stop")
-            await asyncio.sleep(0.2)
-            assert len(service.control.requests) == 32
+            for index in range(500):
+                await _send(websocket, f"o{index}", "override.set", target="feed", value=50.0)
+            await _send(websocket, "stop", "program.stop")
 
+            refused = 0
+            while (answer := await _receive_type(websocket, "command.response"))["id"] != "stop":
+                assert answer["reason"] == "busy"
+                refused += 1
+
+            assert answer["status"] == "accepted"
+            assert service.control.names == ["override.set"] * 32 + ["program.stop"]
+            assert refused >= 32
             service.control.silent.clear()
-            for answer in service.control.open:
-                answer.set_result(Answer())
-            while len(service.control.requests) < 60:
-                await asyncio.sleep(0.01)
+            for waiting in service.control.open:
+                waiting.set_result(Answer())
 
     asyncio.run(scenario())
 

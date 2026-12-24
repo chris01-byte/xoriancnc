@@ -6,9 +6,11 @@ und außerhalb schreibt er nichts.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import resource
+import signal
 import sys
 from array import array
 from collections.abc import Sequence
@@ -22,6 +24,7 @@ from core.preview.job import (
     JOB_FILE,
     PROGRAM_FILE,
     ROUTE_FILE,
+    SERVICE_VARIABLE,
     SUMMARY_FILE,
     PreviewError,
     PreviewJob,
@@ -40,6 +43,7 @@ _ZERO_BOUNDS: Final = {"min": [0.0, 0.0, 0.0], "max": [0.0, 0.0, 0.0]}
 def main(arguments: Sequence[str]) -> int:
     """Rechne eine Vorschau. Ein Fehler steht danach in der Zusammenfassung."""
     directory = Path(arguments[0])
+    end_with_the_service()
     limit_resources()
     try:
         job = job_from_options((directory / JOB_FILE).read_bytes())
@@ -56,6 +60,14 @@ def main(arguments: Sequence[str]) -> int:
         outcome = {"error": PreviewError(text, reason="preview_limit").as_document()}
     (directory / SUMMARY_FILE).write_text(json.dumps(outcome), encoding="ascii")
     return 0
+
+
+def end_with_the_service() -> None:
+    """Ende auch dann, wenn der Service ohne Vorwarnung verschwindet, etwa durch ``kill -9``."""
+    # PR_SET_PDEATHSIG. Sonst rechnete ein Endlosprogramm noch 15 s neben dem neuen Service weiter.
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)
+    if os.environ.get(SERVICE_VARIABLE, str(os.getppid())) != str(os.getppid()):
+        sys.exit("Der Service ist schon beendet.")  # kein Signal mehr für einen, der eher starb
 
 
 def limit_resources() -> None:

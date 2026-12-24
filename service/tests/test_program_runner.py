@@ -171,12 +171,13 @@ def test_two_loads_at_once_never_remove_the_open_copy(shop: Shop, second: str | 
             asyncio.create_task(execute(shop.service, "program.load", {"name": name}))
             for name in ("part.ngc", "other.ngc")
         ]
-        await asyncio.sleep(0.01)
-        while waiting := [answer for answer in shop.control.open if not answer.done()]:
-            # Eine Ablehnung kommt sofort, das Öffnen eines Programms dauert.
-            is_first = waiting[-1] is shop.control.open[0]
-            waiting[-1].set_result(Answer(None if is_first else second))
+        while not all(load.done() for load in loads):
             await asyncio.sleep(0.01)
+            waiting = [answer for answer in shop.control.open if not answer.done()]
+            if waiting:
+                # Eine Ablehnung kommt sofort, das Öffnen eines Programms dauert.
+                is_first = waiting[-1] is shop.control.open[0]
+                waiting[-1].set_result(Answer(None if is_first else second))
         await asyncio.gather(*loads)
 
     shop.control.silent = {"program.load"}
@@ -347,6 +348,18 @@ def test_a_start_after_a_change_is_refused(
 
     assert response["reason"] == "check_outdated"
     assert shop.control.program["state"] != "active"
+
+
+@pytest.mark.parametrize("summary", [TOO_FAR, PROBES])
+def test_an_old_finding_no_longer_counts(shop: Shop, summary: Summary) -> None:
+    """Sonst hieße es „gesperrt“, obwohl der Bediener den Grund gerade beseitigt hat."""
+    shop.load()
+    shop.previews.summary = summary
+    checked = shop.check()
+    shop.run("wcs.zero_axis", {"axis": "x"})
+    shop.control.activity = "idle"
+
+    assert shop.run("program.start", start_params(checked))["reason"] == "check_outdated"
 
 
 def test_overrides_do_not_spoil_a_check(shop: Shop) -> None:

@@ -24,6 +24,7 @@ from core.configuration import LIMIT_MARGIN_MM
 from core.errors import CommandRejectedError
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
 from core.operation_log import FaultLog
+from core.parameter_file import ParametersLostError
 from core.preview.service import PreviewService
 from core.program_runner import ProgramMachine, ProgramRunner
 from core.program_store import ProgramStore, ProgramStoreError
@@ -181,6 +182,8 @@ class MachineCommandService:
         except ControlUnavailableError:
             # Die Steuerung ist zwischen Prüfung und Ausführung ausgefallen.
             return control_rejection(command_id, "control_failed", self._control.control_failure)
+        except ParametersLostError as error:
+            return rejected_response(command_id, "internal_error", str(error))
         except Exception:
             _LOGGER.exception("%s ist gescheitert.", action)
             return _rejected(command_id, "internal_error")

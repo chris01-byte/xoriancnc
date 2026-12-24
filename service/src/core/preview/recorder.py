@@ -713,7 +713,7 @@ def _sweep(start: tuple[float, float], end: tuple[float, float], turns: int) -> 
     """
     direction = -1 if turns < 0 else 1
     angle = (math.atan2(end[1], end[0]) - math.atan2(start[1], start[0])) * direction % _TURN
-    small = angle < math.pi and math.hypot(*start) ** 2 * math.sin(angle) < _SAME_PLACE
+    small = angle < 1.0 and math.hypot(*start) ** 2 * math.sin(angle) < _SAME_PLACE
     if small or math.dist(start, end) < _SAME_PLACE:
         angle = _TURN
     return direction * (angle + _TURN * (max(abs(turns), 1) - 1))

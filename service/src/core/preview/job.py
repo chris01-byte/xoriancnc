@@ -29,6 +29,8 @@ JOB_FILE: Final = "job.json"
 SUMMARY_FILE: Final = "summary.json"
 DOCUMENT_FILE: Final = "preview.json"
 ROUTE_FILE: Final = "route.bin"
+SERVICE_VARIABLE: Final = "XORIAN_SERVICE"
+"""Diese Umgebungsvariable nennt den Prozess, für den gerechnet wird."""
 
 
 class PreviewError(RuntimeError):

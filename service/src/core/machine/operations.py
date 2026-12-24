@@ -23,6 +23,7 @@ from core.machine.driver import (
     seconds_text,
 )
 from core.machine.jogs import HeldJogs
+from core.machine.note_limit import NoteLimit
 from core.machine.offsets import Offsets, interpreter_uses_another_system
 from core.machine.tool_change import ToolChange, ToolChanger
 from core.state_machine import (
@@ -141,6 +142,7 @@ class Operations:
         self._send = send
         self._jogs = HeldJogs(driver, self._report_deadman)
         self._tool_change = ToolChange(tools, driver.clock)
+        self._notes = NoteLimit(driver.clock)
         self._operation: _Operation | None = None
         self._interrupted: _Operation | None = None
         """Vorgang, der nach dem Stopp noch zu Ende geht."""
@@ -184,6 +186,11 @@ class Operations:
         """Nimm den frisch gelesenen Status auf. Kommt in jedem Takt zuerst."""
         confirmed = self._tool_change.observe()
         for text in self._driver.observe(tool_change=self._tool_change.waiting):
+            if self._notes.admit():
+                self._event("linuxcnc_message", "info", text)
+        omitted = self._notes.omitted()
+        if omitted:
+            text = f"{omitted} weitere Meldungen des Programms ausgelassen."
             self._event("linuxcnc_message", "info", text)
         if self._run is not None:
             self._run.observe(self._driver.now, readings.commanded_position(self._driver.stat))

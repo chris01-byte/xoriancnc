@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from core.errors import CommandRejectedError
 from core.run_copy import RunCopies, RunCopy, SourceWatch
 
 TEXT = b"G21\nG0 X1\nM2\n"
@@ -46,6 +47,22 @@ def test_lines_are_counted_like_linuxcnc_does(
     copies: RunCopies, source: Path, text: bytes, lines: int
 ) -> None:
     assert copies.create("part.ngc", text, source).total_lines == lines
+
+
+def test_a_full_memory_names_the_reason_and_leaves_nothing_behind(
+    copies: RunCopies, source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_arguments: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+
+    with pytest.raises(CommandRejectedError) as raised:
+        copies.create("part.ngc", TEXT, source)
+
+    assert raised.value.reason == "internal_error"
+    assert "Arbeitsspeicher" in str(raised.value.message)
+    assert list((tmp_path / "memory" / "programs").iterdir()) == []
 
 
 def test_only_the_loaded_copy_stays(copies: RunCopies, source: Path, tmp_path: Path) -> None:

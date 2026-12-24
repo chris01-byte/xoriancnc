@@ -16,6 +16,8 @@ from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
+from core.errors import CommandRejectedError
+
 SourceState = Literal["unchanged", "changed", "deleted"]
 
 _FOLDER = "programs"
@@ -53,9 +55,16 @@ class RunCopies:
     def create(self, name: str, content: bytes, source: Path) -> RunCopy:
         """Lege eine Kopie an. Die bisherige bleibt, bis :meth:`keep_only` sie entfernt."""
         copy = RunCopy(name, self._folder / os.urandom(4).hex() / name, content, source)
-        copy.path.parent.mkdir(parents=True, mode=0o700)
-        copy.path.write_bytes(content)
-        copy.path.chmod(0o400)
+        try:
+            copy.path.parent.mkdir(parents=True, mode=0o700)
+            copy.path.write_bytes(content)
+            copy.path.chmod(0o400)
+        except OSError as error:
+            self.remove(copy)
+            raise CommandRejectedError(
+                "internal_error",
+                f"Das Programm passt nicht in den Arbeitsspeicher ({error.strerror}).",
+            ) from error
         return copy
 
     def keep_only(self, copy: RunCopy) -> None:

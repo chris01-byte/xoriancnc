@@ -113,12 +113,29 @@ class Driver:
         """
         linuxcnc, until = self.linuxcnc, self.clock() + _MESSAGES_UNTIL_SECONDS
         self.ticks_without_message += 1
-        while self.clock() < until and (message := self._error_channel.poll()) is not None:
+        while self.clock() < until and (message := self._next_message()) is not None:
             self.ticks_without_message = 0
-            kind, text = message[0], str(message[1]).strip()
+            kind, text = message[0], message[1].strip()
             if text and not text.startswith(_FALSE_ALARM):
                 is_error = kind in (linuxcnc.NML_ERROR, linuxcnc.OPERATOR_ERROR)
                 self._messages.append((is_error, text))
+
+    def _next_message(self) -> tuple[int, str] | None:
+        """Hole die nächste Meldung ab.
+
+        SAFETY: LinuxCNC cuts messages after 254 bytes, also in the middle of an umlaut. Its Python
+        module then returns a broken tuple, and touching it kills this process. Called through
+        ``iter``, Python checks the result first and raises an error instead.
+        """
+        try:
+            message = next(iter(self._error_channel.poll, None), None)
+        except SystemError as error:
+            cause = error.__cause__
+            if not isinstance(cause, UnicodeDecodeError):
+                raise
+            # Welche Art es war, ist verloren. Ein Lauf darf dann nicht als gelungen gelten.
+            return self.linuxcnc.OPERATOR_ERROR, cause.object.decode("utf-8", errors="ignore")
+        return None if message is None else (message[0], str(message[1]))
 
     def stands(self, joint: int) -> bool:
         """Melde, ob dieses Gelenk steht."""

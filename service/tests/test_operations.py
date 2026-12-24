@@ -1117,7 +1117,7 @@ def test_every_program_begins_like_its_preview() -> None:
         ("mdi", PROGRAM_START_CODES),
         ("mdi", "G40 G54 G10 L2 P1"),
         ("mdi", "G21 G49"),
-        ("mdi", "G92.2"),
+        ("mdi", "G92.2 M48"),
         ("mode", linuxcnc.MODE_AUTO),
         ("auto", linuxcnc.AUTO_RUN, 0),
     ]
@@ -1361,17 +1361,47 @@ def test_no_flood_of_commands_delays_the_heartbeat() -> None:
     assert bench.chain.released
 
 
-def test_hundreds_of_messages_at_once_do_not_end_the_control() -> None:
-    """# SAFETY: milltask wartet auf den Leser der Meldungen. Der darf dann nicht auf ihn warten."""
+def test_thousands_of_messages_neither_end_the_control_nor_drown_the_service() -> None:
+    """# SAFETY: milltask wartet auf den Leser der Meldungen. Der darf dann nicht auf ihn warten.
+    Der Service bekam jede einzeln, antwortete nach 9 s und wuchs auf 900 MiB."""
     bench = _in_program()
-
     for number in range(300):
-        bench.machine.report(f"Zeile {number}", LinuxCncDouble.OPERATOR_TEXT)
-    bench.run_for(2.0)
+        bench.machine.report(f"Zeile {number}", LinuxCncDouble.OPERATOR_DISPLAY)
 
-    assert bench.events("linuxcnc_message") == [f"Zeile {number}" for number in range(300)]
+    bench.run_for(3.0)
+
+    messages = [str(message) for message in bench.events("linuxcnc_message")]
+    assert messages[:30] == [f"Zeile {number}" for number in range(30)]
+    omitted = [int(text.split()[0]) for text in messages if "ausgelassen" in text]
+    assert 30 <= len(messages) - len(omitted) == 300 - sum(omitted) <= 60
+    assert bench.program["state"] == "active"
     assert bench.events("control_failed") == []
     assert float(str(bench.status["longest_gap_ms"])) < 100.0
+    # Danach geht wieder jede durch.
+    bench.machine.report("Bitte Spannung prüfen", LinuxCncDouble.OPERATOR_DISPLAY)
+    bench.run_for(0.1)
+    assert bench.events("linuxcnc_message")[-1] == "Bitte Spannung prüfen"
+
+
+def test_a_message_cut_inside_an_umlaut_ends_nothing() -> None:
+    """# SAFETY: Das Python-Modul von LinuxCNC gab ein kaputtes Tupel zurück, und beim Lesen stürzte
+    der Maschinenprozess ab."""
+    bench = _in_program()
+    text = b"(DEBUG) Tiefe " + "ä".encode()[:1]
+
+    def broken() -> object:
+        channel.poll = whole  # type: ignore[method-assign]
+        try:
+            text.decode("utf-8")
+        except UnicodeDecodeError as cause:
+            raise SystemError("returned a result with an exception set") from cause
+
+    channel = bench.process._driver._error_channel
+    whole, channel.poll = channel.poll, broken
+    bench.run_for(0.2)
+
+    assert bench.events("control_failed") == []
+    assert bench.events("linuxcnc_message") == ["(DEBUG) Tiefe"]
 
 
 def test_two_commands_at_once_do_not_both_begin() -> None:

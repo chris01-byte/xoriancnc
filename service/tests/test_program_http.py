@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import time
 from pathlib import Path
+from typing import Any
 
+import pytest
 from aiohttp import ClientSession
 from yarl import URL
 
@@ -51,6 +55,19 @@ def test_a_fault_of_the_server_never_blames_the_program(tmp_path: Path) -> None:
 def test_a_draft_is_checked_without_being_saved(tmp_path: Path) -> None:
     """Der Editor überschrieb zum Prüfen das gespeicherte Programm."""
     asyncio.run(_draft(tmp_path))
+
+
+def test_a_client_that_leaves_ends_its_preview(tmp_path: Path) -> None:
+    """Der Editor bricht die Anfrage ab, sobald der Text sich ändert."""
+    asyncio.run(_client_that_leaves(tmp_path))
+
+
+@pytest.mark.parametrize("method", ["put", "get", "delete"])
+def test_a_slow_disk_never_holds_up_the_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """# SAFETY: Das Speichern wartete auf die Platte, und jeder Stopp mit ihm."""
+    asyncio.run(_slow_disk(tmp_path, monkeypatch, method))
 
 
 def test_the_loaded_program_has_its_own_text_and_preview(tmp_path: Path) -> None:
@@ -269,6 +286,69 @@ async def _loaded_program(tmp_path: Path) -> None:
             assert await (await session.get(f"{base_url}/loaded-program")).read() == programs.loaded
     finally:
         await server.close()
+
+
+async def _client_that_leaves(tmp_path: Path) -> None:
+    programs = _Programs(tmp_path)
+    ended = asyncio.Event()
+
+    async def endless(*_: object) -> Path:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+        raise AssertionError
+
+    programs.draft_preview = endless  # type: ignore[method-assign]
+    server = _server(tmp_path, ApiSchemaValidator(), programs)
+    await server.start()
+    try:
+        url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs/part.ngc/preview"
+        headers = {"content-type": "text/plain; charset=utf-8"}
+        async with ClientSession() as session:
+            request = asyncio.create_task(session.post(url, data=b"M2\n", headers=headers))
+            await asyncio.sleep(0.1)
+            assert not ended.is_set()
+            request.cancel()
+        await asyncio.wait_for(ended.wait(), 2.0)
+    finally:
+        await server.close()
+
+
+async def _slow_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str) -> None:
+    server = _server(tmp_path, ApiSchemaValidator())
+    ProgramStore(tmp_path / "programs").put("part.ngc", "M2\n")
+    for call in ("fsync", "open"):
+        original = getattr(os, call)
+
+        def slow(*arguments: object, original: Any = original, **options: object) -> object:
+            time.sleep(0.4)
+            return original(*arguments, **options)
+
+        monkeypatch.setattr(f"core.program_store.os.{call}", slow)
+    await server.start()
+    gaps = [0.0]
+
+    async def tick() -> None:
+        while True:
+            begin = time.monotonic()
+            await asyncio.sleep(0.005)
+            gaps.append(time.monotonic() - begin)
+
+    ticking = asyncio.create_task(tick())
+    try:
+        url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs/part.ngc"
+        async with ClientSession() as session:
+            options = {"headers": {"content-type": "text/plain; charset=utf-8"}, "data": b"M2\n"}
+            begin = time.monotonic()
+            answer = await session.request(method, url, **(options if method == "put" else {}))
+            assert answer.status < 300
+            assert time.monotonic() - begin >= 0.4
+    finally:
+        ticking.cancel()
+        monkeypatch.undo()
+        await server.close()
+    assert max(gaps) < 0.2
 
 
 def _server(

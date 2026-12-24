@@ -16,6 +16,7 @@ import sys
 import tempfile
 from collections import OrderedDict
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal, get_args
@@ -28,6 +29,7 @@ from core.preview.job import (
     PARAMETER_FILE,
     PROGRAM_FILE,
     ROUTE_FILE,
+    SERVICE_VARIABLE,
     SUMMARY_FILE,
     PreviewError,
     PreviewJob,
@@ -42,6 +44,8 @@ _PATIENCE_SECONDS: Final = 25.0
 _REMEMBERED: Final = 6
 Purpose = Literal["display", "check", "library"]
 """Anzeige des geladenen Programms, Startprüfung oder irgendein anderes Programm."""
+_FOLDER_PREFIX: Final = "xorian-preview-"
+"""Danach folgt die Nummer des Prozesses, dem der Ordner gehört."""
 _OUTPUT_FILE: Final = "output.log"
 _OUTPUT_BYTES: Final = 2000
 
@@ -68,6 +72,8 @@ class _Rendering:
 
     task: asyncio.Task[Preview]
     purposes: set[Purpose] = field(default_factory=set)
+    waiting: int = 0
+    """So viele Anfragende warten gerade darauf."""
 
 
 class PreviewService:
@@ -111,14 +117,22 @@ class PreviewService:
         rendering.purposes.add(purpose)
         self._results.move_to_end(key)
         self._forget_old_results(key)
+        rendering.waiting += 1
         try:
-            # Geht der Anfragende, rechnet der Prozess weiter: Gleich fragt jemand noch einmal.
+            # Geht einer der Anfragenden, rechnet der Prozess für die anderen weiter.
             return await asyncio.shield(rendering.task)
         except asyncio.CancelledError:
             caller = asyncio.current_task()
             if caller is None or caller.cancelling() or not rendering.task.cancelled():
                 raise
             raise PreviewOutdatedError from None
+        finally:
+            rendering.waiting -= 1
+            if not rendering.waiting and rendering.purposes == {"library"}:
+                # Der Editor schickt beim Tippen einen Entwurf nach dem anderen. Verlassene hielten
+                # den Platz je 15 s lang besetzt. Nach dem geladenen Programm fragt gleich wieder
+                # jemand.
+                rendering.task.cancel()
 
     async def close(self) -> None:
         """Beende alle Prozesse und räume auf."""
@@ -194,7 +208,8 @@ class PreviewService:
     def _new_directory(self) -> Path:
         # Nach Wochen ohne Neustart räumt Ubuntu unbenutzte Ordner aus /tmp weg.
         if self._directory is None or not self._directory.is_dir():
-            self._directory = Path(tempfile.mkdtemp(prefix="xorian-preview-"))
+            _remove_leftovers()
+            self._directory = Path(tempfile.mkdtemp(prefix=f"{_FOLDER_PREFIX}{os.getpid()}-"))
         return Path(tempfile.mkdtemp(dir=self._directory))
 
     async def _run(self, job: PreviewJob, directory: Path) -> dict[str, dict]:
@@ -240,6 +255,16 @@ class PreviewService:
             raise _crash(code) from error
 
 
+def _remove_leftovers() -> None:
+    """Räume weg, was ein getöteter Service zurückließ."""
+    for folder in Path(tempfile.gettempdir()).glob(f"{_FOLDER_PREFIX}*"):
+        owner = folder.name.removeprefix(_FOLDER_PREFIX).partition("-")[0]
+        with suppress(OSError):
+            ours = folder.lstat().st_uid == os.getuid()
+            if ours and owner.isdigit() and not Path(f"/proc/{owner}").exists():
+                shutil.rmtree(folder)
+
+
 def _is_gone(task: asyncio.Task[Preview]) -> bool:
     """Melde, ob es dieses Ergebnis nicht mehr gibt oder es nicht mehr gelten muss."""
     if not task.done():
@@ -259,6 +284,7 @@ def _environment(directory: Path, *, has_ini: bool) -> dict[str, str]:
         "PATH": os.environ.get("PATH", os.defpath),
         "PYTHONPATH": str(_SOURCE),
         "HOME": str(directory),
+        SERVICE_VARIABLE: str(os.getpid()),
         # Fehlermeldungen von LinuxCNC werden ausgewertet, also nie übersetzt.
         "LC_ALL": "C.UTF-8",
     }

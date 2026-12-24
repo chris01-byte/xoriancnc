@@ -15,12 +15,12 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from aiohttp import WSMsgType, web
 
@@ -32,6 +32,7 @@ from core.operation_log import FaultLog, OperationLog, Severity, current_month, 
 from core.preview.job import DEFAULT_MAX_DEVIATION_MM, PreviewError
 from core.profile_manager import ProfileStoreError
 from core.program_store import ProgramStoreError
+from core.state_machine import STOPPING_ACTIONS
 
 _LOGGER = logging.getLogger("xoriand.api")
 
@@ -53,6 +54,8 @@ _NEVER_CACHED = {"Cache-Control": "no-store"}
 _FAREWELL_SECONDS = 1.0
 _DEFAULT_LOG_ENTRIES = 200
 _MAXIMUM_LOG_ENTRIES = 1000
+# So oft sieht eine Vorschau nach, ob noch jemand auf sie wartet.
+_LISTENS_EVERY_SECONDS = 0.5
 # Mehr Kommandos hat kein Bediener gleichzeitig offen.
 _MAXIMUM_OPEN_COMMANDS = 32
 
@@ -443,10 +446,18 @@ class StatusWebSocketServer:
                 # up a stop. They still reach the machine process in the order of their arrival:
                 # Tasks start in the order of their creation and hand over before they first wait.
                 # A stop that overtook its jog would let the axis move on.
-                task = asyncio.create_task(self._answer_command(session, message, command_id))
+                is_stop = message.get("action") in STOPPING_ACTIONS
+                is_open = len(session.commands)
+                if is_open >= 2 * _MAXIMUM_OPEN_COMMANDS and not is_stop:
+                    continue  # Wer so viel schickt und nichts liest, bekommt auch keine Antwort.
+                overloaded = is_open >= _MAXIMUM_OPEN_COMMANDS and not is_stop
+                task = asyncio.create_task(
+                    self._answer_command(session, message, command_id, overloaded=overloaded)
+                )
                 session.commands.add(task)
                 task.add_done_callback(session.commands.discard)
-                while len(session.commands) >= _MAXIMUM_OPEN_COMMANDS:
+                # SAFETY: Only stops get this far, and then others are already on their way.
+                while len(session.commands) >= 3 * _MAXIMUM_OPEN_COMMANDS:
                     await asyncio.wait(session.commands, return_when=asyncio.FIRST_COMPLETED)
                 continue
             if inbound.type is WSMsgType.BINARY:
@@ -454,7 +465,12 @@ class StatusWebSocketServer:
             return
 
     async def _answer_command(
-        self, session: _ClientSession, message: Mapping[str, object], command_id: str
+        self,
+        session: _ClientSession,
+        message: Mapping[str, object],
+        command_id: str,
+        *,
+        overloaded: bool,
     ) -> None:
         """Prüfe ein Kommando, führe es aus, halte es fest und beantworte es."""
         started = time.monotonic()
@@ -469,6 +485,10 @@ class StatusWebSocketServer:
                 # never enter the command handler, even with handcrafted frames.
                 response = _rejected_response(
                     command_id, "forbidden", "Diese Verbindung darf nicht bedienen."
+                )
+            elif overloaded:
+                response = _rejected_response(
+                    command_id, "busy", "Es sind schon zu viele Kommandos offen."
                 )
             else:
                 response = await self._execute_command(
@@ -604,7 +624,10 @@ class StatusWebSocketServer:
         if isinstance(store, web.Response):
             return store
         try:
-            programs = [_descriptor_document(descriptor) for descriptor in store.list()]
+            programs = [
+                _descriptor_document(descriptor)
+                for descriptor in await asyncio.to_thread(store.list)
+            ]
         except Exception as error:
             return self._store_error_response(error)
         document = {"v": 1, "programs": programs}
@@ -683,7 +706,10 @@ class StatusWebSocketServer:
         if isinstance(manager, web.Response):
             return manager
         try:
-            profiles = [_profile_descriptor_document(profile) for profile in manager.list()]
+            profiles = [
+                _profile_descriptor_document(profile)
+                for profile in await asyncio.to_thread(manager.list)
+            ]
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         document = {"v": 1, "profiles": profiles}
@@ -698,7 +724,7 @@ class StatusWebSocketServer:
         if isinstance(manager, web.Response):
             return manager
         try:
-            text = manager.read(request.match_info["name"])
+            text = await asyncio.to_thread(manager.read, request.match_info["name"])
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         return web.Response(text=text, content_type="text/plain", charset="utf-8")
@@ -733,7 +759,7 @@ class StatusWebSocketServer:
                 "invalid_params", "Der Profilentwurf muss gültiges UTF-8 sein.", status=400
             )
         try:
-            descriptor = manager.put(request.match_info["name"], text)
+            descriptor = await asyncio.to_thread(manager.put, request.match_info["name"], text)
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         self._log_change("profile", request, f"Profil {request.match_info['name']} gespeichert.")
@@ -749,7 +775,7 @@ class StatusWebSocketServer:
         if isinstance(manager, web.Response):
             return manager
         try:
-            result = manager.validate(request.match_info["name"])
+            result = await asyncio.to_thread(manager.validate, request.match_info["name"])
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         document = _as_profile_document(result)
@@ -857,7 +883,8 @@ class StatusWebSocketServer:
         if isinstance(text, web.Response):
             return text
         try:
-            descriptor = store.put(request.match_info["name"], text)
+            # SAFETY: On a busy disk this takes seconds. In the event loop every stop would wait.
+            descriptor = await asyncio.to_thread(store.put, request.match_info["name"], text)
         except Exception as error:
             return self._store_error_response(error)
         self._source_changed(request)
@@ -898,7 +925,7 @@ class StatusWebSocketServer:
         if isinstance(store, web.Response):
             return store
         try:
-            text = store.read(request.match_info["name"])
+            text = await asyncio.to_thread(store.read, request.match_info["name"])
         except Exception as error:
             return self._store_error_response(error)
         return web.Response(
@@ -913,7 +940,7 @@ class StatusWebSocketServer:
         if isinstance(store, web.Response):
             return store
         try:
-            store.delete(request.match_info["name"])
+            await asyncio.to_thread(store.delete, request.match_info["name"])
         except Exception as error:
             return self._store_error_response(error)
         self._source_changed(request)
@@ -936,7 +963,7 @@ class StatusWebSocketServer:
         if service is None:
             return self._no_program_service()
         return await self._send_preview(
-            service.stored_program_preview(request.match_info["name"], deviation)
+            request, service.stored_program_preview(request.match_info["name"], deviation)
         )
 
     async def _post_preview(self, request: web.Request) -> web.StreamResponse:
@@ -954,7 +981,7 @@ class StatusWebSocketServer:
         if service is None:
             return self._no_program_service()
         return await self._send_preview(
-            service.draft_preview(request.match_info["name"], text, deviation)
+            request, service.draft_preview(request.match_info["name"], text, deviation)
         )
 
     async def _get_loaded_preview(self, request: web.Request) -> web.StreamResponse:
@@ -964,7 +991,7 @@ class StatusWebSocketServer:
             return denied
         if self._program_service is None:
             return self._no_program_service()
-        return await self._send_preview(self._program_service.loaded_program_preview())
+        return await self._send_preview(request, self._program_service.loaded_program_preview())
 
     async def _get_loaded_program(self, request: web.Request) -> web.Response:
         """Liefere den Text, den LinuxCNC geöffnet hat."""
@@ -979,16 +1006,25 @@ class StatusWebSocketServer:
             body=text, content_type="text/plain", charset="utf-8", headers=_NEVER_CACHED
         )
 
-    async def _send_preview(self, rendering: Awaitable[Path]) -> web.StreamResponse:
+    async def _send_preview(
+        self, request: web.Request, rendering: Coroutine[Any, Any, Path]
+    ) -> web.StreamResponse:
         """Schicke die Datei ungelesen weiter.
 
         SAFETY: A preview can have many megabytes. Reading it here would hold up the event loop,
         and with it every stop.
         """
+        task = asyncio.create_task(rendering)
         try:
-            document = await rendering
+            while not (await asyncio.wait({task}, timeout=_LISTENS_EVERY_SECONDS))[0]:
+                if request.transport is None:
+                    # Der Editor hat inzwischen einen neueren Entwurf geschickt.
+                    raise ConnectionResetError
+            document = task.result()
         except Exception as error:
             return self._preview_error_response(error)
+        finally:
+            task.cancel()
         return web.FileResponse(document, headers=_NEVER_CACHED)
 
     def _no_program_service(self) -> web.Response:

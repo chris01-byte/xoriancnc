@@ -7,6 +7,8 @@ import json
 import os
 import resource
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -291,21 +293,91 @@ def test_a_tidied_up_folder_is_simply_made_again() -> None:
     _run(scenario)
 
 
-def test_the_calculation_goes_on_when_nobody_waits_any_more() -> None:
+def test_the_loaded_program_is_calculated_even_when_nobody_waits_any_more() -> None:
     """Die Oberfläche bricht Abfragen ab, sobald sich etwas ändert, und fragt gleich wieder."""
 
     async def scenario() -> None:
         async with _service() as service:
             starts = _count_processes(service)
             job = _job("G0 X10\nM2\n")
-            asked = asyncio.create_task(service.render(job, "library"))
+            asked = asyncio.create_task(service.render(job, "display"))
             await asyncio.sleep(0)
-            asked.cancel()
-            await asyncio.gather(asked, return_exceptions=True)
-            await service.render(job, "library")
+            await _cancel(asked)
+            await service.render(job, "display")
             assert len(starts) == 1
 
     _run(scenario)
+
+
+def test_an_abandoned_draft_frees_its_place() -> None:
+    """Der Editor schickt beim Tippen einen nach dem anderen. Nach zwei endlosen wartete ein
+    Zweizeiler 30 s."""
+
+    async def scenario() -> None:
+        async with _service() as service:
+            for text in ("HANG\n", "HANG\nM2\n"):
+                draft = asyncio.create_task(service.render(_job(text), "library"))
+                await _until(lambda: bool(_children()))
+                await _cancel(draft)
+            begin = time.monotonic()
+            await service.render(_job("G0 X10\nM2\n"), "library")
+            assert time.monotonic() - begin < 3.0
+
+    _run(scenario)
+
+
+def test_a_draft_goes_on_as_long_as_one_device_waits() -> None:
+    async def scenario() -> None:
+        async with _service() as service:
+            job = _job("G0 X10\nM2\n")
+            first, second = (asyncio.create_task(service.render(job, "library")) for _ in range(2))
+            await asyncio.sleep(0)
+            await _cancel(first)
+            assert (await second).summary.extents[0].max_mm == pytest.approx(10.0)
+
+    _run(scenario)
+
+
+def test_a_killed_service_leaves_neither_processes_nor_files_behind(tmp_path: Path) -> None:
+    """Der neue Service startet sofort, und eine Endlosvorschau rechnete daneben 15 s weiter."""
+    script = tmp_path / "service.py"
+    script.write_text(
+        "import asyncio, sys\n"
+        "from core.preview.job import PreviewJob\n"
+        "from core.preview.service import PreviewService\n"
+        f"service = PreviewService(worker=({DOUBLE!r},))\n"
+        "job = PreviewJob('part.ngc', b'HANG\\n')\n"
+        "asyncio.run(service.render(job, 'library'))\n",
+        encoding="utf-8",
+    )
+    root = Path(__file__).resolve().parents[1]
+    environment = {
+        **os.environ,
+        "PYTHONPATH": f"{root / 'src'}{os.pathsep}{root}",
+        "TMPDIR": str(tmp_path),
+    }
+    process = subprocess.Popen([sys.executable, str(script)], env=environment)
+
+    async def scenario() -> None:
+        await _until(lambda: bool(_children(process.pid)))
+        (worker_pid,) = _children(process.pid)
+        assert list(tmp_path.glob("xorian-preview-*"))
+        process.kill()
+        process.wait()
+        await _until(lambda: not _runs(worker_pid))
+
+    _run(scenario)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tempfile, "tempdir", str(tmp_path))
+        foreign = tmp_path / f"xorian-preview-{os.getpid()}-lives"
+        foreign.mkdir()
+        service_module._remove_leftovers()
+        assert list(tmp_path.glob("xorian-preview-*")) == [foreign]
+
+
+async def _cancel(task: asyncio.Task[Any]) -> None:
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
 
 
 def test_closing_ends_every_process(tmp_path: Path) -> None:
@@ -396,8 +468,16 @@ async def _until(condition: Callable[[], bool], seconds: float = 5.0) -> None:
         await asyncio.sleep(0.01)
 
 
-def _children() -> list[str]:
-    """Nenne die Vorschauprozesse dieses Tests."""
-    own = str(os.getpid())
+def _runs(pid: str) -> bool:
+    """Ein beendeter Prozess kann noch als Zombie dastehen, bis ihn jemand abholt."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text("utf-8").rpartition(")")[2].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+def _children(parent: int | None = None) -> list[str]:
+    """Nenne die Vorschauprozesse dieses Tests oder eines anderen Service."""
+    own = str(parent or os.getpid())
     children = Path(f"/proc/{own}/task/{own}/children").read_text(encoding="ascii").split()
     return [pid for pid in children if DOUBLE in Path(f"/proc/{pid}/cmdline").read_text("utf-8")]

@@ -69,6 +69,10 @@ class ProgramMachine(Protocol):
         """Lies den jetzigen Stand. Ohne bereite Steuerung mit Platzhaltern."""
 
     @property
+    def revision(self) -> int | None:
+        """Nenne den Stand, für den eine Startprüfung jetzt gälte, ``None`` ohne Steuerung."""
+
+    @property
     def tools(self) -> ToolsInUse:
         """Nenne die Werkzeuge, mit denen LinuxCNC rechnet."""
 
@@ -146,9 +150,11 @@ class ProgramRunner:
         # SAFETY: One after the other. A second load, from another device or a bouncing touch
         # screen, otherwise removed the copy that LinuxCNC had just opened for the first.
         async with self._loading:
-            content = self._programs.read(name).encode("utf-8")
-            source = self._programs.path_for(name)
-            copy = self._copies.create(name, content, source)
+            # SAFETY: A disk can take seconds to answer. Meanwhile stops have to get through.
+            text = await asyncio.to_thread(self._programs.read, name)
+            source = await asyncio.to_thread(self._programs.path_for, name)
+            unsafe = await asyncio.to_thread(first_unsafe_line, text)
+            copy = self._copies.create(name, text.encode("utf-8"), source)
             try:
                 await self._send("program.load", {"name": name, "path": str(copy.path)}, sent_at)
             except CommandRejectedError:
@@ -157,7 +163,7 @@ class ProgramRunner:
             self._copy = copy
             self._copies.keep_only(copy)
             self._source = SourceWatch(copy, time.monotonic)
-            self._unsafe = first_unsafe_line(content.decode("utf-8"))
+            self._unsafe = unsafe
             self._run, self._running = None, False
             self._checks.clear()
             self._new_preview()
@@ -222,7 +228,9 @@ class ProgramRunner:
     async def start(self, params: Mapping[str, object], sent_at: float | None) -> None:
         """Starte, was geprüft ist, und nur das."""
         checked = self._checks.get(str(params["check_id"]))
-        if checked is None:
+        if checked is None or checked.check.revision != self._machine.revision:
+            # Verbindlich vergleicht der Maschinenprozess. Hier geht es um die richtige Antwort:
+            # Ein Befund von vorhin sagt nichts mehr.
             raise CommandRejectedError("check_outdated")
         # SAFETY: The interface greys out the button, but this is what keeps the program from
         # starting.
@@ -281,7 +289,8 @@ class ProgramRunner:
 
     async def preview_stored(self, name: str, max_deviation_mm: float) -> Preview:
         """Liefere die Vorschau eines gespeicherten Programms."""
-        return await self.preview_draft(name, self._programs.read(name), max_deviation_mm)
+        text = await asyncio.to_thread(self._programs.read, name)
+        return await self.preview_draft(name, text, max_deviation_mm)
 
     async def preview_draft(self, name: str, text: str, max_deviation_mm: float) -> Preview:
         """Liefere die Vorschau eines Textes, ohne ihn zu speichern. So prüft der Editor."""

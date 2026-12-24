@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from core.parameter_file import ParameterFile
+from core.parameter_file import ParameterFile, ParametersLostError
 
 NAME = "xoriancnc.var"
 
@@ -27,7 +27,7 @@ def stored(tmp_path: Path) -> Path:
     """Die Datei auf der Platte, mit den Nullpunkten vom letzten Mal."""
     directory = tmp_path / "runtime"
     directory.mkdir()
-    (directory / NAME).write_text("5221\t1.0\n", encoding="utf-8")
+    (directory / NAME).write_text(_parameters(p5221=1.0), encoding="utf-8")
     return directory / NAME
 
 
@@ -56,15 +56,15 @@ def test_linuxcnc_works_in_memory_and_every_change_reaches_the_disk(
     file = ParameterFile(stored, memory)
     file.open(link)
 
-    assert (link / NAME).read_text("utf-8") == "5221\t1.0\n"
+    assert (link / NAME).read_text("utf-8") == _parameters(p5221=1.0)
     assert file.path.resolve().is_relative_to(memory)
-    _linuxcnc_saves(link, "5221\t2.0\n")
-    assert _soon(lambda: stored.read_text("utf-8") == "5221\t2.0\n")
+    _linuxcnc_saves(link, _parameters(p5221=2.0))
+    assert _soon(lambda: stored.read_text("utf-8") == _parameters(p5221=2.0))
 
-    _linuxcnc_saves(link, "5221\t3.0\n")
+    _linuxcnc_saves(link, _parameters(p5221=3.0))
     file.close()
     file.close()
-    assert stored.read_text("utf-8") == "5221\t3.0\n"
+    assert stored.read_text("utf-8") == _parameters(p5221=3.0)
     assert list(memory.iterdir()) == []
 
 
@@ -99,12 +99,12 @@ def test_after_a_crash_of_the_service_the_newer_zero_points_count(
     """Ein Nullpunkt, der mit dem Service verschwindet, fährt das nächste Teil daneben (B-29)."""
     file = ParameterFile(stored, memory)
     file.path.parent.mkdir()
-    file.path.write_text("5221\t7.0\n", encoding="utf-8")
+    file.path.write_text(_parameters(p5221=7.0), encoding="utf-8")
 
     file.open(link)
 
-    assert (link / NAME).read_text("utf-8") == "5221\t7.0\n"
-    assert stored.read_text("utf-8") == "5221\t7.0\n"
+    assert (link / NAME).read_text("utf-8") == _parameters(p5221=7.0)
+    assert stored.read_text("utf-8") == _parameters(p5221=7.0)
     file.close()
 
 
@@ -119,13 +119,13 @@ def test_a_disk_that_is_full_loses_nothing(
             raise OSError(28, "No space left on device")
 
         patch.setattr("core.parameter_file.os.fsync", full)
-        _linuxcnc_saves(link, "5221\t4.0\n")
+        _linuxcnc_saves(link, _parameters(p5221=4.0))
         file.close()
-        assert stored.read_text("utf-8") == "5221\t1.0\n"
+        assert stored.read_text("utf-8") == _parameters(p5221=1.0)
 
     again = ParameterFile(stored, memory)
     again.open(link)
-    assert stored.read_text("utf-8") == "5221\t4.0\n"
+    assert stored.read_text("utf-8") == _parameters(p5221=4.0)
     again.close()
 
 
@@ -146,7 +146,7 @@ def test_without_a_place_in_memory_the_disk_has_to_do(
     assert (link / NAME).samefile(stored)
     assert "bleiben auf der Platte" in caplog.text
     file.close()
-    assert stored.read_text("utf-8") == "5221\t1.0\n"
+    assert stored.read_text("utf-8") == _parameters(p5221=1.0)
 
 
 def test_the_first_start_ever_has_no_file_yet(memory: Path, tmp_path: Path, link: Path) -> None:
@@ -155,10 +155,10 @@ def test_the_first_start_ever_has_no_file_yet(memory: Path, tmp_path: Path, link
     file.open(link)
     assert not (link / NAME).exists()
 
-    _linuxcnc_saves(link, "5221\t5.0\n")
+    _linuxcnc_saves(link, _parameters(p5221=5.0))
     file.close()
 
-    assert stored.read_text("utf-8") == "5221\t5.0\n"
+    assert stored.read_text("utf-8") == _parameters(p5221=5.0)
 
 
 def test_two_machines_do_not_share_their_zero_points(memory: Path, tmp_path: Path) -> None:
@@ -243,6 +243,31 @@ def test_changes_are_noticed_even_when_nobody_asks(memory: Path, stored: Path, l
     assert _soon(lambda: file.version == version + 1)
     assert file.origin_changed_at("g59.3") is not None
     file.close()
+
+
+@pytest.mark.parametrize("what_fitted", ["", "5161\t0.000000\n5221\t9.0"])
+def test_a_file_that_did_not_fit_into_memory_is_never_believed(
+    memory: Path, stored: Path, link: Path, what_fitted: str
+) -> None:
+    """# SAFETY: LinuxCNC bemerkt das nicht. Geprüft wurde mit Nullpunkt 0, gefahren mit dem
+    wirklichen (B-85)."""
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    version = file.version
+
+    _linuxcnc_saves(link, what_fitted)
+
+    with pytest.raises(ParametersLostError, match="Arbeitsspeicher"):
+        file.read()
+    file.close()
+    assert stored.read_text("utf-8") == _parameters(p5221=1.0)
+    assert file.version == version
+
+    # Auch nach einem Absturz zählt dann, was auf der Platte steht.
+    again = ParameterFile(stored, memory)
+    again.open(link)
+    assert again.read() == _parameters(p5221=1.0).encode()
+    again.close()
 
 
 def test_the_content_is_readable_before_and_after_linuxcnc_runs(

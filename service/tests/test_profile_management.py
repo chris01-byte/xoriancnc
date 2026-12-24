@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import get_args
@@ -73,6 +75,34 @@ def test_a_profile_cannot_change_while_the_control_switches_to_it(
     manager.put("anderes", text)
     activator.activating = None
     manager.put("neu", text)
+
+
+def test_nothing_is_activated_while_a_draft_is_being_written(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Gespeichert wird im Thread. Dazwischen darf keine Aktivierung beginnen."""
+    manager = _manager(repository_root, tmp_path, _Activator())
+    text = manager.read("sim")
+    writing, finish = threading.Event(), threading.Event()
+    fsync = os.fsync
+
+    def slow(descriptor: int) -> None:
+        writing.set()
+        assert finish.wait(5.0)
+        fsync(descriptor)
+
+    monkeypatch.setattr("core.profile_manager.os.fsync", slow)
+    saving = threading.Thread(target=manager.put, args=("neu", text))
+    saving.start()
+    assert writing.wait(5.0)
+
+    with pytest.raises(ProfileStoreError) as raised:
+        manager.activate("sim")
+
+    finish.set()
+    saving.join()
+    assert raised.value.reason == "busy"
+    assert manager.activate("sim").status == "accepted"
 
 
 @pytest.mark.parametrize("activity", get_args(Activity))

@@ -109,8 +109,8 @@ class Rig:
         self.accept("program.set_single_block", enabled=False)
         self.accept("override.set", target="feed", value=100.0)
         # Nicht genau an die Grenze: Durch Rundung läge der Start dann knapp dahinter. Ein Test kann
-        # G91 hinterlassen, und damit erlaubt LinuxCNC kein G53.
-        self.move("G90 G53 G0 X5 Y5 Z-5")
+        # Zoll hinterlassen oder G91, und damit erlaubt LinuxCNC kein G53.
+        self.move("G21 G90 G53 G0 X5 Y5 Z-5")
         self.runtime.drain_events()
 
     def tidy_up(self) -> None:

@@ -53,7 +53,8 @@ class Offsets:
             # lässt es ihn trotzdem neu setzen. G40 muss davor gelten.
             f"G40 {system} G10 L2 P{self.system}",
             f"G21 {length if any(self.tool) else 'G49'}",
-            "G92.3" if any(self.g92) else "G92.2",
+            # Ohne M48 blieben die Overrides nach einem abgebrochenen Programm mit M49 wirkungslos.
+            f"{'G92.3' if any(self.g92) else 'G92.2'} M48",
         ]
         if _INCHES in stat.gcodes:
             lines.append("G20")
