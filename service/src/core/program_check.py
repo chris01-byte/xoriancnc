@@ -31,9 +31,11 @@ FindingCode = Literal[
     "tapping",
     "unset_parameter",
     "preview_failed",
+    "corners_rounded",
 ]
+FindingSeverity = Literal["block", "confirm", "note"]
 
-# Diese Befunde darf der Bediener bestätigen, alle anderen sperren den Start.
+# Diese Befunde kann der Bediener bestätigen, die nächsten sind Hinweise. Alle anderen sperren.
 _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
     {
         "tool_length_zero",
@@ -46,6 +48,8 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "preview_failed",
     }
 )
+_ONLY_TO_READ: Final[frozenset[FindingCode]] = frozenset({"corners_rounded"})
+_ORDER: Final[tuple[FindingSeverity, ...]] = ("block", "confirm", "note")
 # Damit steht nicht fest, wohin die Achsen wirklich fahren.
 _RANGE_UNKNOWN: Final[frozenset[FindingCode]] = frozenset(
     {"tool_table_changed", "probing", "tapping", "unset_parameter", "preview_failed"}
@@ -121,9 +125,16 @@ class Finding:
     line: int | None = None
 
     @property
+    def severity(self) -> FindingSeverity:
+        """Nenne, was er für den Start bedeutet."""
+        if self.code in _TO_CONFIRM:
+            return "confirm"
+        return "note" if self.code in _ONLY_TO_READ else "block"
+
+    @property
     def blocks(self) -> bool:
         """Melde, ob er den Start sperrt."""
-        return self.code not in _TO_CONFIRM
+        return self.severity == "block"
 
     @property
     def text(self) -> str:
@@ -134,7 +145,7 @@ class Finding:
         """Liefere die Form aus ``program.schema.json``."""
         return {
             "code": self.code,
-            "severity": "block" if self.blocks else "confirm",
+            "severity": self.severity,
             "message": self.message,
             "line": self.line,
         }
@@ -187,7 +198,7 @@ class ProgramCheck:
             (
                 finding
                 for finding in self.findings
-                if not finding.blocks and finding.code not in confirmed
+                if finding.severity == "confirm" and finding.code not in confirmed
             ),
             None,
         )
@@ -236,7 +247,7 @@ def find_problems(
     wcs: str,
     last_wcs: str | None,
 ) -> tuple[Finding, ...]:
-    """Prüfe eine Vorschau vom jetzigen Stand aus. Sperrende Befunde kommen zuerst."""
+    """Prüfe eine Vorschau vom jetzigen Stand aus. Sperrende Befunde zuerst, Hinweise zuletzt."""
     findings: list[Finding] = []
     if unsafe is not None:
         line, reason = unsafe
@@ -279,6 +290,16 @@ def find_problems(
             )
         if preview.unset_parameter is not None:
             findings.append(_unset(preview.unset_parameter))
+        if preview.rounding_line is not None:
+            findings.append(
+                Finding(
+                    "corners_rounded",
+                    "Ab hier gilt keine Bahntoleranz (G64 ohne P). LinuxCNC rundet Ecken dann "
+                    "umso weiter, je schneller es fährt, auch um mehr als 1 mm. Die Vorschau zeigt "
+                    "sie scharf. Genau fährt es mit G64 P0.05.",
+                    preview.rounding_line,
+                )
+            )
     if last_wcs is not None and last_wcs != wcs:
         findings.append(
             Finding(
@@ -287,7 +308,7 @@ def find_problems(
                 "Ende jedes Programms auf G54 zurück.",
             )
         )
-    return tuple(sorted(findings, key=lambda finding: not finding.blocks))
+    return tuple(sorted(findings, key=lambda finding: _ORDER.index(finding.severity)))
 
 
 def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:

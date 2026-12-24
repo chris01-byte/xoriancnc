@@ -210,7 +210,7 @@ class FakeGcode:
             self._place = target
         elif words.get("M", "").startswith("1") and len(words["M"]) == 3:
             canon.user_defined_function(int(words["M"]) - 100, 0.0, 0.0)
-        elif code not in {None, "10", "90"}:
+        elif code not in {None, "10", "61", "64", "90"}:
             self._error = "Unknown g code used"
             return False
         return True

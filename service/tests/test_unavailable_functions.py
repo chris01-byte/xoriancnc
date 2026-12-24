@@ -8,7 +8,6 @@ from typing import get_args
 
 import pytest
 
-from api.schemas import ApiSchemaValidator
 from config.profile import MachineProfile, load_profile
 from core.state_machine import UNAVAILABLE_FUNCTIONS, Activity
 from tests.fakes import (
@@ -17,6 +16,7 @@ from tests.fakes import (
     execute,
     start_program,
     stored_programs,
+    validate_snapshot,
 )
 
 LOCKED_COMMANDS: list[tuple[str, dict[str, object]]] = [
@@ -77,7 +77,4 @@ def test_the_status_names_the_locked_functions(profile: MachineProfile) -> None:
     snapshot = command_service(FakeMachineControl(), profile).snapshot()
 
     assert snapshot["unavailable_functions"] == ["dry_run", "probe"] == list(UNAVAILABLE_FUNCTIONS)
-    access = {"role": "operator", "lan_enabled": False}
-    ApiSchemaValidator().validate_status(
-        {"v": 1, "type": "status", "seq": 0, "full": True, "data": {**snapshot, "access": access}}
-    )
+    validate_snapshot(snapshot)

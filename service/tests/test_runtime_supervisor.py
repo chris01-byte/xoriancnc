@@ -13,15 +13,24 @@ from aiohttp import ClientSession
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
-from core.commands import MachineCommandService
 from core.operation_log import LOGGER_NAME
 from core.preview.service import PreviewService
 from core.profile_manager import ProfileManager, ProfileStore
 from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime
-from tests.fakes import process_event
+from core.tool_table import ToolTableStore
+from tests.fakes import process_event, validate_snapshot
 from tests.hal import fake_linuxcnc
 from xoriand.app import RuntimeSupervisor
+
+_TOOL = {
+    "tool": 1,
+    "pocket": 1,
+    "type": "drill",
+    "length_mm": 50.0,
+    "diameter_mm": 3.0,
+    "comment": "",
+}
 
 
 class Plant:
@@ -29,6 +38,7 @@ class Plant:
 
     def __init__(self, repository_root: Path, directory: Path) -> None:
         self.fake = directory / "fake"
+        self.runtime = directory / "runtime"
         validator = ApiSchemaValidator()
         self.store = ProfileStore(directory / "profiles")
         self.store.initialize(repository_root / "profiles" / "sim.toml")
@@ -77,13 +87,9 @@ class Plant:
 
     async def until(self, condition: Callable[[dict], bool], seconds: float = 5.0) -> dict:
         """Warte auf einen Status. Jeder unterwegs muss den Vertrag erfüllen."""
-        validator = ApiSchemaValidator()
         for _ in range(int(seconds / 0.01)):
             status = self.status()
-            document = {**status, "access": {"role": "operator", "lan_enabled": False}}
-            validator.validate_status(
-                {"v": 1, "type": "status", "seq": 0, "full": True, "data": document}
-            )
+            validate_snapshot(status)
             if condition(status):
                 return status
             await asyncio.sleep(0.01)
@@ -308,37 +314,20 @@ def test_nobody_keeps_the_tool_table_of_the_previous_profile(run) -> None:  # ty
     async def scenario(plant: Plant) -> None:
         plant.add_profile("neu")
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
-        assert plant.event_names == []
+        # Beide Tabellen sind die erste ihres Profils. Ihre Nummer allein verriete nichts.
+        plant.supervisor._session.commands._required_tool_table_store().replace([_TOOL])
+        ToolTableStore(plant.runtime / "neu").replace([{**_TOOL, "tool": 2}])
+        before = plant.status()
 
         fake_linuxcnc.play(plant.fake, "wait 0.2\nready\nserve")
         plant.manager.activate("neu")
-        await plant.until(lambda _status: plant.event_names == ["tool_table_changed"], 0.15)
+        await plant.until(
+            lambda status: status["tool_table_checksum"] != before["tool_table_checksum"], 0.15
+        )
         assert plant.supervisor.activating == "neu"
 
         await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
         assert plant.supervisor.activating is None
-
-    run(scenario)
-
-
-def test_a_lost_announcement_does_not_stop_the_switch(run, monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    """Sonst liefe das alte LinuxCNC unbeachtet weiter, und nichts ginge mehr."""
-
-    async def scenario(plant: Plant) -> None:
-        plant.add_profile("neu")
-        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
-
-        def fail(_self: MachineCommandService) -> None:
-            raise OSError("Werkzeugtabelle nicht lesbar")
-
-        monkeypatch.setattr(MachineCommandService, "announce_tool_table", fail)
-        plant.manager.activate("neu")
-
-        status = await plant.until(
-            lambda status: status["profile_activation"]["state"] != "starting"
-        )
-        assert status["profile_activation"]["state"] == "ready"
-        assert status["link"]["linuxcnc"] == "connected"
 
     run(scenario)
 

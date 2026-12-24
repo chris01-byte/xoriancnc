@@ -14,15 +14,15 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
 from typing import Protocol, cast
 
 from config.profile import MachineProfile
 from core.configuration import LIMIT_MARGIN_MM
 from core.errors import CommandRejectedError
+from core.events import Sender, new_event, timestamp
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
 from core.operation_log import FaultLog
 from core.parameter_file import ParametersLostError
@@ -42,6 +42,7 @@ from core.state_machine import (
     check_command,
     check_control,
 )
+from core.status_fields import add_field
 from core.tool_data import ToolData, ToolsInUse, tool_documents
 from core.tool_table import (
     StagedToolTable,
@@ -113,13 +114,23 @@ class MachineControl(ProgramMachine, Protocol):
 
 @dataclass(frozen=True)
 class _PendingToolChange:
-    """Offenes Ereignis zu genau einer Anforderung von LinuxCNC."""
+    """Offene Bestätigung zu genau einer Anforderung von LinuxCNC."""
 
-    event_id: str
     request: int
     number: int
     tool: ToolDefinition | None
     """``None`` bei T0: Die Spindel soll leer werden."""
+    event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    since: str = field(default_factory=timestamp)
+
+    def as_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``status.schema.json``."""
+        return {
+            "event_id": self.event_id,
+            "kind": "tool_change",
+            "tool": self.tool.as_document() if self.tool else {"tool": self.number},
+            "since": self.since,
+        }
 
 
 class _InvalidCommandParametersError(ValueError):
@@ -287,7 +298,6 @@ class MachineCommandService:
                     await asyncio.to_thread(staged.discard)
             except ToolTableError as error:
                 raise CommandRejectedError("internal_error", str(error)) from error
-        self._events.append(_tool_table_changed_event(candidate.revision))
         return candidate.as_document()
 
     async def _put_tools_in_force(
@@ -317,7 +327,7 @@ class MachineCommandService:
                 "LinuxCNC rechnet mit einer anderen Werkzeugtabelle als angezeigt. "
                 "Bitte die Werkzeugtabelle noch einmal speichern."
             )
-            self._events.append(_event("error", "error", message))
+            self._events.append(new_event("message", "error", message))
 
     async def _load_tools(self, tools: Sequence[ToolData], sent_at: float | None) -> None:
         await self._send("tool.table.update", {"tools": tool_documents(tools)}, sent_at)
@@ -360,15 +370,6 @@ class MachineCommandService:
         self._events.clear()
         return events
 
-    def announce_tool_table(self) -> None:
-        """Lass alle Clients die Werkzeugtabelle neu laden, etwa nach einem Profilwechsel."""
-        self._events.append(_tool_table_changed_event(self._tool_table_snapshot().revision))
-
-    def pending_events(self) -> list[dict[str, object]]:
-        """Gib aktuell quittierbare Ereignisse für neu verbundene Clients zurück."""
-        pending = self._pending_tool_change
-        return [_tool_change_event(pending)] if pending is not None else []
-
     def _translate(self, event: Mapping[str, object]) -> list[dict[str, object]]:
         """Übersetze eine Meldung des Maschinenprozesses in die Ereignisse des API-Vertrags."""
         name, message = str(event["name"]), str(event["message"])
@@ -377,17 +378,18 @@ class MachineCommandService:
             self._running_program = None
             ended = dict(cast(Mapping[str, object], event["data"]))
             ended["total_lines"] = self._total_lines(str(ended["program"]))
-            return [_event("program_ended", severity, message, ended)]
+            return [new_event("program_ended", severity, message, ended)]
         if name == "control_failed":
-            events = [_event("control_failed", severity, message)]
+            events = [new_event("control_failed", severity, message)]
             if self._running_program is not None:
                 # Der Maschinenprozess kam selbst nicht mehr dazu.
                 events.insert(0, self._interrupted_program(self._running_program))
                 self._running_program = None
             return events
         if name == "deadman_stop":
-            return [_event(name, severity, message)]
-        return [_event(severity, severity, message)]
+            return [new_event(name, severity, message)]
+        sender: Sender = "linuxcnc" if name == "linuxcnc_message" else "service"
+        return [new_event("message", severity, message, sender=sender)]
 
     def _interrupted_program(self, name: str) -> dict[str, object]:
         message = f"Programm „{name}“ wurde durch einen Ausfall beendet. Das Teil ist nicht fertig."
@@ -397,7 +399,7 @@ class MachineCommandService:
             "line": None,
             "total_lines": self._total_lines(name),
         }
-        return _event("program_ended", "error", message, data)
+        return new_event("program_ended", "error", message, data)
 
     def _total_lines(self, name: str) -> int:
         loaded = self.programs.copy
@@ -414,7 +416,7 @@ class MachineCommandService:
             self._running_program = loaded.name
 
     def _observe_tool_change(self) -> None:
-        """Mache aus jeder Anforderung von LinuxCNC genau ein quittierbares Ereignis."""
+        """Mache aus jeder Anforderung von LinuxCNC genau eine offene Bestätigung."""
         requested = self._control.tool_change
         if requested is None:
             self._pending_tool_change = None
@@ -434,24 +436,46 @@ class MachineCommandService:
             # SAFETY: A program must not remain stuck at a tool that nobody can confirm.
             self._refused_tool_request = request
             self._control.request("program.stop", {"outcome": "failed"})
-            self._events.append(_event("error", "error", f"{problem} Das Programm endet hier."))
+            text = f"{problem} Das Programm endet hier."
+            self._events.append(new_event("message", "error", text))
             return
-        self._pending_tool_change = _PendingToolChange(uuid.uuid4().hex, request, number, tool)
-        self._events.append(_tool_change_event(self._pending_tool_change))
+        self._pending_tool_change = _PendingToolChange(request, number, tool)
+        # Bestätigt wird, was im Status steht. Das hier ist nur für Liste und Protokoll.
+        what = f"Werkzeug T{number}" if number else "eine leere Spindel"
+        self._events.append(new_event("message", "info", f"LinuxCNC wartet auf {what}."))
+
+    def _pending(self) -> list[dict[str, object]]:
+        """Nenne, worauf die Maschine wartet, bis jemand bestätigt."""
+        pending, requested = self._pending_tool_change, self._control.tool_change
+        if pending is None or requested is None or requested["request"] != pending.request:
+            return []
+        return [pending.as_document()]
+
+    def _tool_table_checksum(self) -> str | None:
+        return None if self._tool_table_store is None else self._tool_table_snapshot().checksum
 
     # ---- Status ------------------------------------------------------------------------------
 
     def snapshot(self) -> dict[str, object]:
-        """Ergänze den Status der Steuerung um alles, was nur der Service weiß."""
+        """Ergänze den Status der Steuerung um alles, was nur der Service weiß.
+
+        Was sich nicht lesen lässt, fehlt.
+        """
         snapshot = dict(self._control.snapshot())
-        program = cast(Mapping[str, object], snapshot["program"])
-        snapshot["program"] = self.programs.status(
-            program,
-            cast(Mapping[str, float], snapshot["overrides"]),
-            held=snapshot["activity"] == "program_paused" or bool(program["single_block"]),
-        )
-        snapshot["preview_revision"] = self.programs.preview_revision
-        snapshot["unavailable_functions"] = list(UNAVAILABLE_FUNCTIONS)
+        program = cast(Mapping[str, object], snapshot.get("program"))
+        fields: Mapping[str, Callable[[], object]] = {
+            "program": lambda: self.programs.status(
+                program,
+                cast(Mapping[str, float], snapshot["overrides"]),
+                held=snapshot["activity"] == "program_paused" or bool(program["single_block"]),
+            ),
+            "preview_revision": lambda: self.programs.preview_revision,
+            "pending": self._pending,
+            "tool_table_checksum": self._tool_table_checksum,
+            "unavailable_functions": lambda: list(UNAVAILABLE_FUNCTIONS),
+        }
+        for name, read in fields.items():
+            add_field(snapshot, name, read, self._faults)
         # Von einer Aktivierung weiß nur die Aufsicht über die Steuerung. Sie trägt sie ein.
         snapshot["profile_activation"] = None
         return snapshot
@@ -591,54 +615,6 @@ def _event_id(params: Mapping[str, object]) -> str:
 
 def _is_program_name(value: object) -> bool:
     return isinstance(value, str) and _PROGRAM_NAME_PATTERN.fullmatch(value) is not None
-
-
-def _event(
-    name: str,
-    severity: str,
-    message: str,
-    data: Mapping[str, object] | None = None,
-    *,
-    event_id: str | None = None,
-    requires_ack: bool = False,
-) -> dict[str, object]:
-    """Erzeuge ein Ereignis nach ``event.schema.json``."""
-    event: dict[str, object] = {
-        "v": 1,
-        "type": "event",
-        "event_id": event_id or uuid.uuid4().hex,
-        "name": name,
-        "severity": severity,
-        "message": message,
-        "requires_ack": requires_ack,
-        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-    }
-    if data is not None:
-        event["data"] = dict(data)
-    return event
-
-
-def _tool_change_event(pending: _PendingToolChange) -> dict[str, object]:
-    """Erzeuge das schema-definierte, quittierbare M6-Ereignis."""
-    what = f"Werkzeug T{pending.number} einsetzen" if pending.tool else "Spindel leeren"
-    return _event(
-        "tool_change_request",
-        "info",
-        f"{what} und Werkzeugwechsel quittieren.",
-        pending.tool.as_document() if pending.tool else {"tool": pending.number},
-        event_id=pending.event_id,
-        requires_ack=True,
-    )
-
-
-def _tool_table_changed_event(revision: int) -> dict[str, object]:
-    """Melde einen neuen Tabellenschnappschuss an alle verbundenen Clients."""
-    return _event(
-        "tool_table_changed",
-        "info",
-        "Die Werkzeugtabelle wurde aktualisiert.",
-        {"revision": revision},
-    )
 
 
 def _command_id(command: Mapping[str, object]) -> str:

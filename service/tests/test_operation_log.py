@@ -13,6 +13,7 @@ from jsonschema.exceptions import ValidationError
 
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from core.operation_log import (
+    FaultLog,
     OperationLog,
     _MonthlyFileHandler,
     current_month,
@@ -70,6 +71,24 @@ def test_an_unexpected_error_keeps_its_trace(log: OperationLog) -> None:
     assert "ValueError: Zahl fehlt" in str(own["data"])
     assert from_library["data"] == {"source": "aiohttp.server"}
     ApiSchemaValidator().validate_log(_document(log, [from_library, own]))
+
+
+def test_a_lasting_fault_with_ever_new_text_does_not_fill_the_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Die Prüfung gegen den Vertrag nennt den falschen Wert, und der ist jedes Mal ein anderer."""
+    now = 1000.0
+    monkeypatch.setattr("core.operation_log.time.monotonic", lambda: now)
+    faults = FaultLog(logging.getLogger("test"))
+
+    for tick in range(600):  # eine Minute mit zehn Takten je Sekunde
+        faults.report("Statusfeld", ValueError(f"X = {tick}"))
+        faults.report("anderswo", ValueError("immer dasselbe"))
+        now += 0.1
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert 5 <= messages.count("Statusfeld") <= 7
+    assert messages.count("anderswo") == 1
 
 
 def test_reads_only_the_newest_entries_of_a_large_file(tmp_path: Path) -> None:

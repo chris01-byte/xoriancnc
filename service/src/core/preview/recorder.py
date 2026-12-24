@@ -206,6 +206,9 @@ class Recorder:
         """Nach diesem Satz fragt LinuxCNC die Maschine, wo sie steht."""
         self._cuts_corners = False
         """``G64`` ohne ``P``: LinuxCNC rundet jede Ecke, so weit es will. Am Anfang gilt eines."""
+        self._cuts_corners_since = 0
+        self._rounding_line: int | None = None
+        """Dasselbe, aber erst wenn sich danach etwas bewegt hat."""
         self._straightens_below_mm = self._restored_mm = text.coarsest_restored_mm
         """``G64 P``: Bögen, die nicht weiter von einer Geraden abweichen, ersetzt es dadurch."""
         self._arc_before: tuple[int, Vector] | None = None
@@ -274,6 +277,7 @@ class Recorder:
             wrong_lengths=tuple(self._wrong_lengths.values()),
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
+            rounding_line=self._rounding_line,
             unsupported=self.unsupported,
             tool_table_line=self._tool_table_line,
             seconds=Seconds(
@@ -461,6 +465,7 @@ class Recorder:
         if block.has("g", 61.0, 61.1, 64.0):
             blends = block.has("g", 64.0)
             self._cuts_corners = blends and (not block.has("p") or block.number("p") == 0)
+            self._cuts_corners_since = self.line
             tolerance = block.straightens_below * self._unit_mm(block)
             self._straightens_below_mm = max(tolerance, self._restored_mm)
 
@@ -843,6 +848,8 @@ class Recorder:
             corner = "exact"
         else:
             corner = "free" if self._cuts_corners else "tolerance"
+            if self._cuts_corners and self._rounding_line is None:
+                self._rounding_line = self._cuts_corners_since
         by_the_turn = state.feed_mode == _FEED_PER_REVOLUTION
         for item in self._untimed:
             if item is None:

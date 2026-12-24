@@ -26,6 +26,7 @@ from core.program_check import Finding, Origin, ProgramCheck, find_problems, sec
 
 INSIDE = (Extent(0.0, 400.0), Extent(10.0, 20.0), Extent(-120.0, 0.0))
 """Verfahrweg im Simulatorprofil: X 0 bis 400, Y 0 bis 300, Z -120 bis 0."""
+UNSET = ParameterUse("#100", 3)
 
 
 @pytest.fixture
@@ -284,6 +285,24 @@ def test_a_value_from_elsewhere_must_be_confirmed(
     assert ("Wert 0" in finding.message) == ("Messwert" not in words)
 
 
+def test_rounded_corners_are_only_a_note(profile: MachineProfile) -> None:
+    """Viele Programme schreiben G64 ohne P. Eine Bestätigung, die immer kommt, liest niemand."""
+    preview = Summary(
+        (Extent(-900.0, 10.0, 4), INSIDE[1], INSIDE[2]), rounding_line=2, unset_parameter=UNSET
+    )
+    findings = _find(profile, preview)
+    origin = Origin("g54", dict.fromkeys("xyz", 0.0), 0.0, False, None)
+
+    assert [(finding.code, finding.as_document()["severity"]) for finding in findings] == [
+        ("travel_exceeded", "block"),
+        ("unset_parameter", "confirm"),
+        ("corners_rounded", "note"),
+    ]
+    assert (findings[-1].line, findings[-1].blocks) == (2, False)
+    check = ProgramCheck("part.ngc", 1, findings[-1:], origin, profile.axes, INSIDE)
+    assert (check.blocking, check.unconfirmed(())) == (None, None)
+
+
 def test_missing_tools_block_the_start_even_without_a_preview(profile: MachineProfile) -> None:
     """Sonst ließe sich ein Programm bestätigen und starten, dem sicher ein Werkzeug fehlt."""
     error = PreviewError("Zu groß.", reason="preview_limit", missing_tools=(UsedTool(12, 4),))
@@ -300,6 +319,7 @@ def test_missing_tools_block_the_start_even_without_a_preview(profile: MachinePr
     ("preview", "known"),
     [
         (Summary(INSIDE), True),
+        (Summary(INSIDE, rounding_line=1), True),
         (Summary(INSIDE, tapping_line=1), False),
         (Summary(INSIDE, probing_line=1), False),
         (Summary(INSIDE, tool_table_line=1), False),

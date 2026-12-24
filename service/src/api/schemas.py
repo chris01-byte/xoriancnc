@@ -35,6 +35,17 @@ class ApiSchemaValidator:
         """Validiere eine Service-zu-UI-Statusnachricht."""
         self._validate(document, "status.schema.json")
 
+    @property
+    def status_fields(self) -> tuple[str, ...]:
+        """Nenne die Felder des Status, die für jede Verbindung gleich sind."""
+        definitions = _read_schema(_CONTRACTS_DIRECTORY / "status.schema.json")["$defs"]
+        names = definitions["status_data"]["properties"]
+        return tuple(name for name in names if name not in {"invalid", "access"})
+
+    def validate_status_field(self, name: str, value: object) -> None:
+        """Validiere ein einzelnes Feld des Status."""
+        self._validate_definition(value, "status.schema.json", f"status_data/properties/{name}")
+
     def validate_command_request(self, document: object) -> None:
         """Validiere ein UI-zu-Service-Kommando gegen genau die Anfrageform."""
         self._validate_definition(document, "command.schema.json", "request")
@@ -42,6 +53,10 @@ class ApiSchemaValidator:
     def validate_command_response(self, document: object) -> None:
         """Validiere eine Service-zu-UI-Kommandoantwort gegen genau die Antwortform."""
         self._validate_definition(document, "command.schema.json", "response")
+
+    def validate_access(self, document: object) -> None:
+        """Validiere irgendeine Nachricht der LAN-Anmeldung."""
+        self._validate(document, "access.schema.json")
 
     def validate_access_request(self, document: object) -> None:
         """Validiere eine LAN-Anmeldung vor jeder Status- oder Kommandofreigabe."""

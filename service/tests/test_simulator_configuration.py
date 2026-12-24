@@ -349,7 +349,8 @@ def test_simulator_diagnostics_marks_io_as_simulation(
     profile = load_profile(repository_root / "profiles/sim.toml")
     runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
 
-    io, link = runtime._diagnostic_snapshot({"machine_state": "on", "spindle": {"direction": "cw"}})
+    io = runtime._read_io({"machine_state": "on", "spindle": {"direction": "cw"}})
+    link = runtime._links("idle", connected=True, io_read=True)
 
     assert io["estop_feedback"] is True
     assert io["spindle_enable"] is True

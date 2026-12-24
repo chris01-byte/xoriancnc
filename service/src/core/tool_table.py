@@ -10,6 +10,7 @@ weiß die JSON-Datei nicht, was ``G10 L1`` dort geändert hat.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -17,6 +18,7 @@ import os
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Final, Literal, cast
 
@@ -115,6 +117,12 @@ class ToolTableSnapshot:
     def as_document(self) -> dict[str, object]:
         """Liefere das vollständig schema-valide API-Dokument."""
         return {"revision": self.revision, "tools": [tool.as_document() for tool in self.tools]}
+
+    @cached_property
+    def checksum(self) -> str:
+        """Kennzeichne den Inhalt. Die Revision genügt nicht: Jedes Profil zählt für sich."""
+        tools = json.dumps([tool.as_document() for tool in self.tools], sort_keys=True)
+        return hashlib.sha256(tools.encode("utf-8")).hexdigest()
 
     def by_tool(self, tool_number: int) -> ToolDefinition | None:
         """Suche eine Werkzeugnummer im gespeicherten Schnappschuss."""

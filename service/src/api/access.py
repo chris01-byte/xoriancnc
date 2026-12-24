@@ -69,7 +69,7 @@ class LanAccessPolicy:
 
     def initial_role(self, peer: str | None, token: str | None = None) -> AccessRole | None:
         """Liefere localhost sofort Bedienrecht, sonst nur ein gültiges Token."""
-        if self._config is None or _is_loopback(peer):
+        if self._config is None or is_loopback(peer):
             return "operator"
         if token is None:
             return None
@@ -85,7 +85,7 @@ class LanAccessPolicy:
     async def authenticate(self, peer: str | None, role: AccessRole, pin: str) -> AccessResult:
         """Prüfe eine PIN und bremse jeden Fehlversuch pro Gegenstelle."""
         config = self._config
-        if config is None or _is_loopback(peer):
+        if config is None or is_loopback(peer):
             token = self._token_factory()
             self._tokens[token] = ("operator", self._monotonic() + 8 * 60 * 60)
             return AccessResult(True, "operator", token)
@@ -110,7 +110,7 @@ class LanAccessPolicy:
 
 def load_lan_access_config(bind_address: str, path: Path) -> LanAccessConfig | None:
     """Lade den Hash nur dann, wenn das Profil den Service ins LAN öffnet."""
-    if _is_loopback(bind_address):
+    if is_loopback(bind_address):
         return None
     try:
         file_status = path.lstat()
@@ -172,7 +172,7 @@ def _valid_pin_hash(value: str) -> bool:
     return (n, r, p) == (16_384, 8, 1) and len(salt) == 16 and len(digest) == 32
 
 
-def _is_loopback(peer: str | None) -> bool:
+def is_loopback(peer: str | None) -> bool:
     if peer is None:
         return False
     try:

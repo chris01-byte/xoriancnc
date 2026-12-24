@@ -388,14 +388,24 @@ def test_a_corner_is_as_sharp_as_the_preview_shows(
     workplace: Workplace, observer: Observer
 ) -> None:
     """Ohne eigene Angabe rundete LinuxCNC jede Ecke, so weit es wollte, hier um 1,5 mm (B-91)."""
-    workplace.run_to_the_end("G0 X20 Y20\nG1 X60 F3000\nG1 Y60\nM2\n")
+    workplace.run_to_the_end(_CORNER)
 
-    time.sleep(0.05)
-    x, y = POSITIONS[:2]
-    nearest = min(
-        math.hypot(sample.pins[x] - 60.0, sample.pins[y] - 20.0) for sample in observer.samples()
-    )
-    assert nearest < 0.06
+    assert _distance_to_the_corner(observer) < 0.06
+
+
+def test_a_program_that_rounds_its_corners_is_told_so(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """Mit eigenem ``G64`` ohne ``P`` gilt die Vorschau an Ecken nicht mehr."""
+    workplace.load(f"G64\n{_CORNER}")
+    check = workplace.check()
+
+    assert [(found["code"], found["severity"]) for found in check["findings"]] == [
+        ("corners_rounded", "note")
+    ]
+    assert workplace.start(check)["status"] == "accepted"
+    assert workplace.finish() == "finished"
+    assert _distance_to_the_corner(observer) > 1.0
 
 
 def test_the_circles_that_linuxcnc_leaves_out_are_the_ones_foretold(
@@ -456,3 +466,15 @@ def test_the_machine_stops_soon_after_leaving_the_checked_range(
     assert 60.0 < farthest < 75.0
     messages = [str(event["message"]) for event in rig.runtime.drain_events()]
     assert any("verlässt den geprüften Bereich" in message for message in messages)
+
+
+_CORNER = "G0 X20 Y20\nG1 X60 F3000\nG1 Y60\nM2\n"
+
+
+def _distance_to_the_corner(observer: Observer) -> float:
+    """Miss, wie nah die Achsen der Ecke bei X60 Y20 kamen."""
+    time.sleep(0.05)
+    x, y = POSITIONS[:2]
+    return min(
+        math.hypot(sample.pins[x] - 60.0, sample.pins[y] - 20.0) for sample in observer.samples()
+    )

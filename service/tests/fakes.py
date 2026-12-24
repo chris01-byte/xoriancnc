@@ -92,6 +92,8 @@ class FakeMachineControl:
         self.control_state: ControlState = "connected"
         self.control_failure: ControlFailure | None = None
         self.unreadable = False
+        self.unreadable_fields: set[str] = set()
+        """Felder, die im Status fehlen."""
         self.requests: list[tuple[str, Mapping[str, object]]] = []
         self.answers: dict[str, Answer | Exception] = {}
         """Womit er ein Kommando beantwortet, statt es auszuführen."""
@@ -238,7 +240,7 @@ class FakeMachineControl:
         activity = self.activity if connected else self._activity_without_control()
         power = {"estop": "estop", "off": "off"}.get(activity, "on")
         failure = self.control_failure
-        return {
+        status: dict[str, object] = {
             "activity": activity,
             "machine_state": power if connected else "off",
             "mode": "manual",
@@ -301,6 +303,7 @@ class FakeMachineControl:
                 "estop_chain": power != "estop",
             },
         }
+        return {name: value for name, value in status.items() if name not in self.unreadable_fields}
 
     # ---- Handgriffe für Tests -------------------------------------------------------------------
 
@@ -412,6 +415,8 @@ class FakeService(MachineCommandService):
     ) -> None:
         self.control = control or FakeMachineControl()
         self.closed = False
+        self.frozen_since: float | None = None
+        """Seit wann von der Maschine nichts Neues kommt."""
         super().__init__(
             self.control,
             load_profile(_SIM_PROFILE),
@@ -420,9 +425,34 @@ class FakeService(MachineCommandService):
             tools,
         )
 
+    @property
+    def measured_at(self) -> float:
+        """Im Betrieb nennt das die Aufsicht."""
+        return time.monotonic() if self.frozen_since is None else self.frozen_since
+
     async def close(self) -> None:
         """Im Betrieb beendet hier die Aufsicht die Steuerung."""
         self.closed = True
+
+
+def validate_snapshot(snapshot: Mapping[str, object]) -> None:
+    """Prüfe einen Status so, wie ihn eine neue Verbindung bekäme: vollständig und lesbar."""
+    access = {"role": "operator", "lan_enabled": False}
+    _VALIDATOR.validate_status(
+        {
+            "v": 1,
+            "type": "status",
+            "seq": 0,
+            "full": True,
+            "sent_at": 0,
+            "data": {**snapshot, "invalid": [], "access": access},
+        }
+    )
+
+
+def validate_event(event: Mapping[str, object]) -> None:
+    """Prüfe ein Ereignis. Seine Nummer bekommt es erst beim Verteilen."""
+    _VALIDATOR.validate_event({**event, "number": 1})
 
 
 def process_event(

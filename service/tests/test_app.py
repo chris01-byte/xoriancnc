@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import resource
 from pathlib import Path
 
 import pytest
 
 from api.status_stream import StatusWebSocketServer
-from xoriand.app import RuntimeSupervisor, main
+from xoriand.app import RuntimeSupervisor, _allow_open_files, main
 
 
 def test_a_busy_port_ends_the_service_before_linuxcnc_starts(
@@ -36,3 +37,26 @@ def test_a_busy_port_ends_the_service_before_linuxcnc_starts(
     assert exit_code == 2
     assert started == []
     assert "address already in use" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("limits", "raised"),
+    [
+        ((1024, 524_288), (4096, 524_288)),
+        ((1024, resource.RLIM_INFINITY), (4096, resource.RLIM_INFINITY)),
+        ((1024, 2048), (2048, 2048)),
+        ((8192, 524_288), None),
+        ((resource.RLIM_INFINITY, resource.RLIM_INFINITY), None),
+    ],
+)
+def test_a_rush_of_connections_finds_enough_open_files(
+    monkeypatch: pytest.MonkeyPatch, limits: tuple[int, int], raised: tuple[int, int] | None
+) -> None:
+    """Bis der Server überzählige Verbindungen schließt, braucht jede eine Dateinummer."""
+    changes: list[tuple[int, int]] = []
+    monkeypatch.setattr(resource, "getrlimit", lambda _what: limits)
+    monkeypatch.setattr(resource, "setrlimit", lambda _what, new: changes.append(new))
+
+    _allow_open_files(4096)
+
+    assert changes == ([] if raised is None else [raised])

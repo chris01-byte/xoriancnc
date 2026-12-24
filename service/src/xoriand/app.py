@@ -5,12 +5,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import resource
 import signal
 import sys
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from api.access import LanAccessError, LanAccessPolicy, load_lan_access_config
 from api.schemas import ApiSchemaValidator
@@ -33,6 +34,10 @@ from core.state_machine import ControlState, RejectionReason, check_restart
 from core.tool_table import ToolTableError, ToolTableStore
 
 _LOGGER = logging.getLogger("xoriand.supervisor")
+
+# Der Server schließt überzählige Verbindungen erst nach einem Takt. Bis dahin braucht jede eine
+# Dateinummer, und die üblichen 1024 reichten nicht.
+_OPEN_FILES = 4096
 
 
 async def run_service(
@@ -140,6 +145,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.generate_only:
             _generate_only(arguments.profile, arguments.runtime_directory)
             return 0
+        _allow_open_files(_OPEN_FILES)
         asyncio.run(
             run_service(
                 arguments.profile,
@@ -180,6 +186,14 @@ def _generate_only(profile_path: Path, runtime_directory: Path | None = None) ->
     print(f"HAL: {generated.hal_path}")
     for warning in generated.warnings:
         print(f"WARNING: {warning}")
+
+
+def _allow_open_files(count: int) -> None:
+    """Hebe die Grenze der Dateinummern an, soweit das System es erlaubt."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = count if hard == resource.RLIM_INFINITY else min(count, hard)
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
 
 
 def _default_profile_path() -> Path:
@@ -344,21 +358,12 @@ class RuntimeSupervisor:
                 str(activation["name"]), "rolled_back", cast(str | None, activation["message"])
             )
 
-    def _use_other_profile(self, session: _RuntimeSession) -> None:
-        """Zeige ab jetzt eine Sitzung mit anderem Profil. Dazu gehören andere Werkzeuge."""
-        self._session = session
-        try:
-            session.commands.announce_tool_table()
-        except Exception:
-            # Der Wechsel geht vor. Sonst liefe die alte Steuerung unbeachtet weiter.
-            _LOGGER.exception("Die Werkzeugtabelle ließ sich nicht bekannt geben.")
-
     async def _switch(
         self, name: str, candidate: _RuntimeSession, on_ready: Callable[[], object]
     ) -> None:
         """Wechsle auf den Kandidaten und bei Misserfolg zurück zum vorherigen Profil."""
         previous = self._session
-        self._use_other_profile(candidate)
+        self._session = candidate
         if await self._replace(previous, candidate):
             try:
                 # Im Thread: Es wartet auf einen Entwurf, der gerade gespeichert wird.
@@ -374,7 +379,7 @@ class RuntimeSupervisor:
             return
         failure = candidate.runtime.control_failure
         cause = failure.summary if failure is not None else "Der Start wurde abgebrochen."
-        self._use_other_profile(self._new_session(previous.profile))
+        self._session = self._new_session(previous.profile)
         recovered = await self._replace(candidate, self._session)
         self._set_activation(name, "rolled_back" if recovered else "failed", cause)
 
@@ -385,16 +390,25 @@ class RuntimeSupervisor:
 
     # ---- Was API-Server und Oberfläche sehen ---------------------------------------------------
 
+    @property
+    def measured_at(self) -> float:
+        """Nenne die Zeit, von der die Werte in ``snapshot`` sind."""
+        return self._session.runtime.measured_at
+
     def snapshot(self) -> dict[str, object]:
-        """Liefere den Status der aktuellen Sitzung, ohne Steuerung mit Platzhaltern."""
+        """Liefere den Status der aktuellen Sitzung, ohne Steuerung mit Platzhaltern.
+
+        Was sich nicht lesen lässt, fehlt.
+        """
         snapshot = self._session.commands.snapshot()
         snapshot["profile_activation"] = self._activation
         if self._in_transition:
             # Erst wenn der Vorgang ganz fertig ist, samt Aufräumen nach einem Fehlschlag, nimmt
             # die Aufsicht den nächsten Auftrag an. Bis dahin heißt der Zustand „startet".
-            link = cast(Mapping[str, object], snapshot["link"])
-            snapshot["link"] = {**link, "linuxcnc": "starting", "linuxcnc_failure": None}
             snapshot["activity"] = "starting"
+            if "link" in snapshot:
+                link = cast(Mapping[str, object], snapshot["link"])
+                snapshot["link"] = {**link, "linuxcnc": "starting", "linuxcnc_failure": None}
         return snapshot
 
     async def execute(
@@ -458,10 +472,6 @@ class RuntimeSupervisor:
                 record("state", "info", f"{name}: {before} → {value}", before=before, after=value)
         self._observed.update(observed)
 
-    def pending_events(self) -> list[dict[str, object]]:
-        """Liefere offene quittierbare Ereignisse nach einem Client-Reconnect."""
-        return self._session.commands.pending_events()
-
     def _new_session(self, profile: MachineProfile) -> _RuntimeSession:
         runtime_directory = self._runtime_directory_for(profile)
         tool_table_store = ToolTableStore(runtime_directory)
@@ -498,23 +508,26 @@ _ACTIVATION_LOG: Mapping[str, tuple[Severity, str]] = {
 
 
 def _observed_state(snapshot: Mapping[str, object]) -> dict[str, str]:
-    """Fasse zusammen, wessen Wechsel ins Protokoll gehören."""
+    """Fasse zusammen, wessen Wechsel ins Protokoll gehören. Unlesbares fehlt."""
     link = cast(Mapping[str, object], snapshot["link"])
     observed = {"Steuerung": _CONTROL_NAMES[str(link["linuxcnc"])]}
     if link["linuxcnc"] != "connected":
         return observed  # alles Übrige sind nur Platzhalter
-    release = cast(Mapping[str, object], snapshot["release"])
-    program = cast(Mapping[str, object], snapshot["program"])
-    homed = cast(Mapping[str, object], snapshot["homed"])
-    axes = "".join(axis.upper() for axis, done in homed.items() if done)
-    program_state = _PROGRAM_STATE_NAMES[str(program["state"])]
-    return {
-        **observed,
-        "Tätigkeit": _ACTIVITY_NAMES[str(snapshot["activity"])],
-        "Referenziert": axes or "keine",
-        "Freigabekette": "frei" if release["granted"] else "aus",
-        "Programm": " ".join(str(part) for part in (program["name"], program_state) if part),
+    observed |= {
+        name: text_of(snapshot[field])
+        for name, (field, text_of) in _OBSERVED_FIELDS.items()
+        if field in snapshot
     }
+    return observed
+
+
+def _homed_text(homed: Any) -> str:
+    return "".join(axis.upper() for axis, done in homed.items() if done) or "keine"
+
+
+def _program_text(program: Any) -> str:
+    state = _PROGRAM_STATE_NAMES[program["state"]]
+    return " ".join(part for part in (program["name"], state) if part)
 
 
 # Dieselben Namen wie in der Oberfläche.
@@ -542,6 +555,14 @@ _PROGRAM_STATE_NAMES = {
 }
 
 
+_OBSERVED_FIELDS: Mapping[str, tuple[str, Callable[[Any], str]]] = {
+    "Tätigkeit": ("activity", _ACTIVITY_NAMES.__getitem__),
+    "Referenziert": ("homed", _homed_text),
+    "Freigabekette": ("release", lambda release: "frei" if release["granted"] else "aus"),
+    "Programm": ("program", _program_text),
+}
+
+
 _RESTART_REJECTIONS: Mapping[RejectionReason, str] = {
     "busy": "Die Steuerung startet bereits.",
     "wrong_mode": "Die Steuerung läuft. Ein Neustart ist nur nach einem Ausfall möglich.",
@@ -556,7 +577,7 @@ def _activation_blocker(
         return "busy", "Die Steuerung startet gerade. Bitte warten, bis sie bereit ist."
     # SAFETY: Whatever the machine does while it is switched on, a program included, never loses
     # its LinuxCNC runtime.
-    if snapshot["activity"] not in {"estop", "off", "failed"}:
+    if snapshot.get("activity") not in {"estop", "off", "failed"}:
         return "wrong_mode", "Aktivierung ist nur bei ausgeschalteter Maschine zulässig."
     return None
 

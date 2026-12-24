@@ -196,7 +196,7 @@ class Operations:
         omitted = self._notes.omitted()
         if omitted:
             text = f"{omitted} weitere Meldungen des Programms ausgelassen."
-            self._event("linuxcnc_message", "info", text)
+            self._event("notes_omitted", "info", text)
         if self._run is not None:
             self._run.observe(self._driver.now, readings.commanded_position(self._driver.stat))
             if self._driver.errors:

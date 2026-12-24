@@ -11,6 +11,7 @@ from api.schemas import ApiSchemaValidator
 from core.commands import MachineCommandService
 from core.preview.service import PreviewService
 from core.program_store import ProgramStore
+from tests.fakes import validate_snapshot
 from tests.hal.rig import Rig
 
 _VALIDATOR = ApiSchemaValidator()
@@ -124,13 +125,8 @@ class Workplace:
     def program(self) -> dict[str, Any]:
         """Der Programmteil des Status, so wie ihn die Oberfläche sieht."""
         self.service.drain_events()
-        snapshot = {
-            **self.service.snapshot(),
-            "access": {"role": "operator", "lan_enabled": False},
-        }
-        _VALIDATOR.validate_status(
-            {"v": 1, "type": "status", "seq": 0, "full": True, "data": snapshot}
-        )
+        snapshot = self.service.snapshot()
+        validate_snapshot(snapshot)
         program = snapshot["program"]
         assert isinstance(program, dict)
         return program

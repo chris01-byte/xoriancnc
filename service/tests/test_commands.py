@@ -20,6 +20,8 @@ from tests.fakes import (
     start_params,
     start_program,
     stored_programs,
+    validate_event,
+    validate_snapshot,
 )
 
 JOG = {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}
@@ -352,7 +354,7 @@ def test_a_program_from_loading_to_its_end(profile: MachineProfile, tmp_path: Pa
     ]
     (event,) = service.drain_events()
 
-    ApiSchemaValidator().validate_event(event)
+    validate_event(event)
     assert (event["name"], event["severity"]) == ("program_ended", "info")
     assert event["data"] == {
         "program": "nut.ngc",
@@ -405,7 +407,7 @@ def test_a_failure_during_a_program_ends_it_as_well(
     assert [event["name"] for event in events] == ["program_ended", "control_failed"]
     assert events[0]["data"]["outcome"] == "failed"  # type: ignore[index]
     for event in events:
-        ApiSchemaValidator().validate_event(event)
+        validate_event(event)
     assert service.drain_events() == []
 
 
@@ -432,24 +434,25 @@ def test_a_failure_with_an_announced_end_is_not_reported_twice(
 @pytest.mark.parametrize(
     ("name", "severity", "expected"),
     [
-        ("linuxcnc_message", "info", ("info", "info")),
-        ("linuxcnc_message", "error", ("error", "error")),
-        ("sequence_failed", "error", ("error", "error")),
-        ("release_lost", "error", ("error", "error")),
-        ("deadman_stop", "warning", ("deadman_stop", "warning")),
-        ("control_failed", "error", ("control_failed", "error")),
+        ("linuxcnc_message", "info", ("message", "info", "linuxcnc")),
+        ("linuxcnc_message", "error", ("message", "error", "linuxcnc")),
+        ("notes_omitted", "info", ("message", "info", "service")),
+        ("sequence_failed", "error", ("message", "error", "service")),
+        ("release_lost", "error", ("message", "error", "service")),
+        ("deadman_stop", "warning", ("deadman_stop", "warning", "service")),
+        ("control_failed", "error", ("control_failed", "error", "service")),
     ],
 )
 def test_every_message_of_the_machine_process_reaches_the_clients(
-    profile: MachineProfile, name: str, severity: str, expected: tuple[str, str]
+    profile: MachineProfile, name: str, severity: str, expected: tuple[str, str, str]
 ) -> None:
     control = FakeMachineControl()
     control.events = [process_event(name, "Probe", severity)]
 
     (event,) = command_service(control, profile).drain_events()
 
-    ApiSchemaValidator().validate_event(event)
-    assert (event["name"], event["severity"]) == expected
+    validate_event(event)
+    assert (event["name"], event["severity"], event["sender"]) == expected
     assert event["message"] == "Probe"
 
 
@@ -477,11 +480,23 @@ def test_the_status_is_complete_in_every_state(
         control.fail()
     control.control_state = control_state  # type: ignore[assignment]
 
-    data = {**service.snapshot(), "access": {"role": "operator", "lan_enabled": False}}
+    validate_snapshot(service.snapshot())
 
-    ApiSchemaValidator().validate_status(
-        {"v": 1, "type": "status", "seq": 0, "full": True, "data": data}
-    )
+
+@pytest.mark.parametrize(
+    ("missing", "lost"),
+    [("position", ()), ("overrides", ("program",)), ("program", ("program",))],
+)
+def test_what_the_control_cannot_read_takes_nothing_else_along(
+    profile: MachineProfile, missing: str, lost: tuple[str, ...]
+) -> None:
+    """Eine einzige unlesbare Angabe nahm die ganze Anzeige mit (B-10)."""
+    control = FakeMachineControl()
+    service = command_service(control, profile)
+    complete = service.snapshot()
+    control.unreadable_fields = {missing}
+
+    assert set(complete) - set(service.snapshot()) == {missing, *lost}
 
 
 def _program(service: MachineCommandService) -> dict[str, object]:

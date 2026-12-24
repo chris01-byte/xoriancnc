@@ -10,10 +10,18 @@ import pytest
 
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from config.profile import MachineProfile, load_profile
+from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
 from core.tool_data import ToolsInUse
 from core.tool_table import ToolTableError, ToolTableStore
-from tests.fakes import FakeMachineControl, command_service, execute
+from tests.fakes import (
+    FakeMachineControl,
+    command_service,
+    execute,
+    process_event,
+    validate_event,
+    validate_snapshot,
+)
 
 
 def _tool(tool: int, pocket: int, *, type: str = "end_mill") -> dict[str, object]:
@@ -87,11 +95,12 @@ def test_a_new_table_is_loaded_by_linuxcnc_and_then_stored(
     control = FakeMachineControl()
     service = command_service(control, profile, tools=ToolTableStore(tmp_path))
     service.drain_events()
-    revision = service.snapshot()["preview_revision"]
+    before = service.snapshot()
 
     update = asyncio.run(execute(service, "tool.table.update", {"tools": [_tool(1, 1)]}))
     read = asyncio.run(execute(service, "tool.table.get"))
-    (event,) = service.drain_events()
+    assert service.drain_events() == []
+    after = service.snapshot()
 
     validator = ApiSchemaValidator()
     assert update["status"] == "accepted"
@@ -99,9 +108,9 @@ def test_a_new_table_is_loaded_by_linuxcnc_and_then_stored(
     assert read["data"] == update["data"]
     assert _written(control) == [[1]]
     assert control.requests == [("tool.table.update", {"tools": [_as_linuxcnc_has_it(1)]})]
-    assert service.snapshot()["preview_revision"] != revision
-    validator.validate_event(event)
-    assert event["name"] == "tool_table_changed"
+    # Daran merken alle Geräte, dass sie Vorschau und Tabelle neu laden müssen.
+    assert after["preview_revision"] != before["preview_revision"]
+    assert after["tool_table_checksum"] != before["tool_table_checksum"]
 
 
 @pytest.mark.parametrize(
@@ -259,26 +268,44 @@ def test_tool_table_schema_rejects_unknown_tool_type() -> None:
 def test_a_tool_change_needs_the_matching_confirmation(
     profile: MachineProfile, tmp_path: Path
 ) -> None:
-    """Jede Anforderung erzeugt genau ein Ereignis, und nur dessen Kennung bestätigt sie."""
+    """Die offene Anforderung steht im Status, und nur ihre Kennung bestätigt sie."""
     control = FakeMachineControl("tool_change", program_state="active")
     control.tool_change = {"request": 7, "tool": 2}
     store = ToolTableStore(tmp_path)
     store.replace([_tool(2, 2, type="face_mill")])
     service = command_service(control, profile, tools=store)
 
-    (event,) = service.drain_events()
+    pending = _pending(service)
+    (message,) = service.drain_events()
     assert service.drain_events() == []
-    assert [pending["event_id"] for pending in service.pending_events()] == [event["event_id"]]
+    assert _pending(service) == pending
     wrong = asyncio.run(execute(service, "event.ack", {"event_id": "other"}))
-    right = asyncio.run(execute(service, "event.ack", {"event_id": str(event["event_id"])}))
+    right = asyncio.run(execute(service, "event.ack", {"event_id": pending["event_id"]}))
 
-    ApiSchemaValidator().validate_event(event)
-    assert (event["name"], event["requires_ack"]) == ("tool_change_request", True)
-    assert event["data"] == _tool(2, 2, type="face_mill")
+    validate_event(message)
+    assert (message["name"], message["severity"]) == ("message", "info")
+    assert "T2" in str(message["message"])
+    assert pending["kind"] == "tool_change"
+    assert pending["tool"] == _tool(2, 2, type="face_mill")
     assert wrong["reason"] == "not_found"
     assert right["status"] == "accepted"
     assert control.requests == [("event.ack", {"request": 7, "tool": 2})]
-    assert service.pending_events() == []
+    assert service.snapshot()["pending"] == []
+
+
+def test_a_hundred_messages_do_not_push_out_the_tool_change(
+    profile: MachineProfile, tmp_path: Path
+) -> None:
+    """Nach fünf Meldungen verschwand der Dialog, und die Maschine wartete weiter (B-42)."""
+    control = FakeMachineControl("tool_change", program_state="active")
+    control.tool_change = {"request": 7, "tool": 0}
+    service = command_service(control, profile, tools=ToolTableStore(tmp_path))
+    pending = _pending(service)
+
+    control.events = [process_event("linuxcnc_message", f"Zeile {n}", "info") for n in range(100)]
+
+    assert len(service.drain_events()) == 101
+    assert _pending(service) == pending
 
 
 def test_a_refused_confirmation_can_be_repeated(profile: MachineProfile, tmp_path: Path) -> None:
@@ -288,9 +315,8 @@ def test_a_refused_confirmation_can_be_repeated(profile: MachineProfile, tmp_pat
     store = ToolTableStore(tmp_path)
     store.replace([_tool(2, 2)])
     service = command_service(control, profile, tools=store)
-    (event,) = service.drain_events()
 
-    ack = {"event_id": str(event["event_id"])}
+    ack = {"event_id": _pending(service)["event_id"]}
     assert asyncio.run(execute(service, "event.ack", ack))["message"] == "Probe"
     control.answers.clear()
 
@@ -306,11 +332,13 @@ def test_the_same_tool_twice_in_a_row_is_asked_for_twice(
     store = ToolTableStore(tmp_path)
     store.replace([_tool(2, 2)])
     service = command_service(control, profile, tools=store)
-    (first,) = service.drain_events()
+    first = _pending(service)
 
     control.tool_change = {"request": 2, "tool": 2}
-    (second,) = service.drain_events()
-    late = asyncio.run(execute(service, "event.ack", {"event_id": str(first["event_id"])}))
+    # Schon bevor der Service die neue bemerkt, steht die alte nirgends mehr zur Bestätigung.
+    assert service.snapshot()["pending"] == []
+    second = _pending(service)
+    late = asyncio.run(execute(service, "event.ack", {"event_id": first["event_id"]}))
 
     assert second["event_id"] != first["event_id"]
     assert late["reason"] == "not_found"
@@ -322,13 +350,12 @@ def test_after_a_stop_nothing_is_left_to_confirm(profile: MachineProfile, tmp_pa
     store = ToolTableStore(tmp_path)
     store.replace([_tool(1, 1)])
     service = command_service(control, profile, tools=store)
-    service.drain_events()
+    _pending(service)
 
     assert asyncio.run(execute(service, "program.stop"))["status"] == "accepted"
     control.tool_change = None
-    service.drain_events()
 
-    assert service.pending_events() == []
+    assert service.snapshot()["pending"] == []
 
 
 def test_an_unknown_tool_ends_the_waiting_program(profile: MachineProfile, tmp_path: Path) -> None:
@@ -340,8 +367,9 @@ def test_an_unknown_tool_ends_the_waiting_program(profile: MachineProfile, tmp_p
     (event,) = service.drain_events()
     assert service.drain_events() == []
 
-    assert event["name"] == "error"
+    assert (event["name"], event["severity"]) == ("message", "error")
     assert "T99" in str(event["message"])
+    assert service.snapshot()["pending"] == []
     # Gestoppt hat hier nicht der Bediener.
     assert control.requests == [("program.stop", {"outcome": "failed"})]
 
@@ -352,14 +380,36 @@ def test_tool_zero_asks_for_an_empty_spindle(profile: MachineProfile, tmp_path: 
     control.tool_change = {"request": 3, "tool": 0}
     service = command_service(control, profile, tools=ToolTableStore(tmp_path))
 
-    (event,) = service.drain_events()
-    ApiSchemaValidator().validate_event(event)
-    assert event["data"] == {"tool": 0}
-    assert "Spindel leeren" in str(event["message"])
+    pending = _pending(service)
+    assert pending["tool"] == {"tool": 0}
 
-    confirm = execute(service, "event.ack", {"event_id": event["event_id"]})
+    confirm = execute(service, "event.ack", {"event_id": pending["event_id"]})
     assert asyncio.run(confirm)["status"] == "accepted"
     assert control.requests == [("event.ack", {"request": 3, "tool": 0})]
+
+
+def test_an_unreadable_table_takes_only_its_own_fields_along(
+    profile: MachineProfile, tmp_path: Path
+) -> None:
+    """Position und Stand der Maschine haben mit der Datei auf der Platte nichts zu tun."""
+    store = ToolTableStore(tmp_path)
+    store.path.write_text("kein JSON", encoding="utf-8")
+    complete = command_service(FakeMachineControl(), profile).snapshot()
+
+    status = command_service(FakeMachineControl(), profile, tools=store).snapshot()
+
+    assert set(complete) - set(status) == {"tool_table_checksum"}
+
+
+def _pending(service: MachineCommandService) -> dict[str, object]:
+    """Lass den Service nachsehen und nenne die eine offene Bestätigung aus dem Status."""
+    service._observe_tool_change()
+    status = service.snapshot()
+    validate_snapshot(status)
+    pending = status["pending"]
+    assert isinstance(pending, list)
+    (entry,) = pending
+    return dict(entry)
 
 
 def _command(command_id: str, action: str, params: dict[str, object]) -> dict[str, object]:

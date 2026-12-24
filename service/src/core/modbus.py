@@ -1,21 +1,45 @@
 """Lesende, austauschbare Modbus-RTU-Telemetrie für Spindelumrichter.
 
 Dieser Modulpfad kennt keine Bewegungs- oder Sicherheitsentscheidung. Er
-liefert ausschließlich Messwerte, deren Frische und nicht quittierbare
-Diagnoseereignisse an den Service-Status.
+liefert ausschließlich Messwerte, deren Frische und Meldungen dazu an den Service.
 """
 
 from __future__ import annotations
 
+import logging
+import math
 import struct
 import threading
+import time
 from collections import deque
-from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from config.profile import ModbusProfile, ModbusRegister
+from core.events import new_event
+from core.operation_log import FaultLog
+
+_LOGGER = logging.getLogger("xoriand.telemetry")
+
+# Kein Umrichter kann mehr messen. Weit gefasst, weil das Profil keinen Messbereich nennt: So
+# fallen falsche Datentypen und vertauschte Bytes auf, keine kleinen Messfehler (ADR-0034).
+_PLAUSIBLE: Mapping[str, tuple[float, float]] = {
+    "rpm_actual": (-200_000.0, 200_000.0),
+    "current_a": (-1_000.0, 1_000.0),
+    "temp_c": (-60.0, 250.0),
+    "drive_fault": (0.0, 4_294_967_295.0),
+}
+_QUANTITY_NAMES: Mapping[str, str] = {
+    "rpm_actual": "die Drehzahl",
+    "current_a": "den Strom",
+    "temp_c": "die Temperatur",
+    "drive_fault": "den Fehlercode",
+}
+# Was kürzer weg war, ist nicht neu. Sonst füllte ein Wackelkontakt die Meldungsliste.
+_GAP_SECONDS = 10.0
+# Ein Register, das kein Fehlercode ist, zählt vielleicht bei jeder Abfrage weiter.
+_BETWEEN_FAULTS_SECONDS = 5.0
 
 
 class ModbusTelemetryError(RuntimeError):
@@ -67,6 +91,12 @@ class SimulatedModbusSource:
         with self._lock:
             for offset, item in enumerate(encoded):
                 self._registers[register.address + offset] = item
+
+    def set_registers(self, address: int, values: Sequence[int]) -> None:
+        """Lege Registerinhalte ab, auch solche, die keine Zahl ergeben."""
+        with self._lock:
+            for offset, value in enumerate(values):
+                self._registers[address + offset] = value
 
     def set_outage(self, active: bool) -> None:
         """Simuliere eine anhaltende, lesende Verbindungsunterbrechung."""
@@ -149,17 +179,26 @@ class PymodbusRtuSource:
 class SpindleTelemetryPoller:
     """Pollt eine reine Messquelle außerhalb des LinuxCNC- und Bewegungswegs."""
 
-    def __init__(self, profile: ModbusProfile, source: ModbusRegisterSource) -> None:
+    def __init__(
+        self,
+        profile: ModbusProfile,
+        source: ModbusRegisterSource,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._profile = profile
         self._source = source
+        self._clock = clock
         self._lock = threading.Lock()
         self._stop_requested = threading.Event()
         self._thread: threading.Thread | None = None
         self._consecutive_failures = 0
-        self._outage_notified = False
-        self._last_fault_code = 0
-        self._event_sequence = 0
+        self._last_seen: dict[str, float] = {}
+        """Wann eine Störung zuletzt anhielt, je Art."""
+        self._fault_code = 0
+        """Der zuletzt gemeldete Umrichterfehler."""
+        self._fault_reported_at = self._fault_seen_at = float("-inf")
         self._events: deque[dict[str, object]] = deque()
+        self._faults = FaultLog(_LOGGER)
         self._telemetry = SpindleTelemetry(
             rpm_actual=None,
             current_a=None,
@@ -198,7 +237,7 @@ class SpindleTelemetryPoller:
     def poll_once(self) -> None:
         """Führe einen einzelnen vollständigen Registerpoll aus; für Tests öffentlich."""
         try:
-            decoded = {
+            measured = {
                 name: decode_register_value(
                     self._source.read_holding_registers(
                         register.address,
@@ -212,7 +251,7 @@ class SpindleTelemetryPoller:
         except Exception as error:
             self._record_failure(error)
             return
-        self._record_success(decoded)
+        self._record_success(measured)
 
     def snapshot(self) -> SpindleTelemetry:
         """Liefere den letzten atomar festgehaltenen Telemetrie-Schnappschuss."""
@@ -227,65 +266,100 @@ class SpindleTelemetryPoller:
         return events
 
     def _run(self) -> None:
-        self.poll_once()
         interval_seconds = self._profile.poll_interval_ms / 1000.0
-        while not self._stop_requested.wait(interval_seconds):
-            self.poll_once()
+        while True:
+            try:
+                self.poll_once()
+            except Exception as error:
+                # Endete der Thread hier, stünden die letzten Werte für immer als frisch da (B-34).
+                self._faults.report("Die Umrichterwerte ließen sich nicht übernehmen", error)
+                self._record_failure(error)
+            if self._stop_requested.wait(interval_seconds):
+                return
 
     def _record_failure(self, error: Exception) -> None:
         with self._lock:
             self._consecutive_failures += 1
             stale = self._consecutive_failures >= self._profile.failure_threshold
-            if stale and not self._outage_notified:
+            if stale and self._is_new("outage"):
                 self._events.append(
-                    _modbus_stale_event(
-                        self._next_event_id("spindle-modbus-stale"),
-                        self._consecutive_failures,
-                        error,
+                    new_event(
+                        "message",
+                        "warning",
+                        f"Die Werte des Umrichters sind nach {self._consecutive_failures} "
+                        f"Fehlversuchen veraltet: {error}",
                     )
                 )
-                self._outage_notified = True
-            current = self._telemetry
-            self._telemetry = SpindleTelemetry(
-                rpm_actual=current.rpm_actual,
-                current_a=current.current_a,
-                temp_c=current.temp_c,
-                fault_code=current.fault_code,
-                fault_text=current.fault_text,
-                stale=stale,
-                link="error",
-            )
+            self._telemetry = replace(self._telemetry, stale=stale, link="error")
 
-    def _record_success(self, decoded: Mapping[str, float]) -> None:
-        fault_code = round(decoded["drive_fault"])
-        fault_text = self._profile.fault_texts.get(
-            fault_code,
-            f"Unbekannter Umrichterfehler ({fault_code})",
-        )
+    def _record_success(self, measured: Mapping[str, float]) -> None:
         with self._lock:
-            previous_fault = self._last_fault_code
+            values = {name: self._plausible(name, value) for name, value in measured.items()}
+            fault = values["drive_fault"]
+            fault_code = None if fault is None else round(fault)
+            fault_text = None
+            if fault_code is not None:
+                fault_text = self._profile.fault_texts.get(
+                    fault_code, f"Unbekannter Umrichterfehler ({fault_code})"
+                )
+                self._notice_fault(fault_code, fault_text)
             self._consecutive_failures = 0
-            self._outage_notified = False
-            self._last_fault_code = fault_code
             self._telemetry = SpindleTelemetry(
-                rpm_actual=decoded["rpm_actual"],
-                current_a=decoded["current_a"],
-                temp_c=decoded["temp_c"],
+                rpm_actual=values["rpm_actual"],
+                current_a=values["current_a"],
+                temp_c=values["temp_c"],
                 fault_code=fault_code,
                 fault_text=fault_text,
                 stale=False,
                 link="sim" if self._profile.transport == "sim" else "connected",
             )
-            if fault_code != 0 and fault_code != previous_fault:
-                self._events.append(
-                    _drive_fault_event(
-                        self._next_event_id("spindle-drive-fault"), fault_code, fault_text
-                    )
-                )
 
-    def _next_event_id(self, prefix: str) -> str:
-        self._event_sequence += 1
-        return f"{prefix}-{self._event_sequence}"
+    def _plausible(self, name: str, value: float) -> float | None:
+        """Gib einen Messwert weiter oder melde ihn als unmöglich."""
+        low, high = _PLAUSIBLE[name]
+        # Keine Zahl ist weder größer noch kleiner, und nur ganze Zahlen sind ein Fehlercode.
+        is_code = name == "drive_fault"
+        if low <= value <= high and (not is_code or math.isclose(value, round(value))):
+            return value
+        if self._is_new(name):
+            text = f"{value:g}".replace(".", ",") if math.isfinite(value) else "keine Zahl"
+            self._events.append(
+                new_event(
+                    "message",
+                    "warning",
+                    f"Der Umrichter meldet für {_QUANTITY_NAMES[name]} einen unmöglichen Wert "
+                    f"({text}). Bitte Datentyp, Skalierung und Bytefolge im Profil prüfen.",
+                )
+            )
+        return None
+
+    def _notice_fault(self, code: int, text: str) -> None:
+        """Melde einen Umrichterfehler, wenn er neu ist. Den jetzigen nennt immer der Status."""
+        if code == 0:
+            return
+        now = self._clock()
+        if code == self._fault_code:
+            lasts = now - self._fault_seen_at <= _GAP_SECONDS
+            self._fault_seen_at = now
+            if lasts:
+                return
+        if now - self._fault_reported_at > _BETWEEN_FAULTS_SECONDS:
+            self._fault_code, self._fault_reported_at, self._fault_seen_at = code, now, now
+            self._events.append(
+                new_event(
+                    "spindle_drive_fault",
+                    "error",
+                    f"Umrichterfehler {code}: {text}",
+                    {"code": code, "text": text},
+                )
+            )
+
+    def _is_new(self, trouble: str) -> bool:
+        """Sage, ob eine Störung neu ist oder nur anhält, auch mit kurzen Lücken."""
+        now = self._clock()
+        since = now - self._last_seen.get(trouble, float("-inf"))
+        self._last_seen[trouble] = now
+        return since > _GAP_SECONDS
 
 
 def simulated_source(profile: ModbusProfile) -> SimulatedModbusSource:
@@ -347,37 +421,6 @@ def register_word_count(data_type: str) -> int:
         return _REGISTER_COUNTS[data_type]
     except KeyError as error:
         raise ModbusTelemetryError(f"Unsupported Modbus data type: {data_type!r}.") from error
-
-
-def _drive_fault_event(event_id: str, code: int, text: str) -> dict[str, object]:
-    return {
-        "v": 1,
-        "type": "event",
-        "event_id": event_id,
-        "name": "spindle_drive_fault",
-        "severity": "error",
-        "message": f"Umrichterfehler {code}: {text}",
-        "requires_ack": False,
-        "data": {"code": code, "text": text},
-        "timestamp": _timestamp(),
-    }
-
-
-def _modbus_stale_event(event_id: str, failures: int, error: Exception) -> dict[str, object]:
-    return {
-        "v": 1,
-        "type": "event",
-        "event_id": event_id,
-        "name": "warning",
-        "severity": "warning",
-        "message": f"Modbus-Spindeltelemetrie ist nach {failures} Fehlversuchen veraltet: {error}",
-        "requires_ack": False,
-        "timestamp": _timestamp(),
-    }
-
-
-def _timestamp() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _required_integer(value: int | None, name: str) -> int:

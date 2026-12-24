@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import socket
 import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -16,9 +18,10 @@ from websockets.exceptions import InvalidStatus
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
+from core.events import new_event
 from core.machine.control import Answer
 from core.tool_table import ToolTableStore
-from tests.fakes import FakeMachineControl, FakeService, process_event
+from tests.fakes import FakeService, process_event
 
 _JOG = {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}
 _TOOL = {
@@ -209,6 +212,59 @@ def test_a_command_that_waited_for_the_service_is_as_old_as_the_wait() -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("action", "params"),
+    [
+        ("mdi.execute", {"line": "G0 X1"}),
+        ("jog.start", _JOG),
+        ("jog.renew", {"axis": "x"}),
+        ("event.ack", {"event_id": "eins"}),
+        ("control.restart", {}),
+    ],
+)
+def test_nothing_starts_that_was_pressed_in_front_of_old_values(
+    action: str, params: dict[str, object]
+) -> None:
+    """# SAFETY: Die Sperre der Oberfläche genügt nicht. Vielleicht war das Kommando selbst
+    sekundenlang im Netz unterwegs, oder ihre Uhr steht."""
+    service = FakeService()
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            await _send(websocket, "old", action, seen_seconds_ago=2.1, **params)
+            old = await _receive_type(websocket, "command.response")
+            assert (old["status"], old["reason"]) == ("rejected", "not_executed")
+            assert "2,1 s alt" in str(old["message"])
+
+    asyncio.run(scenario())
+    assert service.control.names in ([], ["jog.stop"])
+
+
+@pytest.mark.parametrize(
+    ("action", "params"),
+    [("program.stop", {}), ("machine.disable", {}), ("jog.stop", {"axis": "x"})],
+)
+def test_a_stop_never_comes_too_late(action: str, params: dict[str, object]) -> None:
+    """# SAFETY: Gerade wenn die Anzeige hängt, muss er gehen."""
+
+    async def scenario() -> None:
+        async with _connected(service := FakeService()) as websocket:
+            await _send(websocket, "stop", action, seen_seconds_ago=3600.0, **params)
+            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+            assert service.control.names == [action]
+
+    asyncio.run(scenario())
+
+
+def test_values_up_to_two_seconds_old_are_good_enough() -> None:
+    async def scenario() -> None:
+        async with _connected(FakeService()) as websocket:
+            await _send(websocket, "ok", "mdi.execute", seen_seconds_ago=1.8, line="G0 X1")
+            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+
+    asyncio.run(scenario())
+
+
 def test_no_client_piles_up_commands_and_none_of_them_holds_up_a_stop() -> None:
     """# SAFETY: Ab 32 offenen Kommandos wartete auch der Stopp derselben Verbindung."""
     service = FakeService()
@@ -301,40 +357,231 @@ def test_every_client_gets_every_event_once() -> None:
                         event = await _receive_type(websocket, "event")
                         ApiSchemaValidator().validate_event(event)
                         names.append(event["name"])
-                    assert names == ["error", "program_ended"]
+                    assert names == ["message", "program_ended"]
         finally:
             await server.close()
 
     asyncio.run(scenario())
 
 
-def test_an_event_against_the_contract_does_not_silence_the_others() -> None:
+def test_an_event_against_the_contract_keeps_its_text_and_silences_no_other() -> None:
+    """Ein Fehlercode von -1 beendete die Verteilung für immer (B-34)."""
     service = FakeService()
-    service.control.telemetry_events = [{"name": "kaputt"}]
+    code = {"code": -1, "text": "Probe"}
+    service.control.telemetry_events = [
+        new_event("spindle_drive_fault", "error", "Umrichterfehler -1", code),
+        new_event("message", "info", "Zahl", {"wert": float("nan")}),
+        {"name": "kaputt"},
+        new_event("message", "info", "danach"),
+    ]
 
     async def scenario() -> None:
         async with _connected(service) as websocket:
-            await asyncio.sleep(0.05)
-            service.control.events = [process_event("release_lost", "Probe")]
-            assert (await _receive_type(websocket, "event"))["message"] == "Probe"
+            events = [await _receive_type(websocket, "event") for _ in range(4)]
+            for event in events:
+                ApiSchemaValidator().validate_event(event)
+            assert [(event["name"], event["severity"]) for event in events] == [
+                ("message", "error"),
+                ("message", "info"),
+                ("message", "warning"),
+                ("message", "info"),
+            ]
+            assert [event["message"] for event in events] == [
+                "Umrichterfehler -1",
+                "Zahl",
+                "Eine Meldung war unlesbar, siehe Protokoll.",
+                "danach",
+            ]
 
     asyncio.run(scenario())
 
 
-def test_an_open_tool_change_is_shown_again_after_a_reload(tmp_path: Path) -> None:
-    control = FakeMachineControl("tool_change", program_state="active")
-    control.tool_change = {"request": 1, "tool": 1}
-    store = ToolTableStore(tmp_path)
-    store.replace([_TOOL])
-    service = FakeService(control, tools=store)
-    service.drain_events()
+def test_who_connects_gets_the_last_fifty_messages() -> None:
+    """Ohne verbundenes Gerät verschwanden sie, auch die über einen Ausfall (B-33)."""
+    service = FakeService()
+
+    async def scenario() -> None:
+        server = await _started(service)
+        try:
+            service.control.events = _notes(60)
+            await asyncio.sleep(0.1)
+            async with connect(_url(server)) as websocket:
+                assert (await _receive(websocket))["type"] == "status"
+                first = [await _receive_type(websocket, "event") for _ in range(50)]
+                service.control.events = [process_event("linuxcnc_message", "neu", "info")]
+                first.append(await _receive_type(websocket, "event"))
+            assert [event["message"] for event in first] == [
+                *(f"Zeile {number}" for number in range(11, 61)),
+                "neu",
+            ]
+            assert [event["number"] for event in first] == list(range(11, 62))
+
+            # Wer sich neu verbindet, erkennt daran, was er schon kennt.
+            async with connect(_url(server)) as websocket:
+                again = [await _receive_type(websocket, "event") for _ in range(50)]
+            assert again == first[1:]
+        finally:
+            await server.close()
+
+    asyncio.run(scenario())
+
+
+def test_an_error_while_reading_the_events_does_not_end_the_distribution() -> None:
+    """# SAFETY: Holt niemand die Meldungen von LinuxCNC ab, bleibt es irgendwann stehen."""
+    service = FakeService()
+    drain, failures = service.drain_events, iter([RuntimeError("Probe")] * 3)
+
+    def failing_at_first() -> list[dict[str, object]]:
+        for error in failures:
+            raise error
+        return drain()
+
+    service.drain_events = failing_at_first  # type: ignore[method-assign]
+    service.control.events = _notes(1)
 
     async def scenario() -> None:
         async with _connected(service) as websocket:
-            event = await _receive_type(websocket, "event")
-            ApiSchemaValidator().validate_event(event)
-            assert (event["name"], event["requires_ack"]) == ("tool_change_request", True)
-            assert event["data"] == _TOOL
+            assert (await _receive_type(websocket, "event"))["message"] == "Zeile 1"
+
+    asyncio.run(scenario())
+
+
+# ---- Mehrere Geräte ------------------------------------------------------------------------------
+
+
+def test_a_device_that_reads_nothing_holds_up_nobody() -> None:
+    """# SAFETY: Ein Tablet im Standby genügte, und kein Gerät bekam noch eine Meldung (B-33)."""
+    service = FakeService()
+
+    async def scenario() -> None:
+        server = await _started(service)
+        silent = _silent_device(server)
+        try:
+            async with connect(_url(server), max_queue=None) as websocket:
+                await _receive_type(websocket, "status")
+                sent = 0
+                while len(server._sessions) == 2:
+                    # Zusammen mehr, als jeder Puffer unterwegs fasst.
+                    service.control.events = _notes(20, size=50_000)
+                    sent += 20
+                    assert sent <= 2000, "Das stumme Gerät wird nie getrennt."
+                    started = time.monotonic()
+                    for _ in range(20):
+                        await _receive_type(websocket, "event")
+                    assert time.monotonic() - started < 0.5
+                assert sent > 200
+        finally:
+            silent.close()
+            await server.close()
+
+    asyncio.run(scenario())
+
+
+def test_a_device_without_an_answer_is_cut_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """# SAFETY: Ohne Verbindung enden auch seine Jogs. Ein Ping findet es, ehe TCP aufgibt."""
+    monkeypatch.setattr("api.status_stream._PING_SECONDS", 0.2)
+    service = FakeService()
+
+    async def scenario() -> None:
+        server = await _started(service)
+        silent = _silent_device(server)
+        try:
+            async with connect(_url(server), max_queue=None) as websocket:
+                await _receive_type(websocket, "status")
+                # Mehr, als jeder Puffer fasst, aber noch keine zweihundert.
+                service.control.events = _notes(150, size=100_000)
+                await asyncio.sleep(1.0)
+                # Wer antwortet, bleibt verbunden, auch wenn er sonst nichts zu sagen hat.
+                assert len(server._sessions) == 1
+                assert service.control.names == ["jog.stop"]
+                await _receive_type(websocket, "status")
+                # Ein voller Puffer darf die Verbindung nicht für immer offen halten.
+                assert server._runner is not None and server._runner.server is not None
+                assert len(server._runner.server.connections) == 1
+        finally:
+            silent.close()
+            await server.close()
+
+    asyncio.run(scenario())
+
+
+def test_many_messages_at_once_cut_off_nobody_who_reads() -> None:
+    """Die Grenze der Warteschlange gilt dem, der nicht liest, nicht der Menge."""
+    service = FakeService()
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            await _receive_type(websocket, "status")
+            service.control.events = _notes(500)
+            numbers = [(await _receive_type(websocket, "event"))["number"] for _ in range(500)]
+            assert numbers == list(range(1, 501))
+
+    asyncio.run(scenario())
+
+
+def test_a_connection_that_cannot_be_served_ends_instead_of_going_silent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """# SAFETY: Blieb sie offen, stand „Verbunden" über einer alten Position (B-10)."""
+
+    async def scenario() -> None:
+        async with _connected(FakeService()) as websocket:
+            await _receive_type(websocket, "status")
+
+            def broken(*_: object) -> str:
+                raise RuntimeError("Probe")
+
+            monkeypatch.setattr("api.outbox.Outbox._status_message", broken)
+            await asyncio.wait_for(websocket.wait_closed(), 0.5)
+
+    asyncio.run(scenario())
+
+
+def test_one_device_cannot_use_up_all_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tausend leere Verbindungen verbrauchten alle Dateinummern. Niemand kam mehr herein."""
+    monkeypatch.setattr("api.status_stream._CONNECTIONS_PER_DEVICE", 5)
+
+    async def scenario() -> None:
+        server = await _started(FakeService())
+        async with connect(_url(server)) as websocket:
+            crowd = [_open(server, "127.0.0.1") for _ in range(20)]
+            others = [_open(server, "127.0.0.2") for _ in range(3)]
+            await asyncio.sleep(0.2)
+            # Mit der ältesten wird gerade bedient, sie bleibt. Andere Geräte trifft es nicht.
+            await _receive_type(websocket, "status")
+            assert [_is_open(sock) for sock in crowd] == [False] * 16 + [True] * 4
+            assert all(_is_open(sock) for sock in others)
+            # SAFETY: Auch wer erst jetzt kommt, kann bedienen, selbst vom selben Gerät.
+            async with connect(_url(server)) as second:
+                await asyncio.sleep(0.2)
+                await _send(second, "stop", "program.stop")
+                assert (await _receive_type(second, "command.response"))["status"] == "accepted"
+            for sock in (*crowd, *others):
+                sock.close()
+        await server.close()
+
+    asyncio.run(scenario())
+
+
+def test_the_machine_itself_always_gets_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """# SAFETY: Noch so viele Geräte im Netz sperren den Bildschirm an der Maschine nicht aus."""
+    monkeypatch.setattr("api.status_stream._REMOTE_CONNECTIONS", 4)
+    monkeypatch.setattr("api.status_stream.is_loopback", lambda device: device == "127.0.0.1")
+
+    async def scenario() -> None:
+        server = await _started(FakeService())
+        # Ältere Verbindungen fallen zuerst. Für den Bildschirm an der Maschine gilt das nicht.
+        screen = _open(server, "127.0.0.1")
+        crowd = [_open(server, f"127.0.0.{number}") for number in range(2, 12)]
+        await asyncio.sleep(0.2)
+        assert _is_open(screen)
+        assert [_is_open(sock) for sock in crowd] == [False] * 6 + [True] * 4
+        async with connect(_url(server)) as websocket:
+            await asyncio.sleep(0.2)
+            await _receive_type(websocket, "status")
+        for sock in (screen, *crowd):
+            sock.close()
+        await server.close()
 
     asyncio.run(scenario())
 
@@ -371,18 +618,65 @@ def _url(server: StatusWebSocketServer) -> str:
     return f"ws://127.0.0.1:{server.bound_port}/ws"
 
 
+def _notes(count: int, size: int = 0) -> list[dict[str, object]]:
+    """So viele Hinweise eines Programms, auf Wunsch mit viel Text dahinter."""
+    return [
+        process_event("linuxcnc_message", f"Zeile {number}" + "x" * size, "info")
+        for number in range(1, count + 1)
+    ]
+
+
+def _open(server: StatusWebSocketServer, address: str) -> socket.socket:
+    """Öffne von dieser Adresse eine Verbindung, über die nie etwas kommt."""
+    return socket.create_connection(("127.0.0.1", server.bound_port), 1.0, (address, 0))
+
+
+def _is_open(connection: socket.socket) -> bool:
+    connection.setblocking(False)
+    try:
+        return connection.recv(1) != b""
+    except BlockingIOError:
+        return True
+    except ConnectionError:
+        return False
+
+
+def _silent_device(server: StatusWebSocketServer) -> socket.socket:
+    """Ein Gerät, das sich verbindet und dann nichts mehr liest, so wie ein Tablet im Standby."""
+    connection = _open(server, "127.0.0.1")
+    key = base64.b64encode(bytes(16)).decode("ascii")
+    connection.sendall(
+        "\r\n".join(
+            [
+                *("GET /ws HTTP/1.1", "Host: x", "Upgrade: websocket", "Connection: Upgrade"),
+                *("Sec-WebSocket-Version: 13", f"Sec-WebSocket-Key: {key}", "", ""),
+            ]
+        ).encode("ascii")
+    )
+    return connection
+
+
 async def _send(
-    websocket: ClientConnection, identifier: str, action: str, **params: object
+    websocket: ClientConnection,
+    identifier: str,
+    action: str,
+    *,
+    seen_seconds_ago: float | None = None,
+    **params: object,
 ) -> None:
     command = {"v": 1, "type": "command", "id": identifier, "action": action, "params": params}
+    if seen_seconds_ago is not None:
+        command["seen_at"] = round((time.monotonic() - seen_seconds_ago) * 1000)
     await websocket.send(json.dumps(command))
 
 
 async def _receive_type(websocket: ClientConnection, message_type: str) -> dict[str, object]:
-    while True:
-        message = await _receive(websocket)
-        if message.get("type") == message_type:
-            return message
+    # Der Status kommt ständig. Ohne Grenze wartete ein Test für immer auf etwas anderes.
+    async with asyncio.timeout(5.0):
+        while True:
+            message = await _receive(websocket)
+            if message.get("type") == message_type:
+                return message
 
 
 async def _receive(websocket: ClientConnection) -> dict[str, object]:

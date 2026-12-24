@@ -35,6 +35,11 @@ class ReadyControl:
         self.tools: ToolsInUse | None = None
         self.requests: list[tuple[str, Mapping[str, object]]] = []
         self.order: list[str] = []
+        self.arrived_at = time.monotonic()
+
+    @property
+    def measured_at(self) -> float | None:
+        return self.arrived_at if self.state == "connected" else None
 
     @property
     def status(self) -> Mapping[str, object] | None:
@@ -336,3 +341,55 @@ def test_run_copies_lie_where_linuxcnc_keeps_its_parameters(
     assert copy.path.is_relative_to(runtime._parameters.path.parent)
     runtime.run_copies.remove(copy)
     assert not copy.path.exists()
+
+
+# ---- Was sich nicht lesen lässt ------------------------------------------------------------------
+
+
+def test_the_values_are_as_old_as_the_last_status(
+    runtime: SimulatorRuntime, control: ReadyControl
+) -> None:
+    """# SAFETY: Verschickt werden sie ständig neu. Alt sind sie trotzdem."""
+    control.arrived_at -= 5.0
+    assert runtime.measured_at == control.arrived_at
+
+    # Ohne Steuerung sind es Platzhalter. Dass die gelten, weiß der Service gerade jetzt.
+    control.state = "failed"
+    assert abs(runtime.measured_at - time.monotonic()) < 0.1
+
+
+def test_an_input_that_cannot_be_read_is_not_shown_as_inactive(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Endschalter „nicht betätigt" wäre gelogen, wenn niemand ihn lesen konnte."""
+    profile = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
+    runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
+    runtime._control = ReadyControl()  # type: ignore[assignment]
+    now = 1000.0
+    monkeypatch.setattr("core.simulator.time.monotonic", lambda: now)
+    calls = []
+
+    def read(pin: str) -> bool:
+        calls.append(pin)
+        if broken:
+            raise SimulatorRuntimeError("halcmd getp antwortet nicht.")
+        return True
+
+    monkeypatch.setattr(runtime, "_read_hal_bit", read)
+
+    broken = True
+    status = runtime.snapshot()
+    assert "io" not in status
+    assert status["link"]["hostmot2"] == "error"  # type: ignore[index]
+    assert {"position", "activity", "spindle", "release"} <= set(status)
+
+    # Ein hängendes halcmd hält den Service jedes Mal auf. Er versucht es deshalb seltener.
+    now += 0.5
+    assert "io" not in runtime.snapshot()
+    assert len(calls) == 1
+
+    broken = False
+    now += 0.6
+    status = runtime.snapshot()
+    assert status["io"]["estop_feedback"] is True  # type: ignore[index]
+    assert status["link"]["hostmot2"] == "connected"  # type: ignore[index]

@@ -1010,6 +1010,28 @@ def test_a_corner_takes_as_long_as_its_tolerance_demands() -> None:
     assert _corner_seconds("G64") == _corner_seconds("G64 P0") < limited
 
 
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("G1 X1 F100", None),
+        ("G64\nG1 X1 F100", 1),
+        ("G1 X1 F100\nG64 P0\nG1 X2\nG64\nG1 X3", 2),
+        ("G64\nG64 P0.05\nG1 X1 F100", None),
+        ("G64 P0.05\nG1 X1 F100\nG64", None),
+        ("G64\nG61\nG1 X1 F100", None),
+        ("G64\nG61\nG1 X1 F100\nG64\nG0 X5", 4),
+    ],
+)
+def test_a_program_without_tolerance_is_noticed_where_it_moves(
+    tmp_path: Path, text: str, line: int | None
+) -> None:
+    """Es rundet dann Ecken, die in der Vorschau scharf sind."""
+    _, summary = _interpret(tmp_path, f"{text}\nM2\n")
+
+    assert summary.rounding_line == line
+    assert Summary.from_document(json.loads(summary.as_json())) == summary
+
+
 def test_an_arc_reaches_farther_than_its_ends(tmp_path: Path) -> None:
     """# SAFETY: LinuxCNC prüft nur das Ende eines Bogens. Dieser hier ragt bis X 402 (B-74)."""
     _, summary = _interpret(tmp_path, "G0 X392 Y100\nG3 X392 Y120 I0 J10 F3000\nM2\n")

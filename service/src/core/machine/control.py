@@ -132,6 +132,7 @@ class Control:
         self._orphaned = False
         self._last_message_at = 0.0
         self._status: Mapping[str, object] | None = None
+        self._status_at = 0.0
         self._tools: ToolsInUse | None = None
         self._waiting: dict[str, Future[Answer]] = {}
         self._events: list[dict[str, object]] = []
@@ -159,6 +160,16 @@ class Control:
         """Liefere, was der Maschinenprozess zuletzt gemeldet hat, aber nie nach einem Ausfall."""
         with self._changed:
             return self._status if self._state == "connected" else None
+
+    @property
+    def measured_at(self) -> float | None:
+        """Nenne die Zeit, zu der ``status`` ankam, ``None`` ohne gültigen Status.
+
+        SAFETY: If this thread hangs, the state stays ``connected`` and ``status`` gets old. Only
+        this time shows it.
+        """
+        with self._changed:
+            return self._status_at if self._state == "connected" else None
 
     @property
     def last_status(self) -> Mapping[str, object] | None:
@@ -378,7 +389,7 @@ class Control:
             elif kind == "tools":
                 self._tools = ToolsInUse.from_document(message)
             else:
-                self._status = message
+                self._status, self._status_at = message, self._last_message_at
             if self._ready and self._status is not None and self._state == "starting":
                 # Bereit heißt auch: Es gibt schon Werte, die jemand anzeigen darf.
                 self._state, self._was_connected = "connected", True

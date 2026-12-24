@@ -97,6 +97,9 @@ async def _observer_and_localhost_round_trip(repository_root: Path, tmp_path: Pa
                 )
             )
             access = await _receive(websocket)
+            assert access == {"v": 1, "type": "access.required"}
+            ApiSchemaValidator().validate_access(access)
+            access = await _receive(websocket)
             ApiSchemaValidator().validate_access_response(access)
             assert access["status"] == "accepted"
             assert access["role"] == "observer"

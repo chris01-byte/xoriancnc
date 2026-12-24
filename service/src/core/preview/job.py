@@ -260,6 +260,8 @@ class Summary:
     wrong_lengths: tuple[WrongLength, ...] = ()
     probing_line: int | None = None
     tapping_line: int | None = None
+    rounding_line: int | None = None
+    """Ab diesem ``G64`` ohne ``P`` rundet LinuxCNC Ecken, so weit es will."""
     unsupported: Unsupported | None = None
     tool_table_line: int | None = None
     """Hier ändert das Programm Werkzeuglängen. Die Vorschau erfährt nicht, auf welchen Wert."""
@@ -286,6 +288,7 @@ class Summary:
             ),
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
+            rounding_line=document["rounding_line"],  # type: ignore[arg-type]
             unsupported=_unsupported(document["unsupported"]),
             tool_table_line=document["tool_table_line"],  # type: ignore[arg-type]
             unset_parameter=(

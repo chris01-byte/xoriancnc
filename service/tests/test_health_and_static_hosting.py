@@ -15,7 +15,7 @@ from tests.fakes import FakeMachineControl, FakeService
 
 def test_health_is_ready_only_with_a_running_control() -> None:
     """Startet die Steuerung noch oder ist sie ausgefallen, antwortet Health mit 503 (B-09)."""
-    documents = asyncio.run(_health_documents())
+    documents = asyncio.run(_health_documents(FakeMachineControl()))
     validator = ApiSchemaValidator()
     for _status, document in documents.values():
         validator.validate_health(document)
@@ -32,13 +32,26 @@ def test_health_is_ready_only_with_a_running_control() -> None:
     assert "geheim" not in str(documents["failed"][1])
 
 
+def test_health_without_a_readable_activity_is_not_ready() -> None:
+    """# SAFETY: Das Update startet nur bei stehender Maschine neu. Ob sie steht, ist unbekannt."""
+    source = FakeMachineControl()
+    source.unreadable_fields = {"activity"}
+
+    status, document = asyncio.run(_health_documents(source))["connected"]
+
+    ApiSchemaValidator().validate_health(document)
+    assert (status, document["activity"]) == (503, "failed")
+    assert document["cause"] == "Der Status ließ sich nicht lesen."
+
+
 def test_service_hosts_ui_index_and_asset_from_the_same_port(tmp_path: Path) -> None:
     """Der Produktions-Build braucht weder Vite noch einen zweiten Netzwerk-Port."""
     asyncio.run(_static_files_are_served(tmp_path))
 
 
-async def _health_documents() -> dict[str, tuple[int, dict[str, object]]]:
-    source = FakeMachineControl()
+async def _health_documents(
+    source: FakeMachineControl,
+) -> dict[str, tuple[int, dict[str, object]]]:
     documents: dict[str, tuple[int, dict[str, object]]] = {}
     server = StatusWebSocketServer(
         FakeService(source), ApiSchemaValidator(), host="127.0.0.1", port=0

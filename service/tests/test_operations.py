@@ -1702,8 +1702,8 @@ def test_thousands_of_messages_neither_end_the_control_nor_drown_the_service() -
 
     messages = [str(message) for message in bench.events("linuxcnc_message")]
     assert messages[:30] == [f"Zeile {number}" for number in range(30)]
-    omitted = [int(text.split()[0]) for text in messages if "ausgelassen" in text]
-    assert 30 <= len(messages) - len(omitted) == 300 - sum(omitted) <= 60
+    omitted = [int(str(text).split()[0]) for text in bench.events("notes_omitted")]
+    assert 30 <= len(messages) == 300 - sum(omitted) <= 60
     assert bench.program["state"] == "active"
     assert bench.events("control_failed") == []
     assert float(str(bench.status["longest_gap_ms"])) < 100.0

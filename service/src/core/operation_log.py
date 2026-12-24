@@ -35,6 +35,8 @@ _TRACE_LIMIT = 4_000
 _DETAILS_LIMIT = 8_000
 _MONTH_LIMIT_BYTES = 100 * 1024 * 1024
 _REPEAT_FAULT_SECONDS = 600.0
+# Nennt der Text einen Messwert, ist er in jedem Takt ein anderer.
+_CHANGED_FAULT_SECONDS = 10.0
 
 
 def record(kind: Kind, severity: Severity, text: str, **data: object) -> None:
@@ -59,8 +61,9 @@ class FaultLog:
     def report(self, place: str, error: Exception) -> None:
         """Halte ``error`` mit Fehlerspur fest, wenn er neu ist oder schon lange anhält."""
         text, now = str(error), time.monotonic()
-        last_text, last_at = self._last.get(place, (None, 0.0))
-        if text != last_text or now - last_at > _REPEAT_FAULT_SECONDS:
+        last_text, last_at = self._last.get(place, (None, float("-inf")))
+        pause = _REPEAT_FAULT_SECONDS if text == last_text else _CHANGED_FAULT_SECONDS
+        if now - last_at > pause:
             self._last[place] = (text, now)
             self._logger.error(place, exc_info=error)
 

@@ -7,6 +7,7 @@ LinuxCNC nie auf.
 from __future__ import annotations
 
 import importlib.util
+import logging
 import shutil
 import subprocess
 import threading
@@ -45,15 +46,18 @@ from core.modbus import (
     SpindleTelemetryPoller,
     simulated_source,
 )
-from core.operation_log import record
+from core.operation_log import FaultLog, record
 from core.parameter_file import ParameterFile
 from core.preview.job import StartState, Vector
 from core.program_check import Origin
 from core.program_runner import MachineBasis
 from core.run_copy import RunCopies
 from core.state_machine import AXES, Activity, AxisName, ControlState, MachineState, ProgramState
+from core.status_fields import add_field
 from core.tool_data import ToolsInUse
 from core.tool_table import ToolTableSnapshot, ToolTableStore
+
+_LOGGER = logging.getLogger("xoriand.runtime")
 
 _NOWHERE = {axis: 0.0 for axis in AXES}
 
@@ -121,8 +125,10 @@ class SimulatorRuntime:
         self._control: Control | None = None
         self._start_failure: ControlFailure | None = None
         self._stopped = False
-        self._last_diagnostics_at = 0.0
-        self._last_diagnostics: tuple[dict[str, object], dict[str, object]] | None = None
+        self._faults = FaultLog(_LOGGER)
+        self._mesa_io: dict[str, object] | str = {}
+        """Die zuletzt gelesenen Ein- und Ausgänge oder warum sie sich nicht lesen ließen."""
+        self._mesa_io_until = 0.0
         modbus_profile = profile.spindle.modbus
         if modbus_profile is None:
             self._telemetry_poller: SpindleTelemetryPoller | None = None
@@ -288,30 +294,46 @@ class SimulatorRuntime:
             return None
         return cast(Mapping[str, int] | None, _machine(status)["tool_change"])
 
+    @property
+    def measured_at(self) -> float:
+        """Nenne die Zeit, von der die Werte in ``snapshot`` sind. Platzhalter sind von jetzt."""
+        measured_at = self._control.measured_at if self._control is not None else None
+        return time.monotonic() if measured_at is None else measured_at
+
     def snapshot(self) -> dict[str, object]:
-        """Liefere den Status der Maschine. Ohne Steuerung enthält er nur Platzhalter."""
+        """Liefere den Status der Maschine. Ohne Steuerung enthält er nur Platzhalter.
+
+        Was sich nicht lesen lässt, fehlt.
+        """
         status = self._status()
         if status is None:
             machine: Mapping[str, object] = _PLACEHOLDER
             activity, release = self._activity_without_control(), dict(NO_RELEASE)
-            io = _empty_io(**_probe_configuration(self._profile.probe))
-            links = self._links_without_control(activity)
         else:
             machine = _machine(status)
             activity = cast(Activity, status["activity"])
             release = dict(cast(Mapping[str, object], status["release"]))
-            io, links = self._diagnostic_snapshot(machine)
-        snapshot = {name: machine[name] for name in _PLACEHOLDER}
-        spindle = dict(cast(Mapping[str, object], machine["spindle"]))
-        self._add_telemetry(spindle, links)
-        return {
-            **snapshot,
-            "activity": activity,
-            "spindle": spindle,
-            "io": io,
-            "link": links,
-            "release": release,
-        }
+        snapshot = {name: machine[name] for name in _PLACEHOLDER if name in machine}
+        snapshot |= {"activity": activity, "release": release}
+        add_field(
+            snapshot,
+            "io",
+            lambda: self._read_io(None if status is None else machine),
+            self._faults,
+        )
+        add_field(
+            snapshot,
+            "spindle",
+            lambda: {**cast(Mapping[str, object], machine["spindle"]), **self._telemetry()},
+            self._faults,
+        )
+        add_field(
+            snapshot,
+            "link",
+            lambda: self._links(activity, connected=status is not None, io_read="io" in snapshot),
+            self._faults,
+        )
+        return snapshot
 
     def _status(self) -> Mapping[str, object] | None:
         # SAFETY: Never the last status of a failed control. It would show a standing or running
@@ -328,88 +350,89 @@ class SimulatorRuntime:
     def _activity_without_control(self) -> Activity:
         return "failed" if self.control_state == "failed" else "starting"
 
-    def _links_without_control(self, activity: Activity) -> dict[str, object]:
+    def _links(self, activity: Activity, *, connected: bool, io_read: bool) -> dict[str, object]:
+        """Beschreibe, wer gerade mit wem verbunden ist."""
+        if self._profile.controller_type == "sim":
+            hostmot2 = "sim"
+        elif not connected:
+            hostmot2 = "disconnected"
+        else:
+            hostmot2 = "connected" if io_read else "error"
         failure = None
-        if activity == "failed":
+        if not connected and activity == "failed":
             failure = self.control_failure or ControlFailure(
                 "Die Steuerung wurde beendet.", during="operation"
             )
+        poller = self._telemetry_poller
         return {
             "service": "connected",
-            "linuxcnc": activity,
+            "linuxcnc": "connected" if connected else activity,
             "linuxcnc_failure": failure.as_document() if failure is not None else None,
-            "hostmot2": "sim" if self._profile.controller_type == "sim" else "disconnected",
+            "hostmot2": hostmot2,
+            "modbus": poller.snapshot().link if poller is not None else "not_configured",
         }
 
-    def _add_telemetry(self, spindle: dict[str, object], links: dict[str, object]) -> None:
-        """Ergänze reine Messwerte; Modbus kann keinen Maschinenzustand verändern."""
+    def _telemetry(self) -> dict[str, object]:
+        """Liefere reine Messwerte; Modbus kann keinen Maschinenzustand verändern."""
         poller = self._telemetry_poller
-        if poller is None:
-            spindle.update(
-                {
-                    "rpm_actual": None,
-                    "current_a": None,
-                    "temp_c": None,
-                    "drive_fault": {"code": None, "text": None},
-                    "stale": True,
-                }
-            )
-            links["modbus"] = "not_configured"
-            return
-        telemetry = poller.snapshot()
-        spindle.update(telemetry.as_status_fields())
-        links["modbus"] = telemetry.link
+        if poller is not None:
+            return poller.snapshot().as_status_fields()
+        return {
+            "rpm_actual": None,
+            "current_a": None,
+            "temp_c": None,
+            "drive_fault": {"code": None, "text": None},
+            "stale": True,
+        }
 
     # ---- Ein- und Ausgänge -------------------------------------------------------------------
 
-    def _diagnostic_snapshot(
-        self, machine: Mapping[str, object]
-    ) -> tuple[dict[str, object], dict[str, object]]:
-        """Liefere ausschließlich beobachtbare I/O- und Link-Informationen."""
+    def _read_io(self, machine: Mapping[str, object] | None) -> dict[str, object]:
+        """Liefere die beobachteten Ein- und Ausgänge, ohne Steuerung nur Platzhalter."""
+        if machine is None:
+            return _empty_io(**_probe_configuration(self._profile.probe))
         if self._profile.controller_type == "sim":
             spindle = cast(Mapping[str, object], machine["spindle"])
-            return (
-                _empty_io(
-                    **_probe_configuration(self._profile.probe),
-                    estop_feedback=machine["machine_state"] != "estop",
-                    spindle_enable=spindle["direction"] != "stopped",
-                ),
-                _connected_links("sim"),
+            return _empty_io(
+                **_probe_configuration(self._profile.probe),
+                estop_feedback=machine["machine_state"] != "estop",
+                spindle_enable=spindle["direction"] != "stopped",
             )
-        now = time.monotonic()
-        if self._last_diagnostics is None or now - self._last_diagnostics_at >= 0.1:
-            self._last_diagnostics = self._mesa_diagnostic_snapshot()
-            self._last_diagnostics_at = now
-        diagnostics, links = self._last_diagnostics
-        return diagnostics, dict(links)
+        if time.monotonic() >= self._mesa_io_until:
+            pause = 0.1
+            try:
+                self._mesa_io = self._read_mesa_io()
+            except Exception as error:
+                # Ein hängendes halcmd hält den Service auf, jedes Mal eine Viertelsekunde.
+                self._mesa_io, pause = str(error), 1.0
+            self._mesa_io_until = time.monotonic() + pause
+        if isinstance(self._mesa_io, str):
+            # SAFETY: „Not active“ would be a lie about an end switch nobody could read.
+            raise SimulatorRuntimeError(self._mesa_io)
+        return self._mesa_io
 
-    def _mesa_diagnostic_snapshot(self) -> tuple[dict[str, object], dict[str, object]]:
+    def _read_mesa_io(self) -> dict[str, object]:
         prefix = mesa_prefix(self._profile)
         values = _empty_io(
             warnings=list(mesa_warnings(self._profile)),
             **_probe_configuration(self._profile.probe),
         )
-        try:
-            for axis_name, axis in self._profile.axes.items():
-                for name, signal_value in (axis.limits or {}).items():
-                    limits = cast(dict[str, dict[str, bool]], values["limits"])
-                    limits[axis_name][name] = self._read_hal_bit(input_pin(prefix, signal_value))
-            estop = self._profile.estop_feedback
-            if estop is not None:
-                values["estop_feedback"] = self._read_hal_bit(input_pin(prefix, estop))
-            probe = self._profile.probe
-            if probe is not None:
-                values["probe"] = self._read_hal_bit(input_pin(prefix, probe.input))
-            analog = self._profile.spindle.analog
-            if analog is not None:
-                values["spindle_enable"] = self._read_hal_bit(
-                    gpio_pin(prefix, analog.enable_gpio, "out")
-                )
-        except SimulatorRuntimeError as error:
-            warnings = cast(list[str], values["warnings"])
-            warnings.append(f"HostMot2 I/O read failed: {error}")
-            return values, _connected_links("error")
-        return values, _connected_links("connected")
+        limits = cast(dict[str, dict[str, bool]], values["limits"])
+        for axis_name, axis in self._profile.axes.items():
+            for name, signal_value in (axis.limits or {}).items():
+                limits[axis_name][name] = self._read_hal_bit(input_pin(prefix, signal_value))
+        estop = self._profile.estop_feedback
+        if estop is not None:
+            values["estop_feedback"] = self._read_hal_bit(input_pin(prefix, estop))
+        probe = self._profile.probe
+        if probe is not None:
+            values["probe"] = self._read_hal_bit(input_pin(prefix, probe.input))
+        analog = self._profile.spindle.analog
+        if analog is not None:
+            values["spindle_enable"] = self._read_hal_bit(
+                gpio_pin(prefix, analog.enable_gpio, "out")
+            )
+        return values
 
     def _read_hal_bit(self, pin: str) -> bool:
         """Lese ein HAL-Bit ohne einen Wert zu schreiben oder eine Aktion auszulösen."""
@@ -520,16 +543,6 @@ def _vector(position: object) -> Vector:
 
 def _machine(status: Mapping[str, object]) -> Mapping[str, object]:
     return cast(Mapping[str, object], status["machine"])
-
-
-def _connected_links(hostmot2: str) -> dict[str, object]:
-    """Beschreibe die Verbindungen einer bereiten Steuerung."""
-    return {
-        "service": "connected",
-        "linuxcnc": "connected",
-        "linuxcnc_failure": None,
-        "hostmot2": hostmot2,
-    }
 
 
 def _empty_io(

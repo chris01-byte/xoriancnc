@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import suppress
@@ -273,6 +274,39 @@ def test_a_stalled_service_is_not_a_silent_control(
 
     assert control.state == "connected"
     assert control.drain_events() == []
+
+
+def test_values_get_old_when_only_the_supervision_hangs(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Die Steuerung gilt dann weiter als bereit, und der Service verschickt ihren letzten
+    Status wie einen neuen. Nur an dieser Zeit ist zu sehen, dass die Position nicht mehr stimmt."""
+    control = stage.connected()
+    before = control.measured_at
+    assert before is not None
+    assert _until(lambda: control.measured_at != before, 1.0)
+
+    go_on = threading.Event()
+    read_messages = Control._read_messages
+
+    def hanging(self: Control) -> bool:
+        go_on.wait(5.0)
+        return read_messages(self)
+
+    monkeypatch.setattr(Control, "_read_messages", hanging)
+    time.sleep(0.2)
+    stuck = control.measured_at
+    time.sleep(0.3)
+    try:
+        assert control.state == "connected"
+        assert stuck is not None
+        assert control.measured_at == stuck < time.monotonic() - 0.3
+    finally:
+        go_on.set()
+    assert _until(lambda: control.measured_at != stuck, 1.0)
+
+    control.stop()
+    assert control.measured_at is None
 
 
 def test_too_many_open_files_never_hide_a_failure(stage: Stage) -> None:

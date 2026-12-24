@@ -9,25 +9,29 @@ damit der Browser keine zweite Service-Adresse konfigurieren muss.
 from __future__ import annotations
 
 import asyncio
-import copy
 import json
 import logging
 import math
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, Protocol
 
 from aiohttp import WSMsgType, web
 
-from api.access import AccessRole, LanAccessPolicy
+from api.access import AccessRole, LanAccessPolicy, is_loopback
 from api.command_log import CommandLog
 from api.loop_lag import LoopLag
+from api.message_store import MessageStore
+from api.outbox import Outbox
 from api.schemas import ApiSchemaValidator, SchemaValidationError
+from api.status_reader import StatusReader, StatusSource
+from core.machine.driver import seconds_text
 from core.operation_log import FaultLog, OperationLog, Severity, current_month, record
 from core.preview.job import DEFAULT_MAX_DEVIATION_MM, PreviewError
 from core.profile_manager import ProfileStoreError
@@ -58,6 +62,13 @@ _MAXIMUM_LOG_ENTRIES = 1000
 _LISTENS_EVERY_SECONDS = 0.5
 # Mehr Kommandos hat kein Bediener gleichzeitig offen.
 _MAXIMUM_OPEN_COMMANDS = 32
+# So oft fragt der Service, ob ein Gerät noch da ist. Es hat halb so lange Zeit für die Antwort.
+_PING_SECONDS = 5.0
+# Sonst verbraucht ein einziges Gerät alle Dateinummern, und niemand kommt mehr herein.
+_CONNECTIONS_PER_DEVICE = 32
+_REMOTE_CONNECTIONS = 256
+# SAFETY: What the operator saw may not be older than this when a command starts something.
+_OUTDATED_AFTER_SECONDS = 2.0
 
 
 class ProgramService(Protocol):
@@ -77,13 +88,6 @@ class ProgramService(Protocol):
 
     async def stored_program_preview(self, name: str, max_deviation_mm: float) -> Path:
         """Rechne die Vorschau eines gespeicherten Programms."""
-
-
-class StatusSource(Protocol):
-    """Liefert einen vollständigen, JSON-kompatiblen Status-Schnappschuss."""
-
-    def snapshot(self) -> dict[str, object]:
-        """Lies den aktuellen Maschinenstatus."""
 
 
 class CommandHandler(Protocol):
@@ -147,16 +151,17 @@ class ProfileManager(Protocol):
 
 @dataclass(eq=False)
 class _ClientSession:
-    """Pro Verbindung verwaltete Ausgabe-Synchronisation und anonyme Owner-id."""
+    """Eine Verbindung mit ihrer Rolle, ihrer Warteschlange und ihren offenen Kommandos."""
 
     websocket: web.WebSocketResponse
-    identifier: str
-    send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    transport: asyncio.Transport
+    outbox: Outbox
+    identifier: str = field(default_factory=lambda: uuid.uuid4().hex)
     ready: bool = False
+    """Ob sie Status und Meldungen bekommt. Das beginnt erst mit einer Rolle."""
     role: AccessRole | None = None
     access_token: str | None = None
     peer: str | None = None
-    status_task: asyncio.Task[None] | None = None
     commands: set[asyncio.Task[None]] = field(default_factory=set)
     log: CommandLog = field(init=False)
 
@@ -191,7 +196,6 @@ class StatusWebSocketServer:
         if event_poll_interval_seconds <= 0:
             message = "event_poll_interval_seconds must be greater than zero."
             raise ValueError(message)
-        self._source = source
         self._schema_validator = schema_validator
         self._command_handler = command_handler
         self._program_store = program_store
@@ -199,6 +203,9 @@ class StatusWebSocketServer:
         self._profile_manager = profile_manager
         self._operation_log = operation_log
         self._faults = FaultLog(_LOGGER)
+        self._source = source
+        self._status = StatusReader(source, schema_validator, self._faults)
+        self._messages = MessageStore(schema_validator, self._faults)
         self._access_policy = access_policy or LanAccessPolicy(None)
         self._peer_resolver = peer_resolver or (lambda request: request.remote)
         self._host = host
@@ -243,7 +250,7 @@ class StatusWebSocketServer:
         self._site: web.TCPSite | None = None
         self._sessions: set[_ClientSession] = set()
         self._stopping = asyncio.Event()
-        self._event_task: asyncio.Task[None] | None = None
+        self._tasks: tuple[asyncio.Task[None], ...] = ()
         self._lag = LoopLag()
 
     @property
@@ -277,8 +284,14 @@ class StatusWebSocketServer:
         self._runner = runner
         self._site = site
         self._lag.restart()
-        if self._command_handler is not None:
-            self._event_task = asyncio.create_task(self._publish_events())
+        self._tasks = tuple(
+            asyncio.create_task(self._repeat(interval_seconds, work))
+            for interval_seconds, work in (
+                (self._interval_seconds, self._publish_status),
+                (self._event_poll_interval_seconds, self._publish_events),
+                (self._interval_seconds, self._limit_connections),
+            )
+        )
 
     async def close(self) -> None:
         """Halte die Maschine an, verabschiede die Clients und beende den Server sauber."""
@@ -296,8 +309,9 @@ class StatusWebSocketServer:
             await self._command_handler.close()
         with suppress(TimeoutError):
             await asyncio.wait_for(farewell, _FAREWELL_SECONDS)
-        await _cancel_task(self._event_task)
-        self._event_task = None
+        for task in self._tasks:
+            await _cancel_task(task)
+        self._tasks = ()
         self._sessions.clear()
         runner = self._runner
         self._site = None
@@ -308,26 +322,33 @@ class StatusWebSocketServer:
     async def _handle_connection(self, request: web.Request) -> web.StreamResponse:
         if self._stopping.is_set():
             raise web.HTTPServiceUnavailable
-        websocket = web.WebSocketResponse(autoping=True)
+        websocket = web.WebSocketResponse(autoping=True, heartbeat=_PING_SECONDS)
         await websocket.prepare(request)
+        transport = request.transport
+        if transport is None:  # Das Gerät ist schon wieder weg.
+            return websocket
         peer = self._peer_resolver(request)
         access_token = request.headers.get("X-Xorian-Access")
         session = _ClientSession(
             websocket=websocket,
-            identifier=uuid.uuid4().hex,
+            transport=transport,
+            outbox=Outbox(websocket.send_str, transport.abort),
             peer=peer,
             role=self._access_policy.initial_role(peer, access_token),
             access_token=access_token,
         )
         self._sessions.add(session)
+        sending = asyncio.create_task(self._send_to(session))
         try:
             if session.role is not None:
-                await self._activate_session(session)
+                self._activate_session(session)
+            else:
+                session.outbox.post(_json_text({"v": 1, "type": "access.required"}))
             await self._receive_commands(session)
-        except SchemaValidationError:
-            await websocket.close(code=1011, message=b"Service produced an invalid message")
         finally:
-            await _cancel_task(session.status_task)
+            await _cancel_task(sending)
+            # Wer nichts mehr liest, dessen voller Puffer hielte die Verbindung sonst ewig offen.
+            transport.abort()
             self._access_policy.revoke(session.access_token)
             if self._command_handler is not None:
                 await self._command_handler.client_disconnected(session.identifier)
@@ -338,91 +359,78 @@ class StatusWebSocketServer:
             session.log.close()
         return websocket
 
-    async def _send_initial_status(self, session: _ClientSession) -> dict[str, object]:
-        current_data = self._status_for_session(session)
-        message = {
-            "v": 1,
-            "type": "status",
-            "seq": 0,
-            "full": True,
-            "data": dict(current_data),
-        }
-        self._schema_validator.validate_status(message)
-        await self._send_json(session, message)
-        return copy.deepcopy(current_data)
-
-    async def _activate_session(self, session: _ClientSession) -> None:
-        """Beginne erst nach einer bestimmten Rolle mit dem Status-Stream."""
-        previous_data = await self._send_initial_status(session)
-        await self._send_pending_events(session)
+    def _activate_session(self, session: _ClientSession) -> None:
+        """Beginne mit Status und Meldungen, sobald die Rolle feststeht."""
+        session.outbox.grant({"role": session.role, "lan_enabled": self._access_policy.lan_enabled})
+        session.outbox.show(self._status.read())
+        # Ohne Pause bis „ready": So fehlt keine Meldung, und keine kommt doppelt.
+        for message in self._messages.recent:
+            session.outbox.post(message)
         session.ready = True
-        session.status_task = asyncio.create_task(
-            self._stream_status(session, previous_data, sequence=1)
-        )
 
-    def _status_for_session(self, session: _ClientSession) -> dict[str, object]:
-        role = session.role
-        if role is None:
-            raise RuntimeError("Unauthenticated session has no status role.")
-        data = dict(self._source.snapshot())
-        data["access"] = {"role": role, "lan_enabled": self._access_policy.lan_enabled}
-        return data
-
-    async def _send_pending_events(self, session: _ClientSession) -> None:
-        """Liefere offene quittierbare Ereignisse auch nach einem UI-Reload erneut."""
-        handler = self._command_handler
-        pending_events = getattr(handler, "pending_events", None)
-        if not callable(pending_events):
-            return
+    async def _send_to(self, session: _ClientSession) -> None:
+        """Schicke, was für eine Verbindung ansteht. Endet das, endet auch sie."""
         try:
-            events = pending_events()
+            await session.outbox.run()
+        except ConnectionError:
+            pass  # Das Gerät ist weg.
         except Exception as error:
-            self._faults.report("Offene Ereignisse ließen sich nicht lesen", error)
-            return
-        for event in events:
-            if not isinstance(event, dict):
-                continue
-            self._schema_validator.validate_event(event)
-            await self._send_json(session, event)
+            self._faults.report("Eine Verbindung ließ sich nicht bedienen", error)
+        finally:
+            # SAFETY: A connection that stays open without news shows old values as current (B-10).
+            if not session.websocket.closed:  # sonst verabschiedet sich gerade jemand
+                session.transport.abort()
 
-    async def _stream_status(
-        self,
-        session: _ClientSession,
-        previous_data: dict[str, object],
-        sequence: int,
+    async def _repeat(
+        self, interval_seconds: float, work: Callable[[], Coroutine[Any, Any, None]]
     ) -> None:
-        try:
-            while not self._stopping.is_set() and not session.websocket.closed:
-                try:
-                    await asyncio.wait_for(self._stopping.wait(), timeout=self._interval_seconds)
-                    continue
-                except TimeoutError:
-                    pass
-                self._lag.running()
-                current_data = self._status_for_session(session)
-                full_message = {
-                    "v": 1,
-                    "type": "status",
-                    "seq": sequence,
-                    "full": True,
-                    "data": dict(current_data),
-                }
-                self._schema_validator.validate_status(full_message)
-                message = {
-                    "v": 1,
-                    "type": "status",
-                    "seq": sequence,
-                    "full": False,
-                    "data": _changed_subtrees(previous_data, current_data),
-                }
-                self._schema_validator.validate_status(message)
-                await self._send_json(session, message)
-                previous_data = copy.deepcopy(current_data)
-                sequence += 1
-        except (ConnectionError, asyncio.CancelledError):
-            return
-        except SchemaValidationError:
-            await session.websocket.close(code=1011, message=b"Service produced an invalid status")
+        """Wiederhole eine Arbeit, solange der Service läuft. Kein Fehler darf sie beenden."""
+        while not self._stopping.is_set():
+            self._lag.running()
+            try:
+                await work()
+            except Exception as error:
+                self._faults.report(f"{work.__name__} ist gescheitert", error)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._stopping.wait(), interval_seconds)
+
+    async def _publish_status(self) -> None:
+        """Lies den Status einmal für alle und stelle ihn jeder Verbindung an."""
+        sessions = [session for session in self._sessions if session.ready]
+        if sessions:
+            status = self._status.read()
+            for session in sessions:
+                session.outbox.show(status)
+
+    async def _limit_connections(self) -> None:
+        """Schließe, was ein Gerät zu viel geöffnet hat.
+
+        SAFETY: Who operates the machine keeps the connection. Of the others the newest stay. One of
+        them may be about to become the next operator, an old one is only idle.
+        """
+        server = self._runner.server if self._runner is not None else None
+        transports = [
+            connection.transport
+            for connection in (server.connections if server is not None else ())
+            if connection.transport is not None and not connection.transport.is_closing()
+        ]
+        serving = {session.transport for session in self._sessions if session.ready}
+        ranked = [transport for transport in transports if transport in serving]
+        ranked += [transport for transport in reversed(transports) if transport not in serving]
+        kept: Counter[str] = Counter()
+        for transport in ranked:
+            address = transport.get_extra_info("peername")
+            device = str(address[0]) if isinstance(address, tuple) else "?"
+            # SAFETY: Other devices never take the last place away from the machine's own screen.
+            is_remote = not is_loopback(device)
+            if kept[device] >= _CONNECTIONS_PER_DEVICE or (
+                is_remote and kept["alle"] >= _REMOTE_CONNECTIONS
+            ):
+                transport.abort()
+                self._faults.report("Zu viele Verbindungen", ConnectionError(f"von {device}"))
+                continue
+            kept[device] += 1
+            kept["alle"] += is_remote
 
     async def _receive_commands(self, session: _ClientSession) -> None:
         async for inbound in session.websocket:
@@ -487,6 +495,8 @@ class StatusWebSocketServer:
                 response = _rejected_response(
                     command_id, "forbidden", "Diese Verbindung darf nicht bedienen."
                 )
+            elif (outdated := _why_outdated(message)) is not None:
+                response = _rejected_response(command_id, "not_executed", outdated)
             elif overloaded:
                 response = _rejected_response(
                     command_id, "busy", "Es sind schon zu viele Kommandos offen."
@@ -496,8 +506,7 @@ class StatusWebSocketServer:
                     message, session.identifier, command_id, arrived_at
                 )
         session.log.add(session.role, message, response, time.monotonic() - started)
-        with suppress(ConnectionError):  # Der Client ist schon weg.
-            await self._send_json(session, response)
+        session.outbox.post(_json_text(response))
 
     async def _authenticate_session(
         self, session: _ClientSession, message: Mapping[str, object]
@@ -511,8 +520,7 @@ class StatusWebSocketServer:
             self._schema_validator.validate_access_request(message)
         except SchemaValidationError:
             response = _access_response(message_id, accepted=False, reason="internal_error")
-            self._schema_validator.validate_access_response(response)
-            await self._send_json(session, response)
+            session.outbox.post(_json_text(response))
             return
         role = message["role"]
         pin = message["pin"]
@@ -538,10 +546,9 @@ class StatusWebSocketServer:
                 reason=result.reason,
                 **session.log.origin,
             )
-        self._schema_validator.validate_access_response(response)
-        await self._send_json(session, response)
+        session.outbox.post(_json_text(response))
         if session.role is not None and not session.ready:
-            await self._activate_session(session)
+            self._activate_session(session)
 
     async def _execute_command(
         self,
@@ -557,6 +564,7 @@ class StatusWebSocketServer:
         try:
             response = await self._command_handler.execute(command, client_id, arrived_at)
             self._schema_validator.validate_command_response(response)
+            _json_text(response)  # „Keine Zahl" fällt dem Schema nicht auf, dem Browser schon.
             return response
         except Exception:
             _LOGGER.exception("%s ist gescheitert.", command.get("action"))
@@ -567,55 +575,18 @@ class StatusWebSocketServer:
             )
 
     async def _publish_events(self) -> None:
+        """Verteile neue Ereignisse, auch wenn gerade niemand verbunden ist."""
         if self._command_handler is None:
             return
-        while not self._stopping.is_set():
-            self._lag.running()
-            for event in self._drain_events():
-                try:
-                    self._schema_validator.validate_event(event)
-                except SchemaValidationError as error:
-                    self._faults.report("Ein Ereignis passt nicht zum Vertrag", error)
-                    continue
-                if event["name"] != "control_failed":  # steht schon mit Ausgabe im Protokoll
-                    record(
-                        "message",
-                        cast(Severity, event["severity"]),
-                        str(event["message"]),
-                        name=event["name"],
-                    )
-                await self._broadcast(event)
-            try:
-                await asyncio.wait_for(
-                    self._stopping.wait(), timeout=self._event_poll_interval_seconds
-                )
-            except TimeoutError:
+        for event in self._command_handler.drain_events():
+            message = self._messages.add(event)
+            if message is None:
                 continue
-
-    def _drain_events(self) -> list[dict[str, object]]:
-        """Lies die neuen Ereignisse. Ein Fehler dabei darf die Verteilung nicht beenden."""
-        if self._command_handler is None:
-            return []
-        try:
-            return self._command_handler.drain_events()
-        except Exception as error:
-            self._faults.report("Die Ereignisse des Service ließen sich nicht lesen", error)
-            return []
-
-    async def _broadcast(self, message: dict[str, object]) -> None:
-        sessions = tuple(session for session in self._sessions if session.ready)
-        if not sessions:
-            return
-        await asyncio.gather(
-            *(self._send_json(session, message) for session in sessions),
-            return_exceptions=True,
-        )
-
-    async def _send_json(self, session: _ClientSession, message: Mapping[str, object]) -> None:
-        payload = json.dumps(message, allow_nan=False, separators=(",", ":"))
-        async with session.send_lock:
-            if not session.websocket.closed:
-                await session.websocket.send_str(payload)
+            for session in self._sessions:
+                if session.ready:
+                    session.outbox.post(message)
+            # Viele auf einmal füllten sonst die Warteschlangen, ehe jemand etwas schicken kann.
+            await asyncio.sleep(0)
 
     async def _list_programs(self, request: web.Request) -> web.Response:
         denied = self._require_program_access(request, operator=False)
@@ -857,6 +828,8 @@ class StatusWebSocketServer:
             snapshot = self._source.snapshot()
         except Exception as error:
             self._faults.report("Der Status ließ sich nicht lesen", error)
+            snapshot = {}
+        if "activity" not in snapshot:
             return _degraded_health_document()
         raw_link = snapshot.get("link")
         raw_failure = raw_link.get("linuxcnc_failure") if isinstance(raw_link, Mapping) else None
@@ -1235,17 +1208,23 @@ def _error_message(error: Exception, fallback: str) -> str:
     return message or fallback
 
 
-def _changed_subtrees(
-    previous: Mapping[str, object],
-    current: Mapping[str, object],
-) -> dict[str, object]:
-    """Gib nur geänderte Status-Teilbäume zurück.
+def _why_outdated(command: Mapping[str, object]) -> str | None:
+    """Sage, warum ein Kommando verfällt: Der Bediener hatte alte Werte vor sich.
 
-    Komplexe Teilbäume werden stets vollständig übernommen. Das erfüllt die
-    ``required``-Regeln des Schemas für beispielsweise ``position`` und
-    ``spindle`` auch in einer Delta-Nachricht.
+    SAFETY: The lock of the user interface is only a comfort. A command that spent seconds in a bad
+    network, or a jog held in front of a frozen display, ends here.
     """
-    return {key: value for key, value in current.items() if previous.get(key) != value}
+    seen_at = command.get("seen_at")
+    if not isinstance(seen_at, int) or command.get("action") in STOPPING_ACTIONS:
+        return None
+    age = time.monotonic() - seen_at / 1000
+    if age <= _OUTDATED_AFTER_SECONDS:
+        return None
+    return f"Die Anzeige war {seconds_text(age, digits=1)} alt. Es wurde nichts ausgeführt."
+
+
+def _json_text(message: Mapping[str, object]) -> str:
+    return json.dumps(message, allow_nan=False, separators=(",", ":"))
 
 
 def _parse_json(payload: str) -> object:

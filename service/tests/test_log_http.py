@@ -73,8 +73,9 @@ class Client:
         """Melde ein Gerät aus dem Netz an und liefere den Ausweis für HTTP."""
         async with self._session.ws_connect(self._url) as websocket:
             request = {"v": 1, "type": "access.authenticate", "id": "login"}
+            assert (await websocket.receive_json(timeout=5))["type"] == "access.required"
             await websocket.send_json({**request, "role": role, "pin": "1234"})
-            response = json.loads((await websocket.receive(timeout=5)).data)
+            response = await websocket.receive_json(timeout=5)
             yield {"X-Xorian-Access": response["access_token"]}
 
     async def put(self, path: str, text: str) -> int:

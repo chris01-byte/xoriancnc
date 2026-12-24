@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import itertools
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from api.schemas import ApiSchemaValidator
-from config.profile import ModbusRegister, ProfileValidationError, load_profile
+from config.profile import ModbusProfile, ModbusRegister, ProfileValidationError, load_profile
+from core.events import new_event
 from core.modbus import (
     SpindleTelemetryPoller,
     decode_register_value,
@@ -16,7 +20,7 @@ from core.modbus import (
     simulated_source,
 )
 from core.simulator import SimulatorRuntime
-from tests.fakes import FakeMachineControl, command_service
+from tests.fakes import FakeMachineControl, command_service, validate_event, validate_snapshot
 
 
 def test_decodes_signed_scaled_and_reordered_register_types() -> None:
@@ -51,7 +55,7 @@ def test_marks_telemetry_stale_once_and_recovers(repository_root: Path) -> None:
     assert stale.link == "error"
     assert stale.rpm_actual == 12000.0
     warnings = poller.drain_events()
-    assert [event["name"] for event in warnings] == ["warning"]
+    assert [(event["name"], event["severity"]) for event in warnings] == [("message", "warning")]
     poller.poll_once()
     assert poller.drain_events() == []
 
@@ -78,30 +82,188 @@ def test_injected_drive_fault_generates_exactly_one_event(repository_root: Path)
     assert poller.drain_events() == []
 
 
+# Was in den Registern stehen kann, je Datentyp: beide Enden, Null und bei Kommazahlen alles, was
+# keine gewöhnliche Zahl ist.
+_EXTREMES = {
+    "int16": [(0x0000,), (0x8000,), (0x7FFF,), (0xFFFF,)],
+    "uint16": [(0x0000,), (0x8000,), (0x7FFF,), (0xFFFF,)],
+    "int32": [(0, 0), (0x8000, 0), (0x7FFF, 0xFFFF), (0xFFFF, 0xFFFF)],
+    "uint32": [(0, 0), (0x8000, 0), (0x7FFF, 0xFFFF), (0xFFFF, 0xFFFF)],
+    "float32": [
+        *[(0, 0), (0x8000, 0), (0x0000, 0x0001), (0x7F7F, 0xFFFF), (0xFF7F, 0xFFFF)],
+        *[(0x7F80, 0x0000), (0xFF80, 0x0000), (0x7FC0, 0x0000), (0xFFFF, 0xFFFF)],
+    ],
+}
+_QUANTITIES = ("rpm_actual", "current_a", "temp_c", "drive_fault")
+
+
+@pytest.mark.parametrize("quantity", _QUANTITIES)
+@pytest.mark.parametrize("data_type", sorted(_EXTREMES))
+def test_whatever_a_register_holds_the_status_stays_valid(
+    repository_root: Path, quantity: str, data_type: str
+) -> None:
+    """„Keine Zahl" beendete die Abfrage für immer, -1 als Fehlercode trennte jede Verbindung."""
+    profile = _with_register(_modbus_profile(repository_root), quantity, data_type)
+    source = simulated_source(profile)
+    poller = SpindleTelemetryPoller(profile, source)
+    validator = ApiSchemaValidator()
+
+    for registers in _EXTREMES[data_type]:
+        source.set_registers(profile.registers[quantity].address, registers)
+        poller.poll_once()
+
+        validator.validate_status_field("spindle", _spindle_field(poller))
+        for event in poller.drain_events():
+            validate_event(event)
+
+        source.set_measurement(profile.registers[quantity], 7.0)
+        poller.poll_once()
+        fields = poller.snapshot().as_status_fields()
+        fault = fields["drive_fault"]
+        assert isinstance(fault, dict)
+        assert (fault["code"] if quantity == "drive_fault" else fields[quantity]) == 7
+
+
+@pytest.mark.parametrize(
+    ("quantity", "value", "shown"),
+    [
+        ("rpm_actual", float("nan"), "keine Zahl"),
+        ("current_a", 1.0e9, "1e+09"),
+        ("temp_c", -273.5, "-273,5"),
+        ("drive_fault", -1.0, "-1"),
+        ("drive_fault", 41.6, "41,6"),
+    ],
+)
+def test_an_impossible_value_is_empty_and_named_once(
+    repository_root: Path, quantity: str, value: float, shown: str
+) -> None:
+    """Nur der eine Wert fehlt. Alle anderen gelten weiter, und nichts davon ist veraltet."""
+    profile = _with_register(_modbus_profile(repository_root), quantity, "float32")
+    source = simulated_source(profile)
+    poller = SpindleTelemetryPoller(profile, source)
+    source.set_measurement(profile.registers[quantity], value)
+
+    for _ in range(5):
+        poller.poll_once()
+
+    telemetry = poller.snapshot()
+    values = {
+        "rpm_actual": telemetry.rpm_actual,
+        "current_a": telemetry.current_a,
+        "temp_c": telemetry.temp_c,
+        "drive_fault": telemetry.fault_code,
+    }
+    assert values.pop(quantity) is None
+    assert None not in values.values()
+    assert telemetry.stale is False
+    (warning,) = poller.drain_events()
+    assert (warning["name"], warning["severity"]) == ("message", "warning")
+    assert f"({shown})" in str(warning["message"])
+
+
+def test_the_polling_survives_every_error(
+    repository_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# Sonst stünden die letzten Werte für immer als frisch da, und niemand merkte es (B-34)."""
+    profile = replace(_modbus_profile(repository_root), poll_interval_ms=5)
+    source = simulated_source(profile)
+    poller = SpindleTelemetryPoller(profile, source)
+    broken = True
+    record_success = poller._record_success
+
+    def fail_at_first(measured: dict[str, float]) -> None:
+        if broken:
+            raise ArithmeticError("Probe")
+        record_success(measured)
+
+    monkeypatch.setattr(poller, "_record_success", fail_at_first)
+    poller.start()
+    try:
+        _wait_until(lambda: poller._consecutive_failures >= profile.failure_threshold)
+        assert poller.snapshot().stale is True
+        source.set_measurement(profile.registers["rpm_actual"], 5.0)
+        broken = False
+        _wait_until(lambda: poller.snapshot().rpm_actual == 5.0)
+        assert poller.snapshot().stale is False
+    finally:
+        poller.stop()
+
+
+def test_a_loose_contact_does_not_flood_the_messages(repository_root: Path) -> None:
+    """Bei jeder Abfrage eine Meldung, und die Liste enthielte nach Sekunden nichts anderes."""
+    profile = _modbus_profile(repository_root)
+    source = simulated_source(profile)
+    clock = _Clock()
+    poller = SpindleTelemetryPoller(profile, source, clock)
+
+    def names_after(seconds: float) -> list[object]:
+        """Immer wieder viermal keine Antwort, dann viermal eine, jede zweite mit Fehlercode."""
+        for poll in range(round(seconds * 10)):
+            source.set_outage(poll % 8 < 4)
+            source.set_measurement(profile.registers["drive_fault"], 42.0 * (poll % 2))
+            poller.poll_once()
+            clock.now += 0.1
+        return [event["name"] for event in poller.drain_events()]
+
+    assert names_after(60.0) == ["message", "spindle_drive_fault"]
+
+    # War alles länger in Ordnung, ist derselbe Fehler wieder neu.
+    source.set_outage(False)
+    source.set_measurement(profile.registers["drive_fault"], 0.0)
+    poller.poll_once()
+    clock.now += 60.0
+    assert names_after(1.0) == ["message", "spindle_drive_fault"]
+
+
+def test_a_register_that_only_counts_is_no_flood_of_faults(repository_root: Path) -> None:
+    """Steht im Profil die falsche Adresse, ändert sich der „Fehlercode" bei jeder Abfrage."""
+    profile = _modbus_profile(repository_root)
+    source = simulated_source(profile)
+    clock = _Clock()
+    poller = SpindleTelemetryPoller(profile, source, clock)
+
+    codes: Iterator[int] = itertools.count(1)
+    for _ in range(600):
+        source.set_measurement(profile.registers["drive_fault"], float(next(codes)))
+        poller.poll_once()
+        clock.now += 0.1
+
+    assert 2 <= len(poller.drain_events()) <= 12
+    assert poller.snapshot().fault_code == 600
+
+
+def test_a_second_fault_is_reported_even_right_after_the_first(repository_root: Path) -> None:
+    """Solange er ansteht, kommt er kurz danach. Verloren geht er nicht."""
+    profile = _modbus_profile(repository_root)
+    source = simulated_source(profile)
+    clock = _Clock()
+    poller = SpindleTelemetryPoller(profile, source, clock)
+    codes = []
+
+    for code, seconds in ((42.0, 1.0), (17.0, 8.0)):
+        source.set_measurement(profile.registers["drive_fault"], code)
+        for _ in range(round(seconds * 10)):
+            poller.poll_once()
+            clock.now += 0.1
+        for event in poller.drain_events():
+            data = event["data"]
+            assert isinstance(data, dict)
+            codes.append(data["code"])
+
+    assert codes == [42, 17]
+
+
 def test_extended_fake_status_validates_against_the_contract(repository_root: Path) -> None:
     profile = load_profile(repository_root / "profiles/sim.toml")
-    status = command_service(FakeMachineControl(), profile).snapshot()
-    status["access"] = {"role": "operator", "lan_enabled": False}
-    document = {"v": 1, "type": "status", "seq": 0, "full": True, "data": status}
 
-    ApiSchemaValidator().validate_status(document)
+    validate_snapshot(command_service(FakeMachineControl(), profile).snapshot())
 
 
 def test_command_service_forwards_telemetry_events_once(repository_root: Path) -> None:
     """Der gemeinsame Event-Poller erreicht den WebSocket-Kanal ohne Bewegungsweg."""
     control = FakeMachineControl()
     control.telemetry_events.append(
-        {
-            "v": 1,
-            "type": "event",
-            "event_id": "spindle-drive-fault-1",
-            "name": "spindle_drive_fault",
-            "severity": "error",
-            "message": "Umrichterfehler 42: Simulierter Umrichterfehler",
-            "requires_ack": False,
-            "data": {"code": 42, "text": "Simulierter Umrichterfehler"},
-            "timestamp": "2026-07-11T12:00:00Z",
-        }
+        new_event("spindle_drive_fault", "error", "Probe", {"code": 42, "text": "Probe"})
     )
     service = command_service(control, load_profile(repository_root / "profiles/sim.toml"))
 
@@ -154,7 +316,34 @@ def test_rejects_unknown_modbus_data_type_and_nonpositive_interval(
         load_profile(invalid_interval)
 
 
-def _modbus_profile(repository_root: Path):
+class _Clock:
+    """Eine Uhr, die nur der Test stellt."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _wait_until(condition: Callable[[], bool]) -> None:
+    until = time.monotonic() + 5.0
+    while not condition():
+        assert time.monotonic() < until, "Darauf wartet der Test vergeblich."
+        time.sleep(0.005)
+
+
+def _with_register(profile: ModbusProfile, quantity: str, data_type: str) -> ModbusProfile:
+    """Lies eine Größe aus eigenen Registern mit diesem Datentyp."""
+    register = ModbusRegister(100, data_type, 1.0, "test", "big", "big")
+    return replace(profile, registers={**profile.registers, quantity: register})
+
+
+def _spindle_field(poller: SpindleTelemetryPoller) -> dict[str, object]:
+    return {"direction": "stopped", "rpm_set": 0.0, **poller.snapshot().as_status_fields()}
+
+
+def _modbus_profile(repository_root: Path) -> ModbusProfile:
     profile = load_profile(repository_root / "profiles/sim.toml")
     modbus = profile.spindle.modbus
     assert modbus is not None
