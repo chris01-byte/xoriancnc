@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 
@@ -70,7 +71,7 @@ class Plant:
 
     async def command(self, action: str) -> dict[str, object]:
         command = {"v": 1, "type": "command", "id": action, "action": action, "params": {}}
-        response = await self.supervisor.execute(command, "client")
+        response = await self.supervisor.execute(command, "client", time.monotonic())
         ApiSchemaValidator().validate_command_response(response)
         return response
 

@@ -40,17 +40,16 @@
       "additionalProperties": false
     },
     "tool_change_request_data": {
-      "type": "object",
-      "properties": {
-        "tool": { "type": "integer", "minimum": 1 },
-        "pocket": { "type": "integer", "minimum": 1 },
-        "type": { "$ref": "#/$defs/tool_type" },
-        "length_mm": { "type": "number" },
-        "diameter_mm": { "type": "number", "exclusiveMinimum": 0 },
-        "comment": { "type": "string" }
-      },
-      "required": ["tool", "pocket", "type", "length_mm", "diameter_mm", "comment"],
-      "additionalProperties": false
+      "description": "Das verlangte Werkzeug mit seinen Werten aus der Tabelle. tool 0 allein heißt: Spindel leeren.",
+      "oneOf": [
+        { "$ref": "#/$defs/tool" },
+        {
+          "type": "object",
+          "properties": { "tool": { "const": 0 } },
+          "required": ["tool"],
+          "additionalProperties": false
+        }
+      ]
     },
     "tool_table_changed_data": {
       "type": "object",

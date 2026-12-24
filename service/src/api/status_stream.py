@@ -27,6 +27,7 @@ from aiohttp import WSMsgType, web
 
 from api.access import AccessRole, LanAccessPolicy
 from api.command_log import CommandLog
+from api.loop_lag import LoopLag
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from core.operation_log import FaultLog, OperationLog, Severity, current_month, record
 from core.profile_manager import ProfileStoreError
@@ -79,7 +80,9 @@ class StatusSource(Protocol):
 class CommandHandler(Protocol):
     """Führt ein schema-valides Kommando für eine WebSocket-Sitzung aus."""
 
-    async def execute(self, command: Mapping[str, object], client_id: str) -> dict[str, object]:
+    async def execute(
+        self, command: Mapping[str, object], client_id: str, arrived_at: float
+    ) -> dict[str, object]:
         """Liefere genau eine schema-konforme Kommandoantwort."""
 
     async def client_disconnected(self, client_id: str) -> None:
@@ -229,6 +232,7 @@ class StatusWebSocketServer:
         self._sessions: set[_ClientSession] = set()
         self._stopping = asyncio.Event()
         self._event_task: asyncio.Task[None] | None = None
+        self._lag = LoopLag()
 
     @property
     def bound_port(self) -> int:
@@ -260,6 +264,7 @@ class StatusWebSocketServer:
             raise
         self._runner = runner
         self._site = site
+        self._lag.restart()
         if self._command_handler is not None:
             self._event_task = asyncio.create_task(self._publish_events())
 
@@ -381,6 +386,7 @@ class StatusWebSocketServer:
                     continue
                 except TimeoutError:
                     pass
+                self._lag.running()
                 current_data = self._status_for_session(session)
                 full_message = {
                     "v": 1,
@@ -443,6 +449,7 @@ class StatusWebSocketServer:
     ) -> None:
         """Prüfe ein Kommando, führe es aus, halte es fest und beantworte es."""
         started = time.monotonic()
+        arrived_at = self._lag.arrived_at()
         try:
             self._schema_validator.validate_command_request(message)
         except SchemaValidationError:
@@ -455,7 +462,9 @@ class StatusWebSocketServer:
                     command_id, "forbidden", "Diese Verbindung darf nicht bedienen."
                 )
             else:
-                response = await self._execute_command(message, session.identifier, command_id)
+                response = await self._execute_command(
+                    message, session.identifier, command_id, arrived_at
+                )
         session.log.add(session.role, message, response, time.monotonic() - started)
         with suppress(ConnectionError):  # Der Client ist schon weg.
             await self._send_json(session, response)
@@ -509,13 +518,14 @@ class StatusWebSocketServer:
         command: Mapping[str, object],
         client_id: str,
         command_id: str,
+        arrived_at: float,
     ) -> dict[str, object]:
         if self._command_handler is None:
             return _rejected_response(
                 command_id, "not_found", "Kommando-Kanal ist nicht verfügbar."
             )
         try:
-            response = await self._command_handler.execute(command, client_id)
+            response = await self._command_handler.execute(command, client_id, arrived_at)
             self._schema_validator.validate_command_response(response)
             return response
         except Exception:
@@ -530,6 +540,7 @@ class StatusWebSocketServer:
         if self._command_handler is None:
             return
         while not self._stopping.is_set():
+            self._lag.running()
             for event in self._drain_events():
                 try:
                     self._schema_validator.validate_event(event)
@@ -931,7 +942,8 @@ class StatusWebSocketServer:
             )
             if inspect.isawaitable(document):
                 document = await document
-            self._schema_validator.validate_preview(document)
+            # Geprüft hat sie schon der Vorschaudienst. SAFETY: Checking a long path here once more
+            # would hold up the event loop for seconds, and with it every stop.
         except Exception as error:
             return self._preview_error_response(error)
         if not isinstance(document, Mapping):

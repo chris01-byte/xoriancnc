@@ -38,7 +38,10 @@ class ReadyControl:
     def status(self) -> Mapping[str, object] | None:
         return self.last if self.state == "connected" else None
 
-    def request(self, name: str, params: Mapping[str, object]) -> Future[Answer]:
+    def request(
+        self, name: str, params: Mapping[str, object], sent_at: float | None = None
+    ) -> Future[Answer]:
+        del sent_at
         if self.state != "connected":
             raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
         self.requests.append((name, params))
@@ -247,3 +250,19 @@ def test_the_preview_gets_the_current_context_without_double_offsets(
     assert context.wcs_offset_mm == (0.0, 0.0, 0.0)
     assert context.tool_length_offset_mm == (0.0, 0.0, 0.0)
     assert len(context.tool_table) == 1
+
+
+def test_during_a_program_the_preview_keeps_its_beginning(
+    runtime: SimulatorRuntime, control: ReadyControl
+) -> None:
+    """Mitten im Lauf gelten schon andere Nullpunkte und Werkzeuge als am Programmanfang."""
+    before = runtime.preview_context()
+    runtime.request("program.start", {})
+    machine = control.last["machine"]
+    machine["program"]["state"] = "active"  # type: ignore[index]
+    machine["active_wcs"] = "g57"  # type: ignore[index]
+
+    assert runtime.preview_context() == before
+
+    machine["program"]["state"] = "finished"  # type: ignore[index]
+    assert runtime.preview_context().active_wcs == "g57"

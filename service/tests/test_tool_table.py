@@ -114,6 +114,55 @@ def test_a_table_that_linuxcnc_does_not_load_changes_nothing(
     assert service.drain_events() == []
 
 
+def test_two_tables_at_once_never_mix(profile: MachineProfile, tmp_path: Path) -> None:
+    """# SAFETY: Die abgelehnte Tabelle stünde sonst in LinuxCNC, die angenommene in der Anzeige."""
+    store = ToolTableStore(tmp_path)
+    control = FakeMachineControl()
+    control.silent = {"tool.table.update"}
+    service = MachineCommandService(control, profile, tool_table_store=store)
+
+    async def scenario() -> tuple[dict[str, object], dict[str, object]]:
+        first = asyncio.create_task(
+            execute(service, "tool.table.update", {"tools": [_tool(1, 1)]}, client="a")
+        )
+        await asyncio.sleep(0)
+        second = await asyncio.wait_for(
+            execute(service, "tool.table.update", {"tools": [_tool(2, 2)]}, client="b"), 1.0
+        )
+        control.open[0].set_result(Answer())
+        return await first, second
+
+    accepted, refused = asyncio.run(scenario())
+
+    assert (accepted["status"], refused["reason"]) == ("accepted", "busy")
+    assert [[tool.tool for tool in table.tools] for table in control.tool_tables] == [[1]]
+    assert [tool.tool for tool in store.snapshot().tools] == [1]
+
+
+@pytest.mark.parametrize("fails", ["writing", "replacing"])
+def test_a_table_that_cannot_be_stored_does_not_stay_in_linuxcnc(
+    profile: MachineProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """# SAFETY: Volle Platte. Die Anzeige bliebe bei der alten Länge, LinuxCNC hätte die neue."""
+    store = ToolTableStore(tmp_path)
+    store.replace([_tool(1, 1)])
+    control = FakeMachineControl()
+    service = MachineCommandService(control, profile, tool_table_store=store)
+
+    def full(*_arguments: object, **_options: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("core.tool_table.os.fsync" if fails == "writing" else "os.replace", full)
+    response = asyncio.run(execute(service, "tool.table.update", {"tools": [_tool(2, 2)]}))
+
+    assert response["reason"] == "internal_error"
+    assert "nicht sicher gespeichert" in str(response["message"])
+    loaded = [[tool.tool for tool in table.tools] for table in control.tool_tables]
+    assert loaded == ([] if fails == "writing" else [[2], [1]])
+    assert control.names == ["tool.table.update"] * len(loaded)
+    assert [tool.tool for tool in store.snapshot().tools] == [1]
+
+
 def test_an_invalid_table_never_reaches_linuxcnc(profile: MachineProfile, tmp_path: Path) -> None:
     control = FakeMachineControl()
     service = MachineCommandService(control, profile, tool_table_store=ToolTableStore(tmp_path))
@@ -218,7 +267,24 @@ def test_an_unknown_tool_ends_the_waiting_program(profile: MachineProfile, tmp_p
 
     assert event["name"] == "error"
     assert "T99" in str(event["message"])
-    assert control.names == ["program.stop"]
+    # Gestoppt hat hier nicht der Bediener.
+    assert control.requests == [("program.stop", {"outcome": "failed"})]
+
+
+def test_tool_zero_asks_for_an_empty_spindle(profile: MachineProfile, tmp_path: Path) -> None:
+    """``T0 M6`` steht am Ende vieler Programme. In der Tabelle gibt es kein T0."""
+    control = FakeMachineControl("tool_change", program_state="active")
+    control.tool_change = {"request": 3, "tool": 0}
+    service = MachineCommandService(control, profile, tool_table_store=ToolTableStore(tmp_path))
+
+    (event,) = service.drain_events()
+    ApiSchemaValidator().validate_event(event)
+    assert event["data"] == {"tool": 0}
+    assert "Spindel leeren" in str(event["message"])
+
+    confirm = execute(service, "event.ack", {"event_id": event["event_id"]})
+    assert asyncio.run(confirm)["status"] == "accepted"
+    assert control.requests == [("event.ack", {"request": 3, "tool": 0})]
 
 
 def _command(command_id: str, action: str, params: dict[str, object]) -> dict[str, object]:

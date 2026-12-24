@@ -25,6 +25,8 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Scheitert ein Test, zeigt er damit auch die Ausgaben von LinuxCNC und dem Maschinenprozess.
+log_level = "INFO"
 pythonpath = ["src"]
 markers = [
   "linuxcnc: requires an installed LinuxCNC executable and Python module",

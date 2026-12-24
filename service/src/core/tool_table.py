@@ -11,7 +11,8 @@ import json
 import math
 import os
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -174,10 +175,16 @@ class ToolTableStore:
     def replace(self, raw_tools: object) -> ToolTableSnapshot:
         """Prüfe und speichere den vollständigen Tabellenschnappschuss atomar."""
         snapshot = self.check(raw_tools)
-        self._write(snapshot)
+        with self.staged(snapshot) as put_in_force:
+            put_in_force()
         return snapshot
 
-    def _write(self, snapshot: ToolTableSnapshot) -> None:
+    @contextmanager
+    def staged(self, snapshot: ToolTableSnapshot) -> Iterator[Callable[[], None]]:
+        """Schreibe die Tabelle neben die geltende. Erst die gelieferte Funktion ersetzt diese.
+
+        So ist sicher, dass sie auf die Platte passt, bevor LinuxCNC sie bekommt.
+        """
         try:
             self._runtime_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             document = json.dumps(snapshot.as_document(), ensure_ascii=False, sort_keys=True) + "\n"
@@ -192,8 +199,12 @@ class ToolTableStore:
                     temporary_file.write(encoded)
                     temporary_file.flush()
                     os.fsync(temporary_file.fileno())
-                os.replace(temporary_path, self._path)
-                _sync_directory(self._runtime_directory)
+
+                def put_in_force() -> None:
+                    os.replace(temporary_path, self._path)
+                    _sync_directory(self._runtime_directory)
+
+                yield put_in_force
             finally:
                 temporary_path.unlink(missing_ok=True)
         except OSError as error:

@@ -102,6 +102,7 @@ class SimulatorRuntime:
         self._control: Control | None = None
         self._start_failure: ControlFailure | None = None
         self._stopped = False
+        self._start_context: PreviewContext | None = None
         self._last_diagnostics_at = 0.0
         self._last_diagnostics: tuple[dict[str, object], dict[str, object]] | None = None
         modbus_profile = profile.spindle.modbus
@@ -193,16 +194,22 @@ class SimulatorRuntime:
 
     # ---- Kommandos ---------------------------------------------------------------------------
 
-    def request(self, name: str, params: Mapping[str, object]) -> Future[Answer]:
-        """Schicke dem Maschinenprozess ein Kommando, ohne auf die Antwort zu warten."""
+    def request(
+        self, name: str, params: Mapping[str, object], sent_at: float | None = None
+    ) -> Future[Answer]:
+        """Schicke dem Maschinenprozess ein Kommando, siehe ``Control.request``."""
         if self._control is None:
             raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
-        return self._control.request(name, params)
+        if name == "program.start":
+            self._start_context = self.preview_context()
+        return self._control.request(name, params, sent_at)
 
     def write_tool_table(self, snapshot: ToolTableSnapshot) -> None:
         """Schreibe die Tabelle in den Laufordner. Laden muss sie danach der Maschinenprozess."""
-        generated = self._generated or self.generate()
-        generated.tool_table_path.write_bytes(snapshot.as_linuxcnc_file().encode("utf-8"))
+        path = (self._generated or self.generate()).tool_table_path
+        new = path.with_suffix(".new")
+        new.write_bytes(snapshot.as_linuxcnc_file().encode("utf-8"))
+        new.replace(path)
         self._tool_table_snapshot = snapshot
 
     def drain_events(self) -> list[dict[str, object]]:
@@ -398,7 +405,7 @@ class SimulatorRuntime:
     # ---- Vorschau ----------------------------------------------------------------------------
 
     def preview_context(self) -> PreviewContext:
-        """Liefere den aktuellen, additive-offsetfreien Vorschaukontext.
+        """Nenne den Zustand, in dem das Programm begänne. Im laufenden Programm gilt der vom Start.
 
         Der LinuxCNC-Vorschauinterpreter übernimmt WCS und Werkzeugkorrektur
         aus seiner Parameter- und Werkzeugtabelle selbst. Zusätzliche Offsets
@@ -411,8 +418,12 @@ class SimulatorRuntime:
         status = self._status()
         if status is None:
             raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
+        machine = _machine(status)
+        program = cast(Mapping[str, object], machine["program"])
+        if program["state"] == "active" and self._start_context is not None:
+            return self._start_context
         return PreviewContext(
-            active_wcs=str(_machine(status)["active_wcs"]),
+            active_wcs=str(machine["active_wcs"]),
             parameter_file=self._runtime_directory / PARAMETER_FILE_NAME,
             wcs_offset_mm=(0.0, 0.0, 0.0),
             tool_length_offset_mm=(0.0, 0.0, 0.0),

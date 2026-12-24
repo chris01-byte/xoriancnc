@@ -273,8 +273,10 @@ class _ProgramHandler:
         self.saved.append(name)
         return True
 
-    async def execute(self, command: object, client_id: str) -> dict[str, object]:
-        del command, client_id
+    async def execute(
+        self, command: object, client_id: str, arrived_at: float
+    ) -> dict[str, object]:
+        del command, client_id, arrived_at
         return {"v": 1, "type": "command.response", "id": "x", "status": "accepted"}
 
     async def client_disconnected(self, client_id: str) -> None:

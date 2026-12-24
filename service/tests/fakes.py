@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping
 from concurrent.futures import Future
 from pathlib import Path
@@ -55,13 +56,18 @@ class FakeMachineControl:
         self.silent: set[str] = set()
         """Kommandos, auf die noch keine Antwort kommt."""
         self.open: list[Future[Answer]] = []
+        self.sent_at: list[float | None] = []
+        """Je Kommando die Zeit, ab der es zählt."""
         self.tool_tables: list[ToolTableSnapshot] = []
         self.events: list[dict[str, object]] = []
         self.telemetry_events: list[dict[str, object]] = []
 
     # ---- Was der Service aufruft --------------------------------------------------------------
 
-    def request(self, name: str, params: Mapping[str, object]) -> Future[Answer]:
+    def request(
+        self, name: str, params: Mapping[str, object], sent_at: float | None = None
+    ) -> Future[Answer]:
+        self.sent_at.append(sent_at)
         _VALIDATOR.validate_machine_process(
             {
                 "v": 1,
@@ -287,6 +293,6 @@ async def execute(
         "params": dict(params or {}),
     }
     _VALIDATOR.validate_command_request(command)
-    response = await service.execute(command, client)
+    response = await service.execute(command, client, time.monotonic())
     _VALIDATOR.validate_command_response(response)
     return response

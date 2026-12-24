@@ -420,11 +420,13 @@ class RuntimeSupervisor:
             snapshot["activity"] = "starting"
         return snapshot
 
-    async def execute(self, command: Mapping[str, object], client_id: str) -> dict[str, object]:
+    async def execute(
+        self, command: Mapping[str, object], client_id: str, arrived_at: float
+    ) -> dict[str, object]:
         """Führe ein Kommando aus. ``control.restart`` richtet sich an die Aufsicht selbst."""
         if command.get("action") == "control.restart":
             return self._restart(str(command.get("id")))
-        return await self._session.commands.execute(command, client_id)
+        return await self._session.commands.execute(command, client_id, arrived_at)
 
     async def client_disconnected(self, client_id: str) -> None:
         """Beende einem getrennten Client zugeordnete Jogs der aktiven Sitzung."""

@@ -174,6 +174,27 @@ def test_commands_reach_the_machine_in_the_order_they_were_sent() -> None:
     assert service.control.names[:24] == ["jog.start", "jog.renew", "jog.stop"] * 8
 
 
+def test_a_command_that_waited_for_the_service_is_as_old_as_the_wait() -> None:
+    """# SAFETY: Hängt der Service, darf ein Schritt nicht Sekunden später losfahren."""
+
+    async def scenario() -> None:
+        service = FakeService()
+        async with _connected(service) as websocket:
+            await _receive_type(websocket, "status")
+            pressed_at = time.monotonic()
+            pending = asyncio.create_task(_send(websocket, "step", "mdi.execute", line="G0 X1"))
+            await asyncio.sleep(0)
+            time.sleep(0.5)  # Hier hängt der Service: Niemand liest die Verbindung.
+            await pending
+            await _receive_type(websocket, "command.response")
+
+            (sent_at,) = service.control.sent_at
+            assert sent_at is not None
+            assert sent_at - pressed_at < 0.1
+
+    asyncio.run(scenario())
+
+
 def test_no_client_piles_up_commands_without_end() -> None:
     """Wer nur schickt und nie auf Antworten wartet, wird gebremst."""
     service = FakeService()

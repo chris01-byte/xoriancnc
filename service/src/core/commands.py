@@ -13,8 +13,9 @@ import math
 import re
 import uuid
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -76,8 +77,13 @@ class MachineControl(Protocol):
     def tool_change(self) -> Mapping[str, int] | None:
         """Nenne die offene Anforderung eines Werkzeugs."""
 
-    def request(self, name: str, params: Mapping[str, object]) -> Future[Answer]:
-        """Schicke dem Maschinenprozess ein Kommando, ohne auf die Antwort zu warten."""
+    def request(
+        self, name: str, params: Mapping[str, object], sent_at: float | None = None
+    ) -> Future[Answer]:
+        """Schicke dem Maschinenprozess ein Kommando, ohne auf die Antwort zu warten.
+
+        Ab ``sent_at`` zählt, ob es zu spät kommt. Ohne Angabe ist das jetzt.
+        """
 
     def read_state(self) -> MachineState:
         """Liefere, was für die Zulässigkeit eines Kommandos zählt."""
@@ -104,7 +110,9 @@ class _PendingToolChange:
 
     event_id: str
     request: int
-    tool: ToolDefinition
+    number: int
+    tool: ToolDefinition | None
+    """``None`` bei T0: Die Spindel soll leer werden."""
 
 
 class _InvalidCommandParametersError(ValueError):
@@ -140,6 +148,7 @@ class MachineCommandService:
         self._profile = profile
         self._program_resolver = program_resolver
         self._tool_table_store = tool_table_store
+        self._replacing_tool_table = asyncio.Lock()
         self._loaded_program: ProgramDefinition | None = None
         self._running_program: str | None = None
         self._preview_revision = 0
@@ -154,8 +163,14 @@ class MachineCommandService:
 
     # ---- Kommandos ---------------------------------------------------------------------------
 
-    async def execute(self, command: Mapping[str, object], client_id: str) -> dict[str, object]:
-        """Prüfe ein bereits schema-valides Kommando und liefere seine Antwort."""
+    async def execute(
+        self, command: Mapping[str, object], client_id: str, arrived_at: float | None = None
+    ) -> dict[str, object]:
+        """Prüfe ein bereits schema-valides Kommando und liefere seine Antwort.
+
+        ``arrived_at`` ist der früheste Zeitpunkt, zu dem es angekommen sein kann, siehe
+        ``api.loop_lag``.
+        """
         try:
             command_id = _command_id(command)
             action = _action(command)
@@ -163,7 +178,7 @@ class MachineCommandService:
         except _InvalidCommandParametersError:
             return _rejected(_fallback_command_id(command), "invalid_params")
         try:
-            data = await self._execute(action, params, client_id)
+            data = await self._execute(action, params, client_id, arrived_at)
         except _RejectedError as error:
             if error.reason in {"control_failed", "control_starting"}:
                 return control_rejection(command_id, error.reason, self._control.control_failure)
@@ -183,7 +198,11 @@ class MachineCommandService:
         return accepted_response(command_id, data)
 
     async def _execute(
-        self, action: str, params: Mapping[str, object], client_id: str
+        self,
+        action: str,
+        params: Mapping[str, object],
+        client_id: str,
+        arrived_at: float | None,
     ) -> Mapping[str, object] | None:
         # SAFETY: Locked functions are rejected before anything touches the machine.
         _raise_if(check_availability(action, params))
@@ -200,41 +219,50 @@ class MachineCommandService:
                 )
             return None
         _raise_if(check_command(action, self._control.read_state()))
-        return await self._dispatch(action, params, client_id)
+        return await self._dispatch(action, params, client_id, arrived_at)
 
     async def _dispatch(
-        self, action: str, params: Mapping[str, object], client_id: str
+        self,
+        action: str,
+        params: Mapping[str, object],
+        client_id: str,
+        arrived_at: float | None,
     ) -> Mapping[str, object] | None:
         if action == "jog.start":
             axis, direction, velocity = _jog_start_parameters(params)
             _raise_if(self._limit_reason(axis, direction, velocity))
-            await self._send(action, {**params, "owner": client_id})
+            await self._send(action, {**params, "owner": client_id}, arrived_at)
         elif action == "jog.renew":
             axis = _axis(params)
-            await self._send(action, {"axis": axis, "owner": client_id})
+            await self._send(action, {"axis": axis, "owner": client_id}, arrived_at)
         elif action == "jog.increment":
             axis, direction, distance, velocity = _jog_increment_parameters(params)
             _raise_if(self._limit_reason(axis, direction, velocity, distance))
-            await self._send(action, params)
+            await self._send(action, params, arrived_at)
         elif action in {"wcs.set_active", "wcs.zero_axis"}:
-            await self._send(action, params)
+            await self._send(action, params, arrived_at)
             self._preview_revision += 1
         elif action == "program.load":
-            await self._load(self._resolve_program(_program_name(params)))
+            await self._load(self._resolve_program(_program_name(params)), arrived_at)
         elif action == "program.start":
             # Die Laufart ist geprüft. Bis LP-12 gibt es nur den normalen Lauf.
-            await self._send(action)
+            await self._send(action, sent_at=arrived_at)
         elif action == "tool.table.update":
-            return await self._replace_tool_table(params.get("tools"))
+            return await self._replace_tool_table(params.get("tools"), arrived_at)
         elif action == "event.ack":
-            await self._confirm_tool(_event_id(params))
+            await self._confirm_tool(_event_id(params), arrived_at)
         else:
-            await self._send(action, params)
+            await self._send(action, params, arrived_at)
         return None
 
-    async def _send(self, name: str, params: Mapping[str, object] | None = None) -> None:
+    async def _send(
+        self,
+        name: str,
+        params: Mapping[str, object] | None = None,
+        sent_at: float | None = None,
+    ) -> None:
         """Gib ein Kommando weiter und kehre zurück, sobald der Maschinenprozess geantwortet hat."""
-        answer = asyncio.wrap_future(self._control.request(name, params or {}))
+        answer = asyncio.wrap_future(self._control.request(name, params or {}, sent_at))
         try:
             result = await asyncio.wait_for(answer, _ANSWER_TIMEOUT_SECONDS)
         except TimeoutError as error:
@@ -242,33 +270,53 @@ class MachineCommandService:
         if result.reason is not None:
             raise _RejectedError(result.reason, result.message)
 
-    async def _load(self, definition: ProgramDefinition) -> None:
-        await self._send("program.load", {"name": definition.name, "path": str(definition.path)})
+    async def _load(self, definition: ProgramDefinition, sent_at: float | None = None) -> None:
+        params = {"name": definition.name, "path": str(definition.path)}
+        await self._send("program.load", params, sent_at)
         self._loaded_program = definition
         self._preview_revision += 1
 
-    async def _replace_tool_table(self, tools: object) -> Mapping[str, object]:
-        """Speichere eine neue Tabelle erst, wenn LinuxCNC sie geladen hat."""
-        store = self._required_tool_table_store()
-        before = self._tool_table_snapshot()
-        candidate = _checked_tool_table(store, tools)
+    async def _replace_tool_table(
+        self, tools: object, sent_at: float | None
+    ) -> Mapping[str, object]:
+        """Ersetze die Tabelle in LinuxCNC und auf der Platte, oder nirgends."""
+        if self._replacing_tool_table.locked():
+            # SAFETY: Both would write the one file LinuxCNC reads. The refused table could win.
+            raise _RejectedError("busy")
+        async with self._replacing_tool_table:
+            store = self._required_tool_table_store()
+            before = self._tool_table_snapshot()
+            candidate = _checked_tool_table(store, tools)
+            # SAFETY: On the disk first, but not in force yet. If there is no room for the table,
+            # LinuxCNC never gets it.
+            with _staged(store, candidate) as put_in_force:
+                await self._load_tool_table(candidate, before, sent_at)
+                try:
+                    put_in_force()
+                except OSError:
+                    await self._load_tool_table(before, before, None)
+                    raise
+        self._preview_revision += 1
+        self._events.append(_tool_table_changed_event(candidate.revision))
+        return candidate.as_document()
+
+    async def _load_tool_table(
+        self, candidate: ToolTableSnapshot, before: ToolTableSnapshot, sent_at: float | None
+    ) -> None:
         self._control.write_tool_table(candidate)
         try:
-            await self._send("tool.table.update")
+            await self._send("tool.table.update", sent_at=sent_at)
         except Exception:
             self._control.write_tool_table(before)
             raise
-        snapshot = store.replace(tools)
-        self._preview_revision += 1
-        self._events.append(_tool_table_changed_event(snapshot.revision))
-        return snapshot.as_document()
 
-    async def _confirm_tool(self, event_id: str) -> None:
+    async def _confirm_tool(self, event_id: str, sent_at: float | None) -> None:
         pending = self._pending_tool_change
         if pending is None or pending.event_id != event_id:
             raise _RejectedError("not_found")
         # SAFETY: The machine process checks once more that LinuxCNC waits for this very request.
-        await self._send("event.ack", {"request": pending.request, "tool": pending.tool.tool})
+        params = {"request": pending.request, "tool": pending.number}
+        await self._send("event.ack", params, sent_at)
         self._pending_tool_change = None
 
     async def client_disconnected(self, client_id: str) -> None:
@@ -437,17 +485,17 @@ class MachineCommandService:
         ):
             return
         try:
-            tool = self._tool_table_snapshot().by_tool(number)
+            tool = self._tool_table_snapshot().by_tool(number) if number else None
             problem = f"Werkzeug T{number} ist nicht in der Werkzeugtabelle."
         except (_InvalidCommandParametersError, FileNotFoundError):
             tool, problem = None, "Die Werkzeugtabelle konnte nicht gelesen werden."
-        if tool is None:
+        if tool is None and number:
             # SAFETY: A program must not remain stuck at a tool that nobody can confirm.
             self._refused_tool_request = request
-            self._control.request("program.stop", {})
+            self._control.request("program.stop", {"outcome": "failed"})
             self._events.append(_event("error", "error", f"{problem} Das Programm endet hier."))
             return
-        self._pending_tool_change = _PendingToolChange(uuid.uuid4().hex, request, tool)
+        self._pending_tool_change = _PendingToolChange(uuid.uuid4().hex, request, number, tool)
         self._events.append(_tool_change_event(self._pending_tool_change))
 
     # ---- Status ------------------------------------------------------------------------------
@@ -455,11 +503,13 @@ class MachineCommandService:
     def snapshot(self) -> dict[str, object]:
         """Ergänze den Status der Steuerung um alles, was nur der Service weiß."""
         snapshot = dict(self._control.snapshot())
-        # Ein Wechsel von Nullpunktsystem oder Werkzeug verschiebt die Bahn, auch im Programm.
-        context = (snapshot["active_wcs"], snapshot["tool"])
-        if self._preview_context is not None and context != self._preview_context:
-            self._preview_revision += 1
-        self._preview_context = context
+        # Nullpunktsystem und Werkzeug verschieben die Bahn. Im laufenden Programm gilt weiter die
+        # Vorschau vom Start: Sie beginnt am Programmanfang, nicht mitten darin.
+        if cast(Mapping[str, object], snapshot["program"])["state"] != "active":
+            context = (snapshot["active_wcs"], snapshot["tool"])
+            if self._preview_context is not None and context != self._preview_context:
+                self._preview_revision += 1
+            self._preview_context = context
         snapshot["program"] = self._program_snapshot(snapshot)
         snapshot["preview_revision"] = self._preview_revision
         snapshot["unavailable_functions"] = list(UNAVAILABLE_FUNCTIONS)
@@ -537,6 +587,16 @@ def _checked_tool_table(store: ToolTableStore, tools: object) -> ToolTableSnapsh
         return store.check(tools)
     except ToolTableError as error:
         raise _InvalidCommandParametersError(str(error)) from error
+
+
+@contextmanager
+def _staged(store: ToolTableStore, snapshot: ToolTableSnapshot) -> Iterator[Callable[[], None]]:
+    """Wie ``store.staged``, nennt dem Bediener aber den Grund, wenn das Speichern scheitert."""
+    try:
+        with store.staged(snapshot) as put_in_force:
+            yield put_in_force
+    except ToolTableError as error:
+        raise _RejectedError("internal_error", str(error)) from error
 
 
 def accepted_response(
@@ -737,11 +797,12 @@ def _event(
 
 def _tool_change_event(pending: _PendingToolChange) -> dict[str, object]:
     """Erzeuge das schema-definierte, quittierbare M6-Ereignis."""
+    what = f"Werkzeug T{pending.number} einsetzen" if pending.tool else "Spindel leeren"
     return _event(
         "tool_change_request",
         "info",
-        f"Werkzeug T{pending.tool.tool} einsetzen und Werkzeugwechsel quittieren.",
-        pending.tool.as_document(),
+        f"{what} und Werkzeugwechsel quittieren.",
+        pending.tool.as_document() if pending.tool else {"tool": pending.number},
         event_id=pending.event_id,
         requires_ack=True,
     )

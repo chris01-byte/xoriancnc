@@ -435,6 +435,9 @@ async def _send_accepted(
     params: dict[str, object],
 ) -> None:
     response = await _send(websocket, state, command_id, action, params)
+    if response["status"] != "accepted":
+        # Schaltet sich die Maschine ab, steht der Grund erst danach im Protokoll des Tests.
+        await asyncio.sleep(1.0)
     assert response["status"] == "accepted", response
 
 
