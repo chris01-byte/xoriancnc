@@ -1,6 +1,7 @@
 # ADR-0014: Persistente Werkzeugtabelle und quittierter Werkzeugwechsel
 
-- Status: angenommen
+- Status: angenommen, geändert durch ADR-0034 (die offene Anforderung und die Prüfsumme der Tabelle
+  stehen im Status, die Ereignisse `tool_change_request` und `tool_table_changed` entfallen)
 - Datum: 2026-07-11
 
 ## Kontext

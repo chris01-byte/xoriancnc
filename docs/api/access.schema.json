@@ -4,6 +4,7 @@
   "title": "XorianCNC LAN access handshake (v1)",
   "description": "WebSocket-Anmeldung für eine bewusst freigegebene LAN-Verbindung. localhost erhält diese Rolle nicht über das Netzwerk, sondern unmittelbar vom Service.",
   "oneOf": [
+    { "$ref": "#/$defs/demand" },
     { "$ref": "#/$defs/request" },
     { "$ref": "#/$defs/response" }
   ],
@@ -11,6 +12,16 @@
     "role": {
       "enum": ["observer", "operator"],
       "description": "observer darf nur Status und Vorschau lesen; operator darf die vollständige, vom Service geprüfte Bedienoberfläche verwenden."
+    },
+    "demand": {
+      "type": "object",
+      "description": "Service→UI, gleich nach dem Verbinden: Diese Verbindung hat noch keine Rolle. Bis zur Anmeldung folgt weder Status noch Meldung.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "access.required" }
+      },
+      "required": ["v", "type"],
+      "additionalProperties": false
     },
     "request": {
       "type": "object",

@@ -13,9 +13,9 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `status.schema.json`  | Status-Stream Service→UI (Vollzustand + Deltas) |
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
 | `access.schema.json` | LAN-Anmeldung und Rollen für WebSocket-/HTTP-Zugriff |
-| `event.schema.json`   | Asynchrone Ereignisse Service→UI |
+| `event.schema.json`   | Ereignisse Service→UI: was geschehen ist |
 | `health.schema.json`  | HTTP-Bereitschaft für Kiosk und Update |
-| `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und Wechselereignisdaten |
+| `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und verlangtes Werkzeug |
 | `program.schema.json` | HTTP-Programmablage, Fehlerantworten und Ergebnis der Startprüfung |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
@@ -90,6 +90,37 @@ Speicher und zwei Millionen Punkten (ADR-0026). Der Service merkt sich die letzt
 Ergebnisse, solange sich Programm, Nullpunkte, Werkzeuge und Startlage nicht ändern. Zum
 geladenen Programm rechnet er immer nur die neueste, eine überholte bricht er ab.
 
+## Status, Meldungen und Alter der Werte
+
+Grundlage ist ADR-0034.
+
+**Status Feld für Feld.** `invalid` nennt die Felder, die sich gerade nicht lesen lassen. Sie
+fehlen in `data`, und ihr früherer Wert gilt nicht mehr. Alle anderen stimmen. Ist ein Feld
+wieder lesbar, steht es in derselben Nachricht, in der es aus `invalid` verschwindet.
+
+**Alter.** `sent_at` ist die Zeit, zu der die Maschinenwerte gemessen wurden, in
+Millisekunden. Sie steigt auch dann nicht, wenn der Service läuft, aber von der Maschine nichts
+Neues weiß. Ihr Nullpunkt sagt nichts: Vergleichen lassen sich nur zwei Werte derselben
+Verbindung. Die UI schickt mit jedem Kommando das letzte `sent_at` als `seen_at` zurück.
+
+SAFETY: Ist `seen_at` älter als 2 s, lehnt der Service jedes Kommando ab, das nicht anhält
+(`not_executed`), auch `jog.renew`. `machine.disable`, `program.stop`, `jog.stop` und
+`probe.abort` kommen nie zu spät.
+
+**Meldungen.** Ein Ereignis sagt, was geschehen ist, nie was gilt. `number` läuft seit dem
+Dienststart fort. Jede neue Verbindung bekommt die letzten 50 noch einmal, die älteste zuerst.
+Dieselbe `event_id` ist dasselbe Ereignis. Eine Lücke in den Nummern heißt: Dazwischen fehlen
+welche, sie stehen im Protokoll. `sender` unterscheidet, was der Service sagt und was LinuxCNC
+im Wortlaut meldet.
+
+**Offene Bestätigungen** stehen im Statusfeld `pending`, bis jemand sie mit `event.ack`
+bestätigt oder die Maschine nicht mehr wartet.
+
+**Warteschlange.** Jede Verbindung hat ihre eigene. Vom Status schickt der Service nur den
+neuesten, Antworten und Ereignisse der Reihe nach. Liegen 200 davon, trennt er die
+Verbindung. Alle 5 s schickt er einen Ping; bleibt die Antwort 2,5 s aus, trennt er auch.
+Hat ein Gerät mehr als 32 Verbindungen offen, schließt er überzählige.
+
 ## Meilenstein 4: Programmablage, Lauf und Vorschau
 
 Die `program.*`-Kommandos werden ausschließlich über WebSocket
@@ -106,13 +137,13 @@ sich Programm, Nullpunkt oder Werkzeug ändern.
 `loaded`, `active`, `finished`, `aborted` oder `failed`. Ob ein aktives Programm
 fährt, pausiert oder auf ein Werkzeug wartet, sagt `activity`.
 
-`program_ended` ist ein nicht quittierbares Ereignis mit Programmname, Ausgang
-(`outcome`) und letzter Zeile. Es kommt für jeden Lauf genau einmal, auch nach
+Das Ereignis `program_ended` nennt Programmname, Ausgang
+(`outcome`) und letzte Zeile. Es kommt für jeden Lauf genau einmal, auch nach
 Stopp, Not-Aus und Ausfall der Steuerung.
 
-**Hinweise.** Was ein Programm mit `MSG` oder `DEBUG` ausgibt, kommt als Ereignis
-`linuxcnc_message`, nach den ersten 30 höchstens zehnmal je Sekunde. Danach nennt eines, wie
-viele fehlen.
+**Hinweise.** Was ein Programm mit `MSG` oder `DEBUG` ausgibt, kommt als Ereignis `message`
+mit `severity: "info"` und `sender: "linuxcnc"`, nach den ersten 30 höchstens zehnmal je
+Sekunde. Danach nennt eines, wie viele fehlen.
 
 **Laufkopie.** `program.load` legt eine Kopie an, und nur sie öffnet LinuxCNC. `PUT` und
 `DELETE` sind deshalb jederzeit erlaubt, auch im Lauf. Weicht die gespeicherte Datei ab,
@@ -138,6 +169,9 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
 | `unset_parameter` | `confirm` | Das Programm liest einen Wert, den es nicht selbst gesetzt hat, etwa `#100`. Geprüft ist es für 0 |
 | `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft |
+| `corners_rounded` | `note` | Das Programm schaltet mit `G64` ohne `P` die Bahntoleranz ab. LinuxCNC rundet dann jede Ecke, so weit es will, und die Vorschau zeigt das nicht |
+
+`note` ist nur ein Hinweis und braucht keine Bestätigung.
 
 `program.start` verlangt die `check_id`, die Laufart `mode` und in `confirmed` jeden
 Befund, der eine Bestätigung braucht. Der Service prüft das selbst:
@@ -168,21 +202,17 @@ Schnappschuss gelesen beziehungsweise ersetzt. Jeder Eintrag enthält `tool`,
 service-seitig ungültig, auch wenn JSON Schema sie nicht als Feldform erkennen
 kann.
 
-Ein Tabellenwechsel erzeugt `tool_table_changed` und erhöht
-`preview_revision`; dadurch laden Clients die Vorschau mit derselben
-Werkzeugtabellenaufnahme neu. Gespeichert wird eine Tabelle erst, wenn LinuxCNC sie
+Das Statusfeld `tool_table_checksum` ist die Prüfsumme der geltenden Tabelle. Ändert sie sich,
+laden Clients die Tabelle neu, auch nach einem Profilwechsel. Eine neue Tabelle erhöht auch
+`preview_revision`. Gespeichert wird eine Tabelle erst, wenn LinuxCNC sie
 geladen hat. Sonst bleibt überall die alte. `status.tool` enthält zusätzlich die
 wirksame Längenkorrektur in `length_offset_mm`.
 
 Bei `Tn M6`, im Programm wie in einer MDI-Zeile, wartet LinuxCNC. `activity` wird
-`tool_change`, und der Service
-sendet `tool_change_request` mit `requires_ack: true`. `data` enthält das Werkzeug, bei
-`T0` nur `tool: 0`: Die Spindel soll leer werden. Ausschließlich
-`event.ack` mit der zugehörigen `event_id` setzt den Wechsel fort.
-`program.stop` bleibt während des Wartens der sichere Abbruchweg. Ein Client,
-der sich während des offenen Wechsels neu verbindet, erhält das noch offene
-Ereignis erneut; der Dialog darf sich deshalb nicht auf UI-lokale Erinnerung
-stützen.
+`tool_change`, und in `pending` steht ein Eintrag mit `kind: "tool_change"`. `tool` enthält das
+Werkzeug, bei `T0` nur `tool: 0`: Die Spindel soll leer werden. Ausschließlich
+`event.ack` mit der `event_id` dieses Eintrags setzt den Wechsel fort.
+`program.stop` bleibt während des Wartens der sichere Abbruchweg.
 
 ## Meilenstein 6: Mesa und Diagnose
 
@@ -210,12 +240,14 @@ Umrichterregister. `spindle` liefert die gemessenen Werte `rpm_actual`,
 Nach der im Profil festgelegten Zahl fehlgeschlagener Abfragen bleiben die
 letzten Werte sichtbar, sind aber zwingend als veraltet markiert.
 
+Der Service prüft jeden Wert (ADR-0034). Ein unmöglicher ist `null`, die anderen gelten weiter.
+Eine Warnung nennt ihn, bei anhaltendem Fehler nur einmal.
+
 `link.modbus` beschreibt ausschließlich den Beobachtungskanal. Modbus ist
 kein Sicherheitskanal: E-Stop, Spindelfreigabe und jede Bewegung bleiben
 unabhängig davon hartverdrahtet und voll funktionsfähig. Bei einem neuen
-Umrichterfehler sendet der Service einmalig `spindle_drive_fault` mit
-`requires_ack: false`; wiederholte Abfragen desselben Codes erzeugen keinen
-Ereignissturm.
+Umrichterfehler sendet der Service einmalig `spindle_drive_fault`; wiederholte Abfragen
+desselben Codes erzeugen keinen Ereignissturm.
 
 ## Meilenstein 8: Kiosk-Bereitschaft
 
@@ -247,8 +279,7 @@ im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
 
 Der Service antwortet währenddessen auf jede Anfrage, WebSocket-Verbindungen
 bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy` ab
-(`409`). Zum anderen Profil gehört eine andere Werkzeugtabelle, deshalb folgt auf
-jeden Wechsel das Ereignis `tool_table_changed`.
+(`409`).
 
 `POST /detect` ist die Aktion `controller.detect`: `sim` wird ohne Hardware
 bestätigt; Mesa-Ergebnisse bleiben Beobachtung und sind am Zielsystem zu
@@ -282,7 +313,8 @@ bestimmt.
 ## Meilenstein 12: LAN-Freigabe und Rollen
 
 Ein Service, der nicht ausschließlich an localhost bindet, verlangt eine
-Anmeldung nach `access.schema.json`. `access.authenticate` erhält die Rolle
+Anmeldung nach `access.schema.json`. Einer Verbindung ohne Rolle schickt er als Erstes
+`access.required` und bis zur Anmeldung weder Status noch Meldungen. `access.authenticate` erhält die Rolle
 `observer` oder `operator` und die PIN ausschließlich über den WebSocket; die
 Antwort enthält einen kurzlebigen, undurchsichtigen `access_token` für die
 zugehörigen HTTP-Anfragen. Der PIN-Wert wird weder gespeichert noch in einem
@@ -302,7 +334,7 @@ danach Knöpfe aus, verbindlich prüft der Maschinenprozess (ADR-0025).
 
 **Kommandos.** `accepted` heißt: belegt oder begonnen. Was ohne Bewegung geht, wird erst
 beantwortet, wenn LinuxCNC die Wirkung zeigt. Eine Bewegung wird bei ihrem Beginn
-beantwortet, scheitert sie später, folgt ein Ereignis `error`. Führt LinuxCNC ein
+beantwortet, scheitert sie später, folgt eine Meldung mit `severity: "error"`. Führt LinuxCNC ein
 erlaubtes Kommando nicht aus, ist `reason` `not_executed`, und `message` nennt die
 Ursache.
 
@@ -400,7 +432,9 @@ unverändert die normale Zulässigkeitsprüfung. Die Befunde B-01 bis B-06 stehe
    zusammen ausgeliefert. LP-2 hat so die Werte von `link.linuxcnc` und die
    Antwort der Profilaktivierung geändert, LP-3 `busy` durch `activity` und
    `program_finished` durch `program_ended` ersetzt, LP-4 `dry_run` durch `check_id`,
-   `mode` und `confirmed`. `v` bleibt 1.
+   `mode` und `confirmed`. LP-5 hat `sent_at` und `invalid` ergänzt, die Ereignisse `error`,
+   `warning` und `info` zu `message` zusammengelegt und `tool_change_request` und
+   `tool_table_changed` durch Felder des Status ersetzt. `v` bleibt 1.
 
 ## Meilenstein 2: Kommandofehler
 
@@ -421,4 +455,5 @@ lehnt schon der Maschinenprozess ab, mit `invalid_params`.
 Die UI akzeptiert Status-Deltas nur nach einem Vollzustand und bei lückenloser
 `seq`. Bei einer Lücke oder einem Verbindungsverlust verwirft sie ihren lokalen
 Schnappschuss und baut die WebSocket-Verbindung neu auf; der Service liefert
-danach wieder `full: true` mit `seq: 0`. Es gibt kein `status.resync`-Kommando.
+danach wieder `full: true` mit `seq: 0`. Es gibt kein `status.resync`-Kommando. Kommt 5 s lang
+gar keine Nachricht, gibt die UI die Verbindung auf und baut sofort eine neue auf.

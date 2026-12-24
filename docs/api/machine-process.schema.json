@@ -416,9 +416,9 @@
         "name": {
           "enum": [
             "control_failed", "sequence_failed", "release_lost", "deadman_stop", "program_ended",
-            "linuxcnc_message"
+            "linuxcnc_message", "notes_omitted"
           ],
-          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, oder eine Stufe der Stopp-Leiter hat nicht gewirkt; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; linuxcnc_message = Meldung von LinuxCNC im Wortlaut."
+          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, oder eine Stufe der Stopp-Leiter hat nicht gewirkt; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
         },
         "severity": { "enum": ["info", "warning", "error"] },
         "message": { "type": "string", "minLength": 1 },

@@ -10,6 +10,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Bedienen                 | `operator`          | LAN-Rolle mit vollständigem, weiterhin service-seitig geprüftem Bedienumfang. |
 | Abheben                  | `retract`           | Kontrollierte Gegenbewegung nach einem Antastkontakt oder Abbruch. |
 | Abgleich                 | `align`             | Nach jedem Lauf rechnet der Interpreter von LinuxCNC wieder mit dem, was der Status nennt (ADR-0025). |
+| Alter der Werte          | `sent_at`, `seen_at` | Zeit seit der Messung, nicht seit der Ankunft. Ab 0,5 s sind Werte grau, ab 2 s wird nur noch angehalten (ADR-0034). |
 | Aktivierung              | `activate`          | Kontrolliertes Übernehmen eines vollständig validierten Maschinenprofils. |
 | Assistent                | `wizard`            | Geführte Einrichtung (ADR-0007). |
 | Auto-Modus               | `mode: auto`        | Programmausführung. |
@@ -26,7 +27,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Fahrbereich              | `axis_range`        | Wie weit ein Programm jede Achse bewegt, in Maschinenkoordinaten. Er muss im Verfahrweg liegen. |
 | Einzelsatz               | `single_block`      | Programm satzweise abarbeiten. |
 | Endschalter              | `limit_switch`      | Hardware-Schalter am Achsende. |
-| Ereignis                 | `event`             | Asynchrone, quittierbare Meldung des Service. |
+| Ereignis                 | `event`             | Nachricht des Service, dass etwas geschehen ist. Was gerade gilt, steht nur im Status. |
 | Erkennung                | `detect`            | Lesende Bestimmung von Steuerungstyp, Erreichbarkeit und Firmware. |
 | Fehler                   | `error`             | Zustand/Meldung, die den Betrieb stoppt oder verhindert. |
 | Freigabe                 | `lan_access`        | Bewusste LAN-Öffnung mit PIN-Hash in der lokalen Deploy-Konfiguration. |
@@ -49,13 +50,16 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Lebenszeichen            | `heartbeat`         | Wechselndes Signal des Maschinenprozesses, alle 20 ms, nur nach einem gelungenen Takt. |
 | Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
 | Maschinenprozess         | `machine_process`   | Eigener Prozess, der LinuxCNC überwacht und das Lebenszeichen gibt (ADR-0023). |
+| Meldung                  | `message`           | Ereignis, das der Bediener lesen soll, mit Nummer, Zeit, Schwere und Herkunft. Die letzten 50 bekommt jeder, der sich verbindet (ADR-0034). |
 | MDI                      | `mdi`               | Manual Data Input — einzelne G-Code-Zeile manuell ausführen. |
 | Marke                    | `mark`              | Zeichen am Ende eines Satzes in der Abschrift, die eine Vorschau liest. Daran erkennt sie, welcher Satz als nächster kommt (ADR-0026). |
 | Modale G-Codes           | `modes`             | G-Codes, die gelten, bis ein anderer ihrer Gruppe sie ablöst: Ebene, Einheit, absolut oder relativ, Vorschubart. |
 | Modbus-RTU                | `modbus`            | Lesender RS485-Komfortkanal für Umrichtertelemetrie, kein Sicherheitskanal. |
 | Motorstrom                | `current_a`         | Vom Umrichter gemessener Motorstrom in A. |
 | Nullpunkt                | `origin` / `zero`   | Werkstücknullpunkt eines WCS. |
+| Nicht lesbar             | `invalid`           | Feld des Status, das gerade fehlt, weil es sich nicht lesen lässt. Alle anderen gelten weiter (ADR-0034). |
 | Not-Aus                  | `estop`             | Hardware-Notabschaltung; UI spiegelt nur den Zustand. |
+| Offene Bestätigung       | `pending`           | Worauf die Maschine wartet, bis jemand bestätigt, etwa ein Werkzeugwechsel. Steht im Status. |
 | Original                 | `source`            | Gespeichertes Programm, aus dem eine Laufkopie entstand. Es darf sich danach ändern. |
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
 | Programm                 | `program`           | G-Code-Datei. |
@@ -87,7 +91,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Werkzeug                 | `tool`              | Eintrag der Werkzeugtabelle (Nummer, Länge, Radius). |
 | Werkzeugart              | `tool_type`         | Geschlossener technischer Typ eines Werkzeugs. |
 | Werkzeugtabelle          | `tool_table`        | Persistenter, vom Service verantworteter Satz von Werkzeugen und Taschen. |
-| Werkzeugwechsel          | `tool_change`       | Angehaltener M6-Ablauf bis zur ausdrücklichen Quittierung. |
+| Werkzeugwechsel          | `tool_change`       | Angehaltener M6-Ablauf bis zur ausdrücklichen Bestätigung. |
 | Werkzeuglängenkorrektur, kurz Längenkorrektur | `tool_length_offset` | Kompensation der Werkzeuglänge (G43). |
 | Werkzeugwechsler (ATC)   | `atc`               | Automatischer Werkzeugwechsler; Magazinplätze in der Werkzeugtabelle. |
 | Zustandsmaschine         | `state machine`     | Verbindliche Zulässigkeitsprüfung im Service. |

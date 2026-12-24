@@ -39,7 +39,7 @@
       "required": ["revision", "tools"],
       "additionalProperties": false
     },
-    "tool_change_request_data": {
+    "requested_tool": {
       "description": "Das verlangte Werkzeug mit seinen Werten aus der Tabelle. tool 0 allein heißt: Spindel leeren.",
       "oneOf": [
         { "$ref": "#/$defs/tool" },
@@ -50,14 +50,6 @@
           "additionalProperties": false
         }
       ]
-    },
-    "tool_table_changed_data": {
-      "type": "object",
-      "properties": {
-        "revision": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["revision"],
-      "additionalProperties": false
     }
   }
 }

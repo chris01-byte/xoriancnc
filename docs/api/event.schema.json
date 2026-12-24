@@ -2,32 +2,40 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "event.schema.json",
   "title": "XorianCNC events (v1, draft)",
-  "description": "Service→UI, asynchron und getrennt vom Status-Stream. Werkzeugwechsel werden erst nach event.ack fortgesetzt; Fehler bleiben nicht quittierbar.",
+  "description": "Service→UI, asynchron und getrennt vom Status-Stream: Etwas ist geschehen. Was gilt und worauf die Maschine wartet, steht nur im Status. Nach dem Verbinden schickt der Service die letzten 50 noch einmal, das älteste zuerst und unverändert.",
   "type": "object",
   "properties": {
     "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
     "type": { "const": "event" },
-    "event_id": { "$ref": "common.schema.json#/$defs/message_id" },
+    "event_id": {
+      "$ref": "common.schema.json#/$defs/message_id",
+      "description": "Für jedes Ereignis einmalig, auch über einen Neustart des Service hinweg."
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Fortlaufend seit dem Dienststart. Eine Lücke heißt: Dazwischen fehlen Meldungen, sie stehen nur noch im Protokoll."
+    },
     "name": {
       "enum": [
-        "error",
-        "warning",
-        "info",
-        "tool_change_request",
-        "tool_table_changed",
+        "message",
         "probe_result",
         "program_ended",
         "deadman_stop",
         "spindle_drive_fault",
         "control_failed"
-      ]
+      ],
+      "description": "message = Meldung ohne eigene Daten; probe_result = Ergebnis eines Antastzyklus; program_ended = ein Programmlauf ist zu Ende; deadman_stop = ein Jog wurde nicht erneuert und angehalten; spindle_drive_fault = der Umrichter meldet einen Fehler; control_failed = die Steuerung ist ausgefallen."
     },
     "severity": { "enum": ["info", "warning", "error"] },
+    "sender": {
+      "enum": ["service", "linuxcnc"],
+      "description": "Wer spricht. linuxcnc = Wortlaut von LinuxCNC oder des Programms (MSG), meist englisch."
+    },
     "message": {
       "type": "string",
-      "description": "Menschlich lesbarer Text (deutsch, Glossarbegriffe)."
+      "description": "Menschlich lesbarer Text (deutsch, Glossarbegriffe). Was LinuxCNC sagt, bleibt unübersetzt."
     },
-    "requires_ack": { "type": "boolean" },
     "data": {
       "type": "object",
       "description": "Ereignisspezifische Daten aus dem jeweiligen Vertrag."
@@ -38,73 +46,36 @@
       "description": "ISO 8601, UTC."
     }
   },
-  "required": ["v", "type", "event_id", "name", "severity", "message", "requires_ack", "timestamp"],
+  "required": ["v", "type", "event_id", "number", "name", "severity", "sender", "message", "timestamp"],
   "additionalProperties": false,
   "allOf": [
     {
       "if": { "properties": { "name": { "const": "probe_result" } }, "required": ["name"] },
       "then": {
-        "properties": {
-          "requires_ack": { "const": false },
-          "data": { "$ref": "#/$defs/probe_result_data" }
-        },
-        "required": ["data"]
-      }
-    },
-    {
-      "if": { "properties": { "name": { "const": "tool_change_request" } }, "required": ["name"] },
-      "then": {
-        "properties": {
-          "requires_ack": { "const": true },
-          "data": { "$ref": "tool.schema.json#/$defs/tool_change_request_data" }
-        },
-        "required": ["data"]
-      }
-    },
-    {
-      "if": { "properties": { "name": { "const": "tool_table_changed" } }, "required": ["name"] },
-      "then": {
-        "properties": {
-          "requires_ack": { "const": false },
-          "data": { "$ref": "tool.schema.json#/$defs/tool_table_changed_data" }
-        },
+        "properties": { "data": { "$ref": "#/$defs/probe_result_data" } },
         "required": ["data"]
       }
     },
     {
       "if": { "properties": { "name": { "const": "program_ended" } }, "required": ["name"] },
       "then": {
-        "properties": {
-          "requires_ack": { "const": false },
-          "data": { "$ref": "program.schema.json#/$defs/program_ended_data" }
-        },
+        "properties": { "data": { "$ref": "program.schema.json#/$defs/program_ended_data" } },
         "required": ["data"]
       }
     },
     {
       "if": { "properties": { "name": { "const": "deadman_stop" } }, "required": ["name"] },
-      "then": {
-        "properties": {
-          "severity": { "const": "warning" },
-          "requires_ack": { "const": false }
-        }
-      }
+      "then": { "properties": { "severity": { "const": "warning" } } }
     },
     {
       "if": { "properties": { "name": { "const": "control_failed" } }, "required": ["name"] },
-      "then": {
-        "properties": {
-          "severity": { "const": "error" },
-          "requires_ack": { "const": false }
-        }
-      }
+      "then": { "properties": { "severity": { "const": "error" } } }
     },
     {
       "if": { "properties": { "name": { "const": "spindle_drive_fault" } }, "required": ["name"] },
       "then": {
         "properties": {
           "severity": { "enum": ["warning", "error"] },
-          "requires_ack": { "const": false },
           "data": { "$ref": "#/$defs/spindle_drive_fault_data" }
         },
         "required": ["data"]

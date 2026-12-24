@@ -1,0 +1,123 @@
+# ADR-0034: Status Feld für Feld, nachgelieferte Meldungen, Alter der Werte
+
+- Status: angenommen
+- Datum: 2026-12-24
+- Beziehungen: ergänzt ADR-0002, ändert ADR-0014 (Anforderung eines Werkzeugs) und ADR-0016
+  (geprüfte Messwerte). Behebt B-10, B-33, B-34 und B-42. Die Nummern 0027 bis 0033 sind für
+  spätere Pakete vergeben
+
+## Kontext
+
+Die Oberfläche konnte alte Werte zeigen, ohne es zu merken. Nachgemessen am Stand vor dieser
+Änderung:
+
+| Auslöser | Folge |
+|---|---|
+| Eine Angabe im Status ist nicht lesbar | Der Statusstrom endet für immer, die Verbindung bleibt offen. Oben steht „Verbunden", darunter eine alte Position |
+| Der Umrichter liefert „keine Zahl" | Seine Abfrage endet für immer. Angezeigt sind 12 000 U/min, tatsächlich sind es 5, ohne den Zusatz „veraltet" |
+| Ein Gerät liest nichts mehr, etwa ein Tablet im Standby | Sobald sein Puffer voll ist, bekommt kein Gerät mehr eine Meldung |
+| Beim Auftreten einer Meldung ist niemand verbunden | Sie steht nur im Protokoll |
+| Ein Gerät öffnet tausend Verbindungen | Niemand kommt mehr herein, auch der Kiosk nicht |
+| Nach der Aufforderung zum Werkzeugwechsel kommen fünf Meldungen | Der Dialog verschwindet, die Maschine wartet weiter |
+
+## Entscheidung
+
+### Der Status gilt Feld für Feld
+
+Der Service liest und prüft jedes Feld für sich. Lässt sich eines nicht lesen, oder passt es
+nicht zum Vertrag, fehlt es in der Nachricht, und sein Name steht in `invalid`. Alles andere
+geht weiter. Ein Fehler beendet nie den Statusstrom.
+
+Gebaut wird der Status einmal je Takt für alle Geräte, geprüft nur, was sich geändert hat.
+
+### Jede Verbindung hat eine eigene Warteschlange
+
+Ein eigener Ablauf je Verbindung schickt, was in ihrer Warteschlange liegt: Antworten und
+Meldungen der Reihe nach, vom Status immer nur den neuesten. Niemand wartet auf ein anderes
+Gerät.
+
+| Grenze | Wert | Danach |
+|---|---|---|
+| Ping | alle 5 s | Antwortet das Gerät 2,5 s lang nicht, wird es getrennt |
+| Warteschlange | 200 Nachrichten | Das Gerät wird getrennt und bekommt beim Verbinden alles Nötige neu |
+| Verbindungen je Gerät | 32 | Der Service schließt überzählige |
+| Verbindungen aller Geräte im Netz | 256 | Der Service schließt überzählige |
+
+Verbindungen, über die jemand bedient, bleiben. Von den übrigen fallen die ältesten zuerst: Aus
+einer neuen wird vielleicht gerade die des nächsten Bedieners. Der Bildschirm an der Maschine
+zählt nicht zum Netz, ihn kann kein anderes Gerät aussperren.
+
+### Meldungen sagen, was war. Der Status sagt, was ist
+
+Eine Meldung hat Nummer, Zeit, Schwere und Herkunft. Der Service merkt sich die letzten 50 und
+schickt sie jedem, der sich verbindet. Dieselbe `event_id` heißt: dieselbe Meldung.
+
+Worauf die Maschine wartet, steht im Status (`pending`), nicht in einer Meldung. Sonst müsste
+jede Oberfläche aus der Reihenfolge von Meldungen schließen, ob die Aufforderung zum
+Werkzeugwechsel noch gilt. Aus demselben Grund steht die Prüfsumme der Werkzeugtabelle im
+Status, und das Ereignis `tool_table_changed` entfällt.
+
+### Jeder Wert hat ein Alter
+
+`sent_at` nennt, wann die Maschinenwerte gemessen wurden, nicht wann der Service sie
+verschickt. So fallen auch Werte auf, die in ihm selbst hängen geblieben sind.
+
+| Alter | Oberfläche | Service |
+|---|---|---|
+| unter 0,5 s | normal | – |
+| ab 0,5 s | Werte grau | – |
+| ab 2 s | Eine Tafel über der ganzen Seite sagt es. Keine Werte, nur noch Stopp | lehnt alles ab, was nicht anhält |
+
+SAFETY: Verbindlich ist die Sperre im Service. Die Oberfläche schickt mit jedem Kommando
+`seen_at`, also das `sent_at` der Werte, die der Bediener vor sich hatte. Damit verfällt auch
+ein Kommando, das in einem schlechten Netz sekundenlang unterwegs war, und ein gehaltener Jog
+endet, wenn die Anzeige stehen bleibt.
+
+**Alter ohne gemeinsame Uhr.** Die Uhren von Gerät und Service stimmen nicht überein. Die
+Oberfläche merkt sich den kleinsten Abstand zwischen `sent_at` und Ankunft. Um so viel, wie
+eine Nachricht diesen Abstand überschreitet, ist sie zu spät. Dazu kommt die Zeit seit ihrer
+Ankunft.
+
+### Stopp geht nie verloren
+
+Stopp und Ausschalten sind immer bedienbar, auch ohne Verbindung. Sie wirken schon beim
+Drücken: Wer erschrickt, hält den Knopf fest, und ein Klick kommt erst beim Loslassen. Liegt
+noch ein anderer Finger auf dem Bildschirm, etwa auf der Jog-Taste, meldet der Browser gar
+keinen Klick (im Versuch bestätigt). Kommt binnen 1 s keine Bestätigung, steht groß „Stopp nicht zugestellt, Not-Aus benutzen". Sobald die Verbindung
+wieder steht, schickt die Oberfläche ihn noch einmal, höchstens 60 s nach dem Drücken. Danach
+könnte er eine Arbeit abbrechen, die inzwischen jemand anders begonnen hat.
+
+### Umrichterwerte werden geprüft
+
+Keine Zahl, unendlich oder außerhalb dessen, was ein Umrichter messen kann: Dann ist nur
+dieser eine Wert leer (`null`), und eine Meldung nennt ihn. Die Abfrage läuft weiter, was auch
+geschieht.
+
+| Größe | Gültig |
+|---|---|
+| Drehzahl | −200 000 bis 200 000 U/min |
+| Strom | −1000 bis 1000 A |
+| Temperatur | −60 bis 250 °C |
+| Fehlercode | ganze Zahl von 0 bis 4 294 967 295 |
+
+Die Grenzen sind weit, weil das Profil keinen Messbereich nennt. Sie finden falsche
+Datentypen und vertauschte Bytes, keine kleinen Messfehler.
+
+War eine Störung kürzer als 10 s weg, gilt sie nicht als neu. Sonst füllte ein Wackelkontakt
+an der Leitung zum Umrichter die Meldungsliste.
+
+## Verworfen
+
+- **Nur die Zeit seit der letzten Nachricht messen.** In einem überlasteten Funknetz kommen die
+  Werte gleichmäßig an, aber Sekunden zu spät.
+- **Alte Werte sofort löschen.** Bei jeder kurzen Störung flackerte die Anzeige.
+- **Das Ereignis zum Werkzeugwechsel behalten und wiederholen.** Zwei Stellen für dieselbe
+  Auskunft widersprechen sich irgendwann.
+
+## Konsequenzen
+
+- Ein Gerät mit langsamer Leitung sieht seltener neue Werte, aber nie alte als neue.
+- Wer ohne `seen_at` Kommandos schickt, etwa ein Skript, verzichtet auf die Altersprüfung.
+- Fehlt ein Feld, sagt die Oberfläche das. Hängt eine Freigabe daran, ist der Knopf gesperrt.
+- Nach mehr als 50 verpassten Meldungen bleibt eine Lücke. Die Nummern zeigen sie, das
+  Protokoll füllt sie.

@@ -2,26 +2,49 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "status.schema.json",
   "title": "XorianCNC status stream (v1, draft)",
-  "description": "Service→UI. Nach Verbindungsaufbau einmal full=true (Vollzustand), danach zyklisch (~10–20 Hz) full=false mit Deltas (nur geänderte Felder in data). seq ist pro Verbindung lückenlos aufsteigend; erkennt die UI eine Lücke, verwirft sie den Schnappschuss und verbindet sich neu, damit der Service einen frischen Vollzustand sendet. Die UI leitet keinen Zustand selbst ab (AGENTS.md §2.6).",
+  "description": "Service→UI. Nach Verbindungsaufbau einmal full=true (Vollzustand), danach zyklisch (~10–20 Hz) full=false mit Deltas (nur geänderte Felder in data), auch wenn sich nichts geändert hat. seq ist pro Verbindung lückenlos aufsteigend; erkennt die UI eine Lücke, verwirft sie den Schnappschuss und verbindet sich neu, damit der Service einen frischen Vollzustand sendet. Die UI leitet keinen Zustand selbst ab (AGENTS.md §2.6).",
   "type": "object",
   "properties": {
     "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
     "type": { "const": "status" },
     "seq": { "type": "integer", "minimum": 0 },
     "full": { "type": "boolean" },
+    "sent_at": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Wann die Maschinenwerte gemessen wurden, in Millisekunden. Die Zählung läuft gleichmäßig, auch wenn jemand die Uhr stellt, ihr Nullpunkt sagt nichts. Die UI erkennt daran Werte, die unterwegs oder im Service hängen geblieben sind, und schickt die Zahl als seen_at mit jedem Kommando zurück."
+    },
     "data": { "$ref": "#/$defs/status_data" }
   },
-  "required": ["v", "type", "seq", "full", "data"],
+  "required": ["v", "type", "seq", "full", "sent_at", "data"],
   "additionalProperties": false,
   "if": { "properties": { "full": { "const": true } } },
   "then": {
     "properties": {
       "data": {
-        "required": [
-          "activity", "machine_state", "mode", "homed", "position", "active_wcs",
-          "tool", "overrides", "spindle", "program", "preview_revision", "active_gcodes",
-          "active_mcodes", "feed_rate_set", "io", "link", "release", "profile_activation",
-          "unavailable_functions", "access"
+        "required": ["invalid", "access"],
+        "allOf": [
+          { "anyOf": [{ "required": ["activity"] }, { "properties": { "invalid": { "contains": { "const": "activity" } } } }] },
+          { "anyOf": [{ "required": ["machine_state"] }, { "properties": { "invalid": { "contains": { "const": "machine_state" } } } }] },
+          { "anyOf": [{ "required": ["mode"] }, { "properties": { "invalid": { "contains": { "const": "mode" } } } }] },
+          { "anyOf": [{ "required": ["homed"] }, { "properties": { "invalid": { "contains": { "const": "homed" } } } }] },
+          { "anyOf": [{ "required": ["position"] }, { "properties": { "invalid": { "contains": { "const": "position" } } } }] },
+          { "anyOf": [{ "required": ["active_wcs"] }, { "properties": { "invalid": { "contains": { "const": "active_wcs" } } } }] },
+          { "anyOf": [{ "required": ["tool"] }, { "properties": { "invalid": { "contains": { "const": "tool" } } } }] },
+          { "anyOf": [{ "required": ["overrides"] }, { "properties": { "invalid": { "contains": { "const": "overrides" } } } }] },
+          { "anyOf": [{ "required": ["spindle"] }, { "properties": { "invalid": { "contains": { "const": "spindle" } } } }] },
+          { "anyOf": [{ "required": ["program"] }, { "properties": { "invalid": { "contains": { "const": "program" } } } }] },
+          { "anyOf": [{ "required": ["preview_revision"] }, { "properties": { "invalid": { "contains": { "const": "preview_revision" } } } }] },
+          { "anyOf": [{ "required": ["active_gcodes"] }, { "properties": { "invalid": { "contains": { "const": "active_gcodes" } } } }] },
+          { "anyOf": [{ "required": ["active_mcodes"] }, { "properties": { "invalid": { "contains": { "const": "active_mcodes" } } } }] },
+          { "anyOf": [{ "required": ["feed_rate_set"] }, { "properties": { "invalid": { "contains": { "const": "feed_rate_set" } } } }] },
+          { "anyOf": [{ "required": ["io"] }, { "properties": { "invalid": { "contains": { "const": "io" } } } }] },
+          { "anyOf": [{ "required": ["link"] }, { "properties": { "invalid": { "contains": { "const": "link" } } } }] },
+          { "anyOf": [{ "required": ["release"] }, { "properties": { "invalid": { "contains": { "const": "release" } } } }] },
+          { "anyOf": [{ "required": ["pending"] }, { "properties": { "invalid": { "contains": { "const": "pending" } } } }] },
+          { "anyOf": [{ "required": ["tool_table_checksum"] }, { "properties": { "invalid": { "contains": { "const": "tool_table_checksum" } } } }] },
+          { "anyOf": [{ "required": ["profile_activation"] }, { "properties": { "invalid": { "contains": { "const": "profile_activation" } } } }] },
+          { "anyOf": [{ "required": ["unavailable_functions"] }, { "properties": { "invalid": { "contains": { "const": "unavailable_functions" } } } }] }
         ]
       }
     }
@@ -29,8 +52,14 @@
   "$defs": {
     "status_data": {
       "type": "object",
-      "description": "Bei full=true sind alle Felder vorhanden (siehe if/then oben); bei Deltas nur die geänderten.",
+      "description": "Bei full=true ist jedes Feld vorhanden oder steht in invalid (siehe if/then oben); bei Deltas nur die geänderten.",
       "properties": {
+        "invalid": {
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true,
+          "description": "Namen der Felder, die sich gerade nicht lesen lassen. Sie fehlen in data, und ihr früherer Wert gilt nicht mehr. Alle anderen Felder stimmen."
+        },
         "activity": { "$ref": "common.schema.json#/$defs/activity" },
         "machine_state": { "$ref": "common.schema.json#/$defs/machine_state" },
         "mode": { "$ref": "common.schema.json#/$defs/mode" },
@@ -207,6 +236,16 @@
           "description": "Letzte Profilaktivierung seit dem Dienststart; null ohne Aktivierung.",
           "anyOf": [{ "$ref": "#/$defs/profile_activation" }, { "type": "null" }]
         },
+        "pending": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/pending" },
+          "description": "Worauf die Maschine wartet, bis jemand bestätigt. Leer, wenn nichts offen ist."
+        },
+        "tool_table_checksum": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 der geltenden Werkzeugtabelle. Ändert sie sich, lädt die UI die Tabelle neu, auch nach einem Profilwechsel; null ohne Tabelle."
+        },
         "unavailable_functions": {
           "type": "array",
           "items": { "$ref": "common.schema.json#/$defs/unavailable_function" },
@@ -224,6 +263,20 @@
           "additionalProperties": false
         }
       },
+      "additionalProperties": false
+    },
+    "pending": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "Kennung für event.ack. Jede Anforderung hat ihre eigene, auch beim selben Werkzeug."
+        },
+        "kind": { "const": "tool_change" },
+        "tool": { "$ref": "tool.schema.json#/$defs/requested_tool" },
+        "since": { "type": "string", "format": "date-time", "description": "ISO 8601, UTC." }
+      },
+      "required": ["event_id", "kind", "tool", "since"],
       "additionalProperties": false
     },
     "control_failure": {
