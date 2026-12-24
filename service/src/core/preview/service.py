@@ -14,6 +14,7 @@ import shutil
 import signal
 import sys
 import tempfile
+import time
 from collections import OrderedDict
 from collections.abc import Sequence
 from contextlib import suppress
@@ -43,6 +44,8 @@ _SOURCE: Final = Path(__file__).resolve().parents[2]
 # er zu wenig Rechenzeit, oder er hängt.
 _PATIENCE_SECONDS: Final = 25.0
 _REMEMBERED: Final = 6
+_TIME_TO_READ_SECONDS: Final = 10.0
+"""So lange bleibt ein Ergebnis auf jeden Fall. Wer darauf gewartet hat, liest es erst noch."""
 Purpose = Literal["display", "check", "library"]
 """Anzeige des geladenen Programms, Startprüfung oder irgendein anderes Programm."""
 _LEAST_URGENT_LAST: Final[tuple[Purpose, ...]] = ("check", "display", "library")
@@ -76,6 +79,13 @@ class _Rendering:
     purposes: set[Purpose] = field(default_factory=set)
     waiting: int = 0
     """So viele Anfragende warten gerade darauf."""
+    finished_at: float = 0.0
+
+    def finish(self, task: asyncio.Task[Preview]) -> None:
+        """Merke dir, seit wann es das Ergebnis gibt."""
+        self.finished_at = time.monotonic()
+        if not task.cancelled():
+            task.exception()  # Sonst meldet asyncio einen Fehlschlag, den niemand abholt.
 
 
 class _Slots:
@@ -151,8 +161,7 @@ class PreviewService:
         if rendering is None or _is_gone(rendering.task):
             rendering = self._results[key] = _Rendering()
             rendering.task = asyncio.create_task(self._render(job, key, rendering))
-            # Sonst meldet asyncio einen Fehlschlag, den niemand mehr abholt, als vergessen.
-            rendering.task.add_done_callback(lambda done: done.cancelled() or done.exception())
+            rendering.task.add_done_callback(rendering.finish)
         rendering.purposes.add(purpose)
         self._slots.look_again()
         self._results.move_to_end(key)
@@ -200,12 +209,13 @@ class PreviewService:
 
     def _forget_old_results(self, wanted: str) -> None:
         """Behalte die letzten Ergebnisse, auf jeden Fall aber das gerade verlangte."""
-        finished = [
+        read_by_now = time.monotonic() - _TIME_TO_READ_SECONDS
+        old = [
             key
             for key, rendering in self._results.items()
-            if rendering.task.done() and key != wanted
+            if key != wanted and rendering.task.done() and rendering.finished_at < read_by_now
         ]
-        for key in finished[: max(0, len(self._results) - _REMEMBERED)]:
+        for key in old[: max(0, len(old) + 1 - _REMEMBERED)]:
             task = self._results.pop(key).task
             if not task.cancelled() and task.exception() is None:
                 _discard(task.result().document.parent)
@@ -258,8 +268,12 @@ class PreviewService:
         try:
             await asyncio.shield(writing)
         except asyncio.CancelledError:
-            # Den Thread hält niemand auf. Erst danach lässt sich der Ordner wegräumen.
-            await asyncio.wait({writing})
+            # Den Thread hält niemand auf. Erst danach lässt sich der Ordner wegräumen, auch wenn
+            # uns inzwischen noch jemand abbricht.
+            while not writing.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.wait({writing})
+            writing.exception()  # Sonst meldet asyncio einen Fehlschlag als vergessen.
             raise
         with (directory / _OUTPUT_FILE).open("wb") as output:
             process = await asyncio.create_subprocess_exec(

@@ -115,6 +115,30 @@ def test_a_stop_before_the_first_move_keeps_the_selected_system(
     _runs_as_checked(workplace, observer)
 
 
+def test_after_switching_off_the_display_still_shows_what_was_selected(
+    workplace: Workplace,
+) -> None:
+    """# SAFETY: Vor der ersten Bewegung fiel LinuxCNC auf den vorigen Lauf zurück. Bis zur nächsten
+    Referenzfahrt stand G54 ohne Länge da, gewählt waren G55 und 5 mm."""
+    workplace.accept("tool.table.update", tools=[_tool()])
+    workplace.run_to_the_end("G0 X10 Y10 Z-20\nG1 X20 F3000\nM2\n")
+    workplace.accept("wcs.set_active", wcs="g55")
+    workplace.rig.move("G43.1 Z5")
+    names = ("active_wcs", "origin", "tool_offset")
+    shown = {name: workplace.rig.runtime.machine[name] for name in names}
+    work = workplace.rig.runtime.machine["position"]["work"]
+    _run_into(workplace, "T1 M6\nG0 X20\nM2\n", "tool_change")
+
+    workplace.rig.accept("machine.disable")
+    workplace.rig.until("off")
+    time.sleep(0.5)
+
+    machine = workplace.rig.runtime.machine
+    assert {name: machine[name] for name in names} == shown
+    assert machine["position"]["work"] == pytest.approx(work, abs=0.001)
+    workplace.rig.make_ready()
+
+
 def test_a_typed_line_after_a_stop_goes_where_the_display_says(workplace: Workplace) -> None:
     """Die Achse fuhr um die ganze Werkzeuglänge tiefer, als die Anzeige versprach."""
     workplace.rig.move("G43.1 Z40")

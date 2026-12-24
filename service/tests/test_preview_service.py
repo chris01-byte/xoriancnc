@@ -169,7 +169,9 @@ def test_equal_jobs_are_only_calculated_once() -> None:
     _run(scenario)
 
 
-def test_old_previews_leave_no_files() -> None:
+def test_old_previews_leave_no_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service_module, "_TIME_TO_READ_SECONDS", 0.0)
+
     async def scenario() -> None:
         async with _service() as service:
             first = await service.render(_job("G0 X0.5\nM2\n"), "library")
@@ -448,8 +450,12 @@ async def _cancel(*tasks: asyncio.Task[Any]) -> None:
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def test_a_draft_given_up_early_leaves_no_folder(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Der Editor bricht beim Tippen ab. Noch schrieb ein Thread, und sein Ordner blieb liegen."""
+@pytest.mark.parametrize("times", [1, 3])
+def test_a_draft_given_up_early_leaves_no_folder(
+    monkeypatch: pytest.MonkeyPatch, times: int
+) -> None:
+    """Der Editor bricht beim Tippen ab. Noch schrieb ein Thread, und sein Ordner blieb liegen.
+    Jeder neue Entwurf bricht noch einmal ab, was schon abgebrochen ist."""
     begun, written = threading.Event(), threading.Event()
     removed_too_early: list[bool] = []
     write_job, remove = service_module._write_job, service_module._remove
@@ -471,12 +477,34 @@ def test_a_draft_given_up_early_leaves_no_folder(monkeypatch: pytest.MonkeyPatch
         async with _service() as service:
             draft = asyncio.create_task(service.render(_job("M2\n"), "library"))
             await asyncio.to_thread(begun.wait, 5.0)
+            ((_, rendering),) = service._results.items()
             await _cancel(draft)
+            for _again in range(times - 1):
+                await asyncio.sleep(0.03)
+                rendering.task.cancel()
             await asyncio.sleep(0.5)
 
             assert service._directory is not None
             await _until(lambda: list(service._directory.iterdir()) == [])
             assert removed_too_early == [False]
+
+    _run(scenario)
+
+
+def test_a_result_stays_until_it_is_read() -> None:
+    """Bei vielen Aufträgen zugleich war es sofort wieder gelöscht, und die Startprüfung fand ihre
+    Dateien nicht mehr."""
+
+    async def scenario() -> None:
+        async with _service() as service:
+            done = await service.render(_job("G0 X1\nM2\n"), "check")
+            others = [_job(f"G0 X2 Y{place}\nM2\n") for place in range(12)]
+            await asyncio.gather(*(service.render(job, "library") for job in others))
+            # Erst eine neue Anfrage räumt auf.
+            await service.render(_job("G0 X3\nM2\n"), "library")
+            await asyncio.sleep(0.1)
+
+            assert done.document.is_file()
 
     _run(scenario)
 

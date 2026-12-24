@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
 
+from core.durable import sync_directory
 from core.tool_data import ToolData
 
 _LOGGER = logging.getLogger("xoriand.tools")
@@ -207,7 +208,7 @@ class ToolTableStore:
         os.replace(path, self._path)
         self._in_force = snapshot
         try:
-            _sync_directory(self._runtime_directory)
+            sync_directory(self._runtime_directory)
         except OSError as error:
             # SAFETY: From here on the table is in force, for everybody who reads it. „Not stored“
             # would give LinuxCNC the old lengths back while the display shows the new ones.
@@ -282,11 +283,3 @@ def _finite_number(
 
 def _number_text(value: float) -> str:
     return format(value, ".15g")
-
-
-def _sync_directory(directory: Path) -> None:
-    descriptor = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)

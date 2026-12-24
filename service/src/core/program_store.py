@@ -11,10 +11,13 @@ import os
 import re
 import stat
 import tempfile
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
+
+from core.durable import sync_directory
 
 ProgramStoreReason = Literal["invalid_params", "not_found", "internal_error"]
 
@@ -139,7 +142,8 @@ class ProgramStore:
                 temporary_file.flush()
                 os.fsync(temporary_file.fileno())
             os.replace(temporary_path, target)
-            _sync_directory(root)
+            with suppress(OSError):
+                sync_directory(root)
         except OSError as error:
             message = "Das Programm konnte nicht sicher gespeichert werden."
             raise ProgramStoreError(message, reason="internal_error") from error
@@ -205,7 +209,8 @@ class ProgramStore:
         target = self.path_for(name)
         try:
             target.unlink()
-            _sync_directory(self._root)
+            with suppress(OSError):
+                sync_directory(self._root)
         except FileNotFoundError as error:
             raise ProgramNotFoundError(name) from error
         except OSError as error:
@@ -308,19 +313,3 @@ def _open_regular_readonly(path: Path) -> int:
     os.close(file_descriptor)
     message = "Der Programmname verweist nicht auf eine reguläre Datei."
     raise InvalidProgramNameError(message)
-
-
-def _sync_directory(directory: Path) -> None:
-    """Bitte den Metadaten-Flush an, ohne nicht portable Dateisysteme zu brechen."""
-    directory_flag = getattr(os, "O_DIRECTORY", 0)
-    try:
-        descriptor = os.open(directory, os.O_RDONLY | directory_flag)
-    except OSError:
-        return
-    try:
-        os.fsync(descriptor)
-    except OSError:
-        # Manche Entwicklungs-Dateisysteme erlauben kein fsync auf Verzeichnissen.
-        pass
-    finally:
-        os.close(descriptor)

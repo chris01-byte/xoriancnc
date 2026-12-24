@@ -9,11 +9,14 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from types import ModuleType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from core.machine.activity import Observation
-from core.state_machine import AXES, COORDINATE_SYSTEMS, MachineMode, MachinePowerState
+from core.state_machine import AXES, MachineMode, MachinePowerState
 from core.tool_data import ToolData, ToolsInUse
+
+if TYPE_CHECKING:
+    from core.machine.offsets import Offsets
 
 STANDSTILL_MM_PER_SECOND = 1e-6
 
@@ -71,33 +74,33 @@ def speeds(stat: Any) -> tuple[float, ...]:
     return tuple(abs(joint["velocity"]) for joint in stat.joint[: stat.joints])
 
 
-def machine_document(linuxcnc: ModuleType, stat: Any) -> dict[str, object]:
-    """Übersetze den Status in die Namen und Einheiten von ``status.schema.json``."""
+def machine_document(linuxcnc: ModuleType, stat: Any, offsets: Offsets) -> dict[str, object]:
+    """Übersetze den Status in die Namen und Einheiten von ``status.schema.json``.
+
+    ``offsets`` gelten für die nächste Bewegung. Nach einem Abbruch nennt LinuxCNC erst noch andere.
+    """
     spindle = stat.spindle[0]
-    tool_offset = _coordinates(stat.tool_offset)
     machine = _coordinates(stat.actual_position)
-    g92 = _coordinates(stat.g92_offset)
     return {
         "machine_state": _power(linuxcnc, stat.task_state),
         "mode": _mode(linuxcnc, stat.task_mode),
         "position": {
             "machine": _by_axis(machine),
-            "work": _by_axis(work_position(stat, machine)),
+            "work": _by_axis(offsets.work_position(machine)),
             "dtg": _by_axis(_coordinates(stat.dtg)),
         },
         "commanded_position": _by_axis(commanded_position(stat)),
-        # 0 gibt es nur, bevor der Interpreter bereit ist.
-        "active_wcs": COORDINATE_SYSTEMS[max(0, stat.g5x_index - 1)],
+        "active_wcs": offsets.wcs,
         "origin": {
-            "position": _by_axis(origin(stat)),
-            "rotation_deg": float(stat.rotation_xy),
-            "g92_active": any(g92),
+            "position": _by_axis(offsets.zero_point),
+            "rotation_deg": offsets.rotation_deg,
+            "g92_active": any(offsets.g92),
         },
-        "tool_offset": _by_axis(tool_offset),
+        "tool_offset": _by_axis(offsets.tool),
         "tool": {
             "number": max(0, stat.tool_in_spindle),
-            "length_offset_active": not math.isclose(tool_offset[2], 0.0, abs_tol=1e-9),
-            "length_offset_mm": tool_offset[2],
+            "length_offset_active": not math.isclose(offsets.tool[2], 0.0, abs_tol=1e-9),
+            "length_offset_mm": offsets.tool[2],
         },
         "overrides": {
             "feed": _percentage(stat.feedrate, 200.0),
@@ -129,31 +132,6 @@ def tools_in_use(stat: Any) -> ToolsInUse:
 def commanded_position(stat: Any) -> tuple[float, float, float]:
     """Nenne die Sollposition der Achsen. Sie steht wirklich still, wenn die Maschine steht."""
     return _coordinates(stat.position)
-
-
-def origin(stat: Any) -> tuple[float, float, float]:
-    """Nenne den Punkt der Maschine, der in Werkstückkoordinaten Null ist, ohne Werkzeuglänge."""
-    x, y, z = _coordinates(stat.g92_offset)
-    wcs = _coordinates(stat.g5x_offset)
-    rotation = math.radians(float(stat.rotation_xy))
-    cosine, sine = math.cos(rotation), math.sin(rotation)
-    return (x * cosine - y * sine + wcs[0], x * sine + y * cosine + wcs[1], z + wcs[2])
-
-
-def work_position(stat: Any, position: Sequence[float]) -> tuple[float, float, float]:
-    """Rechne eine Maschinenposition in Werkstückkoordinaten um, so wie LinuxCNC selbst."""
-    machine = _coordinates(position)
-    tool = _coordinates(stat.tool_offset)
-    wcs = _coordinates(stat.g5x_offset)
-    g92 = _coordinates(stat.g92_offset)
-    x, y, z = (machine[index] - tool[index] - wcs[index] for index in range(3))
-    rotation = math.radians(-float(stat.rotation_xy))
-    cosine, sine = math.cos(rotation), math.sin(rotation)
-    return (
-        x * cosine - y * sine - g92[0],
-        x * sine + y * cosine - g92[1],
-        z - g92[2],
-    )
 
 
 def _interpreter(

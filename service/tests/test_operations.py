@@ -1004,6 +1004,64 @@ def test_the_status_names_the_offsets_that_count_and_not_those_read_ahead() -> N
     assert all(status["machine"]["offsets"] == before for status in bench.sent("status")[mark:])  # type: ignore[index]
 
 
+@pytest.mark.parametrize("how", ["program.stop", "machine.disable"])
+def test_after_an_abort_the_display_shows_what_the_next_move_uses(how: str) -> None:
+    """# SAFETY: Vor der ersten Bewegung eines Programms fällt LinuxCNC beim Abbruch auf den Stand
+    des vorigen Laufs zurück. Nach „Aus“ stand G54 da, bis neu referenziert war, gewählt war G55."""
+    bench = Bench().ready().homed()
+    machine, interpreter = bench.machine, bench.machine.interpreter
+    machine.axes[0].position = 60.0
+    interpreter.origins[2][:3] = [100.0, 50.0, -10.0]
+    assert bench.request("wcs.set_active", wcs="g55")["status"] == "accepted"
+    machine.tool_offset = interpreter.tool_offset = (0.0, 0.0, 5.0, *(0.0,) * 6)
+    machine.g92_offset = interpreter.g92 = (-3.0, *(0.0,) * 8)
+    machine.rotation_xy = interpreter.rotation = 90.0
+    bench.run_for(3 * TICK_SECONDS)
+    fields = ("active_wcs", "origin", "position", "tool_offset", "tool", "offsets")
+    before = {name: bench.status["machine"][name] for name in fields}  # type: ignore[index]
+    assert before["origin"] == {
+        "position": pytest.approx({"x": 100.0, "y": 47.0, "z": -10.0}),
+        "rotation_deg": 90.0,
+        "g92_active": True,
+    }
+    assert before["position"]["work"] == pytest.approx({"x": -47.0, "y": 40.0, "z": 5.0})
+    bench.loaded([Stop(1), Move(2, 80.0)])
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_until("program_paused")
+
+    def fall_back(interpreter: Interpreter) -> None:
+        interpreter.system = machine.g5x_index = 1
+        machine.g5x_offset = machine.g92_offset = machine.tool_offset = (0.0,) * 9
+        machine.rotation_xy = 0.0
+
+    machine.read_ahead = fall_back
+    mark = len(bench.sent("status"))
+    assert bench.request(how)["status"] == "accepted"
+    bench.run_for(0.3)
+
+    for status in bench.sent("status")[mark:]:
+        shown = status["machine"]
+        assert {name: shown[name] for name in fields} == before  # type: ignore[index]
+
+
+def test_an_estop_during_the_alignment_needs_no_explanation() -> None:
+    """Das Programm ist fertig. LinuxCNC sagt nur noch auf Englisch, dass es ausgeschaltet ist."""
+    bench = _in_program([Move(1, 10.0)])
+    bench.machine.calls.clear()
+    while ("mdi", "G40") not in bench.machine.calls:
+        bench.run_for(TICK_SECONDS)
+
+    # LinuxCNC ist aus, bevor die nächste Zeile kommt.
+    bench.machine.lose_power(LinuxCncDouble.STATE_ESTOP)
+    bench.machine.report(
+        "command (EMC_TASK_PLAN_EXECUTE) cannot be executed until the machine is out of E-stop"
+    )
+    bench.run_for(0.5)
+
+    assert bench.program["state"] == "finished"
+    assert bench.events("sequence_failed") == []
+
+
 def test_after_every_reference_linuxcnc_calculates_like_the_status() -> None:
     """Auch nach dem allerersten Einschalten, und ohne dass etwas abgebrochen wurde."""
     bench = Bench().ready()

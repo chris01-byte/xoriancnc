@@ -11,11 +11,13 @@ import tempfile
 import threading
 import tomllib
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
 from config.profile import MachineProfile, ProfileValidationError, load_profile
+from core.durable import sync_directory
 
 DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
 MAX_PROFILE_BYTES: Final[int] = 1024 * 1024
@@ -346,7 +348,8 @@ class ProfileStore:
                 temporary_file.flush()
                 os.fsync(temporary_file.fileno())
             os.replace(temporary_path, path)
-            _sync_directory(self._root)
+            with suppress(OSError):
+                sync_directory(self._root)
         except OSError as error:
             raise ProfileStoreError(
                 "Das Maschinenprofil konnte nicht sicher gespeichert werden.",
@@ -546,16 +549,3 @@ def _profile_name_from_path(path: Path) -> str:
 def _validate_profile_name(name: str) -> None:
     if not isinstance(name, str) or _PROFILE_NAME_PATTERN.fullmatch(name) is None:
         raise ProfileStoreError("Der Profilname ist ungültig.", reason="invalid_params")
-
-
-def _sync_directory(directory: Path) -> None:
-    try:
-        descriptor = os.open(directory, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(descriptor)
-    except OSError:
-        pass
-    finally:
-        os.close(descriptor)

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.machine import readings
+from core.machine.offsets import Offsets
 from core.state_machine import COORDINATE_SYSTEMS
 from tests.linuxcnc_double import LinuxCncDouble
 
@@ -123,7 +124,8 @@ def test_an_unknown_interpreter_state_counts_as_unfinished(state: int, expected:
 
 
 def _document(**overrides: object) -> dict[str, dict[str, object]]:
-    return readings.machine_document(LinuxCncDouble, _stat(**overrides))  # type: ignore[arg-type,return-value]
+    stat = _stat(**overrides)
+    return readings.machine_document(LinuxCncDouble, stat, Offsets.of(stat))  # type: ignore[arg-type,return-value]
 
 
 def _observe(**overrides: object) -> readings.Observation:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -94,38 +95,107 @@ def test_the_last_coordinate_system_outlives_a_restart(
     broken.close()
 
 
+@pytest.mark.parametrize("linuxcnc_ends", ["before the restart", "after the restart"])
 def test_after_a_crash_of_the_service_the_newer_zero_points_count(
-    memory: Path, stored: Path, link: Path, monkeypatch: pytest.MonkeyPatch
+    memory: Path,
+    stored: Path,
+    link: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    linuxcnc_ends: str,
 ) -> None:
-    """Ein Nullpunkt, der mit dem Service verschwindet, fährt das nächste Teil daneben (B-29)."""
+    """# SAFETY: Ein Nullpunkt, der mit dem Service verschwindet, fährt das nächste Teil daneben
+    (B-29). Beim Beenden schreibt LinuxCNC noch einmal, und dann steht darin, was es im Programm
+    schon gelesen hatte. Startet der Service sofort neu, kommt das erst danach."""
     crashed = ParameterFile(stored, memory)
     crashed.open(link)
     with monkeypatch.context() as patch:
-        patch.setattr("core.parameter_file.os.fsync", _slow_disk)
+        patch.setattr("core.parameter_file.os.fsync", _broken_disk)
         _linuxcnc_saves(link, _parameters(p5221=7.0))
         time.sleep(0.4)
     assert stored.read_text("utf-8") == _parameters(p5221=1.0)
     _die(crashed)
-    # SAFETY: Im Lauf schreibt LinuxCNC beim Beenden hinein, was es schon gelesen hatte.
-    _linuxcnc_saves(link, _parameters(p5221=99.0))
+    if linuxcnc_ends == "before the restart":
+        _linuxcnc_saves(link, _parameters(p5221=99.0))
 
-    file = ParameterFile(stored, memory)
-    file.open(link)
+    file, new_link = ParameterFile(stored, memory), tmp_path / "new"
+    file.open(new_link)
+    if linuxcnc_ends == "after the restart":
+        _linuxcnc_saves(link, _parameters(p5221=99.0))
+        time.sleep(0.4)
 
-    assert (link / NAME).read_text("utf-8") == _parameters(p5221=7.0)
+    assert file.read() == _parameters(p5221=7.0).encode()
+    assert (new_link / NAME).read_text("utf-8") == _parameters(p5221=7.0)
     assert stored.read_text("utf-8") == _parameters(p5221=7.0)
     file.close()
+    assert list(memory.iterdir()) == []
 
 
-def _slow_disk(_descriptor: int) -> None:
+def _broken_disk(_descriptor: int) -> None:
     raise OSError(5, "Input/output error")
 
 
 def _die(file: ParameterFile) -> None:
     """Der Service ist weg, ohne aufgeräumt zu haben."""
     file._stopping.set()
-    assert file._thread is not None
-    file._thread.join()
+
+
+@pytest.mark.parametrize("what_changes", ["the file", "the status"])
+def test_a_new_zero_point_survives_a_crash_even_if_the_disk_hangs(
+    memory: Path,
+    stored: Path,
+    link: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    what_changes: str,
+) -> None:
+    """# SAFETY: Der Bediener hat ihn gesetzt und sieht ihn. Bis er auf der Platte ist, kann es
+    Sekunden dauern."""
+    valid = [Offsets(1, (1.0, 0.0, 0.0))]
+    disk = threading.Event()
+    monkeypatch.setattr("core.parameter_file.os.fsync", lambda _descriptor: disk.wait(20.0))
+    crashed = ParameterFile(stored, memory, lambda: valid[0])
+    _opened_while_the_disk_works(crashed, link, disk)
+    _linuxcnc_saves(link, _parameters(p5220=1.0, p5221=1.0, p5241=3.0))
+    time.sleep(0.4)  # Jetzt hängt die Sicherung.
+
+    if what_changes == "the status":
+        valid[0] = Offsets(1, (8.0, 0.0, 0.0))
+    else:
+        _linuxcnc_saves(link, _parameters(p5220=1.0, p5221=1.0, p5241=8.0))
+    time.sleep(0.2)
+    _die(crashed)
+    disk.set()
+
+    monkeypatch.undo()
+    file = ParameterFile(stored, memory)
+    file.open(tmp_path / "new")
+    assert (b"5221\t8" if what_changes == "the status" else b"5241\t8") in file.read()
+    file.close()
+
+
+def _opened_while_the_disk_works(file: ParameterFile, link: Path, disk: threading.Event) -> None:
+    disk.set()
+    file.open(link)
+    disk.clear()
+
+
+def test_a_saved_zero_point_survives_a_power_failure_at_once(
+    memory: Path, stored: Path, link: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ohne den Ordner zu sichern, stand nach dem Stromausfall bis zu 5 s lang der alte da."""
+    synced: list[tuple[Path, bool]] = []
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    monkeypatch.setattr(
+        "core.parameter_file.sync_directory",
+        lambda directory: synced.append((directory, b"5221\t2" in stored.read_bytes())),
+    )
+
+    _linuxcnc_saves(link, _parameters(p5221=2.0))
+
+    assert _soon(lambda: (stored.parent, True) in synced)
+    file.close()
 
 
 _VALID = Offsets(2, (10.0, 20.0, -5.5), 15.0, (1.0, 0.0, 2.0))

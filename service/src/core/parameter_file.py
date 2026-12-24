@@ -9,8 +9,9 @@ Im Speicher kostet das Schreiben nichts. Auf die Platte bringt die Datei der Ser
 niemand wartet.
 
 SAFETY: Nach einem Abbruch schreibt LinuxCNC hinein, was es schon gelesen hatte. Ein nie erreichtes
-``G92`` wäre sonst nach Not-Aus und Ausschalten des Rechners für immer der Nullpunkt. Auf die Platte
-kommt deshalb, was laut Maschinenprozess gilt.
+``G92`` wäre sonst nach Not-Aus und Ausschalten des Rechners für immer der Nullpunkt. Neben der
+Datei von LinuxCNC liegt deshalb eine zweite mit dem, was laut Maschinenprozess gilt. Sie folgt
+jeder Änderung sofort, und nur sie kommt auf die Platte und in den nächsten Lauf.
 
 Daneben merkt sich der Service, mit welchem Nullpunktsystem zuletzt gearbeitet wurde: LinuxCNC
 selbst weiß nach ``M2`` nur noch von G54. Verlauf, Rücknahme und Rückfrage nach einem Absturz kommen
@@ -25,11 +26,14 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
+from core.durable import sync_directory
 from core.errors import SimulatorRuntimeError
 from core.machine.offsets import Offsets
 from core.operation_log import LOGGER_NAME, FaultLog
@@ -38,6 +42,7 @@ from core.state_machine import COORDINATE_SYSTEMS
 _LOGGER = logging.getLogger(LOGGER_NAME)
 # Liegt unter Linux immer im Speicher. LinuxCNC selbst braucht es auch.
 _MEMORY = Path("/dev/shm")
+_LOOK_EVERY_SECONDS = 0.02
 _SAVE_EVERY_SECONDS = 0.25
 
 # So nummeriert LinuxCNC seine Parameter: 5210 bis 5219 ist G92, 5220 das aktive Nullpunktsystem,
@@ -77,11 +82,16 @@ class ParameterFile:
         self._offsets = offsets
         owner = hashlib.sha256(os.fsencode(stored)).hexdigest()[:16]
         self._directory = memory / f"xoriancnc-{os.getuid()}-{owner}"
+        self._run_directory = self._directory
+        self._seen: object = None
+        """Daran ist zu erkennen, ob sich seit dem letzten Blick etwas geändert hat."""
+        self._content: bytes | None = None
+        """Steht so in ``_valid``."""
         self._saved: bytes | None = None
         # ``open`` und ``close`` kommen aus verschiedenen Threads, manchmal zugleich.
         self._lock = threading.Lock()
         self._stopping = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._threads: list[threading.Thread] = []
         self._faults = FaultLog(_LOGGER)
         # Diese drei liest auch der übrige Service.
         self._watching = threading.Lock()
@@ -95,19 +105,16 @@ class ParameterFile:
     @property
     def path(self) -> Path:
         """Nenne die Datei, die LinuxCNC benutzt."""
-        return self._directory / self._stored.name
+        return self._run_directory / self._stored.name
 
     @property
     def _valid(self) -> Path:
-        """Dieselbe Datei mit den Nullpunkten, die gelten. Auch sie liegt im Speicher.
-
-        Stirbt der Service im Lauf, schreibt LinuxCNC beim Beenden noch einmal seinen eigenen Stand.
-        """
+        """Dieselbe Datei mit den Nullpunkten, die gelten. Auch sie liegt im Speicher."""
         return self._directory / f"{self._stored.name}.valid"
 
     @property
     def version(self) -> int:
-        """Zählt Änderungen, die eine Bahn verschieben können. Hinkt höchstens 0,25 s nach."""
+        """Zählt Änderungen, die eine Bahn verschieben können."""
         with self._watching:
             return self._version
 
@@ -156,23 +163,31 @@ class ParameterFile:
                     "Maschine ab.",
                     error,
                 )
-                self._directory = self._stored.parent
+                self._directory = self._run_directory = self._stored.parent
             link.unlink(missing_ok=True)
-            link.symlink_to(self._directory, target_is_directory=True)
+            link.symlink_to(self._run_directory, target_is_directory=True)
             self.read()
             self._recall_wcs()
-            self._thread = threading.Thread(target=self._keep_saving, daemon=True)
-            self._thread.start()
+            for work, seconds in (
+                (self._follow, _LOOK_EVERY_SECONDS),
+                # SAFETY: On its own. A disk that hangs must not keep the valid copy from following.
+                (self._save, _SAVE_EVERY_SECONDS),
+            ):
+                thread = threading.Thread(target=self._repeat, args=(work, seconds), daemon=True)
+                self._threads.append(thread)
+                thread.start()
 
     def close(self) -> None:
         """Sichere den letzten Stand. Erst aufrufen, wenn LinuxCNC beendet ist."""
         with self._lock:
-            if self._thread is None:
+            if not self._threads:
                 return
             self._stopping.set()
-            self._thread.join()
-            self._thread = None
-            if self._save(last=True) and self._directory != self._stored.parent:
+            for thread in self._threads:
+                thread.join()
+            self._threads.clear()
+            followed, saved = self._follow(), self._save(last=True)
+            if followed and saved and self._has_copy:
                 shutil.rmtree(self._directory, ignore_errors=True)
 
     def _fill_memory(self) -> None:
@@ -182,41 +197,63 @@ class ParameterFile:
         found = self._directory.lstat()
         if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
             raise PermissionError(f"{self._directory} gehört jemand anderem")
+        # SAFETY: Every run has its own directory. After a crash of the service LinuxCNC still ends,
+        # and then it writes once more what it has read ahead. That must not reach this file.
+        self._run_directory = Path(tempfile.mkdtemp(prefix="run-", dir=self._directory))
         # Kam der vorige Service nicht mehr zum Sichern, liegt hier noch eine Datei, und sie ist die
         # neuere. Unvollständig oder gar nicht da, zählt die von der Platte.
         if self._is_usable(self._valid):
             shutil.copyfile(self._valid, self.path)
         elif self._stored.exists():
             shutil.copyfile(self._stored, self.path)
+        self._follow()
         self._save()
 
     @staticmethod
     def _is_usable(path: Path) -> bool:
         return path.exists() and _LAST_ALWAYS_WRITTEN in _parameters_in(path.read_bytes())
 
-    def _keep_saving(self) -> None:
-        while not self._stopping.wait(_SAVE_EVERY_SECONDS):
-            self._save()
+    @property
+    def _has_copy(self) -> bool:
+        """Melde, ob LinuxCNC im Speicher schreibt. Sonst schreibt es selbst auf die Platte."""
+        return self._directory != self._stored.parent
 
-    def _save(self, *, last: bool = False) -> bool:
-        """Sichere die Arbeitskopie, falls sie neu ist. Melde, ob die Platte auf dem Stand ist."""
+    def _repeat(self, work: Callable[[], bool], seconds: float) -> None:
+        while not self._stopping.wait(seconds):
+            work()
+
+    def _follow(self) -> bool:
+        """Halte fest, was jetzt gilt, falls sich etwas geändert hat. Melde, ob das ging."""
         try:
+            stamp = self.path.stat()
+            seen = (self._offsets(), stamp.st_ino, stamp.st_mtime_ns, stamp.st_size)
+            if seen == self._seen:
+                return True
             content = self._corrected(self.path.read_bytes())
             self._notice(content)
-            # Ohne Arbeitskopie schreibt LinuxCNC selbst auf die Platte, solange es läuft.
-            has_copy = self._directory != self._stored.parent
-            if content != self._saved and (has_copy or last):
-                if has_copy:
+            if content != self._content:
+                if self._has_copy:
                     _replace(self._valid, content)
-                _write(self._stored, content)
-                self._saved = content
-            wcs = self.last_wcs
-            if wcs is not None and wcs != self._saved_wcs:
-                _write(self._wcs_store, wcs.encode("ascii"))
-                self._saved_wcs = wcs
+                self._content = content
+            self._seen = seen
         except FileNotFoundError:
             pass  # LinuxCNC hat noch keine geschrieben.
         except (OSError, ParametersLostError) as error:
+            self._faults.report("Die Nullpunkte ließen sich nicht festhalten", error)
+            return False
+        return True
+
+    def _save(self, *, last: bool = False) -> bool:
+        """Bringe auf die Platte, was gilt. Melde, ob sie auf dem Stand ist."""
+        content, wcs = self._content, self.last_wcs
+        try:
+            if content is not None and content != self._saved and (self._has_copy or last):
+                _write(self._stored, content)
+                self._saved = content
+            if wcs is not None and wcs != self._saved_wcs:
+                _write(self._wcs_store, wcs.encode("ascii"))
+                self._saved_wcs = wcs
+        except OSError as error:
             self._faults.report("Die Nullpunkte ließen sich nicht sichern", error)
             return False
         return True
@@ -278,6 +315,8 @@ def _parameters_in(content: bytes) -> dict[int, bytes]:
 def _write(path: Path, content: bytes) -> None:
     """Ersetze eine Datei auf der Platte, ohne dass je eine halbe zu sehen ist."""
     _replace(path, content, wait_for_the_disk=True)
+    with suppress(OSError):
+        sync_directory(path.parent)
 
 
 def _replace(path: Path, content: bytes, *, wait_for_the_disk: bool = False) -> None:

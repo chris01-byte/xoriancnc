@@ -9,6 +9,7 @@ Auch die Vorschau beginnt mit diesen Zeilen, und der Service sichert danach die 
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -54,6 +55,21 @@ class Offsets:
             _vector(stat.g92_offset),
             _vector(stat.tool_offset),
         )
+
+    @property
+    def zero_point(self) -> Vector:
+        """Nenne den Nullpunkt des Werkstücks in der Maschine, ohne Werkzeuglänge."""
+        x, y, z = _turned(self.g92, self.rotation_deg)
+        return x + self.origin[0], y + self.origin[1], z + self.origin[2]
+
+    def work_position(self, machine: Sequence[float]) -> Vector:
+        """Rechne eine Maschinenposition in Werkstückkoordinaten um, so wie LinuxCNC selbst."""
+        x, y, z = (
+            place - tool - origin
+            for place, tool, origin in zip(machine, self.tool, self.origin, strict=True)
+        )
+        x, y, z = _turned((x, y, z), -self.rotation_deg)
+        return x - self.g92[0], y - self.g92[1], z - self.g92[2]
 
     def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``machine-process.schema.json``."""
@@ -126,6 +142,12 @@ def interpreter_uses_another_system(stat: Any) -> bool:
     """
     wanted = COORDINATE_SYSTEMS[max(1, stat.g5x_index) - 1].upper()
     return g_code_name(stat.gcodes[_SYSTEM_AT]) != wanted
+
+
+def _turned(values: Vector, degrees: float) -> Vector:
+    angle, (x, y, z) = math.radians(degrees), values
+    cosine, sine = math.cos(angle), math.sin(angle)
+    return x * cosine - y * sine, x * sine + y * cosine, z
 
 
 def _words(values: Vector) -> str:

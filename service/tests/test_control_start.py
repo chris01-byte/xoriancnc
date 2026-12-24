@@ -9,6 +9,7 @@ import ctypes
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -149,6 +150,44 @@ def test_a_zero_point_only_read_ahead_never_survives_a_restart(
     with Rig(repository_root, tmp_path) as rig:
         offsets = rig.runtime.basis().start.offsets
         assert offsets == Offsets(1, (10.0, 10.0, -5.0))
+
+
+_SERVICE_WITH_A_PROGRAM = """
+import sys, time
+from pathlib import Path
+from tests.hal.rig import Rig
+
+with Rig(Path(sys.argv[1]), Path(sys.argv[2])) as rig:
+    rig.make_ready()
+    rig.move("G10 L2 P1 X10 Y10 Z-5 R0")
+    rig.start_program(sys.argv[3])
+    time.sleep(1.0)
+    print("running", flush=True)
+    time.sleep(60.0)
+"""
+
+
+def test_a_service_that_starts_at_once_keeps_the_zero_point(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Das LinuxCNC des toten Service endet erst noch und schreibt dabei auf, was es
+    vorausgelesen hatte. Das landete in den Nullpunkten des neuen."""
+    program = "G1 X60 F300\nG92 X0 Y0 Z0\n" + "G1 X10.1\nG1 X10\n" * 2500 + "M2\n"
+    with subprocess.Popen(
+        [sys.executable, "-c", _SERVICE_WITH_A_PROGRAM, repository_root, tmp_path, program],
+        cwd=repository_root / "service",
+        env={**os.environ, "PYTHONPATH": f"src{os.pathsep}."},
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as service:
+        assert service.stdout is not None
+        assert "running" in service.stdout.readline()
+        restarted = Rig(repository_root, tmp_path)
+        service.kill()
+
+        with restarted:
+            offsets = restarted.runtime.basis().start.offsets
+            assert offsets == Offsets(1, (10.0, 10.0, -5.0))
 
 
 def test_a_restart_does_not_hide_another_coordinate_system(

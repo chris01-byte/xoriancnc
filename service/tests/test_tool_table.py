@@ -192,7 +192,7 @@ def test_a_table_in_force_is_never_called_refused(
     def refuse(_directory: Path) -> None:
         raise OSError(5, "Input/output error")
 
-    monkeypatch.setattr("core.tool_table._sync_directory", refuse)
+    monkeypatch.setattr("core.tool_table.sync_directory", refuse)
     response = asyncio.run(execute(service, "tool.table.update", {"tools": [_tool(2, 2)]}))
 
     assert response["status"] == "accepted"

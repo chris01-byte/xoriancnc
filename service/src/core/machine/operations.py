@@ -321,10 +321,10 @@ class Operations:
 
     def document(self) -> dict[str, object]:
         """Liefere den Teil des Status, den LinuxCNC und dieses Modul kennen."""
-        program, run = self._program, self._run
+        program, run, offsets = self._program, self._run, self._offsets
         return {
-            **readings.machine_document(self._driver.linuxcnc, self._driver.stat),
-            "offsets": self._offsets.as_document(),
+            **readings.machine_document(self._driver.linuxcnc, self._driver.stat, offsets),
+            "offsets": offsets.as_document(),
             "homed": self._homed(),
             "revision": self._revision,
             "program": {
@@ -625,7 +625,8 @@ class Operations:
         yield from self._issue(f"G10 L20 P{stat.g5x_index} {axis.upper()}0")
         yield from self._driver.until_settled()
         # Der Bediener startet gleich mit diesem Nullpunkt. Ein alter wäre gefährlich (B-27).
-        if abs(readings.work_position(stat, stat.position)[AXES.index(axis)]) > _TOLERANCE_MM:
+        place = Offsets.of(stat).work_position(readings.commanded_position(stat))
+        if abs(place[AXES.index(axis)]) > _TOLERANCE_MM:
             raise OperationError(f"Der Nullpunkt der Achse {axis.upper()} wurde nicht gesetzt.")
 
     def _issue(self, line: str) -> Steps:
@@ -842,7 +843,9 @@ class Operations:
         # Kein Grund, das Anhalten selbst als gescheitert zu melden. Vor der nächsten Zeile und vor
         # dem nächsten Programm muss es aber gelingen.
         self._alignment_failed = True
-        self._report_failure(str(failure))
+        if self._driver.powered:
+            # Ausgeschaltet kann es nicht gelingen. Das weiß der Bediener, er hat es getan.
+            self._report_failure(str(failure))
 
     def _begin_what_follows(self) -> None:
         """Beginne, was ohne Kommando geschehen muss: Programmende, Rückkehr auf Manuell."""
