@@ -14,6 +14,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import type { ProgramPreview } from '../api/program-api';
 import { previewTheme } from '../styles/theme';
+import { DrawPacer } from './draw-pacer';
 import {
   cameraFit,
   createLane,
@@ -65,16 +66,22 @@ export class PreviewScene {
   private readonly parts: Part[];
   private readonly axes: AxesHelper;
   private readonly resizeObserver: ResizeObserver | null;
+  private readonly pacer = new DrawPacer();
   private outdated = true;
 
-  /** Wirft, wenn der Browser kein WebGL anbietet. */
+  /**
+   * Wirft, wenn der Browser kein WebGL anbietet. Nimmt er es später weg, etwa weil der
+   * Grafiktreiber neu startet, ruft er `onLost`.
+   */
   public constructor(
     private readonly host: HTMLElement,
     preview: ProgramPreview,
+    private readonly onLost: () => void,
   ) {
     this.renderer = new WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.domElement.className = 'preview-canvas__renderer';
+    this.renderer.domElement.addEventListener('webglcontextlost', onLost);
     host.replaceChildren(this.renderer.domElement);
     this.scene.background = new Color(previewTheme.background);
 
@@ -125,6 +132,8 @@ export class PreviewScene {
       (line.material as LineBasicMaterial).dispose();
     }
     this.axes.dispose();
+    // Alte Zeichenflächen verlieren WebGL irgendwann. Das geht die neue nichts mehr an.
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onLost);
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
@@ -138,9 +147,9 @@ export class PreviewScene {
     this.outdated = true;
   };
 
-  private readonly draw = (): void => {
+  private readonly draw = (now: number): void => {
     // Nach dem Loslassen gleitet die Kamera noch aus, deshalb in jedem Bild nachfragen.
-    if (this.controls.update() || this.outdated) {
+    if (this.pacer.draws(now, this.outdated, this.controls.update())) {
       this.outdated = false;
       this.renderer.render(this.scene, this.camera);
     }

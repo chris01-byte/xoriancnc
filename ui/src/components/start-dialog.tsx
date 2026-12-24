@@ -83,8 +83,10 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
       setCheck(null);
       setProblem(response.message ?? commandReasonText(response.reason));
     } catch {
+      // SAFETY: Das Kommando kann noch angekommen sein. Läuft das Programm, schließt sich der
+      // Dialog mit dem nächsten Status, siehe `ExecuteView`.
       setCheck(null);
-      setProblem(de.localErrors.connectionLost);
+      setProblem(de.start.unclear);
     } finally {
       setStarting(false);
     }
@@ -97,22 +99,23 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
   };
   const isOpen = (finding: Finding) => finding.severity === 'block' || !confirmed.has(finding);
   const endedEarly = program?.state === 'aborted' || program?.state === 'failed';
+  // Lädt inzwischen ein anderes Gerät etwas, gehören die Zahlen hier trotzdem zum geprüften.
+  const name = check?.program ?? program?.name;
 
   return (
     <div
       aria-label={de.start.title}
       aria-modal="true"
       className="dialog-backdrop"
+      onKeyDown={({ key }) => {
+        if (key === 'Escape' && !starting) onClose();
+      }}
       ref={dialogRef}
       role="dialog"
       tabIndex={-1}
     >
       <section className="confirm-dialog start-dialog">
-        <h2>
-          {program?.name == null
-            ? de.start.title
-            : interpolate(de.start.titleOf, { program: program.name })}
-        </h2>
+        <h2>{name == null ? de.start.title : interpolate(de.start.titleOf, { program: name })}</h2>
         {endedEarly ? <p className="start-dialog__notice">{de.start.endedEarly}</p> : null}
         {program?.loaded_at != null && program.source !== 'unchanged' ? (
           <p className="start-dialog__notice">
@@ -245,15 +248,17 @@ function CheckFacts({ check }: { check: ProgramCheck }) {
         </div>
         <div>
           <dt>{de.start.duration}</dt>
-          <dd>
-            {check.estimated_seconds === null
-              ? de.common.unknown
-              : formatDuration(check.estimated_seconds)}
-          </dd>
+          <dd>{durationText(check.estimated_seconds)}</dd>
         </div>
       </dl>
     </>
   );
+}
+
+function durationText(seconds: number | null): string {
+  if (seconds === null) return de.common.unknown;
+  // Etwa eine Datei, in der gar kein Programm steht.
+  return seconds === 0 ? de.start.nothingMoves : formatDuration(seconds);
 }
 
 function rangeText(from: number, to: number): string {

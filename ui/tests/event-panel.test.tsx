@@ -11,6 +11,7 @@ describe('Ablehnungen', () => {
   it.each([
     ['not_executed', 'LinuxCNC meldet: Bad character', 'LinuxCNC meldet: Bad character'],
     ['not_executed', undefined, de.commandReasons.not_executed],
+    ['not_found', "Das Programm 'a.ngc' wurde nicht gefunden.", "Das Programm 'a.ngc' wurde"],
     ['busy', 'The machine is busy.', de.commandReasons.busy],
     ['jog_ended', undefined, de.commandReasons.jog_ended],
     ['something_new', undefined, de.commandReasons.unknown],

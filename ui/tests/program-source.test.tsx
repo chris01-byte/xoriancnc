@@ -49,6 +49,18 @@ describe('ProgramSource', () => {
     expect(shown().at(-1)).toBe('G1 X50000');
   });
 
+  it('SAFETY: zeichnet von überlangen Zeilen nur den Anfang', () => {
+    // Eine Datei mit alten Mac-Zeilenenden ist eine einzige Zeile. Sie hielt die Seite 40 s an.
+    const source = `G1 X1\r${'G1 X2 Y3\r'.repeat(100_000)}\nM2`;
+
+    const { container } = render(<ProgramSource activeLine={null} source={source} />);
+
+    const [first, last] = Array.from(container.querySelectorAll('li'), (line) => line.textContent);
+    expect(first).toHaveLength(301);
+    expect(first?.endsWith('…')).toBe(true);
+    expect(last).toBe('M2');
+  });
+
   it('hebt G-Code-Wörter nur zur Anzeige hervor', () => {
     const { container } = render(
       <ProgramSource activeLine={null} source={'G1 X10 F100 (Kontur)'} />,

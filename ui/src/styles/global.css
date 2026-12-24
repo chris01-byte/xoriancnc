@@ -325,7 +325,8 @@ select:focus-visible {
   justify-content: space-between;
 }
 
-.section-heading h1 {
+.section-heading h1,
+.execute-view > h1 {
   margin: 0;
   font-size: 1.28rem;
 }
@@ -825,6 +826,11 @@ select:focus-visible {
   accent-color: var(--color-feed);
 }
 
+.program-facts progress[hidden] {
+  display: block;
+  visibility: hidden;
+}
+
 .execute-preview,
 .execute-controls,
 .program-file-list,
@@ -838,7 +844,8 @@ select:focus-visible {
 
 .execute-preview {
   display: grid;
-  min-height: 440px;
+  /* Immer gleich hoch, auch beim Nachladen. */
+  grid-template-rows: auto clamp(380px, 45vh, 640px);
   overflow: hidden;
 }
 
@@ -853,11 +860,12 @@ select:focus-visible {
 }
 
 .preview-canvas {
-  min-height: 380px;
+  position: relative;
 }
 
+/* Losgelöst vom Umbruch: Sonst bestimmte die Zeichenfläche die Höhe, die sie bekommen soll. */
 .preview-canvas__renderer {
-  display: block;
+  position: absolute;
   width: 100%;
   height: 100%;
   touch-action: none;
@@ -1262,6 +1270,8 @@ select:focus-visible {
   width: min(100%, 720px);
   max-height: calc(100vh - 32px);
   overflow: auto;
+  /* Sonst macht ein langer Programmname den Dialog breiter als den Bildschirm. */
+  overflow-wrap: anywhere;
 }
 
 .start-dialog h3 {

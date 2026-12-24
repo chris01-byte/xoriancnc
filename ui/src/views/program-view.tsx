@@ -18,24 +18,42 @@ interface ProgramViewProps {
   status: StatusData | null;
 }
 
+/** Womit das Bearbeiten begann. */
+interface EditedProgram {
+  name: string;
+  original: string;
+}
+
 /** Programmablage, reine G-Code-Anzeige und MDI-Eingabe. */
 export function ProgramView({ api, availability, sendCommand, status }: ProgramViewProps) {
   const [programs, setPrograms] = useState<readonly ProgramDescriptor[]>([]);
   const [selectedName, setSelectedName] = useState<string | null>(null);
+  /** Zählt Anlässe, den Text neu zu lesen. Unter demselben Namen kann ein anderer stehen. */
+  const [readings, setReadings] = useState(0);
   const [source, setSource] = useState<{ name: string; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<EditedProgram | null>(null);
+  const [overwriting, setOverwriting] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [saveName, setSaveName] = useState('');
   const [checkMessage, setCheckMessage] = useState<string | null>(null);
   const [checkLine, setCheckLine] = useState<number | null>(null);
   const mdi = useMdiHistory();
   const loaded = status?.program ?? null;
-  const selectedProgramName = selectedName ?? loaded?.name ?? null;
+  // Ein Entwurf gehört fest zu seinem Programm, was auch immer inzwischen geladen wird.
+  const selectedProgramName = editing?.name ?? selectedName ?? loaded?.name ?? null;
+  const isLoaded = selectedProgramName !== null && selectedProgramName === loaded?.name;
   // Von einem gelöschten Original gibt es noch die Laufkopie.
-  const showsLoaded = selectedProgramName === loaded?.name && loaded?.source === 'deleted';
+  const showsLoaded = isLoaded && loaded?.source === 'deleted';
+  // SAFETY: Hervorgehoben wird die Zeile, die gerade fährt. Der Text muss also der geladene sein.
+  const loadedVersion = isLoaded ? `${loaded?.checksum}:${loaded?.source}` : null;
+
+  const select = useCallback((name: string) => {
+    setSelectedName(name);
+    setReadings((count) => count + 1);
+  }, []);
 
   const refreshPrograms = useCallback(async () => {
     try {
@@ -82,11 +100,12 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
       })
       .catch((nextError: unknown) => {
         if (!controller.signal.aborted) {
+          setSource(null);
           setError(interpolate(de.program.readError, { message: errorMessage(nextError) }));
         }
       });
     return () => controller.abort();
-  }, [api, selectedProgramName, showsLoaded]);
+  }, [api, loadedVersion, readings, selectedProgramName, showsLoaded]);
 
   const upload = useCallback(
     async (file: File | null) => {
@@ -94,7 +113,7 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
       setUploading(true);
       try {
         const descriptor = await api.upload(file.name, await file.text());
-        setSelectedName(descriptor.name);
+        select(descriptor.name);
         setError(null);
         await refreshPrograms();
       } catch (nextError) {
@@ -103,7 +122,7 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
         setUploading(false);
       }
     },
-    [api, refreshPrograms],
+    [api, refreshPrograms, select],
   );
 
   const deleteProgram = useCallback(async () => {
@@ -131,28 +150,37 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
 
   const beginEditing = useCallback(() => {
     if (source === null) return;
-    // Ab jetzt bleibt genau dieses Programm ausgewählt, auch wenn ein anderes geladen wird.
-    setSelectedName(source.name);
     setSaveName(source.name);
     setDraft(source.text);
     setCheckMessage(null);
     setCheckLine(null);
-    setEditing(true);
+    setEditing({ name: source.name, original: source.text });
   }, [source]);
 
   const saveDraft = useCallback(
-    async (name: string) => {
+    async (name: string, overwrite = false) => {
+      if (editing === null) return;
+      setOverwriting(null);
       try {
+        if (!overwrite) {
+          // Ein anderes Gerät oder ein Upload kann die Datei inzwischen ersetzt haben.
+          const stored = await storedText(api, name);
+          const expected = name === editing.name ? editing.original : null;
+          if (stored !== null && stored !== expected && stored !== draft) {
+            setOverwriting(name);
+            return;
+          }
+        }
         await api.upload(name, draft);
         setSource({ name, text: draft });
-        setSelectedName(name);
-        setEditing(false);
+        select(name);
+        setEditing(null);
         await refreshPrograms();
       } catch (nextError) {
         setError(interpolate(de.program.uploadError, { message: errorMessage(nextError) }));
       }
     },
-    [api, draft, refreshPrograms],
+    [api, draft, editing, refreshPrograms, select],
   );
 
   const checkDraft = useCallback(async () => {
@@ -218,7 +246,8 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
                 <TouchButton
                   aria-pressed={program.name === selectedProgramName}
                   className="program-file-list__name"
-                  onClick={() => setSelectedName(program.name)}
+                  disabled={editing !== null}
+                  onClick={() => select(program.name)}
                 >
                   {program.name}
                 </TouchButton>
@@ -233,41 +262,40 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
             ))}
           </ul>
           <TouchButton
-            disabled={selectedProgramName === null || !availability.load}
+            disabled={selectedProgramName === null || editing !== null || !availability.load}
             onClick={loadSelected}
             tone="primary"
           >
             {de.program.load}
           </TouchButton>
+          {editing === null ? null : <p>{de.program.finishEditing}</p>}
         </section>
 
         <section aria-label={de.program.code} className="program-source">
           <h2>{de.program.code}</h2>
-          {source === null || source.name !== selectedProgramName ? (
-            <p>{de.program.noSelection}</p>
-          ) : editing ? (
+          {editing !== null ? (
             <ProgramEditor
               checkLine={checkLine}
               checkMessage={checkMessage}
               draft={draft}
-              isLoaded={source.name === loaded?.name}
+              isLoaded={isLoaded}
               onCheck={() => void checkDraft()}
-              onDiscard={() => setEditing(false)}
+              onDiscard={() => setEditing(null)}
               onDraft={setDraft}
-              onSave={() => void saveDraft(source.name)}
+              onSave={() => void saveDraft(editing.name)}
               onSaveAs={() => void saveDraft(saveName)}
               onSaveName={setSaveName}
               saveName={saveName}
             />
+          ) : source === null || source.name !== selectedProgramName ? (
+            <p>{de.program.noSelection}</p>
           ) : (
             <>
               {showsLoaded ? <p>{de.program.showsLoaded}</p> : null}
               <ProgramSource
                 activeLine={
                   // In einem geänderten Original steht unter dieser Nummer etwas anderes.
-                  selectedProgramName === loaded?.name && loaded.source !== 'changed'
-                    ? loaded.line
-                    : null
+                  isLoaded && loaded?.source !== 'changed' ? (loaded?.line ?? null) : null
                 }
                 source={source.text}
               />
@@ -311,8 +339,30 @@ export function ProgramView({ api, availability, sendCommand, status }: ProgramV
           title={de.program.deleteTitle}
         />
       )}
+      {overwriting === null ? null : (
+        <ConfirmDialog
+          confirmLabel={de.program.overwriteConfirm}
+          onCancel={() => setOverwriting(null)}
+          onConfirm={() => void saveDraft(overwriting, true)}
+          text={interpolate(
+            overwriting === editing?.name ? de.program.changedMeanwhile : de.program.nameTaken,
+            { name: overwriting },
+          )}
+          title={de.program.overwriteTitle}
+        />
+      )}
     </section>
   );
+}
+
+/** Was jetzt unter diesem Namen gespeichert ist, `null`, wenn es ihn nicht gibt. */
+async function storedText(api: ProgramApi, name: string): Promise<string | null> {
+  try {
+    return await api.read(name);
+  } catch (error) {
+    if (error instanceof ProgramApiError && error.reason === 'not_found') return null;
+    throw error;
+  }
 }
 
 function errorMessage(error: unknown): string {

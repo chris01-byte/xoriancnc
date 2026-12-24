@@ -18,22 +18,30 @@ export function PreviewCanvas({ preview, pathIndex }: PreviewCanvasProps) {
   useEffect(() => {
     const host = hostRef.current;
     if (host === null) return undefined;
-    let scene: PreviewScene;
-    try {
-      scene = new PreviewScene(host, preview);
-    } catch {
-      // SAFETY: Ohne WebGL fehlt nur das Bild. Ungefangen nähme der Fehler die ganze Seite mit,
-      // auch den Stoppknopf.
+    const explain = () => {
       const message = document.createElement('p');
       message.className = 'view-status';
       message.textContent = de.execute.previewWithoutWebGl;
       host.replaceChildren(message);
-      return () => message.remove();
-    }
-    sceneRef.current = scene;
-    return () => {
+    };
+    const removeScene = () => {
+      sceneRef.current?.dispose();
       sceneRef.current = null;
-      scene.dispose();
+    };
+    try {
+      sceneRef.current = new PreviewScene(host, preview, () => {
+        // Das letzte Bild bliebe sonst stehen und sähe aus wie ein stehendes Programm.
+        removeScene();
+        explain();
+      });
+    } catch {
+      // SAFETY: Ohne WebGL fehlt nur das Bild. Ungefangen nähme der Fehler die ganze Seite mit,
+      // auch den Stoppknopf.
+      explain();
+    }
+    return () => {
+      removeScene();
+      host.replaceChildren();
     };
   }, [preview]);
 

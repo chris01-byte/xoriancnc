@@ -6,12 +6,14 @@ const step = 20;
 const linesBefore = 30;
 /** Mehr, als in die höchste Anzeige passen, samt Rand in beide Richtungen. */
 const drawnLines = 100;
+/** LinuxCNC liest keine Zeile über 252 Zeichen. */
+const drawnCharacters = 300;
 
 /**
  * Rendert den unveränderten Text mit seinen physischen Zeilennummern.
  *
- * SAFETY: Only the visible part exists in the page. A program of 1 MiB otherwise froze the browser
- * for minutes, and with it the stop button (B-44).
+ * SAFETY: Only the visible part exists in the page, of long lines only the beginning. A program of
+ * 1 MiB otherwise froze the browser for minutes, and with it the stop button (B-44).
  */
 export function ProgramSource({
   activeLine,
@@ -50,7 +52,8 @@ export function ProgramSource({
               style={{ height: lineHeightPx }}
             >
               <code>
-                <HighlightedGCode line={line || ' '} />
+                <HighlightedGCode line={line.slice(0, drawnCharacters) || ' '} />
+                {line.length > drawnCharacters ? '…' : null}
               </code>
             </li>
           );

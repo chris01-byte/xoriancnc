@@ -4,14 +4,36 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProgramApiError } from '../src/api/program-api';
 import type { StatusData } from '../src/api/protocol';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
-import { de } from '../src/i18n/de';
+import { de, interpolate } from '../src/i18n/de';
 import { ProgramView } from '../src/views/program-view';
 import { acceptedResponse, everythingAllowed, fakeProgramApi, withProgram } from './fixtures';
 
 let api: ReturnType<typeof fakeProgramApi>;
+/** Was auf der Maschine gespeichert ist. */
+let stored: Map<string, string>;
 
 beforeEach(() => {
   api = fakeProgramApi();
+  stored = new Map([
+    ['part.ngc', 'G21\nG999\nM2'],
+    ['other.ngc', 'G0 X99\nM2'],
+  ]);
+  const descriptor = (name: string) => ({
+    name,
+    size_bytes: 1,
+    modified_at: '2026-07-11T00:00:00Z',
+  });
+  api.list.mockImplementation(() => Promise.resolve([...stored.keys()].map(descriptor)));
+  api.read.mockImplementation((name) => {
+    const text = stored.get(name);
+    return text === undefined
+      ? Promise.reject(new ProgramApiError({ message: 'Fehlt.', reason: 'not_found', status: 404 }))
+      : Promise.resolve(text);
+  });
+  api.upload.mockImplementation((name, text) => {
+    stored.set(name, text);
+    return Promise.resolve(descriptor(name));
+  });
 });
 afterEach(cleanup);
 
@@ -25,6 +47,15 @@ function view(status: StatusData) {
     />
   );
 }
+
+async function edit(text: string) {
+  fireEvent.click(await screen.findByRole('button', { name: de.program.edit }));
+  fireEvent.change(screen.getByRole('textbox', { name: de.program.code }), {
+    target: { value: text },
+  });
+}
+
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
 /** Text der hervorgehobenen Zeile. */
 function activeLine(): string | null {
@@ -77,6 +108,97 @@ describe('ProgramView', () => {
 
     rendered.rerender(view(withProgram({ state: 'active', line: 2, source: 'changed' })));
     expect(activeLine()).toBeNull();
+  });
+
+  it('SAFETY: liest neu, sobald etwas anderes geladen ist', async () => {
+    // Hervorgehoben war „G1 X90 (Tiefe 5)“, gefahren wurde Tiefe 25.
+    const rendered = render(view(withProgram({ state: 'loaded', checksum: 'a' })));
+    await screen.findByText('G999');
+    stored.set('part.ngc', 'G21\nG1 Z-25\nM2');
+
+    rendered.rerender(view(withProgram({ state: 'active', line: 2, checksum: 'b' })));
+
+    await waitFor(() => expect(activeLine()).toBe('G1 Z-25'));
+  });
+
+  it('zeigt nach einem Upload unter demselben Namen den neuen Text', async () => {
+    render(view(withProgram()));
+    await screen.findByText('G999');
+
+    const file = new File(['G0 X42\nM2'], 'part.ngc', { type: 'text/plain' });
+    fireEvent.change(screen.getByLabelText(de.program.upload), {
+      target: { files: { item: () => file } },
+    });
+
+    expect(await screen.findByText('X42')).toBeInTheDocument();
+  });
+
+  it('zeigt keinen alten Text, wenn sich der neue nicht lesen lässt', async () => {
+    const rendered = render(view(withProgram({ checksum: 'a' })));
+    await screen.findByText('G999');
+    stored.clear();
+
+    rendered.rerender(view(withProgram({ checksum: 'b' })));
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('G999')).not.toBeInTheDocument();
+  });
+
+  it('überschreibt keine fremde Änderung ohne Rückfrage', async () => {
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    stored.set('part.ngc', 'G21\n(vom zweiten Gerät)\nM2');
+
+    press(de.program.save);
+    expect(
+      await screen.findByText(interpolate(de.program.changedMeanwhile, { name: 'part.ngc' })),
+    ).toBeInTheDocument();
+    expect(api.upload).not.toHaveBeenCalled();
+    press(de.setup.cancel);
+    expect(screen.getByRole('textbox', { name: de.program.code })).toHaveValue('G21\nM2');
+
+    press(de.program.save);
+    fireEvent.click(await screen.findByRole('button', { name: de.program.overwriteConfirm }));
+    await waitFor(() => expect(stored.get('part.ngc')).toBe('G21\nM2'));
+  });
+
+  it('ersetzt unter einem anderen Namen nichts ohne Rückfrage', async () => {
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    const name = screen.getByRole('textbox', { name: de.program.saveName });
+
+    fireEvent.change(name, { target: { value: 'other.ngc' } });
+    press(de.program.saveAs);
+    expect(
+      await screen.findByText(interpolate(de.program.nameTaken, { name: 'other.ngc' })),
+    ).toBeInTheDocument();
+    expect(api.upload).not.toHaveBeenCalled();
+    press(de.setup.cancel);
+
+    fireEvent.change(name, { target: { value: 'new.ngc' } });
+    press(de.program.saveAs);
+    await waitFor(() => expect(stored.get('new.ngc')).toBe('G21\nM2'));
+  });
+
+  it('speichert einen Entwurf nie in ein anderes Programm', async () => {
+    // Ein Tippen in die Liste genügte, und der Entwurf stand danach in other.ngc.
+    const rendered = render(view(withProgram()));
+    await edit('G21\nM2');
+
+    expect(screen.getByRole('button', { name: 'other.ngc' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: de.program.load })).toBeDisabled();
+    expect(screen.getByText(de.program.finishEditing)).toBeInTheDocument();
+    // Auch nicht, wenn inzwischen ein anderes Gerät eines lädt.
+    rendered.rerender(view(withProgram({ name: 'other.ngc', checksum: 'b' })));
+    expect(screen.getByRole('button', { name: 'part.ngc' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    press(de.program.save);
+
+    await waitFor(() => expect(stored.get('part.ngc')).toBe('G21\nM2'));
+    expect(stored.get('other.ngc')).toBe('G0 X99\nM2');
+    expect(screen.getByRole('button', { name: 'other.ngc' })).toBeEnabled();
   });
 
   it('zeigt von einem gelöschten Original die geladene Fassung', async () => {

@@ -8,9 +8,13 @@ interface EventPanelProps {
   onDismissCommandError: () => void;
 }
 
-/** Warum LinuxCNC etwas nicht ausgeführt hat, weiß nur der Service. Alles andere steht hier. */
+/**
+ * Warum LinuxCNC etwas nicht ausgeführt hat und welches Programm fehlt, weiß nur der Service. Alles
+ * andere steht hier.
+ */
 function rejectionText({ reason, message }: RejectedCommandResponse): string {
-  return reason === 'not_executed' && message ? message : commandReasonText(reason);
+  const namesTheCause = reason === 'not_executed' || reason === 'not_found';
+  return namesTheCause && message ? message : commandReasonText(reason);
 }
 
 /** Zeigt vom Service gelieferte Ereignisse und übersetzte Kommandoablehnungen. */

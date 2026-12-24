@@ -346,6 +346,9 @@ export const de = {
     missingTool: 'T{tool} (nicht in der Tabelle)',
     noTools: 'ohne Werkzeugnummer',
     duration: 'Dauer',
+    nothingMoves: 'Das Programm bewegt nichts.',
+    unclear:
+      'Die Verbindung zur Maschine ist abgebrochen. Vielleicht läuft das Programm schon. Anhalten geht jetzt nur mit Not-Aus.',
   },
   tools: {
     title: 'Werkzeuge',
@@ -473,6 +476,12 @@ export const de = {
     editingLoaded:
       'Dieses Programm ist geladen. Änderungen gelten erst, wenn es neu geladen ist, auch während es läuft.',
     showsLoaded: 'Zu sehen ist die geladene Fassung. Speichern legt das Programm wieder an.',
+    finishEditing: 'Zum Auswählen oder Laden den Entwurf erst speichern oder verwerfen.',
+    overwriteTitle: 'Programm überschreiben',
+    overwriteConfirm: 'Überschreiben',
+    changedMeanwhile:
+      '„{name}“ wurde geändert, seit das Bearbeiten begann. Beim Überschreiben gehen diese Änderungen verloren.',
+    nameTaken: '„{name}“ gibt es schon. Beim Überschreiben geht es verloren.',
     saveName: 'Dateiname',
     search: 'Suchen',
     replace: 'Ersetzen durch',

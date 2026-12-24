@@ -190,6 +190,50 @@ describe('StartDialog', () => {
     expect(screen.getByRole('button', { name: de.start.checkAgain })).toBeEnabled();
   });
 
+  it('SAFETY: gibt nach einem Abbruch der Verbindung nicht vor, dass nichts läuft', async () => {
+    // Das Kommando kam noch an, die Achsen fuhren, und hier stand nur „unterbrochen“.
+    answer({});
+    render(dialog());
+    await screen.findByText(de.start.nothingFound);
+    sendCommand.mockRejectedValueOnce(new Error('gone'));
+
+    fireEvent.click(startButton());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(de.start.unclear);
+    expect(startButton()).toBeDisabled();
+  });
+
+  it('nennt das geprüfte Programm, auch wenn ein anderes Gerät inzwischen eines lädt', async () => {
+    answer({ program: 'part.ngc' });
+    const rendered = render(dialog());
+    await screen.findByText(de.start.nothingFound);
+
+    rendered.rerender(dialog({ name: 'other.ngc' }));
+
+    const title = interpolate(de.start.titleOf, { program: 'part.ngc' });
+    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+  });
+
+  it('sagt, wenn ein Programm gar nichts bewegt', async () => {
+    answer({ estimated_seconds: 0 });
+    render(dialog());
+
+    expect(await screen.findByText(de.start.nothingMoves)).toBeInTheDocument();
+  });
+
+  it('schließt sich mit Escape, außer während des Starts', async () => {
+    answer({});
+    render(dialog());
+    await screen.findByText(de.start.nothingFound);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    sendCommand.mockReturnValueOnce(new Promise(() => undefined));
+    fireEvent.click(startButton());
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('sendet den Start auch bei schnellem Doppelklick nur einmal', async () => {
     answer({});
     render(dialog());

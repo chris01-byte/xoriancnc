@@ -32,6 +32,9 @@ export function ExecuteView({
 }: ExecuteViewProps) {
   const program = status?.program ?? null;
   const [starting, setStarting] = useState(false);
+  // SAFETY: Läuft das Programm, muss „Stopp“ zu sehen sein. Gestartet haben kann es auch ein anderes
+  // Gerät oder ein Kommando, dessen Antwort mit der Verbindung verloren ging.
+  if (starting && program?.state === 'active') setStarting(false);
   const preview = useLoadedPreview(api, status);
   const sendWithoutWaiting = useCallback(
     (action: Parameters<CommandSender>[0], params: Parameters<CommandSender>[1]) => {
@@ -42,31 +45,9 @@ export function ExecuteView({
 
   return (
     <section aria-label={de.execute.title} className="execute-view">
-      <div className="section-heading">
-        <h1>{de.execute.title}</h1>
-        <ProgramFacts program={program} />
-      </div>
-      <SourceNotice
-        canLoad={availability.load && !readOnly}
-        program={program}
-        sendCommand={sendCommand}
-      />
-
-      <section aria-label={de.execute.preview} className="execute-preview">
-        <div className="execute-preview__heading">
-          <h2>{de.execute.preview}</h2>
-          <PreviewLegend />
-        </div>
-        {preview.loading ? <p className="view-status">{de.execute.previewLoading}</p> : null}
-        {preview.error !== null ? <PreviewError error={preview.error} /> : null}
-        {preview.data !== null ? (
-          <PreviewCanvas pathIndex={program?.path_index ?? null} preview={preview.data} />
-        ) : null}
-        {!preview.loading && preview.error === null && preview.data === null ? (
-          <p className="view-status">{de.execute.previewUnavailable}</p>
-        ) : null}
-      </section>
-
+      <h1>{de.execute.title}</h1>
+      {/* SAFETY: Über „Stopp“ steht nichts, was erscheint, verschwindet oder seine Größe ändert. Sonst
+          läge der Knopf beim Zudrücken woanders, und das ausgerechnet beim Start. */}
       {readOnly ? (
         <p className="view-status">{de.access.observerHint}</p>
       ) : (
@@ -118,6 +99,28 @@ export function ExecuteView({
           ) : null}
         </section>
       )}
+      <SourceNotice
+        canLoad={availability.load && !readOnly}
+        program={program}
+        sendCommand={sendCommand}
+      />
+      <ProgramFacts program={program} />
+
+      <section aria-label={de.execute.preview} className="execute-preview">
+        <div className="execute-preview__heading">
+          <h2>{de.execute.preview}</h2>
+          <PreviewLegend />
+        </div>
+        {preview.loading ? <p className="view-status">{de.execute.previewLoading}</p> : null}
+        {preview.error !== null ? <PreviewError error={preview.error} /> : null}
+        {preview.data !== null ? (
+          <PreviewCanvas pathIndex={program?.path_index ?? null} preview={preview.data} />
+        ) : null}
+        {!preview.loading && preview.error === null && preview.data === null ? (
+          <p className="view-status">{de.execute.previewUnavailable}</p>
+        ) : null}
+      </section>
+
       {!readOnly && starting ? (
         <StartDialog
           canStart={availability.start}
@@ -157,9 +160,12 @@ function ProgramFacts({ program }: { program: StatusData['program'] | null }) {
         <dt>{de.execute.progress}</dt>
         <dd>
           {percent === null ? de.common.unknown : `${percent} %`}
-          {percent === null ? null : (
-            <progress aria-label={de.execute.progress} max={1} value={progress ?? 0} />
-          )}
+          <progress
+            aria-label={de.execute.progress}
+            hidden={percent === null}
+            max={1}
+            value={progress ?? 0}
+          />
         </dd>
       </div>
     </dl>

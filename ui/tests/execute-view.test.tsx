@@ -113,7 +113,8 @@ describe('ExecuteView: Fortschritt', () => {
   it('zeigt einen unbekannten Fortschritt nicht als 0 %', () => {
     render(view(withProgram({ state: 'active', progress: null })));
 
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    // Sein Platz bleibt frei, sonst rückte beim Start alles darunter nach unten.
+    expect(screen.getByLabelText(de.execute.progress)).not.toBeVisible();
     expect(screen.queryByText('0 %')).not.toBeInTheDocument();
   });
 });
@@ -157,6 +158,45 @@ describe('ExecuteView: Bedienung', () => {
     expect(sendCommand.mock.calls).toEqual([['program.check', {}]]);
   });
 
+  it('SAFETY: verdeckt „Stopp“ nicht mehr, sobald ein Programm läuft', async () => {
+    // Gestartet hat es ein anderes Gerät, oder die Antwort ging mit der Verbindung verloren.
+    const rendered = render(view(withProgram()));
+    fireEvent.click(screen.getByRole('button', { name: de.execute.start }));
+    await waitFor(() => expect(sendCommand).toHaveBeenCalled());
+
+    rendered.rerender(view(withProgram({ state: 'active' }, { activity: 'program' })));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Und nach dem Lauf geht der alte Dialog nicht wieder auf.
+    rendered.rerender(view(withProgram({ state: 'finished' })));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: hat über „Stopp“ nichts, was erscheinen oder verschwinden kann', async () => {
+    const above = () => {
+      const stop = screen.getByRole('button', { name: de.execute.stop });
+      const parts = Array.from(stop.closest('.execute-view')!.querySelectorAll('*'));
+      return parts
+        .slice(0, parts.indexOf(stop))
+        .filter((part) => part.children.length === 0)
+        .map((part) => part.textContent);
+    };
+    const rendered = render(view(withProgram()));
+    const before = above();
+    expect(before[0]).toBe(de.execute.title);
+
+    // Beim Start lud die Vorschau neu, der Fortschritt erschien, und der Knopf sprang 87 Pixel weit.
+    api.loadedPreview.mockRejectedValue(new ProgramApiError(previewFault));
+    rendered.rerender(
+      view(
+        withProgram({ state: 'active', progress: 0, source: 'changed' }, { preview_revision: 9 }),
+      ),
+    );
+    expect(await screen.findByText(de.execute.previewError)).toBeInTheDocument();
+
+    expect(above()).toEqual(before);
+  });
+
   it('stoppt sofort und ohne Rückfrage', () => {
     render(view(withProgram({ state: 'active' }, { activity: 'program' })));
     fireEvent.click(screen.getByRole('button', { name: de.execute.stop }));
@@ -173,6 +213,8 @@ describe('ExecuteView: Bedienung', () => {
     expect(screen.getByRole('button', { name: de.source.reload })).toBeDisabled();
   });
 });
+
+const previewFault = { message: 'Probe', reason: 'internal_error', status: 500 };
 
 function tool(number: number): StatusData['tool'] {
   return { number, length_offset_active: true, length_offset_mm: 50 };
