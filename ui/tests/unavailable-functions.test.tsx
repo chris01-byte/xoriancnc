@@ -133,6 +133,7 @@ const setupAvailability: SetupActionAvailability = {
   disable: true,
   home: true,
   jog: true,
+  step: true,
   jogStop: true,
   wcs: true,
   override: true,

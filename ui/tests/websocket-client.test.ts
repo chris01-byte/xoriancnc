@@ -71,7 +71,7 @@ describe('MachineWebSocketClient', () => {
     const firstSocket = sockets.sockets[0];
     firstSocket?.open();
     firstSocket?.receive(fullStatus());
-    firstSocket?.receive(statusDelta(2, { busy: true }));
+    firstSocket?.receive(statusDelta(2, { activity: 'moving' }));
 
     expect(firstSocket?.readyState).toBe(3);
     expect(store.getSnapshot().status).toBeNull();

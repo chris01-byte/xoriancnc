@@ -1,9 +1,9 @@
 import type { StatusData, StatusMessage, StatusPatch } from '../src/api/protocol';
 
 export const baseStatus: StatusData = {
+  activity: 'idle',
   machine_state: 'on',
   mode: 'manual',
-  busy: false,
   homed: { x: true, y: true, z: true },
   position: {
     machine: { x: 10, y: 20, z: -5 },
@@ -29,7 +29,6 @@ export const baseStatus: StatusData = {
     total_lines: null,
     progress: null,
     single_block: false,
-    dry_run: false,
     remaining_seconds: null,
     remaining_paused: false,
   },
@@ -82,12 +81,13 @@ export function acceptedResponse(id: string) {
   return { v: 1 as const, type: 'command.response' as const, id, status: 'accepted' as const };
 }
 
-export function rejectedResponse(id: string, reason: string) {
+export function rejectedResponse(id: string, reason: string, message?: string) {
   return {
     v: 1 as const,
     type: 'command.response' as const,
     id,
     status: 'rejected' as const,
     reason,
+    message,
   };
 }

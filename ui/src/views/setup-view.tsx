@@ -72,6 +72,7 @@ export function SetupView({ availability, events = [], sendCommand, status }: Se
   const dialogOpen = axisToZero !== null;
   useKeyboardJog({
     canJog: availability.jog,
+    canStep: availability.step,
     dialogOpen,
     increment,
     start,
@@ -158,7 +159,7 @@ export function SetupView({ availability, events = [], sendCommand, status }: Se
             </TouchButton>
           ))}
         </fieldset>
-        <JogButtonGrid disabled={!availability.jog} onJog={increment} />
+        <JogButtonGrid disabled={!availability.step} onJog={increment} />
       </section>
 
       <section aria-label={de.setup.continuousJog} className="setup-card">
@@ -315,6 +316,7 @@ function JogButton({ axis, direction, disabled, onJog, pointerHandlers }: JogBut
 
 interface KeyboardJogOptions {
   canJog: boolean;
+  canStep: boolean;
   dialogOpen: boolean;
   increment: (axis: Axis, direction: JogDirection) => void;
   start: (axis: Axis, direction: JogDirection, velocityMmMin: number) => void;
@@ -322,7 +324,14 @@ interface KeyboardJogOptions {
 }
 
 /** Bindet die dokumentierten Pfeil- und Bildtasten an dieselben Jog-Pfade wie die Buttons. */
-function useKeyboardJog({ canJog, dialogOpen, increment, start, stop }: KeyboardJogOptions): void {
+function useKeyboardJog({
+  canJog,
+  canStep,
+  dialogOpen,
+  increment,
+  start,
+  stop,
+}: KeyboardJogOptions): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const binding = keyBindings[event.key];
@@ -330,14 +339,14 @@ function useKeyboardJog({ canJog, dialogOpen, increment, start, stop }: Keyboard
         return;
       }
       event.preventDefault();
-      if (!canJog || event.repeat) {
+      if (event.repeat) {
         return;
       }
       if (event.shiftKey) {
-        increment(binding.axis, binding.direction);
-        return;
+        if (canStep) increment(binding.axis, binding.direction);
+      } else if (canJog) {
+        start(binding.axis, binding.direction, jogVelocityMmMin);
       }
-      start(binding.axis, binding.direction, jogVelocityMmMin);
     };
     const onKeyUp = (event: KeyboardEvent) => {
       const binding = keyBindings[event.key];
@@ -358,7 +367,7 @@ function useKeyboardJog({ canJog, dialogOpen, increment, start, stop }: Keyboard
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [canJog, dialogOpen, increment, start, stop]);
+  }, [canJog, canStep, dialogOpen, increment, start, stop]);
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {

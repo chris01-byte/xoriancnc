@@ -334,8 +334,7 @@ function probePrerequisite(
   if (kind === 'tool_length' && tool < 1) return de.probe.unknownResult;
   if (status.machine_state !== 'on') return de.probe.notEnabled;
   if (!status.homed.x || !status.homed.y || !status.homed.z) return de.probe.notHomed;
-  if (status.mode !== 'manual' && status.mode !== 'mdi') return de.probe.wrongMode;
-  if (status.busy) return de.probe.busy;
+  if (status.activity !== 'idle') return de.probe.busy;
   return null;
 }
 

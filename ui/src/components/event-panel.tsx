@@ -1,3 +1,4 @@
+import type { RejectedCommandResponse } from '../api/protocol';
 import { commandReasonText, de, eventNameText } from '../i18n/de';
 import type { MachineStoreState } from '../state/machine-store';
 import { TouchButton } from './touch-button';
@@ -5,6 +6,11 @@ import { TouchButton } from './touch-button';
 interface EventPanelProps {
   state: MachineStoreState;
   onDismissCommandError: () => void;
+}
+
+/** Warum LinuxCNC etwas nicht ausgeführt hat, weiß nur der Service. Alles andere steht hier. */
+function rejectionText({ reason, message }: RejectedCommandResponse): string {
+  return reason === 'not_executed' && message ? message : commandReasonText(reason);
 }
 
 /** Zeigt vom Service gelieferte Ereignisse und übersetzte Kommandoablehnungen. */
@@ -17,7 +23,7 @@ export function EventPanel({ state, onDismissCommandError }: EventPanelProps) {
       {commandError ? (
         <div className="event-panel__rejection" role="alert">
           <strong>{de.event.commandRejected}</strong>
-          <p>{commandReasonText(commandError.reason)}</p>
+          <p>{rejectionText(commandError)}</p>
           <TouchButton aria-label={de.event.dismiss} onClick={onDismissCommandError}>
             {de.event.dismiss}
           </TouchButton>

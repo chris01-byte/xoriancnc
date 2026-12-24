@@ -35,7 +35,7 @@ describe('MachineStore', () => {
     store.markSocketOpen();
     store.receiveStatus(fullStatus());
 
-    const result = store.receiveStatus(statusDelta(2, { busy: true }));
+    const result = store.receiveStatus(statusDelta(2, { activity: 'moving' }));
 
     expect(result).toBe('reconnect');
     expect(store.getSnapshot()).toMatchObject({

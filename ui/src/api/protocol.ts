@@ -4,14 +4,41 @@
  */
 
 export const axes = ['x', 'y', 'z'] as const;
-export const wcsValues = ['g54', 'g55', 'g56', 'g57', 'g58', 'g59'] as const;
+export const wcsValues = [
+  'g54',
+  'g55',
+  'g56',
+  'g57',
+  'g58',
+  'g59',
+  'g59.1',
+  'g59.2',
+  'g59.3',
+] as const;
+/** Was die Maschine gerade tut. Immer genau ein Wert, siehe docs/service/zustandsmaschine.md. */
+export const activities = [
+  'starting',
+  'failed',
+  'estop',
+  'off',
+  'tool_change',
+  'homing',
+  'jogging',
+  'program_paused',
+  'program',
+  'moving',
+  'idle',
+] as const;
+/** Das geladene Programm und was aus seinem letzten Lauf geworden ist. */
+export const programStates = ['none', 'loaded', 'active', 'finished', 'aborted', 'failed'] as const;
 export const toolTypes = ['end_mill', 'drill', 'face_mill', 'other'] as const;
 
 export type Axis = (typeof axes)[number];
 export type Wcs = (typeof wcsValues)[number];
 export type MachinePowerState = 'estop' | 'off' | 'on';
 export type MachineMode = 'manual' | 'auto' | 'mdi';
-export type ProgramState = 'none' | 'loaded' | 'running' | 'paused' | 'tool_change';
+export type Activity = (typeof activities)[number];
+export type ProgramState = (typeof programStates)[number];
 export type DroMode = 'machine' | 'work' | 'dtg';
 export type ToolType = (typeof toolTypes)[number];
 export type LinkState = 'connected' | 'disconnected' | 'error' | 'sim' | 'not_configured';
@@ -80,9 +107,9 @@ export interface Position {
 }
 
 export interface StatusData {
+  activity: Activity;
   machine_state: MachinePowerState;
   mode: MachineMode;
-  busy: boolean;
   homed: Record<Axis, boolean>;
   position: {
     machine: Position;
@@ -119,7 +146,6 @@ export interface StatusData {
     total_lines: number | null;
     progress: number | null;
     single_block: boolean;
-    dry_run: boolean;
     remaining_seconds: number | null;
     remaining_paused: boolean;
   };
@@ -181,6 +207,7 @@ export type CommandAction =
   | 'control.restart'
   | 'axis.home'
   | 'jog.start'
+  | 'jog.renew'
   | 'jog.stop'
   | 'jog.increment'
   | 'wcs.set_active'
@@ -387,6 +414,10 @@ function parseAccessResponse(document: Record<string, unknown>): AccessResponse 
 
 function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null {
   const patch: StatusPatch = {};
+  if ('activity' in document) {
+    if (!isOneOf(document.activity, activities)) return null;
+    patch.activity = document.activity;
+  }
   if ('machine_state' in document) {
     if (!isOneOf(document.machine_state, ['estop', 'off', 'on'])) return null;
     patch.machine_state = document.machine_state;
@@ -394,10 +425,6 @@ function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null
   if ('mode' in document) {
     if (!isOneOf(document.mode, ['manual', 'auto', 'mdi'])) return null;
     patch.mode = document.mode;
-  }
-  if ('busy' in document) {
-    if (typeof document.busy !== 'boolean') return null;
-    patch.busy = document.busy;
   }
   if ('homed' in document) {
     if (!isHomedFlags(document.homed)) return null;
@@ -476,9 +503,9 @@ function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null
 
 function isStatusData(value: StatusPatch): value is StatusData {
   return (
+    value.activity !== undefined &&
     value.machine_state !== undefined &&
     value.mode !== undefined &&
-    value.busy !== undefined &&
     value.homed !== undefined &&
     value.position !== undefined &&
     value.active_wcs !== undefined &&
@@ -550,7 +577,7 @@ function isSpindle(value: unknown): value is StatusData['spindle'] {
 function isProgram(value: unknown): value is StatusData['program'] {
   return (
     isRecord(value) &&
-    isOneOf(value.state, ['none', 'loaded', 'running', 'paused', 'tool_change']) &&
+    isOneOf(value.state, programStates) &&
     (value.name === null || typeof value.name === 'string') &&
     (value.line === null || (Number.isInteger(value.line) && (value.line as number) >= 1)) &&
     (value.total_lines === null ||
@@ -560,7 +587,6 @@ function isProgram(value: unknown): value is StatusData['program'] {
         (value.progress as number) >= 0 &&
         (value.progress as number) <= 1)) &&
     typeof value.single_block === 'boolean' &&
-    typeof value.dry_run === 'boolean' &&
     (value.remaining_seconds === null ||
       (isNumber(value.remaining_seconds) && value.remaining_seconds >= 0)) &&
     typeof value.remaining_paused === 'boolean'

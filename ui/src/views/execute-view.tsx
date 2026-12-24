@@ -36,6 +36,7 @@ export function ExecuteView({
   // Eine frühere Auswahl gilt nicht mehr, sobald der Service den Probelauf sperrt.
   const dryRun = dryRunSelected && !dryRunLocked;
   const preview = useProgramPreview(api, status, dryRun);
+  const endedEarly = program?.state === 'aborted' || program?.state === 'failed';
   const sendWithoutWaiting = useCallback(
     (action: Parameters<CommandSender>[0], params: Parameters<CommandSender>[1]) => {
       void sendCommand(action, params).catch(() => undefined);
@@ -142,7 +143,9 @@ export function ExecuteView({
           text={
             confirming === 'dry_run'
               ? de.execute.dryRunConfirmationText
-              : de.execute.startConfirmationText
+              : endedEarly
+                ? de.execute.startAgainText
+                : de.execute.startConfirmationText
           }
           title={
             confirming === 'dry_run'
@@ -163,6 +166,10 @@ function ProgramFacts({ program }: { program: StatusData['program'] | null }) {
       <div>
         <dt>{de.execute.program}</dt>
         <dd>{program?.name ?? de.execute.noProgram}</dd>
+      </div>
+      <div>
+        <dt>{de.execute.state}</dt>
+        <dd>{program === null ? de.common.unknown : de.programState[program.state]}</dd>
       </div>
       <div>
         <dt>{de.execute.remaining}</dt>
@@ -232,7 +239,7 @@ function formatLine(line: number | null, totalLines: number | null): string {
 function useProgramPreview(
   api: ProgramApi,
   status: StatusData | null,
-  requestedDryRun: boolean,
+  dryRun: boolean,
 ): {
   data: ProgramPreview | null;
   error: ProgramApiError | null;
@@ -248,7 +255,6 @@ function useProgramPreview(
   const activeWcs = status?.active_wcs ?? null;
   const tool = status?.tool.number ?? null;
   const lengthOffsetMm = status?.tool.length_offset_mm ?? null;
-  const dryRun = requestedDryRun || status?.program.dry_run === true;
   const key = `${programName ?? ''}:${revision ?? ''}:${activeWcs ?? ''}:${tool ?? ''}:${String(lengthOffsetMm)}:${String(dryRun)}`;
 
   useEffect(() => {

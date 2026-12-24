@@ -47,7 +47,7 @@ describe('Steuerung nicht bereit', () => {
     // Die Platzhalter des Service sehen aus wie echte Werte. Keiner davon darf erscheinen.
     expect(dro()).toEqual([de.common.unknown, de.common.unknown, de.common.unknown]);
     expect(screen.queryByText(de.machineState.off)).not.toBeInTheDocument();
-    expect(screen.queryByText(de.status.idle)).not.toBeInTheDocument();
+    expect(screen.queryByText(de.activity.idle)).not.toBeInTheDocument();
     expect(screen.queryByText(/\d %/)).not.toBeInTheDocument();
   });
 

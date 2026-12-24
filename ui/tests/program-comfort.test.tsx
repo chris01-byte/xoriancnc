@@ -2,12 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ProgramApiError } from '../src/api/program-api';
-import { StatusBar } from '../src/components/status-bar';
 import { ExecuteView } from '../src/views/execute-view';
 import { ProgramView } from '../src/views/program-view';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
-import type { MachineStoreState } from '../src/state/machine-store';
 import { baseStatus } from './fixtures';
 
 vi.mock('../src/viz/preview-canvas', () => ({
@@ -47,26 +45,35 @@ describe('program comfort', () => {
     expect(screen.getByLabelText(de.execute.dryRun)).not.toBeChecked();
   });
 
-  it('marks a server-declared dry run unmissably in the status bar', () => {
-    render(
-      <StatusBar
-        availability={{
-          connected: true,
-          enable: true,
-          disable: true,
-          home: true,
-          jog: true,
-          jogStop: true,
-          wcs: true,
-          override: true,
-        }}
-        onOverride={vi.fn().mockResolvedValue(accepted())}
-        state={storeState({ ...baseStatus, program: { ...baseStatus.program, dry_run: true } })}
-      />,
-    );
+  it.each(['loaded', 'finished', 'aborted', 'failed'] as const)(
+    'names the last outcome and warns before a new start after %s',
+    (state) => {
+      const endedEarly = state === 'aborted' || state === 'failed';
+      render(
+        <ExecuteView
+          api={api()}
+          availability={{
+            connected: true,
+            load: true,
+            start: true,
+            pause: false,
+            resume: false,
+            stop: true,
+            singleBlock: true,
+            mdi: true,
+          }}
+          sendCommand={vi.fn<CommandSender>().mockImplementation(accepted)}
+          status={{ ...baseStatus, program: { ...baseStatus.program, state, name: 'part.ngc' } }}
+        />,
+      );
 
-    expect(screen.getByText(de.status.dryRun)).toBeInTheDocument();
-  });
+      expect(screen.getByText(de.programState[state])).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: de.execute.start }));
+      expect(
+        screen.getByText(endedEarly ? de.execute.startAgainText : de.execute.startConfirmationText),
+      ).toBeInTheDocument();
+    },
+  );
 
   it('shows observers the preview without machine controls', () => {
     const executeView = render(
@@ -184,10 +191,6 @@ function accepted() {
     id: 'm11',
     status: 'accepted' as const,
   });
-}
-
-function storeState(status: typeof baseStatus): MachineStoreState {
-  return { connection: 'online', status, lastSeq: 0, events: [], commandError: null };
 }
 
 function api() {

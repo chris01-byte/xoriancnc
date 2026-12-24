@@ -30,13 +30,14 @@ export function StatusBar({ availability, state, onOverride, readOnly = false }:
           {de.connection.lostHint}
         </p>
       ) : null}
-      {status?.program.dry_run ? (
-        <strong className="status-bar__dry-run">{de.status.dryRun}</strong>
-      ) : null}
       {role === 'observer' ? (
         <strong className="status-bar__observer">{de.access.observer}</strong>
       ) : null}
       <div className="status-bar__facts">
+        <StatusFact
+          label={de.status.activity}
+          value={status ? de.activity[status.activity] : de.common.unknown}
+        />
         <StatusFact
           label={de.status.machine}
           value={status ? de.machineState[status.machine_state] : de.common.unknown}
@@ -60,10 +61,6 @@ export function StatusBar({ availability, state, onOverride, readOnly = false }:
               ? `${status.tool.length_offset_mm.toLocaleString('de-DE')} mm`
               : de.common.unknown
           }
-        />
-        <StatusFact
-          label={de.status.busy}
-          value={status ? (status.busy ? de.status.busy : de.status.idle) : de.common.unknown}
         />
         <StatusFact
           label={de.status.spindle}

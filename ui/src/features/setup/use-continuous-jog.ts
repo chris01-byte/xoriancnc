@@ -10,10 +10,6 @@ export type CommandSender = (
   params: CommandParams,
 ) => Promise<CommandResponse>;
 
-interface ActiveJog {
-  timer: ReturnType<typeof setInterval> | null;
-}
-
 export interface JogPointerHandlers {
   onLostPointerCapture: PointerEventHandler<HTMLButtonElement>;
   onPointerCancel: PointerEventHandler<HTMLButtonElement>;
@@ -33,37 +29,45 @@ export interface ContinuousJogController {
   stop: (axis: Axis) => void;
 }
 
+// Die Frist im Maschinenprozess beträgt 0,5 s. Zwei Erneuerungen dürfen also ausbleiben.
+const renewalIntervalMs = 150;
+
 /**
- * Ergänzt die Service-Totmann-Sicherung um einen lokalen Halte- und Stop-Pfad.
- * Ein aktiver Jog wird in kurzen Abständen erneuert, aber nie nach einem
- * Verbindungswechsel automatisch wieder aufgenommen.
+ * Bedienseite des Totmanns: Solange der Knopf gehalten wird, erneuert die Oberfläche den Jog.
+ * Schweigt sie, hält der Maschinenprozess die Achse an. Danach fährt nichts weiter, bis jemand
+ * neu drückt.
  */
-export function useContinuousJog(
-  sendCommand: CommandSender,
-  renewalIntervalMs = 250,
-): ContinuousJogController {
-  const activeJogs = useRef(new Map<Axis, ActiveJog>());
+export function useContinuousJog(sendCommand: CommandSender): ContinuousJogController {
+  const activeJogs = useRef(new Map<Axis, ReturnType<typeof setInterval>>());
   const [activeAxes, setActiveAxes] = useState<ReadonlySet<Axis>>(() => new Set());
 
   const publishActiveAxes = useCallback(() => {
     setActiveAxes(new Set(activeJogs.current.keys()));
   }, []);
 
-  const stop = useCallback(
-    (axis: Axis) => {
-      const activeJog = activeJogs.current.get(axis);
-      if (activeJog === undefined) {
-        return;
+  /** Beende die Erneuerung. Meldet, ob die Achse bis eben gejoggt hat. */
+  const release = useCallback(
+    (axis: Axis): boolean => {
+      const timer = activeJogs.current.get(axis);
+      if (timer === undefined) {
+        return false;
       }
       activeJogs.current.delete(axis);
-      if (activeJog.timer !== null) {
-        clearInterval(activeJog.timer);
-      }
+      clearInterval(timer);
       publishActiveAxes();
-      // SAFETY: Clear renewal before the stop command so no later tick can prolong this jog.
-      void sendCommand('jog.stop', { axis }).catch(() => undefined);
+      return true;
     },
-    [publishActiveAxes, sendCommand],
+    [publishActiveAxes],
+  );
+
+  const stop = useCallback(
+    (axis: Axis) => {
+      // SAFETY: Clear renewal before the stop command so no later tick can prolong this jog.
+      if (release(axis)) {
+        void sendCommand('jog.stop', { axis }).catch(() => undefined);
+      }
+    },
+    [release, sendCommand],
   );
 
   const start = useCallback(
@@ -72,26 +76,27 @@ export function useContinuousJog(
         return;
       }
 
-      const params = { axis, direction, velocity_mm_min: velocityMmMin };
-      activeJogs.current.set(axis, { timer: null });
-      publishActiveAxes();
-
-      const renew = () => {
-        void sendCommand('jog.start', params)
+      const send = (action: 'jog.start' | 'jog.renew', params: CommandParams) => {
+        void sendCommand(action, params)
           .then((response) => {
-            if (response.status === 'rejected') {
+            if (response.status !== 'rejected') {
+              return;
+            }
+            if (response.reason === 'jog_ended') {
+              // Die Achse steht schon. SAFETY: Only a new press may start her again.
+              release(axis);
+            } else {
               stop(axis);
             }
           })
           .catch(() => stop(axis));
       };
-      renew();
-      const activeJog = activeJogs.current.get(axis);
-      if (activeJog !== undefined) {
-        activeJog.timer = setInterval(renew, renewalIntervalMs);
-      }
+      const timer = setInterval(() => send('jog.renew', { axis }), renewalIntervalMs);
+      activeJogs.current.set(axis, timer);
+      publishActiveAxes();
+      send('jog.start', { axis, direction, velocity_mm_min: velocityMmMin });
     },
-    [publishActiveAxes, renewalIntervalMs, sendCommand, stop],
+    [publishActiveAxes, release, sendCommand, stop],
   );
 
   const stopAll = useCallback(() => {

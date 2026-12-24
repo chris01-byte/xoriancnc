@@ -1,18 +1,22 @@
+import { useCallback, useRef } from 'react';
+
 import type { CommandResponse, StatusData } from '../api/protocol';
 import { de } from '../i18n/de';
 
 type OverrideTarget = keyof StatusData['overrides'];
+type OverrideSender = (target: OverrideTarget, value: number) => Promise<CommandResponse>;
 
 interface OverrideControlsProps {
   disabled: boolean;
   overrides: StatusData['overrides'] | null;
-  onSet: (target: OverrideTarget, value: number) => Promise<CommandResponse>;
+  onSet: OverrideSender;
 }
 
 const overrideTargets: readonly OverrideTarget[] = ['feed', 'rapid', 'spindle'];
 
 /** Rendert die vom Service gemeldeten Overrides und sendet nur Bedienabsichten. */
 export function OverrideControls({ disabled, overrides, onSet }: OverrideControlsProps) {
+  const setLatest = useLatestValue(onSet);
   return (
     <section aria-label={de.status.overrides} className="override-controls">
       <h2>{de.status.overrides}</h2>
@@ -29,10 +33,7 @@ export function OverrideControls({ disabled, overrides, onSet }: OverrideControl
                 disabled={disabled}
                 max={maximum}
                 min="0"
-                onChange={(event) => {
-                  const nextValue = Number(event.currentTarget.value);
-                  void onSet(target, nextValue).catch(() => undefined);
-                }}
+                onChange={(event) => setLatest(target, Number(event.currentTarget.value))}
                 step="1"
                 type="range"
                 value={value}
@@ -42,5 +43,36 @@ export function OverrideControls({ disabled, overrides, onSet }: OverrideControl
         })}
       </div>
     </section>
+  );
+}
+
+/**
+ * Ein gezogener Regler liefert Dutzende Werte je Sekunde, LinuxCNC braucht für jeden 20 ms. Je
+ * Regler ist deshalb höchstens ein Kommando unterwegs. Danach folgt der Wert, bei dem er dann steht.
+ */
+function useLatestValue(onSet: OverrideSender): (target: OverrideTarget, value: number) => void {
+  const underway = useRef(new Map<OverrideTarget, number | null>());
+  return useCallback(
+    (target, value) => {
+      const send = async (next: number) => {
+        underway.current.set(target, null);
+        try {
+          await onSet(target, next);
+        } catch {
+          // Eine unterbrochene Verbindung zeigt schon die Statusleiste.
+        }
+        const later = underway.current.get(target) ?? null;
+        underway.current.delete(target);
+        if (later !== null) {
+          await send(later);
+        }
+      };
+      if (underway.current.has(target)) {
+        underway.current.set(target, value);
+      } else {
+        void send(value);
+      }
+    },
+    [onSet],
   );
 }

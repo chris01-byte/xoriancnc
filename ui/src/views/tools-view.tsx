@@ -7,7 +7,7 @@ import { ProbeDialog } from '../components/probe-dialog';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { commandReasonText, de, interpolate } from '../i18n/de';
-import { isFunctionUnavailable } from '../state/action-availability';
+import { isAllowed, isFunctionUnavailable } from '../state/action-availability';
 
 interface ToolsViewProps {
   events: readonly ApiEvent[];
@@ -96,7 +96,7 @@ export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
   }, [deleting, sendCommand, table]);
 
   const activeTool = status?.tool.number ?? 0;
-  const updateAllowed = status !== null && !status.busy;
+  const updateAllowed = isAllowed(status, 'tool.table.update');
   const toolsetterAvailable = status?.io.toolsetter_configured === true;
   const probeLocked = isFunctionUnavailable(status, 'probe');
   return (
