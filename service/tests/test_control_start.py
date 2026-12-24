@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from core.configuration import BUFFER_FILE_NAME
 from core.errors import SimulatorStartupError
 from core.simulator import linuxcnc_available
 from tests.hal.rig import Rig, kill_everything, leftovers
@@ -116,6 +117,21 @@ def test_offsets_survive_the_run_directory(repository_root: Path, tmp_path: Path
     with Rig(repository_root, tmp_path) as rig:
         assert rig.ini != first
         assert _g54_x(rig) == 12.5
+
+
+def test_only_the_room_for_messages_differs_from_linuxcnc(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Ändert eine neue Version ihre Puffer, muss unsere Fassung mitziehen."""
+    template = Path("/usr/share/linuxcnc/linuxcnc.nml").read_text(encoding="utf-8")
+    with Rig(repository_root, tmp_path) as rig:
+        ours = rig.ini.with_name(BUFFER_FILE_NAME).read_text(encoding="utf-8")
+
+    def lines(text: str) -> list[list[str]]:
+        words = [line.split() for line in text.splitlines() if line[:2] in {"B ", "P "}]
+        return sorted([*line[:4], *line[5:]] if line[1] == "emcError" else line for line in words)
+
+    assert lines(ours) == lines(template)
 
 
 def test_a_broken_configuration_shows_the_reason(repository_root: Path, tmp_path: Path) -> None:

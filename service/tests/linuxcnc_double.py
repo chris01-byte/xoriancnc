@@ -9,7 +9,8 @@ darauf baut:
   dem Programmende weiter.
 * Ein Fehler im Programm schaltet die Spindel nicht aus.
 * Ein Moduswechsel nach MDI oder Auto bricht ab. Der Abbruch eines Jogs bremst.
-* Holt niemand die Meldungen ab, nimmt es nach 25 davon kein Kommando mehr an.
+* Holt niemand die Meldungen ab, nimmt es kein Kommando mehr an, sobald der Puffer voll ist.
+  Hier ist er es schon nach 25, wie in der Vorgabe von LinuxCNC.
 
 Was die Nachbildung nicht kann, prüfen die Integrationstests am echten LinuxCNC.
 """

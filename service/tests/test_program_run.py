@@ -223,6 +223,34 @@ def test_hundreds_of_messages_do_not_end_the_control(rig: Rig) -> None:
     assert _ended(events) == ["finished"]
 
 
+def test_linuxcnc_never_waits_for_the_reader_of_its_messages(rig: Rig, observer: Observer) -> None:
+    """# SAFETY: Ein Kommando in diesem Augenblick wartete auf LinuxCNC und LinuxCNC auf den Leser.
+
+    Etwa bei jedem dreißigsten Start eines Programms mit vielen Meldungen fiel so die Steuerung aus.
+    Hier steht der Leser mit Absicht still, während sie kommen.
+    """
+    process = rig.pid(MACHINE_PROCESS)
+    rig.start_program(
+        "M8\nG4 P0.08\nM66 P0 L0\n" + "(DEBUG,Zeile)\n" * 1000 + "M3 S500\nG4 P0.5\nM2\n"
+    )
+    observer.wait_for(lambda sample: sample.pins[COOLANT], "Kühlung an")
+    os.kill(process, signal.SIGSTOP)
+    try:
+        # Nach 0,3 s ohne Lebenszeichen schaltete die Freigabekette ab.
+        until = time.monotonic() + 0.2
+        while time.monotonic() < until and not observer.samples()[-1].pins[SPINDLE_COMMAND]:
+            time.sleep(0.005)
+        went_on = observer.samples()[-1].pins[SPINDLE_COMMAND]
+    finally:
+        os.kill(process, signal.SIGCONT)
+
+    assert went_on
+    rig.until("idle")
+    events = rig.runtime.drain_events()
+    assert [event["message"] for event in events].count("Zeile") == 1000
+    assert _ended(events) == ["finished"]
+
+
 # ---- Werkzeugwechsel -----------------------------------------------------------------------------
 
 

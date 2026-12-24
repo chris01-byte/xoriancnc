@@ -116,6 +116,22 @@ def test_ini_carries_travel_and_homing_direction_of_every_axis(
 
 
 @pytest.mark.parametrize("controller", ["sim", "mesa"])
+def test_linuxcnc_has_room_for_thousands_of_messages(
+    repository_root: Path, tmp_path: Path, controller: str
+) -> None:
+    """# SAFETY: Sonst wartet LinuxCNC auf den Leser und der Leser auf LinuxCNC."""
+    generated = _generate(repository_root, tmp_path, controller)
+    ini = ConfigParser(strict=False, interpolation=None)
+    ini.read(generated.ini_path, encoding="utf-8")
+
+    buffers = (generated.runtime_directory / ini.get("EMC", "NML_FILE")).read_text("ascii")
+
+    (errors,) = [line.split() for line in buffers.splitlines() if line.startswith("B emcError")]
+    # Eine Meldung braucht rund 300 Byte. In einem Zug liest LinuxCNC höchstens 1000 Zeilen.
+    assert int(errors[4]) >= 3 * 1000 * 300
+
+
+@pytest.mark.parametrize("controller", ["sim", "mesa"])
 def test_ini_is_as_complete_as_the_template_of_linuxcnc(
     repository_root: Path, tmp_path: Path, controller: str
 ) -> None:

@@ -107,8 +107,9 @@ class Driver:
     def collect_messages(self) -> None:
         """Hole ab, was LinuxCNC meldet. Kommt in jedem Takt vor jedem Kommando.
 
-        SAFETY: With 25 messages waiting milltask stops until somebody reads them. A command sent
-        meanwhile would wait for milltask, and nobody would read any more.
+        SAFETY: Once the buffer is full milltask stops until somebody reads. A command sent
+        meanwhile would wait for milltask, and nobody would read any more. The buffer holds
+        thousands of messages for that reason (``core.configuration``).
         """
         linuxcnc, until = self.linuxcnc, self.clock() + _MESSAGES_UNTIL_SECONDS
         self.ticks_without_message += 1

@@ -32,6 +32,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     import hal
     import linuxcnc
 
+    from core.configuration import BUFFER_FILE_NAME
     from core.machine.pins import Pins
     from core.machine.process import MachineProcess
     from core.machine.supervision import ProcessWatch
@@ -39,6 +40,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
 
     pins = Pins(hal)
     configuration = linuxcnc.ini(options.ini)
+    # Alle Prozesse müssen denselben Speicher gleich beschreiben.
+    linuxcnc.nmlfile = str(Path(options.ini).with_name(BUFFER_FILE_NAME))
     process = MachineProcess(
         linuxcnc,
         pins,
