@@ -70,6 +70,23 @@ def test_a_selection_without_a_match_is_an_error(tool: ModuleType) -> None:
     assert raised.value.code == 2
 
 
+def test_the_parts_of_the_list_leave_nothing_out(tool: ModuleType) -> None:
+    """In der CI prüft jeder Rechner nur einen Teil. Zu dritt müssen sie alles prüfen."""
+    changes = list(range(260))
+
+    parts = [changes[tool.share(f"{number}/3")] for number in (1, 2, 3)]
+
+    assert sorted(change for part in parts for change in part) == changes
+
+
+@pytest.mark.parametrize("part", ["0/3", "4/3", "2", "2/0", "eins/3"])
+def test_a_part_that_does_not_exist_is_an_error(tool: ModuleType, part: str) -> None:
+    with pytest.raises(SystemExit) as raised:
+        tool.main(["--part", part])
+
+    assert raised.value.code == 2
+
+
 def _pytest(directory: Path, tests: str) -> tuple[int, str]:
     (directory / "test_sample.py").write_text(tests, encoding="utf-8")
     command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"]

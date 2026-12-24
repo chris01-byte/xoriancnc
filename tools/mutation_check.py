@@ -13,6 +13,8 @@ Drei Dinge gelten als Fehler (Exit-Code 1):
 
 Zusätzlich dürfen richtige Korrekturen (``CORRECTIONS``) nicht an Tests
 scheitern, die nur das heutige falsche Verhalten festschreiben.
+
+In der CI teilen sich mehrere Rechner die Liste (``--part 1/3``).
 """
 
 from __future__ import annotations
@@ -1861,6 +1863,14 @@ def judge(mutation: Mutation, *, correction: bool) -> tuple[str, str | None]:
     return f"bekannte Lücke   {mutation.name}  ({mutation.gap})", None
 
 
+def share(part: str) -> slice:
+    """Lies ``2/3`` als „jede dritte Änderung ab der zweiten“."""
+    match = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", part)
+    if match is None or int(match[1]) > int(match[2]):
+        raise argparse.ArgumentTypeError(f"{part!r} is not a part like 2/3")
+    return slice(int(match[1]) - 1, None, int(match[2]))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Prüfe alle oder ausgewählte Änderungen und liefere einen Exit-Code für die CI."""
     parser = argparse.ArgumentParser(
@@ -1868,10 +1878,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="Parallel test runs")
     parser.add_argument("--only", default="", help="Run only changes whose name contains this text")
+    parser.add_argument(
+        "--part", type=share, default="1/1", help="Run only this part of the list, like 2/3"
+    )
     arguments = parser.parse_args(argv)
-    faults = [item for item in FAULTS if arguments.only.lower() in item.name.lower()]
-    corrections = [item for item in CORRECTIONS if arguments.only.lower() in item.name.lower()]
-    if not faults and not corrections:
+    changes = [
+        (item, item in CORRECTIONS)
+        for item in (*FAULTS, *CORRECTIONS)
+        if arguments.only.lower() in item.name.lower()
+    ][arguments.part]
+    if not changes:
         parser.error(f"no change contains {arguments.only!r}")
     try:
         broken = first_failing_test(None)
@@ -1881,13 +1897,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Tests sind schon ohne absichtlichen Fehler rot: {broken}", file=sys.stderr)
         return 1
     results: list[tuple[str, str | None]] = []
-    changes = [*((item, False) for item in faults), *((item, True) for item in corrections)]
     with ThreadPoolExecutor(max_workers=arguments.jobs) as executor:
         for result in executor.map(lambda change: judge(change[0], correction=change[1]), changes):
             print(result[0], flush=True)
             results.append(result)
     noticed = sum(line.startswith("bemerkt") for line, _ in results)
-    print(f"\nBemerkt: {noticed} von {len(faults)} absichtlichen Fehlern")
+    faults = sum(not correction for _, correction in changes)
+    print(f"\nBemerkt: {noticed} von {faults} absichtlichen Fehlern")
     problems = [problem for _, problem in results if problem is not None]
     if problems:
         print("\nZu klären:\n- " + "\n- ".join(problems), file=sys.stderr)

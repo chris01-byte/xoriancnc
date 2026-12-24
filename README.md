@@ -163,11 +163,12 @@ einfache Nut mit Eilgang, Vorschub und Bögen.
 ## Automatische Prüfung
 
 Jeder Pull Request und jeder Stand von `main` läuft durch
-[sechs Aufträge](.github/workflows/ci.yml):
+[diese Aufträge](.github/workflows/ci.yml):
 
 | Auftrag | Prüft | Soll-Ergebnis |
 |---|---|---|
-| Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket, absichtlich eingebaute Fehler | grün |
+| Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket | grün |
+| Eingebaute Fehler, Teil 1 bis 3 | ob die Tests absichtlich eingebaute Fehler bemerken, jeder Teil ein Drittel der Liste | grün |
 | Oberfläche und Shell-Skripte | Typen, Stil, Tests, Produktions-Build | grün |
 | LinuxCNC, Umgebung und Modelle | alle Tests auf Ubuntu 26.04, Prüfstand sowie Taster- und Kartenmodell am echten LinuxCNC | grün |
 | LinuxCNC, Start und Ausfälle | der Service am echten LinuxCNC: Starts, Freigabekette, Ausfall jedes einzelnen Teils | grün |
@@ -192,7 +193,8 @@ Dieselben Prüfungen auf dem eigenen Rechner:
 
 `mutation_check.py` baut absichtlich Fehler in Kopien des Service ein und
 meldet, welche kein Test bemerkt. Wer geschützten Code ersetzt, passt die Liste
-darin an. Wer eine neue Schutzfunktion baut, ergänzt einen Fehler dafür.
+darin an. Wer eine neue Schutzfunktion baut, ergänzt einen Fehler dafür. Ein
+Lauf dauert rund 10 Minuten, `--only TEXT` beschränkt ihn auf passende Einträge.
 
 ## UI-Entwicklung
 
