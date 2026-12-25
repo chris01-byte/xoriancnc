@@ -36,7 +36,7 @@ from core.operation_log import FaultLog, OperationLog, Severity, current_month, 
 from core.preview.job import DEFAULT_MAX_DEVIATION_MM, PreviewError
 from core.profile_manager import ProfileStoreError
 from core.program_store import ProgramStoreError
-from core.state_machine import STOPPING_ACTIONS
+from core.state_machine import OUTDATED_AFTER_SECONDS, STOPPING_ACTIONS
 
 _LOGGER = logging.getLogger("xoriand.api")
 
@@ -67,8 +67,6 @@ _PING_SECONDS = 5.0
 # Sonst verbraucht ein einziges Gerät alle Dateinummern, und niemand kommt mehr herein.
 _CONNECTIONS_PER_DEVICE = 32
 _REMOTE_CONNECTIONS = 256
-# SAFETY: What the operator saw may not be older than this when a command starts something.
-_OUTDATED_AFTER_SECONDS = 2.0
 
 
 class ProgramService(Protocol):
@@ -825,7 +823,9 @@ class StatusWebSocketServer:
     def _health_document(self) -> dict[str, object]:
         """Erzeuge auch bei einem fehlerhaften Statuspoll eine vertragsgültige 503-Antwort."""
         try:
-            snapshot = self._source.snapshot()
+            # SAFETY: An update asks here whether the machine rests. An old answer is none.
+            is_old = time.monotonic() - self._source.measured_at > OUTDATED_AFTER_SECONDS
+            snapshot = {} if is_old else self._source.snapshot()
         except Exception as error:
             self._faults.report("Der Status ließ sich nicht lesen", error)
             snapshot = {}
@@ -1218,7 +1218,7 @@ def _why_outdated(command: Mapping[str, object]) -> str | None:
     if not isinstance(seen_at, int) or command.get("action") in STOPPING_ACTIONS:
         return None
     age = time.monotonic() - seen_at / 1000
-    if age <= _OUTDATED_AFTER_SECONDS:
+    if age <= OUTDATED_AFTER_SECONDS:
         return None
     return f"Die Anzeige war {seconds_text(age, digits=1)} alt. Es wurde nichts ausgeführt."
 

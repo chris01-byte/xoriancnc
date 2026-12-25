@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Final, Literal
 
 AxisName = Literal["x", "y", "z"]
 MachineMode = Literal["manual", "auto", "mdi"]
@@ -74,6 +74,10 @@ UNAVAILABLE_FUNCTIONS: tuple[UnavailableFunction, ...] = ("dry_run", "probe")
 
 # SAFETY: Allowed in every state, so they never depend on being able to read the state (B-13).
 STOPPING_ACTIONS = frozenset({"machine.disable", "program.stop", "jog.stop", "probe.abort"})
+
+# SAFETY: A status older than this says nothing about what the machine does now. Nothing may start
+# because of it, and it does not count as "at rest".
+OUTDATED_AFTER_SECONDS: Final = 2.0
 
 # Was auch neben einem offenen Vorgang geht. Auch eine MDI-Zeile kann auf ein Werkzeug warten.
 _ALONGSIDE = STOPPING_ACTIONS | {"override.set", "jog.renew", "event.ack"}

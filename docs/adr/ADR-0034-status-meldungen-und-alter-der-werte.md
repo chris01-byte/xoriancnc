@@ -73,6 +73,9 @@ SAFETY: Verbindlich ist die Sperre im Service. Die Oberfläche schickt mit jedem
 ein Kommando, das in einem schlechten Netz sekundenlang unterwegs war, und ein gehaltener Jog
 endet, wenn die Anzeige stehen bleibt.
 
+Auch was der Service selbst aus dem Status schließt, zählt nur unter 2 s: ob die Maschine für
+einen Profilwechsel oder ein Update in Ruhe ist.
+
 **Alter ohne gemeinsame Uhr.** Die Uhren von Gerät und Service stimmen nicht überein. Die
 Oberfläche merkt sich den kleinsten Abstand zwischen `sent_at` und Ankunft. Um so viel, wie
 eine Nachricht diesen Abstand überschreitet, ist sie zu spät. Dazu kommt die Zeit seit ihrer

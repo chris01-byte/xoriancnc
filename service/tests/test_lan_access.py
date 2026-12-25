@@ -20,9 +20,8 @@ from api.access import (
 )
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
-from config.profile import load_profile
 from core.program_store import ProgramStore
-from tests.fakes import FakeMachineControl, command_service
+from tests.fakes import FakeService
 
 
 def test_wrong_pin_is_delayed_more_after_each_attempt() -> None:
@@ -63,19 +62,18 @@ def test_lan_config_requires_a_private_deploy_file(tmp_path: Path) -> None:
         load_lan_access_config("192.0.2.7", path)
 
 
-def test_observer_command_is_forbidden_but_localhost_is_operator(
-    repository_root: Path, tmp_path: Path
-) -> None:
+def test_observer_command_is_forbidden_but_localhost_is_operator(tmp_path: Path) -> None:
     """# SAFETY: Eine Handcrafted-Command-Frame umgeht die Beobachterrolle nicht."""
-    asyncio.run(_observer_and_localhost_round_trip(repository_root, tmp_path))
+    asyncio.run(_observer_and_localhost_round_trip(tmp_path))
 
 
-async def _observer_and_localhost_round_trip(repository_root: Path, tmp_path: Path) -> None:
+async def _observer_and_localhost_round_trip(tmp_path: Path) -> None:
     policy = LanAccessPolicy(LanAccessConfig(make_pin_hash("1234")))
-    profile = load_profile(repository_root / "profiles" / "sim.toml")
+    service = FakeService()
     remote_server = StatusWebSocketServer(
-        command_service(FakeMachineControl(), profile),
+        service,
         ApiSchemaValidator(),
+        command_handler=service,
         access_policy=policy,
         peer_resolver=lambda _request: "192.0.2.7",
         program_store=ProgramStore(tmp_path / "programs"),
@@ -96,17 +94,16 @@ async def _observer_and_localhost_round_trip(repository_root: Path, tmp_path: Pa
                     }
                 )
             )
-            access = await _receive(websocket)
+            access = await _receive(websocket, "access.required")
             assert access == {"v": 1, "type": "access.required"}
             ApiSchemaValidator().validate_access(access)
-            access = await _receive(websocket)
+            access = await _receive(websocket, "access.response")
             ApiSchemaValidator().validate_access_response(access)
             assert access["status"] == "accepted"
             assert access["role"] == "observer"
             token = access["access_token"]
             assert isinstance(token, str)
-            status = await _receive(websocket)
-            assert status["type"] == "status"
+            status = await _receive(websocket, "status")
             assert status["data"]["access"] == {"role": "observer", "lan_enabled": True}
             base_url = f"http://127.0.0.1:{remote_server.bound_port}/api/v1/programs"
             async with ClientSession() as http:
@@ -146,14 +143,15 @@ async def _observer_and_localhost_round_trip(repository_root: Path, tmp_path: Pa
                     }
                 )
             )
-            rejected = await _receive(websocket)
+            rejected = await _receive(websocket, "command.response")
             assert rejected["status"] == "rejected"
             assert rejected["reason"] == "forbidden"
+            assert service.control.names == []
     finally:
         await remote_server.close()
 
     localhost_server = StatusWebSocketServer(
-        command_service(FakeMachineControl(), profile),
+        FakeService(),
         ApiSchemaValidator(),
         access_policy=policy,
         host="127.0.0.1",
@@ -162,17 +160,18 @@ async def _observer_and_localhost_round_trip(repository_root: Path, tmp_path: Pa
     await localhost_server.start()
     try:
         async with connect(_url(localhost_server)) as websocket:
-            status = await _receive(websocket)
+            status = await _receive(websocket, "status")
             assert status["data"]["access"] == {"role": "operator", "lan_enabled": True}
     finally:
         await localhost_server.close()
 
 
-async def _receive(websocket: ClientConnection) -> dict[str, object]:
-    raw = await asyncio.wait_for(websocket.recv(), timeout=2.0)
-    document = json.loads(raw)
-    assert isinstance(document, dict)
-    return document
+async def _receive(websocket: ClientConnection, kind: str) -> dict[str, object]:
+    """Liefere die nächste Nachricht dieser Art. Ein Status kann überall dazwischenkommen."""
+    while True:
+        document = json.loads(await asyncio.wait_for(websocket.recv(), timeout=2.0))
+        if document["type"] == kind:
+            return dict(document)
 
 
 def _url(server: StatusWebSocketServer) -> str:

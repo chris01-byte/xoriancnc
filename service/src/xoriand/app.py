@@ -8,6 +8,7 @@ import logging
 import resource
 import signal
 import sys
+import time
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +31,12 @@ from core.profile_manager import (
 )
 from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime
-from core.state_machine import ControlState, RejectionReason, check_restart
+from core.state_machine import (
+    OUTDATED_AFTER_SECONDS,
+    ControlState,
+    RejectionReason,
+    check_restart,
+)
 from core.tool_table import ToolTableError, ToolTableStore
 
 _LOGGER = logging.getLogger("xoriand.supervisor")
@@ -268,7 +274,10 @@ class RuntimeSupervisor:
         self, name: str, profile: MachineProfile, on_ready: Callable[[], object]
     ) -> ProfileActivationResult:
         """Beginne den Wechsel auf ein geprüftes Profil, aber nur bei ausgeschalteter Maschine."""
-        blocker = _activation_blocker(self.snapshot(), in_transition=self._in_transition)
+        is_old = time.monotonic() - self.measured_at > OUTDATED_AFTER_SECONDS
+        blocker = _activation_blocker(
+            {} if is_old else self.snapshot(), in_transition=self._in_transition
+        )
         if blocker is not None:
             # SAFETY: A running power stage must never be reconfigured or restarted.
             reason, message = blocker
@@ -577,7 +586,9 @@ def _activation_blocker(
         return "busy", "Die Steuerung startet gerade. Bitte warten, bis sie bereit ist."
     # SAFETY: Whatever the machine does while it is switched on, a program included, never loses
     # its LinuxCNC runtime.
-    if snapshot.get("activity") not in {"estop", "off", "failed"}:
+    if "activity" not in snapshot:
+        return "wrong_mode", "Ob die Maschine ausgeschaltet ist, lässt sich gerade nicht lesen."
+    if snapshot["activity"] not in {"estop", "off", "failed"}:
         return "wrong_mode", "Aktivierung ist nur bei ausgeschalteter Maschine zulässig."
     return None
 

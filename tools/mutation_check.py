@@ -132,6 +132,18 @@ class Mutation:
 
 FAULTS: tuple[Mutation, ...] = (
     Mutation(
+        "Health antwortet mit alten Werten",
+        STATUS_STREAM,
+        "            snapshot = {} if is_old else self._source.snapshot()\n",
+        "            snapshot = self._source.snapshot()\n",
+    ),
+    Mutation(
+        "Der Profilwechsel glaubt alten Werten",
+        APP,
+        "            {} if is_old else self.snapshot(), in_transition=self._in_transition\n",
+        "            self.snapshot(), in_transition=self._in_transition\n",
+    ),
+    Mutation(
         "Keine Zahl im Status fällt nicht auf",
         STATUS_READER,
         "allow_nan=False",
@@ -248,7 +260,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Kommandos vor alten Werten gehen durch",
         STATUS_STREAM,
-        "    if age <= _OUTDATED_AFTER_SECONDS:\n",
+        "    if age <= OUTDATED_AFTER_SECONDS:\n",
         "    if True:\n",
     ),
     Mutation(
@@ -351,8 +363,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine unlesbare Tätigkeit erlaubt den Profilwechsel",
         APP,
-        'snapshot.get("activity") not in',
-        'snapshot.get("activity", "off") not in',
+        '        return "wrong_mode", "Ob die Maschine ausgeschaltet ist,',
+        '        return None and "Ob die Maschine ausgeschaltet ist,',
     ),
     Mutation(
         "Unmögliche Umrichterwerte gelten",
@@ -1253,7 +1265,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Profilwechsel bei eingeschalteter Maschine erlaubt",
         APP,
-        '    if snapshot.get("activity") not in {"estop", "off", "failed"}:\n',
+        '    if snapshot["activity"] not in {"estop", "off", "failed"}:\n',
         "    if False:\n",
     ),
     Mutation(

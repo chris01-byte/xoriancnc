@@ -155,8 +155,10 @@ def test_a_profile_is_only_activated_while_the_machine_is_off(activity: Activity
             "Aktivierung ist nur bei ausgeschalteter Maschine zulässig.",
         )
     del snapshot["activity"]
-    unknown = _activation_blocker(snapshot)
-    assert unknown is not None and unknown[0] == "wrong_mode"
+    assert _activation_blocker(snapshot) == (
+        "wrong_mode",
+        "Ob die Maschine ausgeschaltet ist, lässt sich gerade nicht lesen.",
+    )
     blocker = _activation_blocker(snapshot, in_transition=True)
     assert blocker is not None and blocker[0] == "busy"
 

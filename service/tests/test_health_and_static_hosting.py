@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 
 from aiohttp import ClientSession
@@ -42,6 +43,26 @@ def test_health_without_a_readable_activity_is_not_ready() -> None:
     ApiSchemaValidator().validate_health(document)
     assert (status, document["activity"]) == (503, "failed")
     assert document["cause"] == "Der Status ließ sich nicht lesen."
+
+
+def test_health_does_not_answer_with_old_values() -> None:
+    """# SAFETY: Hängt die Überwachung, sagt „in Ruhe" nichts mehr. Ein Update hielte sich daran."""
+
+    async def scenario() -> tuple[int, int]:
+        service = FakeService()
+        server = StatusWebSocketServer(service, ApiSchemaValidator(), host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            url = f"http://127.0.0.1:{server.bound_port}/api/v1/health"
+            async with ClientSession() as client:
+                service.frozen_since = time.monotonic() - 1.0
+                recent = (await client.get(url)).status
+                service.frozen_since = time.monotonic() - 2.1
+                return recent, (await client.get(url)).status
+        finally:
+            await server.close()
+
+    assert asyncio.run(scenario()) == (200, 503)
 
 
 def test_service_hosts_ui_index_and_asset_from_the_same_port(tmp_path: Path) -> None:

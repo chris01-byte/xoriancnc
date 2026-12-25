@@ -256,7 +256,8 @@ Kiosk-Start und den betrieblichen Update-Pfad. Er enthält `service`,
 `linuxcnc`, den vollständigen beobachteten `link`-Teilbaum sowie
 `activity`. Er ist nicht die Zustandsmaschine und keine Bewegungsfreigabe.
 Nur `service: "ready"` bei bereiter Steuerung liefert HTTP `200`. Startet sie
-noch oder ist sie ausgefallen, liefert Health `503` mit der Ursache in `cause`.
+noch oder ist sie ausgefallen, liefert Health `503` mit der Ursache in `cause`, ebenso
+wenn `activity` nicht lesbar oder älter als 2 s ist.
 Auch dann läuft der Service, und die Oberfläche zeigt, was fehlt. `update.sh`
 startet nur bei `idle`, `off` oder `estop` neu.
 

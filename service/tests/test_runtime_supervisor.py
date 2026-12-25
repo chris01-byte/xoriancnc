@@ -357,7 +357,10 @@ def test_messages_arrive_even_while_the_status_is_unreadable(run, monkeypatch) -
     run(scenario)
 
 
-def test_a_switched_on_machine_never_loses_its_control(run) -> None:  # type: ignore[no-untyped-def]
+def test_a_switched_on_machine_never_loses_its_control(
+    run,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """# SAFETY: Ein Profilwechsel beendete sonst eine Maschine, die vielleicht gerade fährt."""
 
     async def scenario(plant: Plant) -> None:
@@ -367,6 +370,11 @@ def test_a_switched_on_machine_never_loses_its_control(run) -> None:  # type: ig
 
         assert plant.manager.activate("neu").reason == "wrong_mode"
         await plant.command("machine.disable")
+        with monkeypatch.context() as patch:
+            # Hängt die Überwachung, sagt „aus" nichts mehr. Inzwischen fährt sie vielleicht.
+            long_ago = time.monotonic() - 2.1
+            patch.setattr(RuntimeSupervisor, "measured_at", property(lambda _self: long_ago))
+            assert "lässt sich gerade nicht lesen" in str(plant.manager.activate("neu").message)
         assert plant.manager.activate("neu").status == "accepted"
 
     run(scenario)

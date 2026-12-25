@@ -13,10 +13,10 @@ LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 **Stand:** Die zwölf Meilensteine sind programmiert, aber noch nicht
 betriebsreif. Der Umbau folgt den Paketen des Lösungskonzepts. Fertig sind
 LP-0 (Sperren), LP-1 (Tests und automatische Prüfung), LP-2 (Start, Überwachung
-und Freigabekette), LP-3 (Zustand, Kommandos, Totmann) und LP-4 (Vorschau,
-Laufkopie, Startprüfung). Alles davon läuft mit LinuxCNC 2.9.4 im Simulator,
-nichts davon ist an einer Maschine geprüft. Als Nächstes kommt LP-5 (Status,
-Meldungen, Messwerte).
+und Freigabekette), LP-3 (Zustand, Kommandos, Totmann), LP-4 (Vorschau,
+Laufkopie, Startprüfung) und LP-5 (Status, Meldungen, Alter der Werte). Alles
+davon läuft mit LinuxCNC 2.9.4 im Simulator, nichts davon ist an einer Maschine
+geprüft. Als Nächstes kommt LP-6 (Werkzeugwechsel).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
