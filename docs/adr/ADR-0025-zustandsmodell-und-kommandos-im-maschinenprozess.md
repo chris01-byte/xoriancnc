@@ -224,10 +224,13 @@ schnell, dann langsam, vergleicht die beiden Messungen aber nicht. Mit einem los
 referenziert und stand 163 mm neben dem angezeigten Platz, ohne jede Meldung. Um so viel lagen auch ihre
 Grenzen daneben. Der Maschinenprozess vergleicht deshalb beide Messungen (`joint.N.motor-offset`). Liegen sie
 weiter auseinander als 0,5 mm und den Weg in 25 ms, geht die Maschine aus, denn einen Abbruch überlebte die
-falsche Referenz. Er beendet die Fahrt auch, wenn der Schalter flackert, während die Achse auf ihm oder neben
-ihm wartet. LinuxCNC sieht nur am Ende dieser Pausen nach. Gerechnet mit zufällig wackelnden Kontakten galt die
-Achse vorher in 18 bis 75 % der Fälle als referenziert, jetzt noch in 1 bis 8 %. Ausschließen lässt es sich
-nicht, solange nur ein einziger Schalter sagt, wo die Achse steht.
+falsche Referenz. Bei gewöhnlichen Fahrten waren es höchstens 0,09 mm, auch mit prellenden Schaltern und
+schweren Achsen, mit losem Kabel rund 4 mm.
+
+Er beendet die Fahrt auch, wenn der Schalter flackert, während die Achse auf ihm oder neben ihm wartet.
+LinuxCNC sieht nur am Ende dieser Pausen nach. Gerechnet mit zufällig wackelnden Kontakten galt die Achse vorher
+in 18 bis 75 % der Fälle als referenziert, jetzt noch in 1 bis 8 %. Ausschließen lässt es sich nicht, solange nur
+ein einziger Schalter sagt, wo die Achse steht.
 
 Die Schalter nennt der Maschinenprozess so, wie LinuxCNC sie sieht (`home_switches`), im Simulator wie an der
 Karte. Aus zwei Quellen könnte die eine „frei" sagen, während LinuxCNC schon nach der anderen fährt.

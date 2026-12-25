@@ -1341,6 +1341,9 @@ Hinweise aus LP-7 für die nächsten Pakete:
   bleibt er ausgelöst, die Rückfrage kommt jedes Mal, und niemand sieht mehr nach. Der Abstand gehört ins Profil.
 - LP-9: Hängen mehrere Schalter einer Achse am selben Eingang, weiß die Software nicht, an welchem Ende die Achse
   steht. Das muss das Profil sagen, und die Rückfrage muss es nennen.
+- LP-9: Steht eine Achse auf ihrem Endschalter, lässt sich die Maschine nicht einschalten, und niemand kann die
+  Achse wieder wegfahren, außer von Hand. LinuxCNC kennt dafür `override_limits`. Gebraucht wird ein Weg, der nur
+  vom Schalter weg führt.
 - LP-9: Schaltet ein Referenzschalter, ohne dass etwas fährt, ist sein Draht lose. Das merkt heute nur die offene
   Rückfrage auf einem einzelnen Gerät und die Referenzfahrt selbst. Es gehört in den Maschinenprozess, der die
   Schalter immer sieht, auch nach der Referenzfahrt. Das finge auch den Rest von B-116.
