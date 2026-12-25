@@ -240,6 +240,23 @@ def test_nothing_starts_that_was_pressed_in_front_of_old_values(
     assert service.control.names in ([], ["jog.stop"])
 
 
+def test_a_time_from_before_the_reboot_is_no_fresh_one() -> None:
+    """# SAFETY: Die Uhr des Rechners beginnt mit jedem Einschalten neu. Alt sähe dann neu aus."""
+    service = FakeService()
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            await _send(websocket, "old", "jog.start", seen_seconds_ago=-3600.0, **_JOG)
+            old = await _receive_type(websocket, "command.response")
+            assert (old["status"], old["reason"]) == ("rejected", "not_executed")
+            assert "von vor dem Neustart" in str(old["message"])
+            await _send(websocket, "stop", "program.stop", seen_seconds_ago=-3600.0)
+            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+            assert service.control.names == ["program.stop"]
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     ("action", "params"),
     [("program.stop", {}), ("machine.disable", {}), ("jog.stop", {"axis": "x"})],

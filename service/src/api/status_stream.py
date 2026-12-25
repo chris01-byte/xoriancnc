@@ -67,6 +67,8 @@ _PING_SECONDS = 5.0
 # Sonst verbraucht ein einziges Gerät alle Dateinummern, und niemand kommt mehr herein.
 _CONNECTIONS_PER_DEVICE = 32
 _REMOTE_CONNECTIONS = 256
+# ``sent_at`` ist auf Millisekunden gerundet und darf dadurch etwas in der Zukunft liegen.
+_CLOCK_TOLERANCE_SECONDS = 0.1
 
 
 class ProgramService(Protocol):
@@ -1218,6 +1220,9 @@ def _why_outdated(command: Mapping[str, object]) -> str | None:
     if not isinstance(seen_at, int) or command.get("action") in STOPPING_ACTIONS:
         return None
     age = time.monotonic() - seen_at / 1000
+    if age < -_CLOCK_TOLERANCE_SECONDS:
+        # Die Uhr beginnt mit jedem Einschalten des Rechners neu.
+        return "Die Anzeige war von vor dem Neustart. Es wurde nichts ausgeführt."
     if age <= OUTDATED_AFTER_SECONDS:
         return None
     return f"Die Anzeige war {seconds_text(age, digits=1)} alt. Es wurde nichts ausgeführt."

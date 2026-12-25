@@ -132,6 +132,12 @@ class Mutation:
 
 FAULTS: tuple[Mutation, ...] = (
     Mutation(
+        "Eine Zeit von vor dem Neustart gilt als frisch",
+        STATUS_STREAM,
+        "    if age < -_CLOCK_TOLERANCE_SECONDS:\n",
+        "    if False:\n",
+    ),
+    Mutation(
         "Health antwortet mit alten Werten",
         STATUS_STREAM,
         "            snapshot = {} if is_old else self._source.snapshot()\n",
