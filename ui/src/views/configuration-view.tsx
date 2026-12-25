@@ -7,6 +7,7 @@ import {
   type ProfileValidation,
 } from '../api/profile-api';
 import { axes, type Axis, type ProfileActivationStatus, type StatusData } from '../api/protocol';
+import { Choice } from '../components/choice';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { Pane } from '../components/pane';
 import { Signal } from '../components/signal';
@@ -506,28 +507,29 @@ function GroundData({ machineName, onMachineName, profileName, setProfileName }:
 function ControllerStep(props: WizardProps) {
   return (
     <div className="fields">
-      <label className="field">
-        <span>{de.configuration.controller}</span>
-        <select
-          onChange={(event) => props.onController(event.currentTarget.value as ControllerType)}
-          value={props.controller}
-        >
-          <option value="sim">{de.configuration.controllerSim}</option>
-          <option value="mesa">{de.configuration.controllerMesa}</option>
-        </select>
-      </label>
+      <Choice
+        className="field--wide"
+        label={de.configuration.controller}
+        onChoose={props.onController}
+        options={[
+          ['sim', de.configuration.controllerSim],
+          ['mesa', de.configuration.controllerMesa],
+        ]}
+        showsLabel
+        value={props.controller}
+      />
       {props.controller === 'mesa' ? (
         <>
-          <label className="field">
-            <span>{de.configuration.mesaBoard}</span>
-            <select
-              onChange={(event) => props.onMesaBoard(event.currentTarget.value as '7i95' | '7i76e')}
-              value={props.mesaBoard}
-            >
-              <option value="7i95">7i95</option>
-              <option value="7i76e">7i76e</option>
-            </select>
-          </label>
+          <Choice
+            label={de.configuration.mesaBoard}
+            onChoose={props.onMesaBoard}
+            options={[
+              ['7i95', '7i95'],
+              ['7i76e', '7i76E'],
+            ]}
+            showsLabel
+            value={props.mesaBoard}
+          />
           <label className="field">
             <span>{de.configuration.mesaIp}</span>
             <input

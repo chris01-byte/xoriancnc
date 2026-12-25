@@ -137,10 +137,30 @@
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
   gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice legend {
+  padding: 0 0 4px;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-weight: 600;
 }
 
 .choice .touch-button {
   padding: 4px 6px;
+}
+
+.choice--square {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.choice--many {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
 }
 
 .field {

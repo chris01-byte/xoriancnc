@@ -6,6 +6,7 @@ import { commandReasonText, de } from '../i18n/de';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import type { Message } from '../state/machine-store';
 import { useSettled } from '../state/press-guard';
+import { Choice } from './choice';
 import { Dialog } from './dialog';
 import { Signal } from './signal';
 import { StopButton } from './stop-button';
@@ -245,52 +246,39 @@ function ProbeSelection({
   if (kind === 'bore') return null;
   if (kind === 'tool_length') {
     return (
-      <label className="field">
-        <span>{de.probe.tool}</span>
-        <select
-          aria-label={de.probe.tool}
-          onChange={(event) => onTool(Number(event.currentTarget.value))}
-          value={tool}
-        >
-          {tools.map((entry) => (
-            <option key={entry.tool} value={entry.tool}>
-              T{entry.tool}
-            </option>
-          ))}
-        </select>
-      </label>
+      <Choice
+        className="choice--many"
+        label={de.probe.tool}
+        onChoose={onTool}
+        options={tools.map((entry) => [entry.tool, `T${entry.tool}`])}
+        showsLabel
+        value={tool}
+      />
     );
   }
   if (kind === 'corner') {
     return (
       <div className="fields">
-        <DirectionSelect label={de.probe.xDirection} onChange={onXDirection} value={xDirection} />
-        <DirectionSelect label={de.probe.yDirection} onChange={onYDirection} value={yDirection} />
+        <DirectionChoice label={de.probe.xDirection} onChange={onXDirection} value={xDirection} />
+        <DirectionChoice label={de.probe.yDirection} onChange={onYDirection} value={yDirection} />
       </div>
     );
   }
   return (
     <div className="fields">
-      <label className="field">
-        <span>{de.probe.axis}</span>
-        <select
-          aria-label={de.probe.axis}
-          onChange={(event) => onAxis(event.currentTarget.value as Axis)}
-          value={axis}
-        >
-          {axes.map((item) => (
-            <option key={item} value={item}>
-              {item.toUpperCase()}
-            </option>
-          ))}
-        </select>
-      </label>
-      <DirectionSelect label={de.probe.direction} onChange={onDirection} value={direction} />
+      <Choice
+        label={de.probe.axis}
+        onChoose={onAxis}
+        options={axes.map((name) => [name, de.axis[name]])}
+        showsLabel
+        value={axis}
+      />
+      <DirectionChoice label={de.probe.direction} onChange={onDirection} value={direction} />
     </div>
   );
 }
 
-function DirectionSelect({
+function DirectionChoice({
   label,
   onChange,
   value,
@@ -300,17 +288,16 @@ function DirectionSelect({
   value: 'minus' | 'plus';
 }) {
   return (
-    <label className="field">
-      <span>{label}</span>
-      <select
-        aria-label={label}
-        onChange={(event) => onChange(event.currentTarget.value as 'minus' | 'plus')}
-        value={value}
-      >
-        <option value="minus">{de.probe.minus}</option>
-        <option value="plus">{de.probe.plus}</option>
-      </select>
-    </label>
+    <Choice
+      label={label}
+      onChoose={onChange}
+      options={[
+        ['minus', de.probe.minus],
+        ['plus', de.probe.plus],
+      ]}
+      showsLabel
+      value={value}
+    />
   );
 }
 

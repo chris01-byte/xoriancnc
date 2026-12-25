@@ -2,9 +2,9 @@ import { useState } from 'react';
 
 import { axes, type Axis, type Position, type StatusData } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
+import { Choice } from './choice';
 import { Pane } from './pane';
 import { ReferenceMark } from './symbols';
-import { TouchButton } from './touch-button';
 
 const modes = ['work', 'machine'] as const;
 
@@ -17,13 +17,15 @@ export function PositionPanel({ status }: { status: StatusData | null }) {
 
   return (
     <Pane aside={<span>{de.dro.unit}</span>} className="positions" title={de.dro.title}>
-      <div aria-label={de.dro.system} className="choice" role="group">
-        {modes.map((name) => (
-          <TouchButton aria-pressed={mode === name} key={name} onClick={() => setMode(name)}>
-            {name === 'work' ? interpolate(de.dro.work, { wcs }) : de.dro.machine}
-          </TouchButton>
-        ))}
-      </div>
+      <Choice
+        label={de.dro.system}
+        onChoose={setMode}
+        options={modes.map((name) => [
+          name,
+          name === 'work' ? interpolate(de.dro.work, { wcs }) : de.dro.machine,
+        ])}
+        value={mode}
+      />
       {axes.map((axis) => (
         <div className="position" key={axis}>
           <span className="position__axis">{de.axis[axis]}</span>

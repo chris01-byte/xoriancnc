@@ -42,7 +42,7 @@
     padding: 10px 12px 10px 0;
   }
 
-  .jog__choice .touch-button {
+  .jog__choices .touch-button {
     min-height: var(--touch);
   }
 

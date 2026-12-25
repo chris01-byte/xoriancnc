@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StatusData, ToolEntry, ToolTable } from '../src/api/protocol';
@@ -238,7 +238,8 @@ describe('Werkzeuglänge', () => {
     render(<View sendCommand={sendCommand} />);
     await loaded();
     press(de.tools.measureLength);
-    expect(screen.getByLabelText(de.probe.tool)).toHaveValue('1');
+    const choice = within(screen.getByRole('group', { name: de.probe.tool }));
+    expect(choice.getByRole('button', { name: 'T1' })).toHaveAttribute('aria-pressed', 'true');
     press(de.probe.start);
     press(de.probe.startConfirm);
     await waitFor(() => expect(sendCommand).toHaveBeenCalledWith('probe.tool_length', { tool: 1 }));

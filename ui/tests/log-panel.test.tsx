@@ -46,11 +46,15 @@ describe('LogPanel', () => {
     rerender(<LogPanel api={api} refreshKey="2" />);
     await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
 
-    fireEvent.change(screen.getByLabelText(de.diagnostics.logMonth), {
-      target: { value: '2026-11' },
-    });
+    const month = (name: string) => screen.getByRole('button', { name });
+    expect(screen.getByText('2026-12')).toBeInTheDocument();
+    expect(month(de.diagnostics.logNewer)).toBeDisabled();
+    fireEvent.click(month(de.diagnostics.logOlder));
     await waitFor(() => expect(api.read).toHaveBeenLastCalledWith('2026-11', expect.anything()));
     expect(await screen.findByText(de.diagnostics.noLog)).toBeInTheDocument();
+    expect(month(de.diagnostics.logOlder)).toBeDisabled();
+    fireEvent.click(month(de.diagnostics.logNewer));
+    await waitFor(() => expect(api.read).toHaveBeenLastCalledWith('2026-12', expect.anything()));
   });
 
   it('speichert den angezeigten Monat als Datei', async () => {

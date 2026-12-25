@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 
 import { toolTypes, type ToolEntry, type ToolType } from '../../api/protocol';
+import { Choice } from '../../components/choice';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { Dialog } from '../../components/dialog';
 import { TouchButton } from '../../components/touch-button';
@@ -54,19 +55,14 @@ export function ToolEditor({ entry, onCancel, onSave, problem, workZ }: ToolEdit
         <form className="fields" onSubmit={submit}>
           {field('tool', de.tools.number)}
           {field('pocket', de.tools.pocket)}
-          <label className="field">
-            <span>{de.tools.type}</span>
-            <select
-              onChange={(event) => update({ type: event.currentTarget.value as ToolType })}
-              value={draft.type}
-            >
-              {toolTypes.map((type) => (
-                <option key={type} value={type}>
-                  {de.tools.types[type]}
-                </option>
-              ))}
-            </select>
-          </label>
+          <Choice
+            className="field--wide"
+            label={de.tools.type}
+            onChoose={(type) => update({ type })}
+            options={toolTypes.map((type) => [type, de.tools.types[type]])}
+            showsLabel
+            value={draft.type}
+          />
           {field('diameter_mm', de.tools.diameter)}
           {field('length_mm', de.tools.length)}
           <TouchButton

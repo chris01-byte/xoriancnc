@@ -461,13 +461,11 @@ describe('Einrichten', () => {
   });
 
   it('hat für jedes Koordinatensystem eine Taste', () => {
-    // Eine aufgeklappte Liste schluckte den ersten Druck auf „Maschine ausschalten“.
     const rendered = render(view(available, { ...baseStatus, active_wcs: 'g59.1' }));
     const group = within(screen.getByRole('group', { name: de.setup.selectWcs }));
     const names = group.getAllByRole('button').map((key) => key.textContent);
     expect(names).toEqual(['G54', 'G55', 'G56', 'G57', 'G58', 'G59', 'G59.1', 'G59.2', 'G59.3']);
     expect(button('G59.1')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     choose('G55');
     expect(sendCommand).toHaveBeenCalledExactlyOnceWith('wcs.set_active', { wcs: 'g55' });
     rendered.rerender(view({ ...available, wcs: false }));

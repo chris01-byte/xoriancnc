@@ -1,6 +1,7 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useState } from 'react';
 
 import { axes, wcsValues, type Axis, type StatusData } from '../api/protocol';
+import { Choice } from '../components/choice';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
@@ -95,30 +96,23 @@ export function SetupView({
         {/* SAFETY: What a key does stays the same for as long as somebody holds it. The click that
             follows the release would otherwise move one step more. */}
         <div className="jog__choices">
-          <Choice className="jog__choice--square" title={de.setup.step}>
-            {jogSteps.map((value) => (
-              <TouchButton
-                aria-pressed={step === value}
-                disabled={jog.isAnyActive}
-                key={String(value)}
-                onClick={() => setStep(value)}
-              >
-                {stepText(value)}
-              </TouchButton>
-            ))}
-          </Choice>
-          <Choice title={de.setup.speed}>
-            {jogSpeeds.map((value) => (
-              <TouchButton
-                aria-pressed={speed === value}
-                disabled={jog.isAnyActive}
-                key={value}
-                onClick={() => setSpeed(value)}
-              >
-                {`${value} %`}
-              </TouchButton>
-            ))}
-          </Choice>
+          <Choice
+            className="choice--square"
+            disabled={jog.isAnyActive}
+            label={de.setup.step}
+            onChoose={setStep}
+            options={jogSteps.map((value) => [value, stepText(value)])}
+            showsLabel
+            value={step}
+          />
+          <Choice
+            disabled={jog.isAnyActive}
+            label={de.setup.speed}
+            onChoose={setSpeed}
+            options={jogSpeeds.map((value) => [value, `${value} %`])}
+            showsLabel
+            value={speed}
+          />
           <SpeedFacts velocity={velocity} />
         </div>
         {keyJog.isOn ? (
@@ -134,18 +128,13 @@ export function SetupView({
       </Pane>
 
       <Pane className="origin" title={de.setup.origin}>
-        <div aria-label={de.setup.selectWcs} className="choice" role="group">
-          {wcsValues.map((wcs) => (
-            <TouchButton
-              aria-pressed={activeWcs === wcs}
-              disabled={!availability.wcs}
-              key={wcs}
-              onClick={() => send('wcs.set_active', { wcs })}
-            >
-              {wcs.toUpperCase()}
-            </TouchButton>
-          ))}
-        </div>
+        <Choice
+          disabled={!availability.wcs}
+          label={de.setup.selectWcs}
+          onChoose={(wcs) => send('wcs.set_active', { wcs })}
+          options={wcsValues.map((wcs) => [wcs, wcs.toUpperCase()])}
+          value={activeWcs}
+        />
         <div className="choice">
           {axes.map((axis) => (
             <TouchButton
@@ -230,21 +219,6 @@ export function SetupView({
       ) : null}
     </section>
   );
-}
-
-function Choice({ children, className = '', title }: ChoiceProps) {
-  return (
-    <fieldset className={`jog__choice ${className}`}>
-      <legend>{title}</legend>
-      <div className="choice">{children}</div>
-    </fieldset>
-  );
-}
-
-interface ChoiceProps {
-  children: ReactNode;
-  className?: string;
-  title: string;
 }
 
 /** Wie schnell das je Achse ist. Die Grenzen im Profil können verschieden sein. */

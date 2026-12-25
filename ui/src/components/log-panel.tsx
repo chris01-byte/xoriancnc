@@ -52,22 +52,14 @@ export function LogPanel({ api, refreshKey = '' }: LogPanelProps) {
     }
   };
 
+  // Der neueste steht vorn.
+  const index = log?.months.indexOf(log.month) ?? -1;
+  const older = index < 0 ? undefined : log?.months[index + 1];
+  const newer = log?.months[index - 1];
+
   return (
     <Pane
-      aside={
-        log !== null && log.months.length > 1 ? (
-          <label>
-            {de.diagnostics.logMonth}
-            <select onChange={(event) => setMonth(event.currentTarget.value)} value={log.month}>
-              {log.months.map((entry) => (
-                <option key={entry} value={entry}>
-                  {entry}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null
-      }
+      aside={log === null ? null : <span>{log.month}</span>}
       className="log"
       title={de.diagnostics.log}
     >
@@ -100,6 +92,12 @@ export function LogPanel({ api, refreshKey = '' }: LogPanelProps) {
           slot={3}
         >
           {de.diagnostics.logSave}
+        </Softkey>
+        <Softkey disabled={older === undefined} onPress={() => setMonth(older)} slot={5}>
+          {de.diagnostics.logOlder}
+        </Softkey>
+        <Softkey disabled={newer === undefined} onPress={() => setMonth(newer)} slot={6}>
+          {de.diagnostics.logNewer}
         </Softkey>
       </Softkeys>
     </Pane>

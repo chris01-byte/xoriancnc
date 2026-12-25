@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
 import type { StatusFields } from '../../api/protocol';
+import { Choice } from '../../components/choice';
 import { ConfirmDialog } from '../../components/confirm-dialog';
-import { TouchButton } from '../../components/touch-button';
 import { de } from '../../i18n/de';
 import { homingSteps, homingTargets, type HomingTarget } from './homing-steps';
 
@@ -30,13 +30,15 @@ export function HomingDialog({ onCancel, onConfirm, setup }: HomingDialogProps) 
       onConfirm={() => onConfirm(target)}
       title={de.homing.title}
     >
-      <div aria-label={de.homing.which} className="choice" role="group">
-        {homingTargets.map((name) => (
-          <TouchButton aria-pressed={target === name} key={name} onClick={() => setTarget(name)}>
-            {name === 'all' ? de.homing.all : de.axis[name]}
-          </TouchButton>
-        ))}
-      </div>
+      <Choice
+        label={de.homing.which}
+        onChoose={setTarget}
+        options={homingTargets.map((name) => [
+          name,
+          name === 'all' ? de.homing.all : de.axis[name],
+        ])}
+        value={target}
+      />
       {steps === null ? (
         <p>{de.homing.unknown}</p>
       ) : (
