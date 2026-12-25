@@ -103,9 +103,9 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
         "dann die letzten Bewegungen aus. Bitte G40 und M30 davor schreiben."
     ),
     "slanting_retract": (
-        "Vor diesem M6 führe Z schräg nach oben, in die fertige Kontur hinein. Nach G40 (Ende der "
-        "Radiuskorrektur) fehlt ein Weg. Bitte G40 in den Satz schreiben, der in X und Y vom Teil "
-        "wegführt."
+        "Vor diesem M6 führe Z schräg nach oben, vielleicht ins fertige Teil. Davor fehlt ein Weg "
+        "in X und Y, meist nach G40 (Ende der Radiuskorrektur). Bitte G40 in den Satz schreiben, "
+        "der vom Teil wegführt."
     ),
     "spline": (
         "Splines (G5, G5.1, G5.2) fährt LinuxCNC anders als programmiert oder lässt sie aus. Bitte "

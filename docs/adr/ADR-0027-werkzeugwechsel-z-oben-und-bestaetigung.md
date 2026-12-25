@@ -33,8 +33,9 @@ gilt deshalb nur, wenn die Null der Z-Achse oben liegt (`axes.z.travel_max_mm = 
 
 SAFETY: Nach einem `G40` ohne Weg hält LinuxCNC den Punkt aus dem Programm für die Lage der
 Maschine, nicht den um den Fräserradius versetzten. Dorthin führe es auf dem Weg nach oben: im
-Eilgang schräg in die fertige Kontur, bei 20 mm Durchmesser um 10 mm (gemessen, B-105). Die
-Startprüfung sperrt solche Programme.
+Eilgang schräg in die fertige Kontur, bei 20 mm Durchmesser um 10 mm (gemessen, B-105). Dasselbe
+geschieht nach einer neuen Drehung (`G10 … R`), während `G52` oder `G92` gilt, denn deren
+Verschiebung dreht LinuxCNC nicht mit. Die Startprüfung sperrt solche Programme.
 
 Vorschau und Startprüfung lesen dieselbe INI und zeigen diese Fahrt mit. Steckt das verlangte
 Werkzeug schon in der Spindel, fährt Z trotzdem hoch, aber niemand muss etwas bestätigen.

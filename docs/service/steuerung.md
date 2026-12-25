@@ -169,7 +169,7 @@ ausschaltet. Der Dialog nennt das Werkzeug.
 | Lage | Was geschieht |
 |---|---|
 | Das Werkzeug steht noch im Werkstück | Z fährt senkrecht heraus, die Spindel läuft dabei aus. Aus einem Hinterschnitt muss das Programm vor `M6` selbst herausfahren |
-| Vor `M6` steht nur `G40` ohne Weg | Z führe schräg in die Kontur, die Startprüfung sperrt das Programm. `G40` gehört in den Satz, der in X und Y vom Teil wegführt. Ein `G0 Z…` dazwischen hilft nicht, auch das fährt schräg |
+| Vor `M6` steht nur `G40` ohne Weg | Z führe schräg in die Kontur, die Startprüfung sperrt das Programm. `G40` gehört in den Satz, der in X und Y vom Teil wegführt. Ein `G0 Z…` dazwischen hilft nicht, auch das fährt schräg. Dieselbe Sperre kommt nach `G10` mit Drehung (`R`) bei aktivem `G52` oder `G92`. Dort genügt ein Satz mit X und Y davor |
 | Das verlangte Werkzeug steckt schon | Z fährt trotzdem nach oben, gefragt wird nicht |
 | `T0 M6` | Die Spindel soll leer werden. Gefragt wird auch, wenn sie es schon ist |
 | Nach dem Wechsel | Z bleibt oben, bis das Programm es bewegt. Dessen Länge gilt erst mit `G43` |

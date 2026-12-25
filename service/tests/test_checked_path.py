@@ -288,6 +288,10 @@ def test_a_value_from_an_earlier_run_is_noticed(
         ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nG0 X30\nM6\nM2\n", None),
         ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nM6\nM2\n", Unsupported("slanting_retract", 7)),
         ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nG0 Z-4\nM6\nM2\n", None),
+        # Eine neue Drehung verschiebt bei LinuxCNC auch, was G52 verschoben hat, um 4 mm gemessen.
+        ("G52 X-9 Y5\nG10 L2 P0 X8 R-30\nT5 M6\nM2\n", Unsupported("slanting_retract", 3)),
+        ("G52 X-9 Y5\nG10 L2 P0 X8 R-30\nG0 X0 Y0\nT5 M6\nM2\n", None),
+        ("G10 L2 P0 X8 R-30\nG52 X-9 Y5\nT5 M6\nM2\n", None),
         # M66 wartet, und danach fragt LinuxCNC die Maschine, wo sie steht.
         ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nM66 P0 L0\nM6\nM2\n", None),
         ("G0 X9\nM2\nM61 Q5\n", None),

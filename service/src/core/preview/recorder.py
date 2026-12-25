@@ -579,7 +579,8 @@ class Recorder:
         if self._clears_for_change and math.dist(end[:2], self._tip[:2]) > _SAME_PLACE_MM:
             # SAFETY: After a G40 without a move LinuxCNC takes the programmed point for the place
             # where the machine stands. On the way up it would go there, as a rapid through the
-            # finished contour (B-105).
+            # finished contour (B-105). The same happens after a new rotation while G52 or G92 is
+            # active: It does not turn their shift.
             self._refuse("slanting_retract")
         self._straight("rapid", end)
 
