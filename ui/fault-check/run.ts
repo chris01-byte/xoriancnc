@@ -84,11 +84,14 @@ async function main(): Promise<number> {
     })
     .filter(shareOf(values.part));
   if (chosen.length === 0) throw new Error(`Kein Fehler enthält „${values.only}“`);
+  const jobs = Number(values.jobs);
+  if (!Number.isInteger(jobs) || jobs < 1) throw new Error(`Läufe zugleich: „${values.jobs}“?`);
 
   // Der Gegenlauf. Wären die Tests schon ohne Fehler rot, gälte jeder als bemerkt.
   const before = await firstRedTest(null, []);
   if (before !== null) throw new Error(`Tests sind schon ohne absichtlichen Fehler rot: ${before}`);
 
+  let noticed = 0;
   const problems: string[] = [];
   const queue = chosen.values();
   const work = async () => {
@@ -103,16 +106,17 @@ async function main(): Promise<number> {
         const test = await judge(fault);
         tell(test === null ? 'UNBEMERKT' : 'bemerkt', test === null ? '' : `[${test}]`);
         if (test === null) problems.push(`${name}: kein Test bemerkt den Fehler`);
+        else noticed += 1;
       } catch (error) {
         tell('UNBRAUCHBAR');
         problems.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   };
-  await Promise.all(Array.from({ length: Number(values.jobs) }, work));
-  console.log(`\nBemerkt: ${chosen.length - problems.length} von ${chosen.length} Fehlern`);
+  await Promise.all(Array.from({ length: jobs }, work));
+  console.log(`\nBemerkt: ${noticed} von ${chosen.length} Fehlern`);
   if (problems.length > 0) console.error(`\nZu klären:\n- ${problems.join('\n- ')}`);
-  return problems.length > 0 ? 1 : 0;
+  return noticed === chosen.length ? 0 : 1;
 }
 
 process.exitCode = await main().catch((error: unknown) => {
