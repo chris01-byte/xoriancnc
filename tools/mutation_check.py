@@ -355,6 +355,24 @@ FAULTS: tuple[Mutation, ...] = (
         "_LONGEST_PAUSE_SECONDS)\n        self.pause = 0.0\n        return True\n",
     ),
     Mutation(
+        "Die Abstände zwischen gleichen Umrichterfehlern wachsen ohne Grenze",
+        MODBUS,
+        "        self.pause = min(max(2 * self.pause, _SHORTEST_PAUSE_SECONDS), ",
+        "        self.pause = max(max(2 * self.pause, _SHORTEST_PAUSE_SECONDS), ",
+    ),
+    Mutation(
+        "Gemeldete Umrichterfehler belegen immer mehr Speicher",
+        MODBUS,
+        "            if len(self._reported_faults) > _REMEMBERED_FAULTS:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Vergessen wird der neueste statt der älteste Umrichterfehler",
+        MODBUS,
+        "                oldest = min(self._reported_faults, ",
+        "                oldest = max(self._reported_faults, ",
+    ),
+    Mutation(
         "Nach langer Zeit ist derselbe Umrichterfehler nicht wieder neu",
         MODBUS,
         "        if away > _LONGEST_PAUSE_SECONDS:\n",

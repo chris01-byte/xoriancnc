@@ -16,6 +16,7 @@ from config.profile import ModbusProfile, ModbusRegister, ProfileValidationError
 from core.events import new_event
 from core.modbus import (
     SpindleTelemetryPoller,
+    _ReportedFault,
     decode_register_value,
     encode_register_value,
     simulated_source,
@@ -234,7 +235,7 @@ def test_a_fault_that_keeps_coming_back_is_named_as_what_it_is(repository_root: 
                 reported_at.append(clock.now)
             clock.now += 1.0 if code else 14.0
 
-    # Eine Stunde lang alle 15 s. Die Abstände wachsen, verschwiegen wird er nie ganz.
+    # Eine Stunde lang alle 15 s. Die Abstände wachsen, verschwiegen wird er aber nie ganz.
     pauses = [later - earlier for earlier, later in itertools.pairwise(reported_at)]
     assert pauses == [15.0, 60.0, 120.0, 240.0, 480.0, 960.0]
 
@@ -247,6 +248,32 @@ def test_a_fault_that_keeps_coming_back_is_named_as_what_it_is(repository_root: 
         source.set_measurement(profile.registers["drive_fault"], 0.0)
         poller.poll_once()
         clock.now += 61.0
+
+
+def test_a_fault_that_never_stops_coming_back_is_named_every_hour() -> None:
+    """Wüchsen die Abstände immer weiter, stünde er nach zwei Tagen gar nicht mehr in der Liste."""
+    fault = _ReportedFault(seen_at=0.0, reported_at=0.0)
+    reported_at = [now for now in range(0, 48 * 3600, 60) if fault.comes_back(float(now))]
+
+    pauses = [later - earlier for earlier, later in itertools.pairwise(reported_at)]
+    assert pauses[-20:] == [3600] * 20
+
+
+def test_only_so_many_faults_are_remembered(repository_root: Path) -> None:
+    """Ein zählendes Register belegte sonst immer mehr Speicher. Vergessen wird der älteste."""
+    profile = _modbus_profile(repository_root)
+    source = simulated_source(profile)
+    clock = _Clock()
+    poller = SpindleTelemetryPoller(profile, source, clock)
+    for code in range(1, 141):
+        source.set_measurement(profile.registers["drive_fault"], float(code))
+        poller.poll_once()
+        clock.now += 60.0
+
+    remembered = sorted(poller._reported_faults)
+    assert len(remembered) == 100
+    assert remembered[-1] == 140
+    assert remembered[0] > 30
 
 
 def test_a_register_that_only_counts_is_no_flood_of_faults(repository_root: Path) -> None:
