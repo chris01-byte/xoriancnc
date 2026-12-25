@@ -739,7 +739,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "PIN-Bremse entfällt",
         ACCESS,
-        "        await self._sleeper(min(0.25 * (2 ** (attempts - 1)), 4.0))\n",
+        "            await self._sleeper(min(0.25 * (2 ** (attempts - 1)), 4.0))\n",
         "",
     ),
     Mutation(

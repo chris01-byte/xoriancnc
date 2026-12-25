@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import subprocess
 import sys
@@ -54,13 +55,16 @@ def test_code_that_cannot_be_loaded_is_no_proof(
 
 def test_every_entry_still_fits_the_source(tool: ModuleType, repository_root: Path) -> None:
     """Sonst fiele erst nach zwanzig Minuten auf, dass ein Umbau einen Eintrag verwaist hat."""
-    source = repository_root / "service" / "src"
-    orphaned = [
-        entry.name
-        for entry in (*tool.FAULTS, *tool.CORRECTIONS)
-        if (source / entry.file).read_text(encoding="utf-8").count(entry.old) != entry.occurrences
-    ]
-    assert orphaned == []
+    useless = []
+    for entry in (*tool.FAULTS, *tool.CORRECTIONS):
+        source = (repository_root / "service" / "src" / entry.file).read_text(encoding="utf-8")
+        try:
+            ast.parse(source.replace(entry.old, entry.new))
+        except SyntaxError:
+            useless.append(f"{entry.name}: nicht lauffähig")
+        if source.count(entry.old) != entry.occurrences:
+            useless.append(f"{entry.name}: verwaist")
+    assert useless == []
 
 
 def test_tests_that_never_end_are_no_proof(

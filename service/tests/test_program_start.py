@@ -165,30 +165,41 @@ def test_a_new_length_counts_at_once(
     assert check["axes"]["z"]["min_mm"] == pytest.approx(-32.0)
 
 
-@pytest.mark.parametrize("gap", [0.03, 0.08])
+@pytest.mark.parametrize("seconds", [None, 0.0, 0.05], ids=["before", "at once", "later"])
 def test_a_stop_while_the_tools_load_leaves_one_truth(
-    workplace: Workplace, observer: Observer, gap: float
+    workplace: Workplace, observer: Observer, seconds: float | None
 ) -> None:
     """# SAFETY: Der Service hielt die neue Tabelle für abgelehnt, LinuxCNC rechnete schon damit.
-    Geprüft war Z -10, gefahren -30."""
+    Geprüft war Z -10, gefahren -30.
+
+    ``seconds`` zählt ab dem Augenblick, in dem LinuxCNC lädt. Vorher darf der Stopp das Laden auch
+    verhindern. Dann gilt überall die alte Tabelle.
+    """
 
     async def both() -> tuple[dict[str, Any], dict[str, Any]]:
         shorter = [_tool(5, 12, 30.0), *TOOLS[1:]]
         updating = asyncio.create_task(workplace.execute("tool.table.update", tools=shorter))
-        await asyncio.sleep(gap)
+        await asyncio.sleep(0)
+        if seconds is not None:
+            async with asyncio.timeout(5.0):
+                while workplace.rig.activity == "idle":
+                    await asyncio.sleep(0.005)
+            await asyncio.sleep(seconds)
         return await workplace.execute("program.stop"), await updating
 
     stopped, updated = workplace.run(both())
 
-    assert (stopped["status"], updated["status"]) == ("accepted", "accepted")
+    assert stopped["status"] == "accepted"
+    assert updated["status"] == "accepted" or seconds is None, updated
+    length_mm = 30.0 if updated["status"] == "accepted" else 50.0
     workplace.load("G53 G0 Z0\nT5 M6\nG43\nG0 Z-60\nM2\n")
     check = workplace.check()
-    assert check["tools"] == [{"tool": 5, "length_mm": 30.0}]
+    assert check["tools"] == [{"tool": 5, "length_mm": length_mm}]
     assert workplace.start(check)["status"] == "accepted"
     _change_tools(workplace, 5)
     assert workplace.finish() == "finished"
     assert _reached(observer, 2, min) == pytest.approx(check["axes"]["z"]["min_mm"], abs=0.01)
-    assert check["axes"]["z"]["min_mm"] == pytest.approx(-30.0)
+    assert check["axes"]["z"]["min_mm"] == pytest.approx(length_mm - 60.0)
 
 
 def test_a_program_that_changes_a_length_has_to_be_confirmed(workplace: Workplace) -> None:
