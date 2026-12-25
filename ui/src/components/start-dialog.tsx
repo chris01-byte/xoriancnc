@@ -10,6 +10,7 @@ import { axes, type StatusFields } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { commandReasonText, de, interpolate } from '../i18n/de';
 import { formatDuration, formatMillimetres, formatMoment } from '../i18n/format';
+import { useCover, useSettled } from '../state/press-guard';
 import { TouchButton } from './touch-button';
 
 interface StartDialogProps {
@@ -33,11 +34,22 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
   const [confirmed, setConfirmed] = useState<ReadonlySet<Finding>>(new Set());
   const [starting, setStarting] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const isSettled = useSettled(check?.check_id ?? null);
+  useCover();
 
   useEffect(() => {
     // Sonst bekäme noch der Startknopf darunter die Tasten.
     dialogRef.current?.focus();
   }, [attempt]);
+
+  useEffect(() => {
+    // Nicht am Dialog selbst: Lag die Tafel „Keine Verbindung“ darüber, hat er den Fokus verloren.
+    const closeWithEscape = ({ key }: KeyboardEvent) => {
+      if (key === 'Escape' && !starting) onClose();
+    };
+    document.addEventListener('keydown', closeWithEscape);
+    return () => document.removeEventListener('keydown', closeWithEscape);
+  }, [onClose, starting]);
 
   useEffect(() => {
     let abandoned = false;
@@ -108,9 +120,6 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
       aria-label={de.start.title}
       aria-modal="true"
       className="dialog-backdrop"
-      onKeyDown={({ key }) => {
-        if (key === 'Escape' && !starting) onClose();
-      }}
       ref={dialogRef}
       role="dialog"
       tabIndex={-1}
@@ -145,7 +154,9 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
             <TouchButton onClick={checkAgain}>{de.start.checkAgain}</TouchButton>
           )}
           <TouchButton
-            disabled={!canStart || starting || check === null || check.findings.some(isOpen)}
+            disabled={
+              !canStart || starting || check === null || !isSettled || check.findings.some(isOpen)
+            }
             onClick={() => check !== null && void start(check)}
             tone="primary"
           >

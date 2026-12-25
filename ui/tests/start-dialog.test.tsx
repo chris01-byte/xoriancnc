@@ -7,6 +7,7 @@ import { StartDialog } from '../src/components/start-dialog';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { commandReasonText, de, interpolate } from '../src/i18n/de';
 import { formatMoment } from '../src/i18n/format';
+import { pressGuard } from '../src/state/press-guard';
 import { acceptedResponse, programCheck, rejectedResponse, withProgram } from './fixtures';
 
 const block: Finding = {
@@ -60,6 +61,10 @@ function dialog(program: Partial<StatusData['program']> = {}, canStart = true) {
 }
 
 const startButton = () => screen.getByRole('button', { name: de.start.confirm });
+const pressStart = async () => {
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  fireEvent.click(startButton());
+};
 
 describe('StartDialog', () => {
   it('prüft zuerst und startet dann genau das Geprüfte', async () => {
@@ -69,13 +74,25 @@ describe('StartDialog', () => {
     expect(startButton()).toBeDisabled();
 
     expect(await screen.findByText(de.start.nothingFound)).toBeInTheDocument();
-    fireEvent.click(startButton());
+    await pressStart();
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(sendCommand.mock.calls).toEqual([
       ['program.check', {}],
       ['program.start', { check_id: 'check-1', mode: 'normal', confirmed: [] }],
     ]);
+  });
+
+  it('SAFETY: startet nicht mit dem zweiten Druck eines Doppelklicks', async () => {
+    pressGuard.quietMs = 700;
+    answer({});
+    render(dialog());
+    await screen.findByText(de.start.nothingFound);
+
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(startButton()).toBeDisabled();
+    await pressStart();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
   it('zeigt Fahrbereich, Nullpunkt, Werkzeuge und Dauer in Zahlen', async () => {
@@ -120,7 +137,7 @@ describe('StartDialog', () => {
     fireEvent.click(boxes[0]!);
     expect(startButton()).toBeDisabled();
     fireEvent.click(boxes[0]!);
-    fireEvent.click(startButton());
+    await pressStart();
 
     await waitFor(() =>
       expect(sendCommand).toHaveBeenLastCalledWith('program.start', {
@@ -146,7 +163,7 @@ describe('StartDialog', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     // Gefunden wurde nichts, was den Start betrifft. Das steht weiter da.
     expect(screen.getByText(de.start.nothingFound)).toBeInTheDocument();
-    fireEvent.click(startButton());
+    await pressStart();
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(sendCommand).toHaveBeenLastCalledWith('program.start', {
@@ -174,7 +191,7 @@ describe('StartDialog', () => {
     render(dialog());
     fireEvent.click(await screen.findByRole('checkbox'));
     sendCommand.mockResolvedValueOnce(rejectedResponse('start', 'check_outdated', message));
-    fireEvent.click(startButton());
+    await pressStart();
 
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(onClose).not.toHaveBeenCalled();
@@ -222,7 +239,7 @@ describe('StartDialog', () => {
     await screen.findByText(de.start.nothingFound);
     sendCommand.mockRejectedValueOnce(new Error('gone'));
 
-    fireEvent.click(startButton());
+    await pressStart();
 
     expect(await screen.findByRole('alert')).toHaveTextContent(de.start.unclear);
     expect(startButton()).toBeDisabled();
@@ -250,11 +267,12 @@ describe('StartDialog', () => {
     answer({});
     render(dialog());
     await screen.findByText(de.start.nothingFound);
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    // Lag die Tafel „Keine Verbindung“ darüber, hat der Dialog den Fokus nicht mehr.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
 
     sendCommand.mockReturnValueOnce(new Promise(() => undefined));
-    fireEvent.click(startButton());
+    await pressStart();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -264,7 +282,7 @@ describe('StartDialog', () => {
     render(dialog());
     await screen.findByText(de.start.nothingFound);
 
-    fireEvent.click(startButton());
+    await pressStart();
     fireEvent.click(startButton());
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());

@@ -1,0 +1,169 @@
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { AccessDialog } from '../src/components/access-dialog';
+import { ConfirmDialog } from '../src/components/confirm-dialog';
+import { ConnectionLost } from '../src/components/connection-lost';
+import { StartDialog } from '../src/components/start-dialog';
+import { StopNoticeBar } from '../src/components/stop-notice';
+import { ToolChangeDialog } from '../src/components/tool-change-dialog';
+import type { CommandSender } from '../src/features/setup/use-continuous-jog';
+import { de } from '../src/i18n/de';
+import { pressGuard } from '../src/state/press-guard';
+import type { StopNotice } from '../src/state/stop-courier';
+import { acceptedResponse, pendingToolChange } from './fixtures';
+
+let count = 0;
+beforeEach(() => {
+  pressGuard.quietMs = 700;
+  vi.useFakeTimers();
+  // Die nachgebildete Uhr beginnt vor jedem Test von vorn, die echte nie.
+  vi.advanceTimersByTime((count += 1) * 60_000);
+});
+afterEach(() => {
+  fireEvent.blur(window);
+  cleanup();
+  vi.advanceTimersByTime(1000);
+  vi.useRealTimers();
+});
+
+const pass = (milliseconds: number) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
+const isGuarded = () => document.body.dataset.guarded === 'true';
+
+/** jsdom kennt die Angaben zum Zeiger nicht. */
+function pointer(name: 'pointerDown' | 'pointerUp' | 'pointerMove', details: object = {}) {
+  const event = createEvent[name](document.body);
+  const all = { pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 0, ...details };
+  for (const [key, value] of Object.entries(all)) Object.defineProperty(event, key, { value });
+  fireEvent(document.body, event);
+}
+const tap = () => {
+  pointer('pointerDown');
+  pointer('pointerUp');
+};
+
+const neverAnswered: CommandSender = () => new Promise(() => undefined);
+const notice: StopNotice = {
+  action: 'program.stop',
+  state: 'undelivered',
+  retrying: true,
+  reason: null,
+};
+
+describe('Drücken, wo eben noch etwas anderes war', () => {
+  const dialog = () => (
+    <ConfirmDialog confirmLabel="Ja" onCancel={vi.fn()} onConfirm={vi.fn()} text="?" title="?" />
+  );
+
+  it('SAFETY: die Seite nimmt erst wieder etwas an, wenn es eine Weile ruhig war', async () => {
+    // Wer auf „Stopp“ hämmert, traf nach dem Verschwinden der Tafel den Knopf darunter. Im Versuch
+    // waren das eine Referenzfahrt und ein Jog.
+    const rendered = render(dialog());
+    tap();
+    await pass(100);
+    expect(isGuarded()).toBe(false);
+    rendered.unmount();
+    expect(isGuarded()).toBe(true);
+
+    for (let taps = 0; taps < 8; taps += 1) {
+      await pass(250);
+      expect(isGuarded()).toBe(true);
+      tap();
+    }
+    await pass(600);
+    expect(isGuarded()).toBe(true);
+    await pass(150);
+    expect(isGuarded()).toBe(false);
+  });
+
+  it.each([
+    ['die Tafel', <ConnectionLost key="" measuredAt={0} onStop={vi.fn()} />],
+    ['die Anmeldung', <AccessDialog key="" lastRole={null} onAuthenticate={vi.fn()} />],
+    [
+      'der Startdialog',
+      <StartDialog key="" canStart onClose={vi.fn()} program={null} sendCommand={neverAnswered} />,
+    ],
+    [
+      'der Werkzeugwechsel',
+      <ToolChangeDialog key="" pending={pendingToolChange} sendCommand={neverAnswered} />,
+    ],
+    [
+      'der Hinweis zum Stopp',
+      <StopNoticeBar key="" needsLogin={false} notice={notice} onDismiss={vi.fn()} />,
+    ],
+  ])('SAFETY: das gilt auch, wenn %s verschwindet', async (_name, layer) => {
+    const rendered = render(layer);
+    await pass(1000);
+    expect(isGuarded()).toBe(false);
+    rendered.unmount();
+    expect(isGuarded()).toBe(true);
+  });
+
+  it('SAFETY: ein Finger, der noch liegt, klickt nichts an, was darunter zum Vorschein kommt', async () => {
+    const rendered = render(dialog());
+    pointer('pointerDown');
+    rendered.unmount();
+    await pass(5000);
+    expect(isGuarded()).toBe(true);
+
+    pointer('pointerUp');
+    await pass(600);
+    expect(isGuarded()).toBe(true);
+    await pass(150);
+    expect(isGuarded()).toBe(false);
+  });
+
+  it('SAFETY: auch der erste Druck kann noch der Tafel gelten', async () => {
+    // Niemand hat vorher gedrückt, der Finger war aber schon unterwegs.
+    render(dialog()).unmount();
+    await pass(300);
+    expect(isGuarded()).toBe(true);
+    await pass(450);
+    expect(isGuarded()).toBe(false);
+  });
+
+  it.each([
+    ['außerhalb des Fensters losgelassen', () => pointer('pointerMove', { pointerType: 'mouse' })],
+    ['das Fenster verlassen', () => fireEvent.blur(window)],
+    ['neu gedrückt', () => pointer('pointerDown', { pointerId: 2, pointerType: 'mouse' })],
+  ])('bleibt nicht für immer gesperrt, wenn jemand %s hat', async (_case, happens) => {
+    const rendered = render(dialog());
+    pointer('pointerDown', { pointerType: 'mouse', buttons: 1 });
+    rendered.unmount();
+    happens();
+    pointer('pointerUp', { pointerId: 2, pointerType: 'mouse' });
+    await pass(800);
+    expect(isGuarded()).toBe(false);
+  });
+});
+
+describe('Zwei Werkzeugwechsel kurz nacheinander', () => {
+  const sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('x'));
+  const change = (event_id: string) => (
+    <ToolChangeDialog pending={{ ...pendingToolChange, event_id }} sendCommand={sendCommand} />
+  );
+  const goOn = () => screen.getByRole('button', { name: de.toolChange.continue });
+
+  it('SAFETY: ein Doppelklick bestätigt nicht auch den nächsten, ungelesen', async () => {
+    const rendered = render(change('eins'));
+    expect(goOn()).toBeDisabled();
+    await pass(750);
+    expect(goOn()).toBeEnabled();
+    tap();
+    fireEvent.click(goOn());
+    await pass(300);
+    rendered.rerender(change('zwei'));
+
+    // Auch wer weiter hämmert, bestätigt nichts.
+    for (let taps = 0; taps < 5; taps += 1) {
+      tap();
+      expect(goOn()).toBeDisabled();
+      await pass(300);
+    }
+    // „Programm stoppen“ geht dagegen immer.
+    expect(screen.getByRole('button', { name: de.toolChange.stop })).toBeEnabled();
+    await pass(750);
+    expect(goOn()).toBeEnabled();
+    expect(sendCommand.mock.calls).toEqual([['event.ack', { event_id: 'eins' }]]);
+  });
+});

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { de } from '../i18n/de';
+import { useCover } from '../state/press-guard';
 import { TouchButton } from './touch-button';
 
 interface ConfirmDialogProps {
@@ -20,6 +21,7 @@ export function ConfirmDialog({
   title,
 }: ConfirmDialogProps) {
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
+  useCover();
 
   useEffect(() => {
     confirmButtonRef.current?.focus();

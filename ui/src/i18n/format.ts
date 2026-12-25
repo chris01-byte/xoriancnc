@@ -35,3 +35,11 @@ export function formatDuration(seconds: number): string {
     minutes: String(minutes % 60).padStart(2, '0'),
   });
 }
+
+/** Wie lange schon nichts mehr kommt, in der größten Einheit, die noch etwas sagt. */
+export function formatWaiting(seconds: number): string {
+  if (seconds < 120) return interpolate(de.connectionLost.seconds, { seconds });
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 120) return interpolate(de.connectionLost.minutes, { minutes });
+  return interpolate(de.connectionLost.hours, { hours: Math.floor(minutes / 60) });
+}

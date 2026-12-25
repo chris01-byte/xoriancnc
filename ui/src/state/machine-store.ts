@@ -1,5 +1,6 @@
 import {
   statusFieldNames,
+  type AccessRole,
   type ApiEvent,
   type RejectedCommandResponse,
   type StatusData,
@@ -27,6 +28,8 @@ export interface MachineStoreState {
    * `visibleStatus` in `action-availability.ts` herausgibt.
    */
   status: StatusData | null;
+  /** Womit dieses Gerät zuletzt angemeldet war. Das bleibt auch nach einer Unterbrechung. */
+  lastRole: AccessRole | null;
   freshness: Freshness;
   /** Wann die Werte gemessen wurden, nach der Uhr dieses Geräts. */
   measuredAt: number | null;
@@ -47,6 +50,7 @@ const keptMessages = 200;
 export const initialState: MachineStoreState = {
   connection: 'connecting',
   status: null,
+  lastRole: null,
   freshness: 'fresh',
   measuredAt: null,
   lastSeq: null,
@@ -115,6 +119,7 @@ export class MachineStore {
     this.setState({
       connection: 'online',
       status,
+      lastRole: status.access.role,
       lastSeq: seq,
       commandError: outdated ? null : this.state.commandError,
       stopNotice: recovered && stopNotice?.state === 'refused' ? null : stopNotice,
@@ -128,10 +133,9 @@ export class MachineStore {
     if (messages.some((known) => known.event.event_id === event.event_id)) {
       return;
     }
-    const latest = messages[0]?.event.number;
+    const latest = messages[0]?.event.number ?? 0;
     // Ist die Nummer nicht größer, zählt ein neu gestarteter Service wieder von vorn.
-    const expected = latest === undefined || event.number > latest ? latest : 0;
-    const afterGap = expected !== undefined && event.number > expected + 1;
+    const afterGap = event.number > (event.number > latest ? latest : 0) + 1;
     this.setState({ messages: [{ event, afterGap }, ...messages].slice(0, keptMessages) });
   }
 

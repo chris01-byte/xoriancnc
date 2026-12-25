@@ -159,11 +159,35 @@ select:focus-visible {
   color: var(--palette-ffe1e4);
 }
 
-/* Werte, die nicht mehr aktuell sind. Zu lesen sind sie noch, zu verwechseln nicht. */
-[data-freshness='stale'] :is(.status-fact, .program-facts, .diagnostics-telemetry) dd,
-[data-freshness='stale'] :is(.dro-value, .override-slider) output {
-  color: var(--palette-6c7c88);
+/* Werte, die nicht mehr aktuell sind. Zu lesen sind sie noch, zu verwechseln nicht. Neue Anzeigen
+   gehören mit in diese Liste. */
+[data-freshness='stale']
+  :is(
+    .status-fact dd,
+    .program-facts dd,
+    .diagnostics-telemetry dd,
+    .diagnostics-links dd,
+    .dro-value output,
+    .override-slider output,
+    .mdi-panel__modes,
+    .signal-light,
+    .single-block-control,
+    .tools-view__active,
+    .wcs-select select
+  ) {
+  color: var(--palette-9aabb8);
   font-style: italic;
+  filter: grayscale(1);
+}
+
+/* SAFETY: Something that covered the page has just gone. Until everybody has let go for a moment, a
+   press there was meant for what is no longer there. Only stopping still counts, see press-guard.ts. */
+body[data-guarded] .app-shell {
+  pointer-events: none;
+}
+
+body[data-guarded] .stop-button {
+  pointer-events: auto;
 }
 
 /* Liegt über allem, auch über Dialogen (z-index 10). Nur der Hinweis zum Stopp liegt höher. */
@@ -315,6 +339,14 @@ select:focus-visible {
   margin: 0;
 }
 
+.status-fact--columns-2 {
+  grid-column: span 2;
+}
+
+.status-fact--columns-3 {
+  grid-column: span 3;
+}
+
 .status-fact dt {
   color: var(--color-text-muted);
   font-size: 0.78rem;
@@ -363,6 +395,10 @@ select:focus-visible {
   grid-column: 1 / -1;
   width: 100%;
   accent-color: var(--color-info);
+}
+
+.override-slider--unknown input {
+  visibility: hidden;
 }
 
 .override-slider output {
@@ -1272,6 +1308,13 @@ select:focus-visible {
   margin: 0;
 }
 
+.access-dialog > .access-dialog__warning {
+  border-left: 6px solid var(--color-danger);
+  background: var(--palette-452d34);
+  color: var(--palette-ffe1e4);
+  font-weight: 700;
+}
+
 .access-dialog fieldset,
 .access-dialog label {
   display: grid;
@@ -1897,6 +1940,10 @@ select:focus-visible {
 }
 
 @media (max-width: 720px) {
+  .status-fact {
+    grid-column: auto;
+  }
+
   .status-bar__facts,
   .override-controls__sliders,
   .app-shell__workspace,

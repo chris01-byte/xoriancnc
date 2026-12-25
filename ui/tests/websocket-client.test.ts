@@ -215,6 +215,84 @@ describe('Alter der Verbindung', () => {
     expect(store.getSnapshot().stopNotice).toBeNull();
   });
 
+  it('SAFETY: schickt ihn mit derselben Kennung noch einmal, wenn die Antwort ausblieb', async () => {
+    connect();
+    void client.sendCommand('program.stop', {}).catch(() => undefined);
+    const [first] = socket().sentDocuments() as { id: string }[];
+    socket().receive({ v: 1, type: 'command.received', id: first?.id });
+    receiveFor(1500);
+    // Er ist angekommen, die Achsen bremsen noch.
+    expect(store.getSnapshot().stopNotice).toBeNull();
+
+    socket().disconnect();
+    await vi.advanceTimersByTimeAsync(300);
+    connect();
+    expect(socket().sentDocuments()).toEqual([
+      expect.objectContaining({ id: first?.id, action: 'program.stop', resent: true }),
+    ]);
+    // Gerade erst geschickt, ist noch nichts überfällig.
+    receiveFor(900);
+    expect(store.getSnapshot().stopNotice).toBeNull();
+  });
+
+  it('SAFETY: hält eine Leitung nach dem Wiederverbinden nicht für schneller, als sie ist', async () => {
+    connect();
+    receiveFor(1000);
+    socket().disconnect();
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(1600);
+    socket().open();
+    sequence = 0;
+    socket().receive(fullStatus(undefined, now() - 800));
+
+    expect(freshness()).toBe('stale');
+  });
+
+  it('traut einer langsam geöffneten Verbindung, sobald eine Antwort schnell kommt', async () => {
+    // Bis zum ersten Status verging viel Zeit. Das kann an der Leitung liegen oder am Tablet.
+    client.connect();
+    vi.advanceTimersByTime(2400);
+    connect();
+    receiveFor(300);
+    expect(freshness()).toBe('stale');
+
+    const command = client.sendCommand('machine.enable', {});
+    const [sent] = socket().sentDocuments() as { id: string }[];
+    vi.advanceTimersByTime(40);
+    socket().receive(acceptedResponse(sent?.id ?? ''));
+    await command;
+    receiveFor(200);
+    expect(freshness()).toBe('fresh');
+  });
+
+  it('behält nach einem Abriss keinen Zugang, den der Service nicht mehr kennt', async () => {
+    const login = client.authenticate('operator', '1234');
+    socket().open();
+    void login.catch(() => undefined);
+    const again = client.authenticate('operator', '1234');
+    const id = (socket().sentDocuments() as { id: string }[]).at(-1)?.id;
+    const access_token = 'x'.repeat(43);
+    socket().receive({
+      v: 1,
+      type: 'access.response',
+      id,
+      status: 'accepted',
+      role: 'operator',
+      access_token,
+    });
+    await again;
+    expect(client.accessToken).toBe(access_token);
+
+    socket().disconnect();
+    expect(client.accessToken).toBeNull();
+  });
+
+  it('zeigt nur Ablehnungen eigener Kommandos', () => {
+    connect();
+    socket().receive(rejectedResponse('fremd', 'busy'));
+    expect(store.getSnapshot().commandError).toBeNull();
+  });
+
   it('schickt einen Stopp nur einmal, solange die Verbindung steht', () => {
     connect();
     void client.sendCommand('program.stop', {}).catch(() => undefined);

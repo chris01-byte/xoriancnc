@@ -5,6 +5,7 @@ import { axes } from '../api/protocol';
 import { commandReasonText, de, interpolate } from '../i18n/de';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import type { Message } from '../state/machine-store';
+import { useCover } from '../state/press-guard';
 import { StopButton } from './stop-button';
 import { TouchButton } from './touch-button';
 
@@ -74,6 +75,8 @@ export function ProbeDialog({
     setFeedback(null);
     setStarted(true);
   };
+
+  useCover();
 
   const abort = async () => {
     const response = await sendCommand('probe.abort', {});

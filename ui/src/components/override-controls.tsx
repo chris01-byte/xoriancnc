@@ -25,12 +25,17 @@ export function OverrideControls({ disabled, overrides, onSet }: OverrideControl
           const value = overrides?.[target] ?? 0;
           const maximum = target === 'rapid' ? 100 : 200;
           return (
-            <label className="override-slider" key={target}>
+            <label
+              className={`override-slider${overrides === null ? ' override-slider--unknown' : ''}`}
+              key={target}
+            >
               <span>{de.status[target]}</span>
               <output>{overrides === null ? de.common.unknown : `${value.toFixed(0)} %`}</output>
               <input
                 aria-label={de.status[target]}
-                disabled={disabled}
+                // SAFETY: Without the present value the slider stands somewhere, and the first touch
+                // would send that.
+                disabled={disabled || overrides === null}
                 max={maximum}
                 min="0"
                 onChange={(event) => setLatest(target, Number(event.currentTarget.value))}

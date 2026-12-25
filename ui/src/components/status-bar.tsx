@@ -33,6 +33,7 @@ export function StatusBar({ availability, state, onOverride, readOnly = false }:
       ) : null}
       <div className="status-bar__facts">
         <StatusFact
+          columns={2}
           label={de.status.activity}
           value={status?.activity ? de.activity[status.activity] : de.common.unknown}
         />
@@ -53,6 +54,11 @@ export function StatusBar({ availability, state, onOverride, readOnly = false }:
           value={status?.tool ? `T${status.tool.number}` : de.common.unknown}
         />
         <StatusFact
+          label={de.status.homed}
+          value={status?.homed ? formatHomedAxes(status.homed) : de.common.unknown}
+        />
+        <StatusFact
+          columns={2}
           label={de.status.toolCorrection}
           value={
             status?.tool
@@ -61,12 +67,9 @@ export function StatusBar({ availability, state, onOverride, readOnly = false }:
           }
         />
         <StatusFact
+          columns={3}
           label={de.status.spindle}
           value={status?.spindle ? formatSpindleTelemetry(status.spindle) : de.common.unknown}
-        />
-        <StatusFact
-          label={de.machineState.homed}
-          value={status?.homed ? formatHomedAxes(status.homed) : de.common.unknown}
         />
       </div>
       {readOnly ? null : (
@@ -80,16 +83,15 @@ export function StatusBar({ availability, state, onOverride, readOnly = false }:
   );
 }
 
-function formatSpindleTelemetry(spindle: StatusFields['spindle']): string {
-  const target = formatRpm(spindle.rpm_set);
-  const actual = spindle.rpm_actual === null ? de.common.unknown : formatRpm(spindle.rpm_actual);
-  // SAFETY: Telemetry freshness is determined only by the service and must never be hidden or used as a release.
-  const freshness = spindle.stale ? ` · ${de.status.stale}` : '';
-  return `${de.status.spindleSet} ${target} · ${de.status.spindleActual} ${actual}${freshness}`;
-}
-
-function formatRpm(value: number): string {
-  return `${value.toLocaleString('de-DE')} ${de.status.rpmUnit}`;
+function formatSpindleTelemetry({ rpm_actual, rpm_set, stale }: StatusFields['spindle']): string {
+  const actual = rpm_actual === null ? de.common.unknown : rpm_actual.toLocaleString('de-DE');
+  // SAFETY: Telemetry freshness is determined only by the service and must never be hidden or used as
+  // a release. Where space runs out, the end is cut off, so what matters comes first.
+  return [
+    ...(stale ? [de.status.stale] : []),
+    `${de.status.spindleActual} ${actual}`,
+    `${de.status.spindleSet} ${rpm_set.toLocaleString('de-DE')} ${de.status.rpmUnit}`,
+  ].join(' · ');
 }
 
 function formatHomedAxes(homed: StatusFields['homed']): string {
@@ -97,9 +99,16 @@ function formatHomedAxes(homed: StatusFields['homed']): string {
   return names.length === 0 ? de.status.noAxisHomed : names.join(' ');
 }
 
-function StatusFact({ label, value }: { label: string; value: string }) {
+interface StatusFactProps {
+  /** So viele Spalten braucht der längste Text. */
+  columns?: 1 | 2 | 3;
+  label: string;
+  value: string;
+}
+
+function StatusFact({ columns = 1, label, value }: StatusFactProps) {
   return (
-    <dl className="status-fact">
+    <dl className={`status-fact status-fact--columns-${columns}`} title={value}>
       <dt>{label}</dt>
       <dd>{value}</dd>
     </dl>

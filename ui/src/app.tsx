@@ -131,7 +131,12 @@ export function App() {
                 status={machine}
               />
             ) : activeView === 'tools' ? (
-              <ToolsView messages={state.messages} sendCommand={sendCommand} status={machine} />
+              <ToolsView
+                isOnline={state.connection === 'online'}
+                messages={state.messages}
+                sendCommand={sendCommand}
+                status={machine}
+              />
             ) : activeView === 'diagnostics' ? (
               <DiagnosticsView
                 connection={state.connection}
@@ -173,7 +178,10 @@ export function App() {
         ) : null}
       </div>
       {state.connection === 'login' ? (
-        <AccessDialog onAuthenticate={(role, pin) => client.authenticate(role, pin)} />
+        <AccessDialog
+          lastRole={state.lastRole}
+          onAuthenticate={(role, pin) => client.authenticate(role, pin)}
+        />
       ) : null}
       {isLost ? (
         <ConnectionLost
@@ -183,7 +191,11 @@ export function App() {
           }
         />
       ) : null}
-      <StopNoticeBar notice={state.stopNotice} onDismiss={() => client.dismissStopNotice()} />
+      <StopNoticeBar
+        needsLogin={state.connection === 'login'}
+        notice={state.stopNotice}
+        onDismiss={() => client.dismissStopNotice()}
+      />
     </main>
   );
 }

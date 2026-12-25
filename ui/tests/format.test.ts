@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatDuration, formatMillimetres, formatMoment } from '../src/i18n/format';
+import { formatDuration, formatMillimetres, formatMoment, formatWaiting } from '../src/i18n/format';
 
 describe('Zahlen und Zeiten', () => {
   it.each([
@@ -30,4 +30,15 @@ describe('Zahlen und Zeiten', () => {
     expect(formatMoment(new Date(2026, 6, 11, 14, 2).toISOString(), now)).toBe('14:02');
     expect(formatMoment(new Date(2026, 6, 10, 14, 2).toISOString(), now)).toBe('10.07., 14:02');
   });
+});
+
+it.each([
+  [2, '2 Sekunden'],
+  [119, '119 Sekunden'],
+  [120, '2 Minuten'],
+  [7199, '119 Minuten'],
+  [7200, '2 Stunden'],
+  [90_000, '25 Stunden'],
+])('nennt nach %s Sekunden ohne Werte „%s“', (seconds, text) => {
+  expect(formatWaiting(seconds)).toBe(text);
 });

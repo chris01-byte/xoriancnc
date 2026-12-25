@@ -49,7 +49,9 @@ describe('functions the service declares unavailable', () => {
 
     fireEvent.click(screen.getByRole('button', { name: de.execute.start }));
     await screen.findByText(de.start.nothingFound);
-    fireEvent.click(screen.getByRole('button', { name: de.start.confirm }));
+    const confirm = screen.getByRole('button', { name: de.start.confirm });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
 
     await waitFor(() =>
       expect(sendCommand).toHaveBeenLastCalledWith(
@@ -77,7 +79,7 @@ describe('functions the service declares unavailable', () => {
 
   it('greys out the guided length measurement but keeps the tool table usable', async () => {
     const sendCommand = vi.fn<CommandSender>().mockImplementation(toolTable);
-    render(<ToolsView messages={[]} sendCommand={sendCommand} status={locked} />);
+    render(<ToolsView isOnline messages={[]} sendCommand={sendCommand} status={locked} />);
 
     await screen.findByText('Schaftfräser 6 mm');
     expect(screen.getByRole('button', { name: de.tools.measureLength })).toBeDisabled();
@@ -86,7 +88,7 @@ describe('functions the service declares unavailable', () => {
   });
 
   it('offers everything again once the service no longer lists a lock', async () => {
-    render(<ToolsView messages={[]} sendCommand={toolTable} status={loaded} />);
+    render(<ToolsView isOnline messages={[]} sendCommand={toolTable} status={loaded} />);
 
     await screen.findByText('Schaftfräser 6 mm');
     expect(screen.getByRole('button', { name: de.tools.measureLength })).toBeEnabled();

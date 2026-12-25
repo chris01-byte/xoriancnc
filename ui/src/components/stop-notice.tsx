@@ -1,14 +1,18 @@
 import { de } from '../i18n/de';
+import { useCover } from '../state/press-guard';
 import type { StopNotice } from '../state/stop-courier';
 import { TouchButton } from './touch-button';
 
 interface StopNoticeBarProps {
+  /** Erst nach der Anmeldung kommt wieder ein Kommando an. */
+  needsLogin: boolean;
   notice: StopNotice | null;
   onDismiss: () => void;
 }
 
 /** SAFETY: Says over everything else that a stop did not arrive, and what helps instead. */
-export function StopNoticeBar({ notice, onDismiss }: StopNoticeBarProps) {
+export function StopNoticeBar({ needsLogin, notice, onDismiss }: StopNoticeBarProps) {
+  useCover(notice !== null);
   if (notice === null) {
     return null;
   }
@@ -19,7 +23,7 @@ export function StopNoticeBar({ notice, onDismiss }: StopNoticeBarProps) {
       <p className="stop-notice__estop">{de.stopNotice.useEstop}</p>
       {reason === null ? null : <p>{reason}</p>}
       {retrying ? (
-        <p>{de.stopNotice.retrying}</p>
+        <p>{needsLogin ? de.stopNotice.retryingAfterLogin : de.stopNotice.retrying}</p>
       ) : (
         <TouchButton onClick={onDismiss}>{de.stopNotice.dismiss}</TouchButton>
       )}

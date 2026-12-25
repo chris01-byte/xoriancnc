@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/app';
 import type { StatusFields } from '../src/api/protocol';
 import { de } from '../src/i18n/de';
+import { pressGuard } from '../src/state/press-guard';
 import { FakeWebSocket } from './fake-websocket';
 import {
   acceptedResponse,
@@ -99,10 +100,85 @@ describe('Verbindung und Werte', () => {
     fireEvent.click(within(lost()!).getByRole('button', { name: de.execute.stop }));
     expect(actions()).toEqual(['program.stop']);
 
+    pressGuard.quietMs = 700;
     receive(statusDelta(1, {}, now()));
     expect(lost()).not.toBeInTheDocument();
+    // Wer weiter auf „Stopp“ drückt, darf nichts treffen, was darunter lag.
+    expect(document.body.dataset.guarded).toBe('true');
     expect(dro()).toEqual(['10.000', '20.000', '-5.000']);
     expect(screen.getByRole('button', { name: de.setup.homeAll })).toBeEnabled();
+  });
+
+  it.each([
+    ['Ausführen', 'program.stop', () => screen.getByRole('button', { name: de.execute.stop })],
+    ['Einrichten', 'machine.disable', () => screen.getByRole('button', { name: de.setup.disable })],
+    [
+      'Werkzeugwechsel',
+      'program.stop',
+      () => screen.getByRole('button', { name: de.toolChange.stop }),
+    ],
+    ['Tafel', 'program.stop', () => within(lost()!).getByRole('button', { name: de.execute.stop })],
+  ])(
+    'SAFETY: hält schon beim Drücken an, nicht erst beim Loslassen: %s',
+    async (place, action, find) => {
+      const isWaiting = place === 'Werkzeugwechsel';
+      open({ ...baseStatus, pending: isWaiting ? [pendingToolChange] : [] });
+      if (place === 'Ausführen') {
+        fireEvent.click(screen.getByRole('button', { name: de.navigation.execute }));
+      }
+      if (place === 'Tafel') await pass(2200);
+
+      fireEvent.mouseDown(find(), { button: 0 });
+      expect(actions()).toEqual([action]);
+    },
+  );
+
+  it('SAFETY: zeigt auch in Diagnose und Hinweisen nichts, was zu alt ist', async () => {
+    open();
+    fireEvent.click(screen.getByRole('button', { name: de.navigation.diagnostics }));
+    expect(screen.getByText('2,4 A')).toBeInTheDocument();
+    await pass(2200);
+    expect(screen.queryByText('2,4 A')).not.toBeInTheDocument();
+    expect(screen.getByText(new RegExp(de.diagnostics.noStatus))).toBeInTheDocument();
+    cleanup();
+
+    open({
+      ...baseStatus,
+      activity: 'failed',
+      link: {
+        ...baseStatus.link,
+        linuxcnc: 'failed',
+        linuxcnc_failure: { cause: 'milltask hat sich beendet.', output: [], during: 'operation' },
+      },
+    });
+    expect(screen.getByText('milltask hat sich beendet.')).toBeInTheDocument();
+    await pass(2200);
+    // Vielleicht hat inzwischen jemand neu gestartet.
+    expect(screen.queryByText('milltask hat sich beendet.')).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: lässt ohne Verbindung keinen Regler bewegen', () => {
+    open();
+    for (const slider of screen.getAllByRole('slider')) expect(slider).toBeEnabled();
+    act(() => socket().disconnect());
+    for (const slider of screen.getAllByRole('slider')) expect(slider).toBeDisabled();
+  });
+
+  it('SAFETY: sagt nach einem Funkloch auch bei der Anmeldung, dass nur Not-Aus hilft', async () => {
+    open({ ...baseStatus, access: { role: 'operator', lan_enabled: true } });
+    act(() => socket().disconnect());
+    fireEvent.click(screen.getByRole('button', { name: de.setup.disable }));
+    await pass(300);
+    act(() => {
+      socket().open();
+      socket().receive({ v: 1, type: 'access.required' });
+    });
+
+    const login = screen.getByRole('dialog', { name: de.access.title });
+    expect(login).toHaveTextContent(de.connectionLost.hint);
+    expect(within(login).getByLabelText(de.access.operator)).toBeChecked();
+    expect(screen.getByText(de.stopNotice.retryingAfterLogin)).toBeInTheDocument();
+    expect(actions()).toEqual([]);
   });
 
   it('SAFETY: beendet einen gehaltenen Jog, wenn die Anzeige stehen bleibt', async () => {

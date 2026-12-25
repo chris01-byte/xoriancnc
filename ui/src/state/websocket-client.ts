@@ -86,6 +86,8 @@ export class MachineWebSocketClient {
   /** Wann zuletzt etwas ankam oder ein Versuch begann. */
   private heardAt = 0;
   private seenAt: number | null = null;
+  /** Wann diese Verbindung ihren ersten Status verlangt hat. */
+  private askedAt = 0;
   private fallbackId = 0;
   private accessTokenValue: string | null = null;
 
@@ -95,11 +97,12 @@ export class MachineWebSocketClient {
     this.socketFactory = options.socketFactory ?? browserSocketFactory;
     this.reconnectDelayMs = options.reconnectDelayMs ?? 250;
     this.idFactory = options.idFactory ?? (() => this.nextFallbackId());
-    this.stops = new StopCourier(
-      (action) => this.transmit(action, {}),
-      (notice) => this.store.showStopNotice(notice),
-      now,
-    );
+    this.stops = new StopCourier({
+      createId: this.idFactory,
+      deliver: (action, id, resent) => this.transmit(action, {}, id, resent),
+      now: () => ({ steady: now(), wall: Date.now() }),
+      onNotice: (notice) => this.store.showStopNotice(notice),
+    });
   }
 
   public connect(): void {
@@ -146,7 +149,7 @@ export class MachineWebSocketClient {
   /** Meldet eine bewusst gewählte LAN-Rolle an, bevor Statusdaten eintreffen. */
   public authenticate(role: AccessRole, pin: string): Promise<AccessResponse> {
     const id = this.idFactory();
-    this.heardAt = now();
+    this.heardAt = this.askedAt = now();
     return this.exchange(this.pendingAccess, id, {
       v: 1,
       type: 'access.authenticate',
@@ -161,12 +164,23 @@ export class MachineWebSocketClient {
     return this.stops.request(action);
   }
 
-  private transmit(action: CommandAction, params: CommandParams): Promise<CommandResponse> {
-    const request: CommandRequest = { v: 1, type: 'command', id: this.idFactory(), action, params };
+  private async transmit(
+    action: CommandAction,
+    params: CommandParams,
+    id = this.idFactory(),
+    resent = false,
+  ): Promise<CommandResponse> {
+    const request: CommandRequest = { v: 1, type: 'command', id, action, params };
     if (this.seenAt !== null) {
       request.seen_at = this.seenAt;
     }
-    return this.exchange(this.pending, request.id, request);
+    if (resent) {
+      request.resent = true;
+    }
+    const askedAt = now();
+    const response = await this.exchange(this.pending, id, request);
+    this.age.answered(now() - askedAt);
+    return response;
   }
 
   private exchange<Response>(
@@ -192,7 +206,7 @@ export class MachineWebSocketClient {
   private openSocket(): void {
     const socket = this.socketFactory(this.url);
     this.socket = socket;
-    this.heardAt = now();
+    this.heardAt = this.askedAt = now();
     socket.onopen = () => {
       if (this.socket === socket) this.heardAt = now();
     };
@@ -217,9 +231,10 @@ export class MachineWebSocketClient {
         return;
       }
       if (message.full) {
-        this.age.restart();
+        this.age.begin(message.sent_at, this.heardAt, this.heardAt - this.askedAt);
+      } else {
+        this.age.receive(message.sent_at, this.heardAt);
       }
-      this.age.receive(message.sent_at, this.heardAt);
       this.seenAt = message.sent_at;
       this.showAge();
       if (connects) {
@@ -229,6 +244,10 @@ export class MachineWebSocketClient {
     }
     if (message.type === 'event') {
       this.store.recordEvent(message);
+      return;
+    }
+    if (message.type === 'command.received') {
+      this.stops.received(message.id);
       return;
     }
     if (message.type === 'access.required') {

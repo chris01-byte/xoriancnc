@@ -44,4 +44,12 @@ describe('Overrides', () => {
     drag(de.status.feed, 55);
     expect(sent.slice(3)).toEqual([['feed', 55]]);
   });
+
+  it('SAFETY: lässt sich nicht bedienen, solange niemand weiß, wo sie stehen', () => {
+    // Die Regler standen auf 0. Ein Tastendruck stellte den Vorschub von 100 auf 1 %.
+    render(<OverrideControls disabled={false} onSet={() => Promise.reject()} overrides={null} />);
+
+    for (const slider of screen.getAllByRole('slider')) expect(slider).toBeDisabled();
+    expect(screen.getAllByText(de.common.unknown)).toHaveLength(3);
+  });
 });

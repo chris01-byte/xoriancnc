@@ -110,6 +110,20 @@ describe('ExecuteView: Fortschritt', () => {
     expect(screen.getByText(`etwa 2 min · ${de.execute.remainingPaused}`)).toBeInTheDocument();
   });
 
+  it('SAFETY: sagt nicht „kein Programm“ und „kein Einzelsatz“, wenn es das nicht weiß', () => {
+    const singleBlock = () => screen.getByLabelText<HTMLInputElement>(de.execute.singleBlock);
+    const rendered = render(view(withProgram({ state: 'active', single_block: true })));
+    expect(singleBlock()).toBeChecked();
+    expect(singleBlock().indeterminate).toBe(false);
+
+    const { program, ...unreadable } = withProgram({ state: 'active' });
+    expect(program.state).toBe('active');
+    rendered.rerender(view(unreadable));
+    expect(screen.queryByText(de.execute.noProgram)).not.toBeInTheDocument();
+    expect(singleBlock().indeterminate).toBe(true);
+    expect(singleBlock()).toBeDisabled();
+  });
+
   it('zeigt einen unbekannten Fortschritt nicht als 0 %', () => {
     render(view(withProgram({ state: 'active', progress: null })));
 

@@ -20,7 +20,10 @@ export const de = {
   },
   connectionLost: {
     title: 'Keine Verbindung zur Maschine',
-    since: 'Seit {seconds} Sekunden kommen keine neuen Werte.',
+    since: 'Seit {duration} kommen keine neuen Werte.',
+    seconds: '{seconds} Sekunden',
+    minutes: '{minutes} Minuten',
+    hours: '{hours} Stunden',
     never: 'Es kommen noch keine Werte.',
     hint: 'Was die Maschine gerade tut, ist hier nicht zu sehen. Sie kann sich weiter bewegen. Sicher anhalten lässt sie sich nur mit Not-Aus.',
     retrying: 'Die Verbindung wird ständig neu versucht. Danach geht es hier weiter.',
@@ -30,20 +33,24 @@ export const de = {
       'program.stop': 'Stopp nicht zugestellt',
       'machine.disable': 'Ausschalten nicht zugestellt',
     },
+    unconfirmed: {
+      'program.stop': 'Stopp nicht bestätigt',
+      'machine.disable': 'Ausschalten nicht bestätigt',
+    },
     refused: {
       'program.stop': 'Stopp nicht ausgeführt',
       'machine.disable': 'Ausschalten nicht ausgeführt',
     },
     useEstop: 'Not-Aus benutzen!',
-    retrying: 'Sobald die Verbindung steht, wird er nachgeholt.',
+    retrying: 'Sobald die Verbindung steht, wird das nachgeholt.',
+    retryingAfterLogin: 'Nach der Anmeldung als „Bedienen“ wird das nachgeholt.',
     dismiss: 'Gelesen',
   },
   unreadable: {
     title: 'Nicht lesbar: {fields}',
     everything: 'Der Status der Maschine ist nicht lesbar.',
     hint: 'Alle anderen Angaben stimmen. Die Ursache steht im Protokoll.',
-    blind:
-      'Ob sich etwas bewegt, ist damit unbekannt. Stopp geht weiter, alles andere ist gesperrt.',
+    blind: 'Ob sich etwas bewegt, ist damit unbekannt. Es gehen nur noch Stopp und Ausschalten.',
   },
   statusField: {
     activity: 'Tätigkeit',
@@ -91,10 +98,9 @@ export const de = {
     configuration: 'Konfiguration',
   },
   machineState: {
-    estop: 'Not-Aus aktiv',
-    off: 'Maschine aus',
-    on: 'Maschine ein',
-    homed: 'Referenziert',
+    estop: 'Not-Aus',
+    off: 'Aus',
+    on: 'Ein',
   },
   mode: {
     manual: 'Manuell',
@@ -123,6 +129,7 @@ export const de = {
     rpmUnit: 'U/min',
     stale: 'veraltet',
     activity: 'Tätigkeit',
+    homed: 'Referenziert',
     noAxisHomed: 'keine',
   },
   activity: {
@@ -401,7 +408,7 @@ export const de = {
     duration: 'Dauer',
     nothingMoves: 'Das Programm bewegt nichts.',
     unclear:
-      'Die Verbindung zur Maschine ist abgebrochen. Vielleicht läuft das Programm schon. Anhalten geht jetzt nur mit Not-Aus.',
+      'Auf den Start kam keine Antwort. Vielleicht läuft das Programm schon. Ohne Verbindung hält es nur Not-Aus an.',
   },
   tools: {
     title: 'Werkzeuge',

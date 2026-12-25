@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { isToolEntry, type PendingToolChange } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
+import { useCover, useSettled } from '../state/press-guard';
 import { StopButton } from './stop-button';
 import { TouchButton } from './touch-button';
 
@@ -23,6 +24,9 @@ export function ToolChangeDialog({ pending, sendCommand }: ToolChangeDialogProps
   /** Diese Anforderung ist bestätigt. Bis der Status das zeigt, geht es kein zweites Mal. */
   const [confirmed, setConfirmed] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  // SAFETY: Two tool changes may follow each other within half a second, at the same place.
+  const isSettled = useSettled(eventId ?? null);
+  useCover(pending !== undefined);
 
   useEffect(() => {
     // Sonst bekäme noch der zuletzt benutzte Knopf der Ansicht darunter die Tasten.
@@ -82,7 +86,7 @@ export function ToolChangeDialog({ pending, sendCommand }: ToolChangeDialogProps
             {de.toolChange.stop}
           </StopButton>
           <TouchButton
-            disabled={confirmed === pending.event_id}
+            disabled={confirmed === pending.event_id || !isSettled}
             onClick={() => void confirm()}
             tone="primary"
           >

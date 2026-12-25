@@ -114,10 +114,11 @@ describe('Meldungen', () => {
   });
 
   it.each([
-    ['dieselben, aber eine fehlt', [5, 6, 8], [false, false, true]],
-    ['nach einem Neustart des Service', [70, 1, 2], [false, false, false]],
-    ['nach einem Neustart, mehr als 50 später', [70, 11, 12], [false, true, false]],
-    ['beim ersten Verbinden', [451, 452], [false, false]],
+    ['alle seit dem Start des Service', [1, 2], [false, false]],
+    ['mittendrin eine', [1, 2, 4], [false, false, true]],
+    ['keine nach einem Neustart des Service', [1, 1, 2], [false, false, false]],
+    ['nach einem Neustart, mehr als 50 später', [1, 11, 12], [false, true, false]],
+    ['die ältesten, nachdem die Seite neu geladen wurde', [451, 452], [true, false]],
   ])('sagen, wo welche fehlen: %s', (_case, numbers, gaps) => {
     const store = connected();
     numbers.forEach((number, index) =>

@@ -35,9 +35,7 @@ describe('StatusBar spindle telemetry', () => {
       />,
     );
 
-    expect(
-      statusBar.getByText('Soll 12.000 U/min · Ist 11.980 U/min · veraltet'),
-    ).toBeInTheDocument();
+    expect(statusBar.getByText('veraltet · Ist 11.980 · Soll 12.000 U/min')).toBeInTheDocument();
   });
 
   it.each([
@@ -53,7 +51,7 @@ describe('StatusBar spindle telemetry', () => {
       />,
     );
 
-    expect(statusBar.getByText(de.machineState.homed).nextSibling).toHaveTextContent(expected);
+    expect(statusBar.getByText(de.status.homed).nextSibling).toHaveTextContent(expected);
   });
 
   it('shows the observer role and removes override controls', () => {

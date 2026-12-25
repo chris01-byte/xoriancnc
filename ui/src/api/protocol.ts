@@ -273,6 +273,15 @@ export interface CommandRequest {
   params: CommandParams;
   /** `sent_at` der Werte, die der Bediener vor sich hatte. */
   seen_at?: number;
+  /** Dasselbe Kommando noch einmal, weil seine Antwort ausblieb. Nur, wenn es anhält. */
+  resent?: true;
+}
+
+/** Der Service hat ein Kommando, das anhält. Ob es gewirkt hat, sagt erst die Antwort. */
+export interface CommandReceipt {
+  v: 1;
+  type: 'command.received';
+  id: string;
 }
 
 export type CommandResponse = AcceptedCommandResponse | RejectedCommandResponse;
@@ -327,7 +336,7 @@ export interface AccessDemand {
 }
 
 export type ServerMessage =
-  StatusMessage | CommandResponse | ApiEvent | AccessResponse | AccessDemand;
+  StatusMessage | CommandReceipt | CommandResponse | ApiEvent | AccessResponse | AccessDemand;
 
 export function parseServerMessage(raw: string): ServerMessage | null {
   try {
@@ -347,6 +356,11 @@ export function parseServerDocument(document: unknown): ServerMessage | null {
   }
   if (document.type === 'command.response') {
     return parseCommandResponse(document);
+  }
+  if (document.type === 'command.received') {
+    return typeof document.id === 'string'
+      ? { v: 1, type: 'command.received', id: document.id }
+      : null;
   }
   if (document.type === 'event') {
     return parseEvent(document);

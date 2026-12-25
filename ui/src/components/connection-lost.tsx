@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 
 import { de, interpolate } from '../i18n/de';
+import { formatWaiting } from '../i18n/format';
+import { useCover } from '../state/press-guard';
 import { StopButton } from './stop-button';
 
 interface ConnectionLostProps {
@@ -18,6 +20,7 @@ interface ConnectionLostProps {
  */
 export function ConnectionLost({ measuredAt, onStop }: ConnectionLostProps) {
   const now = useClock();
+  useCover();
   return (
     <section
       aria-describedby="connection-lost-hint"
@@ -30,7 +33,7 @@ export function ConnectionLost({ measuredAt, onStop }: ConnectionLostProps) {
         {measuredAt === null
           ? de.connectionLost.never
           : interpolate(de.connectionLost.since, {
-              seconds: Math.max(2, Math.round((now - measuredAt) / 1000)),
+              duration: formatWaiting(Math.max(2, Math.round((now - measuredAt) / 1000))),
             })}
       </p>
       <p className="connection-lost__hint" id="connection-lost-hint">

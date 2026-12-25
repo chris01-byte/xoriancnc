@@ -84,12 +84,16 @@ export function ExecuteView({
           <label className="single-block-control">
             <input
               checked={program?.single_block ?? false}
-              disabled={!availability.singleBlock}
+              // SAFETY: What cannot be read is shown as neither on nor off, and nobody can change it.
+              disabled={!availability.singleBlock || program === null}
               onChange={(event) =>
                 sendWithoutWaiting('program.set_single_block', {
                   enabled: event.currentTarget.checked,
                 })
               }
+              ref={(input) => {
+                if (input !== null) input.indeterminate = program === null;
+              }}
               type="checkbox"
             />
             <span>{de.execute.singleBlock}</span>
@@ -140,7 +144,7 @@ function ProgramFacts({ program }: { program: StatusFields['program'] | null }) 
     <dl className="program-facts">
       <div>
         <dt>{de.execute.program}</dt>
-        <dd>{program?.name ?? de.execute.noProgram}</dd>
+        <dd>{program === null ? de.common.unknown : (program.name ?? de.execute.noProgram)}</dd>
       </div>
       <div>
         <dt>{de.execute.state}</dt>

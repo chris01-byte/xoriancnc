@@ -5,63 +5,99 @@ export type StopAction = 'program.stop' | 'machine.disable';
 /** Was der Bediener über seinen Stopp wissen muss. */
 export interface StopNotice {
   action: StopAction;
-  /** `undelivered`: Niemand hat ihn bestätigt. `refused`: Der Service konnte ihn nicht ausführen. */
-  state: 'undelivered' | 'refused';
+  /**
+   * `undelivered`: Der Service hat ihn nicht. `unconfirmed`: Er hat ihn, meldet aber keinen
+   * Stillstand. `refused`: Er konnte ihn nicht ausführen.
+   */
+  state: 'undelivered' | 'unconfirmed' | 'refused';
   /** Ob er beim Wiederverbinden nachgeholt wird. */
   retrying: boolean;
   /** Was der Service dazu sagt. */
   reason: string | null;
 }
 
-/** So lange darf die Bestätigung brauchen. */
-export const confirmationMs = 1000;
+/** So lange darf es dauern, bis der Service sagt, dass er ihn hat. */
+export const receiptMs = 1000;
+/** So lange dürfen die Achsen danach bremsen. */
+export const settlingMs = 5000;
 /** Danach könnte er eine Arbeit abbrechen, die inzwischen jemand anders begonnen hat. */
 export const retryMs = 60_000;
 
 interface OpenStop {
   action: StopAction;
-  requestedAt: number;
+  id: string;
+  requestedAt: Moment;
   sentAt: number;
+  isReceived: boolean;
+}
+
+/**
+ * Zwei Uhren. Die eine springt nicht, wenn jemand die Zeit stellt, steht aber auf manchen Geräten im
+ * Standby. Die andere läuft dort weiter.
+ */
+export interface Moment {
+  steady: number;
+  wall: number;
+}
+
+interface CourierOptions {
+  createId: () => string;
+  deliver: (action: StopAction, id: string, resent: boolean) => Promise<CommandResponse>;
+  now: () => Moment;
+  onNotice: (notice: StopNotice | null) => void;
 }
 
 /**
  * Bringt Stopp und Ausschalten ans Ziel oder sagt, dass es nicht gelang.
  *
  * SAFETY: A stop that vanishes without a word is the worst that can happen here. Until the service
- * has confirmed it, the operator is told to use the emergency stop.
+ * has it, the operator is told to use the emergency stop.
  */
 export class StopCourier {
   private open: OpenStop | null = null;
   /** Was gerade zu lesen ist. */
   private notice: StopNotice | null = null;
 
-  public constructor(
-    private readonly deliver: (action: StopAction) => Promise<CommandResponse>,
-    private readonly onNotice: (notice: StopNotice | null) => void,
-    private readonly now: () => number,
-  ) {}
+  public constructor(private readonly options: CourierOptions) {}
 
   /** Verlange einen Stopp. Zurück kommt die Antwort auf den ersten Versuch. */
   public request(action: StopAction): Promise<CommandResponse> {
-    // Ausschalten hält auch an. Ein Stopp danach nimmt es nicht zurück.
-    const strongest = this.open?.action === 'machine.disable' ? this.open.action : action;
-    this.open = { action: strongest, requestedAt: this.now(), sentAt: this.now() };
-    return this.send(this.open);
+    const requestedAt = this.options.now();
+    this.open = {
+      // Ausschalten hält auch an. Ein Stopp danach nimmt es nicht zurück.
+      action: this.open?.action === 'machine.disable' ? this.open.action : action,
+      id: this.options.createId(),
+      requestedAt,
+      sentAt: requestedAt.steady,
+      isReceived: false,
+    };
+    return this.send(this.open, false);
   }
 
-  /** Hole nach, was während der Unterbrechung verlangt wurde. */
+  /** Der Service hat ihn und führt ihn aus. Die Antwort kommt, wenn die Achsen stehen. */
+  public received(id: string): void {
+    if (this.open?.id === id) {
+      this.open.isReceived = true;
+      this.show(null);
+    }
+  }
+
+  /**
+   * Hole nach, was während der Unterbrechung verlangt wurde. Hatte der Service es schon, sagt er nur
+   * noch einmal, was daraus wurde.
+   */
   public connected(): void {
     if (this.open !== null && this.isRecent(this.open)) {
-      this.open.sentAt = this.now();
-      void this.send(this.open).catch(() => undefined);
+      this.open.sentAt = this.options.now().steady;
+      void this.send(this.open, true).catch(() => undefined);
     }
   }
 
-  /** Sieh nach, ob eine Bestätigung überfällig ist. */
+  /** Sieh nach, ob etwas überfällig ist. */
   public check(): void {
-    if (this.open !== null && this.now() - this.open.sentAt >= confirmationMs) {
-      this.report(this.open);
-    }
+    if (this.open === null) return;
+    const waitedMs = this.options.now().steady - this.open.sentAt;
+    if (waitedMs >= (this.open.isReceived ? settlingMs : receiptMs)) this.report(this.open);
   }
 
   /** Der Bediener hat es gelesen. */
@@ -70,8 +106,8 @@ export class StopCourier {
     this.show(null);
   }
 
-  private send(stop: OpenStop): Promise<CommandResponse> {
-    const answer = this.deliver(stop.action);
+  private send(stop: OpenStop, resent: boolean): Promise<CommandResponse> {
+    const answer = this.options.deliver(stop.action, stop.id, resent);
     answer.then(
       (response) => {
         if (this.open !== stop) return;
@@ -88,27 +124,32 @@ export class StopCourier {
         );
       },
       () => {
-        if (this.open === stop) this.report(stop);
+        // Hat der Service ihn schon, wirkt er auch ohne Verbindung.
+        if (this.open === stop && !stop.isReceived) this.report(stop);
       },
     );
     return answer;
   }
 
   private report(stop: OpenStop): void {
-    const retrying = this.isRecent(stop);
-    if (this.notice?.state !== 'undelivered' || this.notice.retrying !== retrying) {
-      this.show({ action: stop.action, state: 'undelivered', retrying, reason: null });
+    const { action, isReceived } = stop;
+    const state = isReceived ? 'unconfirmed' : 'undelivered';
+    const retrying = !isReceived && this.isRecent(stop);
+    const { notice } = this;
+    if (notice?.action !== action || notice.state !== state || notice.retrying !== retrying) {
+      this.show({ action, state, retrying, reason: null });
     }
   }
 
   private show(notice: StopNotice | null): void {
     if (notice !== this.notice) {
       this.notice = notice;
-      this.onNotice(notice);
+      this.options.onNotice(notice);
     }
   }
 
-  private isRecent(stop: OpenStop): boolean {
-    return this.now() - stop.requestedAt < retryMs;
+  private isRecent({ requestedAt }: OpenStop): boolean {
+    const { steady, wall } = this.options.now();
+    return steady - requestedAt.steady < retryMs && wall - requestedAt.wall < retryMs;
   }
 }

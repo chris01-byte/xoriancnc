@@ -9,15 +9,17 @@ import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { commandReasonText, de, interpolate } from '../i18n/de';
 import { isAllowed, isFunctionUnavailable } from '../state/action-availability';
 import type { Message } from '../state/machine-store';
+import { useCover } from '../state/press-guard';
 
 interface ToolsViewProps {
+  isOnline: boolean;
   messages: readonly Message[];
   sendCommand: CommandSender;
   status: StatusData | null;
 }
 
 /** Bearbeitet ausschließlich die revisionsnummerierte, service-geführte Werkzeugtabelle. */
-export function ToolsView({ messages, sendCommand, status }: ToolsViewProps) {
+export function ToolsView({ isOnline, messages, sendCommand, status }: ToolsViewProps) {
   const [table, setTable] = useState<ToolTable | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ToolEntry | null | undefined>(undefined);
@@ -45,15 +47,18 @@ export function ToolsView({ messages, sendCommand, status }: ToolsViewProps) {
   }, [sendCommand]);
 
   useEffect(() => {
+    // Ohne Verbindung käme nichts. Steht sie wieder, kann die Tabelle eine andere sein.
+    if (!isOnline) return undefined;
     const timer = window.setTimeout(() => void refresh(), 0);
     return () => window.clearTimeout(timer);
-  }, [refresh, checksum]);
+  }, [refresh, checksum, isOnline]);
 
   const save = useCallback(
     async (nextEntry: ToolEntry) => {
+      // SAFETY: The command replaces the whole table. Without the present one it would delete it.
+      if (table === null) return;
       try {
-        const currentTools = table?.tools ?? [];
-        const withoutEdited = currentTools.filter((entry) => entry.tool !== editing?.tool);
+        const withoutEdited = table.tools.filter((entry) => entry.tool !== editing?.tool);
         const response = await sendCommand('tool.table.update', {
           tools: [...withoutEdited, nextEntry],
         });
@@ -76,10 +81,10 @@ export function ToolsView({ messages, sendCommand, status }: ToolsViewProps) {
   );
 
   const remove = useCallback(async () => {
-    if (deleting === null) return;
+    if (deleting === null || table === null) return;
     try {
       const response = await sendCommand('tool.table.update', {
-        tools: (table?.tools ?? []).filter((entry) => entry.tool !== deleting.tool),
+        tools: table.tools.filter((entry) => entry.tool !== deleting.tool),
       });
       if (response.status === 'accepted' && isToolTable(response.data)) {
         setTable(response.data);
@@ -95,8 +100,8 @@ export function ToolsView({ messages, sendCommand, status }: ToolsViewProps) {
     }
   }, [deleting, sendCommand, table]);
 
-  const activeTool = status?.tool?.number ?? 0;
-  const updateAllowed = isAllowed(status, 'tool.table.update');
+  const activeTool = status?.tool?.number;
+  const updateAllowed = table !== null && isAllowed(status, 'tool.table.update');
   const io = status?.io;
   const toolsetterAvailable = io?.toolsetter_configured === true;
   const probeLocked = isFunctionUnavailable(status, 'probe');
@@ -106,7 +111,7 @@ export function ToolsView({ messages, sendCommand, status }: ToolsViewProps) {
         <div>
           <h1>{de.tools.title}</h1>
           <p className="tools-view__active">
-            {interpolate(de.tools.active, { tool: activeTool || de.common.unknown })}
+            {interpolate(de.tools.active, { tool: activeTool ?? de.common.unknown })}
           </p>
         </div>
         <div className="power-controls">
@@ -234,6 +239,7 @@ interface ToolEditorProps {
 function ToolEditor({ canTouchOff, entry, onCancel, onRequestTouchOff, onSave }: ToolEditorProps) {
   const [draft, setDraft] = useState<ToolDraft>(() => toDraft(entry));
   const [invalid, setInvalid] = useState(false);
+  useCover();
   const isEdit = entry !== null;
   const update = <Key extends keyof ToolDraft>(key: Key, value: ToolDraft[Key]) => {
     setDraft((current) => ({ ...current, [key]: value }));

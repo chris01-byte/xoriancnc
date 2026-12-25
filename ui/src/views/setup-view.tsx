@@ -126,7 +126,9 @@ export function SetupView({ availability, messages = [], sendCommand, status }: 
 
       <section aria-label={de.setup.homing} className="setup-card">
         <h2>{de.setup.homing}</h2>
-        {availability.home && !availability.step ? <p>{de.setup.homeFirst}</p> : null}
+        {availability.home && !availability.step && status?.homed ? (
+          <p>{de.setup.homeFirst}</p>
+        ) : null}
         <div className="button-grid button-grid--four">
           <TouchButton
             disabled={!availability.home}
@@ -215,7 +217,7 @@ export function SetupView({ availability, messages = [], sendCommand, status }: 
         ) : (
           <>
             {status?.io?.probe_configured === false ? <p>{de.setup.probeMissing}</p> : null}
-            <p>{de.setup.probeHint}</p>
+            {status === null ? null : <p>{de.setup.probeHint}</p>}
           </>
         )}
         <div className="button-grid button-grid--three">

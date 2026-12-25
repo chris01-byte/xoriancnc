@@ -34,7 +34,7 @@ describe('ToolsView', () => {
       }
       throw new Error(`unexpected action ${action}`);
     });
-    render(<ToolsView messages={[]} sendCommand={sendCommand} status={baseStatus} />);
+    render(<ToolsView isOnline messages={[]} sendCommand={sendCommand} status={baseStatus} />);
 
     await screen.findByText('Schaftfräser 6 mm');
     fireEvent.click(screen.getByRole('button', { name: de.tools.edit }));
@@ -56,7 +56,7 @@ describe('ToolsView', () => {
       throw new Error(`unexpected action ${action}`);
     });
     const rendered = render(
-      <ToolsView messages={[]} sendCommand={sendCommand} status={baseStatus} />,
+      <ToolsView isOnline messages={[]} sendCommand={sendCommand} status={baseStatus} />,
     );
     await screen.findByText('Schaftfräser 6 mm');
     table = {
@@ -65,12 +65,43 @@ describe('ToolsView', () => {
     };
 
     const changed = { ...baseStatus, tool_table_checksum: 'd'.repeat(64) };
-    rendered.rerender(<ToolsView messages={[]} sendCommand={sendCommand} status={changed} />);
+    rendered.rerender(
+      <ToolsView isOnline messages={[]} sendCommand={sendCommand} status={changed} />,
+    );
 
     await screen.findByText('Aktualisierter Fräser');
     expect(sendCommand.mock.calls.filter(([action]) => action === 'tool.table.get')).toHaveLength(
       2,
     );
+  });
+
+  it('SAFETY: schreibt nie eine Tabelle, die es nicht kennt', async () => {
+    // Das Kommando ersetzt die ganze Tabelle. Aus zwölf Werkzeugen wurde so das eine neue.
+    let isLoadable = false;
+    const sendCommand = vi
+      .fn<CommandSender>()
+      .mockImplementation(() =>
+        isLoadable ? accepted(initialTable) : Promise.reject(new Error('weg')),
+      );
+    const view = (isOnline: boolean) => (
+      <ToolsView isOnline={isOnline} messages={[]} sendCommand={sendCommand} status={baseStatus} />
+    );
+    const create = () => screen.getByRole('button', { name: de.tools.create });
+    const rendered = render(view(true));
+    expect(await screen.findByText(de.tools.loadError)).toBeInTheDocument();
+    expect(create()).toBeDisabled();
+
+    // Ohne Verbindung fragt es nicht. Steht sie wieder, lädt es von selbst.
+    rendered.rerender(view(false));
+    isLoadable = true;
+    rendered.rerender(view(true));
+    await screen.findByText('Schaftfräser 6 mm');
+    expect(screen.queryByText(de.tools.loadError)).not.toBeInTheDocument();
+    expect(create()).toBeEnabled();
+    expect(sendCommand.mock.calls.map(([action]) => action)).toEqual([
+      'tool.table.get',
+      'tool.table.get',
+    ]);
   });
 
   it('shows guided length measurement only with a configured fixed toolsetter', async () => {
@@ -80,6 +111,7 @@ describe('ToolsView', () => {
     });
     const rendered = render(
       <ToolsView
+        isOnline
         messages={[]}
         sendCommand={sendCommand}
         status={{ ...baseStatus, io: { ...baseStatus.io, toolsetter_configured: false } }}
@@ -90,14 +122,16 @@ describe('ToolsView', () => {
     expect(screen.getByText(de.tools.toolsetterMissing)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: de.tools.measureLength })).not.toBeInTheDocument();
 
-    rendered.rerender(<ToolsView messages={[]} sendCommand={sendCommand} status={baseStatus} />);
+    rendered.rerender(
+      <ToolsView isOnline messages={[]} sendCommand={sendCommand} status={baseStatus} />,
+    );
     expect(await screen.findByRole('button', { name: de.tools.measureLength })).toBeInTheDocument();
   });
 
   it('SAFETY: übernimmt als Länge nur eine Position, die es gibt', async () => {
     const sendCommand = vi.fn<CommandSender>().mockImplementation(() => accepted(initialTable));
     const rendered = render(
-      <ToolsView messages={[]} sendCommand={sendCommand} status={baseStatus} />,
+      <ToolsView isOnline messages={[]} sendCommand={sendCommand} status={baseStatus} />,
     );
     await screen.findByText('Schaftfräser 6 mm');
     fireEvent.click(screen.getByRole('button', { name: de.tools.edit }));
@@ -106,7 +140,7 @@ describe('ToolsView', () => {
     expect(screen.getByText(/-0,5 mm als Werkzeuglänge/)).toBeInTheDocument();
 
     // Früher galt ohne Status einfach 0 mm.
-    rendered.rerender(<ToolsView messages={[]} sendCommand={sendCommand} status={null} />);
+    rendered.rerender(<ToolsView isOnline messages={[]} sendCommand={sendCommand} status={null} />);
     expect(screen.queryByText(de.tools.touchOffTitle)).not.toBeInTheDocument();
     expect(touchOff()).toBeDisabled();
     expect(screen.getByLabelText(de.tools.length)).toHaveValue('12.5');
@@ -118,7 +152,7 @@ describe('ToolsView', () => {
       if (action === 'probe.tool_length') return acceptedCommand();
       throw new Error(`unexpected action ${action}`);
     });
-    render(<ToolsView messages={[]} sendCommand={sendCommand} status={baseStatus} />);
+    render(<ToolsView isOnline messages={[]} sendCommand={sendCommand} status={baseStatus} />);
 
     await screen.findByText('Schaftfräser 6 mm');
     fireEvent.click(screen.getByRole('button', { name: de.tools.measureLength }));

@@ -49,12 +49,62 @@ describe('Alter der Werte', () => {
     expect(highest).toBeLessThan(5);
   });
 
-  it('beginnt nach einem Neustart des Service neu', () => {
+  /** Eine Stunde lang gute Werte, dann ein Abriss. */
+  function wellKnown(): StatusAge {
     const age = new StatusAge();
-    age.receive(serviceStart, 0);
-    age.restart();
-    age.receive(17, 100);
+    age.begin(serviceStart, 0, 20);
+    for (let now = 100; now <= 5000; now += 100) age.receive(serviceStart + now, now);
+    return age;
+  }
 
-    expect(ageAt(age, 100)).toBe(0);
+  it('SAFETY: merkt nach dem Wiederverbinden, dass die Leitung jetzt langsam ist', () => {
+    // Gerade in einem überlasteten Netz reißt die Verbindung ab. Danach sah alles wieder gut aus.
+    const age = wellKnown();
+    age.begin(serviceStart + 7000, 8200, 2400);
+    expect(ageAt(age, 8200)).toBeGreaterThan(1190);
+
+    age.receive(serviceStart + 8300, 8300);
+    expect(ageAt(age, 8300)).toBeLessThan(10);
+  });
+
+  it.each([
+    ['viel kleiner', 17],
+    ['noch immer größer', serviceStart + 300],
+    ['ein wenig größer als erwartet', serviceStart + 9_000],
+  ])('zählt nach einem Neustart des Rechners neu, auch wenn seine Uhr %s ist', (_case, sentAt) => {
+    const age = wellKnown();
+    age.begin(sentAt, 8000, 30);
+    expect(ageAt(age, 8000)).toBe(0);
+    age.receive(sentAt + 100, 8100);
+    expect(ageAt(age, 8100)).toBeLessThan(1);
+  });
+
+  it('SAFETY: traut einer Leitung nicht, die schon beim Verbinden langsam ist', () => {
+    // Bis zum ersten Status geht viermal etwas über die Leitung, hier je 0,6 s.
+    const age = new StatusAge();
+    age.begin(serviceStart, 2400, 2400);
+    age.receive(serviceStart + 100, 2500);
+    expect(ageAt(age, 2500)).toBeCloseTo(600, 0);
+
+    // Lag es nur am Start der Seite, zeigt es die erste Antwort.
+    age.answered(40);
+    age.receive(serviceStart + 200, 2600);
+    expect(ageAt(age, 2600)).toBeLessThan(250);
+  });
+
+  it('lässt sich von einer langsamen Antwort nicht verunsichern', () => {
+    // Auf einen Stopp antwortet der Service erst, wenn die Achsen stehen.
+    const age = wellKnown();
+    for (const roundTripMs of [40, 1500]) {
+      age.answered(roundTripMs);
+      age.receive(serviceStart + 5100, 5100);
+      expect(ageAt(age, 5100)).toBeLessThan(10);
+    }
+  });
+
+  it('nimmt eine gewöhnliche Wartezeit beim Öffnen der Seite hin', () => {
+    const age = new StatusAge();
+    age.begin(serviceStart, 1200, 1200);
+    expect(ageAt(age, 1200)).toBe(0);
   });
 });

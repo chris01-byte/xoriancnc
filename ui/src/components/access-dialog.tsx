@@ -2,18 +2,22 @@ import { useState } from 'react';
 
 import type { AccessResponse, AccessRole } from '../api/protocol';
 import { de } from '../i18n/de';
+import { useCover } from '../state/press-guard';
 import { TouchButton } from './touch-button';
 
 interface AccessDialogProps {
+  /** Womit dieses Gerät zuletzt angemeldet war, `null` beim ersten Mal. */
+  lastRole: AccessRole | null;
   onAuthenticate: (role: AccessRole, pin: string) => Promise<AccessResponse>;
 }
 
 /** LAN-Anmeldung, die den PIN ausschließlich an den WebSocket-Handshake gibt. */
-export function AccessDialog({ onAuthenticate }: AccessDialogProps) {
-  const [role, setRole] = useState<AccessRole>('observer');
+export function AccessDialog({ lastRole, onAuthenticate }: AccessDialogProps) {
+  const [role, setRole] = useState<AccessRole>(lastRole ?? 'observer');
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  useCover();
 
   const submit = () => {
     if (pin.length === 0 || pending) return;
@@ -31,6 +35,12 @@ export function AccessDialog({ onAuthenticate }: AccessDialogProps) {
   return (
     <section aria-label={de.access.title} className="access-dialog" role="dialog">
       <h1>{de.access.title}</h1>
+      {/* SAFETY: After an interruption a program may be running, and there is no stop here. */}
+      {lastRole === null ? null : (
+        <p className="access-dialog__warning" role="alert">
+          {de.connectionLost.hint}
+        </p>
+      )}
       <p>{de.access.text}</p>
       <fieldset>
         <legend>{de.access.role}</legend>
