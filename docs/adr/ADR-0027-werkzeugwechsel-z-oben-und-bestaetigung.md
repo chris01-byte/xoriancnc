@@ -131,7 +131,11 @@ rechnet, weil er es mit `M61` genannt oder gewechselt hat.
   gilt hinter einer Leitung mit mehr als etwa 0,2 s Verzögerung je Richtung.
 - Fährt ein Programm im Eilgang neben das Teil oder in eine Tasche, die ein anderes gefräst hat, und
   nur bis dorthin wieder hoch, hält die Startprüfung das für herausgefahren. Bei einer schrägen Fahrt
-  von dort aus kommt dann nur der Hinweis. Er sagt deshalb dazu, worauf er sich stützt.
+  von dort aus kommt dann nur der Hinweis. Er sagt deshalb dazu, worauf er sich stützt. Dasselbe gilt,
+  wenn das Programm erst später weiter oben schneidet, das Werkzeug beim Start schon auf Tiefe steht
+  oder ein voller Kreis in `G18` oder `G19` zwischen Anfang und Ende eintaucht. Gemessen an 1622
+  ausgewürfelten Programmen mit 1947 schrägen Fahrten im Material, deren Satz weder X noch Y nennt:
+  1912 Fragen, 35 Hinweise, keine blieb ungenannt.
 - Nennt der Satz nur X oder nur Y, fährt die andere Achse genauso mit. Das meldet die Startprüfung
   nicht, denn so sieht auch jede richtige Ausfahrt aus (`G40 G1 X…`). Dasselbe gilt für Z nach einer
   Radiuskorrektur in `G18`. Beides zeigt nur die Vorschau.

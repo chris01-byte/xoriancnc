@@ -2,8 +2,11 @@
 
 Stand 25.12.2026, nach LP-6.
 
-**Alle Voraussetzungen aus Abschnitt 8 des [Lösungskonzepts](loesungskonzept.md) sind erfüllt. Es
-fehlt der Durchgang des Betreibers.** Erst wenn er alle Punkte unten abgehakt hat, gilt F1.
+**F1 steht noch auf „nein".** Was Abschnitt 8 des [Lösungskonzepts](loesungskonzept.md) an Arbeit
+und Prüfung verlangt, ist getan. Es fehlt noch zweierlei:
+
+1. der Durchgang des Betreibers, alle Punkte unten abgehakt
+2. ein grüner Lauf der CI am selben Stand, sobald GitHub sie wieder startet
 
 F1 erlaubt, die Steuerung am Simulator zu benutzen. Eine Karte, Motoren oder ein Werkzeug gehören
 nicht dazu, das ist F2 und F3.
