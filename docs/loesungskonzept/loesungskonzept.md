@@ -1290,7 +1290,7 @@ Hinweise aus LP-6 für die nächsten Pakete:
 - LP-7: Nach „Stopp" steht noch 0,3 bis 0,4 s „Programm läuft" da, obwohl die Achsen schon stehen.
 - LP-7: Verschwindet der Wechseldialog, während der Fokus der Tastatur darin auf „Programm stoppen"
   lag, hält die nächste Taste nichts an. Mit Maus oder Finger wirkt der stehen gebliebene Knopf.
-- LP-7: Von 432 absichtlichen Fehlern in der Oberfläche bemerken die Tests 431, der übrige ändert
+- LP-7: Von 438 absichtlichen Fehlern in der Oberfläche bemerken die Tests 437, der übrige ändert
   nichts. Die Liste liegt noch nicht im Repository: In der CI kostete sie je Lauf etwa 25 Minuten.
   LP-7 ändert die meisten Ansichten und entscheidet, ob sie dazukommt.
 - LP-7: Verschwindet eine Tafel oder ein Dialog von selbst, bleibt „Stopp" daraus 2 s stehen
