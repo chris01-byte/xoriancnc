@@ -70,7 +70,10 @@ async function uploadAndLoad(page: Page): Promise<void> {
   });
   await expect(button(page, 'browsertest.ngc')).toHaveAttribute('aria-pressed', 'true');
   await button(page, 'In Maschine laden').click();
+  // Derselbe Name kann noch vom vorigen Lauf dastehen, dann aber mit „Fertig“ oder „Abgebrochen“.
   await expect(page.locator('.program-bar')).toContainText('browsertest.ngc');
+  await expect(page.locator('.program-bar')).toContainText('Geladen');
+  await expect(state(page)).toContainText('Bereit');
 }
 
 async function start(page: Page): Promise<void> {

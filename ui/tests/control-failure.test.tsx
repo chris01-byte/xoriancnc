@@ -123,7 +123,11 @@ describe('Steuerung nicht bereit', () => {
     service.open({ ...baseStatus, link: link('failed') });
     expect(service.actions()).toEqual([]);
 
-    fireEvent.click(screen.getByRole('button', { name: de.control.restart }));
+    const restart = () => screen.getByRole('button', { name: de.control.restart });
+    fireEvent.click(restart());
+    // Bis der Service antwortet, geht kein zweiter hinaus. Der bräche den ersten ab.
+    expect(restart()).toBeDisabled();
+    fireEvent.click(restart());
     expect(service.actions()).toEqual(['control.restart']);
 
     service.receive(statusDelta(1, { link: link('starting'), activity: 'starting' }));
@@ -135,6 +139,16 @@ describe('Steuerung nicht bereit', () => {
     service.receive(statusDelta(2, { link: link('connected'), activity: 'idle' }));
     expect(positions()[0]).toBe('1.000');
     expect(screen.queryByText(de.control.startingTitle)).not.toBeInTheDocument();
+  });
+
+  it('lässt sich noch einmal neu starten, wenn der Service es ablehnt', async () => {
+    service.open({ ...baseStatus, link: link('failed') });
+    const restart = () => screen.getByRole('button', { name: de.control.restart });
+    fireEvent.click(restart());
+    const [command] = service.commands();
+    service.receive(rejectedResponse(command!.id, 'busy'));
+    await pass(0);
+    expect(restart()).toBeEnabled();
   });
 
   it('erklärt ein abgelehntes Kommando mit dem Ausfall', () => {
