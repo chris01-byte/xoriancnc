@@ -126,6 +126,10 @@ gewirkt, hält der Service nicht ein zweites Mal an. Sonst träfe es eine Arbeit
 jemand anders begonnen hat. Eine `id` ohne `resent` ist immer ein neues Kommando. Beide
 Nachrichten tragen dieselbe `id`: Erst `type` sagt, ob die Maschine schon steht.
 
+SAFETY: Die `id` muss zufällig sein. Zählte jede Seite ihre Kommandos ab 1, hielte der Service den
+Stopp des einen Geräts für den des anderen und führte ihn nicht aus. Er vergleicht deshalb auch
+Gerät und Aktion und erinnert sich nur 90 s lang.
+
 **Meldungen.** Ein Ereignis sagt, was geschehen ist, nie was gilt. `number` läuft seit dem
 Dienststart fort. Jede neue Verbindung bekommt die letzten 50 noch einmal, die älteste zuerst.
 Dieselbe `event_id` ist dasselbe Ereignis. Eine Lücke in den Nummern heißt: Dazwischen fehlen

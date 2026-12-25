@@ -52,6 +52,7 @@ CONFIGURATION = "core/configuration.py"
 STATE_MACHINE = "core/state_machine.py"
 STATUS_STREAM = "api/status_stream.py"
 STATUS_READER = "api/status_reader.py"
+STOP_MEMORY = "api/stop_memory.py"
 STATUS_FIELDS = "core/status_fields.py"
 OUTBOX = "api/outbox.py"
 MESSAGE_STORE = "api/message_store.py"
@@ -2852,32 +2853,56 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein wiederholter Stopp bricht fremde Arbeit ab",
         STATUS_STREAM,
-        '            if response["status"] == "accepted":\n                return response\n',
-        "            del response\n",
+        '            if first is not None and first["status"] == "accepted":\n',
+        "            if False:\n",
     ),
     Mutation(
         "Ein gescheiterter Stopp lässt sich nicht wiederholen",
         STATUS_STREAM,
-        '            if response["status"] == "accepted":\n                return response\n',
-        "            return response\n",
+        '            if first is not None and first["status"] == "accepted":\n',
+        "            if first is not None:\n",
     ),
     Mutation(
         "Wer immer dieselbe Kennung schickt, kann nur einmal stoppen",
         STATUS_STREAM,
-        "            elif is_resent and action in STOPPING_ACTIONS:\n",
-        "            elif action in STOPPING_ACTIONS:\n",
+        "        if is_resent:\n",
+        "        if True:\n",
     ),
     Mutation(
         "Ein wiederholter Stopp kommt dem ersten in die Quere",
-        STATUS_STREAM,
-        "        if first is not None:\n            response = await asyncio.shield(first)\n",
-        "        if first is not None and first.done():\n            response = first.result()\n",
+        STOP_MEMORY,
+        "        return await asyncio.shield(answer)\n",
+        "        return answer.result() if answer.done() else None\n",
     ),
     Mutation(
         "Der Service merkt sich jeden Stopp für immer",
+        STOP_MEMORY,
+        "        if len(self._stops) > MAXIMUM_REMEMBERED:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Der Stopp des einen Geräts gilt als der des anderen",
         STATUS_STREAM,
-        "_REMEMBERED_STOPS = 100\n",
-        "_REMEMBERED_STOPS = 1_000_000\n",
+        '        stop = Stop(session.peer, str(command["action"]), command_id)\n',
+        '        stop = Stop("", str(command["action"]), command_id)\n',
+    ),
+    Mutation(
+        "Nach einem Stopp gilt auch das Ausschalten als erledigt",
+        STATUS_STREAM,
+        '        stop = Stop(session.peer, str(command["action"]), command_id)\n',
+        '        stop = Stop(session.peer, "", command_id)\n',
+    ),
+    Mutation(
+        "Ein Stopp von gestern gilt heute noch als erledigt",
+        STOP_MEMORY,
+        " or self._clock() - came_at > REMEMBERED_SECONDS:",
+        ":",
+    ),
+    Mutation(
+        "Eine abgerissene Wiederholung nimmt dem ersten Stopp die Antwort",
+        STOP_MEMORY,
+        "asyncio.shield(answer)",
+        "answer",
     ),
     Mutation(
         "Eine Liste als Kommando trennt die Verbindung",

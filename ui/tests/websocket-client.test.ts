@@ -277,6 +277,30 @@ describe('Alter der Verbindung', () => {
     expect(freshness()).toBe('fresh');
   });
 
+  it('SAFETY: gibt keinem Stopp eine Kennung, die ein anderes Gerät auch vergibt', () => {
+    // Sonst gälte er als schon ausgeführt. Ohne HTTPS fehlt dem Browser `randomUUID`.
+    const getRandomValues = crypto.getRandomValues.bind(crypto);
+    vi.stubGlobal('crypto', { getRandomValues });
+    const ids = Array.from({ length: 3 }, () => {
+      const factory = createFakeSocketFactory();
+      const device = new MachineWebSocketClient({
+        store: new MachineStore(),
+        url: 'ws://192.0.2.7/ws',
+        socketFactory: factory.factory,
+      });
+      device.connect();
+      factory.sockets[0]?.open();
+      factory.sockets[0]?.receive(fullStatus());
+      void device.sendCommand('program.stop', {}).catch(() => undefined);
+      device.close();
+      return (factory.sockets[0]?.sentDocuments() as { id: string }[])[0]?.id;
+    });
+
+    expect(new Set(ids).size).toBe(3);
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f]{32}$/);
+    vi.unstubAllGlobals();
+  });
+
   it('SAFETY: vergisst nach einem Abriss, was es über die Uhr des Service wusste', () => {
     // Danach zählt sie vielleicht von vorn. Und eine jetzt träge Leitung sähe sonst gut aus.
     connect();

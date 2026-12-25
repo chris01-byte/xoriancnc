@@ -394,20 +394,33 @@ def test_a_resent_stop_stops_only_once() -> None:
     asyncio.run(scenario())
 
 
-def test_only_the_latest_stops_are_remembered() -> None:
-    """Sonst wüchse der Speicher, solange der Service läuft."""
+@pytest.mark.parametrize(
+    ("device", "action"),
+    [("127.0.0.2", "program.stop"), ("127.0.0.1", "machine.disable")],
+    ids=["another device", "another command"],
+)
+def test_the_same_id_alone_does_not_make_a_stop_done(device: str, action: str) -> None:
+    """# SAFETY: Ohne HTTPS zählten die Seiten ihre Kommandos: 1, 2, 3, auf jedem Gerät und nach
+    jedem Neuladen von vorn. Ein nachgeholter Stopp galt damit als ausgeführt, und nichts hielt an.
+    """
     service = FakeService()
 
+    async def send(server: StatusWebSocketServer, device: str, **command: object) -> None:
+        async with connect(_url(server), additional_headers={"X-Device": device}) as websocket:
+            await websocket.send(
+                json.dumps({"v": 1, "type": "command", "id": "1", "params": {}, **command})
+            )
+            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+
     async def scenario() -> None:
-        async with _connected(service) as websocket:
-            for number in [*range(101), 100, 0]:
-                command = {"v": 1, "type": "command", "id": f"stop-{number}", "params": {}}
-                await websocket.send(
-                    json.dumps({**command, "action": "program.stop", "resent": True})
-                )
-                await _receive_type(websocket, "command.response")
-        # Der letzte war noch bekannt, der erste nicht mehr.
-        assert service.control.names.count("program.stop") == 102
+        server = await _started(service)
+        try:
+            await send(server, "127.0.0.1", action="program.stop")
+            await send(server, device, action=action, resent=True)
+            stops = [name for name in service.control.names if name != "jog.stop"]
+            assert stops == ["program.stop", action]
+        finally:
+            await server.close()
 
     asyncio.run(scenario())
 
@@ -893,6 +906,8 @@ async def _started(service: FakeService) -> StatusWebSocketServer:
         service,
         ApiSchemaValidator(),
         command_handler=service,
+        # So kann ein Test mehrere Geräte spielen.
+        peer_resolver=lambda request: request.headers.get("X-Device", "127.0.0.1"),
         host="127.0.0.1",
         port=0,
         rate_hz=20.0,

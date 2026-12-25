@@ -115,6 +115,10 @@ dem Drücken. Danach könnte er eine Arbeit abbrechen, die inzwischen jemand and
 Ging nur die Antwort verloren, erkennt der Service ihn an derselben Kennung mit `resent` und
 hält nicht noch einmal an.
 
+SAFETY: Ein Stopp, der zu Unrecht als erledigt gilt, wäre der gefährlichste Fehler von allen. Als
+derselbe gilt er nur vom selben Gerät, mit derselben Aktion und höchstens 90 s lang. Die Kennung
+ist zufällig, auch ohne HTTPS, wo der Browser kein `randomUUID` anbietet.
+
 ### Ein Druck gilt dem, was zu sehen war
 
 Verschwindet eine Tafel oder ein Dialog, liegt unter demselben Finger plötzlich ein anderer

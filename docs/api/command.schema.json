@@ -59,7 +59,7 @@
         },
         "resent": {
           "type": "boolean",
-          "description": "true: Dasselbe Kommando noch einmal, mit derselben id, weil seine Antwort ausblieb. Gilt nur für Kommandos, die anhalten. Hat das erste schon gewirkt, antwortet der Service noch einmal dasselbe und hält nicht ein zweites Mal an."
+          "description": "true: Dasselbe Kommando noch einmal, mit derselben id, weil seine Antwort ausblieb. Gilt nur für Kommandos, die anhalten. Hat das erste schon gewirkt, antwortet der Service noch einmal dasselbe und hält nicht ein zweites Mal an. Als dasselbe gilt nur eines vom selben Gerät, höchstens 90 s später. Die id muss dafür zufällig sein, nicht gezählt."
         }
       },
       "required": ["v", "type", "id", "action", "params"],

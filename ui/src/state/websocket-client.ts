@@ -96,7 +96,6 @@ export class MachineWebSocketClient {
   private askedAt = 0;
   private clockAskedAt = 0;
   private clockCount = 0;
-  private fallbackId = 0;
   private accessTokenValue: string | null = null;
 
   public constructor(options: MachineWebSocketClientOptions) {
@@ -104,7 +103,7 @@ export class MachineWebSocketClient {
     this.url = options.url;
     this.socketFactory = options.socketFactory ?? browserSocketFactory;
     this.reconnectDelayMs = options.reconnectDelayMs ?? 250;
-    this.idFactory = options.idFactory ?? (() => this.nextFallbackId());
+    this.idFactory = options.idFactory ?? createId;
     this.stops = new StopCourier({
       createId: this.idFactory,
       deliver: (action, id, resent) => this.transmit(action, {}, id, resent),
@@ -377,11 +376,17 @@ export class MachineWebSocketClient {
     rejectAll(this.pending);
     rejectAll(this.pendingAccess);
   }
+}
 
-  private nextFallbackId(): string {
-    this.fallbackId += 1;
-    return globalThis.crypto?.randomUUID?.() ?? `ui-command-${this.fallbackId}`;
-  }
+/**
+ * Eine Kennung, die es kein zweites Mal gibt, auf keinem Gerät und nach keinem Neuladen.
+ *
+ * SAFETY: By its id the service recognises a stop that comes again. If two stops had the same id,
+ * the second would count as done and stop nothing. `randomUUID` is missing without HTTPS.
+ */
+function createId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** Uhr dieses Geräts in ms. Sie springt nicht, wenn jemand die Zeit stellt. */
