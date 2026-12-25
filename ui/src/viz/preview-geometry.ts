@@ -27,9 +27,17 @@ export interface DrawRange {
   count: number;
 }
 
+/** Gitter unter der Bahn. Es zeigt, wie groß sie ist. */
+export interface GridFit {
+  center: [number, number, number];
+  divisions: number;
+  size: number;
+}
+
 export interface CameraFit {
   center: [number, number, number];
-  distance: number;
+  /** Halbmesser einer Kugel um alles, was zu sehen sein soll. */
+  radius: number;
 }
 
 /** Übernimmt die Punkte des Service unverändert, ohne G-Code zu deuten. */
@@ -73,13 +81,32 @@ export function drawRanges(lane: Lane, pathIndex: number | null): Record<PathPro
   };
 }
 
-/** Liefert Mittelpunkt und ausreichenden Kameraabstand aus den Service-Bounds. */
+/** Nenne Mitte und Größe dessen, was die Kamera zeigen soll. */
 export function cameraFit(bounds: ProgramPreview['bounds']): CameraFit {
   const [minX, minY, minZ] = bounds.min;
   const [maxX, maxY, maxZ] = bounds.max;
-  const size = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1);
   return {
     center: [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2],
-    distance: size * 1.8,
+    radius: Math.max(Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) / 2, 1),
+  };
+}
+
+/** Von diesen Weiten nimmt das Gitter die erste, mit der es nicht zu eng wird. */
+const spacings = [1, 10, 100, 1000];
+const mostDivisions = 60;
+
+/** Legt ein Gitter in Höhe des tiefsten Punkts, dessen Linien auf glatten Koordinaten liegen. */
+export function gridFit(bounds: ProgramPreview['bounds']): GridFit {
+  const [minX, minY, minZ] = bounds.min;
+  const [maxX, maxY] = bounds.max;
+  const extent = Math.max(maxX - minX, maxY - minY, 1) * 1.6;
+  const spacing = spacings.find((width) => extent / width <= mostDivisions) ?? spacings.at(-1)!;
+  // Eine gerade Zahl, sonst läge die Mitte zwischen zwei Linien.
+  const divisions = Math.max(2, 2 * Math.ceil(extent / spacing / 2));
+  const onLine = (from: number, to: number) => Math.round((from + to) / 2 / spacing) * spacing;
+  return {
+    center: [onLine(minX, maxX), onLine(minY, maxY), minZ],
+    divisions,
+    size: divisions * spacing,
   };
 }

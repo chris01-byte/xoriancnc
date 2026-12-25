@@ -37,7 +37,7 @@ describe('LogPanel', () => {
     const { rerender } = render(<LogPanel api={api} refreshKey="1" />);
 
     const entry = (await screen.findByText('milltask hat sich beendet.')).closest('li');
-    expect(entry).toHaveClass('diagnostics-log__entry--error');
+    expect(entry).toHaveAttribute('data-severity', 'error');
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
     // Einzelheiten gibt es nur, wo LinuxCNC oder ein Fehler etwas hinterlassen hat.
     expect(screen.getAllByText(de.diagnostics.logDetails)).toHaveLength(1);

@@ -2,40 +2,44 @@ import { useEffect, useState } from 'react';
 
 import { de, interpolate } from '../i18n/de';
 import { formatWaiting } from '../i18n/format';
-import { StopPanel } from './stop-panel';
+import { useCover } from '../state/press-guard';
 
 interface ConnectionLostProps {
   /** Wann die letzten Werte gemessen wurden, `null`, wenn es noch nie welche gab. */
   measuredAt: number | null;
-  /** `null`, wenn von hier aus niemand bedienen darf. */
-  onStop: (() => void) | null;
 }
 
 /**
- * Liegt über der ganzen Seite, sobald ihre Werte zu alt sind.
+ * Tafel über allem unter der Kopfzeile, sobald die Werte zu alt sind.
  *
- * SAFETY: Nothing on the page counts any more, only stopping does. Whoever trusts an old position
- * moves the machine into something.
+ * SAFETY: Nothing on the page counts any more, only „Stopp“ above does. Whoever trusts an old
+ * position moves the machine into something.
  */
-export function ConnectionLost({ measuredAt, onStop }: ConnectionLostProps) {
+export function ConnectionLost({ measuredAt }: ConnectionLostProps) {
   const now = useClock();
+  const surface = useCover<HTMLElement>(true);
   return (
-    <StopPanel
-      closesItself
-      footer={<p>{de.connectionLost.retrying}</p>}
-      onStop={onStop}
+    <section
+      aria-describedby="connection-lost-text"
+      aria-label={de.connectionLost.title}
+      aria-modal="true"
+      className="lost"
+      ref={surface}
       role="alertdialog"
-      title={de.connectionLost.title}
     >
-      <p>
-        {measuredAt === null
-          ? de.connectionLost.never
-          : interpolate(de.connectionLost.since, {
-              duration: formatWaiting(Math.max(2, Math.round((now - measuredAt) / 1000))),
-            })}
-      </p>
-      <p className="stop-panel__hint">{de.connectionLost.hint}</p>
-    </StopPanel>
+      <div id="connection-lost-text">
+        <h1>{de.connectionLost.title}</h1>
+        <p>
+          {measuredAt === null
+            ? de.connectionLost.never
+            : interpolate(de.connectionLost.since, {
+                duration: formatWaiting(Math.max(2, Math.round((now - measuredAt) / 1000))),
+              })}
+        </p>
+        <p className="lost__hint">{de.connectionLost.hint}</p>
+        <p>{de.connectionLost.retrying}</p>
+      </div>
+    </section>
   );
 }
 

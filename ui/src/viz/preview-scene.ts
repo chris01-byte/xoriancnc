@@ -1,24 +1,27 @@
 import {
-  AxesHelper,
   BufferAttribute,
   BufferGeometry,
   Color,
+  GridHelper,
   LineBasicMaterial,
   LineDashedMaterial,
   LineSegments,
   PerspectiveCamera,
   Scene,
+  Vector3,
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import type { ProgramPreview } from '../api/program-api';
-import { previewTheme } from '../styles/theme';
+import { AxisCross } from './axis-cross';
 import { DrawPacer } from './draw-pacer';
+import { previewColors, type PreviewColors } from './preview-colors';
 import {
   cameraFit,
   createLane,
   drawRanges,
+  gridFit,
   motions,
   progressStates,
   type Lane,
@@ -28,7 +31,8 @@ import {
 
 interface Part {
   lane: Lane;
-  line: LineSegments;
+  line: LineSegments<BufferGeometry, LineBasicMaterial>;
+  motion: Motion;
   progress: PathProgress;
 }
 
@@ -38,17 +42,12 @@ interface Part {
  */
 const layers: Record<PathProgress, number> = { remaining: 0, completed: 1, active: 2 };
 
-const colors: Record<Motion, Record<PathProgress, string>> = {
-  rapid: {
-    completed: previewTheme.rapidCompleted,
-    active: previewTheme.active,
-    remaining: previewTheme.rapid,
-  },
-  feed: {
-    completed: previewTheme.feed,
-    active: previewTheme.active,
-    remaining: previewTheme.remainingFeed,
-  },
+/** Von rechts vorn oben, wie jemand vor der Maschine steht. */
+const viewFrom = new Vector3(0.75, -1, 0.8);
+
+const lineColors: Record<Motion, Record<PathProgress, keyof PreviewColors>> = {
+  rapid: { completed: 'rapidDone', active: 'active', remaining: 'rapid' },
+  feed: { completed: 'done', active: 'active', remaining: 'feed' },
 };
 
 /**
@@ -64,7 +63,8 @@ export class PreviewScene {
   private readonly camera = new PerspectiveCamera(42, 1, 0.1, 100_000);
   private readonly controls: OrbitControls;
   private readonly parts: Part[];
-  private readonly axes: AxesHelper;
+  private readonly axes: AxisCross;
+  private readonly grid: GridHelper;
   private readonly resizeObserver: ResizeObserver | null;
   private readonly pacer = new DrawPacer();
   private outdated = true;
@@ -83,7 +83,6 @@ export class PreviewScene {
     this.renderer.domElement.className = 'preview-canvas__renderer';
     this.renderer.domElement.addEventListener('webglcontextlost', onLost);
     host.replaceChildren(this.renderer.domElement);
-    this.scene.background = new Color(previewTheme.background);
 
     // CNC-Koordinaten bleiben Z-oben, unabhängig von der WebGL-Standardansicht.
     this.camera.up.set(0, 0, 1);
@@ -92,17 +91,25 @@ export class PreviewScene {
     this.controls.enablePan = true;
     this.controls.zoomToCursor = true;
     const fit = cameraFit(preview.bounds);
-    this.camera.position.set(
-      fit.center[0] + fit.distance,
-      fit.center[1] - fit.distance,
-      fit.center[2] + fit.distance * 0.72,
-    );
+    // In einem schmalen Fenster ist die Breite das Enge.
+    const narrowness = Math.max(host.clientHeight / Math.max(host.clientWidth, 1), 1);
+    const distance = (fit.radius * narrowness) / Math.sin((this.camera.fov * Math.PI) / 360);
+    this.camera.position
+      .copy(viewFrom)
+      .normalize()
+      .multiplyScalar(distance)
+      .add(new Vector3(...fit.center));
     this.controls.target.set(...fit.center);
 
-    this.axes = new AxesHelper(Math.max(fit.distance * 0.35, 1));
-    this.scene.add(this.axes);
+    this.axes = new AxisCross(fit.radius * 0.4);
+    const { center, divisions, size } = gridFit(preview.bounds);
+    this.grid = new GridHelper(size, divisions);
+    this.grid.rotation.x = Math.PI / 2;
+    this.grid.position.set(...center);
+    this.scene.add(this.axes, this.grid);
     this.parts = motions.flatMap((motion) => createParts(preview, motion));
     for (const { line } of this.parts) this.scene.add(line);
+    this.recolor();
 
     this.resize();
     this.resizeObserver =
@@ -122,6 +129,20 @@ export class PreviewScene {
     this.outdated = true;
   }
 
+  /** Übernimmt die Farben des Schemas, das jetzt gilt. */
+  public recolor(): void {
+    const colors = previewColors();
+    this.scene.background = new Color(colors.background);
+    for (const { line, motion, progress } of this.parts) {
+      line.material.color.set(colors[lineColors[motion][progress]]);
+    }
+    this.axes.recolor(colors.axes);
+    const material = this.grid.material as LineBasicMaterial;
+    material.vertexColors = false;
+    material.color.set(colors.grid);
+    this.outdated = true;
+  }
+
   public dispose(): void {
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('resize', this.resize);
@@ -129,9 +150,10 @@ export class PreviewScene {
     this.controls.dispose();
     for (const { line } of this.parts) {
       line.geometry.dispose();
-      (line.material as LineBasicMaterial).dispose();
+      line.material.dispose();
     }
     this.axes.dispose();
+    this.grid.dispose();
     // Alte Zeichenflächen verlieren WebGL irgendwann. Das geht die neue nichts mehr an.
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onLost);
     this.renderer.dispose();
@@ -164,7 +186,7 @@ function createParts(preview: ProgramPreview, motion: Motion): Part[] {
   return progressStates.map((progress) => {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', positions);
-    const line = new LineSegments(geometry, createMaterial(motion, colors[motion][progress]));
+    const line = new LineSegments(geometry, createMaterial(motion));
     if (motion === 'rapid') {
       if (distances === null) {
         line.computeLineDistances();
@@ -175,13 +197,13 @@ function createParts(preview: ProgramPreview, motion: Motion): Part[] {
     line.renderOrder = layers[progress];
     // Ob etwas davon im Bild ist, spart hier nichts und kostete einen Durchlauf aller Punkte.
     line.frustumCulled = false;
-    return { lane, line, progress };
+    return { lane, line, motion, progress };
   });
 }
 
 /** Nichts davon ist durchsichtig, sonst zeichnete Three.js den Eilgang immer über alles. */
-function createMaterial(motion: Motion, color: string): LineBasicMaterial {
+function createMaterial(motion: Motion): LineBasicMaterial {
   return motion === 'rapid'
-    ? new LineDashedMaterial({ color, dashSize: 2.5, gapSize: 1.5 })
-    : new LineBasicMaterial({ color });
+    ? new LineDashedMaterial({ dashSize: 2.5, gapSize: 1.5 })
+    : new LineBasicMaterial();
 }

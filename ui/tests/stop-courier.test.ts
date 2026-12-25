@@ -22,6 +22,7 @@ interface Attempt {
 
 let attempts: Attempt[];
 let notices: (StopNotice | null)[];
+let isUnderway: boolean;
 let now: number;
 /** So viel ist auf der Uhr an der Wand vergangen, während die andere stand. */
 let asleepMs: number;
@@ -39,12 +40,16 @@ function createCourier(): StopCourier {
       }),
     now: () => ({ steady: now, wall: now + asleepMs }),
     onNotice: (notice) => notices.push(notice),
+    onUnderway: (next) => {
+      isUnderway = next;
+    },
   });
 }
 
 beforeEach(() => {
   attempts = [];
   notices = [];
+  isUnderway = false;
   now = asleepMs = count = 0;
   courier = createCourier();
 });
@@ -323,5 +328,27 @@ describe('Stopp zustellen', () => {
     courier.check();
 
     expect(notices.at(-1)).toMatchObject({ state: 'undelivered' });
+  });
+});
+
+describe('Ob einer unterwegs ist', () => {
+  it('gilt vom Druck bis zur Antwort', async () => {
+    request('program.stop');
+    expect(isUnderway).toBe(true);
+    courier.received('stop-1');
+    expect(isUnderway).toBe(true);
+    attempts[0]!.answer(acceptedResponse('stop-1'));
+    await settle();
+    expect(isUnderway).toBe(false);
+  });
+
+  it('SAFETY: gilt nicht mehr, sobald ein Hinweis sagt, dass er nicht ankam', () => {
+    request('program.stop');
+    now = receiptMs;
+    courier.check();
+    expect(notices.at(-1)).toMatchObject(undelivered);
+    expect(isUnderway).toBe(false);
+    courier.dismiss();
+    expect(isUnderway).toBe(false);
   });
 });

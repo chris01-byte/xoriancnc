@@ -50,6 +50,18 @@ export type AccessRole = 'observer' | 'operator';
 export type ControlState = 'starting' | 'connected' | 'failed';
 export type ProfileActivationState = 'starting' | 'ready' | 'rolled_back' | 'failed';
 
+/** Was das aktive Profil über eine Achse festlegt. */
+export interface AxisSetup {
+  travel_min_mm: number;
+  travel_max_mm: number;
+  max_velocity_mm_min: number;
+  homing: {
+    /** Die kleinste Nummer fährt zuerst, gleiche fahren zusammen. */
+    sequence: number;
+    direction: 'plus' | 'minus';
+  };
+}
+
 /** Ursache in einem Satz und die letzten Zeilen, die LinuxCNC ausgegeben hat. */
 export interface ControlFailure {
   cause: string;
@@ -183,10 +195,13 @@ export interface StatusFields {
     probe_configured: boolean;
     toolsetter_configured: boolean;
     probe_parameters: ProbeParameters | null;
+    /** Kommt an, solange Not-Aus nicht gedrückt ist. */
     estop_feedback: boolean;
     spindle_enable: boolean;
     warnings: string[];
   };
+  /** Ändert sich nur mit dem Profil. Ob ein Weg oder eine Geschwindigkeit geht, prüft der Service. */
+  axes: Record<Axis, AxisSetup>;
   /**
    * Verbindungszustände. Solange `linuxcnc` nicht `connected` ist, sind alle Maschinenwerte
    * dieses Status Platzhalter, siehe `readyStatus` in `state/action-availability.ts`.
@@ -325,6 +340,8 @@ export interface ApiEvent {
   severity: 'info' | 'warning' | 'error';
   sender: 'service' | 'linuxcnc';
   message: string;
+  /** Wortlaut von LinuxCNC, wenn `message` ihn übersetzt. */
+  original?: string;
   data?: Record<string, unknown>;
   timestamp: string;
 }
@@ -470,6 +487,7 @@ function parseEvent(document: Record<string, unknown>): ApiEvent | null {
     severity: document.severity,
     sender: document.sender,
     message: document.message,
+    original: typeof document.original === 'string' ? document.original : undefined,
     data: isRecord(document.data) ? document.data : undefined,
     timestamp: document.timestamp,
   };
@@ -524,6 +542,7 @@ const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
   active_mcodes: isStringArray,
   feed_rate_set: isNumber,
   io: isIo,
+  axes: (value) => isRecord(value) && axes.every((axis) => isAxisSetup(value[axis])),
   link: isLink,
   release: isRelease,
   pending: (value) => Array.isArray(value) && value.every(isPendingToolChange),
@@ -690,6 +709,19 @@ function isAxisLimitState(value: unknown): value is AxisLimitState {
     typeof value.min === 'boolean' &&
     typeof value.max === 'boolean' &&
     typeof value.home === 'boolean'
+  );
+}
+
+function isAxisSetup(value: unknown): value is AxisSetup {
+  return (
+    isRecord(value) &&
+    isNumber(value.travel_min_mm) &&
+    isNumber(value.travel_max_mm) &&
+    isNumber(value.max_velocity_mm_min) &&
+    value.max_velocity_mm_min > 0 &&
+    isRecord(value.homing) &&
+    isCount(value.homing.sequence) &&
+    isOneOf(value.homing.direction, ['plus', 'minus'])
   );
 }
 

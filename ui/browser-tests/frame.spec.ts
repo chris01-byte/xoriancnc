@@ -1,0 +1,228 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+import type { Activity } from '../src/api/protocol';
+import { activities } from '../src/api/protocol';
+import { baseStatus, toolChangeStatus, withProgram } from '../tests/status-fixtures';
+import { FakeService } from './fake-service';
+import { button, openView, stopButton, views } from './pages';
+
+/** Maschine, kleiner und großer Bildschirm, Tablet und Telefon. */
+const screens = {
+  '1280 × 800': { width: 1280, height: 800, least: { width: 200, height: 88 } },
+  '1024 × 600': { width: 1024, height: 600, least: { width: 200, height: 88 } },
+  '1366 × 768': { width: 1366, height: 768, least: { width: 200, height: 88 } },
+  '1920 × 1080': { width: 1920, height: 1080, least: { width: 200, height: 88 } },
+  '768 × 1024': { width: 768, height: 1024, least: { width: 140, height: 80 } },
+  '844 × 390': { width: 844, height: 390, least: { width: 140, height: 80 } },
+  '390 × 844': { width: 390, height: 844, least: { width: 140, height: 80 } },
+  '320 × 568': { width: 320, height: 568, least: { width: 140, height: 80 } },
+} as const;
+type Screen = (typeof screens)[keyof typeof screens];
+
+const loaded = withProgram({ name: 'halterung.ngc' });
+
+/** Alles, was sich über die Seite legen kann. */
+const covers: Record<string, (page: Page) => Promise<FakeService>> = {
+  Werkzeugwechsel: (page) => FakeService.open(page, toolChangeStatus),
+  Meldungsliste: async (page) => {
+    const service = await FakeService.open(page);
+    await expect(page.getByText('Keine Meldungen')).toBeVisible();
+    for (let count = 0; count < 60; count += 1) service.report('Eine lange Meldung. '.repeat(8));
+    await page.getByRole('button', { name: /neue Meldungen/ }).click();
+    return service;
+  },
+  Referenzfahrt: async (page) => {
+    const service = await FakeService.open(page);
+    await button(page, 'Referenzfahrt').click();
+    return service;
+  },
+  'Nullpunkt setzen': async (page) => {
+    const service = await FakeService.open(page);
+    await button(page, 'X auf 0 setzen').click();
+    return service;
+  },
+  'Startdialog mit vielen Befunden': async (page) => {
+    const service = await FakeService.open(page, loaded);
+    const findings = Array.from({ length: 30 }, (_, line) => ({
+      code: 'outside_travel',
+      severity: 'block',
+      line,
+      message: 'X fährt bis 412,5 mm, erlaubt sind 400 mm.',
+    }));
+    const answer = service.answers['program.check']!;
+    service.answers['program.check'] = (command) => {
+      const response = answer(command) as { data: object };
+      return { ...response, data: { ...response.data, findings } };
+    };
+    await openView(page, 'Ausführen');
+    await page.getByRole('button', { name: 'Start', exact: true }).click();
+    await expect(page.getByText('Start gesperrt')).toBeVisible();
+    return service;
+  },
+  'Werkzeug anlegen': async (page) => {
+    const service = await FakeService.open(page);
+    await openView(page, 'Werkzeuge');
+    await button(page, 'Werkzeug anlegen').click();
+    return service;
+  },
+  'Rückfrage vor der Konfiguration': async (page) => {
+    const service = await FakeService.open(page);
+    await page.getByRole('navigation').getByRole('button', { name: 'Konfiguration' }).click();
+    return service;
+  },
+  'gesperrte Funktion': async (page) => {
+    const service = await FakeService.open(page, {
+      ...baseStatus,
+      unavailable_functions: ['probe', 'dry_run'],
+    });
+    await page.getByRole('button', { name: /^Antasten/ }).click();
+    return service;
+  },
+  'keine Verbindung': async (page) => {
+    const service = await FakeService.open(page);
+    await expect(page.getByText('Bereit')).toBeVisible();
+    await service.disconnect();
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    return service;
+  },
+};
+
+for (const [name, size] of Object.entries(screens)) {
+  test.describe(name, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+
+    test('Stopp ist in jeder Ansicht ganz zu sehen und zu treffen', async ({ page }) => {
+      const service = await FakeService.open(page, loaded);
+      for (const view of views) {
+        await test.step(view, async () => {
+          await openView(page, view);
+          await expectStopWorks(page, service, size);
+          await expectNothingSticksOut(page);
+          // Danach nimmt die Seite kurz nur Stopp an.
+          await expect(page.locator('body[data-guarded]')).toHaveCount(0);
+        });
+      }
+    });
+
+    test('Stopp ist in jedem Zustand ganz zu sehen und zu treffen', async ({ page }) => {
+      const service = await FakeService.open(page, loaded);
+      for (const activity of activities.filter((each) => each !== 'tool_change')) {
+        await test.step(activity, async () => {
+          service.show(stateOf(activity));
+          await expect(page.locator('.state-field')).toContainText(titles[activity]);
+          await expectStopWorks(page, service, size);
+        });
+      }
+    });
+
+    for (const [cover, open] of Object.entries(covers)) {
+      test(`Stopp ist neben „${cover}“ ganz zu sehen und zu treffen`, async ({ page }) => {
+        const service = await open(page);
+        if (cover === 'keine Verbindung') {
+          await expectUncovered(stopButton(page), size);
+          await stopButton(page).click();
+          await expect(page.getByText('Stopp nicht zugestellt')).toBeVisible();
+          await expectUncovered(stopButton(page), size);
+        } else {
+          await expect(page.getByRole('dialog')).toBeVisible();
+          await expectStopWorks(page, service, size);
+        }
+      });
+    }
+  });
+}
+
+const titles: Record<Activity, string> = {
+  starting: 'Steuerung startet',
+  failed: 'Störung',
+  estop: 'Not-Aus',
+  off: 'Maschine aus',
+  tool_change: 'Werkzeugwechsel',
+  homing: 'Referenzfahrt',
+  jogging: 'Joggen',
+  program_paused: 'Pause',
+  program: 'Programm läuft',
+  moving: 'Vorgang läuft',
+  idle: 'Bereit',
+};
+
+function stateOf(activity: Activity) {
+  const { link } = baseStatus;
+  if (activity === 'starting')
+    return { activity, link: { ...link, linuxcnc: 'starting' as const } };
+  if (activity === 'failed') {
+    const linuxcnc_failure = {
+      cause: 'LinuxCNC hat sich beendet.',
+      during: 'operation' as const,
+      output: Array.from({ length: 40 }, (_, line) => `Zeile ${line} `.repeat(20)),
+    };
+    return { activity, link: { ...link, linuxcnc: 'failed' as const, linuxcnc_failure } };
+  }
+  return { activity, link };
+}
+
+/** Der Knopf ist groß genug, liegt ganz im Bild, und nichts verdeckt auch nur eine Ecke. */
+async function expectUncovered(target: Locator, { height, least, width }: Screen): Promise<void> {
+  const box = (await target.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(least.width);
+  expect(box.height).toBeGreaterThanOrEqual(least.height);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+  const covering = await target.evaluate((element) => {
+    const { height, left, top, width } = element.getBoundingClientRect();
+    const steps = [0.01, 0.25, 0.5, 0.75, 0.99];
+    return steps.flatMap((x) =>
+      steps.flatMap((y) => {
+        const hit = document.elementFromPoint(left + width * x, top + height * y);
+        return element.contains(hit) ? [] : [`${x}/${y}: ${hit?.outerHTML.slice(0, 80)}`];
+      }),
+    );
+  });
+  expect(covering).toEqual([]);
+}
+
+/** Ein Druck auf die Mitte und auf jede Ecke hält genau einmal an. */
+async function expectStopWorks(page: Page, service: FakeService, screen: Screen): Promise<void> {
+  const target = stopButton(page);
+  await expectUncovered(target, screen);
+  const box = (await target.boundingBox())!;
+  service.takeSent();
+  const inside = 4;
+  for (const [x, y] of [
+    [box.width / 2, box.height / 2],
+    [inside, inside],
+    [box.width - inside, inside],
+    [inside, box.height - inside],
+    [box.width - inside, box.height - inside],
+  ] as const) {
+    await page.mouse.click(box.x + x, box.y + y);
+    await expect
+      .poll(() => service.takeSent().map(({ action }) => action))
+      .toEqual(['program.stop']);
+  }
+}
+
+/** Nichts ist breiter als der Bildschirm, und in keiner Taste ist der Text abgeschnitten. */
+async function expectNothingSticksOut(page: Page): Promise<void> {
+  const problems = await page.evaluate(() => {
+    const found: string[] = [];
+    const root = document.scrollingElement!;
+    if (root.scrollWidth > window.innerWidth || root.scrollHeight > window.innerHeight) {
+      found.push(`Die Seite rollt: ${root.scrollWidth} × ${root.scrollHeight}`);
+    }
+    for (const element of document.querySelectorAll<HTMLElement>('button, .state-field, .pane')) {
+      const { left, right, width } = element.getBoundingClientRect();
+      if (width === 0) continue;
+      const name = `${element.className}: ${element.textContent.slice(0, 40)}`;
+      if (left < 0 || right > window.innerWidth) found.push(`Ragt hinaus: ${name}`);
+      const isListed = element.matches('.message-line, .files button, .pane');
+      if (!isListed && element.scrollWidth > element.clientWidth + 1) {
+        found.push(`Abgeschnitten: ${name}`);
+      }
+    }
+    return found;
+  });
+  expect(problems).toEqual([]);
+}

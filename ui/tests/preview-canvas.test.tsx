@@ -1,13 +1,15 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { de } from '../src/i18n/de';
+import { chooseTheme } from '../src/state/theme';
 import { PreviewCanvas } from '../src/viz/preview-canvas';
 import { preview } from './fixtures';
 
 const scene = vi.hoisted(() => ({
   create: vi.fn(),
   showProgress: vi.fn(),
+  recolor: vi.fn(),
   dispose: vi.fn(),
 }));
 
@@ -17,6 +19,7 @@ vi.mock('../src/viz/preview-scene', () => ({
       scene.create(...args);
     }
     public showProgress = scene.showProgress;
+    public recolor = scene.recolor;
     public dispose = scene.dispose;
   },
 }));
@@ -47,18 +50,27 @@ describe('PreviewCanvas', () => {
     expect(scene.showProgress).toHaveBeenLastCalledWith(2);
   });
 
+  it('färbt sich um, ohne neu zu entstehen, wenn jemand hell oder dunkel wählt', () => {
+    render(<PreviewCanvas pathIndex={null} preview={preview} />);
+    scene.recolor.mockClear();
+    act(() => chooseTheme('dark'));
+    expect(scene.recolor).toHaveBeenCalledTimes(1);
+    expect(scene.create).toHaveBeenCalledTimes(1);
+    act(() => chooseTheme('light'));
+  });
+
   it('SAFETY: lässt ohne WebGL den Rest der Seite stehen', () => {
     scene.create.mockImplementation(() => {
       throw new Error('Error creating WebGL context.');
     });
     render(
       <>
-        <button>{de.execute.stop}</button>
+        <button>{de.stop.label}</button>
         <PreviewCanvas pathIndex={null} preview={preview} />
       </>,
     );
 
-    expect(screen.getByRole('button', { name: de.execute.stop })).toBeEnabled();
+    expect(screen.getByRole('button', { name: de.stop.label })).toBeEnabled();
     expect(screen.getByText(de.execute.previewWithoutWebGl)).toBeInTheDocument();
   });
 

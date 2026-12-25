@@ -1,246 +1,217 @@
+import type { ReactNode } from 'react';
+
 import type { LogApi } from '../api/log-api';
-import { axes, type ReleaseChain, type StatusData, type StatusFields } from '../api/protocol';
+import {
+  axes,
+  type ControlState,
+  type LinkState,
+  type ReleaseChain,
+  type StatusData,
+  type StatusFields,
+} from '../api/protocol';
 import { LogPanel } from '../components/log-panel';
+import { Pane } from '../components/pane';
+import { Signal, type SignalState } from '../components/signal';
 import { de } from '../i18n/de';
 import { readyStatus } from '../state/action-availability';
 import type { ConnectionState, Message } from '../state/machine-store';
 
 interface DiagnosticsViewProps {
-  status: StatusData | null;
-  messages: readonly Message[];
   connection: ConnectionState;
   logApi: LogApi;
+  messages: readonly Message[];
+  status: StatusData | null;
 }
 
-/** Reine M6-Beobachtungsansicht: kein Schalter kann hier eine Maschine ändern. */
-export function DiagnosticsView({ status, messages, connection, logApi }: DiagnosticsViewProps) {
-  if (status === null) {
-    return (
-      <section aria-labelledby="diagnostics-title" className="diagnostics-view">
-        <h1 id="diagnostics-title">{de.diagnostics.title}</h1>
-        <p className="view-status">
-          {de.diagnostics.noStatus} ({de.connection[connection]})
-        </p>
-      </section>
-    );
-  }
-
-  // Nur Verbindungen und Protokoll gelten auch ohne bereite Steuerung.
+/** Zeigt, was der Service beobachtet. Nichts hier ändert etwas an der Maschine. */
+export function DiagnosticsView({ connection, logApi, messages, status }: DiagnosticsViewProps) {
+  // Nur Verbindungen, Umrichter und Protokoll gelten auch ohne bereite Steuerung.
   const machine = readyStatus(status);
-  const { link, spindle } = status;
+  const missing = machine === null ? de.diagnostics.notReady : de.diagnostics.unreadable;
 
   return (
-    <section aria-labelledby="diagnostics-title" className="diagnostics-view">
-      <div className="section-heading">
-        <h1 id="diagnostics-title">{de.diagnostics.title}</h1>
-        <span className="diagnostics-view__notice">{de.diagnostics.displayOnly}</span>
-      </div>
-
-      <div className="diagnostics-grid">
-        <section aria-labelledby="diagnostics-io-title" className="diagnostics-card">
-          <h2 id="diagnostics-io-title">{de.diagnostics.io}</h2>
-          {machine === null ? (
-            <p>{de.diagnostics.notReady}</p>
-          ) : machine.io === undefined ? (
-            <p>{de.diagnostics.unreadable}</p>
-          ) : (
-            <IoSignals io={machine.io} />
-          )}
-        </section>
-
-        <section aria-labelledby="diagnostics-link-title" className="diagnostics-card">
-          <h2 id="diagnostics-link-title">{de.diagnostics.links}</h2>
-          {link === undefined ? (
-            <p>{de.diagnostics.unreadable}</p>
-          ) : (
-            <dl className="diagnostics-links">
-              <LinkState label={de.diagnostics.service} value={link.service} />
-              <LinkState label={de.diagnostics.linuxcnc} value={link.linuxcnc} />
-              <LinkState label={de.diagnostics.hostmot2} value={link.hostmot2} />
-              <LinkState label={de.diagnostics.modbus} value={link.modbus} />
+    <section aria-label={de.diagnostics.title} className="diagnostics-view">
+      <Pane className="inputs" title={de.diagnostics.io}>
+        <Known missing={missing} value={machine?.io}>
+          {(io) => <IoSignals io={io} />}
+        </Known>
+      </Pane>
+      <Pane title={de.diagnostics.release}>
+        <Known missing={missing} value={machine?.release}>
+          {(release) => <ReleaseSignals release={release} />}
+        </Known>
+      </Pane>
+      <Pane title={de.diagnostics.links}>
+        <Known
+          missing={status === null ? de.connection[connection] : de.diagnostics.unreadable}
+          value={status?.link}
+        >
+          {(link) => (
+            <dl className="signals">
+              {links.map((name) => (
+                <Signal key={name} label={de.diagnostics[name]} state={linkState[link[name]]}>
+                  {de.diagnostics.linkState[link[name]]}
+                </Signal>
+              ))}
             </dl>
           )}
-        </section>
-
-        <section aria-labelledby="diagnostics-release-title" className="diagnostics-card">
-          <h2 id="diagnostics-release-title">{de.diagnostics.release}</h2>
-          <p>{de.diagnostics.releaseHint}</p>
-          {machine === null ? (
-            <p>{de.diagnostics.notReady}</p>
-          ) : machine.release === undefined ? (
-            <p>{de.diagnostics.unreadable}</p>
-          ) : (
-            <ReleaseSignals release={machine.release} />
-          )}
-        </section>
-      </div>
-
-      {/* Die Umrichterwerte kommen über Modbus, also auch ohne LinuxCNC. */}
-      <section aria-labelledby="diagnostics-spindle-title" className="diagnostics-card">
-        <div className="section-heading">
-          <h2 id="diagnostics-spindle-title">{de.diagnostics.spindle}</h2>
-          {spindle?.stale === true ? (
-            <strong className="diagnostics-spindle__stale">{de.diagnostics.stale}</strong>
-          ) : null}
-        </div>
-        <dl className="diagnostics-telemetry">
-          <TelemetryValue
-            label={de.diagnostics.current}
-            value={formatMeasurement(spindle?.current_a, de.diagnostics.currentUnit)}
-          />
-          <TelemetryValue
-            label={de.diagnostics.temperature}
-            value={formatMeasurement(spindle?.temp_c, de.diagnostics.temperatureUnit)}
-          />
-          <TelemetryValue label={de.diagnostics.driveFault} value={formatDriveFault(spindle)} />
-        </dl>
-      </section>
-
+        </Known>
+      </Pane>
+      <Pane title={de.diagnostics.spindle}>
+        <SpindleSignals spindle={status?.spindle} />
+      </Pane>
       <LogPanel
         api={logApi}
-        refreshKey={`${messages[0]?.event.event_id ?? ''}/${link?.linuxcnc}/${status.machine_state}`}
+        refreshKey={`${messages[0]?.event.event_id ?? ''}/${status?.link?.linuxcnc}/${status?.machine_state}`}
       />
     </section>
   );
 }
 
+const links = ['service', 'linuxcnc', 'hostmot2', 'modbus'] as const;
+
+const linkState: Record<LinkState | ControlState, SignalState> = {
+  connected: 'normal',
+  sim: 'normal',
+  starting: 'notable',
+  disconnected: 'fault',
+  error: 'fault',
+  failed: 'fault',
+  not_configured: 'unknown',
+};
+
+/** SAFETY: What cannot be read is said so. It never looks like „frei“ or „in Ordnung“. */
+function Known<Value>({
+  children,
+  missing,
+  value,
+}: {
+  children: (value: Value) => ReactNode;
+  missing: string;
+  value: Value | undefined;
+}) {
+  return value === undefined ? <p className="hint">{missing}</p> : children(value);
+}
+
 function IoSignals({ io }: { io: StatusFields['io'] }) {
+  const { free, triggered } = de.diagnostics;
+  const switches = ['min', 'max', 'home'] as const;
   return (
     <>
-      <div className="diagnostics-axis-grid">
-        {axes.map((axis) => (
-          <div className="diagnostics-axis" key={axis}>
-            <strong>{de.axis[axis]}</strong>
-            <SignalLight active={io.limits[axis].min} label={de.diagnostics.limitMin} />
-            <SignalLight active={io.limits[axis].max} label={de.diagnostics.limitMax} />
-            <SignalLight active={io.limits[axis].home} label={de.diagnostics.home} />
-          </div>
-        ))}
-      </div>
-      <div className="diagnostics-signals">
-        <SignalLight active={io.probe} label={de.diagnostics.probe} />
-        <SignalLight active={io.estop_feedback} label={de.diagnostics.estopFeedback} />
-        <SignalLight active={io.spindle_enable} label={de.diagnostics.spindleEnable} />
-      </div>
-      {io.warnings.length > 0 ? (
-        <ul aria-label={de.diagnostics.warnings} className="diagnostics-warnings">
-          {io.warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
+      <table className="switches">
+        <thead>
+          <tr>
+            <th scope="col">{de.diagnostics.axis}</th>
+            {switches.map((name) => (
+              <th key={name} scope="col">
+                {de.diagnostics.switches[name]}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {axes.map((axis) => (
+            <tr key={axis}>
+              <th scope="row">{de.axis[axis]}</th>
+              {switches.map((name) => {
+                const isActive = io.limits[axis][name];
+                // Auf dem Referenzschalter zu stehen ist nichts Besonderes, auf dem Endschalter schon.
+                const state = !isActive ? 'normal' : name === 'home' ? 'notable' : 'fault';
+                return (
+                  <td data-state={state} key={name}>
+                    {isActive ? triggered : free}
+                  </td>
+                );
+              })}
+            </tr>
           ))}
-        </ul>
-      ) : null}
+        </tbody>
+      </table>
+      <dl className="signals">
+        <Signal label={de.diagnostics.probe} state={io.probe ? 'notable' : 'normal'}>
+          {io.probe ? triggered : free}
+        </Signal>
+        {/* Die Rückmeldung kommt an, solange Not-Aus nicht gedrückt ist. */}
+        <Signal label={de.diagnostics.estop} state={io.estop_feedback ? 'normal' : 'fault'}>
+          {io.estop_feedback ? free : triggered}
+        </Signal>
+        <Signal
+          label={de.diagnostics.spindleEnable}
+          state={io.spindle_enable ? 'notable' : 'normal'}
+        >
+          {io.spindle_enable ? de.common.on : de.common.off}
+        </Signal>
+      </dl>
+      {io.warnings.map((warning) => (
+        <p className="note" data-tone="caution" key={warning}>
+          {warning}
+        </p>
+      ))}
     </>
   );
 }
 
+const releaseParts = ['granted', 'heartbeat', 'estop_chain', 'card', 'drives'] as const;
+
 function ReleaseSignals({ release }: { release: ReleaseChain }) {
-  const text = de.diagnostics.releaseState;
   return (
-    <dl className="diagnostics-links">
-      <ReleaseSignal
-        good={release.granted}
-        label={de.diagnostics.releaseGranted}
-        otherwise="not_configured"
-        texts={[text.granted, text.notGranted]}
-      />
-      <ReleaseSignal
-        good={release.heartbeat}
-        label={de.diagnostics.releaseHeartbeat}
-        texts={[text.present, text.missing]}
-      />
-      <ReleaseSignal
-        good={release.estop_chain}
-        label={de.diagnostics.releaseEstopChain}
-        texts={[text.closed, text.open]}
-      />
-      <ReleaseSignal
-        good={release.card}
-        label={de.diagnostics.releaseCard}
-        texts={[text.healthy, text.faulty]}
-      />
-      <ReleaseSignal
-        good={release.drives}
-        label={de.diagnostics.releaseDrives}
-        texts={[text.healthy, text.faulty]}
-      />
+    <dl className="signals">
+      {releaseParts.map((part) => {
+        const isGood = release[part];
+        const texts = de.diagnostics.releaseParts[part];
+        // SAFETY: „Wird nicht überwacht“ must never look like „in Ordnung“. Without a release a
+        // machine that is switched off is no fault.
+        const state =
+          isGood === null
+            ? 'unknown'
+            : isGood
+              ? 'normal'
+              : part === 'granted'
+                ? 'notable'
+                : 'fault';
+        return (
+          <Signal key={part} label={texts.label} state={state}>
+            {isGood === null ? de.diagnostics.notMonitored : isGood ? texts.good : texts.bad}
+          </Signal>
+        );
+      })}
     </dl>
   );
 }
 
-function ReleaseSignal({
-  good,
-  label,
-  otherwise = 'failed',
-  texts,
-}: {
-  good: boolean | null;
-  label: string;
-  /** Eine ausgeschaltete Maschine hat keine Freigabe. Das ist keine Störung. */
-  otherwise?: 'failed' | 'not_configured';
-  texts: readonly [string, string];
-}) {
-  // SAFETY: „Wird nicht überwacht" darf nie wie „in Ordnung" aussehen.
-  const state = good === null ? 'not_configured' : good ? 'connected' : otherwise;
+function SpindleSignals({ spindle }: { spindle: StatusData['spindle'] }) {
+  const isOld = spindle?.stale === true;
+  const measured = (value: number | null | undefined, unit: string) =>
+    value == null ? de.common.unknown : `${value.toLocaleString('de-DE')} ${unit}`;
+  const stateOf = (value: unknown): SignalState =>
+    value == null ? 'unknown' : isOld ? 'notable' : 'normal';
+  const code = spindle?.drive_fault.code ?? null;
+  const text = spindle?.drive_fault.text ?? null;
   return (
-    <div>
-      <dt>{label}</dt>
-      <dd className={`diagnostics-link diagnostics-link--${state}`}>
-        {good === null ? de.diagnostics.releaseState.notMonitored : good ? texts[0] : texts[1]}
-      </dd>
-    </div>
+    <>
+      <dl className="signals">
+        <Signal label={de.diagnostics.current} state={stateOf(spindle?.current_a)}>
+          {measured(spindle?.current_a, 'A')}
+        </Signal>
+        <Signal label={de.diagnostics.temperature} state={stateOf(spindle?.temp_c)}>
+          {measured(spindle?.temp_c, '°C')}
+        </Signal>
+        <Signal
+          label={de.diagnostics.driveFault}
+          state={code !== null && code !== 0 ? 'fault' : stateOf(code)}
+        >
+          {code === null || text === null
+            ? de.common.unknown
+            : code === 0
+              ? text || de.diagnostics.noFault
+              : `${code}: ${text}`}
+        </Signal>
+      </dl>
+      {isOld ? (
+        <p className="note" data-tone="caution">
+          {de.diagnostics.stale}
+        </p>
+      ) : null}
+    </>
   );
-}
-
-function SignalLight({ active, label }: { active: boolean; label: string }) {
-  return (
-    <span
-      aria-label={`${label}: ${active ? de.diagnostics.active : de.diagnostics.inactive}`}
-      className="signal-light"
-      data-active={active}
-    >
-      <span aria-hidden="true" className="signal-light__dot" />
-      {label}
-    </span>
-  );
-}
-
-function LinkState({
-  label,
-  value,
-}: {
-  label: string;
-  value: keyof typeof de.diagnostics.linkState;
-}) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd className={`diagnostics-link diagnostics-link--${value}`}>
-        {de.diagnostics.linkState[value]}
-      </dd>
-    </div>
-  );
-}
-
-function TelemetryValue({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
-  );
-}
-
-function formatMeasurement(value: number | null | undefined, unit: string): string {
-  return value == null ? de.common.unknown : `${value.toLocaleString('de-DE')} ${unit}`;
-}
-
-function formatDriveFault(spindle: StatusFields['spindle'] | undefined): string {
-  const fault = spindle?.drive_fault;
-  if (fault === undefined || fault.code === null || fault.text === null) {
-    return de.common.unknown;
-  }
-  if (fault.code === 0) {
-    return fault.text || de.diagnostics.noFault;
-  }
-  return `${fault.code}: ${fault.text}`;
 }

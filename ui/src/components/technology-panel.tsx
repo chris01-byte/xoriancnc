@@ -1,0 +1,184 @@
+import { useCallback, useRef } from 'react';
+
+import type { CommandResponse, StatusData, StatusFields, ToolEntry } from '../api/protocol';
+import { de, interpolate } from '../i18n/de';
+import { formatMillimetres, formatWhole } from '../i18n/format';
+import { Pane } from './pane';
+
+type OverrideTarget = keyof StatusFields['overrides'];
+type OverrideSender = (target: OverrideTarget, value: number) => Promise<CommandResponse>;
+
+interface TechnologyPanelProps {
+  /** Ob sich die Overrides gerade verstellen lassen. */
+  canOverride: boolean;
+  onOverride: OverrideSender;
+  /** Beobachter sehen die Werte, aber keinen Regler. */
+  readOnly?: boolean;
+  status: StatusData | null;
+  tools: readonly ToolEntry[] | null;
+}
+
+/** Werkzeug, Vorschub und Spindel, wie an Steuerungen üblich unter T, F und S. */
+export function TechnologyPanel({
+  canOverride,
+  onOverride,
+  readOnly = false,
+  status,
+  tools,
+}: TechnologyPanelProps) {
+  const setLatest = useLatestValue(onOverride);
+  const overrides = status?.overrides ?? null;
+  const slider = (target: OverrideTarget) => (
+    <Override
+      isDisabled={!canOverride}
+      onSet={(value) => setLatest(target, value)}
+      readOnly={readOnly}
+      target={target}
+      value={overrides?.[target] ?? null}
+    />
+  );
+  return (
+    <Pane className="technology" title={de.technology.title}>
+      <div className="technology__row">
+        <abbr title={de.technology.tool}>T</abbr>
+        <ToolFacts tool={status?.tool} tools={tools} />
+      </div>
+      <div className="technology__row">
+        <abbr title={de.technology.feed}>F</abbr>
+        <p>
+          <output aria-label={de.technology.feed}>
+            {status?.feed_rate_set === undefined
+              ? de.common.unknown
+              : formatWhole(status.feed_rate_set)}
+          </output>{' '}
+          {de.technology.feedUnit}
+        </p>
+        {slider('feed')}
+      </div>
+      <div className="technology__row">
+        <abbr title={de.technology.spindle}>S</abbr>
+        <SpindleFacts spindle={status?.spindle} />
+        {slider('spindle')}
+      </div>
+      <div className="technology__row">
+        <abbr title={de.technology.rapid}>G0</abbr>
+        <p>{de.technology.rapid}</p>
+        {slider('rapid')}
+      </div>
+    </Pane>
+  );
+}
+
+function ToolFacts({
+  tool,
+  tools,
+}: {
+  tool: StatusData['tool'];
+  tools: readonly ToolEntry[] | null;
+}) {
+  if (tool === undefined) return <p>{de.common.unknown}</p>;
+  const entry = tools?.find(({ tool: number }) => number === tool.number);
+  return (
+    <p className="technology__tool">
+      <output aria-label={de.technology.tool}>{tool.number}</output>{' '}
+      {tool.number === 0
+        ? de.technology.noTool
+        : entry === undefined
+          ? null
+          : interpolate(de.tools.short, {
+              type: de.tools.types[entry.type],
+              diameter: formatMillimetres(entry.diameter_mm),
+            })}
+      <small>
+        {tool.length_offset_active
+          ? interpolate(de.technology.length, { length: tool.length_offset_mm.toFixed(3) })
+          : de.technology.noLength}
+      </small>
+    </p>
+  );
+}
+
+function SpindleFacts({ spindle }: { spindle: StatusData['spindle'] }) {
+  if (spindle === undefined) return <p>{de.common.unknown}</p>;
+  const { rpm_actual, rpm_set, stale } = spindle;
+  return (
+    <p>
+      <output aria-label={de.technology.spindle}>
+        {rpm_actual === null ? de.common.unknown : formatWhole(rpm_actual)}
+      </output>{' '}
+      {interpolate(de.technology.spindleSet, { set: formatWhole(rpm_set) })}
+      {/* SAFETY: Telemetry freshness is determined only by the service and must never be hidden or
+          used as a release. */}
+      {stale ? <mark>{de.technology.stale}</mark> : null}
+    </p>
+  );
+}
+
+interface OverrideProps {
+  isDisabled: boolean;
+  onSet: (value: number) => void;
+  readOnly: boolean;
+  target: OverrideTarget;
+  /** `null`, solange er nicht zu lesen ist. */
+  value: number | null;
+}
+
+/** Anteil in Prozent, darunter der Regler. */
+function Override({ isDisabled, onSet, readOnly, target, value }: OverrideProps) {
+  const label = interpolate(de.technology.override, { name: de.technology[target] });
+  const maximum = target === 'rapid' ? 100 : 200;
+  return (
+    <>
+      <output aria-label={label} className="technology__percent">
+        {value === null ? de.common.unknown : `${value.toFixed(0)} %`}
+      </output>
+      {readOnly ? null : (
+        <input
+          aria-label={label}
+          // SAFETY: Without the present value the slider stands somewhere, and the first touch would
+          // send that.
+          data-unknown={value === null || undefined}
+          disabled={isDisabled || value === null}
+          max={maximum}
+          min={0}
+          onChange={(event) => onSet(Number(event.currentTarget.value))}
+          step={1}
+          style={{ '--filled': `${((value ?? 0) / maximum) * 100}%` } as React.CSSProperties}
+          type="range"
+          value={value ?? 0}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * Ein gezogener Regler liefert Dutzende Werte je Sekunde, LinuxCNC braucht für jeden 20 ms. Je
+ * Regler ist deshalb höchstens ein Kommando unterwegs. Danach folgt der Wert, bei dem er dann steht.
+ */
+function useLatestValue(onSet: OverrideSender): (target: OverrideTarget, value: number) => void {
+  const underway = useRef(new Map<OverrideTarget, number | null>());
+  return useCallback(
+    (target, value) => {
+      const send = async (next: number) => {
+        underway.current.set(target, null);
+        try {
+          await onSet(target, next);
+        } catch {
+          // Eine unterbrochene Verbindung zeigt schon das Zustandsfeld.
+        }
+        const later = underway.current.get(target) ?? null;
+        underway.current.delete(target);
+        if (later !== null) {
+          await send(later);
+        }
+      };
+      if (underway.current.has(target)) {
+        underway.current.set(target, value);
+      } else {
+        void send(value);
+      }
+    },
+    [onSet],
+  );
+}

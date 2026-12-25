@@ -1,7 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
-import { leaveStops } from './remaining-stops';
-
 /** Einstellbar für Tests, die nicht vom Drücken handeln. */
 export const pressGuard = {
   /** So lange muss Ruhe sein, bis ein Druck wieder dem gelten kann, was gerade zu sehen ist. */
@@ -155,7 +153,6 @@ let guardWait: Wait = 'quietMs';
 function guardPage(layer: HTMLElement | null, closesItself: boolean): void {
   endGuard();
   const place = layer?.getBoundingClientRect();
-  if (closesItself && layer !== null) leaveStops(layer, pressGuard.surpriseMs);
   // SAFETY: Several layers may go one after the other. Whoever goes on pressing means one of them.
   // Without a size nobody knows where it was.
   places.push(place === undefined || place.width === 0 ? everywhere : place);
@@ -178,9 +175,18 @@ function guardPage(layer: HTMLElement | null, closesItself: boolean): void {
 }
 
 /**
+ * Die Seite nimmt kurz nur noch `StopButton` an, weil gerade jemand auf `area` drückt.
+ *
+ * SAFETY: Whoever presses „Stopp“ in fright goes on pressing, and not always on the button.
+ */
+export function guardAround(area: HTMLElement): void {
+  guardPage(area, false);
+}
+
+/**
  * Für alles, was über der Seite liegt. Zurück kommt die `ref` für seine sichtbare Fläche. Verschwindet
  * es, nimmt die Seite kurz nur noch `StopButton` an. Wer dort weiterdrückt, wo es lag, verlängert das.
- * Mit `closesItself` verschwindet es nie durch einen Druck, und sein „Stopp“ bleibt noch stehen.
+ * Mit `closesItself` verschwindet es nie durch einen Druck.
  *
  * SAFETY: Whoever hammers on a button goes on pressing when the dialog with this button is gone, and
  * a finger that is still down clicks whatever lies below. In the trial that was a homing run of

@@ -7,12 +7,8 @@ import { formatMillimetres } from '../i18n/format';
 import { useReadable } from '../state/press-guard';
 import { Dialog } from './dialog';
 import { HoldButton } from './hold-button';
-import { StopButton } from './stop-button';
 
 interface ToolChangeDialogProps {
-  /** Eine MDI-Zeile kann auch wechseln. Dann gibt es kein Programm, das zu stoppen wäre. */
-  inProgram: boolean;
-  onStop: () => void;
   /** Steht im Status, solange die Maschine wartet. Danach verschwindet der Dialog von selbst. */
   pending: PendingToolChange;
   sendCommand: CommandSender;
@@ -29,19 +25,13 @@ function justConfirmed(event_id: string): number | null {
 }
 
 /**
- * Lässt den Bediener einen Werkzeugwechsel bestätigen oder abbrechen. Jeder braucht einen eigenen
- * Dialog, mit `event_id` als `key`.
+ * Lässt den Bediener einen Werkzeugwechsel bestätigen. Jeder braucht einen eigenen Dialog, mit
+ * `event_id` als `key`. Abgebrochen wird er mit „Stopp“ in der Kopfzeile.
  *
  * SAFETY: With the confirmation spindle and axes start, and a hand may still be at the tool. So it
- * takes a second of holding, and no key does it. Enter used to do so everywhere on the page, even on
- * „Programm stoppen“ (B-16).
+ * takes a second of holding, and no key does it. Enter used to do so everywhere on the page (B-16).
  */
-export function ToolChangeDialog({
-  inProgram,
-  onStop,
-  pending,
-  sendCommand,
-}: ToolChangeDialogProps) {
+export function ToolChangeDialog({ pending, sendCommand }: ToolChangeDialogProps) {
   const { event_id, spindle_at_rest } = pending;
   const tool = pending.tool.tool;
   /** Ob eine Bestätigung unterwegs ist. So lange geht es kein zweites Mal. */
@@ -73,58 +63,53 @@ export function ToolChangeDialog({
   const details = isToolEntry(pending.tool) ? pending.tool : null;
 
   return (
-    <Dialog className="tool-change-dialog" closesItself label={de.toolChange.title}>
-      <h2>{de.toolChange.title}</h2>
+    <Dialog className="tool-change" closesItself title={de.toolChange.title} tone="action">
       {previous === null ? null : (
         // SAFETY: It looks almost like the one before. Whoever thinks his confirmation did not count
         // confirms the next one unread.
-        <p className="tool-change-dialog__previous">
+        <p className="note" data-tone="caution">
           {previous === 0
             ? de.toolChange.previousEmpty
             : interpolate(de.toolChange.previous, { tool: previous })}
         </p>
       )}
-      <p className="tool-change-dialog__task">
-        {tool === 0 ? de.toolChange.emptySpindle : interpolate(de.toolChange.instruction, { tool })}
-      </p>
-      <p
-        className={
-          spindle_at_rest === true ? 'tool-change-dialog__at-rest' : 'tool-change-dialog__caution'
-        }
-        role="status"
-      >
+      <div className="tool-change__task">
+        <strong aria-hidden="true">{tool === 0 ? de.toolChange.noTool : `T${tool}`}</strong>
+        <p>
+          {tool === 0
+            ? de.toolChange.emptySpindle
+            : interpolate(de.toolChange.instruction, { tool })}
+          {details === null ? null : (
+            <small>
+              {interpolate(de.toolChange.tool, {
+                type: de.tools.types[details.type],
+                diameter: formatMillimetres(details.diameter_mm),
+              })}
+            </small>
+          )}
+        </p>
+      </div>
+      {/* SAFETY: Before the comment. A long one would push this out of sight on a phone. */}
+      <p className="note" data-tone={spindle_at_rest === true ? 'running' : 'danger'} role="status">
         {spindle_at_rest === null
           ? de.toolChange.spindleUnknown
           : spindle_at_rest
             ? de.toolChange.spindleAtRest
             : de.toolChange.spindleTurning}
       </p>
-      {details === null ? null : (
-        <p className="tool-change-dialog__tool">
-          {interpolate(de.toolChange.tool, {
-            type: de.tools.types[details.type],
-            diameter: formatMillimetres(details.diameter_mm),
-          })}
-          <br />
-          {details.comment}
-        </p>
-      )}
-      <div className="confirm-dialog__actions">
+      {details === null ? null : <p>{details.comment}</p>}
+      <div className="tool-change__confirm">
         {problem === null || isConfirming ? (
-          <p className="tool-change-dialog__consequence">{de.toolChange.goesOn}</p>
+          <p>{de.toolChange.goesOn}</p>
         ) : (
-          <p className="tool-change-dialog__consequence tool-change-dialog__problem" role="alert">
+          <p className="note" data-tone="danger" role="alert">
             {problem}
           </p>
         )}
-        {/* SAFETY: Stopping never waits for the answer to the confirmation. */}
-        <StopButton onStop={onStop}>
-          {inProgram ? de.toolChange.stop : de.toolChange.stopLine}
-        </StopButton>
         {isConfirming ? (
           // SAFETY: On a slow line spindle and axes start a moment later. Whoever takes this for a
           // failure reaches in just then.
-          <p className="tool-change-dialog__confirmed" role="status">
+          <p className="tool-change__confirmed" role="status">
             {de.toolChange.confirmed}
           </p>
         ) : (
@@ -132,6 +117,7 @@ export function ToolChangeDialog({
             {tool === 0 ? de.toolChange.empty : interpolate(de.toolChange.inserted, { tool })}
           </HoldButton>
         )}
+        <p>{de.toolChange.abort}</p>
       </div>
     </Dialog>
   );

@@ -23,7 +23,8 @@ describe('ProbeDialog', () => {
       />,
     );
 
-    expect(screen.getByLabelText('Tastersignal: inaktiv')).toBeInTheDocument();
+    const signal = () => screen.getByText(de.probe.liveSignal).nextSibling;
+    expect(signal()).toHaveTextContent(de.diagnostics.free);
     expect(screen.getByText(de.probe.tipDiameter)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: de.probe.start }));
     expect(screen.getByText(de.probe.startText)).toBeInTheDocument();
@@ -48,7 +49,7 @@ describe('ProbeDialog', () => {
       />,
     );
 
-    expect(screen.getByLabelText('Tastersignal: aktiv')).toBeInTheDocument();
+    expect(signal()).toHaveTextContent(de.diagnostics.triggered);
     expect(screen.getByText(de.probe.resultMeasured)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: de.probe.applyWcs }));
     await waitFor(() => {

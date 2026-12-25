@@ -1,0 +1,160 @@
+import type { Page, WebSocketRoute } from '@playwright/test';
+
+import type { CommandAction, StatusFields, StatusPatch } from '../src/api/protocol';
+import {
+  acceptedResponse,
+  apiEvent,
+  baseStatus,
+  fullStatus,
+  preview,
+  programCheck,
+  serviceTime,
+  statusDelta,
+  toolTable,
+} from '../tests/status-fixtures';
+
+/** Ein Kommando, wie die Oberfläche es geschickt hat. */
+export interface SentCommand {
+  action: CommandAction;
+  params: Record<string, unknown>;
+}
+
+type Answer = (command: SentCommand & { id: string }) => object | null;
+
+/** So oft schickt der echte Service seinen Status. */
+const statusEveryMs = 100;
+const program = ['G21 G90 G17', 'T1 M6', 'S12000 M3', 'G0 X12 Y12', 'G1 X148 F1800', 'M2'];
+
+/**
+ * Spielt den Service nach, soweit die Oberfläche ihn braucht. Was die Maschine tut, legt der Test
+ * fest. Ob der echte Service sich so verhält, prüfen `machine.spec.ts` und seine eigenen Tests.
+ */
+export class FakeService {
+  /** Alles, was die Oberfläche verlangt hat, außer Fragen ohne Wirkung. */
+  public readonly sent: SentCommand[] = [];
+  /** Eigene Antworten je Kommando. `null` heißt: Der Service bleibt stumm. */
+  public readonly answers: Partial<Record<CommandAction, Answer>> = {
+    'tool.table.get': ({ id }) => ({ ...acceptedResponse(id), data: toolTable }),
+    'program.check': ({ id }) => ({ ...acceptedResponse(id), data: programCheck }),
+  };
+  /** Der Text jedes gespeicherten Programms. */
+  public readonly programs: Record<string, string> = { 'halterung.ngc': program.join('\n') };
+  public loadedProgram = program.join('\n');
+  public log: object[] = [
+    {
+      time: '2026-12-25T11:59:00Z',
+      kind: 'state',
+      severity: 'info',
+      text: 'Maschine: aus → ein',
+      data: {},
+    },
+  ];
+  public preview: object = preview;
+
+  private socket: WebSocketRoute | null = null;
+  private seq = 0;
+  private events = 0;
+  private isReachable = true;
+  private timer: NodeJS.Timeout | null = null;
+
+  private constructor(private status: StatusFields) {}
+
+  /** Lege ihn unter die Seite und öffne sie. */
+  public static async open(page: Page, status: StatusFields = baseStatus): Promise<FakeService> {
+    const service = new FakeService(structuredClone(status));
+    await service.attach(page);
+    await page.goto('/');
+    return service;
+  }
+
+  /** Ändere, was die Maschine tut. */
+  public show(change: StatusPatch): void {
+    this.status = { ...this.status, ...change };
+    this.push(change);
+  }
+
+  /** Schicke eine Meldung. */
+  public report(message: string, severity: 'info' | 'warning' | 'error' = 'info'): void {
+    this.events += 1;
+    const event = apiEvent(this.events, { message, severity, timestamp: new Date().toISOString() });
+    this.socket?.send(JSON.stringify(event));
+  }
+
+  /** Trenne die Verbindung und nimm keine neue an. */
+  public async disconnect(): Promise<void> {
+    this.isReachable = false;
+    await this.socket?.close();
+  }
+
+  /** Nimm wieder Verbindungen an. */
+  public reconnect(): void {
+    this.isReachable = true;
+  }
+
+  /** Nenne die Kommandos seit dem letzten Aufruf. */
+  public takeSent(): SentCommand[] {
+    return this.sent.splice(0);
+  }
+
+  private async attach(page: Page): Promise<void> {
+    await page.routeWebSocket(/\/ws$/, (socket) => {
+      if (!this.isReachable) {
+        void socket.close();
+        return;
+      }
+      this.socket = socket;
+      this.seq = 0;
+      socket.onMessage((text) => this.receive(socket, JSON.parse(String(text))));
+      socket.send(JSON.stringify(fullStatus(this.status)));
+    });
+    await page.route('**/api/v1/**', async (route) => {
+      const { pathname } = new URL(route.request().url());
+      const name = decodeURIComponent(pathname.split('/').at(-1) ?? '');
+      if (pathname.endsWith('/loaded-program/preview')) {
+        await route.fulfill({ json: this.preview });
+      } else if (pathname.endsWith('/loaded-program')) {
+        await route.fulfill({ body: this.loadedProgram, contentType: 'text/plain' });
+      } else if (pathname.endsWith('/programs')) {
+        const programs = Object.entries(this.programs).map(([file, text]) => ({
+          name: file,
+          size_bytes: text.length,
+          modified_at: '2026-12-25T12:00:00Z',
+        }));
+        await route.fulfill({ json: { v: 1, programs } });
+      } else if (this.programs[name] !== undefined) {
+        await route.fulfill({ body: this.programs[name], contentType: 'text/plain' });
+      } else if (pathname.endsWith('/log')) {
+        await route.fulfill({
+          json: { v: 1, months: ['2026-12'], month: '2026-12', entries: this.log },
+        });
+      } else if (pathname.endsWith('/profiles')) {
+        await route.fulfill({ json: { v: 1, profiles: [] } });
+      } else {
+        await route.fulfill({ status: 404, json: { reason: 'not_found', message: 'Fehlt.' } });
+      }
+    });
+    this.timer = setInterval(() => this.push({}), statusEveryMs);
+    page.once('close', () => {
+      if (this.timer !== null) clearInterval(this.timer);
+    });
+  }
+
+  private push(change: StatusPatch): void {
+    if (this.socket === null || !this.isReachable) return;
+    this.seq += 1;
+    this.socket.send(JSON.stringify(statusDelta(this.seq, change)));
+  }
+
+  private receive(socket: WebSocketRoute, request: { type: string; id: string } & SentCommand) {
+    const { action, id, params, type } = request;
+    if (type === 'clock.request') {
+      socket.send(JSON.stringify({ v: 1, type: 'clock.response', id, now: serviceTime() }));
+      return;
+    }
+    if (type !== 'command') return;
+    if (action !== 'tool.table.get') this.sent.push({ action, params });
+    const answer = this.answers[action] ?? (({ id: same }) => acceptedResponse(same));
+    const response = answer({ action, id, params });
+    if (response !== null) socket.send(JSON.stringify(response));
+  }
+}

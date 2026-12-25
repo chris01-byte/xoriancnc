@@ -109,6 +109,7 @@ export class MachineWebSocketClient {
       deliver: (action, id, resent) => this.transmit(action, {}, id, resent),
       now: moment,
       onNotice: (notice) => this.store.showStopNotice(notice),
+      onUnderway: (isUnderway) => this.store.showStopUnderway(isUnderway),
     });
   }
 

@@ -23,6 +23,7 @@ vi.mock('../src/viz/preview-canvas', () => ({
 
 let api: ReturnType<typeof fakeProgramApi>;
 let sendCommand: ReturnType<typeof vi.fn<CommandSender>>;
+const onChooseProgram = vi.fn();
 
 beforeEach(() => {
   api = fakeProgramApi();
@@ -45,12 +46,15 @@ function view(status: StatusData | null, options: ViewOptions = {}) {
         load: options.load ?? true,
         pause: options.pause ?? true,
       }}
+      onChooseProgram={onChooseProgram}
       readOnly={options.readOnly}
       sendCommand={sendCommand}
       status={status}
     />
   );
 }
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const activeBlock = () => document.querySelector('.blocks [aria-current]')?.textContent ?? null;
 
 describe('ExecuteView: Vorschau', () => {
   it('zeigt die Laufkopie und lädt sie neu, sobald der Service eine andere Nummer nennt', async () => {
@@ -79,8 +83,9 @@ describe('ExecuteView: Vorschau', () => {
   it('fragt ohne geladenes Programm nach nichts', () => {
     render(view(baseStatus));
 
-    expect(screen.getByText(de.execute.previewUnavailable)).toBeInTheDocument();
+    expect(screen.getByText(de.execute.noProgram)).toBeInTheDocument();
     expect(api.loadedPreview).not.toHaveBeenCalled();
+    expect(api.readLoaded).not.toHaveBeenCalled();
   });
 
   it('nennt Grund und Zeile, wenn es keine Vorschau gibt', async () => {
@@ -97,49 +102,31 @@ describe('ExecuteView: Vorschau', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       interpolate(de.execute.previewErrorLine, { line: 2, message: 'Unbekannt.' }),
     );
-    expect(screen.getByRole('button', { name: de.execute.start })).toBeEnabled();
+    expect(button(de.execute.start)).toBeEnabled();
   });
 });
 
-describe('ExecuteView: Fortschritt', () => {
-  it.each([
-    [40, 'etwa 40 s'],
-    [600, 'etwa 10 min'],
-    [5430, 'etwa 1:31 h'],
-  ])('zeigt %i Sekunden Restzeit als „%s“', (remaining_seconds, text) => {
-    render(view(withProgram({ state: 'active', progress: 0.42, remaining_seconds })));
+describe('ExecuteView: Sätze', () => {
+  it('SAFETY: zeigt den Satz, der gerade fährt, aus der geladenen Fassung', async () => {
+    const rendered = render(view(withProgram({ state: 'active', line: 2, checksum: 'a' })));
+    await waitFor(() => expect(activeBlock()).toBe('2G0 X7'));
+    expect(api.read).not.toHaveBeenCalled();
+    rendered.rerender(view(withProgram({ state: 'active', line: 3, checksum: 'a' })));
+    expect(activeBlock()).toBe('3M2');
 
-    expect(screen.getByText(text)).toBeInTheDocument();
-    expect(screen.getByText('42 %')).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: de.execute.progress })).toHaveValue(0.42);
+    // Ist etwas anderes geladen, steht der alte Text nicht mehr da.
+    api.readLoaded.mockResolvedValue('G1 X1\nG1 X2\nG1 X3');
+    rendered.rerender(view(withProgram({ state: 'active', line: 3, checksum: 'b' })));
+    expect(activeBlock()).toBeNull();
+    await waitFor(() => expect(activeBlock()).toBe('3G1 X3'));
   });
 
-  it('sagt, wenn die Restzeit gerade nicht läuft', () => {
-    render(view(withProgram({ state: 'active', remaining_seconds: 120, remaining_paused: true })));
-
-    expect(screen.getByText(`etwa 2 min · ${de.execute.remainingPaused}`)).toBeInTheDocument();
-  });
-
-  it('SAFETY: sagt nicht „kein Programm“ und „kein Einzelsatz“, wenn es das nicht weiß', () => {
-    const singleBlock = () => screen.getByLabelText<HTMLInputElement>(de.execute.singleBlock);
-    const rendered = render(view(withProgram({ state: 'active', single_block: true })));
-    expect(singleBlock()).toBeChecked();
-    expect(singleBlock().indeterminate).toBe(false);
-
-    const { program, ...unreadable } = withProgram({ state: 'active' });
-    expect(program.state).toBe('active');
-    rendered.rerender(view(unreadable));
-    expect(screen.queryByText(de.execute.noProgram)).not.toBeInTheDocument();
-    expect(singleBlock().indeterminate).toBe(true);
-    expect(singleBlock()).toBeDisabled();
-  });
-
-  it('zeigt einen unbekannten Fortschritt nicht als 0 %', () => {
-    render(view(withProgram({ state: 'active', progress: null })));
-
-    // Sein Platz bleibt frei, sonst rückte beim Start alles darunter nach unten.
-    expect(screen.getByLabelText(de.execute.progress)).not.toBeVisible();
-    expect(screen.queryByText('0 %')).not.toBeInTheDocument();
+  it('beginnt vor dem ersten Lauf oben und hebt nichts hervor', async () => {
+    render(view(withProgram()));
+    expect(await screen.findByText('G21')).toBeInTheDocument();
+    expect(activeBlock()).toBeNull();
+    expect(document.querySelector('.blocks')).not.toHaveAttribute('data-centred');
+    expect(document.querySelector('.blocks li')).toHaveTextContent('1G21');
   });
 });
 
@@ -148,18 +135,18 @@ describe('ExecuteView: geladene Fassung', () => {
 
   it('sagt, dass das Original anders ist, und lädt es nur auf Wunsch', () => {
     const rendered = render(view(withProgram()));
-    expect(screen.queryByRole('button', { name: de.source.reload })).not.toBeInTheDocument();
+    expect(button(de.execute.reload)).toBeDisabled();
 
     rendered.rerender(view(withProgram({ source: 'changed', loaded_at })));
     expect(
       screen.getByText(interpolate(de.source.changed, { moment: formatMoment(loaded_at) })),
     ).toBeInTheDocument();
     expect(sendCommand).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: de.source.reload }));
+    fireEvent.click(button(de.execute.reload));
     expect(sendCommand).toHaveBeenCalledWith('program.load', { name: 'part.ngc' });
 
     rendered.rerender(view(withProgram({ source: 'changed', loaded_at }), { load: false }));
-    expect(screen.getByRole('button', { name: de.source.reload })).toBeDisabled();
+    expect(button(de.execute.reload)).toBeDisabled();
   });
 
   it('bietet ein gelöschtes Original nicht zum Laden an', () => {
@@ -168,24 +155,24 @@ describe('ExecuteView: geladene Fassung', () => {
     expect(
       screen.getByText(interpolate(de.source.deleted, { moment: formatMoment(loaded_at) })),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: de.source.reload })).not.toBeInTheDocument();
+    expect(button(de.execute.reload)).toBeDisabled();
   });
 });
 
 describe('ExecuteView: Bedienung', () => {
   it('startet nie ohne Prüfung', async () => {
     render(view(withProgram()));
-    fireEvent.click(screen.getByRole('button', { name: de.execute.start }));
+    fireEvent.click(button(de.execute.start));
 
-    expect(screen.getByRole('dialog', { name: de.start.title })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'part.ngc starten' })).toBeInTheDocument();
     await waitFor(() => expect(sendCommand).toHaveBeenCalled());
     expect(sendCommand.mock.calls).toEqual([['program.check', {}]]);
   });
 
-  it('SAFETY: verdeckt „Stopp“ nicht mehr, sobald ein Programm läuft', async () => {
+  it('SAFETY: fragt nicht mehr nach dem Start, sobald ein Programm läuft', async () => {
     // Gestartet hat es ein anderes Gerät, oder die Antwort ging mit der Verbindung verloren.
     const rendered = render(view(withProgram()));
-    fireEvent.click(screen.getByRole('button', { name: de.execute.start }));
+    fireEvent.click(button(de.execute.start));
     await waitFor(() => expect(sendCommand).toHaveBeenCalled());
 
     rendered.rerender(view(withProgram({ state: 'active' }, { activity: 'program' })));
@@ -196,60 +183,57 @@ describe('ExecuteView: Bedienung', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('SAFETY: hat über „Stopp“ nichts, was erscheinen oder verschwinden kann', async () => {
-    const above = () => {
-      const stop = screen.getByRole('button', { name: de.execute.stop });
-      const parts = Array.from(stop.closest('.execute-view')!.querySelectorAll('*'));
-      return parts
-        .slice(0, parts.indexOf(stop))
-        .filter((part) => part.children.length === 0)
-        .map((part) => part.textContent);
-    };
-    const rendered = render(view(withProgram()));
-    const before = above();
-    expect(before[0]).toBe(de.execute.title);
-
-    // Beim Start lud die Vorschau neu, der Fortschritt erschien, und der Knopf sprang 87 Pixel weit.
-    api.loadedPreview.mockRejectedValue(new ProgramApiError(previewFault));
-    rendered.rerender(
-      view(
-        withProgram({ state: 'active', progress: 0, source: 'changed' }, { preview_revision: 9 }),
-      ),
-    );
-    expect(await screen.findByText(de.execute.previewError)).toBeInTheDocument();
-
-    expect(above()).toEqual(before);
-  });
-
-  it('stoppt sofort und ohne Rückfrage', () => {
-    render(view(withProgram({ state: 'active' }, { activity: 'program' })));
-    fireEvent.click(screen.getByRole('button', { name: de.execute.stop }));
-
-    expect(sendCommand.mock.calls).toEqual([['program.stop', {}]]);
-  });
-
-  it('lässt nur ein laufendes Programm pausieren, und das sieht nicht aus wie „Stopp“', () => {
-    const pause = () => screen.getByRole('button', { name: de.execute.pause });
+  it('lässt nur ein laufendes Programm pausieren, und zwar schon beim Drücken', () => {
     const rendered = render(view(withProgram(), { pause: false }));
-    expect(pause()).toBeDisabled();
+    expect(button(de.execute.pause)).toBeDisabled();
 
     rendered.rerender(view(withProgram({ state: 'active' }, { activity: 'program' })));
-    expect(pause()).not.toHaveClass('touch-button--danger');
-    fireEvent.mouseDown(pause(), { button: 0 });
+    // Das sieht nicht aus wie „Stopp“.
+    expect(button(de.execute.pause)).not.toHaveClass('touch-button--danger');
+    fireEvent.mouseDown(button(de.execute.pause), { button: 0 });
     expect(sendCommand.mock.calls).toEqual([['program.pause', {}]]);
   });
 
-  it('zeigt Beobachtern die Vorschau, aber keine Bedienung', async () => {
+  it('schaltet Einzelsatz um und setzt fort', () => {
+    const singleBlock = () => button(new RegExp(de.execute.singleBlock));
+    const rendered = render(view(withProgram({ single_block: false })));
+    expect(singleBlock()).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(singleBlock());
+    rendered.rerender(view(withProgram({ single_block: true })));
+    expect(singleBlock()).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(singleBlock());
+    fireEvent.click(button(de.execute.resume));
+    expect(sendCommand.mock.calls).toEqual([
+      ['program.set_single_block', { enabled: true }],
+      ['program.set_single_block', { enabled: false }],
+      ['program.resume', {}],
+    ]);
+  });
+
+  it('SAFETY: sagt nicht „kein Einzelsatz“, wenn es das nicht weiß', () => {
+    const { program, ...unreadable } = withProgram({ state: 'active' });
+    expect(program.state).toBe('active');
+    render(view(unreadable));
+    const singleBlock = button(new RegExp(de.execute.singleBlock));
+    expect(singleBlock).toHaveTextContent(de.common.unknown);
+    expect(singleBlock).not.toHaveAttribute('aria-pressed');
+    expect(singleBlock).toBeDisabled();
+    expect(screen.queryByText(de.execute.noProgram)).not.toBeInTheDocument();
+  });
+
+  it('führt zur Auswahl eines Programms', () => {
+    render(view(baseStatus));
+    fireEvent.click(button(de.execute.choose));
+    expect(onChooseProgram).toHaveBeenCalledOnce();
+  });
+
+  it('zeigt Beobachtern die Vorschau, aber keine Taste', async () => {
     render(view(withProgram({ source: 'changed' }), { readOnly: true }));
 
     expect(await screen.findByTestId('preview-canvas')).toBeInTheDocument();
-    expect(screen.getByText(de.access.observerHint)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: de.execute.start })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: de.source.reload })).toBeDisabled();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 });
-
-const previewFault = { message: 'Probe', reason: 'internal_error', status: 500 };
 
 function tool(number: number): StatusData['tool'] {
   return { number, length_offset_active: true, length_offset_mm: 50 };

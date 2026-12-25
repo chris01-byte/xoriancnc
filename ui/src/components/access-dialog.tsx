@@ -48,7 +48,7 @@ export function AccessDialog({
   return (
     <form
       aria-label={de.access.title}
-      className="access-dialog"
+      className="login"
       onSubmit={submit}
       ref={surface}
       role="dialog"
@@ -57,7 +57,7 @@ export function AccessDialog({
       <h1>{de.access.title}</h1>
       {/* SAFETY: After an interruption a program may be running, and there is no stop here. */}
       {lastRole === null ? null : (
-        <p className="access-dialog__warning" role="alert">
+        <p className="note" data-tone="danger" role="alert">
           {de.connectionLost.hint}
         </p>
       )}
@@ -100,7 +100,7 @@ export function AccessDialog({
         />
       </label>
       {error === null ? null : (
-        <p className="view-error" role="alert">
+        <p className="note" data-tone="danger" role="alert">
           {error}
         </p>
       )}

@@ -366,7 +366,7 @@ describe('StartDialog', () => {
     let arrive: (response: CommandResponse) => void = () => undefined;
     sendCommand.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
     const rendered = render(dialog());
-    fireEvent.click(screen.getByRole('button', { name: de.setup.cancel }));
+    fireEvent.click(screen.getByRole('button', { name: de.common.cancel }));
     expect(onClose).toHaveBeenCalled();
     rendered.unmount();
 

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import commonSchema from '../../docs/api/common.schema.json';
+import eventSchema from '../../docs/api/event.schema.json';
 import { parseProgramCheck } from '../src/api/program-check';
 import { parseServerDocument, statusFieldNames, type StatusFields } from '../src/api/protocol';
 import { de } from '../src/i18n/de';
 import {
+  apiEvent,
   baseStatus,
   fullStatus,
   parsed,
@@ -52,6 +54,32 @@ describe('Vertrag', () => {
   it('kennt für jeden Ablehnungsgrund des Vertrags einen Text', () => {
     for (const reason of commonSchema.$defs.rejection_reason.enum) {
       expect(de.commandReasons).toHaveProperty(reason);
+    }
+  });
+
+  it('kennt jedes Feld einer Meldung aus dem Vertrag', () => {
+    const event = { ...apiEvent(1), original: 'joint 0 following error', data: { a: 1 } };
+    expect(Object.keys(event).sort()).toEqual(Object.keys(eventSchema.properties).sort());
+    expect(parseServerDocument(event)).toEqual(event);
+    expect(parseServerDocument({ ...event, original: 5 })).toMatchObject({ original: undefined });
+  });
+
+  it('kennt für jede Art von Meldung aus dem Vertrag eine Überschrift', () => {
+    const names = eventSchema.properties.name.enum.filter((name) => name !== 'message');
+    for (const name of names) expect(de.eventName).toHaveProperty(name);
+  });
+
+  it('SAFETY: glaubt keinen Achsdaten, mit denen sich nicht rechnen lässt', () => {
+    const { x } = baseStatus.axes;
+    for (const change of [
+      { max_velocity_mm_min: 0 },
+      { max_velocity_mm_min: undefined },
+      { homing: { sequence: -1, direction: 'plus' } },
+      { homing: { sequence: 0, direction: 'links' } },
+      { travel_max_mm: null },
+    ]) {
+      const axes = { ...baseStatus.axes, x: { ...x, ...change } };
+      expect(parsed(statusDelta(1, { axes } as object)).unreadable).toEqual(['axes']);
     }
   });
 

@@ -64,7 +64,7 @@ export function HoldButton({ children, disabled = false, onHeld }: HoldButtonPro
         className="hold-button__fill"
         style={{ width: `${(heldMs / holdMs) * 100}%` }}
       />
-      {children} <small>{de.hold[hint]}</small>
+      <span className="hold-button__label">{children}</span> <small>{de.hold[hint]}</small>
     </TouchButton>
   );
 }

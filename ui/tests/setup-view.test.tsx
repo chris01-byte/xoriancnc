@@ -1,12 +1,14 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { StatusFields } from '../src/api/protocol';
+import type { StatusData } from '../src/api/protocol';
+import { homingSteps } from '../src/features/setup/homing-steps';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
+import { useJogChoice } from '../src/features/setup/use-jog-choice';
 import { de } from '../src/i18n/de';
 import type { SetupActionAvailability } from '../src/state/action-availability';
 import { SetupView } from '../src/views/setup-view';
-import { baseStatus, rejectedResponse } from './fixtures';
+import { baseStatus, rejectedResponse, withoutField } from './fixtures';
 
 const available: SetupActionAvailability = {
   connected: true,
@@ -30,34 +32,161 @@ function acceptedCommand() {
 }
 
 const sendCommand = vi.fn<CommandSender>();
-const view = (availability = available, status: StatusFields | null = baseStatus) => (
-  <SetupView availability={availability} sendCommand={sendCommand} status={status} />
+/** Die Ansicht mit ihrer Wahl, wie die App sie zusammensetzt. */
+function View({
+  availability,
+  status,
+}: {
+  availability: SetupActionAvailability;
+  status: StatusData | null;
+}) {
+  const choice = useJogChoice(status);
+  return (
+    <SetupView
+      availability={availability}
+      choice={choice}
+      sendCommand={sendCommand}
+      status={status}
+    />
+  );
+}
+const view = (availability = available, status: StatusData | null = baseStatus) => (
+  <View availability={availability} status={status} />
 );
-const keySwitch = (isOn: boolean) =>
-  screen.getByRole('button', { name: isOn ? de.setup.keyJogOn : de.setup.keyJogOff });
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const choose = (name: string) => fireEvent.click(button(name));
+const jogKey = (axis: string, direction: string) => button(new RegExp(`^${axis} ${direction}`));
+const keySwitch = () => button(new RegExp(de.setup.keyJog));
+const isOn = () => keySwitch().getAttribute('aria-pressed') === 'true';
 const right = { code: 'ArrowRight', key: 'ArrowRight' };
-const down = { code: 'PageDown', key: 'PageDown', shiftKey: true };
+const down = { code: 'PageDown', key: 'PageDown' };
 /** Drücke eine Taste dort, wo der Fokus ist. */
 const press = (key: object) => fireEvent.keyDown(document.activeElement ?? document.body, key);
+const actions = () => sendCommand.mock.calls.map(([action]) => action);
 
 beforeEach(() => {
   sendCommand.mockReset().mockImplementation(acceptedCommand);
 });
 afterEach(() => {
+  fireEvent.blur(window); // Kein Finger bleibt liegen.
   cleanup();
   vi.useRealTimers();
 });
 
+describe('Tastenkreuz', () => {
+  it('SAFETY: fährt zuerst Schritte von 0,1 mm und mit einem Zehntel der Grenze im Profil', () => {
+    render(view());
+    fireEvent.click(jogKey('X', 'plus'));
+    fireEvent.click(jogKey('Z', 'minus'));
+    expect(sendCommand.mock.calls).toEqual([
+      ['jog.increment', { axis: 'x', direction: 'plus', distance_mm: 0.1, velocity_mm_min: 600 }],
+      ['jog.increment', { axis: 'z', direction: 'minus', distance_mm: 0.1, velocity_mm_min: 300 }],
+    ]);
+  });
+
+  it.each([
+    ['0,01 mm', 0.01],
+    ['0,1 mm', 0.1],
+    ['1 mm', 1],
+  ])('fährt mit „%s“ genau so weit und sagt es auf jeder Taste', (name, distance_mm) => {
+    render(view());
+    choose(name);
+    expect(button(name)).toHaveAttribute('aria-pressed', 'true');
+    for (const axis of ['X', 'Y', 'Z']) {
+      expect(jogKey(axis, 'plus')).toHaveTextContent(name);
+      expect(jogKey(axis, 'minus')).toHaveTextContent(name);
+    }
+    fireEvent.click(jogKey('Y', 'minus'));
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith(
+      'jog.increment',
+      expect.objectContaining({ axis: 'y', direction: 'minus', distance_mm }),
+    );
+  });
+
+  it.each([
+    ['50 %', 3000, 1500],
+    ['100 %', 6000, 3000],
+  ])('fährt mit %s der Grenze, die das Profil je Achse nennt', (name, forX, forZ) => {
+    render(view());
+    choose(name);
+    fireEvent.click(jogKey('X', 'plus'));
+    fireEvent.click(jogKey('Z', 'plus'));
+    const speeds = sendCommand.mock.calls.map(([, params]) => params.velocity_mm_min);
+    expect(speeds).toEqual([forX, forZ]);
+    // Die Zahlen stehen auch da.
+    expect(screen.getByText('Z', { selector: 'dt' }).nextSibling).toHaveTextContent(String(forZ));
+  });
+
+  it('SAFETY: beginnt nach jedem Einschalten wieder langsam, die Schrittweite bleibt', () => {
+    // Der nächste an der Maschine weiß nicht, was der vorige gewählt hat (B-45).
+    const rendered = render(view());
+    choose('100 %');
+    choose('1 mm');
+    rendered.rerender(view(available, { ...baseStatus, machine_state: 'off' }));
+    rendered.rerender(view());
+    expect(button('10 %')).toHaveAttribute('aria-pressed', 'true');
+    expect(button('1 mm')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('SAFETY: fährt „Dauernd“ nur, solange jemand drückt', () => {
+    render(view());
+    choose(de.setup.hold);
+    const key = jogKey('X', 'plus');
+    expect(key).toHaveTextContent(de.setup.hold);
+    fireEvent.pointerDown(key);
+    expect(sendCommand).toHaveBeenLastCalledWith('jog.start', {
+      axis: 'x',
+      direction: 'plus',
+      velocity_mm_min: 600,
+    });
+    fireEvent.pointerUp(key);
+    expect(sendCommand).toHaveBeenLastCalledWith('jog.stop', { axis: 'x' });
+    // Ein Klick danach ist kein Schritt.
+    fireEvent.click(key);
+    expect(actions()).toEqual(['jog.start', 'jog.stop']);
+  });
+
+  it('SAFETY: ist gesperrt, solange die Grenzen aus dem Profil nicht zu lesen sind', () => {
+    render(view(available, withoutField('axes')));
+    for (const axis of ['X', 'Y', 'Z']) expect(jogKey(axis, 'plus')).toBeDisabled();
+  });
+
+  it.each<[string, Partial<SetupActionAvailability>, string, boolean]>([
+    ['Schritte gesperrt sind', { step: false }, '0,1 mm', false],
+    ['nur dauerndes Fahren gesperrt ist', { jog: false }, '0,1 mm', true],
+    ['dauerndes Fahren gesperrt ist', { jog: false }, 'Dauernd', false],
+    ['nur Schritte gesperrt sind', { step: false }, 'Dauernd', true],
+  ])('lässt sich drücken, wenn %s: %o, %s: %s', (_case, changes, step, isEnabled) => {
+    render(view({ ...available, ...changes }));
+    choose(step);
+    if (isEnabled) expect(jogKey('X', 'plus')).toBeEnabled();
+    else expect(jogKey('X', 'plus')).toBeDisabled();
+  });
+
+  it('SAFETY: bleibt bei einer Achse bedienbar, die gerade fährt', () => {
+    // Der Service nennt dann „Joggen“, und Schritte sind gesperrt. Loslassen muss trotzdem wirken.
+    const rendered = render(view());
+    choose(de.setup.hold);
+    fireEvent.pointerDown(jogKey('X', 'plus'));
+    rendered.rerender(view({ ...available, jog: false, step: false }));
+    expect(jogKey('X', 'plus')).toBeEnabled();
+    expect(jogKey('Y', 'plus')).toBeDisabled();
+    fireEvent.pointerUp(jogKey('X', 'plus'));
+    expect(actions()).toEqual(['jog.start', 'jog.stop']);
+  });
+});
+
 describe('Fahren mit Tasten', () => {
-  const switchOn = () => {
-    fireEvent.click(keySwitch(false));
-    expect(keySwitch(true)).toHaveFocus();
+  const switchOn = (step: string = de.setup.hold) => {
+    choose(step);
+    fireEvent.click(keySwitch());
+    expect(isOn()).toBe(true);
+    expect(keySwitch()).toHaveFocus();
   };
 
   it('SAFETY: bewegt nichts, solange es nicht eingeschaltet ist', () => {
-    // Pfeil ab in der Auswahl des Koordinatensystems fuhr sonst mit dem zweiten Druck eine Achse.
     render(view());
-    for (const target of [document.body, screen.getByRole('combobox'), keySwitch(false)]) {
+    for (const target of [document.body, button('G54'), keySwitch()]) {
       fireEvent.keyDown(target, right);
       fireEvent.keyDown(target, down);
       fireEvent.keyUp(target, right);
@@ -66,28 +195,44 @@ describe('Fahren mit Tasten', () => {
   });
 
   it.each([
-    ['ArrowLeft', 'x', 'minus'],
-    ['ArrowRight', 'x', 'plus'],
-    ['ArrowUp', 'y', 'plus'],
-    ['ArrowDown', 'y', 'minus'],
-    ['PageUp', 'z', 'plus'],
-    ['PageDown', 'z', 'minus'],
-  ])('SAFETY: fährt mit „%s“ %s %s, solange die Taste gehalten wird', (name, axis, direction) => {
-    render(view());
-    switchOn();
-    const key = { code: name, key: name };
-    // Verhindert ist nur das Rollen der Seite.
-    expect(press(key)).toBe(false);
-    expect(press({ ...key, repeat: true })).toBe(false);
-    fireEvent.keyUp(window, key);
+    ['ArrowLeft', 'x', 'minus', 600],
+    ['ArrowRight', 'x', 'plus', 600],
+    ['ArrowUp', 'y', 'plus', 600],
+    ['ArrowDown', 'y', 'minus', 600],
+    ['PageUp', 'z', 'plus', 300],
+    ['PageDown', 'z', 'minus', 300],
+  ])(
+    'SAFETY: fährt mit „%s“ %s %s, solange die Taste gehalten wird',
+    (name, axis, direction, velocity_mm_min) => {
+      render(view());
+      switchOn();
+      const key = { code: name, key: name };
+      // Verhindert ist nur das Rollen der Seite.
+      expect(press(key)).toBe(false);
+      expect(press({ ...key, repeat: true })).toBe(false);
+      fireEvent.keyUp(window, key);
 
-    expect(sendCommand.mock.calls).toEqual([
-      ['jog.start', { axis, direction, velocity_mm_min: 500 }],
-      ['jog.stop', { axis }],
-    ]);
+      expect(sendCommand.mock.calls).toEqual([
+        ['jog.start', { axis, direction, velocity_mm_min }],
+        ['jog.stop', { axis }],
+      ]);
+    },
+  );
+
+  it('tut mit einer Schrittweite dasselbe wie das Tastenkreuz, auch wenn die Taste liegen bleibt', () => {
+    render(view());
+    switchOn('1 mm');
+    press(down);
+    press({ ...down, repeat: true });
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('jog.increment', {
+      axis: 'z',
+      direction: 'minus',
+      distance_mm: 1,
+      velocity_mm_min: 300,
+    });
   });
 
-  it.each(['ctrlKey', 'altKey', 'metaKey'])(
+  it.each(['ctrlKey', 'altKey', 'metaKey', 'shiftKey'])(
     'SAFETY: überlässt Pfeiltasten mit %s dem Browser',
     (name) => {
       render(view());
@@ -110,17 +255,18 @@ describe('Fahren mit Tasten', () => {
   it.each([
     ['ein Finger auf einem Regler', () => fireEvent.pointerDown(document.body)],
     ['ein weiterer Finger auf „Stopp“', () => fireEvent.touchStart(document.body)],
-    ['das Mausrad', () => fireEvent.wheel(keySwitch(true))],
-  ])('SAFETY: %s schaltet es ab, auch wenn der Schalter den Fokus behält', (_case, happens) => {
+    ['das Mausrad', () => fireEvent.wheel(keySwitch())],
+  ])('SAFETY: %s schaltet es ab, auch wenn die Taste den Fokus behält', (_case, happens) => {
     render(view());
     switchOn();
     happens();
-    expect(keySwitch(false)).toHaveFocus();
+    expect(isOn()).toBe(false);
+    expect(keySwitch()).toHaveFocus();
     expect(press(right)).toBe(true);
     expect(sendCommand).not.toHaveBeenCalled();
   });
 
-  it('SAFETY: fährt nicht, wenn der Schalter nicht mehr zu sehen ist', () => {
+  it('SAFETY: fährt nicht, wenn die Taste nicht mehr zu sehen ist', () => {
     // Wer weggerollt ist und „Bild ab“ drückt, will weiterrollen.
     const inSight = document.elementFromPoint.bind(document);
     render(view());
@@ -128,16 +274,17 @@ describe('Fahren mit Tasten', () => {
     document.elementFromPoint = () => document.body;
     expect(press(down)).toBe(true);
     document.elementFromPoint = inSight;
-    expect(keySwitch(false)).toBeInTheDocument();
+    expect(isOn()).toBe(false);
     expect(sendCommand).not.toHaveBeenCalled();
   });
 
-  it('bleibt ein, wenn jemand den Schalter selbst berührt', () => {
+  it('bleibt ein, wenn jemand die Taste selbst berührt', () => {
     render(view());
     switchOn();
-    fireEvent.pointerDown(keySwitch(true));
-    fireEvent.touchStart(keySwitch(true));
-    expect(keySwitch(true)).toBeInTheDocument();
+    fireEvent.pointerDown(keySwitch());
+    fireEvent.touchStart(keySwitch());
+    expect(isOn()).toBe(true);
+    expect(screen.getByText(de.setup.keyJogHint)).toBeInTheDocument();
   });
 
   it('SAFETY: fährt nach dem Totmann erst wieder, wenn jemand neu drückt', async () => {
@@ -153,20 +300,9 @@ describe('Fahren mit Tasten', () => {
     press(right);
     await act(() => vi.advanceTimersByTimeAsync(200));
     press({ ...right, repeat: true });
-    expect(sendCommand.mock.calls.map(([action]) => action)).toEqual(['jog.start', 'jog.renew']);
+    expect(actions()).toEqual(['jog.start', 'jog.renew']);
     press(right);
     expect(sendCommand).toHaveBeenLastCalledWith('jog.start', expect.anything());
-  });
-
-  it('fährt mit Umschalt einen Schritt, auch wenn die Taste gehalten wird', () => {
-    render(view());
-    switchOn();
-    press(down);
-    press({ ...down, repeat: true });
-
-    expect(sendCommand.mock.calls).toEqual([
-      ['jog.increment', { axis: 'z', direction: 'minus', distance_mm: 0.1, velocity_mm_min: 500 }],
-    ]);
   });
 
   it('SAFETY: hält an, auch wenn dieselbe Taste beim Loslassen anders heißt', () => {
@@ -183,15 +319,15 @@ describe('Fahren mit Tasten', () => {
     render(view());
     switchOn();
     press(right);
-    const [zero] = screen.getAllByRole('button', { name: /null/i });
-    act(() => zero!.focus());
-    expect(keySwitch(false)).toBeInTheDocument();
-    fireEvent.click(zero!);
+    const zero = button('X auf 0 setzen');
+    act(() => zero.focus());
+    expect(isOn()).toBe(false);
+    fireEvent.click(zero);
     expect(screen.getByRole('dialog')).toHaveFocus();
-    press({ ...right, code: 'ArrowLeft', key: 'ArrowLeft' });
+    press({ code: 'ArrowLeft', key: 'ArrowLeft' });
     fireEvent.keyUp(window, right);
 
-    expect(sendCommand.mock.calls.map(([action]) => action)).toEqual(['jog.start', 'jog.stop']);
+    expect(actions()).toEqual(['jog.start', 'jog.stop']);
   });
 
   it('SAFETY: schaltet sich nach einer Minute ohne Taste ab, vorher nicht', () => {
@@ -206,10 +342,11 @@ describe('Fahren mit Tasten', () => {
     act(() => vi.advanceTimersByTime(50_000));
     fireEvent.keyUp(window, right);
     act(() => vi.advanceTimersByTime(50_000));
-    expect(keySwitch(true)).toBeInTheDocument();
+    expect(isOn()).toBe(true);
 
     act(() => vi.advanceTimersByTime(11_000));
-    expect(keySwitch(false)).toHaveFocus();
+    expect(isOn()).toBe(false);
+    expect(keySwitch()).toHaveFocus();
     sendCommand.mockClear();
     press(right);
     expect(sendCommand).not.toHaveBeenCalled();
@@ -220,18 +357,78 @@ describe('Fahren mit Tasten', () => {
     switchOn();
     rendered.rerender(view(available, null));
     rendered.rerender(view());
-    expect(keySwitch(false)).toBeInTheDocument();
+    expect(isOn()).toBe(false);
   });
 
   it.each([
-    [{ jog: false, step: true }, 'jog.increment'],
-    [{ jog: true, step: false }, 'jog.start'],
-  ])('fährt nichts, was gerade gesperrt ist: %o', (changes, allowed) => {
+    [{ jog: false }, de.setup.hold],
+    [{ step: false }, '1 mm'],
+  ])('fährt nichts, was gerade gesperrt ist: %o', (changes, step) => {
     render(view({ ...available, ...changes }));
-    switchOn();
+    switchOn(step);
     press(right);
-    press(down);
-    expect(sendCommand.mock.calls.map(([action]) => action)).toEqual([allowed]);
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe('Referenzfahrt', () => {
+  const open = () => fireEvent.click(button(de.setup.home));
+  const start = () => button(de.homing.start);
+
+  it('SAFETY: sagt vorher, was wohin fährt, und fragt dann', () => {
+    // „Alle Achsen referenzieren“ fuhr sonst sofort los (B-43).
+    render(view());
+    open();
+    expect(sendCommand).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: de.homing.title });
+    expect(
+      within(dialog)
+        .getAllByRole('listitem')
+        .map((step) => step.textContent),
+    ).toEqual(['Z nach oben', 'X nach minus, Y nach minus']);
+    expect(dialog).toHaveTextContent(de.homing.warning);
+    expect(dialog).toHaveFocus();
+    fireEvent.click(start());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', { axis: 'all' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('fährt auf Wunsch nur eine Achse und nennt dann nur diese', () => {
+    render(view());
+    open();
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: 'Y' }));
+    expect(dialog.getAllByRole('listitem').map((step) => step.textContent)).toEqual([
+      'Y nach minus',
+    ]);
+    fireEvent.click(start());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', { axis: 'y' });
+  });
+
+  it('fährt nicht, wenn jemand abbricht', () => {
+    render(view());
+    open();
+    fireEvent.click(button(de.common.cancel));
+    open();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('sagt auch, wenn Reihenfolge und Richtung nicht zu lesen sind', () => {
+    render(view(available, withoutField('axes')));
+    open();
+    expect(screen.getByText(de.homing.unknown)).toBeInTheDocument();
+    expect(start()).toBeEnabled();
+  });
+
+  it('ordnet nach der Nummer im Profil, gleiche Nummern fahren zusammen', () => {
+    const axis = (sequence: number, direction: 'plus' | 'minus') => ({
+      ...baseStatus.axes.x,
+      homing: { sequence, direction },
+    });
+    const setup = { x: axis(2, 'plus'), y: axis(10, 'minus'), z: axis(2, 'minus') };
+    expect(homingSteps(setup, 'all')).toEqual(['X nach plus, Z nach unten', 'Y nach minus']);
   });
 });
 
@@ -242,5 +439,35 @@ describe('Einrichten', () => {
 
     rendered.rerender(view());
     expect(rendered.queryByText(de.setup.homeFirst)).not.toBeInTheDocument();
+  });
+
+  it('hat für jedes Koordinatensystem eine Taste', () => {
+    // Eine aufgeklappte Liste schluckte den ersten Druck auf „Maschine ausschalten“.
+    const rendered = render(view(available, { ...baseStatus, active_wcs: 'g59.1' }));
+    const group = within(screen.getByRole('group', { name: de.setup.selectWcs }));
+    const names = group.getAllByRole('button').map((key) => key.textContent);
+    expect(names).toEqual(['G54', 'G55', 'G56', 'G57', 'G58', 'G59', 'G59.1', 'G59.2', 'G59.3']);
+    expect(button('G59.1')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    choose('G55');
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('wcs.set_active', { wcs: 'g55' });
+    rendered.rerender(view({ ...available, wcs: false }));
+    for (const key of group.getAllByRole('button')) expect(key).toBeDisabled();
+  });
+
+  it('SAFETY: setzt einen Nullpunkt erst nach einer Rückfrage, die Achse und System nennt', () => {
+    render(view(available, { ...baseStatus, active_wcs: 'g57' }));
+    choose('Z auf 0 setzen');
+    expect(sendCommand).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Achse Z in G57');
+    choose(de.setup.zeroConfirm);
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('wcs.zero_axis', { axis: 'z' });
+  });
+
+  it('schaltet ein und beim Drücken schon aus', () => {
+    render(view());
+    choose(de.setup.enable);
+    fireEvent.mouseDown(button(de.setup.disable));
+    expect(actions()).toEqual(['machine.enable', 'machine.disable']);
   });
 });

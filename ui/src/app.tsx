@@ -1,42 +1,50 @@
 import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
 
-import { AfterStop } from './components/after-stop';
+import { createLogApi } from './api/log-api';
+import { createProfileApi } from './api/profile-api';
+import { createProgramApi } from './api/program-api';
+import { AccessDialog } from './components/access-dialog';
+import { Clock } from './components/clock';
+import { ConfirmDialog } from './components/confirm-dialog';
 import { ConnectionLost } from './components/connection-lost';
-import { DroPanel } from './components/dro-panel';
-import { EventPanel } from './components/event-panel';
+import { ControlBanner } from './components/control-banner';
+import { MessageLine } from './components/message-line';
+import { MessageList } from './components/message-list';
+import { ModesPanel } from './components/modes-panel';
 import { Navigation, type ViewId } from './components/navigation';
-import { RemainingStops } from './components/remaining-stops';
-import { StatusBar } from './components/status-bar';
+import { PositionPanel } from './components/position-panel';
+import { ProgramBar } from './components/program-bar';
+import { SoftkeyBar } from './components/softkeys';
+import { StateField } from './components/state-field';
+import { Stop } from './components/stop';
 import { StopNoticeBar } from './components/stop-notice';
+import { TechnologyPanel } from './components/technology-panel';
 import { ToolChangeDialog } from './components/tool-change-dialog';
 import { UnreadableNotice } from './components/unreadable-notice';
-import { ConfirmDialog } from './components/confirm-dialog';
-import { ControlBanner } from './components/control-banner';
-import { AccessDialog } from './components/access-dialog';
+import { type CommandSender } from './features/setup/use-continuous-jog';
+import { useJogChoice } from './features/setup/use-jog-choice';
 import { de } from './i18n/de';
-import { createProgramApi } from './api/program-api';
-import { createProfileApi } from './api/profile-api';
-import { createLogApi } from './api/log-api';
 import {
   getProgramActionAvailability,
   getSetupActionAvailability,
   readyStatus,
   visibleStatus,
 } from './state/action-availability';
+import { FrameContext, type Frame } from './state/frame';
 import { MachineStore } from './state/machine-store';
-import type { StopAction } from './state/stop-courier';
+import { describeMachine } from './state/machine-view';
+import { useReadUntil } from './state/messages';
 import { useMachineStore } from './state/use-machine-store';
+import { useToolTable } from './state/use-tool-table';
 import { MachineWebSocketClient, serviceWebSocketUrl } from './state/websocket-client';
-import { type CommandSender } from './features/setup/use-continuous-jog';
-import { PlaceholderView } from './views/placeholder-view';
+import { ConfigurationView } from './views/configuration-view';
+import { DiagnosticsView } from './views/diagnostics-view';
 import { ExecuteView } from './views/execute-view';
-import { ProgramView } from './views/program-view';
+import { ProgramView, type ProgramDraft } from './views/program-view';
 import { SetupView } from './views/setup-view';
 import { ToolsView } from './views/tools-view';
-import { DiagnosticsView } from './views/diagnostics-view';
-import { ConfigurationView } from './views/configuration-view';
 
-/** Stellt den dauerhaften UI-Rahmen bereit und verbindet ihn mit dem Service. */
+/** Der feste Rahmen der Oberfläche (ADR-0035), verbunden mit dem Service. */
 export function App() {
   const store = useMemo(() => new MachineStore(), []);
   const client = useMemo(
@@ -53,22 +61,26 @@ export function App() {
     [client],
   );
   const logApi = useMemo(() => createLogApi({ accessToken: () => client.accessToken }), [client]);
+
   const [activeView, setActiveView] = useState<ViewId>('setup');
-  const [configurationConfirmationOpen, setConfigurationConfirmationOpen] = useState(false);
-  const [configurationUnlocked, setConfigurationUnlocked] = useState(false);
-  const availability = getSetupActionAvailability(state);
-  const programAvailability = getProgramActionAvailability(state);
-  const isObserver = state.status?.access.role === 'observer';
+  const [programDraft, setProgramDraft] = useState<ProgramDraft | null>(null);
+  const [configuration, setConfiguration] = useState<'locked' | 'asking' | 'open'>('locked');
+  const [showsMessages, setShowsMessages] = useState(false);
+  const [readUntil, markRead] = useReadUntil();
+
+  const isObserver = (state.status?.access.role ?? state.lastRole) === 'observer';
+  const isLost = state.freshness === 'lost';
+  const needsLogin = state.connection === 'login';
+  const isOnline = state.connection === 'online';
   const visible = visibleStatus(state);
   // Alle Ansichten bekommen nur Werte einer bereiten Steuerung. Sonst zeigen sie keine.
   const machine = readyStatus(visible);
-  const isLost = state.freshness === 'lost';
-  const needsLogin = state.connection === 'login';
-  /** „Stopp“ wurde auf etwas gedrückt, das von selbst verschwindet. */
-  const [stopped, setStopped] = useState(false);
-  // Bis zur Anmeldung hält hier kein Knopf etwas an. Danach hat der Bediener die Hand woanders.
-  if (stopped && needsLogin) setStopped(false);
   const pendingChange = machine?.pending?.[0];
+  const jogChoice = useJogChoice(machine);
+  const setupAvailability = getSetupActionAvailability(state);
+  const programAvailability = getProgramActionAvailability(state);
+
+  const [frame, setLayer, setSoftkeys] = useFrame();
 
   useEffect(() => {
     client.connect();
@@ -88,61 +100,97 @@ export function App() {
       sendCommand('override.set', { target, value }),
     [sendCommand],
   );
-  const stopOnLayer = (action: StopAction) => {
-    setStopped(true);
-    void sendCommand(action, {}).catch(() => undefined);
-  };
+  const stop = useCallback(() => {
+    void sendCommand('program.stop', {}).catch(() => undefined);
+  }, [sendCommand]);
+  const toolTable = useToolTable(sendCommand, {
+    checksum: machine?.tool_table_checksum ?? null,
+    isOnline: isOnline && !isObserver,
+  });
   const changeView = useCallback(
     (view: ViewId) => {
-      if (view === 'configuration' && !configurationUnlocked) {
-        setConfigurationConfirmationOpen(true);
-        return;
-      }
-      setActiveView(view);
+      if (view === 'configuration' && configuration !== 'open') setConfiguration('asking');
+      else setActiveView(view);
     },
-    [configurationUnlocked],
+    [configuration],
   );
 
+  const chooseProgram = useCallback(() => changeView('program'), [changeView]);
+
+  // Was in der offenen Liste erscheint, hat jemand vor sich.
+  const newest = state.messages[0]?.event.event_id;
+  useEffect(() => {
+    if (showsMessages && newest !== undefined) markRead(newest);
+  }, [markRead, newest, showsMessages]);
+  const closeMessages = () => {
+    setShowsMessages(false);
+    store.clearCommandError();
+  };
+  // Ein Werkzeugwechsel geht vor. Danach käme die Liste sonst ungefragt wieder.
+  if (showsMessages && pendingChange !== undefined) setShowsMessages(false);
+
+  const isCovered = isLost || needsLogin;
+  // SAFETY: Under a dialog, without values and before the login nothing on the page can be operated,
+  // not even with the keyboard. „Stopp“ is not part of it.
+  const isBlocked = isCovered || frame.dialogs.length > 0;
+
   return (
-    <main
-      aria-label={de.appName}
-      className="app-shell"
-      data-freshness={state.freshness}
-      onContextMenu={suppressMenu}
-    >
-      {/* SAFETY: Unter der Tafel „Keine Verbindung“, der Anmeldung und nach „Stopp“ lässt sich nichts
-          bedienen, auch nicht mit Tasten. */}
-      <div inert={isLost || needsLogin || stopped}>
-        <StatusBar
-          availability={availability}
-          onOverride={sendOverride}
-          readOnly={isObserver}
-          state={state}
-        />
-        <ControlBanner readOnly={isObserver} sendCommand={sendCommand} status={visible} />
-        <div className="app-shell__workspace">
-          <DroPanel status={machine} />
-          {isObserver ? null : <Navigation activeView={activeView} onChange={changeView} />}
-          <div className="app-shell__view">
-            {isObserver ? (
+    <FrameContext value={frame}>
+      <main
+        aria-label={de.appName}
+        className="frame"
+        data-freshness={state.freshness}
+        data-observer={isObserver || undefined}
+        onContextMenu={suppressMenu}
+      >
+        <header className="frame__header">
+          <StateField view={describeMachine(state)} />
+          <div className="frame__info" inert={isBlocked}>
+            <ProgramBar program={machine?.program ?? null} />
+            <MessageLine
+              commandError={state.commandError}
+              messages={state.messages}
+              onOpen={() => setShowsMessages(true)}
+              readUntil={readUntil}
+            />
+          </div>
+          {/* SAFETY: Only where it works. A „Stopp“ without effect is worse than none. */}
+          {isObserver || needsLogin ? (
+            <p className="frame__no-stop">{needsLogin ? de.stop.needsLogin : de.stop.observer}</p>
+          ) : (
+            <Stop isUnderway={state.isStopUnderway} onStop={stop} />
+          )}
+        </header>
+
+        <div className="frame__body" inert={isBlocked}>
+          <aside aria-label={de.dro.title} className="frame__side">
+            <PositionPanel status={machine} />
+            <TechnologyPanel
+              canOverride={setupAvailability.override}
+              onOverride={sendOverride}
+              readOnly={isObserver}
+              status={machine}
+              tools={toolTable.table?.tools ?? null}
+            />
+            <ModesPanel gcodes={machine?.active_gcodes} />
+          </aside>
+          <div className="frame__main">
+            <ControlBanner readOnly={isObserver} sendCommand={sendCommand} status={visible} />
+            <UnreadableNotice status={visible} />
+            {isObserver || activeView === 'execute' ? (
               <ExecuteView
                 api={programApi}
                 availability={programAvailability}
-                readOnly
+                onChooseProgram={chooseProgram}
+                readOnly={isObserver}
                 sendCommand={sendCommand}
                 status={machine}
               />
             ) : activeView === 'setup' ? (
               <SetupView
-                availability={availability}
+                availability={setupAvailability}
+                choice={jogChoice}
                 messages={state.messages}
-                sendCommand={sendCommand}
-                status={machine}
-              />
-            ) : activeView === 'execute' ? (
-              <ExecuteView
-                api={programApi}
-                availability={programAvailability}
                 sendCommand={sendCommand}
                 status={machine}
               />
@@ -150,15 +198,17 @@ export function App() {
               <ProgramView
                 api={programApi}
                 availability={programAvailability}
+                draft={programDraft}
+                onDraft={setProgramDraft}
                 sendCommand={sendCommand}
                 status={machine}
               />
             ) : activeView === 'tools' ? (
               <ToolsView
-                isOnline={state.connection === 'online'}
                 messages={state.messages}
                 sendCommand={sendCommand}
                 status={machine}
+                toolTable={toolTable}
               />
             ) : activeView === 'diagnostics' ? (
               <DiagnosticsView
@@ -167,89 +217,97 @@ export function App() {
                 messages={state.messages}
                 status={visible}
               />
-            ) : activeView === 'configuration' ? (
+            ) : (
               <ConfigurationView
                 activation={visible?.profile_activation ?? null}
                 api={profileApi}
                 sendCommand={sendCommand}
                 status={machine}
               />
-            ) : (
-              <PlaceholderView view={activeView} />
             )}
           </div>
           {isObserver ? null : (
-            <EventPanel onDismissCommandError={() => store.clearCommandError()} state={state} />
+            <>
+              <SoftkeyBar hostRef={setSoftkeys} />
+              <Navigation activeView={activeView} isBlocked={isBlocked} onChange={changeView} />
+              <Clock />
+            </>
           )}
         </div>
-        <UnreadableNotice status={visible} />
-        {configurationConfirmationOpen ? (
+
+        <div className="frame__layer" inert={isCovered} ref={setLayer} />
+        {showsMessages ? (
+          <MessageList
+            commandError={state.commandError}
+            messages={state.messages}
+            onClose={closeMessages}
+          />
+        ) : null}
+        {configuration === 'asking' ? (
           <ConfirmDialog
             confirmLabel={de.configuration.accessConfirm}
-            onCancel={() => setConfigurationConfirmationOpen(false)}
+            onCancel={() => setConfiguration('locked')}
             onConfirm={() => {
-              setConfigurationConfirmationOpen(false);
-              setConfigurationUnlocked(true);
+              setConfiguration('open');
               setActiveView('configuration');
             }}
             text={de.configuration.accessText}
             title={de.configuration.accessTitle}
           />
         ) : null}
-        {/* SAFETY: Hier zuletzt. Eine offene Rückfrage deckte sonst „Programm stoppen“ zu. */}
         {isObserver || pendingChange === undefined ? null : (
           <ToolChangeDialog
-            inProgram={machine?.program?.state === 'active'}
             key={pendingChange.event_id}
-            onStop={() => stopOnLayer('program.stop')}
             pending={pendingChange}
             sendCommand={sendCommand}
           />
         )}
-      </div>
-      {/* SAFETY: The dialog of a tool change has its own „Stopp“, always at the same place, and as
-          long as it is there nothing moves. A big one from the panel would hide what it says. */}
-      {pendingChange === undefined ? (
-        <RemainingStops onStop={() => stopOnLayer('program.stop')} />
-      ) : null}
-      {needsLogin ? (
-        <AccessDialog
-          isStopWaiting={state.stopNotice?.retrying === true}
-          lastRole={state.lastRole}
-          onAuthenticate={(role, pin) => client.authenticate(role, pin)}
-        />
-      ) : null}
-      {isLost ? (
-        <ConnectionLost
-          measuredAt={state.measuredAt}
-          onStop={isObserver ? null : () => stopOnLayer('program.stop')}
-        />
-      ) : stopped ? (
-        <AfterStop
-          activity={visible?.activity}
-          onClose={() => setStopped(false)}
-          onStop={() => stopOnLayer('program.stop')}
-        />
-      ) : null}
-      {state.stopNotice === null ? null : (
-        <StopNoticeBar
-          needsLogin={needsLogin}
-          notice={state.stopNotice}
-          onDismiss={() => client.dismissStopNotice()}
-          onStop={needsLogin || isObserver ? null : stopOnLayer}
-        />
-      )}
-      <p aria-hidden="true" className="press-hint">
-        {de.pressHint}
-      </p>
-    </main>
+        {needsLogin ? (
+          <AccessDialog
+            isStopWaiting={state.stopNotice?.retrying === true}
+            lastRole={state.lastRole}
+            onAuthenticate={(role, pin) => client.authenticate(role, pin)}
+          />
+        ) : isLost ? (
+          <ConnectionLost measuredAt={state.measuredAt} />
+        ) : null}
+        {state.stopNotice === null ? null : (
+          <StopNoticeBar
+            needsLogin={needsLogin}
+            notice={state.stopNotice}
+            onDismiss={() => client.dismissStopNotice()}
+          />
+        )}
+        <p aria-hidden="true" className="press-hint">
+          {de.pressHint}
+        </p>
+      </main>
+    </FrameContext>
   );
+}
+
+type Host = (element: HTMLElement | null) => void;
+
+/** Verwalte die Plätze des Rahmens und welche Dialoge gerade offen sind. */
+function useFrame(): [Frame, Host, Host] {
+  const [layer, setLayer] = useState<HTMLElement | null>(null);
+  const [softkeys, setSoftkeys] = useState<HTMLElement | null>(null);
+  const [dialogs, setDialogs] = useState<readonly string[]>([]);
+  const open = useCallback((dialog: string) => {
+    setDialogs((before) => [...before, dialog]);
+    return () => setDialogs((before) => before.filter((other) => other !== dialog));
+  }, []);
+  const frame = useMemo(
+    () => ({ layer, softkeys, dialogs, open }),
+    [layer, softkeys, dialogs, open],
+  );
+  return [frame, setLayer, setSoftkeys];
 }
 
 /**
  * Spreizen auf dem Touchpad meldet der Browser als Mausrad mit Strg.
  *
- * SAFETY: Enlarged like this, „Stopp“ and the panel lie outside of the screen. „Strg +“ still works.
+ * SAFETY: Enlarged like this, „Stopp“ lies outside of the screen. „Strg +“ still works.
  */
 function keepSize(event: WheelEvent): void {
   if (event.ctrlKey) event.preventDefault();

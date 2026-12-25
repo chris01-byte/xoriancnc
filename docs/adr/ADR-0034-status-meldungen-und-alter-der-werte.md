@@ -2,6 +2,9 @@
 
 - Status: angenommen
 - Datum: 2026-12-24
+- Geändert durch: ADR-0035. Statt mehrerer „Stopp", die sich ablösen, gibt es nur noch eines an fester
+  Stelle. Was hier dazu steht (Tafel „Stopp gedrückt", stehen bleibendes „Stopp", „Stopp" in der
+  Bildmitte und im Hinweis, Weiterreichen des Fokus), gilt nicht mehr
 - Beziehungen: ergänzt ADR-0002, ändert ADR-0014 (Anforderung eines Werkzeugs) und ADR-0016
   (geprüfte Messwerte). Behebt B-10, B-33, B-34 und B-42. Die Nummern 0027 bis 0033 sind für
   spätere Pakete vergeben

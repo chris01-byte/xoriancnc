@@ -38,6 +38,8 @@ export interface MachineStoreState {
   messages: readonly Message[];
   commandError: RejectedCommandResponse | null;
   stopNotice: StopNotice | null;
+  /** Ein Stopp ist verlangt, und noch weiß niemand, was daraus wurde. */
+  isStopUnderway: boolean;
 }
 
 export type StatusHandling = 'accepted' | 'reconnect';
@@ -57,6 +59,7 @@ export const initialState: MachineStoreState = {
   messages: [],
   commandError: null,
   stopNotice: null,
+  isStopUnderway: false,
 };
 
 const controlReasons = new Set<string | undefined>(['control_failed', 'control_starting']);
@@ -94,6 +97,10 @@ export class MachineStore {
 
   public showStopNotice(stopNotice: StopNotice | null): void {
     this.setState({ stopNotice });
+  }
+
+  public showStopUnderway(isStopUnderway: boolean): void {
+    if (isStopUnderway !== this.state.isStopUnderway) this.setState({ isStopUnderway });
   }
 
   public receiveStatus({ data, full, seq, unreadable }: StatusMessage): StatusHandling {

@@ -11,12 +11,11 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AccessDialog } from '../src/components/access-dialog';
-import { AfterStop } from '../src/components/after-stop';
 import { ConfirmDialog } from '../src/components/confirm-dialog';
 import { ConnectionLost } from '../src/components/connection-lost';
 import { ProbeDialog } from '../src/components/probe-dialog';
-import { RemainingStops } from '../src/components/remaining-stops';
 import { StartDialog } from '../src/components/start-dialog';
+import { Stop } from '../src/components/stop';
 import { StopButton } from '../src/components/stop-button';
 import { StopNoticeBar } from '../src/components/stop-notice';
 import { ToolChangeDialog } from '../src/components/tool-change-dialog';
@@ -134,14 +133,9 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
   });
 
   it('SAFETY: der Wechseldialog verschwindet von selbst, auch gleich nach dem Bestätigen', async () => {
-    // Wer dann den Fehler sieht, greift noch nach „Programm stoppen“.
+    // Wer dann noch drückt, meinte den Dialog.
     const change = render(
-      <ToolChangeDialog
-        inProgram
-        onStop={vi.fn()}
-        pending={pendingToolChange}
-        sendCommand={neverAnswered}
-      />,
+      <ToolChangeDialog pending={pendingToolChange} sendCommand={neverAnswered} />,
     );
     close(change);
     await pass(1950);
@@ -256,11 +250,7 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
   });
 
   it.each([
-    ['die Tafel', <ConnectionLost key="" measuredAt={0} onStop={vi.fn()} />],
-    [
-      'der Dialog nach dem Stopp',
-      <AfterStop key="" activity="idle" onClose={vi.fn()} onStop={vi.fn()} />,
-    ],
+    ['die Tafel', <ConnectionLost key="" measuredAt={0} />],
     [
       'der Antastdialog',
       <ProbeDialog
@@ -279,23 +269,11 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     ],
     [
       'der Werkzeugwechsel',
-      <ToolChangeDialog
-        inProgram
-        key=""
-        onStop={vi.fn()}
-        pending={pendingToolChange}
-        sendCommand={neverAnswered}
-      />,
+      <ToolChangeDialog key="" pending={pendingToolChange} sendCommand={neverAnswered} />,
     ],
     [
       'der Hinweis zum Stopp',
-      <StopNoticeBar
-        key=""
-        needsLogin={false}
-        notice={notice}
-        onDismiss={vi.fn()}
-        onStop={vi.fn()}
-      />,
+      <StopNoticeBar key="" needsLogin={false} notice={notice} onDismiss={vi.fn()} />,
     ],
   ])('SAFETY: das gilt auch, wenn %s verschwindet', async (_name, layer) => {
     const rendered = render(layer);
@@ -353,14 +331,7 @@ describe('Loslassen', () => {
       {dialog}
     </>
   );
-  const change = (
-    <ToolChangeDialog
-      inProgram
-      onStop={vi.fn()}
-      pending={pendingToolChange}
-      sendCommand={neverAnswered}
-    />
-  );
+  const change = <ToolChangeDialog pending={pendingToolChange} sendCommand={neverAnswered} />;
   const lieBelow = (element: Element) =>
     vi.spyOn(document, 'elementFromPoint').mockReturnValue(element);
   afterEach(() => vi.restoreAllMocks());
@@ -381,8 +352,8 @@ describe('Loslassen', () => {
     const { rerender } = render(page(null));
     const resting = screen.getByRole('main');
     touch('touchStart', resting);
-    rerender(page(change));
-    lieBelow(screen.getByRole('button', { name: de.toolChange.stop }));
+    rerender(page(<StopButton onStop={vi.fn()}>Antasten abbrechen</StopButton>));
+    lieBelow(screen.getByRole('button', { name: 'Antasten abbrechen' }));
 
     expect(touch('touchEnd', resting).defaultPrevented).toBe(true);
   });
@@ -405,78 +376,6 @@ describe('Loslassen', () => {
     rerender(page(null));
     lieBelow(screen.getByRole('button', { name: 'Fortsetzen' }));
     expect(touch('touchEnd', inserted).defaultPrevented).toBe(false);
-  });
-});
-
-describe('„Stopp“ bleibt kurz stehen', () => {
-  const stop = vi.fn();
-  const page = (layers: ReactNode) => (
-    <>
-      {layers}
-      <RemainingStops onStop={stop} />
-    </>
-  );
-  const lost = (key: string) => <ConnectionLost key={key} measuredAt={null} onStop={vi.fn()} />;
-  const remaining = () => screen.queryAllByRole('button', { name: 'Stopp' });
-  beforeEach(() => stop.mockClear());
-
-  it('SAFETY: sichtbar, genau dort, wo es lag, und so lange, wie es wirkt', async () => {
-    layOut();
-    const { rerender } = render(page(lost('eins')));
-    rerender(page(null));
-
-    const [button] = remaining();
-    expect(button).toHaveStyle({ left: '300px', top: '200px', width: '400px', height: '200px' });
-    tap({}, button);
-    expect(stop).toHaveBeenCalledTimes(1);
-
-    // Wer daneben drückt, verlängert nur den Schutz der Seite. Im Versuch brach noch 7 s später ein
-    // Wischen das Programm ab.
-    for (let presses = 0; presses < 3; presses += 1) {
-      expect(remaining()).toHaveLength(1);
-      await pass(600);
-      tap(inside);
-    }
-    await pass(250);
-    expect(isGuarded()).toBe(true);
-    expect(remaining()).toHaveLength(0);
-    tap(inside);
-    expect(stop).toHaveBeenCalledTimes(1);
-  });
-
-  it('SAFETY: jedes, wenn mehreres nacheinander verschwindet', async () => {
-    layOut();
-    const { rerender } = render(page([lost('eins'), lost('zwei')]));
-    rerender(page([lost('zwei')]));
-    await pass(1000);
-    rerender(page(null));
-    expect(remaining()).toHaveLength(2);
-    await pass(1100);
-    expect(remaining()).toHaveLength(1);
-    await pass(1000);
-    expect(remaining()).toHaveLength(0);
-  });
-
-  it('nur, solange der Bildschirm gleich breit bleibt', () => {
-    // Nach dem Drehen läge es woanders, zum Teil außerhalb des Bilds.
-    layOut();
-    const { rerender } = render(page(lost('eins')));
-    rerender(page(null));
-    act(() => void fireEvent(window, new Event('resize')));
-    expect(remaining()).toHaveLength(1);
-    vi.stubGlobal('innerWidth', window.innerWidth + 300);
-    act(() => void fireEvent(window, new Event('resize')));
-    vi.unstubAllGlobals();
-    expect(remaining()).toHaveLength(0);
-  });
-
-  it('nur, wenn es von selbst verschwand', () => {
-    const { rerender } = render(
-      page(<AfterStop activity="idle" onClose={vi.fn()} onStop={stop} />),
-    );
-    expect(remaining()).toHaveLength(1);
-    rerender(page(null));
-    expect(remaining()).toHaveLength(0);
   });
 });
 
@@ -526,77 +425,53 @@ describe('Bestätigen, was eben erst erschienen ist', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    [
-      'die Bedienung nach „Stopp“ freigeben',
-      de.afterStop.close,
-      { everyMs: 300, quietMs: 700 },
-      <AfterStop key="" activity="idle" onClose={vi.fn()} onStop={vi.fn()} />,
-    ],
-    [
-      // Am Telefon war die Warnung sonst nach jedem zweiten Druck weg, ungelesen.
-      'einen Hinweis zum Stopp wegnehmen, auch nicht einmal je Sekunde',
-      de.stopNotice.dismiss,
-      { everyMs: 1000, quietMs: 3000 },
-      <StopNoticeBar
-        key=""
-        needsLogin={false}
-        notice={{ ...notice, state: 'refused', retrying: false }}
-        onDismiss={vi.fn()}
-        onStop={vi.fn()}
-      />,
-    ],
-  ])(
-    'SAFETY: wer weiter auf „Stopp“ drückt, kann nicht %s',
-    async (_case, name, { everyMs, quietMs }, layer) => {
-      render(layer);
-      for (let taps = 0; taps < 5; taps += 1) {
-        tap();
-        await pass(everyMs);
-        expect(screen.getByRole('button', { name })).toBeDisabled();
-        expect(screen.getByRole('button', { name: de.execute.stop })).toBeEnabled();
-      }
-      await pass(quietMs - everyMs - 50);
-      expect(screen.getByRole('button', { name })).toBeDisabled();
-      await pass(100);
-      expect(screen.getByRole('button', { name })).toBeEnabled();
-    },
-  );
+  it('SAFETY: wer weiter auf „Stopp“ drückt, nimmt den Hinweis dazu nicht ungelesen weg', async () => {
+    // Am Telefon war die Warnung sonst nach jedem zweiten Druck weg.
+    const refused = { ...notice, state: 'refused', retrying: false } as const;
+    render(<StopNoticeBar needsLogin={false} notice={refused} onDismiss={vi.fn()} />);
+    const read = () => screen.getByRole('button', { name: de.stopNotice.dismiss });
+    for (let taps = 0; taps < 5; taps += 1) {
+      tap();
+      await pass(1000);
+      expect(read()).toBeDisabled();
+    }
+    await pass(1950);
+    expect(read()).toBeDisabled();
+    await pass(100);
+    expect(read()).toBeEnabled();
+  });
 });
 
 describe('Weiterdrücken nach „Stopp“', () => {
-  const stopOf = () => screen.getByRole('button', { name: de.execute.stop });
+  const onStop = vi.fn();
+  const press = () => {
+    fireEvent.keyDown(screen.getByRole('button', { name: de.stop.label }), { key: 'Enter' });
+  };
+  beforeEach(() => onStop.mockClear());
 
-  it('SAFETY: jeder Druck hält an, auch neben dem Knopf, bis der Bediener sich beruhigt', async () => {
-    // „Programm stoppen“ im Dialog lag woanders als „Stopp“ auf der Tafel. Einer von sechs kam an.
-    const onStop = vi.fn();
-    render(<AfterStop activity="idle" onClose={vi.fn()} onStop={onStop} />);
-    const text = screen.getByText(de.afterStop.hint);
-    for (let taps = 1; taps <= 4; taps += 1) {
-      await pass(1000);
-      tap({}, text);
-      expect(onStop).toHaveBeenCalledTimes(taps);
-    }
-    // Der Knopf selbst zählt nicht doppelt, und „Zurück“ hält nichts an.
-    tap({}, stopOf());
-    expect(onStop).toHaveBeenCalledTimes(5);
-    tap({}, screen.getByRole('button', { name: de.afterStop.close }));
-    expect(onStop).toHaveBeenCalledTimes(5);
-
-    await pass(3050);
-    tap({}, text);
-    expect(onStop).toHaveBeenCalledTimes(5);
-    tap({}, stopOf());
-    expect(onStop).toHaveBeenCalledTimes(6);
+  it('SAFETY: Danach nimmt die Seite kurz nichts anderes an', async () => {
+    render(<Stop isUnderway={false} onStop={onStop} />);
+    press();
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(isGuarded()).toBe(true);
+    await pass(650);
+    expect(isGuarded()).toBe(true);
+    await pass(100);
+    expect(isGuarded()).toBe(false);
   });
 
-  it('auf „Keine Verbindung“ hält nur der Knopf an, sonst bräche jede Berührung etwas ab', () => {
-    const onStop = vi.fn();
-    render(<ConnectionLost measuredAt={0} onStop={onStop} />);
-    tap({}, screen.getByText(de.connectionLost.hint));
-    expect(onStop).not.toHaveBeenCalled();
-    tap({}, stopOf());
-    expect(onStop).toHaveBeenCalledTimes(1);
+  it('SAFETY: und zwar, solange jemand weiter darauf drückt', async () => {
+    layOut();
+    render(<Stop isUnderway={false} onStop={onStop} />);
+    press();
+    for (let taps = 0; taps < 6; taps += 1) {
+      await pass(400);
+      expect(isGuarded()).toBe(true);
+      tap(inside, screen.getByRole('button', { name: de.stop.label }));
+    }
+    expect(onStop).toHaveBeenCalledTimes(7);
+    await pass(750);
+    expect(isGuarded()).toBe(false);
   });
 });
 
@@ -604,9 +479,7 @@ describe('Zwei Werkzeugwechsel kurz nacheinander', () => {
   const sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('x'));
   const change = (event_id: string) => (
     <ToolChangeDialog
-      inProgram
       key={event_id}
-      onStop={vi.fn()}
       pending={{ ...pendingToolChange, event_id }}
       sendCommand={sendCommand}
     />
@@ -623,8 +496,6 @@ describe('Zwei Werkzeugwechsel kurz nacheinander', () => {
     pointer('pointerDown', { buttons: 1 }, goOn());
     await pass(1300);
     rendered.rerender(change('zwei'));
-    // „Programm stoppen“ geht dagegen immer.
-    expect(screen.getByRole('button', { name: de.toolChange.stop })).toBeEnabled();
     await pass(1950);
     expect(goOn()).toBeDisabled();
     await pass(3000);

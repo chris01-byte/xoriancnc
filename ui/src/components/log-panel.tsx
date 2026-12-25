@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { LogApi, LogDocument, LogEntry } from '../api/log-api';
 import { de, interpolate } from '../i18n/de';
-import { TouchButton } from './touch-button';
+import { formatMoment } from '../i18n/format';
+import { Pane } from './pane';
+import { Softkey, Softkeys } from './softkeys';
 
 interface LogPanelProps {
   api: LogApi;
@@ -51,49 +53,56 @@ export function LogPanel({ api, refreshKey = '' }: LogPanelProps) {
   };
 
   return (
-    <section aria-labelledby="log-title" className="diagnostics-card diagnostics-log">
-      <div className="section-heading">
-        <h2 id="log-title">{de.diagnostics.log}</h2>
-        <div className="diagnostics-log__actions">
-          {log !== null && log.months.length > 1 ? (
-            <label>
-              {de.diagnostics.logMonth}
-              <select onChange={(event) => setMonth(event.target.value)} value={log.month}>
-                {log.months.map((entry) => (
-                  <option key={entry} value={entry}>
-                    {entry}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <TouchButton onClick={() => void load()}>{de.diagnostics.logRefresh}</TouchButton>
-          <TouchButton
-            disabled={log === null || !log.months.includes(log.month)}
-            onClick={() => log !== null && void save(log.month)}
-          >
-            {de.diagnostics.logSave}
-          </TouchButton>
-        </div>
-      </div>
-      <p>{de.diagnostics.logHint}</p>
+    <Pane
+      aside={
+        log !== null && log.months.length > 1 ? (
+          <label>
+            {de.diagnostics.logMonth}
+            <select onChange={(event) => setMonth(event.currentTarget.value)} value={log.month}>
+              {log.months.map((entry) => (
+                <option key={entry} value={entry}>
+                  {entry}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null
+      }
+      className="log"
+      title={de.diagnostics.log}
+    >
       {error === null ? null : (
-        <p role="alert">{interpolate(de.diagnostics.logError, { message: error })}</p>
+        <p className="note" data-tone="danger" role="alert">
+          {interpolate(de.diagnostics.logError, { message: error })}
+        </p>
       )}
-      {log !== null && log.entries.length === 0 ? <p>{de.diagnostics.noLog}</p> : null}
-      <ol aria-label={de.diagnostics.log} className="diagnostics-log__entries">
+      {log !== null && log.entries.length === 0 ? (
+        <p className="hint">{de.diagnostics.noLog}</p>
+      ) : null}
+      <ol className="log__entries">
         {log?.entries.map((entry, index) => (
-          <li
-            className={`diagnostics-log__entry diagnostics-log__entry--${entry.severity}`}
-            key={`${entry.time}-${index}`}
-          >
-            <time dateTime={entry.time}>{new Date(entry.time).toLocaleString('de-DE')}</time>
+          <li data-severity={entry.severity} key={`${entry.time}-${index}`}>
+            <time dateTime={entry.time}>{formatMoment(entry.time, undefined, true)}</time>
             <span>{entry.text}</span>
             <Details data={entry.data} />
           </li>
         ))}
       </ol>
-    </section>
+      <Softkeys>
+        <Softkey onPress={() => void load()} slot={2}>
+          {de.diagnostics.logRefresh}
+        </Softkey>
+        <Softkey
+          disabled={log === null || !log.months.includes(log.month)}
+          onPress={() => {
+            if (log !== null) void save(log.month);
+          }}
+          slot={3}
+        >
+          {de.diagnostics.logSave}
+        </Softkey>
+      </Softkeys>
+    </Pane>
   );
 }
 

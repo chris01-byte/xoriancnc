@@ -11,15 +11,8 @@ import { pointer } from './pointer';
 
 const emptySpindle = { ...pendingToolChange, tool: { tool: 0 } };
 const inserted = () => screen.getByRole('button', { name: /^T2 ist eingesetzt/ });
-const stop = () => screen.getByRole('button', { name: de.toolChange.stop });
-const view = (sendCommand: CommandSender, pending = pendingToolChange, onStop = vi.fn()) => (
-  <ToolChangeDialog
-    inProgram
-    key={pending.event_id}
-    onStop={onStop}
-    pending={pending}
-    sendCommand={sendCommand}
-  />
+const view = (sendCommand: CommandSender, pending = pendingToolChange) => (
+  <ToolChangeDialog key={pending.event_id} pending={pending} sendCommand={sendCommand} />
 );
 const pass = (milliseconds: number) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
 const hold = async (button = inserted(), milliseconds = 1000) => {
@@ -145,9 +138,8 @@ describe('ToolChangeDialog', () => {
     await pass(50);
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(reason);
-    // Bei den Knöpfen, dort ist er auf jedem Bildschirm zu sehen.
-    expect(alert.parentElement).toHaveClass('confirm-dialog__actions');
-    expect(alert).toHaveClass('tool-change-dialog__consequence');
+    // Beim Knopf, dort ist er auf jedem Bildschirm zu sehen.
+    expect(alert.parentElement).toHaveClass('tool-change__confirm');
     expect(inserted()).toBeEnabled();
 
     // Solange die nächste unterwegs ist, gilt der Grund nicht mehr.
@@ -218,7 +210,7 @@ describe('ToolChangeDialog', () => {
   });
 
   it('SAFETY: lässt sich mit keiner Taste bestätigen und nimmt der Ansicht darunter den Fokus', async () => {
-    // Früher galt Enter überall, auch auf „Programm stoppen“ (B-16).
+    // Früher galt Enter überall (B-16).
     const sendCommand = vi.fn<CommandSender>();
     render(<button>Start</button>);
     screen.getByRole('button', { name: 'Start' }).focus();
@@ -227,7 +219,7 @@ describe('ToolChangeDialog', () => {
     await pass(50);
 
     expect(screen.getByRole('dialog')).toHaveFocus();
-    for (const target of [document.body, stop(), inserted()]) {
+    for (const target of [document.body, inserted()]) {
       fireEvent.keyDown(target, { key: 'Enter' });
       fireEvent.click(inserted(), { detail: 0 });
       await pass(1500);
@@ -245,7 +237,10 @@ describe('ToolChangeDialog', () => {
     expect(text).toContain(de.toolChange.goesOn);
     // Ob die Spindel steht, geht vor: Am Telefon verdeckte ein langer Kommentar es ganz.
     const spindle = screen.getByRole('status').textContent;
-    expect(text.indexOf(spindle)).toBeLessThan(text.indexOf('Durchmesser'));
+    expect(text.indexOf(spindle)).toBeLessThan(text.indexOf('Bohrer 4 mm'));
+    // Einen eigenen Knopf zum Abbrechen gibt es nicht. Er sagt, was abbricht.
+    expect(text).toContain('„Stopp“ oben rechts');
+    expect(screen.getAllByRole('button')).toHaveLength(1);
   });
 
   it('fragt bei T0 nach einer leeren Spindel', async () => {
@@ -271,31 +266,6 @@ describe('ToolChangeDialog', () => {
     render(view(vi.fn<CommandSender>(), pending));
 
     expect(screen.getByRole('status')).toHaveTextContent(text);
-    expect(screen.getByRole('status').className.includes('caution')).toBe(warns);
-  });
-
-  it('SAFETY: lässt sich jederzeit stoppen, auch während eine Bestätigung unterwegs ist', async () => {
-    const sendCommand = vi.fn<CommandSender>().mockReturnValue(new Promise(() => undefined));
-    const onStop = vi.fn();
-    render(view(sendCommand, pendingToolChange, onStop));
-    await pass(50);
-
-    await hold();
-    expect(sendCommand).toHaveBeenCalledTimes(1);
-    fireEvent.click(stop());
-
-    expect(onStop).toHaveBeenCalledTimes(1);
-  });
-
-  it('spricht nur von einem Programm, wenn eines läuft', () => {
-    render(
-      <ToolChangeDialog
-        inProgram={false}
-        onStop={vi.fn()}
-        pending={pendingToolChange}
-        sendCommand={vi.fn<CommandSender>()}
-      />,
-    );
-    expect(screen.getByRole('button', { name: 'Stopp' })).toBeEnabled();
+    expect(screen.getByRole('status')).toHaveAttribute('data-tone', warns ? 'danger' : 'running');
   });
 });

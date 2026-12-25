@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react';
 
 import type { Axis, ProbeParameters, StatusData, ToolEntry } from '../api/protocol';
 import { axes } from '../api/protocol';
-import { commandReasonText, de, interpolate } from '../i18n/de';
+import { commandReasonText, de } from '../i18n/de';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import type { Message } from '../state/machine-store';
 import { useSettled } from '../state/press-guard';
 import { Dialog } from './dialog';
+import { Signal } from './signal';
 import { StopButton } from './stop-button';
 import { TouchButton } from './touch-button';
 
@@ -97,14 +98,7 @@ export function ProbeDialog({
   };
 
   return (
-    <Dialog className="probe-dialog" label={dialogTitle(kind)}>
-      <div className="section-heading">
-        <h2>{interpolate(de.probe.title, { kind: dialogTitle(kind) })}</h2>
-        <TouchButton aria-label={de.dialog.close} disabled={running} onClick={onClose}>
-          {de.dialog.close}
-        </TouchButton>
-      </div>
-
+    <Dialog className="probe-dialog" title={dialogTitle(kind)}>
       <ProbePrerequisite text={prerequisite} />
       <ProbeSignal status={status} />
       <ProbeParametersView parameters={profileParameters} />
@@ -127,16 +121,14 @@ export function ProbeDialog({
       ) : null}
 
       {running ? (
-        <div className="probe-dialog__running" role="status">
+        <div role="status">
           <p>{de.probe.running}</p>
-          <StopButton className="probe-dialog__abort" onStop={() => void abort()}>
-            {de.probe.abort}
-          </StopButton>
+          <StopButton onStop={() => void abort()}>{de.probe.abort}</StopButton>
         </div>
       ) : null}
 
       {result !== null ? <ProbeResultView kind={kind} result={result} /> : null}
-      {feedback !== null ? <p className="view-status">{feedback}</p> : null}
+      {feedback !== null ? <p className="note">{feedback}</p> : null}
 
       {result?.outcome === 'measured' ? (
         <TouchButton disabled={!isSettled} onClick={() => void apply()} tone="primary">
@@ -151,34 +143,49 @@ export function ProbeDialog({
       ) : null}
 
       {confirming ? (
-        <div className="probe-dialog__confirmation">
+        <div className="note" data-tone="caution">
           <h3>{de.probe.startTitle}</h3>
           <p>{de.probe.startText}</p>
-          <div className="confirm-dialog__actions">
-            <TouchButton onClick={() => setConfirming(false)}>{de.setup.cancel}</TouchButton>
+          <div className="dialog__actions">
+            <TouchButton onClick={() => setConfirming(false)}>{de.common.cancel}</TouchButton>
             <TouchButton disabled={!isSettled} onClick={() => void start()} tone="danger">
               {de.probe.startConfirm}
             </TouchButton>
           </div>
         </div>
       ) : null}
+      <div className="dialog__actions">
+        <TouchButton disabled={running} onClick={onClose}>
+          {de.dialog.close}
+        </TouchButton>
+      </div>
     </Dialog>
   );
 }
 
 function ProbePrerequisite({ text }: { text: string | null }) {
-  return text === null ? null : <p className="view-error">{text}</p>;
+  return text === null ? null : (
+    <p className="note" data-tone="danger">
+      {text}
+    </p>
+  );
 }
 
 function ProbeSignal({ status }: { status: StatusData | null }) {
-  const active = status?.io?.probe ?? false;
+  const isActive = status?.io?.probe;
   return (
-    <p
-      aria-label={`${de.probe.liveSignal}: ${active ? de.diagnostics.active : de.diagnostics.inactive}`}
-    >
-      {de.probe.liveSignal}:{' '}
-      <strong>{active ? de.diagnostics.active : de.diagnostics.inactive}</strong>
-    </p>
+    <dl className="signals">
+      <Signal
+        label={de.probe.liveSignal}
+        state={isActive === undefined ? 'unknown' : isActive ? 'notable' : 'normal'}
+      >
+        {isActive === undefined
+          ? de.common.unknown
+          : isActive
+            ? de.diagnostics.triggered
+            : de.diagnostics.free}
+      </Signal>
+    </dl>
   );
 }
 
@@ -192,9 +199,9 @@ function ProbeParametersView({ parameters }: { parameters: ProbeParameters | nul
     [de.probe.retractDistance, parameters.retract_distance_mm],
   ];
   return (
-    <section aria-label={de.probe.profileValues} className="probe-dialog__parameters">
+    <section aria-label={de.probe.profileValues}>
       <h3>{de.probe.profileValues}</h3>
-      <dl>
+      <dl className="facts">
         {values.map(([label, value]) => (
           <div key={label}>
             <dt>{label}</dt>
@@ -238,7 +245,7 @@ function ProbeSelection({
   if (kind === 'bore') return null;
   if (kind === 'tool_length') {
     return (
-      <label className="probe-dialog__field">
+      <label className="field">
         <span>{de.probe.tool}</span>
         <select
           aria-label={de.probe.tool}
@@ -256,15 +263,15 @@ function ProbeSelection({
   }
   if (kind === 'corner') {
     return (
-      <div className="probe-dialog__selection">
+      <div className="fields">
         <DirectionSelect label={de.probe.xDirection} onChange={onXDirection} value={xDirection} />
         <DirectionSelect label={de.probe.yDirection} onChange={onYDirection} value={yDirection} />
       </div>
     );
   }
   return (
-    <div className="probe-dialog__selection">
-      <label className="probe-dialog__field">
+    <div className="fields">
+      <label className="field">
         <span>{de.probe.axis}</span>
         <select
           aria-label={de.probe.axis}
@@ -293,7 +300,7 @@ function DirectionSelect({
   value: 'minus' | 'plus';
 }) {
   return (
-    <label className="probe-dialog__field">
+    <label className="field">
       <span>{label}</span>
       <select
         aria-label={label}
@@ -309,11 +316,11 @@ function DirectionSelect({
 
 function ProbeResultView({ kind, result }: { kind: ProbeDialogKind; result: ProbeResult }) {
   return (
-    <section aria-label={de.probe.result} className="probe-dialog__result">
+    <section aria-label={de.probe.result}>
       <h3>{de.probe.result}</h3>
       <p>{resultMessage(result.outcome)}</p>
       {result.outcome === 'measured' ? (
-        <dl>
+        <dl className="facts">
           {Object.entries(result.result).map(([axis, value]) => (
             <div key={axis}>
               <dt>{axis === 'length_mm' ? de.tools.length : axis.toUpperCase()}</dt>

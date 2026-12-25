@@ -1,0 +1,37 @@
+import { useState } from 'react';
+
+import { Dialog } from '../../components/dialog';
+import { TouchButton } from '../../components/touch-button';
+import { de } from '../../i18n/de';
+
+interface SaveAsDialogProps {
+  name: string;
+  onCancel: () => void;
+  onSave: (name: string) => void;
+}
+
+/** Fragt nach dem Namen, unter dem der Entwurf gespeichert wird. */
+export function SaveAsDialog({ name: initialName, onCancel, onSave }: SaveAsDialogProps) {
+  const [name, setName] = useState(initialName);
+  return (
+    <Dialog onCancel={onCancel} title={de.program.saveAs}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSave(name);
+        }}
+      >
+        <label className="field">
+          <span>{de.program.saveName}</span>
+          <input onChange={(event) => setName(event.currentTarget.value)} required value={name} />
+        </label>
+        <div className="dialog__actions">
+          <TouchButton onClick={onCancel}>{de.common.cancel}</TouchButton>
+          <TouchButton tone="primary" type="submit">
+            {de.program.save}
+          </TouchButton>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

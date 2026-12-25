@@ -11,6 +11,7 @@ import {
 import { ExecuteView } from '../src/views/execute-view';
 import { SetupView } from '../src/views/setup-view';
 import { ToolsView } from '../src/views/tools-view';
+import { useToolTable } from '../src/state/use-tool-table';
 import {
   acceptedResponse,
   everythingAllowed,
@@ -41,11 +42,15 @@ describe('functions the service declares unavailable', () => {
       <ExecuteView
         api={fakeProgramApi()}
         availability={everythingAllowed}
+        onChooseProgram={vi.fn()}
         sendCommand={sendCommand}
         status={locked}
       />,
     );
-    expect(screen.getByText(de.execute.dryRunUnavailable)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(de.execute.dryRun) }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.execute.dryRunUnavailable);
+    fireEvent.click(screen.getByRole('button', { name: de.dialog.close }));
+    expect(sendCommand).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: de.execute.start }));
     await screen.findByText(de.start.nothingFound);
@@ -61,38 +66,61 @@ describe('functions the service declares unavailable', () => {
     );
   });
 
-  it('greys out every probing cycle in the setup view and says why', () => {
-    render(
-      <SetupView
-        availability={setupAvailability}
-        sendCommand={vi.fn<CommandSender>().mockImplementation(accepted)}
-        status={locked}
-      />,
-    );
+  const setup = (status: StatusFields) => (
+    <SetupView
+      availability={setupAvailability}
+      choice={{ speed: 10, step: 0.1, setSpeed: vi.fn(), setStep: vi.fn() }}
+      sendCommand={vi.fn<CommandSender>().mockImplementation(accepted)}
+      status={status}
+    />
+  );
+  const probing = () => screen.getByRole('button', { name: new RegExp(`^${de.setup.probing}`) });
 
+  it('says why there is no probing instead of offering a cycle', () => {
+    render(setup(locked));
+    expect(probing()).toHaveTextContent(de.locked.short);
+    fireEvent.click(probing());
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.probe.unavailable);
     for (const name of [de.probe.edge, de.probe.corner, de.probe.bore]) {
-      expect(screen.getByRole('button', { name })).toBeDisabled();
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
-    expect(screen.getByText(de.probe.unavailable)).toBeInTheDocument();
-    expect(screen.queryByText(de.setup.probeHint)).not.toBeInTheDocument();
   });
 
-  it('greys out the guided length measurement but keeps the tool table usable', async () => {
-    const sendCommand = vi.fn<CommandSender>().mockImplementation(toolTable);
-    render(<ToolsView isOnline messages={[]} sendCommand={sendCommand} status={locked} />);
+  it('offers every probing cycle once the service no longer locks it', () => {
+    render(setup(loaded));
+    expect(probing()).not.toHaveTextContent(de.locked.short);
+    for (const name of [de.probe.edge, de.probe.corner, de.probe.bore]) {
+      fireEvent.click(probing());
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(screen.getByRole('dialog', { name })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: de.dialog.close }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    }
+  });
 
+  function Tools({ status }: { status: StatusFields }) {
+    const table = useToolTable(toolTable, { checksum: null, isOnline: true });
+    return <ToolsView messages={[]} sendCommand={toolTable} status={status} toolTable={table} />;
+  }
+  const measure = () =>
+    screen.getByRole('button', { name: new RegExp(`^${de.tools.measureLength}`) });
+
+  it('says why there is no guided length measurement but keeps the tool table usable', async () => {
+    render(<Tools status={locked} />);
     await screen.findByText('Schaftfräser 6 mm');
-    expect(screen.getByRole('button', { name: de.tools.measureLength })).toBeDisabled();
-    expect(screen.getByText(de.tools.measureLengthUnavailable)).toBeInTheDocument();
+    expect(measure()).toHaveTextContent(de.locked.short);
+    fireEvent.click(measure());
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.tools.measureLengthUnavailable);
+    fireEvent.click(screen.getByRole('button', { name: de.dialog.close }));
     expect(screen.getByRole('button', { name: de.tools.create })).toBeEnabled();
   });
 
-  it('offers everything again once the service no longer lists a lock', async () => {
-    render(<ToolsView isOnline messages={[]} sendCommand={toolTable} status={loaded} />);
-
+  it('offers it again once the service no longer lists a lock', async () => {
+    render(<Tools status={loaded} />);
     await screen.findByText('Schaftfräser 6 mm');
-    expect(screen.getByRole('button', { name: de.tools.measureLength })).toBeEnabled();
-    expect(screen.queryByText(de.tools.measureLengthUnavailable)).not.toBeInTheDocument();
+    expect(measure()).not.toHaveTextContent(de.locked.short);
+    fireEvent.click(measure());
+    expect(screen.getByRole('dialog', { name: de.probe.toolLength })).toBeInTheDocument();
   });
 
   it('reads the list from the contract and names the rejection reason', () => {

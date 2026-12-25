@@ -21,7 +21,7 @@ export function ControlBanner({ status, sendCommand, readOnly = false }: Control
   }
   if (link.linuxcnc === 'starting') {
     return (
-      <section className="control-banner control-banner--starting" role="status">
+      <section className="banner" data-tone="action" role="status">
         <h2>{de.control.startingTitle}</h2>
         <p>{de.control.startingHint}</p>
       </section>
@@ -34,7 +34,7 @@ export function ControlBanner({ status, sendCommand, readOnly = false }: Control
     try {
       await sendCommand('control.restart', {});
     } catch {
-      // Eine unterbrochene Verbindung zeigt schon die Statusleiste.
+      // Eine unterbrochene Verbindung zeigt schon das Zustandsfeld.
     } finally {
       setRequested(false);
     }
@@ -42,9 +42,9 @@ export function ControlBanner({ status, sendCommand, readOnly = false }: Control
 
   // SAFETY: Der Hinweis auf den Not-Aus steht immer da. Die Oberfläche weiß nicht, ob alles steht.
   return (
-    <section className="control-banner control-banner--failed" role="alert">
+    <section className="banner" data-tone="danger" role="alert">
       <h2>{de.control.failedTitle}</h2>
-      {failure === null ? null : <p className="control-banner__cause">{failure.cause}</p>}
+      {failure === null ? null : <p className="banner__cause">{failure.cause}</p>}
       <p>{de.control.failedHint[failure?.during ?? 'operation']}</p>
       {failure === null || failure.output.length === 0 ? null : (
         <details>

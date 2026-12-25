@@ -10,6 +10,16 @@ export function formatMillimetres(value: number): string {
   });
 }
 
+/**
+ * Ganze Zahl ohne Punkt nach den Tausendern.
+ *
+ * SAFETY: The positions right beside have a decimal point, as in the program. „1.800“ mm/min would
+ * look like a tiny feed there.
+ */
+export function formatWhole(value: number): string {
+  return String(Math.round(value) + 0);
+}
+
 /** Uhrzeit, davor das Datum, wenn es nicht heute war. */
 export function formatMoment(iso: string, now: Date = new Date(), withSeconds = false): string {
   const moment = new Date(iso);

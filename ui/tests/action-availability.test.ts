@@ -82,7 +82,8 @@ describe('Knöpfe und Regeln', () => {
       table('## Was tut die Maschine?').map(([activity, name]) => [activity, name]),
     );
 
-    expect(names).toEqual(de.activity);
+    const shown = activities.map((activity) => [activity, de.machine[activity].title]);
+    expect(names).toEqual(Object.fromEntries(shown));
   });
 
   it('lässt ohne bereite Steuerung nur das Anhalten zu', () => {

@@ -1,12 +1,20 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProgramApiError } from '../src/api/program-api';
 import type { StatusData } from '../src/api/protocol';
+import { mostEditableLines } from '../src/features/program/editable';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de, interpolate } from '../src/i18n/de';
-import { ProgramView } from '../src/views/program-view';
-import { acceptedResponse, everythingAllowed, fakeProgramApi, withProgram } from './fixtures';
+import { ProgramView, type ProgramDraft } from '../src/views/program-view';
+import {
+  acceptedResponse,
+  everythingAllowed,
+  fakeProgramApi,
+  rejectedResponse,
+  withProgram,
+} from './fixtures';
 
 let api: ReturnType<typeof fakeProgramApi>;
 /** Was auf der Maschine gespeichert ist. */
@@ -37,16 +45,26 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function view(status: StatusData) {
+let sendCommand: ReturnType<typeof vi.fn<CommandSender>>;
+beforeEach(() => {
+  sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('command'));
+});
+
+/** Die Ansicht mit ihrem Entwurf, den die App verwahrt. */
+function View({ status }: { status: StatusData }) {
+  const [draft, setDraft] = useState<ProgramDraft | null>(null);
   return (
     <ProgramView
       api={api}
       availability={everythingAllowed}
-      sendCommand={vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('command'))}
+      draft={draft}
+      onDraft={setDraft}
+      sendCommand={sendCommand}
       status={status}
     />
   );
 }
+const view = (status: StatusData) => <View status={status} />;
 
 async function edit(text: string) {
   fireEvent.click(await screen.findByRole('button', { name: de.program.edit }));
@@ -59,7 +77,7 @@ const press = (name: string) => fireEvent.click(screen.getByRole('button', { nam
 
 /** Text der hervorgehobenen Zeile. */
 function activeLine(): string | null {
-  return document.querySelector('.program-source__line--active')?.textContent ?? null;
+  return document.querySelector('[aria-current] code')?.textContent ?? null;
 }
 
 describe('ProgramView', () => {
@@ -91,14 +109,54 @@ describe('ProgramView', () => {
     fireEvent.click(await screen.findByRole('button', { name: de.program.edit }));
     fireEvent.click(screen.getByRole('button', { name: de.program.check }));
 
-    expect(await screen.findByText(/^Fehler in Zeile 2: .*Unbekannter G-Code/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Fehler in Zeile 2: Unbekannter G-Code.',
+    );
     expect(api.checkDraft).toHaveBeenCalledWith('part.ngc', 'G21\nG999\nM2');
     fireEvent.click(screen.getByRole('button', { name: de.program.check }));
     expect(await screen.findByText(de.program.checkValid)).toBeInTheDocument();
 
+    // Geändert ist nichts, also fragt es auch nicht.
     fireEvent.click(screen.getByRole('button', { name: de.program.discard }));
     expect(screen.getByRole('button', { name: de.program.edit })).toBeInTheDocument();
     expect(api.upload).not.toHaveBeenCalled();
+  });
+
+  it('verwirft Änderungen erst nach einer Rückfrage', async () => {
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    press(de.program.discard);
+    expect(screen.getByRole('dialog', { name: de.program.discardTitle })).toHaveTextContent(
+      'part.ngc',
+    );
+    press(de.common.cancel);
+    expect(screen.getByRole('textbox', { name: de.program.code })).toHaveValue('G21\nM2');
+    press(de.program.discard);
+    press(de.program.discardConfirm);
+    expect(screen.queryByRole('textbox', { name: de.program.code })).not.toBeInTheDocument();
+    expect(api.upload).not.toHaveBeenCalled();
+  });
+
+  it('lässt ein zu großes Programm nicht bearbeiten und sagt, warum', async () => {
+    stored.set('part.ngc', 'G1 X1\n'.repeat(mostEditableLines + 1));
+    render(view(withProgram()));
+    fireEvent.click(await screen.findByRole('button', { name: de.program.edit }));
+    expect(screen.queryByRole('textbox', { name: de.program.code })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent('20000 Zeilen');
+    press(de.dialog.close);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('lädt das gewählte Programm in die Maschine und löscht es erst nach einer Rückfrage', async () => {
+    render(view(withProgram()));
+    fireEvent.click(await screen.findByRole('button', { name: 'other.ngc' }));
+    press(de.program.load);
+    expect(sendCommand).toHaveBeenLastCalledWith('program.load', { name: 'other.ngc' });
+    press(de.program.delete);
+    expect(api.remove).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveTextContent('other.ngc');
+    press(de.program.deleteConfirm);
+    await waitFor(() => expect(api.remove).toHaveBeenCalledExactlyOnceWith('other.ngc'));
   });
 
   it('hebt die laufende Zeile nur hervor, wo sie auch steht', async () => {
@@ -154,7 +212,7 @@ describe('ProgramView', () => {
       await screen.findByText(interpolate(de.program.changedMeanwhile, { name: 'part.ngc' })),
     ).toBeInTheDocument();
     expect(api.upload).not.toHaveBeenCalled();
-    press(de.setup.cancel);
+    press(de.common.cancel);
     expect(screen.getByRole('textbox', { name: de.program.code })).toHaveValue('G21\nM2');
 
     press(de.program.save);
@@ -167,18 +225,24 @@ describe('ProgramView', () => {
   it('ersetzt unter einem anderen Namen nichts ohne Rückfrage', async () => {
     render(view(withProgram()));
     await edit('G21\nM2');
-    const name = screen.getByRole('textbox', { name: de.program.saveName });
+    const saveAs = (name: string) => {
+      press(de.program.saveAs);
+      const dialog = within(screen.getByRole('dialog', { name: de.program.saveAs }));
+      const field = dialog.getByRole('textbox', { name: de.program.saveName });
+      // Vorgeschlagen ist der alte Name.
+      expect(field).toHaveValue('part.ngc');
+      fireEvent.change(field, { target: { value: name } });
+      fireEvent.click(dialog.getByRole('button', { name: de.program.save }));
+    };
 
-    fireEvent.change(name, { target: { value: 'other.ngc' } });
-    press(de.program.saveAs);
+    saveAs('other.ngc');
     expect(
       await screen.findByText(interpolate(de.program.nameTaken, { name: 'other.ngc' })),
     ).toBeInTheDocument();
     expect(api.upload).not.toHaveBeenCalled();
-    press(de.setup.cancel);
+    press(de.common.cancel);
 
-    fireEvent.change(name, { target: { value: 'new.ngc' } });
-    press(de.program.saveAs);
+    saveAs('new.ngc');
     await waitFor(() => expect(stored.get('new.ngc')).toBe('G21\nM2'));
   });
 
@@ -188,7 +252,7 @@ describe('ProgramView', () => {
     await edit('G21\nM2');
 
     expect(screen.getByRole('button', { name: 'other.ngc' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: de.program.load })).toBeDisabled();
+    expect(screen.getByRole('button', { name: new RegExp(de.program.load) })).toBeDisabled();
     expect(screen.getByText(de.program.finishEditing)).toBeInTheDocument();
     // Auch nicht, wenn inzwischen ein anderes Gerät eines lädt.
     rendered.rerender(view(withProgram({ name: 'other.ngc', checksum: 'b' })));
@@ -215,19 +279,28 @@ describe('ProgramView', () => {
 describe('MDI', () => {
   const panel = () => screen.getByRole('region', { name: de.program.mdi });
 
-  it('zeigt, was für die nächste Zeile gilt, und warnt vor Zoll und relativen Wegen', () => {
+  it('SAFETY: warnt vor Zoll und relativen Wegen', () => {
     const { rerender } = render(view(withProgram({}, { active_gcodes: ['G0', 'G21', 'G90'] })));
-    expect(panel()).toHaveTextContent('G0 G21 G90');
     expect(panel()).not.toHaveTextContent(de.program.inches);
     expect(panel()).not.toHaveTextContent(de.program.relative);
 
     rerender(view(withProgram({}, { active_gcodes: ['G0', 'G20', 'G91'] })));
     expect(panel()).toHaveTextContent(de.program.inches);
     expect(panel()).toHaveTextContent(de.program.relative);
+  });
 
-    const { active_gcodes, ...unreadable } = withProgram();
-    expect(active_gcodes).toBeDefined();
-    rerender(view(unreadable));
-    expect(panel()).toHaveTextContent(`${de.program.modes}: ${de.common.unknown}`);
+  it('führt eine Zeile aus, und erst eine angenommene verschwindet aus dem Feld', async () => {
+    sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'busy'));
+    render(view(withProgram()));
+    const line = () => screen.getByRole('textbox', { name: de.program.mdiLabel });
+    const execute = () => screen.getByRole('button', { name: de.program.mdiExecute });
+    expect(execute()).toBeDisabled();
+    fireEvent.change(line(), { target: { value: ' G0 X1 ' } });
+    fireEvent.click(execute());
+    expect(sendCommand).toHaveBeenLastCalledWith('mdi.execute', { line: 'G0 X1' });
+    await waitFor(() => expect(sendCommand).toHaveBeenCalledTimes(1));
+    expect(line()).toHaveValue(' G0 X1 ');
+    fireEvent.click(execute());
+    await waitFor(() => expect(line()).toHaveValue(''));
   });
 });

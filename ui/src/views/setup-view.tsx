@@ -1,191 +1,148 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 
 import { axes, wcsValues, type Axis, type StatusData } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
-import { ProbeDialog, type ProbeDialogKind } from '../components/probe-dialog';
-import { StopButton } from '../components/stop-button';
+import { LockedDialog } from '../components/locked-dialog';
+import { Pane } from '../components/pane';
+import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
-import { de, interpolate } from '../i18n/de';
-import { isFunctionUnavailable, type SetupActionAvailability } from '../state/action-availability';
-import type { Message } from '../state/machine-store';
-import { KeyJog } from '../features/setup/key-jog';
+import { HomingDialog } from '../features/setup/homing-dialog';
+import type { HomingTarget } from '../features/setup/homing-steps';
+import { jogSpeeds, jogSteps, jogVelocity, stepText } from '../features/setup/jog-choices';
+import { JogPad } from '../features/setup/jog-pad';
+import { ProbeChoice } from '../features/setup/probe-choice';
 import {
+  useContinuousJog,
   type CommandSender,
   type JogDirection,
-  type JogPointerHandlers,
-  useContinuousJog,
 } from '../features/setup/use-continuous-jog';
+import type { JogChoice } from '../features/setup/use-jog-choice';
+import { useKeyJog } from '../features/setup/use-key-jog';
+import { de, interpolate } from '../i18n/de';
+import { formatWhole } from '../i18n/format';
+import { isFunctionUnavailable, type SetupActionAvailability } from '../state/action-availability';
+import type { Message } from '../state/machine-store';
 
 interface SetupViewProps {
   availability: SetupActionAvailability;
+  choice: JogChoice;
   messages?: readonly Message[];
   sendCommand: CommandSender;
   status: StatusData | null;
 }
 
-type JogStep = 0.01 | 0.1 | 1;
-
-const jogSteps: readonly JogStep[] = [0.01, 0.1, 1];
-const jogStepLabels: Record<JogStep, string> = {
-  0.01: de.setup.step001,
-  0.1: de.setup.step01,
-  1: de.setup.step1,
-};
-const jogVelocityMmMin = 500;
-
-/** Bedienoberfläche für Referenzfahrt, Joggen und WCS-Nullpunkte. */
-export function SetupView({ availability, messages = [], sendCommand, status }: SetupViewProps) {
-  const [step, setStep] = useState<JogStep>(0.1);
+/** Einschalten, referenzieren, verfahren und Nullpunkte setzen. */
+export function SetupView({
+  availability,
+  choice: { setSpeed, setStep, speed, step },
+  messages = [],
+  sendCommand,
+  status,
+}: SetupViewProps) {
+  const [isHoming, setHoming] = useState(false);
   const [axisToZero, setAxisToZero] = useState<Axis | null>(null);
-  const [probeKind, setProbeKind] = useState<Exclude<ProbeDialogKind, 'tool_length'> | null>(null);
-  const { isActive, pointerHandlers, start, stop } = useContinuousJog(sendCommand);
+  const [probing, setProbing] = useState<'locked' | 'open' | null>(null);
+  const jog = useContinuousJog(sendCommand);
 
-  const sendWithoutWaiting = useCallback(
-    (action: Parameters<CommandSender>[0], params: Parameters<CommandSender>[1]) => {
-      void sendCommand(action, params).catch(() => undefined);
-    },
+  const send = useCallback<(...command: Parameters<CommandSender>) => void>(
+    (action, params) => void sendCommand(action, params).catch(() => undefined),
     [sendCommand],
   );
-
-  const increment = useCallback(
+  const velocity = useCallback(
+    (axis: Axis) => jogVelocity(status?.axes, axis, speed),
+    [speed, status?.axes],
+  );
+  const makeStep = useCallback(
     (axis: Axis, direction: JogDirection) => {
-      sendWithoutWaiting('jog.increment', {
-        axis,
-        direction,
-        distance_mm: step,
-        velocity_mm_min: jogVelocityMmMin,
-      });
+      const velocity_mm_min = velocity(axis);
+      if (step === null || velocity_mm_min === null) return;
+      send('jog.increment', { axis, direction, distance_mm: step, velocity_mm_min });
     },
-    [sendWithoutWaiting, step],
+    [send, step, velocity],
   );
-
-  const probeLocked = isFunctionUnavailable(status, 'probe');
-  const probeDisabled = status === null || probeLocked;
-  const activeWcs = status?.active_wcs ?? '';
-  const zeroDialogText = useMemo(
-    () =>
-      axisToZero === null
-        ? ''
-        : interpolate(de.setup.zeroConfirmationText, {
-            axis: de.axis[axisToZero],
-            wcs: activeWcs === '' ? de.common.unknown : activeWcs.toUpperCase(),
-          }),
-    [activeWcs, axisToZero],
+  const { start } = jog;
+  const pressKey = useCallback(
+    (axis: Axis, direction: JogDirection) => {
+      const velocity_mm_min = velocity(axis);
+      if (step !== null) makeStep(axis, direction);
+      else if (velocity_mm_min !== null) start(axis, direction, velocity_mm_min);
+    },
+    [makeStep, start, step, velocity],
   );
-
-  const confirmZero = () => {
-    if (axisToZero === null) {
-      return;
-    }
-    sendWithoutWaiting('wcs.zero_axis', { axis: axisToZero });
-    setAxisToZero(null);
+  const canMove = step === null ? availability.jog : availability.step;
+  const keyJog = useKeyJog({
+    canMove,
+    isReady: status !== null,
+    onPress: pressKey,
+    onRelease: jog.stop,
+  });
+  const activeWcs = status?.active_wcs;
+  const home = (target: HomingTarget) => {
+    setHoming(false);
+    send('axis.home', { axis: target });
   };
 
   return (
     <section aria-label={de.setup.title} className="setup-view">
-      <div className="section-heading">
-        <h1>{de.setup.title}</h1>
-        <div className="power-controls">
-          <TouchButton
-            disabled={!availability.enable}
-            onClick={() => sendWithoutWaiting('machine.enable', {})}
-            tone="primary"
-          >
-            {de.setup.enable}
-          </TouchButton>
-          <StopButton
-            disabled={!availability.disable}
-            onStop={() => sendWithoutWaiting('machine.disable', {})}
-          >
-            {de.setup.disable}
-          </StopButton>
-        </div>
-      </div>
-
-      {/* Hier oben ist beim Fahren mit Tasten auch die Position im Blick. */}
-      <KeyJog
-        canJog={availability.jog}
-        canStep={availability.step}
-        isReady={status !== null}
-        onStart={(axis, direction) => start(axis, direction, jogVelocityMmMin)}
-        onStep={increment}
-        onStop={stop}
-      />
-
-      <section aria-label={de.setup.homing} className="setup-card">
-        <h2>{de.setup.homing}</h2>
-        {availability.home && !availability.step && status?.homed ? (
-          <p>{de.setup.homeFirst}</p>
-        ) : null}
-        <div className="button-grid button-grid--four">
-          <TouchButton
-            disabled={!availability.home}
-            onClick={() => sendWithoutWaiting('axis.home', { axis: 'all' })}
-          >
-            {de.setup.homeAll}
-          </TouchButton>
-          {axes.map((axis) => (
-            <TouchButton
-              disabled={!availability.home}
-              key={axis}
-              onClick={() => sendWithoutWaiting('axis.home', { axis })}
-            >
-              {interpolate(de.setup.homeAxis, { axis: de.axis[axis] })}
-            </TouchButton>
-          ))}
-        </div>
-      </section>
-
-      <section aria-label={de.setup.incrementalJog} className="setup-card">
-        <h2>{de.setup.incrementalJog}</h2>
-        <fieldset className="step-selector">
-          <legend>{de.setup.step}</legend>
-          {jogSteps.map((jogStep) => (
-            <TouchButton
-              aria-pressed={step === jogStep}
-              className="step-selector__button"
-              key={jogStep}
-              onClick={() => setStep(jogStep)}
-            >
-              {jogStepLabels[jogStep]}
-            </TouchButton>
-          ))}
-        </fieldset>
-        <JogButtonGrid disabled={!availability.step} onJog={increment} />
-      </section>
-
-      <section aria-label={de.setup.continuousJog} className="setup-card">
-        <h2>{de.setup.continuousJog}</h2>
-        <p>{de.setup.continuousHint}</p>
-        <JogButtonGrid
-          disabledForAxis={(axis) => !availability.jog && !isActive(axis)}
-          onPointerJog={(axis, direction) => pointerHandlers(axis, direction, jogVelocityMmMin)}
+      <Pane className="jog" title={de.setup.jogging}>
+        <JogPad
+          canMove={() => canMove}
+          jog={jog}
+          onStep={makeStep}
+          step={step}
+          velocity={velocity}
         />
-      </section>
-
-      <section aria-label={de.setup.wcs} className="setup-card">
-        <h2>{de.setup.wcs}</h2>
-        <label className="wcs-select">
-          <span>{de.setup.selectWcs}</span>
-          <select
-            aria-label={de.setup.selectWcs}
-            disabled={!availability.wcs}
-            onChange={(event) =>
-              sendWithoutWaiting('wcs.set_active', { wcs: event.currentTarget.value })
-            }
-            value={activeWcs}
-          >
-            <option disabled value="">
-              {de.common.unknown}
-            </option>
-            {wcsValues.map((wcs) => (
-              <option key={wcs} value={wcs}>
-                {wcs.toUpperCase()}
-              </option>
+        <div className="jog__choices">
+          <Choice className="jog__choice--square" title={de.setup.step}>
+            {jogSteps.map((value) => (
+              <TouchButton
+                aria-pressed={step === value}
+                key={String(value)}
+                onClick={() => setStep(value)}
+              >
+                {stepText(value)}
+              </TouchButton>
             ))}
-          </select>
-        </label>
-        <div className="button-grid button-grid--three">
+          </Choice>
+          <Choice title={de.setup.speed}>
+            {jogSpeeds.map((value) => (
+              <TouchButton
+                aria-pressed={speed === value}
+                key={value}
+                onClick={() => setSpeed(value)}
+              >
+                {`${value} %`}
+              </TouchButton>
+            ))}
+          </Choice>
+          <SpeedFacts velocity={velocity} />
+        </div>
+        {keyJog.isOn ? (
+          <p className="note" data-tone="action">
+            {de.setup.keyJogHint}
+          </p>
+        ) : null}
+        {availability.home && !availability.step && status?.homed ? (
+          <p className="note" data-tone="caution">
+            {de.setup.homeFirst}
+          </p>
+        ) : null}
+      </Pane>
+
+      <Pane className="origin" title={de.setup.origin}>
+        <div aria-label={de.setup.selectWcs} className="choice" role="group">
+          {wcsValues.map((wcs) => (
+            <TouchButton
+              aria-pressed={activeWcs === wcs}
+              disabled={!availability.wcs}
+              key={wcs}
+              onClick={() => send('wcs.set_active', { wcs })}
+            >
+              {wcs.toUpperCase()}
+            </TouchButton>
+          ))}
+        </div>
+        <div className="choice">
           {axes.map((axis) => (
             <TouchButton
               disabled={!availability.wcs}
@@ -196,45 +153,73 @@ export function SetupView({ availability, messages = [], sendCommand, status }: 
             </TouchButton>
           ))}
         </div>
-      </section>
+      </Pane>
 
-      <section aria-label={de.setup.probing} className="setup-card">
-        <h2>{de.setup.probing}</h2>
-        {probeLocked ? (
-          <p className="function-locked">{de.probe.unavailable}</p>
-        ) : (
-          <>
-            {status?.io?.probe_configured === false ? <p>{de.setup.probeMissing}</p> : null}
-            {status === null ? null : <p>{de.setup.probeHint}</p>}
-          </>
-        )}
-        <div className="button-grid button-grid--three">
-          <TouchButton disabled={probeDisabled} onClick={() => setProbeKind('edge')}>
-            {de.probe.edge}
-          </TouchButton>
-          <TouchButton disabled={probeDisabled} onClick={() => setProbeKind('corner')}>
-            {de.probe.corner}
-          </TouchButton>
-          <TouchButton disabled={probeDisabled} onClick={() => setProbeKind('bore')}>
-            {de.probe.bore}
-          </TouchButton>
-        </div>
-      </section>
+      <Softkeys>
+        <Softkey
+          disabled={!availability.disable}
+          onStop={() => send('machine.disable', {})}
+          shape="power"
+          slot={1}
+        >
+          {de.setup.disable}
+        </Softkey>
+        <Softkey
+          detail={isFunctionUnavailable(status, 'probe') ? de.locked.short : undefined}
+          disabled={status === null}
+          onPress={() => setProbing(isFunctionUnavailable(status, 'probe') ? 'locked' : 'open')}
+          slot={3}
+        >
+          {de.setup.probing}
+        </Softkey>
+        <Softkey
+          detail={keyJog.isOn ? de.common.on : de.common.off}
+          slot={4}
+          {...keyJog.buttonProps}
+        >
+          {de.setup.keyJog}
+        </Softkey>
+        <Softkey disabled={!availability.home} onPress={() => setHoming(true)} slot={6}>
+          {de.setup.home}
+        </Softkey>
+        <Softkey
+          disabled={!availability.enable}
+          onPress={() => send('machine.enable', {})}
+          shape="play"
+          slot={8}
+        >
+          {de.setup.enable}
+        </Softkey>
+      </Softkeys>
 
-      {axisToZero !== null ? (
-        <ConfirmDialog
-          confirmLabel={de.setup.confirm}
-          onCancel={() => setAxisToZero(null)}
-          onConfirm={confirmZero}
-          text={zeroDialogText}
-          title={de.setup.zeroConfirmationTitle}
-        />
+      {isHoming ? (
+        <HomingDialog onCancel={() => setHoming(false)} onConfirm={home} setup={status?.axes} />
       ) : null}
-      {probeKind !== null ? (
-        <ProbeDialog
-          kind={probeKind}
+      {axisToZero === null ? null : (
+        <ConfirmDialog
+          confirmLabel={de.setup.zeroConfirm}
+          onCancel={() => setAxisToZero(null)}
+          onConfirm={() => {
+            send('wcs.zero_axis', { axis: axisToZero });
+            setAxisToZero(null);
+          }}
+          text={interpolate(de.setup.zeroText, {
+            axis: de.axis[axisToZero],
+            wcs: activeWcs?.toUpperCase() ?? de.common.unknown,
+          })}
+          title={de.setup.zeroTitle}
+        />
+      )}
+      {probing === 'locked' ? (
+        <LockedDialog
+          onClose={() => setProbing(null)}
+          reason={de.probe.unavailable}
+          title={de.setup.probing}
+        />
+      ) : probing === 'open' ? (
+        <ProbeChoice
           messages={messages}
-          onClose={() => setProbeKind(null)}
+          onClose={() => setProbing(null)}
           sendCommand={sendCommand}
           status={status}
         />
@@ -243,65 +228,37 @@ export function SetupView({ availability, messages = [], sendCommand, status }: 
   );
 }
 
-interface JogButtonGridProps {
-  disabled?: boolean;
-  disabledForAxis?: (axis: Axis) => boolean;
-  onJog?: (axis: Axis, direction: JogDirection) => void;
-  onPointerJog?: (axis: Axis, direction: JogDirection) => JogPointerHandlers;
-}
-
-function JogButtonGrid({
-  disabled = false,
-  disabledForAxis,
-  onJog,
-  onPointerJog,
-}: JogButtonGridProps) {
+function Choice({ children, className = '', title }: ChoiceProps) {
   return (
-    <div className="jog-grid">
-      {axes.map((axis) => (
-        <div className="jog-grid__axis" key={axis}>
-          <span>{de.axis[axis]}</span>
-          <JogButton
-            axis={axis}
-            direction="minus"
-            disabled={disabledForAxis?.(axis) ?? disabled}
-            onJog={onJog}
-            pointerHandlers={onPointerJog?.(axis, 'minus')}
-          />
-          <JogButton
-            axis={axis}
-            direction="plus"
-            disabled={disabledForAxis?.(axis) ?? disabled}
-            onJog={onJog}
-            pointerHandlers={onPointerJog?.(axis, 'plus')}
-          />
-        </div>
-      ))}
-    </div>
+    <fieldset className={`jog__choice ${className}`}>
+      <legend>{title}</legend>
+      <div className="choice">{children}</div>
+    </fieldset>
   );
 }
 
-interface JogButtonProps {
-  axis: Axis;
-  direction: JogDirection;
-  disabled: boolean;
-  onJog?: (axis: Axis, direction: JogDirection) => void;
-  pointerHandlers?: JogPointerHandlers;
+interface ChoiceProps {
+  children: ReactNode;
+  className?: string;
+  title: string;
 }
 
-function JogButton({ axis, direction, disabled, onJog, pointerHandlers }: JogButtonProps) {
-  const text = interpolate(direction === 'plus' ? de.setup.jogPositive : de.setup.jogNegative, {
-    axis: de.axis[axis],
-  });
+/** Wie schnell das je Achse ist. Die Grenzen im Profil können verschieden sein. */
+function SpeedFacts({ velocity }: { velocity: (axis: Axis) => number | null }) {
   return (
-    <TouchButton
-      aria-label={text}
-      className={`jog-button jog-button--${direction}`}
-      disabled={disabled}
-      onClick={onJog ? () => onJog(axis, direction) : undefined}
-      {...pointerHandlers}
-    >
-      {text}
-    </TouchButton>
+    <dl className="jog__speeds">
+      {axes.map((axis) => {
+        const value = velocity(axis);
+        return (
+          <div key={axis}>
+            <dt>{de.axis[axis]}</dt>
+            <dd>{value === null ? de.common.unknown : formatWhole(value)}</dd>
+          </div>
+        );
+      })}
+      <div>
+        <dd>{de.technology.feedUnit}</dd>
+      </div>
+    </dl>
   );
 }

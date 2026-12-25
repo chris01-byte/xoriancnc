@@ -16,6 +16,8 @@ export default defineConfig({
     },
   },
   test: {
+    // Die Tests im echten Browser laufen mit Playwright.
+    include: ['tests/**/*.test.{ts,tsx}'],
     environment: 'jsdom',
     setupFiles: './tests/setup.ts',
     restoreMocks: true,

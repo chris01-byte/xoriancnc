@@ -12,6 +12,7 @@ import { commandReasonText, de, interpolate } from '../i18n/de';
 import { formatDuration, formatMillimetres, formatMoment } from '../i18n/format';
 import { useSettled } from '../state/press-guard';
 import { Dialog } from './dialog';
+import { SourceNotice } from './source-notice';
 import { TouchButton } from './touch-button';
 
 interface StartDialogProps {
@@ -35,15 +36,6 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
   const [confirmed, setConfirmed] = useState<ReadonlySet<Finding>>(new Set());
   const [starting, setStarting] = useState(false);
   const isSettled = useSettled(check?.check_id ?? null);
-
-  useEffect(() => {
-    // Nicht am Dialog selbst: Lag die Tafel „Keine Verbindung“ darüber, hat er den Fokus verloren.
-    const closeWithEscape = ({ key }: KeyboardEvent) => {
-      if (key === 'Escape' && !starting) onClose();
-    };
-    document.addEventListener('keydown', closeWithEscape);
-    return () => document.removeEventListener('keydown', closeWithEscape);
-  }, [onClose, starting]);
 
   useEffect(() => {
     let abandoned = false;
@@ -110,32 +102,32 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
   const name = check?.program ?? program?.name;
 
   return (
-    <Dialog className="start-dialog" content={attempt} label={de.start.title}>
-      <h2>{name == null ? de.start.title : interpolate(de.start.titleOf, { program: name })}</h2>
-      {endedEarly ? <p className="start-dialog__notice">{de.start.endedEarly}</p> : null}
-      {program?.loaded_at != null && program.source !== 'unchanged' ? (
-        <p className="start-dialog__notice">
-          {interpolate(program.source === 'deleted' ? de.source.deleted : de.source.changed, {
-            moment: formatMoment(program.loaded_at),
-          })}
+    <Dialog
+      className="start-dialog"
+      content={attempt}
+      onCancel={starting ? undefined : onClose}
+      title={name == null ? de.start.title : interpolate(de.start.titleOf, { program: name })}
+    >
+      {endedEarly ? (
+        <p className="note" data-tone="caution">
+          {de.start.endedEarly}
         </p>
       ) : null}
+      <SourceNotice program={program} />
       {problem !== null ? (
-        <p className="view-error" role="alert">
+        <p className="note" data-tone="danger" role="alert">
           {problem}
         </p>
       ) : check === null ? (
-        <p className="view-status" role="status">
-          {de.start.checking}
-        </p>
+        <p role="status">{de.start.checking}</p>
       ) : (
         <>
           <Findings confirmed={confirmed} findings={check.findings} onToggle={toggle} />
           <CheckFacts check={check} />
         </>
       )}
-      <div className="confirm-dialog__actions start-dialog__actions">
-        <TouchButton onClick={onClose}>{de.setup.cancel}</TouchButton>
+      <div className="dialog__actions">
+        <TouchButton onClick={onClose}>{de.common.cancel}</TouchButton>
         {problem === null ? null : (
           <TouchButton onClick={checkAgain}>{de.start.checkAgain}</TouchButton>
         )}
@@ -172,10 +164,12 @@ function Findings({
   return (
     <>
       {blocking.length + toConfirm.length > 0 ? null : (
-        <p className="start-dialog__clean">{de.start.nothingFound}</p>
+        <p className="note" data-tone="running">
+          {de.start.nothingFound}
+        </p>
       )}
       {blocking.length === 0 ? null : (
-        <section className="start-dialog__blocking" role="alert">
+        <section className="note" data-tone="danger" role="alert">
           <h3>{de.start.blocked}</h3>
           <ul>
             {blocking.map((finding, index) => (
@@ -185,7 +179,7 @@ function Findings({
         </section>
       )}
       {toConfirm.length === 0 ? null : (
-        <fieldset className="start-dialog__confirm">
+        <fieldset className="note" data-tone="caution">
           <legend>{de.start.toConfirm}</legend>
           {toConfirm.map((finding, index) => (
             <label key={index}>
@@ -200,7 +194,7 @@ function Findings({
         </fieldset>
       )}
       {notes.length === 0 ? null : (
-        <section className="start-dialog__notes">
+        <section className="note" data-tone="action">
           <h3>{de.start.notes}</h3>
           <ul>
             {notes.map((finding, index) => (
@@ -222,7 +216,7 @@ function CheckFacts({ check }: { check: ProgramCheck }) {
   return (
     <>
       {check.axes === null ? null : (
-        <table className="start-dialog__ranges">
+        <table className="ranges">
           <caption>{de.start.ranges}</caption>
           <thead>
             <tr>
@@ -245,7 +239,7 @@ function CheckFacts({ check }: { check: ProgramCheck }) {
           </tbody>
         </table>
       )}
-      <dl className="start-dialog__facts">
+      <dl className="facts">
         <div>
           <dt>{de.start.origin}</dt>
           <dd>{originText(check.origin)}</dd>

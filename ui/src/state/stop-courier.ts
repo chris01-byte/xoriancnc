@@ -51,6 +51,8 @@ interface CourierOptions {
   deliver: (action: StopAction, id: string, resent: boolean) => Promise<CommandResponse>;
   now: () => Moment;
   onNotice: (notice: StopNotice | null) => void;
+  /** Ob gerade einer unterwegs ist, zu dem es weder Antwort noch Hinweis gibt. */
+  onUnderway: (isUnderway: boolean) => void;
 }
 
 /**
@@ -117,6 +119,10 @@ export class StopCourier {
     this.show(null);
   }
 
+  private tellUnderway(): void {
+    this.options.onUnderway(this.open !== null && this.notice === null);
+  }
+
   /**
    * Merke den offenen Stopp über ein Neuladen der Seite hinweg.
    *
@@ -136,6 +142,7 @@ export class StopCourier {
     } catch {
       // Manche Browser erlauben keinen Speicher. Dann gilt er nur bis zum Neuladen.
     }
+    this.tellUnderway();
   }
 
   private restore(): void {
@@ -193,6 +200,7 @@ export class StopCourier {
     if (notice !== this.notice) {
       this.notice = notice;
       this.options.onNotice(notice);
+      this.tellUnderway();
     }
   }
 
