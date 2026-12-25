@@ -32,7 +32,8 @@ Keine Farbe steht allein: Zeichen oder Wort sagen immer dasselbe.
 
 - Fenster haben eine Titelleiste und stoßen mit 2 Pixeln Abstand aneinander. Keine runden Ecken, keine Schatten,
   keine Verläufe, kein Fenster in einem Fenster.
-- Was man drückt, ist mindestens 48 Pixel hoch und hat einen sichtbaren Fokus.
+- Was man drückt, ist mindestens 48 Pixel hoch und hat einen sichtbaren Fokus. Ein Test im Browser misst nach.
+- Gedrückt wird „Stopp" dunkler, nie grau. Grau heißt „gesperrt".
 - Farben und Maße kommen aus `tokens.css`, auch für die 3D-Vorschau. Neue Token heißen nach ihrer Aufgabe, nicht
   nach ihrer Farbe.
 - Laden, Leerstand und Fehler haben einen Platz und schieben keine Taste weg.

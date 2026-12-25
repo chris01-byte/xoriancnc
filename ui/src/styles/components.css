@@ -78,6 +78,16 @@
   font-weight: 700;
 }
 
+/* Sonst setzt der Browser sie auf den oberen Rand, halb über die Fläche hinaus. */
+.note legend {
+  float: left;
+  width: 100%;
+}
+
+.note legend + * {
+  clear: both;
+}
+
 .note li + li {
   margin-top: 4px;
 }

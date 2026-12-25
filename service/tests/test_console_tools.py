@@ -62,6 +62,23 @@ def test_a_command_from_the_console_shows_only_what_happens_meanwhile(
     assert "von vorhin" not in output.err
 
 
+def test_homing_from_the_console_can_name_the_axes_somebody_looked_at(
+    repository_root: Path,
+) -> None:
+    sender = _tool(repository_root, "send_command")
+
+    def params(*arguments: str) -> object:
+        command = sender._command_from_arguments(sender._parser().parse_args(arguments))
+        ApiSchemaValidator().validate_command_request(command)
+        return command["params"]
+
+    assert params("axis.home", "all") == {"axis": "all"}
+    assert params("axis.home", "all", "--on-switch", "x", "z") == {
+        "axis": "all",
+        "on_switch": ["x", "z"],
+    }
+
+
 def _tool(repository_root: Path, name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, repository_root / "tools" / f"{name}.py")
     assert spec is not None and spec.loader is not None

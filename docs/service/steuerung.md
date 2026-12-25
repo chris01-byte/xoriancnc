@@ -11,10 +11,11 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Störung, darunter „Steuerung ausgefallen" | Ursache steht dabei, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren, **Nullpunkte prüfen** |
 | Werte blass, im Zustandsfeld „Werte nicht aktuell" | Sie sind älter als eine halbe Sekunde | warten, meist ist es gleich vorbei |
 | Keine Verbindung zur Maschine | Seit 2 s kommt nichts Neues: Netz oder Browser stocken, oder der Service ist beendet. Nur im zweiten Fall hält die Maschine von selbst an, sonst läuft ein Programm weiter. Ein gehaltener Jog endet immer | Soll sie stehen: **Not-Aus** |
-| Stopp nicht zugestellt | Der Service hat binnen 1 s nicht gesagt, dass er ihn hat. Steht die Verbindung wieder, wird er nachgeholt, höchstens 60 s nach dem Drücken | **Not-Aus** |
+| Stopp nicht zugestellt | Der Service hat binnen 1 s nicht gesagt, dass er ihn hat. Steht die Verbindung wieder, wird er nachgeholt, höchstens 60 s nach dem Drücken. An einem Gerät im Netz erst nach der Anmeldung mit PIN | **Not-Aus** |
 | Stopp nicht bestätigt | Der Service hat ihn, meldet aber seit 5 s keinen Stillstand | **Not-Aus** |
 | Nach „Stopp" oder einem Dialog nimmt die Seite kurz nur an, was anhält | Absicht: Wer noch drückt, meinte, was eben noch dort war | loslassen, eine knappe Sekunde warten |
 | Nicht lesbar: … | Diese Angaben fehlen, alle anderen stimmen. Der Grund steht im Protokoll | Stopp und Ausschalten gehen. Fehlt die Tätigkeit, ist unbekannt, ob sich etwas bewegt |
+| Referenzschalter schon ausgelöst | Die Achse führe zuerst von ihm weg, andersherum als sonst | An der Maschine nachsehen. Steht sie nicht darauf, klemmt er oder ist falsch angeschlossen: **nicht starten** |
 
 Die Nullpunkte gehören dazu: Fällt der Strom des Rechners in dem Augenblick aus, in dem
 sie gesetzt werden, können die letzten 0,3 s fehlen, ohne Meldung. Die Rückfrage danach

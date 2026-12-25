@@ -37,13 +37,17 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 
 **Einschalten und verfahren** (Ansicht „Einrichten")
 
-- [ ] „Maschine einschalten" drücken. Links oben steht gelb „Nicht referenziert: X, Y, Z".
+- [ ] „Maschine einschalten" drücken. Links oben steht gelb „Nicht referenziert", darunter
+      „Referenzfahrt fehlt: X, Y, Z".
 - [ ] Vor der Referenzfahrt sind Programmstart und MDI gesperrt.
 - [ ] „Referenzfahrt" drücken. Eine Rückfrage nennt, welche Achse zuerst wohin fährt. „Referenzfahrt
       starten" drücken: So fahren sie auch. Danach steht „Bereit" da.
 - [ ] Noch einmal starten und sofort „Stopp" drücken: Alles steht.
 - [ ] „Dauernd" wählen und eine Taste des Kreuzes halten: Die Achse fährt. Loslassen: Sie steht sofort.
-- [ ] „1 mm" wählen und eine Taste drücken. Der Istwert ändert sich um genau 1 mm.
+- [ ] „1 mm" wählen und eine Taste drücken. Der Istwert ändert sich um genau 1 mm, in die Richtung, die
+      auf der Taste steht.
+- [ ] Neben den Griff des Reglers für den Vorschub drücken, dann quer darüberwischen: Er bleibt stehen. Den
+      Griff ziehen: Er folgt.
 - [ ] X auf etwa 30 und Y auf etwa 30 fahren, dann „X auf 0 setzen". Nach der Rückfrage zeigt X 0.
 - [ ] Aus- und wieder einschalten: Die Geschwindigkeit steht auf 10 %, und es braucht eine neue
       Referenzfahrt.
@@ -52,7 +56,8 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 
 - [ ] `nut.ngc` laden und „Start" drücken. Der Startdialog nennt Fahrbereich, Nullpunkt und Dauer.
 - [ ] „Programm starten" drücken. Zeile, Fortschritt und Bahn laufen mit bis „Fertig".
-- [ ] Noch einmal starten. „Pause" hält an, „Fortsetzen" fährt weiter.
+- [ ] Noch einmal starten. „Pause" hält an. „Fortsetzen" nur antippen: Nichts geschieht. Eine Sekunde
+      halten: Es geht weiter.
 - [ ] Noch einmal starten und „Stopp" drücken. Alles steht, danach steht „Bereit" da.
 
 **Zweites Programm mit Werkzeugwechseln**

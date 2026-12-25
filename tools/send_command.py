@@ -99,6 +99,13 @@ def _parser() -> argparse.ArgumentParser:
 
     axis_home = _action_parser(subparsers, "axis.home")
     axis_home.add_argument("axis", choices=("x", "y", "z", "all"))
+    axis_home.add_argument(
+        "--on-switch",
+        nargs="+",
+        choices=("x", "y", "z"),
+        default=[],
+        help="Achsen, die nach Augenschein auf ihrem ausgelösten Referenzschalter stehen",
+    )
 
     # Kein jog.start: Ein gehaltener Jog braucht eine Verbindung, die ihn erneuert.
     jog_increment = _action_parser(subparsers, "jog.increment")
@@ -136,6 +143,8 @@ def _command_from_arguments(arguments: argparse.Namespace) -> dict[str, object]:
         params = {}
     elif action == "axis.home":
         params = {"axis": arguments.axis}
+        if arguments.on_switch:
+            params["on_switch"] = arguments.on_switch
     elif action == "jog.increment":
         params = {
             "axis": arguments.axis,

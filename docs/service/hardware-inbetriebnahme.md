@@ -26,7 +26,13 @@
    Hand am Hardware-Not-Aus. Bei unerwarteter Richtung sofort stoppen.
 3. Richtung für X, Y und Z einzeln bestätigen. Die konfigurierte Begrenzung
    darf erst nach beobachtetem Endschalter-Signal vorsichtig angefahren werden.
-4. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
+4. **Vor jeder ersten Referenzfahrt** in der Diagnose nachsehen: Jeder Referenzschalter
+   muss „frei" melden, solange die Achse nicht darauf steht, und „ausgelöst", wenn jemand
+   ihn drückt. Meldet er es umgekehrt, ist er falsch angeschlossen oder als falsche Art
+   (Öffner, Schließer) eingetragen. Die Achse führe dann andersherum los und bis zum
+   doppelten Verfahrweg, denn LinuxCNC achtet dabei auf keine Grenze. Die Oberfläche fragt
+   in diesem Fall nach: Nie bestätigen, ohne an der Maschine nachzusehen.
+5. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
    kompletten Referenzfahrt. Erst dann normale Geschwindigkeits- und
    Beschleunigungswerte verwenden.
 
@@ -67,8 +73,8 @@ Hand am Not-Aus, jede Achse einzeln:
 7. An einem Gerät im Netz ein langes Programm starten und dessen Funk ausschalten. Nach 2 s muss
    „Keine Verbindung zur Maschine" alles unter der Kopfzeile decken. „Stopp" oben rechts drücken: Es
    muss „Stopp nicht zugestellt" erscheinen, und das Programm läuft weiter. „Stopp" muss dabei ganz
-   frei bleiben, auch am Telefon. Funk binnen 60 s wieder einschalten: Alle Achsen müssen dann
-   anhalten. Danach dasselbe ohne „Stopp": Ist die Anzeige wieder weg, darf die Seite 2 s lang nur
+   frei bleiben, auch am Telefon. Funk binnen 60 s wieder einschalten und, wenn verlangt, die PIN
+   eingeben: Alle Achsen müssen dann anhalten. Wer länger braucht, muss neu drücken. Danach dasselbe ohne „Stopp": Ist die Anzeige wieder weg, darf die Seite 2 s lang nur
    annehmen, was anhält.
 8. **Bremsweg messen**, je Achse und mit steigendem Tempo: aus dem Eilgang einer einzelnen Zeile
    (`G53 G0 …`), aus einem einzelnen Bogen und im Programm „Stopp" drücken. Der Weg ist zwei- bis
@@ -83,14 +89,23 @@ Hand am Not-Aus, jede Achse einzeln:
     sofort anhalten. Dasselbe mit „Maschine ausschalten".
 11. „Mit Tasten fahren" ausgeschaltet lassen und alle Pfeil- und Bildtasten drücken, auch während
     ein Regler oder ein Textfeld den Fokus hat. Es darf sich nichts bewegen.
-    Dann einschalten, die Seite rollen oder einen Regler berühren und dieselben Tasten drücken:
+    Dann einschalten, die Seite rollen oder den Griff eines Reglers berühren und dieselben Tasten drücken:
     Auch dann darf sich nichts bewegen. Zuletzt neu einschalten und mit jeder der sechs Tasten
     kurz fahren, Z zuerst weit weg vom Tisch. Die Richtung muss stimmen.
 12. „Dauernd" wählen, mit einem Finger eine Achse fahren und dabei mit der Maus auf „1 mm" klicken. Der
     Klick darf nichts ändern, und die Achse muss beim Loslassen stehen.
 13. Esc drücken, während ein Programm läuft, auch aus einem Textfeld heraus. Alles muss anhalten.
 14. Referenzfahrt: Die Rückfrage muss genau die Reihenfolge und Richtung nennen, in der die Achsen dann
-    fahren. Vorher prüfen, dass der Weg frei ist.
+    fahren. Vorher prüfen, dass der Weg frei ist. Danach die Achse von Hand auf ihren Schalter
+    schieben (Maschine aus) und noch einmal beginnen: Die Rückfrage muss jetzt sagen, dass sie zuerst
+    andersherum fährt, und darf erst nach dem Haken starten.
+15. Am Touchscreen quer über die Regler für Vorschub und Spindel wischen und neben ihren Griff tippen. Kein
+    Wert darf sich ändern. Dann den Griff ziehen: Er muss folgen.
+16. Ein Programm anhalten und „Fortsetzen" nur antippen. Es darf nichts geschehen. Erst nach einer
+    Sekunde Halten läuft es weiter.
+17. Die Spindel mit hoher Drehzahl laufen lassen und „Stopp" drücken. Oben links muss „Spindel läuft noch
+    aus" stehen, bis sie wirklich steht, und nach „Maschine ausschalten" die Warnung, dass sie noch dreht.
+    Ohne Umrichter am Modbus steht stattdessen „Spindel aus oder im Auslauf" da.
 
 ## Startprüfung und Programmlauf
 

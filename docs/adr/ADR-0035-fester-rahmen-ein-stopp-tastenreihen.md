@@ -46,12 +46,18 @@ unterwegs ist, und niemand muss suchen.
 SAFETY: Ein Druck auf diese Fläche hält an, was der Browser auch als getroffen meldet. Hält jemand in
 der Bahnvorschau eine Maustaste, schickt er jede weitere sonst dorthin.
 
-SAFETY: Nach einem Druck auf „Stopp" nimmt die Seite 0,7 s lang nur noch an, was anhält. Wer in der
-Aufregung weiterdrückt und danebentrifft, löst nichts aus. Der Platz direkt darunter hält ebenfalls
-an oder ist leer.
+SAFETY: Nach einem Druck auf „Stopp" nimmt die Seite 0,7 s lang nur noch an, was anhält, mit Finger, Maus
+und Tastatur. Wer in der Aufregung weiterdrückt und danebentrifft, löst nichts aus. Nach Esc traf sonst die
+nächste Taste den Knopf, der gerade den Fokus hatte. Weiterschreiben darf man, ausführen nicht.
+
+SAFETY: Direkt unter „Stopp" liegt nur, was ebenfalls anhält, oder nichts. Bis 900 Pixel Breite rollt der
+Inhalt darunter hindurch. Dort trennt ihn ein Streifen von 16 Pixeln, der nichts bewirkt, am Telefon die
+Meldungszeile.
 
 Bis die Maschine den Stopp ausgeführt hat, steht auf dem Knopf „Hält an". Kommt er nicht an, sagt
-das ein Hinweis unter der Kopfzeile, über allem anderen (ADR-0034).
+das ein Hinweis unter der Kopfzeile, über allem anderen (ADR-0034). SAFETY: Er liegt neben der Tastenreihe,
+nicht auf ihr, denn „Maschine ausschalten" und „Pause" helfen jetzt vielleicht noch. Sein „Gelesen" liegt nie
+unter „Stopp": Wer dort weiterdrückt, soll die Warnung nicht ungelesen schließen.
 
 Nur wer nichts anhalten darf, sieht statt des Knopfs, warum: ein Beobachter und jemand, der sich erst
 anmelden muss. Ein „Stopp", das nichts bewirkt, wäre schlimmer als keines.
@@ -72,7 +78,7 @@ Die erste zutreffende Zeile gilt. Alles steht im Status des Service, die Oberfl�
 |---|---|---|
 | Anmeldung verlangt | Anmeldung nötig | neutral |
 | Werte älter als 2 s | Keine Verbindung | rot, gestreift |
-| `activity` nicht lesbar | Nicht lesbar | rot |
+| `activity` oder `link` nicht lesbar | Nicht lesbar | rot |
 | `failed` | Störung | rot |
 | `estop` | Not-Aus | rot |
 | `starting` | Steuerung startet | neutral |
@@ -83,18 +89,29 @@ Die erste zutreffende Zeile gilt. Alles steht im Status des Service, die Oberfl�
 | `program_paused` | Pause | gelb |
 | `program` | Programm läuft | grün |
 | `moving` | Vorgang läuft | grün |
+| `idle`, `homed` nicht lesbar | Nicht lesbar | gelb |
 | `idle`, nicht alle Achsen referenziert | Nicht referenziert | gelb |
 | `idle` | Bereit | neutral |
 
 Die Farben bedeuten, was sie an Maschinen nach IEC 60204-1 bedeuten: Rot Gefahr oder Störung, Gelb
 ungewöhnlich, Grün in Betrieb, Blau „der Bediener muss etwas tun", alles andere neutral. Zeichen und
 Wort sagen dasselbe, damit niemand auf die Farbe angewiesen ist. Die zweite Zeile sagt, was zu tun
-ist.
+ist, was sich bewegt oder was gerade nicht zu lesen ist.
+
+SAFETY: „Spindel steht" heißt es nur, wenn der Umrichter es misst. Ausgeschaltet läuft sie noch aus, aus
+24000 U/min mehrere Sekunden lang. Solange sie dreht, steht das auch bei „Maschine aus" und „Not-Aus" da.
+Ohne Messwert heißt es „Spindel aus oder im Auslauf".
+
+SAFETY: Was sich nicht lesen lässt, meldet nur diese Zeile und nicht mehr ein Balken über der Ansicht. Der
+schob am Telefon alle Tasten nach unten. Verschwand er von selbst, lag „Z minus", wo eben noch „Z plus" war.
+Ausführlich steht es in der Diagnose. Neutral bleibt das Feld dann nicht, es wird gelb. Was fährt, behält
+seine Farbe.
 
 ### Tastenreihen
 
 Was sich in einer Ansicht tun lässt, liegt rechts am Rand auf acht festen Plätzen. Eine Taste wechselt
-ihren Platz nie, auch nicht, wenn sie gerade nicht geht.
+ihren Platz nie, auch nicht, wenn sie gerade nicht geht. Eine Ausnahme: Wer in „Programm" einen Text
+bearbeitet, bekommt dafür eigene Tasten. Keine davon bewegt etwas.
 
 SAFETY: Oben hält an, unten setzt in Gang. Direkt unter „Stopp" liegt „Pause", „Maschine
 ausschalten" oder nichts, „Start" und „Maschine einschalten" ganz unten, so weit weg wie möglich.
@@ -102,7 +119,17 @@ ausschalten" oder nichts, „Start" und „Maschine einschalten" ganz unten, so 
 ### Bewegungen brauchen eine Absicht
 
 - **Referenzfahrt:** Eine Rückfrage nennt Reihenfolge und Richtung aus dem Profil, etwa „1. Z nach
-  oben, 2. X und Y nach minus" (B-43).
+  oben, 2. X und Y nach minus" (B-43). SAFETY: Von einem Schalter, der schon ausgelöst ist, fährt LinuxCNC
+  zuerst weg, also andersherum und bis zum doppelten Verfahrweg. Klemmt er oder ist er falsch angeschlossen,
+  hält die Achse erst ihr Anschlag auf. Die Rückfrage nennt dann den wirklichen Weg und verlangt, dass jemand
+  nachgesehen hat. Der Service lehnt die Fahrt sonst ab (`confirmation_required`).
+- **Fortsetzen:** Die Taste ist eine Sekunde zu halten. Danach laufen Achsen und Spindel sofort weiter, und
+  eine Rückfrage davor gibt es nicht.
+- **Regler für Vorschub, Spindel und Eilgang:** SAFETY: Sie folgen nur, wenn jemand den Griff zur Seite zieht.
+  Der Regler des Browsers springt dorthin, wo man ihn berührt. Ein Wischen über die Seite oder ein Druck
+  knapp neben „Stopp" stellte Vorschub oder Spindel auf 190 %.
+- **MDI:** Solange eine Zeile unterwegs ist, geht keine zweite hinaus, und eine gehaltene Eingabetaste wirkt
+  einmal. SAFETY: Auf einer langsamen Leitung fuhr `G91 G0 X10` sonst mehrmals.
 - **Joggen:** Es gibt ein Tastenkreuz statt zwei. Auf jeder Taste steht, was sie tut: ein Schritt oder
   dauernd. Die Geschwindigkeit ist wählbar, 10, 50 oder 100 % der Grenze aus dem Profil, je Achse.
   Nach jedem Einschalten steht sie wieder auf 10 % (B-45). SAFETY: Solange eine Achse „Dauernd" fährt,
@@ -116,6 +143,11 @@ sie nur, auch wenn er „Stopp" galt. Alles, was zur Wahl steht, hat eine eigene
 Dateiauswahl beim Hochladen: Das Fenster gehört dem Betriebssystem, und solange es offen ist, erreicht kein
 Druck die Seite. Der Kiosk braucht dafür einen anderen Weg (LP-15).
 
+SAFETY: Dasselbe gilt für Menüs und Blasen des Browsers. Das Menü der rechten Maustaste öffnet sich nirgends,
+auch nicht in Textfeldern. Die PIN steht in einem gewöhnlichen Textfeld mit verdeckten Zeichen, sonst böte der
+Browser an, sie zu speichern, in einer Blase genau auf „Stopp". Eine Ausnahme bleibt: „Protokoll speichern"
+in der Diagnose zeigt die Blase für Downloads. Der nächste Druck schließt sie nur (LP-15).
+
 ### Tasten
 
 Kürzel gibt es für „Stopp" (Esc) und für die Ansichten (F1 bis F6), nicht für Bewegungen und
@@ -126,7 +158,8 @@ eigens eingeschaltet werden (ADR-0034). Die Tasten tun dann dasselbe wie das Tas
 ### Meldungen
 
 Die Meldungszeile zeigt die neueste Warnung oder Störung, bis jemand sie gelesen hat, sonst die neueste
-Meldung. Ein abgelehntes Kommando steht dort zuerst. Ein Druck darauf öffnet die ganze Liste.
+Meldung. Ein abgelehntes Kommando steht dort mit seiner Uhrzeit, bis etwas Wichtiges danach kommt: Eine
+Störung bliebe sonst unsichtbar. Ein Druck darauf öffnet die ganze Liste.
 
 ### Große Programme
 
@@ -143,8 +176,9 @@ rückt alles unter der Kopfzeile untereinander und rollt. „Stopp" bleibt oben 
 ### Geprüft wird im echten Browser
 
 `ui/browser-tests/` prüft mit Playwright, was jsdom nicht kann: dass „Stopp" in jeder Ansicht, in jedem
-Zustand, neben jedem Dialog und auf jeder Bildschirmgröße ganz zu sehen und zu treffen ist, und dass die
-wichtigsten Abläufe am echten LinuxCNC gehen. Playwright ist nur ein Werkzeug zum Testen (Apache-2.0)
+Zustand, neben jedem Dialog und auf jeder Bildschirmgröße ganz zu sehen und zu treffen ist, was Wischen,
+Verfehlen und gehaltene Tasten bewirken, und dass die wichtigsten Abläufe am echten LinuxCNC gehen. Was der
+Browser außerhalb der Seite zeichnet, etwa Menüs und Blasen, sieht kein solcher Test. Playwright ist nur ein Werkzeug zum Testen (Apache-2.0)
 und liegt in einem eigenen Paket, damit der Maschinenrechner es nicht mitinstalliert.
 
 ## Verworfen

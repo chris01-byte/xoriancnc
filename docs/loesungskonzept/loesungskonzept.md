@@ -716,7 +716,7 @@ ausgeschalteter Steuerung, damit er den Treiber nicht stört. Nicht erprobt.
 ### L. Bedienoberfläche
 
 **Behebt** B-17, B-39, B-40, B-43, B-44, B-51, B-65 · **Pakete** LP-7, LP-14 ·
-**Nachweis** Entwurfsbilder, noch nicht umgesetzt
+**Nachweis** umgesetzt bis auf B-39 und B-40, `ui/browser-tests/`
 
 ![Entwurf: Zustandsfeld, Stopp, Meldungen und Navigation bleiben immer sichtbar](bilder/bildschirm-entwurf.jpg)
 
@@ -1094,6 +1094,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-4 | umgesetzt am 24.12.2026 | P11 und P15 sind Integrationstests und bestehen. Ein Start mit veralteter Prüfung wird abgelehnt, der Fortschritt einer zwölffachen Schleife steigt gleichmäßig. B-44 kam aus LP-7 dazu, die Sperre für gefährlichen G-Code aus LP-8. Dabei und bei drei unabhängigen Gegenprüfungen fielen 23 weitere Fehler auf, die auch auf `main` stecken (B-71 bis B-93). Drei Runden mit je zwei Nachprüfern fanden in den Korrekturen noch Lücken und vier neue Fahrfehler, eine eigene Zufallsreihe einen weiteren. Alle Funde sind behoben oder unten einem Paket zugeordnet. Die Sperre für gefährlichen G-Code (B-73) hat nur eigene Tests, kein Unabhängiger hat sie angesehen |
 | LP-5 | umgesetzt am 25.12.2026 | Im Browser am LinuxCNC-Simulator nachgestellt: Netz weg im Jog, hängender und abgeschossener Service, jedes Statusfeld einzeln unlesbar, Werkzeugwechsel mit 28 Meldungen und neu geladener Seite. Zwei unabhängige Gegenprüfungen fanden 25 Mängel, darunter drei gefährliche: Ein gehaltener Jog fuhr an einer trägen Leitung bis 1,9 s weiter (B-97), ein Druck auf „Stopp“ traf nach dem Verschwinden der Tafel den Knopf darunter, ein Doppelklick bestätigte zwei Werkzeugwechsel (B-96). Nebenbei fiel auf, dass die Stopp-Leiter aus LP-3 eine schwere Maschine mitten im Bremsen ausschaltete (B-94). Drei Nachprüfer fanden in den Korrekturen noch 40 Mängel, im letzten Durchgang sieben und davon keinen gefährlichen. Danach fand ein Skript, das zufällig drückt, noch einen: Blitzte die Tafel nur kurz auf, startete ein später Finger einen Jog. Die gefährlichsten der Nachprüfer: Im LAN gaben zwei Geräte ihren Kommandos dieselben Kennungen, und ein nachgeholter Stopp galt als erledigt. Verschwand nach der Tafel auch der Hinweis, schaltete der nächste Druck die Maschine wieder ein. Drei weitere stecken auch auf `main` (B-99 bis B-101). Alles ist behoben oder unten einem Paket zugeordnet |
 | LP-6 | umgesetzt am 25.12.2026 | P05 ist ein Integrationstest und besteht, ebenso Meilenstein 5. Bestätigt wird durch Halten mit einem einzelnen Finger, geprüft im Browser am LinuxCNC-Simulator auf acht Bildschirmgrößen, mit Maus, Fingern, Handballen, hängender Seite und langsamer Leitung. Zwei unabhängige Gegenprüfungen fanden drei gefährliche Fehler: Nach einem abgebrochenen Wechsel fuhr das nächste Programm mit dem falschen Werkzeug (B-104), Z fuhr nach `G40` schräg in die fertige Kontur (B-105), und ein Druck auf „Programm stoppen“ ging verloren, wenn der Dialog gerade verschwand (B-106). Die Nachprüfung fand in den Korrekturen wieder drei gefährliche: Das „Stopp“, das danach noch wirkte, war unsichtbar und brach Programme ab, unter einem offenen Dialog wirkte es nicht, und wer einfach weiter hielt, bestätigte auch den nächsten Wechsel. Beim eigenen Nachmessen fiel noch auf, dass ein Finger beim Loslassen drückte, was inzwischen darunterlag. Der letzte Durchgang fand noch einen: Stand `G49` im selben Satz wie `G40`, hielt die neue Prüfung das Werkzeug für herausgefahren und sagte nichts. Seitdem schweigt sie nie, sie unterscheidet nur noch zwischen Frage und Hinweis. In 1622 ausgewürfelten Programmen blieb von 1947 schrägen Fahrten im Material, deren Satz weder X noch Y nennt, keine ungenannt, 35 kamen nur als Hinweis. Ein unabhängiger Prüfer fand danach nichts Gefährliches mehr. Alles ist behoben oder unten einem Paket zugeordnet |
+| LP-7 | umgesetzt am 25.12.2026 | Der Bildschirm ist neu aufgeteilt und gestaltet (ADR-0035, ADR-0036). „Stopp“ ist auf acht Bildschirmgrößen in jeder Ansicht, jedem Zustand und neben jedem Dialog ganz zu sehen und zu treffen, gemessen im echten Browser. Die Fallen a und c aus dem Prüfbericht lösen nichts mehr aus, 1 MiB G-Code steht in unter einer Sekunde da. Neu sind Tests im Browser, auch am echten LinuxCNC, und eine Liste absichtlicher Fehler für die Oberfläche. Zwei unabhängige Gegenprüfungen fanden 32 Mängel, die gefährlichsten: Ein Wischen über den Regler stellte den Vorschub auf 190 % (B-109). Eine Achse auf ihrem Referenzschalter fuhr andersherum los als angekündigt (B-107). „Spindel aus“ stand da, während sie noch auslief. Zum „Fortsetzen“ genügte ein Antippen. Neun gefährliche Fehler, die ein Prüfer selbst einbaute, bemerkte kein Test. Alles ist behoben oder unten einem Paket zugeordnet |
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
@@ -1322,12 +1323,19 @@ Hinweise aus LP-7 für die nächsten Pakete:
   (`npm run test:faults`), den echten Browser mit nachgestelltem Service und den echten Browser am
   LinuxCNC-Simulator. Was sich drücken lässt, gehört in den Browser, denn jsdom ordnet nichts an und
   kennt weder Finger noch `inert`.
+- **Was der Browser außerhalb der Seite zeichnet, sieht kein Test:** Menüs, Blasen für Passwörter und
+  Downloads, Listen. Geprüft hat sie ein Agent mit einem echten Fenster und einer echten Maus. Alles davon
+  schluckt den nächsten Druck, auch einen auf „Stopp".
 - LP-8: Das Repository ist öffentlich und nennt im Prüfbericht jede offene Lücke. B-19, B-35 und
   B-37 sind damit bekannt, bevor sie geschlossen sind.
+- LP-9: Von einem ausgelösten Referenzschalter fährt LinuxCNC zuerst weg, bis zum doppelten Verfahrweg und
+  ohne auf Grenzen zu achten (B-107). Heute fragt die Oberfläche nach, und der Service besteht darauf. Der
+  Maschinenprozess soll die Fahrt zusätzlich abbrechen, wenn der Schalter nach wenigen Millimetern noch
+  ausgelöst ist. Mit Öffnern (E3) sieht ein abgerissener Draht genauso aus.
 - LP-11 und LP-12: „Antasten", „Länge messen" und „Probelauf" haben schon ihren Platz in der
   Tastenreihe. Ein Druck sagt heute, warum es sie noch nicht gibt.
 - LP-15: Der Kiosk braucht einen Bildschirm ab 1280 × 800 und soll Vergrößern und Zurückwischen im
-  Browser abschalten. Die Dateiauswahl beim Hochladen verdeckt „Stopp", dort braucht es einen anderen
+  Browser abschalten, ebenso die Blase für Downloads. Die Dateiauswahl beim Hochladen verdeckt „Stopp", dort braucht es einen anderen
   Weg, etwa eine eigene Liste der Dateien auf dem USB-Stick. `diagnostics.simulated_io` im Profil liest niemand, zwei Lockfiles gibt es noch
   immer, und ob aiohttp (Apache-2.0) neben LinuxCNC (nur GPL 2) weitergegeben werden darf, ist offen
   (`docs/lizenzen.md`).
@@ -1721,6 +1729,10 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-104 | S2 | Nach einem abgebrochenen Werkzeugwechsel fährt das nächste Programm mit dem falschen Werkzeug, und niemand fragt | G | LP-6 | `test_tool_change.py` | behoben |
 | B-105 | **S1** | Nach `G40` ohne Weg fährt Z vor dem Werkzeugwechsel schräg nach oben, in die fertige Kontur | E | LP-6 | `test_tool_change.py`, `test_checked_path.py` | behoben (Start erst nach Rückfrage) |
 | B-106 | **S1** | Ein Druck auf „Programm stoppen“ geht verloren, wenn der Dialog im selben Augenblick verschwindet | L | LP-6 | `connection.test.tsx` | behoben |
+| B-107 | **S1** | Steht eine Achse auf ihrem Referenzschalter oder klemmt er, fährt die Referenzfahrt andersherum los, bis zum doppelten Verfahrweg | K | LP-7 | `test_commands.py`, `setup-view.test.tsx` | behoben (Start erst nach Rückfrage), der Weg selbst mit LP-9 |
+| B-108 | S2 | Eine Lücke in der Reihenfolge der Referenzfahrt lässt Achsen aus, ohne Meldung | K | LP-7 | `test_profile.py` | behoben |
+| B-109 | **S1** | Wischen oder Antippen stellt Vorschub und Spindel auf bis zu 200 % | L | LP-7 | `override-slider.test.tsx`, `frame-hands.spec.ts` | behoben |
+| B-110 | S2 | Eine gehaltene Eingabetaste führt eine MDI-Zeile mehrmals aus | L | LP-7 | `mdi-history.test.tsx`, `frame-hands.spec.ts` | behoben |
 
 B-66 bis B-106 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-6 auf, B-67 bis
 B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige

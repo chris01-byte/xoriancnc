@@ -99,7 +99,7 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `machine.disable` | Alles abbrechen, bremsen, ausschalten, auch wenn eine Achse nicht zum Stehen kommt | Die Maschine ist aus |
 | `program.stop`, `probe.abort` | Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025) | Alle Achsen stehen, nichts steht mehr aus |
 | `jog.stop` | Stopp-Leiter ab Stufe 1 | Die Achse bremst, das wird überwacht |
-| `axis.home` | Referenzfahrt in der Reihenfolge des Profils | Sie hat begonnen |
+| `axis.home` | Referenzfahrt in der Reihenfolge des Profils. Ist der Referenzschalter einer Achse schon ausgelöst, nur mit ihrem Namen in `on_switch`, sonst `confirmation_required` | Sie hat begonnen |
 | `jog.start` | Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft | Die Achse fährt |
 | `jog.renew` | Frist verlängern, startet nie eine Bewegung | Der Jog läuft noch |
 | `jog.increment` | Ein Schritt. Ob er ganz gefahren wurde, wird geprüft | Er hat begonnen |

@@ -214,6 +214,11 @@ async function expectDialogFits(page: Page, { height, width }: Screen): Promise<
   expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
   expect(box.y + box.height).toBeLessThanOrEqual(height);
   expect(box.x + box.width).toBeLessThanOrEqual(width);
+  // Wo der Platz reicht, bleiben auch die Istwerte frei.
+  if (width > 900) {
+    const positions = (await page.locator('.positions').boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(positions.x + positions.width);
+  }
   const keys = dialog.locator('.dialog__actions button, .tool-change__confirm button');
   expect(await keys.count()).toBeGreaterThan(0);
   for (const key of await keys.all()) {
@@ -222,7 +227,7 @@ async function expectDialogFits(page: Page, { height, width }: Screen): Promise<
   }
 }
 
-/** Nichts ist breiter als der Bildschirm, und nirgends ist ein Text abgeschnitten. */
+/** Nichts ist breiter als der Bildschirm, kein Text ist abgeschnitten, und jede Taste trifft ein Finger. */
 async function expectNothingSticksOut(page: Page): Promise<void> {
   const problems = await page.evaluate(() => {
     const found: string[] = [];
@@ -240,6 +245,12 @@ async function expectNothingSticksOut(page: Page): Promise<void> {
       if (!isListed && element.scrollWidth > element.clientWidth + 1) {
         found.push(`Abgeschnitten: ${name}`);
       }
+    }
+    for (const key of document.querySelectorAll<HTMLElement>('button, summary, label.check')) {
+      const { height, width } = key.getBoundingClientRect();
+      if (width === 0) continue;
+      if (height < 47.5)
+        found.push(`Nur ${height.toFixed(0)} hoch: ${key.textContent.slice(0, 40)}`);
     }
     return found;
   });

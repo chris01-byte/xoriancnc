@@ -136,7 +136,8 @@ Dienststart fort. Jede neue Verbindung bekommt die letzten 50 noch einmal, die �
 Dieselbe `event_id` ist dasselbe Ereignis. Eine Lücke in den Nummern heißt: Dazwischen fehlen
 welche, sie stehen im Protokoll. `sender` unterscheidet, was der Service sagt und was LinuxCNC
 meldet. Häufige Meldungen von LinuxCNC übersetzt der Service, dann steht der englische Wortlaut in
-`original`. Die UI zeigt beide, denn suchen lässt sich nur nach dem Wortlaut.
+`original`. Die UI zeigt beide, denn suchen lässt sich nur nach dem Wortlaut. Eine Ablehnung und eine
+gescheiterte Vorschau haben nur einen Text. Dort steht er in Klammern dahinter.
 
 **Offene Bestätigungen** stehen im Statusfeld `pending`, bis jemand bestätigt oder die Maschine
 nicht mehr wartet. Bisher gibt es nur den Werkzeugwechsel.
@@ -144,6 +145,16 @@ nicht mehr wartet. Bisher gibt es nur den Werkzeugwechsel.
 **Achsen.** `axes` nennt je Achse Verfahrweg, Höchstgeschwindigkeit und die Referenzfahrt aus dem
 aktiven Profil. Die UI rechnet daraus die Jog-Geschwindigkeit in mm/min aus und sagt vor einer
 Referenzfahrt, welche Achse wann wohin fährt. Verbindlich prüft weiter der Service.
+
+SAFETY: Steht eine Achse laut `io.limits` schon auf ihrem ausgelösten Referenzschalter, fährt LinuxCNC
+zuerst von ihm weg, gegen die Richtung aus `axes` und bis zum doppelten Verfahrweg. `axis.home` lehnt
+der Service dann mit `confirmation_required` ab, bis `on_switch` jede dieser Achsen nennt. Das heißt:
+Jemand hat nachgesehen, und sie steht wirklich dort. Sind die Schalter nicht lesbar, fährt nichts.
+
+**Spindel und Werkzeug.** `spindle.at_rest` sagt gemessen, ob die Spindel steht. Ohne frischen Messwert
+ist es `null`, denn `direction: "stopped"` heißt nur, dass sie ausgeschaltet ist. `tool.doubtful_number`
+nennt nach einem abgebrochenen Wechsel das Werkzeug, das vielleicht schon steckt, 0 für keines. Sonst
+ist es `null`.
 
 **Warteschlange.** Jede Verbindung hat ihre eigene. Vom Status schickt der Service nur den
 neuesten, Antworten und Ereignisse der Reihe nach. Liegen 200 davon, trennt er die

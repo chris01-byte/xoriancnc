@@ -33,8 +33,8 @@ Umgeschaltet wird am Bildschirm, jedes Gerät merkt sich seine Wahl.
 
 **Alles an einer Stelle.** Farben, Abstände und Schriftgrößen stehen in `ui/src/styles/tokens.css`, nach
 ihrer Aufgabe benannt, für beide Schemata. Auch die 3D-Vorschau liest sie dort. Ein Test rechnet für jede
-Kombination von Schrift und Grund den Kontrast nach: mindestens 4,5 zu 1, für Istwerte und Zustandsfeld
-mindestens 7 zu 1 oder große Schrift.
+Kombination von Schrift und Grund den Kontrast nach: mindestens 4,5 zu 1. Istwerte und das Wort im
+Zustandsfeld sind dazu groß geschrieben, damit man sie aus einigen Metern liest.
 
 ## Verworfen
 
