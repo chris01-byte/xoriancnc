@@ -320,6 +320,16 @@ export const connectionFaults: readonly FaultyFile[] = [
         ' && status?.active_wcs !== undefined',
         '',
       ],
+      [
+        '„Maschine einschalten“ sieht drückbar aus, obwohl sie an ist',
+        " && status?.machine_state !== 'on'",
+        '',
+      ],
+      [
+        'Im Not-Aus lässt sich nicht einschalten',
+        "status?.machine_state !== 'on'",
+        "status?.machine_state === 'off'",
+      ],
     ],
   },
   {

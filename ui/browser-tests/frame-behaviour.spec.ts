@@ -54,7 +54,11 @@ test.describe('Stopp', () => {
   });
 
   test('SAFETY: Danach setzt ein Druck daneben kurz nichts in Gang', async ({ page }) => {
-    const service = await FakeService.open(page, { ...baseStatus, activity: 'off' });
+    const service = await FakeService.open(page, {
+      ...baseStatus,
+      activity: 'off',
+      machine_state: 'off',
+    });
     await stopButton(page).click();
     await expect.poll(() => actions(service)).toEqual(['program.stop']);
     const enable = await middle(button(page, 'Maschine einschalten'));

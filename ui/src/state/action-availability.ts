@@ -129,7 +129,8 @@ export function getSetupActionAvailability(state: MachineStoreState): SetupActio
   const status = onlineStatus(state);
   return {
     connected: readyStatus(status) !== null,
-    enable: isAllowed(status, 'machine.enable'),
+    // Ist sie schon an, bewirkt es nichts. Neben „Maschine ausschalten“ sah es aus, als ginge beides.
+    enable: isAllowed(status, 'machine.enable') && status?.machine_state !== 'on',
     // SAFETY: Immer, auch ohne Verbindung. Dann sagt die Oberfläche, dass nichts ankam.
     disable: true,
     home: isAllowed(status, 'axis.home'),

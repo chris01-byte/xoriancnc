@@ -86,6 +86,19 @@ describe('Knöpfe und Regeln', () => {
     expect(names).toEqual(Object.fromEntries(shown));
   });
 
+  it('bietet das Einschalten nur an, solange die Maschine nicht an ist', () => {
+    const isOffered = (status: StatusData) =>
+      getSetupActionAvailability(storeState({ status })).enable;
+    expect(isOffered(baseStatus)).toBe(false);
+    for (const power of ['off', 'estop'] as const) {
+      expect(isOffered({ ...baseStatus, activity: power, machine_state: power })).toBe(true);
+    }
+    // Weiß es niemand, schadet ein Druck auch nicht.
+    const unreadable: StatusData = { ...baseStatus };
+    delete unreadable.machine_state;
+    expect(isOffered(unreadable)).toBe(true);
+  });
+
   it('lässt ohne bereite Steuerung nur das Anhalten zu', () => {
     const state = storeState({
       status: { ...baseStatus, link: { ...baseStatus.link, linuxcnc: 'failed' } },

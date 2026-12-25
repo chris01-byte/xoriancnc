@@ -59,10 +59,10 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 | `tool_change.confirm` | `tool_change` | nein | nein |
 | `tool.table.update` | `idle`, `off`, `estop` | nein | nein |
 
-`machine.enable` hat bei eingeschalteter Maschine keine Wirkung. `jog.start` gilt bei
-`jogging` nur für weitere Achsen derselben Verbindung. Solange ein Vorgang offen ist, etwa
-das Einschalten, folgt auf alles andere `busy`, ausgenommen Anhalten, `override.set`,
-`jog.renew` und `tool_change.confirm`.
+`machine.enable` hat bei eingeschalteter Maschine keine Wirkung, die Oberfläche bietet es dann
+nicht an. `jog.start` gilt bei `jogging` nur für weitere Achsen derselben Verbindung. Solange ein
+Vorgang offen ist, etwa das Einschalten, folgt auf alles andere `busy`, ausgenommen Anhalten,
+`override.set`, `jog.renew` und `tool_change.confirm`.
 
 Vier Fälle beantwortet der Service allein: `tool.table.get` immer, `program.check` nach
 der Tabelle, `control.restart` nur bei `failed` (sonst `busy` oder `wrong_mode`), und die

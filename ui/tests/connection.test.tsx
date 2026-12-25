@@ -63,9 +63,9 @@ describe('Alter der Werte', () => {
     service.open();
     await pass(2200);
 
-    const enable = screen.getByRole('button', { name: de.setup.enable, hidden: true });
-    expect(enable.closest('[inert]')).not.toBeNull();
-    expect(enable).toBeDisabled();
+    const home = screen.getByRole('button', { name: de.setup.home, hidden: true });
+    expect(home.closest('[inert]')).not.toBeNull();
+    expect(home).toBeDisabled();
     // Auch für Vorlesehilfen liegt sie über allem anderen.
     expect(lost()).toHaveAttribute('aria-modal', 'true');
     expect(lost()).toHaveAccessibleDescription(/Not-Aus/);
@@ -401,7 +401,7 @@ describe('Mit der Tastatur', () => {
 
   it('SAFETY: sonst nimmt ein Dialog ihn der Seite, damit keine Taste etwas dahinter auslöst', () => {
     service.open();
-    act(() => button(de.setup.enable).focus());
+    act(() => button(de.setup.home).focus());
     const { activity, pending, program } = toolChangeStatus;
     service.receive(statusDelta(1, { activity, pending, program }));
     const dialog = screen.getByRole('dialog', { name: de.toolChange.title });
