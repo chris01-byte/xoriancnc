@@ -61,7 +61,9 @@ Der Status zeigt die Kette im Feld `release`. Es ist reine Anzeige.
   deshalb im Speicher (`/dev/shm`), der Service sichert jede Änderung binnen 0,3 s auf die
   Platte (`core/parameter_file.py`), mit den Nullpunkten, die gelten (ADR-0025).
 - Beim Abschalten endet die Schrittausgabe ohne Rampe. Deshalb bremst die erste
-  Stufe vorher. Nach einem Auslösen trotzdem neu referenzieren.
+  Stufe vorher, 0,15 s lang. Bei 300 mm/s² reicht das auf einer Geraden bis 2700 mm/min,
+  auf Bögen und an einer schweren Maschine nicht (ADR-0025). Dann enden die Achsen aus dem
+  Rest ihrer Geschwindigkeit. Nach einem Auslösen immer neu referenzieren.
 - **Die Referenzfahrt hat keine erste Stufe**, LinuxCNC bietet dafür keinen Eingang.
   Sie endet nach 0,3 s aus voller Fahrt. Wer sie danach wiederholt, bekommt die
   richtige Lage trotzdem.

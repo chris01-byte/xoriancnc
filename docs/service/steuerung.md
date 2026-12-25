@@ -46,6 +46,9 @@ beendet (`KillMode=process`). Ein `systemctl kill` ohne `--kill-whom=main` töte
 dagegen auch den Echtzeitteil. Dann bremst niemand mehr, und die Ausgänge bleiben
 stehen, bis die Karte selbst abschaltet.
 
+Geregelt heißt: Die Maschine bekommt so lange Zeit, wie sie wirklich bremst. Eine schwere
+braucht dafür Sekunden (siehe „Anhalten"), der Service wartet beim Beenden bis zu 15 s darauf.
+
 Stockt der Rechner nur kurz, löst sie ebenfalls aus. Die Steuerung läuft dann
 weiter, meldet „Das Lebenszeichen blieb … s aus", und die Maschine muss neu
 eingeschaltet und referenziert werden.

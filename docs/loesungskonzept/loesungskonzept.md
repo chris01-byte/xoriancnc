@@ -1258,6 +1258,9 @@ Hinweise aus LP-5 für die nächsten Pakete:
   jedes Mal eine Viertelsekunde auf, danach versucht er es 1 s lang nicht wieder. Im
   Maschinenprozess entfällt das.
 - LP-9: Ist ein Eingang nicht lesbar, fehlt `io` ganz, statt „nicht betätigt" zu melden.
+- LP-9: Die Freigabekette lässt den Achsen 0,15 s zum Bremsen, für jede Maschine gleich. Eine
+  schwere steht dann noch lange nicht (B-94). Das Profil braucht dafür einen eigenen Wert,
+  abgewogen gegen den Weg, den sie ohne Aufsicht noch fährt.
 
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
 keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
