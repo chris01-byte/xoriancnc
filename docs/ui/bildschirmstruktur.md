@@ -17,23 +17,24 @@ Bedienparadigma: Hybrid — Touch und Maus/Tastatur gleichwertig (ADR-0004).
   Arbeitsablauf von links nach rechts).
 - Not-Aus-Zustand wird nur gespiegelt, nie aus der UI ausgelöst.
 
-Nach „Stopp" auf einer Tafel, in einem Dialog oder im Hinweis folgt die **Tafel „Stopp gedrückt"**:
-„Stopp" liegt darauf an derselben Stelle, dazu steht, was die Maschine tut. „Zurück zur Bedienung"
-schließt sie.
+Nach „Stopp" auf einer Tafel, in einem Dialog oder im Hinweis folgt die **Tafel „Stopp gedrückt"**
+mit dem, was die Maschine tut. „Zurück zur Bedienung" unten rechts schließt sie. Auf jeder Tafel
+liegt „Stopp" genau in der Mitte des Bildschirms.
 
 Drei Anzeigen erscheinen nur, wenn etwas nicht stimmt (ADR-0034):
 
 - **Tafel „Keine Verbindung zur Maschine":** deckt die ganze Seite, sobald die Werte 2 s alt
   sind. Darauf steht kein einziger alter Wert, nur „Stopp".
 - **„Stopp nicht zugestellt", „nicht bestätigt", „nicht ausgeführt":** oben über allem, auch
-  über der Tafel und der Anmeldung. Verdeckt der Hinweis „Stopp" auf der Seite, hat er selbst einen.
+  über der Tafel und der Anmeldung. Weil der Hinweis „Stopp" auf der Seite verdecken kann, hat er
+  selbst einen, immer oben rechts.
 - **„Nicht lesbar":** am unteren Rand, nennt die fehlenden Angaben. An ihrer Stelle steht „—".
 
 ## Hauptansichten
 
-1. **Einrichten** — Jogging (Schrittweiten 0,01/0,1/1 mm + kontinuierlich),
-   Referenzfahrt, Nullpunkte setzen pro Achse und WCS (G54–G59),
-   Antast-Dialoge (Kante, Ecke, Bohrung).
+1. **Einrichten** — Jogging (Schrittweiten 0,01/0,1/1 mm + kontinuierlich,
+   mit Tasten nur nach dem Einschalten), Referenzfahrt, Nullpunkte setzen pro
+   Achse und WCS (G54–G59), Antast-Dialoge (Kante, Ecke, Bohrung).
 2. **Ausführen** — große 3D-Bahnvorschau (Three.js, Geometrie vom Service,
    ADR-0006) mit gefahrenem/aktivem/verbleibendem Weg, Fortschritt,
    aktueller Zeile, Restzeitschätzung, Start/Pause/Stopp, Einzelsatz. „Start"

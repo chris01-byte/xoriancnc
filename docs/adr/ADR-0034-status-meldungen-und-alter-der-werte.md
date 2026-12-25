@@ -105,11 +105,17 @@ Drücken, auch mit der Tastatur: Wer erschrickt, hält den Knopf fest, und ein K
 beim Loslassen. Liegt noch ein anderer Finger auf dem Bildschirm, etwa auf der Jog-Taste, meldet
 der Browser gar keinen Klick. Ist dieser Finger verrutscht und verschiebt die Seite, meldet er
 für jeden weiteren nur noch die Berührung (`touchstart`). „Stopp" hört deshalb auf alles davon,
-und ein Druck zählt trotzdem nur einmal (im Versuch bestätigt).
+auch auf jede Maustaste, und ein Druck zählt trotzdem nur einmal (im Versuch bestätigt).
 
-SAFETY: Nichts verdeckt „Stopp" oder schiebt ihn aus dem Bild. Die Seite lässt sich nicht mit
-zwei Fingern vergrößern, das Menü der rechten Maustaste öffnet sich nur in Textfeldern, und der
-Hinweis „Stopp nicht zugestellt" bringt einen eigenen Knopf mit.
+SAFETY: Nichts verdeckt „Stopp" oder schiebt ihn aus dem Bild. Die Seite lässt sich weder mit
+zwei Fingern noch mit dem Touchpad vergrößern, das Menü der rechten Maustaste öffnet sich nur in
+Textfeldern, und der Hinweis „Stopp nicht zugestellt" bringt einen eigenen Knopf mit. Der liegt
+fest in der Ecke, was auch im Hinweis steht.
+
+SAFETY: Der Fokus der Tastatur folgt dem „Stopp". Erscheint eine Tafel, bekommt ihn deren Knopf,
+denn die Seite darunter verliert ihn. Nur wer gerade einen Text tippt, behält keinen, sonst
+stoppte das nächste Leerzeichen. Auch wer mit dem Finger ausschaltet, nimmt den Fokus mit. Sonst
+schaltete die nächste Taste wieder ein.
 
 Der Service bestätigt ihn sofort beim Empfang (`command.received`). Die eigentliche Antwort
 kommt erst im Stillstand, und das kann Sekunden dauern. Bleibt die Bestätigung 1 s aus, steht
@@ -118,6 +124,8 @@ groß „Stopp nicht zugestellt, Not-Aus benutzen". Kommt nach ihr 5 s lang kein
 
 Sobald die Verbindung wieder steht, schickt die Oberfläche ihn noch einmal, höchstens 60 s nach
 dem Drücken. Danach könnte er eine Arbeit abbrechen, die inzwischen jemand anders begonnen hat.
+Das gilt auch, wenn jemand die Seite inzwischen neu lädt. Verlangt der Service eine Anmeldung,
+geht sie bis dahin nur als „Bedienen", denn ein Beobachter kann nicht anhalten.
 Ging nur die Antwort verloren, erkennt der Service ihn an derselben Kennung mit `resent` und
 hält nicht noch einmal an.
 
@@ -134,13 +142,15 @@ fortsetzen" bestätigte auch den nächsten Wechsel, ungelesen.
 
 SAFETY: Danach nimmt die Seite 0,7 s lang nur noch an, was anhält: „Stopp", „Ausschalten" und
 „Pause". Wer dort weiterdrückt, wo die Tafel oder der Dialog lag, verlängert das, und die Seite
-sagt es ihm. Alle Knöpfe, die etwas bestätigen, gelten erst, wenn ihr Inhalt ebenso lange zu
-lesen war. Ein Dialog hält fest, was ihn trifft, auch solange seine Knöpfe noch nicht gehen.
+sagt es ihm. Verschwindet mehreres nacheinander, zählen alle Stellen, bis es ruhig war. Alle
+Knöpfe, die etwas bestätigen, gelten erst, wenn ihr Inhalt ebenso lange zu lesen war. Ein Dialog
+hält fest, was ihn trifft, auch solange seine Knöpfe noch nicht gehen.
 
 SAFETY: Wer langsamer drückt, etwa einmal je Sekunde, käme damit noch durch. Nach „Stopp" auf
-einer Tafel, in einem Dialog oder im Hinweis erscheint deshalb eine Tafel, auf der „Stopp" an
-derselben Stelle liegt. Sie zeigt, was die Maschine tut, und bleibt, bis jemand „Zurück zur
-Bedienung" drückt. Dieser Knopf liegt in der Ecke, weit weg von jedem „Stopp".
+einer Tafel, in einem Dialog oder im Hinweis erscheint deshalb eine Tafel mit einem eigenen
+„Stopp". Sie zeigt, was die Maschine tut, und bleibt, bis jemand „Zurück zur Bedienung" drückt.
+Auf jeder Tafel liegt „Stopp" genau in der Mitte des Bildschirms, wie lang der Text auch ist, und
+„Zurück" in der Ecke. So gerät beides nie unter denselben Finger.
 
 ### Tasten bewegen nichts nebenbei
 
@@ -148,9 +158,10 @@ Dieselben Pfeil- und Bildtasten fahren Achsen und bedienen Listen, Regler und di
 Versuch wählte der erste Druck auf „Pfeil ab" ein anderes Koordinatensystem, die Liste verlor
 dabei den Fokus, und der zweite fuhr Y. Bei einem Regler genügten 0,1 s ohne Netz.
 
-SAFETY: Das Fahren mit Tasten muss jemand einschalten, und es gilt nur, solange dieser Schalter
-den Fokus hat. Bedient jemand etwas anderes, öffnet sich ein Dialog oder kommt eine Minute lang
-keine Taste, ist es wieder aus.
+SAFETY: Das Fahren mit Tasten muss jemand einschalten. Es gilt nur, solange der Schalter den Fokus
+hat und zu sehen ist. Der Fokus allein genügt nicht: Weder ein Finger auf einem Regler noch das
+Mausrad nehmen ihn weg. Deshalb schaltet jede Berührung daneben und jedes Rollen es ab, ebenso
+eine Minute ohne Taste. Mit Strg, Alt oder der Befehlstaste gehören die Tasten dem Browser.
 
 ### Umrichterwerte werden geprüft
 

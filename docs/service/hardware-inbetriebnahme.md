@@ -80,6 +80,9 @@ Hand am Not-Aus, jede Achse einzeln:
     sofort anhalten. Dasselbe mit „Maschine ausschalten".
 11. „Mit Tasten fahren" ausgeschaltet lassen und alle Pfeil- und Bildtasten drücken, auch während
     die Liste der Koordinatensysteme oder ein Regler den Fokus hat. Es darf sich nichts bewegen.
+    Dann einschalten, die Seite rollen oder einen Regler berühren und dieselben Tasten drücken:
+    Auch dann darf sich nichts bewegen. Zuletzt neu einschalten und mit jeder der sechs Tasten
+    kurz fahren, Z zuerst weit weg vom Tisch. Die Richtung muss stimmen.
 
 ## Startprüfung und Programmlauf
 

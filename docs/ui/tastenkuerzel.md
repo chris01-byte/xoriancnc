@@ -4,10 +4,13 @@ Die Kürzel gibt es nur in der Ansicht **Einrichten**, und sie sind zuerst ausge
 verwenden dieselben Kommando-Pfade wie die sichtbaren Jog-Bedienelemente und sind keine
 Alternative zur Service-seitigen Zulässigkeitsprüfung.
 
-SAFETY: **„Mit Tasten fahren"** unter „Kontinuierliches Joggen" schaltet sie ein. Sie gelten nur,
-solange dieser Schalter den Fokus hat. Sobald jemand etwas anderes bedient, ein Dialog oder eine
-Tafel erscheint, das Fenster wechselt oder eine Minute lang keine Taste kommt, sind sie wieder aus.
-Sonst führe eine Achse, während man mit denselben Tasten eine Liste oder einen Regler bedient.
+SAFETY: **„Mit Tasten fahren"** oben in der Ansicht schaltet sie ein. Dort ist beim Fahren auch die
+Position im Blick. Sie gelten nur, solange dieser Schalter den Fokus hat und zu sehen ist. Sobald
+jemand etwas anderes berührt oder rollt, ein Dialog oder eine Tafel erscheint, das Fenster
+wechselt oder eine Minute lang keine Taste kommt, sind sie wieder aus. Sonst führe eine Achse,
+während man mit denselben Tasten eine Liste oder einen Regler bedient oder die Seite rollt.
+
+Mit Strg, Alt oder der Befehlstaste gehören die Tasten dem Browser und bewegen nichts.
 
 | Taste | Achse und Richtung ohne Umschalt | Mit Umschalt |
 |---|---|---|
@@ -31,7 +34,8 @@ gehaltenen kontinuierlichen Jog sofort.
 ## Stopp
 
 Hat „Stopp", „Maschine ausschalten" oder „Pause" den Fokus, wirken Eingabe- und Leertaste schon
-beim Drücken, nicht erst beim Loslassen.
+beim Drücken, nicht erst beim Loslassen. Erscheint die Tafel „Keine Verbindung" oder „Stopp
+gedrückt", hat dort „Stopp" den Fokus, außer jemand tippt gerade einen Text.
 
 ## Werkzeugwechsel
 
