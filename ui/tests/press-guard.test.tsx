@@ -1,17 +1,28 @@
-import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AccessDialog } from '../src/components/access-dialog';
+import { AfterStop } from '../src/components/after-stop';
 import { ConfirmDialog } from '../src/components/confirm-dialog';
 import { ConnectionLost } from '../src/components/connection-lost';
+import { ProbeDialog } from '../src/components/probe-dialog';
 import { StartDialog } from '../src/components/start-dialog';
+import { StopButton } from '../src/components/stop-button';
 import { StopNoticeBar } from '../src/components/stop-notice';
 import { ToolChangeDialog } from '../src/components/tool-change-dialog';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
-import { pressGuard } from '../src/state/press-guard';
+import { pressGuard, useSettled } from '../src/state/press-guard';
 import type { StopNotice } from '../src/state/stop-courier';
-import { acceptedResponse, pendingToolChange } from './fixtures';
+import { acceptedResponse, baseStatus, pendingToolChange } from './fixtures';
 
 let count = 0;
 beforeEach(() => {
@@ -28,19 +39,31 @@ afterEach(() => {
 });
 
 const pass = (milliseconds: number) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
-const isGuarded = () => document.body.dataset.guarded === 'true';
+const isGuarded = () => document.body.dataset.guarded !== undefined;
+
+type PointerEventName = 'pointerDown' | 'pointerUp' | 'pointerMove' | 'pointerCancel';
 
 /** jsdom kennt die Angaben zum Zeiger nicht. */
-function pointer(name: 'pointerDown' | 'pointerUp' | 'pointerMove', details: object = {}) {
-  const event = createEvent[name](document.body);
+function pointer(name: PointerEventName, details: object = {}, target: Element = document.body) {
+  const event = createEvent[name](target);
   const all = { pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 0, ...details };
   for (const [key, value] of Object.entries(all)) Object.defineProperty(event, key, { value });
-  fireEvent(document.body, event);
+  fireEvent(target, event);
 }
-const tap = () => {
-  pointer('pointerDown');
-  pointer('pointerUp');
+const tap = (place: object = {}) => {
+  pointer('pointerDown', place);
+  pointer('pointerUp', place);
 };
+/** Gib allem auf der Seite einen Platz. jsdom ordnet nichts an. */
+const layOut = () =>
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rectangle(
+    this: HTMLElement,
+  ) {
+    // Wer erst misst, wenn es schon weg ist, bekommt nichts.
+    return this.isConnected ? new DOMRect(300, 200, 400, 200) : new DOMRect();
+  });
+const inside = { clientX: 310, clientY: 390 };
+const outside = { clientX: 310, clientY: 410 };
 
 const neverAnswered: CommandSender = () => new Promise(() => undefined);
 const notice: StopNotice = {
@@ -76,8 +99,92 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     expect(isGuarded()).toBe(false);
   });
 
+  it('SAFETY: der Schutz gilt in Wirklichkeit 0,7 s', async () => {
+    // Alle Tests stellen ihn selbst ein.
+    vi.resetModules();
+    const { pressGuard: original } = await import('../src/state/press-guard');
+    expect(original.quietMs).toBe(700);
+  });
+
+  it('hält niemanden auf, der längst woanders weiterarbeitet', async () => {
+    layOut();
+    render(dialog()).unmount();
+    for (let taps = 0; taps < 2; taps += 1) {
+      await pass(300);
+      expect(isGuarded()).toBe(true);
+      tap(outside);
+    }
+    await pass(150);
+    expect(isGuarded()).toBe(false);
+  });
+
+  it('SAFETY: wer dort weiterdrückt, wo der Dialog lag, trifft nichts', async () => {
+    layOut();
+    render(dialog()).unmount();
+    for (let taps = 0; taps < 8; taps += 1) {
+      await pass(300);
+      expect(isGuarded()).toBe(true);
+      tap(inside);
+    }
+    await pass(750);
+    expect(isGuarded()).toBe(false);
+  });
+
+  it('SAFETY: ein Finger, der schon lag, zählt überall', async () => {
+    layOut();
+    const rendered = render(dialog());
+    pointer('pointerDown', outside);
+    rendered.unmount();
+    await pass(3000);
+    expect(isGuarded()).toBe(true);
+    pointer('pointerUp', outside);
+    await pass(600);
+    expect(isGuarded()).toBe(true);
+    await pass(150);
+    expect(isGuarded()).toBe(false);
+  });
+
+  it('SAFETY: auch der zweite Finger zählt', async () => {
+    const rendered = render(dialog());
+    pointer('pointerDown');
+    pointer('pointerDown', { pointerId: 2, isPrimary: false });
+    rendered.unmount();
+    pointer('pointerUp');
+    await pass(3000);
+    expect(isGuarded()).toBe(true);
+    pointer('pointerUp', { pointerId: 2, isPrimary: false });
+    await pass(750);
+    expect(isGuarded()).toBe(false);
+  });
+
+  it('sagt, warum ein Druck nichts bewirkt, aber nicht, wenn er anhält', async () => {
+    render(<StopButton onStop={vi.fn()}>Stopp</StopButton>);
+    render(dialog()).unmount();
+    expect(document.body.dataset.guarded).toBe('true');
+    pointer('pointerDown', {}, screen.getByRole('button', { name: 'Stopp' }));
+    pointer('pointerUp');
+    expect(document.body.dataset.guarded).toBe('true');
+    tap();
+    expect(document.body.dataset.guarded).toBe('pressed');
+  });
+
   it.each([
     ['die Tafel', <ConnectionLost key="" measuredAt={0} onStop={vi.fn()} />],
+    [
+      'der Dialog nach dem Stopp',
+      <AfterStop key="" activity="idle" onClose={vi.fn()} onStop={vi.fn()} />,
+    ],
+    [
+      'der Antastdialog',
+      <ProbeDialog
+        key=""
+        kind="edge"
+        messages={[]}
+        onClose={vi.fn()}
+        sendCommand={neverAnswered}
+        status={baseStatus}
+      />,
+    ],
     ['die Anmeldung', <AccessDialog key="" lastRole={null} onAuthenticate={vi.fn()} />],
     [
       'der Startdialog',
@@ -85,11 +192,22 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     ],
     [
       'der Werkzeugwechsel',
-      <ToolChangeDialog key="" pending={pendingToolChange} sendCommand={neverAnswered} />,
+      <ToolChangeDialog
+        key=""
+        onStop={vi.fn()}
+        pending={pendingToolChange}
+        sendCommand={neverAnswered}
+      />,
     ],
     [
       'der Hinweis zum Stopp',
-      <StopNoticeBar key="" needsLogin={false} notice={notice} onDismiss={vi.fn()} />,
+      <StopNoticeBar
+        key=""
+        needsLogin={false}
+        notice={notice}
+        onDismiss={vi.fn()}
+        onStop={vi.fn()}
+      />,
     ],
   ])('SAFETY: das gilt auch, wenn %s verschwindet', async (_name, layer) => {
     const rendered = render(layer);
@@ -126,6 +244,7 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     ['außerhalb des Fensters losgelassen', () => pointer('pointerMove', { pointerType: 'mouse' })],
     ['das Fenster verlassen', () => fireEvent.blur(window)],
     ['neu gedrückt', () => pointer('pointerDown', { pointerId: 2, pointerType: 'mouse' })],
+    ['die Seite gerollt', () => pointer('pointerCancel')],
   ])('bleibt nicht für immer gesperrt, wenn jemand %s hat', async (_case, happens) => {
     const rendered = render(dialog());
     pointer('pointerDown', { pointerType: 'mouse', buttons: 1 });
@@ -137,10 +256,90 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
   });
 });
 
+describe('Bestätigen, was eben erst erschienen ist', () => {
+  it('SAFETY: was kurz weg war, ist wieder neu', async () => {
+    const hook = renderHook(({ shown }) => useSettled(shown), {
+      initialProps: { shown: 'eins' as string | null },
+    });
+    await pass(750);
+    expect(hook.result.current).toBe(true);
+    for (const between of ['zwei', null]) {
+      hook.rerender({ shown: between });
+      expect(hook.result.current).toBe(false);
+      await pass(100);
+      hook.rerender({ shown: 'eins' });
+      expect(hook.result.current).toBe(false);
+      await pass(750);
+      expect(hook.result.current).toBe(true);
+    }
+  });
+
+  it('SAFETY: eine Rückfrage nimmt den zweiten Druck eines Doppeltipps nicht an', async () => {
+    // Auf kleinen Bildschirmen liegt „Löschen“ in der Liste genau unter „Löschen“ in der Rückfrage.
+    const onConfirm = vi.fn();
+    render(
+      <ConfirmDialog
+        confirmLabel="Ja"
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+        text="?"
+        title="?"
+      />,
+    );
+    const yes = screen.getByRole('button', { name: 'Ja' });
+    tap();
+    fireEvent.click(yes);
+    await pass(300);
+    tap();
+    fireEvent.click(yes);
+    expect(onConfirm).not.toHaveBeenCalled();
+    // Und mit der Eingabetaste, die den Dialog geöffnet hat, bestätigt ihn auch niemand.
+    expect(yes).not.toHaveFocus();
+    expect(screen.getByRole('dialog')).toHaveFocus();
+
+    await pass(750);
+    fireEvent.click(yes);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      'die Bedienung nach „Stopp“ freigeben',
+      de.afterStop.close,
+      <AfterStop key="" activity="idle" onClose={vi.fn()} onStop={vi.fn()} />,
+    ],
+    [
+      'einen Hinweis zum Stopp wegnehmen',
+      de.stopNotice.dismiss,
+      <StopNoticeBar
+        key=""
+        needsLogin={false}
+        notice={{ ...notice, state: 'refused', retrying: false }}
+        onDismiss={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    ],
+  ])('SAFETY: wer weiter auf „Stopp“ hämmert, kann nicht %s', async (_case, name, layer) => {
+    render(layer);
+    for (let taps = 0; taps < 5; taps += 1) {
+      tap();
+      await pass(300);
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+      expect(screen.getByRole('button', { name: de.execute.stop })).toBeEnabled();
+    }
+    await pass(450);
+    expect(screen.getByRole('button', { name })).toBeEnabled();
+  });
+});
+
 describe('Zwei Werkzeugwechsel kurz nacheinander', () => {
   const sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('x'));
   const change = (event_id: string) => (
-    <ToolChangeDialog pending={{ ...pendingToolChange, event_id }} sendCommand={sendCommand} />
+    <ToolChangeDialog
+      onStop={vi.fn()}
+      pending={{ ...pendingToolChange, event_id }}
+      sendCommand={sendCommand}
+    />
   );
   const goOn = () => screen.getByRole('button', { name: de.toolChange.continue });
 

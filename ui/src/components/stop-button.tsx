@@ -1,48 +1,74 @@
-import { useRef } from 'react';
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ComponentProps } from 'react';
 
 import { TouchButton } from './touch-button';
 
 interface StopButtonProps extends Omit<
-  ButtonHTMLAttributes<HTMLButtonElement>,
-  'onClick' | 'onMouseDown' | 'onPointerDown'
+  ComponentProps<typeof TouchButton>,
+  'onClick' | 'onKeyDown' | 'onKeyUp' | 'onMouseDown' | 'onPointerDown' | 'onTouchStart'
 > {
-  children: ReactNode;
   onStop: () => void;
 }
+
+/** So dicht folgt `touchstart` auf `pointerdown`, wenn beide denselben Finger meinen. */
+const sameTouchMs = 30;
+/** Länger hält niemand einen Knopf. Ein Klick danach gehört nicht mehr zu diesem Druck. */
+const longestPressMs = 10_000;
+
+/**
+ * Wann zuletzt jemand drückte. Das gilt für alle diese Knöpfe zusammen: Nach dem Druck kann unter
+ * demselben Finger schon der nächste liegen, siehe `AfterStop`.
+ */
+let pressedAt = Number.NEGATIVE_INFINITY;
 
 /**
  * Knopf für alles, was anhält. Er wirkt beim Drücken, nicht erst beim Loslassen.
  *
  * SAFETY: Who presses „Stopp“ in fright holds it down, and a click only comes with the release. With
  * another finger or the palm of a hand already on the screen the browser reports no click at all,
- * and with another mouse button already down it reports no new pointer.
+ * and with another mouse button already down it reports no new pointer. If this other finger has
+ * begun to scroll, further fingers are only reported as a touch.
  */
-export function StopButton({ children, className, onStop, ...props }: StopButtonProps) {
-  /** Ob der nächste Klick zu einem Druck gehört, der schon gewirkt hat. */
-  const hasActed = useRef(false);
-  const press = () => {
-    hasActed.current = true;
+export function StopButton({
+  children,
+  className,
+  onStop,
+  tone = 'danger',
+  ...props
+}: StopButtonProps) {
+  const press = (timeStamp: number) => {
+    pressedAt = timeStamp;
     onStop();
   };
   return (
     <TouchButton
       className={['stop-button', className].filter(Boolean).join(' ')}
-      onClick={(event) => {
-        // Taste und Bedienhilfe kennen kein Drücken, nur einen Klick.
-        if (event.detail === 0 || !hasActed.current) onStop();
-        hasActed.current = false;
+      onClick={({ detail, timeStamp }) => {
+        // Eine Bedienhilfe kennt kein Drücken, nur einen Klick. Sonst hat der Druck schon gewirkt.
+        if (detail === 0 || timeStamp - pressedAt > longestPressMs) onStop();
+        pressedAt = Number.NEGATIVE_INFINITY;
       }}
-      onMouseDown={(event) => {
-        if (event.button === 0) press();
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        // Sonst folgt beim Loslassen der Leertaste noch ein Klick.
+        event.preventDefault();
+        if (!event.repeat) onStop();
+      }}
+      onKeyUp={(event) => {
+        if (event.key === ' ') event.preventDefault();
+      }}
+      onMouseDown={({ button, timeStamp }) => {
+        if (button === 0) press(timeStamp);
       }}
       onPointerDown={(event) => {
         if (event.pointerType === 'mouse') return;
         // Sonst meldet der Browser denselben Finger beim Loslassen noch einmal als Maustaste.
         event.preventDefault();
-        press();
+        press(event.timeStamp);
       }}
-      tone="danger"
+      onTouchStart={({ timeStamp }) => {
+        if (timeStamp - pressedAt > sameTouchMs) press(timeStamp);
+      }}
+      tone={tone}
       {...props}
     >
       {children}

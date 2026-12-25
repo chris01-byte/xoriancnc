@@ -194,6 +194,16 @@ describe('Stopp zustellen', () => {
     expect(attempts.at(-1)?.action).toBe('machine.disable');
   });
 
+  it('macht aus einem Stopp kein Ausschalten, das längst verfallen ist', async () => {
+    request('machine.disable');
+    attempts[0]?.lose();
+    await settle();
+    now += retryMs;
+    request('program.stop');
+
+    expect(attempts.at(-1)?.action).toBe('program.stop');
+  });
+
   it('schreckt nicht auf, wenn nur ein alter Versuch scheitert und ein neuer ankam', async () => {
     request('program.stop');
     request('program.stop');

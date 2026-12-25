@@ -77,6 +77,16 @@ describe('Alter der Werte', () => {
     expect(line.ageAt(4100)).toBeCloseTo(10);
   });
 
+  it('merkt sich eine gute Antwort länger als ein paar Sekunden', () => {
+    // Nur die Fragen brauchen länger, die Werte kommen weiter sofort an.
+    const line = new Line();
+    line.arrive(1000);
+    line.upMs = 400;
+    for (let now = 2000; now <= 16_000; now += 1000) line.arrive(now);
+
+    expect(line.ageAt(16_000)).toBeLessThan(50);
+  });
+
   it('hält gute Werte nicht für alt, nur weil eine Antwort auf sich warten ließ', () => {
     const line = new Line();
     line.arrive(1000);

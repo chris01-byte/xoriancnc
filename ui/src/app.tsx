@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
 
+import { AfterStop } from './components/after-stop';
 import { ConnectionLost } from './components/connection-lost';
 import { DroPanel } from './components/dro-panel';
 import { EventPanel } from './components/event-panel';
@@ -22,6 +23,7 @@ import {
   visibleStatus,
 } from './state/action-availability';
 import { MachineStore } from './state/machine-store';
+import type { StopAction } from './state/stop-courier';
 import { useMachineStore } from './state/use-machine-store';
 import { MachineWebSocketClient, serviceWebSocketUrl } from './state/websocket-client';
 import { type CommandSender } from './features/setup/use-continuous-jog';
@@ -60,6 +62,12 @@ export function App() {
   // Alle Ansichten bekommen nur Werte einer bereiten Steuerung. Sonst zeigen sie keine.
   const machine = readyStatus(visible);
   const isLost = state.freshness === 'lost';
+  const needsLogin = state.connection === 'login';
+  /** „Stopp“ wurde auf etwas gedrückt, das von selbst verschwindet. */
+  const [stopped, setStopped] = useState(false);
+  // Wer sich gerade anmeldet, drückt nicht mehr auf „Stopp“.
+  if (stopped && needsLogin) setStopped(false);
+  const pendingChange = machine?.pending?.[0];
 
   useEffect(() => {
     client.connect();
@@ -75,6 +83,10 @@ export function App() {
       sendCommand('override.set', { target, value }),
     [sendCommand],
   );
+  const stopOnLayer = (action: StopAction) => {
+    setStopped(true);
+    void sendCommand(action, {}).catch(() => undefined);
+  };
   const changeView = useCallback(
     (view: ViewId) => {
       if (view === 'configuration' && !configurationUnlocked) {
@@ -87,9 +99,15 @@ export function App() {
   );
 
   return (
-    <main aria-label={de.appName} className="app-shell" data-freshness={state.freshness}>
-      {/* SAFETY: Unter der Tafel „Keine Verbindung“ lässt sich nichts bedienen, auch nicht mit Tasten. */}
-      <div inert={isLost}>
+    <main
+      aria-label={de.appName}
+      className="app-shell"
+      data-freshness={state.freshness}
+      onContextMenu={suppressMenu}
+    >
+      {/* SAFETY: Unter der Tafel „Keine Verbindung“, der Anmeldung und nach „Stopp“ lässt sich nichts
+          bedienen, auch nicht mit Tasten. */}
+      <div inert={isLost || needsLogin || stopped}>
         <StatusBar
           availability={availability}
           onOverride={sendOverride}
@@ -160,8 +178,12 @@ export function App() {
           )}
         </div>
         <UnreadableNotice status={visible} />
-        {isObserver ? null : (
-          <ToolChangeDialog pending={machine?.pending?.[0]} sendCommand={sendCommand} />
+        {isObserver || pendingChange === undefined ? null : (
+          <ToolChangeDialog
+            onStop={() => stopOnLayer('program.stop')}
+            pending={pendingChange}
+            sendCommand={sendCommand}
+          />
         )}
         {configurationConfirmationOpen ? (
           <ConfirmDialog
@@ -177,7 +199,7 @@ export function App() {
           />
         ) : null}
       </div>
-      {state.connection === 'login' ? (
+      {needsLogin ? (
         <AccessDialog
           lastRole={state.lastRole}
           onAuthenticate={(role, pin) => client.authenticate(role, pin)}
@@ -186,16 +208,36 @@ export function App() {
       {isLost ? (
         <ConnectionLost
           measuredAt={state.measuredAt}
-          onStop={
-            isObserver ? null : () => void sendCommand('program.stop', {}).catch(() => undefined)
-          }
+          onStop={isObserver ? null : () => stopOnLayer('program.stop')}
+        />
+      ) : stopped ? (
+        <AfterStop
+          activity={visible?.activity}
+          onClose={() => setStopped(false)}
+          onStop={() => stopOnLayer('program.stop')}
         />
       ) : null}
-      <StopNoticeBar
-        needsLogin={state.connection === 'login'}
-        notice={state.stopNotice}
-        onDismiss={() => client.dismissStopNotice()}
-      />
+      {state.stopNotice === null ? null : (
+        <StopNoticeBar
+          needsLogin={needsLogin}
+          notice={state.stopNotice}
+          onDismiss={() => client.dismissStopNotice()}
+          onStop={isLost || needsLogin || stopped ? null : stopOnLayer}
+        />
+      )}
+      <p aria-hidden="true" className="press-hint">
+        {de.pressHint}
+      </p>
     </main>
   );
+}
+
+/**
+ * SAFETY: While the menu of the browser is open, the next press only closes it, even on „Stopp“.
+ * There is nothing in it for the machine, except in text fields.
+ */
+function suppressMenu(event: MouseEvent<HTMLElement>): void {
+  if (!(event.target instanceof Element && event.target.closest('input, textarea') !== null)) {
+    event.preventDefault();
+  }
 }

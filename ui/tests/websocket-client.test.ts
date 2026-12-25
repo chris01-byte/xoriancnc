@@ -453,12 +453,12 @@ describe('Alter der Verbindung', () => {
     connect();
     receiveFor(500);
     // Der Browser holt danach zuerst den Zeitgeber nach, dann die wartenden Nachrichten.
-    stall(3000);
-    expect(freshness()).toBe('fresh');
-    sequence += 1;
-    socket().receive(statusDelta(sequence, {}, serviceTime()));
-    vi.advanceTimersByTime(100);
-    expect(freshness()).toBe('fresh');
+    for (let stalls = 0; stalls < 2; stalls += 1) {
+      stall(3000);
+      expect(freshness()).toBe('fresh');
+      receiveFor(300);
+      expect(freshness()).toBe('fresh');
+    }
   });
 
   it('SAFETY: sagt es trotzdem, wenn eine überlastete Seite nie hinterherkommt', () => {
@@ -485,6 +485,49 @@ describe('Alter der Verbindung', () => {
     expect(freshness()).toBe('fresh');
     vi.advanceTimersByTime(2000);
     expect(freshness()).toBe('lost');
+  });
+
+  it('SAFETY: schickt vor der Anmeldung nichts ab und holt einen Stopp danach nach', async () => {
+    // Der Service trennte bei jedem Kommando, und die getippte PIN wäre weg.
+    connect();
+    socket().disconnect();
+    vi.advanceTimersByTime(300);
+    socket().open();
+    socket().receive({ v: 1, type: 'access.required' });
+    const stop = client.sendCommand('program.stop', {});
+    const release = client.sendCommand('jog.stop', { axis: 'x' });
+    await expect(stop).rejects.toThrow();
+    await expect(release).rejects.toThrow();
+    expect(sent()).toEqual([]);
+    expect(store.getSnapshot().stopNotice).toMatchObject({ state: 'undelivered', retrying: true });
+
+    socket().receive(fullStatus(undefined, serviceTime()));
+    expect(sent()).toMatchObject([{ action: 'program.stop', resent: true }]);
+  });
+
+  it('SAFETY: meldet sich auch nach langem Warten an und zeigt danach sofort Werte', () => {
+    connect();
+    socket().disconnect();
+    vi.advanceTimersByTime(300);
+    socket().open();
+    socket().receive({ v: 1, type: 'access.required' });
+    vi.advanceTimersByTime(60_000);
+
+    void client.authenticate('operator', '1234').catch(() => undefined);
+    vi.advanceTimersByTime(300);
+    expect(sockets).toHaveLength(2);
+    // Die Antwort auf die Frage nach der Zeit steht noch aus.
+    socket().serviceClock = null;
+    socket().receive(fullStatus(undefined, serviceTime()));
+    expect(store.getSnapshot()).toMatchObject({ connection: 'online', freshness: 'fresh' });
+  });
+
+  it('lässt eine Anmeldung nicht ewig warten, wenn die Verbindung dabei abreißt', async () => {
+    socket().open();
+    socket().receive({ v: 1, type: 'access.required' });
+    const answer = client.authenticate('operator', '1234');
+    socket().disconnect();
+    await expect(answer).rejects.toThrow();
   });
 
   /** Halte die Seite an: Die Zeit vergeht, aber kein Zeitgeber kommt dazwischen dran. */

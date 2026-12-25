@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { de, interpolate } from '../i18n/de';
 import { formatWaiting } from '../i18n/format';
-import { useCover } from '../state/press-guard';
-import { StopButton } from './stop-button';
+import { StopPanel } from './stop-panel';
 
 interface ConnectionLostProps {
   /** Wann die letzten Werte gemessen wurden, `null`, wenn es noch nie welche gab. */
@@ -20,15 +19,13 @@ interface ConnectionLostProps {
  */
 export function ConnectionLost({ measuredAt, onStop }: ConnectionLostProps) {
   const now = useClock();
-  useCover();
   return (
-    <section
-      aria-describedby="connection-lost-hint"
-      aria-label={de.connectionLost.title}
-      className="connection-lost"
+    <StopPanel
+      footer={<p>{de.connectionLost.retrying}</p>}
+      onStop={onStop}
       role="alertdialog"
+      title={de.connectionLost.title}
     >
-      <h1>{de.connectionLost.title}</h1>
       <p>
         {measuredAt === null
           ? de.connectionLost.never
@@ -36,16 +33,8 @@ export function ConnectionLost({ measuredAt, onStop }: ConnectionLostProps) {
               duration: formatWaiting(Math.max(2, Math.round((now - measuredAt) / 1000))),
             })}
       </p>
-      <p className="connection-lost__hint" id="connection-lost-hint">
-        {de.connectionLost.hint}
-      </p>
-      {onStop === null ? null : (
-        <StopButton className="connection-lost__stop" onStop={onStop}>
-          {de.execute.stop}
-        </StopButton>
-      )}
-      <p>{de.connectionLost.retrying}</p>
-    </section>
+      <p className="stop-panel__hint">{de.connectionLost.hint}</p>
+    </StopPanel>
   );
 }
 

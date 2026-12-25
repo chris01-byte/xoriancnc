@@ -94,18 +94,112 @@ describe('Verbindung und Werte', () => {
     const enable = screen.getByRole('button', { name: de.setup.enable, hidden: true });
     expect(enable.closest('[inert]')).not.toBeNull();
     expect(enable).toBeDisabled();
-    fireEvent.keyDown(window, { key: 'ArrowRight', code: 'ArrowRight' });
+    expect(within(lost()!).getAllByRole('button')).toHaveLength(1);
     expect(actions()).toEqual([]);
-    fireEvent.click(within(lost()!).getByRole('button', { name: de.execute.stop }));
-    expect(actions()).toEqual(['program.stop']);
 
     pressGuard.quietMs = 700;
     receive(statusDelta(1, {}));
     expect(lost()).not.toBeInTheDocument();
-    // Wer weiter auf „Stopp“ drückt, darf nichts treffen, was darunter lag.
+    // Der Finger kann schon unterwegs sein. Er darf nichts treffen, was darunter lag.
     expect(document.body.dataset.guarded).toBe('true');
     expect(dro()).toEqual(['10.000', '20.000', '-5.000']);
     expect(screen.getByRole('button', { name: de.setup.homeAll })).toBeEnabled();
+  });
+
+  /**
+   * Drücke „Stopp“ auf etwas, das gleich verschwindet, und lass es verschwinden. Zurück kommt die
+   * Nummer des letzten Status.
+   */
+  const stopOn: Record<string, () => Promise<number>> = {
+    'der Tafel': async () => {
+      open();
+      await pass(2200);
+      fireEvent.click(within(lost()!).getByRole('button', { name: de.execute.stop }));
+      receive(statusDelta(1, {}));
+      expect(lost()).not.toBeInTheDocument();
+      return 1;
+    },
+    'dem Werkzeugwechsel': async () => {
+      open({ ...baseStatus, activity: 'tool_change', pending: [pendingToolChange] });
+      fireEvent.click(screen.getByRole('button', { name: de.toolChange.stop }));
+      receive(statusDelta(1, { activity: 'idle', pending: [] }));
+      expect(screen.queryByRole('dialog', { name: de.toolChange.title })).not.toBeInTheDocument();
+      return 1;
+    },
+    'dem Hinweis': async () => {
+      open();
+      act(() => socket().disconnect());
+      fireEvent.click(screen.getByRole('button', { name: de.setup.disable }));
+      await pass(0);
+      const again = { name: de.stopNotice.again['machine.disable'] };
+      fireEvent.click(within(screen.getByRole('alert')).getByRole('button', again));
+      await pass(300);
+      connect();
+      return 0;
+    },
+  };
+
+  it.each(Object.keys(stopOn))(
+    'SAFETY: nach „Stopp“ auf %s liegt dort weiter ein „Stopp“, bis jemand zurückgeht',
+    async (place) => {
+      // Wer nur jede Sekunde einmal drückte, löste danach eine Referenzfahrt aus.
+      const seq = await stopOn[place]!();
+      const dialog = () => screen.queryByRole('dialog', { name: de.afterStop.title });
+      const home = screen.getByRole('button', { name: de.setup.homeAll, hidden: true });
+      await pass(0);
+      receive(statusDelta(seq + 1, { activity: 'homing' }));
+      expect(dialog()).toHaveTextContent('Referenzfahrt');
+      expect(home.closest('[inert]')).not.toBeNull();
+
+      const stops = actions().length;
+      fireEvent.click(within(dialog()!).getByRole('button', { name: de.execute.stop }));
+      // Ein Ausschalten, das noch läuft, bleibt eines.
+      const expected = place === 'dem Hinweis' ? 'machine.disable' : 'program.stop';
+      expect(actions().slice(stops)).toEqual([expected]);
+      expect(dialog()).toBeInTheDocument();
+
+      fireEvent.click(within(dialog()!).getByRole('button', { name: de.afterStop.close }));
+      expect(dialog()).not.toBeInTheDocument();
+      expect(home.closest('[inert]')).toBeNull();
+    },
+  );
+
+  it('SAFETY: derselbe Werkzeugwechsel ist nach einer Lücke wieder neu zu lesen', async () => {
+    const waiting: StatusFields = { ...baseStatus, activity: 'tool_change' };
+    const goOn = () => screen.getByRole('button', { name: de.toolChange.continue });
+    pressGuard.quietMs = 700;
+    open({ ...waiting, pending: [pendingToolChange] });
+    await pass(750);
+    expect(goOn()).toBeEnabled();
+
+    receive(statusDelta(1, { invalid: ['pending'] }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await pass(1000);
+    receive(statusDelta(2, { invalid: [], pending: [pendingToolChange] }));
+    expect(goOn()).toBeDisabled();
+  });
+
+  it('SAFETY: öffnet kein Menü des Browsers, hinter dem der nächste Druck verpufft', () => {
+    open();
+    const opensMenu = (target: Element) => fireEvent.contextMenu(target);
+    expect(opensMenu(screen.getByRole('main'))).toBe(false);
+    expect(opensMenu(screen.getByRole('button', { name: de.setup.disable }))).toBe(false);
+    // Text einfügen geht dort weiter.
+    fireEvent.click(screen.getByRole('button', { name: de.navigation.program }));
+    expect(opensMenu(screen.getByRole('textbox', { name: de.program.mdiLabel }))).toBe(true);
+  });
+
+  it('SAFETY: liest die Werkzeugtabelle nach einem Abriss neu, statt mit der alten zu speichern', async () => {
+    open();
+    fireEvent.click(screen.getByRole('button', { name: de.navigation.tools }));
+    const requested = () => actions().filter((action) => action === 'tool.table.get').length;
+    await pass(0);
+    expect(requested()).toBe(1);
+    act(() => socket().disconnect());
+    await pass(300);
+    connect();
+    await pass(0);
+    expect(requested()).toBe(2);
   });
 
   it.each([
@@ -178,11 +272,35 @@ describe('Verbindung und Werte', () => {
     expect(within(login).getByLabelText(de.access.operator)).toBeChecked();
     expect(screen.getByText(de.stopNotice.retryingAfterLogin)).toBeInTheDocument();
     expect(actions()).toEqual([]);
+
+    // Kein Knopf tut hier so, als hielte er etwas an.
+    expect(screen.getByText(de.setup.title, { selector: 'h1' }).closest('[inert]')).not.toBeNull();
+    const notice = screen.getByText(de.stopNotice.useEstop).closest('section')!;
+    expect(within(notice).queryByRole('button')).not.toBeInTheDocument();
+    connect();
+    expect(actions()).toEqual(['machine.disable']);
+  });
+
+  it('SAFETY: die Anmeldung löst den Dialog nach „Stopp“ ab und bringt ihn nicht wieder', async () => {
+    open({ ...baseStatus, access: { role: 'operator', lan_enabled: true } });
+    await pass(2200);
+    fireEvent.click(within(lost()!).getByRole('button', { name: de.execute.stop }));
+    act(() => socket().disconnect());
+    await pass(300);
+    act(() => {
+      socket().open();
+      socket().receive({ v: 1, type: 'access.required' });
+    });
+    expect(screen.getByRole('dialog', { name: de.access.title })).toBeInTheDocument();
+    connect();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(actions()).toEqual(['program.stop', 'program.stop']);
   });
 
   it('SAFETY: beendet einen gehaltenen Jog, wenn die Anzeige stehen bleibt', async () => {
     open();
-    fireEvent.keyDown(window, { key: 'ArrowRight', code: 'ArrowRight' });
+    fireEvent.click(screen.getByRole('button', { name: de.setup.keyJogOff }));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight', code: 'ArrowRight' });
     await pass(1900);
     expect(actions().at(-1)).toBe('jog.renew');
 

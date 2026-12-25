@@ -5,7 +5,7 @@ import { axes } from '../api/protocol';
 import { commandReasonText, de, interpolate } from '../i18n/de';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import type { Message } from '../state/machine-store';
-import { useCover } from '../state/press-guard';
+import { Dialog } from './dialog';
 import { StopButton } from './stop-button';
 import { TouchButton } from './touch-button';
 
@@ -76,8 +76,6 @@ export function ProbeDialog({
     setStarted(true);
   };
 
-  useCover();
-
   const abort = async () => {
     const response = await sendCommand('probe.abort', {});
     if (response.status === 'rejected') {
@@ -96,74 +94,72 @@ export function ProbeDialog({
   };
 
   return (
-    <div aria-modal="true" className="dialog-backdrop" role="dialog" aria-label={dialogTitle(kind)}>
-      <section className="confirm-dialog probe-dialog">
-        <div className="section-heading">
-          <h2>{interpolate(de.probe.title, { kind: dialogTitle(kind) })}</h2>
-          <TouchButton aria-label={de.dialog.close} disabled={running} onClick={onClose}>
-            {de.dialog.close}
-          </TouchButton>
+    <Dialog className="probe-dialog" label={dialogTitle(kind)}>
+      <div className="section-heading">
+        <h2>{interpolate(de.probe.title, { kind: dialogTitle(kind) })}</h2>
+        <TouchButton aria-label={de.dialog.close} disabled={running} onClick={onClose}>
+          {de.dialog.close}
+        </TouchButton>
+      </div>
+
+      <ProbePrerequisite text={prerequisite} />
+      <ProbeSignal status={status} />
+      <ProbeParametersView parameters={profileParameters} />
+
+      {!started ? (
+        <ProbeSelection
+          axis={axis}
+          direction={direction}
+          kind={kind}
+          onAxis={setAxis}
+          onDirection={setDirection}
+          onTool={setTool}
+          onXDirection={setXDirection}
+          onYDirection={setYDirection}
+          tool={tool}
+          tools={tools}
+          xDirection={xDirection}
+          yDirection={yDirection}
+        />
+      ) : null}
+
+      {running ? (
+        <div className="probe-dialog__running" role="status">
+          <p>{de.probe.running}</p>
+          <StopButton className="probe-dialog__abort" onStop={() => void abort()}>
+            {de.probe.abort}
+          </StopButton>
         </div>
+      ) : null}
 
-        <ProbePrerequisite text={prerequisite} />
-        <ProbeSignal status={status} />
-        <ProbeParametersView parameters={profileParameters} />
+      {result !== null ? <ProbeResultView kind={kind} result={result} /> : null}
+      {feedback !== null ? <p className="view-status">{feedback}</p> : null}
 
-        {!started ? (
-          <ProbeSelection
-            axis={axis}
-            direction={direction}
-            kind={kind}
-            onAxis={setAxis}
-            onDirection={setDirection}
-            onTool={setTool}
-            onXDirection={setXDirection}
-            onYDirection={setYDirection}
-            tool={tool}
-            tools={tools}
-            xDirection={xDirection}
-            yDirection={yDirection}
-          />
-        ) : null}
+      {result?.outcome === 'measured' ? (
+        <TouchButton onClick={() => void apply()} tone="primary">
+          {kind === 'tool_length' ? de.probe.applyTool : de.probe.applyWcs}
+        </TouchButton>
+      ) : null}
 
-        {running ? (
-          <div className="probe-dialog__running" role="status">
-            <p>{de.probe.running}</p>
-            <StopButton className="probe-dialog__abort" onStop={() => void abort()}>
-              {de.probe.abort}
-            </StopButton>
+      {!started && !confirming ? (
+        <TouchButton disabled={prerequisite !== null} onClick={requestStart} tone="primary">
+          {de.probe.start}
+        </TouchButton>
+      ) : null}
+
+      {confirming ? (
+        <div className="probe-dialog__confirmation">
+          <h3>{de.probe.startTitle}</h3>
+          <p>{de.probe.startText}</p>
+          <div className="confirm-dialog__actions">
+            <TouchButton onClick={() => setConfirming(false)}>{de.setup.cancel}</TouchButton>
+            <TouchButton onClick={() => void start()} tone="danger">
+              {de.probe.startConfirm}
+            </TouchButton>
           </div>
-        ) : null}
-
-        {result !== null ? <ProbeResultView kind={kind} result={result} /> : null}
-        {feedback !== null ? <p className="view-status">{feedback}</p> : null}
-
-        {result?.outcome === 'measured' ? (
-          <TouchButton onClick={() => void apply()} tone="primary">
-            {kind === 'tool_length' ? de.probe.applyTool : de.probe.applyWcs}
-          </TouchButton>
-        ) : null}
-
-        {!started && !confirming ? (
-          <TouchButton disabled={prerequisite !== null} onClick={requestStart} tone="primary">
-            {de.probe.start}
-          </TouchButton>
-        ) : null}
-
-        {confirming ? (
-          <div className="probe-dialog__confirmation">
-            <h3>{de.probe.startTitle}</h3>
-            <p>{de.probe.startText}</p>
-            <div className="confirm-dialog__actions">
-              <TouchButton onClick={() => setConfirming(false)}>{de.setup.cancel}</TouchButton>
-              <TouchButton onClick={() => void start()} tone="danger">
-                {de.probe.startConfirm}
-              </TouchButton>
-            </div>
-          </div>
-        ) : null}
-      </section>
-    </div>
+        </div>
+      ) : null}
+    </Dialog>
   );
 }
 

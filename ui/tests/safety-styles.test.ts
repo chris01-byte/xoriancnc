@@ -24,12 +24,12 @@ function layer(selector: string): number {
 /** Schutz, den nur die Stilvorlage gibt. Kein anderer Test sähe, wenn er fehlt. */
 describe('SAFETY: Stilvorlage', () => {
   it('legt die Tafel über alles und nur den Hinweis zum Stopp darüber', () => {
-    expect(rule('.connection-lost')).toMatch(/position:\s*fixed/);
-    expect(rule('.connection-lost')).toMatch(/inset:\s*0;/);
+    expect(rule('.stop-panel')).toMatch(/position:\s*fixed/);
+    expect(rule('.stop-panel')).toMatch(/inset:\s*0;/);
     // Durchscheinende alte Werte wären noch zu lesen.
-    expect(rule('.connection-lost')).toMatch(/background:\s*var\(--color-bg\);/);
-    expect(layer('.connection-lost')).toBeGreaterThan(layer('.dialog-backdrop'));
-    expect(layer('.stop-notice')).toBeGreaterThan(layer('.connection-lost'));
+    expect(rule('.stop-panel')).toMatch(/background:\s*var\(--color-bg\);/);
+    expect(layer('.stop-panel')).toBeGreaterThan(layer('.dialog-backdrop'));
+    expect(layer('.stop-notice')).toBeGreaterThan(layer('.stop-panel'));
     expect(layer('.stop-notice')).toBeGreaterThan(layer('.access-dialog'));
   });
 
@@ -49,18 +49,40 @@ describe('SAFETY: Stilvorlage', () => {
       '.signal-light',
       '.single-block-control',
       '.tools-view__active',
+      '.tools-table__active',
+      '.program-source__line--active',
       '.wcs-select select',
     ]);
   });
 
-  it('nimmt nach dem Verschwinden einer Tafel nur noch Stopp an', () => {
-    expect(rule('body[data-guarded] .app-shell')).toMatch(/pointer-events:\s*none/);
-    expect(rule('body[data-guarded] .stop-button')).toMatch(/pointer-events:\s*auto/);
-    // Eine andere Regel mit „auto“ machte ihren Knopf darunter wieder klickbar.
-    expect(css.match(/pointer-events:\s*auto/g)).toHaveLength(1);
+  it('lässt „Stopp“ auf jeder Tafel an derselben Stelle', () => {
+    // Zurück geht es nur in der Ecke. Wer langsam weiterdrückt, traf es sonst.
+    const rows =
+      /grid-template-rows:\s*minmax\(min-content, 1fr\) auto minmax\(min-content, 1fr\);/;
+    expect(rule('.stop-panel')).toMatch(rows);
+    expect(rule('.after-stop__close')).toMatch(/justify-self:\s*end;/);
+    expect(rule('.after-stop__close')).toMatch(/align-self:\s*end;/);
   });
 
   it('beginnt auf einem Stopp-Knopf kein Wischen', () => {
     expect(rule('.stop-button')).toMatch(/touch-action:\s*none/);
+  });
+
+  it('lässt niemanden mit zwei Fingern vergrößern', () => {
+    // „Stopp“ und die Tafel lagen dann außerhalb des Bildschirms.
+    expect(rule('html')).toMatch(/touch-action:\s*pan-x pan-y;/);
+  });
+
+  it('hebt bei der Anmeldung nach einer Unterbrechung die Warnung hervor', () => {
+    const warning = rule('.access-dialog > .access-dialog__warning');
+    expect(warning).toMatch(/border-left:\s*6px solid var\(--color-danger\)/);
+    expect(warning).toMatch(/background:/);
+  });
+
+  it('gibt den langen Angaben der Kopfzeile genug Platz', () => {
+    for (const columns of [2, 3]) {
+      const wide = `grid-column: span ${columns};`;
+      expect(rule(`.status-fact--columns-${columns}`)).toContain(wide);
+    }
   });
 });

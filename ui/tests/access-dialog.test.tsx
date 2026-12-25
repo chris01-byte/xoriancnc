@@ -26,6 +26,20 @@ describe('AccessDialog', () => {
     expect(dialog.getByLabelText(de.access.pin)).toHaveValue('');
   });
 
+  it('nimmt der Seite darunter den Fokus und meldet auch mit der Eingabetaste an', () => {
+    // Sonst traf Enter nach dem Tippen der PIN noch einen Knopf der Seite.
+    const authenticate = vi.fn().mockReturnValue(new Promise(() => undefined));
+    render(<AccessDialog lastRole={null} onAuthenticate={authenticate} />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveFocus();
+
+    fireEvent.submit(dialog);
+    expect(authenticate).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(de.access.pin), { target: { value: '1234' } });
+    fireEvent.submit(dialog);
+    expect(authenticate).toHaveBeenCalledWith('observer', '1234');
+  });
+
   it('shows a rejected PIN without changing the selected role', async () => {
     const dialog = render(
       <AccessDialog

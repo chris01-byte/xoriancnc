@@ -95,6 +95,20 @@ describe('StartDialog', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+  it('SAFETY: startet nicht, bevor das Ergebnis der Prüfung zu lesen war', async () => {
+    pressGuard.quietMs = 700;
+    let finish: (response: CommandResponse) => void = () => undefined;
+    sendCommand.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(dialog());
+    // Der Dialog steht längst da, der Befund erst seit eben.
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    finish({ ...acceptedResponse('check'), data: { ...programCheck } });
+    await screen.findByText(de.start.nothingFound);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(startButton()).toBeDisabled();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+  });
+
   it('zeigt Fahrbereich, Nullpunkt, Werkzeuge und Dauer in Zahlen', async () => {
     const changed_at = '2026-07-11T08:15:00.000Z';
     answer({

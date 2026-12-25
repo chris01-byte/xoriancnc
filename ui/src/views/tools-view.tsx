@@ -3,13 +3,13 @@ import { useCallback, useEffect, useState } from 'react';
 import type { StatusData, ToolEntry, ToolTable, ToolType } from '../api/protocol';
 import { isToolEntry, toolTypes } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
+import { Dialog } from '../components/dialog';
 import { ProbeDialog } from '../components/probe-dialog';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { commandReasonText, de, interpolate } from '../i18n/de';
 import { isAllowed, isFunctionUnavailable } from '../state/action-availability';
 import type { Message } from '../state/machine-store';
-import { useCover } from '../state/press-guard';
 
 interface ToolsViewProps {
   isOnline: boolean;
@@ -239,7 +239,6 @@ interface ToolEditorProps {
 function ToolEditor({ canTouchOff, entry, onCancel, onRequestTouchOff, onSave }: ToolEditorProps) {
   const [draft, setDraft] = useState<ToolDraft>(() => toDraft(entry));
   const [invalid, setInvalid] = useState(false);
-  useCover();
   const isEdit = entry !== null;
   const update = <Key extends keyof ToolDraft>(key: Key, value: ToolDraft[Key]) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -256,8 +255,8 @@ function ToolEditor({ canTouchOff, entry, onCancel, onRequestTouchOff, onSave }:
   };
 
   return (
-    <div aria-modal="true" className="dialog-backdrop" role="dialog" aria-label={de.tools.title}>
-      <form className="confirm-dialog tool-editor" onSubmit={submit}>
+    <Dialog label={de.tools.title}>
+      <form className="tool-editor" onSubmit={submit}>
         <h2>{isEdit ? de.tools.editTitle : de.tools.createTitle}</h2>
         <label>
           <span>{de.tools.number}</span>
@@ -330,7 +329,7 @@ function ToolEditor({ canTouchOff, entry, onCancel, onRequestTouchOff, onSave }:
           </TouchButton>
         </div>
       </form>
-    </div>
+    </Dialog>
   );
 }
 

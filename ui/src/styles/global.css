@@ -91,6 +91,12 @@
   box-sizing: border-box;
 }
 
+/* SAFETY: Nobody may zoom in with two fingers. „Stopp“ and the panel for a lost connection would be
+   somewhere outside of the screen. */
+html {
+  touch-action: pan-x pan-y;
+}
+
 body {
   min-width: 320px;
   min-height: 100vh;
@@ -173,6 +179,8 @@ select:focus-visible {
     .signal-light,
     .single-block-control,
     .tools-view__active,
+    .tools-table__active,
+    .program-source__line--active,
     .wcs-select select
   ) {
   color: var(--palette-9aabb8);
@@ -181,8 +189,17 @@ select:focus-visible {
 }
 
 /* SAFETY: Something that covered the page has just gone. Until everybody has let go for a moment, a
-   press there was meant for what is no longer there. Only stopping still counts, see press-guard.ts. */
+   press there was meant for what is no longer there. Only stopping still counts, see press-guard.ts.
+   A dialog that is there by now keeps what hits it: The „Stopp“ below it was not meant. */
 body[data-guarded] .app-shell {
+  pointer-events: none;
+}
+
+body[data-guarded] :is(.dialog-backdrop, .access-dialog, .stop-panel, .stop-notice) {
+  pointer-events: auto;
+}
+
+body[data-guarded] :is(.dialog-backdrop, .access-dialog, .stop-panel, .stop-notice) > * {
   pointer-events: none;
 }
 
@@ -190,40 +207,104 @@ body[data-guarded] .stop-button {
   pointer-events: auto;
 }
 
+/* Sagt, warum ein Druck gerade nichts bewirkt. Es verschwindet langsam, sonst liest es niemand. */
+.press-hint {
+  position: fixed;
+  z-index: 40;
+  bottom: 24px;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 12px 18px;
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--palette-554d24);
+  color: var(--palette-fff8cd);
+  font-weight: 700;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 1s 1s;
+}
+
+body[data-guarded='pressed'] .press-hint {
+  opacity: 1;
+  transition: none;
+}
+
 /* Liegt über allem, auch über Dialogen (z-index 10). Nur der Hinweis zum Stopp liegt höher. */
-.connection-lost {
+.stop-panel {
   position: fixed;
   z-index: 20;
   inset: 0;
   display: grid;
-  place-content: center;
-  justify-items: center;
+  grid-template-rows: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
   gap: 20px;
+  justify-items: center;
   padding: 120px 24px 24px;
   overflow: auto;
   background: var(--color-bg);
   text-align: center;
 }
 
-.connection-lost > * {
+.stop-panel__text {
+  display: grid;
+  gap: 20px;
+  align-content: end;
   max-width: 42rem;
+}
+
+.stop-panel h1,
+.stop-panel p {
   margin: 0;
 }
 
-.connection-lost h1 {
+.stop-panel h1 {
   color: var(--palette-ff9ca5);
   font-size: 2.2rem;
 }
 
-.connection-lost__hint {
+.stop-panel__hint {
   font-size: var(--font-size-lg);
   font-weight: 700;
 }
 
-.connection-lost > .connection-lost__stop {
-  min-width: min(420px, 100%);
+.stop-panel > .stop-panel__stop {
+  width: min(420px, 100%);
   min-height: 120px;
   font-size: 2rem;
+}
+
+.stop-panel__footer {
+  display: grid;
+  width: 100%;
+}
+
+/* SAFETY: In the corner, where no panel and no dialog has its „Stopp“. */
+.after-stop__close {
+  align-self: end;
+  justify-self: end;
+}
+
+/* Auch auf einem kleinen Bildschirm muss „Stopp“ zu sehen sein, ohne zu rollen. */
+@media (max-width: 480px), (max-height: 620px) {
+  .stop-panel {
+    gap: 10px;
+    padding: 110px 16px 16px;
+  }
+
+  .stop-panel__text {
+    gap: 10px;
+  }
+
+  .stop-panel h1 {
+    font-size: 1.5rem;
+  }
+
+  .stop-panel__hint {
+    font-size: var(--font-size-base);
+  }
 }
 
 .stop-notice {
@@ -432,6 +513,23 @@ body[data-guarded] .stop-button {
   padding: 16px;
 }
 
+/* In der schmalen Spalte passen Titel und Umschalter nicht nebeneinander. */
+.dro-panel .section-heading {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.dro-panel .segmented-control {
+  flex: 1;
+  flex-wrap: nowrap;
+}
+
+.dro-panel .segmented-control__button {
+  flex: 1;
+  padding-inline: 4px;
+  font-size: 0.9rem;
+}
+
 .section-heading {
   display: flex;
   gap: 16px;
@@ -630,6 +728,12 @@ body[data-guarded] .stop-button {
 .setup-card p {
   margin: 0;
   color: var(--palette-b9c8d4);
+}
+
+.key-jog {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
 }
 
 .button-grid {
@@ -1431,7 +1535,9 @@ body[data-guarded] .stop-button {
   display: grid;
   gap: 16px;
   width: min(100%, 520px);
+  max-height: calc(100vh - 32px);
   padding: 24px;
+  overflow: auto;
   border: 1px solid var(--palette-71899b);
   border-radius: 8px;
   background: var(--palette-1d2933);
@@ -1445,8 +1551,6 @@ body[data-guarded] .stop-button {
 
 .start-dialog {
   width: min(100%, 720px);
-  max-height: calc(100vh - 32px);
-  overflow: auto;
   /* Sonst macht ein langer Programmname den Dialog breiter als den Bildschirm. */
   overflow-wrap: anywhere;
 }
@@ -1573,11 +1677,6 @@ body[data-guarded] .stop-button {
   background: var(--palette-1d2933);
 }
 
-.probe-dialog {
-  max-height: calc(100vh - 32px);
-  overflow: auto;
-}
-
 .probe-dialog h3 {
   margin: 0;
   font-size: 1rem;
@@ -1686,8 +1785,8 @@ body[data-guarded] .stop-button {
 }
 
 .tool-editor {
-  max-height: calc(100vh - 32px);
-  overflow: auto;
+  display: grid;
+  gap: 16px;
 }
 
 .tool-editor label {
@@ -1923,10 +2022,6 @@ body[data-guarded] .stop-button {
 @media (max-width: 1100px) {
   .status-bar {
     grid-template-columns: 1fr;
-  }
-
-  .status-bar__facts {
-    grid-template-columns: repeat(3, minmax(90px, 1fr));
   }
 
   .app-shell__workspace {

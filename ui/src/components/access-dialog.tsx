@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 
 import type { AccessResponse, AccessRole } from '../api/protocol';
 import { de } from '../i18n/de';
@@ -17,9 +17,11 @@ export function AccessDialog({ lastRole, onAuthenticate }: AccessDialogProps) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  useCover();
+  const surface = useCover<HTMLFormElement>();
+  useEffect(() => surface.current?.focus(), [surface]);
 
-  const submit = () => {
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
     if (pin.length === 0 || pending) return;
     setPending(true);
     setError(null);
@@ -33,7 +35,14 @@ export function AccessDialog({ lastRole, onAuthenticate }: AccessDialogProps) {
   };
 
   return (
-    <section aria-label={de.access.title} className="access-dialog" role="dialog">
+    <form
+      aria-label={de.access.title}
+      className="access-dialog"
+      onSubmit={submit}
+      ref={surface}
+      role="dialog"
+      tabIndex={-1}
+    >
       <h1>{de.access.title}</h1>
       {/* SAFETY: After an interruption a program may be running, and there is no stop here. */}
       {lastRole === null ? null : (
@@ -68,9 +77,9 @@ export function AccessDialog({ lastRole, onAuthenticate }: AccessDialogProps) {
           {error}
         </p>
       )}
-      <TouchButton disabled={pin.length === 0 || pending} onClick={submit} tone="primary">
+      <TouchButton disabled={pin.length === 0 || pending} tone="primary" type="submit">
         {de.access.submit}
       </TouchButton>
-    </section>
+    </form>
   );
 }

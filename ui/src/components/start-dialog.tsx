@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
   parseProgramCheck,
@@ -10,7 +10,8 @@ import { axes, type StatusFields } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { commandReasonText, de, interpolate } from '../i18n/de';
 import { formatDuration, formatMillimetres, formatMoment } from '../i18n/format';
-import { useCover, useSettled } from '../state/press-guard';
+import { useSettled } from '../state/press-guard';
+import { Dialog } from './dialog';
 import { TouchButton } from './touch-button';
 
 interface StartDialogProps {
@@ -33,14 +34,7 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
   const [problem, setProblem] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState<ReadonlySet<Finding>>(new Set());
   const [starting, setStarting] = useState(false);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const isSettled = useSettled(check?.check_id ?? null);
-  useCover();
-
-  useEffect(() => {
-    // Sonst bekäme noch der Startknopf darunter die Tasten.
-    dialogRef.current?.focus();
-  }, [attempt]);
 
   useEffect(() => {
     // Nicht am Dialog selbst: Lag die Tafel „Keine Verbindung“ darüber, hat er den Fokus verloren.
@@ -116,55 +110,46 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
   const name = check?.program ?? program?.name;
 
   return (
-    <div
-      aria-label={de.start.title}
-      aria-modal="true"
-      className="dialog-backdrop"
-      ref={dialogRef}
-      role="dialog"
-      tabIndex={-1}
-    >
-      <section className="confirm-dialog start-dialog">
-        <h2>{name == null ? de.start.title : interpolate(de.start.titleOf, { program: name })}</h2>
-        {endedEarly ? <p className="start-dialog__notice">{de.start.endedEarly}</p> : null}
-        {program?.loaded_at != null && program.source !== 'unchanged' ? (
-          <p className="start-dialog__notice">
-            {interpolate(program.source === 'deleted' ? de.source.deleted : de.source.changed, {
-              moment: formatMoment(program.loaded_at),
-            })}
-          </p>
-        ) : null}
-        {problem !== null ? (
-          <p className="view-error" role="alert">
-            {problem}
-          </p>
-        ) : check === null ? (
-          <p className="view-status" role="status">
-            {de.start.checking}
-          </p>
-        ) : (
-          <>
-            <Findings confirmed={confirmed} findings={check.findings} onToggle={toggle} />
-            <CheckFacts check={check} />
-          </>
+    <Dialog className="start-dialog" content={attempt} label={de.start.title}>
+      <h2>{name == null ? de.start.title : interpolate(de.start.titleOf, { program: name })}</h2>
+      {endedEarly ? <p className="start-dialog__notice">{de.start.endedEarly}</p> : null}
+      {program?.loaded_at != null && program.source !== 'unchanged' ? (
+        <p className="start-dialog__notice">
+          {interpolate(program.source === 'deleted' ? de.source.deleted : de.source.changed, {
+            moment: formatMoment(program.loaded_at),
+          })}
+        </p>
+      ) : null}
+      {problem !== null ? (
+        <p className="view-error" role="alert">
+          {problem}
+        </p>
+      ) : check === null ? (
+        <p className="view-status" role="status">
+          {de.start.checking}
+        </p>
+      ) : (
+        <>
+          <Findings confirmed={confirmed} findings={check.findings} onToggle={toggle} />
+          <CheckFacts check={check} />
+        </>
+      )}
+      <div className="confirm-dialog__actions start-dialog__actions">
+        <TouchButton onClick={onClose}>{de.setup.cancel}</TouchButton>
+        {problem === null ? null : (
+          <TouchButton onClick={checkAgain}>{de.start.checkAgain}</TouchButton>
         )}
-        <div className="confirm-dialog__actions start-dialog__actions">
-          <TouchButton onClick={onClose}>{de.setup.cancel}</TouchButton>
-          {problem === null ? null : (
-            <TouchButton onClick={checkAgain}>{de.start.checkAgain}</TouchButton>
-          )}
-          <TouchButton
-            disabled={
-              !canStart || starting || check === null || !isSettled || check.findings.some(isOpen)
-            }
-            onClick={() => check !== null && void start(check)}
-            tone="primary"
-          >
-            {de.start.confirm}
-          </TouchButton>
-        </div>
-      </section>
-    </div>
+        <TouchButton
+          disabled={
+            !canStart || starting || check === null || !isSettled || check.findings.some(isOpen)
+          }
+          onClick={() => check !== null && void start(check)}
+          tone="primary"
+        >
+          {de.start.confirm}
+        </TouchButton>
+      </div>
+    </Dialog>
   );
 }
 

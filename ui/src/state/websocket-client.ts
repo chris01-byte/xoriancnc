@@ -178,6 +178,10 @@ export class MachineWebSocketClient {
     id = this.idFactory(),
     resent = false,
   ): Promise<CommandResponse> {
+    if (this.store.getSnapshot().connection === 'login') {
+      // Der Service nimmt noch nichts an und trennte sofort. Die getippte PIN wäre weg.
+      return Promise.reject(new ConnectionLostError());
+    }
     const request: CommandRequest = { v: 1, type: 'command', id, action, params };
     if (this.seenAt !== null) {
       request.seen_at = this.seenAt;

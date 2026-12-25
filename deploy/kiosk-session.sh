@@ -15,8 +15,10 @@ if command -v unclutter >/dev/null 2>&1; then
   unclutter --timeout 0.5 --jitter 5 --ignore-scrolling >/dev/null 2>&1 &
 fi
 
+# SAFETY: Without --disable-pinch two fingers can zoom until „Stopp“ is off the screen.
 exec "$XORIAN_CHROMIUM" \
   --kiosk \
+  --disable-pinch \
   --no-first-run \
   --no-default-browser-check \
   --disable-session-crashed-bubble \

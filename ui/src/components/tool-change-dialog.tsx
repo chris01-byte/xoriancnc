@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { isToolEntry, type PendingToolChange } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
-import { useCover, useSettled } from '../state/press-guard';
+import { useSettled } from '../state/press-guard';
+import { Dialog } from './dialog';
 import { StopButton } from './stop-button';
 import { TouchButton } from './touch-button';
 
 interface ToolChangeDialogProps {
+  onStop: () => void;
   /** Steht im Status, solange die Maschine wartet. Danach verschwindet der Dialog von selbst. */
-  pending: PendingToolChange | undefined;
+  pending: PendingToolChange;
   sendCommand: CommandSender;
 }
 
@@ -19,23 +21,11 @@ interface ToolChangeDialogProps {
  * SAFETY: No key confirms it. Enter used to do so everywhere on the page, even on „Programm
  * stoppen“ (B-16), and axes and spindle started while a hand was at the tool.
  */
-export function ToolChangeDialog({ pending, sendCommand }: ToolChangeDialogProps) {
-  const eventId = pending?.event_id;
+export function ToolChangeDialog({ onStop, pending, sendCommand }: ToolChangeDialogProps) {
   /** Diese Anforderung ist bestätigt. Bis der Status das zeigt, geht es kein zweites Mal. */
   const [confirmed, setConfirmed] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
   // SAFETY: Two tool changes may follow each other within half a second, at the same place.
-  const isSettled = useSettled(eventId ?? null);
-  useCover(pending !== undefined);
-
-  useEffect(() => {
-    // Sonst bekäme noch der zuletzt benutzte Knopf der Ansicht darunter die Tasten.
-    dialogRef.current?.focus();
-  }, [eventId]);
-
-  if (pending === undefined) {
-    return null;
-  }
+  const isSettled = useSettled(pending.event_id);
 
   const confirm = async () => {
     setConfirmed(pending.event_id);
@@ -51,49 +41,36 @@ export function ToolChangeDialog({ pending, sendCommand }: ToolChangeDialogProps
   const details = isToolEntry(pending.tool) ? pending.tool : null;
 
   return (
-    <div
-      aria-label={de.toolChange.title}
-      aria-modal="true"
-      className="dialog-backdrop"
-      ref={dialogRef}
-      role="dialog"
-      tabIndex={-1}
-    >
-      <section className="confirm-dialog tool-change-dialog">
-        <h2>{de.toolChange.title}</h2>
-        {details === null ? (
-          <p>{de.toolChange.emptySpindle}</p>
-        ) : (
-          <>
-            <p>{interpolate(de.toolChange.instruction, { tool: details.tool })}</p>
-            <dl className="tool-change-dialog__facts">
-              <div>
-                <dt>{de.tools.type}</dt>
-                <dd>{de.tools.types[details.type]}</dd>
-              </div>
-              <div>
-                <dt>{de.tools.comment}</dt>
-                <dd>{details.comment || de.common.unknown}</dd>
-              </div>
-            </dl>
-          </>
-        )}
-        <div className="confirm-dialog__actions">
-          <StopButton
-            // SAFETY: Stopping never waits for the answer to the confirmation.
-            onStop={() => void sendCommand('program.stop', {}).catch(() => undefined)}
-          >
-            {de.toolChange.stop}
-          </StopButton>
-          <TouchButton
-            disabled={confirmed === pending.event_id || !isSettled}
-            onClick={() => void confirm()}
-            tone="primary"
-          >
-            {details === null ? de.toolChange.continueEmpty : de.toolChange.continue}
-          </TouchButton>
-        </div>
-      </section>
-    </div>
+    <Dialog content={pending.event_id} label={de.toolChange.title}>
+      <h2>{de.toolChange.title}</h2>
+      {details === null ? (
+        <p>{de.toolChange.emptySpindle}</p>
+      ) : (
+        <>
+          <p>{interpolate(de.toolChange.instruction, { tool: details.tool })}</p>
+          <dl className="tool-change-dialog__facts">
+            <div>
+              <dt>{de.tools.type}</dt>
+              <dd>{de.tools.types[details.type]}</dd>
+            </div>
+            <div>
+              <dt>{de.tools.comment}</dt>
+              <dd>{details.comment || de.common.unknown}</dd>
+            </div>
+          </dl>
+        </>
+      )}
+      <div className="confirm-dialog__actions">
+        {/* SAFETY: Stopping never waits for the answer to the confirmation. */}
+        <StopButton onStop={onStop}>{de.toolChange.stop}</StopButton>
+        <TouchButton
+          disabled={confirmed === pending.event_id || !isSettled}
+          onClick={() => void confirm()}
+          tone="primary"
+        >
+          {details === null ? de.toolChange.continueEmpty : de.toolChange.continue}
+        </TouchButton>
+      </div>
+    </Dialog>
   );
 }

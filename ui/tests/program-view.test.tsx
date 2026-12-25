@@ -158,7 +158,9 @@ describe('ProgramView', () => {
     expect(screen.getByRole('textbox', { name: de.program.code })).toHaveValue('G21\nM2');
 
     press(de.program.save);
-    fireEvent.click(await screen.findByRole('button', { name: de.program.overwriteConfirm }));
+    const overwrite = await screen.findByRole('button', { name: de.program.overwriteConfirm });
+    await waitFor(() => expect(overwrite).toBeEnabled());
+    fireEvent.click(overwrite);
     await waitFor(() => expect(stored.get('part.ngc')).toBe('G21\nM2'));
   });
 

@@ -63,9 +63,10 @@ export class StopCourier {
   /** Verlange einen Stopp. Zurück kommt die Antwort auf den ersten Versuch. */
   public request(action: StopAction): Promise<CommandResponse> {
     const requestedAt = this.options.now();
+    const isOpen = this.open !== null && this.isRecent(this.open);
     this.open = {
       // Ausschalten hält auch an. Ein Stopp danach nimmt es nicht zurück.
-      action: this.open?.action === 'machine.disable' ? this.open.action : action,
+      action: isOpen && this.open?.action === 'machine.disable' ? this.open.action : action,
       id: this.options.createId(),
       requestedAt,
       sentAt: requestedAt.steady,

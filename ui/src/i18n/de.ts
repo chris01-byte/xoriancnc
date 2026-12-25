@@ -28,6 +28,13 @@ export const de = {
     hint: 'Was die Maschine gerade tut, ist hier nicht zu sehen. Sie kann sich weiter bewegen. Sicher anhalten lässt sie sich nur mit Not-Aus.',
     retrying: 'Die Verbindung wird ständig neu versucht. Danach geht es hier weiter.',
   },
+  afterStop: {
+    title: '„Stopp“ gedrückt',
+    state: 'Die Maschine meldet: {activity}.',
+    hint: 'Bewegt sich noch etwas, Not-Aus benutzen.',
+    close: 'Zurück zur Bedienung',
+  },
+  pressHint: 'Hier lag eben noch etwas anderes. Kurz loslassen, dann geht es weiter.',
   stopNotice: {
     undelivered: {
       'program.stop': 'Stopp nicht zugestellt',
@@ -40,6 +47,10 @@ export const de = {
     refused: {
       'program.stop': 'Stopp nicht ausgeführt',
       'machine.disable': 'Ausschalten nicht ausgeführt',
+    },
+    again: {
+      'program.stop': 'Stopp',
+      'machine.disable': 'Maschine ausschalten',
     },
     useEstop: 'Not-Aus benutzen!',
     retrying: 'Sobald die Verbindung steht, wird das nachgeholt.',
@@ -193,6 +204,10 @@ export const de = {
     cancel: 'Abbrechen',
     unavailable: 'Im aktuellen Maschinenzustand nicht verfügbar',
     continuousHint: 'Gedrückt halten; beim Loslassen wird sofort gestoppt.',
+    keyJogOff: 'Mit Tasten fahren: aus',
+    keyJogOn: 'Mit Tasten fahren: ein',
+    keyJogHint:
+      'Eingeschaltet fahren die Pfeiltasten X und Y, die Bildtasten Z, mit Umschalt einen Schritt. Es schaltet sich ab, sobald etwas anderes bedient wird, und nach einer Minute ohne Taste.',
     probing: 'Antasten',
     probeHint: 'Geführte Messung mit den Werten des aktiven Profils.',
     probeMissing: 'Kein Tastereingang im aktiven Profil konfiguriert.',

@@ -1,7 +1,6 @@
-import { useEffect, useRef } from 'react';
-
 import { de } from '../i18n/de';
-import { useCover } from '../state/press-guard';
+import { useSettled } from '../state/press-guard';
+import { Dialog } from './dialog';
 import { TouchButton } from './touch-button';
 
 interface ConfirmDialogProps {
@@ -12,7 +11,7 @@ interface ConfirmDialogProps {
   title: string;
 }
 
-/** Kleiner, modal fokussierter Bestätigungsdialog für WCS-Nullpunkte. */
+/** Kleine Rückfrage. Bestätigen lässt sie sich erst, wenn sie zu lesen war. */
 export function ConfirmDialog({
   confirmLabel,
   onCancel,
@@ -20,25 +19,18 @@ export function ConfirmDialog({
   text,
   title,
 }: ConfirmDialogProps) {
-  const confirmButtonRef = useRef<HTMLButtonElement>(null);
-  useCover();
-
-  useEffect(() => {
-    confirmButtonRef.current?.focus();
-  }, []);
-
+  // SAFETY: On a small screen the button that opens this lies right below the one that confirms it.
+  const isSettled = useSettled(`${title}\n${text}`);
   return (
-    <div aria-modal="true" className="dialog-backdrop" role="dialog" aria-label={title}>
-      <section className="confirm-dialog">
-        <h2>{title}</h2>
-        <p>{text}</p>
-        <div className="confirm-dialog__actions">
-          <TouchButton onClick={onCancel}>{de.setup.cancel}</TouchButton>
-          <TouchButton onClick={onConfirm} ref={confirmButtonRef} tone="primary">
-            {confirmLabel}
-          </TouchButton>
-        </div>
-      </section>
-    </div>
+    <Dialog label={title}>
+      <h2>{title}</h2>
+      <p>{text}</p>
+      <div className="confirm-dialog__actions">
+        <TouchButton onClick={onCancel}>{de.setup.cancel}</TouchButton>
+        <TouchButton disabled={!isSettled} onClick={onConfirm} tone="primary">
+          {confirmLabel}
+        </TouchButton>
+      </div>
+    </Dialog>
   );
 }

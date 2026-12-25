@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { axes, wcsValues, type Axis, type StatusData } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
@@ -8,6 +8,7 @@ import { TouchButton } from '../components/touch-button';
 import { de, interpolate } from '../i18n/de';
 import { isFunctionUnavailable, type SetupActionAvailability } from '../state/action-availability';
 import type { Message } from '../state/machine-store';
+import { KeyJog } from '../features/setup/key-jog';
 import {
   type CommandSender,
   type JogDirection,
@@ -24,11 +25,6 @@ interface SetupViewProps {
 
 type JogStep = 0.01 | 0.1 | 1;
 
-interface JogBinding {
-  axis: Axis;
-  direction: JogDirection;
-}
-
 const jogSteps: readonly JogStep[] = [0.01, 0.1, 1];
 const jogStepLabels: Record<JogStep, string> = {
   0.01: de.setup.step001,
@@ -36,14 +32,6 @@ const jogStepLabels: Record<JogStep, string> = {
   1: de.setup.step1,
 };
 const jogVelocityMmMin = 500;
-const keyBindings: Record<string, JogBinding> = {
-  ArrowLeft: { axis: 'x', direction: 'minus' },
-  ArrowRight: { axis: 'x', direction: 'plus' },
-  ArrowUp: { axis: 'y', direction: 'plus' },
-  ArrowDown: { axis: 'y', direction: 'minus' },
-  PageUp: { axis: 'z', direction: 'plus' },
-  PageDown: { axis: 'z', direction: 'minus' },
-};
 
 /** Bedienoberfläche für Referenzfahrt, Joggen und WCS-Nullpunkte. */
 export function SetupView({ availability, messages = [], sendCommand, status }: SetupViewProps) {
@@ -70,16 +58,6 @@ export function SetupView({ availability, messages = [], sendCommand, status }: 
     },
     [sendWithoutWaiting, step],
   );
-
-  const dialogOpen = axisToZero !== null;
-  useKeyboardJog({
-    canJog: availability.jog,
-    canStep: availability.step,
-    dialogOpen,
-    increment,
-    start,
-    stop,
-  });
 
   const probeLocked = isFunctionUnavailable(status, 'probe');
   const probeDisabled = status === null || probeLocked;
@@ -172,6 +150,14 @@ export function SetupView({ availability, messages = [], sendCommand, status }: 
         <JogButtonGrid
           disabledForAxis={(axis) => !availability.jog && !isActive(axis)}
           onPointerJog={(axis, direction) => pointerHandlers(axis, direction, jogVelocityMmMin)}
+        />
+        <KeyJog
+          canJog={availability.jog}
+          canStep={availability.step}
+          isReady={status !== null}
+          onStart={(axis, direction) => start(axis, direction, jogVelocityMmMin)}
+          onStep={increment}
+          onStop={stop}
         />
       </section>
 
@@ -316,72 +302,4 @@ function JogButton({ axis, direction, disabled, onJog, pointerHandlers }: JogBut
       {text}
     </TouchButton>
   );
-}
-
-interface KeyboardJogOptions {
-  canJog: boolean;
-  canStep: boolean;
-  dialogOpen: boolean;
-  increment: (axis: Axis, direction: JogDirection) => void;
-  start: (axis: Axis, direction: JogDirection, velocityMmMin: number) => void;
-  stop: (axis: Axis) => void;
-}
-
-/** Bindet die dokumentierten Pfeil- und Bildtasten an dieselben Jog-Pfade wie die Buttons. */
-function useKeyboardJog({
-  canJog,
-  canStep,
-  dialogOpen,
-  increment,
-  start,
-  stop,
-}: KeyboardJogOptions): void {
-  const heldKeys = useRef(new Map<string, Axis>());
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const binding = keyBindings[event.key];
-      if (binding === undefined || dialogOpen || isEditableTarget(event.target)) {
-        return;
-      }
-      event.preventDefault();
-      if (event.repeat) {
-        return;
-      }
-      if (event.shiftKey) {
-        if (canStep) increment(binding.axis, binding.direction);
-      } else if (canJog) {
-        heldKeys.current.set(event.code, binding.axis);
-        start(binding.axis, binding.direction, jogVelocityMmMin);
-      }
-    };
-    const onKeyUp = (event: KeyboardEvent) => {
-      // SAFETY: NumLock renames a held key of the number pad, its place stays the same.
-      const axis = heldKeys.current.get(event.code) ?? keyBindings[event.key]?.axis;
-      if (axis === undefined) {
-        return;
-      }
-      heldKeys.current.delete(event.code);
-      // SAFETY: Release must stop an already held jog even if focus changed in the meantime.
-      stop(axis);
-      if (dialogOpen || isEditableTarget(event.target)) {
-        return;
-      }
-      event.preventDefault();
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  }, [canJog, canStep, dialogOpen, increment, start, stop]);
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-  return target.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName);
 }

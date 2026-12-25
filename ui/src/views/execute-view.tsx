@@ -61,12 +61,13 @@ export function ExecuteView({
             >
               {de.execute.start}
             </TouchButton>
-            <TouchButton
+            <StopButton
               disabled={!availability.pause}
-              onClick={() => sendWithoutWaiting('program.pause', {})}
+              onStop={() => sendWithoutWaiting('program.pause', {})}
+              tone="default"
             >
               {de.execute.pause}
-            </TouchButton>
+            </StopButton>
             <TouchButton
               disabled={!availability.resume}
               onClick={() => sendWithoutWaiting('program.resume', {})}

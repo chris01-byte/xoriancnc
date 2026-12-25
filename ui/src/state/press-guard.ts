@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /** Einstellbar für Tests, die nicht vom Drücken handeln. */
 export const pressGuard = {
@@ -7,22 +7,34 @@ export const pressGuard = {
 };
 const checkEveryMs = 50;
 
-/** Weiß, welche Finger und Maustasten gerade drücken und wann es zuletzt einer tat. */
+interface Press {
+  pointerType: string;
+  x: number;
+  y: number;
+}
+
+/** Weiß, welche Finger und Maustasten gerade drücken, und wartet, bis sie ruhen. */
 class Presses {
-  private readonly held = new Map<number, string>();
-  private lastAt = Number.NEGATIVE_INFINITY;
+  private readonly held = new Map<number, Press>();
+  /** Wer wissen will, wenn jemand losgelassen hat. */
+  private readonly waiting = new Set<(press: Press) => void>();
 
   public constructor() {
     const listen = (name: string, listener: (event: PointerEvent) => void) =>
       window.addEventListener(name, listener as EventListener, { capture: true, passive: true });
-    listen('pointerdown', ({ isPrimary, pointerId, pointerType }) => {
+    listen('pointerdown', ({ clientX, clientY, isPrimary, pointerId, pointerType, target }) => {
       if (isPrimary) this.forget(pointerType); // Dann liegt kein früherer mehr auf.
-      this.held.set(pointerId, pointerType);
-      this.lastAt = performance.now();
+      this.held.set(pointerId, { pointerType, x: clientX, y: clientY });
+      // Einen Knopf trifft jetzt nur, wer anhält.
+      const isLost = !(target instanceof Element && target.closest('button') !== null);
+      if (document.body.dataset.guarded === 'true' && isLost) {
+        document.body.dataset.guarded = 'pressed';
+      }
     });
     const release = ({ pointerId }: PointerEvent) => {
+      const press = this.held.get(pointerId);
       this.held.delete(pointerId);
-      this.lastAt = performance.now();
+      if (press !== undefined) for (const notice of this.waiting) notice(press);
     };
     listen('pointerup', release);
     listen('pointercancel', release);
@@ -33,48 +45,76 @@ class Presses {
     window.addEventListener('blur', () => this.held.clear());
   }
 
-  /** Rufe `callback`, sobald es seit `from` und seit dem letzten Druck lange genug ruhig war. */
-  public whenQuiet(from: number, callback: () => void): () => void {
+  /**
+   * Rufe `callback`, sobald es von jetzt an lange genug ruhig war. Mit `matters` stören nur die
+   * Drücke, auf die es ankommt, und alle, die schon begonnen haben.
+   */
+  public whenQuiet(callback: () => void, matters: (press: Press) => boolean): () => void {
+    const begun = new Set(this.held.values());
+    const disturbs = (press: Press) => begun.has(press) || matters(press);
+    let since = performance.now();
     const isQuiet = () =>
-      this.held.size === 0 && performance.now() - Math.max(from, this.lastAt) >= pressGuard.quietMs;
+      performance.now() - since >= pressGuard.quietMs && ![...this.held.values()].some(disturbs);
     if (isQuiet()) {
       callback();
       return () => undefined;
     }
+    const notice = (press: Press) => {
+      if (disturbs(press)) since = performance.now();
+    };
+    this.waiting.add(notice);
+    const cancel = () => {
+      this.waiting.delete(notice);
+      clearInterval(timer);
+    };
     const timer = setInterval(() => {
       if (isQuiet()) {
-        clearInterval(timer);
+        cancel();
         callback();
       }
     }, checkEveryMs);
-    return () => clearInterval(timer);
+    return cancel;
   }
 
   private forget(type: string): void {
-    for (const [id, known] of this.held) if (known === type) this.held.delete(id);
+    for (const [id, { pointerType }] of this.held) if (pointerType === type) this.held.delete(id);
   }
 }
 
 const presses = new Presses();
 let endGuard: () => void = () => undefined;
 
-function guardPage(): void {
+/** `place` ist, wo eben noch etwas lag. */
+function guardPage(place: DOMRect | undefined): void {
   endGuard();
   document.body.dataset.guarded = 'true';
-  endGuard = presses.whenQuiet(performance.now(), () => {
-    delete document.body.dataset.guarded;
-  });
+  endGuard = presses.whenQuiet(
+    () => {
+      delete document.body.dataset.guarded;
+    },
+    ({ x, y }) =>
+      // Ohne Größe ist nicht bekannt, wo es lag.
+      place === undefined ||
+      place.width === 0 ||
+      (x >= place.left && x <= place.right && y >= place.top && y <= place.bottom),
+  );
 }
 
 /**
- * Für alles, was über der Seite liegt. Verschwindet es, nimmt die Seite kurz nur noch „Stopp“ an.
+ * Für alles, was über der Seite liegt. Zurück kommt die `ref` für seine sichtbare Fläche. Verschwindet
+ * es, nimmt die Seite kurz nur noch `StopButton` an. Wer dort weiterdrückt, wo es lag, verlängert das.
  *
- * SAFETY: Whoever hammers on „Stopp“ goes on pressing when the panel with this button is gone, and a
- * finger that is still down clicks whatever lies below. In the trial that was a homing run of
+ * SAFETY: Whoever hammers on a button goes on pressing when the dialog with this button is gone, and
+ * a finger that is still down clicks whatever lies below. In the trial that was a homing run of
  * 20 mm and a jog of 5 mm.
  */
-export function useCover(isOpen = true): void {
-  useLayoutEffect(() => (isOpen ? guardPage : undefined), [isOpen]);
+export function useCover<Layer extends HTMLElement>(): RefObject<Layer | null> {
+  const surface = useRef<Layer>(null);
+  useLayoutEffect(() => {
+    const layer = surface.current;
+    return () => guardPage(layer?.getBoundingClientRect());
+  }, []);
+  return surface;
 }
 
 /**
@@ -86,7 +126,14 @@ export function useSettled(key: string | null): boolean {
   const [settled, setSettled] = useState<string | null>(null);
   useEffect(() => {
     if (key === null) return undefined;
-    return presses.whenQuiet(performance.now(), () => setSettled(key));
+    const cancel = presses.whenQuiet(
+      () => setSettled(key),
+      () => true,
+    );
+    return () => {
+      cancel();
+      setSettled(null);
+    };
   }, [key]);
   return key !== null && settled === key;
 }

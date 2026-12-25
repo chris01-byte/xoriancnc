@@ -35,7 +35,11 @@ describe('StatusBar spindle telemetry', () => {
       />,
     );
 
-    expect(statusBar.getByText('veraltet · Ist 11.980 · Soll 12.000 U/min')).toBeInTheDocument();
+    const spindleFact = statusBar.getByText('veraltet · Ist 11.980 · Soll 12.000 U/min');
+    // In einer Spalte stand davon nur „veraltet“ da.
+    expect(spindleFact.closest('dl')).toHaveClass('status-fact--columns-3');
+    const activityFact = statusBar.getByText(de.activity.idle).closest('dl');
+    expect(activityFact).toHaveClass('status-fact--columns-2');
   });
 
   it.each([
