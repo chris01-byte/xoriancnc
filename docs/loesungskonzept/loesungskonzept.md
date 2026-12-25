@@ -1045,7 +1045,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-2 Maschinenprozess und Freigabekette | **groß** | B-09, B-13, B-23, B-24, B-50, B-55 |
 | LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
 | LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-93, Teile von B-11 und B-29 |
-| LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42 |
+| LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42, B-94 bis B-98 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65 |
 | LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-64 |
@@ -1078,6 +1078,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-2 | umgesetzt am 23.12.2026 | P01, P02 und P06 sind Integrationstests und bestehen, ebenso Meilenstein 2 und 9. Zwei Fehler der Prototypen fielen dabei auf. Zwei unabhängige Gegenprüfungen fanden danach weitere Lücken, alle sind behoben oder unten einem Paket zugeordnet. B-13 kam aus LP-3 dazu |
 | LP-3 | umgesetzt am 24.12.2026 | P03, P04 und P10 sind Integrationstests und bestehen, ebenso alle Meilensteine. B-15 und B-16 kamen aus LP-6 dazu, B-29 zum größten Teil aus LP-10. Zwei unabhängige Gegenprüfungen fanden vier Fahrfehler, die auch auf `main` stecken (B-67 bis B-70). Alle Funde sind behoben oder unten einem Paket zugeordnet |
 | LP-4 | umgesetzt am 24.12.2026 | P11 und P15 sind Integrationstests und bestehen. Ein Start mit veralteter Prüfung wird abgelehnt, der Fortschritt einer zwölffachen Schleife steigt gleichmäßig. B-44 kam aus LP-7 dazu, die Sperre für gefährlichen G-Code aus LP-8. Dabei und bei drei unabhängigen Gegenprüfungen fielen 23 weitere Fehler auf, die auch auf `main` stecken (B-71 bis B-93). Drei Runden mit je zwei Nachprüfern fanden in den Korrekturen noch Lücken und vier neue Fahrfehler, eine eigene Zufallsreihe einen weiteren. Alle Funde sind behoben oder unten einem Paket zugeordnet. Die Sperre für gefährlichen G-Code (B-73) hat nur eigene Tests, kein Unabhängiger hat sie angesehen |
+| LP-5 | umgesetzt am 25.12.2026 | Im Browser am LinuxCNC-Simulator nachgestellt: Netz weg im Jog, hängender und abgeschossener Service, jedes Statusfeld einzeln unlesbar, Werkzeugwechsel mit 28 Meldungen und neu geladener Seite. Zwei unabhängige Gegenprüfungen fanden 25 Mängel, darunter drei gefährliche: Ein gehaltener Jog fuhr an einer trägen Leitung bis 1,9 s weiter (B-97), ein Druck auf „Stopp“ traf nach dem Verschwinden der Tafel den Knopf darunter, ein Doppelklick bestätigte zwei Werkzeugwechsel (B-96). Nebenbei fiel auf, dass die Stopp-Leiter aus LP-3 eine schwere Maschine mitten im Bremsen ausschaltete (B-94). Alles ist behoben oder unten einem Paket zugeordnet |
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
@@ -1237,10 +1238,22 @@ Hinweise aus LP-5 für die nächsten Pakete:
   andere zu. Der Hinweis „Stopp nicht zugestellt" steht am oberen Rand, unlesbare Angaben am
   unteren. Der feste Rahmen muss beiden Platz lassen.
 - LP-7: `tools/mutation_check.py` kennt nur den Service. Für die Oberfläche liefen in LP-5 einmalig
-  59 eingebaute Fehler, fünf davon bemerkte zuerst kein Test. Das gehört ab LP-7 in die CI.
+  149 eingebaute Fehler, 26 davon bemerkte zuerst kein Test. Das gehört ab LP-7 in die CI.
+- LP-7: Bei 1024 × 600 beginnt „Stopp" unter „Ausführen" erst bei 648 Pixeln, also unter dem
+  Bildrand. Der feste Rahmen aus LP-7 behebt das für jede Ansicht.
+- LP-7: Was über der Seite liegt, ruft `useCover` auf, und was eine Bewegung freigibt, wartet mit
+  `useSettled` (ADR-0034). `bildschirmstruktur.md` verlangt für die Referenzfahrt eine
+  ausdrückliche Bestätigung, es gibt noch keine.
 - LP-8: Verlangt der Service eine Anmeldung, sagt er es jetzt von sich aus (`access.required`).
-  Vor der Anmeldung nimmt er Nachrichten bis 4 MB an, das ist zu viel. Die Grenze von 32
-  Verbindungen gilt je Adresse: Geräte hinter einem gemeinsamen Zugang zählen als eines.
+  Vorher nimmt er nur die Anmeldung an, höchstens 2048 Zeichen, und prüft je Gerät eine PIN auf
+  einmal in einem eigenen Thread. Die Grenze von 32 Verbindungen gilt je Adresse: Geräte hinter
+  einem gemeinsamen Zugang zählen als eines.
+- LP-10: `tool.table.update` ersetzt die ganze Tabelle, ohne zu fragen, auf welchem Stand der
+  Bediener war. Zwei Geräte überschreiben einander so weiterhin (B-95). Das Kommando braucht den
+  Stand, von dem es ausgeht.
+- LP-13: Zur Inbetriebnahme gehört, den Bremsweg an der Maschine zu messen, aus dem Eilgang und
+  auf einem Bogen. Er ist zwei- bis viermal so lang, wie die Beschleunigung im Profil erwarten
+  lässt (B-94).
 - LP-9: Die Eingänge einer Mesa-Karte liest der Service noch mit `halcmd`. Hängt das, hält es ihn
   jedes Mal eine Viertelsekunde auf, danach versucht er es 1 s lang nicht wieder. Im
   Maschinenprozess entfällt das.
@@ -1621,9 +1634,16 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-92 | S2 | LinuxCNC lässt einen vollen Kreis nach einem Halbkreis je nach Rundung aus | E | LP-4 | `test_checked_path.py`, `test_arcs.py` | behoben (Start gesperrt) |
 | B-93 | **S1** | Mit `G41` oder `G42` lässt LinuxCNC volle Kreise aus, eine Helix wird zum Stich | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
 
-B-66 bis B-93 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 und LP-4 auf, B-67 bis
-B-70, B-78 bis B-91 und B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige Programme.
-Der Quelltext auf `main` hat dieselben Fehler.
+| B-94 | S2 | „Stopp“ schaltet eine Maschine, die lange bremst, mitten im Bremsen aus | B | LP-5 | `test_heavy_machine.py` | behoben |
+| B-95 | S2 | „Werkzeug anlegen“ ersetzt nach einem Verbindungsabriss die ganze Werkzeugtabelle | L | LP-5 | `tools-view.test.tsx` | behoben, im Service mit LP-10 |
+| B-96 | **S1** | Ein Doppelklick bestätigt auch den nächsten Werkzeugwechsel, ungelesen | L | LP-5 | `press-guard.test.tsx` | behoben |
+| B-97 | **S1** | Ein gehaltener Jog fährt an einer trägen Leitung nach dem Loslassen weiter | B | LP-5 | `test_command_stream.py` | behoben |
+| B-98 | S2 | Hängt die Festplatte, fährt ein Programm nach dem Ende des Service weiter | B | LP-5 | `test_app.py` | behoben |
+
+B-66 bis B-98 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3, LP-4 und LP-5 auf, B-67 bis
+B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
+Programme. Der Quelltext auf `main` hat dieselben Fehler, nur B-94 kam erst mit der Stopp-Leiter
+aus LP-3.
 
 - **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
   die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs.
@@ -1695,6 +1715,16 @@ Der Quelltext auf `main` hat dieselben Fehler.
   nicht genau aufeinander. Von 360 schräg angefahrenen vollen Kreisen fehlten 164, und aus einer
   Helix wurde ein Stich senkrecht nach unten. Endete ein Programm mit `%` statt mit `M2`, fehlten
   außerdem die letzten Schnitte.
+- **B-94:** LinuxCNC bremst je nach Bahn nur mit der halben oder viertel Beschleunigung, die
+  Stopp-Leiter rechnete mit der ganzen. Mit 50 mm/s² gingen bei jedem Stopp aus dem Eilgang
+  Schritte und Referenz verloren. Jetzt wartet sie, solange die Maschine langsamer wird.
+- **B-95:** Riss die Verbindung ab, während die Tabelle geladen wurde, war sie in der Oberfläche
+  leer. Aus zwölf Werkzeugen wurde so das eine neue, samt der Längen aller anderen.
+- **B-97:** Der Totmann misst, wann eine Erneuerung ankommt. Verzögert die Leitung alles gleich,
+  kommt auch das Loslassen zu spät: bei 1,7 s fuhr X noch 1,9 s und 90 mm. Ein gehaltener Jog
+  verlangt jetzt eine Anzeige, die höchstens 0,5 s alt ist.
+- **B-98:** Service und Dateizugriffe teilten sich acht Threads. Hingen alle an der Platte, wartete
+  auch das Ende des Service: Nach `systemctl stop` fuhr X noch 14 s.
 
 ---
 

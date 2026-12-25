@@ -12,7 +12,9 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Steuerung ausgefallen | Ursache steht darunter, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren, **Nullpunkte prüfen** |
 | Werte grau, oben „Werte nicht aktuell" | Sie sind älter als eine halbe Sekunde | warten, meist ist es gleich vorbei |
 | Keine Verbindung zur Maschine | Seit 2 s kommt nichts Neues: Netz oder Browser stocken, oder der Service ist beendet. Nur im zweiten Fall hält die Maschine von selbst an, sonst läuft ein Programm weiter. Ein gehaltener Jog endet immer | Soll sie stehen: **Not-Aus** |
-| Stopp nicht zugestellt | Der Service hat ihn binnen 1 s nicht bestätigt. Steht die Verbindung wieder, wird er nachgeholt, höchstens 60 s nach dem Drücken | **Not-Aus** |
+| Stopp nicht zugestellt | Der Service hat binnen 1 s nicht gesagt, dass er ihn hat. Steht die Verbindung wieder, wird er nachgeholt, höchstens 60 s nach dem Drücken | **Not-Aus** |
+| Stopp nicht bestätigt | Der Service hat ihn, meldet aber seit 5 s keinen Stillstand | **Not-Aus** |
+| Nach einem Dialog reagiert kurz nur „Stopp" | Absicht: Wer noch drückt, meinte, was eben noch dort war | loslassen, eine knappe Sekunde warten |
 | Nicht lesbar: … | Diese Angaben fehlen, alle anderen stimmen. Der Grund steht im Protokoll | Stopp und Ausschalten gehen. Fehlt die Tätigkeit, ist unbekannt, ob sich etwas bewegt |
 
 Die Nullpunkte gehören dazu: Fällt der Strom des Rechners in dem Augenblick aus, in dem
@@ -61,14 +63,28 @@ Zwei weitere Meldungen kommen, obwohl kein Prozess gestorben ist:
 
 ## Anhalten
 
-„Stopp" bricht alles ab und meldet sich erst zurück, wenn alle Achsen stehen. Wirkt ein
-Schritt nicht, folgt von allein der nächste
+„Stopp" bricht alles ab und meldet sich erst zurück, wenn alle Achsen stehen. Das kann bei einer
+schweren Maschine Sekunden dauern: LinuxCNC bremst einzelne Zeilen und Eilgänge nur mit der
+halben Beschleunigung aus dem Profil, enge Bögen mit der halben bis zu einem Viertel. Der
+**Bremsweg** ist dann zwei- bis viermal so lang wie berechnet. Wie schnell dagegen Not-Aus die
+Achsen anhält, bestimmen die Antriebe. Beides vor der ersten Arbeit an der Maschine messen.
+
+Gemessen im Simulator aus 3000 mm/min, vom Kommando bis zum Stillstand:
+
+| Bewegung | 300 mm/s² | 50 mm/s² |
+|---|---|---|
+| Gerade im Programm | 0,2 s | 1,0 s |
+| Eilgang als einzelne Zeile | 0,4 s | 2,0 s |
+| enger Kreis im Programm | 0,3 s | 1,9 s |
+| einzelner Bogen | 0,7 s | 3,4 s |
+
+Wirkt ein Schritt nicht, folgt von allein der nächste
 ([ADR-0025](../adr/ADR-0025-zustandsmodell-und-kommandos-im-maschinenprozess.md)):
 
 | Meldung | Was geschehen ist |
 |---|---|
 | Der Jog der Achse … endet nicht, alles wird abgebrochen | LinuxCNC nahm das Loslassen nicht an |
-| Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet | LinuxCNC fuhr nach dem Abbruch weiter |
+| Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet | LinuxCNC wurde nach dem Abbruch 0,35 s lang nicht langsamer |
 | LinuxCNC hat die Maschine nicht ausgeschaltet | Es reagiert auf nichts mehr. Die Freigabekette hat abgeschaltet, die Steuerung ist ausgefallen |
 | LinuxCNC übernimmt Nullpunkt, Werkzeuglänge oder modale G-Codes nicht wie angezeigt | Nach einem Lauf ließ sich LinuxCNC nicht auf den angezeigten Stand bringen. Bis das gelingt, fährt kein Programm und keine MDI-Zeile |
 | Achse … angehalten: Der Jog wurde nicht mehr erneuert | Der Totmann: Browser, Netz oder Service haben gestockt. Zum Weiterfahren neu drücken |
@@ -322,6 +338,7 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 | `test_after_an_abort.py` | nach Stopp, Not-Aus und Abschalten fährt die nächste Zeile dahin, wo die Anzeige es sagt |
 | `test_preview_process.py`, `test_progress.py` | endlose und abgeschossene Vorschauen im Lauf, Fortschritt und Restzeit |
 | `test_stop_ladder.py` | Totmann und Stopp-Leiter, auch wenn LinuxCNC Kommandos überhört |
+| `test_heavy_machine.py` | dasselbe an einer Maschine, die Sekunden zum Bremsen braucht |
 | `test_release_chain.py`, `test_control_start.py` | Ausfälle, Freigabekette, Starts |
 | `test_operations.py`, `test_machine_process.py`, `test_activity.py`, `test_program_runner.py` | dasselbe ohne LinuxCNC. Die Nachbildung verhält sich wie an 2.9.4 gemessen, die Statusfolgen sind dort aufgezeichnet |
 

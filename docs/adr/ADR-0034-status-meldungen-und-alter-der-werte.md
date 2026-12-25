@@ -92,14 +92,39 @@ Oberfläche merkt sich den kleinsten Abstand zwischen `sent_at` und Ankunft. Um 
 eine Nachricht diesen Abstand überschreitet, ist sie zu spät. Dazu kommt die Zeit seit ihrer
 Ankunft.
 
+Dieser Abstand gilt über eine Unterbrechung hinweg. Gerade in einem überlasteten Netz reißt die
+Verbindung ab, und danach sähe die langsame Leitung sonst wie eine gute aus. Neu beginnt er nur,
+wenn er ein unmögliches Alter ergäbe, also nach einem Neustart des Rechners. Beim ersten Öffnen
+gibt es noch keinen: Dauert es bis zum ersten Status länger als 1,5 s, nimmt die Oberfläche eine
+langsame Leitung an, bis eine schnelle Antwort das widerlegt.
+
 ### Stopp geht nie verloren
 
 Stopp und Ausschalten sind immer bedienbar, auch ohne Verbindung. Sie wirken schon beim
 Drücken: Wer erschrickt, hält den Knopf fest, und ein Klick kommt erst beim Loslassen. Liegt
 noch ein anderer Finger auf dem Bildschirm, etwa auf der Jog-Taste, meldet der Browser gar
-keinen Klick (im Versuch bestätigt). Kommt binnen 1 s keine Bestätigung, steht groß „Stopp nicht zugestellt, Not-Aus benutzen". Sobald die Verbindung
-wieder steht, schickt die Oberfläche ihn noch einmal, höchstens 60 s nach dem Drücken. Danach
-könnte er eine Arbeit abbrechen, die inzwischen jemand anders begonnen hat.
+keinen Klick (im Versuch bestätigt).
+
+Der Service bestätigt ihn sofort beim Empfang (`command.received`). Die eigentliche Antwort
+kommt erst im Stillstand, und das kann Sekunden dauern. Bleibt die Bestätigung 1 s aus, steht
+groß „Stopp nicht zugestellt, Not-Aus benutzen". Kommt nach ihr 5 s lang keine Antwort, heißt es
+„Stopp nicht bestätigt".
+
+Sobald die Verbindung wieder steht, schickt die Oberfläche ihn noch einmal, höchstens 60 s nach
+dem Drücken. Danach könnte er eine Arbeit abbrechen, die inzwischen jemand anders begonnen hat.
+Ging nur die Antwort verloren, erkennt der Service ihn an derselben Kennung mit `resent` und
+hält nicht noch einmal an.
+
+### Ein Druck gilt dem, was zu sehen war
+
+Verschwindet eine Tafel oder ein Dialog, liegt unter demselben Finger plötzlich ein anderer
+Knopf. Wer auf „Stopp" hämmerte, während die Verbindung zurückkam, löste im Versuch eine
+Referenzfahrt aus, ein anderes Mal einen Jog. Ein Doppelklick auf „Werkzeug eingesetzt —
+fortsetzen" bestätigte auch den nächsten Wechsel, ungelesen.
+
+SAFETY: Danach nimmt die Seite nur noch „Stopp" und „Ausschalten" an, bis 0,7 s lang niemand
+gedrückt hat und kein Finger mehr liegt. „Fortsetzen" im Werkzeugwechsel und „Programm starten"
+in der Startprüfung gelten erst, wenn ihr Inhalt ebenso lange zu lesen war.
 
 ### Umrichterwerte werden geprüft
 
