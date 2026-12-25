@@ -29,6 +29,10 @@ const read = async (page: Page, axis: string) => Number(await axisValue(page, ax
 
 async function home(page: Page): Promise<void> {
   await button(page, 'Referenzfahrt').click();
+  // Steht eine Achse nach einem Abbruch noch auf ihrem Schalter, ist das zu bestätigen.
+  for (const looked of await page.getByRole('dialog').getByRole('checkbox').all()) {
+    await looked.check();
+  }
   await button(page, 'Referenzfahrt starten').click();
 }
 
@@ -76,7 +80,14 @@ async function uploadAndLoad(page: Page): Promise<void> {
   await expect(state(page)).toContainText('Bereit');
 }
 
+/** Starte das Programm mit leerer Spindel. Steckte T5 noch, verlangte LinuxCNC keinen Wechsel. */
 async function start(page: Page): Promise<void> {
+  await execute(page, 'M61 Q0');
+  await expect(page.getByLabel('MDI-Zeile')).toHaveValue('');
+  await expect(page.locator('.technology__tool')).toContainText('0 kein Werkzeug');
+  // „Bereit“ steht auch noch einen Augenblick da, nachdem die Zeile angenommen ist.
+  await page.waitForTimeout(500);
+  await expect(state(page)).toContainText('Bereit');
   await openView(page, 'Ausführen');
   await expect(button(page, 'Start')).toBeEnabled();
   await button(page, 'Start').click();
@@ -98,6 +109,9 @@ async function hold(page: Page, target: Locator, until: () => Promise<void>): Pr
 }
 
 async function confirmToolChange(page: Page): Promise<void> {
+  await expect(page.getByRole('dialog', { name: 'Werkzeugwechsel' })).toBeVisible({
+    timeout: slow,
+  });
   const confirm = page.getByRole('button', { name: /^T5 ist eingesetzt/ });
   await expect(confirm).toBeEnabled({ timeout: slow });
   await hold(page, confirm, () =>
@@ -133,6 +147,30 @@ async function expectStandstill(page: Page): Promise<number[]> {
   await page.waitForTimeout(400);
   expect(await places(page)).toEqual(stopped);
   return stopped;
+}
+
+/**
+ * Tu etwas, was anhält, und miss, wie weit diese Achse danach noch fährt. So lange darf es dauern, bis
+ * der Druck auch auf einem langsamen Rechner ankommt und die Achse steht.
+ */
+const longestStopSeconds = 1.2;
+async function expectShortWay(
+  page: Page,
+  axis: string,
+  mmPerMinute: number,
+  stop: () => Promise<void>,
+): Promise<void> {
+  const before = await read(page, axis);
+  await stop();
+  await expect
+    .poll(async () => {
+      const place = await read(page, axis);
+      await page.waitForTimeout(250);
+      return (await read(page, axis)) === place;
+    })
+    .toBe(true);
+  const way = Math.abs((await read(page, axis)) - before);
+  expect(way).toBeLessThan((mmPerMinute / 60) * longestStopSeconds);
 }
 
 test('Einschalten und referenzieren', async ({ page }) => {
@@ -179,8 +217,10 @@ test('SAFETY: „Dauernd“ fährt nur, solange jemand hält', async ({ page }) 
   await expect(state(page)).toContainText('Bereit');
   const stopped = await read(page, 'Y');
   expect(stopped).toBeGreaterThan(before + 1);
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(800);
   expect(await read(page, 'Y')).toBe(stopped);
+  // Angehalten hat das Loslassen und nicht erst der Totmann.
+  await expect(page.locator('.message-line')).not.toContainText('nicht mehr erneuert');
 
   // Hält ihn weiter jemand fest, genügt Esc.
   await button(page, 'Dauernd').click();
@@ -221,10 +261,9 @@ test('SAFETY: „Stopp“ hält eine MDI-Zeile an', async ({ page }) => {
   await execute(page, 'G53 G1 X300 F1200');
   await expect(state(page)).toContainText('Vorgang läuft');
   await expect.poll(async () => (await places(page))[0]).toBeGreaterThan(25);
-  await stopButton(page).click();
-  await expect(state(page)).toContainText('Bereit', { timeout: 5000 });
-  const [x] = await expectStandstill(page);
-  expect(x).toBeLessThan(150);
+  await expectShortWay(page, 'X', 1200, () => stopButton(page).click());
+  await expect(state(page)).toContainText('Bereit');
+  await expectStandstill(page);
 });
 
 test('SAFETY: „Stopp“ hält eine Referenzfahrt an', async ({ page }) => {
@@ -233,14 +272,14 @@ test('SAFETY: „Stopp“ hält eine Referenzfahrt an', async ({ page }) => {
   await goTo(page, 100, 80, -100);
   await openView(page, 'Einrichten');
   await home(page);
-  await expect(state(page)).toContainText('Achsen fahren von selbst');
+  await expect(state(page)).toContainText('Achsen fahren, Spindel steht');
   await expect.poll(async () => (await places(page))[2]).toBeGreaterThan(-99);
-  await stopButton(page).click();
+  // So schnell sucht Z laut `profiles/sim.toml` ihren Schalter.
+  await expectShortWay(page, 'Z', 400, () => stopButton(page).click());
   // Wäre sie zu Ende gefahren, hieße es „Bereit“.
-  await expect(state(page)).toContainText('Nicht referenziert', { timeout: 5000 });
-  const [x, y, z] = await expectStandstill(page);
+  await expect(state(page)).toContainText('Nicht referenziert');
+  const [x, y] = await expectStandstill(page);
   expect([x, y]).toEqual([100, 80]);
-  expect(z).toBeLessThan(-5);
 });
 
 test('Ein Programm mit Werkzeugwechsel läuft bis zum Ende', async ({ page }) => {
@@ -248,10 +287,7 @@ test('Ein Programm mit Werkzeugwechsel läuft bis zum Ende', async ({ page }) =>
   await ensureTool(page);
   await uploadAndLoad(page);
   await start(page);
-  await expect(page.getByRole('dialog', { name: 'Werkzeugwechsel' })).toBeVisible({
-    timeout: slow,
-  });
-  await expect(state(page)).toContainText('T5 einsetzen');
+  await expect(state(page)).toContainText('T5 einsetzen', { timeout: slow });
   await confirmToolChange(page);
   await expect(state(page)).toContainText('Programm läuft');
   await expect(page.locator('.blocks [aria-current]')).toContainText('G1');
@@ -264,27 +300,20 @@ test('SAFETY: „Stopp“ und „Pause“ halten ein laufendes Programm an', asy
   await ensureTool(page);
   await uploadAndLoad(page);
   await start(page);
-  // Steckt T5 noch vom vorigen Lauf, verlangt LinuxCNC keinen Wechsel.
-  const change = page.getByRole('dialog', { name: 'Werkzeugwechsel' });
-  await expect(change.or(state(page).getByText('Programm läuft'))).toBeVisible({ timeout: slow });
-  if ((await change.count()) > 0) await confirmToolChange(page);
-  await expect(page.locator('.blocks [aria-current]')).toContainText('G1', { timeout: slow });
+  await confirmToolChange(page);
+  await expect(page.locator('.blocks [aria-current]')).toContainText('G1 X60', { timeout: slow });
 
-  await button(page, 'Pause').click();
-  await expect(state(page)).toContainText('Pause', { timeout: 5000 });
-  const paused = await read(page, 'X');
-  await page.waitForTimeout(400);
-  expect(await read(page, 'X')).toBe(paused);
+  await expectShortWay(page, 'X', 600, () => button(page, 'Pause').click());
+  await expect(state(page)).toContainText('Pause');
+  await expectStandstill(page);
   await hold(page, page.getByRole('button', { name: /^Fortsetzen/ }), () =>
     expect(state(page)).toContainText('Programm läuft', { timeout: 5000 }),
   );
 
-  await page.keyboard.press('Escape');
-  await expect(page.locator('.program-bar')).toContainText('Abgebrochen', { timeout: 5000 });
-  await expect(state(page)).toContainText('Bereit', { timeout: 5000 });
-  const stopped = await read(page, 'X');
-  await page.waitForTimeout(400);
-  expect(await read(page, 'X')).toBe(stopped);
+  await expectShortWay(page, 'X', 600, () => page.keyboard.press('Escape'));
+  await expect(page.locator('.program-bar')).toContainText('Abgebrochen');
+  await expect(state(page)).toContainText('Bereit');
+  await expectStandstill(page);
 });
 
 test('SAFETY: „Maschine ausschalten“ schaltet aus, danach ist nichts mehr referenziert', async ({
@@ -292,7 +321,7 @@ test('SAFETY: „Maschine ausschalten“ schaltet aus, danach ist nichts mehr re
 }) => {
   await makeReady(page);
   await button(page, 'Maschine ausschalten').click();
-  await expect(state(page)).toContainText('Maschine aus');
+  await expect(state(page)).toContainText('Maschine aus', { timeout: 1500 });
   await expect(page.locator('.position__homed[data-homed="false"]')).toHaveCount(3);
   await expect(page.getByRole('button', { name: /^X plus/ })).toBeDisabled();
 });

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProgramApiError } from '../src/api/program-api';
-import type { StatusData } from '../src/api/protocol';
+import type { CommandResponse, StatusData } from '../src/api/protocol';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de, interpolate } from '../src/i18n/de';
 import { formatMoment } from '../src/i18n/format';
@@ -30,7 +30,10 @@ beforeEach(() => {
   api = fakeProgramApi();
   sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('command'));
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 interface ViewOptions {
   load?: boolean;
@@ -229,7 +232,32 @@ describe('ExecuteView: Bedienung', () => {
     act(() => vi.advanceTimersByTime(1100));
     expect(sendCommand).toHaveBeenCalledExactlyOnceWith('program.resume', {});
     pointer('pointerUp', {}, resume);
-    vi.useRealTimers();
+  });
+
+  it('SAFETY: setzt auf einer langsamen Leitung nur einmal fort und sagt es', async () => {
+    // Nichts tat sich, jemand hielt noch einmal, und das zweite Kommando lief über das nächste M0.
+    vi.useFakeTimers();
+    let answer: (response: CommandResponse) => void = () => undefined;
+    sendCommand.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    render(view(withProgram()));
+    const hold = () => {
+      pointer('pointerDown', { buttons: 1 }, button(resumeKey));
+      act(() => vi.advanceTimersByTime(1100));
+      pointer('pointerUp', {}, button(resumeKey));
+    };
+    hold();
+    expect(button(resumeKey)).toBeDisabled();
+    expect(button(resumeKey)).toHaveTextContent(de.execute.resuming);
+    hold();
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+    await act(async () => answer(acceptedResponse('x')));
+    expect(button(resumeKey)).toBeEnabled();
+    expect(button(resumeKey)).not.toHaveTextContent(de.execute.resuming);
+
+    sendCommand.mockRejectedValueOnce(new Error('Verbindung weg'));
+    hold();
+    await act(async () => undefined);
+    expect(button(resumeKey)).toBeEnabled();
   });
 
   it('lässt sich nur fortsetzen, wenn die Regeln es erlauben', () => {
@@ -265,5 +293,5 @@ describe('ExecuteView: Bedienung', () => {
 });
 
 function tool(number: number): StatusData['tool'] {
-  return { number, length_offset_active: true, length_offset_mm: 50, doubtful_number: null };
+  return { number, length_offset_active: true, length_offset_mm: 50, doubtful_numbers: [] };
 }

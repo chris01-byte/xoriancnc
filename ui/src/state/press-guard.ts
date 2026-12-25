@@ -61,6 +61,19 @@ function isTyping(target: EventTarget | null, key: string): boolean {
   return target instanceof HTMLInputElement && target.type === 'text' && key !== 'Enter';
 }
 
+/**
+ * Verwirf einen Klick ohne Finger und Maus, solange die Seite nur noch `StopButton` annimmt.
+ *
+ * SAFETY: The browser clicks when the space bar is released, even if somebody has pressed „Stopp“ in
+ * between. In the trial the MDI line ran 0.3 s after the stop.
+ */
+function dropLateClick(event: MouseEvent): void {
+  if (document.body.dataset.guarded === undefined || event.detail !== 0) return;
+  if (event.target instanceof Element && event.target.closest('.stop-button') !== null) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 /** Weiß, welche Finger und Maustasten gerade drücken, und wartet, bis sie ruhen. */
 class Presses {
   private readonly held = new Map<number, Press>();
@@ -110,6 +123,7 @@ class Presses {
       window.addEventListener(name, act, { capture: true, passive: true });
     }
     window.addEventListener('keydown', (event) => this.dropKey(event), true);
+    window.addEventListener('click', dropLateClick, true);
   }
 
   /**
@@ -214,12 +228,13 @@ function guardPage(layer: HTMLElement | null, closesItself: boolean): void {
 }
 
 /**
- * Die Seite nimmt kurz nur noch `StopButton` an, weil gerade jemand auf `area` drückt.
+ * Nach „Stopp“ nimmt die Seite kurz nur noch `StopButton` an. Jeder weitere Druck verlängert das.
  *
- * SAFETY: Whoever presses „Stopp“ in fright goes on pressing, and not always on the button.
+ * SAFETY: Whoever presses „Stopp“ in fright goes on pressing, and not always on the button. In the
+ * trial the fifth press, 30 px too low, ran the MDI line.
  */
-export function guardAround(area: HTMLElement): void {
-  guardPage(area, false);
+export function guardAfterStop(): void {
+  guardPage(null, false);
 }
 
 /**

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import type { Activity } from '../src/api/protocol';
+import type { Activity, StatusFields } from '../src/api/protocol';
 import { activities } from '../src/api/protocol';
 import { baseStatus, toolChangeStatus, withProgram } from '../tests/status-fixtures';
 import { FakeService } from './fake-service';
@@ -115,6 +115,23 @@ for (const [name, size] of Object.entries(screens)) {
       }
     });
 
+    test('SAFETY: Was die Maschine tut, ist immer ganz zu lesen', async ({ page }) => {
+      const service = await FakeService.open(page);
+      const field = page.locator('.state-field');
+      for (const [activity, spindle, sentence] of sentences) {
+        service.show({ activity, spindle: { ...baseStatus.spindle, ...spindle } });
+        await expect(field).toContainText(sentence);
+        const isCut = await field.evaluate((box) =>
+          [...box.querySelectorAll('strong, div > span')].some(
+            // Die Buchstaben selbst ragen bis zu 2 px aus ihrer engen Zeile.
+            (text) =>
+              text.scrollWidth > text.clientWidth + 1 || text.scrollHeight > text.clientHeight + 3,
+          ),
+        );
+        expect(isCut, sentence).toBe(false);
+      }
+    });
+
     for (const [cover, open] of Object.entries(covers)) {
       test(`Stopp ist neben „${cover}“ ganz zu sehen und zu treffen`, async ({ page }) => {
         const service = await open(page);
@@ -133,6 +150,16 @@ for (const [name, size] of Object.entries(screens)) {
     }
   });
 }
+
+/** Die längsten Sätze des Zustandsfelds. */
+const sentences: readonly [Activity, Partial<StatusFields['spindle']>, string][] = [
+  ['idle', { at_rest: null }, 'Achsen stehen, Spindel aus oder im Auslauf'],
+  ['jogging', { at_rest: null }, 'Achse fährt, Spindel aus oder im Auslauf'],
+  ['program', { direction: 'cw', at_rest: true }, 'Achsen fahren, Spindel ein, aber steht'],
+  ['homing', { at_rest: false }, 'Achsen fahren, Spindel läuft noch aus'],
+  ['off', { at_rest: false }, 'Vorsicht, die Spindel dreht noch'],
+  ['off', {}, 'Unter „Einrichten“ einschalten'],
+];
 
 const titles: Record<Activity, string> = {
   starting: 'Steuerung startet',

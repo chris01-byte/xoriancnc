@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { baseStatus, rejectedResponse, withProgram } from '../tests/status-fixtures';
 import { FakeService } from './fake-service';
 import { Fingers } from './fingers';
-import { button, middle, openView, stopButton, untilUnguarded } from './pages';
+import { button, middle, openView, stopButton, untilUnguarded, visibleEndOfStop } from './pages';
 
 /** Was Hände wirklich tun: wischen, danebengreifen, hämmern und Tasten festhalten. */
 const running = withProgram(
@@ -61,6 +61,33 @@ test.describe('SAFETY: Regler für Vorschub und Spindel', () => {
         }
         expect(service.takeSent()).toEqual([]);
       });
+
+      test('Ein schnelles, schräges Wischen über den Griff verstellt nichts', async ({ page }) => {
+        // Schon die erste Bewegung ist 50 px lang, und erst danach rollt die Seite.
+        const service = await FakeService.open(page, running);
+        await openView(page, 'Ausführen');
+        await untilUnguarded(page);
+        const fingers = await Fingers.on(page);
+        for (const degrees of [20, 40, 50]) {
+          for (const side of [-1, 1]) {
+            const from = await middle((await feedSlider(page)).handle);
+            service.takeSent();
+            await fingers.press(1, from);
+            const [dx, dy] = [Math.sin, Math.cos].map(
+              (part) => 50 * part((degrees / 180) * Math.PI),
+            );
+            for (let step = 1; step <= 4; step += 1) {
+              await fingers.move(1, { x: from.x + side * step * dx!, y: from.y - step * dy! });
+              await page.waitForTimeout(16);
+            }
+            await fingers.lift(1);
+            await page.waitForTimeout(200);
+            expect(service.takeSent(), `${degrees}° neben der Senkrechten`).toEqual([]);
+            await page.locator('.frame__body').evaluate((body) => body.scrollTo(0, 0));
+            await page.waitForTimeout(400);
+          }
+        }
+      });
     });
   }
 
@@ -103,6 +130,105 @@ test.describe('SAFETY: Regler für Vorschub und Spindel', () => {
   });
 });
 
+test.describe('SAFETY: Der Streifen unter „Stopp“', () => {
+  for (const [name, viewport] of Object.entries({
+    'kleiner Bildschirm': { width: 800, height: 480 },
+    'Telefon quer': { width: 844, height: 390 },
+    'kleines Telefon quer': { width: 740, height: 360 },
+  })) {
+    test.describe(name, () => {
+      test.use({ hasTouch: true, viewport });
+
+      test('gehört zu „Stopp“, auch wenn gleich darunter eine Taste beginnt', async ({ page }) => {
+        // Der Browser rückt einen Finger auf die nächste Taste. Das war einmal „Zeile ausführen“.
+        test.setTimeout(90_000);
+        const service = await FakeService.open(page, withProgram({ name: 'halterung.ngc' }));
+        const fingers = await Fingers.on(page);
+        const { x, width, y, height } = (await page.locator('.stop').boundingBox())!;
+        const edge = await visibleEndOfStop(page);
+        expect(y + height).toBe(edge + 16);
+        let presses = 0;
+        for (const view of ['Einrichten', 'Programm'] as const) {
+          await openView(page, view);
+          if (view === 'Programm') await page.getByLabel('MDI-Zeile').fill('G91 G0 X10');
+          const keys = page.locator('.frame__body button:enabled:not(.stop-button)');
+          const below = await keys.evaluateAll(
+            (all, [left, right]) =>
+              all.flatMap((key, index) => {
+                const box = key.getBoundingClientRect();
+                const isInView = key.closest('.views') === null;
+                return isInView && box.left < right! && box.right > left! ? [index] : [];
+              }),
+            [x + 10, x + width - 10],
+          );
+          expect(below.length).toBeGreaterThan(2);
+          for (const index of below) {
+            const at = await keys.nth(index).evaluate(
+              (key, [left, right]) => {
+                const body = key.closest('.frame__body')!;
+                body.scrollBy(
+                  0,
+                  key.getBoundingClientRect().top - body.getBoundingClientRect().top,
+                );
+                const box = key.getBoundingClientRect();
+                const isFlush = Math.abs(box.top - body.getBoundingClientRect().top) < 1;
+                return isFlush
+                  ? (Math.max(box.left, left!) + Math.min(box.right, right!)) / 2
+                  : null;
+              },
+              [x, x + width],
+            );
+            if (at === null) continue; // So weit rollt die Seite nicht.
+            for (const [below, radius] of [
+              [9, 8],
+              [14, 16],
+            ] as const) {
+              await untilUnguarded(page);
+              service.takeSent();
+              await fingers.press(1, { x: at, y: edge + below, radius });
+              await page.waitForTimeout(30);
+              await fingers.lift(1);
+              await page.waitForTimeout(60);
+              expect(actions(service), `${view}, ${below} px darunter`).toEqual(['program.stop']);
+              presses += 1;
+            }
+          }
+        }
+        expect(presses).toBeGreaterThan(6);
+      });
+
+      test('ist längst verfehlt, und trotzdem setzt Weiterhämmern nichts in Gang', async ({
+        page,
+      }) => {
+        // Nach 1,2 s traf ein Druck 30 px darunter „Zeile ausführen“.
+        const service = await FakeService.open(page, withProgram({ name: 'halterung.ngc' }));
+        const fingers = await Fingers.on(page);
+        await openView(page, 'Programm');
+        await page.getByLabel('MDI-Zeile').fill('G91 G0 X10');
+        const execute = button(page, 'Zeile ausführen');
+        const stop = await middle(stopButton(page));
+        await execute.evaluate((key) => {
+          const body = key.closest('.frame__body')!;
+          body.scrollBy(0, key.getBoundingClientRect().top - body.getBoundingClientRect().top);
+        });
+        const below = await middle(execute);
+        await untilUnguarded(page);
+        service.takeSent();
+        for (const place of [stop, ...Array.from({ length: 9 }, () => below)]) {
+          await fingers.press(1, place);
+          await page.waitForTimeout(60);
+          await fingers.lift(1);
+          await page.waitForTimeout(240);
+        }
+        expect(actions(service)).toEqual(['program.stop']);
+        await untilUnguarded(page);
+        await execute.tap();
+        await expect.poll(() => actions(service)).toEqual(['mdi.execute']);
+      });
+    });
+  }
+});
+
 test.describe('SAFETY: Direkt unter „Stopp“', () => {
   for (const [name, viewport] of Object.entries({
     Maschine: { width: 1280, height: 800 },
@@ -117,7 +243,7 @@ test.describe('SAFETY: Direkt unter „Stopp“', () => {
       }) => {
         const service = await FakeService.open(page, withProgram({ name: 'halterung.ngc' }));
         const stop = (await stopButton(page).boundingBox())!;
-        const below = stop.y + stop.height + 12;
+        const below = (await visibleEndOfStop(page)) + 12;
         for (const view of ['Einrichten', 'Ausführen', 'Werkzeuge', 'Programm'] as const) {
           await openView(page, view);
           await untilUnguarded(page);
@@ -256,6 +382,27 @@ test('SAFETY: „Stopp“ bleibt rot, während jemand es hält', async ({ page }
 
 test.describe('Am Telefon', () => {
   test.use({ hasTouch: true, viewport: phone });
+
+  test('SAFETY: rückt keine Taste, wenn ein Hinweis kommt oder geht', async ({ page }) => {
+    // Verlor ein anderes Gerät die Referenz, lag „Maschine einschalten“, wo eben noch „Mit Tasten
+    // fahren“ war.
+    const service = await FakeService.open(page);
+    const places = () =>
+      page.locator('.jog-key, .choice button, .softkeys button').evaluateAll((keys) => {
+        const rolled = document.querySelector('.frame__body')!.scrollTop;
+        return keys.map((key) => key.getBoundingClientRect().top + rolled);
+      });
+    await expect(page.getByText('Bereit')).toBeVisible();
+    const before = await places();
+    service.show({ homed: { x: false, y: false, z: false } });
+    await expect(page.getByText('Erst alle referenzieren')).toBeVisible();
+    expect(await places()).toEqual(before);
+    service.show({ homed: baseStatus.homed });
+    await expect(page.getByText('Erst alle referenzieren')).toHaveCount(0);
+    await page.getByRole('button', { name: /^Mit Tasten fahren/ }).click();
+    await expect(page.getByText('Pfeil- und Bildtasten fahren')).toHaveCount(1);
+    expect(await places()).toEqual(before);
+  });
 
   test('SAFETY: rückt keine Taste, wenn ein Wert nicht zu lesen ist', async ({ page }) => {
     // Der Balken verschwand von selbst, und „Z minus“ lag, wo eben noch „Z plus“ war.

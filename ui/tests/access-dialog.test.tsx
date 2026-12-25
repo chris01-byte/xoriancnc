@@ -18,7 +18,8 @@ describe('AccessDialog', () => {
     });
     const dialog = render(<AccessDialog lastRole={null} onAuthenticate={authenticate} />);
 
-    fireEvent.click(dialog.getByLabelText(de.access.operator));
+    // SAFETY: Wörtlich und nicht aus der Sprachdatei: Vertauscht jemand sie dort, fällt es sonst nicht auf.
+    fireEvent.click(dialog.getByLabelText('Bedienen'));
     fireEvent.change(dialog.getByLabelText(de.access.pin), { target: { value: '1234' } });
     fireEvent.click(dialog.getByRole('button', { name: de.access.submit }));
 

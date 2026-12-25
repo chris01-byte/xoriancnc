@@ -79,17 +79,15 @@ function ToolFacts({
 }) {
   if (tool === undefined) return <p>{de.common.unknown}</p>;
   const entry = tools?.find(({ tool: number }) => number === tool.number);
-  const { doubtful_number } = tool;
+  const doubtful = tool.doubtful_numbers.map((number) =>
+    number === 0 ? de.technology.empty : `T${number}`,
+  );
   return (
     <p className="technology__tool">
       <output aria-label={de.technology.tool}>{tool.number}</output>{' '}
-      {/* SAFETY: LinuxCNC calculates with the old tool, but the new one may be in the spindle. */}
-      {doubtful_number === null ? null : (
-        <mark>
-          {doubtful_number === 0
-            ? de.technology.maybeEmpty
-            : interpolate(de.technology.maybeTool, { tool: doubtful_number })}
-        </mark>
+      {/* SAFETY: LinuxCNC calculates with the old tool, but another one may be in the spindle. */}
+      {doubtful.length === 0 ? null : (
+        <mark>{interpolate(de.technology.maybe, { tools: doubtful.join(de.technology.or) })}</mark>
       )}{' '}
       {tool.number === 0
         ? de.technology.noTool

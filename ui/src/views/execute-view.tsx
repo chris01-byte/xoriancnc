@@ -38,6 +38,7 @@ export function ExecuteView({
   const program = status?.program ?? null;
   const [starting, setStarting] = useState(false);
   const [showsLocked, setShowsLocked] = useState(false);
+  const [isResuming, setResuming] = useState(false);
   // Gestartet haben kann es auch ein anderes Gerät oder ein Kommando, dessen Antwort mit der
   // Verbindung verloren ging. Der Dialog hat dann nichts mehr zu fragen.
   if (starting && program?.state === 'active') setStarting(false);
@@ -51,6 +52,19 @@ export function ExecuteView({
     (...command: Parameters<CommandSender>) => void sendCommand(...command).catch(() => undefined),
     [sendCommand],
   );
+
+  // SAFETY: One at a time, and it says so. On a slow line nothing seemed to happen, the second one
+  // came through later, and the program went on past the next M0.
+  const resume = async () => {
+    setResuming(true);
+    try {
+      await sendCommand('program.resume', {});
+    } catch {
+      // Eine unterbrochene Verbindung zeigt schon das Zustandsfeld.
+    } finally {
+      setResuming(false);
+    }
+  };
 
   return (
     <section aria-label={de.execute.title} className="execute-view">
@@ -107,8 +121,9 @@ export function ExecuteView({
           ) : null}
           {/* SAFETY: Axes and spindle go on at once, without a question before. A tap was enough. */}
           <Softkey
-            disabled={!availability.resume}
-            onHeld={() => send('program.resume', {})}
+            detail={isResuming ? de.execute.resuming : undefined}
+            disabled={!availability.resume || isResuming}
+            onHeld={() => void resume()}
             slot={7}
           >
             {de.execute.resume}

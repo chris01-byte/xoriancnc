@@ -20,6 +20,7 @@ import { TouchButton } from '../components/touch-button';
 import { isEditable, mostEditableLines } from '../features/program/editable';
 import { MdiPanel } from '../features/program/mdi-panel';
 import { SaveAsDialog } from '../features/program/save-as-dialog';
+import type { Mdi } from '../features/program/use-mdi';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
 import type { ProgramActionAvailability } from '../state/action-availability';
@@ -37,6 +38,7 @@ interface ProgramViewProps {
   availability: ProgramActionAvailability;
   /** Liegt außerhalb der Ansicht, sonst ginge er verloren, sobald jemand sie wechselt. */
   draft: ProgramDraft | null;
+  mdi: Mdi;
   onDraft: Dispatch<SetStateAction<ProgramDraft | null>>;
   sendCommand: CommandSender;
   status: StatusData | null;
@@ -55,6 +57,7 @@ export function ProgramView({
   api,
   availability,
   draft,
+  mdi,
   onDraft,
   sendCommand,
   status,
@@ -82,6 +85,16 @@ export function ProgramView({
   // SAFETY: Hervorgehoben wird die Zeile, die gerade fährt. Der Text muss also der geladene sein.
   const loadedVersion = isLoaded ? `${loaded?.checksum}:${loaded?.source}` : null;
   const shown = source !== null && source.name === name ? source : null;
+  /**
+   * Was jetzt vor dem Bediener liegt, für alles, was erst nach einer Weile fertig wird.
+   *
+   * SAFETY: On a slow line another program had long been selected when an older upload came back. It
+   * took its place, and „In Maschine laden“ loaded the wrong one.
+   */
+  const present = useRef({ draft, name });
+  useEffect(() => {
+    present.current = { draft, name };
+  }, [draft, name]);
 
   const select = useCallback((next: string) => {
     setSelectedName(next);
@@ -139,7 +152,9 @@ export function ProgramView({
     setUploading(true);
     try {
       const descriptor = await api.upload(file.name, await file.text());
-      select(descriptor.name);
+      const { current } = present;
+      const isSame = current.draft === null && current.name === name;
+      if (isSame || current.name === descriptor.name) select(descriptor.name);
       setError(null);
       await refreshPrograms();
     } catch (cause) {
@@ -181,20 +196,23 @@ export function ProgramView({
         const stored = await storedText(api, target);
         const expected = target === draft.name ? draft.original : null;
         if (stored !== null && stored !== expected && stored !== draft.text) {
-          setOverwriting(target);
+          if (present.current.draft?.name === draft.name) setOverwriting(target);
           return;
         }
       }
       const { text: saved } = draft;
       await api.upload(target, saved);
-      setSource({ name: target, text: saved });
-      select(target);
-      // Was jemand inzwischen getippt hat, ist noch nicht gespeichert.
-      onDraft((latest) =>
-        latest === null || latest.text === saved
-          ? null
-          : { name: target, original: saved, text: latest.text },
-      );
+      const latest = present.current.draft;
+      if (latest?.name === draft.name) {
+        setSource({ name: target, text: saved });
+        select(target);
+        // Was jemand inzwischen getippt hat, ist noch nicht gespeichert.
+        onDraft(
+          latest.text === saved ? null : { name: target, original: saved, text: latest.text },
+        );
+      } else if (present.current.name === target) {
+        select(target);
+      }
       await refreshPrograms();
     } catch (cause) {
       fail(de.program.uploadError, cause);
@@ -292,11 +310,7 @@ export function ProgramView({
         )}
       </Pane>
 
-      <MdiPanel
-        canExecute={availability.mdi}
-        gcodes={status?.active_gcodes}
-        sendCommand={sendCommand}
-      />
+      <MdiPanel canExecute={availability.mdi} gcodes={status?.active_gcodes} mdi={mdi} />
 
       <input
         accept=".gcode,.nc,.ngc,text/plain"

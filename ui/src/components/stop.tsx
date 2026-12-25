@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 
 import { de } from '../i18n/de';
 import { isEscape } from '../state/escape';
-import { guardAround } from '../state/press-guard';
+import { guardAfterStop } from '../state/press-guard';
 import { StopButton } from './stop-button';
 
 interface StopProps {
@@ -26,7 +26,7 @@ export function Stop({ isUnderway, onStop }: StopProps) {
   useEffect(() => {
     stop.current = () => {
       // Wer in der Aufregung weiterdrückt und danebentrifft, soll nichts in Gang setzen.
-      if (place.current !== null) guardAround(place.current);
+      guardAfterStop();
       onStop();
     };
   }, [onStop]);

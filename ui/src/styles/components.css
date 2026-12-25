@@ -28,6 +28,18 @@
   text-overflow: ellipsis;
 }
 
+.pane__title mark {
+  padding: 1px 8px;
+  background: var(--color-caution);
+  color: var(--color-caution-text);
+  font-weight: 600;
+}
+
+.pane__title mark[data-tone='action'] {
+  background: var(--color-action);
+  color: var(--color-state-text);
+}
+
 .pane__title label {
   display: flex;
   gap: 8px;

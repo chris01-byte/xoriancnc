@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProgramApiError } from '../src/api/program-api';
 import type { StatusData } from '../src/api/protocol';
 import { mostEditableLines } from '../src/features/program/editable';
+import { useMdi } from '../src/features/program/use-mdi';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de, interpolate } from '../src/i18n/de';
 import type { ProgramActionAvailability } from '../src/state/action-availability';
@@ -61,11 +62,13 @@ function View({
   status: StatusData;
 }) {
   const [draft, setDraft] = useState<ProgramDraft | null>(null);
+  const mdi = useMdi(sendCommand);
   return (
     <ProgramView
       api={api}
       availability={{ ...everythingAllowed, ...allowed }}
       draft={draft}
+      mdi={mdi}
       onDraft={setDraft}
       sendCommand={sendCommand}
       status={status}
@@ -177,6 +180,98 @@ describe('ProgramView', () => {
     await waitFor(() => expect(stored.get('part.ngc')).toBe('G21\nG0 X1\nM2'));
     expect(screen.queryByText(de.program.overwriteTitle)).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: de.program.edit })).toBeInTheDocument();
+  });
+
+  /** Der nächste Upload ist gleich gespeichert, die Antwort darauf kommt aber erst auf Zuruf. */
+  function slowUpload() {
+    let answer: () => void = () => undefined;
+    api.upload.mockImplementationOnce((name, text) => {
+      stored.set(name, text);
+      const saved = { name, size_bytes: 1, modified_at: '2026-07-11T00:00:00Z' };
+      return new Promise((done) => (answer = () => done(saved)));
+    });
+    return () => act(async () => answer());
+  }
+  const isChosen = (name: string) =>
+    screen.getByRole('button', { name }).getAttribute('aria-pressed') === 'true';
+
+  it('SAFETY: tauscht nach einem späten Speichern kein Programm unter der Hand aus', async () => {
+    // Aus dem Entwurf von other.ngc wurde einer von part.ngc, und „Speichern“ überschrieb es damit.
+    const answer = slowUpload();
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    press(de.program.save);
+    await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    press(de.program.discard);
+    press(de.program.discardConfirm);
+    press('other.ngc');
+    await edit('G0 X1\nM2');
+    await answer();
+    expect(isChosen('other.ngc')).toBe(true);
+    expect(screen.getByRole('textbox', { name: de.program.code })).toHaveValue('G0 X1\nM2');
+    press(de.program.save);
+    await waitFor(() => expect(stored.get('other.ngc')).toBe('G0 X1\nM2'));
+    expect(stored.get('part.ngc')).toBe('G21\nM2');
+  });
+
+  it('zeigt nach einem späten Speichern, was jetzt in der Datei steht', async () => {
+    const answer = slowUpload();
+    render(view(withProgram()));
+    await edit('G0 X77\nM2');
+    press(de.program.save);
+    await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    press(de.program.discard);
+    press(de.program.discardConfirm);
+    await answer();
+    expect(await screen.findByText('X77')).toBeInTheDocument();
+  });
+
+  it('fragt nicht mehr nach, wenn der Entwurf inzwischen verworfen ist', async () => {
+    let read: (text: string) => void = () => undefined;
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    api.read.mockImplementationOnce(() => new Promise((done) => (read = done)));
+    press(de.program.save);
+    press(de.program.discard);
+    press(de.program.discardConfirm);
+    await act(async () => read('(vom zweiten Gerät)'));
+    expect(screen.queryByText(de.program.overwriteTitle)).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: wählt eine hochgeladene Datei nur, wenn niemand inzwischen eine andere gewählt hat', async () => {
+    const upload = () =>
+      fireEvent.change(screen.getByLabelText(de.program.upload), {
+        target: { files: { item: () => new File(['G0 X42'], 'neu.ngc') } },
+      });
+    const late = slowUpload();
+    render(view(withProgram()));
+    await screen.findByText('G999');
+    upload();
+    await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    press('other.ngc');
+    await late();
+    expect(await screen.findByRole('button', { name: 'neu.ngc' })).toBeInTheDocument();
+    expect(isChosen('other.ngc')).toBe(true);
+    press(de.program.load);
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('program.load', { name: 'other.ngc' });
+
+    upload();
+    await waitFor(() => expect(isChosen('neu.ngc')).toBe(true));
+  });
+
+  it('SAFETY: wählt sie auch nicht, wenn inzwischen jemand ein Programm bearbeitet', async () => {
+    const late = slowUpload();
+    render(view(withProgram()));
+    await screen.findByText('G999');
+    fireEvent.change(screen.getByLabelText(de.program.upload), {
+      target: { files: { item: () => new File(['G0 X42'], 'neu.ngc') } },
+    });
+    await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    await startEditing();
+    await late();
+    await screen.findByRole('button', { name: 'neu.ngc' });
+    press(de.program.discard);
+    expect(isChosen('part.ngc')).toBe(true);
   });
 
   it('verwirft Änderungen erst nach einer Rückfrage', async () => {
@@ -358,8 +453,8 @@ describe('MDI', () => {
     expect(panel()).not.toHaveTextContent(de.program.relative);
 
     rerender(view(withProgram({}, { active_gcodes: ['G0', 'G20', 'G91'] })));
-    expect(panel()).toHaveTextContent(de.program.inches);
-    expect(panel()).toHaveTextContent(de.program.relative);
+    expect(panel()).toHaveTextContent('G20: Alle Maße zählen in Zoll');
+    expect(panel()).toHaveTextContent('G91: Alle Wege zählen ab der jetzigen Position');
   });
 
   it('führt keine Zeile aus, solange es nicht erlaubt ist', () => {

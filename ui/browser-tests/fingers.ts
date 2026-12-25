@@ -3,6 +3,8 @@ import type { CDPSession, Page } from '@playwright/test';
 interface Place {
   x: number;
   y: number;
+  /** Wie breit der Finger aufliegt. Der Browser rückt ihn damit auf die nächste Taste. */
+  radius?: number;
 }
 
 /** Mehrere Finger auf einmal. Playwright selbst kennt nur einen. */
@@ -36,7 +38,10 @@ export class Fingers {
     type: 'touchStart' | 'touchMove' | 'touchEnd',
     fingers: readonly (readonly [number, Place])[] = [...this.down],
   ): Promise<void> {
-    const touchPoints = fingers.map(([id, { x, y }]) => ({ id, x, y }));
+    const touchPoints = fingers.map(([id, { x, y, radius = 8 }]) => ({
+      ...{ id, x, y },
+      ...{ radiusX: radius, radiusY: radius },
+    }));
     await this.session.send('Input.dispatchTouchEvent', { type, touchPoints });
   }
 }

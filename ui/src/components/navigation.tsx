@@ -30,8 +30,6 @@ export function Navigation({ activeView, isBlocked, onChange }: NavigationProps)
       if (view === undefined || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
         return;
       }
-      // Sonst lädt F5 die Seite neu und F1 öffnet die Hilfe des Browsers.
-      event.preventDefault();
       if (!isBlocked && !event.repeat) onChange(view);
     };
     window.addEventListener('keydown', press);

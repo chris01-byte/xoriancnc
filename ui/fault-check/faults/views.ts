@@ -9,7 +9,7 @@ export const viewFaults: readonly FaultyFile[] = [
       [
         'Referenzfahrt beginnt ohne Rückfrage',
         'onPress={() => setHoming(true)}',
-        "onPress={() => home('all')}",
+        "onPress={() => home('all', [])}",
       ],
       [
         'Nullpunkt setzen geht ohne Rückfrage',
@@ -61,6 +61,21 @@ export const viewFaults: readonly FaultyFile[] = [
         'onSwitch.length === 0 ? { axis: target }',
         'onSwitch.length < 9 ? { axis: target }',
       ],
+      [
+        'Niemand sagt, warum ohne Referenz nichts fährt',
+        '  if (needsHoming) return <mark>{de.setup.homeFirst}</mark>;\n',
+        '',
+      ],
+      [
+        'Niemand sagt, dass die Tasten der Tastatur fahren',
+        'keys ? <mark data-tone="action">{de.setup.keyJogHint}</mark> : null',
+        'null',
+      ],
+      [
+        'Setzt einen Nullpunkt, von dem niemand weiß, welcher es ist',
+        '          canConfirm={activeWcs !== undefined}\n',
+        '',
+      ],
     ],
   },
   {
@@ -88,7 +103,11 @@ export const viewFaults: readonly FaultyFile[] = [
         "onStop={() => send('program.pause', {})}",
         "onPress={() => send('program.pause', {})}",
       ],
-      ['Fortsetzen ist nie gesperrt', '            disabled={!availability.resume}\n', ''],
+      [
+        'Fortsetzen ist nie gesperrt',
+        'disabled={!availability.resume || isResuming}',
+        'disabled={isResuming}',
+      ],
       [
         'Start geht ohne Startdialog',
         'onPress={() => setStarting(true)}',
@@ -106,9 +125,20 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Zum Fortsetzen genügt ein Antippen',
-        "onHeld={() => send('program.resume', {})}",
-        "onPress={() => send('program.resume', {})}",
+        'onHeld={() => void resume()}',
+        'onPress={() => void resume()}',
       ],
+      [
+        '„Fortsetzen“ geht ein zweites Mal hinaus, bevor die Antwort kommt',
+        'disabled={!availability.resume || isResuming}',
+        'disabled={!availability.resume}',
+      ],
+      [
+        'Nach dem Halten sagt niemand, dass es weitergeht',
+        'detail={isResuming ? de.execute.resuming : undefined}',
+        'detail={undefined}',
+      ],
+      ['Nach einem Fehler lässt sich nie mehr fortsetzen', '      setResuming(false);\n', ''],
     ],
   },
   {
@@ -178,13 +208,33 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Beim Speichern geht verloren, was jemand weitertippt',
-        'latest === null || latest.text === saved',
-        'latest === null || saved !== null',
+        'latest.text === saved ? null :',
+        "latest.text !== '' ? null :",
       ],
       [
         'Der eigene gespeicherte Stand gilt als fremde Änderung',
         'original: saved, text: latest.text',
         'original: latest.original, text: latest.text',
+      ],
+      [
+        'Ein spätes Hochladen tauscht das gewählte Programm aus',
+        'if (isSame || current.name === descriptor.name) select(descriptor.name);',
+        'select(descriptor.name);',
+      ],
+      [
+        'Ein spätes Hochladen tauscht das Programm aus, das jemand bearbeitet',
+        'current.draft === null && current.name === name',
+        'current.draft !== null || current.name === name',
+      ],
+      [
+        'Ein spätes Speichern tauscht das Programm aus, das jemand bearbeitet',
+        '      if (latest?.name === draft.name) {\n',
+        '      if (latest != null) {\n',
+      ],
+      [
+        'Ein spätes Speichern fragt, ob ein anderes Programm zu überschreiben ist',
+        'if (present.current.draft?.name === draft.name) setOverwriting(target);',
+        'setOverwriting(target);',
       ],
     ],
   },
@@ -224,19 +274,9 @@ export const viewFaults: readonly FaultyFile[] = [
         'const canSend = ',
       ],
       [
-        'Eine abgelehnte MDI-Zeile verschwindet',
-        "        if (response.status === 'accepted') mdi.record(line);\n",
-        '        mdi.record(line);\n',
-      ],
-      [
-        'Eine zweite MDI-Zeile geht hinaus, während die erste unterwegs ist',
-        'canExecute && !isUnderway',
-        'canExecute',
-      ],
-      [
-        'Nach der ersten MDI-Zeile geht keine mehr',
-        '      .finally(() => setUnderway(false));',
-        '      .finally(() => undefined);',
+        'Die Eingabetaste führt aus, was gesperrt ist',
+        '    if (canSend) mdi.execute();\n',
+        '    mdi.execute();\n',
       ],
     ],
   },
@@ -310,7 +350,7 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Löscht ein Werkzeug ohne Rückfrage',
-        "onPress={() => setOpen('delete')}",
+        "onPress={() => show('delete')}",
         'onPress={() => selected !== null && void remove(selected)}',
       ],
       [
@@ -340,8 +380,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Eine Länge lässt sich ohne bekannte Korrektur übernehmen',
-        'status?.position === undefined || status.tool === undefined ||',
-        'status?.position === undefined || status.tool === null ||',
+        'status.tool === undefined || status.homed === undefined) {\n    return de.tools.touchOffUnknown;\n  }\n  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n  return status.tool.length_offset_active ?',
+        'status.homed === undefined) {\n    return de.tools.touchOffUnknown;\n  }\n  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n  return status.tool?.length_offset_active === true ?',
       ],
       [
         'Beim Bearbeiten zählt das Werkzeug selbst als doppelt',
@@ -353,6 +393,8 @@ export const viewFaults: readonly FaultyFile[] = [
         '<td>{formatMillimetres(entry.diameter_mm)}</td>\n                  <td>{formatMillimetres(entry.length_mm)}</td>',
         '<td>{formatMillimetres(entry.length_mm)}</td>\n                  <td>{formatMillimetres(entry.diameter_mm)}</td>',
       ],
+      ['Ein neuer Dialog zeigt, was vorher nicht ging', '    setProblem(null);\n', ''],
+      ['Niemand sagt, warum ein Werkzeug nicht gespeichert ist', '    setProblem(why);\n', ''],
     ],
   },
   {
@@ -385,7 +427,7 @@ export const viewFaults: readonly FaultyFile[] = [
       [
         'Eine Tasche gibt es zweimal',
         '  return owner === undefined\n',
-        '  return owner !== null\n',
+        '  return owner === undefined || owner.pocket === pocket\n',
       ],
       [
         'Eine unlesbare Position lässt die Rückfrage zur Länge offen',
@@ -484,8 +526,8 @@ export const viewFaults: readonly FaultyFile[] = [
     ],
   },
   {
-    file: 'features/program/use-mdi-history.ts',
-    tests: ['mdi-history'],
+    file: 'features/program/use-mdi.ts',
+    tests: ['mdi-history', 'program-view'],
     faults: [
       [
         'Eine ausgeführte MDI-Zeile bleibt stehen',
@@ -496,6 +538,31 @@ export const viewFaults: readonly FaultyFile[] = [
         'Was schon weitergetippt war, geht mit der alten MDI-Zeile verloren',
         "    setValue((current) => (isDone(current) ? '' : current));\n",
         "    setValue('');\n",
+      ],
+      [
+        'Eine abgelehnte MDI-Zeile verschwindet',
+        "        if (response.status === 'accepted') record(line);\n",
+        '        if (response.status !== undefined) record(line);\n',
+      ],
+      [
+        'Eine zweite MDI-Zeile geht hinaus, während die erste unterwegs ist',
+        'canExecute: !isUnderway && line.length > 0',
+        'canExecute: line.length > 0',
+      ],
+      [
+        'Nach der ersten MDI-Zeile geht keine mehr',
+        '      .finally(() => setUnderway(false));',
+        '      .finally(() => undefined);',
+      ],
+      [
+        'Nach einem Abriss sagt niemand, dass die Zeile vielleicht schon lief',
+        '.catch(() => setUnclear(line))',
+        '.catch(() => undefined)',
+      ],
+      [
+        'Der Hinweis dazu steht auch an jeder anderen Zeile',
+        'isUnclear: unclear === line',
+        'isUnclear: unclear !== null',
       ],
     ],
   },

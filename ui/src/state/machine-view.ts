@@ -43,6 +43,8 @@ export function describeMachine(state: MachineStoreState): MachineView {
   const kind = kindOf(state, status);
   const { title, detail } = de.machine[kind];
   const missing = kind in needsNoValues ? null : missingText(status);
+  // SAFETY: Even before what cannot be read. It is measured, and somebody may reach in.
+  const isTurning = kind in standsStill && status?.spindle?.at_rest === false;
   return {
     kind,
     // SAFETY: Something is wrong, but whatever moves keeps the colour of moving.
@@ -51,7 +53,9 @@ export function describeMachine(state: MachineStoreState): MachineView {
     detail:
       state.freshness === 'stale' && status !== null
         ? de.connection.outdated
-        : (missing ?? detailOf(kind, status) ?? detail),
+        : isTurning
+          ? de.spindleState.stillTurning
+          : (missing ?? detailOf(kind, status) ?? detail),
   };
 }
 
@@ -64,6 +68,15 @@ const needsNoValues: Partial<Record<MachineKind, true>> = {
   unknown_reference: true,
   failed: true,
   starting: true,
+};
+/** Hier fährt keine Achse, und jemand greift vielleicht in die Maschine. */
+const standsStill: Partial<Record<MachineKind, true>> = {
+  // Der Umrichter misst auch ohne LinuxCNC weiter.
+  failed: true,
+  starting: true,
+  estop: true,
+  off: true,
+  not_homed: true,
 };
 /** So viele Namen haben in der zweiten Zeile Platz. */
 const mostNames = 2;
@@ -106,42 +119,31 @@ function detailOf(kind: MachineKind, status: StatusData | null): string | null {
       if (tool === undefined) return null;
       return tool === 0 ? de.toolChange.emptySpindle : interpolate(de.toolChange.insert, { tool });
     }
+    case 'off':
+    case 'estop':
     case 'not_homed': {
-      if (isTurning(status)) return de.spindleState.stillTurning;
+      // SAFETY: Without power she runs down for seconds. If nobody measures it, say so.
+      if (status?.spindle?.at_rest === null) return de.spindleState.off.unmeasured;
+      if (kind !== 'not_homed') return null;
       const missing = axes.filter((axis) => status?.homed?.[axis] !== true);
       const names = missing.map((axis) => de.axis[axis]).join(', ');
       return interpolate(de.machine.not_homed.detail, { axes: names });
     }
-    case 'off':
-    case 'estop':
-      return isTurning(status) ? de.spindleState.stillTurning : null;
     case 'program':
     case 'program_paused':
+    case 'homing':
+    case 'jogging':
+    case 'moving':
     case 'idle': {
       const spindle = status?.spindle;
       if (spindle === undefined) return null;
-      const isOn = spindle.direction !== 'stopped';
-      const { atRest, on, slowing, unmeasured } = de.spindleState;
-      const text = isOn
-        ? on
-        : spindle.at_rest === null
-          ? unmeasured
-          : spindle.at_rest
-            ? atRest
-            : slowing;
+      const { atRest, turning, unmeasured } =
+        de.spindleState[spindle.direction === 'stopped' ? 'off' : 'on'];
+      const text =
+        spindle.at_rest === null ? unmeasured : spindle.at_rest === true ? atRest : turning;
       return interpolate(de.axesToo[kind], { spindle: text });
     }
     default:
       return null;
   }
-}
-
-/**
- * Ob die Spindel gemessen dreht.
- *
- * SAFETY: „Spindel aus“ stood there right after switching off. From 24000 rpm she runs down for
- * seconds, and somebody may reach in.
- */
-function isTurning(status: StatusData | null): boolean {
-  return status?.spindle?.at_rest === false;
 }

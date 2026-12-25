@@ -64,6 +64,20 @@ const type = (label: string, value: string) =>
 const loaded = () => screen.findByText('Schaftfräser 6 mm');
 
 describe('Werkzeugtabelle', () => {
+  it('SAFETY: speichert Länge und Durchmesser so, wie die Felder heißen', async () => {
+    // Wörtlich und nicht aus der Sprachdatei: Vertauscht jemand sie dort, fällt es sonst nicht auf.
+    const service = toolService();
+    render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    press('T2');
+    press(de.tools.edit);
+    type('Länge (mm)', '41');
+    type('Durchmesser (mm)', '8');
+    press(de.tools.save);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(service.updates()).toEqual([[mill, { ...drill, length_mm: 41, diameter_mm: 8 }]]);
+  });
+
   it('zeigt jedes Werkzeug und welches in der Spindel steckt', async () => {
     render(<View sendCommand={toolService().sendCommand} />);
     await loaded();
@@ -73,6 +87,24 @@ describe('Werkzeugtabelle', () => {
       `T1${de.tools.inSpindle}Schaftfräser612,51Schaftfräser 6 mm`,
       'T2Bohrer612,54Bohrer',
     ]);
+  });
+
+  it('zeigt in einem neuen Dialog nicht mehr, was vorher nicht ging', async () => {
+    const service = toolService();
+    render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    press('T1');
+    service.sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'busy'));
+    press(de.tools.delete);
+    press(de.tools.deleteConfirm);
+    expect(await screen.findByRole('alert')).toHaveTextContent(de.commandReasons.busy);
+    press(de.tools.edit);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // Was jetzt nicht geht, steht im Dialog.
+    service.sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'busy'));
+    press(de.tools.save);
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(de.commandReasons.busy);
   });
 
   it('ändert genau das gewählte Werkzeug und lässt alle anderen stehen', async () => {

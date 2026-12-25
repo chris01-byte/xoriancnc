@@ -19,6 +19,13 @@ export async function middle(target: Locator) {
   return { x: x + width / 2, y: y + height / 2 };
 }
 
+/**
+ * Wo „Stopp“ für das Auge endet, genau wie das Zustandsfeld daneben. Auf manchen Bildschirmen gehört
+ * ihm noch ein Streifen darunter.
+ */
+export const visibleEndOfStop = (page: Page) =>
+  page.locator('.state-field').evaluate((field) => field.getBoundingClientRect().bottom);
+
 /** Warte, bis die Seite nach einem Druck auf „Stopp“ oder einem Dialog wieder alles annimmt. */
 export const untilUnguarded = (page: Page) =>
   expect(page.locator('body[data-guarded]')).toHaveCount(0, { timeout: 4000 });

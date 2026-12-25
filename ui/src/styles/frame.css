@@ -146,7 +146,7 @@
 }
 
 .stop .touch-button[data-underway] {
-  background: var(--color-danger-edge);
+  background-color: var(--color-danger-edge);
 }
 
 .frame__no-stop {

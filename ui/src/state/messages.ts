@@ -29,10 +29,11 @@ export function mostImportant(
 }
 
 /**
- * Ob seit einem abgelehnten Kommando eine Warnung oder ein Fehler kam, den noch niemand gelesen hat.
+ * Ob eine Meldung wichtiger ist als ein abgelehntes Kommando: ein Fehler, den noch niemand gelesen
+ * hat, oder eine Warnung, die erst danach kam.
  *
- * SAFETY: One refused jog kept the fault of the spindle drive out of sight until somebody opened the
- * list.
+ * SAFETY: A fault ends a held jog, and its next renewal is refused. „Kommando abgelehnt“ stood there
+ * instead of „Der Antrieb der Achse X meldet eine Störung“.
  */
 export function isOutrun(
   rejection: Rejection,
@@ -40,7 +41,10 @@ export function isOutrun(
   unread: readonly Message[],
 ): boolean {
   const since = unreadMessages(messages, rejection.after).length;
-  return unread.slice(0, since).some(({ event }) => event.severity !== 'info');
+  return unread.some(
+    ({ event }, index) =>
+      event.severity === 'error' || (index < since && event.severity === 'warning'),
+  );
 }
 
 /** Merkt sich, bis wohin gelesen ist, auch über ein Neuladen der Seite hinweg. */

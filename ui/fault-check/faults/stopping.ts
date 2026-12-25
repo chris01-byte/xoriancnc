@@ -23,11 +23,7 @@ export const stopFaults: readonly FaultyFile[] = [
         'event.timeStamp - pressedAt < samePressMs || ',
         '',
       ],
-      [
-        'Nach dem Stopp setzt ein Druck daneben etwas in Gang',
-        '      if (place.current !== null) guardAround(place.current);\n',
-        '',
-      ],
+      ['Nach dem Stopp setzt ein Druck daneben etwas in Gang', '      guardAfterStop();\n', ''],
       [
         'Niemand sagt, dass der Stopp unterwegs ist',
         '{isUnderway ? de.stop.underway : de.stop.key}',
@@ -195,7 +191,7 @@ export const stopFaults: readonly FaultyFile[] = [
       [
         'Abgelehnter Stopp bleibt unerwähnt',
         "          response.status === 'accepted'\n",
-        '          response.status !== undefined\n',
+        "          typeof response.status === 'string'\n",
       ],
       ['Alte Antwort löscht den neuen Stopp', '        if (this.open !== stop) return;\n', ''],
       [
@@ -521,6 +517,21 @@ export const stopFaults: readonly FaultyFile[] = [
         'Eine verworfene Taste bleibt ohne Erklärung',
         "    body.dataset.guarded = 'pressed';\n",
         '',
+      ],
+      [
+        'Wer nach „Stopp“ die Leertaste loslässt, drückt noch eine Taste',
+        "    window.addEventListener('click', dropLateClick, true);\n",
+        '',
+      ],
+      [
+        '„Stopp“ nimmt mit der Tastatur keinen zweiten Druck an',
+        "  if (event.target instanceof Element && event.target.closest('.stop-button') !== null) return;\n  event.preventDefault();",
+        '  event.preventDefault();',
+      ],
+      [
+        'Wer nach „Stopp“ danebendrückt, setzt bald etwas in Gang',
+        '  guardPage(null, false);\n',
+        "  guardPage(document.querySelector<HTMLElement>('.stop'), false);\n",
       ],
     ],
   },

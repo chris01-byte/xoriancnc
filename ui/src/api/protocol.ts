@@ -148,10 +148,10 @@ export interface StatusFields {
     length_offset_active: boolean;
     length_offset_mm: number;
     /**
-     * Nach einem abgebrochenen Wechsel steckt vielleicht schon dieses, 0 für keines. `null` heißt:
-     * Es gibt keinen Zweifel.
+     * Nach abgebrochenen Wechseln steckt vielleicht schon eines davon, 0 für keines. Leer heißt: Es
+     * gibt keinen Zweifel.
      */
-    doubtful_number: number | null;
+    doubtful_numbers: number[];
   };
   overrides: {
     feed: number;
@@ -617,7 +617,8 @@ function isTool(value: unknown): value is StatusFields['tool'] {
     (value.number as number) >= 0 &&
     typeof value.length_offset_active === 'boolean' &&
     isNumber(value.length_offset_mm) &&
-    (value.doubtful_number === null || isNumber(value.doubtful_number))
+    Array.isArray(value.doubtful_numbers) &&
+    value.doubtful_numbers.every(isNumber)
   );
 }
 

@@ -29,10 +29,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+const place = { clientX: 500, clientY: 300 };
 const press = (details: object = {}) =>
-  pointer('pointerDown', { button: 0, buttons: 1, clientX: 500, ...details }, handle());
+  pointer('pointerDown', { button: 0, buttons: 1, ...place, ...details }, handle());
 const pull = (clientX: number, details: object = {}) =>
-  pointer('pointerMove', { buttons: 1, clientX, ...details }, handle());
+  pointer('pointerMove', { buttons: 1, ...place, clientX, ...details }, handle());
 
 describe('SAFETY: Regler', () => {
   it('folgt dem Griff, und zwar ohne Sprung', () => {
@@ -58,6 +59,28 @@ describe('SAFETY: Regler', () => {
     pointer('pointerUp', {}, handle());
     fireEvent.click(handle());
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['steil', 520, 246],
+    ['schräg', 536, 264],
+    ['fast zur Seite', 540, 322],
+    ['langsam nach unten, dann zur Seite', 505, 311],
+  ])('folgt keinem Wischen über die Seite: %s', (_how, clientX, clientY) => {
+    // Schon die erste Bewegung war 40 px lang, und erst danach rollte die Seite: 100 wurde 84.
+    render(slider());
+    press();
+    pull(clientX, { clientY });
+    pull(600, { clientY });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(part()).toBe('0.5');
+  });
+
+  it('folgt auch einer Hand, die nicht ganz waagerecht zieht', () => {
+    render(slider());
+    press();
+    pull(540, { clientY: 318 });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(130);
   });
 
   it('nimmt daneben gar keinen Druck an', () => {
@@ -97,6 +120,22 @@ describe('SAFETY: Regler', () => {
     expect(onChange).not.toHaveBeenCalled();
     pull(560);
     expect(onChange).toHaveBeenCalledExactlyOnceWith(150);
+  });
+
+  it('geht zurück, wenn der Browser daraus doch ein Rollen macht, aber nie nach oben', () => {
+    render(slider());
+    press();
+    pull(540);
+    expect(onChange).toHaveBeenLastCalledWith(130);
+    pointer('pointerCancel', {}, handle());
+    expect(onChange).toHaveBeenLastCalledWith(100);
+
+    // Wer gerade bremst, weil etwas nicht stimmt, soll nicht wieder schneller werden.
+    onChange.mockClear();
+    press();
+    pull(460);
+    pointer('pointerCancel', {}, handle());
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(70);
   });
 
   it.each(['pointerCancel', 'lostPointerCapture'] as const)('lässt nach %s los', (name) => {
@@ -147,6 +186,21 @@ describe('SAFETY: Regler', () => {
     locked.rerender(slider());
     pull(560);
     expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('gibt den Griff ab, sobald niemand mehr weiß, wo er steht', () => {
+    // Danach stand er auf 25 % neben „100 %“, und Pfeil rechts schickte 26.
+    const { rerender } = render(slider());
+    press();
+    pull(410);
+    expect(part()).toBe('0.1');
+    rerender(slider({ value: null }));
+    rerender(slider());
+    expect(part()).toBe('0.5');
+    expect(screen.getByRole('slider')).toHaveValue('100');
+    onChange.mockClear();
+    pull(600);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('hat keinen Griff, solange niemand weiß, wo er steht', () => {

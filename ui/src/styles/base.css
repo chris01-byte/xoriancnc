@@ -149,7 +149,7 @@ abbr {
 
 /* Gedrückt wird sie dunkler, aber nie grau: Das hieße „gesperrt“. */
 .touch-button--danger:active:not(:disabled) {
-  background: var(--color-danger-edge);
+  background-color: var(--color-danger-edge);
 }
 
 input,

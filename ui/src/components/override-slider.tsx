@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 interface OverrideSliderProps {
   disabled: boolean;
@@ -13,6 +13,7 @@ interface Drag {
   pointerId: number;
   /** Wo der Griff den Finger aufnahm und auf welchem Wert er da stand. */
   x: number;
+  y: number;
   from: number;
   width: number;
   isFollowing: boolean;
@@ -21,6 +22,8 @@ interface Drag {
 
 /** So weit muss jemand ziehen, bis der Griff folgt. Weniger ist ein Antippen oder Verrutschen. */
 const slipPx = 10;
+/** So viel mehr zur Seite als nach oben oder unten. Alles andere ist ein Wischen über die Seite. */
+const sideways = 2;
 const primaryButton = 1;
 /** Sie springen um viele Prozent oder gleich ans Ende. */
 const farKeys = new Set(['Home', 'End', 'PageUp', 'PageDown']);
@@ -39,10 +42,23 @@ export function OverrideSlider({ disabled, label, maximum, onChange, value }: Ov
     drag.current = null;
     setWanted(null);
   };
+  // SAFETY: Whoever held it when the values were lost does not hold it any more. The handle stood at
+  // 25 % beside „100 %“, and the next arrow key sent 26.
+  const isLocked = disabled || value === null;
+  if (isLocked && wanted !== null) setWanted(null);
+  useLayoutEffect(() => {
+    if (isLocked) drag.current = null;
+  }, [isLocked]);
+  /** SAFETY: The browser took it for a swipe. Never back up: Somebody may have slowed down. */
+  const giveUp = () => {
+    const { current } = drag;
+    if (current !== null && current.sent > current.from) onChange(current.from);
+    letGo();
+  };
 
   const press = (event: PointerEvent<HTMLSpanElement>) => {
-    if (event.button !== 0 || !event.isPrimary || disabled || value === null) return;
-    const { currentTarget, clientX, pointerId } = event;
+    if (event.button !== 0 || !event.isPrimary || isLocked) return;
+    const { currentTarget, clientX, clientY, pointerId } = event;
     if (typeof currentTarget.setPointerCapture === 'function') {
       currentTarget.setPointerCapture(pointerId);
     }
@@ -51,18 +67,22 @@ export function OverrideSlider({ disabled, label, maximum, onChange, value }: Ov
     drag.current = {
       pointerId,
       x: clientX,
+      y: clientY,
       from: value,
       width: room,
       isFollowing: false,
       sent: value,
     };
   };
-  const pull = ({ buttons, clientX, pointerId }: PointerEvent<HTMLSpanElement>) => {
+  const pull = ({ buttons, clientX, clientY, pointerId }: PointerEvent<HTMLSpanElement>) => {
     const { current } = drag;
     if (current === null || current.pointerId !== pointerId) return;
-    if (disabled || (buttons & primaryButton) === 0) return letGo();
+    if ((buttons & primaryButton) === 0) return letGo();
     if (!current.isFollowing) {
-      if (Math.abs(clientX - current.x) < slipPx) return;
+      const [aside, along] = [Math.abs(clientX - current.x), Math.abs(clientY - current.y)];
+      if (Math.max(aside, along) < slipPx) return;
+      // SAFETY: Whoever swipes over the page means the page, even if the finger began on the handle.
+      if (aside < sideways * along) return letGo();
       current.isFollowing = true;
       current.x += Math.sign(clientX - current.x) * slipPx;
     }
@@ -87,7 +107,7 @@ export function OverrideSlider({ disabled, label, maximum, onChange, value }: Ov
         // SAFETY: Without the present value the slider stands somewhere, and the first touch would
         // send that.
         data-unknown={value === null || undefined}
-        disabled={disabled || value === null}
+        disabled={isLocked}
         max={maximum}
         min={0}
         onChange={(event) => onChange(Number(event.currentTarget.value))}
@@ -103,7 +123,7 @@ export function OverrideSlider({ disabled, label, maximum, onChange, value }: Ov
           aria-hidden="true"
           className="slider__handle"
           onLostPointerCapture={letGo}
-          onPointerCancel={letGo}
+          onPointerCancel={giveUp}
           onPointerDown={press}
           onPointerMove={pull}
           onPointerUp={letGo}

@@ -110,7 +110,7 @@ describe('SAFETY: Stilvorlage', () => {
   it('macht einen gedrückten Knopf zum Anhalten nie grau', () => {
     // Grau heißt „gesperrt“. Wer „Stopp“ hielt, glaubte, es ginge nicht.
     const pressed = '.touch-button--danger:active:not(:disabled)';
-    expect(rule(pressed)).toContain('background: var(--color-danger-edge);');
+    expect(rule(pressed)).toContain('background-color: var(--color-danger-edge);');
   });
 
   it('lässt niemanden mit zwei Fingern vergrößern oder durch Herunterziehen neu laden', () => {

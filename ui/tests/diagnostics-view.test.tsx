@@ -44,6 +44,30 @@ describe('Signale', () => {
     expect(signal('Taster')[0]).toBe('frei');
   });
 
+  it('SAFETY: sagen „offen“, wenn die Not-Aus-Kette offen ist, und „gestört“ bei einer Störung', () => {
+    const see = (isGood: boolean) => {
+      const parts = { granted: isGood, heartbeat: isGood, card: isGood, drives: isGood };
+      renderView({ ...baseStatus, release: { ...parts, estop_chain: isGood } });
+      const words = [
+        'Not-Aus-Kette',
+        'Achsen und Spindel',
+        'Lebenszeichen',
+        'Mesa-Karte',
+        'Antriebe',
+      ].map((label) => signal(label)[0]);
+      cleanup();
+      return words;
+    };
+    expect(see(false)).toEqual(['offen', 'gesperrt', 'fehlt', 'gestört', 'gestört']);
+    expect(see(true)).toEqual([
+      'geschlossen',
+      'freigegeben',
+      'kommt an',
+      'in Ordnung',
+      'in Ordnung',
+    ]);
+  });
+
   it('heißen „ausgelöst“ und „frei“, und nur das Auffällige hat Farbe', () => {
     renderView(baseStatus);
     for (const axis of ['X', 'Y', 'Z']) {

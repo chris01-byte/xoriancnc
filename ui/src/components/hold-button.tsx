@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 
 import { de } from '../i18n/de';
+import { isEscape } from '../state/escape';
 import { areSeveralPressing } from '../state/press-guard';
 import { TouchButton } from './touch-button';
 
@@ -18,6 +19,8 @@ interface HoldButtonProps {
   disabled?: boolean;
   onHeld: () => void;
   style?: CSSProperties;
+  /** Steht statt des Hinweises unter der Beschriftung. */
+  underway?: string | undefined;
 }
 
 /**
@@ -32,6 +35,7 @@ export function HoldButton({
   disabled = false,
   onHeld,
   style,
+  underway,
 }: HoldButtonProps) {
   const [heldMs, setHeldMs] = useState(0);
   /** Was unter der Beschriftung steht. Sonst weiß niemand, warum ein Druck nichts bewirkt. */
@@ -73,7 +77,8 @@ export function HoldButton({
         className="hold-button__fill"
         style={{ width: `${(heldMs / holdMs) * 100}%` }}
       />
-      <span className="hold-button__label">{children}</span> <small>{de.hold[hint]}</small>
+      <span className="hold-button__label">{children}</span>{' '}
+      <small>{underway ?? de.hold[hint]}</small>
     </TouchButton>
   );
 }
@@ -154,6 +159,11 @@ function follow(
   listen('pointerdown', () => {
     end();
     onOther();
+  });
+  // SAFETY: „Stopp“ ends it, on the keyboard as well. The clock ran on, and „Fortsetzen“ went out
+  // right after the stop.
+  listen('keydown', (event) => {
+    if (isEscape(event)) end();
   });
   // Danach meldet der Browser das Loslassen nicht mehr.
   listen('blur', ({ target }) => {

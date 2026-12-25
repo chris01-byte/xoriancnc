@@ -51,7 +51,7 @@ describe('Ablehnungen', () => {
     ],
   ])('%s mit Meldung %s zeigt %s', (reason, text, expected) => {
     // Auch wenn es Meldungen gibt: Das hier ist die Antwort auf den letzten Druck.
-    const before = apiEvent(1, { severity: 'error' });
+    const before = apiEvent(1, { severity: 'warning' });
     render(line([before], { error: rejected(before.event_id, reason, text) }));
     expect(screen.getByRole('alert')).toHaveTextContent(expected);
     expect(screen.getByRole('alert')).toHaveTextContent('09:15:00');
@@ -76,6 +76,17 @@ describe('Ablehnungen', () => {
     // Vor der ersten Meldung abgelehnt.
     rerender(line([fault], { error: rejected(null) }));
     expect(button()).toHaveTextContent('Umrichterfehler 12');
+  });
+
+  it('SAFETY: verdrängen keine Störung, die noch niemand gelesen hat', () => {
+    // Die Störung beendet einen gehaltenen Jog, und dessen nächste Erneuerung lehnt der Service ab.
+    const fault = apiEvent(1, { message: 'Der Antrieb der Achse X', severity: 'error' });
+    const warning = apiEvent(2, { message: 'Achse X angehalten', severity: 'warning' });
+    const error = rejected(warning.event_id, 'jog_ended');
+    const { rerender } = render(line([warning, fault], { error }));
+    expect(button()).toHaveTextContent('Der Antrieb der Achse X');
+    rerender(line([warning, fault], { error, readUntil: fault.event_id }));
+    expect(button()).toHaveTextContent(de.commandReasons.jog_ended);
   });
 });
 

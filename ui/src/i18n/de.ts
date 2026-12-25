@@ -41,11 +41,11 @@ export const de = {
     starting: { title: 'Steuerung startet', detail: 'Das dauert wenige Sekunden' },
     off: { title: 'Maschine aus', detail: 'Unter „Einrichten“ einschalten' },
     tool_change: { title: 'Werkzeugwechsel', detail: 'Wartet auf die Bestätigung' },
-    homing: { title: 'Referenzfahrt', detail: 'Achsen fahren von selbst' },
+    homing: { title: 'Referenzfahrt', detail: 'Achsen fahren' },
     jogging: { title: 'Joggen', detail: 'Achse fährt' },
     program_paused: { title: 'Pause', detail: 'Weiter mit „Fortsetzen“' },
     program: { title: 'Programm läuft', detail: 'Achsen fahren' },
-    moving: { title: 'Vorgang läuft', detail: 'Achsen können fahren' },
+    moving: { title: 'Vorgang läuft', detail: 'Achsen fahren' },
     not_homed: { title: 'Nicht referenziert', detail: 'Referenzfahrt fehlt: {axes}' },
     idle: { title: 'Bereit', detail: 'Achsen stehen' },
   },
@@ -54,13 +54,18 @@ export const de = {
     program: 'Achsen fahren, {spindle}',
     program_paused: 'Achsen stehen, {spindle}',
     idle: 'Achsen stehen, {spindle}',
+    homing: 'Achsen fahren, {spindle}',
+    jogging: 'Achse fährt, {spindle}',
+    moving: 'Achsen fahren, {spindle}',
   },
+  /** Erst, wie sie eingeschaltet ist, dann, was der Umrichter misst. */
   spindleState: {
-    on: 'Spindel dreht',
-    slowing: 'Spindel läuft noch aus',
-    atRest: 'Spindel steht',
-    /** Ausgeschaltet, aber niemand misst, ob sie steht. */
-    unmeasured: 'Spindel aus oder im Auslauf',
+    on: { turning: 'Spindel dreht', atRest: 'Spindel ein, aber steht', unmeasured: 'Spindel ein' },
+    off: {
+      turning: 'Spindel läuft noch aus',
+      atRest: 'Spindel steht',
+      unmeasured: 'Spindel aus oder im Auslauf',
+    },
     /** Statt allem anderen, wenn die Maschine aus ist oder die Referenz fehlt. */
     stillTurning: 'Vorsicht, die Spindel dreht noch',
   },
@@ -174,8 +179,9 @@ export const de = {
     title: 'Werkzeug, Vorschub, Spindel',
     tool: 'Werkzeug',
     noTool: 'kein Werkzeug',
-    maybeTool: 'vielleicht T{tool}',
-    maybeEmpty: 'vielleicht leer',
+    maybe: 'vielleicht {tools}',
+    empty: 'leer',
+    or: ' oder ',
     length: 'Länge {length}',
     noLength: 'ohne Längenkorrektur',
     feed: 'Vorschub',
@@ -215,8 +221,7 @@ export const de = {
     enable: 'Maschine einschalten',
     disable: 'Maschine ausschalten',
     home: 'Referenzfahrt',
-    homeFirst:
-      'Vor dem Fahren alle Achsen referenzieren. Das ist nach jedem Ausschalten wieder nötig.',
+    homeFirst: 'Erst alle referenzieren',
     jogging: 'Joggen',
     step: 'Schrittweite',
     millimetres: '{value} mm',
@@ -227,8 +232,7 @@ export const de = {
     jog: { plus: '{axis} plus', minus: '{axis} minus' },
     jogShort: { plus: '{axis}+', minus: '{axis}−' },
     keyJog: 'Mit Tasten fahren',
-    keyJogHint:
-      'Pfeiltasten fahren X und Y, Bild auf und Bild ab Z. Es endet, sobald etwas anderes berührt wird, und nach einer Minute ohne Taste.',
+    keyJogHint: 'Pfeil- und Bildtasten fahren',
     origin: 'Nullpunkt',
     selectWcs: 'Koordinatensystem',
     zeroAxis: '{axis} auf 0 setzen',
@@ -256,8 +260,11 @@ export const de = {
         minus: '{axis} zuerst nach plus, dann nach minus',
       },
     },
+    notNow: 'Gerade ist keine Referenzfahrt möglich.',
     unknown: 'Reihenfolge und Richtung sind gerade nicht zu lesen.',
     switchesUnknown: 'Die Referenzschalter sind gerade nicht zu lesen.',
+    loose:
+      'Ein Referenzschalter war eben noch ausgelöst und ist es nicht mehr, obwohl nichts fuhr: {axes}. Bitte Schalter und Kabel ansehen, dann den Dialog neu öffnen.',
     onSwitch: 'Referenzschalter schon ausgelöst',
     onSwitchHint:
       'Klemmt der Schalter oder ist er falsch angeschlossen, fährt die Achse bis an ihren Anschlag. Bitte an der Maschine nachsehen.',
@@ -431,6 +438,7 @@ export const de = {
     start: 'Start',
     pause: 'Pause',
     resume: 'Fortsetzen',
+    resuming: 'Geht weiter …',
     singleBlock: 'Einzelsatz',
     dryRun: 'Probelauf',
     dryRunUnavailable:
@@ -644,6 +652,8 @@ export const de = {
     mdi: 'MDI',
     mdiLabel: 'MDI-Zeile',
     mdiPlaceholder: 'G-Code-Zeile eingeben, Pfeil hoch zeigt frühere',
+    mdiUnclear:
+      'Auf diese Zeile kam keine Antwort. Vielleicht ist sie schon ausgeführt. Erst die Istwerte ansehen.',
     mdiExecute: 'Zeile ausführen',
     modes: 'Aktive G-Funktionen',
     inches: 'G20: Alle Maße zählen in Zoll.',

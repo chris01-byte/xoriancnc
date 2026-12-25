@@ -29,6 +29,12 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
   const { error, replace, table } = toolTable;
   const [selectedNumber, setSelectedNumber] = useState<number | null>(null);
   const [open, setOpen] = useState<Open>(null);
+  /** Warum die letzte Änderung nicht ging. Ein neuer Dialog weiß davon nichts. */
+  const [problem, setProblem] = useState<string | null>(null);
+  const show = (dialog: Open) => {
+    setProblem(null);
+    setOpen(dialog);
+  };
   const tools = table?.tools ?? [];
   const selected = tools.find(({ tool }) => tool === selectedNumber) ?? null;
   const activeNumber = status?.tool?.number;
@@ -38,22 +44,23 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
 
   const save = async (entry: ToolEntry) => {
     const others = tools.filter(({ tool }) => open !== 'edit' || tool !== selected?.tool);
-    if (await replace([...others, entry])) {
-      setSelectedNumber(entry.tool);
-      setOpen(null);
-    }
+    const why = await replace([...others, entry]);
+    setProblem(why);
+    if (why !== null) return;
+    setSelectedNumber(entry.tool);
+    show(null);
   };
   const remove = async (doomed: ToolEntry) => {
-    setOpen(null);
-    await replace(tools.filter(({ tool }) => tool !== doomed.tool));
+    show(null);
+    setProblem(await replace(tools.filter(({ tool }) => tool !== doomed.tool)));
   };
 
   return (
     <section aria-label={de.navigation.tools} className="tools-view">
       <Pane aside={<span>{de.tools.unit}</span>} className="tool-table" title={de.tools.title}>
-        {error === null || open !== null ? null : (
+        {open !== null || (problem ?? error) === null ? null : (
           <p className="note" data-tone="danger" role="alert">
-            {error}
+            {problem ?? error}
           </p>
         )}
         <div className="table-frame">
@@ -93,27 +100,19 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
       </Pane>
 
       <Softkeys>
-        <Softkey disabled={!canChange} onPress={() => setOpen('create')} slot={2}>
+        <Softkey disabled={!canChange} onPress={() => show('create')} slot={2}>
           {de.tools.create}
         </Softkey>
-        <Softkey
-          disabled={!canChange || selected === null}
-          onPress={() => setOpen('edit')}
-          slot={3}
-        >
+        <Softkey disabled={!canChange || selected === null} onPress={() => show('edit')} slot={3}>
           {de.tools.edit}
         </Softkey>
-        <Softkey
-          disabled={!canChange || selected === null}
-          onPress={() => setOpen('delete')}
-          slot={4}
-        >
+        <Softkey disabled={!canChange || selected === null} onPress={() => show('delete')} slot={4}>
           {de.tools.delete}
         </Softkey>
         <Softkey
           detail={whyNotMeasuring === null ? undefined : de.locked.short}
           disabled={status === null}
-          onPress={() => setOpen('measure')}
+          onPress={() => show('measure')}
           slot={6}
         >
           {de.tools.measureLength}
@@ -123,9 +122,9 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
       {open === 'create' || (open === 'edit' && selected !== null) ? (
         <ToolEditor
           entry={open === 'edit' ? selected : null}
-          onCancel={() => setOpen(null)}
+          onCancel={() => show(null)}
           onSave={(entry) => void save(entry)}
-          problem={error}
+          problem={problem}
           taken={tools.filter((tool) => open !== 'edit' || tool !== selected)}
           touchOffProblem={touchOffProblem(status)}
           workZ={status?.position?.work.z}
@@ -134,7 +133,7 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
       {open === 'delete' && selected !== null ? (
         <ConfirmDialog
           confirmLabel={de.tools.deleteConfirm}
-          onCancel={() => setOpen(null)}
+          onCancel={() => show(null)}
           onConfirm={() => void remove(selected)}
           text={interpolate(de.tools.deleteText, { tool: selected.tool })}
           title={de.tools.deleteTitle}
@@ -144,14 +143,14 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
         <ProbeDialog
           kind="tool_length"
           messages={messages}
-          onClose={() => setOpen(null)}
+          onClose={() => show(null)}
           sendCommand={sendCommand}
           status={status}
           tools={tools}
         />
       ) : (
         <LockedDialog
-          onClose={() => setOpen(null)}
+          onClose={() => show(null)}
           reason={whyNotMeasuring}
           title={de.tools.measureLength}
         />

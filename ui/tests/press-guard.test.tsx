@@ -461,16 +461,21 @@ describe('Weiterdrücken nach „Stopp“', () => {
     expect(isGuarded()).toBe(false);
   });
 
-  it('SAFETY: und zwar, solange jemand weiter darauf drückt', async () => {
+  it.each([
+    ['darauf', inside, 7],
+    // Der fünfte Druck, 30 px zu tief, führte die MDI-Zeile aus.
+    ['daneben', outside, 1],
+  ])('SAFETY: und zwar, solange jemand weiter %s drückt', async (_where, place, stops) => {
     layOut();
     render(<Stop isUnderway={false} onStop={onStop} />);
     press();
     for (let taps = 0; taps < 6; taps += 1) {
       await pass(400);
       expect(isGuarded()).toBe(true);
-      tap(inside, screen.getByRole('button', { name: de.stop.label }));
+      const stop = screen.getByRole('button', { name: de.stop.label });
+      tap(place, place === inside ? stop : document.body);
     }
-    expect(onStop).toHaveBeenCalledTimes(7);
+    expect(onStop).toHaveBeenCalledTimes(stops);
     await pass(750);
     expect(isGuarded()).toBe(false);
   });
@@ -520,6 +525,36 @@ describe('Weiterdrücken nach „Stopp“', () => {
     expect(isGuarded()).toBe(true);
     await pass(100);
     expect(works('Enter', button)).toBe(true);
+  });
+});
+
+describe('Die Leertaste nach „Stopp“', () => {
+  it('SAFETY: löst beim Loslassen nichts mehr aus, eine Bedienhilfe am „Stopp“ schon', async () => {
+    // Der Browser klickt erst dann. Eine MDI-Zeile fuhr 0,3 s nach dem „Stopp“ los.
+    const [onStop, onClick] = [vi.fn(), vi.fn()];
+    render(<Stop isUnderway={false} onStop={onStop} />);
+    render(
+      <>
+        <button onClick={onClick}>Ausführen</button>
+        <input aria-label="Bestätigt" type="checkbox" />
+      </>,
+    );
+    const run = screen.getByRole('button', { name: 'Ausführen' });
+    const check = screen.getByRole('checkbox');
+    fireEvent.click(run, { detail: 0 });
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    fireEvent.click(run, { detail: 0 });
+    fireEvent.click(check, { detail: 0 });
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(check).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: de.stop.label }), { detail: 0 });
+    expect(onStop).toHaveBeenCalledTimes(2);
+
+    await pass(750);
+    fireEvent.click(run, { detail: 0 });
+    expect(onClick).toHaveBeenCalledTimes(2);
   });
 });
 

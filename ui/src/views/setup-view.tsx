@@ -78,6 +78,7 @@ export function SetupView({
     onRelease: jog.stop,
   });
   const activeWcs = status?.active_wcs;
+  const needsHoming = availability.home && !availability.step && status?.homed !== undefined;
   const home = (target: HomingTarget, onSwitch: readonly Axis[]) => {
     setHoming(false);
     send(
@@ -88,7 +89,11 @@ export function SetupView({
 
   return (
     <section aria-label={de.setup.title} className="setup-view">
-      <Pane className="jog" title={de.setup.jogging}>
+      <Pane
+        aside={<JogHint keys={keyJog.isOn} needsHoming={needsHoming} />}
+        className="jog"
+        title={de.setup.jogging}
+      >
         <JogPad
           canMove={() => canMove}
           jog={jog}
@@ -118,16 +123,6 @@ export function SetupView({
           />
           <SpeedFacts velocity={velocity} />
         </div>
-        {keyJog.isOn ? (
-          <p className="note" data-tone="action">
-            {de.setup.keyJogHint}
-          </p>
-        ) : null}
-        {availability.home && !availability.step && status?.homed ? (
-          <p className="note" data-tone="caution">
-            {de.setup.homeFirst}
-          </p>
-        ) : null}
       </Pane>
 
       <Pane className="origin" title={de.setup.origin}>
@@ -190,6 +185,7 @@ export function SetupView({
 
       {isHoming ? (
         <HomingDialog
+          canHome={availability.home}
           io={status?.io}
           onCancel={() => setHoming(false)}
           onConfirm={home}
@@ -198,6 +194,8 @@ export function SetupView({
       ) : null}
       {axisToZero === null ? null : (
         <ConfirmDialog
+          // SAFETY: Which zero point is about to change must stand there, to the end.
+          canConfirm={activeWcs !== undefined}
           confirmLabel={de.setup.zeroConfirm}
           onCancel={() => setAxisToZero(null)}
           onConfirm={() => {
@@ -227,6 +225,17 @@ export function SetupView({
       ) : null}
     </section>
   );
+}
+
+/**
+ * Warum die Tasten gerade nichts tun oder was sonst noch fährt.
+ *
+ * SAFETY: In the title bar, where it moves no key when it comes or goes. It used to be a line below,
+ * and on a phone „Maschine einschalten“ lay where „Mit Tasten fahren“ had just been.
+ */
+function JogHint({ keys, needsHoming }: { keys: boolean; needsHoming: boolean }) {
+  if (needsHoming) return <mark>{de.setup.homeFirst}</mark>;
+  return keys ? <mark data-tone="action">{de.setup.keyJogHint}</mark> : null;
 }
 
 /** Wie schnell das je Achse ist. Die Grenzen im Profil können verschieden sein. */

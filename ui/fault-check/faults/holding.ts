@@ -111,7 +111,7 @@ export const holdFaults: readonly FaultyFile[] = [
       ['Halten: hört nach dem Ende weiter zu', '    listening.abort();\n', ''],
       ['Halten: Fortschritt nicht zu sehen', 'width: `${(heldMs / holdMs) * 100}%`', "width: '0%'"],
       ['Halten: Fortschritt bleibt stehen', '    onProgress(0);\n', ''],
-      ['Halten: keiner sagt, dass zu halten ist', ' <small>{de.hold[hint]}</small>', ''],
+      ['Halten: keiner sagt, dass zu halten ist', '{underway ?? de.hold[hint]}', '{underway}'],
       ['Halten: der Hinweis bleibt beim nächsten Versuch stehen', "      setHint('long');\n", ''],
       [
         'Halten: zu früh gedrückt, niemand sagt es',
@@ -138,6 +138,7 @@ export const holdFaults: readonly FaultyFile[] = [
         "    if (!event.isPrimary || areSeveralPressing()) setHint('alone');\n    else if (disabled) setHint('early');",
         "    if (disabled) setHint('early');\n    else if (!event.isPrimary || areSeveralPressing()) setHint('alone');",
       ],
+      ['Halten: Esc beendet es nicht', '    if (isEscape(event)) end();\n', ''],
     ],
   },
   {
@@ -368,7 +369,7 @@ export const holdFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Regler: Antippen verstellt ihn',
-        '      if (Math.abs(clientX - current.x) < slipPx) return;\n',
+        '      if (Math.max(aside, along) < slipPx) return;\n',
         '',
       ],
       [
@@ -388,21 +389,16 @@ export const holdFaults: readonly FaultyFile[] = [
       ],
       [
         'Regler: gesperrt und trotzdem zu fassen',
-        '!event.isPrimary || disabled || value === null',
+        '!event.isPrimary || isLocked',
         '!event.isPrimary || value === null',
       ],
       ['Regler: folgt auch fremden Fingern', ' || current.pointerId !== pointerId', ''],
       [
         'Regler: Loslassen außerhalb des Fensters zählt nicht',
-        'disabled || (buttons & primaryButton) === 0',
-        'disabled',
+        '    if ((buttons & primaryButton) === 0) return letGo();\n',
+        '',
       ],
-      [
-        'Regler: wird er gesperrt, folgt er weiter',
-        'disabled || (buttons & primaryButton) === 0',
-        '(buttons & primaryButton) === 0',
-      ],
-      ['Regler: folgt weiter, während die Seite rollt', '          onPointerCancel={letGo}\n', ''],
+      ['Regler: folgt weiter, während die Seite rollt', '          onPointerCancel={giveUp}\n', ''],
       [
         'Regler: folgt weiter, wenn er den Finger verloren hat',
         '          onLostPointerCapture={letGo}\n',
@@ -423,13 +419,30 @@ export const holdFaults: readonly FaultyFile[] = [
       ['Regler: steht nach dem Loslassen, wo er hingezogen war', '    setWanted(null);\n', ''],
       [
         'Ein Regler ohne bekannte Stellung lässt sich bewegen',
-        'disabled={disabled || value === null}',
+        'disabled={isLocked}',
         'disabled={disabled}',
       ],
+      ['Ein gesperrter Regler nimmt Tasten an', 'disabled={isLocked}', 'disabled={value === null}'],
+      ['Regler: ein schräges Wischen verstellt ihn', 'const sideways = 2;', 'const sideways = 0;'],
       [
-        'Ein gesperrter Regler nimmt Tasten an',
-        'disabled={disabled || value === null}',
-        'disabled={value === null}',
+        'Regler: der Griff steht nach einem Abriss, wo er gezogen war',
+        '  if (isLocked && wanted !== null) setWanted(null);\n',
+        '',
+      ],
+      [
+        'Regler: wer beim Abriss zog, verstellt ihn danach weiter',
+        '    if (isLocked) drag.current = null;\n',
+        '',
+      ],
+      [
+        'Regler: ein Wischen lässt den Vorschub erhöht zurück',
+        '    if (current !== null && current.sent > current.from) onChange(current.from);\n',
+        '',
+      ],
+      [
+        'Regler: ein Wischen nimmt ein Verlangsamen zurück',
+        'current.sent > current.from',
+        'current.sent !== current.from',
       ],
     ],
   },

@@ -149,8 +149,8 @@ export const dialogFaults: readonly FaultyFile[] = [
       ],
       [
         'Wechsel: ohne Art und Durchmesser',
-        '      {details === null ? null : (',
-        '      {details !== undefined ? null : (',
+        '          {details === null ? null : (',
+        '          {details === null || tool > 0 ? null : (',
       ],
       ['Wechsel: zweimal bestätigt', '        {isConfirming ? (', '        {false ? ('],
       ['Wechsel: Abgelehnt, und es geht nie wieder', '    setConfirming(false);\n', ''],
@@ -261,8 +261,8 @@ export const dialogFaults: readonly FaultyFile[] = [
       ['Referenzfahrt: niemand warnt', '        {de.homing.warning}\n', ''],
       [
         'Referenzfahrt: Reihenfolge fehlt, und niemand sagt es',
-        '{setup === undefined ? de.homing.unknown : de.homing.switchesUnknown}',
-        '{setup === undefined ? null : de.homing.switchesUnknown}',
+        'else if (setup === undefined) problem = de.homing.unknown;',
+        "else if (setup === undefined) problem = '';",
       ],
       [
         'Referenzfahrt: ein Haken gilt für alle Achsen',
@@ -271,13 +271,43 @@ export const dialogFaults: readonly FaultyFile[] = [
       ],
       [
         'Referenzfahrt: beginnt, obwohl niemand die Schalter lesen kann',
-        'const isKnown = io !== undefined && setup !== undefined;',
-        'const isKnown = setup !== undefined;',
+        '  else if (io === undefined) problem = de.homing.switchesUnknown;\n',
+        '',
       ],
       [
         'Referenzfahrt: ein Haken lässt sich nicht zurücknehmen',
         'before.filter((other) => other !== axis)',
         'before',
+      ],
+      [
+        'Referenzfahrt: ein Haken gilt weiter, obwohl niemand den Schalter lesen konnte',
+        '    if (checked.length > 0) setChecked([]);\n',
+        '',
+      ],
+      [
+        'Referenzfahrt: ein Wackelkontakt am Schalter fällt nicht auf',
+        '    if (lost.length > 0) setUnsteady([...unsteady, ...lost]);\n',
+        '',
+      ],
+      [
+        'Referenzfahrt: ein Wackelkontakt ist vergessen, sobald der Schalter wieder auslöst',
+        'homingAxes(target).filter((axis) => unsteady.includes(axis))',
+        'homingAxes(target).filter((axis) => unsteady.includes(axis) && !onSwitch.includes(axis))',
+      ],
+      [
+        'Referenzfahrt: ein Haken gilt weiter, obwohl inzwischen jemand anderes fuhr',
+        '      setUnsteady([]);\n      setChecked([]);\n',
+        '      setUnsteady([]);\n',
+      ],
+      [
+        'Referenzfahrt: fuhr jemand anderes, gelten seine Schalter als wackelig',
+        '      setSeen([]);\n      setUnsteady([]);\n',
+        '      setUnsteady([]);\n',
+      ],
+      [
+        'Referenzfahrt: lässt sich bestätigen, obwohl gerade keine möglich ist',
+        '  if (!canHome) problem = de.homing.notNow;\n  else if (setup',
+        '  if (setup',
       ],
     ],
   },

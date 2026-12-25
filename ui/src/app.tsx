@@ -20,6 +20,7 @@ import { Stop } from './components/stop';
 import { StopNoticeBar } from './components/stop-notice';
 import { TechnologyPanel } from './components/technology-panel';
 import { ToolChangeDialog } from './components/tool-change-dialog';
+import { useMdi } from './features/program/use-mdi';
 import { type CommandSender } from './features/setup/use-continuous-jog';
 import { useJogChoice } from './features/setup/use-jog-choice';
 import { de } from './i18n/de';
@@ -29,6 +30,7 @@ import {
   readyStatus,
   visibleStatus,
 } from './state/action-availability';
+import { keepFromBrowser } from './state/browser-keys';
 import { FrameContext, type Frame } from './state/frame';
 import { MachineStore } from './state/machine-store';
 import { describeMachine } from './state/machine-view';
@@ -88,9 +90,11 @@ export function App() {
   useEffect(() => {
     window.addEventListener('wheel', keepSize, { passive: false });
     window.addEventListener('keydown', ignoreHeldEnter, true);
+    window.addEventListener('keydown', keepFromBrowser, true);
     return () => {
       window.removeEventListener('wheel', keepSize);
       window.removeEventListener('keydown', ignoreHeldEnter, true);
+      window.removeEventListener('keydown', keepFromBrowser, true);
     };
   }, []);
 
@@ -98,6 +102,7 @@ export function App() {
     (action, params) => client.sendCommand(action, params),
     [client],
   );
+  const mdi = useMdi(sendCommand);
   const sendOverride = useCallback(
     (target: 'feed' | 'rapid' | 'spindle', value: number) =>
       sendCommand('override.set', { target, value }),
@@ -203,6 +208,7 @@ export function App() {
                 api={programApi}
                 availability={programAvailability}
                 draft={programDraft}
+                mdi={mdi}
                 onDraft={setProgramDraft}
                 sendCommand={sendCommand}
                 status={machine}

@@ -6,9 +6,10 @@ import { commandReasonText, de, rejectionText } from '../i18n/de';
 
 export interface ToolTableState {
   table: ToolTable | null;
+  /** Warum sie sich nicht lesen ließ. */
   error: string | null;
-  /** Ersetzt die ganze Tabelle. Zurück kommt, ob der Service sie angenommen hat. */
-  replace: (tools: readonly ToolEntry[]) => Promise<boolean>;
+  /** Ersetzt die ganze Tabelle. Zurück kommt, warum es nicht ging, `null`, wenn es ging. */
+  replace: (tools: readonly ToolEntry[]) => Promise<string | null>;
 }
 
 /**
@@ -53,13 +54,12 @@ export function useToolTable(
         if (response.status === 'accepted' && isToolTable(response.data)) {
           setTable(response.data);
           setError(null);
-          return true;
+          return null;
         }
-        setError(response.status === 'rejected' ? rejectionText(response) : de.tools.updateError);
+        return response.status === 'rejected' ? rejectionText(response) : de.tools.updateError;
       } catch {
-        setError(de.tools.updateError);
+        return de.tools.updateError;
       }
-      return false;
     },
     [sendCommand],
   );

@@ -34,7 +34,10 @@ export function Softkeys({ children }: { children: ReactNode }) {
 interface SoftkeyProps extends Omit<ComponentProps<typeof TouchButton>, 'slot'> {
   /** Kleiner darunter, etwa warum es sie gerade nicht gibt. */
   detail?: string;
-  /** Statt `onPress` für alles, was erst wirken soll, wenn es jemand eine Sekunde lang hält. */
+  /**
+   * Statt `onPress` für alles, was erst wirken soll, wenn es jemand eine Sekunde lang hält. Darunter
+   * steht dann `detail` oder, wie es geht.
+   */
   onHeld?: () => void;
   onPress?: () => void;
   /** Statt `onPress` für alles, was anhält. Das wirkt schon beim Drücken. */
@@ -64,7 +67,13 @@ export function Softkey({
   if (onHeld !== undefined) {
     const { className: all, disabled, style } = shared;
     return (
-      <HoldButton className={all} disabled={disabled} onHeld={onHeld} style={style}>
+      <HoldButton
+        className={all}
+        disabled={disabled}
+        onHeld={onHeld}
+        style={style}
+        underway={detail}
+      >
         {children}
       </HoldButton>
     );

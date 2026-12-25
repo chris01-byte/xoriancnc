@@ -31,7 +31,7 @@ export const baseStatus: StatusFields = {
     number: 1,
     length_offset_active: false,
     length_offset_mm: 0,
-    doubtful_number: null,
+    doubtful_numbers: [],
   },
   overrides: { feed: 100, rapid: 100, spindle: 100 },
   spindle: {

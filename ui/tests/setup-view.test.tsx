@@ -529,6 +529,60 @@ describe('Referenzfahrt', () => {
     expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', { axis: 'y' });
   });
 
+  it('SAFETY: vergisst sie, sobald niemand mehr weiß, ob sich etwas geändert hat', () => {
+    const rendered = render(view(available, standingOn('y')));
+    open();
+    const unreadable: StatusData = standingOn('y');
+    delete unreadable.io;
+    const busy = { ...available, home: false };
+    for (const between of [view(available, unreadable), view(busy, standingOn('y'))]) {
+      fireEvent.click(screen.getByRole('checkbox'));
+      expect(start()).toBeEnabled();
+      rendered.rerender(between);
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(start()).toBeDisabled();
+      rendered.rerender(view(available, standingOn('y')));
+      expect(screen.getByRole('checkbox')).not.toBeChecked();
+      expect(start()).toBeDisabled();
+    }
+  });
+
+  it('SAFETY: fährt nicht, wenn ein ausgelöster Schalter frei wird, ohne dass etwas fuhr', () => {
+    // Ein Wackelkontakt. Die Frage war weg, und X wäre von ihrem Schalter in den Anschlag gefahren.
+    const rendered = render(view(available, standingOn('x')));
+    open();
+    rendered.rerender(view());
+    const isLoose = () => {
+      expect(screen.getByRole('dialog')).toHaveTextContent('obwohl nichts fuhr: X. Bitte Schalter');
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(start()).toBeDisabled();
+    };
+    isLoose();
+    rendered.rerender(view(available, standingOn('x')));
+    isLoose();
+    // Die anderen Achsen haben damit nichts zu tun.
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Y' }));
+    expect(start()).toBeEnabled();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'X' }));
+    isLoose();
+    // Wer nachgesehen hat, öffnet den Dialog neu.
+    fireEvent.click(button(de.common.cancel));
+    open();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+  });
+
+  it('SAFETY: hält einen Schalter nicht für wackelig, wenn inzwischen jemand anderes fuhr', () => {
+    const rendered = render(view(available, standingOn('x')));
+    open();
+    const busy = { ...available, home: false };
+    rendered.rerender(view(busy, standingOn('x')));
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.homing.notNow);
+    expect(start()).toBeDisabled();
+    rendered.rerender(view(busy));
+    rendered.rerender(view());
+    expect(start()).toBeEnabled();
+  });
+
   it('SAFETY: verlangt eine neue Bestätigung, wenn ein Schalter erst jetzt auslöst', () => {
     const rendered = render(view());
     open();
@@ -553,6 +607,19 @@ describe('Referenzfahrt', () => {
 });
 
 describe('Einrichten', () => {
+  it('SAFETY: jede Taste tut, was darauf steht', () => {
+    // Wörtlich und nicht aus der Sprachdatei: Vertauscht jemand sie dort, fällt es sonst nicht auf.
+    render(view());
+    choose('Maschine einschalten');
+    expect(sendCommand).toHaveBeenLastCalledWith('machine.enable', {});
+    choose('Maschine ausschalten');
+    expect(sendCommand).toHaveBeenLastCalledWith('machine.disable', {});
+    choose('Dauernd');
+    expect(screen.getByText('solange gehalten')).toBeInTheDocument();
+    choose('1 mm');
+    expect(screen.getByText('je Druck')).toBeInTheDocument();
+  });
+
   it('sagt, warum ohne Referenz noch nichts fährt', () => {
     const rendered = render(view({ ...available, jog: false, step: false, wcs: false }));
     expect(rendered.getByText(de.setup.homeFirst)).toBeInTheDocument();
@@ -580,6 +647,14 @@ describe('Einrichten', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Achse Z in G57');
     choose(de.setup.zeroConfirm);
     expect(sendCommand).toHaveBeenCalledExactlyOnceWith('wcs.zero_axis', { axis: 'z' });
+  });
+
+  it('SAFETY: setzt keinen, sobald niemand mehr weiß, welcher es wäre', () => {
+    const rendered = render(view());
+    choose('X auf 0 setzen');
+    rendered.rerender(view(available, withoutField('active_wcs')));
+    expect(screen.getByRole('dialog')).toHaveTextContent(`Achse X in ${de.common.unknown}`);
+    expect(button(de.setup.zeroConfirm)).toBeDisabled();
   });
 
   it('schaltet ein und beim Drücken schon aus', () => {

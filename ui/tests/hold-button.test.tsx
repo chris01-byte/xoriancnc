@@ -47,6 +47,22 @@ describe('HoldButton', () => {
     expect(onHeld).toHaveBeenCalledTimes(1);
   });
 
+  it('SAFETY: Esc beendet das Halten, eine andere Taste nicht', () => {
+    // Kurz vor dem Ende gedrückt, ging „Fortsetzen“ gleich nach dem „Stopp“ hinaus.
+    render(view());
+    press();
+    pass(930);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    pass(5000);
+    expect(onHeld).not.toHaveBeenCalled();
+    pointer('pointerUp', {}, button());
+
+    press();
+    fireEvent.keyDown(document.body, { key: 'Shift' });
+    pass(1000);
+    expect(onHeld).toHaveBeenCalledTimes(1);
+  });
+
   it('SAFETY: Antippen, Doppelklick und Hämmern bewirken nichts, auch nicht zusammen', () => {
     render(view());
 

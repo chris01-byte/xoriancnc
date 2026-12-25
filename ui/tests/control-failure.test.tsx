@@ -80,6 +80,9 @@ describe('Steuerung nicht bereit', () => {
     service.open();
     service.receive(apiEvent(1, { name: 'control_failed', message: cause, severity: 'error' }));
     service.receive(statusDelta(1, { link: link('failed') }));
+    // Ungelesen ginge sie vor.
+    fireEvent.click(document.querySelector('.message-line')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Schließen' }));
     fireEvent.click(screen.getByRole('button', { name: de.setup.disable }));
     const [command] = service.commands();
     service.receive(rejectedResponse(command!.id, 'control_failed'));

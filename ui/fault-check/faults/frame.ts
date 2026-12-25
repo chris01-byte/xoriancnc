@@ -151,6 +151,11 @@ export const frameFaults: readonly FaultyFile[] = [
         ' && event.repeat && !isWriting',
         ' && event.repeat',
       ],
+      [
+        'Niemand hält dem Browser seine Tasten fern',
+        "    window.addEventListener('keydown', keepFromBrowser, true);\n",
+        '',
+      ],
     ],
   },
   {
@@ -191,7 +196,7 @@ export const frameFaults: readonly FaultyFile[] = [
       [
         'Niemand sagt, dass die Werte alt sind',
         "state.freshness === 'stale' && status !== null",
-        "state.freshness === 'live' && status === null",
+        "state.freshness === 'stale' && status === null",
       ],
       [
         'Zustandsfeld nennt das Werkzeug nicht, das einzusetzen ist',
@@ -204,9 +209,9 @@ export const frameFaults: readonly FaultyFile[] = [
         '[...axes]',
       ],
       [
-        'Eine laufende Spindel heißt „steht“',
-        "const isOn = spindle.direction !== 'stopped';",
-        'const isOn = false;',
+        'Eine eingeschaltete Spindel heißt ausgeschaltet',
+        "de.spindleState[spindle.direction === 'stopped' ? 'off' : 'on']",
+        'de.spindleState.off',
       ],
       [
         'Warum die Steuerung fehlt, steht nicht da',
@@ -223,22 +228,18 @@ export const frameFaults: readonly FaultyFile[] = [
         "if (homed === undefined) return 'unknown_reference';",
         "if (homed === undefined) return 'not_homed';",
       ],
-      ['Eine auslaufende Spindel heißt „steht“', '            : slowing;', '            : atRest;'],
+      [
+        'Eine auslaufende Spindel heißt „steht“',
+        'spindle.at_rest === true ? atRest : turning',
+        'spindle.at_rest === true ? turning : atRest',
+      ],
       [
         'Eine ungemessene Spindel heißt „steht“',
-        '          ? unmeasured\n',
-        '          ? atRest\n',
+        'spindle.at_rest === null ? unmeasured :',
+        'spindle.at_rest === null ? atRest :',
       ],
-      [
-        'Nach dem Ausschalten sagt niemand, dass die Spindel noch ausläuft',
-        'return isTurning(status) ? de.spindleState.stillTurning : null;',
-        'return null;',
-      ],
-      [
-        'Ohne Referenz sagt niemand, dass die Spindel noch ausläuft',
-        '      if (isTurning(status)) return de.spindleState.stillTurning;\n',
-        '',
-      ],
+      ['Nach dem Ausschalten sagt niemand, dass die Spindel noch ausläuft', '  off: true,\n', ''],
+      ['Ohne Referenz sagt niemand, dass die Spindel noch ausläuft', '  not_homed: true,\n', ''],
       [
         'Was nicht zu lesen ist, steht nicht im Zustandsfeld',
         'kind in needsNoValues ? null : missingText(status)',
@@ -263,6 +264,37 @@ export const frameFaults: readonly FaultyFile[] = [
         'Eine ungemessene Spindel gilt nach dem Ausschalten als drehend',
         'status?.spindle?.at_rest === false',
         'status?.spindle?.at_rest !== true',
+      ],
+      ['Nach dem Not-Aus sagt niemand, dass die Spindel noch ausläuft', '  estop: true,\n', ''],
+      [
+        'Nach einem Ausfall sagt niemand, dass die Spindel noch ausläuft',
+        '  failed: true,\n  starting: true,\n  estop: true,\n',
+        '  starting: true,\n  estop: true,\n',
+      ],
+      [
+        'Beim Neustart sagt niemand, dass die Spindel noch ausläuft',
+        '  starting: true,\n  estop: true,\n',
+        '  estop: true,\n',
+      ],
+      [
+        'Was nicht zu lesen ist, verdrängt die Warnung vor der Spindel',
+        '        : isTurning\n',
+        '        : isTurning && missing === null\n',
+      ],
+      [
+        'Nach dem Not-Aus sagt niemand, dass die Spindel ungemessen ist',
+        '      if (status?.spindle?.at_rest === null) return de.spindleState.off.unmeasured;\n',
+        '',
+      ],
+      [
+        'Beim Joggen sagt niemand, dass die Spindel dreht',
+        "    case 'jogging':\n    case 'moving':\n",
+        "    case 'moving':\n",
+      ],
+      [
+        'Bei der Referenzfahrt sagt niemand, dass die Spindel dreht',
+        "    case 'homing':\n    case 'jogging':\n",
+        "    case 'jogging':\n",
       ],
     ],
   },
@@ -292,10 +324,19 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein bloßer Hinweis verdrängt eine Ablehnung',
-        "event.severity !== 'info'",
-        'event.severity !== null',
+        "(index < since && event.severity === 'warning')",
+        'index < since',
       ],
-      ['Eine alte Störung verdrängt eine neue Ablehnung', 'unread.slice(0, since)', 'unread'],
+      [
+        'Eine alte Warnung verdrängt eine neue Ablehnung',
+        "(index < since && event.severity === 'warning')",
+        "event.severity === 'warning'",
+      ],
+      [
+        'Eine Ablehnung verdeckt einen ungelesenen Fehler',
+        "event.severity === 'error' || (index < since && event.severity === 'warning')",
+        "index < since && event.severity !== 'info'",
+      ],
     ],
   },
   {
@@ -350,7 +391,6 @@ export const frameFaults: readonly FaultyFile[] = [
     file: 'components/navigation.tsx',
     tests: ['frame'],
     faults: [
-      ['F5 lädt die Seite neu', '      event.preventDefault();\n', ''],
       [
         'F-Tasten wirken hinter einem Dialog',
         'if (!isBlocked && !event.repeat)',
@@ -370,8 +410,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ['Tasten rutschen an einen anderen Platz', '    style: { gridRow: slot },\n  };', '  };'],
       [
         'Was anhält, wirkt in der Tastenreihe erst beim Loslassen',
-        '<StopButton {...shared} onStop={onStop} tone="default">',
-        '<StopButton {...shared} onClick={onStop} onStop={() => undefined} tone="default">',
+        '    <StopButton {...shared} onStop={onStop} tone="default">\n      {content}\n    </StopButton>\n',
+        '    <TouchButton {...shared} onClick={onStop}>\n      {content}\n    </TouchButton>\n',
       ],
     ],
   },
@@ -469,13 +509,23 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Nach einem abgebrochenen Wechsel steht kein Zweifel am Werkzeug',
-        '{doubtful_number === null ? null : (',
-        '{doubtful_number !== undefined ? null : (',
+        '{doubtful.length === 0 ? null : (',
+        '{doubtful.length < 99 ? null : (',
       ],
       [
         'Nach einem abgebrochenen Wechsel heißt eine leere Spindel „T0“',
-        '{doubtful_number === 0\n',
-        '{doubtful_number === -1\n',
+        'number === 0 ? de.technology.empty',
+        'number === -1 ? de.technology.empty',
+      ],
+      [
+        'Von zwei abgebrochenen Wechseln steht nur einer da',
+        'doubtful.join(de.technology.or)',
+        'doubtful[0]!',
+      ],
+      [
+        'Von mehreren Werkzeugen, die stecken können, steht nur eines da',
+        'doubtful.join(de.technology.or)',
+        'doubtful.slice(0, 1).join(de.technology.or)',
       ],
     ],
   },
@@ -540,8 +590,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ['Die Seite selbst rollt', 'body {\n  overflow: hidden;\n', 'body {\n'],
       [
         'Ein gehaltenes „Stopp“ sieht gesperrt aus',
-        '.touch-button--danger:active:not(:disabled) {\n  background: var(--color-danger-edge);',
-        '.touch-button--danger:active:not(:disabled) {\n  background: var(--color-line);',
+        '.touch-button--danger:active:not(:disabled) {\n  background-color: var(--color-danger-edge);',
+        '.touch-button--danger:active:not(:disabled) {\n  background-color: var(--color-line);',
       ],
     ],
   },
@@ -647,7 +697,17 @@ export const frameFaults: readonly FaultyFile[] = [
   },
   {
     file: 'i18n/de.ts',
-    tests: ['messages', 'hold-button', 'setup-view', 'diagnostics-view'],
+    tests: [
+      'messages',
+      'hold-button',
+      'setup-view',
+      'diagnostics-view',
+      'tools-view',
+      'access-dialog',
+      'mdi-history',
+      'program-view',
+      'frame',
+    ],
     faults: [
       ['Texte: ein Ablehnungsgrund ohne Text', '    wrong_tool:', '    wrong_tol:'],
       [
@@ -675,6 +735,51 @@ export const frameFaults: readonly FaultyFile[] = [
         "  'confirmation_required',\n  'invalid_params',",
         "  'invalid_params',",
       ],
+      [
+        'Texte: „Maschine ausschalten“ schaltet ein',
+        "enable: 'Maschine einschalten',\n    disable: 'Maschine ausschalten',",
+        "enable: 'Maschine ausschalten',\n    disable: 'Maschine einschalten',",
+      ],
+      [
+        'Texte: „je Druck“ steht an „Dauernd“',
+        "perPress: 'je Druck',\n    whileHeld: 'solange gehalten',",
+        "perPress: 'solange gehalten',\n    whileHeld: 'je Druck',",
+      ],
+      [
+        'Texte: Felder für Länge und Durchmesser vertauscht',
+        "length: 'Länge (mm)',\n    diameter: 'Durchmesser (mm)',",
+        "length: 'Durchmesser (mm)',\n    diameter: 'Länge (mm)',",
+      ],
+      [
+        'Texte: Eine offene Not-Aus-Kette heißt „geschlossen“',
+        "good: 'geschlossen', bad: 'offen'",
+        "good: 'offen', bad: 'geschlossen'",
+      ],
+      [
+        'Texte: Was nicht referenziert ist, heißt „referenziert“',
+        "homed: 'referenziert',\n    notHomed: 'nicht referenziert',",
+        "homed: 'nicht referenziert',\n    notHomed: 'referenziert',",
+      ],
+      [
+        'Texte: Ein abgebrochenes Programm heißt „Fertig“',
+        "finished: 'Fertig',\n    aborted: 'Abgebrochen',",
+        "finished: 'Abgebrochen',\n    aborted: 'Fertig',",
+      ],
+      [
+        'Texte: „Vorschub“ steht am Regler der Spindel',
+        "feed: 'Vorschub',\n    feedUnit: 'mm/min',\n    rapid: 'Eilgang',\n    spindle: 'Spindel',",
+        "feed: 'Spindel',\n    feedUnit: 'mm/min',\n    rapid: 'Eilgang',\n    spindle: 'Vorschub',",
+      ],
+      [
+        'Texte: Wer „Beobachten“ wählt, bedient',
+        "observer: 'Beobachten',\n    operator: 'Bedienen',",
+        "observer: 'Bedienen',\n    operator: 'Beobachten',",
+      ],
+      [
+        'Texte: G91 heißt „ab dem Nullpunkt“',
+        'zählen ab der jetzigen Position.',
+        'zählen ab dem Nullpunkt.',
+      ],
     ],
   },
   {
@@ -690,6 +795,35 @@ export const frameFaults: readonly FaultyFile[] = [
         'Eine Achse steht bei „-0.000“',
         '(Math.round(value * 1000) / 1000 + 0).toFixed(3)',
         'value.toFixed(3)',
+      ],
+    ],
+  },
+  {
+    file: 'state/browser-keys.ts',
+    tests: ['browser-keys', 'frame'],
+    faults: [
+      ['Der Browser bekommt jede Taste', '  if (isUnwanted) event.preventDefault();\n', ''],
+      [
+        'F7 legt eine Frage des Browsers über „Stopp“',
+        '/^f\\d+$/.test(key)',
+        '/^f[1-6]$/.test(key)',
+      ],
+      [
+        'Strg+F legt die Suche über „Stopp“',
+        "((ctrlKey || metaKey) && (!usefulShortcuts.has(key) || (shiftKey && key === 'delete')))",
+        'false',
+      ],
+      [
+        'Strg+Umschalt+Entf fragt, was der Browser vergessen soll',
+        " || (shiftKey && key === 'delete')",
+        '',
+      ],
+      ['Alt+Pfeil verlässt die Seite', '(altKey && leavesThePage.has(key))', 'false'],
+      ['Kopieren und Einfügen gehen nicht mehr', "'a', 'c', 'v', 'x', 'y', 'z', ", ''],
+      [
+        'Eckige Klammern lassen sich nicht mehr schreiben',
+        "event.getModifierState('AltGraph') || (ctrlKey && altKey)",
+        'false',
       ],
     ],
   },
