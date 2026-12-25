@@ -666,7 +666,8 @@ async def _send(
 ) -> None:
     command = {"v": 1, "type": "command", "id": identifier, "action": action, "params": params}
     if seen_seconds_ago is not None:
-        command["seen_at"] = round((time.monotonic() - seen_seconds_ago) * 1000)
+        # Die Uhr beginnt mit dem Einschalten des Rechners. In der CI ist sie erst Sekunden alt.
+        command["seen_at"] = max(0, round((time.monotonic() - seen_seconds_ago) * 1000))
     await websocket.send(json.dumps(command))
 
 
