@@ -7,6 +7,7 @@ import type { StatusData } from '../src/api/protocol';
 import { mostEditableLines } from '../src/features/program/editable';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de, interpolate } from '../src/i18n/de';
+import type { ProgramActionAvailability } from '../src/state/action-availability';
 import { ProgramView, type ProgramDraft } from '../src/views/program-view';
 import {
   acceptedResponse,
@@ -51,12 +52,18 @@ beforeEach(() => {
 });
 
 /** Die Ansicht mit ihrem Entwurf, den die App verwahrt. */
-function View({ canLoad = true, status }: { canLoad?: boolean; status: StatusData }) {
+function View({
+  allowed = {},
+  status,
+}: {
+  allowed?: Partial<ProgramActionAvailability>;
+  status: StatusData;
+}) {
   const [draft, setDraft] = useState<ProgramDraft | null>(null);
   return (
     <ProgramView
       api={api}
-      availability={{ ...everythingAllowed, load: canLoad }}
+      availability={{ ...everythingAllowed, ...allowed }}
       draft={draft}
       onDraft={setDraft}
       sendCommand={sendCommand}
@@ -180,7 +187,7 @@ describe('ProgramView', () => {
     const rendered = render(view(withProgram()));
     const load = await screen.findByRole('button', { name: de.program.load });
     await waitFor(() => expect(load).toBeEnabled());
-    rendered.rerender(<View canLoad={false} status={withProgram()} />);
+    rendered.rerender(<View allowed={{ load: false }} status={withProgram()} />);
     expect(load).toBeDisabled();
   });
 
@@ -303,6 +310,15 @@ describe('MDI', () => {
     rerender(view(withProgram({}, { active_gcodes: ['G0', 'G20', 'G91'] })));
     expect(panel()).toHaveTextContent(de.program.inches);
     expect(panel()).toHaveTextContent(de.program.relative);
+  });
+
+  it('führt keine Zeile aus, solange es nicht erlaubt ist', () => {
+    const rendered = render(view(withProgram()));
+    fireEvent.change(screen.getByLabelText(de.program.mdiLabel), { target: { value: 'G0 X1' } });
+    const execute = screen.getByRole('button', { name: de.program.mdiExecute });
+    expect(execute).toBeEnabled();
+    rendered.rerender(<View allowed={{ mdi: false }} status={withProgram()} />);
+    expect(execute).toBeDisabled();
   });
 
   it('führt eine Zeile aus, und erst eine angenommene verschwindet aus dem Feld', async () => {
