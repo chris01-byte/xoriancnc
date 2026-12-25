@@ -130,25 +130,26 @@ _LOGIN = {"v": 1, "type": "access.authenticate", "id": "login", "role": "operato
 @pytest.mark.parametrize(
     "message",
     [
-        {"v": 1, "type": "command", "id": "a", "action": "program.stop", "params": {}},
-        {"v": 1, "type": "clock.request", "id": "a"},
-        {"id": "a"},
-        {"tief": [[[[[]]]]]},
-        {**_LOGIN, "pin": "1" * 5000},
-        {**_LOGIN, **{f"x{number}": 0 for number in range(100)}},
+        json.dumps({"v": 1, "type": "command", "id": "a", "action": "program.stop", "params": {}}),
+        json.dumps({"v": 1, "type": "clock.request", "id": "a"}),
+        json.dumps({"id": "a"}),
+        json.dumps({"tief": [[[[[]]]]]}),
+        json.dumps({**_LOGIN, **{f"x{number}": 0 for number in range(100)}}),
+        json.dumps(_LOGIN) + " " * 5000,
     ],
-    ids=["command", "clock", "nonsense", "nested", "endless PIN", "useless login"],
+    ids=["command", "clock", "nonsense", "nested", "useless login", "endless login"],
 )
-def test_a_stranger_may_only_log_in(message: dict[str, object]) -> None:
+def test_a_stranger_may_only_log_in(message: str) -> None:
     """# SAFETY: Alles andere zu prüfen kostet Zeit, die jedem Stopp fehlt. Mit 32 Verbindungen
     waren es bis zu 14 s."""
 
     async def scenario() -> None:
         async with _lan_service() as (server, service):
             async with connect(_url(server)) as websocket:
-                await websocket.send(json.dumps(message))
+                await websocket.send(message)
                 with pytest.raises(ConnectionClosed) as closed:
-                    await _receive(websocket, "command.response")
+                    async with asyncio.timeout(3.0):
+                        await _receive(websocket, "command.response")
                 assert closed.value.rcvd is not None and closed.value.rcvd.code == 1008
             assert "program.stop" not in service.control.names
             # Die längste erlaubte PIN geht trotzdem durch, auch mit lauter Sonderzeichen.
