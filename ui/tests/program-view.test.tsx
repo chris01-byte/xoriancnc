@@ -37,7 +37,8 @@ beforeEach(() => {
     const text = stored.get(name);
     return text === undefined
       ? Promise.reject(new ProgramApiError({ message: 'Fehlt.', reason: 'not_found', status: 404 }))
-      : Promise.resolve(text);
+      : // Nicht sofort, wie im Netz. Sonst fällt nicht auf, wenn ein Test zu früh drückt.
+        new Promise((done) => setTimeout(() => done(text), 5));
   });
   api.upload.mockImplementation((name, text) => {
     stored.set(name, text);
@@ -73,8 +74,15 @@ function View({
 }
 const view = (status: StatusData) => <View status={status} />;
 
+/** Bearbeiten lässt sich ein Programm erst, wenn sein Text da ist. */
+async function startEditing() {
+  const key = await screen.findByRole('button', { name: de.program.edit });
+  await waitFor(() => expect(key).toBeEnabled());
+  fireEvent.click(key);
+}
+
 async function edit(text: string) {
-  fireEvent.click(await screen.findByRole('button', { name: de.program.edit }));
+  await startEditing();
   fireEvent.change(screen.getByRole('textbox', { name: de.program.code }), {
     target: { value: text },
   });
@@ -91,7 +99,7 @@ describe('ProgramView', () => {
   it('bearbeitet auch das geladene Programm im Original', async () => {
     // LinuxCNC hat die Laufkopie offen. Früher musste dafür eine Arbeitskopie her.
     render(view(withProgram()));
-    fireEvent.click(await screen.findByRole('button', { name: de.program.edit }));
+    await startEditing();
     expect(screen.getByText(de.program.editingLoaded)).toBeInTheDocument();
     expect(api.upload).not.toHaveBeenCalled();
 
@@ -113,7 +121,7 @@ describe('ProgramView', () => {
       }),
     );
     render(view(withProgram()));
-    fireEvent.click(await screen.findByRole('button', { name: de.program.edit }));
+    await startEditing();
     fireEvent.click(screen.getByRole('button', { name: de.program.check }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -189,7 +197,7 @@ describe('ProgramView', () => {
   it('lässt ein zu großes Programm nicht bearbeiten und sagt, warum', async () => {
     stored.set('part.ngc', 'G1 X1\n'.repeat(mostEditableLines + 1));
     render(view(withProgram()));
-    fireEvent.click(await screen.findByRole('button', { name: de.program.edit }));
+    await startEditing();
     expect(screen.queryByRole('textbox', { name: de.program.code })).not.toBeInTheDocument();
     expect(screen.getByRole('dialog')).toHaveTextContent('20000 Zeilen');
     press(de.dialog.close);
