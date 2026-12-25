@@ -4,7 +4,7 @@ import type { FaultyFile } from '../faults.ts';
 export const frameFaults: readonly FaultyFile[] = [
   {
     file: 'app.tsx',
-    tests: ['connection', 'guarded-page', 'messages'],
+    tests: ['connection', 'messages', 'control-failure', 'frame'],
     faults: [
       [
         'Diagnose zeigt zu alte Werte',

@@ -4,7 +4,7 @@ import type { FaultyFile } from '../faults.ts';
 export const dialogFaults: readonly FaultyFile[] = [
   {
     file: 'components/dialog.tsx',
-    tests: ['press-guard', 'guarded-page', 'connection'],
+    tests: ['press-guard', 'connection', 'setup-view', 'start-dialog'],
     faults: [
       [
         'Ein Knopf der Seite behält unter dem Dialog den Fokus',
@@ -43,7 +43,7 @@ export const dialogFaults: readonly FaultyFile[] = [
   },
   {
     file: 'state/frame.ts',
-    tests: ['guarded-page', 'connection'],
+    tests: ['connection'],
     faults: [
       [
         'Bedienen lässt sich der unterste Dialog statt des obersten',
@@ -113,7 +113,7 @@ export const dialogFaults: readonly FaultyFile[] = [
   },
   {
     file: 'components/tool-change-dialog.tsx',
-    tests: ['tool-change-dialog'],
+    tests: ['tool-change-dialog', 'press-guard'],
     faults: [
       ['Wechsel: Bestätigung ohne Werkzeug', '{ event_id, tool }', '{ event_id }'],
       ['Wechsel: sofort zu bestätigen', 'disabled={!isReadable}', ''],

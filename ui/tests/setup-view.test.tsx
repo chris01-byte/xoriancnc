@@ -7,6 +7,7 @@ import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { useJogChoice } from '../src/features/setup/use-jog-choice';
 import { de } from '../src/i18n/de';
 import type { SetupActionAvailability } from '../src/state/action-availability';
+import { pressGuard } from '../src/state/press-guard';
 import { SetupView } from '../src/views/setup-view';
 import { baseStatus, rejectedResponse, withoutField } from './fixtures';
 
@@ -422,6 +423,20 @@ describe('Referenzfahrt', () => {
     ]);
     fireEvent.click(start());
     expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', { axis: 'y' });
+  });
+
+  it('SAFETY: lässt sich erst starten, wenn die Reihenfolge zu lesen war, auch nach dem Wechsel', () => {
+    vi.useFakeTimers();
+    pressGuard.quietMs = 700;
+    render(view());
+    open();
+    expect(start()).toBeDisabled();
+    act(() => vi.advanceTimersByTime(800));
+    expect(start()).toBeEnabled();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Y' }));
+    expect(start()).toBeDisabled();
+    act(() => vi.advanceTimersByTime(800));
+    expect(start()).toBeEnabled();
   });
 
   it('fährt nicht, wenn jemand abbricht', () => {
