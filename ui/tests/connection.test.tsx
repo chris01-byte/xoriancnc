@@ -422,6 +422,15 @@ describe('Mit der Tastatur', () => {
     expect(dialog.closest('[inert]')).toBeNull();
   });
 
+  it('SAFETY: lässt sich ohne Verbindung auch mit der Tastatur nicht bedienen', async () => {
+    service.open();
+    fireEvent.click(button(de.setup.home));
+    const dialog = screen.getByRole('dialog', { name: de.homing.title });
+    await pass(2200);
+    expect(lost()).toBeInTheDocument();
+    expect(dialog.closest('[inert]')).not.toBeNull();
+  });
+
   it('SAFETY: von zwei Dialogen lässt sich nur der obere bedienen', () => {
     // „Konfiguration öffnen“ stand offen, als das Programm M6 erreichte.
     service.open();
@@ -442,6 +451,24 @@ describe('Mit der Tastatur', () => {
     service.receive(statusDelta(2, { activity: 'program', pending: [] }));
     expect(question).not.toHaveAttribute('inert');
     expect(question).toHaveFocus();
+  });
+});
+
+describe('Werkzeugtabelle', () => {
+  it('lädt nach jedem Verbinden neu, auch wenn es beim ersten Mal nicht gelang', async () => {
+    const asked = () =>
+      (service.socket.sentDocuments() as { action: string }[]).filter(
+        ({ action }) => action === 'tool.table.get',
+      ).length;
+    service.open();
+    await pass(100);
+    expect(asked()).toBe(1);
+    service.disconnect();
+    await pass(300);
+    service.connect();
+    await pass(100);
+    // `service.socket` ist jetzt die neue Verbindung.
+    expect(asked()).toBe(1);
   });
 });
 
