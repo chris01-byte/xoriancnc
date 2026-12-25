@@ -51,7 +51,8 @@ class Display:
 
     async def receive(self) -> dict[str, Any]:
         """Lies die nächste Nachricht. Jede muss den Vertrag erfüllen."""
-        message = json.loads(await asyncio.wait_for(self._websocket.recv(), 2.0))
+        async with asyncio.timeout(2.0):
+            message = json.loads(await self._websocket.recv())
         _VALIDATOR.validate_status(message)
         assert message["seq"] == self.sequence + 1
         assert message["full"] is (message["seq"] == 0)
@@ -71,10 +72,12 @@ class Display:
     async def stop(self) -> object:
         """Schicke Stopp und nenne, was daraus geworden ist."""
         stop = {"v": 1, "type": "command", "id": "stop", "action": "program.stop", "params": {}}
+        kind = "command.response"
         await self._websocket.send(json.dumps(stop))
-        while (message := json.loads(await self._websocket.recv()))["type"] != "command.response":
-            self.sequence = message.get("seq", self.sequence)
-        return message["status"]
+        async with asyncio.timeout(5.0):
+            while (answer := json.loads(await self._websocket.recv()))["type"] != kind:
+                self.sequence = answer.get("seq", self.sequence)
+        return answer["status"]
 
 
 def test_the_first_message_is_complete_and_the_next_only_what_changed() -> None:

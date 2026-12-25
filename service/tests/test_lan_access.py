@@ -201,8 +201,9 @@ def test_an_observers_stop_is_never_confirmed() -> None:
             stop = {"v": 1, "type": "command", "id": "a", "action": "program.stop", "params": {}}
             await websocket.send(json.dumps(stop))
             answer = {"type": "status"}
-            while answer["type"] == "status":
-                answer = json.loads(await asyncio.wait_for(websocket.recv(), timeout=2.0))
+            async with asyncio.timeout(5.0):
+                while answer["type"] == "status":
+                    answer = json.loads(await websocket.recv())
             assert (answer["type"], answer["status"]) == ("command.response", "rejected")
             assert "program.stop" not in service.control.names
 
@@ -350,10 +351,10 @@ async def _may_list_programs(server: StatusWebSocketServer, token: object) -> bo
 
 async def _receive(websocket: ClientConnection, kind: str) -> dict[str, object]:
     """Liefere die nächste Nachricht dieser Art. Ein Status kann überall dazwischenkommen."""
-    while True:
-        document = json.loads(await asyncio.wait_for(websocket.recv(), timeout=2.0))
-        if document["type"] == kind:
-            return dict(document)
+    async with asyncio.timeout(5.0):
+        while (document := json.loads(await websocket.recv()))["type"] != kind:
+            pass
+    return dict(document)
 
 
 def _url(server: StatusWebSocketServer) -> str:

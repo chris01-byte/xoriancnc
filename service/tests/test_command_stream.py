@@ -1011,12 +1011,16 @@ async def _receive_type(websocket: ClientConnection, message_type: str) -> dict[
 
 
 async def _next_but_status(websocket: ClientConnection) -> dict[str, object]:
-    while (message := await _receive(websocket))["type"] == "status":
-        pass
+    async with asyncio.timeout(5.0):
+        while (message := await _receive(websocket))["type"] == "status":
+            pass
     return message
 
 
 async def _receive(websocket: ClientConnection) -> dict[str, object]:
-    document = json.loads(await asyncio.wait_for(websocket.recv(), timeout=2.0))
+    # Nicht `wait_for`: Bis Python 3.11 verschluckt es den Abbruch von außen, wenn gerade etwas
+    # ankommt. Die Schleifen oben fanden dann manchmal kein Ende.
+    async with asyncio.timeout(2.0):
+        document = json.loads(await websocket.recv())
     assert isinstance(document, Mapping)
     return dict(document)
