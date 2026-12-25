@@ -477,6 +477,25 @@ def test_a_silent_drive_no_longer_says_that_a_switched_on_spindle_stands(
     assert _spindle_field(poller)["at_rest"] is True
 
 
+def test_an_overdue_poll_no_longer_says_that_a_switched_on_spindle_stands(
+    repository_root: Path,
+) -> None:
+    """Kehrt die Abfrage gar nicht zurück, hieß es noch 2,5 s lang „Spindel ein, aber steht“."""
+    profile = _modbus_profile(repository_root)
+    source = simulated_source(profile)
+    source.set_measurement(profile.registers["rpm_actual"], 0.0)
+    clock = _Clock()
+    poller = SpindleTelemetryPoller(profile, source, clock)
+    poller.poll_once()
+
+    clock.now += (profile.poll_interval_ms + len(profile.registers) * profile.timeout_ms) / 1000.0
+    assert _spindle_field(poller, direction="cw")["at_rest"] is True
+    clock.now += 0.01
+    assert _spindle_field(poller, direction="cw")["at_rest"] is None
+    assert _spindle_field(poller)["at_rest"] is True
+    assert not poller.snapshot().stale
+
+
 def test_extended_fake_status_validates_against_the_contract(repository_root: Path) -> None:
     profile = load_profile(repository_root / "profiles/sim.toml")
 

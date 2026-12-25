@@ -474,12 +474,35 @@ def test_the_first_fault_stays_the_reason_when_stopping_switches_the_machine_off
     # Nach diesem Fehler gilt die Achse für LinuxCNC weiter als in der Referenzfahrt.
     bench.machine.ignored = {"abort"}
     bench.machine.report("Home switch inactive before start of backoff move j=0")
+    bench.clock.after(0.2, lambda: bench.machine.report("Cannot unhome while homing, joint 0"))
     bench.run_for(2.0)
 
     assert bench.activity == "off"
     not_stopped, reason = bench.events("sequence_failed")
     assert not_stopped == "Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet."
     assert str(reason).startswith("Referenzfahrt der Achse X abgebrochen: Der Referenzschalter war")
+    # Zuletzt steht der Grund da, denn die Meldungszeile zeigt die jüngste Störung.
+    assert [event["name"] for event in bench.sent("event")] == [
+        "sequence_failed",
+        "linuxcnc_message",
+        "sequence_failed",
+    ]
+
+
+def test_an_axis_homed_at_the_wrong_place_loses_her_reference() -> None:
+    """# SAFETY: Ein loser Schalter löste zweimal aus. X galt als referenziert, 163 mm daneben."""
+    bench = Bench().ready().enabled()
+    bench.machine.mismeasured_mm = 3.8
+    bench.request("axis.home", axis="x")
+    bench.run_for(2.0)
+
+    assert bench.activity == "off"
+    [reason] = bench.events("sequence_failed")
+    assert str(reason).startswith("Der Referenzschalter der Achse X löste an zwei Stellen aus")
+
+    assert bench.request("machine.enable")["status"] == "accepted"
+    bench.run_for(1.0)
+    assert not bench.machine.axes[0].homed
 
 
 def test_what_fails_after_the_first_fault_is_said_as_well() -> None:

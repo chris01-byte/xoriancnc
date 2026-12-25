@@ -9,12 +9,15 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 
 from api.schemas import ApiSchemaValidator
-from core.machine.homing_watch import HomingRoom
+from core.machine.homing_watch import HomingRoom, HomingSample
 from core.machine.process import TICK_SECONDS, MachineProcess
 from core.state_machine import AXES
 from tests.linuxcnc_double import ACCELERATIONS, INI, Block, LinuxCncDouble
 
-HOMING_ROOMS = {axis: HomingRoom(at_the_switch_mm=25.0, to_the_switch_mm=425.0) for axis in AXES}
+HOMING_ROOMS = {
+    axis: HomingRoom(at_the_switch_mm=25.0, to_the_switch_mm=425.0, same_point_mm=1.0)
+    for axis in AXES
+}
 
 PROGRAM = "/programs/part.ngc"
 
@@ -211,10 +214,13 @@ class Switches:
     def home_switch_tripped(self, joint: int) -> bool:
         return self._machine.axes[joint].home_switch
 
-    def home_state(self, joint: int) -> int:
+    def homing(self, joint: int) -> HomingSample:
         axis = self._machine.axes[joint]
-        # Beim Wegfahren und beim Suchen von home_state_t, siehe core.machine.homing_watch.
-        return 5 if axis.leaving_since is not None else 7 if axis.searching else 0
+        # Beim Wegfahren, beim Suchen und beim Nachmessen, siehe core.machine.homing_watch.
+        state = 5 if axis.leaving_since is not None else 7 if axis.searching else 0
+        return HomingSample(
+            12 if axis.measuring else state, self.home_switch_tripped(joint), axis.motor_offset
+        )
 
 
 class Bench:

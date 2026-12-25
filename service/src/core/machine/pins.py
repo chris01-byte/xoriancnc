@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from types import ModuleType
 
+from core.machine.homing_watch import HomingSample
 from core.machine.release_chain import BRAKE_PINS, RELEASE_PIN
 
 _COMPONENT = "xorian"
@@ -90,6 +91,10 @@ class Pins:
         """Melde, ob LinuxCNC den Referenzschalter dieses Gelenks als ausgelöst sieht."""
         return bool(self._hal.get_value(f"joint.{joint}.home-sw-in"))
 
-    def home_state(self, joint: int) -> int:
-        """Nenne den Abschnitt der Referenzfahrt, siehe ``core.machine.homing_watch``."""
-        return int(self._hal.get_value(f"joint.{joint}.home-state"))
+    def homing(self, joint: int) -> HomingSample:
+        """Lies, wie weit die Referenzfahrt dieses Gelenks ist (``core.machine.homing_watch``)."""
+        return HomingSample(
+            state=int(self._hal.get_value(f"joint.{joint}.home-state")),
+            is_tripped=self.home_switch_tripped(joint),
+            offset_mm=float(self._hal.get_value(f"joint.{joint}.motor-offset")),
+        )

@@ -43,7 +43,9 @@
    nach, bevor er bestätigt.
 8. Während Z referenziert, den Referenzschalter von X von Hand auslösen und halten. Die Fahrt muss enden,
    bevor X sich bewegt. Danach X allein referenzieren und ihren Schalter unterwegs, weit vor ihrem Ende,
-   auslösen und halten: Sie kehrt um und muss nach etwa 25 mm stehen.
+   auslösen und halten: Sie kehrt um und muss nach etwa 25 mm stehen. Dasselbe noch einmal, den Schalter
+   aber nur eine halbe Sekunde halten und danach mehrmals kurz antippen, wie bei einem losen Kabel: „Bereit"
+   mit referenzierter X-Achse darf danach nicht dastehen.
 9. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
    kompletten Referenzfahrt. Erst dann normale Geschwindigkeits- und
    Beschleunigungswerte verwenden.

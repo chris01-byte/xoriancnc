@@ -159,7 +159,9 @@ ebenfalls nichts.
 SAFETY: Danach wacht der Maschinenprozess über jeden Abschnitt der Fahrt (ADR-0025). Löst ein Schalter
 erst später aus oder geht er aus, bevor seine bestätigte Achse an der Reihe ist, endet die
 Referenzfahrt, bevor diese losfährt. Klemmt er, oder findet sie ihn nicht wieder, endet sie nach 25 mm
-und dem Bremsweg, und spätestens nach dem ganzen Verfahrweg. Jedes davon meldet `sequence_failed`.
+und dem Bremsweg, und spätestens nach dem ganzen Verfahrweg. Wackelt er, endet sie ebenfalls. Löste er dabei
+an zwei verschiedenen Stellen aus, geht auch die Maschine aus, denn LinuxCNC hielte die Achse sonst weiter für
+referenziert. Jedes davon meldet `sequence_failed`.
 
 **Spindel und Werkzeug.** `spindle.at_rest` sagt gemessen, ob die Spindel steht. Ohne frischen Messwert
 ist es `null`, denn `direction: "stopped"` heißt nur, dass sie ausgeschaltet ist. Dass sie stand, bevor

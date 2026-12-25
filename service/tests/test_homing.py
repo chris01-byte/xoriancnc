@@ -7,6 +7,7 @@ zu achten. Alle Abschnitte der Fahrt prüft ``test_homing_watch.py``.
 from __future__ import annotations
 
 import subprocess
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -100,11 +101,30 @@ def test_a_cam_that_is_too_short_is_named_as_the_reason(rig: Rig, observer: Obse
     _halcmd("sets", "test-home-x", "0")
     rig.until("off", 20.0)
 
-    *_, reason = _failures(rig)
-    assert reason.startswith(
+    # Zuletzt steht der Grund da, denn die Meldungszeile zeigt die jüngste Störung.
+    *_, reason = rig.runtime.drain_events()
+    assert str(reason["message"]).startswith(
         "Referenzfahrt der Achse X abgebrochen: Der Referenzschalter war schon wieder frei. Die "
         "Achse steht wahrscheinlich dahinter."
     )
+
+
+def test_a_loose_switch_never_gives_an_axis_a_wrong_reference(rig: Rig, observer: Observer) -> None:
+    """# SAFETY: Sie galt als referenziert und stand 163 mm neben dem angezeigten Platz. Um so viel
+    lagen auch ihre Grenzen daneben."""
+    rig.accept("axis.home", axis="x")
+    rig.wait(lambda: _ways(observer)[X][0] < -1.0, "X sucht")
+    _halcmd("sets", "test-home-x", "1")
+    time.sleep(0.5)
+    _halcmd("sets", "test-home-x", "0")
+    rig.wait(lambda: _halcmd("getp", "joint.0.home-state") == "12", "X misst noch einmal")
+    _halcmd("sets", "test-home-x", "1")
+    rig.until("off", 20.0)
+
+    [message] = _failures(rig)
+    assert message.startswith("Der Referenzschalter der Achse X löste an zwei Stellen aus, ")
+    rig.accept("machine.enable")
+    assert rig.runtime.read_state().homed == {"x": False, "y": False, "z": False}
 
 
 def test_a_confirmed_axis_never_sets_off_when_her_switch_opens_before(
@@ -160,5 +180,7 @@ def _failures(rig: Rig) -> list[str]:
     return [str(event["message"]) for event in events if event["name"] == "sequence_failed"]
 
 
-def _halcmd(*arguments: str) -> None:
-    subprocess.run(["halcmd", *arguments], check=True, capture_output=True, timeout=5.0)
+def _halcmd(*arguments: str) -> str:
+    command = ["halcmd", *arguments]
+    result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=5.0)
+    return result.stdout.strip()

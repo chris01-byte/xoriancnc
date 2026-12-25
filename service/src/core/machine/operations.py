@@ -22,7 +22,12 @@ from core.machine.driver import (
     Steps,
     seconds_text,
 )
-from core.machine.homing_watch import HomingRoom, HomingWatch
+from core.machine.homing_watch import (
+    HomingRoom,
+    HomingSample,
+    HomingWatch,
+    WrongReferenceError,
+)
 from core.machine.jogs import HeldJogs
 from core.machine.note_limit import NoteLimit
 from core.machine.offsets import Offsets, interpreter_uses_another_system, modes_of
@@ -108,7 +113,7 @@ class HomeSwitches(Protocol):
 
     def home_switch_tripped(self, joint: int) -> bool: ...
 
-    def home_state(self, joint: int) -> int: ...
+    def homing(self, joint: int) -> HomingSample: ...
 
 
 @dataclass
@@ -631,12 +636,14 @@ class Operations:
         self._accept_early()
         paused_since: float | None = None
         watch = HomingWatch(on_switch, self._homing_rooms)
-        while driver.now.homing or not all(driver.now.homed[joint] for joint in joints):
+        while True:
             driver.raise_on_error()
             places = readings.commanded_position(driver.stat)
             for joint, (axis, place) in enumerate(zip(AXES, places, strict=True)):
-                state = self._switches.home_state(joint)
-                watch.check(axis, state, self._switches.home_switch_tripped(joint), place)
+                watch.check(axis, self._switches.homing(joint), place)
+            # SAFETY: Only after a last look. The end may come between two ticks.
+            if not driver.now.homing and all(driver.now.homed[joint] for joint in joints):
+                return
             if driver.now.homing:
                 paused_since = None
             elif paused_since is None:
@@ -866,7 +873,9 @@ class Operations:
                 # SAFETY: Whatever failed, nothing may go on moving. This covers every operation.
                 if self._run is not None:
                     self._run.interrupt("failed")
-                yield from self._halt()
+                # SAFETY: An abort does not take a wrong reference away. Whoever switches on again
+                # starts without any (E8).
+                yield from self._halt(switch_off=isinstance(fault, WrongReferenceError))
             if fault is not None or not keeps_running:
                 yield from self._settle()
         except OperationError:
@@ -945,6 +954,8 @@ class Operations:
         for command_id in operation.waiting:
             self._respond(command_id, reason, text)
         if text is not None and not operation.waiting:
+            # Zuletzt der Grund: Die Meldungszeile zeigt die jüngste Störung.
+            self._forward_errors()
             self._report_failure(text)
 
     def _end_run(self) -> None:

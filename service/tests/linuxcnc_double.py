@@ -34,6 +34,7 @@ ESTOP_NOTICED_SECONDS = 0.06
 MESSAGES_WITHOUT_READER = 25
 LONGEST_LINE = 254
 LEAVES_AFTER_SECONDS = 0.1
+MEASURES_FOR_SECONDS = 0.1
 LEAVING_MM_PER_SECOND = 10.0
 
 
@@ -128,6 +129,10 @@ class Joint:
     """Seitdem will es in der Referenzfahrt zuerst vom Schalter weg."""
     searching: bool = False
     """Es ist in der Referenzfahrt an der Reihe und sucht seinen Schalter."""
+    measuring: bool = False
+    """Es hat ihn gefunden und misst ihn noch einmal langsam."""
+    motor_offset: float = 0.0
+    """Um so viel verschiebt LinuxCNC seine Koordinate gegen den Motor."""
 
     def brake(self, *, share: float = 1.0) -> None:
         """Beginne mit diesem Anteil der Beschleunigung zu bremsen, wenn es das nicht schon tut."""
@@ -230,6 +235,8 @@ class LinuxCncDouble:
         self.unreadable = 0
         self.limits = [(0.0, 400.0), (0.0, 300.0), (-120.0, 0.0)]
         self.homing_seconds = 0.3
+        self.mismeasured_mm = 0.0
+        """So weit neben dem ersten Mal löst ein loser Referenzschalter beim Nachmessen aus."""
 
         self.ini_filename = INI
         self.g5x_index = 1
@@ -399,6 +406,7 @@ class LinuxCncDouble:
             until = self._homing_until.get(index)
             is_her_turn = until is not None and now >= until - self.homing_seconds
             axis.searching = is_her_turn and not axis.home_switch
+            axis.measuring = axis.searching and now >= until - MEASURES_FOR_SECONDS
             if is_her_turn and axis.home_switch:
                 self._leave_the_switch(index, axis, now, elapsed)
                 continue
@@ -406,6 +414,8 @@ class LinuxCncDouble:
             if until is not None and now >= until:
                 del self._homing_until[index]
                 axis.homing, axis.homed, axis.travel, axis.position = False, True, None, 0.0
+                axis.measuring = False
+                axis.motor_offset += self.mismeasured_mm
                 if all(joint.homed for joint in self.axes):
                     self.motion_mode = self.TRAJ_MODE_TELEOP
             self._travel(axis, elapsed)

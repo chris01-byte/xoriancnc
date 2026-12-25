@@ -243,7 +243,8 @@ class SpindleTelemetryPoller:
         self._polled_at: float | None = None
         """Wann die letzte Abfrage zu Ende ging, gleich wie."""
         cycle_ms = profile.poll_interval_ms + len(profile.registers) * profile.timeout_ms
-        self._patience_seconds = profile.failure_threshold * cycle_ms / 1000.0 + 1.0
+        self._longest_cycle_seconds = cycle_ms / 1000.0
+        self._patience_seconds = profile.failure_threshold * self._longest_cycle_seconds + 1.0
         self._events: deque[dict[str, object]] = deque()
         self._faults = FaultLog(_LOGGER)
         self._telemetry = SpindleTelemetry(
@@ -308,8 +309,11 @@ class SpindleTelemetryPoller:
             if self._polled_at is None:
                 return self._telemetry
             silent_seconds = self._clock() - self._polled_at
-            if silent_seconds <= self._patience_seconds:
+            if silent_seconds <= self._longest_cycle_seconds:
                 return self._telemetry
+            if silent_seconds <= self._patience_seconds:
+                # Die Abfrage ist überfällig. Dass die Spindel steht, kann schon vorbei sein.
+                return replace(self._telemetry, link="error")
             # SAFETY: A call that never returns reports no failure either. Without this the old
             # values would count as fresh for ever.
             if self._is_new("hang"):

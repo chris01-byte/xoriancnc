@@ -643,11 +643,71 @@ FAULTS: tuple[Mutation, ...] = (
         "            raise\n",
     ),
     Mutation(
+        "Nach dem Grund für einen Abbruch kommen noch andere Störungen",
+        OPERATIONS,
+        "            self._forward_errors()\n            self._report_failure(text)\n",
+        "            self._report_failure(text)\n",
+    ),
+    Mutation(
+        "Eine überfällige Abfrage des Umrichters sagt weiter, die Spindel stehe",
+        MODBUS,
+        'return replace(self._telemetry, link="error")',
+        "return self._telemetry",
+    ),
+    Mutation(
         "Niemand wacht über die Referenzfahrt",
         OPERATIONS,
-        "                watch.check(axis, state, self._switches.home_switch_tripped(joint), "
-        "place)\n",
-        "",
+        "                watch.check(axis, self._switches.homing(joint), place)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Ein loser Referenzschalter gibt der Achse eine falsche Referenz",
+        HOMING_WATCH,
+        "if apart > self._rooms[axis].same_point_mm:",
+        "if False:",
+    ),
+    Mutation(
+        "Endet die Referenzfahrt zwischen zwei Takten, sieht niemand mehr nach",
+        OPERATIONS,
+        "        while True:\n            driver.raise_on_error()\n            places = ",
+        "        while driver.now.homing or not all(driver.now.homed[n] for n in joints):\n"
+        "            driver.raise_on_error()\n            places = ",
+    ),
+    Mutation(
+        "Eine falsche Referenz überlebt den Abbruch",
+        OPERATIONS,
+        "self._halt(switch_off=isinstance(fault, WrongReferenceError))",
+        "self._halt()",
+    ),
+    Mutation(
+        "Ein Referenzschalter, der unter der Achse flackert, fällt nicht auf",
+        HOMING_WATCH,
+        "if state == _STANDS_ON_IT and last",
+        "if False and last",
+    ),
+    Mutation(
+        "Löst der Referenzschalter neben der Achse wieder aus, stört das niemanden",
+        HOMING_WATCH,
+        "            if state == _STANDS_BESIDE_IT:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Ein Referenzschalter, der nur prellt, gilt als lose",
+        HOMING_WATCH,
+        "_BOUNCES_FOR_TICKS = 2",
+        "_BOUNCES_FOR_TICKS = 0",
+    ),
+    Mutation(
+        "Der Sprung beim ersten Auslösen gilt schon als zweite Messung",
+        HOMING_WATCH,
+        "_MEASURES_AGAIN = range(9, 15)",
+        "_MEASURES_AGAIN = range(7, 15)",
+    ),
+    Mutation(
+        "Eine schnelle Achse verfehlt ihren eigenen Schaltpunkt",
+        HOMING_WATCH,
+        "_REPEATS_WITHIN_MM + speed * _FILTERED_WITHIN_SECONDS",
+        "_REPEATS_WITHIN_MM",
     ),
     Mutation(
         "LinuxCNC nimmt aus dem Netz Kommandos von jedem an",
@@ -1633,9 +1693,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Gescheiterter Vorgang lässt die Maschine weiterfahren",
         OPERATIONS,
-        "                yield from self._halt()\n"
-        "            if fault is not None or not keeps_running:\n",
-        "            if fault is not None or not keeps_running:\n",
+        "yield from self._halt(switch_off=isinstance(fault, WrongReferenceError))",
+        "pass",
     ),
     Mutation(
         "Verspätetes Kommando wird noch ausgeführt",
@@ -1682,11 +1741,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Referenzfahrt gilt nach der ersten Achse als beendet",
         OPERATIONS,
-        (
-            "        while driver.now.homing or not all(driver.now.homed[joint] "
-            "for joint in joints):\n"
-        ),
-        "        while driver.now.homing:\n",
+        "if not driver.now.homing and all(driver.now.homed[joint] for joint in joints):",
+        "if not driver.now.homing:",
     ),
     Mutation(
         "Schritt fährt in die Gegenrichtung",
