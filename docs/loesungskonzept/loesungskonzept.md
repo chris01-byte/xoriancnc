@@ -1236,6 +1236,8 @@ Hinweise aus LP-5 für die nächsten Pakete:
 - LP-7: Die Tafel „Keine Verbindung zur Maschine" hat ihren eigenen Stopp-Knopf und deckt alles
   andere zu. Der Hinweis „Stopp nicht zugestellt" steht am oberen Rand, unlesbare Angaben am
   unteren. Der feste Rahmen muss beiden Platz lassen.
+- LP-7: `tools/mutation_check.py` kennt nur den Service. Für die Oberfläche liefen in LP-5 einmalig
+  59 eingebaute Fehler, fünf davon bemerkte zuerst kein Test. Das gehört ab LP-7 in die CI.
 - LP-8: Verlangt der Service eine Anmeldung, sagt er es jetzt von sich aus (`access.required`).
   Vor der Anmeldung nimmt er Nachrichten bis 4 MB an, das ist zu viel. Die Grenze von 32
   Verbindungen gilt je Adresse: Geräte hinter einem gemeinsamen Zugang zählen als eines.
