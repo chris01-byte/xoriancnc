@@ -16,6 +16,8 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Nach „Stopp" oder einem Dialog nimmt die Seite kurz nur an, was anhält | Absicht: Wer noch drückt, meinte, was eben noch dort war | loslassen, eine knappe Sekunde warten |
 | Nicht lesbar: … | Diese Angaben fehlen, alle anderen stimmen. Der Grund steht im Protokoll | Stopp und Ausschalten gehen. Fehlt die Tätigkeit, ist unbekannt, ob sich etwas bewegt |
 | Referenzschalter schon ausgelöst | Die Achse führe zuerst von ihm weg, andersherum als sonst | An der Maschine nachsehen. Steht sie nicht darauf, klemmt er oder ist falsch angeschlossen: **nicht starten** |
+| Ein Referenzschalter war eben noch ausgelöst … | Er ging aus, ohne dass etwas fuhr. Wahrscheinlich ist sein Kabel lose | Schalter und Kabel ansehen, dann den Dialog neu öffnen |
+| Die Referenzfahrt ist abgebrochen, ein Referenzschalter hat zu früh ausgelöst oder geht nicht aus | Die Achse wäre andersherum losgefahren, oder der Schalter klemmt | An der Maschine nachsehen, dann neu beginnen |
 
 Die Nullpunkte gehören dazu: Fällt der Strom des Rechners in dem Augenblick aus, in dem
 sie gesetzt werden, können die letzten 0,3 s fehlen, ohne Meldung. Die Rückfrage danach
@@ -281,7 +283,11 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   Echtzeitteil ab, bleibt die Referenz stehen. Vor dem Einschalten wird sie deshalb
   ausdrücklich verworfen.
 - **Von einem schon ausgelösten Referenzschalter fährt eine Achse zuerst weg**, bis zum doppelten
-  Verfahrweg und ohne auf Grenzen zu achten (B-107).
+  Verfahrweg und ohne auf Grenzen zu achten (B-107). Das kündigt es in `joint.N.home-state` mit 4 an und
+  wartet dann 0,1 s. Mit 5 fährt sie.
+- **LinuxCNC öffnet den TCP-Port 5005 auf allen Netzwerkkarten** und nimmt dort Kommandos an, ohne
+  Anmeldung (B-111). Geöffnet wird er durch `TCP=5005` in der Datei für die Verbindungen. In der
+  erzeugten fehlt das.
 - **Eine Lücke in `HOME_SEQUENCE` lässt die Achsen dahinter stehen**, ohne eine Meldung (B-108).
 - **Auf einem deutschen Rechner übersetzt LinuxCNC seine Meldungen selbst**, zum Teil falsch. Es
   startet deshalb mit `LC_ALL=C.UTF-8` und ohne `LANGUAGE`, sonst erkennt `linuxcnc_messages.py`

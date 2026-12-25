@@ -89,7 +89,9 @@ bis zu 1,9 s und 90 mm weiter. Für `jog.start` und `jog.renew` darf die Anzeige
 alt sein, und die Frist zählt höchstens ab 0,2 s nach ihr. Damit bremst die Achse spätestens
 0,7 s nach dem Loslassen. Der Preis: Ab etwa 0,25 s Verzögerung je Richtung geht nur noch
 schrittweises Joggen. An einer guten Leitung war die Anzeige im Versuch höchstens 0,16 s alt.
-Beide Grenzen gelten auch für die Bestätigung eines Werkzeugwechsels (ADR-0027).
+Beide Grenzen gelten auch für die Bestätigung eines Werkzeugwechsels (ADR-0027) und für
+`program.resume`: Wer nach dem Halten nichts geschehen sieht, hält noch einmal, und das zweite
+„Fortsetzen" kam im Versuch erst beim nächsten `M0` an. Das Programm lief darüber hinweg.
 
 **Alter ohne gemeinsame Uhr.** Die Uhren von Gerät und Service stimmen nicht überein und laufen
 nicht gleich schnell. Die Oberfläche fragt den Service deshalb jede Sekunde nach seiner Zeit

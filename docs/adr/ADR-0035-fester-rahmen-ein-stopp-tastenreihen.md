@@ -46,13 +46,16 @@ unterwegs ist, und niemand muss suchen.
 SAFETY: Ein Druck auf diese Fläche hält an, was der Browser auch als getroffen meldet. Hält jemand in
 der Bahnvorschau eine Maustaste, schickt er jede weitere sonst dorthin.
 
-SAFETY: Nach einem Druck auf „Stopp" nimmt die Seite 0,7 s lang nur noch an, was anhält, mit Finger, Maus
-und Tastatur. Wer in der Aufregung weiterdrückt und danebentrifft, löst nichts aus. Nach Esc traf sonst die
-nächste Taste den Knopf, der gerade den Fokus hatte. Weiterschreiben darf man, ausführen nicht.
+SAFETY: Nach einem Druck auf „Stopp" nimmt die Seite nur noch an, was anhält, mit Finger, Maus und Tastatur,
+bis 0,7 s lang niemand mehr drückt, gleich wo. Wer in der Aufregung weiterhämmert und danebentrifft, löst
+nichts aus. Zählte nur ein Druck auf „Stopp" selbst, führte der fünfte, 30 Pixel zu tief, die MDI-Zeile aus.
+Nach Esc traf sonst die nächste Taste den Knopf, der gerade den Fokus hatte, und auch das Loslassen der
+Leertaste drückt noch eine Taste. Weiterschreiben darf man, ausführen nicht.
 
 SAFETY: Direkt unter „Stopp" liegt nur, was ebenfalls anhält, oder nichts. Bis 900 Pixel Breite rollt der
-Inhalt darunter hindurch. Dort trennt ihn ein Streifen von 16 Pixeln, der nichts bewirkt, am Telefon die
-Meldungszeile.
+Inhalt darunter hindurch. Dort gehört ein Streifen von 16 Pixeln noch zu „Stopp", auch wenn man es ihm nicht
+ansieht. Am Telefon trennt die Meldungszeile. Der Streifen war erst nur leer. Der Browser rückt einen Finger
+aber auf die nächste Taste, wenn er nichts trifft, und das war „Zeile ausführen".
 
 Bis die Maschine den Stopp ausgeführt hat, steht auf dem Knopf „Hält an". Kommt er nicht an, sagt
 das ein Hinweis unter der Kopfzeile, über allem anderen (ADR-0034). SAFETY: Er liegt neben der Tastenreihe,
@@ -98,9 +101,18 @@ ungewöhnlich, Grün in Betrieb, Blau „der Bediener muss etwas tun", alles and
 Wort sagen dasselbe, damit niemand auf die Farbe angewiesen ist. Die zweite Zeile sagt, was zu tun
 ist, was sich bewegt oder was gerade nicht zu lesen ist.
 
-SAFETY: „Spindel steht" heißt es nur, wenn der Umrichter es misst. Ausgeschaltet läuft sie noch aus, aus
-24000 U/min mehrere Sekunden lang. Solange sie dreht, steht das auch bei „Maschine aus" und „Not-Aus" da.
-Ohne Messwert heißt es „Spindel aus oder im Auslauf".
+Was die Spindel tut, sagt die zweite Zeile immer mit, wenn sich etwas bewegen kann:
+
+| Von LinuxCNC | Umrichter misst Drehung | misst Stillstand | misst nichts Aktuelles |
+|---|---|---|---|
+| eingeschaltet | Spindel dreht | Spindel ein, aber steht | Spindel ein |
+| ausgeschaltet | Spindel läuft noch aus | Spindel steht | Spindel aus oder im Auslauf |
+
+SAFETY: „Spindel steht" heißt es also nur, wenn es gemessen ist, und zwar nach dem letzten Ein- oder
+Ausschalten (ADR-0027). Ausgeschaltet läuft sie noch aus, aus 24000 U/min mehrere Sekunden lang. Nach
+„Not-Aus", „Maschine aus", einem Ausfall und ohne Referenz steht deshalb „Vorsicht, die Spindel dreht noch"
+da, vor allem anderen, auch vor dem, was sich nicht lesen lässt. Dann greift jemand hinein. Nimmt der Not-Aus
+dem Umrichter den Strom, fehlt der Messwert: Dann heißt es „Spindel aus oder im Auslauf".
 
 SAFETY: Was sich nicht lesen lässt, meldet nur diese Zeile und nicht mehr ein Balken über der Ansicht. Der
 schob am Telefon alle Tasten nach unten. Verschwand er von selbst, lag „Z minus", wo eben noch „Z plus" war.
@@ -120,23 +132,30 @@ ausschalten" oder nichts, „Start" und „Maschine einschalten" ganz unten, so 
 
 - **Referenzfahrt:** Eine Rückfrage nennt Reihenfolge und Richtung aus dem Profil, etwa „1. Z nach
   oben, 2. X und Y nach minus" (B-43). SAFETY: Von einem Schalter, der schon ausgelöst ist, fährt LinuxCNC
-  zuerst weg, also andersherum und bis zum doppelten Verfahrweg. Klemmt er oder ist er falsch angeschlossen,
-  hält die Achse erst ihr Anschlag auf. Die Rückfrage nennt dann den wirklichen Weg und verlangt, dass jemand
-  nachgesehen hat. Der Service lehnt die Fahrt sonst ab (`confirmation_required`).
+  zuerst weg, also andersherum. Die Rückfrage nennt dann den wirklichen Weg und verlangt, dass jemand
+  nachgesehen hat (ADR-0025). Der Haken gilt nur, solange der Schalter zu lesen ist und niemand anderes
+  fährt. Geht ein ausgelöster Schalter aus, obwohl nichts fuhr, ist sein Kabel wohl lose, und die Rückfrage
+  lässt sich nicht mehr bestätigen: Die Achse führe sonst von ihrem Schalter aus in den Anschlag.
 - **Fortsetzen:** Die Taste ist eine Sekunde zu halten. Danach laufen Achsen und Spindel sofort weiter, und
-  eine Rückfrage davor gibt es nicht.
-- **Regler für Vorschub, Spindel und Eilgang:** SAFETY: Sie folgen nur, wenn jemand den Griff zur Seite zieht.
-  Der Regler des Browsers springt dorthin, wo man ihn berührt. Ein Wischen über die Seite oder ein Druck
-  knapp neben „Stopp" stellte Vorschub oder Spindel auf 190 %.
+  eine Rückfrage davor gibt es nicht. SAFETY: Bis der Service antwortet, steht „Geht weiter" da, und die Taste
+  ist gesperrt. Auf einer trägen Leitung hielt sonst jemand ein zweites Mal, und das Programm lief über das
+  nächste `M0` hinweg. Esc beendet jedes Halten.
+- **Regler für Vorschub, Spindel und Eilgang:** SAFETY: Sie folgen nur, wenn jemand den Griff zur Seite zieht,
+  mindestens doppelt so weit wie nach oben oder unten. Der Regler des Browsers springt dorthin, wo man ihn
+  berührt. Ein Wischen über die Seite oder ein Druck knapp neben „Stopp" stellte Vorschub oder Spindel auf
+  190 %, ein schräges Wischen über den Griff auf 116 %.
 - **MDI:** Solange eine Zeile unterwegs ist, geht keine zweite hinaus, und eine gehaltene Eingabetaste wirkt
-  einmal. SAFETY: Auf einer langsamen Leitung fuhr `G91 G0 X10` sonst mehrmals.
+  einmal. SAFETY: Auf einer langsamen Leitung fuhr `G91 G0 X10` sonst mehrmals. Reißt die Verbindung ab, bevor
+  die Antwort kommt, steht an der Zeile, dass sie vielleicht schon ausgeführt ist.
 - **Joggen:** Es gibt ein Tastenkreuz statt zwei. Auf jeder Taste steht, was sie tut: ein Schritt oder
   dauernd. Die Geschwindigkeit ist wählbar, 10, 50 oder 100 % der Grenze aus dem Profil, je Achse.
   Nach jedem Einschalten steht sie wieder auf 10 % (B-45). SAFETY: Solange eine Achse „Dauernd" fährt,
   lässt sich beides nicht umstellen, und das Loslassen beobachtet das Fenster, nicht die Taste. Im Versuch
   wurde aus der gehaltenen Taste durch einen Mausklick „1 mm". Die wusste nichts mehr vom Loslassen, und
-  die Achse fuhr weiter.
-- **Koordinatensystem:** neun Tasten statt einer Liste.
+  die Achse fuhr weiter. Hinweise dazu stehen in der Titelzeile. Unter dem Tastenkreuz verschoben sie beim
+  Kommen und Gehen die Tasten, und wo „Maschine einschalten" lag, war eben noch eine andere.
+- **Koordinatensystem:** neun Tasten statt einer Liste. SAFETY: Ein Nullpunkt lässt sich nur setzen, solange
+  zu lesen ist, welcher es wäre.
 
 SAFETY: Listen des Browsers gibt es nirgends mehr. Solange eine aufgeklappt ist, schließt der nächste Druck
 sie nur, auch wenn er „Stopp" galt. Alles, was zur Wahl steht, hat eine eigene Taste (`Choice`). Bleibt die
@@ -155,11 +174,18 @@ Bestätigungen. Esc hält immer an, auch in einem Textfeld, und bricht zugleich 
 ist es auch in AXIS, der Oberfläche von LinuxCNC. Das Fahren mit Pfeiltasten bleibt, muss aber weiter
 eigens eingeschaltet werden (ADR-0034). Die Tasten tun dann dasselbe wie das Tastenkreuz.
 
+SAFETY: Kürzel des Browsers wirken nicht: F1 bis F12 außer F11, dazu alles mit Strg oder Alt, womit er etwas
+über die Seite legt oder sie verlässt. F7 liegt neben F6. Chromium fragt dann nach der „Tastaturnavigation",
+und keiner von 20 Drücken auf „Stopp" hielt an, nach Strg+P ebenso wenig, nach Strg+F nur die unteren 20 Pixel
+des Knopfs. Kopieren, Einfügen, Vergrößern und Neuladen gehen weiter.
+
 ### Meldungen
 
-Die Meldungszeile zeigt die neueste Warnung oder Störung, bis jemand sie gelesen hat, sonst die neueste
-Meldung. Ein abgelehntes Kommando steht dort mit seiner Uhrzeit, bis etwas Wichtiges danach kommt: Eine
-Störung bliebe sonst unsichtbar. Ein Druck darauf öffnet die ganze Liste.
+Die Meldungszeile zeigt die neueste Störung, die noch niemand gelesen hat, dann die neueste Warnung, sonst die
+neueste Meldung. Ein abgelehntes Kommando steht dort mit seiner Uhrzeit, bis eine Warnung danach kommt.
+SAFETY: Eine ungelesene Störung verdeckt es nie. Fällt beim Joggen ein Antrieb aus, lehnt der Service die
+nächste Erneuerung ab, und „Kommando abgelehnt" stand dort statt des Grundes. Ein Druck darauf öffnet die
+ganze Liste.
 
 ### Große Programme
 

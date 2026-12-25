@@ -30,15 +30,16 @@ Dateiauswahl des Betriebssystems offen ist, erreicht kein Druck die Seite, auch 
 „Protokoll speichern" zeigt die Blase des Browsers für Downloads, die der nächste Druck nur schließt.
 
 **Das Zustandsfeld** nennt in der zweiten Zeile auch, was gerade nicht zu lesen ist, und ob die Spindel dreht,
-ausläuft oder gemessen steht. An der Stelle eines fehlenden Werts steht „—".
+ausläuft oder gemessen steht. Dreht sie, während die Maschine aus ist, steht die Warnung davor vor allem anderen.
+An der Stelle eines fehlenden Werts steht „—".
 
-**Die Meldungszeile** zeigt die neueste ungelesene Störung oder Warnung, sonst die neueste Meldung. Ein
-abgelehntes Kommando steht dort, bis danach eine Störung oder Warnung kommt. Ein Druck öffnet die ganze Liste
+**Die Meldungszeile** zeigt die neueste ungelesene Störung, dann die neueste ungelesene Warnung, sonst die neueste
+Meldung. Ein abgelehntes Kommando verdeckt nie eine ungelesene Störung. Ein Druck öffnet die ganze Liste
 und macht damit alles gelesen. Eine Meldung sagt, was war. Worauf die Maschine wartet, sagt das Zustandsfeld.
 
 **Die Regler** folgen nur, wenn jemand ihren Griff zur Seite zieht. Antippen und Wischen verstellen nichts. Mit
 der Tastatur ändern Pfeil links und rechts den Wert um 1 %. „Vielleicht T5" neben dem Werkzeug heißt: Ein
-Wechsel wurde abgebrochen, und LinuxCNC weiß nicht, was steckt.
+Wechsel wurde abgebrochen, und LinuxCNC weiß nicht, was steckt. In MDI klärt das `M61 Q…` mit der richtigen Nummer.
 
 ## Was über der Seite liegt
 
@@ -68,6 +69,7 @@ Start.
 
 - **Referenzfahrt:** Eine Rückfrage nennt, welche Achse zuerst wohin fährt. Ist ein Referenzschalter schon
   ausgelöst, fährt seine Achse zuerst andersherum. Dann ist erst zu bestätigen, dass sie wirklich darauf steht.
+  Geht ein Schalter aus, ohne dass etwas fuhr, ist sein Kabel wohl lose, und die Fahrt beginnt nicht.
 - **Joggen:** Auf jeder Taste steht, was ein Druck bewirkt: ein Schritt, oder „Dauernd", solange jemand
   hält. Solange eine Achse so fährt, lassen sich Schrittweite und Geschwindigkeit nicht umstellen. Nach jedem
   Einschalten gilt wieder die kleinste Geschwindigkeit, 10 % der Grenze aus dem Profil.
@@ -75,16 +77,16 @@ Start.
   zu halten.
 - **Werkzeuglänge:** Die jetzige Höhe lässt sich nur übernehmen, solange keine Längenkorrektur gilt. Mit G43 ist
   die alte Länge schon abgezogen, und der Wert wäre falsch.
-- **Bearbeiten** ändert immer das Original, geladen bleibt die Laufkopie. Ein Entwurf übersteht den Wechsel
-  der Ansicht, aber nicht das Neuladen der Seite. Über 20 000 Zeilen oder 1 MiB lässt sich ein Programm nur
+- **Bearbeiten** ändert immer das Original, geladen bleibt die Laufkopie. Ein Entwurf und die MDI-Zeile samt
+  ihrem Verlauf überstehen den Wechsel der Ansicht, aber nicht das Neuladen der Seite. Über 20 000 Zeilen oder 1 MiB lässt sich ein Programm nur
   ansehen und laden: Jede Taste hielte den Browser zu lange an, und mit ihm „Stopp".
 
 ## Bildschirmgrößen
 
 Ausgelegt ist der Rahmen für 1280 × 800, benutzbar bis 1024 × 600. Fehlt die Höhe, entfallen zuerst die
 aktiven G-Funktionen. Bis 900 Pixel Breite rückt alles unter der Kopfzeile untereinander und rollt. „Stopp"
-bleibt auch dann oben rechts und ganz zu sehen. Ein Streifen, der nichts bewirkt, hält dort Abstand zu dem,
-was darunter durchrollt.
+bleibt auch dann oben rechts und ganz zu sehen. Ein Streifen von 16 Pixeln darunter gehört noch zu „Stopp",
+damit ein Finger, der etwas zu tief aufsetzt, nicht trifft, was dort durchrollt.
 
 ## Regeln für neue Teile
 
@@ -112,13 +114,17 @@ was darunter durchrollt.
   davor zurück, ist er eine Sekunde zu halten: `HoldButton`, in der Tastenreihe `Softkey` mit `onHeld`. Das
   sind der Werkzeugwechsel (ADR-0027) und „Fortsetzen".
 - Verschwindet ein Dialog, nimmt die Seite nur an, was anhält, bis dort 0,7 s lang niemand gedrückt hat, und
-  2 s lang, wenn er von selbst verschwand (`closesItself`). Nach „Stopp" ist es genauso. Das gilt auch für
-  Tasten der Tastatur, die etwas auslösen.
+  2 s lang, wenn er von selbst verschwand (`closesItself`). Nach „Stopp" zählt jeder weitere Druck, auch einer
+  daneben. Das gilt auch für Tasten der Tastatur, die etwas auslösen.
 - Der Fokus liegt in einem Dialog auf dem Text, nicht auf einem Knopf. So rollen ihn die Pfeil- und Bildtasten.
 - Was fährt, solange jemand hält, endet mit dem Loslassen, gleich was inzwischen aus der Taste wurde. Das
   Loslassen beobachtet deshalb das Fenster, nicht die Taste.
-- Was von selbst erscheint oder verschwindet, schiebt keine Taste an einen anderen Platz. Geht das nicht,
-  schützt `useCover(true)` die Seite danach.
+- Was von selbst erscheint oder verschwindet, schiebt keine Taste an einen anderen Platz. Ein Hinweis zu einem
+  Fenster gehört in dessen Titelzeile (`aside` an `Pane`). Geht beides nicht, schützt `useCover(true)` die Seite
+  danach.
+- Kommt die Antwort auf ein Kommando erst nach einer Weile, gilt sie nur für das, was dann noch offen ist. Sonst
+  tauscht ein spätes Speichern das Programm aus, das jemand inzwischen gewählt hat.
+- Neue Kürzel trägt `browser-keys.ts` ein. Alles Übrige bekommt der Browser nicht.
 
 **Werte**
 

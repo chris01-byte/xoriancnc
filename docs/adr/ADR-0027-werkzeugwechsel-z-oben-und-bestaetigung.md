@@ -77,6 +77,10 @@ darf sie nicht mehr ankommen.
 `pending` nennt es in `spindle_at_rest`: `true` unter 5 U/min gemessener Drehzahl, sonst `false`,
 und `null`, wenn der Umrichter nichts Aktuelles meldet. Der Dialog zeigt alle drei Fälle an.
 
+SAFETY: „Steht" gilt nur, wenn es nach dem letzten Ein- oder Ausschalten gemessen ist (`switched_at`). Ein
+Umrichter antwortet manchmal gerade beim Anlaufen nicht. Der letzte Messwert war dann „0", noch keine 3 s
+alt, und „Spindel steht" stand 2,4 s lang da, bei 13000 U/min.
+
 Eine drehende Spindel sperrt die Bestätigung nicht. Der Umrichter ist kein Sicherheitskanal
 (ADR-0016): Ein falscher Messwert hielte sonst jedes Programm beim nächsten Wechsel fest.
 
@@ -119,8 +123,12 @@ steht vom ersten Takt an im Status, zusammen mit dem Ende der Anforderung. Als e
 sieht außerdem eine Warnung.
 
 Fährt das nächste Programm mit dem zweifelhaften Werkzeug los, muss er in der Startprüfung
-bestätigen, was steckt. Die Frage bleibt, bis er das getan hat oder LinuxCNC mit einem anderen
-rechnet, weil er es mit `M61` genannt oder gewechselt hat.
+bestätigen, was steckt. Die Frage bleibt, bis er das getan hat, LinuxCNC mit einem anderen rechnet
+oder er es in MDI mit `M61` nennt, auch wenn es dasselbe ist wie vorher.
+
+SAFETY: Endet noch ein Wechsel ohne Bestätigung, kommen beide infrage. Der zweite Abbruch überschrieb
+sonst den ersten, und genannt war das falsche Werkzeug. `doubtful_numbers` und die Startprüfung nennen
+deshalb jedes, das LinuxCNC seitdem verlangt hat.
 
 ## Konsequenzen
 

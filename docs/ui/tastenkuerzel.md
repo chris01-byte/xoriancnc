@@ -5,11 +5,15 @@
 | Esc | **Stopp.** Immer, auch in einem Textfeld. Schließt zugleich eine offene Rückfrage, außer den Werkzeugwechsel |
 | F1 bis F6 | Einrichten, Ausführen, Werkzeuge, Programm, Diagnose, Konfiguration. Hinter einem Dialog wirken sie nicht |
 
-Für Bewegungen und Bestätigungen gibt es bewusst keine Tasten (ADR-0035). Mit Strg, Alt, Umschalt oder der
-Befehlstaste gehören alle Tasten dem Browser. Nur Esc hält auch dann an.
+Für Bewegungen und Bestätigungen gibt es bewusst keine Tasten (ADR-0035).
+
+Von den Kürzeln des Browsers gehen nur die zum Schreiben, zum Vergrößern und zum Neuladen, dazu F11 für den ganzen
+Bildschirm. SAFETY: Alle anderen sind abgeschaltet, etwa F7, Strg+F und Strg+P. Was der Browser damit über die
+Seite legt, schluckt die nächsten Drücke auf „Stopp".
 
 SAFETY: Kurz nach „Stopp" und nachdem ein Dialog verschwunden ist, bewirken Eingabe-, Leer-, Pfeil- und
-Bildtasten nichts, außer beim Schreiben. Eine gehaltene Eingabetaste wirkt nur einmal.
+Bildtasten nichts, außer beim Schreiben, und auch das Loslassen der Leertaste löst nichts aus. Eine gehaltene
+Eingabetaste wirkt nur einmal.
 
 In einem langen Dialog rollen Pfeil- und Bildtasten den Text. Auf einem Regler, den jemand mit der
 Tabulatortaste erreicht hat, ändern die Pfeiltasten den Wert um 1 %. Pos1, Ende und die Bildtasten tun dort
@@ -40,4 +44,4 @@ Hat der Totmann die Achse angehalten, fährt sie erst nach einem neuen Druck.
 
 „T… ist eingesetzt" und „Fortsetzen" gelten erst, wenn Finger oder Maus sie eine Sekunde halten. Danach laufen
 Spindel und Achsen an, das darf keine Taste auslösen. Eingabe- und Leertaste bewirken darauf nichts, auch
-gehalten nicht (ADR-0027, ADR-0035).
+gehalten nicht (ADR-0027, ADR-0035). Esc beendet das Halten.

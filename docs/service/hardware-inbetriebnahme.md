@@ -29,10 +29,18 @@
 4. **Vor jeder ersten Referenzfahrt** in der Diagnose nachsehen: Jeder Referenzschalter
    muss „frei" melden, solange die Achse nicht darauf steht, und „ausgelöst", wenn jemand
    ihn drückt. Meldet er es umgekehrt, ist er falsch angeschlossen oder als falsche Art
-   (Öffner, Schließer) eingetragen. Die Achse führe dann andersherum los und bis zum
-   doppelten Verfahrweg, denn LinuxCNC achtet dabei auf keine Grenze. Die Oberfläche fragt
-   in diesem Fall nach: Nie bestätigen, ohne an der Maschine nachzusehen.
-5. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
+   (Öffner, Schließer) eingetragen. Die Achse führe dann andersherum los, denn LinuxCNC achtet
+   dabei auf keine Grenze. Die Oberfläche fragt in diesem Fall nach: Nie bestätigen, ohne an der
+   Maschine nachzusehen. Ohne eingetragenen Referenzschalter fährt eine Achse an der Karte gar nicht.
+5. **Hängen mehrere Schalter einer Achse am selben Eingang**, etwa beide Endschalter in Reihe, weiß
+   niemand, an welchem Ende sie steht. Vom falschen Ende fährt sie 25 mm weit in ihren Anschlag. Solche
+   Achsen vor jeder Referenzfahrt von Hand in die Mitte stellen, besser jeden Schalter einzeln anschließen.
+6. **Nach der Referenzfahrt** in der Diagnose nachsehen: Jeder Referenzschalter muss wieder „frei"
+   melden. Bleibt er ausgelöst, fragt die Oberfläche bei jeder Referenzfahrt nach, und niemand sieht mehr
+   nach, bevor er bestätigt.
+7. Während Z referenziert, den Referenzschalter von X von Hand auslösen und halten. Die Fahrt muss enden,
+   bevor X sich bewegt.
+8. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
    kompletten Referenzfahrt. Erst dann normale Geschwindigkeits- und
    Beschleunigungswerte verwenden.
 
@@ -104,8 +112,11 @@ Hand am Not-Aus, jede Achse einzeln:
 16. Ein Programm anhalten und „Fortsetzen" nur antippen. Es darf nichts geschehen. Erst nach einer
     Sekunde Halten läuft es weiter.
 17. Die Spindel mit hoher Drehzahl laufen lassen und „Stopp" drücken. Oben links muss „Spindel läuft noch
-    aus" stehen, bis sie wirklich steht, und nach „Maschine ausschalten" die Warnung, dass sie noch dreht.
-    Ohne Umrichter am Modbus steht stattdessen „Spindel aus oder im Auslauf" da.
+    aus" stehen, bis sie wirklich steht, und nach „Maschine ausschalten" und nach dem Not-Aus die Warnung,
+    dass sie noch dreht. Ohne Umrichter am Modbus, oder wenn der Not-Aus ihm den Strom nimmt, steht
+    stattdessen „Spindel aus oder im Auslauf" da. „Spindel steht" darf nie erscheinen, solange sie dreht.
+18. Von einem zweiten Rechner im selben Netz aus prüfen, dass der Maschinenrechner keinen Port 5005
+    anbietet, zum Beispiel mit `nc -z -v ADRESSE 5005`. Er muss die Verbindung ablehnen.
 
 ## Startprüfung und Programmlauf
 

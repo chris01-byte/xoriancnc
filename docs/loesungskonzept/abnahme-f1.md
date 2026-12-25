@@ -14,8 +14,8 @@ nicht dazu, das ist F2 und F3.
 | Voraussetzung | Beleg |
 |---|---|
 | LP-1 bis LP-7 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
-| Alle Integrationstests grün | 356 Tests am echten LinuxCNC 2.9.4. In der CI zuletzt am Stand `fac6e0d`, danach in der Arbeitsumgebung, weil GitHub die CI wegen der Abrechnung nicht mehr startete |
-| Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6 in mehreren Runden und mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war |
+| Alle Integrationstests grün | 361 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
+| Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6 und LP-7 in mehreren Runden und mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war |
 
 ## Vorbereitung
 
@@ -34,6 +34,7 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 - [ ] In jeder der sechs Ansichten stehen oben links der Zustand, oben rechts „Stopp" und links die
       Istwerte, immer an derselben Stelle.
 - [ ] Hell und dunkel ausprobieren (unten rechts, bei der Uhr). Alles bleibt gut zu lesen.
+- [ ] F7, Strg+F und Strg+P drücken: Der Browser legt nichts über die Seite.
 
 **Einschalten und verfahren** (Ansicht „Einrichten")
 

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { StatusData, ToolEntry, ToolTable } from '../src/api/protocol';
+import type { CommandResponse, StatusData, ToolEntry, ToolTable } from '../src/api/protocol';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
 import { useToolTable } from '../src/state/use-tool-table';
@@ -105,6 +105,46 @@ describe('Werkzeugtabelle', () => {
     press(de.tools.save);
     const dialog = screen.getByRole('dialog');
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(de.commandReasons.busy);
+  });
+
+  it('SAFETY: ein spätes Speichern oder Löschen lässt den nächsten Dialog in Ruhe', async () => {
+    const service = toolService();
+    render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    /** Der Service antwortet erst, wenn der Test es sagt. */
+    const hold = () => {
+      let answer: (response: CommandResponse) => void = () => undefined;
+      service.sendCommand.mockImplementationOnce(() => new Promise((done) => (answer = done)));
+      return (response: CommandResponse) => act(async () => answer(response));
+    };
+    const typesOn = () => {
+      expect(screen.getByLabelText('Länge (mm)')).toHaveValue('41');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      press(de.common.cancel);
+    };
+
+    const saved = hold();
+    press('T1');
+    press(de.tools.edit);
+    press(de.tools.save);
+    press(de.common.cancel);
+    press('T2');
+    press(de.tools.edit);
+    type('Länge (mm)', '41');
+    const data = { ...service.table } as Record<string, unknown>;
+    await saved({ ...acceptedResponse('x'), data });
+    typesOn();
+    expect(button('T2')).toHaveAttribute('aria-pressed', 'true');
+
+    const deleted = hold();
+    press('T1');
+    press(de.tools.delete);
+    press(de.tools.deleteConfirm);
+    press('T2');
+    press(de.tools.edit);
+    type('Länge (mm)', '41');
+    await deleted(rejectedResponse('x', 'busy'));
+    typesOn();
   });
 
   it('ändert genau das gewählte Werkzeug und lässt alle anderen stehen', async () => {

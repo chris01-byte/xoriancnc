@@ -1061,7 +1061,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-93, Teile von B-11 und B-29 |
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42, B-94 bis B-103 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16, B-104 bis B-106 |
-| LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65 |
+| LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65, B-107 bis B-115 |
 | LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-64 |
 | LP-9 Profil 2 und Mesa-Generator | **groß** | B-08, B-21, B-26, B-46, B-52, B-54 |
 | LP-10 Nullpunkte, Werkzeuge, Profilstände | mittel | B-29, B-30, B-31, B-41, B-57, B-63 |
@@ -1094,7 +1094,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-4 | umgesetzt am 24.12.2026 | P11 und P15 sind Integrationstests und bestehen. Ein Start mit veralteter Prüfung wird abgelehnt, der Fortschritt einer zwölffachen Schleife steigt gleichmäßig. B-44 kam aus LP-7 dazu, die Sperre für gefährlichen G-Code aus LP-8. Dabei und bei drei unabhängigen Gegenprüfungen fielen 23 weitere Fehler auf, die auch auf `main` stecken (B-71 bis B-93). Drei Runden mit je zwei Nachprüfern fanden in den Korrekturen noch Lücken und vier neue Fahrfehler, eine eigene Zufallsreihe einen weiteren. Alle Funde sind behoben oder unten einem Paket zugeordnet. Die Sperre für gefährlichen G-Code (B-73) hat nur eigene Tests, kein Unabhängiger hat sie angesehen |
 | LP-5 | umgesetzt am 25.12.2026 | Im Browser am LinuxCNC-Simulator nachgestellt: Netz weg im Jog, hängender und abgeschossener Service, jedes Statusfeld einzeln unlesbar, Werkzeugwechsel mit 28 Meldungen und neu geladener Seite. Zwei unabhängige Gegenprüfungen fanden 25 Mängel, darunter drei gefährliche: Ein gehaltener Jog fuhr an einer trägen Leitung bis 1,9 s weiter (B-97), ein Druck auf „Stopp“ traf nach dem Verschwinden der Tafel den Knopf darunter, ein Doppelklick bestätigte zwei Werkzeugwechsel (B-96). Nebenbei fiel auf, dass die Stopp-Leiter aus LP-3 eine schwere Maschine mitten im Bremsen ausschaltete (B-94). Drei Nachprüfer fanden in den Korrekturen noch 40 Mängel, im letzten Durchgang sieben und davon keinen gefährlichen. Danach fand ein Skript, das zufällig drückt, noch einen: Blitzte die Tafel nur kurz auf, startete ein später Finger einen Jog. Die gefährlichsten der Nachprüfer: Im LAN gaben zwei Geräte ihren Kommandos dieselben Kennungen, und ein nachgeholter Stopp galt als erledigt. Verschwand nach der Tafel auch der Hinweis, schaltete der nächste Druck die Maschine wieder ein. Drei weitere stecken auch auf `main` (B-99 bis B-101). Alles ist behoben oder unten einem Paket zugeordnet |
 | LP-6 | umgesetzt am 25.12.2026 | P05 ist ein Integrationstest und besteht, ebenso Meilenstein 5. Bestätigt wird durch Halten mit einem einzelnen Finger, geprüft im Browser am LinuxCNC-Simulator auf acht Bildschirmgrößen, mit Maus, Fingern, Handballen, hängender Seite und langsamer Leitung. Zwei unabhängige Gegenprüfungen fanden drei gefährliche Fehler: Nach einem abgebrochenen Wechsel fuhr das nächste Programm mit dem falschen Werkzeug (B-104), Z fuhr nach `G40` schräg in die fertige Kontur (B-105), und ein Druck auf „Programm stoppen“ ging verloren, wenn der Dialog gerade verschwand (B-106). Die Nachprüfung fand in den Korrekturen wieder drei gefährliche: Das „Stopp“, das danach noch wirkte, war unsichtbar und brach Programme ab, unter einem offenen Dialog wirkte es nicht, und wer einfach weiter hielt, bestätigte auch den nächsten Wechsel. Beim eigenen Nachmessen fiel noch auf, dass ein Finger beim Loslassen drückte, was inzwischen darunterlag. Der letzte Durchgang fand noch einen: Stand `G49` im selben Satz wie `G40`, hielt die neue Prüfung das Werkzeug für herausgefahren und sagte nichts. Seitdem schweigt sie nie, sie unterscheidet nur noch zwischen Frage und Hinweis. In 1622 ausgewürfelten Programmen blieb von 1947 schrägen Fahrten im Material, deren Satz weder X noch Y nennt, keine ungenannt, 35 kamen nur als Hinweis. Ein unabhängiger Prüfer fand danach nichts Gefährliches mehr. Alles ist behoben oder unten einem Paket zugeordnet |
-| LP-7 | umgesetzt am 25.12.2026 | Der Bildschirm ist neu aufgeteilt und gestaltet (ADR-0035, ADR-0036). „Stopp“ ist auf acht Bildschirmgrößen in jeder Ansicht, jedem Zustand und neben jedem Dialog ganz zu sehen und zu treffen, gemessen im echten Browser. Die Fallen a und c aus dem Prüfbericht lösen nichts mehr aus, 1 MiB G-Code steht in unter einer Sekunde da. Neu sind Tests im Browser, auch am echten LinuxCNC, und eine Liste absichtlicher Fehler für die Oberfläche. Zwei unabhängige Gegenprüfungen fanden 32 Mängel, die gefährlichsten: Ein Wischen über den Regler stellte den Vorschub auf 190 % (B-109). Eine Achse auf ihrem Referenzschalter fuhr andersherum los als angekündigt (B-107). „Spindel aus“ stand da, während sie noch auslief. Zum „Fortsetzen“ genügte ein Antippen. Neun gefährliche Fehler, die ein Prüfer selbst einbaute, bemerkte kein Test. Alles ist behoben oder unten einem Paket zugeordnet |
+| LP-7 | umgesetzt am 25.12.2026 | Der Bildschirm ist neu aufgeteilt und gestaltet (ADR-0035, ADR-0036). „Stopp“ ist auf acht Bildschirmgrößen in jeder Ansicht, jedem Zustand und neben jedem Dialog ganz zu sehen und zu treffen, gemessen im echten Browser. Die Fallen a und c aus dem Prüfbericht lösen nichts mehr aus, 1 MiB G-Code steht in unter einer Sekunde da. Neu sind Tests im Browser, auch am echten LinuxCNC, und eine Liste absichtlicher Fehler für die Oberfläche. Zwei unabhängige Gegenprüfungen fanden 32 Mängel, die gefährlichsten: Ein Wischen über den Regler stellte den Vorschub auf 190 % (B-109). Eine Achse auf ihrem Referenzschalter fuhr andersherum los als angekündigt (B-107). „Spindel aus“ stand da, während sie noch auslief. Zum „Fortsetzen“ genügte ein Antippen. Neun gefährliche Fehler, die ein Prüfer selbst einbaute, bemerkte kein Test. Zwei frische Nachprüfer fanden danach noch 33 Mängel, elf davon gefährlich. Der größte steckt in jedem LinuxCNC: Es nimmt auf Port 5005 aus dem Netz Kommandos an, ohne PIN und am Service vorbei (B-111). F7 neben F6 ließ den Browser eine Frage stellen, und kein Druck auf „Stopp“ kam mehr an (B-112). Löste ein Referenzschalter erst unterwegs aus, fuhr seine Achse 800 mm verkehrt herum. Im Streifen unter „Stopp“ traf ein Finger „Zeile ausführen“. Alles ist behoben oder unten einem Paket zugeordnet |
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
@@ -1326,12 +1326,20 @@ Hinweise aus LP-7 für die nächsten Pakete:
 - **Was der Browser außerhalb der Seite zeichnet, sieht kein Test:** Menüs, Blasen für Passwörter und
   Downloads, Listen. Geprüft hat sie ein Agent mit einem echten Fenster und einer echten Maus. Alles davon
   schluckt den nächsten Druck, auch einen auf „Stopp".
+- **Ein Finger trifft, was der Browser für das Nächste hält**, nicht, was genau darunterliegt. Eine Lücke
+  zwischen zwei Tasten ist deshalb kein Abstand. `elementFromPoint` kennt das nicht, nur eine echte Berührung.
+- **Ein eingebauter Fehler, der die Seite nur zerbricht, beweist nichts.** Die Fehlerliste der Oberfläche fragt
+  deshalb zuerst den TypeScript-Compiler, und der rote Test muss ein zweites Mal rot werden.
 - LP-8: Das Repository ist öffentlich und nennt im Prüfbericht jede offene Lücke. B-19, B-35 und
-  B-37 sind damit bekannt, bevor sie geschlossen sind.
-- LP-9: Von einem ausgelösten Referenzschalter fährt LinuxCNC zuerst weg, bis zum doppelten Verfahrweg und
-  ohne auf Grenzen zu achten (B-107). Heute fragt die Oberfläche nach, und der Service besteht darauf. Der
-  Maschinenprozess soll die Fahrt zusätzlich abbrechen, wenn der Schalter nach wenigen Millimetern noch
-  ausgelöst ist. Mit Öffnern (E3) sieht ein abgerissener Draht genauso aus.
+  B-37 sind damit bekannt, bevor sie geschlossen sind. Der Port 5005 von LinuxCNC (B-111) ist seit LP-7 zu.
+  Auf `main` und in jeder gewöhnlichen Installation ist er weiter offen.
+- LP-9: Die Referenzfahrt achtet unterwegs auf keine Grenze (B-08). Der Maschinenprozess wacht seit LP-7 nur
+  über das Wegfahren vom Schalter, höchstens 25 mm (B-107). Findet eine Achse ihren Schalter nicht, fährt sie
+  weiter bis zum Anschlag. Mit Öffnern (E3) sieht ein abgerissener Draht wie ein ausgelöster Schalter aus.
+- LP-9: Nach der Referenzfahrt steht jede Achse 1 mm vor ihrem Schaltpunkt. Hat der Schalter mehr Schaltweg,
+  bleibt er ausgelöst, die Rückfrage kommt jedes Mal, und niemand sieht mehr nach. Der Abstand gehört ins Profil.
+- LP-9: Hängen mehrere Schalter einer Achse am selben Eingang, weiß die Software nicht, an welchem Ende die Achse
+  steht. Das muss das Profil sagen, und die Rückfrage muss es nennen.
 - LP-11 und LP-12: „Antasten", „Länge messen" und „Probelauf" haben schon ihren Platz in der
   Tastenreihe. Ein Druck sagt heute, warum es sie noch nicht gibt.
 - LP-15: Der Kiosk braucht einen Bildschirm ab 1280 × 800 und soll Vergrößern und Zurückwischen im
@@ -1729,12 +1737,17 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-104 | S2 | Nach einem abgebrochenen Werkzeugwechsel fährt das nächste Programm mit dem falschen Werkzeug, und niemand fragt | G | LP-6 | `test_tool_change.py` | behoben |
 | B-105 | **S1** | Nach `G40` ohne Weg fährt Z vor dem Werkzeugwechsel schräg nach oben, in die fertige Kontur | E | LP-6 | `test_tool_change.py`, `test_checked_path.py` | behoben (Start erst nach Rückfrage) |
 | B-106 | **S1** | Ein Druck auf „Programm stoppen“ geht verloren, wenn der Dialog im selben Augenblick verschwindet | L | LP-6 | `connection.test.tsx` | behoben |
-| B-107 | **S1** | Steht eine Achse auf ihrem Referenzschalter oder klemmt er, fährt die Referenzfahrt andersherum los, bis zum doppelten Verfahrweg | K | LP-7 | `test_commands.py`, `setup-view.test.tsx` | behoben (Start erst nach Rückfrage), der Weg selbst mit LP-9 |
+| B-107 | **S1** | Steht eine Achse auf ihrem Referenzschalter oder klemmt er, fährt die Referenzfahrt andersherum los, bis zum doppelten Verfahrweg | K | LP-7 | `test_homing.py`, `test_commands.py`, `setup-view.test.tsx` | behoben (Start erst nach Rückfrage, dann überwacht) |
 | B-108 | S2 | Eine Lücke in der Reihenfolge der Referenzfahrt lässt Achsen aus, ohne Meldung | K | LP-7 | `test_profile.py` | behoben |
 | B-109 | **S1** | Wischen oder Antippen stellt Vorschub und Spindel auf bis zu 200 % | L | LP-7 | `override-slider.test.tsx`, `frame-hands.spec.ts` | behoben |
 | B-110 | S2 | Eine gehaltene Eingabetaste führt eine MDI-Zeile mehrmals aus | L | LP-7 | `mdi-history.test.tsx`, `frame-hands.spec.ts` | behoben |
+| B-111 | **S1** | LinuxCNC selbst nimmt aus dem Netz Kommandos an, ohne PIN und am Service vorbei | M | LP-7 | `test_control_start.py` | behoben |
+| B-112 | **S1** | F7, Strg+F und Strg+P legen etwas vom Browser über „Stopp“ | L | LP-7 | `browser-keys.test.ts` | behoben |
+| B-113 | S2 | Ein zweites „Fortsetzen“ auf einer trägen Leitung überfährt das nächste `M0` | L | LP-7 | `execute-view.test.tsx`, `test_command_stream.py` | behoben |
+| B-114 | S2 | Nach einem Abriss sagt niemand, dass eine MDI-Zeile vielleicht schon gefahren ist | L | LP-7 | `mdi-history.test.tsx` | behoben |
+| B-115 | S2 | Ein spätes Speichern oder Hochladen tauscht das gewählte Programm aus | L | LP-7 | `program-view.test.tsx` | behoben |
 
-B-66 bis B-106 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-6 auf, B-67 bis
+B-66 bis B-115 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-7 auf, B-67 bis
 B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105 und B-106 kamen erst mit
 der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6 und den Schutz der
@@ -1835,6 +1848,25 @@ Seite aus LP-5.
   mit jedem `G0 Z…` nach `G40`, auch ohne LP-6. Die Startprüfung fragt jetzt nach beidem.
 - **B-106:** 50 ms nach dem Bestätigen ist der Dialog weg, und die Seite nahm 2 s lang nur Knöpfe an,
   die anhalten. Von 17 Drücken auf die Stelle, wo eben noch „Programm stoppen" lag, hielt keiner an.
+- **B-107:** LinuxCNC fährt eine Achse von ihrem Schalter zuerst weg, langsam, aber bis zum doppelten
+  Verfahrweg. Klemmte der Schalter von Z, fuhr sie 240 mm nach unten. Die Rückfrage vor dem Start genügte
+  nicht: Löste der von X erst aus, während Z noch fuhr, fuhr X danach 800 mm verkehrt herum.
+- **B-108:** Mit den Nummern 0, 1 und 3 in `HOME_SEQUENCE` blieb die dritte Achse stehen, und LinuxCNC
+  meldete nichts.
+- **B-109:** Der Regler des Browsers springt dorthin, wo man ihn berührt. Ein Finger, der „Stopp" knapp
+  verfehlte, stellte den Vorschub auf 190 %.
+- **B-111:** Die Datei für die Verbindungen, die LinuxCNC mitbringt, öffnet den TCP-Port 5005 auf allen
+  Netzwerkkarten. Ein fremder Prozess, der nur Adresse und Port kannte, schaltete im Versuch die Spindel ein
+  und fuhr die Achsen auf X 120. Im Protokoll des Service stand davon nichts.
+- **B-112:** F7 liegt neben F6. Chromium fragt dann, ob es die „Tastaturnavigation" einschalten soll. Von 20
+  Drücken auf „Stopp" hielt keiner an, ein laufendes Programm fuhr weiter, und auch das erste Esc schloss nur
+  die Frage. Nach Strg+P war es ebenso, nach Strg+F deckte die Suchleiste drei Viertel von „Stopp" zu.
+- **B-113:** Nach dem Halten zeigte die Seite nichts an. Wer es für misslungen hielt, hielt noch einmal. Bei
+  0,6 s Verzögerung je Richtung kam das zweite „Fortsetzen" erst beim nächsten `M0` an.
+- **B-114:** `G91 G0 X10` lief, die Antwort ging mit der Verbindung verloren. Danach stand die Zeile da wie
+  neu, und Enter fuhr noch einmal 10 mm.
+- **B-115:** `a.ngc` speichern, verwerfen, `b.ngc` bearbeiten: Kam die Antwort erst dann, hieß der Entwurf
+  plötzlich `a.ngc`, und „Speichern" überschrieb es damit.
 
 ---
 

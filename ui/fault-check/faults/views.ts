@@ -394,7 +394,21 @@ export const viewFaults: readonly FaultyFile[] = [
         '<td>{formatMillimetres(entry.length_mm)}</td>\n                  <td>{formatMillimetres(entry.diameter_mm)}</td>',
       ],
       ['Ein neuer Dialog zeigt, was vorher nicht ging', '    setProblem(null);\n', ''],
-      ['Niemand sagt, warum ein Werkzeug nicht gespeichert ist', '    setProblem(why);\n', ''],
+      [
+        'Niemand sagt, warum ein Werkzeug nicht gespeichert ist',
+        '    if (why !== null) return setProblem(why);\n',
+        '    if (why !== null) return;\n',
+      ],
+      [
+        'Ein spätes Speichern schließt den Dialog zu einem anderen Werkzeug',
+        '    if (own !== dialogs.current) return;\n',
+        '',
+      ],
+      [
+        'Ein spätes Löschen meldet seinen Fehler im falschen Dialog',
+        '    if (own === dialogs.current) setProblem(why);\n',
+        '    setProblem(why);\n',
+      ],
     ],
   },
   {

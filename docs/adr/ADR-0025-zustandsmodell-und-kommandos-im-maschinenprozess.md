@@ -194,6 +194,27 @@ Programm es nicht getan hat, Spindel und Kühlmittel aus.
 Hinweise eines Programms (`MSG`, `DEBUG`) gehen an alle Bediengeräte und ins Protokoll, nach
 den ersten 30 höchstens zehn je Sekunde. Der Rest wird gezählt und gemeldet.
 
+### Referenzfahrt: Von seinem Schalter fährt niemand ungefragt weg
+
+Von einem Referenzschalter, der schon ausgelöst ist, fährt LinuxCNC eine Achse zuerst weg, gegen die
+Richtung aus dem Profil, bis zum doppelten Verfahrweg und ohne auf Grenzen zu achten (B-107). Klemmt der
+Schalter oder ist er falsch angeschlossen, hält sie erst ihr Anschlag auf.
+
+SAFETY: Der Service nimmt `axis.home` deshalb nur an, wenn `on_switch` genau die Achsen nennt, deren Schalter
+ausgelöst ist. Nennt es weniger, hat niemand nachgesehen. Nennt es mehr, widersprechen sich Mensch und Schalter,
+und er ist wohl defekt. Ohne Referenzschalter im Profil gibt es an einer Karte keine Referenzfahrt, denn die
+Achse suchte ihn bis zum Anschlag.
+
+SAFETY: Die Prüfung sieht nur einmal hin, und eine Referenzfahrt dauert Minuten. Löste der Schalter von X aus,
+während noch Z fuhr, fuhr X danach 800 mm verkehrt herum. Der Maschinenprozess liest deshalb in jedem Takt,
+was LinuxCNC mit jeder Achse vorhat (`joint.N.home-state`). Will eine unbestätigte von ihrem Schalter weg,
+bricht er ab. LinuxCNC wartet davor 0,1 s, im Versuch hatte sich in sechs von sechs Fällen nichts bewegt.
+Steht eine bestätigte nach 25 mm noch immer auf ihrem Schalter, klemmt er, und auch das endet dort. Mehr
+Schaltweg hat kein üblicher.
+
+Die Schalter nennt der Maschinenprozess so, wie LinuxCNC sie sieht (`home_switches`), im Simulator wie an der
+Karte. Aus zwei Quellen könnte die eine „frei" sagen, während LinuxCNC schon nach der anderen fährt.
+
 ### Ohne Strom keine Referenz
 
 **Entscheidung des Betreibers (E8): Nach jedem Ausschalten ist eine Referenzfahrt

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { axes, type StatusData, type ToolEntry } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
@@ -31,7 +31,10 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
   const [open, setOpen] = useState<Open>(null);
   /** Warum die letzte Änderung nicht ging. Ein neuer Dialog weiß davon nichts. */
   const [problem, setProblem] = useState<string | null>(null);
+  /** Zählt die Dialoge. Was erst nach einer Weile fertig wird, gilt nur für seinen eigenen. */
+  const dialogs = useRef(0);
   const show = (dialog: Open) => {
+    dialogs.current += 1;
     setProblem(null);
     setOpen(dialog);
   };
@@ -44,15 +47,19 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
 
   const save = async (entry: ToolEntry) => {
     const others = tools.filter(({ tool }) => open !== 'edit' || tool !== selected?.tool);
+    const own = dialogs.current;
     const why = await replace([...others, entry]);
-    setProblem(why);
-    if (why !== null) return;
+    // SAFETY: On a slow line somebody was typing the length of T2 when T1 was saved, and lost it.
+    if (own !== dialogs.current) return;
+    if (why !== null) return setProblem(why);
     setSelectedNumber(entry.tool);
     show(null);
   };
   const remove = async (doomed: ToolEntry) => {
     show(null);
-    setProblem(await replace(tools.filter(({ tool }) => tool !== doomed.tool)));
+    const own = dialogs.current;
+    const why = await replace(tools.filter(({ tool }) => tool !== doomed.tool));
+    if (own === dialogs.current) setProblem(why);
   };
 
   return (
