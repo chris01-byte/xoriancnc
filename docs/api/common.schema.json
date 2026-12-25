@@ -65,7 +65,7 @@
     },
     "rejection_reason": {
       "type": "string",
-      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort. jog_ended = der Jog ist schon beendet, zum Weiterfahren neu drücken; wrong_tool = LinuxCNC wartet auf ein anderes Werkzeug, message nennt es; not_executed = LinuxCNC hat das Kommando nicht ausgeführt oder Stopp hat es beendet, message nennt den Grund; check_outdated = seit der Startprüfung hat sich etwas geändert; start_blocked = ein Befund der Startprüfung sperrt den Start; confirmation_required = ein Befund ist nicht bestätigt.",
+      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort. jog_ended = der Jog ist schon beendet, zum Weiterfahren neu drücken; wrong_tool = LinuxCNC wartet auf ein anderes Werkzeug, message nennt es; not_executed = LinuxCNC hat das Kommando nicht ausgeführt oder Stopp hat es beendet, message nennt den Grund; check_outdated = seit der Startprüfung hat sich etwas geändert; start_blocked = ein Befund der Startprüfung sperrt den Start; confirmation_required = ein Befund der Startprüfung oder vor einer Referenzfahrt ein ausgelöster Referenzschalter ist nicht bestätigt, message nennt ihn.",
       "enum": [
         "estop_active",
         "not_enabled",

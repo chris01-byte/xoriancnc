@@ -1293,7 +1293,11 @@ def test_an_error_names_its_line_and_never_a_path_of_this_computer(tmp_path: Pat
         ("EOF in file:/tmp/x/program.ngc seeking o-word: o<part> from line: 1", "„part“"),
         ("Named parameter #<_hal[a.b]> not defined", "HAL-Pins"),
         ("", "LinuxCNC kann das Programm nicht lesen."),
-        ("Unknown g code used", "Unknown g code used"),
+        (
+            "Cannot do g1 with zero feed rate",
+            "Zu G1 fehlt der Vorschub F. (LinuxCNC: Cannot do g1 with zero feed rate)",
+        ),
+        ("Something nobody has translated yet", "Something nobody has translated yet"),
     ],
 )
 def test_what_only_the_preview_cannot_do_is_explained(

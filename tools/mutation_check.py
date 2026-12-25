@@ -509,6 +509,33 @@ FAULTS: tuple[Mutation, ...] = (
         "if numbers[0] > 1:",
     ),
     Mutation(
+        "Eine Achse verlässt einen ausgelösten Referenzschalter ohne Rückfrage",
+        COMMANDS,
+        'if switches[axis]["home"] and axis not in confirmed:',
+        "if False:",
+    ),
+    Mutation(
+        "Die Bestätigung für eine Achse gilt für alle",
+        COMMANDS,
+        'if switches[axis]["home"] and axis not in confirmed:',
+        'if switches[axis]["home"] and not confirmed:',
+    ),
+    Mutation(
+        "Der Referenzschalter einer Achse, die nicht fährt, sperrt die Referenzfahrt",
+        COMMANDS,
+        "moving = _home_target(params)",
+        "moving = AXES",
+    ),
+    Mutation(
+        "Ohne lesbare Schalter fährt eine Achse trotzdem los",
+        COMMANDS,
+        """        if io is None:
+            text = "Ob ein Referenzschalter""",
+        """        if io is None:
+            return await self._send("axis.home", {"axis": params["axis"]}, sent_at)
+            text = "Ob ein Referenzschalter""",
+    ),
+    Mutation(
         "Eine Referenzfahrt, die bei 2 beginnt, fällt nicht auf",
         PROFILE,
         "if numbers[0] > 1 or numbers != list(range(numbers[0], numbers[0] + len(numbers))):",

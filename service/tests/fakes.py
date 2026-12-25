@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import tempfile
 import time
 from array import array
@@ -85,6 +86,9 @@ class FakeMachineControl:
         self.tool_file = b""
         self._memory = tempfile.TemporaryDirectory()
         self.positions: dict[AxisName, float] = {"x": x, "y": 100.0, "z": -50.0}
+        self.limits = {
+            axis: {"min": False, "max": False, "home": False} for axis in ("x", "y", "z")
+        }
         self.active_wcs = "g54"
         self.overrides = {"feed": 100.0, "rapid": 100.0, "spindle": 100.0}
         self.feed_rate_set = 600.0
@@ -284,9 +288,7 @@ class FakeMachineControl:
             "active_mcodes": [],
             "feed_rate_set": self.feed_rate_set,
             "io": {
-                "limits": {
-                    axis: {"min": False, "max": False, "home": False} for axis in ("x", "y", "z")
-                },
+                "limits": copy.deepcopy(self.limits),
                 "probe": False,
                 "probe_configured": True,
                 "toolsetter_configured": True,

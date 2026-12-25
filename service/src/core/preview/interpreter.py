@@ -18,6 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final, Protocol
 
+from core.linuxcnc_messages import in_german
 from core.preview.job import (
     PARAMETER_FILE,
     PROGRAM_FILE,
@@ -406,7 +407,7 @@ def _is_own(number: int) -> bool:
 
 
 def _explained(text: str) -> str:
-    """Erkläre, was an dieser Vorschau liegt. Alles andere bleibt im Wortlaut von LinuxCNC."""
+    """Erkläre, was an dieser Vorschau liegt, und nenne alles andere, wie LinuxCNC es meldet."""
     absent = _MISSING_SUBPROGRAM.search(text)
     if absent is not None:
         return (
@@ -417,6 +418,9 @@ def _explained(text: str) -> str:
         return (
             "Das Programm liest HAL-Pins. Ihre Werte gibt es erst im Lauf, nicht in der Vorschau."
         )
+    german = in_german(text)
+    if german is not None:
+        return f"{german} (LinuxCNC: {text})"
     return text or "LinuxCNC kann das Programm nicht lesen."
 
 

@@ -230,7 +230,15 @@
     },
     "params.axis.home": {
       "type": "object",
-      "properties": { "axis": { "$ref": "common.schema.json#/$defs/home_target" } },
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/home_target" },
+        "on_switch": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/axis" },
+          "uniqueItems": true,
+          "description": "Achsen, die nach Augenschein des Bedieners wirklich auf ihrem ausgelösten Referenzschalter stehen (io.limits.*.home). Fehlt eine, folgt confirmation_required: Eine Achse fährt von einem ausgelösten Schalter zuerst weg, entgegen der Richtung im Profil. Klemmt er, hält sie erst der Anschlag auf."
+        }
+      },
       "required": ["axis"],
       "additionalProperties": false
     },

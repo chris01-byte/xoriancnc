@@ -236,7 +236,9 @@ class MachineCommandService:
         client_id: str,
         arrived_at: float | None,
     ) -> Mapping[str, object] | None:
-        if action == "jog.start":
+        if action == "axis.home":
+            await self._home(params, arrived_at)
+        elif action == "jog.start":
             axis, direction, velocity = _jog_start_parameters(params)
             _raise_if(self._limit_reason(axis, direction, velocity))
             await self._send(action, {**params, "owner": client_id}, arrived_at)
@@ -277,6 +279,28 @@ class MachineCommandService:
             raise ControlUnavailableError("Der Maschinenprozess hat nicht geantwortet.") from error
         if result.reason is not None:
             raise CommandRejectedError(result.reason, result.message)
+
+    async def _home(self, params: Mapping[str, object], sent_at: float | None) -> None:
+        """Beginne eine Referenzfahrt, sofern jede Achse dorthin fährt, wo sie jemand erwartet."""
+        moving = _home_target(params)
+        confirmed = cast(Sequence[str], params.get("on_switch", ()))
+        io = cast(Mapping[str, object] | None, self._control.snapshot().get("io"))
+        if io is None:
+            text = "Ob ein Referenzschalter schon ausgelöst ist, lässt sich gerade nicht lesen."
+            raise CommandRejectedError("internal_error", text)
+        switches = cast(Mapping[AxisName, Mapping[str, bool]], io["limits"])
+        for axis in moving:
+            if switches[axis]["home"] and axis not in confirmed:
+                # SAFETY: LinuxCNC first drives away from a switch that is already tripped, against
+                # the direction in the profile and for twice the travel. If it is jammed or wired
+                # the wrong way round, only the end of the axis stops her. In the trial Z went down
+                # 240 mm instead of up.
+                text = (
+                    f"Der Referenzschalter der Achse {axis.upper()} ist schon ausgelöst. Sie führe "
+                    "zuerst von ihm weg. Bitte nachsehen, ob sie wirklich darauf steht."
+                )
+                raise CommandRejectedError("confirmation_required", text)
+        await self._send("axis.home", {"axis": params["axis"]}, sent_at)
 
     async def _replace_tool_table(
         self, tools: object, sent_at: float | None
@@ -700,6 +724,11 @@ def _axis(params: Mapping[str, object]) -> AxisName:
     if value in AXES:
         return cast(AxisName, value)
     raise _InvalidCommandParametersError("axis is missing or invalid")
+
+
+def _home_target(params: Mapping[str, object]) -> tuple[AxisName, ...]:
+    """Nenne die Achsen, die fahren sollen."""
+    return AXES if params.get("axis") == "all" else (_axis(params),)
 
 
 def _jog_start_parameters(params: Mapping[str, object]) -> tuple[AxisName, str, float]:

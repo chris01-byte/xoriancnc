@@ -35,6 +35,52 @@ def profile(repository_root: Path) -> MachineProfile:
     return load_profile(repository_root / "profiles" / "sim.toml")
 
 
+# ---- Referenzfahrt -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("params", "pressed", "refused_for"),
+    [
+        ({"axis": "all"}, (), None),
+        ({"axis": "x"}, ("z",), None),
+        ({"axis": "all"}, ("z",), "Z"),
+        ({"axis": "z"}, ("z",), "Z"),
+        ({"axis": "all", "on_switch": ["x"]}, ("x", "y"), "Y"),
+        ({"axis": "all", "on_switch": ["x", "y"]}, ("x", "y"), None),
+    ],
+)
+def test_an_axis_leaves_a_tripped_home_switch_only_when_confirmed(
+    profile: MachineProfile, params: dict[str, object], pressed: tuple[str, ...], refused_for: str
+) -> None:
+    """# SAFETY: Angekündigt war „Z nach oben“. Der Schalter klemmte, und Z fuhr nach unten."""
+    control = FakeMachineControl("idle")
+    for axis in pressed:
+        control.limits[axis]["home"] = True
+
+    response = asyncio.run(execute(command_service(control, profile), "axis.home", params))
+
+    if refused_for is None:
+        assert response["status"] == "accepted"
+        # Der Maschinenprozess braucht die Bestätigung nicht mehr.
+        assert control.requests == [("axis.home", {"axis": params["axis"]})]
+    else:
+        assert (response["status"], response["reason"]) == ("rejected", "confirmation_required")
+        assert f"Achse {refused_for} ist schon ausgelöst" in str(response["message"])
+        assert control.requests == []
+
+
+def test_nothing_homes_while_the_switches_cannot_be_read(profile: MachineProfile) -> None:
+    """# SAFETY: „Nicht lesbar“ heißt nicht „frei“."""
+    control = FakeMachineControl("idle")
+    control.unreadable_fields = {"io"}
+
+    response = asyncio.run(execute(command_service(control, profile), "axis.home", {"axis": "z"}))
+
+    assert (response["status"], response["reason"]) == ("rejected", "internal_error")
+    assert "nicht lesen" in str(response["message"])
+    assert control.requests == []
+
+
 # ---- Weitergabe ----------------------------------------------------------------------------------
 
 
