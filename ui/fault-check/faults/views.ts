@@ -597,9 +597,20 @@ export const viewFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Vorschau: „X“ steht an der Y-Achse',
-        'label.position.copy(ends[index]!)',
-        'label.position.copy(ends[(index + 1) % ends.length]!)',
+        'label.position.copy(directions[index]!)',
+        'label.position.copy(directions[(index + 1) % directions.length]!)',
       ],
+      [
+        'Vorschau: Das Achsenkreuz dreht sich nicht mit',
+        '    this.camera.quaternion.copy(view.quaternion);\n',
+        '',
+      ],
+      [
+        'Vorschau: Das nächste Bild ist so klein wie das Achsenkreuz',
+        '    renderer.setViewport(0, 0, width, height);\n',
+        '',
+      ],
+      ['Vorschau: Das Achsenkreuz löscht die Bahn', '    renderer.autoClear = false;\n', ''],
     ],
   },
   {

@@ -2,29 +2,41 @@ import { Color, Vector3, type Camera, type LineSegments, type Scene, type Sprite
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProgramPreview } from '../src/api/program-api';
-import { AxisCross } from '../src/viz/axis-cross';
 import { PreviewScene } from '../src/viz/preview-scene';
 import { preview } from './fixtures';
 
-/** Was zuletzt gezeichnet worden wäre. jsdom kennt kein WebGL. */
+/** Was zuletzt gezeichnet worden wäre, das ganze Bild und das Kreuz in der Ecke. jsdom kennt kein WebGL. */
 const drawn = vi.hoisted(() => ({
   scene: null as Scene | null,
   camera: null as Camera | null,
+  corner: null as { scene: Scene; camera: Camera } | null,
   loop: null as ((now: number) => void) | null,
 }));
+const size = { x: 800, y: 600 };
 
 vi.mock('three', async (original) => ({
   ...(await original<typeof import('three')>()),
   WebGLRenderer: class {
+    public autoClear = true;
     public domElement = document.createElement('canvas');
+    private viewport: number[] = [0, 0, size.x, size.y];
+    public clearDepth() {}
+    public dispose() {}
+    public getSize = () => size;
     public setPixelRatio() {}
     public setSize() {}
-    public dispose() {}
+    public setViewport(...viewport: number[]) {
+      this.viewport = viewport;
+    }
     public setAnimationLoop(loop: ((now: number) => void) | null) {
       drawn.loop = loop;
     }
     public render(scene: Scene, camera: Camera) {
-      Object.assign(drawn, { scene, camera });
+      // Wer nicht vorher löscht, malt über das, was schon da ist.
+      if (this.autoClear) Object.assign(drawn, { scene, camera, corner: null });
+      else drawn.corner = { scene, camera };
+      const isWhole = this.viewport.join() === [0, 0, size.x, size.y].join();
+      expect(isWhole).toBe(this.autoClear);
     }
   },
 }));
@@ -114,26 +126,48 @@ describe('SAFETY: Bahnvorschau', () => {
     expect(at(5, 10, 5).z).toBeGreaterThan(middle.z);
   });
 
-  it('schreibt an jede Achse ihren eigenen Buchstaben', () => {
+  it('zeigt mit dem Kreuz in der Ecke, wohin plus ist, auch wenn jemand die Ansicht dreht', () => {
     const written = new Map<HTMLCanvasElement, string>();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
       this: HTMLCanvasElement,
     ) {
       return { fillText: (text: string) => written.set(this, text) } as never;
     });
-    const cross = new AxisCross(100);
-    const labels = cross.children
-      .filter((child) => (child as Sprite).isSprite)
-      .map((child) => {
-        const { material, position } = child as Sprite;
-        const toward = position.clone().normalize().toArray();
-        return [written.get(material.map!.image as HTMLCanvasElement), toward];
-      });
-    expect(labels).toEqual([
-      ['X', [1, 0, 0]],
-      ['Y', [0, 1, 0]],
-      ['Z', [0, 0, 1]],
-    ]);
-    cross.dispose();
+    scene.dispose();
+    scene = new PreviewScene(document.createElement('div'), program, vi.fn());
+    draw();
+    const lettered = (toward: Vector3) => {
+      const { scene: cross } = drawn.corner!;
+      const label = cross.children.find(
+        (child) =>
+          (child as Sprite).isSprite &&
+          child.position.clone().normalize().distanceTo(toward) < 0.01,
+      ) as Sprite;
+      return written.get(label.material.map!.image as HTMLCanvasElement);
+    };
+    const directions = {
+      X: new Vector3(1, 0, 0),
+      Y: new Vector3(0, 1, 0),
+      Z: new Vector3(0, 0, 1),
+    };
+    for (const [letter, toward] of Object.entries(directions)) {
+      expect(lettered(toward)).toBe(letter);
+    }
+    for (const turn of [0, 1, 2.5]) {
+      drawn.camera!.position.applyAxisAngle(new Vector3(0, 0, 1), turn);
+      drawn.camera!.lookAt(5, 5, 5);
+      drawn.camera!.updateMatrixWorld();
+      scene.showProgress(null);
+      draw();
+      for (const toward of Object.values(directions)) {
+        // Dieselbe Richtung im Bild und in der Ecke, dort nur ohne Fluchtpunkt.
+        const { camera } = drawn.corner!;
+        camera.updateMatrixWorld();
+        const inCorner = toward.clone().transformDirection(camera.matrixWorldInverse);
+        const inView = toward.clone().transformDirection(drawn.camera!.matrixWorldInverse);
+        expect(inCorner.distanceTo(inView)).toBeLessThan(0.001);
+        expect(toward.clone().project(camera).length()).toBeLessThan(1.1);
+      }
+    }
   });
 });

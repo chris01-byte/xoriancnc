@@ -63,7 +63,7 @@ export class PreviewScene {
   private readonly camera = new PerspectiveCamera(42, 1, 0.1, 100_000);
   private readonly controls: OrbitControls;
   private readonly parts: Part[];
-  private readonly axes: AxisCross;
+  private readonly axes = new AxisCross();
   private readonly grid: GridHelper;
   private readonly resizeObserver: ResizeObserver | null;
   private readonly pacer = new DrawPacer();
@@ -101,12 +101,11 @@ export class PreviewScene {
       .add(new Vector3(...fit.center));
     this.controls.target.set(...fit.center);
 
-    this.axes = new AxisCross(fit.radius * 0.4);
     const { center, divisions, size } = gridFit(preview.bounds);
     this.grid = new GridHelper(size, divisions);
     this.grid.rotation.x = Math.PI / 2;
     this.grid.position.set(...center);
-    this.scene.add(this.axes, this.grid);
+    this.scene.add(this.grid);
     this.parts = motions.flatMap((motion) => createParts(preview, motion));
     for (const { line } of this.parts) this.scene.add(line);
     this.recolor();
@@ -174,6 +173,7 @@ export class PreviewScene {
     if (this.pacer.draws(now, this.outdated, this.controls.update())) {
       this.outdated = false;
       this.renderer.render(this.scene, this.camera);
+      this.axes.draw(this.renderer, this.camera);
     }
   };
 }
