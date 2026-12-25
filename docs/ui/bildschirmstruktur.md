@@ -69,8 +69,10 @@ einer Maschine: Konfiguration (Assistent) vor allem anderen.
   mit expliziter Bestätigung. Den Start bestätigt keine Taste, die noch von
   vorher gedrückt ist.
 - Was Spindel und Achsen in Gang setzt, während eine Hand in der Maschine sein
-  kann, ist eine Sekunde zu halten: `HoldButton`. Bisher ist das nur der
-  Werkzeugwechsel (ADR-0027).
+  kann, ist eine Sekunde zu halten: `HoldButton`, freigegeben von `useReadable`.
+  Bisher ist das nur der Werkzeugwechsel (ADR-0027).
+- Folgt auf einen Dialog gleich ein ähnlicher, liegen die Knöpfe an derselben
+  Stelle, wie lang der Text auch ist.
 - Große Listen und Bahnen dürfen die Seite nie anhalten, sonst hängt auch
   „Stopp": Gezeichnet wird nur, was sichtbar ist oder sich geändert hat.
 - Über „Stopp" steht nichts, was erscheint, verschwindet oder seine Größe ändert. Der Knopf
@@ -81,6 +83,8 @@ einer Maschine: Konfiguration (Assistent) vor allem anderen.
   an, was anhält, bis dort 0,7 s lang niemand gedrückt hat, und 2 s lang, wenn sie von selbst
   verschwanden. Sonst träfe der nächste Druck, was darunter lag. Wer etwas Eigenes über die Seite
   legt, ruft `useCover` selbst auf.
+- Was von selbst verschwindet, bekommt `closesItself`. Dann bleibt „Stopp" daraus 2 s lang stehen,
+  sichtbar und an derselben Stelle (ADR-0034).
 - Ein Knopf, der etwas bestätigt oder eine Bewegung freigibt, wartet mit `useSettled`, bis sein
   Inhalt ebenso lange zu lesen war, auch hier 2 s, wenn er von selbst erschien (`surpriseMs`).
   Vorgewählt ist er nie.

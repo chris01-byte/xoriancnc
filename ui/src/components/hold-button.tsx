@@ -54,7 +54,7 @@ export function HoldButton({ children, disabled = false, onHeld }: HoldButtonPro
       className="hold-button"
       data-held={heldMs > 0 || undefined}
       disabled={disabled}
-      // Langes Halten auf dem Touchscreen meldet der Browser auch als Wunsch nach einem Menü.
+      // Langes Halten mit Finger oder Stift meldet der Browser auch als Wunsch nach einem Menü.
       onContextMenu={(event) => event.preventDefault()}
       onPointerDown={press}
       tone="primary"
@@ -88,6 +88,13 @@ function follow(
   { clientX, clientY, pointerId }: { clientX: number; clientY: number; pointerId: number },
   { onHeld, onOther, onProgress }: Listeners,
 ): () => void {
+  // SAFETY: First of all. Outside of the window we only learn like this that somebody let go. If the
+  // browser refuses, because the finger is gone again, the clock must not start.
+  try {
+    if (typeof button.setPointerCapture === 'function') button.setPointerCapture(pointerId);
+  } catch {
+    return () => undefined;
+  }
   const listening = new AbortController();
   const listen = <Name extends keyof WindowEventMap>(
     name: Name,
@@ -124,8 +131,6 @@ function follow(
     }
   }, tickMs);
 
-  // Auch außerhalb des Fensters erfahren wir so, dass die Maustaste losgelassen ist.
-  if (typeof button.setPointerCapture === 'function') button.setPointerCapture(pointerId);
   listen('pointermove', (event) => {
     if (event.pointerId !== pointerId) return;
     place = { x: event.clientX, y: event.clientY };
@@ -148,8 +153,9 @@ function follow(
   });
   listen('pagehide', end);
   listen('contextmenu', (event) => {
-    // Auf dem Touchscreen gehört es zum Halten.
-    if ((event as Partial<PointerEvent>).pointerType !== 'touch') end();
+    // Bei Finger und Stift gehört es zum Halten.
+    const { pointerType } = event as Partial<PointerEvent>;
+    if (pointerType !== 'touch' && pointerType !== 'pen') end();
   });
   listen('visibilitychange' as 'blur', () => {
     if (document.visibilityState === 'hidden') end();

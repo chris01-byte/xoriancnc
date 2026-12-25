@@ -7,6 +7,8 @@ import { StopButton } from './stop-button';
 
 interface StopPanelProps {
   children: ReactNode;
+  /** Verschwindet mit dem Status und nicht mit einem Druck darauf. */
+  closesItself?: boolean;
   /** Was unter „Stopp“ steht. */
   footer: ReactNode;
   /** `null`, wenn von hier aus niemand bedienen darf. */
@@ -25,13 +27,14 @@ interface StopPanelProps {
  */
 export function StopPanel({
   children,
+  closesItself = false,
   footer,
   onStop,
   role,
   stopsEverywhere = false,
   title,
 }: StopPanelProps) {
-  const surface = useCover<HTMLElement>();
+  const surface = useCover<HTMLElement>(closesItself);
   useStopFocus(surface);
   return (
     <section

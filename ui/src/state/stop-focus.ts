@@ -1,6 +1,8 @@
 import { useEffect, useState, type RefObject } from 'react';
 
 const stopButton = '.stop-button';
+/** Woher der Fokus kam, für jedes „Stopp“, das ihn von einem anderen bekommen hat. */
+const origins = new WeakMap<HTMLElement, HTMLElement>();
 
 /**
  * Lässt den Fokus von „Stopp“ auf das mitgehen, was sich über die Seite legt, und danach zurück.
@@ -14,7 +16,14 @@ export function useStopFocus(layer: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     if (before === null) return undefined;
     const surface = layer.current;
-    (surface?.querySelector<HTMLElement>(stopButton) ?? surface)?.focus({ preventScroll: true });
-    return () => before.focus({ preventScroll: true });
+    const target = surface?.querySelector<HTMLElement>(stopButton) ?? surface;
+    if (target !== null) origins.set(target, before);
+    target?.focus({ preventScroll: true });
+    return () => {
+      // Was sich darüber gelegt hat, war vielleicht selbst nur ein Dialog und ist jetzt weg.
+      let home: HTMLElement | undefined = before;
+      while (home !== undefined && !home.isConnected) home = origins.get(home);
+      home?.focus({ preventScroll: true });
+    };
   }, [before, layer]);
 }

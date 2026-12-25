@@ -8,7 +8,7 @@ export const de = {
   },
   hold: {
     long: '1 Sekunde halten',
-    early: 'Zu früh, bitte neu halten',
+    early: 'Kurz loslassen, dann neu halten',
     alone: 'Nur mit einem Finger halten',
   },
   duration: {
@@ -483,6 +483,8 @@ export const de = {
     spindleUnknown: 'Ob die Spindel steht, ist nicht bekannt. Vor dem Hineingreifen nachsehen.',
     goesOn: 'Nach dem Bestätigen laufen Spindel und Achsen sofort an.',
     confirmed: 'Bestätigt. Hände weg!',
+    previous: 'T{tool} ist bestätigt. Das ist schon der nächste Wechsel.',
+    previousEmpty: 'Die leere Spindel ist bestätigt. Das ist schon der nächste Wechsel.',
     inserted: 'T{tool} ist eingesetzt',
     empty: 'Spindel ist leer',
     stop: 'Programm stoppen',

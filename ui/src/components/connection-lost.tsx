@@ -21,6 +21,7 @@ export function ConnectionLost({ measuredAt, onStop }: ConnectionLostProps) {
   const now = useClock();
   return (
     <StopPanel
+      closesItself
       footer={<p>{de.connectionLost.retrying}</p>}
       onStop={onStop}
       role="alertdialog"

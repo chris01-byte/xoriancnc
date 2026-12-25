@@ -5,6 +5,7 @@ import { ConnectionLost } from './components/connection-lost';
 import { DroPanel } from './components/dro-panel';
 import { EventPanel } from './components/event-panel';
 import { Navigation, type ViewId } from './components/navigation';
+import { RemainingStops } from './components/remaining-stops';
 import { StatusBar } from './components/status-bar';
 import { StopNoticeBar } from './components/stop-notice';
 import { ToolChangeDialog } from './components/tool-change-dialog';
@@ -23,7 +24,6 @@ import {
   visibleStatus,
 } from './state/action-availability';
 import { MachineStore } from './state/machine-store';
-import { whenStopIsGone } from './state/press-guard';
 import type { StopAction } from './state/stop-courier';
 import { useMachineStore } from './state/use-machine-store';
 import { MachineWebSocketClient, serviceWebSocketUrl } from './state/websocket-client';
@@ -88,14 +88,10 @@ export function App() {
       sendCommand('override.set', { target, value }),
     [sendCommand],
   );
-  const stopOnLayer = useCallback(
-    (action: StopAction) => {
-      setStopped(true);
-      void sendCommand(action, {}).catch(() => undefined);
-    },
-    [sendCommand],
-  );
-  useEffect(() => whenStopIsGone(() => stopOnLayer('program.stop')), [stopOnLayer]);
+  const stopOnLayer = (action: StopAction) => {
+    setStopped(true);
+    void sendCommand(action, {}).catch(() => undefined);
+  };
   const changeView = useCallback(
     (view: ViewId) => {
       if (view === 'configuration' && !configurationUnlocked) {
@@ -204,12 +200,14 @@ export function App() {
         {isObserver || pendingChange === undefined ? null : (
           <ToolChangeDialog
             inProgram={machine?.program?.state === 'active'}
+            key={pendingChange.event_id}
             onStop={() => stopOnLayer('program.stop')}
             pending={pendingChange}
             sendCommand={sendCommand}
           />
         )}
       </div>
+      <RemainingStops onStop={() => stopOnLayer('program.stop')} />
       {needsLogin ? (
         <AccessDialog
           isStopWaiting={state.stopNotice?.retrying === true}

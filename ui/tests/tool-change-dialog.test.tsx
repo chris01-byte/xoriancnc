@@ -13,16 +13,28 @@ const emptySpindle = { ...pendingToolChange, tool: { tool: 0 } };
 const inserted = () => screen.getByRole('button', { name: /^T2 ist eingesetzt/ });
 const stop = () => screen.getByRole('button', { name: de.toolChange.stop });
 const view = (sendCommand: CommandSender, pending = pendingToolChange, onStop = vi.fn()) => (
-  <ToolChangeDialog inProgram onStop={onStop} pending={pending} sendCommand={sendCommand} />
+  <ToolChangeDialog
+    inProgram
+    key={pending.event_id}
+    onStop={onStop}
+    pending={pending}
+    sendCommand={sendCommand}
+  />
 );
 const pass = (milliseconds: number) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
 const hold = async (button = inserted(), milliseconds = 1000) => {
   pointer('pointerDown', { buttons: 1 }, button);
   await pass(milliseconds);
-  pointer('pointerUp', {}, button);
+  // Nach der Bestätigung gibt es den Knopf nicht mehr.
+  pointer('pointerUp', {}, button.isConnected ? button : document.body);
 };
 
-beforeEach(() => void vi.useFakeTimers());
+let count = 0;
+beforeEach(() => {
+  vi.useFakeTimers();
+  // Die nachgebildete Uhr beginnt vor jedem Test von vorn, die echte nie.
+  vi.advanceTimersByTime((count += 1) * 60_000);
+});
 afterEach(() => {
   fireEvent.blur(window); // Kein Finger bleibt liegen, sonst wartet der nächste Dialog auf ihn.
   cleanup();
@@ -48,11 +60,33 @@ describe('ToolChangeDialog', () => {
     expect(screen.queryByRole('button', { name: /^T2/ })).not.toBeInTheDocument();
 
     // SAFETY: Verlangt das Programm dasselbe Werkzeug noch einmal, gilt die Bestätigung nicht mehr.
-    stop().focus();
     dialog.rerender(view(sendCommand, { ...pendingToolChange, event_id: 'change-2' }));
     await pass(50);
     expect(inserted()).toBeEnabled();
     expect(screen.getByRole('dialog')).toHaveFocus();
+  });
+
+  it('SAFETY: sagt, dass die Bestätigung galt, wenn gleich der nächste Wechsel folgt', async () => {
+    // Beide sehen fast gleich aus. Wer glaubt, die erste hätte nicht gezählt, bestätigt noch einmal.
+    const sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('x'));
+    const next = (number: number) => ({ ...pendingToolChange, event_id: `naechster-${number}` });
+    const dialog = render(view(sendCommand, { ...emptySpindle, event_id: 'erster' }));
+    expect(screen.queryByText(/nächste Wechsel/)).not.toBeInTheDocument();
+    await pass(50);
+    await hold(screen.getByRole('button', { name: /^Spindel ist leer/ }));
+
+    dialog.rerender(view(sendCommand, next(1)));
+    expect(screen.getByText(de.toolChange.previousEmpty)).toBeInTheDocument();
+    await pass(50);
+    await hold();
+    dialog.rerender(view(sendCommand, next(2)));
+    expect(screen.getByText(/^T2 ist bestätigt\. Das ist schon der nächste/)).toBeInTheDocument();
+    // Es verschwindet nicht, solange er da ist. Sonst rutschten die Knöpfe.
+    await pass(20_000);
+    expect(screen.getByText(/^T2 ist bestätigt/)).toBeInTheDocument();
+
+    dialog.rerender(view(sendCommand, next(3)));
+    expect(screen.queryByText(/nächste Wechsel/)).not.toBeInTheDocument();
   });
 
   it('SAFETY: ein begonnenes Halten geht nicht auf den nächsten Wechsel über', async () => {
@@ -122,19 +156,34 @@ describe('ToolChangeDialog', () => {
     expect(screen.getByText(de.toolChange.confirmed)).toBeInTheDocument();
   });
 
-  it('SAFETY: ist erst zu bestätigen, wenn ihn jemand lesen konnte, auch wer ungeduldig drückt', async () => {
-    // Jeder Druck verlängerte die Sperre um 2 s. Wer es immer wieder versuchte, kam nie durch.
+  it('SAFETY: ist erst zu bestätigen, wenn ihn jemand lesen konnte', async () => {
     pressGuard.surpriseMs = 2000;
+    pressGuard.letGoMs = 1000;
+    render(view(vi.fn<CommandSender>()));
+
+    await pass(1950);
+    expect(inserted()).toBeDisabled();
+    await pass(100);
+    expect(inserted()).toBeEnabled();
+  });
+
+  it('SAFETY: wer einfach weiter hält, bestätigt nicht auch den nächsten, ungelesen', async () => {
+    // So lief im Versuch die Spindel an, ohne dass jemand ein Werkzeug eingesetzt hatte.
+    pressGuard.surpriseMs = 2000;
+    pressGuard.letGoMs = 1000;
     const sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('x'));
     render(view(sendCommand));
 
-    await hold(inserted(), 600);
-    await hold(inserted(), 1350);
-    expect(inserted()).toBeDisabled();
-    expect(inserted()).toHaveTextContent(de.hold.early);
-    await pass(100);
-    expect(inserted()).toBeEnabled();
+    for (let presses = 0; presses < 8; presses += 1) {
+      await hold(inserted(), 1150);
+      expect(inserted()).toBeDisabled();
+      expect(inserted()).toHaveTextContent('Kurz loslassen, dann neu halten');
+      await pass(800);
+    }
     expect(sendCommand).not.toHaveBeenCalled();
+    // Der Hinweis stimmt: So geht es.
+    await pass(300);
+    expect(inserted()).toBeEnabled();
     await hold();
     expect(sendCommand).toHaveBeenCalledTimes(1);
   });

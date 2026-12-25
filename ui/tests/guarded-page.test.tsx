@@ -86,9 +86,10 @@ describe('SAFETY: Gesperrte Seite', () => {
     expect(canBeHit(screen.getByText(de.pressHint))).toBe(false);
 
     await guard();
-    expect(hittable()).toEqual(stopping);
+    // „Stopp“ von der Tafel bleibt so lange stehen.
+    expect(hittable()).toEqual([...stopping, de.execute.stop]);
     await pass(1900);
-    expect(hittable()).toEqual(stopping);
+    expect(hittable()).toEqual([...stopping, de.execute.stop]);
     // Die Verbindung besteht weiter, sonst käme die Tafel wieder.
     act(() => socket.receive(statusDelta(2, {})));
     await pass(200);

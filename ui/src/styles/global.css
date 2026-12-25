@@ -700,6 +700,13 @@ body[data-guarded='pressed'] .press-hint {
   touch-action: none;
 }
 
+/* Liegt noch, wo eben eine Tafel oder ein Dialog war: über allem, was schon darunter offen war
+   (z-index 10), aber unter einer neuen Tafel (20). */
+.remaining-stop {
+  position: fixed;
+  z-index: 15;
+}
+
 /* Auch unter dem Finger oder Mauszeiger bleibt Rot rot. */
 .touch-button--danger,
 .touch-button--danger:hover:not(:disabled) {
@@ -1991,6 +1998,15 @@ body[data-guarded='pressed'] .press-hint {
   background: var(--color-surface-raised);
 }
 
+/* Die Knöpfe liegen in jedem Wechsel an derselben Stelle, wie lang der Text darüber auch ist. Wer
+   nach dem Bestätigen weiter drückte, traf sonst im nächsten Dialog „Programm stoppen“. */
+.tool-change-dialog {
+  --below: max(0px, 50vh - 240px);
+  align-self: end;
+  max-height: calc(100vh - 32px - var(--below));
+  margin-bottom: var(--below);
+}
+
 .tool-change-dialog p {
   margin: 0;
 }
@@ -2007,10 +2023,7 @@ body[data-guarded='pressed'] .press-hint {
 /* Gleich hoch, ob ein Satz da steht oder zwei. Sonst rutschten die Knöpfe unter dem Finger. */
 .tool-change-dialog__at-rest,
 .tool-change-dialog__caution {
-  display: grid;
-  align-items: center;
-  min-height: 4.5em;
-  padding: 0 12px;
+  padding: 12px;
   border-left: 4px solid var(--palette-4bb884);
   background: var(--palette-21313d);
 }
@@ -2018,6 +2031,11 @@ body[data-guarded='pressed'] .press-hint {
 .tool-change-dialog__caution {
   border-left-color: var(--color-warning);
   background: var(--palette-3d3020);
+  font-weight: 700;
+}
+
+.tool-change-dialog__previous {
+  color: var(--color-warning);
   font-weight: 700;
 }
 
@@ -2049,8 +2067,22 @@ body[data-guarded='pressed'] .press-hint {
   min-height: 72px;
 }
 
+/* Was nach dem Bestätigen geschieht oder warum es nicht galt, ist immer mit den Knöpfen zu sehen. */
+.tool-change-dialog .confirm-dialog__actions > .tool-change-dialog__consequence {
+  flex-basis: 100%;
+  min-height: 0;
+}
+
+/* Quer am Telefon: Ob die Spindel steht, ist wichtiger als die Überschrift. */
+@media (max-height: 360px) {
+  .tool-change-dialog h2 {
+    display: none;
+  }
+}
+
 @media (max-width: 480px), (max-height: 620px) {
   .tool-change-dialog {
+    --below: 0px;
     gap: 10px;
     padding: 16px;
   }

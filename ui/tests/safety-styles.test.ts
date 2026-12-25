@@ -145,6 +145,28 @@ describe('SAFETY: Stilvorlage', () => {
     );
   });
 
+  it('lässt „Stopp“ über allem stehen, was darunter schon offen war, aber unter einer neuen Tafel', () => {
+    // Unter dem Werkzeugwechsel lag eine Rückfrage. Der Druck traf dann sie.
+    const height = (selector: string) => Number(/z-index:\s*(\d+);/.exec(rule(selector)!)![1]);
+    expect(rule('.remaining-stop')).toMatch(/position:\s*fixed;/);
+    expect(height('.remaining-stop')).toBeGreaterThan(height('.dialog-backdrop'));
+    expect(height('.remaining-stop')).toBeLessThan(height('.stop-panel'));
+  });
+
+  it('legt die Knöpfe in jedem Werkzeugwechsel an dieselbe Stelle', () => {
+    // Sonst liegt im nächsten „Programm stoppen“, wo eben noch der Knopf zum Bestätigen war. Und
+    // wird der Satz zur Spindel kürzer, rutschten sie unter dem Finger weg.
+    expect(rule('.tool-change-dialog')).toMatch(/align-self:\s*end;/);
+    expect(rule('.tool-change-dialog')).toMatch(/margin-bottom:\s*var\(--below\);/);
+  });
+
+  it('zeigt die Folge des Bestätigens und jeden Ablehnungsgrund immer mit den Knöpfen', () => {
+    const consequence =
+      '.tool-change-dialog .confirm-dialog__actions > .tool-change-dialog__consequence';
+    expect(rule(consequence)).toMatch(/flex-basis:\s*100%;/);
+    expect(rule('.tool-change-dialog__confirmed')).toMatch(/border:.*var\(--color-warning\);/);
+  });
+
   it('hält im Werkzeugwechsel beide Knöpfe im Bild und die Hand auf dem Knopf', () => {
     // Auf niedrigen Bildschirmen läge „Programm stoppen“ sonst unter dem Rand.
     const actions = rule('.tool-change-dialog .confirm-dialog__actions');
@@ -161,9 +183,6 @@ describe('SAFETY: Stilvorlage', () => {
     expect(rule('.hold-button')).toMatch(/isolation:\s*isolate;/);
     // Sonst nähme der Browser den Finger mitten im Halten zum Rollen.
     expect(rule('.hold-button')).toMatch(/touch-action:\s*none;/);
-    // Wird der Satz zur Spindel kürzer, rutschten die Knöpfe unter dem Finger weg.
-    const spindle = rule('.tool-change-dialog__at-rest, .tool-change-dialog__caution');
-    expect(spindle).toMatch(/min-height:\s*4\.5em;/);
   });
 
   it('hebt bei der Anmeldung nach einer Unterbrechung die Warnung hervor', () => {

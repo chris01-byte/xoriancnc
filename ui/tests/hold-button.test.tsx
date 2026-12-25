@@ -180,10 +180,12 @@ describe('HoldButton', () => {
     pointer('pointerMove', { pointerId: 9, pointerType: 'mouse' });
     // Mit der Maus wandert beim Drücken der Fokus vom Dialog auf den Knopf.
     fireEvent.blur(document.body);
-    const menu = createEvent.contextMenu(button());
-    Object.defineProperty(menu, 'pointerType', { value: 'touch' });
-    fireEvent(button(), menu);
-    expect(menu.defaultPrevented).toBe(true);
+    for (const pointerType of ['touch', 'pen']) {
+      const menu = createEvent.contextMenu(button());
+      Object.defineProperty(menu, 'pointerType', { value: pointerType });
+      fireEvent(button(), menu);
+      expect(menu.defaultPrevented).toBe(true);
+    }
     pass(500);
     expect(onHeld).toHaveBeenCalledTimes(1);
   });
@@ -209,6 +211,19 @@ describe('HoldButton', () => {
     expect(button()).toHaveAccessibleName('Weiter Nur mit einem Finger halten');
   });
 
+  it('SAFETY: beginnt gar nicht, wenn der Browser den Finger schon nicht mehr kennt', () => {
+    // Die Uhr lief dann schon, und niemand hörte mehr auf das Loslassen: Ein Antippen genügte.
+    render(view());
+    Object.defineProperty(button(), 'setPointerCapture', {
+      value: () => {
+        throw new DOMException('gone', 'NotFoundError');
+      },
+    });
+    press();
+    pass(5000);
+    expect(onHeld).not.toHaveBeenCalled();
+  });
+
   it('SAFETY: ein Druck zählt nur, solange der Knopf bedienbar ist', () => {
     // Einen Finger auf einem gesperrten Knopf meldet der Browser genauso.
     const rendered = render(view(true));
@@ -217,7 +232,7 @@ describe('HoldButton', () => {
     rendered.rerender(view());
     pass(3000);
     // Er merkt sonst nicht, warum nichts geschieht.
-    expect(button()).toHaveAccessibleName('Weiter Zu früh, bitte neu halten');
+    expect(button()).toHaveAccessibleName('Weiter Kurz loslassen, dann neu halten');
     pointer('pointerUp', {}, button());
 
     press();

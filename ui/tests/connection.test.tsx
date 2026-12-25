@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  createEvent,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../src/app';
@@ -208,6 +200,20 @@ describe('Verbindung und Werte', () => {
       receive(statusDelta(1, { activity, pending, program }));
       expect(screen.getByRole('button', { name: de.toolChange.stop })).toHaveFocus();
       receive(statusDelta(2, { activity: 'program', pending: [] }));
+      expect(pageStop()).toHaveFocus();
+    });
+
+    it('SAFETY: findet er auch nach zwei Wechseln gleich nacheinander auf die Seite zurück', () => {
+      // Der zweite Dialog nahm ihn vom ersten, und den gab es danach nicht mehr.
+      open();
+      act(() => pageStop().focus());
+      const { activity, pending, program } = toolChangeStatus;
+      const next = pending.map((change, index) => ({ ...change, event_id: `next-${index}` }));
+      receive(statusDelta(1, { activity, pending, program }));
+      receive(statusDelta(2, { pending: next }));
+      const dialog = within(screen.getByRole('dialog', { name: de.toolChange.title }));
+      expect(dialog.getByRole('button', { name: de.toolChange.stop })).toHaveFocus();
+      receive(statusDelta(3, { activity: 'program', pending: [] }));
       expect(pageStop()).toHaveFocus();
     });
 
@@ -569,112 +575,82 @@ describe('Verbindung und Werte', () => {
     );
   });
 
-  describe('Wo eben noch „Stopp“ lag', () => {
-    const onStop = { clientX: 110, clientY: 510 };
-    const beside = { clientX: 320, clientY: 510 };
+  describe('„Stopp“ bleibt kurz stehen', () => {
     const change = () => screen.queryByRole('dialog', { name: de.toolChange.title });
-    /** Was der Browser trifft, solange die Seite geschützt ist: den Rahmen um die Oberfläche. */
-    const frame = () => screen.getByRole('main').parentElement!;
+    const remaining = () => document.querySelector('.remaining-stop');
     /** Der Wechsel ist bestätigt, das Programm läuft weiter, und der Dialog ist weg. */
     const goOn = () => receive(statusDelta(1, { activity: 'program', pending: [] }));
-
     beforeEach(() => {
       pressGuard.quietMs = 700;
       pressGuard.surpriseMs = 2000;
-      // jsdom ordnet nichts an.
-      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function place(
-        this: HTMLElement,
-      ) {
-        const isStop = this.matches('.stop-button');
-        return isStop ? new DOMRect(100, 500, 200, 72) : new DOMRect(50, 100, 500, 500);
-      });
     });
-    afterEach(() => {
-      fireEvent.blur(window); // Kein Finger bleibt liegen.
-      vi.restoreAllMocks();
-    });
+    afterEach(() => void fireEvent.blur(window)); // Kein Finger bleibt liegen.
 
-    it('SAFETY: hält ein Druck nach dem Werkzeugwechsel trotzdem an', () => {
+    it('SAFETY: nach einem bestätigten Werkzeugwechsel', async () => {
       // 50 ms nach der Bestätigung war der Dialog weg, und die Spindel lief an. Von 17 Drücken auf
       // „Programm stoppen“ hielt keiner mehr an.
       open(toolChangeStatus);
+      expect(remaining()).not.toBeInTheDocument();
+      // Dieser Finger liegt vielleicht noch dort, wo er bestätigt hat.
+      pointer('pointerDown', {}, change()!);
       goOn();
       expect(change()).not.toBeInTheDocument();
+      expect(document.querySelectorAll('.remaining-stop')).toHaveLength(1);
+      expect(remaining()).toHaveTextContent(de.toolChange.stop);
 
-      pointer('pointerDown', beside, frame());
-      pointer('pointerUp', beside, frame());
-      expect(actions()).toEqual([]);
-      // Der andere Finger liegt vielleicht noch dort, wo er bestätigt hat.
-      pointer('pointerDown', { ...onStop, pointerId: 2, isPrimary: false }, frame());
-      expect(actions()).toEqual(['program.stop']);
-      expect(screen.getByRole('dialog', { name: de.afterStop.title })).toBeInTheDocument();
-    });
-
-    it('SAFETY: auch wer den Finger eben erst gehoben hat, hält 2 s lang noch an', async () => {
-      // Dann sah es aus, als hätte er den Dialog selbst geschlossen, und der Schutz war kürzer.
-      open(toolChangeStatus);
-      pointer('pointerDown', beside, change()!);
-      pointer('pointerUp', beside, change()!);
-      goOn();
       await pass(1000);
       receive(statusDelta(2, {}));
       await pass(900);
-      pointer('pointerDown', onStop, frame());
+      pointer('pointerDown', { pointerId: 2, isPrimary: false }, remaining()!);
       expect(actions()).toEqual(['program.stop']);
+      expect(screen.getByRole('dialog', { name: de.afterStop.title })).toBeInTheDocument();
+      await pass(200);
+      expect(remaining()).not.toBeInTheDocument();
     });
 
-    it('SAFETY: auch wenn die Tafel verschwindet, weil die Verbindung wieder steht', async () => {
+    it('SAFETY: wenn die Tafel verschwindet, weil die Verbindung wieder steht', async () => {
       open();
       await pass(2200);
       expect(lost()).toBeInTheDocument();
       receive(statusDelta(1, {}));
       expect(lost()).not.toBeInTheDocument();
 
-      pointer('pointerDown', onStop, frame());
+      pointer('pointerDown', {}, remaining()!);
       expect(actions()).toEqual(['program.stop']);
     });
 
-    it('SAFETY: auch ein Finger, den der Browser nur als Berührung meldet, und jeder einmal', () => {
-      // Das ist so, wenn ein anderer gerade die Seite verschiebt.
-      open(toolChangeStatus);
-      goOn();
-      const touch = (timeStamp: number) => {
-        const event = createEvent.touchStart(frame());
-        Object.defineProperty(event, 'changedTouches', { value: [onStop] });
-        Object.defineProperty(event, 'timeStamp', { value: timeStamp });
-        fireEvent(frame(), event);
-      };
-
-      // Später als jeder Druck der Tests davor
-      touch(1e13);
-      expect(actions()).toEqual(['program.stop']);
-      cleanup();
-      sockets = [];
-      sessionStorage.clear(); // Sonst holt die neue Seite den ersten Stopp nach.
-      open(toolChangeStatus);
-      goOn();
-      pointer('pointerDown', { ...onStop, timeStamp: 2e13 }, frame());
-      touch(2e13 + 10);
-      expect(actions()).toEqual(['program.stop']);
+    it('nicht beim ersten Laden der Seite', () => {
+      open();
+      expect(remaining()).not.toBeInTheDocument();
     });
 
-    it('nur, solange die Hand noch unterwegs sein kann, und nicht durch etwas Neues hindurch', async () => {
-      open(toolChangeStatus);
+    it('nicht für Beobachter', async () => {
+      const access = { role: 'observer', lan_enabled: true } as const;
+      open({ ...toolChangeStatus, access });
       goOn();
-      // Darüber liegt schon das Nächste.
-      receive(statusDelta(2, toolChangeStatus));
-      pointer('pointerDown', onStop, change()!);
-      pointer('pointerUp', onStop, change()!);
-      expect(actions()).toEqual([]);
-      receive(statusDelta(3, { activity: 'program', pending: [] }));
-
-      for (let sequence = 4; sequence < 8; sequence += 1) {
-        await pass(700);
-        receive(statusDelta(sequence, {}));
-      }
-      pointer('pointerDown', onStop, frame());
-      expect(actions()).toEqual([]);
+      await pass(2200);
+      expect(lost()).toBeInTheDocument();
+      receive(statusDelta(2, {}));
+      expect(lost()).not.toBeInTheDocument();
+      expect(remaining()).not.toBeInTheDocument();
     });
+  });
+
+  it('SAFETY: eine Bestätigung gilt nur ihrem Wechsel, auch wenn der nächste vor der Antwort kommt', async () => {
+    open(toolChangeStatus);
+    const inserted = () => screen.queryByRole('button', { name: /^T2 ist eingesetzt/ });
+    await pass(50);
+    pointer('pointerDown', { buttons: 1 }, inserted()!);
+    await pass(1100);
+    expect(actions()).toEqual(['tool_change.confirm']);
+    expect(screen.getByText(de.toolChange.confirmed)).toBeInTheDocument();
+
+    const next = toolChangeStatus.pending.map((change) => ({ ...change, event_id: 'next' }));
+    receive(statusDelta(1, { pending: next }));
+    expect(screen.queryByText(de.toolChange.confirmed)).not.toBeInTheDocument();
+    expect(screen.getByText(/^T2 ist bestätigt\. Das ist schon der nächste/)).toBeInTheDocument();
+    expect(inserted()).toBeInTheDocument();
+    pointer('pointerUp', {}, document.body);
   });
 
   it('SAFETY: der Werkzeugwechsel liegt über jeder Rückfrage der Seite', () => {

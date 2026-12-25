@@ -86,7 +86,7 @@ bis zu 1,9 s und 90 mm weiter. Für `jog.start` und `jog.renew` darf die Anzeige
 alt sein, und die Frist zählt höchstens ab 0,2 s nach ihr. Damit bremst die Achse spätestens
 0,7 s nach dem Loslassen. Der Preis: Ab etwa 0,25 s Verzögerung je Richtung geht nur noch
 schrittweises Joggen. An einer guten Leitung war die Anzeige im Versuch höchstens 0,16 s alt.
-Dieselben 0,5 s gelten für die Bestätigung eines Werkzeugwechsels (ADR-0027).
+Beide Grenzen gelten auch für die Bestätigung eines Werkzeugwechsels (ADR-0027).
 
 **Alter ohne gemeinsame Uhr.** Die Uhren von Gerät und Service stimmen nicht überein und laufen
 nicht gleich schnell. Die Oberfläche fragt den Service deshalb jede Sekunde nach seiner Zeit
@@ -149,17 +149,21 @@ SAFETY: Danach nimmt die Seite 0,7 s lang nur noch an, was anhält: „Stopp", �
 sagt es ihm. Verschwindet mehreres nacheinander, zählen alle Stellen, bis es ruhig war. Alle
 Knöpfe, die etwas bestätigen, gelten erst, wenn ihr Inhalt ebenso lange zu lesen war. Ein Dialog
 hält fest, was ihn trifft, auch solange seine Knöpfe noch nicht gehen. Ausgenommen ist ein Knopf, der
-zu halten ist: Er wartet selbst, und Drücken verlängert das nicht. Sonst nahm der nächste
-Werkzeugwechsel nichts an, solange jemand ungeduldig weiterdrückte.
+zu halten ist: Er wartet selbst, und wie lange, steht in ADR-0027.
 
 SAFETY: 0,7 s genügen dem, der selbst etwas geschlossen hat. Verschwindet etwas von selbst, sind es
 2 s, denn eine Hand kann noch dorthin unterwegs sein. Im Versuch blitzte die Tafel nur 0,3 s auf,
 der Finger zu ihrem „Stopp" kam eine Sekunde später und startete einen Jog. Ebenso lange wartet
 die Bestätigung eines Werkzeugwechsels, denn auch dieser Dialog kommt von selbst.
 
-SAFETY: Lag dort eben noch „Stopp", hält ein Druck auf dieselbe Stelle weiter an, solange die Seite
-geschützt ist. Wer einen Wechsel bestätigt und im selben Augenblick den Fehler sieht, drückt auf
-„Programm stoppen" im Dialog. Der ist dann schon weg, und der Druck ging ins Leere (B-106).
+SAFETY: Ein Finger drückt nur den Knopf, den er berührt hat. Der Browser klickt erst beim Loslassen,
+und zwar auf das, was dann dort liegt. Nach dem Bestätigen eines Wechsels ist der Dialog da schon
+weg: Im Versuch lag am Telefon „Pause" darunter, und das Programm stand gleich wieder.
+
+SAFETY: Verschwindet ein „Stopp" von selbst, bleibt es 2 s lang sichtbar stehen, genau an seiner
+Stelle und über allem, was darunter schon offen war. Wer einen Wechsel bestätigt und im selben
+Augenblick den Fehler sieht, drückt auf „Programm stoppen" im Dialog. Der ist nach 50 ms weg, und der
+Druck ging ins Leere (B-106).
 
 SAFETY: Wer langsamer drückt, etwa einmal je Sekunde, käme damit noch durch. Nach „Stopp" auf
 einer Tafel, in einem Dialog oder im Hinweis erscheint deshalb eine Tafel mit einem eigenen
@@ -219,6 +223,9 @@ Kehrt eine Abfrage nicht mehr zurück, gelten die Werte nach wenigen Sekunden al
 - **Alte Werte sofort löschen.** Bei jeder kurzen Störung flackerte die Anzeige.
 - **Das Ereignis zum Werkzeugwechsel behalten und wiederholen.** Zwei Stellen für dieselbe
   Auskunft widersprechen sich irgendwann.
+- **Nach dem Verschwinden an der leeren Stelle anhalten.** Im Versuch brach jedes Wischen über die
+  Bildmitte das Programm ab, bis zu 7 s später. Und lag unter dem Werkzeugwechsel noch ein Dialog,
+  traf der Druck ihn statt „Stopp".
 
 ## Konsequenzen
 

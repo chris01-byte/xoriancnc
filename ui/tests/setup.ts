@@ -8,7 +8,7 @@ document.elementFromPoint = () => document.activeElement;
 
 // Was nicht vom Drücken handelt, wartet nicht. Die richtigen Werte prüft press-guard.test.tsx.
 beforeEach(() => {
-  pressGuard.quietMs = pressGuard.surpriseMs = pressGuard.calmMs = 0;
+  pressGuard.quietMs = pressGuard.surpriseMs = pressGuard.calmMs = pressGuard.letGoMs = 0;
   // Ein offener Stopp übersteht ein Neuladen der Seite, aber keinen anderen Test.
   sessionStorage.clear();
 });
