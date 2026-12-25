@@ -9,7 +9,8 @@ Für Bewegungen und Bestätigungen gibt es bewusst keine Tasten (ADR-0035).
 
 Von den Kürzeln des Browsers gehen nur die zum Schreiben, zum Vergrößern und zum Neuladen, dazu F11 für den ganzen
 Bildschirm. SAFETY: Alle anderen sind abgeschaltet, etwa F7, Strg+F und Strg+P. Was der Browser damit über die
-Seite legt, schluckt die nächsten Drücke auf „Stopp".
+Seite legt, schluckt die nächsten Drücke auf „Stopp". Nur Strg+T, Strg+N und Strg+W kann ihm in einem
+gewöhnlichen Fenster keine Seite nehmen, im Vollbild schon.
 
 SAFETY: Kurz nach „Stopp" und nachdem ein Dialog verschwunden ist, bewirken Eingabe-, Leer-, Pfeil- und
 Bildtasten nichts, außer beim Schreiben, und auch das Loslassen der Leertaste löst nichts aus. Eine gehaltene

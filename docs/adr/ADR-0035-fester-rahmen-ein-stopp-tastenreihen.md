@@ -177,7 +177,9 @@ eigens eingeschaltet werden (ADR-0034). Die Tasten tun dann dasselbe wie das Tas
 SAFETY: Kürzel des Browsers wirken nicht: F1 bis F12 außer F11, dazu alles mit Strg oder Alt, womit er etwas
 über die Seite legt oder sie verlässt. F7 liegt neben F6. Chromium fragt dann nach der „Tastaturnavigation",
 und keiner von 20 Drücken auf „Stopp" hielt an, nach Strg+P ebenso wenig, nach Strg+F nur die unteren 20 Pixel
-des Knopfs. Kopieren, Einfügen, Vergrößern und Neuladen gehen weiter.
+des Knopfs. Kopieren, Einfügen, Vergrößern und Neuladen gehen weiter. Drei behält Chromium in einem
+gewöhnlichen Fenster für sich: Strg+T, Strg+N und Strg+W öffnen oder schließen ein Fenster. Im Vollbild, also
+im Kiosk, bekommt die Seite auch sie.
 
 ### Meldungen
 

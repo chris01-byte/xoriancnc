@@ -810,19 +810,33 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Strg+F legt die Suche über „Stopp“',
-        "((ctrlKey || metaKey) && (!usefulShortcuts.has(key) || (shiftKey && key === 'delete')))",
+        '((ctrlKey || metaKey) &&\n      (!usefulShortcuts.has(key) || (shiftKey && uselessWithShift.has(key))))',
         'false',
       ],
       [
-        'Strg+Umschalt+Entf fragt, was der Browser vergessen soll',
-        " || (shiftKey && key === 'delete')",
+        'Strg+Umschalt+C öffnet die Werkzeuge des Browsers',
+        ' || (shiftKey && uselessWithShift.has(key))',
         '',
       ],
-      ['Alt+Pfeil verlässt die Seite', '(altKey && leavesThePage.has(key))', 'false'],
+      [
+        'Alt+Pfeil verlässt die Seite',
+        '(altKey && /^([a-z0-9]|arrow(left|right)|home)$/.test(key))',
+        '(altKey && /^[a-z0-9]$/.test(key))',
+      ],
       ['Kopieren und Einfügen gehen nicht mehr', "'a', 'c', 'v', 'x', 'y', 'z', ", ''],
       [
         'Eckige Klammern lassen sich nicht mehr schreiben',
         "event.getModifierState('AltGraph') || (ctrlKey && altKey)",
+        'false',
+      ],
+      [
+        'Alt+Buchstabe öffnet ein Menü des Browsers',
+        '/^([a-z0-9]|arrow(left|right)|home)$/',
+        '/^(arrow(left|right)|home)$/',
+      ],
+      [
+        'Umschalt+Esc öffnet den Taskmanager des Browsers',
+        "(shiftKey && key === 'escape')",
         'false',
       ],
     ],

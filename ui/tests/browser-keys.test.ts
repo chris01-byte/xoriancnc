@@ -29,12 +29,25 @@ describe('SAFETY: Tasten des Browsers', () => {
   );
 
   it('Alt führt weder zurück noch in ein Menü', () => {
-    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'f', 'e', 'd']) {
+    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'f', 'e', 'd', 'T', '1']) {
       expect(reachesBrowser(key, { altKey }), key).toBe(false);
+      expect(reachesBrowser(key, { altKey, shiftKey }), key).toBe(false);
       expect(reachesBrowser(key), key).toBe(true);
     }
-    // Strg+Umschalt+Entf löscht, was der Browser gespeichert hat, mit einem eigenen Fenster.
-    expect(reachesBrowser('Delete', { ctrlKey, shiftKey })).toBe(false);
+    // So schreibt ein Mac sein „@“ und seine eckigen Klammern.
+    for (const key of ['@', '[', '|']) expect(reachesBrowser(key, { altKey }), key).toBe(true);
+  });
+
+  it('Umschalt macht aus Kopieren und Markieren nichts, was sich über die Seite legt', () => {
+    // Entwicklerwerkzeuge, Suche in den Tabs, Browserdaten löschen, Taskmanager.
+    for (const key of ['C', 'A', 'Delete']) {
+      expect(reachesBrowser(key, { ctrlKey, shiftKey }), key).toBe(false);
+      expect(reachesBrowser(key, { ctrlKey }), key).toBe(true);
+    }
+    expect(reachesBrowser('Escape', { shiftKey })).toBe(false);
+    for (const key of ['Z', 'V', 'ArrowLeft', 'End', '+']) {
+      expect(reachesBrowser(key, { ctrlKey, shiftKey }), key).toBe(true);
+    }
   });
 
   it('Schreiben, Vergrößern, Neuladen und der ganze Bildschirm bleiben ihm', () => {

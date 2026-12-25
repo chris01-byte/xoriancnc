@@ -4,8 +4,8 @@ const usefulShortcuts = new Set([
   ...['arrowleft', 'arrowright', 'arrowup', 'arrowdown'],
   ...['+', '-', '=', '0', 'r'],
 ]);
-/** Mit Alt: zurück, vor, zur Startseite und die Menüs von Chromium. */
-const leavesThePage = new Set(['arrowleft', 'arrowright', 'home', 'd', 'e', 'f']);
+/** Mit Umschalt dazu heißt dasselbe etwas anderes: Suche in den Tabs, Entwicklerwerkzeuge, Vergessen. */
+const uselessWithShift = new Set(['a', 'c', 'delete']);
 
 /**
  * Halte Tasten vom Browser fern, mit denen er etwas über die Seite legt oder sie verlässt: Suche,
@@ -13,6 +13,8 @@ const leavesThePage = new Set(['arrowleft', 'arrowright', 'home', 'd', 'e', 'f']
  *
  * SAFETY: The next press only closes what lies there, even a press on „Stopp“ or on Esc. F7 is right
  * beside F6: Chromium asked about „Tastaturnavigation“, and not one of 20 presses stopped the machine.
+ *
+ * Strg+T, Strg+N und Strg+W gibt Chromium in einem gewöhnlichen Fenster nicht her, im Vollbild schon.
  */
 export function keepFromBrowser(event: KeyboardEvent): void {
   const { altKey, ctrlKey, metaKey, shiftKey } = event;
@@ -22,7 +24,11 @@ export function keepFromBrowser(event: KeyboardEvent): void {
   const isUnwanted =
     // F11 schaltet nur auf den ganzen Bildschirm um.
     (/^f\d+$/.test(key) && key !== 'f11') ||
-    ((ctrlKey || metaKey) && (!usefulShortcuts.has(key) || (shiftKey && key === 'delete'))) ||
-    (altKey && leavesThePage.has(key));
+    ((ctrlKey || metaKey) &&
+      (!usefulShortcuts.has(key) || (shiftKey && uselessWithShift.has(key)))) ||
+    // Zurück, vor, zur Startseite und in die Menüs. Andere Zeichen schreibt ein Mac so.
+    (altKey && /^([a-z0-9]|arrow(left|right)|home)$/.test(key)) ||
+    // Der Taskmanager von Chromium. Angehalten hat Esc trotzdem.
+    (shiftKey && key === 'escape');
   if (isUnwanted) event.preventDefault();
 }
