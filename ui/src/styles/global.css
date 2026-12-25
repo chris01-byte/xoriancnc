@@ -1328,6 +1328,12 @@ body[data-guarded] .stop-button {
   background: var(--color-surface);
 }
 
+.access-dialog fieldset label {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+}
+
 .access-dialog > label,
 .access-dialog > .touch-button,
 .access-dialog > p,

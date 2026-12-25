@@ -44,10 +44,13 @@ _OUTPUT_LINES = 20
 _OUTPUT_LINE_LENGTH = 300
 _CONFIGURATION_ERROR = re.compile(r"\.(?:hal|tcl|ini):\d+: ")
 _POLL_SECONDS = 0.05
-_PREVIOUS_INSTANCE_SECONDS = 10.0
-_ORDERLY_END_SECONDS = 8.0
+# SAFETY: The machine process first stops the machine, and nobody may cut that short. A heavy one
+# needs 4 s for braking alone. After that LinuxCNC still tidies up.
+_ORPHANED_END_SECONDS = 11.0
+_ORDERLY_END_SECONDS = 15.0
+_PREVIOUS_INSTANCE_SECONDS = 17.0
 _FROZEN_END_SECONDS = 1.0
-_ORPHANED_END_SECONDS = 4.0
+_TIDY_UP_SECONDS = 8.0
 _FORCED_END_SECONDS = 3.0
 # Mit einer dieser Variablen fragt das Startskript in einem Fenster nach, statt aufzuräumen.
 _DESKTOP_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")
@@ -486,7 +489,7 @@ class Control:
             with suppress(ProcessLookupError):
                 signal.pidfd_send_signal(self._machine_process, signal.SIGKILL)
             with suppress(subprocess.TimeoutExpired):
-                process.wait(_ORDERLY_END_SECONDS)
+                process.wait(_TIDY_UP_SECONDS)
                 return
         self._end_group(process)
 
@@ -506,7 +509,7 @@ class Control:
                 cwd=self._run_directory,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                timeout=_ORDERLY_END_SECONDS,
+                timeout=_TIDY_UP_SECONDS,
                 check=False,
             )
 

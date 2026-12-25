@@ -67,7 +67,10 @@ class Driver:
         self._accelerations = tuple(accelerations)
         self._now: Observation | None = None
         self._speeds: tuple[float, ...] = ()
-        self._path_speed = 0.0
+        self.path_speed = 0.0
+        """Geschwindigkeit auf der Bahn in diesem Takt, in mm/s."""
+        self.weakest_braking = _WEAKEST_BRAKING * min(self._accelerations)
+        """Was schwächer verzögert, bremst nicht, in mm/s²."""
         self._step_from: tuple[int, int] | None = None
         self._messages: list[tuple[bool, str]] = []
         self.ticks_without_message = 0
@@ -104,7 +107,7 @@ class Driver:
             self.linuxcnc, self.stat, tool_change=tool_change, step_from=self._step_from
         )
         self._speeds = readings.speeds(self.stat)
-        self._path_speed = readings.path_speed(self.stat)
+        self.path_speed = readings.path_speed(self.stat)
         self.quiet_ticks = self.quiet_ticks + 1 if self._now.quiet else 0
         self.held_ticks = self.held_ticks + 1 if self._now.held else 0
         messages, self._messages = self._messages, []
@@ -220,18 +223,10 @@ class Driver:
             yield
 
     def wait_while_braking(self, condition: Callable[[], bool], margin: float) -> Steps:
-        """Warte nach einem Abbruch auf ``condition``, solange die Maschine langsamer wird.
-
-        SAFETY: How long braking takes cannot be told beforehand, because how hard LinuxCNC brakes
-        depends on the move. But it does so steadily. What has not become slower for ``margin``
-        does not brake, and nobody waits for it any longer.
-        """
-        speed, since = self._path_speed, self.clock()
-        weakest = _WEAKEST_BRAKING * min(self._accelerations)
+        """Warte auf ``condition``. Wird die Maschine ``margin`` lang nicht langsamer, gib auf."""
+        braking = Braking(self)
         yield
-        while not condition() and (now := self.clock()) - since < margin:
-            if self._path_speed <= speed - weakest * (now - since):
-                speed, since = self._path_speed, now
+        while not condition() and braking.seconds_since_slower() < margin:
             yield
 
     def until_settled(self, *, tolerant: bool = False) -> Steps:
@@ -252,3 +247,23 @@ class Driver:
             errors, self.errors = self.errors, []
             print("LinuxCNC meldet:", *errors, sep="\n  ", file=sys.stderr, flush=True)
             raise OperationError(f"LinuxCNC meldet: {errors[0]}")
+
+
+class Braking:
+    """Achtet darauf, ob die Maschine noch bremst.
+
+    SAFETY: How long braking takes cannot be told beforehand, because how hard LinuxCNC brakes
+    depends on the move. But it does so steadily. What does not become slower does not brake, and
+    nobody waits for it any longer.
+    """
+
+    def __init__(self, driver: Driver) -> None:
+        self._driver = driver
+        self._speed, self._since = driver.path_speed, driver.clock()
+
+    def seconds_since_slower(self) -> float:
+        """Sage, wie lange die Maschine schon nicht mehr langsamer geworden ist."""
+        driver, now = self._driver, self._driver.clock()
+        if driver.path_speed <= self._speed - driver.weakest_braking * (now - self._since):
+            self._speed, self._since = driver.path_speed, now
+        return now - self._since

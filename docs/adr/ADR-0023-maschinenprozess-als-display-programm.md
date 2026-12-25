@@ -55,7 +55,8 @@ LinuxCNC.
   - Der Echtzeitteil gibt 0,3 s lang kein Lebenszeichen zurück. Dann steht er, und
     seine Ausgänge bleiben, wie sie sind.
 - **Ende des Service.** Schließt sich die Verbindung, bricht der Maschinenprozess
-  die Bewegung ab, wartet auf Stillstand, schaltet aus und endet, spätestens nach 3 s.
+  die Bewegung ab, wartet auf Stillstand, schaltet aus und endet, spätestens 3 s, nachdem
+  die Maschine zuletzt langsamer geworden ist.
   Dafür muss er den Service überleben. systemd beendet deshalb nur den Service selbst
   (`KillMode=process`). Stirbt der Echtzeitteil mit, enden die Achsen ohne Rampe, und
   seine Ausgänge bleiben stehen, wie sie waren.

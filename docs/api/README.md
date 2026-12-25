@@ -123,7 +123,8 @@ Loslassen, gleich was die Leitung tut.
 `command.response` erst, wenn die Achsen stehen. Bleibt die Antwort aus, weil die Verbindung
 abriss, schickt die UI es mit derselben `id` und `resent: true` noch einmal. Hat das erste schon
 gewirkt, hält der Service nicht ein zweites Mal an. Sonst träfe es eine Arbeit, die inzwischen
-jemand anders begonnen hat. Eine `id` ohne `resent` ist immer ein neues Kommando.
+jemand anders begonnen hat. Eine `id` ohne `resent` ist immer ein neues Kommando. Beide
+Nachrichten tragen dieselbe `id`: Erst `type` sagt, ob die Maschine schon steht.
 
 **Meldungen.** Ein Ereignis sagt, was geschehen ist, nie was gilt. `number` läuft seit dem
 Dienststart fort. Jede neue Verbindung bekommt die letzten 50 noch einmal, die älteste zuerst.

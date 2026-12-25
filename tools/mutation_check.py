@@ -792,8 +792,15 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne Service läuft der Maschinenprozess weiter, wenn das Abschalten scheitert",
         PROCESS,
-        "        if self._stop_deadline is not None and self._clock() >= self._stop_deadline:\n",
+        "        if end is not None and end.seconds_since_slower() >= _SHUT_DOWN_LIMIT_SECONDS:\n",
         "        if False:\n",
+    ),
+    Mutation(
+        "Das Ende des Service schneidet langes Bremsen ab",
+        PROCESS,
+        "            self._shutting_down = Braking(self._driver)\n",
+        "            self._shutting_down = Braking(self._driver)\n"
+        "            self._shutting_down._speed = -1.0\n",
     ),
     Mutation(
         "Freigabekette bremst zu spät",

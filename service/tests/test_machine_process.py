@@ -335,6 +335,30 @@ def test_an_axis_that_does_not_stop_is_switched_off_anyway() -> None:
     assert bench.clock.now - started < 1.0
 
 
+def test_the_end_of_the_service_never_cuts_off_braking() -> None:
+    """# SAFETY: Nach drei Sekunden endete der Prozess, und die Achse stand ohne Rampe still."""
+    bench = _moving()
+    travel = bench.machine.axes[0].travel
+    assert travel is not None
+    travel.speed = 150.0
+    bench.machine.braking_share = 0.1
+    bench.run_for(TICK_SECONDS)
+    speeds: list[float] = []
+    switch_off = bench.machine.lose_power
+
+    def note(state: int, *, by_linuxcnc: bool = True) -> None:
+        speeds.append(bench.machine.axes[0].velocity)
+        switch_off(state, by_linuxcnc=by_linuxcnc)
+
+    bench.machine.lose_power = note  # type: ignore[method-assign]
+    bench.channel.closed = True
+    started = bench.clock.now
+
+    assert bench.run_until_exit() == EXIT_REQUESTED
+    assert speeds == pytest.approx([0.0], abs=1e-6)
+    assert bench.clock.now - started > 5.0
+
+
 def test_the_process_never_outlives_the_service() -> None:
     """# SAFETY: Scheitert beim Abschalten jeder Befehl, endet der Prozess trotzdem."""
     bench = _moving()

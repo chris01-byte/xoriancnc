@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from types import ModuleType
 from typing import Protocol
 
-from core.machine.driver import ControlFailedError, Driver, seconds_text
+from core.machine.driver import Braking, ControlFailedError, Driver, seconds_text
 from core.machine.operations import Operations, ReleaseChain
 from core.machine.release_chain import BRAKE_AFTER_SECONDS, RELEASE_ENDS_AFTER_SECONDS
 from core.machine.tool_change import ToolChanger
@@ -53,7 +53,9 @@ _TROUBLE_LIMIT_SECONDS = 1.0
 # darf LinuxCNC den Echtzeitteil entladen.
 _LINGER_SECONDS = 2 * RELEASE_ENDS_AFTER_SECONDS
 
-# Anhalten und ausschalten. Danach endet der Prozess in jedem Fall, und mit ihm LinuxCNC.
+# SAFETY: So long it may take to stop and switch off, counted from the moment when the machine stops
+# becoming slower: A heavy one needs 4 s for braking alone. After that the process ends in any case,
+# and LinuxCNC with it, without a ramp.
 _SHUT_DOWN_LIMIT_SECONDS = 3.0
 
 EXIT_REQUESTED = 0
@@ -112,7 +114,7 @@ class MachineProcess:
         self._operations = Operations(self._driver, chain, tools, self._outbox.append)
         self._inbox: deque[dict[str, object]] = deque()
         self._stop_requested = False
-        self._stop_deadline: float | None = None
+        self._shutting_down: Braking | None = None
         self._ends_at: float | None = None
         self._exit_code: int | None = None
         self._ticks = 0
@@ -172,7 +174,8 @@ class MachineProcess:
             return
         # SAFETY: Outside of the sequence, so that a failing step cannot keep the machine alive
         # after the service is gone.
-        if self._stop_deadline is not None and self._clock() >= self._stop_deadline:
+        end = self._shutting_down
+        if end is not None and end.seconds_since_slower() >= _SHUT_DOWN_LIMIT_SECONDS:
             self._exit_code = EXIT_REQUESTED
             return
         try:
@@ -294,8 +297,8 @@ class MachineProcess:
     def _receive(self) -> None:
         self._inbox.extend(self._channel.receive())
         # SAFETY: The end of the service comes first. No command may delay or replace it.
-        if (self._channel.closed or self._stop_requested) and self._stop_deadline is None:
-            self._stop_deadline = self._clock() + _SHUT_DOWN_LIMIT_SECONDS
+        if (self._channel.closed or self._stop_requested) and self._shutting_down is None:
+            self._shutting_down = Braking(self._driver)
             self._operations.shut_down()
 
     def _carry_out_commands(self, until: float) -> None:

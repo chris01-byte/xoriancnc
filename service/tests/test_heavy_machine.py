@@ -50,14 +50,14 @@ def observer(rig: Rig, tmp_path: Path) -> Iterator[Observer]:
         yield observer
 
 
-def _drive(rig: Rig, motion: str) -> None:
-    """Fahre los, bis die Maschine ihre volle Geschwindigkeit hat."""
+def _drive(rig: Rig, motion: str, seconds: float = 2.0) -> None:
+    """Fahre los und lass die Maschine beschleunigen."""
     rig.move("G90 G53 G0 X150 Y100")
     if motion == "program":
         rig.start_program(_TURNS)
     else:
         rig.accept("mdi.execute", line=_ARC if motion == "arc" else "G90 G53 G0 X390")
-    time.sleep(2.0)
+    time.sleep(seconds)
 
 
 @pytest.mark.parametrize("motion", ["line", "arc", "program"])
@@ -105,3 +105,20 @@ def test_nobody_waits_longer_only_because_the_machine_is_heavy(
 
     assert stop.seconds < 0.7, stop
     assert rig.activity == "off"
+
+
+def test_the_end_of_the_service_brakes_to_the_end_too(rig: Rig, observer: Observer) -> None:
+    """# SAFETY: Nach drei Sekunden endete LinuxCNC, auch mitten im Bremsen und ohne Rampe.
+
+    Steht am Ende der Datei, denn danach gibt es diese Steuerung nicht mehr.
+    """
+    _drive(rig, "arc", 4.0)
+
+    event = time.monotonic()
+    rig.runtime.stop()
+    stop = observer.stop_after(event)
+
+    assert stop.seconds > 3.2, stop
+    assert not stop.unloaded
+    just_before = [s for s in observer.samples() if s.time > event + stop.seconds - 0.1]
+    assert abs(just_before[0].x - stop.last.x) < 0.3
