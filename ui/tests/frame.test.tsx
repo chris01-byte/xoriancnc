@@ -142,8 +142,7 @@ describe('Istwerte', () => {
     for (const value of screen.getAllByRole('status')) {
       expect(value).toHaveTextContent(de.common.unknown);
     }
-    expect(screen.queryByTitle(de.dro.homed)).not.toBeInTheDocument();
-    expect(screen.queryByTitle(de.dro.notHomed)).not.toBeInTheDocument();
+    expect(document.querySelector('.position__homed')).toBeNull();
   });
 });
 
@@ -175,6 +174,12 @@ describe('Werkzeug, Vorschub, Spindel', () => {
     const tool = { number: 0, length_offset_active: false, length_offset_mm: 0 };
     render(panel({ status: { ...baseStatus, tool } }));
     expect(fact(de.technology.tool)).toHaveTextContent(de.technology.noTool);
+  });
+
+  it('SAFETY: sagen nicht „0“, wo niemand gemessen hat', () => {
+    const spindle = { ...baseStatus.spindle, rpm_actual: null };
+    render(panel({ status: { ...baseStatus, spindle } }));
+    expect(fact(de.technology.spindle)).toHaveTextContent(`${de.common.unknown} von 12000 U/min`);
   });
 
   it('SAFETY: sagen, wenn die gemessene Drehzahl alt ist', () => {
@@ -271,6 +276,13 @@ describe('Programm in der Kopfzeile', () => {
     cleanup();
     render(<ProgramBar program={{ ...program, remaining_paused: true }} />);
     expect(screen.getByText(de.execute.remainingPaused)).toBeInTheDocument();
+  });
+
+  it('sagt nicht „0 s“ oder „0 %“, wenn Restzeit und Fortschritt unbekannt sind', () => {
+    const { program } = withProgram({ state: 'active', line: 4 });
+    render(<ProgramBar program={{ ...program, progress: null, remaining_seconds: null }} />);
+    const facts = screen.getAllByRole('definition').map((fact) => fact.textContent);
+    expect(facts).toEqual(['Aktiv', '4 / 10', de.common.unknown, de.common.unknown]);
   });
 
   it('unterscheidet „kein Programm“ von „nicht zu lesen“', () => {
