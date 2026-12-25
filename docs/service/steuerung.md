@@ -156,22 +156,25 @@ Ein endloses Programm hat keinen Fortschritt.
 ## Werkzeug wechseln
 
 Bei jedem `M6` schaltet LinuxCNC die Spindel aus, fährt Z auf Maschinennull, also ganz nach oben,
-und wartet. X und Y bleiben stehen. Der Dialog nennt das Werkzeug.
+und wartet. X und Y bleiben stehen, Kühlmittel läuft weiter, bis das Programm es mit `M9`
+ausschaltet. Der Dialog nennt das Werkzeug.
 
 1. Warten, bis dort „Die Spindel steht" steht. LinuxCNC wartet nicht auf ihren Stillstand. Ohne
    Messwerte vom Umrichter weiß es der Dialog nicht, dann selbst nachsehen.
 2. Werkzeug einsetzen. Nummer, Art und Durchmesser vergleichen.
-3. Hände aus der Maschine nehmen und „T… ist eingesetzt" eine Sekunde halten. Danach laufen Spindel
-   und Achsen sofort an.
+3. Hände aus der Maschine nehmen und „T… ist eingesetzt" eine Sekunde halten, mit einem einzelnen
+   Finger. Danach laufen Spindel und Achsen sofort an. Steht der Dialog noch, sagt er, warum die
+   Bestätigung nicht galt.
 
 | Lage | Was geschieht |
 |---|---|
 | Das Werkzeug steht noch im Werkstück | Z fährt senkrecht heraus, die Spindel läuft dabei aus. Aus einem Hinterschnitt muss das Programm vor `M6` selbst herausfahren |
+| Vor `M6` steht nur `G40` ohne Weg | Z führe schräg in die Kontur, die Startprüfung sperrt das Programm. `G40` gehört in den Satz, der in X und Y vom Teil wegführt. Ein `G0 Z…` dazwischen hilft nicht, auch das fährt schräg |
 | Das verlangte Werkzeug steckt schon | Z fährt trotzdem nach oben, gefragt wird nicht |
 | `T0 M6` | Die Spindel soll leer werden. Gefragt wird auch, wenn sie es schon ist |
 | Nach dem Wechsel | Z bleibt oben, bis das Programm es bewegt. Dessen Länge gilt erst mit `G43` |
 | „LinuxCNC wartet auf …, nicht auf …" | Die Bestätigung nannte ein anderes Werkzeug. Es bewegt sich nichts |
-| Stopp, Not-Aus oder Ausschalten beim Warten | Der Wechsel ist abgebrochen, LinuxCNC rechnet weiter mit dem vorigen Werkzeug. Steckt schon das neue, in MDI nennen: `M61 Q…` |
+| Stopp, Not-Aus oder Ausschalten beim Warten | Der Wechsel ist abgebrochen, LinuxCNC rechnet weiter mit dem vorigen Werkzeug oder einer leeren Spindel. Steckt schon das neue, in MDI nennen: `M61 Q…`. Sonst fragt die nächste Startprüfung danach |
 
 Im Profil muss die Null der Z-Achse deshalb oben liegen (`travel_max_mm = 0`). Ein anderes Profil
 lehnt der Service ab und nennt die richtigen Werte.

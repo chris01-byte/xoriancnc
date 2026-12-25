@@ -8,9 +8,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
-# iocontrol sieht alle 0,1 s nach.
+from core.tool_data import AbortedChange
+
+# iocontrol sieht alle 10 ms nach. Gemessen waren es höchstens 0,1 s.
 _TAKEN_WITHIN_SECONDS = 1.0
-# So lange nennt der Status nach einem Wechsel vielleicht noch das vorige Werkzeug.
+# So lange nennt der Status nach einem Wechsel vielleicht noch das vorige Werkzeug. Gemessen waren
+# es höchstens 40 ms.
 _KNOWN_AFTER_SECONDS = 0.3
 
 
@@ -36,8 +39,10 @@ class ToolChange:
         self._tool: int | None = None
         self._confirmation: tuple[object, float] | None = None
         """Das Kommando, das auf LinuxCNC wartet, und bis wann."""
-        self._ended: tuple[int, float] | None = None
-        """Dieses Werkzeug verlangt LinuxCNC nicht mehr. Ob es drin ist, zeigt sich danach."""
+        self.aborted: AbortedChange | None = None
+        """Seitdem weiß niemand genau, was in der Spindel steckt."""
+        self._report_at: float | None = None
+        """Gilt das dann noch, erfährt es der Bediener."""
 
     @property
     def waiting(self) -> bool:
@@ -57,8 +62,8 @@ class ToolChange:
         self._changer.confirm_tool(True)
         return True
 
-    def observe(self) -> tuple[object, bool] | None:
-        """Lies die Anforderung dieses Taktes.
+    def observe(self, in_spindle: int) -> tuple[object, bool] | None:
+        """Lies die Anforderung dieses Taktes. ``in_spindle`` ist, womit LinuxCNC rechnet.
 
         Ist eine Bestätigung erledigt, kommt ihr Kommando zurück und ob LinuxCNC sie nahm.
         """
@@ -72,10 +77,10 @@ class ToolChange:
         taken = pending is not None and (tool is None or not confirmed)
         if tool is not None and (self._tool is None or taken):
             self._request += 1
-        if tool is not None:
-            self._ended = None
-        elif self._tool is not None:
-            self._ended = (self._tool, self._clock() + _KNOWN_AFTER_SECONDS)
+        if self.aborted is not None and in_spindle != self.aborted.in_spindle:
+            self.settle()  # LinuxCNC hat gewechselt, oder jemand hat das Werkzeug mit M61 genannt.
+        if tool is None and self._tool is not None:
+            self._end_request(self._tool, in_spindle, confirmed=pending is not None)
         self._tool = tool
         if pending is None:
             return None
@@ -86,9 +91,22 @@ class ToolChange:
         self._changer.confirm_tool(False)
         return command_id, taken
 
-    def aborted(self, in_spindle: int) -> int | None:
-        """Nenne einmal das verlangte Werkzeug, wenn LinuxCNC weiter mit einem anderen rechnet."""
-        if self._ended is None or self._clock() < self._ended[1]:
+    def _end_request(self, wanted: int, in_spindle: int, *, confirmed: bool) -> None:
+        if wanted != in_spindle:
+            # SAFETY: From this very tick on, even if LinuxCNC has probably taken the tool and only
+            # does not say so yet. Otherwise somebody could start before anybody is asked.
+            self.aborted = AbortedChange(wanted, in_spindle)
+            self._report_at = self._clock() + (_KNOWN_AFTER_SECONDS if confirmed else 0.0)
+        elif confirmed:
+            self.settle()  # Leer war die Spindel für LinuxCNC schon vorher. Jetzt ist sie es auch.
+
+    def settle(self) -> None:
+        """Was in der Spindel steckt, steht wieder fest."""
+        self.aborted = self._report_at = None
+
+    def new_abort(self) -> AbortedChange | None:
+        """Nenne einen abgebrochenen Wechsel genau einmal, sobald kein Zweifel daran bleibt."""
+        if self._report_at is None or self._clock() < self._report_at:
             return None
-        wanted, self._ended = self._ended[0], None
-        return wanted if wanted != in_spindle else None
+        self._report_at = None
+        return self.aborted

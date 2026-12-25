@@ -120,6 +120,8 @@ class ProgramRun:
         self.line: int | None = None
         self.travelled_mm = 0.0
         self._position: tuple[float, ...] | None = None
+        self._changed_at_mm = -1.0
+        """So weit war es beim letzten Werkzeugwechsel gefahren."""
         self._interrupted: Literal["aborted", "failed"] | None = None
         self._complete = False
 
@@ -128,7 +130,11 @@ class ProgramRun:
         if self._position is not None:
             self.travelled_mm += math.dist(position, self._position)
         self._position = tuple(position)
-        if observation.line > 0:
+        if observation.tool_change:
+            self._changed_at_mm = self.travelled_mm
+        # Bis nach dem Wechsel wieder etwas fährt, nennt LinuxCNC noch die Bewegung davor.
+        outdated = not observation.tool_change and self.travelled_mm == self._changed_at_mm
+        if observation.line > 0 and not outdated:
             # LinuxCNC vergisst sie beim Abbruch.
             self.line = observation.line
         if observation.power != "on":

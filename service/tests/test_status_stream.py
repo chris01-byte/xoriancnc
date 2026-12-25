@@ -36,8 +36,9 @@ def test_the_limits_are_those_of_the_contract(repository_root: Path) -> None:
     device, remote = status_stream._CONNECTIONS_PER_DEVICE, status_stream._REMOTE_CONNECTIONS
     assert f"Ein Gerät darf {device} offen haben, alle Geräte im Netz zusammen {remote}" in contract
     assert f"Ist `seen_at` älter als {OUTDATED_AFTER_SECONDS:g} s" in contract
-    held = f"{status_stream._HELD_JOG_OUTDATED_AFTER_SECONDS:g}".replace(".", ",")
-    assert f"`jog.start` und `jog.renew` schon ab {held} s" in contract
+    fresh = f"{status_stream._ONLY_FRESH_SECONDS:g}".replace(".", ",")
+    assert f"`jog.start`, `jog.renew` und `tool_change.confirm` schon ab {fresh} s" in contract
+    assert set(status_stream._ONLY_FRESH) == {"jog.start", "jog.renew", "tool_change.confirm"}
 
 
 class Display:

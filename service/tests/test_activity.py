@@ -222,6 +222,25 @@ def test_a_run_counts_its_way_from_where_it_begins() -> None:
     assert run.travelled_mm == pytest.approx(10.0)
 
 
+def test_the_line_of_a_tool_change_counts_until_something_moves_again() -> None:
+    """Nach dem Wechsel nennt LinuxCNC noch die Bewegung davor. Die Zeile sprang zurück, während
+    die Spindel hochlief, und in einem Unterprogramm sprang der Fortschritt vor."""
+    before = replace(IDLE, line=5)
+    waiting = replace(IDLE, line=7, tool_change=True)
+    here, there, far = (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (9.0, 0.0, 0.0)
+    run = ProgramRun()
+    seen = []
+    for observation, position in (
+        *((before, here), (waiting, here), (before, here), (before, here)),
+        # Eine Schleife kommt wieder an derselben Zeile vorbei.
+        *((before, there), (before, far), (before, far)),
+    ):
+        run.observe(observation, position)
+        seen.append(run.line)
+
+    assert seen == [5, 7, 7, 7, 5, 5, 5]
+
+
 # ---- Handgriffe ----------------------------------------------------------------------------------
 
 

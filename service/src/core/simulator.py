@@ -54,7 +54,7 @@ from core.program_runner import MachineBasis
 from core.run_copy import RunCopies
 from core.state_machine import AXES, Activity, AxisName, ControlState, MachineState, ProgramState
 from core.status_fields import add_field
-from core.tool_data import ToolsInUse
+from core.tool_data import AbortedChange, ToolsInUse
 from core.tool_table import ToolTableSnapshot, ToolTableStore
 
 _LOGGER = logging.getLogger("xoriand.runtime")
@@ -84,6 +84,7 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     "tool_offset": _NOWHERE,
     "offsets": Offsets().as_document(),
     "revision": 0,
+    "aborted_change": None,
 }
 
 
@@ -520,6 +521,7 @@ class SimulatorRuntime:
         machine = _INTERNAL_PLACEHOLDER if status is None else _machine(status)
         offsets = Offsets.from_document(cast(Mapping[str, object], machine["offsets"]))
         origin = cast(Mapping[str, object], machine["origin"])
+        aborted = cast(Mapping[str, int] | None, machine["aborted_change"])
         return MachineBasis(
             state=self._state_of(status),
             revision=cast(int, machine["revision"]),
@@ -543,6 +545,7 @@ class SimulatorRuntime:
             ),
             overrides=cast(Mapping[str, float], machine["overrides"]),
             tools={tool.number: tool for tool in tools.tools},
+            aborted_change=AbortedChange(**aborted) if aborted is not None else None,
             ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",
         )
 

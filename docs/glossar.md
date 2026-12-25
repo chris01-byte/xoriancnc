@@ -94,6 +94,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Werkzeugart              | `tool_type`         | Geschlossener technischer Typ eines Werkzeugs. |
 | Werkzeugtabelle          | `tool_table`        | Persistenter, vom Service verantworteter Satz von Werkzeugen und Taschen. |
 | Werkzeugwechsel          | `tool_change`       | `M6`: Z fährt nach oben, LinuxCNC wartet, bis der Bediener das eingesetzte Werkzeug bestätigt (ADR-0027). |
+| Abgebrochener Wechsel    | `aborted_change`    | LinuxCNC rechnet weiter mit dem vorigen Werkzeug, aber vielleicht steckt schon das neue (ADR-0027). |
 | Werkzeuglängenkorrektur, kurz Längenkorrektur | `tool_length_offset` | Kompensation der Werkzeuglänge (G43). |
 | Werkzeugwechsler (ATC)   | `atc`               | Automatischer Werkzeugwechsler; Magazinplätze in der Werkzeugtabelle. |
 | Zustandsmaschine         | `state machine`     | Verbindliche Zulässigkeitsprüfung im Service. |

@@ -8,12 +8,16 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import tempfile
 import time
 from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 
 import pytest
 
+from config.profile import load_profile
+from core.configuration import generate_simulator_configuration
 from core.machine.offsets import Offsets
 from core.preview.job import (
     Dynamics,
@@ -44,6 +48,18 @@ _RANDOM_PROGRAMS = json.loads(
 )
 """Von einer Gegenprüfung ausgewürfelt: Ebenen, Bögen, Nullpunkte, Drehung, G92, Einheiten,
 Werkzeuge und Längen bunt gemischt."""
+_BUSY_LINES = {
+    "loop of a single line": "G0 Z-10\no1 repeat [2]\nT1 M6 G0 Z-20\no1 endrepeat\nM2\n",
+    "subprogram of a single line": (
+        "o1 sub\nT[#1] M6 G43 G0 Z-60\no1 endsub\no1 call [1]\no1 call [5]\nG0 X50\nM2\n"
+    ),
+    "drilling in the line of the change": (
+        "F1000\no1 repeat [2]\nT1 M6 G99 G81 X50 Y50 Z-30 R-20\no1 endrepeat\nG80\nM2\n"
+    ),
+    "inches in the line of the change": "G20 T5 M6\nG0 X5 Y4\nG0 Z-1\nM2\n",
+    "back to millimetres in it": ("G20\nG0 X5 Y4\nG21 T5 M6\nG91 G0 X3 Z-20\nG90\nT0 M6\nM2\n"),
+}
+"""Hier steht im Satz des Wechsels noch mehr. Vor ``M6`` fährt Z mitten in ihm nach oben."""
 
 
 # Mit G42 im Bogen hinein, eine Umdrehung hinab, im Bogen hinaus. Alle Zahlen sind gerundet.
@@ -68,7 +84,7 @@ def _preview(text: str, start: StartState | None = None, parameters: bytes = b""
             tools=tuple(ToolData(n, length, 6.0) for n, (_, length) in _LENGTHS.items()),
             dynamics=Dynamics(),
             parameters=parameters,
-            ini=b"[RS274NGC]\nPARAMETER_FILE = x\n[TRAJ]\nLINEAR_UNITS = mm\n",
+            ini=_ini(),
         )
         try:
             return (await previews.render(job, "library")).summary
@@ -76,6 +92,14 @@ def _preview(text: str, start: StartState | None = None, parameters: bytes = b""
             await previews.close()
 
     return asyncio.run(render())
+
+
+@cache
+def _ini() -> bytes:
+    """Dieselben Einstellungen wie auf der Maschine. Eine fehlende fiel hier einmal nicht auf."""
+    profile = load_profile(Path(__file__).parents[2] / "profiles" / "sim.toml")
+    with tempfile.TemporaryDirectory() as directory:
+        return generate_simulator_configuration(profile, Path(directory)).ini_path.read_bytes()
 
 
 # Die Zahlen sind am HAL gemessen.
@@ -89,11 +113,11 @@ def _preview(text: str, start: StartState | None = None, parameters: bytes = b""
         ),
         pytest.param(
             "T7 M6 G43\nG0 X60\nG91\nG1 Z-20 F1000\nM2\n",
-            *(2, -25.0, -5.0),
+            *(2, -20.0, 0.0),
             id="length in the line of the change",
         ),
-        pytest.param("G20\nT5 M6\nG0 X1 Y1\nG43 H5 Z-2.5\nM2\n", *(2, -13.5, -5.0), id="inches"),
-        pytest.param("G20 T5 M6\nG0 X1\nM2\n", *(2, -5.0, -5.0), id="inches in one line"),
+        pytest.param("G20\nT5 M6\nG0 X1 Y1\nG43 H5 Z-2.5\nM2\n", *(2, -13.5, 0.0), id="inches"),
+        pytest.param("G20 T5 M6\nG0 X1\nM2\n", *(2, -5.0, 0.0), id="inches in one line"),
         pytest.param(
             "T5 M6\nG43\nG0 Z-60\nG20\nG53 G0 Z0\nG49\nG0 X1\nG21\nG43\nG0 Z-70\nM2\n",
             *(2, -20.0, 0.0),
@@ -123,7 +147,7 @@ def _preview(text: str, start: StartState | None = None, parameters: bytes = b""
         pytest.param(
             "o<p> sub\nG21\nG0 X[#1]\nG28.1\nG20\no<p> endsub\n"
             "G20\nT5 M6\nG43\nG0 Z-2.2\no<p> call [10]\no<p> call [20]\nG28\nM2\n",
-            *(2, -5.88, -5.0),
+            *(2, -5.88, 0.0),
             id="units switched twice without a move in between",
         ),
         pytest.param(
@@ -134,7 +158,7 @@ def _preview(text: str, start: StartState | None = None, parameters: bytes = b""
         ),
         pytest.param(
             "\n%\nG61\nG20 T5 M6\nG0 X1\nM2\n%\n",
-            *(2, -5.0, -5.0),
+            *(2, -5.0, 0.0),
             id="blank line before the percent sign",
         ),
     ],
@@ -262,6 +286,10 @@ def test_a_value_from_an_earlier_run_is_noticed(
         ("O1\nM98 P100\nM2\nO100\nG1 X20 F3000\nM99\n", None),
         ("%\nG91\nG1 X9 F600\nM99\n%\n", None),
         ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nG0 X30\nM6\nM2\n", None),
+        ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nM6\nM2\n", Unsupported("slanting_retract", 7)),
+        ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nG0 Z-4\nM6\nM2\n", None),
+        # M66 wartet, und danach fragt LinuxCNC die Maschine, wo sie steht.
+        ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nM66 P0 L0\nM6\nM2\n", None),
         ("G0 X9\nM2\nM61 Q5\n", None),
     ],
 )
@@ -340,17 +368,23 @@ def observer(workplace: Workplace, tmp_path: Path) -> Iterator[Observer]:
         yield observer
 
 
-@pytest.mark.parametrize("program", _RANDOM_PROGRAMS, ids=["first", "second"])
-def test_random_programs_run_as_checked(
+@pytest.mark.parametrize(
+    "program",
+    [*_RANDOM_PROGRAMS, *({"origins": {}, "text": text} for text in _BUSY_LINES.values())],
+    ids=["first", "second", *_BUSY_LINES],
+)
+def test_unusual_programs_run_as_checked(
     workplace: Workplace, observer: Observer, program: dict
 ) -> None:
-    """# SAFETY: Was niemand vorhergesehen hat, findet am ehesten der Zufall. In beiden stand die
-    Achse nach einem Wechsel der Einheit bis zu 13 mm neben der gezeigten Bahn."""
+    """# SAFETY: Was niemand vorhergesehen hat, findet am ehesten der Zufall. In den ersten beiden
+    stand die Achse nach einem Wechsel der Einheit bis zu 13 mm neben der gezeigten Bahn. Die
+    anderen ließen sich nicht prüfen, und dann läuft ein Programm ohne die Überwachung."""
     for number, (x, y, z, rotation) in program["origins"].items():
         workplace.rig.move(f"G10 L2 P{number} X{x} Y{y} Z{z} R{rotation}")
     workplace.rig.move("G53 G0 X150 Y120 Z-5")
     workplace.load(program["text"])
     check = workplace.check()
+    assert "preview_failed" not in codes(check)
 
     begin = time.monotonic()
     assert workplace.start(check, *codes(check))["status"] == "accepted"

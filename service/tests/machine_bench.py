@@ -291,6 +291,7 @@ class Bench:
             # Wie nach einer Startprüfung von eben.
             params.setdefault("revision", self.revision)
             params.setdefault("checked_range", None)
+            params.setdefault("tool_confirmed", False)
         self._commands += 1
         command = {
             "v": 1,
@@ -338,10 +339,6 @@ class Bench:
 
     def events(self, name: str) -> list[object]:
         return [event["message"] for event in self.sent("event") if event["name"] == name]
-
-    def data(self, name: str) -> list[object]:
-        """Was diese Ereignisse außer ihrem Text noch sagen."""
-        return [event["data"] for event in self.sent("event") if event["name"] == name]
 
     @property
     def status(self) -> dict[str, object]:

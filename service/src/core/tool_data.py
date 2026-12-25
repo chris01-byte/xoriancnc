@@ -37,6 +37,21 @@ class ToolData:
 
 
 @dataclass(frozen=True)
+class AbortedChange:
+    """LinuxCNC rechnet weiter mit ``in_spindle``, aber vielleicht steckt schon ``wanted``.
+
+    0 heißt jeweils: eine leere Spindel.
+    """
+
+    wanted: int
+    in_spindle: int
+
+    def as_document(self) -> dict[str, int]:
+        """Liefere die Form aus ``machine-process.schema.json``."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class ToolsInUse:
     """Die Werkzeugtabelle im Speicher von LinuxCNC."""
 

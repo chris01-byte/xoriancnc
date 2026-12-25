@@ -38,7 +38,7 @@ from core.state_machine import (
     MachineState,
     ProgramState,
 )
-from core.tool_data import ToolsInUse, tools_from
+from core.tool_data import AbortedChange, ToolsInUse, tools_from
 from core.tool_table import ToolTableStore
 
 _VALIDATOR = ApiSchemaValidator()
@@ -88,6 +88,7 @@ class FakeMachineControl:
         self.overrides = {"feed": 100.0, "rapid": 100.0, "spindle": 100.0}
         self.feed_rate_set = 600.0
         self.tool_change: Mapping[str, int] | None = None
+        self.aborted_change: AbortedChange | None = None
         self.measured: dict[str, object] = {"rpm_actual": 12000.0, "stale": False}
         """Was der Umrichter über die Spindel sagt."""
 
@@ -178,6 +179,7 @@ class FakeMachineControl:
             "tool_offset": {"x": 0.0, "y": 0.0, "z": self.tool_length_mm},
             "offsets": self.offsets.as_document(),
             "tool_change": self.tool_change,
+            "aborted_change": self.aborted_change.as_document() if self.aborted_change else None,
             "revision": self.revision,
         }
         _VALIDATOR.validate_machine_process(
@@ -220,6 +222,7 @@ class FakeMachineControl:
             origin=Origin(self.active_wcs, dict(self.origin), 0.0, False, None),
             overrides=dict(self.overrides),
             tools={tool.number: tool for tool in self.tools.tools},
+            aborted_change=self.aborted_change,
             parameters=self.parameters,
             ini=b"",
         )

@@ -251,6 +251,8 @@ class LinuxCncDouble:
         self.requested_tool: int | None = None
         self.tool_confirmed = False
         self.tools_taken: list[int] = []
+        self._named_at = float("inf")
+        """Erst dann nennt der Status das Werkzeug, das LinuxCNC genommen hat."""
 
         self._interp = self.INTERP_IDLE
         self._resumes_reading = self._reads_on = False
@@ -393,8 +395,10 @@ class LinuxCncDouble:
                 if all(joint.homed for joint in self.axes):
                     self.motion_mode = self.TRAJ_MODE_TELEOP
             self._travel(axis, elapsed)
+        if now >= self._named_at:
+            self.tool_in_spindle, self._named_at = self.tools_taken[-1], float("inf")
         if self._mdi_moving and self.requested_tool is not None and self.tool_confirmed:
-            self._take_tool()
+            self._take_tool(now)
         stands = all(axis.travel is None for axis in self.axes)
         if self._mdi_moving and stands and self.requested_tool is None:
             self._mdi_moving, self._interp = False, self.INTERP_IDLE
@@ -447,7 +451,7 @@ class LinuxCncDouble:
                     return
                 if not self.tool_confirmed:
                     return
-                self._take_tool()
+                self._take_tool(now)
             elif isinstance(block, Move | Dwell) and not self._finish(block, now):
                 return
             self._blocks.pop(0)
@@ -473,11 +477,11 @@ class LinuxCncDouble:
         self._resumes_reading = False
         self._interp, self.task_paused = self.INTERP_PAUSED, 1
 
-    def _take_tool(self) -> None:
+    def _take_tool(self, now: float) -> None:
         """Nimm die Bestätigung. Ihren Speicher löscht der Echtzeitteil im selben Augenblick."""
         assert self.requested_tool is not None
         self.tools_taken.append(self.requested_tool)
-        self.tool_in_spindle = self.requested_tool
+        self._named_at = now + 0.1
         self.requested_tool, self.tool_confirmed = None, False
 
     def _finish(self, block: Move | Dwell, now: float) -> bool:

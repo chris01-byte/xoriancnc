@@ -35,7 +35,6 @@ export function HoldButton({ children, disabled = false, onHeld }: HoldButtonPro
 
   const press = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
-    letGo.current();
     // SAFETY: Browsers report a finger on a disabled button as well. And with something else on the
     // screen already, nobody knows what this finger means.
     if (disabled) setHint('early');
@@ -134,11 +133,10 @@ function follow(
     if ((event.buttons & primaryButton) === 0 || !isOnButton()) end();
   });
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
-    listen(name, (event) => {
-      if (event.pointerId === pointerId) end();
-    });
+    listen(name, end);
   }
-  // SAFETY: A forearm touches the screen at more than one place.
+  // SAFETY: A forearm touches the screen at more than one place. And if the browser swallowed the
+  // release, the next press begins anew.
   listen('pointerdown', () => {
     end();
     onOther();

@@ -234,6 +234,7 @@ class Recorder:
         self._lowest_lines: list[int | None] = [None, None, None]
         self._highest_lines: list[int | None] = [None, None, None]
         self._used: dict[int, UsedTool] = {}
+        self._first_tool: int | None = None
         self._tool_changes = 0
         self._without_length: dict[int, UsedTool] = {}
         self._wrong_lengths: dict[int, WrongLength] = {}
@@ -275,6 +276,7 @@ class Recorder:
         return Summary(
             extents=(extents[0], extents[1], extents[2]),
             tools=tuple(self._used.values()),
+            first_tool=self._first_tool,
             tool_changes=self._tool_changes,
             missing_tools=tuple(missing_tools),
             without_length=tuple(self._without_length.values()),
@@ -331,9 +333,14 @@ class Recorder:
     @_remembering
     def next_line(self, state: Any) -> None:
         """Eine neue Zeile beginnt. ``state`` nennt die modalen G-Codes nach der vorigen."""
-        self._clears_for_change = state.sequence_number < 0
+        was_clearing, self._clears_for_change = self._clears_for_change, state.sequence_number < 0
         if self._clears_for_change:
             return  # Ohne eigene Zeile fährt nur Z vor einem Werkzeugwechsel nach oben.
+        if was_clearing:
+            # Derselbe Satz geht weiter. Das Modul hat sich die Lage von oben gemerkt, in der
+            # Einheit von vorher. Vergleichen lässt sich erst, wenn der Satz zu Ende ist.
+            self._tell()
+            return
         self._end_line(state)
         self._state = state
         self._sequence = int(state.sequence_number)
@@ -569,6 +576,11 @@ class Recorder:
             if self._earlier_values_unknown:
                 self._view.forget_earlier_values()
             return
+        if self._clears_for_change and math.dist(end[:2], self._tip[:2]) > _SAME_PLACE_MM:
+            # SAFETY: After a G40 without a move LinuxCNC takes the programmed point for the place
+            # where the machine stands. On the way up it would go there, as a rapid through the
+            # finished contour (B-105).
+            self._refuse("slanting_retract")
         self._straight("rapid", end)
 
     @_remembering
@@ -745,6 +757,8 @@ class Recorder:
         """Merke dir, mit welchem Werkzeug und welcher Länge das Programm ab hier fährt."""
         tool, offset = self._tools[0], self._tool_offset[2]
         used = UsedTool(max(0, tool.number), self.line)
+        if self._first_tool is None:
+            self._first_tool = used.number
         if used.number > 0:
             self._used.setdefault(used.number, used)
         if self._compensated and offset == 0:

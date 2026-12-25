@@ -17,6 +17,7 @@ from itertools import pairwise
 from pathlib import Path
 
 INTERVAL_SECONDS = 0.004
+_ONE_MOMENT_SECONDS = 0.002
 _MOVED_MM = 2e-4
 _STANDS_FOR_SECONDS = 0.1
 
@@ -51,9 +52,10 @@ class Sample:
     def x(self) -> float:
         return self.pins[POSITIONS[0]]
 
-    def moved_since(self, earlier: Sample) -> bool:
-        """Melde, ob sich zwischen zwei Augenblicken irgendeine Achse bewegt hat."""
-        return any(abs(self.pins[pin] - earlier.pins[pin]) > _MOVED_MM for pin in POSITIONS)
+    def moved_since(self, earlier: Sample) -> dict[str, float]:
+        """Nenne jede Achse, die sich zwischen zwei Augenblicken bewegt hat, mit ihrem Weg."""
+        ways = {pin: self.pins[pin] - earlier.pins[pin] for pin in POSITIONS}
+        return {pin: way for pin, way in ways.items() if abs(way) > _MOVED_MM}
 
 
 @dataclass(frozen=True)
@@ -160,6 +162,10 @@ def main() -> int:
             values = [time.monotonic(), *(float(hal.get_value(pin)) for pin in _PINS)]
         except (RuntimeError, KeyboardInterrupt):
             return 0
+        if time.monotonic() - values[0] > _ONE_MOMENT_SECONDS:
+            # Mittendrin war ein anderer Prozess an der Reihe. Die ersten Pins sind dann älter als
+            # die letzten: Z schien noch zu fahren, als LinuxCNC das Werkzeug schon verlangte.
+            continue
         print(json.dumps(values), flush=True)
         time.sleep(INTERVAL_SECONDS)
 

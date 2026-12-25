@@ -86,6 +86,7 @@ bis zu 1,9 s und 90 mm weiter. Für `jog.start` und `jog.renew` darf die Anzeige
 alt sein, und die Frist zählt höchstens ab 0,2 s nach ihr. Damit bremst die Achse spätestens
 0,7 s nach dem Loslassen. Der Preis: Ab etwa 0,25 s Verzögerung je Richtung geht nur noch
 schrittweises Joggen. An einer guten Leitung war die Anzeige im Versuch höchstens 0,16 s alt.
+Dieselben 0,5 s gelten für die Bestätigung eines Werkzeugwechsels (ADR-0027).
 
 **Alter ohne gemeinsame Uhr.** Die Uhren von Gerät und Service stimmen nicht überein und laufen
 nicht gleich schnell. Die Oberfläche fragt den Service deshalb jede Sekunde nach seiner Zeit
@@ -153,6 +154,10 @@ SAFETY: 0,7 s genügen dem, der selbst etwas geschlossen hat. Verschwindet etwas
 2 s, denn eine Hand kann noch dorthin unterwegs sein. Im Versuch blitzte die Tafel nur 0,3 s auf,
 der Finger zu ihrem „Stopp" kam eine Sekunde später und startete einen Jog. Ebenso lange wartet
 die Bestätigung eines Werkzeugwechsels, denn auch dieser Dialog kommt von selbst.
+
+SAFETY: Lag dort eben noch „Stopp", hält ein Druck auf dieselbe Stelle weiter an, solange die Seite
+geschützt ist. Wer einen Wechsel bestätigt und im selben Augenblick den Fehler sieht, drückt auf
+„Programm stoppen" im Dialog. Der ist dann schon weg, und der Druck ging ins Leere (B-106).
 
 SAFETY: Wer langsamer drückt, etwa einmal je Sekunde, käme damit noch durch. Nach „Stopp" auf
 einer Tafel, in einem Dialog oder im Hinweis erscheint deshalb eine Tafel mit einem eigenen

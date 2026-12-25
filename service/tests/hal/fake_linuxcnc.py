@@ -168,6 +168,7 @@ def status(activity: str) -> dict[str, object]:
                 "travelled_mm": 0.0,
             },
             "tool_change": None,
+            "aborted_change": None,
             "active_gcodes": [],
             "active_mcodes": [],
             "feed_rate_set": 0.0,

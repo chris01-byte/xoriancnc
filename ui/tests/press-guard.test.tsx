@@ -12,7 +12,7 @@ import { StopNoticeBar } from '../src/components/stop-notice';
 import { ToolChangeDialog } from '../src/components/tool-change-dialog';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
-import { pressGuard, useSettled } from '../src/state/press-guard';
+import { pressGuard, useReadable, useSettled, whenStopIsGone } from '../src/state/press-guard';
 import type { StopNotice } from '../src/state/stop-courier';
 import { acceptedResponse, baseStatus, pendingToolChange } from './fixtures';
 import { pointer } from './pointer';
@@ -307,7 +307,45 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
   });
 });
 
+describe('Drücken, wo eben noch „Stopp“ lag', () => {
+  it('SAFETY: hält an, aber nur so lange, wie die Seite geschützt ist', async () => {
+    const stop = vi.fn();
+    const forget = whenStopIsGone(stop);
+    layOut();
+    render(<ConnectionLost measuredAt={null} onStop={vi.fn()} />).unmount();
+    tap(inside);
+    expect(stop).toHaveBeenCalledTimes(1);
+    await pass(2000);
+    expect(isGuarded()).toBe(false);
+
+    // Was danach an derselben Stelle lag, hatte keinen „Stopp“.
+    render(
+      <ConfirmDialog confirmLabel="Ja" onCancel={vi.fn()} onConfirm={vi.fn()} text="?" title="?" />,
+    ).unmount();
+    tap(inside);
+    expect(isGuarded()).toBe(true);
+    expect(stop).toHaveBeenCalledTimes(1);
+    forget();
+  });
+});
+
 describe('Bestätigen, was eben erst erschienen ist', () => {
+  it('SAFETY: etwas Neues gilt schon im ersten Bild als ungelesen', async () => {
+    const seen: boolean[] = [];
+    const { rerender } = renderHook(({ key }) => seen.push(useReadable(key)), {
+      initialProps: { key: 'a' },
+    });
+    await pass(2000);
+    expect(seen.at(-1)).toBe(true);
+
+    seen.length = 0;
+    rerender({ key: 'b' });
+    await pass(1900);
+    expect(seen).not.toContain(true);
+    await pass(100);
+    expect(seen.at(-1)).toBe(true);
+  });
+
   it('SAFETY: was kurz weg war, ist wieder neu', async () => {
     const hook = renderHook(({ shown }) => useSettled(shown), {
       initialProps: { shown: 'eins' as string | null },

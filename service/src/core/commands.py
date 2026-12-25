@@ -407,8 +407,6 @@ class MachineCommandService:
             return events
         if name == "deadman_stop":
             return [new_event(name, severity, message)]
-        if name == "tool_change_aborted":
-            self.programs.tool_change_aborted(**cast(Mapping[str, int], event["data"]))
         sender: Sender = "linuxcnc" if name == "linuxcnc_message" else "service"
         return [new_event("message", severity, message, sender=sender)]
 

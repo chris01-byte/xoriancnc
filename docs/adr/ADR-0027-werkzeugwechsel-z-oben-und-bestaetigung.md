@@ -25,11 +25,16 @@ Simulator nachgemessen:
 Beide Generatoren setzen `TOOL_CHANGE_QUILL_UP = 1`. Bei jedem `M6`, im Programm, in einer
 MDI-Zeile und bei `T0`, schaltet LinuxCNC die Spindel aus, fährt Z im Eilgang auf Maschinennull und
 verlangt erst dann das Werkzeug. X und Y bleiben stehen. Z bleibt danach oben, bis das Programm es
-bewegt.
+bewegt. Kühlmittel läuft weiter, bis das Programm es ausschaltet.
 
 SAFETY: LinuxCNC fährt auf null, nicht an die obere Grenze. Reichte Z von 0 bis 120, führe es bei
 jedem Wechsel in den Tisch, ebenso bei `G53 G0 Z0`, das fast jedes CAM-Programm enthält. Ein Profil
 gilt deshalb nur, wenn die Null der Z-Achse oben liegt (`axes.z.travel_max_mm = 0`).
+
+SAFETY: Nach einem `G40` ohne Weg hält LinuxCNC den Punkt aus dem Programm für die Lage der
+Maschine, nicht den um den Fräserradius versetzten. Dorthin führe es auf dem Weg nach oben: im
+Eilgang schräg in die fertige Kontur, bei 20 mm Durchmesser um 10 mm (gemessen, B-105). Die
+Startprüfung sperrt solche Programme.
 
 Vorschau und Startprüfung lesen dieselbe INI und zeigen diese Fahrt mit. Steckt das verlangte
 Werkzeug schon in der Spindel, fährt Z trotzdem hoch, aber niemand muss etwas bestätigen.
@@ -37,7 +42,8 @@ Werkzeug schon in der Spindel, fährt Z trotzdem hoch, aber niemand muss etwas b
 LinuxCNC gibt dieser Fahrt keine Zeilennummer. Es liest aber erst weiter, wenn gewechselt ist. Bis
 dahin ist die zuletzt gelesene Zeile die richtige, für die Anzeige wie für den Fortschritt. In der
 Vorschau gehört die Fahrt zur Zeile des Wechsels. Das Werkzeug, das dabei nur herausgenommen wird,
-zählt nicht zu den benutzten.
+zählt nicht zu den benutzten. Nach dem Wechsel bleibt dessen Zeile stehen, bis wieder etwas fährt:
+LinuxCNC nennt bis dahin noch die Bewegung davor.
 
 ### Bestätigt wird die Nummer
 
@@ -45,6 +51,10 @@ zählt nicht zu den benutzten.
 Werkzeug. Die Kennung schützt vor einer verspäteten Bestätigung, die Nummer vor dem falschen
 Werkzeug. Stimmt sie nicht, lautet die Antwort `wrong_tool`. Der Maschinenprozess vergleicht beides
 noch einmal mit dem, worauf LinuxCNC in diesem Augenblick wartet.
+
+SAFETY: Eine Bestätigung gilt nur 0,5 s lang, wie die Erneuerung eines Jogs (ADR-0034). Wer
+bestätigt hat und nichts geschehen sieht, greift noch einmal hinein. Dann darf sie nicht mehr
+ankommen.
 
 ### Der Service sagt, ob die Spindel steht
 
@@ -60,8 +70,13 @@ hoch und aus.
 ### Bestätigen heißt: eine Sekunde halten
 
 SAFETY: Nach dem Bestätigen laufen Spindel und Achsen sofort an. Ein Antippen, ein Doppelklick oder
-eine Taste lösen es nicht aus. Rutscht der Finger vom Knopf, beginnt es von vorn, und liegt schon
-etwas anderes auf dem Bildschirm, beginnt es gar nicht. Hängt die Seite, zählt diese Zeit nicht mit.
+eine Taste lösen es nicht aus. Rutscht der Finger vom Knopf, beginnt es von vorn. Berührt noch etwas
+anderes den Bildschirm, davor oder währenddessen, zählt es nicht: Ein Unterarm hielt den Knopf im
+Versuch länger als 1 s. Hängt die Seite, zählt diese Zeit nicht mit. Der Knopf sagt jedes Mal, woran
+es lag.
+
+Danach steht statt des Knopfes „Bestätigt. Hände weg!", bis die Maschine weiterfährt. Lehnt der
+Service ab, steht der Grund im Dialog und nicht in der Liste dahinter.
 
 Vorgewählt ist kein Knopf. Das Konzept sah „Programm stoppen" vor. Seit ADR-0034 geht der Fokus nur
 von „Stopp" zu „Stopp" mit, denn eine Leertaste zum Rollen brach sonst das Programm ab.
@@ -70,13 +85,17 @@ von „Stopp" zu „Stopp" mit, denn eine Leertaste zum Rollen brach sonst das P
 
 SAFETY: Endet ein Wechsel mit Stopp, Not-Aus oder Ausschalten, rechnet LinuxCNC mit dem vorigen
 Werkzeug weiter. Der Bediener hatte vielleicht schon das neue eingesetzt. Verlangt das nächste
-Programm zuerst das vorige, fragt LinuxCNC nicht danach, denn es glaubt, es stecke schon.
+Programm zuerst das vorige, fragt LinuxCNC nicht danach, denn es glaubt, es stecke schon. Hielt es
+die Spindel für leer, wie nach jedem Start der Steuerung, fährt ein Programm ohne `M6` einfach los.
 
-Der Maschinenprozess vergleicht deshalb nach jeder Anforderung, ob LinuxCNC das verlangte Werkzeug
-hat, und meldet sonst `tool_change_aborted`. Der Bediener sieht eine Warnung. Beginnt das nächste
-Programm mit dem vorigen Werkzeug, muss er in der Startprüfung bestätigen, dass es noch steckt. Die
-Frage bleibt, bis er das getan hat oder LinuxCNC mit einem anderen rechnet, weil er es mit `M61`
-genannt oder gewechselt hat.
+Der Maschinenprozess hält deshalb fest, dass das Werkzeug zweifelhaft ist (`aborted_change`). Das
+steht vom ersten Takt an im Status, zusammen mit dem Ende der Anforderung. Als eigene Meldung kam es
+0,3 s später, und ein schnelles Gerät hatte bis dahin schon geprüft und gestartet. Der Bediener
+sieht außerdem eine Warnung.
+
+Fährt das nächste Programm mit dem zweifelhaften Werkzeug los, muss er in der Startprüfung
+bestätigen, was steckt. Die Frage bleibt, bis er das getan hat oder LinuxCNC mit einem anderen
+rechnet, weil er es mit `M61` genannt oder gewechselt hat.
 
 ## Konsequenzen
 
@@ -85,7 +104,10 @@ genannt oder gewechselt hat.
 - Ein Programm, das nach `M6` ohne neue Z-Angabe weiterfährt, fährt oben. Die Vorschau zeigt das.
 - Steht ein T-Nutenfräser beim Wechsel noch im Hinterschnitt, reißt ihn die Fahrt nach oben hinein.
   Bisher blieb er stehen. Jedes übliche CAM fährt vor `M6` heraus.
-- Wer nur Tastatur und keine Maus hat, kann einen Wechsel nicht bestätigen, nur stoppen.
+- Wer nur Tastatur und keine Maus hat, kann einen Wechsel nicht bestätigen, nur stoppen. Dasselbe
+  gilt hinter einer Leitung mit mehr als etwa 0,25 s Verzögerung je Richtung.
+- Zwischen `G40` und `M6` muss ein Programm in X oder Y fahren, am besten im Satz mit `G40`. Fährt
+  es dort nur in Z, geht auch das schräg. Das zeigt die Vorschau, gesperrt ist es nicht.
 - Werkzeugwechsel zählen weiter nicht zur Restzeit. Der Startdialog nennt ihre Zahl.
 - Der pneumatische Wechsler (später) benutzt dieselben Pins. Dann bestätigt ein Ablauf im
   Maschinenprozess statt des Bedieners.

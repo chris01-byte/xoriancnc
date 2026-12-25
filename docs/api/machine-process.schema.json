@@ -183,9 +183,13 @@
         "checked_range": {
           "description": "Bereich der Achsen laut Startprüfung, in Maschinenkoordinaten. Verlässt eine Achse ihn, endet das Programm als failed. null, wenn die Prüfung ihn nicht sicher kennt, etwa beim Antasten.",
           "anyOf": [{ "$ref": "#/$defs/checked_range" }, { "type": "null" }]
+        },
+        "tool_confirmed": {
+          "type": "boolean",
+          "description": "Der Bediener hat nach einem abgebrochenen Wechsel bestätigt, was in der Spindel steckt. aborted_change ist danach null."
         }
       },
-      "required": ["revision", "checked_range"],
+      "required": ["revision", "checked_range", "tool_confirmed"],
       "additionalProperties": false
     },
     "checked_range": {
@@ -382,6 +386,10 @@
           "description": "Offene Anforderung, solange activity tool_change ist, sonst null.",
           "anyOf": [{ "$ref": "#/$defs/tool_change" }, { "type": "null" }]
         },
+        "aborted_change": {
+          "description": "LinuxCNC verlangt das Werkzeug wanted nicht mehr, rechnet aber weiter mit in_spindle. Was wirklich steckt, ist offen, bis LinuxCNC ein anderes Werkzeug führt oder program.start es mit tool_confirmed bestätigt. Auch nach einem gelungenen Wechsel steht es hier einen Augenblick, bis LinuxCNC das neue Werkzeug führt.",
+          "anyOf": [{ "$ref": "#/$defs/aborted_change" }, { "type": "null" }]
+        },
         "active_gcodes": { "type": "array", "items": { "type": "string" } },
         "active_mcodes": { "type": "array", "items": { "type": "string" } },
         "feed_rate_set": { "type": "number", "minimum": 0 }
@@ -389,8 +397,8 @@
       "required": [
         "machine_state", "mode", "homed", "position", "commanded_position", "active_wcs", "origin",
         "tool_offset", "offsets", "revision",
-        "tool", "overrides", "spindle", "program", "tool_change", "active_gcodes", "active_mcodes",
-        "feed_rate_set"
+        "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "active_gcodes",
+        "active_mcodes", "feed_rate_set"
       ],
       "additionalProperties": false
     },
@@ -423,11 +431,11 @@
             "control_failed", "sequence_failed", "release_lost", "deadman_stop", "program_ended",
             "tool_change_aborted", "linuxcnc_message", "notes_omitted"
           ],
-          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, oder eine Stufe der Stopp-Leiter hat nicht gewirkt; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; tool_change_aborted = LinuxCNC hat das verlangte Werkzeug nicht bekommen und rechnet weiter mit dem vorigen, data nennt beide; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
+          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, oder eine Stufe der Stopp-Leiter hat nicht gewirkt; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; tool_change_aborted = LinuxCNC hat das verlangte Werkzeug nicht bekommen und rechnet weiter mit dem vorigen, siehe aborted_change im Status; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
         },
         "severity": { "enum": ["info", "warning", "error"] },
         "message": { "type": "string", "minLength": 1 },
-        "data": { "type": "object", "description": "Nur bei program_ended und tool_change_aborted." }
+        "data": { "type": "object", "description": "Nur bei program_ended." }
       },
       "required": ["v", "type", "name", "severity", "message"],
       "additionalProperties": false,
@@ -438,17 +446,10 @@
             "properties": { "data": { "$ref": "#/$defs/program_ended" } },
             "required": ["data"]
           }
-        },
-        {
-          "if": { "properties": { "name": { "const": "tool_change_aborted" } } },
-          "then": {
-            "properties": { "data": { "$ref": "#/$defs/tool_change_aborted" } },
-            "required": ["data"]
-          }
         }
       ]
     },
-    "tool_change_aborted": {
+    "aborted_change": {
       "type": "object",
       "properties": {
         "wanted": { "type": "integer", "minimum": 0, "maximum": 9999, "description": "Dieses Werkzeug hat LinuxCNC verlangt." },

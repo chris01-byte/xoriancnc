@@ -110,9 +110,9 @@ viel Zeit vergangen wie auf dem Gerät. Ein Status ist also höchstens `(now −
 asked)` alt. Eine träge Leitung macht diese Grenze größer, nie kleiner.
 
 SAFETY: Ist `seen_at` älter als 2 s, lehnt der Service jedes Kommando ab, das nicht anhält
-(`not_executed`), `jog.start`, `jog.renew` und `tool_change.confirm` schon ab 0,5 s. `machine.disable`,
-`program.stop`, `jog.stop` und `probe.abort` kommen nie zu spät und scheitern an keinem Feld,
-das sie nicht brauchen.
+(`not_executed`), `jog.start`, `jog.renew` und `tool_change.confirm` schon ab 0,5 s.
+`machine.disable`, `program.stop`, `jog.stop` und `probe.abort` kommen nie zu spät und
+scheitern an keinem Feld, das sie nicht brauchen.
 
 Hinter einer trägen Leitung kämen die Erneuerungen eines gehaltenen Jogs noch an, wenn der
 Knopf längst losgelassen ist, denn der Stopp ist genauso spät. Die Frist von 0,5 s zählt für
@@ -186,11 +186,11 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `travel_exceeded` | `block` | Die Bahn verlässt den Verfahrweg einer Achse |
 | `tool_missing` | `block` | Ein Werkzeug steht nicht in der Werkzeugtabelle, auch das schon eingesetzte |
 | `unsafe_code` | `block` | Das Programm schreibt Dateien oder führt Befehle des Rechners aus |
-| `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur |
+| `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, `M6` nach einem `G40` ohne Weg, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur |
 | `tool_length_zero` | `confirm` | Ein benutztes Werkzeug hat die Länge 0, oder das Programm schaltet die Längenkorrektur bei leerer Spindel ein |
 | `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen: Nach dem Wechsel fehlt ein `G43`, oder das `H` ist falsch |
 | `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
-| `tool_change_aborted` | `confirm` | Der letzte Werkzeugwechsel wurde abgebrochen, und das Programm beginnt mit dem Werkzeug, das LinuxCNC noch in der Spindel vermutet. Danach fragt es nicht |
+| `tool_change_aborted` | `confirm` | Der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren. Danach fragt es nicht |
 | `wcs_changed` | `confirm` | Es gilt ein anderes Nullpunktsystem als zuletzt |
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |

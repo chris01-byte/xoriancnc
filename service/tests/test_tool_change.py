@@ -35,7 +35,7 @@ TOOLS = [
     }
     for number in (1, 2, 3)
 ]
-X, _, Z = POSITIONS
+X, Y, Z = POSITIONS
 _ON_TOP_MM = 0.01
 
 
@@ -152,10 +152,47 @@ def test_z_is_on_top_before_anyone_reaches_in(
     (request,) = _requests(observer, begin)
     assert request.pins[Z] == pytest.approx(0.0, abs=_ON_TOP_MM)
     way = [sample for sample in observer.samples() if begin <= sample.time <= request.time]
-    assert max(abs(sample.pins[X] - 40.0) for sample in way) < _ON_TOP_MM
+    for pin, place in ((X, 40.0), (Y, 30.0)):
+        assert max(abs(sample.pins[pin] - place) for sample in way) < _ON_TOP_MM
     workplace.accept("tool_change.confirm", event_id=change["event_id"], tool=2)
     workplace.rig.until("idle")
     assert observer.samples()[-1].pins[Z] == pytest.approx(0.0, abs=_ON_TOP_MM)
+
+
+_OUT_OF_THE_CONTOUR = """G21 G90
+G0 X100 Y100 Z-60
+G41 D3
+G1 X120 Y110 F3000
+G1 X160
+G40
+{}T1 M6
+G0 X200
+M2
+"""
+
+
+def test_z_never_leaves_the_contour_at_a_slant(workplace: Workplace, observer: Observer) -> None:
+    """# SAFETY: Nach einem ``G40`` ohne Weg hält LinuxCNC den Punkt des Programms für die Lage der
+    Maschine. Dorthin fuhr es auf dem Weg nach oben, im Eilgang in die fertige Kontur (B-105)."""
+    workplace.load(_OUT_OF_THE_CONTOUR.format(""))
+    check = workplace.check()
+    assert [(found["code"], found["line"]) for found in check["findings"]] == [
+        ("unsupported_code", 7)
+    ]
+    assert workplace.start(check)["reason"] == "start_blocked"
+
+    begin = _start(workplace, _OUT_OF_THE_CONTOUR.format("G1 Y115\n"))
+    _confirm(workplace)
+    assert workplace.finish() == "finished"
+    (request,) = _requests(observer, begin)
+    way = [
+        sample
+        for sample in _since(observer, begin)
+        if sample.time <= request.time and sample.pins[X] > 159.9
+    ]
+    rising = [sample for sample in way if -59.9 < sample.pins[Z] < -0.1]
+    assert len(rising) > 10
+    assert max(abs(sample.pins[Y] - 115.0) for sample in rising) < _ON_TOP_MM
 
 
 _FROM_THE_POCKET = """G21 G90
@@ -203,12 +240,39 @@ def test_line_and_progress_stay_known(workplace: Workplace, observer: Observer) 
     seen += [
         program for _, program in workplace.watch(lambda _now: workplace.rig.activity == "idle")
     ]
-    progress = [program["progress"] for program in seen if program["state"] == "active"]
-    known = progress[next(i for i, value in enumerate(progress) if value is not None) :]
-    assert None not in known
-    assert known == sorted(known)
-    lines = [program["line"] for program in seen if program["line"] is not None]
-    assert lines == sorted(lines)
+    _assert_only_forward(seen)
+
+
+def test_the_line_does_not_jump_back_after_the_change(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """Steht Z schon oben, fährt vor dem Wechsel nichts. LinuxCNC nannte danach wieder die Zeile
+    davor, solange die Spindel hochlief. Im Einzelsatz bis zum nächsten Druck auf „Weiter“."""
+    text = "G21 G90\nG1 X20 Z-10 F3000\nG53 G0 Z0\nT1 M6\nM3 S2000\nG4 P0.5\nG0 X60\nM2\n"
+    _start(workplace, text)
+    _wait_for_the_change(workplace)
+    waiting = workplace.program
+    _confirm(workplace)
+    seen = [
+        program for _, program in workplace.watch(lambda _now: workplace.rig.activity == "idle")
+    ]
+    _assert_only_forward([waiting, *seen])
+
+    workplace.accept("mdi.execute", line="M61 Q0")
+    workplace.rig.until("idle")
+    workplace.accept("program.set_single_block", enabled=True)
+    try:
+        _start(workplace, text)
+        seen = []
+        while workplace.rig.activity != "idle":
+            seen.append(workplace.program)
+            if workplace.rig.activity == "tool_change":
+                _confirm(workplace)
+            elif workplace.rig.activity == "program_paused":
+                workplace.accept("program.resume")
+        _assert_only_forward(seen)
+    finally:
+        workplace.accept("program.set_single_block", enabled=False)
 
 
 # ---- Abbrechen -----------------------------------------------------------------------------------
@@ -250,33 +314,33 @@ def test_a_waiting_change_ends_for_good(
     assert workplace.program["state"] in {"aborted", "failed"}
 
 
+@pytest.mark.parametrize(
+    ("believed", "text"),
+    [
+        ("noch T1?", "G21 G90\nT1 M6\nG0 X20\nG0 X30\nT2 M6\nM2\n"),
+        ("noch leer?", "G21 G90\nG0 X20\nG0 X30\nT2 M6\nM2\n"),
+    ],
+)
 def test_after_an_aborted_change_the_next_start_asks_for_the_tool(
-    workplace: Workplace, observer: Observer
+    workplace: Workplace, believed: str, text: str
 ) -> None:
     """# SAFETY: Der Bediener hat T2 schon eingesetzt und stoppt erst dann. LinuxCNC rechnet weiter
-    mit T1 und fragt vor ``T1 M6`` nicht danach. T2 führe mit der Länge von T1."""
-    _start(workplace, "G21 G90\nT1 M6\nT2 M6\nM2\n")
-    assert _confirm(workplace) == 1
-    _wait_for_the_change(workplace)
+    mit dem, was vorher galt, und fragt nicht danach. T2 führe mit der falschen Länge (B-104)."""
+    _start(workplace, text)
+    if "T1" in text:
+        assert _confirm(workplace) == 1
+    assert _wait_for_the_change(workplace)["tool"]["tool"] == 2
     workplace.accept("program.stop")
 
-    messages: list[str] = []
-    workplace.load("G21 G90\nT1 M6\nG43 H1\nG0 X20\nM2\n")
-    workplace.rig.wait(
-        lambda: (
-            messages.extend(str(e["message"]) for e in workplace.service.drain_events())
-            or any("T2 wurde abgebrochen" in message for message in messages)
-        ),
-        "Meldung zum Abbruch",
-    )
+    # Gleich darauf, ohne auf die Meldung zu warten. So kam ein schnelles Gerät ohne Frage durch.
     check = workplace.check()
     assert codes(check) == ["tool_change_aborted"]
+    assert believed in check["findings"][0]["message"]
     assert workplace.start(check)["reason"] == "confirmation_required"
 
-    begin = time.monotonic()
     assert workplace.start(check, "tool_change_aborted")["status"] == "accepted"
+    assert _confirm(workplace) == 2  # Nach T1 fragt es nicht. Genau deshalb die Frage.
     assert workplace.finish() == "finished"
-    assert _requests(observer, begin) == []  # Genau deshalb die Frage.
     assert codes(workplace.check()) == []
 
 
@@ -294,6 +358,16 @@ def test_a_stop_on_the_way_up_asks_for_nothing(workplace: Workplace, observer: O
 
 
 # ---- Hilfen --------------------------------------------------------------------------------------
+
+
+def _assert_only_forward(seen: list[dict[str, Any]]) -> None:
+    """Zeile und Fortschritt eines Programms ohne Schleifen gehen nie zurück."""
+    progress = [program["progress"] for program in seen if program["state"] == "active"]
+    known = progress[next(i for i, value in enumerate(progress) if value is not None) :]
+    assert None not in known
+    assert known == sorted(known)
+    lines = [program["line"] for program in seen if program["line"] is not None]
+    assert lines == sorted(lines)
 
 
 def _start(workplace: Workplace, text: str) -> float:

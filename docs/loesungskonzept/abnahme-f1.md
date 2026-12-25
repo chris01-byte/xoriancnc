@@ -51,10 +51,13 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
       Dialog nennt jetzt vier Werkzeugwechsel. Starten.
 - [ ] Vor jedem Wechsel geht die Spindel aus und Z fährt nach oben. Erst dann erscheint der Dialog.
 - [ ] Er sagt zuerst „Die Spindel dreht noch", später „Die Spindel steht".
-- [ ] „T1 ist eingesetzt" nur antippen: Nichts geschieht. Eine Sekunde halten: Es geht weiter.
+- [ ] „T1 ist eingesetzt" nur antippen: Nichts geschieht. Auf einem Touchscreen mit zwei Fingern
+      halten: Auch dann nicht. Eine Sekunde mit einem Finger halten: Es geht weiter.
 - [ ] Beim zweiten Wechsel „Programm stoppen" drücken. Eine Warnung sagt, dass LinuxCNC weiter mit
       T1 rechnet. Der nächste Start fragt, ob T1 noch steckt.
 - [ ] Bestätigen, starten und das Programm mit allen vier Wechseln zu Ende fahren.
+- [ ] Noch einmal starten, einen Wechsel bestätigen und sofort dorthin drücken, wo „Programm stoppen"
+      lag: Alles steht, obwohl der Dialog schon weg ist.
 
 **Stopp in jeder Lage.** Jedes Mal: Alles steht, danach „Bereit", und nichts fährt von selbst weiter.
 

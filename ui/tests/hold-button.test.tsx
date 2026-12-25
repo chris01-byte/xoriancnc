@@ -116,6 +116,16 @@ describe('HoldButton', () => {
     expect(onHeld).toHaveBeenCalledTimes(1);
   });
 
+  it('kümmert sich nach dem Loslassen nicht mehr um andere Drücke', () => {
+    render(view());
+    press();
+    pass(300);
+    pointer('pointerUp', on, button());
+
+    pointer('pointerDown', beside);
+    expect(button()).toHaveTextContent('1 Sekunde halten');
+  });
+
   it('SAFETY: zählt neu, auch wenn der Browser das Loslassen dazwischen verschluckt', () => {
     render(view());
     press();

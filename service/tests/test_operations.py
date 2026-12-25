@@ -5,9 +5,10 @@ LinuxCNC ist hier nachgebildet. Dieselben Wege am echten LinuxCNC prüft ``test_
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from itertools import product
+from typing import cast
 
 import pytest
 
@@ -1687,22 +1688,54 @@ def test_stop_ends_the_wait_for_a_tool() -> None:
     )
 
 
-def test_after_an_aborted_change_somebody_has_to_say_which_tool_is_in() -> None:
-    """# SAFETY: LinuxCNC rechnet mit dem alten weiter und fragt auch später nicht danach. In der
-    Spindel kann schon das neue stecken."""
-    bench = _in_program([ToolChange(1, 5), ToolChange(2, 6), Move(3, 50.0)])
+def test_two_devices_that_confirm_at_once_both_get_their_answer() -> None:
+    bench = _in_program([ToolChange(1, 5), Move(2, 50.0)])
     bench.run_until("tool_change")
-    bench.request("tool_change.confirm", request=1, tool=5)
-    bench.run_until("tool_change")
-    bench.run_for(1.0)
-    assert bench.data("tool_change_aborted") == []
 
+    first = bench.send("tool_change.confirm", request=1, tool=5)
+    second = bench.send("tool_change.confirm", request=1, tool=5)
+
+    assert bench.answer(first)["status"] == "accepted"
+    assert bench.answer(second)["reason"] == "wrong_program_state"
+
+
+# ---- Abgebrochener Werkzeugwechsel ---------------------------------------------------------------
+
+
+def _doubts(bench: Bench) -> list[object]:
+    """Was jeder Status nach der letzten Anforderung über die Spindel sagt, ohne Wiederholung."""
+    seen: list[object] = []
+    for status in bench.sent("status"):
+        machine = cast(Mapping[str, object], status["machine"])
+        if machine["tool_change"] is not None:
+            seen.clear()
+        elif not seen or seen[-1] != machine["aborted_change"]:
+            seen.append(machine["aborted_change"])
+    return seen
+
+
+def _doubtful(in_spindle: int = 5) -> Bench:
+    """LinuxCNC wartete auf T6, dann kam ein Stopp. Vielleicht steckt es schon."""
+    bench = _in_program([ToolChange(1, 6), Move(2, 50.0)])
+    bench.machine.tool_in_spindle = in_spindle
+    bench.run_until("tool_change")
     bench.request("program.stop")
+    assert _doubts(bench) == [{"wanted": 6, "in_spindle": in_spindle}]
+    return bench
+
+
+@pytest.mark.parametrize(("in_spindle", "goes_on"), [(5, "mit T5"), (0, "mit einer leeren")])
+def test_after_an_aborted_change_nobody_knows_which_tool_is_in(
+    in_spindle: int, goes_on: str
+) -> None:
+    """# SAFETY: LinuxCNC rechnet mit dem alten weiter und fragt auch später nicht danach. Es gibt
+    keinen Augenblick, in dem die Maschine bereit ist und das noch nicht im Status steht."""
+    bench = _doubtful(in_spindle)
     bench.run_for(1.0)
 
-    assert bench.data("tool_change_aborted") == [{"wanted": 6, "in_spindle": 5}]
+    assert _doubts(bench) == [{"wanted": 6, "in_spindle": in_spindle}]
     (message,) = bench.events("tool_change_aborted")
-    assert "T6 wurde abgebrochen" in str(message) and "weiter mit T5" in str(message)
+    assert "T6 wurde abgebrochen" in str(message) and goes_on in str(message)
 
 
 @pytest.mark.parametrize("in_spindle", [0, 5])
@@ -1716,7 +1749,31 @@ def test_an_estop_right_after_the_confirmation_aborts_as_well(in_spindle: int) -
     bench.chain.estop_chain_closed = False
     bench.run_for(1.0)
 
-    assert bench.data("tool_change_aborted") == [{"wanted": 6, "in_spindle": in_spindle}]
+    assert _doubts(bench) == [{"wanted": 6, "in_spindle": in_spindle}]
+    assert len(bench.events("tool_change_aborted")) == 1
+
+
+def test_a_typed_change_can_be_aborted_as_well() -> None:
+    """Auch ohne ein geladenes Programm."""
+    bench = Bench().ready().homed()
+    bench.request("mdi.execute", line="T5 M6")
+    bench.run_until("tool_change")
+    bench.request("program.stop")
+    bench.run_for(1.0)
+
+    assert _doubts(bench) == [{"wanted": 5, "in_spindle": 0}]
+    assert len(bench.events("tool_change_aborted")) == 1
+
+
+def test_a_completed_change_worries_nobody() -> None:
+    """LinuxCNC nennt das neue Werkzeug erst etwas später."""
+    bench = _in_program([ToolChange(1, 5), Move(2, 50.0)])
+    bench.run_until("tool_change")
+    bench.request("tool_change.confirm", request=1, tool=5)
+    bench.run_until("idle")
+
+    assert _doubts(bench)[-1] is None
+    assert bench.events("tool_change_aborted") == []
 
 
 def test_emptying_an_empty_spindle_leaves_no_doubt() -> None:
@@ -1725,7 +1782,52 @@ def test_emptying_an_empty_spindle_leaves_no_doubt() -> None:
     bench.request("program.stop")
     bench.run_for(1.0)
 
-    assert bench.data("tool_change_aborted") == []
+    assert _doubts(bench) == [None]
+    assert bench.events("tool_change_aborted") == []
+
+
+def test_naming_the_tool_ends_the_doubt() -> None:
+    """``M61 Q6`` in MDI. Danach ist es das richtige, auch wenn T5 wieder an die Reihe kommt."""
+    bench = _doubtful()
+    bench.machine.tool_in_spindle = 6
+    bench.run_for(0.2)
+    bench.machine.tool_in_spindle = 5
+    bench.run_for(0.2)
+
+    assert _doubts(bench)[-1] is None
+
+
+@pytest.mark.parametrize(("ending", "doubt"), [("confirmed", False), ("stopped", True)])
+def test_only_an_emptied_spindle_is_surely_empty(ending: str, doubt: bool) -> None:
+    """LinuxCNC hielt sie die ganze Zeit für leer. An seiner Nummer ändert sich dabei nichts."""
+    bench = _doubtful(in_spindle=0)
+    bench.loaded([ToolChange(1, 0)])
+    bench.request("program.start")
+    bench.run_until("tool_change")
+    if ending == "confirmed":
+        assert bench.request("tool_change.confirm", request=2, tool=0)["status"] == "accepted"
+    else:
+        bench.request("program.stop")
+    bench.run_for(1.0)
+
+    assert (_doubts(bench)[-1] is not None) is doubt
+
+
+def test_the_doubt_ends_when_the_operator_has_looked() -> None:
+    """# SAFETY: Nur ein Start, vor dem jemand gefragt wurde, beantwortet die Frage."""
+    bench = _doubtful()
+    bench.loaded([Move(1, 20.0)])
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_until("idle")
+    assert _doubts(bench)[-1] == {"wanted": 6, "in_spindle": 5}
+
+    bench.machine.ignored = {"mode 2"}
+    assert bench.request("program.start", tool_confirmed=True)["status"] == "rejected"
+    assert _doubts(bench)[-1] == {"wanted": 6, "in_spindle": 5}
+
+    bench.machine.ignored = set()
+    assert bench.request("program.start", tool_confirmed=True)["status"] == "accepted"
+    assert _doubts(bench)[-1] is None
 
 
 def test_a_confirmation_never_stays_behind() -> None:

@@ -16,14 +16,12 @@ from core.preview.job import (
     PreviewError,
     Seconds,
     Summary,
-    ToolData,
     Unsupported,
     UnsupportedKind,
     UsedTool,
     WrongLength,
 )
 from core.program_check import (
-    AbortedChange,
     Finding,
     Origin,
     ProgramCheck,
@@ -31,6 +29,7 @@ from core.program_check import (
     seconds_of,
     tools_of,
 )
+from core.tool_data import AbortedChange, ToolData
 
 INSIDE = (Extent(0.0, 400.0), Extent(10.0, 20.0), Extent(-120.0, 0.0))
 """Verfahrweg im Simulatorprofil: X 0 bis 400, Y 0 bis 300, Z -120 bis 0."""
@@ -380,25 +379,28 @@ def test_what_no_preview_can_know_must_be_confirmed(
         (None, 5, False),
         (AbortedChange(7, 5), 5, True),
         (AbortedChange(0, 5), 5, True),
+        (AbortedChange(7, 0), 0, True),  # Nach jedem Start der Steuerung gilt sie als leer.
         (AbortedChange(7, 5), 7, False),  # Danach fragt LinuxCNC,
+        (AbortedChange(7, 0), 7, False),
         (AbortedChange(7, 5), None, False),  # und hier fährt gar nichts.
-        (AbortedChange(7, 0), 5, False),
+        (AbortedChange(7, 0), None, False),
     ],
 )
 def test_after_an_aborted_change_the_tool_in_the_spindle_must_be_confirmed(
     profile: MachineProfile, aborted: AbortedChange | None, first: int | None, found: bool
 ) -> None:
     """# SAFETY: Steckt schon T7, führe es mit der Länge von T5, 50 mm zu tief."""
-    tools = (UsedTool(first, 1), UsedTool(5, 9)) if first is not None else ()
-    findings = _find(
-        profile, Summary(INSIDE, tools=tools), {5: TOOLS[5], 7: TOOLS[5]}, aborted=aborted
-    )
+    tools = (UsedTool(5, 9), UsedTool(7, 12)) if first is not None else ()
+    summary = Summary(INSIDE, tools=tools, first_tool=first)
+    findings = _find(profile, summary, {5: TOOLS[5], 7: TOOLS[5]}, aborted=aborted)
 
     assert [finding.code for finding in findings] == (["tool_change_aborted"] if found else [])
     if aborted is not None and found:
         (finding,) = findings
-        assert "noch T5?" in finding.message and f"M61 Q{aborted.wanted}" in finding.message
-        assert ("schon T7" in finding.message) is (aborted.wanted == 7)
+        believed = "noch T5?" if aborted.in_spindle else "Spindel wirklich noch leer?"
+        assert believed in finding.message and f"M61 Q{aborted.wanted} " in finding.message
+        assert ("Steckt schon T7," in finding.message) is (aborted.wanted == 7)
+        assert ("Steckt nichts mehr," in finding.message) is (aborted.wanted == 0)
         assert finding.severity == "confirm"
 
 

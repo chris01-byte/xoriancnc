@@ -170,6 +170,27 @@ def test_the_operator_learns_how_often_the_program_waits(
     assert Summary.from_document(json.loads(summary.as_json())) == summary
 
 
+@pytest.mark.parametrize(
+    ("in_spindle", "text", "first"),
+    [
+        (9, "G0 X1\nT5 M6", 9),
+        (0, "G0 X1\nT5 M6", 0),
+        (9, "T5 M6\nG0 X1", 5),  # Vor dem Wechsel fährt nur Z nach oben.
+        (9, "G0 X5\nT5 M6\nG1 X1 F600", 5),  # Dort steht es schon.
+        (9, "T5 M6", None),
+    ],
+)
+def test_the_first_tool_that_moves_is_known(
+    tmp_path: Path, in_spindle: int, text: str, first: int | None
+) -> None:
+    """# SAFETY: Nach einem abgebrochenen Wechsel steckt es vielleicht gar nicht (B-104)."""
+    start = replace(START, tool=in_spindle, spindle=ToolData(in_spindle, 0.0, 3.0))
+    _, summary = _interpret(tmp_path, f"{text}\nM2\n", start=start)
+
+    assert summary.first_tool == first
+    assert Summary.from_document(json.loads(summary.as_json())) == summary
+
+
 def test_a_tool_that_is_only_taken_out_is_not_used(tmp_path: Path) -> None:
     """Der Bericht zählte es sonst zu den Werkzeugen des Programms und warnte vor seiner Länge."""
     start = replace(START, tool=9, spindle=ToolData(9, 0.0, 3.0))
@@ -503,6 +524,49 @@ def test_after_a_change_the_interpreter_knows_where_the_machine_stands(tmp_path:
     gcode = _module(tmp_path, "F600\nG1 X10\nG2 X30 I10 J0\nT5 M6\nM2\n")
 
     assert gcode.positions[-1] == pytest.approx((30.0, 6.0, 0.0))
+
+
+def _clear_for_a_change(recorder: Recorder, *place: float) -> None:
+    """So meldet LinuxCNC die Fahrt nach oben, mitten im Satz mit ``M6`` und ohne eigene Zeile."""
+    recorder.next_line(state_of(-1))
+    recorder.straight_traverse(*inches(*place), *(0.0,) * 6)
+
+
+@pytest.mark.parametrize(
+    ("place", "refused"),
+    [
+        ((10.0, 20.0, 0.0), False),
+        ((10.0005, 20.0, 0.0), False),
+        ((13.0, 20.0, 0.0), True),
+        ((10.0, 17.0, 0.0), True),
+    ],
+)
+def test_a_way_up_at_a_slant_is_refused(place: tuple[float, ...], refused: bool) -> None:
+    """# SAFETY: Nach einem ``G40`` ohne Weg führe es im Eilgang in die fertige Kontur (B-105)."""
+    recorder = make_recorder()
+    recorder.straight_traverse(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
+    begin_line(recorder, 5)
+    _clear_for_a_change(recorder, *place)
+
+    found = Unsupported("slanting_retract", 5) if refused else None
+    assert recorder.finish().unsupported == found
+
+
+def test_behind_the_way_up_the_same_line_goes_on() -> None:
+    """In einer Schleife aus einem einzigen Satz weiß der Interpreter dort noch nichts vom letzten
+    Wechsel. Verglichen fiel die ganze Vorschau aus, und das Programm lief ungeprüft."""
+    view = View()
+    recorder = make_recorder(view=view, text=ProgramText(b"G20 T5 M6 G0 Z-1"))
+    begin_line(recorder, 1)
+    recorder.change_tool(0)
+    view.position_error = (0.0, 0.0, 20.0)
+    _clear_for_a_change(recorder, 0.0, 0.0, 25.4)
+    recorder.next_line(state_of(1))
+    # Umgeschaltet wird erst nach dem Wechsel, und dann muss schon die neue Zahl dastehen.
+    assert view.told_position == pytest.approx((0.0, 0.0, 1.0))
+
+    with pytest.raises(PreviewError, match="nicht sicher, wo LinuxCNC"):
+        recorder.next_line(state_of(2))
 
 
 def test_the_module_learns_of_everything_it_does_not_notice() -> None:

@@ -40,7 +40,7 @@ from core.state_machine import (
     RejectionReason,
     check_command,
 )
-from core.tool_data import ToolData, ToolsInUse, tools_from
+from core.tool_data import AbortedChange, ToolData, ToolsInUse, tools_from
 from core.unsafe_code import first_unsafe_line
 
 # SAFETY: A command that waited while this process was stuck is no longer what the operator wants.
@@ -189,7 +189,7 @@ class Operations:
 
     def observe(self) -> None:
         """Nimm den frisch gelesenen Status auf. Kommt in jedem Takt zuerst."""
-        confirmed = self._tool_change.observe()
+        confirmed = self._tool_change.observe(readings.tool_in_spindle(self._driver.stat))
         for text in self._driver.observe(tool_change=self._tool_change.waiting):
             if self._notes.admit():
                 self._event("linuxcnc_message", "info", text)
@@ -207,10 +207,9 @@ class Operations:
             self._respond(command_id, None if taken else "not_executed")
             if not taken:
                 self._stop_by_itself("LinuxCNC nimmt die Bestätigung des Werkzeugs nicht an.")
-        in_spindle = readings.tool_in_spindle(self._driver.stat)
-        wanted = self._tool_change.aborted(in_spindle)
-        if wanted is not None:
-            self._report_aborted_change(wanted, in_spindle)
+        aborted = self._tool_change.new_abort()
+        if aborted is not None:
+            self._report_aborted_change(aborted)
         if not self._driver.powered:
             self._aligned = self._alignment_failed = False
             self._typed_modes = None
@@ -220,12 +219,13 @@ class Operations:
                 f"Der Jog der Achse {disobedient.upper()} endet nicht, alles wird abgebrochen."
             )
 
-    def _report_aborted_change(self, wanted: int, in_spindle: int) -> None:
+    def _report_aborted_change(self, aborted: AbortedChange) -> None:
         """Sage, womit LinuxCNC weiter rechnet.
 
         SAFETY: Whoever has already put in T2 and then stops has T2 in the spindle, but LinuxCNC
         goes on with the length of T1. It never asks for T1 again.
         """
+        wanted, in_spindle = aborted.wanted, aborted.in_spindle
         change = f"Der Wechsel auf T{wanted}" if wanted else "Das Leeren der Spindel"
         goes_on = f"T{in_spindle}" if in_spindle else "einer leeren Spindel"
         self._event(
@@ -233,7 +233,6 @@ class Operations:
             "warning",
             f"{change} wurde abgebrochen. LinuxCNC rechnet weiter mit {goes_on}. Steckt etwas "
             f"anderes, in MDI nennen, zum Beispiel M61 Q{wanted}.",
-            {"wanted": wanted, "in_spindle": in_spindle},
         )
 
     def _watch_range(self) -> None:
@@ -342,6 +341,7 @@ class Operations:
     def document(self) -> dict[str, object]:
         """Liefere den Teil des Status, den LinuxCNC und dieses Modul kennen."""
         program, run, offsets = self._program, self._run, self._offsets
+        aborted = self._tool_change.aborted
         return {
             **readings.machine_document(self._driver.linuxcnc, self._driver.stat, offsets),
             "offsets": offsets.as_document(),
@@ -356,6 +356,7 @@ class Operations:
                 "travelled_mm": (run or program).travelled_mm if program is not None else 0.0,
             },
             "tool_change": self._tool_change.document(),
+            "aborted_change": aborted.as_document() if aborted is not None else None,
         }
 
     @property
@@ -455,7 +456,7 @@ class Operations:
             case "program.load":
                 return self._load(params["name"], params["path"])
             case "program.start":
-                return self._start_program(params["checked_range"])
+                return self._start_program(params["checked_range"], params["tool_confirmed"])
             case "program.pause":
                 return self._pause_program()
             case "program.resume":
@@ -699,7 +700,9 @@ class Operations:
         )
         self._program = _Program(name, path)
 
-    def _start_program(self, checked_range: Mapping[str, Any] | None) -> Steps:
+    def _start_program(
+        self, checked_range: Mapping[str, Any] | None, tool_confirmed: bool
+    ) -> Steps:
         driver, program = self._driver, self._program
         if program is None:
             raise OperationError("Es ist kein Programm geladen.", "program_not_loaded")
@@ -745,6 +748,8 @@ class Operations:
             self._run, self._to_restore = None, checked
             program.state, program.line = before
             driver.raise_on_error()
+        if tool_confirmed:
+            self._tool_change.settle()
 
     def _pause_program(self) -> Steps:
         self._driver.run_program(self._driver.linuxcnc.AUTO_PAUSE)

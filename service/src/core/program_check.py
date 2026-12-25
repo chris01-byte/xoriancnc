@@ -16,7 +16,7 @@ from config.profile import AxisProfile
 from core.configuration import LIMIT_MARGIN_MM
 from core.preview.job import Extent, ParameterUse, PreviewError, Seconds, Summary, UsedTool
 from core.state_machine import AXES, AxisName
-from core.tool_data import ToolData
+from core.tool_data import AbortedChange, ToolData
 
 FindingCode = Literal[
     "travel_exceeded",
@@ -102,6 +102,11 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
         "Das Programm endet mit % und eingeschalteter Radiuskorrektur (G41, G42). LinuxCNC lässt "
         "dann die letzten Bewegungen aus. Bitte G40 und M30 davor schreiben."
     ),
+    "slanting_retract": (
+        "Vor diesem M6 führe Z schräg nach oben, in die fertige Kontur hinein. Nach G40 (Ende der "
+        "Radiuskorrektur) fehlt ein Weg. Bitte G40 in den Satz schreiben, der in X und Y vom Teil "
+        "wegführt."
+    ),
     "spline": (
         "Splines (G5, G5.1, G5.2) fährt LinuxCNC anders als programmiert oder lässt sie aus. Bitte "
         "als Bögen oder kurze Geraden ausgeben lassen."
@@ -172,15 +177,6 @@ class Origin:
             "g92_active": self.g92_active,
             "changed_at": None if self.changed_at is None else timestamp(self.changed_at),
         }
-
-
-@dataclass(frozen=True)
-class AbortedChange:
-    """Ein abgebrochener Werkzeugwechsel. Was wirklich in der Spindel steckt, ist seitdem offen."""
-
-    wanted: int
-    in_spindle: int
-    """Damit rechnet LinuxCNC weiter. 0 heißt: mit einer leeren Spindel."""
 
 
 @dataclass(frozen=True)
@@ -334,21 +330,24 @@ def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:
 
 
 def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> Iterator[Finding]:
-    """Frage nach dem Werkzeug, mit dem das Programm beginnt.
+    """Frage nach dem Werkzeug, mit dem das Programm zu fahren beginnt.
 
     SAFETY: LinuxCNC never asks for the tool it believes to be in the spindle. Any other one it asks
-    for, and then somebody looks.
+    for, and then somebody looks. With an empty spindle in its mind it moves just the same.
     """
-    begins_with = preview.tools[0].number if isinstance(preview, Summary) and preview.tools else 0
-    is_open = isinstance(preview, PreviewError) or begins_with == aborted.in_spindle
-    if aborted.in_spindle and is_open:
-        other = f"schon T{aborted.wanted}" if aborted.wanted else "nichts mehr"
-        yield Finding(
-            "tool_change_aborted",
-            f"Der letzte Werkzeugwechsel wurde abgebrochen. Steckt wirklich noch "
-            f"T{aborted.in_spindle}? LinuxCNC fragt nicht danach. Steckt {other}, in MDI "
-            f"M61 Q{aborted.wanted} eingeben und neu prüfen.",
-        )
+    if isinstance(preview, Summary) and preview.first_tool != aborted.in_spindle:
+        return
+    believed = (
+        f"Steckt wirklich noch T{aborted.in_spindle}?"
+        if aborted.in_spindle
+        else "Ist die Spindel wirklich noch leer?"
+    )
+    other = f"schon T{aborted.wanted}" if aborted.wanted else "nichts mehr"
+    yield Finding(
+        "tool_change_aborted",
+        f"Der letzte Werkzeugwechsel wurde abgebrochen. {believed} LinuxCNC fragt nicht danach. "
+        f"Steckt {other}, in MDI M61 Q{aborted.wanted} eingeben und neu prüfen.",
+    )
 
 
 def _unset(use: ParameterUse) -> Finding:

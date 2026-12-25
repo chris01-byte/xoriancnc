@@ -1046,7 +1046,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
 | LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-93, Teile von B-11 und B-29 |
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42, B-94 bis B-103 |
-| LP-6 Werkzeugwechsel | klein | B-15, B-16, B-104 |
+| LP-6 Werkzeugwechsel | klein | B-15, B-16, B-104 bis B-106 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65 |
 | LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-64 |
 | LP-9 Profil 2 und Mesa-Generator | **groß** | B-08, B-21, B-26, B-46, B-52, B-54 |
@@ -1284,6 +1284,12 @@ Hinweise aus LP-6 für die nächsten Pakete:
 - LP-11: Nach dem Bestätigen eines Wechsels wäre der Augenblick, die Länge zu messen. Gemessen wird
   immer für das Werkzeug, mit dem LinuxCNC rechnet. Nach einem abgebrochenen Wechsel ist das
   vielleicht nicht das, das steckt (B-104).
+- LP-10: Nach einem `G40` ohne Weg fährt LinuxCNC auch mit `G0 Z…` schräg, zurück auf den Punkt aus
+  dem Programm (B-105). Vor `M6` ist das gesperrt, sonst zeigt es nur die Vorschau. In freier Luft
+  schadet es nicht, an der Kontur schon. Die Startprüfung kann es erkennen und fragen.
+- LP-7: Nach „Stopp" steht noch 0,3 bis 0,4 s „Programm läuft" da, obwohl die Achsen schon stehen.
+- LP-7: Wo in einem Dialog oder auf einer Tafel „Stopp" lag, hält ein Druck noch 2 s danach an
+  (B-106). Das gilt für jeden `StopButton` von selbst. Ein eigener roter Knopf daneben hätte es nicht.
 - LP-12: Im Probelauf wartet das Programm bei jedem `M6` genauso. Zu entscheiden ist, ob der
   Bediener dort wirklich wechselt. Die Fahrt nach oben ist dann nur gedacht, Z steht schon oben.
 
@@ -1674,11 +1680,14 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-102 | S3 | Ein Doppeltipp bestätigt Rückfragen ungelesen | L | LP-5 | `press-guard.test.tsx` | behoben |
 | B-103 | S3 | „Stopp“ mit der Leertaste wirkt erst beim Loslassen | L | LP-5 | `stop-button.test.tsx` | behoben |
 | B-104 | S2 | Nach einem abgebrochenen Werkzeugwechsel fährt das nächste Programm mit dem falschen Werkzeug, und niemand fragt | G | LP-6 | `test_tool_change.py` | behoben |
+| B-105 | **S1** | Nach `G40` ohne Weg fährt Z vor dem Werkzeugwechsel schräg nach oben, in die fertige Kontur | E | LP-6 | `test_tool_change.py`, `test_checked_path.py` | behoben (Start gesperrt), ohne `M6` offen für LP-10 |
+| B-106 | **S1** | Ein Druck auf „Programm stoppen“ geht verloren, wenn der Dialog im selben Augenblick verschwindet | L | LP-6 | `connection.test.tsx` | behoben |
 
-B-66 bis B-104 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-6 auf, B-67 bis
+B-66 bis B-106 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-6 auf, B-67 bis
 B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
-Programme. Der Quelltext auf `main` hat dieselben Fehler, nur B-94 kam erst mit der Stopp-Leiter
-aus LP-3.
+Programme. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105 und B-106 kamen erst mit
+der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6 und den Schutz der
+Seite aus LP-5.
 
 - **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
   die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs.
@@ -1769,6 +1778,11 @@ aus LP-3.
 - **B-104:** LinuxCNC fragt nie nach dem Werkzeug, das es schon in der Spindel glaubt. Hatte der
   Bediener T2 eingesetzt und stoppte erst dann, rechnete es weiter mit T1. Begann das nächste
   Programm mit T1, fuhr T2 ohne Rückfrage mit dessen Länge.
+- **B-105:** Nach `G40` hält LinuxCNC den Punkt aus dem Programm für die Lage der Maschine. Sie steht
+  aber noch um den Fräserradius daneben. Auf dem Weg nach oben vor `M6` holte es das nach: Y fuhr mit
+  einem 20-mm-Fräser 10 mm in die Kontur, im Eilgang und mit stehender Spindel.
+- **B-106:** 50 ms nach dem Bestätigen ist der Dialog weg, und die Seite nahm 2 s lang nur Knöpfe an,
+  die anhalten. Von 17 Drücken auf die Stelle, wo eben noch „Programm stoppen" lag, hielt keiner an.
 
 ---
 
