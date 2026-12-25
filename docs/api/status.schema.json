@@ -108,7 +108,7 @@
             },
             "at_rest": {
               "type": ["boolean", "null"],
-              "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Ein Stillstand, den der Umrichter vor dem letzten Ein- oder Ausschalten gemessen hat, zählt nicht. Nur Anzeige, kein Sicherheitskanal."
+              "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Ein Stillstand, den der Umrichter vor dem letzten Ein- oder Ausschalten gemessen hat, zählt nicht, und einer der eingeschalteten Spindel nur, solange er weiter antwortet. Nur Anzeige, kein Sicherheitskanal."
             },
             "rpm_set": { "type": "number", "minimum": 0 },
             "rpm_actual": {

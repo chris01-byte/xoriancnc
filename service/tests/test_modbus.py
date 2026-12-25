@@ -455,6 +455,28 @@ def test_a_spindle_that_stood_before_she_was_switched_on_does_not_stand_now(
     assert _spindle_field(poller, clock.now + 1.0)["at_rest"] is False
 
 
+def test_a_silent_drive_no_longer_says_that_a_switched_on_spindle_stands(
+    repository_root: Path,
+) -> None:
+    """Sie lief gerade an, und bis zum dritten Fehlversuch hieß es „Spindel ein, aber steht“."""
+    profile = _modbus_profile(repository_root)
+    source = simulated_source(profile)
+    source.set_measurement(profile.registers["rpm_actual"], 0.0)
+    poller = SpindleTelemetryPoller(profile, source, _Clock())
+    poller.poll_once()
+    assert _spindle_field(poller, direction="cw")["at_rest"] is True
+
+    def silent(*_: object) -> list[int]:
+        raise OSError("keine Antwort")
+
+    source.read_holding_registers = silent  # type: ignore[method-assign]
+    poller.poll_once()
+
+    assert _spindle_field(poller, direction="cw")["at_rest"] is None
+    # Ist sie aus, läuft sie auch jetzt nicht an. Eine einzelne Störung ändert daran nichts.
+    assert _spindle_field(poller)["at_rest"] is True
+
+
 def test_extended_fake_status_validates_against_the_contract(repository_root: Path) -> None:
     profile = load_profile(repository_root / "profiles/sim.toml")
 
@@ -544,9 +566,9 @@ def _with_register(profile: ModbusProfile, quantity: str, data_type: str) -> Mod
 
 
 def _spindle_field(
-    poller: SpindleTelemetryPoller, switched_at: float | None = None
+    poller: SpindleTelemetryPoller, switched_at: float | None = None, direction: str = "stopped"
 ) -> dict[str, object]:
-    wanted = {"direction": "stopped", "rpm_set": 0.0, "switched_at": switched_at}
+    wanted = {"direction": direction, "rpm_set": 0.0, "switched_at": switched_at}
     return spindle_field(wanted, poller.snapshot())
 
 

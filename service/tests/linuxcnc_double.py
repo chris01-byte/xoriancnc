@@ -679,6 +679,8 @@ class CommandDouble:
         machine = self.machine
         if machine.task_mode != machine.MODE_MDI:
             machine.report("Must be in MDI mode to issue MDI command")
+        elif line.lstrip().startswith("/"):
+            return  # Solche Zeilen überliest LinuxCNC.
         elif line.startswith("G10 L20"):
             origin = machine.interpreter.origins[machine.interpreter.system]
             for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line):
@@ -703,7 +705,7 @@ class CommandDouble:
                 return
             machine.axes[0].travel = Travel(target, 25.0)
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
-        elif not re.match(r"[GM] ?\d", line, re.IGNORECASE):
+        elif not re.match(r"[GM] ?\d|#<", line, re.IGNORECASE):
             machine.report("Bad character used")
 
     def _select_system(self, system: int) -> None:

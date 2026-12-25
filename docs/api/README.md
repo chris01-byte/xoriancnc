@@ -163,7 +163,8 @@ und dem Bremsweg, und spätestens nach dem ganzen Verfahrweg. Jedes davon meldet
 
 **Spindel und Werkzeug.** `spindle.at_rest` sagt gemessen, ob die Spindel steht. Ohne frischen Messwert
 ist es `null`, denn `direction: "stopped"` heißt nur, dass sie ausgeschaltet ist. Dass sie stand, bevor
-LinuxCNC sie zuletzt ein- oder ausschaltete, zählt nicht. `tool.doubtful_numbers` nennt nach
+LinuxCNC sie zuletzt ein- oder ausschaltete, zählt nicht. Soll sie drehen und antwortet der Umrichter
+einmal nicht, ist es sofort `null`: Sie kann seitdem angelaufen sein. `tool.doubtful_numbers` nennt nach
 abgebrochenen Wechseln die Werkzeuge, die vielleicht schon stecken, 0 für keines. Sonst ist es leer.
 
 **Warteschlange.** Jede Verbindung hat ihre eigene. Vom Status schickt der Service nur den

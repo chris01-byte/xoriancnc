@@ -458,8 +458,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Was der Umrichter vor dem Einschalten gemessen hat, gilt noch als Stillstand",
         STATUS_FIELDS,
+        "return None if is_outdated or may_have_started else True",
+        "return None if may_have_started else True",
+    ),
+    Mutation(
+        "Verstummt der Umrichter beim Anlaufen, steht die Spindel angeblich noch",
+        STATUS_FIELDS,
+        "return None if is_outdated or may_have_started else True",
         "return None if is_outdated else True",
-        "return True",
+    ),
+    Mutation(
+        "Eine einzelne gestörte Abfrage bezweifelt den Stillstand einer ausgeschalteten Spindel",
+        STATUS_FIELDS,
+        'shall_turn and measured.link == "error"',
+        'measured.link == "error"',
     ),
     Mutation(
         "Eine lange Abfrage gilt als gemessen, wenn sie endet",
@@ -2286,14 +2298,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer in MDI das alte Werkzeug nennt, wird trotzdem weiter gefragt",
         OPERATIONS,
-        "        if _NAMES_THE_TOOL.search(_code_of(line)):\n",
+        "        if _NAMES_THE_TOOL.match(_code_of(line)):\n",
         "        if False:\n",
     ),
     Mutation(
         "Jede MDI-Zeile räumt den Zweifel am Werkzeug aus",
         OPERATIONS,
-        "        if _NAMES_THE_TOOL.search(_code_of(line)):\n",
+        "        if _NAMES_THE_TOOL.match(_code_of(line)):\n",
         "        if True:\n",
+    ),
+    Mutation(
+        "Eine Zeile, die LinuxCNC überliest, räumt den Zweifel am Werkzeug aus",
+        OPERATIONS,
+        '(r"(?!/).*M0*61',
+        '(r".*M0*61',
+    ),
+    Mutation(
+        "Ein Parameter namens m61 räumt den Zweifel am Werkzeug aus",
+        OPERATIONS,
+        "|<[^>]*>|",
+        "|",
     ),
     Mutation(
         "Ein abgebrochener Werkzeugwechsel gilt erst als solcher, wenn er gemeldet ist",

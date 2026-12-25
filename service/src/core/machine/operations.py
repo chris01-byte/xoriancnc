@@ -665,7 +665,7 @@ class Operations:
         yield from self._issue(line)
         self._accept_early()
         yield from self._driver.until_settled()
-        if _NAMES_THE_TOOL.search(_code_of(line)):
+        if _NAMES_THE_TOOL.match(_code_of(line)):
             # Auch wenn es dasselbe ist wie vorher: Jetzt hat jemand nachgesehen.
             self._tool_change.settle()
 
@@ -1029,12 +1029,13 @@ _OUTCOMES: Mapping[str, tuple[str, str]] = {
 
 # M99 wiederholt ein Programm. Ohne Programm dreht sich LinuxCNC damit endlos im Kreis.
 _REPEATS = re.compile(r"M0*99(\.0*)?(?![.\d])", re.IGNORECASE)
-_NAMES_THE_TOOL = re.compile(r"M0*61(\.0*)?(?![.\d])", re.IGNORECASE)
+# Eine Zeile mit „/“ davor überliest LinuxCNC.
+_NAMES_THE_TOOL = re.compile(r"(?!/).*M0*61(\.0*)?(?![.\d])", re.IGNORECASE)
 
 
 def _code_of(line: str) -> str:
-    """Lass von einer Zeile nur den Code übrig, ohne Kommentare und Leerzeichen."""
-    return re.sub(r"\([^)]*\)|;.*|\s", "", line)
+    """Lass von einer Zeile nur den Code übrig, ohne Kommentare, Namen und Leerzeichen."""
+    return re.sub(r"\([^)]*\)|<[^>]*>|;.*|\s", "", line)
 
 
 def _why_unusable(line: str) -> str | None:

@@ -1873,13 +1873,21 @@ def test_naming_the_tool_ends_the_doubt() -> None:
     assert _doubts(bench)[-1] is None
 
 
+@pytest.mark.parametrize("line", ["G0 X1 (M61 Q5)", "/M61 Q5", " / M61 Q5", "#<m61>=5"])
+def test_a_line_that_only_looks_like_naming_the_tool_leaves_the_doubt(line: str) -> None:
+    """``/M61 Q5`` überliest LinuxCNC. Danach fragte trotzdem niemand mehr nach dem Werkzeug."""
+    bench = _doubtful()
+
+    assert bench.request("mdi.execute", line=line)["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert _doubts(bench)[-1] == {"wanted": [6], "in_spindle": 5}
+
+
 @pytest.mark.parametrize("line", ["M61 Q5", "m 061 q5 (T5 steckt)", "M61. Q5"])
 def test_naming_the_old_tool_ends_the_doubt_as_well(line: str) -> None:
     """An der Nummer in LinuxCNC ändert sich nichts. Nachgesehen hat trotzdem jemand."""
     bench = _doubtful()
-    bench.request("mdi.execute", line="G0 X1 (M61 Q5)")
-    bench.run_until("idle")
-    assert _doubts(bench)[-1] == {"wanted": [6], "in_spindle": 5}
 
     assert bench.request("mdi.execute", line=line)["status"] == "accepted"
     bench.run_until("idle")

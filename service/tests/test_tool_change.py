@@ -388,6 +388,12 @@ def test_after_an_aborted_change_the_next_start_asks_for_the_tool(
     assert believed in check["findings"][0]["message"]
     assert workplace.start(check)["reason"] == "confirmation_required"
 
+    # Diese Zeile überliest LinuxCNC. Sie ist kein Nachsehen.
+    workplace.accept("mdi.execute", line="/M61 Q2")
+    workplace.rig.until("idle")
+    check = workplace.check()
+    assert codes(check) == ["tool_change_aborted"]
+
     assert workplace.start(check, "tool_change_aborted")["status"] == "accepted"
     assert _confirm(workplace) == 2  # Nach T1 fragt es nicht. Genau deshalb die Frage.
     assert workplace.finish() == "finished"

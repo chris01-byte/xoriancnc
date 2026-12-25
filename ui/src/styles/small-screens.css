@@ -99,6 +99,15 @@
     content: '';
   }
 
+  .stop .touch-button:focus-visible {
+    outline: 0;
+  }
+
+  .stop .touch-button:focus-visible::before {
+    outline: 3px solid var(--color-accent);
+    outline-offset: -3px;
+  }
+
   .frame__header {
     grid-template: var(--header-height) / minmax(200px, 1fr) minmax(0, 1.6fr) var(--keys-width);
   }

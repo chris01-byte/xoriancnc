@@ -27,11 +27,17 @@ def add_field(
 def spindle_field(machine: Mapping[str, object], measured: SpindleTelemetry) -> dict[str, object]:
     """Füge zusammen, was LinuxCNC von der Spindel verlangt und was der Umrichter misst."""
     wanted = {name: value for name, value in machine.items() if name != "switched_at"}
-    at_rest = _is_at_rest(measured, cast(float | None, machine["switched_at"]))
+    at_rest = _is_at_rest(
+        measured,
+        cast(float | None, machine["switched_at"]),
+        shall_turn=machine["direction"] != "stopped",
+    )
     return {**wanted, **measured.as_status_fields(), "at_rest": at_rest}
 
 
-def _is_at_rest(measured: SpindleTelemetry, switched_at: float | None) -> bool | None:
+def _is_at_rest(
+    measured: SpindleTelemetry, switched_at: float | None, *, shall_turn: bool
+) -> bool | None:
     """Sage, ob die Spindel gemessen steht, ``None``, wenn es niemand weiß.
 
     SAFETY: That LinuxCNC has switched her off does not mean that she stands. From 24000 rpm she
@@ -45,7 +51,9 @@ def _is_at_rest(measured: SpindleTelemetry, switched_at: float | None) -> bool |
     # SAFETY: She stood then, but has been switched on since. Drives stop answering just when they
     # start, and „Spindel steht“ stood there for 2.4 s at 13000 rpm.
     is_outdated = switched_at is not None and measured_at < switched_at
-    return None if is_outdated else True
+    # Ist sie eingeschaltet, kann sie seit seiner letzten Antwort angelaufen sein.
+    may_have_started = shall_turn and measured.link == "error"
+    return None if is_outdated or may_have_started else True
 
 
 def tool_field(machine: Mapping[str, object]) -> dict[str, object]:
