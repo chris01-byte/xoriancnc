@@ -26,12 +26,17 @@ export class Fingers {
   }
 
   public async lift(id: number): Promise<void> {
+    const place = this.down.get(id)!;
     this.down.delete(id);
-    await this.send('touchEnd');
+    // Beim Loslassen nennt die Liste nur den Finger, der geht, sonst alle, die aufliegen.
+    await this.send('touchEnd', [[id, place]]);
   }
 
-  private async send(type: 'touchStart' | 'touchMove' | 'touchEnd'): Promise<void> {
-    const touchPoints = [...this.down].map(([id, { x, y }]) => ({ id, x, y }));
+  private async send(
+    type: 'touchStart' | 'touchMove' | 'touchEnd',
+    fingers: readonly (readonly [number, Place])[] = [...this.down],
+  ): Promise<void> {
+    const touchPoints = fingers.map(([id, { x, y }]) => ({ id, x, y }));
     await this.session.send('Input.dispatchTouchEvent', { type, touchPoints });
   }
 }

@@ -27,7 +27,7 @@ export function JogPad({ canMove, jog, onStep, step, velocity }: JogPadProps) {
       {axes.flatMap((axis) =>
         directions.map((direction) => {
           const speed = velocity(axis);
-          const isDisabled = speed === null || !(canMove(axis) || jog.isActive(axis));
+          const isDisabled = !jog.isActive(axis) && (speed === null || !canMove(axis));
           const handlers =
             speed === null
               ? {}

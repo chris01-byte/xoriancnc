@@ -92,11 +92,14 @@ export function SetupView({
           step={step}
           velocity={velocity}
         />
+        {/* SAFETY: What a key does stays the same for as long as somebody holds it. The click that
+            follows the release would otherwise move one step more. */}
         <div className="jog__choices">
           <Choice className="jog__choice--square" title={de.setup.step}>
             {jogSteps.map((value) => (
               <TouchButton
                 aria-pressed={step === value}
+                disabled={jog.isAnyActive}
                 key={String(value)}
                 onClick={() => setStep(value)}
               >
@@ -108,6 +111,7 @@ export function SetupView({
             {jogSpeeds.map((value) => (
               <TouchButton
                 aria-pressed={speed === value}
+                disabled={jog.isAnyActive}
                 key={value}
                 onClick={() => setSpeed(value)}
               >

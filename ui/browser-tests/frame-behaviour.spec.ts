@@ -251,6 +251,69 @@ test.describe('Joggen', () => {
   });
 });
 
+test.describe('SAFETY: Loslassen hält an, was inzwischen auch geschah', () => {
+  test.use({ hasTouch: true });
+
+  const events: [string, (page: Page, service: FakeService, fingers: Fingers) => Promise<void>][] =
+    [
+      [
+        'Ein zweiter Finger tippt auf eine Schrittweite',
+        async (page, _service, fingers) => {
+          await fingers.press(2, await middle(button(page, '1 mm')));
+          await fingers.lift(2);
+        },
+      ],
+      [
+        'Jemand klickt mit der Maus auf eine Schrittweite',
+        async (page) => {
+          const { x, y } = await middle(button(page, '1 mm'));
+          await page.mouse.click(x, y);
+        },
+      ],
+      [
+        'Jemand klickt mit der Maus auf eine Geschwindigkeit',
+        async (page) => {
+          const { x, y } = await middle(button(page, '100 %'));
+          await page.mouse.click(x, y);
+        },
+      ],
+      [
+        'Jemand öffnet mit der Maus die Meldungen',
+        async (page) => {
+          const { x, y } = await middle(page.locator('.message-line'));
+          await page.mouse.click(x, y);
+          await expect(page.getByRole('dialog')).toBeVisible();
+        },
+      ],
+      ['Jemand wechselt mit F2 die Ansicht', (page) => page.keyboard.press('F2')],
+      [
+        'Die Grenzen der Achsen lassen sich nicht mehr lesen',
+        async (page, service) => {
+          service.hide('axes');
+          await expect(page.getByText('nicht lesbar').first()).toBeVisible();
+        },
+      ],
+    ];
+  for (const [name, happens] of events) {
+    test(name, async ({ page }) => {
+      const service = await FakeService.open(page);
+      await button(page, 'Dauernd').click();
+      const fingers = await Fingers.on(page);
+      await fingers.press(1, await middle(page.getByRole('button', { name: 'X plus, Dauernd' })));
+      await expect.poll(() => actions(service)).toContain('jog.start');
+      await happens(page, service, fingers);
+      await page.waitForTimeout(200);
+      await fingers.lift(1);
+      await page.waitForTimeout(100);
+      const sent = actions(service);
+      expect(sent.at(-1)).toBe('jog.stop');
+      expect(sent.filter((action) => action !== 'jog.renew')).toEqual(['jog.stop']);
+      await page.waitForTimeout(400);
+      expect(actions(service)).toEqual([]);
+    });
+  }
+});
+
 test('F1 bis F6 wechseln die Ansicht, aber nicht hinter einem Dialog', async ({ page }) => {
   await FakeService.open(page);
   await page.evaluate(() => Object.assign(window, { stillHere: true }));

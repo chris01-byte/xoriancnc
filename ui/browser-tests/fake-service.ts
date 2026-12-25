@@ -73,6 +73,11 @@ export class FakeService {
     this.push(change);
   }
 
+  /** Sage, dass sich dieses Feld nicht mehr lesen lässt. */
+  public hide(field: keyof StatusFields): void {
+    this.push({ invalid: [field] });
+  }
+
   /** Schicke eine Meldung. */
   public report(message: string, severity: 'info' | 'warning' | 'error' = 'info'): void {
     this.events += 1;
@@ -139,7 +144,7 @@ export class FakeService {
     });
   }
 
-  private push(change: StatusPatch): void {
+  private push(change: StatusPatch & { invalid?: string[] }): void {
     if (this.socket === null || !this.isReachable) return;
     this.seq += 1;
     this.socket.send(JSON.stringify(statusDelta(this.seq, change)));

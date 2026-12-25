@@ -174,6 +174,25 @@ describe('Tastenkreuz', () => {
     fireEvent.pointerUp(jogKey('X', 'plus'));
     expect(actions()).toEqual(['jog.start', 'jog.stop']);
   });
+
+  it('SAFETY: hält beim Loslassen an, auch wenn die Grenzen inzwischen unlesbar sind', () => {
+    const rendered = render(view());
+    choose(de.setup.hold);
+    fireEvent.pointerDown(jogKey('X', 'plus'));
+    rendered.rerender(view(available, withoutField('axes')));
+    fireEvent.pointerUp(jogKey('X', 'plus'));
+    expect(actions()).toEqual(['jog.start', 'jog.stop']);
+  });
+
+  it('SAFETY: Was eine Taste tut, ändert sich nicht, solange sie jemand hält', () => {
+    // Sonst führe der Klick nach dem Loslassen noch einen Schritt.
+    render(view());
+    choose(de.setup.hold);
+    fireEvent.pointerDown(jogKey('X', 'plus'));
+    for (const name of ['1 mm', '100 %']) expect(button(name)).toBeDisabled();
+    fireEvent.pointerUp(jogKey('X', 'plus'));
+    for (const name of ['1 mm', '100 %']) expect(button(name)).toBeEnabled();
+  });
 });
 
 describe('Fahren mit Tasten', () => {
