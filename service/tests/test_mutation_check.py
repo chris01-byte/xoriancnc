@@ -77,6 +77,16 @@ def test_tests_that_never_end_are_no_proof(
         tool.first_failing_test(None)
 
 
+def test_the_true_reason_is_named_when_nothing_can_be_checked(
+    tool: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Eine Sekunde zu langsam hieß „lassen sich nicht laden". So sucht jeder am falschen Ort."""
+    monkeypatch.setattr(tool, "TEST_TIMEOUT_SECONDS", 0.05)
+
+    assert tool.main(["--only", "Stopps einer Verbindung"]) != 0
+    assert "kein Ende" in "".join(capsys.readouterr())
+
+
 def test_a_selection_without_a_match_is_an_error(tool: ModuleType) -> None:
     """„0 von 0“ darf nicht wie ein bestandener Lauf aussehen."""
     with pytest.raises(SystemExit) as raised:

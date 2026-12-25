@@ -357,8 +357,9 @@ def test_a_stop_is_confirmed_before_the_axes_stand() -> None:
     asyncio.run(scenario())
 
 
-def test_not_even_stops_pile_up_without_end() -> None:
+def test_not_even_stops_pile_up_without_end(monkeypatch: pytest.MonkeyPatch) -> None:
     """Ein klemmender Knopf schickte sonst Tausende, und jeder belegte Speicher, bis alles steht."""
+    monkeypatch.setattr("core.commands._ANSWER_TIMEOUT_SECONDS", 0.6)
     service = FakeService()
     service.control.silent = {"program.stop"}
 

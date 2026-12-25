@@ -44,7 +44,8 @@ UNRELATED = (
 )
 # Starten Prozesse und warten auf sie. Sie laufen zuletzt, meist ist der Fehler dann schon bemerkt.
 WAITING = ("test_control.py", "test_runtime_supervisor.py", "test_preview_service.py")
-TEST_TIMEOUT_SECONDS = 90
+# Alle Tests zusammen brauchen in der CI etwa 80 s.
+TEST_TIMEOUT_SECONDS = 180
 
 COMMANDS = "core/commands.py"
 SIMULATOR = "core/simulator.py"
@@ -3051,7 +3052,7 @@ def first_red_test(returncode: int, stdout: str) -> str | None:
     match = re.search(r"^(?:FAILED|ERROR) \S+?::([^\s\[]+)", stdout, re.MULTILINE)
     if match is None:
         # Lässt sich schon eine Testdatei nicht laden, hat kein Test etwas bemerkt.
-        raise UnusableMutationError("Tests lassen sich mit der Änderung nicht laden")
+        raise UnusableMutationError("Tests lassen sich nicht laden")
     return match.group(1)
 
 
@@ -3089,7 +3090,7 @@ def _first_red_test_in(files: Sequence[Path], copy: Path) -> str | None:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        message = f"Tests finden mit der Änderung in {TEST_TIMEOUT_SECONDS} s kein Ende"
+        message = f"Tests finden in {TEST_TIMEOUT_SECONDS} s kein Ende"
         raise UnusableMutationError(message) from None
     if result.returncode == pytest.ExitCode.NO_TESTS_COLLECTED:
         return None  # In diesen Dateien braucht jeder Test LinuxCNC.
@@ -3172,8 +3173,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"no change contains {arguments.only!r}")
     try:
         broken = first_failing_test(None)
-    except UnusableMutationError:
-        broken = "Testdateien lassen sich nicht laden"
+    except UnusableMutationError as error:
+        broken = str(error)
     if broken is not None:
         print(f"Tests sind schon ohne absichtlichen Fehler rot: {broken}", file=sys.stderr)
         return 1
