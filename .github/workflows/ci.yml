@@ -169,7 +169,7 @@ jobs:
               --ignore=tests/test_progress.py
               --ignore=tests/test_tool_change.py
               --ignore=tests/test_checked_path.py
-            minimum: 82
+            minimum: 84
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04

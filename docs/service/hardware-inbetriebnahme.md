@@ -45,7 +45,8 @@
    bevor X sich bewegt. Danach X allein referenzieren und ihren Schalter unterwegs, weit vor ihrem Ende,
    auslösen und halten: Sie kehrt um und muss nach etwa 25 mm stehen. Dasselbe noch einmal, den Schalter
    aber nur eine halbe Sekunde halten und danach mehrmals kurz antippen, wie bei einem losen Kabel: „Bereit"
-   mit referenzierter X-Achse darf danach nicht dastehen.
+   mit referenzierter X-Achse darf danach nicht dastehen. Endet auch eine gewöhnliche Fahrt mit der Frage nach
+   einem losen Kabel, obwohl es fest sitzt, prellt der Schalter länger als 50 ms und gehört ersetzt.
 9. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
    kompletten Referenzfahrt. Erst dann normale Geschwindigkeits- und
    Beschleunigungswerte verwenden.

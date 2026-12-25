@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 from core.simulator import linuxcnc_available
 from tests.hal.observer import POSITIONS, Observer
-from tests.hal.rig import Rig
+from tests.hal.rig import ESTOP_CHAIN, Rig
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -33,7 +33,7 @@ X, _, Z = POSITIONS
 
 @pytest.fixture
 def rig(repository_root: Path, tmp_path: Path) -> Iterator[Rig]:
-    with Rig(repository_root, tmp_path, custom_hal=SWITCH_OF_X) as rig:
+    with Rig(repository_root, tmp_path, custom_hal=(*SWITCH_OF_X, *ESTOP_CHAIN)) as rig:
         rig.accept("machine.enable")
         yield rig
 
@@ -107,6 +107,36 @@ def test_a_cam_that_is_too_short_is_named_as_the_reason(rig: Rig, observer: Obse
         "Referenzfahrt der Achse X abgebrochen: Der Referenzschalter war schon wieder frei. Die "
         "Achse steht wahrscheinlich dahinter."
     )
+
+
+def _touch_a_cam_that_is_too_short(rig: Rig) -> None:
+    _halcmd("sets", "test-home-x", "1")
+    _halcmd("sets", "test-home-x", "0")
+    rig.until("off", 20.0)
+
+
+def _press_the_estop(rig: Rig) -> None:
+    _halcmd("sets", "estop-chain", "0")
+    rig.until("estop")
+    _halcmd("sets", "estop-chain", "1")
+
+
+@pytest.mark.parametrize("what_happens", [_touch_a_cam_that_is_too_short, _press_the_estop])
+def test_after_a_homing_cut_short_the_machine_can_be_switched_on_again(
+    rig: Rig, observer: Observer, what_happens: Callable[[Rig], None]
+) -> None:
+    """LinuxCNC hielt X weiter für unterwegs und gab deshalb auch die Referenz von Z nicht her. Das
+    Einschalten scheiterte jedes Mal daran, bis jemand den Service neu startete."""
+    rig.accept("axis.home", axis="all")
+    rig.wait(lambda: _ways(observer)[X][0] < -1.0, "X sucht")
+    assert rig.runtime.read_state().homed["z"]
+    what_happens(rig)
+
+    rig.accept("machine.enable")
+    assert rig.runtime.read_state().homed == {"x": False, "y": False, "z": False}
+    rig.accept("axis.home", axis="z")
+    rig.until("idle", 20.0)
+    assert rig.runtime.read_state().homed["z"]
 
 
 def test_a_loose_switch_never_gives_an_axis_a_wrong_reference(rig: Rig, observer: Observer) -> None:

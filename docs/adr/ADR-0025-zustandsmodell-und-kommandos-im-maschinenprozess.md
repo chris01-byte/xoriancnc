@@ -223,14 +223,15 @@ SAFETY: Und LinuxCNC glaubt jedem Schalter, der auslöst (B-116). Es misst den S
 schnell, dann langsam, vergleicht die beiden Messungen aber nicht. Mit einem losen Kabel galt X im Versuch als
 referenziert und stand 163 mm neben dem angezeigten Platz, ohne jede Meldung. Um so viel lagen auch ihre
 Grenzen daneben. Der Maschinenprozess vergleicht deshalb beide Messungen (`joint.N.motor-offset`). Liegen sie
-weiter auseinander als 0,5 mm und den Weg in 25 ms, geht die Maschine aus, denn einen Abbruch überlebte die
+weiter auseinander als 0,25 mm und den Weg in 10 ms, geht die Maschine aus, denn einen Abbruch überlebte die
 falsche Referenz. Bei gewöhnlichen Fahrten waren es höchstens 0,09 mm, auch mit prellenden Schaltern und
 schweren Achsen, mit losem Kabel rund 4 mm.
 
-Er beendet die Fahrt auch, wenn der Schalter flackert, während die Achse auf ihm oder neben ihm wartet.
-LinuxCNC sieht nur am Ende dieser Pausen nach. Gerechnet mit zufällig wackelnden Kontakten galt die Achse vorher
-in 18 bis 75 % der Fälle als referenziert, jetzt noch in 1 bis 8 %. Ausschließen lässt es sich nicht, solange nur
-ein einziger Schalter sagt, wo die Achse steht.
+Er beendet die Fahrt auch, wenn der Schalter länger als 50 ms nach dem Umschalten noch flackert, während die Achse
+auf ihm oder neben ihm wartet, und wenn er wieder ausgeht, bevor sie an seinem Schaltpunkt zurück ist. LinuxCNC
+sieht nur am Ende dieser Pausen nach. Gerechnet mit zufällig wackelnden Kontakten galt die Achse vorher in 14 bis
+76 % der Fälle als referenziert, jetzt noch in höchstens 5 %. Ausschließen lässt es sich nicht, solange nur ein
+einziger Schalter sagt, wo die Achse steht. Prellt ein Schalter länger als 50 ms, bricht jede Fahrt ab.
 
 Die Schalter nennt der Maschinenprozess so, wie LinuxCNC sie sieht (`home_switches`), im Simulator wie an der
 Karte. Aus zwei Quellen könnte die eine „frei" sagen, während LinuxCNC schon nach der anderen fährt.
@@ -243,7 +244,10 @@ lässt sich verschieben oder sinkt ab, ohne dass es jemand merkt.
 
 Der Generator setzt dafür `VOLATILE_HOME`. Das genügt nicht: Schaltet der Echtzeitteil
 selbst ab, durch die Freigabekette oder einen Schleppfehler, behält LinuxCNC die Referenz.
-Deshalb verwirft sie auch der Maschinenprozess, bevor er einschaltet.
+Deshalb verwirft sie auch der Maschinenprozess, bevor er einschaltet, und zwar Achse für Achse. Geht die Maschine
+mitten in einer Referenzfahrt aus, hält LinuxCNC manche Achse weiter für unterwegs und verweigert es für alle
+zusammen. Nach einem Not-Aus in „Alle Achsen" ließ sich die Maschine deshalb erst nach einem Neustart des Service
+wieder einschalten (B-117).
 
 ## Konsequenzen
 

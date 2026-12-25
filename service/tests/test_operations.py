@@ -143,6 +143,17 @@ def test_a_reference_that_cannot_be_voided_keeps_the_machine_off() -> None:
     assert bench.activity == "off"
 
 
+def test_a_joint_stuck_in_its_homing_does_not_keep_the_machine_off() -> None:
+    """LinuxCNC verwarf dann keine einzige Referenz, und das Einschalten scheiterte jedes Mal."""
+    bench = Bench().ready().homed()
+    bench.clock.now += 0.4
+    bench.run_for(0.2)
+    bench.machine.axes[0].homed, bench.machine.stuck_in_homing = False, {0}
+
+    assert bench.request("machine.enable")["status"] == "accepted"
+    assert bench.machine.homed[:3] == (0, 0, 0)
+
+
 def test_switches_on_again_right_after_a_late_tick() -> None:
     """# SAFETY: Das Scharfschalten muss im Echtzeitteil ankommen, auch wenn ein Takt hing."""
     bench = Bench().ready().enabled()

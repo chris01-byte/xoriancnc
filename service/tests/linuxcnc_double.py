@@ -235,6 +235,8 @@ class LinuxCncDouble:
         self.unreadable = 0
         self.limits = [(0.0, 400.0), (0.0, 300.0), (-120.0, 0.0)]
         self.homing_seconds = 0.3
+        self.stuck_in_homing: set[int] = set()
+        """Diese Gelenke hält LinuxCNC nach manchen Fehlern weiter für unterwegs."""
         self.mismeasured_mm = 0.0
         """So weit neben dem ersten Mal löst ein loser Referenzschalter beim Nachmessen aus."""
 
@@ -664,9 +666,15 @@ class CommandDouble:
             axis.travel = Travel(-1000.0, 10.0)
             machine._homing_until[index] = machine._clock() + order * machine.homing_seconds
 
-    def _do_unhome(self, _joint: int) -> None:
-        for axis in self.machine.axes:
-            axis.homed = False
+    def _do_unhome(self, joint: int) -> None:
+        machine = self.machine
+        joints = range(len(machine.axes)) if joint < 0 else (joint,)
+        for index in joints:
+            if index in machine.stuck_in_homing:
+                machine.report(f"Cannot unhome while homing, joint {index}")
+                return
+        for index in joints:
+            machine.axes[index].homed = False
 
     def _do_jog(self, kind: int, _joint_mode: bool, index: int, *values: float) -> None:
         machine = self.machine

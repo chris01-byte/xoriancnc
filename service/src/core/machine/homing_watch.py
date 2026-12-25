@@ -32,12 +32,12 @@ _MEASURES_AGAIN = range(9, 15)
 
 _SWITCHES_WITHIN_MM = 25.0
 """So nah am Schaltpunkt schaltet jeder übliche Schalter um."""
-_REPEATS_WITHIN_MM = 0.5
-"""So genau trifft jeder brauchbare Schalter seinen Punkt wieder."""
-_FILTERED_WITHIN_SECONDS = 0.025
-"""So spät meldet ihn ein Eingang mit Filter. Beim schnellen Suchen macht das mehr aus."""
-_BOUNCES_FOR_TICKS = 2
-"""So viele Takte lang prellt ein Schalter höchstens nach."""
+_REPEATS_WITHIN_MM = 0.25
+"""So genau trifft jeder brauchbare Schalter seinen Punkt wieder. Gemessen waren es 0,09 mm."""
+_REPORTED_WITHIN_SECONDS = 0.01
+"""So spät meldet ihn ein träger Eingang. Beim schnellen Suchen macht das mehr aus."""
+_BOUNCES_FOR_SECONDS = 0.05
+"""So lange prellt ein Schalter höchstens nach."""
 
 
 class WrongReferenceError(OperationError):
@@ -46,7 +46,7 @@ class WrongReferenceError(OperationError):
 
 @dataclass(frozen=True)
 class HomingRoom:
-    """Wie weit eine Achse in der Referenzfahrt höchstens zu fahren hat."""
+    """Wie weit eine Achse in der Referenzfahrt höchstens fährt und wo ihr Schalter liegt."""
 
     at_the_switch_mm: float
     """Während sie den Schalter verlässt und wieder anfährt."""
@@ -54,23 +54,30 @@ class HomingRoom:
     """Während sie ihn sucht."""
     same_point_mm: float
     """So weit liegen die beiden Messungen seines Schaltpunkts höchstens auseinander."""
+    switch_at_mm: float
+    """Diese Lage bekommt der Schaltpunkt, sobald LinuxCNC ihn zum ersten Mal sieht."""
+    searches: int
+    """In welche Richtung sie ihn sucht, 1 oder -1."""
 
     @classmethod
     def from_ini(cls, value: Callable[[str], float]) -> HomingRoom:
         """Lies es aus dem Abschnitt des Gelenks in der INI."""
-        speed = abs(value("HOME_SEARCH_VEL"))
+        velocity = value("HOME_SEARCH_VEL")
+        speed = abs(velocity)
         # Aus der Suche heraus bremst sie zweimal: hinter dem Schalter und nachdem er frei ist.
         run_out = speed**2 / (2 * value("MAX_ACCELERATION"))
         return cls(
             at_the_switch_mm=_SWITCHES_WITHIN_MM + 2 * run_out,
             to_the_switch_mm=value("MAX_LIMIT") - value("MIN_LIMIT") + _SWITCHES_WITHIN_MM,
-            same_point_mm=_REPEATS_WITHIN_MM + speed * _FILTERED_WITHIN_SECONDS,
+            same_point_mm=_REPEATS_WITHIN_MM + speed * _REPORTED_WITHIN_SECONDS,
+            switch_at_mm=value("HOME_OFFSET"),
+            searches=1 if velocity > 0 else -1,
         )
 
 
 @dataclass(frozen=True)
 class HomingSample:
-    """Was in einem Takt von einem Gelenk zu sehen ist."""
+    """Was in einem Augenblick von einem Gelenk zu sehen ist."""
 
     state: int
     """``joint.N.home-state``"""
@@ -79,6 +86,8 @@ class HomingSample:
     offset_mm: float
     """``joint.N.motor-offset``. Damit gibt LinuxCNC dem Schaltpunkt bei jeder Messung seine Lage,
     ohne dass sich die Achse bewegt."""
+    place_mm: float
+    """``joint.N.pos-cmd``"""
 
 
 class HomingWatch:
@@ -94,25 +103,33 @@ class HomingWatch:
         self._began_at: dict[AxisName, float] = {}
         self._found_at: dict[AxisName, float] = {}
         self._last: dict[AxisName, HomingSample] = {}
-        self._ticks: dict[AxisName, int] = {}
-        """Wie viele Takte lang der jetzige Abschnitt schon dauert."""
+        self._since: dict[AxisName, float] = {}
+        """Seit wann der jetzige Abschnitt dauert."""
         self._first_offset: dict[AxisName, float] = {}
 
-    def check(self, axis: AxisName, sample: HomingSample, place: float) -> None:
+    def check(self, axis: AxisName, sample: HomingSample, now: float) -> None:
         """Beende die Referenzfahrt, wenn diese Achse anders fährt als angekündigt.
 
-        :param place: die Lage in diesem Takt, in mm
+        :param now: Zeit in Sekunden, von wann ``sample`` ist
         """
-        self._check_the_switch(axis, sample)
-        self._check_the_way(axis, sample.state, sample.is_tripped, place)
+        self._check_the_switch(axis, sample, now)
+        self._check_the_way(axis, sample.state, sample.is_tripped, sample.place_mm)
 
-    def _check_the_switch(self, axis: AxisName, sample: HomingSample) -> None:
+    def _check_the_switch(self, axis: AxisName, sample: HomingSample, now: float) -> None:
         """Sieh nach, ob der Schalter wackelt, während LinuxCNC ihn misst."""
-        name, state, last = axis.upper(), sample.state, self._last.get(axis)
+        room, name = self._rooms[axis], axis.upper()
+        state, last = sample.state, self._last.get(axis)
         self._last[axis] = sample
-        is_new = last is None or last.state != state
-        self._ticks[axis] = 1 if is_new else self._ticks[axis] + 1
-        if sample.is_tripped and self._ticks[axis] > _BOUNCES_FOR_TICKS:
+        if last is None or last.state != state:
+            self._since[axis] = now
+            beyond = (sample.place_mm - room.switch_at_mm) * room.searches
+            if state == _STANDS_BESIDE_IT and beyond > room.same_point_mm:
+                raise _ended(
+                    f"Der Referenzschalter der Achse {name} ging schon {_mm(beyond)} vor seinem "
+                    "Schaltpunkt wieder aus.",
+                    "Ist sein Kabel lose?",
+                )
+        if sample.is_tripped and now - self._since[axis] > _BOUNCES_FOR_SECONDS:
             if state == _STANDS_ON_IT and last is not None and not last.is_tripped:
                 raise _ended(
                     f"Der Referenzschalter der Achse {name} ging aus und wieder an, obwohl sie "
@@ -126,15 +143,15 @@ class HomingWatch:
                     "Ist sein Kabel lose?",
                 )
         if state in _MEASURES_AGAIN:
-            self._first_offset[axis] = sample.offset_mm
+            # Der erste Wert ist der richtige. Während des letzten kann die zweite Messung enden.
+            self._first_offset.setdefault(axis, sample.offset_mm)
         elif axis in self._first_offset:
             apart = abs(sample.offset_mm - self._first_offset.pop(axis))
-            if apart > self._rooms[axis].same_point_mm:
-                places = f"{apart:.1f} mm".replace(".", ",")
+            if apart > room.same_point_mm:
                 raise WrongReferenceError(
-                    f"Der Referenzschalter der Achse {name} löste an zwei Stellen aus, {places} "
-                    "auseinander. Sie wäre falsch referenziert, die Maschine wird ausgeschaltet. "
-                    "Ist sein Kabel lose?"
+                    f"Der Referenzschalter der Achse {name} löste an zwei Stellen aus, "
+                    f"{_mm(apart)} auseinander. Sie wäre falsch referenziert, die Maschine wird "
+                    "ausgeschaltet. Ist sein Kabel lose?"
                 )
 
     def _check_the_way(self, axis: AxisName, state: int, is_tripped: bool, place: float) -> None:
@@ -187,6 +204,10 @@ class HomingWatch:
                 f"Achse {name} hat auf ihrem ganzen Verfahrweg keinen Referenzschalter gefunden.",
                 "Bitte nachsehen, wo sie steht.",
             )
+
+
+def _mm(length: float) -> str:
+    return f"{length:.1f} mm".replace(".", ",")
 
 
 def _ended(what: str, advice: str) -> OperationError:

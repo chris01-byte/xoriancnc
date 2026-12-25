@@ -579,7 +579,11 @@ class Operations:
         if any(driver.now.homed):
             # SAFETY: Every switching on starts without a reference (E8). VOLATILE_HOME alone is
             # not enough: If the realtime part switched off by itself, LinuxCNC keeps it.
-            driver.send("unhome", -1)
+            for joint, homed in enumerate(driver.now.homed):
+                # Einzeln, denn nach mancher gescheiterten Referenzfahrt hält LinuxCNC ein Gelenk
+                # weiter für unterwegs und verweigert es für alle. Dann ginge die Maschine nie an.
+                if homed:
+                    driver.send("unhome", joint)
             yield from driver.wait_for(
                 lambda: not any(driver.now.homed),
                 0.5,
@@ -638,9 +642,8 @@ class Operations:
         watch = HomingWatch(on_switch, self._homing_rooms)
         while True:
             driver.raise_on_error()
-            places = readings.commanded_position(driver.stat)
-            for joint, (axis, place) in enumerate(zip(AXES, places, strict=True)):
-                watch.check(axis, self._switches.homing(joint), place)
+            for joint, axis in enumerate(AXES):
+                watch.check(axis, self._switches.homing(joint), driver.clock())
             # SAFETY: Only after a last look. The end may come between two ticks.
             if not driver.now.homing and all(driver.now.homed[joint] for joint in joints):
                 return

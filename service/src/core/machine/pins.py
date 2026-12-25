@@ -97,4 +97,5 @@ class Pins:
             state=int(self._hal.get_value(f"joint.{joint}.home-state")),
             is_tripped=self.home_switch_tripped(joint),
             offset_mm=float(self._hal.get_value(f"joint.{joint}.motor-offset")),
+            place_mm=float(self._hal.get_value(f"joint.{joint}.pos-cmd")),
         )

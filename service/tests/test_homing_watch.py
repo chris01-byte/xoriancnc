@@ -17,7 +17,14 @@ from core.machine.homing_watch import (
     WrongReferenceError,
 )
 
-ROOM = HomingRoom(at_the_switch_mm=26.0, to_the_switch_mm=425.0, same_point_mm=1.0)
+ROOM = HomingRoom(
+    at_the_switch_mm=26.0,
+    to_the_switch_mm=425.0,
+    same_point_mm=1.0,
+    switch_at_mm=-1.0,
+    searches=-1,
+)
+TICK = 0.02
 
 
 def _home(
@@ -28,21 +35,21 @@ def _home(
     Mit ``released`` ist ihr Schalter schon vor dem ersten frei.
     """
     watch = HomingWatch(confirmed, {"x": ROOM})  # type: ignore[arg-type]
-    for state, place in steps:
+    for tick, (state, place) in enumerate(steps):
         is_tripped = state in {4, 5, 8, 9, 10, 13, 14} or (state in {1, 6} and not released)
         try:
-            watch.check("x", HomingSample(state, is_tripped, 0.0), place)
+            watch.check("x", HomingSample(state, is_tripped, 0.0, place), tick * TICK)
         except OperationError as error:
             return f"{state}: {error}"
     return None
 
 
 def _measure(*samples: tuple[int, bool, float]) -> OperationError | None:
-    """Lass X stehen, während LinuxCNC den Schalter misst: Abschnitt, ausgelöst, Verschiebung."""
+    """Sieh zu, wie LinuxCNC den Schalter misst: Abschnitt, ausgelöst, Verschiebung, je Takt."""
     watch = HomingWatch((), {"x": ROOM})
-    for sample in samples:
+    for tick, sample in enumerate(samples):
         try:
-            watch.check("x", HomingSample(*sample), 0.0)
+            watch.check("x", HomingSample(*sample, place_mm=0.0), tick * TICK)
         except OperationError as error:
             return error
     return None
@@ -145,6 +152,27 @@ def test_a_switch_that_trips_at_two_places_gives_no_reference(
     )
 
 
+def test_a_measurement_that_ends_while_somebody_looks_is_compared_as_well() -> None:
+    """# SAFETY: Der Abschnitt war noch der alte, die Verschiebung schon die neue."""
+    error = _measure(ON_IT, BESIDE_IT, RETURNS, (12, False, -146.2), (20, True, -146.2))
+    assert isinstance(error, WrongReferenceError)
+
+
+def test_a_switch_that_opens_before_its_axis_is_back_ends_the_homing() -> None:
+    """# SAFETY: So kamen zwei von 53 Wacklern durch, 224 und 233 mm daneben.
+
+    Der Schaltpunkt liegt bei -1. X ist beim Bremsen darüber hinausgeschossen und fährt zurück.
+    """
+    steps = [(9, -5.0), (10, -4.0), (11, -3.4), (11, -3.0)]
+    assert _home(steps) == (
+        "11: Der Referenzschalter der Achse X ging schon 2,4 mm vor seinem Schaltpunkt wieder aus. "
+        "Die Referenzfahrt ist abgebrochen. Ist sein Kabel lose?"
+    )
+    # Ungenau darf er sein, und weiter weg geht jeder Schalter irgendwann aus.
+    for place in (-1.9, 8.0):
+        assert _home([(9, -5.0), (10, -4.0), (11, place), (12, place)]) is None
+
+
 def test_an_ordinary_switch_trips_at_the_same_place_again() -> None:
     # Vorher galt eine ganz andere Verschiebung. Der Sprung beim ersten Mal zählt nicht.
     ordinary = [(7, False, 312.0), ON_IT, (10, True, -150.0), BESIDE_IT, RETURNS]
@@ -156,18 +184,18 @@ def test_a_switch_that_flickers_under_a_standing_axis_ends_the_homing() -> None:
     off = (9, False, -150.0)
     error = _measure((7, False, 0.0), ON_IT, ON_IT, off, ON_IT)
     assert error is not None and "ging aus und wieder an, obwohl sie darauf stand" in str(error)
-    # Gleich nach dem Auslösen prellt jeder Schalter.
-    assert _measure((7, False, 0.0), off, ON_IT, ON_IT, ON_IT) is None
+    # In den ersten 50 ms prellt jeder Schalter.
+    assert _measure((7, False, 0.0), ON_IT, off, ON_IT, ON_IT, ON_IT) is None
     # Ein zu kurzer Nocken ist kein loses Kabel. Den nennt LinuxCNC selbst.
-    assert _measure((7, False, 0.0), ON_IT, ON_IT, off, off) is None
+    assert _measure((7, False, 0.0), ON_IT, ON_IT, ON_IT, off, off) is None
 
 
 def test_a_switch_that_trips_beside_its_axis_ends_the_homing() -> None:
     """# SAFETY: Sonst zählte der nächste Wackler als sein Schaltpunkt."""
     on = (11, True, -150.0)
-    error = _measure(ON_IT, BESIDE_IT, BESIDE_IT, on)
+    error = _measure(ON_IT, BESIDE_IT, BESIDE_IT, BESIDE_IT, on)
     assert error is not None and "löste wieder aus, obwohl sie ihn gerade verlassen" in str(error)
-    assert _measure(ON_IT, on, on, BESIDE_IT, BESIDE_IT) is None
+    assert _measure(ON_IT, on, on, on, BESIDE_IT, BESIDE_IT) is None
 
 
 def test_a_fast_and_heavy_axis_gets_the_way_she_needs_to_brake() -> None:
@@ -176,10 +204,13 @@ def test_a_fast_and_heavy_axis_gets_the_way_she_needs_to_brake() -> None:
         "MAX_ACCELERATION": 50.0,
         "MIN_LIMIT": -0.0001,
         "MAX_LIMIT": 400.0001,
+        "HOME_OFFSET": -1.0,
     }
     room = HomingRoom.from_ini(values.__getitem__)
     # Aus 50 mm/s bremst sie 25 mm lang, einmal über den Schalter hinaus und einmal beim Verlassen.
     assert room.at_the_switch_mm == 75.0
     assert room.to_the_switch_mm == pytest.approx(425.0, abs=0.001)
-    # Ein Eingang mit Filter meldet den Schalter beim schnellen Suchen gut 1 mm später.
-    assert room.same_point_mm == 1.75
+    # Ein träger Eingang meldet den Schalter beim schnellen Suchen einen halben Millimeter später.
+    assert room.same_point_mm == 0.75
+    assert (room.switch_at_mm, room.searches) == (-1.0, -1)
+    assert HomingRoom.from_ini({**values, "HOME_SEARCH_VEL": 50.0}.__getitem__).searches == 1

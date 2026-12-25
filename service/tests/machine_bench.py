@@ -15,7 +15,13 @@ from core.state_machine import AXES
 from tests.linuxcnc_double import ACCELERATIONS, INI, Block, LinuxCncDouble
 
 HOMING_ROOMS = {
-    axis: HomingRoom(at_the_switch_mm=25.0, to_the_switch_mm=425.0, same_point_mm=1.0)
+    axis: HomingRoom(
+        at_the_switch_mm=25.0,
+        to_the_switch_mm=425.0,
+        same_point_mm=1.0,
+        switch_at_mm=0.0,
+        searches=-1,
+    )
     for axis in AXES
 }
 
@@ -219,7 +225,10 @@ class Switches:
         # Beim Wegfahren, beim Suchen und beim Nachmessen, siehe core.machine.homing_watch.
         state = 5 if axis.leaving_since is not None else 7 if axis.searching else 0
         return HomingSample(
-            12 if axis.measuring else state, self.home_switch_tripped(joint), axis.motor_offset
+            12 if axis.measuring else state,
+            self.home_switch_tripped(joint),
+            axis.motor_offset,
+            axis.position,
         )
 
 

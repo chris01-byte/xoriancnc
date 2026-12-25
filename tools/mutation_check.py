@@ -657,21 +657,27 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Niemand wacht über die Referenzfahrt",
         OPERATIONS,
-        "                watch.check(axis, self._switches.homing(joint), place)\n",
+        "                watch.check(axis, self._switches.homing(joint), driver.clock())\n",
         "                pass\n",
     ),
     Mutation(
         "Ein loser Referenzschalter gibt der Achse eine falsche Referenz",
         HOMING_WATCH,
-        "if apart > self._rooms[axis].same_point_mm:",
+        "if apart > room.same_point_mm:",
         "if False:",
     ),
     Mutation(
         "Endet die Referenzfahrt zwischen zwei Takten, sieht niemand mehr nach",
         OPERATIONS,
-        "        while True:\n            driver.raise_on_error()\n            places = ",
+        "        while True:\n            driver.raise_on_error()\n            for joint",
         "        while driver.now.homing or not all(driver.now.homed[n] for n in joints):\n"
-        "            driver.raise_on_error()\n            places = ",
+        "            driver.raise_on_error()\n            for joint",
+    ),
+    Mutation(
+        "Hält LinuxCNC ein Gelenk für unterwegs, geht die Maschine nie wieder an",
+        OPERATIONS,
+        'driver.send("unhome", joint)',
+        'driver.send("unhome", -1)',
     ),
     Mutation(
         "Eine falsche Referenz überlebt den Abbruch",
@@ -694,8 +700,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Referenzschalter, der nur prellt, gilt als lose",
         HOMING_WATCH,
-        "_BOUNCES_FOR_TICKS = 2",
-        "_BOUNCES_FOR_TICKS = 0",
+        "_BOUNCES_FOR_SECONDS = 0.05",
+        "_BOUNCES_FOR_SECONDS = 0.0",
+    ),
+    Mutation(
+        "Geht der Referenzschalter zu früh wieder aus, stört das niemanden",
+        HOMING_WATCH,
+        "if state == _STANDS_BESIDE_IT and beyond > room.same_point_mm:",
+        "if False:",
+    ),
+    Mutation(
+        "Endet die zweite Messung, während jemand hinsieht, merkt es niemand",
+        HOMING_WATCH,
+        "self._first_offset.setdefault(axis, sample.offset_mm)",
+        "self._first_offset[axis] = sample.offset_mm",
+    ),
+    Mutation(
+        "Bei einer Achse, die nach plus sucht, ist vor und hinter dem Schalter vertauscht",
+        HOMING_WATCH,
+        "searches=1 if velocity > 0 else -1",
+        "searches=-1",
     ),
     Mutation(
         "Der Sprung beim ersten Auslösen gilt schon als zweite Messung",
@@ -706,7 +730,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine schnelle Achse verfehlt ihren eigenen Schaltpunkt",
         HOMING_WATCH,
-        "_REPEATS_WITHIN_MM + speed * _FILTERED_WITHIN_SECONDS",
+        "_REPEATS_WITHIN_MM + speed * _REPORTED_WITHIN_SECONDS",
         "_REPEATS_WITHIN_MM",
     ),
     Mutation(
