@@ -94,7 +94,8 @@ describe('SAFETY: Gesperrte Seite', () => {
     service.receive(statusDelta(1, { activity: 'program', pending: [] }));
     const next = { ...pendingToolChange, event_id: 'der-naechste' };
     service.receive(statusDelta(2, { activity: 'tool_change', pending: [next] }));
-    const button = () => screen.getByRole('button', { name: /^T2 ist eingesetzt/ });
+    // Nicht über Rolle und Namen: Das rechnet hier jedes Mal die ganze Stilvorlage durch.
+    const button = () => document.querySelector<HTMLElement>('.hold-button')!;
 
     for (let seq = 3; seq < 13; seq += 1) {
       pointer('pointerDown', {}, button());

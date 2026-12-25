@@ -2,6 +2,8 @@
    Istwerte. */
 .dialog-layer {
   display: grid;
+  /* So hoch wie der Platz, nicht wie der Inhalt. Sonst lägen die Knöpfe unter dem Rand. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   min-height: 0;
   padding: 16px 16px 16px calc(var(--side-width) + 16px);

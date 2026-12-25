@@ -6,7 +6,7 @@
  * `tools/mutation_check.py`.
  *
  *     npm run test:faults
- *     npm run test:faults -- --only Halten
+ *     npm run test:faults -- --only Halten,state/theme
  *     npm run test:faults -- --part 1/3
  */
 import { spawn } from 'node:child_process';
@@ -76,9 +76,12 @@ async function main(): Promise<number> {
       part: { type: 'string', default: '1/1' },
     },
   });
-  const wanted = values.only.toLowerCase();
+  const wanted = values.only.toLowerCase().split(',');
   const chosen = faults
-    .filter(({ file, name }) => `${file} ${name}`.toLowerCase().includes(wanted))
+    .filter(({ file, name }) => {
+      const text = `${file} ${name}`.toLowerCase();
+      return wanted.some((part) => text.includes(part));
+    })
     .filter(shareOf(values.part));
   if (chosen.length === 0) throw new Error(`Kein Fehler enthält „${values.only}“`);
 

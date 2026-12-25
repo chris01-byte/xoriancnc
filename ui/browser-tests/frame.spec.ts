@@ -125,6 +125,8 @@ for (const [name, size] of Object.entries(screens)) {
           await expectUncovered(stopButton(page), size);
         } else {
           await expect(page.getByRole('dialog')).toBeVisible();
+          await expectDialogFits(page, size);
+          await expectNothingSticksOut(page);
           await expectStopWorks(page, service, size);
         }
       });
@@ -204,7 +206,23 @@ async function expectStopWorks(page: Page, service: FakeService, screen: Screen)
   }
 }
 
-/** Nichts ist breiter als der Bildschirm, und in keiner Taste ist der Text abgeschnitten. */
+/** Der Dialog liegt ganz unter der Kopfzeile. Seine Knöpfe sind auch zu sehen, wenn er rollt. */
+async function expectDialogFits(page: Page, { height, width }: Screen): Promise<void> {
+  const header = (await page.locator('.frame__header').boundingBox())!;
+  const dialog = page.locator('.dialog');
+  const box = (await dialog.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  const keys = dialog.locator('.dialog__actions button, .tool-change__confirm button');
+  expect(await keys.count()).toBeGreaterThan(0);
+  for (const key of await keys.all()) {
+    const place = (await key.boundingBox())!;
+    expect(place.y + place.height, await key.innerText()).toBeLessThanOrEqual(box.y + box.height);
+  }
+}
+
+/** Nichts ist breiter als der Bildschirm, und nirgends ist ein Text abgeschnitten. */
 async function expectNothingSticksOut(page: Page): Promise<void> {
   const problems = await page.evaluate(() => {
     const found: string[] = [];
@@ -212,7 +230,8 @@ async function expectNothingSticksOut(page: Page): Promise<void> {
     if (root.scrollWidth > window.innerWidth || root.scrollHeight > window.innerHeight) {
       found.push(`Die Seite rollt: ${root.scrollWidth} × ${root.scrollHeight}`);
     }
-    for (const element of document.querySelectorAll<HTMLElement>('button, .state-field, .pane')) {
+    const parts = 'button, .state-field, .pane, .signal dt, .signal dd, .dialog__body';
+    for (const element of document.querySelectorAll<HTMLElement>(parts)) {
       const { left, right, width } = element.getBoundingClientRect();
       if (width === 0) continue;
       const name = `${element.className}: ${element.textContent.slice(0, 40)}`;

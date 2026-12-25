@@ -241,6 +241,11 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .fields .choice {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .legend {
     gap: 9px;
   }
@@ -254,5 +259,20 @@
   .log__entries li,
   .facts > div {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Das schmalste Telefon. „Werkzeugwechsel“ passt nur ohne das Zeichen daneben. */
+@media (max-width: 360px) {
+  .state-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .state-field .shape {
+    display: none;
+  }
+
+  .state-field strong {
+    font-size: 20px;
   }
 }

@@ -398,14 +398,17 @@
 }
 
 /* Beobachtete Signale: grau, solange nichts auffällt. */
+/* Zwei gleich breite Spalten, aber kein Wort wird abgeschnitten. */
 .signals {
   display: grid;
-  gap: 1px;
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, 1fr);
+  gap: 1px 0;
 }
 
 .signal {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   gap: 12px;
   align-items: center;
   min-height: 34px;
