@@ -21,7 +21,10 @@ export function AccessDialog({
 }: AccessDialogProps) {
   const [chosen, setChosen] = useState<AccessRole>(lastRole ?? 'observer');
   // SAFETY: Whoever goes on pressing „Stopp“ hits „Beobachten“ here, and an observer cannot stop.
-  const role = isStopWaiting ? 'operator' : chosen;
+  // It stays like this when the stop expires, else the choice jumps below somebody who is typing.
+  const [isOperatorOnly, setIsOperatorOnly] = useState(isStopWaiting);
+  if (isStopWaiting && !isOperatorOnly) setIsOperatorOnly(true);
+  const role = isOperatorOnly ? 'operator' : chosen;
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -58,8 +61,14 @@ export function AccessDialog({
           {de.connectionLost.hint}
         </p>
       )}
-      <p>{isStopWaiting ? de.access.textForStop : de.access.text}</p>
-      {isStopWaiting ? null : (
+      <p>
+        {isStopWaiting
+          ? de.access.textForStop
+          : isOperatorOnly
+            ? de.access.textAsOperator
+            : de.access.text}
+      </p>
+      {isOperatorOnly ? null : (
         <fieldset>
           <legend>{de.access.role}</legend>
           <label>

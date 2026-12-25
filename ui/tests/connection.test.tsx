@@ -191,13 +191,49 @@ describe('Verbindung und Werte', () => {
       expect(actions()).toEqual(['program.stop', 'program.stop']);
     });
 
-    it('stoppt aber kein Leerzeichen, das jemand gerade in einen Text tippt', async () => {
+    it('SAFETY: geht er auch auf den Werkzeugwechsel mit und danach zurück', () => {
+      open();
+      act(() => pageStop().focus());
+      receive(statusDelta(1, { activity: 'tool_change', pending: [pendingToolChange] }));
+      expect(screen.getByRole('button', { name: de.toolChange.stop })).toHaveFocus();
+      receive(statusDelta(2, { activity: 'program', pending: [] }));
+      expect(pageStop()).toHaveFocus();
+    });
+
+    it('nimmt auch ein Dialog ohne „Stopp“ ihn nur, solange er da ist', () => {
+      // Die nächste Taste darf nichts bestätigen, und danach hält sie wieder an.
+      open();
+      act(() => pageStop().focus());
+      fireEvent.click(screen.getByRole('button', { name: de.navigation.configuration }));
+      expect(screen.getByRole('dialog')).toHaveFocus();
+      fireEvent.click(screen.getByRole('button', { name: de.setup.cancel }));
+      expect(pageStop()).toHaveFocus();
+    });
+
+    it.each([
+      ['die Seite rollt', () => document.body],
+      ['einen anderen Knopf meint', () => screen.getByRole('button', { name: 'Diagnose' })],
+      ['einen Text tippt', () => screen.getByRole('textbox', { name: de.program.mdiLabel })],
+    ])('SAFETY: bricht er nichts ab, wenn jemand gerade %s', async (_case, find) => {
+      // Zwei Sekunden Funkloch, und die Leertaste brach das laufende Programm ab.
       open();
       fireEvent.click(screen.getByRole('button', { name: de.navigation.program }));
-      act(() => screen.getByRole('textbox', { name: de.program.mdiLabel }).focus());
+      act(() => find().focus());
       await pass(2200);
       expect(lostStop()).not.toHaveFocus();
     });
+  });
+
+  it('SAFETY: auf jeder Tafel ist „Stopp“ der Knopf, den die Stilvorlage in die Mitte legt', async () => {
+    open();
+    await pass(2200);
+    const inTheMiddle = () => document.querySelector('.stop-panel > .stop-panel__stop');
+    const stop = within(lost()!).getByRole('button', { name: de.execute.stop });
+    expect(inTheMiddle()).toBe(stop);
+    fireEvent.click(stop);
+    receive(statusDelta(1, {}));
+    const after = screen.getByRole('dialog', { name: de.afterStop.title });
+    expect(inTheMiddle()).toBe(within(after).getByRole('button', { name: de.execute.stop }));
   });
 
   it('SAFETY: zeigt nach „Stopp“ wieder „Keine Verbindung“, wenn sie noch einmal abreißt', async () => {
@@ -218,6 +254,8 @@ describe('Verbindung und Werte', () => {
         name: de.stopNotice.again['machine.disable'],
       });
     const button = own();
+    // Daran erkennt ihn die Stilvorlage und lässt ihn in der Ecke.
+    expect(button).toHaveClass('stop-notice__stop');
     fireEvent.click(button);
     await pass(1300);
     expect(lost()).toBeInTheDocument();
@@ -246,6 +284,13 @@ describe('Verbindung und Werte', () => {
     cleanup();
     sockets = [];
     render(<App />);
+    // Der Hinweis steht sofort wieder da, auch über einer Anmeldung.
+    expect(screen.getByRole('alert')).toHaveTextContent('Ausschalten nicht zugestellt');
+    act(() => {
+      socket().open();
+      socket().receive({ v: 1, type: 'access.required' });
+    });
+    expect(screen.getByText(de.access.textForStop)).toBeInTheDocument();
     connect();
     expect(socket().sentDocuments()).toMatchObject([{ action: 'machine.disable', resent: true }]);
   });
@@ -373,6 +418,21 @@ describe('Verbindung und Werte', () => {
     expect(actions()).toEqual(['machine.disable']);
   });
 
+  it('lässt die Rolle wieder wählen, wenn der Stopp bei der Anmeldung längst verfallen ist', async () => {
+    open({ ...baseStatus, access: { role: 'operator', lan_enabled: true } });
+    act(() => socket().disconnect());
+    fireEvent.click(screen.getByRole('button', { name: de.setup.disable }));
+    await pass(61_000);
+    act(() => {
+      socket().open();
+      socket().receive({ v: 1, type: 'access.required' });
+    });
+    expect(screen.getByRole('radio', { name: de.access.observer })).toBeInTheDocument();
+    expect(screen.queryByText(de.access.textForStop)).not.toBeInTheDocument();
+    // Dass er fehlte, steht trotzdem noch da.
+    expect(screen.getByText(de.stopNotice.useEstop)).toBeInTheDocument();
+  });
+
   it('SAFETY: die Anmeldung löst den Dialog nach „Stopp“ ab und bringt ihn nicht wieder', async () => {
     open({ ...baseStatus, access: { role: 'operator', lan_enabled: true } });
     await pass(2200);
@@ -433,9 +493,9 @@ describe('Verbindung und Werte', () => {
 
     const notice = screen.getByText(de.stopNotice.refused['machine.disable']).closest('section');
     expect(notice).toHaveTextContent('milltask hat sich beendet.');
-    fireEvent.click(
-      within(notice as HTMLElement).getByRole('button', { name: de.stopNotice.dismiss }),
-    );
+    const read = within(notice as HTMLElement).getByRole('button', { name: de.stopNotice.dismiss });
+    expect(read).toHaveClass('stop-notice__dismiss');
+    fireEvent.click(read);
     expect(screen.queryByText(de.stopNotice.refused['machine.disable'])).not.toBeInTheDocument();
   });
 

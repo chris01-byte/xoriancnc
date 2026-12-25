@@ -27,6 +27,7 @@ import { acceptedResponse, baseStatus, pendingToolChange } from './fixtures';
 let count = 0;
 beforeEach(() => {
   pressGuard.quietMs = 700;
+  pressGuard.calmMs = 3000;
   vi.useFakeTimers();
   // Die nachgebildete Uhr beginnt vor jedem Test von vorn, die echte nie.
   vi.advanceTimersByTime((count += 1) * 60_000);
@@ -50,9 +51,9 @@ function pointer(name: PointerEventName, details: object = {}, target: Element =
   for (const [key, value] of Object.entries(all)) Object.defineProperty(event, key, { value });
   fireEvent(target, event);
 }
-const tap = (place: object = {}) => {
-  pointer('pointerDown', place);
-  pointer('pointerUp', place);
+const tap = (place: object = {}, target?: Element) => {
+  pointer('pointerDown', place, target);
+  pointer('pointerUp', place, target);
 };
 /** Gib allem auf der Seite einen Platz. jsdom ordnet nichts an. */
 const layOut = () =>
@@ -99,11 +100,11 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     expect(isGuarded()).toBe(false);
   });
 
-  it('SAFETY: der Schutz gilt in Wirklichkeit 0,7 s', async () => {
-    // Alle Tests stellen ihn selbst ein.
+  it('SAFETY: in Wirklichkeit gilt der Schutz 0,7 s, und beruhigt ist jemand nach 3 s', async () => {
+    // Alle Tests stellen beides selbst ein.
     vi.resetModules();
     const { pressGuard: original } = await import('../src/state/press-guard');
-    expect(original.quietMs).toBe(700);
+    expect(original).toEqual({ quietMs: 700, calmMs: 3000 });
   });
 
   it('hält niemanden auf, der längst woanders weiterarbeitet', async () => {
@@ -334,11 +335,14 @@ describe('Bestätigen, was eben erst erschienen ist', () => {
     [
       'die Bedienung nach „Stopp“ freigeben',
       de.afterStop.close,
+      { everyMs: 300, quietMs: 700 },
       <AfterStop key="" activity="idle" onClose={vi.fn()} onStop={vi.fn()} />,
     ],
     [
-      'einen Hinweis zum Stopp wegnehmen',
+      // Am Telefon war die Warnung sonst nach jedem zweiten Druck weg, ungelesen.
+      'einen Hinweis zum Stopp wegnehmen, auch nicht einmal je Sekunde',
       de.stopNotice.dismiss,
+      { everyMs: 1000, quietMs: 3000 },
       <StopNoticeBar
         key=""
         needsLogin={false}
@@ -347,16 +351,57 @@ describe('Bestätigen, was eben erst erschienen ist', () => {
         onStop={vi.fn()}
       />,
     ],
-  ])('SAFETY: wer weiter auf „Stopp“ hämmert, kann nicht %s', async (_case, name, layer) => {
-    render(layer);
-    for (let taps = 0; taps < 5; taps += 1) {
-      tap();
-      await pass(300);
+  ])(
+    'SAFETY: wer weiter auf „Stopp“ drückt, kann nicht %s',
+    async (_case, name, { everyMs, quietMs }, layer) => {
+      render(layer);
+      for (let taps = 0; taps < 5; taps += 1) {
+        tap();
+        await pass(everyMs);
+        expect(screen.getByRole('button', { name })).toBeDisabled();
+        expect(screen.getByRole('button', { name: de.execute.stop })).toBeEnabled();
+      }
+      await pass(quietMs - everyMs - 50);
       expect(screen.getByRole('button', { name })).toBeDisabled();
-      expect(screen.getByRole('button', { name: de.execute.stop })).toBeEnabled();
+      await pass(100);
+      expect(screen.getByRole('button', { name })).toBeEnabled();
+    },
+  );
+});
+
+describe('Weiterdrücken nach „Stopp“', () => {
+  const stopOf = () => screen.getByRole('button', { name: de.execute.stop });
+
+  it('SAFETY: jeder Druck hält an, auch neben dem Knopf, bis der Bediener sich beruhigt', async () => {
+    // „Programm stoppen“ im Dialog lag woanders als „Stopp“ auf der Tafel. Einer von sechs kam an.
+    const onStop = vi.fn();
+    render(<AfterStop activity="idle" onClose={vi.fn()} onStop={onStop} />);
+    const text = screen.getByText(de.afterStop.hint);
+    for (let taps = 1; taps <= 4; taps += 1) {
+      await pass(1000);
+      tap({}, text);
+      expect(onStop).toHaveBeenCalledTimes(taps);
     }
-    await pass(450);
-    expect(screen.getByRole('button', { name })).toBeEnabled();
+    // Der Knopf selbst zählt nicht doppelt, und „Zurück“ hält nichts an.
+    tap({}, stopOf());
+    expect(onStop).toHaveBeenCalledTimes(5);
+    tap({}, screen.getByRole('button', { name: de.afterStop.close }));
+    expect(onStop).toHaveBeenCalledTimes(5);
+
+    await pass(3050);
+    tap({}, text);
+    expect(onStop).toHaveBeenCalledTimes(5);
+    tap({}, stopOf());
+    expect(onStop).toHaveBeenCalledTimes(6);
+  });
+
+  it('auf „Keine Verbindung“ hält nur der Knopf an, sonst bräche jede Berührung etwas ab', () => {
+    const onStop = vi.fn();
+    render(<ConnectionLost measuredAt={0} onStop={onStop} />);
+    tap({}, screen.getByText(de.connectionLost.hint));
+    expect(onStop).not.toHaveBeenCalled();
+    tap({}, stopOf());
+    expect(onStop).toHaveBeenCalledTimes(1);
   });
 });
 

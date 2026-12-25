@@ -57,11 +57,21 @@ describe('AccessDialog', () => {
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.getByText(de.access.textForStop)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(de.access.pin), { target: { value: '1234' } });
+
+    // Verfällt der Stopp, während jemand tippt, springt nichts um. Nur der Grund stimmt nicht mehr.
+    rendered.rerender(dialog(false));
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByText(de.access.textForStop)).not.toBeInTheDocument();
+    expect(screen.getByText(de.access.textAsOperator)).toBeInTheDocument();
     fireEvent.submit(screen.getByRole('dialog'));
     expect(authenticate).toHaveBeenCalledWith('operator', '1234');
+    rendered.unmount();
 
-    rendered.rerender(dialog(false));
+    // Wartet keiner, hat der Bediener die Wahl, bis einer dazukommt.
+    const next = render(dialog(false));
     expect(screen.getByLabelText(de.access.observer)).toBeChecked();
+    next.rerender(dialog(true));
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
   });
 
   it('shows a rejected PIN without changing the selected role', async () => {

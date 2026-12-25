@@ -15,13 +15,14 @@ interface StopNoticeBarProps {
 
 /**
  * SAFETY: Says over everything else that a stop did not arrive, and what helps instead. It may
- * cover the „Stopp“ of the page, so it has its own. That one stays at its place in the corner,
- * whatever the text says, and „Gelesen“ never comes to lie below the finger.
+ * cover the „Stopp“ of the page, so it has its own, always in the corner. It never reaches the
+ * „Stopp“ of a panel. „Gelesen“ waits until the operator has calmed down: Somebody who pressed once
+ * a second dismissed the warning unread.
  */
 export function StopNoticeBar({ needsLogin, notice, onDismiss, onStop }: StopNoticeBarProps) {
   const { action, reason, retrying, state } = notice;
   const surface = useCover<HTMLElement>();
-  const isSettled = useSettled(state);
+  const isCalm = useSettled(state, 'calmMs');
   return (
     <section className="stop-notice" ref={surface} role="alert">
       <div className="stop-notice__text">
@@ -30,12 +31,13 @@ export function StopNoticeBar({ needsLogin, notice, onDismiss, onStop }: StopNot
         {reason === null ? null : <p>{reason}</p>}
         {retrying ? (
           <p>{needsLogin ? de.stopNotice.retryingAfterLogin : de.stopNotice.retrying}</p>
-        ) : (
-          <TouchButton disabled={!isSettled} onClick={onDismiss}>
-            {de.stopNotice.dismiss}
-          </TouchButton>
-        )}
+        ) : null}
       </div>
+      {retrying ? null : (
+        <TouchButton className="stop-notice__dismiss" disabled={!isCalm} onClick={onDismiss}>
+          {de.stopNotice.dismiss}
+        </TouchButton>
+      )}
       {onStop === null ? null : (
         <StopButton className="stop-notice__stop" onStop={() => onStop(action)}>
           {de.stopNotice.again[action]}

@@ -34,6 +34,9 @@ interface OpenStop {
   isReceived: boolean;
 }
 
+/** Was davon ein Neuladen der Seite übersteht. Nur die Uhr an der Wand läuft dabei weiter. */
+type KeptStop = Pick<OpenStop, 'action' | 'id' | 'isReceived'> & { at: number };
+
 /**
  * Zwei Uhren. Die eine springt nicht, wenn jemand die Zeit stellt, steht aber auf manchen Geräten im
  * Standby. Die andere läuft dort weiter.
@@ -85,6 +88,7 @@ export class StopCourier {
   public received(id: string): void {
     if (this.open?.id === id) {
       this.open.isReceived = true;
+      this.keep(this.open);
       this.show(null);
     }
   }
@@ -125,8 +129,9 @@ export class StopCourier {
       if (stop === null) {
         sessionStorage.removeItem(storageKey);
       } else {
-        const { action, id, requestedAt } = stop;
-        sessionStorage.setItem(storageKey, JSON.stringify({ action, id, at: requestedAt.wall }));
+        const { action, id, isReceived, requestedAt } = stop;
+        const kept: KeptStop = { action, id, isReceived, at: requestedAt.wall };
+        sessionStorage.setItem(storageKey, JSON.stringify(kept));
       }
     } catch {
       // Manche Browser erlauben keinen Speicher. Dann gilt er nur bis zum Neuladen.
@@ -135,17 +140,18 @@ export class StopCourier {
 
   private restore(): void {
     const now = this.options.now();
-    let kept: { action: StopAction; id: string; at: number } | null = null;
+    let kept: KeptStop | null = null;
     try {
-      kept = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as typeof kept;
+      kept = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as KeptStop | null;
     } catch {
       // Dann gibt es nichts nachzuholen.
     }
     if (kept === null) return;
-    const { action, at, id } = kept;
+    const { at, ...stop } = kept;
     const requestedAt = { steady: now.steady - (now.wall - at), wall: at };
-    const stop = { action, id, requestedAt, sentAt: now.steady, isReceived: false };
-    this.keep(this.isRecent(stop) ? stop : null);
+    this.open = { ...stop, requestedAt, sentAt: now.steady };
+    // Das steht sofort wieder da, auch wenn er längst verfallen ist. Gelesen hat es noch niemand.
+    if (!this.open.isReceived) this.report(this.open);
   }
 
   private send(stop: OpenStop, resent: boolean): Promise<CommandResponse> {

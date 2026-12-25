@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 import { de } from '../i18n/de';
 import { useCover } from '../state/press-guard';
+import { useStopFocus } from '../state/stop-focus';
 import { StopButton } from './stop-button';
 
 interface StopPanelProps {
@@ -11,6 +12,8 @@ interface StopPanelProps {
   /** `null`, wenn von hier aus niemand bedienen darf. */
   onStop: (() => void) | null;
   role: 'alertdialog' | 'dialog';
+  /** Jeder Druck hält an, der keinem Knopf gilt. */
+  stopsEverywhere?: boolean;
   title: string;
 }
 
@@ -20,15 +23,26 @@ interface StopPanelProps {
  * SAFETY: The button lies there whatever is written above and below. So one panel can follow another
  * under the finger of somebody who goes on pressing.
  */
-export function StopPanel({ children, footer, onStop, role, title }: StopPanelProps) {
+export function StopPanel({
+  children,
+  footer,
+  onStop,
+  role,
+  stopsEverywhere = false,
+  title,
+}: StopPanelProps) {
   const surface = useCover<HTMLElement>();
-  const stop = useStopFocus();
+  useStopFocus(surface);
   return (
     <section
       aria-describedby="stop-panel-text"
       aria-label={title}
       aria-modal="true"
       className="stop-panel"
+      onPointerDown={({ target }) => {
+        const isOnButton = target instanceof Element && target.closest('button') !== null;
+        if (stopsEverywhere && !isOnButton) onStop?.();
+      }}
       ref={surface}
       role={role}
     >
@@ -37,32 +51,11 @@ export function StopPanel({ children, footer, onStop, role, title }: StopPanelPr
         {children}
       </div>
       {onStop === null ? null : (
-        <StopButton className="stop-panel__stop" onStop={onStop} ref={stop}>
+        <StopButton className="stop-panel__stop" onStop={onStop}>
           {de.execute.stop}
         </StopButton>
       )}
       <div className="stop-panel__footer">{footer}</div>
     </section>
   );
-}
-
-/**
- * Gibt „Stopp“ den Fokus, solange die Tafel zu sehen ist.
- *
- * SAFETY: The page below loses it. Whoever stops with the keyboard would press on without effect.
- * Who is typing a text keeps none: The next space would stop the machine.
- */
-function useStopFocus() {
-  const stop = useRef<HTMLButtonElement>(null);
-  const [before] = useState(() => document.activeElement);
-  useEffect(() => {
-    if (before?.matches('input, textarea, select') !== true) {
-      stop.current?.focus({ preventScroll: true });
-    }
-    return () => {
-      const own = before?.closest<HTMLElement>('.stop-button');
-      own?.focus({ preventScroll: true });
-    };
-  }, [before]);
-  return stop;
 }

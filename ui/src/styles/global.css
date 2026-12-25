@@ -127,8 +127,23 @@ select:focus-visible {
 }
 
 .app-shell {
+  /* So hoch ist „Stopp“ auf jeder Tafel. Auch der Hinweis zum Stopp richtet sich danach. */
+  --stop-height: 120px;
   min-height: 100vh;
   background: linear-gradient(135deg, var(--color-bg) 0%, var(--color-bg-gradient) 100%);
+}
+
+/* Kleine und quer gehaltene Bildschirme. Der Text und „Zurück“ passen trotzdem noch darauf. */
+@media (max-width: 480px), (max-height: 620px) {
+  .app-shell {
+    --stop-height: 100px;
+  }
+}
+
+@media (max-height: 420px) {
+  .app-shell {
+    --stop-height: 80px;
+  }
 }
 
 .status-bar {
@@ -238,7 +253,6 @@ body[data-guarded='pressed'] .press-hint {
 
 /* Liegt über allem, auch über Dialogen (z-index 10). Nur der Hinweis zum Stopp liegt höher. */
 .stop-panel {
-  --stop-height: 120px;
   position: fixed;
   z-index: 20;
   inset: 0;
@@ -296,10 +310,8 @@ body[data-guarded='pressed'] .press-hint {
   justify-self: end;
 }
 
-/* Kleine und quer gehaltene Bildschirme: Text, „Stopp“ und „Zurück“ passen trotzdem darauf. */
 @media (max-width: 480px), (max-height: 620px) {
   .stop-panel {
-    --stop-height: 100px;
     gap: 8px;
     padding: 16px;
   }
@@ -317,21 +329,17 @@ body[data-guarded='pressed'] .press-hint {
   }
 }
 
-@media (max-height: 420px) {
-  .stop-panel {
-    --stop-height: 80px;
-  }
-}
-
-/* SAFETY: Its „Stopp“ lies in the corner at the top. Longer text or „Gelesen“ never push it away. */
+/* SAFETY: Its „Stopp“ lies in the corner at the top, longer text never pushes it away. The notice
+   ends above the „Stopp“ in the middle of a panel. What does not fit into it can be scrolled. */
 .stop-notice {
   position: fixed;
   z-index: 30;
   inset: 0 0 auto;
   display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 18px;
-  align-items: start;
+  gap: 6px 18px;
+  max-height: calc(50% - var(--stop-height) / 2);
   padding: 14px 18px;
   border-bottom: 4px solid var(--color-danger);
   background: var(--palette-6e2d35);
@@ -340,16 +348,11 @@ body[data-guarded='pressed'] .press-hint {
 
 .stop-notice__text {
   display: grid;
-  justify-items: center;
   gap: 6px;
+  align-content: start;
+  justify-items: center;
+  overflow: auto;
   text-align: center;
-}
-
-.stop-notice > .stop-notice__stop {
-  min-width: 100px;
-  max-width: 140px;
-  min-height: 72px;
-  border-color: var(--palette-ffe1e4);
 }
 
 .stop-notice h2,
@@ -360,6 +363,56 @@ body[data-guarded='pressed'] .press-hint {
 .stop-notice__estop {
   font-size: var(--font-size-xl);
   font-weight: 800;
+}
+
+.stop-notice > .stop-notice__dismiss {
+  grid-row: 2;
+  justify-self: center;
+}
+
+.stop-notice > .stop-notice__stop {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  align-self: start;
+  min-width: 100px;
+  max-width: 140px;
+  min-height: 72px;
+  border-color: var(--palette-ffe1e4);
+}
+
+@media (max-width: 480px), (max-height: 620px) {
+  .stop-notice {
+    padding: 8px 12px;
+  }
+
+  .stop-notice h2 {
+    font-size: 1.2rem;
+  }
+
+  .stop-notice__estop {
+    font-size: var(--font-size-lg);
+  }
+}
+
+/* Quer gehalten ist unter dem Text kein Platz mehr für „Gelesen“, daneben schon. */
+@media (max-height: 420px) {
+  .stop-notice {
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .stop-notice > .stop-notice__dismiss {
+    grid-area: 1 / 1;
+    align-self: start;
+  }
+
+  .stop-notice__text {
+    grid-column: 2;
+  }
+
+  .stop-notice > .stop-notice__stop {
+    grid-area: 1 / 3;
+  }
 }
 
 /* Am unteren Rand: Erscheint oder verschwindet es, bleibt jeder Knopf an seinem Platz. */
@@ -546,7 +599,6 @@ body[data-guarded='pressed'] .press-hint {
 
 /* In der schmalen Spalte passen Titel und Umschalter nicht nebeneinander. */
 .dro-panel .section-heading {
-  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -563,6 +615,7 @@ body[data-guarded='pressed'] .press-hint {
 
 .section-heading {
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   align-items: center;
   justify-content: space-between;
@@ -761,9 +814,15 @@ body[data-guarded='pressed'] .press-hint {
   color: var(--palette-b9c8d4);
 }
 
+/* Ist neben dem Knopf zu wenig Platz, steht der Hinweis darunter. */
 .key-jog {
-  grid-template-columns: auto minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+}
+
+.key-jog p {
+  flex: 1 1 20rem;
 }
 
 .button-grid {
@@ -851,11 +910,14 @@ body[data-guarded='pressed'] .press-hint {
   color: var(--palette-b9c8d4);
 }
 
+/* SAFETY: Never wider than the screen. Otherwise a phone enlarges the page to fit, and the panel with
+   „Stopp“ lies partly beside the screen. */
 .execute-view,
 .program-view,
 .tools-view,
 .diagnostics-view {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 
@@ -983,6 +1045,7 @@ body[data-guarded='pressed'] .press-hint {
 .diagnostics-telemetry > div {
   display: grid;
   gap: 3px;
+  overflow-wrap: anywhere;
 }
 
 .diagnostics-telemetry dt {
@@ -1267,6 +1330,7 @@ body[data-guarded='pressed'] .press-hint {
 .file-upload {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
   gap: 8px;
   align-items: center;
   color: var(--palette-c9d7e1);

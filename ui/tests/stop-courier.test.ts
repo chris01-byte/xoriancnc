@@ -238,10 +238,12 @@ describe('Stopp zustellen', () => {
       attempts[0]?.lose();
       await settle();
       reload(2000);
+      // Der Hinweis dazu ist sofort wieder da, nicht erst nach einer Sekunde.
       expect(attempts).toEqual([]);
+      expect(notices).toEqual([{ action: 'machine.disable', ...undelivered }]);
       now = receiptMs;
       courier.check();
-      expect(notices).toEqual([{ action: 'machine.disable', ...undelivered }]);
+      expect(notices).toHaveLength(1);
 
       courier.connected();
       expect(attempts).toMatchObject([{ action: 'machine.disable', id: 'stop-1', resent: true }]);
@@ -253,15 +255,35 @@ describe('Stopp zustellen', () => {
       expect(attempts).toEqual([]);
     });
 
-    it('SAFETY: holt nach einer Minute nichts mehr nach', async () => {
+    it('SAFETY: holt nach einer Minute nichts mehr nach, sagt es aber, bis es gelesen ist', async () => {
       request('program.stop');
       attempts[0]?.lose();
       await settle();
       now = 20_000;
       reload(retryMs - 20_000);
+      const expired = { action: 'program.stop', ...undelivered, retrying: false };
+      expect(notices).toEqual([expired]);
       courier.connected();
       expect(attempts).toEqual([]);
+
+      reload(5000);
+      expect(notices).toEqual([expired]);
+      courier.dismiss();
+      reload(0);
+      expect(notices).toEqual([]);
       expect(sessionStorage.getItem(storageKey)).toBeNull();
+    });
+
+    it('schreckt nicht auf, wenn der Service ihn schon hatte, und fragt nach', async () => {
+      request('program.stop');
+      courier.received('stop-1');
+      reload(100);
+      expect(notices).toEqual([]);
+      courier.connected();
+      expect(attempts).toMatchObject([{ id: 'stop-1', resent: true }]);
+      now = settlingMs;
+      courier.check();
+      expect(notices).toMatchObject([{ state: 'unconfirmed', retrying: false }]);
     });
 
     it('vergisst ihn, wenn der Bediener den Hinweis gelesen hat', async () => {

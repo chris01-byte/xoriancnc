@@ -15,10 +15,13 @@ interface AfterStopProps {
  * Folgt auf „Stopp“, wenn der Knopf sonst verschwände: auf der Tafel, im Dialog oder im Hinweis.
  *
  * SAFETY: Whoever presses „Stopp“ in fright goes on pressing, maybe only once a second. In the trial
- * the next press started a homing run. The button that goes back lies far from every „Stopp“.
+ * the next press started a homing run. The button that goes back lies far from every „Stopp“. All the
+ * rest of the panel stops, too, until the operator has calmed down: The button in the dialog was
+ * somewhere else.
  */
 export function AfterStop({ activity, onClose, onStop }: AfterStopProps) {
   const isSettled = useSettled('');
+  const isCalm = useSettled('', 'calmMs');
   return (
     <StopPanel
       footer={
@@ -28,6 +31,7 @@ export function AfterStop({ activity, onClose, onStop }: AfterStopProps) {
       }
       onStop={onStop}
       role="dialog"
+      stopsEverywhere={!isCalm}
       title={de.afterStop.title}
     >
       <p className="after-stop__state">

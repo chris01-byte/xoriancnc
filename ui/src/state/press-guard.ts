@@ -4,7 +4,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 export const pressGuard = {
   /** So lange muss Ruhe sein, bis ein Druck wieder dem gelten kann, was gerade zu sehen ist. */
   quietMs: 700,
+  /** So lange, bis auch jemand fertig ist, der langsam immer wieder auf „Stopp“ drückt. */
+  calmMs: 3000,
 };
+type Wait = keyof typeof pressGuard;
 const checkEveryMs = 50;
 
 interface Press {
@@ -49,12 +52,16 @@ class Presses {
    * Rufe `callback`, sobald es von jetzt an lange genug ruhig war. Mit `matters` stören nur die
    * Drücke, auf die es ankommt, und alle, die schon begonnen haben.
    */
-  public whenQuiet(callback: () => void, matters: (press: Press) => boolean): () => void {
+  public whenQuiet(
+    callback: () => void,
+    matters: (press: Press) => boolean,
+    wait: Wait = 'quietMs',
+  ): () => void {
     const begun = new Set(this.held.values());
     const disturbs = (press: Press) => begun.has(press) || matters(press);
     let since = performance.now();
     const isQuiet = () =>
-      performance.now() - since >= pressGuard.quietMs && ![...this.held.values()].some(disturbs);
+      performance.now() - since >= pressGuard[wait] && ![...this.held.values()].some(disturbs);
     if (isQuiet()) {
       callback();
       return () => undefined;
@@ -129,18 +136,19 @@ export function useCover<Layer extends HTMLElement>(): RefObject<Layer | null> {
  *
  * SAFETY: The second press of a double click must not confirm what has only just appeared.
  */
-export function useSettled(key: string | null): boolean {
+export function useSettled(key: string | null, wait: Wait = 'quietMs'): boolean {
   const [settled, setSettled] = useState<string | null>(null);
   useEffect(() => {
     if (key === null) return undefined;
     const cancel = presses.whenQuiet(
       () => setSettled(key),
       () => true,
+      wait,
     );
     return () => {
       cancel();
       setSettled(null);
     };
-  }, [key]);
+  }, [key, wait]);
   return key !== null && settled === key;
 }

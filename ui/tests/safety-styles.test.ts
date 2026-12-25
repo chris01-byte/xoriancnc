@@ -8,9 +8,20 @@ const css = readFileSync(resolve(import.meta.dirname, '../src/styles/global.css'
   '',
 );
 
+/** Nur was für diese Bildschirme gilt. */
+function only(media: string): string {
+  return css
+    .split('@media ')
+    .filter((part) => part.startsWith(`${media} {`))
+    .map((part) => part.slice(media.length + 2, part.indexOf('\n}')))
+    .join('\n');
+}
+const small = only('(max-width: 480px), (max-height: 620px)');
+const low = only('(max-height: 420px)');
+
 /** Was für diesen Selektor steht, in der Reihenfolge der Datei. */
-function rule(selector: string): string {
-  const found = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
+function rule(selector: string, sheet = css): string {
+  const found = [...sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
     ([, names]) => names?.trim().replace(/\s+/g, ' ') === selector,
   );
   expect(found, selector).not.toHaveLength(0);
@@ -69,15 +80,13 @@ describe('SAFETY: Stilvorlage', () => {
     expect(rule('.after-stop__close')).toMatch(/align-self:\s*end;/);
   });
 
-  it('macht die Tafel auf kleinen und quer gehaltenen Bildschirmen niedriger', () => {
-    // Sonst passt der Satz zum Not-Aus nicht mehr über „Stopp“.
-    const heightWithin = (media: string) =>
-      css
-        .split(`@media ${media} {`)
-        .map((part) => /^[^@]*?--stop-height:\s*(\d+)px/.exec(part)?.[1]);
-    expect(rule('.stop-panel')).toContain('--stop-height: 120px;');
-    expect(heightWithin('(max-width: 480px), (max-height: 620px)')).toContain('100');
-    expect(heightWithin('(max-height: 420px)')).toContain('80');
+  it('macht „Stopp“ auf kleinen und quer gehaltenen Bildschirmen niedriger', () => {
+    // Sonst passt der Satz zum Not-Aus nicht mehr darüber.
+    expect(rule('.app-shell')).toContain('--stop-height: 120px;');
+    expect(rule('.app-shell', small)).toContain('--stop-height: 100px;');
+    expect(rule('.app-shell', low)).toContain('--stop-height: 80px;');
+    expect(rule('.stop-panel', small)).toMatch(/gap:\s*8px;\s*padding:\s*16px;/);
+    expect(rule('.stop-panel h1', small)).toMatch(/font-size:\s*1\.4rem;/);
   });
 
   it('beginnt auf einem Stopp-Knopf kein Wischen', () => {
@@ -93,7 +102,30 @@ describe('SAFETY: Stilvorlage', () => {
   it('hält „Stopp“ im Hinweis in der Ecke, was auch darin steht', () => {
     // Zentriert rutschte er, sobald „Gelesen“ dazukam, und das lag dann unter dem Finger.
     expect(rule('.stop-notice')).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\) auto;/);
-    expect(rule('.stop-notice')).toMatch(/align-items:\s*start;/);
+    expect(rule('.stop-notice > .stop-notice__stop')).toMatch(/grid-column:\s*2;/);
+    expect(rule('.stop-notice > .stop-notice__stop')).toMatch(/align-self:\s*start;/);
+  });
+
+  it('lässt den Hinweis über dem „Stopp“ einer Tafel enden', () => {
+    // Am Telefon verdeckte er ihn, und „Gelesen“ lag darauf.
+    expect(rule('.stop-notice')).toContain('max-height: calc(50% - var(--stop-height) / 2);');
+    // Der Text gibt nach und lässt sich rollen. „Gelesen“ bleibt zu sehen, quer gehalten daneben.
+    expect(rule('.stop-notice')).toMatch(/grid-template-rows:\s*minmax\(0, 1fr\) auto;/);
+    expect(rule('.stop-notice > .stop-notice__dismiss')).toMatch(/grid-row:\s*2;/);
+    expect(rule('.stop-notice__text')).toMatch(/overflow:\s*auto;/);
+    expect(rule('.stop-notice', low)).toContain('grid-template-rows: minmax(0, 1fr);');
+    expect(rule('.stop-notice', low)).toContain('grid-template-columns: auto minmax(0, 1fr) auto;');
+    expect(rule('.stop-notice > .stop-notice__dismiss', low)).toContain('grid-area: 1 / 1;');
+    expect(rule('.stop-notice__text', low)).toContain('grid-column: 2;');
+    expect(rule('.stop-notice > .stop-notice__stop', low)).toContain('grid-area: 1 / 3;');
+  });
+
+  it('lässt keine Ansicht breiter werden als den Bildschirm', () => {
+    // Sonst vergrößert ein Telefon die ganze Seite, und die Tafel liegt zum Teil daneben.
+    const views = rule('.execute-view, .program-view, .tools-view, .diagnostics-view');
+    expect(views).toContain('grid-template-columns: minmax(0, 1fr);');
+    expect(rule('.section-heading')).toMatch(/flex-wrap:\s*wrap;/);
+    expect(rule('.key-jog')).toMatch(/flex-wrap:\s*wrap;/);
   });
 
   it('lässt sich rollen, was auf einem kleinen Bildschirm nicht passt', () => {

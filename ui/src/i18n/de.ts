@@ -168,6 +168,7 @@ export const de = {
     title: 'LAN-Anmeldung',
     text: 'Rolle wählen und PIN eingeben. Die Freigabe ersetzt keine sichere Netztrennung.',
     textForStop: 'PIN eingeben. Angemeldet wird als „Bedienen“, damit der Stopp ankommt.',
+    textAsOperator: 'PIN eingeben. Angemeldet wird als „Bedienen“.',
     role: 'Rolle',
     observer: 'Beobachten',
     operator: 'Bedienen',
