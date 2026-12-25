@@ -2038,8 +2038,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine schräge Fahrt durch die fertige Kontur fällt nicht auf",
         RECORDER,
-        "        self._slanting.setdefault(self.line, sideways)\n",
+        "        lines.setdefault(self.line, sideways)\n",
         "        pass\n",
+    ),
+    Mutation(
+        "Eine schräge Fahrt, die harmlos scheint, bleibt ungesagt",
+        PROGRAM_CHECK,
+        "        if preview.slanting_move_in_air is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Bogen fährt schräg durch die Kontur, und niemand merkt es",
+        RECORDER,
+        "            self._notice_slant(points[-1])\n",
+        "",
     ),
     Mutation(
         "Vor einer schrägen Fahrt fragt niemand",
@@ -2050,7 +2062,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Von weiteren schrägen Fahrten erfährt niemand",
         RECORDER,
-        "len(self._slanting) - 1",
+        "len(lines) - 1",
         "0",
     ),
     Mutation(
@@ -2086,32 +2098,56 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch hoch über dem Werkstück fragt es nach einer schrägen Fahrt",
         RECORDER,
-        " or (is_above and self.paths):\n",
-        ":\n",
+        "self._slanting_in_air if self._stays_above(end) else self._slanting",
+        "self._slanting",
     ),
     Mutation(
         "Am Anfang gilt das Werkzeug als über dem Werkstück",
         RECORDER,
-        " or (is_above and self.paths):\n",
-        " or is_above:\n",
+        "        if not self.paths or (descends and",
+        "        if (descends and",
+    ),
+    Mutation(
+        "Vor dem ersten Schnitt gilt auch eine Fahrt nach unten als harmlos",
+        RECORDER,
+        "        if not self.paths or (descends and self._cut_at_mm == _NEVER_MM):\n",
+        "        if not self.paths:\n",
+    ),
+    Mutation(
+        "Schräg nach unten ins Teil gilt als harmlos",
+        RECORDER,
+        "        lowest = min(begins, ends)\n",
+        "        lowest = begins\n",
+    ),
+    Mutation(
+        "Nach G49 gilt das Werkzeug als herausgefahren",
+        RECORDER,
+        "        return point[2] + self._tool_offset[2] - self._tools[0].length_mm\n",
+        "        return point[2]\n",
+    ),
+    Mutation(
+        "Wer im Eilgang neben dem Teil auf Tiefe fährt, gilt gleich darüber als frei",
+        RECORDER,
+        "        if descends:\n            self._descended_from_mm",
+        "        if descends and cuts:\n            self._descended_from_mm",
     ),
     Mutation(
         "Nach einem Schnitt ohne Eintauchen gilt das Werkzeug als über dem Werkstück",
         RECORDER,
-        "        is_above = z > self._cut_at_mm and ",
-        "        is_above = ",
+        "        return lowest > self._cut_at_mm and ",
+        "        return ",
     ),
     Mutation(
         "Wenig höher in derselben Tasche gilt das Werkzeug als über dem Werkstück",
         RECORDER,
-        " and z > self._plunged_from_mm - _SAME_PLACE_MM\n",
+        " and lowest > self._plunged_from_mm - _SAME_PLACE_MM\n",
         "\n",
     ),
     Mutation(
         "Ein voller Kreis gilt nicht als Schnitt",
         RECORDER,
-        "        if len(points) > 1 or end[:2]",
-        "        if end[:2]",
+        "        is_sideways = len(points) > 1 or end[:2]",
+        "        is_sideways = end[:2]",
     ),
     Mutation(
         "Nach einer neuen Drehung sucht niemand nach schrägen Fahrten",
@@ -2123,6 +2159,12 @@ FAULTS: tuple[Mutation, ...] = (
         "Das X in FIX gilt als Weg in X",
         PROGRAM_TEXT,
         r"(?<![a-z])[xy@^]",
+        r"[xy@^]",
+    ),
+    Mutation(
+        "Das X in XOR gilt als Weg in X",
+        PROGRAM_TEXT,
+        r"[xy@^](?!or)",
         r"[xy@^]",
     ),
     Mutation(

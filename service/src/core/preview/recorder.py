@@ -40,6 +40,7 @@ _NOWHERE_MM: Final = 1e-6
 """Kürzere Wege sind Rundung."""
 _SAME_LENGTH_MM: Final = 0.01
 _SAME_PLACE_MM: Final = 0.001
+_NEVER_MM: Final = float("-inf")
 
 # So nahe an 360 Grad ist es für LinuxCNC ein voller Kreis, wo es Bögen durch Geraden ersetzt.
 _WHOLE_TURN: Final = 1e-5
@@ -244,10 +245,12 @@ class Recorder:
         """Mit welcher Länge das erste Werkzeug arbeitet, ob richtig oder falsch."""
         self._noted: Literal["rapid", "feed"] | None = None
         """Bis zu dieser Bewegungsart ist das jetzige Werkzeug samt Länge vermerkt."""
-        self._plunged_from_mm = self._cut_at_mm = float("-inf")
-        """Höchstens von hier tauchte das Werkzeug ein, und höchstens hier schnitt es seitwärts."""
+        self._descended_from_mm = self._plunged_from_mm = self._cut_at_mm = _NEVER_MM
+        """Von hier fuhr das Werkzeug zuletzt hinab, höchstens von hier tauchte es ein, und
+        höchstens hier schnitt es seitwärts."""
         self._slanting: dict[int, float] = {}
-        """Zeilen, in denen X oder Y mitfährt, ohne genannt zu sein, und wie weit."""
+        """Zeilen, in denen X und Y mitfahren, ohne genannt zu sein, und wie weit."""
+        self._slanting_in_air: dict[int, float] = {}
         self._probing_line: int | None = None
         self._tapping_line: int | None = None
         self._tool_table_line: int | None = None
@@ -289,7 +292,8 @@ class Recorder:
             wrong_lengths=tuple(self._wrong_lengths.values()),
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
-            slanting_move=self._first_slanting_move(),
+            slanting_move=_first(self._slanting),
+            slanting_move_in_air=_first(self._slanting_in_air),
             rounding_line=self._rounding_line,
             unsupported=self.unsupported,
             tool_table_line=self._tool_table_line,
@@ -686,8 +690,7 @@ class Recorder:
         start = self._tip
         if self._text.may_mislead:
             self._notice_slant(end)
-            if motion == "feed":
-                self._note_cut([end])
+            self._note_height([end], cuts=motion == "feed")
         direction = (end[0] - start[0], end[1] - start[1], end[2] - start[2])
         length = math.sqrt(
             direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]
@@ -716,7 +719,8 @@ class Recorder:
             return
         start = self._tip
         if self._text.may_mislead:
-            self._note_cut(points)
+            self._notice_slant(points[-1])
+            self._note_height(points, cuts=True)
         path = self._path("feed")
         for point in points:
             self.points.extend(point)
@@ -731,28 +735,44 @@ class Recorder:
         move = Move(length, speed, acceleration, first, last, "exact", path.charge)
         self._untimed.append((move, self._feed_mm_min, False))
 
-    def _note_cut(self, points: list[Vector]) -> None:
-        """Merke dir, wie hoch das Werkstück mindestens reicht."""
+    def _note_height(self, points: list[Vector], *, cuts: bool) -> None:
+        """Merke dir, wie hoch das Werkstück höchstens reicht, soweit man es den Wegen ansieht."""
         start, end = self._tip, points[-1]
-        if end[2] < start[2]:
-            self._plunged_from_mm = max(self._plunged_from_mm, start[2])
-        if len(points) > 1 or end[:2] != start[:2]:  # Ein voller Kreis endet, wo er beginnt.
-            self._cut_at_mm = max(self._cut_at_mm, *(point[2] for point in points))
+        descends = end[2] < start[2]
+        if descends:
+            self._descended_from_mm = self._height(start)
+        # Ein voller Kreis endet, wo er beginnt.
+        is_sideways = len(points) > 1 or end[:2] != start[:2]
+        if cuts and is_sideways:
+            self._cut_at_mm = max(self._cut_at_mm, *(self._height(point) for point in points))
+        if cuts and (is_sideways or descends):
+            self._plunged_from_mm = max(self._plunged_from_mm, self._descended_from_mm)
+
+    def _height(self, point: Vector) -> float:
+        """Nenne die Höhe der wirklichen Spitze. ``G49`` und ein anderes ``H`` ändern sie nicht."""
+        return point[2] + self._tool_offset[2] - self._tools[0].length_mm
+
+    def _stays_above(self, end: Vector) -> bool:
+        """Melde, ob der ganze Weg höher liegt als jeder Schnitt und jedes Eintauchen davor."""
+        begins, ends = self._height(self._tip), self._height(end)
+        descends = ends < begins - _SAME_PLACE_MM
+        if not self.paths or (descends and self._cut_at_mm == _NEVER_MM):
+            return False  # Wo das Werkstück beginnt, weiß noch niemand.
+        lowest = min(begins, ends)
+        return lowest > self._cut_at_mm and lowest > self._plunged_from_mm - _SAME_PLACE_MM
 
     def _notice_slant(self, end: Vector) -> None:
-        """Bemerke, wenn X oder Y mitfährt, obwohl der Satz beide nicht nennt.
+        """Bemerke, wenn X und Y mitfahren, obwohl der Satz keine von beiden nennt.
 
         SAFETY: After a G40 without a move LinuxCNC takes the programmed point for the place where
         the machine stands. The next move goes there, even if it only names Z, and even if it is the
         way up before a tool change: as a rapid through the finished contour (B-105). The same
         happens after a new rotation while G52 or G92 is active, it does not turn their shift. Above
-        the workpiece that does no harm.
+        the workpiece that does no harm. But this is only a conclusion from the cuts before, and it
+        was wrong twice. So it is never left out, only said with less weight.
         """
-        z = self._tip[2]
-        is_above = z > self._cut_at_mm and z > self._plunged_from_mm - _SAME_PLACE_MM
         sideways = math.dist(end[:2], self._tip[:2])
-        # Wo das Werkzeug am Anfang steht, weiß niemand. Vielleicht noch im Werkstück.
-        if sideways <= _SAME_PLACE_MM or (is_above and self.paths):
+        if sideways <= _SAME_PLACE_MM:
             return
         if not self._clears_for_change:
             if self._view.is_compensating or self._text.names_x_or_y(self._sequence):
@@ -762,12 +782,8 @@ class Recorder:
             believed = self._machine_position((x * scale, y * scale, z * scale))
             if math.dist(end[:2], believed[:2]) > _SAME_PLACE_MM:
                 return  # G28 und G30 ohne Achse fahren mit Absicht woandershin.
-        self._slanting.setdefault(self.line, sideways)
-
-    def _first_slanting_move(self) -> SlantingMove | None:
-        for line, sideways in self._slanting.items():
-            return SlantingMove(line, sideways, len(self._slanting) - 1)
-        return None
+        lines = self._slanting_in_air if self._stays_above(end) else self._slanting
+        lines.setdefault(self.line, sideways)
 
     def _begin_feed(self) -> None:
         """Gib auf, wo LinuxCNC es auch täte."""
@@ -946,6 +962,13 @@ class Recorder:
             move.corner = corner  # type: ignore[assignment]
             self._stopwatch.add(move)
         self._untimed.clear()
+
+
+def _first(lines: Mapping[int, float]) -> SlantingMove | None:
+    """Fasse die Zeilen mit einer schrägen Fahrt zusammen."""
+    for line, sideways in lines.items():
+        return SlantingMove(line, sideways, len(lines) - 1)
+    return None
 
 
 def _unit(start: Vector, end: Vector) -> Vector:

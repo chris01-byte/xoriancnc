@@ -309,6 +309,8 @@ def test_what_the_machine_would_do_differently_is_refused(
 _CONTOUR = "G42 D5\nF600\nG1 X20 Y9 Z-20\nT5\nG1 Y20\n"
 """Endet am Teil. Der Fräser steht um seinen Halbmesser neben dem Punkt, den das Programm nennt."""
 _TURNED = "F600\nG1 X20 Y9 Z-20\nG52 X-9 Y5\nG10 L2 P0 X8 R-30\n"
+_WITH_LENGTH = "T5 M6\nG43 H5\nG0 Z-55\nG42 D5\nF600\nG1 X20 Y9 Z-70\nG1 Y20\n"
+"""Dasselbe mit Längenkorrektur, hier 50 mm."""
 
 
 @pytest.mark.parametrize(
@@ -323,6 +325,8 @@ _TURNED = "F600\nG1 X20 Y9 Z-20\nG52 X-9 Y5\nG10 L2 P0 X8 R-30\n"
         # Ein Stück höher in derselben Tasche hilft nicht.
         ("G0 Z-10\n" + _CONTOUR + "G1 Z-15\nG40\nG0 Z-4\nM6\nM2\n", 9),
         ("G42 D5\nF600\nG1 X20 Y9 Z-9\nG1 Y20 Z-20\nG0 Z-12\nG40\nG0 Z-4\nM2\n", 7),
+        # Im Eilgang neben dem Teil auf Tiefe, und danach nur wenig angehoben.
+        ("G0 Z-20\nG42 D5\nF600\nG1 X20 Y9\nG1 Y20\nG0 Z-18\nG40\nG0 Z-4\nM2\n", 8),
         # Eine neue Drehung verschiebt bei LinuxCNC auch, was G52 verschoben hat, um 4 mm gemessen.
         (_TURNED + "T5 M6\nM2\n", 5),
         (_TURNED + "G0 X0 Y0\nT5 M6\nM2\n", None),
@@ -332,6 +336,17 @@ _TURNED = "F600\nG1 X20 Y9 Z-20\nG52 X-9 Y5\nG10 L2 P0 X8 R-30\n"
         # In Zoll, und nach einem vollen Kreis, der im Eilgang erreicht wurde.
         ("G20\nG42 D5\nF20\nG1 X1 Y1 Z-1\nG1 Y2\nG40\nG0 Z-0.2\nG21\nM2\n", 7),
         ("G0 Z-20\nG42 D5\nF600\nG1 X30 Y0\nG3 X30 Y0 I-20\nG40\nG0 Z-4\nM2\n", 7),
+        # G49 und ein anderes H ändern nur die Rechnung. Die Spitze steht noch genauso tief.
+        (_WITH_LENGTH + "G40 G49\nG53 G0 Z0\nM2\n", 9),
+        (_WITH_LENGTH + "G40 G49\nT1 M6\nM2\n", 9),
+        (_WITH_LENGTH + "G40\nG43 H1\nG0 Z-20\nM2\n", 10),
+        (_WITH_LENGTH + "G0 G40 G49 Z-4\nM2\n", 8),
+        # Auch schräg nach unten: Er steht danach um seinen Halbmesser im Teil.
+        (_CONTOUR + "G0 Z-4\nG40\nG1 Z-20\nM2\n", 8),
+        (_CONTOUR + "G0 Z-4\nG40\nG0 Z-6\nG1 Z-20\nM2\n", 8),
+        ("G0 X20 Y9 Z-4\nG52 X-9 Y5\nG10 L2 P0 X8 R-30\nG0 Z-20\nM2\n", 4),
+        (_TURNED + "G3 I5 J0\nM2\n", 5),
+        (_CONTOUR + "G40\nG0 Z[-4 - [1 XOR 1]]\nM2\n", 7),
         # So ist es richtig: mit einem Weg in X und Y,
         (_CONTOUR + "G40 G1 X30 Y30\nM6\nM2\n", None),
         (_CONTOUR + "G40\nG1 X20 Y20\nM6\nM2\n", None),
@@ -349,6 +364,23 @@ def test_z_rises_at_a_slant_only_with_a_question(text: str, line: int | None) ->
 
     assert summary.unsupported is None
     found = summary.slanting_move
+    assert (found.line if found is not None else None) == line
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        (_CONTOUR + "G0 Z-4\nG40\nM6\nM2\n", 8),
+        (_CONTOUR + "G0 Z-4\nG40\nG0 Z-3\nG0 Z-2\nM2\n", 8),
+        (_WITH_LENGTH + "G0 Z-54\nG40 G49\nT1 M6\nM2\n", 10),
+        (_CONTOUR + "G0 Z-4\nG40\nG0 X50 Y50\nM2\n", None),
+        (_CONTOUR + "G40\nG0 Z-4\nM2\n", None),  # Danach wird schon ausdrücklich gefragt.
+    ],
+)
+def test_what_seems_harmless_is_still_said(text: str, line: int | None) -> None:
+    """# SAFETY: Ob der Fräser schon über dem Teil steht, schließt die Prüfung aus den Schnitten
+    davor. Zweimal irrte sie sich dabei, und niemand erfuhr von der schrägen Fahrt."""
+    found = _preview(text).slanting_move_in_air
     assert (found.line if found is not None else None) == line
 
 

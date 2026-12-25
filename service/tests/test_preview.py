@@ -542,9 +542,16 @@ _SLANTING = ProgramText(b"G41 D5\nG40 G0 X1 Y1\nG0 Z5\nG0 Z[FIX[2]] X9\nT5 M6 X7
 def _slanting_move(
     line: int, end: tuple[float, ...], *, up_to: float | None = None, **options: Any
 ) -> SlantingMove | None:
+    return _slanting_moves(line, end, up_to=up_to, **options)[0]
+
+
+def _slanting_moves(
+    line: int, end: tuple[float, ...], *, up_to: float | None = None, **options: Any
+) -> tuple[SlantingMove | None, SlantingMove | None]:
     """Ein Schnitt von (0, 0, 2) nach (10, 20, -30), dann in einer Zeile weiter nach ``end``.
 
-    Mit ``up_to`` fährt das Werkzeug davor so weit heraus.
+    Mit ``up_to`` fährt das Werkzeug davor so weit heraus. Zurück kommt, was davon gefährlich ist
+    und was harmlos scheint.
     """
     view = View()
     recorder = make_recorder(view=view, text=_SLANTING, **options)
@@ -556,7 +563,8 @@ def _slanting_move(
     x, y, z = end
     view.position_error = (x - 10.0, y - 20.0, 0.0)  # Dort steht LinuxCNC, wie es glaubt.
     recorder.straight_traverse(*inches(x, y, z), *(0.0,) * 6)
-    return recorder.finish().slanting_move
+    summary = recorder.finish()
+    return summary.slanting_move, summary.slanting_move_in_air
 
 
 @pytest.mark.parametrize(
@@ -645,6 +653,55 @@ def test_a_circle_is_a_cut_wherever_it_ends(circle: dict[str, Any], z: float) ->
     assert recorder.finish().slanting_move == SlantingMove(3, pytest.approx(5.0))
 
 
+@pytest.mark.parametrize(
+    ("way", "asks"),
+    [
+        # Außen herum fährt fast jeder im Eilgang neben dem Teil auf Tiefe. Oben ist, woher er kam.
+        ([("rapid", 0.0, -30.0), ("feed", 9.0, -30.0), ("rapid", 9.0, -25.0)], True),
+        ([("rapid", 0.0, -30.0), ("feed", 9.0, -30.0), ("rapid", 9.0, 5.0)], False),
+        # Nach einer Anfahrt aus großer Höhe zählt, wo das Eintauchen beginnt.
+        ([("rapid", 0.0, 2.0), ("feed", 0.0, -30.0), ("feed", 9.0, -30.0)], True),
+        ([("rapid", 0.0, 2.0), ("feed", 0.0, -30.0), ("rapid", 0.0, 2.0)], False),
+        ([("rapid", 0.0, 2.0), ("feed", 9.0, -30.0), ("rapid", 9.0, 2.0)], False),
+        # Hier stand es schon, als das Programm begann. Bekannt ist nur der Schnitt selbst.
+        ([("feed", 9.0, 5.0)], True),
+    ],
+)
+def test_above_is_where_the_tool_came_from(way: list[tuple[str, float, float]], asks: bool) -> None:
+    recorder = make_recorder(view=View(), text=_SLANTING)
+    recorder.straight_traverse(*inches(0.0, 0.0, 5.0), *(0.0,) * 6)
+    for motion, x, z in way:
+        move = recorder.straight_traverse if motion == "rapid" else recorder.straight_feed
+        move(*inches(x, 0.0, z), *(0.0,) * 6)
+    _, _, z = way[-1]
+    _move_to(recorder, 3, 13.0, 4.0, z + 40.0)
+
+    summary = recorder.finish()
+    assert (summary.slanting_move is not None) is asks
+    assert (summary.slanting_move_in_air is not None) is not asks
+
+
+def test_on_the_way_down_nobody_knows_where_the_workpiece_begins() -> None:
+    """# SAFETY: Vor dem ersten Schnitt führe es schräg im Eilgang ins volle Material."""
+    recorder = make_recorder(view=View(), text=_SLANTING)
+    recorder.straight_traverse(*inches(0.0, 0.0, 5.0), *(0.0,) * 6)
+
+    _move_to(recorder, 3, 3.0, 4.0, -30.0)
+
+    assert recorder.finish().slanting_move == SlantingMove(3, pytest.approx(5.0))
+
+
+def test_an_arc_may_slant_as_well() -> None:
+    view = View()
+    recorder = make_recorder(view=view, text=_SLANTING)
+    recorder.straight_feed(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
+    begin_line(recorder, 3)
+    view.position_error = (3.0, 4.0, 0.0)
+    arc_to(recorder, (13.0, 24.0, -30.0), (11.5, 22.0), 1)
+
+    assert recorder.finish().slanting_move == SlantingMove(3, pytest.approx(5.0))
+
+
 def test_at_the_beginning_the_tool_may_still_stand_in_the_workpiece() -> None:
     recorder = make_recorder(view=View(), text=_SLANTING)
 
@@ -675,10 +732,43 @@ def test_it_is_said_how_many_lines_move_x_and_y_along() -> None:
         (b"G0 Z[FIX[2] + EXP[1]]", False),
         (b"G0 Z#<x>", False),
         (b"G0 Z[#<_y> + 1] X#<z>", True),
+        (b"G0 Z[1 XOR 0]", False),
+        (b"G0 Z[1 XOR 0] X1", True),
     ],
 )
 def test_a_line_names_x_or_y_or_neither(code: bytes, names: bool) -> None:
     assert ProgramText(b"M5\n" + code).names_x_or_y(2) is names
+
+
+def test_the_height_counts_where_the_tool_really_ends() -> None:
+    """# SAFETY: ``G49`` ändert nur die Rechnung. Mit ihr stand das Werkzeug scheinbar um seine
+    ganze Länge höher, also über dem Teil, und die Fahrt durch die Kontur fiel nicht auf."""
+    tools = {1: ToolData(5, 50.0, 6.0)}
+    recorder = make_recorder(view=View(), text=_SLANTING, tools=tools)
+    recorder.change_tool(1)
+    recorder.tool_offset(*inches(0.0, 0.0, 50.0), *(0.0,) * 6)
+    x, y, z = recorder._tip
+    recorder.straight_traverse(*inches(x, y, z - 5.0), *(0.0,) * 6)
+    recorder.straight_feed(*inches(x + 10.0, y, z - 30.0), *(0.0,) * 6)
+    recorder.tool_offset(*inches(0.0, 0.0, 0.0), *(0.0,) * 6)
+
+    _move_to(recorder, 3, x + 13.0, y + 4.0, z + 40.0)
+
+    summary = recorder.finish()
+    assert summary.slanting_move == SlantingMove(3, pytest.approx(5.0))
+    assert summary.slanting_move_in_air is None
+
+
+@pytest.mark.parametrize(
+    ("up_to", "down_to", "asks"),
+    [(5.0, -30.0, True), (5.0, 1.9, True), (5.0, 2.0, False), (5.0, 9.0, False)],
+)
+def test_the_whole_way_must_stay_above_the_workpiece(
+    up_to: float, down_to: float, asks: bool
+) -> None:
+    """# SAFETY: Schräg nach unten steht der Fräser danach um seinen Halbmesser im Teil."""
+    (dangerous, harmless) = _slanting_moves(3, (13.0, 24.0, down_to), up_to=up_to)
+    assert (dangerous is not None, harmless is not None) == (asks, not asks)
 
 
 def test_a_program_without_compensation_and_offsets_is_not_searched() -> None:

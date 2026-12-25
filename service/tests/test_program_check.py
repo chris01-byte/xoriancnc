@@ -385,6 +385,14 @@ def test_x_and_y_that_move_along_must_be_confirmed(profile: MachineProfile) -> N
     assert "hier um 3 mm" in finding.message
 
 
+def test_what_happens_above_the_workpiece_is_only_a_note(profile: MachineProfile) -> None:
+    (finding,) = _find(profile, Summary(INSIDE, slanting_move_in_air=SlantingMove(8, 3.0, 2)))
+
+    assert (finding.code, finding.line) == ("slanting_move_in_air", 8)
+    assert finding.severity == "note"
+    assert "über dem Werkstück" in finding.message
+
+
 @pytest.mark.parametrize(
     ("further", "said"),
     [(1, "Hier, und in einer weiteren Zeile fahren"), (7, "Hier, und in 7 weiteren Zeilen fahren")],

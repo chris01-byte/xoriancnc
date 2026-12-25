@@ -249,12 +249,16 @@ class Unsupported:
 
 @dataclass(frozen=True)
 class SlantingMove:
-    """Hier fahren X oder Y mit, obwohl der Satz sie nicht nennt."""
+    """Hier fahren X und Y mit, obwohl der Satz keine von beiden nennt."""
 
     line: int
     sideways_mm: float
     further_lines: int = 0
     """So viele weitere Zeilen tun dasselbe."""
+
+
+def _slanting_move(document: object) -> SlantingMove | None:
+    return SlantingMove(**document) if isinstance(document, dict) else None
 
 
 @dataclass(frozen=True)
@@ -278,6 +282,8 @@ class Summary:
     tapping_line: int | None = None
     slanting_move: SlantingMove | None = None
     """Der erste, bei dem das Werkzeug noch am Teil stehen kann."""
+    slanting_move_in_air: SlantingMove | None = None
+    """Der erste, der nach den Schnitten davor über dem Werkstück liegt."""
     rounding_line: int | None = None
     """Ab diesem ``G64`` ohne ``P`` rundet LinuxCNC Ecken, so weit es will."""
     unsupported: Unsupported | None = None
@@ -308,11 +314,8 @@ class Summary:
             ),
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
-            slanting_move=(
-                SlantingMove(**document["slanting_move"])  # type: ignore[arg-type]
-                if document["slanting_move"]
-                else None
-            ),
+            slanting_move=_slanting_move(document["slanting_move"]),
+            slanting_move_in_air=_slanting_move(document["slanting_move_in_air"]),
             rounding_line=document["rounding_line"],  # type: ignore[arg-type]
             unsupported=_unsupported(document["unsupported"]),
             tool_table_line=document["tool_table_line"],  # type: ignore[arg-type]

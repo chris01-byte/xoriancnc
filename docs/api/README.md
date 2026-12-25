@@ -192,12 +192,13 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen: Nach dem Wechsel fehlt ein `G43`, oder das `H` ist falsch |
 | `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
 | `tool_change_aborted` | `confirm` | Der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren. Danach fragt es nicht |
-| `slanting_move` | `confirm` | X oder Y fahren mit, obwohl der Satz sie nicht nennt, auch auf dem Weg nach oben vor `M6`. Das geschieht nach einem `G40` ohne Weg und nach einer neuen Drehung (`G10 … R`) bei aktivem `G52` oder `G92`. Gemeldet, solange das Werkzeug nicht höher steht als jeder Schnitt davor |
+| `slanting_move` | `confirm` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, auch auf dem Weg nach oben vor `M6`. Das geschieht nach einem `G40` ohne Weg und nach einer neuen Drehung (`G10 … R`) bei aktivem `G52` oder `G92` |
 | `wcs_changed` | `confirm` | Es gilt ein anderes Nullpunktsystem als zuletzt |
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
 | `unset_parameter` | `confirm` | Das Programm liest einen Wert, den es nicht selbst gesetzt hat, etwa `#100`. Geprüft ist es für 0 |
 | `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft |
+| `slanting_move_in_air` | `note` | Dasselbe wie `slanting_move`, aber die ganze Fahrt liegt höher als jeder Schnitt davor |
 | `corners_rounded` | `note` | Das Programm schaltet mit `G64` ohne `P` die Bahntoleranz ab. LinuxCNC rundet dann jede Ecke, so weit es will, und die Vorschau zeigt das nicht |
 
 `note` ist nur ein Hinweis und braucht keine Bestätigung.

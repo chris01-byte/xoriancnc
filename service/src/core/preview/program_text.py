@@ -57,8 +57,8 @@ _MEASURES: Final = re.compile(rb"g0*38\.|m0*66(?!\d)")
 _COMPENSATION: Final = re.compile(rb"g(?:0*4[12](?!\d)|\D)")
 _INCHES: Final = re.compile(rb"g(?:0*20(?!\d)|\D)")
 _SETS_SYSTEM: Final = re.compile(rb"g(?:0*10(?!\d)|\D)")
-# Auch Winkel und Radius. Das X in FIX ist keines.
-_SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^]")
+# Auch Winkel und Radius. Das X in FIX und XOR ist keines.
+_SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
 _RESTORES_MODES: Final = re.compile(rb"m0*7[023](?!\d)")
 # Jeder Bogen mit Mittelpunkt hat einen dieser Buchstaben. Ein Kreis mit R kann nicht voll sein.
 _ARC: Final = re.compile(rb"[ijk]")

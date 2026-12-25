@@ -38,12 +38,18 @@ Kontur, bei 20 mm Durchmesser um 10 mm (gemessen, B-105). Dasselbe geschieht nac
 Drehung (`G10 … R`), während `G52` oder `G92` gilt, denn deren Verschiebung dreht LinuxCNC nicht
 mit.
 
-Die Startprüfung meldet deshalb jede Bewegung, bei der X oder Y mitfährt, ohne dass der Satz sie
-nennt (`slanting_move`). Sie sperrt nicht, sie verlangt eine Bestätigung: Ob dort noch das Teil
-steht, weiß nur der Bediener. Wer erst herausfährt und dann `G40` schreibt, wie im Beispiel von
-LinuxCNC, wird nicht gefragt. Als herausgefahren gilt das Werkzeug, wenn es so hoch steht, wie es
-eingetaucht ist, und höher als jeder seitliche Schnitt. Von 323 Programmen, die LinuxCNC mitbringt,
-trifft es eines.
+Die Startprüfung meldet deshalb jede Bewegung, bei der X und Y mitfahren, ohne dass der Satz eine
+von beiden nennt. Sie sperrt nicht, sie verlangt eine Bestätigung (`slanting_move`): Ob dort noch
+das Teil steht, weiß nur der Bediener.
+
+Liegt die ganze Fahrt so hoch, wie das Werkzeug eingetaucht ist, und höher als jeder seitliche
+Schnitt, kommt statt der Frage nur ein Hinweis (`slanting_move_in_air`). So geht es dem Beispiel von
+LinuxCNC, das erst herausfährt und dann `G40` schreibt. Verglichen wird die wirkliche Spitze: `G49`
+und ein anderes `H` ändern nur die Rechnung.
+
+SAFETY: Ganz verschwiegen wird eine solche Fahrt nie. Zweimal hielt die Prüfung bei der Entwicklung
+eine gefährliche für harmlos, zuletzt nach `G40 G49` in einem Satz. Unter 323 Programmen, die
+LinuxCNC mitbringt, fragt sie bei einem und gibt bei einem einen Hinweis.
 
 Vorschau und Startprüfung lesen dieselbe INI und zeigen diese Fahrt mit. Steckt das verlangte
 Werkzeug schon in der Spindel, fährt Z trotzdem hoch, aber niemand muss etwas bestätigen.
@@ -124,8 +130,11 @@ rechnet, weil er es mit `M61` genannt oder gewechselt hat.
 - Wer nur Tastatur und keine Maus hat, kann einen Wechsel nicht bestätigen, nur stoppen. Dasselbe
   gilt hinter einer Leitung mit mehr als etwa 0,2 s Verzögerung je Richtung.
 - Fährt ein Programm im Eilgang in eine Tasche, die ein anderes gefräst hat, und nur bis dorthin
-  wieder hoch, hält die Startprüfung das für herausgefahren. Eine schräge Fahrt von dort aus zeigt
-  dann nur die Vorschau.
+  wieder hoch, hält die Startprüfung das für herausgefahren. Bei einer schrägen Fahrt von dort aus
+  kommt dann nur der Hinweis.
+- Nennt der Satz nur X oder nur Y, fährt die andere Achse genauso mit. Das meldet die Startprüfung
+  nicht, denn so sieht auch jede richtige Ausfahrt aus (`G40 G1 X…`). Dasselbe gilt für Z nach einer
+  Radiuskorrektur in `G18`. Beides zeigt nur die Vorschau.
 - Werkzeugwechsel zählen weiter nicht zur Restzeit. Der Startdialog nennt ihre Zahl.
 - Der pneumatische Wechsler (später) benutzt dieselben Pins. Dann bestätigt ein Ablauf im
   Maschinenprozess statt des Bedieners.

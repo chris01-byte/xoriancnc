@@ -116,7 +116,8 @@ sonst erst ab dort, und jede Zeile, die es nennt, wäre eine andere.
 | `tool_length_mismatch`: Ein Werkzeug arbeitet mit der Länge eines anderen, oder das `H` ist falsch | bestätigen |
 | `tool_table_changed`: Das Programm ändert Werkzeuglängen mit `G10 L1` | bestätigen |
 | `tool_change_aborted`: Der letzte Werkzeugwechsel wurde abgebrochen, und LinuxCNC fragt nicht noch einmal nach dem Werkzeug (ADR-0027) | bestätigen |
-| `slanting_move`: X oder Y fahren mit, obwohl der Satz sie nicht nennt, meist nach `G40` (ADR-0027) | bestätigen |
+| `slanting_move`: X und Y fahren mit, obwohl der Satz keine von beiden nennt, meist nach `G40` (ADR-0027) | bestätigen |
+| `slanting_move_in_air`: Dasselbe über dem Werkstück | Hinweis |
 | `wcs_changed`: Es gilt ein anderes Nullpunktsystem als zuletzt | bestätigen |
 | `probing`: Das Programm tastet an, die Bahn danach ist unbekannt | bestätigen |
 | `tapping`: Gewinde mit `G33.1`, beim Umkehren läuft die Spindel nach | bestätigen |

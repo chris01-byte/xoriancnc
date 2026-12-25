@@ -36,6 +36,7 @@ FindingCode = Literal[
     "tool_table_changed",
     "tool_change_aborted",
     "slanting_move",
+    "slanting_move_in_air",
     "wcs_changed",
     "probing",
     "tapping",
@@ -60,7 +61,9 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "preview_failed",
     }
 )
-_ONLY_TO_READ: Final[frozenset[FindingCode]] = frozenset({"corners_rounded"})
+_ONLY_TO_READ: Final[frozenset[FindingCode]] = frozenset(
+    {"slanting_move_in_air", "corners_rounded"}
+)
 _ORDER: Final[tuple[FindingSeverity, ...]] = ("block", "confirm", "note")
 # Damit steht nicht fest, wohin die Achsen wirklich fahren.
 _RANGE_UNKNOWN: Final[frozenset[FindingCode]] = frozenset(
@@ -288,6 +291,8 @@ def find_problems(
             )
         if preview.slanting_move is not None:
             findings.append(_slanting(preview.slanting_move))
+        if preview.slanting_move_in_air is not None:
+            findings.append(_slanting_in_air(preview.slanting_move_in_air))
         if preview.probing_line is not None:
             findings.append(
                 Finding(
@@ -359,15 +364,29 @@ def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> I
 
 
 def _slanting(move: SlantingMove) -> Finding:
+    return Finding(
+        "slanting_move",
+        f"{_moves_along(move)} Steht der Fräser noch am Teil, fährt er hinein. Meist steht davor "
+        "G40 allein: Es gehört in den Satz, der vom Teil wegführt.",
+        move.line,
+    )
+
+
+def _slanting_in_air(move: SlantingMove) -> Finding:
+    return Finding(
+        "slanting_move_in_air",
+        f"{_moves_along(move)} Nach den Schnitten davor steht der Fräser dabei über dem Werkstück.",
+        move.line,
+    )
+
+
+def _moves_along(move: SlantingMove) -> str:
     others = {0: "", 1: ", und in einer weiteren Zeile"}.get(
         move.further_lines, f", und in {move.further_lines} weiteren Zeilen"
     )
-    return Finding(
-        "slanting_move",
+    return (
         f"Hier{others} fahren X und Y mit, obwohl der Satz sie nicht nennt, hier um "
-        f"{_number(round(move.sideways_mm, 1))} mm. Steht der Fräser noch am Teil, fährt er "
-        "hinein. Meist steht davor G40 allein: Es gehört in den Satz, der vom Teil wegführt.",
-        move.line,
+        f"{_number(round(move.sideways_mm, 1))} mm."
     )
 
 

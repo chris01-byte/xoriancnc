@@ -210,6 +210,28 @@ def test_z_leaves_the_contour_at_a_slant_only_with_a_question(
     assert rising[-1].pins[Y] - rising[0].pins[Y] == pytest.approx(-3.0, abs=0.1)
 
 
+def test_cancelling_the_length_does_not_hide_the_slant(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: ``G40 G49`` in einem Satz ist üblich. ``G49`` ändert nur die Rechnung, aber die
+    Prüfung hielt das Werkzeug danach für herausgefahren und sagte nichts."""
+    workplace.rig.move("M61 Q3")
+    workplace.load(
+        "G21 G90\nG43 H3\nG0 X100 Y100 Z-90\nG41 D3\nG1 X120 Y110 F3000\nG1 X160\nG40 G49\n"
+        "G53 G0 Z0\nM2\n"
+    )
+    check = workplace.check()
+    (found,) = check["findings"]
+    assert (found["code"], found["line"]) == ("slanting_move", 8)
+
+    begin = time.monotonic()
+    assert workplace.start(check, "slanting_move")["status"] == "accepted"
+    assert workplace.finish() == "finished"
+    at_the_end = [sample for sample in _since(observer, begin) if sample.pins[X] > 159.9]
+    ways = [sample.pins[Y] for sample in at_the_end]
+    assert (max(ways), min(ways)) == (pytest.approx(113.0, abs=0.1), pytest.approx(110.0, abs=0.1))
+
+
 @pytest.mark.parametrize("instead_of_g40", ["G40 G1 Y120", "G40\nG1 Y115", "G0 Z-5\nG40"])
 def test_a_program_that_leaves_the_contour_properly_starts_without_a_question(
     workplace: Workplace, observer: Observer, instead_of_g40: str
