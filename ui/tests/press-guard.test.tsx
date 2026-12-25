@@ -336,23 +336,18 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
 });
 
 describe('Loslassen', () => {
-  const touch = (name: 'touchStart' | 'touchEnd', target: Element, clientX = 5) => {
+  const touch = (name: 'touchStart' | 'touchEnd', target: Element) => {
     const event = createEvent[name](target);
-    const touches = [{ identifier: 1, target, clientX, clientY: 5 }];
-    Object.defineProperties(event, {
-      changedTouches: { value: touches },
-      touches: { value: touches },
-    });
+    const touches = [{ identifier: 1, target, clientX: 5, clientY: 5 }];
+    Object.defineProperty(event, 'changedTouches', { value: touches });
     fireEvent(target, event);
     return event;
   };
-  const stop = () => screen.getByRole('button', { name: de.toolChange.stop });
+  const pause = () => screen.getByRole('button', { name: de.execute.pause });
   const page = (dialog: ReactNode) => (
     <>
       <main>
-        <button type="button">
-          <span>Schritt</span>
-        </button>
+        <button type="button">Fortsetzen</button>
         <StopButton onStop={vi.fn()}>{de.execute.pause}</StopButton>
       </main>
       {dialog}
@@ -370,43 +365,46 @@ describe('Loslassen', () => {
     vi.spyOn(document, 'elementFromPoint').mockReturnValue(element);
   afterEach(() => vi.restoreAllMocks());
 
-  it('SAFETY: drückt nichts, was erst zum Vorschein kam, weil der Dialog verschwunden ist', () => {
+  it('SAFETY: hält nichts an, was erst zum Vorschein kam, weil der Dialog verschwunden ist', () => {
     // Der Browser klickt auf das, was beim Loslassen unter dem Finger liegt. Nach jedem Bestätigen
     // stand das Programm gleich wieder, denn dort lag „Pause“.
     const { rerender } = render(page(change));
     const inserted = screen.getByRole('button', { name: /ist eingesetzt/ });
     touch('touchStart', inserted);
     rerender(page(null));
-    lieBelow(screen.getByRole('button', { name: de.execute.pause }));
+    lieBelow(pause());
 
     expect(touch('touchEnd', inserted).defaultPrevented).toBe(true);
   });
 
-  it('SAFETY: drückt auch nichts, was sich unter dem Finger auf die Seite gelegt hat', () => {
+  it('SAFETY: hält auch nichts an, was sich unter dem Finger auf die Seite gelegt hat', () => {
     const { rerender } = render(page(null));
     const resting = screen.getByRole('main');
     touch('touchStart', resting);
     rerender(page(change));
-    lieBelow(stop());
+    lieBelow(screen.getByRole('button', { name: de.toolChange.stop }));
 
     expect(touch('touchEnd', resting).defaultPrevented).toBe(true);
   });
 
-  it('drückt, was der Finger berührt hat, auch wenn der Text darin wechselt', () => {
+  it.each([
+    ['trifft', pause],
+    // Der Browser zählt das Loslassen. Ohne ihn verpuffte der Druck.
+    ['knapp verfehlt hat', () => screen.getByRole('button', { name: 'Fortsetzen' })],
+  ])('SAFETY: lässt jeden Druck gelten, der „Stopp“ %s', (_case, find) => {
     render(page(null));
-    const label = screen.getByText('Schritt');
-    touch('touchStart', label);
-    lieBelow(label.parentElement!);
-    expect(touch('touchEnd', label).defaultPrevented).toBe(false);
+    touch('touchStart', find());
+    lieBelow(pause());
+    expect(touch('touchEnd', find()).defaultPrevented).toBe(false);
   });
 
-  it('lässt einen Regler in Ruhe, den der Finger über einen Knopf hinweg gezogen hat', () => {
-    // Nach einem Weg klickt der Browser nicht, und der Regler muss das Loslassen erfahren.
-    render(page(null));
-    const slider = screen.getByRole('main');
-    touch('touchStart', slider);
-    lieBelow(screen.getByRole('button', { name: 'Schritt' }));
-    expect(touch('touchEnd', slider, 60).defaultPrevented).toBe(false);
+  it('mischt sich bei allem anderen nicht ein', () => {
+    const { rerender } = render(page(change));
+    const inserted = screen.getByRole('button', { name: /ist eingesetzt/ });
+    touch('touchStart', inserted);
+    rerender(page(null));
+    lieBelow(screen.getByRole('button', { name: 'Fortsetzen' }));
+    expect(touch('touchEnd', inserted).defaultPrevented).toBe(false);
   });
 });
 
@@ -456,6 +454,19 @@ describe('„Stopp“ bleibt kurz stehen', () => {
     await pass(1100);
     expect(remaining()).toHaveLength(1);
     await pass(1000);
+    expect(remaining()).toHaveLength(0);
+  });
+
+  it('nur, solange der Bildschirm gleich breit bleibt', () => {
+    // Nach dem Drehen läge es woanders, zum Teil außerhalb des Bilds.
+    layOut();
+    const { rerender } = render(page(lost('eins')));
+    rerender(page(null));
+    act(() => void fireEvent(window, new Event('resize')));
+    expect(remaining()).toHaveLength(1);
+    vi.stubGlobal('innerWidth', window.innerWidth + 300);
+    act(() => void fireEvent(window, new Event('resize')));
+    vi.unstubAllGlobals();
     expect(remaining()).toHaveLength(0);
   });
 

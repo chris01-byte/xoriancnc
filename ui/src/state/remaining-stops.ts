@@ -9,6 +9,8 @@ export interface RemainingStop {
 }
 
 let stops: readonly RemainingStop[] = [];
+/** So breit war der Bildschirm, als sie entstanden. */
+let widthThen = 0;
 let counted = 0;
 const watchers = new Set<() => void>();
 
@@ -34,6 +36,7 @@ export function leaveStops(layer: HTMLElement, milliseconds: number): void {
     };
   });
   if (remaining.length === 0) return;
+  widthThen = window.innerWidth;
   show([...stops, ...remaining]);
   setTimeout(() => show(stops.filter((stop) => !remaining.includes(stop))), milliseconds);
 }
@@ -43,10 +46,17 @@ export function useRemainingStops(): readonly RemainingStop[] {
   return useSyncExternalStore(watch, () => stops);
 }
 
+/** Nach dem Drehen lägen sie woanders, zum Teil außerhalb des Bilds. */
+function forgetWhenTurned(): void {
+  if (stops.length > 0 && window.innerWidth !== widthThen) show([]);
+}
+
 function watch(notice: () => void): () => void {
   watchers.add(notice);
+  window.addEventListener('resize', forgetWhenTurned);
   return () => {
     watchers.delete(notice);
+    window.removeEventListener('resize', forgetWhenTurned);
     if (watchers.size === 0) stops = []; // Die Seite, zu der sie gehörten, ist weg.
   };
 }

@@ -207,7 +207,11 @@ export function App() {
           />
         )}
       </div>
-      <RemainingStops onStop={() => stopOnLayer('program.stop')} />
+      {/* SAFETY: The dialog of a tool change has its own „Stopp“, always at the same place, and as
+          long as it is there nothing moves. A big one from the panel would hide what it says. */}
+      {pendingChange === undefined ? (
+        <RemainingStops onStop={() => stopOnLayer('program.stop')} />
+      ) : null}
       {needsLogin ? (
         <AccessDialog
           isStopWaiting={state.stopNotice?.retrying === true}

@@ -579,7 +579,9 @@ describe('Verbindung und Werte', () => {
     const change = () => screen.queryByRole('dialog', { name: de.toolChange.title });
     const remaining = () => document.querySelector('.remaining-stop');
     /** Der Wechsel ist bestätigt, das Programm läuft weiter, und der Dialog ist weg. */
-    const goOn = () => receive(statusDelta(1, { activity: 'program', pending: [] }));
+    const goOnWith = (seq: number) =>
+      receive(statusDelta(seq, { activity: 'program', pending: [] }));
+    const goOn = () => goOnWith(1);
     beforeEach(() => {
       pressGuard.quietMs = 700;
       pressGuard.surpriseMs = 2000;
@@ -617,6 +619,22 @@ describe('Verbindung und Werte', () => {
 
       pointer('pointerDown', {}, remaining()!);
       expect(actions()).toEqual(['program.stop']);
+    });
+
+    it('SAFETY: nicht über einem Werkzeugwechsel, der darunter wartet', async () => {
+      // 2 s lang verdeckte es, welches Werkzeug verlangt ist und ob die Spindel steht. Gleich danach
+      // ließ sich bestätigen. Der Dialog hat sein eigenes „Stopp“, und solange er da ist, steht alles.
+      open(toolChangeStatus);
+      await pass(2200);
+      expect(lost()).toBeInTheDocument();
+      receive(statusDelta(1, {}));
+      expect(lost()).not.toBeInTheDocument();
+      expect(change()).toBeInTheDocument();
+      expect(remaining()).not.toBeInTheDocument();
+
+      goOnWith(2);
+      expect(change()).not.toBeInTheDocument();
+      expect(remaining()).toHaveTextContent(de.toolChange.stop);
     });
 
     it('nicht beim ersten Laden der Seite', () => {

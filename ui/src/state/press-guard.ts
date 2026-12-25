@@ -24,33 +24,23 @@ interface Press {
   y: number;
 }
 
-/** Weiter kommt kein Finger, wenn der Browser beim Loslassen noch klicken soll. */
-const tapPixels = 20;
-
-interface Touched {
-  x: number;
-  y: number;
-  /** Der Knopf, den der Finger berührt hat. */
-  button: Element | null;
-}
-const touched = new Map<number, Touched>();
-const buttonAt = (node: Node | null) =>
-  (node instanceof Element ? node : node?.parentElement)?.closest('button') ?? null;
+/** Jedes „Stopp“, das schon da war, als der Finger aufsetzte. */
+const stopsBefore = new Map<number, ReadonlySet<Element>>();
 
 /**
- * Lass den Browser nur auf den Knopf klicken, den der Finger berührt hat.
+ * Lass das Loslassen nichts anhalten, was der Finger nie gemeint haben kann.
  *
- * SAFETY: He clicks what lies below the finger when it is lifted. When a tool change is confirmed, the
- * dialog is gone by then. In the trial the program stood still again at once: „Pause“ lay there.
+ * SAFETY: The browser clicks what lies below the finger when it is lifted. When a tool change is
+ * confirmed, the dialog is gone by then. In the trial the program stood still again at once: „Pause“
+ * lay there. Whoever touched the edge of the next button and lifts the finger on „Stopp“ means it.
  */
-function clickOnlyWhatWasTouched(event: TouchEvent): void {
+function stopOnlyWhatWasThere(event: TouchEvent): void {
   if (!event.cancelable) return; // Der Finger rollt gerade die Seite, dann folgt kein Klick.
-  for (const { clientX, clientY, identifier } of event.changedTouches) {
-    const began = touched.get(identifier);
-    const below = buttonAt(document.elementFromPoint(clientX, clientY));
-    if (began === undefined || below === null || below === began.button) continue;
-    // Wer etwas zieht, etwa einen Regler, klickt nicht, und der muss das Loslassen erfahren.
-    if (Math.hypot(clientX - began.x, clientY - began.y) <= tapPixels) event.preventDefault();
+  for (const { clientX, clientY, identifier, target } of event.changedTouches) {
+    const below = document.elementFromPoint(clientX, clientY)?.closest('.stop-button');
+    if (below == null) continue;
+    const isGone = !(target as Node).isConnected;
+    if (isGone || stopsBefore.get(identifier)?.has(below) !== true) event.preventDefault();
   }
 }
 
@@ -86,17 +76,16 @@ class Presses {
       if (pointerType === 'mouse' && buttons === 0) this.held.delete(pointerId);
     });
     window.addEventListener('blur', () => this.held.clear());
-    const begin = ({ changedTouches, touches }: TouchEvent) => {
-      if (touches.length === changedTouches.length) touched.clear(); // Sonst liegt nichts auf.
-      for (const { clientX: x, clientY: y, identifier, target } of changedTouches) {
-        touched.set(identifier, { x, y, button: buttonAt(target as Node) });
+    const touch = ({ changedTouches }: TouchEvent) => {
+      const stops = new Set(document.querySelectorAll('.stop-button'));
+      for (const { identifier, target } of changedTouches) {
+        stopsBefore.set(identifier, stops);
         // Am Ziel selbst: Ist es verschwunden, erfährt sonst niemand mehr vom Loslassen.
-        target.addEventListener('touchend', clickOnlyWhatWasTouched as EventListener, {
-          passive: false,
-        });
+        const listener = stopOnlyWhatWasThere as EventListener;
+        target.addEventListener('touchend', listener, { passive: false });
       }
     };
-    window.addEventListener('touchstart', begin, { capture: true, passive: true });
+    window.addEventListener('touchstart', touch, { capture: true, passive: true });
     const act = () => {
       this.actedAt = performance.now();
     };

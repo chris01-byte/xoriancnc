@@ -232,7 +232,7 @@ describe('HoldButton', () => {
     rendered.rerender(view());
     pass(3000);
     // Er merkt sonst nicht, warum nichts geschieht.
-    expect(button()).toHaveAccessibleName('Weiter Kurz loslassen, dann neu halten');
+    expect(button()).toHaveAccessibleName('Weiter 1 Sekunde loslassen, dann neu halten');
     pointer('pointerUp', {}, button());
 
     press();
@@ -244,6 +244,14 @@ describe('HoldButton', () => {
     rendered.rerender(view());
     pass(3000);
     expect(onHeld).not.toHaveBeenCalled();
+  });
+
+  it('nennt auch gesperrt den richtigen Grund, wenn noch etwas auf dem Bildschirm liegt', () => {
+    // Solange es dort liegt, bleibt er gesperrt. Loslassen und neu halten hilft dann nicht.
+    render(view(true));
+    pointer('pointerDown', { pointerId: 7 });
+    press({ isPrimary: false, pointerId: 2 });
+    expect(button()).toHaveAccessibleName('Weiter Nur mit einem Finger halten');
   });
 
   it('SAFETY: eine Seite, die gerade hängt, zählt nicht weiter', () => {

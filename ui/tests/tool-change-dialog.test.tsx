@@ -205,7 +205,8 @@ describe('ToolChangeDialog', () => {
     for (let presses = 0; presses < 8; presses += 1) {
       await hold(inserted(), 1150);
       expect(inserted()).toBeDisabled();
-      expect(inserted()).toHaveTextContent('Kurz loslassen, dann neu halten');
+      // Wer nur „kurz“ losließ, wie es dort stand, kam nie ans Ziel.
+      expect(inserted()).toHaveTextContent('1 Sekunde loslassen, dann neu halten');
       await pass(800);
     }
     expect(sendCommand).not.toHaveBeenCalled();
@@ -242,6 +243,9 @@ describe('ToolChangeDialog', () => {
     expect(text).toContain(`${de.tools.types.drill}, 4 mm Durchmesser`);
     expect(text).toContain('Bohrer 4 mm');
     expect(text).toContain(de.toolChange.goesOn);
+    // Ob die Spindel steht, geht vor: Am Telefon verdeckte ein langer Kommentar es ganz.
+    const spindle = screen.getByRole('status').textContent;
+    expect(text.indexOf(spindle)).toBeLessThan(text.indexOf('Durchmesser'));
   });
 
   it('fragt bei T0 nach einer leeren Spindel', async () => {

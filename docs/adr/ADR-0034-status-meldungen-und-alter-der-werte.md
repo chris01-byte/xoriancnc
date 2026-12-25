@@ -156,14 +156,17 @@ SAFETY: 0,7 s genügen dem, der selbst etwas geschlossen hat. Verschwindet etwas
 der Finger zu ihrem „Stopp" kam eine Sekunde später und startete einen Jog. Ebenso lange wartet
 die Bestätigung eines Werkzeugwechsels, denn auch dieser Dialog kommt von selbst.
 
-SAFETY: Ein Finger drückt nur den Knopf, den er berührt hat. Der Browser klickt erst beim Loslassen,
-und zwar auf das, was dann dort liegt. Nach dem Bestätigen eines Wechsels ist der Dialog da schon
-weg: Im Versuch lag am Telefon „Pause" darunter, und das Programm stand gleich wieder.
+SAFETY: Loslassen hält nur an, was beim Aufsetzen schon da war. Der Browser klickt erst dann, und
+zwar auf das, was gerade unter dem Finger liegt. Nach dem Bestätigen eines Wechsels ist der Dialog da
+schon weg: Im Versuch lag am Telefon „Pause" darunter, und das Programm stand gleich wieder. Wer
+dagegen den Rand des Nachbarknopfs trifft und den Finger auf „Stopp" abhebt, meint es auch so.
 
 SAFETY: Verschwindet ein „Stopp" von selbst, bleibt es 2 s lang sichtbar stehen, genau an seiner
 Stelle und über allem, was darunter schon offen war. Wer einen Wechsel bestätigt und im selben
 Augenblick den Fehler sieht, drückt auf „Programm stoppen" im Dialog. Der ist nach 50 ms weg, und der
-Druck ging ins Leere (B-106).
+Druck ging ins Leere (B-106). Nur über einem wartenden Werkzeugwechsel bleibt nichts stehen: Er hat
+sein eigenes „Stopp", solange er da ist, bewegt sich nichts, und das große von der Tafel verdeckte
+2 s lang, welches Werkzeug verlangt ist.
 
 SAFETY: Wer langsamer drückt, etwa einmal je Sekunde, käme damit noch durch. Nach „Stopp" auf
 einer Tafel, in einem Dialog oder im Hinweis erscheint deshalb eine Tafel mit einem eigenen

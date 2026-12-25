@@ -87,16 +87,6 @@ export function ToolChangeDialog({
       <p className="tool-change-dialog__task">
         {tool === 0 ? de.toolChange.emptySpindle : interpolate(de.toolChange.instruction, { tool })}
       </p>
-      {details === null ? null : (
-        <p className="tool-change-dialog__tool">
-          {interpolate(de.toolChange.tool, {
-            type: de.tools.types[details.type],
-            diameter: formatMillimetres(details.diameter_mm),
-          })}
-          <br />
-          {details.comment}
-        </p>
-      )}
       <p
         className={
           spindle_at_rest === true ? 'tool-change-dialog__at-rest' : 'tool-change-dialog__caution'
@@ -109,6 +99,16 @@ export function ToolChangeDialog({
             ? de.toolChange.spindleAtRest
             : de.toolChange.spindleTurning}
       </p>
+      {details === null ? null : (
+        <p className="tool-change-dialog__tool">
+          {interpolate(de.toolChange.tool, {
+            type: de.tools.types[details.type],
+            diameter: formatMillimetres(details.diameter_mm),
+          })}
+          <br />
+          {details.comment}
+        </p>
+      )}
       <div className="confirm-dialog__actions">
         {problem === null || isConfirming ? (
           <p className="tool-change-dialog__consequence">{de.toolChange.goesOn}</p>

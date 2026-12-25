@@ -37,8 +37,8 @@ export function HoldButton({ children, disabled = false, onHeld }: HoldButtonPro
     if (event.button !== 0) return;
     // SAFETY: Browsers report a finger on a disabled button as well. And with something else on the
     // screen already, nobody knows what this finger means.
-    if (disabled) setHint('early');
-    else if (!event.isPrimary || areSeveralPressing()) setHint('alone');
+    if (!event.isPrimary || areSeveralPressing()) setHint('alone');
+    else if (disabled) setHint('early');
     else {
       setHint('long');
       letGo.current = follow(event.currentTarget, event, {

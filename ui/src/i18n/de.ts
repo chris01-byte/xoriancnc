@@ -8,7 +8,7 @@ export const de = {
   },
   hold: {
     long: '1 Sekunde halten',
-    early: 'Kurz loslassen, dann neu halten',
+    early: '1 Sekunde loslassen, dann neu halten',
     alone: 'Nur mit einem Finger halten',
   },
   duration: {
