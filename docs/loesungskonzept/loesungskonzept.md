@@ -1276,6 +1276,8 @@ Hinweise aus LP-6 für die nächsten Pakete:
   Maschine sein kann. Ein Klick oder eine Taste ersetzt das Halten nicht.
 - **Ein Prüfskript kann einen Wechsel nicht mehr mit einem Klick bestätigen.** Es muss den Knopf
   eine Sekunde halten, siehe `ui/tests/pointer.ts`.
+- **Was im Browser geschieht, zeigt nur der Browser.** Dass ein Finger beim Loslassen auf das klickt,
+  was inzwischen darunterliegt, fiel in keinem Test auf, erst am nachgestellten Telefon.
 - LP-9: Ein Profil gilt nur, wenn die Null der Z-Achse oben liegt. Der Assistent (LP-13) muss die
   Grenzen gleich so eintragen.
 - LP-10: Welches Werkzeug steckt, vergisst LinuxCNC bei jedem Neustart. Die Startprüfung sagt es
@@ -1285,6 +1287,9 @@ Hinweise aus LP-6 für die nächsten Pakete:
   immer für das Werkzeug, mit dem LinuxCNC rechnet. Nach einem abgebrochenen Wechsel ist das
   vielleicht nicht das, das steckt (B-104).
 - LP-7: Nach „Stopp" steht noch 0,3 bis 0,4 s „Programm läuft" da, obwohl die Achsen schon stehen.
+- LP-7: Von 432 absichtlichen Fehlern in der Oberfläche bemerken die Tests 431, der übrige ändert
+  nichts. Die Liste liegt noch nicht im Repository: In der CI kostete sie je Lauf etwa 25 Minuten.
+  LP-7 ändert die meisten Ansichten und entscheidet, ob sie dazukommt.
 - LP-7: Verschwindet eine Tafel oder ein Dialog von selbst, bleibt „Stopp" daraus 2 s stehen
   (B-106). Das gilt für jeden `StopButton` von selbst. Ein eigener roter Knopf daneben hätte es nicht.
 - LP-12: Im Probelauf wartet das Programm bei jedem `M6` genauso. Zu entscheiden ist, ob der

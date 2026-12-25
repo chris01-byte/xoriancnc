@@ -105,8 +105,11 @@ jobs:
               tests/test_program_start.py
               tests/test_preview_process.py
               tests/test_progress.py
-              tests/test_tool_change.py
-            minimum: 102
+            minimum: 79
+          - name: Werkzeugwechsel und Bahn
+            platform-tests: false
+            selection: tests/test_tool_change.py tests/test_checked_path.py
+            minimum: 135
           - name: Bewegung
             platform-tests: false
             # Alles Übrige: Eine neue Testdatei läuft so von allein mit.
@@ -119,7 +122,8 @@ jobs:
               --ignore=tests/test_preview_process.py
               --ignore=tests/test_progress.py
               --ignore=tests/test_tool_change.py
-            minimum: 186
+              --ignore=tests/test_checked_path.py
+            minimum: 74
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
