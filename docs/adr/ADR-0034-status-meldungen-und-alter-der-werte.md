@@ -148,7 +148,9 @@ SAFETY: Danach nimmt die Seite 0,7 s lang nur noch an, was anhält: „Stopp", �
 „Pause". Wer dort weiterdrückt, wo die Tafel oder der Dialog lag, verlängert das, und die Seite
 sagt es ihm. Verschwindet mehreres nacheinander, zählen alle Stellen, bis es ruhig war. Alle
 Knöpfe, die etwas bestätigen, gelten erst, wenn ihr Inhalt ebenso lange zu lesen war. Ein Dialog
-hält fest, was ihn trifft, auch solange seine Knöpfe noch nicht gehen.
+hält fest, was ihn trifft, auch solange seine Knöpfe noch nicht gehen. Ausgenommen ist ein Knopf, der
+zu halten ist: Er wartet selbst, und Drücken verlängert das nicht. Sonst nahm der nächste
+Werkzeugwechsel nichts an, solange jemand ungeduldig weiterdrückte.
 
 SAFETY: 0,7 s genügen dem, der selbst etwas geschlossen hat. Verschwindet etwas von selbst, sind es
 2 s, denn eine Hand kann noch dorthin unterwegs sein. Im Versuch blitzte die Tafel nur 0,3 s auf,

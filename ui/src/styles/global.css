@@ -225,6 +225,12 @@ body[data-guarded] .stop-button {
   pointer-events: auto;
 }
 
+/* Er hat eigene Sperren und sagt, warum ein Druck nicht zählt. Folgt ein Werkzeugwechsel gleich auf den
+   vorigen, wäre er sonst längst grün und bliebe stumm, solange jemand weiterdrückt. */
+body[data-guarded] .hold-button {
+  pointer-events: auto;
+}
+
 /* Sagt, warum ein Druck gerade nichts bewirkt. Es verschwindet langsam, sonst liest es niemand. */
 .press-hint {
   position: fixed;

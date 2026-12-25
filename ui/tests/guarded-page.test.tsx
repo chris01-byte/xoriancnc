@@ -9,7 +9,14 @@ import type { StatusFields } from '../src/api/protocol';
 import { de } from '../src/i18n/de';
 import { pressGuard } from '../src/state/press-guard';
 import { FakeWebSocket } from './fake-websocket';
-import { baseStatus, fullStatus, statusDelta, toolChangeStatus } from './fixtures';
+import {
+  baseStatus,
+  fullStatus,
+  pendingToolChange,
+  statusDelta,
+  toolChangeStatus,
+} from './fixtures';
+import { pointer } from './pointer';
 
 const css = readFileSync(resolve(import.meta.dirname, '../src/styles/global.css'), 'utf8');
 
@@ -92,11 +99,33 @@ describe('SAFETY: Gesperrte Seite', () => {
     open(toolChangeStatus);
     await guard();
     const dialog = screen.getByRole('dialog', { name: de.toolChange.title });
-    // Was auf den Dialog trifft, bleibt an ihm hängen. Seine Knöpfe gehen noch nicht.
+    // Was auf den Dialog trifft, bleibt an ihm hängen.
     expect(canBeHit(dialog)).toBe(true);
-    const button = (name: string | RegExp) => within(dialog).getByRole('button', { name });
-    expect(canBeHit(button(de.toolChange.stop))).toBe(true);
-    expect(canBeHit(button(/^T2 ist eingesetzt/))).toBe(false);
+    expect(canBeHit(within(dialog).getByRole('button', { name: de.toolChange.stop }))).toBe(true);
+  });
+
+  it('der nächste Werkzeugwechsel lässt sich nach 2 s bestätigen, auch wenn jemand weiterdrückt', async () => {
+    // Seine eigene Sperre war dann vorbei und der Knopf grün, aber der Schutz der Seite lag noch
+    // darüber, und jeder Druck verlängerte ihn.
+    open(toolChangeStatus);
+    act(() => socket.receive(statusDelta(1, { activity: 'program', pending: [] })));
+    const next = { ...pendingToolChange, event_id: 'der-naechste' };
+    act(() => socket.receive(statusDelta(2, { activity: 'tool_change', pending: [next] })));
+    const button = () => screen.getByRole('button', { name: /^T2 ist eingesetzt/ });
+
+    for (let seq = 3; seq < 13; seq += 1) {
+      pointer('pointerDown', {}, button());
+      pointer('pointerUp', {}, button());
+      await pass(100);
+      expect(canBeHit(button())).toBe(true);
+      expect(button()).toBeDisabled();
+      expect(button()).toHaveTextContent(de.hold.early);
+      await pass(100);
+      act(() => socket.receive(statusDelta(seq, {})));
+    }
+    expect(document.body.dataset.guarded).toBeDefined();
+    expect(canBeHit(button())).toBe(true);
+    expect(button()).toBeEnabled();
   });
 
   it('hält auch Tafel, Anmeldung und Hinweis undurchlässig', () => {
