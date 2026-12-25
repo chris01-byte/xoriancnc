@@ -18,6 +18,11 @@ from core.state_machine import RejectionReason
 # Ein Programm kann Hunderte Meldungen auf einmal ausgeben.
 _MESSAGES_UNTIL_SECONDS = 0.01
 
+# SAFETY: LinuxCNC seldom brakes with all of the acceleration. For a move that is to be blended with
+# the next one it takes half, on an arc half of that again, in the worst case 0.225. Whatever does
+# not reach half of this does not brake.
+_WEAKEST_BRAKING = 0.1
+
 # LinuxCNC meldet das bei jedem Einschalten mit einer Achse am Ende ihres Verfahrwegs. Externe
 # Versätze benutzt XorianCNC nicht.
 _FALSE_ALARM = "Note: Motion enabled after reaching a coordinate soft limit"
@@ -62,6 +67,7 @@ class Driver:
         self._accelerations = tuple(accelerations)
         self._now: Observation | None = None
         self._speeds: tuple[float, ...] = ()
+        self._path_speed = 0.0
         self._step_from: tuple[int, int] | None = None
         self._messages: list[tuple[bool, str]] = []
         self.ticks_without_message = 0
@@ -98,6 +104,7 @@ class Driver:
             self.linuxcnc, self.stat, tool_change=tool_change, step_from=self._step_from
         )
         self._speeds = readings.speeds(self.stat)
+        self._path_speed = readings.path_speed(self.stat)
         self.quiet_ticks = self.quiet_ticks + 1 if self._now.quiet else 0
         self.held_ticks = self.held_ticks + 1 if self._now.held else 0
         messages, self._messages = self._messages, []
@@ -144,10 +151,9 @@ class Driver:
         """Melde, ob dieses Gelenk steht."""
         return self._speeds[joint] <= readings.STANDSTILL_MM_PER_SECOND
 
-    def braking_seconds(self, joint: int | None = None) -> float:
-        """Sage, wie lange ein Gelenk aus seiner jetzigen Geschwindigkeit bremst, sonst alle."""
-        times = [v / a for v, a in zip(self._speeds, self._accelerations, strict=True)]
-        return max(times) if joint is None else times[joint]
+    def braking_seconds(self, joint: int) -> float:
+        """Sage, wie lange ein Gelenk aus seiner jetzigen Geschwindigkeit bremst, wenn es joggt."""
+        return self._speeds[joint] / self._accelerations[joint]
 
     # ---- Kommandos ---------------------------------------------------------------------------
 
@@ -211,6 +217,21 @@ class Driver:
         deadline = self.clock() + seconds
         yield
         while not condition() and self.clock() < deadline:
+            yield
+
+    def wait_while_braking(self, condition: Callable[[], bool], margin: float) -> Steps:
+        """Warte nach einem Abbruch auf ``condition``, solange die Maschine langsamer wird.
+
+        SAFETY: How long braking takes cannot be told beforehand, because how hard LinuxCNC brakes
+        depends on the move. But it does so steadily. What has not become slower for ``margin``
+        does not brake, and nobody waits for it any longer.
+        """
+        speed, since = self._path_speed, self.clock()
+        weakest = _WEAKEST_BRAKING * min(self._accelerations)
+        yield
+        while not condition() and (now := self.clock()) - since < margin:
+            if self._path_speed <= speed - weakest * (now - since):
+                speed, since = self._path_speed, now
             yield
 
     def until_settled(self, *, tolerant: bool = False) -> Steps:

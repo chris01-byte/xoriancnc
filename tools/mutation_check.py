@@ -1058,8 +1058,32 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ausschalten schneidet die Bremsrampe ab",
         OPERATIONS,
-        "        yield from driver.wait_at_most(self._at_rest, patience)\n",
+        "        yield from driver.wait_while_braking(self._at_rest, _ABORT_MARGIN_SECONDS)\n",
         "        yield\n",
+    ),
+    Mutation(
+        "Schwaches Bremsen auf Bögen gilt als wirkungsloser Abbruch",
+        DRIVER,
+        "_WEAKEST_BRAKING = 0.1\n",
+        "_WEAKEST_BRAKING = 0.5\n",
+    ),
+    Mutation(
+        "Kaum merkliches Bremsen gilt als Bremsen",
+        DRIVER,
+        "_WEAKEST_BRAKING = 0.1\n",
+        "_WEAKEST_BRAKING = 0.0\n",
+    ),
+    Mutation(
+        "Wer einmal langsamer wurde, bremst für immer",
+        DRIVER,
+        "                speed, since = self._path_speed, now\n",
+        "                since = now\n",
+    ),
+    Mutation(
+        "In einer spitzen Ecke gilt die Maschine als stehend",
+        READINGS,
+        "    return float(stat.current_vel)\n",
+        "    return max(speeds(stat))\n",
     ),
     Mutation(
         "Ausschalten sendet kein STATE_OFF",
@@ -2787,6 +2811,54 @@ FAULTS: tuple[Mutation, ...] = (
         STATUS_STREAM,
         "                is_stop = isinstance(action, str) and action in STOPPING_ACTIONS\n",
         "                is_stop = False\n",
+    ),
+    Mutation(
+        "Der Empfang eines Stopps bleibt unbestätigt",
+        STATUS_STREAM,
+        "                    session.outbox.post(_json_text(receipt))\n",
+        "                    del receipt\n",
+    ),
+    Mutation(
+        "Auch andere Kommandos bestätigt der Service beim Empfang",
+        STATUS_STREAM,
+        '                if is_stop and session.role == "operator":\n',
+        '                if session.role == "operator":\n',
+    ),
+    Mutation(
+        "Der Service verspricht Beobachtern einen Stopp",
+        STATUS_STREAM,
+        '                if is_stop and session.role == "operator":\n',
+        "                if is_stop:\n",
+    ),
+    Mutation(
+        "Ein wiederholter Stopp bricht fremde Arbeit ab",
+        STATUS_STREAM,
+        '            if response["status"] == "accepted":\n                return response\n',
+        "            del response\n",
+    ),
+    Mutation(
+        "Ein gescheiterter Stopp lässt sich nicht wiederholen",
+        STATUS_STREAM,
+        '            if response["status"] == "accepted":\n                return response\n',
+        "            return response\n",
+    ),
+    Mutation(
+        "Wer immer dieselbe Kennung schickt, kann nur einmal stoppen",
+        STATUS_STREAM,
+        "            elif is_resent and action in STOPPING_ACTIONS:\n",
+        "            elif action in STOPPING_ACTIONS:\n",
+    ),
+    Mutation(
+        "Ein wiederholter Stopp kommt dem ersten in die Quere",
+        STATUS_STREAM,
+        "        if first is not None:\n            response = await asyncio.shield(first)\n",
+        "        if first is not None and first.done():\n            response = first.result()\n",
+    ),
+    Mutation(
+        "Der Service merkt sich jeden Stopp für immer",
+        STATUS_STREAM,
+        "_REMEMBERED_STOPS = 100\n",
+        "_REMEMBERED_STOPS = 1_000_000\n",
     ),
     Mutation(
         "Eine Liste als Kommando trennt die Verbindung",

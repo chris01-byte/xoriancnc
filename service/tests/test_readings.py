@@ -101,6 +101,12 @@ def test_the_effective_tool_length_is_visible() -> None:
     }
 
 
+def test_in_a_sharp_corner_the_path_goes_on_although_the_joints_stand() -> None:
+    """Der eine Weg endet, der andere beginnt in die Gegenrichtung. Steht das Gelenk dabei kurz,
+    sind beide noch schnell, und ein Stopp braucht seine Zeit."""
+    assert readings.path_speed(_stat(current_vel=30.0)) == 30.0
+
+
 def test_only_the_joints_of_the_machine_count() -> None:
     """LinuxCNC liefert immer sechzehn. Was in den übrigen steht, bedeutet nichts."""
     unused = [{"velocity": 5.0, "homing": 1}] * 13
@@ -137,7 +143,8 @@ def _stat(**overrides: object) -> SimpleNamespace:
     """Kopiere den Status der Nachbildung und ändere einzelne Werte."""
     double = LinuxCncDouble(lambda: 0.0)
     names = (
-        "actual_position", "current_line", "dtg", "exec_state", "feedrate", "g5x_index",
+        "actual_position", "current_line", "current_vel", "dtg", "exec_state", "feedrate",
+        "g5x_index",
         "g5x_offset", "g92_offset", "gcodes", "homed", "inpos", "interp_state", "joint",
         "joints", "mcodes", "motion_line", "motion_mode", "position", "queue", "rapidrate",
         "rotation_xy",

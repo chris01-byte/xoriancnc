@@ -19,6 +19,7 @@ Was die Nachbildung nicht kann, prüfen die Integrationstests am echten LinuxCNC
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -101,26 +102,27 @@ Block = Move | Dwell | Stop | ToolChange | Fault | Spindle | End
 
 
 @dataclass
-class _Travel:
+class Travel:
     target: float
     speed: float
-    brakes_until: float | None = None
+    braking: float | None = None
+    """So stark bremst es gerade, in mm/s²."""
 
 
 @dataclass
 class Joint:
-    """Ein Gelenk mit gleichförmiger Bewegung und kurzer Bremszeit."""
+    """Ein Gelenk, das sofort losfährt und auf einer Rampe bremst."""
 
     acceleration: float
     position: float = 0.0
     homed: bool = False
     homing: bool = False
-    travel: _Travel | None = None
+    travel: Travel | None = None
 
-    def brake(self, now: float) -> None:
-        """Beginne zu bremsen. Wer schon bremst, hält dadurch nicht später."""
-        if self.travel is not None and self.travel.brakes_until is None:
-            self.travel.brakes_until = now + self.travel.speed / self.acceleration
+    def brake(self, share: float = 1.0) -> None:
+        """Beginne mit diesem Anteil der Beschleunigung zu bremsen, wenn es das nicht schon tut."""
+        if self.travel is not None and self.travel.braking is None:
+            self.travel.braking = self.acceleration * share
 
     @property
     def velocity(self) -> float:
@@ -206,6 +208,8 @@ class LinuxCncDouble:
         """Lässt die Freigabekette die Achsen frei?"""
         self.braking: Callable[[], bool] = lambda: False
         """Hält die Freigabekette Jogs an?"""
+        self.braking_share = 1.0
+        """Mit so viel ihrer Beschleunigung bremst LinuxCNC Programme und Zeilen."""
         self.estop_chain_closed: Callable[[], bool] = lambda: True
         self.overlooks_estop = False
         self._estop_open_since: float | None = None
@@ -280,6 +284,10 @@ class LinuxCncDouble:
     def joint(self) -> tuple[dict[str, float], ...]:
         joints = [{"velocity": axis.velocity, "homing": int(axis.homing)} for axis in self.axes]
         return (*joints, *({"velocity": 0.0, "homing": 0} for _ in range(13)))
+
+    @property
+    def current_vel(self) -> float:
+        return math.hypot(*(axis.velocity for axis in self.axes))
 
     @property
     def homed(self) -> tuple[int, ...]:
@@ -374,7 +382,7 @@ class LinuxCncDouble:
         jogging = self.motion_mode == self.TRAJ_MODE_TELEOP and not self._mdi_moving
         if jogging and self.braking():
             for axis in self.axes:
-                axis.brake(now)
+                axis.brake()
         for index, axis in enumerate(self.axes):
             until = self._homing_until.get(index)
             if until is not None and now >= until:
@@ -382,7 +390,7 @@ class LinuxCncDouble:
                 axis.homing, axis.homed, axis.travel, axis.position = False, True, None, 0.0
                 if all(joint.homed for joint in self.axes):
                     self.motion_mode = self.TRAJ_MODE_TELEOP
-            self._travel(axis, now, elapsed)
+            self._travel(axis, elapsed)
         if self._mdi_moving and self.requested_tool is not None and self.tool_confirmed:
             self._take_tool()
         stands = all(axis.travel is None for axis in self.axes)
@@ -392,16 +400,21 @@ class LinuxCncDouble:
             self._run_blocks(now)
 
     @staticmethod
-    def _travel(axis: Joint, now: float, elapsed: float) -> None:
+    def _travel(axis: Joint, elapsed: float) -> None:
         travel = axis.travel
         if travel is None or axis.homing:
             return
-        if travel.brakes_until is not None and now >= travel.brakes_until:
-            axis.travel = None
-            return
         remaining = travel.target - axis.position
+        if travel.braking is not None:
+            slower = max(0.0, travel.speed - travel.braking * elapsed)
+            step = (travel.speed + slower) / 2 * elapsed
+            axis.position += step if remaining > 0 else -step
+            travel.speed = slower
+            if slower == 0.0:
+                axis.travel = None
+            return
         step = travel.speed * elapsed
-        if travel.brakes_until is None and abs(remaining) <= step + 1e-9:
+        if abs(remaining) <= step + 1e-9:
             axis.position, axis.travel = travel.target, None
         else:
             axis.position += step if remaining > 0 else -step
@@ -477,7 +490,7 @@ class LinuxCncDouble:
         if axis.travel is None and axis.position != block.x:
             if now >= self._block_until:
                 self.motion_line = block.line
-                axis.travel = _Travel(block.x, block.speed)
+                axis.travel = Travel(block.x, block.speed)
             return False
         self.motion_line = block.line
         return axis.travel is None
@@ -488,7 +501,7 @@ class LinuxCncDouble:
 
     def abort_motion(self) -> None:
         """Mehr bricht ein Wechsel der Betriebsart nicht ab. Die Spindel dreht weiter."""
-        now = self._clock()
+        share = self.braking_share if self._blocks or self._mdi_moving else 1.0
         if self.task_mode != self.MODE_MANUAL:
             self.read_ahead(self.interpreter)
         for index, axis in enumerate(self.axes):
@@ -497,7 +510,7 @@ class LinuxCncDouble:
                 self._homing_until.pop(index, None)
                 axis.travel = None
             else:
-                axis.brake(now)
+                axis.brake(share)
         self._blocks.clear()
         self._block_until, self._mdi_moving = None, False
         self._interp, self.task_paused = self.INTERP_IDLE, 0
@@ -600,7 +613,7 @@ class CommandDouble:
         for order, index in enumerate(joints, start=1):
             axis = machine.axes[index]
             axis.homed, axis.homing = False, True
-            axis.travel = _Travel(-1000.0, 10.0)
+            axis.travel = Travel(-1000.0, 10.0)
             machine._homing_until[index] = machine._clock() + order * machine.homing_seconds
 
     def _do_unhome(self, _joint: int) -> None:
@@ -615,11 +628,11 @@ class CommandDouble:
             return
         speed = values[0]
         if kind == machine.JOG_CONTINUOUS:
-            axis.travel = _Travel(highest if speed > 0 else lowest, abs(speed))
+            axis.travel = Travel(highest if speed > 0 else lowest, abs(speed))
             return
         target = axis.position + (values[1] if speed > 0 else -values[1])
         if lowest <= target <= highest:
-            axis.travel = _Travel(target, abs(speed))
+            axis.travel = Travel(target, abs(speed))
 
     def _do_abort(self) -> None:
         self.machine.abort_everything()
@@ -650,7 +663,7 @@ class CommandDouble:
             if target > machine.limits[0][1]:
                 machine.report("Linear move on line 0 would exceed X's positive limit")
                 return
-            machine.axes[0].travel = _Travel(target, 25.0)
+            machine.axes[0].travel = Travel(target, 25.0)
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
         elif not re.match(r"[GM]\d", line):
             machine.report("Bad character used")

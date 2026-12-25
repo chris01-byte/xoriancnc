@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -39,9 +40,10 @@ class Rig:
         directory: Path,
         custom_hal: Sequence[str] = (),
         tools: Sequence[Mapping[str, object]] = (),
+        acceleration_mm_s2: float | None = None,
     ) -> None:
         self.directory = directory
-        self.profile = _profile(repository_root, directory, custom_hal)
+        self.profile = _profile(repository_root, directory, custom_hal, acceleration_mm_s2)
         self.tool_table = ToolTableStore(directory / "runtime")
         if tools:
             self.tool_table.replace([dict(tool) for tool in tools])
@@ -214,8 +216,18 @@ def kill_everything(rig: Rig) -> None:
     time.sleep(0.2)
 
 
-def _profile(repository_root: Path, directory: Path, custom_hal: Sequence[str]) -> MachineProfile:
+def _profile(
+    repository_root: Path,
+    directory: Path,
+    custom_hal: Sequence[str],
+    acceleration_mm_s2: float | None,
+) -> MachineProfile:
     source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    if acceleration_mm_s2 is not None:
+        source, count = re.subn(
+            r"(?m)^max_accel_mm_s2 = .*$", f"max_accel_mm_s2 = {acceleration_mm_s2}", source
+        )
+        assert count == 3
     if custom_hal:
         lines = ", ".join(f'"{line}"' for line in custom_hal)
         assert "[custom_hal]" not in source

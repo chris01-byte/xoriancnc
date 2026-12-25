@@ -74,6 +74,15 @@ def speeds(stat: Any) -> tuple[float, ...]:
     return tuple(abs(joint["velocity"]) for joint in stat.joint[: stat.joints])
 
 
+def path_speed(stat: Any) -> float:
+    """Nenne die Geschwindigkeit auf der Bahn in mm/s.
+
+    Wo zwei Wege ineinander übergehen, zählt LinuxCNC beide zusammen. Die Gelenke dagegen stehen
+    in einer spitzen Ecke fast, obwohl beide Wege noch fahren.
+    """
+    return float(stat.current_vel)
+
+
 def machine_document(linuxcnc: ModuleType, stat: Any, offsets: Offsets) -> dict[str, object]:
     """Übersetze den Status in die Namen und Einheiten von ``status.schema.json``.
 

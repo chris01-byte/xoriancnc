@@ -59,13 +59,22 @@ Es gibt eine einzige Stopp-Funktion. Wirkt eine Stufe nicht, folgt von allein di
 | Stufe | Maßnahme | Die nächste folgt nach |
 |---|---|---|
 | 1 | Jog der Achse beenden | Bremszeit + 0,15 s |
-| 2 | alles abbrechen | Bremszeit + 0,35 s |
+| 2 | alles abbrechen | 0,35 s, in denen die Maschine nicht langsamer wird |
 | 3 | ausschalten | 0,4 s |
 | 4 | Lebenszeichen einstellen, die Freigabekette schaltet ab | – |
 
-Die Bremszeit folgt aus der gefahrenen Geschwindigkeit und der Beschleunigung der Achse,
-bei 1500 mm/min sind es 0,08 s. Stopp ist erst fertig, wenn alle Achsen stehen und
+Die Bremszeit eines Jogs folgt aus der gefahrenen Geschwindigkeit und der Beschleunigung der
+Achse, bei 1500 mm/min sind es 0,08 s. Stopp ist erst fertig, wenn alle Achsen stehen und
 LinuxCNC nichts mehr vorhat. Eine Verweilzeit im Programm genügt also nicht.
+
+Für Programme und Zeilen lässt sich keine Bremszeit ausrechnen. LinuxCNC bremst einen Weg, der
+in den nächsten übergehen soll, nur mit der halben Beschleunigung, einen Bogen je nach Radius
+noch einmal mit der halben, und eine einzelne Zeile zählt dabei als Übergang. Gemessen sind
+100, 50 und 25 %. Eine feste Frist schaltete eine Maschine mit 50 mm/s² deshalb mitten im
+Bremsen aus, Schritte und Referenz waren weg (B-94). Jetzt zählt, was sie tut: Sinkt die
+Geschwindigkeit auf der Bahn, wirkt der Abbruch. Wer mit weniger als 10 % bremst, bremst nicht.
+So greift Stufe 3 bei einem überhörten Abbruch sogar früher, an derselben Maschine nach 0,35 s
+statt nach 1,4 s und 70 mm.
 
 Damit nichts einen Stopp aufhält:
 

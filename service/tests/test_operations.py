@@ -6,6 +6,7 @@ LinuxCNC ist hier nachgebildet. Dieselben Wege am echten LinuxCNC prüft ``test_
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from itertools import product
 
 import pytest
@@ -27,6 +28,7 @@ from tests.linuxcnc_double import (
     Stop,
     ToolChange,
     ToolEntry,
+    Travel,
 )
 from tests.machine_bench import PROGRAM, Bench
 
@@ -364,6 +366,64 @@ def test_a_fast_axis_gets_the_time_it_needs_to_brake() -> None:
     assert bench.request("program.stop")["status"] == "accepted"
     assert bench.activity == "idle"
     assert bench.events("sequence_failed") == []
+
+
+@pytest.mark.parametrize("motion", ["program", "mdi"])
+@pytest.mark.parametrize("command", ["program.stop", "machine.disable"])
+def test_a_stop_waits_as_long_as_the_machine_becomes_slower(motion: str, command: str) -> None:
+    """# SAFETY: Auf Bögen bremst LinuxCNC nur mit einem Viertel der Beschleunigung.
+
+    Als eine feste Zeit galt, schaltete die Maschine mitten im Bremsen aus. Schritte und Referenz
+    waren weg (B-94).
+    """
+    bench = Bench().ready().homed()
+    bench.machine.braking_share = 0.225
+    MOTIONS[motion](bench)
+    bench.run_for(0.3)
+    bench.machine.axes[0].travel = replace(_travel(bench), speed=150.0)
+    speeds = _note_speed_at_off(bench)
+
+    assert bench.request(command)["status"] == "accepted"
+
+    assert bench.activity == ("idle" if command == "program.stop" else "off")
+    assert bench.events("sequence_failed") == []
+    assert speeds == ([] if command == "program.stop" else [0.0])
+
+
+def _travel(bench: Bench) -> Travel:
+    travel = bench.machine.axes[0].travel
+    assert travel is not None
+    return travel
+
+
+def test_becoming_slower_once_is_not_braking() -> None:
+    """# SAFETY: Ein Programm bremst auch vor Ecken und fährt danach weiter."""
+    bench = _in_program()
+    bench.machine.ignored = {"abort"}
+    stop = bench.send("program.stop")
+    bench.run_for(0.2)
+    bench.machine.axes[0].travel = replace(_travel(bench), speed=5.0)
+    started = bench.clock.now
+
+    assert bench.answer(stop)["status"] == "accepted"
+    assert bench.activity == "off"
+    assert bench.clock.now - started < 0.5
+
+
+@pytest.mark.parametrize("share", [0.0, 0.04])
+def test_what_does_not_really_brake_is_switched_off(share: float) -> None:
+    """# SAFETY: So schwach bremst LinuxCNC nie. Dann wirkt der Abbruch nicht."""
+    bench = _in_program()
+    bench.machine.braking_share = share
+    started = bench.clock.now
+
+    assert bench.request("program.stop")["status"] == "accepted"
+
+    assert bench.activity == "off"
+    assert bench.clock.now - started < 0.7
+    assert bench.events("sequence_failed") == [
+        "Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet."
+    ]
 
 
 MOTIONS: dict[str, Callable[[Bench], object]] = {

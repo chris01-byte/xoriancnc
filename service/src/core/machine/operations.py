@@ -46,8 +46,8 @@ from core.unsafe_code import first_unsafe_line
 # SAFETY: A command that waited while this process was stuck is no longer what the operator wants.
 COMMAND_EXPIRES_AFTER_SECONDS = 0.5
 
-# SAFETY: Second and third step of the stop ladder. To the first of these comes the time the axes
-# need for braking.
+# SAFETY: Second and third step of the stop ladder. The first of these counts from the moment when
+# the axes stop becoming slower.
 _ABORT_MARGIN_SECONDS = 0.35
 _OFF_TIMEOUT_SECONDS = 0.4
 
@@ -457,7 +457,6 @@ class Operations:
     def _halt(self, *, switch_off: bool = False) -> Steps:
         """Stopp-Leiter ab Stufe 2: abbrechen, ausschalten, Freigabe nehmen lassen."""
         driver = self._driver
-        patience = driver.braking_seconds() + _ABORT_MARGIN_SECONDS
         self._jogs.forget()
         # SAFETY: Only now the net has done its work. After an error LinuxCNC goes on moving up to
         # the faulty line, and without the net nobody would watch that.
@@ -473,7 +472,7 @@ class Operations:
             driver.send("abort")
         # SAFETY: Brake first, even for switching off: An axis that loses its power at speed loses
         # steps. But never wait for an axis that does not stop.
-        yield from driver.wait_at_most(self._at_rest, patience)
+        yield from driver.wait_while_braking(self._at_rest, _ABORT_MARGIN_SECONDS)
         if not self._at_rest() and not switch_off:
             self._report_failure("Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet.")
             switch_off = True
