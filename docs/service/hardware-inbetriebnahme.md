@@ -75,6 +75,11 @@ Hand am Not-Aus, jede Achse einzeln:
    bremst sie nicht so, wie LinuxCNC es vorgibt.
 9. Eine Rückfrage schließen, etwa „Achse X nullen", und sofort weiter auf dieselbe Stelle
    tippen. Eine knappe Sekunde lang darf nur „Stopp" etwas auslösen, kein Knopf darunter.
+10. Am Touchscreen den Daumen auf die freie Fläche legen und die Seite damit ein Stück
+    verschieben, ihn liegen lassen und mit der anderen Hand „Stopp" drücken. Das Programm muss
+    sofort anhalten. Dasselbe mit „Maschine ausschalten".
+11. „Mit Tasten fahren" ausgeschaltet lassen und alle Pfeil- und Bildtasten drücken, auch während
+    die Liste der Koordinatensysteme oder ein Regler den Fokus hat. Es darf sich nichts bewegen.
 
 ## Startprüfung und Programmlauf
 

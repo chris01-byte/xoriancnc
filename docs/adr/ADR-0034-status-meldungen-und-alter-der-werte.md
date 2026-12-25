@@ -83,9 +83,9 @@ einen Profilwechsel oder ein Update in Ruhe ist.
 **Gehaltener Jog.** Verzögert eine Leitung alles gleich, kommen Erneuerungen und Stopp gleich
 spät an, und die Frist des Totmanns läuft nie ab. Im Versuch fuhr eine Achse nach dem Loslassen
 bis zu 1,9 s und 90 mm weiter. Für `jog.start` und `jog.renew` darf die Anzeige deshalb nur 0,5 s
-alt sein, und die Frist zählt höchstens ab 0,2 s nach ihr. Damit steht die Achse spätestens 0,7 s
-nach dem Loslassen. Der Preis: Ab etwa 0,25 s Verzögerung je Richtung geht nur noch schrittweises
-Joggen. An einer guten Leitung war die Anzeige im Versuch höchstens 0,16 s alt.
+alt sein, und die Frist zählt höchstens ab 0,2 s nach ihr. Damit bremst die Achse spätestens
+0,7 s nach dem Loslassen. Der Preis: Ab etwa 0,25 s Verzögerung je Richtung geht nur noch
+schrittweises Joggen. An einer guten Leitung war die Anzeige im Versuch höchstens 0,16 s alt.
 
 **Alter ohne gemeinsame Uhr.** Die Uhren von Gerät und Service stimmen nicht überein und laufen
 nicht gleich schnell. Die Oberfläche fragt den Service deshalb jede Sekunde nach seiner Zeit
@@ -101,9 +101,15 @@ Standby war, zählt gar nichts mehr, bis neue Werte da sind.
 ### Stopp geht nie verloren
 
 Stopp und Ausschalten sind immer bedienbar, auch ohne Verbindung. Sie wirken schon beim
-Drücken: Wer erschrickt, hält den Knopf fest, und ein Klick kommt erst beim Loslassen. Liegt
-noch ein anderer Finger auf dem Bildschirm, etwa auf der Jog-Taste, meldet der Browser gar
-keinen Klick (im Versuch bestätigt).
+Drücken, auch mit der Tastatur: Wer erschrickt, hält den Knopf fest, und ein Klick kommt erst
+beim Loslassen. Liegt noch ein anderer Finger auf dem Bildschirm, etwa auf der Jog-Taste, meldet
+der Browser gar keinen Klick. Ist dieser Finger verrutscht und verschiebt die Seite, meldet er
+für jeden weiteren nur noch die Berührung (`touchstart`). „Stopp" hört deshalb auf alles davon,
+und ein Druck zählt trotzdem nur einmal (im Versuch bestätigt).
+
+SAFETY: Nichts verdeckt „Stopp" oder schiebt ihn aus dem Bild. Die Seite lässt sich nicht mit
+zwei Fingern vergrößern, das Menü der rechten Maustaste öffnet sich nur in Textfeldern, und der
+Hinweis „Stopp nicht zugestellt" bringt einen eigenen Knopf mit.
 
 Der Service bestätigt ihn sofort beim Empfang (`command.received`). Die eigentliche Antwort
 kommt erst im Stillstand, und das kann Sekunden dauern. Bleibt die Bestätigung 1 s aus, steht
@@ -126,9 +132,25 @@ Knopf. Wer auf „Stopp" hämmerte, während die Verbindung zurückkam, löste i
 Referenzfahrt aus, ein anderes Mal einen Jog. Ein Doppelklick auf „Werkzeug eingesetzt —
 fortsetzen" bestätigte auch den nächsten Wechsel, ungelesen.
 
-SAFETY: Danach nimmt die Seite nur noch „Stopp" und „Ausschalten" an, bis 0,7 s lang niemand
-gedrückt hat und kein Finger mehr liegt. „Fortsetzen" im Werkzeugwechsel und „Programm starten"
-in der Startprüfung gelten erst, wenn ihr Inhalt ebenso lange zu lesen war.
+SAFETY: Danach nimmt die Seite 0,7 s lang nur noch an, was anhält: „Stopp", „Ausschalten" und
+„Pause". Wer dort weiterdrückt, wo die Tafel oder der Dialog lag, verlängert das, und die Seite
+sagt es ihm. Alle Knöpfe, die etwas bestätigen, gelten erst, wenn ihr Inhalt ebenso lange zu
+lesen war. Ein Dialog hält fest, was ihn trifft, auch solange seine Knöpfe noch nicht gehen.
+
+SAFETY: Wer langsamer drückt, etwa einmal je Sekunde, käme damit noch durch. Nach „Stopp" auf
+einer Tafel, in einem Dialog oder im Hinweis erscheint deshalb eine Tafel, auf der „Stopp" an
+derselben Stelle liegt. Sie zeigt, was die Maschine tut, und bleibt, bis jemand „Zurück zur
+Bedienung" drückt. Dieser Knopf liegt in der Ecke, weit weg von jedem „Stopp".
+
+### Tasten bewegen nichts nebenbei
+
+Dieselben Pfeil- und Bildtasten fahren Achsen und bedienen Listen, Regler und die Seite. Im
+Versuch wählte der erste Druck auf „Pfeil ab" ein anderes Koordinatensystem, die Liste verlor
+dabei den Fokus, und der zweite fuhr Y. Bei einem Regler genügten 0,1 s ohne Netz.
+
+SAFETY: Das Fahren mit Tasten muss jemand einschalten, und es gilt nur, solange dieser Schalter
+den Fokus hat. Bedient jemand etwas anderes, öffnet sich ein Dialog oder kommt eine Minute lang
+keine Taste, ist es wieder aus.
 
 ### Umrichterwerte werden geprüft
 
@@ -147,8 +169,10 @@ Die Grenzen sind weit, weil das Profil keinen Messbereich nennt. Sie finden fals
 Datentypen und vertauschte Bytes, keine kleinen Messfehler.
 
 War eine Störung kürzer als 10 s weg, gilt sie nicht als neu. Sonst füllte ein Wackelkontakt
-an der Leitung zum Umrichter die Meldungsliste. Verschiedene Fehlercodes meldet der Service
-bis zu fünf auf einmal, danach einen je Minute.
+an der Leitung zum Umrichter die Meldungsliste. Kommt derselbe Fehler immer wieder, wachsen die
+Abstände zwischen den Meldungen: 1, 2, 4 Minuten und so weiter, höchstens eine Stunde. Den
+jetzigen Fehler nennt immer der Status. Verschiedene Fehlercodes meldet der Service bis zu fünf
+auf einmal, danach einen je Minute.
 
 Kehrt eine Abfrage nicht mehr zurück, gelten die Werte nach wenigen Sekunden als veraltet.
 

@@ -105,7 +105,7 @@ jobs:
               tests/test_program_start.py
               tests/test_preview_process.py
               tests/test_progress.py
-            minimum: 78
+            minimum: 79
           - name: Bewegung
             platform-tests: false
             # Alles Übrige: Eine neue Testdatei läuft so von allein mit.

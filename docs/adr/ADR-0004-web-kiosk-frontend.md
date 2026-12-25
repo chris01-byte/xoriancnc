@@ -23,7 +23,8 @@ vorhandene Three.js-Erfahrung. QML böte hier keinen relevanten Vorteil.
 
 - Interaktive Elemente mindestens fingertauglich (~12 mm / 48 px).
 - Keine Funktion nur per Hover erreichbar.
-- Jede Aktion zusätzlich per Tastenkürzel; Kürzel zentral dokumentiert.
+- Jede Aktion zusätzlich per Tastenkürzel; Kürzel zentral dokumentiert. Tasten, die etwas
+  bewegen, wirken nur, wenn jemand sie eigens eingeschaltet hat (ADR-0034).
 - Handrad/Pendant läuft über HAL am UI vorbei; die UI spiegelt nur den
   Zustand. Not-Aus ist Hardware, wird nur angezeigt, nie ausgelöst.
 - UI-Texte deutsch, zentral in `ui/src/i18n/de.ts` (AGENTS.md §4).

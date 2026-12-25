@@ -17,12 +17,16 @@ Bedienparadigma: Hybrid — Touch und Maus/Tastatur gleichwertig (ADR-0004).
   Arbeitsablauf von links nach rechts).
 - Not-Aus-Zustand wird nur gespiegelt, nie aus der UI ausgelöst.
 
+Nach „Stopp" auf einer Tafel, in einem Dialog oder im Hinweis folgt die **Tafel „Stopp gedrückt"**:
+„Stopp" liegt darauf an derselben Stelle, dazu steht, was die Maschine tut. „Zurück zur Bedienung"
+schließt sie.
+
 Drei Anzeigen erscheinen nur, wenn etwas nicht stimmt (ADR-0034):
 
 - **Tafel „Keine Verbindung zur Maschine":** deckt die ganze Seite, sobald die Werte 2 s alt
   sind. Darauf steht kein einziger alter Wert, nur „Stopp".
 - **„Stopp nicht zugestellt", „nicht bestätigt", „nicht ausgeführt":** oben über allem, auch
-  über der Tafel und der Anmeldung.
+  über der Tafel und der Anmeldung. Verdeckt der Hinweis „Stopp" auf der Seite, hat er selbst einen.
 - **„Nicht lesbar":** am unteren Rand, nennt die fehlenden Angaben. An ihrer Stelle steht „—".
 
 ## Hauptansichten
@@ -66,10 +70,15 @@ einer Maschine: Konfiguration (Assistent) vor allem anderen.
 - Über „Stopp" steht nichts, was erscheint, verschwindet oder seine Größe ändert. Der Knopf
   liegt während eines Laufs immer an derselben Stelle.
 - Was anhält, wirkt beim Drücken, nicht beim Loslassen, und ist nie gesperrt: `StopButton` statt
-  `TouchButton`.
-- Was über der Seite liegt, ruft `useCover` auf. Verschwindet es, nimmt die Seite nur Stopp an, bis
-  0,7 s lang niemand gedrückt hat. Sonst träfe der nächste Druck, was darunter lag. Ein Knopf, der
-  eine Bewegung freigibt, wartet mit `useSettled`, bis sein Inhalt ebenso lange zu lesen war.
+  `TouchButton`. „Pause" ist nur gesperrt, wenn es nichts anzuhalten gibt.
+- Jeder Dialog steckt in `Dialog`, jede Tafel in `StopPanel`. Verschwinden sie, nimmt die Seite nur
+  an, was anhält, bis dort 0,7 s lang niemand gedrückt hat. Sonst träfe der nächste Druck, was
+  darunter lag. Wer etwas Eigenes über die Seite legt, ruft `useCover` selbst auf.
+- Ein Knopf, der etwas bestätigt oder eine Bewegung freigibt, wartet mit `useSettled`, bis sein
+  Inhalt ebenso lange zu lesen war. Vorgewählt ist er nie.
+- „Stopp" in einem Dialog, auf einer Tafel oder im Hinweis ruft `stopOnLayer` aus `app.tsx` auf.
+  Dann folgt die Tafel „Stopp gedrückt", und der Knopf verschwindet nicht unter dem Finger.
+- Keine Taste bewegt etwas, außer jemand hat es eigens eingeschaltet (`tastenkuerzel.md`).
 - Werte, die sich ändern, stehen in der Liste für „grau" in `global.css`. Sonst sieht ein alter Wert
   wie ein neuer aus.
 - Ein fehlender Wert sperrt, was von ihm abhängt. Er zählt nie als „nein" oder „null".

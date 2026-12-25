@@ -116,7 +116,7 @@ das sie nicht brauchen.
 
 Hinter einer trägen Leitung kämen die Erneuerungen eines gehaltenen Jogs noch an, wenn der
 Knopf längst losgelassen ist, denn der Stopp ist genauso spät. Die Frist von 0,5 s zählt für
-ihn deshalb höchstens ab 0,2 s nach `seen_at`. So steht die Achse spätestens 0,7 s nach dem
+ihn deshalb höchstens ab 0,2 s nach `seen_at`. So bremst die Achse spätestens 0,7 s nach dem
 Loslassen, gleich was die Leitung tut.
 
 **Stopp.** Ein Kommando, das anhält, bestätigt der Service zweimal: `command.received` sofort,
@@ -272,8 +272,8 @@ Eine Warnung nennt ihn, bei anhaltendem Fehler nur einmal.
 `link.modbus` beschreibt ausschließlich den Beobachtungskanal. Modbus ist
 kein Sicherheitskanal: E-Stop, Spindelfreigabe und jede Bewegung bleiben
 unabhängig davon hartverdrahtet und voll funktionsfähig. Bei einem neuen
-Umrichterfehler sendet der Service einmalig `spindle_drive_fault`; wiederholte Abfragen
-desselben Codes erzeugen keinen Ereignissturm.
+Umrichterfehler sendet der Service einmalig `spindle_drive_fault`. Kommt derselbe immer wieder,
+meldet er ihn in wachsenden Abständen von einer Minute bis zu einer Stunde.
 
 ## Meilenstein 8: Kiosk-Bereitschaft
 
@@ -345,7 +345,9 @@ Anmeldung nach `access.schema.json`. Einer Verbindung ohne Rolle schickt er als 
 `observer` oder `operator` und die PIN ausschließlich über den WebSocket; die
 Antwort enthält einen kurzlebigen, undurchsichtigen `access_token` für die
 zugehörigen HTTP-Anfragen. Der PIN-Wert wird weder gespeichert noch in einem
-Profil oder einer API-Antwort wiederholt.
+Profil oder einer API-Antwort wiederholt. Vor der Anmeldung liest der Service nichts anderes:
+Schickt jemand ein Kommando oder eine Anmeldung, die nicht dem Schema entspricht, trennt er die
+Verbindung ohne Antwort.
 
 `observer` darf Status, Programmliste und serverseitige Vorschau lesen, aber
 keine Maschinenkommandos oder HTTP-Schreiboperationen ausführen. Der Service
@@ -370,7 +372,8 @@ der sie ankommen. Keines wartet auf die Antwort eines früheren, damit nichts ei
 aufhält. Antworten können deshalb in anderer Reihenfolge eintreffen, die `id` ordnet sie
 zu. Wer auf ein Ergebnis aufbaut, wartet dessen Antwort ab. Sind auf einer Verbindung schon
 32 Kommandos offen, folgt auf jedes weitere `busy`, nur nicht auf eines, das anhält. Sind es
-64, bekommt jedes weitere außer einem Stopp gar keine Antwort.
+64, bekommt jedes weitere außer einem Stopp gar keine Antwort. Schaltet jemand aus, während ein
+Stopp noch bremst, werden beide beantwortet, wenn die Maschine stromlos steht.
 
 **Gehaltener Jog.** `jog.start` beginnt ihn, `jog.stop` beendet ihn. Dazwischen
 verlängert `jog.renew` eine Frist von 0,5 s, die UI schickt es alle 0,15 s. Läuft die

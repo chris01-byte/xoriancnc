@@ -1045,7 +1045,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-2 Maschinenprozess und Freigabekette | **groß** | B-09, B-13, B-23, B-24, B-50, B-55 |
 | LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
 | LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-93, Teile von B-11 und B-29 |
-| LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42, B-94 bis B-98 |
+| LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42, B-94 bis B-103 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65 |
 | LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-64 |
@@ -1078,7 +1078,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-2 | umgesetzt am 23.12.2026 | P01, P02 und P06 sind Integrationstests und bestehen, ebenso Meilenstein 2 und 9. Zwei Fehler der Prototypen fielen dabei auf. Zwei unabhängige Gegenprüfungen fanden danach weitere Lücken, alle sind behoben oder unten einem Paket zugeordnet. B-13 kam aus LP-3 dazu |
 | LP-3 | umgesetzt am 24.12.2026 | P03, P04 und P10 sind Integrationstests und bestehen, ebenso alle Meilensteine. B-15 und B-16 kamen aus LP-6 dazu, B-29 zum größten Teil aus LP-10. Zwei unabhängige Gegenprüfungen fanden vier Fahrfehler, die auch auf `main` stecken (B-67 bis B-70). Alle Funde sind behoben oder unten einem Paket zugeordnet |
 | LP-4 | umgesetzt am 24.12.2026 | P11 und P15 sind Integrationstests und bestehen. Ein Start mit veralteter Prüfung wird abgelehnt, der Fortschritt einer zwölffachen Schleife steigt gleichmäßig. B-44 kam aus LP-7 dazu, die Sperre für gefährlichen G-Code aus LP-8. Dabei und bei drei unabhängigen Gegenprüfungen fielen 23 weitere Fehler auf, die auch auf `main` stecken (B-71 bis B-93). Drei Runden mit je zwei Nachprüfern fanden in den Korrekturen noch Lücken und vier neue Fahrfehler, eine eigene Zufallsreihe einen weiteren. Alle Funde sind behoben oder unten einem Paket zugeordnet. Die Sperre für gefährlichen G-Code (B-73) hat nur eigene Tests, kein Unabhängiger hat sie angesehen |
-| LP-5 | umgesetzt am 25.12.2026 | Im Browser am LinuxCNC-Simulator nachgestellt: Netz weg im Jog, hängender und abgeschossener Service, jedes Statusfeld einzeln unlesbar, Werkzeugwechsel mit 28 Meldungen und neu geladener Seite. Zwei unabhängige Gegenprüfungen fanden 25 Mängel, darunter drei gefährliche: Ein gehaltener Jog fuhr an einer trägen Leitung bis 1,9 s weiter (B-97), ein Druck auf „Stopp“ traf nach dem Verschwinden der Tafel den Knopf darunter, ein Doppelklick bestätigte zwei Werkzeugwechsel (B-96). Nebenbei fiel auf, dass die Stopp-Leiter aus LP-3 eine schwere Maschine mitten im Bremsen ausschaltete (B-94). Alles ist behoben oder unten einem Paket zugeordnet |
+| LP-5 | umgesetzt am 25.12.2026 | Im Browser am LinuxCNC-Simulator nachgestellt: Netz weg im Jog, hängender und abgeschossener Service, jedes Statusfeld einzeln unlesbar, Werkzeugwechsel mit 28 Meldungen und neu geladener Seite. Zwei unabhängige Gegenprüfungen fanden 25 Mängel, darunter drei gefährliche: Ein gehaltener Jog fuhr an einer trägen Leitung bis 1,9 s weiter (B-97), ein Druck auf „Stopp“ traf nach dem Verschwinden der Tafel den Knopf darunter, ein Doppelklick bestätigte zwei Werkzeugwechsel (B-96). Nebenbei fiel auf, dass die Stopp-Leiter aus LP-3 eine schwere Maschine mitten im Bremsen ausschaltete (B-94). Zwei Nachprüfer fanden in den Korrekturen noch 20 Mängel. Der gefährlichste: Im LAN gaben zwei Geräte ihren Kommandos dieselben Kennungen, und ein nachgeholter Stopp galt als erledigt. Drei weitere gefährliche stecken auch auf `main` (B-99 bis B-101). Alles ist behoben oder unten einem Paket zugeordnet |
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
@@ -1238,12 +1238,16 @@ Hinweise aus LP-5 für die nächsten Pakete:
   andere zu. Der Hinweis „Stopp nicht zugestellt" steht am oberen Rand, unlesbare Angaben am
   unteren. Der feste Rahmen muss beiden Platz lassen.
 - LP-7: `tools/mutation_check.py` kennt nur den Service. Für die Oberfläche liefen in LP-5 einmalig
-  157 eingebaute Fehler, 27 davon bemerkte zuerst kein Test. Das gehört ab LP-7 in die CI.
+  227 eingebaute Fehler. Von den ersten 157 bemerkte zuerst kein Test 27, von 24 eines
+  Prüfers keiner 21. Das gehört ab LP-7 in die CI.
 - LP-7: Bei 1024 × 600 beginnt „Stopp" unter „Ausführen" erst bei 648 Pixeln, also unter dem
   Bildrand. Der feste Rahmen aus LP-7 behebt das für jede Ansicht.
-- LP-7: Was über der Seite liegt, ruft `useCover` auf, und was eine Bewegung freigibt, wartet mit
-  `useSettled` (ADR-0034). `bildschirmstruktur.md` verlangt für die Referenzfahrt eine
-  ausdrückliche Bestätigung, es gibt noch keine.
+- LP-7: Jeder Dialog steckt in `Dialog`, jede Tafel in `StopPanel`, und was etwas bestätigt, wartet
+  mit `useSettled` (ADR-0034). Von B-43 ist damit erledigt: Kein Dialog wählt die Bestätigung vor,
+  und Tasten fahren nur, wenn jemand es einschaltet. Offen ist die Rückfrage vor der Referenzfahrt.
+- LP-7: Ist die Liste der Koordinatensysteme aufgeklappt, schließt der erste Druck auf „Maschine
+  ausschalten" nur die Liste. Neun Knöpfe statt der Liste beheben das. Und wer in der
+  Bahnvorschau eine Maustaste hält, erreicht mit der anderen keinen Knopf.
 - LP-8: Verlangt der Service eine Anmeldung, sagt er es jetzt von sich aus (`access.required`).
   Vorher nimmt er nur die Anmeldung an, höchstens 2048 Zeichen, und prüft je Gerät eine PIN auf
   einmal in einem eigenen Thread. Die Grenze von 32 Verbindungen gilt je Adresse: Geräte hinter
@@ -1258,6 +1262,9 @@ Hinweise aus LP-5 für die nächsten Pakete:
   jedes Mal eine Viertelsekunde auf, danach versucht er es 1 s lang nicht wieder. Im
   Maschinenprozess entfällt das.
 - LP-9: Ist ein Eingang nicht lesbar, fehlt `io` ganz, statt „nicht betätigt" zu melden.
+- LP-9: Unter 20 mm/s² bremst ein Bogen länger, als der Service auf die Antwort eines Stopps wartet
+  (10 s), unter 13 mm/s² länger, als er beim Beenden wartet (15 s). Die Profilprüfung muss so
+  kleine Beschleunigungen ablehnen.
 - LP-9: Die Freigabekette lässt den Achsen 0,15 s zum Bremsen, für jede Maschine gleich. Eine
   schwere steht dann noch lange nicht (B-94). Das Profil braucht dafür einen eigenen Wert,
   abgewogen gegen den Weg, den sie ohne Aufsicht noch fährt.
@@ -1585,7 +1592,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | `program-view.test.tsx` | teilweise (Hochladen und Ansichtswechsel fehlen) |
 | B-41 | S2 | Werkzeuglänge kann als 0 übernommen werden | H | LP-10 | – | Entwurf |
 | B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | behoben |
-| B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-7 | – | Entwurf |
+| B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-5, LP-7 | `setup-view.test.tsx` | Tastatur behoben, Referenzfahrt offen |
 | B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-4 (vorgezogen) | `program-source.test.tsx` | behoben |
 | B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10 | teilweise |
 | B-46 | S2 | Drahtbruch an Not-Aus- und Endschaltern bleibt unbemerkt | K | LP-9 | P13 | erprobt |
@@ -1642,8 +1649,13 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-96 | **S1** | Ein Doppelklick bestätigt auch den nächsten Werkzeugwechsel, ungelesen | L | LP-5 | `press-guard.test.tsx` | behoben |
 | B-97 | **S1** | Ein gehaltener Jog fährt an einer trägen Leitung nach dem Loslassen weiter | B | LP-5 | `test_command_stream.py` | behoben |
 | B-98 | S2 | Hängt die Festplatte, fährt ein Programm nach dem Ende des Service weiter | B | LP-5 | `test_app.py` | behoben |
+| B-99 | **S1** | „Stopp“ wirkt nicht, solange ein anderer Finger den Bildschirm berührt | L | LP-5 | `stop-button.test.tsx` | behoben |
+| B-100 | **S1** | Pfeiltasten bewegen eine Achse, während man eine Liste oder einen Regler bedient | L | LP-5 | `setup-view.test.tsx` | behoben |
+| B-101 | S2 | Mit zwei Fingern vergrößert liegt „Stopp“ außerhalb des Bildschirms | L | LP-5 | `safety-styles.test.ts` | behoben |
+| B-102 | S3 | Ein Doppeltipp bestätigt Rückfragen ungelesen | L | LP-5 | `press-guard.test.tsx` | behoben |
+| B-103 | S3 | „Stopp“ mit der Leertaste wirkt erst beim Loslassen | L | LP-5 | `stop-button.test.tsx` | behoben |
 
-B-66 bis B-98 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3, LP-4 und LP-5 auf, B-67 bis
+B-66 bis B-103 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3, LP-4 und LP-5 auf, B-67 bis
 B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme. Der Quelltext auf `main` hat dieselben Fehler, nur B-94 kam erst mit der Stopp-Leiter
 aus LP-3.
@@ -1728,6 +1740,11 @@ aus LP-3.
   verlangt jetzt eine Anzeige, die höchstens 0,5 s alt ist.
 - **B-98:** Service und Dateizugriffe teilten sich acht Threads. Hingen alle an der Platte, wartete
   auch das Ende des Service: Nach `systemctl stop` fuhr X noch 14 s.
+- **B-99:** Für jeden weiteren Finger meldet der Browser keinen Klick, und sobald der erste die Seite
+  verschiebt, auch keinen Zeiger mehr. Ein Daumen, der 16 Pixel verrutschte, machte „Stopp" für
+  die andere Hand taub, und das Programm fuhr weiter.
+- **B-100:** Der erste Druck auf „Pfeil ab" wählte ein anderes Koordinatensystem, die Liste verlor
+  den Fokus, der zweite fuhr Y. Das Fahren mit Tasten muss jetzt jemand einschalten.
 
 ---
 

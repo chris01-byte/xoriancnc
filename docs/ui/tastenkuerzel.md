@@ -1,8 +1,13 @@
 # Tastenkürzel
 
-Die Kürzel sind nur in der Ansicht **Einrichten** aktiv. Sie verwenden
-dieselben Kommando-Pfade wie die sichtbaren Jog-Bedienelemente und sind keine
+Die Kürzel gibt es nur in der Ansicht **Einrichten**, und sie sind zuerst ausgeschaltet. Sie
+verwenden dieselben Kommando-Pfade wie die sichtbaren Jog-Bedienelemente und sind keine
 Alternative zur Service-seitigen Zulässigkeitsprüfung.
+
+SAFETY: **„Mit Tasten fahren"** unter „Kontinuierliches Joggen" schaltet sie ein. Sie gelten nur,
+solange dieser Schalter den Fokus hat. Sobald jemand etwas anderes bedient, ein Dialog oder eine
+Tafel erscheint, das Fenster wechselt oder eine Minute lang keine Taste kommt, sind sie wieder aus.
+Sonst führe eine Achse, während man mit denselben Tasten eine Liste oder einen Regler bedient.
 
 | Taste | Achse und Richtung ohne Umschalt | Mit Umschalt |
 |---|---|---|
@@ -19,10 +24,14 @@ angehalten, fährt sie erst nach einem neuen Tastendruck. Mit Umschalt wird gena
 Ansicht gewählten Schrittweite (0,01 / 0,1 / 1 mm) ausgelöst. Wiederholte
 Tastaturereignisse erzeugen keinen weiteren Schritt.
 
-Kürzel werden in Eingabefeldern, Auswahllisten, Textbereichen und während
-eines offenen Bestätigungsdialogs ignoriert. Ein Fensterwechsel oder ein
-versteckter Browser-Tab beendet zusätzlich jeden von der UI gehaltenen
-kontinuierlichen Jog sofort.
+Wer eine Taste noch hält, während sich das Fahren mit Tasten abschaltet, hält die Achse durch
+Loslassen an. Ein Fensterwechsel oder ein versteckter Browser-Tab beendet jeden von der UI
+gehaltenen kontinuierlichen Jog sofort.
+
+## Stopp
+
+Hat „Stopp", „Maschine ausschalten" oder „Pause" den Fokus, wirken Eingabe- und Leertaste schon
+beim Drücken, nicht erst beim Loslassen.
 
 ## Werkzeugwechsel
 
