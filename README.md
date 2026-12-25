@@ -201,7 +201,7 @@ Dieselben Prüfungen auf dem eigenen Rechner:
 `mutation_check.py` baut absichtlich Fehler in Kopien des Service ein und
 meldet, welche kein Test bemerkt. Wer geschützten Code ersetzt, passt die Liste
 darin an. Wer eine neue Schutzfunktion baut, ergänzt einen Fehler dafür. Ein
-Lauf dauert rund 10 Minuten, `--only TEXT` beschränkt ihn auf passende Einträge.
+Lauf dauert rund 20 Minuten, `--only TEXT` beschränkt ihn auf passende Einträge.
 
 ## UI-Entwicklung
 
@@ -240,7 +240,7 @@ npm run typecheck
 npm run lint
 npm run format:check
 npm run build
-npm run test:faults      # eingebaute Fehler, rund 10 Minuten
+npm run test:faults      # eingebaute Fehler, rund 40 Minuten
 shellcheck ../deploy/*.sh
 ```
 
