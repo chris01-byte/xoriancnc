@@ -40,7 +40,7 @@ describe('SAFETY: Tasten des Browsers', () => {
 
   it('Umschalt macht aus Kopieren und Markieren nichts, was sich über die Seite legt', () => {
     // Entwicklerwerkzeuge, Suche in den Tabs, Browserdaten löschen, Taskmanager.
-    for (const key of ['C', 'A', 'Delete']) {
+    for (const key of ['C', 'A', 'Delete', 'Backspace']) {
       expect(reachesBrowser(key, { ctrlKey, shiftKey }), key).toBe(false);
       expect(reachesBrowser(key, { ctrlKey }), key).toBe(true);
     }

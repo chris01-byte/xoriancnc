@@ -89,6 +89,9 @@ KNOWN_MESSAGES: dict[str, str] = {
         "Referenzfahrt der Achse {0:axis} nicht möglich: Ein gemeinsamer Referenzschalter ist "
         "schon ausgelöst."
     ),
+    "Cannot unhome while homing, joint %d": (
+        "Achse {0:axis} war beim Ausschalten noch in der Referenzfahrt. Sie hat keine Referenz."
+    ),
     "Home switch active before start of latch move j=%d": (
         "Referenzfahrt der Achse {0:axis} abgebrochen: Der Referenzschalter war zu früh ausgelöst."
     ),

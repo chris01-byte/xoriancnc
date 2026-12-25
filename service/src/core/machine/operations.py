@@ -861,13 +861,19 @@ class Operations:
             fault = error
         except self._driver.linuxcnc.error as error:
             fault = _not_accepted(error)
-        if fault is not None:
-            # SAFETY: Whatever failed, nothing may go on moving. This covers every operation.
-            if self._run is not None:
-                self._run.interrupt("failed")
-            yield from self._halt()
-        if fault is not None or not keeps_running:
-            yield from self._settle()
+        try:
+            if fault is not None:
+                # SAFETY: Whatever failed, nothing may go on moving. This covers every operation.
+                if self._run is not None:
+                    self._run.interrupt("failed")
+                yield from self._halt()
+            if fault is not None or not keeps_running:
+                yield from self._settle()
+        except OperationError:
+            # Der Bediener braucht den ersten Fehler und nicht, dass beim Anhalten die Maschine
+            # ausging. Nach manchem Fehler der Referenzfahrt nimmt LinuxCNC keinen Abbruch mehr an.
+            if fault is None:
+                raise
         if fault is not None:
             raise fault
 

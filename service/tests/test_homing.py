@@ -92,6 +92,21 @@ def test_a_switch_that_jams_while_its_own_axis_searches_ends_the_homing(
     assert "Achse X ist 25 mm von ihrem Referenzschalter weggefahren" in message
 
 
+def test_a_cam_that_is_too_short_is_named_as_the_reason(rig: Rig, observer: Observer) -> None:
+    """Danach nimmt LinuxCNC keinen Abbruch mehr an. Da stand nur, dass die Maschine ausging."""
+    rig.accept("axis.home", axis="x")
+    rig.wait(lambda: _ways(observer)[X][0] < -1.0, "X sucht")
+    _halcmd("sets", "test-home-x", "1")
+    _halcmd("sets", "test-home-x", "0")
+    rig.until("off", 20.0)
+
+    *_, reason = _failures(rig)
+    assert reason.startswith(
+        "Referenzfahrt der Achse X abgebrochen: Der Referenzschalter war schon wieder frei. Die "
+        "Achse steht wahrscheinlich dahinter."
+    )
+
+
 def test_a_confirmed_axis_never_sets_off_when_her_switch_opens_before(
     rig: Rig, observer: Observer
 ) -> None:

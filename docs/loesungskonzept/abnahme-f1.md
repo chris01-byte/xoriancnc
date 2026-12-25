@@ -14,7 +14,7 @@ nicht dazu, das ist F2 und F3.
 | Voraussetzung | Beleg |
 |---|---|
 | LP-1 bis LP-7 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
-| Alle Integrationstests grün | 363 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
+| Alle Integrationstests grün | 364 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
 | Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6 und LP-7 in mehreren Runden und mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war |
 
 ## Vorbereitung

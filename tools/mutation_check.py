@@ -625,6 +625,12 @@ FAULTS: tuple[Mutation, ...] = (
         "_SWITCHES_WITHIN_MM",
     ),
     Mutation(
+        "Geht beim Anhalten die Maschine aus, erfährt niemand den ersten Fehler",
+        OPERATIONS,
+        "            if fault is None:\n                raise\n",
+        "            raise\n",
+    ),
+    Mutation(
         "Niemand wacht über die Referenzfahrt",
         OPERATIONS,
         "                watch.check(axis, state, self._switches.home_switch_tripped(joint), "
@@ -1615,8 +1621,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Gescheiterter Vorgang lässt die Maschine weiterfahren",
         OPERATIONS,
-        "            yield from self._halt()\n        if fault is not None or not keeps_running:\n",
-        "        if fault is not None or not keeps_running:\n",
+        "                yield from self._halt()\n"
+        "            if fault is not None or not keeps_running:\n",
+        "            if fault is not None or not keeps_running:\n",
     ),
     Mutation(
         "Verspätetes Kommando wird noch ausgeführt",

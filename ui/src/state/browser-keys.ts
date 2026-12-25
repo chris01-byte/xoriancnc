@@ -5,7 +5,7 @@ const usefulShortcuts = new Set([
   ...['+', '-', '=', '0', 'r'],
 ]);
 /** Mit Umschalt dazu heißt dasselbe etwas anderes: Suche in den Tabs, Entwicklerwerkzeuge, Vergessen. */
-const uselessWithShift = new Set(['a', 'c', 'delete']);
+const uselessWithShift = new Set(['a', 'c', 'x', 'y', 'delete', 'backspace']);
 
 /**
  * Halte Tasten vom Browser fern, mit denen er etwas über die Seite legt oder sie verlässt: Suche,

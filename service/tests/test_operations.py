@@ -466,6 +466,22 @@ def test_a_motion_cut_off_by_an_estop_is_never_reported_as_done(motion: str) -> 
     assert bench.events("sequence_failed") == ["Abgebrochen, die Maschine ging dabei aus."]
 
 
+def test_the_first_fault_stays_the_reason_when_stopping_switches_the_machine_off() -> None:
+    """Der Nocken war zu kurz. Da stand nur: „Abgebrochen, die Maschine ging dabei aus.“"""
+    bench = Bench().ready().homed()
+    bench.machine.homing_seconds = 60.0
+    bench.request("axis.home", axis="x")
+    # Nach diesem Fehler gilt die Achse für LinuxCNC weiter als in der Referenzfahrt.
+    bench.machine.ignored = {"abort"}
+    bench.machine.report("Home switch inactive before start of backoff move j=0")
+    bench.run_for(2.0)
+
+    assert bench.activity == "off"
+    not_stopped, reason = bench.events("sequence_failed")
+    assert not_stopped == "Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet."
+    assert str(reason).startswith("Referenzfahrt der Achse X abgebrochen: Der Referenzschalter war")
+
+
 OPERATIONS = ("jog", "abort", "state", "mode", "teleop_enable", "home", "mdi", "auto")
 
 
