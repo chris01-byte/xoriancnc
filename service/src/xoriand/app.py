@@ -481,6 +481,8 @@ class RuntimeSupervisor:
     def _log_changes(self) -> None:
         """Halte Zustandswechsel fest. Der API-Server ruft das alle 0,1 s auf, auch ohne Client."""
         observed = _observed_state(self.snapshot())
+        if self._closing and observed["Steuerung"] == _CONTROL_NAMES["failed"]:
+            observed["Steuerung"] = "beendet"  # So ist es gewollt, ausgefallen ist nichts.
         for name, value in observed.items():
             before = self._observed.get(name)
             if before is not None and before != value:

@@ -210,6 +210,24 @@ def test_state_changes_and_activations_reach_the_log(run, caplog) -> None:  # ty
     ]
 
 
+def test_an_intended_end_does_not_look_like_a_failure_in_the_log(run, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Nach jedem Herunterfahren stand dort „ausgefallen“. Wer sucht, sucht dann am falschen Ort."""
+    caplog.set_level("INFO", logger=LOGGER_NAME)
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        plant.supervisor.drain_events()
+        await plant.supervisor.close()
+        plant.supervisor.drain_events()
+
+    run(scenario)
+
+    texts = [entry.getMessage() for entry in caplog.records]
+    assert [text for text in texts if text.startswith("Steuerung:")][-1] == (
+        "Steuerung: bereit → beendet"
+    )
+
+
 def test_health_answers_during_a_failing_start(run) -> None:  # type: ignore[no-untyped-def]
     """Health nennt die Ursache. Der Service bleibt da, statt sich zu beenden (B-24)."""
 

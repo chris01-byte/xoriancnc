@@ -190,6 +190,12 @@ FAULTS: tuple[Mutation, ...] = (
         "heartbeat=_PING_SECONDS)",
     ),
     Mutation(
+        "Ein gewolltes Ende steht als Ausfall im Protokoll",
+        APP,
+        '            observed["Steuerung"] = "beendet"',
+        '            observed["Steuerung"] = "ausgefallen"',
+    ),
+    Mutation(
         "Das Ende der Steuerung wartet auf die Platte",
         APP,
         "        await _in_own_thread(session.runtime.stop)\n",
