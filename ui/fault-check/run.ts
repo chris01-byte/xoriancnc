@@ -12,19 +12,21 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { createCompiler } from './compiler.ts';
 import { damaged, type Damage } from './damage.ts';
 import { faults, type Fault } from './faults.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const vitest = resolve(root, 'node_modules/vitest/vitest.mjs');
+const objectionTo = createCompiler(root);
 /** Alle Tests nacheinander brauchen auf einem Kern etwas über eine Minute. */
 const patienceMs = 240_000;
 
 /** Daran ist zu erkennen, dass ein Test nichts bemerkt hat, sondern nur die Seite zerbrach. */
-const proveNothing = /ReferenceError|SyntaxError|Test timed out/;
+const proveNothing = /ReferenceError|SyntaxError|TypeError|Test timed out/;
 
 interface TestResult {
   failureMessages: string[];
@@ -33,11 +35,19 @@ interface TestResult {
 }
 interface Report {
   success: boolean;
-  testResults: { assertionResults: TestResult[] }[];
+  testResults: { assertionResults: TestResult[]; name: string }[];
+}
+interface RedTest {
+  /** Die Testdatei, so wie die Fehlerliste sie nennt. */
+  file: string;
+  name: string;
 }
 
 /** Nenne den ersten roten Test. `null` heißt: Kein Test hat etwas bemerkt. */
-async function firstRedTest(damage: Damage | null, tests: readonly string[]) {
+async function firstRedTest(
+  damage: Damage | null,
+  tests: readonly string[],
+): Promise<RedTest | null> {
   const files = tests.map((name) => `tests/${name}.test.`);
   const options = ['--config', 'fault-check/vitest.config.ts', '--reporter=json', '--bail=1'];
   // Ohne `npx`, das kostet jedes Mal eine halbe Sekunde.
@@ -54,7 +64,9 @@ async function firstRedTest(damage: Damage | null, tests: readonly string[]) {
   if (code === 0) return null;
   const text = Buffer.concat(output).toString();
   const report = JSON.parse(text.slice(text.indexOf('{'))) as Report;
-  const all = report.testResults.flatMap(({ assertionResults }) => assertionResults);
+  const all = report.testResults.flatMap(({ assertionResults, name }) =>
+    assertionResults.map((test) => ({ ...test, file: basename(name).split('.')[0]! })),
+  );
   const red = all.find(({ status }) => status === 'failed');
   // Lässt sich schon eine Testdatei nicht laden, hat kein Test etwas bemerkt.
   if (red === undefined) throw new Error('Tests lassen sich nicht laden');
@@ -62,13 +74,20 @@ async function firstRedTest(damage: Damage | null, tests: readonly string[]) {
   if (proveNothing.test(reason)) {
     throw new Error(`„${red.fullName}“ ist rot, aber nur wegen: ${reason.split('\n')[0]}`);
   }
-  return red.fullName;
+  return { file: red.file, name: red.fullName };
 }
 
 /** Baue einen Fehler ein. Meist bemerken ihn schon die Tests, die für die Datei zuständig sind. */
 async function judge({ tests, ...damage }: Fault): Promise<string | null> {
-  damaged(readFileSync(resolve(root, 'src', damage.file), 'utf8'), damage);
-  return (await firstRedTest(damage, tests)) ?? (await firstRedTest(damage, []));
+  const text = damaged(readFileSync(resolve(root, 'src', damage.file), 'utf8'), damage);
+  const objection = objectionTo(damage, text);
+  if (objection !== null) throw new Error(`zerbricht nur die Seite: ${objection}`);
+  const red = (await firstRedTest(damage, tests)) ?? (await firstRedTest(damage, []));
+  if (red === null) return null;
+  // Unter Last wird mancher Test auch ohne Grund rot, aber kaum zweimal derselbe.
+  const again = await firstRedTest(damage, [red.file]);
+  if (again?.name !== red.name) throw new Error(`„${red.name}“ ist nur manchmal rot`);
+  return red.name;
 }
 
 /** Lies „2/3“ als „jeder dritte Fehler ab dem zweiten“. */
@@ -101,7 +120,9 @@ async function main(): Promise<number> {
 
   // Der Gegenlauf. Wären die Tests schon ohne Fehler rot, gälte jeder als bemerkt.
   const before = await firstRedTest(null, []);
-  if (before !== null) throw new Error(`Tests sind schon ohne absichtlichen Fehler rot: ${before}`);
+  if (before !== null) {
+    throw new Error(`Tests sind schon ohne absichtlichen Fehler rot: ${before.name}`);
+  }
 
   let noticed = 0;
   const problems: string[] = [];
