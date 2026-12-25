@@ -57,8 +57,6 @@ _LOGGER = logging.getLogger("xoriand.commands")
 
 # Der Maschinenprozess hat für alles eine eigene, kürzere Frist. Diese hier ist nur ein Netz.
 _ANSWER_TIMEOUT_SECONDS = 10.0
-SPINDLE_AT_REST_RPM = 5.0
-"""Darunter gilt die Spindel als stehend. Ganz ruhig ist kein Messwert."""
 
 
 class MachineControl(ProgramMachine, Protocol):
@@ -473,7 +471,8 @@ class MachineCommandService:
         pending, requested = self._pending_tool_change, self._control.tool_change
         if pending is None or requested is None or requested["request"] != pending.request:
             return []
-        return [pending.as_document(spindle_at_rest=_is_at_rest(spindle))]
+        at_rest = None if spindle is None else cast(bool | None, spindle["at_rest"])
+        return [pending.as_document(spindle_at_rest=at_rest)]
 
     def _tool_table_checksum(self) -> str | None:
         return None if self._tool_table_store is None else self._tool_table_snapshot().checksum
@@ -651,12 +650,6 @@ def _tool_number(params: Mapping[str, object]) -> int:
 
 def _tool_name(number: int) -> str:
     return f"Werkzeug T{number}" if number else "eine leere Spindel"
-
-
-def _is_at_rest(spindle: Mapping[str, object] | None) -> bool | None:
-    """Sage, ob die Spindel gemessen steht. ``None`` heißt: Niemand weiß es."""
-    measured = None if spindle is None or spindle["stale"] else spindle["rpm_actual"]
-    return None if measured is None else abs(cast(float, measured)) < SPINDLE_AT_REST_RPM
 
 
 def _axes_document(profile: MachineProfile) -> dict[str, object]:

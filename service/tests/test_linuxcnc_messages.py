@@ -37,6 +37,19 @@ from core.linuxcnc_messages import KNOWN_MESSAGES, in_german, with_original
         ),
         # Eine MDI-Zeile hat für LinuxCNC die Nummer 0.
         ("Linear move on line 0 would exceed Z's positive limit", "MDI-Zeile: Die Gerade führte"),
+        # Bis zum Zustand 14 sucht er den Schalter oder fährt von ihm weg (homing.h).
+        (
+            "j2 end of move in home state 7",
+            "Referenzfahrt der Achse Z abgebrochen: Der Referenzschalter kam nicht.",
+        ),
+        (
+            "j2 end of move in home state 5",
+            "Referenzfahrt der Achse Z abgebrochen: Der Referenzschalter ging nicht aus.",
+        ),
+        ("j0 end of move in home state 10", "Referenzfahrt der Achse X abgebrochen: Der Ref"),
+        # SAFETY: So etwas schreibt nur ein Programmtext. „Achse Z“ wäre eine Falle.
+        ("joint -1 following error", "Schleppfehler: Achse mit der Nummer -1 ist der"),
+        ("joint -4 following error", "Schleppfehler: Achse mit der Nummer -4 ist der"),
         ("Bad character 'Q' used", "Unzulässiges Zeichen „Q“."),
         ("Unknown m code used: M77", "Den Befehl M77 gibt es nicht."),
         ("Requested tool 9 not found in the tool table", "Werkzeug T9 steht nicht in der "),
@@ -63,6 +76,15 @@ def test_a_known_message_is_said_in_german(text: str, german: str) -> None:
 def test_everything_else_stays_as_it_is(text: str) -> None:
     assert in_german(text) is None
     assert with_original(text) == f"LinuxCNC meldet: {text}"
+
+
+def test_a_broken_translation_never_stops_anything(monkeypatch: pytest.MonkeyPatch) -> None:
+    """# SAFETY: Eine MDI-Zeile mit ABORT und so einem Text ließ die ganze Steuerung ausfallen."""
+    broken = [(re.compile("(.*)"), "{5:axis}")]
+    monkeypatch.setattr("core.linuxcnc_messages._KNOWN", broken)
+
+    assert in_german("joint 0 following error") is None
+    assert with_original("joint 0") == "LinuxCNC meldet: joint 0"
 
 
 def test_a_text_of_one_piece_carries_the_original_wording() -> None:

@@ -53,7 +53,7 @@ from core.program_check import Origin
 from core.program_runner import MachineBasis
 from core.run_copy import RunCopies
 from core.state_machine import AXES, Activity, AxisName, ControlState, MachineState, ProgramState
-from core.status_fields import add_field
+from core.status_fields import add_field, spindle_field, tool_field
 from core.tool_data import AbortedChange, ToolsInUse
 from core.tool_table import ToolTableSnapshot, ToolTableStore
 
@@ -308,7 +308,7 @@ class SimulatorRuntime:
         """
         status = self._status()
         if status is None:
-            machine: Mapping[str, object] = _PLACEHOLDER
+            machine: Mapping[str, object] = _INTERNAL_PLACEHOLDER
             activity, release = self._activity_without_control(), dict(NO_RELEASE)
         else:
             machine = _machine(status)
@@ -325,9 +325,12 @@ class SimulatorRuntime:
         add_field(
             snapshot,
             "spindle",
-            lambda: {**cast(Mapping[str, object], machine["spindle"]), **self._telemetry()},
+            lambda: spindle_field(
+                cast(Mapping[str, object], machine["spindle"]), self._telemetry()
+            ),
             self._faults,
         )
+        add_field(snapshot, "tool", lambda: tool_field(machine), self._faults)
         add_field(
             snapshot,
             "link",

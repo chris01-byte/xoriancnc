@@ -54,6 +54,10 @@ _TIDY_UP_SECONDS = 8.0
 _FORCED_END_SECONDS = 3.0
 # Mit einer dieser Variablen fragt das Startskript in einem Fenster nach, statt aufzuräumen.
 _DESKTOP_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")
+# Sonst übersetzt LinuxCNC auf einem deutschen Rechner selbst, zum Teil falsch, und nichts erkennt
+# seine Meldungen mehr. LANGUAGE ginge LC_ALL vor.
+_ENGLISH = {"LC_ALL": "C.UTF-8"}
+_LANGUAGE_VARIABLE = "LANGUAGE"
 
 NO_RELEASE: Mapping[str, object] = {
     "granted": False,
@@ -279,8 +283,11 @@ class Control:
         self._socket_directory = Path(tempfile.mkdtemp(prefix="xorian-"))
         socket_path = self._socket_directory / "machine"
         self._write_launcher(socket_path)
-        environment = {
-            name: value for name, value in os.environ.items() if name not in _DESKTOP_VARIABLES
+        left_out = (*_DESKTOP_VARIABLES, _LANGUAGE_VARIABLE)
+        environment = _ENGLISH | {
+            name: value
+            for name, value in os.environ.items()
+            if name not in left_out and name not in _ENGLISH
         }
         deadline = time.monotonic() + self._startup_timeout_seconds
         with socket.socket(socket.AF_UNIX, SOCKET_TYPE) as listener:

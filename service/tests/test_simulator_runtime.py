@@ -133,6 +133,40 @@ def test_the_status_comes_from_the_machine_process(
     assert runtime.tool_change is None
 
 
+@pytest.mark.parametrize(
+    ("aborted", "program", "doubtful"),
+    [
+        (None, "aborted", None),
+        ({"wanted": 5, "in_spindle": 1}, "aborted", 5),
+        ({"wanted": 0, "in_spindle": 1}, "failed", 0),
+        # So sieht es auch nach jedem gelungenen Wechsel einen Augenblick lang aus.
+        ({"wanted": 5, "in_spindle": 1}, "active", None),
+    ],
+)
+def test_an_aborted_change_leaves_a_doubt_about_the_tool(
+    runtime: SimulatorRuntime,
+    control: ReadyControl,
+    aborted: Mapping[str, int] | None,
+    program: str,
+    doubtful: int | None,
+) -> None:
+    """# SAFETY: Auf dem Bildschirm stand „kein Werkzeug“, und T5 steckte schon in der Spindel."""
+    machine = control.last["machine"]
+    machine["aborted_change"] = aborted
+    machine["program"]["state"] = program
+
+    assert runtime.snapshot()["tool"]["doubtful_number"] == doubtful  # type: ignore[index]
+
+
+def test_an_unreadable_doubt_takes_the_tool_along(
+    runtime: SimulatorRuntime, control: ReadyControl
+) -> None:
+    """# SAFETY: „T1“ ohne den Zweifel daneben wäre eine Behauptung, die niemand geprüft hat."""
+    del control.last["machine"]["aborted_change"]
+
+    assert "tool" not in runtime.snapshot()
+
+
 @pytest.mark.parametrize("state", ["starting", "failed"])
 def test_without_a_control_nothing_old_is_shown(
     runtime: SimulatorRuntime, control: ReadyControl, state: str
@@ -145,6 +179,7 @@ def test_without_a_control_nothing_old_is_shown(
     assert snapshot["activity"] == state
     assert snapshot["machine_state"] == "off"
     assert snapshot["homed"] == {"x": False, "y": False, "z": False}
+    assert snapshot["tool"]["number"] == 0  # type: ignore[index]
     assert snapshot["link"]["linuxcnc"] == state  # type: ignore[index]
     assert (snapshot["link"]["linuxcnc_failure"] is not None) == (state == "failed")  # type: ignore[index]
     assert snapshot["release"]["granted"] is False  # type: ignore[index]

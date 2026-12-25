@@ -90,7 +90,7 @@
         "max_accel_mm_s2": { "type": "number", "exclusiveMinimum": 0 },
         "homing": {
           "type": "object",
-          "properties": { "sequence": { "type": "integer", "minimum": 0 }, "direction": { "enum": ["plus", "minus"] }, "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 } },
+          "properties": { "sequence": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Die kleinste Nummer fährt zuerst, gleiche fahren zusammen. Die Nummern beginnen bei 0 oder 1 und haben keine Lücke, sonst ließe LinuxCNC Achsen aus." }, "direction": { "enum": ["plus", "minus"] }, "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 } },
           "required": ["sequence", "direction", "velocity_mm_min"],
           "additionalProperties": false
         },

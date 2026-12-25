@@ -349,7 +349,16 @@
           "$ref": "#/$defs/revision",
           "description": "Zählt jedes Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann. Eine Startprüfung gilt nur für den Stand, bei dem sie begann."
         },
-        "tool": { "$ref": "status.schema.json#/$defs/status_data/properties/tool" },
+        "tool": {
+          "type": "object",
+          "properties": {
+            "number": { "type": "integer", "minimum": 0 },
+            "length_offset_active": { "type": "boolean" },
+            "length_offset_mm": { "type": "number" }
+          },
+          "required": ["number", "length_offset_active", "length_offset_mm"],
+          "additionalProperties": false
+        },
         "overrides": { "$ref": "common.schema.json#/$defs/overrides" },
         "spindle": {
           "type": "object",

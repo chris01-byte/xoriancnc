@@ -38,6 +38,7 @@ from core.state_machine import (
     MachineState,
     ProgramState,
 )
+from core.status_fields import spindle_field
 from core.tool_data import AbortedChange, ToolsInUse, tools_from
 from core.tool_table import ToolTableStore
 
@@ -164,16 +165,17 @@ class FakeMachineControl:
         if self.control_state != "connected":
             return None
         status = self._complete_status()
-        spindle = status["spindle"]
-        assert isinstance(spindle, dict)
+        spindle, tool = status["spindle"], status["tool"]
+        assert isinstance(spindle, dict) and isinstance(tool, dict)
         machine = {
             name: status[name]
             for name in (
-                *("machine_state", "mode", "homed", "position", "active_wcs", "tool", "overrides"),
+                *("machine_state", "mode", "homed", "position", "active_wcs", "overrides"),
                 *("program", "active_gcodes", "active_mcodes", "feed_rate_set"),
             )
         } | {
             "spindle": {"direction": spindle["direction"], "rpm_set": spindle["rpm_set"]},
+            "tool": {name: value for name, value in tool.items() if name != "doubtful_number"},
             "commanded_position": dict(self.positions),
             "origin": {"position": self.origin, "rotation_deg": 0.0, "g92_active": False},
             "tool_offset": {"x": 0.0, "y": 0.0, "z": self.tool_length_mm},
@@ -265,16 +267,18 @@ class FakeMachineControl:
                 "number": self.tool_number,
                 "length_offset_active": self.tool_length_mm != 0,
                 "length_offset_mm": self.tool_length_mm,
+                "doubtful_number": None,
             },
             "overrides": dict(self.overrides),
-            "spindle": {
-                "direction": "stopped",
-                "rpm_set": 0.0,
-                "current_a": 2.4,
-                "temp_c": 36.5,
-                "drive_fault": {"code": 0, "text": "Kein Umrichterfehler"},
-                **self.measured,
-            },
+            "spindle": spindle_field(
+                {"direction": "stopped", "rpm_set": 0.0},
+                {
+                    "current_a": 2.4,
+                    "temp_c": 36.5,
+                    "drive_fault": {"code": 0, "text": "Kein Umrichterfehler"},
+                    **self.measured,
+                },
+            ),
             "program": dict(self.program),
             "active_gcodes": [],
             "active_mcodes": [],

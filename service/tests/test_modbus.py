@@ -23,6 +23,7 @@ from core.modbus import (
     encode_register_value,
 )
 from core.simulator import SimulatorRuntime
+from core.status_fields import spindle_field
 from tests.fakes import FakeMachineControl, command_service, validate_event, validate_snapshot
 
 
@@ -469,6 +470,8 @@ def test_simulator_profile_exposes_plausible_telemetry_in_status(
     assert spindle["temp_c"] == pytest.approx(36.5)
     assert spindle["drive_fault"] == {"code": 0, "text": "Kein Umrichterfehler"}
     assert spindle["stale"] is False
+    # SAFETY: LinuxCNC hat sie ausgeschaltet. Sie dreht trotzdem noch.
+    assert (spindle["direction"], spindle["at_rest"]) == ("stopped", False)
     assert links["modbus"] == "sim"
 
 
@@ -511,7 +514,8 @@ def _with_register(profile: ModbusProfile, quantity: str, data_type: str) -> Mod
 
 
 def _spindle_field(poller: SpindleTelemetryPoller) -> dict[str, object]:
-    return {"direction": "stopped", "rpm_set": 0.0, **poller.snapshot().as_status_fields()}
+    wanted = {"direction": "stopped", "rpm_set": 0.0}
+    return spindle_field(wanted, poller.snapshot().as_status_fields())
 
 
 def _modbus_profile(repository_root: Path) -> ModbusProfile:

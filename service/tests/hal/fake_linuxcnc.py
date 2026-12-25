@@ -22,6 +22,7 @@ from pathlib import Path
 
 SCENARIO_FILE = "scenario.txt"
 CALLS_FILE = "calls.txt"
+LANGUAGE_FILE = "language.txt"
 PID_FILE = "pid.txt"
 SERVE = "ready\nserve"
 
@@ -78,6 +79,10 @@ def main(directory: Path, socket_path: str, ini: str) -> int:
     connection.connect(socket_path)
     _note(directory, f"start {ini}")
     (directory / PID_FILE).write_text(str(os.getpid()), encoding="utf-8")
+    language = {
+        name: value for name, value in os.environ.items() if name.startswith(("LC_", "LAN"))
+    }
+    (directory / LANGUAGE_FILE).write_text(json.dumps(language), encoding="utf-8")
     for line in (directory / SCENARIO_FILE).read_text(encoding="utf-8").splitlines():
         step, _, argument = line.partition(" ")
         if step == "ready":

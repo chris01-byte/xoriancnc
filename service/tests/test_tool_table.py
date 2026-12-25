@@ -456,6 +456,8 @@ def test_a_tool_change_says_whether_the_spindle_stands(
     service.drain_events()
     (entry,) = service.snapshot()["pending"]  # type: ignore[misc]
     assert entry["spindle_at_rest"] is at_rest
+    # Dasselbe steht immer im Status, nicht nur beim Wechsel.
+    assert service.snapshot().get("spindle", {}).get("at_rest") is at_rest  # type: ignore[attr-defined]
 
 
 def test_an_unreadable_table_takes_only_its_own_fields_along(

@@ -439,6 +439,14 @@ def _validate_semantics(profile: MachineProfile) -> None:
                 f'$["axes"]["{axis_name}"]["homing"]["velocity_mm_min"]: Expected a value no greater than max_velocity_mm_min; found {axis.homing.velocity_mm_min} > {axis.max_velocity_mm_min}.'
             )
 
+    numbers = sorted({axis.homing.sequence for axis in profile.axes.values()})
+    if numbers[0] > 1 or numbers != list(range(numbers[0], numbers[0] + len(numbers))):
+        # SAFETY: LinuxCNC stops homing at a gap and tells nobody. The axes behind it stay where they
+        # are, although the operator was told that they would move.
+        errors.append(
+            f'$["axes"]["*"]["homing"]["sequence"]: Expected numbers from 0 or 1 without a gap, equal ones move together; found {", ".join(map(str, numbers))}.'
+        )
+
     z = profile.axes["z"]
     if z.travel_max_mm != 0.0:
         # SAFETY: Before every tool change, and at G53 G0 Z0, Z moves to zero, not to its upper

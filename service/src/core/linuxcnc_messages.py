@@ -7,12 +7,17 @@ anders heißen. Nichts im Service wertet diese Texte aus.
 
 from __future__ import annotations
 
+import logging
 import re
 
 from core.state_machine import AXES
 
+_LOGGER = logging.getLogger("xoriand.messages")
+
 _SIDES = {"positive": "plus", "max": "plus", "negative": "minus", "min": "minus"}
 _MOVES = {"Linear": "Die Gerade", "Circular": "Der Kreisbogen", "Probe": "Die Antastfahrt"}
+# Darin fährt eine Achse vom ausgelösten Referenzschalter weg (home_state_t in homing.h).
+_LEAVING_THE_SWITCH = {"5", "10", "14"}
 
 # Der Wortlaut in der Schreibweise von printf, genau wie im Quelltext. Ein Test am echten LinuxCNC
 # sucht jeden davon in den installierten Dateien.
@@ -78,7 +83,7 @@ KNOWN_MESSAGES: dict[str, str] = {
         "Referenzfahrt der Achse {0:axis} abgebrochen: Sie hat einen Endschalter erreicht."
     ),
     "j%d end of move in home state %d": (
-        "Referenzfahrt der Achse {0:axis} abgebrochen: Der Referenzschalter kam nicht."
+        "Referenzfahrt der Achse {0:axis} abgebrochen: Der Referenzschalter {1:switch}."
     ),
     "Cannot home while shared home switch is closed j=%d": (
         "Referenzfahrt der Achse {0:axis} nicht möglich: Ein gemeinsamer Referenzschalter ist "
@@ -138,16 +143,20 @@ _PLACEHOLDERS = {
 
 
 class _Part(str):
-    """Ein Teil einer Meldung, der sich als Achse, Zeile, Richtung, Länge oder Bewegung schreibt."""
+    """Ein Teil einer Meldung, der sich etwa als Achse, Zeile, Richtung oder Länge schreibt."""
 
     def __format__(self, kind: str) -> str:
         if kind == "axis":
             number = int(self)
-            return AXES[number].upper() if number < len(AXES) else f"mit der Nummer {number}"
+            # SAFETY: -1 would be the last axis for Python.
+            is_known = 0 <= number < len(AXES)
+            return AXES[number].upper() if is_known else f"mit der Nummer {number}"
         if kind == "line":
             return "MDI-Zeile" if self == "0" else f"Zeile {self}"
         if kind == "side":
             return _SIDES.get(self, str(self))
+        if kind == "switch":
+            return "ging nicht aus" if self in _LEAVING_THE_SWITCH else "kam nicht"
         if kind == "mm":
             return f"{float(self):g}".replace(".", ",")
         if kind == "move":
@@ -170,10 +179,15 @@ _KNOWN = [(_pattern(wording), german) for wording, german in KNOWN_MESSAGES.item
 
 def in_german(text: str) -> str | None:
     """Übersetze eine Meldung von LinuxCNC, ``None``, wenn sie hier nicht steht."""
-    for pattern, german in _KNOWN:
-        found = pattern.fullmatch(text.strip())
-        if found is not None:
-            return german.format(*map(_Part, found.groups()))
+    try:
+        for pattern, german in _KNOWN:
+            found = pattern.fullmatch(text.strip())
+            if found is not None:
+                return german.format(*map(_Part, found.groups()))
+    except Exception:
+        # SAFETY: The message itself matters. The machine process calls this as well, and an error
+        # there ends the whole control.
+        _LOGGER.exception("Meldung nicht übersetzt: %s", text)
     return None
 
 

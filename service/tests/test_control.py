@@ -5,6 +5,7 @@ Am echten LinuxCNC prüfen ``test_control_start.py`` und ``test_release_chain.py
 
 from __future__ import annotations
 
+import json
 import os
 import resource
 import signal
@@ -116,6 +117,20 @@ def test_connects_commands_and_ends_in_order(stage: Stage) -> None:
     assert control.last_status is not None  # Daraus liest der Service, welche Nullpunkte galten.
     with pytest.raises(ControlUnavailableError):
         control.request("machine.enable", {})
+
+
+def test_linuxcnc_always_speaks_english(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Auf einem deutschen Ubuntu übersetzte es selbst, zum Teil falsch, und nichts passte mehr."""
+    for name in ("LANG", "LC_MESSAGES", "LC_ALL"):
+        monkeypatch.setenv(name, "de_DE.UTF-8")
+    monkeypatch.setenv("LANGUAGE", "de:en")
+
+    stage.connected()
+
+    language = json.loads((stage.directory / fake_linuxcnc.LANGUAGE_FILE).read_text())
+    # LANGUAGE geht bei gettext jeder anderen Angabe vor.
+    assert language["LC_ALL"] == "C.UTF-8"
+    assert "LANGUAGE" not in language
 
 
 def test_nothing_is_sent_before_the_control_is_ready(stage: Stage) -> None:

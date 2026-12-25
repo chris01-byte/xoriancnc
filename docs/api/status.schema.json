@@ -87,16 +87,28 @@
             "length_offset_mm": {
               "type": "number",
               "description": "Wirksame Werkzeuglängenkorrektur aus LinuxCNC in mm; 0 ohne aktive Korrektur."
+            },
+            "doubtful_number": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "Nach einem abgebrochenen Werkzeugwechsel steckt vielleicht schon dieses Werkzeug statt number, 0 für keines. null, wenn nichts dagegen spricht, dass number stimmt."
             }
           },
-          "required": ["number", "length_offset_active", "length_offset_mm"],
+          "required": ["number", "length_offset_active", "length_offset_mm", "doubtful_number"],
           "additionalProperties": false
         },
         "overrides": { "$ref": "common.schema.json#/$defs/overrides" },
         "spindle": {
           "type": "object",
           "properties": {
-            "direction": { "$ref": "common.schema.json#/$defs/spindle_direction" },
+            "direction": {
+              "$ref": "common.schema.json#/$defs/spindle_direction",
+              "description": "Was LinuxCNC verlangt. stopped heißt ausgeschaltet, die Spindel kann noch auslaufen, siehe at_rest."
+            },
+            "at_rest": {
+              "type": ["boolean", "null"],
+              "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Nur Anzeige, kein Sicherheitskanal."
+            },
             "rpm_set": { "type": "number", "minimum": 0 },
             "rpm_actual": {
               "type": ["number", "null"],
@@ -125,7 +137,7 @@
               "description": "true nach der profildefinierten Zahl aufeinanderfolgender fehlgeschlagener Modbus-Abfragen; Werte sind dann nur der letzte bekannte Stand."
             }
           },
-          "required": ["direction", "rpm_set", "rpm_actual", "current_a", "temp_c", "drive_fault", "stale"],
+          "required": ["direction", "at_rest", "rpm_set", "rpm_actual", "current_a", "temp_c", "drive_fault", "stale"],
           "additionalProperties": false
         },
         "program": {
@@ -289,8 +301,8 @@
         "homing": {
           "type": "object",
           "properties": {
-            "sequence": { "type": "integer", "minimum": 0, "description": "Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen." },
-            "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht die Achse ihren Schalter." }
+            "sequence": { "type": "integer", "minimum": 0, "description": "Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen. Lücken gibt es nicht." },
+            "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht die Achse ihren Schalter. Ist er schon ausgelöst (io.limits.*.home), fährt sie zuerst in die andere, bis er frei wird." }
           },
           "required": ["sequence", "direction"],
           "additionalProperties": false

@@ -98,6 +98,34 @@ def test_machine_zero_has_to_be_the_top_of_z(
     assert f"travel_min_mm = {instead} instead of" in problem
 
 
+def _with_homing_order(repository_root: Path, directory: Path, numbers: tuple[int, ...]) -> Path:
+    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    before, *blocks = source.split("sequence = ")
+    assert len(blocks) == len(numbers)
+    changed = [f"{number}{block[1:]}" for number, block in zip(numbers, blocks, strict=True)]
+    profile = directory / "sim.toml"
+    profile.write_text("sequence = ".join([before, *changed]), encoding="utf-8")
+    return profile
+
+
+@pytest.mark.parametrize("numbers", [(0, 1, 3), (0, 0, 2), (2, 2, 2), (2, 3, 2)])
+def test_a_gap_in_the_homing_order_is_refused(
+    repository_root: Path, tmp_path: Path, numbers: tuple[int, ...]
+) -> None:
+    """LinuxCNC hört an der Lücke auf. Angekündigt war Y, gefahren ist sie nie."""
+    with pytest.raises(ProfileValidationError, match="without a gap"):
+        load_profile(_with_homing_order(repository_root, tmp_path, numbers))
+
+
+@pytest.mark.parametrize("numbers", [(0, 0, 0), (1, 1, 1), (1, 2, 3), (2, 0, 1), (1, 1, 0)])
+def test_every_homing_order_without_a_gap_is_fine(
+    repository_root: Path, tmp_path: Path, numbers: tuple[int, ...]
+) -> None:
+    profile = load_profile(_with_homing_order(repository_root, tmp_path, numbers))
+
+    assert tuple(axis.homing.sequence for axis in profile.axes.values()) == numbers
+
+
 def test_rejects_non_finite_profile_numbers(repository_root: Path, tmp_path: Path) -> None:
     """TOML nan darf keine ungültige INI-Konfiguration erzeugen."""
     source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
