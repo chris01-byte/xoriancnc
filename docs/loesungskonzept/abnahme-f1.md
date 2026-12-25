@@ -1,12 +1,10 @@
 # Abnahme F1: am Simulator sicher bedienbar
 
-Stand 25.12.2026, nach LP-6.
+Stand 25.12.2026, nach LP-7. Seitdem sieht der Bildschirm anders aus.
 
 **F1 steht noch auf „nein".** Was Abschnitt 8 des [Lösungskonzepts](loesungskonzept.md) an Arbeit
-und Prüfung verlangt, ist getan. Es fehlt noch zweierlei:
-
-1. der Durchgang des Betreibers, alle Punkte unten abgehakt
-2. ein grüner Lauf der CI am selben Stand, sobald GitHub sie wieder startet
+und Prüfung verlangt, ist getan. Es fehlt nur noch der Durchgang des Betreibers, alle Punkte unten
+abgehakt.
 
 F1 erlaubt, die Steuerung am Simulator zu benutzen. Eine Karte, Motoren oder ein Werkzeug gehören
 nicht dazu, das ist F2 und F3.
@@ -15,7 +13,7 @@ nicht dazu, das ist F2 und F3.
 
 | Voraussetzung | Beleg |
 |---|---|
-| LP-1 bis LP-6 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
+| LP-1 bis LP-7 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
 | Alle Integrationstests grün | 356 Tests am echten LinuxCNC 2.9.4. In der CI zuletzt am Stand `fac6e0d`, danach in der Arbeitsumgebung, weil GitHub die CI wegen der Abrechnung nicht mehr startete |
 | Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6 in mehreren Runden und mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war |
 
@@ -31,14 +29,24 @@ nicht dazu, das ist F2 und F3.
 Bei jedem Punkt zählt: Die Anzeige sagt, was die Maschine tut, und nichts bewegt sich ungefragt.
 Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll speichern.
 
+**Der Bildschirm**
+
+- [ ] In jeder der sechs Ansichten stehen oben links der Zustand, oben rechts „Stopp" und links die
+      Istwerte, immer an derselben Stelle.
+- [ ] Hell und dunkel ausprobieren (unten rechts, bei der Uhr). Alles bleibt gut zu lesen.
+
 **Einschalten und verfahren** (Ansicht „Einrichten")
 
-- [ ] „Maschine einschalten" drücken. Es steht „Ein" da, noch ist keine Achse referenziert.
+- [ ] „Maschine einschalten" drücken. Links oben steht gelb „Nicht referenziert: X, Y, Z".
 - [ ] Vor der Referenzfahrt sind Programmstart und MDI gesperrt.
-- [ ] „Alle Achsen referenzieren" drücken. Danach steht „Bereit" da und X, Y, Z sind referenziert.
-- [ ] Einen Jog-Knopf halten: Die Achse fährt. Loslassen: Sie steht sofort.
-- [ ] Einen Schritt von 1 mm fahren. Die Position ändert sich um genau 1 mm.
-- [ ] X auf etwa 30 und Y auf etwa 30 fahren, dann die X-Achse nullen. „Relativ" zeigt X 0.
+- [ ] „Referenzfahrt" drücken. Eine Rückfrage nennt, welche Achse zuerst wohin fährt. „Referenzfahrt
+      starten" drücken: So fahren sie auch. Danach steht „Bereit" da.
+- [ ] Noch einmal starten und sofort „Stopp" drücken: Alles steht.
+- [ ] „Dauernd" wählen und eine Taste des Kreuzes halten: Die Achse fährt. Loslassen: Sie steht sofort.
+- [ ] „1 mm" wählen und eine Taste drücken. Der Istwert ändert sich um genau 1 mm.
+- [ ] X auf etwa 30 und Y auf etwa 30 fahren, dann „X auf 0 setzen". Nach der Rückfrage zeigt X 0.
+- [ ] Aus- und wieder einschalten: Die Geschwindigkeit steht auf 10 %, und es braucht eine neue
+      Referenzfahrt.
 
 **Erstes Programm** (geladen wird unter „Programm", gestartet unter „Ausführen")
 
@@ -56,14 +64,14 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 - [ ] Er sagt, ob die Spindel steht. Vor T3 läuft sie knapp 2 s nach, so lange warnt er davor.
 - [ ] „T1 ist eingesetzt" nur antippen: Nichts geschieht. Auf einem Touchscreen mit zwei Fingern
       halten: Auch dann nicht. Eine Sekunde mit einem Finger halten: Es geht weiter.
-- [ ] Beim zweiten Wechsel „Programm stoppen" drücken. Eine Warnung sagt, dass LinuxCNC weiter mit
-      T1 rechnet. Der nächste Start fragt, ob T1 noch steckt.
+- [ ] Beim zweiten Wechsel „Stopp" drücken. Eine Warnung sagt, dass LinuxCNC weiter mit T1 rechnet.
+      Der nächste Start fragt, ob T1 noch steckt.
 - [ ] Bestätigen, starten und das Programm zu Ende fahren. Nach T1 fragt es kein zweites Mal, also
       wartet es noch dreimal: auf T2, auf T3 und auf die leere Spindel.
-- [ ] Noch einmal starten, einen Wechsel bestätigen und sofort „Programm stoppen" drücken. Der Knopf
-      bleibt noch 2 s stehen, auch wenn der Dialog schon weg ist. Alles steht.
+- [ ] Noch einmal starten, einen Wechsel bestätigen und sofort „Stopp" drücken. Alles steht.
 
-**Stopp in jeder Lage.** Jedes Mal: Alles steht, danach „Bereit", und nichts fährt von selbst weiter.
+**Stopp in jeder Lage**, abwechselnd mit dem Knopf und mit Esc. Jedes Mal: Alles steht, danach „Bereit",
+und nichts fährt von selbst weiter.
 
 - [ ] in einem gehaltenen Jog, mit der anderen Hand oder einem zweiten Gerät
 - [ ] in der Referenzfahrt (danach ist die Achse nicht referenziert)
@@ -84,8 +92,6 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 
 | Beobachtung | Kommt mit |
 |---|---|
-| „Stopp" steht nicht in jeder Ansicht im Bild, man muss rollen oder die Ansicht wechseln | LP-7 (B-17) |
-| Die Referenzfahrt beginnt ohne Rückfrage | LP-7 (B-43) |
 | Jede Webseite im selben Browser könnte Kommandos schicken. Am Simulator ohne Folgen | LP-8 (B-19) |
 | Nach einem Neustart weiß LinuxCNC nicht, welches Werkzeug steckt | LP-10 |
 | Antasten und Längenvermessung sind gesperrt | LP-11 |

@@ -7,14 +7,13 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 
 | Anzeige | Bedeutung | Was zu tun ist |
 |---|---|---|
-| Steuerung wird gestartet | dauert etwa zwei Sekunden, höchstens 20 je Versuch | warten |
-| keine besondere | bereit | – |
-| Steuerung ausgefallen | Ursache steht darunter, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren, **Nullpunkte prüfen** |
-| Werte grau, oben „Werte nicht aktuell" | Sie sind älter als eine halbe Sekunde | warten, meist ist es gleich vorbei |
+| Steuerung startet | dauert etwa zwei Sekunden, höchstens 20 je Versuch | warten |
+| Störung, darunter „Steuerung ausgefallen" | Ursache steht dabei, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren, **Nullpunkte prüfen** |
+| Werte blass, im Zustandsfeld „Werte nicht aktuell" | Sie sind älter als eine halbe Sekunde | warten, meist ist es gleich vorbei |
 | Keine Verbindung zur Maschine | Seit 2 s kommt nichts Neues: Netz oder Browser stocken, oder der Service ist beendet. Nur im zweiten Fall hält die Maschine von selbst an, sonst läuft ein Programm weiter. Ein gehaltener Jog endet immer | Soll sie stehen: **Not-Aus** |
 | Stopp nicht zugestellt | Der Service hat binnen 1 s nicht gesagt, dass er ihn hat. Steht die Verbindung wieder, wird er nachgeholt, höchstens 60 s nach dem Drücken | **Not-Aus** |
 | Stopp nicht bestätigt | Der Service hat ihn, meldet aber seit 5 s keinen Stillstand | **Not-Aus** |
-| Nach einem Dialog reagiert kurz nur „Stopp" | Absicht: Wer noch drückt, meinte, was eben noch dort war | loslassen, eine knappe Sekunde warten |
+| Nach „Stopp" oder einem Dialog nimmt die Seite kurz nur an, was anhält | Absicht: Wer noch drückt, meinte, was eben noch dort war | loslassen, eine knappe Sekunde warten |
 | Nicht lesbar: … | Diese Angaben fehlen, alle anderen stimmen. Der Grund steht im Protokoll | Stopp und Ausschalten gehen. Fehlt die Tätigkeit, ist unbekannt, ob sich etwas bewegt |
 
 Die Nullpunkte gehören dazu: Fällt der Strom des Rechners in dem Augenblick aus, in dem

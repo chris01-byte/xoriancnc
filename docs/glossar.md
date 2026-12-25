@@ -6,6 +6,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Begriff (UI)             | API/Code            | Bedeutung |
 |--------------------------|---------------------|-----------|
 | Achse                    | `axis`              | Physische Bewegungsachse (X, Y, Z). |
+| Achsen im Profil         | `axes`              | Statusfeld: Verfahrweg, Höchstgeschwindigkeit und Referenzfahrt jeder Achse, so wie das aktive Profil sie festlegt. |
 | Antasten                 | `probe`             | Werkstück-/Kantenposition mit Taster ermitteln. |
 | Bedienen                 | `operator`          | LAN-Rolle mit vollständigem, weiterhin service-seitig geprüftem Bedienumfang. |
 | Abheben                  | `retract`           | Kontrollierte Gegenbewegung nach einem Antastkontakt oder Abbruch. |
@@ -18,11 +19,11 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Bahntoleranz             | `G64 P`             | So weit darf die Maschine an einer Ecke neben der programmierten Bahn fahren. Ohne Angabe 0,05 mm (ADR-0025). |
 | Bereitschaft              | `health`            | HTTP-Schnappschuss, ob Service und LinuxCNC für den Kiosk bereit sind. |
 | Befund                   | `finding`           | Einzelnes Ergebnis der Startprüfung. Es sperrt den Start oder verlangt eine Bestätigung (ADR-0026). |
+| Dauernd                  | `continuous`        | Joggen, solange jemand die Taste hält. Gegenstück: ein Schritt je Druck. |
 | Beschäftigt              | `busy`              | Ablehnungsgrund: Die Maschine ist nicht bereit, sie tut gerade etwas anderes. |
 | Bereit                   | `activity: idle`    | Nichts bewegt sich, nichts steht aus, Betriebsart Manuell. Nur dann nimmt die Maschine neue Aufgaben an. |
-| DRO (Positionsanzeige)   | `dro`               | Digitale Anzeige der Achspositionen. |
 | Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
-| Entwurf                  | `draft`             | Gespeicherter, noch nicht aktivierter Profil-Zwischenstand. |
+| Entwurf                  | `draft`             | Noch nicht übernommener Stand: ein gespeichertes, nicht aktiviertes Profil oder ein geändertes, noch nicht gespeichertes Programm. |
 | Eilgang                  | `rapid`             | Positionierbewegung ohne Zerspanung (G0). |
 | Fahrbereich              | `axis_range`        | Wie weit ein Programm jede Achse bewegt, in Maschinenkoordinaten. Er muss im Verfahrweg liegen. |
 | Einzelsatz               | `single_block`      | Programm satzweise abarbeiten. |
@@ -38,6 +39,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | HAL                      | `hal`               | Hardware Abstraction Layer von LinuxCNC (Signalverdrahtung). |
 | HostMot2                 | `hostmot2`          | LinuxCNC-Treiberfamilie für Mesa-FPGA-Karten. |
 | I/O-Signal               | `io`                | Beobachteter Ein- oder Ausgang, etwa Endschalter oder Spindelfreigabe. |
+| Istwerte                 | `dro`               | Wo die Achsen gerade stehen, im Werkstück- oder Maschinenkoordinatensystem, mit Restweg. |
 | Link                     | `link`              | Beobachteter Verbindungszustand von Service, LinuxCNC oder HostMot2. |
 | Mesa-Karte               | `mesa`              | Geschlossene Ethernet-Steuerungskarte für LinuxCNC. |
 | Messtaster               | `toolsetter`        | Fester Taster an einer bekannten Maschinenposition zur Werkzeuglängenvermessung. |
@@ -52,6 +54,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
 | Maschinenprozess         | `machine_process`   | Eigener Prozess, der LinuxCNC überwacht und das Lebenszeichen gibt (ADR-0023). |
 | Meldung                  | `message`           | Ereignis, das der Bediener lesen soll, mit Nummer, Zeit, Schwere und Herkunft. Die letzten 50 bekommt jeder, der sich verbindet (ADR-0034). |
+| Meldungszeile            | `message_line`      | Zeile in der Kopfzeile mit der wichtigsten ungelesenen Meldung (ADR-0035). |
 | MDI                      | `mdi`               | Manual Data Input — einzelne G-Code-Zeile manuell ausführen. |
 | Marke                    | `mark`              | Zeichen am Ende eines Satzes in der Abschrift, die eine Vorschau liest. Daran erkennt sie, welcher Satz als nächster kommt (ADR-0026). |
 | Modale G-Codes           | `modes`             | G-Codes, die gelten, bis ein anderer ihrer Gruppe sie ablöst: Ebene, Einheit, absolut oder relativ, Vorschubart. |
@@ -65,18 +68,23 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
 | Programm                 | `program`           | G-Code-Datei. |
 | Probelauf                | `dry_run`, `z_locked` | Bewusst gewählter Programmlauf mit festgehaltener Z-Achse und gesperrter Spindel. Bis LP-12 gesperrt. |
+| Rahmen                   | `frame`             | Was in jeder Ansicht an derselben Stelle steht: Kopfzeile, Istwerte, Tastenreihen (ADR-0035). |
 | Protokoll                | `log`               | Aufzeichnung von Kommandos, Zustandswechseln, Meldungen und Störungen, eine Datei je Monat. |
 | Beobachten               | `observer`          | LAN-Rolle für Status- und Vorschauanzeige ohne Maschinenkommando. |
 | Referenzfahrt            | `homing`            | Achsen auf definierte Maschinenposition fahren. |
 | Restweg                  | `dtg`               | Distance to go — verbleibender Weg des aktuellen Satzes. |
 | Satz / Zeile             | `line`              | Einzelne G-Code-Zeile. |
+| Schrittweite             | `step`              | So weit fährt ein Druck beim Joggen: 0,01, 0,1 oder 1 mm. |
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Solllage                 | `commanded_position` | Wohin LinuxCNC die Achsen zuletzt geschickt hat. Die gemessene Lage weicht davon ab. |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
 | Spindel steht            | `spindle_at_rest`   | Der Umrichter misst unter 5 U/min. Dass sie ausgeschaltet ist, genügt nicht (ADR-0027). |
 | Steuerung                | `control`           | LinuxCNC samt Maschinenprozess. Sie startet, ist bereit oder ausgefallen, unabhängig vom Service. |
+| Stopp                    | `stop`              | Hält jede Bewegung an: Programm, MDI, Joggen, Referenzfahrt. Es gibt genau einen Knopf dafür (ADR-0035). Kein Not-Aus. |
+| Störung                  | `activity: failed`  | Die Steuerung ist ausgefallen. Zustand und Ursache nennt `link`. |
 | Suchweg                  | `max_search_distance_mm` | Maximal zulässiger Weg eines Antastzyklus bis zum Kontakt. |
 | Tastspitze               | `probe_tip`         | Kugelförmige Spitze des Tasters; ihr gemessener Durchmesser kompensiert Kantenmessungen. |
+| Tastenreihe              | `softkeys`          | Acht feste Plätze rechts am Rand für das, was sich in einer Ansicht tun lässt. Oben hält an, unten setzt in Gang (ADR-0035). |
 | Versätze                 | `offsets`           | Nullpunktsystem, `G92` und Werkzeuglänge zusammen: alles zwischen Programm- und Maschinenkoordinaten. |
 | Umrichterfehler           | `drive_fault`       | Vom Spindelumrichter gemeldeter Fehlercode mit Klartext. |
 | Umrichtertemperatur       | `temp_c`            | Vom Spindelumrichter gemessene Temperatur in °C. |
@@ -97,6 +105,8 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Abgebrochener Wechsel    | `aborted_change`    | LinuxCNC rechnet weiter mit dem vorigen Werkzeug, aber vielleicht steckt schon das neue (ADR-0027). |
 | Werkzeuglängenkorrektur, kurz Längenkorrektur | `tool_length_offset` | Kompensation der Werkzeuglänge (G43). |
 | Werkzeugwechsler (ATC)   | `atc`               | Automatischer Werkzeugwechsler; Magazinplätze in der Werkzeugtabelle. |
+| Wortlaut                 | `original`          | Meldung, wie LinuxCNC sie geschrieben hat, wenn der Service sie übersetzt hat. |
+| Zustandsfeld             | `state_field`       | Feld oben links: was die Maschine tut, mit Farbe, Zeichen und Wort (ADR-0035). |
 | Zustandsmaschine         | `state machine`     | Verbindliche Zulässigkeitsprüfung im Service. |
 
 Regeln:

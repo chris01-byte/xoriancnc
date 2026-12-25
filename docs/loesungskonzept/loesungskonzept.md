@@ -107,9 +107,15 @@ ab, ändert sich nur, was in der letzten Spalte steht.
 | E9 | Probelauf mit festgehaltener Z-Achse statt mit Anhebung? | ja | 10 mm Anhebung reichen für ein 20 mm tiefes Programm nicht (Abschnitt 5 J) | Funktion ganz streichen |
 | E10 | Aus dem LAN nur beobachten? | ja | kein Fremder kann fahren | Bedienen nur mit eigenem Geheimnis und Bestätigung am Kiosk |
 | E11 | Zielplattform Ubuntu 26.04? | ja | bringt LinuxCNC 2.9.4, einen Echtzeitkernel und einen Wayland-Kiosk aus dem normalen Archiv | LP-15 neu prüfen |
-| E12 | GitHub Pro? | ja | nur dann verhindert GitHub das Zusammenführen bei roten Tests | Regel von Hand: nie zusammenführen, solange ein Test rot ist |
+| E12 | GitHub Pro? | **nicht mehr nötig** | Das Repository ist seit dem 25.12.2026 öffentlich, damit ist der Schutz von `main` kostenlos. Einschalten muss ihn der Betreiber: *Settings → Rules → Rulesets* | Regel von Hand: nie zusammenführen, solange ein Test rot ist |
 
 E1 bis E6 braucht erst LP-9, E7 vor Etappe 3, E9 vor LP-12.
+
+**Am 25.12.2026 außerdem entschieden:**
+
+- Der Umfang bleibt wie geplant, auch wo er über „LinuxCNC mit neuer Oberfläche" hinausgeht.
+- Der Bildschirm richtet sich nach SINUMERIK und HEIDENHAIN, in eigener moderner Form (ADR-0036).
+- Das Repository ist öffentlich, die CI darf ohne Rücksicht auf Kosten rechnen.
 
 ---
 
@@ -714,6 +720,12 @@ ausgeschalteter Steuerung, damit er den Treiber nicht stört. Nicht erprobt.
 
 ![Entwurf: Zustandsfeld, Stopp, Meldungen und Navigation bleiben immer sichtbar](bilder/bildschirm-entwurf.jpg)
 
+So sah der Entwurf aus. Umgesetzt ist er mit LP-7 in der Aufteilung von CNC-Steuerungen, siehe
+[ADR-0035](../adr/ADR-0035-fester-rahmen-ein-stopp-tastenreihen.md),
+[ADR-0036](../adr/ADR-0036-gestaltung-nach-cnc-steuerungen.md) und
+[`bildschirmstruktur.md`](../ui/bildschirmstruktur.md). Eine Regel ist strenger geworden: Vorgewählt ist
+in einem Dialog gar kein Knopf.
+
 **Fester Rahmen.** Zustandsfeld, Stopp-Knopf, Meldungszeile und Navigation stehen
 immer an derselben Stelle. Nur der Bereich dazwischen wechselt und rollt. Der
 Stopp-Knopf ist mindestens 200 × 88 Pixel groß, liegt auch über jedem Dialog und
@@ -1007,6 +1019,8 @@ schaltet aus und beendet LinuxCNC.
 | 0032 | Probelauf mit Z-Sperre | ändert 0020 | LP-12 |
 | 0033 | Ubuntu 26.04, Wayland-Kiosk, Update | löst 0017 ab | LP-15 |
 | 0034 | Status Feld für Feld, nachgelieferte Meldungen, Alter der Werte | ergänzt 0002, ändert 0014 und 0016 | LP-5 |
+| 0035 | Fester Rahmen, ein „Stopp", Tastenreihen | ändert 0004, 0027 und 0034 | LP-7 |
+| 0036 | Gestaltung nach dem Vorbild von CNC-Steuerungen | ergänzt 0035 | LP-7 |
 
 **Neue Begriffe fürs Glossar:** Freigabekette (`release`), Lebenszeichen
 (`heartbeat`), Tätigkeit (`activity`), Laufkopie (`run_copy`), Startprüfung
@@ -1217,8 +1231,8 @@ Hinweise aus LP-4 für die nächsten Pakete:
 - LP-12: `program.start` hat schon die Laufart `z_locked`. Es fehlt nur, dass der Service
   sie annimmt.
 - LP-14: „Prüfen" im Editor speichert nicht mehr, und vor dem Überschreiben einer fremden
-  Änderung kommt eine Rückfrage. Es fehlen die Rückfrage beim Hochladen und der Schutz des
-  Entwurfs beim Wechsel der Ansicht.
+  Änderung kommt eine Rückfrage. Es fehlt die Rückfrage beim Hochladen. Den Wechsel der Ansicht
+  übersteht ein Entwurf seit LP-7.
 - LP-15: Fehlt dem Browser WebGL, sagt die Vorschau das. Auf dem Kiosk nachmessen.
 
 Hinweise aus LP-5 für die nächsten Pakete:
@@ -1297,6 +1311,26 @@ Hinweise aus LP-6 für die nächsten Pakete:
   (B-106). Das gilt für jeden `StopButton` von selbst. Ein eigener roter Knopf daneben hätte es nicht.
 - LP-12: Im Probelauf wartet das Programm bei jedem `M6` genauso. Zu entscheiden ist, ob der
   Bediener dort wirklich wechselt. Die Fahrt nach oben ist dann nur gedacht, Z steht schon oben.
+
+Hinweise aus LP-7 für die nächsten Pakete:
+
+- **Wer eine Ansicht baut**, nimmt `Pane`, `Softkey`, `Dialog` und die Token aus `tokens.css`. Die
+  Regeln stehen in [`bildschirmstruktur.md`](../ui/bildschirmstruktur.md).
+- **Was fährt, solange jemand hält, darf nicht an der Taste hängen.** Sie kann sich unter dem Finger
+  ändern. Der Totmann im Maschinenprozess hilft dagegen nicht, denn die Oberfläche erneuert ja weiter.
+- **Vier Prüfungen gibt es jetzt für die Oberfläche:** Tests in jsdom, eingebaute Fehler
+  (`npm run test:faults`), den echten Browser mit nachgestelltem Service und den echten Browser am
+  LinuxCNC-Simulator. Was sich drücken lässt, gehört in den Browser, denn jsdom ordnet nichts an und
+  kennt weder Finger noch `inert`.
+- LP-8: Das Repository ist öffentlich und nennt im Prüfbericht jede offene Lücke. B-19, B-35 und
+  B-37 sind damit bekannt, bevor sie geschlossen sind.
+- LP-11 und LP-12: „Antasten", „Länge messen" und „Probelauf" haben schon ihren Platz in der
+  Tastenreihe. Ein Druck sagt heute, warum es sie noch nicht gibt.
+- LP-15: Der Kiosk braucht einen Bildschirm ab 1280 × 800 und soll Vergrößern und Zurückwischen im
+  Browser abschalten. Die Dateiauswahl beim Hochladen verdeckt „Stopp", dort braucht es einen anderen
+  Weg, etwa eine eigene Liste der Dateien auf dem USB-Stick. `diagnostics.simulated_io` im Profil liest niemand, zwei Lockfiles gibt es noch
+  immer, und ob aiohttp (Apache-2.0) neben LinuxCNC (nur GPL 2) weitergegeben werden darf, ist offen
+  (`docs/lizenzen.md`).
 
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
 keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
@@ -1597,7 +1631,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-14 | S1 | Fahrendes Programm erscheint als pausiert oder als bereit | D | LP-3 | P04 | behoben |
 | B-15 | S1 | Werkzeugwechsel wird nie erkannt | G | LP-3, LP-6 | P05 | behoben |
 | B-16 | S1 | Enter setzt das Programm fort, auch auf „Programm stoppen“ | G, L | LP-6 | – | behoben (vorgezogen) |
-| B-17 | S1 | Stopp-Knopf nur in einer Ansicht und dort nicht sichtbar | L | LP-7 | Bild | Entwurf |
+| B-17 | S1 | Stopp-Knopf nur in einer Ansicht und dort nicht sichtbar | L | LP-7 | `frame.spec.ts` | behoben |
 | B-18 | S1 | Kennzeichnung „PROBELAUF“ verschwindet sofort | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
 | B-19 | S1 | Jede offene Webseite kann die Maschine fahren | M | LP-8 | P14 | teilweise |
 | B-20 | S1 | Nach Not-Aus gilt die abgesunkene Z-Achse als referenziert | D, K | LP-3 | P10 | behoben |
@@ -1620,18 +1654,18 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | P12 | G-Code behoben, Profile mit LP-8 |
 | B-38 | S2 | Vorschau eines Endlosprogramms füllt den Speicher | B | LP-4 | P11 | behoben |
 | B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-14 | – | Entwurf |
-| B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | `program-view.test.tsx` | teilweise (Hochladen und Ansichtswechsel fehlen) |
+| B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | `program-view.test.tsx` | teilweise (Hochladen fehlt) |
 | B-41 | S2 | Werkzeuglänge kann als 0 übernommen werden | H | LP-10 | – | Entwurf |
 | B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | behoben |
-| B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-5, LP-7 | `setup-view.test.tsx` | Tastatur behoben, Referenzfahrt offen |
+| B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-5, LP-7 | `setup-view.test.tsx`, `frame-behaviour.spec.ts` | behoben |
 | B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-4 (vorgezogen) | `program-source.test.tsx` | behoben |
-| B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10 | teilweise |
+| B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10, `setup-view.test.tsx` | teilweise (Jog-Geschwindigkeit wählbar, der Rest mit LP-13) |
 | B-46 | S2 | Drahtbruch an Not-Aus- und Endschaltern bleibt unbemerkt | K | LP-9 | P13 | erprobt |
 | B-47 | S2 | Update kann eine laufende Bewegung abbrechen | O | LP-15 | – | Entwurf |
 | B-48 | S3 | `update.sh` scheitert immer an Git | O | LP-15 | – | Entwurf |
 | B-49 | S3 | Installation nach Anleitung gelingt nicht | O | LP-15 | P14 | teilweise |
 | B-50 | S3 | Der Dienst schreibt kein Protokoll | A | LP-2 | – | behoben |
-| B-51 | S3 | Not-Aus und veraltete Werte fallen nicht auf | L | LP-7 | Bild | Entwurf |
+| B-51 | S3 | Not-Aus und veraltete Werte fallen nicht auf | L | LP-7 | `frame.test.tsx`, `diagnostics-view.test.tsx` | behoben |
 | B-52 | S3 | Profilprüfung lässt Unsinn durch | K | LP-9 | P13 | teilweise |
 | B-53 | S3 | Assistent führt nicht zu einem lauffähigen Mesa-Profil | N | LP-13 | – | Entwurf |
 | B-54 | S3 | Kartenerkennung meldet immer „nicht erreichbar“ | K | LP-9 | – | Entwurf |
@@ -1645,7 +1679,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-62 | S3 | Fortschritt und Restzeit sind bei Schleifen falsch | E | LP-4 | P15 | behoben |
 | B-63 | S3 | Neue Werkzeugtabelle kommt gelegentlich nicht an | H | LP-10 | – | Entwurf |
 | B-64 | S4 | 23 Meldungen zu Entwicklungsabhängigkeiten | M | LP-8 | – | Entwurf |
-| B-65 | S4 | Texte, toter Code, Lizenzhinweise | L, O | LP-7, LP-15 | – | Entwurf |
+| B-65 | S4 | Texte, toter Code, Lizenzhinweise | L, O | LP-7, LP-15 | `messages.test.tsx` | teilweise (ein Lockfile, `simulated_io` und die Frage zu aiohttp mit LP-15) |
 | B-66 | **S1** | Ein Schritt nach minus fährt nach plus | D | LP-3 | Meilenstein 2 | behoben |
 | B-67 | **S1** | Programm beginnt in einem anderen Zustand als seine Vorschau | E | LP-3 | `test_program_run.py` | behoben |
 | B-68 | **S1** | Gehaltener Jog läuft nach dem Loslassen weiter | B, L | LP-3 | `continuous-jog.test.tsx` | behoben |

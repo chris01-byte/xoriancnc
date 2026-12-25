@@ -58,8 +58,9 @@ anmelden muss. Ein „Stopp", das nichts bewirkt, wäre schlimmer als keines.
 
 ### Dialoge liegen unter der Kopfzeile
 
-Zustand und „Stopp" bleiben neben jedem Dialog zu sehen. Alles andere ist so lange gesperrt, auch für
-die Tastatur. Nimmt ein Dialog der Seite den Fokus, dann nie dem „Stopp".
+Zustand, „Stopp" und, wo der Platz reicht, die Istwerte bleiben neben jedem Dialog zu sehen. Alles andere
+ist so lange gesperrt, auch für die Tastatur. Liegen zwei übereinander, lässt sich nur der oberste bedienen.
+Nimmt ein Dialog der Seite den Fokus, dann nie dem „Stopp".
 
 Der Werkzeugwechsel hat keinen eigenen Knopf zum Abbrechen mehr. Er sagt, dass „Stopp" abbricht.
 
@@ -104,9 +105,16 @@ ausschalten" oder nichts, „Start" und „Maschine einschalten" ganz unten, so 
   oben, 2. X und Y nach minus" (B-43).
 - **Joggen:** Es gibt ein Tastenkreuz statt zwei. Auf jeder Taste steht, was sie tut: ein Schritt oder
   dauernd. Die Geschwindigkeit ist wählbar, 10, 50 oder 100 % der Grenze aus dem Profil, je Achse.
-  Nach jedem Einschalten steht sie wieder auf 10 % (B-45).
-- **Koordinatensystem:** neun Tasten statt einer Liste. Eine aufgeklappte Liste schluckte den ersten
-  Druck auf „Maschine ausschalten".
+  Nach jedem Einschalten steht sie wieder auf 10 % (B-45). SAFETY: Solange eine Achse „Dauernd" fährt,
+  lässt sich beides nicht umstellen, und das Loslassen beobachtet das Fenster, nicht die Taste. Im Versuch
+  wurde aus der gehaltenen Taste durch einen Mausklick „1 mm". Die wusste nichts mehr vom Loslassen, und
+  die Achse fuhr weiter.
+- **Koordinatensystem:** neun Tasten statt einer Liste.
+
+SAFETY: Listen des Browsers gibt es nirgends mehr. Solange eine aufgeklappt ist, schließt der nächste Druck
+sie nur, auch wenn er „Stopp" galt. Alles, was zur Wahl steht, hat eine eigene Taste (`Choice`). Bleibt die
+Dateiauswahl beim Hochladen: Das Fenster gehört dem Betriebssystem, und solange es offen ist, erreicht kein
+Druck die Seite. Der Kiosk braucht dafür einen anderen Weg (LP-15).
 
 ### Tasten
 
@@ -120,10 +128,17 @@ eigens eingeschaltet werden (ADR-0034). Die Tasten tun dann dasselbe wie das Tas
 Die Meldungszeile zeigt die neueste Warnung oder Störung, bis jemand sie gelesen hat, sonst die neueste
 Meldung. Ein abgelehntes Kommando steht dort zuerst. Ein Druck darauf öffnet die ganze Liste.
 
+### Große Programme
+
+Gezeichnet werden nur die Zeilen, die zu sehen sind. Bearbeiten lassen sich Programme bis 20 000 Zeilen und
+1 MiB. SAFETY: Darüber hängt das Textfeld des Browsers bei jeder Taste zu lange, im Versuch 80 ms bei 40 000
+und 200 ms bei 100 000 Zeilen, auch ganz ohne unseren Code. So lange kommt auch kein Druck auf „Stopp" an.
+
 ### Kleine Bildschirme
 
-Ausgelegt ist der Rahmen für 1280 × 800, benutzbar bis 1024 × 600. Darunter, etwa am Telefon, rückt
-alles untereinander, „Stopp" bleibt oben rechts und ist dann mindestens 140 × 80 Pixel groß.
+Ausgelegt ist der Rahmen für 1280 × 800, benutzbar bis 1024 × 600. Bis 900 Pixel Breite, etwa am Telefon,
+rückt alles unter der Kopfzeile untereinander und rollt. „Stopp" bleibt oben rechts und ist dann mindestens
+140 × 80 Pixel groß.
 
 ### Geprüft wird im echten Browser
 

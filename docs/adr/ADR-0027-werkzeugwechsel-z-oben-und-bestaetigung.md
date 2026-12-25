@@ -2,7 +2,8 @@
 
 - Status: angenommen
 - Datum: 2026-12-25
-- Beziehungen: ergänzt ADR-0025, ändert ADR-0014 (`event.ack` entfällt). Schließt B-15 und B-16 ab
+- Beziehungen: ergänzt ADR-0025, ändert ADR-0014 (`event.ack` entfällt). Schließt B-15 und B-16 ab.
+  Geändert durch ADR-0035: Der Dialog hat keinen eigenen Knopf zum Abbrechen mehr
 
 ## Kontext
 
@@ -98,11 +99,12 @@ SAFETY: Halten lässt sich der Knopf erst, wenn der Dialog 2 s zu sehen war und 
 drückt. Verlangt das Programm gleich das nächste Werkzeug, steht „Bestätigt" nur 0,2 s da, und der
 nächste Dialog sieht fast gleich aus. Wer einfach weiter hielt, bestätigte im Versuch auch ihn,
 ungelesen, und die Spindel lief an. Er sagt deshalb außerdem, dass der vorige Wechsel bestätigt ist,
-und seine Knöpfe liegen immer an derselben Stelle. Am Telefon lag sonst „Programm stoppen" dort, wo
-eben noch der Knopf zum Bestätigen war.
+und sein Knopf liegt immer an derselben Stelle. Am Telefon lag sonst etwas anderes dort, wo eben noch
+der Knopf zum Bestätigen war.
 
-Vorgewählt ist kein Knopf. Das Konzept sah „Programm stoppen" vor. Seit ADR-0034 geht der Fokus nur
-von „Stopp" zu „Stopp" mit, denn eine Leertaste zum Rollen brach sonst das Programm ab.
+Vorgewählt ist kein Knopf. Abgebrochen wird mit dem „Stopp" in der Kopfzeile, das neben dem Dialog zu
+sehen bleibt, oder mit Esc. Der Dialog sagt das. Bis LP-6 hatte er dafür einen eigenen Knopf, der mit
+ihm verschwand (B-106).
 
 ### Nach einem Abbruch fragt die Startprüfung nach dem Werkzeug
 

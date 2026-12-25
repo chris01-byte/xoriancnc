@@ -14,10 +14,10 @@ LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 betriebsreif. Der Umbau folgt den Paketen des Lösungskonzepts. Fertig sind
 LP-0 (Sperren), LP-1 (Tests und automatische Prüfung), LP-2 (Start, Überwachung
 und Freigabekette), LP-3 (Zustand, Kommandos, Totmann), LP-4 (Vorschau,
-Laufkopie, Startprüfung), LP-5 (Status, Meldungen, Alter der Werte) und LP-6
-(Werkzeugwechsel). Alles davon läuft mit LinuxCNC 2.9.4 im Simulator, nichts
-davon ist an einer Maschine geprüft. Als Nächstes kommt LP-7 (Bildschirm und
-Bedienung).
+Laufkopie, Startprüfung), LP-5 (Status, Meldungen, Alter der Werte), LP-6
+(Werkzeugwechsel) und LP-7 (Bildschirm und Bedienung). Alles davon läuft mit
+LinuxCNC 2.9.4 im Simulator, nichts davon ist an einer Maschine geprüft. Als
+Nächstes kommt LP-8 (IT-Sicherheit).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
@@ -31,11 +31,13 @@ und erst nach einem sicheren LinuxCNC-Neustart aktiviert.
 
 ## Funktionsüberblick
 
-Die Oberfläche umfasst sechs Ansichten: **Einrichten** (Referenzieren, Jog,
-WCS und Antasten), **Ausführen** (serverseitige 3D-Vorschau, Startprüfung,
-Fortschritt und Restzeit), **Werkzeuge** (Tabelle und Werkzeugwechsel),
-**Programm** (Bearbeiten, Prüfen und MDI), **Diagnose** (I/O, Links und
-Telemetrie) und
+Zustand, Istwerte, Meldungen und „Stopp" stehen in jeder Ansicht an derselben
+Stelle, so wie an CNC-Steuerungen üblich
+([Bildschirm](docs/ui/bildschirmstruktur.md)). Dazwischen liegen sechs
+Ansichten: **Einrichten** (Referenzfahrt, Jog, Nullpunkte und Antasten),
+**Ausführen** (serverseitige 3D-Vorschau, laufender Satz, Startprüfung),
+**Werkzeuge** (Tabelle), **Programm** (Bearbeiten, Prüfen und MDI),
+**Diagnose** (Schalter, Freigabekette, Verbindungen und Protokoll) und
 **Konfiguration** (Assistent sowie Expertenentwurf). Alle Bewegungs- und
 Freigabeentscheidungen bleiben im Machine-Service. Gesperrt sind derzeit
 Probelauf, Antasten und die geführte Längenvermessung
@@ -57,9 +59,9 @@ geführtem Einrichtungsassistenten.
 | Pfad        | Inhalt |
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
-| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0034) |
+| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0036) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
-| `docs/ui/`  | Bildschirmstruktur und Bedienkonzept |
+| `docs/ui/`  | Bildschirm, Tasten und Gestaltung |
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |
 | `service/`  | Machine-Service (Python) — einziger Ort mit LinuxCNC-Bezug |
 | `ui/`       | Web-Frontend (TypeScript) — kennt nur die API |
@@ -119,7 +121,7 @@ Der Service läuft ab Python 3.11. Für jeden Start erzeugt er INI und HAL in ei
 eigenen Laufordner unter `~/.xoriancnc/runtime/sim/run/`. Den Status stellt er unter
 `ws://localhost:8400/ws` sowie die Programmablage unter
 `http://localhost:8400/api/v1/programs` bereit. Der Statusbeobachter zeigt die
-DRO-Positionen an und beendet sich mit einer Fehlermeldung, falls eine
+Istwerte an und beendet sich mit einer Fehlermeldung, falls eine
 empfangene Nachricht den API-Vertrag verletzt:
 
 ```bash
@@ -171,11 +173,14 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 | Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket | grün |
 | Eingebaute Fehler, Teil 1 bis 3 | ob die Tests absichtlich eingebaute Fehler bemerken, jeder Teil ein Drittel der Liste | grün |
 | Oberfläche und Shell-Skripte | Typen, Stil, Tests, Produktions-Build | grün |
+| Oberfläche, eingebaute Fehler, Teil 1 bis 3 | dasselbe wie beim Service für die Tests der Oberfläche | grün |
+| Oberfläche im Browser | „Stopp" in jeder Ansicht, in jedem Zustand, neben jedem Dialog und auf acht Bildschirmgrößen, dazu Verhalten mit Fingern, Maus und Tasten | grün |
 | LinuxCNC, Umgebung und Modelle | alle Tests auf Ubuntu 26.04, Prüfstand sowie Taster- und Kartenmodell am echten LinuxCNC | grün |
 | LinuxCNC, Start und Ausfälle | der Service am echten LinuxCNC: Starts, Freigabekette, Ausfall jedes einzelnen Teils | grün |
 | LinuxCNC, Programme | Startprüfung, Laufkopie, Fortschritt, Programmende, endlose und abgeschossene Vorschauen | grün |
 | LinuxCNC, Werkzeugwechsel und Bahn | Werkzeugwechsel, Vorschau gegen die wirkliche Bahn | grün |
 | LinuxCNC, Bewegung | Status und Startprüfung gegen die wirkliche Achslage, auch nach jedem Abbruch, Totmann, Stopp-Leiter, Referenz, Meilensteine | grün |
+| LinuxCNC im Browser | die wichtigsten Handgriffe an der echten Oberfläche: einschalten, referenzieren, fahren, Programm mit Werkzeugwechsel, Pause, Stopp, ausschalten | grün |
 
 In den LinuxCNC-Aufträgen darf kein Test fehlen oder übersprungen sein. Seit LP-3 ist
 keiner mehr bekannt rot.
@@ -235,8 +240,22 @@ npm run typecheck
 npm run lint
 npm run format:check
 npm run build
+npm run test:faults      # eingebaute Fehler, rund 10 Minuten
 shellcheck ../deploy/*.sh
 ```
+
+Was jsdom nicht kann, prüft Playwright im echten Browser. Es liegt in einem eigenen
+Paket, damit der Maschinenrechner es nicht mitinstalliert:
+
+```bash
+cd ui && npm run build && cd browser-tests
+npm ci && npx playwright install chromium
+npm test                                               # ohne Service
+XORIAN_URL=http://localhost:8400 npm run test:machine  # am laufenden Simulator
+```
+
+`test:machine` bewegt Achsen, setzt einen Nullpunkt und legt ein Werkzeug an. **Nur am
+Simulator ausführen.**
 
 ## Kiosk-Betrieb
 
@@ -257,8 +276,17 @@ Checklisten für Betrieb und Hardware stehen unter
 [`docs/tasks/`](docs/tasks/). Offene Punkte vor dem Maschinenbetrieb bündelt
 [`docs/service/offene-punkte.md`](docs/service/offene-punkte.md).
 
-## Lizenzhinweis
+## Lizenz
 
-XorianCNC steht unter GPL-2.0-or-later. Die LinuxCNC-Anbindung und die
-Laufzeitlizenzen sind in [`LICENSE`](LICENSE) und
-[`docs/lizenzen.md`](docs/lizenzen.md) dokumentiert.
+Copyright (C) 2026 die Mitwirkenden an XorianCNC
+
+XorianCNC ist freie Software: Du darfst sie unter den Bedingungen der GNU
+General Public License weitergeben und verändern, nach deiner Wahl in Version 2
+oder jeder späteren (SPDX: `GPL-2.0-or-later`). Der vollständige Text steht in
+[`LICENSE`](LICENSE). Wer XorianCNC weitergibt, gibt ihn und den Quelltext mit.
+
+XorianCNC wird **ohne jede Gewähr** weitergegeben, auch ohne die implizite
+Gewähr der Marktreife oder der Eignung für einen bestimmten Zweck.
+
+Womit XorianCNC zusammenarbeitet und unter welchen Lizenzen das steht, nennt
+[`docs/lizenzen.md`](docs/lizenzen.md).

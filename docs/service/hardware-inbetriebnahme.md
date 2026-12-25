@@ -65,26 +65,32 @@ Hand am Not-Aus, jede Achse einzeln:
 6. Mit der Anzeige „Pause" und „Bereit" darf sich nichts bewegen. Das über mehrere
    Programme mit Verweilzeit, `M0`, Spindelhochlauf und Einzelsatz beobachten.
 7. An einem Gerät im Netz ein langes Programm starten und dessen Funk ausschalten. Nach 2 s muss
-   „Keine Verbindung zur Maschine" die Seite decken. „Stopp" darauf drücken: Es muss „Stopp
-   nicht zugestellt" erscheinen, und das Programm läuft weiter. „Stopp" in der Bildmitte muss
-   dabei ganz frei bleiben, auch am Telefon. Funk binnen 60 s wieder einschalten: Alle Achsen
-   müssen dann anhalten. Danach dasselbe ohne „Stopp": Ist die Tafel wieder weg, darf die Seite
-   2 s lang nur „Stopp" annehmen.
+   „Keine Verbindung zur Maschine" alles unter der Kopfzeile decken. „Stopp" oben rechts drücken: Es
+   muss „Stopp nicht zugestellt" erscheinen, und das Programm läuft weiter. „Stopp" muss dabei ganz
+   frei bleiben, auch am Telefon. Funk binnen 60 s wieder einschalten: Alle Achsen müssen dann
+   anhalten. Danach dasselbe ohne „Stopp": Ist die Anzeige wieder weg, darf die Seite 2 s lang nur
+   annehmen, was anhält.
 8. **Bremsweg messen**, je Achse und mit steigendem Tempo: aus dem Eilgang einer einzelnen Zeile
    (`G53 G0 …`), aus einem einzelnen Bogen und im Programm „Stopp" drücken. Der Weg ist zwei- bis
    viermal so lang, wie die Beschleunigung im Profil erwarten lässt. Notieren und am Bildschirm
    aushängen. Die Maschine muss danach „Bereit" melden. Schaltet sie sich stattdessen aus,
    bremst sie nicht so, wie LinuxCNC es vorgibt.
-9. Eine Rückfrage schließen, etwa „Achse X nullen", und sofort weiter auf dieselbe Stelle
-   tippen. Eine knappe Sekunde lang darf nur „Stopp" etwas auslösen, kein Knopf darunter.
+9. Eine Rückfrage schließen, etwa zu „X auf 0 setzen", und sofort weiter auf dieselbe Stelle
+   tippen. Eine knappe Sekunde lang darf nur „Stopp" etwas auslösen, kein Knopf darunter. Ebenso nach
+   „Stopp": Wer danebentrifft, darf nichts in Gang setzen.
 10. Am Touchscreen den Daumen auf die freie Fläche legen und die Seite damit ein Stück
     verschieben, ihn liegen lassen und mit der anderen Hand „Stopp" drücken. Das Programm muss
     sofort anhalten. Dasselbe mit „Maschine ausschalten".
 11. „Mit Tasten fahren" ausgeschaltet lassen und alle Pfeil- und Bildtasten drücken, auch während
-    die Liste der Koordinatensysteme oder ein Regler den Fokus hat. Es darf sich nichts bewegen.
+    ein Regler oder ein Textfeld den Fokus hat. Es darf sich nichts bewegen.
     Dann einschalten, die Seite rollen oder einen Regler berühren und dieselben Tasten drücken:
     Auch dann darf sich nichts bewegen. Zuletzt neu einschalten und mit jeder der sechs Tasten
     kurz fahren, Z zuerst weit weg vom Tisch. Die Richtung muss stimmen.
+12. „Dauernd" wählen, mit einem Finger eine Achse fahren und dabei mit der Maus auf „1 mm" klicken. Der
+    Klick darf nichts ändern, und die Achse muss beim Loslassen stehen.
+13. Esc drücken, während ein Programm läuft, auch aus einem Textfeld heraus. Alles muss anhalten.
+14. Referenzfahrt: Die Rückfrage muss genau die Reihenfolge und Richtung nennen, in der die Achsen dann
+    fahren. Vorher prüfen, dass der Weg frei ist.
 
 ## Startprüfung und Programmlauf
 

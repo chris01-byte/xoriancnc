@@ -1,99 +1,109 @@
-# Bildschirmstruktur XorianCNC (Stufe 1, Fräsen)
+# Bildschirm
 
-Bedienparadigma: Hybrid — Touch und Maus/Tastatur gleichwertig (ADR-0004).
+So ist die Oberfläche aufgebaut, und so verhält sie sich. Warum, steht in
+[ADR-0035](../adr/ADR-0035-fester-rahmen-ein-stopp-tastenreihen.md). Das Aussehen regelt
+[`gestaltung.md`](gestaltung.md), die Tasten nennt [`tastenkuerzel.md`](tastenkuerzel.md).
 
-## Dauerhaft sichtbarer Rahmen
+Touch, Maus und Tastatur sind gleichwertig (ADR-0004). Nichts geht nur mit dem Mauszeiger darüber.
 
-- **Statusleiste (oben):** Tätigkeit (was die Maschine gerade tut, siehe
-  `docs/service/zustandsmaschine.md`), Maschinenzustand (Not-Aus/Aus/Ein), Modus
-  (Manuell/Auto/MDI), aktives WCS, aktuelles Werkzeug, referenzierte Achsen, Spindel, Overrides
-  (Vorschub/Eilgang/Spindel) als Slider mit Wert. Reicht der Platz nicht, wird ein Text hinten
-  abgeschnitten. Deshalb steht das Wichtige vorn, etwa „veraltet" vor der Drehzahl. Die Höhe der
-  Leiste hängt nie vom Inhalt ab.
-- **Meldungen:** Liste mit Zeit und Herkunft, die neueste oben. Sie sagt, was war. Worauf die
-  Maschine wartet, zeigt ein Dialog, solange der Status es nennt.
-- **DRO:** X/Y/Z, umschaltbar Absolut / Relativ / Restweg.
-- **Navigationsleiste:** sechs Hauptansichten (Reihenfolge = typischer
-  Arbeitsablauf von links nach rechts).
-- Not-Aus-Zustand wird nur gespiegelt, nie aus der UI ausgelöst.
+## Der feste Rahmen
 
-Nach „Stopp" auf einer Tafel, in einem Dialog oder im Hinweis folgt die **Tafel „Stopp gedrückt"**
-mit dem, was die Maschine tut. „Zurück zur Bedienung" unten rechts schließt sie. Auf jeder Tafel
-liegt „Stopp" genau in der Mitte des Bildschirms. Bis 3 s lang niemand gedrückt hat, hält auf
-dieser Tafel jeder Druck an, der keinem anderen Knopf gilt.
+Die Seite selbst rollt nie. Was hier steht, steht in jeder Ansicht an derselben Stelle.
 
-Drei Anzeigen erscheinen nur, wenn etwas nicht stimmt (ADR-0034):
+| Bereich | Inhalt |
+|---|---|
+| oben links | **Zustandsfeld:** was die Maschine tut, mit Farbe, Zeichen und Wort. Die zweite Zeile sagt, was zu tun ist |
+| oben Mitte | geladenes Programm mit Stand, Satz, Restzeit und Fortschritt, darunter die **Meldungszeile** |
+| oben rechts | **„Stopp"** |
+| links | **Istwerte** mit Restweg und Referenz, darunter Werkzeug (T), Vorschub (F), Spindel (S) und Eilgang (G0) mit ihren Overrides, darunter die aktiven G-Funktionen |
+| Mitte | die gewählte Ansicht |
+| rechts | senkrechte Tastenreihe: was sich in dieser Ansicht tun lässt |
+| unten | waagerechte Tastenreihe: die sechs Ansichten, dazu Uhr und Umschalter hell/dunkel |
 
-- **Tafel „Keine Verbindung zur Maschine":** deckt die ganze Seite, sobald die Werte 2 s alt
-  sind. Darauf steht kein einziger alter Wert, nur „Stopp".
-- **„Stopp nicht zugestellt", „nicht bestätigt", „nicht ausgeführt":** oben über allem, auch
-  über der Tafel und der Anmeldung. Weil der Hinweis „Stopp" auf der Seite verdecken kann, hat er
-  selbst einen, immer oben rechts. Er endet über der Bildmitte, damit „Stopp" auf der Tafel frei
-  bleibt. „Gelesen" geht erst, wenn 3 s lang niemand gedrückt hat.
-- **„Nicht lesbar":** am unteren Rand, nennt die fehlenden Angaben. An ihrer Stelle steht „—".
+**„Stopp"** hält alles an: Programm, MDI, Joggen, Referenzfahrt. Es gibt genau eines, es ist nie gesperrt,
+und nichts verdeckt es. Es wirkt beim Drücken, nicht erst beim Loslassen. Bis die Maschine es ausgeführt
+hat, steht „Hält an" darauf. „Stopp" ist kein Not-Aus: Es braucht Software, Netz und LinuxCNC. Den Not-Aus
+zeigt die Oberfläche nur an, auslösen kann sie ihn nicht. Eine Ausnahme gibt es: Solange beim Hochladen die
+Dateiauswahl des Betriebssystems offen ist, erreicht kein Druck die Seite, auch keiner auf „Stopp".
 
-## Hauptansichten
+**Die Meldungszeile** zeigt ein abgelehntes Kommando, sonst die neueste ungelesene Störung oder Warnung,
+sonst die neueste Meldung. Ein Druck öffnet die ganze Liste und macht damit alles gelesen. Eine Meldung
+sagt, was war. Worauf die Maschine wartet, sagt das Zustandsfeld.
 
-1. **Einrichten** — Jogging (Schrittweiten 0,01/0,1/1 mm + kontinuierlich,
-   mit Tasten nur nach dem Einschalten), Referenzfahrt, Nullpunkte setzen pro
-   Achse und WCS (G54–G59), Antast-Dialoge (Kante, Ecke, Bohrung).
-2. **Ausführen** — große 3D-Bahnvorschau (Three.js, Geometrie vom Service,
-   ADR-0006) mit gefahrenem/aktivem/verbleibendem Weg, Fortschritt,
-   aktueller Zeile, Restzeitschätzung, Start/Pause/Stopp, Einzelsatz. „Start"
-   öffnet den Startdialog mit dem Ergebnis der Startprüfung (ADR-0026).
-   Probelauf mit festgehaltener Z-Achse ab LP-12.
-3. **Werkzeuge** — Werkzeugtabelle (Nummer, Typ, Länge, Radius, Kommentar,
-   Magazinplatz für späteren ATC), geführte Längenvermessung nur bei einem
-   im aktiven Profil konfigurierten festen Messtaster; der Touch-off-Weg
-   bleibt alternativ verfügbar.
-4. **Programm** — G-Code-Ansicht mit Syntaxhervorhebung, einfache
-   Bearbeitung, MDI-Zeile mit Historie, Dateiverwaltung (lokal + USB).
-   Bearbeitet wird immer das Original, geladen bleibt die Laufkopie.
-5. **Diagnose** — HAL-Signale live (Endschalter, Taster, Spindelstatus inkl.
-   Modbus-Daten), Fehlerlog, Verbindungsstatus Service↔LinuxCNC↔Mesa.
-6. **Konfiguration** — geführter Einrichtungsassistent + Expertenmodus
-   (ADR-0007); im Alltag hinter einer Bestätigung, um versehentliche
-   Änderungen zu vermeiden.
+## Was über der Seite liegt
 
-## Bediener-Workflow (Leitfaden fürs UI-Design)
+Alles beginnt unter der Kopfzeile. Zustand und „Stopp" bleiben also immer zu sehen.
 
-Einschalten → Referenzieren → Einrichten (Nullpunkte) → Werkzeuge prüfen →
-Programm laden → Vorschau kontrollieren → Ausführen. Erstinbetriebnahme
-einer Maschine: Konfiguration (Assistent) vor allem anderen.
+- **Dialoge** liegen neben den Istwerten. Solange einer offen ist, lässt sich nur der oberste bedienen.
+- **„Keine Verbindung zur Maschine"** erscheint, sobald die Werte 2 s alt sind, und deckt alles zu. Kein
+  alter Wert ist mehr zu lesen (ADR-0034). Schon ab einer halben Sekunde sind die Werte blass.
+- **„Stopp nicht zugestellt", „nicht bestätigt", „nicht ausgeführt"** liegt über allem anderen, auch über
+  der Anmeldung. „Gelesen" geht erst, wenn 3 s lang niemand gedrückt hat.
 
-## Designregeln (aus ADR-0004)
+In der Ansicht selbst, über ihrem Inhalt, stehen „Steuerung ausgefallen" mit Ursache und Neustart und
+„Nicht lesbar" mit den Angaben, die gerade fehlen. An deren Stelle steht „—".
 
-- Bedienelemente ≥ ~12 mm / 48 px, keine Hover-only-Funktionen.
-- Jede Aktion zusätzlich per Tastenkürzel (zentral dokumentiert).
-- Sicherheitsrelevante Aktionen (Start, Referenzfahrt, Assistent-Testläufe)
-  mit expliziter Bestätigung. Den Start bestätigt keine Taste, die noch von
-  vorher gedrückt ist.
-- Was Spindel und Achsen in Gang setzt, während eine Hand in der Maschine sein
-  kann, ist eine Sekunde zu halten: `HoldButton`, freigegeben von `useReadable`.
-  Bisher ist das nur der Werkzeugwechsel (ADR-0027).
-- Folgt auf einen Dialog gleich ein ähnlicher, liegen die Knöpfe an derselben
-  Stelle, wie lang der Text auch ist.
-- Große Listen und Bahnen dürfen die Seite nie anhalten, sonst hängt auch
-  „Stopp": Gezeichnet wird nur, was sichtbar ist oder sich geändert hat.
-- Über „Stopp" steht nichts, was erscheint, verschwindet oder seine Größe ändert. Der Knopf
-  liegt während eines Laufs immer an derselben Stelle.
-- Was anhält, wirkt beim Drücken, nicht beim Loslassen, und ist nie gesperrt: `StopButton` statt
-  `TouchButton`. „Pause" ist nur gesperrt, wenn es nichts anzuhalten gibt.
-- Jeder Dialog steckt in `Dialog`, jede Tafel in `StopPanel`. Verschwinden sie, nimmt die Seite nur
-  an, was anhält, bis dort 0,7 s lang niemand gedrückt hat, und 2 s lang, wenn sie von selbst
-  verschwanden. Sonst träfe der nächste Druck, was darunter lag. Wer etwas Eigenes über die Seite
-  legt, ruft `useCover` selbst auf.
-- Was von selbst verschwindet, bekommt `closesItself`. Dann bleibt „Stopp" daraus 2 s lang stehen,
-  sichtbar und an derselben Stelle (ADR-0034).
-- Ein Knopf, der etwas bestätigt oder eine Bewegung freigibt, wartet mit `useSettled`, bis sein
-  Inhalt ebenso lange zu lesen war, auch hier 2 s, wenn er von selbst erschien (`surpriseMs`).
-  Vorgewählt ist er nie.
-- Keine Ansicht ist breiter als der Bildschirm. Sonst vergrößert ein Telefon die ganze Seite, und
-  „Stopp" liegt zum Teil daneben.
-- „Stopp" in einem Dialog, auf einer Tafel oder im Hinweis ruft `stopOnLayer` aus `app.tsx` auf.
-  Dann folgt die Tafel „Stopp gedrückt", und der Knopf verschwindet nicht unter dem Finger.
-- Keine Taste bewegt etwas, außer jemand hat es eigens eingeschaltet (`tastenkuerzel.md`).
-- Werte, die sich ändern, stehen in der Liste für „grau" in `global.css`. Sonst sieht ein alter Wert
-  wie ein neuer aus.
+## Die Ansichten
+
+| Ansicht | Taste | Inhalt |
+|---|---|---|
+| Einrichten | F1 | Tastenkreuz mit Schrittweite und Geschwindigkeit, Nullpunkte je Achse, neun Koordinatensysteme, Referenzfahrt, Antasten (gesperrt bis LP-11) |
+| Ausführen | F2 | Bahnvorschau, der laufende Satz mit seinen Nachbarn, Start, Pause, Fortsetzen, Einzelsatz |
+| Werkzeuge | F3 | Werkzeugtabelle, Anlegen, Ändern, Löschen, Länge messen (gesperrt bis LP-11) |
+| Programm | F4 | Dateien, Text mit Zeilennummern, Bearbeiten, Prüfen, Laden, MDI-Eingabe |
+| Diagnose | F5 | Schalter und Eingänge, Freigabekette, Verbindungen, Umrichter, Protokoll |
+| Konfiguration | F6 | Maschinenprofile mit Assistent und Expertenmodus, hinter einer Rückfrage |
+
+Der übliche Weg: Einschalten → Referenzfahrt → Nullpunkte → Werkzeuge → Programm laden → Vorschau ansehen →
+Start.
+
+- **Referenzfahrt:** Eine Rückfrage nennt, welche Achse zuerst wohin fährt.
+- **Joggen:** Auf jeder Taste steht, was ein Druck bewirkt: ein Schritt, oder „Dauernd", solange jemand
+  hält. Solange eine Achse so fährt, lassen sich Schrittweite und Geschwindigkeit nicht umstellen. Nach jedem
+  Einschalten gilt wieder die kleinste Geschwindigkeit, 10 % der Grenze aus dem Profil.
+- **Start** öffnet den Startdialog mit dem Ergebnis der Startprüfung (ADR-0026).
+- **Bearbeiten** ändert immer das Original, geladen bleibt die Laufkopie. Ein Entwurf übersteht den Wechsel
+  der Ansicht, aber nicht das Neuladen der Seite. Über 20 000 Zeilen oder 1 MiB lässt sich ein Programm nur
+  ansehen und laden: Jede Taste hielte den Browser zu lange an, und mit ihm „Stopp".
+
+## Bildschirmgrößen
+
+Ausgelegt ist der Rahmen für 1280 × 800, benutzbar bis 1024 × 600. Fehlt die Höhe, entfallen zuerst die
+aktiven G-Funktionen. Bis 900 Pixel Breite rückt alles unter der Kopfzeile untereinander und rollt. „Stopp"
+bleibt auch dann oben rechts und ganz zu sehen.
+
+## Regeln für neue Teile
+
+**Stopp und Kopfzeile**
+
+- Ein zweites „Stopp" gibt es nicht, und nichts verdeckt die Kopfzeile. Dialoge baut `Dialog`, er kennt
+  seinen Platz im Rahmen selbst.
+- Was anhält, ist ein `StopButton`: Er wirkt beim Drücken und ist nie gesperrt. Ausnahme ist „Pause", wenn es
+  nichts anzuhalten gibt.
+- Was zur Wahl steht, sind Tasten (`Choice`), nie eine Liste des Browsers. Ist die aufgeklappt, schließt der
+  nächste Druck sie nur, auch einer auf „Stopp".
+- Große Listen und Bahnen dürfen die Seite nie anhalten, sonst hängt auch „Stopp". Gezeichnet wird nur, was zu
+  sehen ist oder sich geändert hat.
+
+**Tasten und Dialoge**
+
+- Was eine Ansicht tun kann, liegt mit `Softkey` auf einem festen der acht Plätze. Oben hält an, unten setzt
+  in Gang. Eine Taste verschwindet nicht, wenn sie gerade nicht geht, sie wird grau.
+- Was Achsen bewegt oder etwas Unwiederbringliches tut, braucht eine Rückfrage, die sagt, was geschieht.
+  Vorgewählt ist darin kein Knopf, und keine gehaltene Taste bestätigt etwas.
+- Bestätigen lässt sich erst, was lange genug zu lesen war: `useSettled` nach 0,7 s, `useReadable` nach 2 s,
+  wenn etwas von selbst erscheint.
+- Setzt ein Druck Spindel oder Achsen in Gang, während eine Hand in der Maschine sein kann, ist er eine
+  Sekunde zu halten: `HoldButton`. Bisher ist das nur der Werkzeugwechsel (ADR-0027).
+- Verschwindet ein Dialog, nimmt die Seite nur an, was anhält, bis dort 0,7 s lang niemand gedrückt hat, und
+  2 s lang, wenn er von selbst verschwand (`closesItself`). Nach „Stopp" ist es genauso.
+- Was fährt, solange jemand hält, endet mit dem Loslassen, gleich was inzwischen aus der Taste wurde. Das
+  Loslassen beobachtet deshalb das Fenster, nicht die Taste.
+
+**Werte**
+
+- Die Oberfläche zeigt, was der Status sagt, und schließt nichts selbst.
 - Ein fehlender Wert sperrt, was von ihm abhängt. Er zählt nie als „nein" oder „null".
-- UI-Texte gemäß Glossar, zentral in `ui/src/i18n/de.ts`.
+- Werte, die sich ändern, stehen in `frame.css` in der Liste für „blass". Sonst sieht ein alter wie ein neuer
+  aus.
+- Texte folgen dem Glossar und stehen in `ui/src/i18n/de.ts`.
