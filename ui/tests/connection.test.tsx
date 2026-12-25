@@ -414,6 +414,14 @@ describe('Mit der Tastatur', () => {
     }
   });
 
+  it('lässt sich selbst bedienen, auch wenn ihn eine Ansicht öffnet, die dann gesperrt ist', () => {
+    service.open();
+    fireEvent.click(button(de.setup.home));
+    const dialog = screen.getByRole('dialog', { name: de.homing.title });
+    expect(document.querySelector('.frame__body')).toHaveAttribute('inert');
+    expect(dialog.closest('[inert]')).toBeNull();
+  });
+
   it('SAFETY: von zwei Dialogen lässt sich nur der obere bedienen', () => {
     // „Konfiguration öffnen“ stand offen, als das Programm M6 erreichte.
     service.open();

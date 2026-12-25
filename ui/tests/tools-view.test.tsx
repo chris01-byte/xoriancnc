@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StatusData, ToolEntry, ToolTable } from '../src/api/protocol';
@@ -90,6 +90,16 @@ describe('Werkzeugtabelle', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(service.updates()).toEqual([[drill, { ...mill, diameter_mm: 8.25 }]]);
     expect(screen.getByText('8,25')).toBeInTheDocument();
+  });
+
+  it('fragt ohne Verbindung nicht nach der Tabelle und meldet deshalb auch keinen Fehler', async () => {
+    const { sendCommand } = toolService();
+    const { rerender } = render(<View isOnline={false} sendCommand={sendCommand} />);
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(sendCommand).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    rerender(<View sendCommand={sendCommand} />);
+    await loaded();
   });
 
   it('lässt sich auch durch einen Druck auf die Zeile wählen', async () => {

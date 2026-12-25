@@ -115,6 +115,27 @@ describe('gehaltener Jog', () => {
     expect(calls).toEqual([start, stop]);
   });
 
+  it('SAFETY: fährt nur mit der linken Maustaste', () => {
+    // Die rechte öffnet ein Menü, und das verschluckt das Loslassen.
+    const sendCommand = vi.fn<CommandSender>().mockImplementation(accept);
+    render(<Harness sendCommand={sendCommand} />);
+    for (const button of [1, 2]) {
+      fireEvent.pointerDown(screen.getByRole('button'), { button, pointerId: 1 });
+    }
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('SAFETY: Ein zweiter Finger startet nichts neu, und jeder von beiden hält an', async () => {
+    const { calls } = press(accept);
+    const button = screen.getByRole('button');
+
+    fireEvent.pointerDown(button, { button: 0, pointerId: 2 });
+    expect(calls).toEqual([start]);
+    fireEvent.pointerUp(button, { pointerId: 1 });
+    await wait(1000);
+    expect(calls).toEqual([start, stop]);
+  });
+
   it('fährt beim langen Drücken auf dem Touchscreen weiter, ohne dass ein Menü aufgeht', () => {
     const { calls } = press(accept);
 

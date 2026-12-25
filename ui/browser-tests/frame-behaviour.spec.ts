@@ -314,6 +314,63 @@ test.describe('SAFETY: Loslassen hält an, was inzwischen auch geschah', () => {
   }
 });
 
+/** Was `audit/2026-12-23/skripte/browser/fallen.js` an der ersten Oberfläche ausgelöst hat. */
+test.describe('SAFETY: Fallen aus dem Prüfbericht', () => {
+  /** Halte eine Taste so lange, dass sie sich wiederholt. */
+  async function hold(page: Page, key: string, milliseconds: number) {
+    for (let held = 0; held < milliseconds; held += 33) {
+      await page.keyboard.down(key);
+      await page.waitForTimeout(33);
+    }
+    await page.keyboard.up(key);
+  }
+
+  test('Enter auf „Start“ gehalten startet nichts', async ({ page }) => {
+    const service = await FakeService.open(page, {
+      ...running,
+      activity: 'idle',
+      mode: 'manual',
+      program: { ...running.program, state: 'loaded' },
+    });
+    await openView(page, 'Ausführen');
+    await button(page, 'Start').focus();
+    await hold(page, 'Enter', 1500);
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(button(page, 'Programm starten')).toBeEnabled();
+    await hold(page, 'Enter', 500);
+    expect(actions(service).filter((action) => action !== 'program.check')).toEqual([]);
+  });
+
+  test('Bild ab fährt nichts, während ein Dialog offen ist', async ({ page }) => {
+    const service = await FakeService.open(page);
+    await page.getByRole('button', { name: /Mit Tasten fahren/ }).click();
+    await button(page, 'Z auf 0 setzen').click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await hold(page, 'PageDown', 700);
+    expect(actions(service)).toEqual([]);
+  });
+
+  test('Enter bestätigt keinen Werkzeugwechsel, der von selbst erscheint', async ({ page }) => {
+    const service = await FakeService.open(page, running);
+    await openView(page, 'Diagnose');
+    await expect(button(page, 'Diagnose')).toBeFocused();
+    service.show(toolChangeStatus);
+    await expect(page.getByRole('dialog', { name: 'Werkzeugwechsel' })).toBeVisible();
+    await hold(page, 'Enter', 2500);
+    await hold(page, 'Space', 1500);
+    expect(actions(service)).toEqual([]);
+  });
+
+  test('Der Werkzeugwechsel bleibt stehen, auch wenn Meldungen folgen', async ({ page }) => {
+    const service = await FakeService.open(page, toolChangeStatus);
+    const dialog = page.getByRole('dialog', { name: 'Werkzeugwechsel' });
+    await expect(dialog).toBeVisible();
+    for (let number = 0; number < 30; number += 1) service.report(`Meldung ${number}`, 'error');
+    await expect(page.locator('.message-line')).toContainText('Meldung 29');
+    await expect(dialog).toBeVisible();
+  });
+});
+
 test('F1 bis F6 wechseln die Ansicht, aber nicht hinter einem Dialog', async ({ page }) => {
   await FakeService.open(page);
   await page.evaluate(() => Object.assign(window, { stillHere: true }));
