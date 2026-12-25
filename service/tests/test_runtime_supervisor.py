@@ -416,6 +416,33 @@ def test_messages_arrive_even_while_the_status_is_unreadable(run, monkeypatch) -
     run(scenario)
 
 
+def test_what_a_session_says_while_it_ends_is_never_lost(run, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Nach dem Profilwechsel fragt niemand die alte Sitzung noch einmal."""
+    last_words: dict[SimulatorRuntime, dict[str, object]] = {}
+    stop, drain = SimulatorRuntime.stop, SimulatorRuntime.drain_events
+
+    def stop_and_speak(runtime: SimulatorRuntime) -> None:
+        stop(runtime)
+        last_words[runtime] = process_event("linuxcnc_message", "das Letzte")
+
+    def with_last_words(runtime: SimulatorRuntime) -> list[dict[str, object]]:
+        said = last_words.pop(runtime, None)
+        return [*drain(runtime), *([] if said is None else [said])]
+
+    monkeypatch.setattr(SimulatorRuntime, "stop", stop_and_speak)
+    monkeypatch.setattr(SimulatorRuntime, "drain_events", with_last_words)
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert plant.manager.activate("neu").status == "accepted"
+        await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
+        plant.supervisor.drain_events()
+        assert "das Letzte" in str(plant.events)
+
+    run(scenario)
+
+
 def test_a_switched_on_machine_never_loses_its_control(
     run,  # type: ignore[no-untyped-def]
     monkeypatch: pytest.MonkeyPatch,

@@ -158,20 +158,26 @@ test.describe('SAFETY: Der Streifen unter „Stopp“', () => {
         let presses = 0;
         for (const view of ['Einrichten', 'Programm'] as const) {
           await openView(page, view);
-          if (view === 'Programm') await page.getByLabel('MDI-Zeile').fill('G91 G0 X10');
+          if (view === 'Programm') {
+            // Erst wenn der Text da ist, stehen alle Tasten fest.
+            await expect(page.locator('.code').getByText('T1')).toBeVisible();
+            await page.getByLabel('MDI-Zeile').fill('G91 G0 X10');
+          }
           const keys = page.locator('.frame__body button:enabled:not(.stop-button)');
           const below = await keys.evaluateAll(
-            (all, [left, right]) =>
-              all.flatMap((key, index) => {
+            (all, [left, right]) => {
+              const found = all.filter((key) => {
                 const box = key.getBoundingClientRect();
-                const isInView = key.closest('.views') === null;
-                return isInView && box.left < right! && box.right > left! ? [index] : [];
-              }),
+                return key.closest('.views') === null && box.left < right! && box.right > left!;
+              });
+              found.forEach((key, index) => key.setAttribute('data-below-stop', String(index)));
+              return found.length;
+            },
             [x + 10, x + width - 10],
           );
-          expect(below.length).toBeGreaterThan(2);
-          for (const index of below) {
-            const at = await keys.nth(index).evaluate(
+          expect(below).toBeGreaterThan(2);
+          for (let index = 0; index < below; index += 1) {
+            const at = await page.locator(`[data-below-stop="${index}"]`).evaluate(
               (key, [left, right]) => {
                 const body = key.closest('.frame__body')!;
                 body.scrollBy(
