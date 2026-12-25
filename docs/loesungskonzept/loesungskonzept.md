@@ -1046,7 +1046,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
 | LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-93, Teile von B-11 und B-29 |
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42, B-94 bis B-103 |
-| LP-6 Werkzeugwechsel | klein | B-15, B-16 |
+| LP-6 Werkzeugwechsel | klein | B-15, B-16, B-104 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65 |
 | LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-64 |
 | LP-9 Profil 2 und Mesa-Generator | **groß** | B-08, B-21, B-26, B-46, B-52, B-54 |
@@ -1270,6 +1270,23 @@ Hinweise aus LP-5 für die nächsten Pakete:
   schwere steht dann noch lange nicht (B-94). Das Profil braucht dafür einen eigenen Wert,
   abgewogen gegen den Weg, den sie ohne Aufsicht noch fährt.
 
+Hinweise aus LP-6 für die nächsten Pakete:
+
+- **`HoldButton`** ist für alles, was Spindel oder Achsen in Gang setzt, während eine Hand in der
+  Maschine sein kann. Ein Klick oder eine Taste ersetzt das Halten nicht.
+- **Ein Prüfskript kann einen Wechsel nicht mehr mit einem Klick bestätigen.** Es muss den Knopf
+  eine Sekunde halten, siehe `ui/tests/pointer.ts`.
+- LP-9: Ein Profil gilt nur, wenn die Null der Z-Achse oben liegt. Der Assistent (LP-13) muss die
+  Grenzen gleich so eintragen.
+- LP-10: Welches Werkzeug steckt, vergisst LinuxCNC bei jedem Neustart. Die Startprüfung sagt es
+  nur, wenn die Längenkorrektur gilt. Das Werkzeug gehört wie der Nullpunkt zu den Daten der
+  Maschine und nach einem Neustart bestätigt.
+- LP-11: Nach dem Bestätigen eines Wechsels wäre der Augenblick, die Länge zu messen. Gemessen wird
+  immer für das Werkzeug, mit dem LinuxCNC rechnet. Nach einem abgebrochenen Wechsel ist das
+  vielleicht nicht das, das steckt (B-104).
+- LP-12: Im Probelauf wartet das Programm bei jedem `M6` genauso. Zu entscheiden ist, ob der
+  Bediener dort wirklich wechselt. Die Fahrt nach oben ist dann nur gedacht, Z steht schon oben.
+
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
 keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
 0,0001 mm Luft. Der Socket überträgt ganze Pakete
@@ -1283,7 +1300,9 @@ verspätete Erneuerung nie eine Bewegung beginnt. Programme und Werkzeugtabelle 
 sich auch ausgeschaltet laden. Die Referenz verwirft zusätzlich der Maschinenprozess,
 weil `VOLATILE_HOME` nicht jeden Fall abdeckt. Das Alter der Werte prüft auch der Service: Jedes
 Kommando nennt, von wann die Anzeige davor war. Gedrückte Jog-Knöpfe und Kommandos aus einem
-langsamen Netz verfallen damit, ohne dass jemand der Oberfläche vertrauen muss.
+langsamen Netz verfallen damit, ohne dass jemand der Oberfläche vertrauen muss. Im
+Werkzeugwechsel ist kein Knopf vorgewählt, auch „Programm stoppen“ nicht: Eine Leertaste zum
+Rollen brach sonst das Programm ab.
 
 ### 7.2 Die Pakete
 
@@ -1565,7 +1584,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-12 | S1 | Scheitert ein Jog-Kommando, stoppt nichts mehr | B, C | LP-3 | P02, P03 | behoben |
 | B-13 | S1 | Ausschalten bleibt aus oder kommt zu spät | C | LP-2 (vorgezogen) | P02 | behoben |
 | B-14 | S1 | Fahrendes Programm erscheint als pausiert oder als bereit | D | LP-3 | P04 | behoben |
-| B-15 | S1 | Werkzeugwechsel wird nie erkannt | G | LP-6 | P05 | behoben, Dialog mit LP-6 |
+| B-15 | S1 | Werkzeugwechsel wird nie erkannt | G | LP-3, LP-6 | P05 | behoben |
 | B-16 | S1 | Enter setzt das Programm fort, auch auf „Programm stoppen“ | G, L | LP-6 | – | behoben (vorgezogen) |
 | B-17 | S1 | Stopp-Knopf nur in einer Ansicht und dort nicht sichtbar | L | LP-7 | Bild | Entwurf |
 | B-18 | S1 | Kennzeichnung „PROBELAUF“ verschwindet sofort | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
@@ -1644,7 +1663,6 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-91 | S2 | LinuxCNC rundet jede Ecke, so weit es will, und die Vorschau zeigt sie scharf | E | LP-4 | `test_checked_path.py` | behoben |
 | B-92 | S2 | LinuxCNC lässt einen vollen Kreis nach einem Halbkreis je nach Rundung aus | E | LP-4 | `test_checked_path.py`, `test_arcs.py` | behoben (Start gesperrt) |
 | B-93 | **S1** | Mit `G41` oder `G42` lässt LinuxCNC volle Kreise aus, eine Helix wird zum Stich | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
-
 | B-94 | S2 | „Stopp“ schaltet eine Maschine, die lange bremst, mitten im Bremsen aus | B | LP-5 | `test_heavy_machine.py` | behoben |
 | B-95 | S2 | „Werkzeug anlegen“ ersetzt nach einem Verbindungsabriss die ganze Werkzeugtabelle | L | LP-5 | `tools-view.test.tsx` | behoben, im Service mit LP-10 |
 | B-96 | **S1** | Ein Doppelklick bestätigt auch den nächsten Werkzeugwechsel, ungelesen | L | LP-5 | `press-guard.test.tsx` | behoben |
@@ -1655,8 +1673,9 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-101 | S2 | Mit zwei Fingern vergrößert liegt „Stopp“ außerhalb des Bildschirms | L | LP-5 | `safety-styles.test.ts` | behoben |
 | B-102 | S3 | Ein Doppeltipp bestätigt Rückfragen ungelesen | L | LP-5 | `press-guard.test.tsx` | behoben |
 | B-103 | S3 | „Stopp“ mit der Leertaste wirkt erst beim Loslassen | L | LP-5 | `stop-button.test.tsx` | behoben |
+| B-104 | S2 | Nach einem abgebrochenen Werkzeugwechsel fährt das nächste Programm mit dem falschen Werkzeug, und niemand fragt | G | LP-6 | `test_tool_change.py` | behoben |
 
-B-66 bis B-103 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3, LP-4 und LP-5 auf, B-67 bis
+B-66 bis B-104 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-6 auf, B-67 bis
 B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme. Der Quelltext auf `main` hat dieselben Fehler, nur B-94 kam erst mit der Stopp-Leiter
 aus LP-3.
@@ -1747,6 +1766,9 @@ aus LP-3.
 - **B-100:** Der erste Druck auf „Pfeil ab" wählte ein anderes Koordinatensystem, die Liste verlor
   den Fokus, der zweite fuhr Y. Das Fahren mit Tasten muss jetzt jemand einschalten, und es endet,
   sobald er etwas anderes berührt oder rollt.
+- **B-104:** LinuxCNC fragt nie nach dem Werkzeug, das es schon in der Spindel glaubt. Hatte der
+  Bediener T2 eingesetzt und stoppte erst dann, rechnete es weiter mit T1. Begann das nächste
+  Programm mit T1, fuhr T2 ohne Rückfrage mit dessen Länge.
 
 ---
 

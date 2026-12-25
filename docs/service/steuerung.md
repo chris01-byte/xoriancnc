@@ -166,6 +166,7 @@ und wartet. X und Y bleiben stehen. Der Dialog nennt das Werkzeug.
 
 | Lage | Was geschieht |
 |---|---|
+| Das Werkzeug steht noch im Werkstück | Z fährt senkrecht heraus, die Spindel läuft dabei aus. Aus einem Hinterschnitt muss das Programm vor `M6` selbst herausfahren |
 | Das verlangte Werkzeug steckt schon | Z fährt trotzdem nach oben, gefragt wird nicht |
 | `T0 M6` | Die Spindel soll leer werden. Gefragt wird auch, wenn sie es schon ist |
 | Nach dem Wechsel | Z bleibt oben, bis das Programm es bewegt. Dessen Länge gilt erst mit `G43` |

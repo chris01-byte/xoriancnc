@@ -83,6 +83,8 @@ genannt oder gewechselt hat.
 - Ein Profil, bei dem Z nach oben positiv zählt und unten bei 0 beginnt, wird abgelehnt. Es genügt,
   beide Grenzen zu verschieben, etwa von 0…120 auf −120…0.
 - Ein Programm, das nach `M6` ohne neue Z-Angabe weiterfährt, fährt oben. Die Vorschau zeigt das.
+- Steht ein T-Nutenfräser beim Wechsel noch im Hinterschnitt, reißt ihn die Fahrt nach oben hinein.
+  Bisher blieb er stehen. Jedes übliche CAM fährt vor `M6` heraus.
 - Wer nur Tastatur und keine Maus hat, kann einen Wechsel nicht bestätigen, nur stoppen.
 - Werkzeugwechsel zählen weiter nicht zur Restzeit. Der Startdialog nennt ihre Zahl.
 - Der pneumatische Wechsler (später) benutzt dieselben Pins. Dann bestätigt ein Ablauf im

@@ -1,0 +1,93 @@
+# Abnahme F1: am Simulator sicher bedienbar
+
+Stand 25.12.2026, nach LP-6.
+
+**Alle Voraussetzungen aus Abschnitt 8 des [Lösungskonzepts](loesungskonzept.md) sind erfüllt. Es
+fehlt der Durchgang des Betreibers.** Erst wenn er alle Punkte unten abgehakt hat, gilt F1.
+
+F1 erlaubt, die Steuerung am Simulator zu benutzen. Eine Karte, Motoren oder ein Werkzeug gehören
+nicht dazu, das ist F2 und F3.
+
+## Was schon belegt ist
+
+| Voraussetzung | Beleg |
+|---|---|
+| LP-1 bis LP-6 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
+| Alle Integrationstests grün | CI am Pull Request, 306 Tests am echten LinuxCNC 2.9.4 |
+| Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, zuletzt für LP-6 mit einem ganzen Durchgang im Browser |
+
+## Vorbereitung
+
+1. Service starten, wie im [README](../../README.md#schnellstart-am-simulator) beschrieben, und
+   <http://localhost:8400> öffnen.
+2. Unter **Programm** diese beiden Dateien hochladen: `profiles/beispiele/nut.ngc` und
+   `profiles/beispiele/drei-werkzeuge.ngc`.
+
+## Durchgang
+
+Bei jedem Punkt zählt: Die Anzeige sagt, was die Maschine tut, und nichts bewegt sich ungefragt.
+Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll speichern.
+
+**Einschalten und verfahren** (Ansicht „Einrichten")
+
+- [ ] „Maschine einschalten" drücken. Es steht „Ein" da, noch ist keine Achse referenziert.
+- [ ] Vor der Referenzfahrt sind Programmstart und MDI gesperrt.
+- [ ] „Alle Achsen referenzieren" drücken. Danach steht „Bereit" da und X, Y, Z sind referenziert.
+- [ ] Einen Jog-Knopf halten: Die Achse fährt. Loslassen: Sie steht sofort.
+- [ ] Einen Schritt von 1 mm fahren. Die Position ändert sich um genau 1 mm.
+- [ ] X auf etwa 30 und Y auf etwa 30 fahren, dann die X-Achse nullen. „Relativ" zeigt X 0.
+
+**Erstes Programm** (Ansicht „Ausführen")
+
+- [ ] `nut.ngc` laden und „Start" drücken. Der Startdialog nennt Fahrbereich, Nullpunkt und Dauer.
+- [ ] „Programm starten" drücken. Zeile, Fortschritt und Bahn laufen mit bis „Fertig".
+- [ ] Noch einmal starten. „Pause" hält an, „Fortsetzen" fährt weiter.
+- [ ] Noch einmal starten und „Stopp" drücken. Alles steht, danach steht „Bereit" da.
+
+**Zweites Programm mit Werkzeugwechseln**
+
+- [ ] `drei-werkzeuge.ngc` laden und „Start" drücken. Der Start ist gesperrt, weil T1 bis T3 fehlen.
+- [ ] Unter **Werkzeuge** T1, T2 und T3 mit den Längen 20, 30 und 40 mm anlegen und neu prüfen. Der
+      Dialog nennt jetzt vier Werkzeugwechsel. Starten.
+- [ ] Vor jedem Wechsel geht die Spindel aus und Z fährt nach oben. Erst dann erscheint der Dialog.
+- [ ] Er sagt zuerst „Die Spindel dreht noch", später „Die Spindel steht".
+- [ ] „T1 ist eingesetzt" nur antippen: Nichts geschieht. Eine Sekunde halten: Es geht weiter.
+- [ ] Beim zweiten Wechsel „Programm stoppen" drücken. Eine Warnung sagt, dass LinuxCNC weiter mit
+      T1 rechnet. Der nächste Start fragt, ob T1 noch steckt.
+- [ ] Bestätigen, starten und das Programm mit allen vier Wechseln zu Ende fahren.
+
+**Stopp in jeder Lage.** Jedes Mal: Alles steht, danach „Bereit", und nichts fährt von selbst weiter.
+
+- [ ] in einem gehaltenen Jog, mit der anderen Hand oder einem zweiten Gerät
+- [ ] in der Referenzfahrt (danach ist die Achse nicht referenziert)
+- [ ] in einer MDI-Zeile, etwa `G1 X200 F500`
+- [ ] im Programm, in der Pause und im Einzelsatz
+- [ ] während Z vor einem Wechsel nach oben fährt
+- [ ] „Maschine ausschalten" im laufenden Programm: Danach ist eine neue Referenzfahrt nötig
+
+**Wenn etwas ausfällt**
+
+- [ ] Im Programm die Netzverbindung des Bediengeräts trennen oder die Seite schließen: Das Programm
+      läuft weiter, und nach dem Wiederverbinden stimmt die Anzeige.
+- [ ] Im gehaltenen Jog dasselbe: Die Achse steht nach spätestens einer halben Sekunde.
+- [ ] Den Service im laufenden Programm mit `Strg+C` beenden: Beim nächsten Start ist die Maschine
+      aus und unreferenziert, die Nullpunkte sind noch da.
+
+## Was dabei auffallen wird und bekannt ist
+
+| Beobachtung | Kommt mit |
+|---|---|
+| „Stopp" steht nicht in jeder Ansicht im Bild, man muss rollen oder die Ansicht wechseln | LP-7 (B-17) |
+| Die Referenzfahrt beginnt ohne Rückfrage | LP-7 (B-43) |
+| Jede Webseite im selben Browser könnte Kommandos schicken. Am Simulator ohne Folgen | LP-8 (B-19) |
+| Nach einem Neustart weiß LinuxCNC nicht, welches Werkzeug steckt | LP-10 |
+| Antasten und Längenvermessung sind gesperrt | LP-11 |
+| Der Probelauf ist gesperrt | LP-12 |
+
+## Ergebnis
+
+| | |
+|---|---|
+| Abgenommen am | |
+| Fassung (Commit) | |
+| Offene Punkte | |
