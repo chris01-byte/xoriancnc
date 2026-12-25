@@ -10,6 +10,7 @@ import signal
 import sys
 import time
 from collections.abc import Callable, Coroutine, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -262,6 +263,8 @@ class RuntimeSupervisor:
         self._activation: dict[str, object] | None = None
         self._observed: dict[str, str] = {}
         self._faults = FaultLog(_LOGGER)
+        self._left_over: list[dict[str, object]] = []
+        """Ereignisse einer beendeten Sitzung."""
         self._closing = False
 
     # ---- Vorgänge im Hintergrund -------------------------------------------------------------
@@ -343,7 +346,7 @@ class RuntimeSupervisor:
         if self._closing:
             return False
         try:
-            await asyncio.to_thread(session.runtime.start)
+            await _in_own_thread(session.runtime.start)
         except SimulatorRuntimeError:
             return False
         return True
@@ -351,7 +354,9 @@ class RuntimeSupervisor:
     async def _take_down(self, session: _RuntimeSession) -> None:
         """Beende die Steuerung der Sitzung. Danach ist von ihr nichts mehr übrig."""
         # SAFETY: The machine process stops all motion and switches off before LinuxCNC ends.
-        await asyncio.to_thread(session.runtime.stop)
+        await _in_own_thread(session.runtime.stop)
+        # Ihre letzten Ereignisse holt sonst niemand mehr ab.
+        self._left_over += session.commands.last_events()
 
     async def _replace(self, previous: _RuntimeSession, session: _RuntimeSession) -> bool:
         await self._take_down(previous)
@@ -464,7 +469,8 @@ class RuntimeSupervisor:
 
     def drain_events(self) -> list[dict[str, object]]:
         """Liefere alle neuen Ereignisse der aktiven Sitzung."""
-        events = self._session.commands.drain_events()
+        left_over, self._left_over = self._left_over, []
+        events = [*left_over, *self._session.commands.drain_events()]
         try:
             self._log_changes()
         except Exception as error:
@@ -506,6 +512,19 @@ class RuntimeSupervisor:
         if profile.runtime_name == initial_name:
             return configured
         return configured.parent / profile.runtime_name
+
+
+async def _in_own_thread(work: Callable[[], None]) -> None:
+    """Führe ``work`` aus, ohne die Ereignisschleife aufzuhalten.
+
+    SAFETY: Never in the threads of ``asyncio.to_thread``. They may all be waiting for a hanging
+    disk, and the machine would go on moving after the end of the service.
+    """
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="control")
+    try:
+        await asyncio.get_running_loop().run_in_executor(executor, work)
+    finally:
+        executor.shutdown(wait=False)
 
 
 _ACTIVATION_LOG: Mapping[str, tuple[Severity, str]] = {

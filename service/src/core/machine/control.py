@@ -163,10 +163,10 @@ class Control:
 
     @property
     def measured_at(self) -> float | None:
-        """Nenne die Zeit, zu der ``status`` ankam, ``None`` ohne gültigen Status.
+        """Nenne die Zeit, zu der ``status`` gemessen wurde, ``None`` ohne gültigen Status.
 
         SAFETY: If this thread hangs, the state stays ``connected`` and ``status`` gets old. Only
-        this time shows it.
+        this time shows it, also for what piled up meanwhile and is read late.
         """
         with self._changed:
             return self._status_at if self._state == "connected" else None
@@ -389,7 +389,10 @@ class Control:
             elif kind == "tools":
                 self._tools = ToolsInUse.from_document(message)
             else:
-                self._status, self._status_at = message, self._last_message_at
+                # SAFETY: A time in the future would make old values look new.
+                measured_at = float(cast(float, message["measured_at"]))
+                self._status = message
+                self._status_at = min(measured_at, self._last_message_at)
             if self._ready and self._status is not None and self._state == "starting":
                 # Bereit heißt auch: Es gibt schon Werte, die jemand anzeigen darf.
                 self._state, self._was_connected = "connected", True

@@ -344,6 +344,35 @@ def test_the_same_tool_twice_in_a_row_is_asked_for_twice(
     assert late["reason"] == "not_found"
 
 
+def test_a_late_answer_does_not_touch_the_next_tool_change(
+    profile: MachineProfile, tmp_path: Path
+) -> None:
+    """Sie löschte dessen Eintrag. Dieselbe Anforderung bekam eine zweite Kennung und Meldung."""
+    control = FakeMachineControl("tool_change", program_state="active")
+    control.tool_change = {"request": 1, "tool": 2}
+    control.silent = {"event.ack"}
+    store = ToolTableStore(tmp_path)
+    store.replace([_tool(2, 2), _tool(3, 3)])
+    service = command_service(control, profile, tools=store)
+    first = _pending(service)
+    service.drain_events()
+
+    async def scenario() -> None:
+        confirm = asyncio.create_task(
+            execute(service, "event.ack", {"event_id": first["event_id"]})
+        )
+        await asyncio.sleep(0.01)
+        control.tool_change = {"request": 2, "tool": 3}
+        second = _pending(service)
+        assert len(service.drain_events()) <= 1
+        control.open[0].set_result(Answer())
+        assert (await confirm)["status"] == "accepted"
+        assert _pending(service) == second
+        assert service.drain_events() == []
+
+    asyncio.run(scenario())
+
+
 def test_after_a_stop_nothing_is_left_to_confirm(profile: MachineProfile, tmp_path: Path) -> None:
     control = FakeMachineControl("tool_change", program_state="active")
     control.tool_change = {"request": 1, "tool": 1}

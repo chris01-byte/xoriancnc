@@ -5,11 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import stat
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 from aiohttp import ClientSession
 from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed
 
 from api.access import (
     LanAccessConfig,
@@ -21,7 +26,7 @@ from api.access import (
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.program_store import ProgramStore
-from tests.fakes import FakeService
+from tests.fakes import FakeService, process_event
 
 
 def test_wrong_pin_is_delayed_more_after_each_attempt() -> None:
@@ -60,6 +65,102 @@ def test_lan_config_requires_a_private_deploy_file(tmp_path: Path) -> None:
     path.chmod(0o644)
     with pytest.raises(LanAccessError, match="Modus 0600"):
         load_lan_access_config("192.0.2.7", path)
+
+
+def test_checking_pins_holds_up_nobody_else(monkeypatch: pytest.MonkeyPatch) -> None:
+    """# SAFETY: Eine Prüfung dauert 50 ms. In der Ereignisschleife verzögerten 32 Verbindungen
+    eines Fremden jeden Stopp um Sekunden."""
+    checked: list[str] = []
+
+    def slow(pin: str, _hash: str) -> bool:
+        time.sleep(0.05)
+        checked.append(pin)
+        return pin == "right"
+
+    monkeypatch.setattr("api.access._verify_pin", slow)
+    policy = LanAccessPolicy(LanAccessConfig(make_pin_hash("1234")), sleeper=_no_delay)
+
+    async def attempts() -> float:
+        stranger = [
+            asyncio.create_task(policy.authenticate("192.0.2.7", "operator", "wrong"))
+            for _ in range(10)
+        ]
+        await asyncio.sleep(0)
+        operator = asyncio.create_task(policy.authenticate("192.0.2.8", "operator", "right"))
+        longest, last = 0.0, time.monotonic()
+        while not all(task.done() for task in (*stranger, operator)):
+            await asyncio.sleep(0.001)
+            longest, last = max(longest, time.monotonic() - last), time.monotonic()
+        assert operator.result().accepted
+        return longest
+
+    assert asyncio.run(attempts()) < 0.04
+    # Ein Gerät hat nur einen Versuch zugleich. Es drängt sich nicht vor alle anderen.
+    assert checked.index("right") <= 2
+
+
+_LOGIN = {"v": 1, "type": "access.authenticate", "id": "login", "role": "operator", "pin": "1234"}
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"v": 1, "type": "command", "id": "a", "action": "program.stop", "params": {}},
+        {"id": "a"},
+        {"tief": [[[[[]]]]]},
+        {**_LOGIN, "pin": "1" * 5000},
+    ],
+    ids=["command", "nonsense", "nested", "endless PIN"],
+)
+def test_a_stranger_may_only_log_in(message: dict[str, object]) -> None:
+    """# SAFETY: Alles andere zu prüfen kostet Zeit, die jedem Stopp fehlt. Mit 32 Verbindungen
+    waren es bis zu 14 s."""
+
+    async def scenario() -> None:
+        async with _lan_service() as (server, service):
+            async with connect(_url(server)) as websocket:
+                await websocket.send(json.dumps(message))
+                with pytest.raises(ConnectionClosed) as closed:
+                    await _receive(websocket, "command.response")
+                assert closed.value.rcvd is not None and closed.value.rcvd.code == 1008
+            assert "program.stop" not in service.control.names
+            # Die längste erlaubte PIN geht trotzdem durch, auch mit lauter Sonderzeichen.
+            async with connect(_url(server)) as websocket:
+                await websocket.send(json.dumps({**_LOGIN, "pin": "🔩" * 128}))
+                refused = await _receive(websocket, "access.response")
+                assert refused["reason"] == "invalid_pin"
+
+    asyncio.run(scenario())
+
+
+def test_a_second_login_counts_and_repeats_nothing() -> None:
+    """Erst beobachten, dann bedienen: Der Status nannte weiter die alte Rolle."""
+
+    async def scenario() -> None:
+        async with _lan_service() as (server, service):
+            service.control.events = [process_event("linuxcnc_message", "nur einmal", "info")]
+            await asyncio.sleep(0.05)
+            async with connect(_url(server)) as websocket:
+                await websocket.send(json.dumps({**_LOGIN, "role": "observer"}))
+                first = await _receive(websocket, "access.response")
+                assert (await _receive(websocket, "event"))["message"] == "nur einmal"
+
+                await websocket.send(json.dumps(_LOGIN))
+                second = await _receive(websocket, "access.response")
+                roles = []
+                with suppress(TimeoutError):
+                    async with asyncio.timeout(0.5):
+                        while True:
+                            document = json.loads(await websocket.recv())
+                            assert (document["type"], document["full"]) == ("status", False)
+                            roles.append(document["data"].get("access", {}).get("role"))
+                assert [role for role in roles if role] == ["operator"]
+                assert await _may_list_programs(server, second["access_token"])
+                assert not await _may_list_programs(server, first["access_token"])
+            await asyncio.sleep(0.1)
+            assert not await _may_list_programs(server, second["access_token"])
+
+    asyncio.run(scenario())
 
 
 def test_observer_command_is_forbidden_but_localhost_is_operator(tmp_path: Path) -> None:
@@ -164,6 +265,41 @@ async def _observer_and_localhost_round_trip(tmp_path: Path) -> None:
             assert status["data"]["access"] == {"role": "operator", "lan_enabled": True}
     finally:
         await localhost_server.close()
+
+
+async def _no_delay(_seconds: float) -> None:
+    """Statt der Bremse nach einer falschen PIN."""
+
+
+@asynccontextmanager
+async def _lan_service() -> AsyncIterator[tuple[StatusWebSocketServer, FakeService]]:
+    """Ein Service, der jeden für ein Gerät im Netz hält."""
+    service = FakeService()
+    with TemporaryDirectory() as directory:
+        server = StatusWebSocketServer(
+            service,
+            ApiSchemaValidator(),
+            command_handler=service,
+            access_policy=LanAccessPolicy(
+                LanAccessConfig(make_pin_hash("1234")), sleeper=_no_delay
+            ),
+            peer_resolver=lambda _request: "192.0.2.7",
+            program_store=ProgramStore(Path(directory)),
+            host="127.0.0.1",
+            port=0,
+            event_poll_interval_seconds=0.01,
+        )
+        await server.start()
+        try:
+            yield server, service
+        finally:
+            await server.close()
+
+
+async def _may_list_programs(server: StatusWebSocketServer, token: object) -> bool:
+    url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs"
+    async with ClientSession() as http:
+        return (await http.get(url, headers={"X-Xorian-Access": str(token)})).status == 200
 
 
 async def _receive(websocket: ClientConnection, kind: str) -> dict[str, object]:

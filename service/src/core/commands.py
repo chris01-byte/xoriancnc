@@ -338,8 +338,9 @@ class MachineCommandService:
             raise CommandRejectedError("not_found")
         # SAFETY: The machine process checks once more that LinuxCNC waits for this very request.
         params = {"request": pending.request, "tool": pending.number}
+        # Aus dem Status verschwindet sie erst, wenn LinuxCNC nicht mehr wartet. Vielleicht verlangt
+        # es bis zur Antwort schon das nächste Werkzeug.
         await self._send("event.ack", params, sent_at)
-        self._pending_tool_change = None
 
     async def client_disconnected(self, client_id: str) -> None:
         """Beende die Jogs eines getrennten Clients sofort, ohne auf den Totmann zu warten."""
@@ -370,6 +371,15 @@ class MachineCommandService:
         self._events.clear()
         return events
 
+    def last_events(self) -> list[dict[str, object]]:
+        """Liefere, was nach dem Ende der Steuerung noch zu melden ist."""
+        events = self.drain_events()
+        if self._running_program is not None:
+            why = f"Programm „{self._running_program}“ endete mit der Steuerung."
+            events.append(self._interrupted_program(self._running_program, why))
+            self._running_program = None
+        return events
+
     def _translate(self, event: Mapping[str, object]) -> list[dict[str, object]]:
         """Übersetze eine Meldung des Maschinenprozesses in die Ereignisse des API-Vertrags."""
         name, message = str(event["name"]), str(event["message"])
@@ -383,7 +393,8 @@ class MachineCommandService:
             events = [new_event("control_failed", severity, message)]
             if self._running_program is not None:
                 # Der Maschinenprozess kam selbst nicht mehr dazu.
-                events.insert(0, self._interrupted_program(self._running_program))
+                why = f"Programm „{self._running_program}“ wurde durch einen Ausfall beendet."
+                events.insert(0, self._interrupted_program(self._running_program, why))
                 self._running_program = None
             return events
         if name == "deadman_stop":
@@ -391,8 +402,8 @@ class MachineCommandService:
         sender: Sender = "linuxcnc" if name == "linuxcnc_message" else "service"
         return [new_event("message", severity, message, sender=sender)]
 
-    def _interrupted_program(self, name: str) -> dict[str, object]:
-        message = f"Programm „{name}“ wurde durch einen Ausfall beendet. Das Teil ist nicht fertig."
+    def _interrupted_program(self, name: str, why: str) -> dict[str, object]:
+        message = f"{why} Das Teil ist nicht fertig."
         data = {
             "program": name,
             "outcome": "failed",

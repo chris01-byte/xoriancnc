@@ -16,9 +16,11 @@ import stat
 import time
 import tomllib
 from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from weakref import WeakValueDictionary
 
 AccessRole = Literal["observer", "operator"]
 Sleep = Callable[[float], Awaitable[None]]
@@ -60,6 +62,11 @@ class LanAccessPolicy:
         self._sleeper = sleeper
         self._monotonic = monotonic
         self._token_factory = token_factory
+        # SAFETY: Checking a PIN takes 50 ms. In the event loop it would hold up every stop, and in
+        # the threads of asyncio.to_thread everything that needs one of them.
+        self._checking = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pin")
+        self._turns: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        """Jedes Gerät hat nur einen Versuch zugleich, über alle seine Verbindungen."""
         self._failed_attempts: dict[str, int] = {}
         self._tokens: dict[str, tuple[AccessRole, float]] = {}
 
@@ -89,18 +96,25 @@ class LanAccessPolicy:
             token = self._token_factory()
             self._tokens[token] = ("operator", self._monotonic() + 8 * 60 * 60)
             return AccessResult(True, "operator", token)
-        if _verify_pin(pin, config.pin_hash):
-            self._failed_attempts.pop(_peer_key(peer), None)
-            token = self._token_factory()
-            self._tokens[token] = (role, self._monotonic() + 8 * 60 * 60)
-            return AccessResult(True, role, token)
         key = _peer_key(peer)
-        attempts = self._failed_attempts.get(key, 0) + 1
-        self._failed_attempts[key] = attempts
-        # SAFETY: A remote PIN guess never reaches machine commands and is
-        # deliberately slowed before a new response can invite the next try.
-        await self._sleeper(min(0.25 * (2 ** (attempts - 1)), 4.0))
-        return AccessResult(False, None, None, "invalid_pin")
+        turn = self._turns.get(key)
+        if turn is None:
+            turn = self._turns[key] = asyncio.Lock()
+        async with turn:
+            is_right = await asyncio.get_running_loop().run_in_executor(
+                self._checking, _verify_pin, pin, config.pin_hash
+            )
+            if is_right:
+                self._failed_attempts.pop(key, None)
+                token = self._token_factory()
+                self._tokens[token] = (role, self._monotonic() + 8 * 60 * 60)
+                return AccessResult(True, role, token)
+            attempts = self._failed_attempts.get(key, 0) + 1
+            self._failed_attempts[key] = attempts
+            # SAFETY: A remote PIN guess never reaches machine commands and is
+            # deliberately slowed before a new response can invite the next try.
+            await self._sleeper(min(0.25 * (2 ** (attempts - 1)), 4.0))
+            return AccessResult(False, None, None, "invalid_pin")
 
     def revoke(self, token: str | None) -> None:
         """Mache den HTTP-Token beim Ende seiner WebSocket-Sitzung ungültig."""

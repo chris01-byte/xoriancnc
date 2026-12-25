@@ -20,6 +20,24 @@ from tests.linuxcnc_double import INI, Move
 from tests.machine_bench import Bench
 
 
+def test_says_when_the_values_were_measured() -> None:
+    """# SAFETY: Vor dem Lesen, nicht danach. Sonst gälten sie als neuer, als sie sind."""
+    bench = Bench().ready()
+    poll, read_at = bench.machine.stat().poll, []
+    stat = bench.process._stat
+
+    def slow() -> None:
+        read_at.append(bench.clock.now)
+        poll()
+        bench.clock.pass_time(0.005)
+
+    stat.poll = slow  # type: ignore[method-assign]
+    bench.run_for(0.1)
+
+    assert bench.status["measured_at"] in read_at
+    assert float(str(bench.status["measured_at"])) >= bench.clock.now - 0.06
+
+
 def test_reports_ready_only_with_its_own_running_linuxcnc() -> None:
     """Bereit heißt: alle Prozesse da, Status von dieser INI, Interpreter bereit (B-24, B-09)."""
     bench = Bench()

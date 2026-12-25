@@ -116,6 +116,7 @@ class MachineProcess:
         self._ends_at: float | None = None
         self._exit_code: int | None = None
         self._ticks = 0
+        self._measured_at = 0.0
         self._called_at = float("-inf")
         self._trouble_since: float | None = None
         self._last_beat: float | None = None
@@ -202,6 +203,7 @@ class MachineProcess:
             raise ControlFailedError(f"{names} hat sich beendet.")
         self._driver.collect_messages()
         self._call_milltask()
+        self._measured_at = self._clock()
         self._stat.poll()
         self._check_realtime()
         self._check_estop()
@@ -400,6 +402,7 @@ class MachineProcess:
     def _status(self) -> dict[str, object]:
         return {
             "type": "status",
+            "measured_at": self._measured_at,
             "activity": self._operations.activity,
             "machine": self._operations.document(),
             "release": {

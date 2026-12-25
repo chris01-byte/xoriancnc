@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import socket
+import threading
 import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -18,8 +20,10 @@ from websockets.exceptions import InvalidStatus
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
+from core.commands import accepted_response
 from core.events import new_event
 from core.machine.control import Answer
+from core.operation_log import LOGGER_NAME
 from core.tool_table import ToolTableStore
 from tests.fakes import FakeService, process_event
 
@@ -255,6 +259,90 @@ def test_a_time_from_before_the_reboot_is_no_fresh_one() -> None:
             assert service.control.names == ["program.stop"]
 
     asyncio.run(scenario())
+
+
+def test_a_held_jog_needs_a_fast_line() -> None:
+    """# SAFETY: Hinter einer trägen Leitung kommen Erneuerungen auch nach dem Loslassen noch an, so
+    spät wie der Stopp selbst. Im Versuch fuhr eine Achse 1,9 s und 90 mm weiter."""
+    service = FakeService()
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            for action, params in (("jog.start", _JOG), ("jog.renew", {"axis": "x"})):
+                await _send(websocket, action, action, seen_seconds_ago=0.6, **params)
+                late = await _receive_type(websocket, "command.response")
+                assert (late["status"], late["reason"]) == ("rejected", "not_executed")
+                assert "zu langsam für gehaltenes Joggen (0,6 s)" in str(late["message"])
+            # Ein Schritt endet von selbst. Für ihn genügt eine solche Leitung.
+            step = {**_JOG, "distance_mm": 1.0}
+            await _send(websocket, "step", "jog.increment", seen_seconds_ago=0.6, **step)
+            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+
+    asyncio.run(scenario())
+    assert service.control.names[0] == "jog.increment"
+
+
+@pytest.mark.parametrize(("seen_seconds_ago", "counts_from"), [(0.1, 0.0), (0.4, 0.2)])
+def test_a_held_jog_counts_from_what_the_operator_saw(
+    seen_seconds_ago: float, counts_from: float
+) -> None:
+    """# SAFETY: Eine Erneuerung, die lange unterwegs war, verlängerte ihn sonst um die ganze Frist.
+    An einer guten Leitung zählt weiter die Ankunft."""
+    service = FakeService()
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            await asyncio.sleep(0.4)  # Ruhe davor ist kein Hänger des Service.
+            await _send(websocket, "jog", "jog.start", seen_seconds_ago=seen_seconds_ago, **_JOG)
+            await _receive_type(websocket, "command.response")
+            sent_at = service.control.sent_at[0]
+            assert sent_at is not None
+            assert counts_from <= time.monotonic() - sent_at < counts_from + 0.1
+
+    asyncio.run(scenario())
+
+
+_JUNK: list[dict[str, object]] = [
+    *({"seen_at": value} for value in (None, -5, 12.5, 10**400, "gestern")),
+    {"v": 2},
+    {"later": "ein Feld, das es heute noch nicht gibt"},
+    {"params": {"axis": "x", "why": "Angst"}},
+]
+
+
+@pytest.mark.parametrize("action", ["program.stop", "machine.disable", "jog.stop", "probe.abort"])
+def test_a_stop_never_fails_because_of_a_field_it_does_not_need(action: str) -> None:
+    """# SAFETY: Er wurde abgelehnt und nicht ausgeführt, weil ``seen_at`` keine Zahl war."""
+    service = FakeService()
+    stop = {"v": 1, "type": "command", "id": "stop", "action": action, "params": {"axis": "x"}}
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            for number, junk in enumerate(_JUNK, 1):
+                await websocket.send(json.dumps({**stop, **junk}))
+                answer = await _receive_type(websocket, "command.response")
+                assert (junk, answer["status"]) == (junk, "accepted")
+                assert len(service.control.names) == number
+
+    asyncio.run(scenario())
+
+
+def test_no_way_to_write_a_time_avoids_the_check() -> None:
+    """# SAFETY: ``3000.0`` ist für das Schema eine ganze Zahl, für Python nicht. So geschrieben
+    galten Sekunden alte Werte als aktuell."""
+    service = FakeService()
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            command = {"v": 1, "type": "command", "id": "old", "action": "mdi.execute"}
+            command["params"] = {"line": "G0 X1"}
+            for seen_at, reason in ((0.0, "not_executed"), (10**400, "invalid_params")):
+                await websocket.send(json.dumps({**command, "seen_at": seen_at}))
+                answer = await _receive_type(websocket, "command.response")
+                assert (answer["status"], answer["reason"]) == ("rejected", reason)
+
+    asyncio.run(scenario())
+    assert "mdi.execute" not in service.control.names
 
 
 @pytest.mark.parametrize(
@@ -588,19 +676,83 @@ def test_the_machine_itself_always_gets_in(monkeypatch: pytest.MonkeyPatch) -> N
     async def scenario() -> None:
         server = await _started(FakeService())
         # Ältere Verbindungen fallen zuerst. Für den Bildschirm an der Maschine gilt das nicht.
-        screen = _open(server, "127.0.0.1")
+        screens = [_open(server, "127.0.0.1")]
         crowd = [_open(server, f"127.0.0.{number}") for number in range(2, 12)]
+        # Umgekehrt nimmt er den anderen Geräten auch keinen Platz weg.
+        screens += [_open(server, "127.0.0.1") for _ in range(3)]
         await asyncio.sleep(0.2)
-        assert _is_open(screen)
+        assert all(_is_open(screen) for screen in screens)
         assert [_is_open(sock) for sock in crowd] == [False] * 6 + [True] * 4
         async with connect(_url(server)) as websocket:
             await asyncio.sleep(0.2)
             await _receive_type(websocket, "status")
-        for sock in (screen, *crowd):
+        for sock in (*screens, *crowd):
             sock.close()
         await server.close()
 
     asyncio.run(scenario())
+
+
+def test_a_hanging_disk_holds_up_neither_answers_nor_status(tmp_path: Path) -> None:
+    """# SAFETY: Der Webserver komprimierte große Antworten in denselben Threads, die auf die Platte
+    warten. Danach kam nichts mehr, auch keine Bestätigung eines Stopps."""
+    tools = ToolTableStore(tmp_path)
+    tools.replace([{**_TOOL, "tool": n, "pocket": n, "comment": "x" * 80} for n in range(1, 201)])
+
+    async def scenario() -> None:
+        async with _connected(FakeService(tools=tools)) as websocket:
+            disk = threading.Event()
+            waiting = [asyncio.create_task(asyncio.to_thread(disk.wait)) for _ in range(64)]
+            try:
+                await _send(websocket, "table", "tool.table.get")
+                answer = await _receive_type(websocket, "command.response")
+                assert len(json.dumps(answer)) > 16_384
+                await _send(websocket, "stop", "program.stop")
+                assert (await _receive_type(websocket, "command.response"))["id"] == "stop"
+                await _receive_type(websocket, "status")
+            finally:
+                disk.set()
+                await asyncio.gather(*waiting)
+
+    asyncio.run(scenario())
+
+
+def test_an_answer_that_no_browser_can_read_becomes_an_error() -> None:
+    """„Keine Zahl" ist kein JSON. Die Oberfläche gäbe die Verbindung auf."""
+    service = FakeService()
+
+    async def broken(command: Mapping[str, object], *_: object) -> dict[str, object]:
+        return accepted_response(str(command["id"]), {"x": float("nan")})
+
+    service.execute = broken  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            await _send(websocket, "table", "tool.table.get")
+            answer = await _receive_type(websocket, "command.response")
+            assert (answer["status"], answer["reason"]) == ("rejected", "internal_error")
+
+    asyncio.run(scenario())
+
+
+def test_the_last_events_reach_the_log_when_the_service_ends(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Dass das Teil nicht fertig ist, stand nirgends, wenn der Service im Programmlauf endete."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    service = FakeService()
+
+    async def close() -> None:
+        service.control.events = [process_event("linuxcnc_message", "das Letzte", "info")]
+
+    service.close = close  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        server = await _started(service)
+        await server.close()
+
+    asyncio.run(scenario())
+    assert "das Letzte" in caplog.text
 
 
 # ---- Handgriffe ----------------------------------------------------------------------------------

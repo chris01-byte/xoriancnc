@@ -53,7 +53,8 @@
         "seen_at": {
           "type": "integer",
           "minimum": 0,
-          "description": "sent_at des Status, den der Bediener vor sich hatte. Ist er älter als 2 s oder aus der Zukunft, also von vor einem Neustart des Rechners, lehnt der Service alles ab, was nicht anhält. Ohne die Angabe entfällt diese Prüfung."
+          "maximum": 9007199254740991,
+          "description": "sent_at des Status, den der Bediener vor sich hatte. Ist er älter als 2 s oder aus der Zukunft, also von vor einem Neustart des Rechners, lehnt der Service alles ab, was nicht anhält, jog.start und jog.renew schon ab 0,5 s. Ohne die Angabe entfällt diese Prüfung."
         }
       },
       "required": ["v", "type", "id", "action", "params"],

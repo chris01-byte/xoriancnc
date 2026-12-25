@@ -8,18 +8,36 @@ import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
 from websockets.asyncio.client import ClientConnection, connect
 
+from api import outbox, status_stream
 from api.schemas import ApiSchemaValidator
 from api.status_reader import StatusReader
 from api.status_stream import StatusWebSocketServer
 from core.operation_log import FaultLog
+from core.state_machine import OUTDATED_AFTER_SECONDS
 from tests.fakes import FakeMachineControl, FakeService
 
 _VALIDATOR = ApiSchemaValidator()
+
+
+def test_the_limits_are_those_of_the_contract(repository_root: Path) -> None:
+    """Die Tests der Grenzen setzen kleinere Zahlen ein. Diese hier gelten im Betrieb."""
+    contract = " ".join((repository_root / "docs/api/README.md").read_text("utf-8").split())
+
+    assert f"Liegen {outbox.MAXIMUM_WAITING} davon, trennt er die Verbindung." in contract
+    ping = status_stream._PING_SECONDS
+    answer = f"{ping / 2:g}".replace(".", ",")
+    assert f"Alle {ping:g} s schickt er einen Ping; bleibt die Antwort {answer} s aus" in contract
+    device, remote = status_stream._CONNECTIONS_PER_DEVICE, status_stream._REMOTE_CONNECTIONS
+    assert f"Ein Gerät darf {device} offen haben, alle Geräte im Netz zusammen {remote}" in contract
+    assert f"Ist `seen_at` älter als {OUTDATED_AFTER_SECONDS:g} s" in contract
+    held = f"{status_stream._HELD_JOG_OUTDATED_AFTER_SECONDS:g}".replace(".", ",")
+    assert f"`jog.start` und `jog.renew` schon ab {held} s" in contract
 
 
 class Display:
@@ -217,3 +235,19 @@ async def _display_of(service: FakeService) -> AsyncIterator[Display]:
             yield Display(websocket)
     finally:
         await server.close()
+
+
+def test_the_time_is_read_before_the_values() -> None:
+    """# SAFETY: Andersherum gälten alte Werte als so neu wie die Zeit danach."""
+
+    class Source(FakeService):
+        def snapshot(self) -> dict[str, object]:
+            self.frozen_since = 200.0  # Inzwischen kam etwas Neues.
+            return super().snapshot()
+
+    source = Source()
+    source.frozen_since = 100.0
+
+    status = StatusReader(source, _VALIDATOR, FaultLog(logging.getLogger("test"))).read()
+
+    assert status.measured_at_ms == 100_000

@@ -43,9 +43,13 @@ Gerät.
 | Verbindungen je Gerät | 32 | Der Service schließt überzählige |
 | Verbindungen aller Geräte im Netz | 256 | Der Service schließt überzählige |
 
-Verbindungen, über die jemand bedient, bleiben. Von den übrigen fallen die ältesten zuerst: Aus
-einer neuen wird vielleicht gerade die des nächsten Bedieners. Der Bildschirm an der Maschine
-zählt nicht zum Netz, ihn kann kein anderes Gerät aussperren.
+Angemeldete Verbindungen bleiben. Von den übrigen fallen die ältesten zuerst: Aus einer neuen
+wird vielleicht gerade die des nächsten Bedieners. Der Bildschirm an der Maschine zählt nicht
+zum Netz, ihn kann kein anderes Gerät aussperren.
+
+SAFETY: Wer nicht angemeldet ist, darf sich nur anmelden. Jede andere Nachricht trennt ihn, denn
+sie zu prüfen kostet Zeit, die allen anderen beim Stopp fehlt. Im Versuch waren das mit 32
+Verbindungen bis zu 14 s.
 
 ### Meldungen sagen, was war. Der Status sagt, was ist
 
@@ -75,6 +79,13 @@ endet, wenn die Anzeige stehen bleibt.
 
 Auch was der Service selbst aus dem Status schließt, zählt nur unter 2 s: ob die Maschine für
 einen Profilwechsel oder ein Update in Ruhe ist.
+
+**Gehaltener Jog.** Verzögert eine Leitung alles gleich, kommen Erneuerungen und Stopp gleich
+spät an, und die Frist des Totmanns läuft nie ab. Im Versuch fuhr eine Achse nach dem Loslassen
+bis zu 1,9 s und 90 mm weiter. Für `jog.start` und `jog.renew` darf die Anzeige deshalb nur 0,5 s
+alt sein, und die Frist zählt höchstens ab 0,2 s nach ihr. Damit steht die Achse spätestens 0,7 s
+nach dem Loslassen. Der Preis: Ab etwa 0,25 s Verzögerung je Richtung geht nur noch schrittweises
+Joggen. An einer guten Leitung war die Anzeige im Versuch höchstens 0,16 s alt.
 
 **Alter ohne gemeinsame Uhr.** Die Uhren von Gerät und Service stimmen nicht überein. Die
 Oberfläche merkt sich den kleinsten Abstand zwischen `sent_at` und Ankunft. Um so viel, wie
@@ -107,7 +118,10 @@ Die Grenzen sind weit, weil das Profil keinen Messbereich nennt. Sie finden fals
 Datentypen und vertauschte Bytes, keine kleinen Messfehler.
 
 War eine Störung kürzer als 10 s weg, gilt sie nicht als neu. Sonst füllte ein Wackelkontakt
-an der Leitung zum Umrichter die Meldungsliste.
+an der Leitung zum Umrichter die Meldungsliste. Verschiedene Fehlercodes meldet der Service
+bis zu fünf auf einmal, danach einen je Minute.
+
+Kehrt eine Abfrage nicht mehr zurück, gelten die Werte nach wenigen Sekunden als veraltet.
 
 ## Verworfen
 

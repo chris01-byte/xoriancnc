@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -228,29 +229,68 @@ def test_a_register_that_only_counts_is_no_flood_of_faults(repository_root: Path
         poller.poll_once()
         clock.now += 0.1
 
-    assert 2 <= len(poller.drain_events()) <= 12
+    names = [event["name"] for event in poller.drain_events()]
+    # Fünf auf einmal, danach einer je Minute, und einmal der Hinweis auf das Profil.
+    assert names[:6] == ["spindle_drive_fault"] * 5 + ["message"]
+    assert len(names) <= 7
     assert poller.snapshot().fault_code == 600
 
 
-def test_a_second_fault_is_reported_even_right_after_the_first(repository_root: Path) -> None:
-    """Solange er ansteht, kommt er kurz danach. Verloren geht er nicht."""
+def test_every_fault_is_reported_however_short_it_was(repository_root: Path) -> None:
+    """Der zweite von zweien, die je zwei Sekunden anstanden, stand nirgends, auch nicht im
+    Protokoll. Dabei nennt oft erst er die Ursache."""
     profile = _modbus_profile(repository_root)
     source = simulated_source(profile)
     clock = _Clock()
     poller = SpindleTelemetryPoller(profile, source, clock)
-    codes = []
 
-    for code, seconds in ((42.0, 1.0), (17.0, 8.0)):
+    for code in (3.0, 7.0, 3.0, 0.0, 7.0):
         source.set_measurement(profile.registers["drive_fault"], code)
-        for _ in range(round(seconds * 10)):
+        for _ in range(20):
             poller.poll_once()
             clock.now += 0.1
-        for event in poller.drain_events():
-            data = event["data"]
-            assert isinstance(data, dict)
-            codes.append(data["code"])
 
-    assert codes == [42, 17]
+    events = poller.drain_events()
+    assert [str(event["message"]).split(":")[0] for event in events] == [
+        "Umrichterfehler 3",
+        "Umrichterfehler 7",
+    ]
+
+
+def test_values_get_old_when_a_poll_never_returns(repository_root: Path) -> None:
+    """# SAFETY: Ein Aufruf, der hängt, meldet auch keinen Fehler. Angezeigt blieben 12 000 U/min
+    als frisch, tatsächlich waren es fünf."""
+    profile = _modbus_profile(repository_root)
+    source = simulated_source(profile)
+    clock, go_on = _Clock(), threading.Event()
+    go_on.set()
+    poller = SpindleTelemetryPoller(profile, source, clock)
+    read = source.read_holding_registers
+
+    def sticky(address: int, count: int, slave_id: int) -> list[int]:
+        go_on.wait(10.0)
+        return read(address, count, slave_id)
+
+    source.read_holding_registers = sticky  # type: ignore[method-assign]
+    poller.start()
+    try:
+        assert _until(lambda: not poller.snapshot().stale)
+        go_on.clear()
+        time.sleep(0.3)
+        clock.now += 1.0
+        assert not poller.snapshot().stale
+
+        clock.now += 9.0
+        for _ in range(3):
+            assert (poller.snapshot().stale, poller.snapshot().link) == (True, "error")
+        (message,) = poller.drain_events()
+        assert "hängt seit" in str(message["message"])
+
+        go_on.set()
+        assert _until(lambda: not poller.snapshot().stale)
+    finally:
+        go_on.set()
+        poller.stop()
 
 
 def test_extended_fake_status_validates_against_the_contract(repository_root: Path) -> None:
@@ -348,3 +388,12 @@ def _modbus_profile(repository_root: Path) -> ModbusProfile:
     modbus = profile.spindle.modbus
     assert modbus is not None
     return replace(modbus, failure_threshold=3)
+
+
+def _until(condition: Callable[[], bool], seconds: float = 5.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True

@@ -67,8 +67,17 @@ _PING_SECONDS = 5.0
 # Sonst verbraucht ein einziges Gerät alle Dateinummern, und niemand kommt mehr herein.
 _CONNECTIONS_PER_DEVICE = 32
 _REMOTE_CONNECTIONS = 256
+# Mehr braucht eine Anmeldung nicht, auch mit der längsten PIN.
+_LONGEST_LOGIN = 2048
 # ``sent_at`` ist auf Millisekunden gerundet und darf dadurch etwas in der Zukunft liegen.
 _CLOCK_TOLERANCE_SECONDS = 0.1
+# SAFETY: Behind a slow line the renewals of a held jog go on arriving after the release, exactly as
+# late as the stop itself. So they count from what the operator saw and not from their arrival. The
+# axis stops at the latest 0.7 s after the release, whatever the line does.
+_HELD_JOG = frozenset({"jog.start", "jog.renew"})
+_HELD_JOG_OUTDATED_AFTER_SECONDS = 0.5
+# So alt sind Werte auch bei guter Leitung: Der Status kommt alle 0,1 s.
+_USUAL_AGE_SECONDS = 0.2
 
 
 class ProgramService(Protocol):
@@ -307,6 +316,8 @@ class StatusWebSocketServer:
         if self._command_handler is not None:
             # SAFETY: Stopping the machine waits for no client, a farewell may take seconds.
             await self._command_handler.close()
+            # Dass dabei ein Programm endete, gehört ins Protokoll.
+            await self._attempt(self._publish_events)
         with suppress(TimeoutError):
             await asyncio.wait_for(farewell, _FAREWELL_SECONDS)
         for task in self._tasks:
@@ -322,7 +333,9 @@ class StatusWebSocketServer:
     async def _handle_connection(self, request: web.Request) -> web.StreamResponse:
         if self._stopping.is_set():
             raise web.HTTPServiceUnavailable
-        websocket = web.WebSocketResponse(autoping=True, heartbeat=_PING_SECONDS)
+        # SAFETY: No compression. It runs in threads that may all be waiting for a hanging disk, and
+        # then neither status nor answers leave the service any more.
+        websocket = web.WebSocketResponse(autoping=True, heartbeat=_PING_SECONDS, compress=False)
         await websocket.prepare(request)
         transport = request.transport
         if transport is None:  # Das Gerät ist schon wieder weg.
@@ -361,12 +374,15 @@ class StatusWebSocketServer:
 
     def _activate_session(self, session: _ClientSession) -> None:
         """Beginne mit Status und Meldungen, sobald die Rolle feststeht."""
-        session.outbox.grant({"role": session.role, "lan_enabled": self._access_policy.lan_enabled})
+        session.outbox.grant(self._granted(session))
         session.outbox.show(self._status.read())
         # Ohne Pause bis „ready": So fehlt keine Meldung, und keine kommt doppelt.
         for message in self._messages.recent:
             session.outbox.post(message)
         session.ready = True
+
+    def _granted(self, session: _ClientSession) -> dict[str, object]:
+        return {"role": session.role, "lan_enabled": self._access_policy.lan_enabled}
 
     async def _send_to(self, session: _ClientSession) -> None:
         """Schicke, was für eine Verbindung ansteht. Endet das, endet auch sie."""
@@ -387,12 +403,15 @@ class StatusWebSocketServer:
         """Wiederhole eine Arbeit, solange der Service läuft. Kein Fehler darf sie beenden."""
         while not self._stopping.is_set():
             self._lag.running()
-            try:
-                await work()
-            except Exception as error:
-                self._faults.report(f"{work.__name__} ist gescheitert", error)
+            await self._attempt(work)
             with suppress(TimeoutError):
                 await asyncio.wait_for(self._stopping.wait(), interval_seconds)
+
+    async def _attempt(self, work: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        try:
+            await work()
+        except Exception as error:
+            self._faults.report(f"{work.__name__} ist gescheitert", error)
 
     async def _publish_status(self) -> None:
         """Lies den Status einmal für alle und stelle ihn jeder Verbindung an."""
@@ -435,6 +454,12 @@ class StatusWebSocketServer:
     async def _receive_commands(self, session: _ClientSession) -> None:
         async for inbound in session.websocket:
             if inbound.type is WSMsgType.TEXT:
+                # SAFETY: Whatever a stranger sends takes time from everybody's stop. Before the
+                # login only the login counts, and who sends anything else is gone.
+                is_stranger = session.role is None
+                if is_stranger and len(inbound.data) > _LONGEST_LOGIN:
+                    await self._turn_away(session)
+                    return
                 try:
                     message = _parse_json(inbound.data)
                 except ValueError:
@@ -446,6 +471,9 @@ class StatusWebSocketServer:
                 if message.get("type") == "access.authenticate":
                     await self._authenticate_session(session, message)
                     continue
+                if is_stranger:
+                    await self._turn_away(session)
+                    return
                 command_id = _valid_message_id(message)
                 if command_id is None:
                     await session.websocket.close(code=1008, message=b"Command id is required")
@@ -473,6 +501,12 @@ class StatusWebSocketServer:
                 await session.websocket.close(code=1003, message=b"Expected a JSON text frame")
             return
 
+    async def _turn_away(self, session: _ClientSession) -> None:
+        """Trenne ein Gerät, das ohne Anmeldung etwas anderes schickt als eine Anmeldung."""
+        error = PermissionError(f"Gerät {session.peer} ist nicht angemeldet")
+        self._faults.report("Eine Verbindung wurde getrennt", error)
+        await session.websocket.close(code=1008, message=b"Login required")
+
     async def _answer_command(
         self,
         session: _ClientSession,
@@ -484,18 +518,23 @@ class StatusWebSocketServer:
         """Prüfe ein Kommando, führe es aus, halte es fest und beantworte es."""
         started = time.monotonic()
         arrived_at = self._lag.arrived_at()
+        message = _without_needless_fields(message)
         try:
             self._schema_validator.validate_command_request(message)
         except SchemaValidationError:
             response = _invalid_params_response(command_id)
         else:
+            action, seen_at = message["action"], message.get("seen_at")
+            seconds = float(seen_at) / 1000 if isinstance(seen_at, (int, float)) else None
+            if seconds is not None and action in _HELD_JOG:
+                arrived_at = min(arrived_at, seconds + _USUAL_AGE_SECONDS)
             if session.role != "operator":
-                # SAFETY: Observer and unauthenticated LAN connections can
-                # never enter the command handler, even with handcrafted frames.
+                # SAFETY: An observer can never enter the command handler, even with handcrafted
+                # frames.
                 response = _rejected_response(
                     command_id, "forbidden", "Diese Verbindung darf nicht bedienen."
                 )
-            elif (outdated := _why_outdated(message)) is not None:
+            elif (outdated := _why_outdated(action, seconds)) is not None:
                 response = _rejected_response(command_id, "not_executed", outdated)
             elif overloaded:
                 response = _rejected_response(
@@ -536,8 +575,10 @@ class StatusWebSocketServer:
                 reason=result.reason,
             )
             if result.accepted:
+                self._access_policy.revoke(session.access_token)
                 session.role = result.role
                 session.access_token = result.token
+                session.outbox.grant(self._granted(session))
             record(
                 "message",
                 "info" if result.accepted else "warning",
@@ -788,7 +829,8 @@ class StatusWebSocketServer:
             return manager
         name = request.match_info["name"]
         try:
-            result = manager.detect(name)
+            # Eine Karte, die nicht antwortet, hielte sonst den ganzen Service auf.
+            result = await asyncio.to_thread(manager.detect, name)
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         document = _as_profile_document(result, name)
@@ -1210,22 +1252,45 @@ def _error_message(error: Exception, fallback: str) -> str:
     return message or fallback
 
 
-def _why_outdated(command: Mapping[str, object]) -> str | None:
+def _without_needless_fields(command: Mapping[str, object]) -> Mapping[str, object]:
+    """Lass von einem anhaltenden Kommando nur übrig, was es braucht.
+
+    SAFETY: A stop never fails because of a field that means nothing to it, and without ``seen_at``
+    it never comes too late.
+    """
+    action, params = command.get("action"), command.get("params")
+    if not isinstance(action, str) or action not in STOPPING_ACTIONS:
+        return command
+    needed = {"axis": params.get("axis")} if isinstance(params, Mapping) else {}
+    return {
+        "v": 1,
+        "type": "command",
+        "id": command.get("id"),
+        "action": action,
+        "params": needed if action == "jog.stop" else {},
+    }
+
+
+def _why_outdated(action: object, seen_at: float | None) -> str | None:
     """Sage, warum ein Kommando verfällt: Der Bediener hatte alte Werte vor sich.
 
     SAFETY: The lock of the user interface is only a comfort. A command that spent seconds in a bad
     network, or a jog held in front of a frozen display, ends here.
     """
-    seen_at = command.get("seen_at")
-    if not isinstance(seen_at, int) or command.get("action") in STOPPING_ACTIONS:
+    if seen_at is None:
         return None
-    age = time.monotonic() - seen_at / 1000
+    age = time.monotonic() - seen_at
     if age < -_CLOCK_TOLERANCE_SECONDS:
         # Die Uhr beginnt mit jedem Einschalten des Rechners neu.
         return "Die Anzeige war von vor dem Neustart. Es wurde nichts ausgeführt."
-    if age <= OUTDATED_AFTER_SECONDS:
-        return None
-    return f"Die Anzeige war {seconds_text(age, digits=1)} alt. Es wurde nichts ausgeführt."
+    late = seconds_text(age, digits=1)
+    if age > OUTDATED_AFTER_SECONDS:
+        return f"Die Anzeige war {late} alt. Es wurde nichts ausgeführt."
+    if action in _HELD_JOG and age > _HELD_JOG_OUTDATED_AFTER_SECONDS:
+        return (
+            f"Die Verbindung ist zu langsam für gehaltenes Joggen ({late}). In Schritten geht es."
+        )
+    return None
 
 
 def _json_text(message: Mapping[str, object]) -> str:

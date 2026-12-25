@@ -182,6 +182,7 @@ class FakeMachineControl:
             {
                 "v": 1,
                 "type": "status",
+                "measured_at": 0.0,
                 "activity": self.activity,
                 "machine": machine,
                 "release": status["release"],

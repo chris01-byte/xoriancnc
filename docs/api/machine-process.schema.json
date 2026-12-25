@@ -292,6 +292,11 @@
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "status" },
+        "measured_at": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Wann der Maschinenprozess LinuxCNC gelesen hat, nach derselben Uhr wie sent_at der Kommandos. Die Ankunft beim Service sagt es nicht: Dort kann eine Meldung liegen bleiben."
+        },
         "activity": { "$ref": "common.schema.json#/$defs/activity" },
         "machine": { "$ref": "#/$defs/machine" },
         "release": { "$ref": "common.schema.json#/$defs/release" },
@@ -301,7 +306,7 @@
           "description": "Längster Abstand zweier Lebenszeichen seit der Bereitschaft. Ab 150 ms bremst die Freigabekette, ab 300 ms schaltet sie ab."
         }
       },
-      "required": ["v", "type", "activity", "machine", "release", "longest_gap_ms"],
+      "required": ["v", "type", "measured_at", "activity", "machine", "release", "longest_gap_ms"],
       "additionalProperties": false
     },
     "machine": {

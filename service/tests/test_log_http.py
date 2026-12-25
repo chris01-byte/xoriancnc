@@ -36,9 +36,25 @@ class Client:
         self.base = f"http://127.0.0.1:{port}/api/v1"
         self._url = f"ws://127.0.0.1:{port}/ws"
 
-    async def send(self, *commands: tuple[str, dict[str, object]]) -> list[dict[str, object]]:
+    async def close_code_after(self, command: tuple[str, dict[str, object]]) -> int | None:
+        """Schicke ein Kommando und nenne, womit der Service die Verbindung daraufhin schließt."""
+        async with self._session.ws_connect(self._url) as websocket:
+            action, params = command
+            await websocket.send_json(
+                {"v": 1, "type": "command", "id": "a", "action": action, "params": params}
+            )
+            while (await websocket.receive(timeout=5)).type is WSMsgType.TEXT:
+                pass
+            return websocket.close_code
+
+    async def send(
+        self, *commands: tuple[str, dict[str, object]], role: str | None = None
+    ) -> list[dict[str, object]]:
         responses = []
         async with self._session.ws_connect(self._url) as websocket:
+            if role is not None:
+                login = {"v": 1, "type": "access.authenticate", "id": "login", "pin": "1234"}
+                await websocket.send_json({**login, "role": role})
             for number, (action, params) in enumerate(commands):
                 await websocket.send_json(
                     {"v": 1, "type": "command", "id": str(number), "action": action}
@@ -204,20 +220,30 @@ def test_a_value_still_settling_is_kept_when_the_connection_ends(run) -> None:  
     run(scenario, FakeMachineControl())
 
 
-def test_a_stranger_leaves_one_entry_without_content(run, log: OperationLog) -> None:  # type: ignore[no-untyped-def]
+@pytest.mark.parametrize("role", ["observer", None])
+def test_who_may_not_operate_leaves_one_entry_without_content(
+    run,  # type: ignore[no-untyped-def]
+    log: OperationLog,
+    role: str | None,
+) -> None:
     """Sonst könnte jedes Gerät im Netz das Protokoll füllen oder Fremdes hineinschreiben."""
     policy = LanAccessPolicy(LanAccessConfig(make_pin_hash("1234")))
+    command = ("mdi.execute", {"line": "fremder Text"})
 
     async def scenario(client: Client) -> None:
-        responses = await client.send(*[("mdi.execute", {"line": "fremder Text"})] * 50)
-        assert {response["reason"] for response in responses} == {"forbidden"}
+        if role is None:
+            assert [await client.close_code_after(command) for _ in range(20)] == [1008] * 20
+        else:
+            responses = await client.send(*[command] * 50, role=role)
+            assert {response["reason"] for response in responses} == {"forbidden"}
 
     run(scenario, FakeMachineControl(), policy, peer="192.168.1.50")
     log.close()
 
-    (entry,) = [e for e in log.entries(current_month(), 100) if e["kind"] == "command"]
-    assert entry["data"]["peer"] == "192.168.1.50"  # type: ignore[index]
-    assert "fremder Text" not in str(entry)
+    entries = [e for e in log.entries(current_month(), 100) if e["severity"] != "info"]
+    assert len(entries) == 1
+    assert "192.168.1.50" in str(entries)
+    assert "fremder Text" not in str(entries)
 
 
 def test_messages_and_failures_are_logged(run) -> None:  # type: ignore[no-untyped-def]

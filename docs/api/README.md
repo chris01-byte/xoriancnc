@@ -104,8 +104,14 @@ Neues weiß. Ihr Nullpunkt sagt nichts: Vergleichen lassen sich nur zwei Werte d
 Verbindung. Die UI schickt mit jedem Kommando das letzte `sent_at` als `seen_at` zurück.
 
 SAFETY: Ist `seen_at` älter als 2 s, lehnt der Service jedes Kommando ab, das nicht anhält
-(`not_executed`), auch `jog.renew`. `machine.disable`, `program.stop`, `jog.stop` und
-`probe.abort` kommen nie zu spät.
+(`not_executed`), `jog.start` und `jog.renew` schon ab 0,5 s. `machine.disable`,
+`program.stop`, `jog.stop` und `probe.abort` kommen nie zu spät und scheitern an keinem Feld,
+das sie nicht brauchen.
+
+Hinter einer trägen Leitung kämen die Erneuerungen eines gehaltenen Jogs noch an, wenn der
+Knopf längst losgelassen ist, denn der Stopp ist genauso spät. Die Frist von 0,5 s zählt für
+ihn deshalb höchstens ab 0,2 s nach `seen_at`. So steht die Achse spätestens 0,7 s nach dem
+Loslassen, gleich was die Leitung tut.
 
 **Meldungen.** Ein Ereignis sagt, was geschehen ist, nie was gilt. `number` läuft seit dem
 Dienststart fort. Jede neue Verbindung bekommt die letzten 50 noch einmal, die älteste zuerst.
@@ -119,7 +125,10 @@ bestätigt oder die Maschine nicht mehr wartet.
 **Warteschlange.** Jede Verbindung hat ihre eigene. Vom Status schickt der Service nur den
 neuesten, Antworten und Ereignisse der Reihe nach. Liegen 200 davon, trennt er die
 Verbindung. Alle 5 s schickt er einen Ping; bleibt die Antwort 2,5 s aus, trennt er auch.
-Hat ein Gerät mehr als 32 Verbindungen offen, schließt er überzählige.
+
+**Zahl der Verbindungen.** Ein Gerät darf 32 offen haben, alle Geräte im Netz zusammen 256.
+Überzählige schließt der Service. Angemeldete bleiben, von den übrigen fallen die ältesten
+zuerst. Der Bildschirm an der Maschine zählt nicht zum Netz.
 
 ## Meilenstein 4: Programmablage, Lauf und Vorschau
 

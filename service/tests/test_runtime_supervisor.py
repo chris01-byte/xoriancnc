@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Callable, Coroutine
 from pathlib import Path
@@ -250,6 +251,25 @@ def test_activation_runs_in_the_background_and_marks_the_profile(run) -> None:  
     run(scenario)
 
 
+def test_a_hanging_disk_does_not_keep_the_machine_running(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Acht Anfragen, die auf die Platte warten, belegten alle Threads. Nach dem Ende des
+    Service fuhr eine Achse noch 14 s und 93 mm weiter."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        disk = threading.Event()
+        waiting = [asyncio.create_task(asyncio.to_thread(disk.wait)) for _ in range(64)]
+        await asyncio.sleep(0.05)
+        try:
+            await asyncio.wait_for(plant.supervisor.close(), 5.0)
+            assert plant.supervisor._control_state != "connected"
+        finally:
+            disk.set()
+            await asyncio.gather(*waiting)
+
+    run(scenario)
+
+
 @pytest.mark.parametrize("recovers", [True, False])
 def test_a_failed_activation_reports_what_is_running_now(run, recovers: bool) -> None:  # type: ignore[no-untyped-def]
     """Beide Fälle bekommen einen zutreffenden Text, Health antwortet durchgehend (B-55)."""
@@ -280,6 +300,8 @@ def test_a_failed_activation_reports_what_is_running_now(run, recovers: bool) ->
         assert status["link"]["linuxcnc"] == ("connected" if recovers else "failed")
         assert plant.store.active_name() == "sim"
         assert len(_starts(plant)) == 3
+        # Jeder Ausfall steht auch in der Meldungsliste, obwohl es die Sitzung nicht mehr gibt.
+        assert plant.event_names.count("control_failed") == (1 if recovers else 2)
 
     run(scenario)
 

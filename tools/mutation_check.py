@@ -104,6 +104,7 @@ FIRST_TESTS = {
         "test_health_and_static_hosting.py",
         "test_status_stream.py",
     ),
+    ACCESS: ("test_lan_access.py",),
     STATUS_READER: ("test_status_stream.py",),
     STATUS_FIELDS: ("test_commands.py", "test_tool_table.py"),
     MESSAGE_STORE: ("test_command_stream.py",),
@@ -131,6 +132,235 @@ class Mutation:
 
 
 FAULTS: tuple[Mutation, ...] = (
+    Mutation(
+        "Ein Fehler beendet die Verteilung an alle",
+        STATUS_STREAM,
+        '        except Exception as error:\n            self._faults.report(f"{work',
+        '        except ArithmeticError as error:\n            self._faults.report(f"{work',
+    ),
+    Mutation(
+        "Kommandos vor alten Werten gehen durch",
+        STATUS_STREAM,
+        "    if age > OUTDATED_AFTER_SECONDS:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Hinter einer trägen Leitung fährt ein gehaltener Jog weiter",
+        STATUS_STREAM,
+        "    if action in _HELD_JOG and age > _HELD_JOG_OUTDATED_AFTER_SECONDS:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Eine späte Erneuerung verlängert den Jog um die ganze Frist",
+        STATUS_STREAM,
+        "            if seconds is not None and action in _HELD_JOG:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Als Kommazahl geschrieben umgeht eine Zeit die Prüfung",
+        STATUS_STREAM,
+        "if isinstance(seen_at, (int, float)) else None",
+        "if isinstance(seen_at, int) else None",
+    ),
+    Mutation(
+        "Ein Stopp scheitert an einem Feld, das er nicht braucht",
+        STATUS_STREAM,
+        "        message = _without_needless_fields(message)\n",
+        "",
+    ),
+    Mutation(
+        "Große Antworten warten auf die Platte",
+        STATUS_STREAM,
+        "heartbeat=_PING_SECONDS, compress=False)",
+        "heartbeat=_PING_SECONDS)",
+    ),
+    Mutation(
+        "Das Ende der Steuerung wartet auf die Platte",
+        APP,
+        "        await _in_own_thread(session.runtime.stop)\n",
+        "        await asyncio.to_thread(session.runtime.stop)\n",
+    ),
+    Mutation(
+        "Fremde dürfen mehr als sich anmelden",
+        STATUS_STREAM,
+        "                if is_stranger:\n",
+        "                if False:\n",
+    ),
+    Mutation(
+        "Fremde schicken beliebig große Nachrichten",
+        STATUS_STREAM,
+        "                if is_stranger and len(inbound.data) > _LONGEST_LOGIN:\n",
+        "                if False:\n",
+    ),
+    Mutation(
+        "Eine PIN zu prüfen hält alle auf",
+        ACCESS,
+        (
+            "            is_right = await asyncio.get_running_loop().run_in_executor(\n"
+            "                self._checking, _verify_pin, pin, config.pin_hash\n"
+            "            )\n"
+        ),
+        "            is_right = _verify_pin(pin, config.pin_hash)\n",
+    ),
+    Mutation(
+        "Ein Gerät belegt die Prüfung der PIN für sich",
+        ACCESS,
+        "        async with turn:\n",
+        "        async with asyncio.Lock():\n",
+    ),
+    Mutation(
+        "Nach der zweiten Anmeldung nennt der Status die alte Rolle",
+        STATUS_STREAM,
+        "                session.outbox.grant(self._granted(session))\n",
+        "",
+    ),
+    Mutation(
+        "Die zweite Anmeldung schickt alles noch einmal",
+        STATUS_STREAM,
+        "        if session.role is not None and not session.ready:\n",
+        "        if session.role is not None:\n",
+    ),
+    Mutation(
+        "Nach der zweiten Anmeldung gilt der erste Ausweis weiter",
+        STATUS_STREAM,
+        "                self._access_policy.revoke(session.access_token)\n",
+        "",
+    ),
+    Mutation(
+        "Der Ausweis gilt nach dem Trennen weiter",
+        STATUS_STREAM,
+        (
+            "            transport.abort()\n"
+            "            self._access_policy.revoke(session.access_token)\n"
+        ),
+        "            transport.abort()\n",
+    ),
+    Mutation(
+        "Eine Antwort mit „keine Zahl“ geht hinaus",
+        STATUS_STREAM,
+        "            _json_text(response)  #",
+        "            #",
+    ),
+    Mutation(
+        "Was beim Ende des Service noch geschah, steht nirgends",
+        STATUS_STREAM,
+        "            await self._attempt(self._publish_events)\n",
+        "",
+    ),
+    Mutation(
+        "Die letzten Ereignisse einer Sitzung gehen verloren",
+        APP,
+        "        self._left_over += session.commands.last_events()\n",
+        "",
+    ),
+    Mutation(
+        "Unlesbarer Status hält die Meldung der Freigabekette zurück",
+        APP,
+        (
+            "        events = [*left_over, *self._session.commands.drain_events()]\n"
+            "        try:\n"
+            "            self._log_changes()\n"
+        ),
+        (
+            "        self._log_changes()\n"
+            "        events = [*left_over, *self._session.commands.drain_events()]\n"
+            "        try:\n"
+            "            pass\n"
+        ),
+    ),
+    Mutation(
+        "Örtliche Verbindungen zählen zum Netz",
+        STATUS_STREAM,
+        '            kept["alle"] += is_remote\n',
+        '            kept["alle"] += 1\n',
+    ),
+    Mutation(
+        "Der Ping kommt alle zehn Minuten",
+        STATUS_STREAM,
+        "_PING_SECONDS = 5.0\n",
+        "_PING_SECONDS = 600.0\n",
+    ),
+    Mutation(
+        "Ein Gerät darf beliebig viele Verbindungen öffnen",
+        STATUS_STREAM,
+        "_CONNECTIONS_PER_DEVICE = 32\n",
+        "_CONNECTIONS_PER_DEVICE = 100_000\n",
+    ),
+    Mutation(
+        "Alle Geräte zusammen dürfen beliebig viele Verbindungen öffnen",
+        STATUS_STREAM,
+        "_REMOTE_CONNECTIONS = 256\n",
+        "_REMOTE_CONNECTIONS = 100_000\n",
+    ),
+    Mutation(
+        "Ruhe gilt als Hänger des Service",
+        STATUS_STREAM,
+        "            self._lag.running()\n",
+        "",
+    ),
+    Mutation(
+        "Die Zeit wird nach den Werten gelesen",
+        STATUS_READER,
+        (
+            "            self._measured_at_ms = round(self._source.measured_at * 1000)\n"
+            "            status = self._source.snapshot()\n"
+        ),
+        (
+            "            status = self._source.snapshot()\n"
+            "            self._measured_at_ms = round(self._source.measured_at * 1000)\n"
+        ),
+    ),
+    Mutation(
+        "Liegen gebliebene Werte gelten bei der Ankunft als neu",
+        CONTROL,
+        "                self._status_at = min(measured_at, self._last_message_at)\n",
+        "                self._status_at = self._last_message_at\n",
+    ),
+    Mutation(
+        "Eine Messzeit aus der Zukunft macht Werte frisch",
+        CONTROL,
+        "                self._status_at = min(measured_at, self._last_message_at)\n",
+        "                self._status_at = measured_at\n",
+    ),
+    Mutation(
+        "Der Maschinenprozess nennt die Zeit nach dem Lesen",
+        PROCESS,
+        "        self._measured_at = self._clock()\n        self._stat.poll()\n",
+        "        self._stat.poll()\n        self._measured_at = self._clock()\n",
+    ),
+    Mutation(
+        "Ein zweiter Umrichterfehler wird verschwiegen",
+        MODBUS,
+        "        if code not in recent:\n",
+        "        if not recent:\n",
+    ),
+    Mutation(
+        "Derselbe Umrichterfehler kommt nach jeder Lücke wieder",
+        MODBUS,
+        "        if code not in recent:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Ein zählendes Register meldet sich bei jeder Abfrage",
+        MODBUS,
+        "            if self._fault_budget < 1.0:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Hängt die Abfrage des Umrichters, gelten seine Werte weiter",
+        MODBUS,
+        "            if silent_seconds <= self._patience_seconds:\n",
+        "            if True:\n",
+    ),
+    Mutation(
+        "Eine späte Bestätigung löscht die nächste Anforderung",
+        COMMANDS,
+        '        await self._send("event.ack", params, sent_at)\n',
+        (
+            '        await self._send("event.ack", params, sent_at)\n'
+            "        self._pending_tool_change = None\n"
+        ),
+    ),
     Mutation(
         "Eine Zeit von vor dem Neustart gilt als frisch",
         STATUS_STREAM,
@@ -252,28 +482,10 @@ FAULTS: tuple[Mutation, ...] = (
         "                pass\n",
     ),
     Mutation(
-        "Ein Fehler beendet die Verteilung an alle",
-        STATUS_STREAM,
-        '            except Exception as error:\n                self._faults.report(f"{work',
-        '            except ArithmeticError as error:\n                self._faults.report(f"{work',
-    ),
-    Mutation(
         "Viele Meldungen auf einmal trennen jedes Gerät",
         STATUS_STREAM,
         "            await asyncio.sleep(0)\n",
         "",
-    ),
-    Mutation(
-        "Kommandos vor alten Werten gehen durch",
-        STATUS_STREAM,
-        "    if age <= OUTDATED_AFTER_SECONDS:\n",
-        "    if True:\n",
-    ),
-    Mutation(
-        "Stopp verfällt vor alten Werten",
-        STATUS_STREAM,
-        ' or command.get("action") in STOPPING_ACTIONS:\n        return None\n    age',
-        ":\n        return None\n    age",
     ),
     Mutation(
         "Ein Gerät verbraucht alle Verbindungen",
@@ -395,18 +607,6 @@ FAULTS: tuple[Mutation, ...] = (
         MODBUS,
         "        return since > _GAP_SECONDS\n",
         "        return True\n",
-    ),
-    Mutation(
-        "Derselbe Umrichterfehler kommt nach jeder Lücke wieder",
-        MODBUS,
-        "            lasts = now - self._fault_seen_at <= _GAP_SECONDS\n",
-        "            lasts = False\n",
-    ),
-    Mutation(
-        "Ein zählendes Register meldet sich bei jeder Abfrage",
-        MODBUS,
-        "        if now - self._fault_reported_at > _BETWEEN_FAULTS_SECONDS:\n",
-        "        if True:\n",
     ),
     Mutation(
         "Runde Ecken bleiben unerwähnt",
@@ -714,21 +914,6 @@ FAULTS: tuple[Mutation, ...] = (
         PROFILE_MANAGER,
         "        if name == self._activator.activating:\n",
         "        if False:\n",
-    ),
-    Mutation(
-        "Unlesbarer Status hält die Meldung der Freigabekette zurück",
-        APP,
-        (
-            "        events = self._session.commands.drain_events()\n"
-            "        try:\n"
-            "            self._log_changes()\n"
-        ),
-        (
-            "        self._log_changes()\n"
-            "        events = self._session.commands.drain_events()\n"
-            "        try:\n"
-            "            pass\n"
-        ),
     ),
     Mutation(
         "Health meldet bereit trotz ausgefallener Steuerung",

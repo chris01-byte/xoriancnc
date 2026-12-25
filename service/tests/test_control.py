@@ -309,6 +309,25 @@ def test_values_get_old_when_only_the_supervision_hangs(
     assert control.measured_at is None
 
 
+@pytest.mark.parametrize(("age", "expected"), [(16.0, 16.0), (-100.0, 0.0)])
+def test_what_piled_up_is_as_old_as_it_was_measured(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch, age: float, expected: float
+) -> None:
+    """# SAFETY: Nach 20 s Stillstand galten 16 s alte Werte als frisch, weil sie eben erst ankamen.
+    Eine Zeit aus der Zukunft gilt als jetzt."""
+    control = stage.connected()
+    go_on = threading.Event()
+    monkeypatch.setattr(Control, "_read_messages", lambda _self: go_on.wait(5.0))
+    time.sleep(0.1)
+    try:
+        control._handle({**fake_linuxcnc.status("idle"), "measured_at": time.monotonic() - age})
+
+        assert control.measured_at is not None
+        assert time.monotonic() - control.measured_at == pytest.approx(expected, abs=0.2)
+    finally:
+        go_on.set()
+
+
 def test_too_many_open_files_never_hide_a_failure(stage: Stage) -> None:
     """# SAFETY: Tausend leere Verbindungen genügten, und der Service meldete ein totes LinuxCNC
     weiter als bereit."""

@@ -411,6 +411,25 @@ def test_a_failure_during_a_program_ends_it_as_well(
     assert service.drain_events() == []
 
 
+def test_a_program_that_ends_with_the_control_is_reported_once(
+    profile: MachineProfile, tmp_path: Path
+) -> None:
+    """Endete der Service im Programmlauf, stand nirgends, dass das Teil nicht fertig ist."""
+    control = FakeMachineControl()
+    service = command_service(control, profile, stored_programs(tmp_path, "nut.ngc"))
+    asyncio.run(execute(service, "program.load", {"name": "nut.ngc"}))
+    asyncio.run(start_program(service))
+    service.drain_events()
+
+    control.control_state = "failed"  # So sieht der Service auch eine beendete Steuerung.
+    (event,) = service.last_events()
+
+    validate_event(event)
+    assert (event["name"], event["data"]["outcome"]) == ("program_ended", "failed")  # type: ignore[index]
+    assert "Das Teil ist nicht fertig." in str(event["message"])
+    assert service.last_events() == []
+
+
 def test_a_failure_with_an_announced_end_is_not_reported_twice(
     profile: MachineProfile, tmp_path: Path
 ) -> None:

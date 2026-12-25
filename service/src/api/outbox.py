@@ -42,7 +42,7 @@ class Outbox:
         self._filled.set()
 
     def grant(self, access: Mapping[str, object]) -> None:
-        """Vermerke, was diese Verbindung darf. Das steht in ihrem ersten Status."""
+        """Vermerke, was diese Verbindung darf. Das steht in ihrem nächsten Status."""
         self._access = json.dumps(access)
 
     def show(self, status: CheckedStatus) -> None:

@@ -38,8 +38,10 @@ _QUANTITY_NAMES: Mapping[str, str] = {
 }
 # Was kürzer weg war, ist nicht neu. Sonst füllte ein Wackelkontakt die Meldungsliste.
 _GAP_SECONDS = 10.0
-# Ein Register, das kein Fehlercode ist, zählt vielleicht bei jeder Abfrage weiter.
-_BETWEEN_FAULTS_SECONDS = 5.0
+# So viele Umrichterfehler meldet der Service auf einmal, danach einen je Minute. Ein Register, das
+# gar kein Fehlercode ist, nennt vielleicht bei jeder Abfrage einen anderen.
+_FAULTS_AT_ONCE = 5.0
+_SECONDS_PER_FAULT = 60.0
 
 
 class ModbusTelemetryError(RuntimeError):
@@ -194,9 +196,13 @@ class SpindleTelemetryPoller:
         self._consecutive_failures = 0
         self._last_seen: dict[str, float] = {}
         """Wann eine Störung zuletzt anhielt, je Art."""
-        self._fault_code = 0
-        """Der zuletzt gemeldete Umrichterfehler."""
-        self._fault_reported_at = self._fault_seen_at = float("-inf")
+        self._reported_faults: dict[int, float] = {}
+        """Wann ein gemeldeter Umrichterfehler zuletzt anstand, je Code."""
+        self._fault_budget, self._fault_budget_at = _FAULTS_AT_ONCE, clock()
+        self._polled_at: float | None = None
+        """Wann die letzte Abfrage zu Ende ging, gleich wie."""
+        cycle_ms = profile.poll_interval_ms + len(profile.registers) * profile.timeout_ms
+        self._patience_seconds = profile.failure_threshold * cycle_ms / 1000.0 + 1.0
         self._events: deque[dict[str, object]] = deque()
         self._faults = FaultLog(_LOGGER)
         self._telemetry = SpindleTelemetry(
@@ -215,6 +221,7 @@ class SpindleTelemetryPoller:
             if self._thread is not None:
                 return
             self._stop_requested.clear()
+            self._polled_at = self._clock()
             self._thread = threading.Thread(
                 target=self._run,
                 name="xoriand-modbus-telemetry",
@@ -254,9 +261,21 @@ class SpindleTelemetryPoller:
         self._record_success(measured)
 
     def snapshot(self) -> SpindleTelemetry:
-        """Liefere den letzten atomar festgehaltenen Telemetrie-Schnappschuss."""
+        """Liefere die letzten Werte und sage, ob sie veraltet sind."""
         with self._lock:
-            return self._telemetry
+            if self._polled_at is None:
+                return self._telemetry
+            silent_seconds = self._clock() - self._polled_at
+            if silent_seconds <= self._patience_seconds:
+                return self._telemetry
+            # SAFETY: A call that never returns reports no failure either. Without this the old
+            # values would count as fresh for ever.
+            if self._is_new("hang"):
+                text = f"Die Abfrage des Umrichters hängt seit {silent_seconds:.0f} s."
+                self._events.append(
+                    new_event("message", "warning", f"{text} Seine Werte sind veraltet.")
+                )
+            return replace(self._telemetry, stale=True, link="error")
 
     def drain_events(self) -> list[dict[str, object]]:
         """Liefere Warn- und Umrichterfehler genau einmal für den Event-Stream."""
@@ -279,6 +298,7 @@ class SpindleTelemetryPoller:
 
     def _record_failure(self, error: Exception) -> None:
         with self._lock:
+            self._polled_at = self._clock()
             self._consecutive_failures += 1
             stale = self._consecutive_failures >= self._profile.failure_threshold
             if stale and self._is_new("outage"):
@@ -294,6 +314,7 @@ class SpindleTelemetryPoller:
 
     def _record_success(self, measured: Mapping[str, float]) -> None:
         with self._lock:
+            self._polled_at = self._clock()
             values = {name: self._plausible(name, value) for name, value in measured.items()}
             fault = values["drive_fault"]
             fault_code = None if fault is None else round(fault)
@@ -338,13 +359,24 @@ class SpindleTelemetryPoller:
         if code == 0:
             return
         now = self._clock()
-        if code == self._fault_code:
-            lasts = now - self._fault_seen_at <= _GAP_SECONDS
-            self._fault_seen_at = now
-            if lasts:
+        recent = {c: at for c, at in self._reported_faults.items() if now - at <= _GAP_SECONDS}
+        self._reported_faults = recent
+        if code not in recent:
+            earned = (now - self._fault_budget_at) / _SECONDS_PER_FAULT
+            self._fault_budget = min(_FAULTS_AT_ONCE, self._fault_budget + earned)
+            self._fault_budget_at = now
+            if self._fault_budget < 1.0:
+                if self._is_new("fault_flood"):
+                    self._events.append(
+                        new_event(
+                            "message",
+                            "warning",
+                            "Der Umrichter meldet ständig andere Fehler. Bitte im Profil "
+                            "prüfen, ob das Register wirklich den Fehlercode enthält.",
+                        )
+                    )
                 return
-        if now - self._fault_reported_at > _BETWEEN_FAULTS_SECONDS:
-            self._fault_code, self._fault_reported_at, self._fault_seen_at = code, now, now
+            self._fault_budget -= 1.0
             self._events.append(
                 new_event(
                     "spindle_drive_fault",
@@ -353,6 +385,7 @@ class SpindleTelemetryPoller:
                     {"code": code, "text": text},
                 )
             )
+        recent[code] = now
 
     def _is_new(self, trouble: str) -> bool:
         """Sage, ob eine Störung neu ist oder nur anhält, auch mit kurzen Lücken."""

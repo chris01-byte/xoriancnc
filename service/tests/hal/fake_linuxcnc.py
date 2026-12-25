@@ -137,6 +137,7 @@ def status(activity: str) -> dict[str, object]:
     release = {"granted": True, "heartbeat": True, "card": None, "drives": None}
     return {
         "type": "status",
+        "measured_at": time.monotonic(),
         "activity": activity,
         "machine": {
             "machine_state": {"estop": "estop", "off": "off"}.get(activity, "on"),
