@@ -619,7 +619,7 @@ def _runs(pid: str) -> bool:
     """Ein beendeter Prozess kann noch als Zombie dastehen, bis ihn jemand abholt."""
     try:
         return Path(f"/proc/{pid}/stat").read_text("utf-8").rpartition(")")[2].split()[0] != "Z"
-    except FileNotFoundError:
+    except OSError:  # Verschwindet er beim Lesen, heißt der Fehler ProcessLookupError.
         return False
 
 
@@ -627,4 +627,11 @@ def _children(parent: int | None = None) -> list[str]:
     """Nenne die Vorschauprozesse dieses Tests oder eines anderen Service."""
     own = str(parent or os.getpid())
     children = Path(f"/proc/{own}/task/{own}/children").read_text(encoding="ascii").split()
-    return [pid for pid in children if DOUBLE in Path(f"/proc/{pid}/cmdline").read_text("utf-8")]
+    return [pid for pid in children if DOUBLE in _command_line(pid)]
+
+
+def _command_line(pid: str) -> str:
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_text("utf-8")
+    except OSError:
+        return ""
