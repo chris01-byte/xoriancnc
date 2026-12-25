@@ -25,6 +25,7 @@ from core.preview.job import (
     ParameterUse,
     PreviewError,
     PreviewJob,
+    SlantingMove,
     StartState,
     Summary,
     ToolData,
@@ -175,12 +176,15 @@ def test_the_operator_learns_how_often_the_program_waits(
     [
         (9, "G0 X1\nT5 M6", 9),
         (0, "G0 X1\nT5 M6", 0),
-        (9, "T5 M6\nG0 X1", 5),  # Vor dem Wechsel fährt nur Z nach oben.
-        (9, "G0 X5\nT5 M6\nG1 X1 F600", 5),  # Dort steht es schon.
+        (9, "T9 M6\nG0 X1", 9),  # Vor dem Wechsel fährt nur Z nach oben.
+        # Hier fragt LinuxCNC, bevor sich etwas bewegt. Bei X 5 steht es schon.
+        (9, "T5 M6\nG0 X1", None),
+        (9, "G0 X5\nT5 M6\nG1 X1 F600", None),
+        (0, "T0 M6\nG0 X1", None),
         (9, "T5 M6", None),
     ],
 )
-def test_the_first_tool_that_moves_is_known(
+def test_the_tool_that_moves_before_anybody_is_asked_is_known(
     tmp_path: Path, in_spindle: int, text: str, first: int | None
 ) -> None:
     """# SAFETY: Nach einem abgebrochenen Wechsel steckt es vielleicht gar nicht (B-104)."""
@@ -532,24 +536,194 @@ def _clear_for_a_change(recorder: Recorder, *place: float) -> None:
     recorder.straight_traverse(*inches(*place), *(0.0,) * 6)
 
 
+_SLANTING = ProgramText(b"G41 D5\nG40 G0 X1 Y1\nG0 Z5\nG0 Z[FIX[2]] X9\nT5 M6 X7\nG0 Z9")
+
+
+def _slanting_move(
+    line: int, end: tuple[float, ...], *, up_to: float | None = None, **options: Any
+) -> SlantingMove | None:
+    """Ein Schnitt von (0, 0, 2) nach (10, 20, -30), dann in einer Zeile weiter nach ``end``.
+
+    Mit ``up_to`` fährt das Werkzeug davor so weit heraus.
+    """
+    view = View()
+    recorder = make_recorder(view=view, text=_SLANTING, **options)
+    recorder.straight_traverse(*inches(0.0, 0.0, 2.0), *(0.0,) * 6)
+    recorder.straight_feed(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
+    if up_to is not None:
+        recorder.straight_traverse(*inches(10.0, 20.0, up_to), *(0.0,) * 6)
+    begin_line(recorder, line)
+    x, y, z = end
+    view.position_error = (x - 10.0, y - 20.0, 0.0)  # Dort steht LinuxCNC, wie es glaubt.
+    recorder.straight_traverse(*inches(x, y, z), *(0.0,) * 6)
+    return recorder.finish().slanting_move
+
+
 @pytest.mark.parametrize(
-    ("place", "refused"),
+    ("line", "end", "found"),
     [
-        ((10.0, 20.0, 0.0), False),
-        ((10.0005, 20.0, 0.0), False),
-        ((13.0, 20.0, 0.0), True),
-        ((10.0, 17.0, 0.0), True),
+        (3, (13.0, 24.0, 5.0), 5.0),
+        (3, (10.0, 17.0, 5.0), 3.0),
+        (3, (10.0005, 20.0, 5.0), None),
+        # Hier will der Satz dorthin.
+        (2, (13.0, 24.0, -30.0), None),
+        (4, (13.0, 24.0, 5.0), None),
     ],
 )
-def test_a_way_up_at_a_slant_is_refused(place: tuple[float, ...], refused: bool) -> None:
-    """# SAFETY: Nach einem ``G40`` ohne Weg führe es im Eilgang in die fertige Kontur (B-105)."""
-    recorder = make_recorder()
-    recorder.straight_traverse(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
-    begin_line(recorder, 5)
-    _clear_for_a_change(recorder, *place)
+def test_a_line_that_only_names_z_must_not_move_x_and_y(
+    line: int, end: tuple[float, ...], found: float | None
+) -> None:
+    """# SAFETY: Nach ``G40`` führe es sonst im Eilgang durch die fertige Kontur (B-105)."""
+    move = _slanting_move(line, end)
 
-    found = Unsupported("slanting_retract", 5) if refused else None
-    assert recorder.finish().unsupported == found
+    assert (None if move is None else (move.line, pytest.approx(move.sideways_mm))) == (
+        None if found is None else (line, found)
+    )
+
+
+@pytest.mark.parametrize(
+    ("up_to", "asks"), [(-29.0, True), (1.9, True), (2.0, False), (5.0, False)]
+)
+def test_above_the_workpiece_a_slanting_move_does_no_harm(up_to: float, asks: bool) -> None:
+    """Erst herausfahren, dann ``G40``: So macht es auch das Beispiel von LinuxCNC. Wo das Material
+    beginnt, weiß niemand genau. Sicher darüber ist, wo das Werkzeug eingetaucht ist."""
+    assert (_slanting_move(3, (13.0, 24.0, 9.0), up_to=up_to) is not None) is asks
+
+
+def test_the_place_linuxcnc_believes_in_counts_in_the_unit_of_the_program() -> None:
+    view = View()
+    recorder = make_recorder(view=view, text=_SLANTING)
+    recorder.straight_feed(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
+    view.in_inches = True
+    begin_line(recorder, 3)
+    view.position_error = inches(3.0, 4.0, 0.0)
+    recorder.straight_traverse(*inches(13.0, 24.0, 5.0), *(0.0,) * 6)
+
+    assert recorder.finish().slanting_move == SlantingMove(3, pytest.approx(5.0))
+
+
+def test_what_compensation_holds_back_is_no_slanting_move() -> None:
+    """LinuxCNC gibt den letzten Weg erst mit dem Satz danach heraus, auch wenn der nur Z nennt."""
+    view = View()
+    view.is_compensating = True
+    recorder = make_recorder(view=view, text=_SLANTING)
+    recorder.straight_feed(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
+
+    _move_to(recorder, 3, 13.0, 24.0, -30.0)
+
+    assert recorder.finish().slanting_move is None
+
+
+def _move_to(recorder: Recorder, line: int, *place: float) -> None:
+    """Fahre in einer Zeile dorthin, wo LinuxCNC sich schon glaubt."""
+    begin_line(recorder, line)
+    here = recorder._view.position  # type: ignore[attr-defined]
+    x, y, _ = place
+    recorder._view.position_error = (x - here[0], y - here[1], 0.0)  # type: ignore[attr-defined]
+    recorder.straight_traverse(*inches(*place), *(0.0,) * 6)
+    recorder._view.position_error = (0.0, 0.0, 0.0)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("circle", "z"),
+    [
+        # Ein voller Kreis endet, wo er beginnt.
+        ({"end": (10.0, 20.0, -30.0), "center": (5.0, 20.0), "turns": 1}, -30.0),
+        # Eine Schraube nach unten schneidet fast schon in der Höhe, in der sie beginnt.
+        ({"end": (10.0, 20.0, -40.0), "center": (5.0, 20.0), "turns": 1}, -30.5),
+    ],
+)
+def test_a_circle_is_a_cut_wherever_it_ends(circle: dict[str, Any], z: float) -> None:
+    recorder = make_recorder(view=View(), text=_SLANTING)
+    recorder.straight_traverse(*inches(10.0, 20.0, 5.0), *(0.0,) * 6)
+    recorder.straight_traverse(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
+    arc_to(recorder, *circle.values())
+    recorder.straight_traverse(*inches(10.0, 20.0, z), *(0.0,) * 6)
+
+    _move_to(recorder, 3, 13.0, 24.0, 5.0)
+
+    assert recorder.finish().slanting_move == SlantingMove(3, pytest.approx(5.0))
+
+
+def test_at_the_beginning_the_tool_may_still_stand_in_the_workpiece() -> None:
+    recorder = make_recorder(view=View(), text=_SLANTING)
+
+    _move_to(recorder, 3, 3.0, 4.0, 50.0)
+
+    assert recorder.finish().slanting_move == SlantingMove(3, pytest.approx(5.0))
+
+
+def test_it_is_said_how_many_lines_move_x_and_y_along() -> None:
+    """Sonst bestätigt jemand die eine und weiß nichts von den anderen."""
+    recorder = make_recorder(view=View(), text=_SLANTING)
+    recorder.straight_traverse(*inches(0.0, 0.0, 5.0), *(0.0,) * 6)
+    recorder.straight_feed(*inches(1.0, 0.0, -30.0), *(0.0,) * 6)
+    for line, x in ((3, 4.0), (3, 8.0), (6, 9.0)):
+        _move_to(recorder, line, x, 0.0, -30.0)
+
+    assert recorder.finish().slanting_move == SlantingMove(3, pytest.approx(3.0), 1)
+
+
+@pytest.mark.parametrize(
+    ("code", "names"),
+    [
+        (b"G0 X1", True),
+        (b"G0 Z5 y[#<z>]", True),
+        (b"G0 @5 ^30", True),
+        (b"G0 ^30", True),
+        (b"G53 G0 Z0 (X bleibt)", False),
+        (b"G0 Z[FIX[2] + EXP[1]]", False),
+        (b"G0 Z#<x>", False),
+        (b"G0 Z[#<_y> + 1] X#<z>", True),
+    ],
+)
+def test_a_line_names_x_or_y_or_neither(code: bytes, names: bool) -> None:
+    assert ProgramText(b"M5\n" + code).names_x_or_y(2) is names
+
+
+def test_a_program_without_compensation_and_offsets_is_not_searched() -> None:
+    """Bei Hunderttausenden Sätzen kostete es Zeit."""
+    assert ProgramText(b"T5 M6\nG1 X1 Z-1 F600").may_mislead is False
+    assert ProgramText(b"G10 L2 P0 X1 R30").may_mislead is True
+    assert ProgramText(b"G41 D5").may_mislead is True
+
+
+def test_going_home_moves_x_and_y_on_purpose() -> None:
+    """``G28`` ohne Achse. LinuxCNC glaubt dabei nicht, schon dort zu sein."""
+    view = View()
+    recorder = make_recorder(view=view, text=_SLANTING)
+    recorder.straight_feed(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
+    begin_line(recorder, 3)
+    recorder.straight_traverse(*inches(100.0, 100.0, 0.0), *(0.0,) * 6)
+
+    assert recorder.finish().slanting_move is None
+
+
+@pytest.mark.parametrize(("y", "asks"), [(20.0, False), (17.0, True)])
+def test_the_way_up_before_a_change_names_no_axis_at_all(y: float, asks: bool) -> None:
+    """Auch wenn im selben Satz wie ``M6`` ein X steht. Das gilt erst danach."""
+    recorder = make_recorder(text=_SLANTING)
+    recorder.straight_feed(*inches(10.0, 20.0, -30.0), *(0.0,) * 6)
+    begin_line(recorder, 5)
+    _clear_for_a_change(recorder, 10.0, y, 0.0)
+
+    found = recorder.finish().slanting_move
+    assert (found == SlantingMove(5, pytest.approx(3.0))) if asks else (found is None)
+
+
+def test_a_lost_move_is_noticed_although_the_same_line_begins_anew() -> None:
+    """# SAFETY: Eine Schleife aus einem einzigen Satz mit ``M6``. Im zweiten Durchgang fährt er im
+    Eilgang, und der verdeckte, dass LinuxCNC den Vorschub im ersten ausgelassen hat."""
+    recorder = make_recorder(text=ProgramText(b"T5 M6 G[#1] X[#2]"))
+    begin_line(recorder, 1)
+    recorder.change_tool(0)
+    recorder.straight_feed(*inches(9.0, 0.0, 0.0), *(0.0,) * 6)
+    _clear_for_a_change(recorder, 9.0, 0.0, 25.4)
+    recorder.next_line(state_of(1))
+    recorder.change_tool(0)
+    recorder.straight_traverse(*inches(5.0, 0.0, 0.0), *(0.0,) * 6)
+
+    assert recorder.finish().unsupported == Unsupported("lost_move", 1)
 
 
 def test_behind_the_way_up_the_same_line_goes_on() -> None:
@@ -673,6 +847,21 @@ def test_leaving_a_subprogram_is_checked_one_line_later(line: str) -> None:
         begin_line(recorder, 3)
 
     assert error.value.line == 3
+
+
+@pytest.mark.parametrize(
+    ("code", "refused"),
+    [
+        *((f"G{number} Q100 X9 Z-9 D1", True) for number in (70, 71, 71.1, 71.2, 72, 72.1, 72.2)),
+        ("G73 X9 Z-9 R2 Q1", False),  # Damit bohrt auch eine Fräse.
+        ("G7 X9", False),
+    ],
+)
+def test_a_mill_does_not_turn(code: str, refused: bool) -> None:
+    recorder = make_recorder(text=ProgramText(b"G0 X1\n" + code.encode()))
+    begin_line(recorder, 2)
+
+    assert recorder.unsupported == (Unsupported("turning_cycle", 2) if refused else None)
 
 
 @pytest.mark.parametrize("spline", ["G5 X9 I1 J1 P1 Q1", "G5.1 X9 I1 J1", "G5.2 X9 Y9 P1", "G5.3"])

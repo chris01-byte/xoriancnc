@@ -286,14 +286,17 @@ def test_a_value_from_an_earlier_run_is_noticed(
         ("O1\nM98 P100\nM2\nO100\nG1 X20 F3000\nM99\n", None),
         ("%\nG91\nG1 X9 F600\nM99\n%\n", None),
         ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nG0 X30\nM6\nM2\n", None),
-        ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nM6\nM2\n", Unsupported("slanting_retract", 7)),
-        ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nG0 Z-4\nM6\nM2\n", None),
-        # Eine neue Drehung verschiebt bei LinuxCNC auch, was G52 verschoben hat, um 4 mm gemessen.
-        ("G52 X-9 Y5\nG10 L2 P0 X8 R-30\nT5 M6\nM2\n", Unsupported("slanting_retract", 3)),
-        ("G52 X-9 Y5\nG10 L2 P0 X8 R-30\nG0 X0 Y0\nT5 M6\nM2\n", None),
-        ("G10 L2 P0 X8 R-30\nG52 X-9 Y5\nT5 M6\nM2\n", None),
-        # M66 wartet, und danach fragt LinuxCNC die Maschine, wo sie steht.
-        ("G42 D5\nF600\nG1 X20\nT5\nG1 Y20\nG40\nM66 P0 L0\nM6\nM2\n", None),
+        # Der Vorschub im ersten Durchgang fehlt, der Eilgang im zweiten verdeckte das.
+        (
+            "F600\n#1=1\n#2=1\no1 repeat [2]\nT[#1] M6 G[#2] X[100+#1*10] Z-20\n#1=5\n#2=0\n"
+            "o1 endrepeat\nM2\n",
+            Unsupported("lost_move", 5),
+        ),
+        (
+            "G18\nF400\nO100 SUB\nG0 Z-12 X14\nG1 Z-10 X14\nG1 X10 Z-10\nG1 X5 Z0\nO100 ENDSUB\n"
+            "G70 Q100 X15 Z4 D1 P1\nM2\n",
+            Unsupported("turning_cycle", 9),
+        ),
         ("G0 X9\nM2\nM61 Q5\n", None),
     ],
 )
@@ -301,6 +304,52 @@ def test_what_the_machine_would_do_differently_is_refused(
     text: str, found: Unsupported | None
 ) -> None:
     assert _preview(text).unsupported == found
+
+
+_CONTOUR = "G42 D5\nF600\nG1 X20 Y9 Z-20\nT5\nG1 Y20\n"
+"""Endet am Teil. Der Fräser steht um seinen Halbmesser neben dem Punkt, den das Programm nennt."""
+_TURNED = "F600\nG1 X20 Y9 Z-20\nG52 X-9 Y5\nG10 L2 P0 X8 R-30\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        (_CONTOUR + "G40\nM6\nM2\n", 7),
+        (_CONTOUR + "G40\nG0 Z-4\nM6\nM2\n", 7),
+        (_CONTOUR + "G40\nG53 G0 Z0\nM6\nM2\n", 7),
+        (_CONTOUR + "G40\nG1 Z[FIX[-4.5]]\nM6\nM2\n", 7),
+        (_CONTOUR + "G40 G0 Z-4\nM6\nM2\n", 6),
+        (_CONTOUR + "G40\nG91 G28 Z0\nG90\nM6\nM2\n", 7),
+        # Ein Stück höher in derselben Tasche hilft nicht.
+        ("G0 Z-10\n" + _CONTOUR + "G1 Z-15\nG40\nG0 Z-4\nM6\nM2\n", 9),
+        ("G42 D5\nF600\nG1 X20 Y9 Z-9\nG1 Y20 Z-20\nG0 Z-12\nG40\nG0 Z-4\nM2\n", 7),
+        # Eine neue Drehung verschiebt bei LinuxCNC auch, was G52 verschoben hat, um 4 mm gemessen.
+        (_TURNED + "T5 M6\nM2\n", 5),
+        (_TURNED + "G0 X0 Y0\nT5 M6\nM2\n", None),
+        ("F600\nG1 X20 Y9 Z-20\nG10 L2 P0 X8 R-30\nG52 X-9 Y5\nT5 M6\nM2\n", None),
+        # Ganz am Anfang steht das Werkzeug vielleicht noch im Werkstück.
+        ("G52 X-9 Y5\nG10 L2 P0 X8 R-30\nT5 M6\nM2\n", 3),
+        # In Zoll, und nach einem vollen Kreis, der im Eilgang erreicht wurde.
+        ("G20\nG42 D5\nF20\nG1 X1 Y1 Z-1\nG1 Y2\nG40\nG0 Z-0.2\nG21\nM2\n", 7),
+        ("G0 Z-20\nG42 D5\nF600\nG1 X30 Y0\nG3 X30 Y0 I-20\nG40\nG0 Z-4\nM2\n", 7),
+        # So ist es richtig: mit einem Weg in X und Y,
+        (_CONTOUR + "G40 G1 X30 Y30\nM6\nM2\n", None),
+        (_CONTOUR + "G40\nG1 X20 Y20\nM6\nM2\n", None),
+        # oder erst heraus und dann abschalten. In der Luft schadet es nicht.
+        (_CONTOUR + "G0 Z-4\nG40\nM6\nM2\n", None),
+        # M66 wartet, und danach fragt LinuxCNC die Maschine, wo sie steht.
+        (_CONTOUR + "G40\nM66 P0 L0\nM6\nM2\n", None),
+        (_CONTOUR + "G40\nM66 P0 L0\nG0 Z-4\nM6\nM2\n", None),
+    ],
+)
+def test_z_rises_at_a_slant_only_with_a_question(text: str, line: int | None) -> None:
+    """# SAFETY: Nach ``G40`` fährt LinuxCNC mit dem nächsten Satz zum Punkt aus dem Programm, auch
+    wenn er nur Z nennt, im Eilgang durch die fertige Kontur (B-105)."""
+    summary = _preview(text)
+
+    assert summary.unsupported is None
+    found = summary.slanting_move
+    assert (found.line if found is not None else None) == line
 
 
 @pytest.mark.parametrize("approach", ["", "G0 X0 Y0\n"])

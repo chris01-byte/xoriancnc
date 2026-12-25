@@ -16,7 +16,7 @@ from config.profile import load_profile
 from core.errors import SimulatorRuntimeError
 from core.machine.control import Answer, Control, ControlUnavailableError
 from core.simulator import SimulatorRuntime
-from core.tool_data import ToolData, ToolsInUse
+from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
 from tests.machine_bench import Bench
 
@@ -246,6 +246,7 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
     """# SAFETY: Lage, Nullpunkt und Zähler aus zwei Lagen gemischt ließen einen Start durch."""
     machine = control.last["machine"]
     machine["revision"] = 7  # type: ignore[index]
+    machine["aborted_change"] = {"wanted": 3, "in_spindle": 1}  # type: ignore[index]
     reads: list[None] = []
 
     class Counted(type(control)):  # type: ignore[misc]
@@ -260,6 +261,7 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
 
     assert len(reads) == 1
     assert (basis.state.activity, basis.revision) == ("idle", 7)
+    assert basis.aborted_change == AbortedChange(wanted=3, in_spindle=1)
     assert (basis.start.offsets.wcs, basis.origin.wcs) == ("g55", "g55")
     assert basis.start.position_mm[0] == 42.0
     assert basis.overrides["feed"] == 100.0

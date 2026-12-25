@@ -56,6 +56,9 @@ _MEASURES: Final = re.compile(rb"g0*38\.|m0*66(?!\d)")
 # Eine berechnete Nummer kann jede sein.
 _COMPENSATION: Final = re.compile(rb"g(?:0*4[12](?!\d)|\D)")
 _INCHES: Final = re.compile(rb"g(?:0*20(?!\d)|\D)")
+_SETS_SYSTEM: Final = re.compile(rb"g(?:0*10(?!\d)|\D)")
+# Auch Winkel und Radius. Das X in FIX ist keines.
+_SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^]")
 _RESTORES_MODES: Final = re.compile(rb"m0*7[023](?!\d)")
 # Jeder Bogen mit Mittelpunkt hat einen dieser Buchstaben. Ein Kreis mit R kann nicht voll sein.
 _ARC: Final = re.compile(rb"[ijk]")
@@ -120,6 +123,8 @@ class ProgramText:
         self._blocks: dict[int, Block] = {}
         self.compensates = any(_COMPENSATION.search(line) for line in self._codes)
         """Es benutzt die Fräserradiuskorrektur."""
+        self.may_mislead = self.compensates or any(_SETS_SYSTEM.search(c) for c in self._codes)
+        """LinuxCNC kann die Maschine danach woanders vermuten, als sie steht."""
         if self.compensates:
             self._watch_arcs()
 
@@ -192,6 +197,12 @@ class ProgramText:
                 self._blocks.clear()
             block = self._blocks[number] = _parsed(self._codes[number - 1])
         return block
+
+    def names_x_or_y(self, number: int) -> bool:
+        """Melde, ob ein Satz sagt, wohin X oder Y fahren soll."""
+        return (
+            0 < number <= len(self._codes) and _SIDEWAYS.search(self._codes[number - 1]) is not None
+        )
 
     def is_control(self, number: int) -> bool:
         """Melde, ob hier ein Unterprogramm oder eine Schleife beginnt oder endet.

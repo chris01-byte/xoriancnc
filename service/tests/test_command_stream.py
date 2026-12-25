@@ -303,6 +303,10 @@ def test_a_late_confirmation_does_not_meet_a_hand_that_went_back_in(tmp_path: Pa
             assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
             assert service.control.names == ["tool_change.confirm"]
 
+            # Der Maschinenprozess gibt ihr noch einmal 0,5 s. Auch die zählen ab der Anzeige.
+            sent_at = service.control.sent_at[-1]
+            assert sent_at is not None and time.monotonic() - sent_at >= 0.2
+
     asyncio.run(scenario())
 
 

@@ -61,6 +61,10 @@ def observer(workplace: Workplace, tmp_path: Path) -> Iterator[Observer]:
         yield observer
 
 
+def _example(repository_root: Path, name: str) -> str:
+    return (repository_root / "profiles" / "beispiele" / name).read_text(encoding="utf-8")
+
+
 # ---- Warten --------------------------------------------------------------------------------------
 
 _THREE_CHANGES = """G21 G90
@@ -87,7 +91,7 @@ def test_nothing_moves_until_the_right_tool_is_confirmed(
     for tool in (1, 2, 0):
         change = _wait_for_the_change(workplace)
         assert change["tool"]["tool"] == tool
-        before = observer.samples()[-1]
+        before = _while_waiting(observer)
 
         event_id = change["event_id"]
         wrong = workplace.request("tool_change.confirm", event_id=event_id, tool=3)
@@ -125,8 +129,7 @@ def test_the_examples_for_the_acceptance_run_to_the_end(
     workplace: Workplace, repository_root: Path, name: str, changes: list[int]
 ) -> None:
     """Mit ihnen nimmt der Betreiber die Steuerung am Simulator ab (F1)."""
-    text = (repository_root / "profiles" / "beispiele" / name).read_text(encoding="utf-8")
-    workplace.load(text, name)
+    workplace.load(_example(repository_root, name), name)
     workplace.accept("override.set", target="feed", value=200.0)
     check = workplace.check()
     assert (check["findings"], check["tool_changes"]) == ([], len(changes))
@@ -134,6 +137,20 @@ def test_the_examples_for_the_acceptance_run_to_the_end(
     assert workplace.start(check)["status"] == "accepted"
     assert [_confirm(workplace) for _ in changes] == changes
     assert workplace.finish(50.0) == "finished"
+
+
+def test_one_example_leaves_nothing_behind_that_stops_the_other(
+    workplace: Workplace, repository_root: Path
+) -> None:
+    """Die Längenkorrektur gilt nach einem Stopp weiter. Z führe mit ihr über sein oberes Ende, und
+    in der Abnahme war das einfache Programm gesperrt."""
+    _start(workplace, _example(repository_root, "drei-werkzeuge.ngc"))
+    _confirm(workplace)
+    _wait_for_the_change(workplace)
+    workplace.accept("program.stop")
+
+    workplace.load(_example(repository_root, "nut.ngc"))
+    assert codes(workplace.check()) == ["tool_change_aborted"]
 
 
 @pytest.mark.parametrize("left_behind", ["", "G92 Z5", "G55 G43 H3", "G20 G91"])
@@ -171,28 +188,39 @@ M2
 """
 
 
-def test_z_never_leaves_the_contour_at_a_slant(workplace: Workplace, observer: Observer) -> None:
+@pytest.mark.parametrize("before_the_change", ["", "G0 Z-30\n"])
+def test_z_leaves_the_contour_at_a_slant_only_with_a_question(
+    workplace: Workplace, observer: Observer, before_the_change: str
+) -> None:
     """# SAFETY: Nach einem ``G40`` ohne Weg hält LinuxCNC den Punkt des Programms für die Lage der
-    Maschine. Dorthin fuhr es auf dem Weg nach oben, im Eilgang in die fertige Kontur (B-105)."""
-    workplace.load(_OUT_OF_THE_CONTOUR.format(""))
+    Maschine. Dorthin fährt es mit Z nach oben, im Eilgang in die fertige Kontur (B-105)."""
+    workplace.load(_OUT_OF_THE_CONTOUR.format(before_the_change))
     check = workplace.check()
-    assert [(found["code"], found["line"]) for found in check["findings"]] == [
-        ("unsupported_code", 7)
-    ]
-    assert workplace.start(check)["reason"] == "start_blocked"
+    (found,) = check["findings"]
+    assert (found["code"], found["severity"], found["line"]) == ("slanting_move", "confirm", 7)
+    assert "hier um 3 mm" in found["message"]
+    assert workplace.start(check)["reason"] == "confirmation_required"
 
-    begin = _start(workplace, _OUT_OF_THE_CONTOUR.format("G1 Y115\n"))
+    begin = time.monotonic()
+    assert workplace.start(check, "slanting_move")["status"] == "accepted"
     _confirm(workplace)
     assert workplace.finish() == "finished"
-    (request,) = _requests(observer, begin)
-    way = [
-        sample
-        for sample in _since(observer, begin)
-        if sample.time <= request.time and sample.pins[X] > 159.9
-    ]
-    rising = [sample for sample in way if -59.9 < sample.pins[Z] < -0.1]
-    assert len(rising) > 10
-    assert max(abs(sample.pins[Y] - 115.0) for sample in rising) < _ON_TOP_MM
+    # Die Frage stellt sich zu Recht: So weit fuhr Y wirklich mit.
+    rising = _rising(observer, begin)
+    assert rising[-1].pins[Y] - rising[0].pins[Y] == pytest.approx(-3.0, abs=0.1)
+
+
+@pytest.mark.parametrize("instead_of_g40", ["G40 G1 Y120", "G40\nG1 Y115", "G0 Z-5\nG40"])
+def test_a_program_that_leaves_the_contour_properly_starts_without_a_question(
+    workplace: Workplace, observer: Observer, instead_of_g40: str
+) -> None:
+    """Auch, wer erst herausfährt und dann abschaltet. So macht es das Beispiel von LinuxCNC."""
+    begin = _start(workplace, _OUT_OF_THE_CONTOUR.replace("G40", instead_of_g40).format(""))
+    _confirm(workplace)
+    assert workplace.finish() == "finished"
+    rising = [sample for sample in _rising(observer, begin) if sample.pins[Z] < -5.1]
+    ways = [sample.pins[Y] for sample in rising]
+    assert max(ways) - min(ways) < _ON_TOP_MM
 
 
 _FROM_THE_POCKET = """G21 G90
@@ -300,7 +328,7 @@ def test_a_waiting_change_ends_for_good(
     mit einer Bestätigung, die zu spät kommt."""
     _start(workplace, "G21 G90\nT1 M6\nG0 X60\nM2\n")
     change = _wait_for_the_change(workplace)
-    before = observer.samples()[-1]
+    before = _while_waiting(observer)
     ends_it(workplace)
     workplace.rig.wait(lambda: not _pending(workplace), "kein offener Wechsel")
     assert not observer.samples()[-1].pins[TOOL_CHANGE]
@@ -418,6 +446,26 @@ def _confirm(workplace: Workplace) -> int:
 
 def _since(observer: Observer, begin: float) -> list[Sample]:
     return [sample for sample in observer.samples() if sample.time >= begin]
+
+
+def _while_waiting(observer: Observer) -> Sample:
+    """Nenne einen Augenblick, in dem LinuxCNC schon auf das Werkzeug wartet.
+
+    Unter Last hängt der Beobachter hinterher. Dann stammt seine letzte Zeile noch aus der Fahrt.
+    """
+    return observer.wait_for(lambda sample: bool(sample.pins[TOOL_CHANGE]), "die Anforderung")
+
+
+def _rising(observer: Observer, begin: float) -> list[Sample]:
+    """Jeder Augenblick, in dem Z am Ende der Kontur nach oben fährt."""
+    (request,) = _requests(observer, begin)
+    way = [
+        sample
+        for sample in _since(observer, begin)
+        if sample.time <= request.time and sample.pins[X] > 159.9 and -59.9 < sample.pins[Z] < -0.1
+    ]
+    assert len(way) > 10
+    return way
 
 
 def _requests(observer: Observer, begin: float) -> list[Sample]:

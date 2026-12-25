@@ -16,6 +16,8 @@ from core.state_machine import Activity, MachineMode, MachinePowerState, Program
 # So viele Takte muss alles stehen, bevor es als fertig oder als Pause gilt. Zwischen zwei
 # Bewegungen und gleich nach einem Kommando steht sonst kurz alles still.
 QUIET_TICKS = 3
+# So weit fährt Z vor einem Werkzeugwechsel noch, nachdem die Schlange schon leer aussieht.
+_COASTS_MM = 0.5
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,8 @@ class Observation:
     tool_change: bool
     line: int
     """Zeile der laufenden Bewegung, 0 ohne."""
+    clearing: bool = False
+    """Z fährt vor einem Werkzeugwechsel nach oben."""
 
     @property
     def quiet(self) -> bool:
@@ -120,7 +124,9 @@ class ProgramRun:
         self.line: int | None = None
         self.travelled_mm = 0.0
         self._position: tuple[float, ...] | None = None
-        self._changed_at_mm = -1.0
+        self._moved_line: int | None = None
+        """Zeile der letzten Bewegung. Die eines Werkzeugwechsels ist keine."""
+        self._changed_at_mm = float("-inf")
         """So weit war es beim letzten Werkzeugwechsel gefahren."""
         self._interrupted: Literal["aborted", "failed"] | None = None
         self._complete = False
@@ -130,15 +136,21 @@ class ProgramRun:
         if self._position is not None:
             self.travelled_mm += math.dist(position, self._position)
         self._position = tuple(position)
-        if observation.tool_change:
-            self._changed_at_mm = self.travelled_mm
-        # Bis nach dem Wechsel wieder etwas fährt, nennt LinuxCNC noch die Bewegung davor.
-        outdated = not observation.tool_change and self.travelled_mm == self._changed_at_mm
-        if observation.line > 0 and not outdated:
-            # LinuxCNC vergisst sie beim Abbruch.
-            self.line = observation.line
+        if observation.line > 0:  # LinuxCNC vergisst sie beim Abbruch.
+            self._follow_line(observation)
         if observation.power != "on":
             self.interrupt("failed")
+
+    def _follow_line(self, observation: Observation) -> None:
+        """Bis nach einem Wechsel wieder etwas fährt, nennt LinuxCNC noch die Bewegung davor."""
+        if observation.tool_change or observation.clearing:
+            self._changed_at_mm, self.line = self.travelled_mm, observation.line
+            return
+        since = self.travelled_mm - self._changed_at_mm
+        is_same = observation.line == self._moved_line
+        if since == 0.0 or (is_same and since <= _COASTS_MM):
+            return
+        self.line = self._moved_line = observation.line
 
     def interrupt(self, why: Literal["aborted", "failed"]) -> None:
         """Halte fest, warum das Programm nicht regulär endet. Der erste Grund zählt."""

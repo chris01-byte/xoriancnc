@@ -31,8 +31,8 @@ UnsupportedKind = Literal[
     "lost_circle",
     "compensated_circle",
     "open_compensation",
-    "slanting_retract",
     "spline",
+    "turning_cycle",
     "no_end",
 ]
 
@@ -248,6 +248,16 @@ class Unsupported:
 
 
 @dataclass(frozen=True)
+class SlantingMove:
+    """Hier fahren X oder Y mit, obwohl der Satz sie nicht nennt."""
+
+    line: int
+    sideways_mm: float
+    further_lines: int = 0
+    """So viele weitere Zeilen tun dasselbe."""
+
+
+@dataclass(frozen=True)
 class Summary:
     """Was der Service über eine gelungene Vorschau wissen muss."""
 
@@ -255,7 +265,8 @@ class Summary:
     tools: tuple[UsedTool, ...] = ()
     """Damit fährt das Programm, oder es verlangt sie wenigstens."""
     first_tool: int | None = None
-    """Mit diesem Werkzeug beginnt es zu fahren. 0 ist eine leere Spindel, ``None``: nie."""
+    """Damit fährt es los, ohne vorher eines zu verlangen. 0 ist eine leere Spindel, ``None`` heißt:
+    Vorher fragt LinuxCNC, oder es fährt nie."""
     tool_changes: int = 0
     """So oft wartet LinuxCNC auf ein anderes Werkzeug."""
     missing_tools: tuple[UsedTool, ...] = ()
@@ -265,6 +276,8 @@ class Summary:
     wrong_lengths: tuple[WrongLength, ...] = ()
     probing_line: int | None = None
     tapping_line: int | None = None
+    slanting_move: SlantingMove | None = None
+    """Der erste, bei dem das Werkzeug noch am Teil stehen kann."""
     rounding_line: int | None = None
     """Ab diesem ``G64`` ohne ``P`` rundet LinuxCNC Ecken, so weit es will."""
     unsupported: Unsupported | None = None
@@ -295,6 +308,11 @@ class Summary:
             ),
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
+            slanting_move=(
+                SlantingMove(**document["slanting_move"])  # type: ignore[arg-type]
+                if document["slanting_move"]
+                else None
+            ),
             rounding_line=document["rounding_line"],  # type: ignore[arg-type]
             unsupported=_unsupported(document["unsupported"]),
             tool_table_line=document["tool_table_line"],  # type: ignore[arg-type]

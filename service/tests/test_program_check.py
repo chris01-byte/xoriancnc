@@ -15,6 +15,7 @@ from core.preview.job import (
     ParameterUse,
     PreviewError,
     Seconds,
+    SlantingMove,
     Summary,
     Unsupported,
     UnsupportedKind,
@@ -371,6 +372,29 @@ def test_what_no_preview_can_know_must_be_confirmed(
     (finding,) = _find(profile, Summary(INSIDE, **unknown))
 
     assert (finding.code, finding.line, finding.blocks) == (code, 8, False)
+
+
+def test_x_and_y_that_move_along_must_be_confirmed(profile: MachineProfile) -> None:
+    """# SAFETY: Gesperrt ist es nicht: In der Luft schadet es nicht, und das weiß nur der
+    Bediener."""
+    check = _find(profile, Summary(INSIDE, slanting_move=SlantingMove(8, 3.04)))
+
+    (finding,) = check
+    assert (finding.code, finding.line, finding.severity) == ("slanting_move", 8, "confirm")
+    assert "Hier fahren X und Y mit" in finding.message
+    assert "hier um 3 mm" in finding.message
+
+
+@pytest.mark.parametrize(
+    ("further", "said"),
+    [(1, "Hier, und in einer weiteren Zeile fahren"), (7, "Hier, und in 7 weiteren Zeilen fahren")],
+)
+def test_nobody_confirms_a_slanting_move_without_knowing_of_the_others(
+    profile: MachineProfile, further: int, said: str
+) -> None:
+    (finding,) = _find(profile, Summary(INSIDE, slanting_move=SlantingMove(8, 3.0, further)))
+
+    assert said in finding.message
 
 
 @pytest.mark.parametrize(

@@ -21,6 +21,7 @@ from core.preview.job import (
     Extent,
     PreviewError,
     Seconds,
+    SlantingMove,
     StartState,
     Summary,
     Unsupported,
@@ -46,6 +47,7 @@ _WHOLE_TURN: Final = 1e-5
 # So zählt LinuxCNC die aktiven G-Codes, in Zehnteln.
 _EXACT_PATH_MODES: Final = frozenset({610, 611})
 _ARC_MODES: Final = frozenset({20, 30})
+_TURNING_CYCLES: Final = (70.0, 71.0, 71.1, 71.2, 72.0, 72.1, 72.2)
 _CANNED_CYCLES: Final = frozenset({730, 810, 820, 830, 840, 850, 860, 870, 880, 890})
 _THREADS: Final = (33.0, 33.1, 76.0)
 """Hier bestimmt die Spindel, wie schnell die Achse fährt."""
@@ -242,6 +244,10 @@ class Recorder:
         """Mit welcher Länge das erste Werkzeug arbeitet, ob richtig oder falsch."""
         self._noted: Literal["rapid", "feed"] | None = None
         """Bis zu dieser Bewegungsart ist das jetzige Werkzeug samt Länge vermerkt."""
+        self._plunged_from_mm = self._cut_at_mm = float("-inf")
+        """Höchstens von hier tauchte das Werkzeug ein, und höchstens hier schnitt es seitwärts."""
+        self._slanting: dict[int, float] = {}
+        """Zeilen, in denen X oder Y mitfährt, ohne genannt zu sein, und wie weit."""
         self._probing_line: int | None = None
         self._tapping_line: int | None = None
         self._tool_table_line: int | None = None
@@ -283,6 +289,7 @@ class Recorder:
             wrong_lengths=tuple(self._wrong_lengths.values()),
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
+            slanting_move=self._first_slanting_move(),
             rounding_line=self._rounding_line,
             unsupported=self.unsupported,
             tool_table_line=self._tool_table_line,
@@ -335,7 +342,10 @@ class Recorder:
         """Eine neue Zeile beginnt. ``state`` nennt die modalen G-Codes nach der vorigen."""
         was_clearing, self._clears_for_change = self._clears_for_change, state.sequence_number < 0
         if self._clears_for_change:
-            return  # Ohne eigene Zeile fährt nur Z vor einem Werkzeugwechsel nach oben.
+            # Ohne eigene Zeile fährt nur Z vor einem Werkzeugwechsel nach oben. In einer Schleife
+            # aus einem einzigen Satz ist das der nächste Durchgang.
+            self._notice_lost_move()
+            return
         if was_clearing:
             # Derselbe Satz geht weiter. Das Modul hat sich die Lage von oben gemerkt, in der
             # Einheit von vorher. Vergleichen lässt sich erst, wenn der Satz zu Ende ist.
@@ -474,6 +484,8 @@ class Recorder:
                 # Die Maschine wartet, und danach fragt LinuxCNC, wo sie steht. Nach einem G40 ohne
                 # Weg ist das nicht der Punkt, den das Programm genannt hat.
                 self._view.move_to(self._told_position())
+        if block.has("g", *_TURNING_CYCLES):
+            self._refuse("turning_cycle")
         if block.has("g", *_SPLINES):
             # SAFETY: LinuxCNC leaves straight ones out and begins the next rapid at their start,
             # 9.5 mm beside the checked path. Points of a G5.2 without G5.3 go into the next
@@ -576,12 +588,6 @@ class Recorder:
             if self._earlier_values_unknown:
                 self._view.forget_earlier_values()
             return
-        if self._clears_for_change and math.dist(end[:2], self._tip[:2]) > _SAME_PLACE_MM:
-            # SAFETY: After a G40 without a move LinuxCNC takes the programmed point for the place
-            # where the machine stands. On the way up it would go there, as a rapid through the
-            # finished contour (B-105). The same happens after a new rotation while G52 or G92 is
-            # active: It does not turn their shift.
-            self._refuse("slanting_retract")
         self._straight("rapid", end)
 
     @_remembering
@@ -678,6 +684,10 @@ class Recorder:
         if motion == "feed":
             self._begin_feed()
         start = self._tip
+        if self._text.may_mislead:
+            self._notice_slant(end)
+            if motion == "feed":
+                self._note_cut([end])
         direction = (end[0] - start[0], end[1] - start[1], end[2] - start[2])
         length = math.sqrt(
             direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]
@@ -705,6 +715,8 @@ class Recorder:
             self._tip = points[-1]
             return
         start = self._tip
+        if self._text.may_mislead:
+            self._note_cut(points)
         path = self._path("feed")
         for point in points:
             self.points.extend(point)
@@ -718,6 +730,44 @@ class Recorder:
         speed = min(speed, math.sqrt(acceleration * max(radius, _NOWHERE_MM)))
         move = Move(length, speed, acceleration, first, last, "exact", path.charge)
         self._untimed.append((move, self._feed_mm_min, False))
+
+    def _note_cut(self, points: list[Vector]) -> None:
+        """Merke dir, wie hoch das Werkstück mindestens reicht."""
+        start, end = self._tip, points[-1]
+        if end[2] < start[2]:
+            self._plunged_from_mm = max(self._plunged_from_mm, start[2])
+        if len(points) > 1 or end[:2] != start[:2]:  # Ein voller Kreis endet, wo er beginnt.
+            self._cut_at_mm = max(self._cut_at_mm, *(point[2] for point in points))
+
+    def _notice_slant(self, end: Vector) -> None:
+        """Bemerke, wenn X oder Y mitfährt, obwohl der Satz beide nicht nennt.
+
+        SAFETY: After a G40 without a move LinuxCNC takes the programmed point for the place where
+        the machine stands. The next move goes there, even if it only names Z, and even if it is the
+        way up before a tool change: as a rapid through the finished contour (B-105). The same
+        happens after a new rotation while G52 or G92 is active, it does not turn their shift. Above
+        the workpiece that does no harm.
+        """
+        z = self._tip[2]
+        is_above = z > self._cut_at_mm and z > self._plunged_from_mm - _SAME_PLACE_MM
+        sideways = math.dist(end[:2], self._tip[:2])
+        # Wo das Werkzeug am Anfang steht, weiß niemand. Vielleicht noch im Werkstück.
+        if sideways <= _SAME_PLACE_MM or (is_above and self.paths):
+            return
+        if not self._clears_for_change:
+            if self._view.is_compensating or self._text.names_x_or_y(self._sequence):
+                return
+            scale = self._unit_mm(None)
+            x, y, z = self._view.position
+            believed = self._machine_position((x * scale, y * scale, z * scale))
+            if math.dist(end[:2], believed[:2]) > _SAME_PLACE_MM:
+                return  # G28 und G30 ohne Achse fahren mit Absicht woandershin.
+        self._slanting.setdefault(self.line, sideways)
+
+    def _first_slanting_move(self) -> SlantingMove | None:
+        for line, sideways in self._slanting.items():
+            return SlantingMove(line, sideways, len(self._slanting) - 1)
+        return None
 
     def _begin_feed(self) -> None:
         """Gib auf, wo LinuxCNC es auch täte."""
@@ -758,7 +808,7 @@ class Recorder:
         """Merke dir, mit welchem Werkzeug und welcher Länge das Programm ab hier fährt."""
         tool, offset = self._tools[0], self._tool_offset[2]
         used = UsedTool(max(0, tool.number), self.line)
-        if self._first_tool is None:
+        if self._first_tool is None and self._tool_changes == 0:
             self._first_tool = used.number
         if used.number > 0:
             self._used.setdefault(used.number, used)
@@ -860,13 +910,19 @@ class Recorder:
         """Schließe die laufende Zeile ab. ``state`` gilt nach ihr."""
         if not self._untimed:
             return
-        moves = [item for item in self._untimed if item is not None]
-        if self._asks_after == self._sequence and moves and moves[-1][1] is not None:
-            # SAFETY: LinuxCNC holds a feed move back until the next one. After a tool change, and
-            # after M66, it asks where the machine stands and forgets what is waiting. „T5 M6 G1
-            # Z-5“ stayed at Z-30, and the next rapid went through the workpiece (B-86).
-            self._refuse("lost_move")
+        self._notice_lost_move()
         self._time_moves(state)
+
+    def _notice_lost_move(self) -> None:
+        """Bemerke einen Vorschub, den LinuxCNC auslässt.
+
+        SAFETY: LinuxCNC holds a feed move back until the next one. After a tool change, and after
+        M66, it asks where the machine stands and forgets what is waiting. „T5 M6 G1 Z-5“ stayed at
+        Z-30, and the next rapid went through the workpiece (B-86).
+        """
+        last = self._untimed[-1] if self._untimed else None
+        if self._asks_after == self._sequence and last is not None and last[1] is not None:
+            self._refuse("lost_move")
 
     def _time_moves(self, state: Any) -> None:
         """Gib die Bewegungen einer Zeile an die Uhr. ``state`` gilt, nachdem sie zu Ende ist."""

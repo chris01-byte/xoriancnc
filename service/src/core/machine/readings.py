@@ -44,7 +44,16 @@ def observe(
         teleop=stat.motion_mode == linuxcnc.TRAJ_MODE_TELEOP,
         tool_change=tool_change,
         line=_line(stat, tool_change=tool_change),
+        clearing=_clears_for_change(stat),
     )
+
+
+def _clears_for_change(stat: Any) -> bool:
+    """Melde, ob Z vor einem Werkzeugwechsel nach oben fährt.
+
+    Nur dabei nennt LinuxCNC keine Zeile, obwohl es sich bewegt.
+    """
+    return bool(stat.current_line < 0 and stat.queue > 0)
 
 
 def _line(stat: Any, *, tool_change: bool) -> int:
@@ -53,10 +62,9 @@ def _line(stat: Any, *, tool_change: bool) -> int:
     Für die Fahrt nach oben vor einem Werkzeugwechsel nennt es keine. Es liest aber erst weiter,
     wenn gewechselt ist, bis dahin ist es also die zuletzt gelesene. Danach liest es voraus.
     """
-    without_line = stat.current_line < 0
-    if tool_change or (without_line and stat.queue > 0):
+    if tool_change or _clears_for_change(stat):
         return max(0, stat.read_line)
-    return 0 if without_line else max(0, stat.motion_line)
+    return 0 if stat.current_line < 0 else max(0, stat.motion_line)
 
 
 def place(stat: Any) -> tuple[int, int]:

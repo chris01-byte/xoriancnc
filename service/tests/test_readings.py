@@ -126,6 +126,7 @@ def test_a_tool_change_has_a_line_although_linuxcnc_names_none(
     stat = _stat(read_line=read, motion_line=moving, current_line=current, queue=queue)
     seen = readings.observe(LinuxCncDouble, stat, tool_change=tool_change, step_from=None)  # type: ignore[arg-type]
     assert seen.line == line
+    assert seen.clearing is (current < 0 and queue > 0)
 
 
 def test_only_the_joints_of_the_machine_count() -> None:

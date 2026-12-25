@@ -241,6 +241,23 @@ def test_the_line_of_a_tool_change_counts_until_something_moves_again() -> None:
     assert seen == [5, 7, 7, 7, 5, 5, 5]
 
 
+def test_the_line_stays_also_when_nobody_has_to_change_anything() -> None:
+    """Dasselbe Werkzeug noch einmal: Z fährt nach oben, aber LinuxCNC verlangt nichts. Das Ende der
+    Fahrt sieht kein Takt genau."""
+    before, rising = replace(IDLE, line=5), replace(IDLE, line=7, clearing=True)
+    following = replace(IDLE, line=9)
+    run = ProgramRun()
+    seen = []
+    for observation, z in (
+        *((before, -30.0), (rising, -20.0), (rising, -0.1), (before, 0.0), (before, 0.0)),
+        *((following, -0.1), (before, -9.0)),
+    ):
+        run.observe(observation, (0.0, 0.0, z))
+        seen.append(run.line)
+
+    assert seen == [5, 7, 7, 7, 7, 9, 5]
+
+
 # ---- Handgriffe ----------------------------------------------------------------------------------
 
 

@@ -13,7 +13,7 @@ nicht dazu, das ist F2 und F3.
 | Voraussetzung | Beleg |
 |---|---|
 | LP-1 bis LP-6 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
-| Alle Integrationstests grün | CI am Pull Request, 306 Tests am echten LinuxCNC 2.9.4 |
+| Alle Integrationstests grün | CI am Pull Request, über 300 Tests am echten LinuxCNC 2.9.4 |
 | Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, zuletzt für LP-6 mit einem ganzen Durchgang im Browser |
 
 ## Vorbereitung
@@ -37,7 +37,7 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 - [ ] Einen Schritt von 1 mm fahren. Die Position ändert sich um genau 1 mm.
 - [ ] X auf etwa 30 und Y auf etwa 30 fahren, dann die X-Achse nullen. „Relativ" zeigt X 0.
 
-**Erstes Programm** (Ansicht „Ausführen")
+**Erstes Programm** (geladen wird unter „Programm", gestartet unter „Ausführen")
 
 - [ ] `nut.ngc` laden und „Start" drücken. Der Startdialog nennt Fahrbereich, Nullpunkt und Dauer.
 - [ ] „Programm starten" drücken. Zeile, Fortschritt und Bahn laufen mit bis „Fertig".
@@ -50,14 +50,15 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 - [ ] Unter **Werkzeuge** T1, T2 und T3 mit den Längen 20, 30 und 40 mm anlegen und neu prüfen. Der
       Dialog nennt jetzt vier Werkzeugwechsel. Starten.
 - [ ] Vor jedem Wechsel geht die Spindel aus und Z fährt nach oben. Erst dann erscheint der Dialog.
-- [ ] Er sagt zuerst „Die Spindel dreht noch", später „Die Spindel steht".
+- [ ] Er sagt, ob die Spindel steht. Vor T3 läuft sie knapp 2 s nach, so lange warnt er davor.
 - [ ] „T1 ist eingesetzt" nur antippen: Nichts geschieht. Auf einem Touchscreen mit zwei Fingern
       halten: Auch dann nicht. Eine Sekunde mit einem Finger halten: Es geht weiter.
 - [ ] Beim zweiten Wechsel „Programm stoppen" drücken. Eine Warnung sagt, dass LinuxCNC weiter mit
       T1 rechnet. Der nächste Start fragt, ob T1 noch steckt.
-- [ ] Bestätigen, starten und das Programm mit allen vier Wechseln zu Ende fahren.
-- [ ] Noch einmal starten, einen Wechsel bestätigen und sofort dorthin drücken, wo „Programm stoppen"
-      lag: Alles steht, obwohl der Dialog schon weg ist.
+- [ ] Bestätigen, starten und das Programm zu Ende fahren. Nach T1 fragt es kein zweites Mal, also
+      wartet es noch dreimal: auf T2, auf T3 und auf die leere Spindel.
+- [ ] Noch einmal starten, einen Wechsel bestätigen und sofort „Programm stoppen" drücken. Der Knopf
+      bleibt noch 2 s stehen, auch wenn der Dialog schon weg ist. Alles steht.
 
 **Stopp in jeder Lage.** Jedes Mal: Alles steht, danach „Bereit", und nichts fährt von selbst weiter.
 
@@ -74,7 +75,7 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
       läuft weiter, und nach dem Wiederverbinden stimmt die Anzeige.
 - [ ] Im gehaltenen Jog dasselbe: Die Achse steht nach spätestens einer halben Sekunde.
 - [ ] Den Service im laufenden Programm mit `Strg+C` beenden: Beim nächsten Start ist die Maschine
-      aus und unreferenziert, die Nullpunkte sind noch da.
+      nicht eingeschaltet („Not-Aus") und nicht referenziert, die Nullpunkte sind noch da.
 
 ## Was dabei auffallen wird und bekannt ist
 

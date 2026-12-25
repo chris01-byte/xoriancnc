@@ -14,7 +14,15 @@ from typing import Final, Literal
 
 from config.profile import AxisProfile
 from core.configuration import LIMIT_MARGIN_MM
-from core.preview.job import Extent, ParameterUse, PreviewError, Seconds, Summary, UsedTool
+from core.preview.job import (
+    Extent,
+    ParameterUse,
+    PreviewError,
+    Seconds,
+    SlantingMove,
+    Summary,
+    UsedTool,
+)
 from core.state_machine import AXES, AxisName
 from core.tool_data import AbortedChange, ToolData
 
@@ -27,6 +35,7 @@ FindingCode = Literal[
     "tool_length_mismatch",
     "tool_table_changed",
     "tool_change_aborted",
+    "slanting_move",
     "wcs_changed",
     "probing",
     "tapping",
@@ -43,6 +52,7 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "tool_length_mismatch",
         "tool_table_changed",
         "tool_change_aborted",
+        "slanting_move",
         "wcs_changed",
         "probing",
         "tapping",
@@ -102,15 +112,11 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
         "Das Programm endet mit % und eingeschalteter Radiuskorrektur (G41, G42). LinuxCNC lässt "
         "dann die letzten Bewegungen aus. Bitte G40 und M30 davor schreiben."
     ),
-    "slanting_retract": (
-        "Vor diesem M6 führe Z schräg nach oben, vielleicht ins fertige Teil. Davor fehlt ein Weg "
-        "in X und Y, meist nach G40 (Ende der Radiuskorrektur). Bitte G40 in den Satz schreiben, "
-        "der vom Teil wegführt."
-    ),
     "spline": (
         "Splines (G5, G5.1, G5.2) fährt LinuxCNC anders als programmiert oder lässt sie aus. Bitte "
         "als Bögen oder kurze Geraden ausgeben lassen."
     ),
+    "turning_cycle": "G70 bis G72 sind Zyklen zum Drehen. An einer Fräse gibt es sie nicht.",
     "no_end": (
         "Hier endet die Datei ohne M2, M30 oder %. LinuxCNC führe alles und bräche dann mit einem "
         "Fehler ab."
@@ -280,6 +286,8 @@ def find_problems(
                     preview.tool_table_line,
                 )
             )
+        if preview.slanting_move is not None:
+            findings.append(_slanting(preview.slanting_move))
         if preview.probing_line is not None:
             findings.append(
                 Finding(
@@ -347,6 +355,19 @@ def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> I
         "tool_change_aborted",
         f"Der letzte Werkzeugwechsel wurde abgebrochen. {believed} LinuxCNC fragt nicht danach. "
         f"Steckt {other}, in MDI M61 Q{aborted.wanted} eingeben und neu prüfen.",
+    )
+
+
+def _slanting(move: SlantingMove) -> Finding:
+    others = {0: "", 1: ", und in einer weiteren Zeile"}.get(
+        move.further_lines, f", und in {move.further_lines} weiteren Zeilen"
+    )
+    return Finding(
+        "slanting_move",
+        f"Hier{others} fahren X und Y mit, obwohl der Satz sie nicht nennt, hier um "
+        f"{_number(round(move.sideways_mm, 1))} mm. Steht der Fräser noch am Teil, fährt er "
+        "hinein. Meist steht davor G40 allein: Es gehört in den Satz, der vom Teil wegführt.",
+        move.line,
     )
 
 

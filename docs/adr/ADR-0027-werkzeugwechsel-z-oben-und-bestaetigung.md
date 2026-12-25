@@ -32,10 +32,18 @@ jedem Wechsel in den Tisch, ebenso bei `G53 G0 Z0`, das fast jedes CAM-Programm 
 gilt deshalb nur, wenn die Null der Z-Achse oben liegt (`axes.z.travel_max_mm = 0`).
 
 SAFETY: Nach einem `G40` ohne Weg hält LinuxCNC den Punkt aus dem Programm für die Lage der
-Maschine, nicht den um den Fräserradius versetzten. Dorthin führe es auf dem Weg nach oben: im
-Eilgang schräg in die fertige Kontur, bei 20 mm Durchmesser um 10 mm (gemessen, B-105). Dasselbe
-geschieht nach einer neuen Drehung (`G10 … R`), während `G52` oder `G92` gilt, denn deren
-Verschiebung dreht LinuxCNC nicht mit. Die Startprüfung sperrt solche Programme.
+Maschine, nicht den um den Fräserradius versetzten. Dorthin fährt es mit dem nächsten Satz, auch
+wenn der nur Z nennt, und ebenso auf dem Weg nach oben vor `M6`: im Eilgang schräg in die fertige
+Kontur, bei 20 mm Durchmesser um 10 mm (gemessen, B-105). Dasselbe geschieht nach einer neuen
+Drehung (`G10 … R`), während `G52` oder `G92` gilt, denn deren Verschiebung dreht LinuxCNC nicht
+mit.
+
+Die Startprüfung meldet deshalb jede Bewegung, bei der X oder Y mitfährt, ohne dass der Satz sie
+nennt (`slanting_move`). Sie sperrt nicht, sie verlangt eine Bestätigung: Ob dort noch das Teil
+steht, weiß nur der Bediener. Wer erst herausfährt und dann `G40` schreibt, wie im Beispiel von
+LinuxCNC, wird nicht gefragt. Als herausgefahren gilt das Werkzeug, wenn es so hoch steht, wie es
+eingetaucht ist, und höher als jeder seitliche Schnitt. Von 323 Programmen, die LinuxCNC mitbringt,
+trifft es eines.
 
 Vorschau und Startprüfung lesen dieselbe INI und zeigen diese Fahrt mit. Steckt das verlangte
 Werkzeug schon in der Spindel, fährt Z trotzdem hoch, aber niemand muss etwas bestätigen.
@@ -53,9 +61,9 @@ Werkzeug. Die Kennung schützt vor einer verspäteten Bestätigung, die Nummer v
 Werkzeug. Stimmt sie nicht, lautet die Antwort `wrong_tool`. Der Maschinenprozess vergleicht beides
 noch einmal mit dem, worauf LinuxCNC in diesem Augenblick wartet.
 
-SAFETY: Eine Bestätigung gilt nur 0,5 s lang, wie die Erneuerung eines Jogs (ADR-0034). Wer
-bestätigt hat und nichts geschehen sieht, greift noch einmal hinein. Dann darf sie nicht mehr
-ankommen.
+SAFETY: Eine Bestätigung gilt höchstens 0,7 s nach dem, was der Bediener sah, wie die Erneuerung
+eines Jogs (ADR-0034). Wer bestätigt hat und nichts geschehen sieht, greift noch einmal hinein. Dann
+darf sie nicht mehr ankommen.
 
 ### Der Service sagt, ob die Spindel steht
 
@@ -77,7 +85,15 @@ Versuch länger als 1 s. Hängt die Seite, zählt diese Zeit nicht mit. Der Knop
 es lag.
 
 Danach steht statt des Knopfes „Bestätigt. Hände weg!", bis die Maschine weiterfährt. Lehnt der
-Service ab, steht der Grund im Dialog und nicht in der Liste dahinter.
+Service ab, steht der Grund bei den Knöpfen, die immer zu sehen sind, und nicht in der Liste
+dahinter.
+
+SAFETY: Halten lässt sich der Knopf erst, wenn der Dialog 2 s zu sehen war und seit 1 s niemand mehr
+drückt. Verlangt das Programm gleich das nächste Werkzeug, steht „Bestätigt" nur 0,2 s da, und der
+nächste Dialog sieht fast gleich aus. Wer einfach weiter hielt, bestätigte im Versuch auch ihn,
+ungelesen, und die Spindel lief an. Er sagt deshalb außerdem, dass der vorige Wechsel bestätigt ist,
+und seine Knöpfe liegen immer an derselben Stelle. Am Telefon lag sonst „Programm stoppen" dort, wo
+eben noch der Knopf zum Bestätigen war.
 
 Vorgewählt ist kein Knopf. Das Konzept sah „Programm stoppen" vor. Seit ADR-0034 geht der Fokus nur
 von „Stopp" zu „Stopp" mit, denn eine Leertaste zum Rollen brach sonst das Programm ab.
@@ -106,15 +122,19 @@ rechnet, weil er es mit `M61` genannt oder gewechselt hat.
 - Steht ein T-Nutenfräser beim Wechsel noch im Hinterschnitt, reißt ihn die Fahrt nach oben hinein.
   Bisher blieb er stehen. Jedes übliche CAM fährt vor `M6` heraus.
 - Wer nur Tastatur und keine Maus hat, kann einen Wechsel nicht bestätigen, nur stoppen. Dasselbe
-  gilt hinter einer Leitung mit mehr als etwa 0,25 s Verzögerung je Richtung.
-- Zwischen `G40` und `M6` muss ein Programm in X oder Y fahren, am besten im Satz mit `G40`. Fährt
-  es dort nur in Z, geht auch das schräg. Das zeigt die Vorschau, gesperrt ist es nicht.
+  gilt hinter einer Leitung mit mehr als etwa 0,2 s Verzögerung je Richtung.
+- Fährt ein Programm im Eilgang in eine Tasche, die ein anderes gefräst hat, und nur bis dorthin
+  wieder hoch, hält die Startprüfung das für herausgefahren. Eine schräge Fahrt von dort aus zeigt
+  dann nur die Vorschau.
 - Werkzeugwechsel zählen weiter nicht zur Restzeit. Der Startdialog nennt ihre Zahl.
 - Der pneumatische Wechsler (später) benutzt dieselben Pins. Dann bestätigt ein Ablauf im
   Maschinenprozess statt des Bedieners.
 
 ## Verworfen
 
+- **Programme sperren, bei denen Z vor `M6` schräg führe:** So war es zuerst. Es traf auch das
+  Beispiel von LinuxCNC, in dem der Fräser längst in der Luft steht. Wer dagegen `G40` und die Fahrt
+  nach oben vertauschte, um die Sperre loszuwerden, fuhr ohne jede Meldung in die Kontur.
 - **`TOOL_CHANGE_POSITION`:** Damit führen auch X und Y weg, und der Interpreter weiß davon nichts.
   Die Vorschau zeigte eine andere Bahn, als die Maschine fährt.
 - **Eigenes Unterprogramm für `M6` (Remap):** Es müsste in Vorschau und Maschine gleich sein und

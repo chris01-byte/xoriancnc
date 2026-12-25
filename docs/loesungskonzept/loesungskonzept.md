@@ -1284,11 +1284,8 @@ Hinweise aus LP-6 für die nächsten Pakete:
 - LP-11: Nach dem Bestätigen eines Wechsels wäre der Augenblick, die Länge zu messen. Gemessen wird
   immer für das Werkzeug, mit dem LinuxCNC rechnet. Nach einem abgebrochenen Wechsel ist das
   vielleicht nicht das, das steckt (B-104).
-- LP-10: Nach einem `G40` ohne Weg fährt LinuxCNC auch mit `G0 Z…` schräg, zurück auf den Punkt aus
-  dem Programm (B-105). Vor `M6` ist das gesperrt, sonst zeigt es nur die Vorschau. In freier Luft
-  schadet es nicht, an der Kontur schon. Die Startprüfung kann es erkennen und fragen.
 - LP-7: Nach „Stopp" steht noch 0,3 bis 0,4 s „Programm läuft" da, obwohl die Achsen schon stehen.
-- LP-7: Wo in einem Dialog oder auf einer Tafel „Stopp" lag, hält ein Druck noch 2 s danach an
+- LP-7: Verschwindet eine Tafel oder ein Dialog von selbst, bleibt „Stopp" daraus 2 s stehen
   (B-106). Das gilt für jeden `StopButton` von selbst. Ein eigener roter Knopf daneben hätte es nicht.
 - LP-12: Im Probelauf wartet das Programm bei jedem `M6` genauso. Zu entscheiden ist, ob der
   Bediener dort wirklich wechselt. Die Fahrt nach oben ist dann nur gedacht, Z steht schon oben.
@@ -1661,7 +1658,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-83 | S2 | Die Vorschau rechnet Werte, die von einem früheren Programm übrig sind, als 0 | E | LP-4 | `test_checked_path.py` | behoben (Warnung) |
 | B-84 | S2 | Eine Meldung, die LinuxCNC mitten im Umlaut abschneidet, lässt den Leser abstürzen | F | LP-4 | `test_program_run.py` | behoben |
 | B-85 | S2 | Speichern auf einer langsamen Platte hält jeden Stopp auf | D | LP-4 | `test_program_http.py` | behoben |
-| B-86 | **S1** | LinuxCNC lässt einen Weg im Vorschub aus, der im Satz eines `M6` oder `M66` oder vor einem `G10 L0` steht | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
+| B-86 | **S1** | LinuxCNC lässt einen Weg im Vorschub aus, der im Satz eines `M6` oder `M66` oder vor einem `G10 L0` steht | E | LP-4, LP-6 | `test_checked_path.py` | behoben (Start gesperrt) |
 | B-87 | **S1** | Nach einem Stopp in `M98 … L` wiederholt das nächste Programm falsch oft | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
 | B-88 | **S1** | Bei `G64 P` lässt LinuxCNC volle Umdrehungen eines Bogens aus und sticht geradeaus ein | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
 | B-89 | **S1** | LinuxCNC fährt Splines anders als gezeigt oder gar nicht | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
@@ -1680,7 +1677,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-102 | S3 | Ein Doppeltipp bestätigt Rückfragen ungelesen | L | LP-5 | `press-guard.test.tsx` | behoben |
 | B-103 | S3 | „Stopp“ mit der Leertaste wirkt erst beim Loslassen | L | LP-5 | `stop-button.test.tsx` | behoben |
 | B-104 | S2 | Nach einem abgebrochenen Werkzeugwechsel fährt das nächste Programm mit dem falschen Werkzeug, und niemand fragt | G | LP-6 | `test_tool_change.py` | behoben |
-| B-105 | **S1** | Nach `G40` ohne Weg fährt Z vor dem Werkzeugwechsel schräg nach oben, in die fertige Kontur | E | LP-6 | `test_tool_change.py`, `test_checked_path.py` | behoben (Start gesperrt), ohne `M6` offen für LP-10 |
+| B-105 | **S1** | Nach `G40` ohne Weg fährt Z vor dem Werkzeugwechsel schräg nach oben, in die fertige Kontur | E | LP-6 | `test_tool_change.py`, `test_checked_path.py` | behoben (Start erst nach Rückfrage) |
 | B-106 | **S1** | Ein Druck auf „Programm stoppen“ geht verloren, wenn der Dialog im selben Augenblick verschwindet | L | LP-6 | `connection.test.tsx` | behoben |
 
 B-66 bis B-106 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-6 auf, B-67 bis
@@ -1780,7 +1777,8 @@ Seite aus LP-5.
   Programm mit T1, fuhr T2 ohne Rückfrage mit dessen Länge.
 - **B-105:** Nach `G40` hält LinuxCNC den Punkt aus dem Programm für die Lage der Maschine. Sie steht
   aber noch um den Fräserradius daneben. Auf dem Weg nach oben vor `M6` holte es das nach: Y fuhr mit
-  einem 20-mm-Fräser 10 mm in die Kontur, im Eilgang und mit stehender Spindel.
+  einem 20-mm-Fräser 10 mm in die Kontur, im Eilgang und mit stehender Spindel. Dasselbe geschieht
+  mit jedem `G0 Z…` nach `G40`, auch ohne LP-6. Die Startprüfung fragt jetzt nach beidem.
 - **B-106:** 50 ms nach dem Bestätigen ist der Dialog weg, und die Seite nahm 2 s lang nur Knöpfe an,
   die anhalten. Von 17 Drücken auf die Stelle, wo eben noch „Programm stoppen" lag, hielt keiner an.
 

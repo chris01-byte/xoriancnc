@@ -547,7 +547,7 @@ class StatusWebSocketServer:
         else:
             action, seen_at = message["action"], message.get("seen_at")
             seconds = float(seen_at) / 1000 if isinstance(seen_at, (int, float)) else None
-            if seconds is not None and action in _HELD_JOG:
+            if seconds is not None and action in _ONLY_FRESH:
                 arrived_at = min(arrived_at, seconds + _USUAL_AGE_SECONDS)
             if session.role != "operator":
                 # SAFETY: An observer can never enter the command handler, even with handcrafted
