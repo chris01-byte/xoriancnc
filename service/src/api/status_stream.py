@@ -74,7 +74,7 @@ _LONGEST_LOGIN = 2048
 _CLOCK_TOLERANCE_SECONDS = 0.1
 # SAFETY: Behind a slow line the renewals of a held jog go on arriving after the release, exactly as
 # late as the stop itself. So they count from what the operator saw and not from their arrival. The
-# axis stops at the latest 0.7 s after the release, whatever the line does.
+# axis begins to brake at the latest 0.7 s after the release, whatever the line does.
 _HELD_JOG = frozenset({"jog.start", "jog.renew"})
 _HELD_JOG_OUTDATED_AFTER_SECONDS = 0.5
 # So alt sind Werte auch bei guter Leitung: Der Status kommt alle 0,1 s.
@@ -602,8 +602,9 @@ class StatusWebSocketServer:
         try:
             self._schema_validator.validate_access_request(message)
         except SchemaValidationError:
-            response = _access_response(message_id, accepted=False, reason="internal_error")
-            session.outbox.post(_json_text(response))
+            # SAFETY: Not even an answer. Sent over and over again such messages delayed everybody's
+            # stop by up to 7 s.
+            await self._turn_away(session)
             return
         role = message["role"]
         pin = message["pin"]

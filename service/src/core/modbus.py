@@ -38,10 +38,14 @@ _QUANTITY_NAMES: Mapping[str, str] = {
 }
 # Was kürzer weg war, ist nicht neu. Sonst füllte ein Wackelkontakt die Meldungsliste.
 _GAP_SECONDS = 10.0
-# So viele Umrichterfehler meldet der Service auf einmal, danach einen je Minute. Ein Register, das
-# gar kein Fehlercode ist, nennt vielleicht bei jeder Abfrage einen anderen.
+# So viele verschiedene Umrichterfehler meldet der Service auf einmal, danach einen je Minute. Ein
+# Register, das gar kein Fehlercode ist, nennt vielleicht bei jeder Abfrage einen anderen.
 _FAULTS_AT_ONCE = 5.0
 _SECONDS_PER_FAULT = 60.0
+_REMEMBERED_FAULTS = 100
+# Kommt derselbe Fehler immer wieder, meldet ihn der Service in wachsenden Abständen.
+_SHORTEST_PAUSE_SECONDS = 60.0
+_LONGEST_PAUSE_SECONDS = 3600.0
 
 
 class ModbusTelemetryError(RuntimeError):
@@ -53,6 +57,27 @@ class ModbusRegisterSource(Protocol):
 
     def read_holding_registers(self, address: int, count: int, slave_id: int) -> list[int]:
         """Lese genau ``count`` Holding-Register ab ``address``."""
+
+
+@dataclass
+class _ReportedFault:
+    """Ein Umrichterfehler, der schon in der Meldungsliste steht."""
+
+    seen_at: float
+    reported_at: float
+    pause: float = 0.0
+    """So lange nach einer Meldung steht derselbe Fehler nicht noch einmal in der Liste."""
+
+    def comes_back(self, now: float) -> bool:
+        """Sieh ihn wieder. ``True`` heißt: Er war weg, und eine neue Meldung ist fällig."""
+        away, self.seen_at = now - self.seen_at, now
+        if away > _LONGEST_PAUSE_SECONDS:
+            self.pause = 0.0
+        if away <= _GAP_SECONDS or now - self.reported_at < self.pause:
+            return False
+        self.reported_at = now
+        self.pause = min(max(2 * self.pause, _SHORTEST_PAUSE_SECONDS), _LONGEST_PAUSE_SECONDS)
+        return True
 
 
 @dataclass(frozen=True)
@@ -196,8 +221,8 @@ class SpindleTelemetryPoller:
         self._consecutive_failures = 0
         self._last_seen: dict[str, float] = {}
         """Wann eine Störung zuletzt anhielt, je Art."""
-        self._reported_faults: dict[int, float] = {}
-        """Wann ein gemeldeter Umrichterfehler zuletzt anstand, je Code."""
+        self._reported_faults: dict[int, _ReportedFault] = {}
+        """Welche Umrichterfehler schon gemeldet sind, je Code."""
         self._fault_budget, self._fault_budget_at = _FAULTS_AT_ONCE, clock()
         self._polled_at: float | None = None
         """Wann die letzte Abfrage zu Ende ging, gleich wie."""
@@ -359,33 +384,44 @@ class SpindleTelemetryPoller:
         if code == 0:
             return
         now = self._clock()
-        recent = {c: at for c, at in self._reported_faults.items() if now - at <= _GAP_SECONDS}
-        self._reported_faults = recent
-        if code not in recent:
-            earned = (now - self._fault_budget_at) / _SECONDS_PER_FAULT
-            self._fault_budget = min(_FAULTS_AT_ONCE, self._fault_budget + earned)
-            self._fault_budget_at = now
-            if self._fault_budget < 1.0:
-                if self._is_new("fault_flood"):
-                    self._events.append(
-                        new_event(
-                            "message",
-                            "warning",
-                            "Der Umrichter meldet ständig andere Fehler. Bitte im Profil "
-                            "prüfen, ob das Register wirklich den Fehlercode enthält.",
-                        )
-                    )
+        reported = self._reported_faults.get(code)
+        if reported is not None:
+            if not reported.comes_back(now):
                 return
-            self._fault_budget -= 1.0
-            self._events.append(
-                new_event(
-                    "spindle_drive_fault",
-                    "error",
-                    f"Umrichterfehler {code}: {text}",
-                    {"code": code, "text": text},
+        elif self._may_report_another(now):
+            self._reported_faults[code] = _ReportedFault(now, now)
+            if len(self._reported_faults) > _REMEMBERED_FAULTS:
+                oldest = min(self._reported_faults, key=lambda c: self._reported_faults[c].seen_at)
+                del self._reported_faults[oldest]
+        else:
+            if self._is_new("fault_flood"):
+                self._events.append(
+                    new_event(
+                        "message",
+                        "warning",
+                        "Der Umrichter meldet ständig andere Fehler. Bitte im Profil "
+                        "prüfen, ob das Register wirklich den Fehlercode enthält.",
+                    )
                 )
+            return
+        self._events.append(
+            new_event(
+                "spindle_drive_fault",
+                "error",
+                f"Umrichterfehler {code}: {text}",
+                {"code": code, "text": text},
             )
-        recent[code] = now
+        )
+
+    def _may_report_another(self, now: float) -> bool:
+        """Sage, ob noch ein anderer Fehlercode in die Meldungsliste darf, und zähle ihn mit."""
+        earned = (now - self._fault_budget_at) / _SECONDS_PER_FAULT
+        self._fault_budget = min(_FAULTS_AT_ONCE, self._fault_budget + earned)
+        self._fault_budget_at = now
+        if self._fault_budget < 1.0:
+            return False
+        self._fault_budget -= 1.0
+        return True
 
     def _is_new(self, trouble: str) -> bool:
         """Sage, ob eine Störung neu ist oder nur anhält, auch mit kurzen Lücken."""

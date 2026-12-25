@@ -769,13 +769,18 @@ class Operations:
         self, name: str, steps: Steps, command_id: object = None, *, needs_power: bool = False
     ) -> None:
         """Beginne einen Vorgang. Ersetzt wird ein offener nur, um anzuhalten oder auszuschalten."""
+        waiting = [command_id] if command_id is not None else []
+        if self._operation is not None and self._operation.name == "program.stop":
+            # Wer anhalten wollte, bekommt es auch, wenn jemand dabei ausschaltet. „Nicht
+            # ausgeführt" wäre falsch und schickte ihn zum Not-Aus.
+            waiting = [*self._operation.waiting, *waiting]
+            self._operation.waiting = []
         if self._operation is not None and self._operation.cannot_be_undone:
             # SAFETY: Calling it refused would be a lie. The new lengths come into force anyway.
             self._interrupted, self._operation = self._operation, None
         self._drop_operation("Stopp oder Ausschalten hat den Vorgang beendet.")
         # Was LinuxCNC vorher gemeldet hat, ist keine Antwort auf diesen Vorgang.
         self._forward_errors()
-        waiting = [command_id] if command_id is not None else []
         self._operation = _Operation(name, steps, waiting, needs_power)
 
     def _drop_operation(self, why: str) -> None:

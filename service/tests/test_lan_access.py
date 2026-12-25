@@ -52,6 +52,31 @@ def test_wrong_pin_is_delayed_more_after_each_attempt() -> None:
     assert delays == [0.25, 0.5]
 
 
+def test_a_device_cannot_guess_faster_with_more_connections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """# SAFETY: Die Wartezeit nach einer falschen PIN gilt dem Gerät. Mit 32 Verbindungen riete es
+    sonst 32-mal so schnell."""
+    monkeypatch.setattr("api.access._verify_pin", lambda _pin, _hash: False)
+    waiting = most = 0
+
+    async def sleep(_seconds: float) -> None:
+        nonlocal waiting, most
+        waiting += 1
+        most = max(most, waiting)
+        await asyncio.sleep(0.01)
+        waiting -= 1
+
+    policy = LanAccessPolicy(LanAccessConfig(make_pin_hash("1234")), sleeper=sleep)
+
+    async def attempts() -> None:
+        guesses = [policy.authenticate("192.0.2.7", "operator", str(pin)) for pin in range(4)]
+        assert not any(result.accepted for result in await asyncio.gather(*guesses))
+
+    asyncio.run(attempts())
+    assert most == 1
+
+
 def test_lan_config_requires_a_private_deploy_file(tmp_path: Path) -> None:
     """Eine LAN-Bindung akzeptiert ausschließlich die private Hash-Datei."""
     path = tmp_path / "lan-access.toml"
@@ -110,8 +135,9 @@ _LOGIN = {"v": 1, "type": "access.authenticate", "id": "login", "role": "operato
         {"id": "a"},
         {"tief": [[[[[]]]]]},
         {**_LOGIN, "pin": "1" * 5000},
+        {**_LOGIN, **{f"x{number}": 0 for number in range(100)}},
     ],
-    ids=["command", "clock", "nonsense", "nested", "endless PIN"],
+    ids=["command", "clock", "nonsense", "nested", "endless PIN", "useless login"],
 )
 def test_a_stranger_may_only_log_in(message: dict[str, object]) -> None:
     """# SAFETY: Alles andere zu prüfen kostet Zeit, die jedem Stopp fehlt. Mit 32 Verbindungen

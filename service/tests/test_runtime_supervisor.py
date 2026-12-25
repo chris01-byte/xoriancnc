@@ -270,6 +270,25 @@ def test_a_hanging_disk_does_not_keep_the_machine_running(run) -> None:  # type:
     run(scenario)
 
 
+def test_a_hanging_disk_does_not_hold_up_a_restart(run) -> None:  # type: ignore[no-untyped-def]
+    """Nach einem Ausfall muss die Steuerung wieder zu haben sein, auch wenn die Platte klemmt."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        disk = threading.Event()
+        waiting = [asyncio.create_task(asyncio.to_thread(disk.wait)) for _ in range(64)]
+        await asyncio.sleep(0.05)
+        try:
+            assert (await plant.command("control.restart"))["status"] == "accepted"
+            await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        finally:
+            disk.set()
+            await asyncio.gather(*waiting)
+
+    run(scenario, "ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
+
+
 @pytest.mark.parametrize("recovers", [True, False])
 def test_a_failed_activation_reports_what_is_running_now(run, recovers: bool) -> None:  # type: ignore[no-untyped-def]
     """Beide Fälle bekommen einen zutreffenden Text, Health antwortet durchgehend (B-55)."""

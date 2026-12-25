@@ -357,6 +357,21 @@ def test_a_stop_is_confirmed_before_the_axes_stand() -> None:
     asyncio.run(scenario())
 
 
+def test_not_even_stops_pile_up_without_end() -> None:
+    """Ein klemmender Knopf schickte sonst Tausende, und jeder belegte Speicher, bis alles steht."""
+    service = FakeService()
+    service.control.silent = {"program.stop"}
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            for number in range(300):
+                await _send(websocket, f"stop-{number}", "program.stop")
+            await asyncio.sleep(0.3)
+            assert 32 < service.control.names.count("program.stop") < 100
+
+    asyncio.run(scenario())
+
+
 def test_a_resent_stop_stops_only_once() -> None:
     """# SAFETY: Ging nur die Antwort verloren, brach der zweite 10 s später das Programm ab, das
     inzwischen jemand anders gestartet hatte."""

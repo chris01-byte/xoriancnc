@@ -216,6 +216,39 @@ def test_a_loose_contact_does_not_flood_the_messages(repository_root: Path) -> N
     assert names_after(1.0) == ["message", "spindle_drive_fault"]
 
 
+def test_a_fault_that_keeps_coming_back_is_named_as_what_it_is(repository_root: Path) -> None:
+    """Nach fünf Meldungen hieß es „ständig andere Fehler, bitte im Profil prüfen". Der Bediener
+    suchte dann im Profil statt am Umrichter."""
+    profile = _modbus_profile(repository_root)
+    source = simulated_source(profile)
+    clock = _Clock()
+    poller = SpindleTelemetryPoller(profile, source, clock)
+
+    reported_at = []
+    for _ in range(4 * 60):
+        for code in (3.0, 0.0):
+            source.set_measurement(profile.registers["drive_fault"], code)
+            poller.poll_once()
+            for event in poller.drain_events():
+                assert event["message"].startswith("Umrichterfehler 3")  # type: ignore[attr-defined]
+                reported_at.append(clock.now)
+            clock.now += 1.0 if code else 14.0
+
+    # Eine Stunde lang alle 15 s. Die Abstände wachsen, verschwiegen wird er nie ganz.
+    pauses = [later - earlier for earlier, later in itertools.pairwise(reported_at)]
+    assert pauses == [15.0, 60.0, 120.0, 240.0, 480.0, 960.0]
+
+    # War er lange weg, ist er wieder neu, und die Abstände beginnen von vorn.
+    clock.now += 3700.0
+    for _ in range(2):
+        source.set_measurement(profile.registers["drive_fault"], 3.0)
+        poller.poll_once()
+        assert len(poller.drain_events()) == 1
+        source.set_measurement(profile.registers["drive_fault"], 0.0)
+        poller.poll_once()
+        clock.now += 61.0
+
+
 def test_a_register_that_only_counts_is_no_flood_of_faults(repository_root: Path) -> None:
     """Steht im Profil die falsche Adresse, ändert sich der „Fehlercode" bei jeder Abfrage."""
     profile = _modbus_profile(repository_root)

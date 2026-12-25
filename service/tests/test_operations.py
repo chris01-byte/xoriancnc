@@ -310,9 +310,9 @@ def test_switching_off_goes_further_than_a_running_stop() -> None:
 
     off, stop_again = bench.send("machine.disable"), bench.send("program.stop")
 
-    assert bench.answer(off)["status"] == "accepted"
-    assert bench.answer(stop)["reason"] == "not_executed"
-    assert bench.answer(stop_again)["status"] == "accepted"
+    # Auch der Erste hat bekommen, was er wollte. „Nicht ausgeführt" schickte ihn zum Not-Aus.
+    for command in (off, stop, stop_again):
+        assert bench.answer(command)["status"] == "accepted"
     assert bench.activity == "off"
 
 
@@ -388,6 +388,21 @@ def test_a_stop_waits_as_long_as_the_machine_becomes_slower(motion: str, command
     assert bench.activity == ("idle" if command == "program.stop" else "off")
     assert bench.events("sequence_failed") == []
     assert speeds == ([] if command == "program.stop" else [0.0])
+
+
+def test_a_stop_while_speeding_up_is_not_taken_for_ignored() -> None:
+    """# SAFETY: Bis der Abbruch ankommt, vergehen 0,06 s, und LinuxCNC beschleunigt noch. Bremst es
+    danach schwach, liegt die Geschwindigkeit lange über der von vorher. Die Maschine schaltete dann
+    mitten im Bremsen aus."""
+    bench = _in_program()
+    bench.machine.braking_share = 0.1
+    bench.machine.takes = {"abort": 0.06}
+    bench.machine.axes[0].travel = replace(_travel(bench), speeding_up=300.0)
+    speeds = _note_speed_at_off(bench)
+
+    assert bench.request("program.stop")["status"] == "accepted"
+
+    assert (bench.activity, speeds) == ("idle", [])
 
 
 def _travel(bench: Bench) -> Travel:

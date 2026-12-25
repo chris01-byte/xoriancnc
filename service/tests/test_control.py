@@ -21,7 +21,10 @@ from pathlib import Path
 import pytest
 
 from api.schemas import ApiSchemaValidator
+from core import commands
 from core.errors import SimulatorStartupError
+from core.machine import control as control_module
+from core.machine import process
 from core.machine.control import Answer, Control, ControlUnavailableError
 from core.machine.run_directory import create_run_directory
 from core.machine.supervision import processes_of, running_instances
@@ -185,6 +188,19 @@ def test_a_start_without_end_is_given_up(stage: Stage, monkeypatch: pytest.Monke
     control.stop()
     assert time.monotonic() - started < 2.0
     assert any("wird abgebrochen" in text for _severity, text in stage.reports)
+
+
+def test_a_heavy_machine_gets_the_time_it_needs_to_brake() -> None:
+    """# SAFETY: Aus 3000 mm/min und mit 50 mm/s² bremst ein einzelner Bogen gut 4 s lang (B-94).
+    Kürzere Fristen räumten LinuxCNC mitten im Bremsen weg, ohne Rampe, oder erklärten einen Stopp
+    für gescheitert, der gerade wirkt."""
+    braking = 50.0 / (0.225 * 50.0)
+    switched_off = braking + process._SHUT_DOWN_LIMIT_SECONDS
+
+    assert switched_off < control_module._ORPHANED_END_SECONDS
+    assert switched_off + 2.0 < control_module._ORDERLY_END_SECONDS
+    assert switched_off + 2.0 < control_module._PREVIOUS_INSTANCE_SECONDS
+    assert 2 * braking < commands._ANSWER_TIMEOUT_SECONDS
 
 
 def test_missing_linuxcnc_is_a_readable_cause(tmp_path: Path, no_other_linuxcnc: None) -> None:

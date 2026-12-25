@@ -259,7 +259,9 @@ class Braking:
 
     def __init__(self, driver: Driver) -> None:
         self._driver = driver
-        self._speed, self._since = driver.path_speed, driver.clock()
+        # SAFETY: Not the speed of now. Until the command arrives LinuxCNC goes on accelerating, and
+        # when it then brakes weakly on an arc, it takes too long to get below the old speed again.
+        self._speed, self._since = float("inf"), driver.clock()
 
     def seconds_since_slower(self) -> float:
         """Sage, wie lange die Maschine schon nicht mehr langsamer geworden ist."""

@@ -332,20 +332,32 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein zweiter Umrichterfehler wird verschwiegen",
         MODBUS,
-        "        if code not in recent:\n",
-        "        if not recent:\n",
+        "        reported = self._reported_faults.get(code)\n",
+        "        reported = next(iter(self._reported_faults.values()), None)\n",
     ),
     Mutation(
         "Derselbe Umrichterfehler kommt nach jeder Lücke wieder",
         MODBUS,
-        "        if code not in recent:\n",
-        "        if True:\n",
+        "        if away <= _GAP_SECONDS or now - self.reported_at < self.pause:\n",
+        "        if False:\n",
     ),
     Mutation(
         "Ein zählendes Register meldet sich bei jeder Abfrage",
         MODBUS,
-        "            if self._fault_budget < 1.0:\n",
-        "            if False:\n",
+        "        if self._fault_budget < 1.0:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein wiederkehrender Umrichterfehler füllt die Meldungsliste",
+        MODBUS,
+        "_LONGEST_PAUSE_SECONDS)\n        return True\n",
+        "_LONGEST_PAUSE_SECONDS)\n        self.pause = 0.0\n        return True\n",
+    ),
+    Mutation(
+        "Nach langer Zeit ist derselbe Umrichterfehler nicht wieder neu",
+        MODBUS,
+        "        if away > _LONGEST_PAUSE_SECONDS:\n",
+        "        if False:\n",
     ),
     Mutation(
         "Hängt die Abfrage des Umrichters, gelten seine Werte weiter",
@@ -1080,6 +1092,70 @@ FAULTS: tuple[Mutation, ...] = (
         DRIVER,
         "_WEAKEST_BRAKING = 0.1\n",
         "_WEAKEST_BRAKING = 0.0\n",
+    ),
+    Mutation(
+        "Ein Stopp beim Beschleunigen gilt als überhört",
+        DRIVER,
+        '        self._speed, self._since = float("inf"), driver.clock()\n',
+        "        self._speed, self._since = driver.path_speed, driver.clock()\n",
+    ),
+    Mutation(
+        "Wer ausschaltet, macht aus dem Stopp des anderen einen gescheiterten",
+        OPERATIONS,
+        '        if self._operation is not None and self._operation.name == "program.stop":\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine unbrauchbare Anmeldung kostet nichts",
+        STATUS_STREAM,
+        "            await self._turn_away(session)\n            return\n        role = ",
+        "            return\n        role = ",
+    ),
+    Mutation(
+        "Mit mehr Verbindungen lässt sich die PIN schneller raten",
+        ACCESS,
+        "            # SAFETY: A remote PIN guess never reaches machine commands and is\n"
+        "            # deliberately slowed before a new response can invite the next try.\n"
+        "            await self._sleeper(min(0.25 * (2 ** (attempts - 1)), 4.0))\n"
+        '            return AccessResult(False, None, None, "invalid_pin")\n',
+        "        await self._sleeper(min(0.25 * (2 ** (attempts - 1)), 4.0))\n"
+        '        return AccessResult(False, None, None, "invalid_pin")\n',
+    ),
+    Mutation(
+        "Stopps einer Verbindung häufen sich ohne Grenze",
+        STATUS_STREAM,
+        "                while len(session.commands) >= 3 * _MAXIMUM_OPEN_COMMANDS:\n",
+        "                while False:\n",
+    ),
+    Mutation(
+        "Eine hängende Platte hält den Neustart der Steuerung auf",
+        APP,
+        "            await _in_own_thread(session.runtime.start)\n",
+        "            await asyncio.to_thread(session.runtime.start)\n",
+    ),
+    Mutation(
+        "Das Ende des Service räumt LinuxCNC mitten im Bremsen weg",
+        CONTROL,
+        "_ORDERLY_END_SECONDS = 15.0\n",
+        "_ORDERLY_END_SECONDS = 3.0\n",
+    ),
+    Mutation(
+        "Ein neuer Service räumt den alten Lauf mitten im Bremsen weg",
+        CONTROL,
+        "_PREVIOUS_INSTANCE_SECONDS = 17.0\n",
+        "_PREVIOUS_INSTANCE_SECONDS = 2.0\n",
+    ),
+    Mutation(
+        "Ohne Startskript wird mitten im Bremsen aufgeräumt",
+        CONTROL,
+        "_ORPHANED_END_SECONDS = 11.0\n",
+        "_ORPHANED_END_SECONDS = 1.0\n",
+    ),
+    Mutation(
+        "Ein langer Stopp gilt als nicht beantwortet",
+        COMMANDS,
+        "_ANSWER_TIMEOUT_SECONDS = 10.0\n",
+        "_ANSWER_TIMEOUT_SECONDS = 2.0\n",
     ),
     Mutation(
         "Wer einmal langsamer wurde, bremst für immer",

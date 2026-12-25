@@ -107,6 +107,8 @@ class Travel:
     speed: float
     braking: float | None = None
     """So stark bremst es gerade, in mm/s²."""
+    speeding_up: float = 0.0
+    """So stark beschleunigt es noch, bis es bremst, in mm/s²."""
 
 
 @dataclass
@@ -413,6 +415,7 @@ class LinuxCncDouble:
             if slower == 0.0:
                 axis.travel = None
             return
+        travel.speed += travel.speeding_up * elapsed
         step = travel.speed * elapsed
         if abs(remaining) <= step + 1e-9:
             axis.position, axis.travel = travel.target, None
