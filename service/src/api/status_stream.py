@@ -14,7 +14,7 @@ import logging
 import math
 import time
 import uuid
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -62,6 +62,8 @@ _MAXIMUM_LOG_ENTRIES = 1000
 _LISTENS_EVERY_SECONDS = 0.5
 # Mehr Kommandos hat kein Bediener gleichzeitig offen.
 _MAXIMUM_OPEN_COMMANDS = 32
+# So viele Stopps kennt der Service noch, wenn einer ein zweites Mal kommt.
+_REMEMBERED_STOPS = 100
 # So oft fragt der Service, ob ein Gerät noch da ist. Es hat halb so lange Zeit für die Antwort.
 _PING_SECONDS = 5.0
 # Sonst verbraucht ein einziges Gerät alle Dateinummern, und niemand kommt mehr herein.
@@ -258,6 +260,8 @@ class StatusWebSocketServer:
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
         self._sessions: set[_ClientSession] = set()
+        self._stops: OrderedDict[str, asyncio.Future[dict[str, object]]] = OrderedDict()
+        """Was aus den letzten Kommandos wurde, die anhalten, über alle Verbindungen."""
         self._stopping = asyncio.Event()
         self._tasks: tuple[asyncio.Task[None], ...] = ()
         self._lag = LoopLag()
@@ -488,6 +492,11 @@ class StatusWebSocketServer:
                 if is_open >= 2 * _MAXIMUM_OPEN_COMMANDS and not is_stop:
                     continue  # Wer so viel schickt und nichts liest, bekommt auch keine Antwort.
                 overloaded = is_open >= _MAXIMUM_OPEN_COMMANDS and not is_stop
+                if is_stop and session.role == "operator":
+                    # Die Antwort kommt erst, wenn die Achsen stehen. So lange weiß sonst niemand,
+                    # ob er überhaupt angekommen ist.
+                    receipt = {"v": 1, "type": "command.received", "id": command_id}
+                    session.outbox.post(_json_text(receipt))
                 task = asyncio.create_task(
                     self._answer_command(session, message, command_id, overloaded=overloaded)
                 )
@@ -518,6 +527,7 @@ class StatusWebSocketServer:
         """Prüfe ein Kommando, führe es aus, halte es fest und beantworte es."""
         started = time.monotonic()
         arrived_at = self._lag.arrived_at()
+        is_resent = message.get("resent") is True
         message = _without_needless_fields(message)
         try:
             self._schema_validator.validate_command_request(message)
@@ -540,12 +550,35 @@ class StatusWebSocketServer:
                 response = _rejected_response(
                     command_id, "busy", "Es sind schon zu viele Kommandos offen."
                 )
+            elif is_resent and action in STOPPING_ACTIONS:
+                response = await self._stop_once(
+                    message, session.identifier, command_id, arrived_at
+                )
             else:
                 response = await self._execute_command(
                     message, session.identifier, command_id, arrived_at
                 )
         session.log.add(session.role, message, response, time.monotonic() - started)
         session.outbox.post(_json_text(response))
+
+    async def _stop_once(
+        self,
+        command: Mapping[str, object],
+        client_id: str,
+        command_id: str,
+        arrived_at: float,
+    ) -> dict[str, object]:
+        """Halte an, wenn dieses Kommando nicht schon beim ersten Mal gewirkt hat.
+
+        SAFETY: Somebody else may have started new work since then. Only a stop that calls itself
+        resent is compared at all. Whoever uses the same id for every stop is still obeyed.
+        """
+        first = self._stops.get(command_id)
+        if first is not None:
+            response = await asyncio.shield(first)
+            if response["status"] == "accepted":
+                return response
+        return await self._execute_command(command, client_id, command_id, arrived_at)
 
     async def _authenticate_session(
         self, session: _ClientSession, message: Mapping[str, object]
@@ -602,18 +635,26 @@ class StatusWebSocketServer:
             return _rejected_response(
                 command_id, "not_found", "Kommando-Kanal ist nicht verfügbar."
             )
+        answer: asyncio.Future[dict[str, object]] | None = None
+        if command["action"] in STOPPING_ACTIONS:
+            answer = self._stops[command_id] = asyncio.get_running_loop().create_future()
+            self._stops.move_to_end(command_id)
+            if len(self._stops) > _REMEMBERED_STOPS:
+                self._stops.popitem(last=False)
         try:
             response = await self._command_handler.execute(command, client_id, arrived_at)
             self._schema_validator.validate_command_response(response)
             _json_text(response)  # „Keine Zahl" fällt dem Schema nicht auf, dem Browser schon.
-            return response
         except Exception:
             _LOGGER.exception("%s ist gescheitert.", command.get("action"))
-            return _rejected_response(
+            response = _rejected_response(
                 command_id,
                 "internal_error",
                 "Das Kommando konnte nicht ausgeführt werden.",
             )
+        if answer is not None:
+            answer.set_result(response)
+        return response
 
     async def _publish_events(self) -> None:
         """Verteile neue Ereignisse, auch wenn gerade niemand verbunden ist."""

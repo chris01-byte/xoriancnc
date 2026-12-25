@@ -64,7 +64,7 @@ class Client:
                     message = await websocket.receive(timeout=5)
                     assert message.type is WSMsgType.TEXT
                     document = json.loads(message.data)
-                    if document.get("id") == str(number):
+                    if document["type"] == "command.response" and document["id"] == str(number):
                         responses.append(document)
                         break
         return responses

@@ -113,6 +113,12 @@ Knopf längst losgelassen ist, denn der Stopp ist genauso spät. Die Frist von 0
 ihn deshalb höchstens ab 0,2 s nach `seen_at`. So steht die Achse spätestens 0,7 s nach dem
 Loslassen, gleich was die Leitung tut.
 
+**Stopp.** Ein Kommando, das anhält, bestätigt der Service zweimal: `command.received` sofort,
+`command.response` erst, wenn die Achsen stehen. Bleibt die Antwort aus, weil die Verbindung
+abriss, schickt die UI es mit derselben `id` und `resent: true` noch einmal. Hat das erste schon
+gewirkt, hält der Service nicht ein zweites Mal an. Sonst träfe es eine Arbeit, die inzwischen
+jemand anders begonnen hat. Eine `id` ohne `resent` ist immer ein neues Kommando.
+
 **Meldungen.** Ein Ereignis sagt, was geschehen ist, nie was gilt. `number` läuft seit dem
 Dienststart fort. Jede neue Verbindung bekommt die letzten 50 noch einmal, die älteste zuerst.
 Dieselbe `event_id` ist dasselbe Ereignis. Eine Lücke in den Nummern heißt: Dazwischen fehlen

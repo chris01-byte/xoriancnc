@@ -2,9 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "command.schema.json",
   "title": "XorianCNC commands (v1, draft)",
-  "description": "UI→Service-Kommandos und Service→UI-Antworten. Jede Anfrage trägt eine vom Client erzeugte id und erhält genau eine Antwort. Die verbindliche Zulässigkeitsprüfung macht die Zustandsmaschine im Service — nie die UI (AGENTS.md §2.4).",
+  "description": "UI→Service-Kommandos und Service→UI-Antworten. Jede Anfrage trägt eine vom Client erzeugte id und erhält genau eine Antwort. Kommandos, die anhalten, bestätigt der Service vorher schon beim Empfang. Die verbindliche Zulässigkeitsprüfung macht die Zustandsmaschine im Service — nie die UI (AGENTS.md §2.4).",
   "oneOf": [
     { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/receipt" },
     { "$ref": "#/$defs/response" }
   ],
   "$defs": {
@@ -55,6 +56,10 @@
           "minimum": 0,
           "maximum": 9007199254740991,
           "description": "sent_at des Status, den der Bediener vor sich hatte. Ist er älter als 2 s oder aus der Zukunft, also von vor einem Neustart des Rechners, lehnt der Service alles ab, was nicht anhält, jog.start und jog.renew schon ab 0,5 s. Ohne die Angabe entfällt diese Prüfung."
+        },
+        "resent": {
+          "type": "boolean",
+          "description": "true: Dasselbe Kommando noch einmal, mit derselben id, weil seine Antwort ausblieb. Gilt nur für Kommandos, die anhalten. Hat das erste schon gewirkt, antwortet der Service noch einmal dasselbe und hält nicht ein zweites Mal an."
         }
       },
       "required": ["v", "type", "id", "action", "params"],
@@ -173,6 +178,20 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
         }
       ]
+    },
+    "receipt": {
+      "type": "object",
+      "description": "Service→UI, sofort nach dem Empfang eines Kommandos, das anhält: Der Service hat es und führt es aus. Ob es gewirkt hat, sagt erst command.response, und das dauert so lange, wie die Achsen bremsen.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "command.received" },
+        "id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "id der zugehörigen Anfrage."
+        }
+      },
+      "required": ["v", "type", "id"],
+      "additionalProperties": false
     },
     "response": {
       "type": "object",

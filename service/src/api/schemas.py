@@ -50,6 +50,10 @@ class ApiSchemaValidator:
         """Validiere ein UI-zu-Service-Kommando gegen genau die Anfrageform."""
         self._validate_definition(document, "command.schema.json", "request")
 
+    def validate_command_receipt(self, document: object) -> None:
+        """Validiere die Bestätigung, dass ein anhaltendes Kommando angekommen ist."""
+        self._validate_definition(document, "command.schema.json", "receipt")
+
     def validate_command_response(self, document: object) -> None:
         """Validiere eine Service-zu-UI-Kommandoantwort gegen genau die Antwortform."""
         self._validate_definition(document, "command.schema.json", "response")

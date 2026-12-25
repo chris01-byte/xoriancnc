@@ -163,6 +163,24 @@ def test_a_second_login_counts_and_repeats_nothing() -> None:
     asyncio.run(scenario())
 
 
+def test_an_observers_stop_is_never_confirmed() -> None:
+    """Der Service führt ihn nicht aus, also darf er ihn auch nicht bestätigen."""
+
+    async def scenario() -> None:
+        async with _lan_service() as (server, service), connect(_url(server)) as websocket:
+            await websocket.send(json.dumps({**_LOGIN, "role": "observer"}))
+            await _receive(websocket, "access.response")
+            stop = {"v": 1, "type": "command", "id": "a", "action": "program.stop", "params": {}}
+            await websocket.send(json.dumps(stop))
+            answer = {"type": "status"}
+            while answer["type"] == "status":
+                answer = json.loads(await asyncio.wait_for(websocket.recv(), timeout=2.0))
+            assert (answer["type"], answer["status"]) == ("command.response", "rejected")
+            assert "program.stop" not in service.control.names
+
+    asyncio.run(scenario())
+
+
 def test_observer_command_is_forbidden_but_localhost_is_operator(tmp_path: Path) -> None:
     """# SAFETY: Eine Handcrafted-Command-Frame umgeht die Beobachterrolle nicht."""
     asyncio.run(_observer_and_localhost_round_trip(tmp_path))

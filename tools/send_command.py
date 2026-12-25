@@ -53,6 +53,9 @@ async def send(url: str, command: dict[str, object]) -> int:
                         flush=True,
                     )
                     continue
+                if message_type == "command.received":
+                    validator.validate_command_receipt(message)
+                    continue
                 if message_type != "command.response":
                     raise SchemaValidationError("Unexpected WebSocket message type.")
                 validator.validate_command_response(message)

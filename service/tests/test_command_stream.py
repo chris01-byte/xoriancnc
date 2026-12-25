@@ -302,6 +302,101 @@ def test_a_held_jog_counts_from_what_the_operator_saw(
     asyncio.run(scenario())
 
 
+def test_a_stop_is_confirmed_before_the_axes_stand() -> None:
+    """Die Oberfläche meldete „nicht zugestellt", während die Maschine längst bremste."""
+    service = FakeService()
+    service.control.silent = {"program.stop"}
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            await _send(websocket, "stop", "program.stop")
+            receipt = await _receive_type(websocket, "command.received")
+            ApiSchemaValidator().validate_command_receipt(receipt)
+            assert receipt["id"] == "stop"
+            service.control.open[0].set_result(Answer())
+            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+            # Alles andere hat genau eine Antwort.
+            await _send(websocket, "table", "tool.table.get")
+            assert (await _next_but_status(websocket))["type"] == "command.response"
+
+    asyncio.run(scenario())
+
+
+def test_a_resent_stop_stops_only_once() -> None:
+    """# SAFETY: Ging nur die Antwort verloren, brach der zweite 10 s später das Programm ab, das
+    inzwischen jemand anders gestartet hatte."""
+    service = FakeService()
+
+    async def stop(websocket: ClientConnection, identifier: str, **more: object) -> object:
+        command = {"v": 1, "type": "command", "id": identifier, "action": "program.stop"}
+        await websocket.send(json.dumps({**command, "params": {}, **more}))
+        return (await _receive_type(websocket, "command.response"))["status"]
+
+    async def scenario() -> None:
+        server = await _started(service)
+        try:
+            async with connect(_url(server)) as websocket:
+                assert await stop(websocket, "a") == "accepted"
+            async with connect(_url(server)) as websocket:
+                assert await stop(websocket, "a", resent=True) == "accepted"
+                assert service.control.names.count("program.stop") == 1
+
+                # Einen, den der Service nie bekam, führt er aus.
+                assert await stop(websocket, "b", resent=True) == "accepted"
+                assert service.control.names.count("program.stop") == 2
+                # Dieselbe Kennung allein sagt nichts: Mancher schickt immer dieselbe.
+                assert await stop(websocket, "b") == "accepted"
+                assert service.control.names.count("program.stop") == 3
+                # Und einer, der nicht gewirkt hat, muss es noch einmal versuchen.
+                service.control.answers["program.stop"] = Answer("not_executed", "Probe")
+                assert await stop(websocket, "c") == "rejected"
+                del service.control.answers["program.stop"]
+                assert await stop(websocket, "c", resent=True) == "accepted"
+                assert service.control.names.count("program.stop") == 5
+        finally:
+            await server.close()
+
+    asyncio.run(scenario())
+
+
+def test_only_the_latest_stops_are_remembered() -> None:
+    """Sonst wüchse der Speicher, solange der Service läuft."""
+    service = FakeService()
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            for number in [*range(101), 100, 0]:
+                command = {"v": 1, "type": "command", "id": f"stop-{number}", "params": {}}
+                await websocket.send(
+                    json.dumps({**command, "action": "program.stop", "resent": True})
+                )
+                await _receive_type(websocket, "command.response")
+        # Der letzte war noch bekannt, der erste nicht mehr.
+        assert service.control.names.count("program.stop") == 102
+
+    asyncio.run(scenario())
+
+
+def test_a_resent_stop_waits_for_the_first_one() -> None:
+    """Solange der erste noch bremst, gibt es nichts zu wiederholen."""
+    service = FakeService()
+    service.control.silent = {"program.stop"}
+    again = {"v": 1, "type": "command", "id": "a", "action": "program.stop", "params": {}}
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            await _send(websocket, "a", "program.stop")
+            await websocket.send(json.dumps({**again, "resent": True}))
+            await asyncio.sleep(0.1)
+            assert service.control.names == ["program.stop"]
+            service.control.open[0].set_result(Answer())
+            for _ in range(2):
+                answer = await _receive_type(websocket, "command.response")
+                assert (answer["id"], answer["status"]) == ("a", "accepted")
+
+    asyncio.run(scenario())
+
+
 _JUNK: list[dict[str, object]] = [
     *({"seen_at": value} for value in (None, -5, 12.5, 10**400, "gestern")),
     {"v": 2},
@@ -847,6 +942,12 @@ async def _receive_type(websocket: ClientConnection, message_type: str) -> dict[
             message = await _receive(websocket)
             if message.get("type") == message_type:
                 return message
+
+
+async def _next_but_status(websocket: ClientConnection) -> dict[str, object]:
+    while (message := await _receive(websocket))["type"] == "status":
+        pass
+    return message
 
 
 async def _receive(websocket: ClientConnection) -> dict[str, object]:

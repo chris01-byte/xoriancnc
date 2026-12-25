@@ -72,8 +72,8 @@ class Display:
         """Schicke Stopp und nenne, was daraus geworden ist."""
         stop = {"v": 1, "type": "command", "id": "stop", "action": "program.stop", "params": {}}
         await self._websocket.send(json.dumps(stop))
-        while (message := json.loads(await self._websocket.recv())).get("id") != "stop":
-            self.sequence = message["seq"]
+        while (message := json.loads(await self._websocket.recv()))["type"] != "command.response":
+            self.sequence = message.get("seq", self.sequence)
         return message["status"]
 
 
