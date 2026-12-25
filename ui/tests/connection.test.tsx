@@ -607,9 +607,11 @@ describe('Nicht lesbar', () => {
     expect(screen.getByRole('button', { name: /^X plus/ })).toBeDisabled();
     expect(button(de.setup.disable)).toBeEnabled();
     expect(stateField()).toHaveTextContent(detail);
-    expect(stateField()).toHaveAttribute(
-      'data-tone',
-      name === 'homed' || name === 'axes' ? 'caution' : 'danger',
+    const isBlind = name === 'activity' || name === 'link';
+    expect(stateField()).toHaveAttribute('data-tone', isBlind ? 'danger' : 'caution');
+    openView('diagnostics');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      isBlind ? de.unreadable.blind : de.unreadable.hint,
     );
   });
 

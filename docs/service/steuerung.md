@@ -280,6 +280,12 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **`VOLATILE_HOME` wirkt nur, wenn LinuxCNC selbst ausschaltet.** Schaltet der
   Echtzeitteil ab, bleibt die Referenz stehen. Vor dem Einschalten wird sie deshalb
   ausdrücklich verworfen.
+- **Von einem schon ausgelösten Referenzschalter fährt eine Achse zuerst weg**, bis zum doppelten
+  Verfahrweg und ohne auf Grenzen zu achten (B-107).
+- **Eine Lücke in `HOME_SEQUENCE` lässt die Achsen dahinter stehen**, ohne eine Meldung (B-108).
+- **Auf einem deutschen Rechner übersetzt LinuxCNC seine Meldungen selbst**, zum Teil falsch. Es
+  startet deshalb mit `LC_ALL=C.UTF-8` und ohne `LANGUAGE`, sonst erkennt `linuxcnc_messages.py`
+  keine mehr.
 - **Alle Prozesse teilen sich die Werkzeugdaten in `~/.tool.mmap` samt einer Sperre.** Endet
   einer, der sie gerade hält, steht `milltask`, und die Freigabekette schaltet ab. Der
   Vorschauprozess bekommt deshalb einen eigenen Heimatordner.

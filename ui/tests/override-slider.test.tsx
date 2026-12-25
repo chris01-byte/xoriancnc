@@ -80,6 +80,8 @@ describe('SAFETY: Regler', () => {
 
   it.each([
     ['die rechte Maustaste', { button: 2, buttons: 2 }],
+    // Kommt die linke dazu, meldet der Browser keinen neuen Druck, nur diese Bewegung.
+    ['die rechte Maustaste und dann die linke', { button: 2, buttons: 3 }],
     ['ein weiterer Finger', { isPrimary: false }],
   ])('folgt nicht, wenn %s ihn trifft', (_what, details) => {
     render(slider());
