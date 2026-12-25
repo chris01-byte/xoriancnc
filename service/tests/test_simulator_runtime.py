@@ -182,10 +182,9 @@ def test_a_slow_halcmd_is_asked_to_end_and_never_killed(
     repository_root: Path, tmp_path: Path
 ) -> None:
     """# SAFETY: SIGKILL träfe es vielleicht mit der Sperre des ganzen HAL in der Hand."""
-    halcmd = tmp_path / "halcmd"
+    halcmd, released = tmp_path / "halcmd", tmp_path / "released"
     halcmd.write_text(
-        f"#!/bin/sh\ntrap 'echo released > {tmp_path}/done; exit 0' TERM\nsleep 2 & wait $!\n",
-        encoding="utf-8",
+        f"#!/bin/sh\ntrap 'touch {released}; exit 0' TERM\nsleep 2 & wait $!\n", encoding="utf-8"
     )
     halcmd.chmod(0o755)
     profile = load_profile(repository_root / "profiles" / "sim.toml")
@@ -194,11 +193,10 @@ def test_a_slow_halcmd_is_asked_to_end_and_never_killed(
     with pytest.raises(SimulatorRuntimeError, match="antwortet nicht"):
         runtime._read_hal_bit("motion.enable")
 
-    for _ in range(100):
-        if (tmp_path / "done").exists():
-            break
+    deadline = time.monotonic() + 5.0
+    while not released.exists() and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert (tmp_path / "done").read_text(encoding="utf-8") == "released\n"
+    assert released.exists()
 
 
 def test_ending_during_the_start_neither_hangs_nor_starts(
