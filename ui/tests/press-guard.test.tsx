@@ -133,6 +133,23 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     expect(isGuarded()).toBe(false);
   });
 
+  it('SAFETY: der Wechseldialog verschwindet von selbst, auch gleich nach dem Bestätigen', async () => {
+    // Wer dann den Fehler sieht, greift noch nach „Programm stoppen“.
+    const change = render(
+      <ToolChangeDialog
+        inProgram
+        onStop={vi.fn()}
+        pending={pendingToolChange}
+        sendCommand={neverAnswered}
+      />,
+    );
+    close(change);
+    await pass(1950);
+    expect(isGuarded()).toBe(true);
+    await pass(100);
+    expect(isGuarded()).toBe(false);
+  });
+
   it('SAFETY: was danach jemand selbst schließt, verkürzt den Schutz nicht', async () => {
     const [first, second] = [render(dialog()), render(dialog())];
     first.unmount();

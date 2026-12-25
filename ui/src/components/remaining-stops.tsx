@@ -13,7 +13,7 @@ interface RemainingStopsProps {
  */
 export function RemainingStops({ onStop }: RemainingStopsProps) {
   return useRemainingStops().map(({ id, label, style }) => (
-    <StopButton className="remaining-stop" key={id} onStop={onStop} style={style} tabIndex={-1}>
+    <StopButton className="remaining-stop" key={id} onStop={onStop} style={style}>
       {label}
     </StopButton>
   ));

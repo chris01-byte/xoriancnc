@@ -228,7 +228,11 @@ describe('StartDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(onClose).not.toHaveBeenCalled();
     expect(startButton()).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: de.start.checkAgain }));
+    const again = screen.getByRole('button', { name: de.start.checkAgain });
+    act(() => again.focus());
+    fireEvent.click(again);
+    // SAFETY: Sonst startete die Taste, die noch gedrückt ist, nach der neuen Prüfung.
+    expect(screen.getByRole('dialog')).toHaveFocus();
 
     // SAFETY: Eine Bestätigung gilt nur für die Prüfung, zu der sie gehört.
     expect(await screen.findByRole('checkbox')).not.toBeChecked();

@@ -66,6 +66,25 @@ describe('ToolChangeDialog', () => {
     expect(screen.getByRole('dialog')).toHaveFocus();
   });
 
+  it('SAFETY: nennt keinen Wechsel bestätigt, der es nicht ist', async () => {
+    const sendCommand = vi.fn<CommandSender>();
+    sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'wrong_tool'));
+    const dialog = render(view(sendCommand, { ...pendingToolChange, event_id: 'abgelehnt' }));
+    await pass(50);
+    await hold();
+    const following = { ...pendingToolChange, event_id: 'danach' };
+    dialog.rerender(view(sendCommand, following));
+    expect(screen.queryByText(/nächste Wechsel/)).not.toBeInTheDocument();
+
+    // Dieselbe Anforderung noch einmal, etwa nach einer Störung der Verbindung.
+    sendCommand.mockReturnValueOnce(new Promise(() => undefined));
+    await pass(50);
+    await hold();
+    dialog.unmount();
+    render(view(sendCommand, following));
+    expect(screen.queryByText(/nächste Wechsel/)).not.toBeInTheDocument();
+  });
+
   it('SAFETY: sagt, dass die Bestätigung galt, wenn gleich der nächste Wechsel folgt', async () => {
     // Beide sehen fast gleich aus. Wer glaubt, die erste hätte nicht gezählt, bestätigt noch einmal.
     const sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('x'));
@@ -124,10 +143,19 @@ describe('ToolChangeDialog', () => {
 
     await hold();
     await pass(50);
-    expect(screen.getByRole('alert')).toHaveTextContent(reason);
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(reason);
+    // Bei den Knöpfen, dort ist er auf jedem Bildschirm zu sehen.
+    expect(alert.parentElement).toHaveClass('confirm-dialog__actions');
+    expect(alert).toHaveClass('tool-change-dialog__consequence');
     expect(inserted()).toBeEnabled();
+
+    // Solange die nächste unterwegs ist, gilt der Grund nicht mehr.
+    sendCommand.mockReturnValueOnce(new Promise(() => undefined));
     await hold();
     expect(sendCommand).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText(de.toolChange.confirmed)).toBeInTheDocument();
 
     dialog.rerender(view(sendCommand, { ...pendingToolChange, event_id: 'change-2' }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
