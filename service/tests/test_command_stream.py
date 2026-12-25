@@ -799,6 +799,9 @@ def test_a_device_without_an_answer_is_cut_off(monkeypatch: pytest.MonkeyPatch) 
         try:
             async with connect(_url(server), max_queue=None) as websocket:
                 await _receive_type(websocket, "status")
+                for session in server._sessions:
+                    connection = session.transport.get_extra_info("socket")
+                    connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _SMALL_BUFFER)
                 # Mehr, als jeder Puffer fasst, aber noch keine zweihundert.
                 service.control.events = _notes(150, size=100_000)
                 await asyncio.sleep(1.0)
@@ -1018,9 +1021,14 @@ def _is_open(connection: socket.socket) -> bool:
         return False
 
 
+_SMALL_BUFFER = 65536
+
+
 def _silent_device(server: StatusWebSocketServer) -> socket.socket:
     """Ein Gerät, das sich verbindet und dann nichts mehr liest, so wie ein Tablet im Standby."""
     connection = _open(server, "127.0.0.1")
+    # Sonst wächst der Puffer des Betriebssystems, auf manchem Rechner bis er alles fasst.
+    connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, _SMALL_BUFFER)
     key = base64.b64encode(bytes(16)).decode("ascii")
     connection.sendall(
         "\r\n".join(
