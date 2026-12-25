@@ -270,13 +270,17 @@
       "properties": {
         "event_id": {
           "$ref": "common.schema.json#/$defs/message_id",
-          "description": "Kennung für event.ack. Jede Anforderung hat ihre eigene, auch beim selben Werkzeug."
+          "description": "Kennung für tool_change.confirm. Jede Anforderung hat ihre eigene, auch beim selben Werkzeug."
         },
         "kind": { "const": "tool_change" },
         "tool": { "$ref": "tool.schema.json#/$defs/requested_tool" },
-        "since": { "type": "string", "format": "date-time", "description": "ISO 8601, UTC." }
+        "since": { "type": "string", "format": "date-time", "description": "ISO 8601, UTC." },
+        "spindle_at_rest": {
+          "type": ["boolean", "null"],
+          "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Nur Anzeige, kein Sicherheitskanal. LinuxCNC schaltet sie aus und wartet nicht auf ihren Stillstand."
+        }
       },
-      "required": ["event_id", "kind", "tool", "since"],
+      "required": ["event_id", "kind", "tool", "since", "spindle_at_rest"],
       "additionalProperties": false
     },
     "control_failure": {

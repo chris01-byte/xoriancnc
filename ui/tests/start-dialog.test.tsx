@@ -270,6 +270,25 @@ describe('StartDialog', () => {
     expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
   });
 
+  it('sagt vorher, wie oft es auf ein Werkzeug wartet und dass das nicht mitzählt', async () => {
+    answer({ tool_changes: 3, estimated_seconds: 754 });
+    render(dialog());
+
+    expect(await screen.findByText(/^3-mal\. Das Programm wartet/)).toBeInTheDocument();
+    expect(screen.getByText('etwa 13 min ohne die Werkzeugwechsel')).toBeInTheDocument();
+  });
+
+  it.each([0, null])(
+    'schweigt davon, wenn es nie wartet oder niemand es weiß: %s',
+    async (count) => {
+      answer({ tool_changes: count, estimated_seconds: 754 });
+      render(dialog());
+
+      expect(await screen.findByText('etwa 13 min')).toBeInTheDocument();
+      expect(screen.queryByText(de.start.toolChanges)).not.toBeInTheDocument();
+    },
+  );
+
   it('sagt, wenn ein Programm gar nichts bewegt', async () => {
     answer({ estimated_seconds: 0 });
     render(dialog());

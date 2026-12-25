@@ -254,19 +254,27 @@ function CheckFacts({ check }: { check: ProgramCheck }) {
           <dt>{de.start.tools}</dt>
           <dd>{toolsText(check)}</dd>
         </div>
+        {check.tool_changes ? (
+          <div>
+            <dt>{de.start.toolChanges}</dt>
+            <dd>{interpolate(de.start.toolChangeCount, { count: check.tool_changes })}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>{de.start.duration}</dt>
-          <dd>{durationText(check.estimated_seconds)}</dd>
+          <dd>{durationText(check)}</dd>
         </div>
       </dl>
     </>
   );
 }
 
-function durationText(seconds: number | null): string {
-  if (seconds === null) return de.common.unknown;
+function durationText({ estimated_seconds, tool_changes }: ProgramCheck): string {
+  if (estimated_seconds === null) return de.common.unknown;
   // Etwa eine Datei, in der gar kein Programm steht.
-  return seconds === 0 ? de.start.nothingMoves : formatDuration(seconds);
+  if (estimated_seconds === 0) return de.start.nothingMoves;
+  const duration = formatDuration(estimated_seconds);
+  return tool_changes ? interpolate(de.start.durationWithoutChanges, { duration }) : duration;
 }
 
 function rangeText(from: number, to: number): string {

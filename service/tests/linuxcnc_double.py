@@ -477,6 +477,7 @@ class LinuxCncDouble:
         """Nimm die Bestätigung. Ihren Speicher löscht der Echtzeitteil im selben Augenblick."""
         assert self.requested_tool is not None
         self.tools_taken.append(self.requested_tool)
+        self.tool_in_spindle = self.requested_tool
         self.requested_tool, self.tool_confirmed = None, False
 
     def _finish(self, block: Move | Dwell, now: float) -> bool:
@@ -497,6 +498,14 @@ class LinuxCncDouble:
             return False
         self.motion_line = block.line
         return axis.travel is None
+
+    @property
+    def read_line(self) -> int:
+        """Bis wohin er vorausgelesen hat: bis zum nächsten Werkzeugwechsel oder bis zum Ende."""
+        for block in self._blocks:
+            if isinstance(block, ToolChange):
+                return block.line
+        return self._blocks[-1].line if self._blocks else 0
 
     def abort_everything(self) -> None:
         self.abort_motion()

@@ -48,6 +48,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Laufkopie                | `run_copy`          | Unveränderliche Kopie eines Programms, angelegt beim Laden. Nur sie öffnet LinuxCNC (ADR-0026). |
 | Laufordner               | `run_directory`     | Ordner eines Starts mit INI, HAL, Werkzeugtabelle und Ausgabe von LinuxCNC. |
 | Lebenszeichen            | `heartbeat`         | Wechselndes Signal des Maschinenprozesses, alle 20 ms, nur nach einem gelungenen Takt. |
+| Maschinennull            | `machine_zero`      | Punkt, an dem alle Maschinenkoordinaten 0 sind. Bei Z liegt er oben (ADR-0027). |
 | Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
 | Maschinenprozess         | `machine_process`   | Eigener Prozess, der LinuxCNC überwacht und das Lebenszeichen gibt (ADR-0023). |
 | Meldung                  | `message`           | Ereignis, das der Bediener lesen soll, mit Nummer, Zeit, Schwere und Herkunft. Die letzten 50 bekommt jeder, der sich verbindet (ADR-0034). |
@@ -72,6 +73,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Solllage                 | `commanded_position` | Wohin LinuxCNC die Achsen zuletzt geschickt hat. Die gemessene Lage weicht davon ab. |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
+| Spindel steht            | `spindle_at_rest`   | Der Umrichter misst unter 5 U/min. Dass sie ausgeschaltet ist, genügt nicht (ADR-0027). |
 | Steuerung                | `control`           | LinuxCNC samt Maschinenprozess. Sie startet, ist bereit oder ausgefallen, unabhängig vom Service. |
 | Suchweg                  | `max_search_distance_mm` | Maximal zulässiger Weg eines Antastzyklus bis zum Kontakt. |
 | Tastspitze               | `probe_tip`         | Kugelförmige Spitze des Tasters; ihr gemessener Durchmesser kompensiert Kantenmessungen. |
@@ -91,7 +93,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Werkzeug                 | `tool`              | Eintrag der Werkzeugtabelle (Nummer, Länge, Radius). |
 | Werkzeugart              | `tool_type`         | Geschlossener technischer Typ eines Werkzeugs. |
 | Werkzeugtabelle          | `tool_table`        | Persistenter, vom Service verantworteter Satz von Werkzeugen und Taschen. |
-| Werkzeugwechsel          | `tool_change`       | Angehaltener M6-Ablauf bis zur ausdrücklichen Bestätigung. |
+| Werkzeugwechsel          | `tool_change`       | `M6`: Z fährt nach oben, LinuxCNC wartet, bis der Bediener das eingesetzte Werkzeug bestätigt (ADR-0027). |
 | Werkzeuglängenkorrektur, kurz Längenkorrektur | `tool_length_offset` | Kompensation der Werkzeuglänge (G43). |
 | Werkzeugwechsler (ATC)   | `atc`               | Automatischer Werkzeugwechsler; Magazinplätze in der Werkzeugtabelle. |
 | Zustandsmaschine         | `state machine`     | Verbindliche Zulässigkeitsprüfung im Service. |

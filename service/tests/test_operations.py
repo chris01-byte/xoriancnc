@@ -1640,16 +1640,18 @@ def test_a_tool_change_waits_for_the_matching_confirmation() -> None:
     bench.run_for(3.0)
     assert bench.x == 0.0
 
-    assert bench.request("event.ack", request=1, tool=5)["status"] == "accepted"
+    assert bench.request("tool_change.confirm", request=1, tool=5)["status"] == "accepted"
     assert bench.machine.tool_confirmed is False
     bench.run_until("tool_change")
     assert _tool_change(bench) == {"request": 2, "tool": 5}
 
-    late = bench.request("event.ack", request=1, tool=5)
-    assert late["reason"] == "wrong_program_state"
-    assert bench.activity == "tool_change"
+    late = bench.request("tool_change.confirm", request=1, tool=5)
+    other = bench.request("tool_change.confirm", request=2, tool=6)
+    assert (late["reason"], other["reason"]) == ("wrong_program_state",) * 2
+    bench.run_for(1.0)
+    assert (bench.activity, bench.machine.tools_taken) == ("tool_change", [5])
 
-    bench.request("event.ack", request=2, tool=5)
+    bench.request("tool_change.confirm", request=2, tool=5)
     bench.run_until("idle")
     assert bench.program["state"] == "finished"
 
@@ -1662,12 +1664,12 @@ def test_one_confirmation_never_counts_for_two_tools() -> None:
     bench = _in_program([ToolChange(1, 5), ToolChange(2, 6), Move(3, 50.0)])
     bench.run_until("tool_change")
 
-    assert bench.request("event.ack", request=1, tool=5)["status"] == "accepted"
+    assert bench.request("tool_change.confirm", request=1, tool=5)["status"] == "accepted"
     bench.run_for(3.0)
 
     assert _tool_change(bench) == {"request": 2, "tool": 6}
     assert (bench.machine.tools_taken, bench.x) == ([5], 0.0)
-    assert bench.request("event.ack", request=2, tool=6)["status"] == "accepted"
+    assert bench.request("tool_change.confirm", request=2, tool=6)["status"] == "accepted"
     bench.run_until("idle")
     assert bench.x == 50.0
 
@@ -1680,7 +1682,50 @@ def test_stop_ends_the_wait_for_a_tool() -> None:
 
     assert bench.activity == "idle"
     assert _tool_change(bench) is None
-    assert bench.request("event.ack", request=1, tool=5)["reason"] == "wrong_program_state"
+    assert (
+        bench.request("tool_change.confirm", request=1, tool=5)["reason"] == "wrong_program_state"
+    )
+
+
+def test_after_an_aborted_change_somebody_has_to_say_which_tool_is_in() -> None:
+    """# SAFETY: LinuxCNC rechnet mit dem alten weiter und fragt auch später nicht danach. In der
+    Spindel kann schon das neue stecken."""
+    bench = _in_program([ToolChange(1, 5), ToolChange(2, 6), Move(3, 50.0)])
+    bench.run_until("tool_change")
+    bench.request("tool_change.confirm", request=1, tool=5)
+    bench.run_until("tool_change")
+    bench.run_for(1.0)
+    assert bench.data("tool_change_aborted") == []
+
+    bench.request("program.stop")
+    bench.run_for(1.0)
+
+    assert bench.data("tool_change_aborted") == [{"wanted": 6, "in_spindle": 5}]
+    (message,) = bench.events("tool_change_aborted")
+    assert "T6 wurde abgebrochen" in str(message) and "weiter mit T5" in str(message)
+
+
+@pytest.mark.parametrize("in_spindle", [0, 5])
+def test_an_estop_right_after_the_confirmation_aborts_as_well(in_spindle: int) -> None:
+    """Bestätigt war es schon, genommen hat LinuxCNC es nicht mehr."""
+    bench = _in_program([ToolChange(1, 6), Move(2, 50.0)])
+    bench.machine.tool_in_spindle = in_spindle
+    bench.run_until("tool_change")
+    bench.machine._run_blocks = lambda _now: None  # type: ignore[method-assign]
+    bench.send("tool_change.confirm", request=1, tool=6)
+    bench.chain.estop_chain_closed = False
+    bench.run_for(1.0)
+
+    assert bench.data("tool_change_aborted") == [{"wanted": 6, "in_spindle": in_spindle}]
+
+
+def test_emptying_an_empty_spindle_leaves_no_doubt() -> None:
+    bench = _in_program([ToolChange(1, 0), Move(2, 50.0)])
+    bench.run_until("tool_change")
+    bench.request("program.stop")
+    bench.run_for(1.0)
+
+    assert bench.data("tool_change_aborted") == []
 
 
 def test_a_confirmation_never_stays_behind() -> None:
@@ -1689,7 +1734,7 @@ def test_a_confirmation_never_stays_behind() -> None:
     bench.run_until("tool_change")
     bench.machine._run_blocks = lambda _now: None  # type: ignore[method-assign]
 
-    response = bench.request("event.ack", request=1, tool=5)
+    response = bench.request("tool_change.confirm", request=1, tool=5)
     bench.run_until("idle")
 
     assert response["reason"] == "not_executed"
@@ -1702,7 +1747,7 @@ def test_a_tool_change_from_a_typed_line_can_be_confirmed() -> None:
     assert bench.request("mdi.execute", line="T5 M6")["status"] == "accepted"
     bench.run_until("tool_change")
 
-    assert bench.request("event.ack", request=1, tool=5)["status"] == "accepted"
+    assert bench.request("tool_change.confirm", request=1, tool=5)["status"] == "accepted"
     bench.run_until("idle")
 
     assert bench.events("sequence_failed") == []

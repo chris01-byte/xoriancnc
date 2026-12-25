@@ -207,6 +207,10 @@ class Operations:
             self._respond(command_id, None if taken else "not_executed")
             if not taken:
                 self._stop_by_itself("LinuxCNC nimmt die Bestätigung des Werkzeugs nicht an.")
+        in_spindle = readings.tool_in_spindle(self._driver.stat)
+        wanted = self._tool_change.aborted(in_spindle)
+        if wanted is not None:
+            self._report_aborted_change(wanted, in_spindle)
         if not self._driver.powered:
             self._aligned = self._alignment_failed = False
             self._typed_modes = None
@@ -215,6 +219,22 @@ class Operations:
             self._stop_by_itself(
                 f"Der Jog der Achse {disobedient.upper()} endet nicht, alles wird abgebrochen."
             )
+
+    def _report_aborted_change(self, wanted: int, in_spindle: int) -> None:
+        """Sage, womit LinuxCNC weiter rechnet.
+
+        SAFETY: Whoever has already put in T2 and then stops has T2 in the spindle, but LinuxCNC
+        goes on with the length of T1. It never asks for T1 again.
+        """
+        change = f"Der Wechsel auf T{wanted}" if wanted else "Das Leeren der Spindel"
+        goes_on = f"T{in_spindle}" if in_spindle else "einer leeren Spindel"
+        self._event(
+            "tool_change_aborted",
+            "warning",
+            f"{change} wurde abgebrochen. LinuxCNC rechnet weiter mit {goes_on}. Steckt etwas "
+            f"anderes, in MDI nennen, zum Beispiel M61 Q{wanted}.",
+            {"wanted": wanted, "in_spindle": in_spindle},
+        )
 
     def _watch_range(self) -> None:
         """Beende das Programm, sobald eine Achse weiter fährt, als die Startprüfung sagte.
@@ -402,8 +422,8 @@ class Operations:
             self._set_override(params["target"], params["value"] / 100.0)
         elif name == "program.set_single_block":
             self._single_block = params["enabled"]
-        elif name == "event.ack":
-            if self._tool_change.confirm(params["request"], command_id):
+        elif name == "tool_change.confirm":
+            if self._tool_change.confirm(params["request"], params["tool"], command_id):
                 return  # Die Antwort folgt, sobald LinuxCNC die Bestätigung genommen hat.
             reason = "wrong_program_state"
         else:

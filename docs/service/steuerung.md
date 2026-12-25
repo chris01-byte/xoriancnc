@@ -130,6 +130,7 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Werkzeug T… hat … die Länge 0 | Länge messen und eintragen. Bestätigen nur, wenn der Nullpunkt mit diesem Werkzeug gesetzt ist |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. In MDI mit `M61 Q…` nennen, neu prüfen |
 | Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen, im Programm fehlt ein `G43`. Oder hinter `G43` steht das `H` eines anderen |
+| Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt. Ist es ein anderes, in MDI mit `M61 Q…` nennen, neu prüfen |
 | Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück. Das richtige System wählen, neu prüfen |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
@@ -151,6 +152,28 @@ LinuxCNC will, bei 3000 mm/min um 1,5 mm, und die Vorschau zeigt das nicht.
 Fortschritt und Restzeit kommen aus der Vorschau. Im Simulator war die Zeit meist 5 bis 20 %
 zu kurz, bei Gewinden mit `G33` viel zu lang. Werkzeugwechsel zählen nicht mit.
 Ein endloses Programm hat keinen Fortschritt.
+
+## Werkzeug wechseln
+
+Bei jedem `M6` schaltet LinuxCNC die Spindel aus, fährt Z auf Maschinennull, also ganz nach oben,
+und wartet. X und Y bleiben stehen. Der Dialog nennt das Werkzeug.
+
+1. Warten, bis dort „Die Spindel steht" steht. LinuxCNC wartet nicht auf ihren Stillstand. Ohne
+   Messwerte vom Umrichter weiß es der Dialog nicht, dann selbst nachsehen.
+2. Werkzeug einsetzen. Nummer, Art und Durchmesser vergleichen.
+3. Hände aus der Maschine nehmen und „T… ist eingesetzt" eine Sekunde halten. Danach laufen Spindel
+   und Achsen sofort an.
+
+| Lage | Was geschieht |
+|---|---|
+| Das verlangte Werkzeug steckt schon | Z fährt trotzdem nach oben, gefragt wird nicht |
+| `T0 M6` | Die Spindel soll leer werden. Gefragt wird auch, wenn sie es schon ist |
+| Nach dem Wechsel | Z bleibt oben, bis das Programm es bewegt. Dessen Länge gilt erst mit `G43` |
+| „LinuxCNC wartet auf …, nicht auf …" | Die Bestätigung nannte ein anderes Werkzeug. Es bewegt sich nichts |
+| Stopp, Not-Aus oder Ausschalten beim Warten | Der Wechsel ist abgebrochen, LinuxCNC rechnet weiter mit dem vorigen Werkzeug. Steckt schon das neue, in MDI nennen: `M61 Q…` |
+
+Im Profil muss die Null der Z-Achse deshalb oben liegen (`travel_max_mm = 0`). Ein anderes Profil
+lehnt der Service ab und nennt die richtigen Werte.
 
 ## Wenn die Steuerung nicht startet
 
@@ -262,6 +285,10 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   sind gesperrt.
 - **Nach einem Werkzeugwechsel gilt die Länge des vorigen Werkzeugs weiter**, bis das
   nächste `G43` kommt.
+- **`TOOL_CHANGE_QUILL_UP` fährt Z auf Maschinennull**, nicht an die obere Grenze. Für diese Fahrt
+  nennt der Status `current_line = -1`, und die Vorschau bekommt die Zeile -1.
+- **Ein Werkzeug, das LinuxCNC schon in der Spindel glaubt, verlangt es nie**, eine leere Spindel
+  dagegen jedes Mal.
 - **Ein Programm, dessen erste Zeile länger als 252 Zeichen ist, öffnet LinuxCNC nicht.** Es
   behält dann das vorige.
 - **`G43` mit einem Werkzeug der Länge 0 meldet LinuxCNC als `G49`.**
@@ -335,7 +362,8 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 | Tests in `service/tests/` | Prüfen |
 |---|---|
 | `test_status_truth.py` | Status gegen die wirkliche Achslage in 19 Lagen, Referenz nach dem Ausschalten |
-| `test_program_run.py` | Startprüfung gegen die gefahrene Bahn, Programmende, Einzelsatz, Werkzeugwechsel |
+| `test_program_run.py` | Startprüfung gegen die gefahrene Bahn, Programmende, Einzelsatz |
+| `test_tool_change.py` | Z oben vor jeder Aufforderung, Stillstand bis zur richtigen Bestätigung, jeder Abbruch, Spindel, Zeile und Fortschritt |
 | `test_program_start.py` | was die Startprüfung finden muss, veraltete Prüfungen, Laufkopie, gesperrter Code |
 | `test_checked_path.py` | gefahren gegen geprüft, Satz für Satz, auch mit Zufallsprogrammen, dazu das Netz im Lauf |
 | `test_after_an_abort.py` | nach Stopp, Not-Aus und Abschalten fährt die nächste Zeile dahin, wo die Anzeige es sagt |

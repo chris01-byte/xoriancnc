@@ -296,7 +296,7 @@ def test_one_confirmation_counts_for_one_tool(
     assert first is not None and first["tool"] == 1
     before = observer.wait_for(lambda _sample: True, "die Lage vorher")
 
-    answer = rig.runtime.request("event.ack", first)
+    answer = rig.runtime.request("tool_change.confirm", first)
     process = rig.pid(MACHINE_PROCESS)
     time.sleep(stalls_after)
     os.kill(process, signal.SIGSTOP)
@@ -317,7 +317,7 @@ def test_the_spindle_can_be_emptied(rig: Rig) -> None:
         rig.until("tool_change")
         requested = rig.runtime.tool_change
         assert requested is not None and requested["tool"] == tool
-        rig.accept("event.ack", **requested)
+        rig.accept("tool_change.confirm", **requested)
         rig.until("idle")
         assert rig.machine["tool"]["number"] == tool  # type: ignore[index]
 

@@ -26,6 +26,7 @@ FindingCode = Literal[
     "tool_length_zero",
     "tool_length_mismatch",
     "tool_table_changed",
+    "tool_change_aborted",
     "wcs_changed",
     "probing",
     "tapping",
@@ -41,6 +42,7 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "tool_length_zero",
         "tool_length_mismatch",
         "tool_table_changed",
+        "tool_change_aborted",
         "wcs_changed",
         "probing",
         "tapping",
@@ -173,6 +175,15 @@ class Origin:
 
 
 @dataclass(frozen=True)
+class AbortedChange:
+    """Ein abgebrochener Werkzeugwechsel. Was wirklich in der Spindel steckt, ist seitdem offen."""
+
+    wanted: int
+    in_spindle: int
+    """Damit rechnet LinuxCNC weiter. 0 heißt: mit einer leeren Spindel."""
+
+
+@dataclass(frozen=True)
 class ProgramCheck:
     """Ergebnis einer Startprüfung. Es gilt nur für ``revision``."""
 
@@ -184,6 +195,7 @@ class ProgramCheck:
     axes: Mapping[AxisName, AxisProfile]
     extents: tuple[Extent, Extent, Extent] | None = None
     tools: tuple[tuple[int, float | None], ...] = ()
+    tool_changes: int | None = None
     seconds: float | None = None
     check_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
@@ -222,6 +234,7 @@ class ProgramCheck:
             "axes": self._ranges(),
             "tools": [{"tool": number, "length_mm": length} for number, length in self.tools],
             "origin": self.origin.as_document(),
+            "tool_changes": self.tool_changes,
             "estimated_seconds": self.seconds,
         }
 
@@ -246,6 +259,7 @@ def find_problems(
     tools: Mapping[int, ToolData],
     wcs: str,
     last_wcs: str | None,
+    aborted: AbortedChange | None = None,
 ) -> tuple[Finding, ...]:
     """Prüfe eine Vorschau vom jetzigen Stand aus. Sperrende Befunde zuerst, Hinweise zuletzt."""
     findings: list[Finding] = []
@@ -300,6 +314,8 @@ def find_problems(
                     preview.rounding_line,
                 )
             )
+    if aborted is not None:
+        findings.extend(_doubtful_tool(preview, aborted))
     if last_wcs is not None and last_wcs != wcs:
         findings.append(
             Finding(
@@ -315,6 +331,24 @@ def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:
     found = preview.unsupported
     if found is not None:
         yield Finding("unsupported_code", _UNSUPPORTED[found.kind], found.line)
+
+
+def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> Iterator[Finding]:
+    """Frage nach dem Werkzeug, mit dem das Programm beginnt.
+
+    SAFETY: LinuxCNC never asks for the tool it believes to be in the spindle. Any other one it asks
+    for, and then somebody looks.
+    """
+    begins_with = preview.tools[0].number if isinstance(preview, Summary) and preview.tools else 0
+    is_open = isinstance(preview, PreviewError) or begins_with == aborted.in_spindle
+    if aborted.in_spindle and is_open:
+        other = f"schon T{aborted.wanted}" if aborted.wanted else "nichts mehr"
+        yield Finding(
+            "tool_change_aborted",
+            f"Der letzte Werkzeugwechsel wurde abgebrochen. Steckt wirklich noch "
+            f"T{aborted.in_spindle}? LinuxCNC fragt nicht danach. Steckt {other}, in MDI "
+            f"M61 Q{aborted.wanted} eingeben und neu prüfen.",
+        )
 
 
 def _unset(use: ParameterUse) -> Finding:

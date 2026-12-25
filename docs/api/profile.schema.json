@@ -102,7 +102,14 @@
     },
     "axes_config": {
       "type": "object",
-      "properties": { "x": { "$ref": "#/$defs/axis_config" }, "y": { "$ref": "#/$defs/axis_config" }, "z": { "$ref": "#/$defs/axis_config" } },
+      "properties": {
+        "x": { "$ref": "#/$defs/axis_config" },
+        "y": { "$ref": "#/$defs/axis_config" },
+        "z": {
+          "$ref": "#/$defs/axis_config",
+          "description": "travel_max_mm muss 0 sein: Die Null der Z-Achse liegt oben. Vor jedem Werkzeugwechsel und bei G53 G0 Z0 fährt Z dorthin (ADR-0027)."
+        }
+      },
       "required": ["x", "y", "z"],
       "additionalProperties": false
     },

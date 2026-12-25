@@ -56,6 +56,8 @@ _LOGGER = logging.getLogger("xoriand.commands")
 
 # Der Maschinenprozess hat für alles eine eigene, kürzere Frist. Diese hier ist nur ein Netz.
 _ANSWER_TIMEOUT_SECONDS = 10.0
+SPINDLE_AT_REST_RPM = 5.0
+"""Darunter gilt die Spindel als stehend. Ganz ruhig ist kein Messwert."""
 
 
 class MachineControl(ProgramMachine, Protocol):
@@ -123,13 +125,14 @@ class _PendingToolChange:
     event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     since: str = field(default_factory=timestamp)
 
-    def as_document(self) -> dict[str, object]:
+    def as_document(self, *, spindle_at_rest: bool | None) -> dict[str, object]:
         """Liefere die Form aus ``status.schema.json``."""
         return {
             "event_id": self.event_id,
             "kind": "tool_change",
             "tool": self.tool.as_document() if self.tool else {"tool": self.number},
             "since": self.since,
+            "spindle_at_rest": spindle_at_rest,
         }
 
 
@@ -255,8 +258,8 @@ class MachineCommandService:
             await self.programs.start(params, arrived_at)
         elif action == "tool.table.update":
             return await self._replace_tool_table(params.get("tools"), arrived_at)
-        elif action == "event.ack":
-            await self._confirm_tool(_event_id(params), arrived_at)
+        elif action == "tool_change.confirm":
+            await self._confirm_tool(_event_id(params), _tool_number(params), arrived_at)
         else:
             await self._send(action, params, arrived_at)
         return None
@@ -332,15 +335,20 @@ class MachineCommandService:
     async def _load_tools(self, tools: Sequence[ToolData], sent_at: float | None) -> None:
         await self._send("tool.table.update", {"tools": tool_documents(tools)}, sent_at)
 
-    async def _confirm_tool(self, event_id: str, sent_at: float | None) -> None:
+    async def _confirm_tool(self, event_id: str, tool: int, sent_at: float | None) -> None:
         pending = self._pending_tool_change
         if pending is None or pending.event_id != event_id:
-            raise CommandRejectedError("not_found")
+            raise CommandRejectedError("not_found", "Dieser Werkzeugwechsel ist schon vorbei.")
+        if tool != pending.number:
+            text = (
+                f"LinuxCNC wartet auf {_tool_name(pending.number)}, nicht auf {_tool_name(tool)}."
+            )
+            raise CommandRejectedError("wrong_tool", text)
         # SAFETY: The machine process checks once more that LinuxCNC waits for this very request.
-        params = {"request": pending.request, "tool": pending.number}
+        params = {"request": pending.request, "tool": tool}
         # Aus dem Status verschwindet sie erst, wenn LinuxCNC nicht mehr wartet. Vielleicht verlangt
         # es bis zur Antwort schon das nächste Werkzeug.
-        await self._send("event.ack", params, sent_at)
+        await self._send("tool_change.confirm", params, sent_at)
 
     async def client_disconnected(self, client_id: str) -> None:
         """Beende die Jogs eines getrennten Clients sofort, ohne auf den Totmann zu warten."""
@@ -399,6 +407,8 @@ class MachineCommandService:
             return events
         if name == "deadman_stop":
             return [new_event(name, severity, message)]
+        if name == "tool_change_aborted":
+            self.programs.tool_change_aborted(**cast(Mapping[str, int], event["data"]))
         sender: Sender = "linuxcnc" if name == "linuxcnc_message" else "service"
         return [new_event("message", severity, message, sender=sender)]
 
@@ -452,15 +462,15 @@ class MachineCommandService:
             return
         self._pending_tool_change = _PendingToolChange(request, number, tool)
         # Bestätigt wird, was im Status steht. Das hier ist nur für Liste und Protokoll.
-        what = f"Werkzeug T{number}" if number else "eine leere Spindel"
-        self._events.append(new_event("message", "info", f"LinuxCNC wartet auf {what}."))
+        text = f"LinuxCNC wartet auf {_tool_name(number)}."
+        self._events.append(new_event("message", "info", text))
 
-    def _pending(self) -> list[dict[str, object]]:
+    def _pending(self, spindle: Mapping[str, object] | None) -> list[dict[str, object]]:
         """Nenne, worauf die Maschine wartet, bis jemand bestätigt."""
         pending, requested = self._pending_tool_change, self._control.tool_change
         if pending is None or requested is None or requested["request"] != pending.request:
             return []
-        return [pending.as_document()]
+        return [pending.as_document(spindle_at_rest=_is_at_rest(spindle))]
 
     def _tool_table_checksum(self) -> str | None:
         return None if self._tool_table_store is None else self._tool_table_snapshot().checksum
@@ -481,7 +491,9 @@ class MachineCommandService:
                 held=snapshot["activity"] == "program_paused" or bool(program["single_block"]),
             ),
             "preview_revision": lambda: self.programs.preview_revision,
-            "pending": self._pending,
+            "pending": lambda: self._pending(
+                cast(Mapping[str, object] | None, snapshot.get("spindle"))
+            ),
             "tool_table_checksum": self._tool_table_checksum,
             "unavailable_functions": lambda: list(UNAVAILABLE_FUNCTIONS),
         }
@@ -597,6 +609,7 @@ _REJECTION_MESSAGES: dict[RejectionReason, str] = {
     "confirmation_required": "Ein Befund der Startprüfung ist noch nicht bestätigt.",
     "invalid_params": "Die Kommando-Parameter sind ungültig.",
     "not_found": "Das Kommando ist nicht verfügbar.",
+    "wrong_tool": "LinuxCNC wartet auf ein anderes Werkzeug.",
     "not_available": "Diese Funktion ist in dieser Version gesperrt.",
     "control_starting": "Die Steuerung startet noch.",
     "control_failed": (
@@ -617,11 +630,29 @@ def _program_name(params: Mapping[str, object]) -> str:
 
 
 def _event_id(params: Mapping[str, object]) -> str:
-    """Lese die schema-definierte Ereignis-ID einer Quittierung."""
+    """Lies die Kennung der Anforderung, die bestätigt werden soll."""
     value = params.get("event_id")
     if isinstance(value, str) and 1 <= len(value) <= 64:
         return value
     raise _InvalidCommandParametersError("event_id is missing or invalid")
+
+
+def _tool_number(params: Mapping[str, object]) -> int:
+    """Lies die Nummer des eingesetzten Werkzeugs, 0 bei leerer Spindel."""
+    value = params.get("tool")
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    raise _InvalidCommandParametersError("tool is missing or invalid")
+
+
+def _tool_name(number: int) -> str:
+    return f"Werkzeug T{number}" if number else "eine leere Spindel"
+
+
+def _is_at_rest(spindle: Mapping[str, object] | None) -> bool | None:
+    """Sage, ob die Spindel gemessen steht. ``None`` heißt: Niemand weiß es."""
+    measured = None if spindle is None or spindle["stale"] else spindle["rpm_actual"]
+    return None if measured is None else abs(cast(float, measured)) < SPINDLE_AT_REST_RPM
 
 
 def _is_program_name(value: object) -> bool:

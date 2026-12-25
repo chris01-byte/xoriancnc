@@ -43,8 +43,20 @@ def observe(
         homed=tuple(bool(homed) for homed in stat.homed[: stat.joints]),
         teleop=stat.motion_mode == linuxcnc.TRAJ_MODE_TELEOP,
         tool_change=tool_change,
-        line=max(0, stat.motion_line),
+        line=_line(stat, tool_change=tool_change),
     )
+
+
+def _line(stat: Any, *, tool_change: bool) -> int:
+    """Nenne die Zeile, die gerade wirkt, oder 0, wenn LinuxCNC keine nennt.
+
+    Für die Fahrt nach oben vor einem Werkzeugwechsel nennt es keine. Es liest aber erst weiter,
+    wenn gewechselt ist, bis dahin ist es also die zuletzt gelesene. Danach liest es voraus.
+    """
+    without_line = stat.current_line < 0
+    if tool_change or (without_line and stat.queue > 0):
+        return max(0, stat.read_line)
+    return 0 if without_line else max(0, stat.motion_line)
 
 
 def place(stat: Any) -> tuple[int, int]:
@@ -107,7 +119,7 @@ def machine_document(linuxcnc: ModuleType, stat: Any, offsets: Offsets) -> dict[
         },
         "tool_offset": _by_axis(offsets.tool),
         "tool": {
-            "number": max(0, stat.tool_in_spindle),
+            "number": tool_in_spindle(stat),
             "length_offset_active": not math.isclose(offsets.tool[2], 0.0, abs_tol=1e-9),
             "length_offset_mm": offsets.tool[2],
         },
@@ -125,6 +137,11 @@ def machine_document(linuxcnc: ModuleType, stat: Any, offsets: Offsets) -> dict[
         "active_mcodes": [f"M{code}" for code in stat.mcodes[1:] if code != -1],
         "feed_rate_set": max(0.0, float(stat.settings[1])),
     }
+
+
+def tool_in_spindle(stat: Any) -> int:
+    """Nenne das Werkzeug, mit dem LinuxCNC rechnet, 0 für eine leere Spindel."""
+    return max(0, int(stat.tool_in_spindle))
 
 
 def tools_in_use(stat: Any) -> ToolsInUse:

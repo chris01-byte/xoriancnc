@@ -137,6 +137,18 @@ describe('SAFETY: Stilvorlage', () => {
     expect(rule('.app-shell:has(.stop-notice) .access-dialog')).toMatch(/padding-top:\s*150px;/);
   });
 
+  it('hält im Werkzeugwechsel beide Knöpfe im Bild und die Hand auf dem Knopf', () => {
+    // Auf niedrigen Bildschirmen läge „Programm stoppen“ sonst unter dem Rand.
+    const actions = rule('.tool-change-dialog .confirm-dialog__actions');
+    expect(actions).toMatch(/position:\s*sticky;\s*bottom:\s*0;/);
+    expect(actions).toMatch(/background:/);
+    // Sonst nähme der Browser den Finger mitten im Halten zum Rollen.
+    expect(rule('.hold-button')).toMatch(/touch-action:\s*none;/);
+    // Wird der Satz zur Spindel kürzer, rutschten die Knöpfe unter dem Finger weg.
+    const spindle = rule('.tool-change-dialog__at-rest, .tool-change-dialog__caution');
+    expect(spindle).toMatch(/min-height:\s*4\.5em;/);
+  });
+
   it('hebt bei der Anmeldung nach einer Unterbrechung die Warnung hervor', () => {
     const warning = rule('.access-dialog > .access-dialog__warning');
     expect(warning).toMatch(/border-left:\s*6px solid var\(--color-danger\)/);

@@ -66,8 +66,11 @@ einer Maschine: Konfiguration (Assistent) vor allem anderen.
 - Bedienelemente ≥ ~12 mm / 48 px, keine Hover-only-Funktionen.
 - Jede Aktion zusätzlich per Tastenkürzel (zentral dokumentiert).
 - Sicherheitsrelevante Aktionen (Start, Referenzfahrt, Assistent-Testläufe)
-  mit expliziter Bestätigung. Start und Werkzeugwechsel bestätigt keine Taste,
-  die noch von vorher gedrückt ist.
+  mit expliziter Bestätigung. Den Start bestätigt keine Taste, die noch von
+  vorher gedrückt ist.
+- Was Spindel und Achsen in Gang setzt, während eine Hand in der Maschine sein
+  kann, ist eine Sekunde zu halten: `HoldButton`. Bisher ist das nur der
+  Werkzeugwechsel (ADR-0027).
 - Große Listen und Bahnen dürfen die Seite nie anhalten, sonst hängt auch
   „Stopp": Gezeichnet wird nur, was sichtbar ist oder sich geändert hat.
 - Über „Stopp" steht nichts, was erscheint, verschwindet oder seine Größe ändert. Der Knopf

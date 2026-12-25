@@ -104,15 +104,20 @@ Bisher nur im Simulator geprüft. Ohne Rohteil und mit einem kurzen, bekannten W
    `G0 X0 Y0` in MDI dorthin fahren, wo die Anzeige den Nullpunkt nennt. Dasselbe mit einem
    Programm, das nach der ersten langen Bewegung `G91` und `G20` enthält: Danach muss
    `G0 X10` genau 10 mm neben dem Nullpunkt enden.
-7. Ein Programm mit zwei verschieden langen Werkzeugen in sicherer Höhe laufen lassen. Beide
+7. **Vor dem ersten Werkzeugwechsel** Z auf halbe Höhe fahren und in MDI `G53 G1 Z0 F500` eingeben,
+   die Hand am Not-Aus. Z muss nach **oben** fahren und dort vor dem Endschalter stehen. Dann ohne
+   Werkzeug `M3 S…` und `T1 M6` eingeben: Die Spindel geht aus, Z fährt nach oben, X und Y stehen,
+   und erst dann erscheint die Aufforderung. „Die Spindel steht" darf erst erscheinen, wenn sie
+   wirklich steht. Vor der Bestätigung darf sich nichts bewegen.
+8. Ein Programm mit zwei verschieden langen Werkzeugen in sicherer Höhe laufen lassen. Beide
    Spitzen müssen gleich hoch über dem Tisch stehen, und Z darf den Fahrbereich aus dem
    Startdialog nicht verlassen.
-8. An Restzeit und Fortschritt ablesen, ob die Beschleunigungen im Profil stimmen. Liegt die
+9. An Restzeit und Fortschritt ablesen, ob die Beschleunigungen im Profil stimmen. Liegt die
    Restzeit weit daneben, passen sie nicht zur Maschine.
-9. Ein Programm starten, in dem nach einer langen Bewegung `G92 X0 Y0` steht. Während dieser
-   Bewegung den Not-Aus drücken, den Service beenden und den Rechner neu starten. Der Nullpunkt
-   muss derselbe sein wie vor dem Programm.
-10. Eine Ecke aus zwei langen Wegen mit 3000 mm/min in ein Reststück fräsen. Sie muss auf 0,05 mm
+10. Ein Programm starten, in dem nach einer langen Bewegung `G92 X0 Y0` steht. Während dieser
+    Bewegung den Not-Aus drücken, den Service beenden und den Rechner neu starten. Der Nullpunkt
+    muss derselbe sein wie vor dem Programm.
+11. Eine Ecke aus zwei langen Wegen mit 3000 mm/min in ein Reststück fräsen. Sie muss auf 0,05 mm
     scharf sein. Ist sie runder, folgt die Achse ihrem Sollweg nicht.
 
 ## Taster und Messtaster

@@ -184,6 +184,7 @@ export function App() {
         <UnreadableNotice status={visible} />
         {isObserver || pendingChange === undefined ? null : (
           <ToolChangeDialog
+            inProgram={machine?.program?.state === 'active'}
             onStop={() => stopOnLayer('program.stop')}
             pending={pendingChange}
             sendCommand={sendCommand}

@@ -46,6 +46,8 @@ _REMEMBERED_FAULTS = 100
 # Kommt derselbe Fehler immer wieder, meldet ihn der Service in wachsenden Abständen.
 _SHORTEST_PAUSE_SECONDS = 60.0
 _LONGEST_PAUSE_SECONDS = 3600.0
+# So lange braucht die Spindel des Simulators bis zur Höchstdrehzahl und wieder zurück.
+_SIMULATED_RAMP_SECONDS = 4.0
 
 
 class ModbusTelemetryError(RuntimeError):
@@ -431,13 +433,38 @@ class SpindleTelemetryPoller:
         return since > _GAP_SECONDS
 
 
-def simulated_source(profile: ModbusProfile) -> SimulatedModbusSource:
-    """Erzeuge plausible Startwerte der Simulator-Spindel aus ihrer Registerkarte."""
-    source = SimulatedModbusSource()
-    defaults = {"rpm_actual": 12000.0, "current_a": 2.4, "temp_c": 36.5, "drive_fault": 0.0}
-    for name, value in defaults.items():
-        source.set_measurement(profile.registers[name], value)
-    return source
+class SimulatedDrive(SimulatedModbusSource):
+    """Umrichter des Simulators: Die gemessene Drehzahl folgt der verlangten mit einer Rampe.
+
+    Wie eine echte Spindel läuft sie nach dem Ausschalten noch aus.
+    """
+
+    def __init__(
+        self,
+        profile: ModbusProfile,
+        rpm_max: float,
+        wanted_rpm: Callable[[], float],
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        super().__init__()
+        self._registers_of = profile.registers
+        self._rpm_max = rpm_max
+        self._wanted_rpm = wanted_rpm
+        self._clock = clock
+        self._rpm, self._followed_at = 0.0, clock()
+        self.set_measurement(profile.registers["temp_c"], 36.5)
+        self.set_measurement(profile.registers["drive_fault"], 0.0)
+
+    def read_holding_registers(self, address: int, count: int, slave_id: int) -> list[int]:
+        """Lies die Registerbank mit der Drehzahl dieses Augenblicks."""
+        now = self._clock()
+        step = self._rpm_max * (now - self._followed_at) / _SIMULATED_RAMP_SECONDS
+        self._followed_at = now
+        wanted = min(self._wanted_rpm(), self._rpm_max)
+        self._rpm += min(max(wanted - self._rpm, -step), step)
+        self.set_measurement(self._registers_of["rpm_actual"], self._rpm)
+        self.set_measurement(self._registers_of["current_a"], 2.4 if self._rpm else 0.0)
+        return super().read_holding_registers(address, count, slave_id)
 
 
 def decode_register_value(registers: list[int], specification: ModbusRegister) -> float:

@@ -46,7 +46,7 @@ _DEAF = os.environ.get("XORIAN_SHIM_DEAF")
 _RECORD = os.environ.get("XORIAN_SHIM_RECORD")
 _FIELDS = (
     "task_state", "task_mode", "interp_state", "exec_state", "task_paused", "inpos", "queue",
-    "motion_mode", "motion_line", "current_line",
+    "motion_mode", "motion_line", "current_line", "read_line",
 )  # fmt: skip
 
 

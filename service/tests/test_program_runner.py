@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -12,15 +13,17 @@ import pytest
 
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
-from core.preview.job import Extent, PreviewError, Summary
+from core.preview.job import Extent, PreviewError, Summary, UsedTool
 from core.preview.service import PreviewOutdatedError
 from core.program_store import ProgramStore, ProgramStoreError
+from core.tool_data import ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
 from tests.fakes import (
     FakeMachineControl,
     FakePreviews,
     command_service,
     execute,
+    process_event,
     start_params,
     start_program,
     stored_programs,
@@ -534,6 +537,69 @@ def test_an_ordinary_program_in_g54_never_asks(shop: Shop) -> None:
         assert _codes(shop.check()) == []
         assert shop.start()["status"] == "accepted"
         shop.control.activity, shop.control.program["state"] = "idle", "finished"
+
+
+# ---- Abgebrochener Werkzeugwechsel ---------------------------------------------------------------
+
+
+def _abort_a_change(shop: Shop) -> dict[str, object]:
+    """Der Bediener stoppt, während LinuxCNC auf T7 wartet. Es rechnet weiter mit T5."""
+    data = {"wanted": 7, "in_spindle": 5}
+    shop.control.events = [process_event("tool_change_aborted", "Probe", "warning", data)]
+    (message,) = shop.service.drain_events()
+    return message
+
+
+@pytest.fixture
+def doubtful(shop: Shop) -> Shop:
+    """Das Programm fährt mit T5. Nach einem Abbruch steckt vielleicht schon T7."""
+    shop.control.tool_number = 5
+    shop.control.tools = ToolsInUse((ToolData(5, 50.0, 6.0), ToolData(7, 50.0, 6.0)))
+    shop.previews.summary = replace(shop.previews.summary, tools=(UsedTool(5, 1),))
+    shop.load()
+    assert _codes(shop.check()) == []
+    message = _abort_a_change(shop)
+    assert (message["name"], message["severity"]) == ("message", "warning")
+    return shop
+
+
+def test_an_aborted_change_makes_an_earlier_check_worthless(doubtful: Shop) -> None:
+    """# SAFETY: Die Prüfung von vorher wusste davon nichts."""
+    checked = doubtful.check()
+    _abort_a_change(doubtful)
+
+    refused = doubtful.run("program.start", start_params(checked, ["tool_change_aborted"]))
+    assert refused["reason"] == "check_outdated"
+
+
+def test_the_question_for_the_tool_comes_back_until_somebody_has_looked(doubtful: Shop) -> None:
+    assert _codes(doubtful.check()) == ["tool_change_aborted"]
+    refused = doubtful.run("program.start", start_params(doubtful.check()))
+    assert refused["reason"] == "confirmation_required"
+
+    assert doubtful.start("tool_change_aborted")["status"] == "accepted"
+    doubtful.control.activity, doubtful.control.program["state"] = "idle", "finished"
+    assert _codes(doubtful.check()) == []
+
+
+def test_naming_the_tool_answers_the_question_as_well(doubtful: Shop) -> None:
+    """``M61 Q7`` in MDI. Danach ist es das richtige, auch wenn T5 wieder an die Reihe kommt."""
+    doubtful.control.tool_number = 7
+    doubtful.service.drain_events()
+    doubtful.control.tool_number = 5
+
+    assert _codes(doubtful.check()) == []
+
+
+def test_a_program_that_begins_with_another_tool_does_not_answer_it(doubtful: Shop) -> None:
+    """Es kann vor seinem ersten Wechsel enden."""
+    summary = doubtful.previews.summary
+    doubtful.previews.summary = replace(summary, tools=(UsedTool(7, 1),))
+    assert doubtful.start()["status"] == "accepted"
+    doubtful.control.activity, doubtful.control.program["state"] = "idle", "aborted"
+
+    doubtful.previews.summary = summary
+    assert _codes(doubtful.check()) == ["tool_change_aborted"]
 
 
 # ---- Verfolgen -----------------------------------------------------------------------------------

@@ -107,6 +107,27 @@ def test_in_a_sharp_corner_the_path_goes_on_although_the_joints_stand() -> None:
     assert readings.path_speed(_stat(current_vel=30.0)) == 30.0
 
 
+@pytest.mark.parametrize(
+    ("read", "moving", "current", "queue", "tool_change", "line"),
+    [
+        (4, 2, 3, 1, False, 2),  # Gewöhnliche Fahrt, voraus gelesen bis zum Wechsel in Zeile 4
+        (4, 3, -1, 1, False, 4),  # Z fährt nach oben
+        (4, 3, -1, 0, True, 4),  # LinuxCNC wartet
+        (4, 3, 3, 0, True, 4),  # Z war schon oben
+        (10, 3, -1, 0, False, 0),  # Spindelanlauf nach dem Wechsel, gelesen ist schon alles
+        (10, 7, 9, 2, False, 7),
+        (0, 0, 0, 0, False, 0),
+    ],
+)
+def test_a_tool_change_has_a_line_although_linuxcnc_names_none(
+    read: int, moving: int, current: int, queue: int, tool_change: bool, line: int
+) -> None:
+    """Aufgezeichnet am echten LinuxCNC. Ohne Zeile war der Fortschritt unbekannt."""
+    stat = _stat(read_line=read, motion_line=moving, current_line=current, queue=queue)
+    seen = readings.observe(LinuxCncDouble, stat, tool_change=tool_change, step_from=None)  # type: ignore[arg-type]
+    assert seen.line == line
+
+
 def test_only_the_joints_of_the_machine_count() -> None:
     """LinuxCNC liefert immer sechzehn. Was in den übrigen steht, bedeutet nichts."""
     unused = [{"velocity": 5.0, "homing": 1}] * 13
@@ -147,7 +168,7 @@ def _stat(**overrides: object) -> SimpleNamespace:
         "g5x_index",
         "g5x_offset", "g92_offset", "gcodes", "homed", "inpos", "interp_state", "joint",
         "joints", "mcodes", "motion_line", "motion_mode", "position", "queue", "rapidrate",
-        "rotation_xy",
+        "read_line", "rotation_xy",
         "settings", "spindle", "task_mode", "task_paused", "task_state", "tool_in_spindle",
         "tool_offset",
     )  # fmt: skip

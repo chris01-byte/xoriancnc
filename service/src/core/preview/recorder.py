@@ -202,6 +202,8 @@ class Recorder:
         self._position_asked = False
         """Der Interpreter hat das Modul nach der Lage gefragt."""
         self._tool_selected = False
+        self._clears_for_change = False
+        """Z fährt nach oben, damit jemand das Werkzeug wechseln kann."""
         self._asks_after: int | None = None
         """Nach diesem Satz fragt LinuxCNC die Maschine, wo sie steht."""
         self._cuts_corners = False
@@ -232,6 +234,7 @@ class Recorder:
         self._lowest_lines: list[int | None] = [None, None, None]
         self._highest_lines: list[int | None] = [None, None, None]
         self._used: dict[int, UsedTool] = {}
+        self._tool_changes = 0
         self._without_length: dict[int, UsedTool] = {}
         self._wrong_lengths: dict[int, WrongLength] = {}
         self._first_length: WrongLength | None = None
@@ -272,6 +275,7 @@ class Recorder:
         return Summary(
             extents=(extents[0], extents[1], extents[2]),
             tools=tuple(self._used.values()),
+            tool_changes=self._tool_changes,
             missing_tools=tuple(missing_tools),
             without_length=tuple(self._without_length.values()),
             wrong_lengths=tuple(self._wrong_lengths.values()),
@@ -327,6 +331,9 @@ class Recorder:
     @_remembering
     def next_line(self, state: Any) -> None:
         """Eine neue Zeile beginnt. ``state`` nennt die modalen G-Codes nach der vorigen."""
+        self._clears_for_change = state.sequence_number < 0
+        if self._clears_for_change:
+            return  # Ohne eigene Zeile fährt nur Z vor einem Werkzeugwechsel nach oben.
         self._end_line(state)
         self._state = state
         self._sequence = int(state.sequence_number)
@@ -388,6 +395,9 @@ class Recorder:
             self._refuse("tool_change")
         self._tool_selected = False
         tool = self._tools.get(index, ToolData(0, 0.0, 0.0)) if index else ToolData(0, 0.0, 0.0)
+        if index == 0 or tool.number != self._tools[0].number:
+            # Ein Werkzeug, das schon steckt, verlangt LinuxCNC nicht. Eine leere Spindel immer.
+            self._tool_changes += 1
         self._tools[0] = tool
         self._noted = None
         if tool.number > 0:
@@ -712,7 +722,8 @@ class Recorder:
     def _path(self, motion: Literal["rapid", "feed"]) -> Path:
         """Setze den letzten Pfad fort oder beginne einen neuen am jetzigen Ort."""
         tool, last = max(0, self._tools[0].number), self.paths[-1] if self.paths else None
-        if self._noted != motion and self._noted != "feed":
+        # Was nur noch herausgenommen wird, benutzt das Programm nicht.
+        if self._noted != motion and self._noted != "feed" and not self._clears_for_change:
             self._note_tool(works=motion == "feed")
             self._noted = motion
         if (

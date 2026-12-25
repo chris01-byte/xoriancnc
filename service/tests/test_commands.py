@@ -99,7 +99,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
     "program.load": {"name": "part.ngc"},
     "program.set_single_block": {"enabled": True},
     "program.start": {"check_id": "x", "mode": "normal", "confirmed": []},
-    "event.ack": {"event_id": "x"},
+    "tool_change.confirm": {"event_id": "x", "tool": 1},
     "tool.table.update": {"tools": []},
 }
 NEEDS_THE_MACHINE = sorted(
@@ -122,7 +122,7 @@ def test_a_forbidden_command_is_refused_before_it_is_sent(
 # Für zwei der Übrigen siehe test_tool_table.py. program.check erreicht die Maschine nie.
 @pytest.mark.parametrize(
     "action",
-    sorted(set(COMMAND_RULES) - {"event.ack", "tool.table.update", "program.check"}),
+    sorted(set(COMMAND_RULES) - {"tool_change.confirm", "tool.table.update", "program.check"}),
 )
 def test_a_refusal_of_the_machine_process_reaches_the_operator(
     profile: MachineProfile, tmp_path: Path, action: str

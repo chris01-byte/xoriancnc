@@ -339,6 +339,10 @@ class Bench:
     def events(self, name: str) -> list[object]:
         return [event["message"] for event in self.sent("event") if event["name"] == name]
 
+    def data(self, name: str) -> list[object]:
+        """Was diese Ereignisse außer ihrem Text noch sagen."""
+        return [event["data"] for event in self.sent("event") if event["name"] == name]
+
     @property
     def status(self) -> dict[str, object]:
         return self.sent("status")[-1]

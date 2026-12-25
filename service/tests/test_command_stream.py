@@ -222,7 +222,7 @@ def test_a_command_that_waited_for_the_service_is_as_old_as_the_wait() -> None:
         ("mdi.execute", {"line": "G0 X1"}),
         ("jog.start", _JOG),
         ("jog.renew", {"axis": "x"}),
-        ("event.ack", {"event_id": "eins"}),
+        ("tool_change.confirm", {"event_id": "eins", "tool": 1}),
         ("control.restart", {}),
     ],
 )

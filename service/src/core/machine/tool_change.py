@@ -1,4 +1,4 @@
-"""Werkzeugwechsel am HAL-Anschluss von LinuxCNC (ADR-0025).
+"""Werkzeugwechsel am HAL-Anschluss von LinuxCNC (ADR-0025, ADR-0027).
 
 Das läuft neben jedem Vorgang: Auch eine MDI-Zeile kann auf ein Werkzeug warten.
 """
@@ -10,6 +10,8 @@ from typing import Protocol
 
 # iocontrol sieht alle 0,1 s nach.
 _TAKEN_WITHIN_SECONDS = 1.0
+# So lange nennt der Status nach einem Wechsel vielleicht noch das vorige Werkzeug.
+_KNOWN_AFTER_SECONDS = 0.3
 
 
 class ToolChanger(Protocol):
@@ -34,6 +36,8 @@ class ToolChange:
         self._tool: int | None = None
         self._confirmation: tuple[object, float] | None = None
         """Das Kommando, das auf LinuxCNC wartet, und bis wann."""
+        self._ended: tuple[int, float] | None = None
+        """Dieses Werkzeug verlangt LinuxCNC nicht mehr. Ob es drin ist, zeigt sich danach."""
 
     @property
     def waiting(self) -> bool:
@@ -44,9 +48,9 @@ class ToolChange:
         """Liefere die offene Anforderung. Jede hat eine eigene Nummer."""
         return {"request": self._request, "tool": self._tool} if self._tool is not None else None
 
-    def confirm(self, request: int, command_id: object) -> bool:
-        """Bestätige genau diese Anforderung. Eine verspätete Bestätigung gilt nicht."""
-        if self._tool is None or self._confirmation is not None or request != self._request:
+    def confirm(self, request: int, tool: int, command_id: object) -> bool:
+        """Bestätige genau diese Anforderung und dieses Werkzeug. Eine verspätete gilt nicht."""
+        if self._confirmation is not None or (request, tool) != (self._request, self._tool):
             return False
         self._confirmation = (command_id, self._clock() + _TAKEN_WITHIN_SECONDS)
         # SAFETY: This is the only way to let a waiting tool change go on.
@@ -68,6 +72,10 @@ class ToolChange:
         taken = pending is not None and (tool is None or not confirmed)
         if tool is not None and (self._tool is None or taken):
             self._request += 1
+        if tool is not None:
+            self._ended = None
+        elif self._tool is not None:
+            self._ended = (self._tool, self._clock() + _KNOWN_AFTER_SECONDS)
         self._tool = tool
         if pending is None:
             return None
@@ -77,3 +85,10 @@ class ToolChange:
         self._confirmation = None
         self._changer.confirm_tool(False)
         return command_id, taken
+
+    def aborted(self, in_spindle: int) -> int | None:
+        """Nenne einmal das verlangte Werkzeug, wenn LinuxCNC weiter mit einem anderen rechnet."""
+        if self._ended is None or self._clock() < self._ended[1]:
+            return None
+        wanted, self._ended = self._ended[0], None
+        return wanted if wanted != in_spindle else None

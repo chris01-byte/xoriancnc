@@ -45,6 +45,7 @@ RejectionReason = Literal[
     "confirmation_required",
     "invalid_params",
     "not_found",
+    "wrong_tool",
     "not_available",
     "control_starting",
     "control_failed",
@@ -80,7 +81,7 @@ STOPPING_ACTIONS = frozenset({"machine.disable", "program.stop", "jog.stop", "pr
 OUTDATED_AFTER_SECONDS: Final = 2.0
 
 # Was auch neben einem offenen Vorgang geht. Auch eine MDI-Zeile kann auf ein Werkzeug warten.
-_ALONGSIDE = STOPPING_ACTIONS | {"override.set", "jog.renew", "event.ack"}
+_ALONGSIDE = STOPPING_ACTIONS | {"override.set", "jog.renew", "tool_change.confirm"}
 
 _EVERY = frozenset(
     {
@@ -149,7 +150,7 @@ COMMAND_RULES: dict[str, CommandRule] = {
     "program.pause": CommandRule(frozenset({"program"})),
     "program.resume": CommandRule(frozenset({"program_paused"})),
     # SAFETY: Only while LinuxCNC really waits for a tool.
-    "event.ack": CommandRule(frozenset({"tool_change"})),
+    "tool_change.confirm": CommandRule(frozenset({"tool_change"})),
     "tool.table.update": CommandRule(_NOTHING_MOVES),
 }
 
@@ -163,7 +164,7 @@ KEEPS_THE_CHECK_VALID = frozenset(
         "program.set_single_block",
         "program.pause",
         "program.resume",
-        "event.ack",
+        "tool_change.confirm",
     }
 )
 
@@ -173,7 +174,7 @@ _WITHOUT_MACHINE: Mapping[str, RejectionReason] = {
     "estop": "estop_active",
     "off": "not_enabled",
 }
-_BELONGS_TO_A_RUN = frozenset({"program.pause", "program.resume", "event.ack"})
+_BELONGS_TO_A_RUN = frozenset({"program.pause", "program.resume", "tool_change.confirm"})
 
 
 def check_availability(action: str, params: Mapping[str, object]) -> RejectionReason | None:

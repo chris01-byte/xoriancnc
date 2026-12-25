@@ -490,5 +490,5 @@ def _change_tools(workplace: Workplace, *tools: int) -> None:
         workplace.rig.until("tool_change")
         requested = workplace.rig.runtime.tool_change
         assert requested is not None and requested["tool"] == tool
-        workplace.rig.accept("event.ack", **requested)
+        workplace.rig.accept("tool_change.confirm", **requested)
         workplace.rig.wait(lambda now=requested: workplace.rig.runtime.tool_change != now, "weiter")

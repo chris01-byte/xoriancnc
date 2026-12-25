@@ -9,6 +9,8 @@ export interface ProgramCheck {
   axes: Record<Axis, AxisRange> | null;
   tools: UsedTool[];
   origin: ProgramOrigin;
+  /** So oft wartet das Programm auf ein anderes Werkzeug. `null` ohne Vorschau. */
+  tool_changes: number | null;
   estimated_seconds: number | null;
 }
 
@@ -60,6 +62,7 @@ export function parseProgramCheck(value: unknown): ProgramCheck | null {
     !Array.isArray(value.tools) ||
     !value.tools.every(isUsedTool) ||
     !isOrigin(value.origin) ||
+    !(value.tool_changes === null || Number.isInteger(value.tool_changes)) ||
     !(value.estimated_seconds === null || isNumber(value.estimated_seconds))
   ) {
     return null;

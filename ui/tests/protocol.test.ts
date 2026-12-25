@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import { parseProgramCheck } from '../src/api/program-check';
 import { parseServerDocument, statusFieldNames, type StatusFields } from '../src/api/protocol';
-import { baseStatus, fullStatus, parsed, programCheck, statusDelta, withProgram } from './fixtures';
+import {
+  baseStatus,
+  fullStatus,
+  parsed,
+  pendingToolChange,
+  programCheck,
+  statusDelta,
+  withProgram,
+} from './fixtures';
 
 describe('Vertrag', () => {
   it.each([
@@ -39,6 +47,16 @@ describe('Vertrag', () => {
     }
   });
 
+  it('SAFETY: zeigt keinen Werkzeugwechsel, bei dem offen ist, was für die Spindel gilt', () => {
+    const waiting = (change: object) =>
+      parsed(statusDelta(1, { pending: [{ ...pendingToolChange, ...change }] })).unreadable;
+
+    expect(waiting({})).toEqual([]);
+    expect(waiting({ spindle_at_rest: null })).toEqual([]);
+    expect(waiting({ spindle_at_rest: undefined })).toEqual(['pending']);
+    expect(waiting({ tool: { tool: 2 } })).toEqual(['pending']);
+  });
+
   it.each<[string, object]>([
     ['ohne Zeit', { sent_at: undefined }],
     ['ohne Nummer', { seq: undefined }],
@@ -57,10 +75,16 @@ describe('Vertrag', () => {
     ['ohne Nullpunkt', { origin: { ...programCheck.origin, wcs: 'g60' } }],
     ['mit unlesbarer Werkzeugliste', { tools: [{ tool: 1 }] }],
     ['mit unendlicher Dauer', { estimated_seconds: Infinity }],
+    ['mit unlesbarer Zahl der Werkzeugwechsel', { tool_changes: '3' }],
   ])('SAFETY: nimmt keine Startprüfung %s', (_case, change) => {
     expect(parseProgramCheck(programCheck)).toEqual(programCheck);
     expect(
-      parseProgramCheck({ ...programCheck, axes: null, estimated_seconds: null }),
+      parseProgramCheck({
+        ...programCheck,
+        axes: null,
+        tool_changes: null,
+        estimated_seconds: null,
+      }),
     ).not.toBeNull();
 
     expect(parseProgramCheck({ ...programCheck, ...change })).toBeNull();

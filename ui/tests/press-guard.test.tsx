@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  createEvent,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-} from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AccessDialog } from '../src/components/access-dialog';
@@ -23,6 +15,7 @@ import { de } from '../src/i18n/de';
 import { pressGuard, useSettled } from '../src/state/press-guard';
 import type { StopNotice } from '../src/state/stop-courier';
 import { acceptedResponse, baseStatus, pendingToolChange } from './fixtures';
+import { pointer } from './pointer';
 
 let count = 0;
 beforeEach(() => {
@@ -43,15 +36,6 @@ afterEach(() => {
 const pass = (milliseconds: number) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
 const isGuarded = () => document.body.dataset.guarded !== undefined;
 
-type PointerEventName = 'pointerDown' | 'pointerUp' | 'pointerMove' | 'pointerCancel';
-
-/** jsdom kennt die Angaben zum Zeiger nicht. */
-function pointer(name: PointerEventName, details: object = {}, target: Element = document.body) {
-  const event = createEvent[name](target);
-  const all = { pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 0, ...details };
-  for (const [key, value] of Object.entries(all)) Object.defineProperty(event, key, { value });
-  fireEvent(target, event);
-}
 const tap = (place: object = {}, target?: Element) => {
   pointer('pointerDown', place, target);
   pointer('pointerUp', place, target);
@@ -268,6 +252,7 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     [
       'der Werkzeugwechsel',
       <ToolChangeDialog
+        inProgram
         key=""
         onStop={vi.fn()}
         pending={pendingToolChange}
@@ -446,24 +431,27 @@ describe('Zwei Werkzeugwechsel kurz nacheinander', () => {
   const sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('x'));
   const change = (event_id: string) => (
     <ToolChangeDialog
+      inProgram
       onStop={vi.fn()}
       pending={{ ...pendingToolChange, event_id }}
       sendCommand={sendCommand}
     />
   );
-  const goOn = () => screen.getByRole('button', { name: de.toolChange.continue });
+  const goOn = () => screen.getByRole('button', { name: /^T2 ist eingesetzt/ });
 
-  it('SAFETY: ein Doppelklick bestätigt nicht auch den nächsten, ungelesen', async () => {
+  it('SAFETY: wer den Finger liegen lässt, bestätigt nicht auch den nächsten, ungelesen', async () => {
     const rendered = render(change('eins'));
     // Der Dialog kommt von selbst, vielleicht unter einer Hand, die woandershin wollte.
     await pass(1950);
     expect(goOn()).toBeDisabled();
     await pass(100);
     expect(goOn()).toBeEnabled();
-    tap();
-    fireEvent.click(goOn());
-    await pass(300);
+    pointer('pointerDown', { buttons: 1 }, goOn());
+    await pass(1300);
     rendered.rerender(change('zwei'));
+    await pass(3000);
+    expect(goOn()).toBeDisabled();
+    pointer('pointerUp', {}, goOn());
 
     // Auch wer weiter hämmert, bestätigt nichts.
     for (let taps = 0; taps < 5; taps += 1) {
@@ -475,6 +463,8 @@ describe('Zwei Werkzeugwechsel kurz nacheinander', () => {
     expect(screen.getByRole('button', { name: de.toolChange.stop })).toBeEnabled();
     await pass(2050);
     expect(goOn()).toBeEnabled();
-    expect(sendCommand.mock.calls).toEqual([['event.ack', { event_id: 'eins' }]]);
+    expect(sendCommand.mock.calls).toEqual([
+      ['tool_change.confirm', { event_id: 'eins', tool: 2 }],
+    ]);
   });
 });

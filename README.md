@@ -14,9 +14,10 @@ LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 betriebsreif. Der Umbau folgt den Paketen des Lösungskonzepts. Fertig sind
 LP-0 (Sperren), LP-1 (Tests und automatische Prüfung), LP-2 (Start, Überwachung
 und Freigabekette), LP-3 (Zustand, Kommandos, Totmann), LP-4 (Vorschau,
-Laufkopie, Startprüfung) und LP-5 (Status, Meldungen, Alter der Werte). Alles
-davon läuft mit LinuxCNC 2.9.4 im Simulator, nichts davon ist an einer Maschine
-geprüft. Als Nächstes kommt LP-6 (Werkzeugwechsel).
+Laufkopie, Startprüfung), LP-5 (Status, Meldungen, Alter der Werte) und LP-6
+(Werkzeugwechsel). Alles davon läuft mit LinuxCNC 2.9.4 im Simulator, nichts
+davon ist an einer Maschine geprüft. Als Nächstes kommt LP-7 (Bildschirm und
+Bedienung).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
@@ -56,7 +57,7 @@ geführtem Einrichtungsassistenten.
 | Pfad        | Inhalt |
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
-| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0026) |
+| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0034) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
 | `docs/ui/`  | Bildschirmstruktur und Bedienkonzept |
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |

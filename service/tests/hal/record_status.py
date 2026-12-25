@@ -22,8 +22,8 @@ from tests.test_status_truth import SITUATIONS, TOOL
 
 FIELDS = (
     "task_state", "task_mode", "interp_state", "exec_state", "task_paused", "inpos", "queue",
-    "motion_mode", "motion_line", "current_line", "velocity", "homing", "homed", "auto",
-    "tool_change", "really_moves",
+    "motion_mode", "motion_line", "current_line", "read_line", "velocity", "homing", "homed",
+    "auto", "tool_change", "really_moves",
 )  # fmt: skip
 CONSTANTS = (
     "STATE_ESTOP", "STATE_ESTOP_RESET", "STATE_OFF", "STATE_ON",
@@ -97,7 +97,7 @@ def _encoded(ticks: Sequence[dict[str, object]], samples: Sequence[Sample]) -> l
         velocity = [int(abs(v) > 1e-6) for v in tick["velocity"]]  # type: ignore[attr-defined]
         rows.append(
             [
-                *(tick[name] for name in FIELDS[:10]),
+                *(tick[name] for name in FIELDS[:11]),
                 velocity,
                 tick["homing"],
                 tick["homed"],

@@ -180,7 +180,8 @@ Bögen und Geraden waren es höchstens 0,06 mm.
 ### Werkzeugwechsel
 
 Die Bestätigung gehört zu genau einer Anforderung. Das stellt der Echtzeitteil sicher, nicht
-der Takt: Zwischen zwei Wechseln verschwindet die Anforderung nur für 50 ms.
+der Takt: Zwischen zwei Wechseln verschwindet die Anforderung nur für 50 ms. Alles Weitere zum
+Wechsel steht in ADR-0027.
 
 ### Programmende
 
@@ -214,8 +215,8 @@ Deshalb verwirft sie auch der Maschinenprozess, bevor er einschaltet.
 - Während sich etwas bewegt, sind nur Stopp, Ausschalten, Overrides und bei Programmen
   Pause möglich. Ein zweiter Schritt während eines Schritts wird abgelehnt statt
   verschluckt.
-- Der Werkzeugwechsel hängt schon jetzt an den HAL-Pins von LinuxCNC, weil es sonst keinen
-  verlässlichen Beleg für ihn gibt. Dialog und Kommando folgen mit LP-6.
+- Der Werkzeugwechsel hängt an den HAL-Pins von LinuxCNC, weil es sonst keinen verlässlichen
+  Beleg für ihn gibt.
 - Die Nachrichtenversion bleibt 1, Service und Oberfläche werden zusammen ausgeliefert.
 
 ## Verworfen

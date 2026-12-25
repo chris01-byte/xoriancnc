@@ -56,13 +56,13 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 | `program.start` | `idle` | ja | ja |
 | `program.pause` | `program` | nein | nein |
 | `program.resume` | `program_paused` | nein | nein |
-| `event.ack` | `tool_change` | nein | nein |
+| `tool_change.confirm` | `tool_change` | nein | nein |
 | `tool.table.update` | `idle`, `off`, `estop` | nein | nein |
 
 `machine.enable` hat bei eingeschalteter Maschine keine Wirkung. `jog.start` gilt bei
 `jogging` nur für weitere Achsen derselben Verbindung. Solange ein Vorgang offen ist, etwa
 das Einschalten, folgt auf alles andere `busy`, ausgenommen Anhalten, `override.set`,
-`jog.renew` und `event.ack`.
+`jog.renew` und `tool_change.confirm`.
 
 Vier Fälle beantwortet der Service allein: `tool.table.get` immer, `program.check` nach
 der Tabelle, `control.restart` nur bei `failed` (sonst `busy` oder `wrong_mode`), und die
@@ -78,12 +78,13 @@ gesperrten Funktionen lehnt er mit `not_available` ab.
 | `off` | `not_enabled` |
 
 Bei jeder anderen Tätigkeit ist der Grund `busy`, bei `program.pause`, `program.resume`
-und `event.ack` `wrong_program_state` und bei `jog.renew` `jog_ended`.
+und `tool_change.confirm` `wrong_program_state` und bei `jog.renew` `jog_ended`.
 
 Die Reihenfolge ist fest: `not_available`, dann die Tätigkeit, dann `not_homed`, dann
 `program_not_loaded`. Danach prüft der Service Parameter, Profilgrenzen und beim Start die
 Startprüfung (`invalid_params`, `limit_violation`, `check_outdated`, `start_blocked`,
-`confirmation_required`). Er benutzt dieselben Regeln mit dem letzten Status,
+`confirmation_required`), beim Bestätigen eines Werkzeugs die Kennung und die Nummer
+(`not_found`, `wrong_tool`). Er benutzt dieselben Regeln mit dem letzten Status,
 das letzte Wort hat der Maschinenprozess mit dem aktuellen. Führt LinuxCNC ein erlaubtes
 Kommando nicht aus, heißt der Grund `not_executed`, und `message` nennt die Ursache.
 
@@ -109,7 +110,7 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `program.start` | Grundzustand herstellen, Nullpunkt und Werkzeuglängen mit der Prüfung vergleichen, dann das Programm von vorn, im Einzelsatz zuerst angehalten | Es läuft |
 | `program.pause`, `program.resume` | Anhalten und Weiter, im Einzelsatz ein Satz | LinuxCNC hat das Kommando |
 | `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat | LinuxCNC rechnet mit ihr |
-| `event.ack` | Werkzeugwechsel bestätigen, nur mit der passenden Anforderung | LinuxCNC setzt fort |
+| `tool_change.confirm` | Werkzeugwechsel bestätigen, nur mit der Kennung der offenen Anforderung und der verlangten Nummer (ADR-0027) | LinuxCNC setzt fort |
 | `control.restart` | Steuerung mit demselben Profil neu starten | Sie startet. Danach gilt Not-Aus, nichts ist referenziert, kein Programm geladen |
 
 ## Anhalten geht immer
@@ -130,7 +131,7 @@ jedem Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann:
 
 | Verfällt mit | Verfällt nicht mit |
 |---|---|
-| `machine.enable`, `machine.disable`, `axis.home`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `event.ack` |
+| `machine.enable`, `machine.disable`, `axis.home`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `tool_change.confirm` |
 
 Gezählt wird im Maschinenprozess, dem einzigen, durch den jedes Kommando geht. Er
 vergleicht den Zähler im selben Takt, in dem das Programm startet. Hat ein Programm mit

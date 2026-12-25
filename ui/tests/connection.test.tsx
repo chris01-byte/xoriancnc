@@ -12,6 +12,7 @@ import {
   baseStatus,
   fullStatus,
   pendingToolChange,
+  toolChangeStatus,
   rejectedResponse,
   statusDelta,
 } from './fixtures';
@@ -123,7 +124,7 @@ describe('Verbindung und Werte', () => {
       return 1;
     },
     'dem Werkzeugwechsel': async () => {
-      open({ ...baseStatus, activity: 'tool_change', pending: [pendingToolChange] });
+      open(toolChangeStatus);
       fireEvent.click(screen.getByRole('button', { name: de.toolChange.stop }));
       receive(statusDelta(1, { activity: 'idle', pending: [] }));
       expect(screen.queryByRole('dialog', { name: de.toolChange.title })).not.toBeInTheDocument();
@@ -194,7 +195,8 @@ describe('Verbindung und Werte', () => {
     it('SAFETY: geht er auch auf den Werkzeugwechsel mit und danach zurück', () => {
       open();
       act(() => pageStop().focus());
-      receive(statusDelta(1, { activity: 'tool_change', pending: [pendingToolChange] }));
+      const { activity, pending, program } = toolChangeStatus;
+      receive(statusDelta(1, { activity, pending, program }));
       expect(screen.getByRole('button', { name: de.toolChange.stop })).toHaveFocus();
       receive(statusDelta(2, { activity: 'program', pending: [] }));
       expect(pageStop()).toHaveFocus();
@@ -303,9 +305,11 @@ describe('Verbindung und Werte', () => {
 
   it('SAFETY: derselbe Werkzeugwechsel ist nach einer Lücke wieder neu zu lesen', async () => {
     const waiting: StatusFields = { ...baseStatus, activity: 'tool_change' };
-    const goOn = () => screen.getByRole('button', { name: de.toolChange.continue });
+    const goOn = () => screen.getByRole('button', { name: /^T2 ist eingesetzt/ });
     pressGuard.surpriseMs = 2000;
     open({ ...waiting, pending: [pendingToolChange] });
+    // Hier wartet eine MDI-Zeile. Ein Programm, das zu stoppen wäre, läuft nicht.
+    expect(screen.queryByRole('button', { name: de.toolChange.stop })).not.toBeInTheDocument();
     await pass(1900);
     expect(goOn()).toBeDisabled();
     receive(statusDelta(1, {}));
@@ -357,7 +361,7 @@ describe('Verbindung und Werte', () => {
     'SAFETY: hält schon beim Drücken an, nicht erst beim Loslassen: %s',
     async (place, action, find) => {
       const isWaiting = place === 'Werkzeugwechsel';
-      open({ ...baseStatus, pending: isWaiting ? [pendingToolChange] : [] });
+      open(isWaiting ? toolChangeStatus : baseStatus);
       if (place === 'Ausführen') {
         fireEvent.click(screen.getByRole('button', { name: de.navigation.execute }));
       }

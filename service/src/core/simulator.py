@@ -43,8 +43,8 @@ from core.machine.run_directory import create_run_directory
 from core.modbus import (
     ModbusRegisterSource,
     PymodbusRtuSource,
+    SimulatedDrive,
     SpindleTelemetryPoller,
-    simulated_source,
 )
 from core.operation_log import FaultLog, record
 from core.parameter_file import ParameterFile
@@ -136,7 +136,7 @@ class SimulatorRuntime:
             source = telemetry_source
             if source is None:
                 source = (
-                    simulated_source(modbus_profile)
+                    SimulatedDrive(modbus_profile, profile.spindle.rpm_max, self._wanted_rpm)
                     if modbus_profile.transport == "sim"
                     else PymodbusRtuSource(modbus_profile)
                 )
@@ -384,6 +384,17 @@ class SimulatorRuntime:
             "drive_fault": {"code": None, "text": None},
             "stale": True,
         }
+
+    def _wanted_rpm(self) -> float:
+        """Nenne die Drehzahl, die LinuxCNC gerade verlangt. Ohne Steuerung steht die Spindel."""
+        machine = self.machine
+        if machine is None:
+            return 0.0
+        spindle = cast(Mapping[str, object], machine["spindle"])
+        if spindle["direction"] == "stopped":
+            return 0.0
+        override = cast(Mapping[str, float], machine["overrides"])["spindle"]
+        return cast(float, spindle["rpm_set"]) * override / 100.0
 
     # ---- Ein- und Ausgänge -------------------------------------------------------------------
 

@@ -439,6 +439,14 @@ def _validate_semantics(profile: MachineProfile) -> None:
                 f'$["axes"]["{axis_name}"]["homing"]["velocity_mm_min"]: Expected a value no greater than max_velocity_mm_min; found {axis.homing.velocity_mm_min} > {axis.max_velocity_mm_min}.'
             )
 
+    z = profile.axes["z"]
+    if z.travel_max_mm != 0.0:
+        # SAFETY: Before every tool change, and at G53 G0 Z0, Z moves to zero, not to its upper
+        # limit. With 0..120 that would be into the table.
+        errors.append(
+            f'$["axes"]["z"]["travel_max_mm"]: Expected 0, because Z moves to machine zero before every tool change and that has to be the top; found {z.travel_max_mm}. Use travel_min_mm = {z.travel_min_mm - z.travel_max_mm:g} instead of {z.travel_min_mm:g}, and shift every other Z in machine coordinates as well.'
+        )
+
     _append_non_finite_errors(
         errors,
         {

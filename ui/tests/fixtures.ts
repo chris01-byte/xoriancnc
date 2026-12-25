@@ -157,6 +157,15 @@ export const pendingToolChange: PendingToolChange = {
     comment: 'Bohrer 4 mm',
   },
   since: '2026-12-24T10:00:00Z',
+  spindle_at_rest: true,
+};
+
+/** Das laufende Programm wartet auf T2. */
+export const toolChangeStatus: StatusFields = {
+  ...baseStatus,
+  activity: 'tool_change',
+  program: { ...baseStatus.program, state: 'active', name: 'part.ngc', total_lines: 10 },
+  pending: [pendingToolChange],
 };
 
 export function acceptedResponse(id: string) {
@@ -215,6 +224,7 @@ export const programCheck: ProgramCheck = {
     g92_active: false,
     changed_at: null,
   },
+  tool_changes: 0,
   estimated_seconds: 754,
 };
 

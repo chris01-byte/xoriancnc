@@ -135,7 +135,9 @@ def test_after_switching_off_the_display_still_shows_what_was_selected(
 
     machine = workplace.rig.runtime.machine
     assert {name: machine[name] for name in names} == shown
-    assert machine["position"]["work"] == pytest.approx(work, abs=0.001)
+    # Vor dem Wechsel ist Z von -20 nach ganz oben gefahren.
+    raised = work | {"z": work["z"] + 20.0}
+    assert machine["position"]["work"] == pytest.approx(raised, abs=0.001)
     workplace.rig.make_ready()
 
 

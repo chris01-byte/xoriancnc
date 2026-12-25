@@ -168,7 +168,7 @@ def _stop(rig: Rig) -> None:
 def _confirm_the_tool(rig: Rig) -> None:
     rig.until("tool_change")
     time.sleep(0.5)
-    rig.accept("event.ack", request=rig.runtime.tool_change["request"], tool=1)  # type: ignore[index]
+    rig.accept("tool_change.confirm", request=rig.runtime.tool_change["request"], tool=1)  # type: ignore[index]
 
 
 def _estop(rig: Rig) -> None:

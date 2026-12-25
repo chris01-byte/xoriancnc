@@ -15,11 +15,12 @@ from api.schemas import ApiSchemaValidator
 from config.profile import ModbusProfile, ModbusRegister, ProfileValidationError, load_profile
 from core.events import new_event
 from core.modbus import (
+    SimulatedDrive,
+    SimulatedModbusSource,
     SpindleTelemetryPoller,
     _ReportedFault,
     decode_register_value,
     encode_register_value,
-    simulated_source,
 )
 from core.simulator import SimulatorRuntime
 from tests.fakes import FakeMachineControl, command_service, validate_event, validate_snapshot
@@ -38,6 +39,76 @@ def test_decodes_signed_scaled_and_reordered_register_types() -> None:
     for specification, value in cases:
         registers = encode_register_value(specification, value)
         assert decode_register_value(registers, specification) == pytest.approx(value, abs=1e-5)
+
+
+def simulated_source(profile: ModbusProfile) -> SimulatedModbusSource:
+    """Ein Umrichter, der immer dasselbe misst."""
+    source = SimulatedModbusSource()
+    values = {"rpm_actual": 12000.0, "current_a": 2.4, "temp_c": 36.5, "drive_fault": 0.0}
+    for name, value in values.items():
+        source.set_measurement(profile.registers[name], value)
+    return source
+
+
+def test_the_simulated_spindle_runs_up_and_down(repository_root: Path) -> None:
+    """Sie meldete immer 12 000 U/min, auch im Stillstand."""
+    profile = _modbus_profile(repository_root)
+    now, wanted = 0.0, 0.0
+    drive = SimulatedDrive(profile, 24000.0, lambda: wanted, lambda: now)
+    poller = SpindleTelemetryPoller(profile, drive)
+
+    def after(seconds: float) -> tuple[float | None, float | None]:
+        nonlocal now
+        now += seconds
+        poller.poll_once()
+        measured = poller.snapshot()
+        return measured.rpm_actual, measured.current_a
+
+    assert after(5.0) == (0.0, 0.0)
+    wanted = 9000.0
+    assert after(0.0) == (0.0, 0.0)
+    assert after(1.0) == (6000.0, pytest.approx(2.4))
+    assert after(1.0) == (9000.0, pytest.approx(2.4))
+    wanted = 0.0
+    assert after(0.5) == (6000.0, pytest.approx(2.4))
+    assert after(2.0) == (0.0, 0.0)
+    wanted = 99999.0  # Mehr gibt der Umrichter nicht her.
+    assert after(60.0) == (24000.0, pytest.approx(2.4))
+
+
+@pytest.mark.parametrize(
+    ("spindle", "override", "wanted"),
+    [
+        ({"direction": "cw", "rpm_set": 5000.0}, 120.0, 6000.0),
+        ({"direction": "ccw", "rpm_set": 5000.0}, 100.0, 5000.0),
+        ({"direction": "stopped", "rpm_set": 5000.0}, 100.0, 0.0),
+        (None, 100.0, 0.0),  # Ohne Steuerung schaltet die Freigabekette sie ab.
+    ],
+)
+def test_the_simulated_spindle_does_what_linuxcnc_wants(
+    repository_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    spindle: dict[str, object] | None,
+    override: float,
+    wanted: float,
+) -> None:
+    runtime = SimulatorRuntime(
+        load_profile(repository_root / "profiles/sim.toml"), runtime_directory=tmp_path
+    )
+    machine = {"spindle": spindle, "overrides": {"spindle": override}} if spindle else None
+    monkeypatch.setattr(SimulatorRuntime, "machine", machine)
+    poller = runtime._telemetry_poller
+    assert poller is not None
+
+    poller.poll_once()
+    time.sleep(0.05)
+    drive = poller._source
+    assert isinstance(drive, SimulatedDrive)
+    drive._followed_at -= 10.0  # So lange ist die Rampe längst zu Ende.
+    poller.poll_once()
+
+    assert runtime.snapshot()["spindle"]["rpm_actual"] == wanted  # type: ignore[index]
 
 
 def test_marks_telemetry_stale_once_and_recovers(repository_root: Path) -> None:

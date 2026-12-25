@@ -143,10 +143,42 @@ def test_tools_have_their_own_number_and_length(tmp_path: Path) -> None:
     recorder, summary = _interpret(tmp_path, text)
 
     assert summary.tools == (UsedTool(7, 1), UsedTool(5, 4))
-    assert [path.tool for path in recorder.paths] == [7, 5]
+    # Vor jedem Wechsel fährt Z noch mit dem alten Werkzeug nach oben.
+    assert [(path.line, path.tool) for path in recorder.paths] == [(1, 0), (3, 7), (4, 7), (6, 5)]
     # Die Achse steht um die Werkzeuglänge höher als die Spitze.
     assert summary.extents[2].min_mm == pytest.approx(-20.0)
-    assert _points(recorder, 1) == [(5.0, 6.0, -60.0), (5.0, 6.0, -70.0)]
+    assert _points(recorder, 2) == [(5.0, 6.0, -80.0), (5.0, 6.0, -70.0)]
+    assert _points(recorder, 3) == [(5.0, 6.0, -50.0), (5.0, 6.0, -70.0)]
+
+
+@pytest.mark.parametrize(
+    ("text", "changes"),
+    [
+        ("G0 X1", 0),
+        ("T5 M6\nG0 X1\nT7 M6\nT0 M6", 3),
+        ("T9 M6\nT5 M6\nT5 M6", 1),  # Was schon steckt, verlangt LinuxCNC nicht,
+        ("T0 M6\nT0 M6", 2),  # eine leere Spindel dagegen jedes Mal.
+    ],
+)
+def test_the_operator_learns_how_often_the_program_waits(
+    tmp_path: Path, text: str, changes: int
+) -> None:
+    start = replace(START, tool=9, spindle=ToolData(9, 0.0, 3.0))
+    _, summary = _interpret(tmp_path, f"{text}\nM2\n", start=start)
+
+    assert summary.tool_changes == changes
+    assert Summary.from_document(json.loads(summary.as_json())) == summary
+
+
+def test_a_tool_that_is_only_taken_out_is_not_used(tmp_path: Path) -> None:
+    """Der Bericht zählte es sonst zu den Werkzeugen des Programms und warnte vor seiner Länge."""
+    start = replace(START, tool=9, spindle=ToolData(9, 0.0, 3.0))
+
+    recorder, summary = _interpret(tmp_path, "G43\nT5 M6\nG43\nG1 Z-60 F600\nM2\n", start=start)
+
+    assert [(path.line, path.tool) for path in recorder.paths] == [(2, 9), (4, 5)]
+    assert summary.tools == (UsedTool(5, 2),)
+    assert (summary.without_length, summary.wrong_lengths) == ((), ())
 
 
 @pytest.mark.parametrize(
@@ -332,7 +364,7 @@ def test_a_percent_sign_below_blank_lines_does_not_shift_the_numbers(tmp_path: P
 
     assert (tmp_path / PROGRAM_FILE).read_text().startswith("%\n\n \nT9 M6")
     assert summary.without_length == (UsedTool(9, 6),)
-    assert [path.line for path in recorder.paths] == [6]
+    assert [path.line for path in recorder.paths] == [4, 6]
 
 
 @pytest.mark.parametrize(
@@ -470,7 +502,7 @@ def test_after_a_change_the_interpreter_knows_where_the_machine_stands(tmp_path:
     relativer Weg woandershin als auf der Maschine (B-82)."""
     gcode = _module(tmp_path, "F600\nG1 X10\nG2 X30 I10 J0\nT5 M6\nM2\n")
 
-    assert gcode.positions[-1] == pytest.approx((30.0, 6.0, -2.0))
+    assert gcode.positions[-1] == pytest.approx((30.0, 6.0, 0.0))
 
 
 def test_the_module_learns_of_everything_it_does_not_notice() -> None:
@@ -1254,14 +1286,15 @@ def test_the_document_follows_the_contract(tmp_path: Path) -> None:
     assert document["bounds"]["min"] == [5.0, 6.0, -5.0]
     assert document["bounds"]["max"][0] == 70.0
     assert [(path["motion"], path["line"]) for path in document["paths"]] == [
+        ("rapid", 1),
         ("rapid", 2),
         ("feed", 3),
         ("feed", 4),
         ("feed", 5),
     ]
-    assert document["paths"][1]["points"] == [10.0, 20.0, -2.0, 10.0, 20.0, -5.0]
-    assert document["stats"]["path_count"] == 4
-    assert document["stats"]["length_feed_mm"] == pytest.approx(3.0 + 60.0 + 10.0 * math.pi)
+    assert document["paths"][2]["points"] == [10.0, 20.0, 0.0, 10.0, 20.0, -5.0]
+    assert document["stats"]["path_count"] == 5
+    assert document["stats"]["length_feed_mm"] == pytest.approx(5.0 + 60.0 + 10.0 * math.pi)
 
 
 def test_a_program_without_moves_has_a_valid_document(tmp_path: Path) -> None:

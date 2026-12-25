@@ -559,7 +559,8 @@ def _requested(state: Mapping[str, object]) -> list[int]:
 async def _confirm(websocket: ClientConnection, state: dict[str, object]) -> None:
     """Bestätige den offenen Werkzeugwechsel aus dem Status."""
     (pending,) = state["pending"]  # type: ignore[misc]
-    await _send_accepted(websocket, state, "ack", "event.ack", {"event_id": pending["event_id"]})
+    params = {"event_id": pending["event_id"], "tool": pending["tool"]["tool"]}
+    await _send_accepted(websocket, state, "confirm", "tool_change.confirm", params)
 
 
 async def _wait_for_state(

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Mapping
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -268,7 +270,8 @@ def test_tool_table_schema_rejects_unknown_tool_type() -> None:
 def test_a_tool_change_needs_the_matching_confirmation(
     profile: MachineProfile, tmp_path: Path
 ) -> None:
-    """Die offene Anforderung steht im Status, und nur ihre Kennung bestätigt sie."""
+    """# SAFETY: Die offene Anforderung steht im Status. Bestätigen lässt sie sich nur mit ihrer
+    Kennung und dem verlangten Werkzeug (ADR-0027)."""
     control = FakeMachineControl("tool_change", program_state="active")
     control.tool_change = {"request": 7, "tool": 2}
     store = ToolTableStore(tmp_path)
@@ -279,17 +282,26 @@ def test_a_tool_change_needs_the_matching_confirmation(
     (message,) = service.drain_events()
     assert service.drain_events() == []
     assert _pending(service) == pending
-    wrong = asyncio.run(execute(service, "event.ack", {"event_id": "other"}))
-    right = asyncio.run(execute(service, "event.ack", {"event_id": pending["event_id"]}))
+    late = asyncio.run(_confirm(service, {"event_id": "other", "tool": {"tool": 2}}))
+    others = [asyncio.run(_confirm(service, pending | {"tool": {"tool": n}})) for n in (0, 7)]
+    right = asyncio.run(_confirm(service, pending))
 
     validate_event(message)
     assert (message["name"], message["severity"]) == ("message", "info")
     assert "T2" in str(message["message"])
     assert pending["kind"] == "tool_change"
     assert pending["tool"] == _tool(2, 2, type="face_mill")
-    assert wrong["reason"] == "not_found"
+    assert (late["reason"], late["message"]) == (
+        "not_found",
+        "Dieser Werkzeugwechsel ist schon vorbei.",
+    )
+    # Eingesetzt ist ein anderes, als LinuxCNC verlangt. Die Achsen führen mit falscher Länge.
+    assert [(other["reason"], other["message"]) for other in others] == [
+        ("wrong_tool", "LinuxCNC wartet auf Werkzeug T2, nicht auf eine leere Spindel."),
+        ("wrong_tool", "LinuxCNC wartet auf Werkzeug T2, nicht auf Werkzeug T7."),
+    ]
     assert right["status"] == "accepted"
-    assert control.requests == [("event.ack", {"request": 7, "tool": 2})]
+    assert control.requests == [("tool_change.confirm", {"request": 7, "tool": 2})]
     assert service.snapshot()["pending"] == []
 
 
@@ -311,16 +323,16 @@ def test_a_hundred_messages_do_not_push_out_the_tool_change(
 def test_a_refused_confirmation_can_be_repeated(profile: MachineProfile, tmp_path: Path) -> None:
     control = FakeMachineControl("tool_change", program_state="active")
     control.tool_change = {"request": 1, "tool": 2}
-    control.answers["event.ack"] = Answer("not_executed", "Probe")
+    control.answers["tool_change.confirm"] = Answer("not_executed", "Probe")
     store = ToolTableStore(tmp_path)
     store.replace([_tool(2, 2)])
     service = command_service(control, profile, tools=store)
 
-    ack = {"event_id": _pending(service)["event_id"]}
-    assert asyncio.run(execute(service, "event.ack", ack))["message"] == "Probe"
+    pending = _pending(service)
+    assert asyncio.run(_confirm(service, pending))["message"] == "Probe"
     control.answers.clear()
 
-    assert asyncio.run(execute(service, "event.ack", ack))["status"] == "accepted"
+    assert asyncio.run(_confirm(service, pending))["status"] == "accepted"
 
 
 def test_the_same_tool_twice_in_a_row_is_asked_for_twice(
@@ -338,7 +350,7 @@ def test_the_same_tool_twice_in_a_row_is_asked_for_twice(
     # Schon bevor der Service die neue bemerkt, steht die alte nirgends mehr zur Bestätigung.
     assert service.snapshot()["pending"] == []
     second = _pending(service)
-    late = asyncio.run(execute(service, "event.ack", {"event_id": first["event_id"]}))
+    late = asyncio.run(_confirm(service, first))
 
     assert second["event_id"] != first["event_id"]
     assert late["reason"] == "not_found"
@@ -350,7 +362,7 @@ def test_a_late_answer_does_not_touch_the_next_tool_change(
     """Sie löschte dessen Eintrag. Dieselbe Anforderung bekam eine zweite Kennung und Meldung."""
     control = FakeMachineControl("tool_change", program_state="active")
     control.tool_change = {"request": 1, "tool": 2}
-    control.silent = {"event.ack"}
+    control.silent = {"tool_change.confirm"}
     store = ToolTableStore(tmp_path)
     store.replace([_tool(2, 2), _tool(3, 3)])
     service = command_service(control, profile, tools=store)
@@ -358,9 +370,7 @@ def test_a_late_answer_does_not_touch_the_next_tool_change(
     service.drain_events()
 
     async def scenario() -> None:
-        confirm = asyncio.create_task(
-            execute(service, "event.ack", {"event_id": first["event_id"]})
-        )
+        confirm = asyncio.create_task(_confirm(service, first))
         await asyncio.sleep(0.01)
         control.tool_change = {"request": 2, "tool": 3}
         second = _pending(service)
@@ -412,9 +422,40 @@ def test_tool_zero_asks_for_an_empty_spindle(profile: MachineProfile, tmp_path: 
     pending = _pending(service)
     assert pending["tool"] == {"tool": 0}
 
-    confirm = execute(service, "event.ack", {"event_id": pending["event_id"]})
-    assert asyncio.run(confirm)["status"] == "accepted"
-    assert control.requests == [("event.ack", {"request": 3, "tool": 0})]
+    assert asyncio.run(_confirm(service, pending))["status"] == "accepted"
+    assert control.requests == [("tool_change.confirm", {"request": 3, "tool": 0})]
+
+
+@pytest.mark.parametrize(
+    ("measured", "at_rest"),
+    [
+        ({"rpm_actual": 0.0}, True),
+        ({"rpm_actual": 4.0}, True),  # Ganz ruhig ist kein Messwert.
+        ({"rpm_actual": 5.0}, False),
+        ({"rpm_actual": -300.0}, False),
+        ({"rpm_actual": 0.0, "stale": True}, None),
+        ({"rpm_actual": None}, None),
+        (None, None),
+    ],
+)
+def test_a_tool_change_says_whether_the_spindle_stands(
+    profile: MachineProfile,
+    tmp_path: Path,
+    measured: dict[str, object] | None,
+    at_rest: bool | None,
+) -> None:
+    """LinuxCNC schaltet sie aus und wartet nicht. Auch ohne Messwert bleibt der Dialog stehen."""
+    control = FakeMachineControl("tool_change", program_state="active")
+    control.tool_change = {"request": 1, "tool": 0}
+    if measured is None:
+        control.unreadable_fields = {"spindle"}
+    else:
+        control.measured.update(measured)
+    service = command_service(control, profile, tools=ToolTableStore(tmp_path))
+
+    service.drain_events()
+    (entry,) = service.snapshot()["pending"]  # type: ignore[misc]
+    assert entry["spindle_at_rest"] is at_rest
 
 
 def test_an_unreadable_table_takes_only_its_own_fields_along(
@@ -428,6 +469,15 @@ def test_an_unreadable_table_takes_only_its_own_fields_along(
     status = command_service(FakeMachineControl(), profile, tools=store).snapshot()
 
     assert set(complete) - set(status) == {"tool_table_checksum"}
+
+
+async def _confirm(
+    service: MachineCommandService, pending: Mapping[str, object]
+) -> dict[str, object]:
+    """Bestätige das verlangte Werkzeug, so wie es der Dialog tut."""
+    tool = cast(Mapping[str, object], pending["tool"])["tool"]
+    params = {"event_id": pending["event_id"], "tool": tool}
+    return await execute(service, "tool_change.confirm", params)
 
 
 def _pending(service: MachineCommandService) -> dict[str, object]:

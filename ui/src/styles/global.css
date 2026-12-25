@@ -658,6 +658,37 @@ body[data-guarded='pressed'] .press-hint {
   background: var(--palette-1e6b50);
 }
 
+/* Hier beginnt kein Wischen. Mitten im Halten nähme der Browser den Finger sonst dafür. */
+.hold-button {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.hold-button small {
+  display: block;
+  font-weight: 400;
+}
+
+/* Beim Halten füllt sich der Knopf von links. Der Rest ist so lange dunkel. */
+.hold-button[data-held],
+.hold-button[data-held]:hover:not(:disabled) {
+  border-color: var(--palette-4bb884);
+  background: var(--palette-202b34);
+}
+
+.hold-button__fill {
+  position: absolute;
+  z-index: -1;
+  inset: 0 auto 0 0;
+  background: var(--palette-1e6b50);
+  box-shadow: inset -4px 0 var(--palette-68dc9d);
+  transition: width 50ms linear;
+}
+
 /* Hier beginnt kein Wischen: Wer den Knopf berührt, will anhalten. */
 .stop-button {
   touch-action: none;
@@ -1749,14 +1780,13 @@ body[data-guarded='pressed'] .press-hint {
 
 .start-dialog__facts {
   display: grid;
-  gap: 8px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
   margin: 0;
 }
 
 .start-dialog__facts div {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
-  gap: 12px;
+  display: contents;
 }
 
 .start-dialog__facts dt {
@@ -1905,26 +1935,61 @@ body[data-guarded='pressed'] .press-hint {
   background: var(--color-surface-raised);
 }
 
-.tool-change-dialog__facts {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  gap: 12px;
+.tool-change-dialog p {
   margin: 0;
 }
 
-.tool-change-dialog__facts div {
-  min-width: 0;
-}
-
-.tool-change-dialog__facts dt {
-  color: var(--color-text-muted);
-  font-size: 0.82rem;
-}
-
-.tool-change-dialog__facts dd {
-  margin: 4px 0 0;
-  overflow-wrap: anywhere;
+.tool-change-dialog .tool-change-dialog__task {
+  font-size: 1.5rem;
   font-weight: 700;
+}
+
+.tool-change-dialog__tool {
+  overflow-wrap: anywhere;
+}
+
+/* Gleich hoch, ob ein Satz da steht oder zwei. Sonst rutschten die Knöpfe unter dem Finger. */
+.tool-change-dialog__at-rest,
+.tool-change-dialog__caution {
+  display: grid;
+  align-items: center;
+  min-height: 4.5em;
+  padding: 0 12px;
+  border-left: 4px solid var(--palette-4bb884);
+  background: var(--palette-21313d);
+}
+
+.tool-change-dialog__caution {
+  border-left-color: var(--color-warning);
+  background: var(--palette-3d3020);
+  font-weight: 700;
+}
+
+/* Stoppen geht immer, auch wenn der Dialog nicht ganz auf den Bildschirm passt. */
+.tool-change-dialog .confirm-dialog__actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--palette-1d2933);
+}
+
+.tool-change-dialog .confirm-dialog__actions > * {
+  flex: 1 1 12rem;
+  min-height: 72px;
+}
+
+@media (max-width: 480px), (max-height: 620px) {
+  .tool-change-dialog {
+    gap: 10px;
+    padding: 16px;
+  }
+
+  .tool-change-dialog .tool-change-dialog__task {
+    font-size: 1.25rem;
+  }
+
+  .tool-change-dialog .confirm-dialog__actions > * {
+    min-height: 60px;
+  }
 }
 
 .configuration-view,

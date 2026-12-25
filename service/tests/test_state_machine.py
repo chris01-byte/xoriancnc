@@ -25,7 +25,7 @@ from xoriand.app import _ACTIVITY_NAMES
 ACTIVITIES: tuple[str, ...] = get_args(Activity)
 WITHOUT_MACHINE = {"starting", "failed", "estop", "off"}
 # Diese gehen auch neben einem offenen Vorgang.
-ALONGSIDE = STOPPING_ACTIONS | {"override.set", "jog.renew", "event.ack"}
+ALONGSIDE = STOPPING_ACTIONS | {"override.set", "jog.renew", "tool_change.confirm"}
 
 
 @pytest.fixture(scope="module")
@@ -132,7 +132,7 @@ def _allowed(cell: str) -> frozenset[str]:
 
 
 def _otherwise(action: str) -> str:
-    if action in {"program.pause", "program.resume", "event.ack"}:
+    if action in {"program.pause", "program.resume", "tool_change.confirm"}:
         return "wrong_program_state"
     return "jog_ended" if action == "jog.renew" else "busy"
 

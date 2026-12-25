@@ -357,7 +357,7 @@ def test_random_programs_run_as_checked(
     while workplace.rig.activity != "idle":
         change = workplace.rig.runtime.tool_change
         if change is not None:
-            workplace.rig.request("event.ack", **change)
+            workplace.rig.request("tool_change.confirm", **change)
         time.sleep(0.02)
         assert time.monotonic() < begin + 50.0
 

@@ -93,11 +93,11 @@ class FakeGcode:
         saved = Path(canon.parameter_file).read_text(encoding="ascii").split()
         values = {name: float(value) for name, value in zip(saved[::2], saved[1::2], strict=False)}
         state = {"motion_mode": 800, "path_mode": 640, "feed_mode": 940, "speed": 0.0}
-        number = 0
+        self._state, number = state, 0
         begin = time.monotonic()
         while number < len(lines):
             number += 1
-            line = lines[number - 1]
+            self._number, line = number, lines[number - 1]
             canon.next_line(SimpleNamespace(sequence_number=number, **state))
             if time.monotonic() > begin + 0.05 and canon.check_abort():
                 raise KeyboardInterrupt("Load aborted")
@@ -187,6 +187,11 @@ class FakeGcode:
         if "T" in words:
             self._selected = places[int(words["T"])]
         if words.get("M") == "6":
+            # TOOL_CHANGE_QUILL_UP: Zuerst fährt Z auf Maschinennull. Dafür nennt LinuxCNC die Zeile
+            # -1 und danach wieder die richtige.
+            canon.next_line(SimpleNamespace(sequence_number=-1, **self._state))
+            self._go(canon.straight_traverse, self._place | {"Z": -self._offset["Z"]})
+            canon.next_line(SimpleNamespace(sequence_number=self._number, **self._state))
             canon.change_tool(self._selected)
         if code == "43":
             # Ohne H zählt das Werkzeug in der Spindel, und das liegt auf Platz 0.

@@ -73,6 +73,8 @@ export interface PendingToolChange {
   kind: 'tool_change';
   tool: ToolEntry | { tool: number };
   since: string;
+  /** Gemessen, nicht verlangt. `null` heißt: Niemand weiß es. */
+  spindle_at_rest: boolean | null;
 }
 
 /** Stand der letzten Profilaktivierung seit dem Start des Service. */
@@ -255,7 +257,7 @@ export type CommandAction =
   | 'program.set_single_block'
   | 'tool.table.get'
   | 'tool.table.update'
-  | 'event.ack'
+  | 'tool_change.confirm'
   | 'probe.edge'
   | 'probe.corner'
   | 'probe.bore'
@@ -543,6 +545,7 @@ function isPendingToolChange(value: unknown): value is PendingToolChange {
     typeof value.event_id === 'string' &&
     value.kind === 'tool_change' &&
     typeof value.since === 'string' &&
+    (value.spindle_at_rest === null || typeof value.spindle_at_rest === 'boolean') &&
     isRecord(value.tool) &&
     (value.tool.tool === 0 || isToolEntry(value.tool))
   );

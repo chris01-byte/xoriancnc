@@ -73,6 +73,31 @@ def test_rejects_an_empty_or_reversed_travel(
         load_profile(invalid_profile)
 
 
+@pytest.mark.parametrize(
+    ("low", "high", "instead"),
+    [("0.0", "120.0", "-120"), ("-100.0", "20.0", "-120"), ("-120.0", "-20.0", "-100")],
+)
+def test_machine_zero_has_to_be_the_top_of_z(
+    repository_root: Path, tmp_path: Path, low: str, high: str, instead: str
+) -> None:
+    """# SAFETY: Vor jedem Werkzeugwechsel fährt Z auf null. Mit 0 bis 120 führe es in den Tisch,
+    und mit -120 bis -20 lehnte LinuxCNC den Wechsel mitten im Programm ab."""
+    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    travel = "travel_min_mm = -120.0\ntravel_max_mm = 0.0\n"
+    assert source.count(travel) == 1
+    upside_down = source.replace(travel, f"travel_min_mm = {low}\ntravel_max_mm = {high}\n")
+    # Die Messstellen des Simulators lägen sonst außerhalb und verdeckten, worum es hier geht.
+    profile = tmp_path / "sim.toml"
+    profile.write_text(upside_down.replace("z = -80.0", f"z = {low}"), encoding="utf-8")
+
+    with pytest.raises(ProfileValidationError) as invalid:
+        load_profile(profile)
+
+    (_, problem) = str(invalid.value).splitlines()
+    assert problem.startswith('- $["axes"]["z"]["travel_max_mm"]: Expected 0')
+    assert f"travel_min_mm = {instead} instead of" in problem
+
+
 def test_rejects_non_finite_profile_numbers(repository_root: Path, tmp_path: Path) -> None:
     """TOML nan darf keine ungültige INI-Konfiguration erzeugen."""
     source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")

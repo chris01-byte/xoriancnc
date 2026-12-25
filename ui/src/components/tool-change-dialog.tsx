@@ -3,12 +3,15 @@ import { useState } from 'react';
 import { isToolEntry, type PendingToolChange } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
+import { formatMillimetres } from '../i18n/format';
 import { useSettled } from '../state/press-guard';
 import { Dialog } from './dialog';
+import { HoldButton } from './hold-button';
 import { StopButton } from './stop-button';
-import { TouchButton } from './touch-button';
 
 interface ToolChangeDialogProps {
+  /** Eine MDI-Zeile kann auch wechseln. Dann gibt es kein Programm, das zu stoppen wäre. */
+  inProgram: boolean;
   onStop: () => void;
   /** Steht im Status, solange die Maschine wartet. Danach verschwindet der Dialog von selbst. */
   pending: PendingToolChange;
@@ -16,22 +19,31 @@ interface ToolChangeDialogProps {
 }
 
 /**
- * Lässt den Bediener einen Werkzeugwechsel bestätigen oder das Programm stoppen.
+ * Lässt den Bediener einen Werkzeugwechsel bestätigen oder abbrechen.
  *
- * SAFETY: No key confirms it. Enter used to do so everywhere on the page, even on „Programm
- * stoppen“ (B-16), and axes and spindle started while a hand was at the tool.
+ * SAFETY: With the confirmation spindle and axes start, and a hand may still be at the tool. So it
+ * takes a second of holding, and no key does it. Enter used to do so everywhere on the page, even on
+ * „Programm stoppen“ (B-16).
  */
-export function ToolChangeDialog({ onStop, pending, sendCommand }: ToolChangeDialogProps) {
+export function ToolChangeDialog({
+  inProgram,
+  onStop,
+  pending,
+  sendCommand,
+}: ToolChangeDialogProps) {
+  const { event_id, spindle_at_rest } = pending;
+  const tool = pending.tool.tool;
   /** Diese Anforderung ist bestätigt. Bis der Status das zeigt, geht es kein zweites Mal. */
   const [confirmed, setConfirmed] = useState<string | null>(null);
-  // SAFETY: Two tool changes may follow each other within half a second, at the same place. And the
+  // SAFETY: Two tool changes may follow each other within half a second, at the same place. A press
+  // never passes over to the next one, because for that one the button is disabled at first. And the
   // dialog appears by itself, below a hand that was reaching for something else.
-  const isSettled = useSettled(pending.event_id, 'surpriseMs');
+  const isSettled = useSettled(event_id, 'surpriseMs');
 
   const confirm = async () => {
-    setConfirmed(pending.event_id);
+    setConfirmed(event_id);
     try {
-      const response = await sendCommand('event.ack', { event_id: pending.event_id });
+      const response = await sendCommand('tool_change.confirm', { event_id, tool });
       if (response.status === 'rejected') setConfirmed(null);
     } catch {
       // Wartet die Maschine nach dem Wiederverbinden noch, steht der Wechsel wieder im Status.
@@ -42,35 +54,42 @@ export function ToolChangeDialog({ onStop, pending, sendCommand }: ToolChangeDia
   const details = isToolEntry(pending.tool) ? pending.tool : null;
 
   return (
-    <Dialog content={pending.event_id} label={de.toolChange.title}>
+    <Dialog className="tool-change-dialog" content={event_id} label={de.toolChange.title}>
       <h2>{de.toolChange.title}</h2>
-      {details === null ? (
-        <p>{de.toolChange.emptySpindle}</p>
-      ) : (
-        <>
-          <p>{interpolate(de.toolChange.instruction, { tool: details.tool })}</p>
-          <dl className="tool-change-dialog__facts">
-            <div>
-              <dt>{de.tools.type}</dt>
-              <dd>{de.tools.types[details.type]}</dd>
-            </div>
-            <div>
-              <dt>{de.tools.comment}</dt>
-              <dd>{details.comment || de.common.unknown}</dd>
-            </div>
-          </dl>
-        </>
+      <p className="tool-change-dialog__task">
+        {tool === 0 ? de.toolChange.emptySpindle : interpolate(de.toolChange.instruction, { tool })}
+      </p>
+      {details === null ? null : (
+        <p className="tool-change-dialog__tool">
+          {interpolate(de.toolChange.tool, {
+            type: de.tools.types[details.type],
+            diameter: formatMillimetres(details.diameter_mm),
+          })}
+          <br />
+          {details.comment}
+        </p>
       )}
+      <p
+        className={
+          spindle_at_rest === true ? 'tool-change-dialog__at-rest' : 'tool-change-dialog__caution'
+        }
+        role="status"
+      >
+        {spindle_at_rest === null
+          ? de.toolChange.spindleUnknown
+          : spindle_at_rest
+            ? de.toolChange.spindleAtRest
+            : de.toolChange.spindleTurning}
+      </p>
+      <p>{de.toolChange.goesOn}</p>
       <div className="confirm-dialog__actions">
         {/* SAFETY: Stopping never waits for the answer to the confirmation. */}
-        <StopButton onStop={onStop}>{de.toolChange.stop}</StopButton>
-        <TouchButton
-          disabled={confirmed === pending.event_id || !isSettled}
-          onClick={() => void confirm()}
-          tone="primary"
-        >
-          {details === null ? de.toolChange.continueEmpty : de.toolChange.continue}
-        </TouchButton>
+        <StopButton onStop={onStop}>
+          {inProgram ? de.toolChange.stop : de.toolChange.stopLine}
+        </StopButton>
+        <HoldButton disabled={confirmed === event_id || !isSettled} onHeld={() => void confirm()}>
+          {tool === 0 ? de.toolChange.empty : interpolate(de.toolChange.inserted, { tool })}
+        </HoldButton>
       </div>
     </Dialog>
   );

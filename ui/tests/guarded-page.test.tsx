@@ -9,7 +9,7 @@ import type { StatusFields } from '../src/api/protocol';
 import { de } from '../src/i18n/de';
 import { pressGuard } from '../src/state/press-guard';
 import { FakeWebSocket } from './fake-websocket';
-import { baseStatus, fullStatus, pendingToolChange, statusDelta } from './fixtures';
+import { baseStatus, fullStatus, statusDelta, toolChangeStatus } from './fixtures';
 
 const css = readFileSync(resolve(import.meta.dirname, '../src/styles/global.css'), 'utf8');
 
@@ -89,14 +89,14 @@ describe('SAFETY: Gesperrte Seite', () => {
   });
 
   it('lässt keinen Druck durch einen Dialog hindurch auf „Stopp“ der Seite', async () => {
-    open({ ...baseStatus, activity: 'tool_change', pending: [pendingToolChange] });
+    open(toolChangeStatus);
     await guard();
     const dialog = screen.getByRole('dialog', { name: de.toolChange.title });
     // Was auf den Dialog trifft, bleibt an ihm hängen. Seine Knöpfe gehen noch nicht.
     expect(canBeHit(dialog)).toBe(true);
-    const button = (name: string) => within(dialog).getByRole('button', { name });
+    const button = (name: string | RegExp) => within(dialog).getByRole('button', { name });
     expect(canBeHit(button(de.toolChange.stop))).toBe(true);
-    expect(canBeHit(button(de.toolChange.continue))).toBe(false);
+    expect(canBeHit(button(/^T2 ist eingesetzt/))).toBe(false);
   });
 
   it('hält auch Tafel, Anmeldung und Hinweis undurchlässig', () => {

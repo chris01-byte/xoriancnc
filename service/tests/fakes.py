@@ -88,6 +88,8 @@ class FakeMachineControl:
         self.overrides = {"feed": 100.0, "rapid": 100.0, "spindle": 100.0}
         self.feed_rate_set = 600.0
         self.tool_change: Mapping[str, int] | None = None
+        self.measured: dict[str, object] = {"rpm_actual": 12000.0, "stale": False}
+        """Was der Umrichter über die Spindel sagt."""
 
         self.control_state: ControlState = "connected"
         self.control_failure: ControlFailure | None = None
@@ -160,7 +162,7 @@ class FakeMachineControl:
         """Der Teil des Status, der vom Maschinenprozess kommt, geprüft gegen dessen Vertrag."""
         if self.control_state != "connected":
             return None
-        status = self.snapshot()
+        status = self._complete_status()
         spindle = status["spindle"]
         assert isinstance(spindle, dict)
         machine = {
@@ -236,12 +238,16 @@ class FakeMachineControl:
         return events
 
     def snapshot(self) -> dict[str, object]:
-        """Liefere einen vollständigen Status ohne die Felder, die der Service ergänzt."""
+        """Liefere den Status ohne die Felder, die der Service ergänzt."""
+        status = self._complete_status()
+        return {name: value for name, value in status.items() if name not in self.unreadable_fields}
+
+    def _complete_status(self) -> dict[str, object]:
         connected = self.control_state == "connected"
         activity = self.activity if connected else self._activity_without_control()
         power = {"estop": "estop", "off": "off"}.get(activity, "on")
         failure = self.control_failure
-        status: dict[str, object] = {
+        return {
             "activity": activity,
             "machine_state": power if connected else "off",
             "mode": "manual",
@@ -261,11 +267,10 @@ class FakeMachineControl:
             "spindle": {
                 "direction": "stopped",
                 "rpm_set": 0.0,
-                "rpm_actual": 12000.0,
                 "current_a": 2.4,
                 "temp_c": 36.5,
                 "drive_fault": {"code": 0, "text": "Kein Umrichterfehler"},
-                "stale": False,
+                **self.measured,
             },
             "program": dict(self.program),
             "active_gcodes": [],
@@ -304,7 +309,6 @@ class FakeMachineControl:
                 "estop_chain": power != "estop",
             },
         }
-        return {name: value for name, value in status.items() if name not in self.unreadable_fields}
 
     # ---- Handgriffe für Tests -------------------------------------------------------------------
 
@@ -352,7 +356,7 @@ class FakeMachineControl:
             self.activity = "program_paused"
         elif name == "program.stop" and self.program["state"] == "active":
             self.activity, self.program["state"] = "idle", "aborted"
-        elif name == "event.ack":
+        elif name == "tool_change.confirm":
             self.activity, self.tool_change = "program", None
 
 

@@ -154,7 +154,7 @@ def test_killing_a_preview_never_disturbs_the_machine(workplace: Workplace) -> N
     rig.until("tool_change")
     requested = rig.runtime.tool_change
     assert requested is not None
-    rig.accept("event.ack", **requested)
+    rig.accept("tool_change.confirm", **requested)
     rig.until("idle")
     rig.move("G43")
     assert rig.machine["tool"]["length_offset_mm"] == 10.0  # type: ignore[index]

@@ -5,6 +5,7 @@ export const de = {
   appName: 'XorianCNC',
   common: {
     unknown: '—',
+    hold: '1 Sekunde halten',
   },
   duration: {
     seconds: 'etwa {seconds} s',
@@ -422,7 +423,10 @@ export const de = {
     tool: 'T{tool} ({length} mm lang)',
     missingTool: 'T{tool} (nicht in der Tabelle)',
     noTools: 'ohne Werkzeugnummer',
+    toolChanges: 'Werkzeugwechsel',
+    toolChangeCount: '{count}-mal. Das Programm wartet dann auf die Bestätigung.',
     duration: 'Dauer',
+    durationWithoutChanges: '{duration} ohne die Werkzeugwechsel',
     nothingMoves: 'Das Programm bewegt nichts.',
     unclear:
       'Auf den Start kam keine Antwort. Vielleicht läuft das Programm schon. Ohne Verbindung hält es nur Not-Aus an.',
@@ -469,9 +473,15 @@ export const de = {
     title: 'Werkzeugwechsel',
     instruction: 'Bitte Werkzeug T{tool} einsetzen.',
     emptySpindle: 'Bitte die Spindel leeren.',
-    continue: 'Werkzeug eingesetzt — fortsetzen',
-    continueEmpty: 'Spindel ist leer — fortsetzen',
+    tool: '{type}, {diameter} mm Durchmesser',
+    spindleAtRest: 'Die Spindel steht.',
+    spindleTurning: 'Die Spindel dreht noch. Nicht hineingreifen.',
+    spindleUnknown: 'Ob die Spindel steht, ist nicht bekannt. Vor dem Hineingreifen nachsehen.',
+    goesOn: 'Nach dem Bestätigen laufen Spindel und Achsen sofort an.',
+    inserted: 'T{tool} ist eingesetzt',
+    empty: 'Spindel ist leer',
     stop: 'Programm stoppen',
+    stopLine: 'Stopp',
   },
   diagnostics: {
     title: 'Diagnose',

@@ -52,7 +52,7 @@
             "program.stop",
             "program.set_single_block",
             "tool.table.update",
-            "event.ack"
+            "tool_change.confirm"
           ]
         },
         "params": { "type": "object" },
@@ -131,7 +131,7 @@
           "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.program.set_single_block" } } }
         },
         {
-          "if": { "properties": { "name": { "const": "event.ack" } } },
+          "if": { "properties": { "name": { "const": "tool_change.confirm" } } },
           "then": { "properties": { "params": { "$ref": "#/$defs/tool_change" } } }
         }
       ]
@@ -421,21 +421,41 @@
         "name": {
           "enum": [
             "control_failed", "sequence_failed", "release_lost", "deadman_stop", "program_ended",
-            "linuxcnc_message", "notes_omitted"
+            "tool_change_aborted", "linuxcnc_message", "notes_omitted"
           ],
-          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, oder eine Stufe der Stopp-Leiter hat nicht gewirkt; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
+          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, oder eine Stufe der Stopp-Leiter hat nicht gewirkt; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; tool_change_aborted = LinuxCNC hat das verlangte Werkzeug nicht bekommen und rechnet weiter mit dem vorigen, data nennt beide; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
         },
         "severity": { "enum": ["info", "warning", "error"] },
         "message": { "type": "string", "minLength": 1 },
-        "data": { "type": "object", "description": "Nur bei program_ended." }
+        "data": { "type": "object", "description": "Nur bei program_ended und tool_change_aborted." }
       },
       "required": ["v", "type", "name", "severity", "message"],
       "additionalProperties": false,
-      "if": { "properties": { "name": { "const": "program_ended" } } },
-      "then": {
-        "properties": { "data": { "$ref": "#/$defs/program_ended" } },
-        "required": ["data"]
-      }
+      "allOf": [
+        {
+          "if": { "properties": { "name": { "const": "program_ended" } } },
+          "then": {
+            "properties": { "data": { "$ref": "#/$defs/program_ended" } },
+            "required": ["data"]
+          }
+        },
+        {
+          "if": { "properties": { "name": { "const": "tool_change_aborted" } } },
+          "then": {
+            "properties": { "data": { "$ref": "#/$defs/tool_change_aborted" } },
+            "required": ["data"]
+          }
+        }
+      ]
+    },
+    "tool_change_aborted": {
+      "type": "object",
+      "properties": {
+        "wanted": { "type": "integer", "minimum": 0, "maximum": 9999, "description": "Dieses Werkzeug hat LinuxCNC verlangt." },
+        "in_spindle": { "type": "integer", "minimum": 0, "maximum": 9999, "description": "Damit rechnet es weiter." }
+      },
+      "required": ["wanted", "in_spindle"],
+      "additionalProperties": false
     },
     "program_ended": {
       "type": "object",

@@ -18,6 +18,7 @@ from core.errors import CommandRejectedError
 from core.preview.job import Dynamics, PreviewError, PreviewJob, StartState, Summary
 from core.preview.service import Preview, PreviewOutdatedError, PreviewService
 from core.program_check import (
+    AbortedChange,
     Origin,
     ProgramCheck,
     find_problems,
@@ -139,6 +140,8 @@ class ProgramRunner:
         self._source: SourceWatch | None = None
         self._unsafe: tuple[int, str] | None = None
         self._checks: OrderedDict[str, _Checked] = OrderedDict()
+        self._aborted_change: AbortedChange | None = None
+        """Bis jemand nachsieht oder LinuxCNC das nächste Werkzeug nimmt."""
         self._run: _Run | None = None
         self._running = False
         self._loading = asyncio.Lock()
@@ -212,11 +215,13 @@ class ProgramRunner:
                 basis.tools,
                 basis.start.offsets.wcs,
                 self._machine.last_wcs,
+                self._aborted_change,
             ),
             origin=basis.origin,
             axes=self._profile.axes,
             extents=result.extents if isinstance(result, Summary) else None,
             tools=tools_of(result, basis.tools),
+            tool_changes=result.tool_changes if isinstance(result, Summary) else None,
             seconds=seconds_of(
                 result, basis.overrides["feed"] / 100.0, basis.overrides["rapid"] / 100.0
             ),
@@ -257,6 +262,8 @@ class ProgramRunner:
         }
         await self._send("program.start", order, sent_at)
         self._checks.clear()
+        if any(finding.code == "tool_change_aborted" for finding in checked.check.findings):
+            self._aborted_change = None  # Jemand hat nachgesehen.
         self._machine.remember_wcs(checked.check.origin.wcs)
         if self._shown_jobs - {checked.job.key}:
             # Mindestens ein Bediengerät zeigt eine Bahn von woanders.
@@ -266,6 +273,11 @@ class ProgramRunner:
             checked.job, tracker, self._preview_revision, None if tracker is None else 0.0
         )
         self._running = True
+
+    def tool_change_aborted(self, *, wanted: int, in_spindle: int) -> None:
+        """LinuxCNC rechnet mit dem vorigen Werkzeug weiter, vielleicht steckt schon das andere."""
+        self._aborted_change = AbortedChange(wanted, in_spindle)
+        self._checks.clear()
 
     def wcs_chosen(self, wcs: str) -> None:
         """Der Bediener hat ein Nullpunktsystem gewählt. Damit rechnet er auch beim Start."""
@@ -341,6 +353,11 @@ class ProgramRunner:
 
     def observe(self, machine: Mapping[str, object], activity: Activity) -> None:
         """Verfolge den Lauf. Der Service ruft das zehnmal je Sekunde auf, auch ohne Client."""
+        number = cast(Mapping[str, object], machine["tool"])["number"]
+        if self._aborted_change is not None and number != self._aborted_change.in_spindle:
+            self._aborted_change = (
+                None  # Danach hat LinuxCNC gewechselt, oder jemand hat es genannt.
+            )
         program = cast(Mapping[str, object], machine["program"])
         active = program["state"] == "active"
         run = self._run

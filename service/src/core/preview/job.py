@@ -253,6 +253,8 @@ class Summary:
     extents: tuple[Extent, Extent, Extent]
     tools: tuple[UsedTool, ...] = ()
     """Damit fährt das Programm, oder es verlangt sie wenigstens."""
+    tool_changes: int = 0
+    """So oft wartet LinuxCNC auf ein anderes Werkzeug."""
     missing_tools: tuple[UsedTool, ...] = ()
     """Diese Werkzeuge kennt der Interpreter nicht. Gerechnet ist mit Länge 0."""
     without_length: tuple[UsedTool, ...] = ()
@@ -280,6 +282,7 @@ class Summary:
         return cls(
             extents=(extents[0], extents[1], extents[2]),
             tools=_used_tools(document["tools"]),
+            tool_changes=document["tool_changes"],  # type: ignore[arg-type]
             missing_tools=_used_tools(document["missing_tools"]),
             without_length=_used_tools(document["without_length"]),
             wrong_lengths=tuple(

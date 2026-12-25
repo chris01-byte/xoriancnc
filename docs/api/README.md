@@ -136,8 +136,8 @@ Dieselbe `event_id` ist dasselbe Ereignis. Eine Lücke in den Nummern heißt: Da
 welche, sie stehen im Protokoll. `sender` unterscheidet, was der Service sagt und was LinuxCNC
 im Wortlaut meldet.
 
-**Offene Bestätigungen** stehen im Statusfeld `pending`, bis jemand sie mit `event.ack`
-bestätigt oder die Maschine nicht mehr wartet.
+**Offene Bestätigungen** stehen im Statusfeld `pending`, bis jemand bestätigt oder die Maschine
+nicht mehr wartet. Bisher gibt es nur den Werkzeugwechsel.
 
 **Warteschlange.** Jede Verbindung hat ihre eigene. Vom Status schickt der Service nur den
 neuesten, Antworten und Ereignisse der Reihe nach. Liegen 200 davon, trennt er die
@@ -190,6 +190,7 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `tool_length_zero` | `confirm` | Ein benutztes Werkzeug hat die Länge 0, oder das Programm schaltet die Längenkorrektur bei leerer Spindel ein |
 | `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen: Nach dem Wechsel fehlt ein `G43`, oder das `H` ist falsch |
 | `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
+| `tool_change_aborted` | `confirm` | Der letzte Werkzeugwechsel wurde abgebrochen, und das Programm beginnt mit dem Werkzeug, das LinuxCNC noch in der Spindel vermutet. Danach fragt es nicht |
 | `wcs_changed` | `confirm` | Es gilt ein anderes Nullpunktsystem als zuletzt |
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
@@ -234,10 +235,25 @@ laden Clients die Tabelle neu, auch nach einem Profilwechsel. Eine neue Tabelle 
 geladen hat. Sonst bleibt überall die alte. `status.tool` enthält zusätzlich die
 wirksame Längenkorrektur in `length_offset_mm`.
 
-Bei `Tn M6`, im Programm wie in einer MDI-Zeile, wartet LinuxCNC. `activity` wird
-`tool_change`, und in `pending` steht ein Eintrag mit `kind: "tool_change"`. `tool` enthält das
-Werkzeug, bei `T0` nur `tool: 0`: Die Spindel soll leer werden. Ausschließlich
-`event.ack` mit der `event_id` dieses Eintrags setzt den Wechsel fort.
+Bei `Tn M6`, im Programm wie in einer MDI-Zeile, schaltet LinuxCNC die Spindel aus, fährt Z ganz
+nach oben und wartet (ADR-0027). `activity` wird `tool_change`, und in `pending` steht ein
+Eintrag mit `kind: "tool_change"`:
+
+| Feld | Bedeutung |
+|---|---|
+| `event_id` | Kennung dieser einen Anforderung |
+| `tool` | das verlangte Werkzeug, bei `T0` nur `tool: 0`: Die Spindel soll leer werden |
+| `spindle_at_rest` | `true`, wenn die Spindel gemessen steht, `false`, solange sie ausläuft, `null` ohne Messwert |
+
+Ausschließlich `tool_change.confirm` setzt den Wechsel fort, mit der `event_id` und der Nummer des
+eingesetzten Werkzeugs in `tool`. Danach laufen Spindel und Achsen sofort an.
+
+| Ablehnung | Grund |
+|---|---|
+| `wrong_program_state` | Es wartet gerade kein Wechsel |
+| `not_found` | Diese Anforderung gibt es nicht mehr |
+| `wrong_tool` | Eingesetzt ist ein anderes Werkzeug als das verlangte |
+
 `program.stop` bleibt während des Wartens der sichere Abbruchweg.
 
 ## Meilenstein 6: Mesa und Diagnose
@@ -464,7 +480,8 @@ unverändert die normale Zulässigkeitsprüfung. Die Befunde B-01 bis B-06 stehe
    `program_finished` durch `program_ended` ersetzt, LP-4 `dry_run` durch `check_id`,
    `mode` und `confirmed`. LP-5 hat `sent_at` und `invalid` ergänzt, die Ereignisse `error`,
    `warning` und `info` zu `message` zusammengelegt und `tool_change_request` und
-   `tool_table_changed` durch Felder des Status ersetzt. `v` bleibt 1.
+   `tool_table_changed` durch Felder des Status ersetzt. LP-6 hat `event.ack` durch
+   `tool_change.confirm` ersetzt. `v` bleibt 1.
 
 ## Meilenstein 2: Kommandofehler
 

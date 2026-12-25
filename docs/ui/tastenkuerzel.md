@@ -41,6 +41,8 @@ geht der Fokus dorthin mit und danach zurück. Lag er woanders, hält keine Tast
 
 Der Dialog **Werkzeugwechsel** hat bewusst kein Tastenkürzel. Nach dem Bestätigen
 laufen Spindel und Achsen an, das darf keine versehentlich gedrückte Taste auslösen.
+„T… ist eingesetzt" gilt erst, wenn Finger oder Maus den Knopf eine Sekunde halten. Eingabe- und
+Leertaste bewirken darauf nichts, auch gehalten nicht (ADR-0027).
 Er übernimmt beim Öffnen den Fokus. Vorgewählt ist darin nur „Programm stoppen", und auch das
 nur, wenn der Fokus vorher auf „Stopp" lag. Eine gehaltene Eingabetaste löst in keinem Dialog
 einen weiteren Knopf aus.

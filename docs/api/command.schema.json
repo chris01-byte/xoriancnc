@@ -41,7 +41,7 @@
             "program.set_single_block",
             "tool.table.get",
             "tool.table.update",
-            "event.ack",
+            "tool_change.confirm",
             "probe.edge",
             "probe.corner",
             "probe.bore",
@@ -150,8 +150,8 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/params.tool.table.update" } } }
         },
         {
-          "if": { "properties": { "action": { "const": "event.ack" } }, "required": ["action"] },
-          "then": { "properties": { "params": { "$ref": "#/$defs/params.event.ack" } } }
+          "if": { "properties": { "action": { "const": "tool_change.confirm" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.tool_change.confirm" } } }
         },
         {
           "if": { "properties": { "action": { "const": "probe.edge" } }, "required": ["action"] },
@@ -344,12 +344,22 @@
       "required": ["tools"],
       "additionalProperties": false
     },
-    "params.event.ack": {
+    "params.tool_change.confirm": {
       "type": "object",
+      "description": "Das verlangte Werkzeug ist eingesetzt, Spindel und Achsen dürfen wieder anlaufen (ADR-0027).",
       "properties": {
-        "event_id": { "$ref": "common.schema.json#/$defs/message_id" }
+        "event_id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "Aus dem Eintrag in pending. Eine verspätete Bestätigung gilt nie für den nächsten Wechsel."
+        },
+        "tool": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999,
+          "description": "Nummer des eingesetzten Werkzeugs, 0 = die Spindel ist leer. Eine andere als die verlangte wird mit wrong_tool abgelehnt."
+        }
       },
-      "required": ["event_id"],
+      "required": ["event_id", "tool"],
       "additionalProperties": false
     },
     "params.probe.edge": {

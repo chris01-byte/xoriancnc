@@ -105,7 +105,8 @@ jobs:
               tests/test_program_start.py
               tests/test_preview_process.py
               tests/test_progress.py
-            minimum: 79
+              tests/test_tool_change.py
+            minimum: 92
           - name: Bewegung
             platform-tests: false
             # Alles Übrige: Eine neue Testdatei läuft so von allein mit.
@@ -117,6 +118,7 @@ jobs:
               --ignore=tests/test_program_start.py
               --ignore=tests/test_preview_process.py
               --ignore=tests/test_progress.py
+              --ignore=tests/test_tool_change.py
             minimum: 160
     runs-on: ubuntu-latest
     container:

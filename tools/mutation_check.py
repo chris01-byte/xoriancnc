@@ -387,11 +387,89 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine späte Bestätigung löscht die nächste Anforderung",
         COMMANDS,
-        '        await self._send("event.ack", params, sent_at)\n',
+        '        await self._send("tool_change.confirm", params, sent_at)\n',
         (
-            '        await self._send("event.ack", params, sent_at)\n'
+            '        await self._send("tool_change.confirm", params, sent_at)\n'
             "        self._pending_tool_change = None\n"
         ),
+    ),
+    Mutation(
+        "Z bleibt beim Werkzeugwechsel in der Tasche stehen",
+        CONFIGURATION,
+        "TOOL_CHANGE_QUILL_UP = 1",
+        "TOOL_CHANGE_QUILL_UP = 0",
+    ),
+    Mutation(
+        "Vor einem Werkzeugwechsel fährt Z in den Tisch",
+        PROFILE,
+        "    if z.travel_max_mm != 0.0:\n",
+        "    if z.travel_max_mm < 0.0:\n",
+    ),
+    Mutation(
+        "Vor einem Werkzeugwechsel soll Z über seine Grenze",
+        PROFILE,
+        "    if z.travel_max_mm != 0.0:\n",
+        "    if z.travel_max_mm > 0.0:\n",
+    ),
+    Mutation(
+        "Der Service lässt jedes Werkzeug bestätigen",
+        COMMANDS,
+        "        if tool != pending.number:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Der Maschinenprozess lässt jedes Werkzeug bestätigen",
+        TOOL_CHANGE,
+        "(request, tool) != (self._request, self._tool)",
+        "request != self._request",
+    ),
+    Mutation(
+        "Verspätete Werkzeugbestätigung gilt",
+        TOOL_CHANGE,
+        "(request, tool) != (self._request, self._tool)",
+        "tool != self._tool",
+    ),
+    Mutation(
+        "Eine Drehzahl von vorhin gilt als Stillstand der Spindel",
+        COMMANDS,
+        'None if spindle is None or spindle["stale"] else',
+        "None if spindle is None else",
+    ),
+    Mutation(
+        "Eine Spindel im Linkslauf gilt als stehend",
+        COMMANDS,
+        "abs(cast(float, measured)) <",
+        "cast(float, measured) <",
+    ),
+    Mutation(
+        "Vor einem Werkzeugwechsel zeigt der Status die falsche Zeile",
+        READINGS,
+        "    if tool_change or (without_line and stat.queue > 0):\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Nach einem Werkzeugwechsel springt die Zeile zurück",
+        READINGS,
+        "    return 0 if without_line else max(0, stat.motion_line)\n",
+        "    return max(0, stat.motion_line)\n",
+    ),
+    Mutation(
+        "Die Vorschau hält die Fahrt vor einem Werkzeugwechsel für Zeile 1",
+        RECORDER,
+        "        if self._clears_for_change:\n            return ",
+        "        if False:\n            return ",
+    ),
+    Mutation(
+        "Ein nur herausgenommenes Werkzeug gilt als benutzt",
+        RECORDER,
+        ' and self._noted != "feed" and not self._clears_for_change:\n',
+        ' and self._noted != "feed":\n',
+    ),
+    Mutation(
+        "Die Spindel des Simulators läuft nach dem Ausschalten weiter",
+        SIMULATOR,
+        '        if spindle["direction"] == "stopped":\n            return 0.0\n',
+        "",
     ),
     Mutation(
         "Eine Zeit von vor dem Neustart gilt als frisch",
@@ -1430,12 +1508,6 @@ FAULTS: tuple[Mutation, ...] = (
         "        self._confirmation = None\n",
     ),
     Mutation(
-        "Verspätete Werkzeugbestätigung gilt",
-        TOOL_CHANGE,
-        " or request != self._request:\n",
-        ":\n",
-    ),
-    Mutation(
         "Viele Kommandos verlängern den Takt ohne Grenze",
         PROCESS,
         "            if self._clock() >= until:\n                if not any(",
@@ -1796,8 +1868,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Prüfung überlebt einen neuen Nullpunkt",
         STATE_MACHINE,
-        '        "event.ack",\n    }\n)\n',
-        '        "event.ack",\n        "wcs.zero_axis",\n    }\n)\n',
+        '        "tool_change.confirm",\n    }\n)\n',
+        '        "tool_change.confirm",\n        "wcs.zero_axis",\n    }\n)\n',
     ),
     Mutation(
         "Gestartet wird, was eine andere Oberfläche geöffnet hat",
@@ -1856,8 +1928,38 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Prüfung gilt für beliebig viele Starts",
         PROGRAM_RUNNER,
-        "        self._checks.clear()\n        self._machine.remember_wcs(",
-        "        self._machine.remember_wcs(",
+        "        self._checks.clear()\n        if any(",
+        "        if any(",
+    ),
+    Mutation(
+        "Nach einem abgebrochenen Werkzeugwechsel gilt die Prüfung von vorher",
+        PROGRAM_RUNNER,
+        " = AbortedChange(wanted, in_spindle)\n        self._checks.clear()\n",
+        " = AbortedChange(wanted, in_spindle)\n",
+    ),
+    Mutation(
+        "Jeder Start beantwortet die Frage nach dem Werkzeug, auch ungefragt",
+        PROGRAM_RUNNER,
+        'if any(finding.code == "tool_change_aborted" for finding in checked.check.findings):',
+        "if True:",
+    ),
+    Mutation(
+        "Ein abgebrochener Werkzeugwechsel fällt nicht auf",
+        TOOL_CHANGE,
+        "        return wanted if wanted != in_spindle else None\n",
+        "        return None\n",
+    ),
+    Mutation(
+        "Vor dem Start fragt niemand nach einem abgebrochenen Werkzeugwechsel",
+        PROGRAM_CHECK,
+        "    if aborted.in_spindle and is_open:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ohne Vorschau fragt niemand nach dem Werkzeug in der Spindel",
+        PROGRAM_CHECK,
+        "    is_open = isinstance(preview, PreviewError) or begins_with == aborted.in_spindle\n",
+        "    is_open = begins_with == aborted.in_spindle\n",
     ),
     Mutation(
         "Nach M2 fehlt die Warnung vor G54",

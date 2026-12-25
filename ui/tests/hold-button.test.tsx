@@ -1,0 +1,214 @@
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { HoldButton } from '../src/components/hold-button';
+import { pointer } from './pointer';
+
+const onHeld = vi.fn();
+const view = (disabled = false) => (
+  <HoldButton disabled={disabled} onHeld={onHeld}>
+    Weiter
+  </HoldButton>
+);
+const button = () => screen.getByRole('button');
+const pass = (milliseconds: number) => act(() => vi.advanceTimersByTime(milliseconds));
+/** Der Knopf liegt bei 100 bis 300 und 100 bis 160. */
+let top = 100;
+const on = { buttons: 1, clientX: 110, clientY: 110 };
+const beside = { buttons: 1, clientX: 110, clientY: 165 };
+const press = (details: object = {}) => pointer('pointerDown', { ...on, ...details }, button());
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  onHeld.mockClear();
+  top = 100;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    () => new DOMRect(100, top, 200, 60),
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('HoldButton', () => {
+  it('SAFETY: wirkt nach einer Sekunde Halten, und zwar einmal', () => {
+    render(view());
+
+    press();
+    pass(950);
+    expect(onHeld).not.toHaveBeenCalled();
+    pass(50);
+    expect(onHeld).toHaveBeenCalledTimes(1);
+    pass(5000);
+    pointer('pointerUp', {}, button());
+    expect(onHeld).toHaveBeenCalledTimes(1);
+  });
+
+  it('SAFETY: Antippen, Doppelklick und Hämmern bewirken nichts, auch nicht zusammen', () => {
+    render(view());
+
+    for (let taps = 0; taps < 10; taps += 1) {
+      press();
+      pass(800);
+      pointer('pointerUp', {}, button());
+      fireEvent.click(button(), { detail: 1 });
+      pass(20);
+    }
+    expect(onHeld).not.toHaveBeenCalled();
+  });
+
+  it('SAFETY: keine Taste und keine Bedienhilfe löst es aus', () => {
+    render(view());
+    button().focus();
+
+    for (const key of ['Enter', ' ']) {
+      for (let repeats = 0; repeats < 40; repeats += 1) {
+        fireEvent.keyDown(button(), { key, repeat: repeats > 0 });
+        pass(50);
+      }
+      fireEvent.keyUp(button(), { key });
+    }
+    fireEvent.click(button(), { detail: 0 });
+    pass(2000);
+    expect(onHeld).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['der Finger rutscht hinunter', () => pointer('pointerMove', beside, button())],
+    ['der Browser den Finger verliert', () => pointer('pointerCancel', on, button())],
+    ['der Zeiger woanders gebunden wird', () => pointer('lostPointerCapture', on, button())],
+    [
+      // Hält noch eine andere Maustaste, meldet der Browser das Loslassen nur als Bewegung.
+      'die Maustaste losgelassen ist',
+      () => pointer('pointerMove', { ...on, pointerType: 'mouse', buttons: 2 }, button()),
+    ],
+    ['das Fenster nicht mehr vorn ist', () => fireEvent.blur(window)],
+    ['die Seite verlassen wird', () => fireEvent(window, new Event('pagehide'))],
+    [
+      'die Seite nicht mehr zu sehen ist',
+      () => {
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        fireEvent(document, new Event('visibilitychange'));
+      },
+    ],
+    ['sich ein Menü öffnet', () => fireEvent.contextMenu(button())],
+  ])('SAFETY: beginnt von vorn, wenn %s', (_case, interrupt) => {
+    render(view());
+
+    press();
+    pass(900);
+    interrupt();
+    // Wieder auf dem Knopf, aber nicht neu gedrückt
+    pointer('pointerMove', on, button());
+    pass(5000);
+    expect(onHeld).not.toHaveBeenCalled();
+
+    press();
+    pass(950);
+    expect(onHeld).not.toHaveBeenCalled();
+    pass(50);
+    expect(onHeld).toHaveBeenCalledTimes(1);
+  });
+
+  it('SAFETY: zählt neu, auch wenn der Browser das Loslassen dazwischen verschluckt', () => {
+    render(view());
+    press();
+    pass(600);
+    press();
+    pass(950);
+    expect(onHeld).not.toHaveBeenCalled();
+    pass(2000);
+    expect(onHeld).toHaveBeenCalledTimes(1);
+  });
+
+  it('hält durch, wenn der Finger auf dem Knopf wandert oder der Browser langes Halten meldet', () => {
+    render(view());
+
+    press();
+    pass(500);
+    pointer('pointerMove', { ...on, clientX: 290, clientY: 155 }, button());
+    const menu = createEvent.contextMenu(button());
+    Object.defineProperty(menu, 'pointerType', { value: 'touch' });
+    fireEvent(button(), menu);
+    expect(menu.defaultPrevented).toBe(true);
+    pass(500);
+    expect(onHeld).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['einer anderen Maustaste', { pointerType: 'mouse', button: 2, buttons: 2 }],
+    // Dann liegt schon etwas anderes auf dem Bildschirm, etwa ein Ärmel.
+    ['einem weiteren Finger', { isPrimary: false, pointerId: 2 }],
+  ])('SAFETY: beginnt gar nicht erst mit %s', (_case, details) => {
+    render(view());
+    press(details);
+    pass(3000);
+    expect(onHeld).not.toHaveBeenCalled();
+  });
+
+  it('SAFETY: ein Druck zählt nur, solange der Knopf bedienbar ist', () => {
+    // Einen Finger auf einem gesperrten Knopf meldet der Browser genauso.
+    const rendered = render(view(true));
+    press();
+    pass(500);
+    rendered.rerender(view());
+    pass(3000);
+    pointer('pointerUp', {}, button());
+
+    press();
+    pass(900);
+    rendered.rerender(view(true));
+    pass(3000);
+    // Der Finger liegt noch auf, gedrückt hat aber niemand neu.
+    rendered.rerender(view());
+    pass(3000);
+    expect(onHeld).not.toHaveBeenCalled();
+  });
+
+  it('SAFETY: eine Seite, die gerade hängt, zählt nicht weiter', () => {
+    // Das Loslassen meldet der Browser erst danach, vielleicht nach dem nächsten Takt.
+    render(view());
+    press();
+    pass(500);
+    const now = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(now + 60_000);
+    pass(50);
+    clock.mockRestore();
+    pointer('pointerUp', on, button());
+    pass(3000);
+    expect(onHeld).not.toHaveBeenCalled();
+  });
+
+  it('SAFETY: beginnt von vorn, wenn der Knopf unter dem Finger wegrutscht', () => {
+    render(view());
+    press();
+    pass(500);
+    top = 180;
+    pass(5000);
+    expect(onHeld).not.toHaveBeenCalled();
+  });
+
+  it('zeigt, wie lange noch, und sagt, was zu tun ist', () => {
+    render(view());
+    const fill = () => button().querySelector<HTMLElement>('.hold-button__fill')?.style.width;
+    expect(button()).toHaveAccessibleName('Weiter 1 Sekunde halten');
+    expect(fill()).toBe('0%');
+
+    press();
+    pass(500);
+    expect(fill()).toBe('50%');
+    pointer('pointerUp', {}, button());
+    expect(fill()).toBe('0%');
+  });
+
+  it('lässt nach dem Verschwinden nichts zurück', () => {
+    const rendered = render(view());
+    press();
+    rendered.unmount();
+    pass(3000);
+    expect(onHeld).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

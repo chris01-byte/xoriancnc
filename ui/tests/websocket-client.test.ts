@@ -177,7 +177,12 @@ describe('Alter der Verbindung', () => {
     receiveFor(500);
     receiveFor(500, 2500);
 
-    for (const action of ['jog.start', 'jog.renew', 'program.start', 'event.ack'] as const) {
+    for (const action of [
+      'jog.start',
+      'jog.renew',
+      'program.start',
+      'tool_change.confirm',
+    ] as const) {
       await expect(client.sendCommand(action, {})).rejects.toThrow(ConnectionLostError);
     }
     for (const action of ['program.stop', 'machine.disable', 'jog.stop', 'probe.abort'] as const) {

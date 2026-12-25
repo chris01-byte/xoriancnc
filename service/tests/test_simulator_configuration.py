@@ -92,6 +92,21 @@ def test_generates_byte_identical_configuration_for_the_same_profile(
     assert "setp J0_switch.home-pos -1" in first.hal_path.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("controller", ["sim", "mesa"])
+def test_z_moves_up_before_every_tool_change(
+    repository_root: Path, tmp_path: Path, controller: str
+) -> None:
+    """# SAFETY: Sonst griffe der Bediener zwischen Werkzeug und Werkstück (ADR-0027)."""
+    generated = _generate(repository_root, tmp_path, controller)
+    ini = ConfigParser(strict=False, interpolation=None)
+    ini.read(generated.ini_path, encoding="utf-8")
+
+    assert ini.getint("EMCIO", "TOOL_CHANGE_QUILL_UP") == 1
+    assert "TOOL_CHANGE_POSITION" not in ini["EMCIO"]
+    assert "TOOL_CHANGE_AT_G30" not in ini["EMCIO"]
+    assert "TOOL_CHANGE_WITH_SPINDLE_ON" not in ini["EMCIO"]
+
+
 def test_ini_carries_travel_and_homing_direction_of_every_axis(
     repository_root: Path, tmp_path: Path
 ) -> None:

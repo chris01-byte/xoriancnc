@@ -22,7 +22,15 @@ from core.preview.job import (
     UsedTool,
     WrongLength,
 )
-from core.program_check import Finding, Origin, ProgramCheck, find_problems, seconds_of, tools_of
+from core.program_check import (
+    AbortedChange,
+    Finding,
+    Origin,
+    ProgramCheck,
+    find_problems,
+    seconds_of,
+    tools_of,
+)
 
 INSIDE = (Extent(0.0, 400.0), Extent(10.0, 20.0), Extent(-120.0, 0.0))
 """Verfahrweg im Simulatorprofil: X 0 bis 400, Y 0 bis 300, Z -120 bis 0."""
@@ -46,8 +54,9 @@ def _find(
     unsafe: tuple[int, str] | None = None,
     wcs: str = "g54",
     last_wcs: str | None = None,
+    aborted: AbortedChange | None = None,
 ) -> tuple[Finding, ...]:
-    return find_problems(preview, unsafe, profile.axes, tools or {}, wcs, last_wcs)
+    return find_problems(preview, unsafe, profile.axes, tools or {}, wcs, last_wcs, aborted)
 
 
 # ---- Verfahrweg ----------------------------------------------------------------------------------
@@ -363,6 +372,43 @@ def test_what_no_preview_can_know_must_be_confirmed(
     (finding,) = _find(profile, Summary(INSIDE, **unknown))
 
     assert (finding.code, finding.line, finding.blocks) == (code, 8, False)
+
+
+@pytest.mark.parametrize(
+    ("aborted", "first", "found"),
+    [
+        (None, 5, False),
+        (AbortedChange(7, 5), 5, True),
+        (AbortedChange(0, 5), 5, True),
+        (AbortedChange(7, 5), 7, False),  # Danach fragt LinuxCNC,
+        (AbortedChange(7, 5), None, False),  # und hier fährt gar nichts.
+        (AbortedChange(7, 0), 5, False),
+    ],
+)
+def test_after_an_aborted_change_the_tool_in_the_spindle_must_be_confirmed(
+    profile: MachineProfile, aborted: AbortedChange | None, first: int | None, found: bool
+) -> None:
+    """# SAFETY: Steckt schon T7, führe es mit der Länge von T5, 50 mm zu tief."""
+    tools = (UsedTool(first, 1), UsedTool(5, 9)) if first is not None else ()
+    findings = _find(
+        profile, Summary(INSIDE, tools=tools), {5: TOOLS[5], 7: TOOLS[5]}, aborted=aborted
+    )
+
+    assert [finding.code for finding in findings] == (["tool_change_aborted"] if found else [])
+    if aborted is not None and found:
+        (finding,) = findings
+        assert "noch T5?" in finding.message and f"M61 Q{aborted.wanted}" in finding.message
+        assert ("schon T7" in finding.message) is (aborted.wanted == 7)
+        assert finding.severity == "confirm"
+
+
+def test_without_a_preview_nobody_knows_with_which_tool_a_program_begins(
+    profile: MachineProfile,
+) -> None:
+    error = PreviewError("Probe", reason="preview_limit")
+    findings = _find(profile, error, aborted=AbortedChange(7, 5))
+
+    assert [finding.code for finding in findings] == ["preview_failed", "tool_change_aborted"]
 
 
 @pytest.mark.parametrize(
