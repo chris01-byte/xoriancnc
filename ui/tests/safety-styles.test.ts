@@ -15,6 +15,8 @@ describe('SAFETY: Quelltext', () => {
     for (const [file, text] of Object.entries(sources)) {
       expect(text, file).not.toMatch(/<select|<datalist|type="(date|time|color)"|showModal\(/);
       expect(text, file).not.toMatch(/\b(alert|confirm|prompt)\((?!\))/);
+      // „Passwort speichern?“ legt sich in einer Blase auf „Stopp“, und der erste Druck schließt sie.
+      expect(text, file).not.toMatch(/type="password"|autoComplete="(?!off")/);
     }
   });
 });
@@ -62,6 +64,53 @@ describe('SAFETY: Stilvorlage', () => {
     for (const selector of ['.stop-button', '.hold-button.touch-button', '.jog-key.touch-button']) {
       expect(rule(selector), selector).toContain('touch-action: none;');
     }
+  });
+
+  it('legt jede Taste des Kreuzes dorthin, wohin sie fährt', () => {
+    // Zeile und Spalte. Oben ist plus, für Z wie für Y.
+    const places = {
+      'y-plus': '1 / 2',
+      'x-minus': '2 / 1',
+      'x-plus': '2 / 3',
+      'y-minus': '3 / 2',
+      'z-plus': '1 / 5',
+      'z-minus': '3 / 5',
+    };
+    for (const [name, place] of Object.entries(places)) {
+      expect(rule(`.jog-key[data-place='${name}']`), name).toContain(`grid-area: ${place};`);
+    }
+  });
+
+  it('legt den Hinweis zum Stopp neben die Tasten, die jetzt helfen', () => {
+    // „Maschine ausschalten“ und „Pause“ lagen darunter.
+    expect(rule('.stop-notice')).toContain('margin-right: calc(var(--keys-width) + var(--gap));');
+  });
+
+  it('nimmt während des Schutzes nur im Dialog einen Druck zum Halten an', () => {
+    const open = /body\[data-guarded\]\s+\.frame\s+:is\(([\s\S]*?)\)\s*\{([^}]*)\}/.exec(allStyles);
+    expect(open?.[1]?.split(',').map((name) => name.trim())).toEqual([
+      '.stop-button',
+      '.stop-button *',
+      '.dialog .hold-button',
+      '.dialog .hold-button *',
+    ]);
+    expect(open?.[2]).toContain('pointer-events: auto;');
+  });
+
+  it('lässt einen Regler nur an seinem Griff fassen', () => {
+    expect(rule('.slider input')).toContain('pointer-events: none;');
+    // Senkrecht wischt der Browser. Er nimmt den Finger dem Griff dann weg.
+    expect(rule('.slider__handle')).toContain('touch-action: pan-y;');
+  });
+
+  it('macht die PIN unleserlich, obwohl sie kein Passwortfeld ist', () => {
+    expect(rule('.login__pin')).toContain('-webkit-text-security: disc;');
+  });
+
+  it('macht einen gedrückten Knopf zum Anhalten nie grau', () => {
+    // Grau heißt „gesperrt“. Wer „Stopp“ hielt, glaubte, es ginge nicht.
+    const pressed = '.touch-button--danger:active:not(:disabled)';
+    expect(rule(pressed)).toContain('background: var(--color-danger-edge);');
   });
 
   it('lässt niemanden mit zwei Fingern vergrößern oder durch Herunterziehen neu laden', () => {

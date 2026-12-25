@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 
 import { de } from '../i18n/de';
 import { areSeveralPressing } from '../state/press-guard';
@@ -14,8 +14,10 @@ const primaryButton = 1;
 
 interface HoldButtonProps {
   children: ReactNode;
+  className?: string;
   disabled?: boolean;
   onHeld: () => void;
+  style?: CSSProperties;
 }
 
 /**
@@ -24,7 +26,13 @@ interface HoldButtonProps {
  * SAFETY: For what sets spindle and axes going while a hand may still be in the machine. A sleeve, a
  * double click or a key do not trigger it, and whoever slips off begins anew.
  */
-export function HoldButton({ children, disabled = false, onHeld }: HoldButtonProps) {
+export function HoldButton({
+  children,
+  className,
+  disabled = false,
+  onHeld,
+  style,
+}: HoldButtonProps) {
   const [heldMs, setHeldMs] = useState(0);
   /** Was unter der Beschriftung steht. Sonst weiß niemand, warum ein Druck nichts bewirkt. */
   const [hint, setHint] = useState<keyof typeof de.hold>('long');
@@ -51,13 +59,14 @@ export function HoldButton({ children, disabled = false, onHeld }: HoldButtonPro
 
   return (
     <TouchButton
-      className="hold-button"
+      className={['hold-button', className].filter(Boolean).join(' ')}
       data-held={heldMs > 0 || undefined}
       disabled={disabled}
       // Langes Halten mit Finger oder Stift meldet der Browser auch als Wunsch nach einem Menü.
       onContextMenu={(event) => event.preventDefault()}
       onPointerDown={press}
-      tone="primary"
+      style={style}
+      tone={className === undefined ? 'primary' : 'default'}
     >
       <span
         aria-hidden="true"

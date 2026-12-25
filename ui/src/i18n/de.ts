@@ -32,6 +32,10 @@ export const de = {
     connecting: { title: 'Verbindet', detail: 'Es kommen noch keine Werte' },
     lost: { title: 'Keine Verbindung', detail: 'Sicher anhalten: Not-Aus' },
     unreadable: { title: 'Nicht lesbar', detail: 'Ob sich etwas bewegt, ist unbekannt' },
+    unknown_reference: {
+      title: 'Nicht lesbar',
+      detail: 'Ob alle Achsen referenziert sind, ist unbekannt',
+    },
     failed: { title: 'Störung', detail: 'Die Steuerung ist ausgefallen' },
     estop: { title: 'Not-Aus', detail: 'Entriegeln, dann einschalten' },
     starting: { title: 'Steuerung startet', detail: 'Das dauert wenige Sekunden' },
@@ -45,11 +49,20 @@ export const de = {
     not_homed: { title: 'Nicht referenziert', detail: 'Referenzfahrt fehlt: {axes}' },
     idle: { title: 'Bereit', detail: 'Achsen stehen' },
   },
-  /** Zweite Zeile dazu, wenn bekannt ist, ob die Spindel eingeschaltet ist. */
-  spindleToo: {
-    program: { on: 'Achsen fahren, Spindel dreht', off: 'Achsen fahren, Spindel aus' },
-    program_paused: { on: 'Achsen stehen, Spindel dreht', off: 'Achsen stehen, Spindel aus' },
-    idle: { on: 'Achsen stehen, Spindel dreht', off: 'Achsen stehen, Spindel aus' },
+  /** Zweite Zeile dazu: erst die Achsen, dann die Spindel. */
+  axesToo: {
+    program: 'Achsen fahren, {spindle}',
+    program_paused: 'Achsen stehen, {spindle}',
+    idle: 'Achsen stehen, {spindle}',
+  },
+  spindleState: {
+    on: 'Spindel dreht',
+    slowing: 'Spindel läuft noch aus',
+    atRest: 'Spindel steht',
+    /** Ausgeschaltet, aber niemand misst, ob sie steht. */
+    unmeasured: 'Spindel aus oder im Auslauf',
+    /** Statt allem anderen, wenn die Maschine aus ist oder die Referenz fehlt. */
+    stillTurning: 'Vorsicht, die Spindel dreht noch',
   },
   stop: {
     label: 'Stopp',
@@ -73,7 +86,7 @@ export const de = {
     hint: 'Was die Maschine gerade tut, ist hier nicht zu sehen. Sie kann sich weiter bewegen. Sicher anhalten lässt sie sich nur mit Not-Aus.',
     retrying: 'Die Verbindung wird ständig neu versucht. Danach geht es hier weiter.',
   },
-  pressHint: 'Hier lag eben noch etwas anderes. Kurz nicht drücken, dann geht es weiter.',
+  pressHint: 'Kurz nichts drücken, dann geht es weiter.',
   stopNotice: {
     undelivered: {
       'program.stop': 'Stopp nicht zugestellt',
@@ -94,6 +107,7 @@ export const de = {
   },
   unreadable: {
     title: 'Nicht lesbar: {fields}',
+    many: '{count} Angaben nicht lesbar, siehe Diagnose',
     everything: 'Der Status der Maschine ist nicht lesbar.',
     hint: 'Alle anderen Angaben stimmen. Die Ursache steht im Protokoll.',
     blind: 'Ob sich etwas bewegt, ist damit unbekannt. Es gehen nur noch Stopp und Ausschalten.',
@@ -160,6 +174,8 @@ export const de = {
     title: 'Werkzeug, Vorschub, Spindel',
     tool: 'Werkzeug',
     noTool: 'kein Werkzeug',
+    maybeTool: 'vielleicht T{tool}',
+    maybeEmpty: 'vielleicht leer',
     length: 'Länge {length}',
     noLength: 'ohne Längenkorrektur',
     feed: 'Vorschub',
@@ -225,9 +241,27 @@ export const de = {
     title: 'Referenzfahrt',
     which: 'Achsen',
     all: 'Alle Achsen',
-    vertical: { plus: '{axis} nach oben', minus: '{axis} nach unten' },
-    flat: { plus: '{axis} nach plus', minus: '{axis} nach minus' },
+    straight: {
+      vertical: { plus: '{axis} nach oben', minus: '{axis} nach unten' },
+      flat: { plus: '{axis} nach plus', minus: '{axis} nach minus' },
+    },
+    /** Steht sie schon auf ihrem Schalter, fährt sie zuerst von ihm weg. */
+    awayFirst: {
+      vertical: {
+        plus: '{axis} zuerst nach unten, dann nach oben',
+        minus: '{axis} zuerst nach oben, dann nach unten',
+      },
+      flat: {
+        plus: '{axis} zuerst nach minus, dann nach plus',
+        minus: '{axis} zuerst nach plus, dann nach minus',
+      },
+    },
     unknown: 'Reihenfolge und Richtung sind gerade nicht zu lesen.',
+    switchesUnknown: 'Die Referenzschalter sind gerade nicht zu lesen.',
+    onSwitch: 'Referenzschalter schon ausgelöst',
+    onSwitchHint:
+      'Klemmt der Schalter oder ist er falsch angeschlossen, fährt die Achse bis an ihren Anschlag. Bitte an der Maschine nachsehen.',
+    onSwitchChecked: '{axis} steht wirklich auf dem Schalter',
     warning:
       'Die Achsen fahren gleich von selbst, vielleicht über den ganzen Verfahrweg. Es darf nichts im Weg sein, auch keine Hand.',
     start: 'Referenzfahrt starten',
@@ -472,6 +506,12 @@ export const de = {
     touchOffTitle: 'Werkzeuglänge übernehmen',
     touchOffText: 'Soll die aktuelle Z-Position von {z} mm als Werkzeuglänge übernommen werden?',
     touchOffConfirm: 'Länge übernehmen',
+    touchOffLocked: 'Z-Position gerade nicht als Länge zu übernehmen: {reason}',
+    touchOffUnknown: 'Sie ist nicht zu lesen.',
+    touchOffCorrected:
+      'Es gilt schon eine Längenkorrektur (G43). Erst mit G49 abschalten, sonst wird die Länge falsch.',
+    numberTaken: 'T{tool} gibt es schon.',
+    pocketTaken: 'In Tasche {pocket} steckt schon T{tool}.',
     measureLength: 'Länge messen',
     measureLengthUnavailable:
       'Die geführte Längenvermessung ist in dieser Version gesperrt: Sie misst an der falschen Stelle und liefert falsche Längen. Länge bitte von Hand eintragen.',
@@ -653,17 +693,23 @@ export function interpolate(template: string, values: Record<string, string | nu
   });
 }
 
+const causesFromService = new Set<string>([
+  'confirmation_required',
+  'invalid_params',
+  'not_executed',
+  'not_found',
+]);
+
 export function commandReasonText(reason: string): string {
   return de.commandReasons[reason as keyof typeof de.commandReasons] ?? de.commandReasons.unknown;
 }
 
 /**
- * Warum LinuxCNC etwas nicht ausgeführt hat und welches Programm fehlt, weiß nur der Service. Alles
- * andere steht hier.
+ * Warum LinuxCNC etwas nicht ausgeführt hat, welches Programm fehlt und was an den Angaben nicht
+ * stimmt, weiß nur der Service. Alles andere steht hier.
  */
 export function rejectionText({ reason, message }: RejectedCommandResponse): string {
-  const namesTheCause = reason === 'not_executed' || reason === 'not_found';
-  return namesTheCause && message ? message : commandReasonText(reason);
+  return causesFromService.has(reason) && message ? message : commandReasonText(reason);
 }
 
 /** Überschrift einer Meldung: ihr eigener Name oder, wie schwer sie wiegt. */

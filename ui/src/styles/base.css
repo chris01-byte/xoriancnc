@@ -147,6 +147,11 @@ abbr {
   color: var(--color-state-text);
 }
 
+/* Gedrückt wird sie dunkler, aber nie grau: Das hieße „gesperrt“. */
+.touch-button--danger:active:not(:disabled) {
+  background: var(--color-danger-edge);
+}
+
 input,
 select,
 textarea {
@@ -160,6 +165,12 @@ input:not([type='checkbox'], [type='range']),
 select {
   min-height: var(--touch);
   padding: 4px 10px;
+}
+
+summary {
+  align-content: center;
+  min-height: var(--touch);
+  cursor: pointer;
 }
 
 input[type='checkbox'] {

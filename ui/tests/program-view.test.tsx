@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -127,6 +127,48 @@ describe('ProgramView', () => {
     fireEvent.click(screen.getByRole('button', { name: de.program.discard }));
     expect(screen.getByRole('button', { name: de.program.edit })).toBeInTheDocument();
     expect(api.upload).not.toHaveBeenCalled();
+  });
+
+  it('SAFETY: nennt nur den Text geprüft, der auch geprüft wurde', async () => {
+    // „Keine Interpreterfehler gefunden“ stand noch da, als die Zeile längst geändert war.
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    press(de.program.check);
+    expect(await screen.findByText(de.program.checkValid)).toBeInTheDocument();
+    const code = screen.getByRole('textbox', { name: de.program.code });
+    fireEvent.change(code, { target: { value: 'G21\nG999\nM2' } });
+    expect(screen.queryByText(de.program.checkValid)).not.toBeInTheDocument();
+
+    // Auch wenn die Antwort erst kommt, während schon wieder jemand tippt.
+    let answer: () => void = () => undefined;
+    api.checkDraft.mockReturnValueOnce(new Promise<void>((done) => (answer = done)));
+    press(de.program.check);
+    fireEvent.change(code, { target: { value: 'G21\nG998\nM2' } });
+    await act(async () => answer());
+    expect(screen.queryByText(de.program.checkValid)).not.toBeInTheDocument();
+  });
+
+  it('verliert nichts, was jemand während des Speicherns tippt', async () => {
+    let answer: () => void = () => undefined;
+    api.upload.mockImplementationOnce((name, text) => {
+      stored.set(name, text);
+      const saved = { name, size_bytes: 1, modified_at: '2026-07-11T00:00:00Z' };
+      return new Promise((done) => (answer = () => done(saved)));
+    });
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    press(de.program.save);
+    await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    const code = () => screen.getByRole('textbox', { name: de.program.code });
+    fireEvent.change(code(), { target: { value: 'G21\nG0 X1\nM2' } });
+    await act(async () => answer());
+    expect(code()).toHaveValue('G21\nG0 X1\nM2');
+
+    // Weiter gespeichert wird von dem aus, was jetzt in der Datei steht: keine fremde Änderung.
+    press(de.program.save);
+    await waitFor(() => expect(stored.get('part.ngc')).toBe('G21\nG0 X1\nM2'));
+    expect(screen.queryByText(de.program.overwriteTitle)).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: de.program.edit })).toBeInTheDocument();
   });
 
   it('verwirft Änderungen erst nach einer Rückfrage', async () => {

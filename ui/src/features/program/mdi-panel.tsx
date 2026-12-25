@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 
 import type { StatusData } from '../../api/protocol';
 import { Pane } from '../../components/pane';
@@ -17,14 +17,23 @@ interface MdiPanelProps {
 export function MdiPanel({ canExecute, gcodes, sendCommand }: MdiPanelProps) {
   const mdi = useMdiHistory();
   const line = mdi.value.trim();
+  /**
+   * Ob eine Zeile unterwegs ist.
+   *
+   * SAFETY: The second press on a slow line meant the first one. It ran „G91 G0 X10“ twice.
+   */
+  const [isUnderway, setUnderway] = useState(false);
+  const canSend = canExecute && !isUnderway && line.length > 0;
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (line.length === 0) return;
+    if (!canSend) return;
+    setUnderway(true);
     void sendCommand('mdi.execute', { line })
       .then((response) => {
         if (response.status === 'accepted') mdi.record(line);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setUnderway(false));
   };
   return (
     <Pane className="mdi" title={de.program.mdi}>
@@ -40,7 +49,7 @@ export function MdiPanel({ canExecute, gcodes, sendCommand }: MdiPanelProps) {
           spellCheck={false}
           value={mdi.value}
         />
-        <TouchButton disabled={!canExecute || line.length === 0} tone="primary" type="submit">
+        <TouchButton disabled={!canSend} tone="primary" type="submit">
           {de.program.mdiExecute}
         </TouchButton>
       </form>

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { de } from '../i18n/de';
 import { FrameContext } from '../state/frame';
+import { HoldButton } from './hold-button';
 import { StopButton } from './stop-button';
 import { Shape, type ShapeName } from './symbols';
 import { TouchButton } from './touch-button';
@@ -33,6 +34,8 @@ export function Softkeys({ children }: { children: ReactNode }) {
 interface SoftkeyProps extends Omit<ComponentProps<typeof TouchButton>, 'slot'> {
   /** Kleiner darunter, etwa warum es sie gerade nicht gibt. */
   detail?: string;
+  /** Statt `onPress` für alles, was erst wirken soll, wenn es jemand eine Sekunde lang hält. */
+  onHeld?: () => void;
   onPress?: () => void;
   /** Statt `onPress` für alles, was anhält. Das wirkt schon beim Drücken. */
   onStop?: () => void;
@@ -46,6 +49,7 @@ export function Softkey({
   children,
   className,
   detail,
+  onHeld,
   onPress,
   onStop,
   shape,
@@ -57,6 +61,14 @@ export function Softkey({
     className: ['softkey', className].filter(Boolean).join(' '),
     style: { gridRow: slot },
   };
+  if (onHeld !== undefined) {
+    const { className: all, disabled, style } = shared;
+    return (
+      <HoldButton className={all} disabled={disabled} onHeld={onHeld} style={style}>
+        {children}
+      </HoldButton>
+    );
+  }
   const content = (
     <>
       <span>

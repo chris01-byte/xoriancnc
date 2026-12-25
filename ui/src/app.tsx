@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { createLogApi } from './api/log-api';
 import { createProfileApi } from './api/profile-api';
@@ -20,7 +20,6 @@ import { Stop } from './components/stop';
 import { StopNoticeBar } from './components/stop-notice';
 import { TechnologyPanel } from './components/technology-panel';
 import { ToolChangeDialog } from './components/tool-change-dialog';
-import { UnreadableNotice } from './components/unreadable-notice';
 import { type CommandSender } from './features/setup/use-continuous-jog';
 import { useJogChoice } from './features/setup/use-jog-choice';
 import { de } from './i18n/de';
@@ -88,7 +87,11 @@ export function App() {
   }, [client]);
   useEffect(() => {
     window.addEventListener('wheel', keepSize, { passive: false });
-    return () => window.removeEventListener('wheel', keepSize);
+    window.addEventListener('keydown', ignoreHeldEnter, true);
+    return () => {
+      window.removeEventListener('wheel', keepSize);
+      window.removeEventListener('keydown', ignoreHeldEnter, true);
+    };
   }, []);
 
   const sendCommand = useCallback<CommandSender>(
@@ -141,7 +144,9 @@ export function App() {
         className="frame"
         data-freshness={state.freshness}
         data-observer={isObserver || undefined}
-        onContextMenu={suppressMenu}
+        // SAFETY: While the menu of the browser is open, the next press only closes it, even one on
+        // „Stopp“. That holds for text fields as well, copying works with the keyboard.
+        onContextMenu={(event) => event.preventDefault()}
       >
         <header className="frame__header">
           <StateField view={describeMachine(state)} />
@@ -176,7 +181,6 @@ export function App() {
           </aside>
           <div className="frame__main">
             <ControlBanner readOnly={isObserver} sendCommand={sendCommand} status={visible} />
-            <UnreadableNotice status={visible} />
             {isObserver || activeView === 'execute' ? (
               <ExecuteView
                 api={programApi}
@@ -314,11 +318,12 @@ function keepSize(event: WheelEvent): void {
 }
 
 /**
- * SAFETY: While the menu of the browser is open, the next press only closes it, even on „Stopp“.
- * There is nothing in it for the machine, except in text fields.
+ * Eine gehaltene Eingabetaste wirkt einmal, außer beim Schreiben eines Programms.
+ *
+ * SAFETY: The browser repeats it thirty times a second. „G91 G0 X10“ ran again and again while the
+ * answer to the first line was still on its way.
  */
-function suppressMenu(event: MouseEvent<HTMLElement>): void {
-  if (!(event.target instanceof Element && event.target.closest('input, textarea') !== null)) {
-    event.preventDefault();
-  }
+function ignoreHeldEnter(event: KeyboardEvent): void {
+  const isWriting = event.target instanceof HTMLTextAreaElement;
+  if (event.key === 'Enter' && event.repeat && !isWriting) event.preventDefault();
 }

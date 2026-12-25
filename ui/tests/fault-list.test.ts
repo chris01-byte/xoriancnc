@@ -32,4 +32,10 @@ describe('Fehlerliste', () => {
     );
     expect(missing).toEqual([]);
   });
+
+  it('baut keinen Fehler zweimal unter verschiedenen Namen ein', () => {
+    const places = faults.map(({ after, before, file }) => JSON.stringify([file, before, after]));
+    const twice = faults.filter((_, index) => places.indexOf(places[index]!) !== index);
+    expect(twice.map(({ name }) => name)).toEqual([]);
+  });
 });

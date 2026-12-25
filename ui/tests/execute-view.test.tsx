@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProgramApiError } from '../src/api/program-api';
@@ -14,6 +14,7 @@ import {
   fakeProgramApi,
   withProgram,
 } from './fixtures';
+import { pointer } from './pointer';
 
 vi.mock('../src/viz/preview-canvas', () => ({
   PreviewCanvas: ({ pathIndex }: { pathIndex: number | null }) => (
@@ -56,6 +57,8 @@ function view(status: StatusData | null, options: ViewOptions = {}) {
   );
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
+/** Darunter steht, wie lange sie zu halten ist. */
+const resumeKey = new RegExp(`^${de.execute.resume}`);
 const activeBlock = () => document.querySelector('.blocks [aria-current]')?.textContent ?? null;
 
 describe('ExecuteView: Vorschau', () => {
@@ -196,7 +199,7 @@ describe('ExecuteView: Bedienung', () => {
     expect(sendCommand.mock.calls).toEqual([['program.pause', {}]]);
   });
 
-  it('schaltet Einzelsatz um und setzt fort', () => {
+  it('schaltet Einzelsatz um', () => {
     const singleBlock = () => button(new RegExp(de.execute.singleBlock));
     const rendered = render(view(withProgram({ single_block: false })));
     expect(singleBlock()).toHaveAttribute('aria-pressed', 'false');
@@ -204,19 +207,36 @@ describe('ExecuteView: Bedienung', () => {
     rendered.rerender(view(withProgram({ single_block: true })));
     expect(singleBlock()).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(singleBlock());
-    fireEvent.click(button(de.execute.resume));
     expect(sendCommand.mock.calls).toEqual([
       ['program.set_single_block', { enabled: true }],
       ['program.set_single_block', { enabled: false }],
-      ['program.resume', {}],
     ]);
+  });
+
+  it('SAFETY: setzt erst fort, wenn jemand die Taste eine Sekunde lang hält', () => {
+    // Ein Antippen genügte, und Achsen und Spindel liefen ohne Rückfrage weiter.
+    vi.useFakeTimers();
+    render(view(withProgram()));
+    const resume = button(resumeKey);
+    expect(resume).toHaveTextContent(de.hold.long);
+    fireEvent.click(resume);
+    pointer('pointerDown', { buttons: 1 }, resume);
+    act(() => vi.advanceTimersByTime(900));
+    pointer('pointerUp', {}, resume);
+    expect(sendCommand).not.toHaveBeenCalled();
+
+    pointer('pointerDown', { buttons: 1 }, resume);
+    act(() => vi.advanceTimersByTime(1100));
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('program.resume', {});
+    pointer('pointerUp', {}, resume);
+    vi.useRealTimers();
   });
 
   it('lässt sich nur fortsetzen, wenn die Regeln es erlauben', () => {
     const rendered = render(view(withProgram()));
-    expect(button(de.execute.resume)).toBeEnabled();
+    expect(button(resumeKey)).toBeEnabled();
     rendered.rerender(view(withProgram(), { resume: false }));
-    expect(button(de.execute.resume)).toBeDisabled();
+    expect(button(resumeKey)).toBeDisabled();
   });
 
   it('SAFETY: sagt nicht „kein Einzelsatz“, wenn es das nicht weiß', () => {
@@ -245,5 +265,5 @@ describe('ExecuteView: Bedienung', () => {
 });
 
 function tool(number: number): StatusData['tool'] {
-  return { number, length_offset_active: true, length_offset_mm: 50 };
+  return { number, length_offset_active: true, length_offset_mm: 50, doubtful_number: null };
 }

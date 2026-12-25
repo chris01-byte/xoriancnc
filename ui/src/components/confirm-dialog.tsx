@@ -6,6 +6,8 @@ import { Dialog } from './dialog';
 import { TouchButton } from './touch-button';
 
 interface ConfirmDialogProps {
+  /** Ob sich gerade überhaupt etwas bestätigen lässt. */
+  canConfirm?: boolean;
   children?: ReactNode;
   confirmLabel: string;
   /** Ändert es sich, muss man es erst wieder lesen können. Vorgabe ist der Text. */
@@ -18,6 +20,7 @@ interface ConfirmDialogProps {
 
 /** Rückfrage mit zwei Knöpfen. Bestätigen lässt sie sich erst, wenn sie zu lesen war. */
 export function ConfirmDialog({
+  canConfirm = true,
   children,
   confirmLabel,
   content,
@@ -34,7 +37,7 @@ export function ConfirmDialog({
       {children}
       <div className="dialog__actions">
         <TouchButton onClick={onCancel}>{de.common.cancel}</TouchButton>
-        <TouchButton disabled={!isSettled} onClick={onConfirm} tone="primary">
+        <TouchButton disabled={!canConfirm || !isSettled} onClick={onConfirm} tone="primary">
           {confirmLabel}
         </TouchButton>
       </div>

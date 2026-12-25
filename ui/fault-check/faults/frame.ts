@@ -11,7 +11,6 @@ export const frameFaults: readonly FaultyFile[] = [
         '                messages={state.messages}\n                status={visible}\n',
         '                messages={state.messages}\n                status={state.status}\n',
       ],
-      ['Hinweis „nicht lesbar“ fehlt', '        <UnreadableNotice status={visible} />\n', ''],
       [
         'Spreizen auf dem Touchpad vergrößert',
         '  if (event.ctrlKey) event.preventDefault();\n',
@@ -29,13 +28,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Menü des Browsers verschluckt den nächsten Druck',
-        '      onContextMenu={suppressMenu}\n',
-        '',
-      ],
-      [
-        'Auch in Textfeldern kein Menü mehr',
-        "event.target.closest('input, textarea') !== null",
-        'false',
+        '(event) => event.preventDefault()}',
+        '() => undefined}',
       ],
       [
         'Werkzeugdialog ohne bereite Steuerung',
@@ -44,11 +38,6 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Anmeldung bleibt fest, auch wenn der Stopp verfallen ist',
-        'isStopWaiting={state.stopNotice?.retrying === true}',
-        'isStopWaiting={state.stopNotice !== null}',
-      ],
-      [
-        'Anmeldung ohne Wahl, obwohl der Stopp längst verfallen ist',
         'isStopWaiting={state.stopNotice?.retrying === true}',
         'isStopWaiting={state.stopNotice !== null}',
       ],
@@ -152,6 +141,16 @@ export const frameFaults: readonly FaultyFile[] = [
         '{state.stopNotice === null ? null : (',
         '{state.stopNotice !== undefined ? null : (',
       ],
+      [
+        'Eine gehaltene Eingabetaste wirkt immer wieder',
+        "event.key === 'Enter' && event.repeat && !isWriting",
+        "event.key === 'none'",
+      ],
+      [
+        'Eine gehaltene Eingabetaste macht im Programmtext keine neuen Zeilen',
+        ' && event.repeat && !isWriting',
+        ' && event.repeat',
+      ],
     ],
   },
   {
@@ -160,13 +159,13 @@ export const frameFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Unlesbare Tätigkeit heißt „Bereit“',
-        "if (activity === undefined) return 'unreadable';",
-        "if (activity === undefined) return 'idle';",
+        "  if (activity === undefined || link === undefined) return 'unreadable';\n",
+        "  if (activity === undefined) return 'idle';\n",
       ],
       [
         '„Bereit“ trotz fehlender Referenz',
-        "return activity === 'idle' && !isHomed ? 'not_homed' : activity;",
-        'return activity;',
+        "return axes.every((axis) => homed[axis]) ? 'idle' : 'not_homed';",
+        "return 'idle';",
       ],
       [
         '„Bereit“, sobald eine Achse referenziert ist',
@@ -175,8 +174,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Zustandsfeld: unlesbare Referenz gilt als referenziert',
-        'homed !== undefined && axes.every',
-        'homed === undefined || axes.every',
+        "if (homed === undefined) return 'unknown_reference';",
+        "if (homed === undefined) return 'idle';",
       ],
       [
         'Ohne Verbindung steht der letzte Zustand da',
@@ -204,11 +203,66 @@ export const frameFaults: readonly FaultyFile[] = [
         'axes.filter((axis) => status?.homed?.[axis] !== true)',
         '[...axes]',
       ],
-      ['Eine laufende Spindel heißt „aus“', "[direction === 'stopped' ? 'off' : 'on']", "['off']"],
+      [
+        'Eine laufende Spindel heißt „steht“',
+        "const isOn = spindle.direction !== 'stopped';",
+        'const isOn = false;',
+      ],
       [
         'Warum die Steuerung fehlt, steht nicht da',
         '      return status?.link?.linuxcnc_failure?.cause ?? null;\n',
         '      return null;\n',
+      ],
+      [
+        'Ohne Angabe zur Verbindung heißt es „Bereit“',
+        'activity === undefined || link === undefined',
+        'activity === undefined',
+      ],
+      [
+        'Zustandsfeld: unlesbare Referenz heißt „fehlt“',
+        "if (homed === undefined) return 'unknown_reference';",
+        "if (homed === undefined) return 'not_homed';",
+      ],
+      ['Eine auslaufende Spindel heißt „steht“', '            : slowing;', '            : atRest;'],
+      [
+        'Eine ungemessene Spindel heißt „steht“',
+        '          ? unmeasured\n',
+        '          ? atRest\n',
+      ],
+      [
+        'Nach dem Ausschalten sagt niemand, dass die Spindel noch ausläuft',
+        'return isTurning(status) ? de.spindleState.stillTurning : null;',
+        'return null;',
+      ],
+      [
+        'Ohne Referenz sagt niemand, dass die Spindel noch ausläuft',
+        '      if (isTurning(status)) return de.spindleState.stillTurning;\n',
+        '',
+      ],
+      [
+        'Was nicht zu lesen ist, steht nicht im Zustandsfeld',
+        'kind in needsNoValues ? null : missingText(status)',
+        'null as string | null',
+      ],
+      [
+        'Fehlt ein Wert, sieht ein laufendes Programm aus wie eine Warnung',
+        "missing !== null && tones[kind] === 'neutral'",
+        'missing !== null',
+      ],
+      [
+        'Fehlt ein Wert, sieht das Zustandsfeld aus wie immer',
+        "missing !== null && tones[kind] === 'neutral' ? 'caution' : tones[kind]",
+        'tones[kind]',
+      ],
+      [
+        'Zustandsfeld zählt alles auf, bis es nicht mehr passt',
+        'missing.length > mostNames',
+        'missing.length > 99',
+      ],
+      [
+        'Eine ungemessene Spindel gilt nach dem Ausschalten als drehend',
+        'status?.spindle?.at_rest === false',
+        'status?.spindle?.at_rest !== true',
       ],
     ],
   },
@@ -236,6 +290,12 @@ export const frameFaults: readonly FaultyFile[] = [
         '      sessionStorage.setItem(readKey, eventId);\n',
         '',
       ],
+      [
+        'Ein bloßer Hinweis verdrängt eine Ablehnung',
+        "event.severity !== 'info'",
+        'event.severity !== null',
+      ],
+      ['Eine alte Störung verdrängt eine neue Ablehnung', 'unread.slice(0, since)', 'unread'],
     ],
   },
   {
@@ -249,8 +309,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein abgelehntes Kommando steht nirgends',
-        '        {commandError !== null ? (\n',
-        '        {commandError === undefined ? (\n',
+        'commandError !== null && !isOutrun(commandError, messages, unread) ? commandError : null',
+        'null as Rejection | null',
       ],
       [
         'Niemand liest einen Fehler vor',
@@ -262,6 +322,12 @@ export const frameFaults: readonly FaultyFile[] = [
         '        {unread.length === 0\n',
         '        {unread.length >= 0\n',
       ],
+      [
+        'Eine alte Ablehnung verdeckt neue Störungen',
+        ' && !isOutrun(commandError, messages, unread)',
+        '',
+      ],
+      ['Eine Ablehnung nennt keine Zeit', '          at: rejection.at,\n', "          at: '',\n"],
     ],
   },
   {
@@ -341,12 +407,12 @@ export const frameFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Eine unlesbare Position heißt 0',
-        'position === null ? de.common.unknown : position[axis].toFixed(3)',
-        '(position?.[axis] ?? 0).toFixed(3)',
+        'position === null ? de.common.unknown : formatPosition(position[axis])',
+        'formatPosition(position?.[axis] ?? 0)',
       ],
       [
         'Der Restweg fehlt',
-        '            {de.dro.dtg} {formatPosition(rest, axis)}\n',
+        '            {de.dro.dtg} {textOf(rest, axis)}\n',
         '            {de.dro.dtg}\n',
       ],
       [
@@ -366,16 +432,6 @@ export const frameFaults: readonly FaultyFile[] = [
     tests: ['frame'],
     faults: [
       [
-        'Ein Regler ohne bekannte Stellung lässt sich bewegen',
-        'disabled={isDisabled || value === null}',
-        'disabled={isDisabled}',
-      ],
-      [
-        'Regler lassen sich bewegen, obwohl es gesperrt ist',
-        'disabled={isDisabled || value === null}',
-        'disabled={value === null}',
-      ],
-      [
         'Ein gezogener Regler überflutet LinuxCNC',
         '      if (underway.current.has(target)) {\n',
         "      if (underway.current.has('rapid') && target === 'feed') {\n",
@@ -388,8 +444,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ['Eilgang lässt sich auf 200 % stellen', "target === 'rapid' ? 100 : 200", '200'],
       [
         'Eine alte Drehzahl sieht frisch aus',
-        '      {stale ? <mark>{de.technology.stale}</mark> : null}\n',
-        '',
+        '{stale ? <mark>{de.technology.stale}</mark> : null}',
+        '{void stale}',
       ],
       [
         'Niemand sagt, dass keine Längenkorrektur gilt',
@@ -403,8 +459,23 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Beobachter bekommen Regler',
-        '      {readOnly ? null : (\n        <input',
-        '      {readOnly === undefined ? null : (\n        <input',
+        '{readOnly ? null : (\n        <OverrideSlider',
+        '{readOnly === undefined ? null : (\n        <OverrideSlider',
+      ],
+      [
+        'Regler lassen sich bewegen, obwohl es gesperrt ist',
+        'disabled={isDisabled}',
+        'disabled={false}',
+      ],
+      [
+        'Nach einem abgebrochenen Wechsel steht kein Zweifel am Werkzeug',
+        '{doubtful_number === null ? null : (',
+        '{doubtful_number !== undefined ? null : (',
+      ],
+      [
+        'Nach einem abgebrochenen Wechsel heißt eine leere Spindel „T0“',
+        '{doubtful_number === 0\n',
+        '{doubtful_number === -1\n',
       ],
     ],
   },
@@ -467,6 +538,11 @@ export const frameFaults: readonly FaultyFile[] = [
       ['Mit zwei Fingern lässt sich die Seite vergrößern', '  touch-action: pan-x pan-y;\n', ''],
       ['Herunterziehen lädt die Seite neu', '  overscroll-behavior: none;\n', ''],
       ['Die Seite selbst rollt', 'body {\n  overflow: hidden;\n', 'body {\n'],
+      [
+        'Ein gehaltenes „Stopp“ sieht gesperrt aus',
+        '.touch-button--danger:active:not(:disabled) {\n  background: var(--color-danger-edge);',
+        '.touch-button--danger:active:not(:disabled) {\n  background: var(--color-line);',
+      ],
     ],
   },
   {
@@ -480,8 +556,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Nach „Stopp“ ist auch „Stopp“ gesperrt',
-        'body[data-guarded] .frame :is(.stop-button, .stop-button *, .hold-button, .hold-button *) {\n  pointer-events: auto;\n}',
-        '',
+        '  :is(.stop-button, .stop-button *, .dialog .hold-button, .dialog .hold-button *) {',
+        '  :is(.dialog .hold-button, .dialog .hold-button *) {',
       ],
       [
         'Im Schutz gehen Drücke durch einen Dialog hindurch',
@@ -511,6 +587,16 @@ export const frameFaults: readonly FaultyFile[] = [
         '  opacity: 0;\n  pointer-events: none;\n',
         '  opacity: 0;\n',
       ],
+      [
+        '„Fortsetzen“ lässt sich auch während des Schutzes halten',
+        '.dialog .hold-button, .dialog .hold-button *)',
+        '.hold-button, .hold-button *)',
+      ],
+      [
+        'Der Hinweis zum Stopp liegt auf „Maschine ausschalten“',
+        '  margin-right: calc(var(--keys-width) + var(--gap));\n',
+        '',
+      ],
     ],
   },
   {
@@ -530,6 +616,7 @@ export const frameFaults: readonly FaultyFile[] = [
         '.tool-change__confirm {\n  position: sticky;\n  bottom: 0;\n',
         '.tool-change__confirm {\n',
       ],
+      ['Die PIN steht lesbar da', '  -webkit-text-security: disc;\n', ''],
     ],
   },
   {
@@ -546,17 +633,47 @@ export const frameFaults: readonly FaultyFile[] = [
         '  font-weight: 700;\n  touch-action: none;\n',
         '  font-weight: 700;\n',
       ],
+      [
+        'Der ganze Regler nimmt den Finger an, nicht nur sein Griff',
+        '  opacity: 0;\n  pointer-events: none;\n}\n\n.slider:has',
+        '  opacity: 0;\n}\n\n.slider:has',
+      ],
+      [
+        'Der Griff eines Reglers schluckt das Wischen',
+        '  touch-action: pan-y;\n',
+        '  touch-action: none;\n',
+      ],
     ],
   },
   {
     file: 'i18n/de.ts',
-    tests: ['messages', 'hold-button'],
+    tests: ['messages', 'hold-button', 'setup-view', 'diagnostics-view'],
     faults: [
       ['Texte: ein Ablehnungsgrund ohne Text', '    wrong_tool:', '    wrong_tol:'],
       [
         'Halten: sagt nicht, wie lange loszulassen ist',
         "'1 Sekunde loslassen, dann neu halten'",
         "'Kurz loslassen, dann neu halten'",
+      ],
+      [
+        'Auf der Taste, die nach plus fährt, steht „X−“',
+        "jogShort: { plus: '{axis}+', minus: '{axis}−' },",
+        "jogShort: { plus: '{axis}−', minus: '{axis}+' },",
+      ],
+      [
+        'Ein ausgelöster Schalter heißt „frei“',
+        "free: 'frei',\n    triggered: 'ausgelöst',",
+        "free: 'ausgelöst',\n    triggered: 'frei',",
+      ],
+      [
+        'Was an den Angaben nicht stimmt, sagt niemand',
+        "  'invalid_params',\n  'not_executed',",
+        "  'not_executed',",
+      ],
+      [
+        'Warum ein Start eine Bestätigung braucht, sagt niemand',
+        "  'confirmation_required',\n  'invalid_params',",
+        "  'invalid_params',",
       ],
     ],
   },
@@ -568,6 +685,11 @@ export const frameFaults: readonly FaultyFile[] = [
         'Unterbrechung immer in Sekunden',
         '  if (seconds < 120) return interpolate(de.connectionLost.seconds',
         '  if (seconds >= 0) return interpolate(de.connectionLost.seconds',
+      ],
+      [
+        'Eine Achse steht bei „-0.000“',
+        '(Math.round(value * 1000) / 1000 + 0).toFixed(3)',
+        'value.toFixed(3)',
       ],
     ],
   },

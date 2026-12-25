@@ -1,11 +1,10 @@
-import type { RejectedCommandResponse } from '../api/protocol';
 import { de, interpolate, rejectionText } from '../i18n/de';
 import { formatMoment } from '../i18n/format';
-import type { Message } from '../state/machine-store';
-import { mostImportant, unreadMessages } from '../state/messages';
+import type { Message, Rejection } from '../state/machine-store';
+import { isOutrun, mostImportant, unreadMessages } from '../state/messages';
 
 interface MessageLineProps {
-  commandError: RejectedCommandResponse | null;
+  commandError: Rejection | null;
   messages: readonly Message[];
   onOpen: () => void;
   readUntil: string | null;
@@ -14,9 +13,20 @@ interface MessageLineProps {
 /** Zeile in der Kopfzeile mit dem, was gerade am wichtigsten ist. Ein Druck öffnet die Liste. */
 export function MessageLine({ commandError, messages, onOpen, readUntil }: MessageLineProps) {
   const unread = unreadMessages(messages, readUntil);
-  const shown = mostImportant(messages, unread);
-  const severity = commandError === null ? (shown?.event.severity ?? 'info') : 'error';
-  const isUnread = commandError !== null || (shown !== null && unread.includes(shown));
+  const message = mostImportant(messages, unread);
+  const rejection =
+    commandError !== null && !isOutrun(commandError, messages, unread) ? commandError : null;
+  const severity = rejection === null ? (message?.event.severity ?? 'info') : 'error';
+  const isUnread = rejection !== null || (message !== null && unread.includes(message));
+  const shown =
+    rejection !== null
+      ? {
+          at: rejection.at,
+          text: interpolate(de.event.rejected, { reason: rejectionText(rejection) }),
+        }
+      : message !== null
+        ? { at: message.event.timestamp, text: message.event.message }
+        : null;
   return (
     <button
       className="message-line"
@@ -28,16 +38,12 @@ export function MessageLine({ commandError, messages, onOpen, readUntil }: Messa
         className="message-line__text"
         role={isUnread && severity === 'error' ? 'alert' : undefined}
       >
-        {commandError !== null ? (
-          interpolate(de.event.rejected, { reason: rejectionText(commandError) })
-        ) : shown === null ? (
+        {shown === null ? (
           de.event.noEvents
         ) : (
           <>
-            <time dateTime={shown.event.timestamp}>
-              {formatMoment(shown.event.timestamp, undefined, true)}
-            </time>
-            {shown.event.message}
+            <time dateTime={shown.at}>{formatMoment(shown.at, undefined, true)}</time>
+            {shown.text}
           </>
         )}
       </span>

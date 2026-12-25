@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import type { StatusData } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de } from '../i18n/de';
+import { useCover } from '../state/press-guard';
 import { TouchButton } from './touch-button';
 
 interface ControlBannerProps {
@@ -21,10 +22,10 @@ export function ControlBanner({ status, sendCommand, readOnly = false }: Control
   }
   if (link.linuxcnc === 'starting') {
     return (
-      <section className="banner" data-tone="action" role="status">
+      <Banner role="status" tone="action">
         <h2>{de.control.startingTitle}</h2>
         <p>{de.control.startingHint}</p>
-      </section>
+      </Banner>
     );
   }
 
@@ -42,7 +43,7 @@ export function ControlBanner({ status, sendCommand, readOnly = false }: Control
 
   // SAFETY: Der Hinweis auf den Not-Aus steht immer da. Die Oberfläche weiß nicht, ob alles steht.
   return (
-    <section className="banner" data-tone="danger" role="alert">
+    <Banner role="alert" tone="danger">
       <h2>{de.control.failedTitle}</h2>
       {failure === null ? null : <p className="banner__cause">{failure.cause}</p>}
       <p>{de.control.failedHint[failure?.during ?? 'operation']}</p>
@@ -57,6 +58,25 @@ export function ControlBanner({ status, sendCommand, readOnly = false }: Control
           {de.control.restart}
         </TouchButton>
       )}
+    </Banner>
+  );
+}
+
+interface BannerProps {
+  children: ReactNode;
+  role: 'alert' | 'status';
+  tone: 'action' | 'danger';
+}
+
+/**
+ * SAFETY: On a phone every key below moves up when this goes away by itself. A finger that is on its
+ * way would switch the machine on instead of what it aimed at.
+ */
+function Banner({ children, role, tone }: BannerProps) {
+  const surface = useCover<HTMLElement>(true);
+  return (
+    <section className="banner" data-tone={tone} ref={surface} role={role}>
+      {children}
     </section>
   );
 }

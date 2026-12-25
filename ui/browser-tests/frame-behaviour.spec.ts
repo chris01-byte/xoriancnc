@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 import {
   baseStatus,
@@ -9,22 +9,13 @@ import {
 import { mostEditableLines } from '../src/features/program/editable';
 import { FakeService } from './fake-service';
 import { Fingers } from './fingers';
-import { button, openView, stopButton } from './pages';
+import { button, middle, openView, stopButton, untilUnguarded } from './pages';
 
 const running = withProgram(
   { name: 'halterung.ngc', state: 'active', line: 4 },
   { activity: 'program', mode: 'auto' },
 );
 const actions = (service: FakeService) => service.takeSent().map(({ action }) => action);
-
-async function middle(target: Locator) {
-  const { height, width, x, y } = (await target.boundingBox())!;
-  return { x: x + width / 2, y: y + height / 2 };
-}
-
-/** Warte, bis die Seite nach einem Druck auf „Stopp“ oder einem Dialog wieder alles annimmt. */
-const untilUnguarded = (page: Page) =>
-  expect(page.locator('body[data-guarded]')).toHaveCount(0, { timeout: 4000 });
 
 test.describe('Stopp', () => {
   test('SAFETY: wirkt beim Drücken, nicht erst beim Loslassen', async ({ page }) => {

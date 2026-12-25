@@ -105,9 +105,10 @@ export function ExecuteView({
               {de.execute.dryRun}
             </Softkey>
           ) : null}
+          {/* SAFETY: Axes and spindle go on at once, without a question before. A tap was enough. */}
           <Softkey
             disabled={!availability.resume}
-            onPress={() => send('program.resume', {})}
+            onHeld={() => send('program.resume', {})}
             slot={7}
           >
             {de.execute.resume}

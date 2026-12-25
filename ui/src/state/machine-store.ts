@@ -14,6 +14,14 @@ export type ConnectionState = 'connecting' | 'online' | 'interrupted' | 'login';
 /** Wie alt die Werte sind: aktuell, seit einer halben Sekunde nicht mehr, oder zu alt zum Zeigen. */
 export type Freshness = 'fresh' | 'stale' | 'lost';
 
+/** Das letzte abgelehnte Kommando. */
+export interface Rejection extends RejectedCommandResponse {
+  /** Wann es kam, nach der Uhr dieses Geräts. */
+  at: string;
+  /** Die neueste Meldung von damals, `null`, wenn es noch keine gab. */
+  after: string | null;
+}
+
 /** Eine Meldung in der Liste. */
 export interface Message {
   event: ApiEvent;
@@ -36,7 +44,7 @@ export interface MachineStoreState {
   lastSeq: number | null;
   /** Die neueste zuerst. */
   messages: readonly Message[];
-  commandError: RejectedCommandResponse | null;
+  commandError: Rejection | null;
   stopNotice: StopNotice | null;
   /** Ein Stopp ist verlangt, und noch weiß niemand, was daraus wurde. */
   isStopUnderway: boolean;
@@ -147,7 +155,8 @@ export class MachineStore {
   }
 
   public recordCommandRejection(response: RejectedCommandResponse): void {
-    this.setState({ commandError: response });
+    const after = this.state.messages[0]?.event.event_id ?? null;
+    this.setState({ commandError: { ...response, at: new Date().toISOString(), after } });
   }
 
   public clearCommandError(): void {

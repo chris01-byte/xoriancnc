@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ControlFailure, ControlState, StatusFields } from '../src/api/protocol';
 import { de } from '../src/i18n/de';
+import { pressGuard } from '../src/state/press-guard';
 import {
   apiEvent,
   baseStatus,
@@ -11,6 +12,7 @@ import {
   statusDelta,
   withProgram,
 } from './fixtures';
+import { pointer } from './pointer';
 import { openView, pass, ServiceStub, stop } from './service';
 
 const cause = 'milltask hat sich beendet.';
@@ -45,6 +47,23 @@ describe('Steuerung nicht bereit', () => {
     expect(positions()).toEqual([unknown, unknown, unknown]);
     expect(screen.queryByText('part.ngc')).not.toBeInTheDocument();
     expect(screen.queryByText(/^\d+ %$/, { selector: 'output' })).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: schützt die Seite, wenn der Balken von selbst verschwindet', async () => {
+    // Am Telefon rücken dann alle Tasten nach oben, auch „Maschine einschalten“.
+    pressGuard.surpriseMs = 2000;
+    service.open({ ...baseStatus, activity: 'starting', link: link('starting') });
+    expect(screen.getByText(de.control.startingTitle)).toBeInTheDocument();
+    // Auch wenn gerade jemand gedrückt hat: Geschlossen hat er ihn nicht.
+    pointer('pointerDown');
+    pointer('pointerUp');
+    service.receive(statusDelta(1, { activity: 'estop', link: baseStatus.link }));
+    expect(screen.queryByText(de.control.startingTitle)).not.toBeInTheDocument();
+    expect(document.body.dataset.guarded).toBeDefined();
+    await pass(1900);
+    expect(document.body.dataset.guarded).toBeDefined();
+    await pass(200);
+    expect(document.body.dataset.guarded).toBeUndefined();
   });
 
   it('verspricht keine Freigabekette, wenn die Steuerung nie lief', () => {
@@ -144,7 +163,7 @@ describe('Steuerung nicht bereit', () => {
     );
 
     expect(positions()).toEqual([unknown, unknown, unknown]);
-    expect(screen.getByRole('alert')).toHaveTextContent('Nicht lesbar: Verbindungen');
+    expect(document.querySelector('.state-field')).toHaveTextContent(de.machine.unreadable.detail);
     expect(service.socket.readyState).toBe(1);
   });
 });

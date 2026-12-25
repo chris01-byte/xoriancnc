@@ -23,9 +23,17 @@ const vitest = resolve(root, 'node_modules/vitest/vitest.mjs');
 /** Alle Tests nacheinander brauchen auf einem Kern etwas über eine Minute. */
 const patienceMs = 240_000;
 
+/** Daran ist zu erkennen, dass ein Test nichts bemerkt hat, sondern nur die Seite zerbrach. */
+const proveNothing = /ReferenceError|SyntaxError|Test timed out/;
+
+interface TestResult {
+  failureMessages: string[];
+  fullName: string;
+  status: string;
+}
 interface Report {
   success: boolean;
-  testResults: { assertionResults: { fullName: string; status: string }[] }[];
+  testResults: { assertionResults: TestResult[] }[];
 }
 
 /** Nenne den ersten roten Test. `null` heißt: Kein Test hat etwas bemerkt. */
@@ -50,6 +58,10 @@ async function firstRedTest(damage: Damage | null, tests: readonly string[]) {
   const red = all.find(({ status }) => status === 'failed');
   // Lässt sich schon eine Testdatei nicht laden, hat kein Test etwas bemerkt.
   if (red === undefined) throw new Error('Tests lassen sich nicht laden');
+  const [reason = ''] = red.failureMessages;
+  if (proveNothing.test(reason)) {
+    throw new Error(`„${red.fullName}“ ist rot, aber nur wegen: ${reason.split('\n')[0]}`);
+  }
   return red.fullName;
 }
 

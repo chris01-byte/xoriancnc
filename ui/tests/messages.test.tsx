@@ -1,11 +1,11 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ApiEvent, RejectedCommandResponse } from '../src/api/protocol';
+import type { ApiEvent } from '../src/api/protocol';
 import { MessageLine } from '../src/components/message-line';
 import { MessageList } from '../src/components/message-list';
 import { de } from '../src/i18n/de';
-import type { Message } from '../src/state/machine-store';
+import type { Message, Rejection } from '../src/state/machine-store';
 import { readKey } from '../src/state/messages';
 import { apiEvent, message, rejectedResponse, statusDelta } from './fixtures';
 import { ServiceStub } from './service';
@@ -14,10 +14,7 @@ afterEach(cleanup);
 
 const line = (
   events: readonly ApiEvent[],
-  {
-    error = null,
-    readUntil = null,
-  }: { error?: RejectedCommandResponse | null; readUntil?: string | null } = {},
+  { error = null, readUntil = null }: { error?: Rejection | null; readUntil?: string | null } = {},
 ) => (
   <MessageLine
     commandError={error}
@@ -27,6 +24,12 @@ const line = (
   />
 );
 const button = () => screen.getByRole('button');
+/** Eine Ablehnung, die nach dieser Meldung kam. */
+const rejected = (after: string | null, reason = 'busy', text?: string): Rejection => ({
+  ...rejectedResponse('x', reason, text),
+  at: '2026-12-24T09:15:00',
+  after,
+});
 
 describe('Ablehnungen', () => {
   it.each([
@@ -36,13 +39,43 @@ describe('Ablehnungen', () => {
     ['busy', 'The machine is busy.', de.commandReasons.busy],
     ['jog_ended', undefined, de.commandReasons.jog_ended],
     ['something_new', undefined, de.commandReasons.unknown],
+    [
+      'invalid_params',
+      'Werkzeugnummern dürfen nur einmal vorkommen.',
+      'Werkzeugnummern dürfen nur einmal vorkommen.',
+    ],
+    [
+      'confirmation_required',
+      'Der Referenzschalter der Achse Z',
+      'Der Referenzschalter der Achse Z',
+    ],
   ])('%s mit Meldung %s zeigt %s', (reason, text, expected) => {
     // Auch wenn es Meldungen gibt: Das hier ist die Antwort auf den letzten Druck.
-    render(
-      line([apiEvent(1, { severity: 'error' })], { error: rejectedResponse('x', reason, text) }),
-    );
+    const before = apiEvent(1, { severity: 'error' });
+    render(line([before], { error: rejected(before.event_id, reason, text) }));
     expect(screen.getByRole('alert')).toHaveTextContent(expected);
+    expect(screen.getByRole('alert')).toHaveTextContent('09:15:00');
     expect(button()).toHaveAttribute('data-severity', 'error');
+  });
+
+  it('SAFETY: verdecken nichts, was danach kam und noch niemand gelesen hat', () => {
+    // Nach einem abgelehnten Jog blieb „Umrichterfehler“ unsichtbar.
+    const old = apiEvent(1);
+    const fault = apiEvent(2, { message: 'Umrichterfehler 12', severity: 'error' });
+    const hint = apiEvent(3);
+    const error = rejected(old.event_id);
+    const { rerender } = render(line([hint, fault, old], { error }));
+    expect(button()).toHaveTextContent('Umrichterfehler 12');
+    expect(button()).toHaveAttribute('data-severity', 'error');
+
+    rerender(line([hint, fault, old], { error, readUntil: hint.event_id }));
+    expect(button()).toHaveTextContent(de.commandReasons.busy);
+    // Ein Hinweis allein verdrängt sie nicht.
+    rerender(line([hint, old], { error }));
+    expect(button()).toHaveTextContent(de.commandReasons.busy);
+    // Vor der ersten Meldung abgelehnt.
+    rerender(line([fault], { error: rejected(null) }));
+    expect(button()).toHaveTextContent('Umrichterfehler 12');
   });
 });
 
@@ -122,9 +155,8 @@ describe('Meldungsliste', () => {
   });
 
   it('nennt auch das letzte abgelehnte Kommando und sagt, wenn es keine Meldung gibt', () => {
-    const error = rejectedResponse('x', 'busy');
-    render(<MessageList commandError={error} messages={[]} onClose={vi.fn()} />);
-    expect(screen.getByText(new RegExp(de.commandReasons.busy))).toBeInTheDocument();
+    render(<MessageList commandError={rejected(null)} messages={[]} onClose={vi.fn()} />);
+    expect(screen.getByText(new RegExp(de.commandReasons.busy))).toHaveTextContent('09:15:00');
     expect(screen.getByText(de.event.noEvents)).toBeInTheDocument();
   });
 });

@@ -229,6 +229,16 @@ export const connectionFaults: readonly FaultyFile[] = [
         'commandError: outdated ? null : this.state.commandError',
         'commandError: this.state.commandError',
       ],
+      [
+        'Eine Ablehnung weiß nicht, nach welcher Meldung sie kam',
+        'const after = this.state.messages[0]?.event.event_id ?? null;',
+        'const after = null;',
+      ],
+      [
+        'Eine Ablehnung weiß nicht, wann sie kam',
+        'at: new Date().toISOString()',
+        'at: new Date(0).toISOString()',
+      ],
     ],
   },
   {
@@ -272,7 +282,7 @@ export const connectionFaults: readonly FaultyFile[] = [
   },
   {
     file: 'state/action-availability.ts',
-    tests: ['action-availability', 'unavailable-functions'],
+    tests: ['action-availability', 'unavailable-functions', 'connection'],
     faults: [
       [
         'Zu alte Werte bleiben zu sehen',
@@ -304,6 +314,11 @@ export const connectionFaults: readonly FaultyFile[] = [
         'Bewegen geht ohne Verbindung',
         "  return state.connection === 'online' ? visibleStatus(state) : null;\n",
         '  return visibleStatus(state);\n',
+      ],
+      [
+        'Nullpunkt lässt sich setzen, ohne dass jemand weiß, in welchem Koordinatensystem',
+        ' && status?.active_wcs !== undefined',
+        '',
       ],
     ],
   },
@@ -383,7 +398,7 @@ export const connectionFaults: readonly FaultyFile[] = [
   },
   {
     file: 'components/access-dialog.tsx',
-    tests: ['access-dialog', 'connection'],
+    tests: ['access-dialog', 'connection', 'safety-styles'],
     faults: [
       [
         'Anmeldung nach dem Funkloch nennt den Not-Aus nicht',
@@ -400,7 +415,7 @@ export const connectionFaults: readonly FaultyFile[] = [
       [
         'Hinter der Anmeldung liegt nichts geschützt',
         '  const surface = useCover<HTMLFormElement>();\n',
-        '  const surface = useRef<HTMLFormElement>(null);\n',
+        '  const [surface] = useState(() => ({ current: null as HTMLFormElement | null }));\n',
       ],
       [
         'Anmeldung lässt den Fokus auf der Seite',
@@ -442,6 +457,11 @@ export const connectionFaults: readonly FaultyFile[] = [
         '        {isStopWaiting\n          ? de.access.textForStop',
         '        {isOperatorOnly\n          ? de.access.textForStop',
       ],
+      [
+        'Der Browser will die PIN speichern und legt seine Blase auf „Stopp“',
+        '          type="text"\n',
+        '          type="password"\n',
+      ],
     ],
   },
   {
@@ -462,6 +482,16 @@ export const connectionFaults: readonly FaultyFile[] = [
         'Steuerung ausgefallen: Neustart geht mehrmals hinaus',
         'disabled={requested}',
         'disabled={false}',
+      ],
+      [
+        'Balken verschwindet von selbst, und niemand ist geschützt',
+        '  const surface = useCover<HTMLElement>(true);\n',
+        '  const [surface] = useState(() => ({ current: null as HTMLElement | null }));\n',
+      ],
+      [
+        'Balken verschwindet, und der Schutz endet zu früh',
+        'useCover<HTMLElement>(true)',
+        'useCover<HTMLElement>()',
       ],
     ],
   },

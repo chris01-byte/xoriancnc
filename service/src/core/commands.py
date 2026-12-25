@@ -574,7 +574,7 @@ def _checked_tool_table(store: ToolTableStore, tools: object) -> ToolTableSnapsh
     try:
         return store.check(tools)
     except ToolTableError as error:
-        raise _InvalidCommandParametersError(str(error)) from error
+        raise CommandRejectedError("invalid_params", str(error)) from error
 
 
 def accepted_response(

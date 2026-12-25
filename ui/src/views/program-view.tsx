@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 
 import { type ProgramApi, ProgramApiError, type ProgramDescriptor } from '../api/program-api';
 import type { StatusData } from '../api/protocol';
@@ -30,15 +37,17 @@ interface ProgramViewProps {
   availability: ProgramActionAvailability;
   /** Liegt außerhalb der Ansicht, sonst ginge er verloren, sobald jemand sie wechselt. */
   draft: ProgramDraft | null;
-  onDraft: (draft: ProgramDraft | null) => void;
+  onDraft: Dispatch<SetStateAction<ProgramDraft | null>>;
   sendCommand: CommandSender;
   status: StatusData | null;
 }
 
 interface CheckResult {
+  /** Der Text, der geprüft wurde. Für jeden anderen gilt es nicht. */
+  checked: string;
   isValid: boolean;
   line: number | null;
-  text: string;
+  message: string;
 }
 
 /** Programme ablegen, ansehen, bearbeiten und laden, dazu die MDI-Eingabe. */
@@ -59,7 +68,9 @@ export function ProgramView({
   const [uploading, setUploading] = useState(false);
   const [asking, setAsking] = useState<'delete' | 'discard' | 'saveAs' | 'tooLarge' | null>(null);
   const [overwriting, setOverwriting] = useState<string | null>(null);
-  const [check, setCheck] = useState<CheckResult | null>(null);
+  const [latestCheck, setCheck] = useState<CheckResult | null>(null);
+  // SAFETY: „Keine Interpreterfehler gefunden“ stood above a line that had been changed since.
+  const check = latestCheck !== null && latestCheck.checked === draft?.text ? latestCheck : null;
   const [showsSearch, setShowsSearch] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const loaded = status?.program ?? null;
@@ -174,10 +185,16 @@ export function ProgramView({
           return;
         }
       }
-      await api.upload(target, draft.text);
-      setSource({ name: target, text: draft.text });
+      const { text: saved } = draft;
+      await api.upload(target, saved);
+      setSource({ name: target, text: saved });
       select(target);
-      edit(null);
+      // Was jemand inzwischen getippt hat, ist noch nicht gespeichert.
+      onDraft((latest) =>
+        latest === null || latest.text === saved
+          ? null
+          : { name: target, original: saved, text: latest.text },
+      );
       await refreshPrograms();
     } catch (cause) {
       fail(de.program.uploadError, cause);
@@ -187,14 +204,15 @@ export function ProgramView({
   const checkDraft = async ({ name: checkedName, text }: ProgramDraft) => {
     try {
       await api.checkDraft(checkedName, text);
-      setCheck({ isValid: true, line: null, text: de.program.checkValid });
+      setCheck({ checked: text, isValid: true, line: null, message: de.program.checkValid });
     } catch (cause) {
       const line = cause instanceof ProgramApiError ? cause.line : null;
       const message = errorMessage(cause);
       setCheck({
+        checked: text,
         isValid: false,
         line,
-        text:
+        message:
           line === null
             ? interpolate(de.program.checkError, { message })
             : interpolate(de.program.errorLine, { line, message }),
@@ -253,13 +271,13 @@ export function ProgramView({
             data-tone={check.isValid ? 'running' : 'danger'}
             role={check.isValid ? 'status' : 'alert'}
           >
-            {check.text}
+            {check.message}
           </p>
         )}
         {draft !== null ? (
           <ProgramEditor
             faultyLine={check?.line ?? null}
-            onChange={(text) => onDraft({ ...draft, text })}
+            onChange={(text) => onDraft((latest) => latest && { ...latest, text })}
             showsSearch={showsSearch}
             text={draft.text}
           />

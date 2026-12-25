@@ -24,7 +24,7 @@
     font-weight: 700;
   }
 
-  .technology input[type='range'] {
+  .slider {
     height: 44px;
     margin: -12px 0 -4px;
   }
@@ -72,8 +72,11 @@
 /* Telefon und Tablet im Hochformat: Die Kopfzeile bleibt, darunter rückt alles untereinander und
    rollt. „Stopp“ bleibt oben rechts (ADR-0035). */
 @media (max-width: 900px) {
+  /* SAFETY: What rolls lies right below „Stopp“, any key. A strip that does nothing keeps a finger
+     away from it that comes down a little too low. */
   .frame {
     grid-template-rows: auto minmax(0, 1fr);
+    row-gap: 16px;
   }
 
   .frame__header {
@@ -102,11 +105,28 @@
     overflow-y: auto;
   }
 
+  /* Unten liegt fest die Leiste der Ansichten. Was die Tabulatortaste erreicht, soll nicht dahinter
+     zu liegen kommen. */
+  .frame__body > :not(.views) * {
+    scroll-margin-bottom: calc(2 * var(--touch) + 16px);
+  }
+
   .frame__side,
   .frame__main,
   .frame__main > *,
-  .frame__body > .softkeys {
+  .frame__body > :is(.softkeys, .clock) {
     flex: none;
+  }
+
+  .clock {
+    min-height: var(--touch);
+  }
+
+  /* Hier liegt nichts daneben. „Gelesen“ rückt nach links unten, weg von „Stopp“. */
+  .stop-notice {
+    flex-direction: column;
+    align-items: flex-start;
+    margin-right: 0;
   }
 
   .frame__side {
@@ -142,7 +162,7 @@
   }
 
   .views .touch-button {
-    min-height: 44px;
+    min-height: var(--touch);
     padding: 0 8px;
     font-size: 16px;
   }
@@ -192,13 +212,18 @@
     grid-area: 2 / 1 / 3 / 3;
   }
 
+  /* Hier trennt schon die Meldungszeile. */
+  .frame {
+    row-gap: var(--gap);
+  }
+
   .program-bar {
     min-height: 44px;
   }
 
   .frame__side,
   .program-view,
-  .diagnostics-view,
+  .diagnostics-view__panes,
   .setup-view .jog,
   .fields {
     grid-template-columns: minmax(0, 1fr);
@@ -206,8 +231,7 @@
 
   .setup-view .jog,
   .program-view,
-  .program-view:has(> .note),
-  .diagnostics-view {
+  .program-view:has(> .note) {
     grid-template-rows: none;
   }
 

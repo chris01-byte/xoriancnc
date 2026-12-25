@@ -91,11 +91,15 @@ export function AccessDialog({
       )}
       <label>
         <span>{de.access.pin}</span>
+        {/* SAFETY: Not a password field. The browser would offer to save it, in a bubble that lies on
+            „Stopp“ and swallows the first press. */}
         <input
-          autoComplete="current-password"
+          autoComplete="off"
+          className="login__pin"
           inputMode="numeric"
           onChange={(event) => setPin(event.currentTarget.value)}
-          type="password"
+          spellCheck={false}
+          type="text"
           value={pin}
         />
       </label>

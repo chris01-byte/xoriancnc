@@ -1,12 +1,11 @@
-import type { RejectedCommandResponse } from '../api/protocol';
 import { de, eventTitle, interpolate, rejectionText } from '../i18n/de';
 import { formatMoment } from '../i18n/format';
-import type { Message } from '../state/machine-store';
+import type { Message, Rejection } from '../state/machine-store';
 import { Dialog } from './dialog';
 import { TouchButton } from './touch-button';
 
 interface MessageListProps {
-  commandError: RejectedCommandResponse | null;
+  commandError: Rejection | null;
   messages: readonly Message[];
   onClose: () => void;
 }
@@ -17,6 +16,7 @@ export function MessageList({ commandError, messages, onClose }: MessageListProp
     <Dialog className="message-list" onCancel={onClose} title={de.event.title}>
       {commandError === null ? null : (
         <p className="note" data-tone="danger">
+          <time dateTime={commandError.at}>{formatMoment(commandError.at, undefined, true)}</time>{' '}
           {interpolate(de.event.rejected, { reason: rejectionText(commandError) })}
         </p>
       )}

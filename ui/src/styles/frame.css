@@ -233,7 +233,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
   align-items: stretch;
-  min-height: 42px;
+  min-height: var(--touch);
   padding: 0;
   border: 0;
   border-left: 8px solid var(--color-line);
@@ -381,6 +381,8 @@
   font-weight: 600;
 }
 
+/* SAFETY: Beside the keys on the right, not on them: „Maschine ausschalten“ and „Pause“ help when a
+   stop did not arrive. And right below „Stopp“ there is nothing to dismiss the notice with. */
 .stop-notice {
   display: flex;
   z-index: 30;
@@ -389,6 +391,7 @@
   align-self: start;
   justify-content: space-between;
   max-height: 100%;
+  margin-right: calc(var(--keys-width) + var(--gap));
   padding: 12px 16px;
   overflow: auto;
   border: 4px solid var(--color-danger-edge);
@@ -419,8 +422,10 @@ body[data-guarded] :is(.dialog-layer, .lost, .login, .stop-notice) {
   pointer-events: auto;
 }
 
-/* Der Knopf zum Halten hat eigene Sperren und sagt, warum ein Druck nicht zählt. */
-body[data-guarded] .frame :is(.stop-button, .stop-button *, .hold-button, .hold-button *) {
+/* Der Knopf zum Halten im Dialog hat eigene Sperren und sagt, warum ein Druck nicht zählt. */
+body[data-guarded]
+  .frame
+  :is(.stop-button, .stop-button *, .dialog .hold-button, .dialog .hold-button *) {
   pointer-events: auto;
 }
 

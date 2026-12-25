@@ -21,9 +21,11 @@ export function useMdiHistory() {
     setEntries((previous) =>
       previous.at(-1) === normalized ? previous : [...previous, normalized],
     );
+    // Was jemand inzwischen getippt hat, bleibt stehen.
+    const isDone = (text: string) => text.trim() === normalized;
     setCursor(null);
-    setDraft('');
-    setValue('');
+    setDraft((current) => (isDone(current) ? '' : current));
+    setValue((current) => (isDone(current) ? '' : current));
   }, []);
 
   const onKeyDown = useCallback(

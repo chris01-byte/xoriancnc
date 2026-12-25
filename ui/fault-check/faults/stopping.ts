@@ -189,8 +189,8 @@ export const stopFaults: readonly FaultyFile[] = [
       ],
       [
         'Stopp danach nimmt das Ausschalten zurück',
-        "this.open?.action === 'machine.disable' ? this.open.action : action",
-        'action',
+        "action: isOpen && this.open?.action === 'machine.disable' ? this.open.action : action,",
+        'action,',
       ],
       [
         'Abgelehnter Stopp bleibt unerwähnt',
@@ -208,7 +208,11 @@ export const stopFaults: readonly FaultyFile[] = [
         '            ? null\n            : {',
         '            ? this.notice\n            : {',
       ],
-      ['Hinweis nennt nach Stopp auch das Ausschalten nicht', 'notice?.action !== action || ', ''],
+      [
+        'Hinweis nennt nach Stopp auch das Ausschalten nicht',
+        'if (notice?.action !== action || notice.state !== state',
+        'if (notice?.state !== state',
+      ],
       ['Neu geladene Seite vergisst den Stopp', '    this.restore();\n', ''],
       [
         'Beantworteter Stopp bleibt gemerkt',
@@ -335,11 +339,6 @@ export const stopFaults: readonly FaultyFile[] = [
         '',
       ],
       [
-        'Fenster ohne Fokus: gehaltener Finger bleibt gemerkt',
-        "    window.addEventListener('blur', () => this.held.clear());\n",
-        '',
-      ],
-      [
         'Hinweis am Ende der Sperre nie weg',
         '      delete document.body.dataset.guarded;\n',
         "      document.body.dataset.guarded = 'true';\n",
@@ -347,7 +346,7 @@ export const stopFaults: readonly FaultyFile[] = [
       [
         'Zwei Druckarten: Stift vergisst den Finger',
         'if (pointerType === type) this.held.delete(id);',
-        'this.held.delete(id); void type; void pointerType;',
+        "if (pointerType !== '' || type !== '') this.held.delete(id);",
       ],
       [
         'Schutz endet, während noch ein Finger liegt',
@@ -492,6 +491,36 @@ export const stopFaults: readonly FaultyFile[] = [
         'Loslassen: von einem verschwundenen Ziel hört niemand',
         "        target.addEventListener('touchend',",
         "        window.addEventListener('touchend',",
+      ],
+      [
+        'Nach „Stopp“ löst eine Taste etwas aus',
+        'if (body.dataset.guarded === undefined || !actingKeys.has(event.key)) return;',
+        "if (body.dataset.guarded !== 'nie') return;",
+      ],
+      [
+        'Nach „Stopp“ kann niemand weiterschreiben',
+        '    if (isTyping(target, event.key)) return;\n',
+        '',
+      ],
+      [
+        'Nach „Stopp“ führt Enter die MDI-Zeile aus',
+        "target.type === 'text' && key !== 'Enter'",
+        "target.type === 'text'",
+      ],
+      [
+        'Kurz nach „Stopp“ hält Enter auf „Stopp“ nicht an',
+        "    if (target instanceof Element && target.closest('.stop-button') !== null) return;\n",
+        '',
+      ],
+      [
+        'Wer weiter auf Tasten drückt, verlängert den Schutz nicht',
+        "      pointerType === 'key' ||\n",
+        '',
+      ],
+      [
+        'Eine verworfene Taste bleibt ohne Erklärung',
+        "    body.dataset.guarded = 'pressed';\n",
+        '',
       ],
     ],
   },

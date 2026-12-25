@@ -78,9 +78,12 @@ export function SetupView({
     onRelease: jog.stop,
   });
   const activeWcs = status?.active_wcs;
-  const home = (target: HomingTarget) => {
+  const home = (target: HomingTarget, onSwitch: readonly Axis[]) => {
     setHoming(false);
-    send('axis.home', { axis: target });
+    send(
+      'axis.home',
+      onSwitch.length === 0 ? { axis: target } : { axis: target, on_switch: onSwitch },
+    );
   };
 
   return (
@@ -186,7 +189,12 @@ export function SetupView({
       </Softkeys>
 
       {isHoming ? (
-        <HomingDialog onCancel={() => setHoming(false)} onConfirm={home} setup={status?.axes} />
+        <HomingDialog
+          io={status?.io}
+          onCancel={() => setHoming(false)}
+          onConfirm={home}
+          setup={status?.axes}
+        />
       ) : null}
       {axisToZero === null ? null : (
         <ConfirmDialog

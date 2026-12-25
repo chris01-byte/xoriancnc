@@ -14,6 +14,7 @@ import {
   statusDelta,
   toolChangeStatus,
 } from './fixtures';
+import { expectTextFocused } from './focus';
 import { pointer } from './pointer';
 import { openView, pass, ServiceStub, stop } from './service';
 
@@ -404,7 +405,7 @@ describe('Mit der Tastatur', () => {
     const { activity, pending, program } = toolChangeStatus;
     service.receive(statusDelta(1, { activity, pending, program }));
     const dialog = screen.getByRole('dialog', { name: de.toolChange.title });
-    expect(dialog).toHaveFocus();
+    expectTextFocused(dialog);
     for (const place of ['.frame__body', '.frame__info']) {
       expect(document.querySelector(place)).toHaveAttribute('inert');
     }
@@ -450,7 +451,7 @@ describe('Mit der Tastatur', () => {
 
     service.receive(statusDelta(2, { activity: 'program', pending: [] }));
     expect(question).not.toHaveAttribute('inert');
-    expect(question).toHaveFocus();
+    expectTextFocused(question);
   });
 });
 
@@ -545,13 +546,12 @@ describe('Werkzeugwechsel', () => {
 });
 
 describe('Nicht lesbar', () => {
-  it('SAFETY: nennt sofort, was fehlt, und zeigt dort keinen alten Wert', () => {
+  it('SAFETY: sagt es sofort im Zustandsfeld und zeigt dort keinen alten Wert', () => {
     service.open();
     service.receive(statusDelta(1, { invalid: ['position', 'spindle'], feed_rate_set: 1 }));
 
-    const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('Nicht lesbar: Position, Spindel');
-    expect(alert).toHaveTextContent('Alle anderen Angaben stimmen');
+    expect(stateField()).toHaveTextContent('Nicht lesbar: Position, Spindel');
+    expect(stateField()).toHaveAttribute('data-tone', 'caution');
     expect(positions()).toEqual([unknown, unknown, unknown]);
     // Der Rest geht weiter, auch die Bedienung.
     expect(screen.getByRole('status', { name: de.technology.tool })).toHaveTextContent('1');
@@ -559,28 +559,66 @@ describe('Nicht lesbar', () => {
 
     const { position, spindle } = baseStatus;
     service.receive(statusDelta(2, { invalid: [], position, spindle }));
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(stateField()).toHaveTextContent('Achsen stehen, Spindel steht');
     expect(positions()).toEqual(['1.000', '2.000', '-0.500']);
+  });
+
+  it('SAFETY: schiebt dabei keine Taste an einen anderen Platz', () => {
+    // Am Telefon lag „Z minus“ dort, wo eben noch „Z plus“ war, als der Balken von selbst verschwand.
+    service.open();
+    const before = document.querySelector('.frame__body')!.outerHTML;
+    service.receive(statusDelta(1, { invalid: ['preview_revision'] }));
+    expect(stateField()).toHaveTextContent('Nicht lesbar: Vorschau');
+    expect(document.querySelector('.frame__body')!.outerHTML).toBe(before);
+  });
+
+  it('nennt alles in der Diagnose', () => {
+    service.open();
+    openView('diagnostics');
+    service.receive(statusDelta(1, { invalid: ['position', 'spindle', 'io'] }));
+    expect(stateField()).toHaveTextContent('3 Angaben nicht lesbar, siehe Diagnose');
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Nicht lesbar: Position, Spindel, I/O-Signale');
+    expect(alert).toHaveTextContent('Alle anderen Angaben stimmen');
   });
 
   it('zählt nicht alles einzeln auf, wenn gar nichts lesbar ist', () => {
     service.open();
+    openView('diagnostics');
     service.receive(statusDelta(1, { invalid: Object.keys(baseStatus) }));
 
+    expect(stateField()).toHaveTextContent(de.machine.unreadable.detail);
     expect(screen.getByRole('alert')).toHaveTextContent(de.unreadable.everything);
     expect(screen.getByRole('alert')).not.toHaveTextContent('WCS');
+    openView('setup');
     expect(button(de.setup.disable)).toBeEnabled();
   });
 
-  it.each(['activity', 'link', 'homed', 'axes'])('SAFETY: sperrt das Fahren ohne %s', (name) => {
+  it.each([
+    ['activity', de.machine.unreadable.detail],
+    // Ohne sie weiß niemand, ob die Werte überhaupt gemessen sind.
+    ['link', de.machine.unreadable.detail],
+    ['homed', de.machine.unknown_reference.detail],
+    ['axes', 'Nicht lesbar: Achsen im Profil'],
+  ])('SAFETY: sperrt das Fahren ohne %s', (name, detail) => {
     service.open();
     service.receive(statusDelta(1, { invalid: [name] }));
 
     expect(screen.getByRole('button', { name: /^X plus/ })).toBeDisabled();
     expect(button(de.setup.disable)).toBeEnabled();
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      name === 'homed' || name === 'axes' ? de.unreadable.hint : de.unreadable.blind,
+    expect(stateField()).toHaveTextContent(detail);
+    expect(stateField()).toHaveAttribute(
+      'data-tone',
+      name === 'homed' || name === 'axes' ? 'caution' : 'danger',
     );
+  });
+
+  it('SAFETY: setzt keinen Nullpunkt, solange niemand weiß, in welchem Koordinatensystem', () => {
+    service.open();
+    expect(button('X auf 0 setzen')).toBeEnabled();
+    service.receive(statusDelta(1, { invalid: ['active_wcs'] }));
+    expect(button('X auf 0 setzen')).toBeDisabled();
+    expect(button('G54')).toBeDisabled();
   });
 });
 
@@ -596,9 +634,24 @@ describe('Die Seite im Browser', () => {
     const opensMenu = (target: Element) => fireEvent.contextMenu(target);
     expect(opensMenu(screen.getByRole('main'))).toBe(false);
     expect(opensMenu(stop())).toBe(false);
-    // Text einfügen geht dort weiter.
     openView('program');
-    expect(opensMenu(screen.getByRole('textbox', { name: de.program.mdiLabel }))).toBe(true);
+    expect(opensMenu(screen.getByRole('textbox', { name: de.program.mdiLabel }))).toBe(false);
+  });
+
+  it('SAFETY: lässt eine gehaltene Eingabetaste nur einmal wirken, außer im Programmtext', async () => {
+    service.open();
+    openView('program');
+    const line = screen.getByRole('textbox', { name: de.program.mdiLabel });
+    expect(fireEvent.keyDown(line, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(line, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(line, { key: 'a', repeat: true })).toBe(true);
+    expect(fireEvent.keyDown(button(de.program.upload), { key: 'Enter', repeat: true })).toBe(
+      false,
+    );
+    const text = document.createElement('textarea');
+    screen.getByRole('main').append(text);
+    expect(fireEvent.keyDown(text, { key: 'Enter', repeat: true })).toBe(true);
+    text.remove();
   });
 
   it('SAFETY: lässt ohne Verbindung keinen Regler bewegen', () => {

@@ -182,7 +182,7 @@
   :root {
     --text-state: 20px;
     --text-value: 30px;
-    --header-height: 80px;
+    --header-height: 88px;
     --keys-width: 140px;
     --jog-key: min(84px, 20vw);
   }

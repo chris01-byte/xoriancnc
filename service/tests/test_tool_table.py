@@ -254,7 +254,9 @@ def test_an_invalid_table_never_reaches_linuxcnc(profile: MachineProfile, tmp_pa
     service = command_service(control, profile, tools=ToolTableStore(tmp_path))
     twice = {"tools": [_tool(1, 1), _tool(1, 2)]}
 
-    assert asyncio.run(execute(service, "tool.table.update", twice))["reason"] == "invalid_params"
+    refused = asyncio.run(execute(service, "tool.table.update", twice))
+    assert refused["reason"] == "invalid_params"
+    assert refused["message"] == "Werkzeugnummern dürfen nur einmal vorkommen."
     assert (control.requests, control.tool_files) == ([], [])
 
 

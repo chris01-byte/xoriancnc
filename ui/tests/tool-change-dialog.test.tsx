@@ -6,7 +6,8 @@ import { ToolChangeDialog } from '../src/components/tool-change-dialog';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
 import { pressGuard } from '../src/state/press-guard';
-import { acceptedResponse, pendingToolChange, rejectedResponse } from './fixtures';
+import { acceptedResponse, pendingToolChange, rejectedResponse, toolTable } from './fixtures';
+import { expectTextFocused } from './focus';
 import { pointer } from './pointer';
 
 const emptySpindle = { ...pendingToolChange, tool: { tool: 0 } };
@@ -56,7 +57,7 @@ describe('ToolChangeDialog', () => {
     dialog.rerender(view(sendCommand, { ...pendingToolChange, event_id: 'change-2' }));
     await pass(50);
     expect(inserted()).toBeEnabled();
-    expect(screen.getByRole('dialog')).toHaveFocus();
+    expectTextFocused(screen.getByRole('dialog'));
   });
 
   it('SAFETY: nennt keinen Wechsel bestätigt, der es nicht ist', async () => {
@@ -218,7 +219,7 @@ describe('ToolChangeDialog', () => {
     render(view(sendCommand));
     await pass(50);
 
-    expect(screen.getByRole('dialog')).toHaveFocus();
+    expectTextFocused(screen.getByRole('dialog'));
     for (const target of [document.body, inserted()]) {
       fireEvent.keyDown(target, { key: 'Enter' });
       fireEvent.click(inserted(), { detail: 0 });
@@ -241,6 +242,14 @@ describe('ToolChangeDialog', () => {
     // Einen eigenen Knopf zum Abbrechen gibt es nicht. Er sagt, was abbricht.
     expect(text).toContain('„Stopp“ oben rechts');
     expect(screen.getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('SAFETY: nennt überall die Nummer des Werkzeugs und nie die der Tasche', () => {
+    const tool = { ...toolTable.tools[1]!, tool: 2, pocket: 7 };
+    render(view(vi.fn<CommandSender>(), { ...pendingToolChange, tool }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('.tool-change__task strong')).toHaveTextContent(/^T2$/);
+    expect(dialog).not.toHaveTextContent('7');
   });
 
   it('fragt bei T0 nach einer leeren Spindel', async () => {

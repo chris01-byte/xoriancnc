@@ -1,0 +1,168 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { OverrideSlider } from '../src/components/override-slider';
+import { pointer } from './pointer';
+
+const onChange = vi.fn();
+const slider = (props: Partial<Parameters<typeof OverrideSlider>[0]> = {}) => (
+  <OverrideSlider
+    disabled={false}
+    label="Vorschub"
+    maximum={200}
+    onChange={onChange}
+    value={100}
+    {...props}
+  />
+);
+const handle = () => document.querySelector('.slider__handle')!;
+const part = () => document.querySelector<HTMLElement>('.slider')!.style.getPropertyValue('--part');
+
+/** Der Regler ist 244 px breit, sein Griff 44. Ein Pixel ist also ein Prozent. */
+beforeEach(() => {
+  onChange.mockClear();
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return { width: this.classList.contains('slider__handle') ? 44 : 244 } as DOMRect;
+  });
+});
+afterEach(cleanup);
+
+const press = (details: object = {}) =>
+  pointer('pointerDown', { button: 0, buttons: 1, clientX: 500, ...details }, handle());
+const pull = (clientX: number, details: object = {}) =>
+  pointer('pointerMove', { buttons: 1, clientX, ...details }, handle());
+
+describe('SAFETY: Regler', () => {
+  it('folgt dem Griff, und zwar ohne Sprung', () => {
+    render(slider());
+    press();
+    pull(530);
+    pull(531);
+    pull(531);
+    // Die ersten zehn Pixel zählen nicht mit.
+    expect(onChange.mock.calls).toEqual([[120], [121]]);
+    pull(450);
+    expect(onChange).toHaveBeenLastCalledWith(40);
+    pointer('pointerUp', {}, handle());
+    pull(600);
+    expect(onChange).toHaveBeenCalledTimes(3);
+  });
+
+  it('rührt sich nicht, wenn ihn jemand nur antippt oder dabei verrutscht', () => {
+    render(slider());
+    press();
+    pull(509);
+    pull(491);
+    pointer('pointerUp', {}, handle());
+    fireEvent.click(handle());
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('nimmt daneben gar keinen Druck an', () => {
+    // Er sprang sonst dorthin. Wer „Stopp“ verfehlte, stellte den Vorschub auf 190 %.
+    render(slider());
+    const surface = document.querySelector('.slider')!;
+    pointer('pointerDown', { button: 0, buttons: 1, clientX: 700 }, surface);
+    pointer('pointerMove', { buttons: 1, clientX: 600 }, surface);
+    fireEvent.click(surface, { clientX: 700 });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('bleibt in seinen Grenzen', () => {
+    render(slider());
+    press();
+    pull(5000);
+    pull(-5000);
+    expect(onChange.mock.calls).toEqual([[200], [0]]);
+  });
+
+  it.each([
+    ['die rechte Maustaste', { button: 2, buttons: 2 }],
+    ['ein weiterer Finger', { isPrimary: false }],
+  ])('folgt nicht, wenn %s ihn trifft', (_what, details) => {
+    render(slider());
+    press(details);
+    pull(560, details);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('folgt nur dem Finger, der ihn genommen hat', () => {
+    render(slider());
+    press();
+    pull(560, { pointerId: 2 });
+    expect(onChange).not.toHaveBeenCalled();
+    pull(560);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(150);
+  });
+
+  it.each(['pointerCancel', 'lostPointerCapture'] as const)('lässt nach %s los', (name) => {
+    // So meldet der Browser, dass der Finger die Seite rollt.
+    render(slider());
+    press();
+    pointer(name, {}, handle());
+    pull(560);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('lässt los, wenn die Maustaste außerhalb des Fensters losging', () => {
+    render(slider());
+    press();
+    pull(560, { buttons: 0 });
+    pull(570);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('zeigt beim Ziehen, wohin, und danach wieder, was gilt', () => {
+    const { rerender } = render(slider());
+    expect(part()).toBe('0.5');
+    press();
+    pull(560);
+    expect(part()).toBe('0.75');
+    pointer('pointerUp', {}, handle());
+    expect(part()).toBe('0.5');
+    rerender(slider({ value: 150 }));
+    expect(part()).toBe('0.75');
+  });
+
+  it('gibt den Griff ab, sobald er sich nicht mehr verstellen lässt', () => {
+    const { rerender } = render(slider());
+    press();
+    pull(560);
+    rerender(slider({ disabled: true }));
+    expect(part()).toBe('0.5');
+    pull(580);
+    rerender(slider());
+    pull(590);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    const locked = render(slider({ disabled: true }));
+    expect(screen.getByRole('slider')).toBeDisabled();
+    press();
+    // Wer ihn gefasst hat, als er gesperrt war, meint nicht, was danach geschieht.
+    locked.rerender(slider());
+    pull(560);
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('hat keinen Griff, solange niemand weiß, wo er steht', () => {
+    render(slider({ value: null }));
+    expect(document.querySelector('.slider__handle')).toBeNull();
+    expect(screen.getByRole('slider')).toBeDisabled();
+  });
+
+  it('nimmt Pfeiltasten an, aber keine, die gleich ans Ende springt', () => {
+    render(slider());
+    const input = screen.getByRole('slider');
+    for (const key of ['Home', 'End', 'PageUp', 'PageDown']) {
+      expect(fireEvent.keyDown(input, { key }), key).toBe(false);
+    }
+    for (const key of ['ArrowLeft', 'ArrowRight', 'Tab']) {
+      expect(fireEvent.keyDown(input, { key }), key).toBe(true);
+    }
+    fireEvent.change(input, { target: { value: '101' } });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(101);
+  });
+});

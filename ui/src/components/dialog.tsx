@@ -34,12 +34,13 @@ export function Dialog({
   title,
   tone = 'neutral',
 }: DialogProps) {
-  const backdrop = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const surface = useCover<HTMLElement>(closesItself);
   const { isCovered, layer } = useDialogPlace();
   useEffect(() => {
     // SAFETY: Whoever stops with the keyboard goes on pressing, and must not press into the void.
-    if (!isCovered && document.activeElement?.closest('.stop') == null) backdrop.current?.focus();
+    // Den Text und nicht den Rahmen: So rollen ihn auch die Tasten.
+    if (!isCovered && document.activeElement?.closest('.stop') == null) body.current?.focus();
   }, [content, isCovered]);
   useEffect(() => {
     if (onCancel === undefined || isCovered) return undefined;
@@ -56,9 +57,7 @@ export function Dialog({
       aria-modal="true"
       className="dialog-layer"
       inert={isCovered}
-      ref={backdrop}
       role="dialog"
-      tabIndex={-1}
     >
       <section
         className={['dialog', className].filter(Boolean).join(' ')}
@@ -66,7 +65,9 @@ export function Dialog({
         ref={surface}
       >
         <h2 className="dialog__title">{title}</h2>
-        <div className="dialog__body">{children}</div>
+        <div className="dialog__body" ref={body} tabIndex={-1}>
+          {children}
+        </div>
       </section>
     </div>
   );

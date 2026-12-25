@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatDuration, formatMillimetres, formatMoment, formatWaiting } from '../src/i18n/format';
+import {
+  formatDuration,
+  formatMillimetres,
+  formatMoment,
+  formatPosition,
+  formatWaiting,
+} from '../src/i18n/format';
 
 describe('Zahlen und Zeiten', () => {
   it.each([
@@ -10,6 +16,17 @@ describe('Zahlen und Zeiten', () => {
     [-1234.5678, '-1234,568'],
   ])('schreibt %d mm als „%s“', (value, text) => {
     expect(formatMillimetres(value)).toBe(text);
+  });
+
+  it.each([
+    [0, '0.000'],
+    [-0.0004, '0.000'],
+    [-0.0006, '-0.001'],
+    [12.5, '12.500'],
+    [-1234.5678, '-1234.568'],
+  ])('schreibt die Position %d als „%s“', (value, text) => {
+    // „-0.000“ sah aus, als stünde die Achse knapp daneben.
+    expect(formatPosition(value)).toBe(text);
   });
 
   it.each([

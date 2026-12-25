@@ -127,7 +127,10 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
         </>
       )}
       <div className="dialog__actions">
-        <TouchButton onClick={onClose}>{de.common.cancel}</TouchButton>
+        {/* SAFETY: The start is already on its way. Whoever cancels now believes that nothing will move. */}
+        <TouchButton disabled={starting} onClick={onClose}>
+          {de.common.cancel}
+        </TouchButton>
         {problem === null ? null : (
           <TouchButton onClick={checkAgain}>{de.start.checkAgain}</TouchButton>
         )}

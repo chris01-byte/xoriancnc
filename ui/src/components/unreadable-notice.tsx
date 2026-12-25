@@ -2,7 +2,7 @@ import { statusFieldNames, type StatusData } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
 import { unreadableFields } from '../state/action-availability';
 
-/** Nennt, was gerade nicht zu lesen ist. */
+/** Nennt alles, was gerade nicht zu lesen ist. Kurz steht es schon im Zustandsfeld. */
 export function UnreadableNotice({ status }: { status: StatusData | null }) {
   const missing = unreadableFields(status);
   if (missing.length === 0) {

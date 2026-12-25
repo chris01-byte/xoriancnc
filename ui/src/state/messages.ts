@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import type { Message } from './machine-store';
+import type { Message, Rejection } from './machine-store';
 
 /** So heißt im Speicher dieses Tabs, bis wohin jemand die Meldungen gelesen hat. */
 export const readKey = 'xorian.read-until';
@@ -26,6 +26,21 @@ export function mostImportant(
 ): Message | null {
   const by = (severity: string) => unread.find(({ event }) => event.severity === severity);
   return by('error') ?? by('warning') ?? messages[0] ?? null;
+}
+
+/**
+ * Ob seit einem abgelehnten Kommando eine Warnung oder ein Fehler kam, den noch niemand gelesen hat.
+ *
+ * SAFETY: One refused jog kept the fault of the spindle drive out of sight until somebody opened the
+ * list.
+ */
+export function isOutrun(
+  rejection: Rejection,
+  messages: readonly Message[],
+  unread: readonly Message[],
+): boolean {
+  const since = unreadMessages(messages, rejection.after).length;
+  return unread.slice(0, since).some(({ event }) => event.severity !== 'info');
 }
 
 /** Merkt sich, bis wohin gelesen ist, auch über ein Neuladen der Seite hinweg. */

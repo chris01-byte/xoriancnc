@@ -6,7 +6,7 @@ import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
 import { useToolTable } from '../src/state/use-tool-table';
 import { ToolsView } from '../src/views/tools-view';
-import { acceptedResponse, baseStatus, rejectedResponse } from './fixtures';
+import { acceptedResponse, baseStatus, rejectedResponse, withoutField } from './fixtures';
 
 const mill: ToolEntry = {
   tool: 1,
@@ -168,6 +168,38 @@ describe('Werkzeugtabelle', () => {
     press(de.tools.save);
     expect(await screen.findByRole('alert')).toHaveTextContent(de.commandReasons.busy);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    // Was an den Angaben nicht stimmt, weiß der Service genauer.
+    const message = 'Die Werkzeugart ist ungültig.';
+    service.sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'invalid_params', message));
+    press(de.tools.save);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
+  it('sagt gleich, wenn es die Nummer oder die Tasche schon gibt', async () => {
+    const service = toolService();
+    render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    press('T1');
+    press(de.tools.edit);
+    type(de.tools.number, '2');
+    press(de.tools.save);
+    expect(screen.getByRole('alert')).toHaveTextContent('T2 gibt es schon.');
+    type(de.tools.number, '1');
+    type(de.tools.pocket, '4');
+    press(de.tools.save);
+    expect(screen.getByRole('alert')).toHaveTextContent('In Tasche 4 steckt schon T2.');
+    expect(service.updates()).toEqual([]);
+    // Es selbst zählt beim Bearbeiten nicht mit, beim Anlegen schon.
+    type(de.tools.pocket, '1');
+    press(de.tools.save);
+    await waitFor(() => expect(service.updates()).toHaveLength(1));
+    press(de.tools.create);
+    type(de.tools.number, '1');
+    type(de.tools.pocket, '9');
+    type(de.tools.length, '10');
+    type(de.tools.diameter, '6');
+    press(de.tools.save);
+    expect(screen.getByRole('alert')).toHaveTextContent('T1 gibt es schon.');
   });
 });
 
@@ -231,6 +263,40 @@ describe('Werkzeuglänge', () => {
     expect(button(de.tools.touchOff)).toBeDisabled();
     expect(screen.getByLabelText(de.tools.length)).toHaveValue('-0.5');
   });
+
+  it.each([
+    [
+      'schon eine Länge verrechnet ist',
+      { tool: { ...baseStatus.tool, length_offset_active: true, length_offset_mm: 60 } },
+      'G49',
+    ],
+    [
+      'eine Achse nicht referenziert ist',
+      { homed: { x: true, y: true, z: false } },
+      de.commandReasons.not_homed,
+    ],
+  ])('SAFETY: übernimmt keine Höhe, wenn %s', async (_case, change, reason) => {
+    // Mit G43 stand für ein Werkzeug von 60 mm fast 0 in der Tabelle.
+    const status = { ...baseStatus, ...change };
+    render(<View sendCommand={toolService().sendCommand} status={status} />);
+    await loaded();
+    press('T1');
+    press(de.tools.edit);
+    expect(button(de.tools.touchOff)).toBeDisabled();
+    expect(screen.getByRole('dialog')).toHaveTextContent(reason);
+  });
+
+  it.each(['tool', 'homed', 'position'] as const)(
+    'SAFETY: übernimmt keine Höhe, solange %s nicht zu lesen ist',
+    async (name) => {
+      render(<View sendCommand={toolService().sendCommand} status={withoutField(name)} />);
+      await loaded();
+      press('T1');
+      press(de.tools.edit);
+      expect(button(de.tools.touchOff)).toBeDisabled();
+      expect(screen.getByRole('dialog')).toHaveTextContent(de.tools.touchOffUnknown);
+    },
+  );
 
   it.each([
     ['kein Messtaster da ist', { toolsetter_configured: false }, de.probe.noToolsetter],

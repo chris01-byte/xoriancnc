@@ -136,7 +136,8 @@ export function getSetupActionAvailability(state: MachineStoreState): SetupActio
     jog: isAllowed(status, 'jog.start'),
     step: isAllowed(status, 'jog.increment'),
     jogStop: true,
-    wcs: isAllowed(status, 'wcs.zero_axis'),
+    // SAFETY: Which zero point is about to change must stand there.
+    wcs: isAllowed(status, 'wcs.zero_axis') && status?.active_wcs !== undefined,
     override: isAllowed(status, 'override.set'),
   };
 }

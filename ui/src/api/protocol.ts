@@ -147,6 +147,11 @@ export interface StatusFields {
     number: number;
     length_offset_active: boolean;
     length_offset_mm: number;
+    /**
+     * Nach einem abgebrochenen Wechsel steckt vielleicht schon dieses, 0 für keines. `null` heißt:
+     * Es gibt keinen Zweifel.
+     */
+    doubtful_number: number | null;
   };
   overrides: {
     feed: number;
@@ -164,6 +169,8 @@ export interface StatusFields {
       text: string | null;
     };
     stale: boolean;
+    /** Gemessen, nicht verlangt: ausgeschaltet läuft sie noch aus. `null` heißt: Niemand weiß es. */
+    at_rest: boolean | null;
   };
   program: {
     state: ProgramState;
@@ -609,7 +616,8 @@ function isTool(value: unknown): value is StatusFields['tool'] {
     Number.isInteger(value.number) &&
     (value.number as number) >= 0 &&
     typeof value.length_offset_active === 'boolean' &&
-    isNumber(value.length_offset_mm)
+    isNumber(value.length_offset_mm) &&
+    (value.doubtful_number === null || isNumber(value.doubtful_number))
   );
 }
 
@@ -628,7 +636,8 @@ function isSpindle(value: unknown): value is StatusFields['spindle'] {
     (value.current_a === null || isNumber(value.current_a)) &&
     (value.temp_c === null || isNumber(value.temp_c)) &&
     isDriveFault(value.drive_fault) &&
-    typeof value.stale === 'boolean'
+    typeof value.stale === 'boolean' &&
+    (value.at_rest === null || typeof value.at_rest === 'boolean')
   );
 }
 

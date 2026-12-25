@@ -56,6 +56,11 @@ export const viewFaults: readonly FaultyFile[] = [
         '          shape="play"\n          slot={8}\n',
         '          shape="play"\n          slot={2}\n',
       ],
+      [
+        'Referenzfahrt sagt dem Service nicht, wo jemand nachgesehen hat',
+        'onSwitch.length === 0 ? { axis: target }',
+        'onSwitch.length < 9 ? { axis: target }',
+      ],
     ],
   },
   {
@@ -98,6 +103,11 @@ export const viewFaults: readonly FaultyFile[] = [
         'Eine neu gerechnete Vorschau erscheint nicht',
         "`${checksum}:${status?.preview_revision ?? ''}`",
         '`${checksum}`',
+      ],
+      [
+        'Zum Fortsetzen genügt ein Antippen',
+        "onHeld={() => send('program.resume', {})}",
+        "onPress={() => send('program.resume', {})}",
       ],
     ],
   },
@@ -161,6 +171,21 @@ export const viewFaults: readonly FaultyFile[] = [
         'showsLoaded ? api.readLoaded(signal) : api.read(name, signal)',
         'api.read(name, signal)',
       ],
+      [
+        'Ein altes Prüfergebnis steht über geändertem Text',
+        'latestCheck !== null && latestCheck.checked === draft?.text ? latestCheck : null',
+        'latestCheck',
+      ],
+      [
+        'Beim Speichern geht verloren, was jemand weitertippt',
+        'latest === null || latest.text === saved',
+        'latest === null || saved !== null',
+      ],
+      [
+        'Der eigene gespeicherte Stand gilt als fremde Änderung',
+        'original: saved, text: latest.text',
+        'original: latest.original, text: latest.text',
+      ],
     ],
   },
   {
@@ -195,13 +220,23 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Eine MDI-Zeile geht hinaus, obwohl es gesperrt ist',
-        'disabled={!canExecute || line.length === 0}',
-        'disabled={line.length === 0}',
+        'const canSend = canExecute && ',
+        'const canSend = ',
       ],
       [
         'Eine abgelehnte MDI-Zeile verschwindet',
         "        if (response.status === 'accepted') mdi.record(line);\n",
         '        mdi.record(line);\n',
+      ],
+      [
+        'Eine zweite MDI-Zeile geht hinaus, während die erste unterwegs ist',
+        'canExecute && !isUnderway',
+        'canExecute',
+      ],
+      [
+        'Nach der ersten MDI-Zeile geht keine mehr',
+        '      .finally(() => setUnderway(false));',
+        '      .finally(() => undefined);',
       ],
     ],
   },
@@ -293,6 +328,31 @@ export const viewFaults: readonly FaultyFile[] = [
         "  if (isFunctionUnavailable(status, 'probe')) return de.tools.measureLengthUnavailable;\n",
         '',
       ],
+      [
+        'Eine Länge lässt sich mit G43 übernehmen',
+        'return status.tool.length_offset_active ? de.tools.touchOffCorrected : null;',
+        'return null;',
+      ],
+      [
+        'Eine Länge lässt sich ohne Referenz übernehmen',
+        '  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n',
+        '',
+      ],
+      [
+        'Eine Länge lässt sich ohne bekannte Korrektur übernehmen',
+        'status?.position === undefined || status.tool === undefined ||',
+        'status?.position === undefined || status.tool === null ||',
+      ],
+      [
+        'Beim Bearbeiten zählt das Werkzeug selbst als doppelt',
+        "taken={tools.filter((tool) => open !== 'edit' || tool !== selected)}",
+        'taken={tools}',
+      ],
+      [
+        'Werkzeugtabelle: Länge und Durchmesser vertauscht',
+        '<td>{formatMillimetres(entry.diameter_mm)}</td>\n                  <td>{formatMillimetres(entry.length_mm)}</td>',
+        '<td>{formatMillimetres(entry.length_mm)}</td>\n                  <td>{formatMillimetres(entry.diameter_mm)}</td>',
+      ],
     ],
   },
   {
@@ -301,13 +361,8 @@ export const viewFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Eine Länge lässt sich ohne Position übernehmen',
-        '            disabled={workZ === undefined}\n',
+        '            disabled={touchOffProblem !== null}\n',
         '',
-      ],
-      [
-        'Eine offene Übernahme bleibt ohne Position stehen',
-        'touchOff !== null && workZ !== undefined',
-        'touchOff !== null',
       ],
       [
         'Übernommen wird Z von jetzt statt der Wert, der dort steht',
@@ -321,10 +376,21 @@ export const viewFaults: readonly FaultyFile[] = [
         "text.trim() === '' ? Number.NaN : Number(text.replace(',', '.'))",
         "Number(text.replace(',', '.'))",
       ],
+      ['Warum das Speichern nicht ging, steht nicht da', '{invalid ?? problem}', '{invalid}'],
       [
-        'Warum das Speichern nicht ging, steht nicht da',
-        '          {invalid || problem !== null ? (\n',
-        '          {invalid ? (\n',
+        'Eine Nummer gibt es zweimal',
+        'taken.some((other) => other.tool === tool)',
+        'taken.length < 0',
+      ],
+      [
+        'Eine Tasche gibt es zweimal',
+        '  return owner === undefined\n',
+        '  return owner !== null\n',
+      ],
+      [
+        'Eine unlesbare Position lässt die Rückfrage zur Länge offen',
+        'touchOff !== null && touchOffProblem === null',
+        'touchOff !== null',
       ],
     ],
   },
@@ -342,11 +408,16 @@ export const viewFaults: readonly FaultyFile[] = [
         '    if (!isOnline) return undefined;\n',
         '',
       ],
+      [
+        'Was an einem Werkzeug nicht stimmt, sagt niemand',
+        "response.status === 'rejected' ? rejectionText(response) : de.tools.updateError",
+        "response.status === 'rejected' ? commandReasonText(response.reason) : de.tools.updateError",
+      ],
     ],
   },
   {
     file: 'views/diagnostics-view.tsx',
-    tests: ['diagnostics-view'],
+    tests: ['diagnostics-view', 'connection'],
     faults: [
       [
         'Die Rückmeldung vom Not-Aus steht verkehrt herum da',
@@ -379,6 +450,11 @@ export const viewFaults: readonly FaultyFile[] = [
         '      {isOld ? (\n',
         '      {isOld === undefined ? (\n',
       ],
+      [
+        'Hinweis „nicht lesbar“ fehlt in der Diagnose',
+        '      <UnreadableNotice status={status} />\n',
+        '',
+      ],
     ],
   },
   {
@@ -404,6 +480,76 @@ export const viewFaults: readonly FaultyFile[] = [
         'Vorschau: das Gitter liegt neben glatten Koordinaten',
         'Math.round((from + to) / 2 / spacing) * spacing',
         '(from + to) / 2',
+      ],
+    ],
+  },
+  {
+    file: 'features/program/use-mdi-history.ts',
+    tests: ['mdi-history'],
+    faults: [
+      [
+        'Eine ausgeführte MDI-Zeile bleibt stehen',
+        "    setValue((current) => (isDone(current) ? '' : current));\n",
+        '',
+      ],
+      [
+        'Was schon weitergetippt war, geht mit der alten MDI-Zeile verloren',
+        "    setValue((current) => (isDone(current) ? '' : current));\n",
+        "    setValue('');\n",
+      ],
+    ],
+  },
+  {
+    file: 'views/configuration-view.tsx',
+    tests: ['configuration-view'],
+    faults: [
+      [
+        'Richtungstest fährt ohne das Häkchen zum Not-Aus',
+        '<TouchButton disabled={!props.estopReady} onClick={props.onDirectionTest} tone="danger">',
+        '<TouchButton onClick={props.onDirectionTest} tone="danger">',
+      ],
+    ],
+  },
+  {
+    file: 'viz/axis-cross.ts',
+    tests: ['preview-scene'],
+    faults: [
+      [
+        'Vorschau: „X“ steht an der Y-Achse',
+        'label.position.copy(ends[index]!)',
+        'label.position.copy(ends[(index + 1) % ends.length]!)',
+      ],
+    ],
+  },
+  {
+    file: 'viz/preview-scene.ts',
+    tests: ['preview-scene'],
+    faults: [
+      [
+        'Vorschau: Gefahrenes sieht aus wie Offenes und umgekehrt',
+        "feed: { completed: 'done', active: 'active', remaining: 'feed' },",
+        "feed: { completed: 'feed', active: 'active', remaining: 'done' },",
+      ],
+      [
+        'Vorschau steht auf dem Kopf',
+        'this.camera.up.set(0, 0, 1);',
+        'this.camera.up.set(0, 0, -1);',
+      ],
+      [
+        'Vorschau zeigt die Maschine von hinten',
+        'const viewFrom = new Vector3(0.75, -1, 0.8);',
+        'const viewFrom = new Vector3(0.75, 1, 0.8);',
+      ],
+    ],
+  },
+  {
+    file: 'styles/views.css',
+    tests: ['safety-styles'],
+    faults: [
+      [
+        'Tastenkreuz: „Z+“ liegt unten, „Z−“ oben',
+        ".jog-key[data-place='z-plus'] {\n  grid-area: 1 / 5;\n}\n\n.jog-key[data-place='z-minus'] {\n  grid-area: 3 / 5;\n}",
+        ".jog-key[data-place='z-plus'] {\n  grid-area: 3 / 5;\n}\n\n.jog-key[data-place='z-minus'] {\n  grid-area: 1 / 5;\n}",
       ],
     ],
   },

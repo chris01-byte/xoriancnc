@@ -2,7 +2,8 @@ import { useCallback, useRef } from 'react';
 
 import type { CommandResponse, StatusData, StatusFields, ToolEntry } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
-import { formatMillimetres, formatWhole } from '../i18n/format';
+import { formatMillimetres, formatPosition, formatWhole } from '../i18n/format';
+import { OverrideSlider } from './override-slider';
 import { Pane } from './pane';
 
 type OverrideTarget = keyof StatusFields['overrides'];
@@ -78,9 +79,18 @@ function ToolFacts({
 }) {
   if (tool === undefined) return <p>{de.common.unknown}</p>;
   const entry = tools?.find(({ tool: number }) => number === tool.number);
+  const { doubtful_number } = tool;
   return (
     <p className="technology__tool">
       <output aria-label={de.technology.tool}>{tool.number}</output>{' '}
+      {/* SAFETY: LinuxCNC calculates with the old tool, but the new one may be in the spindle. */}
+      {doubtful_number === null ? null : (
+        <mark>
+          {doubtful_number === 0
+            ? de.technology.maybeEmpty
+            : interpolate(de.technology.maybeTool, { tool: doubtful_number })}
+        </mark>
+      )}{' '}
       {tool.number === 0
         ? de.technology.noTool
         : entry === undefined
@@ -91,7 +101,7 @@ function ToolFacts({
             })}
       <small>
         {tool.length_offset_active
-          ? interpolate(de.technology.length, { length: tool.length_offset_mm.toFixed(3) })
+          ? interpolate(de.technology.length, { length: formatPosition(tool.length_offset_mm) })
           : de.technology.noLength}
       </small>
     </p>
@@ -103,13 +113,13 @@ function SpindleFacts({ spindle }: { spindle: StatusData['spindle'] }) {
   const { rpm_actual, rpm_set, stale } = spindle;
   return (
     <p>
+      {/* SAFETY: Telemetry freshness is determined only by the service and must never be hidden or
+          used as a release. It comes first, the end of a line may be cut off. */}
+      {stale ? <mark>{de.technology.stale}</mark> : null}{' '}
       <output aria-label={de.technology.spindle}>
         {rpm_actual === null ? de.common.unknown : formatWhole(rpm_actual)}
       </output>{' '}
       {interpolate(de.technology.spindleSet, { set: formatWhole(rpm_set) })}
-      {/* SAFETY: Telemetry freshness is determined only by the service and must never be hidden or
-          used as a release. */}
-      {stale ? <mark>{de.technology.stale}</mark> : null}
     </p>
   );
 }
@@ -126,26 +136,18 @@ interface OverrideProps {
 /** Anteil in Prozent, darunter der Regler. */
 function Override({ isDisabled, onSet, readOnly, target, value }: OverrideProps) {
   const label = interpolate(de.technology.override, { name: de.technology[target] });
-  const maximum = target === 'rapid' ? 100 : 200;
   return (
     <>
       <output aria-label={label} className="technology__percent">
         {value === null ? de.common.unknown : `${value.toFixed(0)} %`}
       </output>
       {readOnly ? null : (
-        <input
-          aria-label={label}
-          // SAFETY: Without the present value the slider stands somewhere, and the first touch would
-          // send that.
-          data-unknown={value === null || undefined}
-          disabled={isDisabled || value === null}
-          max={maximum}
-          min={0}
-          onChange={(event) => onSet(Number(event.currentTarget.value))}
-          step={1}
-          style={{ '--filled': `${((value ?? 0) / maximum) * 100}%` } as React.CSSProperties}
-          type="range"
-          value={value ?? 0}
+        <OverrideSlider
+          disabled={isDisabled}
+          label={label}
+          maximum={target === 'rapid' ? 100 : 200}
+          onChange={onSet}
+          value={value}
         />
       )}
     </>

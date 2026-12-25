@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import type { StatusData, ToolEntry } from '../api/protocol';
+import { axes, type StatusData, type ToolEntry } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
@@ -126,6 +126,8 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
           onCancel={() => setOpen(null)}
           onSave={(entry) => void save(entry)}
           problem={error}
+          taken={tools.filter((tool) => open !== 'edit' || tool !== selected)}
+          touchOffProblem={touchOffProblem(status)}
           workZ={status?.position?.work.z}
         />
       ) : null}
@@ -156,6 +158,20 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
       )}
     </section>
   );
+}
+
+/**
+ * Warum die jetzige Höhe gerade keine Länge ist, `null`, wenn sie es ist.
+ *
+ * SAFETY: With G43 in force the length of the old tool is already subtracted from it. The table got
+ * almost 0 for a tool of 60 mm, and the next one would have gone 60 mm too deep.
+ */
+function touchOffProblem(status: StatusData | null): string | null {
+  if (status?.position === undefined || status.tool === undefined || status.homed === undefined) {
+    return de.tools.touchOffUnknown;
+  }
+  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;
+  return status.tool.length_offset_active ? de.tools.touchOffCorrected : null;
 }
 
 /** Warum sich die Länge gerade nicht messen lässt, `null`, wenn es geht. */

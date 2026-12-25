@@ -1,6 +1,6 @@
 import { axes, type StatusData } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
-import { visibleStatus } from './action-availability';
+import { unreadableFields, visibleStatus } from './action-availability';
 import type { MachineStoreState } from './machine-store';
 
 /** Was das Zustandsfeld zeigen kann. Die Reihenfolge und die Farben nennt ADR-0035. */
@@ -22,6 +22,7 @@ const tones: Record<MachineKind, Tone> = {
   connecting: 'neutral',
   lost: 'lost',
   unreadable: 'danger',
+  unknown_reference: 'caution',
   failed: 'danger',
   estop: 'danger',
   starting: 'neutral',
@@ -41,26 +42,59 @@ export function describeMachine(state: MachineStoreState): MachineView {
   const status = visibleStatus(state);
   const kind = kindOf(state, status);
   const { title, detail } = de.machine[kind];
+  const missing = kind in needsNoValues ? null : missingText(status);
   return {
     kind,
-    tone: tones[kind],
+    // SAFETY: Something is wrong, but whatever moves keeps the colour of moving.
+    tone: missing !== null && tones[kind] === 'neutral' ? 'caution' : tones[kind],
     title,
     detail:
       state.freshness === 'stale' && status !== null
         ? de.connection.outdated
-        : (detailOf(kind, status) ?? detail),
+        : (missing ?? detailOf(kind, status) ?? detail),
   };
+}
+
+/** Hier gibt es keine Werte, oder es steht schon da, was fehlt. */
+const needsNoValues: Partial<Record<MachineKind, true>> = {
+  login: true,
+  connecting: true,
+  lost: true,
+  unreadable: true,
+  unknown_reference: true,
+  failed: true,
+  starting: true,
+};
+/** So viele Namen haben in der zweiten Zeile Platz. */
+const mostNames = 2;
+
+/**
+ * Nenne, was gerade nicht zu lesen ist, `null`, wenn nichts fehlt.
+ *
+ * SAFETY: It used to be a bar above the view. On a phone it moved every key when it went away, and
+ * „Z minus“ lay where „Z plus“ had been. Here it moves nothing. „Diagnose“ tells more.
+ */
+function missingText(status: StatusData | null): string | null {
+  const missing = unreadableFields(status);
+  if (missing.length === 0) return null;
+  return missing.length > mostNames
+    ? interpolate(de.unreadable.many, { count: missing.length })
+    : interpolate(de.unreadable.title, {
+        fields: missing.map((name) => de.statusField[name]).join(', '),
+      });
 }
 
 function kindOf(state: MachineStoreState, status: StatusData | null): MachineKind {
   if (state.connection === 'login') return 'login';
   if (state.freshness === 'lost') return 'lost';
   if (status === null) return 'connecting';
-  const { activity, homed } = status;
-  // SAFETY: Whether something moves is unknown. This must never look like „Bereit“.
-  if (activity === undefined) return 'unreadable';
-  const isHomed = homed !== undefined && axes.every((axis) => homed[axis]);
-  return activity === 'idle' && !isHomed ? 'not_homed' : activity;
+  const { activity, homed, link } = status;
+  // SAFETY: Whether something moves is unknown. This must never look like „Bereit“. Without `link`
+  // nobody knows whether the values are measured at all.
+  if (activity === undefined || link === undefined) return 'unreadable';
+  if (activity !== 'idle') return activity;
+  if (homed === undefined) return 'unknown_reference';
+  return axes.every((axis) => homed[axis]) ? 'idle' : 'not_homed';
 }
 
 function detailOf(kind: MachineKind, status: StatusData | null): string | null {
@@ -73,20 +107,41 @@ function detailOf(kind: MachineKind, status: StatusData | null): string | null {
       return tool === 0 ? de.toolChange.emptySpindle : interpolate(de.toolChange.insert, { tool });
     }
     case 'not_homed': {
+      if (isTurning(status)) return de.spindleState.stillTurning;
       const missing = axes.filter((axis) => status?.homed?.[axis] !== true);
       const names = missing.map((axis) => de.axis[axis]).join(', ');
       return interpolate(de.machine.not_homed.detail, { axes: names });
     }
+    case 'off':
+    case 'estop':
+      return isTurning(status) ? de.spindleState.stillTurning : null;
     case 'program':
     case 'program_paused':
     case 'idle': {
-      // SAFETY: „Aus“ only means that it has been switched off. It may still be running down.
-      const direction = status?.spindle?.direction;
-      return direction === undefined
-        ? null
-        : de.spindleToo[kind][direction === 'stopped' ? 'off' : 'on'];
+      const spindle = status?.spindle;
+      if (spindle === undefined) return null;
+      const isOn = spindle.direction !== 'stopped';
+      const { atRest, on, slowing, unmeasured } = de.spindleState;
+      const text = isOn
+        ? on
+        : spindle.at_rest === null
+          ? unmeasured
+          : spindle.at_rest
+            ? atRest
+            : slowing;
+      return interpolate(de.axesToo[kind], { spindle: text });
     }
     default:
       return null;
   }
+}
+
+/**
+ * Ob die Spindel gemessen dreht.
+ *
+ * SAFETY: „Spindel aus“ stood there right after switching off. From 24000 rpm she runs down for
+ * seconds, and somebody may reach in.
+ */
+function isTurning(status: StatusData | null): boolean {
+  return status?.spindle?.at_rest === false;
 }

@@ -10,6 +10,11 @@ export function formatMillimetres(value: number): string {
   });
 }
 
+/** Länge mit immer drei Stellen, so wie sie im Programm steht. Nie „-0.000“. */
+export function formatPosition(value: number): string {
+  return (Math.round(value * 1000) / 1000 + 0).toFixed(3);
+}
+
 /**
  * Ganze Zahl ohne Punkt nach den Tausendern.
  *

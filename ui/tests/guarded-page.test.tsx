@@ -42,7 +42,7 @@ describe('SAFETY: Gesperrte Seite', () => {
   const hittable = () =>
     [...document.querySelectorAll('button, input, select, textarea, summary, a, canvas')]
       .filter(canBeHit)
-      .map((element) => element.firstChild?.textContent);
+      .map((element) => element.firstChild?.textContent || element.textContent);
 
   it.each([
     ['setup', [de.setup.disable]],

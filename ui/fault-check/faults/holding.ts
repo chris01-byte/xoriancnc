@@ -362,4 +362,75 @@ export const holdFaults: readonly FaultyFile[] = [
       ['Jog beginnt „Dauernd“', 'useState<JogStep>(0.1)', 'useState<JogStep>(null)'],
     ],
   },
+  {
+    file: 'components/override-slider.tsx',
+    tests: ['override-slider'],
+    faults: [
+      [
+        'Regler: Antippen verstellt ihn',
+        '      if (Math.abs(clientX - current.x) < slipPx) return;\n',
+        '',
+      ],
+      [
+        'Regler: springt beim Anfassen',
+        '      current.x += Math.sign(clientX - current.x) * slipPx;\n',
+        '',
+      ],
+      [
+        'Regler: folgt der rechten Maustaste',
+        'event.button !== 0 || !event.isPrimary',
+        '!event.isPrimary',
+      ],
+      [
+        'Regler: folgt einem weiteren Finger',
+        'event.button !== 0 || !event.isPrimary',
+        'event.button !== 0',
+      ],
+      [
+        'Regler: gesperrt und trotzdem zu fassen',
+        '!event.isPrimary || disabled || value === null',
+        '!event.isPrimary || value === null',
+      ],
+      ['Regler: folgt auch fremden Fingern', ' || current.pointerId !== pointerId', ''],
+      [
+        'Regler: Loslassen außerhalb des Fensters zählt nicht',
+        'disabled || (buttons & primaryButton) === 0',
+        'disabled',
+      ],
+      [
+        'Regler: wird er gesperrt, folgt er weiter',
+        'disabled || (buttons & primaryButton) === 0',
+        '(buttons & primaryButton) === 0',
+      ],
+      ['Regler: folgt weiter, während die Seite rollt', '          onPointerCancel={letGo}\n', ''],
+      [
+        'Regler: folgt weiter, wenn er den Finger verloren hat',
+        '          onLostPointerCapture={letGo}\n',
+        '',
+      ],
+      ['Regler: folgt nach dem Loslassen weiter', '          onPointerUp={letGo}\n', ''],
+      [
+        'Regler: läuft über sein Ende hinaus',
+        'Math.min(maximum, Math.max(0, Math.round(current.from + moved)))',
+        'Math.round(current.from + moved)',
+      ],
+      [
+        'Regler: eine Taste springt ans Ende',
+        '          if (farKeys.has(event.key)) event.preventDefault();\n',
+        '          void event;\n',
+      ],
+      ['Regler: zeigt beim Ziehen nicht, wohin', '    setWanted(next);\n', ''],
+      ['Regler: steht nach dem Loslassen, wo er hingezogen war', '    setWanted(null);\n', ''],
+      [
+        'Ein Regler ohne bekannte Stellung lässt sich bewegen',
+        'disabled={disabled || value === null}',
+        'disabled={disabled}',
+      ],
+      [
+        'Ein gesperrter Regler nimmt Tasten an',
+        'disabled={disabled || value === null}',
+        'disabled={value === null}',
+      ],
+    ],
+  },
 ];

@@ -16,7 +16,20 @@ type Wait = keyof typeof pressGuard;
 const ownDoingMs = 500;
 const checkEveryMs = 50;
 
+/** Sie lösen etwas aus, was gerade den Fokus hat, oder fahren eine Achse. */
+const actingKeys = new Set([
+  'Enter',
+  ' ',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'PageUp',
+  'PageDown',
+]);
+
 interface Press {
+  /** `key` für eine Taste der Tastatur. Sie hat keinen Ort. */
   pointerType: string;
   x: number;
   y: number;
@@ -40,6 +53,12 @@ function stopOnlyWhatWasThere(event: TouchEvent): void {
     const isGone = !(target as Node).isConnected;
     if (isGone || stopsBefore.get(identifier)?.has(below) !== true) event.preventDefault();
   }
+}
+
+/** Ob jemand gerade schreibt. Dann ist nur die Eingabetaste mehr als ein Zeichen. */
+function isTyping(target: EventTarget | null, key: string): boolean {
+  if (target instanceof HTMLTextAreaElement) return true;
+  return target instanceof HTMLInputElement && target.type === 'text' && key !== 'Enter';
 }
 
 /** Weiß, welche Finger und Maustasten gerade drücken, und wartet, bis sie ruhen. */
@@ -90,6 +109,25 @@ class Presses {
     for (const name of ['pointerdown', 'pointerup', 'keydown']) {
       window.addEventListener(name, act, { capture: true, passive: true });
     }
+    window.addEventListener('keydown', (event) => this.dropKey(event), true);
+  }
+
+  /**
+   * Verwirf eine Taste, solange die Seite nur noch `StopButton` annimmt.
+   *
+   * SAFETY: Whoever stops with Esc goes on hammering, too, and Enter is right beside it. It pressed
+   * whatever had the focus.
+   */
+  private dropKey(event: KeyboardEvent): void {
+    const { body } = document;
+    if (body.dataset.guarded === undefined || !actingKeys.has(event.key)) return;
+    const { target } = event;
+    if (isTyping(target, event.key)) return;
+    if (target instanceof Element && target.closest('.stop-button') !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    body.dataset.guarded = 'pressed';
+    for (const notice of this.waiting) notice({ pointerType: 'key', x: NaN, y: NaN });
   }
 
   /** Ob außer dem jüngsten Druck noch einer anhält. */
@@ -166,7 +204,8 @@ function guardPage(layer: HTMLElement | null, closesItself: boolean): void {
       guardWait = 'quietMs';
       delete document.body.dataset.guarded;
     },
-    ({ x, y }) =>
+    ({ pointerType, x, y }) =>
+      pointerType === 'key' ||
       places.some(
         ({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom,
       ),

@@ -85,8 +85,11 @@ describe('ConfigurationView', () => {
     fireEvent.click(screen.getByRole('button', { name: de.configuration.previous }));
     fireEvent.click(screen.getByRole('button', { name: de.configuration.previous }));
 
+    // SAFETY: Er bewegt eine Achse mit Werten, die noch niemand erprobt hat.
+    const test = screen.getByRole('button', { name: de.configuration.directionTest });
+    expect(test).toBeDisabled();
     fireEvent.click(screen.getByLabelText(de.configuration.estopReady));
-    fireEvent.click(screen.getByRole('button', { name: de.configuration.directionTest }));
+    fireEvent.click(test);
     expect(
       await screen.findByRole('dialog', { name: de.configuration.directionConfirmTitle }),
     ).toBeInTheDocument();

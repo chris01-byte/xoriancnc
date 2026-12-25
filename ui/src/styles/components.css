@@ -320,72 +320,68 @@
   font-weight: 600;
 }
 
-/* Die Fläche zum Ziehen ist höher als der Balken, den man sieht, und reicht bis in den Text darüber. */
-.technology input[type='range'] {
-  --track: 14px;
+/* Regler. Fassen lässt sich nur der Griff, siehe override-slider.tsx. Seine Fläche ist breiter als
+   das, was man sieht, und reicht bis in den Text darüber. */
+.slider {
+  --handle: 44px;
+  --knob: 22px;
 
+  position: relative;
   grid-column: 2 / 4;
-  width: 100%;
   height: var(--touch);
   margin: -12px 0 -2px;
-  border: 0;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
 }
 
-.technology input[type='range']::-webkit-slider-runnable-track {
-  height: var(--track);
+.slider::before {
+  position: absolute;
+  inset: calc(50% - 7px) calc((var(--handle) - var(--knob)) / 2);
   background: linear-gradient(var(--color-accent), var(--color-accent)) no-repeat var(--color-line);
-  background-size: var(--filled) 100%;
+  background-size: calc(var(--knob) / 2 + (100% - var(--knob)) * var(--part)) 100%;
+  content: '';
 }
 
-.technology input[type='range']::-webkit-slider-thumb {
-  width: 16px;
-  height: 28px;
-  margin-top: -7px;
-  border: 0;
-  appearance: none;
+.slider input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.slider:has(input:focus-visible) {
+  outline: 3px solid var(--color-accent);
+}
+
+/* Wer hier senkrecht wischt, rollt die Seite. */
+.slider__handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc((100% - var(--handle)) * var(--part));
+  width: var(--handle);
+  cursor: ew-resize;
+  touch-action: pan-y;
+  -webkit-touch-callout: none;
+}
+
+.slider__handle::before {
+  position: absolute;
+  inset: 8px calc((var(--handle) - var(--knob)) / 2);
   background: var(--color-text);
+  content: '';
 }
 
-.technology input[type='range']::-moz-range-track {
-  height: var(--track);
-  background: var(--color-line);
-}
-
-.technology input[type='range']::-moz-range-progress {
-  height: var(--track);
-  background: var(--color-accent);
-}
-
-.technology input[type='range']::-moz-range-thumb {
-  width: 16px;
-  height: 28px;
-  border: 0;
-  border-radius: 0;
-  background: var(--color-text);
-}
-
-.technology input[type='range']:disabled {
-  cursor: default;
-}
-
-.technology input[type='range']:disabled::-webkit-slider-runnable-track {
+.slider[data-disabled]::before {
   background-image: none;
 }
 
-.technology input[type='range']:disabled::-webkit-slider-thumb {
+.slider[data-disabled] .slider__handle {
+  cursor: default;
+}
+
+.slider[data-disabled] .slider__handle::before {
   background: var(--color-key-off-text);
-}
-
-/* SAFETY: Without a known value the slider shows none. */
-.technology input[data-unknown]::-webkit-slider-thumb {
-  visibility: hidden;
-}
-
-.technology input[data-unknown]::-moz-range-thumb {
-  visibility: hidden;
 }
 
 .modes p {
@@ -541,12 +537,34 @@
   position: relative;
 }
 
+/* In der Tastenreihe sieht er aus wie seine Nachbarn. */
+.softkey.hold-button.touch-button {
+  flex-direction: column;
+  gap: 0;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 0;
+  background: var(--color-key);
+  color: var(--color-key-text);
+  font-size: var(--text-key);
+  font-weight: 600;
+}
+
+.softkey.hold-button.touch-button:disabled {
+  background: var(--color-key-off);
+  color: var(--color-key-off-text);
+}
+
 /* Beim Halten füllt sich der Knopf von links. */
 .hold-button__fill {
   position: absolute;
   inset: 0 auto 0 0;
   background: var(--color-action);
   transition: width 50ms linear;
+}
+
+.softkey .hold-button__fill {
+  background: var(--color-running-soft);
 }
 
 /* Hier beginnt kein Wischen: Wer den Knopf berührt, will anhalten. */

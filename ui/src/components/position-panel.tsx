@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { axes, type Axis, type Position, type StatusData } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
+import { formatPosition } from '../i18n/format';
 import { Choice } from './choice';
 import { Pane } from './pane';
 import { ReferenceMark } from './symbols';
@@ -31,10 +32,10 @@ export function PositionPanel({ status }: { status: StatusData | null }) {
           <span className="position__axis">{de.axis[axis]}</span>
           <HomedMark homed={status?.homed} axis={axis} />
           <output aria-label={interpolate(de.dro.value, { axis: de.axis[axis] })}>
-            {formatPosition(position, axis)}
+            {textOf(position, axis)}
           </output>
           <small>
-            {de.dro.dtg} {formatPosition(rest, axis)}
+            {de.dro.dtg} {textOf(rest, axis)}
           </small>
         </div>
       ))}
@@ -56,6 +57,6 @@ function HomedMark({ axis, homed }: { axis: Axis; homed: StatusData['homed'] }) 
   );
 }
 
-function formatPosition(position: Position | null, axis: Axis): string {
-  return position === null ? de.common.unknown : position[axis].toFixed(3);
+function textOf(position: Position | null, axis: Axis): string {
+  return position === null ? de.common.unknown : formatPosition(position[axis]);
 }

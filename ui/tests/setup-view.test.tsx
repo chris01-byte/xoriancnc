@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { StatusData } from '../src/api/protocol';
+import type { Axis, StatusData } from '../src/api/protocol';
 import { homingSteps } from '../src/features/setup/homing-steps';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { useJogChoice } from '../src/features/setup/use-jog-choice';
@@ -10,6 +10,7 @@ import type { SetupActionAvailability } from '../src/state/action-availability';
 import { pressGuard } from '../src/state/press-guard';
 import { SetupView } from '../src/views/setup-view';
 import { baseStatus, rejectedResponse, withoutField } from './fixtures';
+import { expectTextFocused } from './focus';
 
 const available: SetupActionAvailability = {
   connected: true,
@@ -75,6 +76,29 @@ afterEach(() => {
 });
 
 describe('Tastenkreuz', () => {
+  it('SAFETY: nennt auf jeder Taste die Achse und die Richtung, in die sie fährt', () => {
+    // Wörtlich und nicht aus der Sprachdatei: Vertauscht jemand sie dort, fällt es sonst nicht auf.
+    render(view());
+    const keys = [
+      ['X+', 'x', 'plus'],
+      ['X−', 'x', 'minus'],
+      ['Y+', 'y', 'plus'],
+      ['Y−', 'y', 'minus'],
+      ['Z+', 'z', 'plus'],
+      ['Z−', 'z', 'minus'],
+    ] as const;
+    for (const [text, axis, direction] of keys) {
+      const key = screen.getByText(text).closest('button')!;
+      expect(key.dataset.place).toBe(`${axis}-${direction}`);
+      sendCommand.mockClear();
+      fireEvent.click(key);
+      expect(sendCommand).toHaveBeenCalledExactlyOnceWith(
+        'jog.increment',
+        expect.objectContaining({ axis, direction }),
+      );
+    }
+  });
+
   it('SAFETY: fährt zuerst Schritte von 0,1 mm und mit einem Zehntel der Grenze im Profil', () => {
     render(view());
     fireEvent.click(jogKey('X', 'plus'));
@@ -343,7 +367,7 @@ describe('Fahren mit Tasten', () => {
     act(() => zero.focus());
     expect(isOn()).toBe(false);
     fireEvent.click(zero);
-    expect(screen.getByRole('dialog')).toHaveFocus();
+    expectTextFocused(screen.getByRole('dialog'));
     press({ code: 'ArrowLeft', key: 'ArrowLeft' });
     fireEvent.keyUp(window, right);
 
@@ -407,7 +431,7 @@ describe('Referenzfahrt', () => {
         .map((step) => step.textContent),
     ).toEqual(['Z nach oben', 'X nach minus, Y nach minus']);
     expect(dialog).toHaveTextContent(de.homing.warning);
-    expect(dialog).toHaveFocus();
+    expectTextFocused(dialog);
     fireEvent.click(start());
     expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', { axis: 'all' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -449,11 +473,69 @@ describe('Referenzfahrt', () => {
     expect(sendCommand).not.toHaveBeenCalled();
   });
 
-  it('sagt auch, wenn Reihenfolge und Richtung nicht zu lesen sind', () => {
-    render(view(available, withoutField('axes')));
+  it.each([
+    ['axes', de.homing.unknown],
+    ['io', de.homing.switchesUnknown],
+  ] as const)('SAFETY: fährt nicht los, solange %s nicht zu lesen ist', (name, reason) => {
+    render(view(available, withoutField(name)));
     open();
-    expect(screen.getByText(de.homing.unknown)).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent(reason);
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
+    expect(start()).toBeDisabled();
+  });
+
+  /** Diese Achsen stehen laut Status auf ihrem Referenzschalter. */
+  const standingOn = (...pressed: Axis[]) => {
+    const limits = structuredClone(baseStatus.io.limits);
+    for (const axis of pressed) limits[axis].home = true;
+    return { ...baseStatus, io: { ...baseStatus.io, limits } };
+  };
+  const steps = () => screen.getAllByRole('listitem').map((step) => step.textContent);
+
+  it('SAFETY: sagt, wohin eine Achse fährt, die schon auf ihrem Schalter steht', () => {
+    // „Z nach oben“ stand da. Sie fuhr zuerst nach unten, bei klemmendem Schalter bis zum Anschlag.
+    render(view(available, standingOn('z', 'x')));
+    open();
+    expect(steps()).toEqual([
+      'Z zuerst nach unten, dann nach oben',
+      'X zuerst nach plus, dann nach minus, Y nach minus',
+    ]);
+    expect(screen.getByRole('group', { name: de.homing.onSwitch })).toHaveTextContent(
+      de.homing.onSwitchHint,
+    );
+    expect(start()).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Z steht wirklich auf dem Schalter' }));
+    expect(start()).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'X steht wirklich auf dem Schalter' }));
+    fireEvent.click(start());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', {
+      axis: 'all',
+      on_switch: ['x', 'z'],
+    });
+  });
+
+  it('SAFETY: vergisst eine Bestätigung nicht, lässt sie aber zurücknehmen', () => {
+    render(view(available, standingOn('z')));
+    open();
+    const check = () => screen.getByRole('checkbox');
+    fireEvent.click(check());
+    fireEvent.click(check());
+    expect(start()).toBeDisabled();
+    fireEvent.click(check());
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Y' }));
+    // Y steht auf keinem Schalter, da ist nichts zu bestätigen.
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    fireEvent.click(start());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', { axis: 'y' });
+  });
+
+  it('SAFETY: verlangt eine neue Bestätigung, wenn ein Schalter erst jetzt auslöst', () => {
+    const rendered = render(view());
+    open();
     expect(start()).toBeEnabled();
+    rendered.rerender(view(available, standingOn('y')));
+    expect(start()).toBeDisabled();
+    expect(steps()).toEqual(['Z nach oben', 'X nach minus, Y zuerst nach plus, dann nach minus']);
   });
 
   it('ordnet nach der Nummer im Profil, gleiche Nummern fahren zusammen', () => {
@@ -462,7 +544,11 @@ describe('Referenzfahrt', () => {
       homing: { sequence, direction },
     });
     const setup = { x: axis(2, 'plus'), y: axis(10, 'minus'), z: axis(2, 'minus') };
-    expect(homingSteps(setup, 'all')).toEqual(['X nach plus, Z nach unten', 'Y nach minus']);
+    expect(homingSteps(setup, 'all', [])).toEqual(['X nach plus, Z nach unten', 'Y nach minus']);
+    expect(homingSteps(setup, 'all', ['x', 'y', 'z'])).toEqual([
+      'X zuerst nach minus, dann nach plus, Z zuerst nach oben, dann nach unten',
+      'Y zuerst nach plus, dann nach minus',
+    ]);
   });
 });
 

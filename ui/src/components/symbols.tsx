@@ -43,6 +43,7 @@ const machineShapes: Partial<Record<MachineKind, ShapeName>> = {
   connecting: 'dots',
   lost: 'link',
   unreadable: 'warning',
+  unknown_reference: 'warning',
   failed: 'warning',
   estop: 'bar',
   starting: 'dots',

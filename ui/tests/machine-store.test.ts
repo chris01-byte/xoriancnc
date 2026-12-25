@@ -85,6 +85,20 @@ describe('Status', () => {
     store.receiveStatus(parsed(statusDelta(3)));
     expect(store.getSnapshot().commandError?.reason).toBe('busy');
   });
+
+  it('merkt sich zu einer Ablehnung, wann sie kam und nach welcher Meldung', () => {
+    const store = connected();
+    const refuse = () => {
+      store.recordCommandRejection(rejectedResponse('x', 'busy'));
+      return store.getSnapshot().commandError;
+    };
+    expect(refuse()).toMatchObject({ after: null });
+    store.recordEvent(apiEvent(1));
+    store.recordEvent(apiEvent(2));
+    const { after, at } = refuse()!;
+    expect(after).toBe('event-2');
+    expect(Math.abs(Date.now() - Date.parse(at))).toBeLessThan(5000);
+  });
 });
 
 describe('Meldungen', () => {

@@ -8,7 +8,6 @@
   min-height: 0;
   padding: 16px 16px 16px calc(var(--side-width) + 16px);
   background: var(--color-shade);
-  outline: none;
 }
 
 .dialog {
@@ -47,6 +46,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   container-type: scroll-state;
+  outline: none;
 }
 
 /* Die Knöpfe bleiben zu sehen, auch wenn der Text darüber rollt. */
@@ -289,6 +289,10 @@
   justify-content: center;
   grid-template-columns: min(480px, 100%);
   padding: 16px;
+}
+
+.login__pin {
+  -webkit-text-security: disc;
 }
 
 .login h1 {

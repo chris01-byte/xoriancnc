@@ -8,8 +8,8 @@ export const dialogFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Ein Knopf der Seite behält unter dem Dialog den Fokus',
-        "    if (!isCovered && document.activeElement?.closest('.stop') == null) backdrop.current?.focus();\n",
-        '',
+        'body.current?.focus();',
+        'void 0;',
       ],
       [
         'Der Dialog nimmt „Stopp“ den Fokus weg',
@@ -54,12 +54,17 @@ export const dialogFaults: readonly FaultyFile[] = [
   },
   {
     file: 'components/confirm-dialog.tsx',
-    tests: ['press-guard'],
+    tests: ['press-guard', 'setup-view'],
     faults: [
       [
         'Rückfrage lässt sich mit einem Doppeltipp bestätigen',
+        'disabled={!canConfirm || !isSettled}',
+        'disabled={!canConfirm}',
+      ],
+      [
+        'Referenzfahrt beginnt, ohne dass jemand nachgesehen hat',
+        'disabled={!canConfirm || !isSettled}',
         'disabled={!isSettled}',
-        'disabled={false}',
       ],
     ],
   },
@@ -108,6 +113,16 @@ export const dialogFaults: readonly FaultyFile[] = [
         'Start: Unterbrochen heißt nicht gestartet, sagt aber niemand',
         '      setProblem(de.start.unclear);\n',
         '',
+      ],
+      [
+        'Startdialog lässt sich abbrechen, während der Start schon läuft',
+        '<TouchButton disabled={starting} onClick={onClose}>',
+        '<TouchButton onClick={onClose}>',
+      ],
+      [
+        'Startdialog: Fahrbereich und Erlaubtes vertauscht',
+        '<td>{rangeText(range.min_mm, range.max_mm)}</td>\n                  <td>{rangeText(range.travel_min_mm, range.travel_max_mm)}</td>',
+        '<td>{rangeText(range.travel_min_mm, range.travel_max_mm)}</td>\n                  <td>{rangeText(range.min_mm, range.max_mm)}</td>',
       ],
     ],
   },
@@ -201,6 +216,11 @@ export const dialogFaults: readonly FaultyFile[] = [
         '',
       ],
       ['Wechsel: der Schutz danach ist zu kurz', ' closesItself title', ' title'],
+      [
+        'Werkzeugwechsel: groß steht die Tasche statt der Nummer',
+        '{tool === 0 ? de.toolChange.noTool : `T${tool}`}</strong>',
+        '{tool === 0 ? de.toolChange.noTool : `T${details?.pocket ?? tool}`}</strong>',
+      ],
     ],
   },
   {
@@ -218,11 +238,6 @@ export const dialogFaults: readonly FaultyFile[] = [
         'onClick={() => void apply()}',
       ],
       [
-        'Antasten beginnt mit einem Doppeltipp',
-        'disabled={!isSettled} onClick={() => void start()}',
-        'onClick={() => void start()}',
-      ],
-      [
         'Antastergebnis lässt sich nach 0,7 s übernehmen',
         "(result?.resultId ?? null), 'surpriseMs')",
         '(result?.resultId ?? null))',
@@ -235,15 +250,34 @@ export const dialogFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Referenzfahrt: fährt immer alle Achsen',
-        'onConfirm={() => onConfirm(target)}',
-        "onConfirm={() => onConfirm('all')}",
+        'onConfirm(target, onSwitch)}',
+        "onConfirm('all', onSwitch)}",
       ],
-      ['Referenzfahrt: andere Achse gewählt, sofort zu bestätigen', '      content={target}\n', ''],
+      [
+        'Referenzfahrt: andere Achse gewählt, sofort zu bestätigen',
+        "      content={`${target} ${onSwitch.join('')}`}\n",
+        '',
+      ],
       ['Referenzfahrt: niemand warnt', '        {de.homing.warning}\n', ''],
       [
         'Referenzfahrt: Reihenfolge fehlt, und niemand sagt es',
-        '        <p>{de.homing.unknown}</p>\n',
-        '        <p />\n',
+        '{setup === undefined ? de.homing.unknown : de.homing.switchesUnknown}',
+        '{setup === undefined ? null : de.homing.switchesUnknown}',
+      ],
+      [
+        'Referenzfahrt: ein Haken gilt für alle Achsen',
+        'onSwitch.every((axis) => checked.includes(axis))',
+        '(onSwitch.length === 0 || checked.length > 0)',
+      ],
+      [
+        'Referenzfahrt: beginnt, obwohl niemand die Schalter lesen kann',
+        'const isKnown = io !== undefined && setup !== undefined;',
+        'const isKnown = setup !== undefined;',
+      ],
+      [
+        'Referenzfahrt: ein Haken lässt sich nicht zurücknehmen',
+        'before.filter((other) => other !== axis)',
+        'before',
       ],
     ],
   },
@@ -254,13 +288,23 @@ export const dialogFaults: readonly FaultyFile[] = [
       ['Referenzfahrt: Reihenfolge verkehrt herum', 'one - other', 'other - one'],
       [
         'Referenzfahrt: Z heißt „nach plus“ statt „nach oben“',
-        "axis === 'z' ? de.homing.vertical[direction] : de.homing.flat[direction]",
-        'de.homing.flat[direction]',
+        "texts[axis === 'z' ? 'vertical' : 'flat'][direction]",
+        'texts.flat[direction]',
       ],
       [
         'Referenzfahrt: nennt auch Achsen, die nicht fahren',
         "target === 'all' ? axes : [target]",
         'axes',
+      ],
+      [
+        'Referenzfahrt: sagt nicht, dass die Achse zuerst andersherum fährt',
+        'onSwitch.includes(axis) ? de.homing.awayFirst : de.homing.straight',
+        'de.homing.straight',
+      ],
+      [
+        'Referenzfahrt: nennt auch Schalter von Achsen, die nicht fahren',
+        'homingAxes(target).filter((axis) => io.limits[axis].home)',
+        'axes.filter((axis) => io.limits[axis].home)',
       ],
     ],
   },

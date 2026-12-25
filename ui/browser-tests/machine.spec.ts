@@ -1,12 +1,12 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { button, openView, stopButton } from './pages';
+import { button, middle, openView, stopButton } from './pages';
 
 /**
  * Die wichtigsten Handgriffe an einem echten LinuxCNC im Simulator, so wie ein Bediener sie macht. Jeder
  * Test bringt die Maschine zuerst selbst in einen bekannten Zustand.
  */
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: 'serial', timeout: 90_000 });
 
 const program = [
   'G21 G90 G17',
@@ -19,6 +19,8 @@ const program = [
   'M2',
 ];
 const slow = 20_000;
+/** Eine Referenzfahrt über den ganzen Verfahrweg, mit der Geschwindigkeit aus dem Profil. */
+const wholeTravel = 60_000;
 
 const state = (page: Page) => page.locator('.state-field');
 const axisValue = (page: Page, axis: string) =>
@@ -41,7 +43,7 @@ async function makeReady(page: Page): Promise<void> {
     await expect(state(page)).toContainText(/Nicht referenziert|Bereit/);
   }
   if ((await state(page).textContent())!.includes('Nicht referenziert')) await home(page);
-  await expect(state(page)).toContainText('Bereit', { timeout: slow });
+  await expect(state(page)).toContainText('Bereit', { timeout: wholeTravel });
 }
 
 /** Lege das Werkzeug an, das `program` braucht, falls es fehlt. */
@@ -83,17 +85,51 @@ async function start(page: Page): Promise<void> {
   await button(page, 'Programm starten').click();
 }
 
-/** Halte den Knopf, bis der Wechsel bestätigt ist. */
+/** Drücke darauf und halte, bis die Seite zeigt, was es bewirken soll. */
+async function hold(page: Page, target: Locator, until: () => Promise<void>): Promise<void> {
+  const { x, y } = await middle(target);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await until();
+  await page.mouse.up();
+}
+
 async function confirmToolChange(page: Page): Promise<void> {
   const confirm = page.getByRole('button', { name: /^T5 ist eingesetzt/ });
   await expect(confirm).toBeEnabled({ timeout: slow });
-  const { height, width, x, y } = (await confirm.boundingBox())!;
-  await page.mouse.move(x + width / 2, y + height / 2);
-  await page.mouse.down();
-  await expect(page.getByRole('dialog', { name: 'Werkzeugwechsel' })).toHaveCount(0, {
-    timeout: 5000,
-  });
-  await page.mouse.up();
+  await hold(page, confirm, () =>
+    expect(page.getByRole('dialog', { name: 'Werkzeugwechsel' })).toHaveCount(0, {
+      timeout: 5000,
+    }),
+  );
+}
+
+/** Führe eine Zeile aus, ohne auf ihr Ende zu warten. */
+async function execute(page: Page, line: string): Promise<void> {
+  await openView(page, 'Programm');
+  await page.getByLabel('MDI-Zeile').fill(line);
+  await button(page, 'Zeile ausführen').click();
+}
+
+/** Wo alle Achsen stehen, in Maschinenkoordinaten. */
+async function places(page: Page): Promise<number[]> {
+  await button(page, 'Maschine').click();
+  return Promise.all(['X', 'Y', 'Z'].map((axis) => read(page, axis)));
+}
+
+/** Fahre im Eilgang dorthin und warte, bis alles steht. */
+async function goTo(page: Page, x: number, y: number, z: number): Promise<void> {
+  await execute(page, `G53 G0 X${x} Y${y} Z${z}`);
+  await expect.poll(() => places(page), { timeout: slow }).toEqual([x, y, z]);
+  await expect(state(page)).toContainText('Bereit', { timeout: slow });
+}
+
+/** Sie stehen, wenn sich vier Zehntelsekunden lang nichts ändert. */
+async function expectStandstill(page: Page): Promise<number[]> {
+  const stopped = await places(page);
+  await page.waitForTimeout(400);
+  expect(await places(page)).toEqual(stopped);
+  return stopped;
 }
 
 test('Einschalten und referenzieren', async ({ page }) => {
@@ -101,15 +137,28 @@ test('Einschalten und referenzieren', async ({ page }) => {
   await expect(page.locator('.position__homed[data-homed="true"]')).toHaveCount(3);
 });
 
-test('Ein Druck auf das Tastenkreuz fährt genau einen Schritt', async ({ page }) => {
+test('SAFETY: Jede Taste des Kreuzes fährt einen Schritt in die Richtung, die darauf steht', async ({
+  page,
+}) => {
   await makeReady(page);
+  await goTo(page, 50, 50, -50);
+  await openView(page, 'Einrichten');
   await button(page, '1 mm').click();
-  const before = await read(page, 'X');
-  await page.getByRole('button', { name: 'X plus, 1 mm' }).click();
-  await expect.poll(() => read(page, 'X')).toBeCloseTo(before + 1, 3);
-  await expect(state(page)).toContainText('Bereit');
-  await page.getByRole('button', { name: 'X minus, 1 mm' }).click();
-  await expect.poll(() => read(page, 'X')).toBeCloseTo(before, 3);
+  for (const axis of ['X', 'Y', 'Z']) {
+    const before = await read(page, axis);
+    for (const [sign, expected] of [
+      ['+', before + 1],
+      ['−', before],
+      ['−', before - 1],
+    ] as const) {
+      await page
+        .locator('.jog-key')
+        .filter({ hasText: `${axis}${sign}` })
+        .click();
+      await expect.poll(() => read(page, axis)).toBeCloseTo(expected, 3);
+      await expect(state(page)).toContainText('Bereit');
+    }
+  }
 });
 
 test('SAFETY: „Dauernd“ fährt nur, solange jemand hält', async ({ page }) => {
@@ -129,6 +178,18 @@ test('SAFETY: „Dauernd“ fährt nur, solange jemand hält', async ({ page }) 
   expect(stopped).toBeGreaterThan(before + 1);
   await page.waitForTimeout(400);
   expect(await read(page, 'Y')).toBe(stopped);
+
+  // Hält ihn weiter jemand fest, genügt Esc.
+  await button(page, 'Dauernd').click();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await expect(state(page)).toContainText('Joggen');
+  await page.keyboard.press('Escape');
+  await expect(state(page)).toContainText('Bereit');
+  const afterEscape = await read(page, 'Y');
+  await page.waitForTimeout(400);
+  expect(await read(page, 'Y')).toBe(afterEscape);
+  await page.mouse.up();
 });
 
 test('Nullpunkt setzen und eine MDI-Zeile fahren', async ({ page }) => {
@@ -151,15 +212,32 @@ test('Eine unmögliche Fahrt lehnt LinuxCNC ab, und das steht auf Deutsch da', a
   await expect(state(page)).toContainText('Bereit');
 });
 
+test('SAFETY: „Stopp“ hält eine MDI-Zeile an', async ({ page }) => {
+  await makeReady(page);
+  await goTo(page, 20, 20, -20);
+  await execute(page, 'G53 G1 X300 F1200');
+  await expect(state(page)).toContainText('Vorgang läuft');
+  await expect.poll(async () => (await places(page))[0]).toBeGreaterThan(25);
+  await stopButton(page).click();
+  await expect(state(page)).toContainText('Bereit', { timeout: 5000 });
+  const [x] = await expectStandstill(page);
+  expect(x).toBeLessThan(150);
+});
+
 test('SAFETY: „Stopp“ hält eine Referenzfahrt an', async ({ page }) => {
   await makeReady(page);
+  // Weit weg von den Schaltern. Sonst wäre die Fahrt vorbei, bevor jemand anhalten kann.
+  await goTo(page, 100, 80, -100);
+  await openView(page, 'Einrichten');
   await home(page);
-  await expect(state(page)).toContainText('Referenzfahrt');
+  await expect(state(page)).toContainText('Achsen fahren von selbst');
+  await expect.poll(async () => (await places(page))[2]).toBeGreaterThan(-99);
   await stopButton(page).click();
-  await expect(state(page)).toContainText(/Nicht referenziert|Bereit/, { timeout: 5000 });
-  const stopped = await Promise.all(['X', 'Y', 'Z'].map((axis) => read(page, axis)));
-  await page.waitForTimeout(400);
-  expect(await Promise.all(['X', 'Y', 'Z'].map((axis) => read(page, axis)))).toEqual(stopped);
+  // Wäre sie zu Ende gefahren, hieße es „Bereit“.
+  await expect(state(page)).toContainText('Nicht referenziert', { timeout: 5000 });
+  const [x, y, z] = await expectStandstill(page);
+  expect([x, y]).toEqual([100, 80]);
+  expect(z).toBeLessThan(-5);
 });
 
 test('Ein Programm mit Werkzeugwechsel läuft bis zum Ende', async ({ page }) => {
@@ -194,8 +272,9 @@ test('SAFETY: „Stopp“ und „Pause“ halten ein laufendes Programm an', asy
   const paused = await read(page, 'X');
   await page.waitForTimeout(400);
   expect(await read(page, 'X')).toBe(paused);
-  await button(page, 'Fortsetzen').click();
-  await expect(state(page)).toContainText('Programm läuft');
+  await hold(page, page.getByRole('button', { name: /^Fortsetzen/ }), () =>
+    expect(state(page)).toContainText('Programm läuft', { timeout: 5000 }),
+  );
 
   await page.keyboard.press('Escape');
   await expect(page.locator('.program-bar')).toContainText('Abgebrochen', { timeout: 5000 });

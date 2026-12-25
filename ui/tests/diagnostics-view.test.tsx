@@ -34,6 +34,16 @@ function limitSwitches(axis: string): (readonly [string | null, string | undefin
 }
 
 describe('Signale', () => {
+  it('SAFETY: sagen „ausgelöst“, wenn ein Schalter ausgelöst ist, und nicht umgekehrt', () => {
+    // Wörtlich und nicht aus der Sprachdatei: Vertauscht jemand sie dort, fällt es sonst nicht auf.
+    const x = { min: true, max: false, home: false };
+    const limits = { ...baseStatus.io.limits, x };
+    renderView({ ...baseStatus, io: { ...baseStatus.io, limits, estop_feedback: false } });
+    expect(limitSwitches('X').map(([text]) => text)).toEqual(['ausgelöst', 'frei', 'frei']);
+    expect(signal('Not-Aus')[0]).toBe('ausgelöst');
+    expect(signal('Taster')[0]).toBe('frei');
+  });
+
   it('heißen „ausgelöst“ und „frei“, und nur das Auffällige hat Farbe', () => {
     renderView(baseStatus);
     for (const axis of ['X', 'Y', 'Z']) {

@@ -12,6 +12,7 @@ import {
 import { LogPanel } from '../components/log-panel';
 import { Pane } from '../components/pane';
 import { Signal, type SignalState } from '../components/signal';
+import { UnreadableNotice } from '../components/unreadable-notice';
 import { de } from '../i18n/de';
 import { readyStatus } from '../state/action-availability';
 import type { ConnectionState, Message } from '../state/machine-store';
@@ -31,35 +32,38 @@ export function DiagnosticsView({ connection, logApi, messages, status }: Diagno
 
   return (
     <section aria-label={de.diagnostics.title} className="diagnostics-view">
-      <Pane className="inputs" title={de.diagnostics.io}>
-        <Known missing={missing} value={machine?.io}>
-          {(io) => <IoSignals io={io} />}
-        </Known>
-      </Pane>
-      <Pane title={de.diagnostics.release}>
-        <Known missing={missing} value={machine?.release}>
-          {(release) => <ReleaseSignals release={release} />}
-        </Known>
-      </Pane>
-      <Pane title={de.diagnostics.links}>
-        <Known
-          missing={status === null ? de.connection[connection] : de.diagnostics.unreadable}
-          value={status?.link}
-        >
-          {(link) => (
-            <dl className="signals">
-              {links.map((name) => (
-                <Signal key={name} label={de.diagnostics[name]} state={linkState[link[name]]}>
-                  {de.diagnostics.linkState[link[name]]}
-                </Signal>
-              ))}
-            </dl>
-          )}
-        </Known>
-      </Pane>
-      <Pane title={de.diagnostics.spindle}>
-        <SpindleSignals spindle={status?.spindle} />
-      </Pane>
+      <UnreadableNotice status={status} />
+      <div className="diagnostics-view__panes">
+        <Pane title={de.diagnostics.io}>
+          <Known missing={missing} value={machine?.io}>
+            {(io) => <IoSignals io={io} />}
+          </Known>
+        </Pane>
+        <Pane title={de.diagnostics.release}>
+          <Known missing={missing} value={machine?.release}>
+            {(release) => <ReleaseSignals release={release} />}
+          </Known>
+        </Pane>
+        <Pane title={de.diagnostics.links}>
+          <Known
+            missing={status === null ? de.connection[connection] : de.diagnostics.unreadable}
+            value={status?.link}
+          >
+            {(link) => (
+              <dl className="signals">
+                {links.map((name) => (
+                  <Signal key={name} label={de.diagnostics[name]} state={linkState[link[name]]}>
+                    {de.diagnostics.linkState[link[name]]}
+                  </Signal>
+                ))}
+              </dl>
+            )}
+          </Known>
+        </Pane>
+        <Pane title={de.diagnostics.spindle}>
+          <SpindleSignals spindle={status?.spindle} />
+        </Pane>
+      </div>
       <LogPanel
         api={logApi}
         refreshKey={`${messages[0]?.event.event_id ?? ''}/${status?.link?.linuxcnc}/${status?.machine_state}`}

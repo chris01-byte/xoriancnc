@@ -15,6 +15,10 @@ interface ToolEditorProps {
   onSave: (entry: ToolEntry) => void;
   /** Warum das letzte Speichern nicht ging. */
   problem: string | null;
+  /** Die anderen Werkzeuge. Nummer und Tasche gibt es nur einmal. */
+  taken: readonly ToolEntry[];
+  /** Warum sich die Höhe gerade nicht übernehmen lässt, `null`, wenn es geht. */
+  touchOffProblem: string | null;
   /** Die jetzige Höhe über dem Nullpunkt, `undefined`, wenn sie nicht zu lesen ist. */
   workZ: number | undefined;
 }
@@ -22,17 +26,26 @@ interface ToolEditorProps {
 type ToolDraft = Record<Exclude<keyof ToolEntry, 'type'>, string> & { type: ToolType };
 
 /** Ein Werkzeug anlegen oder ändern. */
-export function ToolEditor({ entry, onCancel, onSave, problem, workZ }: ToolEditorProps) {
+export function ToolEditor({
+  entry,
+  onCancel,
+  onSave,
+  problem,
+  taken,
+  touchOffProblem,
+  workZ,
+}: ToolEditorProps) {
   const [draft, setDraft] = useState<ToolDraft>(() => toDraft(entry));
-  const [invalid, setInvalid] = useState(false);
+  const [invalid, setInvalid] = useState<string | null>(null);
   /** Die Höhe beim Öffnen der Rückfrage. Bestätigt wird genau, was dort steht. */
   const [touchOff, setTouchOff] = useState<number | null>(null);
   const update = (change: Partial<ToolDraft>) => setDraft((current) => ({ ...current, ...change }));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const parsed = parseDraft(draft);
-    setInvalid(parsed === null);
-    if (parsed !== null) onSave(parsed);
+    const why = parsed === null ? de.tools.invalid : clash(parsed, taken);
+    setInvalid(why);
+    if (parsed !== null && why === null) onSave(parsed);
   };
   const field = (key: Exclude<keyof ToolDraft, 'type' | 'comment'>, label: string) => (
     <label className="field">
@@ -66,13 +79,18 @@ export function ToolEditor({ entry, onCancel, onSave, problem, workZ }: ToolEdit
           {field('diameter_mm', de.tools.diameter)}
           {field('length_mm', de.tools.length)}
           <TouchButton
-            disabled={workZ === undefined}
+            disabled={touchOffProblem !== null}
             onClick={() => {
               if (workZ !== undefined) setTouchOff(workZ);
             }}
           >
             {de.tools.touchOff}
           </TouchButton>
+          {touchOffProblem === null ? null : (
+            <p className="note" data-tone="caution">
+              {interpolate(de.tools.touchOffLocked, { reason: touchOffProblem })}
+            </p>
+          )}
           <label className="field field--wide">
             <span>{de.tools.comment}</span>
             <input
@@ -81,9 +99,9 @@ export function ToolEditor({ entry, onCancel, onSave, problem, workZ }: ToolEdit
               value={draft.comment}
             />
           </label>
-          {invalid || problem !== null ? (
+          {invalid !== null || problem !== null ? (
             <p className="note" data-tone="danger" role="alert">
-              {invalid ? de.tools.invalid : problem}
+              {invalid ?? problem}
             </p>
           ) : null}
           <div className="dialog__actions">
@@ -95,7 +113,7 @@ export function ToolEditor({ entry, onCancel, onSave, problem, workZ }: ToolEdit
         </form>
       </Dialog>
       {/* SAFETY: Without a known position there is no length to take, least of all 0. */}
-      {touchOff !== null && workZ !== undefined ? (
+      {touchOff !== null && touchOffProblem === null ? (
         <ConfirmDialog
           confirmLabel={de.tools.touchOffConfirm}
           onCancel={() => setTouchOff(null)}
@@ -120,6 +138,17 @@ function toDraft(entry: ToolEntry | null): ToolDraft {
     diameter_mm: entry === null ? '' : String(entry.diameter_mm),
     comment: entry?.comment ?? '',
   };
+}
+
+/** Sage, was davon es schon gibt, `null`, wenn beides frei ist. */
+function clash({ tool, pocket }: ToolEntry, taken: readonly ToolEntry[]): string | null {
+  if (taken.some((other) => other.tool === tool)) {
+    return interpolate(de.tools.numberTaken, { tool });
+  }
+  const owner = taken.find((other) => other.pocket === pocket);
+  return owner === undefined
+    ? null
+    : interpolate(de.tools.pocketTaken, { pocket, tool: owner.tool });
 }
 
 function parseDraft({ comment, type, ...texts }: ToolDraft): ToolEntry | null {

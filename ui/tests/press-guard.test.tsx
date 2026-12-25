@@ -24,6 +24,7 @@ import { de } from '../src/i18n/de';
 import { pressGuard, useSettled } from '../src/state/press-guard';
 import type { StopNotice } from '../src/state/stop-courier';
 import { acceptedResponse, baseStatus, pendingToolChange } from './fixtures';
+import { expectTextFocused } from './focus';
 import { pointer } from './pointer';
 
 let count = 0;
@@ -418,7 +419,7 @@ describe('Bestätigen, was eben erst erschienen ist', () => {
     expect(onConfirm).not.toHaveBeenCalled();
     // Und mit der Eingabetaste, die den Dialog geöffnet hat, bestätigt ihn auch niemand.
     expect(yes).not.toHaveFocus();
-    expect(screen.getByRole('dialog')).toHaveFocus();
+    expectTextFocused(screen.getByRole('dialog'));
 
     await pass(750);
     fireEvent.click(yes);
@@ -472,6 +473,53 @@ describe('Weiterdrücken nach „Stopp“', () => {
     expect(onStop).toHaveBeenCalledTimes(7);
     await pass(750);
     expect(isGuarded()).toBe(false);
+  });
+
+  it('SAFETY: auch keine Taste, die etwas auslöst oder eine Achse fährt', async () => {
+    // Nach Esc traf die nächste Taste den Knopf, der gerade den Fokus hatte.
+    const onKey = vi.fn();
+    render(<Stop isUnderway={false} onStop={onStop} />);
+    render(
+      <div onKeyDown={onKey}>
+        <button>Einschalten</button>
+        <input aria-label="MDI" />
+        <textarea aria-label="Code" />
+      </div>,
+    );
+    const target = (role: string, name: string) => screen.getByRole(role, { name });
+    /** Ob die Taste dort ankommt und der Browser tut, was sie sonst bewirkt. */
+    const works = (key: string, element: Element) => {
+      onKey.mockClear();
+      const isLeft = fireEvent.keyDown(element, { key });
+      expect(onKey.mock.calls.length).toBe(isLeft ? 1 : 0);
+      return isLeft;
+    };
+    const acting = ['Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+    const button = target('button', 'Einschalten');
+    for (const key of acting) expect(works(key, button), key).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(isGuarded()).toBe(true);
+    for (const key of [...acting, 'PageUp', 'PageDown']) {
+      expect(works(key, button), key).toBe(false);
+    }
+    expect(document.body.dataset.guarded).toBe('pressed');
+    // Schreiben geht weiter, nur ausführen nicht.
+    const line = target('textbox', 'MDI');
+    for (const key of ['G', ' ', 'ArrowLeft']) expect(works(key, line), key).toBe(true);
+    expect(works('Enter', line)).toBe(false);
+    expect(works('Enter', target('textbox', 'Code'))).toBe(true);
+    // Und „Stopp“ geht immer.
+    const before = onStop.mock.calls.length;
+    fireEvent.keyDown(screen.getByRole('button', { name: de.stop.label }), { key: 'Enter' });
+    expect(onStop).toHaveBeenCalledTimes(before + 1);
+
+    await pass(400);
+    works('Enter', button);
+    await pass(650);
+    expect(isGuarded()).toBe(true);
+    await pass(100);
+    expect(works('Enter', button)).toBe(true);
   });
 });
 

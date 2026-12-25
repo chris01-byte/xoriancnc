@@ -95,6 +95,15 @@ describe('AccessDialog', () => {
     expect(dialog.getByLabelText(de.access.observer)).toBeChecked();
   });
 
+  it('SAFETY: lässt den Browser kein Passwort speichern', () => {
+    // Seine Blase lag auf „Stopp“ und schluckte den ersten Druck.
+    render(<AccessDialog lastRole={null} onAuthenticate={vi.fn()} />);
+    const pin = screen.getByLabelText(de.access.pin);
+    expect(pin).toHaveAttribute('type', 'text');
+    expect(pin).toHaveAttribute('autocomplete', 'off');
+    expect(pin).toHaveClass('login__pin');
+  });
+
   it('SAFETY: nennt nach einer Unterbrechung den Not-Aus und die letzte Rolle', () => {
     // Vielleicht läuft gerade ein Programm. Einen Stopp gibt es hier nicht.
     const rendered = render(<AccessDialog lastRole="operator" onAuthenticate={vi.fn()} />);

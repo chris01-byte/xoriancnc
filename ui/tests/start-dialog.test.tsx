@@ -10,6 +10,7 @@ import { commandReasonText, de, interpolate } from '../src/i18n/de';
 import { formatMoment } from '../src/i18n/format';
 import { pressGuard } from '../src/state/press-guard';
 import { acceptedResponse, programCheck, rejectedResponse, withProgram } from './fixtures';
+import { expectTextFocused } from './focus';
 
 const block: Finding = {
   code: 'travel_exceeded',
@@ -116,10 +117,14 @@ describe('StartDialog', () => {
       origin: { ...programCheck.origin, changed_at, rotation_deg: 7.5, g92_active: true },
     });
     render(dialog());
+    await screen.findByRole('row', { name: /^Z/ });
 
-    const row = await screen.findByRole('row', { name: /^Z/ });
-    expect(row).toHaveTextContent('-30,25 bis 0 mm');
-    expect(row).toHaveTextContent('-120 bis 0 mm');
+    // SAFETY: Vertauscht sähe jedes zu große Programm aus, als passte es.
+    const table = screen
+      .getAllByRole('row')
+      .map((row) => [...row.children].map(({ textContent }) => textContent));
+    expect(table[0]).toEqual(['Achse', 'Programm fährt', 'Erlaubt']);
+    expect(table.at(-1)).toEqual(['Z', '-30,25 bis 0 mm', '-120 bis 0 mm']);
     expect(screen.getByText(/^G54 bei X 12,5, Y 20, Z -60/)).toHaveTextContent(
       `zuletzt geändert ${formatMoment(changed_at)}, um 7,5° gedreht, mit G92 verschoben`,
     );
@@ -212,7 +217,7 @@ describe('StartDialog', () => {
     render(dialog());
 
     await screen.findByText(de.start.nothingFound);
-    expect(screen.getByRole('dialog')).toHaveFocus();
+    expectTextFocused(screen.getByRole('dialog'));
     fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
     expect(sendCommand).toHaveBeenCalledTimes(1);
   });
@@ -232,7 +237,7 @@ describe('StartDialog', () => {
     act(() => again.focus());
     fireEvent.click(again);
     // SAFETY: Sonst startete die Taste, die noch gedrückt ist, nach der neuen Prüfung.
-    expect(screen.getByRole('dialog')).toHaveFocus();
+    expectTextFocused(screen.getByRole('dialog'));
 
     // SAFETY: Eine Bestätigung gilt nur für die Prüfung, zu der sie gehört.
     expect(await screen.findByRole('checkbox')).not.toBeChecked();
@@ -338,6 +343,23 @@ describe('StartDialog', () => {
     await pressStart();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('SAFETY: lässt sich nicht mehr abbrechen, sobald der Start unterwegs ist', async () => {
+    // Der Dialog ging zu, und das Programm lief trotzdem an.
+    answer({});
+    render(dialog());
+    await screen.findByText(de.start.nothingFound);
+    const cancel = () => screen.getByRole('button', { name: de.common.cancel });
+    expect(cancel()).toBeEnabled();
+    let refuse: (response: CommandResponse) => void = () => undefined;
+    sendCommand.mockReturnValueOnce(new Promise((done) => (refuse = done)));
+    await pressStart();
+    expect(cancel()).toBeDisabled();
+    fireEvent.click(cancel());
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => refuse(rejectedResponse('start', 'busy')));
+    expect(cancel()).toBeEnabled();
   });
 
   it('sendet den Start auch bei schnellem Doppelklick nur einmal', async () => {
