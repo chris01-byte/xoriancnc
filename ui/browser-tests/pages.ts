@@ -1,5 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+import type { FakeService } from './fake-service';
+
 export const views = [
   'Einrichten',
   'Ausführen',
@@ -13,6 +15,26 @@ export type View = (typeof views)[number];
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 /** Darauf steht außerdem „Esc“ oder „Hält an“. */
 export const stopButton = (page: Page) => page.getByRole('button', { name: /^Stopp/ });
+
+/** Was die Oberfläche seit dem letzten Aufruf verlangt hat. */
+export const actions = (service: FakeService) => service.takeSent().map(({ action }) => action);
+
+/** Prüfe, dass genau diese Kommandos ankommen und danach keines mehr, wie langsam der Rechner auch ist. */
+export async function expectOnly(
+  page: Page,
+  service: FakeService,
+  expected: readonly string[],
+  message = '',
+): Promise<void> {
+  const seen: string[] = [];
+  const all = () => {
+    seen.push(...actions(service));
+    return [...seen];
+  };
+  await expect.poll(all, { intervals: [20, 50, 100], message }).toEqual(expected);
+  await page.waitForTimeout(100);
+  expect(all(), message).toEqual(expected);
+}
 
 export async function middle(target: Locator) {
   const { height, width, x, y } = (await target.boundingBox())!;

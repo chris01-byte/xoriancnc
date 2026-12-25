@@ -9,13 +9,12 @@ import {
 import { mostEditableLines } from '../src/features/program/editable';
 import { FakeService } from './fake-service';
 import { Fingers } from './fingers';
-import { button, middle, openView, stopButton, untilUnguarded } from './pages';
+import { actions, button, expectOnly, middle, openView, stopButton, untilUnguarded } from './pages';
 
 const running = withProgram(
   { name: 'halterung.ngc', state: 'active', line: 4 },
   { activity: 'program', mode: 'auto' },
 );
-const actions = (service: FakeService) => service.takeSent().map(({ action }) => action);
 
 test.describe('Stopp', () => {
   test('SAFETY: wirkt beim Drücken, nicht erst beim Loslassen', async ({ page }) => {
@@ -121,7 +120,7 @@ test.describe('Stopp mit mehreren Fingern', () => {
     await page.waitForTimeout(400);
     await fingers.press(1, await middle(stopButton(page)));
     await page.waitForTimeout(1300);
-    expect(actions(service)).toEqual(['program.stop']);
+    await expectOnly(page, service, ['program.stop']);
   });
 });
 
@@ -196,7 +195,7 @@ test.describe('Dialoge', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    expect(actions(service)).toEqual(['program.stop']);
+    await expectOnly(page, service, ['program.stop']);
   });
 });
 

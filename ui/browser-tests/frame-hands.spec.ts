@@ -3,7 +3,16 @@ import { expect, test, type Page } from '@playwright/test';
 import { baseStatus, rejectedResponse, withProgram } from '../tests/status-fixtures';
 import { FakeService } from './fake-service';
 import { Fingers } from './fingers';
-import { button, middle, openView, stopButton, untilUnguarded, visibleEndOfStop } from './pages';
+import {
+  actions,
+  button,
+  expectOnly,
+  middle,
+  openView,
+  stopButton,
+  untilUnguarded,
+  visibleEndOfStop,
+} from './pages';
 
 /** Was Hände wirklich tun: wischen, danebengreifen, hämmern und Tasten festhalten. */
 const running = withProgram(
@@ -14,7 +23,6 @@ const paused = withProgram(
   { name: 'halterung.ngc', state: 'active', line: 4 },
   { activity: 'program_paused', mode: 'auto' },
 );
-const actions = (service: FakeService) => service.takeSent().map(({ action }) => action);
 const scrolled = (page: Page) => page.locator('.frame__body').evaluate((body) => body.scrollTop);
 const phone = { width: 390, height: 844 };
 const tablet = { width: 768, height: 1024 };
@@ -188,8 +196,7 @@ test.describe('SAFETY: Der Streifen unter „Stopp“', () => {
               await fingers.press(1, { x: at, y: edge + below, radius });
               await page.waitForTimeout(30);
               await fingers.lift(1);
-              await page.waitForTimeout(60);
-              expect(actions(service), `${view}, ${below} px darunter`).toEqual(['program.stop']);
+              await expectOnly(page, service, ['program.stop'], `${view}, ${below} px darunter`);
               presses += 1;
             }
           }
@@ -220,7 +227,7 @@ test.describe('SAFETY: Der Streifen unter „Stopp“', () => {
           await fingers.lift(1);
           await page.waitForTimeout(240);
         }
-        expect(actions(service)).toEqual(['program.stop']);
+        await expectOnly(page, service, ['program.stop']);
         await untilUnguarded(page);
         await execute.tap();
         await expect.poll(() => actions(service)).toEqual(['mdi.execute']);
@@ -297,7 +304,7 @@ test.describe('SAFETY: Direkt unter „Stopp“', () => {
             .getByRole('toolbar')
             .getByRole('button', { name: 'Maschine ausschalten' })
             .click();
-          expect(actions(service)).toEqual(['machine.disable']);
+          await expectOnly(page, service, ['machine.disable']);
         }
       });
     });
@@ -316,7 +323,7 @@ test.describe('SAFETY: Tasten der Tastatur', () => {
     await page.keyboard.type('0');
     await page.keyboard.press('Enter');
     await expect(line).toHaveValue('G0 X10');
-    expect(actions(service)).toEqual(['program.stop']);
+    await expectOnly(page, service, ['program.stop']);
     await untilUnguarded(page);
     await page.keyboard.press('Enter');
     await expect.poll(() => actions(service)).toEqual(['mdi.execute']);
@@ -335,7 +342,7 @@ test.describe('SAFETY: Tasten der Tastatur', () => {
       await page.waitForTimeout(40);
     }
     await page.keyboard.up('Enter');
-    expect(actions(service)).toEqual(['mdi.execute']);
+    await expectOnly(page, service, ['mdi.execute']);
   });
 
   test('rollen einen langen Dialog', async ({ page }) => {

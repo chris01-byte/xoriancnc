@@ -253,11 +253,7 @@ export const dialogFaults: readonly FaultyFile[] = [
         'onConfirm(target, onSwitch)}',
         "onConfirm('all', onSwitch)}",
       ],
-      [
-        'Referenzfahrt: andere Achse gewählt, sofort zu bestätigen',
-        "      content={`${target} ${onSwitch.join('')}`}\n",
-        '',
-      ],
+      ['Referenzfahrt: andere Achse gewählt, sofort zu bestätigen', '      content={target}\n', ''],
       ['Referenzfahrt: niemand warnt', '        {de.homing.warning}\n', ''],
       [
         'Referenzfahrt: Reihenfolge fehlt, und niemand sagt es',

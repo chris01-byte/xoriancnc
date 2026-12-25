@@ -71,7 +71,8 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
     <ConfirmDialog
       canConfirm={problem === null && onSwitch.every((axis) => checked.includes(axis))}
       confirmLabel={de.homing.start}
-      content={`${target} ${onSwitch.join('')}`}
+      // Löst inzwischen ein Schalter aus, ist ohnehin erst ein Haken zu setzen.
+      content={target}
       onCancel={onCancel}
       onConfirm={() => onConfirm(target, onSwitch)}
       title={de.homing.title}
