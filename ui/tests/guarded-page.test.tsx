@@ -23,6 +23,7 @@ describe('SAFETY: Gesperrte Seite', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     pressGuard.quietMs = 700;
+    pressGuard.surpriseMs = 2000;
     const style = document.createElement('style');
     style.textContent = css;
     document.head.replaceChildren(style);
@@ -38,7 +39,7 @@ describe('SAFETY: Gesperrte Seite', () => {
 
   afterEach(() => {
     cleanup();
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(2500);
     document.head.replaceChildren();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -79,7 +80,11 @@ describe('SAFETY: Gesperrte Seite', () => {
 
     await guard();
     expect(hittable()).toEqual(stopping);
-    await pass(800);
+    await pass(1900);
+    expect(hittable()).toEqual(stopping);
+    // Die Verbindung besteht weiter, sonst käme die Tafel wieder.
+    act(() => socket.receive(statusDelta(2, {})));
+    await pass(200);
     expect(hittable().length).toBeGreaterThan(stopping.length + 5);
   });
 

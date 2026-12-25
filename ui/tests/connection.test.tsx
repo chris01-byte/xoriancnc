@@ -100,7 +100,7 @@ describe('Verbindung und Werte', () => {
     expect(within(lost()!).getAllByRole('button')).toHaveLength(1);
     expect(actions()).toEqual([]);
 
-    pressGuard.quietMs = 700;
+    pressGuard.surpriseMs = 2000;
     receive(statusDelta(1, {}));
     expect(lost()).not.toBeInTheDocument();
     // Der Finger kann schon unterwegs sein. Er darf nichts treffen, was darunter lag.
@@ -304,15 +304,20 @@ describe('Verbindung und Werte', () => {
   it('SAFETY: derselbe Werkzeugwechsel ist nach einer Lücke wieder neu zu lesen', async () => {
     const waiting: StatusFields = { ...baseStatus, activity: 'tool_change' };
     const goOn = () => screen.getByRole('button', { name: de.toolChange.continue });
-    pressGuard.quietMs = 700;
+    pressGuard.surpriseMs = 2000;
     open({ ...waiting, pending: [pendingToolChange] });
-    await pass(750);
+    await pass(1900);
+    expect(goOn()).toBeDisabled();
+    receive(statusDelta(1, {}));
+    await pass(150);
     expect(goOn()).toBeEnabled();
 
-    receive(statusDelta(1, { invalid: ['pending'] }));
+    receive(statusDelta(2, { invalid: ['pending'] }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await pass(1000);
-    receive(statusDelta(2, { invalid: [], pending: [pendingToolChange] }));
+    await pass(1900);
+    receive(statusDelta(3, {}));
+    await pass(300);
+    receive(statusDelta(4, { invalid: [], pending: [pendingToolChange] }));
     expect(goOn()).toBeDisabled();
   });
 

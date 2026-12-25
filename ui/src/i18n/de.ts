@@ -34,7 +34,7 @@ export const de = {
     hint: 'Bewegt sich noch etwas, Not-Aus benutzen.',
     close: 'Zurück zur Bedienung',
   },
-  pressHint: 'Hier lag eben noch etwas anderes. Kurz loslassen, dann geht es weiter.',
+  pressHint: 'Hier lag eben noch etwas anderes. Kurz nicht drücken, dann geht es weiter.',
   stopNotice: {
     undelivered: {
       'program.stop': 'Stopp nicht zugestellt',

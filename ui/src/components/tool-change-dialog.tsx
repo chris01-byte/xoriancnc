@@ -24,8 +24,9 @@ interface ToolChangeDialogProps {
 export function ToolChangeDialog({ onStop, pending, sendCommand }: ToolChangeDialogProps) {
   /** Diese Anforderung ist bestätigt. Bis der Status das zeigt, geht es kein zweites Mal. */
   const [confirmed, setConfirmed] = useState<string | null>(null);
-  // SAFETY: Two tool changes may follow each other within half a second, at the same place.
-  const isSettled = useSettled(pending.event_id);
+  // SAFETY: Two tool changes may follow each other within half a second, at the same place. And the
+  // dialog appears by itself, below a hand that was reaching for something else.
+  const isSettled = useSettled(pending.event_id, 'surpriseMs');
 
   const confirm = async () => {
     setConfirmed(pending.event_id);

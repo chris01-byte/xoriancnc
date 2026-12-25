@@ -27,6 +27,7 @@ import { acceptedResponse, baseStatus, pendingToolChange } from './fixtures';
 let count = 0;
 beforeEach(() => {
   pressGuard.quietMs = 700;
+  pressGuard.surpriseMs = 2000;
   pressGuard.calmMs = 3000;
   vi.useFakeTimers();
   // Die nachgebildete Uhr beginnt vor jedem Test von vorn, die echte nie.
@@ -35,7 +36,7 @@ beforeEach(() => {
 afterEach(() => {
   fireEvent.blur(window);
   cleanup();
-  vi.advanceTimersByTime(1000);
+  vi.advanceTimersByTime(2500);
   vi.useRealTimers();
 });
 
@@ -78,6 +79,11 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
   const dialog = () => (
     <ConfirmDialog confirmLabel="Ja" onCancel={vi.fn()} onConfirm={vi.fn()} text="?" title="?" />
   );
+  /** Der Bediener drückt auf einen Knopf darin, und er verschwindet. */
+  const close = (rendered: { unmount: () => void }) => {
+    tap();
+    rendered.unmount();
+  };
 
   it('SAFETY: die Seite nimmt erst wieder etwas an, wenn es eine Weile ruhig war', async () => {
     // Wer auf „Stopp“ hämmert, traf nach dem Verschwinden der Tafel den Knopf darunter. Im Versuch
@@ -100,16 +106,56 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     expect(isGuarded()).toBe(false);
   });
 
-  it('SAFETY: in Wirklichkeit gilt der Schutz 0,7 s, und beruhigt ist jemand nach 3 s', async () => {
-    // Alle Tests stellen beides selbst ein.
+  it('SAFETY: so lange gilt der Schutz in Wirklichkeit', async () => {
+    // Alle Tests stellen das selbst ein.
     vi.resetModules();
     const { pressGuard: original } = await import('../src/state/press-guard');
-    expect(original).toEqual({ quietMs: 700, calmMs: 3000 });
+    expect(original).toEqual({ quietMs: 700, surpriseMs: 2000, calmMs: 3000 });
+  });
+
+  const type = () => fireEvent.keyDown(window, { key: 'Enter' });
+  const hold = async () => {
+    pointer('pointerDown');
+    await pass(900);
+    pointer('pointerUp');
+  };
+  it.each([
+    // Eine Tafel blitzte auf, und der Finger zu ihrem „Stopp“ kam eine Sekunde später: ein Jog.
+    { how: 'von selbst', duration: 2000, act: () => undefined, agoMs: 0 },
+    { how: 'lange nach einem Druck', duration: 2000, act: tap, agoMs: 600 },
+    { how: 'auf einen Druck hin', duration: 700, act: tap, agoMs: 300 },
+    { how: 'auf einen langen Druck hin', duration: 700, act: hold, agoMs: 300 },
+    { how: 'auf eine Taste hin', duration: 700, act: type, agoMs: 300 },
+  ])('SAFETY: verschwindet etwas $how, gilt der Schutz $duration ms', async (vanishing) => {
+    const { act: before, agoMs, duration } = vanishing;
+    const rendered = render(dialog());
+    await before();
+    await pass(agoMs);
+    rendered.unmount();
+    await pass(duration - 50);
+    expect(isGuarded()).toBe(true);
+    await pass(100);
+    expect(isGuarded()).toBe(false);
+  });
+
+  it('SAFETY: was danach jemand selbst schließt, verkürzt den Schutz nicht', async () => {
+    const [first, second] = [render(dialog()), render(dialog())];
+    first.unmount();
+    await pass(100);
+    close(second);
+    await pass(1950);
+    expect(isGuarded()).toBe(true);
+    await pass(100);
+    expect(isGuarded()).toBe(false);
+    // Danach ist das vergessen.
+    close(render(dialog()));
+    await pass(750);
+    expect(isGuarded()).toBe(false);
   });
 
   it('hält niemanden auf, der längst woanders weiterarbeitet', async () => {
     layOut();
-    render(dialog()).unmount();
+    close(render(dialog()));
     for (let taps = 0; taps < 2; taps += 1) {
       await pass(300);
       expect(isGuarded()).toBe(true);
@@ -121,7 +167,7 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
 
   it('SAFETY: wer dort weiterdrückt, wo der Dialog lag, trifft nichts', async () => {
     layOut();
-    render(dialog()).unmount();
+    close(render(dialog()));
     for (let taps = 0; taps < 8; taps += 1) {
       await pass(300);
       expect(isGuarded()).toBe(true);
@@ -136,7 +182,7 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     let place = new DOMRect(300, 200, 400, 200);
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => place);
     const [first, second] = [render(dialog()), render(dialog())];
-    first.unmount();
+    close(first);
     await pass(400);
     place = new DOMRect(0, 0, 1280, 100);
     second.unmount();
@@ -152,7 +198,7 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     expect(isGuarded()).toBe(false);
 
     // War es einmal ruhig, zählt die alte Stelle nicht mehr.
-    render(dialog()).unmount();
+    close(render(dialog()));
     await pass(600);
     tap(inside);
     await pass(150);
@@ -257,15 +303,6 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     await pass(600);
     expect(isGuarded()).toBe(true);
     await pass(150);
-    expect(isGuarded()).toBe(false);
-  });
-
-  it('SAFETY: auch der erste Druck kann noch der Tafel gelten', async () => {
-    // Niemand hat vorher gedrückt, der Finger war aber schon unterwegs.
-    render(dialog()).unmount();
-    await pass(300);
-    expect(isGuarded()).toBe(true);
-    await pass(450);
     expect(isGuarded()).toBe(false);
   });
 
@@ -418,8 +455,10 @@ describe('Zwei Werkzeugwechsel kurz nacheinander', () => {
 
   it('SAFETY: ein Doppelklick bestätigt nicht auch den nächsten, ungelesen', async () => {
     const rendered = render(change('eins'));
+    // Der Dialog kommt von selbst, vielleicht unter einer Hand, die woandershin wollte.
+    await pass(1950);
     expect(goOn()).toBeDisabled();
-    await pass(750);
+    await pass(100);
     expect(goOn()).toBeEnabled();
     tap();
     fireEvent.click(goOn());
@@ -434,7 +473,7 @@ describe('Zwei Werkzeugwechsel kurz nacheinander', () => {
     }
     // „Programm stoppen“ geht dagegen immer.
     expect(screen.getByRole('button', { name: de.toolChange.stop })).toBeEnabled();
-    await pass(750);
+    await pass(2050);
     expect(goOn()).toBeEnabled();
     expect(sendCommand.mock.calls).toEqual([['event.ack', { event_id: 'eins' }]]);
   });

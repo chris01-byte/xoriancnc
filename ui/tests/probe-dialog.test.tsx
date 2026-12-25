@@ -57,7 +57,7 @@ describe('ProbeDialog', () => {
   });
 
   it('SAFETY: startet und übernimmt nichts, was eben erst erschienen ist', async () => {
-    pressGuard.quietMs = 700;
+    pressGuard.surpriseMs = 2000;
     vi.useFakeTimers();
     const pass = (milliseconds: number) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
     const dialog = (messages: Message[]) => (
@@ -73,13 +73,14 @@ describe('ProbeDialog', () => {
     const rendered = render(dialog([]));
     fireEvent.click(button(de.probe.start));
     expect(button(de.probe.startConfirm)).toBeDisabled();
-    await pass(750);
+    await pass(2050);
     fireEvent.click(button(de.probe.startConfirm));
     await pass(0);
 
     rendered.rerender(dialog([message(probeEvent('probe-result-1'))]));
+    await pass(1900);
     expect(button(de.probe.applyWcs)).toBeDisabled();
-    await pass(750);
+    await pass(150);
     expect(button(de.probe.applyWcs)).toBeEnabled();
     vi.useRealTimers();
   });

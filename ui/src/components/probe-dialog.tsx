@@ -55,7 +55,8 @@ export function ProbeDialog({
     [kind, knownEventIds, messages, started],
   );
   const running = started && result === null;
-  const isSettled = useSettled(confirming ? 'start' : (result?.resultId ?? null));
+  // SAFETY: The result appears by itself, where „Abbrechen“ was.
+  const isSettled = useSettled(confirming ? 'start' : (result?.resultId ?? null), 'surpriseMs');
   const profileParameters = status?.io?.probe_parameters ?? null;
 
   const requestStart = () => {

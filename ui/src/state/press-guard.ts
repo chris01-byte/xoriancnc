@@ -4,10 +4,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 export const pressGuard = {
   /** So lange muss Ruhe sein, bis ein Druck wieder dem gelten kann, was gerade zu sehen ist. */
   quietMs: 700,
+  /** Ebenso, wenn sich etwas von selbst geändert hat. Eine Hand kann noch dorthin unterwegs sein. */
+  surpriseMs: 2000,
   /** So lange, bis auch jemand fertig ist, der langsam immer wieder auf „Stopp“ drückt. */
   calmMs: 3000,
 };
 type Wait = keyof typeof pressGuard;
+/** Was so bald danach verschwindet, hat der Bediener selbst geschlossen. */
+const ownDoingMs = 500;
 const checkEveryMs = 50;
 
 interface Press {
@@ -21,6 +25,8 @@ class Presses {
   private readonly held = new Map<number, Press>();
   /** Wer wissen will, wenn jemand losgelassen hat. */
   private readonly waiting = new Set<(press: Press) => void>();
+  /** Wann zuletzt jemand etwas gedrückt oder getippt hat. */
+  private actedAt = Number.NEGATIVE_INFINITY;
 
   public constructor() {
     const listen = (name: string, listener: (event: PointerEvent) => void) =>
@@ -46,6 +52,17 @@ class Presses {
       if (pointerType === 'mouse' && buttons === 0) this.held.delete(pointerId);
     });
     window.addEventListener('blur', () => this.held.clear());
+    const act = () => {
+      this.actedAt = performance.now();
+    };
+    for (const name of ['pointerdown', 'pointerup', 'keydown']) {
+      window.addEventListener(name, act, { capture: true, passive: true });
+    }
+  }
+
+  /** Ob jemand eben erst etwas getan hat. */
+  public hasJustActed(): boolean {
+    return performance.now() - this.actedAt < ownDoingMs;
   }
 
   /**
@@ -94,6 +111,7 @@ type Place = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 const everywhere: Place = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
 /** Wo überall etwas lag, seit es zuletzt ruhig war. */
 let places: Place[] = [];
+let guardWait: Wait = 'quietMs';
 
 function guardPage(layer: HTMLElement | null): void {
   endGuard();
@@ -101,16 +119,21 @@ function guardPage(layer: HTMLElement | null): void {
   // SAFETY: Several layers may go one after the other. Whoever goes on pressing means one of them.
   // Without a size nobody knows where it was.
   places.push(place === undefined || place.width === 0 ? everywhere : place);
+  // SAFETY: A panel may flash up for a moment only, and whoever saw it reaches for its „Stopp“. In the
+  // trial the finger came a second later and started a jog.
+  if (!presses.hasJustActed()) guardWait = 'surpriseMs';
   document.body.dataset.guarded = 'true';
   endGuard = presses.whenQuiet(
     () => {
       places = [];
+      guardWait = 'quietMs';
       delete document.body.dataset.guarded;
     },
     ({ x, y }) =>
       places.some(
         ({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom,
       ),
+    guardWait,
   );
 }
 
