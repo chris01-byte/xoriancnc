@@ -68,6 +68,13 @@ Hand am Not-Aus, jede Achse einzeln:
    „Keine Verbindung zur Maschine" die Seite decken. „Stopp" darauf drücken: Es muss „Stopp
    nicht zugestellt" erscheinen, und das Programm läuft weiter. Funk binnen 60 s wieder
    einschalten: Alle Achsen müssen dann anhalten.
+8. **Bremsweg messen**, je Achse und mit steigendem Tempo: aus dem Eilgang einer einzelnen Zeile
+   (`G53 G0 …`), aus einem einzelnen Bogen und im Programm „Stopp" drücken. Der Weg ist zwei- bis
+   viermal so lang, wie die Beschleunigung im Profil erwarten lässt. Notieren und am Bildschirm
+   aushängen. Die Maschine muss danach „Bereit" melden. Schaltet sie sich stattdessen aus,
+   bremst sie nicht so, wie LinuxCNC es vorgibt.
+9. Eine Rückfrage schließen, etwa „Achse X nullen", und sofort weiter auf dieselbe Stelle
+   tippen. Eine knappe Sekunde lang darf nur „Stopp" etwas auslösen, kein Knopf darunter.
 
 ## Startprüfung und Programmlauf
 
