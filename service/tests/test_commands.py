@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -475,6 +476,22 @@ def test_every_message_of_the_machine_process_reaches_the_clients(
     assert event["message"] == "Probe"
 
 
+def test_a_common_message_of_linuxcnc_is_said_in_german(profile: MachineProfile) -> None:
+    """Der Wortlaut bleibt dabei. Eine Meldung des Service gibt es nur auf Deutsch."""
+    control = FakeMachineControl()
+    text = "joint 0 following error"
+    control.events = [process_event("linuxcnc_message", text), process_event("release_lost", text)]
+
+    translated, untouched = command_service(control, profile).drain_events()
+
+    validate_event(translated)
+    assert translated["sender"] == "linuxcnc"
+    assert "Achse X" in str(translated["message"])
+    assert translated["original"] == text
+    assert untouched["message"] == text
+    assert "original" not in untouched
+
+
 def test_an_unreadable_status_holds_up_no_message(profile: MachineProfile, tmp_path: Path) -> None:
     control = FakeMachineControl()
     service = command_service(control, profile, stored_programs(tmp_path, "nut.ngc"))
@@ -516,6 +533,44 @@ def test_what_the_control_cannot_read_takes_nothing_else_along(
     control.unreadable_fields = {missing}
 
     assert set(complete) - set(service.snapshot()) == {missing, *lost}
+
+
+def test_the_status_tells_what_the_profile_fixes_for_each_axis(profile: MachineProfile) -> None:
+    """Daraus folgen Jog-Geschwindigkeit und Rückfrage vor der Referenzfahrt in der Oberfläche."""
+    changed = replace(
+        profile,
+        axes={
+            **profile.axes,
+            "y": replace(
+                profile.axes["y"],
+                travel_max_mm=250.0,
+                max_velocity_mm_min=1200.0,
+                homing=replace(profile.axes["y"].homing, sequence=2, direction="plus"),
+            ),
+        },
+    )
+    axes = command_service(FakeMachineControl(), changed).snapshot()["axes"]
+
+    assert axes == {
+        "x": {
+            "travel_min_mm": 0.0,
+            "travel_max_mm": 400.0,
+            "max_velocity_mm_min": 3000.0,
+            "homing": {"sequence": 1, "direction": "minus"},
+        },
+        "y": {
+            "travel_min_mm": 0.0,
+            "travel_max_mm": 250.0,
+            "max_velocity_mm_min": 1200.0,
+            "homing": {"sequence": 2, "direction": "plus"},
+        },
+        "z": {
+            "travel_min_mm": -120.0,
+            "travel_max_mm": 0.0,
+            "max_velocity_mm_min": 1500.0,
+            "homing": {"sequence": 0, "direction": "plus"},
+        },
+    }
 
 
 def _program(service: MachineCommandService) -> dict[str, object]:

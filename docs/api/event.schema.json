@@ -30,11 +30,15 @@
     "severity": { "enum": ["info", "warning", "error"] },
     "sender": {
       "enum": ["service", "linuxcnc"],
-      "description": "Wer spricht. linuxcnc = Wortlaut von LinuxCNC oder des Programms (MSG), meist englisch."
+      "description": "Wer spricht. linuxcnc = LinuxCNC selbst oder das Programm (MSG)."
     },
     "message": {
       "type": "string",
-      "description": "Menschlich lesbarer Text (deutsch, Glossarbegriffe). Was LinuxCNC sagt, bleibt unübersetzt."
+      "description": "Menschlich lesbarer Text (deutsch, Glossarbegriffe). Was LinuxCNC sagt, ist nur übersetzt, wenn original dabei ist."
+    },
+    "original": {
+      "type": "string",
+      "description": "Wortlaut von LinuxCNC, wenn message ihn übersetzt. Die UI zeigt beides."
     },
     "data": {
       "type": "object",

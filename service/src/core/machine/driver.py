@@ -11,6 +11,7 @@ from collections.abc import Callable, Generator, Sequence
 from types import ModuleType
 from typing import Any
 
+from core.linuxcnc_messages import with_original
 from core.machine import readings
 from core.machine.activity import QUIET_TICKS, Observation
 from core.state_machine import RejectionReason
@@ -246,7 +247,7 @@ class Driver:
         if self.errors:
             errors, self.errors = self.errors, []
             print("LinuxCNC meldet:", *errors, sep="\n  ", file=sys.stderr, flush=True)
-            raise OperationError(f"LinuxCNC meldet: {errors[0]}")
+            raise OperationError(with_original(errors[0]))
 
 
 class Braking:

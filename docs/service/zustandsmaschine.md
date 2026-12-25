@@ -15,10 +15,10 @@ Das Statusfeld `activity` hat immer genau einen Wert. Die erste zutreffende Zeil
 | `activity` | Anzeige | Beleg |
 |---|---|---|
 | `starting` | Steuerung startet | der Maschinenprozess ist noch nicht bereit |
-| `failed` | Steuerung ausgefallen | der Maschinenprozess hat sich beendet oder antwortet nicht |
+| `failed` | Störung | der Maschinenprozess hat sich beendet oder antwortet nicht |
 | `estop` | Not-Aus | LinuxCNC meldet Not-Aus |
 | `off` | Maschine aus | LinuxCNC ist nicht eingeschaltet |
-| `tool_change` | Werkzeug wechseln | HAL-Pin `iocontrol.0.tool-change` |
+| `tool_change` | Werkzeugwechsel | HAL-Pin `iocontrol.0.tool-change` |
 | `homing` | Referenzfahrt | ein Gelenk referenziert, oder der Ablauf ist noch offen |
 | `jogging` | Joggen | ein gehaltener Jog läuft oder bremst noch. Steht seine Achse, ist er zu Ende |
 | `program_paused` | Pause | LinuxCNC meldet Pause, alle Achsen stehen, keine Bewegung steht aus, der letzte Einzelschritt ist zu Ende, seit drei Takten |

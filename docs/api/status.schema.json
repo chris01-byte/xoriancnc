@@ -44,7 +44,8 @@
           { "anyOf": [{ "required": ["pending"] }, { "properties": { "invalid": { "contains": { "const": "pending" } } } }] },
           { "anyOf": [{ "required": ["tool_table_checksum"] }, { "properties": { "invalid": { "contains": { "const": "tool_table_checksum" } } } }] },
           { "anyOf": [{ "required": ["profile_activation"] }, { "properties": { "invalid": { "contains": { "const": "profile_activation" } } } }] },
-          { "anyOf": [{ "required": ["unavailable_functions"] }, { "properties": { "invalid": { "contains": { "const": "unavailable_functions" } } } }] }
+          { "anyOf": [{ "required": ["unavailable_functions"] }, { "properties": { "invalid": { "contains": { "const": "unavailable_functions" } } } }] },
+          { "anyOf": [{ "required": ["axes"] }, { "properties": { "invalid": { "contains": { "const": "axes" } } } }] }
         ]
       }
     }
@@ -205,7 +206,10 @@
                 { "type": "null" }
               ]
             },
-            "estop_feedback": { "type": "boolean" },
+            "estop_feedback": {
+              "type": "boolean",
+              "description": "Die Rückmeldung der Not-Aus-Kette kommt an, Not-Aus ist also nicht gedrückt."
+            },
             "spindle_enable": { "type": "boolean" },
             "warnings": { "type": "array", "items": { "type": "string" } }
           },
@@ -252,6 +256,17 @@
           "uniqueItems": true,
           "description": "Funktionen, die der Service in jedem Maschinenzustand mit not_available ablehnt. Die UI graut deren Stellteile aus und nennt den Grund; verbindlich ist allein die Ablehnung im Service."
         },
+        "axes": {
+          "type": "object",
+          "description": "Was das aktive Profil über jede Achse festlegt. Es ändert sich nur mit dem Profil. Die UI rechnet damit Geschwindigkeiten aus und sagt vor einer Referenzfahrt, was wohin fährt; ob ein Weg oder eine Geschwindigkeit erlaubt ist, prüft der Service.",
+          "properties": {
+            "x": { "$ref": "#/$defs/axis_setup" },
+            "y": { "$ref": "#/$defs/axis_setup" },
+            "z": { "$ref": "#/$defs/axis_setup" }
+          },
+          "required": ["x", "y", "z"],
+          "additionalProperties": false
+        },
         "access": {
           "type": "object",
           "description": "Vom Service pro Verbindung bestimmte Rolle; niemals eine UI-abgeleitete Freigabe.",
@@ -263,6 +278,25 @@
           "additionalProperties": false
         }
       },
+      "additionalProperties": false
+    },
+    "axis_setup": {
+      "type": "object",
+      "properties": {
+        "travel_min_mm": { "type": "number", "description": "In Maschinenkoordinaten." },
+        "travel_max_mm": { "type": "number", "description": "In Maschinenkoordinaten." },
+        "max_velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+        "homing": {
+          "type": "object",
+          "properties": {
+            "sequence": { "type": "integer", "minimum": 0, "description": "Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen." },
+            "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht die Achse ihren Schalter." }
+          },
+          "required": ["sequence", "direction"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["travel_min_mm", "travel_max_mm", "max_velocity_mm_min", "homing"],
       "additionalProperties": false
     },
     "pending": {

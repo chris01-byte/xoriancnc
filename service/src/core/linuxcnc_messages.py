@@ -1,0 +1,183 @@
+"""Häufige Meldungen von LinuxCNC auf Deutsch.
+
+LinuxCNC spricht Englisch und nennt Gelenknummern statt Achsen. Übersetzt ist nur, was hier steht.
+Der Wortlaut bleibt immer dabei: Nach ihm lässt sich suchen, und in einer neuen Fassung kann er
+anders heißen. Nichts im Service wertet diese Texte aus.
+"""
+
+from __future__ import annotations
+
+import re
+
+from core.state_machine import AXES
+
+_SIDES = {"positive": "plus", "max": "plus", "negative": "minus", "min": "minus"}
+_MOVES = {"Linear": "Die Gerade", "Circular": "Der Kreisbogen", "Probe": "Die Antastfahrt"}
+
+# Der Wortlaut in der Schreibweise von printf, genau wie im Quelltext. Ein Test am echten LinuxCNC
+# sucht jeden davon in den installierten Dateien.
+KNOWN_MESSAGES: dict[str, str] = {
+    # Bewegung und Antriebe
+    "joint %d following error": (
+        "Schleppfehler: Achse {0:axis} ist der Vorgabe nicht schnell genug gefolgt."
+    ),
+    "joint %d on limit switch error": "Endschalter an Achse {0:axis} ausgelöst.",
+    "joint %d amplifier fault": "Der Antrieb der Achse {0:axis} meldet eine Störung.",
+    "spindle %d amplifier fault": "Der Antrieb der Spindel meldet eine Störung.",
+    "motion stopped by enable input": "Die Freigabe für die Achsen ist weggefallen.",
+    "can't enable motion, enable input is false": (
+        "Einschalten nicht möglich: Die Freigabe für die Achsen fehlt."
+    ),
+    "Exceeded NEGATIVE soft limit (%.5f) on joint %d": (
+        "Achse {1:axis} steht hinter ihrer Grenze bei {0:mm} mm, Richtung minus."
+    ),
+    "Exceeded POSITIVE soft limit (%.5f) on joint %d": (
+        "Achse {1:axis} steht hinter ihrer Grenze bei {0:mm} mm, Richtung plus."
+    ),
+    "%s move on line %d would exceed %c's %s limit": (
+        "{1:line}: {0:move} führte über die Grenze der Achse {2} hinaus, Richtung {3:side}."
+    ),
+    "%s move on line %d would exceed joint %d's positive limit": (
+        "{1:line}: {0:move} führte über die Grenze der Achse {2:axis} hinaus, Richtung plus."
+    ),
+    "%s move on line %d would exceed joint %d's negative limit": (
+        "{1:line}: {0:move} führte über die Grenze der Achse {2:axis} hinaus, Richtung minus."
+    ),
+    "Can't jog joint %d further past max soft limit.": (
+        "Achse {0:axis} steht schon an ihrer Grenze, Richtung plus."
+    ),
+    "Can't jog joint %d further past min soft limit.": (
+        "Achse {0:axis} steht schon an ihrer Grenze, Richtung minus."
+    ),
+    "Can't jog joint %d further past max hard limit.": (
+        "Achse {0:axis} steht schon auf ihrem Endschalter, Richtung plus."
+    ),
+    "Can't jog joint %d further past min hard limit.": (
+        "Achse {0:axis} steht schon auf ihrem Endschalter, Richtung minus."
+    ),
+    "Can't jog joint when not enabled.": "Joggen geht nur mit eingeschalteter Maschine.",
+    (
+        "Unexpected realtime delay on task %d with period %ld\n"
+        "This Message will only display once per session.\n"
+        "Run the Latency Test and resolve before continuing."
+    ): (
+        "Der Echtzeitteil kam zu spät an die Reihe. An einer echten Maschine erst den Rechner "
+        "prüfen (latency-histogram), dann weiterarbeiten. Das steht nur einmal je Start hier."
+    ),
+    "Can't run a program when not homed": (
+        "Das Programm startet nicht: Nicht alle Achsen sind referenziert."
+    ),
+    "Can't issue MDI command when not homed": (
+        "Die MDI-Zeile läuft nicht: Nicht alle Achsen sind referenziert."
+    ),
+    # Referenzfahrt
+    "hit limit in home state j=%d": (
+        "Referenzfahrt der Achse {0:axis} abgebrochen: Sie hat einen Endschalter erreicht."
+    ),
+    "j%d hit limit in home state %d": (
+        "Referenzfahrt der Achse {0:axis} abgebrochen: Sie hat einen Endschalter erreicht."
+    ),
+    "j%d end of move in home state %d": (
+        "Referenzfahrt der Achse {0:axis} abgebrochen: Der Referenzschalter kam nicht."
+    ),
+    "Cannot home while shared home switch is closed j=%d": (
+        "Referenzfahrt der Achse {0:axis} nicht möglich: Ein gemeinsamer Referenzschalter ist "
+        "schon ausgelöst."
+    ),
+    "Home switch active before start of latch move j=%d": (
+        "Referenzfahrt der Achse {0:axis} abgebrochen: Der Referenzschalter war zu früh ausgelöst."
+    ),
+    # Taster
+    "G38.2 move finished without making contact.": (
+        "Antasten beendet, der Taster hat nichts berührt."
+    ),
+    "Probe is already tripped when starting G38.2 or G38.3 move": (
+        "Antasten nicht möglich: Der Taster ist schon ausgelöst."
+    ),
+    "Probe tripped during non-probe move.": (
+        "Der Taster hat während einer Fahrt ausgelöst, die kein Antasten war."
+    ),
+    "Probe tripped during homing motion.": "Der Taster hat während der Referenzfahrt ausgelöst.",
+    "Probe tripped during a joint jog.": "Der Taster hat beim Joggen ausgelöst.",
+    "Probe tripped during a coordinate jog.": "Der Taster hat beim Joggen ausgelöst.",
+    # G-Code
+    "Bad character '%c' used": "Unzulässiges Zeichen „{0}“.",
+    "Unknown g code used": "Diesen G-Befehl gibt es nicht.",
+    "Unknown m code used: M%d": "Den Befehl M{0} gibt es nicht.",
+    "Cannot do g1 with zero feed rate": "Zu G1 fehlt der Vorschub F.",
+    "Cannot make arc with zero feed rate": "Zu G2 oder G3 fehlt der Vorschub F.",
+    "Cannot probe with zero feed rate": "Zum Antasten fehlt der Vorschub F.",
+    "Requested tool %d not found in the tool table": (
+        "Werkzeug T{0} steht nicht in der Werkzeugtabelle."
+    ),
+    "Need tool prepared -Txx- for toolchange": "Zu M6 fehlt die Werkzeugnummer T.",
+    "Two g codes used from same modal group": (
+        "Zwei G-Befehle in einem Satz, die sich gegenseitig ausschließen."
+    ),
+    "Two m codes used from same modal group": (
+        "Zwei M-Befehle in einem Satz, die sich gegenseitig ausschließen."
+    ),
+    "Cannot use axis values without a g code that uses them": (
+        "Ein Weg ohne Befehl: Vor X, Y oder Z fehlt etwa G0 oder G1."
+    ),
+    "Unclosed comment found": "Ein Kommentar ist nicht geschlossen, es fehlt „)“.",
+    "R i j k words all missing for arc": "Zum Kreisbogen fehlen R oder I, J und K.",
+    "Mixed radius ijk format for arc": (
+        "Ein Kreisbogen hat entweder R oder I, J und K, nicht beides."
+    ),
+    "Named parameter #<%s> not defined": "Der Parameter #<{0}> hat keinen Wert.",
+}
+
+_PLACEHOLDERS = {
+    "d": r"(-?\d+)",
+    "ld": r"(-?\d+)",
+    "c": "(.)",
+    "s": "(.+?)",
+    ".5f": r"(-?\d+\.\d+)",
+}
+
+
+class _Part(str):
+    """Ein Teil einer Meldung, der sich als Achse, Zeile, Richtung, Länge oder Bewegung schreibt."""
+
+    def __format__(self, kind: str) -> str:
+        if kind == "axis":
+            number = int(self)
+            return AXES[number].upper() if number < len(AXES) else f"mit der Nummer {number}"
+        if kind == "line":
+            return "MDI-Zeile" if self == "0" else f"Zeile {self}"
+        if kind == "side":
+            return _SIDES.get(self, str(self))
+        if kind == "mm":
+            return f"{float(self):g}".replace(".", ",")
+        if kind == "move":
+            return _MOVES.get(self, "Die Bewegung")
+        return str(self)
+
+
+def _pattern(wording: str) -> re.Pattern[str]:
+    pieces = re.split(r"%(\.5f|ld|[dcs])", wording)
+    return re.compile(
+        "".join(
+            _PLACEHOLDERS[piece] if index % 2 else re.escape(piece)
+            for index, piece in enumerate(pieces)
+        )
+    )
+
+
+_KNOWN = [(_pattern(wording), german) for wording, german in KNOWN_MESSAGES.items()]
+
+
+def in_german(text: str) -> str | None:
+    """Übersetze eine Meldung von LinuxCNC, ``None``, wenn sie hier nicht steht."""
+    for pattern, german in _KNOWN:
+        found = pattern.fullmatch(text.strip())
+        if found is not None:
+            return german.format(*map(_Part, found.groups()))
+    return None
+
+
+def with_original(text: str) -> str:
+    """Nenne eine Meldung auf Deutsch und dahinter im Wortlaut, für Texte aus einem Stück."""
+    german = in_german(text)
+    return f"LinuxCNC meldet: {text}" if german is None else f"{german} (LinuxCNC: {text})"

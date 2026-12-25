@@ -46,7 +46,8 @@ class MessageStore:
             self._recent.append(text)
             if message["name"] != "control_failed":  # steht schon mit Ausgabe im Protokoll
                 severity = cast(Severity, message["severity"])
-                record("message", severity, str(message["message"]), name=message["name"])
+                details = {key: message[key] for key in ("name", "original") if key in message}
+                record("message", severity, str(message["message"]), **details)
             return text
         return None
 

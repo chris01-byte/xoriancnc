@@ -21,8 +21,12 @@ def new_event(
     data: Mapping[str, object] | None = None,
     *,
     sender: Sender = "service",
+    original: str | None = None,
 ) -> dict[str, object]:
-    """Erzeuge ein Ereignis mit eigener Kennung und der Zeit von jetzt."""
+    """Erzeuge ein Ereignis mit eigener Kennung und der Zeit von jetzt.
+
+    ``original`` ist der Wortlaut von LinuxCNC, wenn ``message`` ihn übersetzt.
+    """
     event: dict[str, object] = {
         "v": 1,
         "type": "event",
@@ -35,6 +39,8 @@ def new_event(
     }
     if data is not None:
         event["data"] = dict(data)
+    if original is not None:
+        event["original"] = original
     return event
 
 

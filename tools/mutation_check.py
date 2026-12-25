@@ -57,6 +57,7 @@ STOP_MEMORY = "api/stop_memory.py"
 STATUS_FIELDS = "core/status_fields.py"
 OUTBOX = "api/outbox.py"
 MESSAGE_STORE = "api/message_store.py"
+LINUXCNC_MESSAGES = "core/linuxcnc_messages.py"
 MODBUS = "core/modbus.py"
 ACCESS = "api/access.py"
 PROFILE = "config/profile.py"
@@ -667,8 +668,56 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Meldungen von LinuxCNC sehen aus wie eigene",
         COMMANDS,
-        '"linuxcnc" if name == "linuxcnc_message" else "service"',
-        '"service"',
+        'severity, message, sender="linuxcnc")]',
+        "severity, message)]",
+    ),
+    Mutation(
+        "Übersetzte Meldungen von LinuxCNC sehen aus wie eigene",
+        COMMANDS,
+        'severity, german, sender="linuxcnc", original=message)]',
+        "severity, german, original=message)]",
+    ),
+    Mutation(
+        "Der Wortlaut einer übersetzten Meldung geht verloren",
+        COMMANDS,
+        'sender="linuxcnc", original=message)]',
+        'sender="linuxcnc")]',
+    ),
+    Mutation(
+        "Der Wortlaut einer übersetzten Meldung fehlt im Protokoll",
+        MESSAGE_STORE,
+        'for key in ("name", "original")',
+        'for key in ("name",)',
+    ),
+    Mutation(
+        "Eine übersetzte Meldung nennt die falsche Achse",
+        LINUXCNC_MESSAGES,
+        "AXES[number].upper()",
+        "AXES[number - 1].upper()",
+    ),
+    Mutation(
+        "Übersetzt wird auch, was einer Meldung nur ähnlich ist",
+        LINUXCNC_MESSAGES,
+        "pattern.fullmatch(text.strip())",
+        "pattern.search(text.strip())",
+    ),
+    Mutation(
+        "Der Status nennt eine falsche Höchstgeschwindigkeit",
+        COMMANDS,
+        '"max_velocity_mm_min": axis.max_velocity_mm_min,',
+        '"max_velocity_mm_min": 2 * axis.max_velocity_mm_min,',
+    ),
+    Mutation(
+        "Der Status nennt für die Referenzfahrt immer dieselbe Richtung",
+        COMMANDS,
+        '"direction": axis.homing.direction}',
+        '"direction": "plus"}',
+    ),
+    Mutation(
+        "Der Status nennt für die Referenzfahrt keine Reihenfolge",
+        COMMANDS,
+        '"homing": {"sequence": axis.homing.sequence,',
+        '"homing": {"sequence": 0,',
     ),
     Mutation(
         "Ein unlesbarer Eingang gilt als nicht betätigt",

@@ -769,17 +769,23 @@ def test_a_fault_during_homing_stops_at_once() -> None:
     bench.run_for(0.3)
 
     assert not _moves(bench)
-    assert bench.events("sequence_failed") == ["LinuxCNC meldet: joint 0 on limit switch error"]
+    assert bench.events("sequence_failed") == [
+        "Endschalter an Achse X ausgelöst. (LinuxCNC: joint 0 on limit switch error)"
+    ]
 
 
-@pytest.mark.parametrize("line", ["Q", "G0 X9000"])
-def test_a_line_that_linuxcnc_refuses_is_rejected_with_its_reason(line: str) -> None:
+@pytest.mark.parametrize(
+    ("line", "reason"),
+    [("Q", "LinuxCNC meldet: "), ("G0 X9000", "MDI-Zeile: Die Gerade führte über die Grenze")],
+)
+def test_a_line_that_linuxcnc_refuses_is_rejected_with_its_reason(line: str, reason: str) -> None:
     bench = Bench().ready().homed()
 
     response = bench.request("mdi.execute", line=line)
 
     assert response["reason"] == "not_executed"
-    assert str(response["message"]).startswith("LinuxCNC meldet: ")
+    assert str(response["message"]).startswith(reason)
+    assert "LinuxCNC" in str(response["message"])
     assert bench.activity == "idle"
     assert bench.events("linuxcnc_message") == []
 

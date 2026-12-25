@@ -562,10 +562,10 @@ def _program_text(program: Any) -> str:
 _CONTROL_NAMES = {"starting": "startet", "connected": "bereit", "failed": "ausgefallen"}
 _ACTIVITY_NAMES = {
     "starting": "Steuerung startet",
-    "failed": "Steuerung ausgefallen",
+    "failed": "Störung",
     "estop": "Not-Aus",
     "off": "Maschine aus",
-    "tool_change": "Werkzeug wechseln",
+    "tool_change": "Werkzeugwechsel",
     "homing": "Referenzfahrt",
     "jogging": "Joggen",
     "program_paused": "Pause",

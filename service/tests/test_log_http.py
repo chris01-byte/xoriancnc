@@ -254,7 +254,9 @@ def test_messages_and_failures_are_logged(run) -> None:  # type: ignore[no-untyp
     async def scenario(client: Client) -> None:
         await asyncio.sleep(0.05)
         (message,) = [entry for entry in await client.entries() if entry["kind"] == "message"]
-        assert message["text"] == "joint 0 following error"
+        assert "Achse X" in str(message["text"])
+        # Nach dem Wortlaut lässt sich suchen.
+        assert message["data"]["original"] == "joint 0 following error"
         assert message["severity"] == "error"
 
         control.fail("milltask hat sich beendet.")

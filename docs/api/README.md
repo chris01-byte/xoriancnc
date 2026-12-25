@@ -135,10 +135,15 @@ Gerät und Aktion und erinnert sich nur 90 s lang.
 Dienststart fort. Jede neue Verbindung bekommt die letzten 50 noch einmal, die älteste zuerst.
 Dieselbe `event_id` ist dasselbe Ereignis. Eine Lücke in den Nummern heißt: Dazwischen fehlen
 welche, sie stehen im Protokoll. `sender` unterscheidet, was der Service sagt und was LinuxCNC
-im Wortlaut meldet.
+meldet. Häufige Meldungen von LinuxCNC übersetzt der Service, dann steht der englische Wortlaut in
+`original`. Die UI zeigt beide, denn suchen lässt sich nur nach dem Wortlaut.
 
 **Offene Bestätigungen** stehen im Statusfeld `pending`, bis jemand bestätigt oder die Maschine
 nicht mehr wartet. Bisher gibt es nur den Werkzeugwechsel.
+
+**Achsen.** `axes` nennt je Achse Verfahrweg, Höchstgeschwindigkeit und die Referenzfahrt aus dem
+aktiven Profil. Die UI rechnet daraus die Jog-Geschwindigkeit in mm/min aus und sagt vor einer
+Referenzfahrt, welche Achse wann wohin fährt. Verbindlich prüft weiter der Service.
 
 **Warteschlange.** Jede Verbindung hat ihre eigene. Vom Status schickt der Service nur den
 neuesten, Antworten und Ereignisse der Reihe nach. Liegen 200 davon, trennt er die

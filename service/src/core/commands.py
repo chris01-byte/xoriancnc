@@ -22,7 +22,8 @@ from typing import Protocol, cast
 from config.profile import MachineProfile
 from core.configuration import LIMIT_MARGIN_MM
 from core.errors import CommandRejectedError
-from core.events import Sender, new_event, timestamp
+from core.events import new_event, timestamp
+from core.linuxcnc_messages import in_german
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
 from core.operation_log import FaultLog
 from core.parameter_file import ParametersLostError
@@ -407,8 +408,12 @@ class MachineCommandService:
             return events
         if name == "deadman_stop":
             return [new_event(name, severity, message)]
-        sender: Sender = "linuxcnc" if name == "linuxcnc_message" else "service"
-        return [new_event("message", severity, message, sender=sender)]
+        if name != "linuxcnc_message":
+            return [new_event("message", severity, message)]
+        german = in_german(message)
+        if german is None:
+            return [new_event("message", severity, message, sender="linuxcnc")]
+        return [new_event("message", severity, german, sender="linuxcnc", original=message)]
 
     def _interrupted_program(self, name: str, why: str) -> dict[str, object]:
         message = f"{why} Das Teil ist nicht fertig."
@@ -494,6 +499,7 @@ class MachineCommandService:
             ),
             "tool_table_checksum": self._tool_table_checksum,
             "unavailable_functions": lambda: list(UNAVAILABLE_FUNCTIONS),
+            "axes": lambda: _axes_document(self._profile),
         }
         for name, read in fields.items():
             add_field(snapshot, name, read, self._faults)
@@ -651,6 +657,19 @@ def _is_at_rest(spindle: Mapping[str, object] | None) -> bool | None:
     """Sage, ob die Spindel gemessen steht. ``None`` heißt: Niemand weiß es."""
     measured = None if spindle is None or spindle["stale"] else spindle["rpm_actual"]
     return None if measured is None else abs(cast(float, measured)) < SPINDLE_AT_REST_RPM
+
+
+def _axes_document(profile: MachineProfile) -> dict[str, object]:
+    """Nenne je Achse, was das Profil festlegt und die Oberfläche zum Bedienen braucht."""
+    return {
+        name: {
+            "travel_min_mm": axis.travel_min_mm,
+            "travel_max_mm": axis.travel_max_mm,
+            "max_velocity_mm_min": axis.max_velocity_mm_min,
+            "homing": {"sequence": axis.homing.sequence, "direction": axis.homing.direction},
+        }
+        for name, axis in profile.axes.items()
+    }
 
 
 def _is_program_name(value: object) -> bool:
