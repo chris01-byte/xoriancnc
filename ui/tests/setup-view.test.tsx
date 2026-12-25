@@ -558,6 +558,11 @@ describe('Referenzfahrt', () => {
       expect(start()).toBeDisabled();
     };
     isLoose();
+    // Kurz läuft etwas anderes, etwa wählt ein zweites Gerät G55. Das repariert kein Kabel.
+    rendered.rerender(view({ ...available, home: false }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.homing.notNow);
+    rendered.rerender(view());
+    isLoose();
     rendered.rerender(view(available, standingOn('x')));
     isLoose();
     // Die anderen Achsen haben damit nichts zu tun.

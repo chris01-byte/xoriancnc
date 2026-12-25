@@ -70,10 +70,12 @@ export function useMdi(sendCommand: CommandSender) {
 
   const execute = useCallback(() => {
     setUnderway(true);
-    setUnclear(null);
     void sendCommand('mdi.execute', { line })
       .then((response) => {
-        if (response.status === 'accepted') record(line);
+        // Abgelehnt ist nur dieser Versuch. Ob der davor schon fuhr, weiß weiter niemand.
+        if (response.status !== 'accepted') return;
+        setUnclear(null);
+        record(line);
       })
       .catch(() => setUnclear(line))
       .finally(() => setUnderway(false));

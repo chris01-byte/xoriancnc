@@ -49,10 +49,14 @@ export function OverrideSlider({ disabled, label, maximum, onChange, value }: Ov
   useLayoutEffect(() => {
     if (isLocked) drag.current = null;
   }, [isLocked]);
-  /** SAFETY: The browser took it for a swipe. Never back up: Somebody may have slowed down. */
+  /**
+   * SAFETY: The browser took it for a swipe. Never back up: Somebody may have slowed down, also on
+   * another device. The status comes a little later than the hand, so the same value does not count.
+   */
   const giveUp = () => {
     const { current } = drag;
-    if (current !== null && current.sent > current.from) onChange(current.from);
+    const isRaised = current !== null && current.sent > current.from;
+    if (isRaised && value !== null && value >= current.from) onChange(current.from);
     letGo();
   };
 

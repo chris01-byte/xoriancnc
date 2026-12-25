@@ -436,13 +436,23 @@ export const holdFaults: readonly FaultyFile[] = [
       ],
       [
         'Regler: ein Wischen lässt den Vorschub erhöht zurück',
-        '    if (current !== null && current.sent > current.from) onChange(current.from);\n',
-        '',
+        '    if (isRaised && value !== null && value >= current.from) onChange(current.from);\n',
+        '    void isRaised;\n',
       ],
       [
         'Regler: ein Wischen nimmt ein Verlangsamen zurück',
         'current.sent > current.from',
         'current.sent !== current.from',
+      ],
+      [
+        'Regler: ein Wischen hebt auf, dass ein anderes Gerät gebremst hat',
+        ' && value !== null && value >= current.from',
+        '',
+      ],
+      [
+        'Regler: ein Wischen geht nur zurück, wenn der Status schon nachgekommen ist',
+        'value >= current.from',
+        'value > current.from',
       ],
     ],
   },

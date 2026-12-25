@@ -127,11 +127,15 @@ describe('MDI-Zeile', () => {
     expect(warning()).not.toBeInTheDocument();
     type('G91 G0 X10');
     expect(warning()).toBeInTheDocument();
+    // Dass der zweite Versuch abgelehnt ist, sagt nichts über den ersten.
     enter();
-    expect(warning()).not.toBeInTheDocument();
     await answer(rejectedResponse('x', 'busy'));
+    expect(warning()).toBeInTheDocument();
+    enter();
+    await answer(acceptedResponse('x'));
+    expect(sendCommand).toHaveBeenCalledTimes(3);
+    type('G91 G0 X10');
     expect(warning()).not.toBeInTheDocument();
-    expect(sendCommand).toHaveBeenCalledTimes(2);
   });
 
   it('lässt stehen, was jemand schon weitertippt', async () => {

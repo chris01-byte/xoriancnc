@@ -42,10 +42,10 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
    */
   const [unsteady, setUnsteady] = useState<readonly Axis[]>([]);
   if (!canHome) {
-    // Vielleicht fährt gerade jemand anderes. Danach steht jede Achse woanders.
+    // Vielleicht fährt gerade jemand anderes. Danach steht jede Achse woanders, aber ein loses Kabel
+    // ist noch genauso lose.
     if (seen.length > 0) {
       setSeen([]);
-      setUnsteady([]);
       setChecked([]);
     }
   } else if (io === undefined) {

@@ -138,6 +138,16 @@ describe('SAFETY: Regler', () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith(70);
   });
 
+  it('geht dann auch nicht nach oben, wenn inzwischen ein anderes Gerät gebremst hat', () => {
+    const { rerender } = render(slider());
+    press();
+    pull(530);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(120);
+    rerender(slider({ value: 10 }));
+    pointer('pointerCancel', {}, handle());
+    expect(onChange).toHaveBeenCalledOnce();
+  });
+
   it.each(['pointerCancel', 'lostPointerCapture'] as const)('lässt nach %s los', (name) => {
     // So meldet der Browser, dass der Finger die Seite rollt.
     render(slider());

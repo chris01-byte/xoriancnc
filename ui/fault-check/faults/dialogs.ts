@@ -292,18 +292,23 @@ export const dialogFaults: readonly FaultyFile[] = [
       ],
       [
         'Referenzfahrt: ein Haken gilt weiter, obwohl inzwischen jemand anderes fuhr',
-        '      setUnsteady([]);\n      setChecked([]);\n',
-        '      setUnsteady([]);\n',
+        '      setSeen([]);\n      setChecked([]);\n',
+        '      setSeen([]);\n',
       ],
       [
         'Referenzfahrt: fuhr jemand anderes, gelten seine Schalter als wackelig',
-        '      setSeen([]);\n      setUnsteady([]);\n',
-        '      setUnsteady([]);\n',
+        '      setSeen([]);\n      setChecked([]);\n',
+        '      setChecked([]);\n',
       ],
       [
         'Referenzfahrt: lässt sich bestätigen, obwohl gerade keine möglich ist',
         '  if (!canHome) problem = de.homing.notNow;\n  else if (setup',
         '  if (setup',
+      ],
+      [
+        'Referenzfahrt: ein Wackelkontakt ist vergessen, sobald kurz etwas anderes läuft',
+        '      setSeen([]);\n      setChecked([]);\n',
+        '      setSeen([]);\n      setChecked([]);\n      setUnsteady([]);\n',
       ],
     ],
   },

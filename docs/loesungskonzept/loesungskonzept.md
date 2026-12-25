@@ -1341,6 +1341,8 @@ Hinweise aus LP-7 für die nächsten Pakete:
   bleibt er ausgelöst, die Rückfrage kommt jedes Mal, und niemand sieht mehr nach. Der Abstand gehört ins Profil.
 - LP-9: Hängen mehrere Schalter einer Achse am selben Eingang, weiß die Software nicht, an welchem Ende die Achse
   steht. Das muss das Profil sagen, und die Rückfrage muss es nennen.
+- LP-9: Geht ein Referenzschalter aus, ohne dass etwas fuhr, ist sein Draht lose. Das merkt heute nur die offene
+  Rückfrage auf einem einzelnen Gerät. Es gehört in den Maschinenprozess, der die Schalter immer sieht.
 - LP-11 und LP-12: „Antasten", „Länge messen" und „Probelauf" haben schon ihren Platz in der
   Tastenreihe. Ein Druck sagt heute, warum es sie noch nicht gibt.
 - LP-15: Der Kiosk braucht einen Bildschirm ab 1280 × 800 und soll Vergrößern und Zurückwischen im

@@ -560,8 +560,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Eine abgelehnte MDI-Zeile verschwindet',
-        "        if (response.status === 'accepted') record(line);\n",
-        '        if (response.status !== undefined) record(line);\n',
+        "        if (response.status !== 'accepted') return;\n",
+        '',
       ],
       [
         'Eine zweite MDI-Zeile geht hinaus, während die erste unterwegs ist',
@@ -582,6 +582,16 @@ export const viewFaults: readonly FaultyFile[] = [
         'Der Hinweis dazu steht auch an jeder anderen Zeile',
         'isUnclear: unclear === line',
         'isUnclear: unclear !== null',
+      ],
+      [
+        'Eine abgelehnte Zeile lässt vergessen, dass sie vielleicht schon lief',
+        "        if (response.status !== 'accepted') return;\n        setUnclear(null);\n",
+        "        setUnclear(null);\n        if (response.status !== 'accepted') return;\n",
+      ],
+      [
+        'Der Hinweis zur Zeile ohne Antwort bleibt stehen, auch wenn sie danach lief',
+        '        setUnclear(null);\n',
+        '',
       ],
     ],
   },
