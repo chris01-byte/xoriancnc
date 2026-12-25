@@ -156,9 +156,10 @@ auch nichts: Dann widersprechen sich Mensch und Schalter, und er ist wohl defekt
 nicht lesbar (`internal_error`) oder hat eine Achse laut Profil keinen (`not_available`), fährt
 ebenfalls nichts.
 
-SAFETY: Löst ein Schalter erst später aus, während noch eine andere Achse fährt, endet die
-Referenzfahrt, bevor seine Achse losfährt. Ebenso endet sie, wenn eine bestätigte Achse nach 25 mm
-noch immer auf ihrem Schalter steht, denn dann klemmt er. Beides meldet `sequence_failed`.
+SAFETY: Danach wacht der Maschinenprozess über jeden Abschnitt der Fahrt (ADR-0025). Löst ein Schalter
+erst später aus oder geht er aus, bevor seine bestätigte Achse an der Reihe ist, endet die
+Referenzfahrt, bevor diese losfährt. Klemmt er, oder findet sie ihn nicht wieder, endet sie nach 25 mm
+und dem Bremsweg, und spätestens nach dem ganzen Verfahrweg. Jedes davon meldet `sequence_failed`.
 
 **Spindel und Werkzeug.** `spindle.at_rest` sagt gemessen, ob die Spindel steht. Ohne frischen Messwert
 ist es `null`, denn `direction: "stopped"` heißt nur, dass sie ausgeschaltet ist. Dass sie stand, bevor

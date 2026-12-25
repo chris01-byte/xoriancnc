@@ -53,16 +53,19 @@ beforeEach(() => {
   sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('command'));
 });
 
-/** Die Ansicht mit ihrem Entwurf, den die App verwahrt. */
+/** Die Ansicht mit ihrem Entwurf, den die App verwahrt. Mit `isShown` lässt sie sich verlassen. */
 function View({
   allowed = {},
+  isShown = true,
   status,
 }: {
   allowed?: Partial<ProgramActionAvailability>;
+  isShown?: boolean;
   status: StatusData;
 }) {
   const [draft, setDraft] = useState<ProgramDraft | null>(null);
   const mdi = useMdi(sendCommand);
+  if (!isShown) return null;
   return (
     <ProgramView
       api={api}
@@ -213,6 +216,28 @@ describe('ProgramView', () => {
     await waitFor(() => expect(stored.get('other.ngc')).toBe('G0 X1\nM2'));
     expect(stored.get('part.ngc')).toBe('G21\nM2');
   });
+
+  it.each([
+    ['weitertippt', 'G21\nM2 (neu)'],
+    ['nichts mehr tippt', null],
+  ])(
+    'SAFETY: ein spätes Speichern verwirft nichts, wenn jemand die Ansicht wechselt und danach %s',
+    async (_what, typed) => {
+      const answer = slowUpload();
+      const status = withProgram();
+      const rendered = render(view(status));
+      await edit('G21\nM2');
+      press(de.program.save);
+      await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+      rendered.rerender(<View isShown={false} status={status} />);
+      rendered.rerender(view(status));
+      const editor = () => screen.queryByRole('textbox', { name: de.program.code });
+      if (typed !== null) fireEvent.change(editor()!, { target: { value: typed } });
+      await answer();
+      if (typed === null) expect(editor()).not.toBeInTheDocument();
+      else expect(editor()).toHaveValue(typed);
+    },
+  );
 
   it('zeigt nach einem späten Speichern, was jetzt in der Datei steht', async () => {
     const answer = slowUpload();

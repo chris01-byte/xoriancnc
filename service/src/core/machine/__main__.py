@@ -8,7 +8,7 @@ import os
 import signal
 import socket
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from core.machine.channel import SOCKET_TYPE, MessageChannel
@@ -33,6 +33,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     import linuxcnc
 
     from core.configuration import BUFFER_FILE_NAME
+    from core.machine.homing_watch import HomingRoom
     from core.machine.pins import Pins
     from core.machine.process import MachineProcess
     from core.machine.supervision import ProcessWatch
@@ -40,6 +41,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
 
     pins = Pins(hal)
     configuration = linuxcnc.ini(options.ini)
+
+    def of_joint(joint: int) -> Callable[[str], float]:
+        return lambda name: float(configuration.find(f"JOINT_{joint}", name))
+
     # Alle Prozesse müssen denselben Speicher gleich beschreiben.
     linuxcnc.nmlfile = str(Path(options.ini).with_name(BUFFER_FILE_NAME))
     process = MachineProcess(
@@ -51,10 +56,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
         MessageChannel(connection),
         options.ini,
         # Daraus folgt, wie lange eine Achse bremst, bevor die nächste Stufe der Leiter kommt.
-        [
-            float(configuration.find(f"JOINT_{joint}", "MAX_ACCELERATION"))
-            for joint in range(len(AXES))
-        ],
+        [of_joint(joint)("MAX_ACCELERATION") for joint in range(len(AXES))],
+        {axis: HomingRoom.from_ini(of_joint(joint)) for joint, axis in enumerate(AXES)},
     )
     # Das Modul hal macht aus SIGTERM sonst ein KeyboardInterrupt mitten im Takt.
     for number in (signal.SIGTERM, signal.SIGINT):

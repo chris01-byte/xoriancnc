@@ -228,13 +228,18 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein spätes Speichern tauscht das Programm aus, das jemand bearbeitet',
-        '      if (latest?.name === draft.name) {\n',
-        '      if (latest != null) {\n',
+        '        if (latest?.name !== draft.name) return latest;\n',
+        '        if (latest === null) return latest;\n',
       ],
       [
         'Ein spätes Speichern fragt, ob ein anderes Programm zu überschreiben ist',
         'if (present.current.draft?.name === draft.name) setOverwriting(target);',
         'setOverwriting(target);',
+      ],
+      [
+        'Ein spätes Speichern verwirft, was jemand nach dem Wechsel der Ansicht tippt',
+        '      onDraft((latest) => {\n',
+        '      onDraft(() => {\n        const latest = current.draft;\n',
       ],
     ],
   },

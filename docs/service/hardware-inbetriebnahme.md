@@ -39,7 +39,8 @@
    melden. Bleibt er ausgelöst, fragt die Oberfläche bei jeder Referenzfahrt nach, und niemand sieht mehr
    nach, bevor er bestätigt.
 7. Während Z referenziert, den Referenzschalter von X von Hand auslösen und halten. Die Fahrt muss enden,
-   bevor X sich bewegt.
+   bevor X sich bewegt. Danach X allein referenzieren und ihren Schalter unterwegs, weit vor ihrem Ende,
+   auslösen und halten: Sie kehrt um und muss nach etwa 25 mm stehen.
 8. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
    kompletten Referenzfahrt. Erst dann normale Geschwindigkeits- und
    Beschleunigungswerte verwenden.

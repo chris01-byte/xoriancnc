@@ -126,6 +126,8 @@ class Joint:
     """Der Referenzschalter ist ausgelöst."""
     leaving_since: float | None = None
     """Seitdem will es in der Referenzfahrt zuerst vom Schalter weg."""
+    searching: bool = False
+    """Es ist in der Referenzfahrt an der Reihe und sucht seinen Schalter."""
 
     def brake(self, *, share: float = 1.0) -> None:
         """Beginne mit diesem Anteil der Beschleunigung zu bremsen, wenn es das nicht schon tut."""
@@ -395,7 +397,9 @@ class LinuxCncDouble:
                 axis.brake()
         for index, axis in enumerate(self.axes):
             until = self._homing_until.get(index)
-            if until is not None and now >= until - self.homing_seconds and axis.home_switch:
+            is_her_turn = until is not None and now >= until - self.homing_seconds
+            axis.searching = is_her_turn and not axis.home_switch
+            if is_her_turn and axis.home_switch:
                 self._leave_the_switch(index, axis, now, elapsed)
                 continue
             axis.leaving_since = None
@@ -540,7 +544,7 @@ class LinuxCncDouble:
             self.read_ahead(self.interpreter)
         for index, axis in enumerate(self.axes):
             if axis.homing:
-                axis.homing, axis.leaving_since = False, None
+                axis.homing, axis.leaving_since, axis.searching = False, None, False
                 self._homing_until.pop(index, None)
                 axis.travel = None
             else:

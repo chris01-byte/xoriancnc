@@ -1,0 +1,122 @@
+"""Aufsicht über die Referenzfahrt (ADR-0025).
+
+SAFETY: While homing LinuxCNC heeds no limit. It moves in several sections, and each of them ends
+at the switch or only after twice the travel. A jammed switch, a loose wire or a chip is enough, and
+the axis runs into her end stop. So every section ends here after the way it can reasonably need.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass
+
+from core.machine.driver import OperationError
+from core.state_machine import AxisName
+
+# Die Abschnitte aus home_state_t in homing.c von LinuxCNC 2.9.4. Vor jeder Bewegung wartet es
+# 0,1 s, dafür steht jeweils die erste Zahl.
+_LEAVES_HER_SWITCH = frozenset({4, 5})  # HOME_INITIAL_BACKOFF_START, HOME_INITIAL_BACKOFF_WAIT
+# Jede Achse beginnt mit 6, auch eine auf ihrem Schalter. Sie kommt von dort erst zu 4.
+_ABOUT_TO_SEARCH = 6  # HOME_INITIAL_SEARCH_START
+_SEARCHES = frozenset({_ABOUT_TO_SEARCH, 7})  # HOME_INITIAL_SEARCH_WAIT
+# Danach springt die Koordinate, und die Achse misst den Schaltpunkt noch einmal langsam. Hier zählt
+# nur die Bewegung selbst, sonst zählte der Sprung mit.
+_LEAVES_IT_AGAIN = frozenset({10, 14})  # HOME_FINAL_BACKOFF_WAIT, HOME_FALL_SEARCH_WAIT
+_RETURNS_TO_IT = frozenset({12})  # HOME_RISE_SEARCH_WAIT
+
+_SWITCHES_WITHIN_MM = 25.0
+"""So nah am Schaltpunkt schaltet jeder übliche Schalter um."""
+
+
+@dataclass(frozen=True)
+class HomingRoom:
+    """Wie weit eine Achse in der Referenzfahrt höchstens zu fahren hat."""
+
+    at_the_switch_mm: float
+    """Während sie den Schalter verlässt und wieder anfährt."""
+    to_the_switch_mm: float
+    """Während sie ihn sucht."""
+
+    @classmethod
+    def from_ini(cls, value: Callable[[str], float]) -> HomingRoom:
+        """Lies es aus dem Abschnitt des Gelenks in der INI."""
+        # Aus der Suche heraus bremst sie zweimal: hinter dem Schalter und nachdem er frei ist.
+        run_out = value("HOME_SEARCH_VEL") ** 2 / (2 * value("MAX_ACCELERATION"))
+        return cls(
+            at_the_switch_mm=_SWITCHES_WITHIN_MM + 2 * run_out,
+            to_the_switch_mm=value("MAX_LIMIT") - value("MIN_LIMIT") + _SWITCHES_WITHIN_MM,
+        )
+
+
+class HomingWatch:
+    """Begleitet eine Referenzfahrt und weiß, wo jede Achse ihren Abschnitt begann."""
+
+    def __init__(
+        self, confirmed: Collection[AxisName], rooms: Mapping[AxisName, HomingRoom]
+    ) -> None:
+        self._confirmed = confirmed
+        """Hier hat jemand nachgesehen, dass die Achse auf ihrem Schalter steht."""
+        self._rooms = rooms
+        self._left: set[AxisName] = set()
+        self._began_at: dict[AxisName, float] = {}
+        self._found_at: dict[AxisName, float] = {}
+
+    def check(self, axis: AxisName, state: int, is_tripped: bool, place: float) -> None:
+        """Beende die Referenzfahrt, wenn diese Achse anders oder weiter fährt als angekündigt.
+
+        :param state: ``joint.N.home-state``
+        :param is_tripped: ob LinuxCNC ihren Referenzschalter als ausgelöst sieht
+        :param place: die Lage in diesem Takt, in mm
+        """
+        room, name = self._rooms[axis], axis.upper()
+        if state in _LEAVES_HER_SWITCH:
+            if axis not in self._confirmed:
+                # SAFETY: The service has asked before the start, but a homing takes minutes. The
+                # switch of X tripped while Z was still moving, and X ran 800 mm the other way.
+                raise _ended(
+                    f"Der Referenzschalter der Achse {name} hat ausgelöst, bevor sie an der Reihe "
+                    "war.",
+                    "Bitte nachsehen, ob sie wirklich darauf steht.",
+                )
+            self._left.add(axis)
+        elif (
+            state in _SEARCHES
+            and axis in self._confirmed
+            and axis not in self._left
+            and not (state == _ABOUT_TO_SEARCH and is_tripped)
+        ):
+            # SAFETY: She stands on her switch, and it is open. She would run into her end stop.
+            raise _ended(
+                f"Achse {name} soll auf ihrem Referenzschalter stehen, aber er ist frei.",
+                "Bitte Schalter und Kabel prüfen.",
+            )
+
+        if state in _LEAVES_HER_SWITCH | _SEARCHES:
+            way = abs(place - self._began_at.setdefault(axis, place))
+        elif state in _LEAVES_IT_AGAIN | _RETURNS_TO_IT:
+            way = abs(place - self._found_at.setdefault(axis, place))
+        else:
+            return
+        if state in _LEAVES_HER_SWITCH | _LEAVES_IT_AGAIN:
+            if way > room.at_the_switch_mm:
+                raise _ended(
+                    f"Achse {name} ist {room.at_the_switch_mm:.0f} mm von ihrem Referenzschalter "
+                    "weggefahren, und er ist noch immer ausgelöst.",
+                    "Klemmt er, oder ist er falsch angeschlossen?",
+                )
+        elif state in _RETURNS_TO_IT or axis in self._left:
+            if way > room.at_the_switch_mm:
+                raise _ended(
+                    f"Achse {name} fand ihren Referenzschalter nicht wieder, der eben noch "
+                    "ausgelöst war.",
+                    "Ist sein Kabel lose?",
+                )
+        elif way > room.to_the_switch_mm:
+            raise _ended(
+                f"Achse {name} hat auf ihrem ganzen Verfahrweg keinen Referenzschalter gefunden.",
+                "Bitte nachsehen, wo sie steht.",
+            )
+
+
+def _ended(what: str, advice: str) -> OperationError:
+    return OperationError(f"{what} Die Referenzfahrt ist abgebrochen. {advice}")

@@ -202,17 +202,16 @@ export function ProgramView({
       }
       const { text: saved } = draft;
       await api.upload(target, saved);
-      const latest = present.current.draft;
-      if (latest?.name === draft.name) {
-        setSource({ name: target, text: saved });
-        select(target);
+      const { current } = present;
+      if (current.draft?.name === draft.name) setSource({ name: target, text: saved });
+      if (current.draft?.name === draft.name || current.name === target) select(target);
+      // SAFETY: What counts is the draft of this moment. Whoever leaves this view and comes back has a
+      // new one before him, and `present` belongs to the old one.
+      onDraft((latest) => {
+        if (latest?.name !== draft.name) return latest;
         // Was jemand inzwischen getippt hat, ist noch nicht gespeichert.
-        onDraft(
-          latest.text === saved ? null : { name: target, original: saved, text: latest.text },
-        );
-      } else if (present.current.name === target) {
-        select(target);
-      }
+        return latest.text === saved ? null : { name: target, original: saved, text: latest.text };
+      });
       await refreshPrograms();
     } catch (cause) {
       fail(de.program.uploadError, cause);

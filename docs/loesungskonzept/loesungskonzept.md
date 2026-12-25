@@ -1333,9 +1333,10 @@ Hinweise aus LP-7 für die nächsten Pakete:
 - LP-8: Das Repository ist öffentlich und nennt im Prüfbericht jede offene Lücke. B-19, B-35 und
   B-37 sind damit bekannt, bevor sie geschlossen sind. Der Port 5005 von LinuxCNC (B-111) ist seit LP-7 zu.
   Auf `main` und in jeder gewöhnlichen Installation ist er weiter offen.
-- LP-9: Die Referenzfahrt achtet unterwegs auf keine Grenze (B-08). Der Maschinenprozess wacht seit LP-7 nur
-  über das Wegfahren vom Schalter, höchstens 25 mm (B-107). Findet eine Achse ihren Schalter nicht, fährt sie
-  weiter bis zum Anschlag. Mit Öffnern (E3) sieht ein abgerissener Draht wie ein ausgelöster Schalter aus.
+- LP-9: Die Referenzfahrt achtet unterwegs auf keine Grenze (B-08). Der Maschinenprozess wacht seit LP-7 über
+  jeden Abschnitt (B-107), und um den Schalter herum enden sie nach 25 mm. Löst der Schalter aber nie aus,
+  fährt die Achse bis zu ihrem Anschlag, spätestens nach dem ganzen Verfahrweg ist Schluss. Dafür braucht es
+  die Endschalter. Mit Öffnern (E3) sieht ein abgerissener Draht wie ein ausgelöster Schalter aus.
 - LP-9: Nach der Referenzfahrt steht jede Achse 1 mm vor ihrem Schaltpunkt. Hat der Schalter mehr Schaltweg,
   bleibt er ausgelöst, die Rückfrage kommt jedes Mal, und niemand sieht mehr nach. Der Abstand gehört ins Profil.
 - LP-9: Hängen mehrere Schalter einer Achse am selben Eingang, weiß die Software nicht, an welchem Ende die Achse
@@ -1737,7 +1738,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-104 | S2 | Nach einem abgebrochenen Werkzeugwechsel fährt das nächste Programm mit dem falschen Werkzeug, und niemand fragt | G | LP-6 | `test_tool_change.py` | behoben |
 | B-105 | **S1** | Nach `G40` ohne Weg fährt Z vor dem Werkzeugwechsel schräg nach oben, in die fertige Kontur | E | LP-6 | `test_tool_change.py`, `test_checked_path.py` | behoben (Start erst nach Rückfrage) |
 | B-106 | **S1** | Ein Druck auf „Programm stoppen“ geht verloren, wenn der Dialog im selben Augenblick verschwindet | L | LP-6 | `connection.test.tsx` | behoben |
-| B-107 | **S1** | Steht eine Achse auf ihrem Referenzschalter oder klemmt er, fährt die Referenzfahrt andersherum los, bis zum doppelten Verfahrweg | K | LP-7 | `test_homing.py`, `test_commands.py`, `setup-view.test.tsx` | behoben (Start erst nach Rückfrage, dann überwacht) |
+| B-107 | **S1** | Steht eine Achse auf ihrem Referenzschalter oder klemmt er, fährt die Referenzfahrt andersherum los, bis zum doppelten Verfahrweg | K | LP-7 | `test_homing.py`, `test_homing_watch.py`, `test_commands.py`, `setup-view.test.tsx` | behoben (Start erst nach Rückfrage, dann überwacht) |
 | B-108 | S2 | Eine Lücke in der Reihenfolge der Referenzfahrt lässt Achsen aus, ohne Meldung | K | LP-7 | `test_profile.py` | behoben |
 | B-109 | **S1** | Wischen oder Antippen stellt Vorschub und Spindel auf bis zu 200 % | L | LP-7 | `override-slider.test.tsx`, `frame-hands.spec.ts` | behoben |
 | B-110 | S2 | Eine gehaltene Eingabetaste führt eine MDI-Zeile mehrmals aus | L | LP-7 | `mdi-history.test.tsx`, `frame-hands.spec.ts` | behoben |
@@ -1850,7 +1851,8 @@ Seite aus LP-5.
   die anhalten. Von 17 Drücken auf die Stelle, wo eben noch „Programm stoppen" lag, hielt keiner an.
 - **B-107:** LinuxCNC fährt eine Achse von ihrem Schalter zuerst weg, langsam, aber bis zum doppelten
   Verfahrweg. Klemmte der Schalter von Z, fuhr sie 240 mm nach unten. Die Rückfrage vor dem Start genügte
-  nicht: Löste der von X erst aus, während Z noch fuhr, fuhr X danach 800 mm verkehrt herum.
+  nicht: Löste der von X erst aus, während Z noch fuhr, fuhr X danach 800 mm verkehrt herum. Ebenso, wenn er
+  klemmte, sobald X ihn gefunden hatte.
 - **B-108:** Mit den Nummern 0, 1 und 3 in `HOME_SEQUENCE` blieb die dritte Achse stehen, und LinuxCNC
   meldete nichts.
 - **B-109:** Der Regler des Browsers springt dorthin, wo man ihn berührt. Ein Finger, der „Stopp" knapp

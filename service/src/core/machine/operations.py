@@ -22,6 +22,7 @@ from core.machine.driver import (
     Steps,
     seconds_text,
 )
+from core.machine.homing_watch import HomingRoom, HomingWatch
 from core.machine.jogs import HeldJogs
 from core.machine.note_limit import NoteLimit
 from core.machine.offsets import Offsets, interpreter_uses_another_system, modes_of
@@ -56,9 +57,6 @@ _HOLD_LEVEL_SECONDS = 0.02
 
 # So lange darf zwischen zwei Achsgruppen der Referenzfahrt alles stillstehen.
 _HOMING_PAUSE_SECONDS = 0.5
-# SAFETY: So weit darf eine Achse von ihrem Referenzschalter wegfahren, bis er frei ist. LinuxCNC
-# führe weiter, bis zum doppelten Verfahrweg.
-_LEAVES_THE_SWITCH_WITHIN_MM = 25.0
 _TOLERANCE_MM = 0.001
 # So weit darf eine Achse neben dem geprüften Bereich liegen, etwa durch Rundung im Bogen.
 _RANGE_MARGIN_MM = 0.1
@@ -110,7 +108,7 @@ class HomeSwitches(Protocol):
 
     def home_switch_tripped(self, joint: int) -> bool: ...
 
-    def leaves_home_switch(self, joint: int) -> bool: ...
+    def home_state(self, joint: int) -> int: ...
 
 
 @dataclass
@@ -149,11 +147,13 @@ class Operations:
         chain: ReleaseChain,
         tools: ToolChanger,
         switches: HomeSwitches,
+        homing_rooms: Mapping[AxisName, HomingRoom],
         send: Callable[[Mapping[str, object]], None],
     ) -> None:
         self._driver = driver
         self._chain = chain
         self._switches = switches
+        self._homing_rooms = homing_rooms
         self._send = send
         self._jogs = HeldJogs(driver, self._report_deadman)
         self._tool_change = ToolChange(tools, driver.clock)
@@ -630,10 +630,13 @@ class Operations:
         )
         self._accept_early()
         paused_since: float | None = None
-        left_at: dict[AxisName, float] = {}
+        watch = HomingWatch(on_switch, self._homing_rooms)
         while driver.now.homing or not all(driver.now.homed[joint] for joint in joints):
             driver.raise_on_error()
-            self._watch_home_switches(on_switch, left_at)
+            places = readings.commanded_position(driver.stat)
+            for joint, (axis, place) in enumerate(zip(AXES, places, strict=True)):
+                state = self._switches.home_state(joint)
+                watch.check(axis, state, self._switches.home_switch_tripped(joint), place)
             if driver.now.homing:
                 paused_since = None
             elif paused_since is None:
@@ -641,33 +644,6 @@ class Operations:
             elif driver.clock() - paused_since > _HOMING_PAUSE_SECONDS:
                 raise OperationError("Die Referenzfahrt wurde nicht vollständig beendet.")
             yield
-
-    def _watch_home_switches(
-        self, on_switch: Collection[AxisName], left_at: dict[AxisName, float]
-    ) -> None:
-        """Beende die Referenzfahrt, sobald eine Achse anders losfährt, als jemand bestätigt hat.
-
-        SAFETY: A switch may trip only after the command, while another axis is still on her way: a
-        loose wire, or a chip. Her axis would then drive off the other way round, and nobody was
-        asked. LinuxCNC still waits for 0.1 s before that. And if a switch never opens, it goes on
-        for twice the travel and heeds no limit.
-        """
-        position = readings.commanded_position(self._driver.stat)
-        for joint, (axis, place) in enumerate(zip(AXES, position, strict=True)):
-            if not self._switches.leaves_home_switch(joint):
-                left_at.pop(axis, None)
-            elif axis not in on_switch:
-                raise OperationError(
-                    f"Der Referenzschalter der Achse {axis.upper()} hat ausgelöst, bevor sie an "
-                    "der Reihe war. Die Referenzfahrt ist abgebrochen. Bitte nachsehen, ob sie "
-                    "wirklich darauf steht."
-                )
-            elif abs(place - left_at.setdefault(axis, place)) > _LEAVES_THE_SWITCH_WITHIN_MM:
-                raise OperationError(
-                    f"Achse {axis.upper()} ist {_LEAVES_THE_SWITCH_WITHIN_MM:g} mm von ihrem "
-                    "Referenzschalter weggefahren, und er ist noch immer ausgelöst. Die "
-                    "Referenzfahrt ist abgebrochen. Klemmt er, oder ist er falsch angeschlossen?"
-                )
 
     # ---- Bewegungen --------------------------------------------------------------------------
 

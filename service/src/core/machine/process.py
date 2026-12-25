@@ -18,10 +18,11 @@ from types import ModuleType
 from typing import Protocol
 
 from core.machine.driver import Braking, ControlFailedError, Driver, seconds_text
+from core.machine.homing_watch import HomingRoom
 from core.machine.operations import HomeSwitches, Operations, ReleaseChain
 from core.machine.release_chain import BRAKE_AFTER_SECONDS, RELEASE_ENDS_AFTER_SECONDS
 from core.machine.tool_change import ToolChanger
-from core.state_machine import STOPPING_ACTIONS
+from core.state_machine import STOPPING_ACTIONS, AxisName
 
 TICK_SECONDS = 0.02
 _STATUS_EVERY_TICKS = 2
@@ -97,6 +98,7 @@ class MachineProcess:
         channel: Channel,
         ini: str,
         accelerations: Sequence[float],
+        homing_rooms: Mapping[AxisName, HomingRoom],
         *,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -112,7 +114,9 @@ class MachineProcess:
         self._sleep = sleep
         self._driver = Driver(linuxcnc, self._stat, self._command, accelerations, clock)
         self._outbox: deque[Mapping[str, object]] = deque()
-        self._operations = Operations(self._driver, chain, tools, switches, self._outbox.append)
+        self._operations = Operations(
+            self._driver, chain, tools, switches, homing_rooms, self._outbox.append
+        )
         self._inbox: deque[dict[str, object]] = deque()
         self._stop_requested = False
         self._shutting_down: Braking | None = None

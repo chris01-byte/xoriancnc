@@ -1,6 +1,7 @@
-"""Referenzfahrt am echten LinuxCNC, wenn ein Referenzschalter schon ausgelöst ist (B-107).
+"""Referenzfahrt am echten LinuxCNC mit klemmenden, losen und späten Referenzschaltern (B-107).
 
-LinuxCNC fährt dann zuerst von ihm weg, bis zum doppelten Verfahrweg und ohne auf Grenzen zu achten.
+LinuxCNC fährt von einem ausgelösten Schalter weg, bis zum doppelten Verfahrweg und ohne auf Grenzen
+zu achten. Alle Abschnitte der Fahrt prüft ``test_homing_watch.py``.
 """
 
 from __future__ import annotations
@@ -73,6 +74,38 @@ def test_an_axis_leaves_a_switch_that_never_opens_for_a_short_way_only(
     assert lowest == 0.0 and 25.0 < highest < 27.0
     [message] = _failures(rig)
     assert "Achse X ist 25 mm von ihrem Referenzschalter weggefahren" in message
+
+
+def test_a_switch_that_jams_while_its_own_axis_searches_ends_the_homing(
+    rig: Rig, observer: Observer
+) -> None:
+    """# SAFETY: Sie hatte ihn gefunden, er klemmte, und X fuhr 800 mm zurück."""
+    rig.accept("axis.home", axis="x")
+    rig.wait(lambda: _ways(observer)[X][0] < -1.0, "X sucht")
+    _halcmd("sets", "test-home-x", "1")
+    rig.until("idle", 20.0)
+
+    samples = observer.samples()
+    deepest = min(sample.pins[X] for sample in samples)
+    assert 25.0 < samples[-1].pins[X] - deepest < 27.0
+    [message] = _failures(rig)
+    assert "Achse X ist 25 mm von ihrem Referenzschalter weggefahren" in message
+
+
+def test_a_confirmed_axis_never_sets_off_when_her_switch_opens_before(
+    rig: Rig, observer: Observer
+) -> None:
+    """# SAFETY: Sie steht am Ende ihres Wegs. Ist ihr Schalter frei, sucht LinuxCNC im Anschlag."""
+    _halcmd("sets", "test-home-x", "1")
+    rig.wait(lambda: _tripped(rig) == {"x"}, "der Schalter von X im Status")
+
+    rig.accept("axis.home", axis="all", on_switch=["x"])
+    _halcmd("sets", "test-home-x", "0")
+    rig.until("idle", 20.0)
+
+    assert _ways(observer)[X] == (0.0, 0.0)
+    [message] = _failures(rig)
+    assert message.startswith("Achse X soll auf ihrem Referenzschalter stehen, aber er ist frei.")
 
 
 def test_an_axis_on_her_switch_homes_after_somebody_has_looked(

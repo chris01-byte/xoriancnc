@@ -11,8 +11,6 @@ from core.machine.release_chain import BRAKE_PINS, RELEASE_PIN
 
 _COMPONENT = "xorian"
 _ESTOP_CHAIN_PIN = "iocontrol.0.emc-enable-in"
-# HOME_INITIAL_BACKOFF_START und HOME_INITIAL_BACKOFF_WAIT in homing.c von LinuxCNC 2.9.4.
-_LEAVES_THE_SWITCH = frozenset({4, 5})
 
 
 class Pins:
@@ -92,9 +90,6 @@ class Pins:
         """Melde, ob LinuxCNC den Referenzschalter dieses Gelenks als ausgelöst sieht."""
         return bool(self._hal.get_value(f"joint.{joint}.home-sw-in"))
 
-    def leaves_home_switch(self, joint: int) -> bool:
-        """Melde, ob das Gelenk in der Referenzfahrt zuerst von seinem Schalter wegfährt.
-
-        Das gilt schon 0,1 s, bevor es sich bewegt.
-        """
-        return int(self._hal.get_value(f"joint.{joint}.home-state")) in _LEAVES_THE_SWITCH
+    def home_state(self, joint: int) -> int:
+        """Nenne den Abschnitt der Referenzfahrt, siehe ``core.machine.homing_watch``."""
+        return int(self._hal.get_value(f"joint.{joint}.home-state"))

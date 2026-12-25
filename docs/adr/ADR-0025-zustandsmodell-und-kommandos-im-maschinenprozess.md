@@ -205,12 +205,19 @@ ausgelöst ist. Nennt es weniger, hat niemand nachgesehen. Nennt es mehr, widers
 und er ist wohl defekt. Ohne Referenzschalter im Profil gibt es an einer Karte keine Referenzfahrt, denn die
 Achse suchte ihn bis zum Anschlag.
 
-SAFETY: Die Prüfung sieht nur einmal hin, und eine Referenzfahrt dauert Minuten. Löste der Schalter von X aus,
-während noch Z fuhr, fuhr X danach 800 mm verkehrt herum. Der Maschinenprozess liest deshalb in jedem Takt,
-was LinuxCNC mit jeder Achse vorhat (`joint.N.home-state`). Will eine unbestätigte von ihrem Schalter weg,
-bricht er ab. LinuxCNC wartet davor 0,1 s, im Versuch hatte sich in sechs von sechs Fällen nichts bewegt.
-Steht eine bestätigte nach 25 mm noch immer auf ihrem Schalter, klemmt er, und auch das endet dort. Mehr
-Schaltweg hat kein üblicher.
+SAFETY: Die Prüfung sieht nur einmal hin, und eine Referenzfahrt dauert Minuten. LinuxCNC fährt sie in
+Abschnitten, und jeder endet erst am Schalter oder nach dem doppelten Verfahrweg. Löste der Schalter von X
+aus, während noch Z fuhr, fuhr X danach 800 mm verkehrt herum. Klemmte er, sobald sie ihn gefunden hatte,
+ebenso. Der Maschinenprozess liest deshalb in jedem Takt, in welchem Abschnitt jede Achse ist
+(`joint.N.home-state`), und beendet die Fahrt (`homing_watch.py`), wenn
+
+- eine unbestätigte Achse zuerst von ihrem Schalter weg will oder eine bestätigte ihn suchen will, weil er
+  inzwischen frei ist. LinuxCNC wartet davor 0,1 s, im Versuch hatte sich in keinem Fall etwas bewegt,
+- eine Achse 25 mm vom Schaltpunkt weggefahren ist und der Schalter noch immer ausgelöst ist, oder wenn sie
+  ihn auf demselben Weg nicht wiederfindet. Mehr Schaltweg hat kein üblicher. Dazu kommt der Bremsweg aus
+  der Suche, zweimal, einmal in jede Richtung,
+- sie ihn auf ihrem ganzen Verfahrweg nicht gefunden hat. Bis dahin kann sie schon in ihrem Anschlag sein,
+  denn wo sie beim Einschalten steht, weiß niemand (B-08, LP-9).
 
 Die Schalter nennt der Maschinenprozess so, wie LinuxCNC sie sieht (`home_switches`), im Simulator wie an der
 Karte. Aus zwei Quellen könnte die eine „frei" sagen, während LinuxCNC schon nach der anderen fährt.

@@ -63,6 +63,7 @@ ACCESS = "api/access.py"
 PROFILE = "config/profile.py"
 PROCESS = "core/machine/process.py"
 OPERATIONS = "core/machine/operations.py"
+HOMING_WATCH = "core/machine/homing_watch.py"
 JOGS = "core/machine/jogs.py"
 DRIVER = "core/machine/driver.py"
 OFFSETS = "core/machine/offsets.py"
@@ -570,15 +571,65 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Löst ein Referenzschalter erst unterwegs aus, fährt seine Achse trotzdem los",
-        OPERATIONS,
-        "            elif axis not in on_switch:\n",
-        "            elif False:\n",
+        HOMING_WATCH,
+        "            if axis not in self._confirmed:\n",
+        "            if False:\n",
     ),
     Mutation(
         "Eine bestätigte Achse fährt von einem klemmenden Schalter weg, so weit sie will",
+        HOMING_WATCH,
+        "_SWITCHES_WITHIN_MM = 25.0",
+        "_SWITCHES_WITHIN_MM = 2500.0",
+    ),
+    Mutation(
+        "Klemmt ein Schalter, sobald er gefunden ist, fährt die Achse zurück, so weit sie will",
+        HOMING_WATCH,
+        "_LEAVES_IT_AGAIN = frozenset({10, 14})",
+        "_LEAVES_IT_AGAIN = frozenset({14})",
+    ),
+    Mutation(
+        "Findet eine Achse ihren Schalter nicht wieder, fährt sie bis zum Anschlag",
+        HOMING_WATCH,
+        "_RETURNS_TO_IT = frozenset({12})",
+        "_RETURNS_TO_IT = frozenset({99})",
+    ),
+    Mutation(
+        "Eine Achse auf ihrem freien Schalter sucht ihn im Anschlag",
+        HOMING_WATCH,
+        "            state in _SEARCHES\n            and axis in self._confirmed\n",
+        "            False\n            and axis in self._confirmed\n",
+    ),
+    Mutation(
+        "Dass ihr Schalter frei ist, fällt erst auf, wenn die Achse schon fährt",
+        HOMING_WATCH,
+        "state == _ABOUT_TO_SEARCH and is_tripped",
+        "state == _ABOUT_TO_SEARCH",
+    ),
+    Mutation(
+        "Eine Achse sucht ihren Schalter viel weiter, als ihr Verfahrweg lang ist",
+        HOMING_WATCH,
+        "elif way > room.to_the_switch_mm:",
+        "elif way > 2 * room.to_the_switch_mm:",
+    ),
+    Mutation(
+        "Ein flatternder Schalter setzt den Weg immer wieder auf null",
+        HOMING_WATCH,
+        "            self._left.add(axis)\n",
+        "            self._left.add(axis)\n            if state == 4:\n"
+        "                self._began_at.pop(axis, None)\n",
+    ),
+    Mutation(
+        "Eine schwere Achse findet ihren Schalter nicht, weil der Bremsweg nicht mitzählt",
+        HOMING_WATCH,
+        "_SWITCHES_WITHIN_MM + 2 * run_out",
+        "_SWITCHES_WITHIN_MM",
+    ),
+    Mutation(
+        "Niemand wacht über die Referenzfahrt",
         OPERATIONS,
-        "_LEAVES_THE_SWITCH_WITHIN_MM = 25.0",
-        "_LEAVES_THE_SWITCH_WITHIN_MM = 2500.0",
+        "                watch.check(axis, state, self._switches.home_switch_tripped(joint), "
+        "place)\n",
+        "",
     ),
     Mutation(
         "LinuxCNC nimmt aus dem Netz Kommandos von jedem an",
