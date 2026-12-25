@@ -35,13 +35,16 @@
 5. **Hängen mehrere Schalter einer Achse am selben Eingang**, etwa beide Endschalter in Reihe, weiß
    niemand, an welchem Ende sie steht. Vom falschen Ende fährt sie 25 mm weit in ihren Anschlag. Solche
    Achsen vor jeder Referenzfahrt von Hand in die Mitte stellen, besser jeden Schalter einzeln anschließen.
-6. **Nach der Referenzfahrt** in der Diagnose nachsehen: Jeder Referenzschalter muss wieder „frei"
+6. **Jeder Referenzschalter muss ausgelöst bleiben, bis die Achse an ihrem Anschlag steht.** Maschine
+   ausschalten, die Achse von Hand ganz ans Ende schieben und in der Diagnose nachsehen. Ist er dort wieder
+   „frei", ist sein Nocken zu kurz: Eine Achse dahinter sucht ihn im Anschlag, und niemand warnt davor.
+7. **Nach der Referenzfahrt** in der Diagnose nachsehen: Jeder Referenzschalter muss wieder „frei"
    melden. Bleibt er ausgelöst, fragt die Oberfläche bei jeder Referenzfahrt nach, und niemand sieht mehr
    nach, bevor er bestätigt.
-7. Während Z referenziert, den Referenzschalter von X von Hand auslösen und halten. Die Fahrt muss enden,
+8. Während Z referenziert, den Referenzschalter von X von Hand auslösen und halten. Die Fahrt muss enden,
    bevor X sich bewegt. Danach X allein referenzieren und ihren Schalter unterwegs, weit vor ihrem Ende,
    auslösen und halten: Sie kehrt um und muss nach etwa 25 mm stehen.
-8. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
+9. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
    kompletten Referenzfahrt. Erst dann normale Geschwindigkeits- und
    Beschleunigungswerte verwenden.
 

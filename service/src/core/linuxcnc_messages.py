@@ -93,8 +93,10 @@ KNOWN_MESSAGES: dict[str, str] = {
         "Referenzfahrt der Achse {0:axis} abgebrochen: Der Referenzschalter war zu früh ausgelöst."
     ),
     "Home switch inactive before start of backoff move j=%d": (
+        # SAFETY: Whoever simply starts again sends her on into her end stop.
         "Referenzfahrt der Achse {0:axis} abgebrochen: Der Referenzschalter war schon wieder frei. "
-        "Sie sucht ihn zu schnell, oder er ist zu kurz."
+        "Die Achse steht wahrscheinlich dahinter. Erst von Hand zurückstellen, dann neu beginnen. "
+        "Sie sucht zu schnell, oder ihr Nocken ist zu kurz."
     ),
     # Taster
     "G38.2 move finished without making contact.": (
