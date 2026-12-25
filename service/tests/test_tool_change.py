@@ -118,6 +118,24 @@ def test_the_check_knows_how_often_the_program_waits(
     assert check["tool_changes"] == len(_requests(observer, begin)) == 3
 
 
+@pytest.mark.parametrize(
+    ("name", "changes"), [("nut.ngc", []), ("drei-werkzeuge.ngc", [1, 2, 3, 0])]
+)
+def test_the_examples_for_the_acceptance_run_to_the_end(
+    workplace: Workplace, repository_root: Path, name: str, changes: list[int]
+) -> None:
+    """Mit ihnen nimmt der Betreiber die Steuerung am Simulator ab (F1)."""
+    text = (repository_root / "profiles" / "beispiele" / name).read_text(encoding="utf-8")
+    workplace.load(text, name)
+    workplace.accept("override.set", target="feed", value=200.0)
+    check = workplace.check()
+    assert (check["findings"], check["tool_changes"]) == ([], len(changes))
+
+    assert workplace.start(check)["status"] == "accepted"
+    assert [_confirm(workplace) for _ in changes] == changes
+    assert workplace.finish(50.0) == "finished"
+
+
 @pytest.mark.parametrize("left_behind", ["", "G92 Z5", "G55 G43 H3", "G20 G91"])
 def test_z_is_on_top_before_anyone_reaches_in(
     workplace: Workplace, observer: Observer, left_behind: str
