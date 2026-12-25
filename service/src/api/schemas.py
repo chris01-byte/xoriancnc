@@ -46,6 +46,14 @@ class ApiSchemaValidator:
         """Validiere ein einzelnes Feld des Status."""
         self._validate_definition(value, "status.schema.json", f"status_data/properties/{name}")
 
+    def validate_clock_request(self, document: object) -> None:
+        """Validiere die Frage der UI nach der Zeit des Service."""
+        self._validate_definition(document, "clock.schema.json", "request")
+
+    def validate_clock_response(self, document: object) -> None:
+        """Validiere die Antwort darauf."""
+        self._validate_definition(document, "clock.schema.json", "response")
+
     def validate_command_request(self, document: object) -> None:
         """Validiere ein UI-zu-Service-Kommando gegen genau die Anfrageform."""
         self._validate_definition(document, "command.schema.json", "request")

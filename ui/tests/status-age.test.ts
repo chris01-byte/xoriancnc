@@ -1,110 +1,129 @@
 import { describe, expect, it } from 'vitest';
 
-import { StatusAge } from '../src/state/status-age';
+import { clockSamples, StatusAge } from '../src/state/status-age';
 
-/** Der Service zählt seit seinem eigenen Nullpunkt. */
-const serviceStart = 5_000_000;
+/** Die Uhr des Service hat einen anderen Nullpunkt. */
+const serviceStart = 8_640_000;
 
-function ageAt(age: StatusAge, now: number): number {
-  return now - (age.lastMeasurement ?? Number.NEGATIVE_INFINITY);
+/**
+ * Eine Leitung, auf der alles `upMs` hin und `downMs` zurück braucht. Die Uhr des Service läuft
+ * `rate`-mal so schnell wie die der Seite.
+ */
+class Line {
+  public readonly age = new StatusAge(0);
+  public upMs = 5;
+  public downMs = 5;
+  public rate = 1;
+
+  /** Um `now` kommt ein Status an und die Antwort auf die letzte Frage. */
+  public arrive(now: number, isAnswered = true): void {
+    if (isAnswered) {
+      const askedAt = now - this.upMs - this.downMs;
+      this.age.synchronise(askedAt, this.serviceTime(now - this.downMs));
+    }
+    this.age.receive(this.serviceTime(now - this.downMs), now);
+  }
+
+  public ageAt(now: number): number {
+    return now - (this.age.lastMeasurement ?? Number.NaN);
+  }
+
+  private serviceTime(now: number): number {
+    return serviceStart + now * this.rate;
+  }
 }
 
 describe('Alter der Werte', () => {
-  it('ist ohne Verzögerung nur die Zeit seit der Ankunft', () => {
-    const age = new StatusAge();
-    expect(age.lastMeasurement).toBeNull();
-    for (let now = 0; now <= 1000; now += 100) age.receive(serviceStart + now, now);
-
-    expect(ageAt(age, 1000)).toBeLessThan(1);
-    expect(ageAt(age, 1300)).toBeCloseTo(300, 0);
+  it('kennt vor dem ersten Status keines', () => {
+    expect(new StatusAge(0).lastMeasurement).toBeNull();
   });
 
-  it('SAFETY: zählt mit, wie lange eine Nachricht unterwegs war', () => {
-    // Im überlasteten Funknetz kommen die Werte gleichmäßig an, nur eben Sekunden zu spät.
-    const age = new StatusAge();
-    for (let now = 0; now <= 1000; now += 100) age.receive(serviceStart + now, now);
-    for (let now = 4000; now <= 6000; now += 100) age.receive(serviceStart + now - 3000, now);
+  it('nennt auf einer guten Leitung fast genau, wie alt sie sind', () => {
+    const line = new Line();
+    line.arrive(1000);
 
-    expect(ageAt(age, 6000)).toBeGreaterThan(2900);
-    // Danach ist sofort wieder alles gut.
-    age.receive(serviceStart + 6100, 6100);
-    expect(ageAt(age, 6100)).toBeLessThan(10);
-  });
-
-  it('SAFETY: wächst, wenn der Service nur noch dieselbe Messung verschickt', () => {
-    const age = new StatusAge();
-    for (let now = 0; now <= 1000; now += 100) age.receive(serviceStart + now, now);
-    for (let now = 1100; now <= 3100; now += 100) age.receive(serviceStart + 1000, now);
-
-    expect(ageAt(age, 3100)).toBeGreaterThan(2090);
-  });
-
-  it.each([1.0005, 0.9995])('bleibt klein, wenn eine Uhr %s-mal so schnell läuft', (rate) => {
-    const age = new StatusAge();
-    let highest = 0;
-    for (let now = 0; now <= 24 * 3600 * 1000; now += 1000) {
-      age.receive(serviceStart + now * rate, now);
-      highest = Math.max(highest, ageAt(age, now));
-    }
-    expect(highest).toBeLessThan(5);
-  });
-
-  /** Eine Stunde lang gute Werte, dann ein Abriss. */
-  function wellKnown(): StatusAge {
-    const age = new StatusAge();
-    age.begin(serviceStart, 0, 20);
-    for (let now = 100; now <= 5000; now += 100) age.receive(serviceStart + now, now);
-    return age;
-  }
-
-  it('SAFETY: merkt nach dem Wiederverbinden, dass die Leitung jetzt langsam ist', () => {
-    // Gerade in einem überlasteten Netz reißt die Verbindung ab. Danach sah alles wieder gut aus.
-    const age = wellKnown();
-    age.begin(serviceStart + 7000, 8200, 2400);
-    expect(ageAt(age, 8200)).toBeGreaterThan(1190);
-
-    age.receive(serviceStart + 8300, 8300);
-    expect(ageAt(age, 8300)).toBeLessThan(10);
+    expect(line.ageAt(1000)).toBeCloseTo(10);
+    expect(line.ageAt(1400)).toBeCloseTo(410);
   });
 
   it.each([
-    ['viel kleiner', 17],
-    ['noch immer größer', serviceStart + 300],
-    ['ein wenig größer als erwartet', serviceStart + 9_000],
-  ])('zählt nach einem Neustart des Rechners neu, auch wenn seine Uhr %s ist', (_case, sentAt) => {
-    const age = wellKnown();
-    age.begin(sentAt, 8000, 30);
-    expect(ageAt(age, 8000)).toBe(0);
-    age.receive(sentAt + 100, 8100);
-    expect(ageAt(age, 8100)).toBeLessThan(1);
+    ['hin', 1500, 5],
+    ['zurück', 5, 1500],
+    ['in beide Richtungen', 700, 700],
+  ])(
+    'SAFETY: hält sie nie für jünger, als sie sind, auch nicht nach Stunden: %s',
+    (_c, up, down) => {
+      // Früher gewöhnte sich die Oberfläche an eine träge Leitung: nach einer Viertelstunde an 1 s.
+      const line = new Line();
+      line.upMs = up;
+      line.downMs = down;
+      for (let now = 5000; now <= 3 * 3600_000; now += 1000) line.arrive(now);
+
+      expect(line.ageAt(3 * 3600_000)).toBeGreaterThanOrEqual(down);
+      expect(line.ageAt(3 * 3600_000)).toBeCloseTo(up + down);
+    },
+  );
+
+  it('SAFETY: merkt, wenn eine gute Leitung träge wird, und wenn sie wieder gut ist', () => {
+    const line = new Line();
+    line.arrive(1000);
+    line.downMs = 1800;
+    line.arrive(4000);
+    // Der gute Augenblick davor verrät genau, wie spät es beim Service ist.
+    expect(line.ageAt(4000)).toBeCloseTo(1805);
+
+    line.downMs = 5;
+    line.arrive(4100);
+    expect(line.ageAt(4100)).toBeCloseTo(10);
   });
 
-  it('SAFETY: traut einer Leitung nicht, die schon beim Verbinden langsam ist', () => {
-    // Bis zum ersten Status geht viermal etwas über die Leitung, hier je 0,6 s.
-    const age = new StatusAge();
-    age.begin(serviceStart, 2400, 2400);
-    age.receive(serviceStart + 100, 2500);
-    expect(ageAt(age, 2500)).toBeCloseTo(600, 0);
+  it('hält gute Werte nicht für alt, nur weil eine Antwort auf sich warten ließ', () => {
+    const line = new Line();
+    line.arrive(1000);
+    line.upMs = 900;
+    line.arrive(2000);
 
-    // Lag es nur am Start der Seite, zeigt es die erste Antwort.
-    age.answered(40);
-    age.receive(serviceStart + 200, 2600);
-    expect(ageAt(age, 2600)).toBeLessThan(250);
+    expect(line.ageAt(2000)).toBeCloseTo(10);
   });
 
-  it('lässt sich von einer langsamen Antwort nicht verunsichern', () => {
-    // Auf einen Stopp antwortet der Service erst, wenn die Achsen stehen.
-    const age = wellKnown();
-    for (const roundTripMs of [40, 1500]) {
-      age.answered(roundTripMs);
-      age.receive(serviceStart + 5100, 5100);
-      expect(ageAt(age, 5100)).toBeLessThan(10);
+  it('SAFETY: beginnt mit dem Schlimmsten, solange der Service die Frage nicht beantwortet', () => {
+    const line = new Line();
+    line.arrive(300, false);
+    expect(line.ageAt(300)).toBe(300);
+
+    for (let now = 400; now <= 2500; now += 100) line.arrive(now, false);
+    expect(line.ageAt(2500)).toBe(2500);
+    line.arrive(2600);
+    expect(line.ageAt(2600)).toBeLessThan(20);
+  });
+
+  it.each([1.0005, 0.9995])('bleibt richtig, wenn eine Uhr %s-mal so schnell läuft', (rate) => {
+    const line = new Line();
+    line.rate = rate;
+    let highest = 0;
+    for (let now = 1000; now <= 24 * 3600_000; now += 1000) {
+      line.arrive(now);
+      highest = Math.max(highest, line.ageAt(now));
     }
+    expect(highest).toBeLessThan(25);
   });
 
-  it('nimmt eine gewöhnliche Wartezeit beim Öffnen der Seite hin', () => {
-    const age = new StatusAge();
-    age.begin(serviceStart, 1200, 1200);
-    expect(ageAt(age, 1200)).toBe(0);
+  it('holt es in Sekunden auf, wenn eine der Uhren gestellt wird', () => {
+    // NTP lässt die Uhr des Rechners dafür eine Weile schneller oder langsamer laufen.
+    const line = new Line();
+    line.arrive(1000);
+    line.rate = 0.9;
+    for (let second = 2; second <= clockSamples + 2; second += 1) line.arrive(second * 1000);
+
+    expect(line.ageAt((clockSamples + 2) * 1000)).toBeLessThan(25);
+  });
+
+  it('SAFETY: nach einem Standby zählt mindestens die Zeit seit der Ankunft', () => {
+    // Die Uhr der Seite stand 60 s lang. Gemessen daran käme der Status aus der Zukunft.
+    const age = new StatusAge(0);
+    age.synchronise(1000, serviceStart);
+    age.receive(serviceStart + 60_000, 1100);
+
+    expect(age.lastMeasurement).toBe(1100);
   });
 });

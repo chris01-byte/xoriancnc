@@ -284,6 +284,14 @@ export interface CommandReceipt {
   id: string;
 }
 
+/** Wann die Frage nach der Zeit beim Service ankam, auf derselben Uhr wie `sent_at`. */
+export interface ClockResponse {
+  v: 1;
+  type: 'clock.response';
+  id: string;
+  now: number;
+}
+
 export type CommandResponse = AcceptedCommandResponse | RejectedCommandResponse;
 
 export interface AcceptedCommandResponse {
@@ -336,7 +344,13 @@ export interface AccessDemand {
 }
 
 export type ServerMessage =
-  StatusMessage | CommandReceipt | CommandResponse | ApiEvent | AccessResponse | AccessDemand;
+  | StatusMessage
+  | ClockResponse
+  | CommandReceipt
+  | CommandResponse
+  | ApiEvent
+  | AccessResponse
+  | AccessDemand;
 
 export function parseServerMessage(raw: string): ServerMessage | null {
   try {
@@ -360,6 +374,12 @@ export function parseServerDocument(document: unknown): ServerMessage | null {
   if (document.type === 'command.received') {
     return typeof document.id === 'string'
       ? { v: 1, type: 'command.received', id: document.id }
+      : null;
+  }
+  if (document.type === 'clock.response') {
+    const { id, now } = document;
+    return typeof id === 'string' && typeof now === 'number'
+      ? { v: 1, type: 'clock.response', id, now }
       : null;
   }
   if (document.type === 'event') {

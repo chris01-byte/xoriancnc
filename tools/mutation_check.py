@@ -2813,6 +2813,18 @@ FAULTS: tuple[Mutation, ...] = (
         "                is_stop = False\n",
     ),
     Mutation(
+        "Die Oberfläche erfährt nicht, wie spät es beim Service ist",
+        STATUS_STREAM,
+        '                if message.get("type") == "clock.request":\n',
+        "                if False:\n",
+    ),
+    Mutation(
+        "Der Service nennt eine andere Uhr als die des Status",
+        STATUS_STREAM,
+        "    now = round(time.monotonic() * 1000)\n",
+        "    now = round(time.time() * 1000)\n",
+    ),
+    Mutation(
         "Der Empfang eines Stopps bleibt unbestätigt",
         STATUS_STREAM,
         "                    session.outbox.post(_json_text(receipt))\n",

@@ -302,6 +302,41 @@ def test_a_held_jog_counts_from_what_the_operator_saw(
     asyncio.run(scenario())
 
 
+def test_the_service_tells_its_time_on_the_clock_of_the_status() -> None:
+    """# SAFETY: Daran misst die Oberfläche, wie alt ihre Werte höchstens sind."""
+
+    async def scenario() -> None:
+        async with _connected(FakeService()) as websocket:
+            asked = time.monotonic()
+            question = {"v": 1, "type": "clock.request", "id": "wie spät"}
+            ApiSchemaValidator().validate_clock_request(question)
+            await websocket.send(json.dumps(question))
+            answer = await _receive_type(websocket, "clock.response")
+            ApiSchemaValidator().validate_clock_response(answer)
+            assert answer["id"] == "wie spät"
+            now = answer["now"]
+            assert isinstance(now, int)
+            assert asked * 1000 - 1 <= now <= time.monotonic() * 1000 + 1
+
+    asyncio.run(scenario())
+
+
+def test_a_late_answer_makes_the_values_older_never_newer() -> None:
+    """# SAFETY: Genannt wird, wann die Frage ankam, nicht wann die Antwort hinausgeht."""
+    service = FakeService()
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            await websocket.send(json.dumps({"v": 1, "type": "clock.request", "id": "a"}))
+            await asyncio.sleep(0.05)
+            arrived = time.monotonic()
+            await asyncio.sleep(0.4)  # So lange liest das Gerät nichts.
+            answer = await _receive_type(websocket, "clock.response")
+            assert answer["now"] <= arrived * 1000
+
+    asyncio.run(scenario())
+
+
 def test_a_stop_is_confirmed_before_the_axes_stand() -> None:
     """Die Oberfläche meldete „nicht zugestellt", während die Maschine längst bremste."""
     service = FakeService()

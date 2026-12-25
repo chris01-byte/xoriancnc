@@ -6,72 +6,42 @@ export const staleAfterMs = 500;
  */
 export const lostAfterMs = 2000;
 
-/** So viel schneller läuft vielleicht die eine Uhr als die andere, in ms je ms. */
-const clockDrift = 0.0005;
-/** So viel älter als ihre Reise sind Werte höchstens: Der Service schickt sie alle 0,1 s. */
-const serviceDelayMs = 200;
-/** Dauert der Aufbau einer Verbindung länger, liegt es vielleicht an der Leitung. */
-const slowOpeningMs = 1500;
-/** Bis der erste Status da ist, ging viermal etwas über die Leitung. */
-const tripsUntilFirstStatus = 4;
+/** Aus so vielen Messungen zählt die beste. Bei einer je Sekunde laufen die Uhren kaum auseinander. */
+export const clockSamples = 20;
 
 /**
- * Schätzt, wann die angezeigten Werte gemessen wurden, nach der Uhr dieses Geräts.
+ * Sagt, wie alt die Werte einer Verbindung höchstens sind, nach der Uhr dieses Geräts.
  *
- * Die Zeit des Service hat einen anderen Nullpunkt. Der kleinste Abstand zwischen Messung und
- * Ankunft, der je vorkam, gilt als der übliche. Kommt eine Nachricht um mehr später an, war sie
- * unterwegs oder ihre Werte lagen im Service fest.
+ * Die Zeit des Service hat einen anderen Nullpunkt. Deshalb fragt die Oberfläche ihn regelmäßig
+ * danach. Seit sie gefragt hat, ist bei ihm höchstens so viel Zeit vergangen wie hier.
+ *
+ * SAFETY: Nothing is estimated. A slow line, a line that has always been slow and an answer that
+ * never comes make the values look older than they are, never newer.
  */
 export class StatusAge {
-  private measuredAt: number | null = null;
-  private usualOffset: number | null = null;
-  private latestOffset = 0;
-  private receivedAt = 0;
+  /** So viel geht die Uhr des Service höchstens vor. */
+  private readonly leads: number[] = [];
+  private latest: { sentAt: number; receivedAt: number } | null = null;
 
-  /**
-   * Nimm die erste Messung einer neuen Verbindung auf. Vor `waitedMs` hat die Oberfläche sie
-   * verlangt.
-   *
-   * Der bisherige Abstand gilt weiter. Sonst sähe eine Leitung, die erst seit dem Abriss langsam ist,
-   * wieder gut aus. Nennt er ein Alter, das nicht sein kann, zählt der Service inzwischen anders,
-   * etwa nach einem Neustart des Rechners.
-   */
-  public begin(sentAt: number, now: number, waitedMs: number): void {
-    const offset = now - sentAt;
-    const usual = this.expectedOffset(now);
-    if (usual === null || usual >= offset || offset - usual > waitedMs + serviceDelayMs) {
-      const assumedAge = waitedMs > slowOpeningMs ? waitedMs / tripsUntilFirstStatus : 0;
-      this.usualOffset = offset - assumedAge;
-      this.receivedAt = now;
-    }
-    this.receive(sentAt, now);
-  }
+  /** Was diese Verbindung liefert, hat der Service nicht vor `openedAt` gelesen. */
+  public constructor(private readonly openedAt: number) {}
 
   /** Nimm die Zeit einer Messung auf, die gerade ankommt. */
-  public receive(sentAt: number, now: number): void {
-    const offset = now - sentAt;
-    this.usualOffset = Math.min(this.expectedOffset(now) ?? offset, offset);
-    this.latestOffset = offset;
-    this.receivedAt = now;
-    this.measuredAt = sentAt + this.usualOffset;
+  public receive(sentAt: number, receivedAt: number): void {
+    this.latest = { sentAt, receivedAt };
   }
 
-  /** Eine Antwort kam nach `roundTripMs`. Länger ist auch kein Status unterwegs. */
-  public answered(roundTripMs: number): void {
-    const oldest = roundTripMs + serviceDelayMs;
-    if (this.usualOffset !== null) {
-      this.usualOffset = Math.max(this.usualOffset, this.latestOffset - oldest);
-    }
+  /** Um `askedAt` hat die Oberfläche gefragt, und beim Service war es danach `serviceTime`. */
+  public synchronise(askedAt: number, serviceTime: number): void {
+    this.leads.push(serviceTime - askedAt);
+    if (this.leads.length > clockSamples) this.leads.shift();
   }
 
-  /** Nenne die Zeit der letzten Messung, `null`, wenn es noch keine gab. */
+  /** Nenne die früheste Zeit, zu der die letzten Werte gemessen sein können, sonst `null`. */
   public get lastMeasurement(): number | null {
-    return this.measuredAt;
-  }
-
-  private expectedOffset(now: number): number | null {
-    return this.usualOffset === null
-      ? null
-      : this.usualOffset + (now - this.receivedAt) * clockDrift;
+    if (this.latest === null) return null;
+    if (this.leads.length === 0) return this.openedAt;
+    // Nach einem Standby, in dem die Uhr stand, zählte sonst nur noch die Uhr des Service.
+    return Math.min(this.latest.receivedAt, this.latest.sentAt - Math.min(...this.leads));
   }
 }

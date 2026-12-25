@@ -40,7 +40,6 @@ describe('Verbindung und Werte', () => {
     vi.unstubAllGlobals();
   });
 
-  const now = () => Math.round(performance.now()) + 9_000_000;
   const socket = (): FakeWebSocket => {
     const latest = sockets.at(-1);
     if (latest === undefined) throw new Error('Die App hat keine Verbindung geöffnet.');
@@ -51,7 +50,7 @@ describe('Verbindung und Werte', () => {
   const connect = (status: StatusFields = baseStatus) => {
     act(() => {
       socket().open();
-      socket().receive(fullStatus(status, now()));
+      socket().receive(fullStatus(status));
     });
   };
   const open = (status: StatusFields = baseStatus) => {
@@ -101,7 +100,7 @@ describe('Verbindung und Werte', () => {
     expect(actions()).toEqual(['program.stop']);
 
     pressGuard.quietMs = 700;
-    receive(statusDelta(1, {}, now()));
+    receive(statusDelta(1, {}));
     expect(lost()).not.toBeInTheDocument();
     // Wer weiter auf „Stopp“ drückt, darf nichts treffen, was darunter lag.
     expect(document.body.dataset.guarded).toBe('true');
@@ -244,7 +243,7 @@ describe('Verbindung und Werte', () => {
 
   it('SAFETY: nennt sofort, was nicht lesbar ist, und zeigt dort keinen alten Wert', () => {
     open();
-    receive(statusDelta(1, { invalid: ['position', 'spindle'], feed_rate_set: 1 }, now()));
+    receive(statusDelta(1, { invalid: ['position', 'spindle'], feed_rate_set: 1 }));
 
     const notice = screen.getByRole('alert');
     expect(notice).toHaveTextContent('Nicht lesbar: Position, Spindel');
@@ -255,14 +254,14 @@ describe('Verbindung und Werte', () => {
     expect(screen.getByRole('button', { name: de.setup.homeAll })).toBeEnabled();
 
     const { position, spindle } = baseStatus;
-    receive(statusDelta(2, { invalid: [], position, spindle }, now()));
+    receive(statusDelta(2, { invalid: [], position, spindle }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(dro()).toEqual(['10.000', '20.000', '-5.000']);
   });
 
   it('zählt nicht alles einzeln auf, wenn gar nichts lesbar ist', () => {
     open();
-    receive(statusDelta(1, { invalid: Object.keys(baseStatus) }, now()));
+    receive(statusDelta(1, { invalid: Object.keys(baseStatus) }));
 
     expect(screen.getByRole('alert')).toHaveTextContent(de.unreadable.everything);
     expect(screen.getByRole('alert')).not.toHaveTextContent('WCS');
@@ -271,7 +270,7 @@ describe('Verbindung und Werte', () => {
 
   it.each(['activity', 'link', 'homed'])('SAFETY: sperrt das Fahren ohne lesbares %s', (name) => {
     open();
-    receive(statusDelta(1, { invalid: [name] }, now()));
+    receive(statusDelta(1, { invalid: [name] }));
 
     for (const button of screen.getAllByRole('button', { name: 'X plus' })) {
       expect(button).toBeDisabled();
@@ -298,7 +297,7 @@ describe('Verbindung und Werte', () => {
     expect(screen.getByRole('dialog', { name: de.toolChange.title })).toBeInTheDocument();
 
     // Bestätigt hat ihn vielleicht ein anderes Gerät.
-    receive(statusDelta(1, { activity: 'program', pending: [] }, now()));
+    receive(statusDelta(1, { activity: 'program', pending: [] }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

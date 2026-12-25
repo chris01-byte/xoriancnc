@@ -106,11 +106,12 @@ _LOGIN = {"v": 1, "type": "access.authenticate", "id": "login", "role": "operato
     "message",
     [
         {"v": 1, "type": "command", "id": "a", "action": "program.stop", "params": {}},
+        {"v": 1, "type": "clock.request", "id": "a"},
         {"id": "a"},
         {"tief": [[[[[]]]]]},
         {**_LOGIN, "pin": "1" * 5000},
     ],
-    ids=["command", "nonsense", "nested", "endless PIN"],
+    ids=["command", "clock", "nonsense", "nested", "endless PIN"],
 )
 def test_a_stranger_may_only_log_in(message: dict[str, object]) -> None:
     """# SAFETY: Alles andere zu prüfen kostet Zeit, die jedem Stopp fehlt. Mit 32 Verbindungen

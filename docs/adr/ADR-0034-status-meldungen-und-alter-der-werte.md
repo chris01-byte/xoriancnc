@@ -87,16 +87,16 @@ alt sein, und die Frist zählt höchstens ab 0,2 s nach ihr. Damit steht die Ach
 nach dem Loslassen. Der Preis: Ab etwa 0,25 s Verzögerung je Richtung geht nur noch schrittweises
 Joggen. An einer guten Leitung war die Anzeige im Versuch höchstens 0,16 s alt.
 
-**Alter ohne gemeinsame Uhr.** Die Uhren von Gerät und Service stimmen nicht überein. Die
-Oberfläche merkt sich den kleinsten Abstand zwischen `sent_at` und Ankunft. Um so viel, wie
-eine Nachricht diesen Abstand überschreitet, ist sie zu spät. Dazu kommt die Zeit seit ihrer
-Ankunft.
+**Alter ohne gemeinsame Uhr.** Die Uhren von Gerät und Service stimmen nicht überein und laufen
+nicht gleich schnell. Die Oberfläche fragt den Service deshalb jede Sekunde nach seiner Zeit
+(`clock.request`). Seit sie gefragt hat, ist bei ihm höchstens so viel vergangen wie bei ihr.
+Daraus folgt, wie alt ein Status höchstens ist. Von den letzten 20 Antworten zählt die
+schnellste.
 
-Dieser Abstand gilt über eine Unterbrechung hinweg. Gerade in einem überlasteten Netz reißt die
-Verbindung ab, und danach sähe die langsame Leitung sonst wie eine gute aus. Neu beginnt er nur,
-wenn er ein unmögliches Alter ergäbe, also nach einem Neustart des Rechners. Beim ersten Öffnen
-gibt es noch keinen: Dauert es bis zum ersten Status länger als 1,5 s, nimmt die Oberfläche eine
-langsame Leitung an, bis eine schnelle Antwort das widerlegt.
+SAFETY: Geschätzt wird nichts. Eine träge Leitung, auch wenn sie von Anfang an oder seit Stunden
+träge ist, und eine ausbleibende Antwort lassen die Werte älter aussehen, nie jünger. Bis zur
+ersten Antwort gelten sie als so alt wie die Verbindung. Stand die Uhr des Geräts, weil es im
+Standby war, zählt gar nichts mehr, bis neue Werte da sind.
 
 ### Stopp geht nie verloren
 
@@ -152,6 +152,11 @@ Kehrt eine Abfrage nicht mehr zurück, gelten die Werte nach wenigen Sekunden al
 
 - **Nur die Zeit seit der letzten Nachricht messen.** In einem überlasteten Funknetz kommen die
   Werte gleichmäßig an, aber Sekunden zu spät.
+- **Aus der Ankunft der Nachrichten auf ihr Alter schließen.** Die Oberfläche merkte sich zuerst
+  den kürzesten Abstand zwischen Messung und Ankunft. Eine Leitung, die beim Verbinden schon träge
+  war, galt damit als gut. Und weil Uhren verschieden schnell laufen, musste sie sich langsam an
+  jeden Abstand gewöhnen: Um 1 s verspätete Werte wären nach einer Viertelstunde wieder „frisch"
+  gewesen.
 - **Alte Werte sofort löschen.** Bei jeder kurzen Störung flackerte die Anzeige.
 - **Das Ereignis zum Werkzeugwechsel behalten und wiederholen.** Zwei Stellen für dieselbe
   Auskunft widersprechen sich irgendwann.

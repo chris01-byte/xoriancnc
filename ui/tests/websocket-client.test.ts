@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MachineStore } from '../src/state/machine-store';
 import { ConnectionLostError, MachineWebSocketClient } from '../src/state/websocket-client';
-import { acceptedResponse, fullStatus, rejectedResponse, statusDelta } from './fixtures';
+import {
+  acceptedResponse,
+  fullStatus,
+  rejectedResponse,
+  serviceTime,
+  statusDelta,
+} from './fixtures';
 import { createFakeSocketFactory, type FakeWebSocket } from './fake-websocket';
 
 describe('MachineWebSocketClient', () => {
@@ -127,18 +133,16 @@ describe('Alter der Verbindung', () => {
   const connect = () => {
     socket().open();
     sequence = 0;
-    socket().receive(fullStatus(undefined, now()));
+    socket().receive(fullStatus(undefined, serviceTime()));
   };
   /** Lass Zeit vergehen, in der alle 100 ms ein Status kommt. `lagMs` alt ist er bei der Ankunft. */
   const receiveFor = (durationMs: number, lagMs = 0) => {
     for (let passed = 0; passed < durationMs; passed += 100) {
       vi.advanceTimersByTime(100);
       sequence += 1;
-      socket().receive(statusDelta(sequence, {}, now() - lagMs));
+      socket().receive(statusDelta(sequence, {}, serviceTime() - lagMs));
     }
   };
-  /** Die Uhr des Service hat einen anderen Nullpunkt. */
-  const now = () => Math.round(performance.now()) + 7_000_000;
   const freshness = () => store.getSnapshot().freshness;
   const sent = () => sockets.flatMap((each) => each.sentDocuments()) as { action: string }[];
 
@@ -190,7 +194,7 @@ describe('Alter der Verbindung', () => {
   it('SAFETY: nennt mit jedem Kommando, von wann die Werte auf dem Schirm sind', () => {
     connect();
     receiveFor(300);
-    const seen = now();
+    const seen = serviceTime();
     vi.advanceTimersByTime(900);
     void client.sendCommand('jog.start', {}).catch(() => undefined);
 
@@ -235,34 +239,83 @@ describe('Alter der Verbindung', () => {
     expect(store.getSnapshot().stopNotice).toBeNull();
   });
 
-  it('SAFETY: hält eine Leitung nach dem Wiederverbinden nicht für schneller, als sie ist', async () => {
+  it('fragt den Service jede Sekunde nach seiner Zeit', () => {
+    socket().serviceClock = null;
+    connect();
+    expect(socket().clockQuestions).toHaveLength(1);
+    receiveFor(900);
+    expect(socket().clockQuestions).toHaveLength(1);
+    receiveFor(3100);
+    expect(socket().clockQuestions).toHaveLength(5);
+    expect(freshness()).toBe('lost');
+
+    // Auch wenn die Antworten zusammen kommen, gehört jede zu ihrer Frage.
+    socket().answerClock(serviceTime());
+    receiveFor(100);
+    expect(freshness()).toBe('fresh');
+    socket().receive({ v: 1, type: 'clock.response', id: 'fremd', now: 5 });
+    receiveFor(100);
+    expect(freshness()).toBe('fresh');
+  });
+
+  it('SAFETY: traut einer Verbindung erst, wenn sie die Zeit des Service kennt', () => {
+    socket().serviceClock = null;
+    vi.advanceTimersByTime(1200);
+    connect();
+    // Der Status ist jetzt da, kann aber 1,2 s unterwegs gewesen sein.
+    expect(freshness()).toBe('stale');
+    receiveFor(900);
+    expect(freshness()).toBe('lost');
+
+    socket().answerClock(serviceTime());
+    receiveFor(100);
+    expect(freshness()).toBe('stale');
+    // Erst eine spätere Frage war so schnell beantwortet, dass nichts mehr unklar ist.
+    receiveFor(1000);
+    socket().answerClock(serviceTime());
+    receiveFor(100);
+    expect(freshness()).toBe('fresh');
+  });
+
+  it('SAFETY: vergisst nach einem Abriss, was es über die Uhr des Service wusste', () => {
+    // Danach zählt sie vielleicht von vorn. Und eine jetzt träge Leitung sähe sonst gut aus.
     connect();
     receiveFor(1000);
     socket().disconnect();
-    await vi.advanceTimersByTimeAsync(300);
-    await vi.advanceTimersByTimeAsync(1600);
+    vi.advanceTimersByTime(300);
+    socket().serviceClock = null;
     socket().open();
+    vi.advanceTimersByTime(800);
     sequence = 0;
-    socket().receive(fullStatus(undefined, now() - 800));
-
+    socket().receive(fullStatus(undefined, 1700));
     expect(freshness()).toBe('stale');
+
+    socket().answerClock(1800);
+    vi.advanceTimersByTime(100);
+    expect(freshness()).toBe('fresh');
   });
 
-  it('traut einer langsam geöffneten Verbindung, sobald eine Antwort schnell kommt', async () => {
-    // Bis zum ersten Status verging viel Zeit. Das kann an der Leitung liegen oder am Tablet.
-    client.connect();
-    vi.advanceTimersByTime(2400);
+  it('SAFETY: zeigt nach einem Standby nichts, bis neue Werte da sind', () => {
+    // Auf Tablets steht die Uhr der Seite dabei. An ihr gemessen sind die Werte gerade erst da.
     connect();
-    receiveFor(300);
-    expect(freshness()).toBe('stale');
+    receiveFor(1000);
+    vi.setSystemTime(Date.now() + 3600_000);
+    vi.advanceTimersByTime(100);
+    expect(freshness()).toBe('lost');
+    expect(store.getSnapshot().connection).toBe('interrupted');
 
-    const command = client.sendCommand('machine.enable', {});
-    const [sent] = socket().sentDocuments() as { id: string }[];
-    vi.advanceTimersByTime(40);
-    socket().receive(acceptedResponse(sent?.id ?? ''));
-    await command;
-    receiveFor(200);
+    vi.advanceTimersByTime(300);
+    connect();
     expect(freshness()).toBe('fresh');
+  });
+
+  it('erschrickt nicht, wenn jemand die Uhr des Geräts zurückstellt oder NTP sie nachstellt', () => {
+    connect();
+    for (const shiftMs of [-3600_000, 900]) {
+      vi.setSystemTime(Date.now() + shiftMs);
+      receiveFor(200);
+      expect(store.getSnapshot()).toMatchObject({ connection: 'online', freshness: 'fresh' });
+    }
   });
 
   it('behält nach einem Abriss keinen Zugang, den der Service nicht mehr kennt', async () => {
@@ -327,7 +380,7 @@ describe('Alter der Verbindung', () => {
 
   it('verbindet sich nach einer Lücke neu', () => {
     connect();
-    socket().receive(statusDelta(2, { activity: 'moving' }, now()));
+    socket().receive(statusDelta(2, { activity: 'moving' }, serviceTime()));
     expect(socket().readyState).toBe(3);
     expect(store.getSnapshot().status).toBeNull();
 
@@ -358,7 +411,7 @@ describe('Alter der Verbindung', () => {
 
     connect();
     // Was von der alten jetzt noch kommt, zählt nicht mehr.
-    silent.receive(statusDelta(1, { activity: 'moving' }, now()));
+    silent.receive(statusDelta(1, { activity: 'moving' }, serviceTime()));
     silent.onclose?.();
     expect(store.getSnapshot()).toMatchObject({ connection: 'online' });
     expect(store.getSnapshot().status?.activity).toBe('idle');
@@ -379,7 +432,7 @@ describe('Alter der Verbindung', () => {
     stall(3000);
     expect(freshness()).toBe('fresh');
     sequence += 1;
-    socket().receive(statusDelta(sequence, {}, now()));
+    socket().receive(statusDelta(sequence, {}, serviceTime()));
     vi.advanceTimersByTime(100);
     expect(freshness()).toBe('fresh');
   });

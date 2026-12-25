@@ -1238,7 +1238,7 @@ Hinweise aus LP-5 für die nächsten Pakete:
   andere zu. Der Hinweis „Stopp nicht zugestellt" steht am oberen Rand, unlesbare Angaben am
   unteren. Der feste Rahmen muss beiden Platz lassen.
 - LP-7: `tools/mutation_check.py` kennt nur den Service. Für die Oberfläche liefen in LP-5 einmalig
-  149 eingebaute Fehler, 26 davon bemerkte zuerst kein Test. Das gehört ab LP-7 in die CI.
+  157 eingebaute Fehler, 27 davon bemerkte zuerst kein Test. Das gehört ab LP-7 in die CI.
 - LP-7: Bei 1024 × 600 beginnt „Stopp" unter „Ausführen" erst bei 648 Pixeln, also unter dem
   Bildrand. Der feste Rahmen aus LP-7 behebt das für jede Ansicht.
 - LP-7: Was über der Seite liegt, ruft `useCover` auf, und was eine Bewegung freigibt, wartet mit

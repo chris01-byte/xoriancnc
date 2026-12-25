@@ -9,13 +9,17 @@ import {
 } from '../api/protocol';
 import type { Freshness, MachineStore } from './machine-store';
 import { lostAfterMs, staleAfterMs, StatusAge } from './status-age';
-import { StopCourier, type StopAction } from './stop-courier';
+import { StopCourier, type Moment, type StopAction } from './stop-courier';
 
 const socketOpen = 1;
 /** So oft sieht die Oberfläche nach, wie alt ihre Werte sind. */
 const checkIntervalMs = 100;
 /** Kam die Prüfung selbst so viel zu spät, stand die Seite. Dann warten noch ungelesene Werte. */
 const pageStoodStillMs = 400;
+/** Blieb die eine Uhr so weit hinter der anderen zurück, war das Gerät im Standby. */
+const asleepMs = 1000;
+/** So oft fragt die Oberfläche nach der Zeit des Service. */
+const clockIntervalMs = 1000;
 /** Ohne Netz meldet der Browser eine Verbindung erst nach Minuten als gescheitert. */
 const openingMs = 3000;
 /** Der Service schickt zehnmal je Sekunde etwas. Schweigt er so lange, gibt es ihn dort nicht mehr. */
@@ -74,20 +78,24 @@ export class MachineWebSocketClient {
   private readonly idFactory: () => string;
   private readonly pending = new Map<string, Waiting<CommandResponse>>();
   private readonly pendingAccess = new Map<string, Waiting<AccessResponse>>();
-  private age = new StatusAge();
+  /** Wann welche Frage nach der Zeit des Service hinausging. */
+  private readonly clockQuestions = new Map<string, number>();
+  private age = new StatusAge(0);
   private readonly stops: StopCourier;
   private socket: WebSocketLike | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private checkTimer: ReturnType<typeof setInterval> | null = null;
   /** Seit wann es Werte geben sollte. */
   private startedAt = 0;
-  private checkedAt = 0;
+  private checkedAt: Moment = { steady: 0, wall: 0 };
   private skippedCheck = false;
   /** Wann zuletzt etwas ankam oder ein Versuch begann. */
   private heardAt = 0;
   private seenAt: number | null = null;
   /** Wann diese Verbindung ihren ersten Status verlangt hat. */
   private askedAt = 0;
+  private clockAskedAt = 0;
+  private clockCount = 0;
   private fallbackId = 0;
   private accessTokenValue: string | null = null;
 
@@ -100,7 +108,7 @@ export class MachineWebSocketClient {
     this.stops = new StopCourier({
       createId: this.idFactory,
       deliver: (action, id, resent) => this.transmit(action, {}, id, resent),
-      now: () => ({ steady: now(), wall: Date.now() }),
+      now: moment,
       onNotice: (notice) => this.store.showStopNotice(notice),
     });
   }
@@ -109,7 +117,8 @@ export class MachineWebSocketClient {
     if (this.checkTimer !== null) {
       return;
     }
-    this.startedAt = this.checkedAt = now();
+    this.checkedAt = moment();
+    this.startedAt = this.checkedAt.steady;
     this.checkTimer = setInterval(() => this.check(), checkIntervalMs);
     this.openSocket();
   }
@@ -164,7 +173,7 @@ export class MachineWebSocketClient {
     return this.stops.request(action);
   }
 
-  private async transmit(
+  private transmit(
     action: CommandAction,
     params: CommandParams,
     id = this.idFactory(),
@@ -177,10 +186,16 @@ export class MachineWebSocketClient {
     if (resent) {
       request.resent = true;
     }
-    const askedAt = now();
-    const response = await this.exchange(this.pending, id, request);
-    this.age.answered(now() - askedAt);
-    return response;
+    return this.exchange(this.pending, id, request);
+  }
+
+  /** Miss, wie weit die Uhr des Service der eigenen voraus ist. */
+  private askClock(): void {
+    this.clockCount += 1;
+    const id = `clock-${this.clockCount}`;
+    this.clockAskedAt = now();
+    this.clockQuestions.set(id, this.clockAskedAt);
+    this.send({ v: 1, type: 'clock.request', id });
   }
 
   private exchange<Response>(
@@ -188,19 +203,24 @@ export class MachineWebSocketClient {
     id: string,
     request: object,
   ): Promise<Response> {
-    const { socket } = this;
-    if (socket?.readyState !== socketOpen) {
-      return Promise.reject(new ConnectionLostError());
-    }
     return new Promise<Response>((resolve, reject) => {
       waiting.set(id, { resolve, reject });
-      try {
-        socket.send(JSON.stringify(request));
-      } catch {
+      if (!this.send(request)) {
         waiting.delete(id);
         reject(new ConnectionLostError());
       }
     });
+  }
+
+  /** Schicke etwas ab. `false` heißt: Gerade gibt es keine Verbindung. */
+  private send(request: object): boolean {
+    if (this.socket?.readyState !== socketOpen) return false;
+    try {
+      this.socket.send(JSON.stringify(request));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private openSocket(): void {
@@ -218,12 +238,19 @@ export class MachineWebSocketClient {
   }
 
   private handleMessage(raw: unknown): void {
-    this.heardAt = now();
     const message = typeof raw === 'string' ? parseServerMessage(raw) : null;
     if (message === null) {
       this.giveUp(this.socket);
       return;
     }
+    if (message.type === 'clock.response') {
+      // Zählt nicht als Lebenszeichen: Ohne neue Werte nützt eine Verbindung nichts.
+      const askedAt = this.clockQuestions.get(message.id);
+      this.clockQuestions.delete(message.id);
+      if (askedAt !== undefined) this.age.synchronise(askedAt, message.now);
+      return;
+    }
+    this.heardAt = now();
     if (message.type === 'status') {
       const connects = this.store.getSnapshot().connection !== 'online';
       if (this.store.receiveStatus(message) === 'reconnect') {
@@ -231,10 +258,11 @@ export class MachineWebSocketClient {
         return;
       }
       if (message.full) {
-        this.age.begin(message.sent_at, this.heardAt, this.heardAt - this.askedAt);
-      } else {
-        this.age.receive(message.sent_at, this.heardAt);
+        this.age = new StatusAge(this.askedAt);
+        this.clockQuestions.clear();
+        this.askClock();
       }
+      this.age.receive(message.sent_at, this.heardAt);
       this.seenAt = message.sent_at;
       this.showAge();
       if (connects) {
@@ -251,7 +279,7 @@ export class MachineWebSocketClient {
       return;
     }
     if (message.type === 'access.required') {
-      this.age = new StatusAge();
+      this.age = new StatusAge(0);
       this.store.markLoginRequired();
       return;
     }
@@ -270,8 +298,17 @@ export class MachineWebSocketClient {
 
   /** Sieh nach, ob noch etwas kommt, wie alt die Werte sind und ob ein Stopp aussteht. */
   private check(): void {
-    const lateMs = now() - this.checkedAt - checkIntervalMs;
-    this.checkedAt = now();
+    const { steady, wall } = moment();
+    const passedMs = steady - this.checkedAt.steady;
+    const sleptMs = wall - this.checkedAt.wall - passedMs;
+    this.checkedAt = { steady, wall };
+    if (sleptMs > asleepMs) {
+      // SAFETY: The clock that tells the age stood still meanwhile. Nothing on the page counts.
+      this.age = new StatusAge(0);
+      this.startedAt = Number.NEGATIVE_INFINITY;
+      this.giveUp(this.socket);
+    }
+    const lateMs = passedMs - checkIntervalMs;
     if (lateMs > pageStoodStillMs && !this.skippedCheck) {
       // Was inzwischen ankam, liest der Browser gleich danach. Zweimal hintereinander gilt das
       // nicht: Eine überlastete Seite sagte sonst nie, dass ihre Werte alt sind.
@@ -281,6 +318,10 @@ export class MachineWebSocketClient {
     this.skippedCheck = false;
     if (this.socket !== null && this.isSilent()) {
       this.giveUp(this.socket);
+    }
+    const isOnline = this.store.getSnapshot().connection === 'online';
+    if (isOnline && steady - this.clockAskedAt >= clockIntervalMs) {
+      this.askClock();
     }
     this.showAge();
     this.stops.check();
@@ -346,6 +387,10 @@ export class MachineWebSocketClient {
 /** Uhr dieses Geräts in ms. Sie springt nicht, wenn jemand die Zeit stellt. */
 function now(): number {
   return performance.now();
+}
+
+function moment(): Moment {
+  return { steady: now(), wall: Date.now() };
 }
 
 function settle<Response>(

@@ -482,6 +482,9 @@ class StatusWebSocketServer:
                 if command_id is None:
                     await session.websocket.close(code=1008, message=b"Command id is required")
                     return
+                if message.get("type") == "clock.request":
+                    session.outbox.post(_json_text(_clock_response(command_id)))
+                    continue
                 # SAFETY: No command waits for the answer to an earlier one, so nothing ever holds
                 # up a stop. They still reach the machine process in the order of their arrival:
                 # Tasks start in the order of their creation and hand over before they first wait.
@@ -1346,6 +1349,16 @@ def _parse_json(payload: str) -> object:
         return json.loads(payload, parse_constant=reject_constant)
     except json.JSONDecodeError as error:
         raise ValueError("invalid JSON") from error
+
+
+def _clock_response(message_id: str) -> dict[str, object]:
+    """Nenne die Zeit auf der Uhr, auf der auch ``sent_at`` zählt.
+
+    SAFETY: This is the time of arrival. However long the answer takes, the page then believes its
+    values to be older than they are, never newer.
+    """
+    now = round(time.monotonic() * 1000)
+    return {"v": 1, "type": "clock.response", "id": message_id, "now": now}
 
 
 def _valid_message_id(message: Mapping[str, object]) -> str | None:

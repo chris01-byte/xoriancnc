@@ -11,6 +11,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 |-----------------------|--------|
 | `common.schema.json`  | Gemeinsame Definitionen (Achsen, Position, WCS, Zustände) |
 | `status.schema.json`  | Status-Stream Service→UI (Vollzustand + Deltas) |
+| `clock.schema.json`   | Frage nach der Zeit des Service, um das Alter eines Status zu messen |
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
 | `access.schema.json` | LAN-Anmeldung und Rollen für WebSocket-/HTTP-Zugriff |
 | `event.schema.json`   | Ereignisse Service→UI: was geschehen ist |
@@ -102,6 +103,11 @@ wieder lesbar, steht es in derselben Nachricht, in der es aus `invalid` verschwi
 Millisekunden. Sie steigt auch dann nicht, wenn der Service läuft, aber von der Maschine nichts
 Neues weiß. Ihr Nullpunkt sagt nichts: Vergleichen lassen sich nur zwei Werte derselben
 Verbindung. Die UI schickt mit jedem Kommando das letzte `sent_at` als `seen_at` zurück.
+
+Wie alt ein Status ist, misst die UI mit `clock.request`. Der Service antwortet mit der Zeit
+(`now`), zu der die Frage ankam. Seit dem Absenden der Frage um `asked` ist bei ihm höchstens so
+viel Zeit vergangen wie auf dem Gerät. Ein Status ist also höchstens `(now − sent_at) + (jetzt −
+asked)` alt. Eine träge Leitung macht diese Grenze größer, nie kleiner.
 
 SAFETY: Ist `seen_at` älter als 2 s, lehnt der Service jedes Kommando ab, das nicht anhält
 (`not_executed`), `jog.start` und `jog.renew` schon ab 0,5 s. `machine.disable`,

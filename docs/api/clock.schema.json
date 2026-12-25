@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "clock.schema.json",
+  "title": "XorianCNC service clock (v1, draft)",
+  "description": "Die Uhren von Gerät und Service haben verschiedene Nullpunkte und laufen verschieden schnell. Mit dieser Frage misst die UI den Abstand und weiß damit, wie alt ein Status höchstens ist.",
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/response" }
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "description": "UI→Service, etwa jede Sekunde. Erlaubt ist sie jeder angemeldeten Rolle.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "clock.request" },
+        "id": { "$ref": "common.schema.json#/$defs/message_id" }
+      },
+      "required": ["v", "type", "id"],
+      "additionalProperties": false
+    },
+    "response": {
+      "type": "object",
+      "description": "Service→UI, sofort.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "clock.response" },
+        "id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "id der zugehörigen Anfrage."
+        },
+        "now": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Wann die Anfrage beim Service ankam, in Millisekunden, auf derselben Uhr wie sent_at im Status. Seit dem Absenden der Anfrage ist auf ihr also höchstens so viel vergangen wie auf der Uhr des Geräts."
+        }
+      },
+      "required": ["v", "type", "id", "now"],
+      "additionalProperties": false
+    }
+  }
+}

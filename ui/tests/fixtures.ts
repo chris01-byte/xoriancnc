@@ -13,6 +13,11 @@ import {
 import type { ProgramActionAvailability } from '../src/state/action-availability';
 import { initialState, type MachineStoreState, type Message } from '../src/state/machine-store';
 
+/** Die Uhr des Service hat einen anderen Nullpunkt als die der Seite. */
+export function serviceTime(): number {
+  return Math.round(performance.now()) + 7_000_000;
+}
+
 /** Ein Status, in dem alles lesbar ist. */
 export const baseStatus: StatusFields = {
   activity: 'idle',
@@ -90,7 +95,7 @@ export const baseStatus: StatusFields = {
 };
 
 /** Die erste Nachricht einer Verbindung, so wie der Service sie schickt. */
-export function fullStatus(data: StatusFields = baseStatus, sentAt = 0) {
+export function fullStatus(data: StatusFields = baseStatus, sentAt = serviceTime()) {
   return {
     v: 1,
     type: 'status',
@@ -105,7 +110,7 @@ export function fullStatus(data: StatusFields = baseStatus, sentAt = 0) {
 export function statusDelta(
   seq: number,
   data: StatusPatch & { invalid?: string[] } = {},
-  sentAt = 0,
+  sentAt = serviceTime(),
 ) {
   return { v: 1, type: 'status', seq, full: false, sent_at: sentAt, data };
 }
