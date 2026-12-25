@@ -108,14 +108,16 @@ für jeden weiteren nur noch die Berührung (`touchstart`). „Stopp" hört desh
 auch auf jede Maustaste, und ein Druck zählt trotzdem nur einmal (im Versuch bestätigt).
 
 SAFETY: Nichts verdeckt „Stopp" oder schiebt ihn aus dem Bild. Die Seite lässt sich weder mit
-zwei Fingern noch mit dem Touchpad vergrößern, das Menü der rechten Maustaste öffnet sich nur in
-Textfeldern, und der Hinweis „Stopp nicht zugestellt" bringt einen eigenen Knopf mit. Der liegt
-fest in der Ecke, was auch im Hinweis steht.
+zwei Fingern noch mit dem Touchpad vergrößern, keine Ansicht ist breiter als der Bildschirm, und
+das Menü der rechten Maustaste öffnet sich nur in Textfeldern. Der Hinweis „Stopp nicht
+zugestellt" endet über der Bildmitte, wo auf jeder Tafel „Stopp" liegt, und hat in der Ecke einen
+eigenen. Was darin keinen Platz hat, lässt sich rollen.
 
-SAFETY: Der Fokus der Tastatur folgt dem „Stopp". Erscheint eine Tafel, bekommt ihn deren Knopf,
-denn die Seite darunter verliert ihn. Nur wer gerade einen Text tippt, behält keinen, sonst
-stoppte das nächste Leerzeichen. Auch wer mit dem Finger ausschaltet, nimmt den Fokus mit. Sonst
-schaltete die nächste Taste wieder ein.
+SAFETY: Der Fokus der Tastatur geht von „Stopp" zu „Stopp" mit: auf eine Tafel, auf einen Dialog
+und danach zurück. Sonst verpuffen die nächsten Drücke, und das Programm läuft weiter. Lag er
+woanders, hält keine Taste etwas an: Im Versuch rollte jemand mit der Leertaste, nach zwei
+Sekunden Funkloch brach sie das laufende Programm ab. Auch wer mit dem Finger ausschaltet, nimmt
+den Fokus mit. Sonst schaltete die nächste Taste wieder ein.
 
 Der Service bestätigt ihn sofort beim Empfang (`command.received`). Die eigentliche Antwort
 kommt erst im Stillstand, und das kann Sekunden dauern. Bleibt die Bestätigung 1 s aus, steht
@@ -124,10 +126,11 @@ groß „Stopp nicht zugestellt, Not-Aus benutzen". Kommt nach ihr 5 s lang kein
 
 Sobald die Verbindung wieder steht, schickt die Oberfläche ihn noch einmal, höchstens 60 s nach
 dem Drücken. Danach könnte er eine Arbeit abbrechen, die inzwischen jemand anders begonnen hat.
-Das gilt auch, wenn jemand die Seite inzwischen neu lädt. Verlangt der Service eine Anmeldung,
-geht sie bis dahin nur als „Bedienen", denn ein Beobachter kann nicht anhalten.
-Ging nur die Antwort verloren, erkennt der Service ihn an derselben Kennung mit `resent` und
-hält nicht noch einmal an.
+Das gilt auch, wenn jemand die Seite inzwischen neu lädt. Der Hinweis steht danach sofort wieder
+da, auch zu einem Stopp, der verfallen ist, bis ihn jemand gelesen hat. Verlangt der Service eine
+Anmeldung, solange der Stopp wartet, geht sie nur als „Bedienen", denn ein Beobachter kann nicht
+anhalten. Ging nur die Antwort verloren, erkennt der Service ihn an derselben Kennung mit `resent`
+und hält nicht noch einmal an.
 
 SAFETY: Ein Stopp, der zu Unrecht als erledigt gilt, wäre der gefährlichste Fehler von allen. Als
 derselbe gilt er nur vom selben Gerät, mit derselben Aktion und höchstens 90 s lang. Die Kennung
@@ -151,6 +154,11 @@ einer Tafel, in einem Dialog oder im Hinweis erscheint deshalb eine Tafel mit ei
 „Stopp". Sie zeigt, was die Maschine tut, und bleibt, bis jemand „Zurück zur Bedienung" drückt.
 Auf jeder Tafel liegt „Stopp" genau in der Mitte des Bildschirms, wie lang der Text auch ist, und
 „Zurück" in der Ecke. So gerät beides nie unter denselben Finger.
+
+SAFETY: Beruhigt gilt jemand, der 3 s lang nichts gedrückt hat. So lange hält auf dieser Tafel
+jeder Druck an, auch neben dem Knopf, denn „Programm stoppen" im Dialog lag an anderer Stelle.
+Ebenso lange wartet „Gelesen" im Hinweis. Am Telefon war die Warnung sonst nach jedem zweiten
+Druck weg, ungelesen.
 
 ### Tasten bewegen nichts nebenbei
 

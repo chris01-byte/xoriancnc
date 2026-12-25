@@ -34,12 +34,13 @@ gehaltenen kontinuierlichen Jog sofort.
 ## Stopp
 
 Hat „Stopp", „Maschine ausschalten" oder „Pause" den Fokus, wirken Eingabe- und Leertaste schon
-beim Drücken, nicht erst beim Loslassen. Erscheint die Tafel „Keine Verbindung" oder „Stopp
-gedrückt", hat dort „Stopp" den Fokus, außer jemand tippt gerade einen Text.
+beim Drücken, nicht erst beim Loslassen. Erscheint darüber eine Tafel oder ein Dialog mit „Stopp",
+geht der Fokus dorthin mit und danach zurück. Lag er woanders, hält keine Taste etwas an.
 
 ## Werkzeugwechsel
 
 Der Dialog **Werkzeugwechsel** hat bewusst kein Tastenkürzel. Nach dem Bestätigen
 laufen Spindel und Achsen an, das darf keine versehentlich gedrückte Taste auslösen.
-Er übernimmt beim Öffnen den Fokus. Eine gehaltene Eingabetaste löst in keinem Dialog
+Er übernimmt beim Öffnen den Fokus. Vorgewählt ist darin nur „Programm stoppen", und auch das
+nur, wenn der Fokus vorher auf „Stopp" lag. Eine gehaltene Eingabetaste löst in keinem Dialog
 einen weiteren Knopf aus.

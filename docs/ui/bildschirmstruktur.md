@@ -19,7 +19,8 @@ Bedienparadigma: Hybrid — Touch und Maus/Tastatur gleichwertig (ADR-0004).
 
 Nach „Stopp" auf einer Tafel, in einem Dialog oder im Hinweis folgt die **Tafel „Stopp gedrückt"**
 mit dem, was die Maschine tut. „Zurück zur Bedienung" unten rechts schließt sie. Auf jeder Tafel
-liegt „Stopp" genau in der Mitte des Bildschirms.
+liegt „Stopp" genau in der Mitte des Bildschirms. Bis 3 s lang niemand gedrückt hat, hält auf
+dieser Tafel jeder Druck an, der keinem anderen Knopf gilt.
 
 Drei Anzeigen erscheinen nur, wenn etwas nicht stimmt (ADR-0034):
 
@@ -27,7 +28,8 @@ Drei Anzeigen erscheinen nur, wenn etwas nicht stimmt (ADR-0034):
   sind. Darauf steht kein einziger alter Wert, nur „Stopp".
 - **„Stopp nicht zugestellt", „nicht bestätigt", „nicht ausgeführt":** oben über allem, auch
   über der Tafel und der Anmeldung. Weil der Hinweis „Stopp" auf der Seite verdecken kann, hat er
-  selbst einen, immer oben rechts.
+  selbst einen, immer oben rechts. Er endet über der Bildmitte, damit „Stopp" auf der Tafel frei
+  bleibt. „Gelesen" geht erst, wenn 3 s lang niemand gedrückt hat.
 - **„Nicht lesbar":** am unteren Rand, nennt die fehlenden Angaben. An ihrer Stelle steht „—".
 
 ## Hauptansichten
@@ -77,6 +79,8 @@ einer Maschine: Konfiguration (Assistent) vor allem anderen.
   darunter lag. Wer etwas Eigenes über die Seite legt, ruft `useCover` selbst auf.
 - Ein Knopf, der etwas bestätigt oder eine Bewegung freigibt, wartet mit `useSettled`, bis sein
   Inhalt ebenso lange zu lesen war. Vorgewählt ist er nie.
+- Keine Ansicht ist breiter als der Bildschirm. Sonst vergrößert ein Telefon die ganze Seite, und
+  „Stopp" liegt zum Teil daneben.
 - „Stopp" in einem Dialog, auf einer Tafel oder im Hinweis ruft `stopOnLayer` aus `app.tsx` auf.
   Dann folgt die Tafel „Stopp gedrückt", und der Knopf verschwindet nicht unter dem Finger.
 - Keine Taste bewegt etwas, außer jemand hat es eigens eingeschaltet (`tastenkuerzel.md`).

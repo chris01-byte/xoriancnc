@@ -66,8 +66,9 @@ Hand am Not-Aus, jede Achse einzeln:
    Programme mit Verweilzeit, `M0`, Spindelhochlauf und Einzelsatz beobachten.
 7. An einem Gerät im Netz ein langes Programm starten und dessen Funk ausschalten. Nach 2 s muss
    „Keine Verbindung zur Maschine" die Seite decken. „Stopp" darauf drücken: Es muss „Stopp
-   nicht zugestellt" erscheinen, und das Programm läuft weiter. Funk binnen 60 s wieder
-   einschalten: Alle Achsen müssen dann anhalten.
+   nicht zugestellt" erscheinen, und das Programm läuft weiter. „Stopp" in der Bildmitte muss
+   dabei ganz frei bleiben, auch am Telefon. Funk binnen 60 s wieder einschalten: Alle Achsen
+   müssen dann anhalten.
 8. **Bremsweg messen**, je Achse und mit steigendem Tempo: aus dem Eilgang einer einzelnen Zeile
    (`G53 G0 …`), aus einem einzelnen Bogen und im Programm „Stopp" drücken. Der Weg ist zwei- bis
    viermal so lang, wie die Beschleunigung im Profil erwarten lässt. Notieren und am Bildschirm
