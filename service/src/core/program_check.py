@@ -375,7 +375,8 @@ def _slanting(move: SlantingMove) -> Finding:
 def _slanting_in_air(move: SlantingMove) -> Finding:
     return Finding(
         "slanting_move_in_air",
-        f"{_moves_along(move)} Nach den Schnitten davor steht der Fräser dabei über dem Werkstück.",
+        f"{_moves_along(move)} Nach den Schnitten davor müsste der Fräser dabei über dem Werkstück "
+        "sein. Fuhr er im Eilgang neben das Teil oder in eine fertige Tasche, stimmt das nicht.",
         move.line,
     )
 

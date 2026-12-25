@@ -390,7 +390,9 @@ def test_what_happens_above_the_workpiece_is_only_a_note(profile: MachineProfile
 
     assert (finding.code, finding.line) == ("slanting_move_in_air", 8)
     assert finding.severity == "note"
-    assert "über dem Werkstück" in finding.message
+    # Es ist nur ein Schluss aus den Schnitten davor. Fuhr er neben dem Teil hinab, stimmt er nicht.
+    assert "müsste der Fräser dabei über dem Werkstück sein" in finding.message
+    assert "im Eilgang neben das Teil oder in eine fertige Tasche" in finding.message
 
 
 @pytest.mark.parametrize(

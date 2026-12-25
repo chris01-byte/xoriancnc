@@ -129,9 +129,9 @@ rechnet, weil er es mit `M61` genannt oder gewechselt hat.
   Bisher blieb er stehen. Jedes übliche CAM fährt vor `M6` heraus.
 - Wer nur Tastatur und keine Maus hat, kann einen Wechsel nicht bestätigen, nur stoppen. Dasselbe
   gilt hinter einer Leitung mit mehr als etwa 0,2 s Verzögerung je Richtung.
-- Fährt ein Programm im Eilgang in eine Tasche, die ein anderes gefräst hat, und nur bis dorthin
-  wieder hoch, hält die Startprüfung das für herausgefahren. Bei einer schrägen Fahrt von dort aus
-  kommt dann nur der Hinweis.
+- Fährt ein Programm im Eilgang neben das Teil oder in eine Tasche, die ein anderes gefräst hat, und
+  nur bis dorthin wieder hoch, hält die Startprüfung das für herausgefahren. Bei einer schrägen Fahrt
+  von dort aus kommt dann nur der Hinweis. Er sagt deshalb dazu, worauf er sich stützt.
 - Nennt der Satz nur X oder nur Y, fährt die andere Achse genauso mit. Das meldet die Startprüfung
   nicht, denn so sieht auch jede richtige Ausfahrt aus (`G40 G1 X…`). Dasselbe gilt für Z nach einer
   Radiuskorrektur in `G18`. Beides zeigt nur die Vorschau.

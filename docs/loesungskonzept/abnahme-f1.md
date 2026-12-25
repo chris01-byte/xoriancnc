@@ -13,8 +13,8 @@ nicht dazu, das ist F2 und F3.
 | Voraussetzung | Beleg |
 |---|---|
 | LP-1 bis LP-6 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
-| Alle Integrationstests grün | CI am Pull Request, über 300 Tests am echten LinuxCNC 2.9.4 |
-| Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, zuletzt für LP-6 mit einem ganzen Durchgang im Browser |
+| Alle Integrationstests grün | 356 Tests am echten LinuxCNC 2.9.4. In der CI zuletzt am Stand `fac6e0d`, danach in der Arbeitsumgebung, weil GitHub die CI wegen der Abrechnung nicht mehr startete |
+| Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6 in mehreren Runden und mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war |
 
 ## Vorbereitung
 
