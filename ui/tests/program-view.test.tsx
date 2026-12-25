@@ -51,12 +51,12 @@ beforeEach(() => {
 });
 
 /** Die Ansicht mit ihrem Entwurf, den die App verwahrt. */
-function View({ status }: { status: StatusData }) {
+function View({ canLoad = true, status }: { canLoad?: boolean; status: StatusData }) {
   const [draft, setDraft] = useState<ProgramDraft | null>(null);
   return (
     <ProgramView
       api={api}
-      availability={everythingAllowed}
+      availability={{ ...everythingAllowed, load: canLoad }}
       draft={draft}
       onDraft={setDraft}
       sendCommand={sendCommand}
@@ -166,6 +166,22 @@ describe('ProgramView', () => {
 
     rendered.rerender(view(withProgram({ state: 'active', line: 2, source: 'changed' })));
     expect(activeLine()).toBeNull();
+  });
+
+  it('SAFETY: hebt in einem Programm, das nicht läuft, keine Zeile hervor', async () => {
+    render(view(withProgram({ line: 2 })));
+    await waitFor(() => expect(activeLine()).toBe('G999'));
+    press('other.ngc');
+    await waitFor(() => expect(document.querySelector('.blocks')).toHaveTextContent('X99'));
+    expect(activeLine()).toBeNull();
+  });
+
+  it('lädt nichts, solange es nicht erlaubt ist', async () => {
+    const rendered = render(view(withProgram()));
+    const load = await screen.findByRole('button', { name: de.program.load });
+    await waitFor(() => expect(load).toBeEnabled());
+    rendered.rerender(<View canLoad={false} status={withProgram()} />);
+    expect(load).toBeDisabled();
   });
 
   it('SAFETY: liest neu, sobald etwas anderes geladen ist', async () => {

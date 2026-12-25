@@ -35,6 +35,7 @@ interface ViewOptions {
   load?: boolean;
   pause?: boolean;
   readOnly?: boolean;
+  resume?: boolean;
 }
 
 function view(status: StatusData | null, options: ViewOptions = {}) {
@@ -45,6 +46,7 @@ function view(status: StatusData | null, options: ViewOptions = {}) {
         ...everythingAllowed,
         load: options.load ?? true,
         pause: options.pause ?? true,
+        resume: options.resume ?? true,
       }}
       onChooseProgram={onChooseProgram}
       readOnly={options.readOnly}
@@ -208,6 +210,13 @@ describe('ExecuteView: Bedienung', () => {
       ['program.set_single_block', { enabled: false }],
       ['program.resume', {}],
     ]);
+  });
+
+  it('lässt sich nur fortsetzen, wenn die Regeln es erlauben', () => {
+    const rendered = render(view(withProgram()));
+    expect(button(de.execute.resume)).toBeEnabled();
+    rendered.rerender(view(withProgram(), { resume: false }));
+    expect(button(de.execute.resume)).toBeDisabled();
   });
 
   it('SAFETY: sagt nicht „kein Einzelsatz“, wenn es das nicht weiß', () => {
