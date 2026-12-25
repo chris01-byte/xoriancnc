@@ -258,7 +258,8 @@ def test_a_broken_configuration_shows_the_reason(repository_root: Path, tmp_path
 def test_the_call_to_milltask_never_disturbs_the_machine(
     repository_root: Path, tmp_path: Path
 ) -> None:
-    """In jedem Zustand quittiert, nie so spät, dass die Kette bremst, und ohne Meldung (P06)."""
+    """In jedem Zustand quittiert, nie so spät, dass die Kette bremst, und ohne eine Meldung außer
+    denen zum Abbruch (P06)."""
     with Rig(repository_root, tmp_path, tools=[_TOOL]) as rig:
         time.sleep(0.5)  # Not-Aus
         rig.make_ready()  # Einschalten, Referenzfahrt
@@ -276,7 +277,8 @@ def test_the_call_to_milltask_never_disturbs_the_machine(
         assert status is not None
         gap = float(str(status["longest_gap_ms"]))
         assert 20.0 <= gap < 150.0, f"längste Lücke {gap:.0f} ms"
-        assert [event["name"] for event in rig.runtime.drain_events()] == ["program_ended"]
+        names = sorted(str(event["name"]) for event in rig.runtime.drain_events())
+        assert names == ["program_ended", "tool_change_aborted"]
 
 
 _TOOL = {
