@@ -191,7 +191,7 @@ export const stopFaults: readonly FaultyFile[] = [
       [
         'Abgelehnter Stopp bleibt unerwähnt',
         "          response.status === 'accepted'\n",
-        "          typeof response.status === 'string'\n",
+        "          response.id !== ''\n",
       ],
       ['Alte Antwort löscht den neuen Stopp', '        if (this.open !== stop) return;\n', ''],
       [

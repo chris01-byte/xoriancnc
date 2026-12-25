@@ -408,7 +408,8 @@ def test_every_switch_of_the_card_is_shown_where_it_is(
 
     def read(pin: str) -> bool:
         asked.add(pin)
-        return pin in active
+        # Der Generator schreibt noch in-not, der Treiber nennt ihn in_not (B-26, LP-9).
+        return pin.replace("in-not", "in_not") in active
 
     monkeypatch.setattr(runtime, "_read_hal_bit", read)
 
@@ -420,8 +421,8 @@ def test_every_switch_of_the_card_is_shown_where_it_is(
     pins = {
         "x.min": "010.in",
         "x.max": "011.in",
-        "y.min": "013.in-not",
-        "y.max": "014.in-not",
+        "y.min": "013.in_not",
+        "y.max": "014.in_not",
         "z.min": "016.in",
         "z.max": "017.in",
     }
@@ -444,7 +445,7 @@ def test_every_switch_of_the_card_is_shown_where_it_is(
         return io["estop_feedback"], io["spindle_enable"]  # type: ignore[index]
 
     assert outputs() == (False, False)
-    active = {"hm2_7i95.0.gpio.020.in-not", "hm2_7i95.0.gpio.021.out"}
+    active = {"hm2_7i95.0.gpio.020.in_not", "hm2_7i95.0.gpio.021.out"}
     now += 0.2
     assert outputs() == (True, True)
 

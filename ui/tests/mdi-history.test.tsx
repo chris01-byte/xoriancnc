@@ -42,8 +42,12 @@ describe('MDI-Zeile', () => {
         rendered.rerender(<Mdi canExecute isShown={isShown} sendCommand={sendCommand} />);
       }
     };
-    const answer = (response: CommandResponse) => act(async () => answers.shift()![0](response));
-    const lose = () => act(async () => answers.shift()![1](new Error('Verbindung weg')));
+    const next = () => {
+      expect(answers).not.toEqual([]); // Sonst ist keine Zeile unterwegs.
+      return answers.shift()!;
+    };
+    const answer = (response: CommandResponse) => act(async () => next()[0](response));
+    const lose = () => act(async () => next()[1](new Error('Verbindung weg')));
     return { answer, changeView, lose, sendCommand };
   }
 
