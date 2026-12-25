@@ -5,6 +5,7 @@ import {
   receiptMs,
   retryMs,
   settlingMs,
+  storageKey,
   StopCourier,
   type StopAction,
   type StopNotice,
@@ -25,13 +26,11 @@ let now: number;
 /** So viel ist auf der Uhr an der Wand vergangen, während die andere stand. */
 let asleepMs: number;
 let courier: StopCourier;
+let count: number;
 
-beforeEach(() => {
-  attempts = [];
-  notices = [];
-  now = asleepMs = 0;
-  let count = 0;
-  courier = new StopCourier({
+/** Wie beim Laden der Seite. */
+function createCourier(): StopCourier {
+  return new StopCourier({
     createId: () => `stop-${++count}`,
     deliver: (action, id, resent) =>
       new Promise((resolve, reject) => {
@@ -41,6 +40,13 @@ beforeEach(() => {
     now: () => ({ steady: now, wall: now + asleepMs }),
     onNotice: (notice) => notices.push(notice),
   });
+}
+
+beforeEach(() => {
+  attempts = [];
+  notices = [];
+  now = asleepMs = count = 0;
+  courier = createCourier();
 });
 
 afterEach(() => vi.useRealTimers());
@@ -213,6 +219,75 @@ describe('Stopp zustellen', () => {
     await settle();
 
     expect(notices).toEqual([]);
+  });
+
+  describe('nach dem Neuladen der Seite', () => {
+    /** Die eine Uhr beginnt von vorn, die andere läuft weiter. */
+    const reload = (afterMs: number) => {
+      asleepMs += now + afterMs;
+      now = 0;
+      attempts = [];
+      notices = [];
+      courier = createCourier();
+    };
+
+    it('SAFETY: holt einen Stopp nach, der noch nicht ankam', async () => {
+      // „Keine Verbindung“: Genau dann lädt jemand die Seite neu.
+      now = 5000;
+      request('machine.disable');
+      attempts[0]?.lose();
+      await settle();
+      reload(2000);
+      expect(attempts).toEqual([]);
+      now = receiptMs;
+      courier.check();
+      expect(notices).toEqual([{ action: 'machine.disable', ...undelivered }]);
+
+      courier.connected();
+      expect(attempts).toMatchObject([{ action: 'machine.disable', id: 'stop-1', resent: true }]);
+      attempts[0]?.answer(acceptedResponse('stop-1'));
+      await settle();
+      expect(notices.at(-1)).toBeNull();
+      reload(0);
+      courier.connected();
+      expect(attempts).toEqual([]);
+    });
+
+    it('SAFETY: holt nach einer Minute nichts mehr nach', async () => {
+      request('program.stop');
+      attempts[0]?.lose();
+      await settle();
+      now = 20_000;
+      reload(retryMs - 20_000);
+      courier.connected();
+      expect(attempts).toEqual([]);
+      expect(sessionStorage.getItem(storageKey)).toBeNull();
+    });
+
+    it('vergisst ihn, wenn der Bediener den Hinweis gelesen hat', async () => {
+      request('program.stop');
+      attempts[0]?.answer(rejectedResponse('stop-1', 'control_failed'));
+      await settle();
+      reload(0);
+      courier.connected();
+      request('program.stop');
+      attempts[0]?.lose();
+      await settle();
+      courier.dismiss();
+      reload(0);
+      courier.connected();
+      expect(attempts).toEqual([]);
+    });
+
+    it('SAFETY: stoppt auch, wenn der Browser keinen Speicher erlaubt oder Unsinn darin steht', () => {
+      sessionStorage.setItem(storageKey, '{');
+      reload(0);
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('nicht erlaubt', 'SecurityError');
+      });
+      request('program.stop');
+      expect(attempts).toMatchObject([{ action: 'program.stop', resent: false }]);
+    });
   });
 
   it('SAFETY: was zu einem alten Druck gehört, erledigt keinen neuen', async () => {

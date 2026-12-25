@@ -65,17 +65,79 @@ describe('Fahren mit Tasten', () => {
     expect(sendCommand).not.toHaveBeenCalled();
   });
 
-  it('fährt, solange die Taste gehalten wird', () => {
+  it.each([
+    ['ArrowLeft', 'x', 'minus'],
+    ['ArrowRight', 'x', 'plus'],
+    ['ArrowUp', 'y', 'plus'],
+    ['ArrowDown', 'y', 'minus'],
+    ['PageUp', 'z', 'plus'],
+    ['PageDown', 'z', 'minus'],
+  ])('SAFETY: fährt mit „%s“ %s %s, solange die Taste gehalten wird', (name, axis, direction) => {
+    render(view());
+    switchOn();
+    const key = { code: name, key: name };
+    // Verhindert ist nur das Rollen der Seite.
+    expect(press(key)).toBe(false);
+    expect(press({ ...key, repeat: true })).toBe(false);
+    fireEvent.keyUp(window, key);
+
+    expect(sendCommand.mock.calls).toEqual([
+      ['jog.start', { axis, direction, velocity_mm_min: 500 }],
+      ['jog.stop', { axis }],
+    ]);
+  });
+
+  it.each(['ctrlKey', 'altKey', 'metaKey'])(
+    'SAFETY: überlässt Pfeiltasten mit %s dem Browser',
+    (name) => {
+      render(view());
+      switchOn();
+      expect(press({ ...right, [name]: true })).toBe(true);
+      expect(press({ ...down, [name]: true })).toBe(true);
+      expect(sendCommand).not.toHaveBeenCalled();
+    },
+  );
+
+  it('SAFETY: hält an, sobald die Befehlstaste dazukommt', () => {
+    // Solange sie gehalten wird, meldet macOS für keine andere Taste das Loslassen.
     render(view());
     switchOn();
     press(right);
-    press({ ...right, repeat: true });
-    fireEvent.keyUp(window, right);
+    fireEvent.keyDown(document.body, { key: 'Meta', code: 'MetaLeft', metaKey: true });
+    expect(sendCommand).toHaveBeenLastCalledWith('jog.stop', { axis: 'x' });
+  });
 
-    expect(sendCommand.mock.calls).toEqual([
-      ['jog.start', { axis: 'x', direction: 'plus', velocity_mm_min: 500 }],
-      ['jog.stop', { axis: 'x' }],
-    ]);
+  it.each([
+    ['ein Finger auf einem Regler', () => fireEvent.pointerDown(document.body)],
+    ['ein weiterer Finger auf „Stopp“', () => fireEvent.touchStart(document.body)],
+    ['das Mausrad', () => fireEvent.wheel(keySwitch(true))],
+  ])('SAFETY: %s schaltet es ab, auch wenn der Schalter den Fokus behält', (_case, happens) => {
+    render(view());
+    switchOn();
+    happens();
+    expect(keySwitch(false)).toHaveFocus();
+    expect(press(right)).toBe(true);
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('SAFETY: fährt nicht, wenn der Schalter nicht mehr zu sehen ist', () => {
+    // Wer weggerollt ist und „Bild ab“ drückt, will weiterrollen.
+    const inSight = document.elementFromPoint.bind(document);
+    render(view());
+    switchOn();
+    document.elementFromPoint = () => document.body;
+    expect(press(down)).toBe(true);
+    document.elementFromPoint = inSight;
+    expect(keySwitch(false)).toBeInTheDocument();
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('bleibt ein, wenn jemand den Schalter selbst berührt', () => {
+    render(view());
+    switchOn();
+    fireEvent.pointerDown(keySwitch(true));
+    fireEvent.touchStart(keySwitch(true));
+    expect(keySwitch(true)).toBeInTheDocument();
   });
 
   it('SAFETY: fährt nach dem Totmann erst wieder, wenn jemand neu drückt', async () => {
@@ -161,12 +223,15 @@ describe('Fahren mit Tasten', () => {
     expect(keySwitch(false)).toBeInTheDocument();
   });
 
-  it('fährt nichts, was gerade gesperrt ist', () => {
-    render(view({ ...available, jog: false, step: false }));
+  it.each([
+    [{ jog: false, step: true }, 'jog.increment'],
+    [{ jog: true, step: false }, 'jog.start'],
+  ])('fährt nichts, was gerade gesperrt ist: %o', (changes, allowed) => {
+    render(view({ ...available, ...changes }));
     switchOn();
     press(right);
     press(down);
-    expect(sendCommand).not.toHaveBeenCalled();
+    expect(sendCommand.mock.calls.map(([action]) => action)).toEqual([allowed]);
   });
 });
 

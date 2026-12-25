@@ -95,6 +95,8 @@
    somewhere outside of the screen. */
 html {
   touch-action: pan-x pan-y;
+  /* Herunterziehen lädt die Seite nicht neu. */
+  overscroll-behavior: none;
 }
 
 body {
@@ -181,6 +183,7 @@ select:focus-visible {
     .tools-view__active,
     .tools-table__active,
     .program-source__line--active,
+    .after-stop__state,
     .wcs-select select
   ) {
   color: var(--palette-9aabb8);
@@ -235,15 +238,17 @@ body[data-guarded='pressed'] .press-hint {
 
 /* Liegt über allem, auch über Dialogen (z-index 10). Nur der Hinweis zum Stopp liegt höher. */
 .stop-panel {
+  --stop-height: 120px;
   position: fixed;
   z-index: 20;
   inset: 0;
   display: grid;
-  grid-template-rows: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
+  /* SAFETY: „Stopp“ lies in the middle of the screen, whatever the text needs. When one panel follows
+     the other, it stays below the finger. */
+  grid-template-rows: minmax(0, 1fr) var(--stop-height) minmax(0, 1fr);
   gap: 20px;
   justify-items: center;
-  padding: 120px 24px 24px;
-  overflow: auto;
+  padding: 24px;
   background: var(--color-bg);
   text-align: center;
 }
@@ -251,8 +256,10 @@ body[data-guarded='pressed'] .press-hint {
 .stop-panel__text {
   display: grid;
   gap: 20px;
-  align-content: end;
+  align-self: end;
   max-width: 42rem;
+  max-height: 100%;
+  overflow: auto;
 }
 
 .stop-panel h1,
@@ -271,13 +278,15 @@ body[data-guarded='pressed'] .press-hint {
 }
 
 .stop-panel > .stop-panel__stop {
+  grid-row: 2;
   width: min(420px, 100%);
-  min-height: 120px;
+  height: 100%;
   font-size: 2rem;
 }
 
 .stop-panel__footer {
   display: grid;
+  grid-row: 3;
   width: 100%;
 }
 
@@ -287,19 +296,20 @@ body[data-guarded='pressed'] .press-hint {
   justify-self: end;
 }
 
-/* Auch auf einem kleinen Bildschirm muss „Stopp“ zu sehen sein, ohne zu rollen. */
+/* Kleine und quer gehaltene Bildschirme: Text, „Stopp“ und „Zurück“ passen trotzdem darauf. */
 @media (max-width: 480px), (max-height: 620px) {
   .stop-panel {
-    gap: 10px;
-    padding: 110px 16px 16px;
+    --stop-height: 100px;
+    gap: 8px;
+    padding: 16px;
   }
 
   .stop-panel__text {
-    gap: 10px;
+    gap: 8px;
   }
 
   .stop-panel h1 {
-    font-size: 1.5rem;
+    font-size: 1.4rem;
   }
 
   .stop-panel__hint {
@@ -307,18 +317,39 @@ body[data-guarded='pressed'] .press-hint {
   }
 }
 
+@media (max-height: 420px) {
+  .stop-panel {
+    --stop-height: 80px;
+  }
+}
+
+/* SAFETY: Its „Stopp“ lies in the corner at the top. Longer text or „Gelesen“ never push it away. */
 .stop-notice {
   position: fixed;
   z-index: 30;
   inset: 0 0 auto;
   display: grid;
-  justify-items: center;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: start;
   padding: 14px 18px;
   border-bottom: 4px solid var(--color-danger);
   background: var(--palette-6e2d35);
   color: var(--palette-ffe1e4);
+}
+
+.stop-notice__text {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
   text-align: center;
+}
+
+.stop-notice > .stop-notice__stop {
+  min-width: 100px;
+  max-width: 140px;
+  min-height: 72px;
+  border-color: var(--palette-ffe1e4);
 }
 
 .stop-notice h2,
@@ -731,9 +762,8 @@ body[data-guarded='pressed'] .press-hint {
 }
 
 .key-jog {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
 }
 
 .button-grid {
@@ -1397,10 +1427,16 @@ body[data-guarded='pressed'] .press-hint {
   z-index: 20;
   inset: 0;
   display: grid;
-  place-content: center;
+  place-content: safe center;
   gap: var(--space-3);
   padding: var(--space-5);
+  overflow: auto;
   background: rgb(0 0 0 / 72%);
+}
+
+/* Sonst läge die Anmeldung zum Teil unter dem Hinweis zum Stopp. */
+.app-shell:has(.stop-notice) .access-dialog {
+  padding-top: 150px;
 }
 
 .access-dialog > * {

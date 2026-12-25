@@ -65,7 +65,7 @@ export function App() {
   const needsLogin = state.connection === 'login';
   /** „Stopp“ wurde auf etwas gedrückt, das von selbst verschwindet. */
   const [stopped, setStopped] = useState(false);
-  // Wer sich gerade anmeldet, drückt nicht mehr auf „Stopp“.
+  // Bis zur Anmeldung hält hier kein Knopf etwas an. Danach hat der Bediener die Hand woanders.
   if (stopped && needsLogin) setStopped(false);
   const pendingChange = machine?.pending?.[0];
 
@@ -73,6 +73,10 @@ export function App() {
     client.connect();
     return () => client.close();
   }, [client]);
+  useEffect(() => {
+    window.addEventListener('wheel', keepSize, { passive: false });
+    return () => window.removeEventListener('wheel', keepSize);
+  }, []);
 
   const sendCommand = useCallback<CommandSender>(
     (action, params) => client.sendCommand(action, params),
@@ -201,6 +205,7 @@ export function App() {
       </div>
       {needsLogin ? (
         <AccessDialog
+          isStopWaiting={state.stopNotice?.retrying === true}
           lastRole={state.lastRole}
           onAuthenticate={(role, pin) => client.authenticate(role, pin)}
         />
@@ -222,7 +227,7 @@ export function App() {
           needsLogin={needsLogin}
           notice={state.stopNotice}
           onDismiss={() => client.dismissStopNotice()}
-          onStop={isLost || needsLogin || stopped ? null : stopOnLayer}
+          onStop={needsLogin || isObserver ? null : stopOnLayer}
         />
       )}
       <p aria-hidden="true" className="press-hint">
@@ -230,6 +235,15 @@ export function App() {
       </p>
     </main>
   );
+}
+
+/**
+ * Spreizen auf dem Touchpad meldet der Browser als Mausrad mit Strg.
+ *
+ * SAFETY: Enlarged like this, „Stopp“ and the panel lie outside of the screen. „Strg +“ still works.
+ */
+function keepSize(event: WheelEvent): void {
+  if (event.ctrlKey) event.preventDefault();
 }
 
 /**

@@ -24,7 +24,10 @@ export function ToolsView({ isOnline, messages, sendCommand, status }: ToolsView
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ToolEntry | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<ToolEntry | null>(null);
-  const [touchOff, setTouchOff] = useState<((value: number) => void) | null>(null);
+  /** Die Position beim Öffnen der Rückfrage. Bestätigt wird genau, was dort steht. */
+  const [touchOff, setTouchOff] = useState<{ apply: (value: number) => void; z: number } | null>(
+    null,
+  );
   const [measuringLength, setMeasuringLength] = useState(false);
   // Eine andere Prüfsumme heißt: Ein anderes Gerät oder ein Profilwechsel hat die Tabelle ersetzt.
   const checksum = status?.tool_table_checksum ?? null;
@@ -188,7 +191,9 @@ export function ToolsView({ isOnline, messages, sendCommand, status }: ToolsView
           canTouchOff={workZ !== undefined}
           entry={editing}
           onCancel={() => setEditing(undefined)}
-          onRequestTouchOff={(apply) => setTouchOff(() => apply)}
+          onRequestTouchOff={(apply) => {
+            if (workZ !== undefined) setTouchOff({ apply, z: workZ });
+          }}
           onSave={(entry) => void save(entry)}
         />
       ) : null}
@@ -207,10 +212,10 @@ export function ToolsView({ isOnline, messages, sendCommand, status }: ToolsView
           confirmLabel={de.tools.touchOffConfirm}
           onCancel={() => setTouchOff(null)}
           onConfirm={() => {
-            touchOff(workZ);
+            touchOff.apply(touchOff.z);
             setTouchOff(null);
           }}
-          text={interpolate(de.tools.touchOffText, { z: formatMillimeters(workZ) })}
+          text={interpolate(de.tools.touchOffText, { z: formatMillimeters(touchOff.z) })}
           title={de.tools.touchOffTitle}
         />
       ) : null}

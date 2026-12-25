@@ -121,8 +121,22 @@ describe('StopButton', () => {
     release(2000);
     expect(onStop).toHaveBeenCalledTimes(1);
     pointerDown('touch', 3000);
-    release(60_000);
+    release(90_000);
     expect(onStop).toHaveBeenCalledTimes(3);
+  });
+
+  it('zählt einen Druck nur einmal, auch wenn jemand den Knopf lange festhält', () => {
+    mouseDown({ button: 0 }, 1000);
+    release(31_000);
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['touch', 'pen'])('SAFETY: nimmt auch mit %s den Fokus an sich', (pointerType) => {
+    // Sonst drückte die nächste Taste noch einmal auf „Maschine einschalten“.
+    render(<button>Maschine einschalten</button>);
+    screen.getByRole('button', { name: 'Maschine einschalten' }).focus();
+    pointerDown(pointerType);
+    expect(button()).toHaveFocus();
   });
 
   it('zählt einen Druck nur einmal, wenn danach schon ein anderer solcher Knopf darunter liegt', () => {
@@ -135,10 +149,11 @@ describe('StopButton', () => {
     expect(onStop).toHaveBeenCalledTimes(1);
   });
 
-  it('reagiert nicht auf die rechte Maustaste', () => {
+  it.each([0, 1, 2])('SAFETY: wirkt mit jeder Maustaste: %s', (which) => {
+    // Etwas anderes als Anhalten kann hier niemand meinen.
     pointerDown('mouse');
-    mouseDown({ button: 2 });
+    mouseDown({ button: which });
 
-    expect(onStop).not.toHaveBeenCalled();
+    expect(onStop).toHaveBeenCalledTimes(1);
   });
 });

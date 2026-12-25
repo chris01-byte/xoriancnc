@@ -139,11 +139,23 @@ describe('ToolsView', () => {
     fireEvent.click(touchOff());
     expect(screen.getByText(/-0,5 mm als Werkzeuglänge/)).toBeInTheDocument();
 
+    // Zittert die Achse um einen Mikrometer, ist trotzdem immer dasselbe zu bestätigen.
+    const { position } = baseStatus;
+    const work = { ...position.work, z: -0.501 };
+    const trembling = { ...baseStatus, position: { ...position, work } };
+    rendered.rerender(
+      <ToolsView isOnline messages={[]} sendCommand={sendCommand} status={trembling} />,
+    );
+    expect(screen.getByText(/-0,5 mm als Werkzeuglänge/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: de.tools.touchOffConfirm }));
+    expect(screen.getByLabelText(de.tools.length)).toHaveValue('-0.5');
+
     // Früher galt ohne Status einfach 0 mm.
+    fireEvent.click(touchOff());
     rendered.rerender(<ToolsView isOnline messages={[]} sendCommand={sendCommand} status={null} />);
     expect(screen.queryByText(de.tools.touchOffTitle)).not.toBeInTheDocument();
     expect(touchOff()).toBeDisabled();
-    expect(screen.getByLabelText(de.tools.length)).toHaveValue('12.5');
+    expect(screen.getByLabelText(de.tools.length)).toHaveValue('-0.5');
   });
 
   it('guides the selected tool through a confirmation before measuring', async () => {

@@ -102,6 +102,16 @@ export function SetupView({ availability, messages = [], sendCommand, status }: 
         </div>
       </div>
 
+      {/* Hier oben ist beim Fahren mit Tasten auch die Position im Blick. */}
+      <KeyJog
+        canJog={availability.jog}
+        canStep={availability.step}
+        isReady={status !== null}
+        onStart={(axis, direction) => start(axis, direction, jogVelocityMmMin)}
+        onStep={increment}
+        onStop={stop}
+      />
+
       <section aria-label={de.setup.homing} className="setup-card">
         <h2>{de.setup.homing}</h2>
         {availability.home && !availability.step && status?.homed ? (
@@ -150,14 +160,6 @@ export function SetupView({ availability, messages = [], sendCommand, status }: 
         <JogButtonGrid
           disabledForAxis={(axis) => !availability.jog && !isActive(axis)}
           onPointerJog={(axis, direction) => pointerHandlers(axis, direction, jogVelocityMmMin)}
-        />
-        <KeyJog
-          canJog={availability.jog}
-          canStep={availability.step}
-          isReady={status !== null}
-          onStart={(axis, direction) => start(axis, direction, jogVelocityMmMin)}
-          onStep={increment}
-          onStop={stop}
         />
       </section>
 

@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import type { ComponentProps, SyntheticEvent } from 'react';
 
 import { TouchButton } from './touch-button';
 
@@ -12,7 +12,7 @@ interface StopButtonProps extends Omit<
 /** So dicht folgt `touchstart` auf `pointerdown`, wenn beide denselben Finger meinen. */
 const sameTouchMs = 30;
 /** Länger hält niemand einen Knopf. Ein Klick danach gehört nicht mehr zu diesem Druck. */
-const longestPressMs = 10_000;
+const longestPressMs = 60_000;
 
 /**
  * Wann zuletzt jemand drückte. Das gilt für alle diese Knöpfe zusammen: Nach dem Druck kann unter
@@ -35,8 +35,11 @@ export function StopButton({
   tone = 'danger',
   ...props
 }: StopButtonProps) {
-  const press = (timeStamp: number) => {
+  const press = ({ currentTarget, timeStamp }: SyntheticEvent<HTMLButtonElement>) => {
     pressedAt = timeStamp;
+    // SAFETY: Under a finger the button used last keeps the focus. The next key would press that one,
+    // and switch the machine on again.
+    currentTarget.focus({ preventScroll: true });
     onStop();
   };
   return (
@@ -56,17 +59,16 @@ export function StopButton({
       onKeyUp={(event) => {
         if (event.key === ' ') event.preventDefault();
       }}
-      onMouseDown={({ button, timeStamp }) => {
-        if (button === 0) press(timeStamp);
-      }}
+      // Jede Taste der Maus: Etwas anderes als Anhalten kann hier niemand meinen.
+      onMouseDown={press}
       onPointerDown={(event) => {
         if (event.pointerType === 'mouse') return;
         // Sonst meldet der Browser denselben Finger beim Loslassen noch einmal als Maustaste.
         event.preventDefault();
-        press(event.timeStamp);
+        press(event);
       }}
-      onTouchStart={({ timeStamp }) => {
-        if (timeStamp - pressedAt > sameTouchMs) press(timeStamp);
+      onTouchStart={(event) => {
+        if (event.timeStamp - pressedAt > sameTouchMs) press(event);
       }}
       tone={tone}
       {...props}

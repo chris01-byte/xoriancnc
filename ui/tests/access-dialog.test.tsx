@@ -38,6 +38,30 @@ describe('AccessDialog', () => {
     fireEvent.change(screen.getByLabelText(de.access.pin), { target: { value: '1234' } });
     fireEvent.submit(dialog);
     expect(authenticate).toHaveBeenCalledWith('observer', '1234');
+    // Zweimal Enter meldet nicht zweimal an.
+    fireEvent.submit(dialog);
+    expect(authenticate).toHaveBeenCalledTimes(1);
+  });
+
+  it('SAFETY: lässt keine andere Rolle wählen, solange ein Stopp auf „Bedienen“ wartet', () => {
+    // Wer weiter auf „Stopp“ drückte, traf hier „Beobachten“. Der Stopp wurde dann abgelehnt.
+    const authenticate = vi.fn().mockReturnValue(new Promise(() => undefined));
+    const dialog = (isStopWaiting: boolean) => (
+      <AccessDialog
+        isStopWaiting={isStopWaiting}
+        lastRole="observer"
+        onAuthenticate={authenticate}
+      />
+    );
+    const rendered = render(dialog(true));
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.getByText(de.access.textForStop)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(de.access.pin), { target: { value: '1234' } });
+    fireEvent.submit(screen.getByRole('dialog'));
+    expect(authenticate).toHaveBeenCalledWith('operator', '1234');
+
+    rendered.rerender(dialog(false));
+    expect(screen.getByLabelText(de.access.observer)).toBeChecked();
   });
 
   it('shows a rejected PIN without changing the selected role', async () => {

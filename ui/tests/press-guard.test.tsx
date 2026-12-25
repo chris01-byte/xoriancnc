@@ -130,6 +130,34 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     expect(isGuarded()).toBe(false);
   });
 
+  it('SAFETY: verschwindet mehreres nacheinander, gilt der Schutz überall dort', async () => {
+    // Die Tafel geht, der Stopp kommt an, und gleich danach geht der Hinweis dazu.
+    let place = new DOMRect(300, 200, 400, 200);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => place);
+    const [first, second] = [render(dialog()), render(dialog())];
+    first.unmount();
+    await pass(400);
+    place = new DOMRect(0, 0, 1280, 100);
+    second.unmount();
+    // Der Schutz beginnt von vorn und endet nicht schon mit dem ersten.
+    await pass(400);
+    expect(isGuarded()).toBe(true);
+    for (let taps = 0; taps < 5; taps += 1) {
+      tap(inside);
+      await pass(300);
+      expect(isGuarded()).toBe(true);
+    }
+    await pass(500);
+    expect(isGuarded()).toBe(false);
+
+    // War es einmal ruhig, zählt die alte Stelle nicht mehr.
+    render(dialog()).unmount();
+    await pass(600);
+    tap(inside);
+    await pass(150);
+    expect(isGuarded()).toBe(false);
+  });
+
   it('SAFETY: ein Finger, der schon lag, zählt überall', async () => {
     layOut();
     const rendered = render(dialog());

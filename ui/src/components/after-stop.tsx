@@ -30,7 +30,7 @@ export function AfterStop({ activity, onClose, onStop }: AfterStopProps) {
       role="dialog"
       title={de.afterStop.title}
     >
-      <p>
+      <p className="after-stop__state">
         {interpolate(de.afterStop.state, {
           activity: activity === undefined ? de.common.unknown : de.activity[activity],
         })}

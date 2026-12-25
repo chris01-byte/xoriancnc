@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ProbeDialog } from '../src/components/probe-dialog';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
+import type { Message } from '../src/state/machine-store';
+import { pressGuard } from '../src/state/press-guard';
 import { apiEvent, baseStatus, message } from './fixtures';
 
 afterEach(() => cleanup());
@@ -52,6 +54,34 @@ describe('ProbeDialog', () => {
     await waitFor(() => {
       expect(sendCommand).toHaveBeenCalledWith('probe.apply', { result_id: 'result-1' });
     });
+  });
+
+  it('SAFETY: startet und übernimmt nichts, was eben erst erschienen ist', async () => {
+    pressGuard.quietMs = 700;
+    vi.useFakeTimers();
+    const pass = (milliseconds: number) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
+    const dialog = (messages: Message[]) => (
+      <ProbeDialog
+        kind="edge"
+        messages={messages}
+        onClose={vi.fn()}
+        sendCommand={vi.fn<CommandSender>().mockImplementation(accepted)}
+        status={baseStatus}
+      />
+    );
+    const button = (name: string) => screen.getByRole('button', { name });
+    const rendered = render(dialog([]));
+    fireEvent.click(button(de.probe.start));
+    expect(button(de.probe.startConfirm)).toBeDisabled();
+    await pass(750);
+    fireEvent.click(button(de.probe.startConfirm));
+    await pass(0);
+
+    rendered.rerender(dialog([message(probeEvent('probe-result-1'))]));
+    expect(button(de.probe.applyWcs)).toBeDisabled();
+    await pass(750);
+    expect(button(de.probe.applyWcs)).toBeEnabled();
+    vi.useRealTimers();
   });
 
   it('explains missing profile input rather than only allowing a start', () => {

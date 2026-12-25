@@ -83,20 +83,27 @@ class Presses {
 
 const presses = new Presses();
 let endGuard: () => void = () => undefined;
+type Place = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
+const everywhere: Place = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
+/** Wo überall etwas lag, seit es zuletzt ruhig war. */
+let places: Place[] = [];
 
-/** `place` ist, wo eben noch etwas lag. */
-function guardPage(place: DOMRect | undefined): void {
+function guardPage(layer: HTMLElement | null): void {
   endGuard();
+  const place = layer?.getBoundingClientRect();
+  // SAFETY: Several layers may go one after the other. Whoever goes on pressing means one of them.
+  // Without a size nobody knows where it was.
+  places.push(place === undefined || place.width === 0 ? everywhere : place);
   document.body.dataset.guarded = 'true';
   endGuard = presses.whenQuiet(
     () => {
+      places = [];
       delete document.body.dataset.guarded;
     },
     ({ x, y }) =>
-      // Ohne Größe ist nicht bekannt, wo es lag.
-      place === undefined ||
-      place.width === 0 ||
-      (x >= place.left && x <= place.right && y >= place.top && y <= place.bottom),
+      places.some(
+        ({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom,
+      ),
   );
 }
 
@@ -112,7 +119,7 @@ export function useCover<Layer extends HTMLElement>(): RefObject<Layer | null> {
   const surface = useRef<Layer>(null);
   useLayoutEffect(() => {
     const layer = surface.current;
-    return () => guardPage(layer?.getBoundingClientRect());
+    return () => guardPage(layer);
   }, []);
   return surface;
 }

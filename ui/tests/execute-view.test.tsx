@@ -30,11 +30,21 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function view(status: StatusData | null, options: { load?: boolean; readOnly?: boolean } = {}) {
+interface ViewOptions {
+  load?: boolean;
+  pause?: boolean;
+  readOnly?: boolean;
+}
+
+function view(status: StatusData | null, options: ViewOptions = {}) {
   return (
     <ExecuteView
       api={api}
-      availability={{ ...everythingAllowed, load: options.load ?? true }}
+      availability={{
+        ...everythingAllowed,
+        load: options.load ?? true,
+        pause: options.pause ?? true,
+      }}
       readOnly={options.readOnly}
       sendCommand={sendCommand}
       status={status}
@@ -216,6 +226,17 @@ describe('ExecuteView: Bedienung', () => {
     fireEvent.click(screen.getByRole('button', { name: de.execute.stop }));
 
     expect(sendCommand.mock.calls).toEqual([['program.stop', {}]]);
+  });
+
+  it('lässt nur ein laufendes Programm pausieren, und das sieht nicht aus wie „Stopp“', () => {
+    const pause = () => screen.getByRole('button', { name: de.execute.pause });
+    const rendered = render(view(withProgram(), { pause: false }));
+    expect(pause()).toBeDisabled();
+
+    rendered.rerender(view(withProgram({ state: 'active' }, { activity: 'program' })));
+    expect(pause()).not.toHaveClass('touch-button--danger');
+    fireEvent.mouseDown(pause(), { button: 0 });
+    expect(sendCommand.mock.calls).toEqual([['program.pause', {}]]);
   });
 
   it('zeigt Beobachtern die Vorschau, aber keine Bedienung', async () => {

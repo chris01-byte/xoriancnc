@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { de } from '../i18n/de';
 import { useCover } from '../state/press-guard';
@@ -22,6 +22,7 @@ interface StopPanelProps {
  */
 export function StopPanel({ children, footer, onStop, role, title }: StopPanelProps) {
   const surface = useCover<HTMLElement>();
+  const stop = useStopFocus();
   return (
     <section
       aria-describedby="stop-panel-text"
@@ -36,11 +37,32 @@ export function StopPanel({ children, footer, onStop, role, title }: StopPanelPr
         {children}
       </div>
       {onStop === null ? null : (
-        <StopButton className="stop-panel__stop" onStop={onStop}>
+        <StopButton className="stop-panel__stop" onStop={onStop} ref={stop}>
           {de.execute.stop}
         </StopButton>
       )}
       <div className="stop-panel__footer">{footer}</div>
     </section>
   );
+}
+
+/**
+ * Gibt „Stopp“ den Fokus, solange die Tafel zu sehen ist.
+ *
+ * SAFETY: The page below loses it. Whoever stops with the keyboard would press on without effect.
+ * Who is typing a text keeps none: The next space would stop the machine.
+ */
+function useStopFocus() {
+  const stop = useRef<HTMLButtonElement>(null);
+  const [before] = useState(() => document.activeElement);
+  useEffect(() => {
+    if (before?.matches('input, textarea, select') !== true) {
+      stop.current?.focus({ preventScroll: true });
+    }
+    return () => {
+      const own = before?.closest<HTMLElement>('.stop-button');
+      own?.focus({ preventScroll: true });
+    };
+  }, [before]);
+  return stop;
 }

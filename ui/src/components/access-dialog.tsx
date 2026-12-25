@@ -6,14 +6,22 @@ import { useCover } from '../state/press-guard';
 import { TouchButton } from './touch-button';
 
 interface AccessDialogProps {
+  /** Ein Stopp wartet darauf, dass jemand sich als „Bedienen“ anmeldet. */
+  isStopWaiting?: boolean;
   /** Womit dieses Gerät zuletzt angemeldet war, `null` beim ersten Mal. */
   lastRole: AccessRole | null;
   onAuthenticate: (role: AccessRole, pin: string) => Promise<AccessResponse>;
 }
 
 /** LAN-Anmeldung, die den PIN ausschließlich an den WebSocket-Handshake gibt. */
-export function AccessDialog({ lastRole, onAuthenticate }: AccessDialogProps) {
-  const [role, setRole] = useState<AccessRole>(lastRole ?? 'observer');
+export function AccessDialog({
+  isStopWaiting = false,
+  lastRole,
+  onAuthenticate,
+}: AccessDialogProps) {
+  const [chosen, setChosen] = useState<AccessRole>(lastRole ?? 'observer');
+  // SAFETY: Whoever goes on pressing „Stopp“ hits „Beobachten“ here, and an observer cannot stop.
+  const role = isStopWaiting ? 'operator' : chosen;
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -50,18 +58,28 @@ export function AccessDialog({ lastRole, onAuthenticate }: AccessDialogProps) {
           {de.connectionLost.hint}
         </p>
       )}
-      <p>{de.access.text}</p>
-      <fieldset>
-        <legend>{de.access.role}</legend>
-        <label>
-          <input checked={role === 'observer'} onChange={() => setRole('observer')} type="radio" />
-          {de.access.observer}
-        </label>
-        <label>
-          <input checked={role === 'operator'} onChange={() => setRole('operator')} type="radio" />
-          {de.access.operator}
-        </label>
-      </fieldset>
+      <p>{isStopWaiting ? de.access.textForStop : de.access.text}</p>
+      {isStopWaiting ? null : (
+        <fieldset>
+          <legend>{de.access.role}</legend>
+          <label>
+            <input
+              checked={role === 'observer'}
+              onChange={() => setChosen('observer')}
+              type="radio"
+            />
+            {de.access.observer}
+          </label>
+          <label>
+            <input
+              checked={role === 'operator'}
+              onChange={() => setChosen('operator')}
+              type="radio"
+            />
+            {de.access.operator}
+          </label>
+        </fieldset>
+      )}
       <label>
         <span>{de.access.pin}</span>
         <input

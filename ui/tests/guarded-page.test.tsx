@@ -74,6 +74,8 @@ describe('SAFETY: Gesperrte Seite', () => {
     open(baseStatus);
     fireEvent.click(screen.getByRole('button', { name: view }));
     expect(hittable().length).toBeGreaterThan(stopping.length + 5);
+    // Der Hinweis zum Schutz verblasst langsam. Er liegt über allem und fängt trotzdem nichts ab.
+    expect(canBeHit(screen.getByText(de.pressHint))).toBe(false);
 
     await guard();
     expect(hittable()).toEqual(stopping);

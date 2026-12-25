@@ -94,6 +94,9 @@ describe('Verbindung und Werte', () => {
     const enable = screen.getByRole('button', { name: de.setup.enable, hidden: true });
     expect(enable.closest('[inert]')).not.toBeNull();
     expect(enable).toBeDisabled();
+    // Auch für Vorlesehilfen liegt sie über allem anderen.
+    expect(lost()).toHaveAttribute('aria-modal', 'true');
+    expect(lost()).toHaveAccessibleDescription(/Not-Aus/);
     expect(within(lost()!).getAllByRole('button')).toHaveLength(1);
     expect(actions()).toEqual([]);
 
@@ -163,6 +166,95 @@ describe('Verbindung und Werte', () => {
       expect(home.closest('[inert]')).toBeNull();
     },
   );
+
+  describe('Mit der Tastatur', () => {
+    const lostStop = () => within(lost()!).getByRole('button', { name: de.execute.stop });
+    const pageStop = () => screen.getByRole('button', { name: de.setup.disable });
+    const enter = () => fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+
+    it('SAFETY: bleibt der Fokus auf „Stopp“, welche Tafel auch kommt und geht', async () => {
+      // Die Seite darunter verliert ihn. Die nächsten Drücke verpufften, und das Programm fuhr weiter.
+      open();
+      act(() => pageStop().focus());
+      await pass(2200);
+      expect(lostStop()).toHaveFocus();
+      receive(statusDelta(1, {}));
+      expect(pageStop()).toHaveFocus();
+
+      await pass(2200);
+      enter();
+      expect(actions()).toEqual(['program.stop']);
+      receive(statusDelta(2, {}));
+      const after = screen.getByRole('dialog', { name: de.afterStop.title });
+      expect(within(after).getByRole('button', { name: de.execute.stop })).toHaveFocus();
+      enter();
+      expect(actions()).toEqual(['program.stop', 'program.stop']);
+    });
+
+    it('stoppt aber kein Leerzeichen, das jemand gerade in einen Text tippt', async () => {
+      open();
+      fireEvent.click(screen.getByRole('button', { name: de.navigation.program }));
+      act(() => screen.getByRole('textbox', { name: de.program.mdiLabel }).focus());
+      await pass(2200);
+      expect(lostStop()).not.toHaveFocus();
+    });
+  });
+
+  it('SAFETY: zeigt nach „Stopp“ wieder „Keine Verbindung“, wenn sie noch einmal abreißt', async () => {
+    await stopOn['der Tafel']!();
+    expect(screen.getByRole('dialog', { name: de.afterStop.title })).toHaveTextContent('Not-Aus');
+    await pass(2200);
+    expect(lost()).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: de.afterStop.title })).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: der Hinweis behält sein „Stopp“, auch unter der Tafel und nach dem Druck', async () => {
+    // Sonst läge nach dem ersten Druck „Gelesen“ unter dem Finger, oder gar nichts.
+    open();
+    fireEvent.click(screen.getByRole('button', { name: de.setup.disable }));
+    await pass(1100);
+    const own = () =>
+      within(screen.getByText(de.stopNotice.useEstop).closest('section')!).getByRole('button', {
+        name: de.stopNotice.again['machine.disable'],
+      });
+    const button = own();
+    fireEvent.click(button);
+    await pass(1300);
+    expect(lost()).toBeInTheDocument();
+    expect(own()).toBe(button);
+    fireEvent.click(button);
+    expect(actions()).toEqual(['machine.disable', 'machine.disable', 'machine.disable']);
+  });
+
+  it('SAFETY: „Maschine ausschalten“ im Hinweis schaltet aus und hält nicht nur an', async () => {
+    open();
+    fireEvent.click(screen.getByRole('button', { name: de.setup.disable }));
+    const [command] = socket().sentDocuments() as { id: string }[];
+    receive(rejectedResponse(command?.id ?? '', 'control_failed'));
+    await pass(0);
+    const notice = screen.getByText(de.stopNotice.useEstop).closest('section')!;
+    const again = { name: de.stopNotice.again['machine.disable'] };
+    fireEvent.click(within(notice).getByRole('button', again));
+    expect(actions()).toEqual(['machine.disable', 'machine.disable']);
+  });
+
+  it('SAFETY: holt einen Stopp auch nach, wenn jemand die Seite neu lädt', async () => {
+    open();
+    act(() => socket().disconnect());
+    fireEvent.click(screen.getByRole('button', { name: de.setup.disable }));
+    await pass(0);
+    cleanup();
+    sockets = [];
+    render(<App />);
+    connect();
+    expect(socket().sentDocuments()).toMatchObject([{ action: 'machine.disable', resent: true }]);
+  });
+
+  it('SAFETY: lässt sich auch mit dem Touchpad nicht vergrößern, rollen aber schon', () => {
+    open();
+    expect(fireEvent.wheel(document.body, { ctrlKey: true })).toBe(false);
+    expect(fireEvent.wheel(document.body)).toBe(true);
+  });
 
   it('SAFETY: derselbe Werkzeugwechsel ist nach einer Lücke wieder neu zu lesen', async () => {
     const waiting: StatusFields = { ...baseStatus, activity: 'tool_change' };
@@ -269,7 +361,7 @@ describe('Verbindung und Werte', () => {
 
     const login = screen.getByRole('dialog', { name: de.access.title });
     expect(login).toHaveTextContent(de.connectionLost.hint);
-    expect(within(login).getByLabelText(de.access.operator)).toBeChecked();
+    expect(login).toHaveTextContent(de.access.textForStop);
     expect(screen.getByText(de.stopNotice.retryingAfterLogin)).toBeInTheDocument();
     expect(actions()).toEqual([]);
 
@@ -431,10 +523,20 @@ describe('Verbindung und Werte', () => {
     expect(lost()).not.toBeInTheDocument();
   });
 
-  it('SAFETY: gibt Beobachtern auch auf der Tafel keinen Stopp', async () => {
-    open({ ...baseStatus, access: { role: 'observer', lan_enabled: true } });
-    await pass(2200);
+  it('SAFETY: gibt Beobachtern auf der Tafel und im Hinweis keinen Stopp', async () => {
+    open({ ...baseStatus, access: { role: 'operator', lan_enabled: true } });
+    act(() => socket().disconnect());
+    fireEvent.click(screen.getByRole('button', { name: de.setup.disable }));
+    await pass(300);
+    connect({ ...baseStatus, access: { role: 'observer', lan_enabled: true } });
+    const [command] = socket().sentDocuments() as { id: string }[];
+    receive(rejectedResponse(command?.id ?? '', 'forbidden'));
+    await pass(0);
+    const notice = screen.getByText(de.stopNotice.useEstop).closest('section')!;
+    expect(within(notice).getAllByRole('button')).toHaveLength(1);
+    expect(within(notice).getByRole('button', { name: de.stopNotice.dismiss })).toBeEnabled();
 
+    await pass(2200);
     expect(lost()).toBeInTheDocument();
     expect(within(lost()!).queryByRole('button')).not.toBeInTheDocument();
   });

@@ -282,6 +282,7 @@ describe('Alter der Verbindung', () => {
     const getRandomValues = crypto.getRandomValues.bind(crypto);
     vi.stubGlobal('crypto', { getRandomValues });
     const ids = Array.from({ length: 3 }, () => {
+      sessionStorage.clear(); // Jedes Gerät hat seinen eigenen.
       const factory = createFakeSocketFactory();
       const device = new MachineWebSocketClient({
         store: new MachineStore(),

@@ -5,6 +5,7 @@ import { axes } from '../api/protocol';
 import { commandReasonText, de, interpolate } from '../i18n/de';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import type { Message } from '../state/machine-store';
+import { useSettled } from '../state/press-guard';
 import { Dialog } from './dialog';
 import { StopButton } from './stop-button';
 import { TouchButton } from './touch-button';
@@ -54,6 +55,7 @@ export function ProbeDialog({
     [kind, knownEventIds, messages, started],
   );
   const running = started && result === null;
+  const isSettled = useSettled(confirming ? 'start' : (result?.resultId ?? null));
   const profileParameters = status?.io?.probe_parameters ?? null;
 
   const requestStart = () => {
@@ -136,7 +138,7 @@ export function ProbeDialog({
       {feedback !== null ? <p className="view-status">{feedback}</p> : null}
 
       {result?.outcome === 'measured' ? (
-        <TouchButton onClick={() => void apply()} tone="primary">
+        <TouchButton disabled={!isSettled} onClick={() => void apply()} tone="primary">
           {kind === 'tool_length' ? de.probe.applyTool : de.probe.applyWcs}
         </TouchButton>
       ) : null}
@@ -153,7 +155,7 @@ export function ProbeDialog({
           <p>{de.probe.startText}</p>
           <div className="confirm-dialog__actions">
             <TouchButton onClick={() => setConfirming(false)}>{de.setup.cancel}</TouchButton>
-            <TouchButton onClick={() => void start()} tone="danger">
+            <TouchButton disabled={!isSettled} onClick={() => void start()} tone="danger">
               {de.probe.startConfirm}
             </TouchButton>
           </div>

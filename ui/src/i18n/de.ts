@@ -167,6 +167,7 @@ export const de = {
   access: {
     title: 'LAN-Anmeldung',
     text: 'Rolle wählen und PIN eingeben. Die Freigabe ersetzt keine sichere Netztrennung.',
+    textForStop: 'PIN eingeben. Angemeldet wird als „Bedienen“, damit der Stopp ankommt.',
     role: 'Rolle',
     observer: 'Beobachten',
     operator: 'Bedienen',
@@ -207,7 +208,7 @@ export const de = {
     keyJogOff: 'Mit Tasten fahren: aus',
     keyJogOn: 'Mit Tasten fahren: ein',
     keyJogHint:
-      'Eingeschaltet fahren die Pfeiltasten X und Y, die Bildtasten Z, mit Umschalt einen Schritt. Es schaltet sich ab, sobald etwas anderes bedient wird, und nach einer Minute ohne Taste.',
+      'Eingeschaltet fahren die Pfeiltasten X und Y, die Bildtasten Z, mit Umschalt einen Schritt. Es schaltet sich ab, sobald etwas anderes berührt wird oder dieser Knopf nicht mehr zu sehen ist, und nach einer Minute ohne Taste.',
     probing: 'Antasten',
     probeHint: 'Geführte Messung mit den Werten des aktiven Profils.',
     probeMissing: 'Kein Tastereingang im aktiven Profil konfiguriert.',

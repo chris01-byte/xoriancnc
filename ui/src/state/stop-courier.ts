@@ -23,6 +23,9 @@ export const settlingMs = 5000;
 /** Danach könnte er eine Arbeit abbrechen, die inzwischen jemand anders begonnen hat. */
 export const retryMs = 60_000;
 
+/** So heißt ein offener Stopp im Speicher dieses Tabs. */
+export const storageKey = 'xorian.open-stop';
+
 interface OpenStop {
   action: StopAction;
   id: string;
@@ -58,13 +61,15 @@ export class StopCourier {
   /** Was gerade zu lesen ist. */
   private notice: StopNotice | null = null;
 
-  public constructor(private readonly options: CourierOptions) {}
+  public constructor(private readonly options: CourierOptions) {
+    this.restore();
+  }
 
   /** Verlange einen Stopp. Zurück kommt die Antwort auf den ersten Versuch. */
   public request(action: StopAction): Promise<CommandResponse> {
     const requestedAt = this.options.now();
     const isOpen = this.open !== null && this.isRecent(this.open);
-    this.open = {
+    const stop: OpenStop = {
       // Ausschalten hält auch an. Ein Stopp danach nimmt es nicht zurück.
       action: isOpen && this.open?.action === 'machine.disable' ? this.open.action : action,
       id: this.options.createId(),
@@ -72,7 +77,8 @@ export class StopCourier {
       sentAt: requestedAt.steady,
       isReceived: false,
     };
-    return this.send(this.open, false);
+    this.keep(stop);
+    return this.send(stop, false);
   }
 
   /** Der Service hat ihn und führt ihn aus. Die Antwort kommt, wenn die Achsen stehen. */
@@ -103,8 +109,43 @@ export class StopCourier {
 
   /** Der Bediener hat es gelesen. */
   public dismiss(): void {
-    this.open = null;
+    this.keep(null);
     this.show(null);
+  }
+
+  /**
+   * Merke den offenen Stopp über ein Neuladen der Seite hinweg.
+   *
+   * SAFETY: „Keine Verbindung“ is just when somebody reloads the page. It had promised to deliver
+   * the stop later, and forgot it without a word.
+   */
+  private keep(stop: OpenStop | null): void {
+    this.open = stop;
+    try {
+      if (stop === null) {
+        sessionStorage.removeItem(storageKey);
+      } else {
+        const { action, id, requestedAt } = stop;
+        sessionStorage.setItem(storageKey, JSON.stringify({ action, id, at: requestedAt.wall }));
+      }
+    } catch {
+      // Manche Browser erlauben keinen Speicher. Dann gilt er nur bis zum Neuladen.
+    }
+  }
+
+  private restore(): void {
+    const now = this.options.now();
+    let kept: { action: StopAction; id: string; at: number } | null = null;
+    try {
+      kept = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as typeof kept;
+    } catch {
+      // Dann gibt es nichts nachzuholen.
+    }
+    if (kept === null) return;
+    const { action, at, id } = kept;
+    const requestedAt = { steady: now.steady - (now.wall - at), wall: at };
+    const stop = { action, id, requestedAt, sentAt: now.steady, isReceived: false };
+    this.keep(this.isRecent(stop) ? stop : null);
   }
 
   private send(stop: OpenStop, resent: boolean): Promise<CommandResponse> {
@@ -112,7 +153,7 @@ export class StopCourier {
     answer.then(
       (response) => {
         if (this.open !== stop) return;
-        this.open = null;
+        this.keep(null);
         this.show(
           response.status === 'accepted'
             ? null
