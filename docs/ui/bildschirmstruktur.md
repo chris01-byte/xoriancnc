@@ -75,10 +75,12 @@ einer Maschine: Konfiguration (Assistent) vor allem anderen.
 - Was anhält, wirkt beim Drücken, nicht beim Loslassen, und ist nie gesperrt: `StopButton` statt
   `TouchButton`. „Pause" ist nur gesperrt, wenn es nichts anzuhalten gibt.
 - Jeder Dialog steckt in `Dialog`, jede Tafel in `StopPanel`. Verschwinden sie, nimmt die Seite nur
-  an, was anhält, bis dort 0,7 s lang niemand gedrückt hat. Sonst träfe der nächste Druck, was
-  darunter lag. Wer etwas Eigenes über die Seite legt, ruft `useCover` selbst auf.
+  an, was anhält, bis dort 0,7 s lang niemand gedrückt hat, und 2 s lang, wenn sie von selbst
+  verschwanden. Sonst träfe der nächste Druck, was darunter lag. Wer etwas Eigenes über die Seite
+  legt, ruft `useCover` selbst auf.
 - Ein Knopf, der etwas bestätigt oder eine Bewegung freigibt, wartet mit `useSettled`, bis sein
-  Inhalt ebenso lange zu lesen war. Vorgewählt ist er nie.
+  Inhalt ebenso lange zu lesen war, auch hier 2 s, wenn er von selbst erschien (`surpriseMs`).
+  Vorgewählt ist er nie.
 - Keine Ansicht ist breiter als der Bildschirm. Sonst vergrößert ein Telefon die ganze Seite, und
   „Stopp" liegt zum Teil daneben.
 - „Stopp" in einem Dialog, auf einer Tafel oder im Hinweis ruft `stopOnLayer` aus `app.tsx` auf.

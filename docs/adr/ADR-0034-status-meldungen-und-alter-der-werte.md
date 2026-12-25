@@ -149,6 +149,11 @@ sagt es ihm. Verschwindet mehreres nacheinander, zählen alle Stellen, bis es ru
 Knöpfe, die etwas bestätigen, gelten erst, wenn ihr Inhalt ebenso lange zu lesen war. Ein Dialog
 hält fest, was ihn trifft, auch solange seine Knöpfe noch nicht gehen.
 
+SAFETY: 0,7 s genügen dem, der selbst etwas geschlossen hat. Verschwindet etwas von selbst, sind es
+2 s, denn eine Hand kann noch dorthin unterwegs sein. Im Versuch blitzte die Tafel nur 0,3 s auf,
+der Finger zu ihrem „Stopp" kam eine Sekunde später und startete einen Jog. Ebenso lange wartet
+die Bestätigung eines Werkzeugwechsels, denn auch dieser Dialog kommt von selbst.
+
 SAFETY: Wer langsamer drückt, etwa einmal je Sekunde, käme damit noch durch. Nach „Stopp" auf
 einer Tafel, in einem Dialog oder im Hinweis erscheint deshalb eine Tafel mit einem eigenen
 „Stopp". Sie zeigt, was die Maschine tut, und bleibt, bis jemand „Zurück zur Bedienung" drückt.
