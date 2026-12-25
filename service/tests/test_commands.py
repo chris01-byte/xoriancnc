@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -47,6 +48,8 @@ def profile(repository_root: Path) -> MachineProfile:
         ({"axis": "z"}, ("z",), "Z"),
         ({"axis": "all", "on_switch": ["x"]}, ("x", "y"), "Y"),
         ({"axis": "all", "on_switch": ["x", "y"]}, ("x", "y"), None),
+        # Wer nicht fährt, zählt nicht.
+        ({"axis": "x", "on_switch": ["z"]}, (), None),
     ],
 )
 def test_an_axis_leaves_a_tripped_home_switch_only_when_confirmed(
@@ -61,12 +64,63 @@ def test_an_axis_leaves_a_tripped_home_switch_only_when_confirmed(
 
     if refused_for is None:
         assert response["status"] == "accepted"
-        # Der Maschinenprozess braucht die Bestätigung nicht mehr.
-        assert control.requests == [("axis.home", {"axis": params["axis"]})]
+        # Der Maschinenprozess hält jede andere Achse an, deren Schalter erst später auslöst.
+        assert control.requests == [("axis.home", params)]
     else:
         assert (response["status"], response["reason"]) == ("rejected", "confirmation_required")
         assert f"Achse {refused_for} ist schon ausgelöst" in str(response["message"])
         assert control.requests == []
+
+
+def test_an_axis_whose_switch_denies_what_somebody_sees_stays_where_she_is(
+    profile: MachineProfile,
+) -> None:
+    """# SAFETY: X steht auf dem Schalter, sein Kabel ist ab. Sie führe weiter in den Anschlag."""
+    control = FakeMachineControl("idle")
+    control.limits["x"]["home"] = True
+    params = {"axis": "all", "on_switch": ["x", "y"]}
+
+    response = asyncio.run(execute(command_service(control, profile), "axis.home", params))
+
+    assert (response["status"], response["reason"]) == ("rejected", "confirmation_required")
+    assert "Achse Y soll auf ihrem Referenzschalter stehen, er ist aber nicht" in str(
+        response["message"]
+    )
+    assert control.requests == []
+
+
+@pytest.mark.parametrize(("target", "refused_for"), [("all", "Y"), ("y", "Y"), ("x", None)])
+def test_an_axis_without_a_home_switch_never_searches_for_it(
+    repository_root: Path, target: str, refused_for: str | None
+) -> None:
+    """# SAFETY: „Kein Schalter“ sah aus wie „nicht ausgelöst“. X fuhr 174 mm zu weit."""
+    profile = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
+    limits = profile.axes["y"].limits
+    assert limits is not None
+    del limits["home"]
+    control = FakeMachineControl("idle")
+
+    response = asyncio.run(
+        execute(command_service(control, profile), "axis.home", {"axis": target})
+    )
+
+    if refused_for is None:
+        assert response["status"] == "accepted"
+    else:
+        assert (response["status"], response["reason"]) == ("rejected", "not_available")
+        assert f"Achse {refused_for} hat laut Profil keinen" in str(response["message"])
+        assert control.requests == []
+
+
+def test_homing_counts_from_the_press_and_not_from_the_check(profile: MachineProfile) -> None:
+    """# SAFETY: Hing das Kommando im Service, begann die Referenzfahrt Sekunden nach dem Druck."""
+    control = FakeMachineControl("idle")
+    service = command_service(control, profile)
+    pressed_at = time.monotonic() - 0.3
+
+    asyncio.run(execute(service, "axis.home", {"axis": "z"}, arrived_at=pressed_at))
+
+    assert control.sent_at == [pressed_at]
 
 
 def test_nothing_homes_while_the_switches_cannot_be_read(profile: MachineProfile) -> None:

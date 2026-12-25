@@ -46,6 +46,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         linuxcnc,
         pins,
         pins,
+        pins,
         ProcessWatch(options.ini),
         MessageChannel(connection),
         options.ini,

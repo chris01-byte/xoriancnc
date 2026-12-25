@@ -16,7 +16,7 @@ _LOGGER = logging.getLogger("xoriand.messages")
 
 _SIDES = {"positive": "plus", "max": "plus", "negative": "minus", "min": "minus"}
 _MOVES = {"Linear": "Die Gerade", "Circular": "Der Kreisbogen", "Probe": "Die Antastfahrt"}
-# Darin fährt eine Achse vom ausgelösten Referenzschalter weg (home_state_t in homing.h).
+# Darin fährt eine Achse vom ausgelösten Referenzschalter weg (home_state_t in homing.c).
 _LEAVING_THE_SWITCH = {"5", "10", "14"}
 
 # Der Wortlaut in der Schreibweise von printf, genau wie im Quelltext. Ein Test am echten LinuxCNC
@@ -92,6 +92,10 @@ KNOWN_MESSAGES: dict[str, str] = {
     "Home switch active before start of latch move j=%d": (
         "Referenzfahrt der Achse {0:axis} abgebrochen: Der Referenzschalter war zu früh ausgelöst."
     ),
+    "Home switch inactive before start of backoff move j=%d": (
+        "Referenzfahrt der Achse {0:axis} abgebrochen: Der Referenzschalter war schon wieder frei. "
+        "Sie sucht ihn zu schnell, oder er ist zu kurz."
+    ),
     # Taster
     "G38.2 move finished without making contact.": (
         "Antasten beendet, der Taster hat nichts berührt."
@@ -107,6 +111,7 @@ KNOWN_MESSAGES: dict[str, str] = {
     "Probe tripped during a coordinate jog.": "Der Taster hat beim Joggen ausgelöst.",
     # G-Code
     "Bad character '%c' used": "Unzulässiges Zeichen „{0}“.",
+    "Bad character '\\%03o' used": "Umlaute und Sonderzeichen gehen nur in Kommentaren.",
     "Unknown g code used": "Diesen G-Befehl gibt es nicht.",
     "Unknown m code used: M%d": "Den Befehl M{0} gibt es nicht.",
     "Cannot do g1 with zero feed rate": "Zu G1 fehlt der Vorschub F.",
@@ -138,6 +143,7 @@ _PLACEHOLDERS = {
     "ld": r"(-?\d+)",
     "c": "(.)",
     "s": "(.+?)",
+    "03o": r"(\d{3})",
     ".5f": r"(-?\d+\.\d+)",
 }
 
@@ -165,7 +171,7 @@ class _Part(str):
 
 
 def _pattern(wording: str) -> re.Pattern[str]:
-    pieces = re.split(r"%(\.5f|ld|[dcs])", wording)
+    pieces = re.split(r"%(\.5f|ld|03o|[dcs])", wording)
     return re.compile(
         "".join(
             _PLACEHOLDERS[piece] if index % 2 else re.escape(piece)

@@ -198,6 +198,19 @@ class Tools:
         self._level = active
 
 
+class Switches:
+    """Die Referenzschalter, wie LinuxCNC sie im HAL zeigt."""
+
+    def __init__(self, machine: LinuxCncDouble) -> None:
+        self._machine = machine
+
+    def home_switch_tripped(self, joint: int) -> bool:
+        return self._machine.axes[joint].home_switch
+
+    def leaves_home_switch(self, joint: int) -> bool:
+        return self._machine.axes[joint].leaving_since is not None
+
+
 class Bench:
     """Prüfstand. ``ready``, ``enabled`` und ``homed`` führen Schritt für Schritt hin."""
 
@@ -215,6 +228,7 @@ class Bench:
             self.machine,  # type: ignore[arg-type]
             self.chain,
             Tools(self.machine),
+            Switches(self.machine),
             self.watch,
             self.channel,
             INI,

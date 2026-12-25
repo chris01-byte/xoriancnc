@@ -41,9 +41,11 @@ from core.machine.control import (
 from core.machine.offsets import Offsets
 from core.machine.run_directory import create_run_directory
 from core.modbus import (
+    NOT_MEASURED,
     ModbusRegisterSource,
     PymodbusRtuSource,
     SimulatedDrive,
+    SpindleTelemetry,
     SpindleTelemetryPoller,
 )
 from core.operation_log import FaultLog, record
@@ -70,7 +72,7 @@ _PLACEHOLDER: Mapping[str, object] = {
     "active_wcs": "g54",
     "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
     "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
-    "spindle": {"direction": "stopped", "rpm_set": 0.0},
+    "spindle": {"direction": "stopped", "rpm_set": 0.0, "switched_at": None},
     "program": {"state": "none", "name": None, "path": None, "line": None, "single_block": False},
     "active_gcodes": [],
     "active_mcodes": [],
@@ -79,6 +81,7 @@ _PLACEHOLDER: Mapping[str, object] = {
 # Dasselbe für die Felder, die der Service nicht weitergibt.
 _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     **_PLACEHOLDER,
+    "home_switches": {axis: False for axis in AXES},
     "commanded_position": _NOWHERE,
     "origin": {"position": _NOWHERE, "rotation_deg": 0.0, "g92_active": False},
     "tool_offset": _NOWHERE,
@@ -367,27 +370,18 @@ class SimulatorRuntime:
             failure = self.control_failure or ControlFailure(
                 "Die Steuerung wurde beendet.", during="operation"
             )
-        poller = self._telemetry_poller
         return {
             "service": "connected",
             "linuxcnc": "connected" if connected else activity,
             "linuxcnc_failure": failure.as_document() if failure is not None else None,
             "hostmot2": hostmot2,
-            "modbus": poller.snapshot().link if poller is not None else "not_configured",
+            "modbus": self._telemetry().link,
         }
 
-    def _telemetry(self) -> dict[str, object]:
+    def _telemetry(self) -> SpindleTelemetry:
         """Liefere reine Messwerte; Modbus kann keinen Maschinenzustand verändern."""
         poller = self._telemetry_poller
-        if poller is not None:
-            return poller.snapshot().as_status_fields()
-        return {
-            "rpm_actual": None,
-            "current_a": None,
-            "temp_c": None,
-            "drive_fault": {"code": None, "text": None},
-            "stale": True,
-        }
+        return NOT_MEASURED if poller is None else poller.snapshot()
 
     def _wanted_rpm(self) -> float:
         """Nenne die Drehzahl, die LinuxCNC gerade verlangt. Ohne Steuerung steht die Spindel."""
@@ -408,11 +402,21 @@ class SimulatorRuntime:
             return _empty_io(**_probe_configuration(self._profile.probe))
         if self._profile.controller_type == "sim":
             spindle = cast(Mapping[str, object], machine["spindle"])
-            return _empty_io(
+            io = _empty_io(
                 **_probe_configuration(self._profile.probe),
                 estop_feedback=machine["machine_state"] != "estop",
                 spindle_enable=spindle["direction"] != "stopped",
             )
+        else:
+            io = self._card_io()
+        # SAFETY: The home switches as LinuxCNC sees them, not as somebody else reads the card. By
+        # them it decides which way an axis sets off.
+        tripped = cast(Mapping[str, bool], machine["home_switches"])
+        limits = cast(Mapping[str, Mapping[str, bool]], io["limits"])
+        return io | {"limits": {axis: {**limits[axis], "home": tripped[axis]} for axis in AXES}}
+
+    def _card_io(self) -> dict[str, object]:
+        """Liefere, was zuletzt an der Karte zu lesen war, höchstens 0,1 s alt."""
         if time.monotonic() >= self._mesa_io_until:
             pause = 0.1
             try:
@@ -435,7 +439,8 @@ class SimulatorRuntime:
         limits = cast(dict[str, dict[str, bool]], values["limits"])
         for axis_name, axis in self._profile.axes.items():
             for name, signal_value in (axis.limits or {}).items():
-                limits[axis_name][name] = self._read_hal_bit(input_pin(prefix, signal_value))
+                if name != "home":  # Den liest der Maschinenprozess.
+                    limits[axis_name][name] = self._read_hal_bit(input_pin(prefix, signal_value))
         estop = self._profile.estop_feedback
         if estop is not None:
             values["estop_feedback"] = self._read_hal_bit(input_pin(prefix, estop))
@@ -524,7 +529,7 @@ class SimulatorRuntime:
         machine = _INTERNAL_PLACEHOLDER if status is None else _machine(status)
         offsets = Offsets.from_document(cast(Mapping[str, object], machine["offsets"]))
         origin = cast(Mapping[str, object], machine["origin"])
-        aborted = cast(Mapping[str, int] | None, machine["aborted_change"])
+        aborted = cast(Mapping[str, object] | None, machine["aborted_change"])
         return MachineBasis(
             state=self._state_of(status),
             revision=cast(int, machine["revision"]),
@@ -548,7 +553,7 @@ class SimulatorRuntime:
             ),
             overrides=cast(Mapping[str, float], machine["overrides"]),
             tools={tool.number: tool for tool in tools.tools},
-            aborted_change=AbortedChange(**aborted) if aborted is not None else None,
+            aborted_change=AbortedChange.from_document(aborted) if aborted is not None else None,
             ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",
         )
 

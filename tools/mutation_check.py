@@ -451,14 +451,44 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Drehzahl von vorhin gilt als Stillstand der Spindel",
         STATUS_FIELDS,
-        'rpm = None if measured["stale"] else measured["rpm_actual"]',
-        'rpm = measured["rpm_actual"]',
+        "if measured.stale or rpm is None",
+        "if rpm is None",
+    ),
+    Mutation(
+        "Was der Umrichter vor dem Einschalten gemessen hat, gilt noch als Stillstand",
+        STATUS_FIELDS,
+        "return None if is_outdated else True",
+        "return True",
+    ),
+    Mutation(
+        "Eine lange Abfrage gilt als gemessen, wenn sie endet",
+        MODBUS,
+        "measured_at=began_at",
+        "measured_at=self._clock()",
+    ),
+    Mutation(
+        "Niemand erfährt, wann die Spindel ein- oder ausging",
+        OPERATIONS,
+        "        if shall_turn != self._spindle_should_turn:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Jeder Takt zählt als Einschalten der Spindel",
+        OPERATIONS,
+        "        if shall_turn != self._spindle_should_turn:\n",
+        "        if shall_turn:\n",
+    ),
+    Mutation(
+        "Eine Spindel, die mit S0 eingeschaltet ist, gilt als drehend",
+        READINGS,
+        'spindle["enabled"] and spindle["speed"] * spindle["override"]',
+        'spindle["enabled"]',
     ),
     Mutation(
         "Eine Spindel im Linkslauf gilt als stehend",
         STATUS_FIELDS,
-        "abs(cast(float, rpm)) <",
-        "cast(float, rpm) <",
+        "if abs(rpm) >= SPINDLE_AT_REST_RPM",
+        "if rpm >= SPINDLE_AT_REST_RPM",
     ),
     Mutation(
         "Nach einem abgebrochenen Wechsel steht im Status kein Zweifel am Werkzeug",
@@ -469,8 +499,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach jedem gelungenen Wechsel blitzt ein Zweifel am Werkzeug auf",
         STATUS_FIELDS,
-        "None if aborted is None or is_running else",
-        "None if aborted is None else",
+        "() if aborted is None or is_running else",
+        "() if aborted is None else",
     ),
     Mutation(
         "Auf einem deutschen Rechner spricht LinuxCNC Deutsch",
@@ -511,14 +541,98 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Achse verlässt einen ausgelösten Referenzschalter ohne Rückfrage",
         COMMANDS,
-        'if switches[axis]["home"] and axis not in confirmed:',
+        "if is_tripped and axis not in confirmed:",
         "if False:",
     ),
     Mutation(
         "Die Bestätigung für eine Achse gilt für alle",
         COMMANDS,
-        'if switches[axis]["home"] and axis not in confirmed:',
-        'if switches[axis]["home"] and not confirmed:',
+        "if is_tripped and axis not in confirmed:",
+        "if is_tripped and not confirmed:",
+    ),
+    Mutation(
+        "Ein Schalter, der trotz Achse nicht auslöst, fällt niemandem auf",
+        COMMANDS,
+        "if axis in confirmed and not is_tripped:",
+        "if False:",
+    ),
+    Mutation(
+        "Eine Achse ohne Referenzschalter sucht ihn bis zum Anschlag",
+        COMMANDS,
+        'if lacks_switch(self._profile, axis, "home"):',
+        "if False:",
+    ),
+    Mutation(
+        "Der Maschinenprozess erfährt nicht, welche Achsen auf ihrem Schalter stehen",
+        COMMANDS,
+        'self._send("axis.home", params, sent_at)',
+        'self._send("axis.home", {"axis": params["axis"]}, sent_at)',
+    ),
+    Mutation(
+        "Löst ein Referenzschalter erst unterwegs aus, fährt seine Achse trotzdem los",
+        OPERATIONS,
+        "            elif axis not in on_switch:\n",
+        "            elif False:\n",
+    ),
+    Mutation(
+        "Eine bestätigte Achse fährt von einem klemmenden Schalter weg, so weit sie will",
+        OPERATIONS,
+        "_LEAVES_THE_SWITCH_WITHIN_MM = 25.0",
+        "_LEAVES_THE_SWITCH_WITHIN_MM = 2500.0",
+    ),
+    Mutation(
+        "LinuxCNC nimmt aus dem Netz Kommandos von jedem an",
+        CONFIGURATION,
+        "{key} {options}",
+        "{key} TCP=5005 xdr {options}",
+    ),
+    Mutation(
+        "Der Referenzschalter der Karte hängt am Eingang für den Endschalter",
+        CONFIGURATION,
+        '"home": "home-sw-in"',
+        '"home": "neg-lim-sw-in"',
+    ),
+    Mutation(
+        "Eine Referenzfahrt, die im Service hing, beginnt trotzdem",
+        COMMANDS,
+        'self._send("axis.home", params, sent_at)',
+        'self._send("axis.home", params)',
+    ),
+    Mutation(
+        "Die Anzeige sagt nicht, dass die Karte die Spindel freigibt",
+        SIMULATOR,
+        'gpio_pin(prefix, analog.enable_gpio, "out")',
+        'gpio_pin(prefix, analog.enable_gpio, "in")',
+    ),
+    Mutation(
+        "Der Status verschweigt die ausgelösten Referenzschalter",
+        SIMULATOR,
+        '"home": tripped[axis]',
+        '"home": False',
+    ),
+    Mutation(
+        "Ein Öffner an der Karte gilt verkehrt herum",
+        SIMULATOR,
+        "self._read_hal_bit(input_pin(prefix, signal_value))",
+        'self._read_hal_bit(gpio_pin(prefix, signal_value.gpio, "in"))',
+    ),
+    Mutation(
+        "Alle Endschalter der Karte stehen unter X",
+        SIMULATOR,
+        "                    limits[axis_name][name] = ",
+        '                    limits["x"][name] = ',
+    ),
+    Mutation(
+        "Beide Endschalter einer Achse stehen unter minus",
+        SIMULATOR,
+        "                    limits[axis_name][name] = ",
+        '                    limits[axis_name]["min"] = ',
+    ),
+    Mutation(
+        "Die Schalter der Karte sind bis zu eine Minute alt",
+        SIMULATOR,
+        "            pause = 0.1\n",
+        "            pause = 60.0\n",
     ),
     Mutation(
         "Der Referenzschalter einer Achse, die nicht fährt, sperrt die Referenzfahrt",
@@ -2102,8 +2216,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Prüfung erfährt nichts von einem abgebrochenen Werkzeugwechsel",
         TOOL_CHANGE,
-        "            self.aborted = AbortedChange(wanted, in_spindle)\n",
+        "            self.aborted = AbortedChange((*others, wanted), in_spindle)\n",
         "            pass\n",
+    ),
+    Mutation(
+        "Von zwei abgebrochenen Wechseln zählt nur der letzte",
+        TOOL_CHANGE,
+        "AbortedChange((*others, wanted), in_spindle)",
+        "AbortedChange((wanted,), in_spindle)",
+    ),
+    Mutation(
+        "Wer in MDI das alte Werkzeug nennt, wird trotzdem weiter gefragt",
+        OPERATIONS,
+        "        if _NAMES_THE_TOOL.search(_code_of(line)):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Jede MDI-Zeile räumt den Zweifel am Werkzeug aus",
+        OPERATIONS,
+        "        if _NAMES_THE_TOOL.search(_code_of(line)):\n",
+        "        if True:\n",
     ),
     Mutation(
         "Ein abgebrochener Werkzeugwechsel gilt erst als solcher, wenn er gemeldet ist",
@@ -2168,8 +2300,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Von einem abgebrochenen Wechsel erfährt die Startprüfung nichts",
         SIMULATOR,
-        "            aborted_change=AbortedChange(**aborted) if aborted is not None else None,\n",
-        "            aborted_change=None,\n",
+        "AbortedChange.from_document(aborted) if aborted is not None else None,\n",
+        "None,\n",
     ),
     Mutation(
         "Eine schräge Fahrt durch die fertige Kontur fällt nicht auf",
@@ -3040,10 +3172,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Abbruch zeigt der Bildschirm Versätze, die nicht gelten",
         OPERATIONS,
-        "readings.machine_document(self._driver.linuxcnc, self._driver.stat, offsets)",
-        "readings.machine_document(\n"
-        "                self._driver.linuxcnc, self._driver.stat, Offsets.of(self._driver.stat)\n"
-        "            )",
+        "                offsets,\n                spindle_switched_at",
+        "                Offsets.of(self._driver.stat),\n                spindle_switched_at",
+    ),
+    Mutation(
+        "Ein spätes „Fortsetzen“ läuft über das nächste M0 hinweg",
+        STATUS_STREAM,
+        '    "program.resume": "Die Verbindung war zu langsam',
+        '    "program.pause": "Die Verbindung war zu langsam',
     ),
     Mutation(
         "Nach jedem Not-Aus steht da, dass das Aufräumen scheiterte",

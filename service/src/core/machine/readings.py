@@ -84,6 +84,12 @@ def _is_still_at(linuxcnc: ModuleType, stat: Any, step_from: tuple[int, int]) ->
     return bool(stat.current_line == line)
 
 
+def spindle_shall_turn(stat: Any) -> bool:
+    """Melde, ob LinuxCNC gerade eine Drehzahl verlangt. ``M3 S0`` ist noch keine."""
+    spindle = stat.spindle[0]
+    return bool(spindle["enabled"] and spindle["speed"] * spindle["override"])
+
+
 def spindle_or_coolant_on(stat: Any) -> bool:
     """Melde, ob Spindel oder Kühlmittel eingeschaltet sind."""
     return bool(stat.spindle[0]["enabled"] or stat.flood or stat.mist)
@@ -103,7 +109,9 @@ def path_speed(stat: Any) -> float:
     return float(stat.current_vel)
 
 
-def machine_document(linuxcnc: ModuleType, stat: Any, offsets: Offsets) -> dict[str, object]:
+def machine_document(
+    linuxcnc: ModuleType, stat: Any, offsets: Offsets, *, spindle_switched_at: float | None
+) -> dict[str, object]:
     """Übersetze den Status in die Namen und Einheiten von ``status.schema.json``.
 
     ``offsets`` gelten für die nächste Bewegung. Nach einem Abbruch nennt LinuxCNC erst noch andere.
@@ -139,6 +147,7 @@ def machine_document(linuxcnc: ModuleType, stat: Any, offsets: Offsets) -> dict[
         "spindle": {
             "direction": _spindle_direction(spindle),
             "rpm_set": abs(float(spindle["speed"])),
+            "switched_at": spindle_switched_at,
         },
         # Ganz vorn steht kein Code, sondern die Zeilennummer.
         "active_gcodes": [g_code_name(code) for code in stat.gcodes[1:] if code != -1],

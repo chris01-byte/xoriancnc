@@ -8,7 +8,7 @@ hält dann die Maschine an. Das gilt für jeden Vorgang, auch für neue.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, cast
@@ -56,6 +56,9 @@ _HOLD_LEVEL_SECONDS = 0.02
 
 # So lange darf zwischen zwei Achsgruppen der Referenzfahrt alles stillstehen.
 _HOMING_PAUSE_SECONDS = 0.5
+# SAFETY: So weit darf eine Achse von ihrem Referenzschalter wegfahren, bis er frei ist. LinuxCNC
+# führe weiter, bis zum doppelten Verfahrweg.
+_LEAVES_THE_SWITCH_WITHIN_MM = 25.0
 _TOLERANCE_MM = 0.001
 # So weit darf eine Achse neben dem geprüften Bereich liegen, etwa durch Rundung im Bogen.
 _RANGE_MARGIN_MM = 0.1
@@ -102,6 +105,14 @@ class ReleaseChain(Protocol):
     def estop_chain_closed(self) -> bool: ...
 
 
+class HomeSwitches(Protocol):
+    """Die Referenzschalter, wie LinuxCNC sie sieht, siehe ``core.machine.pins``."""
+
+    def home_switch_tripped(self, joint: int) -> bool: ...
+
+    def leaves_home_switch(self, joint: int) -> bool: ...
+
+
 @dataclass
 class _Program:
     """Das geladene Programm und was aus ihm geworden ist."""
@@ -137,10 +148,12 @@ class Operations:
         driver: Driver,
         chain: ReleaseChain,
         tools: ToolChanger,
+        switches: HomeSwitches,
         send: Callable[[Mapping[str, object]], None],
     ) -> None:
         self._driver = driver
         self._chain = chain
+        self._switches = switches
         self._send = send
         self._jogs = HeldJogs(driver, self._report_deadman)
         self._tool_change = ToolChange(tools, driver.clock)
@@ -163,6 +176,8 @@ class Operations:
         """Diese Versätze gelten, bis der nächste Abgleich gelungen ist."""
         self._typed_modes: str | None = None
         """Modale G-Codes des Bedieners, die ein Abbruch verstellt haben kann."""
+        self._spindle_should_turn = False
+        self._spindle_switched_at: float | None = None
         self._tidy_after = float("-inf")
         self._ending = False
         self._shut_down_complete = False
@@ -189,6 +204,10 @@ class Operations:
 
     def observe(self) -> None:
         """Nimm den frisch gelesenen Status auf. Kommt in jedem Takt zuerst."""
+        shall_turn = readings.spindle_shall_turn(self._driver.stat)
+        if shall_turn != self._spindle_should_turn:
+            self._spindle_should_turn = shall_turn
+            self._spindle_switched_at = self._driver.clock()
         confirmed = self._tool_change.observe(readings.tool_in_spindle(self._driver.stat))
         for text in self._driver.observe(tool_change=self._tool_change.waiting):
             if self._notes.admit():
@@ -225,14 +244,14 @@ class Operations:
         SAFETY: Whoever has already put in T2 and then stops has T2 in the spindle, but LinuxCNC
         goes on with the length of T1. It never asks for T1 again.
         """
-        wanted, in_spindle = aborted.wanted, aborted.in_spindle
+        wanted, in_spindle = aborted.wanted[-1], aborted.in_spindle
         change = f"Der Wechsel auf T{wanted}" if wanted else "Das Leeren der Spindel"
         goes_on = f"T{in_spindle}" if in_spindle else "einer leeren Spindel"
         self._event(
             "tool_change_aborted",
             "warning",
-            f"{change} wurde abgebrochen. LinuxCNC rechnet weiter mit {goes_on}. Steckt etwas "
-            f"anderes, in MDI nennen, zum Beispiel M61 Q{wanted}.",
+            f"{change} wurde abgebrochen. LinuxCNC rechnet weiter mit {goes_on}. Bitte nachsehen "
+            f"und in MDI nennen, was wirklich steckt, etwa M61 Q{in_spindle} oder M61 Q{wanted}.",
         )
 
     def _watch_range(self) -> None:
@@ -343,9 +362,17 @@ class Operations:
         program, run, offsets = self._program, self._run, self._offsets
         aborted = self._tool_change.aborted
         return {
-            **readings.machine_document(self._driver.linuxcnc, self._driver.stat, offsets),
+            **readings.machine_document(
+                self._driver.linuxcnc,
+                self._driver.stat,
+                offsets,
+                spindle_switched_at=self._spindle_switched_at,
+            ),
             "offsets": offsets.as_document(),
             "homed": self._homed(),
+            "home_switches": {
+                axis: self._switches.home_switch_tripped(joint) for joint, axis in enumerate(AXES)
+            },
             "revision": self._revision,
             "program": {
                 "state": program.state if program is not None else "none",
@@ -444,7 +471,7 @@ class Operations:
             case "program.stop":
                 return self._stop(outcome=params.get("outcome", "aborted"))
             case "axis.home":
-                return self._home(params["axis"])
+                return self._home(params["axis"], params.get("on_switch", ()))
             case "jog.increment":
                 return self._step(**params)
             case "mdi.execute":
@@ -588,7 +615,7 @@ class Operations:
         yield from self._driver.wait_at_most(lambda: self._driver.now.power == "estop", 0.5)
         raise OperationError(_ESTOP_ACTIVE, "estop_active")
 
-    def _home(self, target: str) -> Steps:
+    def _home(self, target: str, on_switch: Collection[AxisName]) -> Steps:
         driver = self._driver
         joints = range(len(AXES)) if target == "all" else (AXES.index(cast(AxisName, target)),)
         if driver.now.teleop:
@@ -603,8 +630,10 @@ class Operations:
         )
         self._accept_early()
         paused_since: float | None = None
+        left_at: dict[AxisName, float] = {}
         while driver.now.homing or not all(driver.now.homed[joint] for joint in joints):
             driver.raise_on_error()
+            self._watch_home_switches(on_switch, left_at)
             if driver.now.homing:
                 paused_since = None
             elif paused_since is None:
@@ -612,6 +641,33 @@ class Operations:
             elif driver.clock() - paused_since > _HOMING_PAUSE_SECONDS:
                 raise OperationError("Die Referenzfahrt wurde nicht vollständig beendet.")
             yield
+
+    def _watch_home_switches(
+        self, on_switch: Collection[AxisName], left_at: dict[AxisName, float]
+    ) -> None:
+        """Beende die Referenzfahrt, sobald eine Achse anders losfährt, als jemand bestätigt hat.
+
+        SAFETY: A switch may trip only after the command, while another axis is still on her way: a
+        loose wire, or a chip. Her axis would then drive off the other way round, and nobody was
+        asked. LinuxCNC still waits for 0.1 s before that. And if a switch never opens, it goes on
+        for twice the travel and heeds no limit.
+        """
+        position = readings.commanded_position(self._driver.stat)
+        for joint, (axis, place) in enumerate(zip(AXES, position, strict=True)):
+            if not self._switches.leaves_home_switch(joint):
+                left_at.pop(axis, None)
+            elif axis not in on_switch:
+                raise OperationError(
+                    f"Der Referenzschalter der Achse {axis.upper()} hat ausgelöst, bevor sie an "
+                    "der Reihe war. Die Referenzfahrt ist abgebrochen. Bitte nachsehen, ob sie "
+                    "wirklich darauf steht."
+                )
+            elif abs(place - left_at.setdefault(axis, place)) > _LEAVES_THE_SWITCH_WITHIN_MM:
+                raise OperationError(
+                    f"Achse {axis.upper()} ist {_LEAVES_THE_SWITCH_WITHIN_MM:g} mm von ihrem "
+                    "Referenzschalter weggefahren, und er ist noch immer ausgelöst. Die "
+                    "Referenzfahrt ist abgebrochen. Klemmt er, oder ist er falsch angeschlossen?"
+                )
 
     # ---- Bewegungen --------------------------------------------------------------------------
 
@@ -633,6 +689,9 @@ class Operations:
         yield from self._issue(line)
         self._accept_early()
         yield from self._driver.until_settled()
+        if _NAMES_THE_TOOL.search(_code_of(line)):
+            # Auch wenn es dasselbe ist wie vorher: Jetzt hat jemand nachgesehen.
+            self._tool_change.settle()
 
     def _select_wcs(self, wcs: str) -> Steps:
         yield from self._issue(wcs.upper())
@@ -986,13 +1045,21 @@ _OUTCOMES: Mapping[str, tuple[str, str]] = {
 }
 
 
+# M99 wiederholt ein Programm. Ohne Programm dreht sich LinuxCNC damit endlos im Kreis.
+_REPEATS = re.compile(r"M0*99(\.0*)?(?![.\d])", re.IGNORECASE)
+_NAMES_THE_TOOL = re.compile(r"M0*61(\.0*)?(?![.\d])", re.IGNORECASE)
+
+
+def _code_of(line: str) -> str:
+    """Lass von einer Zeile nur den Code übrig, ohne Kommentare und Leerzeichen."""
+    return re.sub(r"\([^)]*\)|;.*|\s", "", line)
+
+
 def _why_unusable(line: str) -> str | None:
     """Sage, warum eine MDI-Zeile gar nicht erst an LinuxCNC gehen darf."""
     if len(line.encode("utf-8")) > _LONGEST_LINE:
         return f"Die Zeile ist zu lang. Es passen {_LONGEST_LINE} Zeichen, Umlaute zählen doppelt."
-    # M99 wiederholt ein Programm. Ohne Programm dreht sich LinuxCNC damit endlos im Kreis.
-    code = re.sub(r"\([^)]*\)|;.*|\s", "", line)
-    if re.search(r"M0*99(\.0*)?(?![.\d])", code, re.IGNORECASE):
+    if _REPEATS.search(_code_of(line)):
         return "M99 gibt es nur im Programm."
     unsafe = first_unsafe_line(line)
     return f"Diese Zeile ist gesperrt. {unsafe[1]}" if unsafe is not None else None

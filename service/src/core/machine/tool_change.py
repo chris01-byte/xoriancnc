@@ -93,9 +93,12 @@ class ToolChange:
 
     def _end_request(self, wanted: int, in_spindle: int, *, confirmed: bool) -> None:
         if wanted != in_spindle:
+            # Bricht jemand mehrere Wechsel nacheinander ab, kann jedes dieser Werkzeuge stecken.
+            before = () if self.aborted is None else self.aborted.wanted
+            others = tuple(tool for tool in before if tool != wanted)
             # SAFETY: From this very tick on, even if LinuxCNC has probably taken the tool and only
             # does not say so yet. Otherwise somebody could start before anybody is asked.
-            self.aborted = AbortedChange(wanted, in_spindle)
+            self.aborted = AbortedChange((*others, wanted), in_spindle)
             self._report_at = self._clock() + (_KNOWN_AFTER_SECONDS if confirmed else 0.0)
         elif confirmed:
             self.settle()  # Leer war die Spindel für LinuxCNC schon vorher. Jetzt ist sie es auch.

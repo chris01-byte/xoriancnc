@@ -77,7 +77,7 @@ _CLOCK_TOLERANCE_SECONDS = 0.1
 # axis begins to brake at the latest 0.7 s after the release, whatever the line does.
 _HELD_JOG = frozenset({"jog.start", "jog.renew"})
 # SAFETY: Whoever confirms a tool change and sees nothing happen puts the hand back in. A late
-# confirmation would meet it there.
+# confirmation would meet it there. Whoever presses „Fortsetzen“ again goes on past the next M0.
 _ONLY_FRESH_SECONDS = 0.5
 _ONLY_FRESH = {
     **dict.fromkeys(
@@ -86,6 +86,8 @@ _ONLY_FRESH = {
     ),
     "tool_change.confirm": "Die Verbindung war zu langsam ({late}). Der Wechsel ist nicht "
     "bestätigt, bitte noch einmal halten.",
+    "program.resume": "Die Verbindung war zu langsam ({late}). Das Programm geht nicht weiter, "
+    "bitte noch einmal halten.",
 }
 # So alt sind Werte auch bei guter Leitung: Der Status kommt alle 0,1 s.
 _USUAL_AGE_SECONDS = 0.2

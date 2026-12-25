@@ -33,6 +33,8 @@ READING_SECONDS = 0.03
 ESTOP_NOTICED_SECONDS = 0.06
 MESSAGES_WITHOUT_READER = 25
 LONGEST_LINE = 254
+LEAVES_AFTER_SECONDS = 0.1
+LEAVING_MM_PER_SECOND = 10.0
 
 
 class LinuxCncError(Exception):
@@ -120,6 +122,10 @@ class Joint:
     homed: bool = False
     homing: bool = False
     travel: Travel | None = None
+    home_switch: bool = False
+    """Der Referenzschalter ist ausgelöst."""
+    leaving_since: float | None = None
+    """Seitdem will es in der Referenzfahrt zuerst vom Schalter weg."""
 
     def brake(self, *, share: float = 1.0) -> None:
         """Beginne mit diesem Anteil der Beschleunigung zu bremsen, wenn es das nicht schon tut."""
@@ -389,6 +395,10 @@ class LinuxCncDouble:
                 axis.brake()
         for index, axis in enumerate(self.axes):
             until = self._homing_until.get(index)
+            if until is not None and now >= until - self.homing_seconds and axis.home_switch:
+                self._leave_the_switch(index, axis, now, elapsed)
+                continue
+            axis.leaving_since = None
             if until is not None and now >= until:
                 del self._homing_until[index]
                 axis.homing, axis.homed, axis.travel, axis.position = False, True, None, 0.0
@@ -404,6 +414,14 @@ class LinuxCncDouble:
             self._mdi_moving, self._interp = False, self.INTERP_IDLE
         if self.task_state == self.STATE_ON:
             self._run_blocks(now)
+
+    def _leave_the_switch(self, index: int, axis: Joint, now: float, elapsed: float) -> None:
+        """Steht ein Gelenk auf seinem Schalter, wartet LinuxCNC 0,1 s und fährt dann weg."""
+        if axis.leaving_since is None:
+            axis.leaving_since = now
+        elif now - axis.leaving_since > LEAVES_AFTER_SECONDS:
+            axis.position += LEAVING_MM_PER_SECOND * elapsed
+        self._homing_until[index] = now + self.homing_seconds
 
     @staticmethod
     def _travel(axis: Joint, elapsed: float) -> None:
@@ -522,7 +540,7 @@ class LinuxCncDouble:
             self.read_ahead(self.interpreter)
         for index, axis in enumerate(self.axes):
             if axis.homing:
-                axis.homing = False
+                axis.homing, axis.leaving_since = False, None
                 self._homing_until.pop(index, None)
                 axis.travel = None
             else:
@@ -681,7 +699,7 @@ class CommandDouble:
                 return
             machine.axes[0].travel = Travel(target, 25.0)
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
-        elif not re.match(r"[GM]\d", line):
+        elif not re.match(r"[GM] ?\d", line, re.IGNORECASE):
             machine.report("Bad character used")
 
     def _select_system(self, system: int) -> None:

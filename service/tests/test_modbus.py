@@ -245,10 +245,10 @@ def test_the_polling_survives_every_error(
     broken = True
     record_success = poller._record_success
 
-    def fail_at_first(measured: dict[str, float]) -> None:
+    def fail_at_first(measured: dict[str, float], began_at: float) -> None:
         if broken:
             raise ArithmeticError("Probe")
-        record_success(measured)
+        record_success(measured, began_at)
 
     monkeypatch.setattr(poller, "_record_success", fail_at_first)
     poller.start()
@@ -425,6 +425,36 @@ def test_values_get_old_when_a_poll_never_returns(repository_root: Path) -> None
         poller.stop()
 
 
+def test_a_spindle_that_stood_before_she_was_switched_on_does_not_stand_now(
+    repository_root: Path,
+) -> None:
+    """# SAFETY: Der Umrichter antwortete genau beim Anlaufen nicht mehr. Nach dem „Stopp“ hieß es
+    2,4 s lang „Spindel steht“, bei 13 000 U/min."""
+    profile = _modbus_profile(repository_root)
+    source = simulated_source(profile)
+    source.set_measurement(profile.registers["rpm_actual"], 0.0)
+    clock = _Clock()
+    poller = SpindleTelemetryPoller(profile, source, clock)
+    read = source.read_holding_registers
+
+    def slow(address: int, count: int, slave_id: int) -> list[int]:
+        clock.now += 0.5  # So lange dauert die Abfrage. Gemessen wird irgendwann darin.
+        return read(address, count, slave_id)
+
+    source.read_holding_registers = slow  # type: ignore[method-assign]
+    began_at = clock.now
+    poller.poll_once()
+
+    assert _spindle_field(poller)["at_rest"] is True
+    assert _spindle_field(poller, began_at - 0.1)["at_rest"] is True
+    assert _spindle_field(poller, began_at + 0.1)["at_rest"] is None
+    assert "switched_at" not in _spindle_field(poller)
+
+    source.set_measurement(profile.registers["rpm_actual"], 300.0)
+    poller.poll_once()
+    assert _spindle_field(poller, clock.now + 1.0)["at_rest"] is False
+
+
 def test_extended_fake_status_validates_against_the_contract(repository_root: Path) -> None:
     profile = load_profile(repository_root / "profiles/sim.toml")
 
@@ -513,9 +543,11 @@ def _with_register(profile: ModbusProfile, quantity: str, data_type: str) -> Mod
     return replace(profile, registers={**profile.registers, quantity: register})
 
 
-def _spindle_field(poller: SpindleTelemetryPoller) -> dict[str, object]:
-    wanted = {"direction": "stopped", "rpm_set": 0.0}
-    return spindle_field(wanted, poller.snapshot().as_status_fields())
+def _spindle_field(
+    poller: SpindleTelemetryPoller, switched_at: float | None = None
+) -> dict[str, object]:
+    wanted = {"direction": "stopped", "rpm_set": 0.0, "switched_at": switched_at}
+    return spindle_field(wanted, poller.snapshot())
 
 
 def _modbus_profile(repository_root: Path) -> ModbusProfile:

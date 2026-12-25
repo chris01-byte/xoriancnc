@@ -78,9 +78,9 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Solllage                 | `commanded_position` | Wohin LinuxCNC die Achsen zuletzt geschickt hat. Die gemessene Lage weicht davon ab. |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
-| Spindel steht            | `at_rest`, `spindle_at_rest` | Der Umrichter misst unter 5 U/min. Dass sie ausgeschaltet ist, genügt nicht (ADR-0027). |
+| Spindel steht            | `at_rest`, `spindle_at_rest` | Der Umrichter misst unter 5 U/min, und zwar nach dem letzten Ein- oder Ausschalten. Dass sie ausgeschaltet ist, genügt nicht (ADR-0027). |
 | Auslauf                  | `at_rest: false`    | Die Spindel ist ausgeschaltet und dreht noch. |
-| Zweifelhaftes Werkzeug   | `doubtful_number`   | Steckt nach einem abgebrochenen Wechsel vielleicht schon, obwohl LinuxCNC noch mit dem vorigen rechnet. |
+| Zweifelhaftes Werkzeug   | `doubtful_numbers`  | Steckt nach einem abgebrochenen Wechsel vielleicht schon, obwohl LinuxCNC noch mit dem vorigen rechnet. |
 | Referenzschalter         | `home` / `on_switch` | Schalter, an dem eine Achse ihre Maschinenposition findet. `on_switch` nennt Achsen, die nach Augenschein darauf stehen. |
 | Steuerung                | `control`           | LinuxCNC samt Maschinenprozess. Sie startet, ist bereit oder ausgefallen, unabhängig vom Service. |
 | Stopp                    | `stop`              | Hält jede Bewegung an: Programm, MDI, Joggen, Referenzfahrt. Es gibt genau einen Knopf dafür (ADR-0035). Kein Not-Aus. |

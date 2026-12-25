@@ -208,7 +208,32 @@ def test_a_restart_does_not_hide_another_coordinate_system(
         assert codes(check) == ["wcs_changed"]
 
 
-def test_only_the_room_for_messages_differs_from_linuxcnc(
+def test_nobody_on_the_network_gives_commands_to_linuxcnc(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Seine eigene Datei öffnet Port 5005 auf allen Adressen, ohne PIN. Im Versuch fuhr
+    ein Fremder damit die Achsen und schaltete die Spindel ein (B-111)."""
+    before = _open_ports()
+    with Rig(repository_root, tmp_path) as rig:
+        rig.make_ready()
+        assert _open_ports() - before == set()
+
+
+def _open_ports() -> set[tuple[str, int]]:
+    """Nenne jeden Port, an dem hier jemand auf Verbindungen oder Pakete wartet."""
+    ports = set()
+    for protocol, waiting in (("tcp", "0A"), ("tcp6", "0A"), ("udp", "07"), ("udp6", "07")):
+        table = Path("/proc/net", protocol)
+        if not table.exists():
+            continue  # Ohne IPv6 gibt es zwei davon nicht.
+        for line in table.read_text(encoding="ascii").splitlines()[1:]:
+            _, address, _, state, *_ = line.split()
+            if state == waiting:
+                ports.add((protocol, int(address.rpartition(":")[2], 16)))
+    return ports
+
+
+def test_only_the_network_and_the_room_for_messages_differ_from_linuxcnc(
     repository_root: Path, tmp_path: Path
 ) -> None:
     """Ändert eine neue Version ihre Puffer, muss unsere Fassung mitziehen."""
@@ -217,8 +242,9 @@ def test_only_the_room_for_messages_differs_from_linuxcnc(
         ours = rig.ini.with_name(BUFFER_FILE_NAME).read_text(encoding="utf-8")
 
     def lines(text: str) -> list[list[str]]:
-        """Ohne Größe und Schlüssel des Puffers für Meldungen."""
-        words = [line.split() for line in text.splitlines() if line[:2] in {"B ", "P "}]
+        """Ohne Größe und Schlüssel des Puffers für Meldungen und ohne das Netz."""
+        plain = text.replace("TCP=5005", "").replace("xdr", "")
+        words = [line.split() for line in plain.splitlines() if line[:2] in {"B ", "P "}]
         for line in words:
             if line[:2] == ["B", "emcError"]:
                 line[4] = line[9] = "…"

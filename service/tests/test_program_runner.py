@@ -549,7 +549,7 @@ def doubtful(shop: Shop) -> Shop:
     shop.previews.summary = replace(shop.previews.summary, tools=(UsedTool(5, 1),), first_tool=5)
     shop.load()
     assert _codes(shop.check()) == []
-    shop.control.aborted_change = AbortedChange(7, 5)
+    shop.control.aborted_change = AbortedChange((7,), 5)
     return shop
 
 

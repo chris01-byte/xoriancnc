@@ -355,11 +355,12 @@ def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> I
         if aborted.in_spindle
         else "Ist die Spindel wirklich noch leer?"
     )
-    other = f"schon T{aborted.wanted}" if aborted.wanted else "nichts mehr"
+    others = " oder ".join(f"schon T{tool}" if tool else "nichts mehr" for tool in aborted.wanted)
+    lines = " oder ".join(f"M61 Q{tool}" for tool in aborted.wanted)
     yield Finding(
         "tool_change_aborted",
         f"Der letzte Werkzeugwechsel wurde abgebrochen. {believed} LinuxCNC fragt nicht danach. "
-        f"Steckt {other}, in MDI M61 Q{aborted.wanted} eingeben und neu prüfen.",
+        f"Steckt {others}, in MDI {lines} eingeben und neu prüfen.",
     )
 
 

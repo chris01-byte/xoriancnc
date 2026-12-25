@@ -774,6 +774,59 @@ def test_a_fault_during_homing_stops_at_once() -> None:
     ]
 
 
+def test_an_axis_whose_switch_trips_while_another_one_homes_never_sets_off() -> None:
+    """# SAFETY: Z fuhr, der Schalter von X löste aus, und X lief danach 800 mm andersherum."""
+    bench = Bench().ready().enabled()
+    assert bench.request("axis.home", axis="all")["status"] == "accepted"
+
+    bench.machine.axes[1].home_switch = True
+    bench.run_for(1.5)
+
+    assert bench.machine.axes[1].position == 0.0
+    assert bench.commands[-1] == "abort" and bench.activity == "idle"
+    assert bench.events("sequence_failed") == [
+        "Der Referenzschalter der Achse Y hat ausgelöst, bevor sie an der Reihe war. Die "
+        "Referenzfahrt ist abgebrochen. Bitte nachsehen, ob sie wirklich darauf steht."
+    ]
+
+
+def test_an_axis_leaves_her_switch_when_somebody_has_looked() -> None:
+    bench = Bench().ready().enabled()
+    y = bench.machine.axes[1]
+    y.home_switch = True
+
+    assert bench.request("axis.home", axis="all", on_switch=["y"])["status"] == "accepted"
+    bench.run_for(1.5)
+    assert 0.0 < y.position < 25.0 and bench.activity == "homing"
+    y.home_switch = False
+    bench.run_until("idle")
+
+    assert bench.machine.homed[:3] == (1, 1, 1)
+    assert bench.events("sequence_failed") == []
+
+
+def test_a_switch_that_never_opens_ends_the_homing_after_a_short_way() -> None:
+    """# SAFETY: LinuxCNC führe bis zum doppelten Verfahrweg weiter und achtet auf keine Grenze."""
+    bench = Bench().ready().enabled()
+    x = bench.machine.axes[0]
+    x.position, x.home_switch = 100.0, True
+
+    bench.request("axis.home", axis="x", on_switch=["x"])
+    bench.run_for(10.0)
+
+    assert 125.0 < x.position < 127.0
+    [message] = bench.events("sequence_failed")
+    assert "Achse X ist 25 mm von ihrem Referenzschalter weggefahren" in str(message)
+    assert bench.activity == "idle"
+
+
+def test_the_status_names_every_tripped_home_switch() -> None:
+    bench = Bench().ready()
+    bench.machine.axes[2].home_switch = True
+    bench.run_for(0.1)
+    assert bench.status["machine"]["home_switches"] == {"x": False, "y": False, "z": True}  # type: ignore[index]
+
+
 @pytest.mark.parametrize(
     ("line", "reason"),
     [("Q", "LinuxCNC meldet: "), ("G0 X9000", "MDI-Zeile: Die Gerade führte über die Grenze")],
@@ -1726,7 +1779,7 @@ def _doubtful(in_spindle: int = 5) -> Bench:
     bench.machine.tool_in_spindle = in_spindle
     bench.run_until("tool_change")
     bench.request("program.stop")
-    assert _doubts(bench) == [{"wanted": 6, "in_spindle": in_spindle}]
+    assert _doubts(bench) == [{"wanted": [6], "in_spindle": in_spindle}]
     return bench
 
 
@@ -1739,9 +1792,10 @@ def test_after_an_aborted_change_nobody_knows_which_tool_is_in(
     bench = _doubtful(in_spindle)
     bench.run_for(1.0)
 
-    assert _doubts(bench) == [{"wanted": 6, "in_spindle": in_spindle}]
+    assert _doubts(bench) == [{"wanted": [6], "in_spindle": in_spindle}]
     (message,) = bench.events("tool_change_aborted")
     assert "T6 wurde abgebrochen" in str(message) and goes_on in str(message)
+    assert f"etwa M61 Q{in_spindle} oder M61 Q6." in str(message)
 
 
 @pytest.mark.parametrize("in_spindle", [0, 5])
@@ -1755,7 +1809,7 @@ def test_an_estop_right_after_the_confirmation_aborts_as_well(in_spindle: int) -
     bench.chain.estop_chain_closed = False
     bench.run_for(1.0)
 
-    assert _doubts(bench) == [{"wanted": 6, "in_spindle": in_spindle}]
+    assert _doubts(bench) == [{"wanted": [6], "in_spindle": in_spindle}]
     assert len(bench.events("tool_change_aborted")) == 1
 
 
@@ -1767,7 +1821,7 @@ def test_a_typed_change_can_be_aborted_as_well() -> None:
     bench.request("program.stop")
     bench.run_for(1.0)
 
-    assert _doubts(bench) == [{"wanted": 5, "in_spindle": 0}]
+    assert _doubts(bench) == [{"wanted": [5], "in_spindle": 0}]
     assert len(bench.events("tool_change_aborted")) == 1
 
 
@@ -1803,6 +1857,34 @@ def test_naming_the_tool_ends_the_doubt() -> None:
     assert _doubts(bench)[-1] is None
 
 
+@pytest.mark.parametrize("line", ["M61 Q5", "m 061 q5 (T5 steckt)", "M61. Q5"])
+def test_naming_the_old_tool_ends_the_doubt_as_well(line: str) -> None:
+    """An der Nummer in LinuxCNC ändert sich nichts. Nachgesehen hat trotzdem jemand."""
+    bench = _doubtful()
+    bench.request("mdi.execute", line="G0 X1 (M61 Q5)")
+    bench.run_until("idle")
+    assert _doubts(bench)[-1] == {"wanted": [6], "in_spindle": 5}
+
+    assert bench.request("mdi.execute", line=line)["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert _doubts(bench)[-1] is None
+
+
+def test_after_two_aborted_changes_either_tool_may_be_in() -> None:
+    """T6 steckte schon, dann brach auch der Wechsel auf T7 ab. Von T6 war keine Rede mehr."""
+    bench = _doubtful()
+    for number, tool in enumerate((7, 6), start=2):
+        bench.request("mdi.execute", line=f"T{tool} M6")
+        bench.run_until("tool_change")
+        assert _tool_change(bench) == {"request": number, "tool": tool}
+        bench.request("program.stop")
+        bench.run_for(1.0)
+        # Das zuletzt verlangte steht hinten.
+        assert _doubts(bench)[-1] == {"wanted": [13 - tool, tool], "in_spindle": 5}
+    assert "auf T6" in str(bench.events("tool_change_aborted")[-1])
+
+
 @pytest.mark.parametrize(("ending", "doubt"), [("confirmed", False), ("stopped", True)])
 def test_only_an_emptied_spindle_is_surely_empty(ending: str, doubt: bool) -> None:
     """LinuxCNC hielt sie die ganze Zeit für leer. An seiner Nummer ändert sich dabei nichts."""
@@ -1825,11 +1907,11 @@ def test_the_doubt_ends_when_the_operator_has_looked() -> None:
     bench.loaded([Move(1, 20.0)])
     assert bench.request("program.start")["status"] == "accepted"
     bench.run_until("idle")
-    assert _doubts(bench)[-1] == {"wanted": 6, "in_spindle": 5}
+    assert _doubts(bench)[-1] == {"wanted": [6], "in_spindle": 5}
 
     bench.machine.ignored = {"mode 2"}
     assert bench.request("program.start", tool_confirmed=True)["status"] == "rejected"
-    assert _doubts(bench)[-1] == {"wanted": 6, "in_spindle": 5}
+    assert _doubts(bench)[-1] == {"wanted": [6], "in_spindle": 5}
 
     bench.machine.ignored = set()
     assert bench.request("program.start", tool_confirmed=True)["status"] == "accepted"
@@ -1859,6 +1941,26 @@ def test_a_tool_change_from_a_typed_line_can_be_confirmed() -> None:
     bench.run_until("idle")
 
     assert bench.events("sequence_failed") == []
+
+
+def test_the_status_names_the_moment_the_spindle_was_last_switched() -> None:
+    """Was der Umrichter davor gemessen hat, sagt nichts mehr."""
+    bench = Bench().ready()
+
+    def switched_at() -> object:
+        bench.run_for(0.1)
+        return bench.status["machine"]["spindle"]["switched_at"]  # type: ignore[index]
+
+    assert switched_at() is None
+    before = bench.clock.now
+    bench.machine.spindle_speed = 12000.0
+    on = switched_at()
+    assert isinstance(on, float) and before <= on <= bench.clock.now
+    bench.machine.spindle_speed = 9000.0
+    assert switched_at() == on
+    bench.machine.spindle_speed = 0.0
+    off = switched_at()
+    assert isinstance(off, float) and off > on
 
 
 def test_overrides_work_during_a_program_and_only_when_switched_on() -> None:

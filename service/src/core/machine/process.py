@@ -18,7 +18,7 @@ from types import ModuleType
 from typing import Protocol
 
 from core.machine.driver import Braking, ControlFailedError, Driver, seconds_text
-from core.machine.operations import Operations, ReleaseChain
+from core.machine.operations import HomeSwitches, Operations, ReleaseChain
 from core.machine.release_chain import BRAKE_AFTER_SECONDS, RELEASE_ENDS_AFTER_SECONDS
 from core.machine.tool_change import ToolChanger
 from core.state_machine import STOPPING_ACTIONS
@@ -92,6 +92,7 @@ class MachineProcess:
         linuxcnc: ModuleType,
         chain: ReleaseChain,
         tools: ToolChanger,
+        switches: HomeSwitches,
         watch: Watch,
         channel: Channel,
         ini: str,
@@ -111,7 +112,7 @@ class MachineProcess:
         self._sleep = sleep
         self._driver = Driver(linuxcnc, self._stat, self._command, accelerations, clock)
         self._outbox: deque[Mapping[str, object]] = deque()
-        self._operations = Operations(self._driver, chain, tools, self._outbox.append)
+        self._operations = Operations(self._driver, chain, tools, switches, self._outbox.append)
         self._inbox: deque[dict[str, object]] = deque()
         self._stop_requested = False
         self._shutting_down: Braking | None = None

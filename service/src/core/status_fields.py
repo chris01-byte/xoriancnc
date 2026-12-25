@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
+from core.modbus import SpindleTelemetry
 from core.operation_log import FaultLog
 
 SPINDLE_AT_REST_RPM = 5.0
@@ -23,24 +24,35 @@ def add_field(
         faults.report(f"Das Statusfeld {name} ließ sich nicht lesen", error)
 
 
-def spindle_field(
-    wanted: Mapping[str, object], measured: Mapping[str, object]
-) -> dict[str, object]:
-    """Füge zusammen, was LinuxCNC von der Spindel verlangt und was der Umrichter misst.
+def spindle_field(machine: Mapping[str, object], measured: SpindleTelemetry) -> dict[str, object]:
+    """Füge zusammen, was LinuxCNC von der Spindel verlangt und was der Umrichter misst."""
+    wanted = {name: value for name, value in machine.items() if name != "switched_at"}
+    at_rest = _is_at_rest(measured, cast(float | None, machine["switched_at"]))
+    return {**wanted, **measured.as_status_fields(), "at_rest": at_rest}
+
+
+def _is_at_rest(measured: SpindleTelemetry, switched_at: float | None) -> bool | None:
+    """Sage, ob die Spindel gemessen steht, ``None``, wenn es niemand weiß.
 
     SAFETY: That LinuxCNC has switched her off does not mean that she stands. From 24000 rpm she
     runs down for seconds, and a hand may be on its way to the tool.
     """
-    rpm = None if measured["stale"] else measured["rpm_actual"]
-    at_rest = None if rpm is None else abs(cast(float, rpm)) < SPINDLE_AT_REST_RPM
-    return {**wanted, **measured, "at_rest": at_rest}
+    rpm, measured_at = measured.rpm_actual, measured.measured_at
+    if measured.stale or rpm is None or measured_at is None:
+        return None
+    if abs(rpm) >= SPINDLE_AT_REST_RPM:
+        return False
+    # SAFETY: She stood then, but has been switched on since. Drives stop answering just when they
+    # start, and „Spindel steht“ stood there for 2.4 s at 13000 rpm.
+    is_outdated = switched_at is not None and measured_at < switched_at
+    return None if is_outdated else True
 
 
 def tool_field(machine: Mapping[str, object]) -> dict[str, object]:
-    """Nenne das Werkzeug, mit dem LinuxCNC rechnet, und welches vielleicht schon steckt."""
-    aborted = cast(Mapping[str, int] | None, machine["aborted_change"])
+    """Nenne das Werkzeug, mit dem LinuxCNC rechnet, und welche vielleicht schon stecken."""
+    aborted = cast(Mapping[str, Sequence[int]] | None, machine["aborted_change"])
     # Nach jedem gelungenen Wechsel steht dort einen Augenblick lang dasselbe wie nach einem
     # abgebrochenen. Ein laufendes Programm ist über den Zweifel hinaus (ADR-0027).
     is_running = cast(Mapping[str, object], machine["program"])["state"] == "active"
-    doubtful = None if aborted is None or is_running else aborted["wanted"]
-    return {**cast(Mapping[str, object], machine["tool"]), "doubtful_number": doubtful}
+    doubtful = () if aborted is None or is_running else aborted["wanted"]
+    return {**cast(Mapping[str, object], machine["tool"]), "doubtful_numbers": list(doubtful)}

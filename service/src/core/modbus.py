@@ -93,6 +93,8 @@ class SpindleTelemetry:
     fault_text: str | None
     stale: bool
     link: str
+    measured_at: float | None = None
+    """Wann die Abfrage begann, aus der diese Werte kommen, nach ``time.monotonic``."""
 
     def as_status_fields(self) -> dict[str, object]:
         """Rendere ausschließlich die Telemetrie-Felder des Statusvertrags."""
@@ -103,6 +105,18 @@ class SpindleTelemetry:
             "drive_fault": {"code": self.fault_code, "text": self.fault_text},
             "stale": self.stale,
         }
+
+
+NOT_MEASURED = SpindleTelemetry(
+    rpm_actual=None,
+    current_a=None,
+    temp_c=None,
+    fault_code=None,
+    fault_text=None,
+    stale=True,
+    link="not_configured",
+)
+"""Kein Umrichter, der etwas misst."""
 
 
 class SimulatedModbusSource:
@@ -270,6 +284,7 @@ class SpindleTelemetryPoller:
 
     def poll_once(self) -> None:
         """Führe einen einzelnen vollständigen Registerpoll aus; für Tests öffentlich."""
+        began_at = self._clock()
         try:
             measured = {
                 name: decode_register_value(
@@ -285,7 +300,7 @@ class SpindleTelemetryPoller:
         except Exception as error:
             self._record_failure(error)
             return
-        self._record_success(measured)
+        self._record_success(measured, began_at)
 
     def snapshot(self) -> SpindleTelemetry:
         """Liefere die letzten Werte und sage, ob sie veraltet sind."""
@@ -339,7 +354,7 @@ class SpindleTelemetryPoller:
                 )
             self._telemetry = replace(self._telemetry, stale=stale, link="error")
 
-    def _record_success(self, measured: Mapping[str, float]) -> None:
+    def _record_success(self, measured: Mapping[str, float], began_at: float) -> None:
         with self._lock:
             self._polled_at = self._clock()
             values = {name: self._plausible(name, value) for name, value in measured.items()}
@@ -360,6 +375,7 @@ class SpindleTelemetryPoller:
                 fault_text=fault_text,
                 stale=False,
                 link="sim" if self._profile.transport == "sim" else "connected",
+                measured_at=began_at,
             )
 
     def _plausible(self, name: str, value: float) -> float | None:

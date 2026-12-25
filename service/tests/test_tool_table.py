@@ -437,6 +437,10 @@ def test_tool_zero_asks_for_an_empty_spindle(profile: MachineProfile, tmp_path: 
         ({"rpm_actual": -300.0}, False),
         ({"rpm_actual": 0.0, "stale": True}, None),
         ({"rpm_actual": None}, None),
+        # Sie stand, als sie gemessen wurde. Seitdem hat LinuxCNC sie ein- oder ausgeschaltet.
+        ({"rpm_actual": 0.0, "switched_at": 0.5}, True),
+        ({"rpm_actual": 0.0, "switched_at": 1.5}, None),
+        ({"rpm_actual": 300.0, "switched_at": 1.5}, False),
         (None, None),
     ],
 )
@@ -452,6 +456,7 @@ def test_a_tool_change_says_whether_the_spindle_stands(
     if measured is None:
         control.unreadable_fields = {"spindle"}
     else:
+        control.spindle_switched_at = measured.pop("switched_at", None)  # type: ignore[assignment]
         control.measured.update(measured)
     service = command_service(control, profile, tools=ToolTableStore(tmp_path))
 
@@ -470,9 +475,14 @@ def test_an_unreadable_table_takes_only_its_own_fields_along(
     store.path.write_text("kein JSON", encoding="utf-8")
     complete = command_service(FakeMachineControl(), profile).snapshot()
 
-    status = command_service(FakeMachineControl(), profile, tools=store).snapshot()
+    service = command_service(FakeMachineControl(), profile, tools=store)
+    status = service.snapshot()
 
     assert set(complete) - set(status) == {"tool_table_checksum"}
+    # An den Parametern liegt es nicht. Das stand da.
+    response = asyncio.run(execute(service, "tool.table.get"))
+    assert (response["status"], response["reason"]) == ("rejected", "internal_error")
+    assert "Werkzeugtabelle" in str(response["message"])
 
 
 async def _confirm(

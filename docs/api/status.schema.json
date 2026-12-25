@@ -88,13 +88,14 @@
               "type": "number",
               "description": "Wirksame Werkzeuglängenkorrektur aus LinuxCNC in mm; 0 ohne aktive Korrektur."
             },
-            "doubtful_number": {
-              "type": ["integer", "null"],
-              "minimum": 0,
-              "description": "Nach einem abgebrochenen Werkzeugwechsel steckt vielleicht schon dieses Werkzeug statt number, 0 für keines. null, wenn nichts dagegen spricht, dass number stimmt."
+            "doubtful_numbers": {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 0 },
+              "uniqueItems": true,
+              "description": "Nach abgebrochenen Werkzeugwechseln steckt vielleicht schon eines dieser Werkzeuge statt number, 0 für keines. Leer, wenn nichts dagegen spricht, dass number stimmt."
             }
           },
-          "required": ["number", "length_offset_active", "length_offset_mm", "doubtful_number"],
+          "required": ["number", "length_offset_active", "length_offset_mm", "doubtful_numbers"],
           "additionalProperties": false
         },
         "overrides": { "$ref": "common.schema.json#/$defs/overrides" },
@@ -107,7 +108,7 @@
             },
             "at_rest": {
               "type": ["boolean", "null"],
-              "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Nur Anzeige, kein Sicherheitskanal."
+              "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Ein Stillstand, den der Umrichter vor dem letzten Ein- oder Ausschalten gemessen hat, zählt nicht. Nur Anzeige, kein Sicherheitskanal."
             },
             "rpm_set": { "type": "number", "minimum": 0 },
             "rpm_actual": {
@@ -205,7 +206,7 @@
         },
         "io": {
           "type": "object",
-          "description": "Kuratiertes, reines Beobachtungsbild. false bedeutet nicht aktiv; fehlende physische Eingänge werden über warnings kenntlich gemacht.",
+          "description": "Kuratiertes Beobachtungsbild. false bedeutet nicht aktiv; fehlende physische Eingänge werden über warnings kenntlich gemacht. Nur eine Referenzfahrt richtet sich danach, und zwar nach limits.*.home.",
           "properties": {
             "limits": { "$ref": "#/$defs/limit_states" },
             "probe": { "type": "boolean", "description": "Live-Zustand des konfigurierten Tastersignals; reine Beobachtung." },
@@ -230,7 +231,7 @@
         },
         "link": {
           "type": "object",
-          "description": "Verbindungszustand für Diagnosezwecke, niemals eine Freigabe für Bewegung. Solange linuxcnc nicht connected ist, sind alle Maschinenwerte dieses Status Platzhalter: Die UI zeigt sie nicht an.",
+          "description": "Verbindungszustand für Diagnosezwecke, niemals eine Freigabe für Bewegung. Solange linuxcnc nicht connected ist, sind alle Maschinenwerte dieses Status Platzhalter: Die UI zeigt sie nicht an. Was der Umrichter misst, liest der Service selbst, also auch dann: spindle.at_rest, rpm_actual, current_a, temp_c, drive_fault und stale.",
           "properties": {
             "service": { "enum": ["connected", "disconnected"] },
             "linuxcnc": { "$ref": "common.schema.json#/$defs/control_state" },

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Protocol, cast
 
 from config.profile import MachineProfile
-from core.configuration import LIMIT_MARGIN_MM
+from core.configuration import LIMIT_MARGIN_MM, lacks_switch
 from core.errors import CommandRejectedError
 from core.events import new_event, timestamp
 from core.linuxcnc_messages import in_german
@@ -290,17 +290,32 @@ class MachineCommandService:
             raise CommandRejectedError("internal_error", text)
         switches = cast(Mapping[AxisName, Mapping[str, bool]], io["limits"])
         for axis in moving:
-            if switches[axis]["home"] and axis not in confirmed:
+            if lacks_switch(self._profile, axis, "home"):
+                # SAFETY: Without a switch the axis goes on searching for it, past every limit.
+                text = (
+                    f"Achse {axis.upper()} hat laut Profil keinen Referenzschalter. Ohne ihn führe "
+                    "sie bis an ihren Anschlag."
+                )
+                raise CommandRejectedError("not_available", text)
+            is_tripped = switches[axis]["home"]
+            if is_tripped and axis not in confirmed:
                 # SAFETY: LinuxCNC first drives away from a switch that is already tripped, against
-                # the direction in the profile and for twice the travel. If it is jammed or wired
-                # the wrong way round, only the end of the axis stops her. In the trial Z went down
-                # 240 mm instead of up.
+                # the direction in the profile. In the trial Z went down 240 mm instead of up. The
+                # machine process watches the same for switches that trip only later.
                 text = (
                     f"Der Referenzschalter der Achse {axis.upper()} ist schon ausgelöst. Sie führe "
                     "zuerst von ihm weg. Bitte nachsehen, ob sie wirklich darauf steht."
                 )
                 raise CommandRejectedError("confirmation_required", text)
-        await self._send("axis.home", {"axis": params["axis"]}, sent_at)
+            if axis in confirmed and not is_tripped:
+                # SAFETY: She stands on it, and it reports nothing. So it is broken, and she would
+                # go on into her end stop.
+                text = (
+                    f"Achse {axis.upper()} soll auf ihrem Referenzschalter stehen, er ist aber "
+                    "nicht ausgelöst. Bitte Schalter und Kabel prüfen."
+                )
+                raise CommandRejectedError("confirmation_required", text)
+        await self._send("axis.home", params, sent_at)
 
     async def _replace_tool_table(
         self, tools: object, sent_at: float | None
@@ -476,7 +491,7 @@ class MachineCommandService:
         try:
             tool = self._tool_table_snapshot().by_tool(number) if number else None
             problem = f"Werkzeug T{number} ist nicht in der Werkzeugtabelle."
-        except (_InvalidCommandParametersError, FileNotFoundError):
+        except (CommandRejectedError, FileNotFoundError):
             tool, problem = None, "Die Werkzeugtabelle konnte nicht gelesen werden."
         if tool is None and number:
             # SAFETY: A program must not remain stuck at a tool that nobody can confirm.
@@ -558,11 +573,11 @@ class MachineCommandService:
         return self._tool_table_store
 
     def _tool_table_snapshot(self) -> ToolTableSnapshot:
-        """Lies die Werkzeugtabelle mit einer einheitlichen Fehlerübersetzung."""
+        """Lies die Werkzeugtabelle. Geht das nicht, liegt es nie an den Parametern."""
         try:
             return self._required_tool_table_store().snapshot()
         except ToolTableError as error:
-            raise _InvalidCommandParametersError(str(error)) from error
+            raise CommandRejectedError("internal_error", str(error)) from error
 
 
 def _raise_if(reason: RejectionReason | None) -> None:

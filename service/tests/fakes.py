@@ -16,6 +16,7 @@ from config.profile import MachineProfile, load_profile
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
 from core.machine.offsets import Offsets
+from core.modbus import SpindleTelemetry
 from core.preview.job import (
     DOCUMENT_FILE,
     ROUTE_FILE,
@@ -94,8 +95,9 @@ class FakeMachineControl:
         self.feed_rate_set = 600.0
         self.tool_change: Mapping[str, int] | None = None
         self.aborted_change: AbortedChange | None = None
-        self.measured: dict[str, object] = {"rpm_actual": 12000.0, "stale": False}
+        self.measured: dict[str, Any] = {"rpm_actual": 12000.0, "stale": False}
         """Was der Umrichter über die Spindel sagt."""
+        self.spindle_switched_at: float | None = None
 
         self.control_state: ControlState = "connected"
         self.control_failure: ControlFailure | None = None
@@ -178,8 +180,13 @@ class FakeMachineControl:
                 *("program", "active_gcodes", "active_mcodes", "feed_rate_set"),
             )
         } | {
-            "spindle": {"direction": spindle["direction"], "rpm_set": spindle["rpm_set"]},
-            "tool": {name: value for name, value in tool.items() if name != "doubtful_number"},
+            "spindle": {
+                "direction": spindle["direction"],
+                "rpm_set": spindle["rpm_set"],
+                "switched_at": self.spindle_switched_at,
+            },
+            "home_switches": {axis: limits["home"] for axis, limits in self.limits.items()},
+            "tool": {name: value for name, value in tool.items() if name != "doubtful_numbers"},
             "commanded_position": dict(self.positions),
             "origin": {"position": self.origin, "rotation_deg": 0.0, "g92_active": False},
             "tool_offset": {"x": 0.0, "y": 0.0, "z": self.tool_length_mm},
@@ -271,17 +278,24 @@ class FakeMachineControl:
                 "number": self.tool_number,
                 "length_offset_active": self.tool_length_mm != 0,
                 "length_offset_mm": self.tool_length_mm,
-                "doubtful_number": None,
+                "doubtful_numbers": [],
             },
             "overrides": dict(self.overrides),
             "spindle": spindle_field(
-                {"direction": "stopped", "rpm_set": 0.0},
                 {
-                    "current_a": 2.4,
-                    "temp_c": 36.5,
-                    "drive_fault": {"code": 0, "text": "Kein Umrichterfehler"},
-                    **self.measured,
+                    "direction": "stopped",
+                    "rpm_set": 0.0,
+                    "switched_at": self.spindle_switched_at,
                 },
+                SpindleTelemetry(
+                    current_a=2.4,
+                    temp_c=36.5,
+                    fault_code=0,
+                    fault_text="Kein Umrichterfehler",
+                    link="sim",
+                    measured_at=1.0,
+                    **self.measured,
+                ),
             ),
             "program": dict(self.program),
             "active_gcodes": [],
@@ -515,6 +529,7 @@ async def execute(
     action: str,
     params: Mapping[str, object] | None = None,
     client: str = "ui",
+    arrived_at: float | None = None,
 ) -> dict[str, object]:
     """Führe ein Kommando so aus, wie es über die Verbindung käme, mit Prüfung beider Seiten."""
     command = {
@@ -525,7 +540,7 @@ async def execute(
         "params": dict(params or {}),
     }
     _VALIDATOR.validate_command_request(command)
-    response = await service.execute(command, client, time.monotonic())
+    response = await service.execute(command, client, arrived_at or time.monotonic())
     _VALIDATOR.validate_command_response(response)
     if action == "program.check" and response["status"] == "accepted":
         _VALIDATOR.validate_program_check(response["data"])

@@ -55,7 +55,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "sent_at des Status, den der Bediener vor sich hatte. Ist er älter als 2 s oder aus der Zukunft, also von vor einem Neustart des Rechners, lehnt der Service alles ab, was nicht anhält, jog.start, jog.renew und tool_change.confirm schon ab 0,5 s. Ohne die Angabe entfällt diese Prüfung."
+          "description": "sent_at des Status, den der Bediener vor sich hatte. Ist er älter als 2 s oder aus der Zukunft, also von vor einem Neustart des Rechners, lehnt der Service alles ab, was nicht anhält, jog.start, jog.renew, program.resume und tool_change.confirm schon ab 0,5 s. Ohne die Angabe entfällt diese Prüfung."
         },
         "resent": {
           "type": "boolean",
@@ -236,7 +236,7 @@
           "type": "array",
           "items": { "$ref": "common.schema.json#/$defs/axis" },
           "uniqueItems": true,
-          "description": "Achsen, die nach Augenschein des Bedieners wirklich auf ihrem ausgelösten Referenzschalter stehen (io.limits.*.home). Fehlt eine, folgt confirmation_required: Eine Achse fährt von einem ausgelösten Schalter zuerst weg, entgegen der Richtung im Profil. Klemmt er, hält sie erst der Anschlag auf."
+          "description": "Achsen, die nach Augenschein des Bedieners wirklich auf ihrem ausgelösten Referenzschalter stehen (io.limits.*.home). Nennt es andere als die ausgelösten, folgt confirmation_required: Eine Achse fährt von einem ausgelösten Schalter zuerst weg, entgegen der Richtung im Profil, und ein Schalter, der trotz Achse nicht auslöst, ist defekt. Achsen, die nicht fahren, zählen nicht."
         }
       },
       "required": ["axis"],

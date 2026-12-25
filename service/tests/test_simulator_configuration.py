@@ -10,6 +10,7 @@ import pytest
 
 from config.profile import load_profile
 from core.configuration import (
+    BUFFER_FILE_NAME,
     LIMIT_MARGIN_MM,
     generate_mesa_configuration,
     generate_simulator_configuration,
@@ -242,7 +243,15 @@ def test_generates_deterministic_mesa_hal_with_limits_and_estop(
         'loadrt hm2_eth board_ip=192.168.1.121 config="num_stepgens=3 num_encoders=0 num_pwmgens=1"'
         in hal
     )
-    assert "net x-min-switch hm2_7i95.0.gpio.010.in => joint.0.neg-lim-sw-in" in hal
+    # SAFETY: Am falschen Eingang sähe LinuxCNC den Referenzschalter nie.
+    for joint, (axis, gpio, suffix) in enumerate(
+        (("x", 10, "in"), ("y", 13, "in[-_]not"), ("z", 16, "in"))
+    ):
+        for offset, (switch, pin) in enumerate(
+            (("min", "neg-lim-sw-in"), ("max", "pos-lim-sw-in"), ("home", "home-sw-in"))
+        ):
+            wiring = rf"net {axis}-{switch}-switch hm2_7i95\.0\.gpio\.0{gpio + offset}\.{suffix}"
+            assert re.search(rf"^{wiring} => joint\.{joint}\.{pin}$", hal, re.MULTILINE)
     # Der Treiber nennt den Pin in_not. Der Generator schreibt noch in-not (B-26, LP-9),
     # deshalb lässt der Test beide Schreibweisen zu, aber keinen nicht invertierten Eingang.
     assert re.search(
@@ -276,9 +285,11 @@ def test_mesa_generator_warns_when_no_limits_are_configured(
     generated = generate_mesa_configuration(profile, tmp_path / "output")
 
     assert generated.warnings == (
-        "No limit switches are configured for axis X, Y, Z; its movement limits are not wired.",
+        "Kein Referenzschalter im Profil: X, Y, Z. Ohne ihn gibt es keine Referenzfahrt.",
+        "Kein Endschalter im Profil, Richtung minus: X, Y, Z.",
+        "Kein Endschalter im Profil, Richtung plus: X, Y, Z.",
     )
-    assert "# WARNING: No limit switches" in generated.hal_path.read_text(encoding="utf-8")
+    assert "# WARNING: Kein Referenzschalter" in generated.hal_path.read_text(encoding="utf-8")
 
 
 def test_mesa_generator_wires_a_profiled_probe_input(repository_root: Path, tmp_path: Path) -> None:
@@ -358,18 +369,36 @@ def test_the_request_of_linuxcnc_clears_the_confirmation(
         assert line in hal
 
 
+@pytest.mark.parametrize("controller", ["sim", "mesa"])
+def test_linuxcnc_listens_to_nobody_on_the_network(
+    repository_root: Path, tmp_path: Path, controller: str
+) -> None:
+    """# SAFETY: Mit ``TCP=5005`` nähme es von jedem Kommandos an, ohne PIN und ohne Prüfung."""
+    generated = _generate(repository_root, tmp_path, controller)
+    buffers = generated.ini_path.with_name(BUFFER_FILE_NAME).read_text(encoding="utf-8")
+    assert buffers.count("SHMEM localhost") == 5
+    assert "TCP" not in buffers and "UDP" not in buffers
+
+
 def test_simulator_diagnostics_marks_io_as_simulation(
     repository_root: Path, tmp_path: Path
 ) -> None:
     profile = load_profile(repository_root / "profiles/sim.toml")
     runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
 
-    io = runtime._read_io({"machine_state": "on", "spindle": {"direction": "cw"}})
+    switches = {"x": False, "y": True, "z": False}
+    io = runtime._read_io(
+        {"machine_state": "on", "spindle": {"direction": "cw"}, "home_switches": switches}
+    )
     link = runtime._links("idle", connected=True, io_read=True)
 
     assert io["estop_feedback"] is True
     assert io["spindle_enable"] is True
     assert io["probe"] is False
+    # Die Referenzschalter des Simulators sind so echt wie die einer Karte.
+    limits = io["limits"]
+    assert isinstance(limits, dict)
+    assert {axis: limits[axis]["home"] for axis in limits} == switches
     assert link["linuxcnc"] == "connected"
     assert link["linuxcnc_failure"] is None
     assert link["hostmot2"] == "sim"

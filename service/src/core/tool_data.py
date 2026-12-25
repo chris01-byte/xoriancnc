@@ -38,17 +38,22 @@ class ToolData:
 
 @dataclass(frozen=True)
 class AbortedChange:
-    """LinuxCNC rechnet weiter mit ``in_spindle``, aber vielleicht steckt schon ``wanted``.
+    """LinuxCNC rechnet weiter mit ``in_spindle``, vielleicht steckt schon eines aus ``wanted``.
 
-    0 heißt jeweils: eine leere Spindel.
+    0 heißt jeweils: eine leere Spindel. Das zuletzt verlangte steht hinten.
     """
 
-    wanted: int
+    wanted: tuple[int, ...]
     in_spindle: int
 
-    def as_document(self) -> dict[str, int]:
+    def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``machine-process.schema.json``."""
-        return asdict(self)
+        return {"wanted": list(self.wanted), "in_spindle": self.in_spindle}
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> AbortedChange:
+        """Lies, was :meth:`as_document` geschrieben hat."""
+        return cls(tuple(document["wanted"]), document["in_spindle"])
 
 
 @dataclass(frozen=True)

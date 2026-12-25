@@ -136,26 +136,26 @@ def test_the_status_comes_from_the_machine_process(
 @pytest.mark.parametrize(
     ("aborted", "program", "doubtful"),
     [
-        (None, "aborted", None),
-        ({"wanted": 5, "in_spindle": 1}, "aborted", 5),
-        ({"wanted": 0, "in_spindle": 1}, "failed", 0),
+        (None, "aborted", []),
+        ({"wanted": [5], "in_spindle": 1}, "aborted", [5]),
+        ({"wanted": [3, 0], "in_spindle": 1}, "failed", [3, 0]),
         # So sieht es auch nach jedem gelungenen Wechsel einen Augenblick lang aus.
-        ({"wanted": 5, "in_spindle": 1}, "active", None),
+        ({"wanted": [5], "in_spindle": 1}, "active", []),
     ],
 )
 def test_an_aborted_change_leaves_a_doubt_about_the_tool(
     runtime: SimulatorRuntime,
     control: ReadyControl,
-    aborted: Mapping[str, int] | None,
+    aborted: Mapping[str, object] | None,
     program: str,
-    doubtful: int | None,
+    doubtful: list[int],
 ) -> None:
     """# SAFETY: Auf dem Bildschirm stand „kein Werkzeug“, und T5 steckte schon in der Spindel."""
     machine = control.last["machine"]
     machine["aborted_change"] = aborted
     machine["program"]["state"] = program
 
-    assert runtime.snapshot()["tool"]["doubtful_number"] == doubtful  # type: ignore[index]
+    assert runtime.snapshot()["tool"]["doubtful_numbers"] == doubtful  # type: ignore[index]
 
 
 def test_an_unreadable_doubt_takes_the_tool_along(
@@ -281,7 +281,7 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
     """# SAFETY: Lage, Nullpunkt und Zähler aus zwei Lagen gemischt ließen einen Start durch."""
     machine = control.last["machine"]
     machine["revision"] = 7  # type: ignore[index]
-    machine["aborted_change"] = {"wanted": 3, "in_spindle": 1}  # type: ignore[index]
+    machine["aborted_change"] = {"wanted": [3], "in_spindle": 1}  # type: ignore[index]
     reads: list[None] = []
 
     class Counted(type(control)):  # type: ignore[misc]
@@ -296,7 +296,7 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
 
     assert len(reads) == 1
     assert (basis.state.activity, basis.revision) == ("idle", 7)
-    assert basis.aborted_change == AbortedChange(wanted=3, in_spindle=1)
+    assert basis.aborted_change == AbortedChange(wanted=(3,), in_spindle=1)
     assert (basis.start.offsets.wcs, basis.origin.wcs) == ("g55", "g55")
     assert basis.start.position_mm[0] == 42.0
     assert basis.overrides["feed"] == 100.0
@@ -391,6 +391,62 @@ def test_the_values_are_as_old_as_the_last_status(
     # Ohne Steuerung sind es Platzhalter. Dass die gelten, weiß der Service gerade jetzt.
     control.state = "failed"
     assert abs(runtime.measured_at - time.monotonic()) < 0.1
+
+
+def test_every_switch_of_the_card_is_shown_where_it_is(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Ein Öffner, der verkehrt herum gelesen wird, sieht frei aus, wenn er auslöst."""
+    profile = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
+    runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
+    control = ReadyControl()
+    runtime._control = control  # type: ignore[assignment]
+    now = 1000.0
+    monkeypatch.setattr("core.simulator.time.monotonic", lambda: now)
+    active: set[str] = set()
+    asked: set[str] = set()
+
+    def read(pin: str) -> bool:
+        asked.add(pin)
+        return pin in active
+
+    monkeypatch.setattr(runtime, "_read_hal_bit", read)
+
+    def tripped() -> set[str]:
+        limits = runtime.snapshot()["io"]["limits"]  # type: ignore[index]
+        return {f"{axis}.{name}" for axis in limits for name in limits[axis] if limits[axis][name]}
+
+    # So steht es im Profil. Y und der Not-Aus sind Öffner.
+    pins = {
+        "x.min": "010.in",
+        "x.max": "011.in",
+        "y.min": "013.in-not",
+        "y.max": "014.in-not",
+        "z.min": "016.in",
+        "z.max": "017.in",
+    }
+    assert tripped() == set()
+    for switch, pin in pins.items():
+        active = {f"hm2_7i95.0.gpio.{pin}"}
+        now += 0.05
+        assert switch not in tripped()  # So lange gilt, was zuletzt zu lesen war.
+        now += 0.06
+        assert tripped() == {switch}
+    # Den Referenzschalter sieht der Maschinenprozess, und zwar so, wie LinuxCNC ihn sieht.
+    assert not {pin for pin in asked if pin.split(".")[3] in {"012", "015", "018"}}
+    active = set()
+    now += 0.2
+    control.last["machine"]["home_switches"]["z"] = True  # type: ignore[index]
+    assert tripped() == {"z.home"}
+
+    def outputs() -> tuple[object, object]:
+        io = runtime.snapshot()["io"]
+        return io["estop_feedback"], io["spindle_enable"]  # type: ignore[index]
+
+    assert outputs() == (False, False)
+    active = {"hm2_7i95.0.gpio.020.in-not", "hm2_7i95.0.gpio.021.out"}
+    now += 0.2
+    assert outputs() == (True, True)
 
 
 def test_an_input_that_cannot_be_read_is_not_shown_as_inactive(

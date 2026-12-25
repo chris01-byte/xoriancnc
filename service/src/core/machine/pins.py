@@ -1,4 +1,7 @@
-"""HAL-Anschlüsse des Maschinenprozesses: Freigabekette (ADR-0024) und Werkzeugwechsel."""
+"""HAL-Anschlüsse des Maschinenprozesses.
+
+Freigabekette (ADR-0024), Werkzeugwechsel (ADR-0027) und Referenzschalter (ADR-0035).
+"""
 
 from __future__ import annotations
 
@@ -8,10 +11,12 @@ from core.machine.release_chain import BRAKE_PINS, RELEASE_PIN
 
 _COMPONENT = "xorian"
 _ESTOP_CHAIN_PIN = "iocontrol.0.emc-enable-in"
+# HOME_INITIAL_BACKOFF_START und HOME_INITIAL_BACKOFF_WAIT in homing.c von LinuxCNC 2.9.4.
+_LEAVES_THE_SWITCH = frozenset({4, 5})
 
 
 class Pins:
-    """Gibt das Lebenszeichen, liest die Freigabekette und bedient den Werkzeugwechsel."""
+    """Gibt das Lebenszeichen, bedient den Werkzeugwechsel und liest, was der Status nicht nennt."""
 
     def __init__(self, hal: ModuleType) -> None:
         self._hal = hal
@@ -82,3 +87,14 @@ class Pins:
     def estop_chain_closed(self) -> bool:
         """Melde die Not-Aus-Kette so, wie LinuxCNC sie sieht."""
         return bool(self._hal.get_value(_ESTOP_CHAIN_PIN))
+
+    def home_switch_tripped(self, joint: int) -> bool:
+        """Melde, ob LinuxCNC den Referenzschalter dieses Gelenks als ausgelöst sieht."""
+        return bool(self._hal.get_value(f"joint.{joint}.home-sw-in"))
+
+    def leaves_home_switch(self, joint: int) -> bool:
+        """Melde, ob das Gelenk in der Referenzfahrt zuerst von seinem Schalter wegfährt.
+
+        Das gilt schon 0,1 s, bevor es sich bewegt.
+        """
+        return int(self._hal.get_value(f"joint.{joint}.home-state")) in _LEAVES_THE_SWITCH

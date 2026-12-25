@@ -37,7 +37,7 @@ from core.linuxcnc_messages import KNOWN_MESSAGES, in_german, with_original
         ),
         # Eine MDI-Zeile hat für LinuxCNC die Nummer 0.
         ("Linear move on line 0 would exceed Z's positive limit", "MDI-Zeile: Die Gerade führte"),
-        # Bis zum Zustand 14 sucht er den Schalter oder fährt von ihm weg (homing.h).
+        # Bis zum Zustand 14 sucht er den Schalter oder fährt von ihm weg (homing.c).
         (
             "j2 end of move in home state 7",
             "Referenzfahrt der Achse Z abgebrochen: Der Referenzschalter kam nicht.",
@@ -51,6 +51,12 @@ from core.linuxcnc_messages import KNOWN_MESSAGES, in_german, with_original
         ("joint -1 following error", "Schleppfehler: Achse mit der Nummer -1 ist der"),
         ("joint -4 following error", "Schleppfehler: Achse mit der Nummer -4 ist der"),
         ("Bad character 'Q' used", "Unzulässiges Zeichen „Q“."),
+        # Ein „ü“ besteht aus zwei Bytes, und LinuxCNC nennt das erste davon als Zahl.
+        ("Bad character '\\303' used", "Umlaute und Sonderzeichen gehen nur in Kommentaren."),
+        (
+            "Home switch inactive before start of backoff move j=1",
+            "Referenzfahrt der Achse Y abgebrochen: Der Referenzschalter war schon wieder frei.",
+        ),
         ("Unknown m code used: M77", "Den Befehl M77 gibt es nicht."),
         ("Requested tool 9 not found in the tool table", "Werkzeug T9 steht nicht in der "),
         ("Named parameter #<tiefe> not defined", "Der Parameter #<tiefe> hat keinen Wert."),
@@ -96,7 +102,8 @@ def test_a_text_of_one_piece_carries_the_original_wording() -> None:
 @pytest.mark.parametrize("wording", KNOWN_MESSAGES)
 def test_every_sentence_is_complete(wording: str) -> None:
     values = {"%d": "1", "%ld": "1000000", "%c": "X", "%s": "Linear", "%.5f": "4.50000"}
-    text = re.sub(r"%(\.5f|ld|[dcs])", lambda found: values[found[0]], wording)
+    values["%03o"] = "303"
+    text = re.sub(r"%(\.5f|ld|03o|[dcs])", lambda found: values[found[0]], wording)
 
     german = in_german(text)
 

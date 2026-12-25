@@ -163,7 +163,8 @@ def status(activity: str) -> dict[str, object]:
             "revision": 0,
             "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
-            "spindle": {"direction": "stopped", "rpm_set": 0.0},
+            "spindle": {"direction": "stopped", "rpm_set": 0.0, "switched_at": None},
+            "home_switches": {"x": False, "y": False, "z": False},
             "program": {
                 "state": "none",
                 "name": None,

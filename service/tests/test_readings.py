@@ -88,7 +88,28 @@ def test_an_active_estop_never_looks_like_switched_off(task_state: int, expected
 def test_the_spindle_direction(spindle: dict[str, float], direction: str) -> None:
     machine = _document(spindle=(spindle,))
 
-    assert machine["spindle"] == {"direction": direction, "rpm_set": abs(spindle["speed"])}
+    assert machine["spindle"] == {
+        "direction": direction,
+        "rpm_set": abs(spindle["speed"]),
+        "switched_at": 12.5,
+    }
+
+
+@pytest.mark.parametrize(
+    ("enabled", "speed", "override", "turns"),
+    [
+        (1, 12000.0, 1.0, True),
+        (1, -12000.0, 0.5, True),
+        (0, 12000.0, 1.0, False),
+        (1, 0.0, 1.0, False),  # M3 S0. Erst das nächste S setzt sie in Gang,
+        (1, 12000.0, 0.0, False),  # und hier der Regler.
+    ],
+)
+def test_when_the_spindle_shall_turn(
+    enabled: int, speed: float, override: float, turns: bool
+) -> None:
+    spindle = {"enabled": enabled, "speed": speed, "override": override}
+    assert readings.spindle_shall_turn(SimpleNamespace(spindle=(spindle,))) is turns
 
 
 def test_the_effective_tool_length_is_visible() -> None:
@@ -153,7 +174,12 @@ def test_an_unknown_interpreter_state_counts_as_unfinished(state: int, expected:
 
 def _document(**overrides: object) -> dict[str, dict[str, object]]:
     stat = _stat(**overrides)
-    return readings.machine_document(LinuxCncDouble, stat, Offsets.of(stat))  # type: ignore[arg-type,return-value]
+    return readings.machine_document(  # type: ignore[return-value]
+        LinuxCncDouble,  # type: ignore[arg-type]
+        stat,
+        Offsets.of(stat),
+        spindle_switched_at=12.5,
+    )
 
 
 def _observe(**overrides: object) -> readings.Observation:

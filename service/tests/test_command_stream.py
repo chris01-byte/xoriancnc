@@ -282,6 +282,25 @@ def test_a_held_jog_needs_a_fast_line() -> None:
     assert service.control.names[0] == "jog.increment"
 
 
+def test_a_late_press_on_resume_never_skips_the_next_pause() -> None:
+    """# SAFETY: Hinter einer trägen Leitung tat sich nichts, also hielt der Bediener noch einmal.
+    Das zweite Kommando kam erst beim nächsten ``M0`` an, und das Programm lief darüber hinweg."""
+    service = FakeService(FakeMachineControl("program_paused", program_state="active"))
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            await _send(websocket, "late", "program.resume", seen_seconds_ago=0.6)
+            late = await _receive_type(websocket, "command.response")
+            assert (late["status"], late["reason"]) == ("rejected", "not_executed")
+            assert "zu langsam (0,6 s). Das Programm geht nicht weiter" in str(late["message"])
+            assert service.control.names == []
+            await _send(websocket, "again", "program.resume", seen_seconds_ago=0.4)
+            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+            assert service.control.names == ["program.resume"]
+
+    asyncio.run(scenario())
+
+
 def test_a_late_confirmation_does_not_meet_a_hand_that_went_back_in(tmp_path: Path) -> None:
     """# SAFETY: Wer bestätigt und nichts geschehen sieht, greift noch einmal hin. Kommt die
     Bestätigung erst dann an, laufen Spindel und Achsen über seiner Hand an."""

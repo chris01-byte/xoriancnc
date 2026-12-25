@@ -411,13 +411,13 @@ def test_nobody_confirms_a_slanting_move_without_knowing_of_the_others(
     ("aborted", "first", "found"),
     [
         (None, 5, False),
-        (AbortedChange(7, 5), 5, True),
-        (AbortedChange(0, 5), 5, True),
-        (AbortedChange(7, 0), 0, True),  # Nach jedem Start der Steuerung gilt sie als leer.
-        (AbortedChange(7, 5), 7, False),  # Danach fragt LinuxCNC,
-        (AbortedChange(7, 0), 7, False),
-        (AbortedChange(7, 5), None, False),  # und hier fährt gar nichts.
-        (AbortedChange(7, 0), None, False),
+        (AbortedChange((7,), 5), 5, True),
+        (AbortedChange((0,), 5), 5, True),
+        (AbortedChange((7,), 0), 0, True),  # Nach jedem Start der Steuerung gilt sie als leer.
+        (AbortedChange((7,), 5), 7, False),  # Danach fragt LinuxCNC,
+        (AbortedChange((7,), 0), 7, False),
+        (AbortedChange((7,), 5), None, False),  # und hier fährt gar nichts.
+        (AbortedChange((7,), 0), None, False),
     ],
 )
 def test_after_an_aborted_change_the_tool_in_the_spindle_must_be_confirmed(
@@ -432,17 +432,29 @@ def test_after_an_aborted_change_the_tool_in_the_spindle_must_be_confirmed(
     if aborted is not None and found:
         (finding,) = findings
         believed = "noch T5?" if aborted.in_spindle else "Spindel wirklich noch leer?"
-        assert believed in finding.message and f"M61 Q{aborted.wanted} " in finding.message
-        assert ("Steckt schon T7," in finding.message) is (aborted.wanted == 7)
-        assert ("Steckt nichts mehr," in finding.message) is (aborted.wanted == 0)
+        assert believed in finding.message and f"M61 Q{aborted.wanted[0]} " in finding.message
+        assert ("Steckt schon T7," in finding.message) is (aborted.wanted == (7,))
+        assert ("Steckt nichts mehr," in finding.message) is (aborted.wanted == (0,))
         assert finding.severity == "confirm"
+
+
+def test_after_several_aborted_changes_the_question_names_every_tool(
+    profile: MachineProfile,
+) -> None:
+    summary = Summary(INSIDE, tools=(UsedTool(5, 9),), first_tool=5)
+    (finding,) = _find(profile, summary, {5: TOOLS[5]}, aborted=AbortedChange((3, 0, 7), 5))
+
+    assert (
+        "Steckt schon T3 oder nichts mehr oder schon T7, in MDI M61 Q3 oder M61 Q0 oder M61 Q7 "
+        "eingeben" in finding.message
+    )
 
 
 def test_without_a_preview_nobody_knows_with_which_tool_a_program_begins(
     profile: MachineProfile,
 ) -> None:
     error = PreviewError("Probe", reason="preview_limit")
-    findings = _find(profile, error, aborted=AbortedChange(7, 5))
+    findings = _find(profile, error, aborted=AbortedChange((7,), 5))
 
     assert [finding.code for finding in findings] == ["preview_failed", "tool_change_aborted"]
 

@@ -7,7 +7,6 @@ import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -123,11 +122,6 @@ class Rig:
         self.move("G40 G49 G54 G80 G90 G91.1 G92.1 G94 G97 G98")
         self.move("G17 G21")
         self.move("G10 L2 P1 X0 Y0 Z0 R0")
-        machine = self.runtime.machine
-        assert machine is not None
-        aborted = cast(Mapping[str, int] | None, machine["aborted_change"])
-        if aborted is not None and aborted["in_spindle"] == 0:
-            self.move(f"M61 Q{aborted['wanted']}")  # Erst dann beendet Q0 den Zweifel.
         self.move("M61 Q0")
         self.move("G53 G0 X5 Y5 Z-5")
         self.runtime.drain_events()

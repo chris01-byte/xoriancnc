@@ -110,15 +110,17 @@ viel Zeit vergangen wie auf dem Gerät. Ein Status ist also höchstens `(now −
 asked)` alt. Eine träge Leitung macht diese Grenze größer, nie kleiner.
 
 SAFETY: Ist `seen_at` älter als 2 s, lehnt der Service jedes Kommando ab, das nicht anhält
-(`not_executed`), `jog.start`, `jog.renew` und `tool_change.confirm` schon ab 0,5 s.
+(`not_executed`), `jog.start`, `jog.renew`, `program.resume` und `tool_change.confirm` schon ab
+0,5 s.
 `machine.disable`, `program.stop`, `jog.stop` und `probe.abort` kommen nie zu spät und
 scheitern an keinem Feld, das sie nicht brauchen.
 
 Hinter einer trägen Leitung kämen die Erneuerungen eines gehaltenen Jogs noch an, wenn der
 Knopf längst losgelassen ist, denn der Stopp ist genauso spät. Die Frist von 0,5 s zählt für
 ihn deshalb höchstens ab 0,2 s nach `seen_at`. So bremst die Achse spätestens 0,7 s nach dem
-Loslassen, gleich was die Leitung tut. Ebenso verfällt `tool_change.confirm`, das im
-Maschinenprozess nach derselben Frist nicht mehr gilt.
+Loslassen, gleich was die Leitung tut. Ebenso verfallen `tool_change.confirm` und `program.resume`,
+die im Maschinenprozess nach derselben Frist nicht mehr gelten: Wer nichts geschehen sieht, hält noch
+einmal, und das zweite „Fortsetzen“ käme erst beim nächsten `M0` an.
 
 **Stopp.** Ein Kommando, das anhält, bestätigt der Service zweimal: `command.received` sofort,
 `command.response` erst, wenn die Achsen stehen. Bleibt die Antwort aus, weil die Verbindung
@@ -147,14 +149,21 @@ aktiven Profil. Die UI rechnet daraus die Jog-Geschwindigkeit in mm/min aus und 
 Referenzfahrt, welche Achse wann wohin fährt. Verbindlich prüft weiter der Service.
 
 SAFETY: Steht eine Achse laut `io.limits` schon auf ihrem ausgelösten Referenzschalter, fährt LinuxCNC
-zuerst von ihm weg, gegen die Richtung aus `axes` und bis zum doppelten Verfahrweg. `axis.home` lehnt
-der Service dann mit `confirmation_required` ab, bis `on_switch` jede dieser Achsen nennt. Das heißt:
-Jemand hat nachgesehen, und sie steht wirklich dort. Sind die Schalter nicht lesbar, fährt nichts.
+zuerst von ihm weg, gegen die Richtung aus `axes`. `axis.home` lehnt der Service dann mit
+`confirmation_required` ab, bis `on_switch` jede dieser Achsen nennt. Das heißt: Jemand hat
+nachgesehen, und sie steht wirklich dort. Nennt es eine, deren Schalter gar nicht ausgelöst ist, fährt
+auch nichts: Dann widersprechen sich Mensch und Schalter, und er ist wohl defekt. Sind die Schalter
+nicht lesbar (`internal_error`) oder hat eine Achse laut Profil keinen (`not_available`), fährt
+ebenfalls nichts.
+
+SAFETY: Löst ein Schalter erst später aus, während noch eine andere Achse fährt, endet die
+Referenzfahrt, bevor seine Achse losfährt. Ebenso endet sie, wenn eine bestätigte Achse nach 25 mm
+noch immer auf ihrem Schalter steht, denn dann klemmt er. Beides meldet `sequence_failed`.
 
 **Spindel und Werkzeug.** `spindle.at_rest` sagt gemessen, ob die Spindel steht. Ohne frischen Messwert
-ist es `null`, denn `direction: "stopped"` heißt nur, dass sie ausgeschaltet ist. `tool.doubtful_number`
-nennt nach einem abgebrochenen Wechsel das Werkzeug, das vielleicht schon steckt, 0 für keines. Sonst
-ist es `null`.
+ist es `null`, denn `direction: "stopped"` heißt nur, dass sie ausgeschaltet ist. Dass sie stand, bevor
+LinuxCNC sie zuletzt ein- oder ausschaltete, zählt nicht. `tool.doubtful_numbers` nennt nach
+abgebrochenen Wechseln die Werkzeuge, die vielleicht schon stecken, 0 für keines. Sonst ist es leer.
 
 **Warteschlange.** Jede Verbindung hat ihre eigene. Vom Status schickt der Service nur den
 neuesten, Antworten und Ereignisse der Reihe nach. Liegen 200 davon, trennt er die
@@ -289,7 +298,8 @@ erfinden. `custom_hal.lines` wird erst nach dem generierten HAL angehängt.
 Der Status ergänzt die reinen Beobachtungs-Teilbäume `io` (Endschalter,
 E-Stop-Rückmeldung, Spindelfreigabe und Warnungen) und `link` (Service,
 LinuxCNC, HostMot2). Im Simulator ist `link.hostmot2 = "sim"`. Diese Werte
-sind Anzeige- und Diagnoseinformation, keine Bewegungsfreigabe.
+sind Anzeige- und Diagnoseinformation, keine Bewegungsfreigabe. Nur eine
+Referenzfahrt richtet sich nach `io.limits.*.home`, siehe „Achsen“.
 
 ## Meilenstein 7: Modbus-RTU-Spindelüberwachung
 
@@ -429,7 +439,10 @@ Maschinenprozess (ADR-0023). `link.linuxcnc` nennt ihren Zustand:
 | `failed` | nicht gestartet, beendet oder seit 0,5 s ohne Antwort. `linuxcnc_failure` nennt die Ursache, die letzten Zeilen von LinuxCNC und mit `during`, ob sie vorher lief |
 
 **Solange der Wert nicht `connected` ist, sind alle Maschinenwerte im Status
-Platzhalter.** Die UI zeigt sie nicht an. Jedes Kommando an die Maschine wird
+Platzhalter.** Die UI zeigt sie nicht an. Ausgenommen ist, was der Umrichter
+misst, denn das liest der Service selbst: Dreht die Spindel nach einem Ausfall
+noch (`spindle.at_rest` ist `false`), warnt das Zustandsfeld davor. Jedes
+Kommando an die Maschine wird
 abgelehnt, auch Stopp und Ausschalten: mit `control_starting` oder
 `control_failed`. Nur `tool.table.get` bleibt möglich.
 

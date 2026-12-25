@@ -37,8 +37,10 @@ def test_the_limits_are_those_of_the_contract(repository_root: Path) -> None:
     assert f"Ein Gerät darf {device} offen haben, alle Geräte im Netz zusammen {remote}" in contract
     assert f"Ist `seen_at` älter als {OUTDATED_AFTER_SECONDS:g} s" in contract
     fresh = f"{status_stream._ONLY_FRESH_SECONDS:g}".replace(".", ",")
-    assert f"`jog.start`, `jog.renew` und `tool_change.confirm` schon ab {fresh} s" in contract
-    assert set(status_stream._ONLY_FRESH) == {"jog.start", "jog.renew", "tool_change.confirm"}
+    fresh_only = ("jog.start", "jog.renew", "program.resume", "tool_change.confirm")
+    *others, last = (f"`{action}`" for action in fresh_only)
+    assert f"{', '.join(others)} und {last} schon ab {fresh} s" in contract
+    assert set(status_stream._ONLY_FRESH) == set(fresh_only)
 
 
 class Display:
