@@ -52,6 +52,17 @@ def test_code_that_cannot_be_loaded_is_no_proof(
         tool.first_red_test(*_pytest(tmp_path, tests))
 
 
+def test_every_entry_still_fits_the_source(tool: ModuleType, repository_root: Path) -> None:
+    """Sonst fiele erst nach zwanzig Minuten auf, dass ein Umbau einen Eintrag verwaist hat."""
+    source = repository_root / "service" / "src"
+    orphaned = [
+        entry.name
+        for entry in (*tool.FAULTS, *tool.CORRECTIONS)
+        if (source / entry.file).read_text(encoding="utf-8").count(entry.old) != entry.occurrences
+    ]
+    assert orphaned == []
+
+
 def test_tests_that_never_end_are_no_proof(
     tool: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:

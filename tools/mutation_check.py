@@ -1084,8 +1084,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer einmal langsamer wurde, bremst für immer",
         DRIVER,
-        "                speed, since = self._path_speed, now\n",
-        "                since = now\n",
+        "            self._speed, self._since = driver.path_speed, now\n",
+        "            self._since = now\n",
     ),
     Mutation(
         "In einer spitzen Ecke gilt die Maschine als stehend",
@@ -1325,8 +1325,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Schnelle Achse bekommt keine Zeit zum Bremsen",
         DRIVER,
-        "        times = [v / a for v, a in",
-        "        times = [0.0 for v, a in",
+        "        return self._speeds[joint] / self._accelerations[joint]\n",
+        "        return 0.0\n",
     ),
     Mutation(
         "Werkzeugbestätigung bleibt stehen",

@@ -119,7 +119,7 @@ class Joint:
     homing: bool = False
     travel: Travel | None = None
 
-    def brake(self, share: float = 1.0) -> None:
+    def brake(self, *, share: float = 1.0) -> None:
         """Beginne mit diesem Anteil der Beschleunigung zu bremsen, wenn es das nicht schon tut."""
         if self.travel is not None and self.travel.braking is None:
             self.travel.braking = self.acceleration * share
@@ -510,7 +510,7 @@ class LinuxCncDouble:
                 self._homing_until.pop(index, None)
                 axis.travel = None
             else:
-                axis.brake(share)
+                axis.brake(share=share)
         self._blocks.clear()
         self._block_until, self._mdi_moving = None, False
         self._interp, self.task_paused = self.INTERP_IDLE, 0
@@ -624,7 +624,7 @@ class CommandDouble:
         machine = self.machine
         axis, (lowest, highest) = machine.axes[index], machine.limits[index]
         if kind == machine.JOG_STOP:
-            axis.brake(machine._clock())
+            axis.brake()
             return
         speed = values[0]
         if kind == machine.JOG_CONTINUOUS:
@@ -720,7 +720,7 @@ class CommandDouble:
     def _hold(self) -> None:
         # Beim Weiterfahren beginnt der Satz mit dem Rest seines Weges.
         machine = self.machine
-        machine.axes[0].brake(machine._clock())
+        machine.axes[0].brake(share=machine.braking_share)
 
     def _open(self, *, stepping: bool) -> None:
         machine = self.machine
