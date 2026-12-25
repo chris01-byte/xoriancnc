@@ -482,6 +482,20 @@ def test_the_first_fault_stays_the_reason_when_stopping_switches_the_machine_off
     assert str(reason).startswith("Referenzfahrt der Achse X abgebrochen: Der Referenzschalter war")
 
 
+def test_what_fails_after_the_first_fault_is_said_as_well() -> None:
+    """Der erste Fehler ist der Grund. Dass LinuxCNC danach klemmt, steht trotzdem da."""
+    bench = Bench().ready().homed()
+    bench.request("mdi.execute", line="G1 X300 F1500")
+    bench.run_for(0.2)
+    bench.machine.ignored = {f"mode {LinuxCncDouble.MODE_MANUAL}"}
+    bench.machine.report("Linear move on line 3 would exceed X's positive limit")
+    bench.run_for(3.0)
+
+    first, then = bench.events("sequence_failed")
+    assert str(first).startswith("Zeile 3: Die Gerade führte über die Grenze der Achse X hinaus")
+    assert then == "LinuxCNC wechselt die Betriebsart nicht."
+
+
 OPERATIONS = ("jog", "abort", "state", "mode", "teleop_enable", "home", "mdi", "auto")
 
 

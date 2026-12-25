@@ -679,8 +679,8 @@ class CommandDouble:
         machine = self.machine
         if machine.task_mode != machine.MODE_MDI:
             machine.report("Must be in MDI mode to issue MDI command")
-        elif line.lstrip().startswith("/"):
-            return  # Solche Zeilen überliest LinuxCNC.
+        elif machine.block_delete and line.lstrip().startswith("/"):
+            return
         elif line.startswith("G10 L20"):
             origin = machine.interpreter.origins[machine.interpreter.system]
             for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line):

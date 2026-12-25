@@ -870,8 +870,9 @@ class Operations:
             if fault is not None or not keeps_running:
                 yield from self._settle()
         except OperationError:
-            # Der Bediener braucht den ersten Fehler und nicht, dass beim Anhalten die Maschine
-            # ausging. Nach manchem Fehler der Referenzfahrt nimmt LinuxCNC keinen Abbruch mehr an.
+            # Der Grund bleibt der erste Fehler. Nach manchem der Referenzfahrt nimmt LinuxCNC
+            # keinen Abbruch mehr an, und die Maschine geht beim Anhalten aus. Klemmt etwas anderes,
+            # meldet es der nächste Versuch aufzuräumen.
             if fault is None:
                 raise
         if fault is not None:
