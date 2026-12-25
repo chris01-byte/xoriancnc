@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import commonSchema from '../../docs/api/common.schema.json';
 import { parseProgramCheck } from '../src/api/program-check';
 import { parseServerDocument, statusFieldNames, type StatusFields } from '../src/api/protocol';
+import { de } from '../src/i18n/de';
 import {
   baseStatus,
   fullStatus,
@@ -47,6 +49,12 @@ describe('Vertrag', () => {
     }
   });
 
+  it('kennt für jeden Ablehnungsgrund des Vertrags einen Text', () => {
+    for (const reason of commonSchema.$defs.rejection_reason.enum) {
+      expect(de.commandReasons).toHaveProperty(reason);
+    }
+  });
+
   it('SAFETY: zeigt keinen Werkzeugwechsel, bei dem offen ist, was für die Spindel gilt', () => {
     const waiting = (change: object) =>
       parsed(statusDelta(1, { pending: [{ ...pendingToolChange, ...change }] })).unreadable;
@@ -76,6 +84,8 @@ describe('Vertrag', () => {
     ['mit unlesbarer Werkzeugliste', { tools: [{ tool: 1 }] }],
     ['mit unendlicher Dauer', { estimated_seconds: Infinity }],
     ['mit unlesbarer Zahl der Werkzeugwechsel', { tool_changes: '3' }],
+    ['mit halben Werkzeugwechseln', { tool_changes: 1.5 }],
+    ['mit weniger als keinem Werkzeugwechsel', { tool_changes: -1 }],
   ])('SAFETY: nimmt keine Startprüfung %s', (_case, change) => {
     expect(parseProgramCheck(programCheck)).toEqual(programCheck);
     expect(

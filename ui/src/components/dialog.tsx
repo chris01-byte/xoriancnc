@@ -7,6 +7,8 @@ import { useStopFocus } from '../state/stop-focus';
 interface DialogProps {
   children: ReactNode;
   className?: string;
+  /** Verschwindet mit dem Status und nicht mit einem Druck darin. */
+  closesItself?: boolean;
   /** Ändert es sich, geht es um etwas anderes. Dann ist kein Knopf mehr vorgewählt. */
   content?: string | number | undefined;
   label: string;
@@ -18,9 +20,9 @@ interface DialogProps {
  * SAFETY: No button of the dialog has the focus, nor has one of the page below it. So a key that
  * was meant for something else confirms nothing. Only „Stopp“ passes it on to the one here.
  */
-export function Dialog({ children, className, content, label }: DialogProps) {
+export function Dialog({ children, className, closesItself = false, content, label }: DialogProps) {
   const backdrop = useRef<HTMLDivElement>(null);
-  const surface = useCover<HTMLElement>();
+  const surface = useCover<HTMLElement>(closesItself);
   useEffect(() => {
     backdrop.current?.focus();
   }, [content]);

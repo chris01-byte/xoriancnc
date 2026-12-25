@@ -137,11 +137,28 @@ describe('SAFETY: Stilvorlage', () => {
     expect(rule('.app-shell:has(.stop-notice) .access-dialog')).toMatch(/padding-top:\s*150px;/);
   });
 
+  it('sagt im Startdialog, dass unter den Knöpfen noch etwas steht', () => {
+    // Auf kleinen Bildschirmen war „Programm starten“ frei, und die halbe Prüfung nicht zu sehen.
+    expect(rule('.start-dialog')).toMatch(/container-type:\s*scroll-state;/);
+    expect(css).toMatch(
+      /@container scroll-state\(scrollable: bottom\) \{\s*\.start-dialog__actions::before \{\s*opacity: 1;/,
+    );
+  });
+
   it('hält im Werkzeugwechsel beide Knöpfe im Bild und die Hand auf dem Knopf', () => {
     // Auf niedrigen Bildschirmen läge „Programm stoppen“ sonst unter dem Rand.
     const actions = rule('.tool-change-dialog .confirm-dialog__actions');
     expect(actions).toMatch(/position:\s*sticky;\s*bottom:\s*0;/);
-    expect(actions).toMatch(/background:/);
+    // Sonst schiene der Text darunter durch.
+    expect(actions).toMatch(/background:\s*var\(--palette-1d2933\);/);
+    const buttons = '.tool-change-dialog .confirm-dialog__actions > *';
+    expect(rule(buttons)).toMatch(/min-height:\s*72px;/);
+    expect(rule(buttons, small)).toMatch(/min-height:\s*60px;/);
+    // Gesperrt sieht er aus wie jeder gesperrte Knopf, und die Füllung liegt unter der Schrift.
+    expect(rule('.touch-button:disabled')).toMatch(/cursor:\s*not-allowed;/);
+    expect(rule('.hold-button')).not.toMatch(/(^|\s)(color|background):/);
+    expect(rule('.hold-button__fill')).toMatch(/z-index:\s*-1;/);
+    expect(rule('.hold-button')).toMatch(/isolation:\s*isolate;/);
     // Sonst nähme der Browser den Finger mitten im Halten zum Rollen.
     expect(rule('.hold-button')).toMatch(/touch-action:\s*none;/);
     // Wird der Satz zur Spindel kürzer, rutschten die Knöpfe unter dem Finger weg.

@@ -25,7 +25,7 @@ from core.events import new_event
 from core.machine.control import Answer
 from core.operation_log import LOGGER_NAME
 from core.tool_table import ToolTableStore
-from tests.fakes import FakeService, process_event
+from tests.fakes import FakeMachineControl, FakeService, process_event
 
 _JOG = {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}
 _TOOL = {
@@ -280,6 +280,30 @@ def test_a_held_jog_needs_a_fast_line() -> None:
 
     asyncio.run(scenario())
     assert service.control.names[0] == "jog.increment"
+
+
+def test_a_late_confirmation_does_not_meet_a_hand_that_went_back_in(tmp_path: Path) -> None:
+    """# SAFETY: Wer bestätigt und nichts geschehen sieht, greift noch einmal hin. Kommt die
+    Bestätigung erst dann an, laufen Spindel und Achsen über seiner Hand an."""
+    service = FakeService(
+        FakeMachineControl("tool_change", program_state="active"), tools=ToolTableStore(tmp_path)
+    )
+    service.control.tool_change = {"request": 1, "tool": 0}
+    service.drain_events()
+    change = {"event_id": service.snapshot()["pending"][0]["event_id"], "tool": 0}  # type: ignore[index]
+
+    async def scenario() -> None:
+        async with _connected(service) as websocket:
+            await _send(websocket, "late", "tool_change.confirm", seen_seconds_ago=0.6, **change)
+            late = await _receive_type(websocket, "command.response")
+            assert (late["status"], late["reason"]) == ("rejected", "not_executed")
+            assert "zu langsam (0,6 s). Der Wechsel ist nicht bestätigt" in str(late["message"])
+            assert service.control.names == []
+            await _send(websocket, "again", "tool_change.confirm", seen_seconds_ago=0.4, **change)
+            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+            assert service.control.names == ["tool_change.confirm"]
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize(("seen_seconds_ago", "counts_from"), [(0.1, 0.0), (0.4, 0.2)])

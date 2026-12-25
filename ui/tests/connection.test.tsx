@@ -1,4 +1,12 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../src/app';
@@ -16,6 +24,7 @@ import {
   rejectedResponse,
   statusDelta,
 } from './fixtures';
+import { pointer } from './pointer';
 
 /** Die ganze App an einem Service, der verstummt, ausfällt oder nicht alles lesen kann. */
 describe('Verbindung und Werte', () => {
@@ -558,6 +567,131 @@ describe('Verbindung und Werte', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       name === 'homed' ? de.unreadable.hint : de.unreadable.blind,
     );
+  });
+
+  describe('Wo eben noch „Stopp“ lag', () => {
+    const onStop = { clientX: 110, clientY: 510 };
+    const beside = { clientX: 320, clientY: 510 };
+    const change = () => screen.queryByRole('dialog', { name: de.toolChange.title });
+    /** Was der Browser trifft, solange die Seite geschützt ist: den Rahmen um die Oberfläche. */
+    const frame = () => screen.getByRole('main').parentElement!;
+    /** Der Wechsel ist bestätigt, das Programm läuft weiter, und der Dialog ist weg. */
+    const goOn = () => receive(statusDelta(1, { activity: 'program', pending: [] }));
+
+    beforeEach(() => {
+      pressGuard.quietMs = 700;
+      pressGuard.surpriseMs = 2000;
+      // jsdom ordnet nichts an.
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function place(
+        this: HTMLElement,
+      ) {
+        const isStop = this.matches('.stop-button');
+        return isStop ? new DOMRect(100, 500, 200, 72) : new DOMRect(50, 100, 500, 500);
+      });
+    });
+    afterEach(() => {
+      fireEvent.blur(window); // Kein Finger bleibt liegen.
+      vi.restoreAllMocks();
+    });
+
+    it('SAFETY: hält ein Druck nach dem Werkzeugwechsel trotzdem an', () => {
+      // 50 ms nach der Bestätigung war der Dialog weg, und die Spindel lief an. Von 17 Drücken auf
+      // „Programm stoppen“ hielt keiner mehr an.
+      open(toolChangeStatus);
+      goOn();
+      expect(change()).not.toBeInTheDocument();
+
+      pointer('pointerDown', beside, frame());
+      pointer('pointerUp', beside, frame());
+      expect(actions()).toEqual([]);
+      // Der andere Finger liegt vielleicht noch dort, wo er bestätigt hat.
+      pointer('pointerDown', { ...onStop, pointerId: 2, isPrimary: false }, frame());
+      expect(actions()).toEqual(['program.stop']);
+      expect(screen.getByRole('dialog', { name: de.afterStop.title })).toBeInTheDocument();
+    });
+
+    it('SAFETY: auch wer den Finger eben erst gehoben hat, hält 2 s lang noch an', async () => {
+      // Dann sah es aus, als hätte er den Dialog selbst geschlossen, und der Schutz war kürzer.
+      open(toolChangeStatus);
+      pointer('pointerDown', beside, change()!);
+      pointer('pointerUp', beside, change()!);
+      goOn();
+      await pass(1000);
+      receive(statusDelta(2, {}));
+      await pass(900);
+      pointer('pointerDown', onStop, frame());
+      expect(actions()).toEqual(['program.stop']);
+    });
+
+    it('SAFETY: auch wenn die Tafel verschwindet, weil die Verbindung wieder steht', async () => {
+      open();
+      await pass(2200);
+      expect(lost()).toBeInTheDocument();
+      receive(statusDelta(1, {}));
+      expect(lost()).not.toBeInTheDocument();
+
+      pointer('pointerDown', onStop, frame());
+      expect(actions()).toEqual(['program.stop']);
+    });
+
+    it('SAFETY: auch ein Finger, den der Browser nur als Berührung meldet, und jeder einmal', () => {
+      // Das ist so, wenn ein anderer gerade die Seite verschiebt.
+      open(toolChangeStatus);
+      goOn();
+      const touch = (timeStamp: number) => {
+        const event = createEvent.touchStart(frame());
+        Object.defineProperty(event, 'changedTouches', { value: [onStop] });
+        Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+        fireEvent(frame(), event);
+      };
+
+      // Später als jeder Druck der Tests davor
+      touch(1e13);
+      expect(actions()).toEqual(['program.stop']);
+      cleanup();
+      sockets = [];
+      sessionStorage.clear(); // Sonst holt die neue Seite den ersten Stopp nach.
+      open(toolChangeStatus);
+      goOn();
+      pointer('pointerDown', { ...onStop, timeStamp: 2e13 }, frame());
+      touch(2e13 + 10);
+      expect(actions()).toEqual(['program.stop']);
+    });
+
+    it('nur, solange die Hand noch unterwegs sein kann, und nicht durch etwas Neues hindurch', async () => {
+      open(toolChangeStatus);
+      goOn();
+      // Darüber liegt schon das Nächste.
+      receive(statusDelta(2, toolChangeStatus));
+      pointer('pointerDown', onStop, change()!);
+      pointer('pointerUp', onStop, change()!);
+      expect(actions()).toEqual([]);
+      receive(statusDelta(3, { activity: 'program', pending: [] }));
+
+      for (let sequence = 4; sequence < 8; sequence += 1) {
+        await pass(700);
+        receive(statusDelta(sequence, {}));
+      }
+      pointer('pointerDown', onStop, frame());
+      expect(actions()).toEqual([]);
+    });
+  });
+
+  it('SAFETY: der Werkzeugwechsel liegt über jeder Rückfrage der Seite', () => {
+    // „Konfiguration öffnen“ verdeckte „Programm stoppen“, als das Programm M6 erreichte.
+    open();
+    fireEvent.click(screen.getByRole('button', { name: de.navigation.configuration }));
+    const question = screen.getByRole('dialog', { name: de.configuration.accessTitle });
+    const { activity, pending, program } = toolChangeStatus;
+    receive(statusDelta(1, { activity, pending, program }));
+
+    const change = screen.getByRole('dialog', { name: de.toolChange.title });
+    expect(question.compareDocumentPosition(change)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('SAFETY: wer nur beobachtet, bekommt keinen Werkzeugwechsel zu bestätigen', () => {
+    open({ ...toolChangeStatus, access: { role: 'observer', lan_enabled: true } });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('SAFETY: der Werkzeugwechsel übersteht hundert Meldungen und ein Wiederverbinden', async () => {

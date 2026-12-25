@@ -76,7 +76,17 @@ _CLOCK_TOLERANCE_SECONDS = 0.1
 # late as the stop itself. So they count from what the operator saw and not from their arrival. The
 # axis begins to brake at the latest 0.7 s after the release, whatever the line does.
 _HELD_JOG = frozenset({"jog.start", "jog.renew"})
-_HELD_JOG_OUTDATED_AFTER_SECONDS = 0.5
+# SAFETY: Whoever confirms a tool change and sees nothing happen puts the hand back in. A late
+# confirmation would meet it there.
+_ONLY_FRESH_SECONDS = 0.5
+_ONLY_FRESH = {
+    **dict.fromkeys(
+        _HELD_JOG,
+        "Die Verbindung ist zu langsam für gehaltenes Joggen ({late}). In Schritten geht es.",
+    ),
+    "tool_change.confirm": "Die Verbindung war zu langsam ({late}). Der Wechsel ist nicht "
+    "bestätigt, bitte noch einmal halten.",
+}
 # So alt sind Werte auch bei guter Leitung: Der Status kommt alle 0,1 s.
 _USUAL_AGE_SECONDS = 0.2
 
@@ -1327,10 +1337,8 @@ def _why_outdated(action: object, seen_at: float | None) -> str | None:
     late = seconds_text(age, digits=1)
     if age > OUTDATED_AFTER_SECONDS:
         return f"Die Anzeige war {late} alt. Es wurde nichts ausgeführt."
-    if action in _HELD_JOG and age > _HELD_JOG_OUTDATED_AFTER_SECONDS:
-        return (
-            f"Die Verbindung ist zu langsam für gehaltenes Joggen ({late}). In Schritten geht es."
-        )
+    if age > _ONLY_FRESH_SECONDS and (text := _ONLY_FRESH.get(str(action))) is not None:
+        return text.format(late=late)
     return None
 
 

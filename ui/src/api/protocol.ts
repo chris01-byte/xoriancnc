@@ -535,7 +535,8 @@ const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
 
 export const statusFieldNames = Object.keys(statusFields) as StatusFieldName[];
 
-function isCount(value: unknown): value is number {
+/** Prüft eine ganze Zahl ab 0. */
+export function isCount(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= 0;
 }
 

@@ -110,7 +110,7 @@ viel Zeit vergangen wie auf dem Gerät. Ein Status ist also höchstens `(now −
 asked)` alt. Eine träge Leitung macht diese Grenze größer, nie kleiner.
 
 SAFETY: Ist `seen_at` älter als 2 s, lehnt der Service jedes Kommando ab, das nicht anhält
-(`not_executed`), `jog.start` und `jog.renew` schon ab 0,5 s. `machine.disable`,
+(`not_executed`), `jog.start`, `jog.renew` und `tool_change.confirm` schon ab 0,5 s. `machine.disable`,
 `program.stop`, `jog.stop` und `probe.abort` kommen nie zu spät und scheitern an keinem Feld,
 das sie nicht brauchen.
 

@@ -149,8 +149,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Hinter einer trägen Leitung fährt ein gehaltener Jog weiter",
         STATUS_STREAM,
-        "    if action in _HELD_JOG and age > _HELD_JOG_OUTDATED_AFTER_SECONDS:\n",
-        "    if False:\n",
+        "    if age > _ONLY_FRESH_SECONDS and (text",
+        "    if action not in _HELD_JOG and age > _ONLY_FRESH_SECONDS and (text",
+    ),
+    Mutation(
+        "Eine späte Bestätigung trifft die Hand, die noch einmal hineingreift",
+        STATUS_STREAM,
+        "    if age > _ONLY_FRESH_SECONDS and (text",
+        "    if action in _HELD_JOG and age > _ONLY_FRESH_SECONDS and (text",
     ),
     Mutation(
         "Eine späte Erneuerung verlängert den Jog um die ganze Frist",

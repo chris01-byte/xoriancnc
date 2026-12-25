@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 
 import { de } from '../i18n/de';
+import { areSeveralPressing } from '../state/press-guard';
 import { TouchButton } from './touch-button';
 
 /** So lange ist der Knopf zu halten. */
@@ -17,12 +18,6 @@ interface HoldButtonProps {
   onHeld: () => void;
 }
 
-interface Finger {
-  pointerId: number;
-  x: number;
-  y: number;
-}
-
 /**
  * Knopf, der erst wirkt, wenn ihn jemand eine Sekunde lang hält.
  *
@@ -31,63 +26,28 @@ interface Finger {
  */
 export function HoldButton({ children, disabled = false, onHeld }: HoldButtonProps) {
   const [heldMs, setHeldMs] = useState(0);
-  const finger = useRef<Finger | null>(null);
-  const timer = useRef<ReturnType<typeof setInterval>>(undefined);
+  /** Was unter der Beschriftung steht. Sonst weiß niemand, warum ein Druck nichts bewirkt. */
+  const [hint, setHint] = useState<keyof typeof de.hold>('long');
+  const letGo = useRef<() => void>(() => undefined);
 
-  const letGo = useCallback(() => {
-    clearInterval(timer.current);
-    finger.current = null;
-    setHeldMs(0);
-  }, []);
-
-  useLayoutEffect(() => {
-    const letGoWhenHidden = () => {
-      if (document.visibilityState === 'hidden') letGo();
-    };
-    // Danach meldet der Browser das Loslassen nicht mehr.
-    window.addEventListener('blur', letGo);
-    window.addEventListener('pagehide', letGo);
-    document.addEventListener('visibilitychange', letGoWhenHidden);
-    return () => {
-      window.removeEventListener('blur', letGo);
-      window.removeEventListener('pagehide', letGo);
-      document.removeEventListener('visibilitychange', letGoWhenHidden);
-      // SAFETY: A press only counts if the button could be pressed all the time.
-      letGo();
-    };
-  }, [disabled, letGo]);
+  // SAFETY: A press only counts if the button could be pressed all the time.
+  useLayoutEffect(() => () => letGo.current(), [disabled]);
 
   const press = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    letGo.current();
     // SAFETY: Browsers report a finger on a disabled button as well. And with something else on the
     // screen already, nobody knows what this finger means.
-    if (disabled || !event.isPrimary || event.button !== 0) return;
-    const button = event.currentTarget;
-    if (typeof button.setPointerCapture === 'function') button.setPointerCapture(event.pointerId);
-    letGo();
-    finger.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
-    let held = 0;
-    let before = performance.now();
-    timer.current = setInterval(() => {
-      const now = performance.now();
-      // SAFETY: If the page hung, the release may still be on its way and arrive after this tick.
-      held += Math.min(now - before, longestTickMs);
-      before = now;
-      if (finger.current === null || !isOn(button, finger.current)) {
-        letGo();
-      } else if (held < holdMs) {
-        setHeldMs(held);
-      } else {
-        letGo();
-        onHeld();
-      }
-    }, tickMs);
-  };
-
-  const follow = ({ buttons, clientX, clientY, currentTarget, pointerId }: ReactPointerEvent) => {
-    if (finger.current?.pointerId !== pointerId) return;
-    finger.current = { pointerId, x: clientX, y: clientY };
-    // SAFETY: While another mouse button is held, letting go of this one reports only a move.
-    if ((buttons & primaryButton) === 0 || !isOn(currentTarget, finger.current)) letGo();
+    if (disabled) setHint('early');
+    else if (!event.isPrimary || areSeveralPressing()) setHint('alone');
+    else {
+      setHint('long');
+      letGo.current = follow(event.currentTarget, event, {
+        onHeld,
+        onOther: () => setHint('alone'),
+        onProgress: setHeldMs,
+      });
+    }
   };
 
   return (
@@ -95,16 +55,9 @@ export function HoldButton({ children, disabled = false, onHeld }: HoldButtonPro
       className="hold-button"
       data-held={heldMs > 0 || undefined}
       disabled={disabled}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        // Langes Halten auf dem Touchscreen meldet dasselbe Ereignis, und dort ist es gewollt.
-        if ((event.nativeEvent as Partial<PointerEvent>).pointerType !== 'touch') letGo();
-      }}
-      onLostPointerCapture={letGo}
-      onPointerCancel={letGo}
+      // Langes Halten auf dem Touchscreen meldet der Browser auch als Wunsch nach einem Menü.
+      onContextMenu={(event) => event.preventDefault()}
       onPointerDown={press}
-      onPointerMove={follow}
-      onPointerUp={letGo}
       tone="primary"
     >
       <span
@@ -112,12 +65,96 @@ export function HoldButton({ children, disabled = false, onHeld }: HoldButtonPro
         className="hold-button__fill"
         style={{ width: `${(heldMs / holdMs) * 100}%` }}
       />
-      {children} <small>{de.common.hold}</small>
+      {children} <small>{de.hold[hint]}</small>
     </TouchButton>
   );
 }
 
-function isOn(element: Element, { x, y }: Finger): boolean {
-  const { left, right, top, bottom } = element.getBoundingClientRect();
-  return x >= left && x <= right && y >= top && y <= bottom;
+interface Listeners {
+  onHeld: () => void;
+  /** Noch etwas berührt den Bildschirm. */
+  onOther: () => void;
+  onProgress: (heldMs: number) => void;
+}
+
+/**
+ * Verfolge einen Druck, bis er lange genug war oder etwas dazwischenkommt. Zurück kommt, was ihn
+ * beendet.
+ *
+ * SAFETY: It listens on the window and not on the button. A release somewhere else would otherwise
+ * go unnoticed, and the clock would run on to the end.
+ */
+function follow(
+  button: HTMLButtonElement,
+  { clientX, clientY, pointerId }: { clientX: number; clientY: number; pointerId: number },
+  { onHeld, onOther, onProgress }: Listeners,
+): () => void {
+  const listening = new AbortController();
+  const listen = <Name extends keyof WindowEventMap>(
+    name: Name,
+    listener: (event: WindowEventMap[Name]) => void,
+  ) => {
+    const options = { capture: true, passive: true, signal: listening.signal };
+    window.addEventListener(name, listener, options);
+  };
+  const end = () => {
+    clearInterval(timer);
+    listening.abort();
+    onProgress(0);
+  };
+
+  let place = { x: clientX, y: clientY };
+  const isOnButton = () => {
+    const { left, right, top, bottom } = button.getBoundingClientRect();
+    return place.x >= left && place.x <= right && place.y >= top && place.y <= bottom;
+  };
+  let held = 0;
+  let before = performance.now();
+  const timer = setInterval(() => {
+    const now = performance.now();
+    // SAFETY: If the page hung, the release may still be on its way and arrive after this tick.
+    held += Math.min(now - before, longestTickMs);
+    before = now;
+    if (!isOnButton()) {
+      end();
+    } else if (held < holdMs) {
+      onProgress(held);
+    } else {
+      end();
+      onHeld();
+    }
+  }, tickMs);
+
+  // Auch außerhalb des Fensters erfahren wir so, dass die Maustaste losgelassen ist.
+  if (typeof button.setPointerCapture === 'function') button.setPointerCapture(pointerId);
+  listen('pointermove', (event) => {
+    if (event.pointerId !== pointerId) return;
+    place = { x: event.clientX, y: event.clientY };
+    // SAFETY: While another mouse button is held, letting go of this one reports only a move.
+    if ((event.buttons & primaryButton) === 0 || !isOnButton()) end();
+  });
+  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+    listen(name, (event) => {
+      if (event.pointerId === pointerId) end();
+    });
+  }
+  // SAFETY: A forearm touches the screen at more than one place.
+  listen('pointerdown', () => {
+    end();
+    onOther();
+  });
+  // Danach meldet der Browser das Loslassen nicht mehr.
+  listen('blur', ({ target }) => {
+    // Mit der Maus wandert beim Drücken auch der Fokus. Gemeint ist nur das ganze Fenster.
+    if (!(target instanceof Element)) end();
+  });
+  listen('pagehide', end);
+  listen('contextmenu', (event) => {
+    // Auf dem Touchscreen gehört es zum Halten.
+    if ((event as Partial<PointerEvent>).pointerType !== 'touch') end();
+  });
+  listen('visibilitychange' as 'blur', () => {
+    if (document.visibilityState === 'hidden') end();
+  });
+  return end;
 }

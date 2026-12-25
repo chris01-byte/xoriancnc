@@ -23,6 +23,7 @@ import {
   visibleStatus,
 } from './state/action-availability';
 import { MachineStore } from './state/machine-store';
+import { whenStopIsGone } from './state/press-guard';
 import type { StopAction } from './state/stop-courier';
 import { useMachineStore } from './state/use-machine-store';
 import { MachineWebSocketClient, serviceWebSocketUrl } from './state/websocket-client';
@@ -87,10 +88,14 @@ export function App() {
       sendCommand('override.set', { target, value }),
     [sendCommand],
   );
-  const stopOnLayer = (action: StopAction) => {
-    setStopped(true);
-    void sendCommand(action, {}).catch(() => undefined);
-  };
+  const stopOnLayer = useCallback(
+    (action: StopAction) => {
+      setStopped(true);
+      void sendCommand(action, {}).catch(() => undefined);
+    },
+    [sendCommand],
+  );
+  useEffect(() => whenStopIsGone(() => stopOnLayer('program.stop')), [stopOnLayer]);
   const changeView = useCallback(
     (view: ViewId) => {
       if (view === 'configuration' && !configurationUnlocked) {
@@ -182,14 +187,6 @@ export function App() {
           )}
         </div>
         <UnreadableNotice status={visible} />
-        {isObserver || pendingChange === undefined ? null : (
-          <ToolChangeDialog
-            inProgram={machine?.program?.state === 'active'}
-            onStop={() => stopOnLayer('program.stop')}
-            pending={pendingChange}
-            sendCommand={sendCommand}
-          />
-        )}
         {configurationConfirmationOpen ? (
           <ConfirmDialog
             confirmLabel={de.configuration.accessConfirm}
@@ -203,6 +200,15 @@ export function App() {
             title={de.configuration.accessTitle}
           />
         ) : null}
+        {/* SAFETY: Hier zuletzt. Eine offene Rückfrage deckte sonst „Programm stoppen“ zu. */}
+        {isObserver || pendingChange === undefined ? null : (
+          <ToolChangeDialog
+            inProgram={machine?.program?.state === 'active'}
+            onStop={() => stopOnLayer('program.stop')}
+            pending={pendingChange}
+            sendCommand={sendCommand}
+          />
+        )}
       </div>
       {needsLogin ? (
         <AccessDialog

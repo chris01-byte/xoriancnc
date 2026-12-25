@@ -27,6 +27,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  fireEvent.blur(window); // Kein Finger bleibt liegen.
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -77,8 +78,11 @@ describe('HoldButton', () => {
 
   it.each([
     ['der Finger rutscht hinunter', () => pointer('pointerMove', beside, button())],
-    ['der Browser den Finger verliert', () => pointer('pointerCancel', on, button())],
-    ['der Zeiger woanders gebunden wird', () => pointer('lostPointerCapture', on, button())],
+    // So meldet es der Browser, wenn der Zeiger nicht an den Knopf gebunden ist.
+    ['der Finger anderswo rutscht', () => pointer('pointerMove', beside)],
+    ['jemand anderswo loslässt', () => pointer('pointerUp', beside)],
+    ['der Browser den Finger verliert', () => pointer('pointerCancel', on)],
+    ['der Zeiger woanders gebunden wird', () => pointer('lostPointerCapture', on)],
     [
       // Hält noch eine andere Maustaste, meldet der Browser das Loslassen nur als Bewegung.
       'die Maustaste losgelassen ist',
@@ -123,12 +127,49 @@ describe('HoldButton', () => {
     expect(onHeld).toHaveBeenCalledTimes(1);
   });
 
+  it('SAFETY: erfährt auch außerhalb des Fensters, dass jemand loslässt', () => {
+    // Weggezogen und nach 0,2 s losgelassen: Ohne die Bindung lief die Uhr weiter und bestätigte.
+    const capture = vi.fn();
+    render(view());
+    Object.defineProperty(button(), 'setPointerCapture', { value: capture });
+    press({ pointerId: 7 });
+    expect(capture.mock.calls).toEqual([[7]]);
+  });
+
+  it('SAFETY: ein Unterarm berührt den Bildschirm an mehreren Stellen und bewirkt nichts', () => {
+    render(view());
+
+    press();
+    pass(500);
+    pointer('pointerDown', { pointerId: 2, isPrimary: false });
+    pass(3000);
+    expect(onHeld).not.toHaveBeenCalled();
+    expect(button()).toHaveAccessibleName('Weiter Nur mit einem Finger halten');
+
+    // Der andere liegt noch auf. Dann beginnt auch kein neuer Druck.
+    pointer('pointerUp', {}, button());
+    press({ pointerId: 3, isPrimary: false });
+    pass(3000);
+    expect(onHeld).not.toHaveBeenCalled();
+
+    pointer('pointerUp', { pointerId: 2, isPrimary: false });
+    pointer('pointerUp', { pointerId: 3, isPrimary: false }, button());
+    press();
+    expect(button()).toHaveAccessibleName('Weiter 1 Sekunde halten');
+    pass(1000);
+    expect(onHeld).toHaveBeenCalledTimes(1);
+  });
+
   it('hält durch, wenn der Finger auf dem Knopf wandert oder der Browser langes Halten meldet', () => {
     render(view());
 
     press();
     pass(500);
     pointer('pointerMove', { ...on, clientX: 290, clientY: 155 }, button());
+    // Eine Maus, die nur vorbeikommt, zählt nicht als zweiter Finger.
+    pointer('pointerMove', { pointerId: 9, pointerType: 'mouse' });
+    // Mit der Maus wandert beim Drücken der Fokus vom Dialog auf den Knopf.
+    fireEvent.blur(document.body);
     const menu = createEvent.contextMenu(button());
     Object.defineProperty(menu, 'pointerType', { value: 'touch' });
     fireEvent(button(), menu);
@@ -148,6 +189,16 @@ describe('HoldButton', () => {
     expect(onHeld).not.toHaveBeenCalled();
   });
 
+  it('SAFETY: beginnt nicht, während jemand anderswo eine Maustaste hält', () => {
+    // Für den Browser ist der Finger dann trotzdem der erste seiner Art.
+    render(view());
+    pointer('pointerDown', { pointerId: 9, pointerType: 'mouse' });
+    press();
+    pass(3000);
+    expect(onHeld).not.toHaveBeenCalled();
+    expect(button()).toHaveAccessibleName('Weiter Nur mit einem Finger halten');
+  });
+
   it('SAFETY: ein Druck zählt nur, solange der Knopf bedienbar ist', () => {
     // Einen Finger auf einem gesperrten Knopf meldet der Browser genauso.
     const rendered = render(view(true));
@@ -155,9 +206,12 @@ describe('HoldButton', () => {
     pass(500);
     rendered.rerender(view());
     pass(3000);
+    // Er merkt sonst nicht, warum nichts geschieht.
+    expect(button()).toHaveAccessibleName('Weiter Zu früh, bitte neu halten');
     pointer('pointerUp', {}, button());
 
     press();
+    expect(button()).toHaveAccessibleName('Weiter 1 Sekunde halten');
     pass(900);
     rendered.rerender(view(true));
     pass(3000);

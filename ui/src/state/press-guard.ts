@@ -13,6 +13,8 @@ type Wait = keyof typeof pressGuard;
 /** Was so bald danach verschwindet, hat der Bediener selbst geschlossen. */
 const ownDoingMs = 500;
 const checkEveryMs = 50;
+/** So dicht folgt `touchstart` auf `pointerdown`, wenn beide denselben Finger meinen. */
+export const sameTouchMs = 30;
 
 interface Press {
   pointerType: string;
@@ -27,19 +29,27 @@ class Presses {
   private readonly waiting = new Set<(press: Press) => void>();
   /** Wann zuletzt jemand etwas gedrückt oder getippt hat. */
   private actedAt = Number.NEGATIVE_INFINITY;
+  private pointerDownAt = Number.NEGATIVE_INFINITY;
 
   public constructor() {
     const listen = (name: string, listener: (event: PointerEvent) => void) =>
       window.addEventListener(name, listener as EventListener, { capture: true, passive: true });
-    listen('pointerdown', ({ clientX, clientY, isPrimary, pointerId, pointerType, target }) => {
+    listen('pointerdown', (event) => {
+      const { clientX, clientY, isPrimary, pointerId, pointerType, target, timeStamp } = event;
       if (isPrimary) this.forget(pointerType); // Dann liegt kein früherer mehr auf.
       this.held.set(pointerId, { pointerType, x: clientX, y: clientY });
-      // Einen Knopf trifft jetzt nur, wer anhält.
-      const isLost = !(target instanceof Element && target.closest('button') !== null);
-      if (document.body.dataset.guarded === 'true' && isLost) {
-        document.body.dataset.guarded = 'pressed';
-      }
+      this.pointerDownAt = timeStamp;
+      pressBesides(event, target);
     });
+    window.addEventListener(
+      'touchstart',
+      ({ changedTouches, target, timeStamp }) => {
+        // Verschiebt ein anderer Finger gerade die Seite, meldet der Browser keinen Zeiger.
+        if (timeStamp - this.pointerDownAt <= sameTouchMs) return;
+        for (const touch of changedTouches) pressBesides(touch, target);
+      },
+      { capture: true, passive: true },
+    );
     const release = ({ pointerId }: PointerEvent) => {
       const press = this.held.get(pointerId);
       this.held.delete(pointerId);
@@ -58,6 +68,11 @@ class Presses {
     for (const name of ['pointerdown', 'pointerup', 'keydown']) {
       window.addEventListener(name, act, { capture: true, passive: true });
     }
+  }
+
+  /** Ob außer dem jüngsten Druck noch einer anhält. */
+  public areSeveral(): boolean {
+    return this.held.size > 1;
   }
 
   /** Ob jemand eben erst etwas getan hat. */
@@ -111,28 +126,65 @@ type Place = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 const everywhere: Place = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
 /** Wo überall etwas lag, seit es zuletzt ruhig war. */
 let places: Place[] = [];
+/** Und wo darin „Stopp“ lag. */
+let stopPlaces: Place[] = [];
+let stopInstead: () => void = () => undefined;
 let guardWait: Wait = 'quietMs';
 
-function guardPage(layer: HTMLElement | null): void {
+function isIn({ left, right, top, bottom }: Place, x: number, y: number): boolean {
+  return x >= left && x <= right && y >= top && y <= bottom;
+}
+
+/** Ein Druck, solange die Seite geschützt ist. Einen Knopf trifft er nur, wenn der anhält. */
+function pressBesides(
+  { clientX, clientY }: { clientX: number; clientY: number },
+  target: EventTarget | null,
+): void {
+  const isOnButton = target instanceof Element && target.closest('button') !== null;
+  if (document.body.dataset.guarded === undefined || isOnButton) return;
+  // SAFETY: Whoever presses where „Stopp“ was a moment ago means „Stopp“. 50 ms after a tool change
+  // is confirmed the dialog is gone and the spindle starts. In the trial 17 of 17 presses were lost.
+  // Die geschützte Seite selbst ist nicht zu treffen, siehe global.css. Was darüber liegt, schon.
+  const isOnPage = !(target instanceof Element && target.closest('.app-shell') !== null);
+  if (isOnPage && stopPlaces.some((place) => isIn(place, clientX, clientY))) {
+    stopInstead();
+  } else {
+    document.body.dataset.guarded = 'pressed';
+  }
+}
+
+/**
+ * Sagt, wie die Seite anhält, wenn jemand dorthin drückt, wo „Stopp“ eben noch lag. Zurück kommt,
+ * was das beendet.
+ */
+export function whenStopIsGone(stop: () => void): () => void {
+  stopInstead = stop;
+  return () => {
+    stopInstead = () => undefined;
+  };
+}
+
+function guardPage(layer: HTMLElement | null, closesItself: boolean): void {
   endGuard();
   const place = layer?.getBoundingClientRect();
+  for (const button of layer?.querySelectorAll('.stop-button') ?? []) {
+    stopPlaces.push(button.getBoundingClientRect());
+  }
   // SAFETY: Several layers may go one after the other. Whoever goes on pressing means one of them.
   // Without a size nobody knows where it was.
   places.push(place === undefined || place.width === 0 ? everywhere : place);
   // SAFETY: A panel may flash up for a moment only, and whoever saw it reaches for its „Stopp“. In the
   // trial the finger came a second later and started a jog.
-  if (!presses.hasJustActed()) guardWait = 'surpriseMs';
+  if (closesItself || !presses.hasJustActed()) guardWait = 'surpriseMs';
   document.body.dataset.guarded = 'true';
   endGuard = presses.whenQuiet(
     () => {
       places = [];
+      stopPlaces = [];
       guardWait = 'quietMs';
       delete document.body.dataset.guarded;
     },
-    ({ x, y }) =>
-      places.some(
-        ({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom,
-      ),
+    ({ x, y }) => places.some((lay) => isIn(lay, x, y)),
     guardWait,
   );
 }
@@ -140,18 +192,40 @@ function guardPage(layer: HTMLElement | null): void {
 /**
  * Für alles, was über der Seite liegt. Zurück kommt die `ref` für seine sichtbare Fläche. Verschwindet
  * es, nimmt die Seite kurz nur noch `StopButton` an. Wer dort weiterdrückt, wo es lag, verlängert das.
+ * Mit `closesItself` verschwindet es nie mit dem Druck selbst, auch wenn eben jemand gedrückt hat.
  *
  * SAFETY: Whoever hammers on a button goes on pressing when the dialog with this button is gone, and
  * a finger that is still down clicks whatever lies below. In the trial that was a homing run of
  * 20 mm and a jog of 5 mm.
  */
-export function useCover<Layer extends HTMLElement>(): RefObject<Layer | null> {
+export function useCover<Layer extends HTMLElement>(closesItself = false): RefObject<Layer | null> {
   const surface = useRef<Layer>(null);
   useLayoutEffect(() => {
     const layer = surface.current;
-    return () => guardPage(layer);
-  }, []);
+    return () => guardPage(layer, closesItself);
+  }, [closesItself]);
   return surface;
+}
+
+/** Ob gerade noch etwas anderes auf dem Bildschirm liegt oder eine Taste der Maus gedrückt ist. */
+export function areSeveralPressing(): boolean {
+  return presses.areSeveral();
+}
+
+/**
+ * Sagt, ob `key` schon so lange zu sehen ist, dass es jemand gelesen haben kann. Anders als bei
+ * `useSettled` verlängern Drücke das nicht. Das genügt nur vor einem Knopf, der zu halten ist.
+ */
+export function useReadable(key: string): boolean {
+  const [readable, setReadable] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setReadable(key), pressGuard.surpriseMs);
+    return () => {
+      clearTimeout(timer);
+      setReadable(null);
+    };
+  }, [key]);
+  return readable === key;
 }
 
 /**

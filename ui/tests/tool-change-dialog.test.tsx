@@ -5,11 +5,12 @@ import type { PendingToolChange } from '../src/api/protocol';
 import { ToolChangeDialog } from '../src/components/tool-change-dialog';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
+import { pressGuard } from '../src/state/press-guard';
 import { acceptedResponse, pendingToolChange, rejectedResponse } from './fixtures';
 import { pointer } from './pointer';
 
 const emptySpindle = { ...pendingToolChange, tool: { tool: 0 } };
-const inserted = () => screen.getByRole('button', { name: 'T2 ist eingesetzt 1 Sekunde halten' });
+const inserted = () => screen.getByRole('button', { name: /^T2 ist eingesetzt/ });
 const stop = () => screen.getByRole('button', { name: de.toolChange.stop });
 const view = (sendCommand: CommandSender, pending = pendingToolChange, onStop = vi.fn()) => (
   <ToolChangeDialog inProgram onStop={onStop} pending={pending} sendCommand={sendCommand} />
@@ -38,10 +39,13 @@ describe('ToolChangeDialog', () => {
     fireEvent.click(inserted());
     expect(sendCommand).not.toHaveBeenCalled();
     await hold();
-    expect(inserted()).toBeDisabled();
-    await hold();
     const confirmed = ['tool_change.confirm', { event_id: 'change-1', tool: 2 }];
     expect(sendCommand.mock.calls).toEqual([confirmed]);
+    // An einer trägen Leitung läuft erst gleich alles an. Wer das für gescheitert hält, greift dann
+    // gerade hinein.
+    expect(screen.getByText(de.toolChange.confirmed)).toBeInTheDocument();
+    expect(de.toolChange.confirmed).toMatch(/hände weg/i);
+    expect(screen.queryByRole('button', { name: /^T2/ })).not.toBeInTheDocument();
 
     // SAFETY: Verlangt das Programm dasselbe Werkzeug noch einmal, gilt die Bestätigung nicht mehr.
     stop().focus();
@@ -65,18 +69,74 @@ describe('ToolChangeDialog', () => {
   });
 
   it.each([
-    ['abgelehnt', () => Promise.resolve(rejectedResponse('x', 'not_executed'))],
-    ['verloren', () => Promise.reject(new Error('weg'))],
-  ])('lässt sich noch einmal bestätigen, wenn die erste %s wurde', async (_case, answer) => {
+    [
+      'abgelehnt',
+      () => Promise.resolve(rejectedResponse('x', 'not_executed')),
+      de.commandReasons.not_executed,
+    ],
+    [
+      'mit einer Begründung abgelehnt',
+      () => Promise.resolve(rejectedResponse('x', 'wrong_tool', 'LinuxCNC wartet auf T3.')),
+      'LinuxCNC wartet auf T3.',
+    ],
+    ['verloren', () => Promise.reject(new Error('weg')), de.localErrors.connectionLost],
+  ])('sagt, warum sie nicht gilt, wenn sie %s wurde, und nimmt die nächste', async (...test) => {
+    // Die Meldungsliste liegt unter dem Dialog, am Telefon weit außerhalb des Bilds.
+    const [, answer, reason] = test;
     const sendCommand = vi.fn<CommandSender>().mockImplementation(answer);
-    render(view(sendCommand));
+    const dialog = render(view(sendCommand));
     await pass(50);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     await hold();
     await pass(50);
+    expect(screen.getByRole('alert')).toHaveTextContent(reason);
     expect(inserted()).toBeEnabled();
     await hold();
     expect(sendCommand).toHaveBeenCalledTimes(2);
+
+    dialog.rerender(view(sendCommand, { ...pendingToolChange, event_id: 'change-2' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: eine späte Antwort gilt nicht für den nächsten Wechsel', async () => {
+    let refuse: () => void = () => undefined;
+    const sendCommand = vi.fn<CommandSender>().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refuse = () => resolve(rejectedResponse('x', 'not_found'));
+        }),
+    );
+    sendCommand.mockReturnValue(new Promise(() => undefined));
+    const dialog = render(view(sendCommand));
+    await pass(50);
+    await hold();
+    dialog.rerender(view(sendCommand, { ...pendingToolChange, event_id: 'change-2' }));
+    await pass(50);
+    await hold();
+    refuse();
+    await pass(50);
+
+    // Die zweite Bestätigung ist noch unterwegs.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText(de.toolChange.confirmed)).toBeInTheDocument();
+  });
+
+  it('SAFETY: ist erst zu bestätigen, wenn ihn jemand lesen konnte, auch wer ungeduldig drückt', async () => {
+    // Jeder Druck verlängerte die Sperre um 2 s. Wer es immer wieder versuchte, kam nie durch.
+    pressGuard.surpriseMs = 2000;
+    const sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('x'));
+    render(view(sendCommand));
+
+    await hold(inserted(), 600);
+    await hold(inserted(), 1350);
+    expect(inserted()).toBeDisabled();
+    expect(inserted()).toHaveTextContent(de.hold.early);
+    await pass(100);
+    expect(inserted()).toBeEnabled();
+    expect(sendCommand).not.toHaveBeenCalled();
+    await hold();
+    expect(sendCommand).toHaveBeenCalledTimes(1);
   });
 
   it('SAFETY: lässt sich mit keiner Taste bestätigen und nimmt der Ansicht darunter den Fokus', async () => {
@@ -124,6 +184,7 @@ describe('ToolChangeDialog', () => {
     [false, de.toolChange.spindleTurning, true],
     [null, de.toolChange.spindleUnknown, true],
   ])('SAFETY: sagt, ob die Spindel steht: %s', (spindle_at_rest, text, warns) => {
+    if (warns) expect(text).toMatch(/hineingreifen/i);
     // LinuxCNC schaltet sie nur aus und wartet nicht. Gesperrt ist deshalb nichts (ADR-0027).
     const pending: PendingToolChange = { ...pendingToolChange, spindle_at_rest };
     render(view(vi.fn<CommandSender>(), pending));

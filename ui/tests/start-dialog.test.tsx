@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import programSchema from '../../docs/api/program.schema.json';
 import type { Finding, ProgramCheck } from '../src/api/program-check';
 import type { CommandResponse, StatusData } from '../src/api/protocol';
 import { StartDialog } from '../src/components/start-dialog';
@@ -162,6 +163,23 @@ describe('StartDialog', () => {
     );
   });
 
+  it('SAFETY: macht für keinen Befund des Vertrags eine Ausnahme', async () => {
+    const codes = programSchema.$defs.finding_code.enum;
+    const severity = 'confirm';
+    answer({ findings: codes.map((code) => ({ code, severity, message: code, line: null })) });
+    render(dialog());
+
+    const boxes = await screen.findAllByRole('checkbox');
+    expect(boxes).toHaveLength(codes.length);
+    for (const box of boxes) fireEvent.click(box);
+    for (const box of boxes) {
+      expect(startButton()).toBeEnabled();
+      fireEvent.click(box);
+      expect(startButton(), box.closest('label')!.textContent!).toBeDisabled();
+      fireEvent.click(box);
+    }
+  });
+
   it('zeigt einen Hinweis, ohne dafür eine Bestätigung zu verlangen', async () => {
     const note: Finding = {
       code: 'corners_rounded',
@@ -274,7 +292,15 @@ describe('StartDialog', () => {
     answer({ tool_changes: 3, estimated_seconds: 754 });
     render(dialog());
 
-    expect(await screen.findByText(/^3-mal\. Das Programm wartet/)).toBeInTheDocument();
+    expect(await screen.findByText('3-mal, das Programm wartet dann')).toBeInTheDocument();
+    expect(screen.getByText('etwa 13 min ohne die Werkzeugwechsel')).toBeInTheDocument();
+  });
+
+  it('zählt auch einen einzigen Wechsel', async () => {
+    answer({ tool_changes: 1, estimated_seconds: 754 });
+    render(dialog());
+
+    expect(await screen.findByText(/^1-mal,/)).toBeInTheDocument();
     expect(screen.getByText('etwa 13 min ohne die Werkzeugwechsel')).toBeInTheDocument();
   });
 

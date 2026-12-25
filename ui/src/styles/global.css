@@ -1807,6 +1807,56 @@ body[data-guarded='pressed'] .press-hint {
   background: var(--palette-1d2933);
 }
 
+/* Sonst startet jemand, ohne zu merken, dass darunter noch etwas steht. */
+.start-dialog {
+  container-type: scroll-state;
+}
+
+.start-dialog__actions::before {
+  position: absolute;
+  bottom: 100%;
+  inset-inline: 0;
+  padding-top: 24px;
+  background: linear-gradient(transparent, var(--palette-1d2933) 60%);
+  color: var(--color-warning);
+  content: '▼';
+  opacity: 0;
+  pointer-events: none;
+  text-align: center;
+}
+
+@container scroll-state(scrollable: bottom) {
+  .start-dialog__actions::before {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 480px), (max-height: 620px) {
+  .start-dialog {
+    gap: 10px;
+    padding: 16px;
+  }
+
+  .start-dialog__clean {
+    padding: 6px 12px;
+  }
+
+  .start-dialog__ranges th,
+  .start-dialog__ranges td {
+    padding-block: 3px;
+  }
+
+  .start-dialog__facts {
+    row-gap: 4px;
+  }
+
+  .start-dialog__actions {
+    bottom: -16px;
+    margin: 0 -16px -16px;
+    padding: 8px 16px 16px;
+  }
+}
+
 .probe-dialog h3 {
   margin: 0;
   font-size: 1rem;
@@ -1963,6 +2013,22 @@ body[data-guarded='pressed'] .press-hint {
   border-left-color: var(--color-warning);
   background: var(--palette-3d3020);
   font-weight: 700;
+}
+
+.tool-change-dialog__problem {
+  color: var(--palette-ff9ca5);
+  font-weight: 700;
+}
+
+.tool-change-dialog__confirmed {
+  display: grid;
+  place-content: center;
+  padding: 0 12px;
+  border: 1px solid var(--color-warning);
+  border-radius: 6px;
+  background: var(--palette-3d3020);
+  font-weight: 700;
+  text-align: center;
 }
 
 /* Stoppen geht immer, auch wenn der Dialog nicht ganz auf den Bildschirm passt. */

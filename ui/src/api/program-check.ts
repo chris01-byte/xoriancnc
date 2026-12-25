@@ -1,4 +1,4 @@
-import { axes, wcsValues, type Axis, type Position, type Wcs } from './protocol';
+import { axes, isCount, wcsValues, type Axis, type Position, type Wcs } from './protocol';
 
 /** Ergebnis von `program.check`, siehe `program.schema.json#/$defs/program_check`. */
 export interface ProgramCheck {
@@ -62,7 +62,7 @@ export function parseProgramCheck(value: unknown): ProgramCheck | null {
     !Array.isArray(value.tools) ||
     !value.tools.every(isUsedTool) ||
     !isOrigin(value.origin) ||
-    !(value.tool_changes === null || Number.isInteger(value.tool_changes)) ||
+    !(value.tool_changes === null || isCount(value.tool_changes)) ||
     !(value.estimated_seconds === null || isNumber(value.estimated_seconds))
   ) {
     return null;

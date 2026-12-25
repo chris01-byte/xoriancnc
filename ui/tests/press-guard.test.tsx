@@ -449,20 +449,18 @@ describe('Zwei Werkzeugwechsel kurz nacheinander', () => {
     pointer('pointerDown', { buttons: 1 }, goOn());
     await pass(1300);
     rendered.rerender(change('zwei'));
-    await pass(3000);
-    expect(goOn()).toBeDisabled();
-    pointer('pointerUp', {}, goOn());
-
-    // Auch wer weiter hämmert, bestätigt nichts.
-    for (let taps = 0; taps < 5; taps += 1) {
-      tap();
-      expect(goOn()).toBeDisabled();
-      await pass(300);
-    }
     // „Programm stoppen“ geht dagegen immer.
     expect(screen.getByRole('button', { name: de.toolChange.stop })).toBeEnabled();
-    await pass(2050);
-    expect(goOn()).toBeEnabled();
+    await pass(1950);
+    expect(goOn()).toBeDisabled();
+    await pass(3000);
+    pointer('pointerUp', { buttons: 0 }, goOn());
+
+    // Auch wer weiter hämmert, bestätigt nichts.
+    for (let taps = 0; taps < 10; taps += 1) {
+      tap({ buttons: 1 }, goOn());
+      await pass(300);
+    }
     expect(sendCommand.mock.calls).toEqual([
       ['tool_change.confirm', { event_id: 'eins', tool: 2 }],
     ]);

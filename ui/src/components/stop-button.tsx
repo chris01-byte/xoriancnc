@@ -1,5 +1,6 @@
 import type { ComponentProps, SyntheticEvent } from 'react';
 
+import { sameTouchMs } from '../state/press-guard';
 import { TouchButton } from './touch-button';
 
 interface StopButtonProps extends Omit<
@@ -9,8 +10,6 @@ interface StopButtonProps extends Omit<
   onStop: () => void;
 }
 
-/** So dicht folgt `touchstart` auf `pointerdown`, wenn beide denselben Finger meinen. */
-const sameTouchMs = 30;
 /** Länger hält niemand einen Knopf. Ein Klick danach gehört nicht mehr zu diesem Druck. */
 const longestPressMs = 60_000;
 
