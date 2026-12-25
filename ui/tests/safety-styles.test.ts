@@ -2,7 +2,22 @@ import { describe, expect, it } from 'vitest';
 
 import { allStyles, rule, sheet } from './styles';
 
+const sources = import.meta.glob<string>('../src/**/*.tsx', {
+  eager: true,
+  import: 'default',
+  query: '?raw',
+});
 const layer = (selector: string) => Number(/z-index: (\d+)/.exec(rule(selector))?.[1]);
+
+describe('SAFETY: Quelltext', () => {
+  it('benutzt nichts vom Browser, das den ersten Druck auf „Stopp“ schluckt', () => {
+    // Eine aufgeklappte Liste schließt der erste Druck nur. Eine Rückfrage des Browsers hält alles an.
+    for (const [file, text] of Object.entries(sources)) {
+      expect(text, file).not.toMatch(/<select|<datalist|type="(date|time|color)"|showModal\(/);
+      expect(text, file).not.toMatch(/\b(alert|confirm|prompt)\((?!\))/);
+    }
+  });
+});
 
 /**
  * Schutz, den nur die Stilvorlage gibt. Dass „Stopp“ immer ganz zu sehen ist, prüfen die Tests im

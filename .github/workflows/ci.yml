@@ -83,6 +83,52 @@ jobs:
       - run: npm run build
       - run: shellcheck ../deploy/*.sh
 
+  ui-faults:
+    name: Oberfläche, eingebaute Fehler, Teil ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - name: Tests bemerken absichtlich eingebaute Fehler
+        run: npm run test:faults -- --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+  # Was jsdom nicht kann: ob „Stopp" zu sehen und zu treffen ist.
+  browser:
+    name: Oberfläche im Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui/browser-tests
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            ui/browser-tests/package-lock.json
+      - run: npm --prefix .. ci
+      - run: npm --prefix .. run build
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+
   # Getrennte Aufträge, weil auf einem Rechner nur ein LinuxCNC zugleich läuft.
   linuxcnc:
     name: LinuxCNC, ${{ matrix.name }}
@@ -153,3 +199,50 @@ jobs:
       - name: Alle Integrationstests wurden wirklich ausgeführt
         if: ${{ !cancelled() }}
         run: python3 tools/require_integration_tests.py service/linuxcnc.xml --minimum ${{ matrix.minimum }}
+
+  # Der Service läuft wie oben auf Ubuntu 26.04, der Browser daneben auf dem Rechner der CI.
+  machine-browser:
+    name: LinuxCNC im Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            ui/browser-tests/package-lock.json
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run build
+      - name: Service mit LinuxCNC starten
+        run: |
+          docker run --detach --name machine --network host --cap-add=IPC_OWNER \
+            --volume "$PWD:/repository:ro" ubuntu:26.04 sh -ec '
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+                linuxcnc-uspace procps psmisc python3-venv
+              useradd --create-home tester
+              cp --recursive /repository /home/tester/xoriancnc
+              chown --recursive tester: /home/tester
+              cd /home/tester/xoriancnc
+              su tester -c "python3 -m venv --system-site-packages .venv"
+              su tester -c ".venv/bin/python -m pip install ./service"
+              exec su tester -c ".venv/bin/python -m xoriand --profile profiles/sim.toml"'
+      - run: npm ci
+        working-directory: ui/browser-tests
+      - run: npx playwright install --with-deps chromium
+        working-directory: ui/browser-tests
+      - name: Warten, bis die Steuerung bereit ist
+        run: |
+          timeout 300 sh -c '
+            until curl --silent http://127.0.0.1:8400/api/v1/health | grep --quiet "\"service\": *\"ready\""
+            do sleep 2; done'
+      - run: npm run test:machine
+        working-directory: ui/browser-tests
+        env:
+          XORIAN_URL: http://127.0.0.1:8400
+      - name: Ausgabe des Service
+        if: ${{ failure() }}
+        run: docker logs --tail 200 machine

@@ -18,6 +18,8 @@ export default defineConfig({
   test: {
     // Die Tests im echten Browser laufen mit Playwright.
     include: ['tests/**/*.test.{ts,tsx}'],
+    // Sonst wären die Stilvorlagen leer, die ein paar Tests als Text lesen.
+    css: true,
     environment: 'jsdom',
     setupFiles: './tests/setup.ts',
     restoreMocks: true,

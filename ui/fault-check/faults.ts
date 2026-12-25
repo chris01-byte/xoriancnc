@@ -1,0 +1,31 @@
+import type { Damage } from './damage.ts';
+import { connectionFaults } from './faults/connection.ts';
+import { dialogFaults } from './faults/dialogs.ts';
+import { frameFaults } from './faults/frame.ts';
+import { holdFaults } from './faults/holding.ts';
+import { stopFaults } from './faults/stopping.ts';
+import { viewFaults } from './faults/views.ts';
+
+export interface Fault extends Damage {
+  name: string;
+  /** Testdateien, die ihn am ehesten bemerken. Erst danach laufen alle. */
+  tests: readonly string[];
+}
+
+/** Die Fehler einer Datei: was dann falsch läuft, und welche Stelle wie anders lautet. */
+export interface FaultyFile {
+  file: string;
+  tests: readonly string[];
+  faults: readonly (readonly [name: string, before: string, after: string])[];
+}
+
+export const faults: readonly Fault[] = [
+  ...connectionFaults,
+  ...stopFaults,
+  ...holdFaults,
+  ...dialogFaults,
+  ...frameFaults,
+  ...viewFaults,
+].flatMap(({ faults: entries, file, tests }) =>
+  entries.map(([name, before, after]) => ({ name, file, tests, before, after })),
+);

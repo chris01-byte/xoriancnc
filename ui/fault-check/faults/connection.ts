@@ -1,0 +1,468 @@
+import type { FaultyFile } from '../faults.ts';
+
+/** Verbindung, Status und Vertrag. */
+export const connectionFaults: readonly FaultyFile[] = [
+  {
+    file: 'state/websocket-client.ts',
+    tests: ['websocket-client'],
+    faults: [
+      [
+        'Die Oberfläche fragt nur einmal nach der Zeit',
+        'isOnline && steady - this.clockAskedAt >= clockIntervalMs',
+        'isOnline && steady < 0',
+      ],
+      [
+        'Die Oberfläche fragt ständig nach der Zeit',
+        'isOnline && steady - this.clockAskedAt >= clockIntervalMs',
+        'isOnline',
+      ],
+      [
+        'Die Antwort auf die Frage nach der Zeit bleibt ungenutzt',
+        '      if (askedAt !== undefined) this.age.synchronise(askedAt, message.now);\n',
+        '      void askedAt;\n',
+      ],
+      [
+        'Die Antwort zählt ab ihrer Ankunft',
+        'this.age.synchronise(askedAt, message.now)',
+        'this.age.synchronise(now(), message.now)',
+      ],
+      [
+        'Antworten auf die Uhr zählen als Lebenszeichen',
+        '      // Zählt nicht als Lebenszeichen: Ohne neue Werte nützt eine Verbindung nichts.\n',
+        '      this.heardAt = now();\n',
+      ],
+      [
+        'Nach einem Abriss gilt der alte Abstand der Uhren',
+        '        this.age = new StatusAge(this.askedAt);\n',
+        '',
+      ],
+      [
+        'Verbindungsaufbau zählt nicht zum Alter',
+        '        this.age = new StatusAge(this.askedAt);\n',
+        '        this.age = new StatusAge(now());\n',
+      ],
+      [
+        'Standby fällt nicht auf',
+        '    if (sleptMs > asleepMs) {\n',
+        '    if (sleptMs > Number.MAX_VALUE) {\n',
+      ],
+      [
+        'Nach dem Standby stehen alte Werte da',
+        '      this.startedAt = Number.NEGATIVE_INFINITY;\n',
+        '',
+      ],
+      [
+        'Gestellte Uhr gilt als Standby',
+        '    if (sleptMs > asleepMs) {\n',
+        '    if (Math.abs(sleptMs) > asleepMs) {\n',
+      ],
+      ['Überlastete Seite sagt nie, dass ihre Werte alt sind', ' && !this.skippedCheck) {', ') {'],
+      [
+        'Nach einem Hänger der Seite blitzt die Tafel auf',
+        'lateMs > pageStoodStillMs && !this.skippedCheck',
+        'lateMs < 0',
+      ],
+      [
+        'Nach der Anmeldung zählt das Alter von davor',
+        '      this.age = new StatusAge(0);\n      this.store.markLoginRequired();\n',
+        '      this.store.markLoginRequired();\n',
+      ],
+      [
+        'Stopp ohne Verbindung fällt weg',
+        "    if (action === 'program.stop' || action === 'machine.disable') {\n      return this.stop(action);\n    }\n",
+        '',
+      ],
+      [
+        'Kommandos vor alten Werten gehen hinaus',
+        "(connection !== 'online' || freshness === 'lost')",
+        "(connection !== 'online')",
+      ],
+      [
+        'Kommandos ohne Verbindung gehen hinaus',
+        "(connection !== 'online' || freshness === 'lost')",
+        "(freshness === 'lost')",
+      ],
+      ['Loslassen des Jogs wird gesperrt', "  'jog.stop',\n", ''],
+      ['Abbruch des Antastens wird gesperrt', "  'probe.abort',\n", ''],
+      [
+        'Kommandos sagen nicht, vor welchen Werten sie gegeben wurden',
+        '      request.seen_at = this.seenAt;\n',
+        '',
+      ],
+      [
+        'Stumme Verbindung bleibt',
+        '    return !expectsNothing && silentMs >= silenceMs;\n',
+        '    return !expectsNothing && silentMs < 0;\n',
+      ],
+      [
+        'Vor der Anmeldung bricht die Verbindung ab',
+        '    return !expectsNothing && silentMs >= silenceMs;\n',
+        '    return silentMs >= silenceMs;\n',
+      ],
+      [
+        'Verbindungsversuch ohne Ende',
+        '      return silentMs >= openingMs;\n',
+        '      return silentMs < 0;\n',
+      ],
+      [
+        'Alte Verbindung liefert weiter',
+        '      if (this.socket === socket) this.handleMessage(event.data);\n',
+        '      this.handleMessage(event.data);\n',
+      ],
+      [
+        'Unverständliche Nachricht bleibt ohne Folge',
+        '    if (message === null) {\n      this.giveUp(this.socket);\n',
+        '    if (message === null) {\n',
+      ],
+      ['Offene Kommandos warten nach dem Abbruch für immer', '    rejectAll(this.pending);\n', ''],
+      ['Nach dem Verbinden fehlt der Stopp', '        this.stops.connected();\n', ''],
+      ['Nachholen bei jedem Status', '      if (connects) {\n', '      if (true) {\n'],
+      [
+        'Anmeldung zählt als Warten auf Werte',
+        '      this.startedAt = now();\n    }\n    const',
+        '    }\n    const',
+      ],
+      [
+        'Kein neuer Verbindungsversuch',
+        '        this.openSocket();\n      }, this',
+        '      }, this',
+      ],
+      ['Bestätigung des Empfangs kommt nicht an', '      this.stops.received(message.id);\n', ''],
+      ['Wiederholter Stopp ist nicht zu erkennen', '      request.resent = true;\n', ''],
+      ['Alte Verbindung bleibt offen', '    socket?.close();\n', ''],
+      [
+        'Zugang nach dem Abriss bleibt gültig',
+        '    this.accessTokenValue = null;\n    this.store.markInterrupted();\n',
+        '    this.store.markInterrupted();\n',
+      ],
+      [
+        'Fremde Ablehnung erscheint als eigene',
+        "message.status === 'rejected' && this.pending.has(message.id)",
+        "message.status === 'rejected'",
+      ],
+      [
+        'Anmelden nach langem Warten trennt sofort',
+        '    this.heardAt = this.askedAt = now();\n    return this.exchange(this.pendingAccess',
+        '    this.askedAt = now();\n    return this.exchange(this.pendingAccess',
+      ],
+      [
+        'Nach dem Anmelden gelten die Werte als uralt',
+        '    this.heardAt = this.askedAt = now();\n    return this.exchange(this.pendingAccess',
+        '    this.heardAt = now();\n    return this.exchange(this.pendingAccess',
+      ],
+      [
+        'Offene Anmeldung wartet nach dem Abriss für immer',
+        '    rejectAll(this.pendingAccess);\n',
+        '',
+      ],
+      [
+        'Überlastete Seite prüft nach dem ersten Hänger nie wieder nach',
+        '    this.skippedCheck = false;\n',
+        '',
+      ],
+      [
+        'Vor der Anmeldung gehen Kommandos hinaus',
+        "    if (this.store.getSnapshot().connection === 'login') {\n      // Der Service",
+        "    if (this.store.getSnapshot().connection === 'connecting') {\n      // Der Service",
+      ],
+      [
+        'Kennungen auf jedem Gerät gleich',
+        '  const bytes = crypto.getRandomValues(new Uint8Array(16));\n',
+        '  const bytes = new Uint8Array(16);\n',
+      ],
+    ],
+  },
+  {
+    file: 'state/machine-store.ts',
+    tests: ['machine-store', 'control-failure'],
+    faults: [
+      [
+        'Unlesbares Feld behält seinen alten Wert',
+        "      if (name !== 'access' && unreadable.includes(name)) delete status[name];\n",
+        '      void name;\n',
+      ],
+      ['Fehlende Nachricht fällt nicht auf', ' && seq === lastSeq + 1) {', ') {'],
+      [
+        'Nachgelieferte Meldungen stehen doppelt da',
+        '    if (messages.some((known) => known.event.event_id === event.event_id)) {\n      return;\n    }\n',
+        '',
+      ],
+      [
+        'Lücke in den Meldungen bleibt unerwähnt',
+        'event.number > (event.number > latest ? latest : 0) + 1',
+        'event.number > (event.number > latest ? latest : 0) + 1000',
+      ],
+      [
+        'Fehlende älteste Meldungen bleiben unerwähnt',
+        'messages[0]?.event.number ?? 0',
+        'messages[0]?.event.number ?? event.number - 1',
+      ],
+      ['Meldungen wachsen ohne Grenze', '.slice(0, keptMessages)', ''],
+      [
+        'Vor der Anmeldung stehen alte Werte da',
+        "connection: 'login', status: null, messages: []",
+        "connection: 'login', messages: []",
+      ],
+      [
+        'Vor der Anmeldung stehen alte Meldungen da',
+        "connection: 'login', status: null, messages: []",
+        "connection: 'login', status: null",
+      ],
+      [
+        'Abbruch der Verbindung bleibt unerwähnt',
+        "    this.setState({ connection: 'interrupted', lastSeq: null });\n  }",
+        '    this.setState({ lastSeq: null });\n  }',
+      ],
+      ['Rolle geht mit der Verbindung verloren', '      lastRole: status.access.role,\n', ''],
+      [
+        'Lücke im Status lässt den alten stehen',
+        "connection: 'interrupted', status: null, lastSeq: null });\n      return 'reconnect'",
+        "connection: 'interrupted', lastSeq: null });\n      return 'reconnect'",
+      ],
+      [
+        'Abgelehnter Stopp steht nach dem Neustart weiter da',
+        "recovered && stopNotice?.state === 'refused' ? null : stopNotice",
+        'stopNotice',
+      ],
+      [
+        'Überholter Fehler bleibt nach dem Neustart stehen',
+        'commandError: outdated ? null : this.state.commandError',
+        'commandError: this.state.commandError',
+      ],
+    ],
+  },
+  {
+    file: 'state/status-age.ts',
+    tests: ['status-age'],
+    faults: [
+      [
+        'Alter zählt erst ab der Ankunft',
+        '    return Math.min(this.latest.receivedAt, this.latest.sentAt - Math.min(...this.leads));\n',
+        '    return this.latest.receivedAt;\n',
+      ],
+      [
+        'Die schlechteste Messung der Uhr zählt',
+        'Math.min(...this.leads)',
+        'Math.max(...this.leads)',
+      ],
+      [
+        'Nur die letzte Messung der Uhr zählt',
+        'Math.min(...this.leads)',
+        '(this.leads.at(-1) ?? 0)',
+      ],
+      [
+        'Alte Messungen der Uhr zählen für immer',
+        '    if (this.leads.length > clockSamples) this.leads.shift();\n',
+        '',
+      ],
+      [
+        'Ohne Zeit des Service gilt jeder Status als neu',
+        'if (this.leads.length === 0) return this.openedAt;',
+        'if (this.leads.length === 0) return this.latest.receivedAt;',
+      ],
+      [
+        'Nach einem Standby kommen Werte aus der Zukunft',
+        'Math.min(this.latest.receivedAt, this.latest.sentAt - Math.min(...this.leads))',
+        'this.latest.sentAt - Math.min(...this.leads)',
+      ],
+      ['Grau erst nach 5 s', 'staleAfterMs = 500', 'staleAfterMs = 5000'],
+      ['Tafel erst nach 3 s', 'lostAfterMs = 2000', 'lostAfterMs = 3000'],
+      ['Zwanzig Messungen der Uhr werden zu zweien', 'clockSamples = 20', 'clockSamples = 2'],
+    ],
+  },
+  {
+    file: 'state/action-availability.ts',
+    tests: ['action-availability', 'unavailable-functions'],
+    faults: [
+      [
+        'Zu alte Werte bleiben zu sehen',
+        "  return freshness === 'lost' || connection === 'login' ? null : status;\n",
+        "  return connection === 'login' || freshness === undefined ? null : status;\n",
+      ],
+      [
+        'Unbekannte Tätigkeit erlaubt alles',
+        '    activity !== undefined &&\n    rule.during.includes(activity) &&\n',
+        '    (activity === undefined || rule.during.includes(activity)) &&\n',
+      ],
+      [
+        'Unlesbare Referenz gilt als referenziert',
+        '(homed !== undefined && homed.x && homed.y && homed.z)',
+        '(homed === undefined || (homed.x && homed.y && homed.z))',
+      ],
+      [
+        'Unlesbare Sperrliste gibt alles frei',
+        '?.includes(name) ?? true',
+        '?.includes(name) ?? false',
+      ],
+      ['Stopp geht nur mit Verbindung', '    stop: true,\n', '    stop: status !== null,\n'],
+      [
+        'Ausschalten geht nur mit Verbindung',
+        '    disable: true,\n',
+        '    disable: status !== null,\n',
+      ],
+      [
+        'Bewegen geht ohne Verbindung',
+        "  return state.connection === 'online' ? visibleStatus(state) : null;\n",
+        '  return visibleStatus(state);\n',
+      ],
+    ],
+  },
+  {
+    file: 'api/protocol.ts',
+    tests: ['protocol'],
+    faults: [
+      [
+        'Unverständliches Feld fällt nicht auf',
+        '      ...known.filter((name) => !(name in patch)),\n',
+        '',
+      ],
+      [
+        'Voller Status ohne Rolle gilt',
+        '  if (full && patch.access === undefined) {\n    return null;\n  }\n',
+        '',
+      ],
+      [
+        'Offene Bestätigung ungeprüft',
+        'Array.isArray(value) && value.every(isPendingToolChange)',
+        'Array.isArray(value)',
+      ],
+      [
+        'Vertrag: Zustand der Spindel fehlt unbemerkt',
+        "    (value.spindle_at_rest === null || typeof value.spindle_at_rest === 'boolean') &&\n",
+        '',
+      ],
+    ],
+  },
+  {
+    file: 'api/program-check.ts',
+    tests: ['protocol'],
+    faults: [
+      [
+        'Vertrag: Zahl der Wechsel unlesbar',
+        '    !(value.tool_changes === null || isCount(value.tool_changes)) ||\n',
+        '',
+      ],
+      [
+        'Vertrag: halbe Wechsel',
+        'isCount(value.tool_changes)',
+        "typeof value.tool_changes === 'number'",
+      ],
+    ],
+  },
+  {
+    file: 'components/connection-lost.tsx',
+    tests: ['connection'],
+    faults: [
+      [
+        'Tafel zählt nicht mit',
+        'const timer = setInterval(() => setNow(performance.now()), 1000);',
+        'const timer = setInterval(() => undefined, 1000);',
+      ],
+    ],
+  },
+  {
+    file: 'components/unreadable-notice.tsx',
+    tests: ['connection'],
+    faults: [
+      [
+        'Unlesbares bleibt unerwähnt',
+        '  if (missing.length === 0) {',
+        '  if (missing.length >= 0) {',
+      ],
+      [
+        'Unbekannte Tätigkeit klingt harmlos',
+        "const blind = missing.includes('activity') || missing.includes('link');",
+        'const blind = missing.length > 99;',
+      ],
+      [
+        'Alles unlesbar klingt nach einzelnen Feldern',
+        'missing.length === statusFieldNames.length - 1',
+        'missing.length === statusFieldNames.length',
+      ],
+    ],
+  },
+  {
+    file: 'components/access-dialog.tsx',
+    tests: ['access-dialog', 'connection'],
+    faults: [
+      [
+        'Anmeldung nach dem Funkloch nennt den Not-Aus nicht',
+        '{lastRole === null ? null : (',
+        '{lastRole !== undefined ? null : (',
+      ],
+      ['Anmeldung vergisst die letzte Rolle', "lastRole ?? 'observer'", "'observer'"],
+      [
+        'Anmeldung geht zweimal hinaus',
+        'if (pin.length === 0 || pending) return;',
+        'if (pin.length === 0) return;',
+      ],
+      ['PIN bleibt nach einer Ablehnung stehen', "        setPin('');\n", ''],
+      [
+        'Hinter der Anmeldung liegt nichts geschützt',
+        '  const surface = useCover<HTMLFormElement>();\n',
+        '  const surface = useRef<HTMLFormElement>(null);\n',
+      ],
+      [
+        'Anmeldung lässt den Fokus auf der Seite',
+        '  useEffect(() => surface.current?.focus(), [surface]);\n',
+        '',
+      ],
+      [
+        'Eingabetaste meldet nicht an',
+        '      onSubmit={submit}\n',
+        '      onSubmit={(event) => event.preventDefault()}\n',
+      ],
+      [
+        'Wartender Stopp: Rolle bleibt „Beobachten“',
+        "const role = isOperatorOnly ? 'operator' : chosen;",
+        'const role = chosen;',
+      ],
+      [
+        'Wartender Stopp: Rolle lässt sich noch wählen',
+        '{isOperatorOnly ? null : (\n',
+        '{isOperatorOnly && false ? null : (\n',
+      ],
+      [
+        'Stopp verfällt beim Tippen: Rolle springt um',
+        "const role = isOperatorOnly ? 'operator' : chosen;",
+        "const role = isStopWaiting ? 'operator' : chosen;",
+      ],
+      [
+        'Stopp verfällt beim Tippen: Auswahl erscheint wieder',
+        '{isOperatorOnly ? null : (\n',
+        '{isStopWaiting ? null : (\n',
+      ],
+      [
+        'Stopp kommt erst während der Anmeldung dazu',
+        '  if (isStopWaiting && !isOperatorOnly) setIsOperatorOnly(true);\n',
+        '',
+      ],
+      [
+        'Anmeldung verspricht einen verfallenen Stopp',
+        '        {isStopWaiting\n          ? de.access.textForStop',
+        '        {isOperatorOnly\n          ? de.access.textForStop',
+      ],
+    ],
+  },
+  {
+    file: 'components/control-banner.tsx',
+    tests: ['control-failure'],
+    faults: [
+      [
+        'Steuerung ausgefallen: die Ursache fehlt',
+        '      {failure === null ? null : <p className="banner__cause">{failure.cause}</p>}\n',
+        '',
+      ],
+      [
+        'Steuerung ausgefallen: Beobachter bekommen „Neu starten“',
+        '      {readOnly ? null : (\n',
+        '      {readOnly === undefined ? null : (\n',
+      ],
+      [
+        'Steuerung ausgefallen: Neustart geht mehrmals hinaus',
+        'disabled={requested}',
+        'disabled={false}',
+      ],
+    ],
+  },
+];
