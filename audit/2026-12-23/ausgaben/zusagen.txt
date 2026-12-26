@@ -1,0 +1,13 @@
+Vorlage profiles/uhpc-mill.toml mit TODO-Einträgen:
+abgelehnt: ProfileValidationError Profile /home/pruefer/xoriancnc/profiles/uhpc-mill.toml is not ready: unresolved TODO placeholder found. Replace every TODO with a reviewed machine value before
+
+Bindung an 0.0.0.0:
+== LAN-Bindung ohne PIN-Datei
+xoriand: LAN-Freigabe verlangt /etc/xoriancnc/lan-access.toml.
+Exit 2
+== LAN-Bindung mit PIN-Datei (Inhalt ungültig), Modus 0644
+xoriand: Die LAN-Freigabe-Datei muss Modus 0600 haben.
+Exit 2
+== LAN-Bindung mit PIN-Datei (Inhalt ungültig), Modus 0600
+xoriand: Die LAN-Freigabe-Datei enthält keinen gültigen PIN-Hash.
+Exit 2

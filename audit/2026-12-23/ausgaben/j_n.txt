@@ -1,0 +1,5 @@
+[ 10.23] loslassen -> Stillstand: 100 ms, Nachlauf 1.35 mm bei 25 mm/s
+[ 15.51] loslassen -> Stillstand: 102 ms, Nachlauf 1.35 mm bei 25 mm/s
+[ 20.80] loslassen -> Stillstand: 103 ms, Nachlauf 1.60 mm bei 25 mm/s
+[ 26.09] loslassen -> Stillstand: 97 ms, Nachlauf 1.35 mm bei 25 mm/s
+[ 31.38] loslassen -> Stillstand: 103 ms, Nachlauf 1.60 mm bei 25 mm/s

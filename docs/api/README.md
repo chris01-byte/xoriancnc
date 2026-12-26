@@ -11,20 +11,27 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 |-----------------------|--------|
 | `common.schema.json`  | Gemeinsame Definitionen (Achsen, Position, WCS, Zustände) |
 | `status.schema.json`  | Status-Stream Service→UI (Vollzustand + Deltas) |
+| `clock.schema.json`   | Frage nach der Zeit des Service, um das Alter eines Status zu messen |
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
-| `access.schema.json` | LAN-Anmeldung und Rollen für WebSocket-/HTTP-Zugriff |
-| `event.schema.json`   | Asynchrone Ereignisse Service→UI |
+| `access.schema.json` | Anmeldung und Rollen (ADR-0028) |
+| `event.schema.json`   | Ereignisse Service→UI: was geschehen ist |
 | `health.schema.json`  | HTTP-Bereitschaft für Kiosk und Update |
-| `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und Wechselereignisdaten |
-| `program.schema.json` | HTTP-Programmablage und Fehlerantworten |
+| `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und verlangtes Werkzeug |
+| `program.schema.json` | HTTP-Programmablage, Fehlerantworten und Ergebnis der Startprüfung |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
 | `profile-management.schema.json` | HTTP-Vertrag für Profile, Entwürfe und Aktivierung |
+| `log.schema.json`     | Protokoll: Eintrag der Monatsdatei und HTTP-Antwort |
+| `machine-process.schema.json` | Interne Verbindung zwischen Service und Maschinenprozess (ADR-0023) |
 | `examples/`           | Validierbare Beispieldokumente als Referenz |
+
+Das Service-Paket liefert dieselben Schemata mit. Unter
+`service/src/api/contracts/` liegt dafür je Datei ein Verweis hierher. Fehlt
+einer, schlägt `service/tests/test_contracts.py` an.
 
 ## HTTP-Schnittstelle
 
-Basis: `http://<host>:8400/api/v1`. Programme liegen ausschließlich unter
+Basis: `http://127.0.0.1:8400/api/v1`, im Netz siehe [Zugang](#zugang). Programme liegen ausschließlich unter
 `~/.xoriancnc/programs/`. Ein Name ist ein ASCII-Basisdateiname gemäß
 `common.schema.json#/$defs/program_name`; Pfadbestandteile, absolute Pfade und
 URL-dekodierte Escape-Versuche werden abgewiesen.
@@ -37,12 +44,17 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /programs/{name}` | `200 text/plain; charset=utf-8` | Unveränderter G-Code-Text eines Programms |
 | `DELETE /programs/{name}` | `204` | Programm löschen; keine Antwortnutzlast |
 | `GET /programs/{name}/preview?max_deviation_mm=0.05` | `200 application/json`, `preview.schema.json` | Vorschau-Geometrie eines gespeicherten Programms |
+| `POST /programs/{name}/preview?max_deviation_mm=0.05` | `200 application/json`, `preview.schema.json` | Vorschau eines Entwurfs, etwa um ihn zu prüfen. Body wie bei `PUT`, gespeichert wird nichts |
+| `GET /loaded-program` | `200 text/plain; charset=utf-8` | Text der Laufkopie, also der Fassung, die LinuxCNC geöffnet hat |
+| `GET /loaded-program/preview` | `200 application/json`, `preview.schema.json` | Vorschau der Laufkopie. Im Lauf ist es die vom Start |
 | `GET /profiles` | `200 application/json`, `profile_list` | Profile mit Entwurfs- und Aktivstatus |
 | `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils |
 | `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern; unvollständige Entwürfe sind erlaubt, das aktive Profil ist schreibgeschützt |
 | `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Schema- und Semantikprüfung mit strukturierten Fehlern |
-| `POST /profiles/{name}/activate` | `200`, `profile_activation` | Vollständiges Profil kontrolliert aktivieren und LinuxCNC neu starten; bei Sicherheitsablehnung `409` |
+| `POST /profiles/{name}/activate` | `202`, `profile_activation` | Wechsel auf ein vollständiges Profil beginnen; bei Sicherheitsablehnung `409`. Verlauf und Ergebnis stehen im Statusfeld `profile_activation` |
 | `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect` für Simulator oder Mesa-Beobachtung |
+| `GET /log?month=…&limit=…` | `200 application/json`, `log` | Neueste Einträge des Protokolls; ohne `month` der laufende Monat, `limit` höchstens 1000, Standard 200 |
+| `GET /log/{month}` | `200 application/x-ndjson` | Protokolldatei eines Monats zum Speichern, ein Eintrag je Zeile |
 
 Die Antast-Kommandos `probe.edge`, `probe.corner`, `probe.bore`,
 `probe.tool_length`, `probe.apply` und `probe.abort` laufen über WebSocket.
@@ -56,34 +68,192 @@ Programm-HTTP-Fehler haben die Form aus
 folgen dagegen `profile_error` aus `profile-management.schema.json`:
 `{ "v": 1, "reason": "<code>", "message": "…" }`. `reason` ist jeweils
 der maschinenlesbare Vertragswert. Ungültige Namen, Bodies und Query-Werte
-liefern `400`, fehlende Programme oder Profile `404`, und
-Interpreter-/Syntaxfehler der Vorschau `422` mit einer deutschen Meldung
-sowie, falls verfügbar, der 1-basierten Zeilennummer.
+liefern `400`, fehlende Programme oder Profile `404`. Fehler im Programm liefern beim Hochladen und bei
+der Vorschau `422` mit einer Meldung und, falls verfügbar, der 1-basierten Zeilennummer:
+`program_invalid`, wenn es gesperrte Befehle enthält oder die Vorschau es nicht lesen kann,
+`preview_limit`, wenn es endlos oder sehr groß ist. Was am G-Code nicht stimmt, sagt die
+Meldung im englischen Wortlaut von LinuxCNC. `500` mit `internal_error` heißt: Am Programm
+liegt es nicht. Ein zweiter Versuch kann gelingen, etwa wenn der Rechner überlastet war.
 
 Regeln zur Vorschau (ADR-0006): Die Geometrie erzeugt ausschließlich der
 Service über den LinuxCNC-Interpreter im Vorschau-Modus — Bögen werden
-serverseitig mit der Sehnentoleranz `max_deviation_mm` (Standard 0,05 mm)
-tesselliert, Koordinaten sind Werkstückkoordinaten des aktiven WCS in mm.
+serverseitig mit der Sehnentoleranz `max_deviation_mm` (Standard 0,05 mm, mindestens
+0,005 mm) tesselliert. Koordinaten sind **Maschinenkoordinaten der Werkzeugspitze** in mm:
+Der Nullpunkt (WCS und `G92`) ist eingerechnet. Bei aktiver Längenkorrektur
+(`G43`) steht die Z-Achse selbst um die Werkzeuglänge höher. Die Bahn beginnt dort,
+wo die Achsen gerade stehen.
 `points` ist ein flaches Koordinatenfeld und wird in der UI direkt als
-`Float32Array` in eine Three.js-`BufferGeometry` übernommen. Der
-Fortschritt („gefahrener Weg") entsteht durch Vergleich von `paths[].line`
-mit `program.line` aus dem Status-Stream. Die Vorschau ist ein
-Schnappschuss: Nach Änderungen an Offsets oder Werkzeugtabelle fordert die
-UI eine neue an.
+`Float32Array` in eine Three.js-`BufferGeometry` übernommen. Den gefahrenen Weg nennt
+`program.path_index` aus dem Status-Stream: Alle Pfade davor sind gefahren.
+
+Jede Vorschau rechnet in einem eigenen Prozess, mit höchstens 15 s Rechenzeit, 600 MiB
+Speicher und zwei Millionen Punkten (ADR-0026). Der Service merkt sich die letzten
+Ergebnisse, solange sich Programm, Nullpunkte, Werkzeuge und Startlage nicht ändern. Zum
+geladenen Programm rechnet er immer nur die neueste, eine überholte bricht er ab.
+
+## Status, Meldungen und Alter der Werte
+
+Grundlage ist ADR-0034.
+
+**Status Feld für Feld.** `invalid` nennt die Felder, die sich gerade nicht lesen lassen. Sie
+fehlen in `data`, und ihr früherer Wert gilt nicht mehr. Alle anderen stimmen. Ist ein Feld
+wieder lesbar, steht es in derselben Nachricht, in der es aus `invalid` verschwindet.
+
+**Alter.** `sent_at` ist die Zeit, zu der die Maschinenwerte gemessen wurden, in
+Millisekunden. Sie steigt auch dann nicht, wenn der Service läuft, aber von der Maschine nichts
+Neues weiß. Ihr Nullpunkt sagt nichts: Vergleichen lassen sich nur zwei Werte derselben
+Verbindung. Die UI schickt mit jedem Kommando das letzte `sent_at` als `seen_at` zurück.
+
+Wie alt ein Status ist, misst die UI mit `clock.request`. Der Service antwortet mit der Zeit
+(`now`), zu der die Frage ankam. Seit dem Absenden der Frage um `asked` ist bei ihm höchstens so
+viel Zeit vergangen wie auf dem Gerät. Ein Status ist also höchstens `(now − sent_at) + (jetzt −
+asked)` alt. Eine träge Leitung macht diese Grenze größer, nie kleiner.
+
+SAFETY: Ist `seen_at` älter als 2 s, lehnt der Service jedes Kommando ab, das nicht anhält
+(`not_executed`), `jog.start`, `jog.renew`, `program.resume` und `tool_change.confirm` schon ab
+0,5 s.
+`machine.disable`, `program.stop`, `jog.stop` und `probe.abort` kommen nie zu spät und
+scheitern an keinem Feld, das sie nicht brauchen.
+
+Hinter einer trägen Leitung kämen die Erneuerungen eines gehaltenen Jogs noch an, wenn der
+Knopf längst losgelassen ist, denn der Stopp ist genauso spät. Die Frist von 0,5 s zählt für
+ihn deshalb höchstens ab 0,2 s nach `seen_at`. So bremst die Achse spätestens 0,7 s nach dem
+Loslassen, gleich was die Leitung tut. Ebenso verfallen `tool_change.confirm` und `program.resume`,
+die im Maschinenprozess nach derselben Frist nicht mehr gelten: Wer nichts geschehen sieht, hält noch
+einmal, und das zweite „Fortsetzen“ käme erst beim nächsten `M0` an.
+
+**Stopp.** Ein Kommando, das anhält, bestätigt der Service zweimal: `command.received` sofort,
+`command.response` erst, wenn die Achsen stehen. Nur bei `jog.stop` kommt auch die zweite sofort und
+heißt: Die Achse bremst. Bleibt die Antwort aus, weil die Verbindung
+abriss, schickt die UI es mit derselben `id` und `resent: true` noch einmal. Hat das erste schon
+gewirkt, hält der Service nicht ein zweites Mal an. Sonst träfe es eine Arbeit, die inzwischen
+jemand anders begonnen hat. Eine `id` ohne `resent` ist immer ein neues Kommando. Beide
+Nachrichten tragen dieselbe `id`: Erst `type` sagt, ob die Maschine schon steht.
+
+SAFETY: Die `id` muss zufällig sein. Zählte jede Seite ihre Kommandos ab 1, hielte der Service den
+Stopp des einen Geräts für den des anderen und führte ihn nicht aus. Er vergleicht deshalb auch
+Gerät und Aktion und erinnert sich nur 90 s lang.
+
+**Meldungen.** Ein Ereignis sagt, was geschehen ist, nie was gilt. `number` läuft seit dem
+Dienststart fort. Jede neue Verbindung bekommt die letzten 50 noch einmal, die älteste zuerst.
+Dieselbe `event_id` ist dasselbe Ereignis. Eine Lücke in den Nummern heißt: Dazwischen fehlen
+welche, sie stehen im Protokoll. `sender` unterscheidet, was der Service sagt und was LinuxCNC
+meldet. Häufige Meldungen von LinuxCNC übersetzt der Service, dann steht der englische Wortlaut in
+`original`. Die UI zeigt beide, denn suchen lässt sich nur nach dem Wortlaut. Eine Ablehnung und eine
+gescheiterte Vorschau haben nur einen Text. Dort steht er in Klammern dahinter.
+
+**Offene Bestätigungen** stehen im Statusfeld `pending`, bis jemand bestätigt oder die Maschine
+nicht mehr wartet. Bisher gibt es nur den Werkzeugwechsel.
+
+**Achsen.** `axes` nennt je Achse Verfahrweg, Höchstgeschwindigkeit und die Referenzfahrt aus dem
+aktiven Profil. Die UI rechnet daraus die Jog-Geschwindigkeit in mm/min aus und sagt vor einer
+Referenzfahrt, welche Achse wann wohin fährt. Verbindlich prüft weiter der Service.
+
+SAFETY: Steht eine Achse laut `io.limits` schon auf ihrem ausgelösten Referenzschalter, fährt LinuxCNC
+zuerst von ihm weg, gegen die Richtung aus `axes`. `axis.home` lehnt der Service dann mit
+`confirmation_required` ab, bis `on_switch` jede dieser Achsen nennt. Das heißt: Jemand hat
+nachgesehen, und sie steht wirklich dort. Nennt es eine, deren Schalter gar nicht ausgelöst ist, fährt
+auch nichts: Dann widersprechen sich Mensch und Schalter, und er ist wohl defekt. Sind die Schalter
+nicht lesbar (`internal_error`) oder hat eine Achse laut Profil keinen (`not_available`), fährt
+ebenfalls nichts.
+
+SAFETY: Danach wacht der Maschinenprozess über jeden Abschnitt der Fahrt (ADR-0025). Löst ein Schalter
+erst später aus oder geht er aus, bevor seine bestätigte Achse an der Reihe ist, endet die
+Referenzfahrt, bevor diese losfährt. Klemmt er, oder findet sie ihn nicht wieder, endet sie nach 25 mm
+und dem Bremsweg, und spätestens nach dem ganzen Verfahrweg. Wackelt er, endet sie ebenfalls. Löste er dabei
+an zwei verschiedenen Stellen aus, geht auch die Maschine aus, denn LinuxCNC hielte die Achse sonst weiter für
+referenziert. Jedes davon meldet `sequence_failed`.
+
+**Spindel und Werkzeug.** `spindle.at_rest` sagt gemessen, ob die Spindel steht. Ohne frischen Messwert
+ist es `null`, denn `direction: "stopped"` heißt nur, dass sie ausgeschaltet ist. Dass sie stand, bevor
+LinuxCNC sie zuletzt ein- oder ausschaltete, zählt nicht. Soll sie drehen und antwortet der Umrichter
+einmal nicht, ist es sofort `null`: Sie kann seitdem angelaufen sein. `tool.doubtful_numbers` nennt nach
+abgebrochenen Wechseln die Werkzeuge, die vielleicht schon stecken, 0 für keines. Sonst ist es leer.
+
+**Warteschlange.** Jede Verbindung hat ihre eigene. Vom Status schickt der Service nur den
+neuesten, Antworten und Ereignisse der Reihe nach. Liegen 200 davon, trennt er die
+Verbindung. Alle 5 s schickt er einen Ping; bleibt die Antwort 2,5 s aus, trennt er auch.
+
+**Zahl der Verbindungen.** Am Maschinenrechner bleiben höchstens 32 offen, im Netz 32 je Gerät und
+256 zusammen. Am Rechner schließt der Service die überzähligen: Angemeldete bleiben, von den
+übrigen fallen die ältesten zuerst. Im Netz nimmt er weitere nicht an. Das eine zählt nicht zum
+anderen, ein volles Netz sperrt also niemanden an der Maschine aus.
 
 ## Meilenstein 4: Programmablage, Lauf und Vorschau
 
-Die sechs `program.*`-Kommandos werden ausschließlich über WebSocket
+Die `program.*`-Kommandos werden ausschließlich über WebSocket
 korreliert. Der Status-Teilbaum `program` enthält neben Datei, Zeile und
 Zeilenzahl den vom Service bestimmten Fortschritt; die UI berechnet ihn nicht
-selbst. `preview_revision` erhöht sich bei einer Änderung des geladenen
-Programms oder des WCS-Kontexts. Clients verwerfen dann ihren bisherigen
-Vorschau-Schnappschuss und laden ihn erneut.
+selbst. `preview_revision` erhöht sich, wenn zum geladenen Programm eine andere Vorschau
+gehört: nach dem Laden und nach Änderungen an Nullpunkten oder Werkzeugen, beim Start
+auch, wenn irgendein Client noch eine Bahn von einer anderen Startlage zeigt. Clients
+verwerfen dann ihren bisherigen Vorschau-Schnappschuss und laden ihn erneut. Unter
+derselben Nummer bekommen alle dieselbe Vorschau: im Lauf und danach die vom Start, bis
+sich Programm, Nullpunkt oder Werkzeug ändern.
 
-`program_finished` ist ein nicht quittierbares Ereignis mit Programmname und
-der finalen Zeileninformation. Der bisher reservierte Ereignisname
-`program_complete` bleibt v1-kompatibel, wird vom Service jedoch nicht
-ausgeliefert.
+`program.state` sagt, was aus dem geladenen Programm geworden ist: `none`,
+`loaded`, `active`, `finished`, `aborted` oder `failed`. Ob ein aktives Programm
+fährt, pausiert oder auf ein Werkzeug wartet, sagt `activity`.
+
+Das Ereignis `program_ended` nennt Programmname, Ausgang
+(`outcome`) und letzte Zeile. Es kommt für jeden Lauf genau einmal, auch nach
+Stopp, Not-Aus und Ausfall der Steuerung.
+
+**Hinweise.** Was ein Programm mit `MSG` oder `DEBUG` ausgibt, kommt als Ereignis `message`
+mit `severity: "info"` und `sender: "linuxcnc"`, nach den ersten 30 höchstens zehnmal je
+Sekunde. Danach nennt eines, wie viele fehlen.
+
+**Laufkopie.** `program.load` legt eine Kopie an, und nur sie öffnet LinuxCNC. `PUT` und
+`DELETE` sind deshalb jederzeit erlaubt, auch im Lauf. Weicht die gespeicherte Datei ab,
+sagt das `program.source` (`changed` oder `deleted`). `program.checksum` und
+`program.loaded_at` nennen die geladene Fassung. Neu geladen wird nur auf Kommando.
+
+**Startprüfung.** `program.check` prüft die Laufkopie vom jetzigen Stand der Maschine aus.
+Es ist erlaubt, wann `program.start` erlaubt ist, und bewegt nichts. Die Antwort kann bis
+zu 25 s dauern und trägt in `data` das Dokument
+`program.schema.json#/$defs/program_check`:
+
+| `findings[].code` | `severity` | Bedeutung |
+|---|---|---|
+| `travel_exceeded` | `block` | Die Bahn verlässt den Verfahrweg einer Achse |
+| `tool_missing` | `block` | Ein Werkzeug steht nicht in der Werkzeugtabelle, auch das schon eingesetzte |
+| `unsafe_code` | `block` | Das Programm schreibt Dateien oder führt Befehle des Rechners aus |
+| `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, Drehzyklen (`G70` bis `G72`), die in LinuxCNC unfertigen Bohrzyklen `G87` und `G88`, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur |
+| `tool_length_zero` | `confirm` | Ein benutztes Werkzeug hat die Länge 0, oder das Programm schaltet die Längenkorrektur bei leerer Spindel ein |
+| `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen: Nach dem Wechsel fehlt ein `G43`, oder das `H` ist falsch |
+| `tool_length_unused` | `confirm` | Ein Werkzeug arbeitet ohne Längenkorrektur, hat aber laut Tabelle eine Länge. Das stimmt nur, wenn Z mit genau diesem Werkzeug und ohne Korrektur gesetzt ist |
+| `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
+| `tool_change_aborted` | `confirm` | Der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren. Danach fragt es nicht |
+| `low_start` | `confirm` | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und erst danach nach oben.  Nach einem „Stopp" im Werkstück zöge es den Fräser quer hindurch. Beginnt es mit `M6`, fährt Z vorher nach oben |
+| `slanting_move` | `confirm` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, auch auf dem Weg nach oben vor `M6`. Das geschieht nach einem `G40` ohne Weg und nach einer neuen Drehung (`G10 … R`) bei aktivem `G52` oder `G92` |
+| `wcs_changed` | `confirm` | Es gilt ein anderes Nullpunktsystem als zuletzt |
+| `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
+| `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert. Oder mit `G74`, `G84`: Spindel und Achse sind gar nicht gekoppelt |
+| `unset_parameter` | `confirm` | Das Programm liest einen Wert, den es nicht selbst gesetzt hat, etwa `#100`. Geprüft ist es für 0 |
+| `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft |
+| `slanting_move_in_air` | `note` | Dasselbe wie `slanting_move`, aber die ganze Fahrt liegt höher als jeder Schnitt davor |
+| `corners_rounded` | `note` | Das Programm schaltet mit `G64` ohne `P` die Bahntoleranz ab. LinuxCNC rundet dann jede Ecke, so weit es will, und die Vorschau zeigt das nicht |
+
+`note` ist nur ein Hinweis und braucht keine Bestätigung.
+
+`program.start` verlangt die `check_id`, die Laufart `mode` und in `confirmed` jeden
+Befund, der eine Bestätigung braucht. Der Service prüft das selbst:
+
+| `reason` | Bedeutung |
+|---|---|
+| `check_outdated` | Unbekannte Kennung, oder seit der Prüfung kam ein Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann. Neu prüfen |
+| `start_blocked` | Ein Befund sperrt den Start |
+| `confirmation_required` | Ein Befund ist nicht bestätigt |
+
+**Fortschritt.** `progress` ist der Anteil der geschätzten Laufzeit und geht im Lauf nie
+zurück. `path_index` nennt den Pfad der Vorschau, auf dem die Maschine ist, auch im
+richtigen Durchlauf einer Schleife. Alle drei Werte samt `remaining_seconds` sind `null`,
+wenn es keine Vorschau gibt oder die Maschine ihre Bahn verlässt.
+
+**Geprüfter Bereich.** Verlässt eine Achse im Lauf den Bereich aus `axes`, bricht die Maschine
+das Programm ab (`outcome: failed`). Das entfällt nach `probing`, `tapping`,
+`unset_parameter`, `tool_table_changed` und `preview_failed`: Dort steht der Bereich nicht
+fest.
 
 ## Meilenstein 5: Werkzeugtabelle und bestätigter Werkzeugwechsel
 
@@ -95,18 +265,32 @@ Schnappschuss gelesen beziehungsweise ersetzt. Jeder Eintrag enthält `tool`,
 service-seitig ungültig, auch wenn JSON Schema sie nicht als Feldform erkennen
 kann.
 
-Ein Tabellenwechsel erzeugt `tool_table_changed` und erhöht
-`preview_revision`; dadurch laden Clients die Vorschau mit derselben
-Werkzeugtabellenaufnahme neu. `status.tool` enthält zusätzlich die wirksame
-Längenkorrektur in `length_offset_mm`.
+Das Statusfeld `tool_table_checksum` ist die Prüfsumme der geltenden Tabelle. Ändert sie sich,
+laden Clients die Tabelle neu, auch nach einem Profilwechsel. Eine neue Tabelle erhöht auch
+`preview_revision`. Gespeichert wird eine Tabelle erst, wenn LinuxCNC sie
+geladen hat. Sonst bleibt überall die alte. `status.tool` enthält zusätzlich die
+wirksame Längenkorrektur in `length_offset_mm`.
 
-Bei `M6 Tn` hält der Service den Programmlauf im Zustand `tool_change` an und
-sendet `tool_change_request` mit `requires_ack: true`. Ausschließlich
-`event.ack` mit der zugehörigen `event_id` setzt den Wechsel fort.
-`program.stop` bleibt während des Wartens der sichere Abbruchweg. Ein Client,
-der sich während des offenen Wechsels neu verbindet, erhält das noch offene
-Ereignis erneut; der Dialog darf sich deshalb nicht auf UI-lokale Erinnerung
-stützen.
+Bei `Tn M6`, im Programm wie in einer MDI-Zeile, schaltet LinuxCNC die Spindel aus, fährt Z ganz
+nach oben und wartet (ADR-0027). `activity` wird `tool_change`, und in `pending` steht ein
+Eintrag mit `kind: "tool_change"`:
+
+| Feld | Bedeutung |
+|---|---|
+| `event_id` | Kennung dieser einen Anforderung |
+| `tool` | das verlangte Werkzeug, bei `T0` nur `tool: 0`: Die Spindel soll leer werden |
+| `spindle_at_rest` | `true`, wenn die Spindel gemessen steht, `false`, solange sie ausläuft, `null` ohne Messwert |
+
+Ausschließlich `tool_change.confirm` setzt den Wechsel fort, mit der `event_id` und der Nummer des
+eingesetzten Werkzeugs in `tool`. Danach laufen Spindel und Achsen sofort an.
+
+| Ablehnung | Grund |
+|---|---|
+| `wrong_program_state` | Es wartet gerade kein Wechsel |
+| `not_found` | Diese Anforderung gibt es nicht mehr |
+| `wrong_tool` | Eingesetzt ist ein anderes Werkzeug als das verlangte |
+
+`program.stop` bleibt während des Wartens der sichere Abbruchweg.
 
 ## Meilenstein 6: Mesa und Diagnose
 
@@ -117,12 +301,14 @@ und `"mesa"`. Mesa-Profile erlauben ausschließlich die geschlossenen Karten
 Rückmeldung. Endschalter sind absichtlich pro Achse optional, damit ein
 unvollständiger Bestandsumbau geladen und sichtbar geprüft werden kann; der
 Service liefert dafür zwingend eine Warnung, statt Werte oder Verdrahtung zu
-erfinden. `custom_hal.lines` wird erst nach dem generierten HAL angehängt.
+erfinden. Eigene HAL-Zeilen stehen nicht im Profil, sondern in `/etc/xoriancnc/custom.hal`. Sie folgen auf das
+generierte HAL (ADR-0028).
 
 Der Status ergänzt die reinen Beobachtungs-Teilbäume `io` (Endschalter,
 E-Stop-Rückmeldung, Spindelfreigabe und Warnungen) und `link` (Service,
 LinuxCNC, HostMot2). Im Simulator ist `link.hostmot2 = "sim"`. Diese Werte
-sind Anzeige- und Diagnoseinformation, keine Bewegungsfreigabe.
+sind Anzeige- und Diagnoseinformation, keine Bewegungsfreigabe. Nur eine
+Referenzfahrt richtet sich nach `io.limits.*.home`, siehe „Achsen“.
 
 ## Meilenstein 7: Modbus-RTU-Spindelüberwachung
 
@@ -134,39 +320,55 @@ Umrichterregister. `spindle` liefert die gemessenen Werte `rpm_actual`,
 Nach der im Profil festgelegten Zahl fehlgeschlagener Abfragen bleiben die
 letzten Werte sichtbar, sind aber zwingend als veraltet markiert.
 
+Der Service prüft jeden Wert (ADR-0034). Ein unmöglicher ist `null`, die anderen gelten weiter.
+Eine Warnung nennt ihn, bei anhaltendem Fehler nur einmal.
+
 `link.modbus` beschreibt ausschließlich den Beobachtungskanal. Modbus ist
 kein Sicherheitskanal: E-Stop, Spindelfreigabe und jede Bewegung bleiben
 unabhängig davon hartverdrahtet und voll funktionsfähig. Bei einem neuen
-Umrichterfehler sendet der Service einmalig `spindle_drive_fault` mit
-`requires_ack: false`; wiederholte Abfragen desselben Codes erzeugen keinen
-Ereignissturm.
+Umrichterfehler sendet der Service einmalig `spindle_drive_fault`. Kommt derselbe immer wieder,
+meldet er ihn in wachsenden Abständen von einer Minute bis zu einer Stunde.
 
 ## Meilenstein 8: Kiosk-Bereitschaft
 
 `GET /api/v1/health` ist ein kleiner HTTP-Schnappschuss für den lokalen
 Kiosk-Start und den betrieblichen Update-Pfad. Er enthält `service`,
 `linuxcnc`, den vollständigen beobachteten `link`-Teilbaum sowie
-`program_state`. Er ist nicht die Zustandsmaschine und keine Bewegungsfreigabe.
-Nur `service: "ready"` bei verbundenem LinuxCNC liefert HTTP `200`; ein
-getrennter oder fehlerhafter LinuxCNC-Link liefert HTTP `503`, damit ein
-Kiosk nicht vor der Maschine startet. `update.sh` verweigert bei
-`running`, `paused` oder `tool_change` einen Neustart.
+`activity`. Er ist nicht die Zustandsmaschine und keine Bewegungsfreigabe.
+Nur `service: "ready"` bei bereiter Steuerung liefert HTTP `200`. Startet sie
+noch oder ist sie ausgefallen, liefert Health `503` mit der Ursache in `cause`, ebenso
+wenn `activity` nicht lesbar oder älter als 2 s ist.
+Auch dann läuft der Service, und die Oberfläche zeigt, was fehlt. `update.sh`
+startet nur bei `idle`, `off` oder `estop` neu.
 
 ## Meilenstein 9: Profilverwaltung
 
 Maschinenprofile werden unter `/api/v1/profiles` als TOML verwaltet.
 `PUT` speichert auch unvollständige Entwürfe; allein `POST /validate` prüft
 gegen das vollständige Profilschema und liefert jeden Fehler mit `path`,
-`expected`, `found` und `message`. `POST /activate` lehnt eine eingeschaltete
-Maschine mit `wrong_mode` und einen laufenden beziehungsweise beschäftigten
-Ablauf mit `busy` ab. Bei einem fehlgeschlagenen Neustart bleibt das zuvor
-aktive Profil aktiv und die Antwort enthält `rollback: true`.
+`expected`, `found` und `message`. `POST /activate` geht nur bei ausgeschalteter
+Maschine (sonst `wrong_mode`) und nicht, während die Steuerung schon startet
+(`busy`). Er antwortet sofort mit `202`, und der Wechsel läuft
+im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
+
+| `state` | Bedeutung |
+|---|---|
+| `starting` | Die Steuerung startet mit dem neuen Profil |
+| `ready` | Das neue Profil ist aktiv |
+| `rolled_back` | Gescheitert, das vorherige Profil läuft wieder |
+| `failed` | Gescheitert, keine Steuerung ist aktiv. `control.restart` versucht es mit dem vorherigen Profil erneut, danach gilt `rolled_back` |
+
+Der Service antwortet währenddessen auf jede Anfrage, WebSocket-Verbindungen
+bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy` ab
+(`409`).
 
 `POST /detect` ist die Aktion `controller.detect`: `sim` wird ohne Hardware
 bestätigt; Mesa-Ergebnisse bleiben Beobachtung und sind am Zielsystem zu
 prüfen.
 
 ## Meilenstein 10: Antasten und Werkzeuglängenvermessung
+
+**Derzeit gesperrt**, siehe „Gesperrte Funktionen".
 
 Ein optionaler Profilblock `[probe]` enthält den Tastersignal-Eingang sowie
 alle Bewegungswerte ohne Defaults. `status.io.probe` ist dessen reines
@@ -180,34 +382,146 @@ jedes Ende über `probe_result`; ein gemessenes Ergebnis wird erst über
 zustand erreichbar. Der Service prüft die Voraussetzungen und führt die
 Tastspitzenkorrektur aus; die UI zeigt nur die Ergebnisdaten.
 
-## Meilenstein 11: Arbeitskopie, Probelauf und Restzeit
+## Meilenstein 11: Probelauf und Restzeit
 
-`program.start` verlangt die explizite boolesche Wahl `dry_run`. Der
-`program`-Status enthält `dry_run`, `remaining_seconds` und
-`remaining_paused`; alle drei werden ausschließlich vom Service bestimmt.
-Ein `PUT` auf ein laufendes Programm liefert HTTP `409` mit `reason: "busy"`.
-Speichert ein Client ein nur geladenes Programm, meldet `program_upload` mit
-`reloaded: true` dessen kontrolliertes Neuladen.
+**Der Probelauf ist derzeit gesperrt**, siehe „Gesperrte Funktionen".
 
-`GET /api/v1/programs/{name}/preview?dry_run=true` verschiebt die ausschließlich
-serverseitig vom Interpreter berechnete Bahn um den profilierten
-`dry_run_z_lift_mm`-Abstand. Die UI verwendet dies nur für die Anzeige; sie
-berechnet oder interpretiert keine G-Code-Bewegung selbst.
+`program.start` verlangt die ausdrückliche Laufart `mode`: `normal` oder `z_locked` für
+den Probelauf mit festgehaltener Z-Achse. Der `program`-Status enthält
+`remaining_seconds` und `remaining_paused`; beide werden ausschließlich vom Service
+bestimmt.
 
-## Meilenstein 12: LAN-Freigabe und Rollen
+## Zugang
 
-Ein Service, der nicht ausschließlich an localhost bindet, verlangt eine
-Anmeldung nach `access.schema.json`. `access.authenticate` erhält die Rolle
-`observer` oder `operator` und die PIN ausschließlich über den WebSocket; die
-Antwort enthält einen kurzlebigen, undurchsichtigen `access_token` für die
-zugehörigen HTTP-Anfragen. Der PIN-Wert wird weder gespeichert noch in einem
-Profil oder einer API-Antwort wiederholt.
+Grundlage ist ADR-0028. Der Service hat zwei Zugänge mit denselben Wegen:
 
-`observer` darf Status, Programmliste und serverseitige Vorschau lesen, aber
-keine Maschinenkommandos oder HTTP-Schreiboperationen ausführen. Der Service
-antwortet dabei mit `forbidden`, unabhängig davon, ob die UI ein Stellteil
-ausblendet. localhost-Sitzungen erhalten weiterhin ohne Anmeldung die Rolle
-`operator`.
+| | am Maschinenrechner | im Netz |
+|---|---|---|
+| Adresse | `http://127.0.0.1:8400` | `https://<Name>:8443`, nur mit Freigabe |
+| `method` | `access_key` | `password` |
+| Rolle nach der Anmeldung | `operator` | `observer` |
+
+**Herkunft.** Eine Anfrage, deren `Host` kein eigener Name ist, bekommt `403` und `forbidden`,
+ebenso eine mit fremdem `Origin` und eine, die laut `Sec-Fetch-Site` eine fremde Seite auslöst.
+Nur als ganze Seite öffnen darf ein Link die Oberfläche von überall. Das gilt für jeden Weg, auch
+für `/ws`, `/health` und die Oberfläche selbst. Programme, die kein Browser sind, schicken kein
+`Origin` und brauchen auch keines. Wer im Browser die falsche Adresse öffnet, bekommt statt JSON
+einen Satz zu lesen.
+
+**Anmeldung.** Jede Verbindung beginnt ohne Rolle. Der Service schickt als Erstes
+`access.required`. Bis zur Anmeldung folgt weder Status noch Meldung, und er liest nur
+`access.authenticate`: Alles andere, auch eine Anmeldung, die nicht dem Schema entspricht oder
+länger als 2048 Zeichen ist, beendet die Verbindung ohne Antwort. Die Rolle steht in der Antwort.
+Wählen lässt sie sich nicht. Angemeldet wird einmal je Verbindung.
+
+**HTTP.** Zur Antwort gehört ein `access_token`. Die UI schickt ihn mit jeder HTTP-Anfrage als
+Kopfzeile `X-Xorian-Access`. Er gilt, solange die Verbindung besteht, und nur an dem Zugang, der
+ihn ausgestellt hat. Ohne ihn antworten nur die Oberfläche und, am Maschinenrechner, `/health`.
+
+**`observer`** bekommt Status und Meldungen und liest `/loaded-program`, dessen Vorschau und
+`/health`. Jede andere Anfrage und jedes Kommando lehnt der Service mit `forbidden` ab, gleich
+was die UI anbietet.
+
+**`locked`.** Nach fünf falschen Kennwörtern insgesamt nimmt das Netz 60 s lang keine Anmeldung
+an, nach jedem weiteren doppelt so lang, höchstens einen Tag. `locked_seconds` nennt den Rest. Am
+Maschinenrechner gibt es keine Sperre. Dasselbe falsche Kennwort zählt nur einmal: Beim Raten hilft
+es niemandem, und nach einem neuen Kennwort sperrten sonst ein paar offene Tablets das Netz.
+
+Auf ein geprüftes Kennwort folgt immer `invalid_secret`, auch wenn es die Sperre auslöst. Dann vergisst
+die UI es. Auf `locked` behält sie es und versucht es nach `locked_seconds` von selbst noch einmal, denn
+es wurde nicht geprüft.
+
+`access.network` im Status sagt, ob andere Geräte zusehen können und unter welcher Adresse. Lässt sich
+die Freigabe nicht öffnen, versucht es der Service alle 30 s noch einmal.
+
+## Was die Maschine tut
+
+`activity` beantwortet das mit genau einem Wert. Namen, Belege und was wann erlaubt
+ist, stehen in [`zustandsmaschine.md`](../service/zustandsmaschine.md). Die UI graut
+danach Knöpfe aus, verbindlich prüft der Maschinenprozess (ADR-0025).
+
+**Kommandos.** `accepted` heißt: belegt oder begonnen. Was ohne Bewegung geht, wird erst
+beantwortet, wenn LinuxCNC die Wirkung zeigt. Eine Bewegung wird bei ihrem Beginn
+beantwortet, scheitert sie später, folgt eine Meldung mit `severity: "error"`. Führt LinuxCNC ein
+erlaubtes Kommando nicht aus, ist `reason` `not_executed`, und `message` nennt die
+Ursache.
+
+**Reihenfolge.** Kommandos einer Verbindung erreichen die Maschine in der Reihenfolge, in
+der sie ankommen. Keines wartet auf die Antwort eines früheren, damit nichts einen Stopp
+aufhält. Antworten können deshalb in anderer Reihenfolge eintreffen, die `id` ordnet sie
+zu. Wer auf ein Ergebnis aufbaut, wartet dessen Antwort ab. Sind auf einer Verbindung schon
+32 Kommandos offen, folgt auf jedes weitere `busy`, nur nicht auf eines, das anhält. Sind es
+64, bekommt jedes weitere außer einem Stopp gar keine Antwort. Schaltet jemand aus, während ein
+Stopp noch bremst, werden beide beantwortet, wenn die Maschine stromlos steht.
+
+**Gehaltener Jog.** `jog.start` beginnt ihn, `jog.stop` beendet ihn. Dazwischen
+verlängert `jog.renew` eine Frist von 0,5 s, die UI schickt es alle 0,15 s. Läuft die
+Frist ab, hält der Maschinenprozess die Achse an und meldet `deadman_stop`. Danach
+antwortet er auf `jog.renew` mit `jog_ended`: Eine Erneuerung beginnt nie eine
+Bewegung, auch nicht nach einer Verbindungslücke. Jeder Jog gehört zu seiner
+Verbindung und endet mit ihr.
+
+## Steuerung: Start, Ausfall und Neustart
+
+Der Service läuft unabhängig von der Steuerung, also von LinuxCNC samt
+Maschinenprozess (ADR-0023). `link.linuxcnc` nennt ihren Zustand:
+
+| Wert | Bedeutung |
+|---|---|
+| `starting` | wird gestartet, höchstens 20 s je Versuch |
+| `connected` | der Maschinenprozess meldet sich laufend |
+| `failed` | nicht gestartet, beendet oder seit 0,5 s ohne Antwort. `linuxcnc_failure` nennt die Ursache, die letzten Zeilen von LinuxCNC und mit `during`, ob sie vorher lief |
+
+**Solange der Wert nicht `connected` ist, sind alle Maschinenwerte im Status
+Platzhalter.** Die UI zeigt sie nicht an. Ausgenommen ist, was der Umrichter
+misst, denn das liest der Service selbst: Dreht die Spindel nach einem Ausfall
+noch (`spindle.at_rest` ist `false`), warnt das Zustandsfeld davor. Jedes
+Kommando an die Maschine wird
+abgelehnt, auch Stopp und Ausschalten: mit `control_starting` oder
+`control_failed`. Nur `tool.table.get` bleibt möglich.
+
+Der Übergang nach `failed` erzeugt einmal das Ereignis `control_failed`. Von
+allein startet nichts neu. `control.restart` ist nur bei `failed` erlaubt, sonst
+folgt `busy` (startet gerade) oder `wrong_mode` (läuft). Danach ist die Maschine
+im Not-Aus, nicht referenziert, und ein geladenes Programm ist vergessen.
+
+Ein Ausfall ist endgültig. Der Service beendet die Steuerung, auch wenn sie sich noch
+einmal meldet. Stockt sie nur kurz (0,3 bis 0,5 s), löst die Freigabekette aus, der
+Wert bleibt `connected`, und eine Meldung verlangt, neu einzuschalten.
+
+`release` zeigt die Freigabekette im Echtzeitteil (ADR-0024). Das Feld ist reine
+Anzeige.
+
+## Protokoll
+
+Der Service zeichnet jedes Kommando mit Absender, Ergebnis und Dauer auf, dazu
+Zustandswechsel, Meldungen, Störungen und Änderungen an Programmen und Profilen.
+Die Einträge gehen ins Systemjournal und in eine Datei je Monat unter
+`~/.xoriancnc/log/`. Beide HTTP-Ressourcen verlangen die Rolle `operator`.
+
+Damit Wichtiges nicht untergeht, steht vom gehaltenen Jog nur der Beginn im
+Protokoll und von einem verstellten Override nur der Wert, bei dem er stehen
+bleibt. Von einer Verbindung ohne Bedienrecht steht nur der erste Versuch darin,
+ohne seinen Inhalt. Lange Einzelheiten werden gekürzt (`shortened`). Ist die Datei
+eines Monats 100 MiB groß, nimmt nur noch das Systemjournal Neues auf.
+
+## Gesperrte Funktionen
+
+Funktionen, die nachweislich gefährlich arbeiten, lehnt der Service in jedem
+Maschinenzustand mit `reason: "not_available"` ab. Er nennt sie im Statusfeld
+`unavailable_functions`. Die UI graut die Stellteile aus und zeigt den Grund.
+Ein Eintrag fällt erst weg, wenn die Funktion neu gebaut und am echten
+LinuxCNC geprüft ist.
+
+| Wert | Abgelehnt wird | Grund | Wieder verfügbar mit |
+|---|---|---|---|
+| `dry_run` | `program.start` mit `mode: "z_locked"` | Z fährt auf volle Tiefe (B-01) | LP-12 |
+| `probe` | `probe.edge`, `probe.corner`, `probe.bore`, `probe.tool_length`, `probe.apply` | Abheben fällt aus, falsche Suchrichtung, kein Abbruch während der Suchfahrt, falsche Länge und Höhe (B-01 bis B-06) | LP-11 |
+
+`probe.abort` ist nie gesperrt. Für `program.start` mit `mode: "normal"` gilt
+unverändert die normale Zulässigkeitsprüfung. Die Befunde B-01 bis B-06 stehen im
+[Prüfbericht](../../audit/2026-12-23/pruefbericht.md), die Pakete im
+[Lösungskonzept](../loesungskonzept/loesungskonzept.md).
 
 ## Regeln
 
@@ -226,7 +540,14 @@ ausblendet. localhost-Sitzungen erhalten weiterhin ohne Anmeldung die Rolle
    keine impliziten Umrechnungen.
 5. **Status: Entwurf.** v1 deckt den Umfang der Bildschirmstruktur
    (docs/ui) ab und wird in der Prototypphase geschärft; ab dem ersten
-   nutzbaren Stand gilt Regel 2 strikt.
+   nutzbaren Stand gilt Regel 2 strikt. Bis dahin werden Service und UI nur
+   zusammen ausgeliefert. LP-2 hat so die Werte von `link.linuxcnc` und die
+   Antwort der Profilaktivierung geändert, LP-3 `busy` durch `activity` und
+   `program_finished` durch `program_ended` ersetzt, LP-4 `dry_run` durch `check_id`,
+   `mode` und `confirmed`. LP-5 hat `sent_at` und `invalid` ergänzt, die Ereignisse `error`,
+   `warning` und `info` zu `message` zusammengelegt und `tool_change_request` und
+   `tool_table_changed` durch Felder des Status ersetzt. LP-6 hat `event.ack` durch
+   `tool_change.confirm` ersetzt. `v` bleibt 1.
 
 ## Meilenstein 2: Kommandofehler
 
@@ -237,19 +558,15 @@ lesbarer Frame oder ein Frame ohne gültige `id` ist kein korrelierbares
 Kommando; der Service schließt diese Verbindung mit einem Protokollfehler,
 statt eine fremde oder erfundene `id` zu antworten.
 
-LinuxCNC kann eine schema-valide MDI-Zeile später ablehnen. Das Kommando
-wird dann angenommen und die LinuxCNC-Meldung folgt als nicht quittierbares
-`event` mit `name: "error"` und `requires_ack: false`.
+Lehnt LinuxCNC eine schema-valide MDI-Zeile ab, wird auch das Kommando abgelehnt:
+mit `not_executed` und der Meldung von LinuxCNC. `M99`, Zeilen über 254 Byte (Umlaute
+zählen doppelt) und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen,
+lehnt schon der Maschinenprozess ab, mit `invalid_params`.
 
 ## Meilenstein 3: Status-Synchronisierung
 
 Die UI akzeptiert Status-Deltas nur nach einem Vollzustand und bei lückenloser
 `seq`. Bei einer Lücke oder einem Verbindungsverlust verwirft sie ihren lokalen
 Schnappschuss und baut die WebSocket-Verbindung neu auf; der Service liefert
-danach wieder `full: true` mit `seq: 0`. Es gibt kein `status.resync`-Kommando.
-
-Das Statusfeld `busy` spiegelt, ob der Service derzeit keinen weiteren
-bewegungsrelevanten Setup-Befehl zulässt. Es umfasst Interpreter-Aktivität und
-einen vom Service überwachten kontinuierlichen Jog und ermöglicht damit nur
-eine Komfortanzeige der Zustandsmaschine; die verbindliche Entscheidung bleibt
-immer im Service.
+danach wieder `full: true` mit `seq: 0`. Es gibt kein `status.resync`-Kommando. Kommt 5 s lang
+gar keine Nachricht, gibt die UI die Verbindung auf und baut sofort eine neue auf.

@@ -1,84 +1,51 @@
-import type { StatusData, StatusMessage, StatusPatch } from '../src/api/protocol';
+import { vi, type Mock } from 'vitest';
 
-export const baseStatus: StatusData = {
-  machine_state: 'on',
-  mode: 'manual',
-  busy: false,
-  homed: { x: true, y: true, z: true },
-  position: {
-    machine: { x: 10, y: 20, z: -5 },
-    work: { x: 1, y: 2, z: -0.5 },
-    dtg: { x: 0, y: 0, z: 0 },
-  },
-  active_wcs: 'g54',
-  tool: { number: 1, length_offset_active: false, length_offset_mm: 0 },
-  overrides: { feed: 100, rapid: 100, spindle: 100 },
-  spindle: {
-    direction: 'stopped',
-    rpm_set: 12000,
-    rpm_actual: 11980,
-    current_a: 2.4,
-    temp_c: 36.5,
-    drive_fault: { code: 0, text: 'Kein Umrichterfehler' },
-    stale: false,
-  },
-  program: {
-    state: 'none',
-    name: null,
-    line: null,
-    total_lines: null,
-    progress: null,
-    single_block: false,
-    dry_run: false,
-    remaining_seconds: null,
-    remaining_paused: false,
-  },
-  preview_revision: 0,
-  active_gcodes: ['G54'],
-  active_mcodes: [],
-  feed_rate_set: 500,
-  io: {
-    limits: {
-      x: { min: false, max: false, home: false },
-      y: { min: false, max: false, home: false },
-      z: { min: false, max: false, home: false },
-    },
-    probe: false,
-    probe_configured: true,
-    toolsetter_configured: true,
-    probe_parameters: {
-      tip_diameter_mm: 4,
-      fast_feed_mm_min: 120,
-      fine_feed_mm_min: 30,
-      max_search_distance_mm: 50,
-      retract_distance_mm: 2,
-    },
-    estop_feedback: true,
-    spindle_enable: false,
-    warnings: [],
-  },
-  link: { service: 'connected', linuxcnc: 'connected', hostmot2: 'sim', modbus: 'sim' },
-  access: { role: 'operator', lan_enabled: false },
+import type { ProgramApi } from '../src/api/program-api';
+import { parseServerDocument, type ApiEvent, type StatusMessage } from '../src/api/protocol';
+import type { ProgramActionAvailability } from '../src/state/action-availability';
+import { initialState, type MachineStoreState, type Message } from '../src/state/machine-store';
+import { baseStatus, preview } from './status-fixtures';
+
+export * from './status-fixtures';
+
+/** Lies eine Statusnachricht so, wie es die Verbindung tut. */
+export function parsed(document: unknown): StatusMessage {
+  const message = parseServerDocument(document);
+  if (message?.type !== 'status') throw new Error('Das ist kein Status.');
+  return message;
+}
+
+export function storeState(changes: Partial<MachineStoreState> = {}): MachineStoreState {
+  return { ...initialState, connection: 'online', status: baseStatus, lastSeq: 0, ...changes };
+}
+
+export function message(event: ApiEvent): Message {
+  return { event, afterGap: false };
+}
+
+export const everythingAllowed: ProgramActionAvailability = {
+  connected: true,
+  load: true,
+  start: true,
+  pause: true,
+  resume: true,
+  stop: true,
+  singleBlock: true,
+  mdi: true,
 };
 
-export function fullStatus(seq = 0, data: StatusData = baseStatus): StatusMessage {
-  return { v: 1, type: 'status', seq, full: true, data: structuredClone(data) };
-}
-
-export function statusDelta(seq: number, data: StatusPatch): StatusMessage {
-  return { v: 1, type: 'status', seq, full: false, data };
-}
-
-export function acceptedResponse(id: string) {
-  return { v: 1 as const, type: 'command.response' as const, id, status: 'accepted' as const };
-}
-
-export function rejectedResponse(id: string, reason: string) {
+/** Programmablage, die alles annimmt. Einzelne Antworten legt der Test fest. */
+export function fakeProgramApi(): { [Name in keyof ProgramApi]: Mock<ProgramApi[Name]> } {
+  const saved = { name: 'part.ngc', size_bytes: 10, modified_at: '2026-07-11T00:00:00Z' };
   return {
-    v: 1 as const,
-    type: 'command.response' as const,
-    id,
-    status: 'rejected' as const,
-    reason,
+    list: vi.fn<ProgramApi['list']>().mockResolvedValue([saved]),
+    upload: vi
+      .fn<ProgramApi['upload']>()
+      .mockImplementation((name) => Promise.resolve({ ...saved, name })),
+    read: vi.fn<ProgramApi['read']>().mockResolvedValue('G21\nG999\nM2'),
+    remove: vi.fn<ProgramApi['remove']>().mockResolvedValue(undefined),
+    checkDraft: vi.fn<ProgramApi['checkDraft']>().mockResolvedValue(undefined),
+    readLoaded: vi.fn<ProgramApi['readLoaded']>().mockResolvedValue('G21\nG0 X7\nM2'),
+    loadedPreview: vi.fn<ProgramApi['loadedPreview']>().mockResolvedValue(preview),
   };
 }

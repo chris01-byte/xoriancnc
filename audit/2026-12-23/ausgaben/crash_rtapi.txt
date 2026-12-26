@@ -1,0 +1,12 @@
+[  0.00] bereit (referenziert)
+[  0.40] program.start {'dry_run': False} -> accepted  (61 ms)
+[  2.41] läuft Zustand on Modus auto busy True Programm paused dry_run False interp 4 X32.507 Y0.000 Z-5.000
+[  2.41] töte rtapi_app 1 Prozesse
+[  2.91] +0.5s Zustand on Modus auto busy True Programm paused dry_run False interp 4 X32.624 Y0.000 Z-5.000
+[  2.91]    link {'service': 'connected', 'linuxcnc': 'connected', 'hostmot2': 'sim', 'modbus': 'sim'}
+[  5.41] +2.5s Zustand on Modus auto busy True Programm paused dry_run False interp 4 X32.624 Y0.000 Z-5.000
+[  5.41]    link {'service': 'connected', 'linuxcnc': 'connected', 'hostmot2': 'sim', 'modbus': 'sim'}
+[  5.41] Prozess laut Service beendet? None
+[ 10.42] program.stop {} -> accepted  (5002 ms)
+[ 25.43] machine.disable {} -> accepted  (15013 ms)
+[ 25.93] nach disable Zustand on Modus auto busy True Programm paused dry_run False interp 4 X32.624 Y0.000 Z-5.000

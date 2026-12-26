@@ -1,66 +1,119 @@
-import { useState } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 
-import type { AccessResponse, AccessRole } from '../api/protocol';
-import { de } from '../i18n/de';
+import type { AccessMethod, AccessResponse } from '../api/protocol';
+import { de, interpolate } from '../i18n/de';
+import { formatDuration } from '../i18n/format';
+import type { LoginState } from '../state/machine-store';
+import { useCover } from '../state/press-guard';
+import { useClock } from '../state/use-clock';
 import { TouchButton } from './touch-button';
 
 interface AccessDialogProps {
-  onAuthenticate: (role: AccessRole, pin: string) => Promise<AccessResponse>;
+  login: LoginState;
+  /** Der Hinweis auf einen Stopp, der auf die Anmeldung wartet. */
+  notice?: ReactNode;
+  onAuthenticate: (secret: string) => Promise<AccessResponse>;
+  onType: (typed: string) => void;
+  /** Steht außerhalb, damit es eine Unterbrechung beim Tippen übersteht. */
+  typed: string;
+  /** Ob dieses Gerät schon einmal angemeldet war. */
+  wasLoggedIn: boolean;
 }
 
-/** LAN-Anmeldung, die den PIN ausschließlich an den WebSocket-Handshake gibt. */
-export function AccessDialog({ onAuthenticate }: AccessDialogProps) {
-  const [role, setRole] = useState<AccessRole>('observer');
-  const [pin, setPin] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+/**
+ * Verlangt, was der Zugang braucht: am Rechner den Schlüssel, im Netz das Kennwort (ADR-0028).
+ * Beides geht nur an den Service.
+ */
+export function AccessDialog({
+  login,
+  notice = null,
+  onAuthenticate,
+  onType,
+  typed,
+  wasLoggedIn,
+}: AccessDialogProps) {
+  const [hasFailed, setHasFailed] = useState(false);
+  const [isPending, setIsPending] = useState(false);
+  const now = useClock();
+  const surface = useCover<HTMLFormElement>();
+  useEffect(() => surface.current?.focus(), [surface]);
+  const texts = de.access[login.method];
+  const isPassword = login.method === 'password';
+  const lockedSeconds = login.lockedUntil === null ? 0 : (login.lockedUntil - now) / 1000;
+  const isLocked = lockedSeconds > 0;
 
-  const submit = () => {
-    if (pin.length === 0 || pending) return;
-    setPending(true);
-    setError(null);
-    void onAuthenticate(role, pin)
-      .then((response) => {
-        setPin('');
-        if (response.status === 'rejected') setError(de.access.invalidPin);
-      })
-      .catch(() => setError(de.access.failed))
-      .finally(() => setPending(false));
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const secret = secretIn(typed, login.method);
+    if (secret === '' || isPending || isLocked) return;
+    setIsPending(true);
+    setHasFailed(false);
+    onAuthenticate(secret)
+      .then(() => onType(''))
+      .catch(() => setHasFailed(true))
+      .finally(() => setIsPending(false));
   };
 
+  const lockedText = isLocked
+    ? interpolate(de.access.locked, { duration: formatDuration(lockedSeconds) })
+    : null;
+  const refusedText = login.refusal?.reason === 'invalid_secret' ? texts.refused : null;
+  const problems = isPending ? [] : hasFailed ? [de.access.failed] : [refusedText, lockedText];
   return (
-    <section aria-label={de.access.title} className="access-dialog" role="dialog">
-      <h1>{de.access.title}</h1>
-      <p>{de.access.text}</p>
-      <fieldset>
-        <legend>{de.access.role}</legend>
-        <label>
-          <input checked={role === 'observer'} onChange={() => setRole('observer')} type="radio" />
-          {de.access.observer}
-        </label>
-        <label>
-          <input checked={role === 'operator'} onChange={() => setRole('operator')} type="radio" />
-          {de.access.operator}
-        </label>
-      </fieldset>
-      <label>
-        <span>{de.access.pin}</span>
+    <form
+      aria-label={texts.title}
+      className="login"
+      onSubmit={submit}
+      ref={surface}
+      role="dialog"
+      tabIndex={-1}
+    >
+      {notice}
+      <h1>{texts.title}</h1>
+      {/* SAFETY: After an interruption a program may be running, and there is no stop here. */}
+      {wasLoggedIn && notice === null ? (
+        <p className="note" data-tone="danger" role="alert">
+          {de.connectionLost.hint}
+        </p>
+      ) : null}
+      <p>{texts.text}</p>
+      <label className="field">
+        <span>{texts.secret}</span>
+        {/* SAFETY: At the machine not a password field. The browser would offer to save it, in a bubble
+            that lies on „Stopp“ and swallows the first press. In the network there is no „Stopp“. */}
         <input
-          autoComplete="current-password"
-          inputMode="numeric"
-          onChange={(event) => setPin(event.currentTarget.value)}
-          type="password"
-          value={pin}
+          autoCapitalize="none"
+          autoComplete={isPassword ? 'current-password' : 'off'}
+          className={isPassword ? undefined : 'login__secret'}
+          onChange={(event) => onType(event.currentTarget.value)}
+          spellCheck={false}
+          type={isPassword ? 'password' : 'text'}
+          value={typed}
         />
       </label>
-      {error === null ? null : (
-        <p className="view-error" role="alert">
-          {error}
-        </p>
+      {problems.map((problem) =>
+        problem === null ? null : (
+          <p className="note" data-tone="danger" key={problem} role="alert">
+            {problem}
+          </p>
+        ),
       )}
-      <TouchButton disabled={pin.length === 0 || pending} onClick={submit} tone="primary">
+      {isLocked && login.retries ? <p>{de.access.retries}</p> : null}
+      <TouchButton
+        disabled={secretIn(typed, login.method) === '' || isPending || isLocked}
+        tone="primary"
+        type="submit"
+      >
         {de.access.submit}
       </TouchButton>
-    </section>
+    </form>
   );
+}
+
+const beforeKey = '#key=';
+
+/** Wer am Rechner statt des Schlüssels die ganze Adresse einfügt, meint dasselbe. */
+function secretIn(typed: string, method: AccessMethod): string {
+  const start = method === 'access_key' ? typed.indexOf(beforeKey) : -1;
+  return (start < 0 ? typed : typed.slice(start + beforeKey.length)).trim();
 }

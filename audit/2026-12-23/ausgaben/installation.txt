@@ -1,0 +1,61 @@
+== Ubuntu 24.04: apt-cache policy linuxcnc-uspace linuxcnc (leer = kein Paket)
+== Ubuntu 26.04: apt-cache policy linuxcnc-uspace
+linuxcnc-uspace:
+  Installed: 1:2.9.4-2ubuntu4
+  Candidate: 1:2.9.4-2ubuntu4
+  Version table:
+== Gruppe realtime nach Installation von linuxcnc-uspace (26.04)
+nicht vorhanden
+== install.sh --dry-run (26.04)
+XorianCNC-Installation aus /home/pruefer/xoriancnc (Trockenlauf)
+CHECK git: gefunden
+CHECK linuxcnc: gefunden
+CHECK node: fehlt (am Zielsystem erforderlich)
+CHECK pnpm: fehlt (am Zielsystem erforderlich)
+CHECK curl: gefunden
+CHECK xset: fehlt (am Zielsystem erforderlich)
+CHECK unclutter: fehlt (am Zielsystem erforderlich)
+CHECK systemctl: gefunden
+CHECK python3 >= 3.11: 3.14
+CHECK Chromium: fehlt (am Zielsystem erforderlich)
++ useradd --create-home --shell /bin/bash xorian
++ usermod -aG realtime\,dialout\,video\,render xorian
++ install -d -o xorian -g xorian /var/lib/xoriancnc
++ install -d -o xorian -g xorian /var/lib/xoriancnc/chromium
++ install -d -m 0750 -o xorian -g xorian /etc/xoriancnc
++ chown -R xorian:xorian /home/pruefer/xoriancnc
++ runuser -u xorian -- python3 -m venv --system-site-packages /home/pruefer/xoriancnc/.venv
++ runuser -u xorian -- /home/pruefer/xoriancnc/.venv/bin/python -m pip install --upgrade /home/pruefer/xoriancnc/service
++ runuser -u xorian -- pnpm --dir /home/pruefer/xoriancnc/ui install --frozen-lockfile
++ runuser -u xorian -- pnpm --dir /home/pruefer/xoriancnc/ui build
++ install -d /etc/systemd/journald.conf.d
++ install template /home/pruefer/xoriancnc/deploy/systemd/xoriand.service -> /etc/systemd/system/xoriand.service
++ install template /home/pruefer/xoriancnc/deploy/systemd/xorian-kiosk.service -> /etc/systemd/system/xorian-kiosk.service
++ install template /home/pruefer/xoriancnc/deploy/journald/xoriancnc.conf -> /etc/systemd/journald.conf.d/xoriancnc.conf
++ backup and configure GDM autologin for xorian
++ systemctl daemon-reload
++ systemctl restart systemd-journald.service
++ systemctl enable xoriand.service
++ systemctl enable xorian-kiosk.service
++ systemctl restart xoriand.service
++ systemctl restart xorian-kiosk.service
+Installation abgeschlossen. Vor dem Produktivbetrieb docs/service/kiosk-betrieb.md lesen.
+== git pull als root in fremdem Verzeichnis (Zeile 51 von update.sh)
+fatal: detected dubious ownership in repository at '/home/pruefer/xoriancnc'
+To add an exception for this directory, call:
+== Chromium-Pakete
+Description: Transitional package - chromium-browser -> chromium snap
+Description-en: Transitional package - chromium-browser -> chromium snap
+== GNOME-/Ubuntu-X11-Sitzungen im Paketarchiv 24.04
+usr/share/xsessions/gnome-classic-xorg.desktop universe/gnome/gnome-shell-extensions
+usr/share/xsessions/gnome-classic.desktop universe/gnome/gnome-shell-extensions
+usr/share/xsessions/gnome-xorg.desktop universe/gnome/gnome-session
+usr/share/xsessions/ubuntu-xorg.desktop gnome/ubuntu-session
+== dasselbe in 26.04
+keine
+== unclutter (Ubuntu-Paket) mit den Optionen aus kiosk-session.sh
+pakete/noble/uc/usr/bin/unclutter-classic: usage:
+	-display <display>
+== GDM: Ort der Xauthority-Datei (Zeichenketten in gdm-x-session 24.04)
+Xauthority
+XAUTHORITY

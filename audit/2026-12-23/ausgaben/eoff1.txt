@@ -1,0 +1,3 @@
+[  0.00] bereit (referenziert)
+[ 14.95] eoffset   einfach : tiefster Punkt ohne -40.0, mit Anhebung -30.0 -> angehoben
+[ 29.92] eoffset   G55     : tiefster Punkt ohne -40.0, mit Anhebung -30.0 -> angehoben

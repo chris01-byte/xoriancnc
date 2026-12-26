@@ -1,0 +1,3 @@
+[  0.00] bereit (referenziert)
+[ 28.03] eoffset   G28     : tiefster Punkt ohne -40.0, mit Anhebung -30.0 -> angehoben
+[ 43.55] eoffset   G43     : tiefster Punkt ohne -40.0, mit Anhebung -30.0 -> angehoben

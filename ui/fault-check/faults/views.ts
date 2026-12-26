@@ -1,0 +1,678 @@
+import type { FaultyFile } from '../faults.ts';
+
+/** Die Ansichten. */
+export const viewFaults: readonly FaultyFile[] = [
+  {
+    file: 'views/setup-view.tsx',
+    tests: ['setup-view', 'unavailable-functions'],
+    faults: [
+      [
+        'Referenzfahrt beginnt ohne Rückfrage',
+        'onPress={() => setHoming(true)}',
+        "onPress={() => home('all', [])}",
+      ],
+      [
+        'Nullpunkt setzen geht ohne Rückfrage',
+        'onClick={() => setAxisToZero(axis)}',
+        "onClick={() => send('wcs.zero_axis', { axis })}",
+      ],
+      [
+        'Rückfrage nennt immer G54',
+        'wcs: activeWcs?.toUpperCase() ?? de.common.unknown,',
+        "wcs: 'G54',",
+      ],
+      [
+        'Fahrtasten: Schritt und „Dauernd“ verwechselt',
+        '      if (step !== null) makeStep(axis, direction);\n',
+        '      if (step === null) makeStep(axis, direction);\n',
+      ],
+      [
+        'Fahren ist nach der falschen Regel gesperrt',
+        'step === null ? availability.jog : availability.step',
+        'step === null ? availability.step : availability.jog',
+      ],
+      [
+        'Schrittweite lässt sich wechseln, während jemand eine Taste hält',
+        '            disabled={jog.isAnyActive}\n            label={de.setup.step}\n',
+        '            label={de.setup.step}\n',
+      ],
+      [
+        'Geschwindigkeit lässt sich wechseln, während jemand eine Taste hält',
+        '            disabled={jog.isAnyActive}\n            label={de.setup.speed}\n',
+        '            label={de.setup.speed}\n',
+      ],
+      [
+        'Ausschalten wirkt erst beim Loslassen',
+        "onStop={() => send('machine.disable', {})}",
+        "onPress={() => send('machine.disable', {})}",
+      ],
+      [
+        'Antasten öffnet, obwohl es gesperrt ist',
+        "setProbing(isFunctionUnavailable(status, 'probe') ? 'locked' : 'open')",
+        "setProbing('open')",
+      ],
+      [
+        'Direkt unter „Stopp“ schaltet eine Taste ein',
+        '          shape="play"\n          slot={8}\n',
+        '          shape="play"\n          slot={2}\n',
+      ],
+      [
+        'Referenzfahrt sagt dem Service nicht, wo jemand nachgesehen hat',
+        'onSwitch.length === 0 ? { axis: target }',
+        'onSwitch.length < 9 ? { axis: target }',
+      ],
+      [
+        'Niemand sagt, warum ohne Referenz nichts fährt',
+        '  if (needsHoming) return <mark>{de.setup.homeFirst}</mark>;\n',
+        '',
+      ],
+      [
+        'Niemand sagt, dass die Tasten der Tastatur fahren',
+        'keys ? <mark data-tone="action">{de.setup.keyJogHint}</mark> : null',
+        'null',
+      ],
+      [
+        'Setzt einen Nullpunkt, von dem niemand weiß, welcher es ist',
+        '          canConfirm={activeWcs !== undefined}\n',
+        '',
+      ],
+    ],
+  },
+  {
+    file: 'views/execute-view.tsx',
+    tests: ['execute-view'],
+    faults: [
+      [
+        'Startdialog bleibt über dem laufenden Programm',
+        "  if (starting && program?.state === 'active') setStarting(false);\n",
+        '',
+      ],
+      [
+        'Unlesbarer Einzelsatz sieht aus wie „aus“',
+        'isOn === undefined ? de.common.unknown : isOn ? de.common.on : de.common.off',
+        'isOn ? de.common.on : de.common.off',
+      ],
+      [
+        'Unlesbarer Einzelsatz lässt sich umschalten',
+        'disabled={!canChange || isOn === undefined}',
+        'disabled={!canChange}',
+      ],
+      ['Pause ist nie gesperrt', '            disabled={!availability.pause}\n', ''],
+      [
+        'Pause wirkt erst beim Loslassen',
+        "onStop={() => send('program.pause', {})}",
+        "onPress={() => send('program.pause', {})}",
+      ],
+      [
+        'Fortsetzen ist nie gesperrt',
+        'disabled={!availability.resume || isResuming}',
+        'disabled={isResuming}',
+      ],
+      [
+        'Start geht ohne Startdialog',
+        'onPress={() => setStarting(true)}',
+        "onPress={() => send('program.start', {})}",
+      ],
+      [
+        'Die alte Bahn steht unter dem neuen Programm',
+        'result !== undefined && result.key === key ? result : null',
+        'result ?? null',
+      ],
+      [
+        'Eine neu gerechnete Vorschau erscheint nicht',
+        "`${checksum}:${status?.preview_revision ?? ''}`",
+        '`${checksum}`',
+      ],
+      [
+        'Zum Fortsetzen genügt ein Antippen',
+        'onHeld={() => void resume()}',
+        'onPress={() => void resume()}',
+      ],
+      [
+        '„Fortsetzen“ geht ein zweites Mal hinaus, bevor die Antwort kommt',
+        'disabled={!availability.resume || isResuming}',
+        'disabled={!availability.resume}',
+      ],
+      [
+        'Nach dem Halten sagt niemand, dass es weitergeht',
+        'detail={isResuming ? de.execute.resuming : undefined}',
+        'detail={undefined}',
+      ],
+      ['Nach einem Fehler lässt sich nie mehr fortsetzen', '      setResuming(false);\n', ''],
+    ],
+  },
+  {
+    file: 'components/block-display.tsx',
+    tests: ['execute-view', 'program-source'],
+    faults: [
+      [
+        'Hervorgehoben ist der nächste Satz statt des laufenden',
+        'number === activeLine || undefined',
+        'number - 1 === activeLine || undefined',
+      ],
+    ],
+  },
+  {
+    file: 'views/program-view.tsx',
+    tests: ['program-view'],
+    faults: [
+      [
+        'Überschreibt, was ein anderes Gerät inzwischen gespeichert hat',
+        'stored !== null && stored !== expected && stored !== draft.text',
+        'stored === undefined',
+      ],
+      [
+        'Verwirft Änderungen ohne Rückfrage',
+        "                if (draft.text === draft.original) edit(null);\n                else setAsking('discard');\n",
+        '                edit(null);\n',
+      ],
+      [
+        'Löscht ein Programm ohne Rückfrage',
+        "onPress={() => setAsking('delete')}",
+        'onPress={() => void remove(name!)}',
+      ],
+      [
+        'Hebt in einem geänderten Original die falsche Zeile hervor',
+        "isLoaded && loaded?.source !== 'changed' ? (loaded?.line ?? null) : null",
+        'isLoaded ? (loaded?.line ?? null) : null',
+      ],
+      [
+        'Hebt in einem anderen Programm eine Zeile hervor',
+        "isLoaded && loaded?.source !== 'changed' ? (loaded?.line ?? null) : null",
+        "loaded?.source !== 'changed' ? (loaded?.line ?? null) : null",
+      ],
+      [
+        'Lädt während des Bearbeitens den alten Stand',
+        'name === null || draft !== null || !availability.load',
+        'name === null || !availability.load',
+      ],
+      [
+        'Laden ist nie gesperrt',
+        'name === null || draft !== null || !availability.load',
+        'name === null || draft !== null',
+      ],
+      [
+        'Ein zu großes Programm öffnet den Editor und hält die Seite an',
+        '                if (isEditable(shown.text)) edit(',
+        "                if (shown.text !== '') edit(",
+      ],
+      [
+        'Von einem gelöschten Original fehlt der geladene Text',
+        'showsLoaded ? api.readLoaded(signal) : api.read(name, signal)',
+        'api.read(name, signal)',
+      ],
+      [
+        'Ein altes Prüfergebnis steht über geändertem Text',
+        'latestCheck !== null && latestCheck.checked === draft?.text ? latestCheck : null',
+        'latestCheck',
+      ],
+      [
+        'Beim Speichern geht verloren, was jemand weitertippt',
+        'latest.text === saved ? null :',
+        "latest.text !== '' ? null :",
+      ],
+      [
+        'Der eigene gespeicherte Stand gilt als fremde Änderung',
+        'original: saved, text: latest.text',
+        'original: latest.original, text: latest.text',
+      ],
+      [
+        'Ein spätes Hochladen tauscht das gewählte Programm aus',
+        'if (isSame || current.name === descriptor.name) select(descriptor.name);',
+        'select(descriptor.name);',
+      ],
+      [
+        'Ein spätes Hochladen tauscht das Programm aus, das jemand bearbeitet',
+        'current.draft === null && current.name === name',
+        'current.draft !== null || current.name === name',
+      ],
+      [
+        'Ein spätes Speichern tauscht das Programm aus, das jemand bearbeitet',
+        '        if (latest?.name !== draft.name) return latest;\n',
+        '        if (latest === null) return latest;\n',
+      ],
+      [
+        'Ein spätes Speichern fragt, ob ein anderes Programm zu überschreiben ist',
+        'if (present.current.draft?.name === draft.name) setOverwriting(target);',
+        'setOverwriting(target);',
+      ],
+      [
+        'Ein spätes Speichern verwirft, was jemand nach dem Wechsel der Ansicht tippt',
+        '      onDraft((latest) => {\n',
+        '      onDraft(() => {\n        const latest = current.draft;\n',
+      ],
+    ],
+  },
+  {
+    file: 'features/program/editable.ts',
+    tests: ['program-view', 'program-source'],
+    faults: [
+      [
+        'Viele kurze Zeilen lassen sich trotzdem bearbeiten',
+        ' && countLines(text) <= mostEditableLines',
+        '',
+      ],
+      [
+        'Wenige lange Zeilen lassen sich trotzdem bearbeiten',
+        'text.length <= mostEditableCharacters && ',
+        '',
+      ],
+    ],
+  },
+  {
+    file: 'features/program/mdi-panel.tsx',
+    tests: ['program-view', 'mdi-history'],
+    faults: [
+      [
+        'G20 steht nicht an der MDI-Eingabe',
+        "gcodes?.includes('G20') === true",
+        "gcodes?.includes('G20 ') === true",
+      ],
+      [
+        'G91 steht nicht an der MDI-Eingabe',
+        "gcodes?.includes('G91') === true",
+        "gcodes?.includes('G91 ') === true",
+      ],
+      [
+        'Eine MDI-Zeile geht hinaus, obwohl es gesperrt ist',
+        'const canSend = canExecute && ',
+        'const canSend = ',
+      ],
+      [
+        'Die Eingabetaste führt aus, was gesperrt ist',
+        '    if (canSend) mdi.execute();\n',
+        '    mdi.execute();\n',
+      ],
+    ],
+  },
+  {
+    file: 'components/program-editor.tsx',
+    tests: ['program-source', 'program-view'],
+    faults: [
+      [
+        'Die Zeilennummern bleiben beim Rollen stehen',
+        '            if (numbers.current !== null) numbers.current.scrollTop = scrollTop;\n',
+        '',
+      ],
+      [
+        'Die fehlerhafte Zeile kommt nicht ins Bild',
+        '    if (faultyLine !== null && field.current !== null) showLine(field.current, faultyLine);\n',
+        '',
+      ],
+      [
+        'Die Zeilennummern sind um eins verschoben',
+        '(_, index) => first + index + 1',
+        '(_, index) => first + index',
+      ],
+      [
+        'Weitersuchen findet immer nur das erste',
+        'text.indexOf(search, area.selectionEnd)',
+        'text.indexOf(search)',
+      ],
+      [
+        '„Alle ersetzen“ ersetzt nur das erste',
+        'text.split(search).join(replacement)',
+        'text.replace(search, replacement)',
+      ],
+      ['Jede Taste zeichnet alle Zeilennummern neu', 'Math.min(drawnNumbers, count)', 'count'],
+    ],
+  },
+  {
+    file: 'components/program-source.tsx',
+    tests: ['program-source'],
+    faults: [
+      [
+        'Ein großes Programm steht ganz in der Seite und hält sie an',
+        'lines.slice(first, first + drawnLines)',
+        'lines.slice(first)',
+      ],
+      [
+        'Hervorgehoben ist die falsche Zeile',
+        'number === activeLine || undefined',
+        'number - 1 === activeLine || undefined',
+      ],
+    ],
+  },
+  {
+    file: 'components/source-notice.tsx',
+    tests: ['program-view', 'start-dialog'],
+    faults: [
+      [
+        'Niemand sagt, dass die Datei inzwischen eine andere ist',
+        "  if (program.source === 'unchanged') return null;\n",
+        "  if (program.source !== 'deleted') return null;\n",
+      ],
+    ],
+  },
+  {
+    file: 'views/tools-view.tsx',
+    tests: ['tools-view'],
+    faults: [
+      [
+        'Anlegen löscht eine Werkzeugtabelle, die nicht geladen ist',
+        "table !== null && isAllowed(status, 'tool.table.update')",
+        "isAllowed(status, 'tool.table.update')",
+      ],
+      [
+        'Löscht ein Werkzeug ohne Rückfrage',
+        "onPress={() => show('delete')}",
+        'onPress={() => selected !== null && void remove(selected)}',
+      ],
+      [
+        'Beim Ändern bleibt der alte Eintrag stehen',
+        "open !== 'edit' || tool !== selected?.tool",
+        'tool !== undefined',
+      ],
+      [
+        'Welches Werkzeug steckt, steht nicht in der Liste',
+        '                    {entry.tool === activeNumber ? <em>{de.tools.inSpindle}</em> : null}\n',
+        '',
+      ],
+      [
+        'Länge messen öffnet, obwohl es gesperrt ist',
+        "  if (isFunctionUnavailable(status, 'probe')) return de.tools.measureLengthUnavailable;\n",
+        '',
+      ],
+      [
+        'Eine Länge lässt sich mit G43 übernehmen',
+        'return status.tool.length_offset_active ? de.tools.touchOffCorrected : null;',
+        'return null;',
+      ],
+      [
+        'Eine Länge lässt sich ohne Referenz übernehmen',
+        '  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n',
+        '',
+      ],
+      [
+        'Eine Länge lässt sich ohne bekannte Korrektur übernehmen',
+        'status.tool === undefined || status.homed === undefined) {\n    return de.tools.touchOffUnknown;\n  }\n  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n  return status.tool.length_offset_active ?',
+        'status.homed === undefined) {\n    return de.tools.touchOffUnknown;\n  }\n  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n  return status.tool?.length_offset_active === true ?',
+      ],
+      [
+        'Beim Bearbeiten zählt das Werkzeug selbst als doppelt',
+        "taken={tools.filter((tool) => open !== 'edit' || tool !== selected)}",
+        'taken={tools}',
+      ],
+      [
+        'Werkzeugtabelle: Länge und Durchmesser vertauscht',
+        '<td>{formatMillimetres(entry.diameter_mm)}</td>\n                  <td>{formatMillimetres(entry.length_mm)}</td>',
+        '<td>{formatMillimetres(entry.length_mm)}</td>\n                  <td>{formatMillimetres(entry.diameter_mm)}</td>',
+      ],
+      ['Ein neuer Dialog zeigt, was vorher nicht ging', '    setProblem(null);\n', ''],
+      [
+        'Niemand sagt, warum ein Werkzeug nicht gespeichert ist',
+        '    if (why !== null) return setProblem(why);\n',
+        '    if (why !== null) return;\n',
+      ],
+      [
+        'Ein spätes Speichern schließt den Dialog zu einem anderen Werkzeug',
+        '    if (own !== dialogs.current) return;\n',
+        '',
+      ],
+      [
+        'Ein spätes Löschen meldet seinen Fehler im falschen Dialog',
+        '    if (own === dialogs.current) setProblem(why);\n',
+        '    setProblem(why);\n',
+      ],
+    ],
+  },
+  {
+    file: 'features/tools/tool-editor.tsx',
+    tests: ['tools-view'],
+    faults: [
+      [
+        'Eine Länge lässt sich ohne Position übernehmen',
+        '            disabled={touchOffProblem !== null}\n',
+        '',
+      ],
+      [
+        'Übernommen wird Z von jetzt statt der Wert, der dort steht',
+        'length_mm: String(touchOff)',
+        'length_mm: String(workZ)',
+      ],
+      ['Ein Werkzeug ohne Durchmesser geht hinaus', '    diameter_mm > 0 &&\n', ''],
+      ['Ein Komma ergibt keine Zahl', "text.replace(',', '.')", 'text'],
+      [
+        'Eine leere Länge heißt 0',
+        "text.trim() === '' ? Number.NaN : Number(text.replace(',', '.'))",
+        "Number(text.replace(',', '.'))",
+      ],
+      ['Warum das Speichern nicht ging, steht nicht da', '{invalid ?? problem}', '{invalid}'],
+      [
+        'Eine Nummer gibt es zweimal',
+        'taken.some((other) => other.tool === tool)',
+        'taken.length < 0',
+      ],
+      [
+        'Eine Tasche gibt es zweimal',
+        '  return owner === undefined\n',
+        '  return owner === undefined || owner.pocket === pocket\n',
+      ],
+      [
+        'Eine unlesbare Position lässt die Rückfrage zur Länge offen',
+        'touchOff !== null && touchOffProblem === null',
+        'touchOff !== null',
+      ],
+    ],
+  },
+  {
+    file: 'state/use-tool-table.ts',
+    tests: ['tools-view'],
+    faults: [
+      [
+        'Eine neue Werkzeugtabelle wird nicht geladen',
+        '[refresh, checksum, isOnline]',
+        '[refresh, isOnline]',
+      ],
+      [
+        'Ohne Verbindung fragt die Oberfläche nach der Tabelle',
+        '    if (!isOnline) return undefined;\n',
+        '',
+      ],
+      [
+        'Was an einem Werkzeug nicht stimmt, sagt niemand',
+        "response.status === 'rejected' ? rejectionText(response) : de.tools.updateError",
+        "response.status === 'rejected' ? commandReasonText(response.reason) : de.tools.updateError",
+      ],
+    ],
+  },
+  {
+    file: 'views/diagnostics-view.tsx',
+    tests: ['diagnostics-view', 'connection'],
+    faults: [
+      [
+        'Dass andere zusehen können, sieht nach nichts aus',
+        "  open: 'notable',\n",
+        "  open: 'normal',\n",
+      ],
+      [
+        'Die Adresse zum Zusehen fehlt',
+        "state === 'open' ? address : de.diagnostics.networkState[state]",
+        "state === 'open' ? '' : de.diagnostics.networkState[state]",
+      ],
+      [
+        'Warum niemand zusehen kann, steht nirgends',
+        '{cause === null ? null : (',
+        "{cause === null || state !== 'open' ? null : (",
+      ],
+      [
+        'Die Rückmeldung vom Not-Aus steht verkehrt herum da',
+        'io.estop_feedback ? free : triggered',
+        'io.estop_feedback ? triggered : free',
+      ],
+      [
+        '„Nicht überwacht“ sieht aus wie „in Ordnung“',
+        "          isGood === null\n            ? 'unknown'",
+        "          isGood === null\n            ? 'normal'",
+      ],
+      [
+        'Zeigt Eingänge einer nicht bereiten Steuerung',
+        'const machine = readyStatus(status);',
+        'const machine = status;',
+      ],
+      [
+        'Ein ausgelöster Endschalter fällt nicht auf',
+        "!isActive ? 'normal' : name === 'home' ? 'notable' : 'fault'",
+        "isActive ? 'normal' : 'normal'",
+      ],
+      [
+        'Was sich nicht lesen lässt, fehlt ohne ein Wort',
+        'value === undefined ? <p className="hint">{missing}</p> : children(value)',
+        'value === undefined ? null : children(value)',
+      ],
+      ['Eine Störung des Umrichters steht ohne Nummer da', '`${code}: ${text}`', 'text'],
+      [
+        'Alte Werte des Umrichters sehen frisch aus',
+        '      {isOld ? (\n',
+        '      {isOld === undefined ? (\n',
+      ],
+      [
+        'Hinweis „nicht lesbar“ fehlt in der Diagnose',
+        '      <UnreadableNotice status={status} />\n',
+        '',
+      ],
+    ],
+  },
+  {
+    file: 'viz/preview-geometry.ts',
+    tests: ['preview-geometry'],
+    faults: [
+      [
+        'Vorschau: der laufende Pfad gilt als gefahren',
+        '    completed: { start: 0, count: begin },\n',
+        '    completed: { start: 0, count: next },\n',
+      ],
+      [
+        'Vorschau: Eilgang und Vorschub vertauscht',
+        'if (path.motion === motion) vertices',
+        'if (path.motion !== motion) vertices',
+      ],
+      [
+        'Vorschau: ein kleines Teil liegt außerhalb des Bilds',
+        'Math.max(Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) / 2, 1)',
+        '1',
+      ],
+      [
+        'Vorschau: das Gitter liegt neben glatten Koordinaten',
+        'Math.round((from + to) / 2 / spacing) * spacing',
+        '(from + to) / 2',
+      ],
+    ],
+  },
+  {
+    file: 'features/program/use-mdi.ts',
+    tests: ['mdi-history', 'program-view'],
+    faults: [
+      [
+        'Eine ausgeführte MDI-Zeile bleibt stehen',
+        "    setValue((current) => (isDone(current) ? '' : current));\n",
+        '',
+      ],
+      [
+        'Was schon weitergetippt war, geht mit der alten MDI-Zeile verloren',
+        "    setValue((current) => (isDone(current) ? '' : current));\n",
+        "    setValue('');\n",
+      ],
+      [
+        'Eine abgelehnte MDI-Zeile verschwindet',
+        "        if (response.status !== 'accepted') return;\n",
+        '',
+      ],
+      [
+        'Eine zweite MDI-Zeile geht hinaus, während die erste unterwegs ist',
+        'canExecute: !isUnderway && line.length > 0',
+        'canExecute: line.length > 0',
+      ],
+      [
+        'Nach der ersten MDI-Zeile geht keine mehr',
+        '      .finally(() => setUnderway(false));',
+        '      .finally(() => undefined);',
+      ],
+      [
+        'Nach einem Abriss sagt niemand, dass die Zeile vielleicht schon lief',
+        '.catch(() => setUnclear(line))',
+        '.catch(() => undefined)',
+      ],
+      [
+        'Der Hinweis dazu steht auch an jeder anderen Zeile',
+        'isUnclear: unclear === line',
+        'isUnclear: unclear !== null',
+      ],
+      [
+        'Eine abgelehnte Zeile lässt vergessen, dass sie vielleicht schon lief',
+        "        if (response.status !== 'accepted') return;\n        setUnclear(null);\n",
+        "        setUnclear(null);\n        if (response.status !== 'accepted') return;\n",
+      ],
+      [
+        'Der Hinweis zur Zeile ohne Antwort bleibt stehen, auch wenn sie danach lief',
+        '        setUnclear(null);\n',
+        '',
+      ],
+    ],
+  },
+  {
+    file: 'views/configuration-view.tsx',
+    tests: ['configuration-view'],
+    faults: [
+      [
+        'Richtungstest fährt ohne das Häkchen zum Not-Aus',
+        '<TouchButton disabled={!props.estopReady} onClick={props.onDirectionTest} tone="danger">',
+        '<TouchButton onClick={props.onDirectionTest} tone="danger">',
+      ],
+    ],
+  },
+  {
+    file: 'viz/axis-cross.ts',
+    tests: ['preview-scene'],
+    faults: [
+      [
+        'Vorschau: „X“ steht an der Y-Achse',
+        'label.position.copy(directions[index]!)',
+        'label.position.copy(directions[(index + 1) % directions.length]!)',
+      ],
+      [
+        'Vorschau: Das Achsenkreuz dreht sich nicht mit',
+        '    this.camera.quaternion.copy(view.quaternion);\n',
+        '',
+      ],
+      [
+        'Vorschau: Das nächste Bild ist so klein wie das Achsenkreuz',
+        '    renderer.setViewport(0, 0, width, height);\n',
+        '',
+      ],
+      ['Vorschau: Das Achsenkreuz löscht die Bahn', '    renderer.autoClear = false;\n', ''],
+    ],
+  },
+  {
+    file: 'viz/preview-scene.ts',
+    tests: ['preview-scene'],
+    faults: [
+      [
+        'Vorschau: Gefahrenes sieht aus wie Offenes und umgekehrt',
+        "feed: { completed: 'done', active: 'active', remaining: 'feed' },",
+        "feed: { completed: 'feed', active: 'active', remaining: 'done' },",
+      ],
+      [
+        'Vorschau steht auf dem Kopf',
+        'this.camera.up.set(0, 0, 1);',
+        'this.camera.up.set(0, 0, -1);',
+      ],
+      [
+        'Vorschau zeigt die Maschine von hinten',
+        'const viewFrom = new Vector3(0.75, -1, 0.8);',
+        'const viewFrom = new Vector3(0.75, 1, 0.8);',
+      ],
+    ],
+  },
+  {
+    file: 'styles/views.css',
+    tests: ['safety-styles'],
+    faults: [
+      [
+        'Tastenkreuz: „Z+“ liegt unten, „Z−“ oben',
+        ".jog-key[data-place='z-plus'] {\n  grid-area: 1 / 5;\n}\n\n.jog-key[data-place='z-minus'] {\n  grid-area: 3 / 5;\n}",
+        ".jog-key[data-place='z-plus'] {\n  grid-area: 3 / 5;\n}\n\n.jog-key[data-place='z-minus'] {\n  grid-area: 1 / 5;\n}",
+      ],
+    ],
+  },
+];

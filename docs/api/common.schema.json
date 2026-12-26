@@ -10,33 +10,44 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
       "description": "Sicherer Dateiname eines gespeicherten Programms ohne Pfadbestandteile."
     },
-    "axis": { "enum": ["x", "y", "z"] },
-    "home_target": { "enum": ["x", "y", "z", "all"] },
+    "axis": { "enum": ["x", "y", "z"], "description": "Achse." },
+    "home_target": { "enum": ["x", "y", "z", "all"], "description": "Eine Achse oder all für alle, in der Reihenfolge aus dem Profil." },
     "position": {
       "type": "object",
       "description": "Achspositionen in mm.",
       "properties": {
-        "x": { "type": "number" },
-        "y": { "type": "number" },
-        "z": { "type": "number" }
+        "x": { "type": "number", "description": "Wert der Achse in mm." },
+        "y": { "type": "number", "description": "Wert der Achse in mm." },
+        "z": { "type": "number", "description": "Wert der Achse in mm." }
       },
       "required": ["x", "y", "z"],
       "additionalProperties": false
     },
-    "wcs": { "enum": ["g54", "g55", "g56", "g57", "g58", "g59"] },
+    "wcs": { "enum": ["g54", "g55", "g56", "g57", "g58", "g59", "g59.1", "g59.2", "g59.3"], "description": "Koordinatensystem für das Werkstück." },
     "machine_state": {
       "enum": ["estop", "off", "on"],
       "description": "estop = Not-Aus aktiv (nur gespiegelt); off = Antriebe aus; on = betriebsbereit."
     },
-    "mode": { "enum": ["manual", "auto", "mdi"] },
-    "program_state": { "enum": ["none", "loaded", "running", "paused", "tool_change"] },
+    "mode": { "enum": ["manual", "auto", "mdi"], "description": "Betriebsart von LinuxCNC. manual = Hand; auto = Programm; mdi = einzelne Zeile. Was die Maschine tut, sagt activity." },
+    "activity": {
+      "enum": [
+        "starting", "failed", "estop", "off", "tool_change", "homing", "jogging",
+        "program_paused", "program", "moving", "idle"
+      ],
+      "description": "Was die Maschine gerade tut (ADR-0025), genau ein belegter Wert. starting = die Steuerung startet; failed = sie ist ausgefallen; estop = Not-Aus; off = ausgeschaltet; tool_change = LinuxCNC wartet auf ein Werkzeug; homing = Referenzfahrt; jogging = gehaltener Jog, bis die Achse steht; program_paused = Programm angehalten, alle Achsen stehen, nichts bewegt sich von selbst; program = Programm läuft; moving = eine andere Bewegung oder ein Ablauf ist noch nicht fertig; idle = bereit für die nächste Aufgabe."
+    },
+    "program_state": {
+      "enum": ["none", "loaded", "active", "finished", "aborted", "failed"],
+      "description": "Was aus dem geladenen Programm geworden ist. active = gestartet, auch in einer Pause; finished = regulär zu Ende; aborted = vom Bediener abgebrochen; failed = durch eine Störung beendet. Ob es gerade fährt oder steht, sagt activity."
+    },
+    "program_outcome": { "enum": ["finished", "aborted", "failed"], "description": "finished = regulär zu Ende; aborted = vom Bediener abgebrochen; failed = durch eine Störung beendet." },
     "spindle_direction": { "enum": ["stopped", "cw", "ccw"] },
     "homed_flags": {
       "type": "object",
       "properties": {
-        "x": { "type": "boolean" },
-        "y": { "type": "boolean" },
-        "z": { "type": "boolean" }
+        "x": { "type": "boolean", "description": "true, sobald die Achse referenziert ist." },
+        "y": { "type": "boolean", "description": "true, sobald die Achse referenziert ist." },
+        "z": { "type": "boolean", "description": "true, sobald die Achse referenziert ist." }
       },
       "required": ["x", "y", "z"],
       "additionalProperties": false
@@ -45,16 +56,16 @@
       "type": "object",
       "description": "Prozentwerte, 100 = programmierter Wert.",
       "properties": {
-        "feed": { "type": "number", "minimum": 0, "maximum": 200 },
-        "rapid": { "type": "number", "minimum": 0, "maximum": 100 },
-        "spindle": { "type": "number", "minimum": 0, "maximum": 200 }
+        "feed": { "type": "number", "minimum": 0, "maximum": 200, "description": "Vorschub in Prozent." },
+        "rapid": { "type": "number", "minimum": 0, "maximum": 100, "description": "Eilgang in Prozent." },
+        "spindle": { "type": "number", "minimum": 0, "maximum": 200, "description": "Spindeldrehzahl in Prozent." }
       },
       "required": ["feed", "rapid", "spindle"],
       "additionalProperties": false
     },
     "rejection_reason": {
       "type": "string",
-      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort.",
+      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort. estop_active = erst den Not-Aus entriegeln, dann einschalten; not_enabled = erst einschalten; not_homed = nach jedem Einschalten ist zuerst eine Referenzfahrt nötig; wrong_mode = control.restart geht nur nach einem Ausfall, eine Profilaktivierung nur bei ausgeschalteter Maschine; busy = die Maschine tut gerade etwas anderes, oder auf dieser Verbindung sind zu viele Kommandos offen; limit_violation = Geschwindigkeit oder Ziel liegen außerhalb der Grenzen aus dem Profil; program_not_loaded = erst ein Programm laden; wrong_program_state = es läuft, pausiert oder wartet gerade nichts, wozu das Kommando passt; jog_ended = der Jog ist schon beendet, zum Weiterfahren neu drücken; not_executed = LinuxCNC hat das Kommando nicht ausgeführt, Stopp hat es beendet, oder die Anzeige davor war zu alt, message nennt den Grund; check_outdated = seit der Startprüfung hat sich etwas geändert, neu prüfen; start_blocked = ein Befund der Startprüfung sperrt den Start; confirmation_required = ein Befund der Startprüfung ist nicht bestätigt, oder vor einer Referenzfahrt passt on_switch nicht zu den ausgelösten Referenzschaltern, message nennt ihn; forbidden = diese Verbindung darf nur zusehen, ist nicht angemeldet, oder die Anfrage kommt von einer fremden Seite; invalid_params = ein Parameter fehlt oder hat einen unzulässigen Wert; not_found = das Kommando, das Programm, das Profil oder diese Anforderung gibt es nicht; wrong_tool = LinuxCNC wartet auf ein anderes Werkzeug, message nennt es; not_available = die Funktion ist gesperrt, oder das Profil sieht sie nicht vor; control_starting = die Steuerung startet noch; control_failed = die Steuerung ist ausgefallen, link.linuxcnc_failure nennt die Ursache; profile_invalid = das Profil ist nicht vollständig und gültig; internal_error = unerwarteter Fehler im Service, Einzelheiten stehen im Protokoll.",
       "enum": [
         "estop_active",
         "not_enabled",
@@ -64,12 +75,57 @@
         "limit_violation",
         "program_not_loaded",
         "wrong_program_state",
+        "jog_ended",
+        "not_executed",
+        "check_outdated",
+        "start_blocked",
+        "confirmation_required",
         "forbidden",
         "invalid_params",
         "not_found",
+        "wrong_tool",
+        "not_available",
+        "control_starting",
+        "control_failed",
         "profile_invalid",
         "internal_error"
       ]
+    },
+    "control_state": {
+      "enum": ["starting", "connected", "failed"],
+      "description": "Zustand der Steuerung (LinuxCNC samt Maschinenprozess): starting = wird gestartet; connected = Maschinenprozess meldet sich laufend; failed = beendet, nicht gestartet oder ohne Antwort."
+    },
+    "release": {
+      "type": "object",
+      "description": "Freigabekette im Echtzeitteil (ADR-0024). Reine Anzeige, niemals eine Freigabe für Bewegung. null bedeutet: wird nicht überwacht.",
+      "properties": {
+        "granted": {
+          "type": "boolean",
+          "description": "true, solange die Kette Achsen und Spindel freigibt. Nach dem Auslösen false, bis jemand die Maschine neu einschaltet."
+        },
+        "heartbeat": {
+          "type": "boolean",
+          "description": "true, solange das Lebenszeichen des Maschinenprozesses im Echtzeitteil ankommt."
+        },
+        "card": {
+          "type": ["boolean", "null"],
+          "description": "true, solange die Mesa-Karte weder ihren Watchdog noch Paketverluste meldet. Bis LP-9 immer null."
+        },
+        "drives": {
+          "type": ["boolean", "null"],
+          "description": "true, solange kein Antrieb eine Störung meldet. Bis LP-9 immer null."
+        },
+        "estop_chain": {
+          "type": "boolean",
+          "description": "true, wenn die Not-Aus-Kette geschlossen ist, so wie LinuxCNC sie sieht."
+        }
+      },
+      "required": ["granted", "heartbeat", "card", "drives", "estop_chain"],
+      "additionalProperties": false
+    },
+    "unavailable_function": {
+      "enum": ["dry_run", "probe"],
+      "description": "Gesperrte Funktion: dry_run = Probelauf, probe = Antasten einschließlich Werkzeuglängenmessung."
     }
   }
 }

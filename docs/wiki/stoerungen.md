@@ -1,0 +1,104 @@
+# Störungen
+
+*[Zur Startseite des Wikis](README.md)*
+
+> [!CAUTION]
+> Bewegt sich etwas, das stehen soll: **zuerst den Not-Aus drücken,** dann lesen.
+
+- [Zuerst: die Ursache finden](#zuerst-die-ursache-finden)
+- [Was ich sehe](#was-ich-sehe)
+- [Das Fenster ist zu](#das-fenster-ist-zu)
+- [Die Steuerung startet nicht](#die-steuerung-startet-nicht)
+- [Ein Programm startet nicht](#ein-programm-startet-nicht)
+- [Meldungen, die nie vorkommen dürfen](#meldungen-die-nie-vorkommen-dürfen)
+- [Hilfe holen](#hilfe-holen)
+
+## Zuerst: die Ursache finden
+
+XorianCNC nennt fast immer den Grund. Er steht an drei Stellen:
+
+1. **oben links im Zustandsfeld:** was gerade gilt und was zu tun ist
+2. **in den Meldungen:** ein Druck auf die Zeile oben in der Mitte öffnet die Liste
+3. **unter „Diagnose“ im „Protokoll“:** alles der Reihe nach, mit Uhrzeit. Das hilft auch noch Tage später
+
+## Was ich sehe
+
+| Anzeige | Bedeutung | Was zu tun ist |
+|---|---|---|
+| **„Not-Aus“** | Der Taster ist gedrückt oder noch nicht zurückgesetzt | Entriegeln, einschalten, referenzieren |
+| **„Nicht referenziert“** | Nach jedem Einschalten so | **„Referenzfahrt“** |
+| **„Steuerung ausgefallen“** | LinuxCNC läuft nicht mehr, die Ursache steht dabei | Steht die Maschine nicht: Not-Aus. Sonst Ursache beheben, **„Steuerung neu starten“**, einschalten, referenzieren, [eingesetztes Werkzeug nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt), **Nullpunkte prüfen** |
+| Werte sind blass | Sie sind älter als eine halbe Sekunde | Warten, meist ist es gleich vorbei |
+| **„Keine Verbindung zur Maschine“** | Seit zwei Sekunden kommt nichts Neues. Ein Programm kann weiterlaufen | Soll die Maschine stehen: Not-Aus. Sonst warten, die Seite versucht es von allein |
+| **„Stopp nicht zugestellt“**, **„Stopp nicht bestätigt“**, **„Stopp nicht ausgeführt“** | Der Stopp kam nicht an, oder niemand meldet, dass die Maschine steht | Not-Aus |
+| **„Kein Zugang“** | Diese Seite hat den Zugangsschlüssel nicht | Seite über die [richtige Adresse](#das-fenster-ist-zu) öffnen oder die Adresse in das Feld einfügen. Am Kiosk: Maschine sicher stillsetzen, Rechner neu starten |
+| „Das Maschinenprofil … gilt nicht“ | Das aktive Profil passt nicht zur neuen Fassung | Unter **„Konfiguration“** eine Kopie berichtigen und aktivieren |
+| Nicht lesbar: … | Einzelne Angaben fehlen, die übrigen stimmen | Der Grund steht im Protokoll. „Stopp“ und Ausschalten gehen trotzdem |
+| **„vielleicht T…“** | Nach einem abgebrochenen Wechsel ist unklar, was steckt | Nachsehen und [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt) |
+| Eine Taste ist grau | Es geht gerade nicht | Das Zustandsfeld sagt, was vorher nötig ist |
+| **„gesperrt“** auf einer Taste | Die Funktion ist noch nicht sicher und deshalb abgeschaltet | Ein Druck darauf nennt den Grund |
+
+Alle Anzeigen mit Einzelheiten stehen unter [Steuerung und Meldungen](../service/steuerung.md).
+
+## Das Fenster ist zu
+
+Ein laufendes Programm fährt weiter, auch ohne Fenster. Soll die Maschine stehen: Not-Aus.
+
+- **Am Kiosk** öffnet sich das Fenster nach wenigen Sekunden von allein wieder.
+- **Sonst** braucht ein neues Fenster die Adresse mit dem Zugangsschlüssel. Im Ordner `xoriancnc` ein Terminal
+  öffnen und eingeben:
+
+```bash
+.venv/bin/python -m xoriand --show-link
+```
+
+Die Seite zeigt dann sofort, was die Maschine gerade tut. Wie man am installierten Rechner ein zweites Fenster
+öffnet, steht unter [Kiosk-Betrieb](../service/kiosk-betrieb.md#wer-bedienen-darf).
+
+## Die Steuerung startet nicht
+
+Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Die häufigsten:
+
+| Meldung | Abhilfe |
+|---|---|
+| „LinuxCNC ist auf diesem Rechner nicht installiert." | `sudo apt install linuxcnc-uspace` |
+| „Das Python-Modul von LinuxCNC fehlt." | Zuerst `sudo apt install linuxcnc-uspace`. War es schon da, wurde die Umgebung ohne `--system-site-packages` angelegt: Service mit `Strg+C` beenden, Ordner `.venv` löschen und neu [einrichten](inbetriebnahme.md#teil-1-im-simulator) |
+| Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es dort beenden. XorianCNC tut das absichtlich nicht selbst |
+| „… hat sich beim Start beendet" | Meist ein Fehler im Profil oder in eigenen HAL-Zeilen. Datei und Zeile stehen in der Ausgabe |
+| „Die Freigabekette …" | Eigene HAL-Zeilen verändern die Schutzschaltung. Zeilen prüfen |
+| „Die Profilmetadaten sind nicht lesbar." (nur im Journal, die Seite öffnet sich nicht) | Datei `.profiles.json` im Ordner `profiles` der Daten umbenennen. Der Service beginnt dann mit dem Profil vom allerersten Start. Das richtige unter **„Konfiguration“** wieder aktivieren |
+
+Danach **„Steuerung neu starten“**.
+
+## Ein Programm startet nicht
+
+Der Startdialog nennt Zeile und Grund. Was dahintersteckt, erklärt [Programme](programme.md#der-startdialog).
+
+Ist **„Start“** grau, fehlt eine Voraussetzung:
+
+1. Die Maschine ist eingeschaltet und zeigt **„Bereit“**.
+2. Alle Achsen sind referenziert.
+3. Ein Programm ist geladen. Hochladen allein genügt nicht.
+
+## Meldungen, die nie vorkommen dürfen
+
+Erscheint eine davon, die Maschine nicht weiter benutzen. Protokoll speichern und Hilfe holen.
+
+- Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet. Nur in der Referenzfahrt kann es an einem
+  Referenzschalter liegen, dann steht der Grund gleich danach
+- LinuxCNC hat die Maschine nicht ausgeschaltet
+- Der Jog der Achse … endet nicht
+- Achse … verlässt den geprüften Bereich
+- LinuxCNC übernimmt Nullpunkt, Werkzeuglänge oder modale G-Codes nicht wie angezeigt
+
+## Hilfe holen
+
+Wer einen Fehler meldet, hilft mit drei Dingen am meisten:
+
+1. dem **Protokoll**: **„Diagnose“**, dann **„Protokoll speichern“**
+2. dem Programm, das lief
+3. einem Satz, was man erwartet hat und was stattdessen geschah
+
+Gemeldet wird auf [GitHub unter „Issues“](https://github.com/chris01-byte/xoriancnc/issues). Die Seite ist
+öffentlich. Im Protokoll stehen Namen von Programmen, MDI-Zeilen, die Werkzeugtabelle, Pfade mit dem Namen des
+Benutzerkontos und Adressen aus dem eigenen Netz. Vorher durchsehen. Den Zugangsschlüssel enthält es nicht.

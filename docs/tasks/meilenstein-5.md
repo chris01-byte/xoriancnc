@@ -1,5 +1,9 @@
 # Meilenstein 5: Werkzeugtabelle, Werkzeuge-Ansicht und Werkzeugwechsel
 
+> **Überholt, kein Auftrag mehr.** Dieser Text ist vom Juli 2026 und bleibt nur als Zeitdokument stehen. Was heute
+> gilt, steht im [Wiki](../wiki/README.md) und in den [Entscheidungen](../wiki/referenz/entscheidungen.md), was noch
+> kommt, im [Lösungskonzept](../loesungskonzept/loesungskonzept.md).
+
 Aufgabe für einen KI-Agenten (Claude Code). Vorher verbindlich lesen:
 `AGENTS.md`, ADR-0001–0013, `docs/api/` (README + Schemata),
 `docs/ui/bildschirmstruktur.md`, `docs/service/zustandsmaschine.md`,

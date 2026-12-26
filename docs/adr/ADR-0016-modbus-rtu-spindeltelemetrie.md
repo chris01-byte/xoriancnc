@@ -1,6 +1,6 @@
 # ADR-0016: Lesender Modbus-RTU-Poller für Spindeltelemetrie
 
-**Status:** angenommen
+**Status:** angenommen, geändert durch ADR-0034 (jeder Messwert wird geprüft)
 
 **Datum:** 2026-07-11
 

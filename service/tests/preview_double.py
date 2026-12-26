@@ -1,0 +1,270 @@
+"""Ein Vorschauprozess ohne LinuxCNC.
+
+Statt ``gcode`` und ``libtooldata`` steht hier ein winziger Interpreter. Er ruft den Aufzeichner so
+auf wie ``gcodemodule.cc``, in Zoll und mit denselben Eigenheiten. Alles andere ist echt: Prozess,
+Grenzen, Dateien.
+
+Was er sonst noch kann, sind die Unfälle, die der Service überstehen muss: ``CRASH``, ``HANG``,
+``NAP``, ``EAT`` und ``EXIT``.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+import signal
+import sys
+import time
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from core.preview.program_text import MARK
+
+MM = 25.4
+_WORD = re.compile(r"([A-Z])([-+]?\d*\.?\d+)")
+_COMMENT = re.compile(r"\([^)]*\)")
+_ANNOUNCED = re.compile(rf"\(msg,({MARK}\d*)\)$")
+_PARAMETER = re.compile(r"#(\d+)")
+_SETS = re.compile(r"(\?)?#(\d+)=([-+]?\d*\.?\d+)")
+MISSING_TOOL = "Requested tool {} not found in the tool table"
+NOT_A_NUMBER = "Calculation resulted in 'not a number'"
+
+
+_NO_STATE = ("motion_mode", "path_mode", "feed_mode", "speed")
+
+
+class FakeGcode:
+    """Versteht Geraden, Bögen in XY, Werkzeugwechsel, G43, G4, G38.2, M100 und M2.
+
+    ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist. Es gibt ein einziges
+    Unterprogramm, von ``o1 sub`` bis ``o1 endsub``. Das Modul und der Blick in seinen Interpreter
+    sind hier dasselbe. Er rechnet immer in Millimetern.
+    """
+
+    MIN_ERROR = 3
+    in_inches = False
+
+    def __init__(self, index: dict[int, int]) -> None:
+        self._index = index
+        """Werkzeugnummer nach Platz, so wie LinuxCNC die Tabelle zählt."""
+        self.positions: list[tuple[float, ...]] = []
+        """Alle Lagen, die der Aufzeichner gemeldet hat."""
+        self.forgotten = 0
+        """So oft sollte er vergessen, was von früher stammt."""
+        self._error = ""
+        self.start_codes: list[str] = []
+
+    def strerror(self, _code: int) -> str:
+        return self._error
+
+    def parse(self, path: str, canon: Any, start_codes: list[str]) -> tuple[int, int]:
+        self._caller: int | None = None
+        code, line = self._read(path, canon, start_codes)
+        if code > self.MIN_ERROR and self._caller is not None:
+            # Beim Aufräumen kehrt LinuxCNC zum Aufruf zurück und nennt dessen Zeile.
+            canon.next_line(
+                SimpleNamespace(sequence_number=self._caller, **dict.fromkeys(_NO_STATE, 0))
+            )
+        return code, line
+
+    def _read(self, path: str, canon: Any, start_codes: list[str]) -> tuple[int, int]:
+        self.start_codes = start_codes
+        self._canon = canon
+        self._place = dict.fromkeys("XYZ", 0.0)
+        """Wo der Interpreter die Spitze glaubt."""
+        self._offset = dict.fromkeys("XYZ", 0.0)
+        self._selected = 0
+        canon.next_line(SimpleNamespace(sequence_number=0, **dict.fromkeys(_NO_STATE, 0)))
+        canon.set_g5x_offset(1, *(0.0,) * 9)
+        canon.set_g92_offset(*(0.0,) * 9)
+        canon.set_xy_rotation(0.0)
+        for code in start_codes:
+            words = dict(_WORD.findall(code))
+            if code.startswith("G43.1"):
+                self._compensate(canon, {axis: float(words[axis]) for axis in "XYZ"})
+            if code.startswith("G53"):
+                # G53 meint die Achse. Weitergegeben wird, wo dann die Spitze ist.
+                target = {axis: float(words[axis]) - self._offset[axis] for axis in "XYZ"}
+                self._go(canon.straight_traverse, target)
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        saved = Path(canon.parameter_file).read_text(encoding="ascii").split()
+        values = {name: float(value) for name, value in zip(saved[::2], saved[1::2], strict=False)}
+        state = {"motion_mode": 800, "path_mode": 640, "feed_mode": 940, "speed": 0.0}
+        self._state, number = state, 0
+        begin = time.monotonic()
+        while number < len(lines):
+            number += 1
+            self._number, line = number, lines[number - 1]
+            canon.next_line(SimpleNamespace(sequence_number=number, **state))
+            if time.monotonic() > begin + 0.05 and canon.check_abort():
+                raise KeyboardInterrupt("Load aborted")
+            announced = _ANNOUNCED.search(line)
+            if announced is not None:
+                canon.message(announced[1])
+            line = _COMMENT.sub("", line).strip()
+            sets = _SETS.fullmatch(line)
+            read = [sets[2]] if sets and sets[1] else [] if sets else _PARAMETER.findall(line)
+            if any(math.isnan(values.get(parameter, 0.0)) for parameter in read):
+                self._error = NOT_A_NUMBER
+                return 5, number + 1
+            if sets:
+                if not sets[1] or not values.get(sets[2]):
+                    values[sets[2]] = float(sets[3])
+                continue
+            line = _PARAMETER.sub(lambda found: str(values.get(found[1], 0.0)), line)
+            words = dict(_WORD.findall(line))
+            if line == "AGAIN":  # eine Endlosschleife
+                number = 0
+            elif line == "o1 sub":
+                number = _place_of("o1 endsub", lines)
+            elif line == "o1 call":
+                self._caller, number = number, _place_of("o1 sub", lines)
+            elif line == "o1 endsub":
+                assert self._caller is not None
+                number, self._caller = self._caller, None
+            elif line in {"M2", "M99"}:
+                return 1, number
+            elif line == "CRASH":
+                os.kill(os.getpid(), signal.SIGSEGV)
+            elif line == "EXIT":
+                sys.exit(1)
+            elif line == "HANG":
+                time.sleep(60)
+            elif line == "NAP":
+                time.sleep(0.3)
+            elif line == "EAT":
+                bytearray(2 * 1024**3)
+            elif not self._block(canon, line, words):
+                return 5, number + 1
+        self._error = "File ended with no percent sign (%) or program end (M2)"
+        return 5, number + 1
+
+    @property
+    def position(self) -> tuple[float, ...]:
+        return tuple(self._place[axis] for axis in "XYZ")
+
+    @property
+    def programmed_position(self) -> tuple[float, ...]:
+        """Fräserradiuskorrektur gibt es hier nicht."""
+        return self.position
+
+    @property
+    def is_compensating(self) -> bool:
+        return False
+
+    @property
+    def tool_offset(self) -> tuple[float, ...]:
+        return tuple(self._offset[axis] for axis in "XYZ")
+
+    def tell_position(self, _line: int, position: tuple[float, ...]) -> None:
+        """Das Modul ruft dabei STRAIGHT_TRAVERSE auf, und das meldet eine Bewegung."""
+        self.positions.append(position)
+        self._canon.straight_traverse(*(value / MM for value in position), *(0.0,) * 6)
+
+    def tell_tool_offset(self, offset: tuple[float, float, float]) -> None:
+        """Danach fragte er erst bei einem Wechsel der Einheit."""
+
+    def move_to(self, position: tuple[float, ...]) -> None:
+        self._place = dict(zip("XYZ", position, strict=True))
+
+    def forget_earlier_values(self) -> None:
+        """Benannte Werte gibt es hier nicht."""
+        self.forgotten += 1
+
+    def _block(self, canon: Any, line: str, words: dict[str, str]) -> bool:
+        """Führe einen Satz aus. Scheitert er, steht der Grund in ``strerror``."""
+        code = words.get("G") if "G49" not in line else "49"
+        if "F" in words:
+            canon.set_feed_rate(float(words["F"]) / MM)
+        places = {number: place for place, number in self._index.items()} | {0: 0}
+        for tool in (int(words[letter]) for letter in "TH" if letter in words):
+            if tool not in places:
+                self._error = MISSING_TOOL.format(tool)
+                return False
+        if "T" in words:
+            self._selected = places[int(words["T"])]
+        if words.get("M") == "6":
+            # TOOL_CHANGE_QUILL_UP: Zuerst fährt Z auf Maschinennull. Dafür nennt LinuxCNC die Zeile
+            # -1 und danach wieder die richtige.
+            canon.next_line(SimpleNamespace(sequence_number=-1, **self._state))
+            self._go(canon.straight_traverse, self._place | {"Z": -self._offset["Z"]})
+            canon.next_line(SimpleNamespace(sequence_number=self._number, **self._state))
+            canon.change_tool(self._selected)
+        if code == "43":
+            # Ohne H zählt das Werkzeug in der Spindel, und das liegt auf Platz 0.
+            length = float(str(canon.get_tool(places[int(words.get("H", 0))])[3]))
+            self._compensate(canon, {"X": 0.0, "Y": 0.0, "Z": length})
+        elif code == "49":
+            self._compensate(canon, dict.fromkeys("XYZ", 0.0))
+        elif code == "4":
+            canon.dwell(float(words["P"]))
+        elif code in {"0", "1", "38.2"}:
+            moves = {"0": "straight_traverse", "1": "straight_feed", "38.2": "straight_probe"}
+            self._go(getattr(canon, moves[code]), self._target(words))
+        elif code in {"2", "3"}:
+            center = [self._place["X"] + float(words["I"]), self._place["Y"] + float(words["J"])]
+            target = self._target(words)
+            end = [target[axis] / MM for axis in "XYZ"]
+            turn = -1 if code == "2" else 1
+            canon.arc_feed(
+                end[0], end[1], center[0] / MM, center[1] / MM, turn, end[2], *(0.0,) * 6
+            )
+            self._place = target
+        elif words.get("M", "").startswith("1") and len(words["M"]) == 3:
+            canon.user_defined_function(int(words["M"]) - 100, 0.0, 0.0)
+        elif code not in {None, "10", "61", "64", "90"}:
+            self._error = "Unknown g code used"
+            return False
+        return True
+
+    def _compensate(self, canon: Any, offset: dict[str, float]) -> None:
+        """Die Achsen bleiben stehen. Nur die Spitze ist danach woanders."""
+        canon.tool_offset(*(offset[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
+        self._place = {
+            axis: self._place[axis] + self._offset[axis] - offset[axis] for axis in "XYZ"
+        }
+        self._offset = offset
+
+    def _target(self, words: dict[str, str]) -> dict[str, float]:
+        return self._place | {axis: float(words[axis]) for axis in "XYZ" if axis in words}
+
+    def _go(self, move: Any, target: dict[str, float]) -> None:
+        move(*(target[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
+        self._place = target  # Bis dahin steht er noch am Anfang, so wie LinuxCNC.
+
+
+def _place_of(wanted: str, lines: list[str]) -> int:
+    """Nenne die Nummer der Zeile, ab 1 gezählt."""
+    return 1 + [_COMMENT.sub("", line).strip() for line in lines].index(wanted)
+
+
+class FakeToolData:
+    """Zählt die Werkzeuge wie LinuxCNC: in der Reihenfolge der Tabelle, nicht nach Taschen."""
+
+    def __init__(self, _directory: Path) -> None:
+        self.index: dict[int, int] = {}
+
+    def load(self, numbers: Any) -> dict[int, int]:
+        self.index.clear()
+        self.index.update(enumerate(numbers, start=1))
+        return dict(self.index)
+
+
+def doubles() -> dict[str, Any]:
+    """Liefere, was ``interpret`` statt LinuxCNC benutzen soll."""
+    lookup = FakeToolData(Path())
+    return {
+        "load_module": lambda _name: FakeGcode(lookup.index),
+        "tool_lookup": lambda _directory: lookup,
+        "interpreter_view": lambda gcode: gcode,
+    }
+
+
+if __name__ == "__main__":
+    from core.preview import interpreter, worker
+
+    worker.interpret = partial(interpreter.interpret, **doubles())
+    sys.exit(worker.main(sys.argv[1:]))

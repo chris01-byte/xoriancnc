@@ -1,0 +1,441 @@
+"""Arbeitskopie der Nullpunkte im Speicher und ihre Sicherung auf der Platte."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from core.machine.offsets import Offsets
+from core.parameter_file import ParameterFile, ParametersLostError
+
+NAME = "xoriancnc.var"
+
+
+@pytest.fixture
+def memory(tmp_path: Path) -> Path:
+    """Steht für ``/dev/shm``."""
+    directory = tmp_path / "shm"
+    directory.mkdir()
+    return directory
+
+
+@pytest.fixture
+def stored(tmp_path: Path) -> Path:
+    """Die Datei auf der Platte, mit den Nullpunkten vom letzten Mal."""
+    directory = tmp_path / "runtime"
+    directory.mkdir()
+    (directory / NAME).write_text(_parameters(p5221=1.0), encoding="utf-8")
+    return directory / NAME
+
+
+@pytest.fixture
+def link(tmp_path: Path) -> Path:
+    return tmp_path / "parameters"
+
+
+def _linuxcnc_saves(link: Path, text: str) -> None:
+    """LinuxCNC schreibt daneben und benennt dann um, alles über den Pfad aus der INI."""
+    new = link / f"{NAME}.new"
+    new.write_text(text, encoding="utf-8")
+    new.replace(link / NAME)
+
+
+def _soon(condition: Callable[[], bool]) -> bool:
+    deadline = time.monotonic() + 3.0
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+def test_linuxcnc_works_in_memory_and_every_change_reaches_the_disk(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    file = ParameterFile(stored, memory)
+    file.open(link)
+
+    assert (link / NAME).read_text("utf-8") == _parameters(p5221=1.0)
+    assert file.path.resolve().is_relative_to(memory)
+    _linuxcnc_saves(link, _parameters(p5221=2.0))
+    assert _soon(lambda: stored.read_text("utf-8") == _parameters(p5221=2.0))
+
+    _linuxcnc_saves(link, _parameters(p5221=3.0))
+    file.close()
+    file.close()
+    assert stored.read_text("utf-8") == _parameters(p5221=3.0)
+    assert list(memory.iterdir()) == []
+
+
+def test_the_last_coordinate_system_outlives_a_restart(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """# SAFETY: Abends in G55 gefräst, am Morgen gilt G54. Ohne Warnung führe es woandershin."""
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    assert file.last_wcs is None
+    file.remember_wcs("g55")
+    assert file.last_wcs == "g55"
+    assert _soon(stored.with_suffix(".wcs").exists)
+    file.remember_wcs("g57")
+    file.close()
+
+    again = ParameterFile(stored, memory)
+    again.open(link)
+    assert again.last_wcs == "g57"
+    again.close()
+
+    stored.with_suffix(".wcs").write_text("g99\n", encoding="utf-8")
+    broken = ParameterFile(stored, memory)
+    broken.open(link)
+    assert broken.last_wcs is None
+    broken.close()
+
+
+@pytest.mark.parametrize("linuxcnc_ends", ["before the restart", "after the restart"])
+def test_after_a_crash_of_the_service_the_newer_zero_points_count(
+    memory: Path,
+    stored: Path,
+    link: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    linuxcnc_ends: str,
+) -> None:
+    """# SAFETY: Ein Nullpunkt, der mit dem Service verschwindet, fährt das nächste Teil daneben
+    (B-29). Beim Beenden schreibt LinuxCNC noch einmal, und dann steht darin, was es im Programm
+    schon gelesen hatte. Startet der Service sofort neu, kommt das erst danach."""
+    crashed = ParameterFile(stored, memory)
+    crashed.open(link)
+    with monkeypatch.context() as patch:
+        patch.setattr("core.parameter_file.os.fsync", _broken_disk)
+        _linuxcnc_saves(link, _parameters(p5221=7.0))
+        time.sleep(0.4)
+    assert stored.read_text("utf-8") == _parameters(p5221=1.0)
+    _die(crashed)
+    if linuxcnc_ends == "before the restart":
+        _linuxcnc_saves(link, _parameters(p5221=99.0))
+
+    file, new_link = ParameterFile(stored, memory), tmp_path / "new"
+    file.open(new_link)
+    if linuxcnc_ends == "after the restart":
+        _linuxcnc_saves(link, _parameters(p5221=99.0))
+        time.sleep(0.4)
+
+    assert file.read() == _parameters(p5221=7.0).encode()
+    assert (new_link / NAME).read_text("utf-8") == _parameters(p5221=7.0)
+    assert stored.read_text("utf-8") == _parameters(p5221=7.0)
+    file.close()
+    assert list(memory.iterdir()) == []
+
+
+def _broken_disk(_descriptor: int) -> None:
+    raise OSError(5, "Input/output error")
+
+
+def _die(file: ParameterFile) -> None:
+    """Der Service ist weg, ohne aufgeräumt zu haben."""
+    file._stopping.set()
+
+
+@pytest.mark.parametrize("what_changes", ["the file", "the status"])
+def test_a_new_zero_point_survives_a_crash_even_if_the_disk_hangs(
+    memory: Path,
+    stored: Path,
+    link: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    what_changes: str,
+) -> None:
+    """# SAFETY: Der Bediener hat ihn gesetzt und sieht ihn. Bis er auf der Platte ist, kann es
+    Sekunden dauern."""
+    valid = [Offsets(1, (1.0, 0.0, 0.0))]
+    disk = threading.Event()
+    monkeypatch.setattr("core.parameter_file.os.fsync", lambda _descriptor: disk.wait(20.0))
+    crashed = ParameterFile(stored, memory, lambda: valid[0])
+    _opened_while_the_disk_works(crashed, link, disk)
+    _linuxcnc_saves(link, _parameters(p5220=1.0, p5221=1.0, p5241=3.0))
+    time.sleep(0.4)  # Jetzt hängt die Sicherung.
+
+    if what_changes == "the status":
+        valid[0] = Offsets(1, (8.0, 0.0, 0.0))
+    else:
+        _linuxcnc_saves(link, _parameters(p5220=1.0, p5221=1.0, p5241=8.0))
+    time.sleep(0.2)
+    _die(crashed)
+    disk.set()
+
+    monkeypatch.undo()
+    file = ParameterFile(stored, memory)
+    file.open(tmp_path / "new")
+    assert (b"5221\t8" if what_changes == "the status" else b"5241\t8") in file.read()
+    file.close()
+
+
+def _opened_while_the_disk_works(file: ParameterFile, link: Path, disk: threading.Event) -> None:
+    disk.set()
+    file.open(link)
+    disk.clear()
+
+
+def test_a_saved_zero_point_survives_a_power_failure_at_once(
+    memory: Path, stored: Path, link: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ohne den Ordner zu sichern, stand nach dem Stromausfall bis zu 5 s lang der alte da."""
+    synced: list[tuple[Path, bool]] = []
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    monkeypatch.setattr(
+        "core.parameter_file.sync_directory",
+        lambda directory: synced.append((directory, b"5221\t2" in stored.read_bytes())),
+    )
+
+    _linuxcnc_saves(link, _parameters(p5221=2.0))
+
+    assert _soon(lambda: (stored.parent, True) in synced)
+    file.close()
+
+
+_VALID = Offsets(2, (10.0, 20.0, -5.5), 15.0, (1.0, 0.0, 2.0))
+_READ_AHEAD = {"p5220": 1.0, "p5241": 70.0, "p5250": 0.0, "p5211": 60.0, "p5221": 3.0}
+
+
+@pytest.mark.parametrize("ends", ["saved", "closed"])
+def test_what_linuxcnc_only_read_ahead_never_reaches_the_disk(
+    memory: Path, stored: Path, link: Path, ends: str
+) -> None:
+    """# SAFETY: Not-Aus im Programm und danach den Rechner ausschalten: Ein nie erreichtes G92
+    verschob den Nullpunkt für immer (B-90)."""
+    file = ParameterFile(stored, memory, lambda: _VALID)
+    file.open(link)
+    _linuxcnc_saves(link, _parameters(**_READ_AHEAD))
+    if ends == "saved":
+        assert _soon(lambda: b"5241\t10.000000" in stored.read_bytes())
+    file.close()
+
+    saved = dict(line.split("\t") for line in stored.read_text("utf-8").splitlines())
+    assert [saved[str(number)] for number in (5220, 5241, 5242, 5243, 5250)] == [
+        *("2.000000", "10.000000", "20.000000", "-5.500000", "15.000000")
+    ]
+    assert [saved[str(number)] for number in (5210, 5211, 5212, 5213)] == [
+        *("1.000000", "1.000000", "0.000000", "2.000000")
+    ]
+    assert saved["5221"] == "3.000000"  # Über die anderen Systeme sagt der Status nichts.
+
+
+def test_the_preview_calculates_with_the_zero_points_that_count(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    file = ParameterFile(stored, memory, lambda: _VALID)
+    file.open(link)
+    before = file.read()
+    version = file.version
+
+    _linuxcnc_saves(link, _parameters(**_READ_AHEAD | {"p5221": 1.0}))
+
+    assert file.read() == before
+    assert (file.version, file.origin_changed_at("g55")) == (version, None)
+    file.close()
+
+
+def test_a_suspended_g92_stays_where_it_was(memory: Path, stored: Path, link: Path) -> None:
+    """Nach G92.2 merkt sich LinuxCNC die Werte für G92.3."""
+    file = ParameterFile(stored, memory, lambda: Offsets(1, (1.0, 0.0, 0.0)))
+    file.open(link)
+    suspended = _parameters(p5210=0.0, p5211=7.0, p5221=1.0, p5220=1.0)
+    _linuxcnc_saves(link, suspended)
+    file.close()
+
+    assert stored.read_text("utf-8") == suspended
+
+
+def test_without_a_place_in_memory_the_last_word_is_still_right(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """Dann schreibt LinuxCNC selbst auf die Platte. Berichtigen lässt es sich erst am Ende."""
+    file = ParameterFile(stored, memory / "missing", lambda: _VALID)
+    file.open(link)
+    _linuxcnc_saves(link, _parameters(**_READ_AHEAD))
+    file.close()
+
+    assert b"5241\t10.000000" in stored.read_bytes()
+
+
+def test_a_disk_that_is_full_loses_nothing(
+    memory: Path, stored: Path, link: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    with monkeypatch.context() as patch:
+
+        def full(_descriptor: int) -> None:
+            raise OSError(28, "No space left on device")
+
+        patch.setattr("core.parameter_file.os.fsync", full)
+        _linuxcnc_saves(link, _parameters(p5221=4.0))
+        file.close()
+        assert stored.read_text("utf-8") == _parameters(p5221=1.0)
+
+    again = ParameterFile(stored, memory)
+    again.open(link)
+    assert stored.read_text("utf-8") == _parameters(p5221=4.0)
+    again.close()
+
+
+@pytest.mark.parametrize("why", ["no memory", "somebody else was faster"])
+def test_without_a_place_in_memory_the_disk_has_to_do(
+    memory: Path, stored: Path, link: Path, caplog: pytest.LogCaptureFixture, why: str
+) -> None:
+    """In ``/dev/shm`` darf jeder Benutzer schreiben. Ein untergeschobener Ordner zählt nicht."""
+    if why == "no memory":
+        memory.rmdir()
+    file = ParameterFile(stored, memory)
+    if why == "somebody else was faster":
+        file.path.parent.symlink_to(memory)
+
+    file.open(link)
+
+    assert file.path == stored
+    assert (link / NAME).samefile(stored)
+    assert "bleiben auf der Platte" in caplog.text
+    file.close()
+    assert stored.read_text("utf-8") == _parameters(p5221=1.0)
+
+
+def test_the_first_start_ever_has_no_file_yet(memory: Path, tmp_path: Path, link: Path) -> None:
+    stored = tmp_path / "new" / NAME
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    assert not (link / NAME).exists()
+
+    _linuxcnc_saves(link, _parameters(p5221=5.0))
+    file.close()
+
+    assert stored.read_text("utf-8") == _parameters(p5221=5.0)
+
+
+def test_two_machines_do_not_share_their_zero_points(memory: Path, tmp_path: Path) -> None:
+    first, second = (ParameterFile(tmp_path / name / NAME, memory) for name in ("a", "b"))
+
+    assert first.path != second.path
+
+
+# ---- Wann hat sich welcher Nullpunkt geändert? ---------------------------------------------------
+
+
+def _parameters(**changes: float) -> str:
+    """Eine Parameterdatei, wie LinuxCNC sie schreibt, mit einzelnen anderen Werten."""
+    values = {str(number): 0.0 for number in (*range(5161, 5170), *range(5210, 5400))}
+    values |= {name.removeprefix("p"): value for name, value in changes.items()}
+    return "".join(f"{number}\t{value:.6f}\n" for number, value in values.items())
+
+
+def test_the_time_of_a_new_zero_point_is_known(memory: Path, stored: Path, link: Path) -> None:
+    """Der Startdialog zeigt sie. G54 beginnt bei 5221, G55 bei 5241."""
+    stored.write_text(_parameters(), encoding="utf-8")
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    assert file.origin_changed_at("g54") is None
+    before, version = datetime.now(UTC), file.version
+
+    _linuxcnc_saves(link, _parameters(p5243=-12.5))
+    file.read()  # So wartet eine Startprüfung nicht auf den nächsten Blick in die Datei.
+
+    changed = file.origin_changed_at("g55")
+    assert changed is not None and before <= changed <= datetime.now(UTC)
+    assert file.origin_changed_at("g54") is None
+    assert file.version == version + 1
+    file.close()
+
+
+def test_g92_moves_every_zero_point(memory: Path, stored: Path, link: Path) -> None:
+    stored.write_text(_parameters(), encoding="utf-8")
+    file = ParameterFile(stored, memory)
+    file.open(link)
+
+    _linuxcnc_saves(link, _parameters(p5210=1.0, p5211=5.0))
+    file.read()
+
+    assert file.origin_changed_at("g54") is not None
+    assert file.origin_changed_at("g59.3") is not None
+    file.close()
+
+
+def test_a_file_that_is_only_written_again_changes_nothing(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """LinuxCNC schreibt sie bei jedem Wechsel der Betriebsart, auch ohne Änderung."""
+    stored.write_text(_parameters(p5221=1.0), encoding="utf-8")
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    version = file.version
+
+    # 5220 ist das aktive System. Das steht schon im Status.
+    _linuxcnc_saves(link, _parameters(p5221=1.0, p5220=2.0))
+    file.read()
+
+    assert file.version == version
+    # 5161 ist die Lage von G28. Eine Bahn kann das verschieben, einen Nullpunkt nicht.
+    _linuxcnc_saves(link, _parameters(p5221=1.0, p5220=2.0, p5161=9.0))
+    file.read()
+
+    assert file.version == version + 1
+    assert file.origin_changed_at("g54") is None
+    file.close()
+
+
+def test_changes_are_noticed_even_when_nobody_asks(memory: Path, stored: Path, link: Path) -> None:
+    """Danach lädt die Oberfläche die Vorschau neu."""
+    stored.write_text(_parameters(), encoding="utf-8")
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    version = file.version
+
+    _linuxcnc_saves(link, _parameters(p5383=3.0))
+
+    assert _soon(lambda: file.version == version + 1)
+    assert file.origin_changed_at("g59.3") is not None
+    file.close()
+
+
+@pytest.mark.parametrize("what_fitted", ["", "5161\t0.000000\n5221\t9.0"])
+def test_a_file_that_did_not_fit_into_memory_is_never_believed(
+    memory: Path, stored: Path, link: Path, what_fitted: str
+) -> None:
+    """# SAFETY: LinuxCNC bemerkt das nicht. Geprüft wurde mit Nullpunkt 0, gefahren mit dem
+    wirklichen."""
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    version = file.version
+
+    _linuxcnc_saves(link, what_fitted)
+
+    with pytest.raises(ParametersLostError, match="Arbeitsspeicher"):
+        file.read()
+    file.close()
+    assert stored.read_text("utf-8") == _parameters(p5221=1.0)
+    assert file.version == version
+
+    # Auch nach einem Absturz zählt dann, was auf der Platte steht.
+    again = ParameterFile(stored, memory)
+    again.open(link)
+    assert again.read() == _parameters(p5221=1.0).encode()
+    again.close()
+
+
+def test_the_content_is_readable_before_and_after_linuxcnc_runs(
+    memory: Path, tmp_path: Path, link: Path
+) -> None:
+    """Auch ohne laufende Steuerung soll der Editor die Syntax prüfen können."""
+    stored = tmp_path / "new" / NAME
+    file = ParameterFile(stored, memory)
+    assert file.read() == b""
+
+    file.open(link)
+    _linuxcnc_saves(link, _parameters(p5221=1.0))
+    assert b"5221\t1.000000" in file.read()
+    file.close()
+
+    assert b"5221\t1.000000" in file.read()

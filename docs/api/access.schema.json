@@ -1,27 +1,43 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "access.schema.json",
-  "title": "XorianCNC LAN access handshake (v1)",
-  "description": "WebSocket-Anmeldung für eine bewusst freigegebene LAN-Verbindung. localhost erhält diese Rolle nicht über das Netzwerk, sondern unmittelbar vom Service.",
+  "title": "XorianCNC access (v1)",
+  "description": "Anmeldung über WebSocket (ADR-0028). Jede Verbindung beginnt ohne Rolle, auch eine vom Maschinenrechner selbst. Welche sie bekommt, bestimmt der Zugang, nie die Adresse.",
   "oneOf": [
+    { "$ref": "#/$defs/demand" },
     { "$ref": "#/$defs/request" },
     { "$ref": "#/$defs/response" }
   ],
   "$defs": {
     "role": {
       "enum": ["observer", "operator"],
-      "description": "observer darf nur Status und Vorschau lesen; operator darf die vollständige, vom Service geprüfte Bedienoberfläche verwenden."
+      "description": "observer sieht Status, Meldungen und das geladene Programm; operator darf bedienen. Was davon gerade erlaubt ist, prüft weiter der Service."
+    },
+    "method": {
+      "enum": ["access_key", "password"],
+      "description": "access_key = der Zugang am Maschinenrechner verlangt den Zugangsschlüssel und gibt operator; password = der Zugang im Netz verlangt das Kennwort und gibt observer."
+    },
+    "demand": {
+      "type": "object",
+      "description": "Service→UI, gleich nach dem Verbinden: Diese Verbindung hat noch keine Rolle. Bis zur Anmeldung folgt weder Status noch Meldung.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "access.required" },
+        "method": { "$ref": "#/$defs/method" }
+      },
+      "required": ["v", "type", "method"],
+      "additionalProperties": false
     },
     "request": {
       "type": "object",
+      "description": "UI→Service, einmal je Verbindung. Die UI darf sie schicken, ohne access.required abzuwarten.",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "access.authenticate" },
         "id": { "$ref": "common.schema.json#/$defs/message_id" },
-        "role": { "$ref": "#/$defs/role" },
-        "pin": { "type": "string", "minLength": 1, "maxLength": 128 }
+        "secret": { "type": "string", "minLength": 1, "maxLength": 128 }
       },
-      "required": ["v", "type", "id", "role", "pin"],
+      "required": ["v", "type", "id", "secret"],
       "additionalProperties": false
     },
     "response": {
@@ -32,16 +48,39 @@
         "id": { "$ref": "common.schema.json#/$defs/message_id" },
         "status": { "enum": ["accepted", "rejected"] },
         "role": { "$ref": "#/$defs/role" },
-        "access_token": { "type": "string", "minLength": 32, "maxLength": 128 },
-        "reason": { "enum": ["invalid_pin", "forbidden", "internal_error"] }
+        "access_token": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 128,
+          "description": "Gilt für die HTTP-Anfragen derselben Seite, solange diese Verbindung besteht."
+        },
+        "reason": {
+          "enum": ["invalid_secret", "locked"],
+          "description": "invalid_secret = geprüft und falsch; locked = nicht geprüft, weil das Netz nach zu vielen falschen Kennwörtern gerade keine Anmeldung annimmt."
+        },
+        "locked_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "So lange nimmt das Netz noch keine Anmeldung an. Fehlt ohne Sperre."
+        }
       },
       "required": ["v", "type", "id", "status"],
       "additionalProperties": false,
       "allOf": [
         {
           "if": { "properties": { "status": { "const": "accepted" } }, "required": ["status"] },
-          "then": { "required": ["role", "access_token"] },
-          "else": { "required": ["reason"] }
+          "then": {
+            "required": ["role", "access_token"],
+            "properties": { "reason": false, "locked_seconds": false }
+          },
+          "else": {
+            "required": ["reason"],
+            "properties": { "role": false, "access_token": false }
+          }
+        },
+        {
+          "if": { "properties": { "reason": { "const": "locked" } }, "required": ["reason"] },
+          "then": { "required": ["locked_seconds"] }
         }
       ]
     }

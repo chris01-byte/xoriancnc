@@ -1,0 +1,10 @@
+Zyklus 1: Exit 0, Beenden 0.6 s, Prozesse [] Sperrdatei False Speichersegmente 0
+Zyklus 2: Exit 0, Beenden 0.5 s, Prozesse [] Sperrdatei False Speichersegmente 0
+Zyklus 3: Exit 0, Beenden 0.5 s, Prozesse [] Sperrdatei False Speichersegmente 0
+Zyklus 4: Exit 0, Beenden 0.5 s, Prozesse [] Sperrdatei False Speichersegmente 0
+Zyklus 5: Exit 0, Beenden 0.5 s, Prozesse [] Sperrdatei False Speichersegmente 0
+Zyklus 6: Exit 0, Beenden 0.5 s, Prozesse [] Sperrdatei False Speichersegmente 0
+Zyklus 7: Exit 0, Beenden 0.5 s, Prozesse [] Sperrdatei False Speichersegmente 0
+Zyklus 8: Exit 0, Beenden 0.6 s, Prozesse [] Sperrdatei False Speichersegmente 0
+Zyklus 9: Exit 0, Beenden 0.5 s, Prozesse [] Sperrdatei False Speichersegmente 0
+Zyklus 10: Exit 0, Beenden 0.3 s, Prozesse [] Sperrdatei False Speichersegmente 0

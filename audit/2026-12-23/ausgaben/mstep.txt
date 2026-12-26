@@ -1,0 +1,5 @@
+[  0.00] rechnerisch höchste Geschwindigkeit X/Y mit Vorgabepulsen: 572 mm/min (Profil: 3000)
+[  0.13] machine.enable {} -> accepted  (132 ms)
+[  0.70] axis.home {'axis': 'all'} -> accepted  (71 ms)
+[  1.24]    LinuxCNC joint 2 following error
+[  1.24] Ergebnis Zustand off Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z0.002

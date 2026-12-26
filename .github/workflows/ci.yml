@@ -1,0 +1,252 @@
+# Prüft jeden Pull Request und jeden Stand von main.
+# Was welcher Auftrag prüft, steht im README, Abschnitt „Automatische Prüfung".
+name: Prüfung
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Ein neuer Stand eines Pull Requests ersetzt den laufenden. Auf main wird jeder
+# Stand zu Ende geprüft.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'latest' }}
+  cancel-in-progress: true
+
+jobs:
+  service:
+    name: Service ohne LinuxCNC
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: service
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11" # älteste unterstützte Version
+      - run: python -m pip install --constraint constraints.txt ".[dev]"
+      - name: Installiertes Paket enthält den vollständigen Vertrag
+        run: |
+          contracts="$(python -c 'import api; print(api.__path__[0])')/contracts"
+          diff --recursive --exclude=README.md --exclude=examples ../docs/api "$contracts"
+      - run: python -m ruff check . ../tools
+      - run: python -m ruff format --check . ../tools
+      - run: python -m pytest -m "not linuxcnc"
+
+  # Jeder eingebaute Fehler kostet einen eigenen Testlauf. Auf einem Rechner dauern alle zusammen
+  # länger als 15 Minuten.
+  faults:
+    name: Eingebaute Fehler, Teil ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: service
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --constraint constraints.txt ".[dev]"
+      - name: Tests bemerken absichtlich eingebaute Fehler
+        run: python ../tools/mutation_check.py --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+  ui:
+    name: Oberfläche und Shell-Skripte
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run build
+      - run: shellcheck ../deploy/*.sh
+
+  ui-faults:
+    name: Oberfläche, eingebaute Fehler, Teil ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - name: Tests bemerken absichtlich eingebaute Fehler
+        run: npm run test:faults -- --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+  # Was jsdom nicht kann: ob „Stopp" zu sehen und zu treffen ist.
+  browser:
+    name: Oberfläche im Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui/browser-tests
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            ui/browser-tests/package-lock.json
+      - run: npm --prefix .. ci
+      - run: npm --prefix .. run build
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+
+  # Getrennte Aufträge, weil auf einem Rechner nur ein LinuxCNC zugleich läuft.
+  linuxcnc:
+    name: LinuxCNC, ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Umgebung und Modelle
+            platform-tests: true
+            selection: tests/test_hal_models.py
+            minimum: 7
+          - name: Start und Ausfälle
+            platform-tests: false
+            selection: tests/test_control_start.py tests/test_release_chain.py
+            minimum: 46
+          - name: Programme
+            platform-tests: false
+            selection: >-
+              tests/test_program_run.py
+              tests/test_program_start.py
+              tests/test_preview_process.py
+              tests/test_progress.py
+            minimum: 79
+          - name: Werkzeugwechsel und Bahn
+            platform-tests: false
+            selection: tests/test_tool_change.py tests/test_checked_path.py
+            minimum: 151
+          - name: Bewegung
+            platform-tests: false
+            # Alles Übrige: Eine neue Testdatei läuft so von allein mit.
+            selection: >-
+              --ignore=tests/test_hal_models.py
+              --ignore=tests/test_control_start.py
+              --ignore=tests/test_release_chain.py
+              --ignore=tests/test_program_run.py
+              --ignore=tests/test_program_start.py
+              --ignore=tests/test_preview_process.py
+              --ignore=tests/test_progress.py
+              --ignore=tests/test_tool_change.py
+              --ignore=tests/test_checked_path.py
+            minimum: 84
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      # Der Echtzeitteil läuft als root und muss auf den gemeinsamen Speicher
+      # des Benutzers zugreifen. Ohne dieses Recht startet LinuxCNC nicht.
+      options: --cap-add=IPC_OWNER
+    timeout-minutes: 20
+    steps:
+      - name: LinuxCNC aus dem Ubuntu-Archiv installieren
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            ca-certificates curl git linuxcnc-uspace procps psmisc python3-venv
+      - uses: actions/checkout@v6
+      - name: Service als gewöhnlicher Benutzer installieren
+        run: |
+          useradd --create-home tester
+          chown --recursive tester: .
+          su tester -c 'python3 -m venv --system-site-packages .venv'
+          su tester -c '.venv/bin/python -m pip install -c service/constraints.txt "./service[dev]"'
+      - name: Tests ohne LinuxCNC auf der Zielplattform
+        if: matrix.platform-tests
+        run: su tester -c 'cd service && ../.venv/bin/python -m pytest -m "not linuxcnc"'
+      - name: Integrationstests
+        run: su tester -c 'cd service && ../.venv/bin/python -m pytest -m linuxcnc --durations=5 --junitxml=linuxcnc.xml ${{ matrix.selection }}'
+      # Ohne diesen Schritt gälten übersprungene Tests als bestanden.
+      - name: Alle Integrationstests wurden wirklich ausgeführt
+        if: ${{ !cancelled() }}
+        run: python3 tools/require_integration_tests.py service/linuxcnc.xml --minimum ${{ matrix.minimum }}
+
+  # Der Service läuft wie oben auf Ubuntu 26.04, der Browser daneben auf dem Rechner der CI.
+  machine-browser:
+    name: LinuxCNC im Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            ui/browser-tests/package-lock.json
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run build
+      - name: Service mit LinuxCNC starten
+        run: |
+          docker run --detach --name machine --network host --cap-add=IPC_OWNER \
+            --volume "$PWD:/repository:ro" ubuntu:26.04 sh -ec '
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+                linuxcnc-uspace procps psmisc python3-venv
+              useradd --create-home tester
+              cp --recursive /repository /home/tester/xoriancnc
+              chown --recursive tester: /home/tester
+              cd /home/tester/xoriancnc
+              su tester -c "python3 -m venv --system-site-packages .venv"
+              su tester -c ".venv/bin/python -m pip install -c service/constraints.txt ./service"
+              exec su tester -c ".venv/bin/python -m xoriand --profile profiles/sim.toml"'
+      - run: npm ci
+        working-directory: ui/browser-tests
+      - run: npx playwright install --with-deps chromium
+        working-directory: ui/browser-tests
+      - name: Warten, bis die Steuerung bereit ist
+        run: |
+          timeout 300 sh -c '
+            until curl --silent http://127.0.0.1:8400/api/v1/health | grep --quiet "\"service\": *\"ready\""
+            do sleep 2; done'
+      # Die Adresse mit Zugangsschlüssel gibt es nur für das Konto, unter dem der Service läuft.
+      - name: Bedienen im Browser
+        run: |
+          XORIAN_LINK="$(docker exec machine su tester -c \
+            '/home/tester/xoriancnc/.venv/bin/python -m xoriand --show-link')"
+          export XORIAN_LINK
+          npm run test:machine
+        working-directory: ui/browser-tests
+      - name: Ausgabe des Service
+        if: ${{ failure() }}
+        run: docker logs --tail 200 machine

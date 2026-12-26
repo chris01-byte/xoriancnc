@@ -1,0 +1,3 @@
+original : ./xoriancnc.hal:3: waitpid failed /usr/bin/rtapi_app hm2_eth
+original : ./xoriancnc.hal:3: insmod for hm2_eth failed, returned -1
+original : LinuxCNC terminated with an error.  You can find more information in the log:

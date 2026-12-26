@@ -1,0 +1,60 @@
+/** Zahlen und Zeiten so, wie sie in deutschen Texten stehen. */
+import { de, interpolate } from './de';
+
+/** Länge ohne überflüssige Nullen, höchstens auf Tausendstel. */
+export function formatMillimetres(value: number): string {
+  // Das Plus macht aus -0 eine 0.
+  return (Math.round(value * 1000) / 1000 + 0).toLocaleString('de-DE', {
+    maximumFractionDigits: 3,
+    useGrouping: false,
+  });
+}
+
+/** Länge mit immer drei Stellen, so wie sie im Programm steht. Nie „-0.000“. */
+export function formatPosition(value: number): string {
+  return (Math.round(value * 1000) / 1000 + 0).toFixed(3);
+}
+
+/**
+ * Ganze Zahl ohne Punkt nach den Tausendern.
+ *
+ * SAFETY: The positions right beside have a decimal point, as in the program. „1.800“ mm/min would
+ * look like a tiny feed there.
+ */
+export function formatWhole(value: number): string {
+  return String(Math.round(value) + 0);
+}
+
+/** Uhrzeit, davor das Datum, wenn es nicht heute war. */
+export function formatMoment(iso: string, now: Date = new Date(), withSeconds = false): string {
+  const moment = new Date(iso);
+  const time = moment.toLocaleTimeString('de-DE', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: withSeconds ? '2-digit' : undefined,
+  });
+  if (moment.toDateString() === now.toDateString()) return time;
+  const day = moment.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+  return `${day}, ${time}`;
+}
+
+/** Geschätzte Dauer. Genauer als auf fünf Sekunden ist sie nie. */
+export function formatDuration(seconds: number): string {
+  if (seconds < 100) {
+    return interpolate(de.duration.seconds, { seconds: Math.max(5, Math.round(seconds / 5) * 5) });
+  }
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return interpolate(de.duration.minutes, { minutes });
+  return interpolate(de.duration.hours, {
+    hours: Math.floor(minutes / 60),
+    minutes: String(minutes % 60).padStart(2, '0'),
+  });
+}
+
+/** Wie lange schon nichts mehr kommt, in der größten Einheit, die noch etwas sagt. */
+export function formatWaiting(seconds: number): string {
+  if (seconds < 120) return interpolate(de.connectionLost.seconds, { seconds });
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 120) return interpolate(de.connectionLost.minutes, { minutes });
+  return interpolate(de.connectionLost.hours, { hours: Math.floor(minutes / 60) });
+}

@@ -8,13 +8,16 @@ import re
 import socket
 import stat
 import tempfile
+import threading
 import tomllib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
 from config.profile import MachineProfile, ProfileValidationError, load_profile
+from core.durable import sync_directory
 
 DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
 MAX_PROFILE_BYTES: Final[int] = 1024 * 1024
@@ -24,7 +27,7 @@ _ISSUE_PATTERN: Final[re.Pattern[str]] = re.compile(
     re.MULTILINE,
 )
 
-ProfileReason = Literal["invalid_params", "not_found", "profile_invalid", "internal_error"]
+ProfileReason = Literal["invalid_params", "not_found", "profile_invalid", "busy", "internal_error"]
 
 
 class ProfileStoreError(RuntimeError):
@@ -91,26 +94,16 @@ class ProfileValidationResult:
 
 @dataclass(frozen=True)
 class ProfileActivationResult:
-    """Antwort einer kontrollierten Laufzeitaktivierung."""
+    """Antwort auf den Auftrag zur Aktivierung. Das Ergebnis folgt im Status."""
 
     name: str
     status: Literal["accepted", "rejected"]
-    active: bool
-    restarted: bool
-    rollback: bool
     reason: str | None = None
     message: str | None = None
 
     def as_document(self) -> dict[str, object]:
-        """Liefere die vertragliche Aktivierungsantwort."""
-        document: dict[str, object] = {
-            "v": 1,
-            "name": self.name,
-            "status": self.status,
-            "active": self.active,
-            "restarted": self.restarted,
-            "rollback": self.rollback,
-        }
+        """Liefere die vertragliche Antwort."""
+        document: dict[str, object] = {"v": 1, "name": self.name, "status": self.status}
         if self.reason is not None:
             document["reason"] = self.reason
         if self.message is not None:
@@ -119,10 +112,19 @@ class ProfileActivationResult:
 
 
 class ProfileActivator(Protocol):
-    """Startet eine bereits vollständig geprüfte Profilaufnahme kontrolliert."""
+    """Wechselt die laufende Steuerung im Hintergrund auf ein geprüftes Profil."""
 
-    async def activate_profile(self, profile: MachineProfile) -> ProfileActivationResult:
-        """Aktiviere das Profil oder liefere eine sichere Ablehnung zurück."""
+    @property
+    def activating(self) -> str | None:
+        """Nenne das Profil, auf das die Steuerung gerade wechselt."""
+
+    def activate_profile(
+        self, name: str, profile: MachineProfile, on_ready: Callable[[], object]
+    ) -> ProfileActivationResult:
+        """Beginne den Wechsel oder lehne ihn ab.
+
+        ``on_ready`` wird genau dann aufgerufen, wenn die Steuerung mit dem Profil bereit ist.
+        """
 
 
 @dataclass(frozen=True)
@@ -169,13 +171,16 @@ class ProfileStore:
         return self._root
 
     def initialize(self, initial_profile_path: Path) -> str:
-        """Registriere genau einmal das beim Dienststart übergebene aktive Profil."""
+        """Registriere genau einmal das beim Dienststart übergebene aktive Profil.
+
+        Ein ungültiges wird nicht registriert. Danach startete der Service sonst mit keinem mehr.
+        """
+        active = self.remembered_name()
+        if active is not None:
+            return active
         source = initial_profile_path.expanduser().resolve()
         name = _profile_name_from_path(source)
-        state = self._read_state()
-        active = state["active"]
-        if isinstance(active, str) and self._path_for(active).is_file():
-            return active
+        load_profile(source)
         try:
             text = source.read_text(encoding="utf-8")
         except OSError as error:
@@ -184,7 +189,7 @@ class ProfileStore:
                 reason="internal_error",
             ) from error
         self._write_text(name, text)
-        drafts = set(state["drafts"])
+        drafts = set(self._read_state()["drafts"])
         drafts.discard(name)
         self._write_state(active=name, drafts=drafts)
         return name
@@ -250,6 +255,11 @@ class ProfileStore:
         drafts.discard(name)
         self._write_state(active=name, drafts=drafts)
         return self.descriptor(name)
+
+    def remembered_name(self) -> str | None:
+        """Nenne das aktive Profil, ohne eines ``None``."""
+        active = self._read_state()["active"]
+        return active if isinstance(active, str) and self._path_for(active).is_file() else None
 
     def active_name(self) -> str:
         """Gib den dauerhaft registrierten aktiven Profilnamen zurück."""
@@ -346,7 +356,8 @@ class ProfileStore:
                 temporary_file.flush()
                 os.fsync(temporary_file.fileno())
             os.replace(temporary_path, path)
-            _sync_directory(self._root)
+            with suppress(OSError):
+                sync_directory(self._root)
         except OSError as error:
             raise ProfileStoreError(
                 "Das Maschinenprofil konnte nicht sicher gespeichert werden.",
@@ -369,6 +380,8 @@ class ProfileManager:
         self._store = store
         self._activator = activator
         self._detector = detector or _detect_controller
+        # Wiedereintretend, falls ein Aktivator schon während des Aufrufs fertig meldet.
+        self._writing = threading.RLock()
 
     def list(self) -> list[ProfileDescriptor]:
         """Liefere alle Profile einschließlich Entwurfs- und Aktivstatus."""
@@ -383,8 +396,13 @@ class ProfileManager:
         return self._store.read(name)
 
     def put(self, name: str, text: str) -> ProfileDescriptor:
-        """Speichere einen Entwurf unabhängig von seiner Vollständigkeit."""
-        return self._store.put(name, text)
+        """Speichere einen Entwurf unabhängig von seiner Vollständigkeit. Darf im Thread laufen."""
+        with self._writing:
+            if name == self._activator.activating:
+                # SAFETY: The machine would run with other limits than the file that is about to be
+                # marked as active, and the next start of the service would silently use that file.
+                raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")
+            return self._store.put(name, text)
 
     def validate(self, name: str) -> ProfileValidationResult:
         """Prüfe ein gespeichertes Profil vollständig, ohne es zu aktivieren."""
@@ -395,36 +413,38 @@ class ProfileManager:
             return ProfileValidationResult(name=name, errors=_issues_from_error(str(error)))
         return ProfileValidationResult(name=name, errors=())
 
-    async def activate(self, name: str) -> ProfileActivationResult:
-        """Aktiviere nur ein vollständiges Profil und aktualisiere Metadaten erst bei Erfolg."""
-        validation = self.validate(name)
-        if not validation.valid:
-            return ProfileActivationResult(
-                name=name,
-                status="rejected",
-                active=False,
-                restarted=False,
-                rollback=False,
-                reason="profile_invalid",
-                message="Das Maschinenprofil ist noch nicht vollständig validiert.",
-            )
+    def activate(self, name: str) -> ProfileActivationResult:
+        """Beginne den Wechsel auf ein vollständiges Profil.
+
+        Als aktiv gilt es erst, wenn die Steuerung damit wirklich läuft.
+        """
+        # SAFETY: Never while a draft is being written, for the same reason as above. Without
+        # waiting: Whoever holds the lock may be waiting for the disk.
+        if not self._writing.acquire(blocking=False):
+            raise ProfileStoreError("Gerade wird ein Profil gespeichert.", reason="busy")
         try:
-            profile = load_profile(self._store.path_for(name))
+            return self._activate(name)
+        finally:
+            self._writing.release()
+
+    def _activate(self, name: str) -> ProfileActivationResult:
+        path = self._store.path_for(name)
+        try:
+            profile = load_profile(path)
         except ProfileValidationError:
             return ProfileActivationResult(
                 name=name,
                 status="rejected",
-                active=False,
-                restarted=False,
-                rollback=False,
                 reason="profile_invalid",
                 message="Das Maschinenprofil ist noch nicht vollständig validiert.",
             )
-        result = await self._activator.activate_profile(profile)
-        if result.status == "accepted":
+        return self._activator.activate_profile(name, profile, lambda: self._mark_active(name))
+
+    def _mark_active(self, name: str) -> None:
+        # SAFETY: A draft that was being saved just then wrote the old name back. The machine ran
+        # with the new limits, and the next start of the service would have used the old ones.
+        with self._writing:
             self._store.mark_active(name)
-            return replace(result, active=True, rollback=False)
-        return result
 
     def detect(self, name: str) -> ControllerDetection:
         """Führe die lesende Aktion ``controller.detect`` für einen Entwurf aus."""
@@ -537,16 +557,3 @@ def _profile_name_from_path(path: Path) -> str:
 def _validate_profile_name(name: str) -> None:
     if not isinstance(name, str) or _PROFILE_NAME_PATTERN.fullmatch(name) is None:
         raise ProfileStoreError("Der Profilname ist ungültig.", reason="invalid_params")
-
-
-def _sync_directory(directory: Path) -> None:
-    try:
-        descriptor = os.open(directory, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(descriptor)
-    except OSError:
-        pass
-    finally:
-        os.close(descriptor)

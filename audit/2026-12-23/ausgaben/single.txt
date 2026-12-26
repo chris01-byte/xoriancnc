@@ -1,0 +1,16 @@
+[  0.00] bereit (referenziert)
+[  0.34] program.set_single_block {'enabled': True} -> accepted  (0 ms)
+[  0.41] program.start {'dry_run': False} -> accepted  (72 ms)
+[  1.42] Einzelsatz, Schritt 1 Zustand on Modus auto busy True Programm paused dry_run False interp 3 X0.000 Y0.000 Z-5.000
+[  1.44] program.resume {} -> accepted  (20 ms)
+[  2.44] Einzelsatz, Schritt 2 Zustand on Modus auto busy True Programm paused dry_run False interp 4 X0.000 Y0.000 Z-5.000
+[  2.46] program.resume {} -> accepted  (21 ms)
+[  3.46] Einzelsatz, Schritt 3 Zustand on Modus auto busy True Programm paused dry_run False interp 4 X5.000 Y0.000 Z-5.000
+[  3.48] program.resume {} -> accepted  (21 ms)
+[  4.48] Einzelsatz, Schritt 4 Zustand on Modus auto busy True Programm paused dry_run False interp 4 X10.000 Y0.000 Z-5.000
+[  4.50] program.resume {} -> accepted  (21 ms)
+[  5.51] Einzelsatz, Schritt 5 Zustand on Modus auto busy True Programm paused dry_run False interp 4 X15.000 Y0.000 Z-5.000
+[  5.53] program.resume {} -> accepted  (21 ms)
+[  7.03] Ende Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X20.000 Y0.000 Z-5.000
+[  7.68] program.start {'dry_run': False} -> accepted  (72 ms)
+[ 24.20] Schleife 12x: (Zeit s, Zeile, Fortschritt %, Restzeit s): [(1.6, 7, 58, 5.0), (3.1, 5, 42, 10.0), (4.6, 5, 42, 10.0), (6.1, 7, 58, 5.0), (7.6, 7, 58, 5.0), (9.1, 5, 42, 10.0), (10.6, 6, 50, 10.0), (12.1, 7, 58, 5.0), (13.6, 5, 42, 10.0), (15.1, 11, 92, 5.0), (16.6, 11, 92, 5.0)]

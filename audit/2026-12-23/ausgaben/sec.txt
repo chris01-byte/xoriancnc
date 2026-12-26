@@ -1,0 +1,14 @@
+[  5.40] WebSocket mit Origin http://boese.example: Rolle operator | MDI: accepted
+[  6.60]    X 0.0 -> 5.0
+[  6.60] Host boese.example (DNS-Rebinding): GET programs 200 | PUT 201 | DELETE 204
+[  6.62] Fremde Seite, einfache Anfrage: POST /profiles/sim/activate: (409, b'{"v": 1, "name": "sim", "status": "rejected", "active": false, "restarted": false, "rollback": false, "reason": "wrong_mode", "message": "Aktivierung ist nur bei ausgeschalteter Maschine zul\\u00e4ssig."}')
+[  6.64] Vorschau: 200 | Datei durch Vorschau geschrieben: False
+[  6.72] MDI LOGOPEN: accepted
+[  7.97]    Datei durch MDI: echo hallo | []
+[  7.97] Pfadtest /../../../../etc/passwd -> 404
+[  7.97] Pfadtest /%2e%2e/%2e%2e/%2e%2e/etc/passwd -> 404
+[  7.97] Pfadtest /..%2f..%2f..%2f..%2fetc/passwd -> 404
+[  7.98] Pfadtest /api/v1/programs/..%2f..%2f.bashrc -> 400
+[  7.98] Pfadtest /api/v1/profiles/..%2f.profiles.json -> 400
+[  8.07] Shell-M-Code M101 per MDI: accepted
+[  8.47]    ['Unknown m code used: M101']

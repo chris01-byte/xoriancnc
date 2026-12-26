@@ -1,0 +1,5 @@
+Rechner ohne LinuxCNC (Ubuntu 24.04):
+4 skipped, 173 deselected in 0.33s
+Exitcode pytest: 0
+Integrationstests unvollständig: 4 gefunden, 4 übersprungen
+Exitcode Wächter: 1

@@ -1,0 +1,9 @@
+[  4.10] bereit, referenziert
+[  6.82] stopp  -> ok (0.1 ms)
+[  9.00] OK     Stopp im Lauf  : Z wirklich 0.001, Bewegung 0.000000 mm; gedacht bis -37.6; X gefahren 0 mm; Spindelbefehl kam True, Ausgang je an False; danach gelöst True, Sprung beim Lösen 0.0000 mm; Ende abgebrochen []
+[ 12.69] Not-Aus im Probelauf: gesperrt True Z wirklich 0.0005 gedacht -50.0 Spindelausgang False
+[ 12.71] ein  -> ok (0.0 ms)
+[ 15.41] nach Ein: gelöst True, Z hat sich höchstens 0.0000 mm bewegt, Zustand bereit []
+[ 15.44] Schritt Z danach: ok
+[ 15.99] Z wirklich -4.999 (erwartet -4.999 )
+[ 16.65] beendet nach 0.7 s, Exit 0

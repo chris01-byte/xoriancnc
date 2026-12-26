@@ -44,10 +44,11 @@ export interface ProgramApi {
   upload(name: string, content: string, signal?: AbortSignal): Promise<ProgramDescriptor>;
   read(name: string, signal?: AbortSignal): Promise<string>;
   remove(name: string, signal?: AbortSignal): Promise<void>;
-  preview(
-    name: string,
-    options?: { dryRun?: boolean; maxDeviationMm?: number; signal?: AbortSignal },
-  ): Promise<ProgramPreview>;
+  /** Lässt einen Entwurf vom Interpreter lesen, ohne ihn zu speichern. Fehler nennen die Zeile. */
+  checkDraft(name: string, content: string): Promise<void>;
+  /** Text der Laufkopie, auch wenn das Original inzwischen anders aussieht oder fehlt. */
+  readLoaded(signal?: AbortSignal): Promise<string>;
+  loadedPreview(signal?: AbortSignal): Promise<ProgramPreview>;
 }
 
 export class ProgramApiError extends Error {
@@ -75,12 +76,15 @@ export interface CreateProgramApiOptions {
   accessToken?: () => string | null;
 }
 
+const plainText = { 'content-type': 'text/plain; charset=utf-8' };
+
 /** Erzeugt einen Client für `/api/v1` auf dem Machine-Service. */
 export function createProgramApi(options: CreateProgramApiOptions = {}): ProgramApi {
   const baseUrl = (options.baseUrl ?? serviceHttpBaseUrl()).replace(/\/$/, '');
   const fetchFn = options.fetchFn ?? fetch;
   const accessToken = options.accessToken;
   const programsUrl = `${baseUrl}/api/v1/programs`;
+  const loadedUrl = `${baseUrl}/api/v1/loaded-program`;
 
   return {
     async list(signal) {
@@ -98,7 +102,7 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
         withAccess(
           {
             method: 'PUT',
-            headers: { 'content-type': 'text/plain; charset=utf-8' },
+            headers: plainText,
             body: content,
             signal,
           },
@@ -126,23 +130,24 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
         withAccess({ method: 'DELETE', signal }, accessToken),
       );
     },
-    async preview(name, previewOptions = {}) {
-      const url = new URL(`${programUrl(programsUrl, name)}/preview`, window.location.origin);
-      if (previewOptions.maxDeviationMm !== undefined) {
-        url.searchParams.set('max_deviation_mm', String(previewOptions.maxDeviationMm));
-      }
-      if (previewOptions.dryRun === true) {
-        url.searchParams.set('dry_run', 'true');
-      }
+    async checkDraft(name, content) {
       const response = await request(
         fetchFn,
-        relativeOrAbsoluteUrl(url, programsUrl),
-        withAccess(
-          {
-            signal: previewOptions.signal,
-          },
-          accessToken,
-        ),
+        `${programUrl(programsUrl, name)}/preview`,
+        withAccess({ method: 'POST', headers: plainText, body: content }, accessToken),
+      );
+      // Die Bahn selbst braucht der Editor nicht. Ein großes Dokument bliebe sonst halb gelesen.
+      await response.body?.cancel();
+    },
+    async readLoaded(signal) {
+      const response = await request(fetchFn, loadedUrl, withAccess({ signal }, accessToken));
+      return response.text();
+    },
+    async loadedPreview(signal) {
+      const response = await request(
+        fetchFn,
+        `${loadedUrl}/preview`,
+        withAccess({ signal }, accessToken),
       );
       const document = await jsonDocument(response);
       if (!isProgramPreview(document)) {
@@ -155,19 +160,11 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
 
 /** Ermittelt die Basisadresse, ohne die Serviceadresse in Komponenten zu verteilen. */
 export function serviceHttpBaseUrl(): string {
-  const configuredUrl = import.meta.env.VITE_SERVICE_HTTP_URL;
-  if (typeof configuredUrl === 'string' && configuredUrl.length > 0) {
-    return configuredUrl;
-  }
   return window.location.origin;
 }
 
 function programUrl(programsUrl: string, name: string): string {
   return `${programsUrl}/${encodeURIComponent(name)}`;
-}
-
-function relativeOrAbsoluteUrl(url: URL, programsUrl: string): string {
-  return programsUrl.startsWith('/') ? `${url.pathname}${url.search}` : url.toString();
 }
 
 function withAccess(

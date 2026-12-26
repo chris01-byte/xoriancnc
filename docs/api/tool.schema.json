@@ -11,13 +11,14 @@
     "tool": {
       "type": "object",
       "properties": {
-        "tool": { "type": "integer", "minimum": 1, "maximum": 9999 },
-        "pocket": { "type": "integer", "minimum": 1, "maximum": 9999 },
+        "tool": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Nummer, wie im Programm hinter T." },
+        "pocket": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Platz im Magazin. Jeder darf nur einmal vorkommen." },
         "type": { "$ref": "#/$defs/tool_type" },
-        "length_mm": { "type": "number", "minimum": -1000, "maximum": 1000 },
-        "diameter_mm": { "type": "number", "exclusiveMinimum": 0, "maximum": 500 },
+        "length_mm": { "type": "number", "minimum": -1000, "maximum": 1000, "description": "Länge in mm. Ihr Bezugspunkt muss für alle Werkzeuge derselbe sein." },
+        "diameter_mm": { "type": "number", "exclusiveMinimum": 0, "maximum": 500, "description": "Durchmesser in mm." },
         "comment": {
           "type": "string",
+          "description": "Freier Text.",
           "maxLength": 120,
           "pattern": "^[^\\u0000\\r\\n]*$"
         }
@@ -27,38 +28,30 @@
     },
     "tools": {
       "type": "array",
+      "description": "Werkzeuge der Tabelle.",
       "items": { "$ref": "#/$defs/tool" },
       "maxItems": 200
     },
     "tool_table": {
       "type": "object",
       "properties": {
-        "revision": { "type": "integer", "minimum": 0 },
+        "revision": { "type": "integer", "minimum": 0, "description": "Steigt mit jedem Speichern um 1." },
         "tools": { "$ref": "#/$defs/tools" }
       },
       "required": ["revision", "tools"],
       "additionalProperties": false
     },
-    "tool_change_request_data": {
-      "type": "object",
-      "properties": {
-        "tool": { "type": "integer", "minimum": 1 },
-        "pocket": { "type": "integer", "minimum": 1 },
-        "type": { "$ref": "#/$defs/tool_type" },
-        "length_mm": { "type": "number" },
-        "diameter_mm": { "type": "number", "exclusiveMinimum": 0 },
-        "comment": { "type": "string" }
-      },
-      "required": ["tool", "pocket", "type", "length_mm", "diameter_mm", "comment"],
-      "additionalProperties": false
-    },
-    "tool_table_changed_data": {
-      "type": "object",
-      "properties": {
-        "revision": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["revision"],
-      "additionalProperties": false
+    "requested_tool": {
+      "description": "Das verlangte Werkzeug mit seinen Werten aus der Tabelle. tool 0 allein heißt: Spindel leeren.",
+      "oneOf": [
+        { "$ref": "#/$defs/tool" },
+        {
+          "type": "object",
+          "properties": { "tool": { "const": 0 } },
+          "required": ["tool"],
+          "additionalProperties": false
+        }
+      ]
     }
   }
 }

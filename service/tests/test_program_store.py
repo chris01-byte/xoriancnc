@@ -12,6 +12,7 @@ from core.program_store import (
     InvalidProgramNameError,
     ProgramNotFoundError,
     ProgramStore,
+    UnsafeProgramError,
 )
 
 
@@ -104,3 +105,22 @@ def test_rejects_missing_delete_as_not_found(tmp_path: Path) -> None:
         store.delete("unknown.ngc")
 
     assert error.value.reason == "not_found"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["(LOGOPEN,/tmp/x)", "( log append , x)", ";py,import os", "o<$(reboot)> call"],
+)
+def test_dangerous_code_is_never_stored(tmp_path: Path, line: str) -> None:
+    """# SAFETY: Was nie im Ordner liegt, findet auch keinen Weg um die späteren Prüfungen (B-37).
+
+    Ein vorhandenes Programm gleichen Namens bleibt, wie es war."""
+    store = ProgramStore(tmp_path / "programs")
+    store.put("part.ngc", "M2\n")
+
+    with pytest.raises(UnsafeProgramError, match="Gespeichert ist nichts") as refused:
+        store.put("part.ngc", f"G21\nG0 X1\n{line}\nM2\n")
+
+    assert (refused.value.reason, refused.value.line) == ("program_invalid", 3)
+    assert store.read("part.ngc") == "M2\n"
+    assert [path.name for path in store.root.iterdir()] == ["part.ngc"]

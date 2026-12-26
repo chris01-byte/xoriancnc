@@ -3,8 +3,7 @@ Description=XorianCNC Chromium kiosk
 Documentation=file:@XORIAN_ROOT@/docs/service/kiosk-betrieb.md
 Wants=xoriand.service
 After=xoriand.service display-manager.service graphical.target
-StartLimitIntervalSec=60
-StartLimitBurst=5
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -15,8 +14,8 @@ Environment=HOME=/home/@XORIAN_USER@
 Environment=DISPLAY=:0
 Environment=XAUTHORITY=/home/@XORIAN_USER@/.Xauthority
 Environment=XORIAN_CHROMIUM=@CHROMIUM_BINARY@
-Environment=XORIAN_URL=http://127.0.0.1:8400/
-ExecStartPre=@XORIAN_ROOT@/deploy/wait-for-health.sh http://127.0.0.1:8400/api/v1/health 60
+Environment=XORIAN_START_PAGE=/var/lib/xoriancnc/.xoriancnc/access/start.html
+ExecStartPre=@XORIAN_ROOT@/deploy/wait-for-health.sh http://127.0.0.1:8400/api/v1/health 60 reachable
 ExecStart=@XORIAN_ROOT@/deploy/kiosk-session.sh
 Restart=always
 RestartSec=5

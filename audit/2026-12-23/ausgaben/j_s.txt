@@ -1,0 +1,3 @@
+[  5.93] milltask 1,2 s angehalten (Lastspitze), Jog läuft
+[  7.13] milltask läuft wieder, keine Erneuerung mehr ab X=21.9 (Totmann-Soll 1 s)
+[  9.08] Stillstand nach 1.34 s, Weg 62.4 mm, X=84.3 (Grenze 400), Anzeige busy=False

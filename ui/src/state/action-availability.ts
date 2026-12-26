@@ -1,4 +1,105 @@
+import { statusFieldNames, type Activity, type StatusData } from '../api/protocol';
 import type { MachineStoreState } from './machine-store';
+
+/** Werte aus common.schema.json#/$defs/unavailable_function, die diese UI anbietet. */
+export type UnavailableFunction = 'dry_run' | 'probe';
+
+/** Liefert den Status, solange seine Werte noch jemand sehen darf. */
+export function visibleStatus({
+  connection,
+  freshness,
+  status,
+}: MachineStoreState): StatusData | null {
+  return freshness === 'lost' || connection === 'login' ? null : status;
+}
+
+/**
+ * Liefert den Status nur, solange die Steuerung bereit ist. Sonst sind alle Maschinenwerte darin
+ * Platzhalter und dürfen nirgends wie gemessen aussehen. Lässt sich nicht einmal das lesen, auch.
+ */
+export function readyStatus(status: StatusData | null): StatusData | null {
+  return status?.link?.linuxcnc === 'connected' ? status : null;
+}
+
+/** Nennt die Felder, die der Service gerade nicht lesen kann. */
+export function unreadableFields(status: StatusData | null) {
+  return status === null ? [] : statusFieldNames.filter((name) => !(name in status));
+}
+
+/**
+ * Meldet, ob der Service eine Funktion laut Status in jedem Zustand ablehnt. Ist seine Liste nicht
+ * lesbar, gilt jede als gesperrt.
+ */
+export function isFunctionUnavailable(
+  status: StatusData | null,
+  name: UnavailableFunction,
+): boolean {
+  return status !== null && (status.unavailable_functions?.includes(name) ?? true);
+}
+
+interface Rule {
+  during: readonly Activity[];
+  needsReference?: true;
+  needsProgram?: true;
+}
+
+const idle: readonly Activity[] = ['idle'];
+const nothingMoves: readonly Activity[] = ['idle', 'off', 'estop'];
+const switchedOn: readonly Activity[] = [
+  'tool_change',
+  'homing',
+  'jogging',
+  'program_paused',
+  'program',
+  'moving',
+  'idle',
+];
+const always: readonly Activity[] = ['estop', 'off', ...switchedOn];
+
+/**
+ * Spiegelt die Tabelle „Was wann erlaubt ist" aus docs/service/zustandsmaschine.md, damit Knöpfe
+ * ausgegraut werden können. Das ist nur Komfort: Verbindlich prüft der Maschinenprozess.
+ */
+const rules = {
+  'machine.enable': { during: always },
+  'machine.disable': { during: always },
+  'program.stop': { during: always },
+  'jog.stop': { during: always },
+  'axis.home': { during: idle },
+  'jog.start': { during: ['idle', 'jogging'], needsReference: true },
+  'jog.increment': { during: idle, needsReference: true },
+  'wcs.set_active': { during: idle, needsReference: true },
+  'wcs.zero_axis': { during: idle, needsReference: true },
+  'mdi.execute': { during: idle, needsReference: true },
+  'override.set': { during: switchedOn },
+  'program.load': { during: nothingMoves },
+  'program.set_single_block': { during: ['idle', 'program_paused'] },
+  'program.check': { during: idle, needsReference: true, needsProgram: true },
+  'program.start': { during: idle, needsReference: true, needsProgram: true },
+  'program.pause': { during: ['program'] },
+  'program.resume': { during: ['program_paused'] },
+  'tool.table.update': { during: nothingMoves },
+} satisfies Record<string, Rule>;
+
+export type RuledAction = keyof typeof rules;
+export const ruledActions = Object.keys(rules) as RuledAction[];
+
+/** Meldet, ob ein Kommando nach dem letzten Status Aussicht auf Erfolg hat. */
+export function isAllowed(status: StatusData | null, action: RuledAction): boolean {
+  const ready = readyStatus(status);
+  if (ready === null) {
+    return false;
+  }
+  const rule: Rule = rules[action];
+  const { activity, homed, program } = ready;
+  // SAFETY: Was sich nicht lesen lässt, erlaubt nichts.
+  return (
+    activity !== undefined &&
+    rule.during.includes(activity) &&
+    (!rule.needsReference || (homed !== undefined && homed.x && homed.y && homed.z)) &&
+    (!rule.needsProgram || (program !== undefined && program.state !== 'none'))
+  );
+}
 
 export interface SetupActionAvailability {
   connected: boolean;
@@ -6,6 +107,7 @@ export interface SetupActionAvailability {
   disable: boolean;
   home: boolean;
   jog: boolean;
+  step: boolean;
   jogStop: boolean;
   wcs: boolean;
   override: boolean;
@@ -22,91 +124,42 @@ export interface ProgramActionAvailability {
   mdi: boolean;
 }
 
-/**
- * Komfortspiegelung der dokumentierten Zustandsmatrix. Diese Werte sind keine
- * Autorisierung; jede verbindliche Prüfung findet weiterhin im Service statt.
- */
+/** Sagt für die Knöpfe zum Einrichten, was gerade geht. */
 export function getSetupActionAvailability(state: MachineStoreState): SetupActionAvailability {
-  const status = state.status;
-  const connected = state.connection === 'online' && status !== null;
-  if (status === null) {
-    return unavailableAvailability();
-  }
-  const enabled = status.machine_state === 'on';
-  const allHomed = status.homed.x && status.homed.y && status.homed.z;
-  const setupMode = status.mode === 'manual' || status.mode === 'mdi';
-  const idle = !status.busy;
-  const setupReady = connected && enabled && allHomed && setupMode && idle;
+  const status = onlineStatus(state);
   return {
-    connected,
-    enable: connected,
-    disable: connected,
-    home: connected && enabled && setupMode && idle,
-    jog: setupReady,
-    jogStop: connected,
-    wcs: setupReady,
-    override: connected && enabled,
+    connected: readyStatus(status) !== null,
+    // Ist sie schon an, bewirkt es nichts. Neben „Maschine ausschalten“ sah es aus, als ginge beides.
+    enable: isAllowed(status, 'machine.enable') && status?.machine_state !== 'on',
+    // SAFETY: Immer, auch ohne Verbindung. Dann sagt die Oberfläche, dass nichts ankam.
+    disable: true,
+    home: isAllowed(status, 'axis.home'),
+    jog: isAllowed(status, 'jog.start'),
+    step: isAllowed(status, 'jog.increment'),
+    jogStop: true,
+    // SAFETY: Which zero point is about to change must stand there.
+    wcs: isAllowed(status, 'wcs.zero_axis') && status?.active_wcs !== undefined,
+    override: isAllowed(status, 'override.set'),
   };
 }
 
-function unavailableAvailability(): SetupActionAvailability {
-  return {
-    connected: false,
-    enable: false,
-    disable: false,
-    home: false,
-    jog: false,
-    jogStop: false,
-    wcs: false,
-    override: false,
-  };
-}
-
-/**
- * Komfortspiegelung der Programmlauf-Zeilen der Zustandsmatrix. Sie ersetzt
- * niemals die serverseitige Prüfung und bleibt daher bei einem veralteten
- * Status bewusst defensiv.
- */
+/** Sagt für die Knöpfe zum Programmlauf, was gerade geht. */
 export function getProgramActionAvailability(state: MachineStoreState): ProgramActionAvailability {
-  const status = state.status;
-  const connected = state.connection === 'online' && status !== null;
-  if (status === null) {
-    return {
-      connected: false,
-      load: false,
-      start: false,
-      pause: false,
-      resume: false,
-      stop: false,
-      singleBlock: false,
-      mdi: false,
-    };
-  }
-  const enabled = status.machine_state === 'on';
-  const allHomed = status.homed.x && status.homed.y && status.homed.z;
-  const setupMode = status.mode === 'manual' || status.mode === 'mdi';
-  const loaded = status.program.state === 'loaded';
-  const readyForStart = connected && enabled && allHomed && setupMode && !status.busy && loaded;
-
+  const status = onlineStatus(state);
   return {
-    connected,
-    load: connected && !status.busy,
-    start: readyForStart,
-    pause:
-      connected &&
-      enabled &&
-      allHomed &&
-      status.mode === 'auto' &&
-      status.program.state === 'running',
-    resume:
-      connected &&
-      enabled &&
-      allHomed &&
-      status.mode === 'auto' &&
-      status.program.state === 'paused',
-    // SAFETY: Stopp bleibt auch bei einem veralteten lokalen Status sofort erreichbar.
-    stop: connected,
-    singleBlock: readyForStart,
-    mdi: connected && enabled && allHomed && setupMode && !status.busy,
+    connected: readyStatus(status) !== null,
+    load: isAllowed(status, 'program.load'),
+    start: isAllowed(status, 'program.start'),
+    pause: isAllowed(status, 'program.pause'),
+    resume: isAllowed(status, 'program.resume'),
+    // SAFETY: Immer, auch ohne Verbindung. Dann sagt die Oberfläche, dass Stopp nicht ankam.
+    stop: true,
+    singleBlock: isAllowed(status, 'program.set_single_block'),
+    mdi: isAllowed(status, 'mdi.execute'),
   };
+}
+
+/** Ohne Verbindung käme kein Kommando an, auch wenn die Werte noch zu sehen sind. */
+function onlineStatus(state: MachineStoreState): StatusData | null {
+  return state.connection === 'online' ? visibleStatus(state) : null;
 }

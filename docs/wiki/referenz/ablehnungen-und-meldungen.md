@@ -1,0 +1,73 @@
+# Ablehnungen, Befunde und Ereignisse
+
+<!-- Erzeugt von tools/build_wiki.py aus docs/api/{common,program,event}.schema.json, ui/src/i18n/de.ts. Nicht von Hand ändern. -->
+
+*Erzeugt aus `docs/api/{common,program,event}.schema.json, ui/src/i18n/de.ts`. [Zur Startseite des Wikis](../README.md)*
+
+## Gründe einer Ablehnung
+
+Lehnt der Service ein Kommando ab, nennt er in `reason` einen dieser Gründe. `message`
+sagt es genauer, oft mit der Meldung von LinuxCNC.
+
+| `reason` | Was die Oberfläche zeigt | Genauer |
+|---|---|---|
+| `estop_active` | Not-Aus ist aktiv. | erst den Not-Aus entriegeln, dann einschalten |
+| `not_enabled` | Die Maschine ist nicht eingeschaltet. | erst einschalten |
+| `not_homed` | Nicht alle Achsen sind referenziert. | nach jedem Einschalten ist zuerst eine Referenzfahrt nötig |
+| `wrong_mode` | Das Kommando ist im aktuellen Modus nicht zulässig. | control.restart geht nur nach einem Ausfall, eine Profilaktivierung nur bei ausgeschalteter Maschine |
+| `busy` | Die Maschine ist beschäftigt. | die Maschine tut gerade etwas anderes, oder auf dieser Verbindung sind zu viele Kommandos offen |
+| `limit_violation` | Die angeforderte Bewegung überschreitet eine Maschinenbegrenzung. | Geschwindigkeit oder Ziel liegen außerhalb der Grenzen aus dem Profil |
+| `program_not_loaded` | Es ist kein Programm geladen. | erst ein Programm laden |
+| `wrong_program_state` | Das Programm ist nicht im erforderlichen Zustand. | es läuft, pausiert oder wartet gerade nichts, wozu das Kommando passt |
+| `jog_ended` | Der Jog ist schon beendet. Zum Weiterfahren neu drücken. | der Jog ist schon beendet, zum Weiterfahren neu drücken |
+| `not_executed` | LinuxCNC hat das Kommando nicht ausgeführt. | LinuxCNC hat das Kommando nicht ausgeführt, Stopp hat es beendet, oder die Anzeige davor war zu alt, message nennt den Grund |
+| `check_outdated` | Seit der Startprüfung hat sich etwas geändert. Bitte neu prüfen. | seit der Startprüfung hat sich etwas geändert, neu prüfen |
+| `start_blocked` | Die Startprüfung hat den Start gesperrt. | ein Befund der Startprüfung sperrt den Start |
+| `confirmation_required` | Ein Befund der Startprüfung ist noch nicht bestätigt. | ein Befund der Startprüfung ist nicht bestätigt, oder vor einer Referenzfahrt passt on_switch nicht zu den ausgelösten Referenzschaltern, message nennt ihn |
+| `forbidden` | Diese Verbindung darf nicht bedienen. | diese Verbindung darf nur zusehen, ist nicht angemeldet, oder die Anfrage kommt von einer fremden Seite |
+| `invalid_params` | Die Kommando-Parameter sind ungültig. | ein Parameter fehlt oder hat einen unzulässigen Wert |
+| `not_found` | Das Kommando ist nicht verfügbar. | das Kommando, das Programm, das Profil oder diese Anforderung gibt es nicht |
+| `wrong_tool` | LinuxCNC wartet auf ein anderes Werkzeug. | LinuxCNC wartet auf ein anderes Werkzeug, message nennt es |
+| `not_available` | Diese Funktion ist in dieser Version gesperrt. | die Funktion ist gesperrt, oder das Profil sieht sie nicht vor |
+| `control_starting` | Die Steuerung startet noch. | die Steuerung startet noch |
+| `control_failed` | Die Steuerung ist ausgefallen, das Kommando hat die Maschine nicht erreicht. Bewegt sich noch etwas, Not-Aus drücken. | die Steuerung ist ausgefallen, link.linuxcnc_failure nennt die Ursache |
+| `profile_invalid` | Das Profil ist nicht gültig. | das Profil ist nicht vollständig und gültig |
+| `internal_error` | Das Kommando konnte nicht ausgeführt werden. | unerwarteter Fehler im Service, Einzelheiten stehen im Protokoll |
+
+## Befunde der Startprüfung
+
+Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
+
+| `code` | Bedeutung |
+|---|---|
+| `travel_exceeded` | die Bahn verlässt den Verfahrweg |
+| `tool_missing` | ein Werkzeug steht nicht in der Tabelle |
+| `unsafe_code` | das Programm schreibt Dateien oder führt Befehle des Rechners aus |
+| `unsupported_code` | ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau |
+| `tool_length_zero` | LinuxCNC rechnet mit der Werkzeuglänge 0 |
+| `tool_length_mismatch` | ein Werkzeug arbeitet mit einer Länge, die nicht seine ist |
+| `tool_length_unused` | ein Werkzeug hat laut Tabelle eine Länge, aber das Programm rechnet ohne sie |
+| `tool_table_changed` | das Programm ändert Werkzeuglängen |
+| `tool_change_aborted` | der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren |
+| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und erst danach nach oben |
+| `slanting_move` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann |
+| `slanting_move_in_air` | dasselbe, aber nach den Schnitten davor über dem Werkstück |
+| `wcs_changed` | es gilt ein anderes Nullpunktsystem als zuletzt |
+| `probing` | das Programm tastet an, die Bahn danach ist unbekannt |
+| `tapping` | Gewinde, bei dem Spindel und Achse nicht genau zusammenpassen |
+| `unset_parameter` | das Programm liest einen Wert, den es nicht selbst gesetzt hat |
+| `preview_failed` | ohne Vorschau ist nichts davon geprüft |
+| `corners_rounded` | das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht |
+
+## Ereignisse
+
+Ein Ereignis sagt, was geschehen ist. Was gerade gilt, steht im [Status](status.md).
+
+| `name` | Bedeutung |
+|---|---|
+| `message` | Meldung ohne eigene Daten |
+| `probe_result` | Ergebnis eines Antastzyklus |
+| `program_ended` | ein Programmlauf ist zu Ende |
+| `deadman_stop` | ein Jog wurde nicht erneuert und angehalten |
+| `spindle_drive_fault` | der Umrichter meldet einen Fehler |
+| `control_failed` | die Steuerung ist ausgefallen |

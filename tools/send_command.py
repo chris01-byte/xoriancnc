@@ -10,6 +10,7 @@ import math
 import sys
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +21,20 @@ SERVICE_SOURCE = Path(__file__).resolve().parents[1] / "service" / "src"
 if str(SERVICE_SOURCE) not in sys.path:
     sys.path.insert(0, str(SERVICE_SOURCE))
 
+from api.access_key import (  # noqa: E402
+    AccessKeyError,
+    default_access_directory,
+    login_message,
+    read_key,
+)
 from api.schemas import ApiSchemaValidator, SchemaValidationError  # noqa: E402
+from core.state_machine import COORDINATE_SYSTEMS  # noqa: E402
+
+# SAFETY: Not an option. The key that operates the machine goes to nobody but this computer.
+SERVICE = "ws://127.0.0.1:8400/ws"
 
 
-async def send(url: str, command: dict[str, object]) -> int:
+async def send(url: str, key: str, command: dict[str, object]) -> int:
     """Übermittle ein Kommando und drucke die korrelierte Antwort als JSON."""
     validator = ApiSchemaValidator()
     validator.validate_command_request(command)
@@ -31,24 +42,37 @@ async def send(url: str, command: dict[str, object]) -> int:
     if not isinstance(command_id, str):
         message = "The command id must be a string after schema validation."
         raise RuntimeError(message)
+    started_at = datetime.now(UTC)
     try:
-        async with connect(url) as websocket:
-            await websocket.send(
-                json.dumps(command, allow_nan=False, separators=(",", ":"))
-            )
+        # Ein Proxy aus der Umgebung führte nur vom eigenen Rechner weg.
+        async with connect(url, proxy=None) as websocket:
+            await websocket.send(login_message(key))
             async for payload in websocket:
                 message = _decode_message(payload)
                 message_type = message.get("type")
+                if message_type in {"access.required", "access.response"}:
+                    validator.validate_access(message)
+                    if message.get("status") == "rejected":
+                        print("The service refused the access key.", file=sys.stderr)
+                        return 2
+                    if message.get("status") == "accepted":
+                        await websocket.send(json.dumps(command, allow_nan=False))
+                    continue
                 if message_type == "status":
                     validator.validate_status(message)
                     continue
                 if message_type == "event":
                     validator.validate_event(message)
+                    if datetime.fromisoformat(str(message["timestamp"])) < started_at:
+                        continue  # Der Service liefert jedem Neuen die letzten 50 nach.
                     print(
                         json.dumps(message, ensure_ascii=False),
                         file=sys.stderr,
                         flush=True,
                     )
+                    continue
+                if message_type == "command.received":
+                    validator.validate_command_receipt(message)
                     continue
                 if message_type != "command.response":
                     raise SchemaValidationError("Unexpected WebSocket message type.")
@@ -74,8 +98,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         command = _command_from_arguments(arguments)
-        return asyncio.run(send(arguments.url, command))
-    except (OSError, SchemaValidationError, ValueError) as error:
+        return asyncio.run(send(SERVICE, read_key(default_access_directory()), command))
+    except (OSError, AccessKeyError, SchemaValidationError, ValueError) as error:
         print(f"send_command: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
@@ -83,24 +107,26 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Send an XorianCNC command over WebSocket."
-    )
-    parser.add_argument("--url", default="ws://127.0.0.1:8400/ws", help="WebSocket URL")
+    parser = argparse.ArgumentParser(description="Send an XorianCNC command over WebSocket.")
     subparsers = parser.add_subparsers(dest="action", required=True)
 
     _action_parser(subparsers, "machine.enable")
     _action_parser(subparsers, "machine.disable")
+    # SAFETY: Whoever can move an axis from here can also stop it from here.
+    _action_parser(subparsers, "program.stop")
+    _action_parser(subparsers, "control.restart")
 
     axis_home = _action_parser(subparsers, "axis.home")
     axis_home.add_argument("axis", choices=("x", "y", "z", "all"))
+    axis_home.add_argument(
+        "--on-switch",
+        nargs="+",
+        choices=("x", "y", "z"),
+        default=[],
+        help="Achsen, die nach Augenschein auf ihrem ausgelösten Referenzschalter stehen",
+    )
 
-    jog_start = _action_parser(subparsers, "jog.start")
-    _add_jog_start_arguments(jog_start)
-
-    jog_stop = _action_parser(subparsers, "jog.stop")
-    jog_stop.add_argument("axis", choices=("x", "y", "z"))
-
+    # Kein jog.start: Ein gehaltener Jog braucht eine Verbindung, die ihn erneuert.
     jog_increment = _action_parser(subparsers, "jog.increment")
     jog_increment.add_argument("axis", choices=("x", "y", "z"))
     jog_increment.add_argument("direction", choices=("plus", "minus"))
@@ -108,7 +134,7 @@ def _parser() -> argparse.ArgumentParser:
     jog_increment.add_argument("velocity_mm_min", type=_positive_float)
 
     wcs_active = _action_parser(subparsers, "wcs.set_active")
-    wcs_active.add_argument("wcs", choices=("g54", "g55", "g56", "g57", "g58", "g59"))
+    wcs_active.add_argument("wcs", choices=COORDINATE_SYSTEMS)
 
     wcs_zero = _action_parser(subparsers, "wcs.zero_axis")
     wcs_zero.add_argument("axis", choices=("x", "y", "z"))
@@ -129,27 +155,15 @@ def _action_parser(
     return subparsers.add_parser(action, help=f"Send {action}")
 
 
-def _add_jog_start_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("axis", choices=("x", "y", "z"))
-    parser.add_argument("direction", choices=("plus", "minus"))
-    parser.add_argument("velocity_mm_min", type=_positive_float)
-
-
 def _command_from_arguments(arguments: argparse.Namespace) -> dict[str, object]:
     action = arguments.action
     params: dict[str, object]
-    if action in {"machine.enable", "machine.disable"}:
+    if action in {"machine.enable", "machine.disable", "program.stop", "control.restart"}:
         params = {}
     elif action == "axis.home":
         params = {"axis": arguments.axis}
-    elif action == "jog.start":
-        params = {
-            "axis": arguments.axis,
-            "direction": arguments.direction,
-            "velocity_mm_min": arguments.velocity_mm_min,
-        }
-    elif action == "jog.stop":
-        params = {"axis": arguments.axis}
+        if arguments.on_switch:
+            params["on_switch"] = arguments.on_switch
     elif action == "jog.increment":
         params = {
             "axis": arguments.axis,

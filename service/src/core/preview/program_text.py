@@ -1,0 +1,306 @@
+"""Was der Interpreter einer Vorschau nicht meldet, steht im Text des Programms.
+
+LinuxCNC meldet ihr Bewegungen, aber kein ``T``, kein ``M66`` und keinen Wechsel der Einheit. Der
+Interpreter liest deshalb eine Abschrift: Sätze, auf die es ankommt, enden dort mit einer Marke, und
+die meldet er, bevor er den Satz ausführt.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Final, Literal
+
+from core.preview.job import ParameterUse, PreviewError, Unsupported, UsedTool
+from core.run_copy import for_linuxcnc
+
+MARK: Final = "\x02"
+"""Dieses Zeichen steht in keinem Programm. Folgt eine Zahl, kommt als Nächstes diese Zeile."""
+# Gewöhnliche Kommentare meldet LinuxCNC bei Fräserradiuskorrektur erst einige Sätze später.
+_MARK_COMMENT: Final = f"(msg,{MARK})".encode("ascii")
+
+# LinuxCNC liest Zeilen bis 252 Byte, dazu den Zeilenumbruch.
+_LONGEST_LINE: Final = 252
+_NO_CODE: Final = re.compile(rb"\([^)]*\)|;.*|\s")
+_BEFORE_SEMICOLON: Final = re.compile(rb"((?:[^(;]|\([^)]*\))*);")
+_NAMES: Final = re.compile(rb"(?<=<)[^>]*")
+
+# Jeder Satz mit T und mit jedem G oder M, das nicht als harmlos bekannt ist. Eine harmlose Zeile
+# darf auffallen. Fielen alle auf, brauchte ein großes Programm die doppelte Zeit. Nicht harmlos ist
+# auch, was die Lage der Spitze ohne eine Bewegung ändert, etwa G52 oder M2: Vorher wird noch
+# verglichen.
+_WATCHED: Final = re.compile(
+    rb"t"
+    rb"|g(?!0*(?:[0-4]|1[7-9]|28|30|53|8[0-3569]|9[013-9])(?!\d))"
+    rb"|m(?!0*(?:[013-57-9]|48|49|5[0-3]|60|6[2-578])(?![\d.]))"
+)
+# Zerlegte Sätze bleiben im Speicher, bis es so viele sind.
+_REMEMBERED_BLOCKS: Final = 10_000
+_CALL: Final = re.compile(rb"^/?(?:n[\d.]*)?o.*call|m0*98(?!\d)")
+_O_WORD: Final = re.compile(rb"/?(?:n[\d.]*)?o")
+_CONTROL: Final = re.compile(rb"/?(?:n[\d.]*)?(?:o|m9[89])")
+_BRACKETS: Final = re.compile(rb"\[[^\[\]]*\]")
+_PARAMETERS: Final = re.compile(rb"#+(?:<[^>]*>|\d+|@)")
+_FUNCTIONS: Final = re.compile(
+    rb"(?:abs|acos|asin|atan|cos|exists|exp|fix|fup|ln|round|sin|sqrt|tan)@(?:/@)?"
+)
+_WORD: Final = re.compile(rb"([a-z])([-+]?(?:\d+\.?\d*|\.\d+))?")
+
+_READ: Final = re.compile(rb"#(\d+)(?!\d|=)")
+_READ_BY_NUMBER: Final = re.compile(rb"#[\[#]")
+# Das misst erst die Maschine: G38 und M66.
+_MEASURED: Final = re.compile(rb"#0*(506[1-9]|5070|5399)(?!\d|=)")
+_MEASURES: Final = re.compile(rb"g0*38\.|m0*66(?!\d)")
+# Eine berechnete Nummer kann jede sein.
+_COMPENSATION: Final = re.compile(rb"g(?:0*4[12](?!\d)|\D)")
+_INCHES: Final = re.compile(rb"g(?:0*20(?!\d)|\D)")
+_SETS_SYSTEM: Final = re.compile(rb"g(?:0*10(?!\d)|\D)")
+# Auch Winkel und Radius. Das X in FIX und XOR ist keines.
+_SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
+_RESTORES_MODES: Final = re.compile(rb"m0*7[023](?!\d)")
+# Jeder Bogen mit Mittelpunkt hat einen dieser Buchstaben. Ein Kreis mit R kann nicht voll sein.
+_ARC: Final = re.compile(rb"[ijk]")
+_NAMED: Final = re.compile(rb"(exists\[)?#<([^>\[]+)>")
+# Diese Werte gibt LinuxCNC vor, aber wie es sie beim Start vorfindet, weiß die Vorschau nicht.
+_AS_FOUND: Final = frozenset(
+    b"_spindle_on _spindle_cw _mist _flood _speed_override _feed_override _adaptive_feed "
+    b"_feed_hold _rpm _selected_tool _selected_pocket _current_pocket _value_returned".split()
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Block:
+    """Die Wörter eines Satzes. ``None`` heißt: Der Wert ist berechnet, hier kennt ihn niemand."""
+
+    words: tuple[tuple[str, float | None], ...]
+
+    def has(self, letters: str, *numbers: float | None) -> bool:
+        """Melde, ob eines dieser Wörter vorkommt, ohne ``numbers`` mit beliebigem Wert."""
+        return any(
+            letter in letters and (not numbers or number in numbers)
+            for letter, number in self.words
+        )
+
+    def number(self, letter: str) -> float | None:
+        """Nenne den Wert des ersten Wortes mit diesem Buchstaben."""
+        return next((number for name, number in self.words if name == letter), None)
+
+    @property
+    def units(self) -> Literal[20, 21] | None:
+        """Nenne die Einheit, auf die dieser Satz umschaltet: 20 für Zoll, 21 für Millimeter."""
+        if self.has("g", 20.0):
+            return 20
+        return 21 if self.has("g", 21.0) else None
+
+    @property
+    def straightens_below(self) -> float:
+        """Nenne die Abweichung, bis zu der ``G64`` Bögen durch Geraden ersetzt.
+
+        Sie zählt in der Einheit des Programms. Steht dort etwas Berechnetes, ist sie unendlich.
+        """
+        for letter in "qp":
+            if self.has("g", 64.0) and self.has(letter):
+                value = self.number(letter)
+                return math.inf if value is None else value
+        return 0.0
+
+
+class ProgramText:
+    """Ein Programm, Zeile für Zeile so gezählt wie von LinuxCNC."""
+
+    def __init__(self, program: bytes) -> None:
+        self._original = for_linuxcnc(program).split(b"\n")
+        self._lines = [_NO_CODE.sub(b"", line).lower() for line in self._original]
+        """Ohne Kommentare, Leerzeichen und Großbuchstaben."""
+        self._codes = [_NAMES.sub(b"", line) if b"<" in line else line for line in self._lines]
+        """Auch ohne Namen: In ``#<t1>`` steht kein Werkzeug."""
+        self._watched = bytearray(
+            _WATCHED.search(line) is not None and _O_WORD.match(line) is None
+            for line in self._codes
+        )
+        self._blocks: dict[int, Block] = {}
+        self.compensates = any(_COMPENSATION.search(line) for line in self._codes)
+        """Es benutzt die Fräserradiuskorrektur."""
+        self.may_mislead = self.compensates or any(_SETS_SYSTEM.search(c) for c in self._codes)
+        """LinuxCNC kann die Maschine danach woanders vermuten, als sie steht."""
+        if self.compensates:
+            self._watch_arcs()
+
+    def line_that_prevents_opening(self) -> int | None:
+        """Nenne eine überlange Zeile am Anfang.
+
+        Beim Öffnen liest LinuxCNC bis zur ersten Zeile, in der etwas steht. Ist sie zu lang, lädt
+        es das Programm nicht. Spätere bemerkt der Interpreter selbst.
+        """
+        for number, line in enumerate(self._original, start=1):
+            if len(line) > _LONGEST_LINE:
+                return number
+            if line.strip():
+                return None
+        return None
+
+    def with_marks(self) -> bytes:
+        """Liefere die Abschrift für den Interpreter, mit denselben Zeilennummern."""
+        return b"\n".join(
+            self._marked(number) if watched else line
+            for number, (line, watched) in enumerate(
+                zip(self._original, self._watched, strict=True), start=1
+            )
+        )
+
+    def _watch_arcs(self) -> None:
+        """Markiere auch jeden Bogen und was nach ihm an die Reihe kommt.
+
+        Das ist die nächste Zeile, oder nach einem Sprung eine, vor der ein O-Wort steht.
+        """
+        before = False
+        for index, line in enumerate(self._codes):
+            is_arc = _ARC.search(line) is not None
+            if (is_arc or before) and not line.startswith(b"%") and _O_WORD.match(line) is None:
+                self._watched[index] = 1
+            before = is_arc or _CONTROL.match(line) is not None
+
+    @property
+    def coarsest_restored_mm(self) -> float:
+        """Nenne die gröbste Bahntoleranz, die ``M72`` oder das Ende einer ``M73`` zurückholen kann.
+
+        Das Vorschaumodul meldet davon nichts.
+        """
+        if not any(_RESTORES_MODES.search(line) for line in self._codes):
+            return 0.0
+        found = [self.block(n) for n, line in enumerate(self._codes, start=1) if b"64" in line]
+        coarsest = max((block.straightens_below for block in found if block is not None), default=0)
+        in_inches = any(_INCHES.search(line) for line in self._codes)
+        return coarsest * (25.4 if in_inches else 1.0)
+
+    def _marked(self, number: int) -> bytes:
+        line = self._original[number - 1]
+        if len(line) > _LONGEST_LINE:
+            return line  # Die lehnt LinuxCNC ab, und das soll auch die Vorschau.
+        code = _BEFORE_SEMICOLON.match(line)
+        marked = (line if code is None else code[1]) + _MARK_COMMENT
+        if len(marked) > _LONGEST_LINE:
+            marked = self._lines[number - 1] + _MARK_COMMENT
+        if len(marked) > _LONGEST_LINE:
+            raise PreviewError("Diese Zeile ist zu lang für die Vorschau.", line=number)
+        return marked
+
+    def block(self, number: int) -> Block | None:
+        """Nenne die Wörter eines Satzes mit Marke, ``None`` für jeden anderen."""
+        if not 0 < number <= len(self._watched) or not self._watched[number - 1]:
+            return None
+        block = self._blocks.get(number)
+        if block is None:
+            if len(self._blocks) >= _REMEMBERED_BLOCKS:
+                self._blocks.clear()
+            block = self._blocks[number] = _parsed(self._codes[number - 1])
+        return block
+
+    def names_x_or_y(self, number: int) -> bool:
+        """Melde, ob ein Satz sagt, wohin X oder Y fahren soll."""
+        return (
+            0 < number <= len(self._codes) and _SIDEWAYS.search(self._codes[number - 1]) is not None
+        )
+
+    def is_control(self, number: int) -> bool:
+        """Melde, ob hier ein Unterprogramm oder eine Schleife beginnt oder endet.
+
+        Solche Zeilen meldet der Interpreter erst, nachdem er dabei alles Mögliche geändert hat.
+        """
+        return (
+            0 < number <= len(self._codes) and _CONTROL.match(self._codes[number - 1]) is not None
+        )
+
+    def with_every_line_announced(self) -> bytes:
+        """Liefere das Programm mit einer Meldung vor jeder Zeile, die deren Nummer nennt."""
+        first = 1 if self.begins_with_percent else 0
+        lines = self._original[:first]
+        for number, line in enumerate(self._original[first:], start=first + 1):
+            lines += (b"(msg,%s%d)" % (MARK.encode("ascii"), number), line)
+        return b"\n".join(lines)
+
+    @property
+    def has_calls(self) -> bool:
+        """Melde, ob es Unterprogramme aufruft."""
+        return any(_CALL.search(line) for line in self._codes)
+
+    def counted_call(self) -> Unsupported | None:
+        """Finde ein ``M98`` mit ``L``. Aufrufe führt der Interpreter aus, ohne die Marke zu melden.
+
+        SAFETY: LinuxCNC keeps the count of an aborted loop, also for the next program. That one
+        lifted Z four times instead of six, and its rapid went 4 mm deeper than checked (B-87).
+        """
+        for number, line in enumerate(self._codes, start=1):
+            if line == b"%" and number > 1 and self.begins_with_percent:
+                break  # Weiter liest LinuxCNC nicht.
+            if b"98" in line and b"l" in line and not line.startswith(b"/"):
+                block = self.block(number)
+                if block is not None and block.has("m", 98.0) and block.has("l"):
+                    return Unsupported("counted_call", number)
+        return None
+
+    def tools(self) -> Iterator[UsedTool]:
+        """Nenne jedes T mit seiner Zeile, ausgeführt oder nicht."""
+        for number, watched in enumerate(self._watched, start=1):
+            block = self.block(number) if watched else None
+            for letter, value in block.words if block is not None else ():
+                if letter == "t" and value is not None:
+                    yield UsedTool(round(value), number)
+
+    @property
+    def begins_with_percent(self) -> bool:
+        """Melde, ob ``%`` das Programm einrahmt. Ein ``M99`` wiederholt es dann nicht."""
+        return self._original[0].strip() == b"%"
+
+    def first_open_value(self) -> ParameterUse | None:
+        """Finde einen Wert, der erst im Lauf feststeht und den der Interpreter trotzdem nennt.
+
+        SAFETY: The machine takes the branch that belongs to its own value. „#5399“ after M66 was 0
+        in the preview and 1 on the machine (B-83).
+        """
+        measures = any(_MEASURES.search(line) for line in self._codes)
+        for number, line in enumerate(self._lines, start=1):
+            if b"#" not in line:
+                continue
+            measured = _MEASURED.search(line)
+            if measured is not None:
+                return ParameterUse(f"#{measured[1].decode('ascii')}", number)
+            if measures and _READ_BY_NUMBER.search(line) is not None:
+                # Welcher Parameter gemeint ist, zeigt erst die Rechnung. Es kann der Messwert sein.
+                return ParameterUse(None, number)
+            for exists, name in _NAMED.findall(line):
+                # Auch Namen behält LinuxCNC über das Programmende hinaus.
+                if name in _AS_FOUND or exists:
+                    return ParameterUse(f"#<{name.decode('utf-8', errors='replace')}>", number)
+        return None
+
+    def only_parameter_in(self, number: int) -> str | None:
+        """Nenne den Parameter, den eine Zeile liest, wenn es nur einer sein kann."""
+        line = self._lines[number - 1]
+        found = {int(parameter) for parameter in _READ.findall(line)}
+        if len(found) != 1 or _READ_BY_NUMBER.search(line) is not None:
+            return None
+        return f"#{found.pop()}"
+
+
+def _parsed(code: bytes) -> Block:
+    """Zerlege einen Satz. Berechnetes wird dabei zu ``@``."""
+    while True:
+        shorter = _BRACKETS.sub(b"@", code)
+        if shorter == code:
+            break
+        code = shorter
+    code = _FUNCTIONS.sub(b"@", _PARAMETERS.sub(b"@", code))
+    return Block(
+        tuple(
+            (letter.decode("ascii"), _value(letter, number) if number else None)
+            for letter, number in _WORD.findall(code)
+        )
+    )
+
+
+def _value(letter: bytes, number: bytes) -> float:
+    # LinuxCNC nimmt auch 61.00001 für M61. Eine Bahntoleranz zählt dagegen genau.
+    return round(float(number), 2) if letter in b"gmtl" else float(number)

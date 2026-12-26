@@ -104,6 +104,3 @@ invert_enable = false
 
 [program]
 dry_run_z_lift_mm = 10.0
-
-[custom_hal]
-lines = ["# verified custom machine addition"]

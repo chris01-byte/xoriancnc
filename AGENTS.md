@@ -11,6 +11,7 @@ des LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet,
 z. B. 7i95, 7i76E). Stufe 1: Fräsen, Einzelmaschine des Entwicklers.
 Stufe 2 (später): kuratierte Distribution mit Einrichtungsassistent für
 fremde Hardware. Alle Architekturentscheidungen stehen in `docs/adr/`.
+Nachschlagewerk mit Wegweiser: `docs/wiki/fuer-ki-agenten.md`.
 
 ## 2. Architektur-Grundgesetz (Verstoß = Fehler, kein Ermessen)
 
@@ -39,6 +40,9 @@ fremde Hardware. Alle Architekturentscheidungen stehen in `docs/adr/`.
 - Bestehende ADRs werden nicht gelöscht, sondern durch neue ersetzt
   („Status: abgelöst durch ADR-XXXX").
 - Öffentliche Funktionen/Klassen erhalten Docstrings bzw. JSDoc.
+- Das Wiki (`docs/wiki/`) wächst mit: Wer etwas ändert, das dort steht, ändert
+  die Seite im selben Pull Request. Seiten unter `docs/wiki/referenz/`
+  erzeugt `tools/build_wiki.py`.
 - Fachbegriffe: ausschließlich gemäß `docs/glossar.md` verwenden — im Code,
   in der API und in UI-Texten. Neue Begriffe zuerst ins Glossar.
 
@@ -87,7 +91,7 @@ fremde Hardware. Alle Architekturentscheidungen stehen in `docs/adr/`.
     xoriancnc/
     ├── AGENTS.md
     ├── README.md
-    ├── docs/{adr, api, ui, glossar.md}
+    ├── docs/{adr, api, service, ui, wiki, glossar.md}
     ├── service/{src/{core, api, config}, tests}
     ├── ui/src/{views, components, state, viz, i18n}
     ├── profiles/          # sim.toml, uhpc-mill.toml, …

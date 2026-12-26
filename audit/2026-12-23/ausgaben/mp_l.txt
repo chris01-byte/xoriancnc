@@ -1,0 +1,7 @@
+[  4.64] vor dem Antasten Zustand on Modus mdi busy False Programm none dry_run False interp 1 X10.000 Y20.000 Z-20.000
+[  4.67] probe.tool_length {'tool': 1} -> accepted  (3 ms)
+[  6.85]    LinuxCNC: G38.2 move finished without making contact.
+[  6.90] Ergebnis: no_contact {} | Kein Tastkontakt innerhalb des profilierten Suchwegs.
+[  6.91] längste Blockade des Service: 2.1 s; Dauer 2.2 s
+[  6.91] probed_position LinuxCNC: [10.0, 20.0, -30.0]
+[  7.25] danach Zustand on Modus mdi busy False Programm none dry_run False interp 1 X10.000 Y20.000 Z-30.000

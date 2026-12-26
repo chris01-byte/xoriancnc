@@ -2,25 +2,50 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "status.schema.json",
   "title": "XorianCNC status stream (v1, draft)",
-  "description": "Service→UI. Nach Verbindungsaufbau einmal full=true (Vollzustand), danach zyklisch (~10–20 Hz) full=false mit Deltas (nur geänderte Felder in data). seq ist pro Verbindung lückenlos aufsteigend; erkennt die UI eine Lücke, verwirft sie den Schnappschuss und verbindet sich neu, damit der Service einen frischen Vollzustand sendet. Die UI leitet keinen Zustand selbst ab (AGENTS.md §2.6).",
+  "description": "Service→UI. Nach Verbindungsaufbau einmal full=true (Vollzustand), danach zyklisch (~10–20 Hz) full=false mit Deltas (nur geänderte Felder in data), auch wenn sich nichts geändert hat. seq ist pro Verbindung lückenlos aufsteigend; erkennt die UI eine Lücke, verwirft sie den Schnappschuss und verbindet sich neu, damit der Service einen frischen Vollzustand sendet. Die UI leitet keinen Zustand selbst ab (AGENTS.md §2.6).",
   "type": "object",
   "properties": {
     "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
     "type": { "const": "status" },
     "seq": { "type": "integer", "minimum": 0 },
     "full": { "type": "boolean" },
+    "sent_at": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Wann die Maschinenwerte gemessen wurden, in Millisekunden. Die Zählung läuft gleichmäßig, auch wenn jemand die Uhr stellt, ihr Nullpunkt sagt nichts. Die UI erkennt daran Werte, die unterwegs oder im Service hängen geblieben sind, und schickt die Zahl als seen_at mit jedem Kommando zurück."
+    },
     "data": { "$ref": "#/$defs/status_data" }
   },
-  "required": ["v", "type", "seq", "full", "data"],
+  "required": ["v", "type", "seq", "full", "sent_at", "data"],
   "additionalProperties": false,
   "if": { "properties": { "full": { "const": true } } },
   "then": {
     "properties": {
       "data": {
-        "required": [
-          "machine_state", "mode", "busy", "homed", "position", "active_wcs",
-          "tool", "overrides", "spindle", "program", "preview_revision", "active_gcodes",
-          "active_mcodes", "feed_rate_set", "io", "link", "access"
+        "required": ["invalid", "access"],
+        "allOf": [
+          { "anyOf": [{ "required": ["activity"] }, { "properties": { "invalid": { "contains": { "const": "activity" } } } }] },
+          { "anyOf": [{ "required": ["machine_state"] }, { "properties": { "invalid": { "contains": { "const": "machine_state" } } } }] },
+          { "anyOf": [{ "required": ["mode"] }, { "properties": { "invalid": { "contains": { "const": "mode" } } } }] },
+          { "anyOf": [{ "required": ["homed"] }, { "properties": { "invalid": { "contains": { "const": "homed" } } } }] },
+          { "anyOf": [{ "required": ["position"] }, { "properties": { "invalid": { "contains": { "const": "position" } } } }] },
+          { "anyOf": [{ "required": ["active_wcs"] }, { "properties": { "invalid": { "contains": { "const": "active_wcs" } } } }] },
+          { "anyOf": [{ "required": ["tool"] }, { "properties": { "invalid": { "contains": { "const": "tool" } } } }] },
+          { "anyOf": [{ "required": ["overrides"] }, { "properties": { "invalid": { "contains": { "const": "overrides" } } } }] },
+          { "anyOf": [{ "required": ["spindle"] }, { "properties": { "invalid": { "contains": { "const": "spindle" } } } }] },
+          { "anyOf": [{ "required": ["program"] }, { "properties": { "invalid": { "contains": { "const": "program" } } } }] },
+          { "anyOf": [{ "required": ["preview_revision"] }, { "properties": { "invalid": { "contains": { "const": "preview_revision" } } } }] },
+          { "anyOf": [{ "required": ["active_gcodes"] }, { "properties": { "invalid": { "contains": { "const": "active_gcodes" } } } }] },
+          { "anyOf": [{ "required": ["active_mcodes"] }, { "properties": { "invalid": { "contains": { "const": "active_mcodes" } } } }] },
+          { "anyOf": [{ "required": ["feed_rate_set"] }, { "properties": { "invalid": { "contains": { "const": "feed_rate_set" } } } }] },
+          { "anyOf": [{ "required": ["io"] }, { "properties": { "invalid": { "contains": { "const": "io" } } } }] },
+          { "anyOf": [{ "required": ["link"] }, { "properties": { "invalid": { "contains": { "const": "link" } } } }] },
+          { "anyOf": [{ "required": ["release"] }, { "properties": { "invalid": { "contains": { "const": "release" } } } }] },
+          { "anyOf": [{ "required": ["pending"] }, { "properties": { "invalid": { "contains": { "const": "pending" } } } }] },
+          { "anyOf": [{ "required": ["tool_table_checksum"] }, { "properties": { "invalid": { "contains": { "const": "tool_table_checksum" } } } }] },
+          { "anyOf": [{ "required": ["profile_activation"] }, { "properties": { "invalid": { "contains": { "const": "profile_activation" } } } }] },
+          { "anyOf": [{ "required": ["unavailable_functions"] }, { "properties": { "invalid": { "contains": { "const": "unavailable_functions" } } } }] },
+          { "anyOf": [{ "required": ["axes"] }, { "properties": { "invalid": { "contains": { "const": "axes" } } } }] }
         ]
       }
     }
@@ -28,45 +53,67 @@
   "$defs": {
     "status_data": {
       "type": "object",
-      "description": "Bei full=true sind alle Felder vorhanden (siehe if/then oben); bei Deltas nur die geänderten.",
+      "description": "Bei full=true ist jedes Feld vorhanden oder steht in invalid (siehe if/then oben); bei Deltas nur die geänderten.",
       "properties": {
+        "invalid": {
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true,
+          "description": "Namen der Felder, die sich gerade nicht lesen lassen. Sie fehlen in data, und ihr früherer Wert gilt nicht mehr. Alle anderen Felder stimmen."
+        },
+        "activity": { "$ref": "common.schema.json#/$defs/activity" },
         "machine_state": { "$ref": "common.schema.json#/$defs/machine_state" },
         "mode": { "$ref": "common.schema.json#/$defs/mode" },
-        "busy": {
-          "type": "boolean",
-          "description": "true, wenn der Interpreter beschäftigt ist oder der Service einen kontinuierlichen Jog überwacht."
+        "homed": {
+          "$ref": "common.schema.json#/$defs/homed_flags",
+          "description": "Gilt nur, solange die Maschine eingeschaltet ist. Ausgeschaltet ist keine Achse referenziert (ADR-0025)."
         },
-        "homed": { "$ref": "common.schema.json#/$defs/homed_flags" },
         "position": {
           "type": "object",
+          "description": "Istwerte der Achsen in mm.",
           "properties": {
-            "machine": { "$ref": "common.schema.json#/$defs/position" },
-            "work": { "$ref": "common.schema.json#/$defs/position" },
-            "dtg": { "$ref": "common.schema.json#/$defs/position" }
+            "machine": { "$ref": "common.schema.json#/$defs/position", "description": "In Maschinenkoordinaten." },
+            "work": { "$ref": "common.schema.json#/$defs/position", "description": "Im geltenden Koordinatensystem, mit Längenkorrektur." },
+            "dtg": { "$ref": "common.schema.json#/$defs/position", "description": "Restweg des laufenden Satzes." }
           },
           "required": ["machine", "work", "dtg"],
           "additionalProperties": false
         },
-        "active_wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "active_wcs": { "$ref": "common.schema.json#/$defs/wcs", "description": "Koordinatensystem, das gerade gilt." },
         "tool": {
           "type": "object",
+          "description": "Was LinuxCNC über das Werkzeug in der Spindel weiß.",
           "properties": {
-            "number": { "type": "integer", "minimum": 0 },
-            "length_offset_active": { "type": "boolean" },
+            "number": { "type": "integer", "minimum": 0, "description": "Nummer des Werkzeugs, 0 = keines." },
+            "length_offset_active": { "type": "boolean", "description": "true, wenn eine Längenkorrektur gilt (G43)." },
             "length_offset_mm": {
               "type": "number",
               "description": "Wirksame Werkzeuglängenkorrektur aus LinuxCNC in mm; 0 ohne aktive Korrektur."
+            },
+            "doubtful_numbers": {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 0 },
+              "uniqueItems": true,
+              "description": "Nach abgebrochenen Werkzeugwechseln steckt vielleicht schon eines dieser Werkzeuge statt number, 0 für keines. Leer, wenn nichts dagegen spricht, dass number stimmt."
             }
           },
-          "required": ["number", "length_offset_active", "length_offset_mm"],
+          "required": ["number", "length_offset_active", "length_offset_mm", "doubtful_numbers"],
           "additionalProperties": false
         },
         "overrides": { "$ref": "common.schema.json#/$defs/overrides" },
         "spindle": {
           "type": "object",
+          "description": "Spindel: was LinuxCNC verlangt und was der Umrichter misst.",
           "properties": {
-            "direction": { "$ref": "common.schema.json#/$defs/spindle_direction" },
-            "rpm_set": { "type": "number", "minimum": 0 },
+            "direction": {
+              "$ref": "common.schema.json#/$defs/spindle_direction",
+              "description": "Was LinuxCNC verlangt. stopped heißt ausgeschaltet, die Spindel kann noch auslaufen, siehe at_rest."
+            },
+            "at_rest": {
+              "type": ["boolean", "null"],
+              "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Eine Messung von vor dem letzten Ein- oder Ausschalten zählt nicht. Ist die Spindel eingeschaltet, zählt sie nur, solange der Umrichter antwortet. Nur Anzeige, kein Sicherheitskanal."
+            },
+            "rpm_set": { "type": "number", "minimum": 0, "description": "Verlangte Drehzahl in U/min." },
             "rpm_actual": {
               "type": ["number", "null"],
               "description": "Gemessene Ist-Drehzahl der Spindel in U/min; null ohne bisherige Telemetrie."
@@ -83,8 +130,8 @@
               "type": "object",
               "description": "Umrichterfehler aus der profildefinierten Registerkarte. Kein Sicherheitskanal.",
               "properties": {
-                "code": { "type": ["integer", "null"], "minimum": 0 },
-                "text": { "type": ["string", "null"] }
+                "code": { "type": ["integer", "null"], "minimum": 0, "description": "Fehlernummer aus dem Umrichter, 0 ohne Störung; null, solange keine gelesen ist." },
+                "text": { "type": ["string", "null"], "description": "Text aus dem Profil zu dieser Nummer, auch zu 0; null, solange keine gelesen ist." }
               },
               "required": ["code", "text"],
               "additionalProperties": false
@@ -94,52 +141,79 @@
               "description": "true nach der profildefinierten Zahl aufeinanderfolgender fehlgeschlagener Modbus-Abfragen; Werte sind dann nur der letzte bekannte Stand."
             }
           },
-          "required": ["direction", "rpm_set", "rpm_actual", "current_a", "temp_c", "drive_fault", "stale"],
+          "required": ["direction", "at_rest", "rpm_set", "rpm_actual", "current_a", "temp_c", "drive_fault", "stale"],
           "additionalProperties": false
         },
         "program": {
           "type": "object",
+          "description": "Das geladene Programm.",
           "properties": {
             "state": { "$ref": "common.schema.json#/$defs/program_state" },
             "name": {
+              "description": "Dateiname, null ohne Programm.",
               "anyOf": [
                 { "$ref": "common.schema.json#/$defs/program_name" },
                 { "type": "null" }
               ]
             },
-            "line": { "type": ["integer", "null"], "minimum": 1 },
-            "total_lines": { "type": ["integer", "null"], "minimum": 1 },
+            "line": {
+              "type": ["integer", "null"],
+              "minimum": 1,
+              "description": "Zeile, die gerade ausgeführt wird, nach dem Ende die letzte."
+            },
+            "total_lines": { "type": ["integer", "null"], "minimum": 1, "description": "Zahl der Zeilen." },
             "progress": {
               "type": ["number", "null"],
               "minimum": 0,
               "maximum": 1,
-              "description": "Vom Service gelieferter Fortschritt des geladenen Programms; null ohne Programm."
+              "description": "Anteil der geschätzten Laufzeit, der schon gefahren ist. Geht im Lauf nie zurück; null ohne Lauf, ohne Vorschau und wenn die Maschine die Bahn der Vorschau verlassen hat."
             },
-            "single_block": { "type": "boolean" },
-            "dry_run": { "type": "boolean", "description": "true nur für den aktuell vom Service ausgeführten Probelauf." },
+            "path_index": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "Pfad der Vorschau, den die Maschine gerade fährt, gezählt ab 0 in paths, nach einem vollständigen Lauf die Zahl aller Pfade; null, wenn unbekannt. Gilt für die Vorschau mit der Nummer preview_revision."
+            },
+            "single_block": { "type": "boolean", "description": "true, wenn nach jedem Satz angehalten wird." },
             "remaining_seconds": { "type": ["number", "null"], "minimum": 0, "description": "Service-seitige, gerundete Restzeitschätzung in Sekunden; null ohne belastbare Schätzung." },
-            "remaining_paused": { "type": "boolean", "description": "Kennzeichnet eine wegen Pause oder Einzelsatz angehaltene Restzeitschätzung." }
+            "remaining_paused": { "type": "boolean", "description": "Kennzeichnet eine wegen Pause oder Einzelsatz angehaltene Restzeitschätzung." },
+            "checksum": {
+              "type": ["string", "null"],
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "SHA-256 der Laufkopie, also der Fassung, die LinuxCNC geöffnet hat; null ohne Programm."
+            },
+            "loaded_at": {
+              "type": ["string", "null"],
+              "format": "date-time",
+              "description": "Zeitpunkt, zu dem die Laufkopie entstand; null ohne Programm."
+            },
+            "source": {
+              "enum": ["unchanged", "changed", "deleted", null],
+              "description": "Was seitdem aus der gespeicherten Datei geworden ist. changed und deleted betreffen das geladene Programm nicht; null ohne Programm."
+            }
           },
-          "required": ["state", "name", "line", "total_lines", "progress", "single_block", "dry_run", "remaining_seconds", "remaining_paused"],
+          "required": [
+            "state", "name", "line", "total_lines", "progress", "path_index", "single_block",
+            "remaining_seconds", "remaining_paused", "checksum", "loaded_at", "source"
+          ],
           "additionalProperties": false
         },
         "preview_revision": {
           "type": "integer",
           "minimum": 0,
-          "description": "Erhöht sich bei Änderungen des Vorschau-Kontexts, damit Clients einen Schnappschuss erneuern."
+          "description": "Nummer der Vorschau, die zum geladenen Programm gehört. Ändert sie sich, lädt die UI /loaded-program/preview neu."
         },
-        "active_gcodes": { "type": "array", "items": { "type": "string" } },
-        "active_mcodes": { "type": "array", "items": { "type": "string" } },
+        "active_gcodes": { "type": "array", "items": { "type": "string" }, "description": "G-Codes, die gerade gelten." },
+        "active_mcodes": { "type": "array", "items": { "type": "string" }, "description": "M-Codes, die gerade gelten." },
         "feed_rate_set": {
           "type": "number",
           "minimum": 0,
-          "description": "Programmierter Vorschub in mm/min."
+          "description": "Programmierter Vorschub in mm/min, auch unter G20. Unter G93 und G95 die Zahl hinter dem F."
         },
         "io": {
           "type": "object",
-          "description": "Kuratiertes, reines Beobachtungsbild. false bedeutet nicht aktiv; fehlende physische Eingänge werden über warnings kenntlich gemacht.",
+          "description": "Was an den Ein- und Ausgängen anliegt, nur zum Ansehen. false bedeutet nicht aktiv; fehlende physische Eingänge werden über warnings kenntlich gemacht. Nur eine Referenzfahrt richtet sich danach, und zwar nach limits.*.home.",
           "properties": {
-            "limits": { "$ref": "#/$defs/limit_states" },
+            "limits": { "$ref": "#/$defs/limit_states", "description": "End- und Referenzschalter je Achse, true = ausgelöst." },
             "probe": { "type": "boolean", "description": "Live-Zustand des konfigurierten Tastersignals; reine Beobachtung." },
             "probe_configured": { "type": "boolean", "description": "Ob das aktive Profil einen vollständigen Tasterblock enthält; keine Bewegungsfreigabe." },
             "toolsetter_configured": { "type": "boolean", "description": "Ob der aktive Tasterblock einen festen Messtaster enthält; keine Bewegungsfreigabe." },
@@ -150,44 +224,175 @@
                 { "type": "null" }
               ]
             },
-            "estop_feedback": { "type": "boolean" },
-            "spindle_enable": { "type": "boolean" },
-            "warnings": { "type": "array", "items": { "type": "string" } }
+            "estop_feedback": {
+              "type": "boolean",
+              "description": "Die Rückmeldung der Not-Aus-Kette kommt an, Not-Aus ist also nicht gedrückt."
+            },
+            "spindle_enable": { "type": "boolean", "description": "true, solange die Spindel freigegeben ist." },
+            "warnings": { "type": "array", "items": { "type": "string" }, "description": "Was am aktiven Profil fehlt oder auffällt, auf Deutsch." }
           },
           "required": ["limits", "probe", "probe_configured", "toolsetter_configured", "probe_parameters", "estop_feedback", "spindle_enable", "warnings"],
           "additionalProperties": false
         },
         "link": {
           "type": "object",
-          "description": "Verbindungszustand für Diagnosezwecke, niemals eine Freigabe für Bewegung.",
+          "description": "Verbindungszustand für Diagnosezwecke, niemals eine Freigabe für Bewegung. Solange linuxcnc nicht connected ist, sind alle Maschinenwerte dieses Status Platzhalter: Die UI zeigt sie nicht an. Was der Umrichter misst, liest der Service selbst, also auch dann: spindle.at_rest, rpm_actual, current_a, temp_c, drive_fault und stale.",
           "properties": {
-            "service": { "enum": ["connected", "disconnected"] },
-            "linuxcnc": { "enum": ["connected", "disconnected", "error"] },
-            "hostmot2": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] },
-            "modbus": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] }
+            "service": { "enum": ["connected", "disconnected"], "description": "connected, solange der Service läuft." },
+            "linuxcnc": { "$ref": "common.schema.json#/$defs/control_state" },
+            "linuxcnc_failure": {
+              "description": "Ursache, wenn linuxcnc failed ist, sonst null.",
+              "anyOf": [{ "$ref": "#/$defs/control_failure" }, { "type": "null" }]
+            },
+            "hostmot2": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"], "description": "Mesa-Karte, sim im Simulator." },
+            "modbus": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"], "description": "Verbindung zum Umrichter, sim im Simulator." }
           },
-          "required": ["service", "linuxcnc", "hostmot2", "modbus"],
+          "required": ["service", "linuxcnc", "linuxcnc_failure", "hostmot2", "modbus"],
+          "additionalProperties": false,
+          "if": { "properties": { "linuxcnc": { "const": "failed" } } },
+          "then": { "properties": { "linuxcnc_failure": { "type": "object" } } },
+          "else": { "properties": { "linuxcnc_failure": { "type": "null" } } }
+        },
+        "release": { "$ref": "common.schema.json#/$defs/release" },
+        "profile_activation": {
+          "description": "Letzte Profilaktivierung seit dem Dienststart; null ohne Aktivierung.",
+          "anyOf": [{ "$ref": "#/$defs/profile_activation" }, { "type": "null" }]
+        },
+        "pending": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/pending" },
+          "description": "Worauf die Maschine wartet, bis jemand bestätigt. Leer, wenn nichts offen ist."
+        },
+        "tool_table_checksum": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 der geltenden Werkzeugtabelle. Ändert sie sich, lädt die UI die Tabelle neu, auch nach einem Profilwechsel; null ohne Tabelle."
+        },
+        "unavailable_functions": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/unavailable_function" },
+          "uniqueItems": true,
+          "description": "Funktionen, die der Service in jedem Maschinenzustand mit not_available ablehnt. Die UI graut deren Stellteile aus und nennt den Grund; verbindlich ist allein die Ablehnung im Service."
+        },
+        "axes": {
+          "type": "object",
+          "description": "Was das aktive Profil über jede Achse festlegt. Es ändert sich nur mit dem Profil. Die UI rechnet damit Geschwindigkeiten aus und sagt vor einer Referenzfahrt, was wohin fährt; ob ein Weg oder eine Geschwindigkeit erlaubt ist, prüft der Service.",
+          "properties": {
+            "x": { "$ref": "#/$defs/axis_setup" },
+            "y": { "$ref": "#/$defs/axis_setup" },
+            "z": { "$ref": "#/$defs/axis_setup" }
+          },
+          "required": ["x", "y", "z"],
           "additionalProperties": false
         },
         "access": {
           "type": "object",
-          "description": "Vom Service pro Verbindung bestimmte Rolle; niemals eine UI-abgeleitete Freigabe.",
+          "description": "Rolle dieser Verbindung und der Zugang aus dem Netz (ADR-0028). Beides bestimmt der Service.",
           "properties": {
-            "role": { "enum": ["observer", "operator"] },
-            "lan_enabled": { "type": "boolean" }
+            "role": { "$ref": "access.schema.json#/$defs/role" },
+            "network": {
+              "type": "object",
+              "description": "Der Zugang für andere Geräte im Netz.",
+              "properties": {
+                "state": {
+                  "enum": ["closed", "open", "failed"],
+                  "description": "closed = keine Freigabe eingerichtet; open = andere Geräte können zusehen; failed = es gibt eine Freigabe, aber sie ließ sich nicht öffnen."
+                },
+                "address": { "type": ["string", "null"], "description": "Darunter erreichen andere Geräte die Oberfläche, wenn state open ist." },
+                "cause": { "type": ["string", "null"], "description": "Ursache auf Deutsch, wenn state failed ist." }
+              },
+              "required": ["state", "address", "cause"],
+              "additionalProperties": false
+            }
           },
-          "required": ["role", "lan_enabled"],
+          "required": ["role", "network"],
           "additionalProperties": false
         }
       },
       "additionalProperties": false
     },
+    "axis_setup": {
+      "type": "object",
+      "properties": {
+        "travel_min_mm": { "type": "number", "description": "In Maschinenkoordinaten." },
+        "travel_max_mm": { "type": "number", "description": "In Maschinenkoordinaten." },
+        "max_velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Höchste Geschwindigkeit der Achse in mm/min." },
+        "homing": {
+          "type": "object",
+          "description": "Wie diese Achse ihre Referenz sucht.",
+          "properties": {
+            "sequence": { "type": "integer", "minimum": 0, "description": "Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen. Lücken gibt es nicht." },
+            "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht die Achse ihren Schalter. Ist er schon ausgelöst (io.limits.*.home), fährt sie zuerst in die andere, bis er frei wird." }
+          },
+          "required": ["sequence", "direction"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["travel_min_mm", "travel_max_mm", "max_velocity_mm_min", "homing"],
+      "additionalProperties": false
+    },
+    "pending": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "Kennung für tool_change.confirm. Jede Anforderung hat ihre eigene, auch beim selben Werkzeug."
+        },
+        "kind": { "const": "tool_change", "description": "Worauf gewartet wird. Bisher gibt es nur den Werkzeugwechsel." },
+        "tool": { "$ref": "tool.schema.json#/$defs/requested_tool" },
+        "since": { "type": "string", "format": "date-time", "description": "ISO 8601, UTC." },
+        "spindle_at_rest": {
+          "type": ["boolean", "null"],
+          "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Nur Anzeige, kein Sicherheitskanal. LinuxCNC schaltet sie aus und wartet nicht auf ihren Stillstand."
+        }
+      },
+      "required": ["event_id", "kind", "tool", "since", "spindle_at_rest"],
+      "additionalProperties": false
+    },
+    "control_failure": {
+      "type": "object",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Ein deutscher Satz für den Bediener, etwa „milltask hat sich beendet.“"
+        },
+        "during": {
+          "enum": ["start", "operation"],
+          "description": "start = die Steuerung war noch nie bereit, über die Maschine sagt der Ausfall nichts; operation = sie lief, die Freigabekette schaltet Achsen und Spindel ab."
+        },
+        "output": {
+          "type": "array",
+          "items": { "type": "string" },
+          "maxItems": 20,
+          "description": "Die letzten Zeilen, die LinuxCNC ausgegeben hat, älteste zuerst."
+        }
+      },
+      "required": ["cause", "during", "output"],
+      "additionalProperties": false
+    },
+    "profile_activation": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "profile-management.schema.json#/$defs/profile_name" },
+        "state": {
+          "enum": ["starting", "ready", "rolled_back", "failed"],
+          "description": "starting = wird gestartet; ready = Profil ist aktiv; rolled_back = gescheitert, das vorherige Profil läuft wieder; failed = gescheitert, keine Steuerung aktiv."
+        },
+        "message": {
+          "type": ["string", "null"],
+          "description": "Ursache auf Deutsch, wenn die Aktivierung nicht wie gewünscht endete, sonst null."
+        }
+      },
+      "required": ["name", "state", "message"],
+      "additionalProperties": false
+    },
     "axis_limit_states": {
       "type": "object",
       "properties": {
-        "min": { "type": "boolean" },
-        "max": { "type": "boolean" },
-        "home": { "type": "boolean" }
+        "min": { "type": "boolean", "description": "Endschalter am unteren Ende." },
+        "max": { "type": "boolean", "description": "Endschalter am oberen Ende." },
+        "home": { "type": "boolean", "description": "Referenzschalter." }
       },
       "required": ["min", "max", "home"],
       "additionalProperties": false
@@ -205,11 +410,11 @@
     "probe_parameters": {
       "type": "object",
       "properties": {
-        "tip_diameter_mm": { "type": "number", "exclusiveMinimum": 0 },
-        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0 },
-        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0 },
-        "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0 },
-        "retract_distance_mm": { "type": "number", "exclusiveMinimum": 0 }
+        "tip_diameter_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
+        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
+        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
+        "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
+        "retract_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." }
       },
       "required": ["tip_diameter_mm", "fast_feed_mm_min", "fine_feed_mm_min", "max_search_distance_mm", "retract_distance_mm"],
       "additionalProperties": false

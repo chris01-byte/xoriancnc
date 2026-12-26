@@ -1,5 +1,10 @@
 # Offene Punkte für die Hardware-Phase
 
+> **Diese Liste ist vom Juli 2026 und unvollständig.** Sie nennt keinen der 65
+> Mängel aus dem [Prüfbericht](../../audit/2026-12-23/pruefbericht.md) vom
+> 23. Dezember 2026. Was zu tun ist und in welcher Reihenfolge, steht im
+> [Lösungskonzept](../loesungskonzept/loesungskonzept.md), Abschnitt 7.
+
 Diese Liste inventarisiert absichtlich offene TODO- und SAFETY-Stellen. Sie
 ist kein Ersatz für die vollständige
 [Hardware-Inbetriebnahme](hardware-inbetriebnahme.md).
@@ -15,12 +20,14 @@ ist kein Ersatz für die vollständige
 
 ## Sicherheitsmarkierungen im Code
 
-- Totmann-Jog, Stop/Disable, Werkzeugwechsel-Quittierung, Probelauf-
-  Spindelsperre und Antast-Abbruch sind im Service mit `# SAFETY:` markiert.
-  Ihre Simulator-Tests ersetzen keine Prüfung an der Hardware.
-- Die neue LAN-Rollensperre schützt den Kommandohandler. TLS, Firewall,
-  Netzsegmentierung und die sichere Aufbewahrung von
-  `/etc/xoriancnc/lan-access.toml` bleiben Betreiberaufgaben.
+- Einschalten, Totmann, Stopp-Leiter, Referenz und Werkzeugbestätigung sind im
+  Maschinenprozess mit `# SAFETY:` markiert. Ihre Simulator-Tests ersetzen keine
+  Prüfung an der Hardware.
+- Wer bedienen darf, prüft der Service vor jeder Anfrage (ADR-0028), belegt durch die
+  Angriffe aus dem Prüfbericht. Offen bis LP-15: Wer das Konto `xorian` übernimmt,
+  bekommt über den Echtzeitteil von LinuxCNC den ganzen Rechner.
+- Beim Betreiber bleiben ein starkes Kennwort für das Zusehen, Aktualisierungen des
+  Betriebssystems und ein Rechner, auf dem niemand nebenbei im Internet surft.
 - Die Profilaktivierung und der Update-Pfad dürfen weiterhin nur bei
   sicherem Leerlauf erfolgen; reale Realtime-Eigenschaften müssen auf Ubuntu
   und der Ziel-Mesa geprüft werden.

@@ -1,33 +1,49 @@
-# Tastenkürzel
+# Tasten
 
-Die Kürzel sind nur in der Ansicht **Einrichten** aktiv. Sie verwenden
-dieselben Kommando-Pfade wie die sichtbaren Jog-Bedienelemente und sind keine
-Alternative zur Service-seitigen Zulässigkeitsprüfung.
+| Taste | Wirkung |
+|---|---|
+| Esc | **Stopp.** Immer, auch in einem Textfeld. Schließt zugleich eine offene Rückfrage, außer den Werkzeugwechsel |
+| F1 bis F6 | Einrichten, Ausführen, Werkzeuge, Programm, Diagnose, Konfiguration. Hinter einem Dialog wirken sie nicht |
 
-| Taste | Achse und Richtung ohne Umschalt | Mit Umschalt |
-|---|---|---|
-| Pfeil links | X minus, halten für kontinuierliches Joggen | ein inkrementeller Schritt X minus |
-| Pfeil rechts | X plus, halten für kontinuierliches Joggen | ein inkrementeller Schritt X plus |
-| Pfeil hoch | Y plus, halten für kontinuierliches Joggen | ein inkrementeller Schritt Y plus |
-| Pfeil runter | Y minus, halten für kontinuierliches Joggen | ein inkrementeller Schritt Y minus |
-| Bild auf | Z plus, halten für kontinuierliches Joggen | ein inkrementeller Schritt Z plus |
-| Bild ab | Z minus, halten für kontinuierliches Joggen | ein inkrementeller Schritt Z minus |
+Bestätigen, Starten und Fortsetzen gehen bewusst nicht mit einer Taste (ADR-0035). Fahren geht nur, wenn man es
+[einschaltet](#fahren-mit-tasten).
 
-Die ohne Umschalt gehaltene Taste startet `jog.start`; ihr Loslassen sendet
-sofort `jog.stop`. Mit Umschalt wird genau ein `jog.increment` mit der in der
-Ansicht gewählten Schrittweite (0,01 / 0,1 / 1 mm) ausgelöst. Wiederholte
-Tastaturereignisse erzeugen keinen weiteren Schritt.
+Von den Kürzeln des Browsers gehen nur die zum Schreiben, zum Vergrößern und zum Neuladen, dazu F11 für den ganzen
+Bildschirm. SAFETY: Alle anderen sind abgeschaltet, etwa F7, Strg+F und Strg+P. Was der Browser damit über die
+Seite legt, schluckt die nächsten Drücke auf „Stopp". Nur Strg+T, Strg+N und Strg+W kann ihm in einem
+gewöhnlichen Fenster keine Seite nehmen, im Vollbild schon.
 
-Kürzel werden in Eingabefeldern, Auswahllisten, Textbereichen und während
-eines offenen Bestätigungsdialogs ignoriert. Ein Fensterwechsel oder ein
-versteckter Browser-Tab beendet zusätzlich jeden von der UI gehaltenen
-kontinuierlichen Jog sofort.
+SAFETY: Kurz nach „Stopp" und nachdem ein Dialog verschwunden ist, bewirken Eingabe-, Leer-, Pfeil- und
+Bildtasten nichts, außer beim Schreiben, und auch das Loslassen der Leertaste löst nichts aus. Eine gehaltene
+Eingabetaste wirkt nur einmal.
 
-## Werkzeugwechsel
+In einem langen Dialog rollen Pfeil- und Bildtasten den Text. Auf einem Regler, den jemand mit der
+Tabulatortaste erreicht hat, ändern die Pfeiltasten den Wert um 1 %. Pos1, Ende und die Bildtasten tun dort
+nichts.
 
-Ist der modale Dialog **Werkzeugwechsel** geöffnet, quittiert die Eingabetaste
-**Enter** den sichtbaren Button „Werkzeug eingesetzt — fortsetzen". Das
-Kürzel sendet wie der Button `event.ack` für genau die angezeigte Ereignis-ID;
-der Service entscheidet weiterhin über die Zulässigkeit. Für
-„Programm stoppen" gibt es bewusst kein Tastenkürzel, damit der sichere
-Abbruch nicht versehentlich ausgelöst wird.
+## Fahren mit Tasten
+
+SAFETY: Das ist zuerst ausgeschaltet. **„Mit Tasten fahren"** in der Ansicht „Einrichten" schaltet es ein.
+
+| Taste | Bewegung |
+|---|---|
+| Pfeil links, Pfeil rechts | X minus, X plus |
+| Pfeil runter, Pfeil hoch | Y minus, Y plus |
+| Bild ab, Bild auf | Z minus, Z plus |
+
+Eine Taste tut dasselbe wie die Taste des Kreuzes auf dem Bildschirm: Ist eine Schrittweite gewählt, fährt jeder
+Druck einen Schritt. Bei „Dauernd" fährt die Achse, bis jemand loslässt. Eine gehaltene Taste wiederholt keinen
+Schritt.
+
+Die Tasten gelten nur, solange „Mit Tasten fahren" den Fokus hat und zu sehen ist. Sobald jemand etwas anderes
+berührt oder rollt, ein Dialog erscheint, das Fenster wechselt oder eine Minute lang keine Taste kommt, sind sie
+wieder aus. Sonst führe eine Achse, während man mit denselben Tasten eine Liste oder einen Regler bedient. Wer dabei
+noch eine Taste hält, hält die Achse durch Loslassen an.
+
+Hat der Totmann die Achse angehalten, fährt sie erst nach einem neuen Druck.
+
+## Werkzeugwechsel und Fortsetzen
+
+„T… ist eingesetzt" und „Fortsetzen" gelten erst, wenn Finger oder Maus sie eine Sekunde halten. Danach laufen
+Spindel und Achsen an, das darf keine Taste auslösen. Eingabe- und Leertaste bewirken darauf nichts, auch
+gehalten nicht (ADR-0027, ADR-0035). Esc beendet das Halten.

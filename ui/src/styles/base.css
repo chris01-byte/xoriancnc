@@ -1,0 +1,181 @@
+/* Grundregeln für alles. Farben und Maße stehen in tokens.css. */
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+/* SAFETY: Nobody may zoom in with two fingers. „Stopp“ would be somewhere outside of the screen. */
+html {
+  touch-action: pan-x pan-y;
+  /* Herunterziehen lädt die Seite nicht neu. */
+  overscroll-behavior: none;
+}
+
+body {
+  overflow: hidden;
+  background: var(--color-gap);
+  color: var(--color-text);
+  font-family: var(--font);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-weight: 500;
+  line-height: 1.25;
+  /* Wer auf einer Taste verrutscht, will keinen Text markieren. */
+  user-select: none;
+}
+
+input,
+textarea,
+pre,
+.blocks,
+.log__entries,
+.message-list__items {
+  user-select: text;
+}
+
+button,
+input,
+select,
+textarea {
+  border-radius: 0;
+  color: inherit;
+  font: inherit;
+}
+
+h1,
+h2,
+h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+
+ol,
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+small {
+  font-size: var(--text-small);
+  font-weight: 500;
+}
+
+table {
+  border-collapse: collapse;
+  text-align: left;
+}
+
+dd {
+  margin: 0;
+}
+
+abbr {
+  text-decoration: none;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: -3px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.shape {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  fill: currentcolor;
+}
+
+/* Jede Taste. Sie wird nie kleiner als ein Finger. */
+.touch-button {
+  position: relative;
+  min-height: var(--touch);
+  padding: 4px 12px;
+  border: 1px solid var(--color-key-edge);
+  background: var(--color-key);
+  color: var(--color-key-text);
+  cursor: pointer;
+  font-size: var(--text-key);
+  font-weight: 600;
+  line-height: 1.05;
+  touch-action: manipulation;
+}
+
+.touch-button:active:not(:disabled) {
+  background: var(--color-line);
+}
+
+.touch-button:disabled {
+  background: var(--color-key-off);
+  color: var(--color-key-off-text);
+  cursor: default;
+}
+
+.touch-button small {
+  display: block;
+  opacity: 0.85;
+}
+
+/* Was gewählt ist: hell, mit einem Balken in der Akzentfarbe. */
+.touch-button[aria-pressed='true'],
+.touch-button[aria-current='page'] {
+  background: var(--color-key-chosen);
+  color: var(--color-key-chosen-text);
+}
+
+.touch-button[aria-pressed='true']::before,
+.touch-button[aria-current='page']::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 5px;
+  background: var(--color-accent);
+  content: '';
+}
+
+.touch-button--primary:not(:disabled) {
+  border-color: var(--color-title);
+  background: var(--color-title);
+  color: var(--color-title-text);
+}
+
+.touch-button--danger:not(:disabled) {
+  border: 4px solid var(--color-danger-edge);
+  background: var(--color-danger);
+  color: var(--color-state-text);
+}
+
+/* Gedrückt wird sie dunkler, aber nie grau: Das hieße „gesperrt“. */
+.touch-button--danger:active:not(:disabled) {
+  background-color: var(--color-danger-edge);
+}
+
+input,
+select,
+textarea {
+  min-width: 0;
+  border: 1px solid var(--color-line);
+  background: var(--color-field);
+  color: var(--color-text);
+}
+
+input:not([type='checkbox'], [type='range']),
+select {
+  min-height: var(--touch);
+  padding: 4px 10px;
+}
+
+summary {
+  align-content: center;
+  min-height: var(--touch);
+  cursor: pointer;
+}
+
+input[type='checkbox'] {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  accent-color: var(--color-accent);
+}

@@ -1,0 +1,7 @@
+[  6.46] vor dem Antasten Zustand on Modus mdi busy False Programm none dry_run False interp 1 X120.000 Y20.000 Z-20.000
+[  6.47] probe.edge {'axis': 'x', 'direction': 'plus', 'wcs': 'g54'} -> accepted  (4 ms)
+[ 14.60] Ergebnis: limit {} | Antastzyklus wurde wegen aktivem Signal oder Endschalter beendet.
+[ 14.61] längste Blockade des Service: 8.0 s; Dauer 8.1 s
+[ 14.61] probed_position LinuxCNC: [0.0, 0.0, 0.0]
+[ 15.00] danach Zustand on Modus mdi busy False Programm none dry_run False interp 1 X79.845 Y20.000 Z-20.000
+[ 15.00]    LinuxCNC G38.2 move finished without making contact.

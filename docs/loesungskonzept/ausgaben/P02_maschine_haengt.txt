@@ -1,0 +1,6 @@
+[  3.79] bereit, referenziert
+[  4.02] start  -> ok (0.2 ms)
+[  6.19] läuft: programm Spindelausgang True X 38.3
+[  6.60] Maschinenprozess eingefroren (SIGSTOP): Freigabe fällt nach 0.30 s, Achse hat dann noch 0.2 mm/s, Weg 4.8 mm | Achsen frei False | Spindelbefehl False -> Spindelausgang False
+[  7.60] wieder frei: aus {'zustand': 'gestoert', 'name': 'lang.ngc'} ['motion stopped by enable input', 'Programm lang.ngc: gestoert, Zeile 0']
+[  8.21] beendet nach 0.6 s, Exit 0

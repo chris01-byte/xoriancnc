@@ -134,8 +134,3 @@ word_order = "big" # TODO: gegen Handbuch prüfen
 
 [spindle.modbus.fault_texts]
 "0" = "Kein Umrichterfehler" # TODO: gegen Handbuch prüfen
-
-[custom_hal]
-# Zusätzliche geprüfte, maschinenspezifische HAL-Zeilen kommen ausschließlich
-# hierher und werden nach der generierten Verdrahtung angehängt.
-lines = []

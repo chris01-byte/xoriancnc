@@ -1,0 +1,10 @@
+[  0.00] bereit (referenziert)
+[  2.65] Kante X+ am Simulator ab X=20 (Auslösepunkt laut Profil 50, Suchweg 50): [('no_contact', {})] Achse danach X=20.0 ['Two g codes used from same modal group']
+[  4.93] Kante X+ am Simulator ab X=47 (Auslösepunkt laut Profil 50, Suchweg 50): [('measured', {'x': 50.0})] Achse danach X=47.0 ['Two g codes used from same modal group', 'Two g codes used from same modal group']
+[  7.69] Werkzeug 1: wahre Länge 30.0 mm, Kontakt bei Z=-70.0 -> gemessen {'length_mm': 170.0}
+[  8.11]    Ereignis tool_table_changed info Die Werkzeugtabelle wurde aktualisiert.
+[  9.58] Werkzeug 2: wahre Länge 45.0 mm, Kontakt bei Z=-55.0 -> gemessen {'length_mm': 155.0}
+[ 10.01]    Ereignis tool_table_changed info Die Werkzeugtabelle wurde aktualisiert.
+[ 10.02] Werkzeugtabelle: {1: 170.0, 2: 155.0} | Unterschied laut Tabelle: -15.0 mm, in Wirklichkeit +15.0 mm
+[ 11.36] T1: G43-Versatz 170.0; Spindel für Programmhöhe Z=h steht bei h+170.0, Werkzeugspitze also bei h+140.0 (muss für beide Werkzeuge gleich sein)
+[ 12.71] T2: G43-Versatz 1.0; Spindel für Programmhöhe Z=h steht bei h+1.0, Werkzeugspitze also bei h-44.0 (muss für beide Werkzeuge gleich sein)

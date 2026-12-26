@@ -1,0 +1,3 @@
+Programmansicht mit 807 KiB: 24.0 s bis zur Anzeige, DOM-Elemente 260122
+FEHLER page.evaluate: Target page, context or browser has been closed
+Exitcode 124 (124 = nach 75 s abgebrochen, Browser reagierte nicht mehr)

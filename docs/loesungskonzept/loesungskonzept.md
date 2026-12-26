@@ -1,0 +1,2067 @@
+# Lösungskonzept XorianCNC
+
+| | |
+|---|---|
+| Grundlage | Prüfbericht vom 23.12.2026 mit 65 Befunden (`audit/2026-12-23/pruefbericht.md`), Commit `0ffe556` |
+| Stand | Geschrieben am 23.12.2026 als Plan, seitdem fortgeschrieben. LP-0 bis LP-8 sind umgesetzt, siehe [Stand der Umsetzung](#71-reihenfolge) |
+| Was gilt | Für fertige Pakete die [Entscheidungen](../wiki/referenz/entscheidungen.md) (ADR), der Vertrag und die Anleitungen, auch wo sie von diesem Text abweichen. Für offene Pakete dieser Text |
+| Erprobt | 15 Prototypen am echten LinuxCNC 2.9.4 im Simulator, die Mesa-Karte als Attrappe. **Nichts wurde an Hardware geprüft.** |
+| Prototypen | liegen in `docs/loesungskonzept/prototypen/`. Sie sind keine Vorlage zum Einbauen, sondern der Nachweis, dass der Entwurf trägt |
+
+## Inhalt
+
+1. [Kurzfassung](#1-kurzfassung)
+2. [Entscheidungen des Betreibers](#2-entscheidungen-des-betreibers)
+3. [Ursachen und Grundsätze](#3-ursachen-und-grundsätze)
+4. [Zielbild](#4-zielbild)
+5. [Lösungen im Einzelnen](#5-lösungen-im-einzelnen)
+6. [Änderungen an Schnittstelle, Profil und Daten](#6-änderungen-an-schnittstelle-profil-und-daten)
+7. [Umsetzungsplan](#7-umsetzungsplan)
+8. [Tests und Freigabe](#8-tests-und-freigabe)
+9. [Risiken und offene Punkte](#9-risiken-und-offene-punkte)
+10. [Rückverfolgung aller Befunde](#10-rückverfolgung-aller-befunde)
+11. [Anhang](#11-anhang)
+
+---
+
+## 1. Kurzfassung
+
+Die 65 Befunde haben sieben gemeinsame Ursachen. Das Konzept beseitigt die
+Ursachen, statt 65 Einzelstellen zu flicken. Vier Ideen tragen es:
+
+1. **Ein eigener kleiner Prozess fährt die Maschine.** Er spricht als Einziger
+   mit LinuxCNC und tut sonst nichts. Vorschau, Browser und Netzwerk können ihn
+   nicht mehr aufhalten.
+2. **Eine Freigabekette im Echtzeitteil.** Der Maschinenprozess sendet
+   fortlaufend ein Lebenszeichen. Bleibt es aus, bremst der Echtzeitteil und
+   schaltet Achsen und Spindel nach rund 0,3 s selbst ab, auch wenn LinuxCNC
+   abgestürzt ist.
+3. **Bewiesener Zustand.** „Bereit“ meldet die Software nur, wenn LinuxCNC es
+   belegt. „Angenommen“ heißt, dass das Kommando wirklich wirkt.
+4. **Gefährliches wird durch Bauart unmöglich.** Im Probelauf hält der
+   Echtzeitteil die Z-Achse fest, das Programm kann sie gar nicht bewegen. Ein
+   abgerissener Draht gilt immer als Störung. Das Kioskfenster kann keine fremde
+   Webseite öffnen.
+
+### Vor dem Umbau und mit dem neuen Entwurf
+
+| Situation | Vorher (Prüfbericht) | Prototyp |
+|---|---|---|
+| Start | bricht nach 15 s ab | bereit nach 0,9 s, zehn von zehn |
+| Neustart nach hartem Absturz | zeigt eine tote Instanz als „Maschine ein“ | frische Instanz im Not-Aus nach 1,1 s, vier von vier |
+| LinuxCNC-Hauptprozess stirbt in der Fahrt | Achse fährt unbemerkt weiter | steht nach 0,3 s (5 mm bei 1500 mm/min), Ursache wird genannt |
+| Service ist ausgelastet, während jemand joggt | 13 s und 328 mm Nachlauf | 0,46 s und 10 mm |
+| Zweites Referenzkommando | andere Achse läuft weg | wird abgelehnt |
+| Anzeige während der Bewegung | „pausiert“ oder „bereit“ | in 17 Situationen richtig, höchstens 33 ms verzögert |
+| Zweites Programm nach dem ersten | gesperrt bis zum Neustart | läuft |
+| Werkzeugwechsel | wird nie erkannt | wartet, prüft die Nummer, lässt sich abbrechen |
+| Abbruch beim Antasten | wirkt nach 7 s | wirkt nach 0,03 s |
+| Antasten und Werkzeuglänge | falsche Richtung, falsches Vorzeichen | zehn Messungen auf 0,001 mm genau |
+| Probelauf | fährt auf volle Tiefe | Z bewegt sich in neun Fällen um 0,000 mm |
+| Vorschau eines Endlosprogramms | blockiert den Service bis zu 9,8 s | höchstens 3 ms |
+| Fortschritt und Restzeit in Schleifen | springt vor und zurück | höchstens 18 % daneben |
+| Mesa-Konfiguration | lädt nicht | lädt für 7i95 und 7i76E gegen eine Attrappe mit den echten Pins |
+
+### Was sich an der Maschine ändert
+
+- Oben auf dem Schirm steht immer groß, was die Maschine tut, und rechts daneben
+  der Stopp-Knopf, in jeder Ansicht ([Bild](bilder/bildschirm-entwurf.jpg)).
+- Vor jedem Start zeigt die Software, welcher Nullpunkt und welche Werkzeuge
+  gelten und ob die Bahn in den Verfahrweg passt.
+- Nach jedem Ausschalten muss neu referenziert werden, weil die Steuerung die
+  Lage stromloser Achsen nicht kennt.
+- Beim Probelauf fahren nur X und Y. Z bleibt oben, die Spindel bleibt aus.
+- Vom Tablet im LAN lässt sich nur noch zusehen, nicht mehr fahren.
+
+### Reihenfolge
+
+Fünfzehn Arbeitspakete in vier Etappen. Nach jeder Etappe wird eine
+Freigabestufe aus dem Prüfkonzept neu bewertet:
+
+| Etappe | Ergebnis | Pakete |
+|---|---|---|
+| 1 Fundament | F1: am Simulator sicher bedienbar | LP-1 bis LP-6 |
+| 2 Maschine anschließen | F2: Elektrik ohne Motorleistung | LP-7 bis LP-9 |
+| 3 Achsen fahren | F3: Achsen ohne Werkzeug | LP-10 bis LP-13 |
+| 4 Betrieb | F4: Zerspanen, wenn der Betreiber F1 bis F3 abgenommen hat | LP-14, LP-15 |
+
+Vorab und unabhängig davon: LP-0 sperrt Probelauf, Antasten und Längenmessung
+sofort.
+
+---
+
+## 2. Entscheidungen des Betreibers
+
+Das Konzept rechnet mit der Spalte „Empfehlung“. Weicht eine Entscheidung davon
+ab, ändert sich nur, was in der letzten Spalte steht.
+
+| Nr. | Frage | Empfehlung | Warum | Wenn anders | Entschieden |
+|---|---|---|---|---|---|
+| E1 | Welche Mesa-Karte? | **7i76E** statt 7i95 | Die 7i95 hat keinen Analogausgang für die Spindeldrehzahl und nur sechs Ausgänge, der geplante pneumatische Werkzeugwechsler braucht mehr (Abschnitt 5 K) | 7i95 geht auch, die Spindel dann über Takt/Richtung | offen |
+| E2 | Wie bekommt der S3a-Umrichter seine Solldrehzahl? | Analog 0 bis 10 V und Freigabeklemme | einfach, mit E1 ohne Zusatzplatine möglich; im Handbuch des S3a prüfen | LP-9 erzeugt stattdessen Takt/Richtung | offen |
+| E3 | Alle Schalter und Störungsmeldungen als Öffner? | ja | nur dann fällt ein abgerissener Draht auf | Not-Aus-Rückmeldung ist nur als Öffner möglich, bei den anderen warnt die Software | offen |
+| E4 | Eigener Referenzschalter je Achse, getrennt vom Endschalter? | ja | der Endschalter bleibt in der Referenzfahrt wirksam | gemeinsamer Schalter nur mit eigener Freigabe im Profil | offen |
+| E5 | Störungsausgang der CL57Y-Antriebe anschließen? | ja, je Achse ein Eingang | eine Achse mit Fehler hält alle an | Schrittverlust bliebe unbemerkt | offen |
+| E6 | Woher kommt „Drehzahl erreicht“? | Klemme am S3a | der Vorschub wartet auf die Spindel | feste Hochlaufzeit im Profil | offen |
+| E7 | Z gegen Absinken sichern, bevor sie zum ersten Mal fährt? | ja, Gewichtsausgleich vor F3 | 20 kg ohne Bremse. Software kann das Absinken nur melden, nicht verhindern | Z vor jedem Ausschalten auf eine Stütze fahren, als Pflichtschritt | offen |
+| E8 | Nach jedem Ausschalten neu referenzieren? | ja | Takt/Richtung hat keine Rückmeldung, stromlose Achsen lassen sich verschieben | nur für Achsen, die nachweislich stehen bleiben | **ja,** 23.12.2026 |
+| E9 | Probelauf mit festgehaltener Z-Achse statt mit Anhebung? | ja | 10 mm Anhebung reichen für ein 20 mm tiefes Programm nicht (Abschnitt 5 J) | Funktion ganz streichen | offen |
+| E10 | Aus dem LAN nur beobachten? | ja | kein Fremder kann fahren | Bedienen nur mit eigenem Geheimnis und Bestätigung am Kiosk | **ja,** 26.12.2026 |
+| E11 | Zielplattform Ubuntu 26.04? | ja | bringt LinuxCNC 2.9.4, einen Echtzeitkernel und einen Wayland-Kiosk aus dem normalen Archiv | LP-15 neu prüfen | offen, bisher so gebaut |
+| E12 | GitHub Pro? | **nicht mehr nötig** | Das Repository ist seit dem 25.12.2026 öffentlich, damit ist der Schutz von `main` kostenlos. Einschalten muss ihn der Betreiber: *Settings → Rules → Rulesets* | Regel von Hand: nie zusammenführen, solange ein Test rot ist | erledigt, nur noch einzuschalten |
+| E13 | Dürfen KI-Agenten vorbereiten, aber nie starten? | ja | nimmt Arbeit ab, ohne dass jemand anders als der Bediener die Maschine bewegt | Programme weiter von Hand hochladen | offen |
+
+E1 bis E6 braucht erst LP-9, E7 vor Etappe 3, E9 vor LP-12, E13 vor LP-16.
+
+**Am 25.12.2026 außerdem entschieden:**
+
+- Der Umfang bleibt wie geplant, auch wo er über „LinuxCNC mit neuer Oberfläche" hinausgeht.
+- Der Bildschirm richtet sich nach SINUMERIK und HEIDENHAIN, in eigener moderner Form (ADR-0036).
+- Das Repository ist öffentlich, die CI darf ohne Rücksicht auf Kosten rechnen.
+
+---
+
+## 3. Ursachen und Grundsätze
+
+### 3.1 Sieben Ursachen
+
+| Ursache | Befunde | Lösung in Abschnitt 5 |
+|---|---|---|
+| **Alles hängt an einem Prozess.** Eine Vorschau oder ein hängender Client hält auch Totmann und Stopp auf | B-03, B-09, B-10, B-11, B-33, B-38, B-55 | A, B, F |
+| **Annahmen statt Beweise.** Der Service glaubt, was er gesendet hat, und deutet LinuxCNC-Zustände falsch | B-07, B-14, B-15, B-18, B-25, B-27, B-28, B-57, B-62, B-63 | D, E, G, H, J |
+| **Schutz nur für den Gutfall.** Fehlt ein Signal oder scheitert ein Schritt, bleibt der Schutz aus | B-08, B-12, B-13, B-16, B-17, B-20, B-21, B-22, B-42, B-43, B-46, B-47 | C, D, F, G, J, K, L, O |
+| **Nie am echten System gemessen.** Der Code passt zu seinen eigenen Tests, nicht zu LinuxCNC | B-01, B-02, B-04, B-05, B-06, B-23, B-24, B-26, B-32, B-45, B-48, B-49, B-54, B-58, B-59, B-60 | A, I, J, K, N, O, P |
+| **Daten ohne festen Platz.** Nullpunkte, Profile und Meldungen gehen verloren oder überschreiben sich | B-29, B-30, B-31, B-36, B-39, B-40, B-41, B-50, B-56 | A, E, H, I, L |
+| **Vertrauen ohne Prüfung.** Netzwerk, Dateien, Profile und Messwerte gelten ungeprüft | B-19, B-34, B-35, B-37, B-52, B-64 | F, K, M |
+| **Bedienung vom Schreibtisch aus gedacht.** Schrift, Größe und Abläufe passen nicht zur Werkstatt | B-44, B-51, B-53, B-61, B-65 | L, N, P |
+
+### 3.2 Sieben Grundsätze
+
+Sie ergänzen Abschnitt 2 von `AGENTS.md` und gelten für jedes Arbeitspaket.
+
+1. **Beweisen statt annehmen.** Ein Zustand gilt erst, wenn LinuxCNC ihn belegt.
+   Eine Antwort „angenommen“ heißt, dass die Wirkung eingetreten ist oder
+   nachverfolgt wird.
+2. **Der Maschinenprozess wartet nie auf eine Bewegung.** Er sendet, liest den
+   Status und entscheidet im nächsten Takt neu. `wait_complete()` ist verboten.
+3. **Stopp braucht keine Erlaubnis.** Er ist in jedem Zustand möglich, wird
+   überprüft und von allein stärker, wenn er nicht wirkt.
+4. **Fehlt das Lebenszeichen, steht die Maschine.** Ein Ausfall darf nie so
+   aussehen wie Normalbetrieb.
+5. **Kein Signal heißt Störung.** Sicherheitsrelevante Eingänge sind Öffner.
+6. **Bauart vor Sorgfalt.** Was gefährlich ist, wird so gebaut, dass es nicht
+   geht, statt es zu verbieten.
+7. **Kein „fertig“ ohne echtes LinuxCNC.** Stellvertreter prüfen Rechenwege,
+   nie das Verhalten der Maschine.
+
+---
+
+## 4. Zielbild
+
+### 4.1 Wer macht was
+
+```text
+ Kioskfenster · Tablet
+        │  WebSocket und HTTP, Port 8400
+        ▼
+ ┌────────────────────────┐  startet je Anfrage  ┌──────────────────────┐
+ │ Service (xoriand)      │─────────────────────▶│ Vorschauprozess      │
+ │ Schnittstelle, Rollen, │                      │ höchstens 15 s,      │
+ │ Dateien, Meldungen     │                      │ 600 MiB              │
+ └───────────┬────────────┘                      └──────────────────────┘
+             │  Unix-Socket, eine JSON-Zeile je Nachricht
+             ▼
+ ┌────────────────────────┐  Kommandos  ┌──────────────────┐
+ │ Maschinenprozess       │────────────▶│ LinuxCNC         │
+ │ Zustand, Prüfung,      │◀────────────│ (milltask, io)   │
+ │ Totmann, Abläufe       │   Status    └────────┬─────────┘
+ └───────────┬────────────┘                      ▼
+             │  Lebenszeichen, HAL-Pins  ┌──────────────────┐
+             └──────────────────────────▶│ Echtzeitteil     │──▶ Mesa-Karte
+                                         │ Freigabekette    │
+                                         └──────────────────┘
+```
+
+| Teil | Aufgabe | Was geschieht, wenn er ausfällt (gemessen, wo nichts anderes steht) |
+|---|---|---|
+| Kioskfenster, Tablet | anzeigen, Eingaben weiterreichen | Jog endet sofort oder nach 0,5 s, Programm läuft weiter |
+| Service | Netzwerk, Dateien, Profile, Rollen | Maschinenprozess hält an, schaltet aus und beendet LinuxCNC geordnet: Stillstand nach 0,12 s |
+| Vorschauprozess | Bahn berechnen | nichts, die nächste Vorschau startet einen neuen |
+| Maschinenprozess | als Einziger mit LinuxCNC sprechen | Lebenszeichen fehlt, der Echtzeitteil schaltet ab: 0,3 s. Bei Absturz räumt LinuxCNC sich selbst weg |
+| `milltask` | Hauptprozess von LinuxCNC | Maschinenprozess stellt das Lebenszeichen ein: 0,3 s, Oberfläche nennt die Ursache |
+| Echtzeitteil | Bahn und Ausgänge | der Watchdog auf der Mesa-Karte trennt nach 5 ms alle Ausgänge (laut Handbuch, nicht geprüft) |
+
+Die drei Schichten aus ADR-0001 bleiben. Neu ist, dass die Service-Schicht aus
+drei Prozessen besteht.
+
+### 4.2 Freigabekette im Echtzeitteil
+
+```text
+ Lebenszeichen alle 20 ms ─┬─ fehlt seit 0,15 s ─▶ geregelt bremsen (feed-inhibit)
+                           │
+                           └─ fehlt seit 0,3 s ──┐
+ Karte: Watchdog oder Paketverluste ─────────────┼─ eines genügt ─▶ motion.enable aus
+ Antriebe: Störung ──────────────────────────────┘                        │
+                                                                          ▼
+ Spindel läuft nur, wenn: Achsen freigegeben UND Spindelbefehl UND kein Probelauf
+```
+
+Die Kette besteht aus fertigen LinuxCNC-Bausteinen (`oneshot`, `watchdog`, `and2`,
+`lut5`, `logic`) und läuft im Takt der Achsregelung. Der Generator erzeugt sie
+immer, sie ist nicht abschaltbar.
+
+Zwei Lehren aus den Prototypen:
+
+- Stirbt `milltask`, bleibt der Spindelbefehl im HAL stehen. `motion.enable`
+  allein hält also nur die Achsen an. Deshalb läuft jeder gefährliche Ausgang
+  zusätzlich durch die Kette.
+- Beim Abschalten endet die Schrittausgabe laut Handbuch ohne Bremsrampe. Eine
+  schnelle Achse könnte dabei Schritte verlieren. Deshalb bremst die Vorstufe
+  zuerst geregelt. Bei 1500 mm/min stand die Achse dann schon fast, wenn die
+  Freigabe fiel (0,2 statt 25 mm/s).
+
+Die Kette **ersetzt nicht** den Not-Aus. Der trennt die Motorleistung in Hardware
+und wird von der Software nur angezeigt.
+
+### 4.3 Stopp-Leiter
+
+Wirkt eine Stufe nicht, folgt von allein die nächste. „Wirkt“ heißt: Die Achsen
+stehen nachweislich.
+
+| Stufe | Maßnahme | Beginnt bei | Nächste Stufe nach |
+|---|---|---|---|
+| 1 | Jog der Achse beenden | Loslassen, Totmann, Verbindungsende | 0,2 s |
+| 2 | LinuxCNC bricht alles ab (`abort`) | Stopp-Knopf | 0,4 s |
+| 3 | Maschine ausschalten | „Maschine aus“ | 0,4 s |
+| 4 | Lebenszeichen einstellen, Echtzeitteil bremst und schaltet ab | Stufe 3 ohne Wirkung, jeder Ausfall | nach 0,3 s wirksam |
+| – | Not-Aus an der Maschine | jederzeit durch den Menschen | |
+
+Erprobt mit absichtlich wirkungslosen Befehlen, bei 1500 mm/min:
+
+| Situation | Wirkungslos gemacht | Stillstand nach | Weg |
+|---|---|---|---|
+| Stopp-Knopf im Programm | nichts | 0,11 s | 1,5 mm |
+| | `abort` | 0,4 s | 11 mm |
+| | `abort` und Ausschalten | 1,1 s | 26 mm |
+| Jog losgelassen | nichts | 0,08 s | 0,8 mm |
+| | Jog-Stopp | 0,3 s | 7 mm |
+| | alle drei | 1,3 s | 33 mm |
+| „Maschine aus“ im Programm | Ausschalten | 0,7 s | 16 mm |
+
+### 4.4 Zustandsmodell
+
+Es gibt genau eine Antwort auf die Frage „Was tut die Maschine?“. Die erste
+zutreffende Zeile gilt:
+
+| `activity` | Anzeige | Beleg aus LinuxCNC |
+|---|---|---|
+| `failed` | Störung der Steuerung | Prozess beendet oder antwortet nicht |
+| `estop` | Not-Aus | `task_state` ist ESTOP |
+| `off` | Maschine aus | `task_state` ist nicht ON |
+| `tool_change` | Werkzeug wechseln | HAL-Pin `iocontrol.0.tool-change` |
+| `homing` | Referenzfahrt | `joint[n].homing` oder der Ablauf ist noch offen |
+| `jogging` | Joggen | Frist des Totmanns läuft |
+| `probing` | Antasten | Ablauf ist offen |
+| `program_paused` | Pause | LinuxCNC meldet Pause **und** alle Achsen stehen |
+| `program` | Programm läuft | gestartet, und das Ende ist noch nicht festgestellt |
+| `moving` | Achse fährt | Interpreter, `exec_state`, Warteschlange, `inpos` oder Geschwindigkeit sagen „noch nicht fertig“ |
+| `idle` | Bereit | nichts davon, seit drei Takten |
+
+Drei Regeln haben erst die Prototypen gezeigt:
+
+- „Pause“ darf erst erscheinen, wenn die Achsen stehen. Die erste Fassung meldete
+  sie bis zu 150 ms zu früh, während noch gebremst wurde.
+- Zwischen zwei Achsgruppen der Referenzfahrt steht kurz alles still. Fertig ist
+  sie erst, wenn alle Achsen referenziert sind.
+- „Bereit“ darf erst erscheinen, wenn feststeht, *wie* das Programm geendet hat.
+
+Ein Programm endet immer auf genau eine Art: `finished` (regulär), `aborted`
+(Bediener) oder `failed` (Störung, Not-Aus, Fehler im Programm).
+
+### 4.5 Was wann erlaubt ist
+
+| Kommando | Erlaubt bei |
+|---|---|
+| Stopp, Maschine aus, Jog beenden, Antasten abbrechen | immer |
+| Maschine ein | `estop`, `off` |
+| Joggen | `idle` und alle Achsen referenziert; Erneuern bei `jogging` |
+| Referenzfahrt, Programm laden | `idle` |
+| Schritt, MDI, Nullpunkt, Antasten, Werkzeugtabelle, Programmstart | `idle` und referenziert |
+| Einrichtschritt | `idle`, auch ohne Referenz, nur im Einrichtbetrieb |
+| Pause / Weiter | `program` / `program_paused` |
+| Werkzeugwechsel bestätigen | `tool_change`, und die Nummer stimmt |
+| Vorschub, Eilgang, Spindel in Prozent | sobald eingeschaltet |
+| Steuerung neu starten | `failed` |
+
+So war es geplant. Was heute gilt, steht in [`zustandsmaschine.md`](../service/zustandsmaschine.md), und ein Test vergleicht
+es mit dem Code. Es weicht in Einzelheiten ab: Ein Programm lässt sich zum Beispiel auch ausgeschaltet laden.
+
+---
+
+## 5. Lösungen im Einzelnen
+
+Jeder Abschnitt nennt die Befunde, die Lösung, den Nachweis und was offen bleibt.
+Die Nachweise P01 bis P15 stehen in `ausgaben/`, Übersicht in Abschnitt 11.1.
+
+### A. LinuxCNC starten und überwachen
+
+**Behebt** B-09, B-23, B-24, B-50, B-55 · **Paket** LP-2 · **Nachweis** P01, P02, P06
+
+**Lösung.** Das Startskript von LinuxCNC startet als Letztes ein
+„DISPLAY“-Programm und räumt alles auf, sobald es endet. Der Maschinenprozess
+wird genau dieses Programm. Damit entfallen Raten und Zusatzcode:
+
+- Er startet erst, wenn alles andere steht (B-24).
+- Er gehört immer zur richtigen Instanz. Einen liegengebliebenen Speicher räumt
+  das Startskript vorher selbst weg (B-09).
+- Endet er, endet LinuxCNC. Es bleibt nichts zurück.
+
+**Ablauf beim Start**
+
+1. Der Service legt einen Laufordner mit INI, HAL und Werkzeugtabelle an. Der Name
+   der INI ist bei jedem Start neu.
+2. Er öffnet einen Unix-Socket, den nur der Dienstbenutzer lesen darf, und startet
+   `linuxcnc -r <INI>`. Dessen Ausgabe geht ins Protokoll statt nach `DEVNULL`.
+3. Der Maschinenprozess wartet, bis der Status lesbar ist, `ini_filename` zur
+   eigenen INI passt und die vier LinuxCNC-Prozesse laufen. Dann verbindet er seine
+   HAL-Pins und meldet „bereit“.
+4. Kommt das nicht innerhalb von 20 s, zeigt die Oberfläche die letzten Zeilen der
+   LinuxCNC-Ausgabe.
+
+**Überwachung.** Jeder LinuxCNC-Prozess wird über einen `pidfd` beobachtet, sein
+Ende ist im nächsten Takt bekannt. Hängt `milltask`, ohne zu sterben, fällt das
+durch einen Ruf alle 0,2 s auf. Als Ruf dient `set_optional_stop` mit
+unverändertem Wert: Es wird in jedem Zustand in höchstens 35 ms quittiert und hat
+keine Nebenwirkung.
+
+**Lehre aus dem Prototyp:** Das naheliegende `debug` taugt nicht. Während `M6`
+wartet, reicht LinuxCNC es an den Werkzeugteil weiter und blockiert.
+
+**Nach einem Ausfall** zeigt die Oberfläche die Ursache („milltask beendet“) und
+den Knopf „Steuerung neu starten“. Von allein startet nichts wieder. Health
+liefert 503.
+
+**Protokoll.** Jedes Kommando mit Absender, Ergebnis und Dauer, jeder
+Zustandswechsel, jede Meldung und jede Ausnahme gehen ins Journal. Dazu kommt eine
+eigene Datei je Monat, die sich in der Oberfläche ansehen und ausgeben lässt.
+
+**Profilaktivierung** wird ein Vorgang im Hintergrund: „wird gestartet“,
+„bereit“ oder „gescheitert, altes Profil läuft wieder“ oder „gescheitert, keine
+Steuerung aktiv“. Der Service antwortet dabei durchgehend.
+
+### B. Maschinenprozess und Totmann
+
+**Behebt** B-03, B-11, B-12, B-38 · **Pakete** LP-3, LP-4 · **Nachweis** P02, P03, P11
+
+**Regeln für diesen Prozess**
+
+- Fester Takt von 20 ms: Kommandos annehmen, Status lesen, Zustand bilden, Fristen
+  prüfen, laufenden Ablauf einen Schritt weiterführen, Lebenszeichen geben.
+- Das Lebenszeichen kommt zuletzt, also nur, wenn der ganze Takt geklappt hat.
+- Mehrschrittige Vorgänge (Einschalten, Referenzfahrt, MDI, Antasten, Stopp) sind
+  Abläufe, die je Takt einen Schritt machen und eine Frist haben. Es läuft immer
+  nur einer. Ein Stopp ersetzt ihn sofort.
+- Keine Netzwerk-, Datei- oder Vorschauarbeit.
+
+**Totmann.** Beim Joggen erneuert die Oberfläche alle 0,15 s eine Frist von
+0,5 s. Läuft sie ab, bremst der Maschinenprozess. Es ist egal, ob Browser,
+Netzwerk oder Service hängt.
+
+| Fall bei 1500 mm/min | Stillstand nach | Nachlauf |
+|---|---|---|
+| losgelassen | 0,08 s | 0,8 mm |
+| Service blockiert | 0,46 s | 10 mm |
+| losgelassen, aber LinuxCNC nimmt den Stopp nicht an | 0,25 s | 6 mm |
+
+Auch unter Volllast (acht rechnende Prozesse auf vier Kernen, 25 s) löste der
+Watchdog nicht fälschlich aus. Der längste Takt dauerte je nach Lauf 61 bis 71 ms,
+erlaubt sind 150 bis zum Bremsen und 300 bis zum Abschalten.
+
+**Vorschau.** Sie läuft je Anfrage in einem eigenen Prozess mit Grenzen: 15 s,
+600 MiB, zwei Millionen Punkte, niedrige Priorität. Ein gewöhnliches Programm
+dauert mit Prozessstart 0,1 s, 52 000 Zeilen rund eine Sekunde. Endlosprogramme enden mit einer
+verständlichen Meldung. Das Ergebnis wird gespeichert und gilt, solange sich
+Programm, Nullpunkte, Werkzeuge und Startlage nicht ändern. Mit dem laufenden LinuxCNC
+teilt der Prozess nichts, sonst könnte sein Ende die Maschine anhalten (LP-4).
+
+### C. Freigabekette und Stopp
+
+**Behebt** B-12, B-13, Teile von B-09 und B-21 · **Pakete** LP-2, LP-3, LP-9 ·
+**Nachweis** P02, P13
+
+Kette und Leiter stehen in 4.2 und 4.3. Für die Umsetzung gilt:
+
+- **„Maschine aus“** sendet zuerst und ohne Bedingung „aus“. Aufgeräumt wird
+  danach. Wer Z vorher parken will, benutzt dafür einen eigenen Knopf (Abschnitt K).
+- Es gibt **eine** Stopp-Funktion für alle Wege. Ein Fehler in einer Stufe
+  führt zur nächsten, nie zum Abbruch des Stoppens. Sie ist erst fertig, wenn die
+  Achsen stehen, bei „Maschine aus“ erst, wenn die Maschine wirklich aus ist.
+- Beim **Einschalten** wird der Watchdog neu scharf geschaltet. Ohne laufendes
+  Lebenszeichen lässt sich die Maschine nicht einschalten.
+- Löst die Kette aus, bleibt sie aus, bis jemand bewusst neu einschaltet.
+
+| Ausfall in der Fahrt bei 1500 mm/min | Stillstand nach | Weg |
+|---|---|---|
+| `milltask` beendet | 0,30 s | 4,7 mm |
+| `milltask` eingefroren | 0,36 s | 6,2 mm |
+| Maschinenprozess eingefroren | 0,30 s | 4,8 mm |
+| Maschinenprozess beendet | 0,10 s | 1,1 mm |
+| Service beendet | 0,12 s | 2,2 mm |
+
+In allen Fällen gingen Achsfreigabe und Spindelausgang aus.
+
+### D. Zustand und Kommandos
+
+**Behebt** B-07, B-14, B-20, B-25, B-27, B-28 · **Paket** LP-3 · **Nachweis** P04, P10
+
+- Das Zustandsmodell aus 4.4 ersetzt `_program_state`, `_machine_busy` und
+  `busy`.
+- Jedes Kommando wird gegen diesen Zustand geprüft und danach verfolgt. Verwirft
+  LinuxCNC es trotzdem, bekommt der Bediener eine deutsche Meldung.
+- Nach Programmende, Stopp und Störung schaltet der Maschinenprozess auf Manuell
+  zurück, sobald alles steht. Ein zweites Programm startet danach normal (B-25).
+- `VOLATILE_HOME` wird für jede Achse gesetzt, die laut Profil stromlos ihre Lage
+  verlieren kann (B-20). Bei Takt/Richtung ist das die Vorgabe, denn die Karte
+  zählt nur ausgegebene Schritte. Im Versuch waren nach Aus und Ein nur die so
+  markierten Achsen unreferenziert.
+
+**Nachweis.** 17 Situationen, verglichen mit der wirklichen Achsbewegung alle
+4 ms: kurze und lange Programme, Pause, `M0`, Verweilzeit, Vorschub 0 %, Warten
+auf die Spindel, Stopp, Programmfehler, Not-Aus, Schritt, MDI, Joggen und
+Referenzfahrt. Nie meldete das Modell „bereit“ oder „Pause“ länger als 33 ms, während sich
+etwas bewegte.
+
+### E. Programm laden, prüfen, starten
+
+**Behebt** B-14, B-29, B-36, B-62 · **Paket** LP-4 · **Nachweis** P04, P09, P11, P15
+
+**Laufkopie.** Beim Laden entsteht eine unveränderliche Kopie mit Prüfsumme. Nur
+sie öffnet LinuxCNC. Das Original darf jederzeit bearbeitet oder gelöscht werden,
+die Oberfläche zeigt dann „Original geändert, geladene Fassung von 14:02“.
+
+**Startprüfung.** Der Startdialog zeigt vor jedem Start:
+
+| Geprüft wird | Bei Abweichung |
+|---|---|
+| Bahn liegt mit dem geltenden Nullpunkt im Verfahrweg, je Achse mit Zahlen | Start gesperrt |
+| Alle Werkzeuge stehen in der Tabelle | Start gesperrt |
+| LinuxCNC rechnet mit der Werkzeuglänge 0 oder mit der des vorigen Werkzeugs | Warnung mit Bestätigung |
+| Programm enthält Befehle, die Dateien schreiben | Start gesperrt |
+| Vorschau war nicht möglich | Start nur mit ausdrücklicher Bestätigung |
+| Es gilt ein anderes Nullpunktsystem als zuletzt, etwa nach `M2` (B-75) | Warnung mit Bestätigung |
+| Programm tastet an, ändert Werkzeuglängen oder liest Parameter, die es nicht selbst setzt: Die Bahn ist dann nicht sicher bekannt | Warnung mit Bestätigung |
+| Geltender Nullpunkt mit Uhrzeit der letzten Änderung | wird angezeigt |
+
+Die Prüfung liefert eine Kennung. `program.start` gilt nur mit der Kennung der
+aktuellen Prüfung. Ändert sich dazwischen Programm, Nullpunkt oder Werkzeug, muss
+neu geprüft werden.
+
+**Fortschritt und Restzeit.** Die Vorschau kennt alle Bewegungen in der
+Reihenfolge, in der sie gefahren werden, auch die Wiederholungen einer Schleife.
+Ein Zeiger läuft in dieser Liste mit. Die Restzeit ist die Summe der noch
+offenen Bewegungen, geteilt durch den eingestellten Vorschub in Prozent. Der
+angezeigte Fortschritt geht nie zurück. Ohne Vorschau steht dort „unbekannt“ statt
+einer falschen Zahl. Im Versuch mit zwölffacher Schleife und mit einem
+Unterprogramm lag die Restzeit höchstens 18 % daneben.
+
+### F. Status, Meldungen, Messwerte
+
+**Behebt** B-10, B-33, B-34, B-42 · **Paket** LP-5 · **Nachweis** teilweise P04
+
+- **Ein Fehler beendet nie den Statusstrom.** Lässt sich ein Teil nicht lesen,
+  wird er leer und als ungültig gemeldet, der Rest geht weiter. Alle neun
+  Nullpunktsysteme kommen in den Vertrag.
+- **Jeder Client hat eine eigene Warteschlange.** Beim Status zählt nur der
+  neueste Wert. Laufen 200 Meldungen auf, wird der Client getrennt. Alle 5 s
+  prüft der Service, ob er noch antwortet.
+- **Die Oberfläche misst das Alter der Werte.** Nach 0,5 s ohne Nachricht werden
+  sie grau, nach 2 s erscheint „Keine Verbindung“ über der ganzen Seite.
+  Bewegungsknöpfe sind dann gesperrt, Stopp bleibt bedienbar. Kommt er nicht an,
+  steht das groß da („Stopp nicht zugestellt, Not-Aus benutzen“), und er wird beim
+  Wiederverbinden nachgeholt.
+- **Meldungen haben Nummer, Zeit und Schwere** und werden gespeichert. Wer sich
+  neu verbindet, bekommt die letzten 50 und alle offenen. LinuxCNC unterscheidet
+  selbst zwischen Fehler, Hinweis und Text, das wird übernommen. Ein
+  `(MSG,…)` im Programm ist dann kein Fehler mehr (erprobt).
+- **Offene Quittungen stehen im Status**, nicht in der Meldungsliste. Sie können
+  nicht mehr durch andere Meldungen verdrängt werden.
+- **Umrichterwerte** werden vor der Übernahme geprüft: keine Zahl, unendlich oder
+  außerhalb des Messbereichs heißt „ungültig“. Die Abfrage läuft weiter.
+
+### G. Werkzeugwechsel
+
+**Behebt** B-15, B-16 · **Paket** LP-6 · **Nachweis** P05
+
+LinuxCNC hat für den Wechsel eigene HAL-Pins. Sie sagen eindeutig, wann gewartet
+wird und auf welches Werkzeug. Der heutige Code rät das aus Statusfeldern, eines
+davon gibt es gar nicht.
+
+**Ablauf**
+
+1. Das Programm erreicht `M6`. LinuxCNC hält die Spindel an und fährt Z ganz nach
+   oben (`TOOL_CHANGE_QUILL_UP = 1`).
+2. Der Pin `tool-change` geht an. Der Maschinenprozess meldet `tool_change` mit
+   der Werkzeugnummer aus `tool-prep-number`.
+3. Der Dialog zeigt Nummer, Bezeichnung und ob die Spindel steht. Ausgewählt ist
+   „Programm stoppen“.
+4. Der Bediener hält „T2 ist eingesetzt“ eine Sekunde lang gedrückt. Tastatur und
+   Enter lösen das nicht aus.
+5. Der Service prüft die Nummer. Stimmt sie, setzt er `tool-changed`, bis
+   LinuxCNC die Anforderung zurücknimmt.
+
+Simulator und Mesa benutzen dieselben Pins. Die Selbstquittung der
+Simulatorbibliothek wird getrennt.
+
+**Nachweis.** Ein Programm mit drei Wechseln und früh programmiertem `T2`: Es kam
+keine falsche Aufforderung, ohne Quittung bewegte sich nichts, eine falsche Nummer
+wurde abgelehnt. Stopp während des Wartens brach sauber ab, eine verspätete
+Quittung blieb wirkungslos.
+
+**Später.** Der pneumatische Wechsler benutzt dieselben Pins. Dann antwortet
+statt des Bedieners ein Ablauf im Maschinenprozess.
+
+### H. Nullpunkte, Werkzeuge, Profile
+
+**Behebt** B-29, B-30, B-31, B-41, B-57, B-63, B-118 · **Paket** LP-10 · **Nachweis** P09
+
+**Daten gehören zur Maschine, nicht zum Profil.** Jedes Profil bekommt eine feste
+`machine_id`. Nullpunkte, Werkzeuge und Protokoll liegen unter dieser Kennung. Ein
+geändertes Profil ist ein neuer *Stand* derselben Maschine und verliert nichts.
+
+| Thema | Lösung |
+|---|---|
+| Nullpunkt überlebt einen Absturz | Nach jeder Änderung zurück auf Manuell, dann schreibt LinuxCNC seine Datei. Der Service sichert sie zusätzlich mit Uhrzeit und altem Wert auf die Platte. Im Versuch überlebten alle vier Werte ein `kill -9` unmittelbar danach |
+| Falscher Nullpunkt nach einem Ausfall | Vor dem ersten Start zeigt die Oberfläche die geltenden Werte und verlangt eine Bestätigung |
+| Versehentlich genullt | Die letzten 50 Änderungen sind sichtbar und lassen sich zurücknehmen |
+| Vorschau mit altem Nullpunkt | Sie benutzt die eben gesicherte Datei, nie eine ältere |
+| Werkzeugtabelle kommt nicht an | Nach dem Laden wird sie aus LinuxCNC zurückgelesen und verglichen, sonst Wiederholung oder Fehlermeldung |
+| Winzige Zahlen machen G-Code ungültig | Alle erzeugten Zahlen haben sechs feste Nachkommastellen |
+| Geänderte Profildatei wird ignoriert | Beim Start wird sie mit dem aktiven Stand verglichen. Weicht sie ab, startet der Service nicht und nennt beide Stände. Übernehmen geht nur ausdrücklich |
+| Werkzeuglänge aus aktueller Z-Position | Rechnet der Service, nicht der Browser, und zwar gegen eine gemerkte feste Höhe der Maschine statt gegen das gewählte Koordinatensystem. Gesperrt ohne diese Höhe, ohne Verbindung, ohne Referenz und bei aktiver Längenkorrektur |
+
+### I. Antasten und Werkzeuglänge
+
+**Behebt** B-01 (Abheben), B-02, B-03, B-04, B-05, B-06, B-32, B-56 · **Paket**
+LP-11 · **Nachweis** P07
+
+**Regeln für jede Suchfahrt**
+
+- Gesucht wird mit `G38.3` auf ein **absolutes** Ziel. Der Maschinenprozess rechnet
+  es aus Istlage, Nullpunkt, `G92` und Längenkorrektur aus. Die Zeile setzt G21, G90
+  und G94 selbst. Nach einem Abbruch gilt also immer dieser Grundzustand, nie ein
+  vergessenes G91.
+- Das Ziel wird auf den Verfahrweg begrenzt.
+- Es zählt die Position **im Augenblick des Kontakts** (`probed_position`), nicht
+  die nach dem Abbremsen.
+- Abgehoben wird auf eine absolute Maschinenposition (`G53 G0`).
+- Auch das Umfahren einer Ecke ist eine Suchfahrt. Löst der Taster dabei aus, ist
+  etwas im Weg, und der Zyklus bricht ab.
+- Ist der Taster schon ausgelöst, startet nichts.
+
+**Zyklen**
+
+| Zyklus | Ablauf | Ergebnis |
+|---|---|---|
+| Kante X oder Y | schnell suchen, abheben, langsam suchen | Kontakt plus oder minus Kugelradius |
+| Oberkante Z | wie zuvor | Kontakt **ohne** Kugelradius, abzüglich der Länge des Tasters |
+| Außenecke | Kante, um die Ecke fahren, zweite Kante | X und Y |
+| Innenecke | zwei Kanten nacheinander | X und Y |
+| Bohrung | X in beide Richtungen, auf die Mitte, Y in beide Richtungen | Mittelpunkt |
+| Werkzeuglänge | Z ganz nach oben, über den Messtaster, suchen, nach oben | Länge |
+
+**Werkzeuglänge.** Die Formel lautet Länge = Kontakthöhe − Bezugshöhe. Die
+Bezugshöhe wird einmal mit einem Werkzeug bekannter Länge bestimmt:
+Bezugshöhe = Kontakthöhe − bekannte Länge. Beispiel: Ein 50 mm langes
+Prüfwerkzeug löst bei Z = −60 aus, die Bezugshöhe ist −110. Ein anderes Werkzeug
+löst bei −65 aus, es ist also 45 mm lang.
+
+**Kugelradius.** Die wirksame Größe wird an einem Lehrring oder Endmaß
+kalibriert statt nur eingetragen.
+
+**Gültigkeit.** Ein Ergebnis verfällt nach zehn Minuten, beim Ausschalten, bei
+einer Referenzfahrt und bei jeder Änderung des Nullpunkts.
+
+**Nachweis.** Zehn Messungen gegen Quader, Bohrung und Messtaster im HAL, auch mit
+aktivem `G55` und `G92`: größte Abweichung 0,0008 mm. Das ist die Genauigkeit
+der Rechnung, nicht die eines echten Tasters. Ein Abbruch hielt die Achse nach
+0,03 s an, der Status lief währenddessen weiter.
+
+### J. Probelauf
+
+**Behebt** B-01, B-18, B-22 · **Paket** LP-12 · **Nachweis** P08, P13
+
+| Weg | Hält er, was er verspricht? | Urteil |
+|---|---|---|
+| Heute: einmal hochfahren | nein, volle Tiefe | entfernen |
+| Nullpunkt anheben | nein bei `G55`, `G53`, `G92` | verwerfen |
+| Externer Versatz um 10 mm | hebt immer 10 mm an, aber ein 60 mm tiefes Programm taucht trotzdem bis −50 ein | verwerfen |
+| **Z im Echtzeitteil festhalten** | Z bewegt sich nicht, egal was im Programm steht | **empfohlen** |
+
+**Das weicht vom Prüfbericht ab.** Dort habe ich den externen Versatz empfohlen
+(Abschnitt 5, P3). Er wirkt technisch richtig, schützt aber nur, wenn die
+Anhebung größer ist als die Tiefe des Programms. Das Festhalten braucht diese
+Bedingung nicht.
+
+**Ablauf**
+
+1. Z fährt ganz nach oben.
+2. Ein Baustein im HAL hält den Sollwert zum Antrieb fest. LinuxCNC rechnet weiter
+   und glaubt, Z zu bewegen.
+3. Das Programm läuft unverändert. X und Y fahren, die Spindel ist über dieselbe
+   Sperre abgeschaltet.
+4. Am Ende wird der Spindelbefehl gelöscht und die gedachte Z-Achse zur wirklichen
+   zurückgeholt.
+5. Erst wenn beide übereinstimmen **und** der Spindelbefehl aus ist, löst der
+   Echtzeitteil die Sperre. Diese Bedingung steckt im HAL, nicht im Service. Ein
+   Sprung ist damit ausgeschlossen, und die Falle aus B-22 kann nicht zuschnappen.
+
+**Anzeige.** „PROBELAUF“ kommt direkt vom Signal der Sperre. Solange Z gesperrt
+ist, steht es da, danach nicht mehr. Die Positionsanzeige nennt die programmierte
+und die wirkliche Höhe.
+
+**Nachweis.** Sieben Programmarten (einfach, `G55`, `G53 Z0`, `G28`, `G92`, `G43`
+mit `M6`, ohne `M5` am Ende), dazu Stopp und Not-Aus mitten im Lauf: Z bewegte
+sich um 0,000000 mm, der Spindelausgang ging nie an, beim Lösen gab es keinen
+Sprung. Auch an der Kartenattrappe wurde kein Z-Schritt ausgegeben.
+
+**Grenzen.** Man sieht nicht, wie tief das Werkzeug fahren würde, das zeigt die
+Vorschau. X und Y fahren wirklich: Spannmittel, die bis zur obersten Z-Stellung
+reichen, werden getroffen. Suchfahrten im Programm finden keinen Kontakt, darauf
+weist die Startprüfung hin.
+
+### K. Mesa-Karte, Antriebe, Schalter, Referenzfahrt
+
+**Behebt** B-08, B-20, B-21, B-26, B-46, B-52, B-54 · **Paket** LP-9 · **Nachweis**
+P10, P13
+
+**Welche Karte?** Angaben aus dem Treiber und den Handbuchseiten von
+LinuxCNC 2.9.4, vor dem Kauf mit dem Kartenhandbuch abgleichen:
+
+| | 7i95 | 7i76E |
+|---|---|---|
+| Eingänge | 24 | 32 |
+| Ausgänge | 6 | 16 |
+| Analogausgang Spindel | **keiner** | ja, dazu Freigabe und Richtung |
+| Schrittkanäle | 6 | 5 (steht nicht im Treiber, im Handbuch prüfen) |
+
+Bedarf der Fräse, geschätzt:
+
+| | Eingänge | Ausgänge |
+|---|---|---|
+| Not-Aus-Rückmeldung | 1 | |
+| Drei Achsen: zwei Endschalter, Referenz, Störung | 12 | 1 bis 3 |
+| Taster, Messtaster | 2 | |
+| Spindel: Drehzahl erreicht, Störung | 2 | 1 |
+| Kühlung, Sperrluft | | 2 |
+| **Summe heute** | **17** | **4 bis 6** |
+| Pneumatischer Wechsler, später | 6 bis 8 | 3 bis 4 |
+| **Summe später** | **23 bis 25** | **7 bis 10** |
+
+An der 7i95 wären die sechs Ausgänge heute schon fast belegt und mit Wechsler zu
+wenige. Deshalb E1.
+
+**Klemmen statt Pins.** Das Profil nennt den Eingang so, wie er auf der Karte
+steht, und die Art des Kontakts. Den HAL-Namen kennt nur eine Datentabelle je
+Karte:
+
+```toml
+[axes.x.switches]
+min  = { input = 1, contact = "normally_closed" }   # Öffner
+max  = { input = 2, contact = "normally_closed" }
+home = { input = 3, contact = "normally_closed" }
+```
+
+**Schutz, der immer mit erzeugt wird**
+
+| Schutz | Wirkung im Versuch, beide Karten als Attrappe |
+|---|---|
+| Störung eines Antriebs | alle Achsen: keine Schritte mehr nach weniger als 10 ms |
+| Watchdog der Karte, Paketverluste | wie zuvor |
+| Draht am Endschalter ab | wie zuvor, Meldung nennt das Gelenk |
+| Draht an der Not-Aus-Rückmeldung ab | Zustand Not-Aus |
+| Drehzahl noch nicht erreicht | der Vorschub wartet |
+| Endschalter während der Referenzfahrt | hält an (`HOME_IGNORE_LIMITS = NO`), ebenfalls unter 10 ms |
+
+In diesen Fällen endet die Schrittausgabe schlagartig. Eine schnelle Achse läuft
+dabei nach und kann Schritte verlieren. Danach gilt deshalb immer: neu
+referenzieren.
+
+**Antriebszeiten.** Pulslänge, Pulspause, Richtungsvorlauf und -nachlauf sind
+Pflichtangaben aus dem Datenblatt des Antriebs. Der Generator rechnet nach: Mit
+800 Schritten je Millimeter verlangen 3000 mm/min 40 kHz. Bei je 2,5 µs Puls und
+Pause wären 200 kHz möglich, mit den Vorgabewerten des Treibers (163,8 µs) nur
+229 mm/min. Unmögliches lehnt er mit dieser Rechnung in der Meldung ab.
+
+**Referenzfahrt**
+
+- Jede Achse braucht einen Referenzschalter. „Referenzieren von Hand“ ist möglich,
+  muss aber im Profil ausdrücklich so heißen.
+- Reihenfolge lückenlos ab 0, Z zuerst und nach oben. Anderes nur mit Bestätigung.
+- Stromlos verliert jede Achse ihre Referenz, außer das Profil sagt ausdrücklich,
+  dass sie stehen bleibt. Der Prüfbericht nennt nur Z. Bei Takt/Richtung gilt es
+  für alle: Die Karte zählt Schritte und merkt nicht, wenn jemand die Achse
+  verschiebt oder sie beim Not-Aus nachläuft.
+
+**Absinkende Z-Achse.** Software kann sie nicht halten, davor schützt nur Mechanik
+(E7). Sie hilft an zwei Stellen: Ein eigener Knopf „Parken und ausschalten“ fährt
+Z auf eine Position, die der Betreiber festlegt, und schaltet erst dann ab. Und
+nach jedem Not-Aus verlangt sie die Referenzfahrt. „Maschine aus“ bleibt davon
+getrennt und schaltet immer sofort ab.
+
+**Profilprüfung.** Grenzwerte je Karte, Vorschübe nie über der
+Achsgeschwindigkeit, Suchweg nie über dem Verfahrweg. Was erlaubt, aber
+ungewöhnlich ist, wird als Warnung gezeigt und muss einzeln bestätigt werden.
+
+**Kartenerkennung.** Der Service fragt den Namen der Karte per UDP ab, so wie der
+Treiber (`hm2_eth.c`, Port 27181), und vergleicht ihn mit dem Profil. Nur bei
+ausgeschalteter Steuerung, damit er den Treiber nicht stört. Nicht erprobt.
+
+### L. Bedienoberfläche
+
+**Behebt** B-17, B-39, B-40, B-43, B-44, B-51, B-65 · **Pakete** LP-7, LP-14 ·
+**Nachweis** umgesetzt bis auf B-39 und B-40, `ui/browser-tests/`
+
+![Entwurf: Zustandsfeld, Stopp, Meldungen und Navigation bleiben immer sichtbar](bilder/bildschirm-entwurf.jpg)
+
+So sah der Entwurf aus. Umgesetzt ist er mit LP-7 in der Aufteilung von CNC-Steuerungen, siehe
+[ADR-0035](../adr/ADR-0035-fester-rahmen-ein-stopp-tastenreihen.md),
+[ADR-0036](../adr/ADR-0036-gestaltung-nach-cnc-steuerungen.md) und
+[`bildschirmstruktur.md`](../ui/bildschirmstruktur.md). Eine Regel ist strenger geworden: Vorgewählt ist
+in einem Dialog gar kein Knopf.
+
+**Fester Rahmen.** Zustandsfeld, Stopp-Knopf, Meldungszeile und Navigation stehen
+immer an derselben Stelle. Nur der Bereich dazwischen wechselt und rollt. Der
+Stopp-Knopf ist mindestens 200 × 88 Pixel groß, liegt auch über jedem Dialog und
+hält alles an: Programm, MDI, Joggen, Referenzfahrt, Antasten.
+
+**Zustandsfeld.** Jeder Zustand hat Farbe, Symbol **und** Wort. So bleibt er auch
+in Graustufen und bei Farbfehlsichtigkeit lesbar. Die zweite Zeile sagt, was zu tun
+ist.
+
+![Entwurf: zehn Zustände des Zustandsfelds](bilder/zustandsfeld.jpg)
+
+| Thema | Regel |
+|---|---|
+| Dialoge (B-43) | Vorgewählt ist immer der harmlose Knopf. Enter löst nur den Knopf aus, der den Fokus hat, gehaltene Tasten zählen nicht. Solange ein Dialog offen ist, wirken keine Bewegungstasten |
+| Referenzfahrt (B-43) | Mit Rückfrage, die Reihenfolge und Richtung nennt: „Z fährt zuerst nach oben, dann X und Y“ |
+| Tastatur-Joggen | Muss eingeschaltet werden und schaltet nach 60 s ohne Nutzung ab |
+| Jog-Geschwindigkeit (B-45) | Einstellbar in 10, 50 und 100 % der Grenze aus dem Profil, nach dem Einschalten steht sie auf 10 % |
+| Diagnose (B-51) | „ausgelöst“ und „frei“ statt „aktiv“. Farbe nur für das Auffällige |
+| Große Programme (B-44) | Gezeichnet werden nur die sichtbaren Zeilen |
+| Editor (B-40) | „Prüfen“ speichert nicht mehr. Vor jedem Überschreiben kommt eine Rückfrage. Ungespeicherter Text übersteht einen Ansichtswechsel |
+| Expertenmodus (B-39) | Der Text wird Zeichen für Zeichen gespeichert. Der Assistent liest seine Felder aus dem Text, nicht umgekehrt |
+| Texte (B-65) | Für jeden Ablehnungsgrund und jede Meldung gibt es einen deutschen Text, ein Test prüft das. Häufige LinuxCNC-Meldungen werden übersetzt, das Original steht darunter |
+| Kürzel (B-65) | ADR-0004 wird geändert: Kürzel gibt es für Navigation und Stopp, nicht für Bewegungen und Quittungen |
+
+### M. IT-Sicherheit
+
+**Behebt** B-19, B-35, B-37, B-64 · **Paket** LP-8 · **Nachweis** P12, P14
+
+| Gefahr | Gegenmittel |
+|---|---|
+| Fremde Webseite auf dem Maschinenrechner fährt die Achsen (B-19) | Das Kioskfenster zeigt nur die eigene Adresse, alles andere weist es ab (erprobt). Zusätzlich prüft der Service Herkunft und Rechnernamen jeder Anfrage gegen eine feste Liste, bevor er sie annimmt |
+| „Lokal“ heißt automatisch „darf alles“ (B-19, B-35) | Rechte hängen an einem Schlüssel, nie an der Adresse. Das Kioskfenster liest ihn aus einer Datei, die nur der Dienstbenutzer lesen kann. Er gilt, bis der Rechner neu startet: Nach einem Absturz des Service meldet sich der Bildschirm so von selbst wieder an |
+| PIN durchprobieren (B-35) | Nach fünf Fehlversuchen insgesamt 60 s Sperre, danach jedes Mal doppelt so lang. Mindestens acht Zeichen. Geprüft wird außerhalb der Hauptschleife |
+| Beobachter macht sich zum Bediener (B-35) | Aus dem LAN gibt es nur Beobachten (E10). Wird Bedienen gewünscht, dann mit eigenem Geheimnis und Bestätigung am Kiosk |
+| Mitlesen im Netz (B-35) | LAN nur verschlüsselt, das Zertifikat erzeugt die Installation |
+| G-Code schreibt Dateien oder führt Befehle aus (B-37, B-73) | `LOGOPEN`, `LOGAPPEND`, `PROBEOPEN`, Python und Namen von Unterprogrammen mit Sonderzeichen starten nicht und gehen weder in die Vorschau noch in MDI, in jeder Schreibweise (LP-4). Auch beim Hochladen werden sie abgelehnt (LP-8) |
+| Profil führt Befehle aus (B-37) | `custom_hal` verschwindet aus dem Profil. Eigene HAL-Zeilen kommen aus `/etc/xoriancnc/custom.hal`, die nur root ändern kann |
+| Vom Dienstbenutzer zu Systemrechten (B-37) | Der Programmordner gehört root, der Dienst darf nur in seinen Datenordner schreiben. Der Weg über `rtapi_app` bleibt bis LP-15 offen: Es lädt Module mit Systemrechten aus jedem Ordner |
+| Veraltete Bausteine (B-64) | Prüfung in der CI, jeden Monat und bei jeder geänderten Abhängigkeit |
+
+**Einschränkungen durch systemd.** `ProtectSystem=strict`, `ProtectHome` und ein
+einziger beschreibbarer Datenordner sind die zweite Barriere, falls ein Filter
+versagt. Eine Ausnahme ist wichtig: `NoNewPrivileges` darf **nicht** für den
+Teil gelten, der LinuxCNC startet. `rtapi_app` braucht Systemrechte für die
+Echtzeit und liefe sonst nicht mehr. Service und LinuxCNC-Teil bekommen deshalb
+mit LP-15 getrennte Einheiten, der Service die strengere. Erst das trennt auch das Konto des Service von
+`rtapi_app`. Seit LP-8 gelten die Einschränkungen für beide zusammen, ohne `NoNewPrivileges`.
+
+### N. Einrichtbetrieb, Assistent, Inbetriebnahme
+
+**Behebt** B-45, B-53 · **Paket** LP-13 · **Nachweis** P10
+
+**Einrichtbetrieb.** Er schließt die Lücke, dass heute die allererste Bewegung
+eine Referenzfahrt mit ungeprüfter Richtung ist.
+
+- Bewegt genau ein Gelenk um 0,01, 0,1 oder 1 mm mit höchstens 2 mm/s. Ein Druck
+  ist ein Schritt, dauerndes Fahren gibt es nicht.
+- Geht ohne Referenz, aber nur auf einer eigenen Seite und mit eigener Anzeige.
+  Endet nach fünf Minuten ohne Nutzung und mit jeder Referenzfahrt.
+- Endschalter und Freigabekette wirken voll.
+
+**Assistent mit Beweis statt Häkchen.** Eine Seite ist erst fertig, wenn die
+Software das Signal wirklich gesehen hat:
+
+| Seite | Was geschieht | Beweis |
+|---|---|---|
+| 1 Karte | Karte wird erkannt | Name stimmt mit dem Profil überein |
+| 2 Not-Aus | drücken, entriegeln, Draht abziehen | alle drei Wechsel gesehen |
+| 3 Schalter | jeden betätigen, Draht abziehen | richtiger Eingang, richtige Achse und Seite |
+| 4 Antriebe | Werte aus dem Datenblatt | Rechnung geht auf |
+| 5 Drehrichtung | Einrichtschritt, Pfeil zeigt die Sollrichtung | Bediener bestätigt, die Umkehr landet im Profil |
+| 6 Maßstab | 10 mm fahren, Messwert der Messuhr eingeben | Abweichung unter 0,5 %, sonst neuer Wert und Wiederholung |
+| 7 Referenzfahrt | je Achse langsam, dabei einmal den Endschalter auslösen | Achse hielt an |
+| 8 Spindel | ohne Werkzeug ein, Drehzahl, aus | „Drehzahl erreicht“ kam und ging |
+
+Jede Seite schreibt Datum, Name und Messwert in ein Protokoll. Der Entwurf der
+Checkliste aus dem Prüfbericht (Abschnitt 8.6) wird zum Text dieser Seiten.
+
+**Empfehlung für den Bau.** Die Elektrik zuerst mit der mitgelieferten
+LinuxCNC-Oberfläche AXIS und einer von Hand geprüften Konfiguration in Betrieb
+nehmen. Läuft die Maschine damit richtig, sind spätere Fehler eindeutig der
+Software zuzuordnen. Die gemessenen Werte (Richtung, Maßstab, Zeiten) gehen dann
+ins Profil.
+
+### O. Installation, Betrieb, Update
+
+**Behebt** B-47, B-48, B-49, Teile von B-65 · **Paket** LP-15 · **Nachweis** P14,
+Paketprüfung
+
+**Plattform.** Ubuntu 26.04 bringt alles aus dem normalen Archiv mit:
+
+| Baustein | Paket | Stand der Prüfung |
+|---|---|---|
+| LinuxCNC | `linuxcnc-uspace` 2.9.4 | im Einsatz geprüft |
+| Echtzeitkernel | `linux-realtime` 7.0 | Paket vorhanden, nicht erprobt |
+| Kiosk | `cage` 0.2.1 | mit der heutigen Oberfläche erprobt ([Bild](bilder/kiosk-wayland.jpg)), ohne Grafikkarte |
+| Kioskfenster | `python3-pyside6.qtwebenginewidgets` 6.10 | erprobt, rund 30 Zeilen Code |
+| Anmeldung ohne Bediener | `greetd` 0.10.3 | Paket vorhanden, nicht erprobt |
+
+X11, GNOME, Chromium-Snap, `unclutter` und die Gruppe `realtime` entfallen.
+
+**Lehre aus dem Prototyp:** `cage` 0.2.1 stürzt ab, wenn ein Programm selbst
+Vollbild anfordert. Das Kioskfenster darf das also nicht tun, `cage` macht es von
+allein.
+
+**Ordner**
+
+| Ort | Inhalt | Gehört |
+|---|---|---|
+| `/opt/xoriancnc/<Version>/` | Programm, je Version ein Ordner, `current` zeigt auf die aktive | root |
+| `/etc/xoriancnc/` | Freigabe fürs LAN, eigene HAL-Zeilen | root |
+| `/var/lib/xoriancnc/` | Profile, Nullpunkte, Werkzeuge, Programme, Protokoll | Dienst |
+
+**Update**
+
+1. Die Maschine muss aus sein. Der Service sperrt danach jede Bedienung („Wartung“).
+2. Sicherung aller Daten.
+3. Die neue Version entsteht in ihrem eigenen Ordner. Scheitert das, hat sich
+   nichts geändert.
+4. Unmittelbar vor dem Umschalten wird noch einmal geprüft, dass die Maschine aus
+   ist.
+5. `current` wird umgestellt, der Dienst startet, Health muss innerhalb von 60 s
+   „bereit“ melden. Sonst stellt das Skript die alte Version wieder her.
+
+**Sicherung.** Ein Befehl und ein Knopf in der Oberfläche packen den Datenordner in
+eine Datei. Zurückspielen geht nur bei ausgeschalteter Maschine und zeigt vorher,
+was sich ändert.
+
+### P. Tests und CI
+
+**Behebt** B-58, B-59, B-60, B-61 · **Paket** LP-1, danach jedes Paket
+
+| Ebene | Womit | Prüft |
+|---|---|---|
+| Rechenwege | Unit-Tests | Formeln, Zustandsmodell, Prüfregeln, Generator |
+| Verhalten | echtes LinuxCNC im Simulator, Taster und Karte im HAL nachgebildet | jede Zusage aus diesem Konzept |
+| Oberfläche | Browser gegen den Simulator | Rahmen, Dialoge, Tastatur, große Programme |
+| Wert der Tests | `mutanten.py` aus dem Prüfbericht | mindestens 38 von 42 absichtlichen Fehlern fallen auf |
+| Maschine | Mensch mit Checkliste | alles, was Strom, Mechanik und Bremswege betrifft |
+
+- **Stellvertreter behalten nur eine Aufgabe:** Fehler einspeisen. Wie sich
+  LinuxCNC verhält, kommt aus aufgezeichneten echten Statusfolgen.
+- **Übersprungene Integrationstests sind ein Fehler.** Den Wächter und den Entwurf
+  der CI gibt es im Prüfbericht (Abschnitt 8.5).
+- **Schemata haben eine Quelle.** `docs/api/` wird beim Bauen kopiert, ein Test
+  vergleicht.
+- **Die Prototypen werden zu Integrationstests.** Welcher in welches Paket gehört,
+  steht in Abschnitt 7.
+
+### Q. Schnittstelle für KI-Agenten
+
+**Wunsch des Betreibers vom 26.12.2026** · **Paket** LP-16 · **Entscheidung** E13
+
+Ein Mensch sagt „fräse dieses Bauteil aus Fusion", und ein KI-Agent bereitet alles so vor, dass er nur noch
+spannen, prüfen und starten muss.
+
+| Schritt | Wer | Womit |
+|---|---|---|
+| Verfahrwege, Drehzahlen und Werkzeuge der Maschine lesen | Agent | Profil und Werkzeugtabelle über den Service |
+| Fräsbahnen und G-Code erzeugen | Agent | Fusion, mit Vorlage und Postprozessor für diese Maschine |
+| Hochladen, Vorschau und Prüfung lesen, Fehler beheben | Agent | Programmablage, Vorschau und Startprüfung |
+| Rohteil, Spannlage, Nullpunkt und Werkzeuge beschreiben | Agent | **neu:** Auftragsblatt |
+| Rohteil spannen, Werkzeuge einsetzen und messen, Nullpunkt setzen | **Mensch** | Bildschirm der Maschine, Schritt für Schritt nach dem Auftragsblatt |
+| Bahn ansehen und starten | **Mensch** | Startdialog, wie bei jedem Programm |
+
+SAFETY: Der Agent bereitet vor, er fährt nie. Er kann keine Achse bewegen, keinen Nullpunkt setzen, kein Werkzeug
+bestätigen und nichts starten. Das prüft der Service, nicht der Agent. Was die Software nicht sieht, sieht auch er
+nicht: Spannmittel, Rohteil und das Werkzeug, das wirklich steckt. Ein falscher Vorschub oder eine Bahn durch den
+Schraubstock fällt in keiner Prüfung auf. Das erste Teil läuft deshalb als Luftlauf, und der Bildschirm zeigt, dass
+ein Agent den Auftrag vorbereitet hat.
+
+**Was es schon gibt.** Einen maschinenlesbaren Vertrag, die Vorschau eines Entwurfs ohne Speichern, die Startprüfung
+mit Befunden je Zeile und die Sperre für gefährlichen G-Code beim Hochladen.
+
+**Was fehlt:**
+
+1. Eine dritte Rolle „Vorbereiten" zwischen Beobachten und Bedienen, mit eigenem Kennwort und zuerst ausgeschaltet. Sie
+   liest, lädt unter neuem Namen hoch und schlägt Aufträge vor. Überschreiben und löschen kann sie nichts.
+2. Ein kleiner MCP-Server (*Model Context Protocol*, die übliche Verbindung zwischen KI-Agenten und Programmen) mit
+   wenigen Werkzeugen: Maschine beschreiben, Werkzeuge lesen, Programm prüfen, Programm hochladen, Auftrag vorschlagen.
+3. Der Auftrag als eigenes Dokument im Vertrag: Programm mit Prüfsumme, Rohteil, Spannlage, Nullpunkt, verlangte
+   Werkzeuge. Die Oberfläche führt danach durch das Einrichten.
+4. Eine Prüfung für einen gedachten Nullpunkt. Die heutige Startprüfung rechnet mit dem, der gerade gilt.
+5. Vorlage und Postprozessor für Fusion, die zu den Regeln der Startprüfung passen, belegt an Musterteilen.
+
+**Fusion.** Autodesk bietet laut seiner Hilfe selbst MCP-Server an: einen
+[auf dem eigenen Rechner](https://help.autodesk.com/view/ADSKMCP/ENU/?guid=ADSKMCP_FusionDesktopMcp_autodesk_fusion_mcp_server_html)
+für das laufende Fusion und einen
+[in der Cloud](https://www.autodesk.com/products/fusion-360/blog/fusion-compute-mcp/), der auch Fräsbahnen berechnet, als
+öffentliche Vorschau und nur mit gültiger Lizenz. Gelesen sind davon bisher nur Auszüge einer Suche. Offen ist, ob die
+kostenlose persönliche Lizenz genügt und ob G-Code mit eigenem Postprozessor herauskommt. Klappt es nicht, bleibt
+FreeCAD: Es ist frei, lässt sich mit Python steuern und schreibt G-Code für LinuxCNC.
+
+**In drei Stufen:** A liest, lädt hoch und prüft, nur am Simulator. B bringt das Auftragsblatt und führt am Bildschirm
+durch das Einrichten. C verbindet Fusion und fräst das erste echte Teil, frühestens nach F3.
+
+---
+
+## 6. Änderungen an Schnittstelle, Profil und Daten
+
+Nach `AGENTS.md` wird zuerst der Vertrag in `docs/api/` geändert, dann der Code.
+Service und Oberfläche werden immer zusammen ausgeliefert. Alte Felder werden
+deshalb ersetzt, nicht mitgeschleppt. Die Nachrichtenversion steigt auf 2.
+
+### 6.1 Schnittstelle
+
+**Status**
+
+| Feld | Inhalt | Ersetzt | Paket |
+|---|---|---|---|
+| `activity` | Zustand aus 4.4 | `busy` und das Raten in `program.state` | LP-3 |
+| `program.state` | `none`, `loaded`, `active`, `finished`, `aborted`, `failed` | bisherige Werte | LP-3 |
+| `program.checksum`, `program.loaded_at` | Laufkopie | – | LP-4 |
+| `release` | Lebenszeichen, Karte, Antriebe, Not-Aus-Kette, je ja oder nein | – | LP-2, LP-9 |
+| `link.linuxcnc` | `starting`, `connected`, `failed`, dazu die Ursache | fest eingetragenes „connected“ | LP-2 |
+| `invalid` | Namen der Felder, die gerade nicht lesbar sind | – | LP-5 |
+| `sent_at` | Zeitpunkt der Messung | – | LP-5 |
+| `wcs` | alle neun Systeme bis `g59.3` | sechs | LP-5 |
+| `pending` | worauf die Maschine wartet, beim Werkzeugwechsel mit Nummer, Bezeichnung und seit wann | Ereignisse mit `requires_ack`, `tool_change_request` | LP-5 |
+| `tool_table_checksum` | Kennung der geltenden Werkzeugtabelle | Ereignis `tool_table_changed` | LP-5 |
+| `z_lock` | Z wird gerade festgehalten | `program.dry_run` | LP-12 |
+
+**Kommandos**
+
+| Kommando | Änderung | Paket |
+|---|---|---|
+| `control.restart` | neu, startet LinuxCNC nach einem Ausfall | LP-2 |
+| `machine.park_and_disable` | neu, fährt Z auf die Parkposition und schaltet dann ab | LP-9 |
+| `program.check` | neu, liefert Prüfergebnis und `check_id` | LP-4 |
+| `program.start` | verlangt `check_id` und `mode` (`normal` oder `z_locked`) statt `dry_run` | LP-4, LP-12 |
+| `tool_change.confirm` | neu, mit Werkzeugnummer, ersetzt `event.ack` bei `M6` | LP-6 |
+| `tool.length_from_position`, `wcs.undo` | neu | LP-10 |
+| `probe.edge`, `probe.surface`, `probe.corner_outside`, `probe.corner_inside`, `probe.bore`, `probe.tool_length`, `probe.calibrate` | neu geschnitten | LP-11 |
+| `setup.enter`, `setup.step`, `setup.leave` | neu | LP-13 |
+
+**Ablehnungsgründe** sind eine geschlossene Liste im Vertrag. Neu: `not_available`,
+`control_failed`, `stale_check`, `out_of_travel`, `wrong_tool`, `rotated_wcs`.
+
+**Ereignisse:** `program_ended` mit Ergebnis und letzter Zeile, `message` mit
+Schwere und Herkunft, `control_failed`, `deadman_stop`, `probe_result`.
+
+### 6.2 Profil 2
+
+Auszug, die Werte sind Beispiele:
+
+```toml
+profile_version = 2
+machine_id = "uhpc-1"              # bleibt gleich, Nullpunkte und Werkzeuge hängen daran
+
+[controller]
+type = "mesa"
+board = "7i76e"
+ip = "192.168.1.121"
+
+[safety.estop_feedback]
+input = 0
+contact = "normally_closed"        # Pflicht, ein Schließer wird abgelehnt
+
+[axes.x]
+travel_min_mm = 0.0
+travel_max_mm = 400.0
+max_velocity_mm_min = 3000.0
+max_accel_mm_s2 = 300.0
+holds_position_unpowered = false   # stromlos geht die Referenz verloren
+
+[axes.x.drive]
+type = "step_dir"
+channel = 0
+steps_per_mm = 800.0
+reverse = false                    # Ergebnis der Drehrichtungsprüfung
+pulse_ns = 2500                    # aus dem Datenblatt des Antriebs
+pause_ns = 2500
+dir_setup_ns = 5000
+dir_hold_ns = 5000
+fault = { input = 4, contact = "normally_closed" }
+
+[axes.x.switches]
+min  = { input = 1, contact = "normally_closed" }
+max  = { input = 2, contact = "normally_closed" }
+home = { input = 3, contact = "normally_closed" }
+
+[spindle]
+output = "analog"                  # an der 7i95: "step_dir"
+rpm_max = 24000.0
+at_speed = { input = 13, contact = "normally_open" }
+```
+
+**Es entfallen** `gpio`, `invert`, `step_gpio`, `dir_gpio`, `pwm_channel`,
+`custom_hal`, `dry_run_z_lift_mm` und `diagnostics.simulated_io`.
+
+**Umstellung.** Ein altes Profil wird als Entwurf übernommen. Alles, was es nicht
+enthält, bleibt sichtbar offen. Ein Profil mit offenen Angaben startet nicht.
+
+### 6.3 Daten
+
+```text
+/var/lib/xoriancnc/
+├── profiles/uhpc-1/0007.toml        jeder Stand eine Datei, „active" zeigt auf einen
+├── machines/uhpc-1/
+│   ├── offsets.json                 Nullpunkte mit Zeit, Herkunft und altem Wert
+│   ├── linuxcnc.var                 Parameterdatei von LinuxCNC
+│   ├── tools.json
+│   └── log/2026-12.jsonl            Protokoll
+├── programs/
+└── run/20261223-140211/             Laufordner: INI, HAL, Laufkopie des Programms
+```
+
+Laufordner werden nach 30 Tagen gelöscht, alles andere nur durch den Bediener.
+
+### 6.4 Service und Maschinenprozess
+
+Eine Verbindung über einen Unix-Socket, eine JSON-Zeile je Nachricht. Der
+Vertrag steht in `docs/api/machine-process.schema.json`.
+
+| Richtung | Nachricht | Wann |
+|---|---|---|
+| ← | `ready` mit INI-Name und Version | einmal nach dem Start |
+| → | `command` mit Kennung und Absender | bei Bedarf |
+| ← | `response` | im selben Takt |
+| ← | `status` | alle 40 ms |
+| ← | `event` | sofort |
+
+Schließt der Service die Verbindung oder stirbt er, hält der Maschinenprozess an,
+schaltet aus und beendet LinuxCNC.
+
+### 6.5 Neue Architekturentscheidungen
+
+| ADR | Inhalt | Verhältnis zu bestehenden | Paket |
+|---|---|---|---|
+| 0023 | Maschinenprozess als DISPLAY-Programm | ergänzt 0001, löst 0009 ab | LP-2 |
+| 0024 | Freigabekette im HAL | ergänzt 0015 | LP-2 |
+| 0025 | Zustandsmodell `activity` | löst 0011 ab, ändert 0010 | LP-3 |
+| 0026 | Vorschauprozess, Laufkopie, Startprüfung | ergänzt 0006 und 0013 | LP-4 |
+| 0027 | Werkzeugwechsel über HAL-Pins | ändert 0014 | LP-6 |
+| 0028 | Rechte über Schlüssel, LAN nur Beobachten | löst 0021 ab | LP-8 |
+| 0029 | Profil 2 mit Klemmen | ändert 0003, 0007 und 0015 | LP-9 |
+| 0030 | Daten je Maschine | ändert 0014 und 0018 | LP-10 |
+| 0031 | Antastzyklen mit absoluten Zielen | löst 0019 ab | LP-11 |
+| 0032 | Probelauf mit Z-Sperre | ändert 0020 | LP-12 |
+| 0033 | Ubuntu 26.04, Wayland-Kiosk, Update | löst 0017 ab | LP-15 |
+| 0034 | Status Feld für Feld, nachgelieferte Meldungen, Alter der Werte | ergänzt 0002, ändert 0014 und 0016 | LP-5 |
+| 0035 | Fester Rahmen, ein „Stopp", Tastenreihen | ändert 0004, 0027 und 0034 | LP-7 |
+| 0036 | Gestaltung nach dem Vorbild von CNC-Steuerungen | ergänzt 0035 | LP-7 |
+| 0037 | KI-Agenten bereiten vor: Rolle, Auftrag, MCP-Server | ergänzt 0028 | LP-16 |
+
+**Neue Begriffe fürs Glossar:** Freigabekette (`release`), Lebenszeichen
+(`heartbeat`), Tätigkeit (`activity`), Laufkopie (`run_copy`), Startprüfung
+(`program_check`), Z-Sperre (`z_lock`), Einrichtbetrieb (`setup`), Öffner
+(`normally_closed`), Schließer (`normally_open`).
+
+---
+
+## 7. Umsetzungsplan
+
+### 7.1 Reihenfolge
+
+Der Plan ersetzt Abschnitt 6 des Prüfberichts. Die Pakete heißen deshalb LP statt
+AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
+
+```text
+ LP-0 Sperren (sofort, unabhängig)
+
+ LP-1 Testfundament ─▶ LP-2 Maschinenprozess ─▶ LP-3 Zustand, Stopp ─┬─▶ LP-4 Vorschau, Start ─┐
+                                                                     ├─▶ LP-5 Status ──────────┼─▶ F1
+                                                                     └─▶ LP-6 Werkzeugwechsel ─┘
+ LP-5 ─▶ LP-7 Bildschirm ─────┐
+ LP-3 ─▶ LP-8 IT-Sicherheit ──┼─▶ F2
+ LP-6 ─▶ LP-9 Mesa, Profil 2 ─┘
+ LP-4 ─▶ LP-10 Daten ─▶ LP-11 Antasten ─┐
+ LP-9 ─▶ LP-12 Probelauf ───────────────┼─▶ F3
+ LP-9 ─▶ LP-13 Einrichten, Assistent ───┘
+ LP-7 ─▶ LP-14 Editor ─────────┐
+ LP-8 ─▶ LP-15 Installation ───┴─▶ F4
+ LP-10 ─▶ LP-16 KI-Agenten bereiten vor (hält keine Stufe auf)
+```
+
+| Paket | Umfang | Behebt |
+|---|---|---|
+| LP-0 Sofort sperren | klein | entschärft B-01 bis B-06 |
+| LP-1 Testfundament und CI | mittel | B-58, B-59, B-60, B-61 |
+| LP-2 Maschinenprozess und Freigabekette | **groß** | B-09, B-13, B-23, B-24, B-50, B-55 |
+| LP-3 Zustand, Kommandos, Totmann, Stopp | **groß** | B-03, B-07, B-11, B-12, B-14, B-18, B-20, B-22, B-25, B-27, B-28 |
+| LP-4 Vorschau, Laufkopie, Startprüfung | mittel | B-36, B-38, B-62, B-71 bis B-93, Teile von B-11 und B-29 |
+| LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42, B-94 bis B-103 |
+| LP-6 Werkzeugwechsel | klein | B-15, B-16, B-104 bis B-106 |
+| LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65, B-107 bis B-117 |
+| LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-47, B-48, B-64, B-119 bis B-123 |
+| LP-9 Profil 2 und Mesa-Generator | **groß** | B-08, B-21, B-26, B-46, B-52, B-54 |
+| LP-10 Nullpunkte, Werkzeuge, Profilstände | mittel | B-29, B-30, B-31, B-41, B-57, B-63, B-118 |
+| LP-11 Antasten und Werkzeuglänge | mittel | B-01 (Abheben), B-02, B-04, B-05, B-06, B-32, B-56 |
+| LP-12 Probelauf mit Z-Sperre | klein | B-01, baut die in LP-3 entfernte Funktion neu |
+| LP-13 Einrichtbetrieb und Assistent | mittel | B-45, B-53 |
+| LP-14 Editor und Expertenmodus | klein | B-39, B-40 |
+| LP-15 Installation, Kiosk, Update, Sicherung | **groß** | B-49, B-65 |
+| LP-16 Schnittstelle für KI-Agenten | mittel | Wunsch vom 26.12.2026 (Abschnitt 5 Q) |
+
+**Regeln für jedes Paket**
+
+- Zuerst ADR und Vertrag, dann ein Test, der heute scheitert, dann der Code.
+- Kein Test wird je übersprungen. Ab LP-2 ist ein Paket erst fertig, wenn alle
+  Integrationstests grün sind, die es betrifft. Rot bleibt nur, was ein späteres
+  Paket behebt, und das steht dabei.
+- Große Pakete werden in mehrere Pull Requests geteilt, höchstens ein Schritt je
+  Pull Request.
+- Änderungen an einem Sicherheitsweg liest ein Mensch, bevor sie auf `main`
+  kommen.
+- Nach jeder Etappe prüft ein Agent nach, der nicht daran mitgeschrieben hat.
+
+**Stand der Umsetzung**
+
+| Paket | Stand | Was dabei herauskam |
+|---|---|---|
+| LP-0 | umgesetzt am 23.12.2026 | Der Service nennt gesperrte Funktionen im Statusfeld `unavailable_functions`. LP-11 und LP-12 entfernen den jeweiligen Eintrag |
+| LP-1 | umgesetzt am 23.12.2026 | Die Tests bemerken 38 statt 21 der 42 absichtlichen Fehler, die übrigen vier liegen in Code, den LP-3, LP-6 und LP-11 ersetzen |
+| LP-2 | umgesetzt am 23.12.2026 | P01, P02 und P06 sind Integrationstests und bestehen, ebenso Meilenstein 2 und 9. Zwei Fehler der Prototypen fielen dabei auf. Zwei unabhängige Gegenprüfungen fanden danach weitere Lücken, alle sind behoben oder unten einem Paket zugeordnet. B-13 kam aus LP-3 dazu |
+| LP-3 | umgesetzt am 24.12.2026 | P03, P04 und P10 sind Integrationstests und bestehen, ebenso alle Meilensteine. B-15 und B-16 kamen aus LP-6 dazu, B-29 zum größten Teil aus LP-10. Zwei unabhängige Gegenprüfungen fanden vier Fahrfehler, die auch auf `main` stecken (B-67 bis B-70). Alle Funde sind behoben oder unten einem Paket zugeordnet |
+| LP-4 | umgesetzt am 24.12.2026 | P11 und P15 sind Integrationstests und bestehen. Ein Start mit veralteter Prüfung wird abgelehnt, der Fortschritt einer zwölffachen Schleife steigt gleichmäßig. B-44 kam aus LP-7 dazu, die Sperre für gefährlichen G-Code aus LP-8. Dabei und bei drei unabhängigen Gegenprüfungen fielen 23 weitere Fehler auf, die auch auf `main` stecken (B-71 bis B-93). Drei Runden mit je zwei Nachprüfern fanden in den Korrekturen noch Lücken und vier neue Fahrfehler, eine eigene Zufallsreihe einen weiteren. Alle Funde sind behoben oder unten einem Paket zugeordnet. Die Sperre für gefährlichen G-Code (B-73) hat nur eigene Tests, kein Unabhängiger hat sie angesehen |
+| LP-5 | umgesetzt am 25.12.2026 | Im Browser am LinuxCNC-Simulator nachgestellt: Netz weg im Jog, hängender und abgeschossener Service, jedes Statusfeld einzeln unlesbar, Werkzeugwechsel mit 28 Meldungen und neu geladener Seite. Zwei unabhängige Gegenprüfungen fanden 25 Mängel, darunter drei gefährliche: Ein gehaltener Jog fuhr an einer trägen Leitung bis 1,9 s weiter (B-97), ein Druck auf „Stopp“ traf nach dem Verschwinden der Tafel den Knopf darunter, ein Doppelklick bestätigte zwei Werkzeugwechsel (B-96). Nebenbei fiel auf, dass die Stopp-Leiter aus LP-3 eine schwere Maschine mitten im Bremsen ausschaltete (B-94). Drei Nachprüfer fanden in den Korrekturen noch 40 Mängel, im letzten Durchgang sieben und davon keinen gefährlichen. Danach fand ein Skript, das zufällig drückt, noch einen: Blitzte die Tafel nur kurz auf, startete ein später Finger einen Jog. Die gefährlichsten der Nachprüfer: Im LAN gaben zwei Geräte ihren Kommandos dieselben Kennungen, und ein nachgeholter Stopp galt als erledigt. Verschwand nach der Tafel auch der Hinweis, schaltete der nächste Druck die Maschine wieder ein. Drei weitere stecken auch auf `main` (B-99 bis B-101). Alles ist behoben oder unten einem Paket zugeordnet |
+| LP-6 | umgesetzt am 25.12.2026 | P05 ist ein Integrationstest und besteht, ebenso Meilenstein 5. Bestätigt wird durch Halten mit einem einzelnen Finger, geprüft im Browser am LinuxCNC-Simulator auf acht Bildschirmgrößen, mit Maus, Fingern, Handballen, hängender Seite und langsamer Leitung. Zwei unabhängige Gegenprüfungen fanden drei gefährliche Fehler: Nach einem abgebrochenen Wechsel fuhr das nächste Programm mit dem falschen Werkzeug (B-104), Z fuhr nach `G40` schräg in die fertige Kontur (B-105), und ein Druck auf „Programm stoppen“ ging verloren, wenn der Dialog gerade verschwand (B-106). Die Nachprüfung fand in den Korrekturen wieder drei gefährliche: Das „Stopp“, das danach noch wirkte, war unsichtbar und brach Programme ab, unter einem offenen Dialog wirkte es nicht, und wer einfach weiter hielt, bestätigte auch den nächsten Wechsel. Beim eigenen Nachmessen fiel noch auf, dass ein Finger beim Loslassen drückte, was inzwischen darunterlag. Der letzte Durchgang fand noch einen: Stand `G49` im selben Satz wie `G40`, hielt die neue Prüfung das Werkzeug für herausgefahren und sagte nichts. Seitdem schweigt sie nie, sie unterscheidet nur noch zwischen Frage und Hinweis. In 1622 ausgewürfelten Programmen blieb von 1947 schrägen Fahrten im Material, deren Satz weder X noch Y nennt, keine ungenannt, 35 kamen nur als Hinweis. Ein unabhängiger Prüfer fand danach nichts Gefährliches mehr. Alles ist behoben oder unten einem Paket zugeordnet |
+| LP-7 | umgesetzt am 25.12.2026 | Der Bildschirm ist neu aufgeteilt und gestaltet (ADR-0035, ADR-0036). „Stopp“ ist auf acht Bildschirmgrößen in jeder Ansicht, jedem Zustand und neben jedem Dialog ganz zu sehen und zu treffen, gemessen im echten Browser. Die Fallen a und c aus dem Prüfbericht lösen nichts mehr aus, 1 MiB G-Code steht in unter einer Sekunde da. Neu sind Tests im Browser, auch am echten LinuxCNC, und eine Liste absichtlicher Fehler für die Oberfläche. Zwei unabhängige Gegenprüfungen fanden 32 Mängel, die gefährlichsten: Ein Wischen über den Regler stellte den Vorschub auf 190 % (B-109). Eine Achse auf ihrem Referenzschalter fuhr andersherum los als angekündigt (B-107). „Spindel aus“ stand da, während sie noch auslief. Zum „Fortsetzen“ genügte ein Antippen. Neun gefährliche Fehler, die ein Prüfer selbst einbaute, bemerkte kein Test. Zwei frische Nachprüfer fanden danach noch 33 Mängel, elf davon gefährlich. Der größte steckt in jedem LinuxCNC: Es nimmt auf Port 5005 aus dem Netz Kommandos an, ohne PIN und am Service vorbei (B-111). F7 neben F6 ließ den Browser eine Frage stellen, und kein Druck auf „Stopp“ kam mehr an (B-112). Löste ein Referenzschalter erst unterwegs aus, fuhr seine Achse 800 mm verkehrt herum. Im Streifen unter „Stopp“ traf ein Finger „Zeile ausführen“. Ein dritter Nachprüfer fand in den Korrekturen daran noch neun Mängel, vier davon gefährlich: Die Aufsicht über die Referenzfahrt sah in zweien ihrer Abschnitte nicht hin, Strg+Umschalt+C legte weiter etwas über „Stopp“, und die Rückfrage vergaß einen wackelnden Schalter, sobald kurz etwas anderes lief. Dazu zwei alte: LinuxCNC glaubt einem losen Referenzschalter, und die Achse steht ganz woanders als angezeigt (B-116). Und nach einem Not-Aus mitten in der Referenzfahrt ließ sich die Maschine nicht wieder einschalten (B-117). Alles ist behoben oder unten einem Paket zugeordnet |
+| LP-8 | umgesetzt am 26.12.2026 | Bedienen geht nur noch mit dem Zugangsschlüssel des Rechners, aus dem Netz lässt sich nur noch zusehen (E10, ADR-0028). Die Angriffe aus dem Prüfbericht scheitern alle, nachgestellt mit denselben Skripten. Zwei unabhängige Code-Prüfungen fanden 34 Mängel, die gefährlichsten: Ein alter Link im selben Fenster, eine volle Platte, ein ungültiges Profil oder ein gestörtes Netz nahmen der Maschine den Bildschirm und damit „Stopp“. Ein Gerät im Netz zeigte vor der Anmeldung ein „Stopp“, das nichts bewirkte. Ein Update fragte nur einmal, ob die Maschine ruht, baute dann minutenlang und startete den Service neu, auch wenn inzwischen eine Achse fuhr. B-47 und B-48 kamen deshalb aus LP-15 dazu. Ein dritter Prüfer spielte das neue Wiki am Simulator nach und fand Anleitungen, nach denen das Werkzeug ins Werkstück gefahren wäre, dazu fünf Fehler der Steuerung (B-119 bis B-123), vier davon auch auf `main`. Alles ist behoben oder unten einem Paket zugeordnet. **Ein unabhängiger Angriffstest fehlt:** Den Agenten, der ihn machen sollte, hielt eine Schutzregel seines Anbieters an |
+
+Hinweise aus LP-1 für die nächsten Pakete:
+
+- LinuxCNC startet in einem Container nur mit dem Recht `IPC_OWNER`. Der Auftrag
+  „Umgebung und Modelle" zeigt, ob die Umgebung taugt, und muss immer grün sein.
+- Mit behobenem Start (B-23, B-24) bestehen Meilenstein 9 und 2 seit LP-2. Seit LP-3
+  bestehen auch 4 und 5.
+- `service/tests/hal/bench.py` führt kurze Skripte ohne den Service am echten
+  LinuxCNC aus. Taster- und Kartenmodell liegen daneben. Das Kartenmodell startet
+  mit den Vorgabewerten des Treibers: Fehlen im HAL die Pulszeiten, bricht
+  LinuxCNC wie an der echten Karte die erste Fahrt ab (B-21, für LP-9).
+- Wer geschützten Code ersetzt, passt `tools/mutation_check.py` an.
+- Für LP-4: Der Interpreter der Vorschau liest Werkzeugdaten aus dem Speicher
+  eines laufenden LinuxCNC. Fehlt es, stürzt der Prozess beim ersten `T` ab. Der
+  getrennte Vorschauprozess muss diesen Fall als Fehlermeldung auffangen.
+
+Hinweise aus LP-2 für die nächsten Pakete:
+
+- **Ein verspäteter Takt darf nicht sofort nachgeholt werden.** Der Prototyp tat das.
+  Zwei Wechsel in einer Millisekunde sieht der Echtzeitteil nicht: Das Lebenszeichen
+  fiel aus, und die Maschine ließ sich nach einem Hänger nicht mehr einschalten.
+- **Der HAL-Baustein `watchdog` überwacht nichts, solange er nicht scharf ist, und
+  behält dabei seine Freigabe.** Das Handbuch behauptet das Gegenteil. Die Kette hat
+  deshalb ein zusätzliches Tor, und nur eine ausgelöste Kette wird neu geschärft.
+- **`motion.feed-inhibit` hält nur Programme an.** Einen Jog hält `motion.jog-stop`
+  an, eine Referenzfahrt nichts von beidem. Die Prototypen maßen nur Programme.
+- **systemd darf nur den Service selbst beenden** (`KillMode=process`). Sonst stirbt
+  nach einem Absturz auch der Echtzeitteil, die Achsen enden ohne Rampe, und seine
+  Ausgänge bleiben stehen, wie sie waren.
+- LP-4: Eine Vorschau gibt es nur bei bereiter Steuerung. Ohne die Werkzeugdaten eines
+  laufenden LinuxCNC stürzte der Service mit dem Interpreter ab.
+- LP-5: Tausend leere Verbindungen verbrauchen alle Dateinummern des Service. Die
+  Aufsicht übersteht das, neue Verbindungen und die Diagnose nicht. Die Zahl der
+  Verbindungen je Gerät braucht eine Grenze.
+- LP-5: Holt niemand die Meldungen von LinuxCNC ab, bleibt `milltask` stehen, sobald ihr
+  Puffer voll ist, und die Steuerung fällt aus. Das Abholen darf also nie enden (B-33). Seit
+  LP-4 hat der Puffer Platz für Tausende statt für 25.
+- LP-9: `release.card` und `release.drives` melden `null`. Ihre Signale gehören als
+  weitere Eingänge an das Tor in `core/machine/release_chain.py`.
+- LP-9: Bei einer Mesa-Karte fragt der Service jeden Eingang mit einem eigenen
+  `halcmd` ab. Der Maschinenprozess kann sie im Takt mitlesen.
+- LP-10: Laufordner und Protokoll liegen noch unter `~/.xoriancnc/`, die Nullpunkte in
+  `runtime/<Profil>/xoriancnc.var`.
+
+Hinweise aus LP-3 für die nächsten Pakete:
+
+- LP-4: Die Vorschau läuft weiter im Service und blockiert ihn. Die Achsen betrifft das
+  nicht mehr, Anzeige und Antworten schon. LinuxCNC bindet seine Werkzeugdaten nur beim
+  ersten Statusabruf eines Prozesses ein. Der Service holt das vor jeder Vorschau nach.
+  Nach einem Neustart der Steuerung prüft sie trotzdem gegen die Werkzeuge des vorigen
+  Laufs. Erst ein eigener Prozess je Vorschau behebt das.
+- LP-4: LinuxCNC liest die Programmdatei bei jedem Start neu von der Platte. Die
+  Laufkopie muss also schon beim Laden geöffnet werden.
+- LP-4: Die Vorschau zeigt die Spitze des Werkzeugs. Die Startprüfung gegen den Verfahrweg
+  braucht zusätzlich die Längenkorrektur, die beim Start gilt.
+- LP-4: Steht eine Achse genau am Ende ihres Verfahrwegs, lehnt LinuxCNC durch Rundung
+  manchmal eine Bewegung ab, die dort beginnt. Die Startprüfung muss Grenzfälle melden,
+  nicht nur Überschreitungen.
+- LP-5: Alle neun Nullpunktsysteme stehen schon im Vertrag und in der Auswahl. Ein
+  Ereignis, das dem Vertrag widerspricht, beendet die Verteilung nicht mehr.
+- LP-6: Der Werkzeugwechsel hängt schon an den HAL-Pins, jede Anforderung hat eine Nummer, und
+  eine Bestätigung gilt nur für einen Wechsel. Der Dialog hat kein Tastenkürzel mehr (B-16).
+  Es fehlen `TOOL_CHANGE_QUILL_UP` und `tool_change.confirm`.
+- LP-10: LinuxCNC arbeitet mit einer Kopie der Nullpunkte im Speicher, der Service sichert
+  sie laufend (`core/parameter_file.py`). Ein gesetzter Nullpunkt gilt damit sofort in der
+  Vorschau und übersteht einen Absturz. Es fehlen Verlauf, Rücknahme und Rückfrage.
+- LP-10: `G10 L1` ändert die Werkzeuglänge in LinuxCNC, die Oberfläche zeigt weiter die alte.
+  Das Zurücklesen der Tabelle muss auch das bemerken.
+- LP-11: Ein Ablauf im Maschinenprozess ist ein Generator in `operations.py`. Scheitert
+  er, hält `_conduct` die Maschine an, das gilt auch für jeden neuen.
+- LP-12: Der Eingang „Spindel erlaubt" der Freigabekette ist entfernt, er gehörte zum
+  alten Probelauf. Die Z-Sperre braucht dort einen neuen.
+
+Hinweise aus LP-4 für die nächsten Pakete:
+
+- **Der Interpreter hält Sperren, die `milltask` braucht.** Endet er mit der Sperre der
+  Werkzeugdaten in der Hand, fällt nach 0,6 s die Steuerung aus. Der Prototyp P11 teilte sie
+  mit der laufenden Steuerung und hätte beim Abbruch nach 15 s die Maschine anhalten können.
+  Wer künftig etwas aus LinuxCNC in einem eigenen Prozess benutzt, muss ihn abschotten wie
+  `core/preview/interpreter.py`.
+- **Nachtrag zu LP-3:** Gibt ein Programm viele Meldungen am Stück aus, konnte die Steuerung
+  beim Start ausfallen, im Versuch etwa jedes dreißigste Mal. LinuxCNC wartete auf Platz im
+  Meldungspuffer, der Maschinenprozess auf die Antwort von LinuxCNC. Der Puffer ist jetzt
+  500-mal so groß, und ein Test stellt den Augenblick gezielt her.
+- LP-5: Fortschritt und Restzeit stehen im Status und sind `null`, wenn sie unbekannt sind.
+- LP-5: Schreibt ein Programm selbst `G64` ohne `P`, rundet LinuxCNC jede Ecke, so weit es will. In
+  vier Beispielprogrammen von LinuxCNC waren es im Versuch 0,3 bis 2 mm. Das steht nur in der
+  Anleitung, die Startprüfung könnte es sagen.
+- LP-6: Werkzeugwechsel zählen nicht zur Restzeit. Der Dialog kann sie aus der
+  Werkzeugliste der Startprüfung ankündigen.
+- LP-7: Der Startdialog verdeckt den Stopp-Knopf noch wie jeder Dialog, schließt sich aber,
+  sobald ein Programm läuft. Mit der Tabulatortaste erreicht man die Knöpfe dahinter.
+- LP-7: In „Ausführen" steht „Stopp" jetzt ganz oben und bewegt sich nicht mehr. Bei 1280×800
+  ist er ohne Scrollen zu sehen, bei 1024×600 nicht: Positionsanzeige und Navigation nehmen
+  zu viel Höhe, und bei 1280 px verdeckt die Navigation die Umschalter der Positionsanzeige.
+- LP-7: Der Editor hält die Seite bei 100 000 Zeilen 1 s beim Öffnen und 0,2 bis 0,5 s je Taste
+  an. Steht „Stopp" in jeder Ansicht, braucht er eine Größengrenze oder einen eigenen Aufbau.
+- LP-8: Gefährlicher G-Code wird beim Prüfen, in der Vorschau und in MDI gesperrt
+  (`core/unsafe_code.py`), hochladen lässt er sich noch. Befehle in Namen von
+  Unterprogrammen (B-73) waren im Konzept nicht vorgesehen.
+- **LinuxCNC führt Nullpunkt, Werkzeuglänge und modale G-Codes doppelt.** Der Status nennt,
+  was ausgeführt ist, der Interpreter rechnet mit seinem eigenen Stand. Nach jedem Abbruch
+  gehen beide auseinander (B-81). Wer im Maschinenprozess einen Ablauf abbricht (LP-6, LP-11,
+  LP-12), verlässt sich auf den Abgleich in `core/machine/offsets.py`. Nach jedem Programm
+  gelten `G21` und `G90`.
+- **Was die Vorschau meldet, ist nur so gut wie das Modul `gcode`.** Es kennt die Achslage nur
+  nach Geraden, weiß nichts von `M61` und beendet ein Programm bei `M99`. Der Vorschauprozess
+  gleicht das aus und vergleicht seine Rechnung mit der des Interpreters. Für jeden Befehl, den
+  ein Paket neu benutzt, gehört trotzdem ein Vergleich mit der gefahrenen Bahn in
+  `tests/test_checked_path.py`.
+- **LinuxCNC lässt Wege im Vorschub aus**, die beim Werkzeugwechsel, bei `M66`, `G38` und
+  `G10 L0` noch warten (B-86). LP-6, LP-11 und LP-12 schreiben solche Befehle nie in den Satz
+  einer Bewegung.
+- **LinuxCNC nimmt mehr in das nächste Programm mit, als man denkt.** Was genau, steht in
+  [`steuerung.md`](../service/steuerung.md) unter „Für Entwickler". Wer einen neuen Befehl
+  zulässt, sieht zuerst nach, ob er dort hingehört.
+- LP-5: Die Oberfläche zeigt nirgends, ob gerade `G20` oder `G91` gilt. In der MDI-Ansicht
+  gehören die modalen G-Codes in die Anzeige, der Status nennt sie schon (`active_gcodes`).
+- Idee für später: Der Maschinenprozess prüft im Lauf nur, ob die Achsen im geprüften Bereich
+  bleiben. Er könnte die Lage auch mit der Bahn der Vorschau vergleichen und schon bei der
+  ersten Abweichung halten.
+- LP-5: Meldungen eines Programms sind auf zehn je Sekunde begrenzt, 32 offene Kommandos je
+  Verbindung sind das Höchste. Beides ersetzt keine Grenze für die Zahl der Verbindungen.
+- LP-10: Der Zeitpunkt, zu dem ein Nullpunkt gesetzt wurde, gilt nur bis zum Neustart der
+  Steuerung und gehört in den Verlauf. Der Service kennt die Werkzeuglängen aus dem Speicher
+  von LinuxCNC und damit auch `G10 L1`. Nur die Werkzeugtabelle in der Oberfläche zeigt weiter
+  die alte Länge.
+- LP-10: Ein nie erreichtes `G10` für ein anderes Nullpunktsystem, `G28.1` oder `G30.1` bleibt nach
+  einem Stopp gespeichert. Der Verlauf muss solche Änderungen zeigen und zurücknehmen können.
+- LP-10: Ist der Arbeitsspeicher voll, sichert LinuxCNC seine Nullpunkte nicht und merkt es
+  nicht. Der Service lehnt dann jede Startprüfung ab und behält die letzte gute Fassung. Der
+  Verlauf muss diesen Fall anzeigen.
+- LP-11: Nach einem `G38` ist der Weg unbekannt. Die Startprüfung verlangt dafür eine
+  Bestätigung, eigene Antastabläufe brauchen sie nicht.
+- LP-12: `program.start` hat schon die Laufart `z_locked`. Es fehlt nur, dass der Service
+  sie annimmt.
+- LP-14: „Prüfen" im Editor speichert nicht mehr, und vor dem Überschreiben einer fremden
+  Änderung kommt eine Rückfrage. Es fehlt die Rückfrage beim Hochladen. Den Wechsel der Ansicht
+  übersteht ein Entwurf seit LP-7.
+- LP-15: Fehlt dem Browser WebGL, sagt die Vorschau das. Auf dem Kiosk nachmessen.
+
+Hinweise aus LP-5 für die nächsten Pakete:
+
+- **Ein neues Statusfeld** kommt zuerst in den Vertrag, dann mit `add_field`
+  (`core/status_fields.py`) in den Status. Nur so nimmt es bei einem Fehler kein anderes mit. Für die Oberfläche ist jedes
+  Feld eines, das fehlen kann: Der Typ zwingt dazu, und was daran hängt, ist dann gesperrt.
+- **Eine Meldung sagt, was war, der Status, was ist.** Wer auf den Bediener wartet, trägt sich in
+  `pending` ein und verlässt sich nicht darauf, dass eine Meldung ankommt.
+- **Eine neue Schleife im Service** läuft in `_repeat` und endet mit keinem Fehler.
+- **Klicks gibt es nicht für jeden Finger.** Liegt schon einer auf dem Bildschirm, meldet der
+  Browser den zweiten nur als Druck. Das fiel erst im echten Browser auf, die Tests der
+  Oberfläche bilden es nur nach. Was anhält, benutzt deshalb `StopButton`.
+- LP-6: Der offene Wechsel steht mit Nummer und Werkzeug in `pending`, der Dialog folgt ihm. Ein
+  eigenes Feld `tool_change` braucht es nicht mehr. `tool_change.confirm` löst dann `event.ack` ab,
+  das bis dahin bleibt.
+- LP-7: Die Tafel „Keine Verbindung zur Maschine" hat ihren eigenen Stopp-Knopf und deckt alles
+  andere zu. Der Hinweis „Stopp nicht zugestellt" steht am oberen Rand, unlesbare Angaben am
+  unteren. Der feste Rahmen muss beiden Platz lassen.
+- LP-7: `tools/mutation_check.py` kennt nur den Service. Für die Oberfläche liefen in LP-5 einmalig
+  341 eingebaute Fehler. Von den ersten 157 bemerkte zuerst kein Test 27, von 65 zweier
+  Prüfer keiner 40. Das gehört ab LP-7 in die CI.
+- LP-7: Bei 1024 × 600 beginnt „Stopp" unter „Ausführen" erst bei 603 Pixeln, also unter dem
+  Bildrand. Der feste Rahmen aus LP-7 behebt das für jede Ansicht. Ist der Bildschirm niedriger
+  als etwa 260 Pixel, deckt der Balken zur ausgefallenen Steuerung die Navigation zu.
+- LP-7: Jeder Dialog steckt in `Dialog`, jede Tafel in `StopPanel`, und was etwas bestätigt, wartet
+  mit `useSettled` (ADR-0034). Von B-43 ist damit erledigt: Kein Dialog wählt die Bestätigung vor,
+  und Tasten fahren nur, wenn jemand es einschaltet. Offen ist die Rückfrage vor der Referenzfahrt.
+- LP-7: Ist die Liste der Koordinatensysteme aufgeklappt, schließt der erste Druck auf „Maschine
+  ausschalten" nur die Liste. Neun Knöpfe statt der Liste beheben das. Und wer in der
+  Bahnvorschau eine Maustaste hält, erreicht mit der anderen keinen Knopf.
+- LP-8: Verlangt der Service eine Anmeldung, sagt er es jetzt von sich aus (`access.required`).
+  Vorher nimmt er nur die Anmeldung an, höchstens 2048 Zeichen, und prüft je Gerät eine PIN auf
+  einmal in einem eigenen Thread. Die Grenze von 32 Verbindungen gilt je Adresse: Geräte hinter
+  einem gemeinsamen Zugang zählen als eines.
+- LP-10: `tool.table.update` ersetzt die ganze Tabelle, ohne zu fragen, auf welchem Stand der
+  Bediener war. Zwei Geräte überschreiben einander so weiterhin (B-95). Das Kommando braucht den
+  Stand, von dem es ausgeht.
+- LP-13: Zur Inbetriebnahme gehört, den Bremsweg an der Maschine zu messen, aus dem Eilgang und
+  auf einem Bogen. Er ist zwei- bis viermal so lang, wie die Beschleunigung im Profil erwarten
+  lässt (B-94).
+- LP-9: Die Eingänge einer Mesa-Karte liest der Service noch mit `halcmd`. Hängt das, hält es ihn
+  jedes Mal eine Viertelsekunde auf, danach versucht er es 1 s lang nicht wieder. Im
+  Maschinenprozess entfällt das.
+- LP-9: Ist ein Eingang nicht lesbar, fehlt `io` ganz, statt „nicht betätigt" zu melden.
+- LP-9: Unter 20 mm/s² bremst ein Bogen länger, als der Service auf die Antwort eines Stopps wartet
+  (10 s), unter 13 mm/s² länger, als er beim Beenden wartet (15 s). Die Profilprüfung muss so
+  kleine Beschleunigungen ablehnen.
+- LP-9: Die Freigabekette lässt den Achsen 0,15 s zum Bremsen, für jede Maschine gleich. Eine
+  schwere steht dann noch lange nicht (B-94). Das Profil braucht dafür einen eigenen Wert,
+  abgewogen gegen den Weg, den sie ohne Aufsicht noch fährt.
+
+Hinweise aus LP-6 für die nächsten Pakete:
+
+- **`HoldButton`** ist für alles, was Spindel oder Achsen in Gang setzt, während eine Hand in der
+  Maschine sein kann. Ein Klick oder eine Taste ersetzt das Halten nicht.
+- **Ein Prüfskript kann einen Wechsel nicht mehr mit einem Klick bestätigen.** Es muss den Knopf
+  eine Sekunde halten, siehe `ui/tests/pointer.ts`.
+- **Was im Browser geschieht, zeigt nur der Browser.** Dass ein Finger beim Loslassen auf das klickt,
+  was inzwischen darunterliegt, fiel in keinem Test auf, erst am nachgestellten Telefon.
+- LP-9: Ein Profil gilt nur, wenn die Null der Z-Achse oben liegt. Der Assistent (LP-13) muss die
+  Grenzen gleich so eintragen.
+- LP-10: Welches Werkzeug steckt, vergisst LinuxCNC bei jedem Neustart. Die Startprüfung sagt es
+  nur, wenn die Längenkorrektur gilt. Das Werkzeug gehört wie der Nullpunkt zu den Daten der
+  Maschine und nach einem Neustart bestätigt.
+- LP-11: Nach dem Bestätigen eines Wechsels wäre der Augenblick, die Länge zu messen. Gemessen wird
+  immer für das Werkzeug, mit dem LinuxCNC rechnet. Nach einem abgebrochenen Wechsel ist das
+  vielleicht nicht das, das steckt (B-104).
+- LP-7: Nach „Stopp" steht noch 0,3 bis 0,4 s „Programm läuft" da, obwohl die Achsen schon stehen.
+- LP-7: Verschwindet der Wechseldialog, während der Fokus der Tastatur darin auf „Programm stoppen"
+  lag, hält die nächste Taste nichts an. Mit Maus oder Finger wirkt der stehen gebliebene Knopf.
+- LP-7: Von 438 absichtlichen Fehlern in der Oberfläche bemerken die Tests 437, der übrige ändert
+  nichts. Die Liste liegt noch nicht im Repository: In der CI kostete sie je Lauf etwa 25 Minuten.
+  LP-7 ändert die meisten Ansichten und entscheidet, ob sie dazukommt.
+- LP-7: Verschwindet eine Tafel oder ein Dialog von selbst, bleibt „Stopp" daraus 2 s stehen
+  (B-106). Das gilt für jeden `StopButton` von selbst. Ein eigener roter Knopf daneben hätte es nicht.
+- LP-12: Im Probelauf wartet das Programm bei jedem `M6` genauso. Zu entscheiden ist, ob der
+  Bediener dort wirklich wechselt. Die Fahrt nach oben ist dann nur gedacht, Z steht schon oben.
+
+Hinweise aus LP-7 für die nächsten Pakete:
+
+- **Wer eine Ansicht baut**, nimmt `Pane`, `Softkey`, `Dialog` und die Token aus `tokens.css`. Die
+  Regeln stehen in [`bildschirmstruktur.md`](../ui/bildschirmstruktur.md).
+- **Was fährt, solange jemand hält, darf nicht an der Taste hängen.** Sie kann sich unter dem Finger
+  ändern. Der Totmann im Maschinenprozess hilft dagegen nicht, denn die Oberfläche erneuert ja weiter.
+- **Vier Prüfungen gibt es jetzt für die Oberfläche:** Tests in jsdom, eingebaute Fehler
+  (`npm run test:faults`), den echten Browser mit nachgestelltem Service und den echten Browser am
+  LinuxCNC-Simulator. Was sich drücken lässt, gehört in den Browser, denn jsdom ordnet nichts an und
+  kennt weder Finger noch `inert`.
+- **Was der Browser außerhalb der Seite zeichnet, sieht kein Test:** Menüs, Blasen für Passwörter und
+  Downloads, Listen. Geprüft hat sie ein Agent mit einem echten Fenster und einer echten Maus. Alles davon
+  schluckt den nächsten Druck, auch einen auf „Stopp".
+- **Ein Finger trifft, was der Browser für das Nächste hält**, nicht, was genau darunterliegt. Eine Lücke
+  zwischen zwei Tasten ist deshalb kein Abstand. `elementFromPoint` kennt das nicht, nur eine echte Berührung.
+- **Ein eingebauter Fehler, der die Seite nur zerbricht, beweist nichts.** Die Fehlerliste der Oberfläche fragt
+  deshalb zuerst den TypeScript-Compiler, und der rote Test muss ein zweites Mal rot werden.
+- LP-8: Das Repository ist öffentlich und nennt im Prüfbericht jede offene Lücke. B-19, B-35 und
+  B-37 sind damit bekannt, bevor sie geschlossen sind. Der Port 5005 von LinuxCNC (B-111) ist seit LP-7 zu.
+  Auf `main` und in jeder gewöhnlichen Installation ist er weiter offen.
+- LP-9: Die Referenzfahrt achtet unterwegs auf keine Grenze (B-08). Der Maschinenprozess wacht seit LP-7 über
+  jeden Abschnitt (B-107), und um den Schalter herum enden sie nach 25 mm. Löst der Schalter aber nie aus,
+  fährt die Achse bis zu ihrem Anschlag, spätestens nach dem ganzen Verfahrweg ist Schluss. Dafür braucht es
+  die Endschalter. Mit Öffnern (E3) sieht ein abgerissener Draht wie ein ausgelöster Schalter aus.
+- LP-9: Nach der Referenzfahrt steht jede Achse 1 mm vor ihrem Schaltpunkt. Hat der Schalter mehr Schaltweg,
+  bleibt er ausgelöst, die Rückfrage kommt jedes Mal, und niemand sieht mehr nach. Der Abstand gehört ins Profil.
+- LP-9: Hängen mehrere Schalter einer Achse am selben Eingang, weiß die Software nicht, an welchem Ende die Achse
+  steht. Das muss das Profil sagen, und die Rückfrage muss es nennen.
+- LP-9: Steht eine Achse auf ihrem Endschalter, lässt sich die Maschine nicht einschalten, und niemand kann die
+  Achse wieder wegfahren, außer von Hand. LinuxCNC kennt dafür `override_limits`. Gebraucht wird ein Weg, der nur
+  vom Schalter weg führt.
+- LP-9: Schaltet ein Referenzschalter, ohne dass etwas fährt, ist sein Draht lose. Das merkt heute nur die offene
+  Rückfrage auf einem einzelnen Gerät und die Referenzfahrt selbst. Es gehört in den Maschinenprozess, der die
+  Schalter immer sieht, auch nach der Referenzfahrt. Das finge auch den Rest von B-116.
+- LP-11 und LP-12: „Antasten", „Länge messen" und „Probelauf" haben schon ihren Platz in der
+  Tastenreihe. Ein Druck sagt heute, warum es sie noch nicht gibt.
+- LP-15: Der Kiosk braucht einen Bildschirm ab 1280 × 800 und soll Vergrößern und Zurückwischen im
+  Browser abschalten, ebenso die Blase für Downloads. Die Dateiauswahl beim Hochladen verdeckt „Stopp", dort braucht es einen anderen
+  Weg, etwa eine eigene Liste der Dateien auf dem USB-Stick. `diagnostics.simulated_io` im Profil liest niemand,
+  und ob aiohttp (Apache-2.0) neben LinuxCNC (nur GPL 2) weitergegeben werden darf, ist offen
+  (`docs/lizenzen.md`).
+
+Hinweise aus LP-8 für die nächsten Pakete:
+
+- **Kein Recht aus einer Adresse.** Wer einen neuen Weg in den Service baut, muss nichts dafür tun: Die
+  Prüfung von Herkunft und Rechnername sitzt vor der Verteilung, und ein Test ruft jeden Weg mit fremder
+  Herkunft auf. Was ein Beobachter lesen darf, ist einzeln freizugeben.
+- **Was Fremde auslösen können, darf nichts Unbegrenztes tun:** keine Zeile ins Protokoll je Versuch
+  (`FaultLog.note`), keine Berechnung in der Hauptschleife, keine offene Verbindung ohne Grenze.
+- Der Schlüssel überlebt einen Neustart des Service absichtlich. Sonst stünde der Bediener nach einem Absturz
+  ohne „Stopp" da.
+- LP-9: `[network]` in alten Profilen hat keine Wirkung mehr und entfällt mit Profil 2.
+- LP-9: Eigene HAL-Zeilen gelten nur für Profile mit einer Karte und kommen aus `/etc/xoriancnc/custom.hal`.
+  Gelaufen sind sie bisher nur am Simulator, beim Generat der Karte ist nur der Text geprüft.
+- LP-15: `rtapi_app` lädt mit Systemrechten Module aus jedem Ordner, auch `../../../tmp/x.so`. Wer das Konto
+  `xorian` hat, hat damit den Rechner. Erst zwei Konten schließen das: eines für den Service, eines für
+  LinuxCNC. Der Socket dazwischen gehört dann beiden.
+- LP-15: Das neue Kioskfenster muss die Startseite oder den Schlüssel lesen können. Chromium als Snap darf es
+  nicht. `update.sh` baut seit LP-8 neben der laufenden Fassung und tauscht erst, wenn die Maschine ein
+  zweites Mal ruht. Den Weg zurück gibt es noch nicht.
+- **Was der Bildschirm der Maschine braucht, darf an nichts anderem hängen.** Volle Platte, ungültiges Profil,
+  gestörtes Netz, ein alter Link im selben Fenster: Jedes davon nahm der Maschine im Versuch das „Stopp".
+- LP-10: Die Startprüfung weiß nicht, mit welcher Länge Z gesetzt wurde, und fragt deshalb (B-119). Merkt sich der
+  Service zu jedem Nullpunkt Werkzeug und Korrektur, kann er es selbst entscheiden.
+- LP-14: Ein Kommentar mit `<`, etwa `(Vorschub so < 500)`, gilt beim Speichern manchmal als gesperrter Befehl. Der
+  Editor soll die Stelle zeigen und sagen, was hilft.
+- LP-15: Stürzt die Seite im Kiosk ab, bleibt die Fehlerseite des Browsers stehen, ohne „Stopp". Das neue Kioskfenster
+  muss sie von selbst neu laden. Die Blase für Downloads rät außerdem zu Esc, und das ist hier „Stopp".
+- LP-15: `network-online.target` verzögert den Start ohne Netz um bis zu zwei Minuten. Für das Zusehen ist es nicht mehr
+  nötig, der Service versucht es alle 30 s. Die Karte am Netzwerkkabel braucht es vielleicht noch.
+- LP-15: Der Treiber der Karte schreibt Firewall-Regeln und schaltet IPv6 an der Netzwerkkarte ab. Die Regeln
+  gehen mit den neuen Einschränkungen von systemd, ausprobiert ohne Karte. IPv6 gab es in der Prüfumgebung
+  nicht.
+
+Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
+keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
+0,0001 mm Luft. Der Socket überträgt ganze Pakete
+(`SOCK_SEQPACKET`) statt Zeilen. Es gibt einen zweiten Ablehnungsgrund
+`control_starting`. Ohne Antwort gilt die Steuerung nach 0,5 s als ausgefallen und wird
+beendet. Bei jedem Start prüft ein Selbsttest die Freigabekette. Der Maschinenprozess
+überwacht zusätzlich, ob LinuxCNC den Not-Aus bemerkt und der Echtzeitteil rechnet. Die
+Nachrichtenversion bleibt 1, bis das erste Mal eine Oberfläche getrennt vom Service
+ausgeliefert wird. Den Jog erneuert ein eigenes Kommando `jog.renew`, damit eine
+verspätete Erneuerung nie eine Bewegung beginnt. Programme und Werkzeugtabelle lassen
+sich auch ausgeschaltet laden. Die Referenz verwirft zusätzlich der Maschinenprozess,
+weil `VOLATILE_HOME` nicht jeden Fall abdeckt. Das Alter der Werte prüft auch der Service: Jedes
+Kommando nennt, von wann die Anzeige davor war. Gedrückte Jog-Knöpfe und Kommandos aus einem
+langsamen Netz verfallen damit, ohne dass jemand der Oberfläche vertrauen muss. Im
+Werkzeugwechsel ist kein Knopf vorgewählt, auch „Programm stoppen“ nicht: Eine Leertaste zum
+Rollen brach sonst das Programm ab.
+
+### 7.2 Die Pakete
+
+**LP-0 Sofort sperren**
+
+1. Ablehnungsgrund `not_available` im Vertrag und als deutscher Text.
+2. `program.start` mit `dry_run: true` und alle `probe.*` außer `probe.abort`
+   ablehnen, die Knöpfe ausgrauen.
+3. Hinweis im README: „Nicht mit angeschlossenen Motoren betreiben.“
+
+*Dateien:* `docs/api/`, `core/commands.py`, `ui/src/i18n/de.ts`, `README.md`.
+*Fertig, wenn* ein Test je Kommando die Ablehnung zeigt.
+
+**LP-1 Testfundament und CI**
+
+1. CI nach dem Entwurf im Prüfbericht (8.5), Wächter und `mutanten.py` nach
+   `tools/`.
+2. `docs/api/` wird einzige Quelle der Schemata.
+3. Taster- und Kartenmodell nach `service/tests/hal/` übernehmen, sauber
+   geschrieben.
+4. README-Schnellstart berichtigen, Projektbericht mit Datum und Verweis auf den
+   Prüfbericht versehen.
+
+*Fertig, wenn* die CI läuft und die vier Integrationstests **rot** sind, nicht
+übersprungen.
+
+**LP-2 Maschinenprozess und Freigabekette**
+
+1. ADR-0023 und ADR-0024.
+2. Neues Paket `core/machine/`: Takt und Socket, Überwachung, HAL-Pins,
+   Start aus dem Service.
+3. INI vollständig, `DISPLAY` zeigt auf den Maschinenprozess.
+4. Freigabekette als gemeinsamer Baustein beider Generatoren.
+5. Protokoll, Health und `link.linuxcnc` aus echten Signalen,
+   `control.restart`.
+6. Profilaktivierung als Vorgang im Hintergrund.
+
+*Dateien:* neu `core/machine/`, `core/simulator.py` (Start, Stopp und Generator
+herauslösen), `xoriand/app.py`. *Vorlage:* `maschine.py`, `gegenstelle.py`.
+*Fertig, wenn* P01, P02 und P06 als Integrationstests bestehen und Meilenstein 9
+grün ist.
+
+**LP-3 Zustand, Kommandos, Totmann, Stopp**
+
+1. ADR-0025, Tabellen aus 4.4 und 4.5 nach `docs/service/zustandsmaschine.md`.
+2. Zustandsmodell als reine Funktion: Statuswerte hinein, `activity` heraus.
+   Getestet mit aufgezeichneten echten Statusfolgen.
+3. Abläufe für Einschalten, Referenzfahrt, MDI, Schritt und Stopp-Leiter.
+4. Alle Kommandos in den Maschinenprozess umziehen. Alten Probelauf, altes
+   Antasten und jedes `wait_complete()` **löschen**.
+5. Programmende mit Grund, Rückkehr auf Manuell.
+6. Totmann mit 0,5 s Frist, Erneuerung alle 0,15 s.
+7. `VOLATILE_HOME` nach Profil.
+
+*Dateien:* `core/machine/`, `core/commands.py`, `core/state_machine.py`,
+`docs/api/`. *Vorlage:* `maschine.py`. *Fertig, wenn* P03, P04 und P10 als
+Integrationstests bestehen, Meilenstein 2 und 4 grün sind und jede Operation
+einzeln scheitern darf, ohne dass die Maschine weiterfährt.
+
+**LP-4 Vorschau, Laufkopie, Startprüfung**
+
+1. ADR-0026.
+2. Vorschau in eigenen Prozess mit Zeit-, Speicher- und Punktgrenze, Ergebnis
+   zwischenspeichern.
+3. Laufkopie beim Laden, Original frei bearbeitbar.
+4. `program.check` und Startdialog nach Abschnitt 5 E.
+5. Fortschritt und Restzeit aus der Bewegungsliste.
+
+*Dateien:* `core/preview.py`, `core/program_store.py`, `api/status_stream.py`,
+`ui/src/views/execute-view.tsx`. *Vorlage:* `p_vorschau.py`. *Fertig, wenn* P11
+besteht, ein Start mit veralteter Kennung abgelehnt wird und eine zwölffache
+Schleife stetig steigenden Fortschritt zeigt.
+
+**LP-5 Status, Meldungen, Messwerte**
+
+1. Statusaufbau mit Fehlerfang je Teil, `invalid`, `sent_at`, neun
+   Nullpunktsysteme.
+2. Eigene Warteschlange je Client, WebSocket-Ping.
+3. Meldungsspeicher mit Nummern, Schwere und Nachlieferung.
+4. Prüfung der Umrichterwerte.
+5. Alterung in der Oberfläche: grau nach 0,5 s, gesperrt nach 2 s.
+
+*Dateien:* `api/status_stream.py`, `core/modbus.py`, `ui/src/state/`. *Fertig,
+wenn* `s_g591.py`, `s_slow.py haengt` und `d_fakes.py` aus dem Prüfbericht keinen
+Stillstand mehr zeigen.
+
+**LP-6 Werkzeugwechsel**
+
+1. ADR-0027.
+2. HAL-Pins in beiden Generaten, `TOOL_CHANGE_QUILL_UP = 1`.
+3. `tool_change` im Status, `tool_change.confirm`.
+4. Neuer Dialog ohne Tastenkürzel.
+
+*Dateien:* Generatoren, `core/machine/`,
+`ui/src/components/tool-change-dialog.tsx`. *Vorlage:* `p_wechsel.py`. *Fertig,
+wenn* P05 besteht und Meilenstein 5 grün ist. **Danach F1 bewerten.**
+
+**LP-7 Bildschirm und Bedienung**
+
+1. Fester Rahmen nach dem Entwurfsbild.
+2. Regeln für Dialoge, Tastatur, Referenzfahrt, Jog-Geschwindigkeit, Diagnose.
+3. Zeilenanzeige nur für den sichtbaren Teil.
+4. Browsertests gegen den Simulator, neue Entwicklungsabhängigkeit mit
+   ADR-Eintrag.
+
+*Dateien:* `ui/src/app.tsx`, `ui/src/components/`, `ui/src/views/`,
+`ui/src/styles/global.css`. *Fertig, wenn* „Stopp“ bei 1280 × 800 in jeder Ansicht
+und über jedem Dialog sichtbar ist, `browser/fallen.js a` und `c` nichts mehr
+auslösen und 1 MiB G-Code in unter 1 s erscheint.
+
+**LP-8 IT-Sicherheit**
+
+1. ADR-0028.
+2. Prüfung von Herkunft und Rechnername vor jeder Anfrage.
+3. Schlüsseldatei für das Kioskfenster, Rechte nur noch darüber.
+4. LAN nur Beobachten, eigenes Geheimnis, Sperre, Verschlüsselung.
+5. Dateischreibende G-Code-Kommentare ablehnen, `custom_hal` aus der
+   Schnittstelle entfernen.
+6. Entwicklungsabhängigkeiten aktualisieren.
+
+*Dateien:* `api/access.py`, `api/status_stream.py`, `core/program_store.py`,
+`config/profile.py`. *Fertig, wenn* `s_sec.py`, `s_lan.py`, `s_proxy.py` und
+`s_akt.py hal` nur noch Ablehnungen zeigen.
+
+**LP-9 Profil 2 und Mesa-Generator** (braucht E1 bis E6)
+
+1. ADR-0029, Schema für Profil 2, Umstellung alter Profile.
+2. Datentabelle je Karte, zuerst nur für die gewählte.
+3. Generator mit allen Schutzketten, Antriebszeiten, Spindel, Referenzfahrt, dazu
+   „Parken und ausschalten“.
+4. Profilprüfung mit Rechnung in der Meldung, Warnungen mit Bestätigung.
+5. Kartenerkennung per UDP.
+6. Alte Vorlage und altes Testprofil ersetzen.
+
+*Dateien:* `docs/api/profile.schema.json`, `config/profile.py`, Mesa-Generator,
+`core/profile_manager.py`, `profiles/uhpc-mill.toml`. *Vorlage:* `karten.py`,
+`karte.py`, `p_mesa.py`. *Fertig, wenn* P13 als Integrationstest besteht und
+`d_profil.py` nur noch sinnvolle Profile durchlässt. **Danach F2 bewerten.**
+
+**LP-10 Nullpunkte, Werkzeuge, Profilstände**
+
+1. ADR-0030, `machine_id`, neue Ordner, Übernahme vorhandener Daten.
+2. Sichern nach jeder Änderung, Verlauf, Rücknahme, Bestätigung nach Absturz.
+3. Werkzeugtabelle zurücklesen und vergleichen.
+4. Profilstände, Vergleich der Datei beim Start.
+5. Werkzeuglänge aus Position im Service, gegen eine gemerkte feste Höhe (B-118). Feste Schreibweise
+   aller Zahlen.
+
+*Dateien:* `core/tool_table.py`, `core/profile_manager.py`, `xoriand/app.py`,
+`ui/src/views/tools-view.tsx`. *Vorlage:* `p_nullpunkt.py`. *Fertig, wenn* P09
+besteht und `s_offs.py`, `s_profilstart.py` und `e_tt2.py` keinen verlorenen oder
+alten Wert mehr zeigen.
+
+**LP-11 Antasten und Werkzeuglänge**
+
+1. ADR-0031.
+2. Suchfahrt, Schutzfahrt und Abheben als Bausteine, dann die sechs Zyklen und
+   das Kalibrieren.
+3. Tastermodell auch im Simulator einschalten, die gerechnete Suchfahrt entfällt.
+4. Dialoge mit Skizze, wo der Taster vorher stehen muss.
+
+*Dateien:* `core/probe.py`, `core/machine/`, `ui/src/components/probe-dialog.tsx`.
+*Vorlage:* `maschine.py`, `taster.py`, `p_antasten.py`. *Fertig, wenn* P07 mit
+allen Zyklen besteht: Abweichung unter 0,01 mm, Abbruch unter 0,2 s.
+
+**LP-12 Probelauf mit Z-Sperre**
+
+1. ADR-0032.
+2. Sperre im HAL beider Generatoren, dazu Ablauf Sperren und Lösen.
+3. `mode: z_locked`, Anzeige aus `z_lock`.
+
+*Dateien:* Generatoren, `core/machine/`, `ui/src/views/execute-view.tsx`.
+*Vorlage:* `gegenstelle.py` (HAL), `p_probelauf.py`. *Fertig, wenn* P08 besteht:
+Z bewegt sich in allen neun Fällen um weniger als 0,001 mm.
+
+**LP-13 Einrichtbetrieb und Assistent**
+
+1. Kommandos `setup.*`, eigene Seite, Anzeige.
+2. Acht Assistentenseiten nach Abschnitt 5 N mit Protokoll.
+3. `docs/service/hardware-inbetriebnahme.md` neu schreiben.
+
+*Dateien:* `core/machine/`, `ui/src/views/setup-view.tsx`,
+`ui/src/views/configuration-view.tsx`. *Vorlage:* `p_referenz.py`. *Fertig, wenn*
+eine Person ohne Codekenntnis mit der Kartenattrappe alle Seiten schafft und
+eine Seite ohne echtes Signal nicht weitergeht. **Danach F3 bewerten.**
+
+**LP-14 Editor und Expertenmodus**
+
+1. Prüfen ohne Speichern, Rückfrage vor jedem Überschreiben, ungespeicherter Text
+   bleibt.
+2. Expertenmodus speichert den Text unverändert.
+
+*Dateien:* `ui/src/views/program-view.tsx`, `ui/src/views/configuration-view.tsx`.
+*Fertig, wenn* `browser/fallen.js b` keine Datei mehr verändert.
+
+**LP-15 Installation, Kiosk, Update, Sicherung**
+
+1. ADR-0033.
+2. Installation für Ubuntu 26.04, die alles Nötige selbst einrichtet.
+3. Kioskfenster, `cage`, `greetd`, getrennte systemd-Einheiten.
+4. Update mit Versionsordnern und Rückweg, Sicherung und Rückspielen.
+5. Aufräumen: toter Code, ein Lockfile, Lizenzangaben.
+
+*Dateien:* `deploy/`, `docs/service/kiosk-betrieb.md`, `docs/lizenzen.md`.
+*Vorlage:* `kiosk.py`. *Fertig, wenn* Installation, Update, abgebrochenes Update
+und Rückkehr zur alten Version in einer frischen virtuellen Maschine gelingen.
+**Danach F4 bewerten.**
+
+**LP-16 Schnittstelle für KI-Agenten** (braucht E13)
+
+1. ADR-0037, Begriffe „Vorbereiten" und „Auftrag", Vertrag für Rolle und Auftrag.
+2. Stufe A: Rolle im Service, MCP-Server mit fünf Werkzeugen, Prüfung für einen gedachten Nullpunkt.
+3. Stufe B: Auftragsblatt in der Oberfläche, Einrichten Schritt für Schritt.
+4. Stufe C: Vorlage und Postprozessor für Fusion, Musterteile, erstes echtes Teil nach F3.
+
+*Dateien:* `docs/api/`, `api/access.py`, `api/status_stream.py`, `core/program_store.py`, `ui/src/views/program-view.tsx`,
+neuer Ordner `agent/`. *Fertig, wenn* ein Agent, der nur das [Wiki](../wiki/README.md) kennt, am Simulator aus einer
+Zeichnung einen Auftrag vorbereitet, den ein Mensch ohne Nacharbeit startet, und wenn jedes Kommando, das etwas
+bewegt, für ihn abgelehnt wird.
+
+---
+
+## 8. Tests und Freigabe
+
+| Stufe | Voraussetzung | Nachweis | Was der Betreiber selbst tut |
+|---|---|---|---|
+| **F1** Simulator | LP-1 bis LP-6, alle Integrationstests grün | CI, Nachprüfung durch einen unabhängigen Agenten | Einschalten, Referenzfahrt, Joggen, zwei Programme, Werkzeugwechsel, Stopp in jeder Lage |
+| **F2** Elektrik ohne Motorleistung | LP-7 bis LP-9, E1 bis E6 entschieden | P13 mit der echten Karte wiederholt, soweit ohne Motoren möglich | Assistent Seite 1 bis 3: Karte, Not-Aus, jeder Schalter mit Drahtprobe |
+| **F3** Achsen ohne Werkzeug | LP-10 bis LP-13, Z gegen Absinken gesichert (E7) | Protokoll des Assistenten | Seite 4 bis 8, dazu Not-Aus und Ausfälle in langsamer Fahrt mit gemessenem Auslauf |
+| **F4** Zerspanen | LP-14, LP-15, keine offenen S1 und S2 | erneute Prüfung nach dem Prüfkonzept | Abnahme von F1 bis F3, dann Luftlauf, dann weiches Material |
+
+Eine Freigabe ersetzt keine Sicherheitsabnahme. Ob die Maschine sicher ist,
+entscheidet eine qualifizierte Person an der Hardware.
+
+---
+
+## 9. Risiken und offene Punkte
+
+### 9.1 Risiken
+
+| Risiko | Gegenmittel |
+|---|---|
+| **Nichts ist an Hardware geprüft.** Karte, Antriebe und Schalter waren nachgebildet | Freigabe nur stufenweise, Messungen durch den Assistenten, Nachprüfung mit der echten Karte vor F2 |
+| **Auslauf der Achsen ist unbekannt.** Der Simulator kennt keine Massen. „Steht“ heißt dort: keine Schritte mehr | Auslauf und Absinken bei Not-Aus messen, bevor die Geschwindigkeit steigt (Checkliste, Schritt 8) |
+| **Abschalten ohne vollständige Bremsung.** Bei 3000 mm/min hatte die Achse beim Abschalten je nach Lauf noch 1 bis 6 mm/s. Beim Joggen gibt es die Vorstufe nicht, sie wirkt laut Handbuch nur auf Programme | Danach gilt immer: neu referenzieren. Jog-Grenze im Profil niedrig halten |
+| **Fehlauslösung der Freigabekette** auf einem überlasteten Rechner | Gemessen höchstens 71 ms bei doppelter Überlast, Grenzen 150 und 300 ms. Längster Takt steht in der Diagnose und im Protokoll |
+| **LP-2 und LP-3 ersetzen den Kern des Service** | Zuerst die CI (LP-1). Alte Funktionen werden gelöscht, nicht parallel gepflegt. Die Prototypen zeigen den Zielzustand |
+| **Neue LinuxCNC-Version ändert Felder oder Startablauf** | Version beim Start prüfen, unbekannte ablehnen. Eine neue Version erst nach grüner CI zulassen |
+| **Z sinkt stromlos ab** | Nur Mechanik hilft (E7) |
+| **Kiosk nur ohne Grafikkarte erprobt** | In LP-15 zuerst auf dem echten Rechner anzeigen lassen, 3D-Vorschau messen |
+
+### 9.2 Was erprobt ist und was nicht
+
+Von den 22 S1-Befunden ist die Lösung bei 18 erprobt, bei 1 teilweise und bei
+3 nur entworfen (B-10, B-16, B-17: Statusstrom, Dialog und Bildschirmrahmen). Über
+alle 65 Befunde sind es 28 erprobt, 7 teilweise, 30 Entwurf.
+
+„Erprobt“ heißt: am echten LinuxCNC im Simulator vorgeführt. „Entwurf“ heißt: Die
+Lösung ist beschrieben, aber noch nicht gebaut. Das betrifft vor allem
+Oberfläche, Datenhaltung, Netzwerk und Installation, also gewöhnliche
+Softwarearbeit ohne offene technische Frage.
+
+### 9.3 Nur an der Maschine zu klären
+
+- Pulszeiten, Störungsausgang und Freigabe der CL57Y-Antriebe
+- Sollwerteingang, „Drehzahl erreicht“ und Registeradressen des S3a
+- Nummer der Eingänge an den Schraubklemmen der gewählten Karte
+- Auslauf jeder Achse, Absinken von Z, Hochlaufzeit der Spindel
+- Echtzeitverhalten des Rechners unter Last
+- Prellen und Wiederholgenauigkeit des Tasters
+
+---
+
+## 10. Rückverfolgung aller Befunde
+
+Die Spalte „Lösung“ nennt den Abschnitt in Kapitel 5. „behoben“ heißt: umgesetzt und am
+LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
+
+| Nr. | Stufe | Befund | Lösung | Paket | Nachweis | Stand |
+|---|---|---|---|---|---|---|
+| B-01 | S1 | Probelauf fährt auf volle Tiefe, Abheben nach dem Antasten fällt aus | I, J | LP-11, LP-12 | P07, P08 | erprobt |
+| B-02 | S1 | Antasten sucht in die falsche Richtung | I | LP-11 | P07 | erprobt |
+| B-03 | S1 | Während der Suchfahrt wirkt kein Stopp der Software | B, I | LP-3 | P07 | behoben, Antasten mit LP-11 |
+| B-04 | S1 | Werkzeuglänge hat das falsche Vorzeichen | I | LP-11 | P07 | erprobt |
+| B-05 | S1 | Längenmessung fährt nicht zum Messtaster | I | LP-11 | P07 | erprobt |
+| B-06 | S1 | Z-Antasten legt den Nullpunkt um den Kugelradius zu tief | I | LP-11 | P07 | erprobt |
+| B-07 | S1 | Zweites Referenzkommando lässt eine Achse weglaufen | D | LP-3 | P04 | behoben |
+| B-08 | S1 | Referenzfahrt überfährt den Endschalter | K | LP-9 | P10 | erprobt |
+| B-09 | S1 | Ausfall von LinuxCNC bleibt unbemerkt, Stopp wirkt nicht | A, C | LP-2 | P01, P02 | behoben |
+| B-10 | S1 | Anzeige friert unbemerkt ein | F | LP-5 | – | behoben |
+| B-11 | S1 | Totmann versagt, wenn der Service ausgelastet ist | B | LP-3, LP-4 | P03, P11 | behoben |
+| B-12 | S1 | Scheitert ein Jog-Kommando, stoppt nichts mehr | B, C | LP-3 | P02, P03 | behoben |
+| B-13 | S1 | Ausschalten bleibt aus oder kommt zu spät | C | LP-2 (vorgezogen) | P02 | behoben |
+| B-14 | S1 | Fahrendes Programm erscheint als pausiert oder als bereit | D | LP-3 | P04 | behoben |
+| B-15 | S1 | Werkzeugwechsel wird nie erkannt | G | LP-3, LP-6 | P05 | behoben |
+| B-16 | S1 | Enter setzt das Programm fort, auch auf „Programm stoppen“ | G, L | LP-6 | – | behoben (vorgezogen) |
+| B-17 | S1 | Stopp-Knopf nur in einer Ansicht und dort nicht sichtbar | L | LP-7 | `frame.spec.ts` | behoben |
+| B-18 | S1 | Kennzeichnung „PROBELAUF“ verschwindet sofort | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
+| B-19 | S1 | Jede offene Webseite kann die Maschine fahren | M | LP-8 | `machine-access.spec.ts`, `test_access.py` | behoben |
+| B-20 | S1 | Nach Not-Aus gilt die abgesunkene Z-Achse als referenziert | D, K | LP-3 | P10 | behoben |
+| B-21 | S1 | Mesa-Generat ohne Schutz- und Zeitwerte | C, K | LP-9 | P13 | erprobt |
+| B-22 | S1 | Spindel kann nach einem Probelauf durch „Achse nullen“ anlaufen | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
+| B-23 | S2 | Maschine lässt sich nicht einschalten (`EMCIO` fehlt) | A | LP-2 | P01 | behoben |
+| B-24 | S2 | Start bricht nach 15 Sekunden ab | A | LP-2 | P01 | behoben |
+| B-25 | S2 | Nach jedem Programmlauf ist die Bedienung gesperrt | D | LP-3 | P04 | behoben |
+| B-26 | S2 | Mesa-HAL nicht ladbar, Pinmodell passt nicht zu den Karten | K | LP-9 | P13 | erprobt |
+| B-27 | S2 | Kommandos werden angenommen und wirken nicht | D | LP-3 | P04 | behoben |
+| B-28 | S2 | Not-Aus im Programm wird als „Programm abgeschlossen“ gemeldet | D | LP-3 | P04 | behoben |
+| B-29 | S2 | Zuletzt gesetzter Nullpunkt fehlt in Vorschau und nach Absturz | E, H | LP-3, LP-10 | P09 | behoben, Rückfrage mit LP-10 |
+| B-30 | S2 | Profilwechsel leert Nullpunkte und Werkzeugtabelle | H | LP-10 | – | Entwurf |
+| B-31 | S2 | Geänderte Profildatei wirkt nach dem ersten Start nicht | H | LP-10 | – | Entwurf |
+| B-32 | S2 | Antasten liefert praktisch nie ein Ergebnis | I | LP-11 | P07 | erprobt |
+| B-33 | S2 | Meldungen gehen verloren oder bleiben für alle hängen | F | LP-5 | – | behoben |
+| B-34 | S2 | Ein unsinniger Umrichterwert legt die Oberfläche lahm | F | LP-5 | – | behoben |
+| B-35 | S2 | LAN-Freigabe: PIN und Rollen schützen kaum | M | LP-8 | `test_network_access.py` | behoben |
+| B-36 | S2 | Laufendes Programm lässt sich löschen | E | LP-4 | `test_program_start.py` | behoben |
+| B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | `test_program_store.py`, `test_custom_hal.py`, `test_deploy_scripts.py` | behoben, der Weg über `rtapi_app` mit LP-15 |
+| B-38 | S2 | Vorschau eines Endlosprogramms füllt den Speicher | B | LP-4 | P11 | behoben |
+| B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-14 | – | Entwurf |
+| B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | `program-view.test.tsx` | teilweise (Hochladen fehlt) |
+| B-41 | S2 | Werkzeuglänge kann als 0 übernommen werden | H | LP-10 | – | Entwurf |
+| B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | behoben |
+| B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-5, LP-7 | `setup-view.test.tsx`, `frame-behaviour.spec.ts` | behoben |
+| B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-4 (vorgezogen) | `program-source.test.tsx` | behoben |
+| B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10, `setup-view.test.tsx` | teilweise (Jog-Geschwindigkeit wählbar, der Rest mit LP-13) |
+| B-46 | S2 | Drahtbruch an Not-Aus- und Endschaltern bleibt unbemerkt | K | LP-9 | P13 | erprobt |
+| B-47 | S2 | Update kann eine laufende Bewegung abbrechen | O | LP-8 (vorgezogen) | `test_deploy_scripts.py`, Wegwerf-Installation | behoben |
+| B-48 | S3 | `update.sh` scheitert immer an Git | O | LP-8 (vorgezogen) | Wegwerf-Installation | behoben |
+| B-49 | S3 | Installation nach Anleitung gelingt nicht | O | LP-8, LP-15 | P14, Wegwerf-Installation | teilweise (Dienst und Update gehen auf Ubuntu 26.04, der Kiosk mit LP-15) |
+| B-50 | S3 | Der Dienst schreibt kein Protokoll | A | LP-2 | – | behoben |
+| B-51 | S3 | Not-Aus und veraltete Werte fallen nicht auf | L | LP-7 | `frame.test.tsx`, `diagnostics-view.test.tsx` | behoben |
+| B-52 | S3 | Profilprüfung lässt Unsinn durch | K | LP-9 | P13 | teilweise |
+| B-53 | S3 | Assistent führt nicht zu einem lauffähigen Mesa-Profil | N | LP-13 | – | Entwurf |
+| B-54 | S3 | Kartenerkennung meldet immer „nicht erreichbar“ | K | LP-9 | – | Entwurf |
+| B-55 | S3 | Aktivierung blockiert lange und meldet Falsches | A | LP-2 | – | behoben |
+| B-56 | S3 | Alte Antastergebnisse bleiben unbegrenzt gültig | I | LP-11 | – | Entwurf |
+| B-57 | S3 | Sehr kleine Zahlen machen G-Code ungültig | H | LP-10 | – | Entwurf |
+| B-58 | S3 | Mitgelieferte Schemata sind unvollständig | P | LP-1 | – | behoben |
+| B-59 | S3 | Keine automatische Prüfung (CI) | P | LP-1 | Prüfbericht 8.5 | behoben |
+| B-60 | S3 | Tests übersehen die Hälfte der Fehler und schützen falsche | P | LP-1 | – | behoben |
+| B-61 | S3 | Schnellstart und Projektbericht stimmen nicht | P | LP-1 | – | behoben |
+| B-62 | S3 | Fortschritt und Restzeit sind bei Schleifen falsch | E | LP-4 | P15 | behoben |
+| B-63 | S3 | Neue Werkzeugtabelle kommt gelegentlich nicht an | H | LP-10 | – | Entwurf |
+| B-64 | S4 | 23 Meldungen zu Entwicklungsabhängigkeiten | M | LP-8 | `dependencies.yml` | behoben |
+| B-65 | S4 | Texte, toter Code, Lizenzhinweise | L, O | LP-7, LP-15 | `messages.test.tsx` | teilweise (ein Lockfile, `simulated_io` und die Frage zu aiohttp mit LP-15) |
+| B-66 | **S1** | Ein Schritt nach minus fährt nach plus | D | LP-3 | Meilenstein 2 | behoben |
+| B-67 | **S1** | Programm beginnt in einem anderen Zustand als seine Vorschau | E | LP-3 | `test_program_run.py` | behoben |
+| B-68 | **S1** | Gehaltener Jog läuft nach dem Loslassen weiter | B, L | LP-3 | `continuous-jog.test.tsx` | behoben |
+| B-69 | **S1** | Nach Einzelschritten liest LinuxCNC hinter dem Programmende weiter | D | LP-3 | `test_program_run.py` | behoben |
+| B-70 | **S1** | Nach einem Programmfehler drehen Spindel und Pumpe weiter | D | LP-3 | `test_program_run.py` | behoben |
+| B-71 | S2 | Jede Vorschau schreibt in die Nullpunktdatei der laufenden Steuerung | B | LP-4 | `test_preview_process.py` | behoben |
+| B-72 | S2 | Vorschau rechnet mit fremden Werkzeugen und vom falschen Ort aus | E | LP-4 | `test_program_start.py` | behoben |
+| B-73 | **S1** | G-Code führt beliebige Befehle des Rechners aus, schon in der Vorschau | M | LP-4 | `test_program_start.py` | behoben |
+| B-74 | S2 | Bögen, die über den Verfahrweg ragen, starten | E | LP-4 | `test_program_start.py` | behoben |
+| B-75 | **S1** | Zweiter Start in G55 fährt mit G54 | E | LP-4 | `test_program_start.py` | behoben (Warnung) |
+| B-76 | S2 | `G53 G0 Z0` scheitert bei jedem zehnten Nullpunkt mitten im Programm | E | LP-4 | `test_program_start.py` | behoben |
+| B-77 | S2 | Die 3D-Vorschau baut sich bei jeder Zeile neu auf und hält den Browser an | L | LP-4 | `preview-canvas.test.tsx` | behoben |
+| B-78 | S2 | Programmansicht zeigt nach einem Upload den alten Text, „Speichern“ vernichtet den neuen | L | LP-4 | `program-view.test.tsx` | behoben |
+| B-79 | S2 | Der Editor speichert einen Entwurf in ein anderes Programm | L | LP-4 | `program-view.test.tsx` | behoben |
+| B-80 | S2 | „Stopp“ springt genau beim Start bis zu 87 Pixel weit | L | LP-4 | `execute-view.test.tsx` | behoben |
+| B-81 | **S1** | Nach einem Stopp rechnet LinuxCNC mit anderem Nullpunkt, anderer Werkzeuglänge oder Einheit, als angezeigt wird, oder relativ statt absolut | D | LP-4 | `test_after_an_abort.py` | behoben |
+| B-82 | S2 | Die Vorschau zeigt nach einem Werkzeugwechsel, bei `M61`, `M99` und manchen vollen Kreisen eine andere Bahn, als die Maschine fährt | E | LP-4 | `test_checked_path.py` | behoben |
+| B-83 | S2 | Die Vorschau rechnet Werte, die von einem früheren Programm übrig sind, als 0 | E | LP-4 | `test_checked_path.py` | behoben (Warnung) |
+| B-84 | S2 | Eine Meldung, die LinuxCNC mitten im Umlaut abschneidet, lässt den Leser abstürzen | F | LP-4 | `test_program_run.py` | behoben |
+| B-85 | S2 | Speichern auf einer langsamen Platte hält jeden Stopp auf | D | LP-4 | `test_program_http.py` | behoben |
+| B-86 | **S1** | LinuxCNC lässt einen Weg im Vorschub aus, der im Satz eines `M6` oder `M66` oder vor einem `G10 L0` steht | E | LP-4, LP-6 | `test_checked_path.py` | behoben (Start gesperrt) |
+| B-87 | **S1** | Nach einem Stopp in `M98 … L` wiederholt das nächste Programm falsch oft | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
+| B-88 | **S1** | Bei `G64 P` lässt LinuxCNC volle Umdrehungen eines Bogens aus und sticht geradeaus ein | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
+| B-89 | **S1** | LinuxCNC fährt Splines anders als gezeigt oder gar nicht | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
+| B-90 | S2 | Nach Not-Aus im Lauf und Ausschalten gilt ein Nullpunkt, den das Programm nie erreicht hat | D | LP-4 | `test_control_start.py` | behoben |
+| B-91 | S2 | LinuxCNC rundet jede Ecke, so weit es will, und die Vorschau zeigt sie scharf | E | LP-4 | `test_checked_path.py` | behoben |
+| B-92 | S2 | LinuxCNC lässt einen vollen Kreis nach einem Halbkreis je nach Rundung aus | E | LP-4 | `test_checked_path.py`, `test_arcs.py` | behoben (Start gesperrt) |
+| B-93 | **S1** | Mit `G41` oder `G42` lässt LinuxCNC volle Kreise aus, eine Helix wird zum Stich | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
+| B-94 | S2 | „Stopp“ schaltet eine Maschine, die lange bremst, mitten im Bremsen aus | B | LP-5 | `test_heavy_machine.py` | behoben |
+| B-95 | S2 | „Werkzeug anlegen“ ersetzt nach einem Verbindungsabriss die ganze Werkzeugtabelle | L | LP-5 | `tools-view.test.tsx` | behoben, im Service mit LP-10 |
+| B-96 | **S1** | Ein Doppelklick bestätigt auch den nächsten Werkzeugwechsel, ungelesen | L | LP-5 | `press-guard.test.tsx` | behoben |
+| B-97 | **S1** | Ein gehaltener Jog fährt an einer trägen Leitung nach dem Loslassen weiter | B | LP-5 | `test_command_stream.py` | behoben |
+| B-98 | S2 | Hängt die Festplatte, fährt ein Programm nach dem Ende des Service weiter | B | LP-5 | `test_app.py` | behoben |
+| B-99 | **S1** | „Stopp“ wirkt nicht, solange ein anderer Finger den Bildschirm berührt | L | LP-5 | `stop-button.test.tsx` | behoben |
+| B-100 | **S1** | Pfeiltasten bewegen eine Achse, während man eine Liste oder einen Regler bedient | L | LP-5 | `setup-view.test.tsx` | behoben |
+| B-101 | S2 | Mit zwei Fingern vergrößert liegt „Stopp“ außerhalb des Bildschirms | L | LP-5 | `safety-styles.test.ts` | behoben |
+| B-102 | S3 | Ein Doppeltipp bestätigt Rückfragen ungelesen | L | LP-5 | `press-guard.test.tsx` | behoben |
+| B-103 | S3 | „Stopp“ mit der Leertaste wirkt erst beim Loslassen | L | LP-5 | `stop-button.test.tsx` | behoben |
+| B-104 | S2 | Nach einem abgebrochenen Werkzeugwechsel fährt das nächste Programm mit dem falschen Werkzeug, und niemand fragt | G | LP-6 | `test_tool_change.py` | behoben |
+| B-105 | **S1** | Nach `G40` ohne Weg fährt Z vor dem Werkzeugwechsel schräg nach oben, in die fertige Kontur | E | LP-6 | `test_tool_change.py`, `test_checked_path.py` | behoben (Start erst nach Rückfrage) |
+| B-106 | **S1** | Ein Druck auf „Programm stoppen“ geht verloren, wenn der Dialog im selben Augenblick verschwindet | L | LP-6 | `connection.test.tsx` | behoben |
+| B-107 | **S1** | Steht eine Achse auf ihrem Referenzschalter oder klemmt er, fährt die Referenzfahrt andersherum los, bis zum doppelten Verfahrweg | K | LP-7 | `test_homing.py`, `test_homing_watch.py`, `test_commands.py`, `setup-view.test.tsx` | behoben (Start erst nach Rückfrage, dann überwacht) |
+| B-108 | S2 | Eine Lücke in der Reihenfolge der Referenzfahrt lässt Achsen aus, ohne Meldung | K | LP-7 | `test_profile.py` | behoben |
+| B-109 | **S1** | Wischen oder Antippen stellt Vorschub und Spindel auf bis zu 200 % | L | LP-7 | `override-slider.test.tsx`, `frame-hands.spec.ts` | behoben |
+| B-110 | S2 | Eine gehaltene Eingabetaste führt eine MDI-Zeile mehrmals aus | L | LP-7 | `mdi-history.test.tsx`, `frame-hands.spec.ts` | behoben |
+| B-111 | **S1** | LinuxCNC selbst nimmt aus dem Netz Kommandos an, ohne PIN und am Service vorbei | M | LP-7 | `test_control_start.py` | behoben |
+| B-112 | **S1** | F7, Strg+F und Strg+P legen etwas vom Browser über „Stopp“ | L | LP-7 | `browser-keys.test.ts` | behoben |
+| B-113 | S2 | Ein zweites „Fortsetzen“ auf einer trägen Leitung überfährt das nächste `M0` | L | LP-7 | `execute-view.test.tsx`, `test_command_stream.py` | behoben |
+| B-114 | S2 | Nach einem Abriss sagt niemand, dass eine MDI-Zeile vielleicht schon gefahren ist | L | LP-7 | `mdi-history.test.tsx` | behoben |
+| B-115 | S2 | Ein spätes Speichern oder Hochladen tauscht das gewählte Programm aus | L | LP-7 | `program-view.test.tsx` | behoben |
+| B-116 | **S1** | Mit einem losen Referenzschalter gilt eine Achse als referenziert und steht ganz woanders, ohne Meldung | K | LP-7 | `test_homing.py`, `test_homing_watch.py` | weitgehend behoben (höchstens 5 % bleiben, gerechnet) |
+| B-117 | S2 | Nach einem Not-Aus mitten in „Alle Achsen referenzieren“ lässt sich die Maschine erst nach einem Neustart des Service wieder einschalten | K | LP-7 | `test_homing.py`, `test_operations.py` | behoben |
+| B-118 | S2 | Die von Hand übernommene Werkzeuglänge hängt vom gewählten Koordinatensystem ab, und die Oberfläche sagt es nicht | H | LP-10 | – | offen, sicherer Weg im [Wiki](../wiki/nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
+| B-119 | **S1** | Ein Programm ohne `G43` fährt um die ganze Werkzeuglänge zu tief, wenn Z mit Längenkorrektur gesetzt ist, und niemand fragt | E | LP-8 | `test_program_start.py`, `test_program_check.py` | behoben (Start erst nach Rückfrage) |
+| B-120 | **S1** | `G88` hält in der Tiefe und fährt danach seitwärts weiter, `G87` sticht neben der Bohrung ein, `G74` und `G84` kehren die Spindel ohne Kopplung um | E | LP-8 | `test_preview.py`, `test_program_check.py` | behoben (`G87`, `G88` gesperrt, sonst Rückfrage) |
+| B-121 | **S1** | Ein neuer Start nach „Stopp“ im Werkstück zieht den Fräser im Eilgang quer hindurch, und niemand fragt | E | LP-8 | `test_program_start.py`, `test_approach.py` | behoben (Rückfrage, soweit am Programm zu erkennen) |
+| B-122 | S3 | Unter `G20` steht der Vorschub 25-mal zu klein auf dem Bildschirm | F | LP-8 | `test_status_truth.py`, `test_readings.py` | behoben |
+| B-123 | **S1** | Meldung und Startdialog raten nach einem abgebrochenen Wechsel nur zu `M61`. Dann gilt die Länge des alten Werkzeugs weiter | G | LP-8 | `test_operations.py`, `test_program_check.py` | behoben |
+
+B-66 bis B-123 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-8 auf, B-67 bis
+B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
+Programme. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106 und B-123 kamen erst
+mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den Schutz der
+Seite aus LP-5 und die Meldungen aus LP-6.
+
+- **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
+  die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs.
+- **B-67:** Ein `G91` oder `G20` aus einer MDI-Zeile oder einem gestoppten Programm galt beim
+  nächsten Start weiter. Im selben Programm fuhr Z so nach Stopp und neuem Start doppelt so
+  tief. Außerdem zeichnete die Vorschau Sätze mit Schrägstrich, die Maschine übersprang sie.
+- **B-68:** Ein Kontextmenü oder NumLock verschluckt das Loslassen. Die Achse fuhr bis ans
+  Ende ihres Verfahrwegs.
+- **B-69:** „Weiter" nach dem Ausschalten des Einzelsatzes fuhr, was hinter `M2` noch stand.
+- **B-70:** Die Anzeige sagte „bereit", während die Spindel lief.
+- **B-71:** Der Interpreter schreibt beim Einlesen alle Parameter zurück. Ein Nullpunkt, den
+  der Bediener im selben Augenblick setzte, konnte so verschwinden.
+- **B-72:** LinuxCNC zählt Werkzeuge nach ihrer Zeile in der Tabelle, die Vorschau verstand
+  die Zahl als Tasche. Mit T5 in Tasche 12 und T7 in Tasche 3 zeigte sie T1 und T2. Außerdem
+  begann sie am Maschinennullpunkt statt an der Achslage: Ein relativer Weg am Anfang endete
+  woanders.
+- **B-73:** LinuxCNC gibt den Namen in `o<…> call` an eine Shell. Im Versuch legte ein
+  Programm so eine Datei an, einmal beim Betrachten der Vorschau und einmal im Lauf.
+- **B-74:** LinuxCNC prüft nur das Ende eines Bogens. Im Versuch fuhr X 2 mm über den
+  Verfahrweg und brach dort ab, danach galt die Achse als nicht referenziert.
+- **B-75:** `M2` und `M30` stellen auf `G54` zurück. Dasselbe Programm fuhr beim ersten Start
+  nach X 70, beim zweiten nach X 20.
+- **B-76:** Nullpunkt und Werkzeuglänge heben sich beim Rechnen nicht genau auf. Lag das
+  Ergebnis in der 15. Stelle über der Grenze, blieb das Programm vor dem Werkzeugwechsel stehen.
+- **B-77:** Bei 20 000 Zeilen stand der Browser nach jeder Zeile 0,85 s, und mit ihm der
+  Stopp-Knopf. Jetzt sind es zwei Bilder, auch bei 300 000 Zeilen.
+- **B-78:** Hervorgehoben war „G1 X90 (Tiefe 5)", gefahren wurde Tiefe 25. Wer den Text dann
+  ohne jede Änderung speicherte, überschrieb die neue Fassung mit der alten.
+- **B-79:** Es genügte, beim Bearbeiten ein anderes Programm in der Liste anzutippen.
+- **B-80:** Beim Start lud die Vorschau neu, und der Fortschritt erschien. Beides stand über
+  dem Knopf und änderte dabei seine Höhe.
+- **B-81:** Der Interpreter liest weit voraus. Ein Abbruch setzt ihn auf den Stand einer
+  früheren Bewegung zurück, der Status behält den neuen. Nach „Stopp" im Spindelhochlauf stand
+  `G55` in der Anzeige, das nächste Programm fuhr in `G54`, im Versuch 100 mm daneben. Ein nie
+  erreichtes `G20` machte aus getippten 3 mm eine Fahrt auf 76 mm.
+- **B-82:** LinuxCNC fragt nach einem Wechsel, wo die Achsen stehen. Das Vorschaumodul nennt
+  dafür das Ende der letzten Geraden, in deren Nullpunkt und Einheit. Danach lagen relative
+  Wege im Versuch 30 mm daneben, und Zollprogramme mit einem Wechsel zeigte es außerhalb der
+  Maschine. `M61` wechselt das Werkzeug, ohne dass die Vorschau davon erfährt: Z fuhr 40 mm
+  tiefer als gezeigt. Und liegt das Ende eines vollen Kreises 0,02 mm weiter außen, fährt
+  LinuxCNC ihn, die Vorschau zeigte ihn nicht. Auch Splines begann sie am falschen Ort.
+- **B-83:** Ein Programm, das `#100` nur unter einer Bedingung setzt, fuhr nach X 120 statt wie
+  geprüft nach X 30. Bis LP-4 gab es auch keine Prüfung, die davor hätte warnen können.
+- **B-84:** LinuxCNC schneidet nach 254 Byte ab. Fällt der Schnitt in ein „ä", liefert das
+  Python-Modul ein kaputtes Ergebnis, und der Prozess endet beim Zugriff. Auf `main` war das
+  der Service, seit LP-3 der Maschinenprozess samt Freigabe.
+- **B-85:** Programme, Werkzeugtabelle und Profile speicherte der Service in derselben
+  Schleife, die auch „Stopp" annimmt. Wartet die Platte 2 s, wartet der Stopp mit.
+- **B-86:** LinuxCNC hält einen Weg im Vorschub zurück, bis der nächste kommt. Fragt es
+  dazwischen die Maschine nach ihrer Lage, vergisst es ihn. Die Achse blieb im Versuch bei
+  `T5 M6 G1 Z-5` auf Z -30 stehen, und der nächste Eilgang begann in dieser Tiefe.
+- **B-87:** LinuxCNC merkt sich, wie viele Wiederholungen noch fehlen, und vergisst es weder beim
+  Stopp noch beim Laden. Das nächste Programm hob Z viermal statt sechsmal an, und sein Eilgang
+  fuhr 4 mm tiefer als geprüft.
+- **B-88:** Mit einer Bahntoleranz ersetzt LinuxCNC kurze Bögen durch Geraden und achtet dabei
+  nur auf die letzte Umdrehung. Aus drei Umdrehungen hinab wurde ein Stich 6 mm in die Tiefe.
+- **B-89:** Gerade Splines teilt LinuxCNC durch null und lässt sie aus. Der nächste Eilgang fuhr
+  im Versuch bis 9,5 mm neben der geprüften Bahn.
+- **B-90:** Nach einem Abbruch schreibt LinuxCNC seinen vorausgelesenen Stand in die Datei mit den
+  Nullpunkten. Not-Aus und danach den Rechner ausschalten genügte: Am nächsten Morgen lag X 60 mm
+  daneben, und die Anzeige nannte den neuen Wert, als wäre nichts gewesen.
+- **B-91:** `G64` ohne Toleranz ist die Vorgabe von LinuxCNC. Bei 3000 mm/min fehlten an einer
+  rechtwinkligen Ecke 1,5 mm, eine V-Nut wurde 0,55 mm zu flach.
+- **B-92:** Eine Bohrung in Halbkreisen hinab und unten ein voller Kreis: In einem gedrehten
+  Nullpunktsystem fehlte im Versuch einer von zwanzig dieser Kreise, ohne jede Meldung. Das
+  nächste Werkzeug hätte dort volles Material vorgefunden.
+- **B-93:** Mit Radiuskorrektur setzt LinuxCNC den Anfang eines Bogens aus dem Weg davor und sein
+  Ende aus dem Bogen selbst zusammen. Weil das Programm gerundete Zahlen enthält, passen beide
+  nicht genau aufeinander. Von 360 schräg angefahrenen vollen Kreisen fehlten 164, und aus einer
+  Helix wurde ein Stich senkrecht nach unten. Endete ein Programm mit `%` statt mit `M2`, fehlten
+  außerdem die letzten Schnitte.
+- **B-94:** LinuxCNC bremst je nach Bahn nur mit der halben oder viertel Beschleunigung, die
+  Stopp-Leiter rechnete mit der ganzen. Mit 50 mm/s² gingen bei jedem Stopp aus dem Eilgang
+  Schritte und Referenz verloren. Jetzt wartet sie, solange die Maschine langsamer wird.
+- **B-95:** Riss die Verbindung ab, während die Tabelle geladen wurde, war sie in der Oberfläche
+  leer. Aus zwölf Werkzeugen wurde so das eine neue, samt der Längen aller anderen.
+- **B-97:** Der Totmann misst, wann eine Erneuerung ankommt. Verzögert die Leitung alles gleich,
+  kommt auch das Loslassen zu spät: bei 1,7 s fuhr X noch 1,9 s und 90 mm. Ein gehaltener Jog
+  verlangt jetzt eine Anzeige, die höchstens 0,5 s alt ist.
+- **B-98:** Service und Dateizugriffe teilten sich acht Threads. Hingen alle an der Platte, wartete
+  auch das Ende des Service: Nach `systemctl stop` fuhr X noch 14 s.
+- **B-99:** Für jeden weiteren Finger meldet der Browser keinen Klick, und sobald der erste die Seite
+  verschiebt, auch keinen Zeiger mehr. Ein Daumen, der 16 Pixel verrutschte, machte „Stopp" für
+  die andere Hand taub, und das Programm fuhr weiter.
+- **B-100:** Der erste Druck auf „Pfeil ab" wählte ein anderes Koordinatensystem, die Liste verlor
+  den Fokus, der zweite fuhr Y. Das Fahren mit Tasten muss jetzt jemand einschalten, und es endet,
+  sobald er etwas anderes berührt oder rollt.
+- **B-104:** LinuxCNC fragt nie nach dem Werkzeug, das es schon in der Spindel glaubt. Hatte der
+  Bediener T2 eingesetzt und stoppte erst dann, rechnete es weiter mit T1. Begann das nächste
+  Programm mit T1, fuhr T2 ohne Rückfrage mit dessen Länge.
+- **B-105:** Nach `G40` hält LinuxCNC den Punkt aus dem Programm für die Lage der Maschine. Sie steht
+  aber noch um den Fräserradius daneben. Auf dem Weg nach oben vor `M6` holte es das nach: Y fuhr mit
+  einem 20-mm-Fräser 10 mm in die Kontur, im Eilgang und mit stehender Spindel. Dasselbe geschieht
+  mit jedem `G0 Z…` nach `G40`, auch ohne LP-6. Die Startprüfung fragt jetzt nach beidem.
+- **B-106:** 50 ms nach dem Bestätigen ist der Dialog weg, und die Seite nahm 2 s lang nur Knöpfe an,
+  die anhalten. Von 17 Drücken auf die Stelle, wo eben noch „Programm stoppen" lag, hielt keiner an.
+- **B-107:** LinuxCNC fährt eine Achse von ihrem Schalter zuerst weg, langsam, aber bis zum doppelten
+  Verfahrweg. Klemmte der Schalter von Z, fuhr sie 240 mm nach unten. Die Rückfrage vor dem Start genügte
+  nicht: Löste der von X erst aus, während Z noch fuhr, fuhr X danach 800 mm verkehrt herum. Ebenso, wenn er
+  klemmte, sobald X ihn gefunden hatte.
+- **B-108:** Mit den Nummern 0, 1 und 3 in `HOME_SEQUENCE` blieb die dritte Achse stehen, und LinuxCNC
+  meldete nichts.
+- **B-109:** Der Regler des Browsers springt dorthin, wo man ihn berührt. Ein Finger, der „Stopp" knapp
+  verfehlte, stellte den Vorschub auf 190 %.
+- **B-111:** Die Datei für die Verbindungen, die LinuxCNC mitbringt, öffnet den TCP-Port 5005 auf allen
+  Netzwerkkarten. Ein fremder Prozess, der nur Adresse und Port kannte, schaltete im Versuch die Spindel ein
+  und fuhr die Achsen auf X 120. Im Protokoll des Service stand davon nichts.
+- **B-112:** F7 liegt neben F6. Chromium fragt dann, ob es die „Tastaturnavigation" einschalten soll. Von 20
+  Drücken auf „Stopp" hielt keiner an, ein laufendes Programm fuhr weiter, und auch das erste Esc schloss nur
+  die Frage. Nach Strg+P war es ebenso, nach Strg+F deckte die Suchleiste drei Viertel von „Stopp" zu.
+- **B-113:** Nach dem Halten zeigte die Seite nichts an. Wer es für misslungen hielt, hielt noch einmal. Bei
+  0,6 s Verzögerung je Richtung kam das zweite „Fortsetzen" erst beim nächsten `M0` an.
+- **B-114:** `G91 G0 X10` lief, die Antwort ging mit der Verbindung verloren. Danach stand die Zeile da wie
+  neu, und Enter fuhr noch einmal 10 mm.
+- **B-115:** `a.ngc` speichern, verwerfen, `b.ngc` bearbeiten: Kam die Antwort erst dann, hieß der Entwurf
+  plötzlich `a.ngc`, und „Speichern" überschrieb es damit.
+- **B-116:** LinuxCNC misst den Schaltpunkt zweimal und vergleicht die Messungen nicht. Löste ein loser Schalter
+  unterwegs zweimal aus, stand „Bereit" da, X auf 0,00 und wirklich auf 162,64 mm. Um so viel lagen auch die
+  Verfahrgrenzen daneben.
+- **B-117:** LinuxCNC hält eine Achse nach dem Ausgehen weiter für unterwegs und gibt dann keine einzige Referenz
+  her. Der Service wollte sie vor dem Einschalten verwerfen und scheiterte jedes Mal daran.
+- **B-118:** „Aktuelle Z-Position als Länge übernehmen" nimmt die Höhe im gewählten Koordinatensystem. Wer
+  zwischendurch einen Nullpunkt setzt und dann ein weiteres Werkzeug übernimmt, bekommt eine Länge, die nicht zu
+  den übrigen passt. Aufgefallen ist es beim Schreiben des Wikis, durchgespielt am LinuxCNC-Simulator. Bis LP-10 hilft
+  ein eigenes Koordinatensystem, das nur für Längen da ist.
+- **B-119:** Wer Z nach der Anleitung im Wiki setzt, hat die Länge eingeschaltet. Steht am Anfang des Programms ein
+  `G49`, wie in vielen, senkt das die Spitze um die ganze Länge. Mit einem einzigen Werkzeug sagte die Startprüfung
+  dazu nichts, denn der Nullpunkt könnte ja ohne Länge gesetzt sein. Jetzt fragt sie.
+- **B-120:** LinuxCNC nennt `G87` und `G88` in seiner Anleitung selbst nicht fertig. `G88` hält unten an, damit jemand
+  Z von Hand hebt. Joggen geht dort nicht, und nach „Fortsetzen" fuhr die Achse im Eilgang in der Bohrung zur Seite.
+- **B-121:** Das Programm beginnt dort, wo die Achsen stehen. Vor `M6` fährt Z von selbst nach oben. Beginnt es aber mit
+  `G0 X… Y…`, geht es quer durchs Teil. Wo das Werkstück ist, weiß die Prüfung nicht. Sie vergleicht, wie hoch das
+  Programm selbst zur Seite fährt, sobald es eine Höhe gewählt hat. Tut es das nie, kann sie nichts sagen.
+- **B-122:** LinuxCNC nennt die Zahl hinter dem `F` so, wie sie dasteht. Bei `G20 F10` stand „10 mm/min" da statt 254.
+- **B-123:** `M61 Q3` sagt nur, welches Werkzeug steckt. Welche Länge gilt, ändert erst `G43 H3`. Dieselbe Lücke stand in
+  der ersten Fassung des Wikis, dort fiel sie einem unabhängigen Prüfer auf.
+
+---
+
+## 11. Anhang
+
+### 11.1 Prototypen
+
+Alle liefen am echten LinuxCNC 2.9.4 unter Ubuntu 26.04, je Lauf eine eigene
+Instanz. Die wirkliche Achslage kommt dabei direkt aus dem HAL, nicht aus dem
+geprüften Programm.
+
+| Nr. | Frage | Skript | Ausgabe |
+|---|---|---|---|
+| P01 | Startet und endet LinuxCNC sauber, auch nach hartem Absturz? | `p_start.py` | `P01_*.txt` |
+| P02 | Steht die Maschine, wenn ein Teil ausfällt oder ein Stopp nicht wirkt? | `p_wachhund.py`, `p_leiter.py` | `P02_*.txt` |
+| P03 | Wirkt der Totmann, wenn der Service blockiert? | `p_totmann.py` | `P03_totmann.txt` |
+| P04 | Sagt das Zustandsmodell die Wahrheit? | `p_zustand.py` | `P04_*.txt` |
+| P05 | Wartet der Werkzeugwechsel wirklich? | `p_wechsel.py` | `P05_werkzeugwechsel.txt` |
+| P06 | Welches Kommando taugt als Lebenszeichen? | `p_ruf.py` | `P06_lebenszeichen.txt` |
+| P07 | Misst das neue Antasten richtig, und lässt es sich abbrechen? | `p_antasten.py`, `taster.py` | `P07_*.txt` |
+| P08 | Bleibt Z im Probelauf wirklich stehen? | `p_probelauf.py` | `P08_*.txt` |
+| P09 | Überlebt ein Nullpunkt den Absturz? | `p_nullpunkt.py` | `P09_nullpunkt.txt` |
+| P10 | Referenz nach dem Ausschalten, Einrichtbetrieb, Endschalter | `p_referenz.py` | `P10_referenz.txt` |
+| P11 | Lässt sich die Vorschau begrenzen? | `p_vorschau.py` | `P11_vorschau.txt` |
+| P12 | Welche G-Code-Kommentare schreiben Dateien? | `p_dateien.py` | `P12_dateien.txt` |
+| P13 | Lädt das neue Mesa-Generat, und wirken seine Schutzfunktionen? | `p_mesa.py`, `karten.py`, `karte.py` | `P13_*.txt` |
+| P14 | Läuft die Oberfläche als Wayland-Kiosk, und weist sie Fremdes ab? | `kiosk.py` | `P14_kiosk.txt`, [Bild](bilder/kiosk-wayland.jpg) |
+| P15 | Stimmen Fortschritt und Restzeit auch in Schleifen? | `p_restzeit.py` | `P15_restzeit.txt` |
+
+`maschine.py` ist der Maschinenprozess, `gegenstelle.py` spielt den Service und
+enthält die HAL-Verdrahtung. Zum Wiederholen: Umgebung wie im Prüfbericht
+(Abschnitt 8.2), die Skripte nach `~/proto`, dann zum Beispiel
+
+```bash
+cd ~/xoriancnc && PYTHONPATH=~/proto:~/pruefung .venv/bin/python ~/proto/p_wachhund.py task_tot
+```
+
+`alle.sh` listet jeden Aufruf mit seinen Argumenten.
+
+### 11.2 Verworfene Alternativen
+
+| Idee | Warum nicht |
+|---|---|
+| Die 65 Stellen einzeln reparieren | Totmann, Stopp und Status blieben voneinander abhängig. Mindestens B-03, B-09 und B-11 lassen sich so nicht lösen |
+| LinuxCNC-Aufrufe nur in einen Thread verlegen | Hilft nicht, die LinuxCNC-Bibliothek hält den ganzen Prozess an. Genau das ist der heutige Zustand |
+| Totmann ganz in den Echtzeitteil | Möglich, aber aufwendig. Die Freigabekette deckt dieselben Ausfälle ab und braucht nur fertige Bausteine |
+| Maschinenprozess in C++ oder Rust | Bei 20 ms Takt unnötig, gemessen reicht Python. Er bleibt klein genug, um ihn später zu ersetzen |
+| Status und Pins über `halcmd` lesen | rund 3 ms je Pin, im Mesa-Profil 36 ms je Statusabfrage. Als HAL-Teilnehmer liest der Maschinenprozess 32 Pins in 0,02 ms |
+| Probelauf mit Anhebung | siehe Abschnitt 5 J |
+| Kiosk mit Chromium als Snap | eigene Update-Regeln, abgeschotteter Datenordner, öffnet jede Webseite |
+| Fertige Oberfläche wie AXIS statt XorianCNC | Für die Inbetriebnahme der Elektrik ausdrücklich empfohlen (Abschnitt 5 N), als Ersatz nicht gefragt |
+
+### 11.3 Abweichungen vom Prüfbericht
+
+| Prüfbericht | Konzept | Grund |
+|---|---|---|
+| Probelauf über externen Z-Versatz | Z im Echtzeitteil festhalten | Eine feste Anhebung schützt nur, wenn sie größer ist als die Programmtiefe |
+| Referenzverlust nur für Z | für alle Achsen ohne Rückmeldung | Die Karte zählt Schritte, stromlose Achsen lassen sich verschieben |
+| `LOGOPEN` und `LOGAPPEND` sperren | auch `PROBEOPEN` | schreibt ebenfalls Dateien (P12) |
+| systemd-Einschränkungen allgemein | `NoNewPrivileges` nur für den Service | der Echtzeitteil braucht Systemrechte |
+| Karte offen gelassen | 7i76E empfohlen | die 7i95 hat keinen Analogausgang und zu wenige Ausgänge |
+| Pakete AP-0 bis AP-16 | LP-0 bis LP-15 | Maschinenprozess kommt vor dem Zustandsmodell, das darin lebt |

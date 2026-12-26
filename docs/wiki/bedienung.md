@@ -1,0 +1,191 @@
+# Bedienung
+
+*[Zur Startseite des Wikis](README.md)*
+
+Diese Seite erklärt die Arbeit am Bildschirm. Wie XorianCNC zum ersten Mal startet, steht unter
+[Inbetriebnahme](inbetriebnahme.md).
+
+- [Der Bildschirm](#der-bildschirm)
+- [Anhalten](#anhalten)
+- [Ein Arbeitstag](#ein-arbeitstag)
+- [Einschalten und referenzieren](#einschalten-und-referenzieren)
+- [Von Hand fahren](#von-hand-fahren)
+- [Ein Programm fahren](#ein-programm-fahren)
+- [Werkzeug wechseln](#werkzeug-wechseln)
+- [Meldungen](#meldungen)
+- [Tasten](#tasten)
+- [Zusehen](#zusehen)
+
+## Der Bildschirm
+
+![Die Ansicht „Einrichten“](bilder/einrichten.png)
+
+Die Seite rollt nie. Was hier steht, steht in jeder Ansicht an derselben Stelle.
+
+| Wo | Was |
+|---|---|
+| oben links | **Zustandsfeld:** was die Maschine gerade tut, und darunter, was zu tun ist |
+| oben Mitte | das geladene Programm mit Fortschritt, darunter die neueste Meldung |
+| oben rechts | **„Stopp“** |
+| links | **Istwerte**, darunter Werkzeug (T), Vorschub (F), Spindel (S) und Eilgang (G0) |
+| Mitte | die gewählte Ansicht |
+| rechts | Tasten für das, was sich in dieser Ansicht tun lässt |
+| unten | die sechs Ansichten, Uhr, hell oder dunkel |
+
+**Was das Zustandsfeld sagt:**
+
+| Anzeige | Bedeutung | Was zu tun ist |
+|---|---|---|
+| **„Not-Aus“** | Der Not-Aus ist gedrückt oder noch nicht zurückgesetzt | Entriegeln, dann einschalten |
+| **„Maschine aus“** | Bereit zum Einschalten | **„Maschine einschalten“** |
+| **„Nicht referenziert“** | Die Steuerung kennt die Lage der Achsen nicht | **„Referenzfahrt“** |
+| **„Bereit“** | Alles steht, die Maschine wartet | – |
+| **„Joggen“**, **„Referenzfahrt“**, **„Vorgang läuft“**, **„Programm läuft“** | Achsen fahren | Hände weg |
+| **„Pause“** | Ein Programm ist angehalten und geht auf Druck weiter | **„Fortsetzen“** oder **„Stopp“** |
+| **„Werkzeugwechsel“** | Das Programm wartet auf ein Werkzeug | [Werkzeug wechseln](#werkzeug-wechseln) |
+| **„Störung“** | LinuxCNC ist ausgefallen. In der Ansicht steht **„Steuerung ausgefallen“** mit der Ursache | [Störungen](stoerungen.md#was-ich-sehe) |
+
+Steht darunter „Nicht lesbar“, ist unbekannt, ob sich etwas bewegt. Dann so vorsichtig sein, als führe die
+Maschine.
+
+Dort steht auch, was die Spindel tut. „Spindel steht“ erscheint nur, wenn der Umrichter den Stillstand
+gemessen hat. Sonst heißt es „Spindel aus oder im Auslauf“, und man sieht selbst nach.
+
+Werte, die älter als eine halbe Sekunde sind, werden blass. Nach zwei Sekunden deckt **„Keine Verbindung zur
+Maschine“** alles zu.
+
+## Anhalten
+
+**„Stopp“** steht oben rechts, in jeder Ansicht und neben jedem Dialog. Es hält jede Bewegung an: Programm,
+einzelne Zeile, Joggen, Referenzfahrt. Auch die Spindel schaltet es aus, sie läuft dann aus. Es wirkt beim
+Drücken, nicht erst beim Loslassen. Die Taste Esc tut dasselbe.
+
+**Solange sich etwas bewegt, kein Programm hochladen und kein Protokoll speichern.** Dabei legt der Browser
+etwas über die Seite, und der nächste Druck auf „Stopp“ oder Esc geht verloren.
+
+> [!CAUTION]
+> **„Stopp“ ist kein Not-Aus.** Es braucht Software, Rechner und LinuxCNC. Ist jemand in Gefahr, immer den roten
+> Not-Aus-Taster an der Maschine drücken.
+
+Eine Maschine steht nicht sofort. Eine schwere braucht Sekunden, und der Weg ist länger, als man nach der
+Beschleunigung im Profil rechnen würde. Den Bremsweg misst man einmal und hängt ihn an der Maschine aus.
+
+Diese Anzeigen bedeuten: **sofort Not-Aus drücken.** Es gibt sie auch für „Maschine ausschalten“.
+
+| Anzeige | Warum |
+|---|---|
+| **„Stopp nicht zugestellt“** | Der Service hat den Stopp nicht bekommen |
+| **„Stopp nicht bestätigt“** | Er hat ihn, meldet aber keinen Stillstand |
+| **„Stopp nicht ausgeführt“** | Er konnte ihn nicht ausführen |
+
+Nach „Stopp“ nimmt die Seite kurz nur noch an, was anhält. Das ist Absicht: Wer aus Schreck mehrmals drückt,
+soll nichts in Gang setzen.
+
+## Ein Arbeitstag
+
+1. Einschalten
+2. Referenzfahrt
+3. Steckt schon ein Werkzeug, es der Steuerung [nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt)
+4. Werkzeuge eintragen oder prüfen
+5. Werkstück spannen, Nullpunkt setzen
+6. Programm laden und die Bahn ansehen
+7. Starten, dabei bleiben, bei jedem Werkzeugwechsel bestätigen
+8. Am Ende **„Maschine ausschalten“**
+
+Erst die Werkzeuge, dann der Nullpunkt: Wer danach eine Werkzeuglänge ändert, muss Z neu setzen.
+
+## Einschalten und referenzieren
+
+In der Ansicht **„Einrichten“** rechts **„Maschine einschalten“** drücken.
+
+**Nach jedem Einschalten ist eine Referenzfahrt nötig,** auch nach Not-Aus. Ohne Strom lassen sich Achsen
+verschieben, und die Steuerung merkt es nicht.
+
+**„Referenzfahrt“** öffnet eine Rückfrage. Sie nennt, welche Achse zuerst wohin fährt. Der Weg muss frei sein.
+Dann **„Referenzfahrt starten“** drücken.
+
+Steht dort **„Referenzschalter schon ausgelöst“**, fährt die Achse zuerst andersherum als sonst. Vorher an der
+Maschine nachsehen: Steht sie wirklich auf dem Schalter? Wenn nicht, klemmt er oder ist falsch angeschlossen.
+Dann nicht starten.
+
+## Von Hand fahren
+
+Das heißt hier Joggen. Auf jeder Taste des Kreuzes steht, was ein Druck bewirkt:
+
+- **Mit Schrittweite** (0,01, 0,1 oder 1 mm) fährt jeder Druck genau einen Schritt.
+- **Mit „Dauernd“** fährt die Achse, solange man hält.
+
+Unter **„Geschwindigkeit“** stellt man ein, wie schnell. Nach jedem Einschalten gilt wieder die kleinste.
+
+Reißt die Verbindung ab, während jemand hält, bremst die Achse nach spätestens einer halben Sekunde von
+selbst. Zum Weiterfahren neu drücken.
+
+**Mit der Tastatur** geht es auch: **„Mit Tasten fahren“** einschalten, dann fahren die Pfeiltasten X und Y,
+Bild auf und Bild ab fahren Z. Sobald man etwas anderes berührt, schaltet es sich wieder aus.
+
+**Einzelne Zeile (MDI):** In der Ansicht **„Programm“** führt das Feld **„MDI-Zeile“** eine Zeile G-Code aus,
+etwa `G0 X10`. Steht in diesem Wiki „in MDI“, ist dieses Feld gemeint. **Die Zeile fährt sofort,** ohne
+Rückfrage und ohne Prüfung, `G0` mit vollem Eilgang.
+
+## Ein Programm fahren
+
+1. Ansicht **„Programm“**: **„Programm hochladen“**, das Programm antippen, **„In Maschine laden“**.
+2. Ansicht **„Ausführen“**: die Bahn ansehen. Mit einem Finger dreht sie sich, mit zweien wird sie größer.
+3. **„Start“** drücken. XorianCNC prüft das Programm und zeigt das Ergebnis. Nichts bewegt sich dabei.
+4. Fahrbereich, Nullpunkt und Werkzeuge vergleichen. Was die Anzeigen bedeuten, steht unter
+   [Programme](programme.md#der-startdialog).
+5. **„Programm starten“** drücken.
+
+Beim Laden macht XorianCNC eine Kopie, und nur die wird gefahren. Das Original darf man währenddessen ändern
+oder löschen.
+
+| Taste | Wirkung |
+|---|---|
+| **„Pause“** | hält an, Spindel und Kühlung laufen weiter |
+| **„Fortsetzen“** | geht weiter. Eine Sekunde halten, denn danach fahren die Achsen sofort |
+| **„Einzelsatz“** | hält nach jeder Zeile an |
+| **„Stopp“** | bricht ab. Vor einem neuen Start [Z nach oben fahren](programme.md#nach-dem-ende) |
+
+Die Regler links ändern Vorschub, Eilgang und Drehzahl in Prozent. Sie folgen nur, wenn man ihren Griff zieht.
+Antippen und Wischen verstellen nichts.
+
+> [!IMPORTANT]
+> Die Prüfung kennt den Verfahrweg und die Werkzeugtabelle. **Schraubstock, Spannpratzen und Rohteil kennt sie nicht.**
+
+## Werkzeug wechseln
+
+Verlangt das Programm ein anderes Werkzeug, geht die Spindel aus, Z fährt ganz nach oben, und ein Dialog nennt
+das Werkzeug. Die Kühlung läuft weiter, bis das Programm sie mit `M9` ausschaltet.
+
+1. Warten, bis **„Die Spindel steht.“** da steht. Ohne Messwert sagt der Dialog das, dann selbst nachsehen.
+2. Werkzeug einsetzen. Nummer und Durchmesser vergleichen.
+3. Hände aus der Maschine, dann **„T… ist eingesetzt“** eine Sekunde mit einem Finger halten. **Danach laufen
+   Spindel und Achsen sofort an.**
+
+Abbrechen geht mit **„Stopp“** oben rechts. LinuxCNC rechnet dann weiter mit dem vorigen Werkzeug. Steckt
+schon das neue, muss man es sagen, mit Nummer und Länge: in MDI `M61 Q3`, danach `G43 H3` (hier für T3). Mehr
+dazu unter [Welches Werkzeug steckt?](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt)
+
+## Meldungen
+
+Die Zeile oben zeigt die wichtigste ungelesene Meldung. Ein Druck darauf öffnet die Liste mit Zeit und
+Herkunft. Häufige Meldungen von LinuxCNC sind übersetzt, der englische Wortlaut steht dabei.
+
+Was geschah, steht unter **„Diagnose“** im **„Protokoll“**, nach Monaten geordnet. Zu sehen sind die neuesten
+200 Einträge, **„Protokoll speichern“** speichert den ganzen Monat. Bei einem Fehler hilft dieses Protokoll am
+meisten.
+
+## Tasten
+
+| Taste | Wirkung |
+|---|---|
+| Esc | **„Stopp“** |
+| F1 bis F6 | **„Einrichten“**, **„Ausführen“**, **„Werkzeuge“**, **„Programm“**, **„Diagnose“**, **„Konfiguration“** |
+
+Alles Weitere nennt [`tastenkuerzel.md`](../ui/tastenkuerzel.md).
+
+## Zusehen
+
+Andere Geräte im selben Netz können zusehen, wenn das eingerichtet ist: Istwerte, Programm, Bahn und
+Meldungen. Bedienen können sie nichts, auch nicht anhalten. Ein „Stopp“ gibt es dort nicht. Eingerichtet wird
+es am Maschinenrechner, siehe [Kiosk-Betrieb](../service/kiosk-betrieb.md#zusehen-im-netz).

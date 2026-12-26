@@ -1,0 +1,13 @@
+[  0.64] axis.home {'axis': 'all'} -> accepted  (82 ms)
+[  1.84] während Zustand on Modus manual busy False Programm none dry_run False interp 1 X-1.245 Y-1.245 Z0.000
+[  1.84] homed {'x': False, 'y': False, 'z': True}
+[  1.91] axis.home {'axis': 'x'} -> accepted  (71 ms)
+[  2.91] +1s Zustand on Modus manual busy False Programm none dry_run False interp 1 X-0.954 Y8.930 Z0.000
+[  2.91] homed {'x': False, 'y': False, 'z': True} joint homing: [1, 1, 0]
+[  6.91] +4s Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y48.940 Z0.000
+[  6.91] homed {'x': True, 'y': False, 'z': True} joint homing: [0, 1, 0]
+[ 14.92] +8s Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y129.010 Z0.000
+[ 14.92] homed {'x': True, 'y': False, 'z': True} joint homing: [0, 1, 0]
+[ 15.44] axis.home {'axis': 'all'} -> rejected internal_error (521 ms)
+[ 24.45] nach erneutem home all Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y224.320 Z0.000
+[ 24.45] homed {'x': True, 'y': False, 'z': True}

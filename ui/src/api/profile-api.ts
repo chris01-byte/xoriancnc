@@ -21,14 +21,12 @@ export interface ProfileValidation {
   errors: ProfileValidationError[];
 }
 
+/** Antwort auf den Auftrag. Verlauf und Ergebnis stehen im Status, `profile_activation`. */
 export interface ProfileActivation {
   name: string;
   status: 'accepted' | 'rejected';
   reason?: string;
-  message: string;
-  active: boolean;
-  restarted: boolean;
-  rollback: boolean;
+  message?: string;
 }
 
 export interface ControllerDetection {
@@ -292,10 +290,7 @@ function isActivation(value: unknown): value is ProfileActivation {
     typeof value.name === 'string' &&
     (value.status === 'accepted' || value.status === 'rejected') &&
     (value.reason === undefined || typeof value.reason === 'string') &&
-    typeof value.message === 'string' &&
-    typeof value.active === 'boolean' &&
-    typeof value.restarted === 'boolean' &&
-    typeof value.rollback === 'boolean'
+    (value.message === undefined || typeof value.message === 'string')
   );
 }
 

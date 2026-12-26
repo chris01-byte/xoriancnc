@@ -131,13 +131,6 @@ class SpindleProfile:
 
 
 @dataclass(frozen=True)
-class NetworkProfile:
-    """Bewusstes Bindeverhalten für die unauthentifizierte lokale Bedienoberfläche."""
-
-    bind_address: str
-
-
-@dataclass(frozen=True)
 class ProgramProfile:
     """Expliziter Sicherheitsabstand für einen Probelauf."""
 
@@ -176,14 +169,14 @@ class MachineProfile:
     controller_type: str
     controller_board: str | None
     controller_ip: str | None
-    network: NetworkProfile
     axes: dict[str, AxisProfile]
     spindle: SpindleProfile
     program: ProgramProfile
     probe: ProbeProfile | None
     estop_feedback: InputSignal | None
     simulated_io: bool
-    custom_hal_lines: tuple[str, ...]
+    obstacle: str | None = None
+    """Warum die Steuerung mit diesem Profil nicht startet. Dann stehen hier nur Platzhalter."""
 
     @property
     def connection_driver(self) -> str:
@@ -213,6 +206,17 @@ def load_profile(path: Path, schema_validator: ApiSchemaValidator | None = None)
         message = f"Profile {resolved_path} contains invalid TOML: {error}"
         raise ProfileValidationError(message) from error
 
+    # Leer stand der Abschnitt in der alten Vorlage. Dann fehlt nichts.
+    if document.pop("custom_hal", {}) not in ({}, {"lines": []}):
+        # SAFETY: Its lines ran as commands, some of them with the rights of the system (B-37).
+        # Leaving them out without a word would be dangerous, too.
+        message = (
+            f'Profile {resolved_path} is invalid:\n- $["custom_hal"]: Expected no such section, '
+            "because own HAL lines belong into /etc/xoriancnc/custom.hal, which only root can "
+            "change (ADR-0028); found one."
+        )
+        raise ProfileValidationError(message)
+
     validator = schema_validator or ApiSchemaValidator()
     try:
         validator.validate_profile(document)
@@ -235,15 +239,9 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
     }
     spindle_data = _as_mapping(document["spindle"])
     program_data = _as_mapping(document["program"])
-    network = _as_mapping(document["network"]) if "network" in document else {}
     safety = _as_mapping(document["safety"]) if "safety" in document else None
     diagnostics = _as_mapping(document["diagnostics"]) if "diagnostics" in document else None
     probe = _to_probe_profile(_as_mapping(document["probe"])) if "probe" in document else None
-
-    custom_hal_lines: tuple[str, ...] = ()
-    if "custom_hal" in document:
-        custom_hal = _as_mapping(document["custom_hal"])
-        custom_hal_lines = tuple(_as_string(item) for item in _as_list(custom_hal["lines"]))
 
     analog = (
         _to_analog_spindle(_as_mapping(spindle_data["analog"]))
@@ -262,7 +260,6 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
         controller_type=_as_string(controller["type"]),
         controller_board=_as_string(controller["board"]) if "board" in controller else None,
         controller_ip=_as_string(controller["ip"]) if "ip" in controller else None,
-        network=NetworkProfile(bind_address=_as_string(network.get("bind_address", "127.0.0.1"))),
         axes=axes,
         spindle=SpindleProfile(
             control=_as_string(spindle_data["control"]),
@@ -275,7 +272,6 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
         probe=probe,
         estop_feedback=_to_input_signal(_as_mapping(safety["estop_feedback"])) if safety else None,
         simulated_io=_as_boolean(diagnostics["simulated_io"]) if diagnostics else False,
-        custom_hal_lines=custom_hal_lines,
     )
 
 
@@ -439,6 +435,22 @@ def _validate_semantics(profile: MachineProfile) -> None:
                 f'$["axes"]["{axis_name}"]["homing"]["velocity_mm_min"]: Expected a value no greater than max_velocity_mm_min; found {axis.homing.velocity_mm_min} > {axis.max_velocity_mm_min}.'
             )
 
+    numbers = sorted({axis.homing.sequence for axis in profile.axes.values()})
+    if numbers[0] > 1 or numbers != list(range(numbers[0], numbers[0] + len(numbers))):
+        # SAFETY: LinuxCNC stops homing at a gap and tells nobody. The axes behind it stay where they
+        # are, although the operator was told that they would move.
+        errors.append(
+            f'$["axes"]["*"]["homing"]["sequence"]: Expected numbers from 0 or 1 without a gap, equal ones move together; found {", ".join(map(str, numbers))}.'
+        )
+
+    z = profile.axes["z"]
+    if z.travel_max_mm != 0.0:
+        # SAFETY: Before every tool change, and at G53 G0 Z0, Z moves to zero, not to its upper
+        # limit. With 0..120 that would be into the table.
+        errors.append(
+            f'$["axes"]["z"]["travel_max_mm"]: Expected 0, because Z moves to machine zero before every tool change and that has to be the top; found {z.travel_max_mm}. Use travel_min_mm = {z.travel_min_mm - z.travel_max_mm:g} instead of {z.travel_min_mm:g}, and shift every other Z in machine coordinates as well.'
+        )
+
     _append_non_finite_errors(
         errors,
         {
@@ -455,8 +467,9 @@ def _validate_semantics(profile: MachineProfile) -> None:
         errors, {'$["program"]["dry_run_z_lift_mm"]': profile.program.dry_run_z_lift_mm}
     )
     _validate_probe_semantics(profile, errors)
-    if "\n" in profile.machine_name or "\r" in profile.machine_name:
-        errors.append('$["machine"]["name"]: Expected a single-line INI value; found a newline.')
+    if not profile.machine_name.isprintable():
+        # SAFETY: A line break would begin a line of its own in the INI, and LinuxCNC runs some.
+        errors.append('$["machine"]["name"]: Expected only printable characters; found others.')
     if not profile.runtime_name:
         errors.append("$: Expected a profile filename with a non-empty stem; found an empty stem.")
     if profile.controller_type == "mesa":
@@ -685,12 +698,6 @@ def _as_mapping(value: object) -> dict[str, object]:
     if isinstance(value, dict):
         return {str(key): item for key, item in value.items()}
     raise TypeError(f"Expected an object after schema validation, found {type(value).__name__}.")
-
-
-def _as_list(value: object) -> list[object]:
-    if isinstance(value, list):
-        return value
-    raise TypeError(f"Expected an array after schema validation, found {type(value).__name__}.")
 
 
 def _as_string(value: object) -> str:

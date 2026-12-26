@@ -1,0 +1,7 @@
+[  0.00] bereit (referenziert)
+[  0.84]    nach Fehler, 0 ms: Antwort accepted, Tabelle 10.0, wirksam 10.0
+[  6.62]    nach Fehler, 0 ms: Antwort accepted, Tabelle 17.0, wirksam 16.0
+[  7.48]    nach Fehler, 20 ms: Antwort accepted, Tabelle 30.0, wirksam 30.0
+[ 14.25]    nach Fehler, 100 ms: Antwort accepted, Tabelle 50.0, wirksam 50.0
+[ 21.42]    ohne Fehler: Antwort accepted, Tabelle 70.0, wirksam 70.0
+[ 26.62] {'nach Fehler, 0 ms': '7/8 wirksam', 'nach Fehler, 20 ms': '8/8 wirksam', 'nach Fehler, 100 ms': '8/8 wirksam', 'ohne Fehler': '8/8 wirksam'}

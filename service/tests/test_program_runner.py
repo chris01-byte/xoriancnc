@@ -1,0 +1,798 @@
+"""Laden, prüfen, starten, verfolgen: das Programm aus Sicht des Service (ADR-0026)."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from core.commands import MachineCommandService
+from core.machine.control import Answer, ControlUnavailableError
+from core.preview.job import Extent, PreviewError, Summary, UsedTool
+from core.preview.service import PreviewOutdatedError
+from core.program_store import ProgramStore, ProgramStoreError
+from core.tool_data import AbortedChange, ToolData, ToolsInUse
+from core.tool_table import ToolTableStore
+from tests.fakes import (
+    FakeMachineControl,
+    FakePreviews,
+    command_service,
+    execute,
+    start_params,
+    start_program,
+    stored_programs,
+)
+
+FITS = Summary((Extent(0.0, 10.0), Extent(0.0, 10.0), Extent(-10.0, 0.0)))
+TOO_FAR = Summary((Extent(0.0, 900.0, None, 3), *FITS.extents[1:]))
+PROBES = Summary(FITS.extents, probing_line=2)
+
+
+class Shop:
+    """Der Kommandodienst mit nachgebildeter Maschine, Ablage und Vorschau."""
+
+    def __init__(self, directory: Path) -> None:
+        self.control = FakeMachineControl()
+        self.previews = FakePreviews()
+        self.store: ProgramStore = stored_programs(directory, "part.ngc", "other.ngc")
+        self.service: MachineCommandService = command_service(
+            self.control, programs=self.store, previews=self.previews
+        )
+
+    def run(self, action: str, params: dict[str, object] | None = None) -> dict[str, object]:
+        return asyncio.run(execute(self.service, action, params))
+
+    def load(self, name: str = "part.ngc") -> None:
+        assert self.run("program.load", {"name": name})["status"] == "accepted"
+
+    def check(self) -> dict[str, object]:
+        response = self.run("program.check")
+        assert response["status"] == "accepted", response
+        return response
+
+    def start(self, *confirmed: str) -> dict[str, object]:
+        return asyncio.run(start_program(self.service, confirmed))
+
+    @property
+    def program(self) -> dict[str, object]:
+        """Der Programmteil des Status, so wie ihn die Oberfläche sieht."""
+        self.service.drain_events()
+        program = self.service.snapshot()["program"]
+        assert isinstance(program, dict)
+        return program
+
+    def source_becomes(self, state: str) -> None:
+        """Nach der gespeicherten Datei sieht der Service nebenher."""
+        deadline = time.monotonic() + 5.0
+        while self.program["source"] != state:
+            assert time.monotonic() < deadline, self.program["source"]
+            time.sleep(0.01)
+
+    @property
+    def revision(self) -> object:
+        self.service.drain_events()
+        return self.service.snapshot()["preview_revision"]
+
+
+@pytest.fixture
+def shop(tmp_path: Path) -> Shop:
+    return Shop(tmp_path)
+
+
+def _codes(response: dict[str, object]) -> list[object]:
+    check = response["data"]
+    assert isinstance(check, dict)
+    return [finding["code"] for finding in check["findings"]]
+
+
+# ---- Laden ---------------------------------------------------------------------------------------
+
+
+def test_linuxcnc_opens_the_copy_and_never_the_stored_file(shop: Shop, tmp_path: Path) -> None:
+    """# SAFETY: Das Original darf sich im Lauf ändern (B-36)."""
+    text = shop.store.read("part.ngc")
+    shop.load()
+
+    name, params = shop.control.requests[0]
+    path = Path(str(params["path"]))
+    assert (name, params["name"], path.read_text(encoding="utf-8")) == (
+        "program.load",
+        "part.ngc",
+        text,
+    )
+    assert tmp_path not in path.parents
+
+    shop.store.put("part.ngc", "M2\n")
+    assert path.read_text(encoding="utf-8") == text
+    shop.store.delete("part.ngc")
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_the_status_describes_the_loaded_version(shop: Shop) -> None:
+    before = shop.program
+    assert (before["checksum"], before["loaded_at"], before["source"]) == (None, None, None)
+
+    shop.load()
+    loaded = shop.program
+
+    assert loaded["total_lines"] == 8
+    assert loaded["source"] == "unchanged"
+    assert len(str(loaded["checksum"])) == 64
+    assert datetime.fromisoformat(str(loaded["loaded_at"])).tzinfo is not None
+
+    shop.store.put("part.ngc", "M2\n")
+    shop.service.programs.source_changed("part.ngc")
+    shop.source_becomes("changed")
+    assert shop.program["checksum"] == loaded["checksum"]
+
+    shop.store.delete("part.ngc")
+    shop.service.programs.source_changed("part.ngc")
+    shop.source_becomes("deleted")
+
+
+def test_a_slow_disk_does_not_make_a_command_late(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Der Maschinenprozess verwirft, was über 0,5 s unterwegs war. Brauchte schon das Lesen so
+    lang, ließ sich gar kein Programm mehr laden."""
+    read = shop.store.read
+
+    def slowly(name: str) -> str:
+        time.sleep(0.2)
+        return read(name)
+
+    monkeypatch.setattr(shop.store, "read", slowly)
+    arrived_at = time.monotonic() - 0.1
+    command = {"v": 1, "type": "command", "id": "load", "action": "program.load"}
+
+    response = asyncio.run(
+        shop.service.execute({**command, "params": {"name": "part.ngc"}}, "ui", arrived_at)
+    )
+
+    assert response["status"] == "accepted"
+    (sent_at,) = shop.control.sent_at
+    assert sent_at is not None and arrived_at + 0.2 <= sent_at <= time.monotonic() - 0.09
+
+
+def test_a_load_whose_answer_got_lost_is_not_startable(shop: Shop) -> None:
+    """# SAFETY: LinuxCNC hat dann die neue Fassung offen, der Service kennt nur die alte."""
+    shop.load()
+    checked = shop.check()
+    shop.store.put("part.ngc", "G1 Z-50 F100\nM2\n")
+    lose_answers = shop.control.request
+
+    def without_answer(*arguments: object, **options: object) -> object:
+        lose_answers(*arguments, **options)  # type: ignore[arg-type]
+        raise ControlUnavailableError("Der Maschinenprozess hat nicht geantwortet.")
+
+    shop.control.request = without_answer  # type: ignore[assignment,method-assign]
+    assert shop.run("program.load", {"name": "part.ngc"})["status"] == "rejected"
+    shop.control.request = lose_answers  # type: ignore[method-assign]
+
+    assert shop.program["name"] == "part.ngc"
+    assert (shop.program["checksum"], shop.program["source"]) == (None, None)
+    assert shop.run("program.check")["reason"] == "program_not_loaded"
+    assert shop.run("program.start", start_params(checked))["reason"] == "check_outdated"
+
+    shop.load()
+    assert shop.check()["status"] == "accepted"
+
+
+def test_a_refused_program_leaves_the_loaded_one(shop: Shop) -> None:
+    shop.load()
+    path = Path(str(shop.control.requests[0][1]["path"]))
+    shop.control.answers["program.load"] = Answer("busy")
+
+    assert shop.run("program.load", {"name": "other.ngc"})["reason"] == "busy"
+
+    assert shop.program["name"] == "part.ngc"
+    assert path.exists()
+
+
+@pytest.mark.parametrize("second", [None, "busy"], ids=["accepted", "refused"])
+def test_two_loads_at_once_never_remove_the_open_copy(shop: Shop, second: str | None) -> None:
+    """# SAFETY: Zwei Geräte oder ein prellender Touchscreen. Der Status sagte „geladen“, und der
+    Start scheiterte, weil die Datei fehlte."""
+
+    async def scenario() -> None:
+        loads = [
+            asyncio.create_task(execute(shop.service, "program.load", {"name": name}))
+            for name in ("part.ngc", "other.ngc")
+        ]
+        opening = shop.control.open
+        for number, reason in enumerate((None, second), start=1):
+            while len(opening) < number:
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.3)  # So lange hätte das andere Zeit, dazwischenzukommen.
+            assert len(opening) == number, "eins nach dem anderen"
+            opening[-1].set_result(Answer(reason))
+        await asyncio.gather(*loads)
+
+    shop.control.silent = {"program.load"}
+    asyncio.run(scenario())
+
+    opened = shop.service.programs.copy
+    assert opened is not None and opened.path.exists()
+    assert opened.name == ("other.ngc" if second is None else "part.ngc")
+    assert len(list(opened.path.parent.parent.iterdir())) == 1
+
+
+def test_the_old_copy_goes_once_the_new_one_is_open(shop: Shop) -> None:
+    shop.load()
+    shop.load("other.ngc")
+
+    paths = [Path(str(params["path"])) for _, params in shop.control.requests]
+    assert [path.exists() for path in paths] == [False, True]
+
+
+# ---- Prüfen --------------------------------------------------------------------------------------
+
+
+def test_checked_is_the_loaded_version_not_the_stored_one(shop: Shop) -> None:
+    """# SAFETY: Sonst gälte die Prüfung einem anderen Programm als dem, das gleich fährt."""
+    text = shop.store.read("part.ngc")
+    shop.load()
+    shop.store.put("part.ngc", "M2\n")
+
+    shop.check()
+    asyncio.run(shop.service.programs.preview())
+
+    assert [job.program for job in shop.previews.jobs] == [text.encode()] * 2
+
+
+def test_a_check_uses_the_state_of_the_machine(shop: Shop) -> None:
+    """# SAFETY: Lage, Nullpunkt und Werkzeug entscheiden, wohin das Programm fährt."""
+    shop.load()
+    shop.control.positions = {"x": 12.0, "y": 34.0, "z": -5.0}
+    shop.control.active_wcs = "g55"
+    shop.control.tool_number, shop.control.tool_length_mm = 5, 42.0
+    shop.control.parameters = b"5241\t7.0\n"
+
+    data = shop.check()["data"]
+
+    job = shop.previews.jobs[-1]
+    assert job.start.position_mm == (12.0, 34.0, -5.0)
+    assert (job.start.offsets, job.start.tool) == (shop.control.offsets, 5)
+    assert (job.start.offsets.wcs, job.start.offsets.tool[2]) == ("g55", 42.0)
+    assert job.parameters == b"5241\t7.0\n"
+    assert job.program == shop.store.read("part.ngc").encode()
+    # Aus dem Simulatorprofil: 3000 und 1500 mm/min.
+    assert job.dynamics.velocities_mm_s == (50.0, 50.0, 25.0)
+    assert isinstance(data, dict)
+    assert data["origin"]["wcs"] == "g55"
+    assert data["axes"]["x"] == {
+        "min_mm": 0.0,
+        "max_mm": 10.0,
+        "travel_min_mm": 0.0,
+        "travel_max_mm": 400.0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("prepare", "reason"),
+    [
+        (lambda shop: None, "program_not_loaded"),
+        (lambda shop: (shop.load(), setattr(shop.control, "activity", "off")), "not_enabled"),
+        (lambda shop: (shop.load(), setattr(shop.control, "activity", "program")), "busy"),
+        (lambda shop: (shop.load(), shop.control.homed.update(x=False)), "not_homed"),
+        (lambda shop: (shop.load(), shop.control.fail()), "control_failed"),
+    ],
+)
+def test_a_check_is_possible_whenever_a_start_is(
+    shop: Shop, prepare: Callable[[Shop], object], reason: str
+) -> None:
+    prepare(shop)
+
+    assert shop.run("program.check")["reason"] == reason
+    assert shop.previews.jobs == []
+
+
+def test_a_check_uses_the_tools_linuxcnc_has(tmp_path: Path) -> None:
+    """# SAFETY: Nicht die einer Tabelle, die erst unterwegs ist oder abgelehnt wird."""
+    shop = Shop(tmp_path)
+    shop.service = command_service(
+        shop.control,
+        programs=shop.store,
+        previews=shop.previews,
+        tools=ToolTableStore(tmp_path / "tools"),
+    )
+    shop.load()
+    tool = {"tool": 5, "pocket": 1, "type": "drill", "diameter_mm": 4.0, "comment": ""}
+    shop.run("tool.table.update", {"tools": [{**tool, "length_mm": 50.0}]})
+    shop.control.silent.add("tool.table.update")
+
+    async def both() -> None:
+        update = {"tools": [{**tool, "length_mm": 10.0}]}
+        updating = asyncio.create_task(execute(shop.service, "tool.table.update", update))
+        while not shop.control.open:
+            await asyncio.sleep(0.001)
+        assert (await execute(shop.service, "program.check"))["status"] == "accepted"
+        shop.control.open[-1].set_result(Answer("not_executed"))
+        assert (await updating)["reason"] == "not_executed"
+
+    asyncio.run(both())
+
+    assert [tool.length_mm for tool in shop.previews.jobs[-1].tools] == [50.0]
+
+
+def test_a_program_loaded_meanwhile_is_not_the_checked_one(shop: Shop) -> None:
+    """# SAFETY: Die Prüfung dauert bis zu 20 s, ein zweites Bediengerät kann neu laden."""
+    shop.load()
+    shop.previews.meanwhile = lambda: execute(shop.service, "program.load", {"name": "other.ngc"})
+
+    assert shop.run("program.check")["reason"] == "check_outdated"
+
+
+def test_a_command_during_the_check_makes_it_worthless(shop: Shop) -> None:
+    """# SAFETY: Auch der Nullpunkt kann sich ändern, während die Vorschau noch rechnet."""
+    shop.load()
+    shop.previews.meanwhile = lambda: execute(shop.service, "wcs.zero_axis", {"axis": "z"})
+    checked = shop.check()
+    shop.previews.meanwhile = None
+
+    assert shop.run("program.start", start_params(checked))["reason"] == "check_outdated"
+
+
+# ---- Starten -------------------------------------------------------------------------------------
+
+
+def test_a_checked_program_starts_with_the_revision_of_its_check(shop: Shop) -> None:
+    shop.load()
+    revision = shop.control.revision
+    checked = shop.check()
+
+    assert shop.run("program.start", start_params(checked))["status"] == "accepted"
+
+    name, order = shop.control.requests[-1]
+    assert (name, order["revision"]) == ("program.start", revision)
+    # SAFETY: Verlässt eine Achse diesen Bereich, hält der Maschinenprozess an.
+    assert order["checked_range"] == {
+        "min": {"x": 0.0, "y": 0.0, "z": -10.0},
+        "max": {"x": 10.0, "y": 10.0, "z": 0.0},
+    }
+
+
+@pytest.mark.parametrize(
+    ("action", "params"),
+    [
+        ("mdi.execute", {"line": "G0 X1"}),
+        ("wcs.set_active", {"wcs": "g55"}),
+        ("wcs.zero_axis", {"axis": "z"}),
+        ("axis.home", {"axis": "all"}),
+        ("program.load", {"name": "part.ngc"}),
+        ("machine.disable", {}),
+    ],
+)
+def test_a_start_after_a_change_is_refused(
+    shop: Shop, action: str, params: dict[str, object]
+) -> None:
+    """# SAFETY: Die Kennung gilt nur für den Stand, bei dem die Prüfung begann."""
+    shop.load()
+    checked = shop.check()
+    shop.run(action, params)
+    shop.control.activity = "idle"
+
+    response = shop.run("program.start", start_params(checked))
+
+    assert response["reason"] == "check_outdated"
+    assert shop.control.program["state"] != "active"
+
+
+@pytest.mark.parametrize("summary", [TOO_FAR, PROBES])
+def test_an_old_finding_no_longer_counts(shop: Shop, summary: Summary) -> None:
+    """Sonst hieße es „gesperrt“, obwohl der Bediener den Grund gerade beseitigt hat."""
+    shop.load()
+    shop.previews.summary = summary
+    checked = shop.check()
+    shop.run("wcs.zero_axis", {"axis": "x"})
+    shop.control.activity = "idle"
+
+    assert shop.run("program.start", start_params(checked))["reason"] == "check_outdated"
+
+
+def test_overrides_do_not_spoil_a_check(shop: Shop) -> None:
+    shop.load()
+    checked = shop.check()
+    shop.run("override.set", {"target": "feed", "value": 50.0})
+    shop.run("program.set_single_block", {"enabled": True})
+
+    assert shop.run("program.start", start_params(checked))["status"] == "accepted"
+
+
+def test_an_unknown_or_used_check_starts_nothing(shop: Shop) -> None:
+    """# SAFETY"""
+    shop.load()
+    made_up = {"check_id": "made-up", "mode": "normal", "confirmed": []}
+    assert shop.run("program.start", made_up)["reason"] == "check_outdated"
+
+    checked = shop.check()
+    revision = shop.control.revision
+    assert shop.run("program.start", start_params(checked))["status"] == "accepted"
+    shop.control.activity, shop.control.program["state"] = "idle", "finished"
+    # Der Status hinkt bis zu 40 ms hinterher. Der Zähler darin ist dann noch der alte.
+    shop.control.revision = revision
+
+    assert shop.run("program.start", start_params(checked))["reason"] == "check_outdated"
+    assert shop.control.names.count("program.start") == 1
+
+
+def test_a_blocking_finding_cannot_be_confirmed_away(shop: Shop) -> None:
+    """# SAFETY: Die Oberfläche graut den Knopf aus, aber darauf verlässt sich niemand."""
+    shop.load()
+    shop.previews.summary = TOO_FAR
+    checked = shop.check()
+    assert _codes(checked) == ["travel_exceeded"]
+
+    response = shop.run("program.start", start_params(checked, ["travel_exceeded"]))
+
+    assert response["reason"] == "start_blocked"
+    assert "900" in str(response["message"])
+    assert "program.start" not in shop.control.names
+
+
+def test_every_warning_needs_its_confirmation(shop: Shop) -> None:
+    """# SAFETY"""
+    shop.load()
+    shop.previews.summary = PROBES
+    checked = shop.check()
+
+    refused = shop.run("program.start", start_params(checked, ["wcs_changed"]))
+    assert refused["reason"] == "confirmation_required"
+    assert "program.start" not in shop.control.names
+
+    assert shop.run("program.start", start_params(checked, ["probing"]))["status"] == "accepted"
+
+
+def test_without_a_preview_a_confirmed_start_is_possible(shop: Shop) -> None:
+    """Ein Programm zum Warmlaufen endet nie und hat deshalb keine Vorschau."""
+    shop.load()
+    shop.previews.error = PreviewError("Das Programm ist endlos.", reason="preview_limit")
+    checked = shop.check()
+    assert _codes(checked) == ["preview_failed"]
+    assert shop.run("program.start", start_params(checked))["reason"] == "confirmation_required"
+
+    accepted = shop.run("program.start", start_params(checked, ["preview_failed"]))
+
+    assert accepted["status"] == "accepted"
+    shop.control.program.update(line=2, travelled_mm=50.0)
+    program = shop.program
+    assert (program["progress"], program["path_index"], program["remaining_seconds"]) == (
+        None,
+        None,
+        None,
+    )
+
+
+def test_dangerous_code_never_starts(shop: Shop) -> None:
+    """# SAFETY: Auch wenn der Vorschaudienst es durchließe und jemand die Datei in den Ordner
+    kopiert hat, statt sie hochzuladen."""
+    shop.store.root.mkdir(parents=True, exist_ok=True)
+    (shop.store.root / "bad.ngc").write_text("G21\no<$(reboot)> call\nM2\n", encoding="utf-8")
+    shop.load("bad.ngc")
+    checked = shop.check()
+
+    assert _codes(checked) == ["unsafe_code"]
+    response = shop.run("program.start", start_params(checked, ["unsafe_code"]))
+    assert response["reason"] == "start_blocked"
+
+
+def test_two_operators_can_check_at_the_same_time(shop: Shop) -> None:
+    shop.load()
+    first = shop.check()
+    for _ in range(10):
+        shop.check()
+
+    # Solange sich an der Maschine nichts ändert, gilt auch die erste noch.
+    assert shop.run("program.start", start_params(first))["status"] == "accepted"
+
+
+def test_only_checks_that_still_count_are_remembered(shop: Shop) -> None:
+    """Jede hält ihre Bahn fest, bei großen Programmen viele Megabyte."""
+    shop.load()
+    outdated = shop.check()
+    shop.control.revision += 1
+
+    shop.check()
+
+    assert len(shop.service.programs._checks) == 1
+    assert shop.run("program.start", start_params(outdated))["reason"] == "check_outdated"
+
+
+def test_a_check_overtaken_by_another_one_is_outdated(shop: Shop) -> None:
+    """Dann hat ein zweites Gerät etwas geändert und selbst geprüft."""
+    shop.load()
+    shop.previews.error = PreviewOutdatedError()
+
+    assert shop.run("program.check")["reason"] == "check_outdated"
+
+
+# ---- Nullpunktsystem -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("chosen_by", ["button", "typed line"])
+def test_a_second_start_in_another_zero_point_must_be_confirmed(shop: Shop, chosen_by: str) -> None:
+    """# SAFETY: M2 stellt auf G54 zurück, ohne dass der Bediener etwas getan hat (B-75)."""
+    shop.load()
+    if chosen_by == "button":
+        shop.run("wcs.set_active", {"wcs": "g55"})
+    else:
+        shop.control.active_wcs = "g55"
+    assert shop.start()["status"] == "accepted"
+    shop.control.activity, shop.control.program["state"] = "idle", "finished"
+    shop.control.active_wcs = "g54"
+
+    assert _codes(shop.check()) == ["wcs_changed"]
+
+    shop.run("wcs.set_active", {"wcs": "g55"})
+    assert _codes(shop.check()) == []
+
+
+def test_an_ordinary_program_in_g54_never_asks(shop: Shop) -> None:
+    shop.load()
+    for _ in range(2):
+        assert _codes(shop.check()) == []
+        assert shop.start()["status"] == "accepted"
+        shop.control.activity, shop.control.program["state"] = "idle", "finished"
+
+
+# ---- Abgebrochener Werkzeugwechsel ---------------------------------------------------------------
+
+
+@pytest.fixture
+def doubtful(shop: Shop) -> Shop:
+    """Der Bediener stoppte, während LinuxCNC auf T7 wartete. Es rechnet weiter mit T5."""
+    shop.control.tool_number = 5
+    shop.control.tools = ToolsInUse((ToolData(5, 50.0, 6.0), ToolData(7, 50.0, 6.0)))
+    shop.previews.summary = replace(shop.previews.summary, tools=(UsedTool(5, 1),), first_tool=5)
+    shop.load()
+    assert _codes(shop.check()) == []
+    shop.control.aborted_change = AbortedChange((7,), 5)
+    return shop
+
+
+def _tool_confirmed(shop: Shop) -> object:
+    """Ob der Maschinenprozess beim letzten Start erfuhr, dass jemand nachgesehen hat."""
+    name, order = shop.control.requests[-1]
+    assert name == "program.start"
+    return order["tool_confirmed"]
+
+
+def test_the_question_for_the_tool_comes_back_until_somebody_has_looked(doubtful: Shop) -> None:
+    assert _codes(doubtful.check()) == ["tool_change_aborted"]
+    refused = doubtful.run("program.start", start_params(doubtful.check()))
+    assert refused["reason"] == "confirmation_required"
+
+    assert doubtful.start("tool_change_aborted")["status"] == "accepted"
+    assert _tool_confirmed(doubtful) is True
+
+
+def test_a_program_that_begins_with_another_tool_does_not_answer_it(doubtful: Shop) -> None:
+    """Es kann vor seinem ersten Wechsel enden."""
+    summary = doubtful.previews.summary
+    doubtful.previews.summary = replace(summary, first_tool=7)
+    assert _codes(doubtful.check()) == []
+
+    assert doubtful.start()["status"] == "accepted"
+    assert _tool_confirmed(doubtful) is False
+
+
+# ---- Verfolgen -----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def running(shop: Shop) -> Shop:
+    """Ein Lauf auf einer Bahn aus zehn Durchläufen derselben beiden Zeilen."""
+    shop.previews.route = [(3, 10.0, 1.0, 0.0, 0.0), (4, 10.0, 0.0, 1.0, 0.0)] * 10
+    shop.load()
+    assert shop.start()["status"] == "accepted"
+    return shop
+
+
+def test_progress_and_remaining_time_follow_the_run(running: Shop) -> None:
+    """In einer Schleife sagt die Zeilennummer nichts (B-62)."""
+    assert running.program["progress"] == 0.0
+
+    running.control.program.update(line=3, travelled_mm=105.0)
+    program = running.program
+    assert (program["path_index"], program["progress"]) == (10, 0.525)
+    assert program["remaining_seconds"] == 10.0
+    assert program["remaining_paused"] is False
+
+    running.run("override.set", {"target": "feed", "value": 20.0})
+    assert running.program["remaining_seconds"] == 30.0
+
+    running.control.activity = "program_paused"
+    assert running.program["remaining_paused"] is True
+
+
+def test_a_finished_run_is_complete(running: Shop) -> None:
+    running.control.program.update(line=4, travelled_mm=199.0)
+    assert running.program["progress"] == 0.995
+    running.control.activity, running.control.program["state"] = "idle", "finished"
+
+    program = running.program
+
+    assert (program["progress"], program["path_index"]) == (1.0, 20)
+    assert program["remaining_seconds"] is None
+
+
+def test_an_aborted_run_shows_how_far_it_came(running: Shop) -> None:
+    running.control.program.update(line=3, travelled_mm=105.0)
+    assert running.program["progress"] == 0.525
+    running.control.activity, running.control.program["state"] = "idle", "aborted"
+
+    program = running.program
+
+    assert (program["progress"], program["path_index"]) == (0.525, 10)
+
+
+def test_a_new_run_starts_from_zero(running: Shop) -> None:
+    running.control.program.update(line=4, travelled_mm=199.0)
+    assert running.program["progress"] == 0.995
+    running.control.activity, running.control.program["state"] = "idle", "aborted"
+
+    assert running.start()["status"] == "accepted"
+
+    assert running.program["progress"] == 0.0
+
+
+def test_the_last_run_never_speaks_for_the_next_one(running: Shop) -> None:
+    """Die Maschine fährt schon, die Antwort auf den Start ist noch unterwegs."""
+    running.control.program.update(line=4, travelled_mm=200.0)
+    assert running.program["path_index"] == 19
+    running.control.activity, running.control.program["state"] = "idle", "finished"
+    running.service.drain_events()
+
+    running.control.program.update(state="active", line=1, travelled_mm=3.0)
+    program = running.program
+
+    assert (program["progress"], program["path_index"], program["remaining_seconds"]) == (
+        None,
+        None,
+        None,
+    )
+
+
+# ---- Vorschau ------------------------------------------------------------------------------------
+
+
+def test_the_preview_revision_changes_with_its_context(shop: Shop) -> None:
+    """Danach lädt die Oberfläche die Vorschau neu."""
+    seen = [shop.revision]
+
+    def changed() -> bool:
+        seen.append(shop.revision)
+        return seen[-1] != seen[-2]
+
+    assert not changed()
+    shop.load()
+    assert changed()
+    shop.control.active_wcs = "g55"
+    assert changed()
+    shop.control.parameters_version += 1
+    assert changed()
+    shop.control.tool_number = 5
+    assert changed()
+    shop.control.tool_length_mm = 12.0
+    assert changed()
+    # Beim Joggen bliebe sie sonst nie stehen.
+    shop.control.positions["x"] += 10.0
+    assert not changed()
+
+
+def test_after_a_run_the_preview_still_belongs_to_the_pointer(running: Shop) -> None:
+    """Nach Stopp in Zeile 6 war nach einem Wechsel der Ansicht Zeile 4 hervorgehoben."""
+    job = running.previews.jobs[-1]
+    running.control.program.update(line=3, travelled_mm=105.0)
+    assert running.program["path_index"] == 10
+    running.control.activity, running.control.program["state"] = "idle", "aborted"
+    running.control.positions["x"] += 50.0
+    revision = running.revision
+
+    asyncio.run(running.service.programs.preview())
+
+    assert running.previews.jobs[-1] == job
+    assert (running.revision, running.program["path_index"]) == (revision, 10)
+    # Ändert sich der Nullpunkt, gehört eine andere Vorschau zum Programm und kein Zeiger mehr.
+    running.control.parameters_version += 1
+    assert running.revision != revision
+    assert running.program["path_index"] is None
+    asyncio.run(running.service.programs.preview())
+    assert running.previews.jobs[-1] != job
+
+
+def test_a_second_screen_never_points_into_an_older_preview(shop: Shop) -> None:
+    """Gerät B fuhr woandershin, öffnete die Vorschau und startete. Gerät A zeigte noch die alte
+    und markierte darin den ganzen Lauf über den falschen Pfad."""
+    shop.load()
+    asyncio.run(shop.service.programs.preview())  # A
+    shop.control.positions["x"] += 10.0
+    asyncio.run(shop.service.programs.preview())  # B, von der neuen Stelle aus
+    revision = shop.revision
+
+    shop.start()
+
+    assert shop.revision != revision
+
+
+def test_a_preview_overtaken_by_another_one_is_the_newer_one(shop: Shop) -> None:
+    """Der Nullpunkt änderte sich, während sie rechnete."""
+    shop.load()
+    shop.previews.error = PreviewOutdatedError()
+
+    async def changes() -> None:
+        shop.control.active_wcs = "g55"
+        if len(shop.previews.jobs) > 1:
+            shop.previews.error = None
+
+    shop.previews.meanwhile = changes
+    asyncio.run(shop.service.programs.preview())
+
+    assert [job.start.offsets.wcs for job in shop.previews.jobs] == ["g54", "g55"]
+
+
+def test_during_a_run_the_preview_is_the_one_from_the_start(shop: Shop) -> None:
+    """Sonst begänne sie nach einem Werkzeugwechsel mitten im Programm."""
+    shop.load()
+    asyncio.run(shop.service.programs.preview())
+    revision = shop.revision
+    shop.start()
+    assert shop.revision == revision  # Dieselbe Vorschau hat die Oberfläche schon.
+    job = shop.previews.jobs[-1]
+
+    shop.control.active_wcs, shop.control.tool_number = "g57", 5
+    shop.control.positions["x"] = 1.0
+    assert shop.revision == revision
+    asyncio.run(shop.service.programs.preview())
+    assert shop.previews.jobs[-1] == job
+
+    shop.control.activity, shop.control.program["state"] = "idle", "finished"
+    assert shop.revision != revision
+    # Die neue Vorschau hat andere Pfade, der alte Zeiger passt nicht mehr dazu.
+    assert shop.program["path_index"] is None
+    asyncio.run(shop.service.programs.preview())
+    assert shop.previews.jobs[-1].start.offsets.wcs == "g57"
+
+
+def test_a_start_from_another_place_has_another_preview(shop: Shop) -> None:
+    """Der Zeiger zählt die Pfade der Vorschau vom Start. Die Oberfläche braucht genau diese."""
+    shop.load()
+    asyncio.run(shop.service.programs.preview())
+    shop.control.positions["x"] += 10.0
+    revision = shop.revision
+
+    shop.start()
+
+    assert shop.revision != revision
+    assert shop.program["path_index"] == 0
+
+
+def test_without_a_program_there_is_no_preview(shop: Shop) -> None:
+    with pytest.raises(PreviewError) as error:
+        asyncio.run(shop.service.programs.preview())
+
+    assert error.value.reason == "not_found"
+
+
+def test_a_stored_program_can_be_previewed_without_loading(shop: Shop) -> None:
+    asyncio.run(shop.service.programs.preview_stored("other.ngc", 0.1))
+
+    job = shop.previews.jobs[-1]
+    assert (job.name, job.max_deviation_mm) == ("other.ngc", 0.1)
+    assert shop.control.requests == []
+
+
+def test_a_draft_is_not_saved_for_its_preview(shop: Shop) -> None:
+    """So prüft der Editor die Syntax."""
+    before = shop.store.read("other.ngc")
+    asyncio.run(shop.service.programs.preview_draft("other.ngc", "G1 X5\n", 0.05))
+
+    assert shop.previews.jobs[-1].program == b"G1 X5\n"
+    assert shop.store.read("other.ngc") == before
+    with pytest.raises(ProgramStoreError):
+        asyncio.run(shop.service.programs.preview_draft("../other.ngc", "M2\n", 0.05))

@@ -1,0 +1,5 @@
+[  0.00] bereit (referenziert)
+[ 14.98] eoffset   einfach : tiefster Punkt ohne -40.0, mit Anhebung -40.0 -> NICHT angehoben (nur +0.0 statt +10)
+[ 29.94] eoffset   G55     : tiefster Punkt ohne -50.0, mit Anhebung -50.0 -> NICHT angehoben (nur +0.0 statt +10)
+[ 44.59] eoffset   G53     : tiefster Punkt ohne -60.0, mit Anhebung -60.0 -> NICHT angehoben (nur +0.0 statt +10)
+[ 72.61] eoffset   G28     : tiefster Punkt ohne -70.0, mit Anhebung -70.0 -> NICHT angehoben (nur +0.0 statt +10)

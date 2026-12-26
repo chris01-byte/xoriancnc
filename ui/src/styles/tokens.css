@@ -1,0 +1,189 @@
+/* Alle Farben, Maße und Schriften der Oberfläche, benannt nach ihrer Aufgabe (ADR-0036). Wer das
+   Aussehen ändern will, ändert es hier. Kein anderer Ort enthält Farbwerte. */
+:root {
+  color-scheme: light;
+
+  /* Fenster, Felder und was zwischen ihnen liegt. */
+  --color-gap: #7f8a91;
+  --color-pane: #e9edef;
+  --color-field: #fbfcfc;
+  --color-title: #4b5a64;
+  --color-title-text: #ffffff;
+  --color-line: #b4bec4;
+  --color-text: #10171b;
+  --color-text-muted: #4c5a62;
+
+  /* Tasten. */
+  --color-key: #d2d9dd;
+  --color-key-text: #10171b;
+  --color-key-edge: #aab5bc;
+  --color-key-off: #dde2e5;
+  --color-key-off-text: #67747c;
+  --color-key-chosen: #ffffff;
+  --color-key-chosen-text: #10171b;
+  --color-accent: #00757f;
+
+  /* Zustände. Die Bedeutung der Farben folgt IEC 60204-1 (ADR-0035). */
+  --color-danger: #c8102e;
+  --color-danger-edge: #8f0a20;
+  --color-running: #157f3c;
+  --color-caution: #ffd21f;
+  --color-action: #1257a0;
+  --color-state-text: #ffffff;
+  --color-caution-text: #10171b;
+  --color-idle: #fbfcfc;
+  --color-idle-text: #10171b;
+  --color-lost-stripe: #4a0510;
+
+  /* Hinweise im Text. */
+  --color-danger-soft: #f8dfe2;
+  --color-danger-soft-text: #7a0a1c;
+  --color-caution-soft: #fff1b8;
+  --color-caution-soft-text: #3d3100;
+  --color-action-soft: #dbe8f5;
+  --color-action-soft-text: #0c3b6e;
+  --color-running-soft: #d9efe0;
+  --color-running-soft-text: #0c4d24;
+
+  /* G-Code. */
+  --color-code-active: #ffe27a;
+  --color-code-active-text: #10171b;
+  --color-code-command: #0f4f94;
+  --color-code-word: #10171b;
+  --color-code-comment: #4a6b52;
+
+  /* Bahnvorschau. Die 3D-Ansicht liest sie von hier. */
+  --color-preview: #fbfcfc;
+  --color-preview-grid: #dfe5e8;
+  --color-preview-axes: #4c5a62;
+  --color-preview-feed: #1c68b8;
+  --color-preview-rapid: #84919a;
+  --color-preview-done: #157f3c;
+  --color-preview-rapid-done: #86a08e;
+  --color-preview-active: #d95f00;
+
+  /* Dieselben Farben auf der dunklen Titelleiste, wo die Legende steht. */
+  --color-legend-done: #5fd08a;
+  --color-legend-active: #ffa04d;
+  --color-legend-feed: #8cc4f5;
+
+  /* Was hinter einem Dialog liegt. */
+  --color-shade: rgb(8 14 17 / 58%);
+
+  --gap: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+
+  --font: 'Barlow Semi Condensed', 'DIN Alternate', 'Arial Narrow', sans-serif;
+  --font-code: var(--font);
+  --text-small: 15px;
+  --text-base: 18px;
+  --text-key: 21px;
+  --text-large: 26px;
+  --text-state: 33px;
+  --text-value: 42px;
+
+  /* So groß ist der feste Rahmen. */
+  --header-height: 100px;
+  --views-height: 66px;
+  --side-width: 340px;
+  --keys-width: 200px;
+  --title-height: 28px;
+  --position-height: 63px;
+  --blocks-height: 212px;
+  --jog-key: 98px;
+  --jog-gap: 16px;
+  /* So hoch ist eine Zeile G-Code, siehe program-source.tsx. */
+  --code-line: 26px;
+  --touch: 48px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-gap: #0b0c0d;
+  --color-pane: #26292b;
+  --color-field: #17191a;
+  --color-title: #3b4145;
+  --color-title-text: #e6ebed;
+  --color-line: #474e53;
+  --color-text: #f2f5f6;
+  --color-text-muted: #adb8be;
+
+  --color-key: #383e42;
+  --color-key-text: #f2f5f6;
+  --color-key-edge: #4c5459;
+  --color-key-off: #2c3033;
+  --color-key-off-text: #87929a;
+  --color-key-chosen: #f2f5f6;
+  --color-key-chosen-text: #10171b;
+  --color-accent: #2fb7ae;
+
+  --color-danger: #cf1430;
+  --color-danger-edge: #850a1c;
+  --color-running: #178040;
+  --color-caution: #ffd21f;
+  --color-action: #1b63b0;
+  --color-idle: #30363a;
+  --color-idle-text: #f2f5f6;
+
+  --color-danger-soft: #451820;
+  --color-danger-soft-text: #ffd9de;
+  --color-caution-soft: #413700;
+  --color-caution-soft-text: #ffeb9c;
+  --color-action-soft: #16314d;
+  --color-action-soft-text: #cfe4fa;
+  --color-running-soft: #15351f;
+  --color-running-soft-text: #c5efd2;
+
+  --color-code-active: #6b5600;
+  --color-code-active-text: #ffffff;
+  --color-code-command: #8cc4f5;
+  --color-code-word: #f2f5f6;
+  --color-code-comment: #8fb39a;
+
+  --color-preview: #17191a;
+  --color-preview-grid: #2b2f32;
+  --color-preview-axes: #adb8be;
+  --color-preview-feed: #6db1f0;
+  --color-preview-rapid: #717c83;
+  --color-preview-done: #3fc46f;
+  --color-preview-rapid-done: #55735f;
+  --color-preview-active: #ffb02e;
+
+  --color-shade: rgb(0 0 0 / 66%);
+}
+
+/* Kleiner Bildschirm an der Maschine, etwa 1024 × 600, siehe small-screens.css. */
+@media (max-width: 1150px), (max-height: 700px) {
+  :root {
+    --text-small: 14px;
+    --text-base: 16px;
+    --text-key: 18px;
+    --text-large: 22px;
+    --text-state: 26px;
+    --text-value: 32px;
+    --header-height: 90px;
+    --views-height: 52px;
+    --side-width: 270px;
+    --title-height: 24px;
+    --position-height: 48px;
+    --blocks-height: 154px;
+    --jog-key: 72px;
+    --jog-gap: 8px;
+  }
+}
+
+/* Telefon und Tablet im Hochformat: alles untereinander. */
+@media (max-width: 900px) {
+  :root {
+    --text-state: 20px;
+    --text-value: 30px;
+    --header-height: 88px;
+    --keys-width: 140px;
+    --jog-key: min(84px, 20vw);
+  }
+}

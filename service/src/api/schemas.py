@@ -11,6 +11,10 @@ from jsonschema.exceptions import ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
+# Im Repository verweisen diese Dateien auf docs/api, beim Bauen des Pakets werden sie kopiert.
+# So gehört zu jedem installierten Service genau der Vertrag, mit dem er gebaut wurde.
+_CONTRACTS_DIRECTORY = Path(__file__).resolve().parent / "contracts"
+
 
 class SchemaValidationError(ValueError):
     """Beschreibt verständlich, warum ein API-Dokument nicht valide ist."""
@@ -19,9 +23,8 @@ class SchemaValidationError(ValueError):
 class ApiSchemaValidator:
     """Validiert API-Dokumente gegen die versionierten JSON-Schemas."""
 
-    def __init__(self, api_directory: Path | None = None) -> None:
-        self._api_directory = (api_directory or _find_api_directory()).resolve()
-        self._registry = _schema_registry(self._api_directory)
+    def __init__(self) -> None:
+        self._registry = _schema_registry(_CONTRACTS_DIRECTORY)
         self._validators: dict[str, Draft202012Validator] = {}
 
     def validate_profile(self, document: object) -> None:
@@ -32,13 +35,40 @@ class ApiSchemaValidator:
         """Validiere eine Service-zu-UI-Statusnachricht."""
         self._validate(document, "status.schema.json")
 
+    @property
+    def status_fields(self) -> tuple[str, ...]:
+        """Nenne die Felder des Status, die für jede Verbindung gleich sind."""
+        definitions = _read_schema(_CONTRACTS_DIRECTORY / "status.schema.json")["$defs"]
+        names = definitions["status_data"]["properties"]
+        return tuple(name for name in names if name not in {"invalid", "access"})
+
+    def validate_status_field(self, name: str, value: object) -> None:
+        """Validiere ein einzelnes Feld des Status."""
+        self._validate_definition(value, "status.schema.json", f"status_data/properties/{name}")
+
+    def validate_clock_request(self, document: object) -> None:
+        """Validiere die Frage der UI nach der Zeit des Service."""
+        self._validate_definition(document, "clock.schema.json", "request")
+
+    def validate_clock_response(self, document: object) -> None:
+        """Validiere die Antwort darauf."""
+        self._validate_definition(document, "clock.schema.json", "response")
+
     def validate_command_request(self, document: object) -> None:
         """Validiere ein UI-zu-Service-Kommando gegen genau die Anfrageform."""
         self._validate_definition(document, "command.schema.json", "request")
 
+    def validate_command_receipt(self, document: object) -> None:
+        """Validiere die Bestätigung, dass ein anhaltendes Kommando angekommen ist."""
+        self._validate_definition(document, "command.schema.json", "receipt")
+
     def validate_command_response(self, document: object) -> None:
         """Validiere eine Service-zu-UI-Kommandoantwort gegen genau die Antwortform."""
         self._validate_definition(document, "command.schema.json", "response")
+
+    def validate_access(self, document: object) -> None:
+        """Validiere irgendeine Nachricht der LAN-Anmeldung."""
+        self._validate(document, "access.schema.json")
 
     def validate_access_request(self, document: object) -> None:
         """Validiere eine LAN-Anmeldung vor jeder Status- oder Kommandofreigabe."""
@@ -52,9 +82,17 @@ class ApiSchemaValidator:
         """Validiere ein asynchrones Service-zu-UI-Ereignis."""
         self._validate(document, "event.schema.json")
 
+    def validate_machine_process(self, document: object) -> None:
+        """Validiere eine Nachricht zwischen Service und Maschinenprozess."""
+        self._validate(document, "machine-process.schema.json")
+
     def validate_health(self, document: object) -> None:
         """Validiere den kompakten HTTP-Bereitschaftsschnappschuss."""
         self._validate(document, "health.schema.json")
+
+    def validate_log(self, document: object) -> None:
+        """Validiere eine Antwort mit Einträgen des Protokolls."""
+        self._validate_definition(document, "log.schema.json", "log")
 
     def validate_profile_list(self, document: object) -> None:
         """Validiere die Liste gespeicherter Profile."""
@@ -98,6 +136,10 @@ class ApiSchemaValidator:
         """Validiere die JSON-Antwort eines Programm-Uploads."""
         self._validate_definition(document, "program.schema.json", "program_upload")
 
+    def validate_program_check(self, document: object) -> None:
+        """Validiere die Antwortdaten einer Startprüfung."""
+        self._validate_definition(document, "program.schema.json", "program_check")
+
     def validate_http_error(self, document: object) -> None:
         """Validiere eine HTTP-Fehlerantwort der Programmablage."""
         self._validate_definition(document, "program.schema.json", "http_error")
@@ -122,7 +164,7 @@ class ApiSchemaValidator:
         validator = self._validators.get(validator_key)
         if validator is None:
             schema_document = (
-                _read_schema(self._api_directory / schema) if isinstance(schema, str) else schema
+                _read_schema(_CONTRACTS_DIRECTORY / schema) if isinstance(schema, str) else schema
             )
             validator = Draft202012Validator(
                 schema_document,
@@ -134,19 +176,6 @@ class ApiSchemaValidator:
         if errors:
             formatted_errors = "\n".join(f"- {_format_error(error)}" for error in errors)
             raise SchemaValidationError(f"{validator_key} validation failed:\n{formatted_errors}")
-
-
-def _find_api_directory() -> Path:
-    candidates = (Path.cwd(), *Path(__file__).resolve().parents)
-    for candidate in candidates:
-        api_directory = candidate / "docs" / "api"
-        if api_directory.is_dir():
-            return api_directory
-    packaged_contracts = Path(__file__).resolve().parent / "contracts"
-    if packaged_contracts.is_dir():
-        return packaged_contracts
-    message = "Could not find docs/api for the XorianCNC API contract."
-    raise FileNotFoundError(message)
 
 
 def _read_schema(schema_path: Path) -> dict[str, Any]:

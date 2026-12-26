@@ -61,17 +61,15 @@
     },
     "profile_activation": {
       "type": "object",
+      "description": "Antwort auf den Auftrag. accepted heißt: Der Wechsel läuft jetzt im Hintergrund. Verlauf und Ergebnis stehen im Statusfeld profile_activation.",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "name": { "$ref": "#/$defs/profile_name" },
         "status": { "enum": ["accepted", "rejected"] },
         "reason": { "$ref": "common.schema.json#/$defs/rejection_reason" },
-        "message": { "type": "string" },
-        "active": { "type": "boolean" },
-        "restarted": { "type": "boolean" },
-        "rollback": { "type": "boolean" }
+        "message": { "type": "string" }
       },
-      "required": ["v", "name", "status", "active", "restarted", "rollback"],
+      "required": ["v", "name", "status"],
       "additionalProperties": false,
       "allOf": [
         {

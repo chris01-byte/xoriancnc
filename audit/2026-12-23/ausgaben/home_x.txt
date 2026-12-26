@@ -1,0 +1,12 @@
+[  0.62] axis.home {'axis': 'all'} -> accepted  (71 ms)
+[  1.83] während Zustand on Modus manual busy False Programm none dry_run False interp 1 X-1.245 Y-1.245 Z0.000
+[  1.83] homed {'x': False, 'y': False, 'z': True} homing [1, 1, 0]
+[  1.90] axis.home {'axis': 'x'} -> accepted  (71 ms)
+[  2.00] X-1.1 Y-0.1 Z0.0 homed [False, False, True] homing [1, 1, 0] vel [0.0, 10.0, 0.0]
+[  7.93] X0.0 Y59.1 Z0.0 homed [True, False, True] homing [0, 1, 0] vel [0.0, 10.0, 0.0]
+[ 13.95] X0.0 Y119.4 Z0.0 homed [True, False, True] homing [0, 1, 0] vel [0.0, 10.0, 0.0]
+[ 19.98] X0.0 Y179.7 Z0.0 homed [True, False, True] homing [0, 1, 0] vel [0.0, 10.0, 0.0]
+[ 25.91] X0.0 Y239.0 Z0.0 homed [True, False, True] homing [0, 1, 0] vel [0.0, 10.0, 0.0]
+[ 31.94] X0.0 Y299.3 Z0.0 homed [True, False, True] homing [0, 1, 0] vel [0.0, 10.0, 0.0]
+[ 37.97] X0.0 Y359.6 Z0.0 homed [True, False, True] homing [0, 1, 0] vel [0.0, 10.0, 0.0]
+[ 39.98] größter Betrag je Achse: {'x': 1.2, 'y': 379.7, 'z': 0.0}

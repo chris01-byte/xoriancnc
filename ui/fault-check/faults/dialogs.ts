@@ -1,0 +1,347 @@
+import type { FaultyFile } from '../faults.ts';
+
+/** Rückfragen und was sie verdecken. */
+export const dialogFaults: readonly FaultyFile[] = [
+  {
+    file: 'components/dialog.tsx',
+    tests: ['press-guard', 'connection', 'setup-view', 'start-dialog'],
+    faults: [
+      [
+        'Ein Knopf der Seite behält unter dem Dialog den Fokus',
+        'body.current?.focus();',
+        'void 0;',
+      ],
+      [
+        'Der Dialog nimmt „Stopp“ den Fokus weg',
+        " && document.activeElement?.closest('.stop') == null",
+        '',
+      ],
+      [
+        'Neuer Inhalt nimmt dem alten Knopf den Fokus nicht',
+        '  }, [content, isCovered]);',
+        '  }, [isCovered]);',
+      ],
+      ['Esc schließt keinen Dialog', '      if (isEscape(event)) onCancel();\n', ''],
+      [
+        'Esc schließt zwei Dialoge auf einmal',
+        'onCancel === undefined || isCovered',
+        'onCancel === undefined',
+      ],
+      ['Unter einem Dialog bleibt der vorige bedienbar', '      inert={isCovered}\n', ''],
+      ['Vorlesehilfen erkennen keinen Dialog', '      role="dialog"\n', ''],
+      [
+        'Nach dem Schließen liegt sofort die Seite unter dem Finger',
+        'useCover<HTMLElement>(closesItself)',
+        'useRef<HTMLElement>(null)',
+      ],
+      [
+        'Der Dialog liegt in der gesperrten Seite statt darüber',
+        'layer === null ? dialog : createPortal(dialog, layer)',
+        'dialog',
+      ],
+    ],
+  },
+  {
+    file: 'state/frame.ts',
+    tests: ['connection'],
+    faults: [
+      [
+        'Bedienen lässt sich der unterste Dialog statt des obersten',
+        'frame?.dialogs.at(-1)',
+        'frame?.dialogs.at(0)',
+      ],
+    ],
+  },
+  {
+    file: 'components/confirm-dialog.tsx',
+    tests: ['press-guard', 'setup-view'],
+    faults: [
+      [
+        'Rückfrage lässt sich mit einem Doppeltipp bestätigen',
+        'disabled={!canConfirm || !isSettled}',
+        'disabled={!canConfirm}',
+      ],
+      [
+        'Referenzfahrt beginnt, ohne dass jemand nachgesehen hat',
+        'disabled={!canConfirm || !isSettled}',
+        'disabled={!isSettled}',
+      ],
+    ],
+  },
+  {
+    file: 'components/start-dialog.tsx',
+    tests: ['start-dialog'],
+    faults: [
+      [
+        'Doppelklick startet das Programm',
+        'check === null || !isSettled || ',
+        'check === null || ',
+      ],
+      [
+        'Startdialog: Nach neuer Prüfung zählt die alte Wartezeit',
+        'useSettled(check?.check_id ?? null)',
+        "useSettled('')",
+      ],
+      [
+        'Start: Zahl der Wechsel fehlt',
+        '        {check.tool_changes ? (',
+        '        {check.tool_changes === -1 ? (',
+      ],
+      [
+        'Start: Dauer verschweigt die Wechsel',
+        '  return tool_changes ? interpolate(',
+        '  return tool_changes === -1 ? interpolate(',
+      ],
+      [
+        'Start: Esc schließt, während das Programm anläuft',
+        'onCancel={starting ? undefined : onClose}',
+        'onCancel={onClose}',
+      ],
+      ['Start: trotz offener Befunde', ' || check.findings.some(isOpen)', ''],
+      [
+        'Start: ein gesperrtes Programm läuft an',
+        "finding.severity === 'block' || (finding.severity === 'confirm' && !confirmed.has(finding))",
+        "finding.severity === 'confirm' && !confirmed.has(finding)",
+      ],
+      ['Start: Haken der vorigen Prüfung gelten weiter', '    setConfirmed(new Set());\n', ''],
+      [
+        'Start: der Service erfährt nicht, was bestätigt ist',
+        '        confirmed: [...codes],\n',
+        '        confirmed: [],\n',
+      ],
+      [
+        'Start: Unterbrochen heißt nicht gestartet, sagt aber niemand',
+        '      setProblem(de.start.unclear);\n',
+        '',
+      ],
+      [
+        'Startdialog lässt sich abbrechen, während der Start schon läuft',
+        '<TouchButton disabled={starting} onClick={onClose}>',
+        '<TouchButton onClick={onClose}>',
+      ],
+      [
+        'Startdialog: Fahrbereich und Erlaubtes vertauscht',
+        '<td>{rangeText(range.min_mm, range.max_mm)}</td>\n                  <td>{rangeText(range.travel_min_mm, range.travel_max_mm)}</td>',
+        '<td>{rangeText(range.travel_min_mm, range.travel_max_mm)}</td>\n                  <td>{rangeText(range.min_mm, range.max_mm)}</td>',
+      ],
+    ],
+  },
+  {
+    file: 'components/tool-change-dialog.tsx',
+    tests: ['tool-change-dialog', 'press-guard'],
+    faults: [
+      ['Wechsel: Bestätigung ohne Werkzeug', '{ event_id, tool }', '{ event_id }'],
+      ['Wechsel: sofort zu bestätigen', 'disabled={!isReadable}', ''],
+      [
+        'Wechsel: drehende Spindel heißt „steht“',
+        '          : spindle_at_rest\n',
+        '          : true\n',
+      ],
+      [
+        'Wechsel: unbekannt heißt „dreht noch“',
+        '        {spindle_at_rest === null\n',
+        '        {spindle_at_rest === undefined\n',
+      ],
+      [
+        'Wechsel: T0 ist eingesetzt',
+        '{tool === 0 ? de.toolChange.empty :',
+        '{tool === -1 ? de.toolChange.empty :',
+      ],
+      [
+        'Wechsel: ohne Art und Durchmesser',
+        '          {details === null ? null : (',
+        '          {details === null || tool > 0 ? null : (',
+      ],
+      ['Wechsel: zweimal bestätigt', '        {isConfirming ? (', '        {false ? ('],
+      ['Wechsel: Abgelehnt, und es geht nie wieder', '    setConfirming(false);\n', ''],
+      [
+        'Wechsel: Abgelehnt, und niemand sagt warum',
+        '      setProblem(response.message ?? commandReasonText(response.reason));\n',
+        '',
+      ],
+      [
+        'Wechsel: Verbindung weg, und niemand sagt es',
+        '      setProblem(de.localErrors.connectionLost);\n',
+        '',
+      ],
+      [
+        'Wechsel: der alte Grund steht beim nächsten Versuch noch da',
+        '{problem === null || isConfirming ? (',
+        '{problem === null ? (',
+      ],
+      ['Wechsel: sagt nicht, dass alles gleich anläuft', '{de.toolChange.goesOn}', ''],
+      [
+        'Wechsel: sagt nicht, dass die vorige Bestätigung galt',
+        '{previous === null ? null : (',
+        '{previous !== undefined ? null : (',
+      ],
+      [
+        'Wechsel: nennt den vorigen auch nach Minuten noch',
+        ' < soonMs ? lastConfirmed.tool',
+        ' < Infinity ? lastConfirmed.tool',
+      ],
+      [
+        'Wechsel: derselbe Wechsel gilt als der nächste',
+        'lastConfirmed === null || lastConfirmed.event_id === event_id',
+        'lastConfirmed === null',
+      ],
+      [
+        'Wechsel: eine abgelehnte Bestätigung heißt „bestätigt“',
+        '      lastConfirmed = null;\n',
+        '',
+      ],
+      [
+        'Wechsel: der nächste ist schneller da als die Antwort',
+        '    lastConfirmed = { event_id, tool, at: performance.now() };\n',
+        '',
+      ],
+      [
+        'Wechsel: nennt nach leerer Spindel T0',
+        '          {previous === 0\n',
+        '          {previous === -1\n',
+      ],
+      [
+        'Wechsel: Unbekannt sieht aus wie Stillstand',
+        "spindle_at_rest === true ? 'running' : 'danger'",
+        "spindle_at_rest !== false ? 'running' : 'danger'",
+      ],
+      [
+        'Wechsel: T0 soll eingesetzt werden',
+        '          {tool === 0\n            ? de.toolChange.emptySpindle\n            : interpolate(de.toolChange.instruction, { tool })}',
+        '          {interpolate(de.toolChange.instruction, { tool })}',
+      ],
+      [
+        'Wechsel: niemand sagt, womit er sich abbrechen lässt',
+        '        <p>{de.toolChange.abort}</p>\n',
+        '',
+      ],
+      ['Wechsel: der Schutz danach ist zu kurz', ' closesItself title', ' title'],
+      [
+        'Werkzeugwechsel: groß steht die Tasche statt der Nummer',
+        '{tool === 0 ? de.toolChange.noTool : `T${tool}`}</strong>',
+        '{tool === 0 ? de.toolChange.noTool : `T${details?.pocket ?? tool}`}</strong>',
+      ],
+    ],
+  },
+  {
+    file: 'components/probe-dialog.tsx',
+    tests: ['probe-dialog'],
+    faults: [
+      [
+        'Antasten startet ungelesen',
+        'disabled={!isSettled} onClick={() => void start()}',
+        'onClick={() => void start()}',
+      ],
+      [
+        'Messung wird ungelesen übernommen',
+        'disabled={!isSettled} onClick={() => void apply()}',
+        'onClick={() => void apply()}',
+      ],
+      [
+        'Antastergebnis lässt sich nach 0,7 s übernehmen',
+        "(result?.resultId ?? null), 'surpriseMs')",
+        '(result?.resultId ?? null))',
+      ],
+    ],
+  },
+  {
+    file: 'features/setup/homing-dialog.tsx',
+    tests: ['setup-view'],
+    faults: [
+      [
+        'Referenzfahrt: fährt immer alle Achsen',
+        'onConfirm(target, onSwitch)}',
+        "onConfirm('all', onSwitch)}",
+      ],
+      ['Referenzfahrt: andere Achse gewählt, sofort zu bestätigen', '      content={target}\n', ''],
+      ['Referenzfahrt: niemand warnt', '        {de.homing.warning}\n', ''],
+      [
+        'Referenzfahrt: Reihenfolge fehlt, und niemand sagt es',
+        'else if (setup === undefined) problem = de.homing.unknown;',
+        "else if (setup === undefined) problem = '';",
+      ],
+      [
+        'Referenzfahrt: ein Haken gilt für alle Achsen',
+        'onSwitch.every((axis) => checked.includes(axis))',
+        '(onSwitch.length === 0 || checked.length > 0)',
+      ],
+      [
+        'Referenzfahrt: beginnt, obwohl niemand die Schalter lesen kann',
+        '  else if (io === undefined) problem = de.homing.switchesUnknown;\n',
+        '',
+      ],
+      [
+        'Referenzfahrt: ein Haken lässt sich nicht zurücknehmen',
+        'before.filter((other) => other !== axis)',
+        'before',
+      ],
+      [
+        'Referenzfahrt: ein Haken gilt weiter, obwohl niemand den Schalter lesen konnte',
+        '    if (checked.length > 0) setChecked([]);\n',
+        '',
+      ],
+      [
+        'Referenzfahrt: ein Wackelkontakt am Schalter fällt nicht auf',
+        '    if (lost.length > 0) setUnsteady([...unsteady, ...lost]);\n',
+        '',
+      ],
+      [
+        'Referenzfahrt: ein Wackelkontakt ist vergessen, sobald der Schalter wieder auslöst',
+        'homingAxes(target).filter((axis) => unsteady.includes(axis))',
+        'homingAxes(target).filter((axis) => unsteady.includes(axis) && !onSwitch.includes(axis))',
+      ],
+      [
+        'Referenzfahrt: ein Haken gilt weiter, obwohl inzwischen jemand anderes fuhr',
+        '      setSeen([]);\n      setChecked([]);\n',
+        '      setSeen([]);\n',
+      ],
+      [
+        'Referenzfahrt: fuhr jemand anderes, gelten seine Schalter als wackelig',
+        '      setSeen([]);\n      setChecked([]);\n',
+        '      setChecked([]);\n',
+      ],
+      [
+        'Referenzfahrt: lässt sich bestätigen, obwohl gerade keine möglich ist',
+        '  if (!canHome) problem = de.homing.notNow;\n  else if (setup',
+        '  if (setup',
+      ],
+      [
+        'Referenzfahrt: ein Wackelkontakt ist vergessen, sobald kurz etwas anderes läuft',
+        '      setSeen([]);\n      setChecked([]);\n',
+        '      setSeen([]);\n      setChecked([]);\n      setUnsteady([]);\n',
+      ],
+    ],
+  },
+  {
+    file: 'features/setup/homing-steps.ts',
+    tests: ['setup-view'],
+    faults: [
+      ['Referenzfahrt: Reihenfolge verkehrt herum', 'one - other', 'other - one'],
+      [
+        'Referenzfahrt: Z heißt „nach plus“ statt „nach oben“',
+        "texts[axis === 'z' ? 'vertical' : 'flat'][direction]",
+        'texts.flat[direction]',
+      ],
+      [
+        'Referenzfahrt: nennt auch Achsen, die nicht fahren',
+        "target === 'all' ? axes : [target]",
+        'axes',
+      ],
+      [
+        'Referenzfahrt: sagt nicht, dass die Achse zuerst andersherum fährt',
+        'onSwitch.includes(axis) ? de.homing.awayFirst : de.homing.straight',
+        'de.homing.straight',
+      ],
+      [
+        'Referenzfahrt: nennt auch Schalter von Achsen, die nicht fahren',
+        'homingAxes(target).filter((axis) => io.limits[axis].home)',
+        'axes.filter((axis) => io.limits[axis].home)',
+      ],
+    ],
+  },
+  {
+    file: 'features/setup/probe-choice.tsx',
+    tests: ['probe-dialog', 'setup-view', 'unavailable-functions'],
+    faults: [['Antasten: jede Wahl tastet eine Kante an', 'setKind(name)', "setKind('edge')"]],
+  },
+];

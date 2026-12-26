@@ -1,14 +1,17 @@
-(XorianCNC Beispiel: einfache Nut mit zwei Boegen)
-G21 G90 G17
-G0 X20 Y20 Z-2
+(XorianCNC Beispiel: rechteckige Nut mit runden Ecken, nur fuer den Simulator)
+(Keine Vorlage: ohne Spindel und ohne Werkzeuglaenge, im Eilgang bis unter die Null)
+(G49 hebt eine Laengenkorrektur auf, die ein anderes Programm hinterlassen hat)
+G21 G90 G17 G49
+G0 Z-2
+G0 X20 Y20
 G1 Z-12 F200
 G1 X80 Y20 F400
-G2 X90 Y30 I0 J10
+G3 X90 Y30 I0 J10
 G1 X90 Y50
-G2 X80 Y60 I-10 J0
+G3 X80 Y60 I-10 J0
 G1 X20 Y60
-G2 X10 Y50 I0 J-10
+G3 X10 Y50 I0 J-10
 G1 X10 Y30
-G2 X20 Y20 I10 J0
+G3 X20 Y20 I10 J0
 G0 Z-2
 M2

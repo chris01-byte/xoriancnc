@@ -3,6 +3,11 @@
 > Diese Checkliste wird von einer qualifizierten Person an der realen Maschine
 > durchgeführt. XorianCNC kann hier keine Hardware- oder Sicherheitsfreigabe
 > erteilen; automatisiert geprüft ist ausschließlich der Simulator.
+>
+> **Derzeit nicht durchführen.** Diese Softwareversion darf keine Motoren
+> bewegen ([Prüfbericht](../../audit/2026-12-23/pruefbericht.md)). Eine
+> durchführbare Fassung entsteht mit LP-13 des
+> [Lösungskonzepts](../loesungskonzept/loesungskonzept.md).
 
 ## Vor dem Einschalten
 
@@ -21,9 +26,141 @@
    Hand am Hardware-Not-Aus. Bei unerwarteter Richtung sofort stoppen.
 3. Richtung für X, Y und Z einzeln bestätigen. Die konfigurierte Begrenzung
    darf erst nach beobachtetem Endschalter-Signal vorsichtig angefahren werden.
-4. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
+4. **Vor jeder ersten Referenzfahrt** in der Diagnose nachsehen: Jeder Referenzschalter
+   muss „frei" melden, solange die Achse nicht darauf steht, und „ausgelöst", wenn jemand
+   ihn drückt. Meldet er es umgekehrt, ist er falsch angeschlossen oder als falsche Art
+   (Öffner, Schließer) eingetragen. Die Achse führe dann andersherum los, denn LinuxCNC achtet
+   dabei auf keine Grenze. Die Oberfläche fragt in diesem Fall nach: Nie bestätigen, ohne an der
+   Maschine nachzusehen. Ohne eingetragenen Referenzschalter fährt eine Achse an der Karte gar nicht.
+5. **Hängen mehrere Schalter einer Achse am selben Eingang**, etwa beide Endschalter in Reihe, weiß
+   niemand, an welchem Ende sie steht. Vom falschen Ende fährt sie 25 mm weit in ihren Anschlag. Solche
+   Achsen vor jeder Referenzfahrt von Hand in die Mitte stellen, besser jeden Schalter einzeln anschließen.
+6. **Jeder Referenzschalter muss ausgelöst bleiben, bis die Achse an ihrem Anschlag steht.** Maschine
+   ausschalten, die Achse von Hand ganz ans Ende schieben und in der Diagnose nachsehen. Ist er dort wieder
+   „frei", ist sein Nocken zu kurz: Eine Achse dahinter sucht ihn im Anschlag, und niemand warnt davor.
+7. **Nach der Referenzfahrt** in der Diagnose nachsehen: Jeder Referenzschalter muss wieder „frei"
+   melden. Bleibt er ausgelöst, fragt die Oberfläche bei jeder Referenzfahrt nach, und niemand sieht mehr
+   nach, bevor er bestätigt.
+8. Während Z referenziert, den Referenzschalter von X von Hand auslösen und halten. Die Fahrt muss enden,
+   bevor X sich bewegt. Danach X allein referenzieren und ihren Schalter unterwegs, weit vor ihrem Ende,
+   auslösen und halten: Sie kehrt um und muss nach etwa 25 mm stehen. Dasselbe noch einmal, den Schalter
+   aber nur eine halbe Sekunde halten und danach mehrmals kurz antippen, wie bei einem losen Kabel: „Bereit"
+   mit referenzierter X-Achse darf danach nicht dastehen. Endet auch eine gewöhnliche Fahrt mit der Frage nach
+   einem losen Kabel, obwohl es fest sitzt, prellt der Schalter länger als 50 ms und gehört ersetzt.
+9. Referenzfahrt jede Achse einzeln prüfen, anschließend die Reihenfolge der
    kompletten Referenzfahrt. Erst dann normale Geschwindigkeits- und
    Beschleunigungswerte verwenden.
+
+## Freigabekette
+
+Bisher nur im Simulator geprüft. An der Maschine zuerst ohne Werkzeug, mit wenig
+Vorschub und der Hand am Not-Aus. Erwartet wird jedes Mal: Achse und Spindel gehen
+in weniger als einer halben Sekunde aus, die Oberfläche nennt die Ursache, und ohne
+neues Einschalten bewegt sich nichts.
+
+1. Während einer langsamen Fahrt mit drehender Spindel `sudo pkill -KILL milltask`.
+2. Ebenso `sudo pkill -STOP xorian-machine`, danach `sudo pkill -CONT xorian-machine`.
+3. Ebenso `sudo systemctl kill --kill-whom=main --signal=KILL xoriand.service`. Ohne
+   `--kill-whom=main` stirbt auch der Echtzeitteil, und die Kette wird nicht geprüft.
+4. Ebenso den Not-Aus drücken. Die Maschine muss auch nach dem Entriegeln stehen
+   bleiben, bis jemand neu einschaltet.
+5. Dieselben Versuche beim gehaltenen Jog.
+6. Nach jedem Versuch neu referenzieren und eine bekannte Position mit der Messuhr
+   prüfen. Weicht sie ab, verliert der Antrieb beim Abschalten Schritte.
+
+## Stopp, Totmann und Referenz
+
+Ebenfalls bisher nur im Simulator geprüft. Ohne Werkzeug, mit wenig Vorschub und der
+Hand am Not-Aus, jede Achse einzeln:
+
+1. Achse mit dem gehaltenen Knopf joggen und loslassen. Sie muss sofort bremsen.
+2. Knopf halten und dabei die Netzverbindung trennen oder die Browserseite schließen.
+   Die Achse muss nach spätestens einer halben Sekunde stehen und nach dem
+   Wiederverbinden stehen bleiben, auch wenn der Knopf noch gedrückt ist.
+3. Im laufenden Programm „Stopp" drücken. Alle Achsen müssen stehen, und die Anzeige muss
+   danach „Bereit" melden.
+4. Während einer Bewegung „Maschine ausschalten" drücken. Die Achse muss erst bremsen und
+   dann stromlos werden.
+5. Nach jedem Ausschalten darf ohne neue Referenzfahrt weder ein Jog noch eine MDI-Zeile
+   angenommen werden.
+6. Mit der Anzeige „Pause" und „Bereit" darf sich nichts bewegen. Das über mehrere
+   Programme mit Verweilzeit, `M0`, Spindelhochlauf und Einzelsatz beobachten.
+7. In einem langen Programm den Service einfrieren:
+   `sudo systemctl kill --kill-whom=main --signal=STOP xoriand.service`. Nach 2 s muss
+   „Keine Verbindung zur Maschine" alles unter der Kopfzeile decken. „Stopp" oben rechts drücken:
+   Es muss „Stopp nicht zugestellt" erscheinen, und das Programm läuft weiter. „Stopp" muss dabei
+   ganz frei bleiben. Den Service binnen 60 s mit `--signal=CONT` wecken: Alle Achsen müssen dann
+   anhalten. Wer länger braucht, muss neu drücken. Danach dasselbe ohne „Stopp": Ist die Anzeige
+   wieder weg, darf die Seite 2 s lang nur annehmen, was anhält.
+8. **Bremsweg messen**, je Achse und mit steigendem Tempo: aus dem Eilgang einer einzelnen Zeile
+   (`G53 G0 …`), aus einem einzelnen Bogen und im Programm „Stopp" drücken. Der Weg ist zwei- bis
+   viermal so lang, wie die Beschleunigung im Profil erwarten lässt. Notieren und am Bildschirm
+   aushängen. Die Maschine muss danach „Bereit" melden. Schaltet sie sich stattdessen aus,
+   bremst sie nicht so, wie LinuxCNC es vorgibt.
+9. Eine Rückfrage schließen, etwa zu „X auf 0 setzen", und sofort weiter auf dieselbe Stelle
+   tippen. Eine knappe Sekunde lang darf nur „Stopp" etwas auslösen, kein Knopf darunter. Ebenso nach
+   „Stopp": Wer danebentrifft, darf nichts in Gang setzen.
+10. Am Touchscreen den Daumen auf die freie Fläche legen und die Seite damit ein Stück
+    verschieben, ihn liegen lassen und mit der anderen Hand „Stopp" drücken. Das Programm muss
+    sofort anhalten. Dasselbe mit „Maschine ausschalten".
+11. „Mit Tasten fahren" ausgeschaltet lassen und alle Pfeil- und Bildtasten drücken, auch während
+    ein Regler oder ein Textfeld den Fokus hat. Es darf sich nichts bewegen.
+    Dann einschalten, die Seite rollen oder den Griff eines Reglers berühren und dieselben Tasten drücken:
+    Auch dann darf sich nichts bewegen. Zuletzt neu einschalten und mit jeder der sechs Tasten
+    kurz fahren, Z zuerst weit weg vom Tisch. Die Richtung muss stimmen.
+12. „Dauernd" wählen, mit einem Finger eine Achse fahren und dabei mit der Maus auf „1 mm" klicken. Der
+    Klick darf nichts ändern, und die Achse muss beim Loslassen stehen.
+13. Esc drücken, während ein Programm läuft, auch aus einem Textfeld heraus. Alles muss anhalten.
+14. Referenzfahrt: Die Rückfrage muss genau die Reihenfolge und Richtung nennen, in der die Achsen dann
+    fahren. Vorher prüfen, dass der Weg frei ist. Danach die Achse von Hand auf ihren Schalter
+    schieben (Maschine aus) und noch einmal beginnen: Die Rückfrage muss jetzt sagen, dass sie zuerst
+    andersherum fährt, und darf erst nach dem Haken starten.
+15. Am Touchscreen quer über die Regler für Vorschub und Spindel wischen und neben ihren Griff tippen. Kein
+    Wert darf sich ändern. Dann den Griff ziehen: Er muss folgen.
+16. Ein Programm anhalten und „Fortsetzen" nur antippen. Es darf nichts geschehen. Erst nach einer
+    Sekunde Halten läuft es weiter.
+17. Die Spindel mit hoher Drehzahl laufen lassen und „Stopp" drücken. Oben links muss „Spindel läuft noch
+    aus" stehen, bis sie wirklich steht, und nach „Maschine ausschalten" und nach dem Not-Aus die Warnung,
+    dass sie noch dreht. Ohne Umrichter am Modbus, oder wenn der Not-Aus ihm den Strom nimmt, steht
+    stattdessen „Spindel aus oder im Auslauf" da. „Spindel steht" darf nie erscheinen, solange sie dreht.
+18. Von einem zweiten Rechner im selben Netz aus prüfen, dass der Maschinenrechner keinen Port 5005
+    anbietet, zum Beispiel mit `nc -z -v ADRESSE 5005`. Er muss die Verbindung ablehnen.
+
+## Startprüfung und Programmlauf
+
+Bisher nur im Simulator geprüft. Ohne Rohteil und mit einem kurzen, bekannten Werkzeug:
+
+1. Nullpunkt setzen, ein kleines Programm laden und „Start" drücken. Der Fahrbereich im
+   Startdialog muss zu dem passen, was die Achsen gleich tun, mit Maßstab nachgemessen.
+2. Den Nullpunkt so weit verschieben, dass das Programm den Verfahrweg verlässt. Der Start
+   muss gesperrt sein und die Achse nennen. Danach zurückstellen.
+3. Programm mit reduziertem Vorschub und der Hand am Not-Aus über dem Werkstück laufen
+   lassen: Nullpunkt in Z um eine bekannte Höhe anheben, dann im Startdialog kontrollieren.
+4. Den Startdialog offen lassen und in einem Terminal eine Achse 1 mm verfahren, mit
+   `sudo -u xorian env HOME=/var/lib/xoriancnc /opt/xoriancnc/.venv/bin/python
+   /opt/xoriancnc/tools/send_command.py jog.increment x plus 1 100`. „Programm starten" muss
+   danach ablehnen.
+5. Im Lauf das Original speichern und löschen. Die Maschine muss unverändert weiterfahren.
+6. Zwei Nullpunkte `G54` und `G55` weit auseinander setzen und in `G55` ein Programm starten.
+   Einmal „Stopp" und einmal den Not-Aus drücken, während die Spindel hochläuft. Danach muss
+   `G0 X0 Y0` in MDI dorthin fahren, wo die Anzeige den Nullpunkt nennt. Dasselbe mit einem
+   Programm, das nach der ersten langen Bewegung `G91` und `G20` enthält: Danach muss
+   `G0 X10` genau 10 mm neben dem Nullpunkt enden.
+7. **Vor dem ersten Werkzeugwechsel** Z auf halbe Höhe fahren und in MDI `G53 G1 Z0 F500` eingeben,
+   die Hand am Not-Aus. Z muss nach **oben** fahren und dort vor dem Endschalter stehen. Dann ohne
+   Werkzeug `M3 S…` und `T1 M6` eingeben: Die Spindel geht aus, Z fährt nach oben, X und Y stehen,
+   und erst dann erscheint die Aufforderung. „Die Spindel steht" darf erst erscheinen, wenn sie
+   wirklich steht. Vor der Bestätigung darf sich nichts bewegen.
+8. Ein Programm mit zwei verschieden langen Werkzeugen in sicherer Höhe laufen lassen. Beide
+   Spitzen müssen gleich hoch über dem Tisch stehen, und Z darf den Fahrbereich aus dem
+   Startdialog nicht verlassen.
+9. An Restzeit und Fortschritt ablesen, ob die Beschleunigungen im Profil stimmen. Liegt die
+   Restzeit weit daneben, passen sie nicht zur Maschine.
+10. Ein Programm starten, in dem nach einer langen Bewegung `G92 X0 Y0` steht. Während dieser
+    Bewegung den Not-Aus drücken, den Service beenden und den Rechner neu starten. Der Nullpunkt
+    muss derselbe sein wie vor dem Programm.
+11. Eine Ecke aus zwei langen Wegen mit 3000 mm/min in ein Reststück fräsen. Sie muss auf 0,05 mm
+    scharf sein. Ist sie runder, folgt die Achse ihrem Sollweg nicht.
 
 ## Taster und Messtaster
 
@@ -62,3 +199,6 @@ einem geänderten Pin, Grenzwert oder Antrieb beginnt diese Checkliste erneut.
    prüfen: Ist-Drehzahl, Motorstrom, Temperatur und Fehlercode müssen
    plausibel sein. Ein abgezogenes Datenkabel muss `veraltet` anzeigen und
    darf weder die Bewegungsfreigabe noch den Hardware-Not-Aus ändern.
+5. Meldet der Umrichter „einen unmöglichen Wert", stimmen Registeradresse, Datentyp,
+   Skalierung oder Bytefolge nicht. Bleibt die Meldung aus, heißt das nicht, dass alles
+   stimmt: Die Ist-Drehzahl mit einem Drehzahlmesser vergleichen.

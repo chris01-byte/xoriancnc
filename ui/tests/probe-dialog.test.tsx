@@ -1,10 +1,12 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ProbeDialog } from '../src/components/probe-dialog';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
-import { baseStatus } from './fixtures';
+import type { Message } from '../src/state/machine-store';
+import { pressGuard } from '../src/state/press-guard';
+import { apiEvent, baseStatus, message } from './fixtures';
 
 afterEach(() => cleanup());
 
@@ -13,7 +15,7 @@ describe('ProbeDialog', () => {
     const sendCommand = vi.fn<CommandSender>().mockImplementation(accepted);
     const rendered = render(
       <ProbeDialog
-        events={[]}
+        messages={[]}
         kind="edge"
         onClose={() => undefined}
         sendCommand={sendCommand}
@@ -21,7 +23,8 @@ describe('ProbeDialog', () => {
       />,
     );
 
-    expect(screen.getByLabelText('Tastersignal: inaktiv')).toBeInTheDocument();
+    const signal = () => screen.getByText(de.probe.liveSignal).nextSibling;
+    expect(signal()).toHaveTextContent(de.diagnostics.free);
     expect(screen.getByText(de.probe.tipDiameter)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: de.probe.start }));
     expect(screen.getByText(de.probe.startText)).toBeInTheDocument();
@@ -38,7 +41,7 @@ describe('ProbeDialog', () => {
 
     rendered.rerender(
       <ProbeDialog
-        events={[probeEvent('probe-result-1')]}
+        messages={[message(probeEvent('probe-result-1'))]}
         kind="edge"
         onClose={() => undefined}
         sendCommand={sendCommand}
@@ -46,7 +49,7 @@ describe('ProbeDialog', () => {
       />,
     );
 
-    expect(screen.getByLabelText('Tastersignal: aktiv')).toBeInTheDocument();
+    expect(signal()).toHaveTextContent(de.diagnostics.triggered);
     expect(screen.getByText(de.probe.resultMeasured)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: de.probe.applyWcs }));
     await waitFor(() => {
@@ -54,11 +57,40 @@ describe('ProbeDialog', () => {
     });
   });
 
+  it('SAFETY: startet und übernimmt nichts, was eben erst erschienen ist', async () => {
+    pressGuard.surpriseMs = 2000;
+    vi.useFakeTimers();
+    const pass = (milliseconds: number) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
+    const dialog = (messages: Message[]) => (
+      <ProbeDialog
+        kind="edge"
+        messages={messages}
+        onClose={vi.fn()}
+        sendCommand={vi.fn<CommandSender>().mockImplementation(accepted)}
+        status={baseStatus}
+      />
+    );
+    const button = (name: string) => screen.getByRole('button', { name });
+    const rendered = render(dialog([]));
+    fireEvent.click(button(de.probe.start));
+    expect(button(de.probe.startConfirm)).toBeDisabled();
+    await pass(2050);
+    fireEvent.click(button(de.probe.startConfirm));
+    await pass(0);
+
+    rendered.rerender(dialog([message(probeEvent('probe-result-1'))]));
+    await pass(1900);
+    expect(button(de.probe.applyWcs)).toBeDisabled();
+    await pass(150);
+    expect(button(de.probe.applyWcs)).toBeEnabled();
+    vi.useRealTimers();
+  });
+
   it('explains missing profile input rather than only allowing a start', () => {
     const sendCommand = vi.fn<CommandSender>().mockImplementation(accepted);
     render(
       <ProbeDialog
-        events={[]}
+        messages={[]}
         kind="corner"
         onClose={() => undefined}
         sendCommand={sendCommand}
@@ -77,7 +109,7 @@ describe('ProbeDialog', () => {
     const sendCommand = vi.fn<CommandSender>().mockImplementation(accepted);
     render(
       <ProbeDialog
-        events={[]}
+        messages={[]}
         kind="bore"
         onClose={() => undefined}
         sendCommand={sendCommand}
@@ -104,20 +136,9 @@ function accepted() {
 }
 
 function probeEvent(eventId: string) {
-  return {
-    v: 1 as const,
-    type: 'event' as const,
+  return apiEvent(1, {
     event_id: eventId,
     name: 'probe_result',
-    severity: 'info' as const,
-    message: 'gemessen',
-    requires_ack: false,
-    data: {
-      result_id: 'result-1',
-      kind: 'edge',
-      outcome: 'measured',
-      result: { x: 46 },
-    },
-    timestamp: '2026-07-11T12:00:00Z',
-  };
+    data: { result_id: 'result-1', kind: 'edge', outcome: 'measured', result: { x: 46 } },
+  });
 }

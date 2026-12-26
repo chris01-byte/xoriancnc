@@ -1,0 +1,14 @@
+[  0.01] spindle.0.at-speed = TRUE | verbunden: False
+[  0.02] joint.0.amp-fault-in = FALSE | verbunden: False
+[  0.03] joint.2.amp-fault-in = FALSE | verbunden: False
+[  0.04] iocontrol.0.tool-changed = FALSE | verbunden: False
+[  0.05] iocontrol.0.tool-change = FALSE | verbunden: False
+[  0.05] iocontrol.0.tool-prepared = FALSE | verbunden: False
+[  0.06] iocontrol.0.lube_level = FALSE | verbunden: False
+[  0.07] motion.feed-hold = FALSE | verbunden: False
+[  0.08] iocontrol.0.user-enable-out = FALSE | verbunden: False
+[  0.22] machine.enable {} -> accepted  (142 ms)
+[  0.76] Not-Aus-Eingang stromlos (raw=FALSE, invert=true wie im Mesa-Beispielprofil) Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z0.000
+[  0.76] estop_feedback: True
+[  1.40] Eingang bestromt Zustand estop Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z0.000
+[  1.40] estop_feedback: False

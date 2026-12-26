@@ -1,0 +1,539 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { activities, type CommandResponse, type StatusFields } from '../src/api/protocol';
+import { ModesPanel } from '../src/components/modes-panel';
+import { PositionPanel } from '../src/components/position-panel';
+import { ProgramBar } from '../src/components/program-bar';
+import { StateField } from '../src/components/state-field';
+import { TechnologyPanel } from '../src/components/technology-panel';
+import { de } from '../src/i18n/de';
+import { describeMachine, type MachineKind, type Tone } from '../src/state/machine-view';
+import type { MachineStoreState } from '../src/state/machine-store';
+import {
+  acceptedResponse,
+  baseStatus,
+  storeState,
+  toolTable,
+  withProgram,
+  withoutField,
+} from './fixtures';
+import { openView, ServiceStub } from './service';
+
+afterEach(cleanup);
+
+describe('Zustandsfeld', () => {
+  const see = (status: Partial<StatusFields>, change: Partial<MachineStoreState> = {}) =>
+    describeMachine(storeState({ status: { ...baseStatus, ...status }, ...change }));
+  const notHomed = { x: true, y: false, z: false };
+
+  /** Was ADR-0035 für jede Tätigkeit verlangt. */
+  const expected: Record<(typeof activities)[number], [MachineKind, Tone]> = {
+    starting: ['starting', 'neutral'],
+    failed: ['failed', 'danger'],
+    estop: ['estop', 'danger'],
+    off: ['off', 'neutral'],
+    tool_change: ['tool_change', 'action'],
+    homing: ['homing', 'running'],
+    jogging: ['jogging', 'running'],
+    program_paused: ['program_paused', 'caution'],
+    program: ['program', 'running'],
+    moving: ['moving', 'running'],
+    idle: ['idle', 'neutral'],
+  };
+
+  it.each(activities)('zeigt %s mit Wort und Farbe', (activity) => {
+    const [kind, tone] = expected[activity];
+    expect(see({ activity })).toMatchObject({ kind, tone, title: de.machine[kind].title });
+  });
+
+  it('SAFETY: „Bereit“ heißt es erst, wenn alle Achsen referenziert sind', () => {
+    expect(see({ activity: 'idle', homed: notHomed })).toMatchObject({
+      kind: 'not_homed',
+      tone: 'caution',
+      detail: 'Referenzfahrt fehlt: Y, Z',
+    });
+    // Ohne Referenz ausgeschaltet ist sie einfach aus.
+    expect(see({ activity: 'off', homed: notHomed }).kind).toBe('off');
+    // „Referenzfahrt fehlt“ wäre eine Behauptung, die niemand geprüft hat.
+    expect(describeMachine(storeState({ status: withoutField('homed') }))).toMatchObject({
+      kind: 'unknown_reference',
+      tone: 'caution',
+      detail: de.machine.unknown_reference.detail,
+    });
+  });
+
+  it('SAFETY: was sich nicht lesen lässt, sieht nie wie Stillstand aus', () => {
+    for (const name of ['activity', 'link'] as const) {
+      expect(describeMachine(storeState({ status: withoutField(name) }))).toMatchObject({
+        kind: 'unreadable',
+        tone: 'danger',
+        detail: de.machine.unreadable.detail,
+      });
+    }
+  });
+
+  it('SAFETY: nennt in der zweiten Zeile, was fehlt, und behält die Farbe dessen, was fährt', () => {
+    expect(describeMachine(storeState({ status: withoutField('tool') }))).toMatchObject({
+      kind: 'idle',
+      tone: 'caution',
+      detail: 'Nicht lesbar: Werkzeug',
+    });
+    const running = { ...withoutField('tool'), activity: 'program' as const };
+    expect(describeMachine(storeState({ status: running }))).toMatchObject({
+      kind: 'program',
+      tone: 'running',
+      detail: 'Nicht lesbar: Werkzeug',
+    });
+  });
+
+  it('schickt niemanden, der nur zusieht, zu einer Taste, die er nicht hat', () => {
+    const seen = (activity: StatusFields['activity']) =>
+      describeMachine(storeState({ status: { ...baseStatus, activity } }), true).detail;
+    expect(seen('off')).toBe('Einschalten nur an der Maschine');
+    expect(seen('estop')).toBe('Entriegeln nur an der Maschine');
+    expect(see({ activity: 'off' }).detail).toBe('Unter „Einrichten“ einschalten');
+    // SAFETY: Dass die Spindel vielleicht noch ausläuft, geht auch hier vor.
+    const spindle = { ...baseStatus.spindle, at_rest: null };
+    const status = { ...baseStatus, activity: 'off' as const, spindle };
+    expect(describeMachine(storeState({ status }), true).detail).toBe(
+      de.spindleState.off.unmeasured,
+    );
+    const paused = { ...withoutField('spindle'), activity: 'program_paused' as const };
+    expect(de.machineFromAfar.program_paused).toBe('Weiter nur an der Maschine');
+    expect(describeMachine(storeState({ status: paused }), true).kind).toBe('program_paused');
+  });
+
+  it('SAFETY: ohne Verbindung und vor der Anmeldung zählt der letzte Status nicht', () => {
+    expect(see({ activity: 'idle' }, { freshness: 'lost' })).toMatchObject({
+      kind: 'lost',
+      tone: 'lost',
+    });
+    expect(see({ activity: 'idle' }, { connection: 'login' }).kind).toBe('login');
+    expect(describeMachine(storeState({ status: null })).kind).toBe('connecting');
+    expect(see({ activity: 'program' }, { freshness: 'stale' })).toMatchObject({
+      kind: 'program',
+      detail: de.connection.outdated,
+    });
+  });
+
+  it('SAFETY: sagt „Spindel steht“ nur, wenn es gemessen ist', () => {
+    // „Spindel aus“ stand da, während sie noch aus 24000 U/min auslief.
+    const spindle = (change: Partial<StatusFields['spindle']>) => ({
+      ...baseStatus.spindle,
+      ...change,
+    });
+    const on = spindle({ direction: 'cw', at_rest: false });
+    const slowing = spindle({ at_rest: false });
+    const unmeasured = spindle({ at_rest: null });
+    expect(see({ activity: 'program', spindle: on }).detail).toBe('Achsen fahren, Spindel dreht');
+    expect(see({ activity: 'program' }).detail).toBe('Achsen fahren, Spindel steht');
+    // Eingeschaltet heißt nicht, dass sie dreht. Vielleicht steht das Werkzeug im Material.
+    const blocked = spindle({ direction: 'cw', at_rest: true });
+    expect(see({ activity: 'program', spindle: blocked }).detail).toBe(
+      'Achsen fahren, Spindel ein, aber steht',
+    );
+    expect(
+      see({ activity: 'program', spindle: spindle({ direction: 'ccw', at_rest: null }) }).detail,
+    ).toBe('Achsen fahren, Spindel ein');
+    // Auch wer joggt oder referenziert, hat sie vor sich.
+    expect(see({ activity: 'jogging', spindle: on }).detail).toBe('Achse fährt, Spindel dreht');
+    expect(see({ activity: 'homing', spindle: slowing }).detail).toBe(
+      'Achsen fahren, Spindel läuft noch aus',
+    );
+    expect(see({ activity: 'moving', spindle: on }).detail).toBe('Achsen fahren, Spindel dreht');
+    expect(see({ activity: 'program_paused', spindle: on }).detail).toBe(
+      'Achsen stehen, Spindel dreht',
+    );
+    expect(see({ activity: 'idle', spindle: on }).detail).toBe('Achsen stehen, Spindel dreht');
+    expect(see({ activity: 'idle', spindle: slowing }).detail).toBe(
+      'Achsen stehen, Spindel läuft noch aus',
+    );
+    expect(see({ activity: 'idle', spindle: unmeasured }).detail).toBe(
+      'Achsen stehen, Spindel aus oder im Auslauf',
+    );
+    // Auch nach dem Ausschalten und nach dem Not-Aus dreht sie weiter.
+    for (const activity of ['off', 'estop'] as const) {
+      expect(see({ activity, spindle: slowing }).detail).toBe('Vorsicht, die Spindel dreht noch');
+      expect(see({ activity }).detail).toBe(de.machine[activity].detail);
+      expect(see({ activity, spindle: unmeasured }).detail).toBe('Spindel aus oder im Auslauf');
+    }
+    const lost = { activity: 'idle', homed: notHomed } as const;
+    expect(see({ ...lost, spindle: slowing }).detail).toBe('Vorsicht, die Spindel dreht noch');
+    expect(see({ ...lost, spindle: unmeasured }).detail).toBe('Spindel aus oder im Auslauf');
+    expect(see(lost).detail).toMatch(/^Referenzfahrt fehlt: /);
+  });
+
+  it('SAFETY: warnt vor der drehenden Spindel, auch wenn sich etwas anderes nicht lesen lässt', () => {
+    // „Nicht lesbar: Vorschau“ stand nach dem Not-Aus da, bei 18000 U/min.
+    const spindle = { ...baseStatus.spindle, at_rest: false };
+    for (const activity of ['estop', 'off'] as const) {
+      const status = { ...withoutField('preview_revision'), activity, spindle };
+      expect(describeMachine(storeState({ status })).detail).toBe(
+        'Vorsicht, die Spindel dreht noch',
+      );
+    }
+    const status = { ...withoutField('preview_revision'), activity: 'program' as const, spindle };
+    expect(describeMachine(storeState({ status })).detail).toBe('Nicht lesbar: Vorschau');
+  });
+
+  it('SAFETY: warnt vor ihr auch dann, wenn LinuxCNC ausgefallen ist', () => {
+    // Der Umrichter wird weiter gemessen, und wer die Störung sieht, geht zur Maschine.
+    const slowing = { ...baseStatus.spindle, at_rest: false };
+    const linuxcnc_failure = { cause: 'milltask weg.', output: [], during: 'operation' as const };
+    const link = { ...baseStatus.link, linuxcnc: 'failed' as const, linuxcnc_failure };
+    const warning = 'Vorsicht, die Spindel dreht noch';
+    expect(see({ activity: 'failed', link, spindle: slowing }).detail).toBe(warning);
+    expect(see({ activity: 'starting', spindle: slowing }).detail).toBe(warning);
+    const unmeasured = { ...baseStatus.spindle, at_rest: null };
+    expect(see({ activity: 'failed', link, spindle: unmeasured }).detail).toBe('milltask weg.');
+  });
+
+  it('sagt in der zweiten Zeile, was zu tun ist', () => {
+    const change = {
+      event_id: 'x',
+      kind: 'tool_change',
+      since: '',
+      spindle_at_rest: true,
+    } as const;
+    const pending = (tool: number) => [{ ...change, tool: { ...toolTable.tools[1]!, tool } }];
+    expect(see({ activity: 'tool_change', pending: pending(2) }).detail).toBe('T2 einsetzen');
+    expect(
+      see({ activity: 'tool_change', pending: [{ ...change, tool: { tool: 0 } }] }).detail,
+    ).toBe(de.toolChange.emptySpindle);
+    const linuxcnc_failure = { cause: 'milltask weg.', output: [], during: 'start' as const };
+    const link = { ...baseStatus.link, linuxcnc: 'failed' as const, linuxcnc_failure };
+    expect(see({ activity: 'failed', link }).detail).toBe('milltask weg.');
+  });
+
+  it('hat für jeden Zustand ein eigenes Zeichen, damit niemand die Farbe braucht', () => {
+    const symbols = (Object.keys(de.machine) as MachineKind[]).map((kind) => {
+      const { container } = render(
+        <StateField view={{ kind, tone: 'neutral', title: 'x', detail: 'y' }} />,
+      );
+      return container.querySelector('svg')!.innerHTML;
+    });
+    // Eine ausgefallene, eine unlesbare und eine halb unlesbare Steuerung teilen sich eines, zweimal
+    // „warten“ ebenso.
+    expect(new Set(symbols).size).toBe(symbols.length - 3);
+  });
+});
+
+describe('Istwerte', () => {
+  it('zeigen Werkstück oder Maschine, immer mit Restweg und Referenz', () => {
+    const position = { ...baseStatus.position, dtg: { x: 5, y: 0, z: -1.5 } };
+    const homed = { x: true, y: false, z: true };
+    render(<PositionPanel status={{ ...baseStatus, position, homed, active_wcs: 'g55' }} />);
+    const value = (axis: string) => screen.getByRole('status', { name: `Istwert ${axis}` });
+    expect(value('X')).toHaveTextContent('1.000');
+    expect(value('X').parentElement).toHaveTextContent('Restweg 5.000');
+    expect(value('Z').parentElement).toHaveTextContent('Restweg -1.500');
+    // SAFETY: Wörtlich, sonst fällt nicht auf, wenn jemand die beiden vertauscht.
+    expect(screen.getAllByTitle('referenziert')).toHaveLength(2);
+    expect(value('Y').parentElement).toContainElement(screen.getByTitle('nicht referenziert'));
+    expect(screen.getByRole('button', { name: 'Werkstück G55' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: de.dro.machine }));
+    expect(value('X')).toHaveTextContent('10.000');
+    expect(value('Z').parentElement).toHaveTextContent('Restweg -1.500');
+  });
+
+  it('SAFETY: zeigen nichts, wo nichts zu lesen ist, auch keine Referenz', () => {
+    render(<PositionPanel status={null} />);
+    for (const value of screen.getAllByRole('status')) {
+      expect(value).toHaveTextContent(de.common.unknown);
+    }
+    expect(document.querySelector('.position__homed')).toBeNull();
+  });
+});
+
+describe('Werkzeug, Vorschub, Spindel', () => {
+  const panel = (props: Partial<Parameters<typeof TechnologyPanel>[0]> = {}) => (
+    <TechnologyPanel
+      canOverride
+      onOverride={vi.fn(() => new Promise<CommandResponse>(() => undefined))}
+      status={baseStatus}
+      tools={toolTable.tools}
+      {...props}
+    />
+  );
+  const fact = (name: string) => screen.getByRole('status', { name }).closest('p')!;
+
+  it('nennen Nummer, Art, Durchmesser und Länge, ohne Punkt nach den Tausendern', () => {
+    // Daneben stehen Istwerte mit Dezimalpunkt. „1.800“ läse sich dort wie 1,8.
+    const tool = {
+      number: 2,
+      length_offset_active: true,
+      length_offset_mm: 20,
+      doubtful_numbers: [],
+    };
+    const spindle = { ...baseStatus.spindle, rpm_actual: 11980 };
+    render(panel({ status: { ...baseStatus, tool, spindle, feed_rate_set: 1800 } }));
+    expect(fact('Werkzeug')).toHaveTextContent('2 Bohrer 4 mmLänge 20.000');
+    expect(fact('Vorschub')).toHaveTextContent('1800 mm/min');
+    expect(fact('Spindel')).toHaveTextContent('11980 von 12000 U/min');
+  });
+
+  it.each([
+    ['Vorschub', 'feed'],
+    ['Spindel', 'spindle'],
+    ['Eilgang', 'rapid'],
+  ])('SAFETY: der Regler „%s“ verstellt %s', (name, target) => {
+    const onOverride = vi.fn(() => new Promise<CommandResponse>(() => undefined));
+    render(panel({ onOverride }));
+    fireEvent.change(screen.getByRole('slider', { name: `Override ${name}` }), {
+      target: { value: '70' },
+    });
+    expect(onOverride).toHaveBeenCalledExactlyOnceWith(target, 70);
+  });
+
+  it('SAFETY: sagen, wenn keine Längenkorrektur gilt oder kein Werkzeug steckt', () => {
+    render(panel());
+    expect(fact(de.technology.tool)).toHaveTextContent(de.technology.noLength);
+    cleanup();
+    const tool = { ...baseStatus.tool, number: 0 };
+    render(panel({ status: { ...baseStatus, tool } }));
+    expect(fact(de.technology.tool)).toHaveTextContent(de.technology.noTool);
+    expect(document.querySelector('mark')).toBeNull();
+  });
+
+  it('SAFETY: sagen nach einem abgebrochenen Wechsel, was vielleicht schon steckt', () => {
+    // „0 kein Werkzeug“ stand da, und T5 steckte in der Spindel.
+    const see = (number: number, ...doubtful_numbers: number[]) => {
+      const tool = { ...baseStatus.tool, number, doubtful_numbers };
+      render(panel({ status: { ...baseStatus, tool } }));
+      const { textContent } = fact(de.technology.tool);
+      cleanup();
+      return textContent;
+    };
+    expect(see(0, 5)).toMatch(/^0 vielleicht T5 /);
+    expect(see(1, 0)).toMatch(/^1 vielleicht leer /);
+    expect(see(5, 3, 1)).toMatch(/^5 vielleicht T3 oder T1 /);
+  });
+
+  it('SAFETY: sagen nicht „0“, wo niemand gemessen hat', () => {
+    const spindle = { ...baseStatus.spindle, rpm_actual: null };
+    render(panel({ status: { ...baseStatus, spindle } }));
+    expect(fact(de.technology.spindle)).toHaveTextContent(`${de.common.unknown} von 12000 U/min`);
+  });
+
+  it('SAFETY: sagen, wenn die gemessene Drehzahl alt ist', () => {
+    render(panel());
+    expect(screen.queryByText(de.technology.stale)).not.toBeInTheDocument();
+    cleanup();
+    render(panel({ status: { ...baseStatus, spindle: { ...baseStatus.spindle, stale: true } } }));
+    // Am Anfang der Zeile: Was hinten steht, schneidet ein kleiner Bildschirm ab.
+    expect(fact(de.technology.spindle)).toHaveTextContent(/^veraltet 0 von 12000/);
+  });
+
+  it('schicken je Regler ein Kommando auf einmal und danach den letzten Wert', async () => {
+    const sent: [string, number][] = [];
+    const answers: ((response: CommandResponse) => void)[] = [];
+    render(
+      panel({
+        onOverride: (target, value) => {
+          sent.push([target, value]);
+          return new Promise((resolve) => answers.push(resolve));
+        },
+      }),
+    );
+    const drag = (name: string, value: number) =>
+      fireEvent.change(screen.getByRole('slider', { name: `Override ${name}` }), {
+        target: { value: String(value) },
+      });
+    const answer = () => act(async () => answers.shift()?.(acceptedResponse('test')));
+
+    for (const value of [90, 80, 70, 60]) drag(de.technology.feed, value);
+    drag(de.technology.rapid, 50);
+    expect(sent).toEqual([
+      ['feed', 90],
+      ['rapid', 50],
+    ]);
+
+    await answer();
+    expect(sent.slice(2)).toEqual([['feed', 60]]);
+    await answer();
+    await answer();
+    expect(sent).toHaveLength(3);
+
+    drag(de.technology.feed, 55);
+    expect(sent.slice(3)).toEqual([['feed', 55]]);
+  });
+
+  it('gehen beim Eilgang nur bis 100 %, sonst bis 200 %', () => {
+    render(panel());
+    const most = (name: string) =>
+      screen.getByRole('slider', { name: `Override ${name}` }).getAttribute('max');
+    expect(most(de.technology.rapid)).toBe('100');
+    expect(most(de.technology.feed)).toBe('200');
+    expect(most(de.technology.spindle)).toBe('200');
+  });
+
+  it('SAFETY: lassen sich nicht bedienen, solange niemand weiß, wo die Regler stehen', () => {
+    // Sie standen auf 0. Ein Tastendruck stellte den Vorschub von 100 auf 1 %.
+    render(panel({ status: null }));
+    for (const slider of screen.getAllByRole('slider')) {
+      expect(slider).toBeDisabled();
+      expect(slider).toHaveAttribute('data-unknown');
+    }
+    cleanup();
+    render(panel({ canOverride: false }));
+    for (const slider of screen.getAllByRole('slider')) expect(slider).toBeDisabled();
+  });
+
+  it('zeigen Beobachtern die Werte ohne Regler', () => {
+    render(panel({ readOnly: true }));
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+    expect(screen.getAllByText('100 %')).toHaveLength(3);
+  });
+});
+
+describe('Programm in der Kopfzeile', () => {
+  it.each([
+    ['none', 'Kein Programm'],
+    ['loaded', 'Geladen'],
+    ['active', 'Aktiv'],
+    ['finished', 'Fertig'],
+    ['aborted', 'Abgebrochen'],
+    ['failed', 'Gestört'],
+  ] as const)('SAFETY: heißt bei %s „%s“', (state, word) => {
+    // Hieße ein abgebrochenes „Fertig“, nähme jemand das Teil heraus.
+    const { program } = withProgram({ state });
+    render(<ProgramBar program={program} />);
+    expect(screen.getByText(word)).toBeInTheDocument();
+  });
+
+  it('nennt Stand, Satz, Restzeit und Fortschritt', () => {
+    const { program } = withProgram({
+      state: 'active',
+      line: 4,
+      progress: 0.427,
+      remaining_seconds: 95,
+      single_block: true,
+    });
+    render(<ProgramBar program={program} />);
+    for (const text of [
+      'part.ngc',
+      'Aktiv',
+      '4 / 10',
+      'etwa 95 s',
+      '43 %',
+      de.execute.singleBlock,
+    ]) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '0.427');
+    cleanup();
+    render(<ProgramBar program={{ ...program, remaining_paused: true }} />);
+    expect(screen.getByText(de.execute.remainingPaused)).toBeInTheDocument();
+  });
+
+  it('sagt nicht „0 s“ oder „0 %“, wenn Restzeit und Fortschritt unbekannt sind', () => {
+    const { program } = withProgram({ state: 'active', line: 4 });
+    render(<ProgramBar program={{ ...program, progress: null, remaining_seconds: null }} />);
+    const facts = screen.getAllByRole('definition').map((fact) => fact.textContent);
+    expect(facts).toEqual(['Aktiv', '4 / 10', de.common.unknown, de.common.unknown]);
+  });
+
+  it('unterscheidet „kein Programm“ von „nicht zu lesen“', () => {
+    render(<ProgramBar program={baseStatus.program} />);
+    expect(screen.getByText(de.execute.noProgram)).toBeInTheDocument();
+    cleanup();
+    render(<ProgramBar program={null} />);
+    expect(screen.queryByText(de.execute.noProgram)).not.toBeInTheDocument();
+    expect(screen.getByText(de.common.unknown)).toBeInTheDocument();
+  });
+});
+
+describe('Aktive G-Funktionen', () => {
+  it('heben Zoll und relative Maße hervor', () => {
+    render(<ModesPanel gcodes={['G1', 'G20', 'G91', 'G54']} />);
+    expect(screen.getByText('G20')).toHaveAttribute('title', de.program.inches);
+    expect(screen.getByText('G91')).toHaveAttribute('title', de.program.relative);
+    expect(document.querySelectorAll('mark')).toHaveLength(2);
+    cleanup();
+    render(<ModesPanel gcodes={undefined} />);
+    expect(screen.getByText(de.common.unknown)).toBeInTheDocument();
+  });
+});
+
+describe('Tastenreihen', () => {
+  const service = new ServiceStub();
+  beforeEach(() => service.install());
+  afterEach(() => service.restore());
+  const views = ['setup', 'execute', 'tools', 'program', 'diagnostics'] as const;
+  const region = (name: string) => screen.queryByRole('region', { name });
+  const names = {
+    setup: de.setup.title,
+    execute: de.execute.title,
+    tools: de.navigation.tools,
+    program: de.program.title,
+    diagnostics: de.diagnostics.title,
+  };
+
+  it('F1 bis F5 öffnen die Ansichten, F6 fragt erst', () => {
+    service.open();
+    views.forEach((view, index) => {
+      // Sonst lädt F5 die Seite neu.
+      expect(fireEvent.keyDown(document.body, { key: `F${index + 1}` })).toBe(false);
+      expect(screen.getByRole('button', { name: de.navigation[view] })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      expect(region(names[view])).toBeInTheDocument();
+    });
+    fireEvent.keyDown(document.body, { key: 'F6' });
+    expect(screen.getByRole('dialog', { name: de.configuration.accessTitle })).toBeInTheDocument();
+    expect(region(names.diagnostics) ?? document.querySelector('.diagnostics-view')).not.toBeNull();
+  });
+
+  it.each([{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }])(
+    'wechseln mit %o nichts, und der Browser bekommt sie auch nicht',
+    (modifier) => {
+      service.open();
+      expect(fireEvent.keyDown(document.body, { key: 'F5', ...modifier })).toBe(false);
+      expect(region(names.setup)).toBeInTheDocument();
+    },
+  );
+
+  it('SAFETY: F7 daneben bekommt der Browser nicht, auch nicht aus einem Textfeld', () => {
+    // Er fragt sonst nach der „Tastaturnavigation“, und bis dahin wirkt kein „Stopp“.
+    service.open();
+    expect(fireEvent.keyDown(document.body, { key: 'F7' })).toBe(false);
+    openView('program');
+    const line = screen.getByRole('textbox', { name: de.program.mdiLabel });
+    expect(fireEvent.keyDown(line, { key: 'F7' })).toBe(false);
+    expect(fireEvent.keyDown(line, { key: 'f', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(line, { key: 'v', ctrlKey: true })).toBe(true);
+  });
+
+  it('SAFETY: wechseln hinter einem Dialog und ohne Verbindung nichts', () => {
+    service.open();
+    fireEvent.click(screen.getByRole('button', { name: `X auf 0 setzen` }));
+    expect(fireEvent.keyDown(document.body, { key: 'F2' })).toBe(false);
+    expect(document.querySelector('.setup-view')).toBeInTheDocument();
+  });
+
+  it('SAFETY: legen oben, was anhält, und unten, was etwas in Gang setzt', () => {
+    service.open(withProgram());
+    const row = (name: string | RegExp) =>
+      Number(screen.getByRole('button', { name }).style.gridRow.split(' ')[0]);
+    expect(row(de.setup.disable)).toBe(1);
+    expect(row(de.setup.enable)).toBe(8);
+    fireEvent.click(screen.getByRole('button', { name: de.navigation.execute }));
+    expect(row(de.execute.pause)).toBe(1);
+    expect(row(new RegExp(`^${de.execute.resume}`))).toBe(7);
+    expect(row(de.execute.start)).toBe(8);
+    // In den anderen Ansichten liegt direkt unter „Stopp“ nichts.
+    for (const view of ['tools', 'program', 'diagnostics'] as const) {
+      fireEvent.click(screen.getByRole('button', { name: de.navigation[view] }));
+      const keys = within(screen.getByRole('toolbar', { name: de.softkeys })).getAllByRole(
+        'button',
+      );
+      expect(keys.every((key) => Number(key.style.gridRow.split(' ')[0]) > 1)).toBe(true);
+    }
+  });
+});

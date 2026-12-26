@@ -1,86 +1,226 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ApiEvent } from '../src/api/protocol';
+import type { LogApi } from '../src/api/log-api';
+import type { StatusData, StatusFields } from '../src/api/protocol';
+import { de } from '../src/i18n/de';
 import { MachineStore } from '../src/state/machine-store';
 import { DiagnosticsView } from '../src/views/diagnostics-view';
-import { fullStatus, statusDelta } from './fixtures';
+import { baseStatus, fullStatus, parsed, statusDelta } from './fixtures';
 
-describe('DiagnosticsView', () => {
-  it('renders changed stream signals, lost links and the rolling event log without controls', () => {
-    const store = new MachineStore();
-    store.markSocketOpen();
-    store.receiveStatus(fullStatus());
-    store.receiveStatus(
-      statusDelta(1, {
-        io: {
-          limits: {
-            x: { min: true, max: false, home: false },
-            y: { min: false, max: false, home: false },
-            z: { min: false, max: false, home: false },
-          },
-          probe: true,
-          probe_configured: true,
-          toolsetter_configured: true,
-          probe_parameters: {
-            tip_diameter_mm: 4,
-            fast_feed_mm_min: 120,
-            fine_feed_mm_min: 30,
-            max_search_distance_mm: 50,
-            retract_distance_mm: 2,
-          },
-          estop_feedback: true,
-          spindle_enable: true,
-          warnings: ['Keine Endschalter an Y konfiguriert'],
-        },
-        spindle: {
-          direction: 'cw',
-          rpm_set: 12000,
-          rpm_actual: 11980,
-          current_a: 2.4,
-          temp_c: 52.5,
-          drive_fault: { code: 42, text: 'Simulierter Umrichterfehler' },
-          stale: true,
-        },
-        link: {
-          service: 'connected',
-          linuxcnc: 'disconnected',
-          hostmot2: 'error',
-          modbus: 'error',
-        },
-      }),
-    );
-    for (let index = 0; index < 6; index += 1) {
-      store.recordEvent(event(index));
+afterEach(cleanup);
+
+function renderView(status: StatusData | null) {
+  const logApi: LogApi = {
+    read: vi.fn<LogApi['read']>().mockReturnValue(new Promise(() => undefined)),
+    download: vi.fn<LogApi['download']>(),
+  };
+  return render(
+    <DiagnosticsView connection="online" logApi={logApi} messages={[]} status={status} />,
+  );
+}
+
+const { free, triggered } = de.diagnostics;
+/** Der Wert neben einer Bezeichnung und wie auffällig er ist. */
+function signal(label: string): [string | null, string | undefined] {
+  const row = screen.getByText(label, { selector: 'dt' }).parentElement!;
+  return [row.querySelector('dd')!.textContent, row.dataset.state];
+}
+function limitSwitches(axis: string): (readonly [string | null, string | undefined])[] {
+  const row = screen.getByRole('rowheader', { name: axis }).closest('tr')!;
+  return within(row)
+    .getAllByRole('cell')
+    .map((cell) => [cell.textContent, cell.dataset.state] as const);
+}
+
+describe('Signale', () => {
+  it('SAFETY: sagen „ausgelöst“, wenn ein Schalter ausgelöst ist, und nicht umgekehrt', () => {
+    // Wörtlich und nicht aus der Sprachdatei: Vertauscht jemand sie dort, fällt es sonst nicht auf.
+    const x = { min: true, max: false, home: false };
+    const limits = { ...baseStatus.io.limits, x };
+    renderView({ ...baseStatus, io: { ...baseStatus.io, limits, estop_feedback: false } });
+    expect(limitSwitches('X').map(([text]) => text)).toEqual(['ausgelöst', 'frei', 'frei']);
+    expect(signal('Not-Aus')[0]).toBe('ausgelöst');
+    expect(signal('Taster')[0]).toBe('frei');
+  });
+
+  it('SAFETY: sagen „offen“, wenn die Not-Aus-Kette offen ist, und „gestört“ bei einer Störung', () => {
+    const see = (isGood: boolean) => {
+      const parts = { granted: isGood, heartbeat: isGood, card: isGood, drives: isGood };
+      renderView({ ...baseStatus, release: { ...parts, estop_chain: isGood } });
+      const words = [
+        'Not-Aus-Kette',
+        'Achsen und Spindel',
+        'Lebenszeichen',
+        'Mesa-Karte',
+        'Antriebe',
+      ].map((label) => signal(label)[0]);
+      cleanup();
+      return words;
+    };
+    expect(see(false)).toEqual(['offen', 'gesperrt', 'fehlt', 'gestört', 'gestört']);
+    expect(see(true)).toEqual([
+      'geschlossen',
+      'freigegeben',
+      'kommt an',
+      'in Ordnung',
+      'in Ordnung',
+    ]);
+  });
+
+  it('heißen „ausgelöst“ und „frei“, und nur das Auffällige hat Farbe', () => {
+    renderView(baseStatus);
+    for (const axis of ['X', 'Y', 'Z']) {
+      expect(limitSwitches(axis)).toEqual([
+        [free, 'normal'],
+        [free, 'normal'],
+        [free, 'normal'],
+      ]);
     }
-    const state = store.getSnapshot();
+    expect(signal(de.diagnostics.probe)).toEqual([free, 'normal']);
+    expect(signal(de.diagnostics.estop)).toEqual([free, 'normal']);
+    expect(signal(de.diagnostics.spindleEnable)).toEqual(['aus', 'normal']);
+    cleanup();
 
-    render(
-      <DiagnosticsView connection={state.connection} events={state.events} status={state.status} />,
-    );
+    const idle = { min: false, max: false, home: false };
+    renderView({
+      ...baseStatus,
+      io: {
+        ...baseStatus.io,
+        limits: {
+          x: { ...idle, min: true },
+          y: { ...idle, max: true },
+          z: { ...idle, home: true },
+        },
+        probe: true,
+        estop_feedback: false,
+        spindle_enable: true,
+        warnings: ['Keine Endschalter an Y konfiguriert'],
+      },
+    });
+    expect(limitSwitches('X')[0]).toEqual([triggered, 'fault']);
+    expect(limitSwitches('Y')[1]).toEqual([triggered, 'fault']);
+    // Auf dem Referenzschalter zu stehen ist keine Störung.
+    expect(limitSwitches('Z')[2]).toEqual([triggered, 'notable']);
+    expect(signal(de.diagnostics.probe)).toEqual([triggered, 'notable']);
+    expect(signal(de.diagnostics.spindleEnable)).toEqual(['ein', 'notable']);
+    expect(screen.getByText('Keine Endschalter an Y konfiguriert')).toBeInTheDocument();
+  });
 
-    expect(screen.getByLabelText('Minimum: aktiv')).toBeInTheDocument();
-    expect(screen.getByLabelText('Not-Aus-Rückmeldung: aktiv')).toBeInTheDocument();
-    expect(screen.getByText('unterbrochen')).toBeInTheDocument();
-    expect(screen.getAllByText('Fehler')).toHaveLength(2);
-    expect(screen.getByText('Messwerte veraltet')).toBeInTheDocument();
-    expect(screen.getByText('2,4 A')).toBeInTheDocument();
-    expect(screen.getByText('42: Simulierter Umrichterfehler')).toBeInTheDocument();
-    expect(screen.getByText('Ereignis 5')).toBeInTheDocument();
-    expect(screen.queryByText('Ereignis 0')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  it('SAFETY: Not-Aus ist ausgelöst, wenn die Rückmeldung fehlt, nicht wenn sie kommt', () => {
+    // „Not-Aus-Rückmeldung“ leuchtete grün, solange er nicht gedrückt war (B-51).
+    renderView({ ...baseStatus, io: { ...baseStatus.io, estop_feedback: false } });
+    expect(signal(de.diagnostics.estop)).toEqual([triggered, 'fault']);
+  });
+
+  it('SAFETY: was sich nicht lesen lässt, heißt nie „frei“ oder „in Ordnung“', () => {
+    for (const name of ['io', 'link', 'release', 'spindle'] as const) {
+      const rest: StatusData = { ...baseStatus };
+      delete rest[name];
+      renderView(rest);
+      if (name === 'spindle') {
+        expect(signal(de.diagnostics.current)).toEqual([de.common.unknown, 'unknown']);
+        expect(signal(de.diagnostics.driveFault)).toEqual([de.common.unknown, 'unknown']);
+      } else if (name === 'link') {
+        // Ohne sie ist auch unbekannt, ob die übrigen Werte gelten.
+        expect(screen.getByText(de.diagnostics.unreadable)).toBeInTheDocument();
+        expect(screen.getAllByText(de.diagnostics.notReady)).toHaveLength(2);
+      } else {
+        expect(screen.getByText(de.diagnostics.unreadable)).toBeInTheDocument();
+      }
+      if (name === 'io') expect(screen.queryByText(free)).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 });
 
-function event(index: number): ApiEvent {
-  return {
-    v: 1,
-    type: 'event',
-    event_id: `event-${index}`,
-    name: 'warning',
-    severity: 'warning',
-    message: `Ereignis ${index}`,
-    requires_ack: false,
-    timestamp: `2026-07-11T10:00:0${index}Z`,
-  };
-}
+describe('Freigabekette', () => {
+  const see = (release: Partial<StatusFields['release']>) =>
+    renderView({ ...baseStatus, release: { ...baseStatus.release, ...release } });
+  const { releaseParts } = de.diagnostics;
+
+  it('SAFETY: „wird nicht überwacht“ sieht nie aus wie „in Ordnung“', () => {
+    see({ card: null, drives: true });
+    expect(signal(releaseParts.card.label)).toEqual([de.diagnostics.notMonitored, 'unknown']);
+    expect(signal(releaseParts.drives.label)).toEqual([releaseParts.drives.good, 'normal']);
+  });
+
+  it('nennt jedes Glied, das fehlt. Eine ausgeschaltete Maschine ist keine Störung', () => {
+    see({ granted: false, heartbeat: false, card: false, drives: false, estop_chain: false });
+    expect(signal(releaseParts.granted.label)).toEqual([releaseParts.granted.bad, 'notable']);
+    for (const part of ['heartbeat', 'estop_chain', 'card', 'drives'] as const) {
+      expect(signal(releaseParts[part].label)).toEqual([releaseParts[part].bad, 'fault']);
+    }
+  });
+});
+
+describe('Verbindungen und Umrichter', () => {
+  it('folgen dem Status', () => {
+    const store = new MachineStore();
+    store.receiveStatus(parsed(fullStatus()));
+    const spindle = {
+      ...baseStatus.spindle,
+      temp_c: 52.5,
+      drive_fault: { code: 42, text: 'Simulierter Umrichterfehler' },
+      stale: true,
+    };
+    const link = { ...baseStatus.link, hostmot2: 'disconnected', modbus: 'error' } as const;
+    store.receiveStatus(parsed(statusDelta(1, { spindle, link })));
+    renderView(store.getSnapshot().status);
+
+    expect(signal(de.diagnostics.linuxcnc)).toEqual(['verbunden', 'normal']);
+    expect(signal(de.diagnostics.hostmot2)).toEqual(['unterbrochen', 'fault']);
+    expect(signal(de.diagnostics.modbus)).toEqual(['Fehler', 'fault']);
+    expect(signal(de.diagnostics.current)).toEqual(['2,4 A', 'notable']);
+    expect(signal(de.diagnostics.temperature)).toEqual(['52,5 °C', 'notable']);
+    expect(signal(de.diagnostics.driveFault)).toEqual(['42: Simulierter Umrichterfehler', 'fault']);
+    expect(screen.getByText(de.diagnostics.stale)).toBeInTheDocument();
+  });
+
+  it('stehen auch ohne bereite Steuerung da, die Signale nicht', () => {
+    const linuxcnc_failure = {
+      cause: 'milltask hat sich beendet.',
+      during: 'operation' as const,
+      output: [],
+    };
+    renderView({
+      ...baseStatus,
+      link: { ...baseStatus.link, linuxcnc: 'failed', linuxcnc_failure },
+    });
+
+    expect(signal(de.diagnostics.linuxcnc)).toEqual([de.diagnostics.linkState.failed, 'fault']);
+    expect(screen.getAllByText(de.diagnostics.notReady)).toHaveLength(2);
+    expect(screen.queryByText(free)).not.toBeInTheDocument();
+    expect(signal(de.diagnostics.current)[0]).toBe('2,4 A');
+    expect(screen.getByRole('button', { name: de.diagnostics.logSave })).toBeInTheDocument();
+  });
+
+  it('sagen, ob andere Geräte zusehen, unter welcher Adresse und warum nicht', () => {
+    const network = (state: 'open' | 'failed', address: string | null, cause: string | null) => ({
+      ...baseStatus,
+      access: { ...baseStatus.access, network: { state, address, cause } },
+    });
+    renderView(baseStatus);
+    expect(signal(de.diagnostics.network)).toEqual(['aus', 'normal']);
+    cleanup();
+
+    renderView(network('open', 'https://fraese.local:8443', null));
+    expect(signal(de.diagnostics.network)).toEqual(['https://fraese.local:8443', 'notable']);
+    cleanup();
+
+    renderView(network('failed', null, 'Das Zertifikat fehlt.'));
+    expect(signal(de.diagnostics.network)).toEqual(['gestört', 'fault']);
+    expect(screen.getByText('Das Zertifikat fehlt.')).toBeInTheDocument();
+    cleanup();
+
+    // Nach einem Update kennt die noch offene Seite vielleicht nicht jeden Zustand.
+    renderView(network('paused' as 'open', null, null));
+    expect(signal(de.diagnostics.network)).toEqual(['nicht lesbar', 'unknown']);
+  });
+
+  it('sagen ohne jeden Status, dass die Verbindung fehlt', () => {
+    renderView(null);
+    expect(screen.getByText(de.connection.online)).toBeInTheDocument();
+    expect(signal(de.diagnostics.current)).toEqual([de.common.unknown, 'unknown']);
+  });
+});

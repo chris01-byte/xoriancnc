@@ -1,0 +1,137 @@
+"""Bedienplatz am echten LinuxCNC: der Kommandodienst, so benutzt wie von der Oberfläche."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable, Coroutine
+from typing import Any, TypeVar
+
+from api.schemas import ApiSchemaValidator
+from core.commands import MachineCommandService
+from core.preview.service import PreviewService
+from core.program_store import ProgramStore
+from tests.fakes import validate_snapshot
+from tests.hal.rig import Rig
+
+_VALIDATOR = ApiSchemaValidator()
+_T = TypeVar("_T")
+
+
+class Workplace:
+    """Lädt, prüft, startet und verfolgt Programme. Jede Antwort muss zum Vertrag passen."""
+
+    def __init__(self, rig: Rig) -> None:
+        self.rig = rig
+        self.store = ProgramStore(rig.directory / "programs")
+        self.previews = PreviewService()
+        self.service = MachineCommandService(
+            rig.runtime, rig.profile, self.store, self.previews, rig.tool_table
+        )
+        self._loop = asyncio.new_event_loop()
+        self._commands = 0
+
+    def __enter__(self) -> Workplace:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.run(self.previews.close())
+        self._loop.close()
+
+    def run(self, coroutine: Coroutine[Any, Any, _T]) -> _T:
+        """Führe etwas im Eventloop des Service aus."""
+        return self._loop.run_until_complete(coroutine)
+
+    async def execute(self, action: str, **params: object) -> dict[str, Any]:
+        """Schicke ein Kommando ab und liefere die Antwort."""
+        self._commands += 1
+        command = {
+            "v": 1,
+            "type": "command",
+            "id": f"c{self._commands}",
+            "action": action,
+            "params": params,
+        }
+        _VALIDATOR.validate_command_request(command)
+        response = await self.service.execute(command, "test")
+        _VALIDATOR.validate_command_response(response)
+        return response
+
+    def request(self, action: str, **params: object) -> dict[str, Any]:
+        """Schicke ein Kommando ab und warte auf die Antwort."""
+        return self.run(self.execute(action, **params))
+
+    def accept(self, action: str, **params: object) -> dict[str, Any]:
+        """Schicke ein Kommando ab, das angenommen werden muss."""
+        response = self.request(action, **params)
+        assert response["status"] == "accepted", f"{action}: {response}"
+        return response
+
+    def tidy_up(self) -> None:
+        """Stelle die Ausgangslage her, auch für das zuletzt benutzte Nullpunktsystem."""
+        self.rig.tidy_up()
+        self.accept("wcs.set_active", wcs="g54")
+        self.rig.runtime.drain_events()
+
+    def load(self, text: str, name: str = "part.ngc") -> None:
+        """Speichere und lade ein Programm."""
+        self.store.put(name, text)
+        self.accept("program.load", name=name)
+
+    def check(self) -> dict[str, Any]:
+        """Prüfe das geladene Programm und liefere das Ergebnis."""
+        check = self.accept("program.check")["data"]
+        _VALIDATOR.validate_program_check(check)
+        assert isinstance(check, dict)
+        return check
+
+    def start(self, check: dict[str, Any], *confirmed: str) -> dict[str, Any]:
+        """Starte mit dieser Prüfung. Die Antwort kann auch eine Ablehnung sein."""
+        return self.request(
+            "program.start",
+            check_id=check["check_id"],
+            mode="normal",
+            confirmed=list(confirmed),
+        )
+
+    def run_to_the_end(self, text: str, *confirmed: str, seconds: float = 30.0) -> str:
+        """Lade, prüfe und starte ein Programm. Zurück kommt, wie es ausging."""
+        self.load(text)
+        self.rig.runtime.drain_events()
+        response = self.start(self.check(), *confirmed)
+        assert response["status"] == "accepted", response
+        return self.finish(seconds)
+
+    def finish(self, seconds: float = 30.0) -> str:
+        """Warte auf das Programmende und nenne seinen Ausgang."""
+        self.watch(lambda _program: self.rig.activity == "idle", seconds)
+        return str(self.program["state"])
+
+    def watch(
+        self, until: Callable[[dict[str, Any]], bool], seconds: float = 30.0
+    ) -> list[tuple[float, dict[str, Any]]]:
+        """Verfolge den Programmteil des Status, bis ``until`` zutrifft. Zeiten zählen ab jetzt."""
+        begin = time.monotonic()
+        seen: list[tuple[float, dict[str, Any]]] = []
+        while True:
+            program = self.program
+            seen.append((time.monotonic() - begin, program))
+            if until(program):
+                return seen
+            assert seen[-1][0] < seconds, f"nach {seconds:g} s: {program}"
+            self.run(asyncio.sleep(0.05))
+
+    @property
+    def program(self) -> dict[str, Any]:
+        """Der Programmteil des Status, so wie ihn die Oberfläche sieht."""
+        self.service.drain_events()
+        snapshot = self.service.snapshot()
+        validate_snapshot(snapshot)
+        program = snapshot["program"]
+        assert isinstance(program, dict)
+        return program
+
+
+def codes(check: dict[str, Any]) -> list[str]:
+    """Nenne die Befunde einer Prüfung."""
+    return [finding["code"] for finding in check["findings"]]

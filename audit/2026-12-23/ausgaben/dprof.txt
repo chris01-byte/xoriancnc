@@ -1,0 +1,18 @@
+angenommen  Z referenziert nach unten (Werkzeug auf den Tisch)
+angenommen  Z referenziert zuletzt statt zuerst
+angenommen  Achse X mit 1e9 mm/min und 1e9 mm/s²
+angenommen  Probelauf-Anhebung 5000 mm bei 120 mm Z-Weg
+angenommen  Antastvorschub 100000 mm/min
+abgelehnt   vertauschte Verfahrgrenzen | - $["probe"]["simulation"]["trigger_position_machine_mm"]["x"]: Expected a value within 400.0..0.0; found 50.0
+abgelehnt   position_scale = 0 | - $["axes"]["x"]["drive"]: Expected [{"$ref": "#/$defs/step_dir_drive"}, {"$ref": "#/$defs/servo_drive"}]; fou
+angenommen  position_scale = 0.0001
+angenommen  Stepgen-Kanal 31 (7i95 hat 6)
+angenommen  GPIO 200 (7i95 hat deutlich weniger)
+angenommen  Mesa: Endschalter vorhanden, aber kein Referenzschalter für X
+   Warnungen dazu: ()
+angenommen  Umrichter-Zieladresse 8.8.8.8 als Mesa-IP
+Schema: {'MDI mit Zeilenumbruch': 'angenommen', 'MDI nur Leerzeichen': 'angenommen', 'Jog 1e-300 mm/min': 'angenommen', 'Schritt 1e12 mm': 'angenommen', 'override 250': 'abgelehnt', 'Boolescher Wert als Zahl': 'abgelehnt', 'unbekanntes Feld': 'abgelehnt'}
+Ablehnungsgründe ohne deutschen Text: ['forbidden', 'profile_invalid'] | nicht in protocol.ts: ['estop_active', 'not_enabled', 'not_homed', 'wrong_mode', 'limit_violation', 'program_not_loaded', 'wrong_program_state', 'forbidden', 'invalid_params', 'not_found', 'profile_invalid', 'internal_error']
+Ereignisse nicht in protocol.ts: ['tool_change_request', 'tool_table_changed', 'probe_result', 'program_complete', 'program_finished', 'spindle_drive_fault']
+Vorsichtiges Profil (100 mm/min wie UHPC-Vorlage), jog.start mit dem festen UI-Wert 500 mm/min: limit_violation
+Vorsichtiges Profil (100 mm/min wie UHPC-Vorlage), jog.increment mit dem festen UI-Wert 500 mm/min: limit_violation

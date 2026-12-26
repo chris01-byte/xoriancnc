@@ -1,0 +1,503 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "machine-process.schema.json",
+  "title": "XorianCNC machine process (v1)",
+  "description": "Interne Verbindung zwischen Service und Maschinenprozess (ADR-0023): Unix-Socket vom Typ SOCK_SEQPACKET, ein JSON-Objekt je Paket. Der Service öffnet den Socket, der Maschinenprozess verbindet sich. Das Ende der Verbindung ist der Auftrag zum geordneten Abschalten. Die UI sieht diese Nachrichten nie.",
+  "oneOf": [
+    { "$ref": "#/$defs/ready" },
+    { "$ref": "#/$defs/command" },
+    { "$ref": "#/$defs/response" },
+    { "$ref": "#/$defs/status" },
+    { "$ref": "#/$defs/tools" },
+    { "$ref": "#/$defs/event" }
+  ],
+  "$defs": {
+    "ready": {
+      "type": "object",
+      "description": "Maschinenprozess→Service, genau einmal: Die Steuerung ist bereit, der Selbsttest der Freigabekette ist bestanden.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "ready" },
+        "ini": { "type": "string", "minLength": 1, "description": "INI, mit der diese LinuxCNC-Instanz läuft." },
+        "pid": { "type": "integer", "minimum": 1 },
+        "linuxcnc_version": { "type": "string", "minLength": 1 }
+      },
+      "required": ["v", "type", "ini", "pid", "linuxcnc_version"],
+      "additionalProperties": false
+    },
+    "command": {
+      "type": "object",
+      "description": "Service→Maschinenprozess, mit denselben Namen wie in command.schema.json. Er prüft jedes Kommando gegen activity, bevor er es ausführt (ADR-0025). Anhaltende Kommandos (machine.disable, program.stop, jog.stop) sind immer erlaubt und ersetzen, was gerade läuft. tool.table.update lädt die Datei neu, die der Service im Laufordner geschrieben hat, und wird erst angenommen, wenn LinuxCNC mit genau diesen Werten rechnet. program.load öffnet die Laufkopie (ADR-0026).",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "command" },
+        "id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "name": {
+          "enum": [
+            "machine.enable",
+            "machine.disable",
+            "axis.home",
+            "jog.start",
+            "jog.renew",
+            "jog.stop",
+            "jog.increment",
+            "wcs.set_active",
+            "wcs.zero_axis",
+            "mdi.execute",
+            "override.set",
+            "program.load",
+            "program.start",
+            "program.pause",
+            "program.resume",
+            "program.stop",
+            "program.set_single_block",
+            "tool.table.update",
+            "tool_change.confirm"
+          ]
+        },
+        "params": { "type": "object" },
+        "sent_at": {
+          "type": "number",
+          "description": "Zeit des Absendens in Sekunden, CLOCK_MONOTONIC des Rechners. Ein Kommando, das älter als 0,5 s ist, lehnt der Maschinenprozess ab: Der Bediener wartet dann schon zu lange. Anhaltende Kommandos verfallen nie."
+        }
+      },
+      "required": ["v", "type", "id", "name", "params", "sent_at"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "name": {
+                "enum": ["machine.enable", "machine.disable", "program.pause", "program.resume"]
+              }
+            }
+          },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "tool.table.update" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.tool.table.update" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "program.start" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.start" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "program.stop" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.stop" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "axis.home" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.axis.home" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "jog.start" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.start" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "jog.renew" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.renew" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "jog.stop" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.stop" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "jog.increment" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.jog.increment" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "wcs.set_active" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.wcs.set_active" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "wcs.zero_axis" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.wcs.zero_axis" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "mdi.execute" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.mdi.execute" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "override.set" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.override.set" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "program.load" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.load" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "program.set_single_block" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.program.set_single_block" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "tool_change.confirm" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/tool_change" } } }
+        }
+      ]
+    },
+    "params.tool.table.update": {
+      "type": "object",
+      "description": "Was in der neuen Datei steht. Daran erkennt der Maschinenprozess, ob LinuxCNC sie übernommen hat.",
+      "properties": {
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/tool_data" } }
+      },
+      "required": ["tools"],
+      "additionalProperties": false
+    },
+    "tool_data": {
+      "type": "object",
+      "description": "Womit LinuxCNC bei einem Werkzeug rechnet.",
+      "properties": {
+        "number": { "type": "integer", "minimum": 0 },
+        "length_mm": { "type": "number" },
+        "diameter_mm": { "type": "number" },
+        "x_mm": { "type": "number" },
+        "y_mm": { "type": "number" }
+      },
+      "required": ["number", "length_mm", "diameter_mm", "x_mm", "y_mm"],
+      "additionalProperties": false
+    },
+    "tools": {
+      "type": "object",
+      "description": "Maschinenprozess→Service: die Werkzeugtabelle, mit der LinuxCNC rechnet, samt allem, was G10 L1 daran geändert hat. Kommt vor dem ersten status und nach jeder Änderung, immer vor dem status, für dessen revision sie gilt.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "tools" },
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/tool_data" } },
+        "spindle": {
+          "description": "Werte des Werkzeugs in der Spindel. LinuxCNC führt sie getrennt, G43 ohne H benutzt sie. null bei leerer Spindel.",
+          "anyOf": [{ "$ref": "#/$defs/tool_data" }, { "type": "null" }]
+        }
+      },
+      "required": ["v", "type", "tools", "spindle"],
+      "additionalProperties": false
+    },
+    "params.program.start": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/revision",
+          "description": "Stand, bei dem die Startprüfung begann. Ist er nicht mehr der jetzige, folgt check_outdated."
+        },
+        "checked_range": {
+          "description": "Bereich der Achsen laut Startprüfung, in Maschinenkoordinaten. Verlässt eine Achse ihn, endet das Programm als failed. null, wenn die Prüfung ihn nicht sicher kennt, etwa beim Antasten.",
+          "anyOf": [{ "$ref": "#/$defs/checked_range" }, { "type": "null" }]
+        },
+        "tool_confirmed": {
+          "type": "boolean",
+          "description": "Der Bediener hat nach einem abgebrochenen Wechsel bestätigt, was in der Spindel steckt. aborted_change ist danach null."
+        }
+      },
+      "required": ["revision", "checked_range", "tool_confirmed"],
+      "additionalProperties": false
+    },
+    "checked_range": {
+      "type": "object",
+      "properties": {
+        "min": { "$ref": "common.schema.json#/$defs/position" },
+        "max": { "$ref": "common.schema.json#/$defs/position" }
+      },
+      "required": ["min", "max"],
+      "additionalProperties": false
+    },
+    "revision": { "type": "integer", "minimum": 0 },
+    "params.program.stop": {
+      "type": "object",
+      "description": "outcome failed, wenn der Service das Programm wegen einer Störung anhält. Ohne Angabe hat es der Bediener beendet.",
+      "properties": { "outcome": { "const": "failed" } },
+      "additionalProperties": false
+    },
+    "params.jog.start": {
+      "type": "object",
+      "properties": {
+        "owner": { "$ref": "#/$defs/owner" },
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "direction": { "enum": ["plus", "minus"] },
+        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "required": ["owner", "axis", "direction", "velocity_mm_min"],
+      "additionalProperties": false
+    },
+    "params.jog.renew": {
+      "type": "object",
+      "properties": {
+        "owner": { "$ref": "#/$defs/owner" },
+        "axis": { "$ref": "common.schema.json#/$defs/axis" }
+      },
+      "required": ["owner", "axis"],
+      "additionalProperties": false
+    },
+    "params.jog.stop": {
+      "type": "object",
+      "description": "Hält den Jog einer Achse an, gleich wem er gehört, oder alle Jogs eines Absenders, dessen Verbindung endete.",
+      "oneOf": [
+        {
+          "properties": { "axis": { "$ref": "common.schema.json#/$defs/axis" } },
+          "required": ["axis"],
+          "additionalProperties": false
+        },
+        {
+          "properties": { "owner": { "$ref": "#/$defs/owner" } },
+          "required": ["owner"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "params.program.load": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "common.schema.json#/$defs/program_name" },
+        "path": { "type": "string", "minLength": 1, "maxLength": 254, "description": "Absoluter Pfad. LinuxCNC nimmt höchstens 254 Zeichen." }
+      },
+      "required": ["name", "path"],
+      "additionalProperties": false
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Verbindung, von der ein Jog kommt. Nur sie darf ihn erneuern."
+    },
+    "tool_change": {
+      "type": "object",
+      "properties": {
+        "request": { "type": "integer", "minimum": 1, "description": "Laufende Nummer der Anforderung seit dem Start der Steuerung." },
+        "tool": { "type": "integer", "minimum": 0, "description": "Verlangtes Werkzeug; 0 = Spindel leeren." }
+      },
+      "required": ["request", "tool"],
+      "additionalProperties": false
+    },
+    "response": {
+      "type": "object",
+      "description": "Maschinenprozess→Service, genau eine je Kommando, immer nach einem status, der die Wirkung schon zeigt. accepted heißt: Die Wirkung ist belegt oder, bei Bewegungen, sie hat begonnen und wird verfolgt. Scheitert sie später, folgt sequence_failed.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "response" },
+        "id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "status": { "enum": ["accepted", "rejected"] },
+        "reason": {
+          "anyOf": [{ "$ref": "common.schema.json#/$defs/rejection_reason" }, { "type": "null" }]
+        },
+        "message": {
+          "type": ["string", "null"],
+          "description": "Genauerer Grund einer Ablehnung in einem deutschen Satz, sonst null."
+        }
+      },
+      "required": ["v", "type", "id", "status", "reason", "message"],
+      "additionalProperties": false,
+      "if": { "properties": { "status": { "const": "rejected" } } },
+      "then": { "properties": { "reason": { "type": "string" } } },
+      "else": { "properties": { "reason": { "type": "null" }, "message": { "type": "null" } } }
+    },
+    "status": {
+      "type": "object",
+      "description": "Maschinenprozess→Service, alle 40 ms.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "status" },
+        "measured_at": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Wann der Maschinenprozess LinuxCNC gelesen hat, nach derselben Uhr wie sent_at der Kommandos. Die Ankunft beim Service sagt es nicht: Dort kann eine Meldung liegen bleiben."
+        },
+        "activity": { "$ref": "common.schema.json#/$defs/activity" },
+        "machine": { "$ref": "#/$defs/machine" },
+        "release": { "$ref": "common.schema.json#/$defs/release" },
+        "longest_gap_ms": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Längster Abstand zweier Lebenszeichen seit der Bereitschaft. Ab 150 ms bremst die Freigabekette, ab 300 ms schaltet sie ab."
+        }
+      },
+      "required": ["v", "type", "measured_at", "activity", "machine", "release", "longest_gap_ms"],
+      "additionalProperties": false
+    },
+    "machine": {
+      "type": "object",
+      "description": "Was LinuxCNC im selben Takt meldete, in den Einheiten und Namen des Status-Streams.",
+      "properties": {
+        "machine_state": { "$ref": "common.schema.json#/$defs/machine_state" },
+        "mode": { "$ref": "common.schema.json#/$defs/mode" },
+        "homed": { "$ref": "common.schema.json#/$defs/homed_flags" },
+        "home_switches": {
+          "type": "object",
+          "description": "Ausgelöste Referenzschalter, so wie LinuxCNC sie sieht. Danach entscheidet es, wohin eine Achse bei der Referenzfahrt zuerst fährt.",
+          "properties": {
+            "x": { "type": "boolean" },
+            "y": { "type": "boolean" },
+            "z": { "type": "boolean" }
+          },
+          "required": ["x", "y", "z"],
+          "additionalProperties": false
+        },
+        "position": { "$ref": "status.schema.json#/$defs/status_data/properties/position" },
+        "commanded_position": {
+          "$ref": "common.schema.json#/$defs/position",
+          "description": "Solllage der Achsen in Maschinenkoordinaten. Von hier beginnt ein Programm; position.machine nennt die gemessene Lage."
+        },
+        "active_wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "origin": {
+          "type": "object",
+          "description": "Geltender Nullpunkt in Maschinenkoordinaten, eine Verschiebung durch G92 eingerechnet.",
+          "properties": {
+            "position": { "$ref": "common.schema.json#/$defs/position" },
+            "rotation_deg": { "type": "number" },
+            "g92_active": { "type": "boolean" }
+          },
+          "required": ["position", "rotation_deg", "g92_active"],
+          "additionalProperties": false
+        },
+        "tool_offset": {
+          "$ref": "common.schema.json#/$defs/position",
+          "description": "Wirksame Werkzeugkorrektur aller Achsen in mm."
+        },
+        "offsets": {
+          "$ref": "#/$defs/offsets",
+          "description": "Versätze, mit denen die nächste Bewegung rechnet. Zwischen Abbruch und Abgleich sind es die von vor dem Abbruch, auch wenn LinuxCNC gerade andere nennt. Damit beginnt die Startprüfung, und so sichert der Service die Nullpunkte."
+        },
+        "revision": {
+          "$ref": "#/$defs/revision",
+          "description": "Zählt jedes Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann. Eine Startprüfung gilt nur für den Stand, bei dem sie begann."
+        },
+        "tool": {
+          "type": "object",
+          "properties": {
+            "number": { "type": "integer", "minimum": 0 },
+            "length_offset_active": { "type": "boolean" },
+            "length_offset_mm": { "type": "number" }
+          },
+          "required": ["number", "length_offset_active", "length_offset_mm"],
+          "additionalProperties": false
+        },
+        "overrides": { "$ref": "common.schema.json#/$defs/overrides" },
+        "spindle": {
+          "type": "object",
+          "properties": {
+            "direction": { "$ref": "common.schema.json#/$defs/spindle_direction" },
+            "rpm_set": { "type": "number", "minimum": 0 },
+            "switched_at": {
+              "type": ["number", "null"],
+              "minimum": 0,
+              "description": "Wann LinuxCNC sie zuletzt ein- oder ausgeschaltet hat, nach derselben Uhr wie measured_at. Mit S0 oder 0 % gilt sie als ausgeschaltet. null, solange sich daran seit dem Start der Steuerung nichts geändert hat."
+            }
+          },
+          "required": ["direction", "rpm_set", "switched_at"],
+          "additionalProperties": false
+        },
+        "program": {
+          "type": "object",
+          "properties": {
+            "state": { "$ref": "common.schema.json#/$defs/program_state" },
+            "name": {
+              "anyOf": [{ "$ref": "common.schema.json#/$defs/program_name" }, { "type": "null" }]
+            },
+            "path": {
+              "type": ["string", "null"],
+              "description": "Datei aus dem letzten erfolgreichen program.load. Der Service prüft damit, dass seine Laufkopie wirklich die geöffnete ist."
+            },
+            "line": { "type": ["integer", "null"], "minimum": 1 },
+            "single_block": { "type": "boolean" },
+            "travelled_mm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Weg, den die Achsen seit dem letzten Programmstart gefahren sind. Daran erkennt der Service, im wievielten Durchlauf einer Schleife das Programm ist."
+            }
+          },
+          "required": ["state", "name", "path", "line", "single_block", "travelled_mm"],
+          "additionalProperties": false
+        },
+        "tool_change": {
+          "description": "Offene Anforderung, solange activity tool_change ist, sonst null.",
+          "anyOf": [{ "$ref": "#/$defs/tool_change" }, { "type": "null" }]
+        },
+        "aborted_change": {
+          "description": "LinuxCNC verlangt das letzte Werkzeug aus wanted nicht mehr, rechnet aber weiter mit in_spindle. Was wirklich steckt, ist offen, bis LinuxCNC ein anderes Werkzeug führt, jemand es in MDI mit M61 nennt oder program.start es mit tool_confirmed bestätigt. Auch nach einem gelungenen Wechsel steht es hier einen Augenblick, bis LinuxCNC das neue Werkzeug führt.",
+          "anyOf": [{ "$ref": "#/$defs/aborted_change" }, { "type": "null" }]
+        },
+        "active_gcodes": { "type": "array", "items": { "type": "string" } },
+        "active_mcodes": { "type": "array", "items": { "type": "string" } },
+        "feed_rate_set": { "type": "number", "minimum": 0 }
+      },
+      "required": [
+        "machine_state", "mode", "homed", "home_switches", "position", "commanded_position", "active_wcs", "origin",
+        "tool_offset", "offsets", "revision",
+        "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "active_gcodes",
+        "active_mcodes", "feed_rate_set"
+      ],
+      "additionalProperties": false
+    },
+    "offsets": {
+      "type": "object",
+      "properties": {
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "origin": {
+          "$ref": "common.schema.json#/$defs/position",
+          "description": "Nullpunkt dieses Systems, ohne G92."
+        },
+        "rotation_deg": { "type": "number" },
+        "g92": {
+          "$ref": "common.schema.json#/$defs/position",
+          "description": "Verschiebung durch G92 oder G52, überall 0, wenn keine gilt."
+        },
+        "tool": { "$ref": "common.schema.json#/$defs/position" }
+      },
+      "required": ["wcs", "origin", "rotation_deg", "g92", "tool"],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "description": "Maschinenprozess→Service, sofort.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "event" },
+        "name": {
+          "enum": [
+            "control_failed", "sequence_failed", "release_lost", "deadman_stop", "program_ended",
+            "tool_change_aborted", "linuxcnc_message", "notes_omitted"
+          ],
+          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, oder eine Stufe der Stopp-Leiter hat nicht gewirkt; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; tool_change_aborted = LinuxCNC hat das verlangte Werkzeug nicht bekommen und rechnet weiter mit dem vorigen, siehe aborted_change im Status; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
+        },
+        "severity": { "enum": ["info", "warning", "error"] },
+        "message": { "type": "string", "minLength": 1 },
+        "data": { "type": "object", "description": "Nur bei program_ended." }
+      },
+      "required": ["v", "type", "name", "severity", "message"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "name": { "const": "program_ended" } } },
+          "then": {
+            "properties": { "data": { "$ref": "#/$defs/program_ended" } },
+            "required": ["data"]
+          }
+        }
+      ]
+    },
+    "aborted_change": {
+      "type": "object",
+      "properties": {
+        "wanted": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 9999 },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Diese Werkzeuge hat LinuxCNC seitdem verlangt, das letzte zuletzt. Jedes steckt vielleicht schon."
+        },
+        "in_spindle": { "type": "integer", "minimum": 0, "maximum": 9999, "description": "Damit rechnet es weiter." }
+      },
+      "required": ["wanted", "in_spindle"],
+      "additionalProperties": false
+    },
+    "program_ended": {
+      "type": "object",
+      "properties": {
+        "program": { "$ref": "common.schema.json#/$defs/program_name" },
+        "outcome": { "$ref": "common.schema.json#/$defs/program_outcome" },
+        "line": { "type": ["integer", "null"], "minimum": 1 }
+      },
+      "required": ["program", "outcome", "line"],
+      "additionalProperties": false
+    }
+  }
+}

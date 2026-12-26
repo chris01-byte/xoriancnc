@@ -1,0 +1,12 @@
+[  0.00] bereit (referenziert)
+[  0.41] program.start {'dry_run': False} -> accepted  (72 ms)
+[  2.42] läuft Zustand on Modus auto busy True Programm paused dry_run False interp 4 X32.424 Y0.000 Z-5.000
+[  2.42] töte milltask 1 Prozesse
+[  2.92] +0.5s Zustand on Modus auto busy True Programm paused dry_run False interp 4 X32.424 Y0.000 Z-5.000
+[  2.92]    link {'service': 'connected', 'linuxcnc': 'connected', 'hostmot2': 'sim', 'modbus': 'sim'}
+[  5.42] +2.5s Zustand on Modus auto busy True Programm paused dry_run False interp 4 X32.424 Y0.000 Z-5.000
+[  5.42]    link {'service': 'connected', 'linuxcnc': 'connected', 'hostmot2': 'sim', 'modbus': 'sim'}
+[  5.42] Prozess laut Service beendet? None
+[ 10.43] program.stop {} -> accepted  (5004 ms)
+[ 25.44] machine.disable {} -> accepted  (15012 ms)
+[ 25.94] nach disable Zustand on Modus auto busy True Programm paused dry_run False interp 4 X32.424 Y0.000 Z-5.000

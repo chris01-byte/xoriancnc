@@ -1,0 +1,567 @@
+"""Start, Neustart und Profilwechsel im Hintergrund, mit nachgebildetem LinuxCNC."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from collections.abc import Callable, Coroutine
+from pathlib import Path
+
+import pytest
+from aiohttp import ClientSession
+
+from api.schemas import ApiSchemaValidator
+from api.status_stream import StatusWebSocketServer
+from config.profile import load_profile
+from core.errors import SimulatorRuntimeError
+from core.operation_log import LOGGER_NAME
+from core.preview.service import PreviewService
+from core.profile_manager import ProfileManager, ProfileStore
+from core.program_store import ProgramStore
+from core.simulator import SimulatorRuntime
+from core.tool_table import ToolTableStore
+from tests.fakes import process_event, validate_snapshot
+from tests.hal import fake_linuxcnc
+from tests.loop_turns import counted_turns
+from tests.visitors import ACCESS_KEY
+from xoriand.app import RuntimeSupervisor
+
+_TOOL = {
+    "tool": 1,
+    "pocket": 1,
+    "type": "drill",
+    "length_mm": 50.0,
+    "diameter_mm": 3.0,
+    "comment": "",
+}
+
+
+class Plant:
+    """Service samt HTTP-Server über einem nachgebildeten LinuxCNC."""
+
+    def __init__(self, repository_root: Path, directory: Path) -> None:
+        self.fake = directory / "fake"
+        self.runtime = directory / "runtime"
+        validator = ApiSchemaValidator()
+        self.store = ProfileStore(directory / "profiles")
+        self.store.initialize(repository_root / "profiles" / "sim.toml")
+        self.supervisor = RuntimeSupervisor(
+            load_profile(repository_root / "profiles" / "sim.toml"),
+            runtime_directory=directory / "runtime" / "sim",
+            program_store=ProgramStore(directory / "programs"),
+            preview_service=PreviewService(),
+        )
+        self.manager = ProfileManager(self.store, self.supervisor)
+        self.server = StatusWebSocketServer(
+            self.supervisor,
+            validator,
+            command_handler=self.supervisor,
+            profile_manager=self.manager,
+            program_service=self.supervisor,
+            access_key=ACCESS_KEY,
+            port=0,
+        )
+        self.status = self.supervisor.snapshot
+        # Auch der Server holt Ereignisse ab. Hier stehen alle, egal wer schneller war.
+        self.events: list[dict[str, object]] = []
+        drain_events = self.supervisor.drain_events
+
+        def recorded() -> list[dict[str, object]]:
+            events = drain_events()
+            self.events.extend(events)
+            return events
+
+        self.supervisor.drain_events = recorded  # type: ignore[method-assign]
+
+    @property
+    def event_names(self) -> list[object]:
+        self.supervisor.drain_events()
+        return [event["name"] for event in self.events]
+
+    def add_profile(self, name: str) -> None:
+        text = self.store.read("sim")
+        self.store.put(name, text.replace('name = "Simulator"', f'name = "{name}"'))
+
+    async def command(self, action: str) -> dict[str, object]:
+        command = {"v": 1, "type": "command", "id": action, "action": action, "params": {}}
+        response = await self.supervisor.execute(command, "client", time.monotonic())
+        ApiSchemaValidator().validate_command_response(response)
+        return response
+
+    async def until(self, condition: Callable[[dict], bool], seconds: float = 5.0) -> dict:
+        """Warte auf einen Status. Jeder unterwegs muss den Vertrag erfüllen."""
+        for _ in range(int(seconds / 0.01)):
+            status = self.status()
+            validate_snapshot(status)
+            if condition(status):
+                return status
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"Zustand nicht erreicht: {status['link']}")
+
+
+@pytest.fixture
+def run(
+    repository_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    no_other_linuxcnc: None,
+) -> Callable[[Callable[[Plant], Coroutine[object, object, None]], str], None]:
+    """Führe einen Testablauf mit laufendem Service aus und beende ihn danach geordnet."""
+    executable = fake_linuxcnc.install(tmp_path / "fake")
+    original = SimulatorRuntime.__init__
+
+    def with_fake(self: SimulatorRuntime, *arguments: object, **options: object) -> None:
+        original(self, *arguments, **{**options, "executable": executable})  # type: ignore[arg-type]
+
+    monkeypatch.setattr(SimulatorRuntime, "__init__", with_fake)
+    monkeypatch.setattr("core.simulator._require_linuxcnc_module", lambda: None)
+
+    def execute(
+        scenario: Callable[[Plant], Coroutine[object, object, None]],
+        first_start: str = fake_linuxcnc.SERVE,
+    ) -> None:
+        async def main() -> None:
+            fake_linuxcnc.play(tmp_path / "fake", first_start)
+            plant = Plant(repository_root, tmp_path)
+            await plant.server.start()
+            try:
+                plant.supervisor.start()
+                await scenario(plant)
+            finally:
+                await plant.server.close()
+
+        asyncio.run(main())
+
+    return execute
+
+
+def test_the_service_answers_while_the_control_is_starting(run) -> None:  # type: ignore[no-untyped-def]
+    """Der Status zeigt starting, dann connected. Kommandos nennen den Grund der Ablehnung."""
+
+    async def scenario(plant: Plant) -> None:
+        assert plant.status()["link"]["linuxcnc"] == "starting"
+        response = await plant.command("machine.enable")
+        assert (response["status"], response["reason"]) == ("rejected", "control_starting")
+        assert (await plant.command("control.restart"))["reason"] == "busy"
+
+        assert plant.status()["activity"] == "starting"
+
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert plant.status()["activity"] == "estop"
+        assert (await plant.command("machine.enable"))["status"] == "accepted"
+        assert plant.status()["activity"] == "idle"
+        assert (await plant.command("control.restart"))["reason"] == "wrong_mode"
+
+    run(scenario, "wait 0.3\nready\nserve")
+
+
+def test_a_failure_rejects_every_command_until_the_restart(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Stopp meldet nach einem Ausfall einen Fehler statt „angenommen" (B-09)."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        status = await plant.until(lambda status: status["link"]["linuxcnc"] == "failed", 1.0)
+        assert status["link"]["linuxcnc_failure"]["cause"] == "milltask hat sich beendet."
+        assert status["link"]["linuxcnc_failure"]["during"] == "operation"
+        assert (status["activity"], status["machine_state"]) == ("failed", "off")
+        for action in ("program.stop", "machine.disable", "machine.enable"):
+            response = await plant.command(action)
+            assert (response["status"], response["reason"]) == ("rejected", "control_failed")
+            assert "milltask hat sich beendet." in str(response["message"])
+            assert "Not-Aus" in str(response["message"])
+        # Was der Service allein weiß, geht weiter.
+        assert (await plant.command("tool.table.get"))["status"] == "accepted"
+        assert plant.event_names == ["control_failed"]
+
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        assert plant.status()["link"]["linuxcnc"] == "starting"
+        status = await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert status["link"]["linuxcnc_failure"] is None
+
+    run(scenario, "ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
+
+
+def test_state_changes_and_activations_reach_the_log(run, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Der API-Server fragt zehnmal je Sekunde nach Ereignissen. Dabei fallen Wechsel auf."""
+    caplog.set_level("INFO", logger=LOGGER_NAME)
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        await asyncio.sleep(0.15)
+        for action in ("machine.enable", "machine.disable"):
+            await plant.command(action)
+            await asyncio.sleep(0.15)
+        fake_linuxcnc.play(plant.fake, "wait 0.3\nready\nserve")
+        plant.manager.activate("neu")
+        await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
+        await asyncio.sleep(0.15)
+
+    run(scenario)
+
+    texts = [entry.getMessage() for entry in caplog.records]
+    assert "Steuerung: startet → bereit" in texts
+    assert "Steuerung: bereit → startet" in texts
+    assert texts.index("Profil neu wird aktiviert.") < texts.index("Profil neu ist aktiv.")
+    # Platzhalter einer startenden Steuerung sind keine Zustandswechsel der Maschine.
+    assert [text for text in texts if text.startswith("Tätigkeit:")] == [
+        "Tätigkeit: Not-Aus → Bereit",
+        "Tätigkeit: Bereit → Maschine aus",
+        "Tätigkeit: Maschine aus → Not-Aus",
+    ]
+
+
+def test_an_intended_end_does_not_look_like_a_failure_in_the_log(run, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Nach jedem Herunterfahren stand dort „ausgefallen“. Wer sucht, sucht dann am falschen Ort."""
+    caplog.set_level("INFO", logger=LOGGER_NAME)
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        plant.supervisor.drain_events()
+        await plant.supervisor.close()
+        plant.supervisor.drain_events()
+
+    run(scenario)
+
+    texts = [entry.getMessage() for entry in caplog.records]
+    assert [text for text in texts if text.startswith("Steuerung:")][-1] == (
+        "Steuerung: bereit → beendet"
+    )
+
+
+def test_health_answers_during_a_failing_start(run) -> None:  # type: ignore[no-untyped-def]
+    """Health nennt die Ursache. Der Service bleibt da, statt sich zu beenden (B-24)."""
+
+    async def scenario(plant: Plant) -> None:
+        url = f"http://127.0.0.1:{plant.server.bound_port}/api/v1/health"
+        async with ClientSession() as session:
+            assert (await session.get(url)).status == 503
+            await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
+            response = await session.get(url)
+            document = await response.json()
+        assert response.status == 503
+        assert document["cause"].startswith("LinuxCNC hat sich beim Start beendet")
+
+    run(scenario, "broken")
+
+
+def test_activation_runs_in_the_background_and_marks_the_profile(run) -> None:  # type: ignore[no-untyped-def]
+    """Der Auftrag ist sofort beantwortet, aktiv ist das Profil erst nach dem Start."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        assert plant.manager.activate("neu").reason == "busy"  # die Steuerung startet noch
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert plant.status()["profile_activation"] is None
+
+        assert plant.manager.activate("neu").status == "accepted"
+
+        assert plant.status()["profile_activation"]["state"] == "starting"
+        assert plant.store.active_name() == "sim"
+        assert plant.manager.activate("neu").reason == "busy"
+        status = await plant.until(
+            lambda status: status["profile_activation"]["state"] != "starting"
+        )
+        assert status["profile_activation"] == {"name": "neu", "state": "ready", "message": None}
+        assert status["link"]["linuxcnc"] == "connected"
+        assert plant.store.active_name() == "neu"
+        assert len([call for call in fake_linuxcnc.calls(plant.fake) if "start" in call]) == 2
+
+    run(scenario)
+
+
+def test_an_activation_says_what_root_has_to_repair(  # type: ignore[no-untyped-def]
+    run, repository_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sonst sucht der Bediener den Fehler im Profil, wo keiner ist."""
+
+    def broken() -> tuple[str, ...]:
+        raise SimulatorRuntimeError("/etc/xoriancnc/custom.hal muss root gehören.")
+
+    monkeypatch.setattr("core.simulator.read_custom_hal", broken)
+    mesa = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        result = plant.supervisor.activate_profile("karte", mesa, lambda: None)
+        assert (result.status, result.reason) == ("rejected", "internal_error")
+        assert "custom.hal muss root gehören." in str(result.message)
+        assert plant.status()["link"]["linuxcnc"] == "connected"
+
+    run(scenario)
+
+
+def test_a_hanging_disk_does_not_keep_the_machine_running(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Acht Anfragen, die auf die Platte warten, belegten alle Threads. Nach dem Ende des
+    Service fuhr eine Achse noch 14 s und 93 mm weiter."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        disk = threading.Event()
+        waiting = [asyncio.create_task(asyncio.to_thread(disk.wait)) for _ in range(64)]
+        await asyncio.sleep(0.05)
+        try:
+            await asyncio.wait_for(plant.supervisor.close(), 5.0)
+            assert plant.supervisor._control_state != "connected"
+        finally:
+            disk.set()
+            await asyncio.gather(*waiting)
+
+    run(scenario)
+
+
+def test_a_hanging_disk_does_not_hold_up_a_restart(run) -> None:  # type: ignore[no-untyped-def]
+    """Nach einem Ausfall muss die Steuerung wieder zu haben sein, auch wenn die Platte klemmt."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        disk = threading.Event()
+        waiting = [asyncio.create_task(asyncio.to_thread(disk.wait)) for _ in range(64)]
+        await asyncio.sleep(0.05)
+        try:
+            assert (await plant.command("control.restart"))["status"] == "accepted"
+            await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        finally:
+            disk.set()
+            await asyncio.gather(*waiting)
+
+    run(scenario, "ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
+
+
+def test_an_activation_holds_nobody_up(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: LinuxCNC beenden und starten dauert Sekunden. So lange stand der Service (B-55)."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        async with counted_turns() as turns:
+
+            def slowly(work: Callable[[SimulatorRuntime], None]) -> Callable[..., None]:
+                return lambda runtime: (turns.wait_for_some(), work(runtime))[1]
+
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(SimulatorRuntime, "stop", slowly(SimulatorRuntime.stop))
+                patch.setattr(SimulatorRuntime, "start", slowly(SimulatorRuntime.start))
+                assert plant.manager.activate("neu").status == "accepted"
+                await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
+        assert turns.went_on == [True, True]
+
+    run(scenario)
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_a_failed_activation_reports_what_is_running_now(run, recovers: bool) -> None:  # type: ignore[no-untyped-def]
+    """Beide Fälle bekommen einen zutreffenden Text, Health antwortet durchgehend (B-55)."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        # Der erste neue Lauf scheitert, der Rückfall je nach Testfall auch.
+        fake_linuxcnc.play(plant.fake, "wait 0.2\nfail Pin fehlt.\nexit 3")
+        assert plant.manager.activate("neu").status == "accepted"
+        url = f"http://127.0.0.1:{plant.server.bound_port}/api/v1/health"
+        async with ClientSession() as session:
+            while len(_starts(plant)) < 2:
+                assert (await asyncio.wait_for(session.get(url), 5.0)).status in {200, 503}
+                await asyncio.sleep(0.02)
+        if recovers:
+            fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+
+        status = await plant.until(
+            lambda status: status["profile_activation"]["state"] != "starting"
+        )
+
+        assert status["profile_activation"] == {
+            "name": "neu",
+            "state": "rolled_back" if recovers else "failed",
+            "message": "Pin fehlt.",
+        }
+        assert status["link"]["linuxcnc"] == ("connected" if recovers else "failed")
+        assert plant.store.active_name() == "sim"
+        assert len(_starts(plant)) == 3
+        # Jeder Ausfall steht auch in der Meldungsliste, obwohl es die Sitzung nicht mehr gibt.
+        assert plant.event_names.count("control_failed") == (1 if recovers else 2)
+
+    run(scenario)
+
+
+def test_after_a_restart_the_failed_activation_no_longer_claims_that_nothing_runs(run) -> None:  # type: ignore[no-untyped-def]
+    """„Keine Steuerung ist aktiv" stünde sonst neben einer eingeschalteten Maschine."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        fake_linuxcnc.play(plant.fake, "fail Pin fehlt.\nexit 3")
+        plant.manager.activate("neu")
+        await plant.until(lambda status: status["profile_activation"]["state"] == "failed")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
+
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        status = await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+
+        assert status["profile_activation"] == {
+            "name": "neu",
+            "state": "rolled_back",
+            "message": "Pin fehlt.",
+        }
+
+    run(scenario)
+
+
+def test_nobody_keeps_the_tool_table_of_the_previous_profile(run) -> None:  # type: ignore[no-untyped-def]
+    """Ein zweites Gerät schriebe sonst die Werkzeuge des alten Profils ins neue."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        # Beide Tabellen sind die erste ihres Profils. Ihre Nummer allein verriete nichts.
+        plant.supervisor._session.commands._required_tool_table_store().replace([_TOOL])
+        ToolTableStore(plant.runtime / "neu").replace([{**_TOOL, "tool": 2}])
+        before = plant.status()
+
+        fake_linuxcnc.play(plant.fake, "wait 0.2\nready\nserve")
+        plant.manager.activate("neu")
+        await plant.until(
+            lambda status: status["tool_table_checksum"] != before["tool_table_checksum"], 0.15
+        )
+        assert plant.supervisor.activating == "neu"
+
+        await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
+        assert plant.supervisor.activating is None
+
+    run(scenario)
+
+
+def test_messages_arrive_even_while_the_status_is_unreadable(run, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Gerade dann muss der Bediener erfahren, dass die Freigabekette abgeschaltet hat."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+
+        def unreadable(*_: object) -> None:
+            raise ValueError("G59.1 kennt der Status nicht")
+
+        monkeypatch.setattr(plant.supervisor, "snapshot", unreadable)
+        monkeypatch.setattr(SimulatorRuntime, "read_state", unreadable)
+        monkeypatch.setattr(SimulatorRuntime, "tool_change", property(unreadable))
+        waiting = [process_event("release_lost", "Die Freigabekette hat abgeschaltet.")]
+        monkeypatch.setattr(
+            SimulatorRuntime, "drain_events", lambda _self: [waiting.pop()] if waiting else []
+        )
+
+        plant.supervisor.drain_events()
+        assert [event["message"] for event in plant.events] == [
+            "Die Freigabekette hat abgeschaltet."
+        ]
+
+    run(scenario)
+
+
+def test_what_a_session_says_while_it_ends_is_never_lost(run, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Nach dem Profilwechsel fragt niemand die alte Sitzung noch einmal."""
+    last_words: dict[SimulatorRuntime, dict[str, object]] = {}
+    stop, drain = SimulatorRuntime.stop, SimulatorRuntime.drain_events
+
+    def stop_and_speak(runtime: SimulatorRuntime) -> None:
+        stop(runtime)
+        last_words[runtime] = process_event("linuxcnc_message", "das Letzte")
+
+    def with_last_words(runtime: SimulatorRuntime) -> list[dict[str, object]]:
+        said = last_words.pop(runtime, None)
+        return [*drain(runtime), *([] if said is None else [said])]
+
+    monkeypatch.setattr(SimulatorRuntime, "stop", stop_and_speak)
+    monkeypatch.setattr(SimulatorRuntime, "drain_events", with_last_words)
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert plant.manager.activate("neu").status == "accepted"
+        await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
+        plant.supervisor.drain_events()
+        assert "das Letzte" in str(plant.events)
+
+    run(scenario)
+
+
+def test_a_switched_on_machine_never_loses_its_control(
+    run,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """# SAFETY: Ein Profilwechsel beendete sonst eine Maschine, die vielleicht gerade fährt."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        await plant.command("machine.enable")
+
+        assert plant.manager.activate("neu").reason == "wrong_mode"
+        await plant.command("machine.disable")
+        with monkeypatch.context() as patch:
+            # Hängt die Überwachung, sagt „aus" nichts mehr. Inzwischen fährt sie vielleicht.
+            long_ago = time.monotonic() - 2.1
+            patch.setattr(RuntimeSupervisor, "measured_at", property(lambda _self: long_ago))
+            assert "lässt sich gerade nicht lesen" in str(plant.manager.activate("neu").message)
+        assert plant.manager.activate("neu").status == "accepted"
+
+    run(scenario)
+
+
+@pytest.mark.parametrize("place", ["control", "session"])
+def test_an_unexpected_error_never_leaves_the_control_starting(
+    run, monkeypatch, place: str
+) -> None:  # type: ignore[no-untyped-def]
+    """Auch ein Fehler, mit dem niemand rechnet, endet in einem ehrlichen Zustand."""
+
+    class LinuxCncError(Exception):
+        """Entspricht ``linuxcnc.error``, einem eigenen Fehlertyp des Moduls."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+
+        def fail(*_: object) -> None:
+            raise LinuxCncError("emcStatusBuffer invalid")
+
+        if place == "control":
+            monkeypatch.setattr("core.simulator.Control", fail)
+        else:
+            fake_linuxcnc.play(plant.fake, "wait 0.1\nfail Pin fehlt.\nexit 3")
+        assert plant.manager.activate("neu").status == "accepted"
+        if place == "session":
+            monkeypatch.setattr(plant.supervisor, "_new_session", fail)
+
+        status = await plant.until(
+            lambda status: status["profile_activation"]["state"] != "starting"
+        )
+        assert status["profile_activation"]["state"] == "failed"
+        assert status["link"]["linuxcnc"] == "failed"
+
+    run(scenario)
+
+
+def test_the_service_can_end_in_the_middle_of_a_transition(run) -> None:  # type: ignore[no-untyped-def]
+    """Beim Beenden läuft nichts weiter und nichts Neues an."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        fake_linuxcnc.play(plant.fake, "wait 0.2\nready\nserve")
+        plant.manager.activate("neu")
+        while len(_starts(plant)) < 2:
+            await asyncio.sleep(0.01)
+
+        await plant.supervisor.close()
+
+        assert len(_starts(plant)) == 2
+        assert plant.status()["link"]["linuxcnc"] == "failed"
+
+    run(scenario)
+
+
+def _starts(plant: Plant) -> list[str]:
+    return [call for call in fake_linuxcnc.calls(plant.fake) if call.startswith("start ")]

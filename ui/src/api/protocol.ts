@@ -4,18 +4,97 @@
  */
 
 export const axes = ['x', 'y', 'z'] as const;
-export const wcsValues = ['g54', 'g55', 'g56', 'g57', 'g58', 'g59'] as const;
+export const wcsValues = [
+  'g54',
+  'g55',
+  'g56',
+  'g57',
+  'g58',
+  'g59',
+  'g59.1',
+  'g59.2',
+  'g59.3',
+] as const;
+/** Was die Maschine gerade tut. Immer genau ein Wert, siehe docs/service/zustandsmaschine.md. */
+export const activities = [
+  'starting',
+  'failed',
+  'estop',
+  'off',
+  'tool_change',
+  'homing',
+  'jogging',
+  'program_paused',
+  'program',
+  'moving',
+  'idle',
+] as const;
+/** Das geladene Programm und was aus seinem letzten Lauf geworden ist. */
+export const programStates = ['none', 'loaded', 'active', 'finished', 'aborted', 'failed'] as const;
+/** Was seit dem Laden aus der gespeicherten Datei geworden ist. */
+export const sourceStates = ['unchanged', 'changed', 'deleted'] as const;
 export const toolTypes = ['end_mill', 'drill', 'face_mill', 'other'] as const;
 
 export type Axis = (typeof axes)[number];
 export type Wcs = (typeof wcsValues)[number];
 export type MachinePowerState = 'estop' | 'off' | 'on';
 export type MachineMode = 'manual' | 'auto' | 'mdi';
-export type ProgramState = 'none' | 'loaded' | 'running' | 'paused' | 'tool_change';
+export type Activity = (typeof activities)[number];
+export type ProgramState = (typeof programStates)[number];
+export type SourceState = (typeof sourceStates)[number];
 export type DroMode = 'machine' | 'work' | 'dtg';
 export type ToolType = (typeof toolTypes)[number];
 export type LinkState = 'connected' | 'disconnected' | 'error' | 'sim' | 'not_configured';
 export type AccessRole = 'observer' | 'operator';
+/** LinuxCNC samt Maschinenprozess. Der Service selbst läuft auch ohne sie. */
+export type ControlState = 'starting' | 'connected' | 'failed';
+export type ProfileActivationState = 'starting' | 'ready' | 'rolled_back' | 'failed';
+
+/** Was das aktive Profil über eine Achse festlegt. */
+export interface AxisSetup {
+  travel_min_mm: number;
+  travel_max_mm: number;
+  max_velocity_mm_min: number;
+  homing: {
+    /** Die kleinste Nummer fährt zuerst, gleiche fahren zusammen. */
+    sequence: number;
+    direction: 'plus' | 'minus';
+  };
+}
+
+/** Ursache in einem Satz und die letzten Zeilen, die LinuxCNC ausgegeben hat. */
+export interface ControlFailure {
+  cause: string;
+  /** Nur nach `operation` hatte die Freigabekette etwas abzuschalten. */
+  during: 'start' | 'operation';
+  output: string[];
+}
+
+/** Freigabekette im Echtzeitteil, reine Anzeige. `null` heißt: wird nicht überwacht. */
+export interface ReleaseChain {
+  granted: boolean;
+  heartbeat: boolean;
+  card: boolean | null;
+  drives: boolean | null;
+  estop_chain: boolean;
+}
+
+/** Offene Bestätigung eines Werkzeugwechsels. Steht nur die Nummer 0 da, soll die Spindel leer werden. */
+export interface PendingToolChange {
+  event_id: string;
+  kind: 'tool_change';
+  tool: ToolEntry | { tool: number };
+  since: string;
+  /** Gemessen, nicht verlangt. `null` heißt: Niemand weiß es. */
+  spindle_at_rest: boolean | null;
+}
+
+/** Stand der letzten Profilaktivierung seit dem Start des Service. */
+export interface ProfileActivationStatus {
+  name: string;
+  state: ProfileActivationState;
+  message: string | null;
+}
 
 export interface AxisLimitState {
   min: boolean;
@@ -52,10 +131,11 @@ export interface Position {
   z: number;
 }
 
-export interface StatusData {
+/** Alles, was der Status sagen kann. */
+export interface StatusFields {
+  activity: Activity;
   machine_state: MachinePowerState;
   mode: MachineMode;
-  busy: boolean;
   homed: Record<Axis, boolean>;
   position: {
     machine: Position;
@@ -67,6 +147,11 @@ export interface StatusData {
     number: number;
     length_offset_active: boolean;
     length_offset_mm: number;
+    /**
+     * Nach abgebrochenen Wechseln steckt vielleicht schon eines davon, 0 für keines. Leer heißt: Es
+     * gibt keinen Zweifel.
+     */
+    doubtful_numbers: number[];
   };
   overrides: {
     feed: number;
@@ -84,6 +169,8 @@ export interface StatusData {
       text: string | null;
     };
     stale: boolean;
+    /** Gemessen, nicht verlangt: ausgeschaltet läuft sie noch aus. `null` heißt: Niemand weiß es. */
+    at_rest: boolean | null;
   };
   program: {
     state: ProgramState;
@@ -91,10 +178,15 @@ export interface StatusData {
     line: number | null;
     total_lines: number | null;
     progress: number | null;
+    /** Pfad der Vorschau mit der Nummer `preview_revision`. Alle davor sind gefahren. */
+    path_index: number | null;
     single_block: boolean;
-    dry_run: boolean;
     remaining_seconds: number | null;
     remaining_paused: boolean;
+    /** Kennzeichen der Laufkopie, also der Fassung, die LinuxCNC geöffnet hat. */
+    checksum: string | null;
+    loaded_at: string | null;
+    source: SourceState | null;
   };
   /** Kennzeichnet einen vom Service erneuerten Vorschau-Schnappschuss. */
   preview_revision: number;
@@ -110,38 +202,76 @@ export interface StatusData {
     probe_configured: boolean;
     toolsetter_configured: boolean;
     probe_parameters: ProbeParameters | null;
+    /** Kommt an, solange Not-Aus nicht gedrückt ist. */
     estop_feedback: boolean;
     spindle_enable: boolean;
     warnings: string[];
   };
-  /** Verbindungszustände für die Diagnoseansicht. */
+  /** Ändert sich nur mit dem Profil. Ob ein Weg oder eine Geschwindigkeit geht, prüft der Service. */
+  axes: Record<Axis, AxisSetup>;
+  /**
+   * Verbindungszustände. Solange `linuxcnc` nicht `connected` ist, sind alle Maschinenwerte
+   * dieses Status Platzhalter, siehe `readyStatus` in `state/action-availability.ts`.
+   */
   link: {
     service: Extract<LinkState, 'connected' | 'disconnected'>;
-    linuxcnc: Extract<LinkState, 'connected' | 'disconnected' | 'error'>;
+    linuxcnc: ControlState;
+    linuxcnc_failure: ControlFailure | null;
     hostmot2: LinkState;
     modbus: LinkState;
   };
+  release: ReleaseChain;
+  /** Worauf die Maschine wartet, bis jemand bestätigt. */
+  pending: PendingToolChange[];
+  /** Ändert sie sich, ist die Werkzeugtabelle eine andere. */
+  tool_table_checksum: string | null;
+  profile_activation: ProfileActivationStatus | null;
+  /**
+   * Funktionen, die der Service in jedem Zustand ablehnt (`not_available`).
+   * Unbekannte Namen eines neueren Service bleiben zulässig und ohne Wirkung.
+   */
+  unavailable_functions: string[];
   access: {
     role: AccessRole;
-    lan_enabled: boolean;
+    /** Ob andere Geräte zusehen können und unter welcher Adresse. Zu lesen mit `readNetwork`. */
+    network: NetworkState;
   };
 }
 
-export type StatusPatch = Partial<StatusData>;
+/** Ob andere Geräte zusehen können (ADR-0028). */
+export interface NetworkState {
+  state: 'closed' | 'open' | 'failed';
+  address: string | null;
+  cause: string | null;
+}
+
+/**
+ * Was gerade gilt. Ein Feld fehlt, solange es sich nicht lesen lässt. Alle anderen stimmen dann
+ * trotzdem.
+ */
+export type StatusData = Partial<StatusFields> & Pick<StatusFields, 'access'>;
+
+export type StatusPatch = Partial<StatusFields>;
 
 export interface StatusMessage {
   v: 1;
   type: 'status';
   seq: number;
   full: boolean;
-  data: StatusData | StatusPatch;
+  /** Wann die Werte gemessen wurden, in ms nach der Uhr des Service. */
+  sent_at: number;
+  data: StatusPatch;
+  /** Diese Felder lassen sich gerade nicht lesen. Ihr früherer Wert gilt nicht mehr. */
+  unreadable: string[];
 }
 
 export type CommandAction =
   | 'machine.enable'
   | 'machine.disable'
+  | 'control.restart'
   | 'axis.home'
   | 'jog.start'
+  | 'jog.renew'
   | 'jog.stop'
   | 'jog.increment'
   | 'wcs.set_active'
@@ -149,6 +279,7 @@ export type CommandAction =
   | 'mdi.execute'
   | 'override.set'
   | 'program.load'
+  | 'program.check'
   | 'program.start'
   | 'program.pause'
   | 'program.resume'
@@ -156,7 +287,7 @@ export type CommandAction =
   | 'program.set_single_block'
   | 'tool.table.get'
   | 'tool.table.update'
-  | 'event.ack'
+  | 'tool_change.confirm'
   | 'probe.edge'
   | 'probe.corner'
   | 'probe.bore'
@@ -172,6 +303,25 @@ export interface CommandRequest {
   id: string;
   action: CommandAction;
   params: CommandParams;
+  /** `sent_at` der Werte, die der Bediener vor sich hatte. */
+  seen_at?: number;
+  /** Dasselbe Kommando noch einmal, weil seine Antwort ausblieb. Nur, wenn es anhält. */
+  resent?: true;
+}
+
+/** Der Service hat ein Kommando, das anhält. Ob es gewirkt hat, sagt erst die Antwort. */
+export interface CommandReceipt {
+  v: 1;
+  type: 'command.received';
+  id: string;
+}
+
+/** Wann die Frage nach der Zeit beim Service ankam, auf derselben Uhr wie `sent_at`. */
+export interface ClockResponse {
+  v: 1;
+  type: 'clock.response';
+  id: string;
+  now: number;
 }
 
 export type CommandResponse = AcceptedCommandResponse | RejectedCommandResponse;
@@ -199,10 +349,14 @@ export interface ApiEvent {
   v: 1;
   type: 'event';
   event_id: string;
+  /** Fortlaufend seit dem Start des Service. */
+  number: number;
   name: string;
   severity: 'info' | 'warning' | 'error';
+  sender: 'service' | 'linuxcnc';
   message: string;
-  requires_ack: boolean;
+  /** Wortlaut von LinuxCNC, wenn `message` ihn übersetzt. */
+  original?: string;
   data?: Record<string, unknown>;
   timestamp: string;
 }
@@ -215,9 +369,27 @@ export interface AccessResponse {
   role?: AccessRole;
   access_token?: string;
   reason?: string;
+  locked_seconds?: number;
 }
 
-export type ServerMessage = StatusMessage | CommandResponse | ApiEvent | AccessResponse;
+/** Was der Zugang verlangt: am Rechner den Zugangsschlüssel, im Netz das Kennwort (ADR-0028). */
+export type AccessMethod = 'access_key' | 'password';
+
+/** Der Service verlangt eine Anmeldung, bevor er etwas schickt. */
+export interface AccessDemand {
+  v: 1;
+  type: 'access.required';
+  method: AccessMethod;
+}
+
+export type ServerMessage =
+  | StatusMessage
+  | ClockResponse
+  | CommandReceipt
+  | CommandResponse
+  | ApiEvent
+  | AccessResponse
+  | AccessDemand;
 
 export function parseServerMessage(raw: string): ServerMessage | null {
   try {
@@ -238,37 +410,62 @@ export function parseServerDocument(document: unknown): ServerMessage | null {
   if (document.type === 'command.response') {
     return parseCommandResponse(document);
   }
+  if (document.type === 'command.received') {
+    return typeof document.id === 'string'
+      ? { v: 1, type: 'command.received', id: document.id }
+      : null;
+  }
+  if (document.type === 'clock.response') {
+    const { id, now } = document;
+    return typeof id === 'string' && typeof now === 'number'
+      ? { v: 1, type: 'clock.response', id, now }
+      : null;
+  }
   if (document.type === 'event') {
     return parseEvent(document);
   }
   if (document.type === 'access.response') {
     return parseAccessResponse(document);
   }
+  if (document.type === 'access.required') {
+    const { method } = document;
+    return isOneOf(method, ['access_key', 'password'])
+      ? { v: 1, type: 'access.required', method }
+      : null;
+  }
   return null;
 }
 
 function parseStatusMessage(document: Record<string, unknown>): StatusMessage | null {
+  const { data, full, sent_at, seq } = document;
   if (
-    !Number.isInteger(document.seq) ||
-    (document.seq as number) < 0 ||
-    typeof document.full !== 'boolean' ||
-    !isRecord(document.data)
+    !Number.isInteger(seq) ||
+    (seq as number) < 0 ||
+    typeof full !== 'boolean' ||
+    !isNumber(sent_at) ||
+    !isRecord(data)
   ) {
     return null;
   }
-  const patch = parseStatusPatch(document.data);
-  if (patch === null) {
-    return null;
-  }
-  if (document.full && !isStatusData(patch)) {
+  // Ein Feld, das diese Oberfläche nicht versteht, nimmt die anderen nicht mit.
+  const known = statusFieldNames.filter((name) => name in data);
+  const patch = Object.fromEntries(
+    known.filter((name) => statusFields[name](data[name])).map((name) => [name, data[name]]),
+  ) as StatusPatch;
+  if (full && patch.access === undefined) {
     return null;
   }
   return {
     v: 1,
     type: 'status',
-    seq: document.seq as number,
-    full: document.full,
+    seq: seq as number,
+    full,
+    sent_at,
     data: patch,
+    unreadable: [
+      ...(isStringArray(data.invalid) ? data.invalid : []),
+      ...known.filter((name) => !(name in patch)),
+    ],
   };
 }
 
@@ -296,9 +493,10 @@ function parseEvent(document: Record<string, unknown>): ApiEvent | null {
   if (
     typeof document.event_id !== 'string' ||
     typeof document.name !== 'string' ||
+    !isCount(document.number) ||
     !isOneOf(document.severity, ['info', 'warning', 'error']) ||
+    !isOneOf(document.sender, ['service', 'linuxcnc']) ||
     typeof document.message !== 'string' ||
-    typeof document.requires_ack !== 'boolean' ||
     typeof document.timestamp !== 'string'
   ) {
     return null;
@@ -307,10 +505,12 @@ function parseEvent(document: Record<string, unknown>): ApiEvent | null {
     v: 1,
     type: 'event',
     event_id: document.event_id,
+    number: document.number,
     name: document.name,
     severity: document.severity,
+    sender: document.sender,
     message: document.message,
-    requires_ack: document.requires_ack,
+    original: typeof document.original === 'string' ? document.original : undefined,
     data: isRecord(document.data) ? document.data : undefined,
     timestamp: document.timestamp,
   };
@@ -341,105 +541,70 @@ function parseAccessResponse(document: Record<string, unknown>): AccessResponse 
       id: document.id,
       status: 'rejected',
       reason: document.reason,
+      locked_seconds: isCount(document.locked_seconds) ? document.locked_seconds : undefined,
     };
   }
   return null;
 }
 
-function parseStatusPatch(document: Record<string, unknown>): StatusPatch | null {
-  const patch: StatusPatch = {};
-  if ('machine_state' in document) {
-    if (!isOneOf(document.machine_state, ['estop', 'off', 'on'])) return null;
-    patch.machine_state = document.machine_state;
-  }
-  if ('mode' in document) {
-    if (!isOneOf(document.mode, ['manual', 'auto', 'mdi'])) return null;
-    patch.mode = document.mode;
-  }
-  if ('busy' in document) {
-    if (typeof document.busy !== 'boolean') return null;
-    patch.busy = document.busy;
-  }
-  if ('homed' in document) {
-    if (!isHomedFlags(document.homed)) return null;
-    patch.homed = document.homed;
-  }
-  if ('position' in document) {
-    if (!isPositionGroup(document.position)) return null;
-    patch.position = document.position;
-  }
-  if ('active_wcs' in document) {
-    if (!isOneOf(document.active_wcs, wcsValues)) return null;
-    patch.active_wcs = document.active_wcs;
-  }
-  if ('tool' in document) {
-    if (!isTool(document.tool)) return null;
-    patch.tool = document.tool;
-  }
-  if ('overrides' in document) {
-    if (!isOverrides(document.overrides)) return null;
-    patch.overrides = document.overrides;
-  }
-  if ('spindle' in document) {
-    if (!isSpindle(document.spindle)) return null;
-    patch.spindle = document.spindle;
-  }
-  if ('program' in document) {
-    if (!isProgram(document.program)) return null;
-    patch.program = document.program;
-  }
-  if ('preview_revision' in document) {
-    if (!Number.isInteger(document.preview_revision) || (document.preview_revision as number) < 0) {
-      return null;
-    }
-    patch.preview_revision = document.preview_revision as number;
-  }
-  if ('active_gcodes' in document) {
-    if (!isStringArray(document.active_gcodes)) return null;
-    patch.active_gcodes = document.active_gcodes;
-  }
-  if ('active_mcodes' in document) {
-    if (!isStringArray(document.active_mcodes)) return null;
-    patch.active_mcodes = document.active_mcodes;
-  }
-  if ('feed_rate_set' in document) {
-    if (!isNumber(document.feed_rate_set)) return null;
-    patch.feed_rate_set = document.feed_rate_set;
-  }
-  if ('io' in document) {
-    if (!isIo(document.io)) return null;
-    patch.io = document.io;
-  }
-  if ('link' in document) {
-    if (!isLink(document.link)) return null;
-    patch.link = document.link;
-  }
-  if ('access' in document) {
-    if (!isAccess(document.access)) return null;
-    patch.access = document.access;
-  }
-  return patch;
+type StatusFieldName = keyof StatusFields;
+
+/** Prüft je Feld, ob die Oberfläche damit etwas anfangen kann. */
+const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
+  activity: (value) => isOneOf(value, activities),
+  machine_state: (value) => isOneOf(value, ['estop', 'off', 'on']),
+  mode: (value) => isOneOf(value, ['manual', 'auto', 'mdi']),
+  homed: isHomedFlags,
+  position: isPositionGroup,
+  active_wcs: (value) => isOneOf(value, wcsValues),
+  tool: isTool,
+  overrides: isOverrides,
+  spindle: isSpindle,
+  program: isProgram,
+  preview_revision: isCount,
+  active_gcodes: isStringArray,
+  active_mcodes: isStringArray,
+  feed_rate_set: isNumber,
+  io: isIo,
+  axes: (value) => isRecord(value) && axes.every((axis) => isAxisSetup(value[axis])),
+  link: isLink,
+  release: isRelease,
+  pending: (value) => Array.isArray(value) && value.every(isPendingToolChange),
+  tool_table_checksum: (value) => value === null || typeof value === 'string',
+  profile_activation: (value) => value === null || isActivation(value),
+  unavailable_functions: isStringArray,
+  access: isAccess,
+};
+
+export const statusFieldNames = Object.keys(statusFields) as StatusFieldName[];
+
+/** Prüft eine ganze Zahl ab 0. */
+export function isCount(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 0;
 }
 
-function isStatusData(value: StatusPatch): value is StatusData {
+function isPendingToolChange(value: unknown): value is PendingToolChange {
   return (
-    value.machine_state !== undefined &&
-    value.mode !== undefined &&
-    value.busy !== undefined &&
-    value.homed !== undefined &&
-    value.position !== undefined &&
-    value.active_wcs !== undefined &&
-    value.tool !== undefined &&
-    value.overrides !== undefined &&
-    value.spindle !== undefined &&
-    value.program !== undefined &&
-    value.preview_revision !== undefined &&
-    value.active_gcodes !== undefined &&
-    value.active_mcodes !== undefined &&
-    value.feed_rate_set !== undefined &&
-    value.io !== undefined &&
-    value.link !== undefined &&
-    value.access !== undefined
+    isRecord(value) &&
+    typeof value.event_id === 'string' &&
+    value.kind === 'tool_change' &&
+    typeof value.since === 'string' &&
+    (value.spindle_at_rest === null || typeof value.spindle_at_rest === 'boolean') &&
+    isRecord(value.tool) &&
+    (value.tool.tool === 0 || isToolEntry(value.tool))
+  );
+}
+
+/** Prüft einen Eintrag der Werkzeugtabelle. */
+export function isToolEntry(value: unknown): value is ToolEntry {
+  return (
+    isRecord(value) &&
+    Number.isInteger(value.tool) &&
+    Number.isInteger(value.pocket) &&
+    isOneOf(value.type, toolTypes) &&
+    isNumber(value.length_mm) &&
+    isNumber(value.diameter_mm) &&
+    typeof value.comment === 'string'
   );
 }
 
@@ -452,7 +617,7 @@ function isHomedFlags(value: unknown): value is Record<Axis, boolean> {
   );
 }
 
-function isPositionGroup(value: unknown): value is StatusData['position'] {
+function isPositionGroup(value: unknown): value is StatusFields['position'] {
   return (
     isRecord(value) && isPosition(value.machine) && isPosition(value.work) && isPosition(value.dtg)
   );
@@ -462,23 +627,25 @@ function isPosition(value: unknown): value is Position {
   return isRecord(value) && isNumber(value.x) && isNumber(value.y) && isNumber(value.z);
 }
 
-function isTool(value: unknown): value is StatusData['tool'] {
+function isTool(value: unknown): value is StatusFields['tool'] {
   return (
     isRecord(value) &&
     Number.isInteger(value.number) &&
     (value.number as number) >= 0 &&
     typeof value.length_offset_active === 'boolean' &&
-    isNumber(value.length_offset_mm)
+    isNumber(value.length_offset_mm) &&
+    Array.isArray(value.doubtful_numbers) &&
+    value.doubtful_numbers.every(isNumber)
   );
 }
 
-function isOverrides(value: unknown): value is StatusData['overrides'] {
+function isOverrides(value: unknown): value is StatusFields['overrides'] {
   return (
     isRecord(value) && isNumber(value.feed) && isNumber(value.rapid) && isNumber(value.spindle)
   );
 }
 
-function isSpindle(value: unknown): value is StatusData['spindle'] {
+function isSpindle(value: unknown): value is StatusFields['spindle'] {
   return (
     isRecord(value) &&
     isOneOf(value.direction, ['stopped', 'cw', 'ccw']) &&
@@ -487,14 +654,15 @@ function isSpindle(value: unknown): value is StatusData['spindle'] {
     (value.current_a === null || isNumber(value.current_a)) &&
     (value.temp_c === null || isNumber(value.temp_c)) &&
     isDriveFault(value.drive_fault) &&
-    typeof value.stale === 'boolean'
+    typeof value.stale === 'boolean' &&
+    (value.at_rest === null || typeof value.at_rest === 'boolean')
   );
 }
 
-function isProgram(value: unknown): value is StatusData['program'] {
+function isProgram(value: unknown): value is StatusFields['program'] {
   return (
     isRecord(value) &&
-    isOneOf(value.state, ['none', 'loaded', 'running', 'paused', 'tool_change']) &&
+    isOneOf(value.state, programStates) &&
     (value.name === null || typeof value.name === 'string') &&
     (value.line === null || (Number.isInteger(value.line) && (value.line as number) >= 1)) &&
     (value.total_lines === null ||
@@ -503,23 +671,39 @@ function isProgram(value: unknown): value is StatusData['program'] {
       (isNumber(value.progress) &&
         (value.progress as number) >= 0 &&
         (value.progress as number) <= 1)) &&
+    (value.path_index === null ||
+      (Number.isInteger(value.path_index) && (value.path_index as number) >= 0)) &&
     typeof value.single_block === 'boolean' &&
-    typeof value.dry_run === 'boolean' &&
     (value.remaining_seconds === null ||
       (isNumber(value.remaining_seconds) && value.remaining_seconds >= 0)) &&
-    typeof value.remaining_paused === 'boolean'
+    typeof value.remaining_paused === 'boolean' &&
+    (value.checksum === null || typeof value.checksum === 'string') &&
+    (value.loaded_at === null || typeof value.loaded_at === 'string') &&
+    (value.source === null || isOneOf(value.source, sourceStates))
   );
 }
 
-function isAccess(value: unknown): value is StatusData['access'] {
-  return (
-    isRecord(value) &&
-    isOneOf(value.role, ['observer', 'operator']) &&
-    typeof value.lan_enabled === 'boolean'
-  );
+/**
+ * SAFETY: Only the role decides. Without `access` a full status does not count, and the page begins
+ * all over again. After an update an open page may not know what the service says about the network.
+ * That must not cost the machine its values and „Stopp“.
+ */
+function isAccess(value: unknown): value is StatusFields['access'] {
+  return isRecord(value) && isOneOf(value.role, ['observer', 'operator']);
 }
 
-function isIo(value: unknown): value is StatusData['io'] {
+/** Nenne den Zustand des Zugangs im Netz, `null`, wenn diese Oberfläche ihn nicht versteht. */
+export function readNetwork(access: StatusFields['access']): NetworkState | null {
+  const network: unknown = access.network;
+  return isRecord(network) &&
+    isOneOf(network.state, ['closed', 'open', 'failed']) &&
+    (network.address === null || typeof network.address === 'string') &&
+    (network.cause === null || typeof network.cause === 'string')
+    ? (network as unknown as NetworkState)
+    : null;
+}
+
+function isIo(value: unknown): value is StatusFields['io'] {
   return (
     isRecord(value) &&
     isLimitStates(value.limits) &&
@@ -567,17 +751,60 @@ function isAxisLimitState(value: unknown): value is AxisLimitState {
   );
 }
 
-function isLink(value: unknown): value is StatusData['link'] {
+function isAxisSetup(value: unknown): value is AxisSetup {
+  return (
+    isRecord(value) &&
+    isNumber(value.travel_min_mm) &&
+    isNumber(value.travel_max_mm) &&
+    isNumber(value.max_velocity_mm_min) &&
+    value.max_velocity_mm_min > 0 &&
+    isRecord(value.homing) &&
+    isCount(value.homing.sequence) &&
+    isOneOf(value.homing.direction, ['plus', 'minus'])
+  );
+}
+
+function isLink(value: unknown): value is StatusFields['link'] {
   return (
     isRecord(value) &&
     isOneOf(value.service, ['connected', 'disconnected']) &&
-    isOneOf(value.linuxcnc, ['connected', 'disconnected', 'error']) &&
+    isOneOf(value.linuxcnc, ['starting', 'connected', 'failed']) &&
+    (value.linuxcnc_failure === null || isControlFailure(value.linuxcnc_failure)) &&
     isOneOf(value.hostmot2, ['sim', 'connected', 'disconnected', 'error', 'not_configured']) &&
     isOneOf(value.modbus, ['sim', 'connected', 'disconnected', 'error', 'not_configured'])
   );
 }
 
-function isDriveFault(value: unknown): value is StatusData['spindle']['drive_fault'] {
+function isControlFailure(value: unknown): value is ControlFailure {
+  return (
+    isRecord(value) &&
+    typeof value.cause === 'string' &&
+    isOneOf(value.during, ['start', 'operation']) &&
+    isStringArray(value.output)
+  );
+}
+
+function isRelease(value: unknown): value is ReleaseChain {
+  return (
+    isRecord(value) &&
+    typeof value.granted === 'boolean' &&
+    typeof value.heartbeat === 'boolean' &&
+    (value.card === null || typeof value.card === 'boolean') &&
+    (value.drives === null || typeof value.drives === 'boolean') &&
+    typeof value.estop_chain === 'boolean'
+  );
+}
+
+function isActivation(value: unknown): value is ProfileActivationStatus {
+  return (
+    isRecord(value) &&
+    typeof value.name === 'string' &&
+    isOneOf(value.state, ['starting', 'ready', 'rolled_back', 'failed']) &&
+    (value.message === null || typeof value.message === 'string')
+  );
+}
+
+function isDriveFault(value: unknown): value is StatusFields['spindle']['drive_fault'] {
   return (
     isRecord(value) &&
     (value.code === null || (Number.isInteger(value.code) && (value.code as number) >= 0)) &&

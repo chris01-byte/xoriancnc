@@ -1,31 +1,94 @@
-import type { ApiEvent, RejectedCommandResponse, StatusData, StatusMessage } from '../api/protocol';
+import {
+  statusFieldNames,
+  type AccessMethod,
+  type AccessResponse,
+  type ApiEvent,
+  type RejectedCommandResponse,
+  type StatusData,
+  type StatusMessage,
+} from '../api/protocol';
+import type { StopNotice } from './stop-courier';
 
-export type ConnectionState =
-  'connecting' | 'synchronizing' | 'online' | 'reconnecting' | 'offline';
+/** `login`: Der Service verlangt eine Anmeldung. */
+export type ConnectionState = 'connecting' | 'online' | 'interrupted' | 'login';
+
+/** Wie alt die Werte sind: aktuell, seit einer halben Sekunde nicht mehr, oder zu alt zum Zeigen. */
+export type Freshness = 'fresh' | 'stale' | 'lost';
+
+/** Das letzte abgelehnte Kommando. */
+export interface Rejection extends RejectedCommandResponse {
+  /** Wann es kam, nach der Uhr dieses Geräts. */
+  at: string;
+  /** Die neueste Meldung von damals, `null`, wenn es noch keine gab. */
+  after: string | null;
+}
+
+/** Was der Service zur Anmeldung verlangt und woran die letzte scheiterte. */
+export interface LoginState {
+  method: AccessMethod;
+  refusal: AccessResponse | null;
+  /** Bis dahin nimmt der Service keine Anmeldung an, gemessen wie `performance.now()`. */
+  lockedUntil: number | null;
+  /** Danach versucht es dieses Gerät von selbst noch einmal. */
+  retries: boolean;
+}
+
+/** Eine Meldung in der Liste. */
+export interface Message {
+  event: ApiEvent;
+  /** Direkt vor ihr fehlen Meldungen, die dieses Gerät nie bekommen hat. */
+  afterGap: boolean;
+}
 
 export interface MachineStoreState {
   connection: ConnectionState;
+  /** Nur bei `connection: 'login'` von Bedeutung. */
+  login: LoginState;
+  /**
+   * Was der Service zuletzt sagte, auch nach einer Unterbrechung. Zeigen darf man davon nur, was
+   * `visibleStatus` in `action-availability.ts` herausgibt.
+   */
   status: StatusData | null;
+  /** Ob dieses Gerät schon einmal angemeldet war. Das bleibt auch nach einer Unterbrechung so. */
+  wasLoggedIn: boolean;
+  freshness: Freshness;
+  /** Wann die Werte gemessen wurden, nach der Uhr dieses Geräts. */
+  measuredAt: number | null;
   lastSeq: number | null;
-  events: readonly ApiEvent[];
-  commandError: RejectedCommandResponse | null;
+  /** Die neueste zuerst. */
+  messages: readonly Message[];
+  commandError: Rejection | null;
+  stopNotice: StopNotice | null;
+  /** Ein Stopp ist verlangt, und noch weiß niemand, was daraus wurde. */
+  isStopUnderway: boolean;
 }
 
 export type StatusHandling = 'accepted' | 'reconnect';
 
 type Listener = () => void;
 
-const initialState: MachineStoreState = {
+/** Mehr liest niemand. Alle stehen im Protokoll. */
+const keptMessages = 200;
+
+export const initialState: MachineStoreState = {
   connection: 'connecting',
+  login: { method: 'access_key', refusal: null, lockedUntil: null, retries: false },
   status: null,
+  wasLoggedIn: false,
+  freshness: 'fresh',
+  measuredAt: null,
   lastSeq: null,
-  events: [],
+  messages: [],
   commandError: null,
+  stopNotice: null,
+  isStopUnderway: false,
 };
 
+const controlReasons = new Set<string | undefined>(['control_failed', 'control_starting']);
+
 /**
- * Hält nur Nachrichten aus dem API-Vertrag. Status-Deltas werden flach auf
- * Top-Level-Teilbäume gemergt; der Service liefert diese Teilbäume vollständig.
+ * Hält nur Nachrichten aus dem API-Vertrag. Ein Delta ersetzt ganze Felder; der Service liefert
+ * jedes geänderte vollständig.
  */
 export class MachineStore {
   private state: MachineStoreState = initialState;
@@ -38,77 +101,84 @@ export class MachineStore {
 
   public getSnapshot = (): MachineStoreState => this.state;
 
-  public markConnecting(reconnecting = false): void {
-    this.setState({
-      ...this.state,
-      connection: reconnecting ? 'reconnecting' : 'connecting',
-      status: null,
-      lastSeq: null,
-    });
+  /** Die Verbindung ist weg. Die letzten Werte bleiben stehen und altern. */
+  public markInterrupted(): void {
+    this.setState({ connection: 'interrupted', lastSeq: null });
   }
 
-  public markSocketOpen(): void {
-    this.setState({ ...this.state, connection: 'synchronizing', status: null, lastSeq: null });
+  /** Ohne Anmeldung gibt es weder Status noch Meldungen, auch keine alten. */
+  public markLoginRequired(login: LoginState): void {
+    this.setState({ connection: 'login', login, status: null, messages: [], commandError: null });
   }
 
-  public markSocketClosed(): void {
-    this.setState({ ...this.state, connection: 'offline', status: null, lastSeq: null });
-  }
-
-  public receiveStatus(message: StatusMessage): StatusHandling {
-    if (message.full) {
-      this.setState({
-        ...this.state,
-        connection: 'online',
-        status: message.data as StatusData,
-        lastSeq: message.seq,
-      });
-      return 'accepted';
+  public showAge(freshness: Freshness, measuredAt: number | null): void {
+    if (freshness !== this.state.freshness || measuredAt !== this.state.measuredAt) {
+      this.setState({ freshness, measuredAt });
     }
+  }
 
-    const expectedSeq = this.state.lastSeq === null ? null : this.state.lastSeq + 1;
-    if (this.state.status === null || expectedSeq !== message.seq) {
-      this.setState({
-        ...this.state,
-        connection: 'reconnecting',
-        status: null,
-        lastSeq: null,
-      });
+  public showStopNotice(stopNotice: StopNotice | null): void {
+    this.setState({ stopNotice });
+  }
+
+  public showStopUnderway(isStopUnderway: boolean): void {
+    if (isStopUnderway !== this.state.isStopUnderway) this.setState({ isStopUnderway });
+  }
+
+  public receiveStatus({ data, full, seq, unreadable }: StatusMessage): StatusHandling {
+    const { lastSeq, status: before } = this.state;
+    let status: StatusData;
+    if (full) {
+      status = data as StatusData;
+    } else if (before !== null && lastSeq !== null && seq === lastSeq + 1) {
+      status = { ...before, ...data };
+    } else {
+      // Was dazwischen geschah, ist unbekannt. Auch als alter Wert taugt der letzte nicht mehr.
+      this.setState({ connection: 'interrupted', status: null, lastSeq: null });
       return 'reconnect';
     }
-
+    for (const name of statusFieldNames) {
+      if (name !== 'access' && unreadable.includes(name)) delete status[name];
+    }
+    const recovered =
+      status.link?.linuxcnc === 'connected' && before?.link?.linuxcnc !== 'connected';
+    const outdated = recovered && controlReasons.has(this.state.commandError?.reason);
+    // Nach dem Neustart steht die Maschine im Not-Aus. Anzuhalten gibt es nichts mehr.
+    const { stopNotice } = this.state;
     this.setState({
-      ...this.state,
-      status: { ...this.state.status, ...message.data },
-      lastSeq: message.seq,
+      connection: 'online',
+      status,
+      wasLoggedIn: true,
+      lastSeq: seq,
+      commandError: outdated ? null : this.state.commandError,
+      stopNotice: recovered && stopNotice?.state === 'refused' ? null : stopNotice,
     });
     return 'accepted';
   }
 
+  /** Nimm eine Meldung auf. Nach dem Verbinden schickt der Service auch bekannte noch einmal. */
   public recordEvent(event: ApiEvent): void {
-    if (this.state.events.some((knownEvent) => knownEvent.event_id === event.event_id)) {
+    const { messages } = this.state;
+    if (messages.some((known) => known.event.event_id === event.event_id)) {
       return;
     }
-    this.setState({ ...this.state, events: [event, ...this.state.events].slice(0, 5) });
-  }
-
-  public dismissEvent(eventId: string): void {
-    this.setState({
-      ...this.state,
-      events: this.state.events.filter((event) => event.event_id !== eventId),
-    });
+    const latest = messages[0]?.event.number ?? 0;
+    // Ist die Nummer nicht größer, zählt ein neu gestarteter Service wieder von vorn.
+    const afterGap = event.number > (event.number > latest ? latest : 0) + 1;
+    this.setState({ messages: [{ event, afterGap }, ...messages].slice(0, keptMessages) });
   }
 
   public recordCommandRejection(response: RejectedCommandResponse): void {
-    this.setState({ ...this.state, commandError: response });
+    const after = this.state.messages[0]?.event.event_id ?? null;
+    this.setState({ commandError: { ...response, at: new Date().toISOString(), after } });
   }
 
   public clearCommandError(): void {
-    this.setState({ ...this.state, commandError: null });
+    this.setState({ commandError: null });
   }
 
-  private setState(nextState: MachineStoreState): void {
-    this.state = nextState;
+  private setState(change: Partial<MachineStoreState>): void {
+    this.state = { ...this.state, ...change };
     for (const listener of this.listeners) {
       listener();
     }

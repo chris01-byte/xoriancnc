@@ -1,0 +1,6 @@
+[  3.66] bereit, referenziert
+[  5.68] OK     Not-Aus im Lauf: gefahren 1.0 s, gemeldet ['bereit', 'programm', 'not_aus'], längster Widerspruch 0 ms, 'bereit' 318 ms nach Stillstand
+[  5.70]        Ende: gestoert (erwartet gestoert) ['Programm p.ngc: gestoert, Zeile 2'] Start jetzt: beschaeftigt:not_aus
+[  5.72] wieder ein: ok
+[  5.97]         bereit referenziert [True, True, True]
+[  6.59] beendet nach 0.6 s, Exit 0

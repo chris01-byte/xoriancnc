@@ -1,6 +1,6 @@
 # ADR-0009: Kopflose LinuxCNC-Simulator-Sitzung mit HALUI
 
-- Status: angenommen
+- Status: abgelöst durch [ADR-0023](ADR-0023-maschinenprozess-als-display-programm.md)
 - Datum: 2026-07-10
 
 ## Kontext

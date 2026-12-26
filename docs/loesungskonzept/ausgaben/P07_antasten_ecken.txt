@@ -1,0 +1,4 @@
+[  3.22] bereit, referenziert
+[ 23.15] OK     Außenecke links unten: {'x': 100.0008, 'y': 80.0008}, größte Abweichung 0.0008 mm, Dauer 13.7 s, längste Statuslücke 79 ms
+[ 44.40] OK     Außenecke rechts oben: {'x': 160.0002, 'y': 120.0002}, größte Abweichung 0.0002 mm, Dauer 13.7 s, längste Statuslücke 79 ms
+[ 45.01] beendet nach 0.6 s, Exit 0

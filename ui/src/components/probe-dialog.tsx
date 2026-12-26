@@ -1,16 +1,22 @@
 import { useMemo, useState } from 'react';
 
-import type { ApiEvent, Axis, ProbeParameters, StatusData, ToolEntry } from '../api/protocol';
+import type { Axis, ProbeParameters, StatusData, ToolEntry } from '../api/protocol';
 import { axes } from '../api/protocol';
-import { commandReasonText, de, interpolate } from '../i18n/de';
+import { commandReasonText, de } from '../i18n/de';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
+import type { Message } from '../state/machine-store';
+import { useSettled } from '../state/press-guard';
+import { Choice } from './choice';
+import { Dialog } from './dialog';
+import { Signal } from './signal';
+import { StopButton } from './stop-button';
 import { TouchButton } from './touch-button';
 
 export type ProbeDialogKind = 'edge' | 'corner' | 'bore' | 'tool_length';
 
 interface ProbeDialogProps {
-  events: readonly ApiEvent[];
   kind: ProbeDialogKind;
+  messages: readonly Message[];
   onClose: () => void;
   sendCommand: CommandSender;
   status: StatusData | null;
@@ -28,8 +34,8 @@ interface ProbeResult {
  * aber der Service bleibt alleiniger Besitzer von G38, Grenzen und Übernahme.
  */
 export function ProbeDialog({
-  events,
   kind,
+  messages,
   onClose,
   sendCommand,
   status,
@@ -39,7 +45,7 @@ export function ProbeDialog({
   const [direction, setDirection] = useState<'minus' | 'plus'>('minus');
   const [xDirection, setXDirection] = useState<'minus' | 'plus'>('minus');
   const [yDirection, setYDirection] = useState<'minus' | 'plus'>('minus');
-  const [tool, setTool] = useState<number>(() => tools[0]?.tool ?? status?.tool.number ?? 0);
+  const [tool, setTool] = useState<number>(() => tools[0]?.tool ?? status?.tool?.number ?? 0);
   const [confirming, setConfirming] = useState(false);
   const [started, setStarted] = useState(false);
   const [knownEventIds, setKnownEventIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -47,11 +53,13 @@ export function ProbeDialog({
 
   const prerequisite = probePrerequisite(status, kind, tool);
   const result = useMemo(
-    () => (started ? findNewProbeResult(events, knownEventIds, kind) : null),
-    [events, kind, knownEventIds, started],
+    () => (started ? findNewProbeResult(messages, knownEventIds, kind) : null),
+    [kind, knownEventIds, messages, started],
   );
   const running = started && result === null;
-  const profileParameters = status?.io.probe_parameters ?? null;
+  // SAFETY: The result appears by itself, where „Abbrechen“ was.
+  const isSettled = useSettled(confirming ? 'start' : (result?.resultId ?? null), 'surpriseMs');
+  const profileParameters = status?.io?.probe_parameters ?? null;
 
   const requestStart = () => {
     setFeedback(null);
@@ -60,7 +68,7 @@ export function ProbeDialog({
 
   const start = async () => {
     setConfirming(false);
-    setKnownEventIds(new Set(events.map((event) => event.event_id)));
+    setKnownEventIds(new Set(messages.map(({ event }) => event.event_id)));
     const response = await sendCommand(
       actionFor(kind),
       parametersFor(kind, axis, direction, xDirection, yDirection, tool, status),
@@ -91,90 +99,94 @@ export function ProbeDialog({
   };
 
   return (
-    <div aria-modal="true" className="dialog-backdrop" role="dialog" aria-label={dialogTitle(kind)}>
-      <section className="confirm-dialog probe-dialog">
-        <div className="section-heading">
-          <h2>{interpolate(de.probe.title, { kind: dialogTitle(kind) })}</h2>
-          <TouchButton aria-label={de.dialog.close} disabled={running} onClick={onClose}>
-            {de.dialog.close}
-          </TouchButton>
+    <Dialog className="probe-dialog" title={dialogTitle(kind)}>
+      <ProbePrerequisite text={prerequisite} />
+      <ProbeSignal status={status} />
+      <ProbeParametersView parameters={profileParameters} />
+
+      {!started ? (
+        <ProbeSelection
+          axis={axis}
+          direction={direction}
+          kind={kind}
+          onAxis={setAxis}
+          onDirection={setDirection}
+          onTool={setTool}
+          onXDirection={setXDirection}
+          onYDirection={setYDirection}
+          tool={tool}
+          tools={tools}
+          xDirection={xDirection}
+          yDirection={yDirection}
+        />
+      ) : null}
+
+      {running ? (
+        <div role="status">
+          <p>{de.probe.running}</p>
+          <StopButton onStop={() => void abort()}>{de.probe.abort}</StopButton>
         </div>
+      ) : null}
 
-        <ProbePrerequisite text={prerequisite} />
-        <ProbeSignal status={status} />
-        <ProbeParametersView parameters={profileParameters} />
+      {result !== null ? <ProbeResultView kind={kind} result={result} /> : null}
+      {feedback !== null ? <p className="note">{feedback}</p> : null}
 
-        {!started ? (
-          <ProbeSelection
-            axis={axis}
-            direction={direction}
-            kind={kind}
-            onAxis={setAxis}
-            onDirection={setDirection}
-            onTool={setTool}
-            onXDirection={setXDirection}
-            onYDirection={setYDirection}
-            tool={tool}
-            tools={tools}
-            xDirection={xDirection}
-            yDirection={yDirection}
-          />
-        ) : null}
+      {result?.outcome === 'measured' ? (
+        <TouchButton disabled={!isSettled} onClick={() => void apply()} tone="primary">
+          {kind === 'tool_length' ? de.probe.applyTool : de.probe.applyWcs}
+        </TouchButton>
+      ) : null}
 
-        {running ? (
-          <div className="probe-dialog__running" role="status">
-            <p>{de.probe.running}</p>
-            <TouchButton className="probe-dialog__abort" onClick={() => void abort()} tone="danger">
-              {de.probe.abort}
+      {!started && !confirming ? (
+        <TouchButton disabled={prerequisite !== null} onClick={requestStart} tone="primary">
+          {de.probe.start}
+        </TouchButton>
+      ) : null}
+
+      {confirming ? (
+        <div className="note" data-tone="caution">
+          <h3>{de.probe.startTitle}</h3>
+          <p>{de.probe.startText}</p>
+          <div className="dialog__actions">
+            <TouchButton onClick={() => setConfirming(false)}>{de.common.cancel}</TouchButton>
+            <TouchButton disabled={!isSettled} onClick={() => void start()} tone="danger">
+              {de.probe.startConfirm}
             </TouchButton>
           </div>
-        ) : null}
-
-        {result !== null ? <ProbeResultView kind={kind} result={result} /> : null}
-        {feedback !== null ? <p className="view-status">{feedback}</p> : null}
-
-        {result?.outcome === 'measured' ? (
-          <TouchButton onClick={() => void apply()} tone="primary">
-            {kind === 'tool_length' ? de.probe.applyTool : de.probe.applyWcs}
-          </TouchButton>
-        ) : null}
-
-        {!started && !confirming ? (
-          <TouchButton disabled={prerequisite !== null} onClick={requestStart} tone="primary">
-            {de.probe.start}
-          </TouchButton>
-        ) : null}
-
-        {confirming ? (
-          <div className="probe-dialog__confirmation">
-            <h3>{de.probe.startTitle}</h3>
-            <p>{de.probe.startText}</p>
-            <div className="confirm-dialog__actions">
-              <TouchButton onClick={() => setConfirming(false)}>{de.setup.cancel}</TouchButton>
-              <TouchButton onClick={() => void start()} tone="danger">
-                {de.probe.startConfirm}
-              </TouchButton>
-            </div>
-          </div>
-        ) : null}
-      </section>
-    </div>
+        </div>
+      ) : null}
+      <div className="dialog__actions">
+        <TouchButton disabled={running} onClick={onClose}>
+          {de.dialog.close}
+        </TouchButton>
+      </div>
+    </Dialog>
   );
 }
 
 function ProbePrerequisite({ text }: { text: string | null }) {
-  return text === null ? null : <p className="view-error">{text}</p>;
+  return text === null ? null : (
+    <p className="note" data-tone="danger">
+      {text}
+    </p>
+  );
 }
 
 function ProbeSignal({ status }: { status: StatusData | null }) {
-  const active = status?.io.probe ?? false;
+  const isActive = status?.io?.probe;
   return (
-    <p
-      aria-label={`${de.probe.liveSignal}: ${active ? de.diagnostics.active : de.diagnostics.inactive}`}
-    >
-      {de.probe.liveSignal}:{' '}
-      <strong>{active ? de.diagnostics.active : de.diagnostics.inactive}</strong>
-    </p>
+    <dl className="signals">
+      <Signal
+        label={de.probe.liveSignal}
+        state={isActive === undefined ? 'unknown' : isActive ? 'notable' : 'normal'}
+      >
+        {isActive === undefined
+          ? de.common.unknown
+          : isActive
+            ? de.diagnostics.triggered
+            : de.diagnostics.free}
+      </Signal>
+    </dl>
   );
 }
 
@@ -188,9 +200,9 @@ function ProbeParametersView({ parameters }: { parameters: ProbeParameters | nul
     [de.probe.retractDistance, parameters.retract_distance_mm],
   ];
   return (
-    <section aria-label={de.probe.profileValues} className="probe-dialog__parameters">
+    <section aria-label={de.probe.profileValues}>
       <h3>{de.probe.profileValues}</h3>
-      <dl>
+      <dl className="facts">
         {values.map(([label, value]) => (
           <div key={label}>
             <dt>{label}</dt>
@@ -234,52 +246,39 @@ function ProbeSelection({
   if (kind === 'bore') return null;
   if (kind === 'tool_length') {
     return (
-      <label className="probe-dialog__field">
-        <span>{de.probe.tool}</span>
-        <select
-          aria-label={de.probe.tool}
-          onChange={(event) => onTool(Number(event.currentTarget.value))}
-          value={tool}
-        >
-          {tools.map((entry) => (
-            <option key={entry.tool} value={entry.tool}>
-              T{entry.tool}
-            </option>
-          ))}
-        </select>
-      </label>
+      <Choice
+        className="choice--many"
+        label={de.probe.tool}
+        onChoose={onTool}
+        options={tools.map((entry) => [entry.tool, `T${entry.tool}`])}
+        showsLabel
+        value={tool}
+      />
     );
   }
   if (kind === 'corner') {
     return (
-      <div className="probe-dialog__selection">
-        <DirectionSelect label={de.probe.xDirection} onChange={onXDirection} value={xDirection} />
-        <DirectionSelect label={de.probe.yDirection} onChange={onYDirection} value={yDirection} />
+      <div className="fields">
+        <DirectionChoice label={de.probe.xDirection} onChange={onXDirection} value={xDirection} />
+        <DirectionChoice label={de.probe.yDirection} onChange={onYDirection} value={yDirection} />
       </div>
     );
   }
   return (
-    <div className="probe-dialog__selection">
-      <label className="probe-dialog__field">
-        <span>{de.probe.axis}</span>
-        <select
-          aria-label={de.probe.axis}
-          onChange={(event) => onAxis(event.currentTarget.value as Axis)}
-          value={axis}
-        >
-          {axes.map((item) => (
-            <option key={item} value={item}>
-              {item.toUpperCase()}
-            </option>
-          ))}
-        </select>
-      </label>
-      <DirectionSelect label={de.probe.direction} onChange={onDirection} value={direction} />
+    <div className="fields">
+      <Choice
+        label={de.probe.axis}
+        onChoose={onAxis}
+        options={axes.map((name) => [name, de.axis[name]])}
+        showsLabel
+        value={axis}
+      />
+      <DirectionChoice label={de.probe.direction} onChange={onDirection} value={direction} />
     </div>
   );
 }
 
-function DirectionSelect({
+function DirectionChoice({
   label,
   onChange,
   value,
@@ -289,27 +288,26 @@ function DirectionSelect({
   value: 'minus' | 'plus';
 }) {
   return (
-    <label className="probe-dialog__field">
-      <span>{label}</span>
-      <select
-        aria-label={label}
-        onChange={(event) => onChange(event.currentTarget.value as 'minus' | 'plus')}
-        value={value}
-      >
-        <option value="minus">{de.probe.minus}</option>
-        <option value="plus">{de.probe.plus}</option>
-      </select>
-    </label>
+    <Choice
+      label={label}
+      onChoose={onChange}
+      options={[
+        ['minus', de.probe.minus],
+        ['plus', de.probe.plus],
+      ]}
+      showsLabel
+      value={value}
+    />
   );
 }
 
 function ProbeResultView({ kind, result }: { kind: ProbeDialogKind; result: ProbeResult }) {
   return (
-    <section aria-label={de.probe.result} className="probe-dialog__result">
+    <section aria-label={de.probe.result}>
       <h3>{de.probe.result}</h3>
       <p>{resultMessage(result.outcome)}</p>
       {result.outcome === 'measured' ? (
-        <dl>
+        <dl className="facts">
           {Object.entries(result.result).map(([axis, value]) => (
             <div key={axis}>
               <dt>{axis === 'length_mm' ? de.tools.length : axis.toUpperCase()}</dt>
@@ -328,29 +326,28 @@ function probePrerequisite(
   kind: ProbeDialogKind,
   tool: number,
 ): string | null {
-  if (status === null) return de.probe.waiting;
+  if (status?.io === undefined || status.homed === undefined) return de.probe.waiting;
   if (!status.io.probe_configured) return de.probe.noInput;
   if (kind === 'tool_length' && !status.io.toolsetter_configured) return de.probe.noToolsetter;
   if (kind === 'tool_length' && tool < 1) return de.probe.unknownResult;
   if (status.machine_state !== 'on') return de.probe.notEnabled;
   if (!status.homed.x || !status.homed.y || !status.homed.z) return de.probe.notHomed;
-  if (status.mode !== 'manual' && status.mode !== 'mdi') return de.probe.wrongMode;
-  if (status.busy) return de.probe.busy;
+  if (status.activity !== 'idle') return de.probe.busy;
   return null;
 }
 
 function findNewProbeResult(
-  events: readonly ApiEvent[],
+  messages: readonly Message[],
   knownEventIds: ReadonlySet<string>,
   kind: ProbeDialogKind,
 ): ProbeResult | null {
-  const event = events.find(
-    (candidate) =>
-      candidate.name === 'probe_result' &&
-      !knownEventIds.has(candidate.event_id) &&
-      candidate.data?.kind === kind,
+  const found = messages.find(
+    ({ event }) =>
+      event.name === 'probe_result' &&
+      !knownEventIds.has(event.event_id) &&
+      event.data?.kind === kind,
   );
-  return event === undefined ? null : toProbeResult(event.data);
+  return found === undefined ? null : toProbeResult(found.event.data);
 }
 
 function toProbeResult(data: Record<string, unknown> | undefined): ProbeResult | null {

@@ -1,0 +1,46 @@
+# XorianCNC
+
+> Bedienoberfläche und Service für CNC-Fräsen auf Basis von LinuxCNC 2.9.4 (Python, TypeScript, JSON-Vertrag). Freie Software, Doku auf Deutsch. Geprüft ist alles nur im Simulator, nichts an einer Maschine.
+
+Wichtig für Agenten: Keine echte Maschine ansteuern. „Stopp“ ist kein Not-Aus. Bei Widerspruch gilt AGENTS.md, dann docs/adr, dann docs/api, dann der Rest. Die Seiten unter docs/tasks und docs/projektbericht.md sind überholt.
+
+## Einstieg
+
+- [Für KI-Agenten](docs/wiki/fuer-ki-agenten.md): Kurzfassung, Rang der Quellen, wo welche Antwort steht, häufige Irrtümer
+- [Arbeitsregeln](AGENTS.md): verbindlich für jede Änderung am Repository
+- [Startseite des Wikis](docs/wiki/README.md): alle Seiten nach Aufgabe geordnet
+
+## Benutzen
+
+- [Inbetriebnahme](docs/wiki/inbetriebnahme.md): vom leeren Rechner zum ersten Programm im Simulator, Weg zur echten Maschine
+- [Bedienung](docs/wiki/bedienung.md): Bildschirm, Anhalten, Referenzfahrt, Joggen, Programm, Werkzeugwechsel
+- [Programme](docs/wiki/programme.md): erlaubter und gesperrter G-Code, Einstellungen für CAM, Startdialog
+- [Nullpunkte und Werkzeuge](docs/wiki/nullpunkte-und-werkzeuge.md): Koordinaten, Werkzeuglängen, Z einrichten
+- [Störungen](docs/wiki/stoerungen.md): Anzeige, Ursache, Abhilfe
+- [Sicherheit](docs/wiki/sicherheit.md): Schutzfunktionen, Ausfälle, Zugang, bekannte Grenzen
+- [Maschinenprofil](docs/wiki/maschinenprofil.md): eine Maschine beschreiben
+- [Häufige Fragen](docs/wiki/haeufige-fragen.md): kurze Antworten
+
+## Nachschlagen (aus Vertrag und Quelltext erzeugt)
+
+- [Kommandos](docs/wiki/referenz/kommandos.md): Parameter, Beispiel, wann erlaubt
+- [Statusfelder](docs/wiki/referenz/status.md): Werte und Bedeutung
+- [Ablehnungen und Meldungen](docs/wiki/referenz/ablehnungen-und-meldungen.md): Gründe, Befunde der Startprüfung, Ereignisse
+- [Felder im Maschinenprofil](docs/wiki/referenz/maschinenprofil.md): Grenzen, Pflicht, Bedeutung
+- [Entscheidungen](docs/wiki/referenz/entscheidungen.md): Architekturentscheidungen mit Stand
+
+## Entwickeln
+
+- [Aufbau](docs/wiki/aufbau.md): Prozesse, Weg eines Kommandos, Daten, Quelltext
+- [Schnittstelle](docs/wiki/schnittstelle.md): Anmeldung, Status, Kommandos, HTTP, mit Beispiel
+- [Entwicklung](docs/wiki/entwicklung.md): einrichten, prüfen, Rezepte
+- [Vertrag](docs/api/README.md): verbindliche Beschreibung der Schnittstelle, JSON-Schemata daneben
+- [Zustandsmaschine](docs/service/zustandsmaschine.md): was wann erlaubt ist
+- [Steuerung und Meldungen](docs/service/steuerung.md): Ausfälle, Anhalten, Eigenheiten von LinuxCNC
+- [Glossar](docs/glossar.md): Begriffe deutsch und englisch
+
+## Optional
+
+- [Stand und Geschichte](docs/wiki/geschichte.md): Pakete, Zeitleiste
+- [Lösungskonzept](docs/loesungskonzept/loesungskonzept.md): Plan, Entscheidungen des Betreibers, Stand jedes Befunds
+- [Prüfbericht vom 23.12.2026](audit/2026-12-23/pruefbericht.md): Ausgangslage mit 65 Mängeln

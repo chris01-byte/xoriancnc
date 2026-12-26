@@ -1,0 +1,10 @@
+[  4.97] Laden: accepted
+[  5.35] Start: accepted
+[  8.86] Statusnachrichten in 2 s: 0 (Soll 20); Verbindung offen: True; Anzeige X=0.00->0.00, tatsächlich 14.79->34.85
+[  8.86] Health: 503
+[  9.87] neue Verbindung: Statusnachrichten 0 geschlossen: (<CloseCode.ABNORMAL_CLOSURE: 1006>, '')
+[  9.92] Stopp über alte Verbindung: accepted
+[ 10.93] steht: True
+[ 10.93] Weiteres Kommando ohne Anzeige (Schritt X+1): rejected wrong_mode
+[ 11.93] dritte Verbindung: Statusnachrichten 0 geschlossen: (<CloseCode.ABNORMAL_CLOSURE: 1006>, '')
+[ 12.45] Beenden dauerte 0.5170133309998164

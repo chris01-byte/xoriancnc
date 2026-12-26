@@ -1,0 +1,5 @@
+[  4.95] PUT 201 807 KiB RSS 50 MiB
+[  8.88] Antwortzeit während Vorschau: Mittel 43 ms, Maximum 63 ms; RSS 110 MiB; Status-Nachrichten/s 8.2
+[ 16.94] Totmann ohne Erneuerung: accepted, Achse stand nach 1.22 s (Soll 1,0), Weg 10.3 mm
+[ 22.94] RSS 104 MiB; Vorschau fertig: 200 12.7 s 5.3 MB
+[ 23.46] Beenden: 0.5182307069999297

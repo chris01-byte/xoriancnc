@@ -1,0 +1,320 @@
+/* Dialoge. Sie liegen unter der Kopfzeile, Zustand und „Stopp“ bleiben zu sehen, daneben auch die
+   Istwerte. */
+.dialog-layer {
+  display: grid;
+  /* So hoch wie der Platz, nicht wie der Inhalt. Sonst lägen die Knöpfe unter dem Rand. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  min-height: 0;
+  padding: 16px 16px 16px calc(var(--side-width) + 16px);
+  background: var(--color-shade);
+}
+
+.dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(680px, 100%);
+  max-height: 100%;
+  border: 3px solid var(--color-title);
+  background: var(--color-pane);
+}
+
+.dialog__title {
+  overflow: hidden;
+  padding: 7px 16px;
+  background: var(--color-title);
+  color: var(--color-title-text);
+  font-size: var(--text-key);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog[data-tone='action'] {
+  border-color: var(--color-action);
+}
+
+.dialog[data-tone='action'] .dialog__title {
+  background: var(--color-action);
+  color: var(--color-state-text);
+}
+
+.dialog__body {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  padding: 16px 18px 0;
+  overflow: auto;
+  /* So hoch sind die Knöpfe unten. Sonst liegt darunter, was die Tabulatortaste erreicht. */
+  scroll-padding-bottom: 90px;
+  overscroll-behavior: contain;
+  container-type: scroll-state;
+  outline: none;
+}
+
+/* Die Knöpfe bleiben zu sehen, auch wenn der Text darüber rollt. */
+.dialog__actions {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 8px;
+  padding: 4px 0 18px;
+  background: var(--color-pane);
+}
+
+.dialog__actions .touch-button {
+  min-height: 64px;
+}
+
+/* SAFETY: A yellow bar with an arrow, as long as there is more to read below. Otherwise somebody
+   starts a program without having seen half of the check. */
+.dialog__actions::before,
+.dialog__actions::after {
+  position: absolute;
+  bottom: 100%;
+  opacity: 0;
+  pointer-events: none;
+  content: '';
+}
+
+.dialog__actions::before {
+  inset-inline: 0;
+  height: 22px;
+  background: var(--color-caution);
+}
+
+.dialog__actions::after {
+  left: calc(50% - 12px);
+  width: 24px;
+  height: 12px;
+  margin-bottom: 5px;
+  background: var(--color-caution-text);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+@container scroll-state(scrollable: bottom) {
+  .dialog__actions::before,
+  .dialog__actions::after {
+    opacity: 1;
+  }
+}
+
+.dialog form {
+  display: grid;
+  gap: 14px;
+}
+
+.homing-steps {
+  display: grid;
+  gap: 4px;
+  counter-reset: step;
+  font-size: var(--text-key);
+}
+
+.homing-steps li {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  align-items: center;
+  min-height: 40px;
+  background: var(--color-field);
+  counter-increment: step;
+}
+
+.homing-steps li::before {
+  font-weight: 700;
+  text-align: center;
+  content: counter(step) '.';
+}
+
+/* Startprüfung */
+.start-dialog {
+  width: min(820px, 100%);
+}
+
+.start-dialog .note label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: var(--touch);
+}
+
+.ranges {
+  width: 100%;
+  background: var(--color-field);
+}
+
+.ranges caption {
+  padding-bottom: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-weight: 600;
+  text-align: left;
+}
+
+.ranges :is(th, td) {
+  padding: 5px 12px;
+  border-top: 1px solid var(--color-line);
+}
+
+.facts {
+  display: grid;
+  gap: 1px;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--color-field);
+}
+
+.facts dt {
+  color: var(--color-text-muted);
+}
+
+/* Werkzeugwechsel. Der Knopf liegt immer an derselben Stelle, wie lang der Text auch ist: Der
+   nächste Wechsel kann sofort folgen. */
+.dialog.tool-change {
+  height: min(540px, 100%);
+}
+
+.tool-change .dialog__body {
+  grid-template-rows: auto auto minmax(0, 1fr);
+  align-content: stretch;
+}
+
+.tool-change .dialog__body:has(> .note:first-child) {
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+
+.tool-change__task {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+  font-size: var(--text-large);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.tool-change__task strong {
+  font-size: 84px;
+  font-weight: 700;
+  line-height: 0.9;
+}
+
+.tool-change__task small {
+  display: block;
+  margin-top: 6px;
+  color: var(--color-text-muted);
+  font-size: var(--text-key);
+}
+
+.tool-change .note {
+  font-size: var(--text-key);
+  font-weight: 600;
+}
+
+.tool-change__confirm {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  grid-template-rows: auto 96px auto;
+  gap: 8px;
+  align-self: end;
+  padding-bottom: 14px;
+  background: var(--color-pane);
+}
+
+.tool-change__confirmed {
+  display: grid;
+  place-content: center;
+  background: var(--color-danger);
+  color: var(--color-state-text);
+  font-size: var(--text-large);
+  font-weight: 700;
+}
+
+/* Meldungsliste */
+.message-list {
+  width: min(980px, 100%);
+}
+
+.message-list__items {
+  display: grid;
+  gap: 1px;
+}
+
+.message-list__items li {
+  display: grid;
+  grid-template-columns: 150px 170px minmax(0, 1fr);
+  gap: 2px 12px;
+  padding: 8px 12px;
+  border-left: 6px solid var(--color-line);
+  background: var(--color-field);
+}
+
+.message-list__items time {
+  color: var(--color-text-muted);
+}
+
+.message-list__items strong {
+  font-weight: 600;
+}
+
+.message-list__items small {
+  display: block;
+  color: var(--color-text-muted);
+}
+
+.message-list__items em {
+  grid-column: 1 / -1;
+  color: var(--color-text-muted);
+  font-style: normal;
+}
+
+:is(.message-list__items, .log__entries) li[data-severity='warning'] {
+  border-color: var(--color-caution);
+}
+
+:is(.message-list__items, .log__entries) li[data-severity='error'] {
+  border-color: var(--color-danger);
+}
+
+/* Anmeldung */
+.login {
+  display: grid;
+  gap: 14px;
+  /* Ist sie höher als der Platz, rollt sie, und nichts davon liegt über dem Rand. */
+  align-content: safe center;
+  justify-content: center;
+  grid-template-columns: min(480px, 100%);
+  padding: 16px;
+}
+
+/* Hier rollt die ganze Anmeldung. Rollte er für sich, schöbe das Raster ihn zusammen. */
+.login > .stop-notice {
+  grid-area: auto;
+  min-height: auto;
+  max-height: none;
+  margin: 0;
+  overflow: visible;
+}
+
+@media (max-height: 700px) {
+  .login {
+    grid-template-columns: min(760px, 100%);
+    gap: 10px;
+  }
+}
+
+.login__secret {
+  -webkit-text-security: disc;
+}
+
+.login h1 {
+  font-size: var(--text-large);
+  font-weight: 700;
+}

@@ -1,0 +1,29 @@
+(XorianCNC Beispiel: drei Werkzeuge nacheinander, zur Abnahme am Simulator)
+(Braucht T1, T2 und T3 in der Werkzeugtabelle, jedes mit seiner Laenge)
+G21 G90 G17
+T1 M6
+G43 H1
+M3 S12000
+G0 X20 Y20
+G0 Z-60
+G1 X100 F1200
+G1 Y60
+G0 Z-50
+T2 M6
+G43 H2
+M3 S18000
+G0 X60 Y40
+G0 Z-60
+G2 X60 Y40 I10 J0 F900
+G0 Z-50
+T3 M6
+G43 H3
+M3 S8000
+G0 X20 Y60
+G0 Z-60
+G1 X100 Y20 F1200
+G0 Z-50
+M5
+T0 M6
+G49
+M2

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "log.schema.json",
+  "title": "XorianCNC log HTTP resource (v1)",
+  "description": "Protokoll des Service. Jede Zeile der Monatsdatei ist genau ein entry.",
+  "$defs": {
+    "month": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+      "description": "Kalendermonat in UTC, etwa 2026-12."
+    },
+    "entry": {
+      "type": "object",
+      "properties": {
+        "time": { "type": "string", "format": "date-time", "description": "ISO 8601, UTC." },
+        "kind": {
+          "enum": ["command", "state", "message", "control", "profile", "program", "access", "fault"],
+          "description": "command = Kommando mit Ergebnis; state = Zustandswechsel der Maschine; message = Meldung von LinuxCNC oder Maschinenprozess; control = Start, Ausfall und Ende der Steuerung; profile und program = Änderungen über HTTP; access = Anmeldungen, abgewiesene Fremde und der Zugang im Netz; fault = unerwarteter Fehler im Service."
+        },
+        "severity": { "enum": ["info", "warning", "error"] },
+        "text": { "type": "string", "minLength": 1, "description": "Ein deutscher Satz." },
+        "data": { "type": "object", "description": "Einzelheiten, bei Kommandos Absender, Parameter, Ergebnis und Dauer." }
+      },
+      "required": ["time", "kind", "severity", "text", "data"],
+      "additionalProperties": false
+    },
+    "log": {
+      "type": "object",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "months": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/month" },
+          "description": "Vorhandene Monate, neuester zuerst."
+        },
+        "month": { "$ref": "#/$defs/month" },
+        "entries": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/entry" },
+          "description": "Neueste zuerst, höchstens so viele wie verlangt."
+        }
+      },
+      "required": ["v", "months", "month", "entries"],
+      "additionalProperties": false
+    }
+  }
+}

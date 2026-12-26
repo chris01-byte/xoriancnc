@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "preview.schema.json",
   "title": "XorianCNC preview geometry (v1, draft)",
-  "description": "Antwortformat von GET /api/v1/programs/{name}/preview (ADR-0006). Die Geometrie wird serverseitig vom LinuxCNC-Interpreter im Vorschau-Modus erzeugt; Boegen werden serverseitig mit der Sehnentoleranz max_deviation_mm zu Polylinien tesselliert. ui/src/viz rendert ausschliesslich - keine G-Code-Interpretation im Frontend. Koordinaten sind Werkstueckkoordinaten des zum Vorschauzeitpunkt aktiven WCS inklusive konfigurierter Werkzeuglaengenkorrektur, Einheit mm.",
+  "description": "Antwortformat von GET und POST /api/v1/programs/{name}/preview und GET /api/v1/loaded-program/preview (ADR-0006, ADR-0026). Die Geometrie wird serverseitig vom LinuxCNC-Interpreter im Vorschau-Modus erzeugt; Boegen werden serverseitig mit der Sehnentoleranz max_deviation_mm zu Polylinien tesselliert. ui/src/viz rendert ausschliesslich - keine G-Code-Interpretation im Frontend. Koordinaten sind Maschinenkoordinaten der Werkzeugspitze in mm: Der zum Vorschauzeitpunkt gueltige Nullpunkt (WCS und G92) ist eingerechnet. Bei aktiver Laengenkorrektur (G43) steht die Z-Achse selbst um die Werkzeuglaenge hoeher. Der erste Pfad beginnt dort, wo die Achsen zum Vorschauzeitpunkt standen.",
   "type": "object",
   "properties": {
     "v": { "const": 1 },
@@ -23,7 +23,7 @@
     },
     "bounds": {
       "type": "object",
-      "description": "Achsparalleles Begrenzungsvolumen der gesamten Bahn (fuer Kamera-Fit und Verfahrweg-Pruefung).",
+      "description": "Achsparalleles Begrenzungsvolumen der gesamten Bahn, fuer die Kamera. Ob die Achsen im Verfahrweg bleiben, sagt allein die Startpruefung.",
       "properties": {
         "min": { "$ref": "#/$defs/vec3" },
         "max": { "$ref": "#/$defs/vec3" }
@@ -39,7 +39,7 @@
         "estimated_seconds": {
           "type": ["number", "null"],
           "minimum": 0,
-          "description": "Grobe Laufzeitschaetzung des Interpreters; null, wenn nicht ermittelbar. Die verbindliche Restzeit liefert der Status-Stream zur Laufzeit."
+          "description": "Geschaetzte Laufzeit bei Overrides von 100 Prozent, ohne Werkzeugwechsel und Spindelanlauf. Die Restzeit im Lauf liefert der Status-Stream."
         },
         "path_count": { "type": "integer", "minimum": 0 }
       },
@@ -48,7 +48,7 @@
     },
     "tools": {
       "type": "array",
-      "description": "Im Programm verwendete Werkzeuge in Reihenfolge des ersten Auftretens.",
+      "description": "Werkzeuge, mit denen das Programm faehrt, in Reihenfolge des ersten Auftretens, auch das schon eingesetzte.",
       "items": {
         "type": "object",
         "properties": {
@@ -61,7 +61,7 @@
     },
     "paths": {
       "type": "array",
-      "description": "Renderfertige Polylinien in Programmreihenfolge. Aufeinanderfolgende Bewegungen gleicher Art und Quellzeile werden zu einem Pfad zusammengefasst. Fortschrittsdarstellung: Die UI vergleicht line mit program.line aus dem Status-Stream (gefahren: line < aktuell; aktiv: line == aktuell).",
+      "description": "Renderfertige Polylinien in Programmreihenfolge. Aufeinanderfolgende Bewegungen gleicher Art und Quellzeile werden zu einem Pfad zusammengefasst. Fortschrittsdarstellung: program.path_index aus dem Status-Stream nennt den aktiven Pfad, alle davor sind gefahren. Die Zeile allein genuegt nicht, eine Schleife faehrt sie mehrmals.",
       "items": { "$ref": "#/$defs/path" }
     }
   },
@@ -85,7 +85,7 @@
         "line": {
           "type": "integer",
           "minimum": 1,
-          "description": "Quellzeile im G-Code-Programm (1-basiert), Schluessel fuer Fortschritt und Zeilen-Hervorhebung."
+          "description": "Quellzeile im G-Code-Programm (1-basiert)."
         },
         "tool": {
           "type": "integer",

@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type ControllerDetection,
-  type ProfileActivation,
   type ProfileApi,
   type ProfileDescriptor,
   type ProfileValidation,
 } from '../api/profile-api';
-import { axes, type Axis, type StatusData } from '../api/protocol';
+import { axes, type Axis, type ProfileActivationStatus, type StatusData } from '../api/protocol';
+import { Choice } from '../components/choice';
 import { ConfirmDialog } from '../components/confirm-dialog';
+import { Pane } from '../components/pane';
+import { Signal } from '../components/signal';
+import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
@@ -17,18 +20,26 @@ interface ConfigurationViewProps {
   api: ProfileApi;
   sendCommand: CommandSender;
   status: StatusData | null;
+  /** Stand der letzten Aktivierung. Er gilt auch, während die Steuerung neu startet. */
+  activation?: ProfileActivationStatus | null;
 }
 
 type ConfigurationMode = 'wizard' | 'expert';
 type ControllerType = 'sim' | 'mesa';
 
 const wizardSteps = de.configuration.steps;
+const switches = ['min', 'max', 'home'] as const;
 
 /**
  * Profil-Editor mit absichtlich schmalem Assistenten: Er speichert nur TOML
  * als Entwurf und lässt die verbindliche Profilprüfung beim Service.
  */
-export function ConfigurationView({ api, sendCommand, status }: ConfigurationViewProps) {
+export function ConfigurationView({
+  api,
+  sendCommand,
+  status,
+  activation = null,
+}: ConfigurationViewProps) {
   const [mode, setMode] = useState<ConfigurationMode>('wizard');
   const [profiles, setProfiles] = useState<ProfileDescriptor[]>([]);
   const [profileName, setProfileName] = useState('draft-maschine');
@@ -105,6 +116,39 @@ export function ConfigurationView({ api, sendCommand, status }: ConfigurationVie
     const timer = window.setTimeout(() => void loadProfiles(), 0);
     return () => window.clearTimeout(timer);
   }, [loadProfiles]);
+
+  const refreshList = useCallback(async () => {
+    try {
+      const descriptors = await api.list();
+      setProfiles(descriptors);
+      const active = descriptors.find((profile) => profile.active);
+      if (active !== undefined) {
+        setActiveToml(await api.read(active.name));
+      }
+    } catch (cause) {
+      setError(messageFrom(cause));
+    }
+  }, [api]);
+
+  // Beim Öffnen der Ansicht ist die Liste schon frisch. Ohne Verbindung fehlt die Aktivierung nur.
+  const seenActivation = useRef(activation);
+  useEffect(() => {
+    const seen = seenActivation.current;
+    if (
+      activation === null ||
+      (activation.name === seen?.name && activation.state === seen.state)
+    ) {
+      return undefined;
+    }
+    seenActivation.current = activation;
+    if (activation.state !== 'ready') {
+      return undefined;
+    }
+    // Erst jetzt nennt der Service das neue Profil aktiv. Der Text im Editor bleibt, vielleicht
+    // hat ein anderes Gerät das Profil aktiviert.
+    const timer = window.setTimeout(() => void refreshList(), 0);
+    return () => window.clearTimeout(timer);
+  }, [activation, refreshList]);
 
   const saveDraft = useCallback(async () => {
     const name = toProfileName(profileName);
@@ -224,13 +268,13 @@ export function ConfigurationView({ api, sendCommand, status }: ConfigurationVie
     if (result === null || !result.valid) {
       return;
     }
-    setNotice(de.configuration.activating);
-    const name = toProfileName(profileName);
+    setNotice(null);
     try {
-      const activation = await api.activate(name);
-      setActivationNotice(activation, setNotice);
-      if (activation.status === 'accepted') {
-        await loadProfiles(name);
+      const answer = await api.activate(toProfileName(profileName));
+      if (answer.status === 'rejected') {
+        setNotice(
+          interpolate(de.configuration.activationRejected, { message: answer.message ?? '' }),
+        );
       }
     } catch (cause) {
       setError(messageFrom(cause));
@@ -256,32 +300,40 @@ export function ConfigurationView({ api, sendCommand, status }: ConfigurationVie
 
   return (
     <section aria-label={de.configuration.title} className="configuration-view">
-      <div className="section-heading">
-        <h1>{de.configuration.title}</h1>
-        <div className="segmented-control">
-          <TouchButton aria-pressed={mode === 'wizard'} onClick={() => setMode('wizard')}>
-            {de.configuration.wizard}
-          </TouchButton>
-          <TouchButton aria-pressed={mode === 'expert'} onClick={() => setMode('expert')}>
-            {de.configuration.expert}
-          </TouchButton>
-        </div>
-      </div>
+      <Softkeys>
+        <Softkey aria-pressed={mode === 'wizard'} onPress={() => setMode('wizard')} slot={2}>
+          {de.configuration.wizard}
+        </Softkey>
+        <Softkey aria-pressed={mode === 'expert'} onPress={() => setMode('expert')} slot={3}>
+          {de.configuration.expert}
+        </Softkey>
+      </Softkeys>
 
-      {loading ? <p className="view-status">{de.configuration.loading}</p> : null}
+      {loading ? <p className="hint">{de.configuration.loading}</p> : null}
       {error !== null ? (
-        <p className="configuration-message configuration-message--error">
+        <p className="note" data-tone="danger" role="alert">
           {interpolate(de.configuration.error, { message: error })}
         </p>
       ) : null}
-      {notice !== null ? <p className="configuration-message">{notice}</p> : null}
+      {notice !== null ? <p className="note">{notice}</p> : null}
+      {activation !== null ? (
+        <p
+          className="note"
+          data-tone={activation.state === 'failed' ? 'danger' : 'action'}
+          role={activation.state === 'failed' ? 'alert' : 'status'}
+        >
+          {interpolate(de.configuration.activation[activation.state], {
+            name: activation.name,
+            message: activation.message ?? '',
+          }).trim()}
+        </p>
+      ) : null}
 
-      <section aria-labelledby="configuration-profiles-title" className="configuration-card">
-        <h2 id="configuration-profiles-title">{de.configuration.profiles}</h2>
-        {profiles.length === 0 ? <p>{de.configuration.noProfiles}</p> : null}
-        <div className="configuration-profiles">
+      <Pane title={de.configuration.profiles}>
+        {profiles.length === 0 ? <p className="hint">{de.configuration.noProfiles}</p> : null}
+        <div className="profiles">
           {profiles.map((profile) => (
-            <div className="configuration-profile" key={profile.name}>
+            <div key={profile.name}>
               <strong>{profile.name}</strong>
               {profile.active ? <span>{de.configuration.active}</span> : null}
               {profile.draft ? <span>{de.configuration.draft}</span> : null}
@@ -298,7 +350,7 @@ export function ConfigurationView({ api, sendCommand, status }: ConfigurationVie
             </div>
           ))}
         </div>
-      </section>
+      </Pane>
 
       {mode === 'wizard' ? (
         <Wizard
@@ -396,15 +448,12 @@ interface WizardProps {
 function Wizard(props: WizardProps) {
   const currentStep = wizardSteps[props.step] ?? wizardSteps[0];
   return (
-    <section
-      aria-labelledby="configuration-wizard-title"
-      className="configuration-card configuration-wizard"
+    <Pane
+      aside={<span>{`${props.step + 1}/${wizardSteps.length}`}</span>}
+      className="wizard"
+      title={de.configuration.wizard}
     >
-      <div className="section-heading">
-        <h2 id="configuration-wizard-title">{de.configuration.wizard}</h2>
-        <span>{`${props.step + 1}/${wizardSteps.length}`}</span>
-      </div>
-      <ol aria-label={de.configuration.wizard} className="configuration-steps">
+      <ol aria-label={de.configuration.wizard} className="wizard__steps">
         {wizardSteps.map((label, index) => (
           <li aria-current={index === props.step ? 'step' : undefined} key={label}>
             {label}
@@ -418,7 +467,7 @@ function Wizard(props: WizardProps) {
       {props.step === 3 ? <LimitsStep {...props} /> : null}
       {props.step === 4 ? <SpindleStep {...props} /> : null}
       {props.step === 5 ? <SummaryStep {...props} /> : null}
-      <div className="configuration-actions">
+      <div className="actions">
         <TouchButton disabled={props.step === 0} onClick={props.onPrevious}>
           {de.configuration.previous}
         </TouchButton>
@@ -433,21 +482,21 @@ function Wizard(props: WizardProps) {
           </TouchButton>
         )}
       </div>
-    </section>
+    </Pane>
   );
 }
 
 function GroundData({ machineName, onMachineName, profileName, setProfileName }: WizardProps) {
   return (
-    <div className="configuration-fields">
-      <label>
+    <div className="fields">
+      <label className="field">
         <span>{de.configuration.profileName}</span>
         <input
           onChange={(event) => setProfileName(event.currentTarget.value)}
           value={profileName}
         />
       </label>
-      <label>
+      <label className="field">
         <span>{de.configuration.machineName}</span>
         <input onChange={(event) => onMachineName(event.currentTarget.value)} value={machineName} />
       </label>
@@ -457,30 +506,31 @@ function GroundData({ machineName, onMachineName, profileName, setProfileName }:
 
 function ControllerStep(props: WizardProps) {
   return (
-    <div className="configuration-fields">
-      <label>
-        <span>{de.configuration.controller}</span>
-        <select
-          onChange={(event) => props.onController(event.currentTarget.value as ControllerType)}
-          value={props.controller}
-        >
-          <option value="sim">{de.configuration.controllerSim}</option>
-          <option value="mesa">{de.configuration.controllerMesa}</option>
-        </select>
-      </label>
+    <div className="fields">
+      <Choice
+        className="field--wide"
+        label={de.configuration.controller}
+        onChoose={props.onController}
+        options={[
+          ['sim', de.configuration.controllerSim],
+          ['mesa', de.configuration.controllerMesa],
+        ]}
+        showsLabel
+        value={props.controller}
+      />
       {props.controller === 'mesa' ? (
         <>
-          <label>
-            <span>{de.configuration.mesaBoard}</span>
-            <select
-              onChange={(event) => props.onMesaBoard(event.currentTarget.value as '7i95' | '7i76e')}
-              value={props.mesaBoard}
-            >
-              <option value="7i95">7i95</option>
-              <option value="7i76e">7i76e</option>
-            </select>
-          </label>
-          <label>
+          <Choice
+            label={de.configuration.mesaBoard}
+            onChoose={props.onMesaBoard}
+            options={[
+              ['7i95', '7i95'],
+              ['7i76e', '7i76E'],
+            ]}
+            showsLabel
+            value={props.mesaBoard}
+          />
+          <label className="field">
             <span>{de.configuration.mesaIp}</span>
             <input
               onChange={(event) => props.onMesaIp(event.currentTarget.value)}
@@ -491,7 +541,7 @@ function ControllerStep(props: WizardProps) {
       ) : null}
       <TouchButton onClick={props.onDetect}>{de.configuration.detect}</TouchButton>
       {props.detection !== null ? (
-        <p className="configuration-detection">
+        <p className="note">
           {props.detection.controller.message}
           {props.detection.controller.target_check
             ? ` — ${de.configuration.detectionTargetCheck}`
@@ -504,8 +554,8 @@ function ControllerStep(props: WizardProps) {
 
 function AxesStep(props: WizardProps) {
   return (
-    <div className="configuration-test-step">
-      <label className="configuration-check">
+    <div className="wizard__step">
+      <label className="check">
         <input
           checked={props.axesChecked}
           onChange={(event) => props.onAxesChecked(event.currentTarget.checked)}
@@ -515,7 +565,7 @@ function AxesStep(props: WizardProps) {
       </label>
       {props.directionAllowed ? (
         <>
-          <label className="configuration-check">
+          <label className="check">
             <input
               checked={props.estopReady}
               onChange={(event) => props.onEstopReady(event.currentTarget.checked)}
@@ -537,15 +587,15 @@ function AxesStep(props: WizardProps) {
 
 function LimitsStep(props: WizardProps) {
   return (
-    <div className="configuration-test-step">
+    <div className="wizard__step">
       <p>{de.configuration.liveLimits}</p>
-      <div className="configuration-limits">
+      <dl className="signals">
         {axes.map((axis) => (
           <LimitState axis={axis} key={axis} status={props.status} />
         ))}
-      </div>
+      </dl>
       {props.directionAllowed ? (
-        <label className="configuration-check">
+        <label className="check">
           <input
             checked={props.limitsChecked}
             onChange={(event) => props.onLimitsChecked(event.currentTarget.checked)}
@@ -562,9 +612,9 @@ function LimitsStep(props: WizardProps) {
 
 function SpindleStep(props: WizardProps) {
   return (
-    <div className="configuration-test-step">
+    <div className="wizard__step">
       {props.directionAllowed ? (
-        <label className="configuration-check">
+        <label className="check">
           <input
             checked={props.spindleChecked}
             onChange={(event) => props.onSpindleChecked(event.currentTarget.checked)}
@@ -581,7 +631,7 @@ function SpindleStep(props: WizardProps) {
 
 function SummaryStep(props: WizardProps) {
   return (
-    <div className="configuration-summary">
+    <div className="wizard__step">
       <ValidationResult validation={props.validation} />
       <TouchButton
         disabled={props.validation?.valid !== true}
@@ -608,13 +658,9 @@ interface ExpertEditorProps {
 
 function ExpertEditor(props: ExpertEditorProps) {
   return (
-    <section
-      aria-labelledby="configuration-expert-title"
-      className="configuration-card configuration-expert"
-    >
-      <h2 id="configuration-expert-title">{de.configuration.expert}</h2>
-      <p>{de.configuration.expertHint}</p>
-      <label className="configuration-fields">
+    <Pane className="expert" title={de.configuration.expert}>
+      <p className="hint">{de.configuration.expertHint}</p>
+      <label className="field">
         <span>{de.configuration.profileName}</span>
         <input
           onChange={(event) => props.onName(event.currentTarget.value)}
@@ -627,7 +673,7 @@ function ExpertEditor(props: ExpertEditorProps) {
         spellCheck={false}
         value={props.toml}
       />
-      <div className="configuration-actions">
+      <div className="actions">
         <TouchButton onClick={props.onSave}>{de.configuration.save}</TouchButton>
         <TouchButton onClick={props.onValidate} tone="primary">
           {de.configuration.validate}
@@ -641,7 +687,7 @@ function ExpertEditor(props: ExpertEditorProps) {
         </TouchButton>
       </div>
       <ValidationResult validation={props.validation} />
-      <section aria-labelledby="configuration-diff-title" className="configuration-diff">
+      <section aria-labelledby="configuration-diff-title">
         <h3 id="configuration-diff-title">{de.configuration.diff}</h3>
         {props.diff.length === 0 ? (
           <p>{de.configuration.noDiff}</p>
@@ -649,7 +695,7 @@ function ExpertEditor(props: ExpertEditorProps) {
           <pre>{props.diff.join('\n')}</pre>
         )}
       </section>
-    </section>
+    </Pane>
   );
 }
 
@@ -658,10 +704,14 @@ function ValidationResult({ validation }: { validation: ProfileValidation | null
     return null;
   }
   if (validation.valid) {
-    return <p className="configuration-message">{de.configuration.valid}</p>;
+    return (
+      <p className="note" data-tone="running">
+        {de.configuration.valid}
+      </p>
+    );
   }
   return (
-    <section aria-label={de.configuration.validation} className="configuration-validation">
+    <section aria-label={de.configuration.validation} className="note" data-tone="danger">
       <strong>{de.configuration.invalid}</strong>
       <ul>
         {validation.errors.map((issue) => (
@@ -679,16 +729,25 @@ function ValidationResult({ validation }: { validation: ProfileValidation | null
   );
 }
 
+/** SAFETY: What nobody can read is not „frei“. */
 function LimitState({ axis, status }: { axis: Axis; status: StatusData | null }) {
-  const limits = status?.io.limits[axis];
-  return (
-    <div className="configuration-limit">
-      <strong>{axis.toUpperCase()}</strong>
-      <span data-active={limits?.min === true}>Min</span>
-      <span data-active={limits?.max === true}>Max</span>
-      <span data-active={limits?.home === true}>Home</span>
-    </div>
-  );
+  const limits = status?.io?.limits[axis];
+  return switches.map((name) => {
+    const isActive = limits?.[name];
+    return (
+      <Signal
+        key={name}
+        label={`${de.axis[axis]} ${de.diagnostics.switches[name]}`}
+        state={isActive === undefined ? 'unknown' : isActive ? 'notable' : 'normal'}
+      >
+        {isActive === undefined
+          ? de.common.unknown
+          : isActive
+            ? de.diagnostics.triggered
+            : de.diagnostics.free}
+      </Signal>
+    );
+  });
 }
 
 function replaceDescriptor(
@@ -858,25 +917,6 @@ function profileDiff(active: string, candidate: string): string[] {
     }
   }
   return lines;
-}
-
-function setActivationNotice(
-  activation: ProfileActivation,
-  setNotice: (notice: string) => void,
-): void {
-  if (activation.status === 'accepted') {
-    setNotice(de.configuration.activationSuccess);
-    return;
-  }
-  if (activation.rollback) {
-    setNotice(de.configuration.activationRollback);
-    return;
-  }
-  if (activation.reason === 'internal_error') {
-    setNotice(de.configuration.activationRollbackFailed);
-    return;
-  }
-  setNotice(interpolate(de.configuration.activationRejected, { message: activation.message }));
 }
 
 function messageFrom(cause: unknown): string {

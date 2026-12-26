@@ -1,6 +1,8 @@
 # ADR-0021: Bewusste LAN-Freigabe und Rollen
 
-**Status:** angenommen
+**Status:** abgelöst durch
+[ADR-0028](ADR-0028-rechte-ueber-schluessel-im-netz-nur-beobachten.md). Weiter gilt nur der Abschnitt
+„LinuxCNC selbst ist nicht im Netz"
 
 **Datum:** 2026-07-11
 
@@ -25,6 +27,16 @@ oder HTTP-Schreiboperationen ausführen. Der Service lehnt dies mit `forbidden`
 ab. `operator` benutzt die vorhandene Zustandsmaschine unverändert. Eine
 localhost-Verbindung bleibt ohne Anmeldung `operator`, damit der Kiosk keine
 neue Bedienhürde erhält.
+
+### LinuxCNC selbst ist nicht im Netz
+
+Nachtrag vom 25.12.2026 (B-111). LinuxCNC öffnet von sich aus den TCP-Port 5005 auf allen Netzwerkkarten.
+Wer Adresse und Port kennt, kann dort Kommandos geben: ohne PIN, vorbei an Rollen, Zustandsmaschine und
+Protokoll. Im Versuch schaltete ein fremder Prozess so die Spindel ein und fuhr die Achsen.
+
+SAFETY: Der Generator schreibt deshalb eine eigene Datei für die Verbindungen (`xoriancnc.nml`), in der dieser
+Zugang fehlt. Alle Prozesse der Steuerung laufen auf demselben Rechner und brauchen ihn nicht. Ein Test am
+echten LinuxCNC sieht nach, dass kein Prozess der Steuerung einen Port im Netz öffnet.
 
 ## Konsequenzen
 

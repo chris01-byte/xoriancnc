@@ -1,0 +1,8 @@
+No response received after 0 retries, continue with next request
+Repeating....
+Lesen über RTU: SpindleTelemetry(rpm_actual=-1.0, current_a=2.4000000000000004, temp_c=36.5, fault_code=0, fault_text='ok', stale=False, link='connected')
+Grenzwert 0x8000 als int16: -32768.0
+Fehlercode 0xFFFF als uint16: 65535 ['Umrichterfehler 65535: Unbekannter Umrichterfehler (65535)']
+Gegenstelle verstummt: veraltet nach 1.2 s, link error, ['Modbus-Spindeltelemetrie ist nach 3 Fehlversuchen veraltet: Modbus RTU read failed: Modbus']
+Gegenstelle wieder da: False connected
+Beenden 0.00 s; benutzte Funktionscodes: [3] (3 = nur Lesen)
