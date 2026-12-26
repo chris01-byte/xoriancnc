@@ -757,21 +757,22 @@ ist.
 | Gefahr | Gegenmittel |
 |---|---|
 | Fremde Webseite auf dem Maschinenrechner fährt die Achsen (B-19) | Das Kioskfenster zeigt nur die eigene Adresse, alles andere weist es ab (erprobt). Zusätzlich prüft der Service Herkunft und Rechnernamen jeder Anfrage gegen eine feste Liste, bevor er sie annimmt |
-| „Lokal“ heißt automatisch „darf alles“ (B-19, B-35) | Rechte hängen an einem Schlüssel, nie an der Adresse. Das Kioskfenster liest ihn aus einer Datei, die der Service bei jedem Start neu und nur für den Dienstbenutzer lesbar anlegt |
+| „Lokal“ heißt automatisch „darf alles“ (B-19, B-35) | Rechte hängen an einem Schlüssel, nie an der Adresse. Das Kioskfenster liest ihn aus einer Datei, die nur der Dienstbenutzer lesen kann. Er gilt, bis der Rechner neu startet: Nach einem Absturz des Service meldet sich der Bildschirm so von selbst wieder an |
 | PIN durchprobieren (B-35) | Nach fünf Fehlversuchen insgesamt 60 s Sperre, danach jedes Mal doppelt so lang. Mindestens acht Zeichen. Geprüft wird außerhalb der Hauptschleife |
 | Beobachter macht sich zum Bediener (B-35) | Aus dem LAN gibt es nur Beobachten (E10). Wird Bedienen gewünscht, dann mit eigenem Geheimnis und Bestätigung am Kiosk |
 | Mitlesen im Netz (B-35) | LAN nur verschlüsselt, das Zertifikat erzeugt die Installation |
-| G-Code schreibt Dateien oder führt Befehle aus (B-37, B-73) | `LOGOPEN`, `LOGAPPEND`, `PROBEOPEN`, Python und Namen von Unterprogrammen mit Sonderzeichen starten nicht und gehen weder in die Vorschau noch in MDI, in jeder Schreibweise (LP-4). Beim Hochladen werden sie mit LP-8 abgelehnt |
+| G-Code schreibt Dateien oder führt Befehle aus (B-37, B-73) | `LOGOPEN`, `LOGAPPEND`, `PROBEOPEN`, Python und Namen von Unterprogrammen mit Sonderzeichen starten nicht und gehen weder in die Vorschau noch in MDI, in jeder Schreibweise (LP-4). Auch beim Hochladen werden sie abgelehnt (LP-8) |
 | Profil führt Befehle aus (B-37) | `custom_hal` verschwindet aus dem Profil. Eigene HAL-Zeilen kommen aus `/etc/xoriancnc/custom.hal`, die nur root ändern kann |
-| Vom Dienstbenutzer zu Systemrechten (B-37) | Der Programmordner gehört root, der Dienst darf nur in seinen Datenordner schreiben |
-| Veraltete Bausteine (B-64) | Monatliche Prüfung in der CI |
+| Vom Dienstbenutzer zu Systemrechten (B-37) | Der Programmordner gehört root, der Dienst darf nur in seinen Datenordner schreiben. Der Weg über `rtapi_app` bleibt bis LP-15 offen: Es lädt Module mit Systemrechten aus jedem Ordner |
+| Veraltete Bausteine (B-64) | Prüfung in der CI, jeden Monat und bei jeder geänderten Abhängigkeit |
 
 **Einschränkungen durch systemd.** `ProtectSystem=strict`, `ProtectHome` und ein
 einziger beschreibbarer Datenordner sind die zweite Barriere, falls ein Filter
 versagt. Eine Ausnahme ist wichtig: `NoNewPrivileges` darf **nicht** für den
 Teil gelten, der LinuxCNC startet. `rtapi_app` braucht Systemrechte für die
 Echtzeit und liefe sonst nicht mehr. Service und LinuxCNC-Teil bekommen deshalb
-mit LP-15 getrennte Einheiten, der Service die strengere.
+mit LP-15 getrennte Einheiten, der Service die strengere. Erst das trennt auch das Konto des Service von
+`rtapi_app`. Seit LP-8 gelten die Einschränkungen für beide zusammen, ohne `NoNewPrivileges`.
 
 ### N. Einrichtbetrieb, Assistent, Inbetriebnahme
 
@@ -1351,9 +1352,30 @@ Hinweise aus LP-7 für die nächsten Pakete:
   Tastenreihe. Ein Druck sagt heute, warum es sie noch nicht gibt.
 - LP-15: Der Kiosk braucht einen Bildschirm ab 1280 × 800 und soll Vergrößern und Zurückwischen im
   Browser abschalten, ebenso die Blase für Downloads. Die Dateiauswahl beim Hochladen verdeckt „Stopp", dort braucht es einen anderen
-  Weg, etwa eine eigene Liste der Dateien auf dem USB-Stick. `diagnostics.simulated_io` im Profil liest niemand, zwei Lockfiles gibt es noch
-  immer, und ob aiohttp (Apache-2.0) neben LinuxCNC (nur GPL 2) weitergegeben werden darf, ist offen
+  Weg, etwa eine eigene Liste der Dateien auf dem USB-Stick. `diagnostics.simulated_io` im Profil liest niemand,
+  und ob aiohttp (Apache-2.0) neben LinuxCNC (nur GPL 2) weitergegeben werden darf, ist offen
   (`docs/lizenzen.md`).
+
+Hinweise aus LP-8 für die nächsten Pakete:
+
+- **Kein Recht aus einer Adresse.** Wer einen neuen Weg in den Service baut, muss nichts dafür tun: Die
+  Prüfung von Herkunft und Rechnername sitzt vor der Verteilung, und ein Test ruft jeden Weg mit fremder
+  Herkunft auf. Was ein Beobachter lesen darf, ist einzeln freizugeben.
+- **Was Fremde auslösen können, darf nichts Unbegrenztes tun:** keine Zeile ins Protokoll je Versuch
+  (`FaultLog.note`), keine Berechnung in der Hauptschleife, keine offene Verbindung ohne Grenze.
+- Der Schlüssel überlebt einen Neustart des Service absichtlich. Sonst stünde der Bediener nach einem Absturz
+  ohne „Stopp" da.
+- LP-9: `[network]` in alten Profilen hat keine Wirkung mehr und entfällt mit Profil 2.
+- LP-9: Eigene HAL-Zeilen gelten nur für Profile mit einer Karte und kommen aus `/etc/xoriancnc/custom.hal`.
+  Gelaufen sind sie bisher nur am Simulator, beim Generat der Karte ist nur der Text geprüft.
+- LP-15: `rtapi_app` lädt mit Systemrechten Module aus jedem Ordner, auch `../../../tmp/x.so`. Wer das Konto
+  `xorian` hat, hat damit den Rechner. Erst zwei Konten schließen das: eines für den Service, eines für
+  LinuxCNC. Der Socket dazwischen gehört dann beiden.
+- LP-15: Das neue Kioskfenster muss die Startseite oder den Schlüssel lesen können. Chromium als Snap darf es
+  nicht. `update.sh` baut seit LP-8 neben der laufenden Fassung und tauscht erst, wenn die Maschine ein
+  zweites Mal ruht. Den Weg zurück gibt es noch nicht.
+- LP-15: Der Treiber der Karte schreibt Firewall-Regeln und schaltet IPv6 an der Netzwerkkarte ab. Beides geht
+  mit den neuen Einschränkungen von systemd, geprüft ohne Karte.
 
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
 keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
@@ -1656,7 +1678,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-16 | S1 | Enter setzt das Programm fort, auch auf „Programm stoppen“ | G, L | LP-6 | – | behoben (vorgezogen) |
 | B-17 | S1 | Stopp-Knopf nur in einer Ansicht und dort nicht sichtbar | L | LP-7 | `frame.spec.ts` | behoben |
 | B-18 | S1 | Kennzeichnung „PROBELAUF“ verschwindet sofort | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
-| B-19 | S1 | Jede offene Webseite kann die Maschine fahren | M | LP-8 | P14 | teilweise |
+| B-19 | S1 | Jede offene Webseite kann die Maschine fahren | M | LP-8 | `machine-access.spec.ts`, `test_access.py` | behoben |
 | B-20 | S1 | Nach Not-Aus gilt die abgesunkene Z-Achse als referenziert | D, K | LP-3 | P10 | behoben |
 | B-21 | S1 | Mesa-Generat ohne Schutz- und Zeitwerte | C, K | LP-9 | P13 | erprobt |
 | B-22 | S1 | Spindel kann nach einem Probelauf durch „Achse nullen“ anlaufen | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
@@ -1672,9 +1694,9 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-32 | S2 | Antasten liefert praktisch nie ein Ergebnis | I | LP-11 | P07 | erprobt |
 | B-33 | S2 | Meldungen gehen verloren oder bleiben für alle hängen | F | LP-5 | – | behoben |
 | B-34 | S2 | Ein unsinniger Umrichterwert legt die Oberfläche lahm | F | LP-5 | – | behoben |
-| B-35 | S2 | LAN-Freigabe: PIN und Rollen schützen kaum | M | LP-8 | – | Entwurf |
+| B-35 | S2 | LAN-Freigabe: PIN und Rollen schützen kaum | M | LP-8 | `test_network_access.py` | behoben |
 | B-36 | S2 | Laufendes Programm lässt sich löschen | E | LP-4 | `test_program_start.py` | behoben |
-| B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | P12 | G-Code behoben, Profile mit LP-8 |
+| B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | `test_program_store.py`, `test_custom_hal.py`, `test_deploy_scripts.py` | behoben, der Weg über `rtapi_app` mit LP-15 |
 | B-38 | S2 | Vorschau eines Endlosprogramms füllt den Speicher | B | LP-4 | P11 | behoben |
 | B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-14 | – | Entwurf |
 | B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | `program-view.test.tsx` | teilweise (Hochladen fehlt) |
@@ -1701,7 +1723,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-61 | S3 | Schnellstart und Projektbericht stimmen nicht | P | LP-1 | – | behoben |
 | B-62 | S3 | Fortschritt und Restzeit sind bei Schleifen falsch | E | LP-4 | P15 | behoben |
 | B-63 | S3 | Neue Werkzeugtabelle kommt gelegentlich nicht an | H | LP-10 | – | Entwurf |
-| B-64 | S4 | 23 Meldungen zu Entwicklungsabhängigkeiten | M | LP-8 | – | Entwurf |
+| B-64 | S4 | 23 Meldungen zu Entwicklungsabhängigkeiten | M | LP-8 | `dependencies.yml` | behoben |
 | B-65 | S4 | Texte, toter Code, Lizenzhinweise | L, O | LP-7, LP-15 | `messages.test.tsx` | teilweise (ein Lockfile, `simulated_io` und die Frage zu aiohttp mit LP-15) |
 | B-66 | **S1** | Ein Schritt nach minus fährt nach plus | D | LP-3 | Meilenstein 2 | behoben |
 | B-67 | **S1** | Programm beginnt in einem anderen Zustand als seine Vorschau | E | LP-3 | `test_program_run.py` | behoben |

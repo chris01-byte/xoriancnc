@@ -11,7 +11,9 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Störung, darunter „Steuerung ausgefallen" | Ursache steht dabei, alle Werte sind leer | Steht die Maschine nicht: **Not-Aus**. Sonst „Steuerung neu starten", einschalten, referenzieren, **Nullpunkte prüfen** |
 | Werte blass, im Zustandsfeld „Werte nicht aktuell" | Sie sind älter als eine halbe Sekunde | warten, meist ist es gleich vorbei |
 | Keine Verbindung zur Maschine | Seit 2 s kommt nichts Neues: Netz oder Browser stocken, oder der Service ist beendet. Nur im zweiten Fall hält die Maschine von selbst an, sonst läuft ein Programm weiter. Ein gehaltener Jog endet immer | Soll sie stehen: **Not-Aus** |
-| Stopp nicht zugestellt | Der Service hat binnen 1 s nicht gesagt, dass er ihn hat. Steht die Verbindung wieder, wird er nachgeholt, höchstens 60 s nach dem Drücken. An einem Gerät im Netz erst nach der Anmeldung mit PIN | **Not-Aus** |
+| Stopp nicht zugestellt | Der Service hat binnen 1 s nicht gesagt, dass er ihn hat. Steht die Verbindung wieder, wird er nachgeholt, höchstens 60 s nach dem Drücken | **Not-Aus** |
+| Kein Zugang | Diese Seite hat den Zugangsschlüssel nicht, etwa in einem neuen Fenster oder nach einem Neustart des Rechners. „Stopp" gibt es hier nicht | Die Seite über die [Startseite](kiosk-betrieb.md#wer-bedienen-darf) öffnen. Soll die Maschine stehen: **Not-Aus** |
+| Zusehen | Dieses Gerät ist im Netz. Es zeigt alles und kann nichts, auch nicht anhalten | Bedienen nur an der Maschine |
 | Stopp nicht bestätigt | Der Service hat ihn, meldet aber seit 5 s keinen Stillstand | **Not-Aus** |
 | Nach „Stopp" oder einem Dialog nimmt die Seite kurz nur an, was anhält | Absicht: Wer noch drückt, meinte, was eben noch dort war | loslassen, eine knappe Sekunde warten |
 | Nicht lesbar: … | Diese Angaben fehlen, alle anderen stimmen. Der Grund steht im Protokoll | Stopp und Ausschalten gehen. Fehlt die Tätigkeit, ist unbekannt, ob sich etwas bewegt |
@@ -192,6 +194,7 @@ Ursachen:
 | Das Python-Modul von LinuxCNC fehlt | `.venv` ohne `--system-site-packages` angelegt |
 | Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es läuft ohne XorianCNC. Der Service beendet es absichtlich nicht |
 | … hat sich beim Start beendet (Exit-Code …) | meist ein Fehler in der HAL-Datei. Datei und Zeile stehen in der Ausgabe |
+| Die eigenen HAL-Zeilen … | `/etc/xoriancnc/custom.hal` ist nicht lesbar, oder andere als root können sie ändern. [So muss sie liegen](kiosk-betrieb.md#eigene-hal-zeilen) |
 | Die Freigabekette … | Der Selbsttest ist gescheitert. Eigene HAL-Zeilen verdrahten `motion.enable`, `motion.feed-inhibit` oder `motion.jog-stop` anders |
 
 Alles zu einem Start liegt in seinem Laufordner
@@ -219,10 +222,12 @@ gelten. Meist stimmen Registeradresse, Datentyp, Skalierung oder Bytefolge im Pr
 ## Protokoll
 
 Der Service zeichnet Kommandos mit Absender, Ergebnis und Dauer auf, dazu
-Zustandswechsel, Meldungen und Störungen:
+Zustandswechsel, Meldungen, Störungen und jede Anmeldung aus dem Netz, auch die
+gescheiterten:
 
 - in der Oberfläche unter „Diagnose", auch zum Speichern,
-- als Datei je Monat unter `~/.xoriancnc/log/`, eine JSON-Zeile je Eintrag,
+- als Datei je Monat unter `~/.xoriancnc/log/`, eine JSON-Zeile je Eintrag. Beim
+  installierten Dienst liegt `~/.xoriancnc` unter `/var/lib/xoriancnc/.xoriancnc`,
 - im Systemjournal, dort auch jede Zeile von LinuxCNC:
   `journalctl -u xoriand.service -p warning` zeigt nur Warnungen und Fehler.
 

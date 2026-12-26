@@ -15,9 +15,9 @@ betriebsreif. Der Umbau folgt den Paketen des Lösungskonzepts. Fertig sind
 LP-0 (Sperren), LP-1 (Tests und automatische Prüfung), LP-2 (Start, Überwachung
 und Freigabekette), LP-3 (Zustand, Kommandos, Totmann), LP-4 (Vorschau,
 Laufkopie, Startprüfung), LP-5 (Status, Meldungen, Alter der Werte), LP-6
-(Werkzeugwechsel) und LP-7 (Bildschirm und Bedienung). Alles davon läuft mit
-LinuxCNC 2.9.4 im Simulator, nichts davon ist an einer Maschine geprüft. Als
-Nächstes kommt LP-8 (IT-Sicherheit).
+(Werkzeugwechsel), LP-7 (Bildschirm und Bedienung) und LP-8 (IT-Sicherheit).
+Alles davon läuft mit LinuxCNC 2.9.4 im Simulator, nichts davon ist an einer
+Maschine geprüft. Als Nächstes kommt LP-9 (Mesa-Generator und Profil 2).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
@@ -103,10 +103,18 @@ normalen Archiv. Alle Befehle laufen im Wurzelverzeichnis des Repositorys.
    npm --prefix ui run build
    ```
 
-4. Service starten und <http://localhost:8400> öffnen:
+4. Service starten:
 
    ```bash
    .venv/bin/python -m xoriand --profile profiles/sim.toml
+   ```
+
+5. Die Adresse öffnen, die er im Terminal ausgibt (`http://127.0.0.1:8400/#key=…`).
+   Sie enthält den Zugangsschlüssel. Ohne ihn zeigt die Seite nur „Kein Zugang". In
+   einem zweiten Terminal steht sie noch einmal da mit:
+
+   ```bash
+   .venv/bin/python -m xoriand --show-link
    ```
 
 Die Oberfläche antwortet sofort und zeigt „Steuerung wird gestartet". Nach etwa
@@ -115,14 +123,29 @@ Steuerung nicht, nennt die Oberfläche die Ursache und die letzten Zeilen von
 LinuxCNC. Wie Start, Überwachung und Neustart arbeiten, steht in
 [`docs/service/steuerung.md`](docs/service/steuerung.md).
 
+### Von einem anderen Rechner aus
+
+Bedienen geht nur an dem Rechner, auf dem der Service läuft
+([ADR-0028](docs/adr/ADR-0028-rechte-ueber-schluessel-im-netz-nur-beobachten.md)).
+Den Simulator auf einem anderen Rechner erreicht man über einen SSH-Tunnel, danach
+gilt die Adresse aus Schritt 5 auch hier:
+
+```bash
+ssh -L 8400:127.0.0.1:8400 benutzer@rechner
+```
+
+SAFETY: Nie an einer echten Maschine. Dort steht man daneben, mit der Hand am Not-Aus.
+
 ## Entwicklung
 
 Der Service läuft ab Python 3.11. Für jeden Start erzeugt er INI und HAL in einem
 eigenen Laufordner unter `~/.xoriancnc/runtime/sim/run/`. Den Status stellt er unter
-`ws://localhost:8400/ws` sowie die Programmablage unter
-`http://localhost:8400/api/v1/programs` bereit. Der Statusbeobachter zeigt die
-Istwerte an und beendet sich mit einer Fehlermeldung, falls eine
-empfangene Nachricht den API-Vertrag verletzt:
+`ws://127.0.0.1:8400/ws` sowie die Programmablage unter
+`http://127.0.0.1:8400/api/v1/programs` bereit. Beide verlangen eine Anmeldung mit dem
+Zugangsschlüssel, siehe [`docs/api/README.md`](docs/api/README.md#zugang). Die Werkzeuge
+unter `tools/` lesen ihn selbst, wenn sie unter demselben Benutzerkonto laufen wie der
+Service. Der Statusbeobachter zeigt die Istwerte an und beendet sich mit einer
+Fehlermeldung, falls eine empfangene Nachricht den API-Vertrag verletzt:
 
 ```bash
 .venv/bin/python tools/watch_status.py
@@ -180,10 +203,15 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 | LinuxCNC, Programme | Startprüfung, Laufkopie, Fortschritt, Programmende, endlose und abgeschossene Vorschauen | grün |
 | LinuxCNC, Werkzeugwechsel und Bahn | Werkzeugwechsel, Vorschau gegen die wirkliche Bahn | grün |
 | LinuxCNC, Bewegung | Status und Startprüfung gegen die wirkliche Achslage, auch nach jedem Abbruch, Totmann, Stopp-Leiter, Referenzfahrt mit klemmenden und späten Schaltern, Meilensteine | grün |
-| LinuxCNC im Browser | die wichtigsten Handgriffe an der echten Oberfläche: einschalten, referenzieren, fahren, Programm mit Werkzeugwechsel, Pause, Stopp, ausschalten | grün |
+| LinuxCNC im Browser | die wichtigsten Handgriffe an der echten Oberfläche: einschalten, referenzieren, fahren, Programm mit Werkzeugwechsel, Pause, Stopp, ausschalten. Dazu die Angriffe einer fremden Webseite | grün |
 
 In den LinuxCNC-Aufträgen darf kein Test fehlen oder übersprungen sein. Seit LP-3 ist
 keiner mehr bekannt rot.
+
+[Ein weiterer Auftrag](.github/workflows/dependencies.yml) sucht jeden Monat und bei jeder
+geänderten Abhängigkeit nach bekannten Schwachstellen in den fremden Bausteinen. Wird er
+rot, sind sie zu aktualisieren. GitHub schaltet ihn ab, wenn im Repository 60 Tage lang
+nichts geschieht. Dann unter „Actions" wieder einschalten.
 
 Die Integrationstests in „Umgebung und Modelle" benutzen LinuxCNC ohne den
 Service. Scheitern sie, liegt es an der Umgebung, nicht am Service.
@@ -251,7 +279,7 @@ Paket, damit der Maschinenrechner es nicht mitinstalliert:
 cd ui && npm run build && cd browser-tests
 npm ci && npx playwright install chromium
 npm test                                               # ohne Service
-XORIAN_URL=http://localhost:8400 npm run test:machine  # am laufenden Simulator
+XORIAN_LINK='http://127.0.0.1:8400/#key=…' npm run test:machine  # am laufenden Simulator
 ```
 
 `test:machine` bewegt Achsen, setzt einen Nullpunkt und legt ein Werkzeug an. **Nur am
@@ -261,12 +289,9 @@ Simulator ausführen.**
 
 Die Installation auf dem Ubuntu-24-Maschinenrechner, sichere Updates,
 Dienstdiagnose und die zwingenden Zielsystemprüfungen stehen in
-[`docs/service/kiosk-betrieb.md`](docs/service/kiosk-betrieb.md). Der Service
-bindet standardmäßig ausschließlich an `127.0.0.1`; eine LAN-Freigabe ist
-PIN-geschützte Maschinensteuerung und nur als bewusste Profiländerung
-zulässig. Simulator und Kiosk lassen sich nacheinander mit
-`.venv/bin/python -m xoriand --profile profiles/sim.toml` und
-`sudo deploy/install.sh` starten.
+[`docs/service/kiosk-betrieb.md`](docs/service/kiosk-betrieb.md). Der Service ist von
+sich aus nur am eigenen Rechner zu erreichen. Andere Geräte im Netz können nach einer
+eigenen Einrichtung zusehen, mit Kennwort und verschlüsselt, aber nichts bedienen.
 
 Kiosk und Installation sind noch nicht freigegeben, sie werden mit LP-15 auf
 Ubuntu 26.04 umgestellt.

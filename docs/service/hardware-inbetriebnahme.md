@@ -85,12 +85,13 @@ Hand am Not-Aus, jede Achse einzeln:
    angenommen werden.
 6. Mit der Anzeige „Pause" und „Bereit" darf sich nichts bewegen. Das über mehrere
    Programme mit Verweilzeit, `M0`, Spindelhochlauf und Einzelsatz beobachten.
-7. An einem Gerät im Netz ein langes Programm starten und dessen Funk ausschalten. Nach 2 s muss
-   „Keine Verbindung zur Maschine" alles unter der Kopfzeile decken. „Stopp" oben rechts drücken: Es
-   muss „Stopp nicht zugestellt" erscheinen, und das Programm läuft weiter. „Stopp" muss dabei ganz
-   frei bleiben, auch am Telefon. Funk binnen 60 s wieder einschalten und, wenn verlangt, die PIN
-   eingeben: Alle Achsen müssen dann anhalten. Wer länger braucht, muss neu drücken. Danach dasselbe ohne „Stopp": Ist die Anzeige wieder weg, darf die Seite 2 s lang nur
-   annehmen, was anhält.
+7. In einem langen Programm den Service einfrieren:
+   `sudo systemctl kill --kill-whom=main --signal=STOP xoriand.service`. Nach 2 s muss
+   „Keine Verbindung zur Maschine" alles unter der Kopfzeile decken. „Stopp" oben rechts drücken:
+   Es muss „Stopp nicht zugestellt" erscheinen, und das Programm läuft weiter. „Stopp" muss dabei
+   ganz frei bleiben. Den Service binnen 60 s mit `--signal=CONT` wecken: Alle Achsen müssen dann
+   anhalten. Wer länger braucht, muss neu drücken. Danach dasselbe ohne „Stopp": Ist die Anzeige
+   wieder weg, darf die Seite 2 s lang nur annehmen, was anhält.
 8. **Bremsweg messen**, je Achse und mit steigendem Tempo: aus dem Eilgang einer einzelnen Zeile
    (`G53 G0 …`), aus einem einzelnen Bogen und im Programm „Stopp" drücken. Der Weg ist zwei- bis
    viermal so lang, wie die Beschleunigung im Profil erwarten lässt. Notieren und am Bildschirm
@@ -135,8 +136,10 @@ Bisher nur im Simulator geprüft. Ohne Rohteil und mit einem kurzen, bekannten W
    muss gesperrt sein und die Achse nennen. Danach zurückstellen.
 3. Programm mit reduziertem Vorschub und der Hand am Not-Aus über dem Werkstück laufen
    lassen: Nullpunkt in Z um eine bekannte Höhe anheben, dann im Startdialog kontrollieren.
-4. Den Startdialog offen lassen und an einem zweiten Gerät eine Achse verfahren. „Programm
-   starten" muss danach ablehnen.
+4. Den Startdialog offen lassen und in einem Terminal eine Achse 1 mm verfahren, mit
+   `sudo -u xorian env HOME=/var/lib/xoriancnc /opt/xoriancnc/.venv/bin/python
+   /opt/xoriancnc/tools/send_command.py jog.increment x plus 1 100`. „Programm starten" muss
+   danach ablehnen.
 5. Im Lauf das Original speichern und löschen. Die Maschine muss unverändert weiterfahren.
 6. Zwei Nullpunkte `G54` und `G55` weit auseinander setzen und in `G55` ein Programm starten.
    Einmal „Stopp" und einmal den Not-Aus drücken, während die Spindel hochläuft. Danach muss

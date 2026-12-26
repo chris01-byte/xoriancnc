@@ -239,10 +239,14 @@ jobs:
           timeout 300 sh -c '
             until curl --silent http://127.0.0.1:8400/api/v1/health | grep --quiet "\"service\": *\"ready\""
             do sleep 2; done'
-      - run: npm run test:machine
+      # Die Adresse mit Zugangsschlüssel gibt es nur für das Konto, unter dem der Service läuft.
+      - name: Bedienen im Browser
+        run: |
+          XORIAN_LINK="$(docker exec machine su tester -c \
+            '/home/tester/xoriancnc/.venv/bin/python -m xoriand --show-link')"
+          export XORIAN_LINK
+          npm run test:machine
         working-directory: ui/browser-tests
-        env:
-          XORIAN_URL: http://127.0.0.1:8400
       - name: Ausgabe des Service
         if: ${{ failure() }}
         run: docker logs --tail 200 machine

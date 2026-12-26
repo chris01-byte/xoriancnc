@@ -13,14 +13,15 @@ nicht dazu, das ist F2 und F3.
 
 | Voraussetzung | Beleg |
 |---|---|
-| LP-1 bis LP-7 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
+| LP-1 bis LP-8 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
 | Alle Integrationstests grün | 367 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
 | Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6 und LP-7 in mehreren Runden und mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war |
 
 ## Vorbereitung
 
-1. Service starten, wie im [README](../../README.md#schnellstart-am-simulator) beschrieben, und
-   <http://localhost:8400> öffnen.
+1. Service starten, wie im [README](../../README.md#schnellstart-am-simulator) beschrieben, und die
+   Adresse öffnen, die er im Terminal ausgibt. Läuft er auf einem anderen Rechner:
+   [über einen SSH-Tunnel](../../README.md#von-einem-anderen-rechner-aus).
 2. Unter **Programm** diese beiden Dateien hochladen: `profiles/beispiele/nut.ngc` und
    `profiles/beispiele/drei-werkzeuge.ngc`.
 
@@ -79,7 +80,7 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 **Stopp in jeder Lage**, abwechselnd mit dem Knopf und mit Esc. Jedes Mal: Alles steht, danach „Bereit",
 und nichts fährt von selbst weiter.
 
-- [ ] in einem gehaltenen Jog, mit der anderen Hand oder einem zweiten Gerät
+- [ ] in einem gehaltenen Jog, mit der anderen Hand
 - [ ] in der Referenzfahrt (danach ist die Achse nicht referenziert)
 - [ ] in einer MDI-Zeile, etwa `G1 X200 F500`
 - [ ] im Programm, in der Pause und im Einzelsatz
@@ -88,17 +89,23 @@ und nichts fährt von selbst weiter.
 
 **Wenn etwas ausfällt**
 
-- [ ] Im Programm die Netzverbindung des Bediengeräts trennen oder die Seite schließen: Das Programm
-      läuft weiter, und nach dem Wiederverbinden stimmt die Anzeige.
+- [ ] Im Programm die Seite schließen und wieder öffnen (`--show-link` nennt die Adresse): Das Programm
+      läuft weiter, und die Anzeige stimmt.
 - [ ] Im gehaltenen Jog dasselbe: Die Achse steht nach spätestens einer halben Sekunde.
 - [ ] Den Service im laufenden Programm mit `Strg+C` beenden: Beim nächsten Start ist die Maschine
       nicht eingeschaltet („Not-Aus") und nicht referenziert, die Nullpunkte sind noch da.
+
+**Zugang**
+
+- [ ] <http://127.0.0.1:8400> ohne den Teil ab `#` in einem neuen Fenster öffnen: Es erscheint „Kein
+      Zugang", und nichts lässt sich bedienen.
+- [ ] Im Fenster, das bedient, die Adresszeile ansehen: Der Schlüssel steht nicht mehr darin. Die Seite
+      neu laden: Sie geht ohne Nachfrage wieder auf.
 
 ## Was dabei auffallen wird und bekannt ist
 
 | Beobachtung | Kommt mit |
 |---|---|
-| Jede Webseite im selben Browser könnte Kommandos schicken. Am Simulator ohne Folgen | LP-8 (B-19) |
 | Nach einem Neustart weiß LinuxCNC nicht, welches Werkzeug steckt | LP-10 |
 | Antasten und Längenvermessung sind gesperrt | LP-11 |
 | Der Probelauf ist gesperrt | LP-12 |

@@ -1,0 +1,46 @@
+# Sucht in allen fremden Bausteinen nach bekannten Schwachstellen (ADR-0028).
+# Jeden Monat, weil neue auch ohne jede Änderung bekannt werden, und sobald sich einer ändert.
+name: Abhängigkeiten
+
+on:
+  schedule:
+    - cron: "17 4 2 * *"
+  pull_request:
+    paths:
+      - .github/workflows/dependencies.yml
+      - service/pyproject.toml
+      - ui/package-lock.json
+      - ui/browser-tests/package-lock.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Bekannte Schwachstellen
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14" # wie Ubuntu 26.04
+      - name: Oberfläche
+        run: npm --prefix ui audit --package-lock-only --audit-level=high
+      - name: Browsertests
+        if: ${{ !cancelled() }}
+        run: npm --prefix ui/browser-tests audit --package-lock-only --audit-level=high
+      # Das Prüfwerkzeug bekommt eine eigene Umgebung, sonst prüfte es sich selbst mit.
+      - name: Service
+        if: ${{ !cancelled() }}
+        run: |
+          python -m venv audit
+          audit/bin/python -m pip install --quiet pip-audit
+          python -m venv service-environment
+          service-environment/bin/python -m pip install --quiet --upgrade pip
+          service-environment/bin/python -m pip install --quiet "./service[dev]"
+          audit/bin/pip-audit --path service-environment/lib/python3.14/site-packages

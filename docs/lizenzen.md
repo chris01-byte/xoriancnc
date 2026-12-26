@@ -12,6 +12,7 @@ jeweiligen Lizenztexte und Copyright-Hinweise der Distributionen.
 | jsonschema, referencing | JSON-Schema-Prüfung | MIT |
 | websockets | Diagnoseprogramme unter `tools/`, Tests des Vertrags | BSD-3-Clause |
 | pymodbus, pyserial | rein lesende Modbus-RTU-Telemetrie | BSD-3-Clause |
+| OpenSSL | Verschlüsselung und Zertifikat für das Zusehen im Netz, aus der Distribution | Apache-2.0 |
 | React, React DOM, Three.js | Web-Oberfläche und Vorschau | MIT |
 | Barlow Semi Condensed | Schrift der Oberfläche, liegt samt Lizenztext unter `ui/src/styles/fonts/` | OFL-1.1 |
 

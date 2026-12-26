@@ -9,12 +9,12 @@ realen Betrieb verbindlich.
 ## Voraussetzungen
 
 - Ubuntu 24.04 mit GDM, LinuxCNC und dessen Gruppe `realtime`
-- Python 3.11+, Node.js 22+, pnpm, Git und curl
+- Python 3.11+, Node.js 22+ mit npm, Git, curl und openssl
 - Chromium (`chromium` oder `chromium-browser`), `xset` und `unclutter`
-- ein Clone dieses Repositorys an einem für den Benutzer `xorian` lesbaren,
-  dauerhaften Ort, empfohlen: `/opt/xoriancnc`
+- ein Clone dieses Repositorys unter `/opt/xoriancnc`. In den Ordnern von Benutzern
+  (`/home`, `/root`) sieht der Dienst ihn nicht
 
-Node.js und pnpm werden nur beim Bauen der Oberfläche benötigt. Im normalen
+Node.js und npm werden nur beim Bauen der Oberfläche benötigt. Im normalen
 Maschinenbetrieb hält ausschließlich `xoriand` den lokalen Port 8400; Chromium
 greift auf `http://127.0.0.1:8400/` zu.
 
@@ -38,8 +38,11 @@ sudo deploy/install.sh
 ```
 
 Der Installer legt den nicht privilegierten Benutzer `xorian` an (falls
-nötig), baut Python-Umgebung und UI, installiert die beiden systemd-Units und
-die Journald-Grenzen, richtet GDM-Autologin ein und startet Dienst und Kiosk.
+nötig), gibt das Programm root, baut Python-Umgebung und UI, installiert die beiden
+systemd-Units, die Regeln für Chromium und die Journald-Grenzen, richtet
+GDM-Autologin ein und startet Dienst und Kiosk. Profile, Nullpunkte, Werkzeuge,
+Programme und Protokoll liegen unter `/var/lib/xoriancnc/.xoriancnc`. Aus einer
+älteren Installation (`/home/xorian/.xoriancnc`) übernimmt er sie einmal.
 Die ursprüngliche GDM-Datei wird einmalig als
 `/etc/gdm3/custom.conf.xoriancnc-backup` gesichert. Autologin gewährt jeder
 Person mit physischem Zugang eine angemeldete Bedienersitzung; der Rechner ist
@@ -49,7 +52,7 @@ Für ein anderes Profil vor der Installation bewusst den absoluten Pfad
 angeben:
 
 ```bash
-sudo XORIAN_PROFILE=/opt/xoriancnc/profiles/meine-maschine.toml deploy/install.sh
+sudo env XORIAN_PROFILE=/opt/xoriancnc/profiles/meine-maschine.toml deploy/install.sh
 ```
 
 ## Dienststatus und Logs
@@ -88,9 +91,16 @@ sudo deploy/update.sh
 `update.sh` liest zuerst Health. Nur wenn die Maschine bereit, ausgeschaltet oder
 im Not-Aus ist, geht es weiter. Sonst bricht es mit einer klaren Meldung ab, auch
 bei nicht bereitem Service.
-Erst danach stoppt es den Kiosk, zieht mit `git pull --ff-only` den Stand,
-installiert Service-Abhängigkeiten, baut das UI neu, startet `xoriand`, wartet
-auf Health und startet den Kiosk wieder.
+Erst danach stoppt es den Kiosk, zieht mit `git pull --ff-only` den Stand und baut
+Service und Oberfläche neu. Dann fragt es noch einmal, ob die Maschine ruht. Erst
+jetzt tauscht es die alte Fassung gegen die neue, startet `xoriand`, wartet auf Health
+und startet den Kiosk wieder. Scheitert der Bau oder bewegt sich inzwischen etwas,
+läuft die alte Fassung weiter.
+
+Sagt `update.sh` am Ende, dass sich die Einrichtung des Rechners geändert hat, danach
+noch einmal `install.sh` ausführen, mit demselben Profil wie beim ersten Mal. Dasselbe
+gilt für eine Installation aus der Zeit vor LP-8: Dort zuerst `git pull`, dann gleich
+`install.sh`. Läuft der Service, fragt auch `install.sh` zuerst, ob die Maschine ruht.
 
 Ein manuelles Stoppen des Service ist kein normaler Bedienweg. Falls es für
 Wartung nötig ist, Programm zuvor sicher stoppen und dann `systemctl stop
@@ -101,36 +111,87 @@ hält die Achsen an, das ist aber kein Bedienweg: systemd beendet dabei nur den
 Service selbst (`KillMode=process`), alles Übrige räumt der Maschinenprozess auf.
 Niemals den Rechner während einer Bearbeitung ausschalten.
 
-## Netzwerk und bekannte Grenzen
+## Wer bedienen darf
 
-`profiles/sim.toml` und der Standard ohne `[network]` binden ausschließlich
-an `127.0.0.1`. Eine Freigabe etwa als
-`[network] bind_address = "192.168.1.20"` oder `0.0.0.0` ist eine bewusste
-LAN-Öffnung und verlangt zusätzlich `/etc/xoriancnc/lan-access.toml` mit
-einem scrypt-PIN-Hash und Modus `0600`. Der Kiosk auf localhost bleibt ohne
-Anmeldung Bedienen-Rolle. LAN-Clients melden sich als Beobachten oder Bedienen
-an; Beobachten erhält Status/Vorschau, aber keine Maschinenkommandos.
+Bedienen darf nur, wer den Zugangsschlüssel des Service kennt
+([ADR-0028](../adr/ADR-0028-rechte-ueber-schluessel-im-netz-nur-beobachten.md)). Der Kiosk
+bekommt ihn von allein: Er öffnet die Startseite, die der Service unter
+`/var/lib/xoriancnc/.xoriancnc/access/start.html` ablegt. Der Schlüssel gilt, bis der
+Rechner neu startet.
 
-Die PIN wird ausschließlich interaktiv gehasht und lokal abgelegt; sie gehört
-nicht in ein Profil, eine Shell-Historie oder das Repository. Nach der
-bewussten Änderung der Bind-Adresse die Freigabe als Dienstbenutzer erzeugen
-und danach den Service neu starten:
+Ein zweites Fenster am selben Rechner braucht die Adresse mit Schlüssel:
 
 ```bash
-cd /opt/xoriancnc
-sudo -u xorian .venv/bin/python deploy/configure-lan-access.py
+sudo -u xorian env HOME=/var/lib/xoriancnc /opt/xoriancnc/.venv/bin/python -m xoriand --show-link
+```
+
+Die Adresse nicht weitergeben und nicht in ein Skript schreiben. Soll ein Schlüssel sofort
+ungültig werden, den Ordner `/var/lib/xoriancnc/.xoriancnc/access` löschen und Service und
+Kiosk neu starten, bei ausgeschalteter Maschine.
+
+Der Kiosk zeigt nur die eigene Oberfläche. Das legt
+`/etc/chromium/policies/managed/xoriancnc.json` fest, und zwar für jedes Chromium auf
+diesem Rechner.
+
+## Zusehen im Netz
+
+Andere Geräte können zusehen, mehr nicht: kein Kommando, auch kein „Stopp". Einrichten:
+
+```bash
+sudo /opt/xoriancnc/deploy/configure-lan-access.py
 sudo systemctl restart xoriand.service
 ```
 
-Das Werkzeug fragt die PIN zweimal ab, schreibt nur einen scrypt-Hash nach
-`/etc/xoriancnc/lan-access.toml` und setzt den Modus `0600`. Ohne diese Datei
-startet ein bewusst ins LAN gebundenes Profil absichtlich nicht.
+Den Service nur bei ausgeschalteter Maschine neu starten. Das Werkzeug fragt nach den
+Namen des Rechners und nach einem Kennwort mit mindestens acht Zeichen, erzeugt ein
+Zertifikat und zeigt dessen Fingerabdruck. Danach öffnen andere Geräte
+`https://<Name>:8443`. Beim ersten Mal warnt der Browser, weil das Zertifikat selbst
+ausgestellt ist: Fingerabdruck vergleichen, dann fortfahren. Das Zertifikat gilt gut zwei
+Jahre, danach das Werkzeug noch einmal ausführen.
 
-Die Freigabe bedeutet weiterhin Maschinensteuerung. TLS, Zertifikate,
-Firewall und Netztrennung liegen beim Betreiber; die PIN ersetzt diese
-Schutzmaßnahmen nicht und ist kein Fernzugriffskonzept. Modbus-Telemetrie,
-Diagnose und Health sind Beobachtungskanäle und ersetzen weder Hardware-
-Not-Aus noch Spindelfreigabe.
+- Eine fremde Adresse in der Adresszeile lehnt der Service ab. Ändert sich die IP-Adresse
+  des Rechners oft, den Namen mit `.local` benutzen.
+- Nach fünf falschen Kennwörtern ist die Anmeldung 60 s gesperrt, danach jedes Mal doppelt
+  so lang. Wer schon zusieht, merkt davon nichts.
+- „Diagnose" zeigt unter „Zusehen im Netz", ob der Zugang offen ist und sonst den Grund.
+  Ein Fehler darin hält die Maschine nicht auf.
+- Zurücknehmen: `/etc/xoriancnc/lan-access.toml` und `lan-access.pem` löschen, Service neu
+  starten.
+
+Aus der Ferne bedienen ist nicht vorgesehen. Den Simulator kann man über einen SSH-Tunnel
+bedienen, siehe [README](../../README.md#von-einem-anderen-rechner-aus). An einer echten
+Maschine muss man danebenstehen.
+
+## Eigene HAL-Zeilen
+
+Zusätzliche Verdrahtung, etwa für eine Bremse oder ein Handrad, steht in
+`/etc/xoriancnc/custom.hal`. Sie folgt unverändert auf das, was der Service aus dem Profil
+erzeugt, und gilt nur für Profile mit einer Karte. LinuxCNC führt sie mit Systemrechten
+aus. Deshalb müssen Datei und Ordner root gehören:
+
+```bash
+sudo install -m 0644 -o root -g root custom.hal /etc/xoriancnc/custom.hal
+```
+
+Kann jemand anders sie ändern, startet die Steuerung nicht und sagt warum.
+
+SAFETY: Diese Zeilen können die Freigabekette umgehen. Jede Änderung wie eine Änderung an
+der Verdrahtung behandeln und nach
+[`hardware-inbetriebnahme.md`](hardware-inbetriebnahme.md) neu abnehmen.
+
+## Was der Dienst nicht darf
+
+Das Programm unter `/opt/xoriancnc` und alles unter `/etc/xoriancnc` gehört root. Der
+Dienst schreibt nur nach `/var/lib/xoriancnc`, das erzwingt systemd. Gebaut wird bei
+Installation und Update unter dem Benutzerkonto `xorian-build`, das nichts besitzt.
+
+**Grenze:** Der Echtzeitteil von LinuxCNC (`rtapi_app`) läuft mit Systemrechten und lädt
+Module aus jedem Ordner. Wer das Konto `xorian` übernimmt, kommt darüber an den ganzen
+Rechner. Das schließt erst LP-15 mit zwei getrennten Diensten. Bis dahin gehört auf diesen
+Rechner kein weiteres Programm unter diesem Konto.
+
+Modbus-Telemetrie, Diagnose und Health sind Beobachtungskanäle und ersetzen weder
+Hardware-Not-Aus noch Spindelfreigabe.
 
 ## Am Zielsystem zu prüfen
 
@@ -138,8 +199,11 @@ Not-Aus noch Spindelfreigabe.
   Benutzer `xorian`; vorhandene lokale Anmelde- und Unternehmensrichtlinien
   dürfen nicht unbeabsichtigt überschrieben sein.
 - Das verwendete Chromium kann aus der systemd-Unit auf die X11-Sitzung
-  `DISPLAY=:0` zugreifen. Ubuntu-Snap-, GPU- und Mehrschirm-Konfigurationen
-  können zusätzliche lokale Einstellungen benötigen.
+  `DISPLAY=:0` zugreifen. GPU- und Mehrschirm-Konfigurationen können zusätzliche
+  lokale Einstellungen benötigen.
+- Chromium als Snap, wie Ubuntu es mitbringt, darf Ordner unter `/var/lib` nicht
+  lesen, also weder die Startseite noch seinen eigenen Datenordner. Damit startet der
+  Kiosk nicht. LP-15 ersetzt ihn.
 - Bildschirm bleibt wach: DPMS, Bildschirmschoner und Mauszeiger verhalten
   sich im echten Kiosk wie erwartet. `unclutter` versteckt den Zeiger nur in
   der X11-Sitzung; Wayland ist hierfür in der GDM-Konfiguration abzuschalten.
