@@ -1,8 +1,7 @@
 # XorianCNC-Wiki
 
-XorianCNC steuert eine CNC-Fräse. Es besteht aus einer neuen Bedienoberfläche und einem Service,
-der dahinter arbeitet. Die Bewegung selbst rechnet weiter LinuxCNC, ein ausgereiftes freies
-Programm.
+XorianCNC steuert eine CNC-Fräse. Es besteht aus einer neuen Bedienoberfläche und einem Service, der dahinter
+arbeitet. Die Bewegung selbst rechnet weiter LinuxCNC, ein ausgereiftes freies Programm.
 
 Dieses Wiki erklärt die Software für Menschen und dient KI-Agenten als Nachschlagewerk.
 
@@ -36,8 +35,8 @@ Begriffe erklärt das [Glossar](../glossar.md).
 
 ## Nachschlagen
 
-Diese Seiten entstehen automatisch aus dem Schnittstellen-Vertrag und dem Quelltext. Ein Test prüft
-bei jeder Änderung, dass sie stimmen.
+Diese Seiten entstehen automatisch aus dem Schnittstellen-Vertrag und dem Quelltext. Ein Test prüft bei jeder
+Änderung, dass sie stimmen.
 
 | Seite | Inhalt |
 |---|---|
@@ -57,6 +56,6 @@ Widersprechen sich zwei Stellen, gilt die obere:
 4. die übrigen Anleitungen unter `docs/service/` und `docs/ui/`
 5. dieses Wiki
 
-Das Wiki fasst zusammen und verweist. Wer etwas ändert, das hier beschrieben ist, ändert die Seite mit.
-Texte der Oberfläche stehen hier fett und in Anführungszeichen, zum Beispiel **„Referenzfahrt starten“**.
-Ein Test vergleicht sie mit der Sprachdatei, denn eine Anleitung mit falschen Knöpfen hilft niemandem.
+Das Wiki fasst zusammen und verweist. Wer etwas ändert, das hier beschrieben ist, ändert die Seite mit. Texte
+der Oberfläche stehen hier fett und in Anführungszeichen, zum Beispiel **„Referenzfahrt starten“**. Ein Test
+vergleicht sie mit der Sprachdatei, denn eine Anleitung mit falschen Knöpfen hilft niemandem.

@@ -2,7 +2,8 @@
 
 *[Zur Startseite des Wikis](README.md)*
 
-Eine Fräse kann Finger abtrennen. Diese Seite sagt ehrlich, was die Software dagegen tut, und was sie nicht kann.
+Eine Fräse kann Finger abtrennen. Diese Seite sagt ehrlich, was die Software dagegen tut, und was sie nicht
+kann.
 
 - [Das Wichtigste](#das-wichtigste)
 - [Was die Software tut](#was-die-software-tut)
@@ -17,7 +18,8 @@ Eine Fräse kann Finger abtrennen. Diese Seite sagt ehrlich, was die Software da
 > **Der Not-Aus muss Hardware sein.** Er trennt die Antriebe vom Strom, ohne Rechner, Netz oder Software. XorianCNC zeigt ihn an und kann ihn
 > weder auslösen noch ersetzen.
 
-- **Alles hier ist nur im Simulator geprüft.** Zahlen in dieser Doku stammen von dort. An der Maschine ist jede einzeln zu messen.
+- **Alles hier ist nur im Simulator geprüft.** Zahlen in dieser Doku stammen von dort. An der Maschine ist
+  jede einzeln zu messen.
 - **„Stopp“** ist bequem und schnell, aber es braucht Software. Bei Gefahr immer der Not-Aus.
 - Diese Software ersetzt keine Schutzhaube, keine Prüfung durch eine Fachperson und keine Risikobeurteilung.
 
@@ -52,7 +54,8 @@ Gemessen im Simulator bei 1500 mm/min:
 | LinuxCNC | 0,25 bis 0,35 s | 5 bis 7,5 mm |
 | Maschinenprozess | 0,05 bis 0,25 s | 1 bis 5 mm |
 
-Dass ein Programm ohne Browser weiterläuft, ist Absicht: Ein plötzlicher Halt mitten im Schnitt kann Werkzeug und Teil zerstören.
+Dass ein Programm ohne Browser weiterläuft, ist Absicht: Ein plötzlicher Halt mitten im Schnitt kann Werkzeug
+und Teil zerstören.
 
 ## Was die Software nicht sieht
 
@@ -71,12 +74,14 @@ Deshalb: neue Programme zuerst hoch über dem Werkstück fahren, mit wenig Vorsc
 | Braucht | den Zugangsschlüssel, der Kiosk hat ihn von allein | ein Kennwort, und die Freigabe muss eingerichtet sein |
 | Verbindung | bleibt im Rechner | verschlüsselt |
 
-- **Eine Webseite im selben Browser** kann die Maschine nicht bewegen. Der Service nimmt nur Anfragen seiner eigenen Seite an.
+- **Eine Webseite im selben Browser** kann die Maschine nicht bewegen. Der Service nimmt nur Anfragen seiner
+  eigenen Seite an.
 - **Profile und Programme** können auf dem Rechner nichts ausführen und keine Dateien schreiben.
-- **Fünf falsche Kennwörter** sperren den Zugang im Netz für eine Minute, danach jedes Mal doppelt so lang. Den Bildschirm der Maschine
-  betrifft das nie.
+- **Fünf falsche Kennwörter** sperren den Zugang im Netz für eine Minute, danach jedes Mal doppelt so lang.
+  Den Bildschirm der Maschine betrifft das nie.
 
-Warum es so gebaut ist, steht in [ADR-0028](../adr/ADR-0028-rechte-ueber-schluessel-im-netz-nur-beobachten.md).
+Warum es so gebaut ist, steht in
+[ADR-0028](../adr/ADR-0028-rechte-ueber-schluessel-im-netz-nur-beobachten.md).
 
 ## Bekannte Grenzen
 

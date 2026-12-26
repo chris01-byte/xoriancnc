@@ -45,23 +45,24 @@ Die Seite rollt nie. Was hier steht, steht in jeder Ansicht an derselben Stelle.
 | **„Werkzeugwechsel“** | Das Programm wartet auf ein Werkzeug | [Werkzeug wechseln](#werkzeug-wechseln) |
 | **„Störung“** | LinuxCNC ist ausgefallen | [Störungen](stoerungen.md) |
 
-Darunter steht auch, ob die Spindel dreht, ausläuft oder steht. „Steht“ heißt nur dann gemessen, wenn der Umrichter
-seine Drehzahl meldet. Sonst heißt es „Spindel aus oder im Auslauf“, und man sieht selbst nach.
+Darunter steht auch, ob die Spindel dreht, ausläuft oder steht. „Steht“ heißt nur dann gemessen, wenn der
+Umrichter seine Drehzahl meldet. Sonst heißt es „Spindel aus oder im Auslauf“, und man sieht selbst nach.
 
 Werte, die älter als eine halbe Sekunde sind, werden blass. Nach zwei Sekunden deckt **„Keine Verbindung zur
 Maschine“** alles zu.
 
 ## Anhalten
 
-**„Stopp“** steht immer oben rechts. Es hält jede Bewegung an: Programm, einzelne Zeile, Joggen, Referenzfahrt. Auch die
-Spindel schaltet es aus, sie läuft dann aus. Es wirkt beim Drücken, nicht erst beim Loslassen. Die Taste Esc tut dasselbe.
+**„Stopp“** steht immer oben rechts. Es hält jede Bewegung an: Programm, einzelne Zeile, Joggen,
+Referenzfahrt. Auch die Spindel schaltet es aus, sie läuft dann aus. Es wirkt beim Drücken, nicht erst beim
+Loslassen. Die Taste Esc tut dasselbe.
 
 > [!CAUTION]
 > **„Stopp“ ist kein Not-Aus.** Es braucht Software, Rechner und LinuxCNC. Ist jemand in Gefahr, immer den roten
 > Not-Aus-Taster an der Maschine drücken.
 
-Eine Maschine steht nicht sofort. Eine schwere braucht Sekunden, und der Weg ist länger, als man nach der Beschleunigung
-im Profil rechnen würde. Den Bremsweg misst man einmal und hängt ihn an der Maschine aus.
+Eine Maschine steht nicht sofort. Eine schwere braucht Sekunden, und der Weg ist länger, als man nach der
+Beschleunigung im Profil rechnen würde. Den Bremsweg misst man einmal und hängt ihn an der Maschine aus.
 
 Drei Anzeigen bedeuten: **sofort Not-Aus drücken.**
 
@@ -71,8 +72,8 @@ Drei Anzeigen bedeuten: **sofort Not-Aus drücken.**
 | **„Stopp nicht bestätigt“** | Er hat ihn, meldet aber keinen Stillstand |
 | **„Stopp nicht ausgeführt“** | Er konnte ihn nicht ausführen |
 
-Nach „Stopp“ nimmt die Seite kurz nur noch an, was anhält. Das ist Absicht: Wer aus Schreck mehrmals drückt, soll nichts
-in Gang setzen.
+Nach „Stopp“ nimmt die Seite kurz nur noch an, was anhält. Das ist Absicht: Wer aus Schreck mehrmals drückt,
+soll nichts in Gang setzen.
 
 ## Ein Arbeitstag
 
@@ -88,14 +89,15 @@ in Gang setzen.
 
 In der Ansicht **„Einrichten“** rechts **„Maschine einschalten“** drücken.
 
-**Nach jedem Einschalten ist eine Referenzfahrt nötig,** auch nach Not-Aus. Ohne Strom lassen sich Achsen verschieben, und
-die Steuerung merkt es nicht.
+**Nach jedem Einschalten ist eine Referenzfahrt nötig,** auch nach Not-Aus. Ohne Strom lassen sich Achsen
+verschieben, und die Steuerung merkt es nicht.
 
-**„Referenzfahrt“** öffnet eine Rückfrage. Sie nennt, welche Achse zuerst wohin fährt. Der Weg muss frei sein. Dann
-**„Referenzfahrt starten“** drücken.
+**„Referenzfahrt“** öffnet eine Rückfrage. Sie nennt, welche Achse zuerst wohin fährt. Der Weg muss frei sein.
+Dann **„Referenzfahrt starten“** drücken.
 
-Steht dort **„Referenzschalter schon ausgelöst“**, fährt die Achse zuerst andersherum als sonst. Vorher an der Maschine
-nachsehen: Steht sie wirklich auf dem Schalter? Wenn nicht, klemmt er oder ist falsch angeschlossen. Dann nicht starten.
+Steht dort **„Referenzschalter schon ausgelöst“**, fährt die Achse zuerst andersherum als sonst. Vorher an der
+Maschine nachsehen: Steht sie wirklich auf dem Schalter? Wenn nicht, klemmt er oder ist falsch angeschlossen.
+Dann nicht starten.
 
 ## Von Hand fahren
 
@@ -106,14 +108,14 @@ Das heißt hier Joggen. Auf jeder Taste des Kreuzes steht, was ein Druck bewirkt
 
 Unter **„Geschwindigkeit“** stellt man ein, wie schnell. Nach jedem Einschalten gilt wieder die kleinste.
 
-Reißt die Verbindung ab, während jemand hält, bremst die Achse nach spätestens einer halben Sekunde von selbst. Zum
-Weiterfahren neu drücken.
+Reißt die Verbindung ab, während jemand hält, bremst die Achse nach spätestens einer halben Sekunde von
+selbst. Zum Weiterfahren neu drücken.
 
-**Mit der Tastatur** geht es auch: **„Mit Tasten fahren“** einschalten, dann fahren die Pfeiltasten X und Y, Bild auf und
-Bild ab fahren Z. Sobald man etwas anderes berührt, schaltet es sich wieder aus.
+**Mit der Tastatur** geht es auch: **„Mit Tasten fahren“** einschalten, dann fahren die Pfeiltasten X und Y,
+Bild auf und Bild ab fahren Z. Sobald man etwas anderes berührt, schaltet es sich wieder aus.
 
-**Einzelne Zeile (MDI):** In der Ansicht **„Programm“** führt das Feld **„MDI-Zeile“** eine Zeile G-Code aus, etwa `G0 X10`.
-Steht in diesem Wiki „in MDI“, ist dieses Feld gemeint.
+**Einzelne Zeile (MDI):** In der Ansicht **„Programm“** führt das Feld **„MDI-Zeile“** eine Zeile G-Code aus,
+etwa `G0 X10`. Steht in diesem Wiki „in MDI“, ist dieses Feld gemeint.
 
 ## Ein Programm fahren
 
@@ -124,7 +126,8 @@ Steht in diesem Wiki „in MDI“, ist dieses Feld gemeint.
    [Programme](programme.md#der-startdialog).
 5. **„Programm starten“** drücken.
 
-Beim Laden macht XorianCNC eine Kopie, und nur die wird gefahren. Das Original darf man währenddessen ändern oder löschen.
+Beim Laden macht XorianCNC eine Kopie, und nur die wird gefahren. Das Original darf man währenddessen ändern
+oder löschen.
 
 | Taste | Wirkung |
 |---|---|
@@ -133,31 +136,32 @@ Beim Laden macht XorianCNC eine Kopie, und nur die wird gefahren. Das Original d
 | **„Einzelsatz“** | hält nach jeder Zeile an |
 | **„Stopp“** | bricht ab. Ein neuer Start beginnt wieder mit der ersten Zeile |
 
-Die Regler links ändern Vorschub, Eilgang und Drehzahl in Prozent. Sie folgen nur, wenn man ihren Griff zieht. Antippen
-und Wischen verstellen nichts.
+Die Regler links ändern Vorschub, Eilgang und Drehzahl in Prozent. Sie folgen nur, wenn man ihren Griff zieht.
+Antippen und Wischen verstellen nichts.
 
 > [!IMPORTANT]
 > Die Prüfung kennt den Verfahrweg und die Werkzeugtabelle. **Schraubstock, Spannpratzen und Rohteil kennt sie nicht.**
 
 ## Werkzeug wechseln
 
-Verlangt das Programm ein anderes Werkzeug, geht die Spindel aus, Z fährt ganz nach oben, und ein Dialog nennt das Werkzeug.
+Verlangt das Programm ein anderes Werkzeug, geht die Spindel aus, Z fährt ganz nach oben, und ein Dialog nennt
+das Werkzeug.
 
 1. Warten, bis **„Die Spindel steht.“** da steht. Ohne Messwert sagt der Dialog das, dann selbst nachsehen.
 2. Werkzeug einsetzen. Nummer und Durchmesser vergleichen.
-3. Hände aus der Maschine, dann **„T… ist eingesetzt“** eine Sekunde mit einem Finger halten. **Danach laufen Spindel und
-   Achsen sofort an.**
+3. Hände aus der Maschine, dann **„T… ist eingesetzt“** eine Sekunde mit einem Finger halten. **Danach laufen
+   Spindel und Achsen sofort an.**
 
-Abbrechen geht mit **„Stopp“** oben rechts. LinuxCNC rechnet dann weiter mit dem vorigen Werkzeug. Steckt schon das neue, muss man
-es sagen: in MDI `M61 Q…` mit seiner Nummer. Sonst fragt der nächste Start danach.
+Abbrechen geht mit **„Stopp“** oben rechts. LinuxCNC rechnet dann weiter mit dem vorigen Werkzeug. Steckt
+schon das neue, muss man es sagen: in MDI `M61 Q…` mit seiner Nummer. Sonst fragt der nächste Start danach.
 
 ## Meldungen
 
-Die Zeile oben zeigt die wichtigste ungelesene Meldung. Ein Druck darauf öffnet die Liste mit Zeit und Herkunft. Häufige
-Meldungen von LinuxCNC sind übersetzt, der englische Wortlaut steht dabei.
+Die Zeile oben zeigt die wichtigste ungelesene Meldung. Ein Druck darauf öffnet die Liste mit Zeit und
+Herkunft. Häufige Meldungen von LinuxCNC sind übersetzt, der englische Wortlaut steht dabei.
 
-Alles, was je geschah, steht unter **„Diagnose“** im **„Protokoll“** und lässt sich speichern. Bei einem Fehler hilft
-dieses Protokoll am meisten.
+Alles, was je geschah, steht unter **„Diagnose“** im **„Protokoll“** und lässt sich speichern. Bei einem
+Fehler hilft dieses Protokoll am meisten.
 
 ## Tasten
 
@@ -170,6 +174,6 @@ Alles Weitere nennt [`tastenkuerzel.md`](../ui/tastenkuerzel.md).
 
 ## Zusehen
 
-Andere Geräte im selben Netz können zusehen, wenn das eingerichtet ist: Istwerte, Programm, Bahn und Meldungen. Bedienen können sie
-nichts, auch nicht anhalten. Eingerichtet wird es am Maschinenrechner, siehe
+Andere Geräte im selben Netz können zusehen, wenn das eingerichtet ist: Istwerte, Programm, Bahn und
+Meldungen. Bedienen können sie nichts, auch nicht anhalten. Eingerichtet wird es am Maschinenrechner, siehe
 [Kiosk-Betrieb](../service/kiosk-betrieb.md#zusehen-im-netz).

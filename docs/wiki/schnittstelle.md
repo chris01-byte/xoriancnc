@@ -2,8 +2,8 @@
 
 *[Zur Startseite des Wikis](README.md)*
 
-Alles, was die Oberfläche kann, kann auch ein eigenes Programm. Beide benutzen dieselbe Schnittstelle: JSON über eine WebSocket-Verbindung für Status und
-Kommandos, HTTP für Dateien.
+Alles, was die Oberfläche kann, kann auch ein eigenes Programm. Beide benutzen dieselbe Schnittstelle: JSON
+über eine WebSocket-Verbindung für Status und Kommandos, HTTP für Dateien.
 
 > [!CAUTION]
 > Ein Programm, das Kommandos schickt, bewegt eine echte Maschine. Nur am Simulator ausprobieren.
@@ -16,20 +16,23 @@ Kommandos, HTTP für Dateien.
 - [HTTP](#http)
 - [Regeln, die man kennen muss](#regeln-die-man-kennen-muss)
 
-Verbindlich ist der [Vertrag](../api/README.md) mit seinen JSON-Schemata. Zum Nachschlagen: [Kommandos](referenz/kommandos.md),
-[Statusfelder](referenz/status.md), [Ablehnungen und Ereignisse](referenz/ablehnungen-und-meldungen.md).
+Verbindlich ist der [Vertrag](../api/README.md) mit seinen JSON-Schemata. Zum Nachschlagen:
+[Kommandos](referenz/kommandos.md), [Statusfelder](referenz/status.md),
+[Ablehnungen und Ereignisse](referenz/ablehnungen-und-meldungen.md).
 
 ## Anmelden
 
-Adresse: `ws://127.0.0.1:8400/ws`, nur vom selben Rechner aus. Der Zugangsschlüssel steht in `~/.xoriancnc/access/key.json` und ist nur für das Konto lesbar, unter dem
-der Service läuft. Er wechselt mit jedem Neustart des Rechners.
+Adresse: `ws://127.0.0.1:8400/ws`, nur vom selben Rechner aus. Der Zugangsschlüssel steht in
+`~/.xoriancnc/access/key.json` und ist nur für das Konto lesbar, unter dem der Service läuft. Er wechselt mit
+jedem Neustart des Rechners.
 
-Der Service begrüßt jede Verbindung mit `access.required`. Die erste eigene Nachricht muss die Anmeldung sein. Alles andere beendet die Verbindung.
+Der Service begrüßt jede Verbindung mit `access.required`. Die erste eigene Nachricht muss die Anmeldung sein.
+Alles andere beendet die Verbindung.
 
 ## Den Status lesen
 
-Dieses Programm meldet sich an und zeigt laufend, was die Maschine tut. Es braucht nur das Paket `websockets`, das in der Umgebung des Service schon
-da ist.
+Dieses Programm meldet sich an und zeigt laufend, was die Maschine tut. Es braucht nur das Paket `websockets`,
+das in der Umgebung des Service schon da ist.
 
 ```python
 import asyncio
@@ -64,7 +67,8 @@ Vier Regeln stecken darin:
 
 1. **Zuerst kommt alles** (`full: true`), danach nur, was sich geändert hat.
 2. **`invalid` nennt Felder, die gerade nicht lesbar sind.** Ihr alter Wert gilt nicht mehr.
-3. **`activity` sagt, was die Maschine tut,** immer mit genau einem Wert. Nichts anderes selbst daraus ableiten.
+3. **`activity` sagt, was die Maschine tut,** immer mit genau einem Wert. Nichts anderes selbst daraus
+   ableiten.
 4. **`seq` zählt lückenlos.** Fehlt eine Nummer, neu verbinden.
 
 ## Kommandos schicken
@@ -81,13 +85,16 @@ Die Antwort trägt dieselbe `id`:
  "reason": "not_homed", "message": "Nicht alle Achsen sind referenziert."}
 ```
 
-- **Die `id` muss zufällig sein,** nicht gezählt. Sonst hält der Service den Stopp eines Geräts für den eines anderen.
-- **`seen_at` ist das letzte `sent_at` aus dem Status.** Damit lehnt der Service ab, was jemand vor einer veralteten Anzeige entschieden hat: Kommandos
-  ab 2 s, einen gehaltenen Jog und das Fortsetzen ab 0,5 s. Ohne `seen_at` fehlt dieser Schutz.
+- **Die `id` muss zufällig sein,** nicht gezählt. Sonst hält der Service den Stopp eines Geräts für den eines
+  anderen.
+- **`seen_at` ist das letzte `sent_at` aus dem Status.** Damit lehnt der Service ab, was jemand vor einer
+  veralteten Anzeige entschieden hat: Kommandos ab 2 s, einen gehaltenen Jog und das Fortsetzen ab 0,5 s. Ohne
+  `seen_at` fehlt dieser Schutz.
 - **`accepted` heißt:** Es ist geschehen, oder die Bewegung hat begonnen. Ob sie gelingt, sagt der Status.
-- **Kommandos, die anhalten,** bestätigt der Service zweimal: `command.received` sofort und `command.response`, wenn alles steht. Nur bei `jog.stop`
-  heißt die zweite Antwort: Die Achse bremst.
-- **Antworten kommen nicht immer in der Reihenfolge der Kommandos.** Wer auf ein Ergebnis aufbaut, wartet es ab.
+- **Kommandos, die anhalten,** bestätigt der Service zweimal: `command.received` sofort und
+  `command.response`, wenn alles steht. Nur bei `jog.stop` heißt die zweite Antwort: Die Achse bremst.
+- **Antworten kommen nicht immer in der Reihenfolge der Kommandos.** Wer auf ein Ergebnis aufbaut, wartet es
+  ab.
 
 Für einzelne Kommandos von der Kommandozeile gibt es ein fertiges Werkzeug:
 
@@ -103,12 +110,13 @@ Für einzelne Kommandos von der Kommandozeile gibt es ein fertiges Werkzeug:
 4. Befunde mit `severity: "block"` sperren den Start. Solche mit `"confirm"` muss **ein Mensch** beurteilen.
 5. `program.start` mit `check_id`, `mode: "normal"` und den bestätigten Befunden in `confirmed`.
 
-Ob ein Entwurf überhaupt lesbar ist, sagt vorher `POST /api/v1/programs/teil.ngc/preview`, ohne etwas zu speichern.
+Ob ein Entwurf überhaupt lesbar ist, sagt vorher `POST /api/v1/programs/teil.ngc/preview`, ohne etwas zu
+speichern.
 
 ## Ein ganzer Ablauf
 
-So lief es am Simulator mit dem Beispiel `nut.ngc`. Ein Pfeil nach rechts geht an den Service, einer nach links kommt zurück. Der Status ist
-gekürzt.
+So lief es am Simulator mit dem Beispiel `nut.ngc`. Ein Pfeil nach rechts geht an den Service, einer nach
+links kommt zurück. Der Status ist gekürzt.
 
 **Anmelden, einschalten, referenzieren:**
 
@@ -126,7 +134,8 @@ gekürzt.
 ← {"v": 1, "type": "status", "seq": 25, "full": false, "sent_at": 7342373, "data": {"activity": "idle", "homed": {"x": true, "y": true, "z": true}}}
 ```
 
-**Hochladen, laden, prüfen, starten.** Das Hochladen ist eine HTTP-Anfrage, `PUT /api/v1/programs/nut.ngc`, und antwortet mit 201.
+**Hochladen, laden, prüfen, starten.** Das Hochladen ist eine HTTP-Anfrage, `PUT /api/v1/programs/nut.ngc`,
+und antwortet mit 201.
 
 ```text
 → {"v": 1, "type": "command", "id": "e613", "action": "program.load", "params": {"name": "nut.ngc"}, "seen_at": 7345945}
@@ -140,7 +149,8 @@ gekürzt.
 ← {"v": 1, "type": "event", "event_id": "1f75e34d1c614566b0a4be597aeae50c", "name": "program_ended", "severity": "info", "sender": "service", "message": "Programm „nut.ngc“ ist fertig.", "timestamp": "2026-12-26T11:17:26.843702Z", "data": {"program": "nut.ngc", "outcome": "finished", "line": 14, "total_lines": 15}, "number": 1}
 ```
 
-**Wenn etwas nicht geht,** sieht es so aus. Zuerst ein Start mit einer alten Prüfung, dann ein Kommando während einer Fahrt:
+**Wenn etwas nicht geht,** sieht es so aus. Zuerst ein Start mit einer alten Prüfung, dann ein Kommando
+während einer Fahrt:
 
 ```text
 ← {"v": 1, "type": "command.response", "id": "7d20", "status": "rejected", "reason": "check_outdated", "message": "Seit der Startprüfung hat sich etwas geändert. Bitte neu prüfen."}
@@ -155,7 +165,8 @@ Und so ein Befund, den ein Mensch beurteilen muss, bevor er in `confirmed` stehe
 
 ## HTTP
 
-Die Anmeldung gibt ein `access_token` zurück. Es gehört als Kopfzeile `X-Xorian-Access` in jede HTTP-Anfrage und gilt, solange die WebSocket-Verbindung besteht.
+Die Anmeldung gibt ein `access_token` zurück. Es gehört als Kopfzeile `X-Xorian-Access` in jede HTTP-Anfrage
+und gilt, solange die WebSocket-Verbindung besteht.
 
 Die häufigsten Wege, alle unter `http://127.0.0.1:8400/api/v1`:
 
@@ -171,13 +182,17 @@ Alle Wege mit Antworten und Fehlern: [Vertrag, HTTP-Schnittstelle](../api/README
 
 ## Regeln, die man kennen muss
 
-- **Nach `accepted` erst einen neueren Status abwarten.** Die Antwort kommt oft vor dem Status, der die Bewegung zeigt. Wer gleich auf `idle` prüft, hält
-  den alten Status für das Ende. Schickt er dann das nächste Kommando, lehnt der Service es mit `busy` ab.
-- **Ein gehaltener Jog** (`jog.start`) muss alle 0,15 s mit `jog.renew` erneuert werden. Nach 0,5 s ohne Erneuerung hält die Achse an.
+- **Nach `accepted` erst einen neueren Status abwarten.** Die Antwort kommt oft vor dem Status, der die
+  Bewegung zeigt. Wer gleich auf `idle` prüft, hält den alten Status für das Ende. Schickt er dann das nächste
+  Kommando, lehnt der Service es mit `busy` ab.
+- **Ein gehaltener Jog** (`jog.start`) muss alle 0,15 s mit `jog.renew` erneuert werden. Nach 0,5 s ohne
+  Erneuerung hält die Achse an.
 - **Aus dem Netz** darf niemand Kommandos schicken, auch nicht mit dem Schlüssel.
-- **Ein eigener Webbrowser-Client** auf einer anderen Adresse wird abgewiesen: Der Service prüft die Herkunft jeder Anfrage.
+- **Ein eigener Webbrowser-Client** auf einer anderen Adresse wird abgewiesen: Der Service prüft die Herkunft
+  jeder Anfrage.
 - **Gesperrte Funktionen** nennt das Statusfeld `unavailable_functions`.
-- **Unbekannte Felder ignorieren.** So bleibt ein Programm auch mit neueren Fassungen verträglich. Solange es keine erste Freigabe gibt, kann sich der
-  Vertrag aber noch ändern.
+- **Unbekannte Felder ignorieren.** So bleibt ein Programm auch mit neueren Fassungen verträglich. Solange es
+  keine erste Freigabe gibt, kann sich der Vertrag aber noch ändern.
 
-Eine eigene, eingeschränkte Schnittstelle für KI-Agenten, die Aufträge vorbereiten, ist [geplant](fuer-ki-agenten.md#geplant-agenten-bereiten-aufträge-vor).
+Eine eigene, eingeschränkte Schnittstelle für KI-Agenten, die Aufträge vorbereiten, ist
+[geplant](fuer-ki-agenten.md#geplant-agenten-bereiten-aufträge-vor).

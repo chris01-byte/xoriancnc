@@ -2,8 +2,8 @@
 
 *[Zur Startseite des Wikis](README.md)*
 
-Ein Programm ist eine Textdatei mit G-Code. Jede Zeile sagt der Maschine, was sie als Nächstes tut. Diese Seite nennt, was
-XorianCNC davon annimmt, was es ablehnt und warum.
+Ein Programm ist eine Textdatei mit G-Code. Jede Zeile sagt der Maschine, was sie als Nächstes tut. Diese
+Seite nennt, was XorianCNC davon annimmt, was es ablehnt und warum.
 
 - [Regeln für die Datei](#regeln-für-die-datei)
 - [Programme aus CAM](#programme-aus-cam)
@@ -28,7 +28,8 @@ Ein kleines Beispiel, das im Simulator läuft, liegt unter
 
 ## Programme aus CAM
 
-Programme wie Fusion oder FreeCAD schreiben G-Code mit einem Postprozessor. Diese Einstellungen passen zu XorianCNC:
+Programme wie Fusion oder FreeCAD schreiben G-Code mit einem Postprozessor. Diese Einstellungen passen zu
+XorianCNC:
 
 - Postprozessor für **LinuxCNC**, Einheit Millimeter
 - Bögen bis höchstens 180° oder nur Geraden, **keine Splines**
@@ -37,11 +38,13 @@ Programme wie Fusion oder FreeCAD schreiben G-Code mit einem Postprozessor. Dies
 - dieselben Werkzeugnummern wie in der Werkzeugtabelle der Maschine
 - Radiuskorrektur vom CAM rechnen lassen, nicht mit `G41` und `G42`
 
-Ausprobiert ist das bisher mit selbst geschriebenen Programmen, noch nicht mit der Ausgabe eines bestimmten CAM.
+Ausprobiert ist das bisher mit selbst geschriebenen Programmen, noch nicht mit der Ausgabe eines bestimmten
+CAM.
 
 ## Was am Anfang jedes Programms gilt
 
-XorianCNC stellt vor jedem Start denselben Grundzustand her. Was der Vorgänger eingestellt hat, wirkt nicht nach:
+XorianCNC stellt vor jedem Start denselben Grundzustand her. Was der Vorgänger eingestellt hat, wirkt nicht
+nach:
 
 | Es gilt | G-Code |
 |---|---|
@@ -50,7 +53,8 @@ XorianCNC stellt vor jedem Start denselben Grundzustand her. Was der Vorgänger 
 | Vorschub in mm/min, Drehzahl fest | `G94 G97` |
 | Ecken auf 0,05 mm genau | `G64 P0.05` |
 
-**Nicht zurückgesetzt** werden das gewählte Koordinatensystem und die Längenkorrektur. Den Nullpunkt nennt der Startdialog.
+**Nicht zurückgesetzt** werden das gewählte Koordinatensystem und die Längenkorrektur. Den Nullpunkt nennt der
+Startdialog.
 
 ## Befehle
 
@@ -76,10 +80,12 @@ Jeden Befehl erklärt das [Handbuch von LinuxCNC](https://linuxcnc.org/docs/stab
 
 ## Was gesperrt ist
 
-**Schon beim Hochladen** lehnt der Service ab, was mit Fräsen nichts zu tun hat: `LOGOPEN`, `LOGAPPEND` und `PROBEOPEN`
-schreiben Dateien, und manche Namen von Unterprogrammen führt LinuxCNC als Befehl des Rechners aus.
+**Schon beim Hochladen** lehnt der Service ab, was mit Fräsen nichts zu tun hat: `LOGOPEN`, `LOGAPPEND` und
+`PROBEOPEN` schreiben Dateien, und manche Namen von Unterprogrammen führt LinuxCNC als Befehl des Rechners
+aus.
 
-**Beim Start** sperrt die Prüfung alles, womit die Maschine etwas anderes fahren würde, als die Vorschau zeigt. Zum Beispiel:
+**Beim Start** sperrt die Prüfung alles, womit die Maschine etwas anderes fahren würde, als die Vorschau
+zeigt. Zum Beispiel:
 
 | Gesperrt | Stattdessen |
 |---|---|
@@ -116,22 +122,24 @@ Am häufigsten kommen diese:
 | Es gilt ein anderes Koordinatensystem als zuletzt | Jedes Programmende stellt auf `G54` zurück |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. In MDI mit `M61 Q…` nennen |
 
-Nach der Prüfung darf sich nichts ändern. Bewegt jemand eine Achse oder setzt einen Nullpunkt, ist sie ungültig, und
-der Dialog verlangt eine neue.
+Nach der Prüfung darf sich nichts ändern. Bewegt jemand eine Achse oder setzt einen Nullpunkt, ist sie
+ungültig, und der Dialog verlangt eine neue.
 
-**Was die Prüfung nicht weiß:** wo Spannmittel und Rohteil sind, ob das richtige Werkzeug steckt und ob Vorschub und Drehzahl zum
-Werkstoff passen.
+**Was die Prüfung nicht weiß:** wo Spannmittel und Rohteil sind, ob das richtige Werkzeug steckt und ob
+Vorschub und Drehzahl zum Werkstoff passen.
 
 ## Im Lauf
 
 - **Gefahren wird die Kopie vom Laden.** Wer das Original ändert, muss neu laden.
-- **Fortschritt und Restzeit** sind geschätzt. Im Simulator lagen sie meist 5 bis 20 % zu niedrig. Werkzeugwechsel zählen nicht mit.
-- **Verlässt eine Achse den geprüften Bereich,** hält die Maschine an. Das darf nie vorkommen. Protokoll speichern und melden.
+- **Fortschritt und Restzeit** sind geschätzt. Im Simulator lagen sie meist 5 bis 20 % zu niedrig.
+  Werkzeugwechsel zählen nicht mit.
+- **Verlässt eine Achse den geprüften Bereich,** hält die Maschine an. Das darf nie vorkommen. Protokoll
+  speichern und melden.
 
 ## Nach dem Ende
 
-Spindel und Kühlung sind aus, es gelten wieder Millimeter und absolute Maße. Das Koordinatensystem steht auf `G54`, auch wenn das Programm
-ein anderes benutzt hat.
+Spindel und Kühlung sind aus, es gelten wieder Millimeter und absolute Maße. Das Koordinatensystem steht auf
+`G54`, auch wenn das Programm ein anderes benutzt hat.
 
-Nach einem **„Stopp“** sind Spindel und Kühlung ebenfalls aus. Das Koordinatensystem bleibt aber das, welches zuletzt galt. Der nächste
-Start beginnt wieder mit der ersten Zeile. Mitten im Programm einsteigen geht nicht.
+Nach einem **„Stopp“** sind Spindel und Kühlung ebenfalls aus. Das Koordinatensystem bleibt aber das, welches
+zuletzt galt. Der nächste Start beginnt wieder mit der ersten Zeile. Mitten im Programm einsteigen geht nicht.

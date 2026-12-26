@@ -44,14 +44,15 @@ Alle Anzeigen mit Einzelheiten stehen unter [Steuerung und Meldungen](../service
 Ein laufendes Programm fährt weiter, auch ohne Fenster. Soll die Maschine stehen: Not-Aus.
 
 - **Am Kiosk** öffnet sich das Fenster nach wenigen Sekunden von allein wieder.
-- **Sonst** braucht ein neues Fenster die Adresse mit dem Zugangsschlüssel. Im Ordner `xoriancnc` ein Terminal öffnen und eingeben:
+- **Sonst** braucht ein neues Fenster die Adresse mit dem Zugangsschlüssel. Im Ordner `xoriancnc` ein Terminal
+  öffnen und eingeben:
 
 ```bash
 .venv/bin/python -m xoriand --show-link
 ```
 
-Die Seite zeigt dann sofort, was die Maschine gerade tut. Wie man am installierten Rechner ein zweites Fenster öffnet, steht unter
-[Kiosk-Betrieb](../service/kiosk-betrieb.md#wer-bedienen-darf).
+Die Seite zeigt dann sofort, was die Maschine gerade tut. Wie man am installierten Rechner ein zweites Fenster
+öffnet, steht unter [Kiosk-Betrieb](../service/kiosk-betrieb.md#wer-bedienen-darf).
 
 ## Die Steuerung startet nicht
 
@@ -95,5 +96,6 @@ Wer einen Fehler meldet, hilft mit drei Dingen am meisten:
 2. dem Programm, das lief
 3. einem Satz, was man erwartet hat und was stattdessen geschah
 
-Gemeldet wird auf [GitHub unter „Issues“](https://github.com/chris01-byte/xoriancnc/issues). Die Seite ist öffentlich, im Protokoll stehen Namen von
-Programmen und Adressen aus dem eigenen Netz. Vorher durchsehen. Den Zugangsschlüssel enthält es nicht.
+Gemeldet wird auf [GitHub unter „Issues“](https://github.com/chris01-byte/xoriancnc/issues). Die Seite ist
+öffentlich, im Protokoll stehen Namen von Programmen und Adressen aus dem eigenen Netz. Vorher durchsehen. Den
+Zugangsschlüssel enthält es nicht.

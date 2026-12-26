@@ -2,8 +2,8 @@
 
 *[Zur Startseite des Wikis](README.md)*
 
-Diese Anleitung führt vom leeren Rechner bis zum ersten Programm im Simulator. Dafür braucht es keine
-Maschine und keine Programmierkenntnisse. Einplanen sollte man etwa eine Stunde.
+Diese Anleitung führt vom leeren Rechner bis zum ersten Programm im Simulator. Dafür braucht es keine Maschine
+und keine Programmierkenntnisse. Einplanen sollte man etwa eine Stunde.
 
 Danach steht, was bis zur echten Maschine noch fehlt.
 
@@ -88,12 +88,12 @@ Im Terminal erscheint eine Zeile wie diese:
 Oberfläche öffnen: http://127.0.0.1:8400/#key=…
 ```
 
-**Schritt 6: Die Adresse öffnen.** Mit gedrückter Strg-Taste auf die Adresse klicken oder sie in einen
-Browser kopieren, samt allem hinter dem `#`. Das ist der Zugangsschlüssel. Ohne ihn zeigt die Seite nur
-**„Kein Zugang“**.
+**Schritt 6: Die Adresse öffnen.** Mit gedrückter Strg-Taste auf die Adresse klicken oder sie in einen Browser
+kopieren, samt allem hinter dem `#`. Das ist der Zugangsschlüssel. Ohne ihn zeigt die Seite nur **„Kein
+Zugang“**.
 
-Nach etwa zwei Sekunden steht oben links **„Not-Aus“**. Das ist richtig so: Nach jedem Start ist die
-Maschine aus.
+Nach etwa zwei Sekunden steht oben links **„Not-Aus“**. Das ist richtig so: Nach jedem Start ist die Maschine
+aus.
 
 ![Die Oberfläche nach dem Start](bilder/nach-dem-start.png)
 
@@ -119,14 +119,14 @@ Der Simulator verhält sich wie eine Maschine, nur ohne Motoren. Man kann nichts
 
 **Von Hand fahren**
 
-3. Unter **„Schrittweite“** 1 mm wählen und eine Taste des Kreuzes drücken. Der Istwert links ändert sich
-   um genau 1 mm.
+3. Unter **„Schrittweite“** 1 mm wählen und eine Taste des Kreuzes drücken. Der Istwert links ändert sich um
+   genau 1 mm.
 4. **„Dauernd“** wählen und eine Taste halten. Die Achse fährt, bis man loslässt.
 
 **Nullpunkt setzen**
 
-5. X und Y etwa in die Mitte fahren. Dann **„X auf 0 setzen“** drücken und bestätigen, ebenso für Y. Jetzt zählt das Programm
-   von hier aus. Z bleibt für dieses Beispiel, wo es ist.
+5. X und Y etwa in die Mitte fahren. Dann **„X auf 0 setzen“** drücken und bestätigen, ebenso für Y. Jetzt
+   zählt das Programm von hier aus. Z bleibt für dieses Beispiel, wo es ist.
 
 **Programm laden und starten**
 
@@ -145,9 +145,9 @@ Mehr dazu unter [Bedienung](bedienung.md).
 
 ## Teil 3: Abnahme
 
-Die Freigabestufe F1 heißt: Die Software arbeitet im Simulator so, wie sie soll. Das prüft der Betreiber selbst, also wer
-die Maschine später benutzen will. Dafür gibt es eine Liste zum Abhaken: [Abnahme F1](../loesungskonzept/abnahme-f1.md).
-Sie dauert etwa eine Stunde.
+Die Freigabestufe F1 heißt: Die Software arbeitet im Simulator so, wie sie soll. Das prüft der Betreiber
+selbst, also wer die Maschine später benutzen will. Dafür gibt es eine Liste zum Abhaken:
+[Abnahme F1](../loesungskonzept/abnahme-f1.md). Sie dauert etwa eine Stunde.
 
 ## Der Weg zur echten Maschine
 
@@ -166,19 +166,22 @@ Die Pakete (LP) erklärt [Stand und Geschichte](geschichte.md).
 
 **Schon jetzt vorbereiten** lässt sich:
 
-- **Not-Aus** als Schaltung in Hardware, die den Antrieben den Strom nimmt. Software darf dabei keine Rolle spielen.
+- **Not-Aus** als Schaltung in Hardware, die den Antrieben den Strom nimmt. Software darf dabei keine Rolle
+  spielen.
 - **Schalter als Öffner.** Dann fällt ein abgerissener Draht auf.
 - **Ein eigener Referenzschalter je Achse,** getrennt vom Endschalter.
 - **Z gegen Absinken sichern,** wenn die Achse schwer ist und keine Bremse hat.
-- **Alle Maße der Maschine notieren:** Verfahrwege, Schritte je Millimeter, Geschwindigkeiten, Klemmen. Welche Angaben ein
-  Profil braucht, steht unter [Maschinenprofil](maschinenprofil.md).
+- **Alle Maße der Maschine notieren:** Verfahrwege, Schritte je Millimeter, Geschwindigkeiten, Klemmen. Welche
+  Angaben ein Profil braucht, steht unter [Maschinenprofil](maschinenprofil.md).
 
 Die Warum-Fragen dazu beantworten die
 [Entscheidungen des Betreibers](../loesungskonzept/loesungskonzept.md#2-entscheidungen-des-betreibers).
 
-**Wenn es so weit ist,** führen zwei Anleitungen weiter. Beide sind Entwürfe, bis die Stufen F2 und F4 erreicht sind:
+**Wenn es so weit ist,** führen zwei Anleitungen weiter. Beide sind Entwürfe, bis die Stufen F2 und F4
+erreicht sind:
 
-- [Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md): jede Prüfung an der Maschine, in Reihenfolge
+- [Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md): jede Prüfung an der Maschine, in
+  Reihenfolge
 - [Kiosk-Betrieb](../service/kiosk-betrieb.md): XorianCNC startet mit dem Rechner und füllt den Bildschirm
 
 ## Wenn etwas nicht klappt

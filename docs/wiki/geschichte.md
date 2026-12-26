@@ -10,8 +10,9 @@
 
 ## Wo das Projekt steht
 
-**Stand 26. Dezember 2026:** Alles läuft mit LinuxCNC 2.9.4 im Simulator. An einer Maschine ist nichts geprüft. Die Freigabestufe F1 (Simulator) kann der
-Betreiber abnehmen, die Stufen F2 bis F4 folgen, siehe [Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine).
+**Stand 26. Dezember 2026:** Alles läuft mit LinuxCNC 2.9.4 im Simulator. An einer Maschine ist nichts
+geprüft. Die Freigabestufe F1 (Simulator) kann der Betreiber abnehmen, die Stufen F2 bis F4 folgen, siehe
+[Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine).
 
 ## Wie es dazu kam
 
@@ -23,8 +24,8 @@ Betreiber abnehmen, die Stufen F2 bis F4 folgen, siehe [Inbetriebnahme](inbetrie
 | seit 23.12.2026 | Umbau, Paket für Paket. Dabei fallen weitere Fehler auf, auch in LinuxCNC selbst |
 | 25.12.2026 | Das Repository wird öffentlich, die Oberfläche bekommt ihr heutiges Aussehen |
 
-**Warum so viele Mängel?** Die ersten Tests liefen gegen Attrappen, nicht gegen echtes LinuxCNC. Was dort grün war, fuhr in Wirklichkeit anders. Seitdem beweist jede
-wichtige Zusage ein Test am echten LinuxCNC.
+**Warum so viele Mängel?** Die ersten Tests liefen gegen Attrappen, nicht gegen echtes LinuxCNC. Was dort grün
+war, fuhr in Wirklichkeit anders. Seitdem beweist jede wichtige Zusage ein Test am echten LinuxCNC.
 
 ## Die Pakete
 
@@ -48,12 +49,14 @@ wichtige Zusage ein Test am echten LinuxCNC.
 | LP-15 | Installation, Kiosk, Update | offen |
 | LP-16 | KI-Agenten bereiten Aufträge vor | geplant |
 
-Einzelheiten, Reihenfolge und Entscheidungen: [Umsetzungsplan](../loesungskonzept/loesungskonzept.md#7-umsetzungsplan).
+Einzelheiten, Reihenfolge und Entscheidungen:
+[Umsetzungsplan](../loesungskonzept/loesungskonzept.md#7-umsetzungsplan).
 
 ## Wie gearbeitet wird
 
-KI-Agenten schreiben Code, Tests und Doku. Der Betreiber entscheidet, was gebaut wird, und nimmt jede Stufe selbst ab. Nach jedem Paket prüfen andere Agenten nach, die
-nicht daran mitgeschrieben haben. Auf den Hauptstand kommt nichts ohne einen Menschen.
+KI-Agenten schreiben Code, Tests und Doku. Der Betreiber entscheidet, was gebaut wird, und nimmt jede Stufe
+selbst ab. Nach jedem Paket prüfen andere Agenten nach, die nicht daran mitgeschrieben haben. Auf den
+Hauptstand kommt nichts ohne einen Menschen.
 
 ## Weiterlesen
 

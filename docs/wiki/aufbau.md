@@ -2,8 +2,8 @@
 
 *[Zur Startseite des Wikis](README.md)*
 
-Diese Seite zeigt, aus welchen Teilen XorianCNC besteht und was welches Teil tut. Sie richtet sich an alle, die es verstehen oder verändern
-wollen.
+Diese Seite zeigt, aus welchen Teilen XorianCNC besteht und was welches Teil tut. Sie richtet sich an alle,
+die es verstehen oder verändern wollen.
 
 - [Auf einen Blick](#auf-einen-blick)
 - [Die Teile](#die-teile)
@@ -22,7 +22,7 @@ flowchart TB
   preview["Vorschauprozess<br/>rechnet die Bahn"]
   machine["Maschinenprozess<br/>entscheidet, was erlaubt ist"]
   lcnc["LinuxCNC<br/>führt G-Code aus"]
-  rt["Echtzeitteil mit Freigabekette<br/>regelt die Achsen, 1000-mal je Sekunde"]
+  rt["Echtzeitteil, Freigabekette<br/>regelt die Achsen,<br/>tausendmal je Sekunde"]
   card["Mesa-Karte, Antriebe, Schalter"]
 
   ui <-->|"JSON über WebSocket und HTTP"| service
@@ -34,7 +34,8 @@ flowchart TB
   rt <--> card
 ```
 
-LinuxCNC bleibt unverändert. XorianCNC ersetzt nur, was darüber liegt: Oberfläche, Einrichtung und Überwachung.
+LinuxCNC bleibt unverändert. XorianCNC ersetzt nur, was darüber liegt: Oberfläche, Einrichtung und
+Überwachung.
 
 ## Die Teile
 
@@ -47,16 +48,19 @@ LinuxCNC bleibt unverändert. XorianCNC ersetzt nur, was darüber liegt: Oberfl�
 | **LinuxCNC** | fremd, unverändert | führt G-Code aus und plant die Bewegung | XorianCNC |
 | **Freigabekette** | Bausteine von LinuxCNC | gibt Achsen und Spindel nur frei, solange das Lebenszeichen kommt | allem anderen |
 
-**Warum so viele Prozesse?** Damit ein Fehler in einem Teil die anderen nicht mitreißt. Eine endlose Vorschau hält keinen Stopp auf, und
-ein Absturz des Service lässt keine Achse weiterfahren.
+**Warum so viele Prozesse?** Damit ein Fehler in einem Teil die anderen nicht mitreißt. Eine endlose Vorschau
+hält keinen Stopp auf, und ein Absturz des Service lässt keine Achse weiterfahren.
 
 ## Der Weg eines Kommandos
 
 Beispiel: Jemand drückt „X plus“ mit 1 mm Schrittweite.
 
-1. Die Oberfläche schickt `jog.increment` mit Achse, Weg und Geschwindigkeit, dazu die Zeit der Werte, die sie gerade zeigt.
-2. Der Service prüft die Form gegen den Vertrag, die Rolle, das Alter der Anzeige und die Grenzen aus dem Profil.
-3. Der Maschinenprozess prüft, ob es bei dem, was die Maschine gerade tut, erlaubt ist. **Diese Prüfung gilt.**
+1. Die Oberfläche schickt `jog.increment` mit Achse, Weg und Geschwindigkeit, dazu die Zeit der Werte, die sie
+   gerade zeigt.
+2. Der Service prüft die Form gegen den Vertrag, die Rolle, das Alter der Anzeige und die Grenzen aus dem
+   Profil.
+3. Der Maschinenprozess prüft, ob es bei dem, was die Maschine gerade tut, erlaubt ist. **Diese Prüfung
+   gilt.**
 4. Er gibt LinuxCNC das Kommando und beobachtet, ob die Achse wirklich fährt.
 5. Die Antwort geht denselben Weg zurück: angenommen oder abgelehnt, mit Grund.
 6. Unabhängig davon kommt der neue Status. Nur ihn zeigt die Oberfläche an.
@@ -68,8 +72,10 @@ Was wann erlaubt ist, steht in einer Tabelle, die ein Test Zelle für Zelle mit 
 
 1. **Hochladen** speichert die Datei. Gefährliche Befehle lehnt der Service ab.
 2. **Laden** macht eine unveränderliche Laufkopie. Nur sie öffnet LinuxCNC.
-3. **Vorschau:** Ein eigener Prozess rechnet die Bahn mit demselben Interpreter, den auch LinuxCNC benutzt. Er hat höchstens 15 s und 600 MiB.
-4. **Startprüfung** vergleicht die Bahn mit Verfahrweg, Werkzeugtabelle und Nullpunkt und gibt eine Kennung aus.
+3. **Vorschau:** Ein eigener Prozess rechnet die Bahn mit demselben Interpreter, den auch LinuxCNC benutzt. Er
+   hat höchstens 15 s und 600 MiB.
+4. **Startprüfung** vergleicht die Bahn mit Verfahrweg, Werkzeugtabelle und Nullpunkt und gibt eine Kennung
+   aus.
 5. **Start** gilt nur mit dieser Kennung. Hat sich seitdem etwas geändert, ist sie wertlos.
 6. **Im Lauf** vergleicht der Maschinenprozess die wirkliche Lage mit dem geprüften Bereich.
 
@@ -85,7 +91,8 @@ Alles liegt unter `~/.xoriancnc/`, beim installierten Dienst unter `/var/lib/xor
 | `log/` | Protokoll, eine Datei je Monat |
 | `access/` | Zugangsschlüssel und Startseite |
 
-Einstellungen, die nur root ändern darf, liegen unter `/etc/xoriancnc/`: Freigabe für das Netz und eigene HAL-Zeilen.
+Einstellungen, die nur root ändern darf, liegen unter `/etc/xoriancnc/`: Freigabe für das Netz und eigene
+HAL-Zeilen.
 
 ## Quelltext
 
@@ -104,15 +111,17 @@ Einstellungen, die nur root ändern darf, liegen unter `/etc/xoriancnc/`: Freiga
 | `deploy/` | Installation, Dienst, Kiosk |
 | `tools/` | Hilfsprogramme |
 
-Was jede Datei im Kern tut, steht unter [Steuerung und Meldungen](../service/steuerung.md#für-entwickler). Dort stehen auch die Eigenheiten von LinuxCNC, die
-man kennen muss.
+Was jede Datei im Kern tut, steht unter [Steuerung und Meldungen](../service/steuerung.md#für-entwickler).
+Dort stehen auch die Eigenheiten von LinuxCNC, die man kennen muss.
 
 ## Grundsätze
 
-1. **Sicherheit liegt nie in der Oberfläche.** Sie darf Knöpfe ausgrauen, entscheiden tut der Maschinenprozess.
+1. **Sicherheit liegt nie in der Oberfläche.** Sie darf Knöpfe ausgrauen, entscheiden tut der
+   Maschinenprozess.
 2. **Die Oberfläche leitet nichts selbst ab.** Sie zeigt, was der Status sagt.
 3. **Der Vertrag kommt zuerst.** Neue Felder entstehen in `docs/api/`, dann im Code.
 4. **Nur `service/src/core/` kennt LinuxCNC.**
 5. **Die Vorschau rechnet der Service,** nie der Browser.
 
-Die Regeln im Wortlaut stehen in [`AGENTS.md`](../../AGENTS.md), die Gründe in den [Entscheidungen](referenz/entscheidungen.md).
+Die Regeln im Wortlaut stehen in [`AGENTS.md`](../../AGENTS.md), die Gründe in den
+[Entscheidungen](referenz/entscheidungen.md).
