@@ -10,6 +10,10 @@ LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 > [Prüfbericht](audit/2026-12-23/pruefbericht.md), die Abhilfe im
 > [Lösungskonzept](docs/loesungskonzept/loesungskonzept.md).
 
+**Anleitungen und Nachschlagewerk** stehen im [Wiki](docs/wiki/README.md): von der
+[Inbetriebnahme](docs/wiki/inbetriebnahme.md) bis zu jedem einzelnen Kommando. KI-Agenten beginnen
+[hier](docs/wiki/fuer-ki-agenten.md).
+
 **Stand:** Die zwölf Meilensteine sind programmiert, aber noch nicht
 betriebsreif. Der Umbau folgt den Paketen des Lösungskonzepts. Fertig sind
 LP-0 (Sperren), LP-1 (Tests und automatische Prüfung), LP-2 (Start, Überwachung
@@ -59,6 +63,7 @@ geführtem Einrichtungsassistenten.
 | Pfad        | Inhalt |
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
+| `docs/wiki/` | Anleitungen und Nachschlagewerk, für Menschen und KI-Agenten |
 | `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0036) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
 | `docs/ui/`  | Bildschirm, Tasten und Gestaltung |
@@ -183,8 +188,8 @@ verbindliche Zulässigkeitsmatrix in
 [`docs/service/zustandsmaschine.md`](docs/service/zustandsmaschine.md).
 Die HTTP-Formen für Upload, Download und Vorschau stehen in
 [`docs/api/README.md`](docs/api/README.md). Das Beispielprogramm
-[`profiles/beispiele/nut.ngc`](profiles/beispiele/nut.ngc) enthält eine
-einfache Nut mit Eilgang, Vorschub und Bögen.
+[`profiles/beispiele/nut.ngc`](profiles/beispiele/nut.ngc) fräst eine
+rechteckige Nut mit runden Ecken.
 
 ## Automatische Prüfung
 
@@ -193,7 +198,7 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 
 | Auftrag | Prüft | Soll-Ergebnis |
 |---|---|---|
-| Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket | grün |
+| Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket, Wiki stimmt mit Vertrag und Oberfläche überein | grün |
 | Eingebaute Fehler, Teil 1 bis 4 | ob die Tests absichtlich eingebaute Fehler bemerken, jeder Teil ein Viertel der Liste | grün |
 | Oberfläche und Shell-Skripte | Typen, Stil, Tests, Produktions-Build | grün |
 | Oberfläche, eingebaute Fehler, Teil 1 bis 4 | dasselbe wie beim Service für die Tests der Oberfläche | grün |
@@ -249,15 +254,11 @@ einschließlich WebSocket-Upgrade und `/api` an `http://127.0.0.1:8400` weiter:
 npm --prefix ui run dev
 ```
 
-Entwicklung und CI benutzen npm mit `package-lock.json`, die Skripte in
-`deploy/` noch pnpm mit `pnpm-lock.yaml`. Wer eine Abhängigkeit ändert, muss
-beide Dateien erneuern.
+Vite nennt eine Adresse, meist `http://localhost:5173/`. Daran gehört wie im Schnellstart der
+Teil ab `#key=` aus `--show-link`. Läuft der Service auf einem anderen Rechner, hilft ein
+[SSH-Tunnel](#von-einem-anderen-rechner-aus).
 
-Für einen Service auf einem anderen Host können `VITE_SERVICE_WS_URL` und
-`VITE_SERVICE_HTTP_URL` auf vollständige `ws://`/`wss://` beziehungsweise
-`http://`/`https://`-Adressen gesetzt werden. Einen gehaltenen Jog erneuert die
-Oberfläche alle 150 ms. Bleibt das 0,5 s aus, hält der Maschinenprozess die Achse an.
-Danach fährt sie erst nach einem neuen Druck, nie von selbst.
+Alles Übrige zur Mitarbeit steht im Wiki unter [Entwicklung](docs/wiki/entwicklung.md).
 
 Die UI-Prüfungen laufen ohne Service mit einem WebSocket-Fake:
 

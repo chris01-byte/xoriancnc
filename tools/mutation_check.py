@@ -41,6 +41,7 @@ UNRELATED = (
     "test_deploy_scripts.py",
     "test_integration_guard.py",
     "test_mutation_check.py",
+    "test_wiki.py",
 )
 # Starten Prozesse und warten auf sie. Sie laufen zuletzt, meist ist der Fehler dann schon bemerkt.
 WAITING = ("test_control.py", "test_runtime_supervisor.py", "test_preview_service.py")

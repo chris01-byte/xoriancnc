@@ -247,8 +247,8 @@
       "description": "Beginnt einen gehaltenen Jog mit einer Frist von 0,5 s. Ohne jog.renew hält ihn der Totmann danach an.",
       "properties": {
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
-        "direction": { "enum": ["plus", "minus"] },
-        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 }
+        "direction": { "enum": ["plus", "minus"], "description": "In Maschinenkoordinaten." },
+        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Höchstens die Geschwindigkeit der Achse im Profil." }
       },
       "required": ["axis", "direction", "velocity_mm_min"],
       "additionalProperties": false
@@ -270,9 +270,9 @@
       "type": "object",
       "properties": {
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
-        "direction": { "enum": ["plus", "minus"] },
-        "distance_mm": { "type": "number", "exclusiveMinimum": 0 },
-        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 }
+        "direction": { "enum": ["plus", "minus"], "description": "In Maschinenkoordinaten." },
+        "distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Weg in mm. Das Ziel muss im Verfahrweg liegen." },
+        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Höchstens die Geschwindigkeit der Achse im Profil." }
       },
       "required": ["axis", "direction", "distance_mm", "velocity_mm_min"],
       "additionalProperties": false
@@ -291,15 +291,15 @@
     },
     "params.mdi.execute": {
       "type": "object",
-      "properties": { "line": { "type": "string", "minLength": 1, "maxLength": 254 } },
+      "properties": { "line": { "type": "string", "minLength": 1, "maxLength": 254, "description": "Eine Zeile G-Code. Sie darf höchstens 254 Byte lang sein, Umlaute zählen doppelt." } },
       "required": ["line"],
       "additionalProperties": false
     },
     "params.override.set": {
       "type": "object",
       "properties": {
-        "target": { "enum": ["feed", "rapid", "spindle"] },
-        "value": { "type": "number", "minimum": 0, "maximum": 200 }
+        "target": { "enum": ["feed", "rapid", "spindle"], "description": "feed = Vorschub; rapid = Eilgang; spindle = Spindeldrehzahl." },
+        "value": { "type": "number", "minimum": 0, "maximum": 200, "description": "In Prozent. Beim Eilgang höchstens 100." }
       },
       "required": ["target", "value"],
       "additionalProperties": false,
@@ -318,7 +318,7 @@
     },
     "params.program.set_single_block": {
       "type": "object",
-      "properties": { "enabled": { "type": "boolean" } },
+      "properties": { "enabled": { "type": "boolean", "description": "true hält nach jedem Satz an." } },
       "required": ["enabled"],
       "additionalProperties": false
     },
@@ -346,6 +346,7 @@
     },
     "params.tool.table.update": {
       "type": "object",
+      "description": "Ersetzt die ganze Tabelle. Was fehlt, ist danach gelöscht.",
       "properties": {
         "tools": { "$ref": "tool.schema.json#/$defs/tools" }
       },
@@ -374,7 +375,7 @@
       "type": "object",
       "properties": {
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
-        "direction": { "enum": ["plus", "minus"] },
+        "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht der Taster." },
         "wcs": { "$ref": "common.schema.json#/$defs/wcs" }
       },
       "required": ["axis", "direction", "wcs"],

@@ -1,0 +1,108 @@
+# Nullpunkte und Werkzeuge
+
+*[Zur Startseite des Wikis](README.md)*
+
+Die meisten Fehler beim Fräsen sind falsche Nullpunkte oder falsche Werkzeuglängen. Diese Seite erklärt beides von vorn.
+
+- [Zwei Arten von Koordinaten](#zwei-arten-von-koordinaten)
+- [Nullpunkt setzen](#nullpunkt-setzen)
+- [Warum die Werkzeuglänge zählt](#warum-die-werkzeuglänge-zählt)
+- [Werkzeuge anlegen](#werkzeuge-anlegen)
+- [Z einrichten, Schritt für Schritt](#z-einrichten-schritt-für-schritt)
+- [Welches Werkzeug steckt?](#welches-werkzeug-steckt)
+
+## Zwei Arten von Koordinaten
+
+**Maschinenkoordinaten** zählen von einem festen Punkt der Maschine aus. Die Referenzfahrt findet ihn. Bei Z liegt die Null ganz oben,
+alle Höhen darunter sind also negativ.
+
+**Werkstückkoordinaten** zählen von dem Punkt aus, den man selbst wählt, meist einer Ecke oder der Mitte des Werkstücks. Auf ihn
+beziehen sich die Zahlen im Programm.
+
+Über den Istwerten schaltet man zwischen **„Werkstück G54“** und **„Maschine“** um. Es ändert nur die Anzeige.
+
+Es gibt neun Speicher für Nullpunkte: `G54` bis `G59`, `G59.1`, `G59.2` und `G59.3`. Ein Speicher genügt fast immer. Mehrere helfen,
+wenn mehrere Werkstücke gleichzeitig aufgespannt sind.
+
+## Nullpunkt setzen
+
+1. Ansicht **„Einrichten“**, das Koordinatensystem wählen, meist G54.
+2. Die Achse genau an die gewünschte Stelle fahren.
+3. **„X auf 0 setzen“** drücken und bestätigen. Genauso für Y und Z.
+
+An einer Kante steht die Mitte der Spindel um den halben Durchmesser des Fräsers daneben. Das muss man einrechnen: Berührt ein
+6-mm-Fräser die linke Kante von links, steht die Spindel bei X −3. Dann nicht auf 0 setzen, sondern in MDI
+`G10 L20 P1 X-3` eingeben (P1 steht für G54).
+
+Antasten mit einem Messtaster ist zurzeit gesperrt und kommt mit Paket LP-11.
+
+Nullpunkte überstehen Ausschalten und Neustart. Fällt dem Rechner in dem Augenblick der Strom aus, in dem man sie setzt, kann die letzte Änderung
+fehlen. Nach einem Stromausfall deshalb nachmessen.
+
+## Warum die Werkzeuglänge zählt
+
+Die Steuerung kennt die Höhe der Spindelnase, nicht die der Werkzeugspitze. Ein Fräser, der 20 mm länger ist, kommt 20 mm tiefer. Damit
+ein Programm mit mehreren Werkzeugen stimmt, braucht jedes seine Länge in der Tabelle. Mit `G43 H…` rechnet die
+Steuerung sie ein.
+
+> [!CAUTION]
+> Fehlt nach einem Wechsel das `G43`, gilt die Länge des vorigen Werkzeugs weiter. Ist das neue länger, fährt es zu tief. Der Startdialog
+> warnt davor.
+
+Alle Längen müssen vom selben Punkt aus gemessen sein, zum Beispiel ab der Spindelnase. Welcher es ist, ist egal, solange es für alle Werkzeuge
+und den Nullpunkt derselbe ist.
+
+## Werkzeuge anlegen
+
+Ansicht **„Werkzeuge“**, dann **„Werkzeug anlegen“**:
+
+| Feld | Bedeutung |
+|---|---|
+| **„Nummer“** | wie im Programm hinter `T` |
+| **„Tasche“** | Platz im Magazin. Ohne Magazin einfach dieselbe Zahl wie die Nummer. Jede nur einmal |
+| **„Art“** | Schaftfräser, Bohrer, Planfräser oder sonstige. Nur zur Anzeige |
+| **„Länge (mm)“** | siehe oben |
+| **„Durchmesser (mm)“** | gebraucht für `G41` und `G42`, sonst zum Vergleichen beim Wechsel |
+
+**„Länge messen“** mit einem Messtaster ist zurzeit gesperrt. Längen trägt man von Hand ein oder übernimmt sie, wie der nächste Abschnitt
+es zeigt.
+
+## Z einrichten, Schritt für Schritt
+
+So stimmen alle Werkzeuge zueinander, ohne Messtaster. Gebraucht wird ein fester Punkt, der immer an derselben Stelle bleibt,
+etwa ein Endmaß auf dem Tisch.
+
+**Einmal: den festen Punkt merken.** Dafür dient das Koordinatensystem G59.3. Danach für nichts anderes mehr benutzen.
+
+1. Werkzeug herausnehmen. In MDI `M61 Q0` und danach `G49` eingeben.
+2. Ansicht **„Einrichten“**, das Koordinatensystem G59.3 wählen.
+3. Mit der leeren Spindelnase vorsichtig bis zum festen Punkt fahren, am Ende mit 0,01 mm Schrittweite.
+4. **„Z auf 0 setzen“** drücken und bestätigen.
+
+**Für jedes Werkzeug: die Länge übernehmen.** Das geht auch Monate später noch, für ein einzelnes neues Werkzeug.
+
+1. In MDI `G49` eingeben und das Koordinatensystem G59.3 wählen.
+2. Das Werkzeug einsetzen und bis zu **demselben** Punkt fahren.
+3. Ansicht **„Werkzeuge“**, das Werkzeug wählen, **„Bearbeiten“**, dann **„Aktuelle Z-Position als Länge übernehmen“**. Die Zahl ist die
+   Länge ab der Spindelnase und muss zum Augenschein passen.
+
+**Für jedes Werkstück: die Höhe setzen.**
+
+1. Das Koordinatensystem G54 wählen.
+2. Ein Werkzeug einsetzen und nennen: in MDI `M61 Q1`, dann `G43 H1` (hier für T1).
+3. Damit die Oberseite des Werkstücks berühren und **„Z auf 0 setzen“** drücken.
+
+**Danach prüfen:** In MDI `G0 Z50` eingeben, mit der Hand am Not-Aus. Die Spitze muss 50 mm über dem Werkstück stehen.
+
+> [!CAUTION]
+> Die Oberfläche übernimmt die Höhe im gerade gewählten Koordinatensystem. Ist beim Übernehmen ein anderes gewählt als G59.3, stimmt die
+> Länge nicht zu den übrigen, und das Werkzeug fährt zu tief oder zu hoch.
+
+## Welches Werkzeug steckt?
+
+LinuxCNC sieht das Werkzeug nicht. Es merkt sich nur, was man ihm gesagt hat. Das kann falsch sein:
+
+- **nach jedem Neustart:** Dann glaubt es, die Spindel sei leer.
+- **nach einem abgebrochenen Wechsel:** Dann glaubt es, das vorige stecke noch. Links steht dann **„vielleicht T…“**.
+
+In beiden Fällen die richtige Nummer nennen: in MDI `M61 Q…`, bei leerer Spindel `M61 Q0`.

@@ -1,0 +1,235 @@
+# Statusfelder
+
+<!-- Erzeugt von tools/build_wiki.py aus docs/api/status.schema.json. Nicht von Hand ändern. -->
+
+*Erzeugt aus `docs/api/status.schema.json`. [Zur Startseite des Wikis](../README.md)*
+
+Der Service schickt nach der Anmeldung zuerst alle Felder (`full: true`), danach nur
+noch, was sich geändert hat. Felder, die gerade nicht lesbar sind, fehlen und stehen in
+`invalid`. Die Regeln dazu stehen unter
+[Schnittstelle](../schnittstelle.md#den-status-lesen).
+
+## `invalid`
+
+Namen der Felder, die sich gerade nicht lesen lassen. Sie fehlen in data, und ihr früherer Wert gilt nicht mehr. Alle anderen Felder stimmen.
+
+Werte: Liste aus: Text
+
+## `activity`
+
+Was die Maschine gerade tut (ADR-0025), genau ein belegter Wert. starting = die Steuerung startet; failed = sie ist ausgefallen; estop = Not-Aus; off = ausgeschaltet; tool_change = LinuxCNC wartet auf ein Werkzeug; homing = Referenzfahrt; jogging = gehaltener Jog, bis die Achse steht; program_paused = Programm angehalten, alle Achsen stehen, nichts bewegt sich von selbst; program = Programm läuft; moving = eine andere Bewegung oder ein Ablauf ist noch nicht fertig; idle = bereit für die nächste Aufgabe.
+
+Werte: `"starting"`, `"failed"`, `"estop"`, `"off"`, `"tool_change"`, `"homing"`, `"jogging"`, `"program_paused"`, `"program"`, `"moving"`, `"idle"`
+
+## `machine_state`
+
+estop = Not-Aus aktiv (nur gespiegelt); off = Antriebe aus; on = betriebsbereit.
+
+Werte: `"estop"`, `"off"`, `"on"`
+
+## `mode`
+
+Betriebsart von LinuxCNC. manual = Hand; auto = Programm; mdi = einzelne Zeile. Was die Maschine tut, sagt activity.
+
+Werte: `"manual"`, `"auto"`, `"mdi"`
+
+## `homed`
+
+Gilt nur, solange die Maschine eingeschaltet ist. Ausgeschaltet ist keine Achse referenziert (ADR-0025).
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `homed.x, y, z` | `true`, `false` |  |
+
+## `position`
+
+Istwerte der Achsen in mm.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `position.machine` | Abschnitt | In Maschinenkoordinaten. |
+| `position.machine.x, y, z` | Zahl |  |
+| `position.work` | Abschnitt | Im geltenden Koordinatensystem, mit Längenkorrektur. |
+| `position.work.x, y, z` | Zahl |  |
+| `position.dtg` | Abschnitt | Restweg des laufenden Satzes. |
+| `position.dtg.x, y, z` | Zahl |  |
+
+## `active_wcs`
+
+Koordinatensystem, das gerade gilt.
+
+Werte: `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"`
+
+## `tool`
+
+Was LinuxCNC über das Werkzeug in der Spindel weiß.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `tool.number` | ganze Zahl ab 0 | Nummer des Werkzeugs, 0 = keines. |
+| `tool.length_offset_active` | `true`, `false` | true, wenn eine Längenkorrektur gilt (G43). |
+| `tool.length_offset_mm` | Zahl | Wirksame Werkzeuglängenkorrektur aus LinuxCNC in mm; 0 ohne aktive Korrektur. |
+| `tool.doubtful_numbers` | Liste aus: ganze Zahl ab 0 | Nach abgebrochenen Werkzeugwechseln steckt vielleicht schon eines dieser Werkzeuge statt number, 0 für keines. Leer, wenn nichts dagegen spricht, dass number stimmt. |
+
+## `overrides`
+
+Prozentwerte, 100 = programmierter Wert.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `overrides.feed` | Zahl von 0 bis 200 |  |
+| `overrides.rapid` | Zahl von 0 bis 100 |  |
+| `overrides.spindle` | Zahl von 0 bis 200 |  |
+
+## `spindle`
+
+Spindel: was LinuxCNC verlangt und was der Umrichter misst.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `spindle.direction` | `"stopped"`, `"cw"`, `"ccw"` | Was LinuxCNC verlangt. stopped heißt ausgeschaltet, die Spindel kann noch auslaufen, siehe at_rest. |
+| `spindle.at_rest` | `true`, `false` oder `null` | Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Ein Stillstand, den der Umrichter vor dem letzten Ein- oder Ausschalten gemessen hat, zählt nicht, und einer der eingeschalteten Spindel nur, solange er weiter antwortet. Nur Anzeige, kein Sicherheitskanal. |
+| `spindle.rpm_set` | Zahl ab 0 | Verlangte Drehzahl in U/min. |
+| `spindle.rpm_actual` | Zahl oder `null` | Gemessene Ist-Drehzahl der Spindel in U/min; null ohne bisherige Telemetrie. |
+| `spindle.current_a` | Zahl oder `null` | Gemessener Motorstrom in A; null ohne bisherige Telemetrie. |
+| `spindle.temp_c` | Zahl oder `null` | Gemessene Umrichtertemperatur in °C; null ohne bisherige Telemetrie. |
+| `spindle.drive_fault` | Abschnitt | Umrichterfehler aus der profildefinierten Registerkarte. Kein Sicherheitskanal. |
+| `spindle.drive_fault.code` | ganze Zahl ab 0 oder `null` |  |
+| `spindle.drive_fault.text` | Text oder `null` |  |
+| `spindle.stale` | `true`, `false` | true nach der profildefinierten Zahl aufeinanderfolgender fehlgeschlagener Modbus-Abfragen; Werte sind dann nur der letzte bekannte Stand. |
+
+## `program`
+
+Das geladene Programm.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `program.state` | `"none"`, `"loaded"`, `"active"`, `"finished"`, `"aborted"`, `"failed"` | Was aus dem geladenen Programm geworden ist. active = gestartet, auch in einer Pause; finished = regulär zu Ende; aborted = vom Bediener abgebrochen; failed = durch eine Störung beendet. Ob es gerade fährt oder steht, sagt activity. |
+| `program.name` | Text oder `null` | Dateiname, null ohne Programm. |
+| `program.line` | ganze Zahl ab 1 oder `null` | Zeile, die gerade ausgeführt wird, nach dem Ende die letzte. |
+| `program.total_lines` | ganze Zahl ab 1 oder `null` | Zahl der Zeilen. |
+| `program.progress` | Zahl von 0 bis 1 oder `null` | Anteil der geschätzten Laufzeit, der schon gefahren ist. Geht im Lauf nie zurück; null ohne Lauf, ohne Vorschau und wenn die Maschine die Bahn der Vorschau verlassen hat. |
+| `program.path_index` | ganze Zahl ab 0 oder `null` | Pfad der Vorschau, den die Maschine gerade fährt, gezählt ab 0 in paths, nach einem vollständigen Lauf die Zahl aller Pfade; null, wenn unbekannt. Gilt für die Vorschau mit der Nummer preview_revision. |
+| `program.single_block` | `true`, `false` | true, wenn nach jedem Satz angehalten wird. |
+| `program.remaining_seconds` | Zahl ab 0 oder `null` | Service-seitige, gerundete Restzeitschätzung in Sekunden; null ohne belastbare Schätzung. |
+| `program.remaining_paused` | `true`, `false` | Kennzeichnet eine wegen Pause oder Einzelsatz angehaltene Restzeitschätzung. |
+| `program.checksum` | Text oder `null` | SHA-256 der Laufkopie, also der Fassung, die LinuxCNC geöffnet hat; null ohne Programm. |
+| `program.loaded_at` | Text oder `null` | Zeitpunkt, zu dem die Laufkopie entstand; null ohne Programm. |
+| `program.source` | `"unchanged"`, `"changed"`, `"deleted"`, `null` | Was seitdem aus der gespeicherten Datei geworden ist. changed und deleted betreffen das geladene Programm nicht; null ohne Programm. |
+
+## `preview_revision`
+
+Nummer der Vorschau, die zum geladenen Programm gehört. Ändert sie sich, lädt die UI /loaded-program/preview neu.
+
+Werte: ganze Zahl ab 0
+
+## `active_gcodes`
+
+G-Codes, die gerade gelten.
+
+Werte: Liste aus: Text
+
+## `active_mcodes`
+
+M-Codes, die gerade gelten.
+
+Werte: Liste aus: Text
+
+## `feed_rate_set`
+
+Programmierter Vorschub in mm/min.
+
+Werte: Zahl ab 0
+
+## `io`
+
+Kuratiertes Beobachtungsbild. false bedeutet nicht aktiv; fehlende physische Eingänge werden über warnings kenntlich gemacht. Nur eine Referenzfahrt richtet sich danach, und zwar nach limits.*.home.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `io.limits` | Abschnitt | End- und Referenzschalter je Achse, true = ausgelöst. |
+| `io.limits.x, y, z` | Abschnitt |  |
+| `io.limits.x, y, z.min` | `true`, `false` | Endschalter am unteren Ende. |
+| `io.limits.x, y, z.max` | `true`, `false` | Endschalter am oberen Ende. |
+| `io.limits.x, y, z.home` | `true`, `false` | Referenzschalter. |
+| `io.probe` | `true`, `false` | Live-Zustand des konfigurierten Tastersignals; reine Beobachtung. |
+| `io.probe_configured` | `true`, `false` | Ob das aktive Profil einen vollständigen Tasterblock enthält; keine Bewegungsfreigabe. |
+| `io.toolsetter_configured` | `true`, `false` | Ob der aktive Tasterblock einen festen Messtaster enthält; keine Bewegungsfreigabe. |
+| `io.probe_parameters` | Abschnitt oder `null` | Vom Service gelieferte, ausschließlich anzeigbare Profilwerte für geführte Antastdialoge. |
+| `io.estop_feedback` | `true`, `false` | Die Rückmeldung der Not-Aus-Kette kommt an, Not-Aus ist also nicht gedrückt. |
+| `io.spindle_enable` | `true`, `false` | true, solange die Spindel freigegeben ist. |
+| `io.warnings` | Liste aus: Text | Was am aktiven Profil fehlt oder auffällt, auf Deutsch. |
+
+## `link`
+
+Verbindungszustand für Diagnosezwecke, niemals eine Freigabe für Bewegung. Solange linuxcnc nicht connected ist, sind alle Maschinenwerte dieses Status Platzhalter: Die UI zeigt sie nicht an. Was der Umrichter misst, liest der Service selbst, also auch dann: spindle.at_rest, rpm_actual, current_a, temp_c, drive_fault und stale.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `link.service` | `"connected"`, `"disconnected"` | connected, solange der Service läuft. |
+| `link.linuxcnc` | `"starting"`, `"connected"`, `"failed"` | Zustand der Steuerung (LinuxCNC samt Maschinenprozess): starting = wird gestartet; connected = Maschinenprozess meldet sich laufend; failed = beendet, nicht gestartet oder ohne Antwort. |
+| `link.linuxcnc_failure` | Abschnitt oder `null` | Ursache, wenn linuxcnc failed ist, sonst null. |
+| `link.hostmot2` | `"sim"`, `"connected"`, `"disconnected"`, `"error"`, `"not_configured"` | Mesa-Karte, sim im Simulator. |
+| `link.modbus` | `"sim"`, `"connected"`, `"disconnected"`, `"error"`, `"not_configured"` | Verbindung zum Umrichter, sim im Simulator. |
+
+## `release`
+
+Freigabekette im Echtzeitteil (ADR-0024). Reine Anzeige, niemals eine Freigabe für Bewegung. null bedeutet: wird nicht überwacht.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `release.granted` | `true`, `false` | true, solange die Kette Achsen und Spindel freigibt. Nach dem Auslösen false, bis jemand die Maschine neu einschaltet. |
+| `release.heartbeat` | `true`, `false` | true, solange das Lebenszeichen des Maschinenprozesses im Echtzeitteil ankommt. |
+| `release.card` | `true`, `false` oder `null` | true, solange die Mesa-Karte weder ihren Watchdog noch Paketverluste meldet. Bis LP-9 immer null. |
+| `release.drives` | `true`, `false` oder `null` | true, solange kein Antrieb eine Störung meldet. Bis LP-9 immer null. |
+| `release.estop_chain` | `true`, `false` | true, wenn die Not-Aus-Kette geschlossen ist, so wie LinuxCNC sie sieht. |
+
+## `profile_activation`
+
+Letzte Profilaktivierung seit dem Dienststart; null ohne Aktivierung.
+
+Werte: Abschnitt oder `null`
+
+## `pending`
+
+Worauf die Maschine wartet, bis jemand bestätigt. Leer, wenn nichts offen ist.
+
+Werte: Liste
+
+## `tool_table_checksum`
+
+SHA-256 der geltenden Werkzeugtabelle. Ändert sie sich, lädt die UI die Tabelle neu, auch nach einem Profilwechsel; null ohne Tabelle.
+
+Werte: Text oder `null`
+
+## `unavailable_functions`
+
+Funktionen, die der Service in jedem Maschinenzustand mit not_available ablehnt. Die UI graut deren Stellteile aus und nennt den Grund; verbindlich ist allein die Ablehnung im Service.
+
+Werte: Liste
+
+## `axes`
+
+Was das aktive Profil über jede Achse festlegt. Es ändert sich nur mit dem Profil. Die UI rechnet damit Geschwindigkeiten aus und sagt vor einer Referenzfahrt, was wohin fährt; ob ein Weg oder eine Geschwindigkeit erlaubt ist, prüft der Service.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `axes.x, y, z` | Abschnitt |  |
+| `axes.x, y, z.travel_min_mm` | Zahl | In Maschinenkoordinaten. |
+| `axes.x, y, z.travel_max_mm` | Zahl | In Maschinenkoordinaten. |
+| `axes.x, y, z.max_velocity_mm_min` | Zahl über 0 |  |
+| `axes.x, y, z.homing` | Abschnitt |  |
+| `axes.x, y, z.homing.sequence` | ganze Zahl ab 0 | Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen. Lücken gibt es nicht. |
+| `axes.x, y, z.homing.direction` | `"plus"`, `"minus"` | In diese Richtung sucht die Achse ihren Schalter. Ist er schon ausgelöst (io.limits.*.home), fährt sie zuerst in die andere, bis er frei wird. |
+
+## `access`
+
+Rolle dieser Verbindung und der Zugang aus dem Netz (ADR-0028). Beides bestimmt der Service.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `access.role` | `"observer"`, `"operator"` | observer sieht Status, Meldungen und das geladene Programm; operator darf bedienen. Was davon gerade erlaubt ist, prüft weiter der Service. |
+| `access.network` | Abschnitt |  |
+| `access.network.state` | `"closed"`, `"open"`, `"failed"` | closed = keine Freigabe eingerichtet; open = andere Geräte können zusehen; failed = es gibt eine Freigabe, aber sie ließ sich nicht öffnen. |
+| `access.network.address` | Text oder `null` | Darunter erreichen andere Geräte die Oberfläche, wenn state open ist. |
+| `access.network.cause` | Text oder `null` | Ursache auf Deutsch, wenn state failed ist. |

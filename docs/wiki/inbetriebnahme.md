@@ -1,0 +1,196 @@
+# Inbetriebnahme
+
+*[Zur Startseite des Wikis](README.md)*
+
+Diese Anleitung führt vom leeren Rechner bis zum ersten Programm im Simulator. Dafür braucht es keine
+Maschine und keine Programmierkenntnisse. Einplanen sollte man etwa eine Stunde.
+
+Danach steht, was bis zur echten Maschine noch fehlt.
+
+- [Teil 1: Im Simulator](#teil-1-im-simulator)
+- [Teil 2: Das erste Programm](#teil-2-das-erste-programm)
+- [Teil 3: Abnahme](#teil-3-abnahme)
+- [Der Weg zur echten Maschine](#der-weg-zur-echten-maschine)
+- [Wenn etwas nicht klappt](#wenn-etwas-nicht-klappt)
+
+## Was man braucht
+
+- Einen Rechner oder eine virtuelle Maschine mit **Ubuntu 26.04** (64 Bit). Andere Versionen haben kein
+  passendes LinuxCNC im Archiv.
+- Internet für die Installation, danach nicht mehr.
+- Einen Bildschirm ab 1280 × 800, mit Maus oder Touchscreen.
+- Ein Benutzerkonto, das `sudo` benutzen darf.
+
+Alle Befehle gehören in ein Terminal. Es öffnet sich mit `Strg+Alt+T`. Zeile für Zeile einfügen und jeweils
+mit der Eingabetaste bestätigen.
+
+## Teil 1: Im Simulator
+
+**Schritt 1: Programme installieren.** Das lädt einige hundert Megabyte.
+
+```bash
+sudo apt update
+```
+
+```bash
+sudo apt install git linuxcnc-uspace python3-venv nodejs npm
+```
+
+**Schritt 2: XorianCNC holen.** Es landet im Ordner `xoriancnc` im eigenen Benutzerordner.
+
+```bash
+git clone https://github.com/chris01-byte/xoriancnc.git ~/xoriancnc
+```
+
+```bash
+cd ~/xoriancnc
+```
+
+Der Umbau liegt noch in einem eigenen Zweig. Solange der
+[Pull Request 13](https://github.com/chris01-byte/xoriancnc/pull/13) offen ist, gehört dieser Befehl dazu:
+
+```bash
+git switch claude/hopeful-maxwell-tedi6s
+```
+
+Alle weiteren Befehle laufen in diesem Ordner. In einem neuen Terminal zuerst wieder `cd ~/xoriancnc`
+eingeben.
+
+**Schritt 3: Den Service einrichten.**
+
+```bash
+python3 -m venv --system-site-packages .venv
+```
+
+```bash
+.venv/bin/python -m pip install ./service
+```
+
+**Schritt 4: Die Oberfläche bauen.** Das dauert etwa eine Minute.
+
+```bash
+npm --prefix ui ci
+```
+
+```bash
+npm --prefix ui run build
+```
+
+**Schritt 5: Starten.**
+
+```bash
+.venv/bin/python -m xoriand --profile profiles/sim.toml
+```
+
+Im Terminal erscheint eine Zeile wie diese:
+
+```text
+Oberfläche öffnen: http://127.0.0.1:8400/#key=…
+```
+
+**Schritt 6: Die Adresse öffnen.** Mit gedrückter Strg-Taste auf die Adresse klicken oder sie in einen
+Browser kopieren, samt allem hinter dem `#`. Das ist der Zugangsschlüssel. Ohne ihn zeigt die Seite nur
+**„Kein Zugang“**.
+
+Nach etwa zwei Sekunden steht oben links **„Not-Aus“**. Das ist richtig so: Nach jedem Start ist die
+Maschine aus.
+
+![Die Oberfläche nach dem Start](bilder/nach-dem-start.png)
+
+Der Schlüssel gilt, bis der Rechner neu startet. Ist das Fenster zu, zeigt ein zweites Terminal die Adresse
+noch einmal:
+
+```bash
+.venv/bin/python -m xoriand --show-link
+```
+
+Beendet wird XorianCNC mit `Strg+C` in dem Terminal, in dem es läuft.
+
+## Teil 2: Das erste Programm
+
+Der Simulator verhält sich wie eine Maschine, nur ohne Motoren. Man kann nichts kaputt machen.
+
+**Einschalten und referenzieren**
+
+1. Unten **„Einrichten“** wählen, dann rechts **„Maschine einschalten“** drücken. Oben links steht jetzt
+   **„Nicht referenziert“**: Die Steuerung weiß noch nicht, wo die Achsen stehen.
+2. **„Referenzfahrt“** drücken. Eine Rückfrage nennt, welche Achse zuerst wohin fährt. Mit **„Referenzfahrt
+   starten“** bestätigen. Danach steht **„Bereit“** da.
+
+**Von Hand fahren**
+
+3. Unter **„Schrittweite“** 1 mm wählen und eine Taste des Kreuzes drücken. Der Istwert links ändert sich
+   um genau 1 mm.
+4. **„Dauernd“** wählen und eine Taste halten. Die Achse fährt, bis man loslässt.
+
+**Nullpunkt setzen**
+
+5. X und Y etwa in die Mitte fahren. Dann **„X auf 0 setzen“** drücken und bestätigen, ebenso für Y. Jetzt zählt das Programm
+   von hier aus. Z bleibt für dieses Beispiel, wo es ist.
+
+**Programm laden und starten**
+
+6. Unten **„Programm“** wählen, dann **„Programm hochladen“**. Die Datei liegt unter
+   `xoriancnc/profiles/beispiele/nut.ngc`.
+7. Das Programm in der Liste antippen und **„In Maschine laden“** drücken.
+8. Unten **„Ausführen“** wählen. Zu sehen ist die Bahn, die der Fräser fahren wird. **„Start“** drücken.
+9. Der Startdialog prüft das Programm und nennt Fahrbereich, Nullpunkt und Dauer. Meldet er **„Start
+   gesperrt“**, steht der Grund dabei, meist ein Nullpunkt zu nah am Rand.
+10. **„Programm starten“** drücken. Zeile, Fortschritt und Bahn laufen mit, bis **„Fertig“** da steht.
+
+Oben rechts steht immer **„Stopp“**. Es hält jede Bewegung an. Am besten gleich ausprobieren, solange nichts
+passieren kann.
+
+Mehr dazu unter [Bedienung](bedienung.md).
+
+## Teil 3: Abnahme
+
+Die Freigabestufe F1 heißt: Die Software arbeitet im Simulator so, wie sie soll. Das entscheidet der Betreiber selbst,
+mit einer Liste zum Abhaken: [Abnahme F1](../loesungskonzept/abnahme-f1.md). Sie dauert etwa eine Stunde.
+
+## Der Weg zur echten Maschine
+
+> [!CAUTION]
+> Mit dem heutigen Stand bitte keine Motoren bewegen. Eine Achse kann in die falsche Richtung fahren, und dagegen
+> hilft kein Knopf auf dem Bildschirm. Die folgenden Stufen gibt es, damit das niemandem passiert.
+
+| Stufe | Was dann geht | Was davor fertig sein muss |
+|---|---|---|
+| **F1** Simulator | alles üben | erreicht, wenn der Betreiber die Abnahme gemacht hat |
+| **F2** Elektrik, Motoren stromlos | Karte, Schalter und Not-Aus prüfen | Umbau der Kartenansteuerung (LP-9), Entscheidungen zur Verdrahtung |
+| **F3** Achsen ohne Werkzeug | langsam fahren, referenzieren, messen | Antasten, Probelauf, Einrichtassistent (LP-10 bis LP-13), Z gegen Absinken gesichert |
+| **F4** Zerspanen | arbeiten | Installation und Kiosk (LP-14, LP-15), Abnahme von F1 bis F3 |
+
+Die Pakete (LP) erklärt [Stand und Geschichte](geschichte.md).
+
+**Schon jetzt vorbereiten** lässt sich:
+
+- **Not-Aus** als Schaltung in Hardware, die den Antrieben den Strom nimmt. Software darf dabei keine Rolle spielen.
+- **Schalter als Öffner.** Dann fällt ein abgerissener Draht auf.
+- **Ein eigener Referenzschalter je Achse,** getrennt vom Endschalter.
+- **Z gegen Absinken sichern,** wenn die Achse schwer ist und keine Bremse hat.
+- **Alle Maße der Maschine notieren:** Verfahrwege, Schritte je Millimeter, Geschwindigkeiten, Klemmen. Welche Angaben ein
+  Profil braucht, steht unter [Maschinenprofil](maschinenprofil.md).
+
+Die Warum-Fragen dazu beantworten die
+[Entscheidungen des Betreibers](../loesungskonzept/loesungskonzept.md#2-entscheidungen-des-betreibers).
+
+**Wenn es so weit ist,** führen zwei Anleitungen weiter. Beide sind Entwürfe, bis die Stufen F2 und F4 erreicht sind:
+
+- [Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md): jede Prüfung an der Maschine, in Reihenfolge
+- [Kiosk-Betrieb](../service/kiosk-betrieb.md): XorianCNC startet mit dem Rechner und füllt den Bildschirm
+
+## Wenn etwas nicht klappt
+
+| Was man sieht | Ursache und Abhilfe |
+|---|---|
+| `Unable to locate package linuxcnc-uspace` | Kein Ubuntu 26.04, oder `sudo apt update` fehlt |
+| „Die gebaute Oberfläche fehlt." | Schritt 4 fehlt |
+| **„Kein Zugang“** | Der Teil hinter dem `#` fehlt. Adresse mit `--show-link` noch einmal holen |
+| **„Steuerung ausgefallen“** | Die Ursache steht dabei, siehe [Störungen](stoerungen.md#die-steuerung-startet-nicht) |
+| „LinuxCNC ist auf diesem Rechner nicht installiert." | Schritt 1 wiederholen |
+| „Das Python-Modul von LinuxCNC fehlt." | Den Ordner `.venv` löschen und Schritt 3 wiederholen |
+| Die Bahn ist nicht zu sehen, alles andere geht | Dem Browser fehlt WebGL. In einer virtuellen Maschine 3D-Beschleunigung einschalten |
+| Der Browser läuft auf einem anderen Rechner | [Über einen SSH-Tunnel](../../README.md#von-einem-anderen-rechner-aus) |
+
+Neuere Fassung holen: XorianCNC beenden, `git pull` eingeben und die Schritte 3 bis 5 wiederholen.

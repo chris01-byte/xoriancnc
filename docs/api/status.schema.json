@@ -70,20 +70,22 @@
         },
         "position": {
           "type": "object",
+          "description": "Istwerte der Achsen in mm.",
           "properties": {
-            "machine": { "$ref": "common.schema.json#/$defs/position" },
-            "work": { "$ref": "common.schema.json#/$defs/position" },
-            "dtg": { "$ref": "common.schema.json#/$defs/position" }
+            "machine": { "$ref": "common.schema.json#/$defs/position", "description": "In Maschinenkoordinaten." },
+            "work": { "$ref": "common.schema.json#/$defs/position", "description": "Im geltenden Koordinatensystem, mit Längenkorrektur." },
+            "dtg": { "$ref": "common.schema.json#/$defs/position", "description": "Restweg des laufenden Satzes." }
           },
           "required": ["machine", "work", "dtg"],
           "additionalProperties": false
         },
-        "active_wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "active_wcs": { "$ref": "common.schema.json#/$defs/wcs", "description": "Koordinatensystem, das gerade gilt." },
         "tool": {
           "type": "object",
+          "description": "Was LinuxCNC über das Werkzeug in der Spindel weiß.",
           "properties": {
-            "number": { "type": "integer", "minimum": 0 },
-            "length_offset_active": { "type": "boolean" },
+            "number": { "type": "integer", "minimum": 0, "description": "Nummer des Werkzeugs, 0 = keines." },
+            "length_offset_active": { "type": "boolean", "description": "true, wenn eine Längenkorrektur gilt (G43)." },
             "length_offset_mm": {
               "type": "number",
               "description": "Wirksame Werkzeuglängenkorrektur aus LinuxCNC in mm; 0 ohne aktive Korrektur."
@@ -101,6 +103,7 @@
         "overrides": { "$ref": "common.schema.json#/$defs/overrides" },
         "spindle": {
           "type": "object",
+          "description": "Spindel: was LinuxCNC verlangt und was der Umrichter misst.",
           "properties": {
             "direction": {
               "$ref": "common.schema.json#/$defs/spindle_direction",
@@ -110,7 +113,7 @@
               "type": ["boolean", "null"],
               "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Ein Stillstand, den der Umrichter vor dem letzten Ein- oder Ausschalten gemessen hat, zählt nicht, und einer der eingeschalteten Spindel nur, solange er weiter antwortet. Nur Anzeige, kein Sicherheitskanal."
             },
-            "rpm_set": { "type": "number", "minimum": 0 },
+            "rpm_set": { "type": "number", "minimum": 0, "description": "Verlangte Drehzahl in U/min." },
             "rpm_actual": {
               "type": ["number", "null"],
               "description": "Gemessene Ist-Drehzahl der Spindel in U/min; null ohne bisherige Telemetrie."
@@ -143,9 +146,11 @@
         },
         "program": {
           "type": "object",
+          "description": "Das geladene Programm.",
           "properties": {
             "state": { "$ref": "common.schema.json#/$defs/program_state" },
             "name": {
+              "description": "Dateiname, null ohne Programm.",
               "anyOf": [
                 { "$ref": "common.schema.json#/$defs/program_name" },
                 { "type": "null" }
@@ -156,7 +161,7 @@
               "minimum": 1,
               "description": "Zeile, die gerade ausgeführt wird, nach dem Ende die letzte."
             },
-            "total_lines": { "type": ["integer", "null"], "minimum": 1 },
+            "total_lines": { "type": ["integer", "null"], "minimum": 1, "description": "Zahl der Zeilen." },
             "progress": {
               "type": ["number", "null"],
               "minimum": 0,
@@ -168,7 +173,7 @@
               "minimum": 0,
               "description": "Pfad der Vorschau, den die Maschine gerade fährt, gezählt ab 0 in paths, nach einem vollständigen Lauf die Zahl aller Pfade; null, wenn unbekannt. Gilt für die Vorschau mit der Nummer preview_revision."
             },
-            "single_block": { "type": "boolean" },
+            "single_block": { "type": "boolean", "description": "true, wenn nach jedem Satz angehalten wird." },
             "remaining_seconds": { "type": ["number", "null"], "minimum": 0, "description": "Service-seitige, gerundete Restzeitschätzung in Sekunden; null ohne belastbare Schätzung." },
             "remaining_paused": { "type": "boolean", "description": "Kennzeichnet eine wegen Pause oder Einzelsatz angehaltene Restzeitschätzung." },
             "checksum": {
@@ -197,8 +202,8 @@
           "minimum": 0,
           "description": "Nummer der Vorschau, die zum geladenen Programm gehört. Ändert sie sich, lädt die UI /loaded-program/preview neu."
         },
-        "active_gcodes": { "type": "array", "items": { "type": "string" } },
-        "active_mcodes": { "type": "array", "items": { "type": "string" } },
+        "active_gcodes": { "type": "array", "items": { "type": "string" }, "description": "G-Codes, die gerade gelten." },
+        "active_mcodes": { "type": "array", "items": { "type": "string" }, "description": "M-Codes, die gerade gelten." },
         "feed_rate_set": {
           "type": "number",
           "minimum": 0,
@@ -208,7 +213,7 @@
           "type": "object",
           "description": "Kuratiertes Beobachtungsbild. false bedeutet nicht aktiv; fehlende physische Eingänge werden über warnings kenntlich gemacht. Nur eine Referenzfahrt richtet sich danach, und zwar nach limits.*.home.",
           "properties": {
-            "limits": { "$ref": "#/$defs/limit_states" },
+            "limits": { "$ref": "#/$defs/limit_states", "description": "End- und Referenzschalter je Achse, true = ausgelöst." },
             "probe": { "type": "boolean", "description": "Live-Zustand des konfigurierten Tastersignals; reine Beobachtung." },
             "probe_configured": { "type": "boolean", "description": "Ob das aktive Profil einen vollständigen Tasterblock enthält; keine Bewegungsfreigabe." },
             "toolsetter_configured": { "type": "boolean", "description": "Ob der aktive Tasterblock einen festen Messtaster enthält; keine Bewegungsfreigabe." },
@@ -223,8 +228,8 @@
               "type": "boolean",
               "description": "Die Rückmeldung der Not-Aus-Kette kommt an, Not-Aus ist also nicht gedrückt."
             },
-            "spindle_enable": { "type": "boolean" },
-            "warnings": { "type": "array", "items": { "type": "string" } }
+            "spindle_enable": { "type": "boolean", "description": "true, solange die Spindel freigegeben ist." },
+            "warnings": { "type": "array", "items": { "type": "string" }, "description": "Was am aktiven Profil fehlt oder auffällt, auf Deutsch." }
           },
           "required": ["limits", "probe", "probe_configured", "toolsetter_configured", "probe_parameters", "estop_feedback", "spindle_enable", "warnings"],
           "additionalProperties": false
@@ -233,14 +238,14 @@
           "type": "object",
           "description": "Verbindungszustand für Diagnosezwecke, niemals eine Freigabe für Bewegung. Solange linuxcnc nicht connected ist, sind alle Maschinenwerte dieses Status Platzhalter: Die UI zeigt sie nicht an. Was der Umrichter misst, liest der Service selbst, also auch dann: spindle.at_rest, rpm_actual, current_a, temp_c, drive_fault und stale.",
           "properties": {
-            "service": { "enum": ["connected", "disconnected"] },
+            "service": { "enum": ["connected", "disconnected"], "description": "connected, solange der Service läuft." },
             "linuxcnc": { "$ref": "common.schema.json#/$defs/control_state" },
             "linuxcnc_failure": {
               "description": "Ursache, wenn linuxcnc failed ist, sonst null.",
               "anyOf": [{ "$ref": "#/$defs/control_failure" }, { "type": "null" }]
             },
-            "hostmot2": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] },
-            "modbus": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] }
+            "hostmot2": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"], "description": "Mesa-Karte, sim im Simulator." },
+            "modbus": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"], "description": "Verbindung zum Umrichter, sim im Simulator." }
           },
           "required": ["service", "linuxcnc", "linuxcnc_failure", "hostmot2", "modbus"],
           "additionalProperties": false,
@@ -383,9 +388,9 @@
     "axis_limit_states": {
       "type": "object",
       "properties": {
-        "min": { "type": "boolean" },
-        "max": { "type": "boolean" },
-        "home": { "type": "boolean" }
+        "min": { "type": "boolean", "description": "Endschalter am unteren Ende." },
+        "max": { "type": "boolean", "description": "Endschalter am oberen Ende." },
+        "home": { "type": "boolean", "description": "Referenzschalter." }
       },
       "required": ["min", "max", "home"],
       "additionalProperties": false

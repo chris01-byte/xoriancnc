@@ -254,6 +254,7 @@ für Service und Maschinenprozess.
 |---|---|
 | `program_runner.py` | Laden, prüfen, starten und verfolgen, führt die folgenden zusammen |
 | `run_copy.py`, `unsafe_code.py` | Laufkopie, gesperrter G-Code |
+| `custom_hal.py` | eigene HAL-Zeilen, nur wenn root allein sie ändern kann |
 | `program_check.py`, `route.py` | Befunde der Startprüfung, Ort und Restzeit im Lauf |
 | `preview/service.py`, `preview/worker.py` | Auftrag, Grenzen und Zwischenspeicher, der Vorschauprozess selbst |
 | `preview/interpreter.py`, `preview/recorder.py`, `preview/timing.py` | Aufruf des Interpreters von LinuxCNC, Bahn, Ausdehnung und Dauer |
@@ -265,6 +266,8 @@ für Service und Maschinenprozess.
 | `outbox.py` | Warteschlange einer Verbindung: Nachrichten der Reihe nach, vom Status nur der neueste |
 | `message_store.py` | Meldungen mit Nummer, die letzten 50 zum Nachliefern |
 | `status_stream.py` | Verbindungen und ihre Grenzen, Kommandos, Alter der Anzeige |
+| `access.py` | wer hineinkommt und als was: Namen, Herkunft, Rolle, Ausweise |
+| `access_key.py`, `network_access.py` | der Zugang am Rechner mit Schlüssel und Startseite, der im Netz mit Kennwort und Sperre |
 
 Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 

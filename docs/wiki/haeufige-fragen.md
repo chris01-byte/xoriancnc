@@ -1,0 +1,93 @@
+# Häufige Fragen
+
+*[Zur Startseite des Wikis](README.md)*
+
+## Allgemein
+
+### Was ist der Unterschied zwischen XorianCNC und LinuxCNC?
+
+LinuxCNC rechnet die Bewegung und regelt die Achsen. XorianCNC ist alles darüber: Oberfläche, Einrichtung, Prüfungen und Überwachung. LinuxCNC
+selbst bleibt unverändert.
+
+### Kann ich damit schon fräsen?
+
+Nein. Bisher ist alles nur im Simulator geprüft. Was fehlt, steht unter [Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine).
+
+### Welche Maschinen gehen?
+
+Geplant sind Fräsen mit drei Achsen und einer Mesa-Karte 7i95 oder 7i76E. Drehmaschinen, vierte Achsen und andere Karten gibt es nicht.
+
+### Was kostet es?
+
+Nichts. XorianCNC ist freie Software unter der GNU GPL ab Version 2, siehe [Lizenzen](../lizenzen.md).
+
+### Läuft es unter Windows oder auf dem Mac?
+
+Der Rechner an der Maschine braucht Ubuntu 26.04. Zum Ausprobieren genügt eine virtuelle Maschine damit.
+
+## Bedienung
+
+### Warum muss ich nach jedem Ausschalten neu referenzieren?
+
+Ohne Strom lassen sich Achsen von Hand verschieben, und die Steuerung merkt es nicht. Sie führe danach an die falsche Stelle.
+
+### Warum ist „Start“ grau?
+
+Die Maschine muss eingeschaltet, referenziert und **„Bereit“** sein, und ein Programm muss geladen sein. Hochladen allein genügt nicht.
+
+### Warum muss ich manche Knöpfe eine Sekunde halten?
+
+Danach laufen Spindel und Achsen sofort an, während vielleicht noch eine Hand in der Maschine ist. Ein versehentliches Antippen soll das nicht auslösen.
+
+### Was passiert, wenn der Browser abstürzt?
+
+Ein Programm läuft weiter, ein gehaltener Jog hält an. Die Seite neu öffnen, sie zeigt wieder den wirklichen Stand. Soll die Maschine sofort stehen: Not-Aus.
+
+### Kann ich mitten im Programm wieder einsteigen?
+
+Nein. Ein neuer Start beginnt immer mit der ersten Zeile.
+
+### Warum gibt es keinen Probelauf und kein Antasten?
+
+Beides arbeitete gefährlich falsch und ist deshalb gesperrt. Mit den Paketen LP-11 und LP-12 kommt es neu.
+
+### Kann ich die Maschine vom Handy aus bedienen?
+
+Nein, nur zusehen. Wer eine Maschine bewegt, muss danebenstehen.
+
+## Zugang
+
+### Die Seite sagt „Kein Zugang“. Was nun?
+
+Die Adresse braucht den Zugangsschlüssel hinter dem `#`. Im Terminal zeigt ihn `.venv/bin/python -m xoriand --show-link`, siehe
+[Inbetriebnahme](inbetriebnahme.md#teil-1-im-simulator).
+
+### Warum überhaupt ein Schlüssel?
+
+Ohne ihn konnte jede Webseite, die im selben Browser offen war, die Maschine fahren. Das hat die Prüfung im Dezember 2026 gezeigt.
+
+### Ich habe das Kennwort zum Zusehen vergessen.
+
+Am Rechner der Maschine das Werkzeug zum [Einrichten](../service/kiosk-betrieb.md#zusehen-im-netz) noch einmal ausführen und ein neues vergeben.
+
+## Programme
+
+### Mein Programm lässt sich nicht hochladen.
+
+Meist liegt es am Namen (keine Leerzeichen, keine Umlaute) oder an der Größe (höchstens 1 MiB). Die [Regeln](programme.md#regeln-für-die-datei) nennen alles.
+
+### Der Start ist gesperrt, aber das Programm ist richtig.
+
+Der Dialog nennt Zeile und Grund. Manche Befehle führt LinuxCNC nachweislich anders aus, als sie dastehen, etwa bestimmte volle Kreise. Was stattdessen geht,
+steht unter [Programme](programme.md#was-gesperrt-ist).
+
+### Kommt G-Code aus Fusion durch?
+
+Vermutlich, mit dem Postprozessor für LinuxCNC und den [genannten Einstellungen](programme.md#programme-aus-cam). Ausprobiert ist es noch nicht.
+
+## KI-Agenten
+
+### Kann mir ein KI-Agent beim Bedienen helfen?
+
+Erklären ja: Dieses Wiki ist dafür gemacht. Die Maschine bewegen darf er nicht. Geplant ist, dass Agenten Aufträge vorbereiten und ein Mensch startet, siehe
+[Für KI-Agenten](fuer-ki-agenten.md#geplant-agenten-bereiten-aufträge-vor).
