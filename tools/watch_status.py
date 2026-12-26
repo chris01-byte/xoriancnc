@@ -11,10 +11,14 @@ from collections.abc import Sequence
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosedError
 
+from api.access_key import AccessKeyError, default_access_directory, login_message, read_key
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 
+# SAFETY: Not an option. The key that operates the machine goes to nobody but this computer.
+SERVICE = "ws://127.0.0.1:8400/ws"
 
-async def watch(url: str) -> int:
+
+async def watch(url: str, key: str) -> int:
     """Verbinde den WebSocket, validiere Nachrichten und zeige die DRO an."""
     validator = ApiSchemaValidator()
     state: dict[str, object] = {}
@@ -22,6 +26,7 @@ async def watch(url: str) -> int:
     received_full_status = False
     try:
         async with connect(url) as websocket:
+            await websocket.send(login_message(key))
             async for payload in websocket:
                 try:
                     message = json.loads(payload)
@@ -40,9 +45,11 @@ async def watch(url: str) -> int:
                         return 2
                     print(f"Event: {message['message']}", file=sys.stderr, flush=True)
                     continue
-                if message.get("type") == "access.required":
-                    print("Login required; run this on the machine itself.", file=sys.stderr)
-                    return 2
+                if str(message.get("type")).startswith("access."):
+                    if message.get("status") == "rejected":
+                        print("The service refused the access key.", file=sys.stderr)
+                        return 2
+                    continue
                 try:
                     validator.validate_status(message)
                 except SchemaValidationError as error:
@@ -90,10 +97,12 @@ async def watch(url: str) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse Argumente und starte den Statusbeobachter."""
     parser = argparse.ArgumentParser(description="Watch the XorianCNC status stream.")
-    parser.add_argument("--url", default="ws://127.0.0.1:8400/ws", help="WebSocket URL")
-    arguments = parser.parse_args(argv)
+    parser.parse_args(argv)
     try:
-        return asyncio.run(watch(arguments.url))
+        return asyncio.run(watch(SERVICE, read_key(default_access_directory())))
+    except AccessKeyError as error:
+        print(error, file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         return 130
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import resource
 import signal
 import sys
@@ -15,9 +16,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from api.access import LanAccessError, LanAccessPolicy, load_lan_access_config
+from api.access_key import (
+    AccessKeyError,
+    default_access_directory,
+    load_or_create_key,
+    operator_link,
+    read_key,
+    write_start_page,
+)
+from api.network_access import DEFAULT_CONFIGURATION, load_network_access
 from api.schemas import ApiSchemaValidator
-from api.status_stream import StatusWebSocketServer
+from api.status_stream import LOCAL_URL, StatusWebSocketServer
 from config.profile import MachineProfile, ProfileValidationError, load_profile
 from core.commands import MachineCommandService, accepted_response, rejected_response
 from core.configuration import default_runtime_directory
@@ -51,7 +60,7 @@ async def run_service(
     profile_path: Path,
     runtime_directory: Path | None = None,
     ui_directory: Path | None = None,
-    lan_access_config_path: Path = Path("/etc/xoriancnc/lan-access.toml"),
+    lan_access_config_path: Path = DEFAULT_CONFIGURATION,
 ) -> None:
     """Starte API und UI, danach im Hintergrund die Steuerung."""
     operation_log = OperationLog(default_log_directory())
@@ -78,10 +87,9 @@ async def _run_with_log(
     profile_store = ProfileStore()
     active_name = profile_store.initialize(profile_path)
     profile = load_profile(profile_store.path_for(active_name))
-    access_policy = LanAccessPolicy(
-        load_lan_access_config(profile.network.bind_address, lan_access_config_path)
-    )
     selected_ui_directory = _resolve_ui_directory(ui_directory)
+    access_directory = default_access_directory()
+    access_key = load_or_create_key(access_directory)
     schema_validator = ApiSchemaValidator()
     program_store = ProgramStore()
     preview_service = PreviewService()
@@ -96,12 +104,12 @@ async def _run_with_log(
         supervisor,
         schema_validator,
         command_handler=supervisor,
+        access_key=access_key,
+        open_network=lambda: load_network_access(lan_access_config_path),
         program_store=program_store,
         program_service=supervisor,
         profile_manager=profile_manager,
-        access_policy=access_policy,
         operation_log=operation_log,
-        host=profile.network.bind_address,
         static_directory=selected_ui_directory,
     )
     stop_requested = asyncio.Event()
@@ -110,6 +118,9 @@ async def _run_with_log(
         # SAFETY: The port comes first. A second service fails here, before its LinuxCNC start
         # script could terminate the LinuxCNC of the first one.
         await server.start()
+        start_page = write_start_page(access_directory, server.address, access_key)
+        record("access", "info", f"Startseite für ein Browserfenster am Rechner: {start_page}")
+        _show_link(operator_link(server.address, access_key))
         supervisor.start()
         await stop_requested.wait()
     finally:
@@ -144,11 +155,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--lan-access-config",
         type=Path,
-        default=Path("/etc/xoriancnc/lan-access.toml"),
-        help="Local scrypt PIN configuration required only for a non-local bind address.",
+        default=DEFAULT_CONFIGURATION,
+        help="Lets other devices watch, if it exists (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--show-link",
+        action="store_true",
+        help="Print the address that lets a browser on this computer operate the machine.",
     )
     arguments = parser.parse_args(argv)
+    # Nichts davon geht andere Konten dieses Rechners etwas an, auch nicht, was LinuxCNC anlegt.
+    os.umask(0o077)
     try:
+        if arguments.show_link:
+            print(operator_link(LOCAL_URL, read_key(default_access_directory())))
+            return 0
         if arguments.generate_only:
             _generate_only(arguments.profile, arguments.runtime_directory)
             return 0
@@ -164,7 +185,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (
         ProfileStoreError,
         ProfileValidationError,
-        LanAccessError,
+        AccessKeyError,
         SimulatorRuntimeError,
         ToolTableError,
     ) as error:
@@ -177,6 +198,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     return 0
+
+
+def _show_link(link: str) -> None:
+    """Zeige die Adresse mit dem Schlüssel, aber nur jemandem, der am Terminal sitzt.
+
+    SAFETY: In the system journal everybody who may read it could operate the machine with it.
+    """
+    if sys.stdout.isatty():
+        print(f"\nOberfläche öffnen: {link}\n", flush=True)
 
 
 def _generate_only(profile_path: Path, runtime_directory: Path | None = None) -> None:
@@ -288,13 +318,16 @@ class RuntimeSupervisor:
         try:
             candidate = self._new_session(profile)
             candidate.runtime.generate()
-        except Exception:
+        except Exception as error:
             _LOGGER.exception("Die Konfiguration für %s ließ sich nicht erzeugen.", name)
+            # Was der Service selbst bemängelt, etwa an der Datei von root, kann jemand beheben.
+            cause = f" {error}" if isinstance(error, SimulatorRuntimeError) else ""
             return ProfileActivationResult(
                 name,
                 "rejected",
                 "internal_error",
-                "Die Konfiguration ließ sich nicht erzeugen. Das aktive Profil läuft weiter.",
+                f"Die Konfiguration ließ sich nicht erzeugen.{cause} Das aktive Profil läuft "
+                "weiter.",
             )
         self._set_activation(name, "starting")
         self._begin(self._switch(name, candidate, on_ready))

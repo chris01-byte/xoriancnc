@@ -233,8 +233,9 @@ def test_generates_deterministic_mesa_hal_with_limits_and_estop(
     tmp_path: Path,
 ) -> None:
     profile = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
-    first = generate_mesa_configuration(profile, tmp_path / "first")
-    second = generate_mesa_configuration(profile, tmp_path / "second")
+    own = ["# verified custom machine addition"]
+    first = generate_mesa_configuration(profile, tmp_path / "first", custom_hal=own)
+    second = generate_mesa_configuration(profile, tmp_path / "second", custom_hal=own)
 
     assert first.ini_path.read_bytes() == second.ini_path.read_bytes()
     assert first.hal_path.read_bytes() == second.hal_path.read_bytes()

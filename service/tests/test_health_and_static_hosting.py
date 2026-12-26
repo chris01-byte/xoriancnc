@@ -12,6 +12,7 @@ from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.machine.control import ControlFailure
 from tests.fakes import FakeMachineControl, FakeService
+from tests.visitors import ACCESS_KEY
 
 
 def test_health_is_ready_only_with_a_running_control() -> None:
@@ -50,7 +51,7 @@ def test_health_does_not_answer_with_old_values() -> None:
 
     async def scenario() -> tuple[int, int]:
         service = FakeService()
-        server = StatusWebSocketServer(service, ApiSchemaValidator(), host="127.0.0.1", port=0)
+        server = StatusWebSocketServer(service, ApiSchemaValidator(), access_key=ACCESS_KEY, port=0)
         await server.start()
         try:
             url = f"http://127.0.0.1:{server.bound_port}/api/v1/health"
@@ -75,7 +76,7 @@ async def _health_documents(
 ) -> dict[str, tuple[int, dict[str, object]]]:
     documents: dict[str, tuple[int, dict[str, object]]] = {}
     server = StatusWebSocketServer(
-        FakeService(source), ApiSchemaValidator(), host="127.0.0.1", port=0
+        FakeService(source), ApiSchemaValidator(), access_key=ACCESS_KEY, port=0
     )
     await server.start()
     try:
@@ -103,7 +104,7 @@ async def _static_files_are_served(tmp_path: Path) -> None:
     server = StatusWebSocketServer(
         FakeService(),
         ApiSchemaValidator(),
-        host="127.0.0.1",
+        access_key=ACCESS_KEY,
         port=0,
         static_directory=ui_directory,
     )

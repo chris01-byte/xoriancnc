@@ -22,6 +22,7 @@ from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
 from tests.fakes import process_event, validate_snapshot
 from tests.hal import fake_linuxcnc
+from tests.visitors import ACCESS_KEY
 from xoriand.app import RuntimeSupervisor
 
 _TOOL = {
@@ -56,7 +57,7 @@ class Plant:
             command_handler=self.supervisor,
             profile_manager=self.manager,
             program_service=self.supervisor,
-            host="127.0.0.1",
+            access_key=ACCESS_KEY,
             port=0,
         )
         self.status = self.supervisor.snapshot

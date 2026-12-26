@@ -10,8 +10,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
-from aiohttp import ClientSession
-from websockets.asyncio.client import ClientConnection, connect
+from websockets.asyncio.client import ClientConnection
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
@@ -24,6 +23,7 @@ from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime, linuxcnc_available
 from core.tool_table import ToolTableStore
 from tests.hal.rig import LONG_PROGRAM
+from tests.visitors import ACCESS_KEY, operator, operator_http, websocket_url
 from xoriand.app import RuntimeSupervisor
 
 
@@ -110,14 +110,14 @@ async def _run_command_sequence(repository_root: Path, tmp_path: Path) -> None:
         commands,
         ApiSchemaValidator(),
         command_handler=commands,
-        host="127.0.0.1",
+        access_key=ACCESS_KEY,
         port=0,
         rate_hz=10.0,
     )
     runtime.start()
     try:
         await server.start()
-        async with connect(f"ws://127.0.0.1:{server.bound_port}/ws") as websocket:
+        async with operator(websocket_url(server)) as websocket:
             state = await _receive_status(websocket, {})
             await _send_accepted(websocket, state, "enable", "machine.enable", {})
 
@@ -198,7 +198,7 @@ async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
         ApiSchemaValidator(),
         command_handler=commands,
         program_store=commands.stored,
-        host="127.0.0.1",
+        access_key=ACCESS_KEY,
         port=0,
         rate_hz=10.0,
         event_poll_interval_seconds=0.05,
@@ -206,7 +206,7 @@ async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
     runtime.start()
     try:
         await server.start()
-        async with connect(f"ws://127.0.0.1:{server.bound_port}/ws") as websocket:
+        async with operator(websocket_url(server)) as websocket:
             state = await _receive_status(websocket, {})
             await _send_accepted(websocket, state, "enable", "machine.enable", {})
             await _send_accepted(websocket, state, "home", "axis.home", {"axis": "all"})
@@ -278,7 +278,7 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
         ApiSchemaValidator(),
         command_handler=commands,
         program_store=commands.stored,
-        host="127.0.0.1",
+        access_key=ACCESS_KEY,
         port=0,
         rate_hz=10.0,
         event_poll_interval_seconds=0.05,
@@ -286,7 +286,7 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
     runtime.start()
     try:
         await server.start()
-        async with connect(f"ws://127.0.0.1:{server.bound_port}/ws") as websocket:
+        async with operator(websocket_url(server)) as websocket:
             state = await _receive_status(websocket, {})
             await _send_accepted(websocket, state, "enable", "machine.enable", {})
             await _send_accepted(websocket, state, "home", "axis.home", {"axis": "all"})
@@ -322,7 +322,7 @@ async def _run_without_a_listener(repository_root: Path, tmp_path: Path) -> None
         await server.start()
         supervisor.start()
         url = f"ws://127.0.0.1:{server.bound_port}/ws"
-        async with connect(url) as websocket:
+        async with operator(url) as websocket:
             state = await _wait_for_state(
                 websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
             )
@@ -340,7 +340,7 @@ async def _run_without_a_listener(repository_root: Path, tmp_path: Path) -> None
             await _check_and_start(websocket, state)
         await asyncio.sleep(2.0)
 
-        async with connect(url) as websocket:
+        async with operator(url) as websocket:
             state = await _receive_status(websocket, {})
             assert (state["activity"], _requested(state)) == ("tool_change", [1])
             messages = [
@@ -354,7 +354,7 @@ async def _run_without_a_listener(repository_root: Path, tmp_path: Path) -> None
             await _confirm(websocket, state)
         await asyncio.sleep(1.0)
 
-        async with connect(url) as websocket:
+        async with operator(url) as websocket:
             ended = await _wait_for_event(websocket, "program_ended", timeout_seconds=2.0)
             assert ended["data"]["outcome"] == "finished"  # type: ignore[index]
             assert ended["number"] == 22
@@ -382,7 +382,7 @@ def _supervised_server(
         program_store=program_store,
         program_service=supervisor,
         profile_manager=ProfileManager(profile_store, supervisor),
-        host="127.0.0.1",
+        access_key=ACCESS_KEY,
         port=0,
         rate_hz=10.0,
     )
@@ -398,7 +398,10 @@ async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> Non
         await server.start()
         supervisor.start()
         base = f"127.0.0.1:{server.bound_port}"
-        async with ClientSession() as session, connect(f"ws://{base}/ws") as websocket:
+        async with (
+            operator_http(f"ws://{base}/ws") as session,
+            operator(f"ws://{base}/ws") as websocket,
+        ):
             state = await _wait_for_state(
                 websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
             )
@@ -469,7 +472,10 @@ async def _run_profile_activation_restart(repository_root: Path, tmp_path: Path)
         await server.start()
         supervisor.start()
         base = f"127.0.0.1:{server.bound_port}"
-        async with ClientSession() as session, connect(f"ws://{base}/ws") as websocket:
+        async with (
+            operator_http(f"ws://{base}/ws") as session,
+            operator(f"ws://{base}/ws") as websocket,
+        ):
             state = await _wait_for_state(
                 websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
             )

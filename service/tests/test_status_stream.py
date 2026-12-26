@@ -12,15 +12,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from websockets.asyncio.client import ClientConnection, connect
+from websockets.asyncio.client import ClientConnection
 
-from api import outbox, status_stream
+from api import network_access, outbox, status_stream
 from api.schemas import ApiSchemaValidator
 from api.status_reader import StatusReader
 from api.status_stream import StatusWebSocketServer
 from core.operation_log import FaultLog
 from core.state_machine import OUTDATED_AFTER_SECONDS
 from tests.fakes import FakeMachineControl, FakeService
+from tests.visitors import ACCESS_KEY, operator
 
 _VALIDATOR = ApiSchemaValidator()
 
@@ -33,8 +34,9 @@ def test_the_limits_are_those_of_the_contract(repository_root: Path) -> None:
     ping = status_stream._PING_SECONDS
     answer = f"{ping / 2:g}".replace(".", ",")
     assert f"Alle {ping:g} s schickt er einen Ping; bleibt die Antwort {answer} s aus" in contract
-    device, remote = status_stream._CONNECTIONS_PER_DEVICE, status_stream._REMOTE_CONNECTIONS
-    assert f"Ein Gerät darf {device} offen haben, alle Geräte im Netz zusammen {remote}" in contract
+    device, together = network_access.CONNECTIONS_PER_DEVICE, network_access.CONNECTIONS_ALTOGETHER
+    assert f"im Netz {device} je Gerät und {together} zusammen" in contract
+    assert f"Am Maschinenrechner bleiben höchstens {status_stream._LOCAL_CONNECTIONS}" in contract
     assert f"Ist `seen_at` älter als {OUTDATED_AFTER_SECONDS:g} s" in contract
     fresh = f"{status_stream._ONLY_FRESH_SECONDS:g}".replace(".", ",")
     fresh_only = ("jog.start", "jog.renew", "program.resume", "tool_change.confirm")
@@ -147,7 +149,7 @@ def test_the_display_goes_on_with_and_after_an_unreadable_field(name: str) -> No
             await display.until(lambda status: status["overrides"]["feed"] == 55.0)
             assert set(display.status) == {*_VALIDATOR.status_fields, "invalid", "access"} - {name}
 
-            async with connect(service.url) as websocket:
+            async with operator(service.url) as websocket:
                 newcomer = Display(websocket)
                 await newcomer.receive()
                 assert newcomer.status == display.status
@@ -228,7 +230,7 @@ async def _display_of(service: FakeService) -> AsyncIterator[Display]:
         service,
         _VALIDATOR,
         command_handler=service,
-        host="127.0.0.1",
+        access_key=ACCESS_KEY,
         port=0,
         rate_hz=20.0,
     )
@@ -237,7 +239,7 @@ async def _display_of(service: FakeService) -> AsyncIterator[Display]:
     if isinstance(service, _Unreliable):
         service.url = url
     try:
-        async with connect(url) as websocket:
+        async with operator(url) as websocket:
             yield Display(websocket)
     finally:
         await server.close()

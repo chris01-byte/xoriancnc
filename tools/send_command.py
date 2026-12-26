@@ -21,11 +21,20 @@ SERVICE_SOURCE = Path(__file__).resolve().parents[1] / "service" / "src"
 if str(SERVICE_SOURCE) not in sys.path:
     sys.path.insert(0, str(SERVICE_SOURCE))
 
+from api.access_key import (  # noqa: E402
+    AccessKeyError,
+    default_access_directory,
+    login_message,
+    read_key,
+)
 from api.schemas import ApiSchemaValidator, SchemaValidationError  # noqa: E402
 from core.state_machine import COORDINATE_SYSTEMS  # noqa: E402
 
+# SAFETY: Not an option. The key that operates the machine goes to nobody but this computer.
+SERVICE = "ws://127.0.0.1:8400/ws"
 
-async def send(url: str, command: dict[str, object]) -> int:
+
+async def send(url: str, key: str, command: dict[str, object]) -> int:
     """Übermittle ein Kommando und drucke die korrelierte Antwort als JSON."""
     validator = ApiSchemaValidator()
     validator.validate_command_request(command)
@@ -36,10 +45,18 @@ async def send(url: str, command: dict[str, object]) -> int:
     started_at = datetime.now(UTC)
     try:
         async with connect(url) as websocket:
-            await websocket.send(json.dumps(command, allow_nan=False, separators=(",", ":")))
+            await websocket.send(login_message(key))
             async for payload in websocket:
                 message = _decode_message(payload)
                 message_type = message.get("type")
+                if message_type in {"access.required", "access.response"}:
+                    validator.validate_access(message)
+                    if message.get("status") == "rejected":
+                        print("The service refused the access key.", file=sys.stderr)
+                        return 2
+                    if message.get("status") == "accepted":
+                        await websocket.send(json.dumps(command, allow_nan=False))
+                    continue
                 if message_type == "status":
                     validator.validate_status(message)
                     continue
@@ -80,8 +97,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         command = _command_from_arguments(arguments)
-        return asyncio.run(send(arguments.url, command))
-    except (OSError, SchemaValidationError, ValueError) as error:
+        return asyncio.run(send(SERVICE, read_key(default_access_directory()), command))
+    except (OSError, AccessKeyError, SchemaValidationError, ValueError) as error:
         print(f"send_command: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
@@ -90,7 +107,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Send an XorianCNC command over WebSocket.")
-    parser.add_argument("--url", default="ws://127.0.0.1:8400/ws", help="WebSocket URL")
     subparsers = parser.add_subparsers(dest="action", required=True)
 
     _action_parser(subparsers, "machine.enable")

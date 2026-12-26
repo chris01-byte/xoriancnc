@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
-from aiohttp import ClientSession
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
@@ -24,6 +23,7 @@ from core.profile_manager import (
 )
 from core.state_machine import Activity
 from tests.fakes import FakeMachineControl, FakeService
+from tests.visitors import ACCESS_KEY, operator_http, websocket_url
 from xoriand.app import _activation_blocker
 
 
@@ -175,6 +175,23 @@ def test_active_profile_cannot_be_overwritten_as_a_draft(
     assert manager.validate("sim").valid is True
 
 
+def test_a_profile_with_own_hal_lines_is_never_activated(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Über HTTP gespeichert und aktiviert, liefen seine Zeilen als Befehle (B-37)."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    manager.put("evil", f'{source}\n[custom_hal]\nlines = ["loadusr -w reboot"]\n')
+
+    (issue,) = manager.validate("evil").errors
+    # Diese beiden Texte zeigt die Oberfläche. Darin muss stehen, wohin die Zeilen gehören.
+    assert "/etc/xoriancnc/custom.hal" in issue.expected
+    assert (issue.path, issue.found) == ('$["custom_hal"]', "one")
+    activator.activate_profile = pytest.fail  # type: ignore[method-assign, assignment]
+    assert manager.activate("evil").reason == "profile_invalid"
+
+
 async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None:
     activator = _Activator()
     manager = _manager(repository_root, tmp_path, activator)
@@ -182,14 +199,14 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
         FakeService(),
         ApiSchemaValidator(),
         profile_manager=manager,
-        host="127.0.0.1",
+        access_key=ACCESS_KEY,
         port=0,
     )
     await server.start()
     try:
         base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/profiles"
         sim_toml = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-        async with ClientSession() as session:
+        async with operator_http(websocket_url(server)) as session:
             initial = await session.get(base_url)
             initial_document = await initial.json()
             assert initial.status == 200

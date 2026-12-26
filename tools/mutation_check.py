@@ -60,7 +60,11 @@ MESSAGE_STORE = "api/message_store.py"
 LINUXCNC_MESSAGES = "core/linuxcnc_messages.py"
 MODBUS = "core/modbus.py"
 ACCESS = "api/access.py"
+ACCESS_KEY = "api/access_key.py"
+NETWORK_ACCESS = "api/network_access.py"
+CUSTOM_HAL = "core/custom_hal.py"
 PROFILE = "config/profile.py"
+PROGRAM_STORE = "core/program_store.py"
 PROCESS = "core/machine/process.py"
 OPERATIONS = "core/machine/operations.py"
 HOMING_WATCH = "core/machine/homing_watch.py"
@@ -97,18 +101,26 @@ FIRST_TESTS = {
     DRIVER: ("test_operations.py",),
     OFFSETS: ("test_operations.py",),
     TOOL_CHANGE: ("test_operations.py",),
-    SIMULATOR: ("test_simulator_runtime.py",),
+    SIMULATOR: ("test_simulator_runtime.py", "test_custom_hal.py"),
     CONFIGURATION: ("test_simulator_configuration.py",),
     RELEASE_CHAIN: ("test_simulator_configuration.py",),
     STATE_MACHINE: ("test_state_machine.py", "test_unavailable_functions.py"),
     STATUS_STREAM: (
+        "test_access.py",
+        "test_network_access.py",
         "test_command_stream.py",
         "test_program_http.py",
         "test_log_http.py",
         "test_health_and_static_hosting.py",
         "test_status_stream.py",
     ),
-    ACCESS: ("test_lan_access.py",),
+    ACCESS: ("test_access.py",),
+    ACCESS_KEY: ("test_access.py",),
+    NETWORK_ACCESS: ("test_network_access.py", "test_status_stream.py"),
+    CUSTOM_HAL: ("test_custom_hal.py",),
+    PROGRAM_STORE: ("test_program_store.py",),
+    APP: ("test_app.py",),
+    PROFILE: ("test_profile.py",),
     STATUS_READER: ("test_status_stream.py",),
     STATUS_FIELDS: ("test_commands.py", "test_tool_table.py"),
     MESSAGE_STORE: ("test_command_stream.py",),
@@ -136,6 +148,371 @@ class Mutation:
 
 
 FAULTS: tuple[Mutation, ...] = (
+    Mutation(
+        "Wer Kennwörter rät, macht das Protokoll voll",
+        STATUS_STREAM,
+        'self._faults.note("access", f"Anmeldung von {session.peer} abgelehnt, {cause}.")',
+        'record("access", "warning", f"Anmeldung von {session.peer} abgelehnt, {cause}.")',
+    ),
+    Mutation(
+        "Niemand erfährt, dass der Zugang im Netz gesperrt ist",
+        NETWORK_ACCESS,
+        """                record(
+                    "access",
+                    "warning",
+                    f"{self._mistakes} falsche""",
+        """                str(
+                    f"{self._mistakes} falsche""",
+    ),
+    Mutation(
+        "Große Antworten warten auf die Platte",
+        STATUS_STREAM,
+        "heartbeat=_PING_SECONDS, compress=False, max",
+        "heartbeat=_PING_SECONDS, max",
+    ),
+    Mutation(
+        "Fremde schicken beliebig große Nachrichten",
+        STATUS_STREAM,
+        "                if is_stranger and len(inbound.data) > _LONGEST_FROM_STRANGER:\n",
+        "                if False:\n",
+    ),
+    Mutation(
+        "Aus dem Netz kommen beliebig große Nachrichten",
+        STATUS_STREAM,
+        "longest = _LONGEST_MESSAGE if entrance.is_local else _LONGEST_FROM_STRANGER",
+        "longest = _LONGEST_MESSAGE",
+    ),
+    Mutation(
+        "Fremde Anfragen gehen durch",
+        STATUS_STREAM,
+        ("        if objection is None:\n            return await handler(request)\n"),
+        ("        if True:\n            return await handler(request)\n"),
+    ),
+    Mutation(
+        "Fremde Seiten dürfen Antworten einbetten",
+        STATUS_STREAM,
+        "        application.on_response_prepare.append(_protect)\n",
+        "",
+    ),
+    Mutation(
+        "Der Service verlangt die Anmeldung nicht ausdrücklich",
+        STATUS_STREAM,
+        "            session.outbox.post(_json_text(demand))\n",
+        "",
+    ),
+    Mutation(
+        "Über eine angemeldete Verbindung lässt sich weiter raten",
+        STATUS_STREAM,
+        'if is_stranger != (message.get("type") == "access.authenticate"):',
+        'if is_stranger and message.get("type") != "access.authenticate":',
+    ),
+    Mutation(
+        "Eine unbrauchbare Anmeldung kostet nichts",
+        STATUS_STREAM,
+        ("            await self._turn_away(session)\n            return\n        admission = "),
+        ("            return\n        admission = "),
+    ),
+    Mutation(
+        "Der Ausweis gilt nach dem Trennen weiter",
+        STATUS_STREAM,
+        "            entrance.revoke_token(session.access_token)\n",
+        "",
+    ),
+    Mutation(
+        "Beobachter lesen jedes Programm",
+        STATUS_STREAM,
+        'if role != "operator" and not (observer and role == "observer"):',
+        "if role is None:",
+    ),
+    Mutation(
+        "Beobachter lesen nicht einmal das geladene Programm",
+        STATUS_STREAM,
+        'if role != "operator" and not (observer and role == "observer"):',
+        'if role != "operator":',
+    ),
+    Mutation(
+        "Die Bereitschaft geht im Netz auch Fremde etwas an",
+        STATUS_STREAM,
+        "        if not request.app[_ENTRANCE].is_local and self._request_role(request) is None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine kaputte Freigabe hält die Maschine auf",
+        STATUS_STREAM,
+        "        except (OSError, OverflowError, NetworkAccessError) as error:\n",
+        "        except OverflowError as error:\n",
+    ),
+    Mutation(
+        "Ein belegter Port im Netz hält die Maschine auf",
+        STATUS_STREAM,
+        "        except (OSError, OverflowError, NetworkAccessError) as error:\n",
+        "        except (OverflowError, NetworkAccessError) as error:\n",
+    ),
+    Mutation(
+        "Wer nie verschlüsselt, bleibt eine Minute",
+        STATUS_STREAM,
+        "                ssl_handshake_timeout=_HANDSHAKE_SECONDS,\n",
+        "",
+    ),
+    Mutation(
+        "Der Zugang am Rechner steht dem ganzen Netz offen",
+        STATUS_STREAM,
+        '_LOCAL_ADDRESS = "127.0.0.1"\n',
+        '_LOCAL_ADDRESS = "0.0.0.0"\n',
+    ),
+    Mutation(
+        "Am Rechner bleiben überzählige Verbindungen offen",
+        STATUS_STREAM,
+        "        for transport in ranked[_LOCAL_CONNECTIONS:]:\n",
+        "        for transport in ranked[100_000:]:\n",
+    ),
+    Mutation(
+        "Am Rechner gilt eine andere Grenze als im Vertrag",
+        STATUS_STREAM,
+        "_LOCAL_CONNECTIONS = 32\n",
+        "_LOCAL_CONNECTIONS = 100_000\n",
+    ),
+    Mutation(
+        "Jeder Schlüssel passt",
+        ACCESS,
+        '        if hmac.compare_digest(secret.encode(errors="replace"), self._key):\n',
+        "        if secret:\n",
+    ),
+    Mutation(
+        "Der Rechnername wird nicht geprüft",
+        ACCESS,
+        "        if len(hosts) != 1 or hosts[0].lower() not in self._hosts:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine Anfrage ohne Rechnernamen stürzt ab",
+        ACCESS,
+        "        if len(hosts) != 1 or hosts[0]",
+        "        if hosts[0]",
+    ),
+    Mutation(
+        "Die Herkunft wird nicht geprüft",
+        ACCESS,
+        "        if any(origin not in self._origins for origin in origins):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Bilder und Skripte fremder Seiten gehen durch",
+        ACCESS,
+        '        if site not in {"same-origin", "none"} and not opens_page:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Die Startseite darf die Oberfläche nicht öffnen",
+        ACCESS,
+        '        if site not in {"same-origin", "none"} and not opens_page:\n',
+        '        if site not in {"same-origin", "none"}:\n',
+    ),
+    Mutation(
+        "Jeder Start des Service bringt einen neuen Schlüssel",
+        ACCESS_KEY,
+        "    if stored is not None and stored[0] == boot:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Der Schlüssel gilt über den Neustart des Rechners hinaus",
+        ACCESS_KEY,
+        "    if stored is not None and stored[0] == boot:\n",
+        "    if stored is not None:\n",
+    ),
+    Mutation(
+        "Ein Werkzeug nimmt einen Schlüssel von gestern",
+        ACCESS_KEY,
+        "    if stored is None or stored[0] != _boot_id():\n",
+        "    if stored is None:\n",
+    ),
+    Mutation(
+        "Der Ordner des Schlüssels bleibt offen",
+        ACCESS_KEY,
+        "        directory.chmod(0o700)\n",
+        "",
+    ),
+    Mutation(
+        "Ein Schlüssel, den andere lesen konnten, gilt weiter",
+        ACCESS_KEY,
+        " or stat.S_IMODE(status.st_mode) & 0o077:\n",
+        ":\n",
+    ),
+    Mutation(
+        "Ein leerer Schlüssel gilt",
+        ACCESS_KEY,
+        "    return (boot, key) if len(key) >= _SHORTEST_KEY else None\n",
+        "    return boot, key\n",
+    ),
+    Mutation(
+        "Kennwörter lassen sich ohne Sperre raten",
+        NETWORK_ACCESS,
+        "            if doublings >= 0:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Die Sperre wird nie länger",
+        NETWORK_ACCESS,
+        "_FIRST_LOCK_SECONDS * 2 ** min(doublings, 20)",
+        "_FIRST_LOCK_SECONDS",
+    ),
+    Mutation(
+        "Die Sperre wächst ohne Ende",
+        NETWORK_ACCESS,
+        "min(_FIRST_LOCK_SECONDS * 2 ** min(doublings, 20), _LONGEST_LOCK_SECONDS)",
+        "_FIRST_LOCK_SECONDS * 2 ** min(doublings, 20)",
+    ),
+    Mutation(
+        "Während der Sperre wird weiter geprüft",
+        NETWORK_ACCESS,
+        ("            if locked is not None:\n                return locked\n"),
+        "",
+    ),
+    Mutation(
+        "Viele Versuche zugleich überholen die Zählung",
+        NETWORK_ACCESS,
+        "        async with self._turn:\n",
+        "        async with asyncio.Lock():\n",
+    ),
+    Mutation(
+        "Ein Kennwort zu prüfen hält alle auf",
+        NETWORK_ACCESS,
+        (
+            "            is_right = await asyncio.get_running_loop().run_in_executor(\n"
+            "                self._checking, self._is_right, secret\n"
+            "            )\n"
+        ),
+        "            is_right = self._is_right(secret)\n",
+    ),
+    Mutation(
+        "Ein richtiges Kennwort löscht alte Fehler nicht",
+        NETWORK_ACCESS,
+        ("                self._mistakes = 0\n                return"),
+        "                return",
+    ),
+    Mutation(
+        "Wer das Kennwort kennt, darf bedienen",
+        NETWORK_ACCESS,
+        '                return Admission("observer")\n',
+        '                return Admission("operator")\n',
+    ),
+    Mutation(
+        "Kurze Kennwörter sind erlaubt",
+        NETWORK_ACCESS,
+        "    if not SHORTEST_PASSWORD <= len(password) <= LONGEST_PASSWORD:\n",
+        "    if len(password) > LONGEST_PASSWORD:\n",
+    ),
+    Mutation(
+        "Andere Konten können die Freigabe lesen oder ändern",
+        NETWORK_ACCESS,
+        " or stat.S_IMODE(status.st_mode) & 0o027:\n",
+        ":\n",
+    ),
+    Mutation(
+        "Der private Schlüssel darf jedem offenstehen",
+        NETWORK_ACCESS,
+        "        _private_text(certificate)\n",
+        "",
+    ),
+    Mutation(
+        "Ein Gerät belegt alle Plätze im Netz",
+        NETWORK_ACCESS,
+        ("            self._open[device] >= CONNECTIONS_PER_DEVICE\n            or "),
+        "            ",
+    ),
+    Mutation(
+        "Alle Geräte im Netz zusammen belegen beliebig viele Plätze",
+        NETWORK_ACCESS,
+        ("\n            or self._open.total() >= CONNECTIONS_ALTOGETHER\n"),
+        "\n",
+    ),
+    Mutation(
+        "Im Netz gilt eine andere Grenze als im Vertrag",
+        NETWORK_ACCESS,
+        "CONNECTIONS_ALTOGETHER: Final = 256\n",
+        "CONNECTIONS_ALTOGETHER: Final = 100_000\n",
+    ),
+    Mutation(
+        "Wer im Netz geht, macht keinen Platz frei",
+        NETWORK_ACCESS,
+        "        if on_close is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "LinuxCNC startet, bevor der Port sicher ist",
+        APP,
+        ("        await server.start()\n        start_page"),
+        ("        supervisor.start()\n        await server.start()\n        start_page"),
+    ),
+    Mutation(
+        "Der Schlüssel steht im Systemjournal",
+        APP,
+        "    if sys.stdout.isatty():\n",
+        "    if True:\n",
+    ),
+    Mutation(
+        "Andere Konten des Rechners lesen mit",
+        APP,
+        "    os.umask(0o077)\n",
+        "",
+    ),
+    Mutation(
+        "Eine Datei, die andere ändern können, bringt Befehle mit",
+        CUSTOM_HAL,
+        " or stat.S_IMODE(status.st_mode) & 0o022:\n",
+        ":\n",
+    ),
+    Mutation(
+        "Eine Datei, die nicht root gehört, bringt Befehle mit",
+        CUSTOM_HAL,
+        "status.st_uid != owner or ",
+        "",
+    ),
+    Mutation(
+        "Der Ordner der eigenen Zeilen wird nicht geprüft",
+        CUSTOM_HAL,
+        "(os.fstat(file.fileno()), path.parent.stat())",
+        "(os.fstat(file.fileno()),)",
+    ),
+    Mutation(
+        "Unlesbare eigene Zeilen fehlen stillschweigend",
+        CUSTOM_HAL,
+        "    except FileNotFoundError:\n",
+        "    except (FileNotFoundError, IsADirectoryError):\n",
+    ),
+    Mutation(
+        "Der Simulator bekommt die Zeilen der Karte",
+        SIMULATOR,
+        'is_real = self._profile.controller_type == "mesa"',
+        "is_real = True",
+    ),
+    Mutation(
+        "Ein Profil bringt eigene Befehle mit",
+        PROFILE,
+        '    if "custom_hal" in document:\n',
+        "    if False:\n",
+    ),
+    Mutation(
+        "Der Name der Maschine beginnt eine eigene Zeile",
+        PROFILE,
+        "    if not profile.machine_name.isprintable():\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Gefährlicher G-Code wird gespeichert",
+        PROGRAM_STORE,
+        ("        if unsafe is not None:\n            raise UnsafeProgramError(*unsafe)\n"),
+        "",
+    ),
+    Mutation(
+        "Beobachter dürfen Entwürfe rechnen lassen",
+        STATUS_STREAM,
+        ('ohne ihn zu speichern."""\n        denied = self._require_program_access(request)'),
+        (
+            'ohne ihn zu speichern."""\n'
+            "        denied = self._require_program_access(request, observer=True)"
+        ),
+    ),
     Mutation(
         "Ein Fehler beendet die Verteilung an alle",
         STATUS_STREAM,
@@ -185,12 +562,6 @@ FAULTS: tuple[Mutation, ...] = (
         "",
     ),
     Mutation(
-        "Große Antworten warten auf die Platte",
-        STATUS_STREAM,
-        "heartbeat=_PING_SECONDS, compress=False)",
-        "heartbeat=_PING_SECONDS)",
-    ),
-    Mutation(
         "Ein gewolltes Ende steht als Ausfall im Protokoll",
         APP,
         '            observed["Steuerung"] = "beendet"',
@@ -207,55 +578,6 @@ FAULTS: tuple[Mutation, ...] = (
         STATUS_STREAM,
         "                if is_stranger:\n",
         "                if False:\n",
-    ),
-    Mutation(
-        "Fremde schicken beliebig große Nachrichten",
-        STATUS_STREAM,
-        "                if is_stranger and len(inbound.data) > _LONGEST_LOGIN:\n",
-        "                if False:\n",
-    ),
-    Mutation(
-        "Eine PIN zu prüfen hält alle auf",
-        ACCESS,
-        (
-            "            is_right = await asyncio.get_running_loop().run_in_executor(\n"
-            "                self._checking, _verify_pin, pin, config.pin_hash\n"
-            "            )\n"
-        ),
-        "            is_right = _verify_pin(pin, config.pin_hash)\n",
-    ),
-    Mutation(
-        "Ein Gerät belegt die Prüfung der PIN für sich",
-        ACCESS,
-        "        async with turn:\n",
-        "        async with asyncio.Lock():\n",
-    ),
-    Mutation(
-        "Nach der zweiten Anmeldung nennt der Status die alte Rolle",
-        STATUS_STREAM,
-        "                session.outbox.grant(self._granted(session))\n",
-        "",
-    ),
-    Mutation(
-        "Die zweite Anmeldung schickt alles noch einmal",
-        STATUS_STREAM,
-        "        if session.role is not None and not session.ready:\n",
-        "        if session.role is not None:\n",
-    ),
-    Mutation(
-        "Nach der zweiten Anmeldung gilt der erste Ausweis weiter",
-        STATUS_STREAM,
-        "                self._access_policy.revoke(session.access_token)\n",
-        "",
-    ),
-    Mutation(
-        "Der Ausweis gilt nach dem Trennen weiter",
-        STATUS_STREAM,
-        (
-            "            transport.abort()\n"
-            "            self._access_policy.revoke(session.access_token)\n"
-        ),
-        "            transport.abort()\n",
     ),
     Mutation(
         "Eine Antwort mit „keine Zahl“ geht hinaus",
@@ -291,28 +613,10 @@ FAULTS: tuple[Mutation, ...] = (
         ),
     ),
     Mutation(
-        "Örtliche Verbindungen zählen zum Netz",
-        STATUS_STREAM,
-        '            kept["alle"] += is_remote\n',
-        '            kept["alle"] += 1\n',
-    ),
-    Mutation(
         "Der Ping kommt alle zehn Minuten",
         STATUS_STREAM,
         "_PING_SECONDS = 5.0\n",
         "_PING_SECONDS = 600.0\n",
-    ),
-    Mutation(
-        "Ein Gerät darf beliebig viele Verbindungen öffnen",
-        STATUS_STREAM,
-        "_CONNECTIONS_PER_DEVICE = 32\n",
-        "_CONNECTIONS_PER_DEVICE = 100_000\n",
-    ),
-    Mutation(
-        "Alle Geräte zusammen dürfen beliebig viele Verbindungen öffnen",
-        STATUS_STREAM,
-        "_REMOTE_CONNECTIONS = 256\n",
-        "_REMOTE_CONNECTIONS = 100_000\n",
     ),
     Mutation(
         "Ruhe gilt als Hänger des Service",
@@ -965,12 +1269,6 @@ FAULTS: tuple[Mutation, ...] = (
         "",
     ),
     Mutation(
-        "Ein Gerät verbraucht alle Verbindungen",
-        STATUS_STREAM,
-        "kept[device] >= _CONNECTIONS_PER_DEVICE or (",
-        "False or (",
-    ),
-    Mutation(
         "Leere Verbindungen sperren neue Geräte aus",
         STATUS_STREAM,
         "for transport in reversed(transports) if",
@@ -981,18 +1279,6 @@ FAULTS: tuple[Mutation, ...] = (
         STATUS_STREAM,
         "        serving = {session.transport for session in self._sessions if session.ready}\n",
         "        serving: set[asyncio.Transport] = set()\n",
-    ),
-    Mutation(
-        "Andere Geräte sperren den Bildschirm der Maschine aus",
-        STATUS_STREAM,
-        "            is_remote = not is_loopback(device)\n",
-        "            is_remote = True\n",
-    ),
-    Mutation(
-        "Der Service verlangt die Anmeldung nicht ausdrücklich",
-        STATUS_STREAM,
-        '                session.outbox.post(_json_text({"v": 1, "type": "access.required"}))\n',
-        "                pass\n",
     ),
     Mutation(
         "Health hält eine unbekannte Tätigkeit für bereit",
@@ -1261,12 +1547,6 @@ FAULTS: tuple[Mutation, ...] = (
         "                pass\n",
     ),
     Mutation(
-        "PIN-Bremse entfällt",
-        ACCESS,
-        "            await self._sleeper(min(0.25 * (2 ** (attempts - 1)), 4.0))\n",
-        "",
-    ),
-    Mutation(
         "Verfahrweg min >= max wird akzeptiert",
         PROFILE,
         "        if axis.travel_min_mm >= axis.travel_max_mm:\n",
@@ -1398,12 +1678,6 @@ FAULTS: tuple[Mutation, ...] = (
         STATE_MACHINE,
         '    if control == "failed":\n        return None\n',
         "    if True:\n        return None\n",
-    ),
-    Mutation(
-        "LinuxCNC startet, bevor der Port sicher ist",
-        APP,
-        "        await server.start()\n        supervisor.start()\n",
-        "        supervisor.start()\n        await server.start()\n",
     ),
     Mutation(
         "Profil gilt schon vor dem Start als aktiv",
@@ -1616,22 +1890,6 @@ FAULTS: tuple[Mutation, ...] = (
         OPERATIONS,
         '        if self._operation is not None and self._operation.name == "program.stop":\n',
         "        if False:\n",
-    ),
-    Mutation(
-        "Eine unbrauchbare Anmeldung kostet nichts",
-        STATUS_STREAM,
-        "            await self._turn_away(session)\n            return\n        role = ",
-        "            return\n        role = ",
-    ),
-    Mutation(
-        "Mit mehr Verbindungen lässt sich die PIN schneller raten",
-        ACCESS,
-        "            # SAFETY: A remote PIN guess never reaches machine commands and is\n"
-        "            # deliberately slowed before a new response can invite the next try.\n"
-        "            await self._sleeper(min(0.25 * (2 ** (attempts - 1)), 4.0))\n"
-        '            return AccessResult(False, None, None, "invalid_pin")\n',
-        "        await self._sleeper(min(0.25 * (2 ** (attempts - 1)), 4.0))\n"
-        '        return AccessResult(False, None, None, "invalid_pin")\n',
     ),
     Mutation(
         "Stopps einer Verbindung häufen sich ohne Grenze",
@@ -3277,14 +3535,6 @@ FAULTS: tuple[Mutation, ...] = (
         PARAMETERS,
         "            self._version += 1\n",
         "",
-    ),
-    Mutation(
-        "Beobachter dürfen Entwürfe rechnen lassen",
-        STATUS_STREAM,
-        'ohne ihn zu speichern."""\n'
-        "        denied = self._require_program_access(request, operator=True)\n",
-        'ohne ihn zu speichern."""\n'
-        "        denied = self._require_program_access(request, operator=False)\n",
     ),
     Mutation(
         "Nach einem Abbruch rechnet LinuxCNC anders als angezeigt",

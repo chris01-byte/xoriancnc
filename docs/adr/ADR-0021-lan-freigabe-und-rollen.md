@@ -1,6 +1,8 @@
 # ADR-0021: Bewusste LAN-Freigabe und Rollen
 
-**Status:** angenommen
+**Status:** abgelöst durch
+[ADR-0028](ADR-0028-rechte-ueber-schluessel-im-netz-nur-beobachten.md). Weiter gilt nur der Abschnitt
+„LinuxCNC selbst ist nicht im Netz"
 
 **Datum:** 2026-07-11
 

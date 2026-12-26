@@ -30,7 +30,8 @@
     },
     "network": {
       "type": "object",
-      "description": "Bewusste Bindeadresse des unauthentifizierten Machine-Service. Die Auslieferung bindet ausschließlich an localhost; eine LAN-Freigabe ist eine überprüfte Konfigurationsänderung.",
+      "deprecated": true,
+      "description": "Ohne Wirkung seit ADR-0028: Ob andere Geräte zusehen dürfen, legt der Rechner fest, nicht das Profil. Ältere Profile dürfen den Abschnitt noch enthalten, mit Profil 2 entfällt er.",
       "properties": {
         "bind_address": { "type": "string", "format": "ipv4" }
       },
@@ -59,13 +60,6 @@
       "type": "object",
       "properties": { "simulated_io": { "type": "boolean", "description": "Kennzeichnet reine Simulationssignale; es wird keine Hardware abgeleitet." } },
       "required": ["simulated_io"],
-      "additionalProperties": false
-    },
-    "custom_hal": {
-      "type": "object",
-      "description": "Escape-Hatch (ADR-0003): zusätzliche HAL-Zeilen, die der Generator unverändert und erst nach seiner eigenen Verdrahtung anhängt.",
-      "properties": { "lines": { "type": "array", "items": { "type": "string" } } },
-      "required": ["lines"],
       "additionalProperties": false
     }
   },
@@ -257,7 +251,7 @@
       "description": "Lesende Spindeltelemetrie. Modbus kann weder E-Stop noch Spindelfreigabe ersetzen.",
       "properties": {
         "transport": { "enum": ["sim", "rtu"] },
-        "device": { "type": "string", "pattern": "^/dev/serial/by-id/", "minLength": 1 },
+        "device": { "type": "string", "pattern": "^/dev/serial/by-id/[^/\\s]+$", "minLength": 1 },
         "baudrate": { "type": "integer", "minimum": 1200, "maximum": 1000000 },
         "parity": { "enum": ["N", "E", "O"] },
         "slave_id": { "type": "integer", "minimum": 1, "maximum": 247 },

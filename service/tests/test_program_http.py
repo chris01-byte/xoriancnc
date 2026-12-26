@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
-from aiohttp import ClientSession
 from yarl import URL
 
 from api.schemas import ApiSchemaValidator
@@ -18,6 +18,7 @@ from api.status_stream import StatusWebSocketServer
 from core.preview.job import PreviewError
 from core.program_store import ProgramStore
 from tests.fakes import FakeService
+from tests.visitors import ACCESS_KEY, operator_http, websocket_url
 
 
 def test_program_http_lifecycle_and_preview_are_contract_valid(tmp_path: Path) -> None:
@@ -57,13 +58,38 @@ def test_a_draft_is_checked_without_being_saved(tmp_path: Path) -> None:
     asyncio.run(_draft(tmp_path))
 
 
+def test_dangerous_code_is_refused_with_its_line(tmp_path: Path) -> None:
+    """# SAFETY: Bisher sagte das erst die Vorschau, da lag es schon im Ordner (B-37)."""
+
+    async def scenario() -> None:
+        server = _server(tmp_path, ApiSchemaValidator())
+        await server.start()
+        try:
+            async with operator_http(websocket_url(server)) as session:
+                base = f"http://127.0.0.1:{server.bound_port}/api/v1/programs"
+                answer = await session.put(
+                    f"{base}/log.ngc",
+                    data=b"G21\n(LOGOPEN,/tmp/x)\nM2\n",
+                    headers={"content-type": "text/plain; charset=utf-8"},
+                )
+                document = await answer.json()
+                ApiSchemaValidator().validate_http_error(document)
+                assert (answer.status, document["reason"]) == (422, "program_invalid")
+                assert document["line"] == 2
+                assert (await (await session.get(base)).json())["programs"] == []
+        finally:
+            await server.close()
+
+    asyncio.run(scenario())
+
+
 def test_a_client_that_leaves_ends_its_preview(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Der Editor bricht die Anfrage ab, sobald der Text sich ändert. Ein Fehler ist das nicht."""
     asyncio.run(_client_that_leaves(tmp_path))
 
-    assert [record.getMessage() for record in caplog.records if record.levelname != "DEBUG"] == []
+    assert [entry.getMessage() for entry in caplog.records if entry.levelno > logging.INFO] == []
 
 
 @pytest.mark.parametrize("method", ["put", "get", "delete"])
@@ -85,7 +111,7 @@ async def _program_lifecycle(tmp_path: Path) -> None:
     await server.start()
     try:
         base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs"
-        async with ClientSession() as session:
+        async with operator_http(websocket_url(server)) as session:
             initial = await session.get(base_url)
             assert initial.status == 200
             initial_document = await initial.json()
@@ -138,7 +164,7 @@ async def _direct_preview_schema_validation(tmp_path: Path) -> None:
     await server.start()
     try:
         base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs"
-        async with ClientSession() as session:
+        async with operator_http(websocket_url(server)) as session:
             uploaded = await session.put(
                 f"{base_url}/schema-preview.ngc",
                 data=b"G21\nG0 X1\nM2\n",
@@ -158,7 +184,7 @@ async def _path_escape_and_missing_program(tmp_path: Path) -> None:
     await server.start()
     try:
         base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs"
-        async with ClientSession() as session:
+        async with operator_http(websocket_url(server)) as session:
             escaped_url = URL(f"{base_url}/%2E%2E%2Foutside.ngc", encoded=True)
             rejected = await session.put(
                 escaped_url,
@@ -222,7 +248,7 @@ async def _ask_for_preview(tmp_path: Path, programs: _Programs) -> tuple[int, di
     await server.start()
     try:
         url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs/part.ngc/preview"
-        async with ClientSession() as session:
+        async with operator_http(websocket_url(server)) as session:
             response = await session.get(url)
             document = await response.json()
             validator.validate_http_error(document)
@@ -239,7 +265,7 @@ async def _draft(tmp_path: Path) -> None:
     try:
         base_url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs"
         headers = {"content-type": "text/plain; charset=utf-8"}
-        async with ClientSession() as session:
+        async with operator_http(websocket_url(server)) as session:
             saved = await session.put(f"{base_url}/part.ngc", data=b"M2\n", headers=headers)
             assert saved.status == 201
             url = f"{base_url}/part.ngc/preview"
@@ -268,7 +294,7 @@ async def _loaded_program(tmp_path: Path) -> None:
     await server.start()
     try:
         base_url = f"http://127.0.0.1:{server.bound_port}/api/v1"
-        async with ClientSession() as session:
+        async with operator_http(websocket_url(server)) as session:
             missing = await session.get(f"{base_url}/loaded-program")
             assert missing.status == 404
             validator.validate_http_error(await missing.json())
@@ -309,7 +335,7 @@ async def _client_that_leaves(tmp_path: Path) -> None:
     try:
         url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs/part.ngc/preview"
         headers = {"content-type": "text/plain; charset=utf-8"}
-        async with ClientSession() as session:
+        async with operator_http(websocket_url(server)) as session:
             request = asyncio.create_task(session.post(url, data=b"M2\n", headers=headers))
             await asyncio.sleep(0.1)
             assert not ended.is_set()
@@ -342,7 +368,7 @@ async def _slow_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: st
     ticking = asyncio.create_task(tick())
     try:
         url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs/part.ngc"
-        async with ClientSession() as session:
+        async with operator_http(websocket_url(server)) as session:
             options = {"headers": {"content-type": "text/plain; charset=utf-8"}, "data": b"M2\n"}
             begin = time.monotonic()
             answer = await session.request(method, url, **(options if method == "put" else {}))
@@ -363,7 +389,7 @@ def _server(
         validator,
         program_store=ProgramStore(tmp_path / "programs"),
         program_service=programs or _Programs(tmp_path),
-        host="127.0.0.1",
+        access_key=ACCESS_KEY,
         port=0,
     )
 

@@ -26,6 +26,8 @@ from core.machine.control import Answer
 from core.operation_log import LOGGER_NAME
 from core.tool_table import ToolTableStore
 from tests.fakes import FakeMachineControl, FakeService, process_event
+from tests.visitors import ACCESS_KEY, login, operator
+from tests.visitors import websocket_url as _url
 
 _JOG = {"axis": "x", "direction": "plus", "velocity_mm_min": 500.0}
 _TOOL = {
@@ -56,7 +58,7 @@ def test_clients_learn_at_once_that_the_service_ends() -> None:
                 order.append("cleaned up")
 
         server = await _started(SlowService())
-        async with connect(_url(server)) as websocket:
+        async with operator(_url(server)) as websocket:
             await websocket.recv()
             closing = asyncio.create_task(server.close())
             await asyncio.wait_for(websocket.wait_closed(), 0.3)
@@ -85,7 +87,7 @@ def test_a_clogged_client_delays_neither_the_stop_nor_the_end(
     async def scenario() -> None:
         service = FakeService()
         server = await _started(service)
-        async with connect(_url(server)) as websocket:
+        async with operator(_url(server)) as websocket:
             await websocket.recv()
 
             started = time.monotonic()
@@ -433,9 +435,9 @@ def test_a_resent_stop_stops_only_once() -> None:
     async def scenario() -> None:
         server = await _started(service)
         try:
-            async with connect(_url(server)) as websocket:
+            async with operator(_url(server)) as websocket:
                 assert await stop(websocket, "a") == "accepted"
-            async with connect(_url(server)) as websocket:
+            async with operator(_url(server)) as websocket:
                 assert await stop(websocket, "a", resent=True) == "accepted"
                 assert service.control.names.count("program.stop") == 1
 
@@ -469,7 +471,7 @@ def test_the_same_id_alone_does_not_make_a_stop_done(device: str, action: str) -
     service = FakeService()
 
     async def send(server: StatusWebSocketServer, device: str, **command: object) -> None:
-        async with connect(_url(server), additional_headers={"X-Device": device}) as websocket:
+        async with operator(_url(server), local_addr=(device, 0)) as websocket:
             await websocket.send(
                 json.dumps({"v": 1, "type": "command", "id": "1", "params": {}, **command})
             )
@@ -609,7 +611,7 @@ def test_a_lost_connection_ends_its_jogs_at_once() -> None:
     async def scenario() -> None:
         server = await _started(service)
         try:
-            async with connect(_url(server)) as websocket:
+            async with operator(_url(server)) as websocket:
                 await _send(websocket, "jog", "jog.start", **_JOG)
                 assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
             await asyncio.sleep(0.05)
@@ -650,7 +652,7 @@ def test_every_client_gets_every_event_once() -> None:
     async def scenario() -> None:
         server = await _started(service)
         try:
-            async with connect(_url(server)) as first, connect(_url(server)) as second:
+            async with operator(_url(server)) as first, operator(_url(server)) as second:
                 for websocket in (first, second):
                     await _receive_type(websocket, "status")
                 service.control.events = [
@@ -716,7 +718,7 @@ def test_who_connects_gets_the_last_fifty_messages() -> None:
         try:
             service.control.events = _notes(60)
             await asyncio.sleep(0.1)
-            async with connect(_url(server)) as websocket:
+            async with operator(_url(server)) as websocket:
                 assert (await _receive(websocket))["type"] == "status"
                 first = [await _receive_type(websocket, "event") for _ in range(50)]
                 service.control.events = [process_event("linuxcnc_message", "neu", "info")]
@@ -728,7 +730,7 @@ def test_who_connects_gets_the_last_fifty_messages() -> None:
             assert [event["number"] for event in first] == list(range(11, 62))
 
             # Wer sich neu verbindet, erkennt daran, was er schon kennt.
-            async with connect(_url(server)) as websocket:
+            async with operator(_url(server)) as websocket:
                 again = [await _receive_type(websocket, "event") for _ in range(50)]
             assert again == first[1:]
         finally:
@@ -768,7 +770,7 @@ def test_a_device_that_reads_nothing_holds_up_nobody() -> None:
         server = await _started(service)
         silent = _silent_device(server)
         try:
-            async with connect(_url(server), max_queue=None) as websocket:
+            async with operator(_url(server), max_queue=None) as websocket:
                 await _receive_type(websocket, "status")
                 sent = 0
                 while len(server._sessions) == 2:
@@ -797,7 +799,7 @@ def test_a_device_without_an_answer_is_cut_off(monkeypatch: pytest.MonkeyPatch) 
         server = await _started(service)
         silent = _silent_device(server)
         try:
-            async with connect(_url(server), max_queue=None) as websocket:
+            async with operator(_url(server), max_queue=None) as websocket:
                 await _receive_type(websocket, "status")
                 for session in server._sessions:
                     connection = session.transport.get_extra_info("socket")
@@ -851,52 +853,26 @@ def test_a_connection_that_cannot_be_served_ends_instead_of_going_silent(
     asyncio.run(scenario())
 
 
-def test_one_device_cannot_use_up_all_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_nobody_uses_up_all_connections_at_the_machine(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tausend leere Verbindungen verbrauchten alle Dateinummern. Niemand kam mehr herein."""
-    monkeypatch.setattr("api.status_stream._CONNECTIONS_PER_DEVICE", 5)
+    monkeypatch.setattr("api.status_stream._LOCAL_CONNECTIONS", 5)
 
     async def scenario() -> None:
         server = await _started(FakeService())
-        async with connect(_url(server)) as websocket:
-            crowd = [_open(server, "127.0.0.1") for _ in range(20)]
-            others = [_open(server, "127.0.0.2") for _ in range(3)]
+        async with operator(_url(server)) as websocket:
+            # Von welcher Adresse des Rechners sie kommen, ist gleich.
+            crowd = [_open(server, f"127.0.0.{1 + number % 3}") for number in range(20)]
             await asyncio.sleep(0.2)
-            # Mit der ältesten wird gerade bedient, sie bleibt. Andere Geräte trifft es nicht.
+            # Mit der ältesten wird gerade bedient, sie bleibt.
             await _receive_type(websocket, "status")
             assert [_is_open(sock) for sock in crowd] == [False] * 16 + [True] * 4
-            assert all(_is_open(sock) for sock in others)
-            # SAFETY: Auch wer erst jetzt kommt, kann bedienen, selbst vom selben Gerät.
-            async with connect(_url(server)) as second:
+            # SAFETY: Auch wer erst jetzt kommt, kann bedienen.
+            async with operator(_url(server)) as second:
                 await asyncio.sleep(0.2)
                 await _send(second, "stop", "program.stop")
                 assert (await _receive_type(second, "command.response"))["status"] == "accepted"
-            for sock in (*crowd, *others):
+            for sock in crowd:
                 sock.close()
-        await server.close()
-
-    asyncio.run(scenario())
-
-
-def test_the_machine_itself_always_gets_in(monkeypatch: pytest.MonkeyPatch) -> None:
-    """# SAFETY: Noch so viele Geräte im Netz sperren den Bildschirm an der Maschine nicht aus."""
-    monkeypatch.setattr("api.status_stream._REMOTE_CONNECTIONS", 4)
-    monkeypatch.setattr("api.status_stream.is_loopback", lambda device: device == "127.0.0.1")
-
-    async def scenario() -> None:
-        server = await _started(FakeService())
-        # Ältere Verbindungen fallen zuerst. Für den Bildschirm an der Maschine gilt das nicht.
-        screens = [_open(server, "127.0.0.1")]
-        crowd = [_open(server, f"127.0.0.{number}") for number in range(2, 12)]
-        # Umgekehrt nimmt er den anderen Geräten auch keinen Platz weg.
-        screens += [_open(server, "127.0.0.1") for _ in range(3)]
-        await asyncio.sleep(0.2)
-        assert all(_is_open(screen) for screen in screens)
-        assert [_is_open(sock) for sock in crowd] == [False] * 6 + [True] * 4
-        async with connect(_url(server)) as websocket:
-            await asyncio.sleep(0.2)
-            await _receive_type(websocket, "status")
-        for sock in (*screens, *crowd):
-            sock.close()
         await server.close()
 
     asyncio.run(scenario())
@@ -972,9 +948,7 @@ async def _started(service: FakeService) -> StatusWebSocketServer:
         service,
         ApiSchemaValidator(),
         command_handler=service,
-        # So kann ein Test mehrere Geräte spielen.
-        peer_resolver=lambda request: request.headers.get("X-Device", "127.0.0.1"),
-        host="127.0.0.1",
+        access_key=ACCESS_KEY,
         port=0,
         rate_hz=20.0,
         event_poll_interval_seconds=0.01,
@@ -988,14 +962,10 @@ async def _connected(service: FakeService) -> AsyncIterator[ClientConnection]:
     server = await _started(service)
     try:
         # Manche Tests lesen die Antworten nicht. Ein voller Puffer hielte das Ende 10 s auf.
-        async with connect(_url(server), max_queue=None) as websocket:
+        async with operator(_url(server), max_queue=None) as websocket:
             yield websocket
     finally:
         await server.close()
-
-
-def _url(server: StatusWebSocketServer) -> str:
-    return f"ws://127.0.0.1:{server.bound_port}/ws"
 
 
 def _notes(count: int, size: int = 0) -> list[dict[str, object]]:
@@ -1030,14 +1000,18 @@ def _silent_device(server: StatusWebSocketServer) -> socket.socket:
     # Sonst wächst der Puffer des Betriebssystems, auf manchem Rechner bis er alles fasst.
     connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, _SMALL_BUFFER)
     key = base64.b64encode(bytes(16)).decode("ascii")
+    host = f"Host: 127.0.0.1:{server.bound_port}"
     connection.sendall(
         "\r\n".join(
             [
-                *("GET /ws HTTP/1.1", "Host: x", "Upgrade: websocket", "Connection: Upgrade"),
+                *("GET /ws HTTP/1.1", host, "Upgrade: websocket", "Connection: Upgrade"),
                 *("Sec-WebSocket-Version: 13", f"Sec-WebSocket-Key: {key}", "", ""),
             ]
         ).encode("ascii")
     )
+    # Ein einzelner Textrahmen. Mit der Maske 0 steht der Text unverändert darin.
+    text = login().encode("ascii")
+    connection.sendall(b"\x81" + bytes([0x80 | 126]) + len(text).to_bytes(2) + bytes(4) + text)
     return connection
 
 

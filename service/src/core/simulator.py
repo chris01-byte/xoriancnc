@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
 from pathlib import Path
 from typing import cast
@@ -29,6 +29,7 @@ from core.configuration import (
     mesa_prefix,
     mesa_warnings,
 )
+from core.custom_hal import read_custom_hal
 from core.errors import SimulatorRuntimeError, SimulatorStartupError, SimulatorUnavailableError
 from core.machine.control import (
     NO_RELEASE,
@@ -108,6 +109,7 @@ class SimulatorRuntime:
         tool_table_store: ToolTableStore | None = None,
         halcmd_executable: str = "halcmd",
         telemetry_source: ModbusRegisterSource | None = None,
+        custom_hal: Sequence[str] = (),
     ) -> None:
         if startup_timeout_seconds <= 0:
             message = "startup_timeout_seconds must be greater than zero."
@@ -119,6 +121,7 @@ class SimulatorRuntime:
         )
         self._executable = executable
         self._halcmd_executable = halcmd_executable
+        self._custom_hal = custom_hal
         self._tool_table_snapshot = (
             tool_table_store.snapshot()
             if tool_table_store is not None
@@ -155,10 +158,13 @@ class SimulatorRuntime:
 
     def generate(self) -> GeneratedSimulatorConfiguration:
         """Lege einen neuen Laufordner an, ohne LinuxCNC zu starten."""
+        # Die eigenen Zeilen des Rechners nennen Pins der Karte. Im Simulator gibt es sie nicht.
+        is_real = self._profile.controller_type == "mesa"
         self._generated = generate_machine_configuration(
             self._profile,
             create_run_directory(self._runtime_directory),
             self._tool_table_snapshot,
+            [*(read_custom_hal() if is_real else ()), *self._custom_hal],
         )
         return self._generated
 

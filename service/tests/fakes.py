@@ -465,7 +465,8 @@ class FakeService(MachineCommandService):
 
 def validate_snapshot(snapshot: Mapping[str, object]) -> None:
     """Prüfe einen Status so, wie ihn eine neue Verbindung bekäme: vollständig und lesbar."""
-    access = {"role": "operator", "lan_enabled": False}
+    network = {"state": "closed", "address": None, "cause": None}
+    access = {"role": "operator", "network": network}
     _VALIDATOR.validate_status(
         {
             "v": 1,

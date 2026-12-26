@@ -4,6 +4,9 @@ Der WebSocket bleibt der alleinige Kanal für Zustände und Maschinenkommandos.
 Die HTTP-Ressourcen dienen ausschließlich der Programmablage und der vom
 Service erzeugten Vorschau. Beide Transportwege teilen bewusst einen Port,
 damit der Browser keine zweite Service-Adresse konfigurieren muss.
+
+Es gibt zwei Zugänge mit denselben Wegen: am Rechner und, wenn er freigegeben ist, im Netz
+(ADR-0028). Was jemand darf, entscheidet nur der Zugang, an dem er sich angemeldet hat.
 """
 
 from __future__ import annotations
@@ -14,7 +17,6 @@ import logging
 import math
 import time
 import uuid
-from collections import Counter
 from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -23,11 +25,19 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from aiohttp import WSMsgType, web
+from aiohttp.typedefs import Handler
 
-from api.access import AccessRole, LanAccessPolicy, is_loopback
+from api.access import AccessRole, Admission, Entrance, KeyGate
 from api.command_log import CommandLog
 from api.loop_lag import LoopLag
 from api.message_store import MessageStore
+from api.network_access import (
+    NETWORK_PORT,
+    LimitedListener,
+    NetworkAccess,
+    NetworkAccessError,
+    PasswordGate,
+)
 from api.outbox import Outbox
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from api.status_reader import StatusReader, StatusSource
@@ -55,6 +65,7 @@ _HEALTH_LINK_VALUES = {
     "modbus": {"sim", "connected", "disconnected", "error", "not_configured"},
 }
 _NEVER_CACHED = {"Cache-Control": "no-store"}
+_NETWORK_CLOSED: Mapping[str, str | None] = {"state": "closed", "address": None, "cause": None}
 # Ein Client mit verstopfter Leitung nimmt nichts mehr an, auch keinen Abschied.
 _FAREWELL_SECONDS = 1.0
 _DEFAULT_LOG_ENTRIES = 200
@@ -65,11 +76,31 @@ _LISTENS_EVERY_SECONDS = 0.5
 _MAXIMUM_OPEN_COMMANDS = 32
 # So oft fragt der Service, ob ein Gerät noch da ist. Es hat halb so lange Zeit für die Antwort.
 _PING_SECONDS = 5.0
-# Sonst verbraucht ein einziges Gerät alle Dateinummern, und niemand kommt mehr herein.
-_CONNECTIONS_PER_DEVICE = 32
-_REMOTE_CONNECTIONS = 256
-# Mehr braucht eine Anmeldung nicht, auch mit der längsten PIN.
-_LONGEST_LOGIN = 2048
+# Unter diesen Namen erreicht ein Browser den Zugang am Rechner. Von außen kommt niemand herein.
+_LOCAL_ADDRESS = "127.0.0.1"
+_LOCAL_PORT = 8400
+LOCAL_URL = f"http://{_LOCAL_ADDRESS}:{_LOCAL_PORT}"
+_LOCAL_NAMES = (_LOCAL_ADDRESS, "localhost")
+# Sonst verbraucht eine einzige Seite alle Dateinummern, und niemand kommt mehr herein.
+_LOCAL_CONNECTIONS = 32
+# Mehr braucht weder eine Anmeldung noch jemand, der nur zusieht.
+_LONGEST_FROM_STRANGER = 2048
+_LONGEST_MESSAGE = 4 * 1024 * 1024
+# Wer im Netz so lange für die Verschlüsselung braucht, will nichts sehen.
+_HANDSHAKE_SECONDS = 5.0
+_ACCESS_HEADER = "X-Xorian-Access"
+_ENTRANCE = web.AppKey("entrance", Entrance)
+# Keine fremde Seite darf eine Antwort einbetten oder die Oberfläche in einem Rahmen zeigen.
+_PROTECTION = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' "
+    "'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+}
 # ``sent_at`` ist auf Millisekunden gerundet und darf dadurch etwas in der Zukunft liegen.
 _CLOCK_TOLERANCE_SECONDS = 0.1
 # SAFETY: Behind a slow line the renewals of a held jog go on arriving after the release, exactly as
@@ -178,6 +209,7 @@ class _ClientSession:
     websocket: web.WebSocketResponse
     transport: asyncio.Transport
     outbox: Outbox
+    entrance: Entrance
     identifier: str = field(default_factory=lambda: uuid.uuid4().hex)
     ready: bool = False
     """Ob sie Status und Meldungen bekommt. Das beginnt erst mit einer Rolle."""
@@ -191,6 +223,14 @@ class _ClientSession:
         self.log = CommandLog(self.identifier, self.peer)
 
 
+@dataclass(frozen=True)
+class _NetworkServer:
+    """Der laufende Zugang im Netz."""
+
+    runner: web.AppRunner
+    server: asyncio.Server
+
+
 class StatusWebSocketServer:
     """Liefert Status/Kommandos unter ``/ws`` und Programme unter ``/api/v1``."""
 
@@ -200,14 +240,14 @@ class StatusWebSocketServer:
         schema_validator: ApiSchemaValidator,
         command_handler: CommandHandler | None = None,
         *,
+        access_key: str,
+        open_network: Callable[[], NetworkAccess | None] = lambda: None,
         program_store: ProgramStore | None = None,
         program_service: ProgramService | None = None,
         profile_manager: ProfileManager | None = None,
         operation_log: OperationLog | None = None,
-        access_policy: LanAccessPolicy | None = None,
-        peer_resolver: Callable[[web.Request], str | None] | None = None,
-        host: str = "127.0.0.1",
-        port: int = 8400,
+        port: int = _LOCAL_PORT,
+        network_port: int = NETWORK_PORT,
         rate_hz: float = 10.0,
         event_poll_interval_seconds: float = 0.1,
         static_directory: Path | None = None,
@@ -228,15 +268,33 @@ class StatusWebSocketServer:
         self._source = source
         self._status = StatusReader(source, schema_validator, self._faults)
         self._messages = MessageStore(schema_validator, self._faults)
-        self._access_policy = access_policy or LanAccessPolicy(None)
-        self._peer_resolver = peer_resolver or (lambda request: request.remote)
-        self._host = host
+        self._local = Entrance(KeyGate(access_key), "http", _LOCAL_NAMES)
+        self._open_network = open_network
         self._port = port
+        self._network_port = network_port
         self._static_directory = _validated_static_directory(static_directory)
         self._interval_seconds = 1.0 / rate_hz
         self._event_poll_interval_seconds = event_poll_interval_seconds
-        self._application = web.Application(client_max_size=MAX_PROGRAM_BYTES)
-        self._application.add_routes(
+        self._runner: web.AppRunner | None = None
+        self._site: web.TCPSite | None = None
+        self._network: _NetworkServer | None = None
+        self._network_state = _NETWORK_CLOSED
+        self._sessions: set[_ClientSession] = set()
+        self._stops = StopMemory()
+        self._stopping = asyncio.Event()
+        self._tasks: tuple[asyncio.Task[None], ...] = ()
+        self._lag = LoopLag()
+
+    def _application(self, entrance: Entrance) -> web.Application:
+        """Baue die Wege eines Zugangs. Es sind an beiden dieselben."""
+        # SAFETY: The middleware sees every request before any route does, those that nobody has
+        # thought of yet included.
+        application = web.Application(
+            client_max_size=MAX_PROGRAM_BYTES, middlewares=[self._turn_away_strangers]
+        )
+        application[_ENTRANCE] = entrance
+        application.on_response_prepare.append(_protect)
+        application.add_routes(
             [
                 web.get("/ws", self._handle_connection),
                 web.get("/api/v1/health", self._get_health),
@@ -262,19 +320,18 @@ class StatusWebSocketServer:
             ]
         )
         if self._static_directory is not None:
-            self._application.add_routes(
+            application.add_routes(
                 [
                     web.get("/", self._get_ui_index),
                     web.get("/{asset_path:.*}", self._get_static_asset),
                 ]
             )
-        self._runner: web.AppRunner | None = None
-        self._site: web.TCPSite | None = None
-        self._sessions: set[_ClientSession] = set()
-        self._stops = StopMemory()
-        self._stopping = asyncio.Event()
-        self._tasks: tuple[asyncio.Task[None], ...] = ()
-        self._lag = LoopLag()
+        return application
+
+    @property
+    def address(self) -> str:
+        """Nenne die Adresse der Oberfläche am Rechner."""
+        return self._local.address
 
     @property
     def bound_port(self) -> int:
@@ -294,11 +351,9 @@ class StatusWebSocketServer:
         if self._runner is not None:
             return
         self._stopping.clear()
-        runner = web.AppRunner(
-            self._application, access_log=None, shutdown_timeout=_FAREWELL_SECONDS
-        )
+        runner = self._runner_for(self._local)
         await runner.setup()
-        site = web.TCPSite(runner, self._host, self._port)
+        site = web.TCPSite(runner, _LOCAL_ADDRESS, self._port)
         try:
             await site.start()
         except Exception:
@@ -306,6 +361,8 @@ class StatusWebSocketServer:
             raise
         self._runner = runner
         self._site = site
+        self._local.listen_on(self.bound_port)
+        await self._start_network()
         self._lag.restart()
         self._tasks = tuple(
             asyncio.create_task(self._repeat(interval_seconds, work))
@@ -315,6 +372,42 @@ class StatusWebSocketServer:
                 (self._interval_seconds, self._limit_connections),
             )
         )
+
+    def _runner_for(self, entrance: Entrance) -> web.AppRunner:
+        return web.AppRunner(
+            self._application(entrance), access_log=None, shutdown_timeout=_FAREWELL_SECONDS
+        )
+
+    async def _start_network(self) -> None:
+        """Öffne den Zugang im Netz, falls er freigegeben ist.
+
+        SAFETY: Whatever is wrong with it, the machine's own screen is served without it.
+        """
+        self._network_state = _NETWORK_CLOSED
+        try:
+            access = await asyncio.to_thread(self._open_network)
+            if access is None:
+                return
+            entrance = Entrance(PasswordGate(access.password_hash), "https", access.names)
+            listener = LimitedListener(access.address, self._network_port)
+            entrance.listen_on(int(listener.getsockname()[1]))
+            runner = self._runner_for(entrance)
+            await runner.setup()
+            assert runner.server is not None
+            server = await asyncio.get_running_loop().create_server(
+                runner.server,
+                sock=listener,
+                ssl=access.encryption,
+                ssl_handshake_timeout=_HANDSHAKE_SECONDS,
+            )
+        except (OSError, OverflowError, NetworkAccessError) as error:
+            cause = str(error)
+            record("access", "error", f"Der Zugang im Netz ist zu: {cause}")
+            self._network_state = {"state": "failed", "address": None, "cause": cause}
+            return
+        self._network = _NetworkServer(runner, server)
+        self._network_state = {"state": "open", "address": entrance.address, "cause": None}
+        record("access", "info", f"Andere Geräte können unter {entrance.address} zusehen.")
 
     async def close(self) -> None:
         """Halte die Maschine an, verabschiede die Clients und beende den Server sauber."""
@@ -338,45 +431,70 @@ class StatusWebSocketServer:
             await _cancel_task(task)
         self._tasks = ()
         self._sessions.clear()
+        network, self._network = self._network, None
+        if network is not None:
+            network.server.close()
+            await network.runner.cleanup()
         runner = self._runner
         self._site = None
         self._runner = None
         if runner is not None:
             await runner.cleanup()
 
+    @web.middleware
+    async def _turn_away_strangers(
+        self, request: web.Request, handler: Handler
+    ) -> web.StreamResponse:
+        """Lass nur die eigene Oberfläche und Programme ohne Browser herein.
+
+        SAFETY: Before this, any web page opened on the machine's computer could move the axes
+        (B-19).
+        """
+        objection = request.app[_ENTRANCE].objection(request.headers)
+        if objection is None:
+            return await handler(request)
+        self._faults.note("access", f"Fremde Anfrage abgewiesen: {objection}")
+        response = self._http_error(
+            "forbidden",
+            "Unter dieser Adresse oder von dieser Seite aus ist die Oberfläche nicht erreichbar.",
+            status=403,
+        )
+        response.force_close()
+        return response
+
     async def _handle_connection(self, request: web.Request) -> web.StreamResponse:
         if self._stopping.is_set():
             raise web.HTTPServiceUnavailable
         # SAFETY: No compression. It runs in threads that may all be waiting for a hanging disk, and
         # then neither status nor answers leave the service any more.
-        websocket = web.WebSocketResponse(autoping=True, heartbeat=_PING_SECONDS, compress=False)
+        entrance = request.app[_ENTRANCE]
+        # Aus dem Netz kommt nie etwas Großes, auch nicht vor der Anmeldung.
+        longest = _LONGEST_MESSAGE if entrance.is_local else _LONGEST_FROM_STRANGER
+        websocket = web.WebSocketResponse(
+            autoping=True, heartbeat=_PING_SECONDS, compress=False, max_msg_size=longest
+        )
         await websocket.prepare(request)
         transport = request.transport
         if transport is None:  # Das Gerät ist schon wieder weg.
             return websocket
-        peer = self._peer_resolver(request)
-        access_token = request.headers.get("X-Xorian-Access")
         session = _ClientSession(
             websocket=websocket,
             transport=transport,
             outbox=Outbox(websocket.send_str, transport.abort),
-            peer=peer,
-            role=self._access_policy.initial_role(peer, access_token),
-            access_token=access_token,
+            entrance=entrance,
+            peer=request.remote,
         )
         self._sessions.add(session)
         sending = asyncio.create_task(self._send_to(session))
         try:
-            if session.role is not None:
-                self._activate_session(session)
-            else:
-                session.outbox.post(_json_text({"v": 1, "type": "access.required"}))
+            demand = {"v": 1, "type": "access.required", "method": entrance.gate.method}
+            session.outbox.post(_json_text(demand))
             await self._receive_commands(session)
         finally:
             await _cancel_task(sending)
             # Wer nichts mehr liest, dessen voller Puffer hielte die Verbindung sonst ewig offen.
             transport.abort()
-            self._access_policy.revoke(session.access_token)
+            entrance.revoke_token(session.access_token)
             if self._command_handler is not None:
                 await self._command_handler.client_disconnected(session.identifier)
             if session.commands:
@@ -388,15 +506,12 @@ class StatusWebSocketServer:
 
     def _activate_session(self, session: _ClientSession) -> None:
         """Beginne mit Status und Meldungen, sobald die Rolle feststeht."""
-        session.outbox.grant(self._granted(session))
+        session.outbox.grant({"role": session.role, "network": self._network_state})
         session.outbox.show(self._status.read())
         # Ohne Pause bis „ready": So fehlt keine Meldung, und keine kommt doppelt.
         for message in self._messages.recent:
             session.outbox.post(message)
         session.ready = True
-
-    def _granted(self, session: _ClientSession) -> dict[str, object]:
-        return {"role": session.role, "lan_enabled": self._access_policy.lan_enabled}
 
     async def _send_to(self, session: _ClientSession) -> None:
         """Schicke, was für eine Verbindung ansteht. Endet das, endet auch sie."""
@@ -436,10 +551,11 @@ class StatusWebSocketServer:
                 session.outbox.show(status)
 
     async def _limit_connections(self) -> None:
-        """Schließe, was ein Gerät zu viel geöffnet hat.
+        """Schließe am Rechner, was Browser und andere Programme dort zu viel geöffnet haben.
 
         SAFETY: Who operates the machine keeps the connection. Of the others the newest stay. One of
-        them may be about to become the next operator, an old one is only idle.
+        them may be about to become the next operator, an old one is only idle. The network has its
+        own limit, see ``LimitedListener``.
         """
         server = self._runner.server if self._runner is not None else None
         transports = [
@@ -450,20 +566,9 @@ class StatusWebSocketServer:
         serving = {session.transport for session in self._sessions if session.ready}
         ranked = [transport for transport in transports if transport in serving]
         ranked += [transport for transport in reversed(transports) if transport not in serving]
-        kept: Counter[str] = Counter()
-        for transport in ranked:
-            address = transport.get_extra_info("peername")
-            device = str(address[0]) if isinstance(address, tuple) else "?"
-            # SAFETY: Other devices never take the last place away from the machine's own screen.
-            is_remote = not is_loopback(device)
-            if kept[device] >= _CONNECTIONS_PER_DEVICE or (
-                is_remote and kept["alle"] >= _REMOTE_CONNECTIONS
-            ):
-                transport.abort()
-                self._faults.report("Zu viele Verbindungen", ConnectionError(f"von {device}"))
-                continue
-            kept[device] += 1
-            kept["alle"] += is_remote
+        for transport in ranked[_LOCAL_CONNECTIONS:]:
+            transport.abort()
+            self._faults.report("Zu viele Verbindungen", ConnectionError("am Rechner"))
 
     async def _receive_commands(self, session: _ClientSession) -> None:
         async for inbound in session.websocket:
@@ -471,7 +576,7 @@ class StatusWebSocketServer:
                 # SAFETY: Whatever a stranger sends takes time from everybody's stop. Before the
                 # login only the login counts, and who sends anything else is gone.
                 is_stranger = session.role is None
-                if is_stranger and len(inbound.data) > _LONGEST_LOGIN:
+                if is_stranger and len(inbound.data) > _LONGEST_FROM_STRANGER:
                     await self._turn_away(session)
                     return
                 try:
@@ -482,12 +587,12 @@ class StatusWebSocketServer:
                 if not isinstance(message, Mapping):
                     await session.websocket.close(code=1008, message=b"Expected a command object")
                     return
-                if message.get("type") == "access.authenticate":
-                    await self._authenticate_session(session, message)
-                    continue
-                if is_stranger:
+                if is_stranger != (message.get("type") == "access.authenticate"):
                     await self._turn_away(session)
                     return
+                if is_stranger:
+                    await self._authenticate_session(session, message)
+                    continue
                 command_id = _valid_message_id(message)
                 if command_id is None:
                     await session.websocket.close(code=1008, message=b"Command id is required")
@@ -524,9 +629,10 @@ class StatusWebSocketServer:
             return
 
     async def _turn_away(self, session: _ClientSession) -> None:
-        """Trenne ein Gerät, das ohne Anmeldung etwas anderes schickt als eine Anmeldung."""
-        error = PermissionError(f"Gerät {session.peer} ist nicht angemeldet")
-        self._faults.report("Eine Verbindung wurde getrennt", error)
+        """Trenne, wer vor der Anmeldung etwas anderes schickt oder sich zweimal anmeldet."""
+        self._faults.note(
+            "access", f"Verbindung von {session.peer} ohne gültige Anmeldung getrennt"
+        )
         await session.websocket.close(code=1008, message=b"Login required")
 
     async def _answer_command(
@@ -606,7 +712,7 @@ class StatusWebSocketServer:
     async def _authenticate_session(
         self, session: _ClientSession, message: Mapping[str, object]
     ) -> None:
-        """Verarbeite die einzige nicht-maschinelle WebSocket-Nachricht vor Status."""
+        """Prüfe das Geheimnis und beginne bei Erfolg mit dem Status."""
         message_id = _valid_message_id(message)
         if message_id is None:
             await session.websocket.close(code=1008, message=b"Authentication id is required")
@@ -618,34 +724,31 @@ class StatusWebSocketServer:
             # stop by up to 7 s.
             await self._turn_away(session)
             return
-        role = message["role"]
-        pin = message["pin"]
-        if role not in {"observer", "operator"} or not isinstance(pin, str):
-            response = _access_response(message_id, accepted=False, reason="internal_error")
-        else:
-            result = await self._access_policy.authenticate(session.peer, role, pin)
-            response = _access_response(
-                message_id,
-                accepted=result.accepted,
-                role=result.role,
-                token=result.token,
-                reason=result.reason,
+        admission = await session.entrance.gate.admit(str(message["secret"]))
+        if admission.role is not None:
+            session.role = admission.role
+            session.access_token = session.entrance.issue_token(admission.role)
+        if admission.role is None:
+            # SAFETY: Anybody may try as often as they like, 700 times a second in the trial. With a
+            # line for each the log was full within minutes, and nothing else went into it any more.
+            cause = (
+                "der Zugang ist gesperrt"
+                if admission.reason == "locked"
+                else "das Geheimnis stimmt nicht"
             )
-            if result.accepted:
-                self._access_policy.revoke(session.access_token)
-                session.role = result.role
-                session.access_token = result.token
-                session.outbox.grant(self._granted(session))
+            self._faults.note("access", f"Anmeldung von {session.peer} abgelehnt, {cause}.")
+        else:
             record(
-                "message",
-                "info" if result.accepted else "warning",
-                f"Anmeldung als {role} {'angenommen' if result.accepted else 'abgelehnt'}.",
-                role=role,
-                reason=result.reason,
+                "access",
+                "info",
+                "Anmeldung angenommen.",
+                role=admission.role,
                 **session.log.origin,
             )
-        session.outbox.post(_json_text(response))
-        if session.role is not None and not session.ready:
+        session.outbox.post(
+            _json_text(_access_response(message_id, admission, session.access_token))
+        )
+        if session.role is not None:
             self._activate_session(session)
 
     async def _execute_command(
@@ -683,7 +786,7 @@ class StatusWebSocketServer:
             await asyncio.sleep(0)
 
     async def _list_programs(self, request: web.Request) -> web.Response:
-        denied = self._require_program_access(request, operator=False)
+        denied = self._require_program_access(request)
         if denied is not None:
             return denied
         store = self._require_program_store()
@@ -702,7 +805,10 @@ class StatusWebSocketServer:
 
     async def _get_health(self, request: web.Request) -> web.Response:
         """Liefere die für Kiosk und Updates relevante Bereitschaft knapp als HTTP."""
-        del request
+        if not request.app[_ENTRANCE].is_local and self._request_role(request) is None:
+            return self._http_error(
+                "forbidden", "Diese Verbindung ist nicht angemeldet.", status=403
+            )
         document = self._health_document()
         self._schema_validator.validate_health(document)
         return web.json_response(document, status=200 if document["service"] == "ready" else 503)
@@ -944,7 +1050,7 @@ class StatusWebSocketServer:
         }
 
     async def _put_program(self, request: web.Request) -> web.Response:
-        denied = self._require_program_access(request, operator=True)
+        denied = self._require_program_access(request)
         if denied is not None:
             return denied
         store = self._require_program_store()
@@ -990,7 +1096,7 @@ class StatusWebSocketServer:
         return text
 
     async def _get_program(self, request: web.Request) -> web.Response:
-        denied = self._require_program_access(request, operator=False)
+        denied = self._require_program_access(request)
         if denied is not None:
             return denied
         store = self._require_program_store()
@@ -1005,7 +1111,7 @@ class StatusWebSocketServer:
         )
 
     async def _delete_program(self, request: web.Request) -> web.Response:
-        denied = self._require_program_access(request, operator=True)
+        denied = self._require_program_access(request)
         if denied is not None:
             return denied
         store = self._require_program_store()
@@ -1025,7 +1131,7 @@ class StatusWebSocketServer:
             self._program_service.program_source_changed(request.match_info["name"])
 
     async def _get_preview(self, request: web.Request) -> web.StreamResponse:
-        denied = self._require_program_access(request, operator=False)
+        denied = self._require_program_access(request)
         if denied is not None:
             return denied
         deviation = _max_deviation(request)
@@ -1040,7 +1146,7 @@ class StatusWebSocketServer:
 
     async def _post_preview(self, request: web.Request) -> web.StreamResponse:
         """Liefere die Vorschau eines Entwurfs, ohne ihn zu speichern."""
-        denied = self._require_program_access(request, operator=True)
+        denied = self._require_program_access(request)
         if denied is not None:
             return denied
         deviation = _max_deviation(request)
@@ -1058,7 +1164,7 @@ class StatusWebSocketServer:
 
     async def _get_loaded_preview(self, request: web.Request) -> web.StreamResponse:
         """Liefere die Vorschau der Laufkopie."""
-        denied = self._require_program_access(request, operator=False)
+        denied = self._require_program_access(request, observer=True)
         if denied is not None:
             return denied
         if self._program_service is None:
@@ -1067,7 +1173,7 @@ class StatusWebSocketServer:
 
     async def _get_loaded_program(self, request: web.Request) -> web.Response:
         """Liefere den Text, den LinuxCNC geöffnet hat."""
-        denied = self._require_program_access(request, operator=False)
+        denied = self._require_program_access(request, observer=True)
         if denied is not None:
             return denied
         service = self._program_service
@@ -1112,7 +1218,7 @@ class StatusWebSocketServer:
         severity: Severity = "info",
     ) -> None:
         """Halte eine Änderung über HTTP fest."""
-        record(kind, severity, text, peer=self._peer_resolver(request))
+        record(kind, severity, text, peer=request.remote)
 
     def _require_program_store(self) -> ProgramStore | web.Response:
         if self._program_store is None:
@@ -1122,15 +1228,14 @@ class StatusWebSocketServer:
         return self._program_store
 
     def _request_role(self, request: web.Request) -> AccessRole | None:
-        return self._access_policy.initial_role(
-            self._peer_resolver(request), request.headers.get("X-Xorian-Access")
-        )
+        return request.app[_ENTRANCE].role_of(request.headers.get(_ACCESS_HEADER))
 
     def _require_program_access(
-        self, request: web.Request, *, operator: bool
+        self, request: web.Request, *, observer: bool = False
     ) -> web.Response | None:
+        """Lass Bediener herein, und Beobachter nur dort, wo ihre Ansicht es braucht."""
         role = self._request_role(request)
-        if role is None or (operator and role != "operator"):
+        if role != "operator" and not (observer and role == "observer"):
             return self._http_error(
                 "forbidden",
                 "Diese Verbindung darf diese Programmoperation nicht ausführen.",
@@ -1169,12 +1274,16 @@ class StatusWebSocketServer:
         elif reason == "invalid_params":
             status = 400
             fallback = "Der Programmname oder -inhalt ist ungültig."
+        elif reason == "program_invalid":
+            status = 422
+            fallback = "Das Programm enthält gesperrte Befehle."
         else:
             status = 500
             reason = "internal_error"
             fallback = "Die Programmablage konnte nicht verwendet werden."
             _LOGGER.error(fallback, exc_info=error)
-        return self._http_error(reason, _error_message(error, fallback), status=status)
+        line = getattr(error, "line", None)
+        return self._http_error(reason, _error_message(error, fallback), status=status, line=line)
 
     def _preview_error_response(self, error: Exception) -> web.Response:
         # Was keinen Grund nennt, liegt nie am Programm.
@@ -1211,6 +1320,11 @@ class StatusWebSocketServer:
             document["line"] = line
         self._schema_validator.validate_http_error(document)
         return web.json_response(document, status=status)
+
+
+async def _protect(_request: web.Request, response: web.StreamResponse) -> None:
+    """Gib jeder Antwort mit, dass fremde Seiten nichts mit ihr anfangen dürfen."""
+    response.headers.extend(_PROTECTION)
 
 
 def _validated_static_directory(static_directory: Path | None) -> Path | None:
@@ -1396,29 +1510,21 @@ def _failed_response(command_id: str) -> dict[str, object]:
     )
 
 
-def _access_response(
-    message_id: str,
-    *,
-    accepted: bool,
-    role: AccessRole | None = None,
-    token: str | None = None,
-    reason: str | None = None,
-) -> dict[str, object]:
-    """Erzeuge eine PIN-freie Antwort des LAN-Anmeldehandshakes."""
-    response: dict[str, object] = {
+def _access_response(message_id: str, admission: Admission, token: str | None) -> dict[str, object]:
+    """Beantworte eine Anmeldung. Das Geheimnis selbst kommt in keiner Antwort vor."""
+    answer = {
+        "role": admission.role,
+        "access_token": token,
+        "reason": admission.reason,
+        "locked_seconds": admission.locked_seconds,
+    }
+    return {
         "v": 1,
         "type": "access.response",
         "id": message_id,
-        "status": "accepted" if accepted else "rejected",
+        "status": "rejected" if admission.role is None else "accepted",
+        **{name: value for name, value in answer.items() if value is not None},
     }
-    if accepted:
-        if role is None or token is None:
-            raise ValueError("Accepted access response requires role and token.")
-        response["role"] = role
-        response["access_token"] = token
-    else:
-        response["reason"] = reason or "internal_error"
-    return response
 
 
 async def _cancel_task(task: asyncio.Task[None] | None) -> None:

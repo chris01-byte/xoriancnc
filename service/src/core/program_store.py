@@ -18,8 +18,9 @@ from pathlib import Path
 from typing import Final, Literal
 
 from core.durable import sync_directory
+from core.unsafe_code import first_unsafe_line
 
-ProgramStoreReason = Literal["invalid_params", "not_found", "internal_error"]
+ProgramStoreReason = Literal["invalid_params", "not_found", "program_invalid", "internal_error"]
 
 DEFAULT_PROGRAM_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "programs"
 DEFAULT_MAX_PROGRAM_SIZE_BYTES: Final[int] = 1024 * 1024
@@ -46,6 +47,16 @@ class InvalidProgramContentError(ProgramStoreError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message, reason="invalid_params")
+
+
+class UnsafeProgramError(ProgramStoreError):
+    """Der Programmtext schreibt Dateien oder führt Befehle des Rechners aus."""
+
+    def __init__(self, line: int, reason: str) -> None:
+        super().__init__(
+            f"Diese Zeile ist gesperrt. {reason} Gespeichert ist nichts.", reason="program_invalid"
+        )
+        self.line = line
 
 
 class ProgramNotFoundError(ProgramStoreError):
@@ -122,8 +133,13 @@ class ProgramStore:
         return sorted(descriptors, key=lambda descriptor: descriptor.name)
 
     def put(self, name: str, text: str | bytes) -> ProgramDescriptor:
-        """Speichere ``text`` nach UTF-8- und Groessenpruefung atomisch ab."""
+        """Speichere ``text`` nach allen Prüfungen atomisch ab."""
         data = self._validated_content(text)
+        # SAFETY: Preview, start and MDI refuse such lines, too. What is never stored cannot find a
+        # way around them one day.
+        unsafe = first_unsafe_line(data.decode("utf-8"))
+        if unsafe is not None:
+            raise UnsafeProgramError(*unsafe)
         root = self._ensure_root()
         target = self._target_for_name(name)
         self._reject_unsafe_existing_target(target)

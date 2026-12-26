@@ -5,19 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 
 import pytest
 from aiohttp import ClientSession, WSMsgType
 
-from api.access import LanAccessConfig, LanAccessPolicy, make_pin_hash
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.operation_log import OperationLog, current_month
 from core.program_store import ProgramStore
 from tests.fakes import FakeMachineControl, FakeService, process_event
+from tests.visitors import ACCESS_KEY, login, operator_http, websocket_url
 
 
 @pytest.fixture
@@ -47,14 +46,10 @@ class Client:
                 pass
             return websocket.close_code
 
-    async def send(
-        self, *commands: tuple[str, dict[str, object]], role: str | None = None
-    ) -> list[dict[str, object]]:
+    async def send(self, *commands: tuple[str, dict[str, object]]) -> list[dict[str, object]]:
         responses = []
         async with self._session.ws_connect(self._url) as websocket:
-            if role is not None:
-                login = {"v": 1, "type": "access.authenticate", "id": "login", "pin": "1234"}
-                await websocket.send_json({**login, "role": role})
+            await websocket.send_str(login())
             for number, (action, params) in enumerate(commands):
                 await websocket.send_json(
                     {"v": 1, "type": "command", "id": str(number), "action": action}
@@ -84,16 +79,6 @@ class Client:
         response = await self._session.get(f"{self.base}{path}", headers=headers)
         return response.status, await response.text(), dict(response.headers)
 
-    @asynccontextmanager
-    async def signed_in(self, role: str) -> AsyncIterator[dict[str, str]]:
-        """Melde ein Gerät aus dem Netz an und liefere den Ausweis für HTTP."""
-        async with self._session.ws_connect(self._url) as websocket:
-            request = {"v": 1, "type": "access.authenticate", "id": "login"}
-            assert (await websocket.receive_json(timeout=5))["type"] == "access.required"
-            await websocket.send_json({**request, "role": role, "pin": "1234"})
-            response = await websocket.receive_json(timeout=5)
-            yield {"X-Xorian-Access": response["access_token"]}
-
     async def put(self, path: str, text: str) -> int:
         headers = {"content-type": "text/plain; charset=utf-8"}
         return (await self._session.put(f"{self.base}{path}", data=text, headers=headers)).status
@@ -109,8 +94,6 @@ def run(repository_root: Path, tmp_path: Path, log: OperationLog) -> Callable[..
     def execute(
         scenario: Callable[[Client], Awaitable[None]],
         control: FakeMachineControl,
-        policy: LanAccessPolicy | None = None,
-        peer: str = "127.0.0.1",
     ) -> None:
         async def main() -> None:
             commands = FakeService(control)
@@ -120,15 +103,13 @@ def run(repository_root: Path, tmp_path: Path, log: OperationLog) -> Callable[..
                 command_handler=commands,
                 program_store=ProgramStore(tmp_path / "programs"),
                 operation_log=log,
-                access_policy=policy,
-                peer_resolver=lambda _request: peer,
-                host="127.0.0.1",
+                access_key=ACCESS_KEY,
                 port=0,
                 event_poll_interval_seconds=0.02,
             )
             await server.start()
             try:
-                async with ClientSession() as session:
+                async with operator_http(websocket_url(server)) as session:
                     await scenario(Client(session, server.bound_port))
             finally:
                 await server.close()
@@ -220,29 +201,22 @@ def test_a_value_still_settling_is_kept_when_the_connection_ends(run) -> None:  
     run(scenario, FakeMachineControl())
 
 
-@pytest.mark.parametrize("role", ["observer", None])
 def test_who_may_not_operate_leaves_one_entry_without_content(
     run,  # type: ignore[no-untyped-def]
     log: OperationLog,
-    role: str | None,
 ) -> None:
-    """Sonst könnte jedes Gerät im Netz das Protokoll füllen oder Fremdes hineinschreiben."""
-    policy = LanAccessPolicy(LanAccessConfig(make_pin_hash("1234")))
-    command = ("mdi.execute", {"line": "fremder Text"})
+    """Sonst könnte jeder das Protokoll füllen oder Fremdes hineinschreiben."""
 
     async def scenario(client: Client) -> None:
-        if role is None:
-            assert [await client.close_code_after(command) for _ in range(20)] == [1008] * 20
-        else:
-            responses = await client.send(*[command] * 50, role=role)
-            assert {response["reason"] for response in responses} == {"forbidden"}
+        command = ("mdi.execute", {"line": "fremder Text"})
+        assert [await client.close_code_after(command) for _ in range(20)] == [1008] * 20
 
-    run(scenario, FakeMachineControl(), policy, peer="192.168.1.50")
+    run(scenario, FakeMachineControl())
     log.close()
 
     entries = [e for e in log.entries(current_month(), 100) if e["severity"] != "info"]
-    assert len(entries) == 1
-    assert "192.168.1.50" in str(entries)
+    assert [(entry["kind"], entry["severity"]) for entry in entries] == [("access", "warning")]
+    assert "127.0.0.1" in str(entries)
     assert "fremder Text" not in str(entries)
 
 
@@ -319,18 +293,14 @@ def test_the_running_month_can_always_be_chosen(run, tmp_path: Path) -> None:  #
 
 
 def test_only_operators_read_the_log(run) -> None:  # type: ignore[no-untyped-def]
-    """Es nennt Adressen, Zeiten und G-Code. Beobachter und Fremde sehen nichts davon."""
-    policy = LanAccessPolicy(LanAccessConfig(make_pin_hash("1234")))
+    """Es nennt Adressen, Zeiten und G-Code. Wer sich nicht angemeldet hat, sieht nichts davon."""
 
     async def scenario(client: Client) -> None:
         for path in ("/log", f"/log/{current_month()}"):
-            assert (await client.get(path))[0] == 403
-            async with client.signed_in("observer") as headers:
-                assert (await client.get(path, headers))[0] == 403
-            async with client.signed_in("operator") as headers:
-                assert (await client.get(path, headers))[0] == 200
+            assert (await client.get(path, {"X-Xorian-Access": "x" * 43}))[0] == 403
+            assert (await client.get(path))[0] == 200
 
-    run(scenario, FakeMachineControl(), policy, peer="192.168.1.50")
+    run(scenario, FakeMachineControl())
 
 
 def test_a_fault_in_every_cycle_is_logged_once(run, caplog: pytest.LogCaptureFixture) -> None:  # type: ignore[no-untyped-def]

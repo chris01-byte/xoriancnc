@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import copy
+import json
+import re
+import tomllib
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from config.profile import ProfileValidationError, load_profile
+from core.configuration import generate_machine_configuration
 
 
 def test_loads_the_simulator_profile(repository_root: Path) -> None:
@@ -15,7 +22,6 @@ def test_loads_the_simulator_profile(repository_root: Path) -> None:
 
     assert profile.machine_name == "Simulator"
     assert profile.connection_driver == "sim"
-    assert profile.network.bind_address == "127.0.0.1"
     assert profile.axes["z"].homing.sequence == 0
     assert profile.spindle.rpm_max == 24000.0
     assert profile.probe is not None
@@ -39,6 +45,84 @@ def test_reports_path_expected_and_found_for_invalid_enum(
     assert '$["machine"]["type"]' in message
     assert "Expected" in message
     assert "found" in message
+
+
+def _all_texts(node: object, path: tuple[object, ...] = ()) -> Iterator[tuple[object, ...]]:
+    """Nenne den Ort jedes Textes in einem Profil."""
+    if isinstance(node, str):
+        yield path
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield from _all_texts(value, (*path, key))
+
+
+def _as_toml(node: Mapping[str, object], prefix: str = "") -> str:
+    values = "".join(
+        f"{json.dumps(key)} = {json.dumps(value)}\n"
+        for key, value in node.items()
+        if not isinstance(value, dict)
+    )
+    tables = (
+        f"[{prefix}{json.dumps(key)}]\n" + _as_toml(value, f"{prefix}{json.dumps(key)}.")
+        for key, value in node.items()
+        if isinstance(value, dict)
+    )
+    return values + "".join(tables)
+
+
+@pytest.mark.parametrize("source", ["profiles/sim.toml", "service/tests/fixtures/mesa-7i95.toml"])
+def test_no_text_in_a_profile_becomes_a_line_of_its_own(
+    repository_root: Path, tmp_path: Path, source: str
+) -> None:
+    """# SAFETY: LinuxCNC führt Zeilen aus INI und HAL aus, manche mit Systemrechten (B-37).
+
+    Jeder Text des Profils bekommt einen Zeilenumbruch und einen Befehl dahinter. Entweder lehnt der
+    Service das Profil ab, oder der Befehl steht in keiner erzeugten Datei am Anfang einer Zeile.
+    """
+    document = tomllib.loads((repository_root / source).read_text(encoding="utf-8"))
+    places = list(_all_texts(document))
+    assert ("machine", "name") in places and len(places) >= 8
+    accepted = set()
+    for number, place in enumerate(places):
+        for line_break in ("\n", "\r", "\r\n", "\x0b", "\x0c", "\x85", "\u2028", "\\\n"):
+            changed = copy.deepcopy(document)
+            *parents, last = place
+            node: Any = changed
+            for parent in parents:
+                node = node[parent]
+            node[last] += f"{line_break}loadusr -w touch owned{line_break}"
+            path = tmp_path / f"evil-{number}.toml"
+            path.write_text(_as_toml(changed), encoding="utf-8")
+            try:
+                profile = load_profile(path)
+            except ProfileValidationError:
+                continue
+            accepted.add(place)
+            generated = generate_machine_configuration(profile, tmp_path / "run")
+            for file in (generated.ini_path, generated.hal_path, generated.tool_table_path):
+                for line in re.split(r"[\n\r\x0b\x0c\x85\u2028]", file.read_text("utf-8")):
+                    assert not line.lstrip().startswith("loadusr -w touch"), place
+    # Nur Fehlertexte des Umrichters dürfen alles enthalten. Sie stehen in keiner dieser Dateien.
+    assert accepted == {place for place in places if "fault_texts" in place}
+
+
+def test_a_profile_brings_no_commands(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: Seine Zeilen liefen beim Start als Befehle, auch über HTTP gespeichert (B-37)."""
+    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    for lines in ('["loadusr -w cp /etc/hostname /tmp/x"]', "[]"):
+        path = tmp_path / "evil.toml"
+        path.write_text(f"{source}\n[custom_hal]\nlines = {lines}\n", encoding="utf-8")
+        with pytest.raises(ProfileValidationError, match=r"/etc/xoriancnc/custom\.hal"):
+            load_profile(path)
+
+
+def test_an_older_profile_cannot_open_the_network(repository_root: Path, tmp_path: Path) -> None:
+    """Der Abschnitt aus älteren Profilen stört nicht, bewirkt aber nichts mehr (ADR-0028)."""
+    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    path = tmp_path / "older.toml"
+    path.write_text(source + '\n[network]\nbind_address = "0.0.0.0"\n', encoding="utf-8")
+
+    assert "0.0.0.0" not in str(load_profile(path))
 
 
 def test_reports_missing_required_profile_value(repository_root: Path, tmp_path: Path) -> None:

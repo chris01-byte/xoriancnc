@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Literal, cast
 
-Kind = Literal["command", "state", "message", "control", "profile", "program", "fault"]
+Kind = Literal["command", "state", "message", "control", "profile", "program", "access", "fault"]
 Severity = Literal["info", "warning", "error"]
 
 LOGGER_NAME = "xoriand"
@@ -52,7 +52,7 @@ def journal_only(text: str) -> None:
 
 
 class FaultLog:
-    """Protokolliert einen Fehler, der sich in jedem Takt wiederholt, nur alle paar Minuten."""
+    """Protokolliert, was sich in jedem Takt wiederholt, nur alle paar Minuten."""
 
     def __init__(self, logger: logging.Logger) -> None:
         self._logger = logger
@@ -60,12 +60,22 @@ class FaultLog:
 
     def report(self, place: str, error: Exception) -> None:
         """Halte ``error`` mit Fehlerspur fest, wenn er neu ist oder schon lange anhält."""
-        text, now = str(error), time.monotonic()
+        if self._is_news(place, str(error)):
+            self._logger.error(place, exc_info=error)
+
+    def note(self, kind: Kind, text: str) -> None:
+        """Halte ebenso etwas fest, das kein Fehler des Service ist, etwa was Fremde schicken."""
+        if self._is_news(kind, text):
+            record(kind, "warning", text)
+
+    def _is_news(self, place: str, text: str) -> bool:
+        now = time.monotonic()
         last_text, last_at = self._last.get(place, (None, float("-inf")))
         pause = _REPEAT_FAULT_SECONDS if text == last_text else _CHANGED_FAULT_SECONDS
-        if now - last_at > pause:
-            self._last[place] = (text, now)
-            self._logger.error(place, exc_info=error)
+        if now - last_at <= pause:
+            return False
+        self._last[place] = (text, now)
+        return True
 
 
 def default_log_directory() -> Path:

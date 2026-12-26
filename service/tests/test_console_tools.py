@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import ModuleType
 
@@ -13,6 +15,9 @@ from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.events import new_event
 from tests.fakes import FakeService
+from tests.visitors import ACCESS_KEY, websocket_url
+
+_STOP = {"v": 1, "type": "command", "id": "1", "action": "program.stop", "params": {}}
 
 
 def test_the_watcher_shows_no_old_position_when_it_is_unreadable(repository_root: Path) -> None:
@@ -36,30 +41,28 @@ def test_a_command_from_the_console_shows_only_what_happens_meanwhile(
     sender = _tool(repository_root, "send_command")
 
     async def scenario() -> int:
-        service = FakeService()
-        service.control.events = [new_event("message", "info", "von vorhin")]
-        server = StatusWebSocketServer(
-            service,
-            ApiSchemaValidator(),
-            command_handler=service,
-            host="127.0.0.1",
-            port=0,
-            event_poll_interval_seconds=0.01,
-        )
-        await server.start()
-        try:
-            await asyncio.sleep(0.05)
-            return await sender.send(
-                f"ws://127.0.0.1:{server.bound_port}/ws",
-                {"v": 1, "type": "command", "id": "1", "action": "program.stop", "params": {}},
-            )
-        finally:
-            await server.close()
+        async with _service() as url:
+            return await sender.send(url, ACCESS_KEY, _STOP)
 
     assert asyncio.run(scenario()) == 0
     output = capsys.readouterr()
     assert '"status": "accepted"' in output.out
     assert "von vorhin" not in output.err
+
+
+def test_both_tools_say_that_their_key_is_the_wrong_one(
+    repository_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Etwa aus einem anderen Benutzerkonto als dem des Service."""
+    sender = _tool(repository_root, "send_command")
+    watcher = _tool(repository_root, "watch_status")
+
+    async def scenario() -> tuple[int, int]:
+        async with _service() as url:
+            return await sender.send(url, "x" * 43, _STOP), await watcher.watch(url, "x" * 43)
+
+    assert asyncio.run(scenario()) == (2, 2)
+    assert capsys.readouterr().err == "The service refused the access key.\n" * 2
 
 
 def test_homing_from_the_console_can_name_the_axes_somebody_looked_at(
@@ -77,6 +80,26 @@ def test_homing_from_the_console_can_name_the_axes_somebody_looked_at(
         "axis": "all",
         "on_switch": ["x", "z"],
     }
+
+
+@asynccontextmanager
+async def _service() -> AsyncIterator[str]:
+    service = FakeService()
+    service.control.events = [new_event("message", "info", "von vorhin")]
+    server = StatusWebSocketServer(
+        service,
+        ApiSchemaValidator(),
+        command_handler=service,
+        access_key=ACCESS_KEY,
+        port=0,
+        event_poll_interval_seconds=0.01,
+    )
+    await server.start()
+    try:
+        await asyncio.sleep(0.05)
+        yield websocket_url(server)
+    finally:
+        await server.close()
 
 
 def _tool(repository_root: Path, name: str) -> ModuleType:

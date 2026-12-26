@@ -13,7 +13,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `status.schema.json`  | Status-Stream Service→UI (Vollzustand + Deltas) |
 | `clock.schema.json`   | Frage nach der Zeit des Service, um das Alter eines Status zu messen |
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
-| `access.schema.json` | LAN-Anmeldung und Rollen für WebSocket-/HTTP-Zugriff |
+| `access.schema.json` | Anmeldung und Rollen (ADR-0028) |
 | `event.schema.json`   | Ereignisse Service→UI: was geschehen ist |
 | `health.schema.json`  | HTTP-Bereitschaft für Kiosk und Update |
 | `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und verlangtes Werkzeug |
@@ -31,7 +31,7 @@ einer, schlägt `service/tests/test_contracts.py` an.
 
 ## HTTP-Schnittstelle
 
-Basis: `http://<host>:8400/api/v1`. Programme liegen ausschließlich unter
+Basis: `http://127.0.0.1:8400/api/v1`, im Netz siehe [Zugang](#zugang). Programme liegen ausschließlich unter
 `~/.xoriancnc/programs/`. Ein Name ist ein ASCII-Basisdateiname gemäß
 `common.schema.json#/$defs/program_name`; Pfadbestandteile, absolute Pfade und
 URL-dekodierte Escape-Versuche werden abgewiesen.
@@ -68,9 +68,9 @@ Programm-HTTP-Fehler haben die Form aus
 folgen dagegen `profile_error` aus `profile-management.schema.json`:
 `{ "v": 1, "reason": "<code>", "message": "…" }`. `reason` ist jeweils
 der maschinenlesbare Vertragswert. Ungültige Namen, Bodies und Query-Werte
-liefern `400`, fehlende Programme oder Profile `404`. Fehler im Programm liefern bei der
-Vorschau `422` mit einer Meldung und, falls verfügbar, der 1-basierten Zeilennummer:
-`program_invalid`, wenn LinuxCNC es nicht lesen kann oder es gesperrte Befehle enthält,
+liefern `400`, fehlende Programme oder Profile `404`. Fehler im Programm liefern beim Hochladen und bei
+der Vorschau `422` mit einer Meldung und, falls verfügbar, der 1-basierten Zeilennummer:
+`program_invalid`, wenn es gesperrte Befehle enthält oder die Vorschau es nicht lesen kann,
 `preview_limit`, wenn es endlos oder sehr groß ist. Was am G-Code nicht stimmt, sagt die
 Meldung im englischen Wortlaut von LinuxCNC. `500` mit `internal_error` heißt: Am Programm
 liegt es nicht. Ein zweiter Versuch kann gelingen, etwa wenn der Rechner überlastet war.
@@ -173,9 +173,10 @@ abgebrochenen Wechseln die Werkzeuge, die vielleicht schon stecken, 0 für keine
 neuesten, Antworten und Ereignisse der Reihe nach. Liegen 200 davon, trennt er die
 Verbindung. Alle 5 s schickt er einen Ping; bleibt die Antwort 2,5 s aus, trennt er auch.
 
-**Zahl der Verbindungen.** Ein Gerät darf 32 offen haben, alle Geräte im Netz zusammen 256.
-Überzählige schließt der Service. Angemeldete bleiben, von den übrigen fallen die ältesten
-zuerst. Der Bildschirm an der Maschine zählt nicht zum Netz.
+**Zahl der Verbindungen.** Am Maschinenrechner bleiben höchstens 32 offen, im Netz 32 je Gerät und
+256 zusammen. Am Rechner schließt der Service die überzähligen: Angemeldete bleiben, von den
+übrigen fallen die ältesten zuerst. Im Netz nimmt er weitere nicht an. Das eine zählt nicht zum
+anderen, ein volles Netz sperrt also niemanden an der Maschine aus.
 
 ## Meilenstein 4: Programmablage, Lauf und Vorschau
 
@@ -297,7 +298,8 @@ und `"mesa"`. Mesa-Profile erlauben ausschließlich die geschlossenen Karten
 Rückmeldung. Endschalter sind absichtlich pro Achse optional, damit ein
 unvollständiger Bestandsumbau geladen und sichtbar geprüft werden kann; der
 Service liefert dafür zwingend eine Warnung, statt Werte oder Verdrahtung zu
-erfinden. `custom_hal.lines` wird erst nach dem generierten HAL angehängt.
+erfinden. Eigene HAL-Zeilen stehen nicht im Profil, sondern in `/etc/xoriancnc/custom.hal`. Sie folgen auf das
+generierte HAL (ADR-0028).
 
 Der Status ergänzt die reinen Beobachtungs-Teilbäume `io` (Endschalter,
 E-Stop-Rückmeldung, Spindelfreigabe und Warnungen) und `link` (Service,
@@ -386,23 +388,40 @@ den Probelauf mit festgehaltener Z-Achse. Der `program`-Status enthält
 `remaining_seconds` und `remaining_paused`; beide werden ausschließlich vom Service
 bestimmt.
 
-## Meilenstein 12: LAN-Freigabe und Rollen
+## Zugang
 
-Ein Service, der nicht ausschließlich an localhost bindet, verlangt eine
-Anmeldung nach `access.schema.json`. Einer Verbindung ohne Rolle schickt er als Erstes
-`access.required` und bis zur Anmeldung weder Status noch Meldungen. `access.authenticate` erhält die Rolle
-`observer` oder `operator` und die PIN ausschließlich über den WebSocket; die
-Antwort enthält einen kurzlebigen, undurchsichtigen `access_token` für die
-zugehörigen HTTP-Anfragen. Der PIN-Wert wird weder gespeichert noch in einem
-Profil oder einer API-Antwort wiederholt. Vor der Anmeldung liest der Service nichts anderes:
-Schickt jemand ein Kommando oder eine Anmeldung, die nicht dem Schema entspricht, trennt er die
-Verbindung ohne Antwort.
+Grundlage ist ADR-0028. Der Service hat zwei Zugänge mit denselben Wegen:
 
-`observer` darf Status, Programmliste und serverseitige Vorschau lesen, aber
-keine Maschinenkommandos oder HTTP-Schreiboperationen ausführen. Der Service
-antwortet dabei mit `forbidden`, unabhängig davon, ob die UI ein Stellteil
-ausblendet. localhost-Sitzungen erhalten weiterhin ohne Anmeldung die Rolle
-`operator`.
+| | am Maschinenrechner | im Netz |
+|---|---|---|
+| Adresse | `http://127.0.0.1:8400` | `https://<Name>:8443`, nur mit Freigabe |
+| `method` | `access_key` | `password` |
+| Rolle nach der Anmeldung | `operator` | `observer` |
+
+**Herkunft.** Eine Anfrage, deren `Host` kein eigener Name ist, bekommt `403` und `forbidden`,
+ebenso eine mit fremdem `Origin` und jede, die laut `Sec-Fetch-Site` eine fremde Seite auslöst.
+Das gilt für jeden Weg, auch für `/ws`, `/health` und die Oberfläche selbst. Programme, die kein
+Browser sind, schicken kein `Origin` und brauchen auch keines.
+
+**Anmeldung.** Jede Verbindung beginnt ohne Rolle. Der Service schickt als Erstes
+`access.required`. Bis zur Anmeldung folgt weder Status noch Meldung, und er liest nur
+`access.authenticate`: Alles andere, auch eine Anmeldung, die nicht dem Schema entspricht oder
+länger als 2048 Zeichen ist, beendet die Verbindung ohne Antwort. Die Rolle steht in der Antwort.
+Wählen lässt sie sich nicht. Angemeldet wird einmal je Verbindung.
+
+**HTTP.** Zur Antwort gehört ein `access_token`. Die UI schickt ihn mit jeder HTTP-Anfrage als
+Kopfzeile `X-Xorian-Access`. Er gilt, solange die Verbindung besteht, und nur an dem Zugang, der
+ihn ausgestellt hat. Ohne ihn antworten nur die Oberfläche und, am Maschinenrechner, `/health`.
+
+**`observer`** bekommt Status und Meldungen und liest `/loaded-program`, dessen Vorschau und
+`/health`. Jede andere Anfrage und jedes Kommando lehnt der Service mit `forbidden` ab, gleich
+was die UI anbietet.
+
+**`locked`.** Nach fünf falschen Kennwörtern insgesamt nimmt das Netz 60 s lang keine Anmeldung
+an, nach jedem weiteren doppelt so lang, höchstens einen Tag. `locked_seconds` nennt den Rest. Am
+Maschinenrechner gibt es keine Sperre.
+
+`access.network` im Status sagt, ob andere Geräte zusehen können und unter welcher Adresse.
 
 ## Was die Maschine tut
 

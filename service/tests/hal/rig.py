@@ -43,7 +43,7 @@ class Rig:
         acceleration_mm_s2: float | None = None,
     ) -> None:
         self.directory = directory
-        self.profile = _profile(repository_root, directory, custom_hal, acceleration_mm_s2)
+        self.profile = _profile(repository_root, directory, acceleration_mm_s2)
         self.tool_table = ToolTableStore(directory / "runtime")
         if tools:
             self.tool_table.replace([dict(tool) for tool in tools])
@@ -51,6 +51,7 @@ class Rig:
             self.profile,
             runtime_directory=directory / "runtime",
             tool_table_store=self.tool_table,
+            custom_hal=custom_hal,
         )
 
     def __enter__(self) -> Rig:
@@ -220,7 +221,6 @@ def kill_everything(rig: Rig) -> None:
 def _profile(
     repository_root: Path,
     directory: Path,
-    custom_hal: Sequence[str],
     acceleration_mm_s2: float | None,
 ) -> MachineProfile:
     source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
@@ -229,10 +229,6 @@ def _profile(
             r"(?m)^max_accel_mm_s2 = .*$", f"max_accel_mm_s2 = {acceleration_mm_s2}", source
         )
         assert count == 3
-    if custom_hal:
-        lines = ", ".join(f'"{line}"' for line in custom_hal)
-        assert "[custom_hal]" not in source
-        source += f"\n[custom_hal]\nlines = [{lines}]\n"
     path = directory / "sim.toml"
     path.write_text(source, encoding="utf-8")
     return load_profile(path)

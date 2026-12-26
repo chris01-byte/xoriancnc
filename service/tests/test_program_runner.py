@@ -469,8 +469,10 @@ def test_without_a_preview_a_confirmed_start_is_possible(shop: Shop) -> None:
 
 
 def test_dangerous_code_never_starts(shop: Shop) -> None:
-    """# SAFETY: Auch wenn der Vorschaudienst es durchließe."""
-    shop.store.put("bad.ngc", "G21\no<$(reboot)> call\nM2\n")
+    """# SAFETY: Auch wenn der Vorschaudienst es durchließe und jemand die Datei in den Ordner
+    kopiert hat, statt sie hochzuladen."""
+    shop.store.root.mkdir(parents=True, exist_ok=True)
+    (shop.store.root / "bad.ngc").write_text("G21\no<$(reboot)> call\nM2\n", encoding="utf-8")
     shop.load("bad.ngc")
     checked = shop.check()
 

@@ -14,8 +14,8 @@
       "properties": {
         "time": { "type": "string", "format": "date-time", "description": "ISO 8601, UTC." },
         "kind": {
-          "enum": ["command", "state", "message", "control", "profile", "program", "fault"],
-          "description": "command = Kommando mit Ergebnis; state = Zustandswechsel der Maschine; message = Meldung von LinuxCNC oder Maschinenprozess; control = Start, Ausfall und Ende der Steuerung; profile und program = Änderungen über HTTP; fault = unerwarteter Fehler im Service."
+          "enum": ["command", "state", "message", "control", "profile", "program", "access", "fault"],
+          "description": "command = Kommando mit Ergebnis; state = Zustandswechsel der Maschine; message = Meldung von LinuxCNC oder Maschinenprozess; control = Start, Ausfall und Ende der Steuerung; profile und program = Änderungen über HTTP; access = Anmeldungen, abgewiesene Fremde und der Zugang im Netz; fault = unerwarteter Fehler im Service."
         },
         "severity": { "enum": ["info", "warning", "error"] },
         "text": { "type": "string", "minLength": 1, "description": "Ein deutscher Satz." },

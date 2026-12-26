@@ -282,12 +282,24 @@
         },
         "access": {
           "type": "object",
-          "description": "Vom Service pro Verbindung bestimmte Rolle; niemals eine UI-abgeleitete Freigabe.",
+          "description": "Rolle dieser Verbindung und der Zugang aus dem Netz (ADR-0028). Beides bestimmt der Service.",
           "properties": {
-            "role": { "enum": ["observer", "operator"] },
-            "lan_enabled": { "type": "boolean" }
+            "role": { "$ref": "access.schema.json#/$defs/role" },
+            "network": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "enum": ["closed", "open", "failed"],
+                  "description": "closed = keine Freigabe eingerichtet; open = andere Geräte können zusehen; failed = es gibt eine Freigabe, aber sie ließ sich nicht öffnen."
+                },
+                "address": { "type": ["string", "null"], "description": "Darunter erreichen andere Geräte die Oberfläche, wenn state open ist." },
+                "cause": { "type": ["string", "null"], "description": "Ursache auf Deutsch, wenn state failed ist." }
+              },
+              "required": ["state", "address", "cause"],
+              "additionalProperties": false
+            }
           },
-          "required": ["role", "lan_enabled"],
+          "required": ["role", "network"],
           "additionalProperties": false
         }
       },
