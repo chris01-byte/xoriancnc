@@ -141,7 +141,9 @@ test('SAFETY: Ein Name, der auf den Rechner umgebogen ist, hilft nicht weiter', 
     const answer = await page.goto(`http://boese.example:${link.port}/${link.hash}`);
     expect(answer?.status()).toBe(403);
     // Wer sich nur im Namen vertan hat, soll es lesen können.
-    await expect(page.locator('body')).toContainText('XorianCNC antwortet unter dieser Adresse nicht');
+    await expect(page.locator('body')).toContainText(
+      'XorianCNC antwortet unter dieser Adresse nicht',
+    );
     expect(
       await page.evaluate(async () => (await fetch('/api/v1/health').catch(() => null))?.status),
     ).toBe(403);
