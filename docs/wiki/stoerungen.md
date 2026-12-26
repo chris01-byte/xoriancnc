@@ -44,7 +44,9 @@ Alle Anzeigen mit Einzelheiten stehen unter [Steuerung und Meldungen](../service
 
 Ein laufendes Programm fährt weiter, auch ohne Fenster. Soll die Maschine stehen: Not-Aus.
 
-- **Am Kiosk** öffnet sich das Fenster nach wenigen Sekunden von allein wieder.
+- **Am Kiosk** öffnet sich das Fenster nach wenigen Sekunden von allein wieder. Bleibt es zu, weil mitten in
+  einem Update der Strom ausfiel, hilft
+  [Kiosk-Betrieb](../service/kiosk-betrieb.md#nach-einem-stromausfall-mitten-im-update).
 - **Sonst** braucht ein neues Fenster die Adresse mit dem Zugangsschlüssel. Im Ordner `xoriancnc` ein Terminal
   öffnen und eingeben:
 
