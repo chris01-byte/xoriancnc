@@ -95,6 +95,10 @@ Anführungszeichen: Ein Test vergleicht ihn mit der Sprachdatei.
 - **Was jemand drücken kann, gehört in einen Browsertest.** Die schnellen Tests kennen weder Finger noch
   verdeckte Knöpfe.
 - **Eine Attrappe beweist nichts über LinuxCNC.** Wichtige Zusagen brauchen einen Test am echten.
+- **Ein Rechner stockt.** In der CI steht manchmal eine halbe Sekunde lang alles still. Wer prüft, ob etwas
+  inzwischen weiterläuft, misst deshalb keine Zeit, sondern zählt es (`service/tests/loop_turns.py`).
+- **Auch ein Browser schickt nicht immer dasselbe.** Was er bei einer Anfrage mitschickt, hängt von der Adresse
+  ab. Einen Browsertest vor dem Hochschicken deshalb einmal wirklich laufen lassen.
 
 ## Abgeben
 
