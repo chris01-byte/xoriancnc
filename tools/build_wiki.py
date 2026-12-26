@@ -17,7 +17,7 @@ import re
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY / "service" / "src"))
@@ -30,6 +30,16 @@ from core.state_machine import (  # noqa: E402
 )
 
 Schema = Mapping[str, Any]
+
+
+class Field(NamedTuple):
+    """Ein Feld aus dem Vertrag, so wie es in einer Tabelle steht."""
+
+    path: str
+    values: str
+    required: bool
+    text: str
+
 
 FOLDER = Path("docs/wiki/referenz")
 NOTHING = "\N{EN DASH}"
@@ -71,6 +81,12 @@ EXAMPLES: Mapping[str, Mapping[str, object]] = {
     "probe.bore": {"wcs": "g54"},
     "probe.tool_length": {"tool": 1},
     "probe.apply": {"result_id": "<aus probe_result>"},
+}
+# Aktionen, deren Antwort in ``data`` etwas mitbringt: Datei und Baustein des Vertrags.
+ANSWERS: Mapping[str, tuple[str, str]] = {
+    "program.check": ("program.schema.json", "program_check"),
+    "tool.table.get": ("tool.schema.json", "tool_table"),
+    "tool.table.update": ("tool.schema.json", "tool_table"),
 }
 
 
@@ -140,6 +156,10 @@ def _commands(contract: Contract, root: Path) -> str:
     actions = definitions["request"]["properties"]["action"]["enum"]
     for action in actions:
         lines.append(f"| [`{action}`](#{_anchor(action)}) | {' | '.join(_rule(action))} |")
+    lines += [
+        "",
+        "„Verfällt“ heißt: `program.start` braucht danach eine neue `program.check`.",
+    ]
     for action in actions:
         name = "params.empty" if f"params.{action}" not in definitions else f"params.{action}"
         effect = effects.get(action)
@@ -150,11 +170,7 @@ def _commands(contract: Contract, root: Path) -> str:
             lines += [f"{effect[0]}.", "", f"Angenommen heißt: {effect[1]}.", ""]
         if description := definitions[name].get("description"):
             lines += [str(description), ""]
-        rows = list(_fields(contract, definitions[name], file))
-        if rows:
-            lines += ["| Parameter | Werte | Bedeutung |", "|---|---|---|"]
-            lines += [f"| `{path}` | {values} | {text} |" for path, values, text in rows]
-            lines.append("")
+        lines += _table("Parameter", _fields(contract, definitions[name], file))
         example = {
             "v": 1,
             "type": "command",
@@ -163,7 +179,40 @@ def _commands(contract: Contract, root: Path) -> str:
             "params": EXAMPLES.get(action, {}),
         }
         lines += ["```json", json.dumps(example, ensure_ascii=False), "```"]
+        if action in ANSWERS:
+            home, block = ANSWERS[action]
+            answer = contract.document(home)["$defs"][block]
+            lines += ["", "Die Antwort trägt in `data`:", ""]
+            lines += _table("Feld", _fields(contract, answer, home), needed=False)
     return _text(lines)
+
+
+def _table(title: str, fields: Iterator[Field], needed: bool = True) -> list[str]:
+    """Baue eine Tabelle, mit einer Spalte für die Pflicht, wo jemand die Felder selbst schreibt."""
+    rows = _merged(fields)
+    if not rows:
+        return []
+    if not needed:
+        lines = [f"| {title} | Werte | Bedeutung |", "|---|---|---|"]
+        return [*lines, *(f"| `{row.path}` | {row.values} | {row.text} |" for row in rows), ""]
+    lines = [f"| {title} | Werte | Pflicht | Bedeutung |", "|---|---|---|---|"]
+    for row in rows:
+        lines.append(
+            f"| `{row.path}` | {row.values} | {'ja' if row.required else 'nein'} | {row.text} |"
+        )
+    return [*lines, ""]
+
+
+def _merged(fields: Iterator[Field]) -> list[Field]:
+    """Fasse Zeilen zusammen, die dasselbe Feld in verschiedenen Formen beschreiben."""
+    rows: dict[str, Field] = {}
+    for field in fields:
+        known = rows.get(field.path)
+        if known is None:
+            rows[field.path] = field
+        elif field.values not in known.values.split(" oder "):
+            rows[field.path] = known._replace(values=f"{known.values} oder {field.values}")
+    return list(rows.values())
 
 
 def _rule(action: str) -> tuple[str, str, str, str]:
@@ -175,7 +224,8 @@ def _rule(action: str) -> tuple[str, str, str, str]:
     if check_availability(action, {}) is not None:
         return "nie, gesperrt", NOTHING, NOTHING, NOTHING
     if rule is None:
-        return special[action], "nein", "nein", NOTHING
+        keeps = "gilt weiter" if action == "tool.table.get" else "verfällt"
+        return special[action], "nein", "nein", keeps
     if action in STOPPING_ACTIONS or action == "machine.enable":
         allowed = "immer, solange die Steuerung bereit ist"
     elif action == "override.set":
@@ -183,8 +233,8 @@ def _rule(action: str) -> tuple[str, str, str, str]:
     else:
         allowed = ", ".join(f"`{name}`" for name in sorted(rule.allowed))
     keeps = "gilt weiter" if action in KEEPS_THE_CHECK_VALID else "verfällt"
-    if action in {"program.check", "probe.abort"}:
-        keeps = NOTHING
+    if action == "program.check":
+        keeps = "gilt neu"
     return (
         allowed,
         "ja" if rule.requires_homed else "nein",
@@ -211,12 +261,10 @@ def _status(contract: Contract) -> str:
         lines += ["", f"## `{name}`", ""]
         if description := resolved.get("description"):
             lines += [_linked(str(description)), ""]
-        rows = list(_fields(contract, resolved, home))
-        if rows:
-            lines += ["| Feld | Werte | Bedeutung |", "|---|---|---|"]
-            lines += [f"| `{name}.{path}` | {values} | {text} |" for path, values, text in rows]
-        else:
-            lines.append(f"Werte: {_values(contract, resolved, home)}")
+        _, *below = _fields(contract, {"properties": {name: resolved}}, home)
+        lines += _table("Feld", iter(below), needed=False) or [
+            f"Werte: {_values(contract, resolved, home)}"
+        ]
     return _text(lines)
 
 
@@ -231,16 +279,16 @@ def _profile(contract: Contract) -> str:
         "Ein Profil ist eine TOML-Datei. Wie man eines anlegt, steht in",
         "[Maschinenprofil](../maschinenprofil.md). Diese Seite nennt jedes Feld.",
         "",
-        "Für `[axes.y]` und `[axes.z]` gilt dasselbe wie für `[axes.x]`.",
+        "Für `[axes.y]` und `[axes.z]` gilt dasselbe wie für `[axes.x]`, bei Z kommt eine Regel",
+        f"dazu: {document['$defs']['axes_config']['properties']['z']['description']}",
+        "",
     ]
     lines += _profile_section(contract, document, file, "", 2)
     lines += ["", "## Bausteine", ""]
     for name, title in BUILDING_BLOCKS.items():
         block = document["$defs"][name]
         lines += [f"### {title}", "", str(block["description"]), ""]
-        lines += ["| Feld | Werte | Bedeutung |", "|---|---|---|"]
-        lines += [f"| `{p}` | {v} | {t} |" for p, v, t in _fields(contract, block, file)]
-        lines.append("")
+        lines += _table("Feld", _fields(contract, block, file))
     return _text(lines)
 
 
@@ -255,30 +303,30 @@ def _profile_section(
         inner = f"{path}.{name}" if path else name
         if inner in {"axes.y", "axes.z"}:
             continue
+        need = "ja" if name in required else "nein"
         variants = below.get("oneOf", [])
         if variants:
             for variant in variants:
                 chosen, chosen_home, _ = contract.resolve(variant, home)
                 kind = chosen["properties"]["type"]["const"]
                 heading = f'`[{inner}]` mit `type = "{kind}"`'
-                sections.append((heading, chosen, chosen_home, inner))
+                sections.append((heading, need, chosen, chosen_home, inner))
         elif below.get("properties") and block not in BUILDING_BLOCKS:
-            sections.append((f"`[{inner}]`", below, home, inner))
+            sections.append((f"`[{inner}]`", need, below, home, inner))
         else:
             kind = (
                 f"[{BUILDING_BLOCKS[block]}](#{BUILDING_BLOCKS[block].lower()})"
                 if block in BUILDING_BLOCKS
                 else _values(contract, below, home)
             )
-            need = "ja" if name in required else "nein"
             rows.append(f"| `{name}` | {kind} | {need} | {_linked(below.get('description', ''))} |")
     lines: list[str] = []
     if rows:
         lines += ["| Feld | Werte | Pflicht | Bedeutung |", "|---|---|---|---|", *rows]
-    for heading, below, home, inner in sections:
+    for heading, need, below, home, inner in sections:
         lines += ["", f"{'#' * min(level, 4)} {heading}", ""]
-        if description := below.get("description"):
-            lines += [_linked(str(description)), ""]
+        said = "Veraltet." if below.get("deprecated") else f"Pflicht: {need}."
+        lines += [" ".join([said, _linked(str(below.get("description", "")))]).strip(), ""]
         lines += _profile_section(contract, below, home, inner, level + 1)
     return lines
 
@@ -394,10 +442,9 @@ def _moved(text: str, page: Path, root: Path) -> str:
 # ---- Werkzeug ------------------------------------------------------------------------------------
 
 
-def _fields(
-    contract: Contract, schema: Schema, file: str, path: str = ""
-) -> Iterator[tuple[str, str, str]]:
+def _fields(contract: Contract, schema: Schema, file: str, path: str = "") -> Iterator[Field]:
     """Nenne die Felder eines Objekts mit Werten und Bedeutung, auch die in ihm verschachtelten."""
+    required = set(schema.get("required", ()))
     properties = dict(schema.get("properties", {}))
     alike = [name for name in ("x", "y", "z") if name in properties]
     if len(alike) == 3 and properties["x"] == properties["y"]:
@@ -411,8 +458,13 @@ def _fields(
     for name, raw in properties.items():
         below, home, _ = contract.resolve(raw, file)
         inner = f"{path}.{name}" if path else name
-        yield inner, _values(contract, below, home), _linked(str(below.get("description", "")))
-        for variant in (below, *below.get("oneOf", ())):
+        yield Field(
+            inner,
+            _values(contract, below, home),
+            name.partition(",")[0] in required,
+            _linked(str(below.get("description", ""))),
+        )
+        for variant in (below, *below.get("oneOf", ()), *below.get("anyOf", ())):
             chosen, chosen_home, _ = contract.resolve(variant, home)
             yield from _fields(contract, chosen, chosen_home, inner)
         items = below.get("items")
@@ -445,9 +497,11 @@ def _kind(name: str, schema: Schema, contract: Contract, file: str) -> str:
         return "`true`, `false`"
     if name == "array":
         items = schema.get("items")
-        if not isinstance(items, dict) or items.get("type") == "object" or "$ref" in items:
+        if not isinstance(items, dict):
             return "Liste"
-        return f"Liste aus: {_values(contract, items, file)}"
+        below, home, _ = contract.resolve(items, file)
+        kind = _values(contract, below, home)
+        return "Liste" if kind == "Abschnitt" else f"Liste aus: {kind}"
     if name == "string":
         return f"Text bis {schema['maxLength']} Zeichen" if "maxLength" in schema else "Text"
     if name == "object":

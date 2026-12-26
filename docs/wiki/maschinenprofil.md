@@ -32,15 +32,15 @@ direction = "minus"
 velocity_mm_min = 600.0
 ```
 
-| Abschnitt | Inhalt |
-|---|---|
-| `[machine]` | Name, Art, Einheit |
-| `[controller]` | Simulator oder Mesa-Karte mit Adresse |
-| `[axes.x]`, `[axes.y]`, `[axes.z]` | Verfahrweg, Geschwindigkeit, Beschleunigung, Referenzfahrt, Antrieb, Schalter |
-| `[spindle]` | Drehzahlen, Ansteuerung, Messwerte vom Umrichter |
-| `[safety]` | Rückmeldung des Not-Aus |
-| `[probe]` | Taster und Messtaster (zurzeit ohne Wirkung) |
-| `[program]` | Werte für den Probelauf (zurzeit ohne Wirkung) |
+| Abschnitt | Inhalt | Pflicht |
+|---|---|---|
+| `[machine]` | Name, Art, Einheit | ja |
+| `[controller]` | Simulator oder Mesa-Karte mit Adresse | ja |
+| `[axes.x]`, `[axes.y]`, `[axes.z]` | Verfahrweg, Geschwindigkeit, Beschleunigung, Referenzfahrt, Antrieb, Schalter | ja |
+| `[spindle]` | Drehzahlen, Ansteuerung, Messwerte vom Umrichter | ja |
+| `[program]` | Werte für den Probelauf, zurzeit ohne Wirkung | ja |
+| `[safety]` | Rückmeldung des Not-Aus | bei einer Mesa-Karte |
+| `[probe]` | Taster und Messtaster, zurzeit ohne Wirkung | nein |
 
 **Jedes Feld mit Grenzen und Bedeutung** nennt die [Nachschlageseite](referenz/maschinenprofil.md).
 
@@ -75,12 +75,13 @@ Danach einschalten, neu referenzieren und die Nullpunkte prüfen.
 - **Die Null der Z-Achse liegt oben:** `travel_max_mm = 0`, `travel_min_mm` ist negativ. Vor jedem Werkzeugwechsel fährt Z dorthin.
 - **Die Reihenfolge der Referenzfahrt hat keine Lücke** und beginnt bei 0 oder 1. Sonst ließe LinuxCNC Achsen aus.
 - **Eine Mesa-Karte braucht** Kartentyp, Adresse, Antriebe für alle Achsen, Spindel und die Rückmeldung des Not-Aus.
-- **Fehlende Schalter** verhindern nichts, aber die Oberfläche warnt. Ohne Referenzschalter gibt es keine Referenzfahrt.
+- **Fehlende Endschalter** sperren nichts, aber die Oberfläche warnt davor.
+- **Fehlende Referenzschalter** sperren an einer Karte die Referenzfahrt und damit jedes Fahren.
 
 ## Was nicht ins Profil gehört
 
 - **Eigene HAL-Zeilen,** etwa für eine Bremse. Sie stehen in `/etc/xoriancnc/custom.hal` und gehören root, siehe
   [Kiosk-Betrieb](../service/kiosk-betrieb.md#eigene-hal-zeilen). LinuxCNC führt sie mit Systemrechten aus, und ein Profil, das jemand weitergibt, soll das nicht
-  können.
+  können. Ein altes Profil mit dem Abschnitt `[custom_hal]` lehnt der Service ab und nennt diesen Grund.
 - **Zugang aus dem Netz.** Er gehört zum Rechner, nicht zur Maschine.
 - **Nullpunkte und Werkzeuge.** Die stellt man an der Oberfläche ein.

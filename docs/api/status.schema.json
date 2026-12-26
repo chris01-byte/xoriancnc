@@ -111,7 +111,7 @@
             },
             "at_rest": {
               "type": ["boolean", "null"],
-              "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Ein Stillstand, den der Umrichter vor dem letzten Ein- oder Ausschalten gemessen hat, zählt nicht, und einer der eingeschalteten Spindel nur, solange er weiter antwortet. Nur Anzeige, kein Sicherheitskanal."
+              "description": "Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Eine Messung von vor dem letzten Ein- oder Ausschalten zählt nicht. Ist die Spindel eingeschaltet, zählt sie nur, solange der Umrichter antwortet. Nur Anzeige, kein Sicherheitskanal."
             },
             "rpm_set": { "type": "number", "minimum": 0, "description": "Verlangte Drehzahl in U/min." },
             "rpm_actual": {
@@ -130,8 +130,8 @@
               "type": "object",
               "description": "Umrichterfehler aus der profildefinierten Registerkarte. Kein Sicherheitskanal.",
               "properties": {
-                "code": { "type": ["integer", "null"], "minimum": 0 },
-                "text": { "type": ["string", "null"] }
+                "code": { "type": ["integer", "null"], "minimum": 0, "description": "Fehlernummer aus dem Umrichter, 0 ohne Störung; null, solange keine gelesen ist." },
+                "text": { "type": ["string", "null"], "description": "Text aus dem Profil zu dieser Nummer, auch zu 0; null, solange keine gelesen ist." }
               },
               "required": ["code", "text"],
               "additionalProperties": false
@@ -211,7 +211,7 @@
         },
         "io": {
           "type": "object",
-          "description": "Kuratiertes Beobachtungsbild. false bedeutet nicht aktiv; fehlende physische Eingänge werden über warnings kenntlich gemacht. Nur eine Referenzfahrt richtet sich danach, und zwar nach limits.*.home.",
+          "description": "Was an den Ein- und Ausgängen anliegt, nur zum Ansehen. false bedeutet nicht aktiv; fehlende physische Eingänge werden über warnings kenntlich gemacht. Nur eine Referenzfahrt richtet sich danach, und zwar nach limits.*.home.",
           "properties": {
             "limits": { "$ref": "#/$defs/limit_states", "description": "End- und Referenzschalter je Achse, true = ausgelöst." },
             "probe": { "type": "boolean", "description": "Live-Zustand des konfigurierten Tastersignals; reine Beobachtung." },
@@ -292,6 +292,7 @@
             "role": { "$ref": "access.schema.json#/$defs/role" },
             "network": {
               "type": "object",
+              "description": "Der Zugang für andere Geräte im Netz.",
               "properties": {
                 "state": {
                   "enum": ["closed", "open", "failed"],
@@ -315,9 +316,10 @@
       "properties": {
         "travel_min_mm": { "type": "number", "description": "In Maschinenkoordinaten." },
         "travel_max_mm": { "type": "number", "description": "In Maschinenkoordinaten." },
-        "max_velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+        "max_velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Höchste Geschwindigkeit der Achse in mm/min." },
         "homing": {
           "type": "object",
+          "description": "Wie diese Achse ihre Referenz sucht.",
           "properties": {
             "sequence": { "type": "integer", "minimum": 0, "description": "Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen. Lücken gibt es nicht." },
             "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht die Achse ihren Schalter. Ist er schon ausgelöst (io.limits.*.home), fährt sie zuerst in die andere, bis er frei wird." }
@@ -336,7 +338,7 @@
           "$ref": "common.schema.json#/$defs/message_id",
           "description": "Kennung für tool_change.confirm. Jede Anforderung hat ihre eigene, auch beim selben Werkzeug."
         },
-        "kind": { "const": "tool_change" },
+        "kind": { "const": "tool_change", "description": "Worauf gewartet wird. Bisher gibt es nur den Werkzeugwechsel." },
         "tool": { "$ref": "tool.schema.json#/$defs/requested_tool" },
         "since": { "type": "string", "format": "date-time", "description": "ISO 8601, UTC." },
         "spindle_at_rest": {
@@ -408,11 +410,11 @@
     "probe_parameters": {
       "type": "object",
       "properties": {
-        "tip_diameter_mm": { "type": "number", "exclusiveMinimum": 0 },
-        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0 },
-        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0 },
-        "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0 },
-        "retract_distance_mm": { "type": "number", "exclusiveMinimum": 0 }
+        "tip_diameter_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
+        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
+        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
+        "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
+        "retract_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." }
       },
       "required": ["tip_diameter_mm", "fast_feed_mm_min", "fine_feed_mm_min", "max_search_distance_mm", "retract_distance_mm"],
       "additionalProperties": false

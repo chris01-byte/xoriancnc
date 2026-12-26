@@ -26,7 +26,7 @@ Eine Fräse kann Finger abtrennen. Diese Seite sagt ehrlich, was die Software da
 | Schutz | Was er verhindert |
 |---|---|
 | **Eine Stelle entscheidet.** Jedes Kommando prüft der Maschinenprozess gegen das, was die Maschine gerade tut | Ein Druck zur falschen Zeit bewegt nichts |
-| **„Stopp“ geht immer** und wird nie abgelehnt, solange die Steuerung läuft | Man muss nicht erst den richtigen Zustand haben |
+| **„Stopp“ geht immer,** solange die Steuerung läuft. Es hält die Achsen an und schaltet die Spindel aus | Man muss nicht erst den richtigen Zustand haben |
 | **Stopp-Leiter:** Wirkt das Anhalten nicht, folgt von allein die nächste, härtere Stufe | Ein hängendes LinuxCNC lässt die Achsen nicht weiterfahren |
 | **Totmann:** Ein gehaltener Jog endet, wenn die Oberfläche ihn 0,5 s lang nicht erneuert | Eine Achse fährt nicht weiter, wenn Browser oder Netz hängen |
 | **Freigabekette im Echtzeitteil:** Fehlt das Lebenszeichen 0,15 s, bremst sie, nach 0,3 s schaltet sie ab | Auch ein Absturz der Steuerung hält Achsen und Spindel an |
@@ -46,7 +46,7 @@ Gemessen im Simulator bei 1500 mm/min:
 
 | Es fällt aus | Die Achsen stehen nach | Weg |
 |---|---|---|
-| Browser oder Netz, beim gehaltenen Jog | spätestens 0,7 s | je nach Tempo |
+| Browser oder Netz, beim gehaltenen Jog | spätestens 0,7 s, davon 0,5 s Wartezeit | je nach Tempo |
 | Browser oder Netz, im Programm | **gar nicht,** das Programm läuft weiter | – |
 | Service | 0,15 s | 2 mm |
 | LinuxCNC | 0,25 bis 0,35 s | 5 bis 7,5 mm |

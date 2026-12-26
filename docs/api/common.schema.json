@@ -16,9 +16,9 @@
       "type": "object",
       "description": "Achspositionen in mm.",
       "properties": {
-        "x": { "type": "number" },
-        "y": { "type": "number" },
-        "z": { "type": "number" }
+        "x": { "type": "number", "description": "Wert der Achse in mm." },
+        "y": { "type": "number", "description": "Wert der Achse in mm." },
+        "z": { "type": "number", "description": "Wert der Achse in mm." }
       },
       "required": ["x", "y", "z"],
       "additionalProperties": false
@@ -45,9 +45,9 @@
     "homed_flags": {
       "type": "object",
       "properties": {
-        "x": { "type": "boolean" },
-        "y": { "type": "boolean" },
-        "z": { "type": "boolean" }
+        "x": { "type": "boolean", "description": "true, sobald die Achse referenziert ist." },
+        "y": { "type": "boolean", "description": "true, sobald die Achse referenziert ist." },
+        "z": { "type": "boolean", "description": "true, sobald die Achse referenziert ist." }
       },
       "required": ["x", "y", "z"],
       "additionalProperties": false
@@ -56,9 +56,9 @@
       "type": "object",
       "description": "Prozentwerte, 100 = programmierter Wert.",
       "properties": {
-        "feed": { "type": "number", "minimum": 0, "maximum": 200 },
-        "rapid": { "type": "number", "minimum": 0, "maximum": 100 },
-        "spindle": { "type": "number", "minimum": 0, "maximum": 200 }
+        "feed": { "type": "number", "minimum": 0, "maximum": 200, "description": "Vorschub in Prozent." },
+        "rapid": { "type": "number", "minimum": 0, "maximum": 100, "description": "Eilgang in Prozent." },
+        "spindle": { "type": "number", "minimum": 0, "maximum": 200, "description": "Spindeldrehzahl in Prozent." }
       },
       "required": ["feed", "rapid", "spindle"],
       "additionalProperties": false

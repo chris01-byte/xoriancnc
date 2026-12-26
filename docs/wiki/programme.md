@@ -79,12 +79,12 @@ Jeden Befehl erklärt das [Handbuch von LinuxCNC](https://linuxcnc.org/docs/stab
 **Schon beim Hochladen** lehnt der Service ab, was mit Fräsen nichts zu tun hat: `LOGOPEN`, `LOGAPPEND` und `PROBEOPEN`
 schreiben Dateien, und manche Namen von Unterprogrammen führt LinuxCNC als Befehl des Rechners aus.
 
-**Beim Start** sperrt die Prüfung alles, womit die Maschine etwas anderes führe als die Vorschau zeigt. Zum Beispiel:
+**Beim Start** sperrt die Prüfung alles, womit die Maschine etwas anderes fahren würde, als die Vorschau zeigt. Zum Beispiel:
 
 | Gesperrt | Stattdessen |
 |---|---|
 | `M6` ohne `T`, `M61` im Programm | `T… M6` |
-| eine Bewegung in derselben Zeile wie `M6` | zwei Zeilen |
+| eine Bewegung mit Vorschub in derselben Zeile wie `M6` | zwei Zeilen |
 | Splines (`G5` und Verwandte) | Bögen oder kurze Geraden |
 | `M98` mit `L` | `o100 repeat [5]` |
 | ein voller Kreis nach bestimmten Halbkreisen | zwei Halbkreise |
@@ -133,5 +133,5 @@ Werkstoff passen.
 Spindel und Kühlung sind aus, es gelten wieder Millimeter und absolute Maße. Das Koordinatensystem steht auf `G54`, auch wenn das Programm
 ein anderes benutzt hat.
 
-Nach einem **„Stopp“** bleibt es dagegen, wie es gerade war. Der nächste Start beginnt wieder mit der ersten Zeile. Mitten im Programm
-einsteigen geht nicht.
+Nach einem **„Stopp“** sind Spindel und Kühlung ebenfalls aus. Das Koordinatensystem bleibt aber das, welches zuletzt galt. Der nächste
+Start beginnt wieder mit der ersten Zeile. Mitten im Programm einsteigen geht nicht.

@@ -91,7 +91,7 @@ und nichts fährt von selbst weiter.
 
 - [ ] Im Programm die Seite schließen und wieder öffnen (`--show-link` nennt die Adresse): Das Programm
       läuft weiter, und die Anzeige stimmt.
-- [ ] Im gehaltenen Jog dasselbe: Die Achse steht nach spätestens einer halben Sekunde.
+- [ ] Im gehaltenen Jog dasselbe: Die Achse hält von selbst an, in weniger als einer Sekunde.
 - [ ] Den Service im laufenden Programm mit `Strg+C` beenden: Beim nächsten Start ist die Maschine
       nicht eingeschaltet („Not-Aus") und nicht referenziert, die Nullpunkte sind noch da.
 

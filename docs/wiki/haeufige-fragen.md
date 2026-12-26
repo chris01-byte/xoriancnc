@@ -29,7 +29,7 @@ Der Rechner an der Maschine braucht Ubuntu 26.04. Zum Ausprobieren genügt eine 
 
 ### Warum muss ich nach jedem Ausschalten neu referenzieren?
 
-Ohne Strom lassen sich Achsen von Hand verschieben, und die Steuerung merkt es nicht. Sie führe danach an die falsche Stelle.
+Ohne Strom lassen sich Achsen von Hand verschieben, und die Steuerung merkt es nicht. Danach würde sie an die falsche Stelle fahren.
 
 ### Warum ist „Start“ grau?
 
@@ -41,7 +41,8 @@ Danach laufen Spindel und Achsen sofort an, während vielleicht noch eine Hand i
 
 ### Was passiert, wenn der Browser abstürzt?
 
-Ein Programm läuft weiter, ein gehaltener Jog hält an. Die Seite neu öffnen, sie zeigt wieder den wirklichen Stand. Soll die Maschine sofort stehen: Not-Aus.
+Ein Programm läuft weiter, ein gehaltener Jog hält an. Soll die Maschine sofort stehen: Not-Aus. Sonst das
+[Fenster wieder öffnen](stoerungen.md#das-fenster-ist-zu), es zeigt, was die Maschine gerade tut.
 
 ### Kann ich mitten im Programm wieder einsteigen?
 
@@ -59,8 +60,8 @@ Nein, nur zusehen. Wer eine Maschine bewegt, muss danebenstehen.
 
 ### Die Seite sagt „Kein Zugang“. Was nun?
 
-Die Adresse braucht den Zugangsschlüssel hinter dem `#`. Im Terminal zeigt ihn `.venv/bin/python -m xoriand --show-link`, siehe
-[Inbetriebnahme](inbetriebnahme.md#teil-1-im-simulator).
+Die Adresse braucht den Zugangsschlüssel hinter dem `#`. Wie man sie bekommt, steht unter
+[Das Fenster ist zu](stoerungen.md#das-fenster-ist-zu).
 
 ### Warum überhaupt ein Schlüssel?
 

@@ -1,5 +1,9 @@
 # Meilenstein 4: Programmlauf und 3D-Vorschau
 
+> **Überholt, kein Auftrag mehr.** Dieser Text ist vom Juli 2026 und bleibt nur als Zeitdokument stehen. Was heute
+> gilt, steht im [Wiki](../wiki/README.md) und in den [Entscheidungen](../wiki/referenz/entscheidungen.md), was noch
+> kommt, im [Lösungskonzept](../loesungskonzept/loesungskonzept.md).
+
 Aufgabe für einen KI-Agenten (Claude Code). Vorher verbindlich lesen:
 `AGENTS.md`, ADR-0001–0012 (insbesondere ADR-0006), `docs/api/README.md`,
 `docs/api/preview.schema.json` samt Beispiel in `docs/api/examples/`,

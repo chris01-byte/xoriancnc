@@ -288,14 +288,13 @@ Simulator ausführen.**
 
 ## Kiosk-Betrieb
 
-Die Installation auf dem Ubuntu-24-Maschinenrechner, sichere Updates,
+Die Installation auf dem Maschinenrechner, sichere Updates,
 Dienstdiagnose und die zwingenden Zielsystemprüfungen stehen in
 [`docs/service/kiosk-betrieb.md`](docs/service/kiosk-betrieb.md). Der Service ist von
 sich aus nur am eigenen Rechner zu erreichen. Andere Geräte im Netz können nach einer
 eigenen Einrichtung zusehen, mit Kennwort und verschlüsselt, aber nichts bedienen.
 
-Kiosk und Installation sind noch nicht freigegeben, sie werden mit LP-15 auf
-Ubuntu 26.04 umgestellt.
+Kiosk und Installation sind noch nicht freigegeben, den Kiosk baut LP-15 neu.
 
 Checklisten für Betrieb und Hardware stehen unter
 [`docs/service/`](docs/service/), die vollständige Meilenstein-Historie unter

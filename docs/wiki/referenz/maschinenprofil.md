@@ -7,11 +7,12 @@
 Ein Profil ist eine TOML-Datei. Wie man eines anlegt, steht in
 [Maschinenprofil](../maschinenprofil.md). Diese Seite nennt jedes Feld.
 
-Für `[axes.y]` und `[axes.z]` gilt dasselbe wie für `[axes.x]`.
+Für `[axes.y]` und `[axes.z]` gilt dasselbe wie für `[axes.x]`, bei Z kommt eine Regel
+dazu: travel_max_mm muss 0 sein: Die Null der Z-Achse liegt oben. Vor jedem Werkzeugwechsel und bei G53 G0 Z0 fährt Z dorthin (ADR-0027).
 
 ## `[machine]`
 
-Name und Art der Maschine.
+Pflicht: ja. Name und Art der Maschine.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -21,7 +22,7 @@ Name und Art der Maschine.
 
 ## `[controller]`
 
-Was die Achsen und die Spindel ansteuert.
+Pflicht: ja. Was die Achsen und die Spindel ansteuert.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -31,7 +32,7 @@ Was die Achsen und die Spindel ansteuert.
 
 ## `[network]`
 
-Ohne Wirkung seit ADR-0028: Ob andere Geräte zusehen dürfen, legt der Rechner fest, nicht das Profil. Ältere Profile dürfen den Abschnitt noch enthalten, mit Profil 2 entfällt er.
+Veraltet. Ohne Wirkung seit ADR-0028: Ob andere Geräte zusehen dürfen, legt der Rechner fest, nicht das Profil. Ältere Profile dürfen den Abschnitt noch enthalten, mit Profil 2 entfällt er.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -39,9 +40,11 @@ Ohne Wirkung seit ADR-0028: Ob andere Geräte zusehen dürfen, legt der Rechner 
 
 ## `[axes]`
 
-Genau die drei Achsen X, Y und Z.
+Pflicht: ja. Genau die drei Achsen X, Y und Z.
 
 ### `[axes.x]`
+
+Pflicht: ja.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -52,7 +55,7 @@ Genau die drei Achsen X, Y und Z.
 
 #### `[axes.x.homing]`
 
-Referenzfahrt dieser Achse.
+Pflicht: ja. Referenzfahrt dieser Achse.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -62,11 +65,11 @@ Referenzfahrt dieser Achse.
 
 #### `[axes.x.drive]` mit `type = "step_dir"`
 
-Antrieb mit Schritt- und Richtungssignal, etwa ein Schrittmotor.
+Pflicht: nein. Antrieb mit Schritt- und Richtungssignal, etwa ein Schrittmotor.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `type` | `"step_dir"` | ja |  |
+| `type` | `"step_dir"` | ja | Antrieb mit Takt und Richtung, etwa ein Schrittmotor. |
 | `channel` | ganze Zahl von 0 bis 31 | ja | Nummer des Schrittgenerators auf der Karte, ab 0. |
 | `position_scale` | Zahl über 0 | ja | Schritte je mm. |
 | `step_gpio` | ganze Zahl von 0 bis 255 | ja | GPIO-Nummer des Schrittsignals. |
@@ -76,11 +79,11 @@ Antrieb mit Schritt- und Richtungssignal, etwa ein Schrittmotor.
 
 #### `[axes.x.drive]` mit `type = "servo"`
 
-Servoantrieb mit Drehgeber. LinuxCNC regelt die Lage und gibt den Sollwert als PWM aus.
+Pflicht: nein. Servoantrieb mit Drehgeber. LinuxCNC regelt die Lage und gibt den Sollwert als PWM aus.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `type` | `"servo"` | ja |  |
+| `type` | `"servo"` | ja | Servo mit Drehgeber, die Lage regelt LinuxCNC. |
 | `encoder_channel` | ganze Zahl von 0 bis 31 | ja | Nummer des Drehgebereingangs, ab 0. |
 | `pwm_channel` | ganze Zahl von 0 bis 31 | ja | Nummer des PWM-Ausgangs für den Sollwert, ab 0. |
 | `position_scale` | Zahl über 0 | ja | Zählschritte des Drehgebers je mm. |
@@ -89,7 +92,7 @@ Servoantrieb mit Drehgeber. LinuxCNC regelt die Lage und gibt den Sollwert als P
 
 #### `[axes.x.drive.pid]`
 
-Werte des Lagereglers in LinuxCNC (Baustein pid).
+Pflicht: ja. Werte des Lagereglers in LinuxCNC (Baustein pid).
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -102,7 +105,7 @@ Werte des Lagereglers in LinuxCNC (Baustein pid).
 
 #### `[axes.x.limits]`
 
-Schalter dieser Achse. Was fehlt, gilt als nicht angeschlossen, und der Service warnt davor.
+Pflicht: nein. Schalter dieser Achse. Was fehlt, gilt als nicht angeschlossen, und der Service warnt davor.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -112,7 +115,7 @@ Schalter dieser Achse. Was fehlt, gilt als nicht angeschlossen, und der Service 
 
 ## `[spindle]`
 
-Drehzahlbereich und Ansteuerung der Spindel.
+Pflicht: ja. Drehzahlbereich und Ansteuerung der Spindel.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -122,7 +125,7 @@ Drehzahlbereich und Ansteuerung der Spindel.
 
 ### `[spindle.analog]`
 
-Sollwert und Freigabe der Spindel an der Karte. Die Freigabe folgt der Freigabekette. Bei mesa Pflicht.
+Pflicht: nein. Sollwert und Freigabe der Spindel an der Karte. Die Freigabe folgt der Freigabekette. Bei mesa Pflicht.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -132,7 +135,7 @@ Sollwert und Freigabe der Spindel an der Karte. Die Freigabe folgt der Freigabek
 
 ### `[spindle.modbus]`
 
-Lesende Spindeltelemetrie. Modbus kann weder E-Stop noch Spindelfreigabe ersetzen.
+Pflicht: nein. Lesende Spindeltelemetrie. Modbus kann weder E-Stop noch Spindelfreigabe ersetzen.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -148,7 +151,7 @@ Lesende Spindeltelemetrie. Modbus kann weder E-Stop noch Spindelfreigabe ersetze
 
 #### `[spindle.modbus.registers]`
 
-Wo der Umrichter seine Messwerte ablegt.
+Pflicht: ja. Wo der Umrichter seine Messwerte ablegt.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -159,7 +162,7 @@ Wo der Umrichter seine Messwerte ablegt.
 
 ## `[program]`
 
-Explizite Sicherheitswerte für den Probelauf; der Service erfindet keinen Z-Abstand.
+Pflicht: ja. Explizite Sicherheitswerte für den Probelauf; der Service erfindet keinen Z-Abstand.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -167,7 +170,7 @@ Explizite Sicherheitswerte für den Probelauf; der Service erfindet keinen Z-Abs
 
 ## `[probe]`
 
-Antastparameter. Jeder Bewegungswert ist explizit, damit der Generator keine Sicherheitswerte erfindet.
+Pflicht: nein. Antastparameter. Jeder Bewegungswert ist explizit, damit der Generator keine Sicherheitswerte erfindet.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -180,7 +183,7 @@ Antastparameter. Jeder Bewegungswert ist explizit, damit der Generator keine Sic
 
 ### `[probe.toolsetter]`
 
-Fester Messtaster für die Werkzeuglängenvermessung.
+Pflicht: nein. Fester Messtaster für die Werkzeuglängenvermessung.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -189,7 +192,7 @@ Fester Messtaster für die Werkzeuglängenvermessung.
 
 ### `[probe.simulation]`
 
-Deterministischer Kontaktpunkt des Simulator-Tasters; ein weiter entfernter Punkt erzeugt den No-contact-Pfad.
+Pflicht: nein. Deterministischer Kontaktpunkt des Simulator-Tasters; ein weiter entfernter Punkt erzeugt den No-contact-Pfad.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -197,7 +200,7 @@ Deterministischer Kontaktpunkt des Simulator-Tasters; ein weiter entfernter Punk
 
 ## `[safety]`
 
-Eingänge, die mit der Sicherheit zu tun haben. Den Not-Aus selbst schaltet immer die Hardware. Bei mesa Pflicht.
+Pflicht: nein. Eingänge, die mit der Sicherheit zu tun haben. Den Not-Aus selbst schaltet immer die Hardware. Bei mesa Pflicht.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -205,7 +208,7 @@ Eingänge, die mit der Sicherheit zu tun haben. Den Not-Aus selbst schaltet imme
 
 ## `[diagnostics]`
 
-Hinweise für die Anzeige.
+Pflicht: nein. Hinweise für die Anzeige.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
@@ -217,28 +220,28 @@ Hinweise für die Anzeige.
 
 Ein Eingang der Karte.
 
-| Feld | Werte | Bedeutung |
-|---|---|---|
-| `gpio` | ganze Zahl von 0 bis 255 | GPIO-Nummer der Karte. |
-| `invert` | `true`, `false` | true benutzt das umgekehrte Signal, etwa bei einem Öffner. |
+| Feld | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `gpio` | ganze Zahl von 0 bis 255 | ja | GPIO-Nummer der Karte. |
+| `invert` | `true`, `false` | ja | true benutzt das umgekehrte Signal, etwa bei einem Öffner. |
 
 ### Lage
 
 Explizite Maschinenkoordinaten in mm; sie sind nie WCS-Koordinaten.
 
-| Feld | Werte | Bedeutung |
-|---|---|---|
-| `x, y, z` | Zahl | In mm. |
+| Feld | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `x, y, z` | Zahl | ja | In mm. |
 
 ### Register
 
 Ein Messwert aus Holding-Registern. Byte- und Wortreihenfolge sind Teil des Profils, damit der Generator keine Umrichterannahmen trifft.
 
-| Feld | Werte | Bedeutung |
-|---|---|---|
-| `address` | ganze Zahl von 0 bis 65535 | Adresse des Holding-Registers, ab 0. |
-| `data_type` | `"int16"`, `"uint16"`, `"int32"`, `"uint32"`, `"float32"` | Zahlenformat. 32 Bit belegen zwei Register. |
-| `scale` | Zahl über 0 | Faktor vom Rohwert zur Einheit. |
-| `unit` | `"rpm"`, `"A"`, `"C"`, `"code"` | Einheit nach dem Umrechnen. |
-| `byte_order` | `"big"`, `"little"` | Reihenfolge der Bytes in einem Register. |
-| `word_order` | `"big"`, `"little"` | Reihenfolge der beiden Register bei 32 Bit. |
+| Feld | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `address` | ganze Zahl von 0 bis 65535 | ja | Adresse des Holding-Registers, ab 0. |
+| `data_type` | `"int16"`, `"uint16"`, `"int32"`, `"uint32"`, `"float32"` | ja | Zahlenformat. 32 Bit belegen zwei Register. |
+| `scale` | Zahl über 0 | ja | Faktor vom Rohwert zur Einheit. |
+| `unit` | `"rpm"`, `"A"`, `"C"`, `"code"` | ja | Einheit nach dem Umrechnen. |
+| `byte_order` | `"big"`, `"little"` | ja | Reihenfolge der Bytes in einem Register. |
+| `word_order` | `"big"`, `"little"` | ja | Reihenfolge der beiden Register bei 32 Bit. |

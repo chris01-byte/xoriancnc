@@ -384,8 +384,8 @@
     "params.probe.corner": {
       "type": "object",
       "properties": {
-        "x_direction": { "enum": ["plus", "minus"] },
-        "y_direction": { "enum": ["plus", "minus"] },
+        "x_direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht der Taster die Kante in X." },
+        "y_direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht der Taster die Kante in Y." },
         "wcs": { "$ref": "common.schema.json#/$defs/wcs" }
       },
       "required": ["x_direction", "y_direction", "wcs"],
@@ -399,13 +399,13 @@
     },
     "params.probe.tool_length": {
       "type": "object",
-      "properties": { "tool": { "type": "integer", "minimum": 1, "maximum": 9999 } },
+      "properties": { "tool": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Nummer des Werkzeugs in der Spindel." } },
       "required": ["tool"],
       "additionalProperties": false
     },
     "params.probe.apply": {
       "type": "object",
-      "properties": { "result_id": { "$ref": "common.schema.json#/$defs/message_id" } },
+      "properties": { "result_id": { "$ref": "common.schema.json#/$defs/message_id", "description": "Kennung des Antastergebnisses, das der neue Nullpunkt oder die neue Länge werden soll." } },
       "required": ["result_id"],
       "additionalProperties": false
     }

@@ -32,7 +32,7 @@ wenn mehrere Werkstücke gleichzeitig aufgespannt sind.
 
 An einer Kante steht die Mitte der Spindel um den halben Durchmesser des Fräsers daneben. Das muss man einrechnen: Berührt ein
 6-mm-Fräser die linke Kante von links, steht die Spindel bei X −3. Dann nicht auf 0 setzen, sondern in MDI
-`G10 L20 P1 X-3` eingeben (P1 steht für G54).
+`G10 L20 P1 X-3` eingeben (P1 steht für G54). MDI ist das Feld **„MDI-Zeile“** in der Ansicht **„Programm“**.
 
 Antasten mit einem Messtaster ist zurzeit gesperrt und kommt mit Paket LP-11.
 
@@ -80,7 +80,8 @@ nehmen.
 3. Mit der leeren Spindelnase vorsichtig bis zum festen Punkt fahren, am Ende mit 0,01 mm Schrittweite.
 4. **„Z auf 0 setzen“** drücken und bestätigen.
 
-**Für jedes Werkzeug: die Länge übernehmen.** Das geht auch Monate später noch, für ein einzelnes neues Werkzeug.
+**Für jedes Werkzeug: die Länge übernehmen.** Das geht auch Monate später noch, für ein einzelnes neues Werkzeug. Ein neues Werkzeug
+vorher [anlegen](#werkzeuge-anlegen) und als Länge erst einmal 0 eintragen.
 
 1. In MDI `G49` eingeben und das Koordinatensystem G59.3 wählen.
 2. Das Werkzeug einsetzen und bis zu **demselben** Punkt fahren.

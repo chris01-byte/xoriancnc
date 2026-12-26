@@ -123,7 +123,8 @@ die im Maschinenprozess nach derselben Frist nicht mehr gelten: Wer nichts gesch
 einmal, und das zweite „Fortsetzen“ käme erst beim nächsten `M0` an.
 
 **Stopp.** Ein Kommando, das anhält, bestätigt der Service zweimal: `command.received` sofort,
-`command.response` erst, wenn die Achsen stehen. Bleibt die Antwort aus, weil die Verbindung
+`command.response` erst, wenn die Achsen stehen. Nur bei `jog.stop` kommt auch die zweite sofort und
+heißt: Die Achse bremst. Bleibt die Antwort aus, weil die Verbindung
 abriss, schickt die UI es mit derselben `id` und `resent: true` noch einmal. Hat das erste schon
 gewirkt, hält der Service nicht ein zweites Mal an. Sonst träfe es eine Arbeit, die inzwischen
 jemand anders begonnen hat. Eine `id` ohne `resent` ist immer ein neues Kommando. Beide

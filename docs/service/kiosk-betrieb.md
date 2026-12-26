@@ -1,4 +1,4 @@
-# Kiosk-Betrieb auf Ubuntu 24
+# Kiosk-Betrieb
 
 Diese Anleitung installiert XorianCNC als lokale Kiosk-Oberfläche auf einem
 Maschinenrechner mit bereits installiertem LinuxCNC. Sie ersetzt weder die
@@ -6,9 +6,13 @@ Hardware-Checkliste noch eine qualifizierte Sicherheitsabnahme:
 [`hardware-inbetriebnahme.md`](hardware-inbetriebnahme.md) bleibt vor jedem
 realen Betrieb verbindlich.
 
+> **Entwurf.** Installation, Dienst und Update sind auf Ubuntu 26.04 ausprobiert, ohne Bildschirm und ohne Karte.
+> Der Teil mit GDM und Chromium stammt noch aus der Zeit von Ubuntu 24.04 und ist dort wie hier ungeprüft. Ihn
+> ersetzt LP-15.
+
 ## Voraussetzungen
 
-- Ubuntu 24.04 mit GDM, LinuxCNC und dessen Gruppe `realtime`
+- Ubuntu 26.04 mit GDM, LinuxCNC und dessen Gruppe `realtime`
 - Python 3.11+, Node.js 22+ mit npm, Git, curl und openssl
 - Chromium (`chromium` oder `chromium-browser`), `xset` und `unclutter`
 - ein Clone dieses Repositorys unter `/opt/xoriancnc`. In den Ordnern von Benutzern

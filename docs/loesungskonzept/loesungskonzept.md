@@ -3,9 +3,10 @@
 | | |
 |---|---|
 | Grundlage | Prüfbericht vom 23.12.2026 mit 65 Befunden (`audit/2026-12-23/pruefbericht.md`), Commit `0ffe556` |
-| Stand | 23.12.2026, Vorschlag. Offen sind die Entscheidungen in Abschnitt 2 |
+| Stand | Geschrieben am 23.12.2026 als Plan, seitdem fortgeschrieben. LP-0 bis LP-8 sind umgesetzt, siehe [Stand der Umsetzung](#71-reihenfolge) |
+| Was gilt | Für fertige Pakete die [Entscheidungen](../wiki/referenz/entscheidungen.md) (ADR), der Vertrag und die Anleitungen, auch wo sie von diesem Text abweichen. Für offene Pakete dieser Text |
 | Erprobt | 15 Prototypen am echten LinuxCNC 2.9.4 im Simulator, die Mesa-Karte als Attrappe. **Nichts wurde an Hardware geprüft.** |
-| Produktivcode | unverändert. Die Prototypen liegen in `docs/loesungskonzept/prototypen/` und sind keine Vorlage zum Einbauen, sondern der Nachweis, dass der Entwurf trägt |
+| Prototypen | liegen in `docs/loesungskonzept/prototypen/`. Sie sind keine Vorlage zum Einbauen, sondern der Nachweis, dass der Entwurf trägt |
 
 ## Inhalt
 
@@ -42,9 +43,9 @@ Ursachen, statt 65 Einzelstellen zu flicken. Vier Ideen tragen es:
    abgerissener Draht gilt immer als Störung. Das Kioskfenster kann keine fremde
    Webseite öffnen.
 
-### Heute und mit dem neuen Entwurf
+### Vor dem Umbau und mit dem neuen Entwurf
 
-| Situation | Heute (Prüfbericht) | Prototyp |
+| Situation | Vorher (Prüfbericht) | Prototyp |
 |---|---|---|
 | Start | bricht nach 15 s ab | bereit nach 0,9 s, zehn von zehn |
 | Neustart nach hartem Absturz | zeigt eine tote Instanz als „Maschine ein“ | frische Instanz im Not-Aus nach 1,1 s, vier von vier |
@@ -94,21 +95,21 @@ sofort.
 Das Konzept rechnet mit der Spalte „Empfehlung“. Weicht eine Entscheidung davon
 ab, ändert sich nur, was in der letzten Spalte steht.
 
-| Nr. | Frage | Empfehlung | Warum | Wenn anders |
-|---|---|---|---|---|
-| E1 | Welche Mesa-Karte? | **7i76E** statt 7i95 | Die 7i95 hat keinen Analogausgang für die Spindeldrehzahl und nur sechs Ausgänge, der geplante pneumatische Werkzeugwechsler braucht mehr (Abschnitt 5 K) | 7i95 geht auch, die Spindel dann über Takt/Richtung |
-| E2 | Wie bekommt der S3a-Umrichter seine Solldrehzahl? | Analog 0 bis 10 V und Freigabeklemme | einfach, mit E1 ohne Zusatzplatine möglich; im Handbuch des S3a prüfen | LP-9 erzeugt stattdessen Takt/Richtung |
-| E3 | Alle Schalter und Störungsmeldungen als Öffner? | ja | nur dann fällt ein abgerissener Draht auf | Not-Aus-Rückmeldung ist nur als Öffner möglich, bei den anderen warnt die Software |
-| E4 | Eigener Referenzschalter je Achse, getrennt vom Endschalter? | ja | der Endschalter bleibt in der Referenzfahrt wirksam | gemeinsamer Schalter nur mit eigener Freigabe im Profil |
-| E5 | Störungsausgang der CL57Y-Antriebe anschließen? | ja, je Achse ein Eingang | eine Achse mit Fehler hält alle an | Schrittverlust bliebe unbemerkt |
-| E6 | Woher kommt „Drehzahl erreicht“? | Klemme am S3a | der Vorschub wartet auf die Spindel | feste Hochlaufzeit im Profil |
-| E7 | Z gegen Absinken sichern, bevor sie zum ersten Mal fährt? | ja, Gewichtsausgleich vor F3 | 20 kg ohne Bremse. Software kann das Absinken nur melden, nicht verhindern | Z vor jedem Ausschalten auf eine Stütze fahren, als Pflichtschritt |
-| E8 | Nach jedem Ausschalten neu referenzieren? | **ja, so entschieden am 23.12.2026** | Takt/Richtung hat keine Rückmeldung, stromlose Achsen lassen sich verschieben | nur für Achsen, die nachweislich stehen bleiben |
-| E9 | Probelauf mit festgehaltener Z-Achse statt mit Anhebung? | ja | 10 mm Anhebung reichen für ein 20 mm tiefes Programm nicht (Abschnitt 5 J) | Funktion ganz streichen |
-| E10 | Aus dem LAN nur beobachten? | ja | kein Fremder kann fahren | Bedienen nur mit eigenem Geheimnis und Bestätigung am Kiosk |
-| E11 | Zielplattform Ubuntu 26.04? | ja | bringt LinuxCNC 2.9.4, einen Echtzeitkernel und einen Wayland-Kiosk aus dem normalen Archiv | LP-15 neu prüfen |
-| E12 | GitHub Pro? | **nicht mehr nötig** | Das Repository ist seit dem 25.12.2026 öffentlich, damit ist der Schutz von `main` kostenlos. Einschalten muss ihn der Betreiber: *Settings → Rules → Rulesets* | Regel von Hand: nie zusammenführen, solange ein Test rot ist |
-| E13 | Dürfen KI-Agenten vorbereiten, aber nie starten? | ja | nimmt Arbeit ab, ohne dass jemand anders als der Bediener die Maschine bewegt | Programme weiter von Hand hochladen |
+| Nr. | Frage | Empfehlung | Warum | Wenn anders | Entschieden |
+|---|---|---|---|---|---|
+| E1 | Welche Mesa-Karte? | **7i76E** statt 7i95 | Die 7i95 hat keinen Analogausgang für die Spindeldrehzahl und nur sechs Ausgänge, der geplante pneumatische Werkzeugwechsler braucht mehr (Abschnitt 5 K) | 7i95 geht auch, die Spindel dann über Takt/Richtung | offen |
+| E2 | Wie bekommt der S3a-Umrichter seine Solldrehzahl? | Analog 0 bis 10 V und Freigabeklemme | einfach, mit E1 ohne Zusatzplatine möglich; im Handbuch des S3a prüfen | LP-9 erzeugt stattdessen Takt/Richtung | offen |
+| E3 | Alle Schalter und Störungsmeldungen als Öffner? | ja | nur dann fällt ein abgerissener Draht auf | Not-Aus-Rückmeldung ist nur als Öffner möglich, bei den anderen warnt die Software | offen |
+| E4 | Eigener Referenzschalter je Achse, getrennt vom Endschalter? | ja | der Endschalter bleibt in der Referenzfahrt wirksam | gemeinsamer Schalter nur mit eigener Freigabe im Profil | offen |
+| E5 | Störungsausgang der CL57Y-Antriebe anschließen? | ja, je Achse ein Eingang | eine Achse mit Fehler hält alle an | Schrittverlust bliebe unbemerkt | offen |
+| E6 | Woher kommt „Drehzahl erreicht“? | Klemme am S3a | der Vorschub wartet auf die Spindel | feste Hochlaufzeit im Profil | offen |
+| E7 | Z gegen Absinken sichern, bevor sie zum ersten Mal fährt? | ja, Gewichtsausgleich vor F3 | 20 kg ohne Bremse. Software kann das Absinken nur melden, nicht verhindern | Z vor jedem Ausschalten auf eine Stütze fahren, als Pflichtschritt | offen |
+| E8 | Nach jedem Ausschalten neu referenzieren? | ja | Takt/Richtung hat keine Rückmeldung, stromlose Achsen lassen sich verschieben | nur für Achsen, die nachweislich stehen bleiben | **ja,** 23.12.2026 |
+| E9 | Probelauf mit festgehaltener Z-Achse statt mit Anhebung? | ja | 10 mm Anhebung reichen für ein 20 mm tiefes Programm nicht (Abschnitt 5 J) | Funktion ganz streichen | offen |
+| E10 | Aus dem LAN nur beobachten? | ja | kein Fremder kann fahren | Bedienen nur mit eigenem Geheimnis und Bestätigung am Kiosk | **ja,** 26.12.2026 |
+| E11 | Zielplattform Ubuntu 26.04? | ja | bringt LinuxCNC 2.9.4, einen Echtzeitkernel und einen Wayland-Kiosk aus dem normalen Archiv | LP-15 neu prüfen | offen, bisher so gebaut |
+| E12 | GitHub Pro? | **nicht mehr nötig** | Das Repository ist seit dem 25.12.2026 öffentlich, damit ist der Schutz von `main` kostenlos. Einschalten muss ihn der Betreiber: *Settings → Rules → Rulesets* | Regel von Hand: nie zusammenführen, solange ein Test rot ist | erledigt, nur noch einzuschalten |
+| E13 | Dürfen KI-Agenten vorbereiten, aber nie starten? | ja | nimmt Arbeit ab, ohne dass jemand anders als der Bediener die Maschine bewegt | Programme weiter von Hand hochladen | offen |
 
 E1 bis E6 braucht erst LP-9, E7 vor Etappe 3, E9 vor LP-12, E13 vor LP-16.
 
@@ -292,7 +293,8 @@ Ein Programm endet immer auf genau eine Art: `finished` (regulär), `aborted`
 | Vorschub, Eilgang, Spindel in Prozent | sobald eingeschaltet |
 | Steuerung neu starten | `failed` |
 
-Diese Tabelle ersetzt die Prüftabelle in `docs/service/zustandsmaschine.md`.
+So war es geplant. Was heute gilt, steht in [`zustandsmaschine.md`](../service/zustandsmaschine.md), und ein Test vergleicht
+es mit dem Code. Es weicht in Einzelheiten ab: Ein Programm lässt sich zum Beispiel auch ausgeschaltet laden.
 
 ---
 

@@ -145,8 +145,9 @@ Mehr dazu unter [Bedienung](bedienung.md).
 
 ## Teil 3: Abnahme
 
-Die Freigabestufe F1 heißt: Die Software arbeitet im Simulator so, wie sie soll. Das entscheidet der Betreiber selbst,
-mit einer Liste zum Abhaken: [Abnahme F1](../loesungskonzept/abnahme-f1.md). Sie dauert etwa eine Stunde.
+Die Freigabestufe F1 heißt: Die Software arbeitet im Simulator so, wie sie soll. Das prüft der Betreiber selbst, also wer
+die Maschine später benutzen will. Dafür gibt es eine Liste zum Abhaken: [Abnahme F1](../loesungskonzept/abnahme-f1.md).
+Sie dauert etwa eine Stunde.
 
 ## Der Weg zur echten Maschine
 

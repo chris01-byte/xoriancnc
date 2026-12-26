@@ -5,7 +5,8 @@
 | Esc | **Stopp.** Immer, auch in einem Textfeld. Schließt zugleich eine offene Rückfrage, außer den Werkzeugwechsel |
 | F1 bis F6 | Einrichten, Ausführen, Werkzeuge, Programm, Diagnose, Konfiguration. Hinter einem Dialog wirken sie nicht |
 
-Für Bewegungen und Bestätigungen gibt es bewusst keine Tasten (ADR-0035).
+Bestätigen, Starten und Fortsetzen gehen bewusst nicht mit einer Taste (ADR-0035). Fahren geht nur, wenn man es
+[einschaltet](#fahren-mit-tasten).
 
 Von den Kürzeln des Browsers gehen nur die zum Schreiben, zum Vergrößern und zum Neuladen, dazu F11 für den ganzen
 Bildschirm. SAFETY: Alle anderen sind abgeschaltet, etwa F7, Strg+F und Strg+P. Was der Browser damit über die

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installiert XorianCNC als lokales Kiosk-System auf Ubuntu 24.04.
+# Installiert XorianCNC als lokales Kiosk-System auf Ubuntu.
 set -euo pipefail
 
 script_directory="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"

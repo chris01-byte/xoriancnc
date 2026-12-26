@@ -28,13 +28,14 @@
     },
     "tools": {
       "type": "array",
+      "description": "Werkzeuge der Tabelle.",
       "items": { "$ref": "#/$defs/tool" },
       "maxItems": 200
     },
     "tool_table": {
       "type": "object",
       "properties": {
-        "revision": { "type": "integer", "minimum": 0 },
+        "revision": { "type": "integer", "minimum": 0, "description": "Steigt mit jedem Speichern um 1." },
         "tools": { "$ref": "#/$defs/tools" }
       },
       "required": ["revision", "tools"],

@@ -80,10 +80,10 @@
       "type": "object",
       "description": "Bereich, den eine Achse vom jetzigen Stand an fährt, in Maschinenkoordinaten der Achse. Anders als in der Vorschau ist die Werkzeuglänge eingerechnet.",
       "properties": {
-        "min_mm": { "type": "number" },
-        "max_mm": { "type": "number" },
-        "travel_min_mm": { "type": "number" },
-        "travel_max_mm": { "type": "number" }
+        "min_mm": { "type": "number", "description": "Kleinster Wert, den das Programm anfährt." },
+        "max_mm": { "type": "number", "description": "Größter Wert, den das Programm anfährt." },
+        "travel_min_mm": { "type": "number", "description": "Untere Grenze des Verfahrwegs aus dem Profil." },
+        "travel_max_mm": { "type": "number", "description": "Obere Grenze des Verfahrwegs aus dem Profil." }
       },
       "required": ["min_mm", "max_mm", "travel_min_mm", "travel_max_mm"],
       "additionalProperties": false
@@ -124,7 +124,7 @@
           "items": {
             "type": "object",
             "properties": {
-              "tool": { "type": "integer", "minimum": 0 },
+              "tool": { "type": "integer", "minimum": 0, "description": "Nummer des Werkzeugs, 0 ist die leere Spindel." },
               "length_mm": { "type": ["number", "null"], "description": "Länge aus der Werkzeugtabelle; null, wenn es dort fehlt." }
             },
             "required": ["tool", "length_mm"],
@@ -141,7 +141,7 @@
               "description": "Lage in Maschinenkoordinaten, eine Verschiebung durch G92 eingerechnet."
             },
             "rotation_deg": { "type": "number", "description": "Drehung des Nullpunktsystems um Z." },
-            "g92_active": { "type": "boolean" },
+            "g92_active": { "type": "boolean", "description": "true, wenn eine Verschiebung mit G92 wirkt." },
             "changed_at": {
               "type": ["string", "null"],
               "format": "date-time",

@@ -125,6 +125,32 @@ def test_every_example_command_fits_the_contract() -> None:
         ApiSchemaValidator().validate_command_request(example)
 
 
+def test_every_message_shown_on_the_interface_page_fits_the_contract() -> None:
+    """Der aufgezeichnete Ablauf dient als Vorlage. Eine veraltete Nachricht führt in die Irre."""
+    page = (WIKI / "schnittstelle.md").read_text("utf-8")
+    recorded = [json.loads(line) for line in re.findall(r"^[→←] (\{.*\})$", page, re.MULTILINE)]
+    blocks = [
+        json.loads(block) for block in re.findall(r"```json\n(.*?)\n```", page, flags=re.DOTALL)
+    ]
+    finding = blocks.pop()
+    schemas = ApiSchemaValidator()
+    validate = {
+        "access.required": schemas.validate_access,
+        "access.authenticate": schemas.validate_access,
+        "access.response": schemas.validate_access,
+        "command": schemas.validate_command_request,
+        "command.response": schemas.validate_command_response,
+        "status": schemas.validate_status,
+        "event": schemas.validate_event,
+    }
+    complete = [message for message in recorded if "…" not in message.get("data", {})]
+    assert (len(recorded), len(recorded) - len(complete), len(blocks)) == (22, 1, 2)
+    for message in [*complete, *blocks]:
+        validate[message["type"]](message)
+    (check,) = [m["data"] for m in recorded if "check_id" in m.get("data", {})]
+    schemas.validate_program_check({**check, "findings": [finding]})
+
+
 def test_every_page_can_be_found() -> None:
     """Menschen beginnen auf der Startseite, KI-Agenten bei llms.txt."""
     pages = {_name(page) for page in WIKI.rglob("*.md")}

@@ -104,11 +104,16 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `jog.renew` | Frist verlängern, startet nie eine Bewegung | Der Jog läuft noch |
 | `jog.increment` | Ein Schritt. Ob er ganz gefahren wurde, wird geprüft | Er hat begonnen |
 | `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen, `M99` und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen, lehnt er mit `invalid_params` ab | LinuxCNC hat die Zeile angenommen |
-| `wcs.set_active`, `wcs.zero_axis` | Dasselbe mit einer Zeile, die sich nicht bewegt | Der Nullpunkt gilt |
+| `wcs.set_active` | Koordinatensystem wählen, keine Bewegung | Es gilt |
+| `wcs.zero_axis` | Die jetzige Lage der Achse wird im gewählten Koordinatensystem zu 0, keine Bewegung | Der Nullpunkt gilt |
+| `override.set` | Vorschub, Eilgang oder Spindeldrehzahl in Prozent ändern, auch mitten in der Fahrt | LinuxCNC hat den Wert |
 | `program.load` | Laufkopie anlegen und öffnen, keine Bewegung | LinuxCNC hat die Laufkopie |
 | `program.check` | Laufkopie vom jetzigen Stand aus prüfen, keine Bewegung | Das Ergebnis steht in `data`, auch wenn es den Start sperrt |
 | `program.start` | Grundzustand herstellen, Nullpunkt und Werkzeuglängen mit der Prüfung vergleichen, dann das Programm von vorn, im Einzelsatz zuerst angehalten | Es läuft |
-| `program.pause`, `program.resume` | Anhalten und Weiter, im Einzelsatz ein Satz | LinuxCNC hat das Kommando |
+| `program.pause` | Das Programm hält an, die Spindel dreht weiter | LinuxCNC hat das Kommando |
+| `program.resume` | Das Programm fährt weiter, im Einzelsatz nur einen Satz | LinuxCNC hat das Kommando |
+| `program.set_single_block` | Einzelsatz ein- oder ausschalten, keine Bewegung | Er gilt ab dem nächsten Start oder Fortsetzen |
+| `tool.table.get` | Werkzeugtabelle lesen | Sie steht in `data` |
 | `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat | LinuxCNC rechnet mit ihr |
 | `tool_change.confirm` | Werkzeugwechsel bestätigen, nur mit der Kennung der offenen Anforderung und der verlangten Nummer (ADR-0027) | LinuxCNC setzt fort |
 | `control.restart` | Steuerung mit demselben Profil neu starten | Sie startet. Danach gilt Not-Aus, nichts ist referenziert, kein Programm geladen |

@@ -53,8 +53,8 @@ Maschine“** alles zu.
 
 ## Anhalten
 
-**„Stopp“** steht immer oben rechts. Es hält jede Bewegung an: Programm, einzelne Zeile, Joggen, Referenzfahrt. Es
-wirkt beim Drücken, nicht erst beim Loslassen. Die Taste Esc tut dasselbe.
+**„Stopp“** steht immer oben rechts. Es hält jede Bewegung an: Programm, einzelne Zeile, Joggen, Referenzfahrt. Auch die
+Spindel schaltet es aus, sie läuft dann aus. Es wirkt beim Drücken, nicht erst beim Loslassen. Die Taste Esc tut dasselbe.
 
 > [!CAUTION]
 > **„Stopp“ ist kein Not-Aus.** Es braucht Software, Rechner und LinuxCNC. Ist jemand in Gefahr, immer den roten
@@ -112,7 +112,8 @@ Weiterfahren neu drücken.
 **Mit der Tastatur** geht es auch: **„Mit Tasten fahren“** einschalten, dann fahren die Pfeiltasten X und Y, Bild auf und
 Bild ab fahren Z. Sobald man etwas anderes berührt, schaltet es sich wieder aus.
 
-**Einzelne Zeile:** In der Ansicht **„Programm“** führt das Feld **„MDI-Zeile“** eine Zeile G-Code aus, etwa `G0 X10`.
+**Einzelne Zeile (MDI):** In der Ansicht **„Programm“** führt das Feld **„MDI-Zeile“** eine Zeile G-Code aus, etwa `G0 X10`.
+Steht in diesem Wiki „in MDI“, ist dieses Feld gemeint.
 
 ## Ein Programm fahren
 

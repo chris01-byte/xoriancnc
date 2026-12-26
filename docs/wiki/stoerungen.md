@@ -7,6 +7,7 @@
 
 - [Zuerst: die Ursache finden](#zuerst-die-ursache-finden)
 - [Was ich sehe](#was-ich-sehe)
+- [Das Fenster ist zu](#das-fenster-ist-zu)
 - [Die Steuerung startet nicht](#die-steuerung-startet-nicht)
 - [Ein Programm startet nicht](#ein-programm-startet-nicht)
 - [Meldungen, die nie vorkommen dürfen](#meldungen-die-nie-vorkommen-dürfen)
@@ -29,14 +30,28 @@ XorianCNC nennt fast immer den Grund. Er steht an drei Stellen:
 | **„Steuerung ausgefallen“** | LinuxCNC läuft nicht mehr, die Ursache steht dabei | Steht die Maschine nicht: Not-Aus. Sonst Ursache beheben, **„Steuerung neu starten“**, einschalten, referenzieren, **Nullpunkte prüfen** |
 | Werte sind blass | Sie sind älter als eine halbe Sekunde | Warten, meist ist es gleich vorbei |
 | **„Keine Verbindung zur Maschine“** | Seit zwei Sekunden kommt nichts Neues. Ein Programm kann weiterlaufen | Soll die Maschine stehen: Not-Aus. Sonst warten, die Seite versucht es von allein |
-| **„Stopp nicht zugestellt“** | Der Stopp kam nicht an | Not-Aus |
-| **„Kein Zugang“** | Diese Seite hat den Zugangsschlüssel nicht | Seite über die [richtige Adresse](inbetriebnahme.md#teil-1-im-simulator) öffnen |
-| Nicht lesbar: … | Einzelne Angaben fehlen, die übrigen stimmen | Der Grund steht im Protokoll. Stopp und Ausschalten gehen immer |
+| **„Stopp nicht zugestellt“**, **„Stopp nicht bestätigt“**, **„Stopp nicht ausgeführt“** | Der Stopp kam nicht an, oder niemand meldet, dass die Maschine steht | Not-Aus |
+| **„Kein Zugang“** | Diese Seite hat den Zugangsschlüssel nicht | Seite über die [richtige Adresse](#das-fenster-ist-zu) öffnen |
+| Nicht lesbar: … | Einzelne Angaben fehlen, die übrigen stimmen | Der Grund steht im Protokoll. „Stopp“ und Ausschalten gehen trotzdem |
 | **„vielleicht T…“** | Nach einem abgebrochenen Wechsel ist unklar, was steckt | Nachsehen und in MDI mit `M61 Q…` nennen |
 | Eine Taste ist grau | Es geht gerade nicht | Das Zustandsfeld sagt, was vorher nötig ist |
 | **„gesperrt“** auf einer Taste | Die Funktion ist noch nicht sicher und deshalb abgeschaltet | Ein Druck darauf nennt den Grund |
 
 Alle Anzeigen mit Einzelheiten stehen unter [Steuerung und Meldungen](../service/steuerung.md).
+
+## Das Fenster ist zu
+
+Ein laufendes Programm fährt weiter, auch ohne Fenster. Soll die Maschine stehen: Not-Aus.
+
+- **Am Kiosk** öffnet sich das Fenster nach wenigen Sekunden von allein wieder.
+- **Sonst** braucht ein neues Fenster die Adresse mit dem Zugangsschlüssel. Im Ordner `xoriancnc` ein Terminal öffnen und eingeben:
+
+```bash
+.venv/bin/python -m xoriand --show-link
+```
+
+Die Seite zeigt dann sofort, was die Maschine gerade tut. Wie man am installierten Rechner ein zweites Fenster öffnet, steht unter
+[Kiosk-Betrieb](../service/kiosk-betrieb.md#wer-bedienen-darf).
 
 ## Die Steuerung startet nicht
 

@@ -176,7 +176,7 @@
       "type": "object",
       "description": "Antrieb mit Schritt- und Richtungssignal, etwa ein Schrittmotor.",
       "properties": {
-        "type": { "const": "step_dir" }, "channel": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des Schrittgenerators auf der Karte, ab 0." }, "position_scale": { "type": "number", "exclusiveMinimum": 0, "description": "Schritte je mm." },
+        "type": { "const": "step_dir", "description": "Antrieb mit Takt und Richtung, etwa ein Schrittmotor." }, "channel": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des Schrittgenerators auf der Karte, ab 0." }, "position_scale": { "type": "number", "exclusiveMinimum": 0, "description": "Schritte je mm." },
         "step_gpio": { "type": "integer", "minimum": 0, "maximum": 255, "description": "GPIO-Nummer des Schrittsignals." }, "dir_gpio": { "type": "integer", "minimum": 0, "maximum": 255, "description": "GPIO-Nummer des Richtungssignals." }, "invert_step": { "type": "boolean", "description": "true kehrt den Pegel des Schrittsignals um." }, "invert_dir": { "type": "boolean", "description": "true kehrt die Fahrtrichtung um." }
       },
       "required": ["type", "channel", "position_scale", "step_gpio", "dir_gpio", "invert_step", "invert_dir"],
@@ -186,7 +186,7 @@
       "type": "object",
       "description": "Servoantrieb mit Drehgeber. LinuxCNC regelt die Lage und gibt den Sollwert als PWM aus.",
       "properties": {
-        "type": { "const": "servo" }, "encoder_channel": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des Drehgebereingangs, ab 0." }, "pwm_channel": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des PWM-Ausgangs für den Sollwert, ab 0." }, "position_scale": { "type": "number", "exclusiveMinimum": 0, "description": "Zählschritte des Drehgebers je mm." }, "enable_gpio": { "type": "integer", "minimum": 0, "maximum": 255, "description": "GPIO-Nummer der Reglerfreigabe." }, "invert_enable": { "type": "boolean", "description": "true kehrt den Pegel der Freigabe um." },
+        "type": { "const": "servo", "description": "Servo mit Drehgeber, die Lage regelt LinuxCNC." }, "encoder_channel": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des Drehgebereingangs, ab 0." }, "pwm_channel": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des PWM-Ausgangs für den Sollwert, ab 0." }, "position_scale": { "type": "number", "exclusiveMinimum": 0, "description": "Zählschritte des Drehgebers je mm." }, "enable_gpio": { "type": "integer", "minimum": 0, "maximum": 255, "description": "GPIO-Nummer der Reglerfreigabe." }, "invert_enable": { "type": "boolean", "description": "true kehrt den Pegel der Freigabe um." },
         "pid": {
           "type": "object",
           "description": "Werte des Lagereglers in LinuxCNC (Baustein pid).",

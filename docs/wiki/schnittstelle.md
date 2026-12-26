@@ -12,6 +12,7 @@ Kommandos, HTTP für Dateien.
 - [Den Status lesen](#den-status-lesen)
 - [Kommandos schicken](#kommandos-schicken)
 - [Ein Programm hochladen, prüfen und starten](#ein-programm-hochladen-prüfen-und-starten)
+- [Ein ganzer Ablauf](#ein-ganzer-ablauf)
 - [HTTP](#http)
 - [Regeln, die man kennen muss](#regeln-die-man-kennen-muss)
 
@@ -23,7 +24,7 @@ Verbindlich ist der [Vertrag](../api/README.md) mit seinen JSON-Schemata. Zum Na
 Adresse: `ws://127.0.0.1:8400/ws`, nur vom selben Rechner aus. Der Zugangsschlüssel steht in `~/.xoriancnc/access/key.json` und ist nur für das Konto lesbar, unter dem
 der Service läuft. Er wechselt mit jedem Neustart des Rechners.
 
-Die erste Nachricht muss die Anmeldung sein. Alles andere beendet die Verbindung.
+Der Service begrüßt jede Verbindung mit `access.required`. Die erste eigene Nachricht muss die Anmeldung sein. Alles andere beendet die Verbindung.
 
 ## Den Status lesen
 
@@ -69,20 +70,23 @@ Vier Regeln stecken darin:
 ## Kommandos schicken
 
 ```json
-{"v": 1, "type": "command", "id": "7f3c…", "action": "jog.increment",
+{"v": 1, "type": "command", "id": "7f3c", "action": "jog.increment", "seen_at": 7340168,
  "params": {"axis": "x", "direction": "plus", "distance_mm": 1, "velocity_mm_min": 300}}
 ```
 
 Die Antwort trägt dieselbe `id`:
 
 ```json
-{"v": 1, "type": "command.response", "id": "7f3c…", "status": "rejected",
+{"v": 1, "type": "command.response", "id": "7f3c", "status": "rejected",
  "reason": "not_homed", "message": "Nicht alle Achsen sind referenziert."}
 ```
 
 - **Die `id` muss zufällig sein,** nicht gezählt. Sonst hält der Service den Stopp eines Geräts für den eines anderen.
+- **`seen_at` ist das letzte `sent_at` aus dem Status.** Damit lehnt der Service ab, was jemand vor einer veralteten Anzeige entschieden hat: Kommandos
+  ab 2 s, einen gehaltenen Jog und das Fortsetzen ab 0,5 s. Ohne `seen_at` fehlt dieser Schutz.
 - **`accepted` heißt:** Es ist geschehen, oder die Bewegung hat begonnen. Ob sie gelingt, sagt der Status.
-- **Kommandos, die anhalten,** bestätigt der Service zweimal: `command.received` sofort und `command.response`, wenn alles steht.
+- **Kommandos, die anhalten,** bestätigt der Service zweimal: `command.received` sofort und `command.response`, wenn alles steht. Nur bei `jog.stop`
+  heißt die zweite Antwort: Die Achse bremst.
 - **Antworten kommen nicht immer in der Reihenfolge der Kommandos.** Wer auf ein Ergebnis aufbaut, wartet es ab.
 
 Für einzelne Kommandos von der Kommandozeile gibt es ein fertiges Werkzeug:
@@ -100,6 +104,54 @@ Für einzelne Kommandos von der Kommandozeile gibt es ein fertiges Werkzeug:
 5. `program.start` mit `check_id`, `mode: "normal"` und den bestätigten Befunden in `confirmed`.
 
 Ob ein Entwurf überhaupt lesbar ist, sagt vorher `POST /api/v1/programs/teil.ngc/preview`, ohne etwas zu speichern.
+
+## Ein ganzer Ablauf
+
+So lief es am Simulator mit dem Beispiel `nut.ngc`. Ein Pfeil nach rechts geht an den Service, einer nach links kommt zurück. Der Status ist
+gekürzt.
+
+**Anmelden, einschalten, referenzieren:**
+
+```text
+← {"v": 1, "type": "access.required", "method": "access_key"}
+→ {"v": 1, "type": "access.authenticate", "id": "c81e", "secret": "…"}
+← {"v": 1, "type": "access.response", "id": "c81e", "status": "accepted", "role": "operator", "access_token": "GddqAFMo3hTkKZBUYYnnmMPAo1kTlJw3OmpmTP_To1o"}
+← {"v": 1, "type": "status", "seq": 0, "full": true, "sent_at": 7339916, "data": {"activity": "estop", "…": "alle Felder"}}
+→ {"v": 1, "type": "command", "id": "4f0a", "action": "machine.enable", "params": {}, "seen_at": 7339916}
+← {"v": 1, "type": "command.response", "id": "4f0a", "status": "accepted"}
+← {"v": 1, "type": "status", "seq": 3, "full": false, "sent_at": 7340168, "data": {"activity": "idle"}}
+→ {"v": 1, "type": "command", "id": "b2d7", "action": "axis.home", "params": {"axis": "all"}, "seen_at": 7340168}
+← {"v": 1, "type": "command.response", "id": "b2d7", "status": "accepted"}
+← {"v": 1, "type": "status", "seq": 4, "full": false, "sent_at": 7340253, "data": {"activity": "homing"}}
+← {"v": 1, "type": "status", "seq": 25, "full": false, "sent_at": 7342373, "data": {"activity": "idle", "homed": {"x": true, "y": true, "z": true}}}
+```
+
+**Hochladen, laden, prüfen, starten.** Das Hochladen ist eine HTTP-Anfrage, `PUT /api/v1/programs/nut.ngc`, und antwortet mit 201.
+
+```text
+→ {"v": 1, "type": "command", "id": "e613", "action": "program.load", "params": {"name": "nut.ngc"}, "seen_at": 7345945}
+← {"v": 1, "type": "command.response", "id": "e613", "status": "accepted"}
+→ {"v": 1, "type": "command", "id": "91c4", "action": "program.check", "params": {}, "seen_at": 7346058}
+← {"v": 1, "type": "command.response", "id": "91c4", "status": "accepted", "data": {"check_id": "2c682e0216664b29bdb82dc3f272f651", "program": "nut.ngc", "findings": [], "axes": {"x": {"min_mm": 10.0, "max_mm": 120.0, "travel_min_mm": 0.0, "travel_max_mm": 400.0}, "y": {"min_mm": 20.0, "max_mm": 90.0, "travel_min_mm": 0.0, "travel_max_mm": 300.0}, "z": {"min_mm": -12.0, "max_mm": 0.0, "travel_min_mm": -120.0, "travel_max_mm": 0.0}}, "tools": [], "origin": {"wcs": "g54", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "rotation_deg": 0.0, "g92_active": false, "changed_at": null}, "tool_changes": 0, "estimated_seconds": 39.2}}
+→ {"v": 1, "type": "command", "id": "05ba", "action": "program.start", "params": {"check_id": "2c682e0216664b29bdb82dc3f272f651", "mode": "normal", "confirmed": []}, "seen_at": 7346138}
+← {"v": 1, "type": "command.response", "id": "05ba", "status": "accepted"}
+← {"v": 1, "type": "status", "seq": 63, "full": false, "sent_at": 7346224, "data": {"activity": "program"}}
+← {"v": 1, "type": "status", "seq": 459, "full": false, "sent_at": 7386675, "data": {"activity": "idle"}}
+← {"v": 1, "type": "event", "event_id": "1f75e34d1c614566b0a4be597aeae50c", "name": "program_ended", "severity": "info", "sender": "service", "message": "Programm „nut.ngc“ ist fertig.", "timestamp": "2026-12-26T11:17:26.843702Z", "data": {"program": "nut.ngc", "outcome": "finished", "line": 14, "total_lines": 15}, "number": 1}
+```
+
+**Wenn etwas nicht geht,** sieht es so aus. Zuerst ein Start mit einer alten Prüfung, dann ein Kommando während einer Fahrt:
+
+```text
+← {"v": 1, "type": "command.response", "id": "7d20", "status": "rejected", "reason": "check_outdated", "message": "Seit der Startprüfung hat sich etwas geändert. Bitte neu prüfen."}
+← {"v": 1, "type": "command.response", "id": "a9f5", "status": "rejected", "reason": "busy", "message": "Die Maschine ist beschäftigt."}
+```
+
+Und so ein Befund, den ein Mensch beurteilen muss, bevor er in `confirmed` stehen darf:
+
+```json
+{"code": "tool_length_zero", "severity": "confirm", "message": "Werkzeug T1 hat in der Werkzeugtabelle die Länge 0.", "line": 3}
+```
 
 ## HTTP
 
@@ -119,6 +171,8 @@ Alle Wege mit Antworten und Fehlern: [Vertrag, HTTP-Schnittstelle](../api/README
 
 ## Regeln, die man kennen muss
 
+- **Nach `accepted` erst einen neueren Status abwarten.** Die Antwort kommt oft vor dem Status, der die Bewegung zeigt. Wer gleich auf `idle` prüft, hält
+  den alten Status für das Ende. Schickt er dann das nächste Kommando, lehnt der Service es mit `busy` ab.
 - **Ein gehaltener Jog** (`jog.start`) muss alle 0,15 s mit `jog.renew` erneuert werden. Nach 0,5 s ohne Erneuerung hält die Achse an.
 - **Aus dem Netz** darf niemand Kommandos schicken, auch nicht mit dem Schlüssel.
 - **Ein eigener Webbrowser-Client** auf einer anderen Adresse wird abgewiesen: Der Service prüft die Herkunft jeder Anfrage.
