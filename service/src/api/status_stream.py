@@ -485,8 +485,10 @@ class StatusWebSocketServer:
         if objection is None:
             return await handler(request)
         self._faults.note("access", f"Fremde Anfrage abgewiesen: {objection}")
-        if request.headers.get("Sec-Fetch-Dest") == "document":
+        if "text/html" in request.headers.get("Accept", ""):
             # Hier steht ein Mensch vor dem Browser, vielleicht nur mit dem falschen Namen.
+            # `Sec-Fetch-Dest` verrät es nicht. Zu einer Adresse, der er nicht traut, schickt der
+            # Browser es gar nicht erst mit.
             response = web.Response(text=_WRONG_ADDRESS, status=403)
         else:
             response = self._http_error(

@@ -118,11 +118,10 @@ def test_no_route_answers_a_stranger(tmp_path: Path) -> None:
 
 def test_who_only_mistyped_the_name_gets_a_sentence_to_read(tmp_path: Path) -> None:
     """Im Browser stand JSON mit ``\\u00e4``. Den fremden Namen wiederholt die Antwort nicht."""
+    # So fragt ein Browser nach einer Seite. `Sec-Fetch-Dest` fehlt dabei ohne Verschlüsselung.
     headers = {
         "Host": "fraese.fritz.box:8443",
-        "Sec-Fetch-Site": "none",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Dest": "document",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     }
 
     async def scenario() -> None:

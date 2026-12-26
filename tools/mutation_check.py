@@ -134,7 +134,7 @@ FIRST_TESTS = {
     PROGRAM_TEXT: ("test_preview.py",),
     WORKER: ("test_preview.py", "test_preview_service.py"),
     PREVIEWS: ("test_preview_service.py",),
-    PROFILE_MANAGER: ("test_profile_management.py",),
+    PROFILE_MANAGER: ("test_profile_management.py", "test_app.py"),
 }
 
 
@@ -263,8 +263,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer sich im Namen vertut, liest JSON",
         STATUS_STREAM,
-        'if request.headers.get("Sec-Fetch-Dest") == "document":',
+        'if "text/html" in request.headers.get("Accept", ""):',
         "if False:",
+    ),
+    Mutation(
+        "Wer sich ohne Verschlüsselung im Namen vertut, liest JSON",
+        STATUS_STREAM,
+        'if "text/html" in request.headers.get("Accept", ""):',
+        'if request.headers.get("Sec-Fetch-Dest") == "document":',
     ),
     Mutation(
         "Großbuchstaben im Namen der Freigabe sperren alle Beobachter aus",
