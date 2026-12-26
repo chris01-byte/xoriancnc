@@ -43,15 +43,24 @@ sudo deploy/install.sh
 
 Der Installer legt den nicht privilegierten Benutzer `xorian` an (falls
 nötig), gibt das Programm root, baut Python-Umgebung und UI, installiert die beiden
-systemd-Units, die Regeln für Chromium und die Journald-Grenzen, richtet
-GDM-Autologin ein und startet Dienst und Kiosk. Welche Fassung der Python-Bausteine er
+systemd-Units, die Regeln für Chromium, die Journald-Grenzen und eine Regel für
+Anmeldungen, richtet GDM-Autologin ein und startet Dienst und Kiosk. Welche Fassung der Python-Bausteine er
 nimmt, steht in `service/constraints.txt`.
 
 Profile, Nullpunkte, Werkzeuge, Programme und Protokoll liegen unter
 `/var/lib/xoriancnc/.xoriancnc`. Aus einer Installation von vor LP-8
 (`/home/xorian/.xoriancnc`) übernimmt der Installer sie, erst nachdem der alte
-Dienst steht. Reicht der Platz nicht, bricht er ab, und die alte Fassung läuft weiter.
-Das Original bleibt liegen, gilt danach aber nicht mehr.
+Dienst steht. Das Original bleibt liegen, gilt danach aber nicht mehr.
+
+Zum Bauen müssen 500 MB frei sein, für die Übernahme so viel, wie die Daten belegen, und
+100 MB dazu. Reicht der Platz nicht, bricht der Installer ab, bevor irgendetwas steht, und
+die alte Fassung läuft weiter.
+
+Die Regel für Anmeldungen (`RemoveIPC=no` unter `/etc/systemd/logind.conf.d/`) braucht es,
+weil Dienst und Kiosk unter demselben Konto laufen. Endet dessen letzte Anmeldung, zum
+Beispiel weil die grafische Sitzung abstürzt, löscht das System sonst nach 10 s den
+gemeinsamen Speicher des Kontos. LinuxCNC braucht ihn, und die Maschine bliebe mitten im
+Programm stehen.
 
 Alles, was scheitern kann, kommt vor dem Tausch. Kommt trotzdem etwas dazwischen, auch
 `Strg+C` oder ein Stromausfall, läuft danach entweder ganz die alte oder ganz die neue
@@ -85,9 +94,11 @@ noch startet oder ausgefallen ist, die Ursache steht in `cause`. Der Kiosk start
 auch dann, denn die Oberfläche zeigt, was fehlt. `activity` und `spindle_turns` stehen
 nur für die Update-Sperre darin und sind keine Steuerfreigabe.
 
-An `operators` sieht der Kiosk, ob sein Fenster verbunden ist. Stürzt es ab oder bleibt es
-auf einer Fehlerseite des Browsers stehen, fehlt „Stopp". Dann öffnet er es nach 20 bis 30 s
-neu. Bis dahin hilft nur der Not-Aus.
+An `operators` sieht der Kiosk, ob sein Fenster verbunden ist und sich noch meldet. Stürzt es
+ab, bleibt es auf einer Fehlerseite des Browsers stehen oder friert es ein, fehlt „Stopp".
+Dann öffnet er es nach 20 bis 30 s neu, ein eingefrorenes nach bis zu 40 s. Bis dahin hilft
+nur der Not-Aus. Ein zweites Fenster am selben Rechner, zum Beispiel über `show-link`
+geöffnet, zählt mit: Solange es offen ist, bemerkt der Kiosk einen Absturz des ersten nicht.
 
 Start, Ausfall, Neustart und das Protokoll des Service beschreibt
 [`steuerung.md`](steuerung.md).
@@ -110,9 +121,9 @@ So läuft es ab:
 
 1. Ruht die Maschine nicht (bereit, ausgeschaltet oder im Not-Aus) oder dreht sich die
    Spindel, endet `update.sh` hier.
-2. Es zieht mit `git pull --ff-only` den Stand, baut die neue Fassung neben der alten und
-   probiert, ob sie mit dem gespeicherten Profil starten kann. Das dauert Minuten. So lange
-   laufen Dienst und Bildschirm der alten Fassung weiter, mit „Stopp".
+2. Es holt den neuen Stand, so wie `git pull --ff-only`, baut die neue Fassung neben der
+   alten und probiert, ob sie mit dem gespeicherten Profil starten kann. Das dauert Minuten.
+   So lange laufen Dienst und Bildschirm der alten Fassung weiter, mit „Stopp".
 3. Es fragt noch einmal, ob die Maschine ruht. Fährt sie inzwischen, endet es hier.
 4. Es hält Dienst und Kiosk an, tauscht die Fassungen, startet beide und wartet, bis die
    Steuerung bereit ist. Das dauert wenige Sekunden.
@@ -122,6 +133,30 @@ läuft ganz die alte oder ganz die neue. In jedem Fall startet `update.sh` beide
 auch wenn sie vorher jemand angehalten hat. Fällt der Strom aus, holt der Dienst beim nächsten
 Start nach, was vom Tausch noch fehlt. Nur wer das Skript selbst mit `kill -9` beendet, muss
 danach den Rechner neu starten.
+
+Kam der neue Stand nur halb an, etwa weil die Platte voll war oder der Strom ausfiel, nimmt
+`update.sh` ihn zurück, spätestens beim nächsten Mal. Was jemand selbst im Ordner des Programms
+geändert oder angelegt hat, verwirft es nie. Steht es dem neuen Stand im Weg, scheitert das
+Update und nennt die Datei.
+
+Fällt der Strom in dem Bruchteil einer Sekunde aus, in dem git die Dateien schreibt, sind
+vielleicht auch die Skripte leer: Nach dem Einschalten öffnet sich kein Fenster, und `update.sh`
+tut nichts. Dann mit `Strg+Alt+F3` zu einem Textbildschirm wechseln, mit dem eigenen Konto
+anmelden und eingeben:
+
+```bash
+sudo find /opt/xoriancnc/.git -name '*.lock' -delete
+```
+
+```bash
+sudo git -C /opt/xoriancnc reset --hard
+```
+
+```bash
+sudo systemctl restart xorian-kiosk.service
+```
+
+Danach das Update wiederholen. Der zweite Befehl verwirft eigene Änderungen am Programm.
 
 Ist die Steuerung ausgefallen, antwortet der Dienst nicht oder ist er noch von vor LP-8, weiß
 `update.sh` nicht, ob die Maschine steht. Dann nennt es den Ausweg: selbst nachsehen, auch nach

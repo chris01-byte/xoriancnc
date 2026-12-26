@@ -82,6 +82,8 @@ _LISTENS_EVERY_SECONDS = 0.5
 _MAXIMUM_OPEN_COMMANDS = 32
 # So oft fragt der Service, ob ein Gerät noch da ist. Es hat halb so lange Zeit für die Antwort.
 _PING_SECONDS = 5.0
+_SILENT_AFTER_SECONDS = 10.0
+"""Kam so lange nichts von einem Fenster, kann dort auch niemand mehr anhalten."""
 # Unter diesen Namen erreicht ein Browser den Zugang am Rechner. Von außen kommt niemand herein.
 _LOCAL_ADDRESS = "127.0.0.1"
 _LOCAL_PORT = 8400
@@ -223,6 +225,8 @@ class _ClientSession:
     access_token: str | None = None
     peer: str | None = None
     commands: set[asyncio.Task[None]] = field(default_factory=set)
+    heard_at: float = field(default_factory=time.monotonic)
+    """Wann zuletzt etwas von ihr kam. Eine Oberfläche fragt jede Sekunde nach der Uhrzeit."""
     log: CommandLog = field(init=False)
 
     def __post_init__(self) -> None:
@@ -609,6 +613,7 @@ class StatusWebSocketServer:
 
     async def _receive_commands(self, session: _ClientSession) -> None:
         async for inbound in session.websocket:
+            session.heard_at = time.monotonic()
             if inbound.type is WSMsgType.TEXT:
                 # SAFETY: Whatever a stranger sends takes time from everybody's stop. Before the
                 # login only the login counts, and who sends anything else is gone.
@@ -1070,7 +1075,11 @@ class StatusWebSocketServer:
         except Exception as error:
             self._faults.report("Der Status ließ sich nicht lesen", error)
             snapshot = {}
-        operators = sum(session.role == "operator" for session in self._sessions)
+        # SAFETY: A page that hangs keeps its connection for minutes, but nobody can stop there.
+        silent = time.monotonic() - _SILENT_AFTER_SECONDS
+        operators = sum(
+            session.role == "operator" and session.heard_at > silent for session in self._sessions
+        )
         if "activity" not in snapshot:
             return {**_degraded_health_document(), "operators": operators}
         raw_link = snapshot.get("link")

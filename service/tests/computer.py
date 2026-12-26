@@ -1,8 +1,9 @@
 """Ein Rechner aus Attrappen, auf dem install.sh, update.sh und build.sh wirklich laufen.
 
-Echt sind die Skripte, die Units und alles, was umbenannt und kopiert wird. Attrappen sind systemd
-und alles, was root oder ein Netz bräuchte. Jeder Schritt steht danach in :attr:`Computer.steps`.
-An jedem kann der Strom ausfallen, jemand ``Strg+C`` drücken oder ein Befehl scheitern.
+Echt sind die Skripte, die Units, git und alles, was umbenannt und kopiert wird. Attrappen sind
+systemd und alles, was root oder ein Netz bräuchte. Jeder Schritt steht danach in
+:attr:`Computer.steps`. An jedem kann der Strom ausfallen, jemand ``Strg+C`` drücken oder ein Befehl
+scheitern.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 Disturbance = Literal["power failure", "Ctrl+C", "failure"]
+"""Wer ``Strg+C`` drückt, drückt es oft mehrmals. Es trifft deshalb auch jeden weiteren Schritt."""
 
 _MOVED: Final = ("/etc/", "/var/lib/xoriancnc", "/home/", "/run/xoriancnc")
 """Diese Ordner liegen hier im Ordner des Tests."""
@@ -23,23 +25,50 @@ _MOVED: Final = ("/etc/", "/var/lib/xoriancnc", "/home/", "/run/xoriancnc")
 _REAL: Final = ("cp", "mv", "rm", "touch", "install")
 _PRETENDED: Final = (
     *("id", "chown", "useradd", "usermod", "runuser", "systemctl", "sync"),
-    *("git", "npm", "node", "python3", "curl"),
+    *("git", "npm", "node", "python3", "curl", "df", "pgrep"),
     *("linuxcnc", "openssl", "xset", "unclutter", "chromium"),
 )
+
+_WRITTEN_BY: Final = {
+    **{f"GIT_{role}_NAME": "Test" for role in ("AUTHOR", "COMMITTER")},
+    **{f"GIT_{role}_EMAIL": "test@example.invalid" for role in ("AUTHOR", "COMMITTER")},
+}
 
 _COMMAND: Final = r"""#!/usr/bin/env bash
 computer=@COMPUTER@
 program="$computer/opt/xoriancnc"
 name="${0##*/}"
+PATH="${PATH#*:}"  # Ab hier die echten Befehle.
+
+# Was ein Befehl hinterlässt, der mittendrin aufhört.
+stop_halfway() {
+  case "$step" in
+    "cp -a "*) mkdir -p "${!#}" ;;
+    *" merge "*)
+      # Ist ihm etwas im Weg, fängt git gar nicht erst an.
+      git -C "$program" read-tree --dry-run -m -u HEAD '@{upstream}' 2>/dev/null || return 0
+      git -C "$program" diff --name-only HEAD '@{upstream}' | while read -r file; do
+        mkdir -p "$(dirname "$program/$file")"
+        : > "$program/$file"
+      done
+      ;;
+  esac
+}
+
 step="$name $*"
 printf '%s\n' "${step//$'\n'/ }" >> "$computer/steps"
 mapfile -t steps < "$computer/steps"
 if [[ -e "$computer/disturbance" ]]; then
   read -r number kind < "$computer/disturbance"
-  if ((${#steps[@]} == number)); then
+  ((${#steps[@]} != number)) || stop_halfway "$@"
+  if [[ "$kind" == Ctrl+C ]] && ((${#steps[@]} >= number)); then
+    kill -INT 0
+  elif ((${#steps[@]} == number)); then
     case "$kind" in
-      "power failure") kill -KILL 0 ;;
-      Ctrl+C) kill -INT 0; sleep 1 ;;
+      "power failure")
+        [[ "$step" != *" merge "* ]] || touch "$program/.git/index.lock"
+        kill -KILL 0
+        ;;
       failure) exit 1 ;;
       *) echo "Unbekannte Störung: $kind" >&2; kill -KILL 0 ;;
     esac
@@ -47,7 +76,10 @@ if [[ -e "$computer/disturbance" ]]; then
 fi
 if [[ -e "$computer/failing" ]]; then
   read -r pattern < "$computer/failing"
-  [[ "$step" != $pattern ]] || exit 1
+  if [[ "$step" == $pattern ]]; then
+    stop_halfway "$@"
+    exit 1
+  fi
 fi
 
 value() { sed -n "s/^$1=//p" "$computer/loaded/$2" 2>/dev/null | head -n 1; }
@@ -101,7 +133,6 @@ control() {
   esac
 }
 
-PATH="${PATH#*:}"  # Ab hier die echten Befehle.
 case "$name" in
   id) if [[ "$*" == -u ]]; then echo 0; else echo 1000; fi ;;
   systemctl) control "$@" ;;
@@ -119,13 +150,6 @@ case "$name" in
       esac
     done
     install "${arguments[@]}"
-    ;;
-  git)
-    case "$*" in
-      *pull*) cp "$computer/published" "$program/version" ;;
-      *archive*) tar -c -C "$program" version ;;
-      *rev-parse*) cat "$program/version" ;;
-    esac
     ;;
   npm)
     if [[ "$*" == *"run build" ]]; then
@@ -147,7 +171,13 @@ case "$name" in
       exec python3 "$@"
     fi
     ;;
-  cp|mv|rm|touch) exec "$name" "$@" ;;
+  df)
+    place=program
+    [[ "${!#}" == "$program"* ]] || place=data
+    printf 'Avail\n%8s\n' "$(cat "$computer/free-for-$place" 2>/dev/null || echo 9999)"
+    ;;
+  pgrep) [[ -e "$computer/git-runs" ]] ;;
+  cp|mv|rm|touch|git) exec "$name" "$@" ;;
 esac
 """
 
@@ -212,9 +242,10 @@ class Computer:
             if path.suffix in {".sh", ".service"}:
                 for place in _MOVED:
                     _replace(path, place, f"{folder}{place}")
-        (computer.program / ".git").mkdir()
         cls._write(computer.program / "profiles/sim.toml", "")
         cls._write(computer.program / "version", "new")
+        shutil.copy(repository_root / ".gitignore", computer.program)
+        computer._begin_repository()
         (computer.program / "ui").mkdir()
         for name, text in {"command": _COMMAND, "python": _PYTHON}.items():
             cls._write(folder / name, text.replace("@COMPUTER@", str(folder)))
@@ -228,14 +259,39 @@ class Computer:
         """Baue noch einen in genau demselben Zustand."""
         shutil.copytree(self.folder, folder, symlinks=True)
         for path in folder.rglob("*"):
-            if path.is_file() and not path.is_symlink():
+            in_git = {".git", "origin.git"} & set(path.relative_to(folder).parts)
+            if path.is_file() and not path.is_symlink() and not in_git:
                 _replace(path, str(self.folder), str(folder))
-        return Computer(folder)
+        copied = Computer(folder)
+        # In den Skripten steht der Ordner, und für git wären sie deshalb geändert.
+        scripts = copied.git("ls-files", "deploy").split()
+        copied.git("update-index", "--assume-unchanged", *scripts)
+        return copied
 
     @staticmethod
     def _write(path: Path, text: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{text}\n", encoding="utf-8")
+
+    def git(self, *arguments: str, place: str = "opt/xoriancnc") -> str:
+        """Rufe git auf, ohne dass es unter den Schritten steht."""
+        return subprocess.run(
+            ["git", "-C", str(self.folder / place), *arguments],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={"PATH": os.environ["PATH"], "HOME": str(self.folder), **_WRITTEN_BY},
+        ).stdout
+
+    def _begin_repository(self) -> None:
+        self.git("init", "--quiet", "--initial-branch=main")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "--message=new")
+        self.git("clone", "--quiet", "--bare", "opt/xoriancnc", "origin.git", place=".")
+        # Mit einem Weg von hier aus gilt das auch in jeder Kopie.
+        self.git("remote", "add", "origin", "../../origin.git")
+        self.git("fetch", "--quiet", "origin")
+        self.git("branch", "--quiet", "--set-upstream-to=origin/main")
 
     # ---- Vorgeschichte -----------------------------------------------------------------------
 
@@ -259,9 +315,17 @@ class Computer:
             (self.folder / f"enabled-{unit}").touch()
         self.switch_on()
 
-    def publish(self, version: str) -> None:
-        """Lege fest, was das nächste ``git pull`` holt."""
-        self._write(self.folder / "published", version)
+    def publish(self, version: str, *changed: Path) -> None:
+        """Veröffentliche eine Fassung: ``version`` und ``changed`` sind anders, eine kommt dazu."""
+        self.git("clone", "--quiet", "origin.git", "elsewhere", place=".")
+        for name in ("version", f"profiles/{version}.toml"):
+            self._write(self.folder / "elsewhere" / name, version)
+        for path in changed:
+            self._write(self.folder / "elsewhere" / path.relative_to(self.program), "# Neu")
+        self.git("add", ".", place="elsewhere")
+        self.git("commit", "--quiet", f"--message={version}", place="elsewhere")
+        self.git("push", "--quiet", "origin", "main", place="elsewhere")
+        shutil.rmtree(self.folder / "elsewhere")
 
     # ---- Was der Service sagt und tut --------------------------------------------------------
 
@@ -356,6 +420,10 @@ class Computer:
             place.unlink(missing_ok=True)
         else:
             self._write(place, pattern)
+
+    def has_free(self, mebibytes: int, place: Literal["program", "data"]) -> None:
+        """Lege fest, wie viel Platz dafür auf der Platte noch frei ist."""
+        self._write(self.folder / f"free-for-{place}", str(mebibytes))
 
     def does_not_fit(self) -> None:
         """Lass den Probelauf der neuen Fassung scheitern."""

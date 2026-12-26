@@ -94,6 +94,11 @@ def test_systemd_never_kills_the_realtime_part_with_the_service(repository_root:
     assert [line for line in unit if line.startswith("KillMode=")] == ["KillMode=process"]
 
 
+def test_a_program_too_large_for_the_memory_does_not_end_the_machine(repository_root: Path) -> None:
+    """# SAFETY: Trifft es die Vorschau, beendet systemd sonst den ganzen Dienst und LinuxCNC."""
+    assert _settings(repository_root, "xoriand.service")["OOMPolicy"] == ["continue"]
+
+
 def test_systemd_ends_a_service_that_hangs(repository_root: Path) -> None:
     """# SAFETY: Sonst fährt ein Programm weiter, und niemand hört mehr auf „Stopp“."""
     unit = _settings(repository_root, "xoriand.service")
@@ -219,6 +224,9 @@ def kiosk(repository_root: Path, tmp_path: Path) -> Iterator[_Kiosk]:
     for pace, quick in {"sleep 5;": "sleep 0.05;", "sleep 0.1\n": "sleep 0.01\n"}.items():
         assert text.count(pace) == 1
         text = text.replace(pace, quick)
+    assert text.count("=/var/lib/xoriancnc/chromium\n") == 1
+    text = text.replace("/var/lib/xoriancnc/chromium", str(tmp_path / "profile"))
+    (tmp_path / "profile").mkdir()
     (tmp_path / "kiosk-session.sh").write_text(text, encoding="utf-8")
     environment = {
         "PATH": f"{tmp_path}:{os.environ['PATH']}",
@@ -247,6 +255,18 @@ def test_the_kiosk_waits_for_its_start_page(kiosk: _Kiosk) -> None:
     page.touch()
 
     assert f"--app=file://{page}" in kiosk.opened()
+
+
+def test_a_computer_with_a_new_name_still_shows_its_window(kiosk: _Kiosk) -> None:
+    """Chromium hielt sein eigenes Profil dann für belegt, von einem fremden Rechner, und zeigte für
+    immer nur einen Hinweis darauf."""
+    lock = kiosk.folder / "profile/SingletonLock"
+    lock.symlink_to("alter-name-4711")
+    (kiosk.folder / "profile/Default").mkdir()
+    kiosk.open()
+    assert f"--user-data-dir={kiosk.folder}/profile" in kiosk.opened()
+    assert not lock.is_symlink()
+    assert (kiosk.folder / "profile/Default").exists()
 
 
 def test_a_kiosk_from_before_shows_the_version_from_before(kiosk: _Kiosk) -> None:

@@ -31,7 +31,7 @@
     "operators": {
       "type": "integer",
       "minimum": 0,
-      "description": "So viele Fenster am Rechner der Maschine sind angemeldet, könnten sie also anhalten. Bleibt es bei 0, startet der Kiosk sein Fenster neu."
+      "description": "So viele Fenster am Rechner der Maschine sind angemeldet und haben sich in den letzten 10 s gemeldet, könnten sie also anhalten. Bleibt es bei 0, startet der Kiosk sein Fenster neu."
     }
   },
   "required": ["v", "service", "linuxcnc", "cause", "link", "activity", "spindle_turns", "operators"],

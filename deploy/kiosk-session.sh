@@ -9,6 +9,7 @@ set -euo pipefail
 # Einrichtungen von vor LP-8 nennen keine Startseite.
 start_page="${XORIAN_START_PAGE:-$HOME/.xoriancnc/access/start.html}"
 service=http://127.0.0.1:8400
+profile=/var/lib/xoriancnc/chromium
 
 for ((attempt = 0; attempt < 100; attempt += 1)); do
   [[ -r "$start_page" ]] && break
@@ -31,6 +32,10 @@ if command -v unclutter >/dev/null 2>&1; then
   unclutter --timeout 0.5 --jitter 5 --ignore-scrolling >/dev/null 2>&1 &
 fi
 
+# Chromium schreibt den Namen des Rechners an sein Profil. Heißt der inzwischen anders, hält es ihn für
+# einen fremden Rechner und zeigt nur noch einen Hinweis. Hier gibt es aber immer nur dieses Fenster.
+rm -f "$profile"/Singleton*
+
 # SAFETY: Without --disable-pinch two fingers can zoom until „Stopp“ is off the screen.
 "$XORIAN_CHROMIUM" \
   --kiosk \
@@ -40,7 +45,7 @@ fi
   --disable-session-crashed-bubble \
   --disable-infobars \
   --hide-scrollbars \
-  --user-data-dir=/var/lib/xoriancnc/chromium \
+  --user-data-dir="$profile" \
   --app="$address" &
 browser=$!
 

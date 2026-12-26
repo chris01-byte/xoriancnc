@@ -25,6 +25,7 @@ new_environment="$repository_root/.venv.new"
 new_interface="$repository_root/ui/dist.new"
 # Gibt es diese Datei, ist die neue Fassung vollständig und geprüft und gilt, sobald sie getauscht ist.
 committed="$repository_root/.committed"
+needed_mb=500  # Gemessen waren es beim Bauen 360.
 
 die() {
   printf 'build.sh: %s\n' "$*" >&2
@@ -71,9 +72,18 @@ case "${1:-}" in
     finish
     exit 0
     ;;
-  '') finish ;;  # Von einem früheren Versuch.
+  '')
+    # SAFETY: Hier läuft vielleicht noch der alte Dienst. Ist von einem früheren Versuch noch gar nichts
+    # getauscht, bleibt es dabei, sonst fände er nach dem nächsten Start das neue Programm vor.
+    if [[ -d "$new_environment" && -d "$new_interface" ]]; then rm -f "$committed"; else finish; fi
+    ;;
   *) die "Unbekannte Option: $1" ;;
 esac
+
+# Auf voller Platte sichert auch der laufende Dienst nichts mehr.
+free="$(($(df -m --output=avail "$repository_root" | tail -n 1)))"
+((free >= needed_mb)) \
+  || die "Zum Bauen fehlt Platz auf der Platte: Nötig sind $needed_mb MB, frei sind $free MB."
 
 id -u "$build_user" >/dev/null 2>&1 \
   || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$build_user"

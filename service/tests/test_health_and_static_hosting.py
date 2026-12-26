@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from aiohttp import ClientSession
 from websockets.asyncio.client import connect
 
+from api import status_stream
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.machine.control import ControlFailure
@@ -124,6 +126,39 @@ def test_health_counts_the_windows_that_could_stop_the_machine() -> None:
             await server.close()
 
     assert asyncio.run(asyncio.wait_for(scenario(), 10)) == [0, 1]
+
+
+def test_health_does_not_count_a_window_that_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """# SAFETY: Ein eingefrorenes Fenster blieb bis zu drei Minuten verbunden. So lange stand es am
+    Bildschirm, nahm kein „Stopp“ an, und der Kiosk öffnete kein neues."""
+    monkeypatch.setattr(status_stream, "_SILENT_AFTER_SECONDS", 0.3)
+
+    async def scenario() -> None:
+        server = StatusWebSocketServer(
+            FakeService(), ApiSchemaValidator(), access_key=ACCESS_KEY, port=0
+        )
+        await server.start()
+        address = f"http://127.0.0.1:{server.bound_port}/api/v1/health"
+        try:
+            async with ClientSession() as http, operator(websocket_url(server)) as window:
+
+                async def windows() -> int:
+                    return int((await (await http.get(address)).json())["operators"])
+
+                assert await windows() == 1
+                while await windows() > 0:
+                    await asyncio.sleep(0.02)
+                # Verbunden ist es noch. Meldet es sich wieder, zählt es auch wieder.
+                for number in range(10):
+                    await window.send(json.dumps({"v": 1, "type": "clock.request", "id": "a"}))
+                    while json.loads(await window.recv())["type"] != "clock.response":
+                        pass
+                    assert await windows() == 1, number
+                    await asyncio.sleep(0.05)
+        finally:
+            await server.close()
+
+    asyncio.run(asyncio.wait_for(scenario(), 10))
 
 
 def test_service_hosts_ui_index_and_asset_from_the_same_port(tmp_path: Path) -> None:

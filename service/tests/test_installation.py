@@ -38,6 +38,12 @@ def _from_before(computer: Computer) -> Computer:
     return computer
 
 
+def _checked_out(computer: Computer) -> str | None:
+    """Diese Fassung liegt im Ordner des Programms, ``None``, wenn es keine ganze ist."""
+    is_whole = computer.git("status", "--porcelain") == ""
+    return computer.git("show", "HEAD:version").strip() if is_whole else None
+
+
 def _left_over(computer: Computer) -> list[str]:
     places = (computer.program, computer.program / "ui", computer.data)
     places += (computer.folder / "etc/systemd/system",)
@@ -68,6 +74,23 @@ def test_an_update_changes_program_and_page_together(computer: Computer) -> None
     assert computer.has_window
     assert computer.zero_point == "1"
     assert _left_over(computer) == []
+    assert _checked_out(computer) == "newer"
+
+
+def test_an_update_says_when_the_computer_has_to_be_set_up_again(computer: Computer) -> None:
+    """Units und Regeln des Systems ändert nur install.sh. Ohne den Hinweis blieben die alten."""
+    assert computer.run("install.sh").returncode == 0
+    settings = [path for path in (computer.program / "deploy").iterdir() if path.is_dir()]
+    assert len(settings) > 3
+    for number, folder in enumerate((None, *settings)):
+        # So merkt es sich install.sh.
+        done = computer.folder / "etc/xoriancnc/setup-commit"
+        done.write_text(computer.git("rev-parse", "HEAD"), encoding="utf-8")
+        changed = [] if folder is None else [next(folder.iterdir())]
+        computer.publish(f"newer-{number}", *changed)
+        result = computer.run("update.sh")
+        assert result.returncode == 0, result.stderr
+        assert ("Jetzt noch install.sh" in result.stdout) == bool(changed), folder
 
 
 def test_the_new_version_starts_from_its_final_place(computer: Computer) -> None:
@@ -80,7 +103,7 @@ def test_the_new_version_starts_from_its_final_place(computer: Computer) -> None
 
 def test_everybody_can_read_what_a_strict_umask_hid(computer: Computer) -> None:
     """Mit ``umask 077`` geklont, hieß es, die Fassung könne mit diesem Profil nicht starten."""
-    (computer.program / ".git/config").write_text("token", encoding="utf-8")
+    (computer.program / ".git/token").write_text("token", encoding="utf-8")
     for path in (computer.program, *computer.program.rglob("*")):
         path.chmod(stat.S_IMODE(path.stat().st_mode) & 0o700)
 
@@ -90,7 +113,7 @@ def test_everybody_can_read_what_a_strict_umask_hid(computer: Computer) -> None:
     assert stat.S_IMODE(computer.program.stat().st_mode) == 0o755
     assert stat.S_IMODE(script.stat().st_mode) == 0o755
     # In .git kann ein Zugangswort stehen.
-    assert stat.S_IMODE((computer.program / ".git/config").stat().st_mode) & 0o077 == 0
+    assert stat.S_IMODE((computer.program / ".git/token").stat().st_mode) & 0o077 == 0
 
 
 def test_an_old_installation_moves_with_its_data(computer: Computer) -> None:
@@ -156,7 +179,8 @@ def test_the_last_question_comes_right_before_the_end_of_the_service(
 @pytest.mark.parametrize(
     ("script", "begin", "pattern"),
     [
-        ("update.sh", _installed, "git *pull*"),
+        ("update.sh", _installed, "git * fetch *"),
+        ("update.sh", _installed, "git * merge *"),
         ("update.sh", _installed, "npm *"),
         ("update.sh", _installed, "check"),
         ("install.sh", _from_before, "npm *"),
@@ -192,62 +216,188 @@ def test_after_a_failure_the_machine_has_its_service(
     assert computer.has_window
 
 
-@pytest.mark.parametrize("kind", ["power failure", "Ctrl+C", "failure"])
+def test_no_space_for_the_move_is_noticed_before_anything_stops(computer: Computer) -> None:
+    """Die Kopie der Daten blieb halb liegen und füllte die Platte. Die alte Fassung lief ohne Platz
+    weiter, und auch der nächste Versuch scheiterte daran."""
+    before = _from_before(computer).service
+    computer.has_free(100, "data")
+
+    result = computer.run("install.sh")
+
+    assert result.returncode != 0
+    assert "Für die Übernahme der Daten fehlt Platz" in result.stderr
+    assert computer.service == before
+    assert not [step for step in computer.steps if step.startswith("systemctl stop")]
+
+    # Voll wird die Platte vielleicht auch erst beim Kopieren.
+    computer.has_free(9999, "data")
+    computer.fails("cp -a *")
+    assert computer.run("install.sh").returncode != 0
+    assert ".xoriancnc.new" not in _left_over(computer)
+
+
 @pytest.mark.parametrize(
-    ("script", "begin"),
-    [("install.sh", _from_before), ("update.sh", _installed)],
-    ids=["installation over an old one", "update"],
+    ("script", "begin"), [("install.sh", _from_before), ("update.sh", _installed)]
 )
-def test_no_disturbance_costs_the_machine_its_service_or_its_data(
-    computer: Computer, script: str, begin: Callable[[Computer], Computer], kind: Disturbance
+def test_nobody_builds_until_the_disk_is_full(
+    computer: Computer, script: str, begin: Callable[[Computer], Computer]
 ) -> None:
-    """# SAFETY: Kommt irgendwo etwas dazwischen, hat die Maschine danach ihren Bildschirm.
+    """Auf voller Platte könnte auch der laufende Dienst nichts mehr sichern."""
+    before = begin(computer).service
+    computer.has_free(400, "program")
+    result = computer.run(script)
+    assert result.returncode != 0
+    assert "Zum Bauen fehlt Platz" in result.stderr and "frei sind 400 MB" in result.stderr
+    assert computer.service == before
+    assert not [step for step in computer.steps if step.startswith("npm")]
 
-    Und nie springen ihre Daten zurück: Nach einem gescheiterten Umzug arbeitete der alte Dienst
-    weiter, und der nächste Versuch nahm die Kopie von davor.
-    """
-    begin(computer)
 
-    def copy(number: int) -> Computer:
-        return computer.copy(computer.folder.with_name(f"another-{number}"))
+def test_a_pull_that_broke_off_leaves_nothing_behind(computer: Computer) -> None:
+    """Die Units des Kiosks starten Skripte, die hier liegen. Halbe starten nicht. Auf voller Platte
+    blieben sie liegen, und danach scheiterte jedes Update an „lokalen Änderungen“."""
+    before = _installed(computer).service
+    # Vielleicht ist nicht einmal Platz, um sie zurückzunehmen.
+    for pattern, left in {"git * merge *": "new", "git * @(merge|reset) *": None}.items():
+        computer.fails(pattern)
+        assert computer.run("update.sh").returncode != 0
+        assert computer.service == before
+        assert _checked_out(computer) == left
 
-    trial = copy(0)
-    assert trial.run(script).returncode == 0
-    end = trial.steps.index("systemctl stop xoriand.service")
-    changes = ("cp", "mv", "rm", "touch", "systemctl")
-    numbers = [
-        number
-        for number, step in enumerate(trial.steps, 1)
-        if number > end and step.partition(" ")[0] in changes
-    ]
-    assert len(numbers) > 10
+    computer.fails(None)
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("newer", "newer", computer.data)
+    assert _checked_out(computer) == "newer"
 
-    def disturbed(number: int) -> str | None:
-        victim = copy(number)
-        victim.disturb(number, kind)
-        result = victim.run(script)
-        step = victim.steps[number - 1]
-        # Manches darf scheitern. Aber wem der Strom ausfällt, der endet auch.
-        ends = {"power failure": -signal.SIGKILL, "Ctrl+C": -signal.SIGINT}
-        assert result.returncode == ends.get(kind, result.returncode), step
-        if kind == "power failure":
-            victim.switch_on()
-        victim.disturb(0, None)
-        service = victim.service
-        if service is None or service.program != service.interface or not victim.has_window:
-            return f"{step}: {service}, window {victim.has_window}\n{result.stderr}"
-        if victim.zero_point != "1":
-            return f"{step}: Der Nullpunkt ist {victim.zero_point}."
-        victim.zero_point = "2"
-        again = victim.run(script)
-        if again.returncode != 0 or victim.zero_point != "2" or _left_over(victim):
-            return f"{step}: Danach {victim.zero_point}, {_left_over(victim)}\n{again.stderr}"
-        shutil.rmtree(victim.folder)
-        return None
 
-    with ThreadPoolExecutor(4) as pool:
-        faults = [fault for fault in pool.map(disturbed, numbers) if fault]
-    assert not faults, "\n".join(faults)
+def test_a_pull_that_a_power_failure_hit_is_repeated(computer: Computer) -> None:
+    """Nach dem Einschalten waren die eben geholten Dateien leer, neue lagen im Weg, und git fand
+    noch seine eigene Sperre vor."""
+    _installed(computer)
+    trial = computer.copy(computer.folder.with_name("trial"))
+    assert trial.run("update.sh").returncode == 0
+    writes = next(n for n, step in enumerate(trial.steps, 1) if " merge " in step)
+    assert trial.steps[writes].startswith("sync"), "Was geholt ist, muss gleich auf die Platte."
+    # Mit echten Stromausfällen gemessen: Sonst war auch der Bestand von git selbst leer.
+    assert "-c core.fsync=all" in trial.steps[writes - 1]
+
+    computer.disturb(writes, "power failure")
+    assert computer.run("update.sh").returncode == -signal.SIGKILL
+    computer.switch_on()
+    assert _checked_out(computer) is None
+
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("newer", "newer", computer.data)
+    assert _checked_out(computer) == "newer"
+
+
+def test_nobody_takes_the_lock_of_a_git_that_still_runs(computer: Computer) -> None:
+    """Vielleicht arbeitet gerade jemand im Ordner des Programms."""
+    before = _installed(computer).service
+    (computer.folder / "git-runs").touch()
+    lock = computer.program / ".git/index.lock"
+    lock.touch()
+    assert computer.run("update.sh").returncode != 0
+    assert lock.exists()
+    assert computer.service == before
+
+
+@pytest.mark.parametrize("note", [b"", bytes(82)], ids=["empty", "zeros"])
+def test_a_note_that_never_reached_the_disk_is_no_note(computer: Computer, note: bytes) -> None:
+    """So sieht sie aus, wenn der Strom ausfällt, bevor sie geschrieben ist."""
+    _installed(computer)
+    (computer.program / ".half-pulled").write_bytes(note)
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("newer", "newer", computer.data)
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["first update", "second update"])
+@pytest.mark.parametrize(
+    ("name", "goes_on"),
+    [
+        ("profiles/sim.toml", True),
+        ("profiles/my-mill.toml", True),
+        # Diese beiden bringt auch die nächste Fassung mit.
+        ("version", False),
+        ("profiles/newest.toml", False),
+    ],
+)
+def test_an_update_never_throws_away_what_somebody_wrote(
+    computer: Computer, name: str, goes_on: bool, again: bool
+) -> None:
+    """Steht es im Weg, scheitert das Update, und git sagt, woran."""
+    _installed(computer)
+    if again:
+        assert computer.run("update.sh").returncode == 0
+    computer.publish("newest")
+    mine = computer.program / name
+    mine.write_text("mine\n", encoding="utf-8")
+
+    result = computer.run("update.sh")
+
+    assert (result.returncode == 0) == goes_on, result.stderr
+    assert goes_on or name in result.stderr
+    assert mine.read_text("utf-8") == "mine\n"
+    # Auch dann nicht, wenn die Platte gerade voll ist.
+    computer.fails("git * merge *")
+    computer.publish("even-newer")
+    computer.run("update.sh")
+    assert mine.read_text("utf-8") == "mine\n"
+
+
+def test_an_update_tries_the_new_version_with_the_data_in_use(computer: Computer) -> None:
+    """Bei einer Einrichtung von vor LP-8 galt der Probelauf einem leeren Ordner."""
+    _from_before(computer)
+    computer.publish("new")
+    computer.systemctl("stop", "xorian-kiosk.service", "xoriand.service")
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    (check,) = [step for step in computer.steps if step.startswith("check ")]
+    assert check.startswith(f"check {computer.old_home} ")
+
+
+def test_a_second_try_never_swaps_the_program_below_the_old_service(computer: Computer) -> None:
+    """# SAFETY: Der erste Versuch endete kurz vor den neuen Units. Der zweite tauschte zuerst das
+    Programm und scheiterte dann am Netz. Nach dem Neustart fand der Kiosk seine Seite nicht."""
+    before = _from_before(computer).service
+    computer.fails("mv *xorian-kiosk.service.new *")
+    assert computer.run("install.sh").returncode != 0
+    assert (computer.program / ".committed").exists()
+
+    computer.fails("npm *")
+    assert computer.run("install.sh").returncode != 0
+    computer.switch_on()
+    assert computer.service == before
+    computer.fails(None)
+    assert computer.run("install.sh").returncode == 0
+    assert computer.service == Service("new", "new", computer.data)
+    assert _left_over(computer) == []
+
+
+def test_a_half_swap_is_finished_before_anything_new_is_built(computer: Computer) -> None:
+    """# SAFETY: Sonst gälte der Vermerk auch für die nächste Fassung, solange sie noch entsteht."""
+    _installed(computer)
+    interface = computer.program / "ui/dist"
+    shutil.copytree(interface, interface.with_name("dist.new"))
+    (interface.with_name("dist.new") / "version").write_text("swapped\n", encoding="utf-8")
+    (computer.program / ".committed").touch()
+    computer.fails("npm *")
+
+    assert computer.run("build.sh").returncode != 0
+
+    assert (interface / "version").read_text("utf-8") == "swapped\n"
+    assert _left_over(computer) == []
+
+
+def test_logging_out_takes_nothing_away_from_linuxcnc(computer: Computer) -> None:
+    """# SAFETY: Endet die letzte Anmeldung eines Kontos, löscht logind seinen gemeinsamen Speicher.
+    Zehn Sekunden nach einem Absturz der grafischen Sitzung stand die Achse mitten im Programm."""
+    assert computer.run("install.sh").returncode == 0
+    text = (computer.folder / "etc/systemd/logind.conf.d/xoriancnc.conf").read_text("utf-8")
+    assert "\nRemoveIPC=no\n" in text
+    assert "systemctl reload systemd-logind.service" in computer.steps
 
 
 def test_a_stopped_service_stays_stopped(computer: Computer) -> None:
@@ -272,3 +422,64 @@ def test_two_at_once_do_not_build_into_the_same_folder(computer: Computer, scrip
     assert "Es läuft schon" in result.stderr
     assert computer.service == before
     assert not [step for step in computer.steps if step.startswith("npm")]
+
+
+# Diese dauern am längsten und stehen deshalb am Ende.
+@pytest.mark.parametrize("kind", ["power failure", "Ctrl+C", "failure"])
+@pytest.mark.parametrize(
+    ("script", "begin"),
+    [("install.sh", _from_before), ("update.sh", _installed)],
+    ids=["installation over an old one", "update"],
+)
+def test_no_disturbance_costs_the_machine_its_service_or_its_data(
+    computer: Computer, script: str, begin: Callable[[Computer], Computer], kind: Disturbance
+) -> None:
+    """# SAFETY: Kommt irgendwo etwas dazwischen, hat die Maschine danach ihren Bildschirm.
+
+    Und nie springen ihre Daten zurück: Nach einem gescheiterten Umzug arbeitete der alte Dienst
+    weiter, und der nächste Versuch nahm die Kopie von davor.
+    """
+    begin(computer)
+
+    def copy(number: int) -> Computer:
+        return computer.copy(computer.folder.with_name(f"another-{number}"))
+
+    trial = copy(0)
+    assert trial.run(script).returncode == 0
+    end = trial.steps.index("systemctl stop xoriand.service")
+    fetches = ("git", "sync")
+    changes = ("cp", "mv", "rm", "touch", "systemctl")
+    numbers = [
+        number
+        for number, step in enumerate(trial.steps, 1)
+        if step.partition(" ")[0] in (*fetches, *(changes if number > end else ()))
+    ]
+    assert len(numbers) > 15
+
+    def disturbed(number: int) -> str | None:
+        victim = copy(number)
+        victim.disturb(number, kind)
+        result = victim.run(script)
+        step = victim.steps[number - 1]
+        # Manches darf scheitern. Aber wem der Strom ausfällt, der endet auch.
+        if kind == "power failure":
+            assert result.returncode == -signal.SIGKILL, step
+            victim.switch_on()
+        elif kind == "Ctrl+C" and "abgeschlossen" not in result.stdout:  # Danach kommt es zu spät.
+            assert result.returncode == 128 + signal.SIGINT, step
+        victim.disturb(0, None)
+        service = victim.service
+        if service is None or service.program != service.interface or not victim.has_window:
+            return f"{step}: {service}, window {victim.has_window}\n{result.stderr}"
+        if victim.zero_point != "1":
+            return f"{step}: Der Nullpunkt ist {victim.zero_point}."
+        victim.zero_point = "2"
+        again = victim.run(script)
+        if again.returncode != 0 or victim.zero_point != "2" or _left_over(victim):
+            return f"{step}: Danach {victim.zero_point}, {_left_over(victim)}\n{again.stderr}"
+        shutil.rmtree(victim.folder)
+        return None
+
+    with ThreadPoolExecutor(4) as pool:
+        faults = [fault for fault in pool.map(disturbed, numbers) if fault]
+    assert not faults, "\n".join(faults)

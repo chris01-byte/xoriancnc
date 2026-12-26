@@ -25,13 +25,58 @@ service_user="$(systemctl show --property=User --value xoriand.service)"
 exec 9<"$repository_root"
 flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'
 
+# Von sich aus wartet git nicht, bis alles auf der Platte ist. Fällt der Strom aus, ist sonst auch der
+# Bestand von git selbst unbrauchbar.
+in_repository() {
+  git -C "$repository_root" -c core.fsync=all "$@"
+}
+
+# Fällt der Strom aus, während git die Dateien schreibt, oder ist die Platte voll, kommt der neue Stand
+# nur halb an, und daran scheitert dann jedes weitere Update. Hier steht, von wo nach wo es ging, aber
+# nur, wenn nichts von jemand anderem im Weg war.
+half_pulled="$repository_root/.half-pulled"
+undo_half_a_pull() {
+  local before='' target=''
+  [[ ! -e "$half_pulled" ]] || read -r before target < "$half_pulled" || true
+  # Ist er nicht zu lesen, kam auch er nicht mehr auf die Platte. Dann hatte git noch nichts geschrieben.
+  [[ "$before $target" =~ ^[0-9a-f]{40,}\ [0-9a-f]{40,}$ ]] || return 0
+  in_repository reset --quiet --hard "$before" || return 1
+  # Was erst die neue Fassung mitbringt, lässt git dabei liegen.
+  in_repository diff --name-only -z --no-renames --diff-filter=A "$before" "$target" \
+    | (cd "$repository_root" && xargs -0 -r rm -f) || return 1
+  rm -f "$half_pulled"
+}
+
 # Wie auch immer das hier endet, danach laufen beide Dienste, auch wenn sie jemand für das Update
 # angehalten hat. Was vom Tausch noch fehlt, holt xoriand.service beim Start nach.
-trap 'systemctl --no-block start xoriand.service xorian-kiosk.service || true' EXIT
+bring_back() {
+  trap '' HUP INT TERM  # Sonst bricht ein zweites Strg+C auch das hier ab.
+  systemctl --no-block start xoriand.service xorian-kiosk.service || true
+  undo_half_a_pull || true
+}
+trap bring_back EXIT
+trap 'bring_back; exit 130' HUP INT TERM
 
-git -C "$repository_root" pull --ff-only
+# Nach einem Stromausfall findet git seine eigenen Sperren noch vor und gibt dann auf.
+pgrep -x git >/dev/null || find "$repository_root/.git" -name '*.lock' -delete
+undo_half_a_pull \
+  || die 'Das letzte Update kam nur halb an und lässt sich nicht zurücknehmen. Ist die Platte voll?'
+in_repository fetch --quiet
+before="$(in_repository rev-parse HEAD)"
+target="$(in_repository rev-parse '@{upstream}')"
+edited="$(in_repository status --porcelain --untracked-files=no)"
+if [[ -z "$edited" ]] && in_repository read-tree --dry-run -m -u "$before" "$target"; then
+  printf '%s %s\n' "$before" "$target" > "$half_pulled"
+  sync
+fi
+in_repository merge --ff-only "$target" \
+  || die 'Die neue Fassung ließ sich nicht holen. Es bleibt bei der alten.'
+sync  # Sonst sind nach einem Stromausfall auch die Skripte leer, mit denen der Bildschirm startet.
+rm -f "$half_pulled"
 "$script_directory/build.sh"
-"$script_directory/build.sh" --check "$service_user" /var/lib/xoriancnc \
+# Einrichtungen von vor LP-8 haben ihre Daten noch im Ordner des Benutzers.
+data_home="$(sed -n 's/^Environment=HOME=//p' /etc/systemd/system/xoriand.service)"
+"$script_directory/build.sh" --check "$service_user" "$data_home" \
   || die 'Die neue Fassung kann mit diesem Profil nicht starten. Es bleibt bei der alten.'
 # SAFETY: Das Bauen dauert Minuten, und so lange lässt sich die Maschine bedienen. Bis hier läuft
 # die alte Fassung, mit ihrer eigenen Oberfläche und mit „Stopp" am Bildschirm.
@@ -49,7 +94,7 @@ ready=true
 # install.sh merkt sich, aus welchem Stand es Dienste und Regeln eingerichtet hat.
 setup_commit="$(cat /etc/xoriancnc/setup-commit 2>/dev/null || true)"
 git -C "$repository_root" diff --quiet "$setup_commit" HEAD -- \
-  deploy/systemd deploy/journald deploy/chromium 2>/dev/null \
+  deploy/systemd deploy/journald deploy/logind deploy/chromium 2>/dev/null \
   || printf 'Die Einrichtung des Rechners hat sich geändert: Jetzt noch install.sh ausführen.\n'
 [[ "$ready" == true ]] \
   || die 'Die neue Fassung läuft, aber die Steuerung ist nicht bereit. Der Bildschirm nennt die Ursache.'

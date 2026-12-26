@@ -115,6 +115,8 @@ done
 # Wie auch immer das hier endet, danach laufen beide Dienste, auch die einer älteren Installation und
 # auch wenn sie jemand dafür angehalten hat.
 bring_back() {
+  trap '' HUP INT TERM  # Sonst bricht ein zweites Strg+C auch das hier ab.
+  rm -rf "$data_directory/.xoriancnc.new" || true
   systemctl daemon-reload || true
   if [[ -e "$units/xoriand.service" ]]; then
     systemctl --no-block start xoriand.service xorian-kiosk.service || true
@@ -168,6 +170,8 @@ if [[ "$dry_run" == false ]]; then
   # SAFETY: Vielleicht läuft schon eine ältere Installation. Gefragt wird später noch einmal.
   "$script_directory/require-rest.sh" || die 'Abgebrochen, nichts ist geändert.'
   trap bring_back EXIT
+  trap 'bring_back; exit 130' HUP INT TERM
+  sync  # Was gerade erst geholt wurde, wäre nach einem Stromausfall sonst leer.
 fi
 
 # Nicht jedes Paket von LinuxCNC legt die Gruppe realtime an. Die Rechte dafür gibt der Dienst selbst.
@@ -214,9 +218,21 @@ done
 run install -D -m 0644 "$script_directory/journald/xoriancnc.conf" \
   /etc/systemd/journald.conf.d/xoriancnc.conf
 run systemctl restart systemd-journald.service
+# SAFETY: Meldet sich das Konto des Kiosks ab, räumt logind sonst den Speicher von LinuxCNC mit weg.
+run install -D -m 0644 "$script_directory/logind/xoriancnc.conf" \
+  /etc/systemd/logind.conf.d/xoriancnc.conf
+run systemctl reload systemd-logind.service \
+  || printf 'install.sh: Bitte den Rechner danach einmal neu starten.\n' >&2
 for unit in xorian-kiosk.service xoriand.service; do
   install_template "$script_directory/systemd/$unit" "$units/$unit.new"
 done
+
+if [[ "$dry_run" == false && "$stored_in" != "$data_directory" ]]; then
+  needed="$(($(du -sm "$stored_in/.xoriancnc" | cut -f 1) + 100))"
+  free="$(($(df -m --output=avail "$data_directory" | tail -n 1)))"
+  ((free >= needed)) \
+    || die "Für die Übernahme der Daten fehlt Platz: Nötig sind $needed MB, frei sind $free MB."
+fi
 
 # SAFETY: Das Bauen dauert Minuten, und so lange lässt sich eine ältere Installation bedienen, mit
 # „Stopp" am Bildschirm. Ab hier steht die Maschine, denn der Dienst schaltet sie beim Beenden aus.

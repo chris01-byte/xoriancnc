@@ -129,6 +129,12 @@ nächste Update verändern. Gebaut wird unter einem eigenen Benutzerkonto, nicht
 Installation und Update bauen neben der laufenden Fassung, probieren die neue mit den gespeicherten
 Daten aus und tauschen erst, wenn die Maschine ruht und auch die Spindel steht. Ab einem Vermerk auf der
 Platte gilt die neue. Fällt mitten im Tausch der Strom aus, vollendet ihn der Dienst beim nächsten Start.
+Was git schreibt, muss auf der Platte sein, bevor es weitergeht. Im Versuch waren nach einem Stromausfall
+bis zu 36 s danach die Skripte leer, mit denen der Bildschirm startet, und kein Update ging mehr.
+
+Dienst und Kiosk teilen sich ein Konto. Deshalb darf logind beim Ende von dessen letzter Anmeldung nichts
+aufräumen (`RemoveIPC=no`), sonst nimmt es LinuxCNC den gemeinsamen Speicher weg. Mit zwei Konten (LP-15)
+entfällt das.
 
 SAFETY: Welche Nullpunkte und Werkzeuge gelten, sagt allein der eingerichtete Dienst. Im Versuch
 scheiterte ein Umzug nach dem Kopieren, der alte Dienst lief im alten Ordner weiter, und der nächste

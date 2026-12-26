@@ -32,6 +32,9 @@ KillSignal=SIGTERM
 # once: the axes end without a ramp and the outputs keep their last state. The machine process
 # notices that the service is gone, stops, switches off and ends LinuxCNC (ADR-0023).
 KillMode=process
+# SAFETY: If a program is too large for the memory, the kernel ends the preview. By default systemd
+# would then end the whole service, and with it LinuxCNC.
+OOMPolicy=continue
 # Der Dienst schreibt nur in seinen Datenordner (ADR-0028).
 # SAFETY: Never add NoNewPrivileges here, nor anything that brings it along, for example
 # PrivateDevices, ProtectKernelTunables, RestrictAddressFamilies or SystemCallFilter. The realtime
