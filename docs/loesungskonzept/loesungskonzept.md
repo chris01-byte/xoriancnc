@@ -520,7 +520,7 @@ statt des Bedieners ein Ablauf im Maschinenprozess.
 
 ### H. Nullpunkte, Werkzeuge, Profile
 
-**Behebt** B-29, B-30, B-31, B-41, B-57, B-63 · **Paket** LP-10 · **Nachweis** P09
+**Behebt** B-29, B-30, B-31, B-41, B-57, B-63, B-118 · **Paket** LP-10 · **Nachweis** P09
 
 **Daten gehören zur Maschine, nicht zum Profil.** Jedes Profil bekommt eine feste
 `machine_id`. Nullpunkte, Werkzeuge und Protokoll liegen unter dieser Kennung. Ein
@@ -535,7 +535,7 @@ geändertes Profil ist ein neuer *Stand* derselben Maschine und verliert nichts.
 | Werkzeugtabelle kommt nicht an | Nach dem Laden wird sie aus LinuxCNC zurückgelesen und verglichen, sonst Wiederholung oder Fehlermeldung |
 | Winzige Zahlen machen G-Code ungültig | Alle erzeugten Zahlen haben sechs feste Nachkommastellen |
 | Geänderte Profildatei wird ignoriert | Beim Start wird sie mit dem aktiven Stand verglichen. Weicht sie ab, startet der Service nicht und nennt beide Stände. Übernehmen geht nur ausdrücklich |
-| Werkzeuglänge aus aktueller Z-Position | Rechnet der Service, nicht der Browser. Gesperrt ohne Verbindung, ohne Referenz und bei aktiver Längenkorrektur |
+| Werkzeuglänge aus aktueller Z-Position | Rechnet der Service, nicht der Browser, und zwar gegen eine gemerkte feste Höhe der Maschine statt gegen das gewählte Koordinatensystem. Gesperrt ohne diese Höhe, ohne Verbindung, ohne Referenz und bei aktiver Längenkorrektur |
 
 ### I. Antasten und Werkzeuglänge
 
@@ -1115,7 +1115,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65, B-107 bis B-117 |
 | LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-64 |
 | LP-9 Profil 2 und Mesa-Generator | **groß** | B-08, B-21, B-26, B-46, B-52, B-54 |
-| LP-10 Nullpunkte, Werkzeuge, Profilstände | mittel | B-29, B-30, B-31, B-41, B-57, B-63 |
+| LP-10 Nullpunkte, Werkzeuge, Profilstände | mittel | B-29, B-30, B-31, B-41, B-57, B-63, B-118 |
 | LP-11 Antasten und Werkzeuglänge | mittel | B-01 (Abheben), B-02, B-04, B-05, B-06, B-32, B-56 |
 | LP-12 Probelauf mit Z-Sperre | klein | B-01, baut die in LP-3 entfernte Funktion neu |
 | LP-13 Einrichtbetrieb und Assistent | mittel | B-45, B-53 |
@@ -1590,7 +1590,8 @@ auslösen und 1 MiB G-Code in unter 1 s erscheint.
 2. Sichern nach jeder Änderung, Verlauf, Rücknahme, Bestätigung nach Absturz.
 3. Werkzeugtabelle zurücklesen und vergleichen.
 4. Profilstände, Vergleich der Datei beim Start.
-5. Werkzeuglänge aus Position im Service, feste Schreibweise aller Zahlen.
+5. Werkzeuglänge aus Position im Service, gegen eine gemerkte feste Höhe (B-118). Feste Schreibweise
+   aller Zahlen.
 
 *Dateien:* `core/tool_table.py`, `core/profile_manager.py`, `xoriand/app.py`,
 `ui/src/views/tools-view.tsx`. *Vorlage:* `p_nullpunkt.py`. *Fertig, wenn* P09
@@ -1841,7 +1842,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-115 | S2 | Ein spätes Speichern oder Hochladen tauscht das gewählte Programm aus | L | LP-7 | `program-view.test.tsx` | behoben |
 | B-116 | **S1** | Mit einem losen Referenzschalter gilt eine Achse als referenziert und steht ganz woanders, ohne Meldung | K | LP-7 | `test_homing.py`, `test_homing_watch.py` | weitgehend behoben (höchstens 5 % bleiben, gerechnet) |
 | B-117 | S2 | Nach einem Not-Aus mitten in „Alle Achsen referenzieren“ lässt sich die Maschine erst nach einem Neustart des Service wieder einschalten | K | LP-7 | `test_homing.py`, `test_operations.py` | behoben |
-| B-118 | S2 | Die von Hand übernommene Werkzeuglänge hängt vom gewählten Koordinatensystem ab, und die Oberfläche sagt es nicht | I | LP-11 | – | offen, sicherer Weg im [Wiki](../wiki/nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
+| B-118 | S2 | Die von Hand übernommene Werkzeuglänge hängt vom gewählten Koordinatensystem ab, und die Oberfläche sagt es nicht | H | LP-10 | – | offen, sicherer Weg im [Wiki](../wiki/nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
 
 B-66 bis B-118 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-8 auf, B-67 bis
 B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
@@ -1971,7 +1972,7 @@ Seite aus LP-5.
   her. Der Service wollte sie vor dem Einschalten verwerfen und scheiterte jedes Mal daran.
 - **B-118:** „Aktuelle Z-Position als Länge übernehmen" nimmt die Höhe im gewählten Koordinatensystem. Wer
   zwischendurch einen Nullpunkt setzt und dann ein weiteres Werkzeug übernimmt, bekommt eine Länge, die nicht zu
-  den übrigen passt. Aufgefallen ist es beim Schreiben des Wikis, durchgespielt am LinuxCNC-Simulator. Bis LP-11 hilft
+  den übrigen passt. Aufgefallen ist es beim Schreiben des Wikis, durchgespielt am LinuxCNC-Simulator. Bis LP-10 hilft
   ein eigenes Koordinatensystem, das nur für Längen da ist.
 
 ---

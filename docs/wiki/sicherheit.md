@@ -86,7 +86,7 @@ Warum es so gebaut ist, steht in [ADR-0028](../adr/ADR-0028-rechte-ueber-schlues
 | Die Ansteuerung der Mesa-Karte ist noch nicht fertig | LP-9 |
 | Probelauf, Antasten und Längenmessung sind gesperrt, weil sie gefährlich falsch arbeiteten | LP-11, LP-12 |
 | Service und LinuxCNC laufen unter demselben Benutzerkonto. Wer es übernimmt, bekommt den ganzen Rechner | LP-15 |
-| Übernimmt man eine Werkzeuglänge im falschen Koordinatensystem, stimmt sie nicht | LP-11, bis dahin [so vorgehen](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
+| Übernimmt man eine Werkzeuglänge im falschen Koordinatensystem, stimmt sie nicht | LP-10, bis dahin [so vorgehen](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
 
 Was die Prüfung im Dezember 2026 fand und was davon behoben ist, steht im
 [Lösungskonzept, Abschnitt 10](../loesungskonzept/loesungskonzept.md#10-rückverfolgung-aller-befunde).
