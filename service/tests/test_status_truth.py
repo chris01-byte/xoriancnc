@@ -302,7 +302,7 @@ def test_the_status_tells_the_truth(rig: Rig, observer: Observer, situation: str
     in_passing = {"idle", "moving"} | ({"off"} if "estop" in expected else set())
     assert set(verdict.activities) <= expected | in_passing, verdict
     assert verdict.activities[-1] == "idle", verdict
-    events = rig.runtime.drain_events()
+    events = rig.events()
     ended = [entry["data"]["outcome"] for entry in events if entry["name"] == "program_ended"]  # type: ignore[index]
     assert ended == ([outcome] if outcome else []), events
     # Danach nimmt die Maschine das nächste Kommando an (B-25).

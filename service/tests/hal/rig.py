@@ -97,6 +97,16 @@ class Rig:
         """Warte auf eine Tätigkeit."""
         self.wait(lambda: self.activity == activity, activity, seconds)
 
+    def events(self) -> list[dict[str, object]]:
+        """Nenne, was sich seit dem letzten Mal ereignet hat.
+
+        Der Maschinenprozess schickt je Takt zuerst den Status. Dass schon alles da ist, was dazu
+        gehört, steht erst mit dem nächsten fest.
+        """
+        seen = self.runtime.measured_at
+        self.wait(lambda: self.runtime.measured_at != seen, "der nächste Status", 2.0)
+        return self.runtime.drain_events()
+
     def make_ready(self) -> None:
         """Einschalten und referenzieren."""
         self.accept("machine.enable")

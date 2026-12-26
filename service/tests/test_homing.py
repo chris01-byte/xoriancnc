@@ -101,7 +101,7 @@ def test_a_cam_that_is_too_short_is_named_as_the_reason(rig: Rig, observer: Obse
     rig.until("off", 20.0)
 
     # Zuletzt steht der Grund da, denn die Meldungszeile zeigt die jüngste Störung.
-    *_, reason = rig.runtime.drain_events()
+    *_, reason = rig.events()
     assert str(reason["message"]).startswith(
         "Referenzfahrt der Achse X abgebrochen: Der Referenzschalter war schon wieder frei. Die "
         "Achse steht wahrscheinlich dahinter."
@@ -203,5 +203,4 @@ def _ways(observer: Observer) -> dict[str, tuple[float, float]]:
 
 
 def _failures(rig: Rig) -> list[str]:
-    events = rig.runtime.drain_events()
-    return [str(event["message"]) for event in events if event["name"] == "sequence_failed"]
+    return [str(event["message"]) for event in rig.events() if event["name"] == "sequence_failed"]

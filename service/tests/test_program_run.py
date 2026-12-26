@@ -293,7 +293,7 @@ def test_a_message_cut_inside_an_umlaut_does_not_end_the_control(rig: Rig) -> No
         rig.until("idle")
 
     assert rig.runtime.control_state == "connected"
-    messages = [str(event["message"]) for event in rig.runtime.drain_events()]
+    messages = [str(event["message"]) for event in rig.events()]
     assert sum("äää" in message for message in messages) >= 1
     rig.move("G0 X20")
 
@@ -346,7 +346,7 @@ def test_the_spindle_can_be_emptied(rig: Rig) -> None:
 
 
 def _outcomes(rig: Rig) -> list[object]:
-    return _ended(rig.runtime.drain_events())
+    return _ended(rig.events())
 
 
 def _events_with_notes(rig: Rig, expected: int) -> list[dict[str, object]]:

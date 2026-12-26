@@ -79,7 +79,7 @@ def test_letting_go_stops_the_axis_at_once(
     assert stop.seconds < 0.25, stop
     assert stop.distance_mm < 3.0, stop
     rig.until("idle", 1.0)
-    assert rig.runtime.drain_events() == []
+    assert rig.events() == []
 
 
 def test_without_renewal_the_axis_stops_and_stays(rig: HardOfHearing, observer: Observer) -> None:
@@ -90,7 +90,7 @@ def test_without_renewal_the_axis_stops_and_stays(rig: HardOfHearing, observer: 
 
     assert 0.3 < stop.seconds < 0.75, stop
     assert stop.distance_mm < 16.0, stop
-    assert [entry["name"] for entry in rig.runtime.drain_events()] == ["deadman_stop"]
+    assert [entry["name"] for entry in rig.events()] == ["deadman_stop"]
     # Eine Erneuerung, die erst jetzt kommt, bewegt nichts mehr.
     for _ in range(4):
         assert rig.request("jog.renew", owner="test", axis="x").reason == "jog_ended"
@@ -151,5 +151,5 @@ def test_letting_go_works_even_if_linuxcnc_ignores_it(
 
     assert stop.seconds < seconds, stop
     rig.until(ends_as, 2.0)
-    failures = [entry for entry in rig.runtime.drain_events() if entry["name"] == "sequence_failed"]
+    failures = [entry for entry in rig.events() if entry["name"] == "sequence_failed"]
     assert len(failures) == len(ignored)
