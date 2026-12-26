@@ -207,7 +207,7 @@
         "feed_rate_set": {
           "type": "number",
           "minimum": 0,
-          "description": "Programmierter Vorschub in mm/min."
+          "description": "Programmierter Vorschub in mm/min, auch unter G20. Unter G93 und G95 die Zahl hinter dem F."
         },
         "io": {
           "type": "object",

@@ -46,7 +46,7 @@ from core.state_machine import (
     RejectionReason,
     check_command,
 )
-from core.tool_data import AbortedChange, ToolData, ToolsInUse, tools_from
+from core.tool_data import AbortedChange, ToolData, ToolsInUse, naming_lines, tools_from
 from core.unsafe_code import first_unsafe_line
 
 # SAFETY: A command that waited while this process was stuck is no longer what the operator wants.
@@ -256,7 +256,8 @@ class Operations:
             "tool_change_aborted",
             "warning",
             f"{change} wurde abgebrochen. LinuxCNC rechnet weiter mit {goes_on}. Bitte nachsehen "
-            f"und in MDI nennen, was wirklich steckt, etwa M61 Q{in_spindle} oder M61 Q{wanted}.",
+            f"und in MDI nennen, was wirklich steckt: {naming_lines(in_spindle)} oder "
+            f"{naming_lines(wanted)}.",
         )
 
     def _watch_range(self) -> None:

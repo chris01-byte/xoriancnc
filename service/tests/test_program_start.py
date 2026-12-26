@@ -96,6 +96,68 @@ def test_a_missing_g43_after_a_change_is_noticed(workplace: Workplace, observer:
     assert _reached(observer, 2, min) == pytest.approx(-10.0, abs=0.01)
 
 
+def test_a_length_that_nobody_uses_is_asked_for(workplace: Workplace, observer: Observer) -> None:
+    """# SAFETY: Z ist mit T5 und eingeschalteter Korrektur gesetzt. Schaltet das Programm sie aus,
+    fährt es um die ganze Länge zu tief, und die Prüfung sagte dazu nichts (B-119)."""
+    workplace.rig.move("M61 Q5")
+    workplace.rig.move("G43 H5")
+    workplace.load("G49\nG1 X20 Z-20 F3000\nM2\n")
+    check = workplace.check()
+
+    (finding,) = check["findings"]
+    assert (finding["code"], finding["line"]) == ("tool_length_unused", 2)
+    assert workplace.start(check)["reason"] == "confirmation_required"
+    assert workplace.start(check, "tool_length_unused")["status"] == "accepted"
+    assert workplace.finish() == "finished"
+    # Mit der Korrektur stünde die Achse 50 mm höher.
+    assert _reached(observer, 2, min) == pytest.approx(-20.0, abs=0.01)
+
+
+def test_setting_off_sideways_in_the_depth_is_asked_for(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: So beginnt ein Programm von vorn, nachdem jemand es in der Tasche gestoppt hat. Es
+    zog den Fräser im Eilgang durch das Teil, ohne dass die Prüfung etwas sagte (B-121)."""
+    path = "G0 X60 Y60\nG0 Z-5\nG1 Z-20 F3000\nM2\n"
+    workplace.rig.move("M61 Q9")
+    workplace.rig.move("G0 X20 Y20 Z-20")
+    workplace.load(path)
+    check = workplace.check()
+    assert [(found["code"], found["line"]) for found in check["findings"]] == [("low_start", 1)]
+    assert workplace.start(check)["reason"] == "confirmation_required"
+
+    # Mit M6 fährt Z zuerst nach oben, auch wenn das Werkzeug schon steckt.
+    workplace.load(f"T9 M6\n{path}")
+    check = workplace.check()
+    assert codes(check) == []
+    begin = time.monotonic()
+    assert workplace.start(check)["status"] == "accepted"
+    assert workplace.finish() == "finished"
+    samples = [sample for sample in observer.samples() if sample.time >= begin]
+    sideways = next(sample for sample in samples if sample.x > 20.5)
+    assert sideways.pins[POSITIONS[2]] == pytest.approx(0.0, abs=0.01)
+
+
+def test_the_sample_program_of_the_wiki_does_what_it_says(
+    repository_root: Path, workplace: Workplace, observer: Observer
+) -> None:
+    """Wer es abschreibt, soll keine Rückfrage bekommen, die er nicht versteht."""
+    wiki = (repository_root / "docs" / "wiki" / "programme.md").read_text(encoding="utf-8")
+    text = wiki.partition("```gcode\n")[2].partition("```")[0]
+    assert text.count("\n") > 5
+    workplace.accept("tool.table.update", tools=[_tool(1, 1, 50.0)])
+    workplace.rig.move("G10 L2 P1 X100 Y100 Z-110 R0")
+    workplace.load(text)
+    check = workplace.check()
+
+    assert codes(check) == []
+    assert workplace.start(check)["status"] == "accepted"
+    _change_tools(workplace, 1)
+    assert workplace.finish() == "finished"
+    # 50 mm Werkzeug, Nullpunkt bei -110, 1 mm tief.
+    assert _reached(observer, 2, min) == pytest.approx(-61.0, abs=0.01)
+
+
 @pytest.mark.parametrize(
     ("spindle", "code", "words"),
     [

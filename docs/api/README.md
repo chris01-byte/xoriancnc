@@ -218,15 +218,17 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `travel_exceeded` | `block` | Die Bahn verlässt den Verfahrweg einer Achse |
 | `tool_missing` | `block` | Ein Werkzeug steht nicht in der Werkzeugtabelle, auch das schon eingesetzte |
 | `unsafe_code` | `block` | Das Programm schreibt Dateien oder führt Befehle des Rechners aus |
-| `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, Drehzyklen (`G70` bis `G72`), ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur |
+| `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, Drehzyklen (`G70` bis `G72`), die in LinuxCNC unfertigen Bohrzyklen `G87` und `G88`, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur |
 | `tool_length_zero` | `confirm` | Ein benutztes Werkzeug hat die Länge 0, oder das Programm schaltet die Längenkorrektur bei leerer Spindel ein |
 | `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen: Nach dem Wechsel fehlt ein `G43`, oder das `H` ist falsch |
+| `tool_length_unused` | `confirm` | Ein Werkzeug arbeitet ohne Längenkorrektur, hat aber laut Tabelle eine Länge. Das stimmt nur, wenn Z mit genau diesem Werkzeug und ohne Korrektur gesetzt ist |
 | `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
 | `tool_change_aborted` | `confirm` | Der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren. Danach fragt es nicht |
+| `low_start` | `confirm` | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und erst danach nach oben.  Nach einem „Stopp" im Werkstück zöge es den Fräser quer hindurch. Beginnt es mit `M6`, fährt Z vorher nach oben |
 | `slanting_move` | `confirm` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, auch auf dem Weg nach oben vor `M6`. Das geschieht nach einem `G40` ohne Weg und nach einer neuen Drehung (`G10 … R`) bei aktivem `G52` oder `G92` |
 | `wcs_changed` | `confirm` | Es gilt ein anderes Nullpunktsystem als zuletzt |
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
-| `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
+| `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert. Oder mit `G74`, `G84`: Spindel und Achse sind gar nicht gekoppelt |
 | `unset_parameter` | `confirm` | Das Programm liest einen Wert, den es nicht selbst gesetzt hat, etwa `#100`. Geprüft ist es für 0 |
 | `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft |
 | `slanting_move_in_air` | `note` | Dasselbe wie `slanting_move`, aber die ganze Fahrt liegt höher als jeder Schnitt davor |
@@ -400,9 +402,11 @@ Grundlage ist ADR-0028. Der Service hat zwei Zugänge mit denselben Wegen:
 | Rolle nach der Anmeldung | `operator` | `observer` |
 
 **Herkunft.** Eine Anfrage, deren `Host` kein eigener Name ist, bekommt `403` und `forbidden`,
-ebenso eine mit fremdem `Origin` und jede, die laut `Sec-Fetch-Site` eine fremde Seite auslöst.
-Das gilt für jeden Weg, auch für `/ws`, `/health` und die Oberfläche selbst. Programme, die kein
-Browser sind, schicken kein `Origin` und brauchen auch keines.
+ebenso eine mit fremdem `Origin` und eine, die laut `Sec-Fetch-Site` eine fremde Seite auslöst.
+Nur als ganze Seite öffnen darf ein Link die Oberfläche von überall. Das gilt für jeden Weg, auch
+für `/ws`, `/health` und die Oberfläche selbst. Programme, die kein Browser sind, schicken kein
+`Origin` und brauchen auch keines. Wer im Browser die falsche Adresse öffnet, bekommt statt JSON
+einen Satz zu lesen.
 
 **Anmeldung.** Jede Verbindung beginnt ohne Rolle. Der Service schickt als Erstes
 `access.required`. Bis zur Anmeldung folgt weder Status noch Meldung, und er liest nur

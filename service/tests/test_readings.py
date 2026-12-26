@@ -61,6 +61,21 @@ def test_active_codes_are_named_as_in_the_program() -> None:
     assert machine["active_mcodes"] == ["M3", "M5"]
 
 
+@pytest.mark.parametrize(
+    ("gcodes", "feed"),
+    [
+        ((7, 10, 210), 600.0),
+        ((7, 10, 200), 15240.0),
+        ((200, 10, 210), 600.0),  # Ganz vorn steht die Zeile, nicht G20.
+    ],
+)
+def test_the_programmed_feed_is_always_in_millimetres(gcodes: tuple[int, ...], feed: float) -> None:
+    """Unter G20 stand „600 mm/min“ da, und die Achse fuhr 15 m/min."""
+    machine = _document(gcodes=gcodes, settings=(0.0, 600.0, 0.0))
+
+    assert machine["feed_rate_set"] == pytest.approx(feed)
+
+
 @pytest.mark.parametrize(("index", "name"), list(enumerate(COORDINATE_SYSTEMS, start=1)))
 def test_every_coordinate_system_has_its_own_name(index: int, name: str) -> None:
     """G59.1 bis G59.3 dürfen nicht als ein anderes erscheinen."""

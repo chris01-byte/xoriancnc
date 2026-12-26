@@ -75,6 +75,8 @@ OFFSETS = "core/machine/offsets.py"
 ACTIVITY = "core/machine/activity.py"
 TOOL_CHANGE = "core/machine/tool_change.py"
 READINGS = "core/machine/readings.py"
+APPROACH = "core/preview/approach.py"
+TOOL_DATA = "core/tool_data.py"
 RECORDER = "core/preview/recorder.py"
 ARCS = "core/preview/arcs.py"
 INTERPRETER = "core/preview/interpreter.py"
@@ -126,7 +128,8 @@ FIRST_TESTS = {
     STATUS_FIELDS: ("test_commands.py", "test_tool_table.py"),
     MESSAGE_STORE: ("test_command_stream.py",),
     COMMANDS: ("test_commands.py", "test_tool_table.py", "test_program_runner.py"),
-    RECORDER: ("test_preview.py",),
+    RECORDER: ("test_preview.py", "test_approach.py"),
+    TOOL_DATA: ("test_program_check.py", "test_operations.py"),
     INTERPRETER: ("test_preview.py",),
     PROGRAM_TEXT: ("test_preview.py",),
     WORKER: ("test_preview.py", "test_preview_service.py"),
@@ -149,6 +152,120 @@ class Mutation:
 
 
 FAULTS: tuple[Mutation, ...] = (
+    Mutation(
+        "Losfahren in der Tiefe, und erst nach dem Schnitt geht es hoch: Niemand fragt",
+        APPROACH,
+        "        if self._has_plunged and self._is_own_height and is_sideways and is_rapid:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Wer am Ende nach oben fährt, muss jedes Mal etwas bestätigen",
+        APPROACH,
+        "        if self._has_plunged and self._is_own_height and is_sideways and is_rapid:\n",
+        "        if self._has_plunged and self._is_own_height and is_rapid:\n",
+    ),
+    Mutation(
+        "Die Höhe zum Wechseln gilt als die des Programms",
+        APPROACH,
+        "        self._is_own_height = False\n        if self._line",
+        "        if self._line",
+    ),
+    Mutation(
+        "Im Eilgang hinab, und die Prüfung fragt trotzdem",
+        APPROACH,
+        "if self._line is None or is_rapid or ends_mm",
+        "if self._line is None or ends_mm",
+    ),
+    Mutation(
+        "Die Fahrt nach oben vor dem Wechsel verlangt eine Bestätigung",
+        RECORDER,
+        "            self._approach.lift_for_change()\n",
+        "",
+    ),
+    Mutation(
+        "Losfahren in der Tiefe bemerkt niemand",
+        RECORDER,
+        '        self._follow_approach(end, is_rapid=motion == "rapid")\n',
+        "",
+    ),
+    Mutation(
+        "Losfahren mit einem Bogen in der Tiefe bemerkt niemand",
+        RECORDER,
+        "        self._follow_approach(points[-1], is_rapid=False, is_arc=True)\n",
+        "",
+    ),
+    Mutation(
+        "Losfahren mit einem vollen Kreis in der Tiefe bemerkt niemand",
+        RECORDER,
+        "is_rapid=False, is_arc=True)",
+        "is_rapid=False)",
+    ),
+    Mutation(
+        "Eine Rundung im Mikrometer verlangt eine Bestätigung",
+        APPROACH,
+        "        if abs(ends_mm - begins_mm) <= _SAME_HEIGHT_MM:\n",
+        "        if ends_mm == begins_mm:\n",
+    ),
+    Mutation(
+        "G87 und G88 fahren seitwärts aus der Bohrung, und niemand sperrt sie",
+        RECORDER,
+        '            self._refuse("unfinished_cycle")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Gewinde ohne Kopplung bestätigt niemand",
+        RECORDER,
+        "            self._tapping_cycle_line = self.line\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Die gefährlichen Bohrzyklen gelten als harmlose Zeilen",
+        PROGRAM_TEXT,
+        "8[0-3569]",
+        "8\\d",
+    ),
+    Mutation(
+        "Dass eine Werkzeuglänge nicht zählt, sagt niemand",
+        RECORDER,
+        "            self._uncompensated.setdefault(used.number, used)\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Der Eilgang vor dem G43 verlangt eine Bestätigung",
+        RECORDER,
+        "        elif works and offset == 0 and tool.length_mm != 0:\n",
+        "        elif offset == 0 and tool.length_mm != 0:\n",
+    ),
+    Mutation(
+        "Ein vergessenes G43 steht zweimal im Startdialog",
+        PROGRAM_CHECK,
+        "    if preview.wrong_lengths:\n        return",
+        "    if False:\n        return",
+    ),
+    Mutation(
+        "Unter G20 steht der Vorschub 25-mal zu klein da",
+        READINGS,
+        "25.4 if _INCHES in stat.gcodes[1:] else 1.0",
+        "1.0",
+    ),
+    Mutation(
+        "In Zeile 200 steht der Vorschub 25-mal zu groß da",
+        READINGS,
+        "_INCHES in stat.gcodes[1:]",
+        "_INCHES in stat.gcodes",
+    ),
+    Mutation(
+        "Die Meldung nennt M61 ohne die Länge, und das Werkzeug fährt zu tief",
+        TOOL_DATA,
+        'f"M61 Q{tool} und dann " + (f"G43 H{tool}" if tool else "G49")',
+        'f"M61 Q{tool}"',
+    ),
+    Mutation(
+        "Wer sich im Namen vertut, liest JSON",
+        STATUS_STREAM,
+        'if request.headers.get("Sec-Fetch-Dest") == "document":',
+        "if False:",
+    ),
     Mutation(
         "Großbuchstaben im Namen der Freigabe sperren alle Beobachter aus",
         ACCESS,

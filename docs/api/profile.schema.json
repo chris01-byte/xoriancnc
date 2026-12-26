@@ -9,7 +9,7 @@
       "type": "object",
       "description": "Name und Art der Maschine.",
       "properties": {
-        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Frei wählbar, nur druckbare Zeichen." },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Frei wählbar, nur druckbare Zeichen, auch kein geschütztes Leerzeichen." },
         "type": { "const": "mill", "description": "Bisher gibt es nur Fräsmaschinen." },
         "units": { "const": "mm", "description": "Das Profil rechnet in Millimetern. Ein Programm darf trotzdem in Zoll geschrieben sein (G20)." }
       },

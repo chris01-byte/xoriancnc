@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from functools import wraps
 from typing import Any, Final, Literal, Protocol
 
+from core.preview.approach import Approach
 from core.preview.arcs import TURN, Arc, PlannedEnd, arc_steps, swept_angle
 from core.preview.job import (
     Dynamics,
@@ -49,6 +50,8 @@ _WHOLE_TURN: Final = 1e-5
 _EXACT_PATH_MODES: Final = frozenset({610, 611})
 _ARC_MODES: Final = frozenset({20, 30})
 _TURNING_CYCLES: Final = (70.0, 71.0, 71.1, 71.2, 72.0, 72.1, 72.2)
+_UNFINISHED_CYCLES: Final = (87.0, 88.0)
+_TAPPING_CYCLES: Final = (74.0, 84.0)
 _CANNED_CYCLES: Final = frozenset({730, 810, 820, 830, 840, 850, 860, 870, 880, 890})
 _THREADS: Final = (33.0, 33.1, 76.0)
 """Hier bestimmt die Spindel, wie schnell die Achse fährt."""
@@ -241,6 +244,7 @@ class Recorder:
         self._tool_changes = 0
         self._without_length: dict[int, UsedTool] = {}
         self._wrong_lengths: dict[int, WrongLength] = {}
+        self._uncompensated: dict[int, UsedTool] = {}
         self._first_length: WrongLength | None = None
         """Mit welcher Länge das erste Werkzeug arbeitet, ob richtig oder falsch."""
         self._noted: Literal["rapid", "feed"] | None = None
@@ -251,8 +255,10 @@ class Recorder:
         self._slanting: dict[int, float] = {}
         """Zeilen, in denen X und Y mitfahren, ohne genannt zu sein, und wie weit."""
         self._slanting_in_air: dict[int, float] = {}
+        self._approach = Approach()
         self._probing_line: int | None = None
         self._tapping_line: int | None = None
+        self._tapping_cycle_line: int | None = None
         self._tool_table_line: int | None = None
         self.unsupported: Unsupported | None = None
         """Der erste Befehl, mit dem die Bahn nicht zu prüfen ist."""
@@ -290,8 +296,11 @@ class Recorder:
             missing_tools=tuple(missing_tools),
             without_length=tuple(self._without_length.values()),
             wrong_lengths=tuple(self._wrong_lengths.values()),
+            uncompensated=tuple(self._uncompensated.values()),
+            low_start_line=self._approach.low_start_line,
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
+            tapping_cycle_line=self._tapping_cycle_line,
             slanting_move=_first(self._slanting),
             slanting_move_in_air=_first(self._slanting_in_air),
             rounding_line=self._rounding_line,
@@ -490,6 +499,12 @@ class Recorder:
                 self._view.move_to(self._told_position())
         if block.has("g", *_TURNING_CYCLES):
             self._refuse("turning_cycle")
+        if block.has("g", *_UNFINISHED_CYCLES):
+            # SAFETY: G88 stops at the bottom, so that somebody lifts the tool by hand. Nobody can
+            # jog there, and the next rapid goes sideways in the hole. G87 plunges beside it.
+            self._refuse("unfinished_cycle")
+        if block.has("g", *_TAPPING_CYCLES) and self._tapping_cycle_line is None:
+            self._tapping_cycle_line = self.line
         if block.has("g", *_SPLINES):
             # SAFETY: LinuxCNC leaves straight ones out and begins the next rapid at their start,
             # 9.5 mm beside the checked path. Points of a G5.2 without G5.3 go into the next
@@ -688,6 +703,7 @@ class Recorder:
         if motion == "feed":
             self._begin_feed()
         start = self._tip
+        self._follow_approach(end, is_rapid=motion == "rapid")
         if self._text.may_mislead:
             self._notice_slant(end)
             self._note_height([end], cuts=motion == "feed")
@@ -718,6 +734,7 @@ class Recorder:
             self._tip = points[-1]
             return
         start = self._tip
+        self._follow_approach(points[-1], is_rapid=False, is_arc=True)
         if self._text.may_mislead:
             self._notice_slant(points[-1])
             self._note_height(points, cuts=True)
@@ -747,6 +764,21 @@ class Recorder:
             self._cut_at_mm = max(self._cut_at_mm, *(self._height(point) for point in points))
         if cuts and (is_sideways or descends):
             self._plunged_from_mm = max(self._plunged_from_mm, self._descended_from_mm)
+
+    def _follow_approach(self, end: Vector, *, is_rapid: bool, is_arc: bool = False) -> None:
+        if self._clears_for_change:
+            self._approach.lift_for_change()
+            return
+        start = self._tip
+        # Ein voller Kreis endet, wo er beginnt.
+        is_sideways = is_arc or math.dist(end[:2], start[:2]) > _SAME_PLACE_MM
+        self._approach.follow(
+            self.line,
+            self._height(start),
+            self._height(end),
+            is_sideways=is_sideways,
+            is_rapid=is_rapid,
+        )
 
     def _height(self, point: Vector) -> float:
         """Nenne die Höhe der wirklichen Spitze. ``G49`` und ein anderes ``H`` ändern sie nicht."""
@@ -830,6 +862,8 @@ class Recorder:
             self._used.setdefault(used.number, used)
         if self._compensated and offset == 0:
             self._without_length.setdefault(used.number, used)
+        elif works and offset == 0 and tool.length_mm != 0:
+            self._uncompensated.setdefault(used.number, used)
         if works and (tool.length_mm != 0 or offset != 0):
             # SAFETY: With a single tool and no G43 the zero point is set with that tool, its length
             # does not matter. But the tips of all tools have to be off by the same amount. If not,

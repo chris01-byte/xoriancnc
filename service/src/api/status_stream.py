@@ -68,6 +68,10 @@ _HEALTH_LINK_VALUES = {
 }
 _NEVER_CACHED = {"Cache-Control": "no-store"}
 _NETWORK_RETRY_SECONDS = 30.0
+_WRONG_ADDRESS = (
+    "XorianCNC antwortet unter dieser Adresse nicht. Es gelten nur die Namen, die beim Einrichten "
+    "des Zugangs angegeben wurden. Am Rechner der Maschine ist es http://127.0.0.1:8400."
+)
 _NETWORK_CLOSED: Mapping[str, str | None] = {"state": "closed", "address": None, "cause": None}
 # Ein Client mit verstopfter Leitung nimmt nichts mehr an, auch keinen Abschied.
 _FAREWELL_SECONDS = 1.0
@@ -481,11 +485,16 @@ class StatusWebSocketServer:
         if objection is None:
             return await handler(request)
         self._faults.note("access", f"Fremde Anfrage abgewiesen: {objection}")
-        response = self._http_error(
-            "forbidden",
-            "Unter dieser Adresse oder von dieser Seite aus ist die Oberfläche nicht erreichbar.",
-            status=403,
-        )
+        if request.headers.get("Sec-Fetch-Dest") == "document":
+            # Hier steht ein Mensch vor dem Browser, vielleicht nur mit dem falschen Namen.
+            response = web.Response(text=_WRONG_ADDRESS, status=403)
+        else:
+            response = self._http_error(
+                "forbidden",
+                "Unter dieser Adresse oder von dieser Seite aus ist die Oberfläche nicht "
+                "erreichbar.",
+                status=403,
+            )
         response.force_close()
         return response
 
@@ -752,9 +761,6 @@ class StatusWebSocketServer:
             await self._turn_away(session)
             return
         admission = await session.entrance.gate.admit(str(message["secret"]))
-        if admission.role is not None:
-            session.role = admission.role
-            session.access_token = session.entrance.issue_token(admission.role)
         if admission.role is None:
             # SAFETY: Anybody may try as often as they like, 700 times a second in the trial. With a
             # line for each the log was full within minutes, and nothing else went into it any more.
@@ -765,6 +771,8 @@ class StatusWebSocketServer:
             )
             self._faults.note("access", f"Anmeldung von {session.peer} abgelehnt, {cause}.")
         else:
+            session.role = admission.role
+            session.access_token = session.entrance.issue_token(admission.role)
             record(
                 "access",
                 "info",
@@ -772,6 +780,8 @@ class StatusWebSocketServer:
                 role=admission.role,
                 **session.log.origin,
             )
+        # SAFETY: The answer goes out before the first status. Whoever reads the status first would
+        # not know yet whether „Stopp“ is allowed.
         session.outbox.post(
             _json_text(_access_response(message_id, admission, session.access_token))
         )

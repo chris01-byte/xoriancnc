@@ -33,6 +33,7 @@ UnsupportedKind = Literal[
     "open_compensation",
     "spline",
     "turning_cycle",
+    "unfinished_cycle",
     "no_end",
 ]
 
@@ -278,8 +279,15 @@ class Summary:
     without_length: tuple[UsedTool, ...] = ()
     """Damit fährt das Programm bei eingeschalteter Längenkorrektur (G43), und die ist 0."""
     wrong_lengths: tuple[WrongLength, ...] = ()
+    uncompensated: tuple[UsedTool, ...] = ()
+    """Damit arbeitet das Programm ohne Längenkorrektur, obwohl die Tabelle eine Länge nennt."""
+    low_start_line: int | None = None
+    """Hier fährt es zur Seite, bevor es selbst eine Höhe wählt, und danach nach oben."""
     probing_line: int | None = None
     tapping_line: int | None = None
+    """Gewinde mit ``G33.1``, bei dem die Achse der Spindel folgt."""
+    tapping_cycle_line: int | None = None
+    """Gewinde mit ``G74`` oder ``G84``. Spindel und Achse wissen nichts voneinander."""
     slanting_move: SlantingMove | None = None
     """Der erste, bei dem das Werkzeug noch am Teil stehen kann."""
     slanting_move_in_air: SlantingMove | None = None
@@ -312,8 +320,11 @@ class Summary:
                 WrongLength(**wrong)
                 for wrong in document["wrong_lengths"]  # type: ignore[attr-defined]
             ),
+            uncompensated=_used_tools(document["uncompensated"]),
+            low_start_line=document["low_start_line"],  # type: ignore[arg-type]
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
+            tapping_cycle_line=document["tapping_cycle_line"],  # type: ignore[arg-type]
             slanting_move=_slanting_move(document["slanting_move"]),
             slanting_move_in_air=_slanting_move(document["slanting_move_in_air"]),
             rounding_line=document["rounding_line"],  # type: ignore[arg-type]

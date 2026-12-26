@@ -33,7 +33,7 @@ kann.
 | **Totmann:** Ein gehaltener Jog endet, wenn die Oberfläche ihn 0,5 s lang nicht erneuert | Eine Achse fährt nicht weiter, wenn Browser oder Netz hängen |
 | **Freigabekette im Echtzeitteil:** Fehlt das Lebenszeichen 0,15 s, bremst sie, nach 0,3 s schaltet sie ab | Auch ein Absturz der Steuerung hält die Achsen an und schaltet die Spindel aus. Eine Referenzfahrt endet dabei ohne Bremsen, mit dem Abschalten |
 | **Referenz verfällt beim Ausschalten** | Eine von Hand verschobene Achse fährt nicht an die falsche Stelle |
-| **Startprüfung:** Ohne sie startet kein Programm | Wege außerhalb des Verfahrwegs, fehlende Werkzeuge und ein vergessenes `G43` nach einem Wechsel fallen vorher auf |
+| **Startprüfung:** Ohne sie startet kein Programm | Wege außerhalb des Verfahrwegs, fehlende Werkzeuge, ein vergessenes `G43` und ein Start aus der Tiefe fallen vorher auf |
 | **Laufkopie:** Gefahren wird die Fassung, die geprüft wurde | Eine Änderung an der Datei wirkt nicht mitten im Lauf |
 | **Halten statt Tippen** beim Werkzeugwechsel und bei „Fortsetzen“ | Ein Versehen setzt die Spindel nicht in Gang |
 | **Alte Werte verschwinden** nach 2 s | Niemand verlässt sich auf eine eingefrorene Anzeige |

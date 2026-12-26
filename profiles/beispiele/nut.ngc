@@ -2,7 +2,8 @@
 (Keine Vorlage: ohne Spindel und ohne Werkzeuglaenge, im Eilgang bis unter die Null)
 (G49 hebt eine Laengenkorrektur auf, die ein anderes Programm hinterlassen hat)
 G21 G90 G17 G49
-G0 X20 Y20 Z-2
+G0 Z-2
+G0 X20 Y20
 G1 Z-12 F200
 G1 X80 Y20 F400
 G3 X90 Y30 I0 J10

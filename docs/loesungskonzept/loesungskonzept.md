@@ -1115,14 +1115,14 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42, B-94 bis B-103 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16, B-104 bis B-106 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65, B-107 bis B-117 |
-| LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-64 |
+| LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-47, B-48, B-64, B-119 bis B-123 |
 | LP-9 Profil 2 und Mesa-Generator | **groß** | B-08, B-21, B-26, B-46, B-52, B-54 |
 | LP-10 Nullpunkte, Werkzeuge, Profilstände | mittel | B-29, B-30, B-31, B-41, B-57, B-63, B-118 |
 | LP-11 Antasten und Werkzeuglänge | mittel | B-01 (Abheben), B-02, B-04, B-05, B-06, B-32, B-56 |
 | LP-12 Probelauf mit Z-Sperre | klein | B-01, baut die in LP-3 entfernte Funktion neu |
 | LP-13 Einrichtbetrieb und Assistent | mittel | B-45, B-53 |
 | LP-14 Editor und Expertenmodus | klein | B-39, B-40 |
-| LP-15 Installation, Kiosk, Update, Sicherung | **groß** | B-47, B-48, B-49, B-65 |
+| LP-15 Installation, Kiosk, Update, Sicherung | **groß** | B-49, B-65 |
 | LP-16 Schnittstelle für KI-Agenten | mittel | Wunsch vom 26.12.2026 (Abschnitt 5 Q) |
 
 **Regeln für jedes Paket**
@@ -1427,6 +1427,16 @@ Hinweise aus LP-8 für die nächsten Pakete:
 - LP-15: Das neue Kioskfenster muss die Startseite oder den Schlüssel lesen können. Chromium als Snap darf es
   nicht. `update.sh` baut seit LP-8 neben der laufenden Fassung und tauscht erst, wenn die Maschine ein
   zweites Mal ruht. Den Weg zurück gibt es noch nicht.
+- **Was der Bildschirm der Maschine braucht, darf an nichts anderem hängen.** Volle Platte, ungültiges Profil,
+  gestörtes Netz, ein alter Link im selben Fenster: Jedes davon nahm der Maschine im Versuch das „Stopp".
+- LP-10: Die Startprüfung weiß nicht, mit welcher Länge Z gesetzt wurde, und fragt deshalb (B-119). Merkt sich der
+  Service zu jedem Nullpunkt Werkzeug und Korrektur, kann er es selbst entscheiden.
+- LP-14: Ein Kommentar mit `<`, etwa `(Vorschub so < 500)`, gilt beim Speichern manchmal als gesperrter Befehl. Der
+  Editor soll die Stelle zeigen und sagen, was hilft.
+- LP-15: Stürzt die Seite im Kiosk ab, bleibt die Fehlerseite des Browsers stehen, ohne „Stopp". Das neue Kioskfenster
+  muss sie von selbst neu laden. Die Blase für Downloads rät außerdem zu Esc, und das ist hier „Stopp".
+- LP-15: `network-online.target` verzögert den Start ohne Netz um bis zu zwei Minuten. Für das Zusehen ist es nicht mehr
+  nötig, der Service versucht es alle 30 s. Die Karte am Netzwerkkabel braucht es vielleicht noch.
 - LP-15: Der Treiber der Karte schreibt Firewall-Regeln und schaltet IPv6 an der Netzwerkkarte ab. Die Regeln
   gehen mit den neuen Einschränkungen von systemd, ausprobiert ohne Karte. IPv6 gab es in der Prüfumgebung
   nicht.
@@ -1773,9 +1783,9 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-4 (vorgezogen) | `program-source.test.tsx` | behoben |
 | B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10, `setup-view.test.tsx` | teilweise (Jog-Geschwindigkeit wählbar, der Rest mit LP-13) |
 | B-46 | S2 | Drahtbruch an Not-Aus- und Endschaltern bleibt unbemerkt | K | LP-9 | P13 | erprobt |
-| B-47 | S2 | Update kann eine laufende Bewegung abbrechen | O | LP-15 | – | Entwurf |
-| B-48 | S3 | `update.sh` scheitert immer an Git | O | LP-15 | – | Entwurf |
-| B-49 | S3 | Installation nach Anleitung gelingt nicht | O | LP-15 | P14 | teilweise |
+| B-47 | S2 | Update kann eine laufende Bewegung abbrechen | O | LP-8 (vorgezogen) | `test_deploy_scripts.py`, Wegwerf-Installation | behoben |
+| B-48 | S3 | `update.sh` scheitert immer an Git | O | LP-8 (vorgezogen) | Wegwerf-Installation | behoben |
+| B-49 | S3 | Installation nach Anleitung gelingt nicht | O | LP-8, LP-15 | P14, Wegwerf-Installation | teilweise (Dienst und Update gehen auf Ubuntu 26.04, der Kiosk mit LP-15) |
 | B-50 | S3 | Der Dienst schreibt kein Protokoll | A | LP-2 | – | behoben |
 | B-51 | S3 | Not-Aus und veraltete Werte fallen nicht auf | L | LP-7 | `frame.test.tsx`, `diagnostics-view.test.tsx` | behoben |
 | B-52 | S3 | Profilprüfung lässt Unsinn durch | K | LP-9 | P13 | teilweise |
@@ -1845,12 +1855,17 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-116 | **S1** | Mit einem losen Referenzschalter gilt eine Achse als referenziert und steht ganz woanders, ohne Meldung | K | LP-7 | `test_homing.py`, `test_homing_watch.py` | weitgehend behoben (höchstens 5 % bleiben, gerechnet) |
 | B-117 | S2 | Nach einem Not-Aus mitten in „Alle Achsen referenzieren“ lässt sich die Maschine erst nach einem Neustart des Service wieder einschalten | K | LP-7 | `test_homing.py`, `test_operations.py` | behoben |
 | B-118 | S2 | Die von Hand übernommene Werkzeuglänge hängt vom gewählten Koordinatensystem ab, und die Oberfläche sagt es nicht | H | LP-10 | – | offen, sicherer Weg im [Wiki](../wiki/nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
+| B-119 | **S1** | Ein Programm ohne `G43` fährt um die ganze Werkzeuglänge zu tief, wenn Z mit Längenkorrektur gesetzt ist, und niemand fragt | E | LP-8 | `test_program_start.py`, `test_program_check.py` | behoben (Start erst nach Rückfrage) |
+| B-120 | **S1** | `G88` hält in der Tiefe und fährt danach seitwärts weiter, `G87` sticht neben der Bohrung ein, `G74` und `G84` kehren die Spindel ohne Kopplung um | E | LP-8 | `test_preview.py`, `test_program_check.py` | behoben (`G87`, `G88` gesperrt, sonst Rückfrage) |
+| B-121 | **S1** | Ein neuer Start nach „Stopp“ im Werkstück zieht den Fräser im Eilgang quer hindurch, und niemand fragt | E | LP-8 | `test_program_start.py`, `test_approach.py` | behoben (Rückfrage, soweit am Programm zu erkennen) |
+| B-122 | S3 | Unter `G20` steht der Vorschub 25-mal zu klein auf dem Bildschirm | F | LP-8 | `test_status_truth.py`, `test_readings.py` | behoben |
+| B-123 | **S1** | Meldung und Startdialog raten nach einem abgebrochenen Wechsel nur zu `M61`. Dann gilt die Länge des alten Werkzeugs weiter | G | LP-8 | `test_operations.py`, `test_program_check.py` | behoben |
 
-B-66 bis B-118 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-8 auf, B-67 bis
+B-66 bis B-123 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-8 auf, B-67 bis
 B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
-Programme. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105 und B-106 kamen erst mit
-der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6 und den Schutz der
-Seite aus LP-5.
+Programme. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106 und B-123 kamen erst
+mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den Schutz der
+Seite aus LP-5 und die Meldungen aus LP-6.
 
 - **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
   die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs.
@@ -1976,6 +1991,17 @@ Seite aus LP-5.
   zwischendurch einen Nullpunkt setzt und dann ein weiteres Werkzeug übernimmt, bekommt eine Länge, die nicht zu
   den übrigen passt. Aufgefallen ist es beim Schreiben des Wikis, durchgespielt am LinuxCNC-Simulator. Bis LP-10 hilft
   ein eigenes Koordinatensystem, das nur für Längen da ist.
+- **B-119:** Wer Z nach der Anleitung im Wiki setzt, hat die Länge eingeschaltet. Steht am Anfang des Programms ein
+  `G49`, wie in vielen, senkt das die Spitze um die ganze Länge. Mit einem einzigen Werkzeug sagte die Startprüfung
+  dazu nichts, denn der Nullpunkt könnte ja ohne Länge gesetzt sein. Jetzt fragt sie.
+- **B-120:** LinuxCNC nennt `G87` und `G88` in seiner Anleitung selbst nicht fertig. `G88` hält unten an, damit jemand
+  Z von Hand hebt. Joggen geht dort nicht, und nach „Fortsetzen" fuhr die Achse im Eilgang in der Bohrung zur Seite.
+- **B-121:** Das Programm beginnt dort, wo die Achsen stehen. Vor `M6` fährt Z von selbst nach oben. Beginnt es aber mit
+  `G0 X… Y…`, geht es quer durchs Teil. Wo das Werkstück ist, weiß die Prüfung nicht. Sie vergleicht, wie hoch das
+  Programm selbst zur Seite fährt, sobald es eine Höhe gewählt hat. Tut es das nie, kann sie nichts sagen.
+- **B-122:** LinuxCNC nennt die Zahl hinter dem `F` so, wie sie dasteht. Bei `G20 F10` stand „10 mm/min" da statt 254.
+- **B-123:** `M61 Q3` sagt nur, welches Werkzeug steckt. Welche Länge gilt, ändert erst `G43 H3`. Dieselbe Lücke stand in
+  der ersten Fassung des Wikis, dort fiel sie einem unabhängigen Prüfer auf.
 
 ---
 

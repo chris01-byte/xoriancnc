@@ -218,6 +218,28 @@ def test_the_length_of_another_tool_must_be_confirmed(profile: MachineProfile) -
     assert [found.code for found in _find(profile, changing, tools)] == ["tool_table_changed"]
 
 
+def test_a_length_that_nobody_uses_must_be_confirmed(profile: MachineProfile) -> None:
+    """# SAFETY: Ist Z mit eingeschalteter Korrektur gesetzt und steht im Programm ein G49, fährt es
+    um die ganze Länge zu tief. Die Prüfung sagte dazu nichts, und der Dialog nannte die 50 mm."""
+    preview = Summary(INSIDE, tools=(UsedTool(5, 1),), uncompensated=(UsedTool(5, 4),))
+
+    (finding,) = _find(profile, preview, TOOLS)
+
+    assert (finding.code, finding.line, finding.severity) == ("tool_length_unused", 4, "confirm")
+    assert "T5" in finding.message and "50 mm" in finding.message and "G43" in finding.message
+    # Passt schon die Länge nicht zum Werkzeug, sagt das der andere Befund.
+    wrong = replace(preview, wrong_lengths=(WrongLength(5, 9, 0.0, 50.0),))
+    assert [found.code for found in _find(profile, wrong, TOOLS)] == ["tool_length_mismatch"]
+
+
+def test_setting_off_sideways_from_below_must_be_confirmed(profile: MachineProfile) -> None:
+    """# SAFETY: Nach „Stopp" in der Tasche zog der nächste Start den Fräser quer durchs Teil."""
+    (finding,) = _find(profile, Summary(INSIDE, low_start_line=7))
+
+    assert (finding.code, finding.line, finding.severity) == ("low_start", 7, "confirm")
+    assert "Z nach oben" in finding.message
+
+
 # ---- Übrige Befunde ------------------------------------------------------------------------------
 
 
@@ -271,8 +293,11 @@ def test_every_uncheckable_command_has_its_own_explanation(profile: MachineProfi
 
 def test_tapping_must_be_confirmed(profile: MachineProfile) -> None:
     (finding,) = _find(profile, Summary(INSIDE, tapping_line=5))
-
     assert (finding.code, finding.line, finding.blocks) == ("tapping", 5, False)
+
+    (finding,) = _find(profile, Summary(INSIDE, tapping_cycle_line=6))
+    assert (finding.code, finding.line, finding.blocks) == ("tapping", 6, False)
+    assert "Ausgleichsfutter" in finding.message
 
 
 @pytest.mark.parametrize(
@@ -432,7 +457,10 @@ def test_after_an_aborted_change_the_tool_in_the_spindle_must_be_confirmed(
     if aborted is not None and found:
         (finding,) = findings
         believed = "noch T5?" if aborted.in_spindle else "Spindel wirklich noch leer?"
-        assert believed in finding.message and f"M61 Q{aborted.wanted[0]} " in finding.message
+        wanted = aborted.wanted[0]
+        # SAFETY: M61 allein lässt die alte Länge gelten.
+        both = f"M61 Q{wanted} und dann {f'G43 H{wanted}' if wanted else 'G49'}"
+        assert believed in finding.message and both in finding.message
         assert ("Steckt schon T7," in finding.message) is (aborted.wanted == (7,))
         assert ("Steckt nichts mehr," in finding.message) is (aborted.wanted == (0,))
         assert finding.severity == "confirm"
@@ -445,8 +473,8 @@ def test_after_several_aborted_changes_the_question_names_every_tool(
     (finding,) = _find(profile, summary, {5: TOOLS[5]}, aborted=AbortedChange((3, 0, 7), 5))
 
     assert (
-        "Steckt schon T3 oder nichts mehr oder schon T7, in MDI M61 Q3 oder M61 Q0 oder M61 Q7 "
-        "eingeben" in finding.message
+        "Steckt schon T3 oder nichts mehr oder schon T7, in MDI M61 Q3 und dann G43 H3 oder "
+        "M61 Q0 und dann G49 oder M61 Q7 und dann G43 H7 eingeben" in finding.message
     )
 
 

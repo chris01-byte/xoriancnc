@@ -36,6 +36,14 @@ class ToolData:
         )
 
 
+def naming_lines(tool: int) -> str:
+    """Nenne die beiden MDI-Zeilen, die LinuxCNC sagen, welches Werkzeug wirklich steckt.
+
+    SAFETY: M61 alone keeps the old length. In the trial the next move went 20 mm too deep.
+    """
+    return f"M61 Q{tool} und dann " + (f"G43 H{tool}" if tool else "G49")
+
+
 @dataclass(frozen=True)
 class AbortedChange:
     """LinuxCNC rechnet weiter mit ``in_spindle``, vielleicht steckt schon eines aus ``wanted``.

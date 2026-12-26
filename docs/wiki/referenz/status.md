@@ -137,7 +137,7 @@ Werte: Liste aus: Text
 
 ## `feed_rate_set`
 
-Programmierter Vorschub in mm/min.
+Programmierter Vorschub in mm/min, auch unter G20. Unter G93 und G95 die Zahl hinter dem F.
 
 Werte: Zahl ab 0
 

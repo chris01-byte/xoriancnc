@@ -116,6 +116,26 @@ def test_no_route_answers_a_stranger(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_who_only_mistyped_the_name_gets_a_sentence_to_read(tmp_path: Path) -> None:
+    """Im Browser stand JSON mit ``\\u00e4``. Den fremden Namen wiederholt die Antwort nicht."""
+    headers = {
+        "Host": "fraese.fritz.box:8443",
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Dest": "document",
+    }
+
+    async def scenario() -> None:
+        async with _service(tmp_path) as (server, _), ClientSession() as http:
+            answer = await http.get(f"http://127.0.0.1:{server.bound_port}/", headers=headers)
+            text = await answer.text()
+            assert (answer.status, answer.content_type) == (403, "text/plain")
+            assert "beim Einrichten des Zugangs" in text
+            assert "fritz" not in text and "\\u" not in text
+
+    asyncio.run(scenario())
+
+
 def test_a_foreign_page_gets_no_websocket(tmp_path: Path) -> None:
     """# SAFETY: Abgewiesen wird schon der Aufbau, vor dem ersten Status."""
 

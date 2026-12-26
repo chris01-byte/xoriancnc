@@ -5,7 +5,6 @@ Nachweis P05 des Lösungskonzepts (B-15, B-16, ADR-0027).
 
 from __future__ import annotations
 
-import subprocess
 import time
 from collections.abc import Callable, Iterator
 from itertools import pairwise
@@ -149,8 +148,9 @@ def test_one_example_leaves_nothing_behind_that_stops_the_other(
     _wait_for_the_change(workplace)
     workplace.accept("program.stop")
 
+    # Gefragt wird auch nach T1: Es hat eine Länge, und dieses Programm nutzt sie nicht.
     workplace.load(_example(repository_root, "nut.ngc"))
-    assert codes(workplace.check()) == ["tool_change_aborted"]
+    assert codes(workplace.check()) == ["tool_length_unused", "tool_change_aborted"]
 
 
 @pytest.mark.parametrize("left_behind", ["", "G92 Z5", "G55 G43 H3", "G20 G91"])
@@ -337,9 +337,7 @@ def _switch_off(workplace: Workplace) -> None:
 
 
 def _press_the_estop(workplace: Workplace) -> None:
-    subprocess.run(["halcmd", "sets", "estop-chain", "0"], check=True)
-    workplace.rig.until("estop")
-    subprocess.run(["halcmd", "sets", "estop-chain", "1"], check=True)
+    workplace.rig.press_estop()
 
 
 @pytest.mark.parametrize("ends_it", [_press_stop, _switch_off, _press_the_estop])

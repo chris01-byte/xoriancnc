@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from core.machine.activity import Observation
 from core.state_machine import AXES, MachineMode, MachinePowerState
@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from core.machine.offsets import Offsets
 
 STANDSTILL_MM_PER_SECOND = 1e-6
+_INCHES: Final = 200
+"""G20, so wie LinuxCNC die aktiven G-Codes zählt."""
 
 
 def observe(
@@ -152,8 +154,14 @@ def machine_document(
         # Ganz vorn steht kein Code, sondern die Zeilennummer.
         "active_gcodes": [g_code_name(code) for code in stat.gcodes[1:] if code != -1],
         "active_mcodes": [f"M{code}" for code in stat.mcodes[1:] if code != -1],
-        "feed_rate_set": max(0.0, float(stat.settings[1])),
+        "feed_rate_set": max(0.0, float(stat.settings[1])) * _unit_mm(stat),
     }
+
+
+def _unit_mm(stat: Any) -> float:
+    """Nenne die Einheit des Programms. LinuxCNC nennt den Vorschub so, wie er geschrieben steht."""
+    # Ganz vorn steht die Zeilennummer.
+    return 25.4 if _INCHES in stat.gcodes[1:] else 1.0
 
 
 def tool_in_spindle(stat: Any) -> int:

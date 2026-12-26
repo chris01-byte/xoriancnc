@@ -33,7 +33,7 @@ _NAMES: Final = re.compile(rb"(?<=<)[^>]*")
 # verglichen.
 _WATCHED: Final = re.compile(
     rb"t"
-    rb"|g(?!0*(?:[0-4]|1[7-9]|28|30|53|8\d|9[013-9])(?!\d))"
+    rb"|g(?!0*(?:[0-4]|1[7-9]|28|30|53|8[0-3569]|9[013-9])(?!\d))"
     rb"|m(?!0*(?:[013-57-9]|48|49|5[0-3]|60|6[2-578])(?![\d.]))"
 )
 # Zerlegte Sätze bleiben im Speicher, bis es so viele sind.

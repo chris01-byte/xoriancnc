@@ -24,7 +24,7 @@ from core.preview.job import (
     UsedTool,
 )
 from core.state_machine import AXES, AxisName
-from core.tool_data import AbortedChange, ToolData
+from core.tool_data import AbortedChange, ToolData, naming_lines
 
 FindingCode = Literal[
     "travel_exceeded",
@@ -33,8 +33,10 @@ FindingCode = Literal[
     "unsupported_code",
     "tool_length_zero",
     "tool_length_mismatch",
+    "tool_length_unused",
     "tool_table_changed",
     "tool_change_aborted",
+    "low_start",
     "slanting_move",
     "slanting_move_in_air",
     "wcs_changed",
@@ -51,8 +53,10 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
     {
         "tool_length_zero",
         "tool_length_mismatch",
+        "tool_length_unused",
         "tool_table_changed",
         "tool_change_aborted",
+        "low_start",
         "slanting_move",
         "wcs_changed",
         "probing",
@@ -120,6 +124,11 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
         "als Bögen oder kurze Geraden ausgeben lassen."
     ),
     "turning_cycle": "G70 bis G72 sind Zyklen zum Drehen. An einer Fräse gibt es sie nicht.",
+    "unfinished_cycle": (
+        "Die Bohrzyklen G87 und G88 sind in LinuxCNC nicht fertig. G88 hält in der Tiefe an, und "
+        "von dort führe das Programm seitwärts weiter. Bitte einen anderen Zyklus benutzen, etwa "
+        "G85 oder G89."
+    ),
     "no_end": (
         "Hier endet die Datei ohne M2, M30 oder %. LinuxCNC führe alles und bräche dann mit einem "
         "Fehler ab."
@@ -289,6 +298,16 @@ def find_problems(
                     preview.tool_table_line,
                 )
             )
+        if preview.low_start_line is not None:
+            findings.append(
+                Finding(
+                    "low_start",
+                    "Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt "
+                    "steht, und erst danach nach oben. Steht der Fräser noch im Werkstück, zieht "
+                    "er quer hindurch. Dann abbrechen, Z nach oben fahren und neu prüfen.",
+                    preview.low_start_line,
+                )
+            )
         if preview.slanting_move is not None:
             findings.append(_slanting(preview.slanting_move))
         if preview.slanting_move_in_air is not None:
@@ -309,6 +328,16 @@ def find_problems(
                     "Gewindebohren (G33.1): Beim Umkehren läuft die Spindel nach. Die Achse fährt "
                     "deshalb etwas tiefer als programmiert.",
                     preview.tapping_line,
+                )
+            )
+        if preview.tapping_cycle_line is not None:
+            findings.append(
+                Finding(
+                    "tapping",
+                    "Gewindebohren mit G74 oder G84: LinuxCNC kehrt die Spindel um, ohne die Achse "
+                    "daran zu koppeln. Das geht nur mit einem Ausgleichsfutter, sonst bricht der "
+                    "Bohrer.",
+                    preview.tapping_cycle_line,
                 )
             )
         if preview.unset_parameter is not None:
@@ -356,7 +385,7 @@ def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> I
         else "Ist die Spindel wirklich noch leer?"
     )
     others = " oder ".join(f"schon T{tool}" if tool else "nichts mehr" for tool in aborted.wanted)
-    lines = " oder ".join(f"M61 Q{tool}" for tool in aborted.wanted)
+    lines = " oder ".join(naming_lines(tool) for tool in aborted.wanted)
     yield Finding(
         "tool_change_aborted",
         f"Der letzte Werkzeugwechsel wurde abgebrochen. {believed} LinuxCNC fragt nicht danach. "
@@ -461,7 +490,7 @@ def _missing_tools(preview: Summary, tools: Mapping[int, ToolData]) -> tuple[Use
 def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Finding]:
     """Finde Werkzeuge, mit deren Länge LinuxCNC nicht richtig rechnet.
 
-    Fährt das Programm mit einem einzigen Werkzeug und ohne G43, zählt die Länge nicht: Dann ist der
+    Fährt das Programm mit einem einzigen Werkzeug ohne Länge und ohne G43, stimmt es: Dann ist der
     Nullpunkt mit diesem Werkzeug gesetzt.
     """
     warned = set()
@@ -500,6 +529,22 @@ def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Findin
                 "ein falsches H?"
             )
         yield Finding("tool_length_mismatch", message, wrong.line)
+    if preview.wrong_lengths:
+        return  # Der Unterschied zweier Längen sagt schon alles.
+    for used in preview.uncompensated:
+        tool = tools.get(used.number)
+        if tool is not None:
+            length = _number(abs(tool.length_mm))
+            # SAFETY: If Z was set with the compensation on, a G49 at the beginning of the program
+            # lowers the tip by the whole length. Nobody but the operator knows how it was set.
+            yield Finding(
+                "tool_length_unused",
+                f"Werkzeug T{used.number} ist laut Werkzeugtabelle {length} mm lang, aber das "
+                "Programm rechnet ohne diese Länge (kein G43). Das stimmt nur, wenn Z mit genau "
+                "diesem Werkzeug und ohne Längenkorrektur auf 0 gesetzt ist. Sonst fährt es bis zu "
+                f"{length} mm zu tief.",
+                used.line,
+            )
 
 
 def tools_of(

@@ -46,13 +46,15 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `unsupported_code` | ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau |
 | `tool_length_zero` | LinuxCNC rechnet mit der Werkzeuglänge 0 |
 | `tool_length_mismatch` | ein Werkzeug arbeitet mit einer Länge, die nicht seine ist |
+| `tool_length_unused` | ein Werkzeug hat laut Tabelle eine Länge, aber das Programm rechnet ohne sie |
 | `tool_table_changed` | das Programm ändert Werkzeuglängen |
 | `tool_change_aborted` | der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren |
+| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und erst danach nach oben |
 | `slanting_move` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann |
 | `slanting_move_in_air` | dasselbe, aber nach den Schnitten davor über dem Werkstück |
 | `wcs_changed` | es gilt ein anderes Nullpunktsystem als zuletzt |
 | `probing` | das Programm tastet an, die Bahn danach ist unbekannt |
-| `tapping` | Gewinde, bei dem die Achse tiefer fährt als programmiert |
+| `tapping` | Gewinde, bei dem Spindel und Achse nicht genau zusammenpassen |
 | `unset_parameter` | das Programm liest einen Wert, den es nicht selbst gesetzt hat |
 | `preview_failed` | ohne Vorschau ist nichts davon geprüft |
 | `corners_rounded` | das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht |

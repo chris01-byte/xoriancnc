@@ -1859,7 +1859,9 @@ def test_after_an_aborted_change_nobody_knows_which_tool_is_in(
     assert _doubts(bench) == [{"wanted": [6], "in_spindle": in_spindle}]
     (message,) = bench.events("tool_change_aborted")
     assert "T6 wurde abgebrochen" in str(message) and goes_on in str(message)
-    assert f"etwa M61 Q{in_spindle} oder M61 Q6." in str(message)
+    # SAFETY: M61 allein lässt die alte Länge gelten.
+    old = f"M61 Q{in_spindle} und dann {f'G43 H{in_spindle}' if in_spindle else 'G49'}"
+    assert f"was wirklich steckt: {old} oder M61 Q6 und dann G43 H6." in str(message)
 
 
 @pytest.mark.parametrize("in_spindle", [0, 5])

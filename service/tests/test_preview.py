@@ -296,11 +296,25 @@ def test_approaching_before_the_length_applies_is_no_mistake(tmp_path: Path) -> 
     assert (summary.without_length, summary.wrong_lengths) == ((), ())
 
 
-def test_a_single_tool_needs_no_compensation(tmp_path: Path) -> None:
-    """Der Nullpunkt ist dann mit ihm selbst gesetzt."""
-    _, summary = _interpret(tmp_path, "T5 M6\nG1 Z-10 F600\nT5 M6\nG1 Z-20\nM2\n")
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("T5 M6\nG1 Z-10 F600\nT5 M6\nG1 Z-20", (UsedTool(5, 2),)),
+        ("T5 M6\nG43\nG1 Z-60 F600", ()),
+        ("T5 M6\nG0 X9\nG43\nG1 Z-60 F600", ()),  # Eilgang vorher zählt nicht.
+        ("T5 M6\nG43\nG49\nG1 Z-10 F600", (UsedTool(5, 4),)),
+        ("T9 M6\nG1 Z-10 F600", ()),  # Laut Tabelle hat es keine Länge.
+        ("G1 Z-10 F600", ()),
+    ],
+)
+def test_a_length_that_the_program_does_not_use_is_noticed(
+    tmp_path: Path, text: str, found: tuple[UsedTool, ...]
+) -> None:
+    """Mit einem einzigen Werkzeug kann das richtig sein: Der Nullpunkt ist dann mit ihm gesetzt."""
+    _, summary = _interpret(tmp_path, f"{text}\nM2\n")
 
-    assert (summary.without_length, summary.wrong_lengths) == ((), ())
+    assert (summary.uncompensated, summary.wrong_lengths) == (found, ())
+    assert Summary.from_document(json.loads(summary.as_json())) == summary
 
 
 def test_two_tools_need_the_same_reference_whatever_the_sign(tmp_path: Path) -> None:
@@ -952,6 +966,20 @@ def test_a_mill_does_not_turn(code: str, refused: bool) -> None:
     begin_line(recorder, 2)
 
     assert recorder.unsupported == (Unsupported("turning_cycle", 2) if refused else None)
+
+
+@pytest.mark.parametrize("cycle", [81, 82, 83, 85, 86, 89, 73, 74, 84, 87, 88])
+def test_only_finished_cycles_are_allowed(cycle: int) -> None:
+    """# SAFETY: G88 hält in der Tiefe, und danach geht es im Eilgang seitwärts weiter."""
+    recorder = make_recorder(text=ProgramText(f"G0 X1\nG{cycle} X9 Z-9 R2 Q1 P0.1".encode()))
+    begin_line(recorder, 2)
+
+    summary = recorder.finish()
+    assert summary.unsupported == (
+        Unsupported("unfinished_cycle", 2) if cycle in {87, 88} else None
+    )
+    # Die Spindel kehrt um, und die Achse weiß nichts davon.
+    assert summary.tapping_cycle_line == (2 if cycle in {74, 84} else None)
 
 
 @pytest.mark.parametrize("spline", ["G5 X9 I1 J1 P1 Q1", "G5.1 X9 I1 J1", "G5.2 X9 Y9 P1", "G5.3"])

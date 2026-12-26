@@ -16,7 +16,7 @@ Pflicht: ja. Name und Art der Maschine.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `name` | Text bis 64 Zeichen | ja | Frei wählbar, nur druckbare Zeichen. |
+| `name` | Text bis 64 Zeichen | ja | Frei wählbar, nur druckbare Zeichen, auch kein geschütztes Leerzeichen. |
 | `type` | `"mill"` | ja | Bisher gibt es nur Fräsmaschinen. |
 | `units` | `"mm"` | ja | Das Profil rechnet in Millimetern. Ein Programm darf trotzdem in Zoll geschrieben sein (G20). |
 

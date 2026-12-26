@@ -130,15 +130,19 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Diesen vollen Kreis lässt LinuxCNC je nach Rundung aus | Den Kreis als zwei Halbkreise schreiben. Im CAM: Bögen bis höchstens 180° |
 | Mit Radiuskorrektur (G41, G42) lässt LinuxCNC diesen vollen Kreis aus | Den Kreis als zwei Halbkreise schreiben, oder das CAM die Korrektur selbst rechnen lassen |
 | Das Programm endet mit % und eingeschalteter Radiuskorrektur | `G40` und `M30` vor das `%` schreiben |
+| Die Bohrzyklen G87 und G88 sind in LinuxCNC nicht fertig | `G85` oder `G89` benutzen |
 | Hier endet die Datei ohne M2, M30 oder % | `M2` anhängen |
 | Werkzeug T… hat … die Länge 0 | Länge messen und eintragen. Bestätigen nur, wenn der Nullpunkt mit diesem Werkzeug gesetzt ist |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. In MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
 | Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen, im Programm fehlt ein `G43`. Oder hinter `G43` steht das `H` eines anderen |
+| Werkzeug T… ist laut Werkzeugtabelle … mm lang, aber das Programm rechnet ohne diese Länge | Im Programm fehlt `G43`, oder ein `G49` schaltet es aus. Bestätigen nur, wenn Z mit genau diesem Werkzeug und ohne Längenkorrektur auf 0 gesetzt ist. Sonst fährt es um die ganze Länge zu tief |
+| Das Programm fährt zuerst zur Seite, … und erst danach nach oben | So ist es nach einem „Stopp" im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen |
 | Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt. Ist es ein anderes, in MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
 | Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück. Das richtige System wählen, neu prüfen |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
+| Gewindebohren mit G74 oder G84 | Spindel und Achse sind nicht gekoppelt. Nur mit einem Ausgleichsfutter bestätigen |
 | Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder sehr groß, oder der Rechner ist überlastet. Der Grund steht dahinter |
 | Seit der Startprüfung hat sich etwas geändert | Jemand hat bewegt, genullt oder geladen, vielleicht an einem zweiten Gerät. Neu prüfen |
 
