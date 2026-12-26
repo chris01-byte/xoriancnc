@@ -14,7 +14,7 @@ nicht dazu, das ist F2 und F3.
 | Voraussetzung | Beleg |
 |---|---|
 | LP-1 bis LP-8 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
-| Alle Integrationstests grün | 388 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
+| Alle Integrationstests grün | 453 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
 | Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6 und LP-7 in mehreren Runden und mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war. Für LP-8 zwei Code-Prüfungen, aber kein unabhängiger Angriffstest |
 
 ## Vorbereitung
@@ -78,7 +78,7 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 - [ ] Noch einmal starten, einen Wechsel bestätigen und sofort „Stopp" drücken. Alles steht.
 - [ ] `nut.ngc` noch einmal laden und „Start" drücken. Der Dialog fragt jetzt nach der Werkzeuglänge: In der
       Tabelle stehen Längen, und dieses Programm rechnet ohne. Im Simulator bestätigen. An der Maschine kann
-      es so um die ganze Länge zu tief fahren.
+      es so um die ganze Länge zu tief fahren. War Z seit dem „Stopp" nicht ganz oben, fragt er auch danach.
 
 **Stopp in jeder Lage**, abwechselnd mit dem Knopf und mit Esc. Jedes Mal: Alles steht, danach „Bereit",
 und nichts fährt von selbst weiter.
