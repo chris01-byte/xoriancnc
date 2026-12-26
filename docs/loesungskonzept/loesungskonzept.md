@@ -108,8 +108,9 @@ ab, ändert sich nur, was in der letzten Spalte steht.
 | E10 | Aus dem LAN nur beobachten? | ja | kein Fremder kann fahren | Bedienen nur mit eigenem Geheimnis und Bestätigung am Kiosk |
 | E11 | Zielplattform Ubuntu 26.04? | ja | bringt LinuxCNC 2.9.4, einen Echtzeitkernel und einen Wayland-Kiosk aus dem normalen Archiv | LP-15 neu prüfen |
 | E12 | GitHub Pro? | **nicht mehr nötig** | Das Repository ist seit dem 25.12.2026 öffentlich, damit ist der Schutz von `main` kostenlos. Einschalten muss ihn der Betreiber: *Settings → Rules → Rulesets* | Regel von Hand: nie zusammenführen, solange ein Test rot ist |
+| E13 | Dürfen KI-Agenten vorbereiten, aber nie starten? | ja | nimmt Arbeit ab, ohne dass jemand anders als der Bediener die Maschine bewegt | Programme weiter von Hand hochladen |
 
-E1 bis E6 braucht erst LP-9, E7 vor Etappe 3, E9 vor LP-12.
+E1 bis E6 braucht erst LP-9, E7 vor Etappe 3, E9 vor LP-12, E13 vor LP-16.
 
 **Am 25.12.2026 außerdem entschieden:**
 
@@ -875,6 +876,53 @@ was sich ändert.
 - **Die Prototypen werden zu Integrationstests.** Welcher in welches Paket gehört,
   steht in Abschnitt 7.
 
+### Q. Schnittstelle für KI-Agenten
+
+**Wunsch des Betreibers vom 26.12.2026** · **Paket** LP-16 · **Entscheidung** E13
+
+Ein Mensch sagt „fräse dieses Bauteil aus Fusion", und ein KI-Agent bereitet alles so vor, dass er nur noch
+spannen, prüfen und starten muss.
+
+| Schritt | Wer | Womit |
+|---|---|---|
+| Verfahrwege, Drehzahlen und Werkzeuge der Maschine lesen | Agent | Profil und Werkzeugtabelle über den Service |
+| Fräsbahnen und G-Code erzeugen | Agent | Fusion, mit Vorlage und Postprozessor für diese Maschine |
+| Hochladen, Vorschau und Prüfung lesen, Fehler beheben | Agent | Programmablage, Vorschau und Startprüfung |
+| Rohteil, Spannlage, Nullpunkt und Werkzeuge beschreiben | Agent | **neu:** Auftragsblatt |
+| Rohteil spannen, Werkzeuge einsetzen und messen, Nullpunkt setzen | **Mensch** | Bildschirm der Maschine, Schritt für Schritt nach dem Auftragsblatt |
+| Bahn ansehen und starten | **Mensch** | Startdialog, wie bei jedem Programm |
+
+SAFETY: Der Agent bereitet vor, er fährt nie. Er kann keine Achse bewegen, keinen Nullpunkt setzen, kein Werkzeug
+bestätigen und nichts starten. Das prüft der Service, nicht der Agent. Was die Software nicht sieht, sieht auch er
+nicht: Spannmittel, Rohteil und das Werkzeug, das wirklich steckt. Ein falscher Vorschub oder eine Bahn durch den
+Schraubstock fällt in keiner Prüfung auf. Das erste Teil läuft deshalb als Luftlauf, und der Bildschirm zeigt, dass
+ein Agent den Auftrag vorbereitet hat.
+
+**Was es schon gibt.** Einen maschinenlesbaren Vertrag, die Vorschau eines Entwurfs ohne Speichern, die Startprüfung
+mit Befunden je Zeile und die Sperre für gefährlichen G-Code beim Hochladen.
+
+**Was fehlt:**
+
+1. Eine dritte Rolle „Vorbereiten" zwischen Beobachten und Bedienen, mit eigenem Kennwort und zuerst ausgeschaltet. Sie
+   liest, lädt unter neuem Namen hoch und schlägt Aufträge vor. Überschreiben und löschen kann sie nichts.
+2. Ein kleiner MCP-Server (*Model Context Protocol*, die übliche Verbindung zwischen KI-Agenten und Programmen) mit
+   wenigen Werkzeugen: Maschine beschreiben, Werkzeuge lesen, Programm prüfen, Programm hochladen, Auftrag vorschlagen.
+3. Der Auftrag als eigenes Dokument im Vertrag: Programm mit Prüfsumme, Rohteil, Spannlage, Nullpunkt, verlangte
+   Werkzeuge. Die Oberfläche führt danach durch das Einrichten.
+4. Eine Prüfung für einen gedachten Nullpunkt. Die heutige Startprüfung rechnet mit dem, der gerade gilt.
+5. Vorlage und Postprozessor für Fusion, die zu den Regeln der Startprüfung passen, belegt an Musterteilen.
+
+**Fusion.** Autodesk bietet laut seiner Hilfe selbst MCP-Server an: einen
+[auf dem eigenen Rechner](https://help.autodesk.com/view/ADSKMCP/ENU/?guid=ADSKMCP_FusionDesktopMcp_autodesk_fusion_mcp_server_html)
+für das laufende Fusion und einen
+[in der Cloud](https://www.autodesk.com/products/fusion-360/blog/fusion-compute-mcp/), der auch Fräsbahnen berechnet, als
+öffentliche Vorschau und nur mit gültiger Lizenz. Gelesen sind davon bisher nur Auszüge einer Suche. Offen ist, ob die
+kostenlose persönliche Lizenz genügt und ob G-Code mit eigenem Postprozessor herauskommt. Klappt es nicht, bleibt
+FreeCAD: Es ist frei, lässt sich mit Python steuern und schreibt G-Code für LinuxCNC.
+
+**In drei Stufen:** A liest, lädt hoch und prüft, nur am Simulator. B bringt das Auftragsblatt und führt am Bildschirm
+durch das Einrichten. C verbindet Fusion und fräst das erste echte Teil, frühestens nach F3.
+
 ---
 
 ## 6. Änderungen an Schnittstelle, Profil und Daten
@@ -1022,6 +1070,7 @@ schaltet aus und beendet LinuxCNC.
 | 0034 | Status Feld für Feld, nachgelieferte Meldungen, Alter der Werte | ergänzt 0002, ändert 0014 und 0016 | LP-5 |
 | 0035 | Fester Rahmen, ein „Stopp", Tastenreihen | ändert 0004, 0027 und 0034 | LP-7 |
 | 0036 | Gestaltung nach dem Vorbild von CNC-Steuerungen | ergänzt 0035 | LP-7 |
+| 0037 | KI-Agenten bereiten vor: Rolle, Auftrag, MCP-Server | ergänzt 0028 | LP-16 |
 
 **Neue Begriffe fürs Glossar:** Freigabekette (`release`), Lebenszeichen
 (`heartbeat`), Tätigkeit (`activity`), Laufkopie (`run_copy`), Startprüfung
@@ -1051,6 +1100,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
  LP-9 ─▶ LP-13 Einrichten, Assistent ───┘
  LP-7 ─▶ LP-14 Editor ─────────┐
  LP-8 ─▶ LP-15 Installation ───┴─▶ F4
+ LP-10 ─▶ LP-16 KI-Agenten bereiten vor (hält keine Stufe auf)
 ```
 
 | Paket | Umfang | Behebt |
@@ -1071,6 +1121,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-13 Einrichtbetrieb und Assistent | mittel | B-45, B-53 |
 | LP-14 Editor und Expertenmodus | klein | B-39, B-40 |
 | LP-15 Installation, Kiosk, Update, Sicherung | **groß** | B-47, B-48, B-49, B-65 |
+| LP-16 Schnittstelle für KI-Agenten | mittel | Wunsch vom 26.12.2026 (Abschnitt 5 Q) |
 
 **Regeln für jedes Paket**
 
@@ -1374,8 +1425,9 @@ Hinweise aus LP-8 für die nächsten Pakete:
 - LP-15: Das neue Kioskfenster muss die Startseite oder den Schlüssel lesen können. Chromium als Snap darf es
   nicht. `update.sh` baut seit LP-8 neben der laufenden Fassung und tauscht erst, wenn die Maschine ein
   zweites Mal ruht. Den Weg zurück gibt es noch nicht.
-- LP-15: Der Treiber der Karte schreibt Firewall-Regeln und schaltet IPv6 an der Netzwerkkarte ab. Beides geht
-  mit den neuen Einschränkungen von systemd, geprüft ohne Karte.
+- LP-15: Der Treiber der Karte schreibt Firewall-Regeln und schaltet IPv6 an der Netzwerkkarte ab. Die Regeln
+  gehen mit den neuen Einschränkungen von systemd, ausprobiert ohne Karte. IPv6 gab es in der Prüfumgebung
+  nicht.
 
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
 keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
@@ -1600,6 +1652,18 @@ eine Seite ohne echtes Signal nicht weitergeht. **Danach F3 bewerten.**
 und Rückkehr zur alten Version in einer frischen virtuellen Maschine gelingen.
 **Danach F4 bewerten.**
 
+**LP-16 Schnittstelle für KI-Agenten** (braucht E13)
+
+1. ADR-0037, Begriffe „Vorbereiten" und „Auftrag", Vertrag für Rolle und Auftrag.
+2. Stufe A: Rolle im Service, MCP-Server mit fünf Werkzeugen, Prüfung für einen gedachten Nullpunkt.
+3. Stufe B: Auftragsblatt in der Oberfläche, Einrichten Schritt für Schritt.
+4. Stufe C: Vorlage und Postprozessor für Fusion, Musterteile, erstes echtes Teil nach F3.
+
+*Dateien:* `docs/api/`, `api/access.py`, `api/status_stream.py`, `core/program_store.py`, `ui/src/views/program-view.tsx`,
+neuer Ordner `agent/`. *Fertig, wenn* ein Agent, der nur das [Wiki](../wiki/README.md) kennt, am Simulator aus einer
+Zeichnung einen Auftrag vorbereitet, den ein Mensch ohne Nacharbeit startet, und wenn jedes Kommando, das etwas
+bewegt, für ihn abgelehnt wird.
+
 ---
 
 ## 8. Tests und Freigabe
@@ -1777,8 +1841,9 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-115 | S2 | Ein spätes Speichern oder Hochladen tauscht das gewählte Programm aus | L | LP-7 | `program-view.test.tsx` | behoben |
 | B-116 | **S1** | Mit einem losen Referenzschalter gilt eine Achse als referenziert und steht ganz woanders, ohne Meldung | K | LP-7 | `test_homing.py`, `test_homing_watch.py` | weitgehend behoben (höchstens 5 % bleiben, gerechnet) |
 | B-117 | S2 | Nach einem Not-Aus mitten in „Alle Achsen referenzieren“ lässt sich die Maschine erst nach einem Neustart des Service wieder einschalten | K | LP-7 | `test_homing.py`, `test_operations.py` | behoben |
+| B-118 | S2 | Die von Hand übernommene Werkzeuglänge hängt vom gewählten Koordinatensystem ab, und die Oberfläche sagt es nicht | I | LP-11 | – | offen, sicherer Weg im [Wiki](../wiki/nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
 
-B-66 bis B-117 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-7 auf, B-67 bis
+B-66 bis B-118 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-8 auf, B-67 bis
 B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105 und B-106 kamen erst mit
 der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6 und den Schutz der
@@ -1904,6 +1969,10 @@ Seite aus LP-5.
   Verfahrgrenzen daneben.
 - **B-117:** LinuxCNC hält eine Achse nach dem Ausgehen weiter für unterwegs und gibt dann keine einzige Referenz
   her. Der Service wollte sie vor dem Einschalten verwerfen und scheiterte jedes Mal daran.
+- **B-118:** „Aktuelle Z-Position als Länge übernehmen" nimmt die Höhe im gewählten Koordinatensystem. Wer
+  zwischendurch einen Nullpunkt setzt und dann ein weiteres Werkzeug übernimmt, bekommt eine Länge, die nicht zu
+  den übrigen passt. Aufgefallen ist es beim Schreiben des Wikis, durchgespielt am LinuxCNC-Simulator. Bis LP-11 hilft
+  ein eigenes Koordinatensystem, das nur für Längen da ist.
 
 ---
 
