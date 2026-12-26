@@ -31,12 +31,14 @@ from core.preview.job import (
     Summary,
     job_from_options,
 )
-from core.preview.recorder import Recorder
+from core.preview.recorder import Limits, Recorder
 
 _MEMORY_BYTES: Final = 600 * 1024 * 1024
 _FILE_BYTES: Final = 256 * 1024 * 1024
 # Nur ein Netz. Rechnet der Interpreter ordentlich, gibt schon die Aufzeichnung auf.
 _CPU_SECONDS: Final = 30
+_COMPARING_SECONDS: Final = 8.0
+"""Darauf wartet der Bediener noch nach der eigentlichen Vorschau."""
 _ZERO_BOUNDS: Final = {"min": [0.0, 0.0, 0.0], "max": [0.0, 0.0, 0.0]}
 
 
@@ -48,10 +50,13 @@ def main(arguments: Sequence[str]) -> int:
     try:
         job = job_from_options((directory / JOB_FILE).read_bytes())
         job = PreviewJob(**{**vars(job), "program": (directory / PROGRAM_FILE).read_bytes()})
-        recorder, summary = interpret(job, directory)
-        with (directory / DOCUMENT_FILE).open("w", encoding="ascii") as document:
-            write_document(document, job, recorder, summary, datetime.now(UTC))
-        write_route(directory / ROUTE_FILE, recorder)
+        if job.other_starts:
+            _, summary = interpret(job, directory, limits=Limits(_COMPARING_SECONDS))
+        else:
+            recorder, summary = interpret(job, directory)
+            with (directory / DOCUMENT_FILE).open("w", encoding="ascii") as document:
+                write_document(document, job, recorder, summary, datetime.now(UTC))
+            write_route(directory / ROUTE_FILE, recorder)
         outcome = {"summary": json.loads(summary.as_json())}
     except PreviewError as error:
         outcome = {"error": error.as_document()}

@@ -6,7 +6,9 @@ import pytest
 
 from core.machine.offsets import Offsets
 from core.zero_points import (
+    FIXED_PLACES,
     NUMBERS,
+    SHIFTS,
     SYSTEM,
     FirstSystem,
     Known,
@@ -33,8 +35,10 @@ def _with(**changes: float) -> ZeroPoints:
         "shift_z": shift_number(Z),
         "suspended_x": suspended_number(X),
         "origin_x": ORIGIN_X,
+        "origin_y": origin_number(1, Y),
         "origin_z": origin_number(1, Z),
         "g55_x": origin_number(2, X),
+        "g55_z": origin_number(2, Z),
         "rotation": rotation_number(1),
         "g55_rotation": rotation_number(2),
         "g28_z": fixed_place_number(28, Z),
@@ -53,11 +57,12 @@ class Operator:
         self.revision += 1
         return self.memory.look(now, self.revision)
 
-    def starts(self, now: ZeroPoints, *uses: int, first: FirstSystem | None = INHERITED) -> None:
+    def starts(self, now: ZeroPoints, *asked: int, first: FirstSystem | None = INHERITED) -> None:
         """Prüfe, bestätige alles, was gefragt ist, und starte."""
         known = self.looks(now)
         self.memory.program_begins(self.revision)
-        self.memory.confirm(known, now, uses, first)
+        systems = [first.system] if first is not None else []
+        self.memory.confirm(known.confirming(now, asked, systems, first))
         self.revision += 1
 
 
@@ -67,7 +72,7 @@ def operator() -> Operator:
     operator = Operator()
     operator.looks(_with())
     operator.memory.follow(_with(origin_x=10.0))
-    operator.starts(_with(origin_x=10.0), ORIGIN_X)
+    operator.starts(_with(origin_x=10.0))
     return operator
 
 
@@ -98,14 +103,38 @@ def test_the_status_knows_better_than_the_file() -> None:
     assert (points.system, points[ORIGIN_X]) == (2, 9.0)
 
 
-@pytest.mark.parametrize("content", [b"", b"5221\t\xfc\n", b"5220\t2.0\n5221\t1.0\n"])
+@pytest.mark.parametrize("content", [b"", b"5221\t\xfc\n", b"5220\t2.0\n20010\t1.0\n"])
 def test_half_a_note_is_no_note(content: bytes) -> None:
     assert Known.from_text(content) is None
 
 
 def test_the_note_survives_as_a_whole() -> None:
-    known = Known(_with(system=2.0, shift_z=-8.25, suspended_x=3.0, rotation=60.0, g28_z=-4.0), 3)
+    points = _with(system=2.0, shift_z=-8.25, suspended_x=3.0, rotation=60.0, g28_z=-4.0)
+    known = Known(points, 3, frozenset({1, 3, 9}))
     assert Known.from_text(known.as_text()) == known
+
+
+def test_zero_is_the_sum_of_origin_and_shift() -> None:
+    """So rechnet LinuxCNC: Die Drehung dreht auch die Verschiebung."""
+    points = _with(origin_x=10.0, origin_z=1.0, shift_x=60.0, shift_z=-8.0, rotation=90.0)
+    assert points.zero_of(1) == pytest.approx((10.0, 60.0, -7.0))
+    assert points.zero_of(2) == (60.0, 0.0, -8.0)
+    known = Known.all_of(points)
+    assert known.points[ORIGIN_X] == pytest.approx(10.0)
+    assert known.believed.zero_of(1) == pytest.approx((10.0, 60.0, -7.0))
+    assert known.believed.zero_of(2) == (60.0, 0.0, -8.0)
+
+
+@pytest.mark.parametrize("points", [{"shift_x": 60.0}, {"suspended_x": 60.0}, {}])
+def test_the_parameter_file_says_the_same(points: dict[str, float]) -> None:
+    """Der Vorschau genügt das, um das Programm von einem anderen Stand aus zu lesen."""
+    now = _with(system=2.0, origin_x=-7.5, g55_rotation=30.0, g28_z=-1.0, **points)
+    before = b"5161\t9.000000\n5210\t1.000000\n5211\t3.000000\n5221\t1.0\n5422\t8.000000\n"
+    content = now.written_into(before)
+    assert ZeroPoints.read(content) == now
+    assert content.endswith(b"5422\t8.000000\n")
+    numbers = [int(line.split()[0]) for line in content.splitlines()]
+    assert numbers == sorted(numbers) and max(numbers) < 10_000
 
 
 # ---- Der Bediener --------------------------------------------------------------------------------
@@ -117,8 +146,13 @@ def test_whatever_changes_without_a_program_is_known(operator: Operator) -> None
     operator.looks(_with(origin_x=10.0))
     operator.memory.follow(now)
     # Sofort: Schaltet er gleich danach den Rechner aus, muss es schon auf der Platte sein.
-    assert operator.memory.known == Known(now, 2)
-    assert operator.looks(now) == Known(now, 2)
+    # „G52 Z-3“ in G55 setzt dort die Null. In G54 hat er sie damit nur verschoben.
+    known = _with(
+        **{"system": 2.0, "origin_x": 20.0, "shift_z": -3.0, "rotation": 5.0, "g28_z": -1.0},
+        **{"suspended_x": 2.0, "g55_z": -3.0},
+    )
+    assert operator.memory.known == Known(known, 2, frozenset({1, 2}))
+    assert operator.looks(now) == operator.memory.known
 
 
 def test_the_first_look_ever_trusts_the_zero_points_only(operator: Operator) -> None:
@@ -172,12 +206,48 @@ def test_only_what_the_operator_sets_becomes_known(operator: Operator) -> None:
     assert operator.looks(_with(origin_x=33.0, **left)).points == _with(origin_x=33.0)
 
 
-def test_only_what_the_program_uses_is_confirmed(operator: Operator) -> None:
-    """# SAFETY: Nach dem Rest hat auch niemand gefragt. Zweimal gestoppt, lief ein drittes Programm
-    ohne ein Wort mit der Verschiebung aus dem ersten."""
-    now = _with(origin_x=10.0, shift_x=60.0, shift_z=-8.0)
-    operator.starts(now, shift_number(X))
-    assert operator.looks(now).points == _with(origin_x=10.0, shift_x=60.0)
+def test_only_what_was_asked_is_confirmed(operator: Operator) -> None:
+    """# SAFETY: Den Rest hat ihm niemand gezeigt. Zweimal gestoppt, lief ein drittes Programm ohne
+    ein Wort mit der Verschiebung aus dem ersten."""
+    now = _with(origin_x=10.0, shift_x=60.0, shift_z=-8.0, g28_z=-4.0)
+    operator.starts(now)
+    assert operator.looks(now).points == _with(origin_x=10.0)
+    # Es arbeitet nur in G54. Dort liegt die Null jetzt, wo beides zusammen sie hinlegt.
+    operator.starts(now, *SHIFTS)
+    known = _with(origin_x=70.0, origin_z=-8.0, shift_x=60.0, shift_z=-8.0)
+    assert operator.looks(now).points == known
+    operator.starts(now, *FIXED_PLACES[28])
+    assert operator.looks(now).points[fixed_place_number(28, Z)] == -4.0
+
+
+@pytest.mark.parametrize(
+    ("unnamed", "believed"),
+    [
+        ({"origin_y": -53.0}, {"origin_x": 70.0, "origin_z": -8.0}),
+        # Mit einer Drehung liegt auch die verschobene Null woanders.
+        ({"rotation": 30.0}, {"origin_x": 10.0, "origin_z": -8.0}),
+    ],
+)
+def test_what_the_dialog_did_not_name_stays_unknown(
+    operator: Operator, unnamed: dict[str, float], believed: dict[str, float]
+) -> None:
+    """# SAFETY: Er bestätigt die Verschiebung. Das Programm fährt nur in Z, deshalb sagt ihm
+    niemand, dass auch Y verstellt ist. Das nächste fährt in Y."""
+    now = _with(origin_x=10.0, shift_x=60.0, shift_z=-8.0, **unnamed)
+    operator.starts(now, *SHIFTS)
+    assert operator.looks(now).believed == _with(**believed)
+
+
+def test_a_confirmed_zero_point_is_the_one_the_program_goes_to(operator: Operator) -> None:
+    """# SAFETY: In MDI genullt, solange „G52 X60“ aus einem gestoppten Programm noch galt. Das
+    Bohrprogramm fragt, wird bestätigt und bohrt richtig. Beginnt das nächste mit „G52 X0“, liegt
+    der Nullpunkt allein 60 mm daneben."""
+    now = _with(origin_x=-20.0, shift_x=60.0)
+    operator.starts(now, *SHIFTS, *numbers_of(1))
+    assert operator.looks(now).believed == _with(origin_x=40.0)
+    # Nimmt das bestätigte die Verschiebung selbst zurück, zählt der Nullpunkt ohne sie.
+    operator.starts(now, *numbers_of(1))
+    assert operator.looks(now).believed == _with(origin_x=-20.0)
 
 
 def test_nobody_mistakes_a_program_that_has_just_begun_for_the_operator(
@@ -188,7 +258,7 @@ def test_nobody_mistakes_a_program_that_has_just_begun_for_the_operator(
     known = operator.looks(now)
     memory.program_begins(operator.revision)
     assert memory.look(now, operator.revision) == known
-    memory.confirm(known, now, [ORIGIN_X], INHERITED)
+    memory.confirm(known)
     assert memory.look(now, operator.revision) == known
     memory.follow(_with(origin_x=10.0, shift_z=-9.0))
     assert operator.looks(_with(origin_x=10.0, shift_z=-9.0)) == known
@@ -207,7 +277,7 @@ def test_after_a_refused_start_the_operator_goes_on(operator: Operator) -> None:
 # ---- Das gewählte Nullpunktsystem ----------------------------------------------------------------
 
 
-def test_only_an_inherited_system_becomes_the_one_to_expect(operator: Operator) -> None:
+def test_only_a_confirmed_system_becomes_the_one_to_expect(operator: Operator) -> None:
     """# SAFETY: Ein Programm wählt selbst G55 und wird gestoppt. Das nächste wählt keines und liefe
     dort, wo es niemand erwartet."""
     in_g55 = _with(system=2.0, origin_x=10.0)
@@ -215,29 +285,53 @@ def test_only_an_inherited_system_becomes_the_one_to_expect(operator: Operator) 
     for now in (_with(origin_x=10.0), in_g55):
         operator.starts(now, first=FirstSystem(2, 1, is_chosen=True))
         assert operator.looks(in_g55).points.system == 1
-    operator.starts(in_g55, first=None)
-    assert operator.looks(in_g55).points.system == 1
-    operator.starts(in_g55, first=FirstSystem(2, 1, is_chosen=False))
+    operator.starts(in_g55, SYSTEM, first=FirstSystem(2, 1, is_chosen=False))
     assert operator.looks(in_g55).points.system == 2
 
 
-def test_the_system_chosen_by_hand_counts_until_another_is_confirmed(operator: Operator) -> None:
+IN_G54, IN_G55 = (FirstSystem(system, 1, is_chosen=True) for system in (1, 2))
+
+
+def test_the_system_used_by_hand_counts_until_another_is_confirmed(operator: Operator) -> None:
     """Wer in G55 nullt und dann ein Programm für G54 startet, wird einmal gefragt."""
     now = _with(origin_x=10.0, g55_x=5.0)
     operator.looks(_with(origin_x=10.0))
     operator.memory.follow(now)
-    assert operator.looks(now).system_by_hand == 2
-    operator.starts(now, first=FirstSystem(2, 1, is_chosen=True))
-    operator.starts(now, first=None)
-    assert operator.looks(now).system_by_hand == 2
-    operator.starts(now, first=FirstSystem(1, 1, is_chosen=True))
-    assert operator.looks(now).system_by_hand == 0
+    known = operator.looks(now)
+    assert (known.last_system, known.expects(2), known.expects(1)) == (2, True, False)
+    for first in (IN_G55, None):
+        operator.starts(now, first=first)
+        assert operator.looks(now).last_system == 2
+    operator.starts(now, first=IN_G54)
     # Danach wechseln sich beide ab, und niemand fragt mehr.
-    operator.starts(now, first=FirstSystem(2, 1, is_chosen=True))
-    assert operator.looks(now).system_by_hand == 0
+    for first in (IN_G55, IN_G54):
+        assert operator.looks(now).expects(first.system)
+        operator.starts(now, first=first)
     # Zuletzt gewählt schlägt zuletzt gesetzt.
-    operator.memory.follow(_with(system=3.0, origin_x=11.0, g55_x=5.0))
-    assert operator.looks(_with(system=3.0, origin_x=11.0, g55_x=5.0)).system_by_hand == 3
+    operator.looks(now)
+    chosen = _with(system=3.0, origin_x=11.0, g55_x=5.0)
+    operator.memory.follow(chosen)
+    known = operator.looks(chosen)
+    assert (known.last_system, known.zeroed, known.expects(1)) == (3, {1}, False)
+
+
+@pytest.mark.parametrize("order", [(IN_G54, IN_G55), (IN_G55, IN_G54)])
+def test_two_vices_count_as_prepared_only_until_the_next_start(
+    operator: Operator, order: tuple[FirstSystem, FirstSystem]
+) -> None:
+    """# SAFETY: Er nullt beide und lässt beide Programme laufen. Am nächsten Tag nullt er nur in
+    G55 und startet aus Versehen das für G54."""
+    both = _with(origin_x=20.0, g55_x=5.0)
+    operator.looks(_with(origin_x=10.0))
+    operator.memory.follow(both)
+    for first in order:
+        assert operator.looks(both).expects(first.system)
+        operator.starts(both, first=first)
+    operator.looks(both)
+    next_day = _with(origin_x=20.0, g55_x=6.0)
+    operator.memory.follow(next_day)
+    known = operator.looks(next_day)
+    assert (known.zeroed, known.expects(2), known.expects(1)) == ({2}, True, False)
 
 
 # ---- Setzen, solange noch etwas verstellt ist ----------------------------------------------------
@@ -267,7 +361,7 @@ def test_a_zero_point_set_with_something_left_behind_is_doubtful(
 def test_the_rotation_of_another_system_does_not_matter(operator: Operator) -> None:
     operator.looks(_with(origin_x=10.0, g55_rotation=60.0))
     operator.memory.follow(_with(origin_x=20.0, g55_rotation=60.0))
-    assert operator.memory.known == Known(_with(origin_x=20.0), 1)
+    assert operator.memory.known == Known(_with(origin_x=20.0), 1, frozenset({1}))
 
 
 def test_an_own_shift_is_no_reason_to_doubt(operator: Operator) -> None:
@@ -276,7 +370,34 @@ def test_an_own_shift_is_no_reason_to_doubt(operator: Operator) -> None:
     operator.memory.follow(_with(origin_x=10.0, shift_x=60.0))
     now = _with(origin_x=-20.0, shift_x=60.0)
     operator.memory.follow(now)
-    assert operator.looks(now).points == now
+    assert operator.looks(now).points == _with(origin_x=40.0, shift_x=60.0)
+    # Er nimmt sie zurück. Dass der Nullpunkt mit ihr gesetzt war, sagt ihm erst der Startdialog.
+    alone = _with(origin_x=-20.0)
+    operator.memory.follow(alone)
+    assert operator.looks(alone).points == _with(origin_x=40.0)
+
+
+def test_a_zero_point_set_with_g92_belongs_to_the_system_that_holds(operator: Operator) -> None:
+    """# SAFETY: Er denkt an das Teil in G55. In G54 liegt damit alles 60 mm daneben."""
+    operator.looks(_with(system=2.0, origin_x=10.0, g55_x=5.0))
+    now = _with(system=2.0, origin_x=10.0, g55_x=5.0, shift_x=60.0)
+    operator.memory.follow(now)
+    known = operator.looks(now)
+    assert (known.believed.zero_of(2)[X], known.believed.zero_of(1)[X]) == (65.0, 10.0)
+    assert (known.last_system, known.zeroed) == (2, {2})
+
+
+def test_a_height_set_with_the_length_of_another_tool_is_doubtful(operator: Operator) -> None:
+    """# SAFETY: Es gilt noch die Länge von T3, und T1 steckt. In MDI genullt, ist Z um den
+    Unterschied falsch, sobald das Programm „G43 H1“ sagt."""
+    now, typed = _with(origin_x=10.0), _with(origin_x=20.0, origin_z=-9.0)
+    operator.revision += 1
+    operator.memory.look(now, operator.revision, heights_count=False)
+    operator.memory.follow(typed)
+    assert operator.looks(typed).points == _with(origin_x=20.0)
+    # Mit der richtigen Länge noch einmal gesetzt, weiß er es.
+    operator.memory.choose(origin_number(1, Z))
+    assert operator.looks(typed).points == typed
 
 
 def test_a_button_counts_even_if_nothing_changes(operator: Operator) -> None:
@@ -284,7 +405,7 @@ def test_a_button_counts_even_if_nothing_changes(operator: Operator) -> None:
     now = _with(system=2.0, origin_x=70.0)
     operator.looks(now)
     operator.memory.choose(SYSTEM, ORIGIN_X)
-    assert operator.looks(now) == Known(now, 2)
+    assert operator.looks(now) == Known(now, 2, frozenset({1}))
 
 
 # ---- Über einen Neustart -------------------------------------------------------------------------
@@ -318,4 +439,4 @@ def test_after_a_restart_the_revision_counts_anew(operator: Operator) -> None:
     operator.memory.recall(None)
     assert operator.memory.look(now, 7) == before
     operator.memory.follow(_with(origin_x=98.0))
-    assert operator.memory.known == Known(_with(origin_x=98.0), 1)
+    assert operator.memory.known == Known(_with(origin_x=98.0), 1, frozenset({1}))

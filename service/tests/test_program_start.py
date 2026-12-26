@@ -586,6 +586,29 @@ def test_the_check_finds_the_errors_the_machine_finds(
         assert response["reason"] == "not_executed"
 
 
+@pytest.mark.parametrize("how", ["button", "typed line"])
+def test_zero_in_z_with_the_length_of_another_tool(workplace: Workplace, how: str) -> None:
+    """# SAFETY: Nach „T7 M6“ ohne G43 gilt noch die Länge von T5. So genullt, fuhr T7 mit „G43 H7“
+    um den Unterschied zu tief, hier 30 mm (B-135)."""
+    program = "G21 G90\nG43 H7\nG0 Z5\nM2\n"
+    for line in ("M61 Q5", "G43 H5", "M61 Q7", "G53 G0 Z-60"):
+        workplace.type(line)
+    if how == "button":
+        refused = workplace.request("wcs.zero_axis", axis="z")
+        assert refused["reason"] == "not_executed" and "„G43 H7“" in refused["message"]
+    else:
+        workplace.type("G10 L20 P1 Z0")
+        workplace.load(program)
+        assert codes(workplace.check()) == ["origin_changed"]
+    workplace.type("G43 H7")
+    workplace.accept("wcs.zero_axis", axis="z")
+    assert workplace.run_to_the_end(program) == "finished"
+    # Die Spitze steht 5 mm über der Stelle, an der sie beim Nullen stand.
+    position = workplace.rig.machine["position"]
+    assert isinstance(position, dict)
+    assert position["machine"]["z"] == pytest.approx(-55.0, abs=1e-3)
+
+
 # ---- Eine veraltete Prüfung startet nichts -------------------------------------------------------
 
 

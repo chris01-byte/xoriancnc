@@ -328,6 +328,9 @@ class Bench:
             params.setdefault("revision", self.revision)
             params.setdefault("checked_range", None)
             params.setdefault("tool_confirmed", False)
+            params.setdefault("height_confirmed", False)
+        elif name == "wcs.zero_axis":
+            params.setdefault("clears_shift", False)
         self._commands += 1
         command = {
             "v": 1,

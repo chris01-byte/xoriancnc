@@ -9,16 +9,24 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Final, Protocol, cast
 
 from config.profile import MachineProfile
 from core.errors import CommandRejectedError
-from core.preview.job import Dynamics, PreviewError, PreviewJob, StartState, Summary
+from core.preview.job import (
+    Dynamics,
+    OtherStart,
+    PreviewError,
+    PreviewJob,
+    StartState,
+    Summary,
+)
 from core.preview.service import Preview, PreviewOutdatedError, PreviewService
 from core.program_check import (
+    Finding,
     Origin,
     ProgramCheck,
     Situation,
@@ -40,7 +48,7 @@ from core.state_machine import (
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.unsafe_code import first_unsafe_line
 from core.zero_points import FirstSystem, Known, ZeroPointMemory, ZeroPoints, numbers_of
-from core.zero_questions import first_system, used_numbers
+from core.zero_questions import Leftover, another_than_by_hand, leftovers
 
 # Mehrere Bediengeräte dürfen gleichzeitig prüfen. Gemerkt sind nur Prüfungen, die noch gelten.
 _REMEMBERED_CHECKS: Final = 20
@@ -110,11 +118,8 @@ class _Checked:
     check: ProgramCheck
     job: PreviewJob
     route: Route | None
-    zero: ZeroPoints
-    known: Known
-    uses: tuple[int, ...]
-    """Mit diesen Nullpunkten rechnet das Programm. Nach allen anderen hat niemand gefragt."""
-    first_system: FirstSystem | None
+    learned: Known
+    """Das kennt der Bediener, wenn er so startet."""
 
 
 @dataclass
@@ -226,9 +231,17 @@ class ProgramRunner:
             result = error
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
+        asked = await self._what_matters(job, result, zero, known)
         if self._copy is not copy:
             raise CommandRejectedError("check_outdated", "Inzwischen ist ein Programm neu geladen.")
-        first = first_system(result, zero)
+        if isinstance(result, Summary):
+            first, systems = result.first_system, result.systems
+        else:
+            first, systems = FirstSystem(zero.system, 1, is_chosen=False), (zero.system,)
+        about_zero_points = [Finding(one.code, one.text, line) for one, line in asked]
+        by_hand = another_than_by_hand(first, known)
+        if by_hand is not None and first is not None:
+            about_zero_points.append(Finding("wcs_changed", by_hand, first.line))
         check = ProgramCheck(
             program=copy.name,
             revision=basis.revision,
@@ -238,8 +251,7 @@ class ProgramRunner:
                 self._profile.axes,
                 basis.tools,
                 Situation(
-                    zero=zero,
-                    known=known,
+                    about_zero_points=tuple(about_zero_points),
                     stored_tools={tool.number: tool for tool in stored},
                     in_spindle=basis.start.tool,
                     aborted=basis.aborted_change,
@@ -258,11 +270,42 @@ class ProgramRunner:
         for check_id, older in list(self._checks.items()):
             if older.check.revision != check.revision:
                 del self._checks[check_id]
-        uses = tuple(used_numbers(result, zero))
-        self._checks[check.check_id] = _Checked(check, job, route, zero, known, uses, first)
+        numbers = [number for one, _ in asked for number in one.numbers]
+        learned = known.confirming(zero, numbers, systems, first)
+        self._checks[check.check_id] = _Checked(check, job, route, learned)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
+
+    async def _what_matters(
+        self, job: PreviewJob, result: Summary | PreviewError, zero: ZeroPoints, known: Known
+    ) -> Sequence[tuple[Leftover, int | None]]:
+        """Finde, was der Bediener anders kennt und das Programm woandershin führt.
+
+        Geliefert wird dazu die Zeile, ab der es das tut.
+
+        SAFETY: Whatever cannot be compared counts. A question too many is better than one too few.
+        """
+        found = leftovers(zero, known)
+        if not found or isinstance(result, PreviewError):
+            return [(one, None) for one in found if one.always_counts]
+        tool = job.start.offsets.tool
+        others = tuple(
+            OtherStart(state.offsets(tool=tool), state.written_into(job.parameters))
+            for state in (known.believed, *(one.put_right for one in found))
+        )
+        try:
+            preview = await self._previews.render(replace(job, other_starts=others), "comparison")
+        except PreviewError:
+            return [(one, None) for one in found]
+        except PreviewOutdatedError:
+            raise CommandRejectedError("check_outdated") from None
+        altogether, *single = preview.summary.differences
+        if altogether is None:
+            return []
+        matters = [(one, line) for one, line in zip(found, single, strict=True) if line is not None]
+        # Gleicht eines das andere aus, macht erst beides zusammen den Unterschied.
+        return matters or [(one, altogether) for one in found]
 
     def _origin(self, basis: MachineBasis, first: FirstSystem | None) -> Origin:
         """Nenne den Nullpunkt, mit dem das Programm beginnt, auch wenn es ihn erst selbst wählt."""
@@ -300,12 +343,13 @@ class ProgramRunner:
         open_finding = checked.check.unconfirmed(cast(list[str], params["confirmed"]))
         if open_finding is not None:
             raise CommandRejectedError("confirmation_required", open_finding.text)
+        # Alles, was zu bestätigen war, ist jetzt bestätigt.
+        confirmed = {finding.code for finding in checked.check.findings}
         order = {
             "revision": checked.check.revision,
             "checked_range": checked.check.checked_range,
-            "tool_confirmed": any(
-                finding.code == "tool_change_aborted" for finding in checked.check.findings
-            ),
+            "tool_confirmed": "tool_change_aborted" in confirmed,
+            "height_confirmed": "low_start" in confirmed,
         }
         # SAFETY: Before it is sent. Even if the answer gets lost, the program may run, and what it
         # changes then is not the doing of the operator.
@@ -317,7 +361,7 @@ class ProgramRunner:
             zero_points.program_refused()
             raise
         self._checks.clear()
-        zero_points.confirm(checked.known, checked.zero, checked.uses, checked.first_system)
+        zero_points.confirm(checked.learned)
         if self._shown_jobs - {checked.job.key}:
             # Mindestens ein Bediengerät zeigt eine Bahn von woanders.
             self._new_preview()

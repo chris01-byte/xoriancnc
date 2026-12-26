@@ -8,7 +8,6 @@ import math
 from array import array
 from dataclasses import fields, replace
 from datetime import UTC, datetime
-from functools import partial
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,10 +46,6 @@ from core.route import Route
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES, SKIPS_OPTIONAL_BLOCKS
 from core.zero_points import (
     FirstSystem,
-    ZeroPoints,
-    origin_number,
-    rotation_number,
-    shift_number,
 )
 from tests.preview_double import MM, FakeGcode, doubles
 from tests.recorder_rig import View, arc_to, begin_line, inches, make_recorder, state_of
@@ -335,8 +330,13 @@ def test_after_zeroing_every_tool_has_to_fit_the_new_zero_point(
         "G10 L20 P2 Z0\nG0 Z5",  # ein anderes System
         "G92 Z0\nG92.1\nG0 Z5",
         "G92 Z0\nG52 Z0\nG0 Z5",
-        "G92 Z0\nG0 Z5\nG92 Z20\nG0 Z5",  # nicht mehr dort, wo jemand die Spitze hingestellt hat
+        "G92 Z0\nG92.2\nG0 Z5",
         "G92 X0 Y0\nG0 Z5",
+        # G10 L20 ändert hier gar nichts: Die Null liegt durch G92 schon da. Ohne die Verschiebung
+        # gilt wieder die, die jemand vorher gesetzt hat.
+        "G92 Z0\nG10 L20 P1 Z0\nG52 Y0 Z0\nG0 Z5",
+        "G92 Z0\nG10 L20 P0 Z0\nG91 G0 Z1\nG90\nG92.1\nG0 Z5",
+        "G92 Z0\nG10 L2 P1 Z-3\nG0 Z5",
     ],
 )
 def test_where_the_program_does_not_zero_the_usual_rules_apply(tmp_path: Path, text: str) -> None:
@@ -345,6 +345,24 @@ def test_where_the_program_does_not_zero_the_usual_rules_apply(tmp_path: Path, t
 
     assert [tool.number for tool in summary.uncompensated] == [5]
     assert summary.zeroed_otherwise == ()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "G92 Z0\nG0 Z5\nG92 Z20\nG0 Z5",
+        "G92 Z0\nG92.2\nG92.3\nG0 Z5",
+        "G10 L20 P1 Z0\nG92 Z0\nG52 Z0\nG0 Z5",
+        "G92 Z0\nG10 L20 P1 Z0\nG0 Z9\nG10 L20 P1 Z0\nG0 Z5",
+        "G91 G0 Z5\nG90\nG92 Z0\nG0 Z5",
+    ],
+)
+def test_a_zero_point_counted_from_the_start_needs_no_length(tmp_path: Path, text: str) -> None:
+    """Jemand hat die Spitze dorthin gestellt. Danach fragt der Dialog, nicht nach der Länge."""
+    _, summary = _interpret(tmp_path, f"{text}\nM2\n", start=_holding(5, 0.0))
+
+    assert (summary.uncompensated, summary.zeroed_otherwise) == ((), ())
+    assert summary.zero_from_start_line is not None
 
 
 def test_a_zero_point_belongs_to_its_own_system() -> None:
@@ -364,70 +382,35 @@ def test_a_zero_point_belongs_to_its_own_system() -> None:
     assert again.finish().uncompensated == ()
 
 
-@pytest.mark.parametrize(
-    ("text", "shifts", "origins", "first"),
-    [
-        ("G0 Z5\nG0 X5\nG0 Z9", {"z": 1, "x": 2}, {"z": 1, "x": 2}, 1),
-        ("G53 G0 Z0\nG0 X5 Y5", {"x": 2, "y": 2}, {"x": 2, "y": 2}, 2),
-        ("G91\nG0 X5 Z5\nG90 G0 Y3", {"y": 3}, {"y": 3}, 3),
-        ("G92 Z0\nG0 X1 Y1 Z5", {"x": 2, "y": 2}, {"x": 2, "y": 2, "z": 1}, 2),
-        ("G52 X0 Z0\nG0 X1 Y1 Z5", {"y": 2}, {"x": 2, "y": 2, "z": 2}, 2),
-        ("G92.1\nG0 X1 Z5", {}, {"x": 2, "z": 2}, 2),
-        ("G0 Z5\nG92.1\nG0 X1", {"z": 1}, {"z": 1, "x": 3}, 1),
-        ("G2 X6 Y5 I0.5 J-0.5 F600", {"x": 1, "y": 1}, {"x": 1, "y": 1}, 1),
-        # Vor M6 fährt Z von selbst nach oben. Damit rechnet das Programm nicht.
-        ("T5 M6", {}, {}, None),
-        ("G92.1\nG10 L2 P1 X0 Y0 Z0 R0\n#1=#5213", {"z": 3}, {}, None),
-    ],
-)
-def test_the_zero_points_that_a_program_uses_are_known(
-    tmp_path: Path, text: str, shifts: dict[str, int], origins: dict[str, int], first: int | None
-) -> None:
-    """# SAFETY: Ein „Stopp“ lässt G52 und G92 stehen. Das Programm lief danach 8 mm zu tief.
-
-    Die Regeln selbst prüft ``test_zero_use.py``."""
-    _, summary = _interpret(tmp_path, f"{text}\nM2\n")
-    used = dict(summary.zero_use)
-    for number_of, expected in ((shift_number, shifts), (partial(origin_number, 1), origins)):
-        found = {axis: used.get(number_of(place)) for place, axis in enumerate("xyz")}
-        assert {axis: line for axis, line in found.items() if line is not None} == expected
-    assert (rotation_number(1) in used) == bool({"x", "y"} & origins.keys())
-    system = summary.first_system
-    assert (system.line if system else None) == first
-
-
-def test_the_use_of_zero_points_goes_on_after_a_change_of_system() -> None:
-    """# SAFETY: Beim Wechsel nach G55 meldet LinuxCNC auch die Verschiebung noch einmal. Damit galt
-    sie als neu, und nach einem „Stopp“ fragte niemand mehr nach ihr."""
-    offsets = Offsets(1, (1.0, 2.0, 3.0), g92=(60.0, 0.0, 0.0))
-    text = ProgramText(b"G55\nG0 Z5\nG0 X10\nG10 L2 P2 X7\nG0 X10")
-    parameters = ZeroPoints({origin_number(2, 0): 9.0})
-    recorder = make_recorder(text=text, start=StartState(offsets=offsets), zero_points=parameters)
-    begin_line(recorder, 1)
-    recorder.set_g92_offset(*inches(60.0, 0.0, 0.0), *(0.0,) * 6)
-    recorder.set_g5x_offset(2, *inches(9.0, 0.0, 0.0), *(0.0,) * 6)
-    recorder.set_xy_rotation(0.0)
-    for line, z in ((2, 5.0), (3, 5.0)):
+def test_the_systems_a_program_works_in_are_known() -> None:
+    """Danach richtet sich, was der Bediener mit einem Start bestätigt, und welchen Nullpunkt der
+    Dialog zeigt. Was nur in Maschinenkoordinaten fährt oder in Schritten, zählt nicht."""
+    text = ProgramText(
+        b"G53 G0 Z0\nG91 G0 X5\nG90\nG55\nG0 X10\nG56\nG53 G0 Z0\nG54\nG0 X1\nG55 X2"
+    )
+    start = StartState(offsets=Offsets(3))
+    recorder = make_recorder(text=text, start=start)
+    systems = {4: 2, 6: 3, 8: 1, 10: 2}
+    for line in range(1, 11):
         begin_line(recorder, line)
-        recorder.straight_traverse(*inches(10.0 if line == 3 else 0.0, 0.0, z), *(0.0,) * 6)
+        if line in systems:
+            recorder.set_g5x_offset(systems[line], *(0.0,) * 9)
+        if line in {1, 2, 5, 7, 9, 10}:
+            recorder.straight_traverse(*inches(float(line), 0.0, 0.0), *(0.0,) * 6)
     summary = recorder.finish()
-    assert summary.first_system == FirstSystem(2, 2, is_chosen=True)
-    assert dict(summary.zero_use) == {
-        **{shift_number(2): 2, origin_number(2, 2): 2},
-        **{shift_number(0): 3, origin_number(2, 0): 3, rotation_number(2): 3},
-    }
+    assert summary.systems == (2, 1)
+    assert summary.first_system == FirstSystem(2, 5, is_chosen=True)
 
 
-def test_a_shift_with_a_computed_code_is_its_own_as_well() -> None:
-    """Dem Satz sieht man es nicht an. Aber die Verschiebung ist danach eine andere."""
-    text = ProgramText(b"G[50+2] X5\nG0 X10")
-    recorder = make_recorder(text=text, start=StartState(offsets=Offsets(g92=(60.0, 0.0, 0.0))))
-    begin_line(recorder, 1)
-    recorder.set_g92_offset(*inches(5.0, 0.0, 0.0), *(0.0,) * 6)
-    begin_line(recorder, 2)
-    recorder.straight_traverse(*inches(10.0, 0.0, 0.0), *(0.0,) * 6)
-    used = dict(recorder.finish().zero_use)
-    assert (shift_number(0) in used, origin_number(1, 0) in used) == (False, True)
+@pytest.mark.parametrize("text", [b"G0 X5", b"G55\nG0 X5"])
+def test_a_program_works_where_the_machine_is_unless_it_chooses(text: bytes) -> None:
+    recorder = make_recorder(text=ProgramText(text), start=StartState(offsets=Offsets(2)))
+    last = 1 + text.count(b"\n")
+    for line in range(1, last + 1):
+        begin_line(recorder, line)
+    recorder.straight_traverse(*inches(5.0, 0.0, 0.0), *(0.0,) * 6)
+    # Auch wer G55 noch einmal wählt, hat selbst gewählt.
+    assert recorder.finish().first_system == FirstSystem(2, last, is_chosen=last == 2)
 
 
 _DRILLS = 810
@@ -457,25 +440,7 @@ def test_a_drilling_cycle_goes_on_without_naming_its_depth(
     recorder.change_tool(1)
     begin_line(recorder, 3, motion_mode=mode)
     recorder.straight_traverse(*inches(2.0, 0.0, 0.0), *(0.0,) * 6)
-    summary = recorder.finish()
-    assert (origin_number(1, 2) in dict(summary.zero_use)) is depth_counts
-    assert bool(summary.uncompensated) is depth_counts
-
-
-@pytest.mark.parametrize(
-    ("named", "origin_x", "is_used"), [(b"G10 L2 P1 X7", 7.0, False), (b"G4 P0", 1.0, True)]
-)
-def test_an_origin_set_by_the_program_itself_is_its_own(
-    named: bytes, origin_x: float, is_used: bool
-) -> None:
-    text = ProgramText(named + b"\nG0 X10")
-    start = StartState(offsets=Offsets(1, (1.0, 2.0, 3.0)))
-    recorder = make_recorder(text=text, start=start)
-    begin_line(recorder, 1)
-    recorder.set_g5x_offset(1, *inches(origin_x, 2.0, 3.0), *(0.0,) * 6)
-    begin_line(recorder, 2)
-    recorder.straight_traverse(*inches(10.0, 0.0, 0.0), *(0.0,) * 6)
-    assert (origin_number(1, 0) in dict(recorder.finish().zero_use)) is is_used
+    assert bool(recorder.finish().uncompensated) is depth_counts
 
 
 def test_choosing_a_system_keeps_a_zero_point_set_with_g92() -> None:
@@ -505,9 +470,10 @@ def test_choosing_a_system_keeps_a_zero_point_set_with_g92() -> None:
         # von G55 sagt das nichts.
         (b"G10 L20 P1 Z0\nG92 Z0", True),
         (b"G10 L20 P1 Z0\nG4 P0", True),
-        (b"G10 L20 P2 Z0\nG92 Z0", False),
-        # Woanders genullt, zählt gar nichts mehr vom Start aus.
-        (b"G92 Z0\nG10 L20 P1 Z0\nG0 Z9\nG92 Z0", True),
+        # Beides zusammen verschiebt G55 zweimal. Dort passt dann gar nichts mehr.
+        (b"G10 L20 P2 Z0\nG92 Z0", True),
+        # Auch 9 mm höher zählt alles noch von der Stelle, an die jemand die Spitze gestellt hat.
+        (b"G92 Z0\nG10 L20 P1 Z0\nG0 Z9\nG92 Z0", False),
     ],
 )
 def test_zeroing_twice_says_nothing_about_another_system(zeroes: bytes, asks_in_g55: bool) -> None:
@@ -749,7 +715,8 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         zero_from_start_line=21,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
         first_system=FirstSystem(38, 39, is_chosen=True),
-        zero_use=((40, 41), (42, 43)),
+        systems=(40, 41),
+        differences=(None, 42),
         probing_line=22,
         tapping_line=23,
         tapping_cycle_line=24,

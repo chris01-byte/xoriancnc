@@ -198,6 +198,7 @@ def test_a_restart_does_not_hide_another_coordinate_system(
     """# SAFETY: Abends in G55 gefräst. Am Morgen gilt G54, und niemand hat etwas umgestellt."""
     with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
         rig.make_ready()
+        workplace.type("G10 L2 P2 X30")
         workplace.accept("wcs.set_active", wcs="g55")
         assert workplace.run_to_the_end("G0 X20\nM2\n") == "finished"
 

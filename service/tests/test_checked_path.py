@@ -21,6 +21,7 @@ from core.configuration import generate_simulator_configuration
 from core.machine.offsets import Offsets
 from core.preview.job import (
     Dynamics,
+    OtherStart,
     ParameterUse,
     PreviewError,
     PreviewJob,
@@ -33,6 +34,8 @@ from core.simulator import linuxcnc_available
 from core.tool_data import ToolData
 from core.zero_points import (
     NUMBERS,
+    SYSTEM,
+    ZeroPoints,
     fixed_place_number,
     origin_number,
     rotation_number,
@@ -82,7 +85,12 @@ _IN_HALVES = "G2 X11.394 Y33.063 I-1.658 J9.425 Z-6\nG2 X14.710 Y14.213 I1.658 J
 # ---- Der echte Interpreter, ohne laufendes LinuxCNC ----------------------------------------------
 
 
-def _preview(text: str, start: StartState | None = None, parameters: bytes = b"") -> Summary:
+def _preview(
+    text: str,
+    start: StartState | None = None,
+    parameters: bytes = b"",
+    other_starts: tuple[OtherStart, ...] = (),
+) -> Summary:
     async def render() -> Summary:
         previews = PreviewService()
         job = PreviewJob(
@@ -93,6 +101,7 @@ def _preview(text: str, start: StartState | None = None, parameters: bytes = b""
             dynamics=Dynamics(),
             parameters=parameters,
             ini=_ini(),
+            other_starts=other_starts,
         )
         try:
             return (await previews.render(job, "library")).summary
@@ -411,58 +420,77 @@ def test_a_program_may_begin_with_a_circle_at_a_new_zero_point(x: float, approac
     assert summary.extents[0].max_mm == pytest.approx(x + 12.0, abs=0.01)
 
 
-_USED = {
-    **{f"{axis}+": shift_number(place) for place, axis in enumerate("xyz")},
-    **{f"{axis}54": origin_number(1, place) for place, axis in enumerate("xyz")},
-    **{f"{axis}55": origin_number(2, place) for place, axis in enumerate("xyz")},
-    **{f"{axis}28": fixed_place_number(28, place) for place, axis in enumerate("xyz")},
-    **{f"{axis}?": suspended_number(place) for place, axis in enumerate("xyz")},
-    **{"r54": rotation_number(1), "r55": rotation_number(2)},
+_KNOWN = {origin_number(1, 0): 10.0, origin_number(2, 0): 200.0, origin_number(2, 2): -1.0}
+_LEFT = {
+    "shift": {shift_number(0): 60.0},
+    "g54": {origin_number(1, 0): 15.0},
+    "g55": {origin_number(2, 0): 215.0},
+    "turned": {rotation_number(1): 30.0},
+    "system": {SYSTEM: 2.0},
+    "g28": {fixed_place_number(28, 0): 33.0},
+    "suspended": {suspended_number(0): 60.0},
 }
+"""Das hat ein früheres Programm stehen lassen."""
 
 
 @pytest.mark.parametrize(
-    ("text", "used"),
+    ("text", "matters"),
     [
-        ("G0 Z5\nG0 X1", "z+1 z541 x+2 x542 r542"),
-        ("G55\nG0 Z5\nG0 X1", "z+2 z552 x+3 x553 r553"),
-        ("G0 X1\nG55 G0 X1", "x+1 x541 r541 x552 r552"),
-        ("G52 X9\nG0 X1 Y1\nG55\nG0 X1", "x542 y+2 y542 r542 x554 r554"),
-        ("G92.1\nG0 X1", "x542 r542"),
-        ("G52 X#1\nG0 X1", "x542 r542"),
-        ("G10 L2 P2 X5\nG55\nG0 X1 Y1", "x+3 y+3 y553 r553"),
-        ("G10 L20 P1 X0\nG92.1\nG0 X1", "x+1 r541"),
-        ("G10 L2 P1 R0\nG0 X1", "x+2 x542"),
-        ("G10 L2 P[1] X5\nG0 X1", "x+2 r542"),
+        # Es wählt nichts und setzt nichts.
+        ("G0 X1", "shift g54 turned system"),
+        ("G0 Z1", "system"),
         ("G53 G0 X1", ""),
-        ("G91\nG0 X1 Z-1", ""),
-        ("G91 G28 Z0", "z281"),
+        ("G91 G0 X1", "turned"),
+        ("G91 G2 I10 F600", "turned"),
+        ("G91 G81 X1 Z-1 R2 F600", "turned"),
+        ("G91 G0 Z1", ""),
+        # Es wählt selbst.
+        ("G54 G0 X1", "shift g54 turned"),
+        ("G55 G0 X1", "shift g55"),
+        ("G55\nG0 X1\nG54 X1", "shift g54 g55 turned"),
+        ("G81 X1 Y1 Z-1 R2 F600\nG55\nX2", "shift g54 g55 turned system"),
+        # Es nimmt die Verschiebung selbst zurück oder setzt sie.
+        ("G92.1\nG0 X1", "g54 turned system"),
+        ("G52 X9\nG54 G0 X1", "g54 turned"),
+        ("G52 X#1\nG54 G0 X1", "g54 turned"),
+        # Es setzt den Nullpunkt selbst.
+        ("G10 L2 P1 X5\nG54 G0 X1", "shift turned"),
+        ("G10 L2 P1 X5 Y6 R0\nG54 G0 X1", "shift"),
+        ("G10 L20 P1 X0 Y0\nG54 G0 X1 Y1", "turned"),
+        ("G10 L20 P1 X0 Y0\nG92.1\nG54 G0 X1 Y1", "shift turned"),
+        ("G10 L20 P#5220 X0 Y0\nG52 X0 Y0\nG0 X1 Y1", "shift turned"),
+        # Danach wählt es ein anderes System als das, in dem es genullt hat.
+        ("G10 L20 P0 X0 Y0\nG54 G0 X1 Y1", "turned system"),
+        ("G92 X0 Y0\nG54 G0 X1 Y1", "turned system"),
+        ("G92 X0 Y0\nG0 X1 Y1", "turned"),
+        ("G92 X0\nG55 G0 X1", "g54 g55 turned system"),
+        # Steht beides in einem Satz, wählt LinuxCNC zuerst.
+        ("G55 G10 L20 P0 X0 Y0\nG0 X1\nG54 X2", "shift g54 turned"),
+        # Am Ende gilt wieder das System vom Start.
+        ("M70\nG54 G0 Z1\nM72\nG0 X1", "shift g54 turned system"),
+        ("G91 G28 X0", "turned g28"),
         ("G28.1\nG28", ""),
-        ("G90 G28 X5", "x281 x+1 x541 r541"),
-        ("G81 X1 Y1 Z-1 R2 F600\nX2", "x+1 y+1 z+1 x541 y541 z541 r541"),
-        # Der Zyklus geht weiter und sticht jetzt in G55 ein, ohne Z noch einmal zu nennen.
-        ("G92.1\nG81 X1 Y1 Z-1 R2 F600\nG55\nX2", "x542 y542 z542 r542 x554 z554 r554"),
-        ("G92.1\nG42.1 D2\nG1 X20 F600\nG1 Y30\nG40\nG1 X40", "x543 y544 r543"),
-        ("o1 sub\nG0 X1\no1 endsub\nG92.1\no1 call", "x542 r542"),
-        ("G92.3\nG0 X1", "x?1 y?1 z?1 x+1 y+1 z+1 x542 r542"),
-        ("G92.1\nG52 X[#5221]", "x542"),
-        ("G92.1\n#1=#[5200+23]\nG0 X1", "*2"),
+        ("G92.3\nG54 G0 X1", "shift g54 turned suspended"),
+        ("G92.1\nG92.3\nG54 G0 X1", "g54 turned"),
+        ("G54 G92.1\nG0 X[#5241+1]", "g54 g55 turned"),
+        ("o1 sub\nG0 X1\no1 endsub\nG54 G92.1\no1 call", "g54 turned"),
+        ("G54 G92.1\nG42.1 D2\nG1 X20 F600\nG1 Y30\nG40\nG1 X40", "g54 turned"),
         ("T5 M6\nM3 S900", ""),
     ],
 )
-def test_linuxcnc_uses_the_zero_points_that_the_check_asks_about(text: str, used: str) -> None:
-    """# SAFETY: Nach allem anderen fragt die Startprüfung nicht (B-124).
-
-    ``z+1`` heißt: Zeile 1 rechnet mit der Verschiebung in Z. ``54`` und ``55`` sind Nullpunkte, mit
-    ``r`` ihre Drehung, ``28`` die feste Stelle, ``?`` die ausgesetzte Verschiebung, ``*`` alles."""
-    start = StartState((5.0, 5.0, -5.0), Offsets(1, (1.0, 2.0, -3.0), g92=(4.0, 5.0, -6.0)))
-    lines = dict(_preview(f"{text}\nM2\n", start).zero_use)
-    if used.startswith("*"):
-        assert lines == dict.fromkeys(NUMBERS, int(used[1:]))
-        return
-    names = {number: name for name, number in _USED.items()}
-    found = {f"{names[number]}{line}" for number, line in lines.items()}
-    assert found == set(used.split())
+def test_the_check_asks_exactly_when_linuxcnc_goes_elsewhere(text: str, matters: str) -> None:
+    """# SAFETY: Jeder dieser Reste führte einmal ein Programm neben oder ins Teil (B-124)."""
+    # Fährt es schon vom ersten aus denselben Weg, zählen die übrigen nicht. Dort ist alles anders.
+    elsewhere = {number: float(place) for place, number in enumerate(NUMBERS, start=7)}
+    states = [elsewhere | {SYSTEM: 3.0}, *(_KNOWN | left for left in _LEFT.values())]
+    others = tuple(
+        OtherStart(points.offsets(), points.written_into(b"")) for points in map(ZeroPoints, states)
+    )
+    known = ZeroPoints(_KNOWN)
+    start = StartState((5.0, 5.0, -5.0), known.offsets())
+    _, *differences = _preview(f"{text}\nM2\n", start, known.written_into(b""), others).differences
+    found = [name for name, line in zip(_LEFT, differences, strict=True) if line is not None]
+    assert found == [name for name in _LEFT if name in matters.split()]
 
 
 @pytest.mark.parametrize(

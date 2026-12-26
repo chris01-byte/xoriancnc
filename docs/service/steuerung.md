@@ -150,7 +150,8 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende und jeder Neustart stellt auf G54 zurück, ein „Stopp" nicht. Das richtige System wählen, neu prüfen |
 | Das Programm arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55 | Das Programm wählt sein System selbst. Liegt das Teil dort, wo G55 gesetzt ist, abbrechen und das Programm ändern oder G54 setzen |
 | Alles ist um … verschoben (G52 oder G92) | Ein früheres Programm hat das stehen lassen, nach einem „Stopp" oder an seinem Ende. In MDI `G92.1` eingeben und neu prüfen. Bestätigen nur, wenn es so gewollt ist |
-| Der Nullpunkt G54 ist verstellt | Ein früheres Programm hat ihn geändert (`G10`), oder beim Nullen in MDI galt noch dessen Verschiebung. Neu setzen, neu prüfen. Ist er gedreht, zuerst in MDI `G10 L2 P1 R0` (P1 steht für G54), danach X und Y neu setzen |
+| Der Nullpunkt G54 ist zusammen mit der Verschiebung … gesetzt | Er stimmt nur mit ihr, und dieses Programm nimmt sie zurück, oder sie gilt schon nicht mehr. In MDI `G92.1` eingeben, den Nullpunkt neu setzen, neu prüfen |
+| Der Nullpunkt G54 ist verstellt | Ein früheres Programm hat ihn geändert (`G10`). Oder beim Nullen in MDI galt noch eine Verschiebung, eine Drehung oder die Länge eines anderen Werkzeugs. Neu setzen, neu prüfen. Ist er gedreht, zuerst in MDI `G10 L2 P1 R0` (P1 steht für G54), danach X und Y neu setzen |
 | Die Stelle, an die G28 fährt, ist verstellt | Ein früheres Programm enthielt `G28.1`. An die richtige Stelle fahren und in MDI `G28.1` eingeben |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
@@ -276,10 +277,13 @@ für Service und Maschinenprozess.
 | `run_copy.py`, `unsafe_code.py` | Laufkopie, gesperrter G-Code |
 | `custom_hal.py` | eigene HAL-Zeilen, nur wenn root allein sie ändern kann |
 | `program_check.py`, `route.py` | Befunde der Startprüfung, Ort und Restzeit im Lauf |
-| `zero_points.py`, `zero_questions.py` | Welche Nullpunkte der Bediener kennt, und wonach die Startprüfung deshalb fragt |
+| `zero_points.py`, `zero_questions.py` | Welche Nullpunkte der Bediener kennt, was davon jetzt anders ist, und wie der Startdialog danach fragt |
+| `typed_line.py` | Was eine MDI-Zeile an Nullpunkten setzt |
 | `preview/service.py`, `preview/worker.py` | Auftrag, Grenzen und Zwischenspeicher, der Vorschauprozess selbst |
 | `preview/interpreter.py`, `preview/recorder.py`, `preview/timing.py` | Aufruf des Interpreters von LinuxCNC, Bahn, Ausdehnung und Dauer |
 | `preview/program_text.py` | Abschrift mit Marken: was der Interpreter nicht verrät und nur im Text steht |
+| `preview/comparison.py` | Führt das Programm die Achsen von dem Stand aus, den der Bediener kennt, denselben Weg? |
+| `preview/zero_height.py` | Woher die Null in Z kommt: von der Stelle beim Start oder von jemandem davor |
 
 | Datei in `service/src/api/` | Aufgabe |
 |---|---|

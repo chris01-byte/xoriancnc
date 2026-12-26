@@ -342,6 +342,8 @@ describe('Werkzeuglänge', () => {
       { tool: { ...baseStatus.tool, length_offset_active: true, length_offset_mm: 60 } },
       'G49',
     ],
+    // Nach einem Programm mit „G92 Z0“ standen 10 statt 30 mm in der Tabelle (B-136).
+    ['alles verschoben ist', { position: { ...baseStatus.position, shifted: true } }, 'G92.1'],
     [
       'eine Achse nicht referenziert ist',
       { homed: { x: true, y: true, z: false } },

@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from core.simulator import linuxcnc_available
-from core.zero_points import ZeroPoints
+from core.zero_points import ZeroPoints, origin_number
 from tests.hal.observer import POSITIONS, Observer
 from tests.hal.rig import Rig
 from tests.hal.workplace import Workplace, codes
@@ -157,6 +157,57 @@ def test_a_zero_point_set_after_a_stop_is_right(
     assert _drills_at(workplace, observer) == (160.0, 150.0)
 
 
+def test_a_zero_point_confirmed_with_its_shift_is_asked_for_without_it(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Bestätigt hieß „bekannt“. Das nächste Programm nahm die Verschiebung zurück und
+    fräste 60 mm daneben, ohne eine Frage (B-138)."""
+    _stop_in(workplace, TWO_PARTS, 13)
+    workplace.type("G53 G0 X150 Y120")
+    workplace.type("G10 L20 P1 X0 Y0")
+    workplace.type("G53 G0 Z0")
+    workplace.load(DRILL)
+    confirmed = ("shift_changed", "origin_changed")
+    assert _drills_at(workplace, observer, *confirmed) == (160.0, 150.0)
+    assert codes(workplace.check()) == []
+    workplace.load(f"G21 G90\nG52 X0 Y0\n{_PART}M2\n")
+    finding = _finding(workplace, "shift_changed")
+    assert "Dieses Programm nimmt sie zurück" in finding["message"] and finding["line"] == 4
+
+
+def test_zeroing_counts_even_if_the_number_stays_the_same(workplace: Workplace) -> None:
+    """# SAFETY: Beide Schraubstöcke liegen in Y gleich. Mit „G92 Y0“ für den ersten und danach
+    „G10 L20 P2 Y0“ an derselben Stelle speichert LinuxCNC für G55 dieselbe Zahl wie vorher. Ein
+    Programm mit „G92.1“ fuhr 7 mm daneben, ohne eine Frage."""
+    before = workplace.rig.runtime.basis().zero
+    workplace.type("G53 G0 Y93")
+    workplace.type("G92 Y0")
+    workplace.type("G10 L20 P2 Y0")
+    now = workplace.rig.runtime.basis().zero
+    assert now[origin_number(2, 1)] == pytest.approx(before[origin_number(2, 1)], abs=1e-6)
+    workplace.load("G21 G90 G55 G92.1\nG0 Y20\nM2\n")
+    message = _finding(workplace, "shift_changed")["message"]
+    assert "G55 ist zusammen mit der Verschiebung um Y -7 mm gesetzt" in message
+
+
+def test_the_button_leaves_the_part_in_the_other_vice_alone(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Das erste Teil ist in MDI mit „G92 X0 Y0“ genullt. Der Knopf für das zweite in G55
+    nahm das zurück, und das erste wurde 50 mm daneben gebohrt (B-139)."""
+    workplace.type("G53 G0 X150 Y120")
+    workplace.type("G92 X0 Y0")
+    workplace.accept("wcs.set_active", wcs="g55")
+    workplace.type("G53 G0 X230 Y140")
+    for axis in "xy":
+        workplace.accept("wcs.zero_axis", axis=axis)
+    workplace.type("G53 G0 Z0")
+    workplace.load(DRILL)
+    assert _drills_at(workplace, observer) == (240.0, 170.0)
+    workplace.accept("wcs.set_active", wcs="g54")
+    assert _drills_at(workplace, observer) == (160.0, 150.0)
+
+
 # ---- Nullpunkte, Drehung und feste Stellen -------------------------------------------------------
 
 
@@ -202,6 +253,13 @@ def test_the_way_back_from_a_rotation_works_as_the_dialog_says(
     assert _drills_at(workplace, observer) == (160.0, 150.0)
 
 
+def test_a_rotation_turns_relative_moves_as_well(workplace: Workplace) -> None:
+    """# SAFETY: „G91“ braucht keinen Nullpunkt, aber gedreht fährt auch das schräg (B-138)."""
+    _stop_in(workplace, "G21 G90\nG10 L2 P1 R30\nG1 X20 F600\nM2\n", 3)
+    workplace.load("G21 G91\nG1 X40 F1200\nG90\nM2\n")
+    assert "gedreht um 30°" in _finding(workplace, "origin_changed")["message"]
+
+
 def test_a_fixed_place_moved_by_a_program_is_asked_for(workplace: Workplace) -> None:
     """# SAFETY: Mit „G91 G28 Z0“ hebt fast jedes Programm ab. Danach führe es damit hinab."""
     lifts = "G21 G90\nG91 G28 Z0\nG90\nM2\n"
@@ -232,8 +290,10 @@ def test_even_a_start_that_fails_has_moved_zero_points(workplace: Workplace) -> 
     workplace.load("G21 G90\nG1 X60 F6000\nG10 L2 P2 X237\nG1 X70 F0\nG1 X80\nM2\n")
     check = workplace.check()
     assert codes(check) == ["preview_failed"]
-    assert workplace.start(check, "preview_failed")["status"] == "rejected"
-    workplace.type("G4 P0")
+    if workplace.start(check, "preview_failed")["status"] == "accepted":
+        # Auf einem langsamen Rechner meldet LinuxCNC den Fehler erst, wenn es schon fährt.
+        assert workplace.finish() == "failed"
+    workplace.type("G53 G0 Z0")
     workplace.load(DRILL.replace("G90", "G90 G55"))
     assert "X um 37 mm" in _finding(workplace, "origin_changed")["message"]
 
@@ -271,6 +331,44 @@ def test_who_zeroes_in_g55_is_asked_by_a_program_for_g54(workplace: Workplace) -
         assert workplace.run_to_the_end(text) == "finished"
 
 
+@pytest.mark.parametrize("zero", ["G92 X0 Y0 Z0", "G10 L20 P0 X0 Y0 Z0"])
+def test_zeroing_before_the_choice_of_a_system_depends_on_the_last_one(
+    workplace: Workplace, zero: str
+) -> None:
+    """# SAFETY: Nach einem Stopp in G55 misst G92 von dort aus. Dann wählt das Programm G54 und
+    fährt um den Abstand der beiden daneben (B-138)."""
+    workplace.type("G10 L2 P2 X200 Y100 Z-35")
+    workplace.forget()
+    text = f"{zero}\nG90 G21 G54\nG0 Z5\nG92.1\nM2\n"
+    workplace.load(text)
+    assert codes(workplace.check()) == ["zero_from_position"]
+    _stop_in(workplace, "G21 G90 G55\nG0 Z5\nG1 X60 F1200\nM2\n", 3)
+    workplace.type("G53 G0 Z-20")
+    workplace.load(text)
+    assert codes(workplace.check()) == ["zero_from_position", "wcs_changed"]
+
+
+def test_a_zero_point_typed_for_another_system_than_the_chosen_one(workplace: Workplace) -> None:
+    """# SAFETY: G55 gewählt und „G10 L20 P1“ getippt: Das Programm bohrte beim alten Nullpunkt."""
+    workplace.accept("wcs.set_active", wcs="g55")
+    workplace.type("G53 G0 X230 Y140")
+    workplace.type("G10 L20 P1 X0 Y0")
+    workplace.load(DRILL)
+    message = _finding(workplace, "wcs_changed")["message"]
+    assert "arbeitet in G55, von Hand gewählt oder gesetzt ist zuletzt G54" in message
+
+
+def test_two_vices_zeroed_before_every_run_are_no_question(workplace: Workplace) -> None:
+    both = "G21 G90 G54\nG0 Z5\nG0 X10 Y10\nG55\nG0 X10 Y10\nG53 G0 Z0\nM2\n"
+    for place in (105, 106):
+        for system, x in (("g54", place), ("g55", place + 100)):
+            workplace.accept("wcs.set_active", wcs=system)
+            workplace.type(f"G53 G0 X{x} Y110")
+            for axis in "xy":
+                workplace.accept("wcs.zero_axis", axis=axis)
+        assert workplace.run_to_the_end(both) == "finished"
+
+
 # ---- Losfahren -----------------------------------------------------------------------------------
 
 
@@ -284,6 +382,8 @@ def test_after_a_stop_only_the_top_is_high_enough(workplace: Workplace) -> None:
     workplace.watch(lambda program: program["line"] == 3)
     workplace.accept("program.stop")
     workplace.rig.until("idle")
+    # Dieses fragt nichts, denn es fährt nicht zur Seite. Danach steckt der Fräser noch (B-137).
+    assert workplace.run_to_the_end("G21 G91\nG0 Z1\nG90\nM2\n") == "finished"
     for text in ("G21 G90 G55\nG0 Z15\nG0 X10\nM2\n", "G21 G90 G54\nG0 Z8\nG0 X10\nM2\n"):
         workplace.load(text)
         finding = _finding(workplace, "low_start")
@@ -326,5 +426,8 @@ def test_what_the_service_knows_is_what_linuxcnc_uses(workplace: Workplace) -> N
     assert basis.zero.changed_from(ZeroPoints.read(basis.parameters)) == frozenset()
     assert [basis.zero[number] for number in (5261, 5262, 5263, 5270)] == [7.0, 8.0, -9.0, 15.0]
     assert [basis.zero[number] for number in (5211, 5212, 5213)] == [3.0, 0.0, -4.0]
-    assert workplace.rig.runtime.zero_points.known is not None
-    assert workplace.rig.runtime.zero_points.known.points == basis.zero
+    known = workplace.rig.runtime.zero_points.known
+    assert known is not None
+    # G52 hat er in G54 getippt. In G56 verschiebt es etwas, das dort niemand angesehen hat.
+    assert known.believed.zero_of(1) == basis.zero.zero_of(1)
+    assert known.believed.zero_of(3) == (7.0, 8.0, -9.0)

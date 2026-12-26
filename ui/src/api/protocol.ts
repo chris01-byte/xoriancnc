@@ -141,6 +141,8 @@ export interface StatusFields {
     machine: Position;
     work: Position;
     dtg: Position;
+    /** Eine Verschiebung mit G52 oder G92 ist in `work` eingerechnet. */
+    shifted: boolean;
   };
   active_wcs: Wcs;
   tool: {
@@ -619,7 +621,11 @@ function isHomedFlags(value: unknown): value is Record<Axis, boolean> {
 
 function isPositionGroup(value: unknown): value is StatusFields['position'] {
   return (
-    isRecord(value) && isPosition(value.machine) && isPosition(value.work) && isPosition(value.dtg)
+    isRecord(value) &&
+    isPosition(value.machine) &&
+    isPosition(value.work) &&
+    isPosition(value.dtg) &&
+    typeof value.shifted === 'boolean'
   );
 }
 

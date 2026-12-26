@@ -120,11 +120,11 @@ def activity_of(
 class ProgramRun:
     """Ein gestartetes Programm: letzte Zeile, gefahrener Weg und Grund für sein Ende."""
 
-    def __init__(self) -> None:
+    def __init__(self, height_confirmed: bool = False) -> None:
+        self.height_confirmed = height_confirmed
+        """Vor dem Start hat der Bediener nachgesehen, ob der Fräser in seiner Höhe frei ist."""
         self.line: int | None = None
         self.travelled_mm = 0.0
-        self.moved_z = False
-        """Das Werkzeug stand nicht die ganze Zeit in derselben Höhe."""
         self._position: tuple[float, ...] | None = None
         self._moved_line: int | None = None
         """Zeile der letzten Bewegung. Die eines Werkzeugwechsels ist keine."""
@@ -137,7 +137,6 @@ class ProgramRun:
         """Merke dir Zeile und Weg, solange es sie gibt, und bemerke eine Maschine ohne Strom."""
         if self._position is not None:
             self.travelled_mm += math.dist(position, self._position)
-            self.moved_z |= position[2] != self._position[2]
         self._position = tuple(position)
         if observation.line > 0:  # LinuxCNC vergisst sie beim Abbruch.
             self._follow_line(observation)

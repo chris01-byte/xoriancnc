@@ -76,7 +76,7 @@ _PLACEHOLDER: Mapping[str, object] = {
     "machine_state": "off",
     "mode": "manual",
     "homed": {axis: False for axis in AXES},
-    "position": {"machine": _NOWHERE, "work": _NOWHERE, "dtg": _NOWHERE},
+    "position": {"machine": _NOWHERE, "work": _NOWHERE, "dtg": _NOWHERE, "shifted": False},
     "active_wcs": "g54",
     "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
     "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},

@@ -53,6 +53,7 @@ Istwerte der Achsen in mm.
 | `position.work.x, y, z` | Zahl | Wert der Achse in mm. |
 | `position.dtg` | Abschnitt | Restweg des laufenden Satzes. |
 | `position.dtg.x, y, z` | Zahl | Wert der Achse in mm. |
+| `position.shifted` | `true`, `false` | true, wenn eine Verschiebung gilt (G52 oder G92). Sie ist in work eingerechnet und wirkt in allen Koordinatensystemen. |
 
 ## `active_wcs`
 

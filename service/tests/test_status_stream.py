@@ -99,7 +99,7 @@ def test_the_first_message_is_complete_and_the_next_only_what_changed() -> None:
             position = {"x": 101.0, "y": 100.0, "z": -50.0}
             still = {"x": 0.0, "y": 0.0, "z": 0.0}
             assert change["data"] == {
-                "position": {"machine": position, "work": position, "dtg": still}
+                "position": {"machine": position, "work": position, "dtg": still, "shifted": False}
             }
             # Auch ohne Neuigkeit kommt eine Nachricht. Nur daran sieht man, dass alles noch gilt.
             assert quiet["data"] == {}

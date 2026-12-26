@@ -703,7 +703,8 @@ class CommandDouble:
             origin = machine.interpreter.origins[machine.interpreter.system]
             for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line):
                 index = "XYZ".index(name)
-                origin[index] = machine.position[index] - machine.g92_offset[index] - float(value)
+                shift = machine.g92_offset[index] + machine.tool_offset[index]
+                origin[index] = machine.position[index] - shift - float(value)
             machine.g5x_offset = tuple(origin)
         elif match := re.fullmatch(r"G10 L1 P(\d+) Z(-?[\d.]+)", line):
             changed = ToolEntry(int(match[1]), float(match[2]))

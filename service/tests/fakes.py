@@ -6,8 +6,9 @@ import copy
 import tempfile
 import time
 from array import array
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -44,7 +45,7 @@ from core.state_machine import (
 from core.status_fields import spindle_field
 from core.tool_data import AbortedChange, ToolsInUse, tools_from
 from core.tool_table import ToolTableStore
-from core.zero_points import ZeroPointMemory, ZeroPoints, numbers_of
+from core.zero_points import SHIFTS, ZeroPointMemory, ZeroPoints, numbers_of, rotation_number
 
 _VALIDATOR = ApiSchemaValidator()
 _SIM_PROFILE = Path(__file__).resolve().parents[2] / "profiles" / "sim.toml"
@@ -84,7 +85,12 @@ class FakeMachineControl:
         self.parameters_version = 0
         self.zero_points = ZeroPointMemory()
         self.g92 = (0.0, 0.0, 0.0)
-        self.parameters = b"5220\t1.000000\n"
+        # In jedem Nullpunktsystem liegt die Null an derselben Stelle.
+        self.parameters = b"5220\t1.000000\n" + b"".join(
+            b"%d\t%.6f\n" % (number, place)
+            for system in range(1, 10)
+            for number, place in zip(numbers_of(system), self.origin.values(), strict=False)
+        )
         self._origins: dict[int, float] = {}
         self.changed_at: dict[str, datetime] = {}
         """Wann sich ein Nullpunkt zuletzt änderte."""
@@ -291,6 +297,7 @@ class FakeMachineControl:
                 "machine": dict(self.positions),
                 "work": dict(self.positions),
                 "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
+                "shifted": any(self.g92),
             },
             "active_wcs": self.active_wcs,
             "tool": {
@@ -414,9 +421,14 @@ class FakePreviews:
         self.error: PreviewError | PreviewOutdatedError | None = None
         self.meanwhile: Callable[[], Awaitable[object]] | None = None
         """Was geschieht, während die Vorschau rechnet."""
+        self.way: Callable[[ZeroPoints], object] = way_in_the_system_that_holds
+        """Wohin das Programm führe, wenn diese Nullpunkte gälten."""
+        self.cannot_compare: PreviewError | PreviewOutdatedError | None = None
         self._directory = tempfile.TemporaryDirectory()
 
     async def render(self, job: PreviewJob, purpose: Purpose) -> Preview:
+        if job.other_starts:
+            return self._compared(job)
         self.jobs.append(job)
         self.purposes.append(purpose)
         if self.meanwhile is not None:
@@ -429,8 +441,49 @@ class FakePreviews:
         (directory / DOCUMENT_FILE).write_text(f'{{"program": "{job.name}"}}', encoding="ascii")
         return Preview(job.key, directory / DOCUMENT_FILE, directory / ROUTE_FILE, self.summary)
 
+    def _compared(self, job: PreviewJob) -> Preview:
+        """Antworte wie der Vorschauprozess: Fährt es vom ersten Stand aus genauso, zählt keiner."""
+        if self.cannot_compare is not None:
+            raise self.cannot_compare
+        here = self.way(ZeroPoints.read(job.parameters).with_offsets(job.start.offsets))
+        same = [
+            here == self.way(ZeroPoints.read(other.parameters).with_offsets(other.offsets))
+            for other in job.other_starts
+        ]
+        differences = tuple(None if same[0] or equal else 1 for equal in same)
+        summary = replace(self.summary, differences=differences)
+        return Preview(job.key, Path(), Path(), summary)
+
     async def close(self) -> None:
         """Der echte Dienst beendet hier seine Prozesse."""
+
+
+def way_in_the_system_that_holds(zero: ZeroPoints) -> object:
+    """So fährt ein Programm, das selbst nichts wählt, setzt oder verschiebt.
+
+    Zwei Systeme liegen hier nie aufeinander.
+    """
+    system = zero.system
+    return system, _rounded((*zero.zero_of(system), zero[rotation_number(system)]))
+
+
+def way_without_shift(system: int = 0) -> Callable[[ZeroPoints], object]:
+    """So fährt eines, das mit ``G52 X0 Y0 Z0`` beginnt, und mit ``G55``, wenn es 2 heißt."""
+
+    def way(zero: ZeroPoints) -> object:
+        alone = zero.taking(SHIFTS, ZeroPoints())
+        return _rounded(alone.zero_of(system or zero.system))
+
+    return way
+
+
+def way_in(system: int) -> Callable[[ZeroPoints], object]:
+    """So fährt eines, das selbst dieses System wählt."""
+    return lambda zero: _rounded(zero.zero_of(system))
+
+
+def _rounded(values: Iterable[float]) -> tuple[float, ...]:
+    return tuple(round(value, 3) for value in values)
 
 
 def command_service(

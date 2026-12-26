@@ -112,7 +112,7 @@
         },
         {
           "if": { "properties": { "name": { "const": "wcs.zero_axis" } } },
-          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.wcs.zero_axis" } } }
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.wcs.zero_axis" } } }
         },
         {
           "if": { "properties": { "name": { "const": "mdi.execute" } } },
@@ -135,6 +135,19 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/tool_change" } } }
         }
       ]
+    },
+    "params.wcs.zero_axis": {
+      "type": "object",
+      "description": "Z lehnt der Maschinenprozess ab, solange eine andere Länge gilt als die des Werkzeugs in der Spindel.",
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "clears_shift": {
+          "type": "boolean",
+          "description": "Nimm vorher die Verschiebung dieser Achse zurück (G52, G92). Der Service verlangt es, wenn ein Programm sie stehen ließ und der Bediener nichts davon weiß. Seine eigene bleibt, denn sie wirkt in allen Koordinatensystemen."
+        }
+      },
+      "required": ["axis", "clears_shift"],
+      "additionalProperties": false
     },
     "params.tool.table.update": {
       "type": "object",
@@ -187,9 +200,13 @@
         "tool_confirmed": {
           "type": "boolean",
           "description": "Der Bediener hat nach einem abgebrochenen Wechsel bestätigt, was in der Spindel steckt. aborted_change ist danach null."
+        },
+        "height_confirmed": {
+          "type": "boolean",
+          "description": "Der Bediener hat bestätigt, dass der Fräser in dieser Höhe frei ist (low_start). Läuft das Programm zu Ende, ist run_interrupted danach false."
         }
       },
-      "required": ["revision", "checked_range", "tool_confirmed"],
+      "required": ["revision", "checked_range", "tool_confirmed", "height_confirmed"],
       "additionalProperties": false
     },
     "checked_range": {
@@ -417,7 +434,7 @@
         },
         "run_interrupted": {
           "type": "boolean",
-          "description": "Der letzte Lauf endete vor dem Ende seines Programms. Das Werkzeug kann noch im Werkstück stehen. Gilt auch nach dem Laden eines anderen Programms, bis Z ganz oben war oder ein Programm zu Ende läuft, das Z bewegt."
+          "description": "Der letzte Lauf endete vor dem Ende seines Programms. Das Werkzeug kann noch im Werkstück stehen. Gilt auch nach dem Laden eines anderen Programms, bis Z ganz oben war oder ein Programm zu Ende läuft, das mit height_confirmed begann."
         },
         "active_gcodes": { "type": "array", "items": { "type": "string" } },
         "active_mcodes": { "type": "array", "items": { "type": "string" } },

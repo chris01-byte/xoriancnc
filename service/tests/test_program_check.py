@@ -36,7 +36,6 @@ from core.program_check import (
     tools_of,
 )
 from core.tool_data import AbortedChange, ToolData
-from core.zero_points import SYSTEM, FirstSystem, Known, ZeroPoints, origin_number, shift_number
 
 INSIDE = (Extent(0.0, 400.0), Extent(10.0, 20.0), Extent(-120.0, 0.0))
 """Verfahrweg im Simulatorprofil: X 0 bis 400, Y 0 bis 300, Z -120 bis 0."""
@@ -693,23 +692,14 @@ def test_without_a_preview_nobody_knows_with_which_tool_a_program_begins(
 
 def test_zero_points_that_nobody_knows_must_be_confirmed(profile: MachineProfile) -> None:
     """Welche das sind, prüft ``test_zero_questions.py``."""
-    origin, shift = origin_number(2, 0), shift_number(2)
-    preview = Summary(
-        INSIDE,
-        first_system=FirstSystem(2, 1, is_chosen=False),
-        zero_use=((origin, 4), (shift, 3)),
-    )
-    zero = ZeroPoints({SYSTEM: 2.0, origin: 5.0, shift: -8.0})
+    about = (Finding("wcs_changed", "a", 1), Finding("origin_changed", "b", 4))
 
-    findings = _find(profile, preview, zero=zero)
+    findings = _find(profile, Summary(INSIDE), about_zero_points=about)
 
-    assert [(finding.code, finding.severity, finding.line) for finding in findings] == [
-        ("wcs_changed", "confirm", None),
-        ("shift_changed", "confirm", 3),
-        ("origin_changed", "confirm", 4),
-    ]
-    assert _find(profile, preview, zero=zero, known=Known(zero)) == ()
-    dangerous = _find(profile, preview, zero=zero, unsafe=(3, "Sie schreibt eine Datei."))
+    assert findings == about
+    assert {finding.severity for finding in findings} == {"confirm"}
+    unsafe = (3, "Sie schreibt eine Datei.")
+    dangerous = _find(profile, Summary(INSIDE), about_zero_points=about, unsafe=unsafe)
     assert [finding.code for finding in dangerous][:2] == ["unsafe_code", "wcs_changed"]
 
 
@@ -721,10 +711,9 @@ def test_blocking_findings_come_first(
         without_length=(UsedTool(7, 2),),
         missing_tools=(UsedTool(9, 4),),
         probing_line=8,
-        first_system=FirstSystem(1, 1, is_chosen=False),
     )
 
-    findings = _find(profile, preview, TOOLS, known=Known(ZeroPoints({SYSTEM: 2.0})))
+    findings = _find(profile, preview, TOOLS, about_zero_points=(Finding("wcs_changed", "a"),))
 
     assert [finding.blocks for finding in findings] == [True, True, False, False, False]
 

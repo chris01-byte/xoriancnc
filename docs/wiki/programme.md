@@ -174,6 +174,7 @@ Am häufigsten kommen diese:
 | Zuletzt galt ein anderes Koordinatensystem | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht. Das richtige wählen und neu prüfen |
 | Das Programm arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55 | Das Programm wählt sein Koordinatensystem selbst, und der Nullpunkt ist vielleicht im falschen gesetzt |
 | Alles ist verschoben (G52 oder G92) | Ein früheres Programm hat das stehen lassen. In MDI `G92.1` eingeben und neu prüfen |
+| Ein Nullpunkt ist zusammen mit einer Verschiebung gesetzt | Jemand hat mit `G92` genullt oder solange noch etwas verschoben war, und dieses Programm nimmt die Verschiebung zurück. In MDI `G92.1` eingeben, den Nullpunkt mit den Knöpfen neu setzen, neu prüfen |
 | Ein Nullpunkt ist verstellt | Ein früheres Programm hat ihn geändert. Neu setzen und neu prüfen. [Mehr dazu](nullpunkte-und-werkzeuge.md#was-ein-programm-verstellen-kann) |
 | LinuxCNC rechnet bei einem Werkzeug anders als die Werkzeugtabelle | Eine Zeile mit `G10 L1` hat Länge oder Durchmesser geändert, in einem Programm oder in MDI. Nachmessen, unter **„Werkzeuge“** die richtigen Werte speichern und neu prüfen |
 | Das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl zu nennen | Vor `M3` oder `M4` fehlt das `S`. Es gälte die letzte Drehzahl, vielleicht die eines viel kleineren Fräsers. Im Programm ergänzen und neu laden |

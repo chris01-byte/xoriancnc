@@ -83,7 +83,7 @@ class Workplace:
         now = self.rig.runtime.basis()
         memory = self.rig.runtime.zero_points
         memory.program_begins(now.revision)
-        memory.confirm(Known(now.zero), now.zero, (), None)
+        memory.confirm(Known.all_of(now.zero))
         memory.program_refused()
         # Ab jetzt handelt wieder der Bediener.
         memory.look(now.zero, now.revision)

@@ -28,8 +28,6 @@ from core.preview.job import (
 from core.state_machine import AXES, AxisName
 from core.texts import decimal_text
 from core.tool_data import AbortedChange, ToolData, naming_lines
-from core.zero_points import Known, ZeroPoints
-from core.zero_questions import zero_questions
 
 FindingCode = Literal[
     "travel_exceeded",
@@ -222,10 +220,9 @@ class Origin:
 class Situation:
     """Womit das Programm begänne."""
 
-    zero: ZeroPoints = field(default_factory=ZeroPoints)
-    """Diese Nullpunkte gelten."""
-    known: Known = field(default_factory=lambda: Known(ZeroPoints()))
-    """Diese kennt der Bediener."""
+    about_zero_points: tuple[Finding, ...] = ()
+    """Was gilt anders, als der Bediener es kennt, und kommt es darauf an? Siehe
+    :mod:`core.zero_questions`."""
     stored_tools: Mapping[int, ToolData] = field(default_factory=dict)
     """So stehen die Werkzeuge in der Tabelle, die der Bediener sieht."""
     in_spindle: int = 0
@@ -402,10 +399,7 @@ def find_problems(
     findings.extend(_changed_tools(preview, tools, situation.stored_tools))
     if situation.aborted is not None:
         findings.extend(_doubtful_tool(preview, situation.aborted))
-    findings.extend(
-        Finding(code, text, line)
-        for code, text, line in zero_questions(preview, situation.zero, situation.known)
-    )
+    findings.extend(situation.about_zero_points)
     return tuple(sorted(findings, key=lambda finding: _ORDER.index(finding.severity)))
 
 

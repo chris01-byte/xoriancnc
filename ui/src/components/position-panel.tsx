@@ -15,9 +15,15 @@ export function PositionPanel({ status }: { status: StatusData | null }) {
   const position = status?.position?.[mode] ?? null;
   const rest = status?.position?.dtg ?? null;
   const wcs = status?.active_wcs?.toUpperCase() ?? de.common.unknown;
+  // Sie bleibt nach einem „Stopp“ stehen und gilt für alles, was danach kommt.
+  const isShifted = mode === 'work' && status?.position?.shifted === true;
 
   return (
-    <Pane aside={<span>{de.dro.unit}</span>} className="positions" title={de.dro.title}>
+    <Pane
+      aside={isShifted ? <mark>{de.dro.shifted}</mark> : <span>{de.dro.unit}</span>}
+      className="positions"
+      title={de.dro.title}
+    >
       <Choice
         label={de.dro.system}
         onChoose={setMode}

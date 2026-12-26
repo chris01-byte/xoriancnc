@@ -108,6 +108,15 @@ class StartState:
 
 
 @dataclass(frozen=True)
+class OtherStart:
+    """Ein anderer Stand der Nullpunkte, von dem aus dasselbe Programm beginnen könnte."""
+
+    offsets: Offsets
+    parameters: bytes
+    """So stünde es dann in der Parameterdatei."""
+
+
+@dataclass(frozen=True)
 class Dynamics:
     """Grenzen der Achsen. Sie bestimmen nur die geschätzte Dauer."""
 
@@ -128,6 +137,9 @@ class PreviewJob:
     """Inhalt der Parameterdatei von LinuxCNC mit allen Nullpunkten."""
     ini: bytes = b""
     max_deviation_mm: float = DEFAULT_MAX_DEVIATION_MM
+    other_starts: tuple[OtherStart, ...] = ()
+    """Führe das Programm von diesen Ständen aus denselben Weg? Fährt es schon vom ersten aus
+    denselben, zählen die übrigen nicht mehr. Ein solcher Auftrag liefert nur diese Antwort."""
 
     def options(self) -> bytes:
         """Liefere alles außer den drei Dateien als JSON."""
@@ -137,6 +149,10 @@ class PreviewJob:
             "tools": tool_documents(self.tools),
             "dynamics": asdict(self.dynamics),
             "max_deviation_mm": self.max_deviation_mm,
+            "other_starts": [
+                {"offsets": other.offsets.as_document(), "parameters": other.parameters.decode()}
+                for other in self.other_starts
+            ],
         }
         return json.dumps(options, sort_keys=True).encode("utf-8")
 
@@ -169,6 +185,10 @@ def job_from_options(raw: bytes) -> PreviewJob:
             accelerations_mm_s2=_vector(dynamics["accelerations_mm_s2"]),
         ),
         max_deviation_mm=options["max_deviation_mm"],
+        other_starts=tuple(
+            OtherStart(Offsets.from_document(other["offsets"]), other["parameters"].encode())
+            for other in options["other_starts"]
+        ),
     )
 
 
@@ -314,9 +334,11 @@ class Summary:
     zeroed_otherwise: tuple[OtherZero, ...] = ()
     first_system: FirstSystem | None = None
     """``None``: Es fährt nirgends hin, wofür ein Nullpunkt zählt."""
-    zero_use: tuple[tuple[int, int], ...] = ()
-    """Damit rechnet es, ohne es selbst gesetzt zu haben: der Parameter von LinuxCNC und die erste
-    Zeile, siehe :mod:`core.zero_points`."""
+    systems: tuple[int, ...] = ()
+    """In diesen Nullpunktsystemen fährt es an Stellen, für die ein Nullpunkt zählt."""
+    differences: tuple[int | None, ...] = ()
+    """Je anderem Stand aus ``PreviewJob.other_starts`` die Zeile, ab der es woandershin führe.
+    ``None``: Es führe überall denselben Weg."""
     probing_line: int | None = None
     tapping_line: int | None = None
     """Gewinde mit ``G33.1``, bei dem die Achse der Spindel folgt."""
@@ -374,10 +396,8 @@ class Summary:
                 if document["first_system"] is not None
                 else None
             ),
-            zero_use=tuple(
-                (number, line)
-                for number, line in document["zero_use"]  # type: ignore[attr-defined]
-            ),
+            systems=tuple(document["systems"]),  # type: ignore[arg-type]
+            differences=tuple(document["differences"]),  # type: ignore[arg-type]
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
             tapping_cycle_line=document["tapping_cycle_line"],  # type: ignore[arg-type]

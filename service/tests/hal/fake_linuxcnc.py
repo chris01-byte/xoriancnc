@@ -83,13 +83,15 @@ def main(directory: Path, socket_path: str, ini: str) -> int:
     """Spiele das Drehbuch ab. Läuft im Kindprozess."""
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     connection.connect(socket_path)
+    # Zuerst lesen: Sieht ein Test den Start, legt er vielleicht schon das nächste Drehbuch hin.
+    scenario = (directory / SCENARIO_FILE).read_text(encoding="utf-8").splitlines()
     _note(directory, f"start {ini}")
     (directory / PID_FILE).write_text(str(os.getpid()), encoding="utf-8")
     language = {
         name: value for name, value in os.environ.items() if name.startswith(("LC_", "LAN"))
     }
     (directory / LANGUAGE_FILE).write_text(json.dumps(language), encoding="utf-8")
-    for line in (directory / SCENARIO_FILE).read_text(encoding="utf-8").splitlines():
+    for line in scenario:
         step, _, argument = line.partition(" ")
         if step == "ready":
             _send(connection, type="ready", ini=ini, pid=os.getpid(), linuxcnc_version="2.9.4")
@@ -156,7 +158,7 @@ def status(activity: str) -> dict[str, object]:
             "machine_state": {"estop": "estop", "off": "off"}.get(activity, "on"),
             "mode": "manual",
             "homed": {"x": False, "y": False, "z": False},
-            "position": {"machine": nowhere, "work": nowhere, "dtg": nowhere},
+            "position": {"machine": nowhere, "work": nowhere, "dtg": nowhere, "shifted": False},
             "active_wcs": "g54",
             "origin": {"position": nowhere, "rotation_deg": 0.0, "g92_active": False},
             "commanded_position": nowhere,

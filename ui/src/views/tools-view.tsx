@@ -170,13 +170,15 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
  * Warum die jetzige Höhe gerade keine Länge ist, `null`, wenn sie es ist.
  *
  * SAFETY: With G43 in force the length of the old tool is already subtracted from it. The table got
- * almost 0 for a tool of 60 mm, and the next one would have gone 60 mm too deep.
+ * almost 0 for a tool of 60 mm, and the next one would have gone 60 mm too deep. A shift that some
+ * program has left behind (G52, G92) is in it as well.
  */
 function touchOffProblem(status: StatusData | null): string | null {
   if (status?.position === undefined || status.tool === undefined || status.homed === undefined) {
     return de.tools.touchOffUnknown;
   }
   if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;
+  if (status.position.shifted) return de.tools.touchOffShifted;
   return status.tool.length_offset_active ? de.tools.touchOffCorrected : null;
 }
 

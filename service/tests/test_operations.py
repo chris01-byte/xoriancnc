@@ -1031,12 +1031,62 @@ def test_zeroing_takes_back_what_shifts_this_axis() -> None:
     machine.axes[0].position = 42.0
     machine.interpreter.g92 = machine.g92_offset = (60.0, 7.0, 0.0, *(0.0,) * 6)
 
-    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
+    assert bench.request("wcs.zero_axis", axis="x", clears_shift=True)["status"] == "accepted"
     assert (machine.g5x_offset[0], tuple(machine.g92_offset[:3])) == (42.0, (0.0, 7.0, 0.0))
 
     # Ohne Verschiebung dieser Achse bleibt es bei einer Zeile.
-    assert bench.request("wcs.zero_axis", axis="z")["status"] == "accepted"
+    assert bench.request("wcs.zero_axis", axis="z", clears_shift=True)["status"] == "accepted"
     assert machine.g92_offset[1] == 7.0
+
+
+def test_zeroing_keeps_the_shift_of_the_operator() -> None:
+    """# SAFETY: Er hat das erste Teil in G54 mit „G92 X0“ genullt. Nimmt der Knopf sie zurück, wenn
+    er in G55 das zweite nullt, liegt das erste daneben."""
+    bench = Bench().ready().homed()
+    machine = bench.machine
+    machine.axes[0].position = 42.0
+    machine.interpreter.g92 = machine.g92_offset = (60.0, *(0.0,) * 8)
+
+    assert bench.request("wcs.zero_axis", axis="x", clears_shift=False)["status"] == "accepted"
+    assert (machine.g5x_offset[0], machine.g92_offset[0]) == (-18.0, 60.0)
+
+
+@pytest.mark.parametrize(
+    ("offset", "tool", "words"),
+    [
+        (30.0, (3, 30.0), None),
+        (0.0, (3, 30.0), None),
+        (0.0, None, None),
+        (50.0, (3, 30.0), "Es gilt eine Länge von 50 mm, T3 in der Spindel ist 30 mm lang."),
+        (30.01, (3, 30.0), "Es gilt eine Länge von 30,01 mm, T3 in der Spindel ist 30 mm lang."),
+        (50.0, None, "Es gilt eine Länge von 50 mm, aber es steckt kein Werkzeug."),
+    ],
+)
+def test_zero_in_z_needs_the_length_of_the_tool_in_the_spindle(
+    offset: float, tool: tuple[int, float] | None, words: str | None
+) -> None:
+    """# SAFETY: Nach „T3 M6“ gilt noch die Länge von T1. Damit genullt, fährt T3 mit „G43 H3“ um
+    den Unterschied zu tief, hier 20 mm (B-135)."""
+    bench = Bench().ready().homed()
+    machine = bench.machine
+    machine.interpreter.tool_offset = machine.tool_offset = (0.0, 0.0, offset, *(0.0,) * 6)
+    if tool is not None:
+        machine.tool_table = (ToolEntry(*tool),)
+        machine.tool_in_spindle = tool[0]
+    machine.axes[2].position = -40.0
+
+    response = bench.request("wcs.zero_axis", axis="z")
+
+    if words is None:
+        assert response["status"] == "accepted"
+        assert machine.g5x_offset[2] == -40.0 - offset
+        return
+    assert (response["status"], response["reason"]) == ("rejected", "not_executed")
+    advice = "„G43 H3“" if tool is not None else "„G49“"
+    assert str(response["message"]).startswith(words) and advice in str(response["message"])
+    assert machine.g5x_offset[2] == 0.0
+    # Für X und Y zählt sie nicht.
+    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
 
 
 def test_a_selected_coordinate_system_is_proven() -> None:
@@ -1806,10 +1856,10 @@ def test_the_outcome_names_who_ended_the_program(how: str, outcome: str) -> None
 
 
 @pytest.mark.parametrize("fault", [False, True], ids=["stopped", "error in the program"])
-def test_an_interrupted_run_is_remembered_until_z_has_moved(fault: bool) -> None:
+def test_an_interrupted_run_is_remembered_until_somebody_has_looked(fault: bool) -> None:
     """# SAFETY: Meist steht der Fräser noch im Teil, auch wenn jemand danach eine berichtigte
-    Fassung lädt oder nur die Spindel warmlaufen lässt. Beim Start zog er quer hindurch, und
-    niemand fragte."""
+    Fassung lädt, nur die Spindel warmlaufen lässt oder mit einem kleinen Programm Z um einen
+    Millimeter hebt (B-137). Beim Start zog er quer hindurch, und niemand fragte."""
     bench = _in_program([Move(1, 30.0), Fault(2, "Zu tief"), Move(3, 0.0)] if fault else PART)
     assert _was_interrupted(bench) is False
     bench.machine.axes[2].position = -20.0
@@ -1822,10 +1872,9 @@ def test_an_interrupted_run_is_remembered_until_z_has_moved(fault: bool) -> None
     bench.request("program.load", name="next.ngc", path="/next.ngc")
     assert (bench.program["state"], _was_interrupted(bench)) == ("loaded", True)
 
-    for depth, expected in ((-20.0, True), (-5.0, False)):
-        revision = bench.status["machine"]["revision"]  # type: ignore[index]
-        order = {"revision": revision, "checked_range": None, "tool_confirmed": False}
-        assert bench.request("program.start", **order)["status"] == "accepted"
+    for depth, confirmed in ((-20.0, False), (-19.0, False), (-5.0, True)):
+        assert bench.request("program.start", height_confirmed=confirmed)["status"] == "accepted"
+        expected = not confirmed
         bench.machine.axes[2].position = depth
         bench.run_until("idle")
         assert (bench.program["state"], _was_interrupted(bench)) == ("finished", expected)

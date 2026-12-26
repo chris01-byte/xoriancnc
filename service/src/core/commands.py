@@ -44,7 +44,7 @@ from core.state_machine import (
     check_control,
 )
 from core.status_fields import add_field
-from core.tool_data import ToolData, ToolsInUse, tool_documents
+from core.tool_data import ToolData, ToolsInUse, is_wrong_length, tool_documents
 from core.tool_table import (
     StagedToolTable,
     ToolDefinition,
@@ -52,7 +52,8 @@ from core.tool_table import (
     ToolTableSnapshot,
     ToolTableStore,
 )
-from core.zero_points import SYSTEM, ZeroPoints, origin_number, shift_number
+from core.typed_line import zero_points_set_by
+from core.zero_points import SYSTEM, Known, ZeroPoints, origin_number, shift_number
 
 _LOGGER = logging.getLogger("xoriand.commands")
 
@@ -255,12 +256,18 @@ class MachineCommandService:
             await self._send(action, params, arrived_at)
             self._control.zero_points.choose(SYSTEM)
         elif action == "wcs.zero_axis":
-            axis, system = AXES.index(_axis(params)), self._operator_acts(action).system
-            await self._send(action, params, arrived_at)
-            self._control.zero_points.choose(origin_number(system, axis), shift_number(axis))
+            shift = shift_number(axis := AXES.index(_axis(params)))
+            now, known = self._operator_acts(action)
+            # SAFETY: A shift that he does not know about goes, or the zero point would be off once
+            # it is taken back. His own one stays: It moves the part in every other system as well.
+            clears_shift = shift in now.changed_from(known.points)
+            await self._send(action, {**params, "clears_shift": clears_shift}, arrived_at)
+            self._control.zero_points.choose(origin_number(now.system, axis), shift)
         elif action == "mdi.execute":
-            self._operator_acts(action)
+            now, _ = self._operator_acts(action)
             await self._send(action, params, arrived_at)
+            named = zero_points_set_by(str(params["line"]), now.system)
+            self._control.zero_points.choose(*named)
         elif action == "program.load":
             await self.programs.load(_program_name(params), arrived_at)
         elif action == "program.start":
@@ -274,16 +281,21 @@ class MachineCommandService:
             await self._send(action, params, arrived_at)
         return None
 
-    def _operator_acts(self, action: str) -> ZeroPoints:
+    def _operator_acts(self, action: str) -> tuple[ZeroPoints, Known]:
         """Halte fest, welche Nullpunkte gelten, bevor der Bediener vielleicht einen ändert.
+
+        Zurück kommt dazu, welche er davon kennt.
 
         SAFETY: Whatever is different until now a program has left behind. Later nobody could tell.
         So the state is looked at once more, in the very status that names the zero points.
         """
         basis = self._control.basis()
         _raise_if(check_command(action, basis.state))
-        self._control.zero_points.look(basis.zero, basis.revision)
-        return basis.zero
+        length_fits = not is_wrong_length(basis.start.offsets.tool[2], basis.start.spindle)
+        known = self._control.zero_points.look(
+            basis.zero, basis.revision, heights_count=length_fits
+        )
+        return basis.zero, known
 
     async def _send(
         self,

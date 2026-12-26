@@ -127,6 +127,7 @@ def machine_document(
             "machine": _by_axis(machine),
             "work": _by_axis(offsets.work_position(machine)),
             "dtg": _by_axis(_coordinates(stat.dtg)),
+            "shifted": any(offsets.g92),
         },
         "commanded_position": _by_axis(commanded_position(stat)),
         "active_wcs": offsets.wcs,

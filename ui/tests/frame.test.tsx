@@ -241,6 +241,17 @@ describe('Istwerte', () => {
     expect(value('Z').parentElement).toHaveTextContent('Restweg -1.500');
   });
 
+  it('sagen, dass eine Verschiebung im Werkstück eingerechnet ist, nicht in der Maschine', () => {
+    const position = { ...baseStatus.position, shifted: true };
+    const { rerender } = render(<PositionPanel status={{ ...baseStatus, position }} />);
+    expect(screen.getByText('verschoben (G52, G92)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: de.dro.machine }));
+    expect(screen.queryByText(de.dro.shifted)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Werkstück G54' }));
+    rerender(<PositionPanel status={baseStatus} />);
+    expect(screen.queryByText(de.dro.shifted)).not.toBeInTheDocument();
+  });
+
   it('SAFETY: zeigen nichts, wo nichts zu lesen ist, auch keine Referenz', () => {
     render(<PositionPanel status={null} />);
     for (const value of screen.getAllByRole('status')) {

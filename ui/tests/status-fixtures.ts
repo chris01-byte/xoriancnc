@@ -25,6 +25,7 @@ export const baseStatus: StatusFields = {
     machine: { x: 10, y: 20, z: -5 },
     work: { x: 1, y: 2, z: -0.5 },
     dtg: { x: 0, y: 0, z: 0 },
+    shifted: false,
   },
   active_wcs: 'g54',
   tool: {

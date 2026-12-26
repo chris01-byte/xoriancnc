@@ -48,7 +48,15 @@ from core.state_machine import (
     RejectionReason,
     check_command,
 )
-from core.tool_data import AbortedChange, ToolData, ToolsInUse, naming_lines, tools_from
+from core.texts import decimal_text
+from core.tool_data import (
+    AbortedChange,
+    ToolData,
+    ToolsInUse,
+    is_wrong_length,
+    naming_lines,
+    tools_from,
+)
 from core.unsafe_code import first_unsafe_line
 
 # SAFETY: A command that waited while this process was stuck is no longer what the operator wants.
@@ -505,11 +513,13 @@ class Operations:
             case "wcs.set_active":
                 return self._select_wcs(params["wcs"])
             case "wcs.zero_axis":
-                return self._zero_axis(params["axis"])
+                return self._zero_axis(params["axis"], params["clears_shift"])
             case "program.load":
                 return self._load(params["name"], params["path"])
             case "program.start":
-                return self._start_program(params["checked_range"], params["tool_confirmed"])
+                return self._start_program(
+                    params["checked_range"], params["tool_confirmed"], params["height_confirmed"]
+                )
             case "program.pause":
                 return self._pause_program()
             case "program.resume":
@@ -706,9 +716,13 @@ class Operations:
         if self._driver.stat.g5x_index != COORDINATE_SYSTEMS.index(wcs) + 1:
             raise OperationError(f"LinuxCNC hat {wcs.upper()} nicht übernommen.")
 
-    def _zero_axis(self, axis: AxisName) -> Steps:
+    def _zero_axis(self, axis: AxisName, clears_shift: bool) -> Steps:
         stat = self._driver.stat
-        if self._offsets.g92[AXES.index(axis)] != 0:
+        length = self._offsets.tool[2]
+        spindle = readings.tools_in_use(stat).spindle
+        if axis == "z" and is_wrong_length(length, spindle):
+            raise OperationError(_wrong_length(length, spindle))
+        if clears_shift and self._offsets.g92[AXES.index(axis)] != 0:
             # SAFETY: G10 L20 calculates with the shift that a program has left behind (G52, G92).
             # The next one takes it back by itself, and then the zero point is off by just as much.
             yield from self._issue(f"G52 {axis.upper()}0")
@@ -772,7 +786,7 @@ class Operations:
         self._program = _Program(name, path)
 
     def _start_program(
-        self, checked_range: Mapping[str, Any] | None, tool_confirmed: bool
+        self, checked_range: Mapping[str, Any] | None, tool_confirmed: bool, height_confirmed: bool
     ) -> Steps:
         driver, program = self._driver, self._program
         if program is None:
@@ -801,7 +815,7 @@ class Operations:
             )
         yield from driver.switch_mode("auto")
         before = (program.state, program.line)
-        self._run = ProgramRun()
+        self._run = ProgramRun(height_confirmed)
         self._checked_range = checked_range
         # SAFETY: From here LinuxCNC reads the program, and it may end in inches. Even if it never
         # moves, its G20 is none that the operator has typed.
@@ -996,8 +1010,8 @@ class Operations:
             return
         self._run = None
         # SAFETY: Kept when somebody loads another program, and also when one runs to its end that
-        # only warms up the spindle. The cutter is still where it was.
-        if run.outcome != "finished" or run.moved_z:
+        # only warms up the spindle or lifts the cutter by a millimetre. It is still in the part.
+        if run.outcome != "finished" or run.height_confirmed:
             self._run_interrupted = run.outcome != "finished"
         program.state, program.line = run.outcome, run.line
         program.travelled_mm = run.travelled_mm
@@ -1099,6 +1113,18 @@ def _why_unusable(line: str) -> str | None:
         return "M99 gibt es nur im Programm."
     unsafe = first_unsafe_line(line)
     return f"Diese Zeile ist gesperrt. {unsafe[1]}" if unsafe is not None else None
+
+
+def _wrong_length(length_mm: float, spindle: ToolData | None) -> str:
+    """Sage, warum Z sich jetzt nicht nullen lässt, und was vorher einzugeben ist."""
+    begin = f"Es gilt eine Länge von {decimal_text(round(length_mm, 3))} mm"
+    if spindle is None:
+        return f"{begin}, aber es steckt kein Werkzeug. In MDI „G49“ eingeben, dann Z nullen."
+    tool = f"T{spindle.number}"
+    return (
+        f"{begin}, {tool} in der Spindel ist {decimal_text(round(spindle.length_mm, 3))} mm lang. "
+        f"Steckt {tool}, in MDI „G43 H{spindle.number}“ eingeben, dann Z nullen."
+    )
 
 
 def _mm(value: float) -> str:

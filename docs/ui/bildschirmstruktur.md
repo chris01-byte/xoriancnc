@@ -17,7 +17,7 @@ Die Seite selbst rollt nie. Was hier steht, steht in jeder Ansicht an derselben 
 | oben links | **Zustandsfeld:** was die Maschine tut, mit Farbe, Zeichen und Wort. Die zweite Zeile sagt, was zu tun ist |
 | oben Mitte | geladenes Programm mit Stand, Satz, Restzeit und Fortschritt, darunter die **Meldungszeile** |
 | oben rechts | **„Stopp"** |
-| links | **Istwerte** mit Restweg und Referenz, darunter Werkzeug (T), Vorschub (F), Spindel (S) und Eilgang (G0) mit ihren Overrides, darunter die aktiven G-Funktionen |
+| links | **Istwerte** mit Restweg und Referenz, in der Titelzeile „verschoben“, solange `G52` oder `G92` gilt, darunter Werkzeug (T), Vorschub (F), Spindel (S) und Eilgang (G0) mit ihren Overrides, darunter die aktiven G-Funktionen |
 | Mitte | die gewählte Ansicht |
 | rechts | senkrechte Tastenreihe: was sich in dieser Ansicht tun lässt |
 | unten | waagerechte Tastenreihe: die sechs Ansichten, dazu Uhr und Umschalter hell/dunkel |

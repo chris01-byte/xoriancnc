@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Final
 
 _SAME_MM: Final = 1e-6
+_SAME_LENGTH_MM: Final = 0.001
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,19 @@ def naming_lines(tool: int) -> str:
     SAFETY: M61 alone keeps the old length. In the trial the next move went 20 mm too deep.
     """
     return f"M61 Q{tool} und dann " + (f"G43 H{tool}" if tool else "G49")
+
+
+def is_wrong_length(length_mm: float, spindle: ToolData | None) -> bool:
+    """Melde, ob eine andere Länge gilt als die des Werkzeugs in der Spindel.
+
+    Gilt keine, ist das kein Fehler: Wer ohne G43 arbeitet, nullt auch so.
+
+    SAFETY: After „T3 M6“ LinuxCNC goes on with the length of T1. A zero point in Z set then is off
+    by the difference, and the next „G43 H3“ plunges the tool into the part by just as much.
+    """
+    if length_mm == 0:
+        return False
+    return spindle is None or abs(length_mm - spindle.length_mm) > _SAME_LENGTH_MM
 
 
 @dataclass(frozen=True)

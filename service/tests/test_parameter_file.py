@@ -82,7 +82,7 @@ def test_what_the_operator_knows_outlives_a_restart(memory: Path, stored: Path, 
     # Der Bediener nullt, und der Service bemerkt es von selbst.
     _linuxcnc_saves(link, _parameters(p5221=2.0))
     note = stored.with_suffix(".known")
-    expected = Known(ZeroPoints({ORIGIN_X: 2.0}), 1)
+    expected = Known(ZeroPoints({ORIGIN_X: 2.0}), 1, frozenset({1}))
     assert _soon(lambda: file.zero_points.known == expected)
     assert _soon(lambda: note.exists() and Known.from_text(note.read_bytes()) == expected)
     file.zero_points.program_begins(2)

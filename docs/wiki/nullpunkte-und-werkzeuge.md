@@ -49,13 +49,15 @@ Manche Programme ändern Nullpunkte selbst, etwa um dasselbe Teil mehrmals neben
 fräsen, oder sie tragen eine neue Werkzeuglänge ein. **LinuxCNC nimmt das nicht von selbst zurück,** weder nach einem „Stopp“ noch am Ende des Programms.
 Hält man so ein Programm in der dritten Lage an, liegt danach alles um zwei Lagen zu tief.
 
-XorianCNC merkt sich deshalb, was man selbst gesetzt oder gewählt hat. Rechnet das nächste Programm mit etwas,
-das ein anderes verstellt hat, fragt der Startdialog. Bestätigen gilt für diese eine Änderung, danach ist sie
-bekannt.
+XorianCNC merkt sich deshalb, wo man selbst die Null hingelegt und welches Koordinatensystem man gewählt hat.
+Führe das nächste Programm deshalb woandershin, fragt der Startdialog und nennt die Zeile, ab der es das tut.
+Bestätigen gilt für das, was er genannt hat, danach ist es bekannt.
+
+Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G92)“**.
 
 | Verstellt mit | So kommt man zurück |
 |---|---|
-| `G52`, `G92` (Verschiebung) | in MDI `G92.1`. **„X auf 0 setzen“** nimmt sie für diese Achse von selbst zurück |
+| `G52`, `G92` (Verschiebung) | in MDI `G92.1`. **„X auf 0 setzen“** nimmt sie für diese Achse von selbst zurück, wenn ein Programm sie stehen ließ |
 | `G10 L2`, `G10 L20` (Nullpunkt) | den Nullpunkt neu setzen |
 | `G10 L2 … R…` (Drehung) | in MDI `G10 L2 P1 R0` (P1 steht für G54, P2 für G55 und so weiter), **danach** X und Y neu setzen |
 | `G28.1`, `G30.1` (feste Stelle) | an die richtige Stelle fahren und denselben Befehl in MDI eingeben |
@@ -65,6 +67,10 @@ bekannt.
 > [!CAUTION]
 > Wer in MDI mit `G10 L20` nullt, solange noch so eine Verschiebung oder Drehung gilt, liegt daneben, sobald sie
 > weg ist. Zuerst zurücknehmen, dann nullen. Der nächste Startdialog fragt danach.
+>
+> Wer selbst mit `G92 X0` nullt, verschiebt damit **jedes** Koordinatensystem, und viele Programme nehmen es mit
+> `G92.1` oder `G52 X0 Y0 Z0` gleich wieder zurück. Auch danach fragt der Dialog. Besser sind die Knöpfe oder
+> `G10 L20 P1 X0` (P1 steht für G54): Das bleibt stehen und gilt nur dort.
 
 ## Warum die Werkzeuglänge zählt
 
@@ -114,7 +120,8 @@ benutzen.
 **Für jedes Werkzeug: die Länge übernehmen.** Das geht auch Monate später noch, für ein einzelnes neues
 Werkzeug. Ein neues Werkzeug vorher [anlegen](#werkzeuge-anlegen) und als Länge erst einmal 0 eintragen.
 
-1. In MDI `G49` eingeben und das Koordinatensystem G59.3 wählen.
+1. In MDI `G49` eingeben und das Koordinatensystem G59.3 wählen. Steht über den Istwerten „verschoben“, dazu
+   `G92.1` eingeben. Vorher übernimmt die Oberfläche keine Länge.
 2. Das Werkzeug einsetzen und bis zu **demselben** Punkt fahren.
 3. Ansicht **„Werkzeuge“**, das Werkzeug wählen, **„Bearbeiten“**, dann **„Aktuelle Z-Position als Länge
    übernehmen“**. Eine Rückfrage nennt die Zahl. Sie ist die Länge ab der Spindelnase und muss zum Augenschein
@@ -127,7 +134,8 @@ Werkzeug. Ein neues Werkzeug vorher [anlegen](#werkzeuge-anlegen) und als Länge
 
 1. Das Koordinatensystem G54 wählen.
 2. Ein Werkzeug einsetzen und nennen: in MDI `M61 Q1`, dann `G43 H1` (hier für T1).
-3. Damit die Oberseite des Werkstücks berühren und **„Z auf 0 setzen“** drücken.
+3. Damit die Oberseite des Werkstücks berühren und **„Z auf 0 setzen“** drücken. Gilt noch die Länge eines
+   anderen Werkzeugs, lehnt die Steuerung ab und nennt die Zeile, die in MDI fehlt.
 
 **Danach mit einem zweiten Werkzeug prüfen.** Mit dem ersten stimmt es immer, auch wenn eine Länge falsch ist.
 

@@ -149,7 +149,13 @@ def test_nothing_homes_while_the_switches_cannot_be_read(profile: MachineProfile
         ("jogging", "jog.stop", {"axis": "x"}, "jog.stop", {"axis": "x"}),
         ("idle", "jog.increment", STEP, "jog.increment", STEP),
         ("idle", "wcs.set_active", {"wcs": "g55"}, "wcs.set_active", {"wcs": "g55"}),
-        ("idle", "wcs.zero_axis", {"axis": "z"}, "wcs.zero_axis", {"axis": "z"}),
+        (
+            "idle",
+            "wcs.zero_axis",
+            {"axis": "z"},
+            "wcs.zero_axis",
+            {"axis": "z", "clears_shift": False},
+        ),
         ("idle", "mdi.execute", {"line": "G0 X20"}, "mdi.execute", {"line": "G0 X20"}),
         (
             "program",

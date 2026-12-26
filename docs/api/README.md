@@ -228,9 +228,9 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `low_start` | `confirm` | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Nach einem „Stopp" im Werkstück zöge es den Fräser quer hindurch. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, kommt die Frage immer, außer das Programm fährt Z zuerst dorthin. Vor `M6` geschieht das von selbst |
 | `zero_from_position` | `confirm` | Das Programm legt seinen Nullpunkt mit `G92` oder `G10 L20` dorthin, wo die Maschine beim Start steht |
 | `slanting_move` | `confirm` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, auch auf dem Weg nach oben vor `M6`. Das geschieht nach einem `G40` ohne Weg und nach einer neuen Drehung (`G10 … R`) bei aktivem `G52` oder `G92` |
-| `wcs_changed` | `confirm` | Das Programm arbeitet in einem anderen Nullpunktsystem, als der Bediener erwartet. Wählt es selbst keines, zählt das zuletzt gewählte oder bestätigte. Wählt es selbst eines, zählt nur, worin der Bediener zuletzt von Hand gearbeitet hat |
-| `shift_changed` | `confirm` | Das Programm rechnet mit einer Verschiebung (`G52`, `G92`), die ein früheres geändert und der Bediener nicht bestätigt hat. LinuxCNC nimmt sie weder nach einem „Stopp" noch nach `M2` zurück |
-| `origin_changed` | `confirm` | Das Programm rechnet mit einem Nullpunkt, einer Drehung (`G10`) oder einer Stelle für `G28` oder `G30`, die ein früheres geändert und der Bediener nicht bestätigt hat |
+| `wcs_changed` | `confirm` | Das Programm arbeitet in einem anderen Nullpunktsystem, als der Bediener erwartet. Wählt es selbst keines, zählt das zuletzt gewählte oder bestätigte. Dazu zählt, worin er zuletzt von Hand gewählt oder genullt hat |
+| `shift_changed` | `confirm` | Eine Verschiebung (`G52`, `G92`), die ein früheres Programm geändert hat, führt dieses woandershin, als der Bediener erwartet. LinuxCNC nimmt sie weder nach einem „Stopp" noch nach `M2` zurück. Oder das Programm nimmt eine zurück, mit der ein Nullpunkt gesetzt ist |
+| `origin_changed` | `confirm` | Ein Nullpunkt, eine Drehung (`G10`) oder eine Stelle für `G28` oder `G30`, die ein früheres Programm geändert und der Bediener nicht bestätigt hat, führt dieses woandershin. Oder beim Nullen galt etwas, das er nicht kannte: eine Verschiebung, eine Drehung oder die Länge eines anderen Werkzeugs |
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
 | `tapping_cycle` | `confirm` | Gewinde mit `G74` oder `G84`: Spindel und Achse sind nicht gekoppelt |
@@ -241,6 +241,9 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `corners_rounded` | `note` | Das Programm schaltet mit `G64` ohne `P` die Bahntoleranz ab. LinuxCNC rundet dann jede Ecke, so weit es will, und die Vorschau zeigt das nicht |
 
 `note` ist nur ein Hinweis und braucht keine Bestätigung.
+
+Ob ein Nullpunkt „woandershin führt“, vergleicht der Service: Er liest das Programm auch von dem
+Stand aus, den der Bediener kennt. `line` ist die erste Zeile, ab der sich beide Wege trennen.
 
 `program.start` verlangt die `check_id`, die Laufart `mode` und in `confirmed` jeden
 Befund, der eine Bestätigung braucht. Der Service prüft das selbst:
@@ -275,7 +278,9 @@ Das Statusfeld `tool_table_checksum` ist die Prüfsumme der geltenden Tabelle. �
 laden Clients die Tabelle neu, auch nach einem Profilwechsel. Eine neue Tabelle erhöht auch
 `preview_revision`. Gespeichert wird eine Tabelle erst, wenn LinuxCNC sie
 geladen hat. Sonst bleibt überall die alte. `status.tool` enthält zusätzlich die
-wirksame Längenkorrektur in `length_offset_mm`.
+wirksame Längenkorrektur in `length_offset_mm`. Solange `status.position.shifted` gilt, ist in
+`position.work` eine Verschiebung eingerechnet (`G52`, `G92`), und die Z-Position taugt nicht als
+Werkzeuglänge.
 
 Bei `Tn M6`, im Programm wie in einer MDI-Zeile, schaltet LinuxCNC die Spindel aus, fährt Z ganz
 nach oben und wartet (ADR-0027). `activity` wird `tool_change`, und in `pending` steht ein

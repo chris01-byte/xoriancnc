@@ -9,18 +9,21 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Final, Literal
 
 from core.preview.job import ParameterUse, PreviewError, Unsupported, UsedTool
 from core.run_copy import for_linuxcnc
+from core.state_machine import COORDINATE_SYSTEMS
 
 HeightSource = Literal["work", "machine"]
 """Eine Höhe über dem Nullpunkt des Werkstücks oder eine feste Stelle der Maschine."""
 
 MARK: Final = "\x02"
 """Dieses Zeichen steht in keinem Programm. Folgt eine Zahl, kommt als Nächstes diese Zeile."""
+SYSTEM_CODES: Final = tuple(float(wcs.removeprefix("g")) for wcs in COORDINATE_SYSTEMS)
+"""Mit diesen G-Codes wählt ein Satz sein Nullpunktsystem, zuerst G54."""
 # Gewöhnliche Kommentare meldet LinuxCNC bei Fräserradiuskorrektur erst einige Sätze später.
 _MARK_COMMENT: Final = f"(msg,{MARK})".encode("ascii")
 
@@ -62,6 +65,7 @@ _MEASURES: Final = re.compile(rb"g0*38\.|m0*66(?!\d)")
 _COMPENSATION: Final = re.compile(rb"g(?:0*4[12](?!\d)|\D)")
 _INCHES: Final = re.compile(rb"g(?:0*20(?!\d)|\D)")
 _SETS_SYSTEM: Final = re.compile(rb"g(?:0*10(?!\d)|\D)")
+_SETS_ZERO: Final = re.compile(rb"g(?:0*(?:10|92)(?!\d)|\D)")
 # Auch Winkel und Radius. Das X in FIX und XOR ist keines.
 _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
 _HEIGHT: Final = re.compile(rb"(?<![a-z])z")
@@ -145,6 +149,14 @@ class ProgramText:
         """Es benutzt die Fräserradiuskorrektur."""
         self.may_mislead = self.compensates or any(_SETS_SYSTEM.search(c) for c in self._codes)
         """LinuxCNC kann die Maschine danach woanders vermuten, als sie steht."""
+        zeroes = [
+            number
+            for number, code in enumerate(self._codes, start=1)
+            if self._watched[number - 1] and _SETS_ZERO.search(code) is not None
+        ]
+        repeats = bool(zeroes) and any(_CONTROL.match(code) for code in self._codes)
+        self.zeroes_until = len(self._codes) if repeats else max(zeroes, default=0)
+        """Danach setzt kein Satz mehr einen Nullpunkt dorthin, wo die Achsen gerade stehen."""
         if self.compensates:
             self._watch_arcs()
 
@@ -274,6 +286,16 @@ class ProgramText:
             return "work"  # Auch G28 fährt dann zuerst dorthin.
         return "machine" if goes_home else None
 
+    def height_after(self, number: int, *, in_steps: bool) -> HeightSource | None:
+        """Nenne, worauf sich die Höhe bezieht, auf der Z nach einem Satz steht.
+
+        ``G28 Z5`` fährt zuerst auf Z5 und endet an der festen Stelle.
+        """
+        source = self.height_of(number, in_steps=in_steps)
+        if source == "work" and _FIXED_PLACE.search(self._codes[number - 1]) is not None:
+            return "machine"
+        return source
+
     def is_control(self, number: int) -> bool:
         """Melde, ob hier ein Unterprogramm oder eine Schleife beginnt oder endet.
 
@@ -345,17 +367,6 @@ class ProgramText:
                 if name in _AS_FOUND or exists:
                     return ParameterUse(f"#<{name.decode('utf-8', errors='replace')}>", number)
         return None
-
-    def reads_of(self, numbers: Iterable[int]) -> dict[int, int]:
-        """Nenne je Parameter die erste Zeile, die ihn liest. ``#[…]`` kann jeden meinen."""
-        wanted, found = {*numbers}, dict[int, int]()
-        for line, code in enumerate(self._lines, start=1):
-            if b"#" not in code:
-                continue
-            read = {int(number) for number in _READ.findall(code)}
-            for number in wanted if _READ_BY_NUMBER.search(code) is not None else read & wanted:
-                found.setdefault(number, line)
-        return found
 
     def only_parameter_in(self, number: int) -> str | None:
         """Nenne den Parameter, den eine Zeile liest, wenn es nur einer sein kann."""

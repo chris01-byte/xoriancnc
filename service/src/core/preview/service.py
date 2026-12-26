@@ -46,9 +46,10 @@ _PATIENCE_SECONDS: Final = 25.0
 _REMEMBERED: Final = 6
 _TIME_TO_READ_SECONDS: Final = 10.0
 """So lange bleibt ein Ergebnis auf jeden Fall. Wer darauf gewartet hat, liest es erst noch."""
-Purpose = Literal["display", "check", "library"]
-"""Anzeige des geladenen Programms, Startprüfung oder irgendein anderes Programm."""
-_LEAST_URGENT_LAST: Final[tuple[Purpose, ...]] = ("check", "display", "library")
+Purpose = Literal["display", "check", "comparison", "library"]
+"""Anzeige des geladenen Programms, Startprüfung, ihr Vergleich mit einem anderen Stand der
+Nullpunkte oder irgendein anderes Programm."""
+_LEAST_URGENT_LAST: Final[tuple[Purpose, ...]] = ("check", "comparison", "display", "library")
 _FOLDER_PREFIX: Final = "xorian-preview-"
 """Danach folgt die Nummer des Prozesses, dem der Ordner gehört."""
 _OUTPUT_FILE: Final = "output.log"

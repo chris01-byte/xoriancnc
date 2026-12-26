@@ -37,8 +37,8 @@ _NO_STATE = ("motion_mode", "path_mode", "feed_mode", "distance_mode", "speed")
 
 
 class FakeGcode:
-    """Versteht Geraden, auch mit G91, Bögen in XY, Werkzeugwechsel, G43, G4, G38.2, G52 und G92 mit
-    G10 L20, M100 und M2.
+    """Versteht Geraden, auch mit G91 und G53, Bögen in XY, Werkzeugwechsel, G43, G4, G38.2, G52 und
+    G92 mit G10 L20, M100 und M2.
 
     ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist. Es gibt ein einziges
     Unterprogramm, von ``o1 sub`` bis ``o1 endsub``. Das Modul und der Blick in seinen Interpreter
@@ -77,7 +77,9 @@ class FakeGcode:
         self._place = dict.fromkeys("XYZ", 0.0)
         """Wo der Interpreter die Spitze glaubt."""
         self._offset = dict.fromkeys("XYZ", 0.0)
-        self._shift = dict.fromkeys("XYZ", 0.0)
+        self._shift = self._suspended = dict.fromkeys("XYZ", 0.0)
+        self._origin = dict.fromkeys("XYZ", 0.0)
+        """Der Nullpunkt vom Start. Ein Programm kann ihn hier nicht ändern."""
         self._selected = 0
         canon.next_line(SimpleNamespace(sequence_number=0, **dict.fromkeys(_NO_STATE, 0)))
         canon.set_g5x_offset(1, *(0.0,) * 9)
@@ -85,12 +87,16 @@ class FakeGcode:
         canon.set_xy_rotation(0.0)
         for code in start_codes:
             words = dict(_WORD.findall(code))
+            if "G10 L2" in code:
+                self._origin = {axis: float(words[axis]) for axis in "XYZ"}
+                system = int(words["P"])
+                canon.set_g5x_offset(system, *self._in_inches(self._origin), *(0.0,) * 6)
             if code.startswith("G43.1"):
                 self._compensate(canon, {axis: float(words[axis]) for axis in "XYZ"})
+            if code.startswith("G52"):
+                self._move_zero(canon, {axis: float(words[axis]) for axis in "XYZ"})
             if code.startswith("G53"):
-                # G53 meint die Achse. Weitergegeben wird, wo dann die Spitze ist.
-                target = {axis: float(words[axis]) - self._offset[axis] for axis in "XYZ"}
-                self._go(canon.straight_traverse, target)
+                self._go(canon.straight_traverse, self._from_machine(words))
         lines = Path(path).read_text(encoding="utf-8").splitlines()
         saved = Path(canon.parameter_file).read_text(encoding="ascii").split()
         values = {name: float(value) for name, value in zip(saved[::2], saved[1::2], strict=False)}
@@ -117,7 +123,7 @@ class FakeGcode:
                 if not sets[1] or not values.get(sets[2]):
                     values[sets[2]] = float(sets[3])
                 continue
-            line = _PARAMETER.sub(lambda found: str(values.get(found[1], 0.0)), line)
+            line = _PARAMETER.sub(lambda found: f"{values.get(found[1], 0.0):g}", line)
             words = dict(_WORD.findall(line))
             if line == "AGAIN":  # eine Endlosschleife
                 number = 0
@@ -179,7 +185,8 @@ class FakeGcode:
 
     def _block(self, canon: Any, line: str, words: dict[str, str]) -> bool:
         """Führe einen Satz aus. Scheitert er, steht der Grund in ``strerror``."""
-        code = words.get("G") if "G49" not in line else "49"
+        # Stehen zwei in einem Satz, zählt sonst das letzte.
+        code = next((name for name in ("49", "53") if f"G{name}" in line), words.get("G"))
         if "F" in words:
             canon.set_feed_rate(float(words["F"]) / MM)
         places = {number: place for place, number in self._index.items()} | {0: 0}
@@ -222,21 +229,46 @@ class FakeGcode:
             self._place = target
         elif words.get("M", "").startswith("1") and len(words["M"]) == 3:
             canon.user_defined_function(int(words["M"]) - 100, 0.0, 0.0)
-        elif code in {"52", "92", "92.1"} or "G10 L20" in line:
-            there = {axis: self._place[axis] + self._shift[axis] for axis in "XYZ"}
+        elif code in {"52", "92", "92.1", "92.2", "92.3"} or "G10 L20" in line:
+            nothing, before = dict.fromkeys("XYZ", 0.0), self._shift
             if code == "52":
-                self._shift |= {axis: float(words[axis]) for axis in "XYZ" if axis in words}
-            elif code == "92.1":
-                self._shift = dict.fromkeys("XYZ", 0.0)
+                named = {axis: float(words[axis]) for axis in "XYZ" if axis in words}
+                self._move_zero(canon, before | named)
+            elif code in {"92.1", "92.2"}:
+                self._move_zero(canon, nothing)
+                self._suspended = before if code == "92.2" else nothing
+            elif code == "92.3":
+                self._move_zero(canon, self._suspended)
             else:
-                self._shift = {axis: there[axis] - self._target(words)[axis] for axis in "XYZ"}
-            canon.set_g92_offset(*(self._shift[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
-            self._place = {axis: there[axis] - self._shift[axis] for axis in "XYZ"}
+                there, here = self._place, self._target(words)
+                shift = {axis: before[axis] + there[axis] - here[axis] for axis in "XYZ"}
+                self._move_zero(canon, shift)
+        elif code == "53":
+            named = {axis: words[axis] for axis in "XYZ" if axis in words}
+            self._go(canon.straight_traverse, self._place | self._from_machine(named))
         elif code not in {None, "10", "61", "64", "90", "91"}:
             self._error = "Unknown g code used"
             return False
         self._state["distance_mode"] = 910 if self._in_steps(line) else 900
         return True
+
+    def _move_zero(self, canon: Any, shift: dict[str, float]) -> None:
+        """Eine andere Verschiebung gilt. Die Achsen bleiben stehen."""
+        canon.set_g92_offset(*self._in_inches(shift), *(0.0,) * 6)
+        self._place = {axis: self._place[axis] + self._shift[axis] - shift[axis] for axis in "XYZ"}
+        self._shift = shift
+
+    def _from_machine(self, words: dict[str, str]) -> dict[str, float]:
+        """G53 meint die Achse. Weitergegeben wird, wo dann die Spitze ist."""
+        return {
+            axis: float(place) - self._offset[axis] - self._origin[axis] - self._shift[axis]
+            for axis, place in words.items()
+            if axis in "XYZ"
+        }
+
+    @staticmethod
+    def _in_inches(places: dict[str, float]) -> tuple[float, ...]:
+        return tuple(places[axis] / MM for axis in "XYZ")
 
     def _in_steps(self, line: str) -> bool:
         """Melde, ob ab diesem Satz G91 gilt. Der Zustand nennt es erst mit dem nächsten."""

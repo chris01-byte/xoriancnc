@@ -28,6 +28,13 @@ def test_the_work_position_follows_offsets_and_rotation() -> None:
     assert position["dtg"] == {"x": 0.0, "y": 0.0, "z": 0.0}
 
 
+def test_a_shift_is_named_whatever_its_axis_and_sign() -> None:
+    """Die Oberfläche übernimmt keine Werkzeuglänge, solange eine gilt (B-136)."""
+    for shift in ((0.0, 0.0, 0.0), (5.0, 0.0, 0.0), (0.0, 0.0, -20.0)):
+        position = _document(g92_offset=shift)["position"]
+        assert position["shifted"] is any(shift)
+
+
 def test_the_origin_is_where_the_work_position_is_zero() -> None:
     """Der Startdialog zeigt ihn, also muss er zu den angezeigten Positionen passen."""
     shifts = {

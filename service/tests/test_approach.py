@@ -202,8 +202,10 @@ def test_after_a_stop_only_the_way_to_the_top_is_safe(
         (5, "G43\nG92 Z0\nG0 Z5\nG0 X50 Y40\nG92.1\nG0 Z-80\n", 4),
         # Aus der jetzigen Lage berechnet ist auch keine eigene Höhe.
         (5, "G43\nG0 Z[#5422-100]\nG0 X50 Y40\nG0 Z-80\n", 3),
-        # Woanders genullt, weiß die Vorschau nicht mehr, wovon aus es zählt. Dann fragt sie.
-        (5, "G43\nG10 L20 P1 Z0\nG0 Z5\nG10 L20 P1 Z0\nG0 X50 Y40\nG0 Z20\n", 5),
+        # Auch 5 mm höher genullt, zählt noch jede Höhe vom Start aus.
+        (5, "G43\nG10 L20 P1 Z0\nG0 Z5\nG10 L20 P1 Z0\nG0 X50 Y40\nG0 Z20\n", None),
+        # Oben an einer festen Stelle genullt, nicht mehr.
+        (5, "G43\nG92 Z0\nG53 G0 Z-90\nG92 Z0\nG0 X50 Y40\nG0 Z9\n", None),
         # Eine feste Stelle der Maschine hängt nicht vom Start ab.
         (5, "G43\nG53 G0 Z-5\nG0 X50 Y40\nG0 Z-80\n", None),
         # In einem anderen System zählt, was dort jemand gesetzt hat.

@@ -182,6 +182,7 @@ export const de = {
     homed: 'referenziert',
     notHomed: 'nicht referenziert',
     unit: 'mm',
+    shifted: 'verschoben (G52, G92)',
   },
   technology: {
     title: 'Werkzeug, Vorschub, Spindel',
@@ -533,6 +534,8 @@ export const de = {
     touchOffUnknown: 'Sie ist nicht zu lesen.',
     touchOffCorrected:
       'Es gilt schon eine Längenkorrektur (G43). Erst mit G49 abschalten, sonst wird die Länge falsch.',
+    touchOffShifted:
+      'Alles ist gerade verschoben (G52 oder G92). Erst in MDI G92.1 eingeben, sonst wird die Länge falsch.',
     numberTaken: 'T{tool} gibt es schon.',
     pocketTaken: 'In Tasche {pocket} steckt schon T{tool}.',
     measureLength: 'Länge messen',

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Final, Protocol
 
 from core.linuxcnc_messages import in_german
+from core.preview.comparison import Way
 from core.preview.job import (
     PARAMETER_FILE,
     PROGRAM_FILE,
@@ -35,7 +36,6 @@ from core.preview.program_text import ProgramText
 from core.preview.recorder import InterpreterView, Limits, Recorder
 from core.state_machine import PROGRAM_START_CODES
 from core.tool_data import ToolData
-from core.zero_points import ZeroPoints
 
 _TOOL_TABLE_FILE: Final = "tools.tbl"
 _MISSING_TOOL: Final = re.compile(r"Requested tool (\d+) not found in the tool table")
@@ -231,6 +231,7 @@ def interpret(
     open_values = (text.first_open_value(), reading.unset_parameter)
     return recorder, replace(
         summary,
+        differences=reading.differences_from(recorder, missing) if job.other_starts else (),
         unsupported=summary.unsupported or text.counted_call() or _repeat(text, recorder.line),
         unset_parameter=min(
             (use for use in open_values if use is not None),
@@ -283,6 +284,7 @@ class _Reading:
         self._job = job
         self._program = directory / PROGRAM_FILE
         self._parameters = directory / PARAMETER_FILE
+        self._start = job.start
         self._initial_parameters = self._parameters.read_bytes()
         self._text = text
         self._gcode = gcode
@@ -310,6 +312,24 @@ class _Reading:
                 line = fault.line or 1
                 self.unset_parameter = ParameterUse(self._text.only_parameter_in(line), line)
         return self._read(missing, earlier_values_unknown=False)
+
+    def differences_from(
+        self, recorder: Recorder, missing: Iterable[int]
+    ) -> tuple[int | None, ...]:
+        """Lies das Programm von den anderen Ständen aus und vergleiche seinen Weg mit diesem."""
+        missing, way = tuple(missing), Way(recorder.points, recorder.paths)
+        differences: list[int | None] = []
+        for other in self._job.other_starts:
+            self._start = replace(self._job.start, offsets=other.offsets)
+            self._initial_parameters = other.parameters
+            try:
+                there = self.run(missing)
+                differences.append(way.first_difference(Way(there.points, there.paths)))
+            except _InterpreterError as fault:
+                differences.append(fault.line or 1)  # Von dort aus führe es gar nicht.
+            if differences == [None]:
+                return (None,) * len(self._job.other_starts)
+        return tuple(differences)
 
     def _read(self, missing: Iterable[int], *, earlier_values_unknown: bool) -> Recorder:
         recorder = self._new_recorder(self._text, missing, earlier_values_unknown)
@@ -351,7 +371,7 @@ class _Reading:
         )
         self._view.tell_tool_offset((0.0, 0.0, 0.0))
         return Recorder(
-            job.start,
+            self._start,
             tools,
             job.dynamics,
             job.max_deviation_mm,
@@ -360,12 +380,11 @@ class _Reading:
             self._view,
             limits=self._limits,
             deadline=self._deadline,
-            zero_points=ZeroPoints.read(initial),
             earlier_values_unknown=earlier_values_unknown,
         )
 
     def _parse(self, recorder: Recorder) -> None:
-        start_codes = _start_codes(self._job.start)
+        start_codes = _start_codes(self._start)
         try:
             code, _ = self._gcode.parse(str(self._program), recorder, start_codes)
         except (Exception, KeyboardInterrupt) as error:

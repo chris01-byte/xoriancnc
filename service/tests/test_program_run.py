@@ -131,6 +131,7 @@ M2
 def test_the_preview_knows_every_plane_and_every_shift(rig: Rig, observer: Observer) -> None:
     """# SAFETY: Bögen in allen drei Ebenen, dazu Drehung, G92, Schraube und Bohrzyklus."""
     with Workplace(rig) as workplace:
+        workplace.forget()  # Der Test davor lief vielleicht in G55.
         workplace.load(_EVERY_PLANE)
         check = workplace.check()
         # Es steckt kein Werkzeug, und in der Tabelle stehen Längen.
