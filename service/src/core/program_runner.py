@@ -45,7 +45,7 @@ from core.state_machine import (
     MachineState,
     check_command,
 )
-from core.tool_data import AbortedChange, ToolData, ToolsInUse
+from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
 from core.zero_points import FirstSystem, Known, ZeroPointMemory, ZeroPoints, numbers_of
 from core.zero_questions import Leftover, another_than_by_hand, leftovers
@@ -83,6 +83,11 @@ class MachineBasis:
     zero: ZeroPoints
     """Alle Nullpunkte, die jetzt gelten."""
     ini: bytes
+
+    @property
+    def wrong_axes(self) -> frozenset[int]:
+        """Nenne die Achsen, in denen es daneben ginge, jetzt zu nullen, 0 für X."""
+        return wrong_axes(self.start.offsets.tool, self.start.spindle, self.aborted_change)
 
 
 class ProgramMachine(Protocol):
@@ -219,7 +224,8 @@ class ProgramRunner:
             raise CommandRejectedError("program_not_loaded")
         # SAFETY: Now, as long as nothing runs. While the preview takes its time, another device may
         # start the program, and what that changes would count as the doing of the operator.
-        zero, known = basis.zero, self._machine.zero_points.look(basis.zero, basis.revision)
+        zero = basis.zero
+        known = self._machine.zero_points.look(zero, basis.revision, wrong_axes=basis.wrong_axes)
         job = self._job(copy.name, copy.content, basis)
         result: Summary | PreviewError
         route: Route | None = None
@@ -239,7 +245,7 @@ class ProgramRunner:
         else:
             first, systems = FirstSystem(zero.system, 1, is_chosen=False), (zero.system,)
         about_zero_points = [Finding(one.code, one.text, line) for one, line in asked]
-        by_hand = another_than_by_hand(first, known)
+        by_hand = another_than_by_hand(first, systems, known)
         if by_hand is not None and first is not None:
             about_zero_points.append(Finding("wcs_changed", by_hand, first.line))
         check = ProgramCheck(
@@ -288,7 +294,7 @@ class ProgramRunner:
         """
         found = leftovers(zero, known)
         if not found or isinstance(result, PreviewError):
-            return [(one, None) for one in found if one.always_counts]
+            return [(one, None) for one in found]
         tool = job.start.offsets.tool
         others = tuple(
             OtherStart(state.offsets(tool=tool), state.written_into(job.parameters))

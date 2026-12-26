@@ -81,7 +81,8 @@ class FakeMachineControl:
         self.revision = 0
         self.origin = {"x": 10.0, "y": 20.0, "z": -60.0}
         self.tool_number = 0
-        self.tool_length_mm = 0.0
+        self.tool_length_mm = self.tool_side_mm = 0.0
+        """Der Versatz in Z und in X, mit dem LinuxCNC gerade rechnet."""
         self.parameters_version = 0
         self.zero_points = ZeroPointMemory()
         self.g92 = (0.0, 0.0, 0.0)
@@ -203,7 +204,7 @@ class FakeMachineControl:
             "tool": {name: value for name, value in tool.items() if name != "doubtful_numbers"},
             "commanded_position": dict(self.positions),
             "origin": {"position": self.origin, "rotation_deg": 0.0, "g92_active": False},
-            "tool_offset": {"x": 0.0, "y": 0.0, "z": self.tool_length_mm},
+            "tool_offset": {"x": self.tool_side_mm, "y": 0.0, "z": self.tool_length_mm},
             "offsets": self.offsets.as_document(),
             "tool_change": self.tool_change,
             "aborted_change": self.aborted_change.as_document() if self.aborted_change else None,
@@ -230,7 +231,7 @@ class FakeMachineControl:
             COORDINATE_SYSTEMS.index(self.active_wcs) + 1,
             (self.origin["x"], self.origin["y"], self.origin["z"]),
             g92=self.g92,
-            tool=(0.0, 0.0, self.tool_length_mm),
+            tool=(self.tool_side_mm, 0.0, self.tool_length_mm),
         )
 
     def origin_changed_at(self, wcs: str) -> datetime | None:

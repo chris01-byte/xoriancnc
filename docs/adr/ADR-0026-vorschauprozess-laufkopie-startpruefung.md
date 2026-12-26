@@ -166,29 +166,41 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   Gemessen steht jede Änderung mindestens 0,3 s vor „bereit" in der Parameterdatei. Nullt der
   Bediener selbst, zählt auch, was er dabei nennt: Solange eine Verschiebung gilt, kann dieselbe
   Zahl eine andere Stelle meinen (`core/typed_line.py`).
+
+  Mit `G92 X0` nennt er die Stelle, mit `G52 X60` einen Betrag. Den zählt er von dem Nullpunkt aus,
+  den er kennt. Hatte ein Programm den verstellt, bohrte das nächste 45 mm daneben, ohne eine
+  Frage (B-146). Seine bekannte Null wandert deshalb mit `G52` mit und mit `G52 X0` oder `G92.1`
+  wieder zurück. Nach `G92` nicht: Um wie viel LinuxCNC dafür verschiebt, sieht er nicht. Was eine
+  Zeile mit Parametern ausrechnet (`#5221`), sieht er auch nicht, und es gilt nicht als bekannt.
 - **Der Vergleich der Wege.** Gilt etwas anders, als der Bediener es kennt, liest der
   Vorschauprozess das Programm noch einmal, und zwar von dem Stand aus, den er kennt
   (`core/preview/comparison.py`). Führen beide Wege die Achsen überall an dieselbe Stelle, fragt
   die Prüfung nichts. Sonst liest er es noch einmal für jede einzelne Änderung, als wäre nur sie
   zurückgenommen. Gefragt wird nach jeder, die den Weg ändert, mit der ersten Zeile, in der er
   sich trennt. Was ein Programm selbst setzt oder zurücknimmt, zählt dadurch von selbst nicht, und
-  es gilt auch nicht als bestätigt. Reicht die Zeit nicht (8 s Rechenzeit), fragt die Prüfung nach
-  allem.
+  es gilt auch nicht als bestätigt. Reicht die Zeit nicht (8 s Rechenzeit) oder gibt es gar keine
+  Vorschau, fragt die Prüfung nach allem. Das geschieht nur einmal, denn danach ist es bestätigt.
 - **Nullpunktsystem.** Wählt ein Programm selbst keines, fährt es in dem, das gerade gilt. Der
   Vergleich geht von dem aus, das der Bediener zuletzt gewählt oder so bestätigt hat. Außerdem
   fragt die Prüfung, wenn ein Programm in einem anderen arbeitet, als er zuletzt von Hand gewählt
-  oder genullt hat, nach der Bestätigung nicht mehr. Hat er seit dem letzten Start beide genullt,
-  fragt sie auch nicht. Sonst käme die Frage bei jedem Wechsel zwischen zwei Schraubstöcken.
+  oder genullt hat, nach der Bestätigung nicht mehr. Hat er seit dem letzten Start beide genullt
+  oder arbeitet das Programm auch in seinem, fragt sie nicht. Sonst käme die Frage bei jedem
+  Wechsel zwischen zwei Schraubstöcken. Nullt er nach einem Lauf X, Y und Z in dem, das jetzt gilt,
+  meint er dieses. Nur eine Achse genügt nicht: Vielleicht glaubt er noch an das vorige.
 - **Nullen trotz Verschiebung.** `G10 L20` rechnet mit ein, was noch verschoben oder gedreht ist.
   Hebt das nächste Programm es auf, liegt der neue Nullpunkt um so viel daneben. Der Knopf „auf 0
   setzen" nimmt deshalb zuerst die Verschiebung dieser Achse zurück, wenn der Bediener sie nicht
   kennt. Seine eigene bleibt, denn sie wirkt in allen Nullpunktsystemen: Nähme sie der Knopf
   beim Nullen des zweiten Teils zurück, läge das erste daneben (B-139). Wer in MDI nullt, solange
   etwas gilt, das er nicht kennt, wird beim nächsten Start danach gefragt.
-- **Z nullen mit der falschen Länge.** Nach `T3 M6` gilt noch die Länge von T1. Setzt jemand dann
-  Z auf 0, fährt T3 mit `G43 H3` um den Unterschied zu tief, im Versuch 20 mm (B-135). Der
-  Maschinenprozess lehnt den Knopf ab, solange eine andere Länge gilt als die des Werkzeugs in
-  der Spindel. In MDI geht es, und die Prüfung fragt danach.
+- **Nullen mit dem Versatz eines anderen Werkzeugs.** Nach `T3 M6` gilt noch die Länge von T1.
+  Setzt jemand dann Z auf 0, fährt T3 mit `G43 H3` um den Unterschied zu tief, im Versuch 20 mm
+  (B-135). Ebenso, wenn er beim Wechsel T3 einsetzt und dann „Stopp" drückt, weil Z noch nicht
+  genullt ist: LinuxCNC glaubt weiter an T1 (B-145). Der Maschinenprozess lehnt den Knopf ab,
+  solange nicht der Versatz des Werkzeugs gilt, das sicher in der Spindel steckt, auch zur Seite
+  (`G43.1 X5`). In MDI geht es, und die Prüfung fragt danach. Gilt gar keine Länge, geht beides: Wer
+  ohne `G43` arbeitet, nullt auch so, und wer es vergisst, bleibt mit dem Werkzeug zu hoch. Nur bei
+  einer negativen Länge führe es zu tief, dort lehnt er ab.
 - **Werkzeuglänge.** Nach einem Wechsel gilt die Länge des vorigen Werkzeugs weiter, bis das
   Programm `G43` wiederholt. Die Prüfung vergleicht je Werkzeug, um wie viel die Spitze
   tiefer steht, als LinuxCNC rechnet. Bei allen, die auf eine Höhe über dem Werkstück fahren,
@@ -205,7 +217,8 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   bleibt auch das. Alle Längen passen dann zueinander, nur zum wirklichen Fräser nicht: Das
   nächste Programm fuhr im Versuch 36 mm zu tief (B-132). Anders als bei Nullpunkten steht hier
   geschrieben, was der Bediener kennt, nämlich in seiner Werkzeugtabelle. Rechnet LinuxCNC mit
-  etwas anderem, fragt die Prüfung bei jedem Start, bis jemand die Tabelle speichert.
+  etwas anderem, fragt die Prüfung bei jedem Start, bis jemand die Tabelle speichert. Sie sagt
+  auch, dass ein seither damit gesetzter Nullpunkt danach nicht mehr stimmt.
 - **Was sonst noch übrig bleibt.** Am echten LinuxCNC gemessen, was ein Programm nach seinem Ende
   hinterlässt: Modale G-Codes und mit `M49` bis `M51` gesperrte Regler stellt der Abgleich vor dem
   Start zurück, ein alter Vorschub gilt nicht weiter. Die letzte Drehzahl schon, und `M3` ohne `S`

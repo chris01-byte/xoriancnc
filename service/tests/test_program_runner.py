@@ -665,6 +665,85 @@ def test_a_zero_point_confirmed_with_its_shift_is_not_right_without_it(zeros: Ze
     assert "Dieses Programm nimmt sie zurück" in finding["message"]
 
 
+def test_a_typed_g52_counts_from_the_zero_point_he_knows(zeros: Zeros) -> None:
+    """# SAFETY: Ein Programm für Kopien wird in der zweiten gestoppt, und G54 liegt danach 45 mm
+    daneben. Er tippt „G52 X60“ für sein zweites Teil. Das bohrte 45 mm daneben, ohne eine Frage."""
+    zeros.runs()
+    zeros.control.origin["x"] += 45.0
+    zeros.types("G52 X60")
+    zeros.control.g92 = (60.0, 0.0, 0.0)
+    assert "origin_changed" in zeros.asks()
+    findings = zeros.shop.check()["data"]["findings"]  # type: ignore[index]
+    assert "G54 ist verstellt: X um 45 mm." in " ".join(one["message"] for one in findings)
+
+
+@pytest.mark.parametrize("back", ["G52 X0", "G92.1"])
+def test_going_back_and_forth_with_g52_is_no_question(zeros: Zeros, back: str) -> None:
+    """Zweites Teil mit „G52 X60“, dann zurück zum ersten. Die Frage kam jedes Mal."""
+    zeros.runs()
+    for _ in range(2):
+        zeros.types("G52 X60")
+        zeros.control.g92 = (60.0, 0.0, 0.0)
+        zeros.runs()
+        zeros.types(back)
+        zeros.control.g92 = (0.0, 0.0, 0.0)
+        zeros.runs()
+
+
+@pytest.mark.parametrize("line", ["G92.1", "G52 X60"])
+def test_after_g92_nobody_knows_what_the_shift_was(zeros: Zeros, line: str) -> None:
+    """# SAFETY: Bei „G92 X0“ nennt er die Stelle. Um wie viel LinuxCNC dafür verschiebt, sieht er
+    nicht, und auch nicht, wo die Null liegt, wenn das wegfällt."""
+    zeros.runs()
+    zeros.types("G92 X0")
+    zeros.control.g92 = (17.0, 0.0, 0.0)
+    zeros.runs()
+    zeros.types(line)
+    zeros.control.g92 = (0.0 if line == "G92.1" else 60.0, 0.0, 0.0)
+    assert zeros.asks() != []
+
+
+def test_what_a_typed_line_calculates_is_a_question(zeros: Zeros) -> None:
+    """# SAFETY: „G10 L2 P1 X[#5221+60]“ rechnet mit dem, was wirklich gilt. Hat ein Programm das
+    verstellt, weiß er es nicht."""
+    zeros.runs()
+    zeros.control.origin["x"] += 45.0
+    zeros.types("G10 L2 P1 X[#5221+60]")
+    zeros.control.origin["x"] += 60.0
+    assert zeros.asks() == ["origin_changed"]
+
+
+def test_a_skipped_line_sets_nothing(zeros: Zeros) -> None:
+    """# SAFETY: „/G92.1“ überliest LinuxCNC. Die Verschiebung des Programms galt danach als
+    bekannt."""
+    zeros.runs()
+    zeros.control.g92 = (60.0, 0.0, 0.0)
+    zeros.types("/G92.1")
+    assert zeros.asks() == ["shift_changed"]
+
+
+def test_an_offset_to_the_side_is_a_question(zeros: Zeros) -> None:
+    """# SAFETY: „G43.1 X5“ aus einem Programm gilt noch. In MDI genullt, bohrt das nächste mit
+    „G43 H1“ 5 mm daneben."""
+    zeros.runs()
+    zeros.control.tool_side_mm = 5.0
+    zeros.types("G10 L20 P1 X0")
+    zeros.control.tool_side_mm = 0.0
+    zeros.control.origin["x"] -= 5.0
+    assert zeros.asks() == ["origin_changed"]
+
+
+def test_all_three_axes_zeroed_in_a_system_choose_it(zeros: Zeros) -> None:
+    """Das Programm davor lief in G55, und „M2“ stellte auf G54. Nullt er dort alle drei, meint er
+    G54. Nur in Z hält er es vielleicht noch für G55."""
+    zeros.shop.run("wcs.set_active", {"wcs": "g55"})
+    zeros.runs()
+    zeros.control.active_wcs = "g54"
+    for axis, asks in (("z", ["wcs_changed"]), ("x", ["wcs_changed"]), ("y", [])):
+        zeros.shop.run("wcs.zero_axis", {"axis": axis})
+        assert zeros.asks() == asks
+
+
 def test_a_zero_point_set_with_g92_counts_with_and_without_the_program(zeros: Zeros) -> None:
     """# SAFETY: Viele Programme beginnen mit „G92.1“. Wer mit „G92 X0“ genullt hat, ist sie damit
     los. In G55 gilt die Verschiebung auch, und dort hat er an sie nicht gedacht."""
@@ -711,16 +790,17 @@ def test_without_a_comparison_everything_counts(zeros: Zeros) -> None:
     assert zeros.shop.run("program.check")["reason"] == "check_outdated"
 
 
-def test_without_a_preview_everything_that_holds_counts(zeros: Zeros) -> None:
-    """Und nur danach fragt der Dialog. Dass es in G59 arbeitet oder „G28“ benutzt, ist
-    unwahrscheinlich."""
+def test_without_a_preview_everything_counts(zeros: Zeros) -> None:
+    """# SAFETY: Ein früheres hat G59 verstellt. Ob dieses dort arbeitet, weiß niemand. Bestätigt
+    ist es dann, und danach fragt niemand mehr."""
     zeros.runs()
     zeros.control.active_wcs, zeros.control.g92 = "g55", (60.0, 0.0, 0.0)
-    zeros.control.parameters = b"%d\t-4.0\n%d\t7.0\n" % (FIXED_PLACES[28][2], origin_number(6, 0))
+    moved = b"%d\t-4.0\n%d\t7.0\n" % (FIXED_PLACES[28][2], origin_number(6, 0))
+    zeros.control.parameters += moved
     zeros.shop.previews.error = PreviewError("Endlos.", reason="preview_limit")
-    asks = ["preview_failed", "wcs_changed", "shift_changed"]
+    asks = ["preview_failed", "wcs_changed", "shift_changed", "origin_changed", "origin_changed"]
     assert _codes(zeros.shop.check()) == asks
-    assert zeros.shop.start(*asks)["status"] == "accepted"
+    assert zeros.shop.start(*dict.fromkeys(asks))["status"] == "accepted"
     known = zeros.control.zero_points.known
     assert known is not None and known.points.system == 2
     assert known.points[origin_number(2, 0)] == zeros.control.origin["x"] + 60.0
@@ -752,6 +832,51 @@ def test_a_height_typed_with_the_length_of_another_tool_is_a_question(zeros: Zer
         zeros.types("G10 L20 P1 Z0")
         control.origin["z"] -= 5.0
         assert zeros.asks() == asks, length
+
+
+def test_a_height_typed_after_an_aborted_change_is_a_question(zeros: Zeros) -> None:
+    """# SAFETY: LinuxCNC rechnet mit T3 und seinen 30 mm. Vielleicht steckt schon T1."""
+    control = zeros.control
+    control.tool_number, control.tools = 3, ToolsInUse((ToolData(3, 30.0, 6.0),))
+    control.tool_length_mm = 30.0
+    control.aborted_change = AbortedChange((1,), 3)
+    zeros.types("G10 L20 P1 Z0")
+    control.aborted_change = None
+    control.origin["z"] -= 5.0
+    assert zeros.asks() == ["origin_changed"]
+
+
+def test_another_device_takes_no_doubt_away(zeros: Zeros) -> None:
+    """# SAFETY: Es prüft in dem Augenblick, in dem am ersten jemand mit der falschen Länge nullt.
+    Danach galt die Höhe als richtig."""
+    control = zeros.control
+    control.tool_number, control.tools = 3, ToolsInUse((ToolData(3, 30.0, 6.0),))
+    control.tool_length_mm = 50.0
+    zeros.types("o<null> call")
+    assert zeros.asks() == []
+    control.origin["z"] -= 5.0
+    control.zero_points.follow(control.basis().zero)
+    assert zeros.asks() == ["origin_changed"]
+
+
+@pytest.mark.parametrize(
+    ("line", "moves", "asks"),
+    [("G92 X0", "g92", []), ("G10 L2 P1 X[#5221+60]", "origin", ["origin_changed"])],
+)
+def test_another_device_does_not_interrupt_a_typed_line(
+    zeros: Zeros, line: str, moves: str, asks: list[str]
+) -> None:
+    """Auch was für eine Zeile es war, zählt noch, wenn die neue Zahl erst danach kommt."""
+    zeros.runs()
+    zeros.control.origin["x"] += 45.0
+    zeros.types(line)
+    zeros.asks()  # Das zweite Gerät. Starten könnte es damit nicht, der Stand ist schon veraltet.
+    if moves == "g92":
+        zeros.control.g92 = (17.0, 0.0, 0.0)
+    else:
+        zeros.control.origin["x"] += 60.0
+    zeros.control.zero_points.follow(zeros.control.basis().zero)
+    assert zeros.asks() == asks
 
 
 def test_zeroing_counts_even_if_the_number_stays_the_same(zeros: Zeros) -> None:
@@ -856,13 +981,13 @@ def test_what_the_operator_does_right_after_a_run_is_known_at_once(zeros: Zeros,
 
 def test_after_a_start_that_came_too_late_the_operator_goes_on(zeros: Zeros) -> None:
     """Der Stand ist noch derselbe wie bei der Prüfung. Trotzdem war das Nullen danach seins, auch
-    in einer Zeile, die erst LinuxCNC ausrechnet."""
+    in einer Zeile, der man es nicht ansieht."""
     checked = start_params(zeros.shop.check())
     revision = zeros.control.revision
     zeros.control.answers["program.start"] = Answer("not_executed", "Probe")
     assert zeros.shop.run("program.start", checked)["status"] == "rejected"
     zeros.control.revision = revision
-    zeros.types("G10 L20 P#1 X0")
+    zeros.types("o<null> call")
     zeros.control.origin["x"] = 30.0
     assert zeros.asks() == []
 
@@ -894,7 +1019,7 @@ def test_what_changes_once_a_start_is_sent_was_not_the_operator(zeros: Zeros, st
     def and_another_device_checks(*order: Any) -> Any:
         answer = request(*order)
         if order[0] == "program.start":
-            memory.look(before, revision)
+            memory.look(before, revision, wrong_axes=frozenset())
             control.origin["x"] = 70.0
             memory.follow(control.basis().zero)
         return answer

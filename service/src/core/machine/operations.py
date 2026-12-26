@@ -32,7 +32,7 @@ from core.machine.homing_watch import (
 )
 from core.machine.jogs import HeldJogs
 from core.machine.note_limit import NoteLimit
-from core.machine.offsets import Offsets, interpreter_uses_another_system, modes_of
+from core.machine.offsets import Offsets, Vector, interpreter_uses_another_system, modes_of
 from core.machine.tool_change import ToolChange, ToolChanger
 from core.state_machine import (
     AXES,
@@ -53,9 +53,9 @@ from core.tool_data import (
     AbortedChange,
     ToolData,
     ToolsInUse,
-    is_wrong_length,
     naming_lines,
     tools_from,
+    wrong_axes,
 )
 from core.unsafe_code import first_unsafe_line
 
@@ -717,12 +717,11 @@ class Operations:
             raise OperationError(f"LinuxCNC hat {wcs.upper()} nicht übernommen.")
 
     def _zero_axis(self, axis: AxisName, clears_shift: bool) -> Steps:
-        stat = self._driver.stat
-        length = self._offsets.tool[2]
-        spindle = readings.tools_in_use(stat).spindle
-        if axis == "z" and is_wrong_length(length, spindle):
-            raise OperationError(_wrong_length(length, spindle))
-        if clears_shift and self._offsets.g92[AXES.index(axis)] != 0:
+        stat, offsets, index = self._driver.stat, self._offsets, AXES.index(axis)
+        spindle, aborted = readings.tools_in_use(stat).spindle, self._tool_change.aborted
+        if wrong_axes(offsets.tool, spindle, aborted) & offsets.axes_together(index):
+            raise OperationError(_wrong_offset(axis, offsets.tool, spindle, aborted))
+        if clears_shift and offsets.g92[index] != 0:
             # SAFETY: G10 L20 calculates with the shift that a program has left behind (G52, G92).
             # The next one takes it back by itself, and then the zero point is off by just as much.
             yield from self._issue(f"G52 {axis.upper()}0")
@@ -731,7 +730,7 @@ class Operations:
         yield from self._driver.until_settled()
         # Der Bediener startet gleich mit diesem Nullpunkt. Ein alter wäre gefährlich (B-27).
         place = Offsets.of(stat).work_position(readings.commanded_position(stat))
-        if abs(place[AXES.index(axis)]) > _TOLERANCE_MM:
+        if abs(place[index]) > _TOLERANCE_MM:
             raise OperationError(f"Der Nullpunkt der Achse {axis.upper()} wurde nicht gesetzt.")
 
     def _issue(self, line: str) -> Steps:
@@ -1115,16 +1114,41 @@ def _why_unusable(line: str) -> str | None:
     return f"Diese Zeile ist gesperrt. {unsafe[1]}" if unsafe is not None else None
 
 
-def _wrong_length(length_mm: float, spindle: ToolData | None) -> str:
-    """Sage, warum Z sich jetzt nicht nullen lässt, und was vorher einzugeben ist."""
-    begin = f"Es gilt eine Länge von {decimal_text(round(length_mm, 3))} mm"
+def _wrong_offset(
+    axis: AxisName, offset: Vector, spindle: ToolData | None, aborted: AbortedChange | None
+) -> str:
+    """Sage, warum sich eine Achse jetzt nicht nullen lässt, und was vorher einzugeben ist."""
+    if axis != "z":
+        places = ", ".join(
+            f"{name.upper()} {_exact(mm)} mm" for name, mm in zip("xy", offset[:2], strict=True)
+        )
+        return (
+            f"Es gilt ein Versatz zur Seite: {places} (G43.1 oder G43.2). In MDI „G49“ oder „G43“ "
+            f"mit dem richtigen H eingeben, dann {axis.upper()} nullen."
+        )
+    begin = f"Es gilt eine Länge von {_exact(offset[2])} mm"
+    if aborted is not None:
+        tools = dict.fromkeys((*aborted.wanted, aborted.in_spindle))
+        return (
+            f"{begin}, aber der letzte Werkzeugwechsel ist abgebrochen. In MDI nennen, was "
+            f"wirklich steckt: {' oder '.join(map(naming_lines, tools))}. Dann Z nullen."
+        )
     if spindle is None:
-        return f"{begin}, aber es steckt kein Werkzeug. In MDI „G49“ eingeben, dann Z nullen."
+        return (
+            f"{begin}, aber laut Steuerung steckt kein Werkzeug. Steckt eines, in MDI seine Nummer "
+            f"nennen, zum Beispiel {naming_lines(1)}. Sonst „G49“ eingeben. Dann Z nullen."
+        )
     tool = f"T{spindle.number}"
+    if offset[2] == 0:
+        begin = "Es gilt keine Längenkorrektur"
     return (
-        f"{begin}, {tool} in der Spindel ist {decimal_text(round(spindle.length_mm, 3))} mm lang. "
+        f"{begin}, {tool} in der Spindel ist {_exact(spindle.length_mm)} mm lang. "
         f"Steckt {tool}, in MDI „G43 H{spindle.number}“ eingeben, dann Z nullen."
     )
+
+
+def _exact(value: float) -> str:
+    return decimal_text(round(value, 3))
 
 
 def _mm(value: float) -> str:

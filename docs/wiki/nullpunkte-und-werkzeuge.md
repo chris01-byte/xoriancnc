@@ -136,7 +136,8 @@ Werkzeug. Ein neues Werkzeug vorher [anlegen](#werkzeuge-anlegen) und als Länge
 1. Das Koordinatensystem G54 wählen.
 2. Ein Werkzeug einsetzen und nennen: in MDI `M61 Q1`, dann `G43 H1` (hier für T1).
 3. Damit die Oberseite des Werkstücks berühren und **„Z auf 0 setzen“** drücken. Gilt noch die Länge eines
-   anderen Werkzeugs, lehnt die Steuerung ab und nennt die Zeile, die in MDI fehlt.
+   anderen Werkzeugs, lehnt die Steuerung ab und nennt die Zeile, die in MDI fehlt. Das geschieht auch, wenn man
+   das Werkzeug erst beim Wechsel im Programm eingesetzt und dann „Stopp“ gedrückt hat.
 
 **Danach mit einem zweiten Werkzeug prüfen.** Mit dem ersten stimmt es immer, auch wenn eine Länge falsch ist.
 

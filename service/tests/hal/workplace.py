@@ -86,7 +86,7 @@ class Workplace:
         memory.confirm(Known.all_of(now.zero))
         memory.program_refused()
         # Ab jetzt handelt wieder der Bediener.
-        memory.look(now.zero, now.revision)
+        memory.look(now.zero, now.revision, wrong_axes=now.wrong_axes)
 
     def type(self, line: str) -> None:
         """Gib als Bediener eine MDI-Zeile ein und warte, bis sie ausgeführt ist."""

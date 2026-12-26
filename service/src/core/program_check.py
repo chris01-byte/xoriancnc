@@ -456,8 +456,8 @@ def _changed_tools(
         yield Finding(
             "tool_data_differs",
             f"{what} Das kommt von G10 L1, L10 oder L11, in einem Programm oder in MDI. Bitte "
-            f"nachmessen, T{number} unter „Werkzeuge“ mit den richtigen Werten speichern und neu "
-            "prüfen.",
+            f"nachmessen und T{number} unter „Werkzeuge“ mit den richtigen Werten speichern. Ist "
+            "ein Nullpunkt seither damit gesetzt, auch ihn neu setzen. Dann neu prüfen.",
             line,
         )
 

@@ -44,7 +44,7 @@ from core.state_machine import (
     check_control,
 )
 from core.status_fields import add_field
-from core.tool_data import ToolData, ToolsInUse, is_wrong_length, tool_documents
+from core.tool_data import ToolData, ToolsInUse, tool_documents
 from core.tool_table import (
     StagedToolTable,
     ToolDefinition,
@@ -52,7 +52,7 @@ from core.tool_table import (
     ToolTableSnapshot,
     ToolTableStore,
 )
-from core.typed_line import zero_points_set_by
+from core.typed_line import calculates, zero_points_set_by
 from core.zero_points import SYSTEM, Known, ZeroPoints, origin_number, shift_number
 
 _LOGGER = logging.getLogger("xoriand.commands")
@@ -264,10 +264,10 @@ class MachineCommandService:
             await self._send(action, {**params, "clears_shift": clears_shift}, arrived_at)
             self._control.zero_points.choose(origin_number(now.system, axis), shift)
         elif action == "mdi.execute":
-            now, _ = self._operator_acts(action)
+            line = str(params["line"])
+            now, _ = self._operator_acts(action, is_computed=calculates(line))
             await self._send(action, params, arrived_at)
-            named = zero_points_set_by(str(params["line"]), now)
-            self._control.zero_points.choose(*named)
+            self._control.zero_points.choose(*zero_points_set_by(line, now))
         elif action == "program.load":
             await self.programs.load(_program_name(params), arrived_at)
         elif action == "program.start":
@@ -281,7 +281,7 @@ class MachineCommandService:
             await self._send(action, params, arrived_at)
         return None
 
-    def _operator_acts(self, action: str) -> tuple[ZeroPoints, Known]:
+    def _operator_acts(self, action: str, *, is_computed: bool = False) -> tuple[ZeroPoints, Known]:
         """Halte fest, welche Nullpunkte gelten, bevor der Bediener vielleicht einen ändert.
 
         Zurück kommt dazu, welche er davon kennt.
@@ -291,9 +291,8 @@ class MachineCommandService:
         """
         basis = self._control.basis()
         _raise_if(check_command(action, basis.state))
-        length_fits = not is_wrong_length(basis.start.offsets.tool[2], basis.start.spindle)
         known = self._control.zero_points.look(
-            basis.zero, basis.revision, heights_count=length_fits
+            basis.zero, basis.revision, wrong_axes=basis.wrong_axes, is_computed=is_computed
         )
         return basis.zero, known
 

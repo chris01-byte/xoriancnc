@@ -1059,7 +1059,10 @@ def test_zeroing_keeps_the_shift_of_the_operator() -> None:
         (0.0, None, None),
         (50.0, (3, 30.0), "Es gilt eine Länge von 50 mm, T3 in der Spindel ist 30 mm lang."),
         (30.01, (3, 30.0), "Es gilt eine Länge von 30,01 mm, T3 in der Spindel ist 30 mm lang."),
-        (50.0, None, "Es gilt eine Länge von 50 mm, aber es steckt kein Werkzeug."),
+        (50.0, None, "Es gilt eine Länge von 50 mm, aber laut Steuerung steckt kein Werkzeug."),
+        # Gemessen gegen ein längeres Bezugswerkzeug. Vergisst er hier G43, fährt es zu tief.
+        (-20.0, (3, -20.0), None),
+        (0.0, (3, -20.0), "Es gilt keine Längenkorrektur, T3 in der Spindel ist -20 mm lang."),
     ],
 )
 def test_zero_in_z_needs_the_length_of_the_tool_in_the_spindle(
@@ -1082,11 +1085,31 @@ def test_zero_in_z_needs_the_length_of_the_tool_in_the_spindle(
         assert machine.g5x_offset[2] == -40.0 - offset
         return
     assert (response["status"], response["reason"]) == ("rejected", "not_executed")
-    advice = "„G43 H3“" if tool is not None else "„G49“"
-    assert str(response["message"]).startswith(words) and advice in str(response["message"])
+    # Ohne Werkzeug: Nach einem Neustart steckt meist doch eines.
+    for advice in ["„G43 H3“"] if tool is not None else ["M61 Q1 und dann G43 H1", "„G49“"]:
+        assert advice in str(response["message"])
+    assert str(response["message"]).startswith(words)
     assert machine.g5x_offset[2] == 0.0
     # Für X und Y zählt sie nicht.
     assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
+
+
+def test_nobody_zeroes_with_an_offset_to_the_side() -> None:
+    """# SAFETY: „G43.1 X5“ aus einem Programm gilt noch. Damit X genullt, bohrt das nächste mit
+    „G43 H1“ 5 mm daneben. Ist das System gedreht, hängt auch Y daran."""
+    bench = Bench().ready().homed()
+    machine = bench.machine
+    machine.interpreter.tool_offset = machine.tool_offset = (5.0, 0.0, 0.0, *(0.0,) * 6)
+
+    refused = bench.request("wcs.zero_axis", axis="x")
+
+    assert (refused["status"], machine.g5x_offset[0]) == ("rejected", 0.0)
+    assert "Versatz zur Seite: X 5 mm, Y 0 mm (G43.1 oder G43.2)" in str(refused["message"])
+    assert "„G49“ oder „G43“ mit dem richtigen H eingeben, dann X nullen" in str(refused["message"])
+    assert bench.request("wcs.zero_axis", axis="y")["status"] == "accepted"
+    machine.interpreter.rotation = machine.rotation_xy = 30.0
+    bench.run_for(0.1)
+    assert "Versatz zur Seite" in str(bench.request("wcs.zero_axis", axis="y")["message"])
 
 
 def test_a_selected_coordinate_system_is_proven() -> None:
@@ -2056,6 +2079,32 @@ def test_an_estop_right_after_the_confirmation_aborts_as_well(in_spindle: int) -
 
     assert _doubts(bench) == [{"wanted": [6], "in_spindle": in_spindle}]
     assert len(bench.events("tool_change_aborted")) == 1
+
+
+def test_nobody_zeroes_z_with_the_length_of_a_tool_that_may_be_out() -> None:
+    """# SAFETY: T6 steckt schon, da fällt ihm ein, dass Z für dieses Teil noch nicht genullt ist.
+    Er drückt „Stopp“ und nullt damit. LinuxCNC rechnet noch mit den 50 mm von T5, und mit „G43 H6“
+    im Programm führe T6 um den Unterschied zu tief."""
+    bench = _doubtful()
+    machine = bench.machine
+    machine.tool_table = (ToolEntry(5, 50.0), ToolEntry(6, 30.0))
+    machine.axes[2].position = -40.0
+    # Ohne Länge nullt er so, wie auch sein Programm rechnet.
+    assert bench.request("wcs.zero_axis", axis="z")["status"] == "accepted"
+    before = machine.g5x_offset[2]
+    machine.interpreter.tool_offset = machine.tool_offset = (0.0, 0.0, 50.0, *(0.0,) * 6)
+
+    refused = bench.request("wcs.zero_axis", axis="z")
+
+    assert (refused["status"], machine.g5x_offset[2]) == ("rejected", before)
+    told = str(refused["message"])
+    assert "abgebrochen" in told and "Länge von 50 mm" in told
+    assert "M61 Q6 und dann G43 H6 oder M61 Q5 und dann G43 H5" in told
+    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
+    # Nennt er, was steckt, geht es.
+    bench.request("mdi.execute", line="M61 Q5")
+    bench.run_for(1.0)
+    assert bench.request("wcs.zero_axis", axis="z")["status"] == "accepted"
 
 
 def test_a_typed_change_can_be_aborted_as_well() -> None:

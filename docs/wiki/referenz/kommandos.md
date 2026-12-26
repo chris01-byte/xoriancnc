@@ -172,7 +172,7 @@ Angenommen heißt: Es gilt.
 
 ## `wcs.zero_axis`
 
-Die jetzige Lage der Achse wird im gewählten Koordinatensystem zu 0, keine Bewegung. Eine Verschiebung dieser Achse (`G52`, `G92`), die ein Programm stehen ließ, nimmt er vorher zurück. Z lehnt er mit `not_executed` ab, solange eine andere Länge gilt als die des Werkzeugs in der Spindel.
+Die jetzige Lage der Achse wird im gewählten Koordinatensystem zu 0, keine Bewegung. Eine Verschiebung dieser Achse (`G52`, `G92`), die ein Programm stehen ließ, nimmt er vorher zurück. Mit `not_executed` lehnt er ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt, etwa nach einem abgebrochenen Wechsel.
 
 Angenommen heißt: Der Nullpunkt gilt.
 

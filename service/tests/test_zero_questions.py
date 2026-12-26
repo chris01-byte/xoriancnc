@@ -95,22 +95,29 @@ def test_a_program_that_chooses_another_system_than_the_operator(
 ) -> None:
     """Sonst käme die Frage bei jedem Wechsel zwischen zwei Schraubstöcken."""
     known = Known(ZeroPoints(), last, frozenset(zeroed))
-    text = another_than_by_hand(FirstSystem(chosen, 4, is_chosen=True), known)
+    text = another_than_by_hand(FirstSystem(chosen, 4, is_chosen=True), (chosen,), known)
     assert (text is not None) is asks
     if text is not None:
         assert "arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55" in text
-    assert another_than_by_hand(None, known) is None
+    assert another_than_by_hand(None, (), known) is None
+
+
+def test_a_program_for_both_vices_is_no_question() -> None:
+    """Es beginnt in G54, und genullt hat er nur G55. Dort arbeitet es auch."""
+    first, known = FirstSystem(1, 4, is_chosen=True), Known(ZeroPoints(), 2, frozenset({2}))
+    assert another_than_by_hand(first, (1, 2), known) is None
+    assert another_than_by_hand(first, (1, 3), known) is not None
 
 
 def test_a_zero_point_set_in_another_system_than_the_one_that_holds() -> None:
     """# SAFETY: Er hat G55 gewählt und in MDI „G10 L20 P1“ eingegeben. Ein Programm, das selbst
     keines wählt, führe dann zum alten Nullpunkt in G55."""
     known = Known(_with(system=2.0, origin_x=5.0), 1, frozenset({1}))
-    text = another_than_by_hand(FirstSystem(2, 4, is_chosen=False), known)
+    text = another_than_by_hand(FirstSystem(2, 4, is_chosen=False), (2,), known)
     assert text is not None
     assert "arbeitet in G55, von Hand gewählt oder gesetzt ist zuletzt G54" in text
     # Gilt inzwischen ein anderes als er denkt, fragt der Dialog schon danach.
-    assert another_than_by_hand(FirstSystem(3, 4, is_chosen=False), known) is None
+    assert another_than_by_hand(FirstSystem(3, 4, is_chosen=False), (3,), known) is None
 
 
 # ---- Verschiebung --------------------------------------------------------------------------------
@@ -140,7 +147,7 @@ def test_a_shift_of_the_operator_moves_every_other_system_as_well() -> None:
 
 def test_a_shift_that_comes_back() -> None:
     (one,) = _found(_with(suspended_x=60.0))
-    assert (one.code, one.put_right, one.always_counts) == ("shift_changed", ZeroPoints(), False)
+    assert (one.code, one.put_right) == ("shift_changed", ZeroPoints())
     assert "G92.3" in one.text and "X 60 mm" in one.text
 
 
@@ -194,15 +201,3 @@ def test_a_fixed_place_moved_by_a_program() -> None:
     )
     assert "an die G28 fährt, ist verstellt: Z um -60 mm" in first.text and "G28.1" in first.text
     assert "an die G30 fährt, ist verstellt: X um 1 mm" in second.text and "G30.1" in second.text
-
-
-def test_what_a_program_uses_that_nobody_can_read() -> None:
-    """Ohne Vorschau weiß niemand mehr. Wahrscheinlich fährt es dort, wo die Maschine steht."""
-    now = _with(system=2.0, shift_z=-8.0, g55_z=3.0, origin_x=9.0, g28_z=1.0, suspended_x=0.0)
-    found = _found(now)
-    assert _codes(found) == [
-        *("wcs_changed", "shift_changed", "origin_changed", "origin_changed", "origin_changed"),
-    ]
-    likely = [one for one in found if one.always_counts]
-    assert _codes(likely) == ["wcs_changed", "shift_changed", "origin_changed"]
-    assert "G55" in likely[2].text

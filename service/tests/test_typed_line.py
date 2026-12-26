@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from core.typed_line import zero_points_set_by
+from core.typed_line import calculates, zero_points_set_by
 from core.zero_points import (
     FIXED_PLACES,
     SHIFTS,
     SYSTEM,
     ZeroPoints,
+    here_number,
     origin_number,
     rotation_number,
     shift_number,
@@ -28,9 +29,13 @@ X, Y, Z = range(3)
         ("G10 L20 P0 Y[#1+2]", {origin_number(3, Y)}),
         ("G55 G10 L20 P0 Y0", {origin_number(2, Y), SYSTEM}),
         ("G59.3", {SYSTEM}),
-        ("G92 X0 Z5", {shift_number(X), shift_number(Z)}),
+        # „Hier ist X 0“ nennt eine Stelle, „um 7 verschoben“ einen Betrag.
+        ("G92 X0 Z5", {*map(shift_number, (X, Z)), *map(here_number, (X, Z))}),
         ("G52 Y7", {shift_number(Y)}),
         ("G92.1", {*SHIFTS}),
+        # Die überliest LinuxCNC.
+        ("/G92.1", set()),
+        (" / G55", set()),
         ("G28.1", {*FIXED_PLACES[28]}),
         ("G30.1", {*FIXED_PLACES[30]}),
         # Welches System, weiß erst LinuxCNC. Ändert sich etwas, fällt es trotzdem auf.
@@ -44,3 +49,8 @@ X, Y, Z = range(3)
 def test_what_a_line_names(line: str, numbers: set[int]) -> None:
     now = ZeroPoints({SYSTEM: 3.0, shift_number(Y): 7.0})
     assert zero_points_set_by(line, now) == numbers
+
+
+@pytest.mark.parametrize(("line", "does"), [("G10 L2 P1 X[#5221+60]", True), ("G52 X60", False)])
+def test_who_calculates_does_not_see_the_result(line: str, does: bool) -> None:
+    assert calculates(line) is does

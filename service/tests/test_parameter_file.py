@@ -77,7 +77,7 @@ def test_what_the_operator_knows_outlives_a_restart(memory: Path, stored: Path, 
     am Morgen der erste Start."""
     file = ParameterFile(stored, memory)
     file.open(link)
-    known = file.zero_points.look(ZeroPoints.read(file.read()), 1)
+    known = file.zero_points.look(ZeroPoints.read(file.read()), 1, wrong_axes=frozenset())
     assert known.points[ORIGIN_X] == 1.0
     # Der Bediener nullt, und der Service bemerkt es von selbst.
     _linuxcnc_saves(link, _parameters(p5221=2.0))
@@ -93,7 +93,9 @@ def test_what_the_operator_knows_outlives_a_restart(memory: Path, stored: Path, 
     again = ParameterFile(stored, memory)
     again.open(link)
     assert again.zero_points.known == expected
-    assert again.zero_points.look(ZeroPoints.read(again.read()), 1) == expected
+    assert (
+        again.zero_points.look(ZeroPoints.read(again.read()), 1, wrong_axes=frozenset()) == expected
+    )
     again.close()
 
 
@@ -105,7 +107,8 @@ def test_a_choice_that_changes_nothing_is_remembered(
     stored.write_text(_parameters(p5220=2.0), encoding="utf-8")
     file = ParameterFile(stored, memory)
     file.open(link)
-    assert file.zero_points.look(ZeroPoints.read(file.read()), 1).points.system == 1
+    now = ZeroPoints.read(file.read())
+    assert file.zero_points.look(now, 1, wrong_axes=frozenset()).points.system == 1
     file.zero_points.choose(SYSTEM)
     expected = Known(ZeroPoints({SYSTEM: 2.0}), 2)
     assert _soon(lambda: file.zero_points.known == expected)

@@ -23,6 +23,7 @@ from core.zero_points import (
     Known,
     ZeroPoints,
     numbers_of,
+    origin_number,
     rotation_number,
 )
 
@@ -43,8 +44,6 @@ class Leftover:
     put_right: ZeroPoints
     """So stünde es, wenn nur das hier so wäre, wie er es kennt."""
     text: str
-    always_counts: bool = False
-    """Auch ein Programm, das niemand lesen kann, rechnet wahrscheinlich damit."""
 
 
 def leftovers(now: ZeroPoints, known: Known) -> tuple[Leftover, ...]:
@@ -57,21 +56,21 @@ def _all_leftovers(now: ZeroPoints, known: Known) -> Iterator[Leftover]:
     if now.system != believed.system:
         put_right = now.taking([SYSTEM], believed)
         text = _another_system(now.system, believed.system)
-        yield Leftover("wcs_changed", (SYSTEM,), put_right, text, always_counts=True)
+        yield Leftover("wcs_changed", (SYSTEM,), put_right, text)
     for numbers, text in (
         (SHIFTS, _shifted(now, known)),
         (SUSPENDED_SHIFTS, _brought_back(now)),
     ):
         if any(now[number] for number in numbers):
             put_right = now.taking(numbers, _NOTHING)
-            yield Leftover("shift_changed", numbers, put_right, text, numbers == SHIFTS)
+            yield Leftover("shift_changed", numbers, put_right, text)
     changed = now.changed_from(believed)
     for system in _SYSTEMS:
         numbers = numbers_of(system)
         if changed & {*numbers}:
             code, text = _moved_origin(system, now, known)
             put_right = now.taking(numbers, believed)
-            yield Leftover(code, numbers, put_right, text, system == now.system)
+            yield Leftover(code, numbers, put_right, text)
     for fixed, places in FIXED_PLACES.items():
         if changed & {*places}:
             put_right = now.taking(places, believed)
@@ -84,9 +83,14 @@ def _all_leftovers(now: ZeroPoints, known: Known) -> Iterator[Leftover]:
             yield Leftover("origin_changed", places, put_right, text)
 
 
-def another_than_by_hand(first: FirstSystem | None, known: Known) -> str | None:
-    """Frage, wenn ein Programm in einem anderen System arbeitet als zuletzt der Bediener."""
-    if first is None or known.expects(first.system):
+def another_than_by_hand(
+    first: FirstSystem | None, systems: Sequence[int], known: Known
+) -> str | None:
+    """Frage, wenn ein Programm in einem anderen System arbeitet als zuletzt der Bediener.
+
+    ``systems`` sind alle, in denen es arbeitet. Ist seines dabei, meint er wohl dieses Programm.
+    """
+    if first is None or known.expects(first.system) or known.last_system in systems:
         return None
     if not first.is_chosen and first.system != known.points.system:
         return None  # Dann gilt ein anderes, als er kennt. Danach fragt schon ``leftovers``.
@@ -132,7 +136,6 @@ def _moved_origin(system: int, now: ZeroPoints, known: Known) -> tuple[ZeroQuest
     """Erkläre, warum die Null woanders liegt, als der Bediener sie kennt."""
     name, here = _name(system), now.taking(SHIFTS, _NOTHING).zero_of(system)
     expected = known.believed.zero_of(system)
-    differences = _differences(here, expected)
     for shift in (now, known.points):
         shifted = now.taking(SHIFTS, shift).zero_of(system)
         if any(_values(shift, SHIFTS)) and _is_close(shifted, expected):
@@ -142,12 +145,16 @@ def _moved_origin(system: int, now: ZeroPoints, known: Known) -> tuple[ZeroQuest
                 if shift is now
                 else "Ein Programm oder jemand in MDI hat sie zurückgenommen."
             )
+            off = _differences(here, expected)
             return "shift_changed", (
                 f"Der Nullpunkt {name} ist zusammen mit der Verschiebung um "
                 f"{_places(shift, SHIFTS)} gesetzt (G52 oder G92). {how} Ohne sie liegt er "
-                f"daneben: {differences}. Stimmt das nicht, in MDI G92.1 eingeben, den Nullpunkt "
-                "neu setzen und neu prüfen."
+                f"daneben: {off}. Stimmt das nicht, in MDI G92.1 eingeben, "
+                "den Nullpunkt neu setzen und neu prüfen."
             )
+    # Zählt er mit G52 von diesem Nullpunkt aus, geht es um den ohne die Verschiebung.
+    carried = (known.carried.get(origin_number(system, axis), 0.0) for axis in range(3))
+    differences = _differences(here, [e - c for e, c in zip(expected, carried, strict=True)])
     turned = now[rotation_number(system)] - known.points[rotation_number(system)]
     if abs(turned) > _SAME:
         by = f"gedreht um {decimal_text(round(turned, 3))}°"

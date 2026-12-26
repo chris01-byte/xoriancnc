@@ -190,6 +190,39 @@ def test_zeroing_counts_even_if_the_number_stays_the_same(workplace: Workplace) 
     assert "G55 ist zusammen mit der Verschiebung um Y -7 mm gesetzt" in message
 
 
+def test_a_typed_g52_counts_from_the_zero_point_he_knows(workplace: Workplace) -> None:
+    """# SAFETY: Ein Programm legt Kopien mit „G10 L2“ an und wird in der zweiten gestoppt. Danach
+    tippt er „G52 X60“ für sein zweites Teil. Das bohrte 45 mm daneben, ohne eine Frage (B-146)."""
+    _stop_in(workplace, "G21 G90 G54\nG0 X5\nG10 L2 P1 X145\nG1 X40 F600\nM2\n", 4)
+    workplace.type("G52 X60")
+    workplace.load(DRILL)
+    found = {one["code"]: one["message"] for one in workplace.check()["findings"]}
+    assert "G54 ist verstellt: X um 45 mm." in found["origin_changed"]
+
+
+def test_going_back_and_forth_with_g52_is_no_question(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """Zweites Teil mit „G52 X60“, dann zurück zum ersten. Die Frage kam jedes Mal."""
+    workplace.load(DRILL)
+    for line, x in (("G52 X60", 170.0), ("G52 X0", 110.0), ("G52 X60", 170.0), ("G92.1", 110.0)):
+        workplace.type(line)
+        assert _drills_at(workplace, observer) == pytest.approx((x, 130.0), abs=0.01)
+
+
+def test_nobody_zeroes_with_an_offset_to_the_side(workplace: Workplace) -> None:
+    """# SAFETY: „G43.1 X5“ bleibt nach dem Programm. Damit X genullt, bohrte das nächste mit
+    „G43 H1“ 5 mm daneben (B-147)."""
+    workplace.load("G21 G90\nG43.1 X5\nG0 X0\nM2\n")
+    check = workplace.check()
+    assert workplace.start(check, *codes(check))["status"] == "accepted"
+    assert workplace.finish() == "finished"
+    refused = workplace.request("wcs.zero_axis", axis="x")
+    assert refused["status"] == "rejected" and "Versatz zur Seite: X 5 mm" in refused["message"]
+    workplace.type("G49")
+    workplace.accept("wcs.zero_axis", axis="x")
+
+
 def test_the_button_leaves_the_part_in_the_other_vice_alone(
     workplace: Workplace, observer: Observer
 ) -> None:

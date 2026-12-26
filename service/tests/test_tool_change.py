@@ -404,6 +404,31 @@ def test_after_an_aborted_change_the_next_start_asks_for_the_tool(
     assert codes(workplace.check()) == []
 
 
+def test_nobody_zeroes_z_with_the_length_of_the_tool_before(workplace: Workplace) -> None:
+    """# SAFETY: Das nächste Programm verlangt T1. Er setzt es ein und drückt erst dann „Stopp“,
+    weil Z noch nicht genullt ist. LinuxCNC rechnet weiter mit den 30 mm von T3. Damit genullt, fuhr
+    T1 um 20 mm zu tief, ohne eine Frage."""
+    workplace.type("M61 Q3")
+    workplace.type("G43 H3")
+    _start(workplace, "G21 G90\nT1 M6\nG43 H1\nG0 Z-15\nM2\n")
+    assert _wait_for_the_change(workplace)["tool"]["tool"] == 1
+    workplace.accept("program.stop")
+    workplace.rig.until("idle")
+    workplace.type("G53 G0 Z-50")
+
+    refused = workplace.request("wcs.zero_axis", axis="z")
+    assert refused["status"] == "rejected"
+    assert "M61 Q1 und dann G43 H1 oder M61 Q3 und dann G43 H3" in refused["message"]
+    # In MDI geht alles. Dann fragt der Start.
+    workplace.type("G10 L20 P1 Z0")
+    assert codes(workplace.check()) == ["origin_changed"]
+    for line in ("M61 Q1", "G43 H1"):
+        workplace.type(line)
+    workplace.accept("wcs.zero_axis", axis="z")
+    workplace.type("G53 G0 Z0")
+    assert codes(workplace.check()) == []
+
+
 def test_a_stop_on_the_way_up_asks_for_nothing(workplace: Workplace, observer: Observer) -> None:
     """# SAFETY: Auch die Fahrt nach oben hält sofort an."""
     workplace.rig.move("G53 G0 X10 Y10 Z-100")

@@ -62,6 +62,10 @@ class Offsets:
         x, y, z = _turned(self.g92, self.rotation_deg)
         return x + self.origin[0], y + self.origin[1], z + self.origin[2]
 
+    def axes_together(self, axis: int) -> frozenset[int]:
+        """Nenne die Achsen, von denen eine Stelle in dieser abhängt. Gedreht hängt X auch an Y."""
+        return frozenset({0, 1} if self.rotation_deg and axis < 2 else {axis})
+
     def work_position(self, machine: Sequence[float]) -> Vector:
         """Rechne eine Maschinenposition in Werkstückkoordinaten um, so wie LinuxCNC selbst."""
         x, y, z = (

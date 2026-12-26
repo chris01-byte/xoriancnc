@@ -6,7 +6,7 @@ sagt es nicht genau: LinuxCNC rundet darin. Verbindlich ist nur, was es im Speic
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any, Final
 
@@ -50,19 +50,6 @@ def naming_lines(tool: int) -> str:
     return f"M61 Q{tool} und dann " + (f"G43 H{tool}" if tool else "G49")
 
 
-def is_wrong_length(length_mm: float, spindle: ToolData | None) -> bool:
-    """Melde, ob eine andere Länge gilt als die des Werkzeugs in der Spindel.
-
-    Gilt keine, ist das kein Fehler: Wer ohne G43 arbeitet, nullt auch so.
-
-    SAFETY: After „T3 M6“ LinuxCNC goes on with the length of T1. A zero point in Z set then is off
-    by the difference, and the next „G43 H3“ plunges the tool into the part by just as much.
-    """
-    if length_mm == 0:
-        return False
-    return spindle is None or abs(length_mm - spindle.length_mm) > _SAME_LENGTH_MM
-
-
 @dataclass(frozen=True)
 class AbortedChange:
     """LinuxCNC rechnet weiter mit ``in_spindle``, vielleicht steckt schon eines aus ``wanted``.
@@ -81,6 +68,30 @@ class AbortedChange:
     def from_document(cls, document: Mapping[str, Any]) -> AbortedChange:
         """Lies, was :meth:`as_document` geschrieben hat."""
         return cls(tuple(document["wanted"]), document["in_spindle"])
+
+
+def wrong_axes(
+    offset_mm: Sequence[float], spindle: ToolData | None, aborted: AbortedChange | None
+) -> frozenset[int]:
+    """Nenne die Achsen, in denen vielleicht nicht der Versatz des Werkzeugs gilt, 0 für X.
+
+    SAFETY: After „T3 M6“ LinuxCNC goes on with the length of T1. A zero point in Z set then is off
+    by the difference, and the next „G43 H3“ plunges the tool into the part by just as much. After
+    an aborted change even the right length may belong to a tool that is out already. And a program
+    with G43.1 leaves an offset to the side.
+
+    SAFETY: No length in force is no fault: Whoever works without G43 zeroes like that, and if he
+    just forgets it, the tool stays too high. Only a negative length, measured against a longer
+    tool, would let it go too deep.
+    """
+    tool = spindle or ToolData(0, 0.0, 0.0)
+    own = (tool.x_mm, tool.y_mm, tool.length_mm)
+    return frozenset(
+        axis
+        for axis, (offset, its) in enumerate(zip(offset_mm, own, strict=True))
+        if (axis == 2 and its < 0 and offset == 0)
+        or (offset != 0 and (aborted is not None or abs(offset - its) > _SAME_LENGTH_MM))
+    )
 
 
 @dataclass(frozen=True)
