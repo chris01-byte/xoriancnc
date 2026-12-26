@@ -105,6 +105,7 @@ REST_SCRIPT = "deploy/require-rest.sh"
 KIOSK_SCRIPT = "deploy/kiosk-session.sh"
 SERVICE_UNIT = "deploy/systemd/xoriand.service"
 KIOSK_UNIT = "deploy/systemd/xorian-kiosk.service"
+LOGIN_RULES = "deploy/logind/xoriancnc.conf"
 LAN_SETUP = "deploy/configure-lan-access.py"
 PARAMETERS = "core/parameter_file.py"
 TOOL_TABLE_STORE = "core/tool_table.py"
@@ -234,10 +235,23 @@ FAULTS: tuple[Mutation, ...] = (
         "_SAME_HEIGHT_MM: Final = 1.0",
     ),
     Mutation(
-        "Nach einem Abbruch genügt es, dass das Programm keine Höhe nennt",
+        "Nach einem Abbruch fährt das Programm ohne Frage zur Seite los",
         APPROACH,
-        "is_high_enough = _NEVER_MM < self._highest_mm <= self",
-        "is_high_enough = self._highest_mm <= self",
+        "            self._line, self._found_at_mm = line, begins_mm\n"
+        "            self._counts_from_here(line)\n",
+        "            self._line, self._found_at_mm = line, begins_mm\n",
+    ),
+    Mutation(
+        "Nach einem Abbruch sticht das Programm mit G91 ohne Frage tiefer",
+        APPROACH,
+        "if not self._chooses_first and ends_mm < begins_mm - _SAME_HEIGHT_MM:",
+        "if False:",
+    ),
+    Mutation(
+        "Auch ein Schritt nach oben ist nach einem Abbruch eine Frage",
+        APPROACH,
+        "if not self._chooses_first and ends_mm < begins_mm - _SAME_HEIGHT_MM:",
+        "if not self._chooses_first:",
     ),
     Mutation(
         "Nur X zählt als Fahrt zur Seite",
@@ -260,20 +274,164 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein kleiner Schritt nach oben gilt als eigene Höhe",
         RECORDER,
-        'return source == "machine" or (source == "work" and not self._counts_from_start)',
-        "return True",
+        "        if source is None or self._text.may_compute",
+        "        if self._text.may_compute",
     ),
     Mutation(
         "Nach G92 am Anfang gilt jede Höhe als eigene",
         RECORDER,
-        'return source == "machine" or (source == "work" and not self._counts_from_start)',
-        "return source is not None",
+        'return source == "machine" or self._zero_from_start is None',
+        "return True",
+    ),
+    Mutation(
+        "Eine Höhe, die aus der jetzigen Lage berechnet ist, gilt als eigene",
+        RECORDER,
+        "if source is None or self._text.may_compute_height_from_position(self._sequence):",
+        "if source is None:",
+    ),
+    Mutation(
+        "Jede berechnete Höhe gilt als vom Start gezählt",
+        PROGRAM_TEXT,
+        "            self._reads_position\n            and 0 < number",
+        "            0 < number",
+    ),
+    Mutation(
+        "Nach einem G92 am Anfang prüft niemand mehr die Werkzeuglängen",
+        RECORDER,
+        "            self._compare_with_zero(zeroed)\n",
+        "",
+    ),
+    Mutation(
+        "Nach dem Nullen zählt die Länge laut Tabelle statt des Unterschieds",
+        RECORDER,
+        "deeper: float | None = held.excess_mm - zeroed.excess_mm",
+        "deeper: float | None = held.excess_mm",
+    ),
+    Mutation(
+        "Ein unbekanntes Werkzeug beim Nullen gilt als gleich lang",
+        RECORDER,
+        "            deeper = None\n",
+        "            deeper = 0.0\n",
+    ),
+    Mutation(
+        "Ein Nullpunkt für G55 schaltet die Prüfung in G54 ab",
+        RECORDER,
+        'return int(block.number("p") or 0) or self._system',
+        "return self._system",
+    ),
+    Mutation(
+        "Auch nach G92.1 gilt der Nullpunkt vom Start",
+        RECORDER,
+        "            self._zeroed_with.pop(0, None)\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Ein zweites G92 an einer anderen Stelle ändert nichts",
+        RECORDER,
+        "                self._zeroed_with.pop(self._zeroed_by(block), None)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "G92 X0 nimmt scheinbar auch die Verschiebung von Z weg",
+        RECORDER,
+        "if block is not None and (not names_axes or block.has(letter)):",
+        "if block is not None:",
+    ),
+    Mutation(
+        "Eine übrig gebliebene Verschiebung bemerkt die Vorschau nicht",
+        RECORDER,
+        "if is_placed and self._keeps_shift[axis] and self._shift_lines[axis] is None:",
+        "if False:",
+    ),
+    Mutation(
+        "Schritte mit G91 gelten als verschobene Stelle",
+        PROGRAM_TEXT,
+        "if counts_steps or _MACHINE_COORDINATES.search(code) is not None:",
+        "if _MACHINE_COORDINATES.search(code) is not None:",
+    ),
+    Mutation(
+        "Feste Stellen der Maschine gelten als verschoben",
+        PROGRAM_TEXT,
+        "if counts_steps or _MACHINE_COORDINATES.search(code) is not None:",
+        "if counts_steps:",
+    ),
+    Mutation(
+        "Eine übrig gebliebene Verschiebung bestätigt niemand",
+        PROGRAM_CHECK,
+        '    yield Finding("shift_changed", message, first)\n',
+        "    yield from ()\n",
+    ),
+    Mutation(
+        "Wegen einer Verschiebung fragt der Dialog, auch wenn das Programm sie zurücknimmt",
+        PROGRAM_CHECK,
+        "        if not lines:\n            return\n        first = min(lines)\n",
+        "        first = min(lines, default=None)\n",
+    ),
+    Mutation(
+        "Nach einem Start mit einer Verschiebung fragt der Dialog jedes Mal wieder",
+        PROGRAM_RUNNER,
+        "        self._machine.remember_shift(checked.job.start.offsets.g92)\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem Neustart ist die Verschiebung vom letzten Start vergessen",
+        PARAMETERS,
+        "                self.remember_shift((x, y, z))\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Nach einem Stopp in G55 erklärt der Dialog, das Programmende sei schuld",
+        PROGRAM_CHECK,
+        '            if wcs == "g54"\n',
+        "            if True\n",
+    ),
+    Mutation(
+        "Dass beim Start ein anderes Werkzeug steckt, zählt nicht",
+        PROGRAM_CHECK,
+        "    if len({in_spindle, *(used.number for used in preview.tools)}) > 1:\n",
+        "    if len(preview.tools) > 1:\n",
+    ),
+    Mutation(
+        "Nach einem Neustart fragt niemand, ob Z mit einem anderen Werkzeug gesetzt ist",
+        PROGRAM_CHECK,
+        "    if len({in_spindle, *(used.number for used in preview.tools)}) > 1:\n",
+        "    if len({in_spindle, *(used.number for used in preview.tools)} - {0}) > 1:\n",
+    ),
+    Mutation(
+        "Ein Werkzeug gilt schon vor seinem G43 als eines ohne Länge",
+        RECORDER,
+        "        self._tool_noted = True\n        used = UsedTool(",
+        "        self._tool_noted = True\n"
+        "        if self._compensated and self._tool_offset[2] == 0:\n"
+        "            number = max(0, self._tools[0].number)\n"
+        "            self._without_length.setdefault(number, UsedTool(number, self.line))\n"
+        "        used = UsedTool(",
+    ),
+    Mutation(
+        "Läuft nur die Spindel warm, gilt der Fräser als herausgefahren",
+        OPERATIONS,
+        'if run.outcome != "finished" or run.moved_z:',
+        "if True:",
+    ),
+    Mutation(
+        "Auch ganz oben gilt der Fräser noch als im Werkstück",
+        OPERATIONS,
+        "if self._run_interrupted and self._stands_on_top:",
+        "if False:",
+    ),
+    Mutation(
+        "Ohne Referenz gilt Z als ganz oben",
+        OPERATIONS,
+        "        if not self._driver.now.all_homed:\n"
+        "            return False\n"
+        "        return readings",
+        "        return readings",
     ),
     Mutation(
         "Nach G91 gilt trotzdem jede Höhe als absolut",
         RECORDER,
-        "in_steps=self._state.distance_mode == _COUNTS_IN_STEPS",
-        "in_steps=False",
+        "return bool(self._state.distance_mode == _COUNTS_IN_STEPS)",
+        "return False",
     ),
     Mutation(
         "G91 im selben Satz bemerkt niemand",
@@ -284,8 +442,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Bei der Werkzeuglänge zählen Eilgänge nicht",
         RECORDER,
-        "        self._note_length()\n        self._follow",
-        '        if motion == "feed":\n            self._note_length()\n        self._follow',
+        "        self._note_length()\n        self._note_shift()\n        self._follow",
+        '        if motion == "feed":\n            self._note_length()\n'
+        "        self._note_shift()\n        self._follow",
     ),
     Mutation(
         "Eine Fahrt nur zur Seite verlangt eine Bestätigung wegen der Länge",
@@ -338,7 +497,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Werkzeug ohne Länge fällt mit G43 nicht auf",
         RECORDER,
-        "        if self._compensated and self._tool_offset[2] == 0:\n",
+        "        if self._compensated and offset == 0:\n",
         "        if False:\n",
     ),
     Mutation(
@@ -350,8 +509,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem abgebrochenen Lauf fragt niemand strenger",
         PROGRAM_CHECK,
-        "    if run_interrupted:\n",
-        "    if False:\n",
+        "    if run_interrupted and preview",
+        "    if False and preview",
     ),
     Mutation(
         "Wer nach dem Stopp neu lädt, wird nicht gefragt",
@@ -392,8 +551,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Dialog nennt das letzte Gewinde statt des ersten",
         RECORDER,
-        " and self._tapping_cycle_line is None:",
-        ":",
+        'block.has("g", *_TAPPING_CYCLES) and self._tapping_cycle_line is None:',
+        'block.has("g", *_TAPPING_CYCLES):',
+    ),
+    Mutation(
+        "Der Dialog nennt das letzte berechnete Gewinde statt des ersten",
+        RECORDER,
+        "state.motion_mode in _TAPPING_MODES and self._tapping_cycle_line is None:",
+        "state.motion_mode in _TAPPING_MODES:",
+    ),
+    Mutation(
+        "„G[80+7]“ kommt an der Sperre vorbei",
+        RECORDER,
+        "        if state.motion_mode in _UNFINISHED_MODES:\n",
+        "        if False:\n",
     ),
     Mutation(
         "Nach G10 L1 fragt der Dialog zusätzlich nach Längen, die niemand kennt",
@@ -452,7 +623,163 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem gescheiterten Update hat die Maschine keinen Dienst",
         UPDATE_SCRIPT,
-        "trap 'systemctl --no-block start xoriand.service xorian-kiosk.service || true' EXIT\n",
+        "trap bring_back EXIT\n",
+        "",
+    ),
+    Mutation(
+        "Ein zweites Strg+C bricht im Update auch den Start des Dienstes ab",
+        UPDATE_SCRIPT,
+        "  trap '' HUP INT TERM  # Sonst bricht ein zweites Strg+C auch das hier ab.\n",
+        "",
+    ),
+    Mutation(
+        "Strg+C im falschen Augenblick beendet das Update ohne den Dienst",
+        UPDATE_SCRIPT,
+        "trap 'bring_back; exit 130' HUP INT TERM\n",
+        "",
+    ),
+    Mutation(
+        "Fällt nach git pull der Strom aus, sind die Skripte des Bildschirms leer",
+        UPDATE_SCRIPT,
+        "sync  # Sonst sind nach einem Stromausfall auch die Skripte leer",
+        ":  # Sonst sind nach einem Stromausfall auch die Skripte leer",
+    ),
+    Mutation(
+        "Nach einem halben git pull scheitert jedes weitere Update",
+        UPDATE_SCRIPT,
+        "  local before='' target=''\n",
+        "  return 0\n",
+    ),
+    Mutation(
+        "Nach einem gescheiterten git pull bleibt ein halber Stand liegen",
+        UPDATE_SCRIPT,
+        "  undo_half_a_pull || true\n",
+        "",
+    ),
+    Mutation(
+        "Das Update verwirft, was jemand im Repository geändert hat",
+        UPDATE_SCRIPT,
+        'if [[ -z "$edited" ]] && in_repository read-tree',
+        "if in_repository read-tree",
+    ),
+    Mutation(
+        "Das Update löscht eine eigene Datei, die der neuen Fassung im Weg ist",
+        UPDATE_SCRIPT,
+        'read-tree --dry-run -m -u "$before" "$target"; then',
+        'cat-file -e "$target"; then',
+    ),
+    Mutation(
+        "Neue Dateien eines halben git pull bleiben liegen, und git stolpert darüber",
+        UPDATE_SCRIPT,
+        "--diff-filter=A",
+        "--diff-filter=D",
+    ),
+    Mutation(
+        "Nach einem Stromausfall bleibt git an seiner eigenen Sperre hängen",
+        UPDATE_SCRIPT,
+        "pgrep -x git >/dev/null || find \"$repository_root/.git\" -name '*.lock' -delete\n",
+        "",
+    ),
+    Mutation(
+        "Das Update nimmt einem laufenden git die Sperre weg",
+        UPDATE_SCRIPT,
+        "pgrep -x git >/dev/null || find",
+        "find",
+    ),
+    Mutation(
+        "Ein Vermerk, der nicht mehr auf die Platte kam, hält jedes Update auf",
+        UPDATE_SCRIPT,
+        '  [[ "$before $target" =~ ^[0-9a-f]{40,}\\ [0-9a-f]{40,}$ ]] || return 0\n',
+        '  [[ -e "$half_pulled" ]] || return 0\n',
+    ),
+    Mutation(
+        "Nach einem Stromausfall ist auch der Bestand von git leer",
+        UPDATE_SCRIPT,
+        " -c core.fsync=all",
+        "",
+    ),
+    Mutation(
+        "Ein gelungenes Update nimmt sich am Ende selbst wieder zurück",
+        UPDATE_SCRIPT,
+        'rm -f "$half_pulled"\n"$script_directory/build.sh"\n',
+        '"$script_directory/build.sh"\n',
+    ),
+    Mutation(
+        "Bei einer alten Einrichtung gilt der Probelauf einem leeren Ordner",
+        UPDATE_SCRIPT,
+        "data_home=\"$(sed -n 's/^Environment=HOME=//p' /etc/systemd/system/xoriand.service)\"\n",
+        "data_home=/var/lib/xoriancnc\n",
+    ),
+    Mutation(
+        "Ein zweiter Versuch tauscht das Programm unter dem alten Dienst",
+        BUILD_SCRIPT,
+        'then rm -f "$committed"; else finish; fi',
+        "then finish; else finish; fi",
+    ),
+    Mutation(
+        "Ein halber Tausch bleibt liegen, während die nächste Fassung entsteht",
+        BUILD_SCRIPT,
+        'then rm -f "$committed"; else finish; fi',
+        'then rm -f "$committed"; fi',
+    ),
+    Mutation(
+        "Gebaut wird, bis die Platte voll ist",
+        BUILD_SCRIPT,
+        "((free >= needed_mb))",
+        "((free >= 0))",
+    ),
+    Mutation(
+        "Die Übernahme der Daten beginnt auch ohne Platz",
+        INSTALL_SCRIPT,
+        "((free >= needed))",
+        "((free >= 0))",
+    ),
+    Mutation(
+        "Eine halbe Kopie der Daten bleibt auf der vollen Platte liegen",
+        INSTALL_SCRIPT,
+        '  rm -rf "$data_directory/.xoriancnc.new" || true\n',
+        "",
+    ),
+    Mutation(
+        "Ein zweites Strg+C bricht in der Installation auch den Start des Dienstes ab",
+        INSTALL_SCRIPT,
+        "  trap '' HUP INT TERM  # Sonst bricht ein zweites Strg+C auch das hier ab.\n",
+        "",
+    ),
+    Mutation(
+        "Strg+C im falschen Augenblick beendet die Installation ohne den Dienst",
+        INSTALL_SCRIPT,
+        "  trap 'bring_back; exit 130' HUP INT TERM\n",
+        "",
+    ),
+    Mutation(
+        "Die neue Regel für logind gilt erst nach dem nächsten Einschalten",
+        INSTALL_SCRIPT,
+        "run systemctl reload systemd-logind.service \\\n",
+        "true \\\n",
+    ),
+    Mutation(
+        "Ändert sich die Regel für logind, sagt das Update nicht, dass install.sh fehlt",
+        UPDATE_SCRIPT,
+        "deploy/journald deploy/logind deploy/chromium",
+        "deploy/journald deploy/chromium",
+    ),
+    Mutation(
+        "Meldet sich der Kiosk ab, verliert LinuxCNC seinen Speicher",
+        LOGIN_RULES,
+        "RemoveIPC=no\n",
+        "",
+    ),
+    Mutation(
+        "Heißt der Rechner anders, bleibt der Bildschirm leer",
+        KIOSK_SCRIPT,
+        'rm -f "$profile"/Singleton*\n',
+        "",
+    ),
+    Mutation(
+        "Ist ein Programm zu groß für den Speicher, endet mit der Vorschau der ganze Dienst",
+        SERVICE_UNIT,
+        "OOMPolicy=continue\n",
         "",
     ),
     Mutation(
@@ -640,8 +967,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch ein Fenster ohne Anmeldung gilt als Bildschirm mit „Stopp“",
         STATUS_STREAM,
-        'operators = sum(session.role == "operator" for session in self._sessions)',
-        "operators = len(self._sessions)",
+        'session.role == "operator" and session.heard_at > silent for',
+        "session.heard_at > silent for",
+    ),
+    Mutation(
+        "Ein eingefrorenes Fenster gilt als Bildschirm mit „Stopp“",
+        STATUS_STREAM,
+        'session.role == "operator" and session.heard_at > silent for',
+        'session.role == "operator" for',
+    ),
+    Mutation(
+        "Nach zehn Sekunden gilt jedes Fenster als eingefroren",
+        STATUS_STREAM,
+        "            session.heard_at = time.monotonic()\n",
+        "",
     ),
     Mutation(
         "Auf voller Platte bekommt der Bildschirm keinen neuen Schlüssel",
@@ -694,14 +1033,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "G87 und G88 fahren seitwärts aus der Bohrung, und niemand sperrt sie",
         RECORDER,
-        '            self._refuse("unfinished_cycle")\n',
-        "            pass\n",
+        '        if block.has("g", *_UNFINISHED_CYCLES):\n',
+        "        if False:\n",
     ),
     Mutation(
         "Gewinde ohne Kopplung bestätigt niemand",
         RECORDER,
-        "            self._tapping_cycle_line = self.line\n",
-        "            pass\n",
+        'if block.has("g", *_TAPPING_CYCLES) and',
+        "if False and",
     ),
     Mutation(
         "Die gefährlichen Bohrzyklen gelten als harmlose Zeilen",
@@ -3372,14 +3711,27 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Absturz des Service gelten alte Nullpunkte",
         PARAMETERS,
-        "source = self._valid if self._is_usable(self._valid) else self._stored",
-        "source = self._stored",
+        "        if self._is_usable(self._valid):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine alte Kopie im Speicher gilt nach dem übernächsten Start wieder",
+        PARAMETERS,
+        "                source.unlink()\n                source = self._stored\n",
+        "",
+    ),
+    Mutation(
+        "Ist im Speicher kein Platz mehr, geht verloren, was nur dort stand",
+        PARAMETERS,
+        "                _write(self._stored, source.read_bytes())\n",
+        "",
     ),
     Mutation(
         "Nach einem Absturz im Lauf gilt ein nie erreichter Nullpunkt",
         PARAMETERS,
-        "source = self._valid if self._is_usable(self._valid) else self._stored",
-        'source = next(self._directory.glob(f"run-*/{self.path.name}"), self._stored)',
+        "            source = self._valid\n",
+        "            source = next("
+        'self._directory.glob(f"run-*/{self.path.name}"), self._stored)\n',
     ),
     Mutation(
         "Was das alte LinuxCNC beim Ende schreibt, gilt für den neuen Service",
@@ -3939,7 +4291,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Neustart fehlt die Warnung vor G54",
         PARAMETERS,
-        "            self._recall_wcs()\n",
+        "            self._recall_last_start()\n",
         "",
     ),
     Mutation(
@@ -5041,6 +5393,7 @@ def first_failing_test(mutation: Mutation | None) -> str | None:
                 copy / name,
                 ignore=shutil.ignore_patterns("__pycache__", ".*_cache", "build", "*.egg-info"),
             )
+        shutil.copy(REPOSITORY / ".gitignore", copy)
         if mutation is not None:
             _apply(mutation, copy / mutation.path)
         own, others = _tests_in_order(copy / "service" / "tests", mutation)

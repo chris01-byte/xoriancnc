@@ -151,7 +151,7 @@ jobs:
               tests/test_program_start.py
               tests/test_preview_process.py
               tests/test_progress.py
-            minimum: 91
+            minimum: 94
           - name: Werkzeugwechsel und Bahn
             platform-tests: false
             selection: tests/test_tool_change.py tests/test_checked_path.py
