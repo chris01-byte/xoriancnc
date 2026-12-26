@@ -6,6 +6,7 @@ script_directory="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repository_root="$(CDPATH='' cd -- "$script_directory/.." && pwd)"
 service_user="${XORIAN_USER:-xorian}"
 profile_path="${XORIAN_PROFILE:-$repository_root/profiles/sim.toml}"
+data_directory=/var/lib/xoriancnc
 dry_run=false
 
 usage() {
@@ -118,7 +119,8 @@ printf 'XorianCNC-Installation aus %s%s\n' "$repository_root" \
 require_command git
 require_command linuxcnc
 require_command node
-require_command pnpm
+require_command npm
+require_command openssl
 require_command curl
 require_command xset
 require_command unclutter
@@ -138,8 +140,19 @@ else
 fi
 
 if [[ "$dry_run" == false ]]; then
-  git -C "$repository_root" rev-parse --is-inside-work-tree >/dev/null \
+  # Git selbst zu fragen scheitert, solange der Ordner noch jemand anderem gehört als root.
+  [[ -e "$repository_root/.git" ]] \
     || die 'install.sh muss innerhalb eines Git-Repositorys ausgeführt werden.'
+  # Der Dienst sieht die Ordner der Benutzer nicht (ProtectHome).
+  for path in "$repository_root" "$(realpath "$profile_path")"; do
+    case "$path" in
+      /home/*|/root/*|/run/user/*) die "$path liegt im Ordner eines Benutzers. Bitte nach /opt/xoriancnc." ;;
+    esac
+  done
+  # SAFETY: Am Ende startet der Service neu, vielleicht über einer laufenden älteren Installation.
+  if systemctl is-active --quiet xoriand.service; then
+    "$script_directory/require-rest.sh" || die 'Abgebrochen, nichts ist geändert.'
+  fi
   getent group realtime >/dev/null || die 'LinuxCNC-Gruppe realtime fehlt.'
   [[ -f /etc/gdm3/custom.conf ]] || die 'GDM-Konfiguration /etc/gdm3/custom.conf fehlt.'
 fi
@@ -148,14 +161,22 @@ if ! id -u "$service_user" >/dev/null 2>&1; then
   run useradd --create-home --shell /bin/bash "$service_user"
 fi
 run usermod -aG realtime,dialout,video,render "$service_user"
-run install -d -o "$service_user" -g "$service_user" /var/lib/xoriancnc
-run install -d -o "$service_user" -g "$service_user" /var/lib/xoriancnc/chromium
-run install -d -m 0750 -o "$service_user" -g "$service_user" /etc/xoriancnc
-run chown -R "$service_user:$service_user" "$repository_root"
-run runuser -u "$service_user" -- python3 -m venv --system-site-packages "$repository_root/.venv"
-run runuser -u "$service_user" -- "$repository_root/.venv/bin/python" -m pip install --upgrade "$repository_root/service"
-run runuser -u "$service_user" -- pnpm --dir "$repository_root/ui" install --frozen-lockfile
-run runuser -u "$service_user" -- pnpm --dir "$repository_root/ui" build
+# Nur dieser Ordner gehört dem Dienst. Das Programm und seine Einstellungen gehören root (ADR-0028).
+run install -d -m 0700 -o "$service_user" -g "$service_user" "$data_directory"
+run install -d -m 0700 -o "$service_user" -g "$service_user" "$data_directory/chromium"
+run install -d -m 0750 -o root -g "$service_user" /etc/xoriancnc
+old_data="/home/$service_user/.xoriancnc"
+if [[ -d "$old_data" && ! -e "$data_directory/.xoriancnc" ]]; then
+  # Profile, Nullpunkte, Werkzeuge und Programme. Das Original bleibt liegen.
+  run cp -a "$old_data" "$data_directory/.xoriancnc"
+fi
+run "$script_directory/build.sh"
+run "$script_directory/build.sh" --swap
+
+# Der Kiosk zeigt nur die eigene Oberfläche. Chromium liest den ersten Ordner, als Snap den zweiten.
+for directory in /etc/chromium/policies/managed /etc/chromium-browser/policies/managed; do
+  run install -D -m 0644 "$script_directory/chromium/xoriancnc.json" "$directory/xoriancnc.json"
+done
 
 run install -d /etc/systemd/journald.conf.d
 install_template "$script_directory/systemd/xoriand.service" /etc/systemd/system/xoriand.service "$chromium_binary"
@@ -176,6 +197,11 @@ else
   run python3 "$script_directory/configure-gdm-autologin.py" /etc/gdm3/custom.conf "$service_user"
 fi
 
+if [[ "$dry_run" == true ]]; then
+  printf '+ write setup commit -> /etc/xoriancnc/setup-commit\n'
+else
+  git -C "$repository_root" rev-parse HEAD > /etc/xoriancnc/setup-commit
+fi
 run systemctl daemon-reload
 run systemctl restart systemd-journald.service
 run systemctl enable xoriand.service

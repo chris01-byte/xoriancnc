@@ -12,8 +12,8 @@ User=@XORIAN_USER@
 Group=@XORIAN_USER@
 SupplementaryGroups=realtime dialout
 WorkingDirectory=@XORIAN_ROOT@
-Environment=HOME=/home/@XORIAN_USER@
-ExecStart=@XORIAN_ROOT@/.venv/bin/python -m xoriand --profile @XORIAN_PROFILE@ --lan-access-config /etc/xoriancnc/lan-access.toml
+Environment=HOME=/var/lib/xoriancnc
+ExecStart=@XORIAN_ROOT@/.venv/bin/python -m xoriand --profile @XORIAN_PROFILE@
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20
@@ -22,6 +22,15 @@ KillSignal=SIGTERM
 # once: the axes end without a ramp and the outputs keep their last state. The machine process
 # notices that the service is gone, stops, switches off and ends LinuxCNC (ADR-0023).
 KillMode=process
+# Der Dienst schreibt nur in seinen Datenordner (ADR-0028).
+# SAFETY: Never add NoNewPrivileges here, nor anything that brings it along, for example
+# PrivateDevices, ProtectKernelTunables, RestrictAddressFamilies or SystemCallFilter. The realtime
+# part of LinuxCNC is a setuid program. Without the rights of root it runs without realtime.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/xoriancnc
+UMask=0077
 LimitRTPRIO=99
 LimitMEMLOCK=infinity
 StandardOutput=journal

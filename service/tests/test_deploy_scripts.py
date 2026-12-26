@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -13,6 +15,7 @@ from typing import get_args
 
 import pytest
 
+from api.status_stream import LOCAL_URL
 from core.state_machine import Activity
 
 
@@ -78,6 +81,108 @@ def test_systemd_never_kills_the_realtime_part_with_the_service(repository_root:
     assert [line for line in unit if line.startswith("KillMode=")] == ["KillMode=process"]
 
 
+def _settings(repository_root: Path, unit: str) -> dict[str, list[str]]:
+    lines = (repository_root / "deploy/systemd" / unit).read_text("utf-8").splitlines()
+    settings: dict[str, list[str]] = {}
+    for line in lines:
+        name, separator, value = line.partition("=")
+        if separator and not line.startswith("#"):
+            settings.setdefault(name, []).append(value)
+    return settings
+
+
+def test_the_service_writes_only_into_its_own_folder(repository_root: Path) -> None:
+    """# SAFETY: Wer ihn übernimmt, ändert sonst das Programm, das root beim Update startet."""
+    unit = _settings(repository_root, "xoriand.service")
+
+    assert unit["ProtectSystem"] == ["strict"]
+    assert unit["ProtectHome"] == ["yes"]
+    assert unit["ReadWritePaths"] == ["/var/lib/xoriancnc"]
+    assert unit["Environment"] == ["HOME=/var/lib/xoriancnc"]
+    assert unit["UMask"] == ["0077"]
+
+
+def test_the_realtime_part_keeps_its_rights(repository_root: Path) -> None:
+    """# SAFETY: rtapi_app ist ein Setuid-Programm. Ohne Systemrechte liefe LinuxCNC ohne Echtzeit.
+
+    Laut systemd.exec(5) schaltet jede dieser Zeilen ``NoNewPrivileges`` mit ein.
+    """
+    unit = _settings(repository_root, "xoriand.service")
+    implied = {
+        *("NoNewPrivileges", "SystemCallFilter", "SystemCallArchitectures", "SystemCallLog"),
+        *("RestrictAddressFamilies", "RestrictNamespaces", "RestrictRealtime", "RestrictSUIDSGID"),
+        *("PrivateDevices", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs"),
+        *("ProtectClock", "ProtectHostname", "MemoryDenyWriteExecute", "LockPersonality"),
+        *("DynamicUser", "CapabilityBoundingSet", "PrivateUsers"),
+    }
+    assert not implied & set(unit)
+
+
+def test_the_kiosk_opens_the_page_with_the_key_and_nothing_else(repository_root: Path) -> None:
+    """Der Schlüssel steht so auf keiner Kommandozeile, und fremde Seiten öffnet Chromium nicht."""
+    unit = _settings(repository_root, "xorian-kiosk.service")
+    (page,) = [
+        value.partition("=")[2]
+        for value in unit["Environment"]
+        if value.startswith("XORIAN_START_PAGE=")
+    ]
+    home = _settings(repository_root, "xoriand.service")["Environment"][0].partition("=")[2]
+    assert Path(page) == Path(home) / ".xoriancnc" / "access" / "start.html"
+
+    rules = json.loads((repository_root / "deploy/chromium/xoriancnc.json").read_text("utf-8"))
+    assert rules["URLBlocklist"] == ["*"]
+    assert rules["URLAllowlist"] == [LOCAL_URL, f"file://{page}"]
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_the_kiosk_waits_for_its_start_page(
+    repository_root: Path, tmp_path: Path, exists: bool
+) -> None:
+    """Ohne sie zeigte Chromium eine Fehlerseite, von der es nicht mehr wegkommt."""
+    page, seen = tmp_path / "start.html", tmp_path / "arguments"
+    if exists:
+        page.write_text("", encoding="utf-8")
+    browser = tmp_path / "chromium"
+    browser.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {seen}\n', encoding="utf-8")
+    browser.chmod(0o755)
+    script = (repository_root / "deploy/kiosk-session.sh").read_text("utf-8")
+    quick = tmp_path / "kiosk-session.sh"
+    quick.write_text(script.replace("attempt < 100", "attempt < 3"), encoding="utf-8")
+    environment = os.environ | {"XORIAN_CHROMIUM": str(browser), "XORIAN_START_PAGE": str(page)}
+
+    result = subprocess.run(["bash", str(quick)], check=False, env=environment, capture_output=True)
+
+    assert (result.returncode == 0, seen.exists()) == (exists, exists)
+    if exists:
+        assert f"--app=file://{page}" in seen.read_text("utf-8").splitlines()
+
+
+def test_root_runs_nothing_that_came_from_others(repository_root: Path) -> None:
+    """# SAFETY: Gebaut wird unter einem Konto, das nichts besitzt, und das Ergebnis gehört root."""
+    build = (repository_root / "deploy/build.sh").read_text("utf-8")
+    for command in ("pip wheel", "npm --prefix"):
+        lines = [line for line in build.splitlines() if command in line]
+        assert lines and all(line.startswith("as_builder ") for line in lines), command
+    assert "--no-index" in build
+    for script in ("install.sh", "update.sh"):
+        text = (repository_root / "deploy" / script).read_text("utf-8")
+        assert "build.sh" in text
+        assert not [word for word in ("pip ", "npm ci", "npm run") if word in text]
+        assert 'chown -R "$service_user' not in text
+
+
+def test_the_release_for_the_network_needs_no_foreign_package(repository_root: Path) -> None:
+    """# SAFETY: Das Werkzeug läuft als root. Pakete aus dem Netz sollen dabei nichts ausführen."""
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "deploy/configure-lan-access.py", "--help"],
+        cwd=repository_root,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_install_dry_run_lists_prerequisites_and_actions(repository_root: Path) -> None:
     """Der Pflicht-Trockenlauf bleibt auch ohne LinuxCNC erfolgreich und schreibfrei."""
     result = subprocess.run(
@@ -125,5 +230,39 @@ def test_update_refuses_a_busy_machine_before_any_system_mutation(
     )
 
     assert result.returncode != 0
-    assert "Update verweigert" in result.stderr
-    assert activity in result.stderr
+    assert f"Die Maschine ist beschäftigt ({activity})" in result.stderr
+    assert result.stdout == ""
+
+
+def test_an_update_swaps_nothing_before_it_has_asked_again(repository_root: Path) -> None:
+    """# SAFETY: Das Bauen dauert Minuten. Bis dahin kann jemand wieder ein Programm starten.
+
+    Der laufende Service lieferte sonst die neue Oberfläche aus, die nicht zu ihm passt.
+    """
+    steps = _commands(repository_root, "update.sh")
+    order = ["require-rest.sh", "build.sh", "require-rest.sh", "build.sh --swap", "restart xoriand"]
+    assert [step for step in steps if step in order] == order
+
+
+def test_an_installation_over_a_running_machine_asks_first(repository_root: Path) -> None:
+    """# SAFETY: Auch install.sh startet den Service am Ende neu."""
+    steps = _commands(repository_root, "install.sh")
+    order = ["is-active xoriand", "require-rest.sh", "build.sh", "build.sh --swap"]
+    assert [step for step in steps if step in order] == order
+    assert steps.index("build.sh --swap") < steps.index("restart xoriand")
+
+
+def _commands(repository_root: Path, script: str) -> list[str]:
+    """Nenne die Schritte eines Skripts, die über die laufende Maschine entscheiden."""
+    known = {
+        r"require-rest\.sh": "require-rest.sh",
+        r"build\.sh\" --swap": "build.sh --swap",
+        r"build\.sh\"": "build.sh",
+        r"systemctl is-active .*xoriand": "is-active xoriand",
+        r"systemctl restart xoriand": "restart xoriand",
+    }
+    steps = []
+    for line in (repository_root / "deploy" / script).read_text("utf-8").splitlines():
+        if not line.lstrip().startswith("#"):
+            steps += [name for pattern, name in known.items() if re.search(pattern, line)][:1]
+    return steps
