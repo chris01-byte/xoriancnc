@@ -175,6 +175,8 @@ class MachineProfile:
     probe: ProbeProfile | None
     estop_feedback: InputSignal | None
     simulated_io: bool
+    obstacle: str | None = None
+    """Warum die Steuerung mit diesem Profil nicht startet. Dann stehen hier nur Platzhalter."""
 
     @property
     def connection_driver(self) -> str:
@@ -204,7 +206,8 @@ def load_profile(path: Path, schema_validator: ApiSchemaValidator | None = None)
         message = f"Profile {resolved_path} contains invalid TOML: {error}"
         raise ProfileValidationError(message) from error
 
-    if "custom_hal" in document:
+    # Leer stand der Abschnitt in der alten Vorlage. Dann fehlt nichts.
+    if document.pop("custom_hal", {}) not in ({}, {"lines": []}):
         # SAFETY: Its lines ran as commands, some of them with the rights of the system (B-37).
         # Leaving them out without a word would be dangerous, too.
         message = (

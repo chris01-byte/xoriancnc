@@ -31,7 +31,8 @@ XorianCNC nennt fast immer den Grund. Er steht an drei Stellen:
 | Werte sind blass | Sie sind älter als eine halbe Sekunde | Warten, meist ist es gleich vorbei |
 | **„Keine Verbindung zur Maschine“** | Seit zwei Sekunden kommt nichts Neues. Ein Programm kann weiterlaufen | Soll die Maschine stehen: Not-Aus. Sonst warten, die Seite versucht es von allein |
 | **„Stopp nicht zugestellt“**, **„Stopp nicht bestätigt“**, **„Stopp nicht ausgeführt“** | Der Stopp kam nicht an, oder niemand meldet, dass die Maschine steht | Not-Aus |
-| **„Kein Zugang“** | Diese Seite hat den Zugangsschlüssel nicht | Seite über die [richtige Adresse](#das-fenster-ist-zu) öffnen |
+| **„Kein Zugang“** | Diese Seite hat den Zugangsschlüssel nicht | Seite über die [richtige Adresse](#das-fenster-ist-zu) öffnen oder die Adresse in das Feld einfügen. Am Kiosk: Maschine sicher stillsetzen, Rechner neu starten |
+| „Das Maschinenprofil … gilt nicht“ | Das aktive Profil passt nicht zur neuen Fassung | Unter **„Konfiguration“** eine Kopie berichtigen und aktivieren |
 | Nicht lesbar: … | Einzelne Angaben fehlen, die übrigen stimmen | Der Grund steht im Protokoll. „Stopp“ und Ausschalten gehen trotzdem |
 | **„vielleicht T…“** | Nach einem abgebrochenen Wechsel ist unklar, was steckt | Nachsehen und [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt) |
 | Eine Taste ist grau | Es geht gerade nicht | Das Zustandsfeld sagt, was vorher nötig ist |
@@ -65,6 +66,7 @@ Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Die häuf
 | Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es dort beenden. XorianCNC tut das absichtlich nicht selbst |
 | „… hat sich beim Start beendet" | Meist ein Fehler im Profil oder in eigenen HAL-Zeilen. Datei und Zeile stehen in der Ausgabe |
 | „Die Freigabekette …" | Eigene HAL-Zeilen verändern die Schutzschaltung. Zeilen prüfen |
+| „Die Profilmetadaten sind nicht lesbar." (nur im Journal, die Seite öffnet sich nicht) | Datei `.profiles.json` im Ordner `profiles` der Daten umbenennen. Der Service beginnt dann mit dem Profil vom allerersten Start. Das richtige unter **„Konfiguration“** wieder aktivieren |
 
 Danach **„Steuerung neu starten“**.
 

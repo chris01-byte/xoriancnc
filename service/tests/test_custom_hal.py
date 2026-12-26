@@ -64,6 +64,34 @@ def test_an_unreadable_file_stops_the_start(tmp_path: Path) -> None:
         read_custom_hal(tmp_path / "custom.hal", owner=os.getuid())
 
 
+@pytest.mark.parametrize("leads_somewhere", [True, False])
+def test_a_link_in_its_place_stops_the_start(file: Path, leads_somewhere: bool) -> None:
+    """# SAFETY: Führte er ins Leere, fehlten die Zeilen sonst ohne ein Wort. Und wer den Ordner
+    des Ziels ändern darf, legt dort eine andere Datei hin."""
+    link = file.parent / "link.hal"
+    link.symlink_to(file if leads_somewhere else file.parent / "missing.hal")
+
+    with pytest.raises(SimulatorRuntimeError, match="ist nur ein Verweis"):
+        read_custom_hal(link, owner=os.getuid())
+
+
+def test_only_a_line_break_ends_a_line(file: Path) -> None:
+    """LinuxCNC trennt auch nur dort. Der Rest eines Kommentars darf kein Befehl werden."""
+    file.write_text("# erst\u2028net a b\x0bnet c d\x85net e f\r\nnet g h\n", encoding="utf-8")
+    lines = read_custom_hal(file, owner=os.getuid())
+    assert lines == ("# erst\u2028net a b\x0bnet c d\x85net e f", "net g h")
+
+    file.write_text("", encoding="utf-8")
+    assert read_custom_hal(file, owner=os.getuid()) == ()
+
+
+def test_a_file_that_is_no_text_is_named(file: Path) -> None:
+    file.write_bytes("# Bremse öffnen".encode("latin-1"))
+
+    with pytest.raises(SimulatorRuntimeError, match=r"custom\.hal lässt sich nicht lesen"):
+        read_custom_hal(file, owner=os.getuid())
+
+
 def test_only_a_machine_with_a_card_gets_the_own_lines(
     repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

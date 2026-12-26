@@ -171,13 +171,16 @@ class ProfileStore:
         return self._root
 
     def initialize(self, initial_profile_path: Path) -> str:
-        """Registriere genau einmal das beim Dienststart übergebene aktive Profil."""
+        """Registriere genau einmal das beim Dienststart übergebene aktive Profil.
+
+        Ein ungültiges wird nicht registriert. Danach startete der Service sonst mit keinem mehr.
+        """
+        active = self.remembered_name()
+        if active is not None:
+            return active
         source = initial_profile_path.expanduser().resolve()
         name = _profile_name_from_path(source)
-        state = self._read_state()
-        active = state["active"]
-        if isinstance(active, str) and self._path_for(active).is_file():
-            return active
+        load_profile(source)
         try:
             text = source.read_text(encoding="utf-8")
         except OSError as error:
@@ -186,7 +189,7 @@ class ProfileStore:
                 reason="internal_error",
             ) from error
         self._write_text(name, text)
-        drafts = set(state["drafts"])
+        drafts = set(self._read_state()["drafts"])
         drafts.discard(name)
         self._write_state(active=name, drafts=drafts)
         return name
@@ -252,6 +255,11 @@ class ProfileStore:
         drafts.discard(name)
         self._write_state(active=name, drafts=drafts)
         return self.descriptor(name)
+
+    def remembered_name(self) -> str | None:
+        """Nenne das aktive Profil, ohne eines ``None``."""
+        active = self._read_state()["active"]
+        return active if isinstance(active, str) and self._path_for(active).is_file() else None
 
     def active_name(self) -> str:
         """Gib den dauerhaft registrierten aktiven Profilnamen zurück."""

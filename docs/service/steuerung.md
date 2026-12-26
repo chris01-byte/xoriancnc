@@ -225,8 +225,8 @@ gelten. Meist stimmen Registeradresse, Datentyp, Skalierung oder Bytefolge im Pr
 ## Protokoll
 
 Der Service zeichnet Kommandos mit Absender, Ergebnis und Dauer auf, dazu
-Zustandswechsel, Meldungen, Störungen und jede Anmeldung aus dem Netz, auch die
-gescheiterten:
+Zustandswechsel, Meldungen, Störungen und Anmeldungen. Gescheiterte Anmeldungen
+nennt er höchstens alle zehn Sekunden, sonst füllte jemand, der rät, das ganze Protokoll:
 
 - in der Oberfläche unter „Diagnose", auch zum Speichern,
 - als Datei je Monat unter `~/.xoriancnc/log/`, eine JSON-Zeile je Eintrag. Beim

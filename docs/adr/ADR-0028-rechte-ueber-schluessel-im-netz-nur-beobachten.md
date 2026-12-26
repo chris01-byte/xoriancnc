@@ -39,11 +39,16 @@ leitet es mit dem Schlüssel hinter dem `#` zur Oberfläche weiter. So steht er 
 und in keiner Anfrage. Die Oberfläche nimmt ihn sofort aus der Adresse und merkt ihn sich für diesen
 Tab.
 
+SAFETY: Den Schlüssel, der zuletzt galt, gibt sie erst auf, wenn der Service ihn ablehnt. Im Versuch
+ersetzte ihn ein alter Link im selben Tab, und nach der nächsten Unterbrechung fehlte „Stopp". Sperrt
+der Browser seinen Speicher oder ist er voll, merkt sie ihn sich bis zum Neuladen.
+
 Er gilt, bis der Rechner neu startet, nicht nur bis zum nächsten Start des Service.
 
 SAFETY: Nach einem Absturz des Service meldet sich der Bildschirm so in einer Viertelsekunde von
 selbst wieder an. Mit einem Schlüssel je Start stünde der Bediener ohne „Stopp" da, bis jemand den
-Kiosk neu öffnet.
+Kiosk neu öffnet. Aus demselben Grund hält eine volle Platte den Service nicht auf: Lässt sich kein
+neuer Schlüssel ablegen, gilt der alte weiter.
 
 Wer den Service im Terminal startet, bekommt dort die Adresse mit Schlüssel. Ins Systemjournal
 schreibt er sie nicht. `python -m xoriand --show-link` zeigt sie noch einmal.
@@ -68,8 +73,10 @@ Oberfläche darf nur eigene Skripte laden (`Content-Security-Policy`).
   Freigabedatei. Der Service verschlüsselt selbst, ein Proxy davor ist nicht vorgesehen.
 - **Kennwort statt PIN**, mindestens acht Zeichen. Gespeichert ist nur ein scrypt-Hash.
 - **Sperre:** Nach fünf falschen Kennwörtern insgesamt nimmt das Netz 60 s lang keine Anmeldung an,
-  nach jedem weiteren doppelt so lang, höchstens einen Tag. Ein richtiges setzt die Zählung zurück.
-  Den Bildschirm der Maschine betrifft das nie. Wer weiter rät, füllt auch das Protokoll nicht: Es
+    nach jedem weiteren doppelt so lang, höchstens einen Tag. Ein richtiges setzt die Zählung zurück.
+  Dasselbe falsche zählt nur einmal, sonst sperrten nach einem neuen Kennwort ein paar offene Tablets
+  mit dem alten das Netz für alle. Nach der Sperre meldet sich ein Gerät, das ein Kennwort hat, von
+  selbst wieder an. Den Bildschirm der Maschine betrifft das nie. Wer weiter rät, füllt auch das Protokoll nicht: Es
   nennt die Sperre und höchstens alle zehn Sekunden einen Versuch.
 - **Nur, was Beobachten braucht:** Status, Meldungen, das geladene Programm und seine Vorschau.
   Programmliste, andere Programme, Profile und Protokoll bleiben am Rechner.
@@ -77,7 +84,11 @@ Oberfläche darf nur eigene Skripte laden (`Content-Security-Policy`).
   Verschlüsselung.
 
 SAFETY: Eine Freigabe, die sich nicht öffnen lässt, hält die Maschine nicht auf. Der Zugang am
-Rechner läuft weiter, und die Diagnose nennt den Grund.
+Rechner läuft weiter, und die Diagnose nennt den Grund. Alle 30 s versucht der Service es noch
+einmal, denn beim Hochfahren fehlt dem Rechner oft noch seine Adresse.
+
+SAFETY: Eine Seite aus dem Netz zeigt keine Taste der Maschine, auch nicht, bevor jemand angemeldet
+ist. Im Versuch war auf einem Tablet so lange ein „Stopp" zu sehen, das nichts bewirkte.
 
 Die Freigabe steht nicht mehr im Profil: Sie gehört zum Rechner. Ein Profil, das jemand weitergibt,
 soll keine Maschine ins Netz stellen. `[network]` in älteren Profilen hat keine Wirkung mehr und
@@ -87,8 +98,13 @@ entfällt mit Profil 2 (LP-9).
 
 - `custom_hal` gibt es im Profil nicht mehr. Eigene HAL-Zeilen kommen aus
   `/etc/xoriancnc/custom.hal` und gelten für Profile mit einer Karte. Datei und Ordner müssen root
-  gehören, und niemand sonst darf darin schreiben. Sonst startet die Steuerung nicht: Zeilen
-  stillschweigend wegzulassen wäre gefährlich, weil sie etwa eine Bremse schalten können.
+    gehören, und niemand sonst darf darin schreiben. Ein Verweis auf eine andere Datei gilt nicht.
+  Sonst startet die Steuerung nicht: Zeilen stillschweigend wegzulassen wäre gefährlich, weil sie
+  etwa eine Bremse schalten können. Ein leerer Abschnitt `[custom_hal]`, wie ihn die alte Vorlage
+  hatte, stört nicht.
+- Gilt das aktive Profil nach einem Update nicht mehr, startet nur die Steuerung nicht. Der Bildschirm
+  bleibt an und nennt den Grund. `update.sh` probiert das vorher aus und lässt dann die alte Fassung
+  laufen.
 - G-Code, der Dateien schreibt oder Befehle ausführt, wird schon beim Speichern abgelehnt, mit Zeile
   und Grund. Die Sperren bei Vorschau, Start und MDI (B-73) bleiben: Eine Datei kann auch anders in
   den Ordner gelangen.
@@ -103,7 +119,8 @@ nächste Update verändern. Gebaut wird unter einem eigenen Benutzerkonto, nicht
 
 Ein eigener Auftrag der CI sucht jeden Monat und bei jeder geänderten Abhängigkeit nach bekannten
 Schwachstellen. `npm audit` schlägt ab der Stufe „hoch" fehl, `pip-audit` bei jeder. Es gibt nur noch
-ein Lockfile je Paket, das von npm.
+ein Lockfile je Paket, das von npm. Für Python nennt `service/constraints.txt` genaue Versionen, und
+Installation, Update und CI benutzen dieselben.
 
 ## Verworfen
 

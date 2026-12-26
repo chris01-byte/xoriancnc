@@ -80,8 +80,9 @@ eine Hand an den Not-Aus. Der Regler für den Vorschub allein bremst `G0` nicht.
 - **Eine Webseite im selben Browser** kann die Maschine nicht bewegen. Der Service nimmt nur Anfragen seiner
   eigenen Seite an.
 - **Profile und Programme** können auf dem Rechner nichts ausführen und keine Dateien schreiben.
-- **Fünf falsche Kennwörter** sperren den Zugang im Netz für eine Minute, danach jedes Mal doppelt so lang.
-  Den Bildschirm der Maschine betrifft das nie.
+- **Fünf verschiedene falsche Kennwörter** sperren den Zugang im Netz für eine Minute, danach jedes Mal doppelt
+  so lang. Ein Gerät, das schon angemeldet war, kommt danach von selbst wieder hinein. Den Bildschirm der
+  Maschine betrifft das nie.
 
 Warum es so gebaut ist, steht in
 [ADR-0028](../adr/ADR-0028-rechte-ueber-schluessel-im-netz-nur-beobachten.md).

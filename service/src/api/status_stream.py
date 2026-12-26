@@ -12,9 +12,11 @@ Es gibt zwei Zugänge mit denselben Wegen: am Rechner und, wenn er freigegeben i
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import math
+import socket
 import time
 import uuid
 from collections.abc import Callable, Coroutine, Mapping
@@ -65,6 +67,7 @@ _HEALTH_LINK_VALUES = {
     "modbus": {"sim", "connected", "disconnected", "error", "not_configured"},
 }
 _NEVER_CACHED = {"Cache-Control": "no-store"}
+_NETWORK_RETRY_SECONDS = 30.0
 _NETWORK_CLOSED: Mapping[str, str | None] = {"state": "closed", "address": None, "cause": None}
 # Ein Client mit verstopfter Leitung nimmt nichts mehr an, auch keinen Abschied.
 _FAREWELL_SECONDS = 1.0
@@ -370,6 +373,7 @@ class StatusWebSocketServer:
                 (self._interval_seconds, self._publish_status),
                 (self._event_poll_interval_seconds, self._publish_events),
                 (self._interval_seconds, self._limit_connections),
+                (_NETWORK_RETRY_SECONDS, self._retry_network),
             )
         )
 
@@ -383,15 +387,36 @@ class StatusWebSocketServer:
 
         SAFETY: Whatever is wrong with it, the machine's own screen is served without it.
         """
-        self._network_state = _NETWORK_CLOSED
+        if self._network is not None:
+            return
+        state, address = _NETWORK_CLOSED, None
+        # SAFETY: Nothing that is wrong with the release may reach the caller, whatever it is.
         try:
             access = await asyncio.to_thread(self._open_network)
-            if access is None:
-                return
-            entrance = Entrance(PasswordGate(access.password_hash), "https", access.names)
-            listener = LimitedListener(access.address, self._network_port)
-            entrance.listen_on(int(listener.getsockname()[1]))
-            runner = self._runner_for(entrance)
+            if access is not None:
+                address = access.address
+                self._network, entrance = await self._listen_in_network(access)
+                state = {"state": "open", "address": entrance.address, "cause": None}
+        except Exception as error:
+            cause = _network_problem(error, address, self._network_port)
+            state = {"state": "failed", "address": None, "cause": cause}
+        if state == self._network_state:
+            return
+        self._network_state = state
+        if state["state"] == "failed":
+            record("access", "error", f"Der Zugang im Netz ist zu: {state['cause']}")
+        elif state["state"] == "open":
+            record("access", "info", f"Andere Geräte können unter {state['address']} zusehen.")
+        for session in self._sessions:
+            if session.role is not None:
+                session.outbox.grant({"role": session.role, "network": state})
+
+    async def _listen_in_network(self, access: NetworkAccess) -> tuple[_NetworkServer, Entrance]:
+        entrance = Entrance(PasswordGate(access.password_hash), "https", access.names)
+        listener = LimitedListener(access.address, self._network_port)
+        entrance.listen_on(int(listener.getsockname()[1]))
+        runner = self._runner_for(entrance)
+        try:
             await runner.setup()
             assert runner.server is not None
             server = await asyncio.get_running_loop().create_server(
@@ -400,14 +425,16 @@ class StatusWebSocketServer:
                 ssl=access.encryption,
                 ssl_handshake_timeout=_HANDSHAKE_SECONDS,
             )
-        except (OSError, OverflowError, NetworkAccessError) as error:
-            cause = str(error)
-            record("access", "error", f"Der Zugang im Netz ist zu: {cause}")
-            self._network_state = {"state": "failed", "address": None, "cause": cause}
-            return
-        self._network = _NetworkServer(runner, server)
-        self._network_state = {"state": "open", "address": entrance.address, "cause": None}
-        record("access", "info", f"Andere Geräte können unter {entrance.address} zusehen.")
+        except Exception:
+            listener.close()
+            await runner.cleanup()
+            raise
+        return _NetworkServer(runner, server), entrance
+
+    async def _retry_network(self) -> None:
+        """Versuche es noch einmal. Beim Hochfahren fehlt dem Rechner oft noch seine Adresse."""
+        if self._network_state["state"] == "failed":
+            await self._start_network()
 
     async def close(self) -> None:
         """Halte die Maschine an, verabschiede die Clients und beende den Server sauber."""
@@ -1508,6 +1535,18 @@ def _failed_response(command_id: str) -> dict[str, object]:
     return _rejected_response(
         command_id, "internal_error", "Das Kommando konnte nicht ausgeführt werden."
     )
+
+
+def _network_problem(error: Exception, address: str | None, port: int) -> str:
+    """Sage auf Deutsch, warum der Zugang im Netz zu ist."""
+    if isinstance(error, NetworkAccessError):
+        return str(error)
+    if isinstance(error, socket.gaierror) or getattr(error, "errno", None) == errno.EADDRNOTAVAIL:
+        return f"Die Adresse {address} gibt es an diesem Rechner nicht."
+    if getattr(error, "errno", None) == errno.EADDRINUSE:
+        return f"Port {port} ist belegt, vielleicht von einem anderen Programm."
+    _LOGGER.error("Der Zugang im Netz ließ sich nicht öffnen.", exc_info=error)
+    return "Unerwarteter Fehler, siehe Protokoll."
 
 
 def _access_response(message_id: str, admission: Admission, token: str | None) -> dict[str, object]:

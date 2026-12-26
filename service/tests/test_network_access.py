@@ -3,25 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import grp
-import importlib.util
 import json
 import logging
 import os
+import pty
 import re
 import socket
 import ssl
 import subprocess
+import sys
+import threading
 import time
+import unicodedata
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 from aiohttp import ClientConnectorCertificateError, ClientSession, TCPConnector, WSMsgType
+from multidict import CIMultiDict, CIMultiDictProxy
 
 from api import network_access
+from api.access import Entrance, KeyGate
 from api.network_access import (
     LimitedListener,
     NetworkAccess,
@@ -34,7 +39,7 @@ from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.program_store import ProgramStore
 from tests.fakes import FakeService
-from tests.visitors import ACCESS_KEY, login, operator, websocket_url
+from tests.visitors import ACCESS_KEY, load_setup, login, operator, websocket_url
 
 _PASSWORD = "Kühler Stahl 42"
 _NAME = "fraese.local"
@@ -44,19 +49,10 @@ _NAME = "fraese.local"
 def release(repository_root: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Eine Freigabe, wie sie das Werkzeug der Installation schreibt."""
     file = tmp_path_factory.mktemp("etc") / "lan-access.toml"
-    _setup(repository_root).write_release(
+    load_setup(repository_root).write_release(
         file, "127.0.0.1", [_NAME, "127.0.0.1"], _PASSWORD, group=None
     )
     return file
-
-
-def _setup(repository_root: Path) -> ModuleType:
-    path = repository_root / "deploy" / "configure-lan-access.py"
-    specification = importlib.util.spec_from_file_location("configure_lan_access", path)
-    assert specification is not None and specification.loader is not None
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
-    return module
 
 
 class Visitor:
@@ -291,26 +287,64 @@ def test_five_mistakes_lock_the_network_for_everybody(monkeypatch: pytest.Monkey
 
     async def scenario() -> None:
         wrong = [await attempt(f"falsch {number}") for number in range(5)]
-        assert wrong == [("invalid_secret", None)] * 4 + [("locked", 60)]
+        # Auch das fünfte ist geprüft. Wer es gespeichert hat, soll es vergessen.
+        assert wrong == [("invalid_secret", None)] * 4 + [("invalid_secret", 60)]
         # Auch das richtige hilft jetzt nicht, und Raten verlängert die Sperre nicht.
         clock.now += 59.5
         assert await attempt(_PASSWORD) == ("locked", 1)
+        assert await attempt("noch nie versucht") == ("locked", 1)
         # Danach hat man wieder einen Versuch. Jeder falsche verdoppelt die Sperre.
         clock.now += 0.5
         for expected in (120, 240, 480):
-            assert await attempt("falsch") == ("locked", expected)
+            assert await attempt(f"falsch nach {expected}") == ("invalid_secret", expected)
             clock.now += expected
-        for _ in range(40):
-            role, seconds = await attempt("falsch")
-            assert role == "locked" and seconds is not None and 480 < seconds <= 86_400
+        for number in range(40):
+            reason, seconds = await attempt(f"noch ein falsches {number}")
+            assert reason == "invalid_secret"
+            assert seconds is not None and 480 < seconds <= 86_400
             clock.now += seconds
         assert seconds == 86_400
         # Ein richtiges setzt die Zählung zurück.
         assert await attempt(_PASSWORD) == ("observer", None)
-        assert [await attempt("falsch") for _ in range(4)] == [("invalid_secret", None)] * 4
+        assert [await attempt(f"wieder {number}") for number in range(4)] == wrong[:4]
         assert await attempt(_PASSWORD) == ("observer", None)
 
     asyncio.run(scenario())
+
+
+def test_devices_with_the_old_password_lock_out_nobody(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nach einem neuen Kennwort versucht es jedes offene Tablet noch einmal mit dem alten."""
+    _quick(monkeypatch)
+    clock = Clock()
+    gate = PasswordGate(make_password_hash(_PASSWORD), monotonic=clock)
+
+    async def attempt(secret: str) -> tuple[str | None, int | None]:
+        admission = await gate.admit(secret)
+        return admission.role or admission.reason, admission.locked_seconds
+
+    async def scenario() -> None:
+        assert {await attempt("das alte Kennwort") for _ in range(50)} == {("invalid_secret", None)}
+        assert await attempt(_PASSWORD) == ("observer", None)
+        # Es bleibt falsch, auch in einer Sperre. So vergisst es das Gerät.
+        for number in range(5):
+            await attempt(f"falsch {number}")
+        assert await attempt("das alte Kennwort") == ("invalid_secret", 60)
+        # Gemerkt wird nur eine begrenzte Zahl.
+        for number in range(1100):
+            clock.now += 100_000
+            await attempt(f"geraten {number}")
+        assert len(gate._wrong) <= 1000
+
+    asyncio.run(scenario())
+
+
+def test_umlauts_count_however_a_device_writes_them() -> None:
+    """Manches Gerät schickt „ü“ als u und zwei Punkte."""
+    gate = PasswordGate(make_password_hash(_PASSWORD))
+    apart = unicodedata.normalize("NFD", _PASSWORD)
+
+    assert apart != _PASSWORD
+    assert asyncio.run(gate.admit(apart)).role == "observer"
 
 
 def test_many_attempts_at_once_do_not_overtake_the_count(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -333,7 +367,7 @@ def test_many_attempts_at_once_do_not_overtake_the_count(monkeypatch: pytest.Mon
 
     reasons = asyncio.run(scenario())
     assert len(checked) == 5
-    assert reasons.count("locked") == 97
+    assert (reasons.count("invalid_secret"), reasons.count("locked")) == (5, 96)
 
 
 def test_checking_a_password_holds_up_nobody() -> None:
@@ -354,6 +388,9 @@ def test_checking_a_password_holds_up_nobody() -> None:
 def test_a_short_password_cannot_be_chosen() -> None:
     for password in ("", "7319", "sieben7", "x" * 129):
         with pytest.raises(NetworkAccessError, match="8 bis 128"):
+            make_password_hash(password)
+    for password in (" acht--8!", "acht--8! "):  # Die Oberfläche schneidet den Rand ab.
+        with pytest.raises(NetworkAccessError, match="Leerzeichen"):
             make_password_hash(password)
     assert "acht--8!" not in make_password_hash("acht--8!")
 
@@ -423,10 +460,10 @@ def test_nobody_fills_the_log_with_wrong_passwords(
 
     async def scenario() -> None:
         async with _machine(release) as (visitor, _, _):
-            for _ in range(30):
+            for number in range(30):
                 async with visitor.socket() as ask:
                     await ask()
-                    await ask(login("falsches Kennwort"), "access.response")
+                    await ask(login(f"falsches Kennwort {number}"), "access.response")
 
     asyncio.run(scenario())
     texts = [record.getMessage() for record in caplog.records]
@@ -471,13 +508,26 @@ def _lock_the_key(certificate: Path) -> None:
         ),
         (
             lambda file: _spoil(file, file.read_text("utf-8").replace('"127.0.0.1"\n', '"x"\n')),
-            "Name or service|not known|resolution|gaierror|address",
+            "Die Adresse x gibt es an diesem Rechner nicht",
+        ),
+        # Ein unsichtbares Zeichen in der Datei hielt den ganzen Service auf.
+        (
+            lambda file: _spoil(
+                file, file.read_text("utf-8").replace('"127.0.0.1"\n', '"127.0.0.1\\u0000"\n')
+            ),
+            "gibt es an diesem Rechner nicht|Unerwarteter Fehler",
+        ),
+        (
+            lambda file: _spoil(
+                file, file.read_text("utf-8").replace('"127.0.0.1"\n', '"203.0.113.7"\n')
+            ),
+            r"Die Adresse 203\.0\.113\.7 gibt es an diesem Rechner nicht",
         ),
     ],
     ids=[
         *("others read it", "group writes it", "others read the certificate", "no certificate"),
         *("broken certificate", "locked key", "no TOML", "from before", "wrong type"),
-        *("expensive hash", "no names", "no such address"),
+        *("expensive hash", "no names", "no such name", "invisible sign", "no such address"),
     ],
 )
 def test_a_faulty_release_never_stops_the_machine(
@@ -522,24 +572,178 @@ def test_a_faulty_release_never_stops_the_machine(
     assert any("Der Zugang im Netz ist zu" in record.getMessage() for record in caplog.records)
 
 
-def test_a_busy_port_in_the_network_does_not_stop_the_machine_either(release: Path) -> None:
-    async def scenario() -> object:
-        with socket.create_server(("127.0.0.1", 0)) as occupied:
-            server = StatusWebSocketServer(
-                FakeService(),
-                ApiSchemaValidator(),
-                access_key=ACCESS_KEY,
-                open_network=lambda: load_network_access(release),
-                port=0,
-                network_port=occupied.getsockname()[1],
-            )
-            await server.start()
-            try:
-                return server._network_state["state"]
-            finally:
-                await server.close()
+def test_a_failed_attempt_does_not_occupy_the_port_itself(
+    release: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sonst scheiterte jeder weitere Versuch an dem Port, den der erste noch hält."""
+    listeners: list[LimitedListener] = []
 
-    assert asyncio.run(scenario()) == "failed"
+    class Unwilling(LimitedListener):
+        def listen(self, *_arguments: int) -> None:
+            listeners.append(self)
+            raise OSError(errno.EADDRINUSE, "Address already in use")
+
+    monkeypatch.setattr("api.status_stream.LimitedListener", Unwilling)
+
+    async def scenario() -> None:
+        server = StatusWebSocketServer(
+            FakeService(),
+            ApiSchemaValidator(),
+            access_key=ACCESS_KEY,
+            open_network=lambda: load_network_access(release),
+            port=0,
+            network_port=0,
+        )
+        await server.start()
+        try:
+            assert [listener.fileno() for listener in listeners] == [-1]
+        finally:
+            await server.close()
+
+    asyncio.run(scenario())
+
+
+def test_a_busy_port_in_the_network_does_not_stop_the_machine_either(
+    release: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Sobald er frei ist, geht der Zugang von selbst auf, und der Bildschirm zeigt es."""
+    monkeypatch.setattr("api.status_stream._NETWORK_RETRY_SECONDS", 0.05)
+    service = FakeService()
+
+    async def scenario() -> list[dict[str, object]]:
+        occupied = socket.create_server(("127.0.0.1", 0))
+        port = occupied.getsockname()[1]
+        server = StatusWebSocketServer(
+            service,
+            ApiSchemaValidator(),
+            command_handler=service,
+            access_key=ACCESS_KEY,
+            open_network=lambda: load_network_access(release),
+            port=0,
+            network_port=port,
+        )
+        await server.start()
+        try:
+            async with operator(websocket_url(server)) as websocket, asyncio.timeout(5.0):
+                seen = [json.loads(await websocket.recv())["data"]["access"]["network"]]
+                assert seen[0]["cause"] == (
+                    f"Port {port} ist belegt, vielleicht von einem anderen Programm."
+                )
+                await asyncio.sleep(0.3)
+                occupied.close()
+                while len(seen) == 1:
+                    message = json.loads(await websocket.recv())
+                    if message["type"] == "status" and "access" in message["data"]:
+                        seen.append(message["data"]["access"]["network"])
+                return seen
+        finally:
+            occupied.close()
+            await server.close()
+
+    assert [network["state"] for network in asyncio.run(scenario())] == ["failed", "open"]
+    # Jeder Versuch scheitert gleich. Einmal genügt im Protokoll.
+    assert len([r for r in caplog.records if "ist belegt" in r.getMessage()]) == 1
+
+
+def test_the_screen_of_the_machine_does_not_wait_for_the_network(release: Path) -> None:
+    """# SAFETY: Eine langsame Platte hielte sonst auch „Stopp" auf."""
+    read = threading.Event()
+
+    def slowly() -> NetworkAccess | None:
+        read.wait(5.0)
+        return load_network_access(release)
+
+    async def scenario() -> None:
+        service = FakeService()
+        server = StatusWebSocketServer(
+            service,
+            ApiSchemaValidator(),
+            command_handler=service,
+            access_key=ACCESS_KEY,
+            open_network=slowly,
+            port=0,
+            network_port=0,
+        )
+        starting = asyncio.create_task(server.start())
+        try:
+            async with asyncio.timeout(3.0):
+                while server._site is None:
+                    await asyncio.sleep(0.01)
+                async with operator(websocket_url(server)):
+                    assert not starting.done()
+        finally:
+            read.set()
+            await starting
+            await server.close()
+
+    asyncio.run(scenario())
+
+
+def test_after_the_end_nobody_reaches_the_network_port(release: Path) -> None:
+    async def scenario() -> None:
+        async with _machine(release) as (visitor, server, _):
+            socket.create_connection(("127.0.0.1", visitor.port), 1.0).close()
+            await server.close()
+            with pytest.raises(ConnectionRefusedError):
+                socket.create_connection(("127.0.0.1", visitor.port), 1.0)
+
+    asyncio.run(scenario())
+
+
+def test_after_a_crash_the_network_opens_again_at_once() -> None:
+    """Verbindungen, die der Service zuerst geschlossen hat, belegen den Port noch eine Minute."""
+    with LimitedListener("127.0.0.1", 0) as listener:
+        listener.listen()
+        port = listener.getsockname()[1]
+        visitor = socket.create_connection(("127.0.0.1", port))
+        accepted, _ = listener.accept()
+        accepted.close()
+        assert visitor.recv(1) == b""
+        visitor.close()
+
+    with LimitedListener("127.0.0.1", port) as again:
+        assert again.getsockname()[1] == port
+
+
+def test_nobody_asks_for_a_password_in_the_terminal(release: Path, tmp_path: Path) -> None:
+    """Wer den Service von Hand startet, sähe sonst eine Frage von OpenSSL, und er käme nie hoch."""
+    file = tmp_path / release.name
+    for suffix in (".toml", ".pem"):
+        copy = file.with_suffix(suffix)
+        copy.write_bytes(release.with_suffix(suffix).read_bytes())
+        copy.chmod(0o600)
+    _lock_the_key(file.with_suffix(".pem"))
+    program = (
+        "import os, sys; from pathlib import Path; os.open(os.ttyname(0), os.O_RDWR)\n"
+        "from api.network_access import NetworkAccessError, load_network_access\n"
+        "try: load_network_access(Path(sys.argv[1]))\n"
+        "except NetworkAccessError: print('gescheitert')\n"
+    )
+    ours, theirs = pty.openpty()
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", program, str(file)],
+            stdin=theirs,
+            stdout=subprocess.PIPE,
+            start_new_session=True,
+            timeout=20,
+            check=True,
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        )
+    finally:
+        os.close(ours)
+        os.close(theirs)
+    assert result.stdout == b"gescheitert\n"
+
+
+def test_capital_letters_in_a_name_make_no_difference() -> None:
+    """Browser schreiben Namen klein, wer sie einträgt, vielleicht nicht."""
+    entrance = Entrance(KeyGate(ACCESS_KEY), "https", ["Fraese.LOCAL"])
+    entrance.listen_on(8443)
+
+    for host in ("fraese.local:8443", "FRAESE.local:8443"):
+        headers = CIMultiDict({"Host": host, "Origin": "https://fraese.local:8443"})
+        assert entrance.objection(CIMultiDictProxy(headers)) is None
 
 
 # ---- Grenze der Verbindungen ---------------------------------------------------------------------
@@ -631,7 +835,7 @@ def test_the_setup_asks_for_everything_and_shows_the_fingerprint(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    setup = _setup(repository_root)
+    setup = load_setup(repository_root)
     file = tmp_path / "etc" / "lan-access.toml"
     monkeypatch.setattr("builtins.input", lambda _question: "Fraese.local 192.168.1.20")
     monkeypatch.setattr("getpass.getpass", lambda _question: _PASSWORD)
@@ -652,26 +856,36 @@ def test_the_setup_asks_for_everything_and_shows_the_fingerprint(
 
 
 @pytest.mark.parametrize(
-    ("names", "passwords"),
+    ("names", "passwords", "address", "said"),
     [
-        ("fraese.local", ("Kühler Stahl 42", "Kühler Stahl 43")),
-        ("fraese.local", ("7319", "7319")),
-        ("fraese.local,IP:1.2.3.4", (_PASSWORD, _PASSWORD)),
-        ("https://fraese", (_PASSWORD, _PASSWORD)),
+        ("fraese.local", ("Kühler Stahl 42", "Kühler Stahl 43"), "0.0.0.0", "stimmen nicht"),
+        ("fraese.local", ("7319", "7319"), "0.0.0.0", "8 bis 128"),
+        ("fraese.local", ("Stahl 2026 ",) * 2, "0.0.0.0", "Leerzeichen"),
+        ("fraese.local,IP:1.2.3.4", (_PASSWORD, _PASSWORD), "0.0.0.0", "kein Name"),
+        ("https://fraese", (_PASSWORD, _PASSWORD), "0.0.0.0", "kein Name"),
+        ("192.168.1.300", (_PASSWORD, _PASSWORD), "0.0.0.0", "„192.168.1.300“ ist keine"),
+        ("fraese.local", (_PASSWORD, _PASSWORD), "eth0", "„eth0“ ist keine IPv4-Adresse"),
     ],
-    ids=["different", "too short", "two in one", "an address of a page"],
+    ids=[
+        *("different", "too short", "space at the end", "two in one", "an address of a page"),
+        *("no such address", "the name of a network card"),
+    ],
 )
 def test_the_setup_changes_nothing_on_a_mistake(
     repository_root: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     names: str,
     passwords: tuple[str, str],
+    address: str,
+    said: str,
 ) -> None:
-    setup = _setup(repository_root)
+    setup = load_setup(repository_root)
     answers = iter(passwords)
     monkeypatch.setattr("builtins.input", lambda _question: names)
     monkeypatch.setattr("getpass.getpass", lambda _question: next(answers))
 
-    assert setup.main(["--file", str(tmp_path / "lan-access.toml")]) == 2
+    assert setup.main(["--file", str(tmp_path / "lan-access.toml"), "--address", address]) == 2
+    assert said in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []

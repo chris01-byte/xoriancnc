@@ -93,7 +93,8 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 
 - **Eigene HAL-Zeilen,** etwa für eine Bremse. Sie stehen in `/etc/xoriancnc/custom.hal` und gehören root,
   siehe [Kiosk-Betrieb](../service/kiosk-betrieb.md#eigene-hal-zeilen). LinuxCNC führt sie mit Systemrechten
-  aus, und ein Profil, das jemand weitergibt, soll das nicht können. Ein altes Profil mit dem Abschnitt
-  `[custom_hal]` lehnt der Service ab und nennt diesen Grund.
+  aus, und ein Profil, das jemand weitergibt, soll das nicht können. Stehen in einem alten Profil noch Zeilen
+  unter `[custom_hal]`, startet die Steuerung nicht. Die Oberfläche nennt den Grund. Dann unter
+  **„Konfiguration“** eine Kopie ohne diese Zeilen anlegen und aktivieren.
 - **Zugang aus dem Netz.** Er gehört zum Rechner, nicht zur Maschine.
 - **Nullpunkte und Werkzeuge.** Die stellt man an der Oberfläche ein.

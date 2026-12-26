@@ -420,9 +420,15 @@ was die UI anbietet.
 
 **`locked`.** Nach fünf falschen Kennwörtern insgesamt nimmt das Netz 60 s lang keine Anmeldung
 an, nach jedem weiteren doppelt so lang, höchstens einen Tag. `locked_seconds` nennt den Rest. Am
-Maschinenrechner gibt es keine Sperre.
+Maschinenrechner gibt es keine Sperre. Dasselbe falsche Kennwort zählt nur einmal: Beim Raten hilft
+es niemandem, und nach einem neuen Kennwort sperrten sonst ein paar offene Tablets das Netz.
 
-`access.network` im Status sagt, ob andere Geräte zusehen können und unter welcher Adresse.
+Auf ein geprüftes Kennwort folgt immer `invalid_secret`, auch wenn es die Sperre auslöst. Dann vergisst
+die UI es. Auf `locked` behält sie es und versucht es nach `locked_seconds` von selbst noch einmal, denn
+es wurde nicht geprüft.
+
+`access.network` im Status sagt, ob andere Geräte zusehen können und unter welcher Adresse. Lässt sich
+die Freigabe nicht öffnen, versucht es der Service alle 30 s noch einmal.
 
 ## Was die Maschine tut
 

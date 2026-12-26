@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
+from types import ModuleType
 
 from aiohttp import ClientSession
 from websockets.asyncio.client import ClientConnection, connect
@@ -32,6 +35,16 @@ async def log_in(websocket: ClientConnection, secret: str = ACCESS_KEY) -> str:
     response = json.loads(await websocket.recv())
     assert response["status"] == "accepted", response
     return str(response["access_token"])
+
+
+def load_setup(repository_root: Path) -> ModuleType:
+    """Lade das Werkzeug, mit dem root das Zusehen einrichtet."""
+    path = repository_root / "deploy" / "configure-lan-access.py"
+    specification = importlib.util.spec_from_file_location("configure_lan_access", path)
+    assert specification is not None and specification.loader is not None
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
 
 
 @asynccontextmanager

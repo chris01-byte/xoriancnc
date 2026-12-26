@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
+import os
 import re
 import stat
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -201,7 +204,12 @@ def test_no_foreign_page_can_use_an_answer(tmp_path: Path) -> None:
                 assert answer.headers["Cross-Origin-Resource-Policy"] == "same-origin"
                 assert "Access-Control-Allow-Origin" not in answer.headers
                 policy = answer.headers["Content-Security-Policy"].split("; ")
-                assert {"script-src 'self'", "frame-ancestors 'none'"} <= set(policy)
+                # Jede fehlende Zeile dürfte alles. Ohne „connect-src“ schickte ein fremdes Skript
+                # den Schlüssel davon.
+                assert policy[0] == "default-src 'none'"
+                own = {f"{kind}-src 'self'" for kind in ("script", "font", "connect")}
+                assert {*own, "base-uri 'none'", "form-action 'none'"} <= set(policy)
+                assert "frame-ancestors 'none'" in policy
 
     asyncio.run(scenario())
 
@@ -439,6 +447,103 @@ def test_a_doubtful_key_is_replaced(tmp_path: Path, boot: Path, damage) -> None:
     damage(tmp_path / "access" / "key.json", key)
 
     assert load_or_create_key(tmp_path / "access") not in {key, ""}
+
+
+def _full_disk(*_args: object, **_kwargs: object) -> tuple[int, str]:
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_a_full_disk_takes_the_key_from_nobody(
+    tmp_path: Path, boot: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """# SAFETY: Nach einem Absturz muss der Bildschirm wieder „Stopp" haben, auch dann."""
+    directory, address = tmp_path / "access", "http://127.0.0.1:8400"
+    key = load_or_create_key(directory)
+    page = write_start_page(directory, address, key)
+    before = page.read_text(encoding="utf-8")
+    monkeypatch.setattr("api.access_key.tempfile.mkstemp", _full_disk)
+
+    assert load_or_create_key(directory) == key
+    assert write_start_page(directory, address, key) == page
+    assert not caplog.records
+
+    # Auch nach einem Neustart des Rechners. Besser ein alter Schlüssel als kein Bildschirm.
+    boot.write_text("zweiter Start\n", encoding="ascii")
+    assert load_or_create_key(directory) == key
+    assert "gilt weiter" in caplog.text and key not in caplog.text
+    assert page.read_text(encoding="utf-8") == before
+
+    # Eine Seite, die niemand schreiben kann, ist noch ein Fehler. Der Aufrufer entscheidet.
+    with pytest.raises(AccessKeyError, match="No space left"):
+        write_start_page(directory, "http://127.0.0.1:8401", key)
+
+
+def test_only_the_file_counts_not_whether_its_folder_is_safe(
+    tmp_path: Path, boot: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nicht jedes Dateisystem kann einen Ordner sichern. Nach einem Stromausfall gilt ohnehin
+    ein neuer Schlüssel."""
+    monkeypatch.setattr("api.access_key.sync_directory", _full_disk)
+    key = load_or_create_key(tmp_path / "access")
+
+    assert read_key(tmp_path / "access") == key
+
+
+class _Tags(HTMLParser):
+    """Liest eine Seite so wie ein Browser. Der Name des Elements steht unter ``""``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[dict[str, str | None]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.found.append({"": tag, **dict(attrs)})
+
+
+def test_the_start_page_leads_to_the_interface_with_the_key_of_today(tmp_path: Path) -> None:
+    """Nach einem Neustart des Rechners käme der Kiosk mit dem alten Schlüssel nicht mehr herein."""
+    (tmp_path / "access").mkdir()
+    for key in ("k" * 43, "n" * 43):
+        page = write_start_page(tmp_path / "access", "http://127.0.0.1:8400", key)
+        reader = _Tags()
+        reader.feed(page.read_text(encoding="utf-8"))
+        assert {
+            "": "meta",
+            "http-equiv": "refresh",
+            "content": f"0; url=http://127.0.0.1:8400/#key={key}",
+        } in reader.found
+
+
+def test_a_failed_write_leaves_no_key_behind(
+    tmp_path: Path, boot: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("api.access_key.os.replace", _full_disk)
+
+    with pytest.raises(AccessKeyError):
+        load_or_create_key(tmp_path / "access")
+    assert list((tmp_path / "access").iterdir()) == []
+
+
+def test_a_key_of_another_account_is_none(
+    tmp_path: Path, boot: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Wer die Datei besitzt, kennt den Schlüssel."""
+    key = load_or_create_key(tmp_path / "access")
+    monkeypatch.setattr("api.access_key.os.geteuid", lambda: os.getuid() + 1)
+
+    with pytest.raises(AccessKeyError):
+        read_key(tmp_path / "access")
+    assert load_or_create_key(tmp_path / "access") != key
+
+
+def test_without_a_name_for_the_start_of_the_computer_no_key_lasts(
+    tmp_path: Path, boot: Path
+) -> None:
+    """Eine feste Kennung an ihrer Stelle machte jeden Schlüssel für immer gültig."""
+    boot.unlink()
+    first = load_or_create_key(tmp_path / "access")
+
+    assert load_or_create_key(tmp_path / "access") != first
 
 
 def test_without_a_place_for_the_key_the_reason_is_told(tmp_path: Path) -> None:

@@ -9,10 +9,12 @@ import os
 import resource
 import signal
 import sys
+import tempfile
 import time
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from contextlib import suppress
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -86,7 +88,7 @@ async def _run_with_log(
 ) -> None:
     profile_store = ProfileStore()
     active_name = profile_store.initialize(profile_path)
-    profile = load_profile(profile_store.path_for(active_name))
+    profile = _active_profile(profile_store.path_for(active_name))
     selected_ui_directory = _resolve_ui_directory(ui_directory)
     access_directory = default_access_directory()
     access_key = load_or_create_key(access_directory)
@@ -118,9 +120,19 @@ async def _run_with_log(
         # SAFETY: The port comes first. A second service fails here, before its LinuxCNC start
         # script could terminate the LinuxCNC of the first one.
         await server.start()
-        start_page = write_start_page(access_directory, server.address, access_key)
-        record("access", "info", f"Startseite für ein Browserfenster am Rechner: {start_page}")
-        _show_link(operator_link(server.address, access_key))
+        try:
+            start_page = write_start_page(access_directory, server.address, access_key)
+            record("access", "info", f"Startseite für ein Browserfenster am Rechner: {start_page}")
+        except AccessKeyError as error:
+            # SAFETY: A full disk must not cost the machine its screen.
+            record("access", "error", str(error))
+        named = profile_path.stem
+        applies = f"Es gilt das Profil „{active_name}“."
+        if active_name != named:
+            applies = f"Achtung: Es gilt das zuletzt aktivierte Profil „{active_name}“, "
+            applies += f"nicht „{named}“."
+        link = operator_link(server.address, access_key)
+        _tell_whoever_started(f"Oberfläche öffnen: {link}", applies)
         supervisor.start()
         await stop_requested.wait()
     finally:
@@ -134,8 +146,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--profile",
         type=Path,
-        default=_default_profile_path(),
-        help="Path to a TOML machine profile (default: profiles/sim.toml).",
+        help="Machine profile for the very first start (default: profiles/sim.toml). Afterwards "
+        "the profile that was activated last applies.",
     )
     parser.add_argument(
         "--generate-only",
@@ -163,6 +175,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Print the address that lets a browser on this computer operate the machine.",
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Say whether this version could start with the stored profile. Changes nothing.",
+    )
     arguments = parser.parse_args(argv)
     # Nichts davon geht andere Konten dieses Rechners etwas an, auch nicht, was LinuxCNC anlegt.
     os.umask(0o077)
@@ -170,13 +187,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.show_link:
             print(operator_link(LOCAL_URL, read_key(default_access_directory())))
             return 0
+        profile_path = arguments.profile or _default_profile_path()
+        if arguments.check:
+            _check(profile_path)
+            return 0
         if arguments.generate_only:
-            _generate_only(arguments.profile, arguments.runtime_directory)
+            _generate_only(profile_path, arguments.runtime_directory)
             return 0
         _allow_open_files(_OPEN_FILES)
         asyncio.run(
             run_service(
-                arguments.profile,
+                profile_path,
                 arguments.runtime_directory,
                 arguments.ui_directory,
                 arguments.lan_access_config,
@@ -200,13 +221,44 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _show_link(link: str) -> None:
+def _active_profile(path: Path) -> MachineProfile:
+    """Lade das aktive Profil. Gilt es nicht mehr, bleibt nur die Steuerung aus.
+
+    SAFETY: Without the service the machine has no screen that says what is wrong, and nobody could
+    choose another profile. The placeholder moves nothing, its control never starts.
+    """
+    try:
+        return load_profile(path)
+    except ProfileValidationError as error:
+        obstacle = (
+            f"Das Maschinenprofil „{path.stem}“ gilt nicht. Unter „Konfiguration“ eine Kopie "
+            f"berichtigen und aktivieren.\n{error}"
+        )
+        try:
+            placeholder = load_profile(_default_profile_path())
+        except ProfileValidationError:
+            raise error from None
+        return replace(placeholder, runtime_name=path.stem, source_path=path, obstacle=obstacle)
+
+
+def _tell_whoever_started(*lines: str) -> None:
     """Zeige die Adresse mit dem Schlüssel, aber nur jemandem, der am Terminal sitzt.
 
     SAFETY: In the system journal everybody who may read it could operate the machine with it.
     """
     if sys.stdout.isatty():
-        print(f"\nOberfläche öffnen: {link}\n", flush=True)
+        print("", *lines, "", sep="\n", flush=True)
+
+
+def _check(first_profile: Path) -> None:
+    """Sage, ob diese Fassung mit dem gespeicherten Profil starten kann, etwa vor einem Update."""
+    store = ProfileStore()
+    active = store.remembered_name()
+    profile = load_profile(first_profile if active is None else store.path_for(active))
+    tools = ToolTableStore(default_runtime_directory(profile))
+    with tempfile.TemporaryDirectory() as directory:
+        SimulatorRuntime(profile, Path(directory), tool_table_store=tools).generate()
+    print(f"Das Profil „{profile.runtime_name}“ passt zu dieser Fassung.")
 
 
 def _generate_only(profile_path: Path, runtime_directory: Path | None = None) -> None:
@@ -234,11 +286,19 @@ def _allow_open_files(count: int) -> None:
 
 
 def _default_profile_path() -> Path:
-    current_directory_candidate = Path.cwd() / "profiles" / "sim.toml"
-    if current_directory_candidate.is_file():
-        return current_directory_candidate
-    repository_candidate = Path(__file__).resolve().parents[3] / "profiles" / "sim.toml"
-    return repository_candidate
+    return next(
+        (path for path in _places("profiles", "sim.toml") if path.is_file()),
+        Path("profiles", "sim.toml"),
+    )
+
+
+def _places(*parts: str) -> Iterator[Path]:
+    """Nenne die Orte, an denen etwas liegen kann: hier und dort, wo das Programm liegt."""
+    with suppress(OSError):  # Diesen Ordner darf vielleicht jemand anders nicht betreten.
+        here = Path.cwd().joinpath(*parts)
+        here.stat()
+        yield here
+    yield Path(__file__).resolve().parents[3].joinpath(*parts)
 
 
 def _resolve_ui_directory(ui_directory: Path | None) -> Path:
@@ -249,11 +309,7 @@ def _resolve_ui_directory(ui_directory: Path | None) -> Path:
             return candidate
         message = f"In {candidate} liegt keine gebaute Oberfläche."
         raise SimulatorRuntimeError(message)
-    candidates = (
-        Path.cwd() / "ui" / "dist",
-        Path(__file__).resolve().parents[3] / "ui" / "dist",
-    )
-    for candidate in candidates:
+    for candidate in _places("ui", "dist"):
         if candidate.is_dir() and (candidate / "index.html").is_file():
             return candidate
     message = (

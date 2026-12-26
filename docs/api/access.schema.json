@@ -56,9 +56,13 @@
         },
         "reason": {
           "enum": ["invalid_secret", "locked"],
-          "description": "locked = nach zu vielen falschen Kennwörtern nimmt das Netz gerade keine Anmeldung an."
+          "description": "invalid_secret = geprüft und falsch; locked = nicht geprüft, weil das Netz nach zu vielen falschen Kennwörtern gerade keine Anmeldung annimmt."
         },
-        "locked_seconds": { "type": "integer", "minimum": 1, "description": "So lange noch." }
+        "locked_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "So lange nimmt das Netz noch keine Anmeldung an. Fehlt ohne Sperre."
+        }
       },
       "required": ["v", "type", "id", "status"],
       "additionalProperties": false,
@@ -76,8 +80,7 @@
         },
         {
           "if": { "properties": { "reason": { "const": "locked" } }, "required": ["reason"] },
-          "then": { "required": ["locked_seconds"] },
-          "else": { "properties": { "locked_seconds": false } }
+          "then": { "required": ["locked_seconds"] }
         }
       ]
     }

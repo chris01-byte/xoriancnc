@@ -24,6 +24,12 @@ def read_custom_hal(path: Path = CUSTOM_HAL_FILE, owner: int = 0) -> tuple[str, 
     SAFETY: A file that somebody else could have changed stops the start. Leaving its lines out
     would be worse: They may release a brake or switch something off.
     """
+    if path.is_symlink():
+        # SAFETY: One that leads nowhere would look like a missing file.
+        raise SimulatorRuntimeError(
+            f"{path} ist nur ein Verweis. Die Datei selbst muss dort liegen. Bis dahin startet die "
+            "Steuerung nicht."
+        )
     try:
         with path.open(encoding="utf-8") as file:
             for status in (os.fstat(file.fileno()), path.parent.stat()):
@@ -32,7 +38,9 @@ def read_custom_hal(path: Path = CUSTOM_HAL_FILE, owner: int = 0) -> tuple[str, 
                         f"{path} und ihr Ordner müssen root gehören, und niemand sonst darf darin "
                         "schreiben. Bis dahin startet die Steuerung nicht."
                     )
-            lines = tuple(file.read().splitlines())
+            text = file.read().removesuffix("\n")
+            # Nur der Zeilenumbruch trennt, wie bei LinuxCNC. ``splitlines`` kennt noch andere.
+            lines = tuple(text.split("\n")) if text else ()
     except FileNotFoundError:
         return ()
     except (OSError, UnicodeDecodeError) as error:

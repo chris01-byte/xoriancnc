@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import os
 import secrets
 import stat
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Final
 
 from core.durable import sync_directory
+
+_LOGGER = logging.getLogger(__name__)
 
 _BOOT_ID: Final = Path("/proc/sys/kernel/random/boot_id")
 _KEY_FILE: Final = "key.json"
@@ -44,9 +48,13 @@ def load_or_create_key(directory: Path) -> str:
         directory.chmod(0o700)
         _write(directory / _KEY_FILE, json.dumps({"boot_id": boot, "key": key}))
     except OSError as error:
-        raise AccessKeyError(
-            f"Der Zugangsschlüssel lässt sich nicht in {directory} ablegen: {error.strerror}."
-        ) from error
+        reason = f"nicht in {directory} ablegen: {error.strerror}."
+        if stored is None:
+            raise AccessKeyError(f"Der Zugangsschlüssel lässt sich {reason}") from error
+        # SAFETY: Better an old key than no screen with „Stopp“ at the machine. Only this account
+        # could read it.
+        _LOGGER.warning("Ein neuer Zugangsschlüssel lässt sich %s Der alte gilt weiter.", reason)
+        return stored[1]
     return key
 
 
@@ -81,13 +89,16 @@ def write_start_page(directory: Path, address: str, key: str) -> Path:
     So steht der Schlüssel nicht auf der Kommandozeile des Browsers, die jeder lesen kann.
     """
     target = html.escape(operator_link(address, key))
+    text = (
+        '<!doctype html>\n<html lang="de">\n<meta charset="utf-8">\n<title>XorianCNC</title>\n'
+        f'<meta http-equiv="refresh" content="0; url={target}">\n</html>\n'
+    )
     page = directory / _START_PAGE
+    with suppress(OSError, UnicodeDecodeError):
+        if page.read_text(encoding="utf-8") == text:
+            return page  # Nach einem Absturz ist vielleicht kein Platz mehr, sie neu zu schreiben.
     try:
-        _write(
-            page,
-            '<!doctype html>\n<html lang="de">\n<meta charset="utf-8">\n<title>XorianCNC</title>\n'
-            f'<meta http-equiv="refresh" content="0; url={target}">\n</html>\n',
-        )
+        _write(page, text)
     except OSError as error:
         raise AccessKeyError(
             f"Die Startseite lässt sich nicht in {directory} ablegen: {error.strerror}."
@@ -126,6 +137,7 @@ def _write(path: Path, text: str) -> None:
             file.flush()
             os.fsync(file.fileno())
         os.replace(temporary, path)
-        sync_directory(path.parent)
+        with suppress(OSError):
+            sync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)

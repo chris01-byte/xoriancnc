@@ -17,6 +17,7 @@ import ssl
 import stat
 import time
 import tomllib
+import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from api.access import INVALID_SECRET, AccessMethod, Admission
+from api.access import AccessMethod, Admission
 from core.operation_log import record
 
 DEFAULT_CONFIGURATION: Final = Path("/etc/xoriancnc/lan-access.toml")
@@ -37,6 +38,7 @@ CONNECTIONS_ALTOGETHER: Final = 256
 _FREE_MISTAKES: Final = 5
 _FIRST_LOCK_SECONDS: Final = 60.0
 _LONGEST_LOCK_SECONDS: Final = 24 * 60 * 60.0
+_REMEMBERED_MISTAKES: Final = 1000
 # Feste Werte: Eine geänderte Datei darf keine Prüfung verlangen, die den Rechner lahmlegt.
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 16_384, 8, 1
 
@@ -115,14 +117,23 @@ def make_password_hash(password: str) -> str:
         raise NetworkAccessError(
             f"Das Kennwort braucht {SHORTEST_PASSWORD} bis {LONGEST_PASSWORD} Zeichen."
         )
+    if password != password.strip():
+        raise NetworkAccessError(
+            "Das Kennwort darf nicht mit einem Leerzeichen anfangen oder aufhören."
+        )
     salt = secrets.token_bytes(16)
     digest = _digest(password, salt)
     return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt.hex()}${digest.hex()}"
 
 
+def _bytes(password: str) -> bytes:
+    """Schreibe Umlaute immer gleich. Manches Gerät schickt sie als Buchstabe und zwei Punkte."""
+    return unicodedata.normalize("NFC", password).encode(errors="replace")
+
+
 def _digest(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(
-        password.encode(errors="replace"),
+        _bytes(password),
         salt=salt,
         n=_SCRYPT_N,
         r=_SCRYPT_R,
@@ -155,6 +166,8 @@ class PasswordGate:
             raise NetworkAccessError("Der Hash des Kennworts ist ungültig.")
         self._salt, self._digest = parsed
         self._monotonic = monotonic
+        self._wrong: set[bytes] = set()
+        """Geprüfte falsche Kennwörter. Dasselbe noch einmal hilft niemandem beim Raten."""
         # SAFETY: Checking a password takes 50 ms. In the event loop it would hold up every stop,
         # and in the threads of asyncio.to_thread everything that needs one of them.
         self._checking = ThreadPoolExecutor(max_workers=1, thread_name_prefix="password")
@@ -164,17 +177,26 @@ class PasswordGate:
         self._locked_until = -math.inf
 
     async def admit(self, secret: str) -> Admission:
-        """Prüfe ein Kennwort. Nach fünf falschen ist der Zugang für alle eine Zeit lang zu."""
+        """Prüfe ein Kennwort. Nach fünf falschen ist der Zugang für alle eine Zeit lang zu.
+
+        Dasselbe falsche zählt nur einmal. Nach einem neuen Kennwort sperrten sonst ein paar offene
+        Tablets, die noch das alte kennen, das Netz auch für das richtige.
+        """
         async with self._turn:
-            locked = self._locked
-            if locked is not None:
-                return locked
+            fingerprint = hashlib.sha256(self._salt + _bytes(secret)).digest()
+            if fingerprint in self._wrong:
+                return Admission(reason="invalid_secret", locked_seconds=self._locked_seconds)
+            if self._locked_seconds is not None:
+                return Admission(reason="locked", locked_seconds=self._locked_seconds)
             is_right = await asyncio.get_running_loop().run_in_executor(
                 self._checking, self._is_right, secret
             )
             if is_right:
                 self._mistakes = 0
                 return Admission("observer")
+            if len(self._wrong) >= _REMEMBERED_MISTAKES:
+                self._wrong.clear()
+            self._wrong.add(fingerprint)
             self._mistakes += 1
             doublings = self._mistakes - _FREE_MISTAKES
             if doublings >= 0:
@@ -187,14 +209,13 @@ class PasswordGate:
                     f"{self._mistakes} falsche Kennwörter nacheinander. Der Zugang im Netz ist "
                     f"{seconds:.0f} s lang gesperrt.",
                 )
-            return self._locked or INVALID_SECRET
+            return Admission(reason="invalid_secret", locked_seconds=self._locked_seconds)
 
     @property
-    def _locked(self) -> Admission | None:
+    def _locked_seconds(self) -> int | None:
+        """Nenne, wie lange die Sperre noch dauert, ohne eine ``None``."""
         seconds = self._locked_until - self._monotonic()
-        if seconds <= 0:
-            return None
-        return Admission(reason="locked", locked_seconds=math.ceil(seconds))
+        return math.ceil(seconds) if seconds > 0 else None
 
     def _is_right(self, secret: str) -> bool:
         return hmac.compare_digest(_digest(secret, self._salt), self._digest)

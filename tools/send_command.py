@@ -44,7 +44,8 @@ async def send(url: str, key: str, command: dict[str, object]) -> int:
         raise RuntimeError(message)
     started_at = datetime.now(UTC)
     try:
-        async with connect(url) as websocket:
+        # Ein Proxy aus der Umgebung führte nur vom eigenen Rechner weg.
+        async with connect(url, proxy=None) as websocket:
             await websocket.send(login_message(key))
             async for payload in websocket:
                 message = _decode_message(payload)
@@ -111,6 +112,8 @@ def _parser() -> argparse.ArgumentParser:
 
     _action_parser(subparsers, "machine.enable")
     _action_parser(subparsers, "machine.disable")
+    # SAFETY: Whoever can move an axis from here can also stop it from here.
+    _action_parser(subparsers, "program.stop")
     _action_parser(subparsers, "control.restart")
 
     axis_home = _action_parser(subparsers, "axis.home")
@@ -155,7 +158,7 @@ def _action_parser(
 def _command_from_arguments(arguments: argparse.Namespace) -> dict[str, object]:
     action = arguments.action
     params: dict[str, object]
-    if action in {"machine.enable", "machine.disable", "control.restart"}:
+    if action in {"machine.enable", "machine.disable", "program.stop", "control.restart"}:
         params = {}
     elif action == "axis.home":
         params = {"axis": arguments.axis}

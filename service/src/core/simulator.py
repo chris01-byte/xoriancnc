@@ -188,6 +188,8 @@ class SimulatorRuntime:
             message = "Every runtime starts its control only once."
             raise SimulatorRuntimeError(message)
         try:
+            if self._profile.obstacle is not None:
+                raise SimulatorRuntimeError(self._profile.obstacle)
             _require_linuxcnc_module()
             generated = self._generated or self.generate()
             self._parameters.open(generated.runtime_directory / PARAMETER_DIRECTORY)
@@ -365,7 +367,9 @@ class SimulatorRuntime:
 
     def _links(self, activity: Activity, *, connected: bool, io_read: bool) -> dict[str, object]:
         """Beschreibe, wer gerade mit wem verbunden ist."""
-        if self._profile.controller_type == "sim":
+        if self._profile.obstacle is not None:
+            hostmot2 = "not_configured"
+        elif self._profile.controller_type == "sim":
             hostmot2 = "sim"
         elif not connected:
             hostmot2 = "disconnected"

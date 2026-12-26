@@ -115,7 +115,7 @@ FIRST_TESTS = {
         "test_health_and_static_hosting.py",
         "test_status_stream.py",
     ),
-    ACCESS: ("test_access.py",),
+    ACCESS: ("test_access.py", "test_network_access.py"),
     ACCESS_KEY: ("test_access.py",),
     NETWORK_ACCESS: ("test_network_access.py", "test_status_stream.py"),
     CUSTOM_HAL: ("test_custom_hal.py",),
@@ -149,6 +149,222 @@ class Mutation:
 
 
 FAULTS: tuple[Mutation, ...] = (
+    Mutation(
+        "Großbuchstaben im Namen der Freigabe sperren alle Beobachter aus",
+        ACCESS,
+        "tuple(name.lower() for name in names)",
+        "tuple(names)",
+    ),
+    Mutation(
+        "Ein Schlüssel, der einem anderen Konto gehört, gilt",
+        ACCESS_KEY,
+        "status.st_uid != os.geteuid() or ",
+        "",
+    ),
+    Mutation(
+        "Nach einem gescheiterten Schreiben bleibt der Schlüssel in einer Zwischendatei liegen",
+        ACCESS_KEY,
+        ("    finally:\n        temporary.unlink(missing_ok=True)\n"),
+        ("    finally:\n        pass\n"),
+    ),
+    Mutation(
+        "Ohne Kennung des Rechnerstarts gilt ein Schlüssel für immer",
+        ACCESS_KEY,
+        "return secrets.token_hex(16)  # Dann",
+        'return "unbekannt"  # Dann',
+    ),
+    Mutation(
+        "Die Startseite leitet nicht weiter",
+        ACCESS_KEY,
+        '<meta http-equiv="refresh"',
+        '<meta name="refresh"',
+    ),
+    Mutation(
+        "Nach einem Neustart des Service ist der Port im Netz noch belegt",
+        NETWORK_ACCESS,
+        "            self.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n",
+        "",
+    ),
+    Mutation(
+        "OpenSSL fragt im Terminal nach dem Kennwort des Zertifikats",
+        NETWORK_ACCESS,
+        'load_cert_chain(certificate, password="")',
+        "load_cert_chain(certificate)",
+    ),
+    Mutation(
+        "Der Zugang im Netz bleibt beim Ende offen",
+        STATUS_STREAM,
+        "            network.server.close()\n",
+        "",
+    ),
+    Mutation(
+        "Solange die Freigabe gelesen wird, weist der Service den Bildschirm der Maschine ab",
+        STATUS_STREAM,
+        ("        self._local.listen_on(self.bound_port)\n        await self._start_network()\n"),
+        ("        await self._start_network()\n        self._local.listen_on(self.bound_port)\n"),
+    ),
+    Mutation(
+        "Die Regeln für Inhalte verbieten der Oberfläche ihre Verbindung",
+        STATUS_STREAM,
+        "connect-src 'self'; ",
+        "",
+    ),
+    Mutation(
+        "Eigene Zeilen mit fremder Kodierung: Die Meldung nennt die Datei nicht",
+        CUSTOM_HAL,
+        "except (OSError, UnicodeDecodeError) as error:",
+        "except OSError as error:",
+    ),
+    Mutation(
+        "Die Datei der Freigabe aus der Kommandozeile gilt nicht",
+        APP,
+        ("                arguments.ui_directory,\n                arguments.lan_access_config,\n"),
+        "                arguments.ui_directory,\n",
+    ),
+    Mutation(
+        "Die Aktivierung nennt die Ursache nicht mehr",
+        APP,
+        'cause = f" {error}" if isinstance(error, SimulatorRuntimeError) else ""',
+        'cause = ""',
+    ),
+    Mutation(
+        "Der Zugang im Netz ist nie angeschlossen",
+        APP,
+        "        open_network=lambda: load_network_access(lan_access_config_path),\n",
+        "",
+    ),
+    Mutation(
+        "Dasselbe falsche Kennwort zählt jedes Mal",
+        NETWORK_ACCESS,
+        "            if fingerprint in self._wrong:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Ein Umlaut, den das Gerät anders schreibt, macht das Kennwort falsch",
+        NETWORK_ACCESS,
+        'unicodedata.normalize("NFC", password).encode(',
+        "password.encode(",
+    ),
+    Mutation(
+        "Wer rät, füllt den Speicher des Rechners",
+        NETWORK_ACCESS,
+        (
+            "            if len(self._wrong) >= _REMEMBERED_MISTAKES:\n"
+            "                self._wrong.clear()\n"
+        ),
+        "",
+    ),
+    Mutation(
+        "Ein Kennwort endet mit einem Leerzeichen, und niemand kommt hinein",
+        NETWORK_ACCESS,
+        "    if password != password.strip():\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Fehlt beim Hochfahren die Adresse, bleibt das Netz für immer zu",
+        STATUS_STREAM,
+        (
+            '        if self._network_state["state"] == "failed":\n'
+            "            await self._start_network()\n"
+        ),
+        "        return\n",
+    ),
+    Mutation(
+        "Der gestörte Zugang meldet sich alle 30 s neu",
+        STATUS_STREAM,
+        ("        if state == self._network_state:\n            return\n"),
+        "",
+    ),
+    Mutation(
+        "Ob andere zusehen, erfährt der Bildschirm erst nach dem Neuladen",
+        STATUS_STREAM,
+        '                session.outbox.grant({"role": session.role, "network": state})\n',
+        "                pass\n",
+    ),
+    Mutation(
+        "Nach einem Fehler hält der Service den Port im Netz selbst belegt",
+        STATUS_STREAM,
+        (
+            "        except Exception:\n"
+            "            listener.close()\n"
+            "            await runner.cleanup()\n"
+            "            raise\n"
+        ),
+        ("        except Exception:\n            raise\n"),
+    ),
+    Mutation(
+        "Volle Platte nach einem Neustart: Der Service startet nicht",
+        ACCESS_KEY,
+        "        if stored is None:\n            raise",
+        "        if True:\n            raise",
+    ),
+    Mutation(
+        "Volle Platte nach einem Absturz: Die richtige Startseite gilt nicht",
+        ACCESS_KEY,
+        '        if page.read_text(encoding="utf-8") == text:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Volle Platte: Die Maschine verliert ihren Bildschirm",
+        APP,
+        "        except AccessKeyError as error:\n            # SAFETY",
+        "        except ZeroDivisionError as error:\n            # SAFETY",
+    ),
+    Mutation(
+        "Ein ungültiges aktives Profil kostet die Maschine ihren Bildschirm",
+        APP,
+        "    except ProfileValidationError as error:\n        obstacle",
+        "    except ZeroDivisionError as error:\n        obstacle",
+    ),
+    Mutation(
+        "Niemand erfährt, dass ein anderes Profil gilt als das genannte",
+        APP,
+        "        if active_name != named:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Die Probe vor dem Update prüft nicht das Profil, das gilt",
+        APP,
+        "load_profile(first_profile if active is None else store.path_for(active))",
+        "load_profile(first_profile)",
+    ),
+    Mutation(
+        "Der Platzhalter für ein ungültiges Profil startet eine Steuerung",
+        SIMULATOR,
+        (
+            "            if self._profile.obstacle is not None:\n"
+            "                raise SimulatorRuntimeError(self._profile.obstacle)\n"
+        ),
+        "",
+    ),
+    Mutation(
+        "Ein ungültiges Profil sieht aus wie eine verbundene Karte",
+        SIMULATOR,
+        (
+            "        if self._profile.obstacle is not None:\n"
+            '            hostmot2 = "not_configured"\n'
+            "        elif "
+        ),
+        "        if ",
+    ),
+    Mutation(
+        "Ein Verweis ins Leere sieht aus, als gäbe es keine eigenen Zeilen",
+        CUSTOM_HAL,
+        "    if path.is_symlink():\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein seltener Umbruch teilt eine eigene Zeile",
+        CUSTOM_HAL,
+        'tuple(text.split("\\n")) if text else ()',
+        "tuple(text.splitlines())",
+    ),
+    Mutation(
+        "Ein ungültiges erstes Profil gilt für immer",
+        PROFILE_MANAGER,
+        ("        load_profile(source)\n        try:\n            text"),
+        "        try:\n            text",
+    ),
     Mutation(
         "Wer Kennwörter rät, macht das Protokoll voll",
         STATUS_STREAM,
@@ -240,14 +456,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine kaputte Freigabe hält die Maschine auf",
         STATUS_STREAM,
-        "        except (OSError, OverflowError, NetworkAccessError) as error:\n",
-        "        except OverflowError as error:\n",
+        ("        except Exception as error:\n            cause = _network_problem("),
+        ("        except OSError as error:\n            cause = _network_problem("),
     ),
     Mutation(
         "Ein belegter Port im Netz hält die Maschine auf",
         STATUS_STREAM,
-        "        except (OSError, OverflowError, NetworkAccessError) as error:\n",
-        "        except (OverflowError, NetworkAccessError) as error:\n",
+        ("        except Exception as error:\n            cause = _network_problem("),
+        ("        except NetworkAccessError as error:\n            cause = _network_problem("),
     ),
     Mutation(
         "Wer nie verschlüsselt, bleibt eine Minute",
@@ -366,7 +582,11 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Während der Sperre wird weiter geprüft",
         NETWORK_ACCESS,
-        ("            if locked is not None:\n                return locked\n"),
+        (
+            "            if self._locked_seconds is not None:\n"
+            '                return Admission(reason="locked", '
+            "locked_seconds=self._locked_seconds)\n"
+        ),
         "",
     ),
     Mutation(
@@ -442,8 +662,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "LinuxCNC startet, bevor der Port sicher ist",
         APP,
-        ("        await server.start()\n        start_page"),
-        ("        supervisor.start()\n        await server.start()\n        start_page"),
+        ("        await server.start()\n        try:"),
+        ("        supervisor.start()\n        await server.start()\n        try:"),
     ),
     Mutation(
         "Der Schlüssel steht im Systemjournal",
@@ -490,8 +710,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Profil bringt eigene Befehle mit",
         PROFILE,
-        '    if "custom_hal" in document:\n',
-        "    if False:\n",
+        '    if document.pop("custom_hal", {}) not in ({}, {"lines": []}):\n',
+        '    if document.pop("custom_hal", {}) is None:\n',
     ),
     Mutation(
         "Der Name der Maschine beginnt eine eigene Zeile",

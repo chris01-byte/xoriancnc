@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import os
 import re
 import resource
+import ssl
 import stat
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
-from websockets.asyncio.client import connect
+from websockets.asyncio.client import ClientConnection, connect
 
-from api.access_key import load_or_create_key
+from api.access_key import AccessKeyError, load_or_create_key
 from api.status_stream import StatusWebSocketServer
-from tests.visitors import log_in
+from core.profile_manager import ProfileStore
+from tests.visitors import load_setup, log_in
 from xoriand import app
 from xoriand.app import RuntimeSupervisor, _allow_open_files, main, run_service
 
@@ -31,6 +35,47 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     os.umask(before)
     yield tmp_path
     os.umask(before)
+
+
+@asynccontextmanager
+async def _service(
+    home: Path, monkeypatch: pytest.MonkeyPatch, profile: Path, **options: object
+) -> AsyncIterator[tuple[str, str]]:
+    """Der ganze Service auf freien Ports. Adresse und Schlüssel stehen auf der Startseite."""
+    (home / "ui").mkdir(exist_ok=True)
+    (home / "ui" / "index.html").write_text("<main></main>", encoding="utf-8")
+    anywhere = functools.partial(StatusWebSocketServer, port=0, network_port=0)
+    monkeypatch.setattr(app, "StatusWebSocketServer", anywhere)
+    page = home / ".xoriancnc" / "access" / "start.html"
+    page.unlink(missing_ok=True)
+    options.setdefault("lan_access_config_path", home / "lan-access.toml")
+    running = asyncio.create_task(run_service(profile, ui_directory=home / "ui", **options))  # type: ignore[arg-type]
+    try:
+        async with asyncio.timeout(10.0):
+            while not page.exists():
+                assert not running.done(), running.exception()
+                await asyncio.sleep(0.02)
+        target = re.search(
+            r"url=http://(127\.0\.0\.1:\d+)/#key=([\w-]+)", page.read_text(encoding="utf-8")
+        )
+        assert target is not None
+        yield target[1], target[2]
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def _status_until(
+    websocket: ClientConnection, wanted: Callable[[Mapping[str, object]], bool]
+) -> dict[str, object]:
+    """Lies den Status weiter, bis er so aussieht."""
+    status: dict[str, object] = {}
+    async with asyncio.timeout(10.0):
+        while not status or not wanted(status):
+            message = json.loads(await websocket.recv())
+            if message["type"] == "status":
+                status = message["data"] if message["full"] else {**status, **message["data"]}
+    return status
 
 
 def test_a_busy_port_ends_the_service_before_linuxcnc_starts(
@@ -98,36 +143,16 @@ def test_only_somebody_at_the_terminal_sees_the_key(
     Die Startseite führt in jedem Fall zur laufenden Oberfläche.
     """
     caplog.set_level("INFO")
-    (home / "ui").mkdir()
-    (home / "ui" / "index.html").write_text("<main></main>", encoding="utf-8")
     monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: None)
-    anywhere = functools.partial(StatusWebSocketServer, port=0, network_port=0)
-    monkeypatch.setattr(app, "StatusWebSocketServer", anywhere)
     monkeypatch.setattr("sys.stdout.isatty", lambda: is_terminal)
-    page = home / ".xoriancnc" / "access" / "start.html"
 
     async def scenario() -> str:
-        running = asyncio.create_task(
-            run_service(
-                repository_root / "profiles" / "sim.toml",
-                ui_directory=home / "ui",
-                lan_access_config_path=home / "lan-access.toml",
-            )
-        )
-        try:
-            async with asyncio.timeout(10.0):
-                while not page.exists():
-                    await asyncio.sleep(0.02)
-            text = page.read_text(encoding="utf-8")
-            target = re.search(r"url=http://(127\.0\.0\.1:\d+)/#key=([\w-]+)", text)
-            assert target is not None
-            async with connect(f"ws://{target[1]}/ws") as websocket:
-                await log_in(websocket, target[2])
+        async with _service(home, monkeypatch, repository_root / "profiles/sim.toml") as link:
+            address, key = link
+            async with connect(f"ws://{address}/ws") as websocket:
+                await log_in(websocket, key)
             await asyncio.sleep(0.1)
-            return target[2]
-        finally:
-            running.cancel()
-            await asyncio.gather(running, return_exceptions=True)
+            return key
 
     key = asyncio.run(scenario())
     output = capsys.readouterr()
@@ -159,6 +184,189 @@ def test_without_a_key_the_service_does_not_start(
 
     assert main(["--profile", profile, "--ui-directory", str(home / "ui")]) == 2
     assert "Zugangsschlüssel lässt sich nicht" in capsys.readouterr().err
+
+
+def test_the_address_is_shown_wherever_somebody_asks(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Das Dienstkonto darf den Ordner dessen, der fragt, meist nicht betreten."""
+
+    def forbidden(_path: Path, **_options: object) -> os.stat_result:
+        raise PermissionError(13, "Permission denied")
+
+    key = load_or_create_key(home / ".xoriancnc" / "access")
+    monkeypatch.setattr("xoriand.app.Path.cwd", lambda: Path("/home/somebody"))
+    monkeypatch.setattr("xoriand.app.Path.stat", forbidden)
+
+    assert main(["--show-link"]) == 0
+    assert key in capsys.readouterr().out
+
+
+def test_a_full_disk_does_not_cost_the_machine_its_screen(
+    repository_root: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """# SAFETY: Nach einem Absturz kommt der Service wieder, auch wenn kein Byte mehr passt."""
+
+    def no_room(*_args: object) -> Path:
+        raise AccessKeyError("Die Startseite lässt sich nicht ablegen: kein Platz.")
+
+    monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: started.set())
+    started = asyncio.Event()
+
+    async def scenario() -> None:
+        async with _service(home, monkeypatch, repository_root / "profiles/sim.toml"):
+            pass
+        assert started.is_set()
+        started.clear()
+        monkeypatch.setattr(app, "write_start_page", no_room)
+        running = asyncio.create_task(
+            run_service(repository_root / "profiles/sim.toml", ui_directory=home / "ui")
+        )
+        try:
+            await asyncio.wait_for(started.wait(), 10.0)
+        finally:
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+    asyncio.run(scenario())
+    assert "kein Platz" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("damage", "said"),
+    [
+        ('\n[custom_hal]\nlines = ["net a b"]\n', "/etc/xoriancnc/custom.hal"),
+        ("\n# TODO\n", "TODO"),
+        ("\n[machine]\n", "TOML"),
+    ],
+    ids=["own lines", "unfinished", "no TOML"],
+)
+def test_a_profile_that_no_longer_counts_leaves_the_screen_on(
+    repository_root: Path, home: Path, monkeypatch: pytest.MonkeyPatch, damage: str, said: str
+) -> None:
+    """# SAFETY: Nach einem Update stand der Bediener sonst vor einem schwarzen Bildschirm.
+
+    Er sieht den Grund und kann ein anderes Profil aktivieren. Ein Simulator ist das nicht.
+    """
+    profile = repository_root / "profiles" / "sim.toml"
+    ProfileStore(home / "profiles").initialize(profile)
+    stored = home / "profiles" / "sim.toml"
+    stored.write_text(stored.read_text(encoding="utf-8") + damage, encoding="utf-8")
+
+    async def scenario() -> dict[str, object]:
+        async with (
+            _service(home, monkeypatch, profile) as (address, key),
+            connect(f"ws://{address}/ws", max_size=None) as websocket,
+        ):
+            await log_in(websocket, key)
+            return await _status_until(websocket, lambda status: status["activity"] == "failed")
+
+    link = asyncio.run(scenario())["link"]
+    assert isinstance(link, dict)
+    cause = link["linuxcnc_failure"]["cause"]
+    assert "Maschinenprofil „sim“ gilt nicht" in cause and said in cause
+    assert link["hostmot2"] == "not_configured"
+
+
+def test_the_finished_service_lets_others_watch(
+    repository_root: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Freigabe und Zugang sind einzeln geprüft. Hier zählt, dass der Service sie auch benutzt."""
+    release = home / "etc" / "lan-access.toml"
+    load_setup(repository_root).write_release(
+        release, "127.0.0.1", ["127.0.0.1"], "Kühler Stahl 42", group=None
+    )
+    monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: None)
+    trust = ssl.create_default_context(cafile=str(release.with_suffix(".pem")))
+    profile = repository_root / "profiles" / "sim.toml"
+
+    async def scenario() -> tuple[str, str]:
+        async with (
+            _service(home, monkeypatch, profile, lan_access_config_path=release) as (address, key),
+            connect(f"ws://{address}/ws", max_size=None) as screen,
+        ):
+            await log_in(screen, key)
+            access = (await _status_until(screen, lambda _status: True))["access"]
+            assert isinstance(access, dict)
+            network = access["network"]
+            async with connect(f"{network['address']}/ws".replace("https", "wss"), ssl=trust) as w:
+                return network["state"], json.loads(await w.recv())["method"]
+
+    assert asyncio.run(scenario()) == ("open", "password")
+
+
+def test_the_named_release_is_the_one_that_counts(
+    repository_root: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[object] = []
+
+    async def noted(*arguments: object) -> None:
+        given.extend(arguments)
+
+    monkeypatch.setattr(app, "run_service", noted)
+    assert main(["--lan-access-config", str(home / "mine.toml")]) == 0
+    assert given[-1] == home / "mine.toml"
+
+
+def test_a_first_profile_that_does_not_count_is_not_remembered(
+    repository_root: Path, home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Danach startete der Service sonst mit keinem Profil mehr."""
+    unfinished = str(repository_root / "profiles" / "uhpc-mill.toml")
+    (home / "ui").mkdir()
+    (home / "ui" / "index.html").write_text("<main></main>", encoding="utf-8")
+
+    assert main(["--profile", unfinished, "--ui-directory", str(home / "ui")]) == 2
+    assert "TODO" in capsys.readouterr().err
+    assert ProfileStore(home / "profiles").remembered_name() is None
+
+
+def test_who_starts_the_service_reads_which_profile_applies(
+    repository_root: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """# SAFETY: ``--profile`` zählt nur beim ersten Mal. Wer den Simulator nennt, bekäme sonst ohne
+    ein Wort die echte Karte."""
+    profile = repository_root / "profiles" / "sim.toml"
+    monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: None)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+
+    async def output(path: Path) -> str:
+        async with _service(home, monkeypatch, path):
+            await asyncio.sleep(0.1)
+        return capsys.readouterr().out
+
+    assert "Es gilt das Profil „sim“." in asyncio.run(output(profile))
+    store = ProfileStore(home / "profiles")
+    store.put("mill", profile.read_text(encoding="utf-8"))
+    store.mark_active("mill")
+    said = asyncio.run(output(profile))
+    assert "Achtung: Es gilt das zuletzt aktivierte Profil „mill“, nicht „sim“." in said
+
+
+def test_an_update_can_ask_whether_the_stored_profile_still_fits(
+    repository_root: Path, home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Gefragt wird die neue Fassung, solange die alte noch läuft. Sie darf nichts ändern."""
+    simulator = str(repository_root / "profiles" / "sim.toml")
+    assert main(["--check", "--profile", simulator]) == 0
+    assert "„sim“ passt" in capsys.readouterr().out
+    assert not [path for path in home.rglob("*") if path.is_file()]
+
+    ProfileStore(home / "profiles").initialize(Path(simulator))
+    stored = home / "profiles" / "sim.toml"
+    before = {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+    assert main(["--check", "--profile", "/nowhere.toml"]) == 0
+    assert {path: path.read_bytes() for path in home.rglob("*") if path.is_file()} == before
+
+    stored.write_text("machine = 1\n", encoding="utf-8")
+    assert main(["--check"]) == 2
+    assert "sim.toml is invalid" in capsys.readouterr().err
 
 
 def test_other_accounts_see_nothing_of_the_service(repository_root: Path, home: Path) -> None:

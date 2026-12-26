@@ -25,7 +25,7 @@ async def watch(url: str, key: str) -> int:
     expected_sequence = 0
     received_full_status = False
     try:
-        async with connect(url) as websocket:
+        async with connect(url, proxy=None) as websocket:
             await websocket.send(login_message(key))
             async for payload in websocket:
                 try:

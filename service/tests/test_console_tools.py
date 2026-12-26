@@ -65,6 +65,35 @@ def test_both_tools_say_that_their_key_is_the_wrong_one(
     assert capsys.readouterr().err == "The service refused the access key.\n" * 2
 
 
+def test_who_can_move_from_the_console_can_also_stop_there(repository_root: Path) -> None:
+    """# SAFETY: Das Werkzeug kannte zehn Kommandos, aber keines, das anhält."""
+    sender = _tool(repository_root, "send_command")
+    arguments = sender._parser().parse_args(["program.stop"])
+
+    command = sender._command_from_arguments(arguments)
+    ApiSchemaValidator().validate_command_request(command)
+    assert (command["action"], command["params"]) == ("program.stop", {})
+
+
+def test_neither_tool_asks_a_proxy(
+    repository_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """In einem Firmennetz ist oft einer eingetragen. Er kennt diesen Rechner nicht."""
+    for name in ("http_proxy", "https_proxy", "all_proxy", "ws_proxy", "wss_proxy", "socks_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:1")
+    monkeypatch.setenv("no_proxy", "")
+    sender = _tool(repository_root, "send_command")
+    watcher = _tool(repository_root, "watch_status")
+
+    async def scenario() -> tuple[int, int]:
+        async with _service() as url:
+            watching = watcher.watch(url, "ein ganz anderer Schlüssel")
+            return await sender.send(url, ACCESS_KEY, _STOP), await watching
+
+    assert asyncio.run(scenario()) == (0, 2)
+    assert "refused the access key" in capsys.readouterr().err
+
+
 def test_homing_from_the_console_can_name_the_axes_somebody_looked_at(
     repository_root: Path,
 ) -> None:

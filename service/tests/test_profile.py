@@ -109,11 +109,26 @@ def test_no_text_in_a_profile_becomes_a_line_of_its_own(
 def test_a_profile_brings_no_commands(repository_root: Path, tmp_path: Path) -> None:
     """# SAFETY: Seine Zeilen liefen beim Start als Befehle, auch über HTTP gespeichert (B-37)."""
     source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    for lines in ('["loadusr -w cp /etc/hostname /tmp/x"]', "[]"):
-        path = tmp_path / "evil.toml"
-        path.write_text(f"{source}\n[custom_hal]\nlines = {lines}\n", encoding="utf-8")
+    path = tmp_path / "evil.toml"
+    for section in (
+        'lines = ["loadusr -w cp /etc/hostname /tmp/x"]',
+        'lines = [""]',
+        "lines = []\nmore = 1",
+    ):
+        path.write_text(f"{source}\n[custom_hal]\n{section}\n", encoding="utf-8")
         with pytest.raises(ProfileValidationError, match=r"/etc/xoriancnc/custom\.hal"):
             load_profile(path)
+
+
+def test_an_older_profile_without_own_lines_stays_valid(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Die Vorlage enthielt den Abschnitt leer. Daran darf nach einem Update nichts scheitern."""
+    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
+    path = tmp_path / "older.toml"
+    for section in ("[custom_hal]", "[custom_hal]\nlines = []"):
+        path.write_text(f"{source}\n{section}\n", encoding="utf-8")
+        assert load_profile(path).runtime_name == "older"
 
 
 def test_an_older_profile_cannot_open_the_network(repository_root: Path, tmp_path: Path) -> None:

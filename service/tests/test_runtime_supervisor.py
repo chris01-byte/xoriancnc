@@ -14,6 +14,7 @@ from aiohttp import ClientSession
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
+from core.errors import SimulatorRuntimeError
 from core.operation_log import LOGGER_NAME
 from core.preview.service import PreviewService
 from core.profile_manager import ProfileManager, ProfileStore
@@ -266,6 +267,27 @@ def test_activation_runs_in_the_background_and_marks_the_profile(run) -> None:  
         assert status["link"]["linuxcnc"] == "connected"
         assert plant.store.active_name() == "neu"
         assert len([call for call in fake_linuxcnc.calls(plant.fake) if "start" in call]) == 2
+
+    run(scenario)
+
+
+def test_an_activation_says_what_root_has_to_repair(  # type: ignore[no-untyped-def]
+    run, repository_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sonst sucht der Bediener den Fehler im Profil, wo keiner ist."""
+
+    def broken() -> tuple[str, ...]:
+        raise SimulatorRuntimeError("/etc/xoriancnc/custom.hal muss root gehören.")
+
+    monkeypatch.setattr("core.simulator.read_custom_hal", broken)
+    mesa = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        result = plant.supervisor.activate_profile("karte", mesa, lambda: None)
+        assert (result.status, result.reason) == ("rejected", "internal_error")
+        assert "custom.hal muss root gehören." in str(result.message)
+        assert plant.status()["link"]["linuxcnc"] == "connected"
 
     run(scenario)
 
