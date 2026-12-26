@@ -5,9 +5,9 @@ echte: Es startet das DISPLAY-Programm mit ``-ini`` und räumt auf, sobald es en
 des Maschinenprozesses tritt :func:`main`, der ein Drehbuch abspielt. So lassen sich Ausfälle
 auslösen, die es am echten LinuxCNC nur mit Glück gibt.
 
-Drehbuch: eine Zeile je Schritt. ``ready``, ``wait SEKUNDEN``, ``say TEXT``, ``hang SEKUNDEN``,
-``fail URSACHE``, ``exit CODE``, ``serve``. Nach ``serve`` antwortet er auf Kommandos, bis der
-Service die Verbindung schließt.
+Drehbuch: eine Zeile je Schritt. ``ready``, ``wait SEKUNDEN``, ``say TEXT``, ``hang``,
+``fail URSACHE``, ``exit CODE``, ``serve``. Nach ``hang`` schweigt er, bis :func:`wake` ihn weckt.
+Nach ``serve`` antwortet er auf Kommandos, bis der Service die Verbindung schließt.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ SCENARIO_FILE = "scenario.txt"
 CALLS_FILE = "calls.txt"
 LANGUAGE_FILE = "language.txt"
 PID_FILE = "pid.txt"
+WAKE_FILE = "wake.txt"
 SERVE = "ready\nserve"
 
 _START_SCRIPT = """#!/bin/sh
@@ -67,6 +68,11 @@ def play(directory: Path, scenario: str) -> None:
     (directory / SCENARIO_FILE).write_text(scenario, encoding="utf-8")
 
 
+def wake(directory: Path) -> None:
+    """Lass den Lauf weitermachen, der gerade hängt."""
+    (directory / WAKE_FILE).touch()
+
+
 def calls(directory: Path) -> list[str]:
     """Nenne, was die Läufe bisher erlebt haben, in zeitlicher Reihenfolge."""
     file = directory / CALLS_FILE
@@ -93,7 +99,9 @@ def main(directory: Path, socket_path: str, ini: str) -> int:
         elif step == "say":
             print(argument, flush=True)
         elif step == "hang":
-            time.sleep(float(argument))
+            forgotten = time.monotonic() + 30.0  # Dann ist der Test längst vorbei.
+            while not (directory / WAKE_FILE).exists() and time.monotonic() < forgotten:
+                time.sleep(0.005)
             _send_status(connection)
         elif step == "fail":
             event = {"type": "event", "name": "control_failed", "severity": "error"}

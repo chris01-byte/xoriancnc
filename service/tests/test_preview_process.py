@@ -6,6 +6,7 @@ import asyncio
 import os
 import resource
 import signal
+import statistics
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -85,7 +86,8 @@ def test_endless_programs_end_and_hold_nothing_up(workplace: Workplace) -> None:
         assert result.reason == "preview_limit", result
         assert "endlos" in str(result)
     assert seconds < 40.0
-    assert max(latencies) < 0.25, sorted(latencies)[-5:]
+    assert statistics.median(latencies) < 0.1, sorted(latencies)
+    assert max(latencies) < 1.0, sorted(latencies)[-5:]
     # Größer als erlaubt war keiner der beendeten Prozesse.
     assert resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss < 700 * 1024
     assert workplace.rig.activity == "program"

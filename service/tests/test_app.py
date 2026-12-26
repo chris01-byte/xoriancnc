@@ -37,6 +37,16 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     os.umask(before)
 
 
+@pytest.fixture
+def refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Startet der Service trotzdem, ist der Test sofort rot. Sonst liefe er für immer mit."""
+
+    def started(_supervisor: RuntimeSupervisor) -> None:
+        pytest.fail("Der Service ist trotzdem gestartet.")
+
+    monkeypatch.setattr(RuntimeSupervisor, "start", started)
+
+
 @asynccontextmanager
 async def _service(
     home: Path, monkeypatch: pytest.MonkeyPatch, profile: Path, **options: object
@@ -172,6 +182,7 @@ def test_the_address_can_be_shown_again(home: Path, capsys: pytest.CaptureFixtur
     assert capsys.readouterr().out == f"http://127.0.0.1:8400/#key={key}\n"
 
 
+@pytest.mark.usefixtures("refused")
 def test_without_a_key_the_service_does_not_start(
     repository_root: Path, home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -311,6 +322,7 @@ def test_the_named_release_is_the_one_that_counts(
     assert given[-1] == home / "mine.toml"
 
 
+@pytest.mark.usefixtures("refused")
 def test_a_first_profile_that_does_not_count_is_not_remembered(
     repository_root: Path, home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

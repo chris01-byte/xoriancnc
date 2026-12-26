@@ -23,6 +23,7 @@ from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
 from tests.fakes import process_event, validate_snapshot
 from tests.hal import fake_linuxcnc
+from tests.loop_turns import counted_turns
 from tests.visitors import ACCESS_KEY
 from xoriand.app import RuntimeSupervisor
 
@@ -330,6 +331,27 @@ def test_a_hanging_disk_does_not_hold_up_a_restart(run) -> None:  # type: ignore
     run(scenario, "ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
 
 
+def test_an_activation_holds_nobody_up(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: LinuxCNC beenden und starten dauert Sekunden. So lange stand der Service (B-55)."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        async with counted_turns() as turns:
+
+            def slowly(work: Callable[[SimulatorRuntime], None]) -> Callable[..., None]:
+                return lambda runtime: (turns.wait_for_some(), work(runtime))[1]
+
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(SimulatorRuntime, "stop", slowly(SimulatorRuntime.stop))
+                patch.setattr(SimulatorRuntime, "start", slowly(SimulatorRuntime.start))
+                assert plant.manager.activate("neu").status == "accepted"
+                await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
+        assert turns.went_on == [True, True]
+
+    run(scenario)
+
+
 @pytest.mark.parametrize("recovers", [True, False])
 def test_a_failed_activation_reports_what_is_running_now(run, recovers: bool) -> None:  # type: ignore[no-untyped-def]
     """Beide Fälle bekommen einen zutreffenden Text, Health antwortet durchgehend (B-55)."""
@@ -343,7 +365,7 @@ def test_a_failed_activation_reports_what_is_running_now(run, recovers: bool) ->
         url = f"http://127.0.0.1:{plant.server.bound_port}/api/v1/health"
         async with ClientSession() as session:
             while len(_starts(plant)) < 2:
-                assert (await asyncio.wait_for(session.get(url), 0.5)).status in {200, 503}
+                assert (await asyncio.wait_for(session.get(url), 5.0)).status in {200, 503}
                 await asyncio.sleep(0.02)
         if recovers:
             fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)

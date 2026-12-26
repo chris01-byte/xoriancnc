@@ -231,7 +231,7 @@ def test_reports_the_cause_given_by_the_machine_process(stage: Stage) -> None:
     """# SAFETY: Fällt milltask aus, weiß es der Service sofort und genau einmal (B-09)."""
     control = stage.connected("ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
 
-    assert _until(lambda: control.state == "failed", 1.0)
+    assert _until(lambda: control.state == "failed")
 
     assert control.failure is not None
     assert control.failure.cause == "milltask hat sich beendet."
@@ -260,7 +260,7 @@ def test_notices_a_machine_process_that_dies_without_a_word(stage: Stage) -> Non
     """Das Ende der Verbindung genügt als Beweis."""
     control = stage.connected("ready\nwait 0.3\nexit 137")
 
-    assert _until(lambda: control.state == "failed", 1.0)
+    assert _until(lambda: control.state == "failed")
     assert control.failure is not None
     assert control.failure.cause == "Der Maschinenprozess hat sich beendet."
 
@@ -270,16 +270,17 @@ def test_a_silent_control_is_ended_and_never_returns(stage: Stage) -> None:
 
     Niemand wüsste, was in der Zwischenzeit lief, etwa ein Jog ohne Totmann.
     """
-    control = stage.connected("ready\nhang 0.9\nserve")
+    control = stage.connected("ready\nhang\nserve")
 
-    assert _until(lambda: control.state == "failed", 1.0)
+    assert _until(lambda: control.state == "failed")
     assert control.failure is not None
     assert control.failure.cause == "Die Steuerung antwortet nicht."
     with pytest.raises(ControlUnavailableError):
         control.request("program.stop", {})
 
     # Der Maschinenprozess kommt zurück und findet die Verbindung geschlossen.
-    assert _until(lambda: "service gone" in stage.calls, 2.0)
+    fake_linuxcnc.wake(stage.directory)
+    assert _until(lambda: "service gone" in stage.calls)
     assert control.state == "failed"
     assert [event["name"] for event in control.drain_events()] == ["control_failed"]
 
@@ -315,7 +316,7 @@ def test_values_get_old_when_only_the_supervision_hangs(
     control = stage.connected()
     before = control.measured_at
     assert before is not None
-    assert _until(lambda: control.measured_at != before, 1.0)
+    assert _until(lambda: control.measured_at != before)
 
     go_on = threading.Event()
     read_messages = Control._read_messages
@@ -334,7 +335,7 @@ def test_values_get_old_when_only_the_supervision_hangs(
         assert control.measured_at == stuck < time.monotonic() - 0.3
     finally:
         go_on.set()
-    assert _until(lambda: control.measured_at != stuck, 1.0)
+    assert _until(lambda: control.measured_at != stuck)
 
     control.stop()
     assert control.measured_at is None
@@ -415,7 +416,7 @@ def test_linuxcnc_cleans_up_itself_after_a_frozen_machine_process(
 ) -> None:
     """Wer gleich alles tötet, lässt den Echtzeitteil und eine Sperrdatei zurück."""
     monkeypatch.setattr("core.machine.control._FROZEN_END_SECONDS", 0.2)
-    control = stage.connected("ready\nhang 30")
+    control = stage.connected("ready\nhang")
 
     assert _until(lambda: control.state == "failed", 2.0)
     control.stop()
@@ -436,7 +437,7 @@ def test_without_its_start_script_linuxcnc_is_ended_all_the_same(stage: Stage) -
 
     process.kill()
 
-    assert _until(lambda: control.state == "failed", 1.0)
+    assert _until(lambda: control.state == "failed")
     assert control.failure is not None
     assert control.failure.cause == "Das Startskript von LinuxCNC hat sich beendet."
     control.stop()
@@ -452,7 +453,7 @@ def test_ended_processes_that_nobody_collects_do_not_count(tmp_path: Path) -> No
         assert _until(lambda: processes_of(ini, process.pid) == [process.pid])
         process.send_signal(signal.SIGKILL)
         # Niemand ruft wait(): Der Prozess ist jetzt ein Zombie.
-        assert _until(lambda: processes_of(ini, process.pid) == [], 1.0)
+        assert _until(lambda: processes_of(ini, process.pid) == [])
         assert Path(f"/proc/{process.pid}").exists()
     finally:
         process.kill()

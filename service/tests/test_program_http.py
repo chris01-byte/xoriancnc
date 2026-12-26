@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 import os
-import time
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +17,7 @@ from api.status_stream import StatusWebSocketServer
 from core.preview.job import PreviewError
 from core.program_store import ProgramStore
 from tests.fakes import FakeService
+from tests.loop_turns import counted_turns
 from tests.visitors import ACCESS_KEY, operator_http, websocket_url
 
 
@@ -348,37 +348,26 @@ async def _client_that_leaves(tmp_path: Path) -> None:
 async def _slow_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str) -> None:
     server = _server(tmp_path, ApiSchemaValidator())
     ProgramStore(tmp_path / "programs").put("part.ngc", "M2\n")
-    for call in ("fsync", "open"):
-        original = getattr(os, call)
-
-        def slow(*arguments: object, original: Any = original, **options: object) -> object:
-            time.sleep(0.4)
-            return original(*arguments, **options)
-
-        monkeypatch.setattr(f"core.program_store.os.{call}", slow)
     await server.start()
-    gaps = [0.0]
-
-    async def tick() -> None:
-        while True:
-            begin = time.monotonic()
-            await asyncio.sleep(0.005)
-            gaps.append(time.monotonic() - begin)
-
-    ticking = asyncio.create_task(tick())
     try:
         url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs/part.ngc"
-        async with operator_http(websocket_url(server)) as session:
+        async with operator_http(websocket_url(server)) as session, counted_turns() as turns:
+            for call in ("fsync", "open"):
+                original = getattr(os, call)
+
+                def slow(*arguments: object, original: Any = original, **options: object) -> object:
+                    turns.wait_for_some()
+                    return original(*arguments, **options)
+
+                monkeypatch.setattr(f"core.program_store.os.{call}", slow)
             options = {"headers": {"content-type": "text/plain; charset=utf-8"}, "data": b"M2\n"}
-            begin = time.monotonic()
             answer = await session.request(method, url, **(options if method == "put" else {}))
             assert answer.status < 300
-            assert time.monotonic() - begin >= 0.4
     finally:
-        ticking.cancel()
         monkeypatch.undo()
         await server.close()
-    assert max(gaps) < 0.2
+    assert turns.went_on
+    assert all(turns.went_on)
 
 
 def _server(

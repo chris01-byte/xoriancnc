@@ -390,7 +390,8 @@ def test_the_values_are_as_old_as_the_last_status(
 
     # Ohne Steuerung sind es Platzhalter. Dass die gelten, weiß der Service gerade jetzt.
     control.state = "failed"
-    assert abs(runtime.measured_at - time.monotonic()) < 0.1
+    begin = time.monotonic()
+    assert begin <= runtime.measured_at <= time.monotonic()
 
 
 def test_every_switch_of_the_card_is_shown_where_it_is(

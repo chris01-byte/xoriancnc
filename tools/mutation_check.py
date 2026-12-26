@@ -122,7 +122,7 @@ FIRST_TESTS = {
     NETWORK_ACCESS: ("test_network_access.py", "test_status_stream.py"),
     CUSTOM_HAL: ("test_custom_hal.py",),
     PROGRAM_STORE: ("test_program_store.py",),
-    APP: ("test_app.py",),
+    APP: ("test_app.py", "test_runtime_supervisor.py"),
     PROFILE: ("test_profile.py",),
     STATUS_READER: ("test_status_stream.py",),
     STATUS_FIELDS: ("test_commands.py", "test_tool_table.py"),
@@ -910,6 +910,18 @@ FAULTS: tuple[Mutation, ...] = (
         APP,
         '            observed["Steuerung"] = "beendet"',
         '            observed["Steuerung"] = "ausgefallen"',
+    ),
+    Mutation(
+        "LinuxCNC zu beenden hält jeden Stopp auf",
+        APP,
+        "        await _in_own_thread(session.runtime.stop)\n",
+        "        session.runtime.stop()\n",
+    ),
+    Mutation(
+        "LinuxCNC zu starten hält jeden Stopp auf",
+        APP,
+        "            await _in_own_thread(session.runtime.start)\n",
+        "            session.runtime.start()\n",
     ),
     Mutation(
         "Das Ende der Steuerung wartet auf die Platte",

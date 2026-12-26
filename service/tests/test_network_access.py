@@ -39,6 +39,7 @@ from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.program_store import ProgramStore
 from tests.fakes import FakeService
+from tests.loop_turns import counted_turns
 from tests.visitors import ACCESS_KEY, load_setup, login, operator, websocket_url
 
 _PASSWORD = "Kühler Stahl 42"
@@ -374,15 +375,13 @@ def test_checking_a_password_holds_up_nobody() -> None:
     """# SAFETY: Eine Prüfung dauert 50 ms. In der Ereignisschleife verzögerte sie jeden Stopp."""
     gate = PasswordGate(make_password_hash(_PASSWORD))
 
-    async def scenario() -> float:
-        attempts = asyncio.gather(*(gate.admit("falsches Kennwort") for _ in range(4)))
-        longest, last = 0.0, time.monotonic()
-        while not attempts.done():
-            await asyncio.sleep(0.001)
-            longest, last = max(longest, time.monotonic() - last), time.monotonic()
-        return longest
+    async def scenario() -> int:
+        async with counted_turns() as turns:
+            await asyncio.gather(*(gate.admit("falsches Kennwort") for _ in range(4)))
+        return turns.count
 
-    assert asyncio.run(scenario()) < 0.04
+    # Stünde die Schleife bei jeder Prüfung, käme sie nur dazwischen je einmal herum.
+    assert asyncio.run(scenario()) >= 20
 
 
 def test_a_short_password_cannot_be_chosen() -> None:

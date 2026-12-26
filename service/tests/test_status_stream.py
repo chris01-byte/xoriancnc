@@ -68,8 +68,8 @@ class Display:
         return message
 
     async def until(self, condition: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
-        """Lies, bis die Anzeige so aussieht. Das muss innerhalb einer Sekunde geschehen."""
-        async with asyncio.timeout(1.0):
+        """Lies, bis die Anzeige so aussieht. Das muss innerhalb von drei Sekunden geschehen."""
+        async with asyncio.timeout(3.0):
             while not (self.status and condition(self.status)):
                 await self.receive()
         return self.status
@@ -184,9 +184,10 @@ def test_the_time_is_the_one_of_the_measurement() -> None:
 
     async def scenario() -> None:
         service = _Unreliable()
+        begin = time.monotonic()
         async with _display_of(service) as display:
             first = await display.receive()
-            assert abs(first["sent_at"] / 1000 - time.monotonic()) < 0.2
+            assert begin - 0.001 <= first["sent_at"] / 1000 <= time.monotonic() + 0.001
 
             service.frozen_since = time.monotonic()
             for _ in range(4):

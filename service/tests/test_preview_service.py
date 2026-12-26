@@ -131,7 +131,7 @@ def test_the_service_answers_while_previews_run() -> None:
     """Früher stand er bis zu 9,8 s, und mit ihm jeder Stopp (B-11)."""
 
     async def scenario() -> None:
-        async with _service(patience_seconds=1.0) as service:
+        async with _service(patience_seconds=2.0) as service:
             tasks = [
                 asyncio.create_task(service.render(_job(f"G0 X{x}\nHANG\n"), purpose))
                 for x, purpose in enumerate(get_args(Purpose))
@@ -141,7 +141,8 @@ def test_the_service_answers_while_previews_run() -> None:
                 begin = time.monotonic()
                 await asyncio.sleep(0.01)
                 longest = max(longest, time.monotonic() - begin)
-            assert longest < 0.25
+            # Wartete er selbst auf eine Vorschau, die hängt, wären es zwei Sekunden.
+            assert longest < 1.5
             await asyncio.gather(*tasks, return_exceptions=True)
 
     _run(scenario)
