@@ -588,7 +588,8 @@ def _lengths(preview: Summary, tools: Mapping[int, ToolData], in_spindle: int) -
     Hat in der Tabelle nichts eine Länge und kommt kein G43 vor, stimmt es bei einem einzigen
     Werkzeug: Dann ist der Nullpunkt mit ihm gesetzt.
     """
-    warned = set()
+    # Von jedem Werkzeug heißt es nur einmal, dass seine Länge nicht stimmt.
+    warned = {wrong.number for wrong in preview.wrong_lengths}
     for used in preview.without_length:
         warned.add(used.number)
         tool = tools.get(used.number)

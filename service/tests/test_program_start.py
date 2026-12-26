@@ -295,13 +295,20 @@ def test_a_tool_nobody_knows_the_length_of(
 
 
 @pytest.mark.parametrize(
-    ("line", "findings"),
-    [("G43", ["tool_length_zero"]), ("G40 G49 G80", []), ("G43 H7", ["tool_length_mismatch"])],
+    ("in_spindle", "line", "findings"),
+    [
+        (9, "G43", ["tool_length_zero"]),
+        (9, "G40 G49 G80", []),
+        # So ist es nach jedem Neustart. Z ist vielleicht mit einem anderen gesetzt.
+        (0, "G40 G49 G80", ["tool_length_zero"]),
+        (0, "G43 H7", ["tool_length_mismatch"]),
+    ],
 )
 def test_a_tool_without_a_length_is_no_surprise(
-    workplace: Workplace, line: str, findings: list[str]
+    workplace: Workplace, in_spindle: int, line: str, findings: list[str]
 ) -> None:
     """# SAFETY: Mit G43 führe es um die fehlende Länge zu tief. LinuxCNC nennt das selbst „G49“."""
+    workplace.rig.move(f"M61 Q{in_spindle}")
     workplace.load(f"T9 M6\n{line}\nG1 Z-30 F900\nM2\n")
     check = workplace.check()
 

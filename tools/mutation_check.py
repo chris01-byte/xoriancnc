@@ -46,8 +46,9 @@ UNRELATED = (
 )
 # Starten Prozesse und warten auf sie. Sie laufen zuletzt, meist ist der Fehler dann schon bemerkt.
 WAITING = ("test_control.py", "test_runtime_supervisor.py", "test_preview_service.py")
-# Alle Tests zusammen brauchen in der CI etwa 80 s.
-TEST_TIMEOUT_SECONDS = 180
+# Nur ein Netz. Der Service braucht in der CI etwa 80 s, die Skripte mehr, wenn vier Durchläufe sich
+# einen Rechner teilen.
+TEST_TIMEOUT_SECONDS = 600
 
 COMMANDS = "core/commands.py"
 SIMULATOR = "core/simulator.py"
@@ -396,6 +397,12 @@ FAULTS: tuple[Mutation, ...] = (
         PROGRAM_CHECK,
         "    if len({in_spindle, *(used.number for used in preview.tools)}) > 1:\n",
         "    if len({in_spindle, *(used.number for used in preview.tools)} - {0}) > 1:\n",
+    ),
+    Mutation(
+        "Zu demselben Werkzeug fragt der Dialog zweimal",
+        PROGRAM_CHECK,
+        "    warned = {wrong.number for wrong in preview.wrong_lengths}\n",
+        "    warned = set()\n",
     ),
     Mutation(
         "Ein Werkzeug gilt schon vor seinem G43 als eines ohne Länge",

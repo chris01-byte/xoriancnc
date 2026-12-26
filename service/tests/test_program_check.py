@@ -200,6 +200,14 @@ def test_a_tool_before_the_first_change_counts_as_well(
     assert [finding.code for finding in findings] == expected
 
 
+def test_nobody_is_asked_twice_about_one_tool(profile: MachineProfile) -> None:
+    """Mit der Länge eines anderen und ohne eine eigene: Dass etwas fehlt, sagt schon die eine."""
+    wrong = WrongLength(7, 3, 50.0, 0.0)
+    preview = Summary(INSIDE, tools=(UsedTool(7, 2),), wrong_lengths=(wrong,))
+    findings = _find(profile, preview, TOOLS)
+    assert [finding.code for finding in findings] == ["tool_length_mismatch"]
+
+
 def test_parking_with_an_empty_spindle_is_no_second_tool(profile: MachineProfile) -> None:
     """Am Ende nimmt „T0 M6“ das Werkzeug heraus, und Z fährt danach noch auf eine Höhe."""
     preview = Summary(INSIDE, tools=(UsedTool(7, 2),), uncompensated=(UsedTool(0, 90),))
