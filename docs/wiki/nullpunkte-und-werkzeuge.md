@@ -29,7 +29,8 @@ immer. Mehrere helfen, wenn mehrere Werkstücke gleichzeitig aufgespannt sind.
 
 1. Ansicht **„Einrichten“**, das Koordinatensystem wählen, meist G54.
 2. Die Achse genau an die gewünschte Stelle fahren.
-3. **„X auf 0 setzen“** drücken und bestätigen. Genauso für Y und Z.
+3. **„X auf 0 setzen“** drücken und bestätigen. Genauso für Y. Für Z zuerst
+   [Z einrichten](#z-einrichten-schritt-für-schritt) lesen, dort zählt auch die Werkzeuglänge.
 
 An einer Kante steht die Mitte der Spindel um den halben Durchmesser des Fräsers daneben. Das muss man
 einrechnen: Berührt ein 6-mm-Fräser die linke Kante von links, steht die Spindel bei X −3. Dann nicht auf 0
@@ -93,6 +94,8 @@ Werkzeug. Ein neues Werkzeug vorher [anlegen](#werkzeuge-anlegen) und als Länge
    übernehmen“**. Eine Rückfrage nennt die Zahl. Sie ist die Länge ab der Spindelnase und muss zum Augenschein
    passen.
 4. **„Länge übernehmen“** drücken, danach **„Werkzeug speichern“**. Erst dann gilt sie.
+5. **Zum Schluss wieder G54 wählen.** Bleibt G59.3 gewählt, läuft das nächste Programm am falschen Ort, und
+   niemand fragt nach.
 
 **Für jedes Werkstück: die Höhe setzen.**
 
@@ -100,8 +103,15 @@ Werkzeug. Ein neues Werkzeug vorher [anlegen](#werkzeuge-anlegen) und als Länge
 2. Ein Werkzeug einsetzen und nennen: in MDI `M61 Q1`, dann `G43 H1` (hier für T1).
 3. Damit die Oberseite des Werkstücks berühren und **„Z auf 0 setzen“** drücken.
 
-**Danach prüfen:** In MDI `G0 Z50` eingeben, mit der Hand am Not-Aus. Die Spitze muss 50 mm über dem Werkstück
-stehen.
+**Danach mit einem zweiten Werkzeug prüfen.** Mit dem ersten stimmt es immer, auch wenn eine Länge falsch ist.
+
+1. Z nach oben fahren, T2 einsetzen, in MDI `M61 Q2`, dann `G43 H2`.
+2. Den Regler für den Eilgang auf 10 % stellen und eine Hand an den Not-Aus legen.
+3. In MDI `G0 Z50` eingeben. Die Spitze muss 50 mm über dem Werkstück stehen. Tut sie es nicht, ist eine der
+   beiden Längen falsch.
+
+**Wer später die Länge des Werkzeugs ändert, mit dem Z gesetzt wurde, setzt Z danach neu auf 0.** Sonst fährt
+es um den Unterschied zu tief oder zu hoch.
 
 > [!CAUTION]
 > Die Oberfläche übernimmt die Höhe im gerade gewählten Koordinatensystem. Ist beim Übernehmen ein anderes gewählt als G59.3, stimmt die
@@ -115,4 +125,14 @@ LinuxCNC sieht das Werkzeug nicht. Es merkt sich nur, was man ihm gesagt hat. Da
 - **nach einem abgebrochenen Wechsel:** Dann glaubt es, das vorige stecke noch. Links steht dann **„vielleicht
   T…“**.
 
-In beiden Fällen die richtige Nummer nennen: in MDI `M61 Q…`, bei leerer Spindel `M61 Q0`.
+In beiden Fällen **Nummer und Länge** nennen, zwei Zeilen in MDI:
+
+| In der Spindel steckt | Eingeben |
+|---|---|
+| zum Beispiel T3 | `M61 Q3`, danach `G43 H3` |
+| nichts | `M61 Q0`, danach `G49` |
+
+> [!CAUTION]
+> **`M61` allein ändert nur die Nummer, nicht die Länge.** Der Fräser fährt dann um seine Länge zu tief ins
+> Werkstück. Neben dem T muss danach **„Länge …“** mit dem Wert aus der Tabelle stehen und nicht
+> „ohne Längenkorrektur“.

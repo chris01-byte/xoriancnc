@@ -19,12 +19,33 @@ Seite nennt, was XorianCNC davon annimmt, was es ablehnt und warum.
 | Regel | Grund |
 |---|---|
 | höchstens 1 MiB | Mehr nimmt der Service zurzeit nicht an |
-| Name aus Buchstaben, Ziffern, Punkt, Strich und Unterstrich, ohne Leerzeichen und Umlaute, höchstens 128 Zeichen | sonst lehnt der Service ihn ab |
-| Ende mit `M2` oder `M30` | sonst ist der Start gesperrt |
-| Text in UTF-8 | andere Kodierungen lehnt der Service ab |
+| Name aus Buchstaben, Ziffern, Punkt, Strich und Unterstrich, ohne Leerzeichen und Umlaute, höchstens 128 Zeichen, vorn ein Buchstabe oder eine Ziffer | sonst lehnt der Service ihn ab. Ein Programm mit demselben Namen wird ohne Rückfrage ersetzt |
+| Ende mit `M2` oder `M30` | ohne ein Ende ist der Start gesperrt |
+| Text in UTF-8 | sonst werden Umlaute in Kommentaren unleserlich |
 
-Ein kleines Beispiel, das im Simulator läuft, liegt unter
-[`profiles/beispiele/nut.ngc`](../../profiles/beispiele/nut.ngc).
+So kann ein Programm mit einem Werkzeug anfangen und aufhören:
+
+```gcode
+(Grundgerüst: Nullpunkt auf der Oberseite des Werkstücks)
+G21 G90 G17
+T1 M6
+G43 H1
+M3 S12000
+G0 X20 Y20
+G0 Z5
+G1 Z-1 F200
+G1 X80 F600
+G0 Z50
+M5
+M30
+```
+
+`G43 H1` schaltet die Länge ein, `G0 Z5` endet 5 mm über dem Werkstück, und erst `G1` geht mit Vorschub
+hinein.
+
+> [!NOTE]
+> [`profiles/beispiele/nut.ngc`](../../profiles/beispiele/nut.ngc) ist nur zum Ausprobieren im Simulator da und **keine Vorlage**.
+> Es schaltet keine Spindel ein, hebt die Längenkorrektur auf und fährt im Eilgang unter die Null.
 
 ## Programme aus CAM
 
@@ -53,8 +74,8 @@ nach:
 | Vorschub in mm/min, Drehzahl fest | `G94 G97` |
 | Ecken auf 0,05 mm genau | `G64 P0.05` |
 
-**Nicht zurückgesetzt** werden das gewählte Koordinatensystem und die Längenkorrektur. Den Nullpunkt nennt der
-Startdialog.
+**Nicht zurückgesetzt** werden das gewählte Koordinatensystem, die Längenkorrektur und Verschiebungen mit
+`G92` oder `G52`. Den Nullpunkt, der daraus folgt, nennt der Startdialog.
 
 ## Befehle
 
@@ -68,12 +89,12 @@ Die Befehle führt LinuxCNC aus. Die häufigsten:
 | `G53` | diese Zeile in Maschinenkoordinaten |
 | `G54` bis `G59.3` | Koordinatensystem wählen |
 | `G43 H…`, `G49` | Längenkorrektur ein und aus |
-| `G73`, `G81` bis `G89` | Bohrzyklen |
+| `G73`, `G81`, `G82`, `G83`, `G85`, `G89` | Bohrzyklen. Andere siehe [unten](#was-gesperrt-ist) |
 | `G64 P…` | erlaubte Abweichung an Ecken |
 | `T… M6` | Werkzeug wechseln |
 | `M3 S…`, `M4 S…`, `M5` | Spindel ein rechts, ein links, aus |
 | `M7`, `M8`, `M9` | Kühlung |
-| `M0`, `M1` | anhalten, bis jemand **„Fortsetzen“** hält |
+| `M0`, `M1` | anhalten, bis jemand **„Fortsetzen“** hält. Spindel und Kühlung laufen weiter |
 | `M2`, `M30` | Ende |
 
 Jeden Befehl erklärt das [Handbuch von LinuxCNC](https://linuxcnc.org/docs/stable/html/gcode.html).
@@ -84,7 +105,7 @@ Jeden Befehl erklärt das [Handbuch von LinuxCNC](https://linuxcnc.org/docs/stab
 `PROBEOPEN` schreiben Dateien, und manche Namen von Unterprogrammen führt LinuxCNC als Befehl des Rechners
 aus.
 
-**Beim Start** sperrt die Prüfung alles, womit die Maschine etwas anderes fahren würde, als die Vorschau
+**Beim Start** sperrt die Prüfung Befehle, mit denen die Maschine etwas anderes fahren würde, als die Vorschau
 zeigt. Zum Beispiel:
 
 | Gesperrt | Stattdessen |
@@ -100,6 +121,11 @@ zeigt. Zum Beispiel:
 Der Dialog nennt Zeile und Grund. Die ganze Liste steht unter
 [Programm laden, prüfen, starten](../service/steuerung.md#programm-laden-prüfen-starten).
 
+> [!CAUTION]
+> **`G74`, `G84`, `G86`, `G87` und `G88` nicht benutzen.** Die Prüfung lässt sie noch durch. `G88` hält in der Tiefe, damit jemand
+> von Hand herausfährt, aber Joggen geht dort nicht. `G87` fährt im Eilgang versetzt in die Bohrung. `G74` und `G84` kehren die Spindel um,
+> ohne dass Z dazu passt.
+
 ## Der Startdialog
 
 ![Der Startdialog](bilder/startdialog.png)
@@ -108,8 +134,8 @@ Der Dialog nennt Zeile und Grund. Die ganze Liste steht unter
 
 | Anzeige | Bedeutung |
 |---|---|
-| **„Start gesperrt“** | So darf es nicht laufen. Programm, Nullpunkt oder Werkzeugtabelle ändern, dann **„Neu prüfen“** |
-| **„Vor dem Start bestätigen“** | Es kann richtig sein, aber das weiß nur ein Mensch. Jeden Punkt lesen und abhaken |
+| **„Start gesperrt“** | So darf es nicht laufen. **„Abbrechen“**, Programm, Nullpunkt oder Werkzeugtabelle ändern, dann wieder **„Start“**. Ein geändertes Programm vorher neu laden |
+| **„Vor dem Start bestätigen“** | Es kann richtig sein, aber das weiß nur ein Mensch. Jeden Punkt lesen und erst abhaken, wenn er stimmt |
 | **„Hinweise“** | Gut zu wissen, hält nicht auf |
 
 Am häufigsten kommen diese:
@@ -118,28 +144,35 @@ Am häufigsten kommen diese:
 |---|---|
 | Eine Achse fährt weiter als erlaubt | Der Nullpunkt liegt zu nah am Rand, oder die Werkzeuglänge stimmt nicht |
 | Ein Werkzeug steht nicht in der Tabelle | In der Ansicht **„Werkzeuge“** anlegen |
-| Ein Werkzeug hat die Länge 0 | Länge messen und eintragen |
-| Es gilt ein anderes Koordinatensystem als zuletzt | Jedes Programmende stellt auf `G54` zurück |
-| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. In MDI mit `M61 Q…` nennen |
+| Ein Werkzeug hat die Länge 0 | Länge messen und eintragen. Wer damit Z gesetzt hat, setzt Z danach neu |
+| Es gilt ein anderes Koordinatensystem als zuletzt | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück |
+| Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung** |
+| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. Das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt) |
 
 Nach der Prüfung darf sich nichts ändern. Bewegt jemand eine Achse oder setzt einen Nullpunkt, ist sie
 ungültig, und der Dialog verlangt eine neue.
 
-**Was die Prüfung nicht weiß:** wo Spannmittel und Rohteil sind, ob das richtige Werkzeug steckt und ob
-Vorschub und Drehzahl zum Werkstoff passen.
+**Was die Prüfung nicht weiß:** wo Spannmittel und Rohteil sind, ob das richtige Werkzeug steckt, ob die
+Längen in der Tabelle stimmen und ob Vorschub und Drehzahl zum Werkstoff passen.
 
 ## Im Lauf
 
 - **Gefahren wird die Kopie vom Laden.** Wer das Original ändert, muss neu laden.
-- **Fortschritt und Restzeit** sind geschätzt. Im Simulator lagen sie meist 5 bis 20 % zu niedrig.
-  Werkzeugwechsel zählen nicht mit.
+- **Die Restzeit** ist geschätzt. Im Simulator war sie meist 5 bis 20 % zu kurz, bei Gewinden mit `G33` viel
+  zu lang. Werkzeugwechsel zählen nicht mit.
 - **Verlässt eine Achse den geprüften Bereich,** hält die Maschine an. Das darf nie vorkommen. Protokoll
   speichern und melden.
 
 ## Nach dem Ende
 
-Spindel und Kühlung sind aus, es gelten wieder Millimeter und absolute Maße. Das Koordinatensystem steht auf
-`G54`, auch wenn das Programm ein anderes benutzt hat.
+Spindel und Kühlung sind aus, es gelten wieder Millimeter und absolute Maße. Nach `M2` oder `M30` steht das
+Koordinatensystem auf `G54`, auch wenn das Programm ein anderes benutzt hat.
 
 Nach einem **„Stopp“** sind Spindel und Kühlung ebenfalls aus. Das Koordinatensystem bleibt aber das, welches
-zuletzt galt. Der nächste Start beginnt wieder mit der ersten Zeile. Mitten im Programm einsteigen geht nicht.
+zuletzt galt.
+
+> [!CAUTION]
+> **Vor einem neuen Start zuerst Z nach oben fahren,** bis das Werkzeug frei ist. Das Programm beginnt wieder mit der ersten Zeile, und zwar dort, wo
+> die Achsen gerade stehen. Steckt der Fräser noch im Material, fährt er quer durch das Werkstück.
+
+Mitten im Programm einsteigen geht nicht.

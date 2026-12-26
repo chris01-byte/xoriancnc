@@ -132,9 +132,9 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Das Programm endet mit % und eingeschalteter Radiuskorrektur | `G40` und `M30` vor das `%` schreiben |
 | Hier endet die Datei ohne M2, M30 oder % | `M2` anhängen |
 | Werkzeug T… hat … die Länge 0 | Länge messen und eintragen. Bestätigen nur, wenn der Nullpunkt mit diesem Werkzeug gesetzt ist |
-| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. In MDI mit `M61 Q…` nennen, neu prüfen |
+| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. In MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
 | Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen, im Programm fehlt ein `G43`. Oder hinter `G43` steht das `H` eines anderen |
-| Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt. Ist es ein anderes, in MDI mit `M61 Q…` nennen, neu prüfen |
+| Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt. Ist es ein anderes, in MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
 | Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück. Das richtige System wählen, neu prüfen |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
@@ -178,7 +178,10 @@ ausschaltet. Der Dialog nennt das Werkzeug.
 | `T0 M6` | Die Spindel soll leer werden. Gefragt wird auch, wenn sie es schon ist |
 | Nach dem Wechsel | Z bleibt oben, bis das Programm es bewegt. Dessen Länge gilt erst mit `G43` |
 | „LinuxCNC wartet auf …, nicht auf …" | Die Bestätigung nannte ein anderes Werkzeug. Es bewegt sich nichts |
-| Stopp, Not-Aus oder Ausschalten beim Warten | Der Wechsel ist abgebrochen, LinuxCNC rechnet weiter mit dem vorigen Werkzeug oder einer leeren Spindel. Steckt schon das neue, in MDI nennen: `M61 Q…`. Sonst fragt die nächste Startprüfung danach |
+| Stopp, Not-Aus oder Ausschalten beim Warten | Der Wechsel ist abgebrochen, LinuxCNC rechnet weiter mit dem vorigen Werkzeug oder einer leeren Spindel. Steckt schon das neue, in MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Sonst fragt die nächste Startprüfung danach |
+
+SAFETY: `M61` allein ändert nur die Nummer. Die Längenkorrektur bleibt, wie sie war, nach einem Neustart also 0.
+Der Fräser fährt dann um seine Länge zu tief.
 
 Im Profil muss die Null der Z-Achse deshalb oben liegen (`travel_max_mm = 0`). Ein anderes Profil
 lehnt der Service ab und nennt die richtigen Werte.

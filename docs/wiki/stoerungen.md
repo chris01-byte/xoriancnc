@@ -27,13 +27,13 @@ XorianCNC nennt fast immer den Grund. Er steht an drei Stellen:
 |---|---|---|
 | **„Not-Aus“** | Der Taster ist gedrückt oder noch nicht zurückgesetzt | Entriegeln, einschalten, referenzieren |
 | **„Nicht referenziert“** | Nach jedem Einschalten so | **„Referenzfahrt“** |
-| **„Steuerung ausgefallen“** | LinuxCNC läuft nicht mehr, die Ursache steht dabei | Steht die Maschine nicht: Not-Aus. Sonst Ursache beheben, **„Steuerung neu starten“**, einschalten, referenzieren, **Nullpunkte prüfen** |
+| **„Steuerung ausgefallen“** | LinuxCNC läuft nicht mehr, die Ursache steht dabei | Steht die Maschine nicht: Not-Aus. Sonst Ursache beheben, **„Steuerung neu starten“**, einschalten, referenzieren, [eingesetztes Werkzeug nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt), **Nullpunkte prüfen** |
 | Werte sind blass | Sie sind älter als eine halbe Sekunde | Warten, meist ist es gleich vorbei |
 | **„Keine Verbindung zur Maschine“** | Seit zwei Sekunden kommt nichts Neues. Ein Programm kann weiterlaufen | Soll die Maschine stehen: Not-Aus. Sonst warten, die Seite versucht es von allein |
 | **„Stopp nicht zugestellt“**, **„Stopp nicht bestätigt“**, **„Stopp nicht ausgeführt“** | Der Stopp kam nicht an, oder niemand meldet, dass die Maschine steht | Not-Aus |
 | **„Kein Zugang“** | Diese Seite hat den Zugangsschlüssel nicht | Seite über die [richtige Adresse](#das-fenster-ist-zu) öffnen |
 | Nicht lesbar: … | Einzelne Angaben fehlen, die übrigen stimmen | Der Grund steht im Protokoll. „Stopp“ und Ausschalten gehen trotzdem |
-| **„vielleicht T…“** | Nach einem abgebrochenen Wechsel ist unklar, was steckt | Nachsehen und in MDI mit `M61 Q…` nennen |
+| **„vielleicht T…“** | Nach einem abgebrochenen Wechsel ist unklar, was steckt | Nachsehen und [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt) |
 | Eine Taste ist grau | Es geht gerade nicht | Das Zustandsfeld sagt, was vorher nötig ist |
 | **„gesperrt“** auf einer Taste | Die Funktion ist noch nicht sicher und deshalb abgeschaltet | Ein Druck darauf nennt den Grund |
 

@@ -31,10 +31,10 @@ kann.
 | **„Stopp“ geht immer,** solange die Steuerung läuft. Es hält die Achsen an und schaltet die Spindel aus | Man muss nicht erst den richtigen Zustand haben |
 | **Stopp-Leiter:** Wirkt das Anhalten nicht, folgt von allein die nächste, härtere Stufe | Ein hängendes LinuxCNC lässt die Achsen nicht weiterfahren |
 | **Totmann:** Ein gehaltener Jog endet, wenn die Oberfläche ihn 0,5 s lang nicht erneuert | Eine Achse fährt nicht weiter, wenn Browser oder Netz hängen |
-| **Freigabekette im Echtzeitteil:** Fehlt das Lebenszeichen 0,15 s, bremst sie, nach 0,3 s schaltet sie ab | Auch ein Absturz der Steuerung hält Achsen und Spindel an |
+| **Freigabekette im Echtzeitteil:** Fehlt das Lebenszeichen 0,15 s, bremst sie, nach 0,3 s schaltet sie ab | Auch ein Absturz der Steuerung hält die Achsen an und schaltet die Spindel aus. Eine Referenzfahrt endet dabei ohne Bremsen, mit dem Abschalten |
 | **Referenz verfällt beim Ausschalten** | Eine von Hand verschobene Achse fährt nicht an die falsche Stelle |
-| **Startprüfung:** Ohne sie startet kein Programm | Wege außerhalb des Verfahrwegs, fehlende Werkzeuge und falsche Längen fallen vorher auf |
-| **Laufkopie:** Gefahren wird nur, was geprüft wurde | Eine Änderung an der Datei wirkt nicht mitten im Lauf |
+| **Startprüfung:** Ohne sie startet kein Programm | Wege außerhalb des Verfahrwegs, fehlende Werkzeuge und ein vergessenes `G43` nach einem Wechsel fallen vorher auf |
+| **Laufkopie:** Gefahren wird die Fassung, die geprüft wurde | Eine Änderung an der Datei wirkt nicht mitten im Lauf |
 | **Halten statt Tippen** beim Werkzeugwechsel und bei „Fortsetzen“ | Ein Versehen setzt die Spindel nicht in Gang |
 | **Alte Werte verschwinden** nach 2 s | Niemand verlässt sich auf eine eingefrorene Anzeige |
 
@@ -48,7 +48,7 @@ Gemessen im Simulator bei 1500 mm/min:
 
 | Es fällt aus | Die Achsen stehen nach | Weg |
 |---|---|---|
-| Browser oder Netz, beim gehaltenen Jog | spätestens 0,7 s, davon 0,5 s Wartezeit | je nach Tempo |
+| Browser oder Netz, beim gehaltenen Jog | 0,5 s, hinter einer trägen Leitung bis 0,7 s, dazu der Bremsweg | 12 mm |
 | Browser oder Netz, im Programm | **gar nicht,** das Programm läuft weiter | – |
 | Service | 0,15 s | 2 mm |
 | LinuxCNC | 0,25 bis 0,35 s | 5 bis 7,5 mm |
@@ -61,10 +61,13 @@ und Teil zerstören.
 
 - **Spannmittel und Rohteil.** Eine Bahn durch den Schraubstock fällt in keiner Prüfung auf.
 - **Das Werkzeug, das wirklich steckt.** Sie kennt nur die Nummer, die ein Mensch bestätigt hat.
+- **Ob die Längen in der Werkzeugtabelle stimmen.** Sie rechnet mit dem, was dort steht.
 - **Ob Vorschub und Drehzahl zum Werkstoff passen.**
 - **Ob ein Mensch in der Maschine steht.**
 
-Deshalb: neue Programme zuerst hoch über dem Werkstück fahren, mit wenig Vorschub und der Hand am Not-Aus.
+Deshalb: neue Programme zuerst in der Luft fahren. Dazu Z dort auf 0 setzen, wo die Spitze 50 mm über dem
+Werkstück steht, und danach Z neu einrichten. Die Regler für **Vorschub und Eilgang** auf 10 bis 20 % stellen,
+eine Hand an den Not-Aus. Der Regler für den Vorschub allein bremst `G0` nicht.
 
 ## Zugang: Wer darf die Maschine bewegen?
 

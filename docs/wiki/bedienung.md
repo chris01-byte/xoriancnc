@@ -43,19 +43,25 @@ Die Seite rollt nie. Was hier steht, steht in jeder Ansicht an derselben Stelle.
 | **„Joggen“**, **„Referenzfahrt“**, **„Vorgang läuft“**, **„Programm läuft“** | Achsen fahren | Hände weg |
 | **„Pause“** | Ein Programm ist angehalten und geht auf Druck weiter | **„Fortsetzen“** oder **„Stopp“** |
 | **„Werkzeugwechsel“** | Das Programm wartet auf ein Werkzeug | [Werkzeug wechseln](#werkzeug-wechseln) |
-| **„Störung“** | LinuxCNC ist ausgefallen | [Störungen](stoerungen.md) |
+| **„Störung“** | LinuxCNC ist ausgefallen. In der Ansicht steht **„Steuerung ausgefallen“** mit der Ursache | [Störungen](stoerungen.md#was-ich-sehe) |
 
-Darunter steht auch, ob die Spindel dreht, ausläuft oder steht. „Steht“ heißt nur dann gemessen, wenn der
-Umrichter seine Drehzahl meldet. Sonst heißt es „Spindel aus oder im Auslauf“, und man sieht selbst nach.
+Steht darunter „Nicht lesbar“, ist unbekannt, ob sich etwas bewegt. Dann so vorsichtig sein, als führe die
+Maschine.
+
+Dort steht auch, was die Spindel tut. „Spindel steht“ erscheint nur, wenn der Umrichter den Stillstand
+gemessen hat. Sonst heißt es „Spindel aus oder im Auslauf“, und man sieht selbst nach.
 
 Werte, die älter als eine halbe Sekunde sind, werden blass. Nach zwei Sekunden deckt **„Keine Verbindung zur
 Maschine“** alles zu.
 
 ## Anhalten
 
-**„Stopp“** steht immer oben rechts. Es hält jede Bewegung an: Programm, einzelne Zeile, Joggen,
-Referenzfahrt. Auch die Spindel schaltet es aus, sie läuft dann aus. Es wirkt beim Drücken, nicht erst beim
-Loslassen. Die Taste Esc tut dasselbe.
+**„Stopp“** steht oben rechts, in jeder Ansicht und neben jedem Dialog. Es hält jede Bewegung an: Programm,
+einzelne Zeile, Joggen, Referenzfahrt. Auch die Spindel schaltet es aus, sie läuft dann aus. Es wirkt beim
+Drücken, nicht erst beim Loslassen. Die Taste Esc tut dasselbe.
+
+**Solange sich etwas bewegt, kein Programm hochladen und kein Protokoll speichern.** Dabei legt der Browser
+etwas über die Seite, und der nächste Druck auf „Stopp“ oder Esc geht verloren.
 
 > [!CAUTION]
 > **„Stopp“ ist kein Not-Aus.** Es braucht Software, Rechner und LinuxCNC. Ist jemand in Gefahr, immer den roten
@@ -64,7 +70,7 @@ Loslassen. Die Taste Esc tut dasselbe.
 Eine Maschine steht nicht sofort. Eine schwere braucht Sekunden, und der Weg ist länger, als man nach der
 Beschleunigung im Profil rechnen würde. Den Bremsweg misst man einmal und hängt ihn an der Maschine aus.
 
-Drei Anzeigen bedeuten: **sofort Not-Aus drücken.**
+Diese Anzeigen bedeuten: **sofort Not-Aus drücken.** Es gibt sie auch für „Maschine ausschalten“.
 
 | Anzeige | Warum |
 |---|---|
@@ -79,11 +85,14 @@ soll nichts in Gang setzen.
 
 1. Einschalten
 2. Referenzfahrt
-3. Werkstück spannen, Nullpunkt setzen
+3. Steckt schon ein Werkzeug, es der Steuerung [nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt)
 4. Werkzeuge eintragen oder prüfen
-5. Programm laden und die Bahn ansehen
-6. Starten, dabei bleiben, bei jedem Werkzeugwechsel bestätigen
-7. Am Ende **„Maschine ausschalten“**
+5. Werkstück spannen, Nullpunkt setzen
+6. Programm laden und die Bahn ansehen
+7. Starten, dabei bleiben, bei jedem Werkzeugwechsel bestätigen
+8. Am Ende **„Maschine ausschalten“**
+
+Erst die Werkzeuge, dann der Nullpunkt: Wer danach eine Werkzeuglänge ändert, muss Z neu setzen.
 
 ## Einschalten und referenzieren
 
@@ -115,7 +124,8 @@ selbst. Zum Weiterfahren neu drücken.
 Bild auf und Bild ab fahren Z. Sobald man etwas anderes berührt, schaltet es sich wieder aus.
 
 **Einzelne Zeile (MDI):** In der Ansicht **„Programm“** führt das Feld **„MDI-Zeile“** eine Zeile G-Code aus,
-etwa `G0 X10`. Steht in diesem Wiki „in MDI“, ist dieses Feld gemeint.
+etwa `G0 X10`. Steht in diesem Wiki „in MDI“, ist dieses Feld gemeint. **Die Zeile fährt sofort,** ohne
+Rückfrage und ohne Prüfung, `G0` mit vollem Eilgang.
 
 ## Ein Programm fahren
 
@@ -131,10 +141,10 @@ oder löschen.
 
 | Taste | Wirkung |
 |---|---|
-| **„Pause“** | hält an, die Spindel dreht weiter |
+| **„Pause“** | hält an, Spindel und Kühlung laufen weiter |
 | **„Fortsetzen“** | geht weiter. Eine Sekunde halten, denn danach fahren die Achsen sofort |
 | **„Einzelsatz“** | hält nach jeder Zeile an |
-| **„Stopp“** | bricht ab. Ein neuer Start beginnt wieder mit der ersten Zeile |
+| **„Stopp“** | bricht ab. Vor einem neuen Start [Z nach oben fahren](programme.md#nach-dem-ende) |
 
 Die Regler links ändern Vorschub, Eilgang und Drehzahl in Prozent. Sie folgen nur, wenn man ihren Griff zieht.
 Antippen und Wischen verstellen nichts.
@@ -145,7 +155,7 @@ Antippen und Wischen verstellen nichts.
 ## Werkzeug wechseln
 
 Verlangt das Programm ein anderes Werkzeug, geht die Spindel aus, Z fährt ganz nach oben, und ein Dialog nennt
-das Werkzeug.
+das Werkzeug. Die Kühlung läuft weiter, bis das Programm sie mit `M9` ausschaltet.
 
 1. Warten, bis **„Die Spindel steht.“** da steht. Ohne Messwert sagt der Dialog das, dann selbst nachsehen.
 2. Werkzeug einsetzen. Nummer und Durchmesser vergleichen.
@@ -153,21 +163,23 @@ das Werkzeug.
    Spindel und Achsen sofort an.**
 
 Abbrechen geht mit **„Stopp“** oben rechts. LinuxCNC rechnet dann weiter mit dem vorigen Werkzeug. Steckt
-schon das neue, muss man es sagen: in MDI `M61 Q…` mit seiner Nummer. Sonst fragt der nächste Start danach.
+schon das neue, muss man es sagen, mit Nummer und Länge: in MDI `M61 Q3`, danach `G43 H3` (hier für T3). Mehr
+dazu unter [Welches Werkzeug steckt?](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt)
 
 ## Meldungen
 
 Die Zeile oben zeigt die wichtigste ungelesene Meldung. Ein Druck darauf öffnet die Liste mit Zeit und
 Herkunft. Häufige Meldungen von LinuxCNC sind übersetzt, der englische Wortlaut steht dabei.
 
-Alles, was je geschah, steht unter **„Diagnose“** im **„Protokoll“** und lässt sich speichern. Bei einem
-Fehler hilft dieses Protokoll am meisten.
+Was geschah, steht unter **„Diagnose“** im **„Protokoll“**, nach Monaten geordnet. Zu sehen sind die neuesten
+200 Einträge, **„Protokoll speichern“** speichert den ganzen Monat. Bei einem Fehler hilft dieses Protokoll am
+meisten.
 
 ## Tasten
 
 | Taste | Wirkung |
 |---|---|
-| Esc | **„Stopp“**, immer |
+| Esc | **„Stopp“** |
 | F1 bis F6 | **„Einrichten“**, **„Ausführen“**, **„Werkzeuge“**, **„Programm“**, **„Diagnose“**, **„Konfiguration“** |
 
 Alles Weitere nennt [`tastenkuerzel.md`](../ui/tastenkuerzel.md).
@@ -175,5 +187,5 @@ Alles Weitere nennt [`tastenkuerzel.md`](../ui/tastenkuerzel.md).
 ## Zusehen
 
 Andere Geräte im selben Netz können zusehen, wenn das eingerichtet ist: Istwerte, Programm, Bahn und
-Meldungen. Bedienen können sie nichts, auch nicht anhalten. Eingerichtet wird es am Maschinenrechner, siehe
-[Kiosk-Betrieb](../service/kiosk-betrieb.md#zusehen-im-netz).
+Meldungen. Bedienen können sie nichts, auch nicht anhalten. Ein „Stopp“ gibt es dort nicht. Eingerichtet wird
+es am Maschinenrechner, siehe [Kiosk-Betrieb](../service/kiosk-betrieb.md#zusehen-im-netz).

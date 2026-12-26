@@ -39,7 +39,8 @@ und macht damit alles gelesen. Eine Meldung sagt, was war. Worauf die Maschine w
 
 **Die Regler** folgen nur, wenn jemand ihren Griff zur Seite zieht. Antippen und Wischen verstellen nichts. Mit
 der Tastatur ändern Pfeil links und rechts den Wert um 1 %. „Vielleicht T5" neben dem Werkzeug heißt: Ein
-Wechsel wurde abgebrochen, und LinuxCNC weiß nicht, was steckt. In MDI klärt das `M61 Q…` mit der richtigen Nummer.
+Wechsel wurde abgebrochen, und LinuxCNC weiß nicht, was steckt. In MDI klären
+das zwei Zeilen: `M61 Q5` für die Nummer und `G43 H5` für die Länge.
 
 ## Was über der Seite liegt
 
