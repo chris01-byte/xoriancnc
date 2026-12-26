@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
-
 import { de, interpolate } from '../i18n/de';
 import { formatWaiting } from '../i18n/format';
 import { useCover } from '../state/press-guard';
+import { useClock } from '../state/use-clock';
 
 interface ConnectionLostProps {
   /** Wann die letzten Werte gemessen wurden, `null`, wenn es noch nie welche gab. */
@@ -41,14 +40,4 @@ export function ConnectionLost({ measuredAt }: ConnectionLostProps) {
       </div>
     </section>
   );
-}
-
-/** Zähle die Sekunden mit, solange die Tafel zu sehen ist. */
-function useClock(): number {
-  const [now, setNow] = useState(() => performance.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(performance.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
 }

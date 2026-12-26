@@ -267,8 +267,10 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
       'die Anmeldung',
       <AccessDialog
         key=""
-        login={{ method: 'access_key', refusal: null }}
+        login={{ method: 'access_key', refusal: null, lockedUntil: null, retries: false }}
         onAuthenticate={vi.fn()}
+        onType={vi.fn()}
+        typed=""
         wasLoggedIn={false}
       />,
     ],
@@ -496,6 +498,7 @@ describe('Weiterdrücken nach „Stopp“', () => {
       <div onKeyDown={onKey}>
         <button>Einschalten</button>
         <input aria-label="MDI" />
+        <input aria-label="Kennwort" type="password" />
         <textarea aria-label="Code" />
       </div>,
     );
@@ -521,6 +524,10 @@ describe('Weiterdrücken nach „Stopp“', () => {
     const line = target('textbox', 'MDI');
     for (const key of ['G', ' ', 'ArrowLeft']) expect(works(key, line), key).toBe(true);
     expect(works('Enter', line)).toBe(false);
+    // Ein verschlucktes Leerzeichen sieht im Kennwort niemand.
+    const password = screen.getByLabelText('Kennwort');
+    expect(works(' ', password)).toBe(true);
+    expect(works('Enter', password)).toBe(false);
     expect(works('Enter', target('textbox', 'Code'))).toBe(true);
     // Und „Stopp“ geht immer.
     const before = onStop.mock.calls.length;

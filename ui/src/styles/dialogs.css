@@ -287,10 +287,27 @@
 .login {
   display: grid;
   gap: 14px;
-  align-content: center;
+  /* Ist sie höher als der Platz, rollt sie, und nichts davon liegt über dem Rand. */
+  align-content: safe center;
   justify-content: center;
   grid-template-columns: min(480px, 100%);
   padding: 16px;
+}
+
+/* Hier rollt die ganze Anmeldung. Rollte er für sich, schöbe das Raster ihn zusammen. */
+.login > .stop-notice {
+  grid-area: auto;
+  min-height: auto;
+  max-height: none;
+  margin: 0;
+  overflow: visible;
+}
+
+@media (max-height: 700px) {
+  .login {
+    grid-template-columns: min(760px, 100%);
+    gap: 10px;
+  }
 }
 
 .login__secret {

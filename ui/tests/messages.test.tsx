@@ -157,12 +157,20 @@ describe('Meldungsliste', () => {
     const messages: Message[] = events.map((event, index) => ({ event, afterGap: index === 1 }));
     render(<MessageList commandError={null} messages={messages} onClose={vi.fn()} />);
     vi.useRealTimers();
+    expect(screen.queryByText(de.event.gapFromAfar)).not.toBeInTheDocument();
 
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       `11:58:07${de.eventName.program_ended}Fertig.`,
       `23.12., 17:05:00Fehler von LinuxCNCSchleppfehler: Achse X.joint 0 following error${de.event.gap}`,
       `23.12., 17:04:59${de.severity.warning}Meldung 1`,
     ]);
+  });
+
+  it('schickt niemanden, der nur zusieht, nach „Diagnose“', () => {
+    const messages: Message[] = [{ event: apiEvent(1), afterGap: true }];
+    render(<MessageList commandError={null} messages={messages} onClose={vi.fn()} readOnly />);
+    expect(screen.getByRole('listitem')).toHaveTextContent('im Protokoll an der Maschine');
+    expect(screen.getByRole('listitem')).not.toHaveTextContent('Diagnose');
   });
 
   it('nennt auch das letzte abgelehnte Kommando und sagt, wenn es keine Meldung gibt', () => {

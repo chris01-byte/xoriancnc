@@ -26,7 +26,12 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => foreignSite.close());
 
-/** Versuche aus einer Webseite alles, was ein Browser erlaubt. Heraus kommt, was gelang. */
+/**
+ * Versuche aus einer Webseite alles, was ein Browser erlaubt. Heraus kommt, was gelang.
+ *
+ * Das meiste verhindert schon der Browser. Dass auch der Service jede dieser Anfragen abweist,
+ * prüfen seine eigenen Tests (`service/tests/test_access.py`).
+ */
 const attack = (page: Page) =>
   page.evaluate(async (target) => {
     const attempt = async (work: () => Promise<unknown>): Promise<string> => {

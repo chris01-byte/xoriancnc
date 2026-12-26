@@ -33,9 +33,11 @@
   gap: var(--gap);
 }
 
-/* Beobachter haben nichts zu bedienen. */
+/* Beobachter haben nichts zu bedienen. Die Uhr bleibt, sie wechselt zwischen hell und dunkel. */
 .frame[data-observer] .frame__body {
-  grid-template: 'side main' minmax(0, 1fr) / var(--side-width) minmax(0, 1fr);
+  grid-template:
+    'side main' minmax(0, 1fr)
+    'clock main' var(--views-height) / var(--side-width) minmax(0, 1fr);
 }
 
 .frame__side {

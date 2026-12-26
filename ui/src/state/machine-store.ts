@@ -28,6 +28,10 @@ export interface Rejection extends RejectedCommandResponse {
 export interface LoginState {
   method: AccessMethod;
   refusal: AccessResponse | null;
+  /** Bis dahin nimmt der Service keine Anmeldung an, gemessen wie `performance.now()`. */
+  lockedUntil: number | null;
+  /** Danach versucht es dieses Gerät von selbst noch einmal. */
+  retries: boolean;
 }
 
 /** Eine Meldung in der Liste. */
@@ -69,7 +73,7 @@ const keptMessages = 200;
 
 export const initialState: MachineStoreState = {
   connection: 'connecting',
-  login: { method: 'access_key', refusal: null },
+  login: { method: 'access_key', refusal: null, lockedUntil: null, retries: false },
   status: null,
   lastRole: null,
   freshness: 'fresh',

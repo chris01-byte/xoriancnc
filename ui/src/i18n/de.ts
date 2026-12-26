@@ -49,6 +49,12 @@ export const de = {
     not_homed: { title: 'Nicht referenziert', detail: 'Referenzfahrt fehlt: {axes}' },
     idle: { title: 'Bereit', detail: 'Achsen stehen' },
   },
+  /** Zweite Zeile für den, der nur zusieht. */
+  machineFromAfar: {
+    estop: 'Entriegeln nur an der Maschine',
+    off: 'Einschalten nur an der Maschine',
+    program_paused: 'Weiter nur an der Maschine',
+  },
   /** Zweite Zeile dazu: erst die Achsen, dann die Spindel. */
   axesToo: {
     program: 'Achsen fahren, {spindle}',
@@ -203,7 +209,7 @@ export const de = {
   access: {
     access_key: {
       title: 'Kein Zugang',
-      text: 'Bedienen darf nur, wer den Zugangsschlüssel dieses Rechners hat. Der Kiosk bringt ihn mit. In einem anderen Fenster die Adresse öffnen, die der Service beim Start im Terminal zeigt, oder ihren Schlüssel hier einfügen.',
+      text: 'Bedienen darf nur, wer den Zugangsschlüssel dieses Rechners hat. Der Bildschirm der Maschine bringt ihn mit. Fehlt er dort, erst alles sicher stillsetzen und dann den Rechner neu starten. In einem anderen Fenster die Adresse öffnen, die der Service beim Start im Terminal zeigt, oder sie hier einfügen.',
       secret: 'Zugangsschlüssel',
       refused: 'Dieser Schlüssel gilt nicht. Nach jedem Neustart des Rechners gibt es einen neuen.',
     },
@@ -213,10 +219,10 @@ export const de = {
       secret: 'Kennwort',
       refused: 'Das Kennwort stimmt nicht.',
     },
-    stopWaiting: 'Der Stopp wartet noch. Mit der Anmeldung geht er hinaus.',
     submit: 'Anmelden',
     locked:
-      'Nach zu vielen falschen Kennwörtern nimmt die Maschine {duration} lang keine Anmeldung an.',
+      'Nach zu vielen falschen Kennwörtern nimmt die Maschine noch {duration} lang keine Anmeldung an.',
+    retries: 'Danach meldet sich dieses Gerät von selbst wieder an.',
     failed: 'Keine Antwort auf die Anmeldung. Bitte noch einmal.',
   },
   locked: {
@@ -333,6 +339,7 @@ export const de = {
     noEvents: 'Keine Meldungen',
     rejected: 'Kommando abgelehnt: {reason}',
     gap: 'Davor fehlen Meldungen. Alle stehen im Protokoll unter „Diagnose“.',
+    gapFromAfar: 'Davor fehlen Meldungen. Alle stehen im Protokoll an der Maschine.',
     fromLinuxCnc: '{title} von LinuxCNC',
   },
   severity: {
@@ -575,6 +582,7 @@ export const de = {
     modbus: 'Modbus-RTU',
     network: 'Zusehen im Netz',
     networkState: { closed: 'aus', failed: 'gestört' },
+    networkUnknown: 'nicht lesbar',
     notReady: 'Keine gültigen Werte, solange die Steuerung nicht bereit ist.',
     unreadable: 'Gerade nicht lesbar.',
     release: 'Freigabekette',

@@ -38,10 +38,11 @@ const tones: Record<MachineKind, Tone> = {
 };
 
 /** Sagt in einem Wort, was die Maschine tut, und in einem Satz, was daraus folgt. */
-export function describeMachine(state: MachineStoreState): MachineView {
+export function describeMachine(state: MachineStoreState, isObserver = false): MachineView {
   const status = visibleStatus(state);
   const kind = kindOf(state, status);
-  const { title, detail } = de.machine[kind];
+  const { title } = de.machine[kind];
+  const usual = (isObserver ? forObservers[kind] : undefined) ?? de.machine[kind].detail;
   const missing = kind in needsNoValues ? null : missingText(status);
   // SAFETY: Even before what cannot be read. It is measured, and somebody may reach in.
   const isTurning = kind in standsStill && status?.spindle?.at_rest === false;
@@ -55,9 +56,12 @@ export function describeMachine(state: MachineStoreState): MachineView {
         ? de.connection.outdated
         : isTurning
           ? de.spindleState.stillTurning
-          : (missing ?? detailOf(kind, status) ?? detail),
+          : (missing ?? detailOf(kind, status) ?? usual),
   };
 }
+
+/** Was nur an der Maschine geht, gibt es auf anderen Geräten nicht zu drücken. */
+const forObservers: Partial<Record<MachineKind, string>> = de.machineFromAfar;
 
 /** Hier gibt es keine Werte, oder es steht schon da, was fehlt. */
 const needsNoValues: Partial<Record<MachineKind, true>> = {

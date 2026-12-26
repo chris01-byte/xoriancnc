@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest';
 import commonSchema from '../../docs/api/common.schema.json';
 import eventSchema from '../../docs/api/event.schema.json';
 import { parseProgramCheck } from '../src/api/program-check';
-import { parseServerDocument, statusFieldNames, type StatusFields } from '../src/api/protocol';
+import {
+  parseServerDocument,
+  readNetwork,
+  statusFieldNames,
+  type StatusFields,
+} from '../src/api/protocol';
 import { de } from '../src/i18n/de';
 import {
   apiEvent,
@@ -97,8 +102,24 @@ describe('Vertrag', () => {
     ['ohne Zeit', { sent_at: undefined }],
     ['ohne Nummer', { seq: undefined }],
     ['ohne Rolle', { data: { ...baseStatus, access: undefined } }],
+    ['mit fremder Rolle', { data: { ...baseStatus, access: { ...baseStatus.access, role: 'x' } } }],
   ])('nimmt keinen ersten Status %s', (_case, change) => {
     expect(parseServerDocument({ ...fullStatus(), ...change })).toBeNull();
+  });
+
+  it.each<[string, unknown]>([
+    ['einem Zustand, den sie nicht kennt', { state: 'paused', address: null, cause: null }],
+    ['einer Adresse, die keine ist', { state: 'open', address: 8443, cause: null }],
+    ['einer Ursache, die keine ist', { state: 'failed', address: null, cause: ['x'] }],
+    ['nichts über das Netz', undefined],
+  ])('SAFETY: behält alle Werte und „Stopp“ bei %s', (_case, network) => {
+    // Eine Seite, die ein Update überdauert, verstand sonst keinen Status mehr und begann immer neu.
+    const access = { role: 'operator', network } as unknown as StatusFields['access'];
+    const status = parsed(fullStatus({ ...baseStatus, access }));
+    expect(status.data.position).toEqual(baseStatus.position);
+    expect(status.unreadable).toEqual([]);
+    expect(readNetwork(access)).toBeNull();
+    expect(readNetwork(baseStatus.access)).toEqual(baseStatus.access.network);
   });
 
   it.each<[string, object]>([

@@ -58,7 +58,8 @@ function stopOnlyWhatWasThere(event: TouchEvent): void {
 /** Ob jemand gerade schreibt. Dann ist nur die Eingabetaste mehr als ein Zeichen. */
 function isTyping(target: EventTarget | null, key: string): boolean {
   if (target instanceof HTMLTextAreaElement) return true;
-  return target instanceof HTMLInputElement && target.type === 'text' && key !== 'Enter';
+  const isText = target instanceof HTMLInputElement && ['text', 'password'].includes(target.type);
+  return isText && key !== 'Enter';
 }
 
 /**

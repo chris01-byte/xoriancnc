@@ -211,6 +211,11 @@ describe('Verbindungen und Umrichter', () => {
     renderView(network('failed', null, 'Das Zertifikat fehlt.'));
     expect(signal(de.diagnostics.network)).toEqual(['gestört', 'fault']);
     expect(screen.getByText('Das Zertifikat fehlt.')).toBeInTheDocument();
+    cleanup();
+
+    // Nach einem Update kennt die noch offene Seite vielleicht nicht jeden Zustand.
+    renderView(network('paused' as 'open', null, null));
+    expect(signal(de.diagnostics.network)).toEqual(['nicht lesbar', 'unknown']);
   });
 
   it('sagen ohne jeden Status, dass die Verbindung fehlt', () => {

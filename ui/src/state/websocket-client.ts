@@ -8,7 +8,7 @@ import {
   type CommandResponse,
 } from '../api/protocol';
 import type { Freshness, MachineStore } from './machine-store';
-import { tabMemory, type SecretMemory } from './secret-memory';
+import { createTabMemory, type SecretMemory } from './secret-memory';
 import { lostAfterMs, staleAfterMs, StatusAge } from './status-age';
 import { StopCourier, type Moment, type StopAction } from './stop-courier';
 
@@ -25,6 +25,8 @@ const clockIntervalMs = 1000;
 const openingMs = 3000;
 /** Der Service schickt zehnmal je Sekunde etwas. Schweigt er so lange, gibt es ihn dort nicht mehr. */
 const silenceMs = 5000;
+/** Nach einer Sperre melden sich nicht alle Geräte in demselben Augenblick wieder an. */
+const longestSpreadMs = 2000;
 
 /** Das alles hält an. SAFETY: Es geht auch dann hinaus, wenn die Werte veraltet sind. */
 const stoppingActions: ReadonlySet<CommandAction> = new Set<CommandAction>([
@@ -81,12 +83,16 @@ export class MachineWebSocketClient {
   private readonly idFactory: () => string;
   private readonly pending = new Map<string, Waiting<CommandResponse>>();
   private readonly pendingAccess = new Map<string, Waiting<AccessResponse>>();
+  /** Welches Geheimnis zu welcher Anmeldung gehört. */
+  private readonly triedSecrets = new Map<string, string>();
   /** Wann welche Frage nach der Zeit des Service hinausging. */
   private readonly clockQuestions = new Map<string, number>();
   private age = new StatusAge(0);
   private readonly stops: StopCourier;
   private socket: WebSocketLike | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Wartet das Ende einer Sperre ab. */
+  private lockTimer: ReturnType<typeof setTimeout> | null = null;
   private checkTimer: ReturnType<typeof setInterval> | null = null;
   /** Seit wann es Werte geben sollte. */
   private startedAt = 0;
@@ -106,7 +112,7 @@ export class MachineWebSocketClient {
   public constructor(options: MachineWebSocketClientOptions) {
     this.store = options.store;
     this.url = options.url;
-    this.memory = options.memory ?? tabMemory;
+    this.memory = options.memory ?? createTabMemory();
     this.socketFactory = options.socketFactory ?? browserSocketFactory;
     this.reconnectDelayMs = options.reconnectDelayMs ?? 250;
     this.idFactory = options.idFactory ?? createId;
@@ -126,6 +132,7 @@ export class MachineWebSocketClient {
     this.checkedAt = moment();
     this.startedAt = this.checkedAt.steady;
     this.checkTimer = setInterval(() => this.check(), checkIntervalMs);
+    this.memory.takeFromAddress();
     this.openSocket();
   }
 
@@ -134,10 +141,10 @@ export class MachineWebSocketClient {
       clearInterval(this.checkTimer);
       this.checkTimer = null;
     }
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
+    for (const timer of [this.reconnectTimer, this.lockTimer]) {
+      if (timer !== null) clearTimeout(timer);
     }
+    this.reconnectTimer = this.lockTimer = null;
     this.dropSocket();
   }
 
@@ -161,24 +168,25 @@ export class MachineWebSocketClient {
     return this.accessTokenValue;
   }
 
-  /** Melde diese Verbindung an. Was gilt, merkt sich der Tab für die nächste. */
-  public async authenticate(secret: string): Promise<AccessResponse> {
+  /**
+   * Melde diese Verbindung an. Reißt sie dabei ab, versucht es die nächste mit demselben Geheimnis.
+   */
+  public authenticate(secret: string): Promise<AccessResponse> {
     const id = this.idFactory();
     this.heardAt = this.askedAt = now();
-    const response = await this.exchange(this.pendingAccess, id, {
+    this.memory.offer(secret);
+    this.triedSecrets.set(id, secret);
+    return this.exchange(this.pendingAccess, id, {
       v: 1,
       type: 'access.authenticate',
       id,
       secret,
     });
-    if (response.status === 'accepted') this.memory.keep(secret);
-    // Bei einer Sperre kann es trotzdem das richtige sein.
-    else if (response.reason === 'invalid_secret') this.memory.forget();
-    return response;
   }
 
   /** Jemand hat in diesem Tab eine Adresse mit Schlüssel geöffnet. Neu geladen wird dabei nichts. */
   public takeNewSecret(): void {
+    this.memory.takeFromAddress();
     if (this.store.getSnapshot().connection === 'login') this.logInFromMemory();
   }
 
@@ -194,7 +202,7 @@ export class MachineWebSocketClient {
     resent = false,
   ): Promise<CommandResponse> {
     if (this.store.getSnapshot().connection === 'login') {
-      // Der Service nimmt noch nichts an und trennte sofort. Die getippte PIN wäre weg.
+      // Der Service nimmt noch nichts an und trennte sofort.
       return Promise.reject(new ConnectionLostError());
     }
     const request: CommandRequest = { v: 1, type: 'command', id, action, params };
@@ -305,11 +313,7 @@ export class MachineWebSocketClient {
       return;
     }
     if (message.type === 'access.response') {
-      if (message.status === 'accepted' && message.access_token !== undefined) {
-        this.accessTokenValue = message.access_token;
-      } else {
-        this.demandLogin(message);
-      }
+      this.learnFrom(message);
       settle(this.pendingAccess, message.id, message);
       return;
     }
@@ -328,9 +332,48 @@ export class MachineWebSocketClient {
     if (secret !== null) void this.authenticate(secret).catch(() => undefined);
   }
 
+  /** Merk dir, was gilt, und vergiss, was nicht gilt. Bleibt noch ein Geheimnis, versuch es damit. */
+  private learnFrom(response: AccessResponse): void {
+    const secret = this.triedSecrets.get(response.id);
+    this.triedSecrets.delete(response.id);
+    if (response.status === 'accepted' && response.access_token !== undefined) {
+      this.accessTokenValue = response.access_token;
+      if (secret !== undefined) this.memory.keep(secret);
+      return;
+    }
+    const isLocked = response.locked_seconds !== undefined;
+    // Bei „locked“ hat es niemand geprüft. Dann kann es trotzdem das richtige sein.
+    if (response.reason === 'invalid_secret' && secret !== undefined) {
+      this.memory.forget(secret);
+      if (!isLocked && this.memory.read() !== null) {
+        this.logInFromMemory();
+        return;
+      }
+    }
+    this.demandLogin(response);
+    if (isLocked) this.waitForUnlocking(response.locked_seconds ?? 0);
+  }
+
+  private waitForUnlocking(seconds: number): void {
+    if (this.lockTimer !== null) clearTimeout(this.lockTimer);
+    this.lockTimer = setTimeout(
+      () => {
+        this.lockTimer = null;
+        // Vielleicht war inzwischen jemand schneller. Meldet sich ein Gerät zweimal an, trennt der
+        // Service die Verbindung.
+        const isWaiting = this.store.getSnapshot().connection === 'login';
+        if (isWaiting && this.pendingAccess.size === 0) this.logInFromMemory();
+      },
+      seconds * 1000 + Math.random() * longestSpreadMs,
+    );
+  }
+
   private demandLogin(refusal: AccessResponse | null): void {
     this.age = new StatusAge(0);
-    this.store.markLoginRequired({ method: this.accessMethod, refusal });
+    const lockedUntil =
+      refusal?.locked_seconds === undefined ? null : now() + refusal.locked_seconds * 1000;
+    const retries = this.memory.read() !== null;
+    this.store.markLoginRequired({ method: this.accessMethod, refusal, lockedUntil, retries });
   }
 
   /** Sieh nach, ob noch etwas kommt, wie alt die Werte sind und ob ein Stopp aussteht. */
@@ -409,6 +452,7 @@ export class MachineWebSocketClient {
     // Zuerst vergessen: Ohne Netz meldet der Browser das Ende erst viel später.
     this.socket = null;
     socket?.close();
+    this.triedSecrets.clear();
     this.accessTokenValue = null;
     this.store.markInterrupted();
     rejectAll(this.pending);
@@ -458,8 +502,13 @@ function browserSocketFactory(url: string): WebSocketLike {
   return new WebSocket(url) as unknown as WebSocketLike;
 }
 
+/** Ob diese Seite aus dem Netz kam. Nur dort spricht der Service verschlüsselt (ADR-0028). */
+export function isNetworkPage(): boolean {
+  return window.location.protocol === 'https:';
+}
+
 /** Der Service liefert die Oberfläche selbst aus. Von einer anderen Adresse nimmt er nichts an. */
 export function serviceWebSocketUrl(): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const protocol = isNetworkPage() ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;
 }

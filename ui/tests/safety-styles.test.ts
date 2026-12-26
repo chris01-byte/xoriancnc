@@ -15,9 +15,13 @@ describe('SAFETY: Quelltext', () => {
     for (const [file, text] of Object.entries(sources)) {
       expect(text, file).not.toMatch(/<select|<datalist|type="(date|time|color)"|showModal\(/);
       expect(text, file).not.toMatch(/\b(alert|confirm|prompt)\((?!\))/);
-      // „Passwort speichern?“ legt sich in einer Blase auf „Stopp“, und der erste Druck schließt sie.
-      expect(text, file).not.toMatch(/type="password"|autoComplete="(?!off")/);
     }
+    // „Passwort speichern?“ legt sich in einer Blase auf „Stopp“, und der erste Druck schließt sie.
+    // Die Anmeldung fragt nur im Netz so, und dort gibt es kein „Stopp“ (access-dialog.test.tsx).
+    const asking = Object.entries(sources).filter(([, text]) =>
+      /type=("|\{[^}]*')password|autoComplete=(?!"off")/.test(text),
+    );
+    expect(asking.map(([file]) => file)).toEqual(['../src/components/access-dialog.tsx']);
   });
 });
 

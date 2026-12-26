@@ -234,12 +234,16 @@ export interface StatusFields {
   access: {
     role: AccessRole;
     /** Ob andere Geräte zusehen können und unter welcher Adresse. */
-    network: {
-      state: 'closed' | 'open' | 'failed';
-      address: string | null;
-      cause: string | null;
-    };
+    /** Zu lesen mit `readNetwork`. */
+    network: NetworkState;
   };
+}
+
+/** Ob andere Geräte zusehen können (ADR-0028). */
+export interface NetworkState {
+  state: 'closed' | 'open' | 'failed';
+  address: string | null;
+  cause: string | null;
 }
 
 /**
@@ -680,15 +684,24 @@ function isProgram(value: unknown): value is StatusFields['program'] {
   );
 }
 
+/**
+ * SAFETY: Only the role decides. Without `access` a full status does not count, and the page begins
+ * all over again. After an update an open page may not know what the service says about the network.
+ * That must not cost the machine its values and „Stopp“.
+ */
 function isAccess(value: unknown): value is StatusFields['access'] {
-  return (
-    isRecord(value) &&
-    isOneOf(value.role, ['observer', 'operator']) &&
-    isRecord(value.network) &&
-    isOneOf(value.network.state, ['closed', 'open', 'failed']) &&
-    (value.network.address === null || typeof value.network.address === 'string') &&
-    (value.network.cause === null || typeof value.network.cause === 'string')
-  );
+  return isRecord(value) && isOneOf(value.role, ['observer', 'operator']);
+}
+
+/** Nenne den Zustand des Zugangs im Netz, `null`, wenn diese Oberfläche ihn nicht versteht. */
+export function readNetwork(access: StatusFields['access']): NetworkState | null {
+  const network: unknown = access.network;
+  return isRecord(network) &&
+    isOneOf(network.state, ['closed', 'open', 'failed']) &&
+    (network.address === null || typeof network.address === 'string') &&
+    (network.cause === null || typeof network.cause === 'string')
+    ? (network as unknown as NetworkState)
+    : null;
 }
 
 function isIo(value: unknown): value is StatusFields['io'] {

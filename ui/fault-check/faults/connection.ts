@@ -157,18 +157,18 @@ export const connectionFaults: readonly FaultyFile[] = [
       ],
       [
         'Nach der Anmeldung zählt das Alter von vorher',
-        '    this.age = new StatusAge(0);\n    this.store.markLoginRequired(',
-        '    this.store.markLoginRequired(',
+        '    this.age = new StatusAge(0);\n    const lockedUntil',
+        '    const lockedUntil',
       ],
       [
         'Nach langem Warten trennt die Anmeldung sofort',
-        '    this.heardAt = this.askedAt = now();\n    const response',
-        '    this.askedAt = now();\n    const response',
+        '    this.heardAt = this.askedAt = now();\n    this.memory.offer',
+        '    this.askedAt = now();\n    this.memory.offer',
       ],
       [
         'Nach der Anmeldung gelten die Werte als uralt',
-        '    this.heardAt = this.askedAt = now();\n    const response',
-        '    this.heardAt = now();\n    const response',
+        '    this.heardAt = this.askedAt = now();\n    this.memory.offer',
+        '    this.heardAt = now();\n    this.memory.offer',
       ],
       [
         'Nach einer Unterbrechung meldet sich niemand von selbst an',
@@ -182,20 +182,50 @@ export const connectionFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein falsches Geheimnis geht bei jedem Verbinden wieder hinaus',
-        "else if (response.reason === 'invalid_secret') this.memory.forget();",
-        "else if (response.reason === 'invalid_secret') void 0;",
+        '      this.memory.forget(secret);\n',
+        '',
+      ],
+      [
+        'Gilt der alte Schlüssel nicht mehr, versucht es niemand mit dem neuen',
+        'if (!isLocked && this.memory.read() !== null) {',
+        "if (!isLocked && secret === '') {",
+      ],
+      [
+        'Nach einer Sperre meldet sich ein Gerät nie wieder von selbst an',
+        '    if (isLocked) this.waitForUnlocking(response.locked_seconds ?? 0);\n',
+        '',
+      ],
+      [
+        'Nach einer Sperre meldet sich ein Gerät zweimal an, und der Service trennt',
+        'if (isWaiting && this.pendingAccess.size === 0) this.logInFromMemory();',
+        'if (isWaiting || this.pendingAccess.size === 0) this.logInFromMemory();',
+      ],
+      [
+        'Eine Anmeldung ohne Antwort wartet für immer',
+        "connection === 'login' && this.pendingAccess.size === 0;",
+        "connection === 'login';",
+      ],
+      [
+        'Eine aufgegebene Verbindung meldet sich noch an',
+        '      if (this.socket !== socket) return;\n      this.heardAt',
+        '      this.heardAt',
+      ],
+      [
+        'Im Netz unverschlüsselt: Die Seite verbindet sich nie',
+        "isNetworkPage() ? 'wss:' : 'ws:'",
+        "'ws:'",
       ],
       [
         'Eine Sperre löscht das richtige Kennwort',
-        "else if (response.reason === 'invalid_secret') this",
-        'else this',
+        "if (response.reason === 'invalid_secret' && secret !== undefined) {",
+        'if (secret !== undefined) {',
       ],
       [
-        'Ein gültiges Geheimnis merkt sich niemand',
-        "if (response.status === 'accepted') this.memory.keep(secret);",
-        "if (response.status === 'accepted') void secret;",
+        'Was gilt, ersetzt der nächste Link',
+        '      if (secret !== undefined) this.memory.keep(secret);\n',
+        '',
       ],
-      ['Eine abgelehnte Anmeldung bleibt stumm', '        this.demandLogin(message);\n', ''],
+      ['Eine abgelehnte Anmeldung bleibt stumm', '    this.demandLogin(response);\n', ''],
       [
         'Ein nachgereichter Schlüssel meldet zweimal an',
         "if (this.store.getSnapshot().connection === 'login') this.logInFromMemory();",
@@ -413,13 +443,7 @@ export const connectionFaults: readonly FaultyFile[] = [
   {
     file: 'components/connection-lost.tsx',
     tests: ['connection'],
-    faults: [
-      [
-        'Tafel zählt nicht mit',
-        'const timer = setInterval(() => setNow(performance.now()), 1000);',
-        'const timer = setInterval(() => undefined, 1000);',
-      ],
-    ],
+    faults: [],
   },
   {
     file: 'components/unreadable-notice.tsx',
@@ -453,22 +477,37 @@ export const connectionFaults: readonly FaultyFile[] = [
       ],
       [
         'Nach dem Funkloch nennt die Anmeldung den Not-Aus nicht',
-        '{wasLoggedIn ? (',
-        '{wasLoggedIn && false ? (',
+        '{wasLoggedIn && notice === null ? (',
+        '{wasLoggedIn && notice !== null ? (',
       ],
       [
         'Die Anmeldung geht zweimal hinaus',
-        "if (given === '' || isPending) return;",
-        "if (given === '') return;",
+        "if (secret === '' || isPending || isLocked) return;",
+        "if (secret === '' || isLocked) return;",
+      ],
+      [
+        'Während einer Sperre geht die Anmeldung trotzdem hinaus',
+        "if (secret === '' || isPending || isLocked) return;",
+        "if (secret === '' || isPending) return;",
       ],
       [
         'Ein mitkopiertes Leerzeichen macht den Schlüssel ungültig',
-        'const given = secret.trim();',
-        'const given = secret;',
+        'beforeKey.length)).trim();',
+        'beforeKey.length));',
+      ],
+      [
+        'Die ganze Adresse aus dem Terminal gilt als falscher Schlüssel',
+        "method === 'access_key' ? typed.indexOf(beforeKey) : -1",
+        'method === null ? typed.indexOf(beforeKey) : -1',
+      ],
+      [
+        'Ein Kennwort, das wie eine Adresse aussieht, geht verstümmelt hinaus',
+        "method === 'access_key' ? typed.indexOf(beforeKey) : -1",
+        'method !== null ? typed.indexOf(beforeKey) : -1',
       ],
       [
         'Das Geheimnis bleibt nach der Anmeldung im Feld stehen',
-        ".then(() => setSecret(''))",
+        ".then(() => onType(''))",
         '.then(() => undefined)',
       ],
       [
@@ -477,9 +516,9 @@ export const connectionFaults: readonly FaultyFile[] = [
         '.catch(() => undefined)',
       ],
       [
-        'Die Anmeldung verspricht einen verfallenen Stopp',
-        '{isStopWaiting ? <p>',
-        '{wasLoggedIn ? <p>',
+        'Ein Gerät ohne Kennwort verspricht, sich von selbst wieder anzumelden',
+        '{isLocked && login.retries ? <p>',
+        '{isLocked ? <p>',
       ],
       [
         'Der Browser will den Schlüssel speichern und legt seine Blase auf „Stopp“',
@@ -488,14 +527,15 @@ export const connectionFaults: readonly FaultyFile[] = [
       ],
       [
         'Warum die Anmeldung scheiterte, sagt niemand',
-        '  if (refusal === null) return null;\n',
-        '  if (refusal === null || refusal.id !== null) return null;\n',
+        "login.refusal?.reason === 'invalid_secret' ? texts.refused : null",
+        "login.refusal?.reason === '' ? texts.refused : null",
       ],
       [
         'Eine Sperre klingt wie ein falsches Kennwort',
-        "refusal.reason === 'locked'",
-        "refusal.reason === 'gesperrt'",
+        "login.refusal?.reason === 'invalid_secret' ? texts.refused : null",
+        'login.refusal === null ? null : texts.refused',
       ],
+      ['Dass der Zugang gesperrt ist, sagt niemand', '[refusedText, lockedText]', '[refusedText]'],
       [
         'Anmeldung lässt den Fokus auf der Seite',
         '  useEffect(() => surface.current?.focus(), [surface]);\n',
@@ -540,28 +580,51 @@ export const connectionFaults: readonly FaultyFile[] = [
     ],
   },
   {
+    file: 'state/use-clock.ts',
+    tests: ['connection', 'access-dialog'],
+    faults: [
+      [
+        'Tafel und Sperre zählen nicht mit',
+        'const timer = setInterval(() => setNow(performance.now()), 1000);',
+        'const timer = setInterval(() => undefined, 1000);',
+      ],
+    ],
+  },
+  {
     file: 'state/secret-memory.ts',
     tests: ['secret-memory', 'connection'],
     faults: [
       [
         'Der Schlüssel bleibt in der Adresszeile stehen',
-        "  window.history.replaceState(null, '', window.location.pathname + window.location.search);\n",
+        "      window.history.replaceState(null, '', window.location.pathname + window.location.search);\n",
+        '',
+      ],
+      ['Der Schlüssel aus der Adresse kommt nicht an', "      if (key !== '') offer(key);\n", ''],
+      [
+        'Ein alter Link im selben Tab ersetzt den Schlüssel, der gilt',
+        '    if (secret !== accepted.value) offered.write(secret);\n',
+        '    accepted.write(secret);\n',
+      ],
+      [
+        'Während einer Sperre verdrängt ein falsches Kennwort das richtige',
+        'accepted.value ?? offered.value',
+        'offered.value ?? accepted.value',
+      ],
+      [
+        'Ein falsches Kennwort kommt wieder, sobald das richtige nicht mehr gilt',
+        '      offered.write(null);\n',
         '',
       ],
       [
-        'Der Schlüssel aus der Adresse kommt nicht an',
-        "  if (key !== '') tabMemory.keep(key);\n",
-        '',
+        'Ohne Speicher im Browser ist „Stopp“ nach jeder Unterbrechung weg',
+        '    this.value = value;\n',
+        '    this.value = quietly(() => sessionStorage.getItem(this.name)) ?? null;\n',
       ],
-      [
-        'Ein leerer Schlüssel löscht den gültigen',
-        "  if (key !== '') tabMemory.keep(key);\n",
-        '  tabMemory.keep(key);\n',
-      ],
+      ['Ein leerer Schlüssel gilt als einer', "if (key !== '') offer(key);", 'offer(key);'],
       [
         'Jeder Tab des Browsers bekommt den Schlüssel',
-        'sessionStorage.setItem(storageName, secret)',
-        '[sessionStorage, localStorage].map((storage) => storage.setItem(storageName, secret))',
+        'sessionStorage.setItem(this.name, value)',
+        '[sessionStorage, localStorage].forEach((storage) => storage.setItem(this.name, value))',
       ],
       [
         'Ein gesperrter Speicher legt die Seite lahm',

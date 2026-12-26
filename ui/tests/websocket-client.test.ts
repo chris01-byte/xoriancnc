@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { MachineStore } from '../src/state/machine-store';
-import type { SecretMemory } from '../src/state/secret-memory';
-import { ConnectionLostError, MachineWebSocketClient } from '../src/state/websocket-client';
+import { createTabMemory } from '../src/state/secret-memory';
+import {
+  ConnectionLostError,
+  MachineWebSocketClient,
+  serviceWebSocketUrl,
+} from '../src/state/websocket-client';
+import { openAddress } from './address';
 import {
   acceptedResponse,
   fullStatus,
@@ -58,125 +63,279 @@ describe('MachineWebSocketClient', () => {
   });
 });
 
-/** Merkt sich das Geheimnis für die Dauer eines Tests. */
-class Memory implements SecretMemory {
-  public constructor(public secret: string | null = null) {}
-  public read = () => this.secret;
-  public keep = (secret: string) => {
-    this.secret = secret;
-  };
-  public forget = () => {
-    this.secret = null;
-  };
-}
-
 describe('Anmeldung', () => {
   const demand = (method = 'access_key') => ({ v: 1, type: 'access.required', method });
-  const answer = (id: string, more: object) => ({ v: 1, type: 'access.response', id, ...more });
   const token = 'a'.repeat(43);
   const accepted = { status: 'accepted', role: 'operator', access_token: token };
   const refused = { status: 'rejected', reason: 'invalid_secret' };
-  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const locked = { status: 'rejected', reason: 'locked', locked_seconds: 60 };
 
-  function start(memory: Memory) {
-    const store = new MachineStore();
-    const { factory, sockets } = createFakeSocketFactory();
+  let client: MachineWebSocketClient;
+  let sockets: FakeWebSocket[];
+  let store: MachineStore;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    sessionStorage.clear();
+    window.history.replaceState(null, '', '/');
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** Öffne die Seite. `known` ist, womit sich der Tab zuletzt angemeldet hat. */
+  function start(known: string | null = null) {
+    if (known !== null) createTabMemory().keep(known);
+    store = new MachineStore();
+    const factory = createFakeSocketFactory();
+    ({ sockets } = factory);
     let count = 0;
-    const client = new MachineWebSocketClient({
+    client = new MachineWebSocketClient({
       store,
-      memory,
       url: 'ws://test.invalid/ws',
-      socketFactory: factory,
-      reconnectDelayMs: 1,
+      socketFactory: factory.factory,
       idFactory: () => `id-${(count += 1)}`,
     });
     client.connect();
     onTestFinished(() => client.close());
-    return { client, sockets, store };
   }
+  const socket = () => sockets.at(-1)!;
+  /** Womit sich die Seite auf dieser Verbindung schon angemeldet hat. */
+  const tried = () =>
+    (socket().sentDocuments() as { type: string; secret: string }[])
+      .filter(({ type }) => type === 'access.authenticate')
+      .map(({ secret }) => secret);
+  /** Beantworte die letzte Anmeldung. */
+  const answer = (more: object) => {
+    const documents = socket().sentDocuments() as { type: string; id: string }[];
+    const last = documents.filter(({ type }) => type === 'access.authenticate').at(-1);
+    socket().receive({ v: 1, type: 'access.response', id: last?.id, ...more });
+  };
+  const reconnect = () => {
+    socket().disconnect();
+    vi.advanceTimersByTime(300);
+    socket().open();
+  };
+  /** Womit sich die Seite nach dem Neuladen anmeldete. */
+  const remembered = () => createTabMemory().read();
 
-  it('SAFETY: meldet sich von selbst an, vor allem anderen, auch nach einer Unterbrechung', async () => {
-    const { client, sockets, store } = start(new Memory('Schlüssel'));
-    sockets[0]!.open();
+  it('SAFETY: meldet sich von selbst an, vor allem anderen, auch nach einer Unterbrechung', () => {
+    start('Schlüssel');
+    socket().open();
     const login = { v: 1, type: 'access.authenticate', id: 'id-1', secret: 'Schlüssel' };
-    expect(sockets[0]!.sentDocuments()).toEqual([login]);
+    expect(socket().sentDocuments()).toEqual([login]);
     // Der Service verlangt es trotzdem. Niemand soll deshalb etwas eintippen.
-    sockets[0]!.receive(demand());
+    socket().receive(demand());
     expect(store.getSnapshot().connection).toBe('connecting');
-    sockets[0]!.receive(answer('id-1', accepted));
+    answer(accepted);
     expect(client.accessToken).toBe(token);
-    sockets[0]!.receive(fullStatus());
+    socket().receive(fullStatus());
     expect(store.getSnapshot().connection).toBe('online');
 
-    sockets[0]!.disconnect();
-    await expect.poll(() => sockets.length).toBe(2);
     // Ein Stopp in genau diesem Augenblick geht erst nach der Anmeldung hinaus.
-    sockets[1]!.open();
+    reconnect();
+    expect(sockets).toHaveLength(2);
     void client.sendCommand('program.stop', {}).catch(() => undefined);
-    expect(sockets[1]!.sentDocuments()).toMatchObject([
+    expect(socket().sentDocuments()).toMatchObject([
       { type: 'access.authenticate', secret: 'Schlüssel' },
       { type: 'command', action: 'program.stop' },
     ]);
   });
 
+  it('SAFETY: ein alter Link im selben Tab kostet nach der nächsten Unterbrechung kein „Stopp“', () => {
+    window.history.replaceState(null, '', '/#key=gilt');
+    start();
+    socket().open();
+    answer(accepted);
+    socket().receive(fullStatus());
+
+    window.history.replaceState(null, '', '/#key=von-gestern');
+    client.takeNewSecret();
+    // Er steht sofort nicht mehr in der Adresse, und niemand meldet sich ein zweites Mal an.
+    expect(window.location.hash).toBe('');
+    expect(tried()).toEqual(['gilt']);
+
+    reconnect();
+    expect(tried()).toEqual(['gilt']);
+  });
+
+  it('SAFETY: versucht es mit dem neuen Schlüssel, ohne dass jemand etwas tun muss', () => {
+    // Etwa nach einem Neustart des Rechners: Der alte im Tab gilt nicht mehr.
+    window.history.replaceState(null, '', '/#key=neu');
+    start('alt');
+    expect(window.location.hash).toBe('');
+    socket().open();
+    socket().receive(demand());
+    answer(refused);
+    expect(tried()).toEqual(['alt', 'neu']);
+    expect(store.getSnapshot().connection).toBe('connecting');
+    answer(accepted);
+    expect(client.accessToken).toBe(token);
+    expect(remembered()).toBe('neu');
+  });
+
   it('fragt erst, wenn es kein Geheimnis gibt, und merkt sich eines, das gilt', async () => {
-    const memory = new Memory();
-    const { client, sockets, store } = start(memory);
-    sockets[0]!.open();
-    expect(sockets[0]!.sentDocuments()).toEqual([]);
-    sockets[0]!.receive(demand('password'));
+    start();
+    socket().open();
+    expect(socket().sentDocuments()).toEqual([]);
+    socket().receive(demand('password'));
     expect(store.getSnapshot()).toMatchObject({
       connection: 'login',
-      login: { method: 'password', refusal: null },
+      login: { method: 'password', refusal: null, lockedUntil: null },
     });
 
     const login = client.authenticate('Kennwort');
-    sockets[0]!.receive(answer('id-1', accepted));
+    answer(accepted);
     await expect(login).resolves.toMatchObject({ status: 'accepted' });
-    expect(memory.secret).toBe('Kennwort');
+    expect(remembered()).toBe('Kennwort');
   });
 
-  it('vergisst eines, das nicht mehr gilt, und fragt dann', async () => {
-    const memory = new Memory('von gestern');
-    const { sockets, store } = start(memory);
-    sockets[0]!.open();
-    sockets[0]!.receive(demand());
-    sockets[0]!.receive(answer('id-1', refused));
-    await settled();
-    expect(memory.secret).toBeNull();
+  it('vergisst eines, das nicht mehr gilt, und fragt dann', () => {
+    start('von gestern');
+    socket().open();
+    socket().receive(demand());
+    answer(refused);
+    expect(remembered()).toBeNull();
     expect(store.getSnapshot()).toMatchObject({
       connection: 'login',
-      login: { method: 'access_key', refusal: { reason: 'invalid_secret' } },
+      login: { method: 'access_key', refusal: { reason: 'invalid_secret' }, retries: false },
     });
     // Dieselbe Verbindung nimmt den nächsten Versuch an.
     expect(sockets).toHaveLength(1);
+
+    // Auf der nächsten hat noch niemand etwas abgelehnt.
+    reconnect();
+    socket().receive(demand());
+    expect(tried()).toEqual([]);
+    expect(store.getSnapshot().login.refusal).toBeNull();
   });
 
-  it('behält bei einer Sperre das Kennwort, denn es kann das richtige sein', async () => {
-    const memory = new Memory('Kennwort');
-    const { sockets, store } = start(memory);
-    sockets[0]!.open();
-    sockets[0]!.receive(demand('password'));
-    sockets[0]!.receive(answer('id-1', { ...refused, reason: 'locked', locked_seconds: 60 }));
-    await settled();
-    expect(memory.secret).toBe('Kennwort');
-    expect(store.getSnapshot().login.refusal).toMatchObject({ locked_seconds: 60 });
+  it('meldet sich nach einer Sperre von selbst wieder an', () => {
+    // Fünf falsche Kennwörter eines Fremden, und ein Tablet an der Wand zeigte nie wieder etwas.
+    start('Kennwort');
+    socket().open();
+    socket().receive(demand('password'));
+    answer(locked);
+    expect(remembered()).toBe('Kennwort');
+    expect(store.getSnapshot().login).toMatchObject({
+      lockedUntil: performance.now() + 60_000,
+      refusal: { reason: 'locked' },
+      retries: true,
+    });
+    vi.advanceTimersByTime(59_900);
+    expect(tried()).toEqual(['Kennwort']);
+    // Nicht alle Geräte in demselben Augenblick.
+    vi.advanceTimersByTime(2_200);
+    expect(tried()).toEqual(['Kennwort', 'Kennwort']);
+    answer(accepted);
+    expect(client.accessToken).toBe(token);
+  });
+
+  it('versucht es nach einer Sperre nicht mit einem Kennwort, das falsch war', async () => {
+    start();
+    socket().open();
+    socket().receive(demand('password'));
+    void client.authenticate('falsch');
+    answer({ ...refused, locked_seconds: 60 });
+    expect(store.getSnapshot().login).toMatchObject({ retries: false });
+    expect(store.getSnapshot().login.lockedUntil).toBe(performance.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(tried()).toEqual(['falsch']);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it('behält das richtige Kennwort, auch wenn während der Sperre jemand ein falsches tippt', () => {
+    start('richtig');
+    socket().open();
+    socket().receive(demand('password'));
+    answer(locked);
+    void client.authenticate('falsch');
+    answer(locked);
+    expect(remembered()).toBe('richtig');
+    vi.advanceTimersByTime(63_000);
+    expect(tried()).toEqual(['richtig', 'falsch', 'richtig']);
+  });
+
+  it.each([
+    ['ist schon angemeldet', () => answer(accepted)],
+    ['wartet noch auf die Antwort', () => undefined],
+  ])('meldet sich nach einer Sperre nicht noch einmal an: %s', (_case, happen) => {
+    // Zweimal anmelden darf sich niemand, der Service trennt dann.
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    start('Kennwort');
+    socket().open();
+    socket().receive(demand('password'));
+    answer(locked);
+    vi.advanceTimersByTime(60_500);
+    void client.authenticate('Kennwort').catch(() => undefined);
+    happen();
+    if (client.accessToken !== null) socket().receive(fullStatus());
+    vi.advanceTimersByTime(1_500);
+    expect(tried()).toEqual(['Kennwort', 'Kennwort']);
+    vi.restoreAllMocks();
   });
 
   it('nimmt einen Schlüssel, den jemand in demselben Tab nachreicht, aber nur, wenn er fehlt', () => {
-    const memory = new Memory();
-    const { client, sockets } = start(memory);
-    sockets[0]!.open();
-    sockets[0]!.receive(demand());
-    memory.keep('nachgereicht');
+    start();
+    socket().open();
+    socket().receive(demand());
+    window.history.replaceState(null, '', '/#key=nachgereicht');
     client.takeNewSecret();
-    expect(sockets[0]!.sentDocuments()).toMatchObject([{ secret: 'nachgereicht' }]);
+    expect(tried()).toEqual(['nachgereicht']);
 
-    // Zweimal anmelden darf sich niemand, der Service trennt dann.
-    sockets[0]!.receive(answer('id-1', accepted));
-    sockets[0]!.receive(fullStatus());
+    answer(accepted);
+    socket().receive(fullStatus());
     client.takeNewSecret();
-    expect(sockets[0]!.sentDocuments()).toHaveLength(1);
+    expect(tried()).toEqual(['nachgereicht']);
+  });
+
+  it('versucht ein getipptes Kennwort noch einmal, wenn die Verbindung dabei abreißt', async () => {
+    start();
+    socket().open();
+    socket().receive(demand('password'));
+    const login = client.authenticate('getippt');
+    socket().disconnect();
+    await expect(login).rejects.toThrow(ConnectionLostError);
+    vi.advanceTimersByTime(300);
+    socket().open();
+    socket().receive(demand('password'));
+    expect(tried()).toEqual(['getippt']);
+    answer(accepted);
+    expect(remembered()).toBe('getippt');
+  });
+
+  it('wartet nicht ewig auf die Antwort zu einer Anmeldung', async () => {
+    start();
+    socket().open();
+    socket().receive(demand('password'));
+    // Wer noch tippt, hat dafür alle Zeit.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sockets).toHaveLength(1);
+
+    const login = client.authenticate('getippt');
+    const failed = expect(login).rejects.toThrow(ConnectionLostError);
+    await vi.advanceTimersByTimeAsync(5_500);
+    await failed;
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('meldet auf einer Verbindung, die es schon aufgegeben hat, niemanden mehr an', () => {
+    start('Schlüssel');
+    const [late] = sockets;
+    vi.advanceTimersByTime(3_500);
+    expect(sockets).toHaveLength(2);
+    socket().open();
+    answer(accepted);
+    socket().receive(fullStatus());
+    late!.readyState = 1;
+    late!.onopen?.();
+    // Auch nicht auf der, die jetzt gilt. Zweimal anmelden darf sich niemand.
+    expect(late!.sentDocuments()).toEqual([]);
+    expect(tried()).toEqual(['Schlüssel']);
+  });
+
+  it('spricht im Netz nur verschlüsselt', () => {
+    expect(serviceWebSocketUrl()).toMatch(/^ws:\/\/localhost/);
+    openAddress('https://fraese.fritz.box:8443/');
+    expect(serviceWebSocketUrl()).toBe('wss://fraese.fritz.box:8443/ws');
   });
 });
 
@@ -191,6 +350,7 @@ describe('Alter der Verbindung', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    sessionStorage.clear();
     stalledMs = 0;
     const clock = performance.now.bind(performance);
     vi.spyOn(performance, 'now').mockImplementation(() => clock() + stalledMs);

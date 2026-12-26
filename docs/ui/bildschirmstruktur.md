@@ -27,7 +27,16 @@ und nichts verdeckt es. Es wirkt beim Drücken, nicht erst beim Loslassen. Bis d
 hat, steht „Hält an" darauf. „Stopp" ist kein Not-Aus: Es braucht Software, Netz und LinuxCNC. Den Not-Aus
 zeigt die Oberfläche nur an, auslösen kann sie ihn nicht. Zwei Ausnahmen gibt es: Solange beim Hochladen die
 Dateiauswahl des Betriebssystems offen ist, erreicht kein Druck die Seite, auch keiner auf „Stopp". Und
-„Protokoll speichern" zeigt die Blase des Browsers für Downloads, die der nächste Druck nur schließt.
+„Protokoll speichern" zeigt die Blase des Browsers für Downloads, die der nächste Druck nur schließt
+(beides für LP-15 vorgemerkt).
+
+**Wer nur zusieht,** im Netz also jeder, sieht statt „Stopp" den Satz, dass Anhalten nur an der Maschine geht,
+und keine Tasten der Maschine. Das gilt vom ersten Augenblick an, auch vor der Anmeldung. Die Uhr mit dem
+Umschalter hell/dunkel und die Meldungsliste bleiben.
+
+**Die Anmeldung** heißt am Rechner „Kein Zugang" und verlangt den Zugangsschlüssel oder die ganze Adresse, im Netz
+„Zusehen" und verlangt das Kennwort. Eine Sperre zählt sie herunter. Wartet ein Stopp auf die Anmeldung, steht
+der Hinweis darauf in ihr, nicht über ihr: Auf kleinen Bildschirmen rollt dann alles zusammen.
 
 **Das Zustandsfeld** nennt in der zweiten Zeile auch, was gerade nicht zu lesen ist, und ob die Spindel dreht,
 ausläuft oder gemessen steht. Dreht sie, während die Maschine aus ist, steht die Warnung davor vor allem anderen.

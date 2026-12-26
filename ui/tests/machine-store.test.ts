@@ -67,10 +67,21 @@ describe('Status', () => {
   it('zeigt vor einer Anmeldung nichts mehr aus der Zeit davor', () => {
     const store = connected();
     store.recordEvent(apiEvent(1));
+    store.recordCommandRejection(rejectedResponse('x', 'busy'));
 
-    store.markLoginRequired({ method: 'access_key', refusal: null });
+    store.markLoginRequired({
+      method: 'access_key',
+      refusal: null,
+      lockedUntil: null,
+      retries: false,
+    });
 
-    expect(store.getSnapshot()).toMatchObject({ connection: 'login', status: null, messages: [] });
+    expect(store.getSnapshot()).toMatchObject({
+      connection: 'login',
+      status: null,
+      messages: [],
+      commandError: null,
+    });
   });
 
   it('nimmt eine Ablehnung zurück, die nur am Ausfall lag', () => {

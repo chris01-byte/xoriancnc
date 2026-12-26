@@ -163,7 +163,7 @@ Dateiauswahl beim Hochladen: Das Fenster gehört dem Betriebssystem, und solange
 Druck die Seite. Der Kiosk braucht dafür einen anderen Weg (LP-15).
 
 SAFETY: Dasselbe gilt für Menüs und Blasen des Browsers. Das Menü der rechten Maustaste öffnet sich nirgends,
-auch nicht in Textfeldern. Die PIN steht in einem gewöhnlichen Textfeld mit verdeckten Zeichen, sonst böte der
+auch nicht in Textfeldern. Der Zugangsschlüssel steht in einem gewöhnlichen Textfeld mit verdeckten Zeichen, sonst böte der
 Browser an, sie zu speichern, in einer Blase genau auf „Stopp". Eine Ausnahme bleibt: „Protokoll speichern"
 in der Diagnose zeigt die Blase für Downloads. Der nächste Druck schließt sie nur (LP-15).
 

@@ -21,10 +21,21 @@ export const frameFaults: readonly FaultyFile[] = [
         '  if (event.ctrlKey) event.preventDefault();\n',
         '  event.preventDefault();\n',
       ],
+      ['Anmeldung weiß nichts vom wartenden Stopp', '            notice={stopNotice}\n', ''],
       [
-        'Anmeldung weiß nichts vom wartenden Stopp',
-        '          isStopWaiting={state.stopNotice?.retrying === true}\n',
-        '',
+        'Der Hinweis zum verlorenen Stopp liegt auf der Anmeldung',
+        '{needsLogin ? null : stopNotice}',
+        '{stopNotice}',
+      ],
+      [
+        'Im Netz zeigt die Seite „Stopp“, bis der Service geantwortet hat',
+        "isNetworkPage() ? 'observer' : 'operator'",
+        "'operator'",
+      ],
+      [
+        'Am Rechner fehlt „Stopp“, bis der Service geantwortet hat',
+        "isNetworkPage() ? 'observer' : 'operator'",
+        "'observer'",
       ],
       [
         'Menü des Browsers verschluckt den nächsten Druck',
@@ -35,11 +46,6 @@ export const frameFaults: readonly FaultyFile[] = [
         'Werkzeugdialog ohne bereite Steuerung',
         'const pendingChange = machine?.pending?.[0];',
         'const pendingChange = state.status?.pending?.[0];',
-      ],
-      [
-        'Anmeldung bleibt fest, auch wenn der Stopp verfallen ist',
-        'isStopWaiting={state.stopNotice?.retrying === true}',
-        'isStopWaiting={state.stopNotice !== null}',
       ],
       [
         'Wechsel: derselbe Dialog für zwei Wechsel',
@@ -143,8 +149,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Der Hinweis zum verlorenen Stopp erscheint nicht',
-        '{state.stopNotice === null ? null : (',
-        '{state.stopNotice !== undefined ? null : (',
+        'state.stopNotice === null ? null : (',
+        'state.stopNotice !== undefined ? null : (',
       ],
       [
         'Eine gehaltene Eingabetaste wirkt immer wieder',
@@ -382,8 +388,13 @@ export const frameFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Eine Lücke in den Meldungen steht nicht in der Liste',
-        '            {afterGap ? <em>{de.event.gap}</em> : null}\n',
+        '            {afterGap ? <em>{readOnly ? de.event.gapFromAfar : de.event.gap}</em> : null}\n',
         '',
+      ],
+      [
+        'Wer nur zusieht, soll unter „Diagnose“ nachsehen',
+        'readOnly ? de.event.gapFromAfar : de.event.gap',
+        'de.event.gap',
       ],
       [
         'Der Wortlaut von LinuxCNC fehlt',

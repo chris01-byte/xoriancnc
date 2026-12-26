@@ -8,10 +8,17 @@ interface MessageListProps {
   commandError: Rejection | null;
   messages: readonly Message[];
   onClose: () => void;
+  /** Wer nur zusieht, kommt nicht an das Protokoll. */
+  readOnly?: boolean;
 }
 
 /** Alle Meldungen des Service, die neueste zuerst. */
-export function MessageList({ commandError, messages, onClose }: MessageListProps) {
+export function MessageList({
+  commandError,
+  messages,
+  onClose,
+  readOnly = false,
+}: MessageListProps) {
   return (
     <Dialog className="message-list" onCancel={onClose} title={de.event.title}>
       {commandError === null ? null : (
@@ -30,7 +37,7 @@ export function MessageList({ commandError, messages, onClose }: MessageListProp
               {event.message}
               {event.original === undefined ? null : <small lang="en">{event.original}</small>}
             </span>
-            {afterGap ? <em>{de.event.gap}</em> : null}
+            {afterGap ? <em>{readOnly ? de.event.gapFromAfar : de.event.gap}</em> : null}
           </li>
         ))}
       </ul>

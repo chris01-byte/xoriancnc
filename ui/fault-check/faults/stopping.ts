@@ -500,7 +500,12 @@ export const stopFaults: readonly FaultyFile[] = [
       ],
       [
         'Nach „Stopp“ führt Enter die MDI-Zeile aus',
-        "target.type === 'text' && key !== 'Enter'",
+        "return isText && key !== 'Enter';",
+        'return isText;',
+      ],
+      [
+        'Im Kennwort fehlt ein Leerzeichen, und niemand sieht es',
+        "['text', 'password'].includes(target.type)",
         "target.type === 'text'",
       ],
       [

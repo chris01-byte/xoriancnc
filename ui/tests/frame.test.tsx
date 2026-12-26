@@ -87,6 +87,23 @@ describe('Zustandsfeld', () => {
     });
   });
 
+  it('schickt niemanden, der nur zusieht, zu einer Taste, die er nicht hat', () => {
+    const seen = (activity: StatusFields['activity']) =>
+      describeMachine(storeState({ status: { ...baseStatus, activity } }), true).detail;
+    expect(seen('off')).toBe('Einschalten nur an der Maschine');
+    expect(seen('estop')).toBe('Entriegeln nur an der Maschine');
+    expect(see({ activity: 'off' }).detail).toBe('Unter „Einrichten“ einschalten');
+    // SAFETY: Dass die Spindel vielleicht noch ausläuft, geht auch hier vor.
+    const spindle = { ...baseStatus.spindle, at_rest: null };
+    const status = { ...baseStatus, activity: 'off' as const, spindle };
+    expect(describeMachine(storeState({ status }), true).detail).toBe(
+      de.spindleState.off.unmeasured,
+    );
+    const paused = { ...withoutField('spindle'), activity: 'program_paused' as const };
+    expect(de.machineFromAfar.program_paused).toBe('Weiter nur an der Maschine');
+    expect(describeMachine(storeState({ status: paused }), true).kind).toBe('program_paused');
+  });
+
   it('SAFETY: ohne Verbindung und vor der Anmeldung zählt der letzte Status nicht', () => {
     expect(see({ activity: 'idle' }, { freshness: 'lost' })).toMatchObject({
       kind: 'lost',

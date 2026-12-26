@@ -5,6 +5,8 @@ import {
   axes,
   type ControlState,
   type LinkState,
+  type NetworkState,
+  readNetwork,
   type ReleaseChain,
   type StatusData,
   type StatusFields,
@@ -59,7 +61,7 @@ export function DiagnosticsView({ connection, logApi, messages, status }: Diagno
               </dl>
             )}
           </Known>
-          {status === null ? null : <NetworkSignal network={status.access.network} />}
+          {status === null ? null : <NetworkSignal network={readNetwork(status.access)} />}
         </Pane>
         <Pane title={de.diagnostics.spindle}>
           <SpindleSignals spindle={status?.spindle} />
@@ -76,7 +78,7 @@ export function DiagnosticsView({ connection, logApi, messages, status }: Diagno
 const links = ['service', 'linuxcnc', 'hostmot2', 'modbus'] as const;
 
 /** Offen ist nichts Schlechtes, aber man soll es sehen. */
-const networkState: Record<StatusFields['access']['network']['state'], SignalState> = {
+const networkState: Record<NetworkState['state'], SignalState> = {
   closed: 'normal',
   open: 'notable',
   failed: 'fault',
@@ -93,7 +95,16 @@ const linkState: Record<LinkState | ControlState, SignalState> = {
 };
 
 /** Ob andere Geräte zusehen können, unter welcher Adresse oder warum nicht (ADR-0028). */
-function NetworkSignal({ network }: { network: StatusFields['access']['network'] }) {
+function NetworkSignal({ network }: { network: NetworkState | null }) {
+  if (network === null) {
+    return (
+      <dl className="signals">
+        <Signal label={de.diagnostics.network} state="unknown">
+          {de.diagnostics.networkUnknown}
+        </Signal>
+      </dl>
+    );
+  }
   const { address, cause, state } = network;
   return (
     <>

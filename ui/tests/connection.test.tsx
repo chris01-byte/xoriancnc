@@ -14,6 +14,7 @@ import {
   statusDelta,
   toolChangeStatus,
 } from './fixtures';
+import { openAddress } from './address';
 import { expectTextFocused } from './focus';
 import { pointer } from './pointer';
 import { openView, pass, ServiceStub, stop } from './service';
@@ -268,16 +269,51 @@ describe('Das eine „Stopp“', () => {
     expect(service.actions()).toEqual([]);
     cleanup();
 
+    // Am Rechner ist er schon da, bevor der Service geantwortet hat. Er kommt dann später an.
     render(<App />);
+    expect(stop()).toBeInTheDocument();
     service.demandLogin();
     expect(screen.queryByRole('button', { name: de.stop.label })).not.toBeInTheDocument();
-    expect(screen.getByText(de.stop.needsLogin)).toBeInTheDocument();
+    // Wörtlich: Vertauscht jemand die beiden Sätze, sucht hier niemand mehr den Not-Aus.
+    expect(screen.getByText('Bis zur Anmeldung hält hier nur Not-Aus an.')).toBeInTheDocument();
     cleanup();
 
     render(<App />);
     service.demandLogin('password');
     // Im Netz gibt es ihn auch nach der Anmeldung nicht.
-    expect(screen.getByText(de.stop.observer)).toBeInTheDocument();
+    expect(screen.getByText('Beobachten: Anhalten geht nur an der Maschine.')).toBeInTheDocument();
+  });
+
+  it('SAFETY: fehlt auf einem Gerät im Netz von Anfang an, nicht erst nach der Anmeldung', async () => {
+    // Ein Tablet zeigte „Stopp“ und „Maschine ausschalten“, bis der Service geantwortet hatte. Bei
+    // einer langsamen Leitung reichte das für einen Druck, und nichts hielt an.
+    openAddress('https://fraese.fritz.box:8443/');
+    const onlyWatches = () => {
+      const buttons = screen.getAllByRole('button', { hidden: true });
+      const names = buttons.map((each) => each.getAttribute('aria-label') ?? each.textContent);
+      expect(names.filter((name) => name !== de.access.submit)).toEqual([
+        expect.stringContaining(de.event.title),
+        expect.stringMatching(/^Werkstück /),
+        de.dro.machine,
+        de.theme.toDark,
+      ]);
+      expect(screen.getByText(de.stop.observer)).toBeInTheDocument();
+    };
+    render(<App />);
+    onlyWatches();
+    service.demandLogin('password');
+    onlyWatches();
+    // Auch wenn die Verbindung vor der ersten Anmeldung abreißt.
+    service.disconnect();
+    onlyWatches();
+    await pass(3000);
+    onlyWatches();
+    service.connect({ ...baseStatus, access: observer });
+    onlyWatches();
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'F2' });
+    expect(service.actions()).toEqual([]);
   });
 });
 
@@ -340,7 +376,7 @@ describe('Ein Stopp, der nicht ankam', () => {
     // Der Hinweis steht sofort wieder da, auch über einer Anmeldung.
     expect(screen.getByRole('alert')).toHaveTextContent('Ausschalten nicht zugestellt');
     service.demandLogin();
-    expect(screen.getByText(de.access.stopWaiting)).toBeInTheDocument();
+    expect(notice()).toHaveTextContent(de.stopNotice.retryingAfterLogin);
     service.connect();
     expect(service.commands()).toMatchObject([{ action: 'machine.disable', resent: true }]);
   });
@@ -352,9 +388,9 @@ describe('Ein Stopp, der nicht ankam', () => {
     await pass(300);
     service.demandLogin();
 
+    // Er steht in der Anmeldung. Darüber verdeckte er sie auf einem kleinen Bildschirm.
     const login = screen.getByRole('dialog', { name: de.access.access_key.title });
-    expect(login).toHaveTextContent(de.connectionLost.hint);
-    expect(login).toHaveTextContent(de.access.stopWaiting);
+    expect(login).toContainElement(notice());
     expect(notice()).toHaveTextContent(de.stopNotice.retryingAfterLogin);
     expect(service.actions()).toEqual([]);
 
@@ -373,9 +409,21 @@ describe('Ein Stopp, der nicht ankam', () => {
     await pass(61_000);
     service.demandLogin();
     expect(screen.getByRole('dialog', { name: de.access.access_key.title })).toBeInTheDocument();
-    expect(screen.queryByText(de.access.stopWaiting)).not.toBeInTheDocument();
     // Dass er fehlte, steht trotzdem noch da.
     expect(notice()).toBeInTheDocument();
+    expect(notice()).not.toHaveTextContent(de.stopNotice.retryingAfterLogin);
+  });
+
+  it('behält, was jemand schon getippt hat, wenn die Verbindung kurz weg ist', async () => {
+    render(<App />);
+    service.demandLogin('password');
+    const field = () => screen.getByLabelText<HTMLInputElement>(de.access.password.secret);
+    fireEvent.change(field(), { target: { value: 'Kühler St' } });
+    service.disconnect();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await pass(300);
+    service.demandLogin('password');
+    expect(field()).toHaveValue('Kühler St');
   });
 
   it('SAFETY: auch einem Beobachter sagt der Hinweis, dass er nicht ankam', async () => {

@@ -15,6 +15,7 @@ export class ServiceStub {
   /** Ersetze Uhr, Leitung und HTTP. `restore` macht es rückgängig. */
   public install(): void {
     vi.useFakeTimers();
+    sessionStorage.clear();
     this.sockets = [];
     const { sockets } = this;
     vi.stubGlobal(

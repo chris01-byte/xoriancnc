@@ -37,7 +37,11 @@ import { describeMachine } from './state/machine-view';
 import { useReadUntil } from './state/messages';
 import { useMachineStore } from './state/use-machine-store';
 import { useToolTable } from './state/use-tool-table';
-import { MachineWebSocketClient, serviceWebSocketUrl } from './state/websocket-client';
+import {
+  isNetworkPage,
+  MachineWebSocketClient,
+  serviceWebSocketUrl,
+} from './state/websocket-client';
 import { ConfigurationView } from './views/configuration-view';
 import { DiagnosticsView } from './views/diagnostics-view';
 import { ExecuteView } from './views/execute-view';
@@ -67,9 +71,13 @@ export function App() {
   const [programDraft, setProgramDraft] = useState<ProgramDraft | null>(null);
   const [configuration, setConfiguration] = useState<'locked' | 'asking' | 'open'>('locked');
   const [showsMessages, setShowsMessages] = useState(false);
+  const [typedSecret, setTypedSecret] = useState('');
   const [readUntil, markRead] = useReadUntil();
 
-  const isObserver = (state.status?.access.role ?? state.lastRole) === 'observer';
+  // SAFETY: In the network nobody ever operates (ADR-0028). Until the service has said who this is,
+  // a tablet showed „Stopp“ and „Maschine ausschalten“, and neither did anything.
+  const expectedRole = isNetworkPage() ? 'observer' : 'operator';
+  const isObserver = (state.status?.access.role ?? expectedRole) === 'observer';
   const isLost = state.freshness === 'lost';
   const needsLogin = state.connection === 'login';
   const isOnline = state.connection === 'online';
@@ -142,6 +150,14 @@ export function App() {
   // Ein Werkzeugwechsel geht vor. Danach käme die Liste sonst ungefragt wieder.
   if (showsMessages && pendingChange !== undefined) setShowsMessages(false);
 
+  const stopNotice =
+    state.stopNotice === null ? null : (
+      <StopNoticeBar
+        needsLogin={needsLogin}
+        notice={state.stopNotice}
+        onDismiss={() => client.dismissStopNotice()}
+      />
+    );
   const isCovered = isLost || needsLogin;
   // SAFETY: Under a dialog, without values and before the login nothing on the page can be operated,
   // not even with the keyboard. „Stopp“ is not part of it.
@@ -159,7 +175,7 @@ export function App() {
         onContextMenu={(event) => event.preventDefault()}
       >
         <header className="frame__header">
-          <StateField view={describeMachine(state)} />
+          <StateField view={describeMachine(state, isObserver)} />
           <div className="frame__info" inert={isBlocked}>
             <ProgramBar program={machine?.program ?? null} />
             <MessageLine
@@ -250,9 +266,9 @@ export function App() {
             <>
               <SoftkeyBar hostRef={setSoftkeys} />
               <Navigation activeView={activeView} isBlocked={isBlocked} onChange={changeView} />
-              <Clock />
             </>
           )}
+          <Clock />
         </div>
 
         <div className="frame__layer" inert={isCovered} ref={setLayer} />
@@ -261,6 +277,7 @@ export function App() {
             commandError={state.commandError}
             messages={state.messages}
             onClose={closeMessages}
+            readOnly={isObserver}
           />
         ) : null}
         {configuration === 'asking' ? (
@@ -284,21 +301,18 @@ export function App() {
         )}
         {needsLogin ? (
           <AccessDialog
-            isStopWaiting={state.stopNotice?.retrying === true}
             login={state.login}
+            notice={stopNotice}
             onAuthenticate={(secret) => client.authenticate(secret)}
+            onType={setTypedSecret}
+            typed={typedSecret}
             wasLoggedIn={state.lastRole !== null}
           />
         ) : isLost ? (
           <ConnectionLost measuredAt={state.measuredAt} />
         ) : null}
-        {state.stopNotice === null ? null : (
-          <StopNoticeBar
-            needsLogin={needsLogin}
-            notice={state.stopNotice}
-            onDismiss={() => client.dismissStopNotice()}
-          />
-        )}
+        {/* Bei der Anmeldung steht er darin, sonst läge er auf ihr. */}
+        {needsLogin ? null : stopNotice}
         <p aria-hidden="true" className="press-hint">
           {de.pressHint}
         </p>

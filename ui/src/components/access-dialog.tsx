@@ -1,17 +1,21 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 
-import type { AccessResponse } from '../api/protocol';
-import { de } from '../i18n/de';
+import type { AccessMethod, AccessResponse } from '../api/protocol';
+import { de, interpolate } from '../i18n/de';
 import { formatDuration } from '../i18n/format';
 import type { LoginState } from '../state/machine-store';
 import { useCover } from '../state/press-guard';
+import { useClock } from '../state/use-clock';
 import { TouchButton } from './touch-button';
 
 interface AccessDialogProps {
-  /** Ein Stopp wartet auf die Anmeldung. */
-  isStopWaiting?: boolean;
   login: LoginState;
+  /** Der Hinweis auf einen Stopp, der auf die Anmeldung wartet. */
+  notice?: ReactNode;
   onAuthenticate: (secret: string) => Promise<AccessResponse>;
+  onType: (typed: string) => void;
+  /** Steht außerhalb, damit es eine Unterbrechung beim Tippen übersteht. */
+  typed: string;
   /** Ob dieses Gerät schon einmal angemeldet war. */
   wasLoggedIn: boolean;
 }
@@ -21,32 +25,40 @@ interface AccessDialogProps {
  * Beides geht nur an den Service.
  */
 export function AccessDialog({
-  isStopWaiting = false,
   login,
+  notice = null,
   onAuthenticate,
+  onType,
+  typed,
   wasLoggedIn,
 }: AccessDialogProps) {
-  const [secret, setSecret] = useState('');
   const [hasFailed, setHasFailed] = useState(false);
   const [isPending, setIsPending] = useState(false);
+  const now = useClock();
   const surface = useCover<HTMLFormElement>();
   useEffect(() => surface.current?.focus(), [surface]);
   const texts = de.access[login.method];
   const isPassword = login.method === 'password';
+  const lockedSeconds = login.lockedUntil === null ? 0 : (login.lockedUntil - now) / 1000;
+  const isLocked = lockedSeconds > 0;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const given = secret.trim();
-    if (given === '' || isPending) return;
+    const secret = secretIn(typed, login.method);
+    if (secret === '' || isPending || isLocked) return;
     setIsPending(true);
     setHasFailed(false);
-    onAuthenticate(given)
-      .then(() => setSecret(''))
+    onAuthenticate(secret)
+      .then(() => onType(''))
       .catch(() => setHasFailed(true))
       .finally(() => setIsPending(false));
   };
 
-  const problem = hasFailed ? de.access.failed : isPending ? null : refusalText(login);
+  const lockedText = isLocked
+    ? interpolate(de.access.locked, { duration: formatDuration(lockedSeconds) })
+    : null;
+  const refusedText = login.refusal?.reason === 'invalid_secret' ? texts.refused : null;
+  const problems = isPending ? [] : hasFailed ? [de.access.failed] : [refusedText, lockedText];
   return (
     <form
       aria-label={texts.title}
@@ -56,14 +68,14 @@ export function AccessDialog({
       role="dialog"
       tabIndex={-1}
     >
+      {notice}
       <h1>{texts.title}</h1>
       {/* SAFETY: After an interruption a program may be running, and there is no stop here. */}
-      {wasLoggedIn ? (
+      {wasLoggedIn && notice === null ? (
         <p className="note" data-tone="danger" role="alert">
           {de.connectionLost.hint}
         </p>
       ) : null}
-      {isStopWaiting ? <p>{de.access.stopWaiting}</p> : null}
       <p>{texts.text}</p>
       <label className="field">
         <span>{texts.secret}</span>
@@ -73,27 +85,35 @@ export function AccessDialog({
           autoCapitalize="none"
           autoComplete={isPassword ? 'current-password' : 'off'}
           className={isPassword ? undefined : 'login__secret'}
-          onChange={(event) => setSecret(event.currentTarget.value)}
+          onChange={(event) => onType(event.currentTarget.value)}
           spellCheck={false}
           type={isPassword ? 'password' : 'text'}
-          value={secret}
+          value={typed}
         />
       </label>
-      {problem === null ? null : (
-        <p className="note" data-tone="danger" role="alert">
-          {problem}
-        </p>
+      {problems.map((problem) =>
+        problem === null ? null : (
+          <p className="note" data-tone="danger" key={problem} role="alert">
+            {problem}
+          </p>
+        ),
       )}
-      <TouchButton disabled={secret.trim() === '' || isPending} tone="primary" type="submit">
+      {isLocked && login.retries ? <p>{de.access.retries}</p> : null}
+      <TouchButton
+        disabled={secretIn(typed, login.method) === '' || isPending || isLocked}
+        tone="primary"
+        type="submit"
+      >
         {de.access.submit}
       </TouchButton>
     </form>
   );
 }
 
-function refusalText({ method, refusal }: LoginState): string | null {
-  if (refusal === null) return null;
-  return refusal.reason === 'locked'
-    ? de.access.locked.replace('{duration}', formatDuration(refusal.locked_seconds ?? 0))
-    : de.access[method].refused;
+const beforeKey = '#key=';
+
+/** Wer am Rechner statt des Schlüssels die ganze Adresse einfügt, meint dasselbe. */
+function secretIn(typed: string, method: AccessMethod): string {
+  const start = method === 'access_key' ? typed.indexOf(beforeKey) : -1;
+  return (start < 0 ? typed : typed.slice(start + beforeKey.length)).trim();
 }

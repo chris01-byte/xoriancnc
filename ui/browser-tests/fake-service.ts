@@ -53,6 +53,9 @@ export class FakeService {
   /** Was er zur Anmeldung verlangt. Ohne das ist jeder schon angemeldet. */
   public login: { method: AccessMethod; secret: string } | null = null;
 
+  /** Die jüngste Verbindung, auch vor der Anmeldung. */
+  private connection: WebSocketRoute | null = null;
+  /** Die Verbindung, die Status bekommt. */
   private socket: WebSocketRoute | null = null;
   private seq = 0;
   private events = 0;
@@ -66,11 +69,12 @@ export class FakeService {
     page: Page,
     status: StatusFields = baseStatus,
     login: FakeService['login'] = null,
+    address = '/',
   ): Promise<FakeService> {
     const service = new FakeService(structuredClone(status));
     service.login = login;
     await service.attach(page);
-    await page.goto('/');
+    await page.goto(address);
     return service;
   }
 
@@ -95,7 +99,7 @@ export class FakeService {
   /** Trenne die Verbindung und nimm keine neue an. */
   public async disconnect(): Promise<void> {
     this.isReachable = false;
-    await this.socket?.close();
+    await this.connection?.close();
   }
 
   /** Nimm wieder Verbindungen an. */
@@ -114,6 +118,7 @@ export class FakeService {
         void socket.close();
         return;
       }
+      this.connection = socket;
       socket.onMessage((text) => this.receive(socket, JSON.parse(String(text))));
       if (this.login === null) this.serve(socket);
       else {

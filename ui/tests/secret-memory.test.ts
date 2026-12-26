@@ -1,54 +1,98 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { tabMemory } from '../src/state/secret-memory';
+import { createTabMemory, type SecretMemory } from '../src/state/secret-memory';
 
+let memory: SecretMemory;
 beforeEach(() => {
   sessionStorage.clear();
   window.history.replaceState(null, '', '/');
+  memory = createTabMemory();
 });
 afterEach(() => vi.restoreAllMocks());
 
-describe('Womit sich der Tab wieder anmeldet', () => {
-  it('nimmt den Schlüssel von der Startseite und löscht ihn aus der Adresse', () => {
-    window.history.replaceState(null, '', '/?x=1#key=Ab-9_z');
+const open = (address: string) => {
+  window.history.replaceState(null, '', address);
+  memory.takeFromAddress();
+};
+/** Nach dem Neuladen weiß die Seite nur noch, was im Speicher des Tabs steht. */
+const reload = () => {
+  memory = createTabMemory();
+};
 
-    expect(tabMemory.read()).toBe('Ab-9_z');
+describe('Womit sich der Tab wieder anmeldet', () => {
+  it('nimmt den Schlüssel von der Startseite und löscht ihn sofort aus der Adresse', () => {
+    open('/?x=1#key=Ab-9_z');
     expect(window.location.href).toMatch(/\/\?x=1$/);
-    // Nach dem Neuladen steht er nicht mehr in der Adresse und gilt trotzdem.
-    expect(tabMemory.read()).toBe('Ab-9_z');
+    expect(memory.read()).toBe('Ab-9_z');
+    reload();
+    expect(memory.read()).toBe('Ab-9_z');
     // Ein anderer Tab bekommt ihn nicht.
     expect(JSON.stringify(localStorage)).not.toContain('Ab-9_z');
   });
 
-  it('nimmt den neuen, wenn jemand in diesem Tab die Startseite noch einmal öffnet', () => {
-    tabMemory.keep('alt');
-    window.history.replaceState(null, '', '/#key=neu');
-    expect(tabMemory.read()).toBe('neu');
+  it('SAFETY: ein alter Link im selben Tab ersetzt den Schlüssel nicht, der gilt', () => {
+    // Sonst war „Stopp“ nach der nächsten Unterbrechung weg.
+    memory.keep('gilt');
+    open('/#key=von-gestern');
+    expect(window.location.hash).toBe('');
+    expect(memory.read()).toBe('gilt');
+    reload();
+    expect(memory.read()).toBe('gilt');
+  });
+
+  it('versucht es mit dem neuen, sobald der alte nicht mehr gilt', () => {
+    memory.keep('alt');
+    open('/#key=neu');
+    reload();
+    memory.forget('alt');
+    expect(memory.read()).toBe('neu');
+    memory.keep('neu');
+    reload();
+    expect(memory.read()).toBe('neu');
+    memory.forget('neu');
+    expect(memory.read()).toBeNull();
+    reload();
+    expect(memory.read()).toBeNull();
+  });
+
+  it('merkt sich ein falsches nicht neben dem, das gilt', () => {
+    memory.offer('vertippt');
+    memory.keep('gilt');
+    memory.forget('gilt');
+    expect(memory.read()).toBeNull();
+    // Was gilt, steht nur einmal da. Sonst käme es nach dem Vergessen wieder.
+    memory.keep('gilt');
+    memory.offer('gilt');
+    memory.forget('gilt');
+    expect(memory.read()).toBeNull();
   });
 
   it('lässt andere Adressen in Ruhe und hält einen leeren Schlüssel für keinen', () => {
-    window.history.replaceState(null, '', '/#abschnitt');
-    expect(tabMemory.read()).toBeNull();
+    open('/#abschnitt');
+    expect(memory.read()).toBeNull();
     expect(window.location.hash).toBe('#abschnitt');
-    window.history.replaceState(null, '', '/#key=');
-    expect(tabMemory.read()).toBeNull();
-  });
-
-  it('vergisst einen, der nicht gilt', () => {
-    tabMemory.keep('falsch');
-    tabMemory.forget();
-    expect(tabMemory.read()).toBeNull();
-  });
-
-  it('kommt ohne Speicher aus, wenn der Browser ihn sperrt', () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new DOMException('gesperrt', 'SecurityError');
-    });
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new DOMException('gesperrt', 'SecurityError');
-    });
-    window.history.replaceState(null, '', '/#key=abc');
-    expect(tabMemory.read()).toBeNull();
+    open('/#key=');
+    expect(memory.read()).toBeNull();
     expect(window.location.hash).toBe('');
+  });
+
+  it.each([
+    ['gesperrten', 'SecurityError'],
+    ['vollen', 'QuotaExceededError'],
+  ])('SAFETY: behält ihn auch mit einem %s Speicher bis zum Neuladen', (_name, error) => {
+    // Sonst verlangte die Seite nach jeder Unterbrechung eine Anmeldung, ohne „Stopp“.
+    for (const work of ['getItem', 'setItem', 'removeItem'] as const) {
+      vi.spyOn(Storage.prototype, work).mockImplementation(() => {
+        throw new DOMException('geht nicht', error);
+      });
+    }
+    reload();
+    open('/#key=abc');
+    expect(window.location.hash).toBe('');
+    expect(memory.read()).toBe('abc');
+    memory.keep('abc');
+    expect(memory.read()).toBe('abc');
+    memory.forget('abc');
+    expect(memory.read()).toBeNull();
   });
 });
