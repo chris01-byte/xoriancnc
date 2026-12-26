@@ -2,7 +2,6 @@ import {
   statusFieldNames,
   type AccessMethod,
   type AccessResponse,
-  type AccessRole,
   type ApiEvent,
   type RejectedCommandResponse,
   type StatusData,
@@ -50,8 +49,8 @@ export interface MachineStoreState {
    * `visibleStatus` in `action-availability.ts` herausgibt.
    */
   status: StatusData | null;
-  /** Womit dieses Gerät zuletzt angemeldet war. Das bleibt auch nach einer Unterbrechung. */
-  lastRole: AccessRole | null;
+  /** Ob dieses Gerät schon einmal angemeldet war. Das bleibt auch nach einer Unterbrechung so. */
+  wasLoggedIn: boolean;
   freshness: Freshness;
   /** Wann die Werte gemessen wurden, nach der Uhr dieses Geräts. */
   measuredAt: number | null;
@@ -75,7 +74,7 @@ export const initialState: MachineStoreState = {
   connection: 'connecting',
   login: { method: 'access_key', refusal: null, lockedUntil: null, retries: false },
   status: null,
-  lastRole: null,
+  wasLoggedIn: false,
   freshness: 'fresh',
   measuredAt: null,
   lastSeq: null,
@@ -149,7 +148,7 @@ export class MachineStore {
     this.setState({
       connection: 'online',
       status,
-      lastRole: status.access.role,
+      wasLoggedIn: true,
       lastSeq: seq,
       commandError: outdated ? null : this.state.commandError,
       stopNotice: recovered && stopNotice?.state === 'refused' ? null : stopNotice,

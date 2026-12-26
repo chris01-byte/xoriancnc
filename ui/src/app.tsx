@@ -306,7 +306,7 @@ export function App() {
             onAuthenticate={(secret) => client.authenticate(secret)}
             onType={setTypedSecret}
             typed={typedSecret}
-            wasLoggedIn={state.lastRole !== null}
+            wasLoggedIn={state.wasLoggedIn}
           />
         ) : isLost ? (
           <ConnectionLost measuredAt={state.measuredAt} />

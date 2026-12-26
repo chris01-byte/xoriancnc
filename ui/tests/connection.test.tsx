@@ -726,6 +726,20 @@ describe('Die Seite im Browser', () => {
     expect(lost()).not.toBeInTheDocument();
   });
 
+  it('SAFETY: warnt bei der Anmeldung nach einer Unterbrechung, dass nur Not-Aus hilft', async () => {
+    render(<App />);
+    service.demandLogin();
+    const login = () => screen.getByRole('dialog', { name: de.access.access_key.title });
+    // Beim ersten Öffnen fehlt noch nichts, was jemand gerade gesehen hat.
+    expect(login()).not.toHaveTextContent(de.connectionLost.hint);
+
+    service.connect();
+    service.disconnect();
+    await pass(300);
+    service.demandLogin();
+    expect(login()).toHaveTextContent(de.connectionLost.hint);
+  });
+
   it('nimmt den Schlüssel an, wenn jemand seine Adresse in genau diesem Fenster öffnet', () => {
     // Am Rest der Adresse ändert sich nichts. Der Browser lädt die Seite deshalb nicht neu.
     render(<App />);

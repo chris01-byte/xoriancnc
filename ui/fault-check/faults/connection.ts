@@ -279,7 +279,12 @@ export const connectionFaults: readonly FaultyFile[] = [
         "    this.setState({ connection: 'interrupted', lastSeq: null });\n  }",
         '    this.setState({ lastSeq: null });\n  }',
       ],
-      ['Rolle geht mit der Verbindung verloren', '      lastRole: status.access.role,\n', ''],
+      ['Nach einer Unterbrechung warnt die Anmeldung vor nichts', '      wasLoggedIn: true,\n', ''],
+      [
+        'Schon beim ersten Öffnen warnt die Anmeldung vor einer fahrenden Maschine',
+        '  wasLoggedIn: false,\n',
+        '  wasLoggedIn: true,\n',
+      ],
       [
         'Lücke im Status lässt den alten stehen',
         "connection: 'interrupted', status: null, lastSeq: null });\n      return 'reconnect'",
