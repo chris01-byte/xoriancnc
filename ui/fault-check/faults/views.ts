@@ -385,8 +385,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Eine Länge lässt sich ohne bekannte Korrektur übernehmen',
-        'status.tool === undefined || status.homed === undefined) {\n    return de.tools.touchOffUnknown;\n  }\n  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n  return status.tool.length_offset_active ?',
-        'status.homed === undefined) {\n    return de.tools.touchOffUnknown;\n  }\n  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n  return status.tool?.length_offset_active === true ?',
+        'status.tool === undefined || status.homed === undefined) {\n    return de.tools.touchOffUnknown;\n  }\n  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n  if (status.position.shifted) return de.tools.touchOffShifted;\n  return status.tool.length_offset_active ?',
+        'status.homed === undefined) {\n    return de.tools.touchOffUnknown;\n  }\n  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n  if (status.position.shifted) return de.tools.touchOffShifted;\n  return status.tool?.length_offset_active === true ?',
+      ],
+      [
+        'Eine Länge lässt sich übernehmen, solange alles verschoben ist',
+        '  if (status.position.shifted) return de.tools.touchOffShifted;\n',
+        '',
       ],
       [
         'Beim Bearbeiten zählt das Werkzeug selbst als doppelt',

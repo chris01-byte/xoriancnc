@@ -493,6 +493,16 @@ export const frameFaults: readonly FaultyFile[] = [
         '            {de.dro.dtg}\n',
       ],
       [
+        'Dass alles verschoben ist, steht nirgends',
+        "mode === 'work' && status?.position?.shifted === true",
+        'false',
+      ],
+      [
+        'Auch Maschinenkoordinaten heißen verschoben',
+        "mode === 'work' && status?.position?.shifted === true",
+        'status?.position?.shifted === true',
+      ],
+      [
         'Istwerte beginnen mit Maschinenkoordinaten',
         "useState<(typeof modes)[number]>('work')",
         "useState<(typeof modes)[number]>('machine')",
