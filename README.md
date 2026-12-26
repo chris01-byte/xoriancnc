@@ -21,7 +21,8 @@ und Freigabekette), LP-3 (Zustand, Kommandos, Totmann), LP-4 (Vorschau,
 Laufkopie, Startprüfung), LP-5 (Status, Meldungen, Alter der Werte), LP-6
 (Werkzeugwechsel), LP-7 (Bildschirm und Bedienung) und LP-8 (IT-Sicherheit).
 Alles davon läuft mit LinuxCNC 2.9.4 im Simulator, nichts davon ist an einer
-Maschine geprüft. Als Nächstes kommt LP-9 (Mesa-Generator und Profil 2).
+Maschine geprüft. Als Nächstes kommen LP-9 (Mesa-Generator und Profil 2) und
+LP-10 (Nullpunkte und Werkzeuge).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
