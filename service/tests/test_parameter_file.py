@@ -12,7 +12,7 @@ import pytest
 
 from core.machine.offsets import Offsets
 from core.parameter_file import ParameterFile, ParametersLostError, StoredParametersError
-from core.zero_points import Known, ZeroPoints, origin_number
+from core.zero_points import SYSTEM, Known, ZeroPoints, origin_number
 
 NAME = "xoriancnc.var"
 ORIGIN_X = origin_number(1, 0)
@@ -95,6 +95,22 @@ def test_what_the_operator_knows_outlives_a_restart(memory: Path, stored: Path, 
     assert again.zero_points.known == expected
     assert again.zero_points.look(ZeroPoints.read(again.read()), 1) == expected
     again.close()
+
+
+def test_a_choice_that_changes_nothing_is_remembered(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """Ein gestopptes Programm hat G55 stehen lassen, und der Bediener drückt „G55“. In der Datei
+    ändert sich dabei nichts. Trotzdem darf ihn am Morgen niemand fragen, ob das stimmt."""
+    stored.write_text(_parameters(p5220=2.0), encoding="utf-8")
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    assert file.zero_points.look(ZeroPoints.read(file.read()), 1).points.system == 1
+    file.zero_points.choose(SYSTEM)
+    expected = Known(ZeroPoints({SYSTEM: 2.0}), 2)
+    assert _soon(lambda: file.zero_points.known == expected)
+    file.close()
+    assert Known.from_text(stored.with_suffix(".known").read_bytes()) == expected
 
 
 @pytest.mark.parametrize("content", [b"", b"5221\t1.0\n", b"\xfc"])

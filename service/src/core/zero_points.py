@@ -301,8 +301,8 @@ class ZeroPointMemory:
     def recall(self, known: Known | None) -> None:
         """LinuxCNC beginnt neu. ``known`` stammt vom letzten Mal.
 
-        SAFETY: It always begins in G54, whatever the operator was working in. That is not his
-        doing.
+        SAFETY: Whatever is different then is not his doing. When it is ended in the middle of a
+        program, LinuxCNC writes down what it has read ahead.
         """
         with self._lock:
             self._known = self._known or known
@@ -384,6 +384,12 @@ class ZeroPointMemory:
         """Der Bediener hat das ausdrücklich gesetzt, auch wenn es vorher schon so war."""
         with self._lock:
             self._chosen |= set(numbers)
+
+    @property
+    def is_behind(self) -> bool:
+        """Melde, ob er etwas gesetzt hat, das der nächste Blick erst noch aufnehmen muss."""
+        with self._lock:
+            return bool(self._chosen)
 
     def confirm(self, known: Known) -> None:
         """Der Bediener hat ein Programm gestartet. Das kennt er jetzt, siehe ``confirming``."""

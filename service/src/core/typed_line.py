@@ -13,20 +13,22 @@ from core.zero_points import (
     FIXED_PLACES,
     SHIFTS,
     SYSTEM,
+    ZeroPoints,
     origin_number,
     rotation_number,
     shift_number,
 )
 
 
-def zero_points_set_by(line: str, system: int) -> frozenset[int]:
+def zero_points_set_by(line: str, now: ZeroPoints) -> frozenset[int]:
     """Nenne die Parameter, die eine Zeile setzt, auch auf den Wert, den sie schon haben.
 
-    ``system`` gilt vor ihr. Was erst LinuxCNC ausrechnet, fehlt.
+    ``now`` gilt vor ihr. Was erst LinuxCNC ausrechnet, fehlt.
     """
     block = ProgramText(line.encode("utf-8")).block(1)
     if block is None:
         return frozenset()
+    system = now.system
     found: set[int] = set()
     for number, code in enumerate(SYSTEM_CODES, start=1):
         if block.has("g", code):
@@ -40,6 +42,10 @@ def zero_points_set_by(line: str, system: int) -> frozenset[int]:
             found.update(origin_number(target, axis) for axis in axes)
             if block.has("r"):
                 found.add(rotation_number(target))
+            if block.has("l", 20.0):
+                # Wo keine Verschiebung gilt, liegt die Null genau hier. Weiß er noch von einer, die
+                # ein Programm zurückgenommen hat, ist sie damit erledigt.
+                found.update(shift for shift in map(shift_number, axes) if now[shift] == 0)
     elif block.has("g", 52.0, 92.0):
         found.update(map(shift_number, axes))
     elif block.has("g", 92.1):

@@ -9,6 +9,7 @@ from core.zero_points import (
     FIXED_PLACES,
     SHIFTS,
     SYSTEM,
+    ZeroPoints,
     origin_number,
     rotation_number,
     shift_number,
@@ -20,11 +21,12 @@ X, Y, Z = range(3)
 @pytest.mark.parametrize(
     ("line", "numbers"),
     [
-        ("G10 L20 P2 X0 Y0", {origin_number(2, X), origin_number(2, Y)}),
+        # In X gilt keine Verschiebung. Dort liegt die Null ab jetzt genau da, wo er steht.
+        ("G10 L20 P2 X0 Y0", {origin_number(2, X), origin_number(2, Y), shift_number(X)}),
         ("g10l2p1z-5r0 (Notiz)", {origin_number(1, Z), rotation_number(1)}),
         # P0 meint das System, das gilt, hier G56. Wählt der Satz selbst eines, gilt das schon.
-        ("G10 L20 P0 X[#1+2]", {origin_number(3, X)}),
-        ("G55 G10 L20 P0 X0", {origin_number(2, X), SYSTEM}),
+        ("G10 L20 P0 Y[#1+2]", {origin_number(3, Y)}),
+        ("G55 G10 L20 P0 Y0", {origin_number(2, Y), SYSTEM}),
         ("G59.3", {SYSTEM}),
         ("G92 X0 Z5", {shift_number(X), shift_number(Z)}),
         ("G52 Y7", {shift_number(Y)}),
@@ -40,4 +42,5 @@ X, Y, Z = range(3)
     ],
 )
 def test_what_a_line_names(line: str, numbers: set[int]) -> None:
-    assert zero_points_set_by(line, 3) == numbers
+    now = ZeroPoints({SYSTEM: 3.0, shift_number(Y): 7.0})
+    assert zero_points_set_by(line, now) == numbers

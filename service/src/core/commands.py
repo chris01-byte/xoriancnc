@@ -266,7 +266,7 @@ class MachineCommandService:
         elif action == "mdi.execute":
             now, _ = self._operator_acts(action)
             await self._send(action, params, arrived_at)
-            named = zero_points_set_by(str(params["line"]), now.system)
+            named = zero_points_set_by(str(params["line"]), now)
             self._control.zero_points.choose(*named)
         elif action == "program.load":
             await self.programs.load(_program_name(params), arrived_at)

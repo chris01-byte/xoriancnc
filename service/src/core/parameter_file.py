@@ -238,7 +238,7 @@ class ParameterFile:
         try:
             stamp = self.path.stat()
             seen = (self._offsets(), stamp.st_ino, stamp.st_mtime_ns, stamp.st_size)
-            if seen == self._seen:
+            if seen == self._seen and not self.zero_points.is_behind:
                 return True
             content = self._corrected(self.path.read_bytes())
             self._notice(content)

@@ -147,7 +147,7 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Vielleicht steckt der Fräser noch im Werkstück, oder es ragt höher auf, als dieses Programm annimmt. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt niemand mehr |
 | Das Programm legt hier seinen Nullpunkt dorthin, wo die Maschine beim Start steht (G92 oder G10 L20) | Bestätigen nur, wenn die Spitze jetzt genau dort steht, wo der Nullpunkt sein soll. Nach einem „Stopp" ist das nie so |
 | Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt. Ist es ein anderes, in MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
-| Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende und jeder Neustart stellt auf G54 zurück, ein „Stopp" nicht. Das richtige System wählen, neu prüfen |
+| Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück, ein „Stopp" nicht. Das richtige System wählen, neu prüfen |
 | Das Programm arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55 | Das Programm wählt sein System selbst. Liegt das Teil dort, wo G55 gesetzt ist, abbrechen und das Programm ändern oder G54 setzen |
 | Alles ist um … verschoben (G52 oder G92) | Ein früheres Programm hat das stehen lassen, nach einem „Stopp" oder an seinem Ende. In MDI `G92.1` eingeben und neu prüfen. Bestätigen nur, wenn es so gewollt ist |
 | Der Nullpunkt G54 ist zusammen mit der Verschiebung … gesetzt | Er stimmt nur mit ihr, und dieses Programm nimmt sie zurück, oder sie gilt schon nicht mehr. In MDI `G92.1` eingeben, den Nullpunkt neu setzen, neu prüfen |

@@ -99,7 +99,7 @@ def another_than_by_hand(first: FirstSystem | None, known: Known) -> str | None:
 
 def _another_system(now: int, expected: int) -> str:
     why = (
-        "LinuxCNC stellt am Ende jedes Programms und nach jedem Neustart auf G54 zurück."
+        "LinuxCNC stellt am Ende jedes Programms auf G54 zurück."
         if now == 1
         else "Nach einem „Stopp“ bleibt das zuletzt benutzte stehen."
     )
