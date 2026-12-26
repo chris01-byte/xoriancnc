@@ -104,6 +104,20 @@ class Rig:
         self.until("idle", 40.0)
         assert self.runtime.read_state().all_homed
 
+    def press_estop(self) -> None:
+        """Drücke den Not-Aus und entriegle ihn wieder. Braucht ``ESTOP_CHAIN``.
+
+        Der Taster rastet ein. Geht er im Test wieder heraus, bevor der Echtzeitteil einmal
+        nachgesehen hat, war er für LinuxCNC nie gedrückt. Auf einem Rechner der CI, der gerade
+        stockte, fuhr die Referenzfahrt deshalb weiter.
+        """
+        halcmd("sets", "estop-chain", "0")
+        self.until("estop")
+        self.wait(
+            lambda: halcmd("getp", "motion.motion-enabled") == "FALSE", "Achsen ohne Strom", 10.0
+        )
+        halcmd("sets", "estop-chain", "1")
+
     def reset(self) -> None:
         """Stelle die Ausgangslage her, ohne LinuxCNC neu zu starten."""
         if self.activity not in {"idle", "off", "estop"}:
@@ -181,6 +195,13 @@ class Rig:
         while not condition():
             assert time.monotonic() < deadline, f"nach {seconds:g} s nicht {what}"
             time.sleep(0.01)
+
+
+def halcmd(*arguments: str) -> str:
+    """Rufe ``halcmd`` auf und liefere, was es ausgibt."""
+    command = ["halcmd", *arguments]
+    result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=5.0)
+    return result.stdout.strip()
 
 
 def use_shim(monkeypatch: pytest.MonkeyPatch, directory: Path) -> Path:

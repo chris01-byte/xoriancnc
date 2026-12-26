@@ -57,9 +57,7 @@ def _stop(workplace: Workplace) -> None:
 
 
 def _estop(workplace: Workplace) -> None:
-    _set_estop_chain(closed=False)
-    workplace.rig.until("estop")
-    _set_estop_chain(closed=True)
+    workplace.rig.press_estop()
     workplace.rig.make_ready()
 
 

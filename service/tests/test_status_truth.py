@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import signal
-import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -173,10 +172,7 @@ def _confirm_the_tool(rig: Rig) -> None:
 
 def _estop(rig: Rig) -> None:
     time.sleep(0.8)
-    _halcmd("sets", "estop-chain", "0")
-    rig.until("estop")
-    time.sleep(0.4)
-    _halcmd("sets", "estop-chain", "1")
+    rig.press_estop()
     rig.make_ready()
 
 
@@ -321,9 +317,7 @@ def _switch_off(rig: Rig) -> None:
 
 
 def _press_estop(rig: Rig) -> None:
-    _halcmd("sets", "estop-chain", "0")
-    rig.until("estop")
-    _halcmd("sets", "estop-chain", "1")
+    rig.press_estop()
 
 
 def _trip_the_chain(rig: Rig) -> None:
@@ -332,6 +326,17 @@ def _trip_the_chain(rig: Rig) -> None:
     time.sleep(0.4)
     os.kill(pid, signal.SIGCONT)
     rig.until("off")
+
+
+def test_the_programmed_feed_is_in_millimetres_whatever_the_unit(rig: Rig) -> None:
+    """LinuxCNC nennt die Zahl hinter dem F, wie sie dasteht. Unter G20 war das 25-mal zu wenig."""
+    seen = []
+    # Ein F im Satz von G20 oder G21 zählt noch in der Einheit davor.
+    for line in ("G20", "F10", "G21", "F300", "G20 F100"):
+        rig.move(line)
+        seen.append(rig.machine["feed_rate_set"])
+
+    assert seen[1:] == pytest.approx([254.0, 254.0, 300.0, 100.0])
 
 
 @pytest.mark.parametrize("cause", [_switch_off, _press_estop, _trip_the_chain])
@@ -360,7 +365,3 @@ def test_without_power_every_axis_loses_its_reference(
     rig.until("idle", 40.0)
     assert all(rig.runtime.read_state().homed.values())
     rig.accept("mdi.execute", line="G0 X50")
-
-
-def _halcmd(*arguments: str) -> None:
-    subprocess.run(["halcmd", *arguments], check=True, capture_output=True, timeout=5.0)

@@ -6,7 +6,6 @@ zu achten. Alle Abschnitte der Fahrt prüft ``test_homing_watch.py``.
 
 from __future__ import annotations
 
-import subprocess
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -15,7 +14,7 @@ import pytest
 
 from core.simulator import linuxcnc_available
 from tests.hal.observer import POSITIONS, Observer
-from tests.hal.rig import ESTOP_CHAIN, Rig
+from tests.hal.rig import ESTOP_CHAIN, Rig, halcmd
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -49,7 +48,7 @@ def test_a_switch_that_trips_on_the_way_ends_the_homing_before_its_axis_moves(
 ) -> None:
     """# SAFETY: Z fuhr, der Schalter von X löste aus, und X lief 800 mm andersherum."""
     rig.accept("axis.home", axis="all")
-    _halcmd("sets", "test-home-x", "1")
+    halcmd("sets", "test-home-x", "1")
     rig.until("idle", 20.0)
 
     ways = _ways(observer)
@@ -65,7 +64,7 @@ def test_an_axis_leaves_a_switch_that_never_opens_for_a_short_way_only(
     rig: Rig, observer: Observer
 ) -> None:
     """# SAFETY: Ein klemmender Schalter. Sonst hielte X erst ihr Anschlag auf."""
-    _halcmd("sets", "test-home-x", "1")
+    halcmd("sets", "test-home-x", "1")
     rig.wait(lambda: _tripped(rig) == {"x"}, "der Schalter von X im Status")
 
     rig.accept("axis.home", axis="x", on_switch=["x"])
@@ -83,7 +82,7 @@ def test_a_switch_that_jams_while_its_own_axis_searches_ends_the_homing(
     """# SAFETY: Sie hatte ihn gefunden, er klemmte, und X fuhr 800 mm zurück."""
     rig.accept("axis.home", axis="x")
     rig.wait(lambda: _ways(observer)[X][0] < -1.0, "X sucht")
-    _halcmd("sets", "test-home-x", "1")
+    halcmd("sets", "test-home-x", "1")
     rig.until("idle", 20.0)
 
     samples = observer.samples()
@@ -97,8 +96,8 @@ def test_a_cam_that_is_too_short_is_named_as_the_reason(rig: Rig, observer: Obse
     """Danach nimmt LinuxCNC keinen Abbruch mehr an. Da stand nur, dass die Maschine ausging."""
     rig.accept("axis.home", axis="x")
     rig.wait(lambda: _ways(observer)[X][0] < -1.0, "X sucht")
-    _halcmd("sets", "test-home-x", "1")
-    _halcmd("sets", "test-home-x", "0")
+    halcmd("sets", "test-home-x", "1")
+    halcmd("sets", "test-home-x", "0")
     rig.until("off", 20.0)
 
     # Zuletzt steht der Grund da, denn die Meldungszeile zeigt die jüngste Störung.
@@ -110,15 +109,13 @@ def test_a_cam_that_is_too_short_is_named_as_the_reason(rig: Rig, observer: Obse
 
 
 def _touch_a_cam_that_is_too_short(rig: Rig) -> None:
-    _halcmd("sets", "test-home-x", "1")
-    _halcmd("sets", "test-home-x", "0")
+    halcmd("sets", "test-home-x", "1")
+    halcmd("sets", "test-home-x", "0")
     rig.until("off", 20.0)
 
 
 def _press_the_estop(rig: Rig) -> None:
-    _halcmd("sets", "estop-chain", "0")
-    rig.until("estop")
-    _halcmd("sets", "estop-chain", "1")
+    rig.press_estop()
 
 
 @pytest.mark.parametrize("what_happens", [_touch_a_cam_that_is_too_short, _press_the_estop])
@@ -144,11 +141,11 @@ def test_a_loose_switch_never_gives_an_axis_a_wrong_reference(rig: Rig, observer
     lagen auch ihre Grenzen daneben."""
     rig.accept("axis.home", axis="x")
     rig.wait(lambda: _ways(observer)[X][0] < -1.0, "X sucht")
-    _halcmd("sets", "test-home-x", "1")
+    halcmd("sets", "test-home-x", "1")
     time.sleep(0.5)
-    _halcmd("sets", "test-home-x", "0")
-    rig.wait(lambda: _halcmd("getp", "joint.0.home-state") == "12", "X misst noch einmal")
-    _halcmd("sets", "test-home-x", "1")
+    halcmd("sets", "test-home-x", "0")
+    rig.wait(lambda: halcmd("getp", "joint.0.home-state") == "12", "X misst noch einmal")
+    halcmd("sets", "test-home-x", "1")
     rig.until("off", 20.0)
 
     [message] = _failures(rig)
@@ -161,11 +158,11 @@ def test_a_confirmed_axis_never_sets_off_when_her_switch_opens_before(
     rig: Rig, observer: Observer
 ) -> None:
     """# SAFETY: Sie steht am Ende ihres Wegs. Ist ihr Schalter frei, sucht LinuxCNC im Anschlag."""
-    _halcmd("sets", "test-home-x", "1")
+    halcmd("sets", "test-home-x", "1")
     rig.wait(lambda: _tripped(rig) == {"x"}, "der Schalter von X im Status")
 
     rig.accept("axis.home", axis="all", on_switch=["x"])
-    _halcmd("sets", "test-home-x", "0")
+    halcmd("sets", "test-home-x", "0")
     rig.until("idle", 20.0)
 
     assert _ways(observer)[X] == (0.0, 0.0)
@@ -177,7 +174,7 @@ def test_an_axis_on_her_switch_homes_after_somebody_has_looked(
     rig: Rig, observer: Observer
 ) -> None:
     # Damit steht Z auf ihrem Schalter. Frei wird er 0,1 mm tiefer.
-    _halcmd("setp", "J2_switch.home-pos", "0")
+    halcmd("setp", "J2_switch.home-pos", "0")
     rig.wait(lambda: _tripped(rig) == {"z"}, "der Schalter von Z im Status")
 
     rig.accept("axis.home", axis="z", on_switch=["z"])
@@ -208,9 +205,3 @@ def _ways(observer: Observer) -> dict[str, tuple[float, float]]:
 def _failures(rig: Rig) -> list[str]:
     events = rig.runtime.drain_events()
     return [str(event["message"]) for event in events if event["name"] == "sequence_failed"]
-
-
-def _halcmd(*arguments: str) -> str:
-    command = ["halcmd", *arguments]
-    result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=5.0)
-    return result.stdout.strip()
