@@ -902,6 +902,30 @@ FAULTS: tuple[Mutation, ...] = (
         ' for axis, letter in enumerate("xyz")]',
     ),
     Mutation(
+        "Drückt jemand „G55“, solange es schon gilt, vergisst der Service es über Nacht",
+        PARAMETERS,
+        "seen == self._seen and not self.zero_points.is_behind:",
+        "seen == self._seen:",
+    ),
+    Mutation(
+        "„G10 L20“ in MDI macht auch die Verschiebung eines Programms zu seiner",
+        TYPED_LINE,
+        " for shift in map(shift_number, axes) if now[shift] == 0)",
+        " for shift in map(shift_number, axes))",
+    ),
+    Mutation(
+        "Auch bei „G10 L2“ in MDI gilt eine zurückgenommene Verschiebung als erledigt",
+        TYPED_LINE,
+        '            if block.has("l", 20.0):\n',
+        "            if True:\n",
+    ),
+    Mutation(
+        "Nach einer zurückgenommenen Verschiebung gilt „G10 L20“ in MDI nicht als genullt",
+        TYPED_LINE,
+        "found.update(shift for shift in map(shift_number, axes) if now[shift] == 0)",
+        "pass",
+    ),
+    Mutation(
         "Der Knopf „Null“ gilt als Werk des letzten Programms",
         COMMANDS,
         "            self._control.zero_points.choose(origin_number(now.system, axis), shift)\n",
@@ -1010,6 +1034,30 @@ FAULTS: tuple[Mutation, ...] = (
         INSTALL_SCRIPT,
         " -c core.fileMode=false",
         "",
+    ),
+    Mutation(
+        "Fehlt den Skripten das Recht dazu, startet der Kiosk nach dem Einrichten nie",
+        INSTALL_SCRIPT,
+        '  chmod a+x "$script_directory"/*.sh\n',
+        "",
+    ),
+    Mutation(
+        "Mit anderen Rechten kopiert, scheitert jedes Update an „lokalen Änderungen“",
+        UPDATE_SCRIPT,
+        "-c core.fsync=all -c core.fileMode=false",
+        "-c core.fsync=all",
+    ),
+    Mutation(
+        "Mit anderen Rechten kopiert, gilt ein ganzer Stand als halber",
+        UPDATE_SCRIPT,
+        "git -c core.fileMode=false --literal-pathspecs",
+        "git --literal-pathspecs",
+    ),
+    Mutation(
+        "Ein unlesbarer Vermerk bleibt liegen, und install.sh verlangt jedes Mal update.sh",
+        UPDATE_SCRIPT,
+        '    rm -f "$half_pulled"\n    return 0\n',
+        "    return 0\n",
     ),
     Mutation(
         "Gehört der Ordner jemand anderem, lässt er sich nicht einrichten",
@@ -1411,8 +1459,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Vermerk, der nicht mehr auf die Platte kam, hält jedes Update auf",
         UPDATE_SCRIPT,
-        '  [[ "$before $target" =~ ^[0-9a-f]{40,}\\ [0-9a-f]{40,}$ ]] || return 0\n',
-        '  [[ -e "$half_pulled" ]] || return 0\n',
+        'if [[ ! "$before $target" =~ ^[0-9a-f]{40,}\\ [0-9a-f]{40,}$ ]]; then',
+        "if false; then",
     ),
     Mutation(
         "Nach einem Stromausfall ist auch der Bestand von git leer",
@@ -1515,9 +1563,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ist der Bestand von git beschädigt, installiert install.sh trotzdem",
         INSTALL_SCRIPT,
-        '    || die "Git kann $repository_root nicht lesen. '
-        'Diesen Ordner umbenennen und neu klonen."\n',
-        "    || true\n",
+        '    || die "Git kann $repository_root nicht lesen.',
+        '    || : "Git kann $repository_root nicht lesen.',
     ),
     Mutation(
         "Gebaut wird, bis die Platte voll ist",

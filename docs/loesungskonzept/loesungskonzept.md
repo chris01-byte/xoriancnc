@@ -1115,7 +1115,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42, B-94 bis B-103 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16, B-104 bis B-106 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65, B-107 bis B-117 |
-| LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-47, B-48, B-64, B-119 bis B-142 |
+| LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-47, B-48, B-64, B-119 bis B-144 |
 | LP-9 Profil 2 und Mesa-Generator | **groß** | B-08, B-21, B-26, B-46, B-52, B-54 |
 | LP-10 Nullpunkte, Werkzeuge, Profilstände | mittel | B-29, B-30, B-31, B-41, B-57, B-63, B-118 |
 | LP-11 Antasten und Werkzeuglänge | mittel | B-01 (Abheben), B-02, B-04, B-05, B-06, B-32, B-56 |
@@ -1890,11 +1890,13 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-140 | **S1** | `G10 L20 Z0` gleich nach `G92 Z0` setzt keinen neuen Nullpunkt. Nimmt `G52 Z0` die Verschiebung zurück, fährt ein Werkzeug ohne `G43` um seine Länge zu tief, ohne Frage | E | LP-8 | `test_zero_height.py` | behoben (Rückfrage) |
 | B-141 | S2 | `update.sh` rät, beide Dienste anzuhalten, und lehnt dann eine Installation von vor LP-8 ab. Die Maschine bleibt ohne Bildschirm | O | LP-8 | `test_installation.py` | behoben |
 | B-142 | S3 | Kommt eine neue Fassung halb an, bleiben neue Dateien leer, oder `install.sh` und `update.sh` verweisen aufeinander. Einen Ordner mit fremdem Besitzer lehnt `install.sh` als „unvollständig“ ab | O | LP-8 | `test_installation.py` | behoben |
+| B-143 | S2 | Der Ausweg nach einem Stromausfall führt nicht hinaus: `install.sh` rät, den Ordner umzubenennen, in dem das laufende Programm liegt. Fehlt danach das Netz, bleibt die Maschine ohne Bildschirm. Und die Befehle der Anleitung lehnt git bei einer Installation von vor LP-8 ab | O | LP-8 | `test_installation.py` führt die Befehle aus der Anleitung aus | behoben |
+| B-144 | S2 | Fehlt den Skripten nach dem Kopieren des Ordners das Recht zum Ausführen, richtet `install.sh` alles ein, und der Kiosk startet nie. Sind die Rechte nur anders, scheitert jedes Update an „lokalen Änderungen“ | O | LP-8 | `test_installation.py` | behoben |
 
-B-66 bis B-142 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-8 auf, B-67 bis
+B-66 bis B-144 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-8 auf, B-67 bis
 B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
-Programme. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 und
-B-142 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
+Programme. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139 und B-141 bis
+B-144 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
 Schutz der Seite aus LP-5, die Meldungen aus LP-6 und den Umbau von Nullen, Installation und Update aus LP-8.
 B-137, B-138 und B-140 sind Lücken in Rückfragen, die es auf `main` gar nicht gibt.
 

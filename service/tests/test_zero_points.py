@@ -32,6 +32,7 @@ def _with(**changes: float) -> ZeroPoints:
     names = {
         "system": SYSTEM,
         "shift_x": shift_number(X),
+        "shift_y": shift_number(Y),
         "shift_z": shift_number(Z),
         "suspended_x": suspended_number(X),
         "origin_x": ORIGIN_X,
@@ -358,6 +359,19 @@ def test_a_zero_point_set_with_something_left_behind_is_doubtful(
     assert operator.looks(again).points[ORIGIN_X] == 40.0
 
 
+def test_in_a_rotated_system_x_depends_on_a_shift_in_y(operator: Operator) -> None:
+    """# SAFETY: Er hat G54 selbst gedreht. Lässt ein Programm danach etwas in Y verschoben stehen,
+    dreht LinuxCNC auch das, und beim Nullen rechnet es in X damit."""
+    turned = _with(origin_x=10.0, rotation=30.0)
+    operator.looks(_with(origin_x=10.0))
+    operator.memory.follow(turned)
+    operator.starts(turned)
+    operator.looks(_with(origin_x=10.0, rotation=30.0, shift_y=60.0))
+    typed = _with(origin_x=40.0, rotation=30.0, shift_y=60.0)
+    operator.memory.follow(typed)
+    assert operator.looks(typed).points == turned
+
+
 def test_the_rotation_of_another_system_does_not_matter(operator: Operator) -> None:
     operator.looks(_with(origin_x=10.0, g55_rotation=60.0))
     operator.memory.follow(_with(origin_x=20.0, g55_rotation=60.0))
@@ -387,6 +401,15 @@ def test_a_zero_point_set_with_g92_belongs_to_the_system_that_holds(operator: Op
     assert (known.last_system, known.zeroed) == (2, {2})
 
 
+def test_a_height_set_with_a_shift_left_behind_is_doubtful(operator: Operator) -> None:
+    """# SAFETY: Nach einem Stopp liegt alles 8 mm tiefer, und er nullt Z in MDI. Nimmt das nächste
+    Programm die Verschiebung zurück, stimmt die Höhe nicht mehr."""
+    operator.looks(_with(origin_x=10.0, shift_z=-8.0))
+    typed = _with(origin_x=20.0, origin_z=5.0, shift_z=-8.0)
+    operator.memory.follow(typed)
+    assert operator.looks(typed).points == _with(origin_x=20.0)
+
+
 def test_a_height_set_with_the_length_of_another_tool_is_doubtful(operator: Operator) -> None:
     """# SAFETY: Es gilt noch die Länge von T3, und T1 steckt. In MDI genullt, ist Z um den
     Unterschied falsch, sobald das Programm „G43 H1“ sagt."""
@@ -411,8 +434,8 @@ def test_a_button_counts_even_if_nothing_changes(operator: Operator) -> None:
 # ---- Über einen Neustart -------------------------------------------------------------------------
 
 
-def test_after_a_restart_g54_is_nobodys_choice() -> None:
-    """LinuxCNC beginnt immer in G54, auch wenn gestern alles in G55 lag."""
+def test_what_is_different_after_a_restart_is_nobodys_choice() -> None:
+    """Gestern lag alles in G55. Heute gilt G54, und das hat der Bediener nicht gewählt."""
     memory, yesterday = ZeroPointMemory(), Known(_with(system=2.0, g55_x=5.0), 2)
     memory.recall(yesterday)
     # Zuerst gilt noch, was in der Datei steht, und dann, was der Status sagt.

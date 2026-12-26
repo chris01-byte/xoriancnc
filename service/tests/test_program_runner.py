@@ -20,7 +20,7 @@ from core.program_store import ProgramStore, ProgramStoreError
 from core.state_machine import COORDINATE_SYSTEMS
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
-from core.zero_points import FirstSystem, ZeroPoints, origin_number, shift_number
+from core.zero_points import FIXED_PLACES, FirstSystem, ZeroPoints, origin_number, shift_number
 from tests.fakes import (
     FakeMachineControl,
     FakePreviews,
@@ -712,9 +712,11 @@ def test_without_a_comparison_everything_counts(zeros: Zeros) -> None:
 
 
 def test_without_a_preview_everything_that_holds_counts(zeros: Zeros) -> None:
-    """Und nur danach fragt der Dialog. Was in G59 steht, ist unwahrscheinlich."""
+    """Und nur danach fragt der Dialog. Dass es in G59 arbeitet oder „G28“ benutzt, ist
+    unwahrscheinlich."""
     zeros.runs()
     zeros.control.active_wcs, zeros.control.g92 = "g55", (60.0, 0.0, 0.0)
+    zeros.control.parameters = b"%d\t-4.0\n%d\t7.0\n" % (FIXED_PLACES[28][2], origin_number(6, 0))
     zeros.shop.previews.error = PreviewError("Endlos.", reason="preview_limit")
     asks = ["preview_failed", "wcs_changed", "shift_changed"]
     assert _codes(zeros.shop.check()) == asks
@@ -763,6 +765,26 @@ def test_zeroing_counts_even_if_the_number_stays_the_same(zeros: Zeros) -> None:
     assert zeros.asks() == ["wcs_changed"]
     zeros.types("G10 L20 P2 Y0")
     assert zeros.asks() == ["shift_changed"]
+
+
+@pytest.mark.parametrize(
+    ("line", "asks"), [("G10 L20 P1 X0", []), ("G10 L2 P1 X5", ["origin_changed"])]
+)
+def test_zeroing_anew_after_a_program_took_back_his_shift(
+    zeros: Zeros, line: str, asks: list[str]
+) -> None:
+    """Nach seinem „G92 X0“ läuft ein Programm mit „G92.1“. Nullt er danach mit „G10 L20“, liegt die
+    Null da, wo er steht. Bei „G10 L2“ nennt er eine Zahl und rechnet sie vielleicht noch dazu."""
+    zeros.asks()
+    zeros.types("G92 X0")
+    zeros.control.g92 = (50.0, 0.0, 0.0)
+    zeros.loads(lambda zero: "fährt nirgends hin")
+    zeros.runs()
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    zeros.types(line)
+    zeros.control.origin["x"] = 5.0
+    zeros.loads()
+    assert zeros.asks() == asks
 
 
 def test_two_vices_zeroed_by_hand_are_no_question(zeros: Zeros) -> None:
@@ -833,13 +855,14 @@ def test_what_the_operator_does_right_after_a_run_is_known_at_once(zeros: Zeros,
 
 
 def test_after_a_start_that_came_too_late_the_operator_goes_on(zeros: Zeros) -> None:
-    """Der Stand ist noch derselbe wie bei der Prüfung. Trotzdem war das Nullen danach seins."""
+    """Der Stand ist noch derselbe wie bei der Prüfung. Trotzdem war das Nullen danach seins, auch
+    in einer Zeile, die erst LinuxCNC ausrechnet."""
     checked = start_params(zeros.shop.check())
     revision = zeros.control.revision
     zeros.control.answers["program.start"] = Answer("not_executed", "Probe")
     assert zeros.shop.run("program.start", checked)["status"] == "rejected"
     zeros.control.revision = revision
-    zeros.types("G10 L20 P1 X0")
+    zeros.types("G10 L20 P#1 X0")
     zeros.control.origin["x"] = 30.0
     assert zeros.asks() == []
 

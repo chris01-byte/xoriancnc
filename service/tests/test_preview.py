@@ -413,6 +413,16 @@ def test_a_program_works_where_the_machine_is_unless_it_chooses(text: bytes) -> 
     assert recorder.finish().first_system == FirstSystem(2, last, is_chosen=last == 2)
 
 
+def test_a_computed_choice_is_a_choice() -> None:
+    """„G#1“ nennt kein System, aber hinterher gilt ein anderes als beim Start."""
+    recorder = make_recorder(text=ProgramText(b"G#1\nG0 X5"))
+    begin_line(recorder, 1)
+    recorder.set_g5x_offset(2, *(0.0,) * 9)
+    begin_line(recorder, 2)
+    recorder.straight_traverse(*inches(5.0, 0.0, 0.0), *(0.0,) * 6)
+    assert recorder.finish().first_system == FirstSystem(2, 2, is_chosen=True)
+
+
 _DRILLS = 810
 """So nennt LinuxCNC die Bewegungsart G81."""
 
