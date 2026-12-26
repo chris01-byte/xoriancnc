@@ -70,7 +70,8 @@ es zeigt.
 ## Z einrichten, Schritt für Schritt
 
 So stimmen alle Werkzeuge zueinander, ohne Messtaster. Gebraucht wird ein fester Punkt, der immer an derselben Stelle bleibt,
-etwa ein Endmaß auf dem Tisch.
+etwa ein Endmaß auf dem Tisch. Auch die leere Spindelnase muss ihn erreichen. Reicht Z nicht so weit herunter, einen höheren Klotz
+nehmen.
 
 **Einmal: den festen Punkt merken.** Dafür dient das Koordinatensystem G59.3. Danach für nichts anderes mehr benutzen.
 

@@ -1,6 +1,6 @@
 # Abnahme F1: am Simulator sicher bedienbar
 
-Stand 25.12.2026, nach LP-7. Seitdem sieht der Bildschirm anders aus.
+Stand 26.12.2026, nach LP-8. Seitdem öffnet sich die Oberfläche nur noch mit dem Zugangsschlüssel.
 
 **F1 steht noch auf „nein".** Was Abschnitt 8 des [Lösungskonzepts](loesungskonzept.md) an Arbeit
 und Prüfung verlangt, ist getan. Es fehlt nur noch der Durchgang des Betreibers, alle Punkte unten
@@ -15,12 +15,12 @@ nicht dazu, das ist F2 und F3.
 |---|---|
 | LP-1 bis LP-8 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
 | Alle Integrationstests grün | 367 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
-| Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6 und LP-7 in mehreren Runden und mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war |
+| Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6 und LP-7 in mehreren Runden und mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war. Für LP-8 zwei Code-Prüfungen, aber kein unabhängiger Angriffstest |
 
 ## Vorbereitung
 
-1. Service starten, wie im [README](../../README.md#schnellstart-am-simulator) beschrieben, und die
-   Adresse öffnen, die er im Terminal ausgibt. Läuft er auf einem anderen Rechner:
+1. Service starten, wie in der [Inbetriebnahme](../wiki/inbetriebnahme.md#teil-1-im-simulator)
+   beschrieben, und die Adresse öffnen, die er im Terminal ausgibt. Läuft er auf einem anderen Rechner:
    [über einen SSH-Tunnel](../../README.md#von-einem-anderen-rechner-aus).
 2. Unter **Programm** diese beiden Dateien hochladen: `profiles/beispiele/nut.ngc` und
    `profiles/beispiele/drei-werkzeuge.ngc`.

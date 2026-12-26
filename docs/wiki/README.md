@@ -7,7 +7,7 @@ Programm.
 Dieses Wiki erklärt die Software für Menschen und dient KI-Agenten als Nachschlagewerk.
 
 > [!WARNING]
-> **Nur für den Simulator freigegeben.** An einer echten Maschine ist noch nichts davon geprüft.
+> **Nur am Simulator benutzen.** An einer echten Maschine ist noch nichts davon geprüft.
 > Bitte keine Motoren anschließen. Was bis dahin fehlt, steht unter
 > [Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine).
 
