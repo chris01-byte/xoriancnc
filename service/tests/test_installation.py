@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import shutil
 import signal
 import stat
-import subprocess
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -41,8 +41,15 @@ def _from_before(computer: Computer) -> Computer:
 
 def _checked_out(computer: Computer) -> str | None:
     """Diese Fassung liegt im Ordner des Programms, ``None``, wenn es keine ganze ist."""
-    is_whole = computer.git("status", "--porcelain") == ""
+    is_whole = computer.git("-c", "core.fileMode=false", "status", "--porcelain") == ""
     return computer.git("show", "HEAD:version").strip() if is_whole else None
+
+
+def _guide(repository_root: Path, heading: str) -> list[str]:
+    """Nenne die Befehle, die in der Anleitung unter dieser Überschrift stehen."""
+    guide = (repository_root / "docs/service/kiosk-betrieb.md").read_text(encoding="utf-8")
+    section = guide.split(f"\n### {heading}\n")[1].split("\n#")[0]
+    return re.findall(r"```bash\n(.+?)\n```", section, re.DOTALL)
 
 
 def _left_over(computer: Computer) -> list[str]:
@@ -353,11 +360,91 @@ def test_nobody_installs_from_a_half_pull(computer: Computer, how: str) -> None:
     result = computer.run("install.sh")
 
     assert result.returncode != 0
-    found = "neu klonen" if how == "without git" else "deploy/require-rest.sh"
+    found = _UNREADABLE if how == "without git" else "deploy/require-rest.sh"
     assert found in result.stderr
     assert not [step for step in computer.steps if step.startswith("systemctl stop")]
     computer.switch_on()
     assert computer.service == before
+
+
+_UNREADABLE = "Git kann den Ordner nicht lesen"
+_ALL_EMPTY = "Nach einem Stromausfall mitten im Update"
+
+
+@pytest.mark.parametrize("since", ["LP-8", "before LP-8"])
+def test_the_guide_helps_when_all_scripts_are_empty(
+    computer: Computer, repository_root: Path, since: str
+) -> None:
+    """Dann hilft kein Skript mehr. Gehört der Ordner nicht root, lehnte git die Befehle ab."""
+    is_old = since == "before LP-8"
+    (_from_before if is_old else _installed)(computer)
+    scripts = [*(computer.program / "deploy").glob("*.sh")]
+    computer.publish("half", *scripts)
+    if is_old:
+        # Dort holt man den neuen Stand von Hand.
+        (computer.folder / "belongs-to-somebody").touch()
+        computer.git("pull", "--quiet", "--ff-only")
+        for script in scripts:
+            script.write_bytes(b"")
+    else:
+        _loses_power_at(computer, "git * merge *")
+    for command in _guide(repository_root, _ALL_EMPTY):
+        computer.types(command)
+    assert computer.has_window
+    result = computer.run("install.sh" if is_old else "update.sh")
+    assert result.returncode == 0, result.stderr
+    assert (computer.service, _checked_out(computer)) == (
+        Service("half", "half", computer.data),
+        "half",
+    )
+
+
+def test_the_guide_replaces_git_and_leaves_the_program_alone(
+    computer: Computer, repository_root: Path
+) -> None:
+    """# SAFETY: Der Rat hieß „umbenennen und neu klonen“. Darin lag das Programm, mit dem die
+    Maschine lief. Ohne Netz blieb sie danach ohne Dienst und ohne Fenster."""
+    before = _installed(computer).service
+    (computer.program / ".git/HEAD").write_bytes(b"")
+    told = computer.run("install.sh").stderr
+    assert "docs/service/kiosk-betrieb.md" in told and f"unter: {_UNREADABLE}\n" in told
+
+    for command in _guide(repository_root, _UNREADABLE):
+        computer.types(command)
+        # Auch wer hier aufhört oder neu einschaltet, hat seine Maschine noch.
+        computer.switch_on()
+        assert (computer.service, computer.has_window) == (before, True)
+    for command in _guide(repository_root, _ALL_EMPTY):
+        computer.types(command)
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("newer", "newer", computer.data)
+
+
+def test_an_old_installation_pulled_by_hand_is_on_the_disk(
+    computer: Computer, repository_root: Path
+) -> None:
+    """Fiel der Strom kurz danach aus, waren sechs Dateien leer, auch install.sh, und das endete
+    ohne ein Wort."""
+    _from_before(computer)
+    (computer.folder / "belongs-to-somebody").touch()
+    computer.publish("newer", *(computer.program / "deploy").glob("*.sh"))
+    pull, install = _guide(repository_root, "Eine Installation von vor LP-8")
+    computer.types(pull)
+    computer.loses_power()
+    assert _checked_out(computer) == "newer"
+    assert install.endswith("deploy/install.sh") and computer.run("install.sh").returncode == 0
+
+
+def test_a_note_that_nobody_can_read_does_not_stay(computer: Computer) -> None:
+    """install.sh verlangte jedes Mal zuerst update.sh, und das ließ ihn liegen."""
+    _installed(computer)
+    (computer.program / ".half-pulled").write_bytes(b"\0" * 82)
+    computer.fails("git * fetch *")
+    assert computer.run("update.sh").returncode != 0
+    computer.fails(None)
+    result = computer.run("install.sh")
+    assert result.returncode == 0, result.stderr
 
 
 def test_the_message_after_a_half_pull_leads_out_of_it(computer: Computer) -> None:
@@ -370,7 +457,7 @@ def test_the_message_after_a_half_pull_leads_out_of_it(computer: Computer) -> No
 
     told = computer.run("install.sh").stderr.splitlines()
     (command,) = [line for line in told if line.startswith("sudo git ")]
-    subprocess.run(["bash", "-ec", command.replace("sudo ", "")], check=True)
+    computer.types(command)
 
     # Der Rest ist noch halb. Das nimmt nur update.sh zurück.
     told = computer.run("install.sh").stderr
@@ -406,17 +493,33 @@ def test_a_folder_that_became_a_file_becomes_a_folder_again(computer: Computer) 
     assert _checked_out(computer) == "file"
 
 
-@pytest.mark.parametrize("how", ["copied without rights", "of somebody else"])
-def test_whose_folder_it_is_does_not_matter(computer: Computer, how: str) -> None:
+@pytest.mark.parametrize("rights", [None, 0o755, 0o644], ids=["of somebody else", "755", "644"])
+def test_whose_folder_it_is_does_not_matter(computer: Computer, rights: int | None) -> None:
     """Entpackt mit einer Nummer, zu der es keinen Benutzer gibt, oder von einem Stick kopiert,
-    ließ er sich nicht einrichten. „Unvollständig“ war daran nichts."""
-    if how == "of somebody else":
+    ließ er sich nicht einrichten. „Unvollständig“ war daran nichts. Und fehlte den Skripten das
+    Recht, startete der Kiosk nie."""
+    if rights is None:
         (computer.folder / "belongs-to-somebody").touch()
     else:
         for path in computer.git("ls-files").split():
-            (computer.program / path).chmod(0o755)
-    result = computer.run("install.sh")
+            (computer.program / path).chmod(rights)
+    _installed(computer)
+    scripts = [*(computer.program / "deploy").glob("*.sh")]
+    assert len(scripts) > 5 and all(os.access(script, os.X_OK) for script in scripts)
+    result = computer.run("update.sh")
     assert result.returncode == 0, result.stderr
+    assert _checked_out(computer) == "newer"
+
+
+def test_a_complete_pull_stays_whatever_the_rights_are(computer: Computer) -> None:
+    """Nur der Vermerk blieb liegen. Zurückgenommen wird davon nichts, auch ohne Netz nicht."""
+    _installed(computer)
+    computer.pull_halfway(committed=True)
+    for path in computer.git("ls-files").split():
+        (computer.program / path).chmod(0o755)
+    computer.fails("git * fetch *")
+    assert computer.run("update.sh").returncode != 0
+    assert _checked_out(computer) == "newer"
 
 
 @pytest.mark.parametrize("script", ["update.sh", "install.sh"])

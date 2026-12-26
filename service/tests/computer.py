@@ -207,7 +207,9 @@ case "$name" in
   sync) settle ;;
   chown) rm -f "$computer/belongs-to-somebody" ;;
   git)
-    # Fremden Ordnern traut git nur, wenn man es ihm sagt.
+    # Fremden Ordnern traut git nur, wenn man es ihm sagt. Auf den Rechnern von GitHub steht das
+    # schon in den Einstellungen, hier nur für die Gegenstelle. Die liegt in Wirklichkeit im Netz.
+    export GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_GLOBAL="$computer/gitconfig"
     [[ ! -e "$computer/belongs-to-somebody" ]] || export GIT_TEST_ASSUME_DIFFERENT_OWNER=1
     exec git "$@"
     ;;
@@ -281,6 +283,9 @@ class Computer:
         shutil.copy(repository_root / ".gitignore", computer.program)
         computer._begin_repository()
         (computer.program / "ui").mkdir()
+        # Bis git 2.45 zählt der Weg so, wie er dasteht, danach nur ein ganzer.
+        origins = "".join(f"directory = {way}/origin.git\n" for way in ("../..", folder))
+        cls._write(folder / "gitconfig", f"[safe]\n{origins}")
         for name, text in {"command": _COMMAND, "python": _PYTHON}.items():
             cls._write(folder / name, text.replace("@COMPUTER@", str(folder)))
             (folder / name).chmod(0o755)
@@ -432,6 +437,16 @@ class Computer:
             start_new_session=True,
             timeout=60,
         )
+
+    def types(self, command: str) -> None:
+        """Gib ein, was eine Meldung oder die Anleitung nennt, so als wäre man schon root."""
+        command = command.replace("sudo ", "")
+        if str(self.folder) not in command:
+            command = command.replace("/opt/", f"{self.folder}/opt/")
+        address = "https://github.com/chris01-byte/xoriancnc.git"
+        command = command.replace(address, f"{self.folder}/origin.git")
+        environment = {"PATH": self._path, "HOME": str(self.folder), "LANG": "C.UTF-8"}
+        subprocess.run(["bash", "-ec", command], check=True, env=environment, cwd="/")
 
     @property
     def steps(self) -> list[str]:

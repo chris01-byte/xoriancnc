@@ -146,25 +146,6 @@ nennt den Befehl, der sie nach einem Stromausfall zurückholt. Kam das letzte Up
 verlangt es danach zuerst `update.sh`. Eigene Änderungen an den Diensten gehören nicht in diese
 Dateien, sondern in `sudo systemctl edit xoriand.service`. Dort überstehen sie jedes Update.
 
-Fällt der Strom in dem Bruchteil einer Sekunde aus, in dem git die Dateien schreibt, sind
-vielleicht auch die Skripte leer: Nach dem Einschalten öffnet sich kein Fenster, und `update.sh`
-tut nichts. Dann mit `Strg+Alt+F3` zu einem Textbildschirm wechseln, mit dem eigenen Konto
-anmelden und eingeben:
-
-```bash
-sudo find /opt/xoriancnc/.git -name '*.lock' -delete
-```
-
-```bash
-sudo sh -c 'git -C /opt/xoriancnc reset --hard && sync'
-```
-
-```bash
-sudo systemctl restart xorian-kiosk.service
-```
-
-Danach das Update wiederholen. Der zweite Befehl verwirft eigene Änderungen am Programm.
-
 Ist die Steuerung ausgefallen, antwortet der Dienst nicht oder ist er noch von vor LP-8, wissen
 die Skripte nicht, ob die Maschine steht. Dann nennen sie den Ausweg: selbst nachsehen, auch nach
 der Spindel, beide Dienste anhalten und noch einmal beginnen:
@@ -176,18 +157,6 @@ sudo systemctl stop xorian-kiosk.service xoriand.service
 Sagt `update.sh` am Ende, dass sich die Einrichtung des Rechners geändert hat, danach
 noch einmal `install.sh` ausführen. Läuft der Service, fragt auch `install.sh` zweimal, ob die
 Maschine ruht.
-
-**Eine Installation von vor LP-8** nimmt `update.sh` nicht an. Sie gehört noch nicht root, deshalb lehnt Git dort ein
-gewöhnliches `git pull` als root ab („dubious ownership"). Einmal so holen und dann gleich
-installieren:
-
-```bash
-sudo git -c safe.directory=/opt/xoriancnc -C /opt/xoriancnc pull --ff-only
-```
-
-```bash
-sudo /opt/xoriancnc/deploy/install.sh
-```
 
 Gilt das aktive Profil nach einem Update nicht mehr, bleibt der Bildschirm an und nennt den
 Grund. Unter „Konfiguration" dann eine Kopie berichtigen und aktivieren.
@@ -202,6 +171,61 @@ Service selbst (`KillMode=process`), alles Übrige räumt der Maschinenprozess a
 Service, beendet systemd ihn nach 10 s (`WatchdogSec`), siehe
 [`steuerung.md`](steuerung.md#was-bei-einem-ausfall-geschieht).
 Niemals den Rechner während einer Bearbeitung ausschalten.
+
+### Eine Installation von vor LP-8
+
+`update.sh` nimmt sie nicht an. Sie gehört noch nicht root, deshalb lehnt Git dort ein
+gewöhnliches `git pull` als root ab („dubious ownership"). Einmal so holen und dann gleich
+installieren:
+
+```bash
+sudo sh -c "git -c safe.directory='*' -C /opt/xoriancnc pull --ff-only && sync"
+```
+
+```bash
+sudo /opt/xoriancnc/deploy/install.sh
+```
+
+### Nach einem Stromausfall mitten im Update
+
+Fällt der Strom in dem Bruchteil einer Sekunde aus, in dem git die Dateien schreibt, sind
+vielleicht auch die Skripte leer: Nach dem Einschalten öffnet sich kein Fenster, und `update.sh`
+tut nichts. Dann mit `Strg+Alt+F3` zu einem Textbildschirm wechseln, mit dem eigenen Konto
+anmelden und eingeben:
+
+```bash
+sudo find /opt/xoriancnc/.git -name '*.lock' -delete
+```
+
+```bash
+sudo sh -c "git -c safe.directory='*' -C /opt/xoriancnc reset --hard && sync"
+```
+
+```bash
+sudo systemctl restart xorian-kiosk.service
+```
+
+Danach das Update wiederholen. Der zweite Befehl verwirft eigene Änderungen am Programm.
+
+### Git kann den Ordner nicht lesen
+
+Meldet `install.sh` das oder sagt git „not a git repository", ist der Bestand von git selbst
+beschädigt, der Ordner `.git`. **Den Ordner `/opt/xoriancnc` dann weder umbenennen noch löschen:**
+Darin liegt das Programm, mit dem die Maschine läuft. Ersetzt wird nur `.git`. Zuerst einen neuen
+holen. Scheitert das, etwa ohne Netz, ist noch nichts geändert:
+
+```bash
+sudo git clone --no-checkout https://github.com/chris01-byte/xoriancnc.git /opt/xoriancnc-neu
+```
+
+Dann tauschen:
+
+```bash
+sudo sh -c 'cd /opt/xoriancnc-neu && mv /opt/xoriancnc/.git alt && mv .git /opt/xoriancnc/.git && sync'
+```
+
+Danach die drei Befehle aus dem vorigen Abschnitt eingeben und das Update wiederholen. Läuft die
+Maschine wieder, kann `/opt/xoriancnc-neu` weg.
 
 ## Wer bedienen darf
 

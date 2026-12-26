@@ -169,12 +169,16 @@ if [[ "$dry_run" == false ]]; then
   flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'
   trap bring_back EXIT
   trap 'bring_back; exit 130' HUP INT TERM
+  # Von einem Stick kopiert, fehlt den Skripten vielleicht das Recht dazu. Der Kiosk startete dann nie.
+  chmod a+x "$script_directory"/*.sh
   # SAFETY: Fiel beim Holen der Strom aus, sind Dateien leer. Aus einer leeren Vorlage würde eine Unit,
   # die systemd für gesperrt hält, und ohne die nächste Frage gälte jede Maschine als ruhend.
-  # Wem der Ordner gehört und wer etwas ausführen darf, ordnet erst build.sh.
+  # Wem der Ordner gehört, ordnet erst build.sh.
   incomplete="$(git -c safe.directory='*' -c core.fileMode=false -C "$repository_root" \
     diff --name-only HEAD -- deploy)" \
-    || die "Git kann $repository_root nicht lesen. Diesen Ordner umbenennen und neu klonen."
+    || die "Git kann $repository_root nicht lesen. Den Ordner nicht umbenennen und nicht löschen, darin
+liegt das Programm, mit dem die Maschine läuft. Was hilft, steht in docs/service/kiosk-betrieb.md
+unter: Git kann den Ordner nicht lesen"
   # „git restore“ scheitert, solange nach einem Stromausfall noch die Sperre von git daliegt.
   [[ -z "$incomplete" ]] \
     || die "Diese Dateien sind geändert oder nach einem Stromausfall unvollständig:

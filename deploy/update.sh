@@ -37,9 +37,10 @@ if [[ -z "$service_user" ]] || ! grep -qs -- 'build.sh --finish' /etc/systemd/sy
 fi
 
 # Von sich aus wartet git nicht, bis alles auf der Platte ist. Fällt der Strom aus, ist sonst auch der
-# Bestand von git selbst unbrauchbar.
+# Bestand von git selbst unbrauchbar. Wer eine Datei ausführen darf, ist nach dem Kopieren von einem
+# Stick vielleicht anders. Geändert ist sie deshalb nicht.
 in_repository() {
-  git -C "$repository_root" -c core.fsync=all "$@"
+  git -C "$repository_root" -c core.fsync=all -c core.fileMode=false "$@"
 }
 
 # Fällt der Strom aus, während git die Dateien schreibt, oder ist die Platte voll, kommt der neue Stand
@@ -48,9 +49,13 @@ in_repository() {
 half_pulled="$repository_root/.half-pulled"
 undo_half_a_pull() {
   local before='' target='' head
-  [[ ! -e "$half_pulled" ]] || read -r before target < "$half_pulled" || true
+  [[ -e "$half_pulled" ]] || return 0
+  read -r before target < "$half_pulled" || true
   # Ist er nicht zu lesen, kam auch er nicht mehr auf die Platte. Dann hatte git noch nichts geschrieben.
-  [[ "$before $target" =~ ^[0-9a-f]{40,}\ [0-9a-f]{40,}$ ]] || return 0
+  if [[ ! "$before $target" =~ ^[0-9a-f]{40,}\ [0-9a-f]{40,}$ ]]; then
+    rm -f "$half_pulled"
+    return 0
+  fi
   head="$(in_repository rev-parse HEAD)" || return 1
   # Hat inzwischen jemand einen anderen Stand geholt, geht er den Vermerk nichts mehr an. Und ist der
   # neue ganz angekommen, blieb nur der Vermerk liegen.
@@ -70,7 +75,7 @@ undo_half_a_pull() {
 with_pulled_files() {
   local filter="$1"
   shift
-  local command=(git --literal-pathspecs "$@")
+  local command=(git -c core.fileMode=false --literal-pathspecs "$@")
   [[ "$1" != rm ]] || command=(rm -f)  # In git selbst stehen sie nicht.
   in_repository diff --name-only -z --no-renames --diff-filter="$filter" "$before" "$target" \
     | (cd "$repository_root" && xargs -0 -r "${command[@]}" --)
