@@ -516,6 +516,63 @@ def test_an_axis_homed_at_the_wrong_place_loses_her_reference() -> None:
     assert not bench.machine.axes[0].homed
 
 
+# So meldet LinuxCNC eine einzige Fahrt über eine Grenze. Den Grund nennt nur die erste Zeile.
+BEYOND_THE_LIMIT = (
+    "Linear move on line {line} would exceed X's positive limit",
+    "Linear move on line {line} would exceed joint 0's positive limit",
+    "invalid params in linear command",
+)
+
+
+@pytest.mark.parametrize("ticks_between", [0, 1, 5, 60])
+def test_the_reason_is_not_buried_under_its_echo(ticks_between: int) -> None:
+    """Auf einem langsamen Rechner kommt das Ende davon später. Dann stand oben nur noch
+    „invalid params in linear command“, und der Grund verschwand darunter."""
+    bench = Bench().ready().homed()
+    pending = bench.send("mdi.execute", line="G0 X9000")
+    while ("mdi", "G0 X9000") not in bench.machine.calls:
+        bench.run_for(TICK_SECONDS)
+    for text in BEYOND_THE_LIMIT[1:]:
+        bench.run_for(ticks_between * TICK_SECONDS)
+        bench.machine.report(text.format(line=0))
+    bench.run_for(3.0)
+
+    assert "über die Grenze der Achse X hinaus" in str(bench.answer(pending)["message"])
+    assert bench.events("linuxcnc_message") == []
+
+
+@pytest.mark.parametrize("ticks_between", [0, 1, 5])
+def test_a_program_that_leaves_the_range_says_so_once(ticks_between: int) -> None:
+    bench = _in_program()
+    for text in BEYOND_THE_LIMIT:
+        bench.machine.report(text.format(line=3))
+        bench.run_for(ticks_between * TICK_SECONDS)
+    bench.machine.abort_everything()
+    bench.run_for(3.0)
+
+    assert bench.events("linuxcnc_message") == [BEYOND_THE_LIMIT[0].format(line=3)]
+    assert len(bench.events("program_ended")) == 1
+
+
+def test_an_echo_without_a_reason_is_said() -> None:
+    """Geht der Grund verloren, bleibt es das Einzige, was der Bediener erfährt."""
+    bench = Bench().ready().homed()
+    bench.machine.report(BEYOND_THE_LIMIT[2])
+    bench.run_for(1.0)
+
+    assert bench.events("linuxcnc_message") == [BEYOND_THE_LIMIT[2]]
+
+
+def test_who_tries_again_reads_the_reason_again() -> None:
+    bench = Bench().ready().homed()
+    for _ in range(2):
+        bench.request("jog.start", **JOG)
+        bench.machine.report("Can't jog joint 0 further past max soft limit.")
+        bench.run_for(1.0)
+
+    assert len(bench.events("linuxcnc_message")) == 2
+
+
 def test_what_fails_after_the_first_fault_is_said_as_well() -> None:
     """Der erste Fehler ist der Grund. Dass LinuxCNC danach klemmt, steht trotzdem da."""
     bench = Bench().ready().homed()

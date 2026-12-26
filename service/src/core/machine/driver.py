@@ -37,11 +37,21 @@ class ControlFailedError(Exception):
 
 
 class OperationError(Exception):
-    """Ein Vorgang ist gescheitert. Der Text geht an den Bediener."""
+    """Ein Vorgang ist gescheitert. Der Text geht an den Bediener.
 
-    def __init__(self, message: str, reason: RejectionReason = "not_executed") -> None:
+    ``original`` ist der Wortlaut von LinuxCNC, falls es den Grund genannt hat.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        reason: RejectionReason = "not_executed",
+        *,
+        original: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.reason: RejectionReason = reason
+        self.original = original
 
 
 def seconds_text(seconds: float, digits: int = 2) -> str:
@@ -247,7 +257,7 @@ class Driver:
         if self.errors:
             errors, self.errors = self.errors, []
             print("LinuxCNC meldet:", *errors, sep="\n  ", file=sys.stderr, flush=True)
-            raise OperationError(with_original(errors[0]))
+            raise OperationError(with_original(errors[0]), original=errors[0])
 
 
 class Braking:

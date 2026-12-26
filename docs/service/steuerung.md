@@ -309,6 +309,9 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **Auf einem deutschen Rechner übersetzt LinuxCNC seine Meldungen selbst**, zum Teil falsch. Es
   startet deshalb mit `LC_ALL=C.UTF-8` und ohne `LANGUAGE`, sonst erkennt `linuxcnc_messages.py`
   keine mehr.
+- **Eine Fahrt über eine Grenze meldet LinuxCNC dreimal:** für die Achse, für ihr Gelenk und zuletzt
+  ohne Grund („invalid params in linear command"). Auf einem langsamen Rechner kommt das Ende einen Takt
+  später. Der Bediener bekommt nur, was er seit seinem letzten Kommando noch nicht gelesen hat.
 - **Alle Prozesse teilen sich die Werkzeugdaten in `~/.tool.mmap` samt einer Sperre.** Endet
   einer, der sie gerade hält, steht `milltask`, und die Freigabekette schaltet ab. Der
   Vorschauprozess bekommt deshalb einen eigenen Heimatordner.

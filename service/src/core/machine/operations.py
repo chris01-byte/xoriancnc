@@ -8,11 +8,13 @@ hält dann die Maschine an. Das gilt für jeden Vorgang, auch für neue.
 from __future__ import annotations
 
 import re
+from collections import deque
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, cast
 
+from core.linuxcnc_messages import says_nothing_new
 from core.machine import readings
 from core.machine.activity import ProgramRun, activity_of
 from core.machine.driver import (
@@ -66,6 +68,7 @@ _TOLERANCE_MM = 0.001
 # So weit darf eine Achse neben dem geprüften Bereich liegen, etwa durch Rundung im Bogen.
 _RANGE_MARGIN_MM = 0.1
 _TIDY_AGAIN_SECONDS = 5.0
+_REMEMBERED_ERRORS = 10
 _ESTOP_ACTIVE = "Der Not-Aus steht noch an."
 
 # So viele Byte nimmt LinuxCNC für eine MDI-Zeile an.
@@ -163,6 +166,8 @@ class Operations:
         self._jogs = HeldJogs(driver, self._report_deadman)
         self._tool_change = ToolChange(tools, driver.clock)
         self._notes = NoteLimit(driver.clock)
+        self._told: deque[str] = deque(maxlen=_REMEMBERED_ERRORS)
+        """Was LinuxCNC seit dem letzten Kommando des Bedieners schon an Fehlern gemeldet hat."""
         self._operation: _Operation | None = None
         self._interrupted: _Operation | None = None
         """Vorgang, der nach dem Stopp noch zu Ende geht."""
@@ -307,6 +312,8 @@ class Operations:
     def execute(self, message: Mapping[str, Any]) -> None:
         """Prüfe ein Kommando gegen den Zustand dieses Taktes und beginne es."""
         name, command_id = message["name"], message["id"]
+        # Wer es noch einmal versucht, bekommt auch denselben Grund noch einmal.
+        self._told.clear()
         # SAFETY: A time in the future would prolong every deadline that counts from it.
         sent_at = min(float(message["sent_at"]), self._driver.clock())
         reason: RejectionReason | None = None
@@ -870,6 +877,9 @@ class Operations:
             yield from steps
         except OperationError as error:
             fault = error
+            if error.original is not None:
+                # Was LinuxCNC dazu noch nachschiebt, kommt schon beim Anhalten.
+                self._told.append(error.original)
         except self._driver.linuxcnc.error as error:
             fault = _not_accepted(error)
         try:
@@ -1001,9 +1011,14 @@ class Operations:
         )
 
     def _forward_errors(self) -> None:
-        """Gib dem Bediener die Fehler weiter, die kein Vorgang ausgewertet hat."""
+        """Gib dem Bediener die Fehler weiter, die kein Vorgang ausgewertet hat.
+
+        Oben auf dem Bildschirm steht der jüngste. Ein Echo davon darf den Grund nicht verdecken.
+        """
         for text in self._driver.errors:
-            self._event("linuxcnc_message", "error", text)
+            if not says_nothing_new(text, self._told):
+                self._event("linuxcnc_message", "error", text)
+            self._told.append(text)
         self._driver.errors.clear()
 
     def _report_deadman(self, axis: AxisName) -> None:

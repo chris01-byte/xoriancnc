@@ -1188,6 +1188,30 @@ FAULTS: tuple[Mutation, ...] = (
         "left_out = _DESKTOP_VARIABLES",
     ),
     Mutation(
+        "Das Echo eines Fehlers verdeckt den Grund",
+        OPERATIONS,
+        "            if not says_nothing_new(text, self._told):\n",
+        "            if True:\n",
+    ),
+    Mutation(
+        "Ein Echo während des Anhaltens verdeckt den Grund",
+        OPERATIONS,
+        "                self._told.append(error.original)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Wer es noch einmal versucht, erfährt keinen Grund mehr",
+        OPERATIONS,
+        "        self._told.clear()\n",
+        "",
+    ),
+    Mutation(
+        "Eine abgelehnte Fahrt bleibt ganz ohne Meldung",
+        LINUXCNC_MESSAGES,
+        "        return bool(told)\n",
+        "        return True\n",
+    ),
+    Mutation(
         "Ein klemmender Referenzschalter heißt „kam nicht“",
         LINUXCNC_MESSAGES,
         '_LEAVING_THE_SWITCH = {"5", "10", "14"}',

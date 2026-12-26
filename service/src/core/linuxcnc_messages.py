@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Collection
 
 from core.state_machine import AXES
 
@@ -16,6 +17,8 @@ _LOGGER = logging.getLogger("xoriand.messages")
 
 _SIDES = {"positive": "plus", "max": "plus", "negative": "minus", "min": "minus"}
 _MOVES = {"Linear": "Die Gerade", "Circular": "Der Kreisbogen", "Probe": "Die Antastfahrt"}
+# Kommt nie allein. Warum LinuxCNC die Fahrt nicht annimmt, steht in der Meldung davor.
+_NAMES_NO_REASON = "invalid params in linear command"
 # Darin fährt eine Achse vom ausgelösten Referenzschalter weg (home_state_t in homing.c).
 _LEAVING_THE_SWITCH = {"5", "10", "14"}
 
@@ -48,6 +51,7 @@ KNOWN_MESSAGES: dict[str, str] = {
     "%s move on line %d would exceed joint %d's negative limit": (
         "{1:line}: {0:move} führte über die Grenze der Achse {2:axis} hinaus, Richtung minus."
     ),
+    "invalid params in linear command": "LinuxCNC nimmt die Gerade nicht an.",
     "Can't jog joint %d further past max soft limit.": (
         "Achse {0:axis} steht schon an ihrer Grenze, Richtung plus."
     ),
@@ -200,6 +204,18 @@ def in_german(text: str) -> str | None:
         # there ends the whole control.
         _LOGGER.exception("Meldung nicht übersetzt: %s", text)
     return None
+
+
+def says_nothing_new(text: str, told: Collection[str]) -> bool:
+    """Ob eine Fehlermeldung nur wiederholt, was der Bediener schon weiß.
+
+    Eine Fahrt über eine Grenze meldet LinuxCNC dreimal: für die Achse, für ihr Gelenk und danach
+    noch einmal ohne Grund. Auf Deutsch lauten die ersten beiden gleich.
+    """
+    if text == _NAMES_NO_REASON:
+        return bool(told)
+    german = in_german(text)
+    return german is not None and german in map(in_german, told)
 
 
 def with_original(text: str) -> str:

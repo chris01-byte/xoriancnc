@@ -227,6 +227,25 @@ def test_a_program_that_gives_up_without_a_word_has_failed(rig: Rig) -> None:
     assert rig.machine["program"]["state"] == "failed"  # type: ignore[index]
 
 
+def test_a_move_beyond_the_limit_is_explained_once(rig: Rig) -> None:
+    """LinuxCNC meldet sie dreimal, zuletzt ohne Grund. Nur der Grund ist etwas wert."""
+    refused = rig.request("mdi.execute", line="G0 X9000")
+    assert refused.reason == "not_executed"
+    assert "über die Grenze der Achse X hinaus" in str(refused.message)
+    rig.until("idle")
+    time.sleep(0.5)
+    assert rig.runtime.drain_events() == []
+
+    # Die Startprüfung hielte das Programm auf. Hier fährt es ohne sie los.
+    rig.start_program("G1 X20 F3000\nM66 P0 L0\nG1 X9000\nM2\n")
+    rig.until("idle")
+    time.sleep(0.5)
+    events = [(event["name"], event["message"]) for event in rig.runtime.drain_events()]
+    [(name, message)] = [event for event in events if event[0] != "program_ended"]
+    assert name == "linuxcnc_message"
+    assert message == "Linear move on line 3 would exceed X's positive limit"
+
+
 def test_hundreds_of_messages_do_not_end_the_control(rig: Rig) -> None:
     """milltask wartet auf den Leser seiner Meldungen, der Leser durfte nicht auf ihn warten."""
     rig.start_program("(DEBUG,Zeile)\n" * 300 + "G1 X20 F3000\nM2\n")
