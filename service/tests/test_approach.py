@@ -15,6 +15,7 @@ from tests.preview_double import doubles
 
 # Jede Fahrt: Zeile, Höhe davor und danach, zur Seite?, im Eilgang?, nicht vom Start aus gezählt?
 _RAPID, _FEED = True, False
+_TOP_MM = 100
 _CHANGE = None
 """Hier fährt Z nach oben, damit jemand das Werkzeug wechseln kann."""
 _Move = tuple[int, float, float, bool, bool] | None
@@ -104,6 +105,7 @@ def _followed(moves: list[_Move], *, from_start: tuple[int, ...] = ()) -> Approa
             ends,
             is_sideways=is_sideways,
             is_rapid=is_rapid,
+            ends_on_top=ends >= _TOP_MM,
             # Wer nur zur Seite fährt, nennt keine Höhe.
             is_own_height=partial(
                 bool, line not in from_start and (begins != ends or not is_sideways)
@@ -134,37 +136,39 @@ def test_a_height_counted_from_the_start_tells_nothing(
 
 
 @pytest.mark.parametrize(
-    ("moves", "from_start", "found"),
+    ("moves", "found"),
     [
-        # Eine einzige Kontur: Danach fährt es nur noch hoch und nie mehr zur Seite.
-        ([(1, -4, -4, True, _RAPID), (2, -4, -4, False, _RAPID), (3, -4, -4, True, _FEED),
-          (4, -4, 5, False, _RAPID)], (), 1),
-        # Wie hoch es selbst fährt, sagt nichts über das Teil, in dem der Fräser noch steckt.
-        ([(1, 5, 5, True, _RAPID), (2, 5, -4, False, _FEED), (3, -4, 5, False, _RAPID)], (), 1),
-        # Es hebt mit G91 ab. Das galt als Zeichen, dass es nie höher fährt.
-        ([(1, -4, -4, True, _RAPID), (2, -4, -5, False, _FEED), (3, -5, 15, False, _RAPID)],
-         (3,), 1),
+        ([(1, -4, -4, True, _RAPID), (2, -4, 5, False, _RAPID)], 1),
         # Hinab statt zur Seite: In der Bohrung fuhr es im Eilgang ins Volle.
-        ([(1, -3, -11, False, _RAPID), (2, -11, -18, False, _FEED)], (1, 2), 1),
-        ([(1, -4, 1, False, _RAPID), (2, 1, 1, True, _RAPID)], (1,), 2),
-        ([(1, -4, 5, False, _RAPID), (2, 5, 5, True, _RAPID)], (), None),
-        ([_CHANGE, (1, 90, 90, True, _RAPID), (2, 90, 95, False, _RAPID)], (), None),
-        ([_CHANGE, (1, 90, 80, False, _RAPID)], (1,), None),
-        ([(1, -4, -5, False, _FEED)], (), None),
+        ([(1, -4, -11, False, _RAPID), (2, -11, 5, False, _RAPID)], 1),
+        ([(1, -4, -5, False, _FEED)], 1),
+        # Wie hoch es selbst fährt, sagt nichts über das Teil, in dem der Fräser noch steckt.
+        ([(1, -4, 5, False, _RAPID), (2, 5, 5, True, _RAPID)], 2),
+        ([(1, -4, 5, False, _RAPID), (2, 5, 4, False, _RAPID)], 2),
+        ([(1, -4, 100, True, _RAPID), (2, 100, 100, True, _RAPID)], 1),  # schräg nach oben
+        # Nur ganz oben ist es sicher heraus.
+        ([(1, -4, 100, False, _RAPID), (2, 100, 100, True, _RAPID), (3, 100, 5, False, _RAPID)],
+         None),
+        ([(1, -4, 5, False, _RAPID), (2, 5, 100, False, _RAPID), (3, 100, 100, True, _RAPID)],
+         None),
+        ([_CHANGE, (1, 90, 90, True, _RAPID), (2, 90, 5, False, _RAPID)], None),
+        ([(1, -4, -4, True, _RAPID), _CHANGE, (2, 90, 90, True, _RAPID)], 1),
+        # Wo es schon steht, fährt es nirgends hin.
+        ([(1, 5, 5, False, _RAPID)], None),
+        ([(1, 5, 4.9995, False, _RAPID)], None),
     ],
     ids=[
-        *("a single contour", "as high as the program goes", "lifts by steps", "steps down"),
-        *("steps up", "own height first", "tool change first", "steps down after a tool change"),
-        "never sideways",
+        *("sideways", "down in a rapid", "plunges", "own height first", "up and down again"),
+        *("slanting to the top", "to the top first", "to the top in two steps"),
+        *("tool change first", "tool change too late", "stays", "rounding"),
     ],
 )  # fmt: skip
-def test_after_a_stop_whatever_counts_from_the_start_is_a_question(
-    moves: list[_Move], from_start: tuple[int, ...], found: int | None
+def test_after_a_stop_only_the_way_to_the_top_is_safe(
+    moves: list[_Move], found: int | None
 ) -> None:
     """# SAFETY: Nach einem „Stopp“ steht der Fräser meist im Werkstück, vielleicht in dem eines
-    anderen Programms."""
-    approach = _followed(moves, from_start=from_start)
-    assert approach.low_start_line_after_a_stop == found
+    anderen Programms. 15 mm über einem flacheren Teil sind mitten in diesem."""
+    assert _followed(moves).low_start_line_after_a_stop == found
 
 
 @pytest.mark.parametrize(
@@ -195,6 +199,11 @@ def test_after_a_stop_whatever_counts_from_the_start_is_a_question(
         (5, "G43\nG91\nG0 Z5\nG0 X50 Y40\nG90\nG0 Z-80\n", 4),
         # Der Nullpunkt ist die Höhe vom Start. Dann ist jede andere von ihr aus gezählt.
         (5, "G43\nG92 Z0\nG0 Z5\nG0 X50 Y40\nG0 Z20\n", None),
+        (5, "G43\nG92 Z0\nG0 Z5\nG0 X50 Y40\nG92.1\nG0 Z-80\n", 4),
+        # Aus der jetzigen Lage berechnet ist auch keine eigene Höhe.
+        (5, "G43\nG0 Z[#5422-100]\nG0 X50 Y40\nG0 Z-80\n", 3),
+        # Woanders genullt, weiß die Vorschau nicht mehr, wovon aus es zählt. Dann fragt sie.
+        (5, "G43\nG10 L20 P1 Z0\nG0 Z5\nG10 L20 P1 Z0\nG0 X50 Y40\nG0 Z20\n", 5),
         # Eine feste Stelle der Maschine hängt nicht vom Start ab.
         (5, "G43\nG53 G0 Z-5\nG0 X50 Y40\nG0 Z-80\n", None),
         # In einem anderen System zählt, was dort jemand gesetzt hat.
@@ -213,15 +222,17 @@ def test_a_tool_that_is_still_in_the_part(
     [
         # Eine einzige Kontur. Ohne den Abbruch davor verrät nichts, wie hoch das Teil ist.
         ("G43\nG0 X50 Y40\nG1 Z-115 F600\nG1 X60\nG0 Z-80\n", 2),
-        ("G43\nG92 Z0\nG0 Z5\nG0 X50 Y40\nG1 Z-1 F600\n", 4),
-        ("G43\nG0 Z-80\nG0 X50 Y40\nG1 Z-115 F600\n", None),
+        ("G43\nG0 Z-80\nG0 X50 Y40\nG1 Z-115 F600\n", 3),
+        ("G43\nG53 G0 Z0\nG0 X50 Y40\nG0 Z-80\n", None),
+        # Ganz oben steht die Achse. Die Spitze ist noch 50 mm tiefer.
+        ("G43\nG0 Z-50\nG0 X50 Y40\n", None),
+        ("G43\nG0 Z-51\nG0 X50 Y40\n", 3),
         # Vor M6 fährt Z ganz nach oben. Dann muss das Programm keine Höhe mehr nennen.
         ("T5 M6\nG43\nG91\nG0 X50\n", None),
-        ("G43\nG0 Z#5422\nG0 X50 Y40\n", 3),
     ],
     ids=[
-        *("a single contour", "the zero point is the start", "own height first"),
-        *("tool change first", "computed from the position"),
+        *("a single contour", "own height first", "to the top first", "the axis counts"),
+        *("nearly at the top", "tool change first"),
     ],
 )
 def test_after_a_stop_the_check_is_stricter(tmp_path: Path, text: str, found: int | None) -> None:

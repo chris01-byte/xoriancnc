@@ -35,6 +35,7 @@ from core.preview.program_text import ProgramText
 from core.preview.recorder import InterpreterView, Limits, Recorder
 from core.state_machine import PROGRAM_START_CODES
 from core.tool_data import ToolData
+from core.zero_points import ZeroPoints
 
 _TOOL_TABLE_FILE: Final = "tools.tbl"
 _MISSING_TOOL: Final = re.compile(r"Requested tool (\d+) not found in the tool table")
@@ -359,6 +360,7 @@ class _Reading:
             self._view,
             limits=self._limits,
             deadline=self._deadline,
+            zero_points=ZeroPoints.read(initial),
             earlier_values_unknown=earlier_values_unknown,
         )
 

@@ -74,8 +74,14 @@ nach:
 | Vorschub in mm/min, Drehzahl fest | `G94 G97` |
 | Ecken auf 0,05 mm genau | `G64 P0.05` |
 
-**Nicht zurückgesetzt** werden das gewählte Koordinatensystem, die Längenkorrektur und Verschiebungen mit
-`G92` oder `G52`. Den Nullpunkt, der daraus folgt, nennt der Startdialog.
+**Nicht zurückgesetzt** werden das gewählte Koordinatensystem, die Längenkorrektur, die letzte Drehzahl (`S`) und
+alles, was ein Programm an [Nullpunkten und Werkzeugen
+verstellt](nullpunkte-und-werkzeuge.md#was-ein-programm-verstellen-kann) hat. Rechnet das nächste Programm damit, fragt
+der Startdialog.
+
+**Auch nicht zurückgesetzt** wird, wo die Achsen stehen. Am besten beginnt und endet jedes Programm mit
+`G53 G0 Z0`: Damit fährt Z zuerst ganz nach oben. Sind zwei verschieden hohe Teile aufgespannt, liegen 15 mm über
+dem flachen vielleicht mitten im hohen, und das kann der Startdialog nicht wissen.
 
 > [!CAUTION]
 > Nach einem Neustart ist die Längenkorrektur aus, und LinuxCNC weiß nicht mehr, welches Werkzeug steckt. Der Nullpunkt
@@ -163,10 +169,14 @@ Am häufigsten kommen diese:
 | Ein Werkzeug hat die Länge 0 | Länge messen und eintragen. Wer damit Z gesetzt hat, setzt Z danach neu. Mit einem einzigen Werkzeug ohne `G43` fragt der Dialog nur einmal nach jedem Neustart |
 | Das Programm rechnet ohne die Länge des Werkzeugs | Es fehlt ein `G43`, oder es kommt erst nach der ersten Fahrt hinab. Bestätigen nur, wenn Z ohne Längenkorrektur mit genau diesem Werkzeug auf 0 gesetzt ist. Wer wie hier [Z einrichtet](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt), bricht ab und ergänzt `G43` |
 | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht | Das Werkzeug steht tief, vielleicht noch im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen |
-| Der letzte Lauf ist abgebrochen, und das Programm fährt in der Höhe los, in der das Werkzeug jetzt steht | Der Fräser steckt vielleicht noch im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen. Steht Z ganz oben, fragt der Dialog nicht mehr |
+| Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Der Fräser steckt vielleicht noch im Werkstück. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt der Dialog nicht mehr |
 | Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | Es beginnt mit `G92` oder `G10 L20`. Bestätigen nur, wenn die Spitze jetzt genau an dieser Stelle steht |
-| Es gilt ein anderes Koordinatensystem als zuletzt | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht |
-| Alles ist verschoben (G52 oder G92), beim letzten Start war es das nicht | Ein „Stopp“ lässt eine Verschiebung aus dem Programm stehen. In MDI `G92.1` eingeben und neu prüfen |
+| Zuletzt galt ein anderes Koordinatensystem | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht. Das richtige wählen und neu prüfen |
+| Das Programm arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55 | Das Programm wählt sein Koordinatensystem selbst, und der Nullpunkt ist vielleicht im falschen gesetzt |
+| Alles ist verschoben (G52 oder G92) | Ein früheres Programm hat das stehen lassen. In MDI `G92.1` eingeben und neu prüfen |
+| Ein Nullpunkt ist verstellt | Ein früheres Programm hat ihn geändert. Neu setzen und neu prüfen. [Mehr dazu](nullpunkte-und-werkzeuge.md#was-ein-programm-verstellen-kann) |
+| LinuxCNC rechnet bei einem Werkzeug anders als die Werkzeugtabelle | Eine Zeile mit `G10 L1` hat Länge oder Durchmesser geändert, in einem Programm oder in MDI. Nachmessen, unter **„Werkzeuge“** die richtigen Werte speichern und neu prüfen |
+| Das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl zu nennen | Vor `M3` oder `M4` fehlt das `S`. Es gälte die letzte Drehzahl, vielleicht die eines viel kleineren Fräsers. Im Programm ergänzen und neu laden |
 | Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung** |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. Das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt). Gefragt wird nur, wenn das Programm mit `G43` arbeitet oder in der Tabelle eine Länge steht |
 
@@ -191,11 +201,14 @@ Spindel und Kühlung sind aus, es gelten wieder Millimeter und absolute Maße. N
 Koordinatensystem auf `G54`, auch wenn das Programm ein anderes benutzt hat.
 
 Nach einem **„Stopp“** sind Spindel und Kühlung ebenfalls aus. Das Koordinatensystem bleibt aber das, welches
-zuletzt galt, und auch eine Verschiebung mit `G52` oder `G92` bleibt stehen. Der nächste Startdialog fragt danach.
+zuletzt galt.
+
+Alles andere, was das Programm an Nullpunkten geändert hat, bleibt in beiden Fällen stehen. Rechnet das nächste
+Programm damit, [fragt der Startdialog](nullpunkte-und-werkzeuge.md#was-ein-programm-verstellen-kann).
 
 > [!CAUTION]
-> **Vor einem neuen Start zuerst Z nach oben fahren,** bis das Werkzeug frei ist. Das Programm beginnt wieder mit der ersten Zeile, und zwar dort, wo
-> die Achsen gerade stehen. Steckt der Fräser noch im Material, fährt er quer durch das Werkstück. Der Startdialog fragt danach,
-> wenn das Programm in dieser Höhe losfährt. Wo das Werkstück ist, weiß er nicht.
+> **Vor einem neuen Start zuerst Z ganz nach oben fahren.** Das Programm beginnt wieder mit der ersten Zeile, und zwar dort, wo
+> die Achsen gerade stehen. Steckt der Fräser noch im Material, fährt er quer durch das Werkstück. Der Startdialog fragt so
+> lange danach, bis Z einmal ganz oben war. Wo das Werkstück ist, weiß er nicht.
 
 Mitten im Programm einsteigen geht nicht.

@@ -9,13 +9,14 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Final, Protocol, cast
 
 from config.profile import MachineProfile
 from core.errors import CommandRejectedError
-from core.preview.job import Dynamics, PreviewError, PreviewJob, StartState, Summary, Vector
+from core.preview.job import Dynamics, PreviewError, PreviewJob, StartState, Summary
 from core.preview.service import Preview, PreviewOutdatedError, PreviewService
 from core.program_check import (
     Origin,
@@ -29,9 +30,17 @@ from core.program_check import (
 from core.program_store import ProgramStore
 from core.route import Route, RouteTracker
 from core.run_copy import RunCopies, RunCopy, SourceWatch
-from core.state_machine import AXES, Activity, MachineState, check_command
+from core.state_machine import (
+    AXES,
+    COORDINATE_SYSTEMS,
+    Activity,
+    MachineState,
+    check_command,
+)
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.unsafe_code import first_unsafe_line
+from core.zero_points import FirstSystem, Known, ZeroPointMemory, ZeroPoints, numbers_of
+from core.zero_questions import first_system, used_numbers
 
 # Mehrere Bediengeräte dürfen gleichzeitig prüfen. Gemerkt sind nur Prüfungen, die noch gelten.
 _REMEMBERED_CHECKS: Final = 20
@@ -63,6 +72,8 @@ class MachineBasis:
     run_interrupted: bool
     """Der letzte Lauf endete, bevor sein Programm zu Ende war."""
     parameters: bytes
+    zero: ZeroPoints
+    """Alle Nullpunkte, die jetzt gelten."""
     ini: bytes
 
 
@@ -85,18 +96,11 @@ class ProgramMachine(Protocol):
         """Zähle die Änderungen an Nullpunkten."""
 
     @property
-    def last_wcs(self) -> str | None:
-        """Nenne das Nullpunktsystem, mit dem zuletzt gearbeitet wurde, auch vor einem Neustart."""
+    def zero_points(self) -> ZeroPointMemory:
+        """Nenne das Gedächtnis für die Nullpunkte, die der Bediener kennt."""
 
-    def remember_wcs(self, wcs: str) -> None:
-        """Merke es dir für den nächsten Start."""
-
-    @property
-    def last_shift(self) -> Vector | None:
-        """Nenne, wie weit G52 und G92 beim letzten Start alles verschoben."""
-
-    def remember_shift(self, shift: Vector) -> None:
-        """Merke es dir für den nächsten Start."""
+    def origin_changed_at(self, wcs: str) -> datetime | None:
+        """Sage, wann sich dieser Nullpunkt zuletzt änderte, ``None``, wenn vor dem Start."""
 
 
 @dataclass(frozen=True)
@@ -106,6 +110,11 @@ class _Checked:
     check: ProgramCheck
     job: PreviewJob
     route: Route | None
+    zero: ZeroPoints
+    known: Known
+    uses: tuple[int, ...]
+    """Mit diesen Nullpunkten rechnet das Programm. Nach allen anderen hat niemand gefragt."""
+    first_system: FirstSystem | None
 
 
 @dataclass
@@ -190,8 +199,11 @@ class ProgramRunner:
             self._checks.clear()
             self._new_preview()
 
-    async def check(self, basis: MachineBasis) -> dict[str, object]:
-        """Prüfe das geladene Programm von diesem Stand der Maschine aus."""
+    async def check(self, basis: MachineBasis, stored: Iterable[ToolData]) -> dict[str, object]:
+        """Prüfe das geladene Programm von diesem Stand der Maschine aus.
+
+        ``stored`` sind die Werkzeuge, wie sie in der Werkzeugtabelle stehen.
+        """
         copy = self._copy
         reason = check_command("program.check", basis.state)
         if reason is not None:
@@ -200,6 +212,9 @@ class ProgramRunner:
             # SAFETY: What is checked has to be what LinuxCNC has open. If the answer to a load
             # got lost, it may have a newer version than this service knows of.
             raise CommandRejectedError("program_not_loaded")
+        # SAFETY: Now, as long as nothing runs. While the preview takes its time, another device may
+        # start the program, and what that changes would count as the doing of the operator.
+        zero, known = basis.zero, self._machine.zero_points.look(basis.zero, basis.revision)
         job = self._job(copy.name, copy.content, basis)
         result: Summary | PreviewError
         route: Route | None = None
@@ -213,6 +228,7 @@ class ProgramRunner:
             raise CommandRejectedError("check_outdated") from None
         if self._copy is not copy:
             raise CommandRejectedError("check_outdated", "Inzwischen ist ein Programm neu geladen.")
+        first = first_system(result, zero)
         check = ProgramCheck(
             program=copy.name,
             revision=basis.revision,
@@ -222,16 +238,15 @@ class ProgramRunner:
                 self._profile.axes,
                 basis.tools,
                 Situation(
-                    wcs=basis.start.offsets.wcs,
-                    last_wcs=self._machine.last_wcs,
-                    shift=basis.start.offsets.g92,
-                    last_shift=self._machine.last_shift,
+                    zero=zero,
+                    known=known,
+                    stored_tools={tool.number: tool for tool in stored},
                     in_spindle=basis.start.tool,
                     aborted=basis.aborted_change,
                     run_interrupted=basis.run_interrupted,
                 ),
             ),
-            origin=basis.origin,
+            origin=self._origin(basis, first),
             axes=self._profile.axes,
             extents=result.extents if isinstance(result, Summary) else None,
             tools=tools_of(result, basis.tools),
@@ -243,10 +258,25 @@ class ProgramRunner:
         for check_id, older in list(self._checks.items()):
             if older.check.revision != check.revision:
                 del self._checks[check_id]
-        self._checks[check.check_id] = _Checked(check, job, route)
+        uses = tuple(used_numbers(result, zero))
+        self._checks[check.check_id] = _Checked(check, job, route, zero, known, uses, first)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
+
+    def _origin(self, basis: MachineBasis, first: FirstSystem | None) -> Origin:
+        """Nenne den Nullpunkt, mit dem das Programm beginnt, auch wenn es ihn erst selbst wählt."""
+        if first is None or first.system == basis.zero.system:
+            return basis.origin
+        *position, rotation = (basis.zero[number] for number in numbers_of(first.system))
+        wcs = COORDINATE_SYSTEMS[first.system - 1]
+        return Origin(
+            wcs=wcs,
+            position=dict(zip(AXES, position, strict=True)),
+            rotation_deg=rotation,
+            g92_active=basis.origin.g92_active,
+            changed_at=self._machine.origin_changed_at(wcs),
+        )
 
     async def _route_of(self, preview: Preview, job: PreviewJob) -> Route:
         """Lies die Pfade für den Fortschritt. Gleiche Prüfungen teilen sie sich."""
@@ -277,10 +307,17 @@ class ProgramRunner:
                 finding.code == "tool_change_aborted" for finding in checked.check.findings
             ),
         }
-        await self._send("program.start", order, sent_at)
+        # SAFETY: Before it is sent. Even if the answer gets lost, the program may run, and what it
+        # changes then is not the doing of the operator.
+        zero_points = self._machine.zero_points
+        zero_points.program_begins(checked.check.revision)
+        try:
+            await self._send("program.start", order, sent_at)
+        except CommandRejectedError:
+            zero_points.program_refused()
+            raise
         self._checks.clear()
-        self._machine.remember_wcs(checked.check.origin.wcs)
-        self._machine.remember_shift(checked.job.start.offsets.g92)
+        zero_points.confirm(checked.known, checked.zero, checked.uses, checked.first_system)
         if self._shown_jobs - {checked.job.key}:
             # Mindestens ein Bediengerät zeigt eine Bahn von woanders.
             self._new_preview()
@@ -289,10 +326,6 @@ class ProgramRunner:
             checked.job, tracker, self._preview_revision, None if tracker is None else 0.0
         )
         self._running = True
-
-    def wcs_chosen(self, wcs: str) -> None:
-        """Der Bediener hat ein Nullpunktsystem gewählt. Damit rechnet er auch beim Start."""
-        self._machine.remember_wcs(wcs)
 
     def source_changed(self, name: str) -> None:
         """Eine gespeicherte Datei ist neu, geändert oder gelöscht."""

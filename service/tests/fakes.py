@@ -8,6 +8,7 @@ import time
 from array import array
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import Future
+from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -43,6 +44,7 @@ from core.state_machine import (
 from core.status_fields import spindle_field
 from core.tool_data import AbortedChange, ToolsInUse, tools_from
 from core.tool_table import ToolTableStore
+from core.zero_points import ZeroPointMemory, ZeroPoints, numbers_of
 
 _VALIDATOR = ApiSchemaValidator()
 _SIM_PROFILE = Path(__file__).resolve().parents[2] / "profiles" / "sim.toml"
@@ -80,10 +82,12 @@ class FakeMachineControl:
         self.tool_number = 0
         self.tool_length_mm = 0.0
         self.parameters_version = 0
-        self.last_wcs: str | None = None
-        self.last_shift: tuple[float, float, float] | None = None
+        self.zero_points = ZeroPointMemory()
         self.g92 = (0.0, 0.0, 0.0)
         self.parameters = b"5220\t1.000000\n"
+        self._origins: dict[int, float] = {}
+        self.changed_at: dict[str, datetime] = {}
+        """Wann sich ein Nullpunkt zuletzt änderte."""
         self.tools = ToolsInUse()
         """Womit LinuxCNC rechnet."""
         self.tool_file = b""
@@ -223,11 +227,8 @@ class FakeMachineControl:
             tool=(0.0, 0.0, self.tool_length_mm),
         )
 
-    def remember_wcs(self, wcs: str) -> None:
-        self.last_wcs = wcs
-
-    def remember_shift(self, shift: tuple[float, float, float]) -> None:
-        self.last_shift = shift
+    def origin_changed_at(self, wcs: str) -> datetime | None:
+        return self.changed_at.get(wcs)
 
     def basis(self) -> MachineBasis:
         x, y, z = (self.positions[axis] for axis in ("x", "y", "z"))
@@ -247,8 +248,16 @@ class FakeMachineControl:
             aborted_change=self.aborted_change,
             run_interrupted=self.run_interrupted,
             parameters=self.parameters,
+            zero=self._zero(),
             ini=b"",
         )
+
+    def _zero(self) -> ZeroPoints:
+        """Auch die anderen Nullpunktsysteme behalten, was dort zuletzt galt."""
+        stored = ZeroPoints.read(self.parameters)
+        zero = ZeroPoints({**stored.values, **self._origins}).with_offsets(self.offsets)
+        self._origins |= {number: zero[number] for number in numbers_of(zero.system)}
+        return zero
 
     def write_tool_file(self, content: bytes) -> bytes:
         previous, self.tool_file = self.tool_file, content

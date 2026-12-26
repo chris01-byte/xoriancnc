@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from functools import wraps
 from typing import Any, Final, Literal, Protocol
 
+from core.machine.offsets import Offsets
 from core.preview.approach import Approach
 from core.preview.arcs import TURN, Arc, PlannedEnd, arc_steps, swept_angle
 from core.preview.job import (
@@ -23,6 +24,7 @@ from core.preview.job import (
     OtherZero,
     PreviewError,
     Seconds,
+    SidewaysOffset,
     SlantingMove,
     StartState,
     Summary,
@@ -34,8 +36,10 @@ from core.preview.job import (
 )
 from core.preview.program_text import MARK, Block, HeightSource, ProgramText
 from core.preview.timing import Move, Stopwatch
+from core.preview.zero_use import ZeroUse
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
 from core.tool_data import ToolData
+from core.zero_points import NUMBERS, ZeroPoints
 
 _MM: Final = 25.4
 _NOWHERE_MM: Final = 1e-6
@@ -183,6 +187,7 @@ class Recorder:
         *,
         limits: Limits,
         deadline: float,
+        zero_points: ZeroPoints | None = None,
         earlier_values_unknown: bool = False,
         clock: Callable[[], float] = time.process_time,
     ) -> None:
@@ -241,6 +246,7 @@ class Recorder:
         self._circles_seen: Counter[int] = Counter()
         self._plane = _PLANES[1]
         self._feed_mm_min = 0.0
+        self._rotation_deg = 0.0
         self._cosine, self._sine = 1.0, 0.0
         self._wcs: Vector = (0.0, 0.0, 0.0)
         self._g92: Vector = (0.0, 0.0, 0.0)
@@ -273,18 +279,19 @@ class Recorder:
         self._approach = Approach(on_top=start.position_mm[2] > -_ON_TOP_MM)
         self._start = start.position_mm
         self._zero_line: int | None = None
-        self._system = 1
-        """Dieses Nullpunktsystem gilt, 1 ist G54."""
+        self._in_force = (zero_points or ZeroPoints()).with_offsets(start.offsets)
+        """Von hier aus zählt jetzt, was das Programm an Stellen nennt."""
+        self._zero_use = ZeroUse(self._in_force)
         self._zeroed_with: dict[int, _HeldLength] = {}
         """Hier hat das Programm seinen Nullpunkt in Z auf die Höhe vom Start gelegt: je
         Nullpunktsystem, unter 0 mit G92. So weit stand die Spitze dabei vor der Spindel."""
         self._zeroed_otherwise: dict[int, OtherZero] = {}
-        self._keeps_shift = [True, True, True]
-        """Je Achse: Es gilt noch die Verschiebung vom Start (G52, G92)."""
-        self._shift_lines: list[int | None] = [None, None, None]
         self._probing_line: int | None = None
         self._tapping_line: int | None = None
         self._tapping_cycle_line: int | None = None
+        self._names_speed = False
+        self._spindle_speed_line: int | None = None
+        self._sideways_offset: SidewaysOffset | None = None
         self._tool_table_line: int | None = None
         self.unsupported: Unsupported | None = None
         """Der erste Befehl, mit dem die Bahn nicht zu prüfen ist."""
@@ -322,15 +329,18 @@ class Recorder:
             missing_tools=tuple(missing_tools),
             without_length=tuple(self._without_length.values()),
             wrong_lengths=tuple(self._wrong_lengths.values()),
+            sideways_offset=self._sideways_offset,
             uncompensated=tuple(self._uncompensated.values()),
             low_start_line=self._approach.low_start_line,
             low_start_line_after_a_stop=self._approach.low_start_line_after_a_stop,
             zero_from_start_line=self._zero_line,
             zeroed_otherwise=tuple(self._zeroed_otherwise.values()),
-            shift_lines=(self._shift_lines[0], self._shift_lines[1], self._shift_lines[2]),
+            first_system=self._zero_use.first,
+            zero_use=self._zero_use.with_reads(self._text.reads_of(NUMBERS)),
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
             tapping_cycle_line=self._tapping_cycle_line,
+            spindle_speed_line=self._spindle_speed_line,
             slanting_move=_first(self._slanting),
             slanting_move_in_air=_first(self._slanting_in_air),
             rounding_line=self._rounding_line,
@@ -406,36 +416,33 @@ class Recorder:
 
     def set_g5x_offset(self, index: int, x: float, y: float, z: float, *_: float) -> None:
         """Ein Nullpunktsystem gilt."""
-        self._system = index
         self._wcs = (x * _MM, y * _MM, z * _MM)
         self._length_noted = False
+        self._measure_from(index)
         self._tell_position()
 
     def set_g92_offset(self, x: float, y: float, z: float, *_: float) -> None:
         """Eine Verschiebung gilt, durch G52 oder G92."""
-        self._g92 = (x * _MM, y * _MM, z * _MM)
-        if self._begun:
-            self._forget_shift(self._block)
+        before, self._g92 = self._g92, (x * _MM, y * _MM, z * _MM)
+        # Wechselt ein Programm das Nullpunktsystem, meldet LinuxCNC dieselbe noch einmal.
+        if self._begun and self._g92[2] != before[2]:
+            block = self._block
+            if block is None or not block.has("g", 92.0):
+                self._zeroed_with.pop(0, None)
         self._length_noted = False
+        self._measure_from(self._in_force.system)
         self._tell_position()
-
-    def _forget_shift(self, block: Block | None) -> None:
-        """Ab hier zählt auf diesen Achsen nicht mehr, was beim Start verschoben war.
-
-        SAFETY: G52 and G92 only change the axes they name. After „G92 X0“ Z keeps the shift that a
-        stop left behind.
-        """
-        names_axes = block is not None and block.has("g", 52.0, 92.0)
-        for axis, letter in enumerate("xyz"):
-            if block is not None and (not names_axes or block.has(letter)):
-                self._keeps_shift[axis] = False
-        if block is None or not block.has("g", 92.0):
-            self._zeroed_with.pop(0, None)
 
     def set_xy_rotation(self, degrees: float) -> None:
         """Das Nullpunktsystem ist um Z gedreht."""
+        self._rotation_deg = degrees
         self._cosine, self._sine = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+        self._measure_from(self._in_force.system)
         self._tell_position()
+
+    def _measure_from(self, system: int) -> None:
+        offsets = Offsets(system, self._wcs, self._rotation_deg, self._g92)
+        self._in_force = self._in_force.with_offsets(offsets)
 
     def tool_offset(self, x: float, y: float, z: float, *_: float) -> None:
         """Eine andere Längenkorrektur gilt. Die Achsen stehen, nur die Spitze ist woanders."""
@@ -520,6 +527,7 @@ class Recorder:
 
     def _foresee(self, block: Block) -> None:
         """Erkenne an seinen Wörtern, was ein Satz bewirkt, ohne es zu melden."""
+        self._zero_use.take_note(block, self._in_force.system, self.line)
         table = block.has("g", 10.0)
         if (
             block.has("m", None)
@@ -557,6 +565,12 @@ class Recorder:
             self._refuse("unfinished_cycle")
         if block.has("g", *_TAPPING_CYCLES) and self._tapping_cycle_line is None:
             self._tapping_cycle_line = self.line
+        if block.has("s"):
+            self._names_speed = True
+        elif block.has("m", 3.0, 4.0) and not self._names_speed:
+            # SAFETY: LinuxCNC keeps the last speed beyond the end of a program. The big cutter
+            # would turn as fast as the small one before, and after a restart not at all.
+            self._spindle_speed_line = self._spindle_speed_line or self.line
         if block.has("g", *_SPLINES):
             # SAFETY: LinuxCNC leaves straight ones out and begins the next rapid at their start,
             # 9.5 mm beside the checked path. Points of a G5.2 without G5.3 go into the next
@@ -593,12 +607,19 @@ class Recorder:
                     self._zeroed_with[self._zeroed_by(block)] = self._held_length
             elif letter == "z" and block.has(letter):
                 self._zeroed_with.pop(self._zeroed_by(block), None)
+                if block.has("g", 92.0):
+                    self._zeroed_with.pop(0, None)
 
     def _zeroed_by(self, block: Block) -> int:
-        """Nenne das Nullpunktsystem, das ein Satz setzt, 0 für G92 und damit für alle."""
+        """Nenne das Nullpunktsystem, das ein Satz setzt, 0 für alle zugleich.
+
+        SAFETY: G92 measures from the zero point that holds. If the program itself has just set
+        that, all the others stay as somebody has set them, with or without the length of a tool.
+        """
+        system = self._in_force.system
         if block.has("g", 92.0):
-            return 0
-        return int(block.number("p") or 0) or self._system
+            return system if system in self._zeroed_with else 0
+        return int(block.number("p") or 0) or system
 
     @property
     def _held_length(self) -> _HeldLength:
@@ -611,7 +632,7 @@ class Recorder:
 
         ``None``: Ihn hat jemand vor dem Start gesetzt.
         """
-        return self._zeroed_with.get(0) or self._zeroed_with.get(self._system)
+        return self._zeroed_with.get(0) or self._zeroed_with.get(self._in_force.system)
 
     def _expect_circle(self, block: Block) -> None:
         """Merke dir, ob der Satz vor diesem einen vollen Kreis verlangte."""
@@ -800,7 +821,8 @@ class Recorder:
             self._begin_feed()
         start = self._tip
         self._note_length()
-        self._note_shift()
+        self._note_sideways_offset()
+        self._note_zero_point()
         self._follow_approach(end, is_rapid=motion == "rapid")
         if self._text.may_mislead:
             self._notice_slant(end)
@@ -829,7 +851,8 @@ class Recorder:
     def _curve(self, points: list[Vector], length: float, radius: float, shares: Vector) -> None:
         self._begin_feed()
         self._note_length()
-        self._note_shift()
+        self._note_sideways_offset()
+        self._note_zero_point()
         if length < _NOWHERE_MM:
             self._tip = points[-1]
             return
@@ -878,6 +901,7 @@ class Recorder:
             self._height(end),
             is_sideways=is_sideways,
             is_rapid=is_rapid,
+            ends_on_top=end[2] + self._tool_offset[2] > -_ON_TOP_MM,
             is_own_height=self._is_own_height,
         )
 
@@ -889,7 +913,22 @@ class Recorder:
     @property
     def _names_height(self) -> HeightSource | None:
         """Nenne, worauf sich die Höhe bezieht, auf die dieser Satz fährt."""
-        return self._text.height_of(self._sequence, in_steps=self._in_steps)
+        source = self._text.height_of(self._sequence, in_steps=self._in_steps)
+        if source is None and self._plane[2] == 2 and any(self._placed_axes) and self._drills_on:
+            return "work"
+        return source
+
+    @property
+    def _drills_on(self) -> bool:
+        """Melde, ob hier ein Bohrzyklus weitergeht. Bis in welche Tiefe, steht weiter oben."""
+        return self._state.motion_mode in _CANNED_CYCLES and self._text.goes_on_as_before(
+            self._sequence
+        )
+
+    @property
+    def _placed_axes(self) -> tuple[bool, bool, bool]:
+        """Nenne die Achsen, die dieser Satz an eine Stelle fährt, für die der Nullpunkt zählt."""
+        return self._text.axes_placed_by(self._sequence, in_steps=self._in_steps)
 
     def _is_own_height(self) -> bool:
         """Melde, ob das Programm sie selbst wählt und nicht vom Start aus zählt."""
@@ -1025,17 +1064,27 @@ class Recorder:
             other = OtherZero(held.number, self.line, deeper)
             self._zeroed_otherwise.setdefault(held.number, other)
 
-    def _note_shift(self) -> None:
-        """Merke dir je Achse die erste Stelle, für die noch die Verschiebung vom Start zählt."""
-        if self._clears_for_change or not any(
-            keeps and line is None
-            for keeps, line in zip(self._keeps_shift, self._shift_lines, strict=True)
-        ):
+    def _note_sideways_offset(self) -> None:
+        """Merke dir, wo eine Längenkorrektur die Spitze zur Seite verschiebt.
+
+        SAFETY: „G43.1 X5“ stays in force when its program ends. The next one went 5 mm beside its
+        path, and the length was right.
+        """
+        x, y, _ = self._tool_offset
+        if self._sideways_offset is not None or not (x or y) or not any(self._placed_axes[:2]):
             return
-        placed = self._text.axes_placed_by(self._sequence, in_steps=self._in_steps)
-        for axis, is_placed in enumerate(placed):
-            if is_placed and self._keeps_shift[axis] and self._shift_lines[axis] is None:
-                self._shift_lines[axis] = self.line
+        tool = self._tools[0]
+        if max(abs(x - tool.x_mm), abs(y - tool.y_mm)) > _SAME_LENGTH_MM:
+            self._sideways_offset = SidewaysOffset(self.line, x, y)
+
+    def _note_zero_point(self) -> None:
+        """Merke dir, mit welchen Nullpunkten vom Start das Programm rechnet."""
+        if self._clears_for_change or self._zero_use.is_settled(self._in_force.system):
+            return
+        placed = list(self._placed_axes)
+        if any(placed) and self._drills_on:
+            placed[self._plane[2]] = True
+        self._zero_use.move(placed, self._in_force, self.line)
 
     def _stretch(self, tip: Vector) -> None:
         """Merke dir, wie weit die Achsen kommen."""

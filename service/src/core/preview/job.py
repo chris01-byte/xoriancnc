@@ -13,6 +13,7 @@ from typing import Final, Literal
 
 from core.machine.offsets import Offsets
 from core.tool_data import ToolData, tool_documents, tools_from
+from core.zero_points import FirstSystem
 
 Vector = tuple[float, float, float]
 PreviewErrorReason = Literal[
@@ -269,6 +270,15 @@ class SlantingMove:
     """So viele weitere Zeilen tun dasselbe."""
 
 
+@dataclass(frozen=True)
+class SidewaysOffset:
+    """Hier verschiebt die Längenkorrektur X oder Y, und das Werkzeug hat keinen solchen Versatz."""
+
+    line: int
+    x_mm: float
+    y_mm: float
+
+
 def _slanting_move(document: object) -> SlantingMove | None:
     return SlantingMove(**document) if isinstance(document, dict) else None
 
@@ -290,25 +300,30 @@ class Summary:
     without_length: tuple[UsedTool, ...] = ()
     """Damit fährt das Programm bei eingeschalteter Längenkorrektur (G43), und die ist 0."""
     wrong_lengths: tuple[WrongLength, ...] = ()
+    sideways_offset: SidewaysOffset | None = None
     uncompensated: tuple[UsedTool, ...] = ()
     """Damit fährt es ohne Längenkorrektur auf eine Höhe über dem Werkstück, obwohl die Tabelle eine
     Länge nennt oder niemand weiß, was in der Spindel steckt (0)."""
     low_start_line: int | None = None
     """Hier fährt es zur Seite, bevor es selbst eine Höhe wählt, und danach nach oben."""
     low_start_line_after_a_stop: int | None = None
-    """Hier zählt es zuerst von der Höhe aus, in der die Maschine beim Start steht. Ist der letzte
+    """Hier verlässt es die Stelle vom Start, ohne Z vorher ganz nach oben zu fahren. Ist der letzte
     Lauf abgebrochen, genügt das für die Frage."""
     zero_from_start_line: int | None = None
     """Hier legt es seinen Nullpunkt dorthin, wo die Maschine beim Start steht."""
     zeroed_otherwise: tuple[OtherZero, ...] = ()
-    shift_lines: tuple[int | None, int | None, int | None] = (None, None, None)
-    """Hier fährt es je Achse zum ersten Mal an eine Stelle, für die noch die Verschiebung vom Start
-    zählt (G52, G92)."""
+    first_system: FirstSystem | None = None
+    """``None``: Es fährt nirgends hin, wofür ein Nullpunkt zählt."""
+    zero_use: tuple[tuple[int, int], ...] = ()
+    """Damit rechnet es, ohne es selbst gesetzt zu haben: der Parameter von LinuxCNC und die erste
+    Zeile, siehe :mod:`core.zero_points`."""
     probing_line: int | None = None
     tapping_line: int | None = None
     """Gewinde mit ``G33.1``, bei dem die Achse der Spindel folgt."""
     tapping_cycle_line: int | None = None
     """Gewinde mit ``G74`` oder ``G84``. Spindel und Achse wissen nichts voneinander."""
+    spindle_speed_line: int | None = None
+    """Hier läuft die Spindel an, ohne dass das Programm vorher eine Drehzahl nennt."""
     slanting_move: SlantingMove | None = None
     """Der erste, bei dem das Werkzeug noch am Teil stehen kann."""
     slanting_move_in_air: SlantingMove | None = None
@@ -341,6 +356,11 @@ class Summary:
                 WrongLength(**wrong)
                 for wrong in document["wrong_lengths"]  # type: ignore[attr-defined]
             ),
+            sideways_offset=(
+                SidewaysOffset(**document["sideways_offset"])  # type: ignore[arg-type]
+                if document["sideways_offset"]
+                else None
+            ),
             uncompensated=_used_tools(document["uncompensated"]),
             low_start_line=document["low_start_line"],  # type: ignore[arg-type]
             low_start_line_after_a_stop=document["low_start_line_after_a_stop"],  # type: ignore[arg-type]
@@ -349,10 +369,19 @@ class Summary:
                 OtherZero(**other)
                 for other in document["zeroed_otherwise"]  # type: ignore[attr-defined]
             ),
-            shift_lines=tuple(document["shift_lines"]),  # type: ignore[arg-type]
+            first_system=(
+                FirstSystem(**document["first_system"])  # type: ignore[arg-type]
+                if document["first_system"] is not None
+                else None
+            ),
+            zero_use=tuple(
+                (number, line)
+                for number, line in document["zero_use"]  # type: ignore[attr-defined]
+            ),
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
             tapping_cycle_line=document["tapping_cycle_line"],  # type: ignore[arg-type]
+            spindle_speed_line=document["spindle_speed_line"],  # type: ignore[arg-type]
             slanting_move=_slanting_move(document["slanting_move"]),
             slanting_move_in_air=_slanting_move(document["slanting_move_in_air"]),
             rounding_line=document["rounding_line"],  # type: ignore[arg-type]

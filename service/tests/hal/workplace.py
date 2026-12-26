@@ -11,6 +11,7 @@ from api.schemas import ApiSchemaValidator
 from core.commands import MachineCommandService
 from core.preview.service import PreviewService
 from core.program_store import ProgramStore
+from core.zero_points import Known
 from tests.fakes import validate_snapshot
 from tests.hal.rig import Rig
 
@@ -71,9 +72,26 @@ class Workplace:
         """Stelle die Ausgangslage her, auch für das zuletzt benutzte Nullpunktsystem."""
         self.rig.tidy_up()
         self.accept("wcs.set_active", wcs="g54")
-        # Sonst fragt die nächste Prüfung, warum nicht mehr alles so weit verschoben ist.
-        self.rig.runtime.remember_shift((0.0, 0.0, 0.0))
+        self.forget()
         self.rig.runtime.drain_events()
+
+    def forget(self) -> None:
+        """Tu so, als kenne der Bediener alles, was gerade gilt, und habe nichts von Hand gewählt.
+
+        Was der Prüfstand selbst stellt, geht an der Bedienung vorbei.
+        """
+        now = self.rig.runtime.basis()
+        memory = self.rig.runtime.zero_points
+        memory.program_begins(now.revision)
+        memory.confirm(Known(now.zero), now.zero, (), None)
+        memory.program_refused()
+        # Ab jetzt handelt wieder der Bediener.
+        memory.look(now.zero, now.revision)
+
+    def type(self, line: str) -> None:
+        """Gib als Bediener eine MDI-Zeile ein und warte, bis sie ausgeführt ist."""
+        self.accept("mdi.execute", line=line)
+        self.rig.until("idle", 20.0)
 
     def load(self, text: str, name: str = "part.ngc") -> None:
         """Speichere und lade ein Programm."""

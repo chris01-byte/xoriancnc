@@ -17,6 +17,7 @@ from core.preview.job import (
     ParameterUse,
     PreviewError,
     Seconds,
+    SidewaysOffset,
     SlantingMove,
     Summary,
     Unsupported,
@@ -35,6 +36,7 @@ from core.program_check import (
     tools_of,
 )
 from core.tool_data import AbortedChange, ToolData
+from core.zero_points import SYSTEM, FirstSystem, Known, ZeroPoints, origin_number, shift_number
 
 INSIDE = (Extent(0.0, 400.0), Extent(10.0, 20.0), Extent(-120.0, 0.0))
 """Verfahrweg im Simulatorprofil: X 0 bis 400, Y 0 bis 300, Z -120 bis 0."""
@@ -58,8 +60,9 @@ def _find(
     unsafe: tuple[int, str] | None = None,
     **situation: Any,
 ) -> tuple[Finding, ...]:
-    start = Situation(**{"wcs": "g54", **situation})
-    return find_problems(preview, unsafe, profile.axes, tools or {}, start)
+    # Sonst rechnet LinuxCNC genau mit der Tabelle, die der Bediener sieht.
+    situation = {"stored_tools": tools or {}, **situation}
+    return find_problems(preview, unsafe, profile.axes, tools or {}, Situation(**situation))
 
 
 # ---- Verfahrweg ----------------------------------------------------------------------------------
@@ -323,6 +326,52 @@ def test_two_tools_of_the_same_length_are_both_named(profile: MachineProfile) ->
     ]
 
 
+@pytest.mark.parametrize(
+    ("now", "words"),
+    [
+        (ToolData(5, 14.0, 6.0), "Länge 14 mm statt 50 mm"),
+        (ToolData(5, 50.0, 2.0), "Durchmesser 2 mm statt 6 mm"),
+        (ToolData(5, 50.0, 6.0, x_mm=4.0), "Versatz in X 4 mm statt 0 mm"),
+        (ToolData(5, 50.0, 6.0, y_mm=-0.25), "Versatz in Y -0,25 mm statt 0 mm"),
+        (ToolData(5, 14.0, 2.0), "Länge 14 mm statt 50 mm, Durchmesser 2 mm statt 6 mm"),
+    ],
+)
+def test_a_tool_that_a_program_has_changed_must_be_confirmed(
+    profile: MachineProfile, now: ToolData, words: str
+) -> None:
+    """# SAFETY: „G10 L1“ gilt nach dem Programm weiter. Das nächste fuhr 36 mm zu tief, und für
+    die Prüfung passte jede Länge zur anderen."""
+    preview = Summary(INSIDE, tools=(UsedTool(5, 3),))
+    (finding,) = _find(profile, preview, {5: now}, stored_tools=TOOLS)
+    assert (finding.code, finding.line, finding.severity) == ("tool_data_differs", 3, "confirm")
+    assert f"anders als die Werkzeugtabelle: {words}." in finding.message
+
+
+def test_only_what_the_program_uses_and_the_table_does_not_say_is_a_question(
+    profile: MachineProfile,
+) -> None:
+    changed = {5: ToolData(5, 14.0, 6.0), 7: TOOLS[7], 9: ToolData(9, 20.0, 3.0)}
+
+    def asks(preview: Summary | PreviewError) -> list[tuple[str, int | None]]:
+        findings = _find(profile, preview, changed, stored_tools=TOOLS)
+        return [(f.message[:30], f.line) for f in findings if f.code == "tool_data_differs"]
+
+    assert asks(Summary(INSIDE, tools=(UsedTool(7, 1),))) == []
+    # T9 hat ein Programm angelegt. In der Tabelle sucht es der Bediener vergeblich.
+    assert asks(Summary(INSIDE, tools=(UsedTool(9, 4),))) == [("T9 steht nicht in der Werkzeug", 4)]
+    # Ohne Vorschau weiß niemand, welche es benutzt.
+    without = asks(PreviewError("Zu lang."))
+    assert without == [
+        ("LinuxCNC rechnet bei T5 anders", None),
+        ("T9 steht nicht in der Werkzeug", None),
+    ]
+    # So genau misst niemand.
+    rounded = {5: ToolData(5, 50.0004, 6.0)}
+    assert (
+        _find(profile, Summary(INSIDE, tools=(UsedTool(5, 1),)), rounded, stored_tools=TOOLS) == ()
+    )
+
+
 def test_a_negative_length_puts_the_tool_too_high(profile: MachineProfile) -> None:
     preview = Summary(INSIDE, tools=(UsedTool(5, 1),), uncompensated=(UsedTool(5, 4),))
     (finding,) = _find(profile, preview, {5: ToolData(5, -50.0, 6.0)})
@@ -362,6 +411,7 @@ def test_after_an_interrupted_run_every_start_from_there_must_be_confirmed(
 
     assert (finding.code, finding.line, finding.severity) == ("low_start", 7, "confirm")
     assert "letzte Lauf ist abgebrochen" in finding.message
+    assert "Z ganz nach oben" in finding.message  # Weniger genügt der Prüfung nicht.
     both = replace(preview, low_start_line=7)
     assert len(_find(profile, both, run_interrupted=True)) == 1
 
@@ -436,6 +486,22 @@ def test_tapping_must_be_confirmed(profile: MachineProfile) -> None:
     assert (finding.code, finding.line, finding.blocks) == ("tapping_cycle", 6, False)
     assert "Ausgleichsfutter" in finding.message and "Regler" in finding.message
     assert "Ausgleichsfutter" in finding.message
+
+
+def test_a_speed_from_elsewhere_must_be_confirmed(profile: MachineProfile) -> None:
+    """# SAFETY: Der große Fräser liefe so schnell wie der kleine aus dem Programm davor."""
+    (finding,) = _find(profile, Summary(INSIDE, spindle_speed_line=3))
+    assert (finding.code, finding.line, finding.severity) == ("spindle_speed_unset", 3, "confirm")
+
+
+def test_an_offset_that_pushes_the_tool_sideways_must_be_confirmed(profile: MachineProfile) -> None:
+    """# SAFETY: Das nächste Programm fuhr 5 mm neben seiner Bahn, und die Länge passte."""
+    preview = Summary(INSIDE, sideways_offset=SidewaysOffset(4, 5.0, 0.0))
+    (finding,) = _find(profile, preview)
+    assert (finding.code, finding.line, finding.severity) == ("tool_length_mismatch", 4, "confirm")
+    assert "zur Seite: X 5 mm." in finding.message
+    both = _find(profile, Summary(INSIDE, sideways_offset=SidewaysOffset(4, 5.0, -3.25)))
+    assert "zur Seite: X 5 mm, Y -3,25 mm." in both[0].message
 
 
 @pytest.mark.parametrize(
@@ -625,60 +691,26 @@ def test_without_a_preview_nobody_knows_with_which_tool_a_program_begins(
     assert [finding.code for finding in findings] == ["preview_failed", "tool_change_aborted"]
 
 
-@pytest.mark.parametrize(
-    ("last_wcs", "wcs", "found"),
-    [(None, "g55", None), ("g55", "g55", None), ("g55", "g54", "Ende"), ("g54", "g55", "Stopp")],
-)
-def test_another_zero_point_than_last_time_must_be_confirmed(
-    profile: MachineProfile, last_wcs: str | None, wcs: str, found: str | None
-) -> None:
-    """# SAFETY: Nach M2 gilt G54. Derselbe Start führte dann an einen anderen Ort (B-75)."""
-    findings = _find(profile, Summary(INSIDE), wcs=wcs, last_wcs=last_wcs)
+def test_zero_points_that_nobody_knows_must_be_confirmed(profile: MachineProfile) -> None:
+    """Welche das sind, prüft ``test_zero_questions.py``."""
+    origin, shift = origin_number(2, 0), shift_number(2)
+    preview = Summary(
+        INSIDE,
+        first_system=FirstSystem(2, 1, is_chosen=False),
+        zero_use=((origin, 4), (shift, 3)),
+    )
+    zero = ZeroPoints({SYSTEM: 2.0, origin: 5.0, shift: -8.0})
 
-    assert [finding.code for finding in findings] == (["wcs_changed"] if found else [])
-    if found:
-        assert "G55" in findings[0].message and "G54" in findings[0].message
-        assert found in findings[0].message  # Nach einem Stopp stimmte die Erklärung nicht.
-        assert not findings[0].blocks
+    findings = _find(profile, preview, zero=zero)
 
-
-@pytest.mark.parametrize(
-    ("now", "last", "lines", "found", "words"),
-    [
-        ((0.0, 0.0, -8.0), (0.0, 0.0, 0.0), (3, 3, 2), 2, "um Z -8 mm verschoben"),
-        ((60.0, 0.0, 0.0), (0.0, 0.0, 0.0), (3, None, 2), 3, "um X 60 mm verschoben"),
-        ((60.0, 0.0, 5.0), (0.0, 0.0, -8.0), (4, 5, 6), 4, "beim letzten Start waren es Z -8 mm"),
-        ((0.0, 0.0, 0.0), (0.0, 0.0, -8.0), (3, 3, 2), 2, "jetzt ist es das nicht mehr"),
-        ((0.0, 0.0, -8.0), None, (3, 3, 2), 2, "war es das nicht"),
-        # So wie beim letzten Mal, das Programm verschiebt selbst, oder Z kommt nicht vor.
-        ((0.0, 0.0, -8.0), (0.0, 0.0, -8.0), (3, 3, 2), None, ""),
-        ((0.0, 0.0, 0.0), None, (3, 3, 2), None, ""),
-        ((0.0, 0.0, -8.0), (0.0, 0.0, 0.0), (3, 3, None), None, ""),
-    ],
-)
-def test_a_shift_left_over_from_a_stop_must_be_confirmed(
-    profile: MachineProfile,
-    now: tuple[float, float, float],
-    last: tuple[float, float, float] | None,
-    lines: tuple[int | None, int | None, int | None],
-    found: int | None,
-    words: str,
-) -> None:
-    """# SAFETY: Ein „Stopp“ in der dritten Lage lässt „G52 Z-8“ stehen. Der nächste Start fuhr
-    damit im Eilgang quer durchs Teil, und niemand fragte."""
-    findings = _find(profile, Summary(INSIDE, shift_lines=lines), shift=now, last_shift=last)
-
-    assert [finding.line for finding in findings] == ([] if found is None else [found])
-    for finding in findings:
-        assert (finding.code, finding.severity) == ("shift_changed", "confirm")
-        assert words in finding.message
-
-
-def test_without_a_preview_every_other_shift_must_be_confirmed(profile: MachineProfile) -> None:
-    error = PreviewError("Probe")
-    findings = _find(profile, error, shift=(0.0, 0.0, -8.0))
-    assert [finding.code for finding in findings] == ["preview_failed", "shift_changed"]
-    assert [finding.code for finding in _find(profile, error)] == ["preview_failed"]
+    assert [(finding.code, finding.severity, finding.line) for finding in findings] == [
+        ("wcs_changed", "confirm", None),
+        ("shift_changed", "confirm", 3),
+        ("origin_changed", "confirm", 4),
+    ]
+    assert _find(profile, preview, zero=zero, known=Known(zero)) == ()
+    dangerous = _find(profile, preview, zero=zero, unsafe=(3, "Sie schreibt eine Datei."))
+    assert [finding.code for finding in dangerous][:2] == ["unsafe_code", "wcs_changed"]
 
 
 def test_blocking_findings_come_first(
@@ -689,9 +721,10 @@ def test_blocking_findings_come_first(
         without_length=(UsedTool(7, 2),),
         missing_tools=(UsedTool(9, 4),),
         probing_line=8,
+        first_system=FirstSystem(1, 1, is_chosen=False),
     )
 
-    findings = _find(profile, preview, TOOLS, wcs="g54", last_wcs="g55")
+    findings = _find(profile, preview, TOOLS, known=Known(ZeroPoints({SYSTEM: 2.0})))
 
     assert [finding.blocks for finding in findings] == [True, True, False, False, False]
 

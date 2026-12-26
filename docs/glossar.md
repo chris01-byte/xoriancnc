@@ -22,6 +22,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Befund                   | `finding`           | Einzelnes Ergebnis der Startprüfung. Es sperrt den Start oder verlangt eine Bestätigung (ADR-0026). |
 | Dauernd                  | `continuous`        | Joggen, solange jemand die Taste hält. Gegenstück: ein Schritt je Druck. |
 | Beschäftigt              | `busy`              | Ablehnungsgrund: Die Maschine ist nicht bereit, sie tut gerade etwas anderes. |
+| Bekannter Nullpunkt      | `known`             | Der Bediener hat ihn selbst gesetzt oder gewählt oder im Startdialog bestätigt. Rechnet ein Programm mit einem anderen, fragt die Startprüfung (ADR-0026). |
 | Bereit                   | `activity: idle`    | Nichts bewegt sich, nichts steht aus, Betriebsart Manuell. Nur dann nimmt die Maschine neue Aufgaben an. |
 | Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
 | Entwurf                  | `draft`             | Noch nicht übernommener Stand: ein gespeichertes, nicht aktiviertes Profil oder ein geändertes, noch nicht gespeichertes Programm. |

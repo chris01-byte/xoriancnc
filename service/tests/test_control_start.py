@@ -210,6 +210,29 @@ def test_a_restart_does_not_hide_another_coordinate_system(
         assert codes(check) == ["wcs_changed"]
 
 
+def test_a_restart_does_not_hide_what_a_program_has_moved(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Abends in der dritten Lage gestoppt und ausgeschaltet. Am Morgen steht alles noch
+    8 mm tiefer, und der Nullpunkt dort, wohin das Programm ihn gelegt hatte (B-124)."""
+    with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        workplace.load("G0 X5\nG10 L2 P1 X10\nG52 Z-8\nG1 X20 F600\nM2\n")
+        assert workplace.start(workplace.check())["status"] == "accepted"
+        workplace.watch(lambda program: program["line"] == 4)
+        workplace.accept("program.stop")
+        rig.until("idle")
+
+    with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        workplace.type("G53 G0 Z0")
+        workplace.load("G0 Z-20\nG0 X20\nM2\n")
+        check = workplace.check()
+        assert codes(check) == ["shift_changed", "origin_changed"]
+        messages = " ".join(finding["message"] for finding in check["findings"])
+        assert "Z -8 mm" in messages and "X um 10 mm" in messages
+
+
 def test_nobody_on_the_network_gives_commands_to_linuxcnc(
     repository_root: Path, tmp_path: Path
 ) -> None:

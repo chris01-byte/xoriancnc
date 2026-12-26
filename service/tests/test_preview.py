@@ -8,6 +8,7 @@ import math
 from array import array
 from dataclasses import fields, replace
 from datetime import UTC, datetime
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,12 +29,14 @@ from core.preview.job import (
     PreviewError,
     PreviewJob,
     Seconds,
+    SidewaysOffset,
     SlantingMove,
     StartState,
     Summary,
     ToolData,
     Unsupported,
     UsedTool,
+    Vector,
     WrongLength,
     job_from_options,
 )
@@ -42,6 +45,13 @@ from core.preview.recorder import Limits, Recorder
 from core.preview.worker import write_document, write_route
 from core.route import Route
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES, SKIPS_OPTIONAL_BLOCKS
+from core.zero_points import (
+    FirstSystem,
+    ZeroPoints,
+    origin_number,
+    rotation_number,
+    shift_number,
+)
 from tests.preview_double import MM, FakeGcode, doubles
 from tests.recorder_rig import View, arc_to, begin_line, inches, make_recorder, state_of
 
@@ -355,34 +365,222 @@ def test_a_zero_point_belongs_to_its_own_system() -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "lines"),
+    ("text", "shifts", "origins", "first"),
     [
-        ("G0 Z5\nG0 X5\nG0 Z9", (2, None, 1)),
-        ("G53 G0 Z0\nG0 X5 Y5", (2, 2, None)),
-        ("G91\nG0 X5 Z5\nG90 G0 Y3", (None, 3, None)),
-        ("G92 Z0\nG0 X1 Y1 Z5", (2, 2, None)),  # X und Y sind noch verschoben.
-        ("G52 X0 Z0\nG0 X1 Y1 Z5", (None, 2, None)),
-        ("G92.1\nG0 X1 Y1 Z5", (None, None, None)),
-        ("G0 Z5\nG92.1\nG0 X1", (None, None, 1)),
+        ("G0 Z5\nG0 X5\nG0 Z9", {"z": 1, "x": 2}, {"z": 1, "x": 2}, 1),
+        ("G53 G0 Z0\nG0 X5 Y5", {"x": 2, "y": 2}, {"x": 2, "y": 2}, 2),
+        ("G91\nG0 X5 Z5\nG90 G0 Y3", {"y": 3}, {"y": 3}, 3),
+        ("G92 Z0\nG0 X1 Y1 Z5", {"x": 2, "y": 2}, {"x": 2, "y": 2, "z": 1}, 2),
+        ("G52 X0 Z0\nG0 X1 Y1 Z5", {"y": 2}, {"x": 2, "y": 2, "z": 2}, 2),
+        ("G92.1\nG0 X1 Z5", {}, {"x": 2, "z": 2}, 2),
+        ("G0 Z5\nG92.1\nG0 X1", {"z": 1}, {"z": 1, "x": 3}, 1),
+        ("G2 X6 Y5 I0.5 J-0.5 F600", {"x": 1, "y": 1}, {"x": 1, "y": 1}, 1),
+        # Vor M6 fährt Z von selbst nach oben. Damit rechnet das Programm nicht.
+        ("T5 M6", {}, {}, None),
+        ("G92.1\nG10 L2 P1 X0 Y0 Z0 R0\n#1=#5213", {"z": 3}, {}, None),
     ],
 )
-def test_the_first_way_with_the_shift_from_the_start_is_known(
-    tmp_path: Path, text: str, lines: tuple[int | None, int | None, int | None]
+def test_the_zero_points_that_a_program_uses_are_known(
+    tmp_path: Path, text: str, shifts: dict[str, int], origins: dict[str, int], first: int | None
 ) -> None:
-    """# SAFETY: Ein „Stopp“ lässt G52 und G92 stehen. Das Programm lief danach 8 mm zu tief."""
+    """# SAFETY: Ein „Stopp“ lässt G52 und G92 stehen. Das Programm lief danach 8 mm zu tief.
+
+    Die Regeln selbst prüft ``test_zero_use.py``."""
     _, summary = _interpret(tmp_path, f"{text}\nM2\n")
-    assert summary.shift_lines == lines
+    used = dict(summary.zero_use)
+    for number_of, expected in ((shift_number, shifts), (partial(origin_number, 1), origins)):
+        found = {axis: used.get(number_of(place)) for place, axis in enumerate("xyz")}
+        assert {axis: line for axis, line in found.items() if line is not None} == expected
+    assert (rotation_number(1) in used) == bool({"x", "y"} & origins.keys())
+    system = summary.first_system
+    assert (system.line if system else None) == first
+
+
+def test_the_use_of_zero_points_goes_on_after_a_change_of_system() -> None:
+    """# SAFETY: Beim Wechsel nach G55 meldet LinuxCNC auch die Verschiebung noch einmal. Damit galt
+    sie als neu, und nach einem „Stopp“ fragte niemand mehr nach ihr."""
+    offsets = Offsets(1, (1.0, 2.0, 3.0), g92=(60.0, 0.0, 0.0))
+    text = ProgramText(b"G55\nG0 Z5\nG0 X10\nG10 L2 P2 X7\nG0 X10")
+    parameters = ZeroPoints({origin_number(2, 0): 9.0})
+    recorder = make_recorder(text=text, start=StartState(offsets=offsets), zero_points=parameters)
+    begin_line(recorder, 1)
+    recorder.set_g92_offset(*inches(60.0, 0.0, 0.0), *(0.0,) * 6)
+    recorder.set_g5x_offset(2, *inches(9.0, 0.0, 0.0), *(0.0,) * 6)
+    recorder.set_xy_rotation(0.0)
+    for line, z in ((2, 5.0), (3, 5.0)):
+        begin_line(recorder, line)
+        recorder.straight_traverse(*inches(10.0 if line == 3 else 0.0, 0.0, z), *(0.0,) * 6)
+    summary = recorder.finish()
+    assert summary.first_system == FirstSystem(2, 2, is_chosen=True)
+    assert dict(summary.zero_use) == {
+        **{shift_number(2): 2, origin_number(2, 2): 2},
+        **{shift_number(0): 3, origin_number(2, 0): 3, rotation_number(2): 3},
+    }
+
+
+def test_a_shift_with_a_computed_code_is_its_own_as_well() -> None:
+    """Dem Satz sieht man es nicht an. Aber die Verschiebung ist danach eine andere."""
+    text = ProgramText(b"G[50+2] X5\nG0 X10")
+    recorder = make_recorder(text=text, start=StartState(offsets=Offsets(g92=(60.0, 0.0, 0.0))))
+    begin_line(recorder, 1)
+    recorder.set_g92_offset(*inches(5.0, 0.0, 0.0), *(0.0,) * 6)
+    begin_line(recorder, 2)
+    recorder.straight_traverse(*inches(10.0, 0.0, 0.0), *(0.0,) * 6)
+    used = dict(recorder.finish().zero_use)
+    assert (shift_number(0) in used, origin_number(1, 0) in used) == (False, True)
+
+
+_DRILLS = 810
+"""So nennt LinuxCNC die Bewegungsart G81."""
+
+
+@pytest.mark.parametrize(
+    ("line", "mode", "depth_counts"),
+    [
+        (b"X2", _DRILLS, True),
+        (b"@5 ^30", _DRILLS, True),
+        (b"X2", 0, False),
+        (b"G0 X2", _DRILLS, False),
+        (b"G91 X2", _DRILLS, False),
+        (b"M8", _DRILLS, False),
+    ],
+)
+def test_a_drilling_cycle_goes_on_without_naming_its_depth(
+    line: bytes, mode: int, depth_counts: bool
+) -> None:
+    """# SAFETY: Nach G55 oder einem Werkzeugwechsel bohrt „X2“ mit dem anderen Nullpunkt und der
+    anderen Länge weiter. Nach beidem fragte niemand, weil dort kein Z steht."""
+    start = StartState(tool=5, spindle=TOOLS[0])
+    text = ProgramText(b"G81 X1 Z-5 R2\nT7 M6\n" + line)
+    recorder = make_recorder(text=text, start=start, tools={1: TOOLS[1]})
+    begin_line(recorder, 2, motion_mode=_DRILLS)
+    recorder.change_tool(1)
+    begin_line(recorder, 3, motion_mode=mode)
+    recorder.straight_traverse(*inches(2.0, 0.0, 0.0), *(0.0,) * 6)
+    summary = recorder.finish()
+    assert (origin_number(1, 2) in dict(summary.zero_use)) is depth_counts
+    assert bool(summary.uncompensated) is depth_counts
+
+
+@pytest.mark.parametrize(
+    ("named", "origin_x", "is_used"), [(b"G10 L2 P1 X7", 7.0, False), (b"G4 P0", 1.0, True)]
+)
+def test_an_origin_set_by_the_program_itself_is_its_own(
+    named: bytes, origin_x: float, is_used: bool
+) -> None:
+    text = ProgramText(named + b"\nG0 X10")
+    start = StartState(offsets=Offsets(1, (1.0, 2.0, 3.0)))
+    recorder = make_recorder(text=text, start=start)
+    begin_line(recorder, 1)
+    recorder.set_g5x_offset(1, *inches(origin_x, 2.0, 3.0), *(0.0,) * 6)
+    begin_line(recorder, 2)
+    recorder.straight_traverse(*inches(10.0, 0.0, 0.0), *(0.0,) * 6)
+    assert (origin_number(1, 0) in dict(recorder.finish().zero_use)) is is_used
+
+
+def test_choosing_a_system_keeps_a_zero_point_set_with_g92() -> None:
+    """# SAFETY: LinuxCNC meldet dabei dieselbe Verschiebung noch einmal. Danach galt der Nullpunkt
+    nicht mehr als mit T5 gesetzt, und T7 kam ohne ein Wort 20 mm tiefer."""
+    text = ProgramText(b"G92 Z0\nG55\nT7 M6\nG0 Z5")
+    start = StartState(tool=5, spindle=TOOLS[0])
+    recorder = make_recorder(text=text, start=start, tools={1: TOOLS[1]})
+    for line, z in ((1, 0.0), (2, 0.0)):
+        begin_line(recorder, line)
+        recorder.set_g92_offset(*inches(0.0, 0.0, z), *(0.0,) * 6)
+    recorder.set_g5x_offset(2, *(0.0,) * 9)
+    begin_line(recorder, 3)
+    recorder.change_tool(1)
+    begin_line(recorder, 4)
+    recorder.straight_traverse(*inches(0.0, 0.0, 5.0), *(0.0,) * 6)
+    assert recorder.finish().zeroed_otherwise == (OtherZero(7, 4, 20.0),)
+
+
+@pytest.mark.parametrize(
+    ("zeroes", "asks_in_g55"),
+    [
+        # Von hier aus gilt das auch in G55: Beide Nullpunkte sind auf dieselbe Art gesetzt.
+        (b"G92 Z0\nG4 P0", False),
+        (b"G92 Z0\nG10 L20 P1 Z0", False),
+        # Hier misst G92 von einem Nullpunkt aus, den das Programm gerade erst gesetzt hat. Über den
+        # von G55 sagt das nichts.
+        (b"G10 L20 P1 Z0\nG92 Z0", True),
+        (b"G10 L20 P1 Z0\nG4 P0", True),
+        (b"G10 L20 P2 Z0\nG92 Z0", False),
+        # Woanders genullt, zählt gar nichts mehr vom Start aus.
+        (b"G92 Z0\nG10 L20 P1 Z0\nG0 Z9\nG92 Z0", True),
+    ],
+)
+def test_zeroing_twice_says_nothing_about_another_system(zeroes: bytes, asks_in_g55: bool) -> None:
+    """# SAFETY: Ohne G43 kam T5 in G55 um seine ganze Länge zu tief, 50 mm, und niemand fragte."""
+    text = ProgramText(zeroes + b"\nG0 Z5\nG55\nG0 Z5")
+    recorder = make_recorder(text=text, start=StartState(tool=5, spindle=TOOLS[0]))
+    last = zeroes.count(b"\n") + 4
+    for line, height in ((n, float(n)) for n in range(1, last + 1)):
+        begin_line(recorder, line)
+        if line == last - 1:
+            recorder.set_g5x_offset(2, *(0.0,) * 9)
+        elif line in {3, last}:
+            recorder.straight_traverse(*inches(0.0, 0.0, height), *(0.0,) * 6)
+    lines = [tool.line for tool in recorder.finish().uncompensated]
+    assert (last in lines or 5 in lines) is asks_in_g55
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("G0 X9\nM3", 2),
+        ("M4\nS1000", 1),
+        ("M3 S1000", None),
+        ("S1000\nM3", None),
+        ("S1000 M3\nM5\nM3", None),
+        ("M5\nM8", None),
+    ],
+)
+def test_a_program_that_names_no_speed_takes_the_one_of_the_last(
+    tmp_path: Path, text: str, line: int | None
+) -> None:
+    """# SAFETY: LinuxCNC behält sie über das Ende hinaus. Der große Fräser liefe so schnell wie der
+    kleine davor, und nach einem Neustart gar nicht."""
+    assert _interpret(tmp_path, f"{text}\nM2\n")[1].spindle_speed_line == line
+
+
+@pytest.mark.parametrize(
+    ("offset", "own", "text", "found"),
+    [
+        ((5.0, 0.0, 50.0), 0.0, "G0 Z5\nG0 X9", SidewaysOffset(2, 5.0, 0.0)),
+        ((0.0, -3.0, 50.0), 0.0, "G0 Y9 Z5", SidewaysOffset(1, 0.0, -3.0)),
+        # Sie gehört zum Werkzeug. Woher es den Versatz hat, fragt schon jemand anderes.
+        ((4.0, 0.0, 50.0), 4.0, "G0 X9 Z5", None),
+        ((0.0, 0.0, 50.0), 4.0, "G0 X9 Z5", None),
+        ((5.0, 0.0, 50.0), 0.0, "G49\nG0 X9", None),
+        ((5.0, 0.0, 50.0), 0.0, "G0 Z5\nG91 G0 X9", None),
+    ],
+)
+def test_an_offset_left_over_may_push_the_tool_sideways(
+    tmp_path: Path,
+    offset: Vector,
+    own: float,
+    text: str,
+    found: SidewaysOffset | None,
+) -> None:
+    """# SAFETY: „G43.1 X5“ gilt nach dem Programm weiter. Das nächste fuhr 5 mm daneben, und die
+    Länge passte."""
+    tool = ToolData(5, 50.0, 6.0, x_mm=own)
+    start = StartState(offsets=Offsets(tool=offset), tool=5, spindle=tool)
+    _, summary = _interpret(tmp_path, f"{text}\nM2\n", tools=(tool,), start=start)
+    assert summary.sideways_offset == found
 
 
 def test_leaving_a_subprogram_may_restore_g49() -> None:
     """Mit ``M73`` gilt danach wieder, was vorher galt. Es hieß „fährt mit G43, Länge 0“."""
-    text = ProgramText(b"T5 M6\nG43\nM99")
+    text = ProgramText(b"T5 M6\nG43\nM99\nG0 Z10")
     recorder = make_recorder(text=text, tools={1: ToolData(5, 50.0, 6.0)})
     recorder.change_tool(1)
     begin_line(recorder, 2)
     recorder.tool_offset(*inches(0.0, 0.0, 50.0), *(0.0,) * 6)
     begin_line(recorder, 3)
     recorder.tool_offset(*(0.0,) * 9)
+    begin_line(recorder, 4)
     recorder.straight_traverse(*inches(0.0, 0.0, 10.0), *(0.0,) * 6)
 
     assert recorder.finish().without_length == ()
@@ -550,13 +748,16 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         low_start_line_after_a_stop=20,
         zero_from_start_line=21,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
-        shift_lines=(38, None, 39),
+        first_system=FirstSystem(38, 39, is_chosen=True),
+        zero_use=((40, 41), (42, 43)),
         probing_line=22,
         tapping_line=23,
         tapping_cycle_line=24,
         slanting_move=slanting,
         slanting_move_in_air=replace(slanting, line=25),
         rounding_line=26,
+        spindle_speed_line=44,
+        sideways_offset=SidewaysOffset(45, 46.0, 47.0),
         unsupported=Unsupported("no_end", 27),
         tool_table_line=28,
         unset_parameter=ParameterUse("#100", 29),
@@ -605,12 +806,13 @@ def test_two_tools_need_the_same_reference_whatever_the_sign(tmp_path: Path) -> 
         # Sätze, die in fast jeder Zeile stehen können und nichts Verstecktes tun.
         ("G01 Y2", None),
         ("G90 G1 X1 M8", None),
-        ("G53 G0 X1 M03 S5000", None),
+        ("G53 G0 X[abs[cos[30]]] M09", None),
         ("G91.1 M48 M60 M68", None),
         # So ähnlich sehen welche aus, die auffallen müssen.
         ("G10 L0", (("g", 10.0), ("l", 0.0))),
         ("G5.1 X1", (("g", 5.1), ("x", 1.0))),
         ("G49 M66", (("g", 49.0), ("m", 66.0))),
+        ("X1 M03 S#1", (("x", 1.0), ("m", 3.0), ("s", None))),
         # Danach glaubt der Interpreter die Spitze woanders, ohne dass sich etwas bewegt.
         ("G52 X1", (("g", 52.0), ("x", 1.0))),
         ("G59.1", (("g", 59.1),)),

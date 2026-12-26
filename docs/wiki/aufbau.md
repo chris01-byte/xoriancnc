@@ -87,7 +87,7 @@ Alles liegt unter `~/.xoriancnc/`, beim installierten Dienst unter `/var/lib/xor
 |---|---|
 | `programs/` | hochgeladene Programme |
 | `profiles/` | eigene Maschinenprofile und Entwürfe |
-| `runtime/<Profil>/` | Nullpunkte (`xoriancnc.var`) und Werkzeugtabelle dieser Maschine, dazu unter `run/` je Start ein Ordner mit den erzeugten LinuxCNC-Dateien und ihrer Ausgabe |
+| `runtime/<Profil>/` | Nullpunkte (`xoriancnc.var`), welche davon der Bediener kennt (`xoriancnc.known`), und Werkzeugtabelle dieser Maschine, dazu unter `run/` je Start ein Ordner mit den erzeugten LinuxCNC-Dateien und ihrer Ausgabe |
 | `log/` | Protokoll, eine Datei je Monat |
 | `access/` | Zugangsschlüssel und Startseite |
 

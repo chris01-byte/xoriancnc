@@ -13,10 +13,8 @@ SAFETY: Nach einem Abbruch schreibt LinuxCNC hinein, was es schon gelesen hatte.
 Datei von LinuxCNC liegt deshalb eine zweite mit dem, was laut Maschinenprozess gilt. Sie folgt
 jeder Änderung sofort, und nur sie kommt auf die Platte und in den nächsten Lauf.
 
-Daneben merkt sich der Service, mit welchem Nullpunktsystem zuletzt gearbeitet wurde und wie weit
-G52 und G92 dabei alles verschoben: LinuxCNC selbst weiß nach ``M2`` nur noch von G54, und nach
-einem Stopp bleibt eine Verschiebung einfach stehen. Verlauf, Rücknahme und Rückfrage nach einem
-Absturz kommen mit LP-10.
+Daneben liegt, was davon der Bediener kennt, siehe :mod:`core.zero_points`. Verlauf, Rücknahme und
+Rückfrage nach einem Absturz kommen mit LP-10.
 """
 
 from __future__ import annotations
@@ -36,9 +34,10 @@ from pathlib import Path
 
 from core.durable import sync_directory
 from core.errors import SimulatorRuntimeError
-from core.machine.offsets import Offsets, Vector
+from core.machine.offsets import Offsets
 from core.operation_log import LOGGER_NAME, FaultLog
 from core.state_machine import COORDINATE_SYSTEMS
+from core.zero_points import Known, ZeroPointMemory, ZeroPoints
 
 _LOGGER = logging.getLogger(LOGGER_NAME)
 # Liegt unter Linux immer im Speicher. LinuxCNC selbst braucht es auch.
@@ -110,11 +109,10 @@ class ParameterFile:
         self._parameters: dict[int, bytes] | None = None
         self._changed_at: dict[str, datetime] = {}
         self._version = 0
-        self._start_store = stored.with_suffix(".wcs")
-        """Womit zuletzt ein Programm begann: das Nullpunktsystem, darunter die Verschiebung."""
-        self._last_wcs: str | None = None
-        self._last_shift: Vector | None = None
-        self._saved_start: bytes | None = None
+        self.zero_points = ZeroPointMemory()
+        """Was der Bediener kennt. Bei jedem Blick in die Datei folgt es ihr."""
+        self._known_store = stored.with_suffix(".known")
+        self._saved_known: Known | None = None
 
     @property
     def path(self) -> Path:
@@ -154,40 +152,10 @@ class ParameterFile:
             moments = [self._changed_at[name] for name in (wcs, _G92) if name in self._changed_at]
         return max(moments, default=None)
 
-    @property
-    def last_wcs(self) -> str | None:
-        """Nenne das Nullpunktsystem, mit dem zuletzt gearbeitet wurde."""
-        with self._watching:
-            return self._last_wcs
-
-    def remember_wcs(self, wcs: str) -> None:
-        """Merke es dir. Auf die Platte kommt es mit der nächsten Sicherung."""
-        with self._watching:
-            self._last_wcs = wcs
-
-    @property
-    def last_shift(self) -> Vector | None:
-        """Nenne, wie weit G52 und G92 beim letzten Start alles verschoben, ``None`` ohne einen."""
-        with self._watching:
-            return self._last_shift
-
-    def remember_shift(self, shift: Vector) -> None:
-        """Merke es dir. Auf die Platte kommt es mit der nächsten Sicherung."""
-        with self._watching:
-            self._last_shift = shift
-
-    @property
-    def _last_start(self) -> bytes | None:
-        with self._watching:
-            wcs, shift = self._last_wcs, self._last_shift
-        if wcs is None:
-            return None
-        lines = [wcs] if shift is None else [wcs, " ".join(f"{value:.6f}" for value in shift)]
-        return "\n".join(lines).encode("ascii")
-
     def open(self, link: Path) -> None:
         """Lege die Arbeitskopie an und verweise von ``link`` auf ihren Ordner."""
         with self._lock:
+            self._recall_what_is_known()
             try:
                 self._fill_memory()
             except OSError as error:
@@ -201,7 +169,6 @@ class ParameterFile:
             link.unlink(missing_ok=True)
             link.symlink_to(self._run_directory, target_is_directory=True)
             self.read()
-            self._recall_last_start()
             for work, seconds in (
                 (self._follow, _LOOK_EVERY_SECONDS),
                 # SAFETY: On its own. A disk that hangs must not keep the valid copy from following.
@@ -289,14 +256,14 @@ class ParameterFile:
 
     def _save(self, *, last: bool = False) -> bool:
         """Bringe auf die Platte, was gilt. Melde, ob sie auf dem Stand ist."""
-        content, start = self._content, self._last_start
+        content, known = self._content, self.zero_points.known
         try:
             if content is not None and content != self._saved and (self._has_copy or last):
                 _write(self._stored, content)
                 self._saved = content
-            if start is not None and start != self._saved_start:
-                _write(self._start_store, start)
-                self._saved_start = start
+            if known is not None and known != self._saved_known:
+                _write(self._known_store, known.as_text())
+                self._saved_known = known
         except OSError as error:
             self._faults.report("Die Nullpunkte ließen sich nicht sichern", error)
             return False
@@ -325,25 +292,19 @@ class ParameterFile:
 
         return _PARAMETER.sub(correct, content)
 
-    def _recall_last_start(self) -> None:
-        try:
-            stored = self._start_store.read_bytes()
-        except OSError:
-            return
-        wcs, _, shift = stored.decode("ascii", errors="replace").strip().partition("\n")
-        if wcs in COORDINATE_SYSTEMS:
-            self._saved_start = stored
-            self.remember_wcs(wcs)
-            # Bis zu dieser Fassung stand dort nur das Nullpunktsystem.
-            with suppress(ValueError):
-                x, y, z = map(float, shift.split())
-                self.remember_shift((x, y, z))
+    def _recall_what_is_known(self) -> None:
+        # SAFETY: Unreadable, the first look would take everything for known. But that note is
+        # written as a whole or not at all, and without a disk nothing here goes on anyway.
+        with suppress(OSError):
+            self._saved_known = Known.from_text(self._known_store.read_bytes())
+        self.zero_points.recall(self._saved_known)
 
     def _notice(self, content: bytes) -> None:
         """Merke dir, welcher Nullpunkt sich seit dem letzten Mal geändert hat."""
         parameters = _parameters_in(content)
         if _LAST_ALWAYS_WRITTEN not in parameters:
             raise ParametersLostError
+        self.zero_points.follow(ZeroPoints.read(content))
         # Welches System gilt, sagt schon der Status.
         parameters.pop(_ACTIVE_SYSTEM, None)
         with self._watching:

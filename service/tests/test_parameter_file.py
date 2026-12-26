@@ -12,8 +12,10 @@ import pytest
 
 from core.machine.offsets import Offsets
 from core.parameter_file import ParameterFile, ParametersLostError, StoredParametersError
+from core.zero_points import Known, ZeroPoints, origin_number
 
 NAME = "xoriancnc.var"
+ORIGIN_X = origin_number(1, 0)
 
 
 @pytest.fixture
@@ -70,51 +72,39 @@ def test_linuxcnc_works_in_memory_and_every_change_reaches_the_disk(
     assert list(memory.iterdir()) == []
 
 
-def test_the_last_coordinate_system_outlives_a_restart(
-    memory: Path, stored: Path, link: Path
-) -> None:
-    """# SAFETY: Abends in G55 gefräst, am Morgen gilt G54. Ohne Warnung führe es woandershin."""
+def test_what_the_operator_knows_outlives_a_restart(memory: Path, stored: Path, link: Path) -> None:
+    """# SAFETY: Abends lässt ein gestopptes Programm alles um 8 mm verschoben stehen. Danach fragt
+    am Morgen der erste Start."""
     file = ParameterFile(stored, memory)
     file.open(link)
-    assert (file.last_wcs, file.last_shift) == (None, None)
-    file.remember_wcs("g55")
-    assert (file.last_wcs, file.last_shift) == ("g55", None)
-    assert _soon(stored.with_suffix(".wcs").exists)
-    file.remember_wcs("g57")
-    file.remember_shift((60.0, 0.0, -8.25))
-    assert file.last_shift == (60.0, 0.0, -8.25)
+    known = file.zero_points.look(ZeroPoints.read(file.read()), 1)
+    assert known.points[ORIGIN_X] == 1.0
+    # Der Bediener nullt, und der Service bemerkt es von selbst.
+    _linuxcnc_saves(link, _parameters(p5221=2.0))
+    note = stored.with_suffix(".known")
+    expected = Known(ZeroPoints({ORIGIN_X: 2.0}), 1)
+    assert _soon(lambda: file.zero_points.known == expected)
+    assert _soon(lambda: note.exists() and Known.from_text(note.read_bytes()) == expected)
+    file.zero_points.program_begins(2)
+    _linuxcnc_saves(link, _parameters(p5210=1.0, p5213=-8.0, p5221=2.0))
+    assert _soon(lambda: b"-8.0" in stored.read_bytes())
     file.close()
 
     again = ParameterFile(stored, memory)
     again.open(link)
-    assert (again.last_wcs, again.last_shift) == ("g57", (60.0, 0.0, -8.25))
+    assert again.zero_points.known == expected
+    assert again.zero_points.look(ZeroPoints.read(again.read()), 1) == expected
     again.close()
 
 
-@pytest.mark.parametrize(
-    ("content", "expected"),
-    [
-        ("g55", ("g55", None)),  # So stand es dort vor dieser Fassung.
-        ("g55\n", ("g55", None)),
-        ("g55\n1 2 3\n", ("g55", (1.0, 2.0, 3.0))),
-        ("g55\n1 2\n", ("g55", None)),
-        ("g55\nx y z\n", ("g55", None)),
-        ("g99\n1 2 3\n", (None, None)),
-        ("", (None, None)),
-        ("\u00fc", (None, None)),
-    ],
-)
-def test_a_damaged_note_of_the_last_start_is_no_note(
-    memory: Path,
-    stored: Path,
-    link: Path,
-    content: str,
-    expected: tuple[str | None, tuple[float, float, float] | None],
+@pytest.mark.parametrize("content", [b"", b"5221\t1.0\n", b"\xfc"])
+def test_a_damaged_note_of_what_he_knows_is_no_note(
+    memory: Path, stored: Path, link: Path, content: bytes
 ) -> None:
-    stored.with_suffix(".wcs").write_text(content, encoding="utf-8")
+    stored.with_suffix(".known").write_bytes(content)
     file = ParameterFile(stored, memory)
     file.open(link)
-    assert (file.last_wcs, file.last_shift) == expected
+    assert file.zero_points.known is None
     file.close()
 
 

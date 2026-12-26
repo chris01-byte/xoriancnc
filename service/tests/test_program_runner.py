@@ -6,8 +6,9 @@ import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -16,8 +17,10 @@ from core.machine.control import Answer, ControlUnavailableError
 from core.preview.job import Extent, PreviewError, Summary, UsedTool
 from core.preview.service import PreviewOutdatedError
 from core.program_store import ProgramStore, ProgramStoreError
+from core.state_machine import COORDINATE_SYSTEMS
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
+from core.zero_points import FirstSystem, origin_number, shift_number
 from tests.fakes import (
     FakeMachineControl,
     FakePreviews,
@@ -320,6 +323,32 @@ def test_a_check_uses_the_tools_linuxcnc_has(tmp_path: Path) -> None:
     assert [tool.length_mm for tool in shop.previews.jobs[-1].tools] == [50.0]
 
 
+def test_a_tool_that_only_linuxcnc_has_changed_is_asked_for_until_somebody_saves_it(
+    tmp_path: Path,
+) -> None:
+    """# SAFETY: „G10 L1“ geht am Service vorbei, die Tabelle zeigt weiter die alte Länge."""
+    shop = Shop(tmp_path)
+    shop.service = command_service(
+        shop.control,
+        programs=shop.store,
+        previews=shop.previews,
+        tools=ToolTableStore(tmp_path / "tools"),
+    )
+    shop.previews.summary = replace(shop.previews.summary, tools=(UsedTool(5, 1),))
+    shop.load()
+    tool = {"tool": 5, "pocket": 1, "type": "drill", "diameter_mm": 4.0, "comment": ""}
+    shop.run("tool.table.update", {"tools": [{**tool, "length_mm": 50.0}]})
+    assert _codes(shop.check()) == []
+
+    shop.control.tools = ToolsInUse((ToolData(5, 14.0, 4.0),))
+    checked = shop.check()
+    assert _codes(checked) == ["tool_data_differs"]
+    assert shop.run("program.start", start_params(checked))["reason"] == "confirmation_required"
+
+    shop.run("tool.table.update", {"tools": [{**tool, "length_mm": 50.0}]})
+    assert _codes(shop.check()) == []
+
+
 def test_a_program_loaded_meanwhile_is_not_the_checked_one(shop: Shop) -> None:
     """# SAFETY: Die Prüfung dauert bis zu 20 s, ein zweites Bediengerät kann neu laden."""
     shop.load()
@@ -514,41 +543,234 @@ def test_a_check_overtaken_by_another_one_is_outdated(shop: Shop) -> None:
 # ---- Nullpunktsystem -----------------------------------------------------------------------------
 
 
+class Zeros:
+    """Der Bediener an einer Maschine, deren Programme Nullpunkte verstellen."""
+
+    def __init__(self, shop: Shop) -> None:
+        self.shop, self.control = shop, shop.control
+        shop.load()
+
+    def uses(self, *numbers: int, chooses: int | None = None) -> None:
+        """So rechnet das geladene Programm, und dieses System wählt es selbst."""
+        self._numbers, self._chooses = numbers, chooses
+
+    def asks(self) -> list[object]:
+        """Prüfe das Programm und nenne die Fragen."""
+        system = self._chooses or COORDINATE_SYSTEMS.index(self.control.active_wcs) + 1
+        self.shop.previews.summary = replace(
+            FITS,
+            first_system=FirstSystem(system, 1, is_chosen=self._chooses is not None),
+            zero_use=tuple((number, 1) for number in self._numbers),
+        )
+        return _codes(self.shop.check())
+
+    def runs(self, *confirmed: str) -> None:
+        """Starte. Was danach anders wird, war das Programm."""
+        assert self.asks() == list(confirmed)
+        assert self.shop.start(*confirmed)["status"] == "accepted"
+        self.control.activity, self.control.program["state"] = "idle", "finished"
+        self.control.revision += 1
+
+    def types(self, line: str) -> None:
+        assert self.shop.run("mdi.execute", {"line": line})["status"] == "accepted"
+
+
+@pytest.fixture
+def zeros(shop: Shop) -> Zeros:
+    zeros = Zeros(shop)
+    zeros.uses(SHIFT_Z, ORIGIN_X)
+    return zeros
+
+
+SHIFT_Z, ORIGIN_X, G55_X = shift_number(2), origin_number(1, 0), origin_number(2, 0)
+
+
 @pytest.mark.parametrize("chosen_by", ["button", "typed line"])
-def test_a_second_start_in_another_zero_point_must_be_confirmed(shop: Shop, chosen_by: str) -> None:
+def test_a_second_start_in_another_zero_point_must_be_confirmed(
+    zeros: Zeros, chosen_by: str
+) -> None:
     """# SAFETY: M2 stellt auf G54 zurück, ohne dass der Bediener etwas getan hat (B-75)."""
-    shop.load()
+    zeros.asks()
     if chosen_by == "button":
-        shop.run("wcs.set_active", {"wcs": "g55"})
+        zeros.shop.run("wcs.set_active", {"wcs": "g55"})
     else:
-        shop.control.active_wcs = "g55"
-    assert shop.start()["status"] == "accepted"
-    shop.control.activity, shop.control.program["state"] = "idle", "finished"
-    shop.control.active_wcs = "g54"
+        zeros.types("G55")
+        zeros.control.active_wcs = "g55"
+    zeros.runs()
+    zeros.control.active_wcs = "g54"
 
-    assert _codes(shop.check()) == ["wcs_changed"]
+    assert zeros.asks() == ["wcs_changed"]
 
-    shop.run("wcs.set_active", {"wcs": "g55"})
-    assert _codes(shop.check()) == []
+    zeros.shop.run("wcs.set_active", {"wcs": "g55"})
+    assert zeros.asks() == []
 
 
-def test_a_shift_that_the_operator_wants_is_a_question_only_once(shop: Shop) -> None:
+def test_a_system_that_a_program_chose_is_nobodys_choice(zeros: Zeros) -> None:
+    """# SAFETY: Es wählt G55 und wird gestoppt. Das nächste wählt keines und liefe dort weiter."""
+    zeros.uses(chooses=2)
+    zeros.runs()
+    zeros.control.active_wcs = "g55"
+    assert zeros.asks() == []
+    zeros.uses()
+    assert zeros.asks() == ["wcs_changed"]
+    # Mit dem Knopf wählt der Bediener dasselbe, und dann weiß er es.
+    zeros.shop.run("wcs.set_active", {"wcs": "g55"})
+    assert zeros.asks() == []
+
+
+def test_a_shift_that_the_operator_wants_is_a_question_only_once(zeros: Zeros) -> None:
     """# SAFETY: G92 überlebt den Stopp und jedes Programmende. Wer damit arbeitet, sagt es einmal.
     Eine Frage, die jedes Mal kommt, liest bald niemand mehr."""
-    shop.load()
-    shop.previews.summary = replace(FITS, shift_lines=(None, None, 2))
-    shop.control.g92 = (0.0, 0.0, -8.0)
-    checked = shop.check()
-    assert _codes(checked) == ["shift_changed"]
-    assert shop.run("program.start", start_params(checked))["reason"] == "confirmation_required"
-    assert _codes(shop.check()) == ["shift_changed"]
-    accepted = shop.run("program.start", start_params(shop.check(), ["shift_changed"]))
-    assert accepted["status"] == "accepted"
-    shop.control.activity, shop.control.program["state"] = "idle", "finished"
-    assert _codes(shop.check()) == []
+    zeros.runs()
+    zeros.control.g92 = (0.0, 0.0, -8.0)
+    assert zeros.asks() == ["shift_changed"]
+    refused = zeros.shop.run("program.start", start_params(zeros.shop.check()))
+    assert refused["reason"] == "confirmation_required"
+    assert zeros.asks() == ["shift_changed"]
+    zeros.runs("shift_changed")
+    zeros.runs()
 
-    shop.control.g92 = (0.0, 0.0, 0.0)
-    assert _codes(shop.check()) == ["shift_changed"]
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    assert zeros.asks() == ["shift_changed"]
+
+
+def test_nobody_confirms_what_the_program_does_not_use(zeros: Zeros) -> None:
+    """# SAFETY: Ein Programm, das die Verschiebung selbst zurücknimmt, startet ohne Frage. Wird es
+    wieder gestoppt, liefe das übernächste still damit los (B)."""
+    zeros.runs()
+    zeros.control.g92 = (0.0, 0.0, -8.0)
+    zeros.uses(ORIGIN_X)
+    zeros.runs()
+    zeros.uses(SHIFT_Z, ORIGIN_X)
+    assert zeros.asks() == ["shift_changed"]
+
+
+def test_a_zero_point_moved_by_a_program_is_a_question(zeros: Zeros) -> None:
+    """# SAFETY: „G10 L2“ bleibt nach dem Stopp und nach dem Ende (D). Wer selbst nullt, weiß es."""
+    zeros.control.revision = 1
+    zeros.asks()
+    zeros.types("G10 L20 P1 X0")
+    zeros.control.origin["x"] = 30.0
+    zeros.runs()
+    zeros.control.origin["x"] = 90.0
+    assert zeros.asks() == ["origin_changed"]
+    # Auch wer danach etwas anderes eingibt, kennt sie noch nicht.
+    zeros.types("G4 P0")
+    assert zeros.asks() == ["origin_changed"]
+    zeros.shop.run("wcs.zero_axis", {"axis": "x"})
+    assert zeros.asks() == []
+
+
+def test_the_dialog_names_the_zero_point_that_the_program_chooses(zeros: Zeros) -> None:
+    """Es zeigte G54, auch wenn alles in G55 läuft."""
+    zeros.control.parameters = b"5220\t1.0\n5241\t7.0\n5243\t-9.5\n5250\t30.0\n"
+    moment = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+    zeros.control.changed_at["g55"] = moment
+    zeros.uses(chooses=2)
+    zeros.asks()
+    data = zeros.shop.check()["data"]
+    assert isinstance(data, dict)
+    assert data["origin"] == {
+        "wcs": "g55",
+        "position": {"x": 7.0, "y": 0.0, "z": -9.5},
+        "rotation_deg": 30.0,
+        "g92_active": False,
+        "changed_at": "2026-12-26T12:00:00.000Z",
+    }
+    zeros.uses()
+    zeros.asks()
+    data = zeros.shop.check()["data"]
+    assert isinstance(data, dict)
+    assert data["origin"]["wcs"] == "g54"
+
+
+@pytest.mark.parametrize("acts", ["typed line", "button"])
+def test_what_the_operator_does_right_after_a_run_is_known_at_once(zeros: Zeros, acts: str) -> None:
+    """Schaltet er danach aus, fragte sonst am Morgen der Dialog nach seinem eigenen Nullpunkt."""
+    zeros.runs()
+    if acts == "typed line":
+        zeros.types("G10 L20 P1 X0")
+    else:
+        zeros.shop.run("wcs.zero_axis", {"axis": "x"})
+    zeros.control.origin["x"] = 30.0
+    now = zeros.control.basis().zero
+    zeros.control.zero_points.follow(now)
+    known = zeros.control.zero_points.known
+    assert known is not None and known.points == now
+    assert zeros.asks() == []
+
+
+def test_after_a_start_that_came_too_late_the_operator_goes_on(zeros: Zeros) -> None:
+    """Der Stand ist noch derselbe wie bei der Prüfung. Trotzdem war das Nullen danach seins."""
+    checked = start_params(zeros.shop.check())
+    revision = zeros.control.revision
+    zeros.control.answers["program.start"] = Answer("not_executed", "Probe")
+    assert zeros.shop.run("program.start", checked)["status"] == "rejected"
+    zeros.control.revision = revision
+    zeros.types("G10 L20 P1 X0")
+    zeros.control.origin["x"] = 30.0
+    assert zeros.asks() == []
+
+
+def test_a_check_with_a_status_from_before_the_start_changes_nothing(zeros: Zeros) -> None:
+    """# SAFETY: Ein zweites Gerät prüft, bevor der Status vom Lauf weiß."""
+    revision = zeros.control.revision
+    zeros.runs()
+    zeros.control.revision = revision
+    zeros.asks()
+    zeros.types("G4 P0")
+    zeros.control.origin["x"] = 70.0
+    zeros.control.zero_points.follow(zeros.control.basis().zero)
+    zeros.control.revision += 1
+    assert zeros.asks() == ["origin_changed"]
+
+
+@pytest.mark.parametrize("starts", [True, False], ids=["accepted", "refused"])
+def test_what_changes_once_a_start_is_sent_was_not_the_operator(zeros: Zeros, starts: bool) -> None:
+    """# SAFETY: Beim Lesen verstellt LinuxCNC schon alles, was weit hinten im Programm steht, auch
+    wenn der Start daran scheitert. Und ein zweites Gerät prüft vielleicht noch mit altem Status."""
+    checked = start_params(zeros.shop.check())
+    control, memory = zeros.control, zeros.control.zero_points
+    before, revision = control.basis().zero, control.revision
+    if not starts:
+        control.answers["program.start"] = Answer("not_executed", "Probe")
+    request = control.request
+
+    def and_another_device_checks(*order: Any) -> Any:
+        answer = request(*order)
+        if order[0] == "program.start":
+            memory.look(before, revision)
+            control.origin["x"] = 70.0
+            memory.follow(control.basis().zero)
+        return answer
+
+    control.request = and_another_device_checks  # type: ignore[method-assign]
+    response = zeros.shop.run("program.start", checked)
+    assert (response["status"] == "accepted") is starts
+    control.activity, control.program["state"] = "idle", "finished"
+    control.revision += 1
+    assert zeros.asks() == ["origin_changed"]
+
+
+def test_whoever_acts_while_a_program_runs_is_not_the_one_who_changes_things(zeros: Zeros) -> None:
+    """# SAFETY: Zwischen zwei Blicken in den Status hat vielleicht gerade ein Programm begonnen."""
+    zeros.runs()
+    control = zeros.control
+    idle, control.activity = control.read_state(), "program"
+    control.read_state = lambda: idle  # type: ignore[method-assign]
+    basis = control.basis
+
+    def running() -> Any:
+        return replace(basis(), state=replace(idle, activity="program"))
+
+    control.basis = running  # type: ignore[method-assign]
+    assert zeros.shop.run("mdi.execute", {"line": "G4 P0"})["status"] == "rejected"
+    assert "mdi.execute" not in control.names
+    control.origin["x"] = 70.0
+    control.zero_points.follow(basis().zero)
+    del control.read_state, control.basis  # type: ignore[method-assign]
+    control.activity = "idle"
+    assert zeros.asks() == ["origin_changed"]
 
 
 def test_an_ordinary_program_in_g54_never_asks(shop: Shop) -> None:

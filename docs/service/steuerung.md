@@ -143,10 +143,15 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. Der Nullpunkt gilt aber weiter, und ohne Längenkorrektur fährt das Programm von gestern um die ganze Länge zu tief. In MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
 | Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen, im Programm fehlt ein `G43`. Oder hinter `G43` steht das `H` eines anderen |
 | Werkzeug T… ist laut Werkzeugtabelle … mm lang, aber das Programm rechnet ohne diese Länge | Im Programm fehlt `G43`, oder ein `G49` schaltet es aus. Bestätigen nur, wenn Z mit genau diesem Werkzeug und ohne Längenkorrektur auf 0 gesetzt ist. Sonst fährt es um die ganze Länge zu tief |
-| Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht … | So ist es nach einem „Stopp" im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen. Nach einem abgebrochenen Lauf kommt die Frage, bis Z so hoch steht, wie das Programm selbst irgendwann fährt |
+| Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht … | Steht der Fräser noch im Werkstück, zieht er quer hindurch. Abbrechen, Z nach oben fahren, neu prüfen |
+| Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Vielleicht steckt der Fräser noch im Werkstück, oder es ragt höher auf, als dieses Programm annimmt. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt niemand mehr |
 | Das Programm legt hier seinen Nullpunkt dorthin, wo die Maschine beim Start steht (G92 oder G10 L20) | Bestätigen nur, wenn die Spitze jetzt genau dort steht, wo der Nullpunkt sein soll. Nach einem „Stopp" ist das nie so |
 | Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt. Ist es ein anderes, in MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
-| Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück. Das richtige System wählen, neu prüfen |
+| Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende und jeder Neustart stellt auf G54 zurück, ein „Stopp" nicht. Das richtige System wählen, neu prüfen |
+| Das Programm arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55 | Das Programm wählt sein System selbst. Liegt das Teil dort, wo G55 gesetzt ist, abbrechen und das Programm ändern oder G54 setzen |
+| Alles ist um … verschoben (G52 oder G92) | Ein früheres Programm hat das stehen lassen, nach einem „Stopp" oder an seinem Ende. In MDI `G92.1` eingeben und neu prüfen. Bestätigen nur, wenn es so gewollt ist |
+| Der Nullpunkt G54 ist verstellt | Ein früheres Programm hat ihn geändert (`G10`), oder beim Nullen in MDI galt noch dessen Verschiebung. Neu setzen, neu prüfen. Ist er gedreht, zuerst in MDI `G10 L2 P1 R0` (P1 steht für G54), danach X und Y neu setzen |
+| Die Stelle, an die G28 fährt, ist verstellt | Ein früheres Programm enthielt `G28.1`. An die richtige Stelle fahren und in MDI `G28.1` eingeben |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
@@ -271,6 +276,7 @@ für Service und Maschinenprozess.
 | `run_copy.py`, `unsafe_code.py` | Laufkopie, gesperrter G-Code |
 | `custom_hal.py` | eigene HAL-Zeilen, nur wenn root allein sie ändern kann |
 | `program_check.py`, `route.py` | Befunde der Startprüfung, Ort und Restzeit im Lauf |
+| `zero_points.py`, `zero_questions.py` | Welche Nullpunkte der Bediener kennt, und wonach die Startprüfung deshalb fragt |
 | `preview/service.py`, `preview/worker.py` | Auftrag, Grenzen und Zwischenspeicher, der Vorschauprozess selbst |
 | `preview/interpreter.py`, `preview/recorder.py`, `preview/timing.py` | Aufruf des Interpreters von LinuxCNC, Bahn, Ausdehnung und Dauer |
 | `preview/program_text.py` | Abschrift mit Marken: was der Interpreter nicht verrät und nur im Text steht |

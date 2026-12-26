@@ -31,6 +31,14 @@ from core.preview.job import (
 from core.preview.service import PreviewService
 from core.simulator import linuxcnc_available
 from core.tool_data import ToolData
+from core.zero_points import (
+    NUMBERS,
+    fixed_place_number,
+    origin_number,
+    rotation_number,
+    shift_number,
+    suspended_number,
+)
 from tests.arc_bench import LOST, ArcBench
 from tests.hal.observer import POSITIONS, Observer
 from tests.hal.rig import Rig
@@ -401,6 +409,79 @@ def test_a_program_may_begin_with_a_circle_at_a_new_zero_point(x: float, approac
 
     assert summary.unsupported is None
     assert summary.extents[0].max_mm == pytest.approx(x + 12.0, abs=0.01)
+
+
+_USED = {
+    **{f"{axis}+": shift_number(place) for place, axis in enumerate("xyz")},
+    **{f"{axis}54": origin_number(1, place) for place, axis in enumerate("xyz")},
+    **{f"{axis}55": origin_number(2, place) for place, axis in enumerate("xyz")},
+    **{f"{axis}28": fixed_place_number(28, place) for place, axis in enumerate("xyz")},
+    **{f"{axis}?": suspended_number(place) for place, axis in enumerate("xyz")},
+    **{"r54": rotation_number(1), "r55": rotation_number(2)},
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "used"),
+    [
+        ("G0 Z5\nG0 X1", "z+1 z541 x+2 x542 r542"),
+        ("G55\nG0 Z5\nG0 X1", "z+2 z552 x+3 x553 r553"),
+        ("G0 X1\nG55 G0 X1", "x+1 x541 r541 x552 r552"),
+        ("G52 X9\nG0 X1 Y1\nG55\nG0 X1", "x542 y+2 y542 r542 x554 r554"),
+        ("G92.1\nG0 X1", "x542 r542"),
+        ("G52 X#1\nG0 X1", "x542 r542"),
+        ("G10 L2 P2 X5\nG55\nG0 X1 Y1", "x+3 y+3 y553 r553"),
+        ("G10 L20 P1 X0\nG92.1\nG0 X1", "x+1 r541"),
+        ("G10 L2 P1 R0\nG0 X1", "x+2 x542"),
+        ("G10 L2 P[1] X5\nG0 X1", "x+2 r542"),
+        ("G53 G0 X1", ""),
+        ("G91\nG0 X1 Z-1", ""),
+        ("G91 G28 Z0", "z281"),
+        ("G28.1\nG28", ""),
+        ("G90 G28 X5", "x281 x+1 x541 r541"),
+        ("G81 X1 Y1 Z-1 R2 F600\nX2", "x+1 y+1 z+1 x541 y541 z541 r541"),
+        # Der Zyklus geht weiter und sticht jetzt in G55 ein, ohne Z noch einmal zu nennen.
+        ("G92.1\nG81 X1 Y1 Z-1 R2 F600\nG55\nX2", "x542 y542 z542 r542 x554 z554 r554"),
+        ("G92.1\nG42.1 D2\nG1 X20 F600\nG1 Y30\nG40\nG1 X40", "x543 y544 r543"),
+        ("o1 sub\nG0 X1\no1 endsub\nG92.1\no1 call", "x542 r542"),
+        ("G92.3\nG0 X1", "x?1 y?1 z?1 x+1 y+1 z+1 x542 r542"),
+        ("G92.1\nG52 X[#5221]", "x542"),
+        ("G92.1\n#1=#[5200+23]\nG0 X1", "*2"),
+        ("T5 M6\nM3 S900", ""),
+    ],
+)
+def test_linuxcnc_uses_the_zero_points_that_the_check_asks_about(text: str, used: str) -> None:
+    """# SAFETY: Nach allem anderen fragt die Startprüfung nicht (B-124).
+
+    ``z+1`` heißt: Zeile 1 rechnet mit der Verschiebung in Z. ``54`` und ``55`` sind Nullpunkte, mit
+    ``r`` ihre Drehung, ``28`` die feste Stelle, ``?`` die ausgesetzte Verschiebung, ``*`` alles."""
+    start = StartState((5.0, 5.0, -5.0), Offsets(1, (1.0, 2.0, -3.0), g92=(4.0, 5.0, -6.0)))
+    lines = dict(_preview(f"{text}\nM2\n", start).zero_use)
+    if used.startswith("*"):
+        assert lines == dict.fromkeys(NUMBERS, int(used[1:]))
+        return
+    names = {number: name for name, number in _USED.items()}
+    found = {f"{names[number]}{line}" for number, line in lines.items()}
+    assert found == set(used.split())
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("G43\nG81 X1 Y1 Z-5 R2 F600\nT7 M6\nX2", 4),
+        ("G43\nG81 X1 Y1 Z-5 R2 F600\nT7 M6\nG0 X2\nG43\nG0 Z5", None),
+        ("G43\nG81 X1 Y1 Z-5 R2 F600\nT7 M6\nG80\nG0 X2\nG43\nG0 Z5", None),
+        ("G43\nG81 X1 Y1 Z-5 R2 F600\nT7 M6\nG43 X2", None),
+        ("G43\nG81 X1 Y1 Z-5 R2 F600\nT7 M6\nG91 X2", None),
+    ],
+    ids=["goes on", "rapid", "cancelled", "right length", "in steps"],
+)
+def test_a_cycle_goes_on_with_the_next_tool(text: str, line: int | None) -> None:
+    """# SAFETY: „X2“ nach dem Wechsel bohrt weiter, ohne Z noch einmal zu nennen. Dass T7 dabei mit
+    der Länge von T5 rechnet, sagte niemand."""
+    start = StartState((5.0, 5.0, -5.0), tool=5, spindle=ToolData(5, 50.0, 6.0))
+    wrong = _preview(f"{text}\nM2\n", start).wrong_lengths
+    assert [(tool.number, tool.line) for tool in wrong] == ([] if line is None else [(7, line)])
 
 
 def test_a_fault_in_a_subprogram_names_its_own_line() -> None:

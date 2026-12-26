@@ -708,6 +708,11 @@ class Operations:
 
     def _zero_axis(self, axis: AxisName) -> Steps:
         stat = self._driver.stat
+        if self._offsets.g92[AXES.index(axis)] != 0:
+            # SAFETY: G10 L20 calculates with the shift that a program has left behind (G52, G92).
+            # The next one takes it back by itself, and then the zero point is off by just as much.
+            yield from self._issue(f"G52 {axis.upper()}0")
+            yield from self._driver.until_settled()
         yield from self._issue(f"G10 L20 P{stat.g5x_index} {axis.upper()}0")
         yield from self._driver.until_settled()
         # Der Bediener startet gleich mit diesem Nullpunkt. Ein alter wäre gefährlich (B-27).

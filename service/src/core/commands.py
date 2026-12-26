@@ -52,6 +52,7 @@ from core.tool_table import (
     ToolTableSnapshot,
     ToolTableStore,
 )
+from core.zero_points import SYSTEM, ZeroPoints, origin_number, shift_number
 
 _LOGGER = logging.getLogger("xoriand.commands")
 
@@ -215,7 +216,7 @@ class MachineCommandService:
         if action == "tool.table.get":
             return self._tool_table_snapshot().as_document()
         if action == "program.check":
-            return await self.programs.check(self._control.basis())
+            return await self.programs.check(self._control.basis(), self._stored_tools())
         if action in STOPPING_ACTIONS:
             # SAFETY: Stopping asks for no state. It only fails if nobody can receive it.
             _raise_if(check_control(self._control.control_state))
@@ -250,8 +251,16 @@ class MachineCommandService:
             _raise_if(self._limit_reason(axis, direction, velocity, distance))
             await self._send(action, params, arrived_at)
         elif action == "wcs.set_active":
+            self._operator_acts(action)
             await self._send(action, params, arrived_at)
-            self.programs.wcs_chosen(str(params["wcs"]))
+            self._control.zero_points.choose(SYSTEM)
+        elif action == "wcs.zero_axis":
+            axis, system = AXES.index(_axis(params)), self._operator_acts(action).system
+            await self._send(action, params, arrived_at)
+            self._control.zero_points.choose(origin_number(system, axis), shift_number(axis))
+        elif action == "mdi.execute":
+            self._operator_acts(action)
+            await self._send(action, params, arrived_at)
         elif action == "program.load":
             await self.programs.load(_program_name(params), arrived_at)
         elif action == "program.start":
@@ -264,6 +273,17 @@ class MachineCommandService:
         else:
             await self._send(action, params, arrived_at)
         return None
+
+    def _operator_acts(self, action: str) -> ZeroPoints:
+        """Halte fest, welche Nullpunkte gelten, bevor der Bediener vielleicht einen ändert.
+
+        SAFETY: Whatever is different until now a program has left behind. Later nobody could tell.
+        So the state is looked at once more, in the very status that names the zero points.
+        """
+        basis = self._control.basis()
+        _raise_if(check_command(action, basis.state))
+        self._control.zero_points.look(basis.zero, basis.revision)
+        return basis.zero
 
     async def _send(
         self,
@@ -512,6 +532,12 @@ class MachineCommandService:
             return []
         at_rest = None if spindle is None else cast(bool | None, spindle["at_rest"])
         return [pending.as_document(spindle_at_rest=at_rest)]
+
+    def _stored_tools(self) -> tuple[ToolData, ...]:
+        """Nenne die Werkzeuge, wie sie der Bediener sieht. LinuxCNC rechnet vielleicht anders."""
+        if self._tool_table_store is None:
+            return self._control.tools.tools
+        return self._tool_table_snapshot().as_tool_data()
 
     def _tool_table_checksum(self) -> str | None:
         return None if self._tool_table_store is None else self._tool_table_snapshot().checksum

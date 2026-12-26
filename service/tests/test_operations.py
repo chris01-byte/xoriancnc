@@ -1023,6 +1023,22 @@ def test_a_zeroed_axis_is_proven() -> None:
     assert response["message"] == "Der Nullpunkt der Achse X wurde nicht gesetzt."
 
 
+def test_zeroing_takes_back_what_shifts_this_axis() -> None:
+    """# SAFETY: „G10 L20“ rechnet G52 und G92 ein. Nimmt das nächste Programm sie zurück, läge der
+    Nullpunkt um genau so viel daneben (B-124)."""
+    bench = Bench().ready().homed()
+    machine = bench.machine
+    machine.axes[0].position = 42.0
+    machine.interpreter.g92 = machine.g92_offset = (60.0, 7.0, 0.0, *(0.0,) * 6)
+
+    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
+    assert (machine.g5x_offset[0], tuple(machine.g92_offset[:3])) == (42.0, (0.0, 7.0, 0.0))
+
+    # Ohne Verschiebung dieser Achse bleibt es bei einer Zeile.
+    assert bench.request("wcs.zero_axis", axis="z")["status"] == "accepted"
+    assert machine.g92_offset[1] == 7.0
+
+
 def test_a_selected_coordinate_system_is_proven() -> None:
     bench = Bench().ready().homed()
     assert bench.request("wcs.set_active", wcs="g56")["status"] == "accepted"

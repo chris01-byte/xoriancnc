@@ -318,17 +318,23 @@ def test_a_tool_without_a_length_is_no_surprise(
 
 
 @pytest.mark.parametrize(
-    "changed_by",
+    ("changed_by", "asks"),
     [
-        lambda workplace: workplace.rig.move("G10 L1 P5 X3 Z28"),
-        lambda workplace: workplace.accept(
-            "tool.table.update", tools=[_tool(5, 12, 28.0), *TOOLS[1:]]
+        (lambda workplace: workplace.rig.move("G10 L1 P5 X3 Z28"), ["tool_data_differs"]),
+        (
+            lambda workplace: workplace.accept(
+                "tool.table.update", tools=[_tool(5, 12, 28.0), *TOOLS[1:]]
+            ),
+            [],
         ),
     ],
     ids=["typed line", "tool table"],
 )
 def test_a_new_length_counts_at_once(
-    workplace: Workplace, observer: Observer, changed_by: Callable[[Workplace], None]
+    workplace: Workplace,
+    observer: Observer,
+    changed_by: Callable[[Workplace], None],
+    asks: list[str],
 ) -> None:
     """# SAFETY: Auch für das Werkzeug, das schon in der Spindel steckt. ``G10 L1`` ändert die
     Länge nur in LinuxCNC, und die Achse stand danach tiefer, als die Prüfung sagte."""
@@ -339,7 +345,8 @@ def test_a_new_length_counts_at_once(
     check = workplace.check()
 
     assert check["tools"] == [{"tool": 5, "length_mm": 28.0}]
-    assert workplace.start(check)["status"] == "accepted"
+    assert codes(check) == asks
+    assert workplace.start(check, *asks)["status"] == "accepted"
     assert workplace.finish() == "finished"
     assert _reached(observer, 2, min) == pytest.approx(check["axes"]["z"]["min_mm"], abs=0.01)
     assert _reached(observer, 0, max) == pytest.approx(check["axes"]["x"]["max_mm"], abs=0.01)
@@ -390,6 +397,58 @@ def test_a_program_that_changes_a_length_has_to_be_confirmed(workplace: Workplac
 
     assert codes(check) == ["tool_table_changed"]
     assert workplace.start(check)["reason"] == "confirmation_required"
+
+
+@pytest.mark.parametrize(
+    "change", ["G10 L1 P5 Z14", "G10 L10 P5 Z20", "G10 L11 P5 Z20", "G10 L1 P5 R1", "G10 L1 P5 X4"]
+)
+def test_what_a_program_has_done_to_a_tool_is_asked_for(workplace: Workplace, change: str) -> None:
+    """# SAFETY: LinuxCNC nimmt es nie zurück, und die Tabelle zeigt weiter 50 mm. Mit den 14 mm
+    fuhr das nächste Programm 36 mm zu tief, ohne eine Frage."""
+    text = f"G21 G90\n{change}\nM2\n"
+    assert workplace.run_to_the_end(text, "tool_table_changed") == "finished"
+
+    workplace.load("G53 G0 Z0\nT5 M6\nG43\nG0 Z-60\nM2\n")
+    check = workplace.check()
+    assert codes(check) == ["tool_data_differs"]
+    assert workplace.start(check)["reason"] == "confirmation_required"
+
+    workplace.accept("tool.table.update", tools=TOOLS)
+    assert codes(workplace.check()) == []
+
+
+def test_an_offset_to_the_side_outlives_its_program(workplace: Workplace) -> None:
+    """# SAFETY: Das nächste Programm fuhr 5 mm neben seiner Bahn. Die Länge passte, und niemand
+    fragte."""
+    workplace.type("M61 Q5")
+    workplace.type("G43 H5")
+    assert workplace.run_to_the_end("G43.1 X5 Z50\nM2\n") == "finished"
+
+    workplace.load("G0 X20 Z-60\nM2\n")
+    check = workplace.check()
+    assert check["axes"]["x"]["max_mm"] == 25.0
+    assert codes(check) == ["tool_length_mismatch"]
+    assert "X 5 mm" in check["findings"][0]["message"]
+
+    workplace.type("G43 H5")
+    check = workplace.check()
+    assert (codes(check), check["axes"]["x"]["max_mm"]) == ([], 20.0)
+
+
+def test_a_program_without_a_speed_takes_the_last_one(workplace: Workplace) -> None:
+    """# SAFETY: Sie überlebt das Ende. Der große Fräser liefe so schnell wie der kleine davor."""
+    assert workplace.run_to_the_end("M3 S12000\nG4 P0.2\nM2\n") == "finished"
+    workplace.load("M3\nG4 P0.5\nM2\n")
+    check = workplace.check()
+    assert codes(check) == ["spindle_speed_unset"]
+    assert workplace.start(check)["reason"] == "confirmation_required"
+
+    assert workplace.start(check, "spindle_speed_unset")["status"] == "accepted"
+    speeds: set[object] = set()
+    while workplace.rig.activity != "idle":
+        speeds.add(workplace.rig.machine["spindle"]["rpm_set"])  # type: ignore[index]
+        time.sleep(0.02)
+    assert speeds == {0.0, 12000.0}
 
 
 def test_a_value_from_an_earlier_line_has_to_be_confirmed(

@@ -25,16 +25,17 @@ class Approach:
     A height that is counted from the start itself, with G91 or after „G92 Z0“, tells nothing.
     Whoever stands ``on_top``, where Z cannot go any higher, is not asked: There is no better start.
 
-    After a stop none of that counts. The cutter is probably still in the workpiece, maybe in that
-    of another program. Whatever sets off at the height of the start, sideways or by steps down, is
-    a question then. How high the new program goes says nothing about the old workpiece.
+    After a stop none of that counts. The cutter is probably still in the workpiece, and how high
+    that one is only its own program knew. The next one may be for a lower part in another vice.
+    So only a program that takes Z to the very top first is no question then.
     """
 
     def __init__(self, *, on_top: bool = False) -> None:
         self.low_start_line: int | None = None
         """Hier fährt es zur Seite, tiefer, als es selbst danach sein will."""
         self.low_start_line_after_a_stop: int | None = None
-        """Hier zählt es zuerst von der Höhe aus, in der es beim Start steht."""
+        """Hier verlässt es die Stelle vom Start, ohne Z vorher ganz nach oben zu fahren."""
+        self._was_on_top = on_top
         self._line: int | None = None
         """Hier fährt es zuerst zur Seite, in der Höhe vom Start."""
         self._found_at_mm = 0.0
@@ -44,6 +45,7 @@ class Approach:
 
     def lift_for_change(self) -> None:
         """Vor ``M6`` fährt Z ganz nach oben. Das ist nicht die Höhe, die das Programm will."""
+        self._was_on_top = True
         if self._line is None:
             self._chooses_first = True  # Höher kann nichts mehr stehen.
         if self._phase in {"cut", "lifted"}:
@@ -57,6 +59,7 @@ class Approach:
         *,
         is_sideways: bool,
         is_rapid: bool,
+        ends_on_top: bool,
         is_own_height: Callable[[], bool],
     ) -> None:
         """Verfolge eine Fahrt. Die Höhen sind die der wirklichen Spitze.
@@ -64,16 +67,17 @@ class Approach:
         ``is_own_height`` sagt, ob das Programm bestimmt, wie hoch sie endet, und nicht der Start.
         Das zu fragen kostet Zeit. Bei einer Million Bewegungen geschieht es nur, wo es zählt.
         """
+        if not self._was_on_top and self.low_start_line_after_a_stop is None:
+            if is_sideways or ends_mm < begins_mm - _SAME_HEIGHT_MM:
+                self.low_start_line_after_a_stop = line
+            self._was_on_top = ends_on_top
         if self._chooses_first:
             return
         if self._line is None:
             if not is_sideways:
                 self._chooses_first = is_own_height()
-                if not self._chooses_first and ends_mm < begins_mm - _SAME_HEIGHT_MM:
-                    self._counts_from_here(line)
                 return
             self._line, self._found_at_mm = line, begins_mm
-            self._counts_from_here(line)
         if self._phase == "settled":
             return
         if self._phase in {"start", "changed"} and not is_own_height():
@@ -102,10 +106,6 @@ class Approach:
             goes_on = is_sideways and (is_rapid or self._is_above_start(ends_mm))
             if self._phase == "lifted" and goes_on:
                 self._settle(ends_mm)
-
-    def _counts_from_here(self, line: int) -> None:
-        if self.low_start_line_after_a_stop is None:
-            self.low_start_line_after_a_stop = line
 
     def _is_above_start(self, height_mm: float) -> bool:
         return height_mm > self._found_at_mm + _SAME_HEIGHT_MM

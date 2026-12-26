@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -33,11 +33,13 @@ _NAMES: Final = re.compile(rb"(?<=<)[^>]*")
 # Jeder Satz mit T und mit jedem G oder M, das nicht als harmlos bekannt ist. Eine harmlose Zeile
 # darf auffallen. Fielen alle auf, brauchte ein großes Programm die doppelte Zeit. Nicht harmlos ist
 # auch, was die Lage der Spitze ohne eine Bewegung ändert, etwa G52 oder M2: Vorher wird noch
-# verglichen.
+# verglichen. G28 und G30 fahren an eine Stelle, die ein anderes Programm verstellt haben kann, und
+# M3 nimmt ohne ein S dessen Drehzahl.
 _WATCHED: Final = re.compile(
     rb"t"
-    rb"|g(?!0*(?:[0-4]|1[7-9]|28|30|53|8[0-3569]|9[013-9])(?!\d))"
-    rb"|m(?!0*(?:[013-57-9]|48|49|5[0-3]|60|6[2-578])(?![\d.]))"
+    rb"|(?<![a-z])s[-+.\d#\[]"
+    rb"|g(?!0*(?:[0-4]|1[7-9]|53|8[0-3569]|9[013-9])(?!\d))"
+    rb"|m(?!0*(?:[0157-9]|48|49|5[0-3]|60|6[2-578])(?![\d.]))"
 )
 # Zerlegte Sätze bleiben im Speicher, bis es so viele sind.
 _REMEMBERED_BLOCKS: Final = 10_000
@@ -72,6 +74,10 @@ _READS_POSITION: Final = re.compile(rb"#(?:0*(?:542[0-8]|502[1-9])(?!\d)|<_(?:ab
 _MACHINE_COORDINATES: Final = re.compile(rb"g0*53(?![\d.])")
 _FIXED_PLACE: Final = re.compile(rb"g0*(?:28|30)(?![\d.])")
 _DISTANCE_MODE: Final = re.compile(rb"g0*9([01])(?![\d.])")
+# Damit sagt ein Satz selbst, wie er fährt. Alles Berechnete kann es auch.
+_MOTION: Final = re.compile(
+    rb"g(?:0*(?:[0-3]|5(?:\.\d)?|28|30|33(?:\.1)?|38\.\d|7[3-6]|8\d)(?!\d)|\D)"
+)
 _RESTORES_MODES: Final = re.compile(rb"m0*7[023](?!\d)")
 # Jeder Bogen mit Mittelpunkt hat einen dieser Buchstaben. Ein Kreis mit R kann nicht voll sein.
 _ARC: Final = re.compile(rb"[ijk]")
@@ -239,6 +245,14 @@ class ProgramText:
         is_polar = _POLAR.search(code) is not None
         return x or is_polar, y or is_polar, z
 
+    def goes_on_as_before(self, number: int) -> bool:
+        """Melde, ob ein Satz Achsen nennt, aber nicht, wie sie fahren. Das steht dann davor."""
+        if not 0 < number <= len(self._codes):
+            return False
+        code = self._codes[number - 1]
+        names_axes = _ANY_AXIS.search(code) or _POLAR.search(code)
+        return names_axes is not None and _MOTION.search(code) is None
+
     def height_of(self, number: int, *, in_steps: bool) -> HeightSource | None:
         """Nenne, worauf sich die Höhe bezieht, auf die ein Satz Z fährt.
 
@@ -331,6 +345,17 @@ class ProgramText:
                 if name in _AS_FOUND or exists:
                     return ParameterUse(f"#<{name.decode('utf-8', errors='replace')}>", number)
         return None
+
+    def reads_of(self, numbers: Iterable[int]) -> dict[int, int]:
+        """Nenne je Parameter die erste Zeile, die ihn liest. ``#[…]`` kann jeden meinen."""
+        wanted, found = {*numbers}, dict[int, int]()
+        for line, code in enumerate(self._lines, start=1):
+            if b"#" not in code:
+                continue
+            read = {int(number) for number in _READ.findall(code)}
+            for number in wanted if _READ_BY_NUMBER.search(code) is not None else read & wanted:
+                found.setdefault(number, line)
+        return found
 
     def only_parameter_in(self, number: int) -> str | None:
         """Nenne den Parameter, den eine Zeile liest, wenn es nur einer sein kann."""

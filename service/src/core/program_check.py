@@ -20,13 +20,16 @@ from core.preview.job import (
     ParameterUse,
     PreviewError,
     Seconds,
+    SidewaysOffset,
     SlantingMove,
     Summary,
     UsedTool,
-    Vector,
 )
 from core.state_machine import AXES, AxisName
+from core.texts import decimal_text
 from core.tool_data import AbortedChange, ToolData, naming_lines
+from core.zero_points import Known, ZeroPoints
+from core.zero_questions import zero_questions
 
 FindingCode = Literal[
     "travel_exceeded",
@@ -36,6 +39,7 @@ FindingCode = Literal[
     "tool_length_zero",
     "tool_length_mismatch",
     "tool_length_unused",
+    "tool_data_differs",
     "tool_table_changed",
     "tool_change_aborted",
     "low_start",
@@ -44,9 +48,11 @@ FindingCode = Literal[
     "slanting_move_in_air",
     "wcs_changed",
     "shift_changed",
+    "origin_changed",
     "probing",
     "tapping",
     "tapping_cycle",
+    "spindle_speed_unset",
     "unset_parameter",
     "preview_failed",
     "corners_rounded",
@@ -59,6 +65,7 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "tool_length_zero",
         "tool_length_mismatch",
         "tool_length_unused",
+        "tool_data_differs",
         "tool_table_changed",
         "tool_change_aborted",
         "low_start",
@@ -66,9 +73,11 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "slanting_move",
         "wcs_changed",
         "shift_changed",
+        "origin_changed",
         "probing",
         "tapping",
         "tapping_cycle",
+        "spindle_speed_unset",
         "unset_parameter",
         "preview_failed",
     }
@@ -150,8 +159,7 @@ _NO_LENGTH: Final = (
 )
 # LinuxCNC rechnet beim Umrechnen in Zoll und zurück auf weniger genau.
 _ROUNDING_MM: Final = 1e-6
-_SAME_SHIFT_MM: Final = 0.001
-_NO_SHIFT: Final[Vector] = (0.0, 0.0, 0.0)
+_SAME_MM: Final = 0.001
 
 
 @dataclass(frozen=True)
@@ -212,19 +220,19 @@ class Origin:
 
 @dataclass(frozen=True)
 class Situation:
-    """Womit das Programm begänne und womit zuletzt eines begann."""
+    """Womit das Programm begänne."""
 
-    wcs: str
-    last_wcs: str | None = None
-    """``None``: Es lief noch keines."""
-    shift: Vector = _NO_SHIFT
-    """So weit verschieben G52 und G92 gerade alles."""
-    last_shift: Vector | None = None
+    zero: ZeroPoints = field(default_factory=ZeroPoints)
+    """Diese Nullpunkte gelten."""
+    known: Known = field(default_factory=lambda: Known(ZeroPoints()))
+    """Diese kennt der Bediener."""
+    stored_tools: Mapping[int, ToolData] = field(default_factory=dict)
+    """So stehen die Werkzeuge in der Tabelle, die der Bediener sieht."""
     in_spindle: int = 0
     """Dieses Werkzeug steckt laut Steuerung, 0 für keines."""
     aborted: AbortedChange | None = None
     run_interrupted: bool = False
-    """Der letzte Lauf endete, bevor sein Programm zu Ende war."""
+    """Der letzte Lauf endete, bevor sein Programm zu Ende war, und Z war seither nicht oben."""
 
 
 @dataclass(frozen=True)
@@ -369,6 +377,16 @@ def find_problems(
                     preview.tapping_cycle_line,
                 )
             )
+        if preview.spindle_speed_line is not None:
+            findings.append(
+                Finding(
+                    "spindle_speed_unset",
+                    "Das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl (S) zu "
+                    "nennen. LinuxCNC nimmt dann die letzte, auch die eines anderen Programms, und "
+                    "nach einem Neustart 0. Für dieses Werkzeug kann das falsch sein.",
+                    preview.spindle_speed_line,
+                )
+            )
         if preview.unset_parameter is not None:
             findings.append(_unset(preview.unset_parameter))
         if preview.rounding_line is not None:
@@ -381,9 +399,13 @@ def find_problems(
                     preview.rounding_line,
                 )
             )
+    findings.extend(_changed_tools(preview, tools, situation.stored_tools))
     if situation.aborted is not None:
         findings.extend(_doubtful_tool(preview, situation.aborted))
-    findings.extend(_other_zero_point(preview, situation))
+    findings.extend(
+        Finding(code, text, line)
+        for code, text, line in zero_questions(preview, situation.zero, situation.known)
+    )
     return tuple(sorted(findings, key=lambda finding: _ORDER.index(finding.severity)))
 
 
@@ -393,16 +415,69 @@ def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:
         yield Finding("unsupported_code", _UNSUPPORTED[found.kind], found.line)
 
 
+def _pushed_sideways(offset: SidewaysOffset) -> Finding:
+    shifted = ", ".join(
+        f"{axis} {decimal_text(value)} mm"
+        for axis, value in (("X", offset.x_mm), ("Y", offset.y_mm))
+        if value
+    )
+    return Finding(
+        "tool_length_mismatch",
+        f"Die Längenkorrektur verschiebt das Werkzeug auch zur Seite: {shifted}. Das kommt von "
+        "G43.1 oder G43.2, in diesem Programm oder einem früheren. Ist es nicht gewollt, in MDI "
+        "G49 oder G43 mit dem richtigen H eingeben und neu prüfen.",
+        offset.line,
+    )
+
+
+def _changed_tools(
+    preview: Summary | PreviewError,
+    tools: Mapping[int, ToolData],
+    stored: Mapping[int, ToolData],
+) -> Iterator[Finding]:
+    """Frage nach Werkzeugen, die LinuxCNC anders kennt als der Bediener.
+
+    SAFETY: „G10 L1“ changes a tool for good. After a stop and after the end it stays, and only
+    LinuxCNC knows. In the trial the next program went 36 mm too deep, and all lengths matched.
+    """
+    if isinstance(preview, Summary):
+        lines: Mapping[int, int | None] = {used.number: used.line for used in preview.tools}
+    else:
+        lines = dict.fromkeys(tools)  # Ohne Vorschau kann es jedes sein.
+    for number, line in lines.items():
+        if number not in tools:
+            continue  # Das sperrt den Start ohnehin.
+        measures, shown = tools[number].measures, stored.get(number)
+        if shown is None:
+            what = f"T{number} steht nicht in der Werkzeugtabelle, aber LinuxCNC kennt es."
+        else:
+            differences = ", ".join(
+                f"{name} {decimal_text(measures[name])} mm statt {decimal_text(value)} mm"
+                for name, value in shown.measures.items()
+                if abs(measures[name] - value) > _SAME_MM
+            )
+            if not differences:
+                continue
+            what = f"LinuxCNC rechnet bei T{number} anders als die Werkzeugtabelle: {differences}."
+        yield Finding(
+            "tool_data_differs",
+            f"{what} Das kommt von G10 L1, L10 oder L11, in einem Programm oder in MDI. Bitte "
+            f"nachmessen, T{number} unter „Werkzeuge“ mit den richtigen Werten speichern und neu "
+            "prüfen.",
+            line,
+        )
+
+
 def _low_start(preview: Summary, *, run_interrupted: bool) -> Iterator[Finding]:
-    """Frage, ob der Fräser frei steht, bevor das Programm in dieser Höhe losfährt."""
+    """Frage, ob der Fräser frei steht, bevor das Programm von hier aus losfährt."""
     if run_interrupted and preview.low_start_line_after_a_stop is not None:
-        # SAFETY: Now the cutter is most likely still in the workpiece. So the question does not
-        # depend on whether the program gives away its height for going sideways.
+        # SAFETY: The cutter is probably still in the workpiece, and nobody but its own program
+        # knows how high that is: 15 mm above a part that is 40 mm lower are 25 mm deep in this one.
         yield Finding(
             "low_start",
-            "Der letzte Lauf ist abgebrochen. Das Programm fährt in der Höhe los, in der das "
-            "Werkzeug jetzt steht. Steckt der Fräser noch im Werkstück, fährt er hindurch. Dann "
-            "abbrechen, Z nach oben fahren und neu prüfen.",
+            "Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben. Steckt der Fräser "
+            "noch im Werkstück, oder ragt es höher auf, als dieses Programm annimmt, fährt er "
+            "hinein. Dann abbrechen, Z ganz nach oben fahren und neu prüfen.",
             preview.low_start_line_after_a_stop,
         )
     elif preview.low_start_line is not None:
@@ -413,57 +488,6 @@ def _low_start(preview: Summary, *, run_interrupted: bool) -> Iterator[Finding]:
             "hindurch. Dann abbrechen, Z nach oben fahren und neu prüfen.",
             preview.low_start_line,
         )
-
-
-def _other_zero_point(preview: Summary | PreviewError, situation: Situation) -> Iterator[Finding]:
-    """Frage, wenn das Programm woanders beginnt als das letzte.
-
-    SAFETY: LinuxCNC goes back to G54 at the end of every program, but not after a stop. G52 and G92
-    it never takes back. Stopped in its third layer, a program ran 8 mm too deep the next time.
-    """
-    wcs, last_wcs = situation.wcs, situation.last_wcs
-    if last_wcs is not None and last_wcs != wcs:
-        why = (
-            "LinuxCNC stellt am Ende jedes Programms auf G54 zurück."
-            if wcs == "g54"
-            else "Nach einem „Stopp“ bleibt das zuletzt benutzte stehen."
-        )
-        yield Finding(
-            "wcs_changed", f"Zuletzt galt {last_wcs.upper()}, jetzt gilt {wcs.upper()}. {why}"
-        )
-    now, last = situation.shift, situation.last_shift or _NO_SHIFT
-    changed = [abs(a - b) > _SAME_SHIFT_MM for a, b in zip(now, last, strict=True)]
-    first: int | None = None
-    if isinstance(preview, Summary):
-        # Was das Programm vorher selbst verschiebt, zählt nicht.
-        used = zip(preview.shift_lines, changed, strict=True)
-        lines = [line for line, differs in used if differs and line is not None]
-        if not lines:
-            return
-        first = min(lines)
-    elif not any(changed):
-        return
-    if any(abs(value) > _SAME_SHIFT_MM for value in now):
-        before = f"waren es {_places(last)}" if any(last) else "war es das nicht"
-        message = (
-            f"Alles ist um {_places(now)} verschoben (G52 oder G92), beim letzten Start {before}. "
-            "Ein „Stopp“ lässt so eine Verschiebung stehen. Soll keine gelten, in MDI G92.1 "
-            "eingeben und neu prüfen."
-        )
-    else:
-        message = (
-            f"Beim letzten Start war alles um {_places(last)} verschoben (G52 oder G92), jetzt ist "
-            "es das nicht mehr."
-        )
-    yield Finding("shift_changed", message, first)
-
-
-def _places(shift: Vector) -> str:
-    return ", ".join(
-        f"{axis.upper()} {_number(round(value, 3))} mm"
-        for axis, value in zip(AXES, shift, strict=True)
-        if abs(value) > _SAME_SHIFT_MM
-    )
 
 
 def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> Iterator[Finding]:
@@ -512,7 +536,7 @@ def _moves_along(move: SlantingMove) -> str:
     )
     return (
         f"Hier{others} fahren X und Y mit, obwohl der Satz sie nicht nennt, hier um "
-        f"{_number(round(move.sideways_mm, 1))} mm."
+        f"{decimal_text(round(move.sideways_mm, 1))} mm."
     )
 
 
@@ -562,8 +586,8 @@ def _travel(
             if outside and line is not None:
                 yield Finding(
                     "travel_exceeded",
-                    f"Achse {axis.upper()} fährt bis {_number(reached)} mm. Erlaubt sind "
-                    f"{_number(low)} bis {_number(high)} mm.",
+                    f"Achse {axis.upper()} fährt bis {decimal_text(reached)} mm. Erlaubt sind "
+                    f"{decimal_text(low)} bis {decimal_text(high)} mm.",
                     line,
                 )
 
@@ -614,17 +638,19 @@ def _lengths(preview: Summary, tools: Mapping[int, ToolData], in_spindle: int) -
             tool = tools.get(used.number)
             if used.number not in warned and tool is not None and tool.length_mm == 0:
                 yield Finding("tool_length_zero", _NO_LENGTH.format(tool=used.number), used.line)
+    if preview.sideways_offset is not None:
+        yield _pushed_sideways(preview.sideways_offset)
     if preview.tool_table_line is not None:
         return  # Welche Längen dann gelten, weiß die Vorschau nicht. Das ist ein eigener Befund.
     for wrong in preview.wrong_lengths:
-        offset = f"mit der Längenkorrektur {_number(wrong.offset_mm)} mm"
+        offset = f"mit der Längenkorrektur {decimal_text(wrong.offset_mm)} mm"
         if wrong.number == 0:
             message = f"Das Programm arbeitet {offset}, aber laut Steuerung ohne Werkzeug."
         else:
             message = (
                 f"Werkzeug T{wrong.number} arbeitet {offset}, laut Werkzeugtabelle ist es "
-                f"{_number(wrong.length_mm)} mm lang. Fehlt im Programm ein G43, oder steht dort "
-                "ein falsches H?"
+                f"{decimal_text(wrong.length_mm)} mm lang. Fehlt im Programm ein G43, oder steht "
+                "dort ein falsches H?"
             )
         yield Finding("tool_length_mismatch", message, wrong.line)
     for other in preview.zeroed_otherwise:
@@ -642,9 +668,9 @@ def _lengths(preview: Summary, tools: Mapping[int, ToolData], in_spindle: int) -
             too = "tief" if tool.length_mm > 0 else "hoch"
             yield Finding(
                 "tool_length_unused",
-                f"Werkzeug T{used.number} ist laut Werkzeugtabelle {_number(tool.length_mm)} mm "
-                f"lang, aber das Programm rechnet ohne diese Länge (kein G43). {only_right_if} "
-                f"Sonst fährt es bis zu {_number(abs(tool.length_mm))} mm zu {too}.",
+                f"Werkzeug T{used.number} ist laut Werkzeugtabelle {decimal_text(tool.length_mm)} "
+                f"mm lang, aber das Programm rechnet ohne diese Länge (kein G43). {only_right_if} "
+                f"Sonst fährt es bis zu {decimal_text(abs(tool.length_mm))} mm zu {too}.",
                 used.line,
             )
         elif used.number == 0 and any(tool.length_mm for tool in tools.values()):
@@ -671,8 +697,8 @@ def _other_length(other: OtherZero) -> str:
         )
     where = "tiefer" if other.deeper_mm > 0 else "höher"
     return (
-        f"{begins} Hier steht {name} {_number(round(abs(other.deeper_mm), 3))} mm {where}, als "
-        "LinuxCNC rechnet. Fehlt ein G43, oder ist ein G49 zu viel?"
+        f"{begins} Hier steht {name} {decimal_text(round(abs(other.deeper_mm), 3))} mm {where}, "
+        "als LinuxCNC rechnet. Fehlt ein G43, oder ist ein G49 zu viel?"
     )
 
 
@@ -698,9 +724,3 @@ def seconds_of(preview: Summary | PreviewError, feed: float, rapid: float) -> fl
 def timestamp(moment: datetime) -> str:
     """Schreibe einen Zeitpunkt so, wie ihn der Vertrag verlangt."""
     return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def _number(value: float) -> str:
-    """Schreibe eine Länge mit Dezimalkomma und ohne überflüssige Nullen."""
-    text = f"{value:.4f}".rstrip("0").rstrip(".")
-    return (text if text not in {"-0", ""} else "0").replace(".", ",")

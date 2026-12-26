@@ -45,19 +45,22 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `unsafe_code` | das Programm schreibt Dateien oder führt Befehle des Rechners aus |
 | `unsupported_code` | ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau |
 | `tool_length_zero` | LinuxCNC rechnet mit der Werkzeuglänge 0, und es kommt auf sie an |
-| `tool_length_mismatch` | ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat |
+| `tool_length_mismatch` | ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat, oder die Längenkorrektur verschiebt es zur Seite |
 | `tool_length_unused` | das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt |
+| `tool_data_differs` | LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen |
 | `tool_table_changed` | das Programm ändert Werkzeuglängen |
 | `tool_change_aborted` | der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren |
-| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen, genügt es, dass es in dieser Höhe losfährt |
+| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt |
 | `zero_from_position` | das Programm legt seinen Nullpunkt dorthin, wo das Werkzeug beim Start steht |
 | `slanting_move` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann |
 | `slanting_move_in_air` | dasselbe, aber nach den Schnitten davor über dem Werkstück |
-| `wcs_changed` | es gilt ein anderes Nullpunktsystem als zuletzt |
-| `shift_changed` | G52 oder G92 verschieben alles anders als beim letzten Start, und das Programm fährt damit los |
+| `wcs_changed` | das Programm arbeitet in einem anderen Nullpunktsystem, als der Bediener erwartet |
+| `shift_changed` | es rechnet mit einer Verschiebung durch G52 oder G92, die ein früheres Programm geändert und der Bediener nicht bestätigt hat |
+| `origin_changed` | es rechnet mit einem Nullpunkt, einer Drehung oder einer Stelle für G28 oder G30, die ein früheres Programm geändert und der Bediener nicht bestätigt hat |
 | `probing` | das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert |
 | `tapping_cycle` | Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen |
+| `spindle_speed_unset` | das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl zu nennen |
 | `unset_parameter` | das Programm liest einen Wert, den es nicht selbst gesetzt hat |
 | `preview_failed` | ohne Vorschau ist nichts davon geprüft |
 | `corners_rounded` | das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht |

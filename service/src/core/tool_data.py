@@ -23,16 +23,21 @@ class ToolData:
     x_mm: float = 0.0
     y_mm: float = 0.0
 
+    @property
+    def measures(self) -> dict[str, float]:
+        """Nenne alle Maße in mm, so wie sie der Bediener kennt."""
+        return {
+            "Länge": self.length_mm,
+            "Durchmesser": self.diameter_mm,
+            "Versatz in X": self.x_mm,
+            "Versatz in Y": self.y_mm,
+        }
+
     def same_as(self, other: ToolData) -> bool:
         """Melde, ob LinuxCNC mit beiden gleich rechnet. Gerundet hat es beim Lesen der Datei."""
+        theirs = other.measures
         return self.number == other.number and all(
-            abs(mine - theirs) <= _SAME_MM
-            for mine, theirs in (
-                (self.length_mm, other.length_mm),
-                (self.diameter_mm, other.diameter_mm),
-                (self.x_mm, other.x_mm),
-                (self.y_mm, other.y_mm),
-            )
+            abs(mine - theirs[name]) <= _SAME_MM for name, mine in self.measures.items()
         )
 
 

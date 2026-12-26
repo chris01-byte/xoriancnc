@@ -7,6 +7,7 @@ von vorn.
 
 - [Zwei Arten von Koordinaten](#zwei-arten-von-koordinaten)
 - [Nullpunkt setzen](#nullpunkt-setzen)
+- [Was ein Programm verstellen kann](#was-ein-programm-verstellen-kann)
 - [Warum die Werkzeuglänge zählt](#warum-die-werkzeuglänge-zählt)
 - [Werkzeuge anlegen](#werkzeuge-anlegen)
 - [Z einrichten, Schritt für Schritt](#z-einrichten-schritt-für-schritt)
@@ -42,6 +43,29 @@ Antasten mit einem Messtaster ist zurzeit gesperrt und kommt mit Paket LP-11.
 Nullpunkte überstehen Ausschalten und Neustart. Fällt dem Rechner in dem Augenblick der Strom aus, in dem man
 sie setzt, kann die letzte Änderung fehlen. Nach einem Stromausfall deshalb nachmessen.
 
+## Was ein Programm verstellen kann
+
+Manche Programme ändern Nullpunkte selbst, etwa um dasselbe Teil mehrmals nebeneinander oder in Lagen zu
+fräsen, oder sie tragen eine neue Werkzeuglänge ein. **LinuxCNC nimmt das nicht von selbst zurück,** weder nach einem „Stopp“ noch am Ende des Programms.
+Hält man so ein Programm in der dritten Lage an, liegt danach alles um zwei Lagen zu tief.
+
+XorianCNC merkt sich deshalb, was man selbst gesetzt oder gewählt hat. Rechnet das nächste Programm mit etwas,
+das ein anderes verstellt hat, fragt der Startdialog. Bestätigen gilt für diese eine Änderung, danach ist sie
+bekannt.
+
+| Verstellt mit | So kommt man zurück |
+|---|---|
+| `G52`, `G92` (Verschiebung) | in MDI `G92.1`. **„X auf 0 setzen“** nimmt sie für diese Achse von selbst zurück |
+| `G10 L2`, `G10 L20` (Nullpunkt) | den Nullpunkt neu setzen |
+| `G10 L2 … R…` (Drehung) | in MDI `G10 L2 P1 R0` (P1 steht für G54, P2 für G55 und so weiter), **danach** X und Y neu setzen |
+| `G28.1`, `G30.1` (feste Stelle) | an die richtige Stelle fahren und denselben Befehl in MDI eingeben |
+| `G43.1`, `G43.2` (Längenkorrektur mit Versatz zur Seite) | in MDI `G43` mit dem richtigen `H` oder `G49` |
+| `G10 L1`, `G10 L10`, `G10 L11` (Maße eines Werkzeugs) | unter **„Werkzeuge“** die richtigen Werte speichern. Die Ansicht zeigt weiter die alten, auch wenn LinuxCNC schon mit anderen rechnet |
+
+> [!CAUTION]
+> Wer in MDI mit `G10 L20` nullt, solange noch so eine Verschiebung oder Drehung gilt, liegt daneben, sobald sie
+> weg ist. Zuerst zurücknehmen, dann nullen. Der nächste Startdialog fragt danach.
+
 ## Warum die Werkzeuglänge zählt
 
 Die Steuerung kennt die Höhe der Spindelnase, nicht die der Werkzeugspitze. Ein Fräser, der 20 mm länger ist,
@@ -55,7 +79,7 @@ Tabelle. Mit `G43 H…` rechnet die Steuerung sie ein.
 Alle Längen müssen vom selben Punkt aus gemessen sein, zum Beispiel ab der Spindelnase. Welcher es ist, ist
 egal, solange es für alle Werkzeuge und den Nullpunkt derselbe ist. Nur 0 ist keine gute Länge: Die Steuerung
 hält sie für „nicht gemessen“ und fragt vor jedem Start danach. Wer mit einem Bezugswerkzeug arbeitet, gibt ihm
-zum Beispiel 100 mm und allen anderen, was sie länger oder kürzer sind.
+zum Beispiel 100 mm. Ist T2 dann 30 mm länger als dieses, bekommt es 130 mm, ist es 20 mm kürzer, 80 mm.
 
 ## Werkzeuge anlegen
 

@@ -14,6 +14,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -64,6 +65,7 @@ from core.state_machine import AXES, Activity, AxisName, ControlState, MachineSt
 from core.status_fields import add_field, spindle_field, tool_field
 from core.tool_data import AbortedChange, ToolsInUse
 from core.tool_table import ToolTableError, ToolTableSnapshot, ToolTableStore
+from core.zero_points import ZeroPointMemory, ZeroPoints
 
 _LOGGER = logging.getLogger("xoriand.runtime")
 
@@ -524,22 +526,13 @@ class SimulatorRuntime:
         return self._parameters.version
 
     @property
-    def last_wcs(self) -> str | None:
-        """Nenne das Nullpunktsystem, mit dem zuletzt gearbeitet wurde, auch vor einem Neustart."""
-        return self._parameters.last_wcs
+    def zero_points(self) -> ZeroPointMemory:
+        """Nenne das Gedächtnis für die Nullpunkte, die der Bediener kennt."""
+        return self._parameters.zero_points
 
-    def remember_wcs(self, wcs: str) -> None:
-        """Merke es dir für den nächsten Start."""
-        self._parameters.remember_wcs(wcs)
-
-    @property
-    def last_shift(self) -> Vector | None:
-        """Nenne, wie weit G52 und G92 beim letzten Start alles verschoben."""
-        return self._parameters.last_shift
-
-    def remember_shift(self, shift: Vector) -> None:
-        """Merke es dir für den nächsten Start."""
-        self._parameters.remember_shift(shift)
+    def origin_changed_at(self, wcs: str) -> datetime | None:
+        """Sage, wann sich dieser Nullpunkt zuletzt änderte, ``None``, wenn vor dem Start."""
+        return self._parameters.origin_changed_at(wcs)
 
     @property
     def machine(self) -> Mapping[str, object] | None:
@@ -563,6 +556,8 @@ class SimulatorRuntime:
         offsets = Offsets.from_document(cast(Mapping[str, object], machine["offsets"]))
         origin = cast(Mapping[str, object], machine["origin"])
         aborted = cast(Mapping[str, object] | None, machine["aborted_change"])
+        # Diese Zeile liest die Parameterdatei, ``changed_at`` nennt danach ihren letzten Wechsel.
+        parameters = self._parameters.read()
         return MachineBasis(
             state=self._state_of(status),
             revision=cast(int, machine["revision"]),
@@ -575,8 +570,8 @@ class SimulatorRuntime:
                 tool=cast(int, cast(Mapping[str, object], machine["tool"])["number"]),
                 spindle=tools.spindle,
             ),
-            # Diese Zeile liest die Parameterdatei, die nächste ihren letzten Wechsel.
-            parameters=self._parameters.read(),
+            parameters=parameters,
+            zero=ZeroPoints.read(parameters).with_offsets(offsets),
             origin=Origin(
                 wcs=offsets.wcs,
                 position=cast(Mapping[str, float], origin["position"]),

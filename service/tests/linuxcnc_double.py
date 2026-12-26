@@ -703,7 +703,7 @@ class CommandDouble:
             origin = machine.interpreter.origins[machine.interpreter.system]
             for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line):
                 index = "XYZ".index(name)
-                origin[index] = machine.position[index] - float(value)
+                origin[index] = machine.position[index] - machine.g92_offset[index] - float(value)
             machine.g5x_offset = tuple(origin)
         elif match := re.fullmatch(r"G10 L1 P(\d+) Z(-?[\d.]+)", line):
             changed = ToolEntry(int(match[1]), float(match[2]))
@@ -750,8 +750,13 @@ class CommandDouble:
             machine.g92_offset = interpreter.g92  # auch wenn G10 es gar nicht nennt
         if "G49" in words or "G43.1" in words:
             interpreter.tool_offset = machine.tool_offset = vector
-        if "G92.2" in words or "G52" in words:
+        if "G92.2" in words:
             interpreter.g92 = machine.g92_offset = vector
+        if "G52" in words:
+            # Was eine Zeile nicht nennt, bleibt verschoben.
+            before = machine.g92_offset
+            shift = (float(values.get(axis, before[index])) for index, axis in enumerate("XYZ"))
+            interpreter.g92 = machine.g92_offset = (*shift, *(0.0,) * 6)
 
     def _do_auto(self, how: int, *_line: int) -> None:
         machine = self.machine
