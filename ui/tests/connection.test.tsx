@@ -35,8 +35,7 @@ const positions = () => {
   return [...panel.querySelectorAll('output')].map((value) => value.textContent);
 };
 const { unknown } = de.common;
-const operator = { role: 'operator', lan_enabled: true } as const;
-const observer = { role: 'observer', lan_enabled: true } as const;
+const observer = { ...baseStatus.access, role: 'observer' } as const;
 
 describe('Alter der Werte', () => {
   it('SAFETY: zeigt Werte erst grau und nach zwei Sekunden gar nicht mehr', async () => {
@@ -273,6 +272,12 @@ describe('Das eine „Stopp“', () => {
     service.demandLogin();
     expect(screen.queryByRole('button', { name: de.stop.label })).not.toBeInTheDocument();
     expect(screen.getByText(de.stop.needsLogin)).toBeInTheDocument();
+    cleanup();
+
+    render(<App />);
+    service.demandLogin('password');
+    // Im Netz gibt es ihn auch nach der Anmeldung nicht.
+    expect(screen.getByText(de.stop.observer)).toBeInTheDocument();
   });
 });
 
@@ -335,21 +340,21 @@ describe('Ein Stopp, der nicht ankam', () => {
     // Der Hinweis steht sofort wieder da, auch über einer Anmeldung.
     expect(screen.getByRole('alert')).toHaveTextContent('Ausschalten nicht zugestellt');
     service.demandLogin();
-    expect(screen.getByText(de.access.textForStop)).toBeInTheDocument();
+    expect(screen.getByText(de.access.stopWaiting)).toBeInTheDocument();
     service.connect();
     expect(service.commands()).toMatchObject([{ action: 'machine.disable', resent: true }]);
   });
 
   it('SAFETY: sagt nach einem Funkloch auch bei der Anmeldung, dass nur Not-Aus hilft', async () => {
-    service.open({ ...baseStatus, access: operator });
+    service.open();
     service.disconnect();
     fireEvent.click(button(de.setup.disable));
     await pass(300);
     service.demandLogin();
 
-    const login = screen.getByRole('dialog', { name: de.access.title });
+    const login = screen.getByRole('dialog', { name: de.access.access_key.title });
     expect(login).toHaveTextContent(de.connectionLost.hint);
-    expect(login).toHaveTextContent(de.access.textForStop);
+    expect(login).toHaveTextContent(de.access.stopWaiting);
     expect(notice()).toHaveTextContent(de.stopNotice.retryingAfterLogin);
     expect(service.actions()).toEqual([]);
 
@@ -361,20 +366,20 @@ describe('Ein Stopp, der nicht ankam', () => {
     expect(service.actions()).toEqual(['machine.disable']);
   });
 
-  it('lässt die Rolle wieder wählen, wenn er bei der Anmeldung längst verfallen ist', async () => {
-    service.open({ ...baseStatus, access: operator });
+  it('verspricht ihn bei der Anmeldung nicht mehr, wenn er längst verfallen ist', async () => {
+    service.open();
     service.disconnect();
     fireEvent.click(button(de.setup.disable));
     await pass(61_000);
     service.demandLogin();
-    expect(screen.getByRole('radio', { name: de.access.observer })).toBeInTheDocument();
-    expect(screen.queryByText(de.access.textForStop)).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: de.access.access_key.title })).toBeInTheDocument();
+    expect(screen.queryByText(de.access.stopWaiting)).not.toBeInTheDocument();
     // Dass er fehlte, steht trotzdem noch da.
     expect(notice()).toBeInTheDocument();
   });
 
   it('SAFETY: auch einem Beobachter sagt der Hinweis, dass er nicht ankam', async () => {
-    service.open({ ...baseStatus, access: operator });
+    service.open();
     service.disconnect();
     fireEvent.click(button(de.setup.disable));
     await pass(300);
@@ -666,11 +671,23 @@ describe('Die Seite im Browser', () => {
   it('verlangt die Anmeldung, sobald der Service sie verlangt, und zeigt dabei keine Tafel', async () => {
     render(<App />);
     service.demandLogin();
-    expect(screen.getByRole('dialog', { name: de.access.title })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: de.access.access_key.title })).toBeInTheDocument();
     expect(stateField()).toHaveTextContent(de.machine.login.title);
 
     await pass(10_000);
     expect(lost()).not.toBeInTheDocument();
+  });
+
+  it('nimmt den Schlüssel an, wenn jemand seine Adresse in genau diesem Fenster öffnet', () => {
+    // Am Rest der Adresse ändert sich nichts. Der Browser lädt die Seite deshalb nicht neu.
+    render(<App />);
+    service.demandLogin();
+    window.location.hash = '#key=nachgereicht';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+
+    expect(service.socket.sentDocuments()).toMatchObject([{ secret: 'nachgereicht' }]);
+    expect(window.location.hash).toBe('');
+    sessionStorage.clear();
   });
 });
 

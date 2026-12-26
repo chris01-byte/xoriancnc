@@ -283,7 +283,7 @@
   border-color: var(--color-danger);
 }
 
-/* LAN-Anmeldung */
+/* Anmeldung */
 .login {
   display: grid;
   gap: 14px;
@@ -293,7 +293,7 @@
   padding: 16px;
 }
 
-.login__pin {
+.login__secret {
   -webkit-text-security: disc;
 }
 

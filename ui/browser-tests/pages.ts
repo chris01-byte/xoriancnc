@@ -16,6 +16,11 @@ export const button = (page: Page, name: string) => page.getByRole('button', { n
 /** Darauf steht außerdem „Esc“ oder „Hält an“. */
 export const stopButton = (page: Page) => page.getByRole('button', { name: /^Stopp/ });
 
+/** Öffne die Oberfläche am echten Service, so wie es die Startseite tut. */
+export async function openMachine(page: Page): Promise<void> {
+  await page.goto(process.env.XORIAN_LINK!);
+}
+
 /** Was die Oberfläche seit dem letzten Aufruf verlangt hat. */
 export const actions = (service: FakeService) => service.takeSent().map(({ action }) => action);
 

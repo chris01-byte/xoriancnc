@@ -160,10 +160,6 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
 
 /** Ermittelt die Basisadresse, ohne die Serviceadresse in Komponenten zu verteilen. */
 export function serviceHttpBaseUrl(): string {
-  const configuredUrl = import.meta.env.VITE_SERVICE_HTTP_URL;
-  if (typeof configuredUrl === 'string' && configuredUrl.length > 0) {
-    return configuredUrl;
-  }
   return window.location.origin;
 }
 

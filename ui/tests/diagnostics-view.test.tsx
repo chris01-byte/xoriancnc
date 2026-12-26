@@ -195,6 +195,24 @@ describe('Verbindungen und Umrichter', () => {
     expect(screen.getByRole('button', { name: de.diagnostics.logSave })).toBeInTheDocument();
   });
 
+  it('sagen, ob andere Geräte zusehen, unter welcher Adresse und warum nicht', () => {
+    const network = (state: 'open' | 'failed', address: string | null, cause: string | null) => ({
+      ...baseStatus,
+      access: { ...baseStatus.access, network: { state, address, cause } },
+    });
+    renderView(baseStatus);
+    expect(signal(de.diagnostics.network)).toEqual(['aus', 'normal']);
+    cleanup();
+
+    renderView(network('open', 'https://fraese.local:8443', null));
+    expect(signal(de.diagnostics.network)).toEqual(['https://fraese.local:8443', 'notable']);
+    cleanup();
+
+    renderView(network('failed', null, 'Das Zertifikat fehlt.'));
+    expect(signal(de.diagnostics.network)).toEqual(['gestört', 'fault']);
+    expect(screen.getByText('Das Zertifikat fehlt.')).toBeInTheDocument();
+  });
+
   it('sagen ohne jeden Status, dass die Verbindung fehlt', () => {
     renderView(null);
     expect(screen.getByText(de.connection.online)).toBeInTheDocument();

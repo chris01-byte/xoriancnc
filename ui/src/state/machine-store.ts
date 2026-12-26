@@ -1,5 +1,7 @@
 import {
   statusFieldNames,
+  type AccessMethod,
+  type AccessResponse,
   type AccessRole,
   type ApiEvent,
   type RejectedCommandResponse,
@@ -22,6 +24,12 @@ export interface Rejection extends RejectedCommandResponse {
   after: string | null;
 }
 
+/** Was der Service zur Anmeldung verlangt und woran die letzte scheiterte. */
+export interface LoginState {
+  method: AccessMethod;
+  refusal: AccessResponse | null;
+}
+
 /** Eine Meldung in der Liste. */
 export interface Message {
   event: ApiEvent;
@@ -31,6 +39,8 @@ export interface Message {
 
 export interface MachineStoreState {
   connection: ConnectionState;
+  /** Nur bei `connection: 'login'` von Bedeutung. */
+  login: LoginState;
   /**
    * Was der Service zuletzt sagte, auch nach einer Unterbrechung. Zeigen darf man davon nur, was
    * `visibleStatus` in `action-availability.ts` herausgibt.
@@ -59,6 +69,7 @@ const keptMessages = 200;
 
 export const initialState: MachineStoreState = {
   connection: 'connecting',
+  login: { method: 'access_key', refusal: null },
   status: null,
   lastRole: null,
   freshness: 'fresh',
@@ -93,8 +104,8 @@ export class MachineStore {
   }
 
   /** Ohne Anmeldung gibt es weder Status noch Meldungen, auch keine alten. */
-  public markLoginRequired(): void {
-    this.setState({ connection: 'login', status: null, messages: [], commandError: null });
+  public markLoginRequired(login: LoginState): void {
+    this.setState({ connection: 'login', login, status: null, messages: [], commandError: null });
   }
 
   public showAge(freshness: Freshness, measuredAt: number | null): void {

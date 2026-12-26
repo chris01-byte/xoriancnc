@@ -1,18 +1,15 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
+// Der Service nimmt nur Anfragen seiner eigenen Seite an (ADR-0028). Der Schlüssel bleibt nötig.
+const service = { changeOrigin: true, headers: { origin: 'http://127.0.0.1:8400' } };
+
 export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '/api': {
-        target: 'http://127.0.0.1:8400',
-        changeOrigin: true,
-      },
-      '/ws': {
-        target: 'ws://127.0.0.1:8400',
-        ws: true,
-      },
+      '/api': { ...service, target: 'http://127.0.0.1:8400' },
+      '/ws': { ...service, target: 'ws://127.0.0.1:8400', ws: true },
     },
   },
   test: {

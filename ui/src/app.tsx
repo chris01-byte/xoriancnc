@@ -84,8 +84,13 @@ export function App() {
   const [frame, setLayer, setSoftkeys] = useFrame();
 
   useEffect(() => {
+    const takeNewSecret = () => client.takeNewSecret();
+    window.addEventListener('hashchange', takeNewSecret);
     client.connect();
-    return () => client.close();
+    return () => {
+      window.removeEventListener('hashchange', takeNewSecret);
+      client.close();
+    };
   }, [client]);
   useEffect(() => {
     window.addEventListener('wheel', keepSize, { passive: false });
@@ -166,7 +171,12 @@ export function App() {
           </div>
           {/* SAFETY: Only where it works. A „Stopp“ without effect is worse than none. */}
           {isObserver || needsLogin ? (
-            <p className="frame__no-stop">{needsLogin ? de.stop.needsLogin : de.stop.observer}</p>
+            <p className="frame__no-stop">
+              {/* Im Netz ändert die Anmeldung daran nichts. */}
+              {needsLogin && state.login.method === 'access_key'
+                ? de.stop.needsLogin
+                : de.stop.observer}
+            </p>
           ) : (
             <Stop isUnderway={state.isStopUnderway} onStop={stop} />
           )}
@@ -275,8 +285,9 @@ export function App() {
         {needsLogin ? (
           <AccessDialog
             isStopWaiting={state.stopNotice?.retrying === true}
-            lastRole={state.lastRole}
-            onAuthenticate={(role, pin) => client.authenticate(role, pin)}
+            login={state.login}
+            onAuthenticate={(secret) => client.authenticate(secret)}
+            wasLoggedIn={state.lastRole !== null}
           />
         ) : isLost ? (
           <ConnectionLost measuredAt={state.measuredAt} />

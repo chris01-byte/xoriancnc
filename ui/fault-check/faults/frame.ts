@@ -82,6 +82,11 @@ export const frameFaults: readonly FaultyFile[] = [
         '{isObserver ? (',
       ],
       [
+        'Im Netz steht da, nach der Anmeldung ließe sich anhalten',
+        "needsLogin && state.login.method === 'access_key'",
+        'needsLogin',
+      ],
+      [
         '„Keine Verbindung“ erscheint nicht',
         ') : isLost ? (\n          <ConnectionLost measuredAt={state.measuredAt} />\n        ) : null}',
         ') : null}',
@@ -771,9 +776,9 @@ export const frameFaults: readonly FaultyFile[] = [
         "feed: 'Spindel',\n    feedUnit: 'mm/min',\n    rapid: 'Eilgang',\n    spindle: 'Vorschub',",
       ],
       [
-        'Texte: Wer „Beobachten“ wählt, bedient',
-        "observer: 'Beobachten',\n    operator: 'Bedienen',",
-        "observer: 'Bedienen',\n    operator: 'Beobachten',",
+        'Texte: Im Netz klingt die Anmeldung nach Bedienen',
+        'Dieses Gerät kann zusehen. Bedienen und anhalten geht nur an der Maschine.',
+        'Dieses Gerät kann zusehen und anhalten.',
       ],
       [
         'Texte: G91 heißt „ab dem Nullpunkt“',

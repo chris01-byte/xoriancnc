@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { vi } from 'vitest';
 
 import { App } from '../src/app';
-import type { StatusFields } from '../src/api/protocol';
+import type { AccessMethod, StatusFields } from '../src/api/protocol';
 import { de } from '../src/i18n/de';
 import { FakeWebSocket } from './fake-websocket';
 import { baseStatus, fullStatus } from './fixtures';
@@ -51,10 +51,10 @@ export class ServiceStub {
   }
 
   /** Der Service verlangt eine Anmeldung. */
-  public demandLogin(): void {
+  public demandLogin(method: AccessMethod = 'access_key'): void {
     act(() => {
       this.socket.open();
-      this.socket.receive({ v: 1, type: 'access.required' });
+      this.socket.receive({ v: 1, type: 'access.required', method });
     });
   }
 

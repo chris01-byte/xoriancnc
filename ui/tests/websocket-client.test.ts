@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { MachineStore } from '../src/state/machine-store';
+import type { SecretMemory } from '../src/state/secret-memory';
 import { ConnectionLostError, MachineWebSocketClient } from '../src/state/websocket-client';
 import {
   acceptedResponse,
@@ -55,43 +56,127 @@ describe('MachineWebSocketClient', () => {
 
     client.close();
   });
+});
 
-  it('keeps the LAN token only after a correlated successful authentication', async () => {
+/** Merkt sich das Geheimnis für die Dauer eines Tests. */
+class Memory implements SecretMemory {
+  public constructor(public secret: string | null = null) {}
+  public read = () => this.secret;
+  public keep = (secret: string) => {
+    this.secret = secret;
+  };
+  public forget = () => {
+    this.secret = null;
+  };
+}
+
+describe('Anmeldung', () => {
+  const demand = (method = 'access_key') => ({ v: 1, type: 'access.required', method });
+  const answer = (id: string, more: object) => ({ v: 1, type: 'access.response', id, ...more });
+  const token = 'a'.repeat(43);
+  const accepted = { status: 'accepted', role: 'operator', access_token: token };
+  const refused = { status: 'rejected', reason: 'invalid_secret' };
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  function start(memory: Memory) {
     const store = new MachineStore();
-    const sockets = createFakeSocketFactory();
+    const { factory, sockets } = createFakeSocketFactory();
+    let count = 0;
     const client = new MachineWebSocketClient({
       store,
+      memory,
       url: 'ws://test.invalid/ws',
-      socketFactory: sockets.factory,
-      idFactory: () => 'access-1',
+      socketFactory: factory,
+      reconnectDelayMs: 1,
+      idFactory: () => `id-${(count += 1)}`,
     });
-
     client.connect();
-    const socket = sockets.sockets[0];
-    socket?.open();
-    const authentication = client.authenticate('observer', '1234');
+    onTestFinished(() => client.close());
+    return { client, sockets, store };
+  }
 
-    expect(socket?.sentDocuments()).toEqual([
-      {
-        v: 1,
-        type: 'access.authenticate',
-        id: 'access-1',
-        role: 'observer',
-        pin: '1234',
-      },
+  it('SAFETY: meldet sich von selbst an, vor allem anderen, auch nach einer Unterbrechung', async () => {
+    const { client, sockets, store } = start(new Memory('Schlüssel'));
+    sockets[0]!.open();
+    const login = { v: 1, type: 'access.authenticate', id: 'id-1', secret: 'Schlüssel' };
+    expect(sockets[0]!.sentDocuments()).toEqual([login]);
+    // Der Service verlangt es trotzdem. Niemand soll deshalb etwas eintippen.
+    sockets[0]!.receive(demand());
+    expect(store.getSnapshot().connection).toBe('connecting');
+    sockets[0]!.receive(answer('id-1', accepted));
+    expect(client.accessToken).toBe(token);
+    sockets[0]!.receive(fullStatus());
+    expect(store.getSnapshot().connection).toBe('online');
+
+    sockets[0]!.disconnect();
+    await expect.poll(() => sockets.length).toBe(2);
+    // Ein Stopp in genau diesem Augenblick geht erst nach der Anmeldung hinaus.
+    sockets[1]!.open();
+    void client.sendCommand('program.stop', {}).catch(() => undefined);
+    expect(sockets[1]!.sentDocuments()).toMatchObject([
+      { type: 'access.authenticate', secret: 'Schlüssel' },
+      { type: 'command', action: 'program.stop' },
     ]);
-    socket?.receive({
-      v: 1,
-      type: 'access.response',
-      id: 'access-1',
-      status: 'accepted',
-      role: 'observer',
-      access_token: 'a'.repeat(32),
+  });
+
+  it('fragt erst, wenn es kein Geheimnis gibt, und merkt sich eines, das gilt', async () => {
+    const memory = new Memory();
+    const { client, sockets, store } = start(memory);
+    sockets[0]!.open();
+    expect(sockets[0]!.sentDocuments()).toEqual([]);
+    sockets[0]!.receive(demand('password'));
+    expect(store.getSnapshot()).toMatchObject({
+      connection: 'login',
+      login: { method: 'password', refusal: null },
     });
 
-    await expect(authentication).resolves.toMatchObject({ status: 'accepted', role: 'observer' });
-    expect(client.accessToken).toBe('a'.repeat(32));
-    client.close();
+    const login = client.authenticate('Kennwort');
+    sockets[0]!.receive(answer('id-1', accepted));
+    await expect(login).resolves.toMatchObject({ status: 'accepted' });
+    expect(memory.secret).toBe('Kennwort');
+  });
+
+  it('vergisst eines, das nicht mehr gilt, und fragt dann', async () => {
+    const memory = new Memory('von gestern');
+    const { sockets, store } = start(memory);
+    sockets[0]!.open();
+    sockets[0]!.receive(demand());
+    sockets[0]!.receive(answer('id-1', refused));
+    await settled();
+    expect(memory.secret).toBeNull();
+    expect(store.getSnapshot()).toMatchObject({
+      connection: 'login',
+      login: { method: 'access_key', refusal: { reason: 'invalid_secret' } },
+    });
+    // Dieselbe Verbindung nimmt den nächsten Versuch an.
+    expect(sockets).toHaveLength(1);
+  });
+
+  it('behält bei einer Sperre das Kennwort, denn es kann das richtige sein', async () => {
+    const memory = new Memory('Kennwort');
+    const { sockets, store } = start(memory);
+    sockets[0]!.open();
+    sockets[0]!.receive(demand('password'));
+    sockets[0]!.receive(answer('id-1', { ...refused, reason: 'locked', locked_seconds: 60 }));
+    await settled();
+    expect(memory.secret).toBe('Kennwort');
+    expect(store.getSnapshot().login.refusal).toMatchObject({ locked_seconds: 60 });
+  });
+
+  it('nimmt einen Schlüssel, den jemand in demselben Tab nachreicht, aber nur, wenn er fehlt', () => {
+    const memory = new Memory();
+    const { client, sockets } = start(memory);
+    sockets[0]!.open();
+    sockets[0]!.receive(demand());
+    memory.keep('nachgereicht');
+    client.takeNewSecret();
+    expect(sockets[0]!.sentDocuments()).toMatchObject([{ secret: 'nachgereicht' }]);
+
+    // Zweimal anmelden darf sich niemand, der Service trennt dann.
+    sockets[0]!.receive(answer('id-1', accepted));
+    sockets[0]!.receive(fullStatus());
+    client.takeNewSecret();
+    expect(sockets[0]!.sentDocuments()).toHaveLength(1);
   });
 });
 
@@ -349,10 +434,10 @@ describe('Alter der Verbindung', () => {
   });
 
   it('behält nach einem Abriss keinen Zugang, den der Service nicht mehr kennt', async () => {
-    const login = client.authenticate('operator', '1234');
+    const login = client.authenticate('Schlüssel');
     socket().open();
     void login.catch(() => undefined);
-    const again = client.authenticate('operator', '1234');
+    const again = client.authenticate('Schlüssel');
     const id = (socket().sentDocuments() as { id: string }[]).at(-1)?.id;
     const access_token = 'x'.repeat(43);
     socket().receive({
@@ -480,7 +565,7 @@ describe('Alter der Verbindung', () => {
     socket().disconnect();
     vi.advanceTimersByTime(300);
     socket().open();
-    socket().receive({ v: 1, type: 'access.required' });
+    socket().receive({ v: 1, type: 'access.required', method: 'access_key' });
 
     vi.advanceTimersByTime(60_000);
     expect(store.getSnapshot()).toMatchObject({ connection: 'login', freshness: 'fresh' });
@@ -494,12 +579,12 @@ describe('Alter der Verbindung', () => {
   });
 
   it('SAFETY: schickt vor der Anmeldung nichts ab und holt einen Stopp danach nach', async () => {
-    // Der Service trennte bei jedem Kommando, und die getippte PIN wäre weg.
+    // Der Service trennte bei jedem Kommando, und was jemand getippt hat, wäre weg.
     connect();
     socket().disconnect();
     vi.advanceTimersByTime(300);
     socket().open();
-    socket().receive({ v: 1, type: 'access.required' });
+    socket().receive({ v: 1, type: 'access.required', method: 'access_key' });
     const stop = client.sendCommand('program.stop', {});
     const release = client.sendCommand('jog.stop', { axis: 'x' });
     await expect(stop).rejects.toThrow();
@@ -516,10 +601,10 @@ describe('Alter der Verbindung', () => {
     socket().disconnect();
     vi.advanceTimersByTime(300);
     socket().open();
-    socket().receive({ v: 1, type: 'access.required' });
+    socket().receive({ v: 1, type: 'access.required', method: 'access_key' });
     vi.advanceTimersByTime(60_000);
 
-    void client.authenticate('operator', '1234').catch(() => undefined);
+    void client.authenticate('Schlüssel').catch(() => undefined);
     vi.advanceTimersByTime(300);
     expect(sockets).toHaveLength(2);
     // Die Antwort auf die Frage nach der Zeit steht noch aus.
@@ -530,8 +615,8 @@ describe('Alter der Verbindung', () => {
 
   it('lässt eine Anmeldung nicht ewig warten, wenn die Verbindung dabei abreißt', async () => {
     socket().open();
-    socket().receive({ v: 1, type: 'access.required' });
-    const answer = client.authenticate('operator', '1234');
+    socket().receive({ v: 1, type: 'access.required', method: 'access_key' });
+    const answer = client.authenticate('Schlüssel');
     socket().disconnect();
     await expect(answer).rejects.toThrow();
   });

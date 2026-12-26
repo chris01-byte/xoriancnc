@@ -1,6 +1,6 @@
 import type { Page, WebSocketRoute } from '@playwright/test';
 
-import type { CommandAction, StatusFields, StatusPatch } from '../src/api/protocol';
+import type { AccessMethod, CommandAction, StatusFields, StatusPatch } from '../src/api/protocol';
 import {
   acceptedResponse,
   apiEvent,
@@ -50,6 +50,8 @@ export class FakeService {
     },
   ];
   public preview: object = preview;
+  /** Was er zur Anmeldung verlangt. Ohne das ist jeder schon angemeldet. */
+  public login: { method: AccessMethod; secret: string } | null = null;
 
   private socket: WebSocketRoute | null = null;
   private seq = 0;
@@ -60,8 +62,13 @@ export class FakeService {
   private constructor(private status: StatusFields) {}
 
   /** Lege ihn unter die Seite und öffne sie. */
-  public static async open(page: Page, status: StatusFields = baseStatus): Promise<FakeService> {
+  public static async open(
+    page: Page,
+    status: StatusFields = baseStatus,
+    login: FakeService['login'] = null,
+  ): Promise<FakeService> {
     const service = new FakeService(structuredClone(status));
+    service.login = login;
     await service.attach(page);
     await page.goto('/');
     return service;
@@ -107,10 +114,12 @@ export class FakeService {
         void socket.close();
         return;
       }
-      this.socket = socket;
-      this.seq = 0;
       socket.onMessage((text) => this.receive(socket, JSON.parse(String(text))));
-      socket.send(JSON.stringify(fullStatus(this.status)));
+      if (this.login === null) this.serve(socket);
+      else {
+        const { method } = this.login;
+        socket.send(JSON.stringify({ v: 1, type: 'access.required', method }));
+      }
     });
     await page.route('**/api/v1/**', async (route) => {
       const { pathname } = new URL(route.request().url());
@@ -144,6 +153,12 @@ export class FakeService {
     });
   }
 
+  private serve(socket: WebSocketRoute): void {
+    this.socket = socket;
+    this.seq = 0;
+    socket.send(JSON.stringify(fullStatus(this.status)));
+  }
+
   private push(change: StatusPatch & { invalid?: string[] }): void {
     if (this.socket === null || !this.isReachable) return;
     this.seq += 1;
@@ -154,6 +169,19 @@ export class FakeService {
     const { action, id, params, type } = request;
     if (type === 'clock.request') {
       socket.send(JSON.stringify({ v: 1, type: 'clock.response', id, now: serviceTime() }));
+      return;
+    }
+    if (type === 'access.authenticate') {
+      const answer = { v: 1, type: 'access.response', id };
+      const { role } = this.status.access;
+      if ((request as { secret?: string }).secret !== this.login?.secret) {
+        const refused = { ...answer, status: 'rejected', reason: 'invalid_secret' };
+        socket.send(JSON.stringify(refused));
+        return;
+      }
+      const access_token = 'x'.repeat(43);
+      socket.send(JSON.stringify({ ...answer, status: 'accepted', role, access_token }));
+      this.serve(socket);
       return;
     }
     if (type !== 'command') return;

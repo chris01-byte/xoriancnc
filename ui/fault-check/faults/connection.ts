@@ -63,11 +63,6 @@ export const connectionFaults: readonly FaultyFile[] = [
         'lateMs < 0',
       ],
       [
-        'Nach der Anmeldung zählt das Alter von davor',
-        '      this.age = new StatusAge(0);\n      this.store.markLoginRequired();\n',
-        '      this.store.markLoginRequired();\n',
-      ],
-      [
         'Stopp ohne Verbindung fällt weg',
         "    if (action === 'program.stop' || action === 'machine.disable') {\n      return this.stop(action);\n    }\n",
         '',
@@ -141,16 +136,6 @@ export const connectionFaults: readonly FaultyFile[] = [
         "message.status === 'rejected'",
       ],
       [
-        'Anmelden nach langem Warten trennt sofort',
-        '    this.heardAt = this.askedAt = now();\n    return this.exchange(this.pendingAccess',
-        '    this.askedAt = now();\n    return this.exchange(this.pendingAccess',
-      ],
-      [
-        'Nach dem Anmelden gelten die Werte als uralt',
-        '    this.heardAt = this.askedAt = now();\n    return this.exchange(this.pendingAccess',
-        '    this.heardAt = now();\n    return this.exchange(this.pendingAccess',
-      ],
-      [
         'Offene Anmeldung wartet nach dem Abriss für immer',
         '    rejectAll(this.pendingAccess);\n',
         '',
@@ -169,6 +154,57 @@ export const connectionFaults: readonly FaultyFile[] = [
         'Kennungen auf jedem Gerät gleich',
         '  const bytes = crypto.getRandomValues(new Uint8Array(16));\n',
         '  const bytes = new Uint8Array(16);\n',
+      ],
+      [
+        'Nach der Anmeldung zählt das Alter von vorher',
+        '    this.age = new StatusAge(0);\n    this.store.markLoginRequired(',
+        '    this.store.markLoginRequired(',
+      ],
+      [
+        'Nach langem Warten trennt die Anmeldung sofort',
+        '    this.heardAt = this.askedAt = now();\n    const response',
+        '    this.askedAt = now();\n    const response',
+      ],
+      [
+        'Nach der Anmeldung gelten die Werte als uralt',
+        '    this.heardAt = this.askedAt = now();\n    const response',
+        '    this.heardAt = now();\n    const response',
+      ],
+      [
+        'Nach einer Unterbrechung meldet sich niemand von selbst an',
+        '      this.logInFromMemory();\n    };',
+        '    };',
+      ],
+      [
+        'Die Seite fragt, obwohl die Anmeldung schon unterwegs ist',
+        '      if (this.pendingAccess.size === 0) this.demandLogin(null);\n',
+        '      this.demandLogin(null);\n',
+      ],
+      [
+        'Ein falsches Geheimnis geht bei jedem Verbinden wieder hinaus',
+        "else if (response.reason === 'invalid_secret') this.memory.forget();",
+        "else if (response.reason === 'invalid_secret') void 0;",
+      ],
+      [
+        'Eine Sperre löscht das richtige Kennwort',
+        "else if (response.reason === 'invalid_secret') this",
+        'else this',
+      ],
+      [
+        'Ein gültiges Geheimnis merkt sich niemand',
+        "if (response.status === 'accepted') this.memory.keep(secret);",
+        "if (response.status === 'accepted') void secret;",
+      ],
+      ['Eine abgelehnte Anmeldung bleibt stumm', '        this.demandLogin(message);\n', ''],
+      [
+        'Ein nachgereichter Schlüssel meldet zweimal an',
+        "if (this.store.getSnapshot().connection === 'login') this.logInFromMemory();",
+        'this.logInFromMemory();',
+      ],
+      [
+        'Im Netz fragt die Seite nach dem Schlüssel',
+        '      this.accessMethod = message.method;\n',
+        '',
       ],
     ],
   },
@@ -200,13 +236,13 @@ export const connectionFaults: readonly FaultyFile[] = [
       ['Meldungen wachsen ohne Grenze', '.slice(0, keptMessages)', ''],
       [
         'Vor der Anmeldung stehen alte Werte da',
-        "connection: 'login', status: null, messages: []",
-        "connection: 'login', messages: []",
+        "connection: 'login', login, status: null, messages: []",
+        "connection: 'login', login, messages: []",
       ],
       [
         'Vor der Anmeldung stehen alte Meldungen da',
-        "connection: 'login', status: null, messages: []",
-        "connection: 'login', status: null",
+        "connection: 'login', login, status: null, messages: []",
+        "connection: 'login', login, status: null",
       ],
       [
         'Abbruch der Verbindung bleibt unerwähnt',
@@ -411,21 +447,54 @@ export const connectionFaults: readonly FaultyFile[] = [
     tests: ['access-dialog', 'connection', 'safety-styles'],
     faults: [
       [
-        'Anmeldung nach dem Funkloch nennt den Not-Aus nicht',
-        '{lastRole === null ? null : (',
-        '{lastRole !== undefined ? null : (',
-      ],
-      ['Anmeldung vergisst die letzte Rolle', "lastRole ?? 'observer'", "'observer'"],
-      [
-        'Anmeldung geht zweimal hinaus',
-        'if (pin.length === 0 || pending) return;',
-        'if (pin.length === 0) return;',
-      ],
-      ['PIN bleibt nach einer Ablehnung stehen', "        setPin('');\n", ''],
-      [
         'Hinter der Anmeldung liegt nichts geschützt',
         '  const surface = useCover<HTMLFormElement>();\n',
         '  const [surface] = useState(() => ({ current: null as HTMLFormElement | null }));\n',
+      ],
+      [
+        'Nach dem Funkloch nennt die Anmeldung den Not-Aus nicht',
+        '{wasLoggedIn ? (',
+        '{wasLoggedIn && false ? (',
+      ],
+      [
+        'Die Anmeldung geht zweimal hinaus',
+        "if (given === '' || isPending) return;",
+        "if (given === '') return;",
+      ],
+      [
+        'Ein mitkopiertes Leerzeichen macht den Schlüssel ungültig',
+        'const given = secret.trim();',
+        'const given = secret;',
+      ],
+      [
+        'Das Geheimnis bleibt nach der Anmeldung im Feld stehen',
+        ".then(() => setSecret(''))",
+        '.then(() => undefined)',
+      ],
+      [
+        'Keine Antwort auf die Anmeldung, und niemand erfährt es',
+        '.catch(() => setHasFailed(true))',
+        '.catch(() => undefined)',
+      ],
+      [
+        'Die Anmeldung verspricht einen verfallenen Stopp',
+        '{isStopWaiting ? <p>',
+        '{wasLoggedIn ? <p>',
+      ],
+      [
+        'Der Browser will den Schlüssel speichern und legt seine Blase auf „Stopp“',
+        "type={isPassword ? 'password' : 'text'}",
+        'type="password"',
+      ],
+      [
+        'Warum die Anmeldung scheiterte, sagt niemand',
+        '  if (refusal === null) return null;\n',
+        '  if (refusal === null || refusal.id !== null) return null;\n',
+      ],
+      [
+        'Eine Sperre klingt wie ein falsches Kennwort',
+        "refusal.reason === 'locked'",
+        "refusal.reason === 'gesperrt'",
       ],
       [
         'Anmeldung lässt den Fokus auf der Seite',
@@ -436,41 +505,6 @@ export const connectionFaults: readonly FaultyFile[] = [
         'Eingabetaste meldet nicht an',
         '      onSubmit={submit}\n',
         '      onSubmit={(event) => event.preventDefault()}\n',
-      ],
-      [
-        'Wartender Stopp: Rolle bleibt „Beobachten“',
-        "const role = isOperatorOnly ? 'operator' : chosen;",
-        'const role = chosen;',
-      ],
-      [
-        'Wartender Stopp: Rolle lässt sich noch wählen',
-        '{isOperatorOnly ? null : (\n',
-        '{isOperatorOnly && false ? null : (\n',
-      ],
-      [
-        'Stopp verfällt beim Tippen: Rolle springt um',
-        "const role = isOperatorOnly ? 'operator' : chosen;",
-        "const role = isStopWaiting ? 'operator' : chosen;",
-      ],
-      [
-        'Stopp verfällt beim Tippen: Auswahl erscheint wieder',
-        '{isOperatorOnly ? null : (\n',
-        '{isStopWaiting ? null : (\n',
-      ],
-      [
-        'Stopp kommt erst während der Anmeldung dazu',
-        '  if (isStopWaiting && !isOperatorOnly) setIsOperatorOnly(true);\n',
-        '',
-      ],
-      [
-        'Anmeldung verspricht einen verfallenen Stopp',
-        '        {isStopWaiting\n          ? de.access.textForStop',
-        '        {isOperatorOnly\n          ? de.access.textForStop',
-      ],
-      [
-        'Der Browser will die PIN speichern und legt seine Blase auf „Stopp“',
-        '          type="text"\n',
-        '          type="password"\n',
       ],
     ],
   },
@@ -502,6 +536,37 @@ export const connectionFaults: readonly FaultyFile[] = [
         'Balken verschwindet, und der Schutz endet zu früh',
         'useCover<HTMLElement>(true)',
         'useCover<HTMLElement>()',
+      ],
+    ],
+  },
+  {
+    file: 'state/secret-memory.ts',
+    tests: ['secret-memory', 'connection'],
+    faults: [
+      [
+        'Der Schlüssel bleibt in der Adresszeile stehen',
+        "  window.history.replaceState(null, '', window.location.pathname + window.location.search);\n",
+        '',
+      ],
+      [
+        'Der Schlüssel aus der Adresse kommt nicht an',
+        "  if (key !== '') tabMemory.keep(key);\n",
+        '',
+      ],
+      [
+        'Ein leerer Schlüssel löscht den gültigen',
+        "  if (key !== '') tabMemory.keep(key);\n",
+        '  tabMemory.keep(key);\n',
+      ],
+      [
+        'Jeder Tab des Browsers bekommt den Schlüssel',
+        'sessionStorage.setItem(storageName, secret)',
+        '[sessionStorage, localStorage].map((storage) => storage.setItem(storageName, secret))',
+      ],
+      [
+        'Ein gesperrter Speicher legt die Seite lahm',
+        '  } catch {\n    return undefined;\n',
+        '  } catch (error) {\n    throw error;\n',
       ],
     ],
   },

@@ -263,7 +263,15 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
         status={baseStatus}
       />,
     ],
-    ['die Anmeldung', <AccessDialog key="" lastRole={null} onAuthenticate={vi.fn()} />],
+    [
+      'die Anmeldung',
+      <AccessDialog
+        key=""
+        login={{ method: 'access_key', refusal: null }}
+        onAuthenticate={vi.fn()}
+        wasLoggedIn={false}
+      />,
+    ],
     [
       'der Startdialog',
       <StartDialog key="" canStart onClose={vi.fn()} program={null} sendCommand={neverAnswered} />,

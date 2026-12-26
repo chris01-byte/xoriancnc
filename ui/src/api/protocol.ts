@@ -233,7 +233,12 @@ export interface StatusFields {
   unavailable_functions: string[];
   access: {
     role: AccessRole;
-    lan_enabled: boolean;
+    /** Ob andere Geräte zusehen können und unter welcher Adresse. */
+    network: {
+      state: 'closed' | 'open' | 'failed';
+      address: string | null;
+      cause: string | null;
+    };
   };
 }
 
@@ -361,12 +366,17 @@ export interface AccessResponse {
   role?: AccessRole;
   access_token?: string;
   reason?: string;
+  locked_seconds?: number;
 }
+
+/** Was der Zugang verlangt: am Rechner den Zugangsschlüssel, im Netz das Kennwort (ADR-0028). */
+export type AccessMethod = 'access_key' | 'password';
 
 /** Der Service verlangt eine Anmeldung, bevor er etwas schickt. */
 export interface AccessDemand {
   v: 1;
   type: 'access.required';
+  method: AccessMethod;
 }
 
 export type ServerMessage =
@@ -415,7 +425,10 @@ export function parseServerDocument(document: unknown): ServerMessage | null {
     return parseAccessResponse(document);
   }
   if (document.type === 'access.required') {
-    return { v: 1, type: 'access.required' };
+    const { method } = document;
+    return isOneOf(method, ['access_key', 'password'])
+      ? { v: 1, type: 'access.required', method }
+      : null;
   }
   return null;
 }
@@ -525,6 +538,7 @@ function parseAccessResponse(document: Record<string, unknown>): AccessResponse 
       id: document.id,
       status: 'rejected',
       reason: document.reason,
+      locked_seconds: isCount(document.locked_seconds) ? document.locked_seconds : undefined,
     };
   }
   return null;
@@ -670,7 +684,10 @@ function isAccess(value: unknown): value is StatusFields['access'] {
   return (
     isRecord(value) &&
     isOneOf(value.role, ['observer', 'operator']) &&
-    typeof value.lan_enabled === 'boolean'
+    isRecord(value.network) &&
+    isOneOf(value.network.state, ['closed', 'open', 'failed']) &&
+    (value.network.address === null || typeof value.network.address === 'string') &&
+    (value.network.cause === null || typeof value.network.cause === 'string')
   );
 }
 

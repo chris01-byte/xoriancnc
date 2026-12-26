@@ -28,7 +28,7 @@ export const de = {
   },
   /** Das Zustandsfeld: ein Wort und was daraus folgt. */
   machine: {
-    login: { title: 'Anmeldung nötig', detail: 'Bitte die PIN eingeben' },
+    login: { title: 'Anmeldung nötig', detail: 'Vorher kommen keine Werte' },
     connecting: { title: 'Verbindet', detail: 'Es kommen noch keine Werte' },
     lost: { title: 'Keine Verbindung', detail: 'Sicher anhalten: Not-Aus' },
     unreadable: { title: 'Nicht lesbar', detail: 'Ob sich etwas bewegt, ist unbekannt' },
@@ -73,8 +73,8 @@ export const de = {
     label: 'Stopp',
     key: 'Esc',
     underway: 'Hält an …',
-    observer: 'Beobachten: Anhalten geht nur am Bediengerät oder mit Not-Aus.',
-    needsLogin: 'Anhalten geht erst nach der Anmeldung. Bis dahin Not-Aus.',
+    observer: 'Beobachten: Anhalten geht nur an der Maschine.',
+    needsLogin: 'Bis zur Anmeldung hält hier nur Not-Aus an.',
   },
   softkeys: 'Tasten dieser Ansicht',
   theme: {
@@ -107,7 +107,7 @@ export const de = {
     },
     useEstop: 'Not-Aus benutzen!',
     retrying: 'Sobald die Verbindung steht, wird das nachgeholt.',
-    retryingAfterLogin: 'Nach der Anmeldung als „Bedienen“ wird das nachgeholt.',
+    retryingAfterLogin: 'Nach der Anmeldung wird das nachgeholt.',
     dismiss: 'Gelesen',
   },
   unreadable: {
@@ -201,17 +201,23 @@ export const de = {
     failed: 'Gestört',
   },
   access: {
-    title: 'LAN-Anmeldung',
-    text: 'Rolle wählen und PIN eingeben. Die Freigabe ersetzt keine sichere Netztrennung.',
-    textForStop: 'PIN eingeben. Angemeldet wird als „Bedienen“, damit der Stopp ankommt.',
-    textAsOperator: 'PIN eingeben. Angemeldet wird als „Bedienen“.',
-    role: 'Rolle',
-    observer: 'Beobachten',
-    operator: 'Bedienen',
-    pin: 'PIN',
+    access_key: {
+      title: 'Kein Zugang',
+      text: 'Bedienen darf nur, wer den Zugangsschlüssel dieses Rechners hat. Der Kiosk bringt ihn mit. In einem anderen Fenster die Adresse öffnen, die der Service beim Start im Terminal zeigt, oder ihren Schlüssel hier einfügen.',
+      secret: 'Zugangsschlüssel',
+      refused: 'Dieser Schlüssel gilt nicht. Nach jedem Neustart des Rechners gibt es einen neuen.',
+    },
+    password: {
+      title: 'Zusehen',
+      text: 'Dieses Gerät kann zusehen. Bedienen und anhalten geht nur an der Maschine.',
+      secret: 'Kennwort',
+      refused: 'Das Kennwort stimmt nicht.',
+    },
+    stopWaiting: 'Der Stopp wartet noch. Mit der Anmeldung geht er hinaus.',
     submit: 'Anmelden',
-    invalidPin: 'PIN wurde nicht akzeptiert. Der nächste Versuch wird verzögert.',
-    failed: 'Anmeldung nicht möglich.',
+    locked:
+      'Nach zu vielen falschen Kennwörtern nimmt die Maschine {duration} lang keine Anmeldung an.',
+    failed: 'Keine Antwort auf die Anmeldung. Bitte noch einmal.',
   },
   locked: {
     short: 'gesperrt',
@@ -567,6 +573,8 @@ export const de = {
     linuxcnc: 'LinuxCNC',
     hostmot2: 'HostMot2 / Mesa',
     modbus: 'Modbus-RTU',
+    network: 'Zusehen im Netz',
+    networkState: { closed: 'aus', failed: 'gestört' },
     notReady: 'Keine gültigen Werte, solange die Steuerung nicht bereit ist.',
     unreadable: 'Gerade nicht lesbar.',
     release: 'Freigabekette',

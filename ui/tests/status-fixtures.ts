@@ -114,7 +114,7 @@ export const baseStatus: StatusFields = {
   tool_table_checksum: 'c'.repeat(64),
   profile_activation: null,
   unavailable_functions: [],
-  access: { role: 'operator', lan_enabled: false },
+  access: { role: 'operator', network: { state: 'closed', address: null, cause: null } },
 };
 
 /** Ein Status, in dem sich ein Feld gerade nicht lesen lässt. */

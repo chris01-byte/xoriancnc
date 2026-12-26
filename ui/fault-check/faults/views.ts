@@ -481,6 +481,21 @@ export const viewFaults: readonly FaultyFile[] = [
     tests: ['diagnostics-view', 'connection'],
     faults: [
       [
+        'Dass andere zusehen können, sieht nach nichts aus',
+        "  open: 'notable',\n",
+        "  open: 'normal',\n",
+      ],
+      [
+        'Die Adresse zum Zusehen fehlt',
+        "state === 'open' ? address : de.diagnostics.networkState[state]",
+        "state === 'open' ? '' : de.diagnostics.networkState[state]",
+      ],
+      [
+        'Warum niemand zusehen kann, steht nirgends',
+        '{cause === null ? null : (',
+        "{cause === null || state !== 'open' ? null : (",
+      ],
+      [
         'Die Rückmeldung vom Not-Aus steht verkehrt herum da',
         'io.estop_feedback ? free : triggered',
         'io.estop_feedback ? triggered : free',

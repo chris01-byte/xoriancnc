@@ -59,6 +59,7 @@ export function DiagnosticsView({ connection, logApi, messages, status }: Diagno
               </dl>
             )}
           </Known>
+          {status === null ? null : <NetworkSignal network={status.access.network} />}
         </Pane>
         <Pane title={de.diagnostics.spindle}>
           <SpindleSignals spindle={status?.spindle} />
@@ -74,6 +75,13 @@ export function DiagnosticsView({ connection, logApi, messages, status }: Diagno
 
 const links = ['service', 'linuxcnc', 'hostmot2', 'modbus'] as const;
 
+/** Offen ist nichts Schlechtes, aber man soll es sehen. */
+const networkState: Record<StatusFields['access']['network']['state'], SignalState> = {
+  closed: 'normal',
+  open: 'notable',
+  failed: 'fault',
+};
+
 const linkState: Record<LinkState | ControlState, SignalState> = {
   connected: 'normal',
   sim: 'normal',
@@ -83,6 +91,25 @@ const linkState: Record<LinkState | ControlState, SignalState> = {
   failed: 'fault',
   not_configured: 'unknown',
 };
+
+/** Ob andere Geräte zusehen können, unter welcher Adresse oder warum nicht (ADR-0028). */
+function NetworkSignal({ network }: { network: StatusFields['access']['network'] }) {
+  const { address, cause, state } = network;
+  return (
+    <>
+      <dl className="signals">
+        <Signal label={de.diagnostics.network} state={networkState[state]}>
+          {state === 'open' ? address : de.diagnostics.networkState[state]}
+        </Signal>
+      </dl>
+      {cause === null ? null : (
+        <p className="note" data-tone="caution">
+          {cause}
+        </p>
+      )}
+    </>
+  );
+}
 
 /** SAFETY: What cannot be read is said so. It never looks like „frei“ or „in Ordnung“. */
 function Known<Value>({

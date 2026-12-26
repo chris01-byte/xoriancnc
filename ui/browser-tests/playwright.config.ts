@@ -1,7 +1,10 @@
 import { defineConfig } from '@playwright/test';
 
-/** Hier läuft der Service mit LinuxCNC, gegen den `machine` prüft. Er liefert auch die Oberfläche. */
-const machineUrl = process.env.XORIAN_URL;
+/**
+ * Die Adresse mit Schlüssel, die `python -m xoriand --show-link` zeigt. Dort läuft der Service mit
+ * LinuxCNC, gegen den `machine` prüft.
+ */
+const machineLink = process.env.XORIAN_LINK;
 const previewUrl = 'http://127.0.0.1:4173';
 
 /**
@@ -34,11 +37,11 @@ export default defineConfig({
       testMatch: 'machine*.spec.ts',
       // Alle bedienen dieselbe Maschine.
       workers: 1,
-      use: { baseURL: machineUrl },
+      use: { baseURL: machineLink },
     },
   ],
   webServer:
-    machineUrl === undefined
+    machineLink === undefined
       ? {
           command: 'npx vite preview --host 127.0.0.1 --port 4173 --strictPort',
           cwd: '..',

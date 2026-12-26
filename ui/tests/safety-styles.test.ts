@@ -104,7 +104,7 @@ describe('SAFETY: Stilvorlage', () => {
   });
 
   it('macht die PIN unleserlich, obwohl sie kein Passwortfeld ist', () => {
-    expect(rule('.login__pin')).toContain('-webkit-text-security: disc;');
+    expect(rule('.login__secret')).toContain('-webkit-text-security: disc;');
   });
 
   it('macht einen gedrückten Knopf zum Anhalten nie grau', () => {

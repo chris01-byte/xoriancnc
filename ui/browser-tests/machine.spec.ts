@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { button, middle, openView, stopButton } from './pages';
+import { button, middle, openMachine, openView, stopButton } from './pages';
 
 /**
  * Die wichtigsten Handgriffe an einem echten LinuxCNC im Simulator, so wie ein Bediener sie macht. Jeder
@@ -38,7 +38,7 @@ async function home(page: Page): Promise<void> {
 
 /** Öffne die Seite, schalte ein und referenziere, wenn es nötig ist. */
 async function makeReady(page: Page): Promise<void> {
-  await page.goto('/');
+  await openMachine(page);
   await expect(state(page)).toContainText(/Not-Aus|Maschine aus|Nicht referenziert|Bereit/, {
     timeout: slow,
   });

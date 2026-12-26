@@ -1,13 +1,14 @@
 import {
   parseServerMessage,
+  type AccessMethod,
   type AccessResponse,
-  type AccessRole,
   type CommandAction,
   type CommandParams,
   type CommandRequest,
   type CommandResponse,
 } from '../api/protocol';
 import type { Freshness, MachineStore } from './machine-store';
+import { tabMemory, type SecretMemory } from './secret-memory';
 import { lostAfterMs, staleAfterMs, StatusAge } from './status-age';
 import { StopCourier, type Moment, type StopAction } from './stop-courier';
 
@@ -48,6 +49,7 @@ export type SocketFactory = (url: string) => WebSocketLike;
 export interface MachineWebSocketClientOptions {
   url: string;
   store: MachineStore;
+  memory?: SecretMemory;
   socketFactory?: SocketFactory;
   reconnectDelayMs?: number;
   idFactory?: () => string;
@@ -73,6 +75,7 @@ interface Waiting<Response> {
 export class MachineWebSocketClient {
   private readonly store: MachineStore;
   private readonly url: string;
+  private readonly memory: SecretMemory;
   private readonly socketFactory: SocketFactory;
   private readonly reconnectDelayMs: number;
   private readonly idFactory: () => string;
@@ -97,10 +100,13 @@ export class MachineWebSocketClient {
   private clockAskedAt = 0;
   private clockCount = 0;
   private accessTokenValue: string | null = null;
+  /** Was diese Verbindung zur Anmeldung verlangt. */
+  private accessMethod: AccessMethod = 'access_key';
 
   public constructor(options: MachineWebSocketClientOptions) {
     this.store = options.store;
     this.url = options.url;
+    this.memory = options.memory ?? tabMemory;
     this.socketFactory = options.socketFactory ?? browserSocketFactory;
     this.reconnectDelayMs = options.reconnectDelayMs ?? 250;
     this.idFactory = options.idFactory ?? createId;
@@ -155,17 +161,25 @@ export class MachineWebSocketClient {
     return this.accessTokenValue;
   }
 
-  /** Meldet eine bewusst gewählte LAN-Rolle an, bevor Statusdaten eintreffen. */
-  public authenticate(role: AccessRole, pin: string): Promise<AccessResponse> {
+  /** Melde diese Verbindung an. Was gilt, merkt sich der Tab für die nächste. */
+  public async authenticate(secret: string): Promise<AccessResponse> {
     const id = this.idFactory();
     this.heardAt = this.askedAt = now();
-    return this.exchange(this.pendingAccess, id, {
+    const response = await this.exchange(this.pendingAccess, id, {
       v: 1,
       type: 'access.authenticate',
       id,
-      role,
-      pin,
+      secret,
     });
+    if (response.status === 'accepted') this.memory.keep(secret);
+    // Bei einer Sperre kann es trotzdem das richtige sein.
+    else if (response.reason === 'invalid_secret') this.memory.forget();
+    return response;
+  }
+
+  /** Jemand hat in diesem Tab eine Adresse mit Schlüssel geöffnet. Neu geladen wird dabei nichts. */
+  public takeNewSecret(): void {
+    if (this.store.getSnapshot().connection === 'login') this.logInFromMemory();
   }
 
   /** SAFETY: Whatever the state of connection and values, a stop is never simply refused here. */
@@ -232,7 +246,9 @@ export class MachineWebSocketClient {
     this.socket = socket;
     this.heardAt = this.askedAt = now();
     socket.onopen = () => {
-      if (this.socket === socket) this.heardAt = now();
+      if (this.socket !== socket) return;
+      this.heardAt = now();
+      this.logInFromMemory();
     };
     socket.onmessage = (event) => {
       if (this.socket === socket) this.handleMessage(event.data);
@@ -283,13 +299,16 @@ export class MachineWebSocketClient {
       return;
     }
     if (message.type === 'access.required') {
-      this.age = new StatusAge(0);
-      this.store.markLoginRequired();
+      this.accessMethod = message.method;
+      // Ist die Anmeldung schon unterwegs, braucht niemand etwas zu tun.
+      if (this.pendingAccess.size === 0) this.demandLogin(null);
       return;
     }
     if (message.type === 'access.response') {
       if (message.status === 'accepted' && message.access_token !== undefined) {
         this.accessTokenValue = message.access_token;
+      } else {
+        this.demandLogin(message);
       }
       settle(this.pendingAccess, message.id, message);
       return;
@@ -298,6 +317,20 @@ export class MachineWebSocketClient {
       this.store.recordCommandRejection(message);
     }
     settle(this.pending, message.id, message);
+  }
+
+  /**
+   * SAFETY: Before anything else goes out. The service hangs up on everybody who begins with
+   * another message, and a stop that is delivered late would be lost with it.
+   */
+  private logInFromMemory(): void {
+    const secret = this.memory.read();
+    if (secret !== null) void this.authenticate(secret).catch(() => undefined);
+  }
+
+  private demandLogin(refusal: AccessResponse | null): void {
+    this.age = new StatusAge(0);
+    this.store.markLoginRequired({ method: this.accessMethod, refusal });
   }
 
   /** Sieh nach, ob noch etwas kommt, wie alt die Werte sind und ob ein Stopp aussteht. */
@@ -425,11 +458,8 @@ function browserSocketFactory(url: string): WebSocketLike {
   return new WebSocket(url) as unknown as WebSocketLike;
 }
 
+/** Der Service liefert die Oberfläche selbst aus. Von einer anderen Adresse nimmt er nichts an. */
 export function serviceWebSocketUrl(): string {
-  const configuredUrl = import.meta.env.VITE_SERVICE_WS_URL;
-  if (typeof configuredUrl === 'string' && configuredUrl.length > 0) {
-    return configuredUrl;
-  }
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;
 }

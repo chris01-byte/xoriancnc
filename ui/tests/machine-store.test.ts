@@ -68,7 +68,7 @@ describe('Status', () => {
     const store = connected();
     store.recordEvent(apiEvent(1));
 
-    store.markLoginRequired();
+    store.markLoginRequired({ method: 'access_key', refusal: null });
 
     expect(store.getSnapshot()).toMatchObject({ connection: 'login', status: null, messages: [] });
   });

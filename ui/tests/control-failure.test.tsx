@@ -163,7 +163,7 @@ describe('Steuerung nicht bereit', () => {
   });
 
   it('bietet Beobachtern keinen Neustart an', () => {
-    const access = { role: 'observer', lan_enabled: true } as const;
+    const access = { ...baseStatus.access, role: 'observer' } as const;
     service.open({ ...baseStatus, link: link('failed'), access });
 
     expect(screen.getAllByText(cause)).not.toHaveLength(0);
