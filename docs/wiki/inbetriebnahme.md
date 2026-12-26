@@ -82,10 +82,11 @@ npm --prefix ui run build
 .venv/bin/python -m xoriand --profile profiles/sim.toml
 ```
 
-Im Terminal erscheint eine Zeile wie diese:
+Im Terminal erscheinen zwei Zeilen wie diese:
 
 ```text
 Oberfläche öffnen: http://127.0.0.1:8400/#key=…
+Es gilt das Profil „sim“.
 ```
 
 **Schritt 6: Die Adresse öffnen.** Mit gedrückter Strg-Taste auf die Adresse klicken oder sie in einen Browser
@@ -98,8 +99,10 @@ aus.
 ![Die Oberfläche nach dem Start](bilder/nach-dem-start.png)
 
 > [!IMPORTANT]
-> `--profile` zählt nur beim allerersten Start. Danach gilt immer das Profil, das zuletzt unter **„Konfiguration“** aktiviert wurde. Vor dem Einschalten im
-> Zweifel unter **„Diagnose“** nachsehen: Neben „HostMot2 / Mesa“ muss **„Simulation“** stehen.
+> `--profile` zählt nur beim allerersten Start. Danach gilt immer das Profil, das zuletzt unter
+> **„Konfiguration“** aktiviert wurde. Im Terminal steht dann „Achtung: Es gilt das zuletzt aktivierte
+> Profil …“. Vor dem Einschalten im Zweifel unter **„Diagnose“** nachsehen: Neben „HostMot2 / Mesa“ muss
+> **„Simulation“** stehen.
 
 Der Schlüssel gilt, bis der Rechner neu startet. Ist das Fenster zu, zeigt ein zweites Terminal die Adresse
 noch einmal:
