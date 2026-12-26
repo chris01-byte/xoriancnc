@@ -147,7 +147,7 @@ und antwortet mit 201.
 ← {"v": 1, "type": "command.response", "id": "05ba", "status": "accepted"}
 ← {"v": 1, "type": "status", "seq": 63, "full": false, "sent_at": 7346224, "data": {"activity": "program"}}
 ← {"v": 1, "type": "status", "seq": 459, "full": false, "sent_at": 7386675, "data": {"activity": "idle"}}
-← {"v": 1, "type": "event", "event_id": "1f75e34d1c614566b0a4be597aeae50c", "name": "program_ended", "severity": "info", "sender": "service", "message": "Programm „nut.ngc“ ist fertig.", "timestamp": "2026-12-26T11:17:26.843702Z", "data": {"program": "nut.ngc", "outcome": "finished", "line": 15, "total_lines": 16}, "number": 1}
+← {"v": 1, "type": "event", "event_id": "1f75e34d1c614566b0a4be597aeae50c", "name": "program_ended", "severity": "info", "sender": "service", "message": "Programm „nut.ngc“ ist fertig.", "timestamp": "2026-12-26T11:17:26.843702Z", "data": {"program": "nut.ngc", "outcome": "finished", "line": 16, "total_lines": 17}, "number": 1}
 ```
 
 **Wenn etwas nicht geht,** sieht es so aus. Zuerst ein Start mit einer alten Prüfung, dann ein Kommando
