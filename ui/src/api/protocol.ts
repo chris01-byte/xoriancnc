@@ -233,8 +233,7 @@ export interface StatusFields {
   unavailable_functions: string[];
   access: {
     role: AccessRole;
-    /** Ob andere Geräte zusehen können und unter welcher Adresse. */
-    /** Zu lesen mit `readNetwork`. */
+    /** Ob andere Geräte zusehen können und unter welcher Adresse. Zu lesen mit `readNetwork`. */
     network: NetworkState;
   };
 }

@@ -71,8 +71,8 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 - [ ] Er sagt, ob die Spindel steht. Vor T3 läuft sie knapp 2 s nach, so lange warnt er davor.
 - [ ] „T1 ist eingesetzt" nur antippen: Nichts geschieht. Auf einem Touchscreen mit zwei Fingern
       halten: Auch dann nicht. Eine Sekunde mit einem Finger halten: Es geht weiter.
-- [ ] Beim zweiten Wechsel „Stopp" drücken. Eine Warnung sagt, dass LinuxCNC weiter mit T1 rechnet.
-      Der nächste Start fragt, ob T1 noch steckt.
+- [ ] Beim zweiten Wechsel „Stopp" drücken. Unter „Meldungen" steht eine Warnung, dass LinuxCNC weiter mit
+      T1 rechnet. Der nächste Start fragt, ob T1 noch steckt.
 - [ ] Bestätigen, starten und das Programm zu Ende fahren. Nach T1 fragt es kein zweites Mal, also
       wartet es noch dreimal: auf T2, auf T3 und auf die leere Spindel.
 - [ ] Noch einmal starten, einen Wechsel bestätigen und sofort „Stopp" drücken. Alles steht.

@@ -422,6 +422,16 @@ export const connectionFaults: readonly FaultyFile[] = [
         "    (value.spindle_at_rest === null || typeof value.spindle_at_rest === 'boolean') &&\n",
         '',
       ],
+      [
+        'Ein unbekannter Zustand des Netzes kostet alle Werte',
+        "return isRecord(value) && isOneOf(value.role, ['observer', 'operator']);",
+        "return isRecord(value) && isOneOf(value.role, ['observer', 'operator']) && readNetwork(value as never) !== null;",
+      ],
+      [
+        'Ein unbekannter Zustand des Netzes gilt als verstanden',
+        "    isOneOf(network.state, ['closed', 'open', 'failed']) &&\n",
+        '',
+      ],
     ],
   },
   {

@@ -199,6 +199,16 @@ export const frameFaults: readonly FaultyFile[] = [
         '',
       ],
       [
+        'Wer zusieht, soll Tasten drücken, die er nicht hat',
+        '(isObserver ? forObservers[kind] : undefined)',
+        "(isObserver && kind === 'off' ? forObservers[kind] : undefined)",
+      ],
+      [
+        'An der Maschine steht „nur an der Maschine“',
+        '(isObserver ? forObservers[kind] : undefined)',
+        'forObservers[kind]',
+      ],
+      [
         'Vor der Anmeldung steht der letzte Zustand da',
         "  if (state.connection === 'login') return 'login';\n",
         '',
