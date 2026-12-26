@@ -7,6 +7,21 @@ export const frameFaults: readonly FaultyFile[] = [
     tests: ['connection', 'messages', 'control-failure', 'frame'],
     faults: [
       [
+        'Im Netz nennt das Zustandsfeld Tasten, die es dort nicht gibt',
+        'describeMachine(state, isObserver)',
+        'describeMachine(state)',
+      ],
+      [
+        'Auch an der Maschine rät die Tafel zum Neuladen, und „Stopp“ ist weg',
+        'isFromNetwork={isNetworkPage()}',
+        'isFromNetwork={true}',
+      ],
+      [
+        'Ein Tablet erfährt nie, dass nach einem neuen Zertifikat nur Neuladen hilft',
+        'isFromNetwork={isNetworkPage()}',
+        'isFromNetwork={false}',
+      ],
+      [
         'Diagnose zeigt zu alte Werte',
         '                messages={state.messages}\n                status={visible}\n',
         '                messages={state.messages}\n                status={state.status}\n',
@@ -92,11 +107,7 @@ export const frameFaults: readonly FaultyFile[] = [
         "needsLogin && state.login.method === 'access_key'",
         'needsLogin',
       ],
-      [
-        '„Keine Verbindung“ erscheint nicht',
-        ') : isLost ? (\n          <ConnectionLost measuredAt={state.measuredAt} />\n        ) : null}',
-        ') : null}',
-      ],
+      ['„Keine Verbindung“ erscheint nicht', ') : isLost ? (', ') : isLost && needsLogin ? ('],
       [
         'Die Ansichten zeigen Platzhalter einer nicht bereiten Steuerung',
         'const machine = readyStatus(visible);',

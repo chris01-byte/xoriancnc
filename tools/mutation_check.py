@@ -39,6 +39,7 @@ COPIED = ("service", "docs/api", "docs/service", "profiles", "deploy")
 UNRELATED = (
     "test_console_tools.py",
     "test_deploy_scripts.py",
+    "test_installation.py",
     "test_integration_guard.py",
     "test_mutation_check.py",
     "test_wiki.py",
@@ -78,6 +79,7 @@ READINGS = "core/machine/readings.py"
 APPROACH = "core/preview/approach.py"
 TOOL_DATA = "core/tool_data.py"
 RECORDER = "core/preview/recorder.py"
+JOB = "core/preview/job.py"
 ARCS = "core/preview/arcs.py"
 INTERPRETER = "core/preview/interpreter.py"
 PROGRAM_TEXT = "core/preview/program_text.py"
@@ -94,6 +96,16 @@ APP = "xoriand/app.py"
 PROFILE_MANAGER = "core/profile_manager.py"
 OPERATION_LOG = "core/operation_log.py"
 LOOP_LAG = "api/loop_lag.py"
+LIFESIGN = "xoriand/lifesign.py"
+ERRORS = "core/errors.py"
+BUILD_SCRIPT = "deploy/build.sh"
+INSTALL_SCRIPT = "deploy/install.sh"
+UPDATE_SCRIPT = "deploy/update.sh"
+REST_SCRIPT = "deploy/require-rest.sh"
+KIOSK_SCRIPT = "deploy/kiosk-session.sh"
+SERVICE_UNIT = "deploy/systemd/xoriand.service"
+KIOSK_UNIT = "deploy/systemd/xorian-kiosk.service"
+LAN_SETUP = "deploy/configure-lan-access.py"
 PARAMETERS = "core/parameter_file.py"
 TOOL_TABLE_STORE = "core/tool_table.py"
 
@@ -131,16 +143,26 @@ FIRST_TESTS = {
     RECORDER: ("test_preview.py", "test_approach.py"),
     TOOL_DATA: ("test_program_check.py", "test_operations.py"),
     INTERPRETER: ("test_preview.py",),
+    JOB: ("test_preview.py",),
+    APPROACH: ("test_approach.py",),
     PROGRAM_TEXT: ("test_preview.py",),
     WORKER: ("test_preview.py", "test_preview_service.py"),
     PREVIEWS: ("test_preview_service.py",),
     PROFILE_MANAGER: ("test_profile_management.py", "test_app.py"),
+    ERRORS: ("test_app.py", "test_tool_table.py", "test_operation_log.py"),
 }
+# Skripte und Units prüfen nur diese Tests. Die übrigen kämen auch mit dem ärgsten Fehler darin aus.
+SCRIPT_TESTS = {
+    REST_SCRIPT: ("test_deploy_scripts.py", "test_installation.py"),
+    KIOSK_SCRIPT: ("test_deploy_scripts.py",),
+    LAN_SETUP: ("test_network_access.py",),
+}
+ANY_SCRIPT_TESTS = ("test_installation.py", "test_deploy_scripts.py")
 
 
 @dataclass(frozen=True)
 class Mutation:
-    """Eine einzelne Änderung am Quelltext unter ``service/src``."""
+    """Eine einzelne Änderung am Quelltext unter ``service/src`` oder an einem Skript."""
 
     name: str
     file: str
@@ -150,37 +172,506 @@ class Mutation:
     gap: str | None = None
     """Arbeitspaket, das eine bekannte Testlücke schließt oder den Code ersetzt."""
 
+    @property
+    def path(self) -> str:
+        """Der Weg vom Ordner des Repositorys aus."""
+        return self.file if self.file.startswith("deploy/") else f"service/src/{self.file}"
+
 
 FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Losfahren in der Tiefe, und erst nach dem Schnitt geht es hoch: Niemand fragt",
         APPROACH,
-        "        if self._has_plunged and self._is_own_height and is_sideways and is_rapid:\n",
-        "        if False:\n",
+        '            if self._phase == "lifted" and goes_on:\n',
+        "            if False:\n",
     ),
     Mutation(
         "Wer am Ende nach oben fährt, muss jedes Mal etwas bestätigen",
         APPROACH,
-        "        if self._has_plunged and self._is_own_height and is_sideways and is_rapid:\n",
-        "        if self._has_plunged and self._is_own_height and is_rapid:\n",
+        "goes_on = is_sideways and (is_rapid or",
+        "goes_on = True and (is_rapid or",
+    ),
+    Mutation(
+        "Der Eilgang in der Nut gilt als die Höhe, in der das Programm fahren will",
+        APPROACH,
+        '            if self._phase == "lifted" and goes_on:\n',
+        "            if goes_on:\n",
     ),
     Mutation(
         "Die Höhe zum Wechseln gilt als die des Programms",
         APPROACH,
-        "        self._is_own_height = False\n        if self._line",
-        "        if self._line",
+        '            self._phase = "changed"\n',
+        '            self._phase = "lifted"\n',
     ),
     Mutation(
         "Im Eilgang hinab, und die Prüfung fragt trotzdem",
         APPROACH,
-        "if self._line is None or is_rapid or ends_mm",
-        "if self._line is None or ends_mm",
+        'self._phase = "air" if is_rapid else "cut"',
+        'self._phase = "cut"',
+    ),
+    Mutation(
+        "Eine Kontur neben dem Teil beweist, dass der Weg dorthin frei war",
+        APPROACH,
+        '            elif is_sideways and not falls:\n                self._phase = "cut"\n',
+        '            elif is_sideways and not falls:\n                self._phase = "settled"\n',
+    ),
+    Mutation(
+        "Schräg aus dem Schnitt heraus zählt nur, wo es beginnt",
+        APPROACH,
+        "        self._judge(ends_mm - begins_mm, ends_mm,",
+        "        self._judge(ends_mm - begins_mm, begins_mm,",
+    ),
+    Mutation(
+        "Eine Rundung im Mikrometer verlangt eine Bestätigung",
+        APPROACH,
+        "        return height_mm > self._found_at_mm + _SAME_HEIGHT_MM\n",
+        "        return height_mm > self._found_at_mm\n",
+    ),
+    Mutation(
+        "Einen halben Millimeter zu tief bemerkt niemand",
+        APPROACH,
+        "_SAME_HEIGHT_MM: Final = 0.001",
+        "_SAME_HEIGHT_MM: Final = 1.0",
+    ),
+    Mutation(
+        "Nach einem Abbruch genügt es, dass das Programm keine Höhe nennt",
+        APPROACH,
+        "is_high_enough = _NEVER_MM < self._highest_mm <= self",
+        "is_high_enough = self._highest_mm <= self",
+    ),
+    Mutation(
+        "Nur X zählt als Fahrt zur Seite",
+        RECORDER,
+        "is_sideways = is_arc or math.dist(end[:2], start[:2]) > _SAME_PLACE_MM",
+        "is_sideways = is_arc or abs(end[0] - start[0]) > _SAME_PLACE_MM",
+    ),
+    Mutation(
+        "Jede Gerade gilt als Eilgang",
+        RECORDER,
+        'self._follow_approach(end, is_rapid=motion == "rapid")',
+        "self._follow_approach(end, is_rapid=True)",
+    ),
+    Mutation(
+        "Ob die Spitze tief steht, vergleicht die Prüfung ohne die Werkzeuglänge",
+        RECORDER,
+        "        return point[2] + self._tool_offset[2] - self._tools[0].length_mm\n",
+        "        return point[2] + self._tool_offset[2]\n",
+    ),
+    Mutation(
+        "Ein kleiner Schritt nach oben gilt als eigene Höhe",
+        RECORDER,
+        'return source == "machine" or (source == "work" and not self._counts_from_start)',
+        "return True",
+    ),
+    Mutation(
+        "Nach G92 am Anfang gilt jede Höhe als eigene",
+        RECORDER,
+        'return source == "machine" or (source == "work" and not self._counts_from_start)',
+        "return source is not None",
+    ),
+    Mutation(
+        "Nach G91 gilt trotzdem jede Höhe als absolut",
+        RECORDER,
+        "in_steps=self._state.distance_mode == _COUNTS_IN_STEPS",
+        "in_steps=False",
+    ),
+    Mutation(
+        "G91 im selben Satz bemerkt niemand",
+        PROGRAM_TEXT,
+        'is_absolute = not in_steps if mode is None else mode[1] == b"0"',
+        "is_absolute = not in_steps",
+    ),
+    Mutation(
+        "Bei der Werkzeuglänge zählen Eilgänge nicht",
+        RECORDER,
+        "        self._note_length()\n        self._follow",
+        '        if motion == "feed":\n            self._note_length()\n        self._follow',
+    ),
+    Mutation(
+        "Eine Fahrt nur zur Seite verlangt eine Bestätigung wegen der Länge",
+        RECORDER,
+        ' or self._clears_for_change or self._names_height != "work":',
+        " or self._clears_for_change:",
+    ),
+    Mutation(
+        "Nach einem Neustart fährt das Programm von gestern zu tief, und niemand fragt",
+        RECORDER,
+        "(tool.length_mm != 0 or used.number == 0)",
+        "tool.length_mm != 0",
+    ),
+    Mutation(
+        "Laut Steuerung steckt kein Werkzeug, und der Startdialog sagt es nicht",
+        PROGRAM_CHECK,
+        "        elif used.number == 0 and any(",
+        "        elif False and any(",
+    ),
+    Mutation(
+        "Eine negative Länge, die niemand benutzt, fällt nicht auf",
+        RECORDER,
+        "(tool.length_mm != 0 or used.number == 0)",
+        "(tool.length_mm > 0 or used.number == 0)",
+    ),
+    Mutation(
+        "Der Dialog nennt nur das weniger gefährliche Werkzeug",
+        PROGRAM_CHECK,
+        "tool is not None and tool.number not in named:",
+        "tool is not None and not named:",
+    ),
+    Mutation(
+        "Ein vergessenes G43 steht zweimal im Startdialog",
+        PROGRAM_CHECK,
+        "tool is not None and tool.number not in named:",
+        "tool is not None:",
+    ),
+    Mutation(
+        "Von mehreren Werkzeugen ohne Korrektur nennt der Dialog nur das erste",
+        PROGRAM_CHECK,
+        "    for used in preview.uncompensated:\n",
+        "    for used in preview.uncompensated[:1]:\n",
+    ),
+    Mutation(
+        "Ein nur herausgenommenes Werkzeug gilt als benutzt",
+        RECORDER,
+        "        if not self._tool_noted and not self._clears_for_change:\n",
+        "        if not self._tool_noted:\n",
+    ),
+    Mutation(
+        "Ein Werkzeug ohne Länge fällt mit G43 nicht auf",
+        RECORDER,
+        "        if self._compensated and self._tool_offset[2] == 0:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Zwei Werkzeuge mit negativer Länge gelten als gleich lang",
+        RECORDER,
+        "        if tool.length_mm != 0 or offset != 0:\n",
+        "        if tool.length_mm > 0 or offset != 0:\n",
+    ),
+    Mutation(
+        "Nach einem abgebrochenen Lauf fragt niemand strenger",
+        PROGRAM_CHECK,
+        "    if run_interrupted:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Wer nach dem Stopp neu lädt, wird nicht gefragt",
+        OPERATIONS,
+        "        self._program = _Program(name, path)\n",
+        "        self._program = _Program(name, path)\n        self._run_interrupted = False\n",
+    ),
+    Mutation(
+        "Auch ein fertiges Programm gilt als abgebrochen",
+        OPERATIONS,
+        'self._run_interrupted = run.outcome != "finished"',
+        "self._run_interrupted = True",
+    ),
+    Mutation(
+        "Ein Nullpunkt, der vom Start abhängt, fällt nicht auf",
+        PROGRAM_CHECK,
+        "        if preview.zero_from_start_line is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Jedes G92 verlangt eine Bestätigung",
+        RECORDER,
+        " and abs(stands_at - self._start[axis]) <= _SAME_PLACE_MM:",
+        " and stands_at is not None:",
+    ),
+    Mutation(
+        "Ein Programm mit G84 läuft ohne Überwachung des Bereichs",
+        PROGRAM_CHECK,
+        '{"tool_table_changed", "probing", "tapping", ',
+        '{"tool_table_changed", "probing", "tapping", "tapping_cycle", ',
+    ),
+    Mutation(
+        "Ein Feld geht zwischen Vorschauprozess und Service verloren",
+        JOB,
+        'tapping_cycle_line=document["tapping_cycle_line"],  # type: ignore[arg-type]\n',
+        "",
+    ),
+    Mutation(
+        "Der Dialog nennt das letzte Gewinde statt des ersten",
+        RECORDER,
+        " and self._tapping_cycle_line is None:",
+        ":",
+    ),
+    Mutation(
+        "Nach G10 L1 fragt der Dialog zusätzlich nach Längen, die niemand kennt",
+        PROGRAM_CHECK,
+        "    if preview.tool_table_line is not None:\n        return  # Welche",
+        "    if False:\n        return  # Welche",
+    ),
+    Mutation(
+        "Der Tausch der Fassungen vergisst die Oberfläche",
+        BUILD_SCRIPT,
+        'for place in "$repository_root/.venv" "$repository_root/ui/dist"; do',
+        'for place in "$repository_root/.venv"; do',
+    ),
+    Mutation(
+        "Nach dem Tausch steht in den Startzeilen noch der Ordner vom Bauen",
+        BUILD_SCRIPT,
+        "xargs -r sed -i",
+        "xargs -r true",
+    ),
+    Mutation(
+        "Fällt beim Tausch der Strom aus, weiß danach niemand mehr davon",
+        BUILD_SCRIPT,
+        '  [[ -e "$committed" ]] || return 0\n',
+        '  [[ -e "$committed" ]] || return 0\n  rm -f "$committed"\n',
+    ),
+    Mutation(
+        "Ein angefangener Tausch lässt sich nicht vollenden",
+        BUILD_SCRIPT,
+        '    [[ -e "$place.new" ]] || continue  # Dann ist sie schon an ihrem Platz.\n',
+        "",
+    ),
+    Mutation(
+        "Mit strenger umask geklont, darf der Dienst nichts lesen",
+        BUILD_SCRIPT,
+        "! -type l -exec chmod go+rX {} +",
+        "! -type l -exec true {} +",
+    ),
+    Mutation(
+        "Auch das Zugangswort in .git kann danach jeder lesen",
+        BUILD_SCRIPT,
+        'find "$repository_root" -path "$repository_root/.git" -prune -o ! -type l',
+        'find "$repository_root" ! -type l',
+    ),
+    Mutation(
+        "Das Update hört nicht auf die Antwort der zweiten Frage",
+        UPDATE_SCRIPT,
+        "|| die 'Update abgebrochen, es bleibt bei der alten Fassung.'",
+        "|| true",
+    ),
+    Mutation(
+        "Das Update tauscht auch, was mit dem Profil nicht startet",
+        UPDATE_SCRIPT,
+        "|| die 'Die neue Fassung kann mit diesem Profil nicht starten. Es bleibt bei der alten.'",
+        "|| true",
+    ),
+    Mutation(
+        "Nach einem gescheiterten Update hat die Maschine keinen Dienst",
+        UPDATE_SCRIPT,
+        "trap 'systemctl --no-block start xoriand.service xorian-kiosk.service || true' EXIT\n",
+        "",
+    ),
+    Mutation(
+        "Zwei Updates zugleich bauen in denselben Ordner",
+        UPDATE_SCRIPT,
+        "flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'",
+        "true",
+    ),
+    Mutation(
+        "Die Installation hört nicht auf die Antwort der zweiten Frage",
+        INSTALL_SCRIPT,
+        "|| die 'Abgebrochen, es bleibt bei der alten Fassung.'",
+        "|| true",
+    ),
+    Mutation(
+        "Nach einer gescheiterten Installation hat die Maschine keinen Dienst",
+        INSTALL_SCRIPT,
+        "  trap bring_back EXIT\n",
+        "",
+    ),
+    Mutation(
+        "Der Probelauf bekommt den leeren neuen Ordner statt der alten Daten",
+        INSTALL_SCRIPT,
+        '--check "$service_user" "$stored_in"',
+        '--check "$service_user" "$data_directory"',
+    ),
+    Mutation(
+        "Die Nullpunkte springen auf eine Kopie von einem früheren Versuch zurück",
+        INSTALL_SCRIPT,
+        '  stored_in="$(sed -n',
+        '  [[ -e "$data_directory/.xoriancnc" ]] || stored_in="$(sed -n',
+    ),
+    Mutation(
+        "Die Daten ziehen um, bevor der alte Dienst steht",
+        INSTALL_SCRIPT,
+        "  run systemctl stop xoriand.service\n",
+        '  run cp -a "$stored_in/.xoriancnc" "$data_directory/.xoriancnc"\n'
+        '  stored_in="$data_directory"\n'
+        "  run systemctl stop xoriand.service\n",
+    ),
+    Mutation(
+        "Eine laufende Spindel gilt beim Update als Ruhe",
+        REST_SCRIPT,
+        'if rests and health["spindle_turns"] else',
+        "if False else",
+    ),
+    Mutation(
+        "Antwortet der Service nicht, gilt das als Ruhe",
+        REST_SCRIPT,
+        "    inactive|failed) exit 0 ;;",
+        "    *) exit 0 ;;",
+    ),
+    Mutation(
+        "Das Update wartet für immer auf einen Service, der hängt",
+        REST_SCRIPT,
+        "--max-time 3 ",
+        "",
+    ),
+    Mutation(
+        "Der Kiosk wartet nicht auf die Startseite",
+        KIOSK_SCRIPT,
+        '  [[ -r "$start_page" ]] && break\n',
+        "  break\n",
+    ),
+    Mutation(
+        "Nach git pull zeigt eine ältere Installation nichts mehr",
+        KIOSK_SCRIPT,
+        '[[ -r "$start_page" ]] || address="$service/"\n',
+        '[[ -r "$start_page" ]] || exit 1\n',
+    ),
+    Mutation(
+        "Ein abgestürztes Fenster bleibt für immer schwarz",
+        KIOSK_SCRIPT,
+        "missing=$((missing + 1))",
+        "missing=0",
+    ),
+    Mutation(
+        "Ohne Service geht das Fenster immer wieder zu",
+        KIOSK_SCRIPT,
+        "missing=0  # Ohne Service",
+        "missing=$((missing + 1))  # Ohne Service",
+    ),
+    Mutation(
+        "Ein langsamer Rechner bekommt nie ein Fenster",
+        KIOSK_SCRIPT,
+        "missing=0 patience=12",
+        "missing=0 patience=3",
+    ),
+    Mutation(
+        "Chromium überlebt seine Sitzung, und das nächste startet nicht",
+        KIOSK_SCRIPT,
+        "trap 'kill $(jobs -p) 2>/dev/null || true' EXIT\n",
+        "",
+    ),
+    Mutation(
+        "Der Kiosk startet einen angehaltenen Dienst wieder",
+        KIOSK_UNIT,
+        "After=xoriand.service ",
+        "Wants=xoriand.service\nAfter=xoriand.service ",
+    ),
+    Mutation(
+        "Nach einem Stromausfall holt niemand den Rest des Tauschs nach",
+        SERVICE_UNIT,
+        "ExecStartPre=-+@XORIAN_ROOT@/deploy/build.sh --finish\n",
+        "",
+    ),
+    Mutation(
+        "Einen Service, der hängt, beendet niemand",
+        SERVICE_UNIT,
+        "WatchdogSec=60\n",
+        "",
+    ),
+    Mutation(
+        "Jeder Neustart des Service wirft den Schlüssel weg",
+        SERVICE_UNIT,
+        "RuntimeDirectoryPreserve=yes\n",
+        "",
+    ),
+    Mutation(
+        "Jedes neue Kennwort bringt ein neues Zertifikat mit",
+        LAN_SETUP,
+        "is_new = not _still_fits(certificate, names)",
+        "is_new = True",
+    ),
+    Mutation(
+        "Ein Zertifikat, das bald abläuft, bleibt",
+        LAN_SETUP,
+        "return stated.returncode == 0 and set(found)",
+        "return set(found)",
+    ),
+    Mutation(
+        "Ein Zertifikat für einen anderen Namen bleibt",
+        LAN_SETUP,
+        " and set(found) == set(names)",
+        "",
+    ),
+    Mutation(
+        "Das Lebenszeichen an systemd kommt zu selten",
+        LIFESIGN,
+        "asyncio.sleep(hangs_after_seconds / 4)",
+        "asyncio.sleep(hangs_after_seconds * 4)",
+    ),
+    Mutation(
+        "Die kürzere Frist erreicht systemd nicht",
+        LIFESIGN,
+        'limit = f"WATCHDOG_USEC={hangs_after_seconds * 1_000_000:.0f}\\n"',
+        'limit = ""',
+    ),
+    Mutation(
+        "Nach einem Fehler schweigt das Lebenszeichen, und systemd beendet einen gesunden Service",
+        LIFESIGN,
+        '                _LOGGER.warning("systemd nimmt kein Lebenszeichen an: %s", error)\n',
+        "                raise error\n",
+    ),
+    Mutation(
+        "Der Service gibt systemd gar kein Lebenszeichen",
+        APP,
+        "    lifesigns = asyncio.create_task(give_lifesigns())\n",
+        "    lifesigns = asyncio.create_task(asyncio.sleep(0))\n",
+    ),
+    Mutation(
+        "Ein Name statt einer Adresse hält den Service 10 s auf",
+        NETWORK_ACCESS,
+        "        IPv4Address(address)\n",
+        "        str(address)\n",
+    ),
+    Mutation(
+        "Das Netz öffnet sich erst nach 50 Minuten",
+        STATUS_STREAM,
+        "_NETWORK_RETRY_SECONDS = 30.0",
+        "_NETWORK_RETRY_SECONDS = 3000.0",
+    ),
+    Mutation(
+        "Eine auslaufende Spindel gilt als Ruhe",
+        STATUS_STREAM,
+        '    return spindle.get("at_rest") is False\n',
+        "    return False\n",
+    ),
+    Mutation(
+        "Eine eingeschaltete Spindel ohne Messwert gilt als Ruhe",
+        STATUS_STREAM,
+        ' or spindle.get("direction") != "stopped":',
+        ":",
+    ),
+    Mutation(
+        "Auch ein Fenster ohne Anmeldung gilt als Bildschirm mit „Stopp“",
+        STATUS_STREAM,
+        'operators = sum(session.role == "operator" for session in self._sessions)',
+        "operators = len(self._sessions)",
+    ),
+    Mutation(
+        "Auf voller Platte bekommt der Bildschirm keinen neuen Schlüssel",
+        ACCESS_KEY,
+        "        if _IN_MEMORY.stat().st_uid == os.geteuid():\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Entwickler benutzt den Schlüsselordner des Dienstes",
+        ACCESS_KEY,
+        "        if _IN_MEMORY.stat().st_uid == os.geteuid():\n",
+        "        if _IN_MEMORY.stat().st_uid >= 0:\n",
     ),
     Mutation(
         "Die Fahrt nach oben vor dem Wechsel verlangt eine Bestätigung",
         RECORDER,
         "            self._approach.lift_for_change()\n",
         "",
+    ),
+    Mutation(
+        "Auch ganz oben fragt der Dialog, ob der Fräser frei steht",
+        RECORDER,
+        "Approach(on_top=start.position_mm[2] > -_ON_TOP_MM)",
+        "Approach()",
+    ),
+    Mutation(
+        "Knapp unter dem oberen Ende gilt der Fräser als frei",
+        RECORDER,
+        "_ON_TOP_MM: Final = 0.01",
+        "_ON_TOP_MM: Final = 1.0",
     ),
     Mutation(
         "Losfahren in der Tiefe bemerkt niemand",
@@ -199,12 +690,6 @@ FAULTS: tuple[Mutation, ...] = (
         RECORDER,
         "is_rapid=False, is_arc=True)",
         "is_rapid=False)",
-    ),
-    Mutation(
-        "Eine Rundung im Mikrometer verlangt eine Bestätigung",
-        APPROACH,
-        "        if abs(ends_mm - begins_mm) <= _SAME_HEIGHT_MM:\n",
-        "        if ends_mm == begins_mm:\n",
     ),
     Mutation(
         "G87 und G88 fahren seitwärts aus der Bohrung, und niemand sperrt sie",
@@ -229,18 +714,6 @@ FAULTS: tuple[Mutation, ...] = (
         RECORDER,
         "            self._uncompensated.setdefault(used.number, used)\n",
         "            pass\n",
-    ),
-    Mutation(
-        "Der Eilgang vor dem G43 verlangt eine Bestätigung",
-        RECORDER,
-        "        elif works and offset == 0 and tool.length_mm != 0:\n",
-        "        elif offset == 0 and tool.length_mm != 0:\n",
-    ),
-    Mutation(
-        "Ein vergessenes G43 steht zweimal im Startdialog",
-        PROGRAM_CHECK,
-        "    if preview.wrong_lengths:\n        return",
-        "    if False:\n        return",
     ),
     Mutation(
         "Unter G20 steht der Vorschub 25-mal zu klein da",
@@ -436,8 +909,81 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein ungültiges aktives Profil kostet die Maschine ihren Bildschirm",
         APP,
-        "    except ProfileValidationError as error:\n        obstacle",
-        "    except ZeroDivisionError as error:\n        obstacle",
+        "    except ProfileValidationError as error:\n        if name == _UNKNOWN",
+        "    except ZeroDivisionError as error:\n        if name == _UNKNOWN",
+    ),
+    Mutation(
+        "Eine fehlende Profildatei kostet die Maschine ihren Bildschirm",
+        APP,
+        "    except ProfileStoreError as error:\n        failure: Exception = error\n",
+        "    except ZeroDivisionError as error:\n        failure: Exception = error\n",
+    ),
+    Mutation(
+        "Der Platzhalter für ein kaputtes Profil trägt den Namen eines anderen",
+        APP,
+        "        runtime_name=name,\n",
+        "",
+    ),
+    Mutation(
+        "Fehlt die Datei des aktiven Profils, startet still ein anderes",
+        PROFILE_MANAGER,
+        "        return active if isinstance(active, str) else None\n",
+        "        return active if active and self._path_for(str(active)).is_file() else None\n",
+    ),
+    Mutation(
+        "Ist der Vermerk über das aktive Profil weg, startet still das erste",
+        PROFILE_MANAGER,
+        "        if known and (known != [name] or self.read(name) != text):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Einen beschädigten Vermerk über das aktive Profil kann niemand reparieren",
+        PROFILE_MANAGER,
+        "        except ProfileStoreError:\n"
+        '            return {"active": None, "drafts": self._names()}\n',
+        "        except ZeroDivisionError:\n            raise\n",
+    ),
+    Mutation(
+        "Ein Profil in anderer Zeichenkodierung beendet den Service",
+        PROFILE,
+        "    except (OSError, UnicodeDecodeError) as error:\n",
+        "    except ZeroDivisionError as error:\n",
+    ),
+    Mutation(
+        "Eine beschädigte Werkzeugtabelle kostet die Maschine ihren Bildschirm",
+        SIMULATOR,
+        "            except ToolTableError as error:\n",
+        "            except ZeroDivisionError as error:\n",
+    ),
+    Mutation(
+        "Eine beschädigte Werkzeugtabelle gilt still als leer",
+        TOOL_TABLE_STORE,
+        '            reason = "Der Inhalt ist beschädigt."\n',
+        "            return ToolTableSnapshot(revision=0, tools=())\n",
+    ),
+    Mutation(
+        "Unvollständige Nullpunkte gelten, und was fehlt, steht auf 0",
+        PARAMETERS,
+        "        if source.exists() and not self._is_usable(source):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Protokollordner, der sich nicht anlegen lässt, kostet den Bildschirm",
+        OPERATION_LOG,
+        "        with contextlib.suppress(OSError):\n            self._directory.mkdir(",
+        "        with contextlib.nullcontext():\n            self._directory.mkdir(",
+    ),
+    Mutation(
+        "Auf voller Platte klagt das Protokoll bei jedem Eintrag von Neuem",
+        OPERATION_LOG,
+        "            if reason != self._complaint:\n",
+        "            if True:\n",
+    ),
+    Mutation(
+        "Auf voller Platte nennt der Bildschirm nur einen englischen Fehlercode",
+        ERRORS,
+        '        errno.ENOSPC: f"{place} ist voll.",\n',
+        "",
     ),
     Mutation(
         "Niemand erfährt, dass ein anderes Profil gilt als das genannte",
@@ -455,8 +1001,8 @@ FAULTS: tuple[Mutation, ...] = (
         "Der Platzhalter für ein ungültiges Profil startet eine Steuerung",
         SIMULATOR,
         (
-            "            if self._profile.obstacle is not None:\n"
-            "                raise SimulatorRuntimeError(self._profile.obstacle)\n"
+            "        if self._obstacle is not None:\n"
+            "            raise SimulatorRuntimeError(self._obstacle)\n"
         ),
         "",
     ),
@@ -1509,12 +2055,6 @@ FAULTS: tuple[Mutation, ...] = (
         RECORDER,
         "        if self._clears_for_change:\n            # Ohne eigene Zeile",
         "        if False:\n            # Ohne eigene Zeile",
-    ),
-    Mutation(
-        "Ein nur herausgenommenes Werkzeug gilt als benutzt",
-        RECORDER,
-        ' and self._noted != "feed" and not self._clears_for_change:\n',
-        ' and self._noted != "feed":\n',
     ),
     Mutation(
         "Die Spindel des Simulators läuft nach dem Ausschalten weiter",
@@ -2832,15 +3372,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Absturz des Service gelten alte Nullpunkte",
         PARAMETERS,
-        "        if self._is_usable(self._valid):\n",
-        "        if False:\n",
+        "source = self._valid if self._is_usable(self._valid) else self._stored",
+        "source = self._stored",
     ),
     Mutation(
         "Nach einem Absturz im Lauf gilt ein nie erreichter Nullpunkt",
         PARAMETERS,
-        "        if self._is_usable(self._valid):\n"
-        "            shutil.copyfile(self._valid, self.path)\n",
-        "        if self._is_usable(self.path):\n            pass\n",
+        "source = self._valid if self._is_usable(self._valid) else self._stored",
+        'source = next(self._directory.glob(f"run-*/{self.path.name}"), self._stored)',
     ),
     Mutation(
         "Was das alte LinuxCNC beim Ende schreibt, gilt für den neuen Service",
@@ -3326,12 +3865,6 @@ FAULTS: tuple[Mutation, ...] = (
         "        pass\n",
     ),
     Mutation(
-        "Ein Werkzeug ohne Länge fällt mit G43 nicht auf",
-        RECORDER,
-        "        if self._compensated and offset == 0:\n",
-        "        if False:\n",
-    ),
-    Mutation(
         "Ein gelöschtes Werkzeug in der Spindel fällt nicht auf",
         PROGRAM_CHECK,
         "(*preview.missing_tools, *preview.tools)",
@@ -3342,18 +3875,6 @@ FAULTS: tuple[Mutation, ...] = (
         RECORDER,
         "            differs = abs(now.excess_mm - first.excess_mm) > _SAME_LENGTH_MM\n",
         "            differs = False\n",
-    ),
-    Mutation(
-        "Schon das Anfahren vor G43 gilt als Fehler",
-        RECORDER,
-        "        if works and (tool.length_mm != 0 or offset != 0):\n",
-        "        if tool.length_mm != 0 or offset != 0:\n",
-    ),
-    Mutation(
-        "Zwei Werkzeuge mit negativer Länge gelten als gleich lang",
-        RECORDER,
-        "        if works and (tool.length_mm != 0 or",
-        "        if works and (tool.length_mm > 0 or",
     ),
     Mutation(
         "Ohne G43 am Anfang wird das falsche Werkzeug genannt",
@@ -4521,7 +5042,7 @@ def first_failing_test(mutation: Mutation | None) -> str | None:
                 ignore=shutil.ignore_patterns("__pycache__", ".*_cache", "build", "*.egg-info"),
             )
         if mutation is not None:
-            _apply(mutation, copy / "service" / "src" / mutation.file)
+            _apply(mutation, copy / mutation.path)
         own, others = _tests_in_order(copy / "service" / "tests", mutation)
         return _first_red_test_in(own, copy) or _first_red_test_in(others, copy)
 
@@ -4553,6 +5074,9 @@ def _tests_in_order(directory: Path, mutation: Mutation | None) -> tuple[list[Pa
     Meist genügen die eigenen, dann laden die übrigen gar nicht erst. Von denen kommen die
     wartenden zuletzt. Am Ergebnis ändert die Reihenfolge nichts.
     """
+    if mutation is not None and mutation.path == mutation.file:
+        names = SCRIPT_TESTS.get(mutation.file, ANY_SCRIPT_TESTS)
+        return [directory / name for name in names], []
     module = mutation.file.removesuffix(".py").replace("/", ".") if mutation else ""
     named_alike = f"test_{module.rpartition('.')[2]}.py"
     first = FIRST_TESTS.get(mutation.file, (named_alike,)) if mutation else ()

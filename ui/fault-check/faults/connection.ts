@@ -7,6 +7,11 @@ export const connectionFaults: readonly FaultyFile[] = [
     tests: ['websocket-client'],
     faults: [
       [
+        'Ein zu langes Geheimnis endet in einer Schleife ohne „Stopp“',
+        'const secret = whole.slice(0, longestSecret);',
+        'const secret = whole;',
+      ],
+      [
         'Die Oberfläche fragt nur einmal nach der Zeit',
         'isOnline && steady - this.clockAskedAt >= clockIntervalMs',
         'isOnline && steady < 0',
@@ -486,6 +491,16 @@ export const connectionFaults: readonly FaultyFile[] = [
     tests: ['access-dialog', 'connection', 'safety-styles'],
     faults: [
       [
+        'Am Schlüssel aus dem Terminal klebt die nächste Zeile',
+        "const key = isPassword ? null : keyIn(event.clipboardData.getData('text'));",
+        'const key = null as string | null;',
+      ],
+      [
+        'Aus einem Kennwort mit „#key=“ wird ein anderes',
+        "const key = isPassword ? null : keyIn(event.clipboardData.getData('text'));",
+        "const key = keyIn(event.clipboardData.getData('text'));",
+      ],
+      [
         'Hinter der Anmeldung liegt nichts geschützt',
         '  const surface = useCover<HTMLFormElement>();\n',
         '  const [surface] = useState(() => ({ current: null as HTMLFormElement | null }));\n',
@@ -507,18 +522,18 @@ export const connectionFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein mitkopiertes Leerzeichen macht den Schlüssel ungültig',
-        'beforeKey.length)).trim();',
-        'beforeKey.length));',
+        '?? typed.trim();',
+        '?? typed;',
       ],
       [
         'Die ganze Adresse aus dem Terminal gilt als falscher Schlüssel',
-        "method === 'access_key' ? typed.indexOf(beforeKey) : -1",
-        'method === null ? typed.indexOf(beforeKey) : -1',
+        "(method === 'access_key' ? keyIn(typed) : null)",
+        '(method === null ? keyIn(typed) : null)',
       ],
       [
         'Ein Kennwort, das wie eine Adresse aussieht, geht verstümmelt hinaus',
-        "method === 'access_key' ? typed.indexOf(beforeKey) : -1",
-        'method !== null ? typed.indexOf(beforeKey) : -1',
+        "(method === 'access_key' ? keyIn(typed) : null)",
+        '(method !== null ? keyIn(typed) : null)',
       ],
       [
         'Das Geheimnis bleibt nach der Anmeldung im Feld stehen',
