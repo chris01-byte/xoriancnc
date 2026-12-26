@@ -571,6 +571,29 @@ def test_the_question_for_the_tool_comes_back_until_somebody_has_looked(doubtful
     assert _tool_confirmed(doubtful) is True
 
 
+def test_after_an_interrupted_run_the_check_is_stricter(shop: Shop) -> None:
+    """# SAFETY: Der Fräser steht dann meist noch im Werkstück, auch nach dem Laden."""
+    summary = replace(shop.previews.summary, low_start_line_after_a_stop=1)
+    shop.previews.summary = summary
+    shop.load()
+    assert _codes(shop.check()) == []
+
+    shop.control.run_interrupted = True
+    assert _codes(shop.check()) == ["low_start"]
+
+
+def test_only_where_the_spindle_leads_the_path_is_unknown(shop: Shop) -> None:
+    """Mit G74 und G84 stimmt sie auf 0,04 mm. Trotzdem lief es ohne Überwachung des Bereichs."""
+    for line, expected in (("tapping_cycle_line", True), ("tapping_line", False)):
+        shop.previews.summary = replace(shop.previews.summary, **{line: 3})
+        shop.load()
+        (code,) = _codes(shop.check())
+        shop.start(code)
+        assert (shop.control.requests[-1][1]["checked_range"] is not None) == expected
+        shop.previews.summary = replace(shop.previews.summary, **{line: None})
+        shop.control.activity = "idle"
+
+
 def test_a_program_that_begins_with_another_tool_does_not_answer_it(doubtful: Shop) -> None:
     """Es kann vor seinem ersten Wechsel enden."""
     summary = doubtful.previews.summary

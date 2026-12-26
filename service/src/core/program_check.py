@@ -37,11 +37,13 @@ FindingCode = Literal[
     "tool_table_changed",
     "tool_change_aborted",
     "low_start",
+    "zero_from_position",
     "slanting_move",
     "slanting_move_in_air",
     "wcs_changed",
     "probing",
     "tapping",
+    "tapping_cycle",
     "unset_parameter",
     "preview_failed",
     "corners_rounded",
@@ -57,10 +59,12 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "tool_table_changed",
         "tool_change_aborted",
         "low_start",
+        "zero_from_position",
         "slanting_move",
         "wcs_changed",
         "probing",
         "tapping",
+        "tapping_cycle",
         "unset_parameter",
         "preview_failed",
     }
@@ -126,8 +130,8 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
     "turning_cycle": "G70 bis G72 sind Zyklen zum Drehen. An einer Fräse gibt es sie nicht.",
     "unfinished_cycle": (
         "Die Bohrzyklen G87 und G88 sind in LinuxCNC nicht fertig. G88 hält in der Tiefe an, und "
-        "von dort führe das Programm seitwärts weiter. Bitte einen anderen Zyklus benutzen, etwa "
-        "G85 oder G89."
+        "von dort führe das Programm seitwärts weiter. Statt G88 gehen G85 und G89. Senken von "
+        "unten (G87) bitte als einzelne Wege schreiben."
     ),
     "no_end": (
         "Hier endet die Datei ohne M2, M30 oder %. LinuxCNC führe alles und bräche dann mit einem "
@@ -274,8 +278,13 @@ def find_problems(
     wcs: str,
     last_wcs: str | None,
     aborted: AbortedChange | None = None,
+    *,
+    run_interrupted: bool = False,
 ) -> tuple[Finding, ...]:
-    """Prüfe eine Vorschau vom jetzigen Stand aus. Sperrende Befunde zuerst, Hinweise zuletzt."""
+    """Prüfe eine Vorschau vom jetzigen Stand aus. Sperrende Befunde zuerst, Hinweise zuletzt.
+
+    ``run_interrupted`` heißt: Der letzte Lauf endete, bevor sein Programm zu Ende war.
+    """
     findings: list[Finding] = []
     if unsafe is not None:
         line, reason = unsafe
@@ -298,14 +307,15 @@ def find_problems(
                     preview.tool_table_line,
                 )
             )
-        if preview.low_start_line is not None:
+        findings.extend(_low_start(preview, run_interrupted=run_interrupted))
+        if preview.zero_from_start_line is not None:
             findings.append(
                 Finding(
-                    "low_start",
-                    "Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt "
-                    "steht, und erst danach nach oben. Steht der Fräser noch im Werkstück, zieht "
-                    "er quer hindurch. Dann abbrechen, Z nach oben fahren und neu prüfen.",
-                    preview.low_start_line,
+                    "zero_from_position",
+                    "Das Programm legt hier seinen Nullpunkt dorthin, wo die Maschine beim Start "
+                    "steht (G92 oder G10 L20). Steht sie nicht genau dort, etwa nach einem Stopp, "
+                    "fährt es an der falschen Stelle und in der falschen Tiefe.",
+                    preview.zero_from_start_line,
                 )
             )
         if preview.slanting_move is not None:
@@ -333,10 +343,10 @@ def find_problems(
         if preview.tapping_cycle_line is not None:
             findings.append(
                 Finding(
-                    "tapping",
+                    "tapping_cycle",
                     "Gewindebohren mit G74 oder G84: LinuxCNC kehrt die Spindel um, ohne die Achse "
                     "daran zu koppeln. Das geht nur mit einem Ausgleichsfutter, sonst bricht der "
-                    "Bohrer.",
+                    "Bohrer. Der Regler für den Vorschub wirkt dabei nicht.",
                     preview.tapping_cycle_line,
                 )
             )
@@ -369,6 +379,25 @@ def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:
     found = preview.unsupported
     if found is not None:
         yield Finding("unsupported_code", _UNSUPPORTED[found.kind], found.line)
+
+
+def _low_start(preview: Summary, *, run_interrupted: bool) -> Iterator[Finding]:
+    """Frage, ob der Fräser frei steht, bevor das Programm in dieser Höhe zur Seite fährt."""
+    line = preview.low_start_line
+    begins = "Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht"
+    ends = ", und erst danach nach oben."
+    if run_interrupted:
+        # SAFETY: Now the cutter is most likely still in the workpiece. So the question does not
+        # depend on whether the program gives away its height for going sideways.
+        line = preview.low_start_line_after_a_stop if line is None else line
+        begins, ends = f"Der letzte Lauf ist abgebrochen. {begins}", "."
+    if line is not None:
+        yield Finding(
+            "low_start",
+            f"{begins}{ends} Steht der Fräser noch im Werkstück, zieht er quer hindurch. Dann "
+            "abbrechen, Z nach oben fahren und neu prüfen.",
+            line,
+        )
 
 
 def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> Iterator[Finding]:
@@ -490,8 +519,8 @@ def _missing_tools(preview: Summary, tools: Mapping[int, ToolData]) -> tuple[Use
 def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Finding]:
     """Finde Werkzeuge, mit deren Länge LinuxCNC nicht richtig rechnet.
 
-    Fährt das Programm mit einem einzigen Werkzeug ohne Länge und ohne G43, stimmt es: Dann ist der
-    Nullpunkt mit diesem Werkzeug gesetzt.
+    Hat in der Tabelle nichts eine Länge und kommt kein G43 vor, stimmt es: Dann ist der Nullpunkt
+    mit dem einen Werkzeug gesetzt, mit dem das Programm fährt.
     """
     warned = set()
     for used in preview.without_length:
@@ -529,20 +558,33 @@ def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Findin
                 "ein falsches H?"
             )
         yield Finding("tool_length_mismatch", message, wrong.line)
-    if preview.wrong_lengths:
-        return  # Der Unterschied zweier Längen sagt schon alles.
+    named = {wrong.number for wrong in preview.wrong_lengths}
     for used in preview.uncompensated:
         tool = tools.get(used.number)
-        if tool is not None:
-            length = _number(abs(tool.length_mm))
-            # SAFETY: If Z was set with the compensation on, a G49 at the beginning of the program
-            # lowers the tip by the whole length. Nobody but the operator knows how it was set.
+        # SAFETY: If Z was set with the compensation on, a G49 at the beginning of the program
+        # lowers the tip by the whole length. Nobody but the operator knows how it was set.
+        only_right_if = (
+            "Das stimmt nur, wenn Z mit genau diesem Werkzeug und ohne Längenkorrektur auf 0 "
+            "gesetzt ist."
+        )
+        if tool is not None and tool.number not in named:
+            too = "tief" if tool.length_mm > 0 else "hoch"
             yield Finding(
                 "tool_length_unused",
-                f"Werkzeug T{used.number} ist laut Werkzeugtabelle {length} mm lang, aber das "
-                "Programm rechnet ohne diese Länge (kein G43). Das stimmt nur, wenn Z mit genau "
-                "diesem Werkzeug und ohne Längenkorrektur auf 0 gesetzt ist. Sonst fährt es bis zu "
-                f"{length} mm zu tief.",
+                f"Werkzeug T{used.number} ist laut Werkzeugtabelle {_number(tool.length_mm)} mm "
+                f"lang, aber das Programm rechnet ohne diese Länge (kein G43). {only_right_if} "
+                f"Sonst fährt es bis zu {_number(abs(tool.length_mm))} mm zu {too}.",
+                used.line,
+            )
+        elif used.number == 0 and any(tool.length_mm for tool in tools.values()):
+            # SAFETY: After every restart LinuxCNC believes in an empty spindle and G49, but the
+            # zero point is still there. The same program went 50 mm deeper than the day before.
+            yield Finding(
+                "tool_length_unused",
+                "Laut Steuerung ist kein Werkzeug in der Spindel, so ist es nach jedem Neustart. "
+                f"Das Programm rechnet deshalb ohne Werkzeuglänge. {only_right_if} Sonst fährt es "
+                "um die ganze Länge zu tief. Steckt schon eines, etwa T3, in MDI "
+                f"{naming_lines(3)} eingeben und neu prüfen.",
                 used.line,
             )
 

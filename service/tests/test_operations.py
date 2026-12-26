@@ -1789,6 +1789,34 @@ def test_the_outcome_names_who_ended_the_program(how: str, outcome: str) -> None
     assert len(bench.events("program_ended")) == 1
 
 
+@pytest.mark.parametrize("fault", [False, True], ids=["stopped", "error in the program"])
+def test_an_interrupted_run_is_remembered_until_one_has_finished(fault: bool) -> None:
+    """# SAFETY: Meist steht der Fräser noch im Teil, auch wenn jemand danach eine berichtigte
+    Fassung lädt. Beim Start zog er quer hindurch, und niemand fragte."""
+    bench = _in_program([Move(1, 30.0), Fault(2, "Zu tief"), Move(3, 0.0)] if fault else PART)
+
+    def interrupted() -> object:
+        machine = bench.status["machine"]
+        assert isinstance(machine, Mapping)
+        return machine["run_interrupted"]
+
+    assert interrupted() is False
+    if not fault:
+        bench.request("program.stop")
+    bench.run_until("idle")
+    assert interrupted() is True
+
+    bench.machine.programs["/next.ngc"] = PART
+    bench.request("program.load", name="next.ngc", path="/next.ngc")
+    assert (bench.program["state"], interrupted()) == ("loaded", True)
+
+    revision = bench.status["machine"]["revision"]  # type: ignore[index]
+    order = {"revision": revision, "checked_range": None, "tool_confirmed": False}
+    assert bench.request("program.start", **order)["status"] == "accepted"
+    bench.run_until("idle")
+    assert (bench.program["state"], interrupted()) == ("finished", False)
+
+
 def test_a_program_can_be_loaded_while_the_machine_is_off() -> None:
     bench = Bench().ready()
     bench.machine.programs[PROGRAM] = PART

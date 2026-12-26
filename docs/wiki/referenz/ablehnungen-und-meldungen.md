@@ -46,15 +46,17 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `unsupported_code` | ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau |
 | `tool_length_zero` | LinuxCNC rechnet mit der Werkzeuglänge 0 |
 | `tool_length_mismatch` | ein Werkzeug arbeitet mit einer Länge, die nicht seine ist |
-| `tool_length_unused` | ein Werkzeug hat laut Tabelle eine Länge, aber das Programm rechnet ohne sie |
+| `tool_length_unused` | das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt |
 | `tool_table_changed` | das Programm ändert Werkzeuglängen |
 | `tool_change_aborted` | der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren |
-| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und erst danach nach oben |
+| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen, zählt dafür jede höhere Stelle im Programm |
+| `zero_from_position` | das Programm legt seinen Nullpunkt dorthin, wo das Werkzeug beim Start steht |
 | `slanting_move` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann |
 | `slanting_move_in_air` | dasselbe, aber nach den Schnitten davor über dem Werkstück |
 | `wcs_changed` | es gilt ein anderes Nullpunktsystem als zuletzt |
 | `probing` | das Programm tastet an, die Bahn danach ist unbekannt |
-| `tapping` | Gewinde, bei dem Spindel und Achse nicht genau zusammenpassen |
+| `tapping` | Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert |
+| `tapping_cycle` | Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen |
 | `unset_parameter` | das Programm liest einen Wert, den es nicht selbst gesetzt hat |
 | `preview_failed` | ohne Vorschau ist nichts davon geprüft |
 | `corners_rounded` | das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht |

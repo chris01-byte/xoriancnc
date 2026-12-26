@@ -16,6 +16,9 @@ from typing import Final, Literal
 from core.preview.job import ParameterUse, PreviewError, Unsupported, UsedTool
 from core.run_copy import for_linuxcnc
 
+HeightSource = Literal["work", "machine"]
+"""Eine Höhe über dem Nullpunkt des Werkstücks oder eine feste Stelle der Maschine."""
+
 MARK: Final = "\x02"
 """Dieses Zeichen steht in keinem Programm. Folgt eine Zahl, kommt als Nächstes diese Zeile."""
 # Gewöhnliche Kommentare meldet LinuxCNC bei Fräserradiuskorrektur erst einige Sätze später.
@@ -59,6 +62,11 @@ _INCHES: Final = re.compile(rb"g(?:0*20(?!\d)|\D)")
 _SETS_SYSTEM: Final = re.compile(rb"g(?:0*10(?!\d)|\D)")
 # Auch Winkel und Radius. Das X in FIX und XOR ist keines.
 _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
+_HEIGHT: Final = re.compile(rb"(?<![a-z])z")
+_ANY_AXIS: Final = re.compile(rb"(?<![a-z])[xyz]")
+_MACHINE_COORDINATES: Final = re.compile(rb"g0*53(?![\d.])")
+_FIXED_PLACE: Final = re.compile(rb"g0*(?:28|30)(?![\d.])")
+_DISTANCE_MODE: Final = re.compile(rb"g0*9([01])(?![\d.])")
 _RESTORES_MODES: Final = re.compile(rb"m0*7[023](?!\d)")
 # Jeder Bogen mit Mittelpunkt hat einen dieser Buchstaben. Ein Kreis mit R kann nicht voll sein.
 _ARC: Final = re.compile(rb"[ijk]")
@@ -203,6 +211,27 @@ class ProgramText:
         return (
             0 < number <= len(self._codes) and _SIDEWAYS.search(self._codes[number - 1]) is not None
         )
+
+    def height_of(self, number: int, *, in_steps: bool) -> HeightSource | None:
+        """Nenne, worauf sich die Höhe bezieht, auf die ein Satz Z fährt.
+
+        ``None`` heißt: Er nennt keine, oder er zählt sie vom jetzigen Ort aus. ``in_steps`` heißt:
+        Vor ihm gilt G91.
+        """
+        if not 0 < number <= len(self._codes):
+            return None
+        code = self._codes[number - 1]
+        goes_home = _FIXED_PLACE.search(code) is not None
+        if _HEIGHT.search(code) is None:
+            # Mit G28 und G30 ohne jede Achse fahren alle.
+            return "machine" if goes_home and _ANY_AXIS.search(code) is None else None
+        if _MACHINE_COORDINATES.search(code) is not None:
+            return "machine"
+        mode = _DISTANCE_MODE.search(code)
+        is_absolute = not in_steps if mode is None else mode[1] == b"0"
+        if is_absolute:
+            return "work"  # Auch G28 fährt dann zuerst dorthin.
+        return "machine" if goes_home else None
 
     def is_control(self, number: int) -> bool:
         """Melde, ob hier ein Unterprogramm oder eine Schleife beginnt oder endet.

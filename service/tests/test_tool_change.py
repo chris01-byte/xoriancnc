@@ -36,6 +36,8 @@ TOOLS = [
 ]
 X, Y, Z = POSITIONS
 _ON_TOP_MM = 0.01
+_NO_LENGTH = "tool_length_unused"
+"""In der Tabelle stehen Längen. Wer ohne ``G43`` auf eine Höhe fährt, wird gefragt."""
 
 
 @pytest.fixture(scope="module")
@@ -122,18 +124,19 @@ def test_the_check_knows_how_often_the_program_waits(
 
 
 @pytest.mark.parametrize(
-    ("name", "changes"), [("nut.ngc", []), ("drei-werkzeuge.ngc", [1, 2, 3, 0])]
+    ("name", "changes", "questions"),
+    [("nut.ngc", [], [_NO_LENGTH]), ("drei-werkzeuge.ngc", [1, 2, 3, 0], [])],
 )
 def test_the_examples_for_the_acceptance_run_to_the_end(
-    workplace: Workplace, repository_root: Path, name: str, changes: list[int]
+    workplace: Workplace, repository_root: Path, name: str, changes: list[int], questions: list[str]
 ) -> None:
     """Mit ihnen nimmt der Betreiber die Steuerung am Simulator ab (F1)."""
     workplace.load(_example(repository_root, name), name)
     workplace.accept("override.set", target="feed", value=200.0)
     check = workplace.check()
-    assert (check["findings"], check["tool_changes"]) == ([], len(changes))
+    assert (codes(check), check["tool_changes"]) == (questions, len(changes))
 
-    assert workplace.start(check)["status"] == "accepted"
+    assert workplace.start(check, *questions)["status"] == "accepted"
     assert [_confirm(workplace) for _ in changes] == changes
     assert workplace.finish(50.0) == "finished"
 
@@ -196,13 +199,14 @@ def test_z_leaves_the_contour_at_a_slant_only_with_a_question(
     Maschine. Dorthin fährt es mit Z nach oben, im Eilgang in die fertige Kontur (B-105)."""
     workplace.load(_OUT_OF_THE_CONTOUR.format(before_the_change))
     check = workplace.check()
-    (found,) = check["findings"]
+    (length, found) = check["findings"]
+    assert (length["code"], length["line"]) == (_NO_LENGTH, 2)
     assert (found["code"], found["severity"], found["line"]) == ("slanting_move", "confirm", 7)
     assert "hier um 3 mm" in found["message"]
-    assert workplace.start(check)["reason"] == "confirmation_required"
+    assert workplace.start(check, _NO_LENGTH)["reason"] == "confirmation_required"
 
     begin = time.monotonic()
-    assert workplace.start(check, "slanting_move")["status"] == "accepted"
+    assert workplace.start(check, _NO_LENGTH, "slanting_move")["status"] == "accepted"
     _confirm(workplace)
     assert workplace.finish() == "finished"
     # Die Frage stellt sich zu Recht: So weit fuhr Y wirklich mit.
@@ -217,12 +221,12 @@ def test_cancelling_the_length_does_not_hide_the_slant(
     Prüfung hielt das Werkzeug danach für herausgefahren und sagte nichts."""
     workplace.rig.move("M61 Q3")
     workplace.load(
-        "G21 G90\nG43 H3\nG0 X100 Y100 Z-90\nG41 D3\nG1 X120 Y110 F3000\nG1 X160\nG40 G49\n"
-        "G53 G0 Z0\nM2\n"
+        "G21 G90\nG43 H3\nG0 Z-40\nG0 X100 Y100 Z-90\nG41 D3\nG1 X120 Y110 F3000\nG1 X160\n"
+        "G40 G49\nG53 G0 Z0\nM2\n"
     )
     check = workplace.check()
     (found,) = check["findings"]
-    assert (found["code"], found["line"]) == ("slanting_move", 8)
+    assert (found["code"], found["line"]) == ("slanting_move", 9)
 
     begin = time.monotonic()
     assert workplace.start(check, "slanting_move")["status"] == "accepted"
@@ -233,11 +237,12 @@ def test_cancelling_the_length_does_not_hide_the_slant(
 
 
 @pytest.mark.parametrize("instead_of_g40", ["G40 G1 Y120", "G40\nG1 Y115", "G0 Z-5\nG40"])
-def test_a_program_that_leaves_the_contour_properly_starts_without_a_question(
+def test_nobody_is_asked_about_a_program_that_leaves_the_contour_properly(
     workplace: Workplace, observer: Observer, instead_of_g40: str
 ) -> None:
     """Auch, wer erst herausfährt und dann abschaltet. So macht es das Beispiel von LinuxCNC."""
-    begin = _start(workplace, _OUT_OF_THE_CONTOUR.replace("G40", instead_of_g40).format(""))
+    text = _OUT_OF_THE_CONTOUR.replace("G40", instead_of_g40).format("")
+    begin = _start(workplace, text, _NO_LENGTH)
     _confirm(workplace)
     assert workplace.finish() == "finished"
     rising = [sample for sample in _rising(observer, begin) if sample.pins[Z] < -5.1]
@@ -260,7 +265,7 @@ def test_the_operator_sees_whether_the_spindle_stands(
     workplace: Workplace, observer: Observer
 ) -> None:
     """LinuxCNC schaltet sie aus, wartet aber nicht auf ihren Stillstand."""
-    begin = _start(workplace, _FROM_THE_POCKET)
+    begin = _start(workplace, _FROM_THE_POCKET, _NO_LENGTH)
     change = _wait_for_the_change(workplace)
 
     # Aus ist sie, bevor Z losfährt.
@@ -277,7 +282,8 @@ def test_the_operator_sees_whether_the_spindle_stands(
 
 def test_line_and_progress_stay_known(workplace: Workplace, observer: Observer) -> None:
     """LinuxCNC nennt für die Fahrt nach oben keine Zeile. Der Fortschritt war dann unbekannt."""
-    _start(workplace, "G21 G90\nG1 X20 Z-60 F3000\nT1 M6\nG4 P0.3\nG0 X60\nM2\n")
+    text = "G21 G90\nG1 X20 Z-60 F3000\nT1 M6\nG4 P0.3\nG0 X60\nM2\n"
+    _start(workplace, text, _NO_LENGTH)
     seen = [
         program
         for _, program in workplace.watch(lambda _now: workplace.rig.activity == "tool_change")
@@ -299,7 +305,7 @@ def test_the_line_does_not_jump_back_after_the_change(
     """Steht Z schon oben, fährt vor dem Wechsel nichts. LinuxCNC nannte danach wieder die Zeile
     davor, solange die Spindel hochlief. Im Einzelsatz bis zum nächsten Druck auf „Weiter“."""
     text = "G21 G90\nG1 X20 Z-10 F3000\nG53 G0 Z0\nT1 M6\nM3 S2000\nG4 P0.5\nG0 X60\nM2\n"
-    _start(workplace, text)
+    _start(workplace, text, _NO_LENGTH)
     _wait_for_the_change(workplace)
     waiting = workplace.program
     _confirm(workplace)
@@ -312,7 +318,7 @@ def test_the_line_does_not_jump_back_after_the_change(
     workplace.rig.until("idle")
     workplace.accept("program.set_single_block", enabled=True)
     try:
-        _start(workplace, text)
+        _start(workplace, text, _NO_LENGTH)
         seen = []
         while workplace.rig.activity != "idle":
             seen.append(workplace.program)
@@ -424,12 +430,16 @@ def _assert_only_forward(seen: list[dict[str, Any]]) -> None:
     assert lines == sorted(lines)
 
 
-def _start(workplace: Workplace, text: str) -> float:
-    """Lade, prüfe und starte ein Programm. Zurück kommt der Zeitpunkt davor."""
+def _start(workplace: Workplace, text: str, *questions: str) -> float:
+    """Lade, prüfe und starte ein Programm, und beantworte genau diese Fragen.
+
+    Zurück kommt der Zeitpunkt vor dem Start."""
     workplace.load(text)
     check = workplace.check()
+    asked = [found["code"] for found in check["findings"] if found["severity"] == "confirm"]
+    assert asked == list(questions), check["findings"]
     begin = time.monotonic()
-    assert workplace.start(check)["status"] == "accepted", check["findings"]
+    assert workplace.start(check, *questions)["status"] == "accepted"
     return begin
 
 
@@ -479,7 +489,8 @@ def _while_waiting(observer: Observer) -> Sample:
 
     Unter Last hängt der Beobachter hinterher. Dann stammt seine letzte Zeile noch aus der Fahrt.
     """
-    return observer.wait_for(lambda sample: bool(sample.pins[TOOL_CHANGE]), "die Anforderung")
+    first = observer.wait_for(lambda sample: bool(sample.pins[TOOL_CHANGE]), "die Anforderung")
+    return observer.wait_for(lambda sample: sample.time > first.time, "die Zeile danach")
 
 
 def _rising(observer: Observer, begin: float) -> list[Sample]:
@@ -495,9 +506,14 @@ def _rising(observer: Observer, begin: float) -> list[Sample]:
 
 
 def _requests(observer: Observer, begin: float) -> list[Sample]:
-    """Jeder Augenblick, in dem LinuxCNC ein Werkzeug zu verlangen begann."""
+    """Jeder Augenblick, kurz nachdem LinuxCNC ein Werkzeug zu verlangen begann.
+
+    Es ist jeweils die zweite Zeile. Steht der ganze Rechner kurz still, holt der Echtzeitteil
+    danach alles auf einmal nach. In der ersten ist die Lage dann älter als die Anforderung.
+    """
+    samples = _since(observer, begin)
     return [
-        sample
-        for earlier, sample in pairwise(_since(observer, begin))
+        after
+        for (earlier, sample), after in zip(pairwise(samples), samples[2:], strict=False)
         if sample.pins[TOOL_CHANGE] and not earlier.pins[TOOL_CHANGE]
     ]

@@ -86,7 +86,7 @@ def test_a_missing_g43_after_a_change_is_noticed(workplace: Workplace, observer:
     check = workplace.check()
 
     (finding,) = check["findings"]
-    assert (finding["code"], finding["line"]) == ("tool_length_mismatch", 9)
+    assert (finding["code"], finding["line"]) == ("tool_length_mismatch", 8)  # schon im Eilgang
     assert "T5" in finding["message"]
     assert workplace.start(check)["reason"] == "confirmation_required"
     assert workplace.start(check, "tool_length_mismatch")["status"] == "accepted"
@@ -111,6 +111,60 @@ def test_a_length_that_nobody_uses_is_asked_for(workplace: Workplace, observer: 
     assert workplace.finish() == "finished"
     # Mit der Korrektur stünde die Achse 50 mm höher.
     assert _reached(observer, 2, min) == pytest.approx(-20.0, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("before", "text", "found"),
+    [
+        # So ist es nach jedem Neustart: LinuxCNC weiß nicht, was steckt, aber der Nullpunkt von
+        # gestern gilt noch.
+        ("M61 Q0;G49", "G0 Z-5\nG1 X20 Z-10 F600", ("tool_length_unused", 1)),
+        ("M61 Q5;G43", "G90 G40 G49 G80\nG0 Z-5\nT5 M6\nG43\nG0 Z-60", ("tool_length_mismatch", 2)),
+        ("M61 Q5;G43", "G49\nG0 Z-5\nG0 X0 Y0", ("tool_length_unused", 2)),
+        ("M61 Q5;G43", "G0 Z-60\nG49\nG0 Z-5", ("tool_length_mismatch", 3)),
+        ("M61 Q5;G49", "G0 Z-5\nG43\nG0 Z-60", ("tool_length_mismatch", 1)),
+        # Bohren nennt die Tiefe nur in der ersten Zeile.
+        ("M61 Q5;G49", "G81 X20 Y20 Z-9 R-5 F600\nX30\nG80", ("tool_length_unused", 1)),
+        # Eine Stelle der Maschine und Schritte hängen nicht von der Länge ab.
+        ("M61 Q5;G49", "G53 G0 Z-5\nG91 G0 Z-3\nG0 X4\nG28 Z0\nG90 G0 X0", None),
+    ],
+    ids=[
+        *("after a restart", "G49 before the change", "never G43", "G49 at the end", "only M61"),
+        *("a cycle", "nothing depends on it"),
+    ],
+)
+def test_every_height_needs_the_length_of_the_tool(
+    workplace: Workplace, before: str, text: str, found: tuple[str, int] | None
+) -> None:
+    """# SAFETY: Eilgänge zählten nicht, und nach einem Neustart fragte niemand. Gemessen stand die
+    Spitze dann bis 60 mm tief im Werkstück."""
+    for line in before.split(";"):
+        workplace.rig.move(line)
+    workplace.load(f"{text}\nM2\n")
+    findings = [(finding["code"], finding["line"]) for finding in workplace.check()["findings"]]
+    assert findings == ([] if found is None else [found])
+
+
+def test_a_stopped_run_is_remembered_even_after_loading(workplace: Workplace) -> None:
+    """# SAFETY: Eine einzige Kontur verrät nicht, wie hoch das Teil ist. Der Fräser stand noch in
+    ihr, und der nächste Start zog ihn im Eilgang quer hindurch."""
+    contour = "G0 X20 Y20\nG1 Z-20 F3000\nG1 X90 F600\nG0 Z-5\nM2\n"
+    workplace.rig.move("M61 Q9")
+    workplace.rig.move("G0 X10 Y20 Z-5")
+    workplace.load(contour)
+    assert codes(workplace.check()) == []
+    assert workplace.start(workplace.check())["status"] == "accepted"
+    workplace.watch(lambda program: program["line"] == 3, 20.0)
+    workplace.accept("program.stop")
+    workplace.rig.until("idle")
+
+    workplace.load(contour.replace("F600", "F900"))
+    (finding,) = workplace.check()["findings"]
+    assert (finding["code"], finding["line"]) == ("low_start", 1)
+    assert "letzte Lauf ist abgebrochen" in finding["message"]
+
+    workplace.rig.move("G0 Z-5")
+    assert codes(workplace.check()) == []
 
 
 def test_setting_off_sideways_in_the_depth_is_asked_for(

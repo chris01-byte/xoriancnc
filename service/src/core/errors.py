@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+
 from core.state_machine import RejectionReason
 
 
@@ -18,6 +20,20 @@ class SimulatorUnavailableError(SimulatorRuntimeError):
 
 class SimulatorStartupError(SimulatorRuntimeError):
     """Der gestartete LinuxCNC-Simulator wurde nicht betriebsbereit."""
+
+
+def plain_reason(error: OSError, place: str = "Die Festplatte") -> str:
+    """Sage in einem deutschen Satz, was einer Datei fehlt. ``place`` ist, wo sie liegt."""
+    sentences = {
+        errno.ENOSPC: f"{place} ist voll.",
+        errno.EDQUOT: f"{place} ist voll.",
+        errno.EROFS: f"{place} lässt sich nur lesen.",
+        errno.EIO: f"{place} meldet einen Fehler.",
+        errno.EACCES: "Die Rechte reichen dafür nicht.",
+        errno.EPERM: "Die Rechte reichen dafür nicht.",
+        errno.ENOENT: "Es gibt sie nicht.",
+    }
+    return sentences.get(error.errno or 0, f"{error.strerror or error}.")
 
 
 class CommandRejectedError(Exception):

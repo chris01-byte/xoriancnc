@@ -33,11 +33,12 @@ MISSING_TOOL = "Requested tool {} not found in the tool table"
 NOT_A_NUMBER = "Calculation resulted in 'not a number'"
 
 
-_NO_STATE = ("motion_mode", "path_mode", "feed_mode", "speed")
+_NO_STATE = ("motion_mode", "path_mode", "feed_mode", "distance_mode", "speed")
 
 
 class FakeGcode:
-    """Versteht Geraden, Bögen in XY, Werkzeugwechsel, G43, G4, G38.2, M100 und M2.
+    """Versteht Geraden, auch mit G91, Bögen in XY, Werkzeugwechsel, G43, G4, G38.2, G92 mit G10
+    L20, M100 und M2.
 
     ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist. Es gibt ein einziges
     Unterprogramm, von ``o1 sub`` bis ``o1 endsub``. Das Modul und der Blick in seinen Interpreter
@@ -76,6 +77,7 @@ class FakeGcode:
         self._place = dict.fromkeys("XYZ", 0.0)
         """Wo der Interpreter die Spitze glaubt."""
         self._offset = dict.fromkeys("XYZ", 0.0)
+        self._shift = dict.fromkeys("XYZ", 0.0)
         self._selected = 0
         canon.next_line(SimpleNamespace(sequence_number=0, **dict.fromkeys(_NO_STATE, 0)))
         canon.set_g5x_offset(1, *(0.0,) * 9)
@@ -93,6 +95,7 @@ class FakeGcode:
         saved = Path(canon.parameter_file).read_text(encoding="ascii").split()
         values = {name: float(value) for name, value in zip(saved[::2], saved[1::2], strict=False)}
         state = {"motion_mode": 800, "path_mode": 640, "feed_mode": 940, "speed": 0.0}
+        state["distance_mode"] = 900
         self._state, number = state, 0
         begin = time.monotonic()
         while number < len(lines):
@@ -203,7 +206,11 @@ class FakeGcode:
             canon.dwell(float(words["P"]))
         elif code in {"0", "1", "38.2"}:
             moves = {"0": "straight_traverse", "1": "straight_feed", "38.2": "straight_probe"}
-            self._go(getattr(canon, moves[code]), self._target(words))
+            target = self._target(words)
+            if self._in_steps(line):
+                steps = {axis: float(words.get(axis, 0.0)) for axis in "XYZ"}
+                target = {axis: self._place[axis] + steps[axis] for axis in "XYZ"}
+            self._go(getattr(canon, moves[code]), target)
         elif code in {"2", "3"}:
             center = [self._place["X"] + float(words["I"]), self._place["Y"] + float(words["J"])]
             target = self._target(words)
@@ -215,10 +222,20 @@ class FakeGcode:
             self._place = target
         elif words.get("M", "").startswith("1") and len(words["M"]) == 3:
             canon.user_defined_function(int(words["M"]) - 100, 0.0, 0.0)
-        elif code not in {None, "10", "61", "64", "90"}:
+        elif code == "92" or "G10 L20" in line:
+            shift = {axis: self._place[axis] - self._target(words)[axis] for axis in "XYZ"}
+            self._shift = {axis: self._shift[axis] + shift[axis] for axis in "XYZ"}
+            canon.set_g92_offset(*(self._shift[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
+            self._place = self._target(words)
+        elif code not in {None, "10", "61", "64", "90", "91"}:
             self._error = "Unknown g code used"
             return False
+        self._state["distance_mode"] = 910 if self._in_steps(line) else 900
         return True
+
+    def _in_steps(self, line: str) -> bool:
+        """Melde, ob ab diesem Satz G91 gilt. Der Zustand nennt es erst mit dem nächsten."""
+        return "G91" in line or (self._state["distance_mode"] == 910 and "G90" not in line)
 
     def _compensate(self, canon: Any, offset: dict[str, float]) -> None:
         """Die Achsen bleiben stehen. Nur die Spitze ist danach woanders."""

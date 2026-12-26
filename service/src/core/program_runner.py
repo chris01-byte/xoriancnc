@@ -59,6 +59,8 @@ class MachineBasis:
     tools: Mapping[int, ToolData]
     """Die Werkzeuge, mit denen LinuxCNC rechnet, nach ihrer Nummer."""
     aborted_change: AbortedChange | None
+    run_interrupted: bool
+    """Der letzte Lauf endete, bevor sein Programm zu Ende war."""
     parameters: bytes
     ini: bytes
 
@@ -214,6 +216,7 @@ class ProgramRunner:
                 basis.start.offsets.wcs,
                 self._machine.last_wcs,
                 basis.aborted_change,
+                run_interrupted=basis.run_interrupted,
             ),
             origin=basis.origin,
             axes=self._profile.axes,

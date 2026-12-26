@@ -280,9 +280,14 @@ class Summary:
     """Damit fährt das Programm bei eingeschalteter Längenkorrektur (G43), und die ist 0."""
     wrong_lengths: tuple[WrongLength, ...] = ()
     uncompensated: tuple[UsedTool, ...] = ()
-    """Damit arbeitet das Programm ohne Längenkorrektur, obwohl die Tabelle eine Länge nennt."""
+    """Damit fährt es ohne Längenkorrektur auf eine Höhe über dem Werkstück, obwohl die Tabelle eine
+    Länge nennt oder niemand weiß, was in der Spindel steckt (0)."""
     low_start_line: int | None = None
     """Hier fährt es zur Seite, bevor es selbst eine Höhe wählt, und danach nach oben."""
+    low_start_line_after_a_stop: int | None = None
+    """Dasselbe, wenn der letzte Lauf abgebrochen ist. Dann genügt jede höhere Stelle."""
+    zero_from_start_line: int | None = None
+    """Hier legt es seinen Nullpunkt dorthin, wo die Maschine beim Start steht."""
     probing_line: int | None = None
     tapping_line: int | None = None
     """Gewinde mit ``G33.1``, bei dem die Achse der Spindel folgt."""
@@ -322,6 +327,8 @@ class Summary:
             ),
             uncompensated=_used_tools(document["uncompensated"]),
             low_start_line=document["low_start_line"],  # type: ignore[arg-type]
+            low_start_line_after_a_stop=document["low_start_line_after_a_stop"],  # type: ignore[arg-type]
+            zero_from_start_line=document["zero_from_start_line"],  # type: ignore[arg-type]
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
             tapping_cycle_line=document["tapping_cycle_line"],  # type: ignore[arg-type]

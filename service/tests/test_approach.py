@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from core.preview.approach import Approach
 from core.preview.interpreter import interpret
-from core.preview.job import PARAMETER_FILE, PROGRAM_FILE, PreviewJob, StartState
+from core.preview.job import PARAMETER_FILE, PROGRAM_FILE, PreviewJob, StartState, Summary
 from core.tool_data import ToolData
 from tests.preview_double import doubles
 
-# Jede Fahrt: Zeile, Höhe davor und danach, zur Seite?, im Eilgang?
+# Jede Fahrt: Zeile, Höhe davor und danach, zur Seite?, im Eilgang?, nicht vom Start aus gezählt?
 _RAPID, _FEED = True, False
 _CHANGE = None
 """Hier fährt Z nach oben, damit jemand das Werkzeug wechseln kann."""
+_Move = tuple[int, float, float, bool, bool] | None
 
 
 @pytest.mark.parametrize(
@@ -26,15 +28,38 @@ _CHANGE = None
         ([(1, -5, 5, True, _RAPID)], 1),  # schräg nach oben, im selben Satz
         ([(1, -5, -5, True, _FEED), (2, -5, -5, True, _FEED), (3, -5, -1, False, _FEED)], 1),
         ([(1, 1, 1, True, _RAPID), (2, 1, 5, False, _RAPID)], 1),  # dicht über dem Teil
+        ([(1, 4.5, 4.5, True, _RAPID), (2, 4.5, 5, False, _RAPID)], 1),
         # Es sticht ein, wo es steht. Erst später zeigt sich, wie hoch es sein will.
         ([(1, -0.5, -0.5, True, _RAPID), (2, -0.5, -1, False, _FEED), (3, -1, -1, True, _FEED),
           (4, -1, 5, False, _RAPID), (5, 5, 5, True, _RAPID)], 1),
+        # Zuerst eine Kontur neben dem Teil, danach die Tasche, in der es stand. Dass es neben dem
+        # Teil im Eilgang hinabkommt, sagt nichts über den Weg dorthin.
+        ([(1, -2, -2, True, _RAPID), (2, -2, -4, False, _RAPID), (3, -4, -4, True, _FEED),
+          (4, -4, 5, False, _RAPID), (5, 5, 5, True, _RAPID), (6, 5, -2, False, _FEED)], 1),
+        # Eine Nut in Zustellungen: In ihr geht es im Eilgang zurück. So hoch will es nicht sein.
+        ([(1, -0.5, -0.5, True, _RAPID), (2, -0.5, -0.5, False, _FEED),
+          (3, -0.5, -0.5, True, _FEED), (4, -0.5, -0.5, True, _RAPID), (5, -0.5, -1, False, _FEED),
+          (6, -1, -1, True, _FEED), (7, -1, 5, False, _RAPID), (8, 5, 5, True, _RAPID)], 1),
+        # Alles im Vorschub, auch die Wege durch die Luft.
+        ([(1, -0.5, -0.5, True, _FEED), (2, -0.5, -1, False, _FEED), (3, -1, -1, True, _FEED),
+          (4, -1, 5, False, _FEED), (5, 5, 5, True, _FEED)], 1),
+        # Schräg aus dem Schnitt heraus.
+        ([(1, -1, -1, True, _FEED), (2, -1, -2, False, _FEED), (3, -2, 5, True, _FEED)], 1),
+        # Zwischendurch hebt es nur, um die Späne zu brechen.
+        ([(1, -1, -1, True, _RAPID), (2, -1, -4, False, _FEED), (3, -4, -3, False, _RAPID),
+          (4, -3, -3.9, False, _RAPID), (5, -3.9, -8, False, _FEED), (6, -8, 5, False, _RAPID),
+          (7, 5, 5, True, _RAPID)], 1),
         # Erst hoch, dann zur Seite: So ist es richtig.
         ([(1, -5, 5, False, _RAPID), (2, 5, 5, True, _RAPID)], None),
         # Im Eilgang hinab: Dort unten ist noch Luft, wie hoch es später auch fährt.
         ([(1, 20, 20, True, _RAPID), (2, 20, 5, False, _RAPID), (3, 5, 5, True, _RAPID),
           (4, 5, 60, False, _RAPID), (5, 60, 60, True, _RAPID)], None),
         ([(1, 20, 5, True, _RAPID), (2, 5, 60, False, _RAPID), (3, 60, 60, True, _RAPID)], None),
+        ([(1, 20, 20, True, _RAPID), (2, 20, 5, False, _RAPID), (3, 5, -1, False, _FEED),
+          (4, -1, 60, False, _RAPID), (5, 60, 60, True, _RAPID)], None),
+        # Es steht schon genau so hoch, wie es zuerst sein will.
+        ([(1, 5, 5, True, _RAPID), (2, 5, 5, False, _RAPID), (3, 5, -1, False, _FEED),
+          (4, -1, -1, True, _FEED), (5, -1, 90, False, _RAPID), (6, 90, 90, True, _RAPID)], None),
         # Es sticht ein, wo es steht, und fährt später genauso hoch zur Seite.
         ([(1, 5, 5, True, _RAPID), (2, 5, -1, False, _FEED), (3, -1, -1, True, _FEED),
           (4, -1, 5, False, _RAPID), (5, 5, 5, True, _RAPID), (6, 5, 90, False, _RAPID),
@@ -49,6 +74,8 @@ _CHANGE = None
         ([(1, 5, 5, True, _RAPID), _CHANGE, (2, 90, 90, True, _RAPID)], None),
         ([(1, 5, 5, True, _RAPID), (2, 5, -1, False, _FEED), _CHANGE,
           (3, 90, 90, True, _RAPID), (4, 90, 5, False, _RAPID), (5, 5, 5, True, _RAPID)], None),
+        ([(1, 1, 1, True, _RAPID), (2, 1, -1, False, _FEED), _CHANGE,
+          (3, 90, 90, True, _RAPID), (4, 90, 5, False, _RAPID), (5, 5, 5, True, _RAPID)], 1),
         # Zuerst an den Platz zum Wechseln, und dabei quer durchs Teil.
         ([(1, -5, -5, True, _RAPID), _CHANGE, (2, 90, 90, True, _RAPID),
           (3, 90, 5, False, _RAPID)], 1),
@@ -59,18 +86,79 @@ _CHANGE = None
         ([], None),
     ],
 )  # fmt: skip
-def test_who_sets_off_sideways_from_below_is_noticed(
-    moves: list[tuple[int, float, float, bool, bool] | None], found: int | None
-) -> None:
+def test_who_sets_off_sideways_from_below_is_noticed(moves: list[_Move], found: int | None) -> None:
+    assert _followed(moves).low_start_line == found
+
+
+def _followed(moves: list[_Move], *, from_start: tuple[int, ...] = ()) -> Approach:
+    """Verfolge die Fahrten. ``from_start`` nennt Zeilen, die ihre Höhe vom Start aus zählen."""
     approach = Approach()
     for move in moves:
         if move is None:
             approach.lift_for_change()
-        else:
-            line, begins, ends, is_sideways, is_rapid = move
-            approach.follow(line, begins, ends, is_sideways=is_sideways, is_rapid=is_rapid)
+            continue
+        line, begins, ends, is_sideways, is_rapid = move
+        approach.follow(
+            line,
+            begins,
+            ends,
+            is_sideways=is_sideways,
+            is_rapid=is_rapid,
+            # Wer nur zur Seite fährt, nennt keine Höhe.
+            is_own_height=partial(
+                bool, line not in from_start and (begins != ends or not is_sideways)
+            ),
+        )
+    return approach
 
-    assert approach.low_start_line == found
+
+@pytest.mark.parametrize(
+    ("moves", "from_start", "found"),
+    [
+        # G91 G0 Z5 in der Tasche, dann zur Seite: 5 mm höher ist noch immer im Teil.
+        ([(1, -10, -5, False, _RAPID), (2, -5, -5, True, _RAPID), (3, -5, 5, False, _RAPID)],
+         (1,), 2),
+        ([(1, -10, -5, False, _RAPID), (2, -5, 5, False, _RAPID), (3, 5, 5, True, _RAPID)],
+         (1,), None),
+        # Alles vom Start aus gezählt: Nur der Bediener weiß, ob er hoch genug steht.
+        ([(1, 5, 5, True, _RAPID), (2, 5, -1, False, _FEED), (3, -1, -1, True, _FEED),
+          (4, -1, 9, False, _RAPID), (5, 9, 9, True, _RAPID)], (2, 4), None),
+    ],
+    ids=["a small step up", "a step up and an own height", "nothing but steps"],
+)  # fmt: skip
+def test_a_height_counted_from_the_start_tells_nothing(
+    moves: list[_Move], from_start: tuple[int, ...], found: int | None
+) -> None:
+    """# SAFETY: „G91 G0 Z5“ am Anfang galt als eigene Höhe. Der Fräser zog 45 mm durchs Teil."""
+    assert _followed(moves, from_start=from_start).low_start_line == found
+
+
+@pytest.mark.parametrize(
+    ("moves", "from_start", "found"),
+    [
+        # Eine einzige Kontur: Danach fährt es nur noch hoch und nie mehr zur Seite.
+        ([(1, -4, -4, True, _RAPID), (2, -4, -4, False, _RAPID), (3, -4, -4, True, _FEED),
+          (4, -4, 5, False, _RAPID)], (), 1),
+        # Jemand hat Z hochgefahren, aber nicht so hoch, wie das Programm selbst fährt.
+        ([(1, 2, 2, True, _RAPID), (2, 2, -4, False, _FEED), (3, -4, 5, False, _RAPID)], (), 1),
+        ([(1, 5, 5, True, _RAPID), (2, 5, -4, False, _FEED), (3, -4, 5, False, _RAPID)], (), None),
+        # Das Programm sagt nie, wie hoch es sein will.
+        ([(1, -4, -4, True, _RAPID), (2, -4, -5, False, _FEED)], (2,), 1),
+        ([(1, -4, 5, False, _RAPID), (2, 5, 5, True, _RAPID)], (), None),
+        ([_CHANGE, (1, 90, 90, True, _RAPID), (2, 90, 95, False, _RAPID)], (), None),
+        ([(1, -4, -5, False, _FEED)], (), None),
+    ],
+    ids=[
+        *("a single contour", "lifted a little", "lifted enough", "no own height"),
+        *("own height first", "tool change first", "never sideways"),
+    ],
+)  # fmt: skip
+def test_after_a_stop_nobody_sets_off_from_below_the_heights_of_the_program(
+    moves: list[_Move], from_start: tuple[int, ...], found: int | None
+) -> None:
+    """# SAFETY: Nach einem „Stopp“ steht der Fräser meist im Werkstück. Dann zählt jede Höhe."""
+    approach = _followed(moves, from_start=from_start)
+    assert approach.low_start_line_after_a_stop == found
 
 
 @pytest.mark.parametrize(
@@ -79,6 +167,8 @@ def test_who_sets_off_sideways_from_below_is_noticed(
         # Die Spitze steht bei -110, ganz oben bei -50.
         (5, "G43\nG0 X50 Y40\nG0 Z-80\nG1 Z-115 F600\n", 2),
         (5, "G43\nG0 X50 Y40 Z-80\nG1 Z-115 F600\n", 2),
+        (5, "G43\nG0 Y40\nG0 Z-80\n", 2),
+        (5, "G43\nG0 X50\nG1 Z-115 F600\nG1 X60\nG0 Z-80\nG0 X5\n", 2),
         (5, "G43\nG2 X6 Y5 I0.5 J-0.5 F600\nG0 Z-80\n", 2),
         (5, "G43\nG2 X5 Y6 I3 J0 F600\nG0 Z-80\n", 2),  # Ein voller Kreis endet, wo er beginnt.
         (5, "G43\nG0 Z-80\nG0 X50 Y40\nG1 Z-115 F600\n", None),
@@ -86,19 +176,69 @@ def test_who_sets_off_sideways_from_below_is_noticed(
         (5, "T5 M6\nG43\nG0 X50 Y40\nG0 Z-80\nG1 Z-115 F600\n", None),
         (7, "T5 M6\nG43\nG0 X50 Y40\nG0 Z-80\nG1 Z-115 F600\n", None),
         (5, "G43\nG0 X50 Y40\nT7 M6\nG43\nG0 X9\nG0 Z-80\n", 2),
+        # Mit dem längeren Werkzeug steht die Achse höher, die Spitze aber tiefer.
+        (5, "G43\nG0 X50 Y40\nT7 M6\nG43\nG0 X9\nG0 Z-112\nG1 Z-115 F600\n", None),
         (5, "G43\nG0 X50 Y40\nT7 M6\n", None),
         (5, "G43\nG0 X50 Y40\nG1 Z-115 F600\nT7 M6\nG43\nG0 X9\n", None),
         # Eine andere Längenkorrektur bewegt nichts. Danach geht es wirklich hinab.
         (5, "G43\nG0 X50 Y40\nG49\nG1 Z-70 F600\n", None),
+        # Ein paar Millimeter höher als jetzt ist keine Höhe, die das Programm kennt.
+        (5, "G43\nG91 G0 Z5\nG90 G0 X50 Y40\nG0 Z-80\n", 3),
+        (5, "G43\nG91\nG0 Z5\nG0 X50 Y40\nG90\nG0 Z-80\n", 4),
+        # Der Nullpunkt ist die Höhe vom Start. Dann ist jede andere von ihr aus gezählt.
+        (5, "G43\nG92 Z0\nG0 Z5\nG0 X50 Y40\nG0 Z20\n", None),
+        # Eine feste Stelle der Maschine hängt nicht vom Start ab.
+        (5, "G43\nG53 G0 Z-5\nG0 X50 Y40\nG0 Z-80\n", None),
     ],
 )
 def test_a_tool_that_is_still_in_the_part(
     tmp_path: Path, in_spindle: int, text: str, found: int | None
 ) -> None:
     """# SAFETY: So beginnt ein Programm von vorn, nachdem jemand es in der Tasche gestoppt hat."""
+    assert _summary(tmp_path, in_spindle, text).low_start_line == found
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        # Eine einzige Kontur. Ohne den Abbruch davor verrät nichts, wie hoch das Teil ist.
+        ("G43\nG0 X50 Y40\nG1 Z-115 F600\nG1 X60\nG0 Z-80\n", 2),
+        ("G43\nG92 Z0\nG0 Z5\nG0 X50 Y40\nG1 Z-1 F600\n", 4),
+        ("G43\nG0 Z-80\nG0 X50 Y40\nG1 Z-115 F600\n", None),
+    ],
+    ids=["a single contour", "the zero point is the start", "own height first"],
+)
+def test_after_a_stop_the_check_is_stricter(tmp_path: Path, text: str, found: int | None) -> None:
+    summary = _summary(tmp_path, 5, text)
+    assert (summary.low_start_line, summary.low_start_line_after_a_stop) == (None, found)
+
+
+@pytest.mark.parametrize(
+    ("in_spindle", "text", "a_little_lower"),
+    [
+        (5, "G43\nG91\nG0 X50\n", (None, 3)),  # Es nennt nie eine Höhe.
+        # Mit dem kürzeren Werkzeug steht die Spitze höher, die Achse aber nicht.
+        (7, "G43\nG0 X50 Y40\nT5 M6\nG43\nG0 X9\nG0 Z-60\n", (2, 2)),
+    ],
+)
+def test_who_already_stands_on_top_is_not_asked(
+    tmp_path: Path, in_spindle: int, text: str, a_little_lower: tuple[int | None, int | None]
+) -> None:
+    """Der Dialog rät, Z nach oben zu fahren. Danach stellte er dieselbe Frage noch einmal."""
+
+    def asks(z_mm: float) -> tuple[int | None, int | None]:
+        summary = _summary(tmp_path, in_spindle, text, z_mm)
+        return summary.low_start_line, summary.low_start_line_after_a_stop
+
+    assert asks(0.0) == asks(-0.004) == (None, None)
+    assert asks(-0.5) == a_little_lower
+
+
+def _summary(tmp_path: Path, in_spindle: int, text: str, z_mm: float = -60.0) -> Summary:
+    """Rechne die Vorschau aus, sonst von einer Stelle in der Tasche, 110 mm unter dem Nullpunkt."""
     tools = (ToolData(5, 50.0, 6.0), ToolData(7, 70.0, 8.0))
     start = StartState(
-        position_mm=(5.0, 6.0, -60.0),
+        position_mm=(5.0, 6.0, z_mm),
         tool=in_spindle,
         spindle=next(tool for tool in tools if tool.number == in_spindle),
     )
@@ -106,6 +246,4 @@ def test_a_tool_that_is_still_in_the_part(
     (tmp_path / PROGRAM_FILE).write_bytes(job.program)
     (tmp_path / PARAMETER_FILE).write_bytes(job.parameters)
 
-    _, summary = interpret(job, tmp_path, **doubles())
-
-    assert summary.low_start_line == found
+    return interpret(job, tmp_path, **doubles())[1]

@@ -50,7 +50,7 @@ Tabelle. Mit `G43 H…` rechnet die Steuerung sie ein.
 
 > [!CAUTION]
 > Fehlt nach einem Wechsel das `G43`, gilt die Länge des vorigen Werkzeugs weiter. Ist das neue länger, fährt es zu tief. Der Startdialog
-> warnt davor.
+> warnt davor, auch wenn es zuerst im Eilgang hinabgeht. In MDI warnt niemand.
 
 Alle Längen müssen vom selben Punkt aus gemessen sein, zum Beispiel ab der Spindelnase. Welcher es ist, ist
 egal, solange es für alle Werkzeuge und den Nullpunkt derselbe ist.

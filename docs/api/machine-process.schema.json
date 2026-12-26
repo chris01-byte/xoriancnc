@@ -415,6 +415,10 @@
           "description": "LinuxCNC verlangt das letzte Werkzeug aus wanted nicht mehr, rechnet aber weiter mit in_spindle. Was wirklich steckt, ist offen, bis LinuxCNC ein anderes Werkzeug führt, jemand es in MDI mit M61 nennt oder program.start es mit tool_confirmed bestätigt. Auch nach einem gelungenen Wechsel steht es hier einen Augenblick, bis LinuxCNC das neue Werkzeug führt.",
           "anyOf": [{ "$ref": "#/$defs/aborted_change" }, { "type": "null" }]
         },
+        "run_interrupted": {
+          "type": "boolean",
+          "description": "Der letzte Lauf endete vor dem Ende seines Programms. Das Werkzeug kann noch im Werkstück stehen. Gilt auch nach dem Laden eines anderen Programms, bis eines zu Ende läuft."
+        },
         "active_gcodes": { "type": "array", "items": { "type": "string" } },
         "active_mcodes": { "type": "array", "items": { "type": "string" } },
         "feed_rate_set": { "type": "number", "minimum": 0 }
@@ -422,7 +426,7 @@
       "required": [
         "machine_state", "mode", "homed", "home_switches", "position", "commanded_position", "active_wcs", "origin",
         "tool_offset", "offsets", "revision",
-        "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "active_gcodes",
+        "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "run_interrupted", "active_gcodes",
         "active_mcodes", "feed_rate_set"
       ],
       "additionalProperties": false

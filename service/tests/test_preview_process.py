@@ -97,7 +97,8 @@ def test_endless_programs_end_and_hold_nothing_up(workplace: Workplace) -> None:
     workplace.rig.until("idle")
     begin = time.monotonic()
     workplace.load("G1 X20 F3000\nM2\n")
-    assert codes(workplace.check()) == []
+    # Es fährt gleich zur Seite, und nach dem Stopp steht der Fräser vielleicht noch im Teil.
+    assert codes(workplace.check()) == ["low_start"]
     assert time.monotonic() - begin < 3.0
 
 

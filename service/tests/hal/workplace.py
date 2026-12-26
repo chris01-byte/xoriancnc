@@ -71,6 +71,10 @@ class Workplace:
         """Stelle die Ausgangslage her, auch für das zuletzt benutzte Nullpunktsystem."""
         self.rig.tidy_up()
         self.accept("wcs.set_active", wcs="g54")
+        machine = self.rig.runtime.machine
+        if machine is not None and machine["run_interrupted"]:
+            # Sonst fragt die nächste Prüfung, ob der Fräser noch im Werkstück steht.
+            assert self.run_to_the_end("M2\n") == "finished"
         self.rig.runtime.drain_events()
 
     def load(self, text: str, name: str = "part.ngc") -> None:
@@ -86,12 +90,15 @@ class Workplace:
         return check
 
     def start(self, check: dict[str, Any], *confirmed: str) -> dict[str, Any]:
-        """Starte mit dieser Prüfung. Die Antwort kann auch eine Ablehnung sein."""
+        """Starte mit dieser Prüfung. Die Antwort kann auch eine Ablehnung sein.
+
+        Wie die Oberfläche nennt es jede Frage nur einmal, auch wenn sie mehrere Werkzeuge trifft.
+        """
         return self.request(
             "program.start",
             check_id=check["check_id"],
             mode="normal",
-            confirmed=list(confirmed),
+            confirmed=sorted(set(confirmed)),
         )
 
     def run_to_the_end(self, text: str, *confirmed: str, seconds: float = 30.0) -> str:

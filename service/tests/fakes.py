@@ -95,8 +95,10 @@ class FakeMachineControl:
         self.feed_rate_set = 600.0
         self.tool_change: Mapping[str, int] | None = None
         self.aborted_change: AbortedChange | None = None
+        self.run_interrupted = False
         self.measured: dict[str, Any] = {"rpm_actual": 12000.0, "stale": False}
         """Was der Umrichter über die Spindel sagt."""
+        self.spindle_direction = "stopped"
         self.spindle_switched_at: float | None = None
 
         self.control_state: ControlState = "connected"
@@ -193,6 +195,7 @@ class FakeMachineControl:
             "offsets": self.offsets.as_document(),
             "tool_change": self.tool_change,
             "aborted_change": self.aborted_change.as_document() if self.aborted_change else None,
+            "run_interrupted": self.run_interrupted,
             "revision": self.revision,
         }
         _VALIDATOR.validate_machine_process(
@@ -236,6 +239,7 @@ class FakeMachineControl:
             overrides=dict(self.overrides),
             tools={tool.number: tool for tool in self.tools.tools},
             aborted_change=self.aborted_change,
+            run_interrupted=self.run_interrupted,
             parameters=self.parameters,
             ini=b"",
         )
@@ -283,7 +287,7 @@ class FakeMachineControl:
             "overrides": dict(self.overrides),
             "spindle": spindle_field(
                 {
-                    "direction": "stopped",
+                    "direction": self.spindle_direction,
                     "rpm_set": 0.0,
                     "switched_at": self.spindle_switched_at,
                 },

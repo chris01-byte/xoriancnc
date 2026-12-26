@@ -30,7 +30,12 @@ from core.configuration import (
     mesa_warnings,
 )
 from core.custom_hal import read_custom_hal
-from core.errors import SimulatorRuntimeError, SimulatorStartupError, SimulatorUnavailableError
+from core.errors import (
+    SimulatorRuntimeError,
+    SimulatorStartupError,
+    SimulatorUnavailableError,
+    plain_reason,
+)
 from core.machine.control import (
     NO_RELEASE,
     STARTUP_TIMEOUT_SECONDS,
@@ -58,7 +63,7 @@ from core.run_copy import RunCopies
 from core.state_machine import AXES, Activity, AxisName, ControlState, MachineState, ProgramState
 from core.status_fields import add_field, spindle_field, tool_field
 from core.tool_data import AbortedChange, ToolsInUse
-from core.tool_table import ToolTableSnapshot, ToolTableStore
+from core.tool_table import ToolTableError, ToolTableSnapshot, ToolTableStore
 
 _LOGGER = logging.getLogger("xoriand.runtime")
 
@@ -89,6 +94,7 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     "offsets": Offsets().as_document(),
     "revision": 0,
     "aborted_change": None,
+    "run_interrupted": False,
 }
 
 
@@ -122,11 +128,15 @@ class SimulatorRuntime:
         self._executable = executable
         self._halcmd_executable = halcmd_executable
         self._custom_hal = custom_hal
-        self._tool_table_snapshot = (
-            tool_table_store.snapshot()
-            if tool_table_store is not None
-            else ToolTableSnapshot(0, ())
-        )
+        self._obstacle = profile.obstacle
+        self._tool_table_snapshot = ToolTableSnapshot(0, ())
+        if tool_table_store is not None:
+            try:
+                self._tool_table_snapshot = tool_table_store.snapshot()
+            except ToolTableError as error:
+                # SAFETY: Only the control stays off. Without the service nobody would see why, and
+                # an empty table would look as if there had never been a length.
+                self._obstacle = self._obstacle or str(error)
         self._startup_timeout_seconds = startup_timeout_seconds
         self._generated: GeneratedSimulatorConfiguration | None = None
         self._control: Control | None = None
@@ -158,6 +168,8 @@ class SimulatorRuntime:
 
     def generate(self) -> GeneratedSimulatorConfiguration:
         """Lege einen neuen Laufordner an, ohne LinuxCNC zu starten."""
+        if self._obstacle is not None:
+            raise SimulatorRuntimeError(self._obstacle)
         # Die eigenen Zeilen des Rechners nennen Pins der Karte. Im Simulator gibt es sie nicht.
         is_real = self._profile.controller_type == "mesa"
         self._generated = generate_machine_configuration(
@@ -188,10 +200,8 @@ class SimulatorRuntime:
             message = "Every runtime starts its control only once."
             raise SimulatorRuntimeError(message)
         try:
-            if self._profile.obstacle is not None:
-                raise SimulatorRuntimeError(self._profile.obstacle)
-            _require_linuxcnc_module()
             generated = self._generated or self.generate()
+            _require_linuxcnc_module()
             self._parameters.open(generated.runtime_directory / PARAMETER_DIRECTORY)
             self._control = Control(
                 generated.ini_path,
@@ -209,8 +219,12 @@ class SimulatorRuntime:
             # Alles, sonst bliebe der Zustand für immer „startet".
             # Kennt die Aufsicht die Ursache, steht sie schon dort, samt Ausgabe von LinuxCNC.
             if self._control is None or self._control.failure is None:
-                self._start_failure = ControlFailure(str(error))
-                record("control", "error", str(error))
+                cause = str(error)
+                if isinstance(error, OSError):
+                    where = f" ({error.filename})" if error.filename else ""
+                    cause = f"{plain_reason(error)}{where}"
+                self._start_failure = ControlFailure(cause)
+                record("control", "error", cause)
             if self._control is not None:
                 # Erst wenn vom gescheiterten Lauf nichts mehr übrig ist, darf ein neuer beginnen.
                 self._control.stop()
@@ -564,6 +578,7 @@ class SimulatorRuntime:
             overrides=cast(Mapping[str, float], machine["overrides"]),
             tools={tool.number: tool for tool in tools.tools},
             aborted_change=AbortedChange.from_document(aborted) if aborted is not None else None,
+            run_interrupted=cast(bool, machine["run_interrupted"]),
             ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",
         )
 

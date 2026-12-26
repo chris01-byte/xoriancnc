@@ -138,7 +138,9 @@ def test_a_zero_point_only_read_ahead_never_survives_a_restart(
         rig.make_ready()
         rig.move("G10 L2 P1 X10 Y10 Z-5 R0")
         workplace.load(f"G61\nG1 X60 F1500\nG92 X0 Y0 Z0\nG10 L2 P1 X200 R30\n{rest}M2\n")
-        assert workplace.start(workplace.check())["status"] == "accepted"
+        check = workplace.check()
+        assert codes(check) == ["zero_from_position"]
+        assert workplace.start(check, "zero_from_position")["status"] == "accepted"
         time.sleep(1.0)
         if dies:
             os.kill(rig.pid(MACHINE_PROCESS), signal.SIGKILL)

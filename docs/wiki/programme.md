@@ -77,6 +77,12 @@ nach:
 **Nicht zurückgesetzt** werden das gewählte Koordinatensystem, die Längenkorrektur und Verschiebungen mit
 `G92` oder `G52`. Den Nullpunkt, der daraus folgt, nennt der Startdialog.
 
+> [!CAUTION]
+> Nach einem Neustart ist die Längenkorrektur aus, und LinuxCNC weiß nicht mehr, welches Werkzeug steckt. Der Nullpunkt
+> gilt aber weiter. Ein Programm ohne `G43`, das gestern stimmte, fährt dann um die ganze Werkzeuglänge zu tief. Deshalb
+> zuerst das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt), und am besten
+> in jedes Programm `T… M6` und `G43` schreiben.
+
 ## Befehle
 
 Die Befehle führt LinuxCNC aus. Die häufigsten:
@@ -90,13 +96,17 @@ Die Befehle führt LinuxCNC aus. Die häufigsten:
 | `G54` bis `G59.3` | Koordinatensystem wählen |
 | `G43 H…`, `G49` | Längenkorrektur ein und aus |
 | `G73`, `G81`, `G82`, `G83`, `G85`, `G86`, `G89` | Bohrzyklen |
-| `G74`, `G84` | Gewinde bohren, nur mit Ausgleichsfutter: Die Spindel kehrt um, und die Achse weiß nichts davon. Der Startdialog fragt danach |
+| `G74`, `G84` | Gewinde bohren, nur mit Ausgleichsfutter: Die Spindel kehrt um, und die Achse weiß nichts davon. Der Regler für den Vorschub wirkt dabei nicht. Der Startdialog fragt danach |
 | `G64 P…` | erlaubte Abweichung an Ecken |
 | `T… M6` | Werkzeug wechseln |
 | `M3 S…`, `M4 S…`, `M5` | Spindel ein rechts, ein links, aus |
 | `M7`, `M8`, `M9` | Kühlung |
 | `M0`, `M1` | anhalten, bis jemand **„Fortsetzen“** hält. Spindel und Kühlung laufen weiter |
 | `M2`, `M30` | Ende |
+
+`G86` schaltet die Spindel unten aus und fährt sofort im Eilgang heraus, während sie noch ausläuft. Oben schaltet
+es sie wieder ein. Ob sie bis zur nächsten Bohrung die Drehzahl erreicht, prüft die Steuerung nicht: Wer das
+braucht, nimmt `G85`.
 
 Jeden Befehl erklärt das [Handbuch von LinuxCNC](https://linuxcnc.org/docs/stable/html/gcode.html).
 
@@ -116,7 +126,8 @@ zeigt. Zum Beispiel:
 | Splines (`G5` und Verwandte) | Bögen oder kurze Geraden |
 | `M98` mit `L` | `o100 repeat [5]` |
 | ein voller Kreis nach bestimmten Halbkreisen | zwei Halbkreise |
-| `G87`, `G88` | andere Bohrzyklen, etwa `G85`. Diese beiden sind in LinuxCNC nicht fertig |
+| `G88` | `G85` oder `G89`. In LinuxCNC ist es nicht fertig |
+| `G87` (Senken von unten) | einzelne Wege. Auch das ist nicht fertig |
 | `M100` bis `M199` | gibt es hier nicht |
 | kein `M2` oder `M30` am Ende | anhängen |
 
@@ -146,17 +157,19 @@ Am häufigsten kommen diese:
 | Eine Achse fährt weiter als erlaubt | Der Nullpunkt liegt zu nah am Rand, oder die Werkzeuglänge stimmt nicht |
 | Ein Werkzeug steht nicht in der Tabelle | In der Ansicht **„Werkzeuge“** anlegen |
 | Ein Werkzeug hat die Länge 0 | Länge messen und eintragen. Wer damit Z gesetzt hat, setzt Z danach neu |
-| Das Programm rechnet ohne die Länge des Werkzeugs | Es fehlt ein `G43`. Bestätigen nur, wenn Z ohne Längenkorrektur mit genau diesem Werkzeug auf 0 gesetzt ist. Wer wie hier [Z einrichtet](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt), bricht ab und ergänzt `G43` |
-| Das Programm fährt zuerst zur Seite und erst danach nach oben | Das Werkzeug steht tief, vielleicht noch im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen |
+| Das Programm rechnet ohne die Länge des Werkzeugs | Es fehlt ein `G43`, oder es kommt erst nach der ersten Fahrt hinab. Bestätigen nur, wenn Z ohne Längenkorrektur mit genau diesem Werkzeug auf 0 gesetzt ist. Wer wie hier [Z einrichtet](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt), bricht ab und ergänzt `G43` |
+| Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht | Das Werkzeug steht tief, vielleicht noch im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen. Nach einem abgebrochenen Lauf fragt der Dialog strenger. Steht Z ganz oben, fragt er nicht |
+| Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | Es beginnt mit `G92` oder `G10 L20`. Bestätigen nur, wenn die Spitze jetzt genau an dieser Stelle steht |
 | Es gilt ein anderes Koordinatensystem als zuletzt | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück |
 | Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung** |
-| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. Das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt) |
+| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. Das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt). Gefragt wird nur, wenn das Programm mit `G43` arbeitet oder in der Tabelle eine Länge steht |
 
 Nach der Prüfung darf sich nichts ändern. Bewegt jemand eine Achse oder setzt einen Nullpunkt, ist sie
 ungültig, und der Dialog verlangt eine neue.
 
 **Was die Prüfung nicht weiß:** wo Spannmittel und Rohteil sind, ob das richtige Werkzeug steckt, ob die
-Längen in der Tabelle stimmen und ob Vorschub und Drehzahl zum Werkstoff passen.
+Längen in der Tabelle stimmen und ob Vorschub und Drehzahl zum Werkstoff passen. Ob der Fräser frei steht,
+schließt sie nur aus dem Programm. **Vor jedem Start selbst hinsehen.**
 
 ## Im Lauf
 

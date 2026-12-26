@@ -55,8 +55,18 @@ def _find(
     wcs: str = "g54",
     last_wcs: str | None = None,
     aborted: AbortedChange | None = None,
+    run_interrupted: bool = False,
 ) -> tuple[Finding, ...]:
-    return find_problems(preview, unsafe, profile.axes, tools or {}, wcs, last_wcs, aborted)
+    return find_problems(
+        preview,
+        unsafe,
+        profile.axes,
+        tools or {},
+        wcs,
+        last_wcs,
+        aborted,
+        run_interrupted=run_interrupted,
+    )
 
 
 # ---- Verfahrweg ----------------------------------------------------------------------------------
@@ -214,7 +224,7 @@ def test_the_length_of_another_tool_must_be_confirmed(profile: MachineProfile) -
     (finding,) = _find(profile, without, tools)
     assert "ohne Werkzeug" in finding.message
     # Setzt das Programm selbst Längen, kennt die Vorschau sie nicht. Das ist schon ein Befund.
-    changing = replace(preview, tool_table_line=3)
+    changing = replace(preview, tool_table_line=3, uncompensated=(UsedTool(5, 8),))
     assert [found.code for found in _find(profile, changing, tools)] == ["tool_table_changed"]
 
 
@@ -232,12 +242,81 @@ def test_a_length_that_nobody_uses_must_be_confirmed(profile: MachineProfile) ->
     assert [found.code for found in _find(profile, wrong, TOOLS)] == ["tool_length_mismatch"]
 
 
+def test_every_tool_in_danger_is_named(profile: MachineProfile) -> None:
+    """# SAFETY: Der Dialog nannte nur T6, 12 mm lang. T5 fuhr vorher 50 mm zu tief."""
+    preview = Summary(
+        INSIDE,
+        tools=(UsedTool(5, 1), UsedTool(6, 8)),
+        uncompensated=(UsedTool(5, 3), UsedTool(6, 9)),
+        wrong_lengths=(WrongLength(6, 9, 0.0, 12.0),),
+    )
+    findings = _find(profile, preview, {**TOOLS, 6: ToolData(6, 12.0, 3.0)})
+    assert {(found.code, found.line) for found in findings} == {
+        ("tool_length_unused", 3),
+        ("tool_length_mismatch", 9),
+    }
+
+
+def test_two_tools_of_the_same_length_are_both_named(profile: MachineProfile) -> None:
+    """Zueinander passen sie. Ob der Nullpunkt mit ihnen gesetzt ist, sagt das nicht."""
+    preview = Summary(
+        INSIDE,
+        tools=(UsedTool(5, 1), UsedTool(6, 8)),
+        uncompensated=(UsedTool(5, 3), UsedTool(6, 9)),
+    )
+    findings = _find(profile, preview, {**TOOLS, 6: ToolData(6, 50.0, 3.0)})
+    assert [(found.code, found.line) for found in findings] == [
+        ("tool_length_unused", 3),
+        ("tool_length_unused", 9),
+    ]
+
+
+def test_a_negative_length_puts_the_tool_too_high(profile: MachineProfile) -> None:
+    preview = Summary(INSIDE, tools=(UsedTool(5, 1),), uncompensated=(UsedTool(5, 4),))
+    (finding,) = _find(profile, preview, {5: ToolData(5, -50.0, 6.0)})
+    assert "-50 mm lang" in finding.message and "50 mm zu hoch" in finding.message
+
+
+def test_working_with_an_unknown_tool_must_be_confirmed(profile: MachineProfile) -> None:
+    """# SAFETY: Nach jedem Neustart glaubt LinuxCNC an eine leere Spindel und rechnet ohne Länge.
+    Der Nullpunkt gilt aber weiter. Das Programm vom Vortag fuhr 51 mm tief statt 1 mm."""
+    preview = Summary(INSIDE, uncompensated=(UsedTool(0, 1),))
+
+    (finding,) = _find(profile, preview, TOOLS)
+
+    assert (finding.code, finding.line, finding.severity) == ("tool_length_unused", 1, "confirm")
+    assert "kein Werkzeug in der Spindel" in finding.message and "M61 Q3" in finding.message
+    # Wer nirgends eine Länge einträgt, setzt Z immer mit dem Werkzeug, das steckt.
+    assert _find(profile, preview, {7: TOOLS[7]}) == ()
+    assert _find(profile, preview, {}) == ()
+
+
 def test_setting_off_sideways_from_below_must_be_confirmed(profile: MachineProfile) -> None:
     """# SAFETY: Nach „Stopp" in der Tasche zog der nächste Start den Fräser quer durchs Teil."""
     (finding,) = _find(profile, Summary(INSIDE, low_start_line=7))
 
     assert (finding.code, finding.line, finding.severity) == ("low_start", 7, "confirm")
     assert "Z nach oben" in finding.message
+
+
+def test_after_an_interrupted_run_any_lower_start_must_be_confirmed(
+    profile: MachineProfile,
+) -> None:
+    """# SAFETY: Dann steht der Fräser wahrscheinlich noch im Teil, auch wenn nichts es verrät."""
+    preview = Summary(INSIDE, low_start_line_after_a_stop=7)
+    assert _find(profile, preview) == ()
+
+    (finding,) = _find(profile, preview, run_interrupted=True)
+
+    assert (finding.code, finding.line, finding.severity) == ("low_start", 7, "confirm")
+    assert "letzte Lauf ist abgebrochen" in finding.message
+    both = replace(preview, low_start_line=3)
+    assert [found.line for found in _find(profile, both, run_interrupted=True)] == [3]
+
+
+def test_a_zero_point_taken_from_the_start_must_be_confirmed(profile: MachineProfile) -> None:
+    (finding,) = _find(profile, Summary(INSIDE, zero_from_start_line=2))
+    assert (finding.code, finding.line, finding.severity) == ("zero_from_position", 2, "confirm")
 
 
 # ---- Übrige Befunde ------------------------------------------------------------------------------
@@ -296,7 +375,8 @@ def test_tapping_must_be_confirmed(profile: MachineProfile) -> None:
     assert (finding.code, finding.line, finding.blocks) == ("tapping", 5, False)
 
     (finding,) = _find(profile, Summary(INSIDE, tapping_cycle_line=6))
-    assert (finding.code, finding.line, finding.blocks) == ("tapping", 6, False)
+    assert (finding.code, finding.line, finding.blocks) == ("tapping_cycle", 6, False)
+    assert "Ausgleichsfutter" in finding.message and "Regler" in finding.message
     assert "Ausgleichsfutter" in finding.message
 
 

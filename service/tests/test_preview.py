@@ -6,7 +6,7 @@ import io
 import json
 import math
 from array import array
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -22,9 +22,11 @@ from core.preview.job import (
     PARAMETER_FILE,
     PROGRAM_FILE,
     Dynamics,
+    Extent,
     ParameterUse,
     PreviewError,
     PreviewJob,
+    Seconds,
     SlantingMove,
     StartState,
     Summary,
@@ -304,7 +306,14 @@ def test_approaching_before_the_length_applies_is_no_mistake(tmp_path: Path) -> 
         ("T5 M6\nG0 X9\nG43\nG1 Z-60 F600", ()),  # Eilgang vorher zählt nicht.
         ("T5 M6\nG43\nG49\nG1 Z-10 F600", (UsedTool(5, 4),)),
         ("T9 M6\nG1 Z-10 F600", ()),  # Laut Tabelle hat es keine Länge.
-        ("G1 Z-10 F600", ()),
+        # Nach einem Neustart weiß LinuxCNC nicht, was in der Spindel steckt. Niemand fragte, und
+        # das Programm von gestern fuhr um die ganze Länge tiefer.
+        ("G1 Z-10 F600", (UsedTool(0, 1),)),
+        ("G0 X9\nG0 Z10", (UsedTool(0, 2),)),
+        # Wo es auf keine Höhe über dem Werkstück ankommt, ist die Länge gleich.
+        ("T5 M6\nG1 X10 F600\nG53 G0 Z-5\nG91 G1 Z-3\nG0 X4", ()),
+        ("T5 M6\nG91\nG0 Z-3\nG90 G1 Z-10 F600", (UsedTool(5, 4),)),
+        ("G92 Z0\nG0 Z10\nG1 Z-1 F600", ()),
     ],
 )
 def test_a_length_that_the_program_does_not_use_is_noticed(
@@ -314,7 +323,137 @@ def test_a_length_that_the_program_does_not_use_is_noticed(
     _, summary = _interpret(tmp_path, f"{text}\nM2\n")
 
     assert (summary.uncompensated, summary.wrong_lengths) == (found, ())
+
+
+@pytest.mark.parametrize(
+    ("in_spindle", "offset_mm", "text", "wrong", "unused"),
+    [
+        # G49 im Kopf, dann „G0 Z5“: Die Spitze steht 45 mm unter der Oberseite, im Eilgang.
+        (5, 50.0, "G49\nG0 Z5\nT5 M6\nG43\nG0 Z-60\nG1 Z-61 F600", (5, 2), (5, 2)),
+        (5, 50.0, "G49\nG0 Z5\nG43\nG0 Z-60\nG1 Z-61 F600", (5, 2), (5, 2)),
+        # Nach dem Wechsel gilt noch die Länge des vorigen.
+        (7, 70.0, "T5 M6\nG0 X20\nG0 Z-60\nG43\nG1 Z-61 F600", (5, 3), None),
+        # Erst am Ende, mit laufender Spindel.
+        (5, 50.0, "T7 M6\nG43\nG0 Z-80\nG49\nG0 Z20", (7, 5), (7, 5)),
+        (5, 50.0, "G49\nG0 Z10\nG0 X0", None, (5, 2)),
+        # In MDI steht nur „M61 Q5“, das G43 fehlt.
+        (5, 0.0, "G0 Z5\nG43\nG1 Z-61 F600", (5, 1), (5, 1)),
+    ],
+    ids=[
+        *("G49 before the change", "G49 before G43", "the length of the last tool"),
+        *("G49 at the end", "G49 and never G43", "only M61"),
+    ],
+)
+def test_a_rapid_down_needs_the_length_just_like_a_cut(
+    tmp_path: Path,
+    in_spindle: int,
+    offset_mm: float,
+    text: str,
+    wrong: tuple[int, int] | None,
+    unused: tuple[int, int] | None,
+) -> None:
+    """# SAFETY: Eilgänge zählten nicht. Gemessen stand die Spitze bis 60 mm im Werkstück."""
+    start = StartState(
+        position_mm=(5.0, 6.0, -2.0),
+        offsets=Offsets(tool=(0.0, 0.0, offset_mm)),
+        tool=in_spindle,
+        spindle=next(tool for tool in TOOLS if tool.number == in_spindle),
+    )
+    _, summary = _interpret(tmp_path, f"{text}\nM2\n", start=start)
+
+    assert [(found.number, found.line) for found in summary.wrong_lengths] == [wrong] * bool(wrong)
+    assert [(found.number, found.line) for found in summary.uncompensated] == [unused] * bool(
+        unused
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "in_steps", "source"),
+    [
+        (b"G0 Z5", False, "work"),
+        (b"N10 g 1 x1 z[#3]", False, "work"),
+        (b"G0 Z5", True, None),  # Vorher gilt G91.
+        (b"G90 G0 Z5", True, "work"),
+        (b"G91 G0 Z5", False, None),
+        (b"G91.1 G0 Z5", False, "work"),  # Das betrifft nur die Mitte von Bögen.
+        (b"G0 X5", False, None),
+        (b"G1 X1 F#<z_feed>", False, None),  # Ein Name ist keine Achse.
+        (b"G53 G0 Z0", False, "machine"),
+        (b"G0 G53 Z0", True, "machine"),
+        (b"G28", False, "machine"),
+        (b"G30", True, "machine"),
+        (b"G28 X0", False, None),
+        (b"G91 G28 Z0", False, "machine"),
+        (b"G28 Z0", False, "work"),  # Mit G90 fährt es zuerst auf Z0 über dem Werkstück.
+        (b"G81 X1 Z-5 R2", False, "work"),
+        (b"(G0 Z5)", False, None),
+    ],
+)
+def test_the_text_says_what_a_height_refers_to(
+    line: bytes, in_steps: bool, source: str | None
+) -> None:
+    assert ProgramText(line).height_of(1, in_steps=in_steps) == source
+    assert ProgramText(line).height_of(0, in_steps=in_steps) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("G92 Z0\nG0 Z5", 1),
+        ("(Anfang)\nG92 X0 Y0", 2),
+        ("G10 L20 P1 Z0\nG0 Z5", 1),
+        ("G0 X9\nG92 Z0", 2),  # Z steht noch, wo es beim Start stand.
+        ("G0 X9\nG92 X0", None),
+        ("G0 Z5\nG92 Z0", None),
+        ("G10 L2 P1 Z0\nG0 Z5", None),
+    ],
+)
+def test_a_zero_point_taken_from_the_start_is_noticed(
+    tmp_path: Path, text: str, line: int | None
+) -> None:
+    """# SAFETY: Nach einem „Stopp“ in 5 mm Tiefe lief danach alles 5 mm zu tief."""
+    _, summary = _interpret(tmp_path, f"{text}\nM2\n")
+    assert summary.zero_from_start_line == line
+
+
+def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
+    """# SAFETY: Fehlte ein Feld, fragte bei „G84“ niemand mehr nach dem Ausgleichsfutter."""
+    extent = Extent(-1.0, 2.0, 3, 4)
+    tool, wrong = UsedTool(5, 6), WrongLength(7, 8, 9.0, 10.0)
+    slanting = SlantingMove(11, 12.0, 13)
+    summary = Summary(
+        extents=(extent, replace(extent, min_mm=-2.0), replace(extent, min_mm=-3.0)),
+        tools=(tool,),
+        first_tool=14,
+        tool_changes=15,
+        missing_tools=(replace(tool, line=16),),
+        without_length=(replace(tool, line=17),),
+        wrong_lengths=(wrong,),
+        uncompensated=(replace(tool, line=18),),
+        low_start_line=19,
+        low_start_line_after_a_stop=20,
+        zero_from_start_line=21,
+        probing_line=22,
+        tapping_line=23,
+        tapping_cycle_line=24,
+        slanting_move=slanting,
+        slanting_move_in_air=replace(slanting, line=25),
+        rounding_line=26,
+        unsupported=Unsupported("no_end", 27),
+        tool_table_line=28,
+        unset_parameter=ParameterUse("#100", 29),
+        seconds=Seconds(30.0, 31.0, 32.0),
+    )
+    nothing = Summary(summary.extents)
+    unset = [
+        field.name
+        for field in fields(Summary)
+        if field.name != "extents" and getattr(summary, field.name) == getattr(nothing, field.name)
+    ]
+    assert unset == [], "Neue Felder gehören auch hierher."
+
     assert Summary.from_document(json.loads(summary.as_json())) == summary
+    assert Summary.from_document(json.loads(nothing.as_json())) == nothing
 
 
 def test_two_tools_need_the_same_reference_whatever_the_sign(tmp_path: Path) -> None:
@@ -326,6 +465,7 @@ def test_two_tools_need_the_same_reference_whatever_the_sign(tmp_path: Path) -> 
     _, summary = _interpret(tmp_path, text, tools=tools)
 
     assert summary.wrong_lengths == (WrongLength(7, 5, 0.0, -70.0),)
+    assert summary.uncompensated == (UsedTool(5, 3), UsedTool(7, 5))
 
 
 # ---- Der Text des Programms ----------------------------------------------------------------------
@@ -971,8 +1111,10 @@ def test_a_mill_does_not_turn(code: str, refused: bool) -> None:
 @pytest.mark.parametrize("cycle", [81, 82, 83, 85, 86, 89, 73, 74, 84, 87, 88])
 def test_only_finished_cycles_are_allowed(cycle: int) -> None:
     """# SAFETY: G88 hält in der Tiefe, und danach geht es im Eilgang seitwärts weiter."""
-    recorder = make_recorder(text=ProgramText(f"G0 X1\nG{cycle} X9 Z-9 R2 Q1 P0.1".encode()))
+    line = f"G{cycle} X9 Z-9 R2 Q1 P0.1\n"
+    recorder = make_recorder(text=ProgramText(f"G0 X1\n{line}{line}".encode()))
     begin_line(recorder, 2)
+    begin_line(recorder, 3)
 
     summary = recorder.finish()
     assert summary.unsupported == (

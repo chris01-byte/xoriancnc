@@ -92,6 +92,7 @@ def begin_line(recorder: Recorder, number: int, **codes: Any) -> None:
 def state_of(number: int, **codes: Any) -> SimpleNamespace:
     """Was LinuxCNC zu Beginn einer Zeile über sich sagt."""
     state = {"motion_mode": 10, "path_mode": 640, "feed_mode": 940, "speed": 0.0}
+    state["distance_mode"] = 900
     return SimpleNamespace(sequence_number=number, **state | codes)
 
 

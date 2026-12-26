@@ -282,6 +282,7 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
     machine = control.last["machine"]
     machine["revision"] = 7  # type: ignore[index]
     machine["aborted_change"] = {"wanted": [3], "in_spindle": 1}  # type: ignore[index]
+    machine["run_interrupted"] = True  # type: ignore[index]
     reads: list[None] = []
 
     class Counted(type(control)):  # type: ignore[misc]
@@ -297,6 +298,7 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
     assert len(reads) == 1
     assert (basis.state.activity, basis.revision) == ("idle", 7)
     assert basis.aborted_change == AbortedChange(wanted=(3,), in_spindle=1)
+    assert basis.run_interrupted
     assert (basis.start.offsets.wcs, basis.origin.wcs) == ("g55", "g55")
     assert basis.start.position_mm[0] == 42.0
     assert basis.overrides["feed"] == 100.0

@@ -297,6 +297,11 @@ def test_a_value_from_an_earlier_run_is_noticed(
             "G70 Q100 X15 Z4 D1 P1\nM2\n",
             Unsupported("turning_cycle", 9),
         ),
+        ("F600 S600 M3\nG0 X9\nG88 X9 Y9 Z-9 R-5 P0\nM2\n", Unsupported("unfinished_cycle", 3)),
+        (
+            "F600 S600 M3\nG0 X9\nG87 X9 Y9 Z-9 R-5 I1 J1 K-6\nM2\n",
+            Unsupported("unfinished_cycle", 3),
+        ),
         ("G0 X9\nM2\nM61 Q5\n", None),
     ],
 )
@@ -497,10 +502,33 @@ def test_a_circle_right_after_zeroing_runs_to_the_end(workplace: Workplace) -> N
     for axis in "xyz":
         rig.accept("wcs.zero_axis", axis=axis)
 
-    ended = workplace.run_to_the_end("F1500\nG2 X0 Y0 Z-1 I6 J0\nG0 Z0\nM2\n")
+    text = "F1500\nG2 X0 Y0 Z-1 I6 J0\nG0 Z0\nM2\n"
+    ended = workplace.run_to_the_end(text, "tool_length_unused")
 
     assert ended == "finished"
     assert rig.runtime.machine["program"]["travelled_mm"] == pytest.approx(38.7, abs=0.2)
+
+
+@pytest.mark.parametrize(("spindle", "cycle"), [("M3", "G84"), ("M4", "G74")])
+def test_the_feed_override_does_not_slow_down_a_tapping_cycle(
+    workplace: Workplace, observer: Observer, spindle: str, cycle: str
+) -> None:
+    """Der Dialog sagt das. Wer den Regler zudreht, um den Bohrer zu schonen, erreicht nichts."""
+    workplace.accept("override.set", target="feed", value=50.0)
+    workplace.load(f"S600 {spindle}\nF600\nG0 X20 Y20\n{cycle} X20 Y20 Z-35 R-5\nG80\nM2\n")
+    check = workplace.check()
+    assert codes(check) == ["tool_length_unused", "tapping_cycle"]
+
+    begin = time.monotonic()
+    assert workplace.start(check, *codes(check))["status"] == "accepted"
+    assert workplace.finish() == "finished"
+
+    samples = [sample for sample in observer.samples() if sample.time >= begin]
+    depths = [sample.pins[POSITIONS[2]] for sample in samples]
+    assert min(depths) == pytest.approx(check["axes"]["z"]["min_mm"], abs=0.05)
+    down = [next(sample.time for sample in samples if sample.pins[POSITIONS[2]] < z)
+            for z in (-10.0, -30.0)]  # fmt: skip
+    assert down[1] - down[0] == pytest.approx(2.0, abs=0.2)  # 20 mm mit 600 mm/min
 
 
 def test_a_corner_is_as_sharp_as_the_preview_shows(

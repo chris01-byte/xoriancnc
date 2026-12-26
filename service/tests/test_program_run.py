@@ -133,9 +133,10 @@ def test_the_preview_knows_every_plane_and_every_shift(rig: Rig, observer: Obser
     with Workplace(rig) as workplace:
         workplace.load(_EVERY_PLANE)
         check = workplace.check()
-        assert check["findings"] == []
+        # Es steckt kein Werkzeug, und in der Tabelle stehen Längen.
+        assert codes(check) == ["tool_length_unused"]
         begin = time.monotonic()
-        assert workplace.start(check)["status"] == "accepted"
+        assert workplace.start(check, "tool_length_unused")["status"] == "accepted"
         rig.until("idle", 30.0)
 
     assert _outcomes(rig) == ["finished"]

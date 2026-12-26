@@ -31,7 +31,7 @@ from core.preview.job import (
     Vector,
     WrongLength,
 )
-from core.preview.program_text import MARK, Block, ProgramText
+from core.preview.program_text import MARK, Block, HeightSource, ProgramText
 from core.preview.timing import Move, Stopwatch
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
 from core.tool_data import ToolData
@@ -41,6 +41,8 @@ _NOWHERE_MM: Final = 1e-6
 """Kürzere Wege sind Rundung."""
 _SAME_LENGTH_MM: Final = 0.01
 _SAME_PLACE_MM: Final = 0.001
+_ON_TOP_MM: Final = 0.01
+"""So knapp unter Maschinennull steht Z ganz oben (ADR-0027)."""
 _NEVER_MM: Final = float("-inf")
 
 # So nahe an 360 Grad ist es für LinuxCNC ein voller Kreis, wo es Bögen durch Geraden ersetzt.
@@ -57,6 +59,7 @@ _THREADS: Final = (33.0, 33.1, 76.0)
 """Hier bestimmt die Spindel, wie schnell die Achse fährt."""
 _SPLINES: Final = (5.0, 5.1, 5.2, 5.3)
 _FEED_PER_REVOLUTION: Final = 950
+_COUNTS_IN_STEPS: Final = 910
 # Achsen der Bogenebene und die senkrecht dazu, nach der Zählung von LinuxCNC.
 _PLANES: Final[Mapping[int, tuple[int, int, int]]] = {1: (0, 1, 2), 2: (1, 2, 0), 3: (2, 0, 1)}
 
@@ -247,15 +250,19 @@ class Recorder:
         self._uncompensated: dict[int, UsedTool] = {}
         self._first_length: WrongLength | None = None
         """Mit welcher Länge das erste Werkzeug arbeitet, ob richtig oder falsch."""
-        self._noted: Literal["rapid", "feed"] | None = None
-        """Bis zu dieser Bewegungsart ist das jetzige Werkzeug samt Länge vermerkt."""
+        self._tool_noted = self._length_noted = False
+        """Ob das jetzige Werkzeug vermerkt ist, und ob auch die Länge, mit der es arbeitet."""
         self._descended_from_mm = self._plunged_from_mm = self._cut_at_mm = _NEVER_MM
         """Von hier fuhr das Werkzeug zuletzt hinab, höchstens von hier tauchte es ein, und
         höchstens hier schnitt es seitwärts."""
         self._slanting: dict[int, float] = {}
         """Zeilen, in denen X und Y mitfahren, ohne genannt zu sein, und wie weit."""
         self._slanting_in_air: dict[int, float] = {}
-        self._approach = Approach()
+        self._approach = Approach(on_top=start.position_mm[2] > -_ON_TOP_MM)
+        self._start = start.position_mm
+        self._zero_line: int | None = None
+        self._counts_from_start = False
+        """Der Nullpunkt in Z ist die Höhe vom Start."""
         self._probing_line: int | None = None
         self._tapping_line: int | None = None
         self._tapping_cycle_line: int | None = None
@@ -298,6 +305,8 @@ class Recorder:
             wrong_lengths=tuple(self._wrong_lengths.values()),
             uncompensated=tuple(self._uncompensated.values()),
             low_start_line=self._approach.low_start_line,
+            low_start_line_after_a_stop=self._approach.low_start_line_after_a_stop,
+            zero_from_start_line=self._zero_line,
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
             tapping_cycle_line=self._tapping_cycle_line,
@@ -402,7 +411,7 @@ class Recorder:
             t + before - after for t, before, after in zip(tip, old, offset, strict=True)
         )
         self._tool_offset = offset
-        self._noted = None
+        self._tool_noted = self._length_noted = False
         self._tell()
 
     def set_plane(self, plane: int) -> None:
@@ -429,7 +438,7 @@ class Recorder:
             # Ein Werkzeug, das schon steckt, verlangt LinuxCNC nicht. Eine leere Spindel immer.
             self._tool_changes += 1
         self._tools[0] = tool
-        self._noted = None
+        self._tool_noted = self._length_noted = False
         if tool.number > 0:
             self._used.setdefault(tool.number, UsedTool(tool.number, self.line))
         self._asks_after = self._sequence
@@ -491,6 +500,8 @@ class Recorder:
                 # SAFETY: After the next change the machine uses the new length, the preview still
                 # the old one.
                 self._tool_table_line = self.line
+        if block.has("g", 92.0) or (table and block.has("l", 20.0)):
+            self._notice_zero(block)
         if block.has("m", 66.0):
             self._asks_after = self._sequence
             if not (block.has("xyz") or block.has("g", 28.0, 30.0)):
@@ -516,6 +527,18 @@ class Recorder:
             self._cuts_corners_since = self.line
             tolerance = block.straightens_below * self._unit_mm(block)
             self._straightens_below_mm = max(tolerance, self._restored_mm)
+
+    def _notice_zero(self, block: Block) -> None:
+        """Bemerke, wenn der Nullpunkt davon abhängt, wo die Maschine beim Start steht.
+
+        SAFETY: „G92 Z0“ at the beginning is fine if somebody has just put the tool onto the
+        workpiece. After a stop in the pocket everything runs too deep by that depth.
+        """
+        for axis, letter in enumerate("xyz"):
+            stands_at = self._tip[axis] + self._tool_offset[axis]
+            if block.has(letter) and abs(stands_at - self._start[axis]) <= _SAME_PLACE_MM:
+                self._zero_line = self._zero_line or self.line
+                self._counts_from_start |= letter == "z"
 
     def _expect_circle(self, block: Block) -> None:
         """Merke dir, ob der Satz vor diesem einen vollen Kreis verlangte."""
@@ -703,6 +726,7 @@ class Recorder:
         if motion == "feed":
             self._begin_feed()
         start = self._tip
+        self._note_length()
         self._follow_approach(end, is_rapid=motion == "rapid")
         if self._text.may_mislead:
             self._notice_slant(end)
@@ -730,6 +754,7 @@ class Recorder:
 
     def _curve(self, points: list[Vector], length: float, radius: float, shares: Vector) -> None:
         self._begin_feed()
+        self._note_length()
         if length < _NOWHERE_MM:
             self._tip = points[-1]
             return
@@ -778,7 +803,20 @@ class Recorder:
             self._height(end),
             is_sideways=is_sideways,
             is_rapid=is_rapid,
+            is_own_height=self._is_own_height,
         )
+
+    @property
+    def _names_height(self) -> HeightSource | None:
+        """Nenne, worauf sich die Höhe bezieht, auf die dieser Satz fährt."""
+        return self._text.height_of(
+            self._sequence, in_steps=self._state.distance_mode == _COUNTS_IN_STEPS
+        )
+
+    def _is_own_height(self) -> bool:
+        """Melde, ob das Programm sie selbst wählt und nicht vom Start aus zählt."""
+        source = self._names_height
+        return source == "machine" or (source == "work" and not self._counts_from_start)
 
     def _height(self, point: Vector) -> float:
         """Nenne die Höhe der wirklichen Spitze. ``G49`` und ein anderes ``H`` ändern sie nicht."""
@@ -834,9 +872,8 @@ class Recorder:
         """Setze den letzten Pfad fort oder beginne einen neuen am jetzigen Ort."""
         tool, last = max(0, self._tools[0].number), self.paths[-1] if self.paths else None
         # Was nur noch herausgenommen wird, benutzt das Programm nicht.
-        if self._noted != motion and self._noted != "feed" and not self._clears_for_change:
-            self._note_tool(works=motion == "feed")
-            self._noted = motion
+        if not self._tool_noted and not self._clears_for_change:
+            self._note_tool()
         if (
             last is not None
             and last.motion == motion
@@ -852,24 +889,38 @@ class Recorder:
         self.points.extend(self._tip)
         return path
 
-    def _note_tool(self, *, works: bool) -> None:
-        """Merke dir, mit welchem Werkzeug und welcher Länge das Programm ab hier fährt."""
-        tool, offset = self._tools[0], self._tool_offset[2]
-        used = UsedTool(max(0, tool.number), self.line)
+    def _note_tool(self) -> None:
+        """Merke dir, mit welchem Werkzeug das Programm ab hier fährt."""
+        self._tool_noted = True
+        used = UsedTool(max(0, self._tools[0].number), self.line)
         if self._first_tool is None and self._tool_changes == 0:
             self._first_tool = used.number
         if used.number > 0:
             self._used.setdefault(used.number, used)
-        if self._compensated and offset == 0:
+        if self._compensated and self._tool_offset[2] == 0:
             self._without_length.setdefault(used.number, used)
-        elif works and offset == 0 and tool.length_mm != 0:
+
+    def _note_length(self) -> None:
+        """Merke dir, mit welcher Länge das Werkzeug arbeitet, sobald es darauf ankommt.
+
+        SAFETY: That is the first height above the workpiece, in a rapid as well: „G0 Z5“ without
+        the length of a 50 mm tool goes to -45 (B-119). Moves that only go sideways do not count,
+        nor do places of the machine and steps from where the tool stands.
+        """
+        if self._length_noted or self._clears_for_change or self._names_height != "work":
+            return
+        self._length_noted = True
+        if self._counts_from_start:
+            return  # Der Nullpunkt ist mit diesem Werkzeug gesetzt, gleich wie lang es ist.
+        tool, offset = self._tools[0], self._tool_offset[2]
+        used = UsedTool(max(0, tool.number), self.line)
+        if offset == 0 and not self._compensated and (tool.length_mm != 0 or used.number == 0):
             self._uncompensated.setdefault(used.number, used)
-        if works and (tool.length_mm != 0 or offset != 0):
+        if tool.length_mm != 0 or offset != 0:
             # SAFETY: With a single tool and no G43 the zero point is set with that tool, its length
             # does not matter. But the tips of all tools have to be off by the same amount. If not,
             # a G43 is missing after the change, and the longer tool plunges by the difference. An
             # active offset has to be that of the tool in any case, T5 with G43 H7 is wrong alone.
-            # Rapids do not count: Many programs approach first and compensate after that.
             now = WrongLength(used.number, self.line, offset, tool.length_mm)
             first = self._first_length = self._first_length or now
             differs = abs(now.excess_mm - first.excess_mm) > _SAME_LENGTH_MM

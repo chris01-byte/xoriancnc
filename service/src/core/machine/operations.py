@@ -176,6 +176,8 @@ class Operations:
         self._tools_unsent = False
         self._program: _Program | None = None
         self._run: ProgramRun | None = None
+        self._run_interrupted = False
+        """Der letzte Lauf endete, bevor sein Programm zu Ende war."""
         self._checked_range: Mapping[str, Any] | None = None
         self._single_block = False
         self._revision = 0
@@ -397,6 +399,7 @@ class Operations:
             },
             "tool_change": self._tool_change.document(),
             "aborted_change": aborted.as_document() if aborted is not None else None,
+            "run_interrupted": self._run_interrupted,
         }
 
     @property
@@ -977,6 +980,8 @@ class Operations:
         if run is None or program is None:
             return
         self._run = None
+        # SAFETY: Kept when somebody loads another program. The cutter is still where it was.
+        self._run_interrupted = run.outcome != "finished"
         program.state, program.line = run.outcome, run.line
         program.travelled_mm = run.travelled_mm
         severity, text = _OUTCOMES[run.outcome]
