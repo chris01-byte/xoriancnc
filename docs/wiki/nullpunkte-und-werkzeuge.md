@@ -54,7 +54,7 @@ und den Nullpunkt derselbe ist.
 
 ## Werkzeuge anlegen
 
-Ansicht **„Werkzeuge“**, dann **„Werkzeug anlegen“**:
+Ansicht **„Werkzeuge“**, dann **„Werkzeug anlegen“**, die Felder ausfüllen und **„Werkzeug speichern“** drücken:
 
 | Feld | Bedeutung |
 |---|---|
@@ -85,8 +85,9 @@ vorher [anlegen](#werkzeuge-anlegen) und als Länge erst einmal 0 eintragen.
 
 1. In MDI `G49` eingeben und das Koordinatensystem G59.3 wählen.
 2. Das Werkzeug einsetzen und bis zu **demselben** Punkt fahren.
-3. Ansicht **„Werkzeuge“**, das Werkzeug wählen, **„Bearbeiten“**, dann **„Aktuelle Z-Position als Länge übernehmen“**. Die Zahl ist die
-   Länge ab der Spindelnase und muss zum Augenschein passen.
+3. Ansicht **„Werkzeuge“**, das Werkzeug wählen, **„Bearbeiten“**, dann **„Aktuelle Z-Position als Länge übernehmen“**. Eine Rückfrage nennt
+   die Zahl. Sie ist die Länge ab der Spindelnase und muss zum Augenschein passen.
+4. **„Länge übernehmen“** drücken, danach **„Werkzeug speichern“**. Erst dann gilt sie.
 
 **Für jedes Werkstück: die Höhe setzen.**
 
