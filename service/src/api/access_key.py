@@ -18,6 +18,7 @@ from core.durable import sync_directory
 _LOGGER = logging.getLogger(__name__)
 
 _BOOT_ID: Final = Path("/proc/sys/kernel/random/boot_id")
+_IN_MEMORY: Final = Path("/run/xoriancnc")
 _KEY_FILE: Final = "key.json"
 _START_PAGE: Final = "start.html"
 _SHORTEST_KEY: Final = 32
@@ -28,7 +29,15 @@ class AccessKeyError(RuntimeError):
 
 
 def default_access_directory() -> Path:
-    """Gib den üblichen Ordner des Schlüssels zurück."""
+    """Gib den üblichen Ordner des Schlüssels zurück.
+
+    SAFETY: For the installed service it is in memory. On a full disk a new key could not be stored,
+    and the screen of the machine would stand there without „Stopp“. systemd creates the folder and
+    keeps it over every restart of the service (``RuntimeDirectory``).
+    """
+    with suppress(OSError):
+        if _IN_MEMORY.stat().st_uid == os.geteuid():
+            return _IN_MEMORY
     return Path.home() / ".xoriancnc" / "access"
 
 

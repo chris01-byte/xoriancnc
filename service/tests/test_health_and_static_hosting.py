@@ -6,13 +6,15 @@ import asyncio
 import time
 from pathlib import Path
 
+import pytest
 from aiohttp import ClientSession
+from websockets.asyncio.client import connect
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.machine.control import ControlFailure
 from tests.fakes import FakeMachineControl, FakeService
-from tests.visitors import ACCESS_KEY
+from tests.visitors import ACCESS_KEY, operator, websocket_url
 
 
 def test_health_is_ready_only_with_a_running_control() -> None:
@@ -64,6 +66,64 @@ def test_health_does_not_answer_with_old_values() -> None:
             await server.close()
 
     assert asyncio.run(scenario()) == (200, 503)
+
+
+@pytest.mark.parametrize(
+    ("direction", "rpm", "turns"),
+    [
+        ("stopped", 0.0, False),
+        ("stopped", None, False),  # Ohne Messwert zählt, dass sie ausgeschaltet ist.
+        ("stopped", 900.0, True),
+        ("forward", None, True),
+        ("reverse", 0.0, True),
+    ],
+    ids=["stands", "nobody measures", "runs down", "switched on", "about to start"],
+)
+def test_health_says_whether_the_spindle_turns(
+    direction: str, rpm: float | None, turns: bool
+) -> None:
+    """# SAFETY: Beim Fräsen von Hand ruht die Maschine zwischen zwei Schritten, sie aber nicht."""
+    source = FakeMachineControl()
+    source.spindle_direction = direction
+    source.measured = {"rpm_actual": rpm, "stale": False}
+    status, document = asyncio.run(_health_documents(source))["connected"]
+    assert (status, document["activity"], document["spindle_turns"]) == (200, "idle", turns)
+
+
+def test_a_spindle_nobody_can_read_counts_as_turning() -> None:
+    source = FakeMachineControl()
+    source.unreadable_fields = {"spindle"}
+    document = asyncio.run(_health_documents(source))["connected"][1]
+    assert (document["activity"], document["spindle_turns"]) == ("idle", True)
+
+
+def test_health_counts_the_windows_that_could_stop_the_machine() -> None:
+    """# SAFETY: Daran merkt der Kiosk, dass sein Fenster abgestürzt ist, und öffnet es neu."""
+
+    async def scenario() -> list[int]:
+        server = StatusWebSocketServer(
+            FakeService(), ApiSchemaValidator(), access_key=ACCESS_KEY, port=0
+        )
+        await server.start()
+        address = f"http://127.0.0.1:{server.bound_port}/api/v1/health"
+        try:
+            async with ClientSession() as http:
+
+                async def windows() -> int:
+                    return int((await (await http.get(address)).json())["operators"])
+
+                seen = [await windows()]
+                # Wer sich nicht angemeldet hat, zählt nicht. Er könnte nichts anhalten.
+                async with connect(websocket_url(server)):
+                    async with operator(websocket_url(server)):
+                        seen.append(await windows())
+                    while await windows() > 0:
+                        await asyncio.sleep(0)
+                return seen
+        finally:
+            await server.close()
+
+    assert asyncio.run(asyncio.wait_for(scenario(), 10)) == [0, 1]
 
 
 def test_service_hosts_ui_index_and_asset_from_the_same_port(tmp_path: Path) -> None:

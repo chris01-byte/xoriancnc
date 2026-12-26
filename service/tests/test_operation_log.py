@@ -158,9 +158,11 @@ def test_a_full_disk_costs_entries_but_never_the_service(
     log.start()
 
     record("state", "info", "geht verloren")
+    record("state", "info", "geht auch verloren")
     log.close()
 
-    assert "Protokoll nicht geschrieben" in capfd.readouterr().err
+    # Einmal genügt. Sonst stünde die Klage hinter jedem Eintrag im Journal.
+    assert capfd.readouterr().err.count("vorerst kein Protokoll. Die Festplatte ist voll.") == 1
 
 
 def test_the_log_goes_on_as_soon_as_there_is_space_again(tmp_path: Path) -> None:

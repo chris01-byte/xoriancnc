@@ -13,9 +13,19 @@ Group=@XORIAN_USER@
 SupplementaryGroups=@SERVICE_GROUPS@
 WorkingDirectory=@XORIAN_ROOT@
 Environment=HOME=/var/lib/xoriancnc
+# Der Zugangsschlüssel liegt im Speicher und übersteht jeden Neustart des Dienstes (ADR-0028).
+RuntimeDirectory=xoriancnc
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+# Fiel beim Tausch der Fassungen der Strom aus, holt das hier als root nach, was noch fehlt.
+ExecStartPre=-+@XORIAN_ROOT@/deploy/build.sh --finish
 ExecStart=@XORIAN_ROOT@/.venv/bin/python -m xoriand --profile @XORIAN_PROFILE@
 Restart=on-failure
 RestartSec=3
+# SAFETY: „Stopp" goes through the service. If it hangs, systemd ends it: The machine process stops
+# with a ramp, and the screen comes back. While it runs the service shortens this to 10 s itself.
+WatchdogSec=60
+TimeoutAbortSec=5
 TimeoutStopSec=20
 KillSignal=SIGTERM
 # SAFETY: Signals go to the service only. After a crash "mixed" would kill the realtime part at

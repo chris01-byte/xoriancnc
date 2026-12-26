@@ -48,10 +48,14 @@ GDM-Autologin ein und startet Dienst und Kiosk. Welche Fassung der Python-Bauste
 nimmt, steht in `service/constraints.txt`.
 
 Profile, Nullpunkte, Werkzeuge, Programme und Protokoll liegen unter
-`/var/lib/xoriancnc/.xoriancnc`. Aus einer älteren Installation
-(`/home/xorian/.xoriancnc`) übernimmt der Installer sie einmal, erst nachdem der alte
+`/var/lib/xoriancnc/.xoriancnc`. Aus einer Installation von vor LP-8
+(`/home/xorian/.xoriancnc`) übernimmt der Installer sie, erst nachdem der alte
 Dienst steht. Reicht der Platz nicht, bricht er ab, und die alte Fassung läuft weiter.
-Das Original bleibt liegen.
+Das Original bleibt liegen, gilt danach aber nicht mehr.
+
+Alles, was scheitern kann, kommt vor dem Tausch. Kommt trotzdem etwas dazwischen, auch
+`Strg+C` oder ein Stromausfall, läuft danach entweder ganz die alte oder ganz die neue
+Fassung, mit den letzten Nullpunkten. Dann `install.sh` noch einmal ausführen.
 
 Die ursprüngliche GDM-Datei wird einmalig als
 `/etc/gdm3/custom.conf.xoriancnc-backup` gesichert. Autologin gewährt jeder
@@ -78,8 +82,12 @@ Der Health-Vertrag steht in
 [`docs/api/health.schema.json`](../api/health.schema.json). `200` mit
 `service: ready` bedeutet, dass die Steuerung bereit ist. `503` heißt, dass sie
 noch startet oder ausgefallen ist, die Ursache steht in `cause`. Der Kiosk startet
-auch dann, denn die Oberfläche zeigt, was fehlt. `activity` wird nur für die
-sichere Update-Sperre gemeldet und ist keine Steuerfreigabe.
+auch dann, denn die Oberfläche zeigt, was fehlt. `activity` und `spindle_turns` stehen
+nur für die Update-Sperre darin und sind keine Steuerfreigabe.
+
+An `operators` sieht der Kiosk, ob sein Fenster verbunden ist. Stürzt es ab oder bleibt es
+auf einer Fehlerseite des Browsers stehen, fehlt „Stopp". Dann öffnet er es nach etwa 20 s
+neu. Bis dahin hilft nur der Not-Aus.
 
 Start, Ausfall, Neustart und das Protokoll des Service beschreibt
 [`steuerung.md`](steuerung.md).
@@ -100,25 +108,44 @@ sudo deploy/update.sh
 
 So läuft es ab:
 
-1. Ruht die Maschine nicht (bereit, ausgeschaltet oder im Not-Aus), endet `update.sh` hier.
+1. Ruht die Maschine nicht (bereit, ausgeschaltet oder im Not-Aus) oder dreht sich die
+   Spindel, endet `update.sh` hier.
 2. Es zieht mit `git pull --ff-only` den Stand, baut die neue Fassung neben der alten und
    probiert, ob sie mit dem gespeicherten Profil starten kann. Das dauert Minuten. So lange
    laufen Dienst und Bildschirm der alten Fassung weiter, mit „Stopp".
 3. Es fragt noch einmal, ob die Maschine ruht. Fährt sie inzwischen, endet es hier.
-4. Es hält den Dienst an, tauscht die Fassungen, startet Dienst und Kiosk und wartet, bis die
-   Steuerung bereit ist. Das dauert wenige Sekunden. Was auch dabei scheitert, der Dienst
-   startet wieder.
+4. Es hält Dienst und Kiosk an, tauscht die Fassungen, startet beide und wartet, bis die
+   Steuerung bereit ist. Das dauert wenige Sekunden.
 
-Bis Schritt 3 ändert ein Abbruch nichts, auch keiner mit `Strg+C`.
+Bis Schritt 3 läuft nach einem Abbruch dieselbe Fassung wie vorher, auch nach `Strg+C`. Danach
+läuft ganz die alte oder ganz die neue. In jedem Fall startet `update.sh` beide Dienste wieder,
+auch wenn sie vorher jemand angehalten hat. Fällt der Strom aus, holt der Dienst beim nächsten
+Start nach, was vom Tausch noch fehlt. Nur wer das Skript selbst mit `kill -9` beendet, muss
+danach den Rechner neu starten.
 
-Ist die Steuerung ausgefallen oder antwortet der Dienst nicht, weiß niemand, ob die
-Maschine steht. Dann nennt `update.sh` den Ausweg: selbst nachsehen, den Dienst mit
-`systemctl stop xoriand.service` anhalten und noch einmal beginnen.
+Ist die Steuerung ausgefallen, antwortet der Dienst nicht oder ist er noch von vor LP-8, weiß
+`update.sh` nicht, ob die Maschine steht. Dann nennt es den Ausweg: selbst nachsehen, auch nach
+der Spindel, beide Dienste anhalten und noch einmal beginnen:
+
+```bash
+sudo systemctl stop xorian-kiosk.service xoriand.service
+```
 
 Sagt `update.sh` am Ende, dass sich die Einrichtung des Rechners geändert hat, danach
-noch einmal `install.sh` ausführen, mit demselben Profil wie beim ersten Mal. Dasselbe
-gilt für eine Installation aus der Zeit vor LP-8: Dort zuerst `git pull`, dann gleich
-`install.sh`. Läuft der Service, fragt auch `install.sh` zweimal, ob die Maschine ruht.
+noch einmal `install.sh` ausführen. Läuft der Service, fragt auch `install.sh` zweimal, ob die
+Maschine ruht.
+
+**Eine Installation von vor LP-8** gehört noch nicht root. Deshalb lehnt Git dort ein
+gewöhnliches `git pull` als root ab („dubious ownership"). Einmal so holen und dann gleich
+installieren:
+
+```bash
+sudo git -c safe.directory=/opt/xoriancnc -C /opt/xoriancnc pull --ff-only
+```
+
+```bash
+sudo /opt/xoriancnc/deploy/install.sh
+```
 
 Gilt das aktive Profil nach einem Update nicht mehr, bleibt der Bildschirm an und nennt den
 Grund. Unter „Konfiguration" dann eine Kopie berichtigen und aktivieren.
@@ -129,7 +156,9 @@ xoriand.service` verwenden. Der Service behandelt SIGTERM als Shutdown:
 kontinuierliche Jogs und ein möglicher Programmlauf werden abgebrochen, die
 Maschine wird ausgeschaltet, dann endet LinuxCNC. Auch ein Absturz des Service
 hält die Achsen an, das ist aber kein Bedienweg: systemd beendet dabei nur den
-Service selbst (`KillMode=process`), alles Übrige räumt der Maschinenprozess auf.
+Service selbst (`KillMode=process`), alles Übrige räumt der Maschinenprozess auf. Hängt der
+Service, beendet systemd ihn nach 10 s (`WatchdogSec`), siehe
+[`steuerung.md`](steuerung.md#was-bei-einem-ausfall-geschieht).
 Niemals den Rechner während einer Bearbeitung ausschalten.
 
 ## Wer bedienen darf
@@ -137,8 +166,8 @@ Niemals den Rechner während einer Bearbeitung ausschalten.
 Bedienen darf nur, wer den Zugangsschlüssel des Service kennt
 ([ADR-0028](../adr/ADR-0028-rechte-ueber-schluessel-im-netz-nur-beobachten.md)). Der Kiosk
 bekommt ihn von allein: Er öffnet die Startseite, die der Service unter
-`/var/lib/xoriancnc/.xoriancnc/access/start.html` ablegt. Der Schlüssel gilt, bis der
-Rechner neu startet.
+`/run/xoriancnc/start.html` ablegt. Dieser Ordner liegt im Arbeitsspeicher. Der Schlüssel gilt
+also, bis der Rechner neu startet, und braucht keinen Platz auf der Platte.
 
 Ein zweites Fenster am selben Rechner braucht die Adresse mit Schlüssel:
 
@@ -147,8 +176,8 @@ sudo -u xorian env HOME=/var/lib/xoriancnc /opt/xoriancnc/.venv/bin/python -m xo
 ```
 
 Die Adresse nicht weitergeben und nicht in ein Skript schreiben. Soll ein Schlüssel sofort
-ungültig werden, den Ordner `/var/lib/xoriancnc/.xoriancnc/access` löschen und Service und
-Kiosk neu starten, bei ausgeschalteter Maschine.
+ungültig werden, die Datei `/run/xoriancnc/key.json` löschen und Service und Kiosk neu starten,
+bei ausgeschalteter Maschine.
 
 Der Kiosk zeigt nur die eigene Oberfläche. Das legt
 `/etc/chromium/policies/managed/xoriancnc.json` fest, und zwar für jedes Chromium auf
@@ -172,6 +201,11 @@ Zertifikat und zeigt dessen Fingerabdruck. Danach öffnen andere Geräte
 ausgestellt ist: Fingerabdruck vergleichen, dann fortfahren. Das Zertifikat gilt gut zwei
 Jahre, danach das Werkzeug noch einmal ausführen.
 
+Ein neues Kennwort vergibt man auf demselben Weg. Bleiben die Namen gleich, bleibt auch das
+Zertifikat, und offene Geräte fragen von selbst nach dem neuen Kennwort. Sagt das Werkzeug, dass
+das Zertifikat neu ist, muss man die Seite auf jedem Gerät neu laden und den Fingerabdruck noch
+einmal vergleichen.
+
 - Eine fremde Adresse in der Adresszeile lehnt der Service ab. Ändert sich die IP-Adresse
   des Rechners oft, den Namen mit `.local` benutzen.
 - Nach fünf verschiedenen falschen Kennwörtern ist die Anmeldung 60 s gesperrt, danach jedes
@@ -179,6 +213,7 @@ Jahre, danach das Werkzeug noch einmal ausführen.
   kennt, meldet sich nach der Sperre von selbst wieder an.
 - „Diagnose" zeigt unter „Zusehen im Netz", ob der Zugang offen ist und sonst den Grund.
   Ein Fehler darin hält die Maschine nicht auf. Der Service versucht es alle 30 s noch einmal.
+- Wer `lan-access.toml` von Hand ändert: Unter `address` steht eine IPv4-Adresse, kein Name.
 - Zurücknehmen: `/etc/xoriancnc/lan-access.toml` und `lan-access.pem` löschen, Service neu
   starten.
 

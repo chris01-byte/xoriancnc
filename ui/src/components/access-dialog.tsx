@@ -86,6 +86,13 @@ export function AccessDialog({
           autoComplete={isPassword ? 'current-password' : 'off'}
           className={isPassword ? undefined : 'login__secret'}
           onChange={(event) => onType(event.currentTarget.value)}
+          onPaste={(event) => {
+            // Das Feld verschluckt Zeilenumbrüche. Dann klebte die nächste Zeile am Schlüssel.
+            const key = isPassword ? null : keyIn(event.clipboardData.getData('text'));
+            if (key === null) return;
+            event.preventDefault();
+            onType(key);
+          }}
           spellCheck={false}
           type={isPassword ? 'password' : 'text'}
           value={typed}
@@ -110,10 +117,12 @@ export function AccessDialog({
   );
 }
 
-const beforeKey = '#key=';
-
 /** Wer am Rechner statt des Schlüssels die ganze Adresse einfügt, meint dasselbe. */
 function secretIn(typed: string, method: AccessMethod): string {
-  const start = method === 'access_key' ? typed.indexOf(beforeKey) : -1;
-  return (start < 0 ? typed : typed.slice(start + beforeKey.length)).trim();
+  return (method === 'access_key' ? keyIn(typed) : null) ?? typed.trim();
+}
+
+/** Finde den Schlüssel in einer Adresse, auch mitten im Text aus dem Terminal. */
+function keyIn(text: string): string | null {
+  return /#key=([\w-]+)/.exec(text)?.[1] ?? null;
 }

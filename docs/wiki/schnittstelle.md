@@ -23,8 +23,8 @@ Verbindlich ist der [Vertrag](../api/README.md) mit seinen JSON-Schemata. Zum Na
 ## Anmelden
 
 Adresse: `ws://127.0.0.1:8400/ws`, nur vom selben Rechner aus. Der Zugangsschlüssel steht in
-`~/.xoriancnc/access/key.json` und ist nur für das Konto lesbar, unter dem der Service läuft. Er wechselt mit
-jedem Neustart des Rechners.
+`~/.xoriancnc/access/key.json`, am installierten Rechner in `/run/xoriancnc/key.json`, und ist nur für das Konto
+lesbar, unter dem der Service läuft. Er wechselt mit jedem Neustart des Rechners.
 
 Der Service begrüßt jede Verbindung mit `access.required`. Die erste eigene Nachricht muss die Anmeldung sein.
 Alles andere beendet die Verbindung.

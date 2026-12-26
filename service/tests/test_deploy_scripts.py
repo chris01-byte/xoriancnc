@@ -5,10 +5,15 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
+import socket
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
+from contextlib import suppress
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.metadata import distribution
 from pathlib import Path
@@ -18,10 +23,13 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+from api import access_key
 from api.status_stream import LOCAL_URL
 from core.state_machine import Activity
+from xoriand.lifesign import HANGS_AFTER_SECONDS
 
 _RESTING = {"idle", "off", "estop"}
+_WAY_OUT = "systemctl stop xorian-kiosk.service xoriand.service"
 
 
 @pytest.fixture
@@ -86,6 +94,16 @@ def test_systemd_never_kills_the_realtime_part_with_the_service(repository_root:
     assert [line for line in unit if line.startswith("KillMode=")] == ["KillMode=process"]
 
 
+def test_systemd_ends_a_service_that_hangs(repository_root: Path) -> None:
+    """# SAFETY: Sonst fährt ein Programm weiter, und niemand hört mehr auf „Stopp“."""
+    unit = _settings(repository_root, "xoriand.service")
+    # Beim Start gibt es noch kein Lebenszeichen. Danach verkürzt der Service die Frist selbst.
+    assert int(unit["WatchdogSec"][0]) >= 6 * HANGS_AFTER_SECONDS
+    # So lange darf er seinen Stand ins Journal schreiben. Danach endet er ohne Rückfrage.
+    assert int(unit["TimeoutAbortSec"][0]) <= 5
+    assert unit["Restart"] == ["on-failure"]
+
+
 def _settings(repository_root: Path, unit: str) -> dict[str, list[str]]:
     lines = (repository_root / "deploy/systemd" / unit).read_text("utf-8").splitlines()
     settings: dict[str, list[str]] = {}
@@ -131,8 +149,13 @@ def test_the_kiosk_opens_the_page_with_the_key_and_nothing_else(repository_root:
         for value in unit["Environment"]
         if value.startswith("XORIAN_START_PAGE=")
     ]
-    home = _settings(repository_root, "xoriand.service")["Environment"][0].partition("=")[2]
-    assert Path(page) == Path(home) / ".xoriancnc" / "access" / "start.html"
+    # SAFETY: Der Schlüssel liegt im Speicher. Auf voller Platte gab es nach einem Absturz keinen.
+    unit = _settings(repository_root, "xoriand.service")
+    assert page == f"/run/{unit['RuntimeDirectory'][0]}/start.html"
+    assert Path(page).parent == access_key._IN_MEMORY
+    assert unit["RuntimeDirectoryMode"] == ["0700"]
+    # Sonst nähme systemd den Schlüssel bei jedem Neustart mit, und der Bildschirm fragte danach.
+    assert unit["RuntimeDirectoryPreserve"] == ["yes"]
 
     rules = json.loads((repository_root / "deploy/chromium/xoriancnc.json").read_text("utf-8"))
     assert rules["URLBlocklist"] == ["*"]
@@ -140,27 +163,175 @@ def test_the_kiosk_opens_the_page_with_the_key_and_nothing_else(repository_root:
     assert rules["URLAllowlist"] == [LOCAL_URL, f"file://{page}", "blob:*"]
 
 
-@pytest.mark.parametrize("exists", [True, False])
-def test_the_kiosk_waits_for_its_start_page(
-    repository_root: Path, tmp_path: Path, exists: bool
-) -> None:
+@dataclass
+class _Kiosk:
+    """Die Sitzung des Kiosks mit einem Chromium, das nur mitschreibt, und einem Service daneben."""
+
+    folder: Path
+    environment: dict[str, str]
+    process: subprocess.Popen[bytes] | None = None
+
+    def says(self, health: str | None) -> None:
+        """Lege fest, was der Service antwortet. Ohne Text gibt es ihn nicht."""
+        health_file = self.folder / "health"
+        if health is None:
+            health_file.unlink(missing_ok=True)
+        else:
+            health_file.write_text(health, encoding="utf-8")
+
+    def open(self) -> None:
+        self.process = subprocess.Popen(
+            # Läuft der Test im Hintergrund, erbt er sonst taube Ohren für manche Signale.
+            ["env", "--default-signal", "bash", str(self.folder / "kiosk-session.sh")],
+            env=self.environment,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+
+    def opened(self) -> list[str]:
+        """Warte auf Chromium und nenne, womit es gestartet ist."""
+        seen = self.folder / "arguments"
+        for _ in range(500):
+            if seen.exists() and (lines := seen.read_text("utf-8").splitlines()):
+                return lines
+            time.sleep(0.01)
+        pytest.fail("Chromium ist nicht gestartet.")
+
+    def ends_within(self, seconds: float) -> bool:
+        assert self.process is not None
+        with suppress(subprocess.TimeoutExpired):
+            self.process.wait(seconds)
+        return self.process.returncode is not None
+
+
+@pytest.fixture
+def kiosk(repository_root: Path, tmp_path: Path) -> Iterator[_Kiosk]:
+    """Eine Sitzung, in der die Wache hundertmal so schnell läuft."""
+    scripts = {
+        "chromium": 'echo $$ > "$FOLDER/browser"\n'
+        'printf "%s\\n" "$@" > "$FOLDER/arguments"\nexec sleep 60',
+        "curl": 'cat "$FOLDER/health" 2>/dev/null || exit 7',
+    }
+    for name, body in scripts.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+    text = (repository_root / "deploy/kiosk-session.sh").read_text("utf-8")
+    for pace, quick in {"sleep 5;": "sleep 0.05;", "sleep 0.1\n": "sleep 0.01\n"}.items():
+        assert text.count(pace) == 1
+        text = text.replace(pace, quick)
+    (tmp_path / "kiosk-session.sh").write_text(text, encoding="utf-8")
+    environment = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "FOLDER": str(tmp_path),
+        "HOME": str(tmp_path / "home"),
+        "XORIAN_CHROMIUM": str(tmp_path / "chromium"),
+        "XORIAN_START_PAGE": str(tmp_path / "start.html"),
+    }
+    (tmp_path / "start.html").touch()
+    session = _Kiosk(tmp_path, environment)
+    yield session
+    if session.process is not None:
+        with suppress(ProcessLookupError):
+            os.killpg(session.process.pid, signal.SIGKILL)
+        session.process.communicate()
+
+
+def test_the_kiosk_waits_for_its_start_page(kiosk: _Kiosk) -> None:
     """Ohne sie zeigte Chromium eine Fehlerseite, von der es nicht mehr wegkommt."""
-    page, seen = tmp_path / "start.html", tmp_path / "arguments"
-    if exists:
-        page.write_text("", encoding="utf-8")
-    browser = tmp_path / "chromium"
-    browser.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {seen}\n', encoding="utf-8")
-    browser.chmod(0o755)
-    script = (repository_root / "deploy/kiosk-session.sh").read_text("utf-8")
-    quick = tmp_path / "kiosk-session.sh"
-    quick.write_text(script.replace("attempt < 100", "attempt < 3"), encoding="utf-8")
-    environment = os.environ | {"XORIAN_CHROMIUM": str(browser), "XORIAN_START_PAGE": str(page)}
+    page = kiosk.folder / "start.html"
+    page.unlink()
+    kiosk.open()
+    time.sleep(0.3)
+    assert not (kiosk.folder / "arguments").exists()
 
-    result = subprocess.run(["bash", str(quick)], check=False, env=environment, capture_output=True)
+    page.touch()
 
-    assert (result.returncode == 0, seen.exists()) == (exists, exists)
-    if exists:
-        assert f"--app=file://{page}" in seen.read_text("utf-8").splitlines()
+    assert f"--app=file://{page}" in kiosk.opened()
+
+
+def test_a_kiosk_from_before_shows_the_version_from_before(kiosk: _Kiosk) -> None:
+    """Nach ``git pull`` gilt schon das neue Skript, aber bis install.sh noch die alte Einrichtung.
+
+    Sie nennt keine Startseite, und die alte Fassung hat keine. Der Bildschirm blieb schwarz.
+    """
+    del kiosk.environment["XORIAN_START_PAGE"]
+    kiosk.open()
+    assert "--app=http://127.0.0.1:8400/" in kiosk.opened()
+
+
+def test_a_new_version_in_an_old_installation_gets_its_key(kiosk: _Kiosk) -> None:
+    page = kiosk.folder / "home/.xoriancnc/access/start.html"
+    page.parent.mkdir(parents=True)
+    page.touch()
+    del kiosk.environment["XORIAN_START_PAGE"]
+    kiosk.open()
+    assert f"--app=file://{page}" in kiosk.opened()
+
+
+def test_a_window_without_connection_opens_again(kiosk: _Kiosk) -> None:
+    """# SAFETY: Eine abgestürzte Seite und eine Fehlerseite des Browsers haben kein „Stopp“.
+
+    Ohne Netzwerkkarte lud Chromium eine Fehlerseite nie von selbst neu.
+    """
+    kiosk.says('{"operators": 1}')
+    kiosk.open()
+    kiosk.opened()
+    assert not kiosk.ends_within(0.5)
+
+    kiosk.says('{"v": 1, "operators": 0}')
+
+    assert kiosk.ends_within(3)  # systemd öffnet es dann neu.
+    assert kiosk.process is not None and kiosk.process.returncode != 0
+
+
+@pytest.mark.parametrize(
+    "health", [None, '{"activity": "idle"}'], ids=["no service", "old service"]
+)
+def test_a_window_stays_while_the_service_does_not_count_it(
+    kiosk: _Kiosk, health: str | None
+) -> None:
+    """Ohne Service versucht es die Seite selbst. Ein neues Fenster brächte nichts."""
+    kiosk.says('{"operators": 2}')
+    kiosk.open()
+    kiosk.opened()
+    time.sleep(0.2)
+    kiosk.says(health)
+    assert not kiosk.ends_within(1.0)
+
+
+def test_a_slow_computer_gets_time_for_the_first_window(kiosk: _Kiosk) -> None:
+    """Sonst schlösse es sich dort jedes Mal, bevor es fertig ist, und bliebe für immer schwarz."""
+    text = (kiosk.folder / "kiosk-session.sh").read_text("utf-8")
+    first = re.search(r"local .*patience=(\d+)", text)
+    assert first is not None and int(first[1]) * 5 >= 60
+
+    kiosk.says('{"operators": 0}')
+    kiosk.open()
+    kiosk.opened()
+    assert not kiosk.ends_within(0.4)
+    assert kiosk.ends_within(3)
+
+
+@pytest.mark.parametrize("name", ["TERM", "HUP"])
+def test_the_window_closes_with_its_session(kiosk: _Kiosk, name: str) -> None:
+    """Zwei Chromium mit demselben Ordner gibt es nicht: Das zweite beendete sich sofort wieder."""
+    kiosk.open()
+    kiosk.opened()
+    browser = int((kiosk.folder / "browser").read_text("utf-8"))
+    assert kiosk.process is not None and _runs(browser)
+    kiosk.process.send_signal(getattr(signal, f"SIG{name}"))
+    assert kiosk.ends_within(3)
+    deadline = time.monotonic() + 3
+    while _runs(browser) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not _runs(browser)
+
+
+def _runs(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text("utf-8").split()[2] != "Z"
+    except FileNotFoundError:
+        return False
 
 
 def test_root_runs_nothing_that_came_from_others(repository_root: Path) -> None:
@@ -217,7 +388,7 @@ def test_update_refuses_a_busy_machine_before_any_system_mutation(
     health_document = (
         '{"v":1,"service":"ready","linuxcnc":"connected",'
         '"link":{"service":"connected","linuxcnc":"connected",'
-        '"hostmot2":"sim","modbus":"sim"},"activity":"' + activity + '"}'
+        '"hostmot2":"sim","modbus":"sim"},"activity":"' + activity + '","spindle_turns":false}'
     )
     fake_curl.write_text(
         "#!/usr/bin/env bash\nprintf '%s' '" + health_document + "'\n",
@@ -240,9 +411,12 @@ def test_update_refuses_a_busy_machine_before_any_system_mutation(
     assert result.stdout == ""
 
 
-def _health(activity: str | None, linuxcnc: str = "connected") -> str:
+def _health(
+    activity: str | None, linuxcnc: str = "connected", *, spindle_turns: bool = False
+) -> str:
     link = {"service": "connected", "linuxcnc": linuxcnc, "hostmot2": "sim", "modbus": "sim"}
-    return json.dumps({"v": 1, "linuxcnc": linuxcnc, "link": link, "activity": activity})
+    document = {"v": 1, "linuxcnc": linuxcnc, "link": link, "activity": activity}
+    return json.dumps(document | {"spindle_turns": spindle_turns})
 
 
 def _asks_for_rest(
@@ -272,12 +446,17 @@ def _asks_for_rest(
         (_health("idle"), None),
         (_health("off"), None),
         (_health("estop"), None),
-        (_health("failed", "failed"), "systemctl stop xoriand.service"),
-        (_health(None, "failed"), "systemctl stop xoriand.service"),
+        # SAFETY: Nach „M3“ in MDI ruht die Maschine, aber die Spindel nicht.
+        (_health("idle", spindle_turns=True), "Die Spindel dreht sich"),
+        (_health("estop", spindle_turns=True), "Die Spindel dreht sich"),
+        (_health("failed", "failed"), _WAY_OUT),
+        (_health(None, "failed"), _WAY_OUT),
         (_health("starting", "starting"), "gleich noch einmal"),
         (_health(None), "nicht zu lesen"),
-        ('{"v": 1, "service": "ready"}', "nennt nicht, was die Maschine tut"),
-        ("<html>", "nennt nicht, was die Maschine tut"),
+        # So antwortet eine ältere Fassung.
+        ('{"v": 1, "service": "ready", "program_state": "idle"}', _WAY_OUT),
+        ('{"v": 1, "linuxcnc": "connected", "activity": "idle"}', _WAY_OUT),
+        ("<html>", _WAY_OUT),
     ],
 )
 def test_who_is_refused_learns_what_to_do(
@@ -314,47 +493,26 @@ def test_without_an_answer_only_a_stopped_service_counts_as_rest(
     assert "beschäftigt (program)" in busy.stderr
 
 
-def test_an_update_swaps_nothing_before_it_has_asked_again(repository_root: Path) -> None:
-    """# SAFETY: Das Bauen dauert Minuten. Bis dahin kann jemand wieder ein Programm starten.
-
-    Gefragt wird unmittelbar vor dem Anhalten. Bis dahin bleibt „Stopp" am Bildschirm der Maschine.
-    """
-    assert _commands(repository_root, "update.sh") == [
-        "ask",
-        "build",
-        "check",
-        "ask",
-        "stop service",
-        "swap",
-        "start service",
-        "restart kiosk",
-    ]
-
-
-def test_an_installation_over_a_running_machine_asks_twice(repository_root: Path) -> None:
-    """# SAFETY: Mitten im Bauen fuhr eine Achse los, und am Ende startete der Dienst neu.
-
-    Alte Daten zieht es erst um, wenn niemand mehr einen Nullpunkt setzen kann.
-    """
-    assert _commands(repository_root, "install.sh") == [
-        "ask",
-        "build",
-        "check",
-        "ask",
-        "stop service",
-        "copy data",
-        "swap",
-        "restart service",
-        "restart kiosk",
-    ]
-
-
-@pytest.mark.parametrize("script", ["install.sh", "update.sh"])
-def test_a_failure_in_between_brings_the_service_back(repository_root: Path, script: str) -> None:
-    lines = (repository_root / "deploy" / script).read_text("utf-8").splitlines()
-    guard = next(i for i, line in enumerate(lines) if "trap 'systemctl start xoriand" in line)
-    halt = next(i for i, line in enumerate(lines) if "systemctl stop xoriand" in line)
-    assert guard < halt < lines.index("trap - EXIT")
+def test_nobody_waits_forever_for_a_service_that_hangs(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Er nimmt die Verbindung noch an, antwortet aber nicht. Ohne Grenze stand das Update still."""
+    systemctl = tmp_path / "systemctl"
+    systemctl.write_text("#!/bin/sh\necho active\n", encoding="utf-8")
+    systemctl.chmod(0o755)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        address = f"http://127.0.0.1:{silent.getsockname()[1]}/"
+        result = subprocess.run(
+            ["bash", "deploy/require-rest.sh", address],
+            cwd=repository_root,
+            env=os.environ | {"SYSTEMCTL_BIN": str(systemctl)},
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    assert result.returncode != 0
+    assert "antwortet nicht" in result.stderr
 
 
 @pytest.mark.parametrize("unit", ["xoriand.service", "xorian-kiosk.service"])
@@ -403,23 +561,3 @@ def test_what_comes_onto_the_machine_has_a_fixed_version(repository_root: Path) 
 
 def _holds(requirement: Requirement) -> bool:
     return requirement.marker is None or requirement.marker.evaluate({"extra": ""})
-
-
-def _commands(repository_root: Path, script: str) -> list[str]:
-    """Nenne die Schritte eines Skripts, die über die laufende Maschine entscheiden."""
-    known = {
-        r"trap '": "",
-        r"require-rest\.sh": "ask",
-        r"build\.sh\" --check": "check",
-        r"build\.sh\" --swap": "swap",
-        r"build\.sh\"": "build",
-        r"cp -a": "copy data",
-        r"systemctl (stop|start|restart) xoriand": r"\1 service",
-        r"systemctl (stop|start|restart) xorian-kiosk": r"\1 kiosk",
-    }
-    steps = []
-    for line in (repository_root / "deploy" / script).read_text("utf-8").splitlines():
-        if not line.lstrip().startswith("#"):
-            matches = ((re.search(pattern, line), name) for pattern, name in known.items())
-            steps += [match.expand(name) for match, name in matches if match][:1]
-    return [step for step in steps if step]

@@ -4,6 +4,8 @@ import { useCover } from '../state/press-guard';
 import { useClock } from '../state/use-clock';
 
 interface ConnectionLostProps {
+  /** Ob diese Seite aus dem Netz kam. */
+  isFromNetwork?: boolean;
   /** Wann die letzten Werte gemessen wurden, `null`, wenn es noch nie welche gab. */
   measuredAt: number | null;
 }
@@ -14,7 +16,7 @@ interface ConnectionLostProps {
  * SAFETY: Nothing on the page counts any more, only „Stopp“ above does. Whoever trusts an old
  * position moves the machine into something.
  */
-export function ConnectionLost({ measuredAt }: ConnectionLostProps) {
+export function ConnectionLost({ isFromNetwork = false, measuredAt }: ConnectionLostProps) {
   const now = useClock();
   const surface = useCover<HTMLElement>(true);
   return (
@@ -37,6 +39,9 @@ export function ConnectionLost({ measuredAt }: ConnectionLostProps) {
         </p>
         <p className="lost__hint">{de.connectionLost.hint}</p>
         <p>{de.connectionLost.retrying}</p>
+        {/* SAFETY: Never at the machine. While the service is gone, reloading leaves an error page of
+            the browser there, without „Stopp“. */}
+        {isFromNetwork ? <p>{de.connectionLost.reload}</p> : null}
       </div>
     </section>
   );

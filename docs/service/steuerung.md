@@ -40,12 +40,19 @@ Gemessen im Simulator, X-Achse mit 1500 mm/min, wahre Achslage aus dem HAL:
 | Maschinenprozess eingefroren | Freigabekette | 0,25 s | 5 mm |
 | Maschinenprozess beendet | LinuxCNC beendet sich, ohne Bremsrampe | 0,05 s | 1 mm |
 | Service beendet, auch mit `kill -9` | Maschinenprozess, geregelt | 0,15 s | 2 mm |
+| Service eingefroren, nur als Dienst installiert | erst systemd, dann der Maschinenprozess, geregelt | 7,7 bis 10,2 s | bis 255 mm |
 
 Die [Freigabekette](../adr/ADR-0024-freigabekette-im-hal.md) bremst 0,15 s nach
 dem letzten Lebenszeichen und nimmt nach 0,3 s die Freigabe weg. Sie ersetzt
 keinen Not-Aus und ist **noch an keiner Maschine geprüft**.
 
-Die letzte Zeile gilt auch unter systemd, weil `xoriand.service` nur den Hauptprozess
+**Friert der Service ein, wirkt „Stopp" so lange nicht.** Die Seite zeigt nach 2 s „Keine Verbindung
+zur Maschine". Soll sie stehen, hilft nur der **Not-Aus**. systemd wartet 10 s auf ein Lebenszeichen des
+Service, das alle 2,5 s kommt. Danach beendet es ihn, und etwa 5 s später ist der Bildschirm wieder da.
+Kürzer darf die Frist nicht sein, sonst bräche ein Rechner, der nur stockt, das Programm ab. Wo der
+Service hing, steht im Journal. Im Terminal gestartet, etwa für den Simulator, beendet ihn niemand.
+
+Dass die Achsen auch unter systemd bremsen, liegt daran, dass `xoriand.service` nur den Hauptprozess
 beendet (`KillMode=process`). Ein `systemctl kill` ohne `--kill-whom=main` tötet
 dagegen auch den Echtzeitteil. Dann bremst niemand mehr, und die Ausgänge bleiben
 stehen, bis die Karte selbst abschaltet.
@@ -130,19 +137,20 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Diesen vollen Kreis lässt LinuxCNC je nach Rundung aus | Den Kreis als zwei Halbkreise schreiben. Im CAM: Bögen bis höchstens 180° |
 | Mit Radiuskorrektur (G41, G42) lässt LinuxCNC diesen vollen Kreis aus | Den Kreis als zwei Halbkreise schreiben, oder das CAM die Korrektur selbst rechnen lassen |
 | Das Programm endet mit % und eingeschalteter Radiuskorrektur | `G40` und `M30` vor das `%` schreiben |
-| Die Bohrzyklen G87 und G88 sind in LinuxCNC nicht fertig | `G85` oder `G89` benutzen |
+| Die Bohrzyklen G87 und G88 sind in LinuxCNC nicht fertig | Statt `G88` gehen `G85` und `G89`. `G87` als einzelne Wege schreiben |
 | Hier endet die Datei ohne M2, M30 oder % | `M2` anhängen |
 | Werkzeug T… hat … die Länge 0 | Länge messen und eintragen. Bestätigen nur, wenn der Nullpunkt mit diesem Werkzeug gesetzt ist |
-| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. In MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
+| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. Der Nullpunkt gilt aber weiter, und ohne Längenkorrektur fährt das Programm von gestern um die ganze Länge zu tief. In MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
 | Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen, im Programm fehlt ein `G43`. Oder hinter `G43` steht das `H` eines anderen |
 | Werkzeug T… ist laut Werkzeugtabelle … mm lang, aber das Programm rechnet ohne diese Länge | Im Programm fehlt `G43`, oder ein `G49` schaltet es aus. Bestätigen nur, wenn Z mit genau diesem Werkzeug und ohne Längenkorrektur auf 0 gesetzt ist. Sonst fährt es um die ganze Länge zu tief |
-| Das Programm fährt zuerst zur Seite, … und erst danach nach oben | So ist es nach einem „Stopp" im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen |
+| Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht … | So ist es nach einem „Stopp" im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen. Nach einem abgebrochenen Lauf kommt die Frage, bis Z so hoch steht, wie das Programm selbst irgendwann fährt |
+| Das Programm legt hier seinen Nullpunkt dorthin, wo die Maschine beim Start steht (G92 oder G10 L20) | Bestätigen nur, wenn die Spitze jetzt genau dort steht, wo der Nullpunkt sein soll. Nach einem „Stopp" ist das nie so |
 | Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt. Ist es ein anderes, in MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
 | Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück. Das richtige System wählen, neu prüfen |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
-| Gewindebohren mit G74 oder G84 | Spindel und Achse sind nicht gekoppelt. Nur mit einem Ausgleichsfutter bestätigen |
+| Gewindebohren mit G74 oder G84 | Spindel und Achse sind nicht gekoppelt, und der Regler für den Vorschub wirkt nicht. Nur mit einem Ausgleichsfutter bestätigen |
 | Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder sehr groß, oder der Rechner ist überlastet. Der Grund steht dahinter |
 | Seit der Startprüfung hat sich etwas geändert | Jemand hat bewegt, genullt oder geladen, vielleicht an einem zweiten Gerät. Neu prüfen |
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import resource
+import shutil
 import signal
 import stat
 import subprocess
@@ -188,6 +189,20 @@ def test_a_failed_start_names_cause_and_output(stage: Stage) -> None:
     assert control.failure.summary.endswith("xoriancnc.hal:12: Pin 'nonsense' does not exist")
     assert ("error", control.failure.summary) in stage.reports
     assert [event["message"] for event in control.drain_events()] == [control.failure.summary]
+
+
+def test_on_a_full_disk_the_cause_is_the_disk(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LinuxCNC endete mit 255, und niemand kam darauf, dass nur Platz fehlte."""
+    usage = shutil.disk_usage("/")
+    monkeypatch.setattr(shutil, "disk_usage", lambda _path: usage._replace(free=4096))
+    control = stage.control("broken")
+    control.start()
+    with pytest.raises(SimulatorStartupError):
+        control.wait_until_connected()
+    assert control.failure is not None
+    assert control.failure.cause.startswith("Die Festplatte ist voll. LinuxCNC hat sich beim Start")
 
 
 def test_a_start_without_end_is_given_up(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:

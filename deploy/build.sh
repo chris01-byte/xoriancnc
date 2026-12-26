@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Baut Service und Oberfläche und legt beides als root neben die laufende Fassung.
+# Baut Service und Oberfläche und tauscht sie gegen die laufende Fassung.
 #
-#   build.sh                                  baut
+#   build.sh                                  legt die neue Fassung als root neben die laufende
 #   build.sh --check BENUTZER ORDNER [PROFIL] fragt die neue Fassung, ob sie mit dem Profil startet,
 #                                             das BENUTZER unter ORDNER/.xoriancnc gespeichert hat
-#   build.sh --swap                           tauscht die alte Fassung gegen die neue
+#   build.sh --commit                         legt fest, dass ab jetzt die neue Fassung gilt
+#   build.sh --finish                         tauscht, was festgelegt ist, sonst nichts
 #
-# Wird von install.sh und update.sh aufgerufen.
+# Aufgerufen wird das von install.sh und update.sh, --finish auch bei jedem Start des Dienstes. Hat
+# update.sh etwas Neues geholt, ruft noch das alte update.sh diese Datei auf. Deshalb behält jeder
+# dieser Aufrufe seinen Namen und seine Bedeutung.
 #
 # SAFETY: Whatever comes from other people, packages and their build scripts, runs only as a user
 # that owns nothing. The result belongs to root. So neither the service nor one of these packages
@@ -20,37 +23,65 @@ build_user="${XORIAN_BUILD_USER:-xorian-build}"
 
 new_environment="$repository_root/.venv.new"
 new_interface="$repository_root/ui/dist.new"
+# Gibt es diese Datei, ist die neue Fassung vollständig und geprüft und gilt, sobald sie getauscht ist.
+committed="$repository_root/.committed"
 
-[[ $EUID -eq 0 ]] || { printf 'build.sh: Bitte als root ausführen.\n' >&2; exit 1; }
+die() {
+  printf 'build.sh: %s\n' "$*" >&2
+  exit 1
+}
 
-if [[ "${1:-}" == --check || "${1:-}" == --swap ]]; then
-  [[ -d "$new_environment" && -d "$new_interface" ]] \
-    || { printf 'build.sh: Es gibt nichts Neues.\n' >&2; exit 1; }
-fi
-
-if [[ "${1:-}" == --check ]]; then
-  user="$2" home="$3" profile="${4:-}"
-  cd "$repository_root"
-  exec runuser -u "$user" -- env HOME="$home" \
-    "$new_environment/bin/python" -m xoriand --check ${profile:+--profile "$profile"}
-fi
-
-if [[ "${1:-}" == --swap ]]; then
-  sync  # Fällt gleich danach der Strom aus, soll die neue Fassung ganz auf der Platte stehen.
-  for place in .venv ui/dist; do
-    rm -rf "$repository_root/$place.old"
-    [[ ! -e "$repository_root/$place" ]] || mv "$repository_root/$place" "$repository_root/$place.old"
-    mv "$repository_root/$place.new" "$repository_root/$place"
+# SAFETY: Fällt mitten im Tausch der Strom aus, fehlt vielleicht die alte Fassung, und die neue liegt
+# noch daneben. Ohne das hier bliebe der Bildschirm der Maschine nach dem Einschalten schwarz.
+finish() {
+  [[ -e "$committed" ]] || return 0
+  local place
+  for place in "$repository_root/.venv" "$repository_root/ui/dist"; do
+    [[ -e "$place.new" ]] || continue  # Dann ist sie schon an ihrem Platz.
+    rm -rf "$place.old"
+    [[ ! -e "$place" ]] || mv "$place" "$place.old"
+    mv "$place.new" "$place"
   done
+  sync
+  rm -f "$committed"
   rm -rf "$repository_root/.venv.old" "$repository_root/ui/dist.old"
-  exit 0
-fi
+}
+
+[[ "$(id -u)" -eq 0 ]] || die 'Bitte als root ausführen.'
+
+case "${1:-}" in
+  --check|--commit)
+    [[ -d "$new_environment" && -d "$new_interface" ]] || die 'Es gibt nichts Neues.'
+    ;;
+esac
+case "${1:-}" in
+  --check)
+    user="$2" home="$3" profile="${4:-}"
+    cd "$repository_root"
+    exec runuser -u "$user" -- env HOME="$home" \
+      "$new_environment/bin/python" -m xoriand --check ${profile:+--profile "$profile"}
+    ;;
+  --commit)
+    sync  # Erst muss alles Neue auf der Platte stehen, dann der Vermerk.
+    touch "$committed"
+    sync
+    exit 0
+    ;;
+  --finish)
+    finish
+    exit 0
+    ;;
+  '') finish ;;  # Von einem früheren Versuch.
+  *) die "Unbekannte Option: $1" ;;
+esac
 
 id -u "$build_user" >/dev/null 2>&1 \
   || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$build_user"
 
 chown -R root:root "$repository_root"
 chmod -R go-w "$repository_root"
+# Mit strenger umask geklont, könnte der Dienst nichts davon lesen. In .git kann ein Zugangswort stehen.
+find "$repository_root" -path "$repository_root/.git" -prune -o ! -type l -exec chmod go+rX {} +
 
 work="$(mktemp -d /var/tmp/xorian-build.XXXXXX)"
 trap 'rm -rf "$work"' EXIT

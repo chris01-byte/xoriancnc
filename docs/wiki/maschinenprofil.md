@@ -66,6 +66,8 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 
 > [!IMPORTANT]
 > Ein aktiviertes Profil gilt auch nach jedem Neustart. Die Angabe `--profile` beim Start zählt nur beim allerersten Mal.
+> Fehlt die Datei des aktiven Profils, startet nie ein anderes an seiner Stelle. Die Steuerung bleibt dann aus, und die
+> Seite sagt, was fehlt.
 
 ## Welche Angaben man braucht
 

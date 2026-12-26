@@ -1,0 +1,362 @@
+"""Ein Rechner aus Attrappen, auf dem install.sh, update.sh und build.sh wirklich laufen.
+
+Echt sind die Skripte, die Units und alles, was umbenannt und kopiert wird. Attrappen sind systemd
+und alles, was root oder ein Netz bräuchte. Jeder Schritt steht danach in :attr:`Computer.steps`.
+An jedem kann der Strom ausfallen, jemand ``Strg+C`` drücken oder ein Befehl scheitern.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final, Literal
+
+Disturbance = Literal["power failure", "Ctrl+C", "failure"]
+
+_MOVED: Final = ("/etc/", "/var/lib/xoriancnc", "/home/", "/run/xoriancnc")
+"""Diese Ordner liegen hier im Ordner des Tests."""
+
+_REAL: Final = ("cp", "mv", "rm", "touch", "install")
+_PRETENDED: Final = (
+    *("id", "chown", "useradd", "usermod", "runuser", "systemctl", "sync"),
+    *("git", "npm", "node", "python3", "curl"),
+    *("linuxcnc", "openssl", "xset", "unclutter", "chromium"),
+)
+
+_COMMAND: Final = r"""#!/usr/bin/env bash
+computer=@COMPUTER@
+program="$computer/opt/xoriancnc"
+name="${0##*/}"
+step="$name $*"
+printf '%s\n' "${step//$'\n'/ }" >> "$computer/steps"
+mapfile -t steps < "$computer/steps"
+if [[ -e "$computer/disturbance" ]]; then
+  read -r number kind < "$computer/disturbance"
+  if ((${#steps[@]} == number)); then
+    case "$kind" in
+      "power failure") kill -KILL 0 ;;
+      Ctrl+C) kill -INT 0; sleep 1 ;;
+      failure) exit 1 ;;
+      *) echo "Unbekannte Störung: $kind" >&2; kill -KILL 0 ;;
+    esac
+  fi
+fi
+if [[ -e "$computer/failing" ]]; then
+  read -r pattern < "$computer/failing"
+  [[ "$step" != $pattern ]] || exit 1
+fi
+
+value() { sed -n "s/^$1=//p" "$computer/loaded/$2" 2>/dev/null | head -n 1; }
+
+begin_service() {
+  [[ ! -e "$computer/service" ]] || return 0
+  local before home
+  before="$(value ExecStartPre xoriand.service)"
+  # shellcheck disable=SC2086
+  if [[ -n "$before" ]]; then PATH="$computer/bin:$PATH" ${before#-+} || true; fi
+  home="$(value Environment=HOME xoriand.service)"
+  [[ -x "$program/.venv/bin/python" && -e "$program/ui/dist/version" ]] || return 1
+  mkdir -p "$home/.xoriancnc"
+  printf '%s\n' "$(< "$program/.venv/version")" "$(< "$program/ui/dist/version")" "$home" \
+    > "$computer/service"
+}
+
+control() {
+  [[ "$1" != --no-block ]] || shift
+  local verb="$1" unit
+  shift
+  case "$verb" in
+    daemon-reload)
+      rm -rf "$computer/loaded"
+      cp -r "$computer/etc/systemd/system" "$computer/loaded"
+      ;;
+    show)
+      case "$*" in
+        *ActiveState*) if [[ -e "$computer/service" ]]; then echo active; else echo inactive; fi ;;
+        *User*) value User xoriand.service ;;
+      esac
+      ;;
+    enable) for unit in "$@"; do touch "$computer/enabled-$unit"; done ;;
+    stop|start|restart)
+      for unit in "$@"; do
+        [[ "$unit" != systemd-journald.service ]] || continue
+        [[ -e "$computer/loaded/$unit" ]] \
+          || cp "$computer/etc/systemd/system/$unit" "$computer/loaded/" 2>/dev/null || return 5
+        if [[ "$unit" == xoriand.service ]]; then
+          [[ "$verb" == start ]] || rm -f "$computer/service"
+          [[ "$verb" == stop ]] || begin_service
+        else
+          [[ "$verb" == start ]] || rm -f "$computer/kiosk"
+          if [[ "$verb" != stop ]]; then
+            [[ "$(value Wants "$unit")" != xoriand.service ]] || begin_service
+            touch "$computer/kiosk"
+          fi
+        fi
+      done
+      ;;
+  esac
+}
+
+PATH="${PATH#*:}"  # Ab hier die echten Befehle.
+case "$name" in
+  id) if [[ "$*" == -u ]]; then echo 0; else echo 1000; fi ;;
+  systemctl) control "$@" ;;
+  runuser) shift 3; PATH="$computer/bin:$PATH" exec "$@" ;;
+  curl)
+    [[ -e "$computer/service" ]] || exit 7
+    cat "$computer/health"
+    ;;
+  install)
+    arguments=()
+    while (($# > 0)); do
+      case "$1" in
+        -o|-g) shift 2 ;;
+        *) arguments+=("$1"); shift ;;
+      esac
+    done
+    install "${arguments[@]}"
+    ;;
+  git)
+    case "$*" in
+      *pull*) cp "$computer/published" "$program/version" ;;
+      *archive*) tar -c -C "$program" version ;;
+      *rev-parse*) cat "$program/version" ;;
+    esac
+    ;;
+  npm)
+    if [[ "$*" == *"run build" ]]; then
+      mkdir -p "$2/dist"
+      cp "$2/../version" "$2/dist/version"
+      [[ ! -e "$computer/health-after-build" ]] \
+        || cp "$computer/health-after-build" "$computer/health"
+    fi
+    ;;
+  python3)
+    if [[ "$1 $2" == "-m venv" ]]; then
+      folder="${!#}"
+      mkdir -p "$folder/bin"
+      cp "$program/version" "$folder/version"
+      cp "$computer/python" "$folder/bin/python"
+      printf '#!%s/bin/python\n' "$folder" > "$folder/bin/xoriand"
+      printf 'command = %s\n' "$folder" > "$folder/pyvenv.cfg"
+    else
+      exec python3 "$@"
+    fi
+    ;;
+  cp|mv|rm|touch) exec "$name" "$@" ;;
+esac
+"""
+
+_PYTHON: Final = r"""#!/usr/bin/env bash
+# Das Python einer Fassung. Es kennt nur den Probelauf.
+computer=@COMPUTER@
+if [[ "$*" == "-m xoriand --check"* ]]; then
+  printf '%s\n' "check $HOME $*" >> "$computer/steps"
+  [[ ! -e "$computer/unfit" ]] || exit 2
+fi
+"""
+
+_OLD_SERVICE: Final = """[Service]
+User=xorian
+Environment=HOME=@HOME@
+ExecStart=@PROGRAM@/.venv/bin/python -m xoriand
+"""
+_OLD_KIOSK: Final = """[Unit]
+Wants=xoriand.service
+After=xoriand.service
+"""
+
+
+@dataclass(frozen=True)
+class Service:
+    """Der laufende Dienst: seine Fassung, die seiner Oberfläche und wo seine Daten liegen."""
+
+    program: str
+    interface: str
+    home: Path
+
+
+def _replace(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    if old in text:
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+class Computer:
+    """Ein Rechner, auf dem das Repository unter ``/opt/xoriancnc`` liegt."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.program = folder / "opt/xoriancnc"
+        self.data = folder / "var/lib/xoriancnc"
+        self.old_home = folder / "home/xorian"
+        self._path = f"{folder}/bin:{os.environ['PATH']}"
+
+    @classmethod
+    def assemble(cls, folder: Path, repository_root: Path) -> Computer:
+        """Baue einen neuen, auf dem noch nichts eingerichtet ist."""
+        computer = cls(folder)
+        for place in ("bin", "etc/systemd/system", "etc/gdm3", "loaded", "var/lib", "home/xorian"):
+            (folder / place).mkdir(parents=True)
+        cls._write(folder / "etc/gdm3/custom.conf", "[daemon]")
+        shutil.copytree(
+            repository_root / "deploy",
+            computer.program / "deploy",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        for path in computer.program.rglob("*"):
+            if path.suffix in {".sh", ".service"}:
+                for place in _MOVED:
+                    _replace(path, place, f"{folder}{place}")
+        (computer.program / ".git").mkdir()
+        cls._write(computer.program / "profiles/sim.toml", "")
+        cls._write(computer.program / "version", "new")
+        (computer.program / "ui").mkdir()
+        for name, text in {"command": _COMMAND, "python": _PYTHON}.items():
+            cls._write(folder / name, text.replace("@COMPUTER@", str(folder)))
+            (folder / name).chmod(0o755)
+        for name in (*_REAL, *_PRETENDED):
+            (folder / "bin" / name).symlink_to("../command")
+        computer.says("idle")
+        return computer
+
+    def copy(self, folder: Path) -> Computer:
+        """Baue noch einen in genau demselben Zustand."""
+        shutil.copytree(self.folder, folder, symlinks=True)
+        for path in folder.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                _replace(path, str(self.folder), str(folder))
+        return Computer(folder)
+
+    @staticmethod
+    def _write(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{text}\n", encoding="utf-8")
+
+    # ---- Vorgeschichte -----------------------------------------------------------------------
+
+    def has_version(self, version: str) -> None:
+        """Lege eine gebaute Fassung an ihren Platz."""
+        self._write(self.program / ".venv/version", version)
+        self._write(self.program / "ui/dist/version", version)
+        python = self.program / ".venv/bin/python"
+        python.parent.mkdir()
+        shutil.copy(self.folder / "python", python)
+
+    def has_installation_from_before(self) -> None:
+        """Richte den Rechner so ein, wie es install.sh vor LP-8 tat, und schalte ihn ein."""
+        self.has_version("old")
+        units = self.folder / "etc/systemd/system"
+        service = _OLD_SERVICE.replace("@HOME@", str(self.old_home))
+        service = service.replace("@PROGRAM@", str(self.program))
+        (units / "xoriand.service").write_text(service, encoding="utf-8")
+        (units / "xorian-kiosk.service").write_text(_OLD_KIOSK, encoding="utf-8")
+        for unit in ("xoriand.service", "xorian-kiosk.service"):
+            (self.folder / f"enabled-{unit}").touch()
+        self.switch_on()
+
+    def publish(self, version: str) -> None:
+        """Lege fest, was das nächste ``git pull`` holt."""
+        self._write(self.folder / "published", version)
+
+    # ---- Was der Service sagt und tut --------------------------------------------------------
+
+    def says(
+        self, activity: str | None, *, spindle_turns: bool = False, later: bool = False
+    ) -> None:
+        """Lege fest, was der laufende Service meldet, auf Wunsch erst nach dem Bauen."""
+        health = {"v": 1, "linuxcnc": "connected", "activity": activity}
+        health["spindle_turns"] = spindle_turns
+        name = "health-after-build" if later else "health"
+        self._write(self.folder / name, json.dumps(health))
+
+    @property
+    def service(self) -> Service | None:
+        """Der laufende Dienst."""
+        try:
+            program, interface, home = (self.folder / "service").read_text("utf-8").splitlines()
+        except FileNotFoundError:
+            return None
+        return Service(program, interface, Path(home))
+
+    @property
+    def has_window(self) -> bool:
+        """Ob am Bildschirm ein Fenster steht."""
+        return (self.folder / "kiosk").exists()
+
+    @property
+    def zero_point(self) -> str | None:
+        """Der Nullpunkt, mit dem der Dienst gerade arbeitet."""
+        assert self.service is not None
+        path = self.service.home / ".xoriancnc/zero"
+        return path.read_text("utf-8").strip() if path.exists() else None
+
+    @zero_point.setter
+    def zero_point(self, value: str) -> None:
+        assert self.service is not None
+        self._write(self.service.home / ".xoriancnc/zero", value)
+
+    # ---- Was geschieht -----------------------------------------------------------------------
+
+    def run(self, script: str, *arguments: str) -> subprocess.CompletedProcess[str]:
+        """Führe ein Skript aus ``deploy`` aus, so wie root es täte."""
+        (self.folder / "steps").write_text("", encoding="utf-8")
+        environment = {"PATH": self._path, "HOME": str(self.folder), "LANG": "C.UTF-8"}
+        return subprocess.run(
+            # Läuft der Test im Hintergrund, erbt er sonst taube Ohren für ``Strg+C``.
+            ["env", "--default-signal", "bash", str(self.program / "deploy" / script), *arguments],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+            start_new_session=True,
+            timeout=60,
+        )
+
+    @property
+    def steps(self) -> list[str]:
+        """Alle Befehle des letzten Skripts, die etwas verändern oder jemanden fragen."""
+        return (self.folder / "steps").read_text("utf-8").splitlines()
+
+    def systemctl(self, *arguments: str) -> int:
+        """Rufe systemctl auf, so wie ein Mensch am Terminal."""
+        return subprocess.run(
+            [str(self.folder / "bin/systemctl"), *arguments],
+            check=False,
+            env={"PATH": self._path},
+        ).returncode
+
+    def switch_on(self) -> None:
+        """Starte den Rechner. Danach läuft, was eingerichtet ist."""
+        self.disturb(0, None)
+        self.fails(None)
+        for name in ("service", "kiosk"):
+            (self.folder / name).unlink(missing_ok=True)
+        self.systemctl("daemon-reload")
+        for unit in ("xoriand.service", "xorian-kiosk.service"):
+            if (self.folder / f"enabled-{unit}").exists():
+                self.systemctl("start", unit)
+
+    def disturb(self, step: int, kind: Disturbance | None) -> None:
+        """Störe das nächste Skript bei diesem Schritt."""
+        place = self.folder / "disturbance"
+        if kind is None:
+            place.unlink(missing_ok=True)
+        else:
+            self._write(place, f"{step} {kind}")
+
+    def fails(self, pattern: str | None) -> None:
+        """Lass jeden Befehl scheitern, auf den das Muster passt."""
+        place = self.folder / "failing"
+        if pattern is None:
+            place.unlink(missing_ok=True)
+        else:
+            self._write(place, pattern)
+
+    def does_not_fit(self) -> None:
+        """Lass den Probelauf der neuen Fassung scheitern."""
+        (self.folder / "unfit").touch()

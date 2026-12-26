@@ -21,6 +21,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from api.access import KeyGate
 from api.access_key import (
     AccessKeyError,
+    default_access_directory,
     load_or_create_key,
     operator_link,
     read_key,
@@ -432,6 +433,23 @@ def test_the_key_survives_the_service_but_not_the_computer(tmp_path: Path, boot:
     second = load_or_create_key(directory)
     assert second != first
     assert read_key(directory) == second
+
+
+def test_the_key_of_the_installed_service_needs_no_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Auf voller Platte ließ sich nach einem Neustart kein neuer ablegen, und der
+    Bildschirm der Maschine stand ohne „Stopp“ da. Den Ordner im Speicher legt systemd an."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("api.access_key._IN_MEMORY", tmp_path / "run")
+    assert default_access_directory() == tmp_path / "home" / ".xoriancnc" / "access"
+
+    (tmp_path / "run").mkdir()
+    assert default_access_directory() == tmp_path / "run"
+
+    # Gehört er dem Dienst, geht er einen Entwickler am selben Rechner nichts an.
+    monkeypatch.setattr("os.geteuid", lambda: os.getuid() + 1)
+    assert default_access_directory() == tmp_path / "home" / ".xoriancnc" / "access"
 
 
 def test_only_the_own_account_can_read_the_key(tmp_path: Path, boot: Path) -> None:

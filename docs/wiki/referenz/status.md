@@ -137,7 +137,7 @@ Werte: Liste aus: Text
 
 ## `feed_rate_set`
 
-Programmierter Vorschub in mm/min, auch unter G20. Unter G93 und G95 die Zahl hinter dem F.
+Vorschub, mit dem LinuxCNC gerade rechnet, in mm/min, auch unter G20. Unter G93 ist es der, der sich aus Weg und Zeit ergibt, unter G95 sind es mm je Umdrehung. Steht F im selben Satz wie G20 oder G21, liest LinuxCNC die Zahl noch in der alten Einheit. Bei G20 steht hier dann 25,4-mal mehr, als es fährt.
 
 Werte: Zahl ab 0
 

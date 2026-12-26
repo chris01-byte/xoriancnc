@@ -60,6 +60,12 @@ LinuxCNC.
   Dafür muss er den Service überleben. systemd beendet deshalb nur den Service selbst
   (`KillMode=process`). Stirbt der Echtzeitteil mit, enden die Achsen ohne Rampe, und
   seine Ausgänge bleiben stehen, wie sie waren.
+- **Hängt der Service** (seit 26.12.2026), läuft ein Programm weiter, und „Stopp" kommt
+  nirgends mehr an. Im Versuch fuhr eine Achse 45 s lang. Aus seiner Ereignisschleife gibt er
+  systemd deshalb alle 2,5 s ein Lebenszeichen. Bleibt es 10 s aus, beendet systemd ihn, und
+  der Maschinenprozess hält an wie nach jedem anderen Ende. Danach startet der Service neu.
+  Kürzer darf die Frist nicht sein: Ein Rechner, der nur stockt, bräche sonst Programme ab.
+  Der schnelle Weg bleibt der Not-Aus.
 - **Nie neben einem fremden LinuxCNC.** Das Startskript beendet jedes laufende
   LinuxCNC. Fährt gerade eines ohne XorianCNC, startet der Service seine Steuerung
   deshalb nicht und nennt den Grund.
@@ -89,5 +95,7 @@ alle Kommandos über den Maschinenprozess.
 - **Überwachung nur im Service:** Hängt der Service, fehlt die Überwachung.
 - **`debug` als Ruf:** Während `M6` wartet, reicht LinuxCNC es an den Werkzeugteil
   weiter und blockiert.
+- **Einen hängenden Service im Maschinenprozess erkennen:** Er hielte schneller an, aber auch
+  bei jedem Stocken, und der Bildschirm käme davon nicht zurück.
 - **Selbsttätiger Neustart:** Er verdeckt die Ursache, und die Achsen haben danach
   keine Referenz mehr.

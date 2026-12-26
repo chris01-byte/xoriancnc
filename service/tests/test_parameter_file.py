@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from core.machine.offsets import Offsets
-from core.parameter_file import ParameterFile, ParametersLostError
+from core.parameter_file import ParameterFile, ParametersLostError, StoredParametersError
 
 NAME = "xoriancnc.var"
 
@@ -302,6 +302,24 @@ def test_without_a_place_in_memory_the_disk_has_to_do(
     assert "bleiben auf der Platte" in caplog.text
     file.close()
     assert stored.read_text("utf-8") == _parameters(p5221=1.0)
+
+
+@pytest.mark.parametrize("content", ["", "5161\t0.000000\n5162\t0.000000\n"])
+def test_a_damaged_file_is_named_and_never_counts_as_zero(
+    memory: Path, stored: Path, link: Path, content: str
+) -> None:
+    """# SAFETY: Fehlt ein Wert, nimmt LinuxCNC 0. Gemeldet war ein voller Arbeitsspeicher, und
+    kein Neustart half."""
+    stored.write_text(content, encoding="ascii")
+    parameters = ParameterFile(stored, memory)
+
+    with pytest.raises(StoredParametersError) as damaged:
+        parameters.open(link)
+    parameters.close()
+
+    assert str(stored) in str(damaged.value) and "umbenennen" in str(damaged.value)
+    assert stored.read_text(encoding="ascii") == content
+    assert not list(memory.rglob("run-*"))
 
 
 def test_the_first_start_ever_has_no_file_yet(memory: Path, tmp_path: Path, link: Path) -> None:

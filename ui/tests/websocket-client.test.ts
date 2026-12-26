@@ -157,6 +157,19 @@ describe('Anmeldung', () => {
     expect(tried()).toEqual(['gilt']);
   });
 
+  it('SAFETY: schickt nie mehr, als der Vertrag erlaubt, und fragt danach nach einem anderen', () => {
+    // Sonst legte der Service ohne Antwort auf, und die Seite versuchte es viermal in der Sekunde.
+    window.history.replaceState(null, '', `/#key=${'x'.repeat(200)}`);
+    start();
+    socket().open();
+    expect(tried()).toEqual(['x'.repeat(128)]);
+    answer(refused);
+    expect(store.getSnapshot().connection).toBe('login');
+
+    reconnect();
+    expect(tried()).toEqual([]);
+  });
+
   it('SAFETY: versucht es mit dem neuen Schlüssel, ohne dass jemand etwas tun muss', () => {
     // Etwa nach einem Neustart des Rechners: Der alte im Tab gilt nicht mehr.
     window.history.replaceState(null, '', '/#key=neu');

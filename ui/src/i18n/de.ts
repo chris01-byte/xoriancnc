@@ -96,6 +96,8 @@ export const de = {
     never: 'Es kommen noch keine Werte.',
     hint: 'Was die Maschine gerade tut, ist hier nicht zu sehen. Sie kann sich weiter bewegen. Sicher anhalten lässt sie sich nur mit Not-Aus.',
     retrying: 'Die Verbindung wird ständig neu versucht. Danach geht es hier weiter.',
+    reload:
+      'Dauert es länger, bitte diese Seite neu laden. Vielleicht hat der Rechner ein neues Zertifikat.',
   },
   pressHint: 'Kurz nichts drücken, dann geht es weiter.',
   stopNotice: {

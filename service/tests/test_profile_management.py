@@ -175,6 +175,27 @@ def test_active_profile_cannot_be_overwritten_as_a_draft(
     assert manager.validate("sim").valid is True
 
 
+@pytest.mark.parametrize("damage", ['{"active": "si', "", "[]", '{"active": 3, "drafts": []}'])
+def test_who_activates_a_profile_repairs_a_broken_state(
+    repository_root: Path, tmp_path: Path, damage: str
+) -> None:
+    """Sonst käme niemand ohne Handarbeit an der Datei wieder heraus."""
+    simulator = repository_root / "profiles" / "sim.toml"
+    store = ProfileStore(tmp_path)
+    store.initialize(simulator)
+    store.put("fraese", simulator.read_text(encoding="utf-8"))
+    (tmp_path / ".profiles.json").write_text(damage, encoding="utf-8")
+
+    with pytest.raises(ProfileStoreError, match="nicht zu lesen"):
+        store.remembered_name()
+    listed = {profile.name: (profile.draft, profile.active) for profile in store.list()}
+    assert listed == {"fraese": (True, False), "sim": (True, False)}
+
+    store.mark_active("fraese")
+    assert store.remembered_name() == "fraese"
+    assert store.descriptor("sim").draft
+
+
 def test_a_profile_with_own_hal_lines_is_never_activated(
     repository_root: Path, tmp_path: Path
 ) -> None:

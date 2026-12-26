@@ -16,5 +16,12 @@ node_modules/
 dist/
 test-results/
 
+# Neben der laufenden Fassung gebaut (deploy/build.sh)
+.venv.new/
+.venv.old/
+dist.new/
+dist.old/
+.committed
+
 # Lokales
 *.local.toml

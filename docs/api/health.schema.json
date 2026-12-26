@@ -23,8 +23,17 @@
       "required": ["service", "linuxcnc", "hostmot2", "modbus"],
       "additionalProperties": false
     },
-    "activity": { "$ref": "common.schema.json#/$defs/activity" }
+    "activity": { "$ref": "common.schema.json#/$defs/activity" },
+    "spindle_turns": {
+      "type": "boolean",
+      "description": "Ob die Spindel eingeschaltet ist oder laut Messung noch ausläuft. Auch in Ruhe (activity idle) kann sie laufen, etwa nach M3 in MDI. Lässt es sich nicht lesen, steht hier true: Ein Update wartet dann."
+    },
+    "operators": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "So viele Fenster am Rechner der Maschine sind angemeldet, könnten sie also anhalten. Bleibt es bei 0, startet der Kiosk sein Fenster neu."
+    }
   },
-  "required": ["v", "service", "linuxcnc", "cause", "link", "activity"],
+  "required": ["v", "service", "linuxcnc", "cause", "link", "activity", "spindle_turns", "operators"],
   "additionalProperties": false
 }

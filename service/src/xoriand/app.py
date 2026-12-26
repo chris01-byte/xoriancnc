@@ -50,8 +50,12 @@ from core.state_machine import (
     check_restart,
 )
 from core.tool_table import ToolTableError, ToolTableStore
+from xoriand.lifesign import give_lifesigns
 
 _LOGGER = logging.getLogger("xoriand.supervisor")
+
+# So heißt der Platzhalter, solange niemand weiß, welches Profil gilt.
+_UNKNOWN_PROFILE = "unbekannt"
 
 # Der Server schließt überzählige Verbindungen erst nach einem Takt. Bis dahin braucht jede eine
 # Dateinummer, und die üblichen 1024 reichten nicht.
@@ -87,8 +91,7 @@ async def _run_with_log(
     lan_access_config_path: Path,
 ) -> None:
     profile_store = ProfileStore()
-    active_name = profile_store.initialize(profile_path)
-    profile = _active_profile(profile_store.path_for(active_name))
+    profile = _active_profile(profile_store, profile_path)
     selected_ui_directory = _resolve_ui_directory(ui_directory)
     access_directory = default_access_directory()
     access_key = load_or_create_key(access_directory)
@@ -116,6 +119,7 @@ async def _run_with_log(
     )
     stop_requested = asyncio.Event()
     _install_signal_handlers(asyncio.get_running_loop(), stop_requested)
+    lifesigns = asyncio.create_task(give_lifesigns())
     try:
         # SAFETY: The port comes first. A second service fails here, before its LinuxCNC start
         # script could terminate the LinuxCNC of the first one.
@@ -126,11 +130,13 @@ async def _run_with_log(
         except AccessKeyError as error:
             # SAFETY: A full disk must not cost the machine its screen.
             record("access", "error", str(error))
-        named = profile_path.stem
+        named, active_name = profile_path.stem, profile.runtime_name
         applies = f"Es gilt das Profil „{active_name}“."
         if active_name != named:
             applies = f"Achtung: Es gilt das zuletzt aktivierte Profil „{active_name}“, "
             applies += f"nicht „{named}“."
+        if profile.obstacle is not None:
+            applies = f"Die Steuerung startet nicht. {profile.obstacle}"
         link = operator_link(server.address, access_key)
         _tell_whoever_started(f"Oberfläche öffnen: {link}", applies)
         supervisor.start()
@@ -138,6 +144,7 @@ async def _run_with_log(
     finally:
         await server.close()
         await preview_service.close()
+        lifesigns.cancel()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -221,24 +228,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _active_profile(path: Path) -> MachineProfile:
-    """Lade das aktive Profil. Gilt es nicht mehr, bleibt nur die Steuerung aus.
+def _active_profile(store: ProfileStore, first: Path) -> MachineProfile:
+    """Lade das aktive Profil. Gilt es nicht mehr oder fehlt es, bleibt nur die Steuerung aus.
 
     SAFETY: Without the service the machine has no screen that says what is wrong, and nobody could
     choose another profile. The placeholder moves nothing, its control never starts.
     """
+    name = _UNKNOWN_PROFILE
     try:
-        return load_profile(path)
+        name = store.initialize(first)
+        return load_profile(store.path_for(name))
+    except ProfileStoreError as error:
+        failure: Exception = error
+        obstacle = f"{error} Unter „Konfiguration“ das richtige Profil aktivieren."
+        if name != _UNKNOWN_PROFILE:
+            obstacle = f"Das aktive Profil „{name}“ lässt sich nicht laden. {obstacle}"
     except ProfileValidationError as error:
+        if name == _UNKNOWN_PROFILE:
+            raise  # Beim ersten Start genannt und unfertig: Das merkt, wer ihn eingibt.
+        failure = error
         obstacle = (
-            f"Das Maschinenprofil „{path.stem}“ gilt nicht. Unter „Konfiguration“ eine Kopie "
+            f"Das Maschinenprofil „{name}“ gilt nicht. Unter „Konfiguration“ eine Kopie "
             f"berichtigen und aktivieren.\n{error}"
         )
-        try:
-            placeholder = load_profile(_default_profile_path())
-        except ProfileValidationError:
-            raise error from None
-        return replace(placeholder, runtime_name=path.stem, source_path=path, obstacle=obstacle)
+    try:
+        placeholder = load_profile(_default_profile_path())
+    except ProfileValidationError:
+        raise failure from None
+    return replace(
+        placeholder,
+        runtime_name=name,
+        source_path=store.root / f"{name}.toml",
+        obstacle=obstacle,
+    )
 
 
 def _tell_whoever_started(*lines: str) -> None:

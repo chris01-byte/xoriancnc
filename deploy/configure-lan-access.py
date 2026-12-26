@@ -38,6 +38,8 @@ from api.network_access import (  # noqa: E402
 
 # Länger nehmen Geräte von Apple kein Zertifikat an.
 VALID_DAYS = 825
+# Läuft es bald ab, entsteht mit dem nächsten Kennwort ein neues.
+RENEW_BEFORE_DAYS = 90
 _HOST_NAME = re.compile(
     r"(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))*"
 )
@@ -65,13 +67,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         names = checked_names(answer or suggested)
-        write_release(
+        is_new = write_release(
             arguments.file, arguments.address, names, password, arguments.group
         )
     except (NetworkAccessError, OSError, subprocess.SubprocessError) as error:
         print(f"Nichts geändert: {error}", file=sys.stderr)
         return 2
     print(f"\nAb dem nächsten Start des Service: https://{names[0]}:8443")
+    print(
+        "Das Zertifikat ist neu. Offene Seiten auf anderen Geräten bitte neu laden."
+        if is_new
+        else "Das Zertifikat ist dasselbe wie bisher."
+    )
     print(
         "Beim ersten Öffnen warnt der Browser. Dann diesen Fingerabdruck vergleichen (SHA-256):"
     )
@@ -110,8 +117,12 @@ def _checked_address(address: str) -> None:
 
 def write_release(
     file: Path, address: str, names: Sequence[str], password: str, group: str | None
-) -> None:
-    """Schreibe Zertifikat und Freigabe. Erst wenn beide fertig sind, gelten sie."""
+) -> bool:
+    """Schreibe Zertifikat und Freigabe. Erst wenn beide fertig sind, gelten sie.
+
+    Zurück kommt, ob das Zertifikat neu ist. Nur für ein neues Kennwort lohnt es nicht: Jedes Gerät
+    müsste es erst wieder annehmen, und eine offene Seite verbände sich nie wieder.
+    """
     _checked_address(address)
     settings = {"address": address, "names": list(names)}
     settings["password_hash"] = make_password_hash(password)
@@ -121,14 +132,33 @@ def write_release(
     ]
     certificate = file.with_suffix(".pem")
     file.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+    is_new = not _still_fits(certificate, names)
     with tempfile.TemporaryDirectory(dir=file.parent) as directory:
         new_certificate, new_file = Path(directory, "pem"), Path(directory, "toml")
-        create_certificate(new_certificate, names)
         new_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        for path in (new_certificate, new_file):
-            _restrict(path, group)
-        os.replace(new_certificate, certificate)
+        _restrict(new_file, group)
+        if is_new:
+            create_certificate(new_certificate, names)
+            _restrict(new_certificate, group)
+            os.replace(new_certificate, certificate)
         os.replace(new_file, file)
+    return is_new
+
+
+def _still_fits(certificate: Path, names: Sequence[str]) -> bool:
+    """Ob das Zertifikat für genau diese Namen gilt und nicht bald abläuft."""
+    seconds = str(RENEW_BEFORE_DAYS * 24 * 60 * 60)
+    stated = subprocess.run(
+        [
+            *("openssl", "x509", "-in", str(certificate), "-noout"),
+            *("-ext", "subjectAltName", "-checkend", seconds),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    found = re.findall(r"(?:DNS|IP Address):([^\s,]+)", stated.stdout)
+    return stated.returncode == 0 and set(found) == set(names)
 
 
 def _restrict(path: Path, group: str | None) -> None:

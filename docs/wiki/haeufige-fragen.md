@@ -76,7 +76,8 @@ Dezember 2026 gezeigt.
 ### Ich habe das Kennwort zum Zusehen vergessen.
 
 Am Rechner der Maschine das Werkzeug zum [Einrichten](../service/kiosk-betrieb.md#zusehen-im-netz) noch einmal
-ausführen und ein neues vergeben.
+ausführen und ein neues vergeben. Danach die Maschine ausschalten und den Service neu starten, vorher gilt weiter
+das alte. Die Geräte fragen dann von selbst nach dem neuen Kennwort.
 
 ## Programme
 

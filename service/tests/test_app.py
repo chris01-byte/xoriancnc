@@ -8,6 +8,7 @@ import json
 import os
 import re
 import resource
+import socket
 import ssl
 import stat
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
@@ -29,6 +30,7 @@ from xoriand.app import RuntimeSupervisor, _allow_open_files, main, run_service
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """Ein leeres Benutzerkonto. Was der Service an den Rechten ändert, gilt nur für diesen Test."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("api.access_key._IN_MEMORY", tmp_path / "run")
     monkeypatch.setattr("core.program_store.DEFAULT_PROGRAM_DIRECTORY", tmp_path / "programs")
     monkeypatch.setattr("core.profile_manager.DEFAULT_PROFILE_DIRECTORY", tmp_path / "profiles")
     before = os.umask(0o022)
@@ -280,6 +282,161 @@ def test_a_profile_that_no_longer_counts_leaves_the_screen_on(
     cause = link["linuxcnc_failure"]["cause"]
     assert "Maschinenprofil „sim“ gilt nicht" in cause and said in cause
     assert link["hostmot2"] == "not_configured"
+
+
+def test_systemd_notices_when_the_service_hangs(
+    repository_root: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Hing der Service, fuhr ein Programm weiter, und „Stopp“ kam nirgends mehr an."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as systemd:
+        systemd.bind(str(home / "notify"))
+        systemd.setblocking(False)
+        monkeypatch.setenv("NOTIFY_SOCKET", str(home / "notify"))
+        monkeypatch.setenv("WATCHDOG_USEC", "60000000")
+
+        async def scenario() -> None:
+            async with _service(home, monkeypatch, repository_root / "profiles/sim.toml"):
+                pass
+
+        asyncio.run(scenario())
+        assert systemd.recv(4096).endswith(b"WATCHDOG=1")
+
+
+def _instead(path: Path, make: Callable[[Path], object]) -> None:
+    """Setze etwas anderes an die Stelle einer Datei."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    make(path)
+
+
+def _profile_elsewhere(profiles: Path) -> None:
+    real = profiles / "sim.toml"
+    moved = real.rename(profiles.parent / "anderswo.toml")
+    real.symlink_to(moved)
+
+
+# Was an den Daten kaputt sein kann, und woran der Bediener es erkennt. Ein Ordner an der Stelle
+# einer Datei ist auch für root nicht zu lesen, anders als eine ohne Rechte.
+_BROKEN: Mapping[str, tuple[Callable[[Path], object], str]] = {
+    "profile in another encoding": (
+        lambda home: (home / "profiles/sim.toml").write_bytes("# Fräse\n".encode("latin-1")),
+        "Das Maschinenprofil „sim“ gilt nicht.",
+    ),
+    "profile missing": (
+        lambda home: (home / "profiles/sim.toml").unlink(),
+        "Das aktive Profil „sim“ lässt sich nicht laden.",
+    ),
+    "profile elsewhere": (
+        lambda home: _profile_elsewhere(home / "profiles"),
+        "Das aktive Profil „sim“ lässt sich nicht laden.",
+    ),
+    "state cut off": (
+        lambda home: (home / "profiles/.profiles.json").write_text('{"active": "si'),
+        "Welches Profil gilt, steht in ",
+    ),
+    "state empty": (
+        lambda home: (home / "profiles/.profiles.json").write_text(""),
+        "Welches Profil gilt, steht in ",
+    ),
+    "state unreadable": (
+        lambda home: _instead(home / "profiles/.profiles.json", Path.mkdir),
+        "Welches Profil gilt, steht in ",
+    ),
+    "state of another kind": (
+        lambda home: (home / "profiles/.profiles.json").write_text('["sim"]'),
+        "Welches Profil gilt, steht in ",
+    ),
+    "tools cut off": (
+        lambda home: _instead(home / _TOOLS, lambda path: path.write_text('{"revision": 3, "to')),
+        "xoriancnc.tools.json lässt sich nicht lesen. Der Inhalt ist beschädigt.",
+    ),
+    "tools unreadable": (
+        lambda home: _instead(home / _TOOLS, Path.mkdir),
+        "xoriancnc.tools.json lässt sich nicht lesen.",
+    ),
+    "tools of a newer version": (
+        lambda home: _instead(home / _TOOLS, lambda path: path.write_text(_NEWER_TOOLS)),
+        "Werkzeugdaten enthalten unbekannte oder fehlende Felder.",
+    ),
+}
+_TOOLS = ".xoriancnc/runtime/sim/xoriancnc.tools.json"
+_NEWER_TOOLS = json.dumps({"revision": 3, "tools": [{"tool": 1, "holder": "ER20"}]})
+
+
+@pytest.mark.parametrize("name", _BROKEN)
+def test_broken_data_cost_only_the_control(
+    repository_root: Path, home: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """# SAFETY: Der Service startete gar nicht, und der Grund stand nur im Journal von systemd."""
+    damage, said = _BROKEN[name]
+    profile = repository_root / "profiles" / "sim.toml"
+    ProfileStore(home / "profiles").initialize(profile)
+    damage(home)
+
+    async def scenario() -> dict[str, object]:
+        async with (
+            _service(home, monkeypatch, profile) as (address, key),
+            connect(f"ws://{address}/ws", max_size=None) as websocket,
+        ):
+            await log_in(websocket, key)
+            return await _status_until(websocket, lambda status: status["activity"] == "failed")
+
+    link = asyncio.run(scenario())["link"]
+    assert isinstance(link, dict)
+    assert said in link["linuxcnc_failure"]["cause"]
+
+
+@pytest.mark.parametrize("in_the_way", [".xoriancnc/log", "profiles"])
+def test_a_folder_that_cannot_be_created_does_not_cost_the_screen(
+    repository_root: Path, home: Path, monkeypatch: pytest.MonkeyPatch, in_the_way: str
+) -> None:
+    """# SAFETY: So ist es, wenn nach dem Zurückspielen einer Sicherung alles root gehört."""
+    (home / ".xoriancnc").mkdir()
+    (home / in_the_way).write_text("im Weg", encoding="utf-8")
+
+    async def scenario() -> object:
+        async with (
+            _service(home, monkeypatch, repository_root / "profiles/sim.toml") as (address, key),
+            connect(f"ws://{address}/ws", max_size=None) as websocket,
+        ):
+            await log_in(websocket, key)
+            status = await _status_until(websocket, lambda status: status["activity"] == "failed")
+            return status["link"]
+
+    assert isinstance(asyncio.run(scenario()), dict)
+
+
+def test_no_other_profile_takes_the_place_of_a_lost_one(repository_root: Path, home: Path) -> None:
+    """# SAFETY: Statt „fraese“ lief still der Simulator, mit anderen Grenzen und Nullpunkten."""
+    simulator = repository_root / "profiles" / "sim.toml"
+    store = ProfileStore(home / "profiles")
+    store.initialize(simulator)
+    store.put("fraese", simulator.read_text(encoding="utf-8"))
+    store.mark_active("fraese")
+
+    lost = home / "profiles" / "fraese.toml"
+    lost.rename(home / "fraese.toml")
+    profile = app._active_profile(store, simulator)
+    assert (profile.runtime_name, store.remembered_name()) == ("fraese", "fraese")
+    assert "„fraese“ lässt sich nicht laden" in str(profile.obstacle)
+
+    (home / "fraese.toml").rename(lost)
+    assert app._active_profile(store, simulator).obstacle is None
+    (home / "profiles" / ".profiles.json").unlink()
+    profile = app._active_profile(store, simulator)
+    assert "Welches Profil gilt, steht nicht mehr in" in str(profile.obstacle)
+    assert store.remembered_name() is None
+
+
+def test_an_interrupted_first_start_is_no_obstacle(repository_root: Path, home: Path) -> None:
+    """Fiel der Strom zwischen Profil und Vermerk weg, beginnt es einfach noch einmal."""
+    simulator = repository_root / "profiles" / "sim.toml"
+    store = ProfileStore(home / "profiles")
+    store.initialize(simulator)
+    (home / "profiles" / ".profiles.json").unlink()
+
+    assert app._active_profile(store, simulator).obstacle is None
+    assert store.remembered_name() == "sim"
 
 
 def test_the_finished_service_lets_others_watch(

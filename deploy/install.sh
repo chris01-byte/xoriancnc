@@ -8,7 +8,7 @@ repository_root="$(CDPATH='' cd -- "$script_directory/.." && pwd)"
 service_user="${XORIAN_USER:-xorian}"
 profile_path="${XORIAN_PROFILE:-$repository_root/profiles/sim.toml}"
 data_directory=/var/lib/xoriancnc
-old_data="/home/$service_user/.xoriancnc"
+units=/etc/systemd/system
 dry_run=false
 
 usage() {
@@ -78,7 +78,6 @@ require_python_311() {
 install_template() {
   local source="$1"
   local destination="$2"
-  local chromium_binary="$3"
   if [[ "$dry_run" == true ]]; then
     printf '+ install template %q -> %q\n' "$source" "$destination"
     return
@@ -113,7 +112,16 @@ while (($# > 0)); do
   shift
 done
 
-if [[ "$dry_run" == false && $EUID -ne 0 ]]; then
+# Wie auch immer das hier endet, danach laufen beide Dienste, auch die einer älteren Installation und
+# auch wenn sie jemand dafür angehalten hat.
+bring_back() {
+  systemctl daemon-reload || true
+  if [[ -e "$units/xoriand.service" ]]; then
+    systemctl --no-block start xoriand.service xorian-kiosk.service || true
+  fi
+}
+
+if [[ "$dry_run" == false && "$(id -u)" -ne 0 ]]; then
   die 'Bitte als root ausführen (zum Beispiel: sudo deploy/install.sh).'
 fi
 
@@ -128,6 +136,7 @@ require_command curl
 require_command xset
 require_command unclutter
 require_command systemctl
+require_command flock
 require_python_311
 
 chromium_binary="$(find_chromium || true)"
@@ -154,8 +163,11 @@ if [[ "$dry_run" == false ]]; then
   done
   python3 -c 'import ensurepip' 2>/dev/null || die 'Voraussetzung fehlt: das Paket python3-venv'
   [[ -f /etc/gdm3/custom.conf ]] || die 'GDM-Konfiguration /etc/gdm3/custom.conf fehlt.'
+  exec 9<"$repository_root"
+  flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'
   # SAFETY: Vielleicht läuft schon eine ältere Installation. Gefragt wird später noch einmal.
   "$script_directory/require-rest.sh" || die 'Abgebrochen, nichts ist geändert.'
+  trap bring_back EXIT
 fi
 
 # Nicht jedes Paket von LinuxCNC legt die Gruppe realtime an. Die Rechte dafür gibt der Dienst selbst.
@@ -173,66 +185,69 @@ run install -d -m 0700 -o "$service_user" -g "$service_user" "$data_directory/ch
 run install -d -m 0750 -o root -g "$service_user" /etc/xoriancnc
 
 run "$script_directory/build.sh"
+
+# SAFETY: Welche Nullpunkte und Werkzeuge gelten, sagt allein der eingerichtete Dienst. Arbeitet er
+# noch im alten Ordner, ist eine Kopie von einem früheren Versuch veraltet, so neu sie auch aussieht.
 stored_in="$data_directory"
-if [[ -d "$old_data" && ! -e "$data_directory/.xoriancnc" ]]; then
+if [[ -e "$units/xoriand.service" ]]; then
+  stored_in="$(sed -n 's/^Environment=HOME=//p' "$units/xoriand.service")"
+elif [[ ! -e "$data_directory/.xoriancnc" ]]; then
   stored_in="/home/$service_user"
 fi
+[[ -d "$stored_in/.xoriancnc" ]] || stored_in="$data_directory"
 run "$script_directory/build.sh" --check "$service_user" "$stored_in" "$profile_path" \
   || die 'Die neue Fassung kann mit diesem Profil nicht starten. Am Dienst ist nichts geändert.'
 
-# SAFETY: Das Bauen dauert Minuten, und so lange lässt sich eine ältere Installation bedienen, mit
-# „Stopp" am Bildschirm. Ab hier steht die Maschine, denn der Dienst schaltet sie beim Beenden aus.
-if [[ "$dry_run" == false ]]; then
-  "$script_directory/require-rest.sh" || die 'Abgebrochen, die alte Fassung läuft weiter.'
+# Was scheitern kann, kommt zuerst. Bis hierher merkt eine laufende Fassung nichts davon.
+if [[ "$dry_run" == true ]]; then
+  printf '+ backup and configure GDM autologin for %q\n' "$service_user"
+else
+  if [[ ! -e /etc/gdm3/custom.conf.xoriancnc-backup ]]; then
+    run cp /etc/gdm3/custom.conf /etc/gdm3/custom.conf.xoriancnc-backup
+  fi
+  run python3 "$script_directory/configure-gdm-autologin.py" /etc/gdm3/custom.conf "$service_user"
 fi
-if systemctl cat xoriand.service >/dev/null 2>&1; then
-  # Was auch immer danach scheitert, der Dienst kommt wieder.
-  [[ "$dry_run" == true ]] || trap 'systemctl start xoriand.service xorian-kiosk.service || true' EXIT
-  run systemctl stop xoriand.service
-fi
-if [[ "$stored_in" != "$data_directory" ]]; then
-  # Profile, Nullpunkte, Werkzeuge und Programme, erst jetzt, sonst fehlte die letzte Änderung. Das
-  # Original bleibt liegen. Bricht das Kopieren ab, beginnt der nächste Versuch von vorn.
-  run rm -rf "$data_directory/.xoriancnc.new"
-  run cp -a "$old_data" "$data_directory/.xoriancnc.new"
-  run mv "$data_directory/.xoriancnc.new" "$data_directory/.xoriancnc"
-fi
-run "$script_directory/build.sh" --swap
-
 # Der Kiosk zeigt nur die eigene Oberfläche. Chromium liest den ersten Ordner, als Snap den zweiten.
 for directory in /etc/chromium/policies/managed /etc/chromium-browser/policies/managed; do
   run install -D -m 0644 "$script_directory/chromium/xoriancnc.json" "$directory/xoriancnc.json"
 done
+run install -D -m 0644 "$script_directory/journald/xoriancnc.conf" \
+  /etc/systemd/journald.conf.d/xoriancnc.conf
+run systemctl restart systemd-journald.service
+for unit in xorian-kiosk.service xoriand.service; do
+  install_template "$script_directory/systemd/$unit" "$units/$unit.new"
+done
 
-run install -d /etc/systemd/journald.conf.d
-install_template "$script_directory/systemd/xoriand.service" /etc/systemd/system/xoriand.service "$chromium_binary"
-install_template "$script_directory/systemd/xorian-kiosk.service" /etc/systemd/system/xorian-kiosk.service "$chromium_binary"
-if [[ "$dry_run" == true ]]; then
-  printf '+ install template %q -> %q\n' "$script_directory/journald/xoriancnc.conf" \
-    /etc/systemd/journald.conf.d/xoriancnc.conf
-else
-  install -m 0644 "$script_directory/journald/xoriancnc.conf" /etc/systemd/journald.conf.d/xoriancnc.conf
+# SAFETY: Das Bauen dauert Minuten, und so lange lässt sich eine ältere Installation bedienen, mit
+# „Stopp" am Bildschirm. Ab hier steht die Maschine, denn der Dienst schaltet sie beim Beenden aus.
+if [[ "$dry_run" == false ]]; then
+  "$script_directory/require-rest.sh" || die 'Abgebrochen, es bleibt bei der alten Fassung.'
 fi
-
-if [[ "$dry_run" == false && ! -e /etc/gdm3/custom.conf.xoriancnc-backup ]]; then
-  run cp /etc/gdm3/custom.conf /etc/gdm3/custom.conf.xoriancnc-backup
+if [[ -e "$units/xoriand.service" ]]; then
+  run systemctl stop xoriand.service
+  # Ein Kiosk von vor LP-8 startet den Dienst wieder, sobald er selbst neu startet.
+  run systemctl stop xorian-kiosk.service || true
 fi
-if [[ "$dry_run" == true ]]; then
-  printf '+ backup and configure GDM autologin for %q\n' "$service_user"
-else
-  run python3 "$script_directory/configure-gdm-autologin.py" /etc/gdm3/custom.conf "$service_user"
+if [[ "$stored_in" != "$data_directory" ]]; then
+  # Profile, Nullpunkte, Werkzeuge und Programme, erst jetzt, sonst fehlte die letzte Änderung. Das
+  # Original bleibt liegen, und auch eine Kopie von einem früheren Versuch.
+  run rm -rf "$data_directory/.xoriancnc.new"
+  run cp -a "$stored_in/.xoriancnc" "$data_directory/.xoriancnc.new"
+  run mv -T --backup=numbered "$data_directory/.xoriancnc.new" "$data_directory/.xoriancnc"
 fi
-
+# Ab hier gilt die neue Fassung, auch nach einem Stromausfall. Der Dienst kommt nach dem Kiosk, denn er
+# sagt, welche Daten gelten. Was dann noch fehlt, holt er beim Start nach (build.sh --finish).
+run "$script_directory/build.sh" --commit
+run mv "$units/xorian-kiosk.service.new" "$units/xorian-kiosk.service"
+run mv "$units/xoriand.service.new" "$units/xoriand.service"
+run "$script_directory/build.sh" --finish
+run systemctl daemon-reload
+run systemctl enable xoriand.service xorian-kiosk.service
 if [[ "$dry_run" == true ]]; then
   printf '+ write setup commit -> /etc/xoriancnc/setup-commit\n'
 else
   git -C "$repository_root" rev-parse HEAD > /etc/xoriancnc/setup-commit
 fi
-run systemctl daemon-reload
-run systemctl restart systemd-journald.service
-run systemctl enable xoriand.service
-run systemctl enable xorian-kiosk.service
-trap - EXIT
 run systemctl restart xoriand.service
 run systemctl restart xorian-kiosk.service
 

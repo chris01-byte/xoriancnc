@@ -21,6 +21,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Literal, cast
 
+from core.errors import plain_reason
+
 Kind = Literal["command", "state", "message", "control", "profile", "program", "access", "fault"]
 Severity = Literal["info", "warning", "error"]
 
@@ -98,8 +100,13 @@ class OperationLog:
         )
 
     def start(self) -> None:
-        """Nimm ab jetzt alles auf, was der Service und seine Bibliotheken melden."""
-        self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        """Nimm ab jetzt alles auf, was der Service und seine Bibliotheken melden.
+
+        SAFETY: A folder that cannot be created must not cost the machine its screen. Then only the
+        system journal has everything.
+        """
+        with contextlib.suppress(OSError):
+            self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         logging.getLogger(LOGGER_NAME).setLevel(logging.INFO)
         logging.getLogger().addHandler(self._handler)
         self._listener.start()
@@ -173,17 +180,23 @@ class _MonthlyFileHandler(logging.Handler):
         self._directory = directory
         self._month: str | None = None
         self._file: IO[str] | None = None
+        self._complaint: str | None = None
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
             entry = _entry(record)
             if entry is not None:
                 self._write(entry)
+                self._complaint = None
         except Exception as error:
             # Ein Fehler hier beendete sonst den schreibenden Thread und damit das Protokoll. Der
             # nächste Eintrag versucht es mit einer neu geöffneten Datei.
             self._close_file()
-            print(f"Protokoll nicht geschrieben: {error}", file=sys.stderr, flush=True)
+            reason = plain_reason(error) if isinstance(error, OSError) else str(error)
+            if reason != self._complaint:
+                self._complaint = reason
+                text = f"In {self._directory} steht vorerst kein Protokoll. {reason}"
+                print(text, file=sys.stderr, flush=True)
 
     def close(self) -> None:
         self._close_file()

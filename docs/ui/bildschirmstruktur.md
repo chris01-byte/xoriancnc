@@ -58,8 +58,8 @@ Alles beginnt unter der Kopfzeile. Zustand und „Stopp" bleiben also immer zu s
 - **Dialoge** liegen neben den Istwerten. Solange einer offen ist, lässt sich nur der oberste bedienen.
 - **„Keine Verbindung zur Maschine"** erscheint, sobald die Werte 2 s alt sind, und deckt alles zu. Kein
   alter Wert ist mehr zu lesen (ADR-0034). Schon ab einer halben Sekunde sind die Werte blass.
-- **„Stopp nicht zugestellt", „nicht bestätigt", „nicht ausgeführt"** liegt über allem anderen, auch über
-  der Anmeldung, nur nicht auf der Tastenreihe. „Gelesen" geht erst, wenn 3 s lang niemand gedrückt hat.
+- **„Stopp nicht zugestellt", „nicht bestätigt", „nicht ausgeführt"** liegt über allem anderen, nur nicht auf
+  der Tastenreihe. Bei der Anmeldung steht es in ihr. „Gelesen" geht erst, wenn 3 s lang niemand gedrückt hat.
 
 In der Ansicht selbst, über ihrem Inhalt, steht „Steuerung ausgefallen" mit Ursache und Neustart.
 

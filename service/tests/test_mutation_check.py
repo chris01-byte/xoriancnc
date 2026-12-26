@@ -6,6 +6,7 @@ import ast
 import importlib.util
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
 from types import ModuleType
 
@@ -53,14 +54,22 @@ def test_code_that_cannot_be_loaded_is_no_proof(
         tool.first_red_test(*_pytest(tmp_path, tests))
 
 
+def _can_run(path: str, source: str) -> bool:
+    if path.endswith(".sh"):
+        return subprocess.run(["bash", "-n"], input=source.encode(), check=False).returncode == 0
+    if path.endswith(".py"):
+        with suppress(SyntaxError):
+            return bool(ast.parse(source).body)
+        return False
+    return True
+
+
 def test_every_entry_still_fits_the_source(tool: ModuleType, repository_root: Path) -> None:
     """Sonst fiele erst nach zwanzig Minuten auf, dass ein Umbau einen Eintrag verwaist hat."""
     useless = []
     for entry in (*tool.FAULTS, *tool.CORRECTIONS):
-        source = (repository_root / "service" / "src" / entry.file).read_text(encoding="utf-8")
-        try:
-            ast.parse(source.replace(entry.old, entry.new))
-        except SyntaxError:
+        source = (repository_root / entry.path).read_text(encoding="utf-8")
+        if not _can_run(entry.path, source.replace(entry.old, entry.new)):
             useless.append(f"{entry.name}: nicht lauffähig")
         if source.count(entry.old) != entry.occurrences:
             useless.append(f"{entry.name}: verwaist")

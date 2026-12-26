@@ -68,6 +68,17 @@ class ParametersLostError(SimulatorRuntimeError):
         )
 
 
+class StoredParametersError(SimulatorRuntimeError):
+    """Die gesicherten Nullpunkte sind beschädigt."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            f"Die gesicherten Nullpunkte in {path} sind unvollständig. Bitte aus einer Sicherung "
+            "zurückspielen oder umbenennen und die Steuerung neu starten. Ohne diese Datei stehen "
+            "alle Nullpunkte auf 0."
+        )
+
+
 class ParameterFile:
     """Hält die Datei, die LinuxCNC benutzt, und sichert jede Änderung nach ``stored``."""
 
@@ -197,15 +208,17 @@ class ParameterFile:
         found = self._directory.lstat()
         if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
             raise PermissionError(f"{self._directory} gehört jemand anderem")
+        # Kam der vorige Service nicht mehr zum Sichern, liegt hier noch eine Datei, und sie ist die
+        # neuere. Unvollständig oder gar nicht da, zählt die von der Platte.
+        source = self._valid if self._is_usable(self._valid) else self._stored
+        if source.exists() and not self._is_usable(source):
+            # SAFETY: LinuxCNC would take 0 for whatever is missing.
+            raise StoredParametersError(source)
         # SAFETY: Every run has its own directory. After a crash of the service LinuxCNC still ends,
         # and then it writes once more what it has read ahead. That must not reach this file.
         self._run_directory = Path(tempfile.mkdtemp(prefix="run-", dir=self._directory))
-        # Kam der vorige Service nicht mehr zum Sichern, liegt hier noch eine Datei, und sie ist die
-        # neuere. Unvollständig oder gar nicht da, zählt die von der Platte.
-        if self._is_usable(self._valid):
-            shutil.copyfile(self._valid, self.path)
-        elif self._stored.exists():
-            shutil.copyfile(self._stored, self.path)
+        if source.exists():
+            shutil.copyfile(source, self.path)
         self._follow()
         self._save()
 

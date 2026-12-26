@@ -9,6 +9,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Achsen im Profil         | `axes`              | Statusfeld: Verfahrweg, Höchstgeschwindigkeit und Referenzfahrt jeder Achse, so wie das aktive Profil sie festlegt. |
 | Antasten                 | `probe`             | Werkstück-/Kantenposition mit Taster ermitteln. |
 | Bedienen                 | `operator`          | Rolle am Bildschirm der Maschine. Sie darf alles, was der Service gerade zulässt (ADR-0028). |
+| Abgebrochener Lauf       | `run_interrupted`   | Er endete, bevor sein Programm zu Ende war, etwa durch „Stopp“. Die Startprüfung fragt danach strenger (ADR-0026). |
 | Abheben                  | `retract`           | Kontrollierte Gegenbewegung nach einem Antastkontakt oder Abbruch. |
 | Abgleich                 | `align`             | Nach jedem Lauf rechnet der Interpreter von LinuxCNC wieder mit dem, was der Status nennt (ADR-0025). |
 | Alter der Werte          | `sent_at`, `seen_at` | Zeit seit der Messung, nicht seit der Ankunft. Ab 0,5 s sind Werte grau, ab 2 s wird nur noch angehalten (ADR-0034). |
@@ -52,6 +53,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Laufkopie                | `run_copy`          | Unveränderliche Kopie eines Programms, angelegt beim Laden. Nur sie öffnet LinuxCNC (ADR-0026). |
 | Laufordner               | `run_directory`     | Ordner eines Starts mit INI, HAL, Werkzeugtabelle und Ausgabe von LinuxCNC. |
 | Lebenszeichen            | `heartbeat`         | Wechselndes Signal des Maschinenprozesses, alle 20 ms, nur nach einem gelungenen Takt. |
+| Lebenszeichen des Service | `lifesign`         | Meldung des Service an systemd, dass seine Ereignisschleife läuft. Bleibt sie 10 s aus, beendet systemd ihn (ADR-0023). |
 | Maschinennull            | `machine_zero`      | Punkt, an dem alle Maschinenkoordinaten 0 sind. Bei Z liegt er oben (ADR-0027). |
 | Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
 | Maschinenprozess         | `machine_process`   | Eigener Prozess, der LinuxCNC überwacht und das Lebenszeichen gibt (ADR-0023). |

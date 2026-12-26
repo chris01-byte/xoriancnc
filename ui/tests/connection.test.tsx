@@ -315,6 +315,29 @@ describe('Das eine „Stopp“', () => {
     fireEvent.keyDown(document.body, { key: 'F2' });
     expect(service.actions()).toEqual([]);
   });
+
+  it('nennt dort auch im Zustandsfeld nur, was dort geht', () => {
+    openAddress('https://fraese.fritz.box:8443/');
+    render(<App />);
+    service.connect({ ...baseStatus, access: observer, activity: 'off' });
+    expect(stateField()).toHaveTextContent('Einschalten nur an der Maschine');
+  });
+
+  it('SAFETY: rät nur im Netz dazu, die Seite neu zu laden', async () => {
+    // Hat der Rechner ein neues Zertifikat, verbindet sich eine offene Seite nie wieder. Am Rechner
+    // der Maschine ließe das Neuladen dagegen nur eine Fehlerseite ohne „Stopp“ zurück.
+    openAddress('https://fraese.fritz.box:8443/');
+    const rendered = render(<App />);
+    service.connect({ ...baseStatus, access: observer });
+    await pass(2200);
+    expect(lost()).toHaveTextContent('bitte diese Seite neu laden');
+    rendered.unmount();
+
+    openAddress('http://127.0.0.1:8400/');
+    service.open();
+    await pass(2200);
+    expect(lost()).not.toHaveTextContent('neu laden');
+  });
 });
 
 describe('Ein Stopp, der nicht ankam', () => {

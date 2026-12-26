@@ -309,7 +309,7 @@ export function App() {
             wasLoggedIn={state.wasLoggedIn}
           />
         ) : isLost ? (
-          <ConnectionLost measuredAt={state.measuredAt} />
+          <ConnectionLost isFromNetwork={isNetworkPage()} measuredAt={state.measuredAt} />
         ) : null}
         {/* Bei der Anmeldung steht er darin, sonst läge er auf ihr. */}
         {needsLogin ? null : stopNotice}

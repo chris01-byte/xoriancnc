@@ -25,7 +25,7 @@ import pytest
 from aiohttp import ClientConnectorCertificateError, ClientSession, TCPConnector, WSMsgType
 from multidict import CIMultiDict, CIMultiDictProxy
 
-from api import network_access
+from api import network_access, status_stream
 from api.access import Entrance, KeyGate
 from api.network_access import (
     LimitedListener,
@@ -505,16 +505,19 @@ def _lock_the_key(certificate: Path) -> None:
             lambda file: _spoil(file, re.sub(r"names = .*", "names = []", file.read_text("utf-8"))),
             "neu einrichten",
         ),
+        # Nach einem Namen fragte der Service im Netz. Schwieg es, stand er jedes Mal 10 s.
         (
-            lambda file: _spoil(file, file.read_text("utf-8").replace('"127.0.0.1"\n', '"x"\n')),
-            "Die Adresse x gibt es an diesem Rechner nicht",
+            lambda file: _spoil(
+                file, file.read_text("utf-8").replace('"127.0.0.1"\n', '"localhost"\n')
+            ),
+            "Adresse „localhost“. Dort muss eine IPv4-Adresse stehen",
         ),
         # Ein unsichtbares Zeichen in der Datei hielt den ganzen Service auf.
         (
             lambda file: _spoil(
                 file, file.read_text("utf-8").replace('"127.0.0.1"\n', '"127.0.0.1\\u0000"\n')
             ),
-            "gibt es an diesem Rechner nicht|Unerwarteter Fehler",
+            "Dort muss eine IPv4-Adresse stehen",
         ),
         (
             lambda file: _spoil(
@@ -526,7 +529,7 @@ def _lock_the_key(certificate: Path) -> None:
     ids=[
         *("others read it", "group writes it", "others read the certificate", "no certificate"),
         *("broken certificate", "locked key", "no TOML", "from before", "wrong type"),
-        *("expensive hash", "no names", "no such name", "invisible sign", "no such address"),
+        *("expensive hash", "no names", "a name", "invisible sign", "no such address"),
     ],
 )
 def test_a_faulty_release_never_stops_the_machine(
@@ -606,6 +609,7 @@ def test_a_busy_port_in_the_network_does_not_stop_the_machine_either(
     release: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Sobald er frei ist, geht der Zugang von selbst auf, und der Bildschirm zeigt es."""
+    assert 5 <= status_stream._NETWORK_RETRY_SECONDS <= 60  # So steht es in der Anleitung.
     monkeypatch.setattr("api.status_stream._NETWORK_RETRY_SECONDS", 0.05)
     service = FakeService()
 
@@ -852,6 +856,37 @@ def test_the_setup_asks_for_everything_and_shows_the_fingerprint(
         "lan-access.pem",
         "lan-access.toml",
     ]
+
+
+def test_a_new_password_alone_keeps_the_certificate(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sonst müsste jedes Gerät es neu annehmen. Ein offenes Tablet versuchte es für immer."""
+    setup = load_setup(repository_root)
+    file = tmp_path / "lan-access.toml"
+    certificate = file.with_suffix(".pem")
+    names = ["fraese.local", "192.168.1.20"]
+
+    def write(password: str, names: list[str]) -> tuple[bool, bytes]:
+        is_new = setup.write_release(file, "0.0.0.0", names, password, group=None)
+        return is_new, certificate.read_bytes()
+
+    is_new, first = write(_PASSWORD, names)
+    assert is_new
+    assert write("Ein neues Kennwort", names[::-1]) == (False, first)
+    access = load_network_access(file)
+    assert access is not None
+    gate = PasswordGate(access.password_hash)
+    assert asyncio.run(gate.admit("Ein neues Kennwort")).role == "observer"
+
+    # Für einen anderen Namen gilt es nicht, und bald abgelaufen soll es auch nicht sein.
+    for changed in (["fraese.local"], ["fraese.local", "192.168.1.21"]):
+        is_new, now = write(_PASSWORD, changed)
+        assert is_new and now != first
+    monkeypatch.setattr(setup, "RENEW_BEFORE_DAYS", setup.VALID_DAYS + 1)
+    assert write(_PASSWORD, ["fraese.local", "192.168.1.21"])[0]
+    certificate.write_text("kaputt", encoding="ascii")
+    assert write(_PASSWORD, names)[0]
 
 
 @pytest.mark.parametrize(

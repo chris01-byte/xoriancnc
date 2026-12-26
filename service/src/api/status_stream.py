@@ -16,7 +16,6 @@ import errno
 import json
 import logging
 import math
-import socket
 import time
 import uuid
 from collections.abc import Callable, Coroutine, Mapping
@@ -1071,8 +1070,9 @@ class StatusWebSocketServer:
         except Exception as error:
             self._faults.report("Der Status ließ sich nicht lesen", error)
             snapshot = {}
+        operators = sum(session.role == "operator" for session in self._sessions)
         if "activity" not in snapshot:
-            return _degraded_health_document()
+            return {**_degraded_health_document(), "operators": operators}
         raw_link = snapshot.get("link")
         raw_failure = raw_link.get("linuxcnc_failure") if isinstance(raw_link, Mapping) else None
         cause = raw_failure.get("cause") if isinstance(raw_failure, Mapping) else None
@@ -1086,6 +1086,8 @@ class StatusWebSocketServer:
             "cause": cause if isinstance(cause, str) else None,
             "link": link,
             "activity": snapshot["activity"],
+            "spindle_turns": _spindle_turns(snapshot.get("spindle")),
+            "operators": operators,
         }
 
     async def _put_program(self, request: web.Request) -> web.Response:
@@ -1389,6 +1391,16 @@ def _health_link(raw_link: object) -> dict[str, str]:
     return link
 
 
+def _spindle_turns(spindle: object) -> bool:
+    """Ob die Spindel läuft oder ausläuft.
+
+    SAFETY: An update restarts everything. Whatever cannot be read counts as turning.
+    """
+    if not isinstance(spindle, Mapping) or spindle.get("direction") != "stopped":
+        return True
+    return spindle.get("at_rest") is False
+
+
 def _degraded_health_document() -> dict[str, object]:
     link = dict(_HEALTH_LINK_DEFAULTS)
     return {
@@ -1398,6 +1410,7 @@ def _degraded_health_document() -> dict[str, object]:
         "cause": "Der Status ließ sich nicht lesen.",
         "link": link,
         "activity": "failed",
+        "spindle_turns": True,
     }
 
 
@@ -1553,7 +1566,7 @@ def _network_problem(error: Exception, address: str | None, port: int) -> str:
     """Sage auf Deutsch, warum der Zugang im Netz zu ist."""
     if isinstance(error, NetworkAccessError):
         return str(error)
-    if isinstance(error, socket.gaierror) or getattr(error, "errno", None) == errno.EADDRNOTAVAIL:
+    if getattr(error, "errno", None) == errno.EADDRNOTAVAIL:
         return f"Die Adresse {address} gibt es an diesem Rechner nicht."
     if getattr(error, "errno", None) == errno.EADDRINUSE:
         return f"Port {port} ist belegt, vielleicht von einem anderen Programm."

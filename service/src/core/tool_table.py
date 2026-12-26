@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Final, Literal, cast
 
 from core.durable import sync_directory
+from core.errors import plain_reason
 from core.tool_data import ToolData
 
 _LOGGER = logging.getLogger("xoriand.tools")
@@ -169,13 +170,20 @@ class ToolTableStore:
         return self._in_force
 
     def _read(self) -> ToolTableSnapshot:
-        if not self._path.exists():
-            return ToolTableSnapshot(revision=0, tools=())
         try:
-            raw = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ToolTableError("Die gespeicherte Werkzeugtabelle ist nicht lesbar.") from error
-        return _snapshot_from_document(raw)
+            return _snapshot_from_document(json.loads(self._path.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            return ToolTableSnapshot(revision=0, tools=())
+        except (OSError, ValueError) as error:
+            reason = "Der Inhalt ist beschädigt."
+            if isinstance(error, OSError):
+                reason = plain_reason(error)
+            elif isinstance(error, ToolTableError):
+                reason = str(error)
+            raise ToolTableError(
+                f"Die Werkzeugtabelle {self._path} lässt sich nicht lesen. {reason} Bitte aus "
+                "einer Sicherung zurückspielen oder umbenennen, dann beginnt eine leere."
+            ) from error
 
     def check(self, raw_tools: object) -> ToolTableSnapshot:
         """Prüfe eine Tabelle und liefere den Schnappschuss, der beim Speichern entstünde."""

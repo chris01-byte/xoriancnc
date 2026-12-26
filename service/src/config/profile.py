@@ -192,6 +192,8 @@ def load_profile(path: Path, schema_validator: ApiSchemaValidator | None = None)
     except FileNotFoundError as error:
         message = f"Profile file not found: {resolved_path}"
         raise ProfileValidationError(message) from error
+    except (OSError, UnicodeDecodeError) as error:
+        raise ProfileValidationError(f"Profile {resolved_path} is unreadable: {error}") from error
 
     if "TODO" in raw_document:
         message = (

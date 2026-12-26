@@ -6,6 +6,7 @@ Ein eigener Thread liest den Maschinenprozess. Der Zustand stimmt deshalb auch d
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import select
@@ -28,7 +29,7 @@ from pathlib import Path
 from typing import IO, Literal, cast
 
 from core.configuration import MACHINE_PROCESS_LAUNCHER
-from core.errors import SimulatorRuntimeError, SimulatorStartupError
+from core.errors import SimulatorRuntimeError, SimulatorStartupError, plain_reason
 from core.machine.channel import SOCKET_TYPE, MessageChannel
 from core.machine.supervision import processes_of, running_instances
 from core.operation_log import journal_only, record
@@ -44,6 +45,8 @@ _OUTPUT_LINES = 20
 _OUTPUT_LINE_LENGTH = 300
 _CONFIGURATION_ERROR = re.compile(r"\.(?:hal|tcl|ini):\d+: ")
 _POLL_SECONDS = 0.05
+_FULL_BELOW_BYTES = 1024 * 1024
+"""Ist weniger Platz frei, gilt die Platte als voll."""
 # SAFETY: The machine process first stops the machine, and nobody may cut that short. A heavy one
 # needs 4 s for braking alone. After that LinuxCNC still tidies up.
 _ORPHANED_END_SECONDS = 11.0
@@ -331,9 +334,11 @@ class Control:
             # Was der Maschinenprozess zuletzt gemeldet hat, sagt mehr als ein Exit-Code.
             for message in self._channel.receive() if self._channel is not None else ():
                 self._handle(message)
-            raise _ControlEndedError(
-                f"LinuxCNC hat sich beim Start beendet (Exit-Code {exit_code})."
-            )
+            cause = f"LinuxCNC hat sich beim Start beendet (Exit-Code {exit_code})."
+            if shutil.disk_usage(self._run_directory).free < _FULL_BELOW_BYTES:
+                # LinuxCNC selbst sagt davon nichts.
+                cause = f"{plain_reason(OSError(errno.ENOSPC, ''))} {cause}"
+            raise _ControlEndedError(cause)
         if time.monotonic() > deadline:
             raise _ControlEndedError(
                 f"LinuxCNC war nach {self._startup_timeout_seconds:g} s nicht bereit."

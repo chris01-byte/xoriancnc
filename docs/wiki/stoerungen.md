@@ -66,9 +66,30 @@ Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Die häuf
 | Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es dort beenden. XorianCNC tut das absichtlich nicht selbst |
 | „… hat sich beim Start beendet" | Meist ein Fehler im Profil oder in eigenen HAL-Zeilen. Datei und Zeile stehen in der Ausgabe |
 | „Die Freigabekette …" | Eigene HAL-Zeilen verändern die Schutzschaltung. Zeilen prüfen |
-| „Die Profilmetadaten sind nicht lesbar." (nur im Journal, die Seite öffnet sich nicht) | Datei `.profiles.json` im Ordner `profiles` der Daten umbenennen. Der Service beginnt dann mit dem Profil vom allerersten Start. Das richtige unter **„Konfiguration“** wieder aktivieren |
+| „Welches Profil gilt, steht nicht mehr in …“ | Unter **„Konfiguration“** das richtige Profil aktivieren |
+| „Das aktive Profil … lässt sich nicht laden.“ | Die Datei fehlt oder ist nicht lesbar. Ein anderes Profil aktivieren oder die Datei aus einer Sicherung zurückholen |
+| „Die Werkzeugtabelle … lässt sich nicht lesen.“ | Die genannte Datei aus einer Sicherung zurückholen. Gibt es keine, die Datei umbenennen: Dann beginnt eine leere Tabelle, und **alle Längen sind neu zu messen** |
+| „Die gesicherten Nullpunkte … sind unvollständig.“ | Genauso. Ohne die Datei stehen alle Nullpunkte auf 0, und **alle sind neu zu setzen** |
 
 Danach **„Steuerung neu starten“**.
+
+### Die Platte ist voll oder kaputt
+
+Die Meldungen sagen dann „Die Festplatte ist voll.“ oder „Die Festplatte lässt sich nur lesen.“ Bildschirm und
+„Stopp“ gehen trotzdem weiter, neue Nullpunkte überstehen aber keinen Neustart.
+
+- **Voll:** Platz schaffen. Alte Programme lassen sich unter **„Programm“** löschen. Was sonst viel Platz
+  braucht, zeigt am Terminal `df -h` und `sudo du -xh / | sort -h | tail`. Danach **„Steuerung neu starten“**.
+- **Nur noch lesbar:** Ubuntu schützt so eine beschädigte Platte. Maschine nicht weiter benutzen, Daten sichern,
+  Rechner neu starten. Kommt es wieder, die Platte tauschen.
+
+### Der Dienst darf seine Daten nicht lesen
+
+So ist es oft, nachdem jemand eine Sicherung als root zurückgespielt hat. Am installierten Rechner:
+
+```bash
+sudo chown -R xorian:xorian /var/lib/xoriancnc
+```
 
 ## Ein Programm startet nicht
 

@@ -171,7 +171,10 @@ export class MachineWebSocketClient {
   /**
    * Melde diese Verbindung an. Reißt sie dabei ab, versucht es die nächste mit demselben Geheimnis.
    */
-  public authenticate(secret: string): Promise<AccessResponse> {
+  public authenticate(whole: string): Promise<AccessResponse> {
+    // SAFETY: The service hangs up without an answer on whoever sends more. The page tried that again
+    // and again, showed a „Stopp“ that did nothing, and never asked for the right secret.
+    const secret = whole.slice(0, longestSecret);
     const id = this.idFactory();
     this.heardAt = this.askedAt = now();
     this.memory.offer(secret);
@@ -501,6 +504,9 @@ function rejectAll<Response>(waiting: Map<string, Waiting<Response>>): void {
 function browserSocketFactory(url: string): WebSocketLike {
   return new WebSocket(url) as unknown as WebSocketLike;
 }
+
+/** So viele Zeichen erlaubt der Vertrag (`access.schema.json`). */
+const longestSecret = 128;
 
 /** Ob diese Seite aus dem Netz kam. Nur dort spricht der Service verschlüsselt (ADR-0028). */
 export function isNetworkPage(): boolean {

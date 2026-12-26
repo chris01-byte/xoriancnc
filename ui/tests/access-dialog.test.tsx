@@ -101,6 +101,21 @@ describe('AccessDialog', () => {
     expect(field('password')).toBeInTheDocument();
   });
 
+  it('findet den Schlüssel auch, wenn jemand beide Zeilen aus dem Terminal einfügt', () => {
+    // Das Feld verschluckt den Zeilenumbruch, und an den Schlüssel hängte sich „Es gilt das Profil“.
+    const lines =
+      'Oberfläche öffnen: http://127.0.0.1:8400/#key=Ab-9_z\nEs gilt das Profil „sim“.\n';
+    const clipboardData = { getData: () => lines };
+    const rendered = render(dialog());
+    expect(fireEvent.paste(field(), { clipboardData })).toBe(false);
+    expect(field()).toHaveValue('Ab-9_z');
+
+    // Alles andere fügt der Browser selbst ein, und ein Kennwort ist, was es ist.
+    expect(fireEvent.paste(field(), { clipboardData: { getData: () => 'Ab-9_z' } })).toBe(true);
+    rendered.rerender(dialog({ login: { method: 'password' } }));
+    expect(fireEvent.paste(field('password'), { clipboardData })).toBe(true);
+  });
+
   it('nennt, warum die letzte Anmeldung scheiterte, auch die von selbst versuchte', () => {
     const refusal = refused('invalid_secret');
     const rendered = render(dialog({ login: { refusal } }));

@@ -23,6 +23,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
+from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Final
 
@@ -86,6 +87,14 @@ def load_network_access(path: Path) -> NetworkAccess | None:
             f"{path} ist unvollständig oder von einer älteren Fassung. Bitte mit "
             "deploy/configure-lan-access.py neu einrichten."
         )
+    try:
+        IPv4Address(address)
+    except ValueError as error:
+        # SAFETY: A name would be looked up in the network. That stopped the whole service for 10 s
+        # every time, and with it every „Stopp“.
+        raise NetworkAccessError(
+            f"In {path} steht als Adresse „{address}“. Dort muss eine IPv4-Adresse stehen."
+        ) from error
     certificate = path.with_suffix(".pem")
     encryption = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     try:

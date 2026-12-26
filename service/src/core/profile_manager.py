@@ -18,6 +18,7 @@ from typing import Final, Literal, Protocol
 
 from config.profile import MachineProfile, ProfileValidationError, load_profile
 from core.durable import sync_directory
+from core.errors import plain_reason
 
 DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
 MAX_PROFILE_BYTES: Final[int] = 1024 * 1024
@@ -174,6 +175,9 @@ class ProfileStore:
         """Registriere genau einmal das beim Dienststart übergebene aktive Profil.
 
         Ein ungültiges wird nicht registriert. Danach startete der Service sonst mit keinem mehr.
+
+        SAFETY: Only on the very first start. If somebody has already worked with other profiles,
+        the given one may have the wrong limits, and nobody would hear about it.
         """
         active = self.remembered_name()
         if active is not None:
@@ -188,6 +192,12 @@ class ProfileStore:
                 "Das Startprofil konnte nicht in die Profilablage übernommen werden.",
                 reason="internal_error",
             ) from error
+        known = self._names()
+        if known and (known != [name] or self.read(name) != text):
+            raise ProfileStoreError(
+                f"Welches Profil gilt, steht nicht mehr in {self._state_path}.",
+                reason="internal_error",
+            )
         self._write_text(name, text)
         drafts = set(self._read_state()["drafts"])
         drafts.discard(name)
@@ -196,7 +206,7 @@ class ProfileStore:
 
     def list(self) -> list[ProfileDescriptor]:
         """Liefere reguläre TOML-Profile mit gespeicherten Statusmarkierungen."""
-        state = self._read_state()
+        state = self._state()
         active = state["active"]
         drafts = set(state["drafts"])
         descriptors = [
@@ -208,7 +218,7 @@ class ProfileStore:
     def descriptor(self, name: str) -> ProfileDescriptor:
         """Liefere den Status eines einzelnen gespeicherten Profils."""
         self._require_existing(name)
-        state = self._read_state()
+        state = self._state()
         return ProfileDescriptor(
             name=name,
             draft=name in state["drafts"],
@@ -234,7 +244,7 @@ class ProfileStore:
             or len(text.encode("utf-8")) > MAX_PROFILE_BYTES
         ):
             raise ProfileStoreError("Der Profiltext ist ungültig.", reason="invalid_params")
-        state = self._read_state()
+        state = self._state()
         if name == state["active"]:
             # SAFETY: The file backing the running profile must remain rollback-safe.
             raise ProfileStoreError(
@@ -250,16 +260,20 @@ class ProfileStore:
     def mark_active(self, name: str) -> ProfileDescriptor:
         """Setze den aktiven Namen erst nach erfolgreichem Laufzeitneustart."""
         self._require_existing(name)
-        state = self._read_state()
+        state = self._state()
         drafts = set(state["drafts"])
         drafts.discard(name)
         self._write_state(active=name, drafts=drafts)
         return self.descriptor(name)
 
     def remembered_name(self) -> str | None:
-        """Nenne das aktive Profil, ohne eines ``None``."""
+        """Nenne das zuletzt aktivierte Profil, ``None``, wenn es noch nie eines gab.
+
+        SAFETY: Also when its file is missing. Otherwise another machine profile would silently take
+        its place, with other limits and other zero points.
+        """
         active = self._read_state()["active"]
-        return active if isinstance(active, str) and self._path_for(active).is_file() else None
+        return active if isinstance(active, str) else None
 
     def active_name(self) -> str:
         """Gib den dauerhaft registrierten aktiven Profilnamen zurück."""
@@ -298,6 +312,10 @@ class ProfileStore:
             raise ProfileStoreError(
                 "Das Maschinenprofil wurde nicht gefunden.", reason="not_found"
             ) from error
+        except OSError as error:
+            raise ProfileStoreError(
+                f"{path} ist nicht zu erreichen. {plain_reason(error)}", reason="internal_error"
+            ) from error
         if not stat.S_ISREG(file_status.st_mode):
             raise ProfileStoreError(
                 "Das Maschinenprofil ist keine reguläre Datei.", reason="invalid_params"
@@ -309,32 +327,45 @@ class ProfileStore:
             self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
         except OSError as error:
             raise ProfileStoreError(
-                "Die Profilablage konnte nicht angelegt werden.", reason="internal_error"
+                f"Der Ordner {self._root} lässt sich nicht anlegen. {plain_reason(error)}",
+                reason="internal_error",
             ) from error
+
+    def _state(self) -> dict[str, object]:
+        """Lies den Stand. Ist er unlesbar, gilt kein Profil, und alle sind Entwürfe.
+
+        So lässt sich unter „Konfiguration“ trotzdem eines aktivieren, und das schreibt ihn neu.
+        """
+        try:
+            return self._read_state()
+        except ProfileStoreError:
+            return {"active": None, "drafts": self._names()}
 
     def _read_state(self) -> dict[str, object]:
         self._ensure_root()
-        if not self._state_path.exists():
-            return {"active": None, "drafts": []}
         try:
             raw = json.loads(self._state_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ProfileStoreError(
-                "Die Profilmetadaten sind nicht lesbar.", reason="internal_error"
-            ) from error
-        if not isinstance(raw, Mapping):
-            raise ProfileStoreError("Die Profilmetadaten sind ungültig.", reason="internal_error")
-        active = raw.get("active")
-        drafts = raw.get("drafts")
-        if active is not None and (
-            not isinstance(active, str) or not _PROFILE_NAME_PATTERN.fullmatch(active)
+        except FileNotFoundError:
+            return {"active": None, "drafts": []}
+        except (OSError, ValueError) as error:
+            reason = plain_reason(error) if isinstance(error, OSError) else "Sie ist beschädigt."
+            raise self._unknown_state(reason) from error
+        active = raw.get("active") if isinstance(raw, Mapping) else 0
+        drafts = raw.get("drafts") if isinstance(raw, Mapping) else None
+        if (
+            not isinstance(drafts, list)
+            or (active is not None and not _is_profile_name(active))
+            or not all(_is_profile_name(name) for name in drafts)
         ):
-            raise ProfileStoreError("Der aktive Profilname ist ungültig.", reason="internal_error")
-        if not isinstance(drafts, list) or not all(
-            isinstance(name, str) and _PROFILE_NAME_PATTERN.fullmatch(name) for name in drafts
-        ):
-            raise ProfileStoreError("Die Entwurfsmetadaten sind ungültig.", reason="internal_error")
+            raise self._unknown_state("Sie ist beschädigt.")
         return {"active": active, "drafts": list(dict.fromkeys(drafts))}
+
+    def _unknown_state(self, reason: str) -> ProfileStoreError:
+        return ProfileStoreError(
+            f"Welches Profil gilt, steht in {self._state_path}, und die Datei ist nicht zu lesen. "
+            f"{reason}",
+            reason="internal_error",
+        )
 
     def _write_state(self, *, active: str | None, drafts: set[str]) -> None:
         document = {"active": active, "drafts": sorted(drafts)}
@@ -554,6 +585,10 @@ def _profile_name_from_path(path: Path) -> str:
     return name
 
 
+def _is_profile_name(name: object) -> bool:
+    return isinstance(name, str) and _PROFILE_NAME_PATTERN.fullmatch(name) is not None
+
+
 def _validate_profile_name(name: str) -> None:
-    if not isinstance(name, str) or _PROFILE_NAME_PATTERN.fullmatch(name) is None:
+    if not _is_profile_name(name):
         raise ProfileStoreError("Der Profilname ist ungültig.", reason="invalid_params")
