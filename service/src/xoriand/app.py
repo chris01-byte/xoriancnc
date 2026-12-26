@@ -247,7 +247,7 @@ def _resolve_ui_directory(ui_directory: Path | None) -> Path:
         candidate = ui_directory.expanduser()
         if candidate.is_dir() and (candidate / "index.html").is_file():
             return candidate
-        message = f"UI build directory does not contain index.html: {candidate}"
+        message = f"In {candidate} liegt keine gebaute Oberfläche."
         raise SimulatorRuntimeError(message)
     candidates = (
         Path.cwd() / "ui" / "dist",
@@ -256,7 +256,10 @@ def _resolve_ui_directory(ui_directory: Path | None) -> Path:
     for candidate in candidates:
         if candidate.is_dir() and (candidate / "index.html").is_file():
             return candidate
-    message = "UI build missing. Run `pnpm --dir ui build` or pass --ui-directory."
+    message = (
+        "Die gebaute Oberfläche fehlt. Zuerst „npm --prefix ui ci“ und „npm --prefix ui run build“ "
+        "ausführen."
+    )
     raise SimulatorRuntimeError(message)
 
 

@@ -461,10 +461,13 @@ def test_a_program_never_reaches_beyond_the_machine(
     workplace: Workplace, tmp_path: Path, line: str
 ) -> None:
     """# SAFETY: LinuxCNC gibt den Namen eines Unterprogramms an eine Shell, schon in der Vorschau
-    (B-73)."""
+    (B-73). Hochladen lässt sich so etwas nicht mehr, in den Ordner kopieren schon."""
     proof = tmp_path / "proof"
     line = line.format(proof=proof)
-    workplace.load(f"G0 X6\n{line}\n(LOG,x)\n(LOGCLOSE)\nM2\n")
+    workplace.load("M2\n")
+    program = f"G0 X6\n{line}\n(LOG,x)\n(LOGCLOSE)\nM2\n"
+    workplace.store.path_for("part.ngc").write_text(program, encoding="utf-8")
+    workplace.accept("program.load", name="part.ngc")
     check = workplace.check()
 
     assert codes(check) == ["unsafe_code"]

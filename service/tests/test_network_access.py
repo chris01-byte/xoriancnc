@@ -158,6 +158,22 @@ def test_who_knows_the_password_may_watch_and_nothing_else(release: Path, tmp_pa
     asyncio.run(scenario())
 
 
+def test_nobody_in_the_network_is_told_that_a_stop_is_underway(release: Path) -> None:
+    """# SAFETY: Wer das liest, wartet, statt zum Not-Aus zu greifen."""
+
+    async def scenario() -> list[object]:
+        stop = {"v": 1, "type": "command", "id": "1", "action": "program.stop", "params": {}}
+        async with _machine(release) as (visitor, _, _), visitor.socket() as ask:
+            await ask()
+            await ask(login(_PASSWORD), "access.response")
+            seen = [await ask(json.dumps(stop))]
+            while seen[-1]["type"] != "command.response":
+                seen.append(await ask())
+        return [message["type"] for message in seen if message.get("id") == "1"]
+
+    assert asyncio.run(scenario()) == ["command.response"]
+
+
 def test_the_key_of_the_machine_is_worth_nothing_in_the_network(release: Path) -> None:
     """# SAFETY: Aus dem Netz bedient niemand, auch nicht mit dem richtigen Schlüssel (E10)."""
 
