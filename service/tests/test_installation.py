@@ -7,6 +7,7 @@ import os
 import shutil
 import signal
 import stat
+import subprocess
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -352,16 +353,89 @@ def test_nobody_installs_from_a_half_pull(computer: Computer, how: str) -> None:
     result = computer.run("install.sh")
 
     assert result.returncode != 0
-    found = "git findet nichts" if how == "without git" else "deploy/require-rest.sh"
-    assert found in result.stderr and "update.sh" in result.stderr
+    found = "neu klonen" if how == "without git" else "deploy/require-rest.sh"
+    assert found in result.stderr
     assert not [step for step in computer.steps if step.startswith("systemctl stop")]
     computer.switch_on()
     assert computer.service == before
-    if how == "by update.sh":
-        computer.says("idle")
-        assert computer.run("update.sh").returncode == 0
-        assert computer.run("install.sh").returncode == 0
-        assert computer.service == Service("half", "half", computer.data)
+
+
+def test_the_message_after_a_half_pull_leads_out_of_it(computer: Computer) -> None:
+    """Ist auch update.sh leer, tut es nichts und klagt nicht. Es hieß aber: „hilft update.sh“."""
+    _installed(computer)
+    scripts = [computer.program / "deploy" / name for name in ("update.sh", "require-rest.sh")]
+    computer.publish("half", *scripts)
+    _loses_power_at(computer, "git * merge *")
+    assert (computer.run("update.sh").returncode, _checked_out(computer)) == (0, None)
+
+    told = computer.run("install.sh").stderr.splitlines()
+    (command,) = [line for line in told if line.startswith("sudo git ")]
+    subprocess.run(["bash", "-ec", command.replace("sudo ", "")], check=True)
+
+    # Der Rest ist noch halb. Das nimmt nur update.sh zurück.
+    told = computer.run("install.sh").stderr
+    assert "Das letzte Update kam nur halb an. Zuerst update.sh ausführen." in told
+    assert computer.run("update.sh").returncode == 0
+    assert _checked_out(computer) == "half"
+    assert computer.run("install.sh").returncode == 0
+    assert computer.service == Service("half", "half", computer.data)
+
+
+def test_new_files_that_arrived_empty_are_fetched_again(computer: Computer) -> None:
+    """Der neue Stand galt als ganz angekommen, sobald alles Geänderte stimmte. Was erst er
+    mitbrachte, blieb leer."""
+    _installed(computer)
+    computer.pull_halfway(committed=True)
+    (computer.program / "profiles/newer.toml").write_bytes(b"")
+    assert computer.run("update.sh").returncode == 0
+    assert _checked_out(computer) == "newer"
+
+
+def test_a_folder_that_became_a_file_becomes_a_folder_again(computer: Computer) -> None:
+    """Beim Aufräumen war die neue Datei schon wieder ein Ordner. Daran scheiterte jedes weitere
+    Update."""
+    _installed(computer)
+    computer.publish("file", turns_into_a_file="deploy/logind")
+    computer.pull_halfway(committed=False)
+    # Ohne Netz bleibt es beim Zurücknehmen.
+    computer.fails("git * fetch *")
+    assert "lässt sich nicht zurücknehmen" not in computer.run("update.sh").stderr
+    assert _checked_out(computer) == "new"
+    computer.fails(None)
+    assert computer.run("update.sh").returncode == 0
+    assert _checked_out(computer) == "file"
+
+
+@pytest.mark.parametrize("how", ["copied without rights", "of somebody else"])
+def test_whose_folder_it_is_does_not_matter(computer: Computer, how: str) -> None:
+    """Entpackt mit einer Nummer, zu der es keinen Benutzer gibt, oder von einem Stick kopiert,
+    ließ er sich nicht einrichten. „Unvollständig“ war daran nichts."""
+    if how == "of somebody else":
+        (computer.folder / "belongs-to-somebody").touch()
+    else:
+        for path in computer.git("ls-files").split():
+            (computer.program / path).chmod(0o755)
+    result = computer.run("install.sh")
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("script", ["update.sh", "install.sh"])
+def test_whoever_stopped_the_services_has_them_again(computer: Computer, script: str) -> None:
+    """# SAFETY: Antwortet er nicht, raten die Skripte dazu und versprechen: „Danach laufen sie
+    wieder.“ Endeten sie dann an etwas anderem, blieb die Maschine ohne Bedienung."""
+    if script == "update.sh":
+        before = _from_before(computer).service
+    else:
+        before = _installed(computer).service
+        with (computer.program / "deploy/kiosk-session.sh").open("a", encoding="utf-8") as file:
+            file.write("# Meins\n")
+    computer.systemctl("stop", "xorian-kiosk.service", "xoriand.service")
+
+    result = computer.run(script)
+
+    assert result.returncode != 0
+    assert computer.service == before
+    assert computer.has_window
 
 
 def test_own_changes_survive_the_way_back(computer: Computer) -> None:
@@ -621,11 +695,7 @@ def test_no_disturbance_costs_the_machine_its_service_or_its_data(
             assert result.returncode == -signal.SIGKILL, step
             victim.switch_on()
         elif kind == "Ctrl+C" and "abgeschlossen" not in result.stdout:  # Danach kommt es zu spät.
-            # Solange install.sh nur nachsieht, hat es nichts aufzuräumen.
-            only_looks = script == "install.sh" and "diff --name-only HEAD" in step
-            assert result.returncode == (-signal.SIGINT if only_looks else 128 + signal.SIGINT), (
-                step
-            )
+            assert result.returncode == 128 + signal.SIGINT, step
         victim.disturb(0, None)
         if number % 2:
             victim.loses_power()  # Ein Unglück kommt selten allein.

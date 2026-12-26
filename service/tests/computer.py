@@ -205,7 +205,13 @@ case "$name" in
     ;;
   pgrep) [[ -e "$computer/git-runs" ]] ;;
   sync) settle ;;
-  cp|mv|rm|touch|git) exec "$name" "$@" ;;
+  chown) rm -f "$computer/belongs-to-somebody" ;;
+  git)
+    # Fremden Ordnern traut git nur, wenn man es ihm sagt.
+    [[ ! -e "$computer/belongs-to-somebody" ]] || export GIT_TEST_ASSUME_DIFFERENT_OWNER=1
+    exec git "$@"
+    ;;
+  cp|mv|rm|touch) exec "$name" "$@" ;;
 esac
 """
 
@@ -343,10 +349,10 @@ class Computer:
             (self.folder / f"enabled-{unit}").touch()
         self.switch_on()
 
-    def publish(self, version: str, *changed: Path) -> None:
+    def publish(self, version: str, *changed: Path, turns_into_a_file: str | None = None) -> None:
         """Veröffentliche eine Fassung: ``version`` und ``changed`` sind anders, eine kommt dazu.
 
-        In ``changed`` steht am Ende eine Zeile mehr.
+        In ``changed`` steht am Ende eine Zeile mehr. ``turns_into_a_file`` war vorher ein Ordner.
         """
         self.git("clone", "--quiet", "origin.git", "elsewhere", place=".")
         for name in ("version", f"profiles/{version}.toml"):
@@ -354,10 +360,22 @@ class Computer:
         for path in changed:
             with (self.folder / "elsewhere" / path.relative_to(self.program)).open("a") as file:
                 file.write("# Neu\n")
+        if turns_into_a_file is not None:
+            shutil.rmtree(self.folder / "elsewhere" / turns_into_a_file)
+            self._write(self.folder / "elsewhere" / turns_into_a_file, version)
         self.git("add", ".", place="elsewhere")
         self.git("commit", "--quiet", f"--message={version}", place="elsewhere")
         self.git("push", "--quiet", "origin", "main", place="elsewhere")
         shutil.rmtree(self.folder / "elsewhere")
+
+    def pull_halfway(self, *, committed: bool) -> None:
+        """Hole die neue Fassung so weit wie git, bevor der Strom ausfiel. Der Vermerk liegt da."""
+        self.git("fetch", "--quiet")
+        before, target = (self.git("rev-parse", name).strip() for name in ("HEAD", "@{upstream}"))
+        self.git("merge", "--quiet", "--ff-only", target)
+        if not committed:
+            self.git("reset", "--quiet", "--soft", before)
+        self._write(self.program / ".half-pulled", f"{before} {target}")
 
     # ---- Was der Service sagt und tut --------------------------------------------------------
 

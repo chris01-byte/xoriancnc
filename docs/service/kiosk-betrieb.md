@@ -130,7 +130,7 @@ So läuft es ab:
 
 Bis Schritt 3 läuft nach einem Abbruch dieselbe Fassung wie vorher, auch nach `Strg+C`. Danach
 läuft ganz die alte oder ganz die neue. In jedem Fall startet `update.sh` beide Dienste wieder,
-auch wenn sie vorher jemand angehalten hat. Fällt der Strom aus, holt der Dienst beim nächsten
+auch wenn sie vorher jemand angehalten hat, und ebenso `install.sh`. Fällt der Strom aus, holt der Dienst beim nächsten
 Start nach, was vom Tausch noch fehlt. Nur wer das Skript selbst mit `kill -9` beendet, muss
 danach den Rechner neu starten.
 
@@ -141,8 +141,9 @@ Update und nennt die Datei. Eine Ausnahme gibt es: Fiel im letzten Update der St
 jemand danach dieselbe Datei geändert oder angelegt, die auch der neue Stand ändert oder
 mitbringt, stellt das nächste Update sie auf den Stand von davor zurück.
 
-`install.sh` lehnt ab, solange Dateien unter `deploy/` geändert oder unvollständig sind. Nach
-einem Stromausfall hilft `update.sh`. Eigene Änderungen an den Diensten gehören nicht in diese
+`install.sh` lehnt ab, solange Dateien unter `deploy/` geändert oder unvollständig sind, und
+nennt den Befehl, der sie nach einem Stromausfall zurückholt. Kam das letzte Update nur halb an,
+verlangt es danach zuerst `update.sh`. Eigene Änderungen an den Diensten gehören nicht in diese
 Dateien, sondern in `sudo systemctl edit xoriand.service`. Dort überstehen sie jedes Update.
 
 Fällt der Strom in dem Bruchteil einer Sekunde aus, in dem git die Dateien schreibt, sind

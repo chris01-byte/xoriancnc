@@ -167,18 +167,25 @@ if [[ "$dry_run" == false ]]; then
   [[ -f /etc/gdm3/custom.conf ]] || die 'GDM-Konfiguration /etc/gdm3/custom.conf fehlt.'
   exec 9<"$repository_root"
   flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'
+  trap bring_back EXIT
+  trap 'bring_back; exit 130' HUP INT TERM
   # SAFETY: Fiel beim Holen der Strom aus, sind Dateien leer. Aus einer leeren Vorlage würde eine Unit,
   # die systemd für gesperrt hält, und ohne die nächste Frage gälte jede Maschine als ruhend.
-  incomplete="$(runuser -u "$(stat -c %U "$repository_root")" -- \
-    git -C "$repository_root" diff --name-only HEAD -- deploy)" || incomplete='(git findet nichts)'
+  # Wem der Ordner gehört und wer etwas ausführen darf, ordnet erst build.sh.
+  incomplete="$(git -c safe.directory='*' -c core.fileMode=false -C "$repository_root" \
+    diff --name-only HEAD -- deploy)" \
+    || die "Git kann $repository_root nicht lesen. Diesen Ordner umbenennen und neu klonen."
+  # „git restore“ scheitert, solange nach einem Stromausfall noch die Sperre von git daliegt.
   [[ -z "$incomplete" ]] \
     || die "Diese Dateien sind geändert oder nach einem Stromausfall unvollständig:
 $incomplete
-Nach einem Stromausfall hilft update.sh. Eigene Änderungen an den Units gehören in systemctl edit."
+Nach einem Stromausfall holt sie dieser Befehl zurück:
+sudo git -c safe.directory='*' -C '$repository_root' archive HEAD deploy | sudo tar -x -C '$repository_root' && sync
+Eigene Änderungen an den Units gehören in systemctl edit."
+  [[ ! -s "$repository_root/.half-pulled" ]] \
+    || die 'Das letzte Update kam nur halb an. Zuerst update.sh ausführen.'
   # SAFETY: Vielleicht läuft schon eine ältere Installation. Gefragt wird später noch einmal.
   "$script_directory/require-rest.sh" || die 'Abgebrochen, nichts ist geändert.'
-  trap bring_back EXIT
-  trap 'bring_back; exit 130' HUP INT TERM
   sync  # Was gerade erst geholt wurde, wäre nach einem Stromausfall sonst leer.
 fi
 

@@ -17,6 +17,16 @@ die() {
 if [[ "$(id -u)" -ne 0 ]]; then
   die 'Bitte als root ausführen (zum Beispiel: sudo deploy/update.sh).'
 fi
+exec 9<"$repository_root"
+flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'
+
+# Wie auch immer das hier endet, danach laufen beide Dienste, auch wenn sie jemand angehalten hat, weil
+# require-rest.sh es verlangt. Was vom Tausch noch fehlt, holt xoriand.service beim Start nach.
+start_both() {
+  [[ ! -e /etc/systemd/system/xoriand.service ]] \
+    || systemctl --no-block start xoriand.service xorian-kiosk.service || true
+}
+trap start_both EXIT
 [[ -x "$repository_root/.venv/bin/python" ]] || die 'Virtuelle Umgebung fehlt; zuerst deploy/install.sh ausführen.'
 command -v git >/dev/null 2>&1 || die 'Voraussetzung fehlt: git'
 command -v npm >/dev/null 2>&1 || die 'Voraussetzung fehlt: npm'
@@ -25,8 +35,6 @@ service_user="$(systemctl show --property=User --value xoriand.service)"
 if [[ -z "$service_user" ]] || ! grep -qs -- 'build.sh --finish' /etc/systemd/system/xoriand.service; then
   die 'Der Dienst xoriand ist nicht oder noch wie vor LP-8 eingerichtet; zuerst deploy/install.sh ausführen.'
 fi
-exec 9<"$repository_root"
-flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'
 
 # Von sich aus wartet git nicht, bis alles auf der Platte ist. Fällt der Strom aus, ist sonst auch der
 # Bestand von git selbst unbrauchbar.
@@ -47,17 +55,18 @@ undo_half_a_pull() {
   # Hat inzwischen jemand einen anderen Stand geholt, geht er den Vermerk nichts mehr an. Und ist der
   # neue ganz angekommen, blieb nur der Vermerk liegen.
   if [[ "$head" == "$before" ]] \
-    || { [[ "$head" == "$target" ]] && ! with_pulled_files a diff --quiet "$target"; }; then
+    || { [[ "$head" == "$target" ]] && ! with_pulled_files ADMT diff --quiet "$target"; }; then
     in_repository reset --quiet "$before" || return 1
-    # Nur, was git selbst angefasst hat. Alles andere gehört jemand anderem.
-    with_pulled_files a restore --source="$before" || return 1
+    # Nur, was git selbst angefasst hat. Alles andere gehört jemand anderem. Zuerst das Neue: Wo jetzt
+    # eine Datei liegt, war vorher vielleicht ein Ordner.
     with_pulled_files A rm || return 1
+    with_pulled_files a restore --source="$before" || return 1
   fi
   sync  # Erst muss alles auf der Platte stehen, dann darf der Vermerk weg.
   rm -f "$half_pulled"
 }
 # with_pulled_files FILTER BEFEHL: ruft git für alle Dateien auf, in denen sich beide Stände so
-# unterscheiden. A sind die, die erst der neue mitbringt, a alle anderen.
+# unterscheiden. A sind die, die erst der neue mitbringt, a alle anderen, ADMT alle zusammen.
 with_pulled_files() {
   local filter="$1"
   shift
@@ -67,11 +76,9 @@ with_pulled_files() {
     | (cd "$repository_root" && xargs -0 -r "${command[@]}" --)
 }
 
-# Wie auch immer das hier endet, danach laufen beide Dienste, auch wenn sie jemand für das Update
-# angehalten hat. Was vom Tausch noch fehlt, holt xoriand.service beim Start nach.
 bring_back() {
   trap '' HUP INT TERM  # Sonst bricht ein zweites Strg+C auch das hier ab.
-  systemctl --no-block start xoriand.service xorian-kiosk.service || true
+  start_both
   undo_half_a_pull || true
 }
 trap bring_back EXIT
