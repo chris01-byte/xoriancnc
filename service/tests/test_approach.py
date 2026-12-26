@@ -180,6 +180,8 @@ def test_after_a_stop_nobody_sets_off_from_below_the_heights_of_the_program(
         (5, "G43\nG0 X50 Y40\nT7 M6\nG43\nG0 X9\nG0 Z-112\nG1 Z-115 F600\n", None),
         (5, "G43\nG0 X50 Y40\nT7 M6\n", None),
         (5, "G43\nG0 X50 Y40\nG1 Z-115 F600\nT7 M6\nG43\nG0 X9\n", None),
+        # Erst das zweite Werkzeug verrät, wie hoch das Programm zur Seite fahren will.
+        (5, "G43\nG0 X50 Y40\nG1 Z-115 F600\nT7 M6\nG43\nG0 X9\nG0 Z-80\nG0 X5\n", 2),
         # Eine andere Längenkorrektur bewegt nichts. Danach geht es wirklich hinab.
         (5, "G43\nG0 X50 Y40\nG49\nG1 Z-70 F600\n", None),
         # Ein paar Millimeter höher als jetzt ist keine Höhe, die das Programm kennt.
@@ -205,8 +207,13 @@ def test_a_tool_that_is_still_in_the_part(
         ("G43\nG0 X50 Y40\nG1 Z-115 F600\nG1 X60\nG0 Z-80\n", 2),
         ("G43\nG92 Z0\nG0 Z5\nG0 X50 Y40\nG1 Z-1 F600\n", 4),
         ("G43\nG0 Z-80\nG0 X50 Y40\nG1 Z-115 F600\n", None),
+        # Vor M6 fährt Z ganz nach oben. Dann muss das Programm keine Höhe mehr nennen.
+        ("T5 M6\nG43\nG91\nG0 X50\n", None),
     ],
-    ids=["a single contour", "the zero point is the start", "own height first"],
+    ids=[
+        *("a single contour", "the zero point is the start", "own height first"),
+        "tool change first",
+    ],
 )
 def test_after_a_stop_the_check_is_stricter(tmp_path: Path, text: str, found: int | None) -> None:
     summary = _summary(tmp_path, 5, text)

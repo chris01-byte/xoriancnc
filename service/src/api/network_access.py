@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Final
 
 from api.access import AccessMethod, Admission
+from core.errors import plain_reason
 from core.operation_log import record
 
 DEFAULT_CONFIGURATION: Final = Path("/etc/xoriancnc/lan-access.toml")
@@ -60,6 +61,10 @@ class NetworkAccess:
     encryption: ssl.SSLContext
 
 
+def _reason(error: Exception) -> str:
+    return plain_reason(error) if isinstance(error, OSError) else f"{error}."
+
+
 def load_network_access(path: Path) -> NetworkAccess | None:
     """Lies die Freigabe. Ohne Datei gibt es keine.
 
@@ -70,7 +75,7 @@ def load_network_access(path: Path) -> NetworkAccess | None:
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-        raise NetworkAccessError(f"{path} lässt sich nicht lesen: {error}.") from error
+        raise NetworkAccessError(f"{path} lässt sich nicht lesen. {_reason(error)}") from error
     settings = document.get("lan_access")
     settings = settings if isinstance(settings, dict) else {}
     address, names = settings.get("address"), settings.get("names")
@@ -103,7 +108,8 @@ def load_network_access(path: Path) -> NetworkAccess | None:
         encryption.load_cert_chain(certificate, password="")
     except (OSError, UnicodeDecodeError) as error:
         raise NetworkAccessError(
-            f"Das Zertifikat {certificate} lässt sich nicht benutzen: {error}."
+            f"Die Datei {certificate} mit dem Zertifikat lässt sich nicht benutzen. "
+            f"{_reason(error)}"
         ) from error
     return NetworkAccess(address, tuple(names), password_hash, encryption)
 

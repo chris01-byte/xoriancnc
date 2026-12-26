@@ -490,7 +490,7 @@ def _lock_the_key(certificate: Path) -> None:
         (lambda file: file.chmod(0o644), "0640 oder 0600"),
         (lambda file: file.chmod(0o660), "0640 oder 0600"),
         (lambda file: file.with_suffix(".pem").chmod(0o604), "0640 oder 0600"),
-        (lambda file: file.with_suffix(".pem").unlink(), "Zertifikat"),
+        (lambda file: file.with_suffix(".pem").unlink(), r"nicht benutzen\. Es gibt sie nicht\."),
         (lambda file: _spoil(file.with_suffix(".pem"), "kein Zertifikat"), "Zertifikat"),
         (lambda file: _lock_the_key(file.with_suffix(".pem")), "Zertifikat"),
         (lambda file: _spoil(file, "[lan_access"), "lässt sich nicht lesen"),

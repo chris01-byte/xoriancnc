@@ -400,7 +400,8 @@ def test_a_folder_that_cannot_be_created_does_not_cost_the_screen(
             connect(f"ws://{address}/ws", max_size=None) as websocket,
         ):
             await log_in(websocket, key)
-            status = await _status_until(websocket, lambda status: status["activity"] == "failed")
+            # Ohne Protokoll startet LinuxCNC, wo es installiert ist, ganz gewöhnlich.
+            status = await _status_until(websocket, lambda status: status["activity"] != "starting")
             return status["link"]
 
     assert isinstance(asyncio.run(scenario()), dict)
