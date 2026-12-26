@@ -112,7 +112,7 @@ sonst erst ab dort, und jede Zeile, die es nennt, wäre eine andere.
 | `tool_missing`: Ein Werkzeug steht nicht in der Tabelle, auch das schon eingesetzte | Start gesperrt |
 | `unsafe_code`: Das Programm schreibt Dateien oder führt Befehle aus | Start gesperrt |
 | `unsupported_code`: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines (`G5` bis `G5.3`), Drehzyklen (`G70` bis `G72`), die unfertigen Bohrzyklen `G87` und `G88`, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur | Start gesperrt |
-| `tool_length_zero`: LinuxCNC rechnet mit der Länge 0, weil sie in der Tabelle fehlt oder laut Steuerung kein Werkzeug steckt | bestätigen |
+| `tool_length_zero`: LinuxCNC rechnet mit der Länge 0, weil sie in der Tabelle fehlt oder laut Steuerung kein Werkzeug steckt, und es kommt auf sie an | bestätigen |
 | `tool_length_mismatch`: Ein Werkzeug arbeitet mit der Länge eines anderen, oder das `H` ist falsch | bestätigen |
 | `tool_length_unused`: Das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung keines steckt | bestätigen |
 | `tool_table_changed`: Das Programm ändert Werkzeuglängen mit `G10 L1` | bestätigen |
@@ -122,6 +122,7 @@ sonst erst ab dort, und jede Zeile, die es nennt, wäre eine andere.
 | `slanting_move`: X und Y fahren mit, obwohl der Satz keine von beiden nennt, meist nach `G40` (ADR-0027) | bestätigen |
 | `slanting_move_in_air`: Dasselbe über dem Werkstück | Hinweis |
 | `wcs_changed`: Es gilt ein anderes Nullpunktsystem als zuletzt | bestätigen |
+| `shift_changed`: `G52` oder `G92` verschieben alles anders als beim letzten Start | bestätigen |
 | `probing`: Das Programm tastet an, die Bahn danach ist unbekannt | bestätigen |
 | `tapping`: Gewinde mit `G33.1`, die Achse fährt tiefer als programmiert | bestätigen |
 | `tapping_cycle`: Gewinde mit `G74` oder `G84`, Spindel und Achse sind nicht gekoppelt | bestätigen |
@@ -147,25 +148,35 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
 - **Nullpunktsystem.** `M2` stellt auf `G54` zurück. Wer in `G55` arbeitet und noch einmal
   startet, fährt woandershin. Dafür gibt es `wcs_changed`. Womit zuletzt gearbeitet wurde,
   steht auf der Platte und gilt deshalb auch nach einem Neustart.
+- **Verschiebung.** Ein „Stopp" lässt `G52` und `G92` stehen. Wer ein Teil in Lagen fräst und
+  jede mit `G52 Z…` tiefer legt, beginnt nach einem Stopp in der dritten um zwei Lagen zu tief,
+  und `G0 Z5` endet im Werkstück. Die Prüfung vergleicht mit dem letzten Start und fragt, wenn
+  das Programm mit einer anderen Verschiebung losfährt (`shift_changed`).
 - **Werkzeuglänge.** Nach einem Wechsel gilt die Länge des vorigen Werkzeugs weiter, bis das
   Programm `G43` wiederholt. Die Prüfung vergleicht je Werkzeug, um wie viel die Spitze
   tiefer steht, als LinuxCNC rechnet. Bei allen, die auf eine Höhe über dem Werkstück fahren,
   muss das gleich viel sein, im Eilgang wie im Vorschub. Ein einzelnes Werkzeug ganz ohne
   `G43` kann richtig sein: Dann ist der Nullpunkt mit ihm gesetzt. Das weiß nur der Bediener,
   deshalb fragt die Prüfung. Eine eingeschaltete Korrektur dagegen muss immer die des
-  Werkzeugs sein.
+  Werkzeugs sein. Setzt das Programm seinen Nullpunkt selbst auf die Stelle, an der die Spitze
+  beim Start steht (`G92 Z0`), ist die Länge dabei gleichgültig. Danach muss der Unterschied
+  aber bei jedem Werkzeug derselbe bleiben.
 - **Nach einem Neustart** glaubt LinuxCNC an eine leere Spindel und rechnet ohne Länge, der
   Nullpunkt gilt aber weiter. Dasselbe Programm fuhr am nächsten Tag 51 mm tief statt 1 mm
-  (B-119). Gibt es in der Tabelle eine Länge, fragt die Prüfung auch dann.
+  (B-119). Gibt es in der Tabelle eine Länge, fragt die Prüfung auch dann. Gibt es keine, fragt
+  sie, sobald ein zweites Werkzeug ins Spiel kommt. Was beim Start steckt, zählt mit, auch wenn
+  die Steuerung es nach einem Neustart nicht kennt: Mit ihm ist Z vielleicht gesetzt.
 - **Start aus der Tiefe.** LinuxCNC beginnt dort, wo das Werkzeug steht. Nach einem „Stopp" in
   der Tasche zieht `G0 X0 Y0` den Fräser quer durchs Teil (B-121). Wie hoch das Teil ist, weiß
   niemand, aber das Programm verrät, wie hoch es selbst sein will: durch seine erste eigene
   Höhe oder durch die, in der es nach dem ersten Schnitt zur Seite fährt. Ein Eilgang hinab
-  beweist nur, dass dort Luft ist, wo es danach eintaucht. Ist der letzte Lauf abgebrochen,
-  steht der Fräser meist noch im Teil. Dann genügt jede höhere Stelle im Programm für die
-  Frage. Der Maschinenprozess merkt sich das auch über das Laden hinweg (`run_interrupted`).
-  Steht Z ganz oben, fragt sie nie: Mehr als den Rat zu befolgen, Z nach oben zu fahren, kann
-  niemand tun.
+  beweist nur, dass dort Luft ist, wo es danach eintaucht.
+- **Nach einem abgebrochenen Lauf** steht der Fräser meist noch im Teil, vielleicht in dem eines
+  anderen Programms. Wie hoch das neue fährt, sagt darüber nichts. Dann fragt die Prüfung immer,
+  wenn es in der jetzigen Höhe losfährt, zur Seite oder mit `G91` hinab. Der Maschinenprozess
+  merkt sich das (`run_interrupted`), bis Z ganz oben war oder ein Programm zu Ende gelaufen ist,
+  das Z bewegt hat. Steht Z ganz oben, fragt sie nie: Mehr als den Rat zu befolgen, Z nach oben
+  zu fahren, kann niemand tun.
 - **Befehle, nach denen die Vorschau nicht mehr stimmt.** `M61` nennt ein anderes Werkzeug,
   ohne dass seine Länge gilt. `M99` am Ende beginnt auf der Maschine von vorn, in der
   Vorschau nicht. Beides ist gesperrt.

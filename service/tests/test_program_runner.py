@@ -532,6 +532,25 @@ def test_a_second_start_in_another_zero_point_must_be_confirmed(shop: Shop, chos
     assert _codes(shop.check()) == []
 
 
+def test_a_shift_that_the_operator_wants_is_a_question_only_once(shop: Shop) -> None:
+    """# SAFETY: G92 überlebt den Stopp und jedes Programmende. Wer damit arbeitet, sagt es einmal.
+    Eine Frage, die jedes Mal kommt, liest bald niemand mehr."""
+    shop.load()
+    shop.previews.summary = replace(FITS, shift_lines=(None, None, 2))
+    shop.control.g92 = (0.0, 0.0, -8.0)
+    checked = shop.check()
+    assert _codes(checked) == ["shift_changed"]
+    assert shop.run("program.start", start_params(checked))["reason"] == "confirmation_required"
+    assert _codes(shop.check()) == ["shift_changed"]
+    accepted = shop.run("program.start", start_params(shop.check(), ["shift_changed"]))
+    assert accepted["status"] == "accepted"
+    shop.control.activity, shop.control.program["state"] = "idle", "finished"
+    assert _codes(shop.check()) == []
+
+    shop.control.g92 = (0.0, 0.0, 0.0)
+    assert _codes(shop.check()) == ["shift_changed"]
+
+
 def test_an_ordinary_program_in_g54_never_asks(shop: Shop) -> None:
     shop.load()
     for _ in range(2):

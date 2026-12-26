@@ -160,11 +160,13 @@ Am häufigsten kommen diese:
 |---|---|
 | Eine Achse fährt weiter als erlaubt | Der Nullpunkt liegt zu nah am Rand, oder die Werkzeuglänge stimmt nicht |
 | Ein Werkzeug steht nicht in der Tabelle | In der Ansicht **„Werkzeuge“** anlegen |
-| Ein Werkzeug hat die Länge 0 | Länge messen und eintragen. Wer damit Z gesetzt hat, setzt Z danach neu |
+| Ein Werkzeug hat die Länge 0 | Länge messen und eintragen. Wer damit Z gesetzt hat, setzt Z danach neu. Mit einem einzigen Werkzeug ohne `G43` fragt der Dialog nur einmal nach jedem Neustart |
 | Das Programm rechnet ohne die Länge des Werkzeugs | Es fehlt ein `G43`, oder es kommt erst nach der ersten Fahrt hinab. Bestätigen nur, wenn Z ohne Längenkorrektur mit genau diesem Werkzeug auf 0 gesetzt ist. Wer wie hier [Z einrichtet](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt), bricht ab und ergänzt `G43` |
-| Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht | Das Werkzeug steht tief, vielleicht noch im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen. Nach einem abgebrochenen Lauf fragt der Dialog strenger. Steht Z ganz oben, fragt er nicht |
+| Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht | Das Werkzeug steht tief, vielleicht noch im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen |
+| Der letzte Lauf ist abgebrochen, und das Programm fährt in der Höhe los, in der das Werkzeug jetzt steht | Der Fräser steckt vielleicht noch im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen. Steht Z ganz oben, fragt der Dialog nicht mehr |
 | Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | Es beginnt mit `G92` oder `G10 L20`. Bestätigen nur, wenn die Spitze jetzt genau an dieser Stelle steht |
-| Es gilt ein anderes Koordinatensystem als zuletzt | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück |
+| Es gilt ein anderes Koordinatensystem als zuletzt | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht |
+| Alles ist verschoben (G52 oder G92), beim letzten Start war es das nicht | Ein „Stopp“ lässt eine Verschiebung aus dem Programm stehen. In MDI `G92.1` eingeben und neu prüfen |
 | Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung** |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. Das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt). Gefragt wird nur, wenn das Programm mit `G43` arbeitet oder in der Tabelle eine Länge steht |
 
@@ -189,11 +191,11 @@ Spindel und Kühlung sind aus, es gelten wieder Millimeter und absolute Maße. N
 Koordinatensystem auf `G54`, auch wenn das Programm ein anderes benutzt hat.
 
 Nach einem **„Stopp“** sind Spindel und Kühlung ebenfalls aus. Das Koordinatensystem bleibt aber das, welches
-zuletzt galt.
+zuletzt galt, und auch eine Verschiebung mit `G52` oder `G92` bleibt stehen. Der nächste Startdialog fragt danach.
 
 > [!CAUTION]
 > **Vor einem neuen Start zuerst Z nach oben fahren,** bis das Werkzeug frei ist. Das Programm beginnt wieder mit der ersten Zeile, und zwar dort, wo
-> die Achsen gerade stehen. Steckt der Fräser noch im Material, fährt er quer durch das Werkstück. Der Startdialog fragt meistens danach,
-> aber nicht immer: Er weiß nicht, wo das Werkstück ist.
+> die Achsen gerade stehen. Steckt der Fräser noch im Material, fährt er quer durch das Werkstück. Der Startdialog fragt danach,
+> wenn das Programm in dieser Höhe losfährt. Wo das Werkstück ist, weiß er nicht.
 
 Mitten im Programm einsteigen geht nicht.

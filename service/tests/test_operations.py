@@ -1790,31 +1790,60 @@ def test_the_outcome_names_who_ended_the_program(how: str, outcome: str) -> None
 
 
 @pytest.mark.parametrize("fault", [False, True], ids=["stopped", "error in the program"])
-def test_an_interrupted_run_is_remembered_until_one_has_finished(fault: bool) -> None:
+def test_an_interrupted_run_is_remembered_until_z_has_moved(fault: bool) -> None:
     """# SAFETY: Meist steht der Fräser noch im Teil, auch wenn jemand danach eine berichtigte
-    Fassung lädt. Beim Start zog er quer hindurch, und niemand fragte."""
+    Fassung lädt oder nur die Spindel warmlaufen lässt. Beim Start zog er quer hindurch, und
+    niemand fragte."""
     bench = _in_program([Move(1, 30.0), Fault(2, "Zu tief"), Move(3, 0.0)] if fault else PART)
-
-    def interrupted() -> object:
-        machine = bench.status["machine"]
-        assert isinstance(machine, Mapping)
-        return machine["run_interrupted"]
-
-    assert interrupted() is False
+    assert _was_interrupted(bench) is False
+    bench.machine.axes[2].position = -20.0
     if not fault:
         bench.request("program.stop")
     bench.run_until("idle")
-    assert interrupted() is True
+    assert _was_interrupted(bench) is True
 
     bench.machine.programs["/next.ngc"] = PART
     bench.request("program.load", name="next.ngc", path="/next.ngc")
-    assert (bench.program["state"], interrupted()) == ("loaded", True)
+    assert (bench.program["state"], _was_interrupted(bench)) == ("loaded", True)
 
-    revision = bench.status["machine"]["revision"]  # type: ignore[index]
-    order = {"revision": revision, "checked_range": None, "tool_confirmed": False}
-    assert bench.request("program.start", **order)["status"] == "accepted"
+    for depth, expected in ((-20.0, True), (-5.0, False)):
+        revision = bench.status["machine"]["revision"]  # type: ignore[index]
+        order = {"revision": revision, "checked_range": None, "tool_confirmed": False}
+        assert bench.request("program.start", **order)["status"] == "accepted"
+        bench.machine.axes[2].position = depth
+        bench.run_until("idle")
+        assert (bench.program["state"], _was_interrupted(bench)) == ("finished", expected)
+
+
+def test_on_top_the_cutter_has_left_the_workpiece() -> None:
+    """Der Dialog rät, Z nach oben zu fahren. Wer das getan hat, wird nicht noch einmal gefragt,
+    auch wenn er das Werkzeug danach wieder über das Teil stellt."""
+    bench = _in_program()
+    bench.machine.axes[2].position = -20.0
+    bench.request("program.stop")
     bench.run_until("idle")
-    assert (bench.program["state"], interrupted()) == ("finished", False)
+
+    for height, expected in ((-0.5, True), (0.0, False), (-20.0, False)):
+        bench.machine.axes[2].position = height
+        bench.run_for(0.1)
+        assert _was_interrupted(bench) is expected
+
+
+def test_without_a_reference_nobody_knows_where_the_top_is() -> None:
+    """# SAFETY: Nach dem Ausschalten nennt die Steuerung irgendeine Höhe, vielleicht auch 0."""
+    bench = _in_program()
+    bench.machine.axes[2].position = -20.0
+    bench.request("machine.disable")
+    bench.run_until("off")
+    bench.machine.axes[2].position = 0.0
+    bench.run_for(0.1)
+    assert _was_interrupted(bench) is True
+
+
+def _was_interrupted(bench: Bench) -> object:
+    machine = bench.status["machine"]
+    assert isinstance(machine, Mapping)
+    return machine["run_interrupted"]
 
 
 def test_a_program_can_be_loaded_while_the_machine_is_off() -> None:

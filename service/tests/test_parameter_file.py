@@ -76,23 +76,46 @@ def test_the_last_coordinate_system_outlives_a_restart(
     """# SAFETY: Abends in G55 gefräst, am Morgen gilt G54. Ohne Warnung führe es woandershin."""
     file = ParameterFile(stored, memory)
     file.open(link)
-    assert file.last_wcs is None
+    assert (file.last_wcs, file.last_shift) == (None, None)
     file.remember_wcs("g55")
-    assert file.last_wcs == "g55"
+    assert (file.last_wcs, file.last_shift) == ("g55", None)
     assert _soon(stored.with_suffix(".wcs").exists)
     file.remember_wcs("g57")
+    file.remember_shift((60.0, 0.0, -8.25))
+    assert file.last_shift == (60.0, 0.0, -8.25)
     file.close()
 
     again = ParameterFile(stored, memory)
     again.open(link)
-    assert again.last_wcs == "g57"
+    assert (again.last_wcs, again.last_shift) == ("g57", (60.0, 0.0, -8.25))
     again.close()
 
-    stored.with_suffix(".wcs").write_text("g99\n", encoding="utf-8")
-    broken = ParameterFile(stored, memory)
-    broken.open(link)
-    assert broken.last_wcs is None
-    broken.close()
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("g55", ("g55", None)),  # So stand es dort vor dieser Fassung.
+        ("g55\n", ("g55", None)),
+        ("g55\n1 2 3\n", ("g55", (1.0, 2.0, 3.0))),
+        ("g55\n1 2\n", ("g55", None)),
+        ("g55\nx y z\n", ("g55", None)),
+        ("g99\n1 2 3\n", (None, None)),
+        ("", (None, None)),
+        ("\u00fc", (None, None)),
+    ],
+)
+def test_a_damaged_note_of_the_last_start_is_no_note(
+    memory: Path,
+    stored: Path,
+    link: Path,
+    content: str,
+    expected: tuple[str | None, tuple[float, float, float] | None],
+) -> None:
+    stored.with_suffix(".wcs").write_text(content, encoding="utf-8")
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    assert (file.last_wcs, file.last_shift) == expected
+    file.close()
 
 
 @pytest.mark.parametrize("linuxcnc_ends", ["before the restart", "after the restart"])
@@ -129,6 +152,39 @@ def test_after_a_crash_of_the_service_the_newer_zero_points_count(
     assert stored.read_text("utf-8") == _parameters(p5221=7.0)
     file.close()
     assert list(memory.iterdir()) == []
+
+
+def test_a_copy_left_in_memory_never_counts_twice(
+    memory: Path, stored: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Nach einem Absturz war beim nächsten Start kein Platz im Speicher, und LinuxCNC
+    arbeitete auf der Platte. Beim übernächsten galt wieder die Kopie von vor dem Absturz."""
+    crashed = ParameterFile(stored, memory)
+    crashed.open(tmp_path / "first")
+    with monkeypatch.context() as patch:
+        patch.setattr("core.parameter_file.os.fsync", _broken_disk)
+        _linuxcnc_saves(tmp_path / "first", _parameters(p5221=7.0))
+        time.sleep(0.4)
+    _die(crashed)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("core.parameter_file.tempfile.mkdtemp", _full_memory)
+        file = ParameterFile(stored, memory)
+        file.open(tmp_path / "second")
+    assert file.path == stored
+    assert file.read() == _parameters(p5221=7.0).encode()
+    _linuxcnc_saves(tmp_path / "second", _parameters(p5221=8.0))
+    file.close()
+
+    file = ParameterFile(stored, memory)
+    file.open(tmp_path / "third")
+    assert file.path != stored
+    assert file.read() == _parameters(p5221=8.0).encode()
+    file.close()
+
+
+def _full_memory(**_place: object) -> str:
+    raise OSError(28, "No space left on device")
 
 
 def _broken_disk(_descriptor: int) -> None:

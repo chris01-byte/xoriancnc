@@ -65,6 +65,7 @@ _HOLD_LEVEL_SECONDS = 0.02
 # So lange darf zwischen zwei Achsgruppen der Referenzfahrt alles stillstehen.
 _HOMING_PAUSE_SECONDS = 0.5
 _TOLERANCE_MM = 0.001
+_ON_TOP_MM = 0.01
 # So weit darf eine Achse neben dem geprüften Bereich liegen, etwa durch Rundung im Bogen.
 _RANGE_MARGIN_MM = 0.1
 _TIDY_AGAIN_SECONDS = 5.0
@@ -238,6 +239,8 @@ class Operations:
             self._respond(command_id, None if taken else "not_executed")
             if not taken:
                 self._stop_by_itself("LinuxCNC nimmt die Bestätigung des Werkzeugs nicht an.")
+        if self._run_interrupted and self._stands_on_top:
+            self._run_interrupted = False  # Jetzt ist der Fräser auf jeden Fall heraus.
         aborted = self._tool_change.new_abort()
         if aborted is not None:
             self._report_aborted_change(aborted)
@@ -401,6 +404,13 @@ class Operations:
             "aborted_change": aborted.as_document() if aborted is not None else None,
             "run_interrupted": self._run_interrupted,
         }
+
+    @property
+    def _stands_on_top(self) -> bool:
+        """Melde, ob Z so hoch steht, wie es geht. Dort liegt Maschinennull (ADR-0027)."""
+        if not self._driver.now.all_homed:
+            return False
+        return readings.commanded_position(self._driver.stat)[2] > -_ON_TOP_MM
 
     @property
     def _offsets(self) -> Offsets:
@@ -980,8 +990,10 @@ class Operations:
         if run is None or program is None:
             return
         self._run = None
-        # SAFETY: Kept when somebody loads another program. The cutter is still where it was.
-        self._run_interrupted = run.outcome != "finished"
+        # SAFETY: Kept when somebody loads another program, and also when one runs to its end that
+        # only warms up the spindle. The cutter is still where it was.
+        if run.outcome != "finished" or run.moved_z:
+            self._run_interrupted = run.outcome != "finished"
         program.state, program.line = run.outcome, run.line
         program.travelled_mm = run.travelled_mm
         severity, text = _OUTCOMES[run.outcome]

@@ -64,6 +64,11 @@ _SETS_SYSTEM: Final = re.compile(rb"g(?:0*10(?!\d)|\D)")
 _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
 _HEIGHT: Final = re.compile(rb"(?<![a-z])z")
 _ANY_AXIS: Final = re.compile(rb"(?<![a-z])[xyz]")
+_AXES: Final = tuple(re.compile(rb"(?<![a-z])%c(?!or)" % axis) for axis in b"xyz")
+_POLAR: Final = re.compile(rb"[@^]")
+_COMPUTED_HEIGHT: Final = re.compile(rb"(?<![a-z])z[-+]?[\[#]")
+# Hier liest LinuxCNC vor, wo die Achsen gerade stehen.
+_READS_POSITION: Final = re.compile(rb"#(?:0*(?:542[0-8]|502[1-9])(?!\d)|<_(?:abs_)?[xyzabcuvw]>)")
 _MACHINE_COORDINATES: Final = re.compile(rb"g0*53(?![\d.])")
 _FIXED_PLACE: Final = re.compile(rb"g0*(?:28|30)(?![\d.])")
 _DISTANCE_MODE: Final = re.compile(rb"g0*9([01])(?![\d.])")
@@ -129,6 +134,7 @@ class ProgramText:
             for line in self._codes
         )
         self._blocks: dict[int, Block] = {}
+        self._reads_position = any(_READS_POSITION.search(line) for line in self._lines)
         self.compensates = any(_COMPENSATION.search(line) for line in self._codes)
         """Es benutzt die Fräserradiuskorrektur."""
         self.may_mislead = self.compensates or any(_SETS_SYSTEM.search(c) for c in self._codes)
@@ -211,6 +217,27 @@ class ProgramText:
         return (
             0 < number <= len(self._codes) and _SIDEWAYS.search(self._codes[number - 1]) is not None
         )
+
+    def may_compute_height_from_position(self, number: int) -> bool:
+        """Melde, ob ein Satz seine Höhe daraus berechnen kann, wo die Maschine gerade steht."""
+        return (
+            self._reads_position
+            and 0 < number <= len(self._codes)
+            and _COMPUTED_HEIGHT.search(self._codes[number - 1]) is not None
+        )
+
+    def axes_placed_by(self, number: int, *, in_steps: bool) -> tuple[bool, bool, bool]:
+        """Melde je Achse, ob ein Satz sie an eine Stelle fährt, für die der Nullpunkt zählt."""
+        if not 0 < number <= len(self._codes):
+            return False, False, False
+        code = self._codes[number - 1]
+        mode = _DISTANCE_MODE.search(code)
+        counts_steps = in_steps if mode is None else mode[1] == b"1"
+        if counts_steps or _MACHINE_COORDINATES.search(code) is not None:
+            return False, False, False
+        x, y, z = (axis.search(code) is not None for axis in _AXES)
+        is_polar = _POLAR.search(code) is not None
+        return x or is_polar, y or is_polar, z
 
     def height_of(self, number: int, *, in_steps: bool) -> HeightSource | None:
         """Nenne, worauf sich die Höhe bezieht, auf die ein Satz Z fährt.

@@ -417,7 +417,7 @@
         },
         "run_interrupted": {
           "type": "boolean",
-          "description": "Der letzte Lauf endete vor dem Ende seines Programms. Das Werkzeug kann noch im Werkstück stehen. Gilt auch nach dem Laden eines anderen Programms, bis eines zu Ende läuft."
+          "description": "Der letzte Lauf endete vor dem Ende seines Programms. Das Werkzeug kann noch im Werkstück stehen. Gilt auch nach dem Laden eines anderen Programms, bis Z ganz oben war oder ein Programm zu Ende läuft, das Z bewegt."
         },
         "active_gcodes": { "type": "array", "items": { "type": "string" } },
         "active_mcodes": { "type": "array", "items": { "type": "string" } },

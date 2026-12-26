@@ -533,6 +533,15 @@ class SimulatorRuntime:
         self._parameters.remember_wcs(wcs)
 
     @property
+    def last_shift(self) -> Vector | None:
+        """Nenne, wie weit G52 und G92 beim letzten Start alles verschoben."""
+        return self._parameters.last_shift
+
+    def remember_shift(self, shift: Vector) -> None:
+        """Merke es dir für den nächsten Start."""
+        self._parameters.remember_shift(shift)
+
+    @property
     def machine(self) -> Mapping[str, object] | None:
         """Liefere, was der Maschinenprozess zuletzt über LinuxCNC sagte, ``None`` ohne ihn."""
         status = self._status()

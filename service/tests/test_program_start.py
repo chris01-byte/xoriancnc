@@ -158,12 +158,70 @@ def test_a_stopped_run_is_remembered_even_after_loading(workplace: Workplace) ->
     workplace.accept("program.stop")
     workplace.rig.until("idle")
 
-    workplace.load(contour.replace("F600", "F900"))
-    (finding,) = workplace.check()["findings"]
-    assert (finding["code"], finding["line"]) == ("low_start", 1)
-    assert "letzte Lauf ist abgebrochen" in finding["message"]
+    # Nur die Spindel lief danach warm. Der Fräser steht noch genauso tief.
+    assert workplace.run_to_the_end("M3 S3000\nG4 P0.2\nM5\nM2\n") == "finished"
+    # Wie hoch das Programm selbst fährt, hilft nicht: Hier nennt es nur die Tiefe und hebt mit G91.
+    in_steps = contour.replace("G0 Z-5\n", "G91 G0 Z15\nG90\n")
+    for text in (contour.replace("F600", "F900"), in_steps):
+        workplace.load(text)
+        (finding,) = workplace.check()["findings"]
+        assert (finding["code"], finding["line"]) == ("low_start", 1)
+        assert "letzte Lauf ist abgebrochen" in finding["message"]
 
     workplace.rig.move("G0 Z-5")
+    assert codes(workplace.check()) == ["low_start"]
+    workplace.rig.move("G53 G0 Z0")
+    assert codes(workplace.check()) == []
+    # Von hier aus stellt ihn jemand wieder über das Teil, so wie vor jedem ersten Programm.
+    workplace.rig.move("G0 X10 Y20 Z-5")
+    assert codes(workplace.check()) == []
+
+
+def test_a_shift_left_over_from_a_stop_is_asked_for(workplace: Workplace) -> None:
+    """# SAFETY: LinuxCNC nimmt G52 und G92 nie von selbst zurück. Gestoppt in der dritten Lage,
+    fuhr das Programm beim nächsten Mal im Eilgang quer durchs Teil (B-124)."""
+    workplace.rig.move("M61 Q9")
+    workplace.load("G0 Z-5\nG0 X20 Y20\nG52 Z-8\nG0 Z-5\nG1 X90 F600\nG52 Z0\nM2\n")
+    assert codes(workplace.check()) == []
+    assert workplace.start(workplace.check())["status"] == "accepted"
+    workplace.watch(lambda program: program["line"] == 5, 20.0)
+    workplace.accept("program.stop")
+    workplace.rig.until("idle")
+    workplace.rig.move("G53 G0 Z0")
+
+    check = workplace.check()
+    (finding,) = check["findings"]
+    assert (finding["code"], finding["line"]) == ("shift_changed", 1)
+    assert "um Z -8 mm verschoben" in finding["message"] and "G92.1" in finding["message"]
+    assert workplace.start(check)["reason"] == "confirmation_required"
+
+    workplace.rig.move("G92.1")
+    assert codes(workplace.check()) == []
+
+
+def test_after_zeroing_in_the_program_the_lengths_still_count(workplace: Workplace) -> None:
+    """# SAFETY: Ein „G92 Z0“ am Anfang schaltete die Prüfung der Längen für den Rest ab. T5 ist
+    30 mm länger als T7 und fuhr im Eilgang unter die Oberseite."""
+    for line in ("M61 Q7", "G43", "G0 X5 Y5 Z-60"):
+        workplace.rig.move(line)
+    text = "G92 Z0\nG0 Z5\nT5 M6\nG0 X20\nG0 Z5\nM2\n"
+    for lines, expected in (
+        (text, [("tool_length_mismatch", 5), ("zero_from_position", 1)]),
+        (text.replace("T5 M6\n", "T5 M6\nG43\n"), [("zero_from_position", 1)]),
+    ):
+        workplace.load(lines)
+        findings = workplace.check()["findings"]
+        assert [(found["code"], found["line"]) for found in findings] == expected
+
+
+def test_a_second_tool_counts_even_if_the_first_has_no_name(workplace: Workplace) -> None:
+    """# SAFETY: Steht in der Tabelle keine einzige Länge, fragte nach einem Neustart niemand, wenn
+    mitten im Programm ein anderes Werkzeug kam."""
+    workplace.accept("tool.table.update", tools=[_tool(9, 1, 0.0)])
+    text = "G0 Z-5\nG0 X20\nT9 M6\nG0 X30\nG0 Z-5\nM2\n"
+    workplace.load(text)
+    assert codes(workplace.check()) == ["tool_length_zero"]
+    workplace.load(text.replace("T9 M6\n", ""))
     assert codes(workplace.check()) == []
 
 

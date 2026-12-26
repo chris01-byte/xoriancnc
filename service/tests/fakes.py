@@ -81,6 +81,8 @@ class FakeMachineControl:
         self.tool_length_mm = 0.0
         self.parameters_version = 0
         self.last_wcs: str | None = None
+        self.last_shift: tuple[float, float, float] | None = None
+        self.g92 = (0.0, 0.0, 0.0)
         self.parameters = b"5220\t1.000000\n"
         self.tools = ToolsInUse()
         """Womit LinuxCNC rechnet."""
@@ -217,11 +219,15 @@ class FakeMachineControl:
         return Offsets(
             COORDINATE_SYSTEMS.index(self.active_wcs) + 1,
             (self.origin["x"], self.origin["y"], self.origin["z"]),
+            g92=self.g92,
             tool=(0.0, 0.0, self.tool_length_mm),
         )
 
     def remember_wcs(self, wcs: str) -> None:
         self.last_wcs = wcs
+
+    def remember_shift(self, shift: tuple[float, float, float]) -> None:
+        self.last_shift = shift
 
     def basis(self) -> MachineBasis:
         x, y, z = (self.positions[axis] for axis in ("x", "y", "z"))

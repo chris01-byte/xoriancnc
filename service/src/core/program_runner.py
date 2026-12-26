@@ -15,11 +15,12 @@ from typing import Final, Protocol, cast
 
 from config.profile import MachineProfile
 from core.errors import CommandRejectedError
-from core.preview.job import Dynamics, PreviewError, PreviewJob, StartState, Summary
+from core.preview.job import Dynamics, PreviewError, PreviewJob, StartState, Summary, Vector
 from core.preview.service import Preview, PreviewOutdatedError, PreviewService
 from core.program_check import (
     Origin,
     ProgramCheck,
+    Situation,
     find_problems,
     seconds_of,
     timestamp,
@@ -88,6 +89,13 @@ class ProgramMachine(Protocol):
         """Nenne das Nullpunktsystem, mit dem zuletzt gearbeitet wurde, auch vor einem Neustart."""
 
     def remember_wcs(self, wcs: str) -> None:
+        """Merke es dir für den nächsten Start."""
+
+    @property
+    def last_shift(self) -> Vector | None:
+        """Nenne, wie weit G52 und G92 beim letzten Start alles verschoben."""
+
+    def remember_shift(self, shift: Vector) -> None:
         """Merke es dir für den nächsten Start."""
 
 
@@ -213,10 +221,15 @@ class ProgramRunner:
                 self._unsafe,
                 self._profile.axes,
                 basis.tools,
-                basis.start.offsets.wcs,
-                self._machine.last_wcs,
-                basis.aborted_change,
-                run_interrupted=basis.run_interrupted,
+                Situation(
+                    wcs=basis.start.offsets.wcs,
+                    last_wcs=self._machine.last_wcs,
+                    shift=basis.start.offsets.g92,
+                    last_shift=self._machine.last_shift,
+                    in_spindle=basis.start.tool,
+                    aborted=basis.aborted_change,
+                    run_interrupted=basis.run_interrupted,
+                ),
             ),
             origin=basis.origin,
             axes=self._profile.axes,
@@ -267,6 +280,7 @@ class ProgramRunner:
         await self._send("program.start", order, sent_at)
         self._checks.clear()
         self._machine.remember_wcs(checked.check.origin.wcs)
+        self._machine.remember_shift(checked.job.start.offsets.g92)
         if self._shown_jobs - {checked.job.key}:
             # Mindestens ein Bediengerät zeigt eine Bahn von woanders.
             self._new_preview()

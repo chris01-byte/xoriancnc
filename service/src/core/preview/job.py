@@ -213,6 +213,17 @@ class WrongLength:
 
 
 @dataclass(frozen=True)
+class OtherZero:
+    """Hier passt ein Werkzeug nicht zu dem Nullpunkt, den das Programm selbst gesetzt hat."""
+
+    number: int
+    line: int
+    deeper_mm: float | None
+    """Um so viel steht die Spitze tiefer, als LinuxCNC rechnet. ``None``: Beim Nullen steckte laut
+    Steuerung kein Werkzeug, und niemand weiß, wie lang es war."""
+
+
+@dataclass(frozen=True)
 class Seconds:
     """Geschätzte Dauer bei Overrides von 100 Prozent."""
 
@@ -285,9 +296,14 @@ class Summary:
     low_start_line: int | None = None
     """Hier fährt es zur Seite, bevor es selbst eine Höhe wählt, und danach nach oben."""
     low_start_line_after_a_stop: int | None = None
-    """Dasselbe, wenn der letzte Lauf abgebrochen ist. Dann genügt jede höhere Stelle."""
+    """Hier zählt es zuerst von der Höhe aus, in der die Maschine beim Start steht. Ist der letzte
+    Lauf abgebrochen, genügt das für die Frage."""
     zero_from_start_line: int | None = None
     """Hier legt es seinen Nullpunkt dorthin, wo die Maschine beim Start steht."""
+    zeroed_otherwise: tuple[OtherZero, ...] = ()
+    shift_lines: tuple[int | None, int | None, int | None] = (None, None, None)
+    """Hier fährt es je Achse zum ersten Mal an eine Stelle, für die noch die Verschiebung vom Start
+    zählt (G52, G92)."""
     probing_line: int | None = None
     tapping_line: int | None = None
     """Gewinde mit ``G33.1``, bei dem die Achse der Spindel folgt."""
@@ -329,6 +345,11 @@ class Summary:
             low_start_line=document["low_start_line"],  # type: ignore[arg-type]
             low_start_line_after_a_stop=document["low_start_line_after_a_stop"],  # type: ignore[arg-type]
             zero_from_start_line=document["zero_from_start_line"],  # type: ignore[arg-type]
+            zeroed_otherwise=tuple(
+                OtherZero(**other)
+                for other in document["zeroed_otherwise"]  # type: ignore[attr-defined]
+            ),
+            shift_lines=tuple(document["shift_lines"]),  # type: ignore[arg-type]
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
             tapping_cycle_line=document["tapping_cycle_line"],  # type: ignore[arg-type]

@@ -71,10 +71,8 @@ class Workplace:
         """Stelle die Ausgangslage her, auch für das zuletzt benutzte Nullpunktsystem."""
         self.rig.tidy_up()
         self.accept("wcs.set_active", wcs="g54")
-        machine = self.rig.runtime.machine
-        if machine is not None and machine["run_interrupted"]:
-            # Sonst fragt die nächste Prüfung, ob der Fräser noch im Werkstück steht.
-            assert self.run_to_the_end("M2\n") == "finished"
+        # Sonst fragt die nächste Prüfung, warum nicht mehr alles so weit verschoben ist.
+        self.rig.runtime.remember_shift((0.0, 0.0, 0.0))
         self.rig.runtime.drain_events()
 
     def load(self, text: str, name: str = "part.ngc") -> None:

@@ -126,9 +126,11 @@ class Rig:
             self.make_ready()
         self.accept("program.set_single_block", enabled=False)
         self.accept("override.set", target="feed", value=100.0)
-        # Nicht genau an die Grenze: Durch Rundung läge der Start dann knapp dahinter. Ein Test kann
-        # Zoll hinterlassen oder G91, und damit erlaubt LinuxCNC kein G53.
-        self.move("G21 G90 G53 G0 X5 Y5 Z-5")
+        # Ein Test kann Zoll hinterlassen oder G91, und damit erlaubt LinuxCNC kein G53. Nach einem
+        # abgebrochenen Lauf gilt der Fräser erst ganz oben als herausgefahren.
+        self.move("G21 G90 G53 G0 Z0")
+        # Nicht genau an die Grenze: Durch Rundung läge der Start dann knapp dahinter.
+        self.move("G53 G0 X5 Y5 Z-5")
         self.runtime.drain_events()
 
     def tidy_up(self) -> None:

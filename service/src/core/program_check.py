@@ -16,12 +16,14 @@ from config.profile import AxisProfile
 from core.configuration import LIMIT_MARGIN_MM
 from core.preview.job import (
     Extent,
+    OtherZero,
     ParameterUse,
     PreviewError,
     Seconds,
     SlantingMove,
     Summary,
     UsedTool,
+    Vector,
 )
 from core.state_machine import AXES, AxisName
 from core.tool_data import AbortedChange, ToolData, naming_lines
@@ -41,6 +43,7 @@ FindingCode = Literal[
     "slanting_move",
     "slanting_move_in_air",
     "wcs_changed",
+    "shift_changed",
     "probing",
     "tapping",
     "tapping_cycle",
@@ -62,6 +65,7 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "zero_from_position",
         "slanting_move",
         "wcs_changed",
+        "shift_changed",
         "probing",
         "tapping",
         "tapping_cycle",
@@ -140,9 +144,14 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
 }
 # Ergebnisse von G38 und M66. In der Vorschau steht dort das Ende des Suchwegs oder ein alter Wert.
 _MEASURED: Final = re.compile(r"#(?:50(?:6\d|70)|5399)")
-_NO_LENGTH: Final = "Werkzeug T{tool} hat in der Werkzeugtabelle die Länge 0."
+_NO_LENGTH: Final = (
+    "Werkzeug T{tool} hat in der Werkzeugtabelle die Länge 0. Ist Z mit einem anderen Werkzeug auf "
+    "0 gesetzt, fährt es um den Unterschied zu tief oder zu hoch."
+)
 # LinuxCNC rechnet beim Umrechnen in Zoll und zurück auf weniger genau.
 _ROUNDING_MM: Final = 1e-6
+_SAME_SHIFT_MM: Final = 0.001
+_NO_SHIFT: Final[Vector] = (0.0, 0.0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -199,6 +208,23 @@ class Origin:
             "g92_active": self.g92_active,
             "changed_at": None if self.changed_at is None else timestamp(self.changed_at),
         }
+
+
+@dataclass(frozen=True)
+class Situation:
+    """Womit das Programm begänne und womit zuletzt eines begann."""
+
+    wcs: str
+    last_wcs: str | None = None
+    """``None``: Es lief noch keines."""
+    shift: Vector = _NO_SHIFT
+    """So weit verschieben G52 und G92 gerade alles."""
+    last_shift: Vector | None = None
+    in_spindle: int = 0
+    """Dieses Werkzeug steckt laut Steuerung, 0 für keines."""
+    aborted: AbortedChange | None = None
+    run_interrupted: bool = False
+    """Der letzte Lauf endete, bevor sein Programm zu Ende war."""
 
 
 @dataclass(frozen=True)
@@ -275,16 +301,9 @@ def find_problems(
     unsafe: tuple[int, str] | None,
     axes: Mapping[AxisName, AxisProfile],
     tools: Mapping[int, ToolData],
-    wcs: str,
-    last_wcs: str | None,
-    aborted: AbortedChange | None = None,
-    *,
-    run_interrupted: bool = False,
+    situation: Situation,
 ) -> tuple[Finding, ...]:
-    """Prüfe eine Vorschau vom jetzigen Stand aus. Sperrende Befunde zuerst, Hinweise zuletzt.
-
-    ``run_interrupted`` heißt: Der letzte Lauf endete, bevor sein Programm zu Ende war.
-    """
+    """Prüfe eine Vorschau vom jetzigen Stand aus. Sperrende Befunde zuerst, Hinweise zuletzt."""
     findings: list[Finding] = []
     if unsafe is not None:
         line, reason = unsafe
@@ -297,7 +316,7 @@ def find_problems(
         findings.extend(_unsupported(preview))
         findings.extend(_travel(preview.extents, axes))
         findings.extend(_missing(_missing_tools(preview, tools)))
-        findings.extend(_lengths(preview, tools))
+        findings.extend(_lengths(preview, tools, situation.in_spindle))
         if preview.tool_table_line is not None:
             findings.append(
                 Finding(
@@ -307,7 +326,7 @@ def find_problems(
                     preview.tool_table_line,
                 )
             )
-        findings.extend(_low_start(preview, run_interrupted=run_interrupted))
+        findings.extend(_low_start(preview, run_interrupted=situation.run_interrupted))
         if preview.zero_from_start_line is not None:
             findings.append(
                 Finding(
@@ -362,16 +381,9 @@ def find_problems(
                     preview.rounding_line,
                 )
             )
-    if aborted is not None:
-        findings.extend(_doubtful_tool(preview, aborted))
-    if last_wcs is not None and last_wcs != wcs:
-        findings.append(
-            Finding(
-                "wcs_changed",
-                f"Zuletzt galt {last_wcs.upper()}, jetzt gilt {wcs.upper()}. LinuxCNC stellt am "
-                "Ende jedes Programms auf G54 zurück.",
-            )
-        )
+    if situation.aborted is not None:
+        findings.extend(_doubtful_tool(preview, situation.aborted))
+    findings.extend(_other_zero_point(preview, situation))
     return tuple(sorted(findings, key=lambda finding: _ORDER.index(finding.severity)))
 
 
@@ -382,22 +394,76 @@ def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:
 
 
 def _low_start(preview: Summary, *, run_interrupted: bool) -> Iterator[Finding]:
-    """Frage, ob der Fräser frei steht, bevor das Programm in dieser Höhe zur Seite fährt."""
-    line = preview.low_start_line
-    begins = "Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht"
-    ends = ", und erst danach nach oben."
-    if run_interrupted:
+    """Frage, ob der Fräser frei steht, bevor das Programm in dieser Höhe losfährt."""
+    if run_interrupted and preview.low_start_line_after_a_stop is not None:
         # SAFETY: Now the cutter is most likely still in the workpiece. So the question does not
         # depend on whether the program gives away its height for going sideways.
-        line = preview.low_start_line_after_a_stop if line is None else line
-        begins, ends = f"Der letzte Lauf ist abgebrochen. {begins}", "."
-    if line is not None:
         yield Finding(
             "low_start",
-            f"{begins}{ends} Steht der Fräser noch im Werkstück, zieht er quer hindurch. Dann "
+            "Der letzte Lauf ist abgebrochen. Das Programm fährt in der Höhe los, in der das "
+            "Werkzeug jetzt steht. Steckt der Fräser noch im Werkstück, fährt er hindurch. Dann "
             "abbrechen, Z nach oben fahren und neu prüfen.",
-            line,
+            preview.low_start_line_after_a_stop,
         )
+    elif preview.low_start_line is not None:
+        yield Finding(
+            "low_start",
+            "Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht, "
+            "und erst danach nach oben. Steht der Fräser noch im Werkstück, zieht er quer "
+            "hindurch. Dann abbrechen, Z nach oben fahren und neu prüfen.",
+            preview.low_start_line,
+        )
+
+
+def _other_zero_point(preview: Summary | PreviewError, situation: Situation) -> Iterator[Finding]:
+    """Frage, wenn das Programm woanders beginnt als das letzte.
+
+    SAFETY: LinuxCNC goes back to G54 at the end of every program, but not after a stop. G52 and G92
+    it never takes back. Stopped in its third layer, a program ran 8 mm too deep the next time.
+    """
+    wcs, last_wcs = situation.wcs, situation.last_wcs
+    if last_wcs is not None and last_wcs != wcs:
+        why = (
+            "LinuxCNC stellt am Ende jedes Programms auf G54 zurück."
+            if wcs == "g54"
+            else "Nach einem „Stopp“ bleibt das zuletzt benutzte stehen."
+        )
+        yield Finding(
+            "wcs_changed", f"Zuletzt galt {last_wcs.upper()}, jetzt gilt {wcs.upper()}. {why}"
+        )
+    now, last = situation.shift, situation.last_shift or _NO_SHIFT
+    changed = [abs(a - b) > _SAME_SHIFT_MM for a, b in zip(now, last, strict=True)]
+    first: int | None = None
+    if isinstance(preview, Summary):
+        # Was das Programm vorher selbst verschiebt, zählt nicht.
+        used = zip(preview.shift_lines, changed, strict=True)
+        lines = [line for line, differs in used if differs and line is not None]
+        if not lines:
+            return
+        first = min(lines)
+    elif not any(changed):
+        return
+    if any(abs(value) > _SAME_SHIFT_MM for value in now):
+        before = f"waren es {_places(last)}" if any(last) else "war es das nicht"
+        message = (
+            f"Alles ist um {_places(now)} verschoben (G52 oder G92), beim letzten Start {before}. "
+            "Ein „Stopp“ lässt so eine Verschiebung stehen. Soll keine gelten, in MDI G92.1 "
+            "eingeben und neu prüfen."
+        )
+    else:
+        message = (
+            f"Beim letzten Start war alles um {_places(last)} verschoben (G52 oder G92), jetzt ist "
+            "es das nicht mehr."
+        )
+    yield Finding("shift_changed", message, first)
+
+
+def _places(shift: Vector) -> str:
+    return ", ".join(
+        f"{axis.upper()} {_number(round(value, 3))} mm"
+        for axis, value in zip(AXES, shift, strict=True)
+        if abs(value) > _SAME_SHIFT_MM
+    )
 
 
 def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> Iterator[Finding]:
@@ -516,11 +582,11 @@ def _missing_tools(preview: Summary, tools: Mapping[int, ToolData]) -> tuple[Use
     return tuple(missing.values())
 
 
-def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Finding]:
+def _lengths(preview: Summary, tools: Mapping[int, ToolData], in_spindle: int) -> Iterator[Finding]:
     """Finde Werkzeuge, mit deren Länge LinuxCNC nicht richtig rechnet.
 
-    Hat in der Tabelle nichts eine Länge und kommt kein G43 vor, stimmt es: Dann ist der Nullpunkt
-    mit dem einen Werkzeug gesetzt, mit dem das Programm fährt.
+    Hat in der Tabelle nichts eine Länge und kommt kein G43 vor, stimmt es bei einem einzigen
+    Werkzeug: Dann ist der Nullpunkt mit ihm gesetzt.
     """
     warned = set()
     for used in preview.without_length:
@@ -540,7 +606,9 @@ def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Findin
                 f"Werkzeug T{used.number} fährt mit Längenkorrektur (G43), aber mit der Länge 0."
             )
         yield Finding("tool_length_zero", message, used.line)
-    if len(preview.tools) > 1:
+    # SAFETY: What is in the spindle now counts as well, even if it has no number, as after every
+    # restart. Z has probably been set with it.
+    if len({in_spindle, *(used.number for used in preview.tools)}) > 1:
         for used in preview.tools:
             tool = tools.get(used.number)
             if used.number not in warned and tool is not None and tool.length_mm == 0:
@@ -558,6 +626,8 @@ def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Findin
                 "ein falsches H?"
             )
         yield Finding("tool_length_mismatch", message, wrong.line)
+    for other in preview.zeroed_otherwise:
+        yield Finding("tool_length_mismatch", _other_length(other), other.line)
     named = {wrong.number for wrong in preview.wrong_lengths}
     for used in preview.uncompensated:
         tool = tools.get(used.number)
@@ -587,6 +657,22 @@ def _lengths(preview: Summary, tools: Mapping[int, ToolData]) -> Iterator[Findin
                 f"{naming_lines(3)} eingeben und neu prüfen.",
                 used.line,
             )
+
+
+def _other_length(other: OtherZero) -> str:
+    begins = "Den Nullpunkt hat das Programm vorher selbst gesetzt, mit einer anderen Länge."
+    name = f"T{other.number}" if other.number else "das Werkzeug"
+    if other.deeper_mm is None:
+        return (
+            "Den Nullpunkt hat das Programm vorher selbst gesetzt, mit einem anderen Werkzeug. "
+            "Eines der beiden kennt die Steuerung nicht. Ob "
+            f"{name} gleich weit vorsteht, ist ungeprüft."
+        )
+    where = "tiefer" if other.deeper_mm > 0 else "höher"
+    return (
+        f"{begins} Hier steht {name} {_number(round(abs(other.deeper_mm), 3))} mm {where}, als "
+        "LinuxCNC rechnet. Fehlt ein G43, oder ist ein G49 zu viel?"
+    )
 
 
 def tools_of(

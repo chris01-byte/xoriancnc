@@ -161,7 +161,7 @@ während einer Fahrt:
 Und so ein Befund, den ein Mensch beurteilen muss, bevor er in `confirmed` stehen darf:
 
 ```json
-{"code": "tool_length_zero", "severity": "confirm", "message": "Werkzeug T1 hat in der Werkzeugtabelle die Länge 0.", "line": 3}
+{"code": "tool_length_zero", "severity": "confirm", "message": "Werkzeug T1 hat in der Werkzeugtabelle die Länge 0. Ist Z mit einem anderen Werkzeug auf 0 gesetzt, fährt es um den Unterschied zu tief oder zu hoch.", "line": 3}
 ```
 
 ## HTTP

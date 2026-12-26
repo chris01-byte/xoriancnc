@@ -53,7 +53,9 @@ Tabelle. Mit `G43 H…` rechnet die Steuerung sie ein.
 > warnt davor, auch wenn es zuerst im Eilgang hinabgeht. In MDI warnt niemand.
 
 Alle Längen müssen vom selben Punkt aus gemessen sein, zum Beispiel ab der Spindelnase. Welcher es ist, ist
-egal, solange es für alle Werkzeuge und den Nullpunkt derselbe ist.
+egal, solange es für alle Werkzeuge und den Nullpunkt derselbe ist. Nur 0 ist keine gute Länge: Die Steuerung
+hält sie für „nicht gemessen“ und fragt vor jedem Start danach. Wer mit einem Bezugswerkzeug arbeitet, gibt ihm
+zum Beispiel 100 mm und allen anderen, was sie länger oder kürzer sind.
 
 ## Werkzeuge anlegen
 

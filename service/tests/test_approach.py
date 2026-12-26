@@ -139,24 +139,30 @@ def test_a_height_counted_from_the_start_tells_nothing(
         # Eine einzige Kontur: Danach fährt es nur noch hoch und nie mehr zur Seite.
         ([(1, -4, -4, True, _RAPID), (2, -4, -4, False, _RAPID), (3, -4, -4, True, _FEED),
           (4, -4, 5, False, _RAPID)], (), 1),
-        # Jemand hat Z hochgefahren, aber nicht so hoch, wie das Programm selbst fährt.
-        ([(1, 2, 2, True, _RAPID), (2, 2, -4, False, _FEED), (3, -4, 5, False, _RAPID)], (), 1),
-        ([(1, 5, 5, True, _RAPID), (2, 5, -4, False, _FEED), (3, -4, 5, False, _RAPID)], (), None),
-        # Das Programm sagt nie, wie hoch es sein will.
-        ([(1, -4, -4, True, _RAPID), (2, -4, -5, False, _FEED)], (2,), 1),
+        # Wie hoch es selbst fährt, sagt nichts über das Teil, in dem der Fräser noch steckt.
+        ([(1, 5, 5, True, _RAPID), (2, 5, -4, False, _FEED), (3, -4, 5, False, _RAPID)], (), 1),
+        # Es hebt mit G91 ab. Das galt als Zeichen, dass es nie höher fährt.
+        ([(1, -4, -4, True, _RAPID), (2, -4, -5, False, _FEED), (3, -5, 15, False, _RAPID)],
+         (3,), 1),
+        # Hinab statt zur Seite: In der Bohrung fuhr es im Eilgang ins Volle.
+        ([(1, -3, -11, False, _RAPID), (2, -11, -18, False, _FEED)], (1, 2), 1),
+        ([(1, -4, 1, False, _RAPID), (2, 1, 1, True, _RAPID)], (1,), 2),
         ([(1, -4, 5, False, _RAPID), (2, 5, 5, True, _RAPID)], (), None),
         ([_CHANGE, (1, 90, 90, True, _RAPID), (2, 90, 95, False, _RAPID)], (), None),
+        ([_CHANGE, (1, 90, 80, False, _RAPID)], (1,), None),
         ([(1, -4, -5, False, _FEED)], (), None),
     ],
     ids=[
-        *("a single contour", "lifted a little", "lifted enough", "no own height"),
-        *("own height first", "tool change first", "never sideways"),
+        *("a single contour", "as high as the program goes", "lifts by steps", "steps down"),
+        *("steps up", "own height first", "tool change first", "steps down after a tool change"),
+        "never sideways",
     ],
 )  # fmt: skip
-def test_after_a_stop_nobody_sets_off_from_below_the_heights_of_the_program(
+def test_after_a_stop_whatever_counts_from_the_start_is_a_question(
     moves: list[_Move], from_start: tuple[int, ...], found: int | None
 ) -> None:
-    """# SAFETY: Nach einem „Stopp“ steht der Fräser meist im Werkstück. Dann zählt jede Höhe."""
+    """# SAFETY: Nach einem „Stopp“ steht der Fräser meist im Werkstück, vielleicht in dem eines
+    anderen Programms."""
     approach = _followed(moves, from_start=from_start)
     assert approach.low_start_line_after_a_stop == found
 
@@ -191,6 +197,8 @@ def test_after_a_stop_nobody_sets_off_from_below_the_heights_of_the_program(
         (5, "G43\nG92 Z0\nG0 Z5\nG0 X50 Y40\nG0 Z20\n", None),
         # Eine feste Stelle der Maschine hängt nicht vom Start ab.
         (5, "G43\nG53 G0 Z-5\nG0 X50 Y40\nG0 Z-80\n", None),
+        # In einem anderen System zählt, was dort jemand gesetzt hat.
+        (5, "G43\nG10 L20 P2 Z0\nG0 Z-80\nG0 X50 Y40\n", None),
     ],
 )
 def test_a_tool_that_is_still_in_the_part(
@@ -209,10 +217,11 @@ def test_a_tool_that_is_still_in_the_part(
         ("G43\nG0 Z-80\nG0 X50 Y40\nG1 Z-115 F600\n", None),
         # Vor M6 fährt Z ganz nach oben. Dann muss das Programm keine Höhe mehr nennen.
         ("T5 M6\nG43\nG91\nG0 X50\n", None),
+        ("G43\nG0 Z#5422\nG0 X50 Y40\n", 3),
     ],
     ids=[
         *("a single contour", "the zero point is the start", "own height first"),
-        "tool change first",
+        *("tool change first", "computed from the position"),
     ],
 )
 def test_after_a_stop_the_check_is_stricter(tmp_path: Path, text: str, found: int | None) -> None:

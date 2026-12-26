@@ -20,6 +20,7 @@ from core.preview.arcs import TURN, Arc, PlannedEnd, arc_steps, swept_angle
 from core.preview.job import (
     Dynamics,
     Extent,
+    OtherZero,
     PreviewError,
     Seconds,
     SlantingMove,
@@ -55,6 +56,8 @@ _TURNING_CYCLES: Final = (70.0, 71.0, 71.1, 71.2, 72.0, 72.1, 72.2)
 _UNFINISHED_CYCLES: Final = (87.0, 88.0)
 _TAPPING_CYCLES: Final = (74.0, 84.0)
 _CANNED_CYCLES: Final = frozenset({730, 810, 820, 830, 840, 850, 860, 870, 880, 890})
+_UNFINISHED_MODES: Final = frozenset({870, 880})
+_TAPPING_MODES: Final = frozenset({740, 840})
 _THREADS: Final = (33.0, 33.1, 76.0)
 """Hier bestimmt die Spindel, wie schnell die Achse fährt."""
 _SPLINES: Final = (5.0, 5.1, 5.2, 5.3)
@@ -122,6 +125,15 @@ class Limits:
     seconds: float = 15.0
     """Rechenzeit. Was der Rechner sonst noch tut, macht ein Programm nicht größer."""
     points: int = 2_000_000
+
+
+@dataclass(frozen=True, slots=True)
+class _HeldLength:
+    """Womit das Programm einen Nullpunkt setzt: Werkzeug, 0 für keines, und Abstand der Spitze."""
+
+    number: int
+    excess_mm: float
+    """Um so viel steht die Spitze tiefer, als LinuxCNC rechnet."""
 
 
 @dataclass(slots=True)
@@ -261,8 +273,15 @@ class Recorder:
         self._approach = Approach(on_top=start.position_mm[2] > -_ON_TOP_MM)
         self._start = start.position_mm
         self._zero_line: int | None = None
-        self._counts_from_start = False
-        """Der Nullpunkt in Z ist die Höhe vom Start."""
+        self._system = 1
+        """Dieses Nullpunktsystem gilt, 1 ist G54."""
+        self._zeroed_with: dict[int, _HeldLength] = {}
+        """Hier hat das Programm seinen Nullpunkt in Z auf die Höhe vom Start gelegt: je
+        Nullpunktsystem, unter 0 mit G92. So weit stand die Spitze dabei vor der Spindel."""
+        self._zeroed_otherwise: dict[int, OtherZero] = {}
+        self._keeps_shift = [True, True, True]
+        """Je Achse: Es gilt noch die Verschiebung vom Start (G52, G92)."""
+        self._shift_lines: list[int | None] = [None, None, None]
         self._probing_line: int | None = None
         self._tapping_line: int | None = None
         self._tapping_cycle_line: int | None = None
@@ -307,6 +326,8 @@ class Recorder:
             low_start_line=self._approach.low_start_line,
             low_start_line_after_a_stop=self._approach.low_start_line_after_a_stop,
             zero_from_start_line=self._zero_line,
+            zeroed_otherwise=tuple(self._zeroed_otherwise.values()),
+            shift_lines=(self._shift_lines[0], self._shift_lines[1], self._shift_lines[2]),
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
             tapping_cycle_line=self._tapping_cycle_line,
@@ -374,6 +395,8 @@ class Recorder:
             self._tell()
             return
         self._end_line(state)
+        if self._sequence > 0:
+            self._notice_cycle(state)
         self._state = state
         self._sequence = int(state.sequence_number)
         self.line = max(1, self._sequence)
@@ -381,15 +404,33 @@ class Recorder:
         if self._view.in_inches != self._told_in_inches:
             self._tell()
 
-    def set_g5x_offset(self, _index: int, x: float, y: float, z: float, *_: float) -> None:
+    def set_g5x_offset(self, index: int, x: float, y: float, z: float, *_: float) -> None:
         """Ein Nullpunktsystem gilt."""
+        self._system = index
         self._wcs = (x * _MM, y * _MM, z * _MM)
+        self._length_noted = False
         self._tell_position()
 
     def set_g92_offset(self, x: float, y: float, z: float, *_: float) -> None:
-        """Eine Verschiebung durch G92 gilt."""
+        """Eine Verschiebung gilt, durch G52 oder G92."""
         self._g92 = (x * _MM, y * _MM, z * _MM)
+        if self._begun:
+            self._forget_shift(self._block)
+        self._length_noted = False
         self._tell_position()
+
+    def _forget_shift(self, block: Block | None) -> None:
+        """Ab hier zählt auf diesen Achsen nicht mehr, was beim Start verschoben war.
+
+        SAFETY: G52 and G92 only change the axes they name. After „G92 X0“ Z keeps the shift that a
+        stop left behind.
+        """
+        names_axes = block is not None and block.has("g", 52.0, 92.0)
+        for axis, letter in enumerate("xyz"):
+            if block is not None and (not names_axes or block.has(letter)):
+                self._keeps_shift[axis] = False
+        if block is None or not block.has("g", 92.0):
+            self._zeroed_with.pop(0, None)
 
     def set_xy_rotation(self, degrees: float) -> None:
         """Das Nullpunktsystem ist um Z gedreht."""
@@ -528,6 +569,16 @@ class Recorder:
             tolerance = block.straightens_below * self._unit_mm(block)
             self._straightens_below_mm = max(tolerance, self._restored_mm)
 
+    def _notice_cycle(self, state: Any) -> None:
+        """Erkenne an den modalen G-Codes, was ein Satz war. Berechnetes verrät sein Text nicht.
+
+        SAFETY: „G[80+7]“ got past the lock, and nobody asked about „G[80+4]“.
+        """
+        if state.motion_mode in _UNFINISHED_MODES:
+            self._refuse("unfinished_cycle")
+        elif state.motion_mode in _TAPPING_MODES and self._tapping_cycle_line is None:
+            self._tapping_cycle_line = self.line
+
     def _notice_zero(self, block: Block) -> None:
         """Bemerke, wenn der Nullpunkt davon abhängt, wo die Maschine beim Start steht.
 
@@ -538,7 +589,29 @@ class Recorder:
             stands_at = self._tip[axis] + self._tool_offset[axis]
             if block.has(letter) and abs(stands_at - self._start[axis]) <= _SAME_PLACE_MM:
                 self._zero_line = self._zero_line or self.line
-                self._counts_from_start |= letter == "z"
+                if letter == "z":
+                    self._zeroed_with[self._zeroed_by(block)] = self._held_length
+            elif letter == "z" and block.has(letter):
+                self._zeroed_with.pop(self._zeroed_by(block), None)
+
+    def _zeroed_by(self, block: Block) -> int:
+        """Nenne das Nullpunktsystem, das ein Satz setzt, 0 für G92 und damit für alle."""
+        if block.has("g", 92.0):
+            return 0
+        return int(block.number("p") or 0) or self._system
+
+    @property
+    def _held_length(self) -> _HeldLength:
+        tool = self._tools[0]
+        return _HeldLength(max(0, tool.number), tool.length_mm - self._tool_offset[2])
+
+    @property
+    def _zero_from_start(self) -> _HeldLength | None:
+        """Nenne die Länge, mit der das Programm den Nullpunkt gesetzt hat, von dem Z hier zählt.
+
+        ``None``: Ihn hat jemand vor dem Start gesetzt.
+        """
+        return self._zeroed_with.get(0) or self._zeroed_with.get(self._system)
 
     def _expect_circle(self, block: Block) -> None:
         """Merke dir, ob der Satz vor diesem einen vollen Kreis verlangte."""
@@ -727,6 +800,7 @@ class Recorder:
             self._begin_feed()
         start = self._tip
         self._note_length()
+        self._note_shift()
         self._follow_approach(end, is_rapid=motion == "rapid")
         if self._text.may_mislead:
             self._notice_slant(end)
@@ -755,6 +829,7 @@ class Recorder:
     def _curve(self, points: list[Vector], length: float, radius: float, shares: Vector) -> None:
         self._begin_feed()
         self._note_length()
+        self._note_shift()
         if length < _NOWHERE_MM:
             self._tip = points[-1]
             return
@@ -807,16 +882,21 @@ class Recorder:
         )
 
     @property
+    def _in_steps(self) -> bool:
+        """Melde, ob vor diesem Satz G91 gilt."""
+        return bool(self._state.distance_mode == _COUNTS_IN_STEPS)
+
+    @property
     def _names_height(self) -> HeightSource | None:
         """Nenne, worauf sich die Höhe bezieht, auf die dieser Satz fährt."""
-        return self._text.height_of(
-            self._sequence, in_steps=self._state.distance_mode == _COUNTS_IN_STEPS
-        )
+        return self._text.height_of(self._sequence, in_steps=self._in_steps)
 
     def _is_own_height(self) -> bool:
         """Melde, ob das Programm sie selbst wählt und nicht vom Start aus zählt."""
         source = self._names_height
-        return source == "machine" or (source == "work" and not self._counts_from_start)
+        if source is None or self._text.may_compute_height_from_position(self._sequence):
+            return False
+        return source == "machine" or self._zero_from_start is None
 
     def _height(self, point: Vector) -> float:
         """Nenne die Höhe der wirklichen Spitze. ``G49`` und ein anderes ``H`` ändern sie nicht."""
@@ -897,8 +977,6 @@ class Recorder:
             self._first_tool = used.number
         if used.number > 0:
             self._used.setdefault(used.number, used)
-        if self._compensated and self._tool_offset[2] == 0:
-            self._without_length.setdefault(used.number, used)
 
     def _note_length(self) -> None:
         """Merke dir, mit welcher Länge das Werkzeug arbeitet, sobald es darauf ankommt.
@@ -910,10 +988,14 @@ class Recorder:
         if self._length_noted or self._clears_for_change or self._names_height != "work":
             return
         self._length_noted = True
-        if self._counts_from_start:
-            return  # Der Nullpunkt ist mit diesem Werkzeug gesetzt, gleich wie lang es ist.
         tool, offset = self._tools[0], self._tool_offset[2]
         used = UsedTool(max(0, tool.number), self.line)
+        if self._compensated and offset == 0:
+            self._without_length.setdefault(used.number, used)
+        zeroed = self._zero_from_start
+        if zeroed is not None:
+            self._compare_with_zero(zeroed)
+            return
         if offset == 0 and not self._compensated and (tool.length_mm != 0 or used.number == 0):
             self._uncompensated.setdefault(used.number, used)
         if tool.length_mm != 0 or offset != 0:
@@ -927,6 +1009,33 @@ class Recorder:
             if differs or (offset != 0 and abs(now.excess_mm) > _SAME_LENGTH_MM):
                 wrong = now if abs(now.excess_mm) > _SAME_LENGTH_MM else first
                 self._wrong_lengths.setdefault(wrong.number, wrong)
+
+    def _compare_with_zero(self, zeroed: _HeldLength) -> None:
+        """Vergleiche mit der Länge, bei der das Programm seinen Nullpunkt gesetzt hat.
+
+        SAFETY: Somebody has put the tip onto the workpiece, so how long that tool is does not
+        matter. But from then on the tip has to be off by just as much. With the next tool, or with
+        a G49 in between, it is not.
+        """
+        held = self._held_length
+        deeper: float | None = held.excess_mm - zeroed.excess_mm
+        if held.number != zeroed.number and 0 in (held.number, zeroed.number):
+            deeper = None
+        if deeper is None or abs(deeper) > _SAME_LENGTH_MM:
+            other = OtherZero(held.number, self.line, deeper)
+            self._zeroed_otherwise.setdefault(held.number, other)
+
+    def _note_shift(self) -> None:
+        """Merke dir je Achse die erste Stelle, für die noch die Verschiebung vom Start zählt."""
+        if self._clears_for_change or not any(
+            keeps and line is None
+            for keeps, line in zip(self._keeps_shift, self._shift_lines, strict=True)
+        ):
+            return
+        placed = self._text.axes_placed_by(self._sequence, in_steps=self._in_steps)
+        for axis, is_placed in enumerate(placed):
+            if is_placed and self._keeps_shift[axis] and self._shift_lines[axis] is None:
+                self._shift_lines[axis] = self.line
 
     def _stretch(self, tip: Vector) -> None:
         """Merke dir, wie weit die Achsen kommen."""

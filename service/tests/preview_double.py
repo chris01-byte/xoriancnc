@@ -37,8 +37,8 @@ _NO_STATE = ("motion_mode", "path_mode", "feed_mode", "distance_mode", "speed")
 
 
 class FakeGcode:
-    """Versteht Geraden, auch mit G91, Bögen in XY, Werkzeugwechsel, G43, G4, G38.2, G92 mit G10
-    L20, M100 und M2.
+    """Versteht Geraden, auch mit G91, Bögen in XY, Werkzeugwechsel, G43, G4, G38.2, G52 und G92 mit
+    G10 L20, M100 und M2.
 
     ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist. Es gibt ein einziges
     Unterprogramm, von ``o1 sub`` bis ``o1 endsub``. Das Modul und der Blick in seinen Interpreter
@@ -222,11 +222,16 @@ class FakeGcode:
             self._place = target
         elif words.get("M", "").startswith("1") and len(words["M"]) == 3:
             canon.user_defined_function(int(words["M"]) - 100, 0.0, 0.0)
-        elif code == "92" or "G10 L20" in line:
-            shift = {axis: self._place[axis] - self._target(words)[axis] for axis in "XYZ"}
-            self._shift = {axis: self._shift[axis] + shift[axis] for axis in "XYZ"}
+        elif code in {"52", "92", "92.1"} or "G10 L20" in line:
+            there = {axis: self._place[axis] + self._shift[axis] for axis in "XYZ"}
+            if code == "52":
+                self._shift |= {axis: float(words[axis]) for axis in "XYZ" if axis in words}
+            elif code == "92.1":
+                self._shift = dict.fromkeys("XYZ", 0.0)
+            else:
+                self._shift = {axis: there[axis] - self._target(words)[axis] for axis in "XYZ"}
             canon.set_g92_offset(*(self._shift[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
-            self._place = self._target(words)
+            self._place = {axis: there[axis] - self._shift[axis] for axis in "XYZ"}
         elif code not in {None, "10", "61", "64", "90", "91"}:
             self._error = "Unknown g code used"
             return False

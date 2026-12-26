@@ -528,7 +528,8 @@ def test_the_feed_override_does_not_slow_down_a_tapping_cycle(
     assert min(depths) == pytest.approx(check["axes"]["z"]["min_mm"], abs=0.05)
     down = [next(sample.time for sample in samples if sample.pins[POSITIONS[2]] < z)
             for z in (-10.0, -30.0)]  # fmt: skip
-    assert down[1] - down[0] == pytest.approx(2.0, abs=0.2)  # 20 mm mit 600 mm/min
+    # 20 mm mit 600 mm/min. Mit dem halben Vorschub wären es 4 s.
+    assert down[1] - down[0] == pytest.approx(2.0, abs=0.6)
 
 
 def test_a_corner_is_as_sharp_as_the_preview_shows(

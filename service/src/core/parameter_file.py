@@ -13,9 +13,10 @@ SAFETY: Nach einem Abbruch schreibt LinuxCNC hinein, was es schon gelesen hatte.
 Datei von LinuxCNC liegt deshalb eine zweite mit dem, was laut Maschinenprozess gilt. Sie folgt
 jeder Änderung sofort, und nur sie kommt auf die Platte und in den nächsten Lauf.
 
-Daneben merkt sich der Service, mit welchem Nullpunktsystem zuletzt gearbeitet wurde: LinuxCNC
-selbst weiß nach ``M2`` nur noch von G54. Verlauf, Rücknahme und Rückfrage nach einem Absturz kommen
-mit LP-10.
+Daneben merkt sich der Service, mit welchem Nullpunktsystem zuletzt gearbeitet wurde und wie weit
+G52 und G92 dabei alles verschoben: LinuxCNC selbst weiß nach ``M2`` nur noch von G54, und nach
+einem Stopp bleibt eine Verschiebung einfach stehen. Verlauf, Rücknahme und Rückfrage nach einem
+Absturz kommen mit LP-10.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from pathlib import Path
 
 from core.durable import sync_directory
 from core.errors import SimulatorRuntimeError
-from core.machine.offsets import Offsets
+from core.machine.offsets import Offsets, Vector
 from core.operation_log import LOGGER_NAME, FaultLog
 from core.state_machine import COORDINATE_SYSTEMS
 
@@ -109,9 +110,11 @@ class ParameterFile:
         self._parameters: dict[int, bytes] | None = None
         self._changed_at: dict[str, datetime] = {}
         self._version = 0
-        self._wcs_store = stored.with_suffix(".wcs")
+        self._start_store = stored.with_suffix(".wcs")
+        """Womit zuletzt ein Programm begann: das Nullpunktsystem, darunter die Verschiebung."""
         self._last_wcs: str | None = None
-        self._saved_wcs: str | None = None
+        self._last_shift: Vector | None = None
+        self._saved_start: bytes | None = None
 
     @property
     def path(self) -> Path:
@@ -162,6 +165,26 @@ class ParameterFile:
         with self._watching:
             self._last_wcs = wcs
 
+    @property
+    def last_shift(self) -> Vector | None:
+        """Nenne, wie weit G52 und G92 beim letzten Start alles verschoben, ``None`` ohne einen."""
+        with self._watching:
+            return self._last_shift
+
+    def remember_shift(self, shift: Vector) -> None:
+        """Merke es dir. Auf die Platte kommt es mit der nächsten Sicherung."""
+        with self._watching:
+            self._last_shift = shift
+
+    @property
+    def _last_start(self) -> bytes | None:
+        with self._watching:
+            wcs, shift = self._last_wcs, self._last_shift
+        if wcs is None:
+            return None
+        lines = [wcs] if shift is None else [wcs, " ".join(f"{value:.6f}" for value in shift)]
+        return "\n".join(lines).encode("ascii")
+
     def open(self, link: Path) -> None:
         """Lege die Arbeitskopie an und verweise von ``link`` auf ihren Ordner."""
         with self._lock:
@@ -178,7 +201,7 @@ class ParameterFile:
             link.unlink(missing_ok=True)
             link.symlink_to(self._run_directory, target_is_directory=True)
             self.read()
-            self._recall_wcs()
+            self._recall_last_start()
             for work, seconds in (
                 (self._follow, _LOOK_EVERY_SECONDS),
                 # SAFETY: On its own. A disk that hangs must not keep the valid copy from following.
@@ -210,7 +233,15 @@ class ParameterFile:
             raise PermissionError(f"{self._directory} gehört jemand anderem")
         # Kam der vorige Service nicht mehr zum Sichern, liegt hier noch eine Datei, und sie ist die
         # neuere. Unvollständig oder gar nicht da, zählt die von der Platte.
-        source = self._valid if self._is_usable(self._valid) else self._stored
+        source = self._stored
+        if self._is_usable(self._valid):
+            source = self._valid
+            # SAFETY: First to the disk, then away with it. If there is no room in the memory below,
+            # LinuxCNC works on the disk, and by the next start this copy would be an old one.
+            with suppress(OSError):
+                _write(self._stored, source.read_bytes())
+                source.unlink()
+                source = self._stored
         if source.exists() and not self._is_usable(source):
             # SAFETY: LinuxCNC would take 0 for whatever is missing.
             raise StoredParametersError(source)
@@ -258,14 +289,14 @@ class ParameterFile:
 
     def _save(self, *, last: bool = False) -> bool:
         """Bringe auf die Platte, was gilt. Melde, ob sie auf dem Stand ist."""
-        content, wcs = self._content, self.last_wcs
+        content, start = self._content, self._last_start
         try:
             if content is not None and content != self._saved and (self._has_copy or last):
                 _write(self._stored, content)
                 self._saved = content
-            if wcs is not None and wcs != self._saved_wcs:
-                _write(self._wcs_store, wcs.encode("ascii"))
-                self._saved_wcs = wcs
+            if start is not None and start != self._saved_start:
+                _write(self._start_store, start)
+                self._saved_start = start
         except OSError as error:
             self._faults.report("Die Nullpunkte ließen sich nicht sichern", error)
             return False
@@ -294,14 +325,19 @@ class ParameterFile:
 
         return _PARAMETER.sub(correct, content)
 
-    def _recall_wcs(self) -> None:
+    def _recall_last_start(self) -> None:
         try:
-            stored = self._wcs_store.read_text(encoding="ascii", errors="replace").strip()
+            stored = self._start_store.read_bytes()
         except OSError:
             return
-        if stored in COORDINATE_SYSTEMS:
-            self._saved_wcs = stored
-            self.remember_wcs(stored)
+        wcs, _, shift = stored.decode("ascii", errors="replace").strip().partition("\n")
+        if wcs in COORDINATE_SYSTEMS:
+            self._saved_start = stored
+            self.remember_wcs(wcs)
+            # Bis zu dieser Fassung stand dort nur das Nullpunktsystem.
+            with suppress(ValueError):
+                x, y, z = map(float, shift.split())
+                self.remember_shift((x, y, z))
 
     def _notice(self, content: bytes) -> None:
         """Merke dir, welcher Nullpunkt sich seit dem letzten Mal geändert hat."""
