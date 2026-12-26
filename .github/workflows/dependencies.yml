@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/dependencies.yml
+      - service/constraints.txt
       - service/pyproject.toml
       - ui/package-lock.json
       - ui/browser-tests/package-lock.json
@@ -34,13 +35,21 @@ jobs:
       - name: Browsertests
         if: ${{ !cancelled() }}
         run: npm --prefix ui/browser-tests audit --package-lock-only --audit-level=high
-      # Das Prüfwerkzeug bekommt eine eigene Umgebung, sonst prüfte es sich selbst mit.
-      - name: Service
+      # Genau diese Fassungen baut deploy/build.sh ein.
+      - name: Service auf der Maschine
         if: ${{ !cancelled() }}
         run: |
           python -m venv audit
           audit/bin/python -m pip install --quiet pip-audit
+          audit/bin/pip-audit --requirement service/constraints.txt --no-deps --disable-pip
+      # Das Prüfwerkzeug bekommt eine eigene Umgebung, sonst prüfte es sich selbst mit. Einen Ordner,
+      # den es nicht gibt, hielte es für sauber. Deshalb nennt ihn die Umgebung selbst.
+      - name: Werkzeuge für die Entwicklung
+        if: ${{ !cancelled() }}
+        run: |
           python -m venv service-environment
           service-environment/bin/python -m pip install --quiet --upgrade pip
-          service-environment/bin/python -m pip install --quiet "./service[dev]"
-          audit/bin/pip-audit --path service-environment/lib/python3.14/site-packages
+          service-environment/bin/python -m pip install --quiet \
+            --constraint service/constraints.txt "./service[dev]"
+          packages="$(service-environment/bin/python -c 'import pytest; print(pytest.__path__[0])')"
+          audit/bin/pip-audit --path "$(dirname "$packages")"

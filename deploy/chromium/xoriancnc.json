@@ -2,7 +2,8 @@
   "URLBlocklist": ["*"],
   "URLAllowlist": [
     "http://127.0.0.1:8400",
-    "file:///var/lib/xoriancnc/.xoriancnc/access/start.html"
+    "file:///var/lib/xoriancnc/.xoriancnc/access/start.html",
+    "blob:*"
   ],
   "DeveloperToolsAvailability": 2,
   "SavingBrowserHistoryDisabled": true,

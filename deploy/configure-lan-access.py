@@ -48,7 +48,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=str(__doc__).partition("\n")[0])
     parser.add_argument("--file", type=Path, default=DEFAULT_CONFIGURATION)
     parser.add_argument(
-        "--address", default="0.0.0.0", help="Netzwerkkarte, sonst alle"
+        "--address",
+        default="0.0.0.0",
+        help="IPv4-Adresse dieses Rechners, unter der er wartet, sonst alle",
     )
     parser.add_argument("--group", default="xorian", help="darf die Dateien lesen")
     arguments = parser.parse_args(argv)
@@ -90,16 +92,27 @@ def suggested_names() -> list[str]:
 def checked_names(names: Sequence[str]) -> list[str]:
     """Lass nur zu, was in Zertifikat und Freigabe als Name taugt."""
     for name in names:
-        if not _HOST_NAME.fullmatch(name):
+        if name.replace(".", "").isdigit():
+            _checked_address(name)
+        elif not _HOST_NAME.fullmatch(name):
             raise NetworkAccessError(f"„{name}“ ist kein Name eines Rechners.")
     return list(dict.fromkeys(names))
+
+
+def _checked_address(address: str) -> None:
+    try:
+        ipaddress.IPv4Address(address)
+    except ValueError as error:
+        raise NetworkAccessError(
+            f"„{address}“ ist keine IPv4-Adresse wie 192.168.1.20."
+        ) from error
 
 
 def write_release(
     file: Path, address: str, names: Sequence[str], password: str, group: str | None
 ) -> None:
     """Schreibe Zertifikat und Freigabe. Erst wenn beide fertig sind, gelten sie."""
-    ipaddress.IPv4Address(address)
+    _checked_address(address)
     settings = {"address": address, "names": list(names)}
     settings["password_hash"] = make_password_hash(password)
     lines = [

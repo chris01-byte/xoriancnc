@@ -3,8 +3,7 @@ Description=XorianCNC Chromium kiosk
 Documentation=file:@XORIAN_ROOT@/docs/service/kiosk-betrieb.md
 Wants=xoriand.service
 After=xoriand.service display-manager.service graphical.target
-StartLimitIntervalSec=60
-StartLimitBurst=5
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

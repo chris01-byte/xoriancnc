@@ -3,14 +3,14 @@ Description=XorianCNC Machine-Service
 Documentation=file:@XORIAN_ROOT@/docs/service/kiosk-betrieb.md
 Wants=network-online.target
 After=network-online.target
-StartLimitIntervalSec=60
-StartLimitBurst=5
+# Nie aufgeben: Ist die Platte wieder frei oder der Port, kommt der Bildschirm von selbst zurück.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 User=@XORIAN_USER@
 Group=@XORIAN_USER@
-SupplementaryGroups=realtime dialout
+SupplementaryGroups=@SERVICE_GROUPS@
 WorkingDirectory=@XORIAN_ROOT@
 Environment=HOME=/var/lib/xoriancnc
 ExecStart=@XORIAN_ROOT@/.venv/bin/python -m xoriand --profile @XORIAN_PROFILE@

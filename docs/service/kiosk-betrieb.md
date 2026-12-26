@@ -12,8 +12,8 @@ realen Betrieb verbindlich.
 
 ## Voraussetzungen
 
-- Ubuntu 26.04 mit GDM, LinuxCNC und dessen Gruppe `realtime`
-- Python 3.11+, Node.js 22+ mit npm, Git, curl und openssl
+- Ubuntu 26.04 mit GDM und LinuxCNC
+- Python 3.11+ mit dem Paket `python3-venv`, Node.js 22+ mit npm, Git, curl und openssl
 - Chromium (`chromium` oder `chromium-browser`), `xset` und `unclutter`
 - ein Clone dieses Repositorys unter `/opt/xoriancnc`. In den Ordnern von Benutzern
   (`/home`, `/root`) sieht der Dienst ihn nicht
@@ -44,9 +44,15 @@ sudo deploy/install.sh
 Der Installer legt den nicht privilegierten Benutzer `xorian` an (falls
 nötig), gibt das Programm root, baut Python-Umgebung und UI, installiert die beiden
 systemd-Units, die Regeln für Chromium und die Journald-Grenzen, richtet
-GDM-Autologin ein und startet Dienst und Kiosk. Profile, Nullpunkte, Werkzeuge,
-Programme und Protokoll liegen unter `/var/lib/xoriancnc/.xoriancnc`. Aus einer
-älteren Installation (`/home/xorian/.xoriancnc`) übernimmt er sie einmal.
+GDM-Autologin ein und startet Dienst und Kiosk. Welche Fassung der Python-Bausteine er
+nimmt, steht in `service/constraints.txt`.
+
+Profile, Nullpunkte, Werkzeuge, Programme und Protokoll liegen unter
+`/var/lib/xoriancnc/.xoriancnc`. Aus einer älteren Installation
+(`/home/xorian/.xoriancnc`) übernimmt der Installer sie einmal, erst nachdem der alte
+Dienst steht. Reicht der Platz nicht, bricht er ab, und die alte Fassung läuft weiter.
+Das Original bleibt liegen.
+
 Die ursprüngliche GDM-Datei wird einmalig als
 `/etc/gdm3/custom.conf.xoriancnc-backup` gesichert. Autologin gewährt jeder
 Person mit physischem Zugang eine angemeldete Bedienersitzung; der Rechner ist
@@ -92,19 +98,30 @@ cd /opt/xoriancnc
 sudo deploy/update.sh
 ```
 
-`update.sh` liest zuerst Health. Nur wenn die Maschine bereit, ausgeschaltet oder
-im Not-Aus ist, geht es weiter. Sonst bricht es mit einer klaren Meldung ab, auch
-bei nicht bereitem Service.
-Erst danach stoppt es den Kiosk, zieht mit `git pull --ff-only` den Stand und baut
-Service und Oberfläche neu. Dann fragt es noch einmal, ob die Maschine ruht. Erst
-jetzt tauscht es die alte Fassung gegen die neue, startet `xoriand`, wartet auf Health
-und startet den Kiosk wieder. Scheitert der Bau oder bewegt sich inzwischen etwas,
-läuft die alte Fassung weiter.
+So läuft es ab:
+
+1. Ruht die Maschine nicht (bereit, ausgeschaltet oder im Not-Aus), endet `update.sh` hier.
+2. Es zieht mit `git pull --ff-only` den Stand, baut die neue Fassung neben der alten und
+   probiert, ob sie mit dem gespeicherten Profil starten kann. Das dauert Minuten. So lange
+   laufen Dienst und Bildschirm der alten Fassung weiter, mit „Stopp".
+3. Es fragt noch einmal, ob die Maschine ruht. Fährt sie inzwischen, endet es hier.
+4. Es hält den Dienst an, tauscht die Fassungen, startet Dienst und Kiosk und wartet, bis die
+   Steuerung bereit ist. Das dauert wenige Sekunden. Was auch dabei scheitert, der Dienst
+   startet wieder.
+
+Bis Schritt 3 ändert ein Abbruch nichts, auch keiner mit `Strg+C`.
+
+Ist die Steuerung ausgefallen oder antwortet der Dienst nicht, weiß niemand, ob die
+Maschine steht. Dann nennt `update.sh` den Ausweg: selbst nachsehen, den Dienst mit
+`systemctl stop xoriand.service` anhalten und noch einmal beginnen.
 
 Sagt `update.sh` am Ende, dass sich die Einrichtung des Rechners geändert hat, danach
 noch einmal `install.sh` ausführen, mit demselben Profil wie beim ersten Mal. Dasselbe
 gilt für eine Installation aus der Zeit vor LP-8: Dort zuerst `git pull`, dann gleich
-`install.sh`. Läuft der Service, fragt auch `install.sh` zuerst, ob die Maschine ruht.
+`install.sh`. Läuft der Service, fragt auch `install.sh` zweimal, ob die Maschine ruht.
+
+Gilt das aktive Profil nach einem Update nicht mehr, bleibt der Bildschirm an und nennt den
+Grund. Unter „Konfiguration" dann eine Kopie berichtigen und aktivieren.
 
 Ein manuelles Stoppen des Service ist kein normaler Bedienweg. Falls es für
 Wartung nötig ist, Programm zuvor sicher stoppen und dann `systemctl stop
@@ -135,7 +152,9 @@ Kiosk neu starten, bei ausgeschalteter Maschine.
 
 Der Kiosk zeigt nur die eigene Oberfläche. Das legt
 `/etc/chromium/policies/managed/xoriancnc.json` fest, und zwar für jedes Chromium auf
-diesem Rechner.
+diesem Rechner. „Protokoll speichern" legt die Datei im Kiosk unter
+`/home/xorian/Downloads` ab. Dieselben Zeilen stehen, nach Monaten geteilt, unter
+`/var/lib/xoriancnc/.xoriancnc/log`.
 
 ## Zusehen im Netz
 
@@ -155,10 +174,11 @@ Jahre, danach das Werkzeug noch einmal ausführen.
 
 - Eine fremde Adresse in der Adresszeile lehnt der Service ab. Ändert sich die IP-Adresse
   des Rechners oft, den Namen mit `.local` benutzen.
-- Nach fünf falschen Kennwörtern ist die Anmeldung 60 s gesperrt, danach jedes Mal doppelt
-  so lang. Wer schon zusieht, merkt davon nichts.
+- Nach fünf verschiedenen falschen Kennwörtern ist die Anmeldung 60 s gesperrt, danach jedes
+  Mal doppelt so lang. Wer schon zusieht, merkt davon nichts. Ein Gerät, das sein Kennwort
+  kennt, meldet sich nach der Sperre von selbst wieder an.
 - „Diagnose" zeigt unter „Zusehen im Netz", ob der Zugang offen ist und sonst den Grund.
-  Ein Fehler darin hält die Maschine nicht auf.
+  Ein Fehler darin hält die Maschine nicht auf. Der Service versucht es alle 30 s noch einmal.
 - Zurücknehmen: `/etc/xoriancnc/lan-access.toml` und `lan-access.pem` löschen, Service neu
   starten.
 
@@ -177,7 +197,8 @@ aus. Deshalb müssen Datei und Ordner root gehören:
 sudo install -m 0644 -o root -g root custom.hal /etc/xoriancnc/custom.hal
 ```
 
-Kann jemand anders sie ändern, startet die Steuerung nicht und sagt warum.
+Kann jemand anders sie ändern oder ist sie nur ein Verweis auf eine andere Datei, startet
+die Steuerung nicht und sagt warum.
 
 SAFETY: Diese Zeilen können die Freigabekette umgehen. Jede Änderung wie eine Änderung an
 der Verdrahtung behandeln und nach
