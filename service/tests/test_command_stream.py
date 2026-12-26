@@ -9,7 +9,7 @@ import logging
 import socket
 import threading
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -792,13 +792,15 @@ def test_a_device_that_reads_nothing_holds_up_nobody() -> None:
 
 def test_a_device_without_an_answer_is_cut_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """# SAFETY: Ohne Verbindung enden auch seine Jogs. Ein Ping findet es, ehe TCP aufgibt."""
-    monkeypatch.setattr("api.status_stream._PING_SECONDS", 0.2)
+    monkeypatch.setattr("api.status_stream._PING_SECONDS", 1.0)
     service = FakeService()
 
     async def scenario() -> None:
         server = await _started(service)
         silent = _silent_device(server)
         try:
+            await _until(lambda: len(server._sessions) == 1)
+            (deaf,) = server._sessions
             async with operator(_url(server), max_queue=None) as websocket:
                 await _receive_type(websocket, "status")
                 for session in server._sessions:
@@ -806,14 +808,18 @@ def test_a_device_without_an_answer_is_cut_off(monkeypatch: pytest.MonkeyPatch) 
                     connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _SMALL_BUFFER)
                 # Mehr, als jeder Puffer fasst, aber noch keine zweihundert.
                 service.control.events = _notes(150, size=100_000)
-                await asyncio.sleep(1.0)
+                # Mit leerem Puffer schließt jede Verbindung von selbst. Das bewiese nichts.
+                await _until(lambda: deaf.transport.get_write_buffer_size() > 0)
+                assert deaf in server._sessions
+                await _until(lambda: deaf not in server._sessions)
                 # Wer antwortet, bleibt verbunden, auch wenn er sonst nichts zu sagen hat.
                 assert len(server._sessions) == 1
                 assert service.control.names == ["jog.stop"]
                 await _receive_type(websocket, "status")
                 # Ein voller Puffer darf die Verbindung nicht für immer offen halten.
                 assert server._runner is not None and server._runner.server is not None
-                assert len(server._runner.server.connections) == 1
+                connections = server._runner.server
+                await _until(lambda: len(connections.connections) == 1, seconds=1.0)
         finally:
             silent.close()
             await server.close()
@@ -992,6 +998,14 @@ def _is_open(connection: socket.socket) -> bool:
 
 
 _SMALL_BUFFER = 65536
+
+
+async def _until(condition: Callable[[], bool], seconds: float = 10.0) -> None:
+    """Warte, bis etwas gilt. Eine feste Zeit ist auf einem langsamen Rechner zu kurz."""
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline
+        await asyncio.sleep(0.01)
 
 
 def _silent_device(server: StatusWebSocketServer) -> socket.socket:
