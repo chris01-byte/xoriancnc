@@ -1438,7 +1438,7 @@ Hinweise aus LP-8 für die nächsten Pakete:
 - LP-14: Ein Kommentar mit `<`, etwa `(Vorschub so < 500)`, gilt beim Speichern manchmal als gesperrter Befehl. Der
   Editor soll die Stelle zeigen und sagen, was hilft.
 - LP-15: Stürzt die Seite im Kiosk ab oder bleibt sie auf einer Fehlerseite stehen, fehlt „Stopp". `kiosk-session.sh`
-  merkt das an `operators` in der Health-Antwort und öffnet das Fenster nach etwa 20 s neu. Das neue Kioskfenster muss
+  merkt das an `operators` in der Health-Antwort und öffnet das Fenster nach 20 bis 30 s neu. Das neue Kioskfenster muss
   das auch tun, und schneller. Die Blase für Downloads rät außerdem zu Esc, und das ist hier „Stopp".
 - LP-15: `network-online.target` verzögert den Start ohne Netz um bis zu zwei Minuten. Für das Zusehen ist es nicht mehr
   nötig, der Service versucht es alle 30 s. Die Karte am Netzwerkkabel braucht es vielleicht noch.

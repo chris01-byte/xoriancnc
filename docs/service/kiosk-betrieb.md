@@ -86,7 +86,7 @@ auch dann, denn die Oberfläche zeigt, was fehlt. `activity` und `spindle_turns`
 nur für die Update-Sperre darin und sind keine Steuerfreigabe.
 
 An `operators` sieht der Kiosk, ob sein Fenster verbunden ist. Stürzt es ab oder bleibt es
-auf einer Fehlerseite des Browsers stehen, fehlt „Stopp". Dann öffnet er es nach etwa 20 s
+auf einer Fehlerseite des Browsers stehen, fehlt „Stopp". Dann öffnet er es nach 20 bis 30 s
 neu. Bis dahin hilft nur der Not-Aus.
 
 Start, Ausfall, Neustart und das Protokoll des Service beschreibt

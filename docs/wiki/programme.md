@@ -150,6 +150,10 @@ Der Dialog nennt Zeile und Grund. Die ganze Liste steht unter
 | **„Vor dem Start bestätigen“** | Es kann richtig sein, aber das weiß nur ein Mensch. Jeden Punkt lesen und erst abhaken, wenn er stimmt |
 | **„Hinweise“** | Gut zu wissen, hält nicht auf |
 
+So sieht es aus, wenn etwas zu bestätigen ist. **„Programm starten“** geht erst, wenn jedes Häkchen gesetzt ist:
+
+![Der Startdialog mit drei Fragen](bilder/startdialog-fragen.png)
+
 Am häufigsten kommen diese:
 
 | Der Dialog sagt | Woran es meist liegt |

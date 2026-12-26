@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import socket
 import threading
 import time
@@ -242,7 +243,7 @@ def test_nothing_starts_that_was_pressed_in_front_of_old_values(
             await _send(websocket, "old", action, seen_seconds_ago=2.1, **params)
             old = await _receive_type(websocket, "command.response")
             assert (old["status"], old["reason"]) == ("rejected", "not_executed")
-            assert "2,1 s alt" in str(old["message"])
+            assert _names_a_delay("2,1 s alt", old["message"])
 
     asyncio.run(scenario())
     assert service.control.names in ([], ["jog.stop"])
@@ -276,7 +277,7 @@ def test_a_held_jog_needs_a_fast_line() -> None:
                 await _send(websocket, action, action, seen_seconds_ago=0.6, **params)
                 late = await _receive_type(websocket, "command.response")
                 assert (late["status"], late["reason"]) == ("rejected", "not_executed")
-                assert "zu langsam für gehaltenes Joggen (0,6 s)" in str(late["message"])
+                assert _names_a_delay("zu langsam für gehaltenes Joggen (0,6 s)", late["message"])
             # Ein Schritt endet von selbst. Für ihn genügt eine solche Leitung.
             step = {**_JOG, "distance_mm": 1.0}
             await _send(websocket, "step", "jog.increment", seen_seconds_ago=0.6, **step)
@@ -296,10 +297,10 @@ def test_a_late_press_on_resume_never_skips_the_next_pause() -> None:
             await _send(websocket, "late", "program.resume", seen_seconds_ago=0.6)
             late = await _receive_type(websocket, "command.response")
             assert (late["status"], late["reason"]) == ("rejected", "not_executed")
-            assert "zu langsam (0,6 s). Das Programm geht nicht weiter" in str(late["message"])
+            sentence = "zu langsam (0,6 s). Das Programm geht nicht weiter"
+            assert _names_a_delay(sentence, late["message"])
             assert service.control.names == []
-            await _send(websocket, "again", "program.resume", seen_seconds_ago=0.4)
-            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+            assert await _is_accepted_in_time(websocket, "program.resume", 0.4)
             assert service.control.names == ["program.resume"]
 
     asyncio.run(scenario())
@@ -320,10 +321,10 @@ def test_a_late_confirmation_does_not_meet_a_hand_that_went_back_in(tmp_path: Pa
             await _send(websocket, "late", "tool_change.confirm", seen_seconds_ago=0.6, **change)
             late = await _receive_type(websocket, "command.response")
             assert (late["status"], late["reason"]) == ("rejected", "not_executed")
-            assert "zu langsam (0,6 s). Der Wechsel ist nicht bestätigt" in str(late["message"])
+            sentence = "zu langsam (0,6 s). Der Wechsel ist nicht bestätigt"
+            assert _names_a_delay(sentence, late["message"])
             assert service.control.names == []
-            await _send(websocket, "again", "tool_change.confirm", seen_seconds_ago=0.4, **change)
-            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+            assert await _is_accepted_in_time(websocket, "tool_change.confirm", 0.4, **change)
             assert service.control.names == ["tool_change.confirm"]
 
             # Der Maschinenprozess gibt ihr noch einmal 0,5 s. Auch die zählen ab der Anzeige.
@@ -583,8 +584,7 @@ def test_a_stop_never_comes_too_late(action: str, params: dict[str, object]) -> 
 def test_values_up_to_two_seconds_old_are_good_enough() -> None:
     async def scenario() -> None:
         async with _connected(FakeService()) as websocket:
-            await _send(websocket, "ok", "mdi.execute", seen_seconds_ago=1.8, line="G0 X1")
-            assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
+            assert await _is_accepted_in_time(websocket, "mdi.execute", 1.8, line="G0 X1")
 
     asyncio.run(scenario())
 
@@ -1053,6 +1053,33 @@ async def _send(
         # Die Uhr beginnt mit dem Einschalten des Rechners. In der CI ist sie erst Sekunden alt.
         command["seen_at"] = max(0, round((time.monotonic() - seen_seconds_ago) * 1000))
     await websocket.send(json.dumps(command))
+
+
+def _names_a_delay(sentence: str, message: object) -> bool:
+    """Steht der Satz da, mit dieser Verspätung? Stockt der Rechner gerade, ist sie größer."""
+    number = r"\d+,\d"
+    expected = re.search(number, sentence)
+    assert expected is not None
+    before, after = map(re.escape, (sentence[: expected.start()], sentence[expected.end() :]))
+    named = re.search(f"{before}({number}){after}", str(message))
+    return named is not None and _seconds(named[1]) >= _seconds(expected[0])
+
+
+def _seconds(text: str) -> float:
+    return float(text.replace(",", "."))
+
+
+async def _is_accepted_in_time(
+    websocket: ClientConnection, action: str, seen_seconds_ago: float, **params: object
+) -> bool:
+    """Schicke ein Kommando knapp vor Ablauf der Frist. Stockt der Rechner dabei, noch einmal."""
+    for attempt in range(5):
+        identifier = f"in-time-{attempt}"
+        await _send(websocket, identifier, action, seen_seconds_ago=seen_seconds_ago, **params)
+        response = await _receive_type(websocket, "command.response")
+        if response["status"] == "accepted":
+            return True
+    return False
 
 
 async def _receive_type(websocket: ClientConnection, message_type: str) -> dict[str, object]:

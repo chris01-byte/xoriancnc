@@ -137,6 +137,12 @@
   gap: 12px;
   align-items: center;
   min-height: var(--touch);
+  padding: 8px 0;
+}
+
+/* Jede Frage ist einzeln zu lesen und zu beantworten. */
+.start-dialog .note label + label {
+  border-top: 2px solid var(--color-caution);
 }
 
 .ranges {
