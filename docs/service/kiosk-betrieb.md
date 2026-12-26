@@ -136,8 +136,14 @@ danach den Rechner neu starten.
 
 Kam der neue Stand nur halb an, etwa weil die Platte voll war oder der Strom ausfiel, nimmt
 `update.sh` ihn zurück, spätestens beim nächsten Mal. Was jemand selbst im Ordner des Programms
-geändert oder angelegt hat, verwirft es nie. Steht es dem neuen Stand im Weg, scheitert das
-Update und nennt die Datei.
+geändert oder angelegt hat, verwirft es nicht. Steht es dem neuen Stand im Weg, scheitert das
+Update und nennt die Datei. Eine Ausnahme gibt es: Fiel im letzten Update der Strom aus und hat
+jemand danach dieselbe Datei geändert oder angelegt, die auch der neue Stand ändert oder
+mitbringt, stellt das nächste Update sie auf den Stand von davor zurück.
+
+`install.sh` lehnt ab, solange Dateien unter `deploy/` geändert oder unvollständig sind. Nach
+einem Stromausfall hilft `update.sh`. Eigene Änderungen an den Diensten gehören nicht in diese
+Dateien, sondern in `sudo systemctl edit xoriand.service`. Dort überstehen sie jedes Update.
 
 Fällt der Strom in dem Bruchteil einer Sekunde aus, in dem git die Dateien schreibt, sind
 vielleicht auch die Skripte leer: Nach dem Einschalten öffnet sich kein Fenster, und `update.sh`
@@ -149,7 +155,7 @@ sudo find /opt/xoriancnc/.git -name '*.lock' -delete
 ```
 
 ```bash
-sudo git -C /opt/xoriancnc reset --hard
+sudo sh -c 'git -C /opt/xoriancnc reset --hard && sync'
 ```
 
 ```bash
@@ -158,8 +164,8 @@ sudo systemctl restart xorian-kiosk.service
 
 Danach das Update wiederholen. Der zweite Befehl verwirft eigene Änderungen am Programm.
 
-Ist die Steuerung ausgefallen, antwortet der Dienst nicht oder ist er noch von vor LP-8, weiß
-`update.sh` nicht, ob die Maschine steht. Dann nennt es den Ausweg: selbst nachsehen, auch nach
+Ist die Steuerung ausgefallen, antwortet der Dienst nicht oder ist er noch von vor LP-8, wissen
+die Skripte nicht, ob die Maschine steht. Dann nennen sie den Ausweg: selbst nachsehen, auch nach
 der Spindel, beide Dienste anhalten und noch einmal beginnen:
 
 ```bash
@@ -170,7 +176,7 @@ Sagt `update.sh` am Ende, dass sich die Einrichtung des Rechners geändert hat, 
 noch einmal `install.sh` ausführen. Läuft der Service, fragt auch `install.sh` zweimal, ob die
 Maschine ruht.
 
-**Eine Installation von vor LP-8** gehört noch nicht root. Deshalb lehnt Git dort ein
+**Eine Installation von vor LP-8** nimmt `update.sh` nicht an. Sie gehört noch nicht root, deshalb lehnt Git dort ein
 gewöhnliches `git pull` als root ab („dubious ownership"). Einmal so holen und dann gleich
 installieren:
 

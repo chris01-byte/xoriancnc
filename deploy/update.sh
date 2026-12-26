@@ -21,7 +21,10 @@ fi
 command -v git >/dev/null 2>&1 || die 'Voraussetzung fehlt: git'
 command -v npm >/dev/null 2>&1 || die 'Voraussetzung fehlt: npm'
 service_user="$(systemctl show --property=User --value xoriand.service)"
-[[ -n "$service_user" ]] || die 'Der Dienst xoriand ist nicht eingerichtet; zuerst deploy/install.sh ausführen.'
+# SAFETY: Nur die jetzige Unit holt beim Start nach, was nach einem Stromausfall vom Tausch noch fehlt.
+if [[ -z "$service_user" ]] || ! grep -qs -- 'build.sh --finish' /etc/systemd/system/xoriand.service; then
+  die 'Der Dienst xoriand ist nicht oder noch wie vor LP-8 eingerichtet; zuerst deploy/install.sh ausführen.'
+fi
 exec 9<"$repository_root"
 flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'
 
@@ -36,15 +39,32 @@ in_repository() {
 # nur, wenn nichts von jemand anderem im Weg war.
 half_pulled="$repository_root/.half-pulled"
 undo_half_a_pull() {
-  local before='' target=''
+  local before='' target='' head
   [[ ! -e "$half_pulled" ]] || read -r before target < "$half_pulled" || true
   # Ist er nicht zu lesen, kam auch er nicht mehr auf die Platte. Dann hatte git noch nichts geschrieben.
   [[ "$before $target" =~ ^[0-9a-f]{40,}\ [0-9a-f]{40,}$ ]] || return 0
-  in_repository reset --quiet --hard "$before" || return 1
-  # Was erst die neue Fassung mitbringt, lässt git dabei liegen.
-  in_repository diff --name-only -z --no-renames --diff-filter=A "$before" "$target" \
-    | (cd "$repository_root" && xargs -0 -r rm -f) || return 1
+  head="$(in_repository rev-parse HEAD)" || return 1
+  # Hat inzwischen jemand einen anderen Stand geholt, geht er den Vermerk nichts mehr an. Und ist der
+  # neue ganz angekommen, blieb nur der Vermerk liegen.
+  if [[ "$head" == "$before" ]] \
+    || { [[ "$head" == "$target" ]] && ! with_pulled_files a diff --quiet "$target"; }; then
+    in_repository reset --quiet "$before" || return 1
+    # Nur, was git selbst angefasst hat. Alles andere gehört jemand anderem.
+    with_pulled_files a restore --source="$before" || return 1
+    with_pulled_files A rm || return 1
+  fi
+  sync  # Erst muss alles auf der Platte stehen, dann darf der Vermerk weg.
   rm -f "$half_pulled"
+}
+# with_pulled_files FILTER BEFEHL: ruft git für alle Dateien auf, in denen sich beide Stände so
+# unterscheiden. A sind die, die erst der neue mitbringt, a alle anderen.
+with_pulled_files() {
+  local filter="$1"
+  shift
+  local command=(git --literal-pathspecs "$@")
+  [[ "$1" != rm ]] || command=(rm -f)  # In git selbst stehen sie nicht.
+  in_repository diff --name-only -z --no-renames --diff-filter="$filter" "$before" "$target" \
+    | (cd "$repository_root" && xargs -0 -r "${command[@]}" --)
 }
 
 # Wie auch immer das hier endet, danach laufen beide Dienste, auch wenn sie jemand für das Update
@@ -64,8 +84,8 @@ undo_half_a_pull \
 in_repository fetch --quiet
 before="$(in_repository rev-parse HEAD)"
 target="$(in_repository rev-parse '@{upstream}')"
-edited="$(in_repository status --porcelain --untracked-files=no)"
-if [[ -z "$edited" ]] && in_repository read-tree --dry-run -m -u "$before" "$target"; then
+in_repository update-index -q --refresh || true  # Sonst gilt als geändert, was nur jemand berührt hat.
+if in_repository read-tree --dry-run -m -u "$before" "$target"; then
   printf '%s %s\n' "$before" "$target" > "$half_pulled"
   sync
 fi
@@ -74,9 +94,7 @@ in_repository merge --ff-only "$target" \
 sync  # Sonst sind nach einem Stromausfall auch die Skripte leer, mit denen der Bildschirm startet.
 rm -f "$half_pulled"
 "$script_directory/build.sh"
-# Einrichtungen von vor LP-8 haben ihre Daten noch im Ordner des Benutzers.
-data_home="$(sed -n 's/^Environment=HOME=//p' /etc/systemd/system/xoriand.service)"
-"$script_directory/build.sh" --check "$service_user" "$data_home" \
+"$script_directory/build.sh" --check "$service_user" /var/lib/xoriancnc \
   || die 'Die neue Fassung kann mit diesem Profil nicht starten. Es bleibt bei der alten.'
 # SAFETY: Das Bauen dauert Minuten, und so lange lässt sich die Maschine bedienen. Bis hier läuft
 # die alte Fassung, mit ihrer eigenen Oberfläche und mit „Stopp" am Bildschirm.

@@ -167,6 +167,14 @@ if [[ "$dry_run" == false ]]; then
   [[ -f /etc/gdm3/custom.conf ]] || die 'GDM-Konfiguration /etc/gdm3/custom.conf fehlt.'
   exec 9<"$repository_root"
   flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'
+  # SAFETY: Fiel beim Holen der Strom aus, sind Dateien leer. Aus einer leeren Vorlage würde eine Unit,
+  # die systemd für gesperrt hält, und ohne die nächste Frage gälte jede Maschine als ruhend.
+  incomplete="$(runuser -u "$(stat -c %U "$repository_root")" -- \
+    git -C "$repository_root" diff --name-only HEAD -- deploy)" || incomplete='(git findet nichts)'
+  [[ -z "$incomplete" ]] \
+    || die "Diese Dateien sind geändert oder nach einem Stromausfall unvollständig:
+$incomplete
+Nach einem Stromausfall hilft update.sh. Eigene Änderungen an den Units gehören in systemctl edit."
   # SAFETY: Vielleicht läuft schon eine ältere Installation. Gefragt wird später noch einmal.
   "$script_directory/require-rest.sh" || die 'Abgebrochen, nichts ist geändert.'
   trap bring_back EXIT

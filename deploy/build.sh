@@ -74,8 +74,14 @@ case "${1:-}" in
     ;;
   '')
     # SAFETY: Hier läuft vielleicht noch der alte Dienst. Ist von einem früheren Versuch noch gar nichts
-    # getauscht, bleibt es dabei, sonst fände er nach dem nächsten Start das neue Programm vor.
-    if [[ -d "$new_environment" && -d "$new_interface" ]]; then rm -f "$committed"; else finish; fi
+    # getauscht, bleibt es dabei, sonst fände er nach dem nächsten Start das neue Programm vor. Fehlt das
+    # alte schon, hat der Tausch begonnen, und ohne das neue gäbe es gar keines mehr.
+    if [[ -d "$new_environment" && -d "$new_interface" ]] \
+      && [[ -e "$repository_root/.venv" && -e "$repository_root/ui/dist" ]]; then
+      rm -f "$committed"
+    else
+      finish
+    fi
     ;;
   *) die "Unbekannte Option: $1" ;;
 esac

@@ -274,6 +274,8 @@ def test_a_pull_that_a_power_failure_hit_is_repeated(computer: Computer) -> None
     """Nach dem Einschalten waren die eben geholten Dateien leer, neue lagen im Weg, und git fand
     noch seine eigene Sperre vor."""
     _installed(computer)
+    # Diese Datei hat nur jemand berührt. Geändert ist sie nicht.
+    (computer.program / "version").touch()
     trial = computer.copy(computer.folder.with_name("trial"))
     assert trial.run("update.sh").returncode == 0
     writes = next(n for n, step in enumerate(trial.steps, 1) if " merge " in step)
@@ -281,15 +283,142 @@ def test_a_pull_that_a_power_failure_hit_is_repeated(computer: Computer) -> None
     # Mit echten Stromausfällen gemessen: Sonst war auch der Bestand von git selbst leer.
     assert "-c core.fsync=all" in trial.steps[writes - 1]
 
-    computer.disturb(writes, "power failure")
-    assert computer.run("update.sh").returncode == -signal.SIGKILL
-    computer.switch_on()
+    _loses_power_at(computer, "git * merge *")
     assert _checked_out(computer) is None
 
     result = computer.run("update.sh")
     assert result.returncode == 0, result.stderr
     assert computer.service == Service("newer", "newer", computer.data)
     assert _checked_out(computer) == "newer"
+
+
+def _half_pulled(computer: Computer) -> Computer:
+    """Ein Rechner, dem der Strom ausfiel, während git die neuen Dateien schrieb."""
+    _installed(computer)
+    # Auch die Skripte und Vorlagen bringt die neue Fassung mit.
+    computer.publish("half", computer.program / "deploy/require-rest.sh", *_units(computer))
+    _loses_power_at(computer, "git * merge *")
+    assert _checked_out(computer) is None
+    return computer
+
+
+def _loses_power_at(computer: Computer, pattern: str) -> None:
+    """Lass beim nächsten Update an diesem Schritt den Strom ausfallen, und schalte wieder ein."""
+    computer.disturb(pattern, "power failure")
+    assert computer.run("update.sh").returncode == -signal.SIGKILL
+    computer.switch_on()
+
+
+def _units(computer: Computer) -> list[Path]:
+    return sorted((computer.program / "deploy/systemd").iterdir())
+
+
+def test_what_is_taken_back_is_on_the_disk_before_the_note_is_gone(computer: Computer) -> None:
+    """Sieben Sekunden nach dem Zurücknehmen fiel der Strom aus. Danach waren 57 Dateien leer, der
+    Vermerk war weg, und jedes weitere Update scheiterte an „lokalen Änderungen“."""
+    before = _installed(computer).service
+    computer.fails("git * merge *")
+    assert computer.run("update.sh").returncode != 0
+    computer.loses_power()
+    assert computer.service == before
+    assert computer.has_window
+    assert _checked_out(computer) == "new"
+
+
+def test_a_power_failure_after_the_next_update_took_it_back_does_no_harm(
+    computer: Computer,
+) -> None:
+    """Das Netz fehlt, und so endet das Update gleich nach dem Zurücknehmen."""
+    _half_pulled(computer)
+    computer.fails("git * fetch *")
+    assert computer.run("update.sh").returncode != 0
+    computer.loses_power()
+    assert _checked_out(computer) == "new"
+    assert computer.run("update.sh").returncode == 0
+    assert _checked_out(computer) == "half"
+
+
+@pytest.mark.parametrize("how", ["by update.sh", "by hand", "without git"])
+def test_nobody_installs_from_a_half_pull(computer: Computer, how: str) -> None:
+    """# SAFETY: Leer ist eine Unit für systemd gesperrt: kein Dienst, kein Fenster. Und mit einem
+    leeren ``require-rest.sh`` gilt jede laufende Maschine als ruhend."""
+    before = _half_pulled(computer).service
+    if how != "by update.sh":
+        (computer.program / ".half-pulled").unlink()
+    if how == "without git":
+        (computer.program / ".git/HEAD").write_bytes(b"")
+    computer.says("program")
+
+    result = computer.run("install.sh")
+
+    assert result.returncode != 0
+    found = "git findet nichts" if how == "without git" else "deploy/require-rest.sh"
+    assert found in result.stderr and "update.sh" in result.stderr
+    assert not [step for step in computer.steps if step.startswith("systemctl stop")]
+    computer.switch_on()
+    assert computer.service == before
+    if how == "by update.sh":
+        computer.says("idle")
+        assert computer.run("update.sh").returncode == 0
+        assert computer.run("install.sh").returncode == 0
+        assert computer.service == Service("half", "half", computer.data)
+
+
+def test_own_changes_survive_the_way_back(computer: Computer) -> None:
+    """Der Vermerk liegt nach dem Stromausfall noch da. Was jemand danach selbst ändert, verwarf das
+    nächste Update ohne ein Wort. Und mit eigenen Änderungen davor ging danach keines mehr."""
+    _installed(computer)
+    mine = computer.program / "profiles/sim.toml"
+    mine.write_text("mine\n", encoding="utf-8")
+    _loses_power_at(computer, "git * merge *")
+    also_mine = computer.program / "README.txt"
+    also_mine.write_text("mine as well\n", encoding="utf-8")
+
+    result = computer.run("update.sh")
+
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("newer", "newer", computer.data)
+    assert mine.read_text("utf-8") == "mine\n"
+    assert also_mine.read_text("utf-8") == "mine as well\n"
+
+
+@pytest.mark.parametrize("changed", [False, True], ids=["clean", "with own changes"])
+def test_a_note_left_behind_by_a_complete_pull_takes_nothing_back(
+    computer: Computer, changed: bool
+) -> None:
+    """Der Strom fiel nach dem Holen aus, und nur der Vermerk blieb liegen. Das nächste Update ohne
+    Netz stellte die alte Fassung wieder her, und ``install.sh`` richtete sie ein."""
+    _installed(computer)
+    _loses_power_at(computer, "rm * */.half-pulled")
+    assert (computer.program / ".half-pulled").exists()
+    if changed:
+        (computer.program / "profiles/sim.toml").write_text("mine\n", encoding="utf-8")
+
+    computer.fails("git * fetch *")
+    assert computer.run("update.sh").returncode != 0
+
+    assert computer.git("show", "HEAD:version") == "newer\n"
+    assert (computer.program / "version").read_text("utf-8") == "newer\n"
+    assert not (computer.program / ".half-pulled").exists()
+
+
+def test_as_soon_as_everything_is_there_the_note_is_gone(computer: Computer) -> None:
+    """Das Bauen dauert Minuten. Änderte so lange jemand eine der neuen Dateien, gälte sie als halb
+    angekommen, und das Update nähme die ganze Fassung wieder zurück."""
+    _installed(computer)
+    _loses_power_at(computer, "npm *")
+    assert not (computer.program / ".half-pulled").exists()
+    assert _checked_out(computer) == "newer"
+
+
+def test_a_note_about_another_version_is_outdated(computer: Computer) -> None:
+    """Inzwischen hat jemand von Hand etwas anderes geholt."""
+    before, target = "1" * 40, "2" * 40
+    _installed(computer)
+    (computer.program / ".half-pulled").write_text(f"{before} {target}\n", encoding="utf-8")
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("newer", "newer", computer.data)
 
 
 def test_nobody_takes_the_lock_of_a_git_that_still_runs(computer: Computer) -> None:
@@ -303,11 +432,12 @@ def test_nobody_takes_the_lock_of_a_git_that_still_runs(computer: Computer) -> N
     assert computer.service == before
 
 
-@pytest.mark.parametrize("note", [b"", bytes(82)], ids=["empty", "zeros"])
-def test_a_note_that_never_reached_the_disk_is_no_note(computer: Computer, note: bytes) -> None:
+@pytest.mark.parametrize("note", ["", "\0" * 82, "{head} 12ab"], ids=["empty", "zeros", "cut off"])
+def test_a_note_that_never_reached_the_disk_is_no_note(computer: Computer, note: str) -> None:
     """So sieht sie aus, wenn der Strom ausfällt, bevor sie geschrieben ist."""
     _installed(computer)
-    (computer.program / ".half-pulled").write_bytes(note)
+    head = computer.git("rev-parse", "HEAD").strip()
+    (computer.program / ".half-pulled").write_text(note.format(head=head), encoding="utf-8")
     result = computer.run("update.sh")
     assert result.returncode == 0, result.stderr
     assert computer.service == Service("newer", "newer", computer.data)
@@ -348,14 +478,39 @@ def test_an_update_never_throws_away_what_somebody_wrote(
 
 
 def test_an_update_tries_the_new_version_with_the_data_in_use(computer: Computer) -> None:
-    """Bei einer Einrichtung von vor LP-8 galt der Probelauf einem leeren Ordner."""
-    _from_before(computer)
-    computer.publish("new")
-    computer.systemctl("stop", "xorian-kiosk.service", "xoriand.service")
-    result = computer.run("update.sh")
+    result = _installed(computer).run("update.sh")
     assert result.returncode == 0, result.stderr
     (check,) = [step for step in computer.steps if step.startswith("check ")]
-    assert check.startswith(f"check {computer.old_home} ")
+    assert check.startswith(f"check {computer.data} ")
+
+
+def test_an_old_installation_is_never_just_updated(computer: Computer) -> None:
+    """Ihr Dienst holt beim Start nicht nach, was nach einem Stromausfall vom Tausch noch fehlt."""
+    before = _from_before(computer).service
+    computer.publish("newer")
+    result = computer.run("update.sh")
+    assert result.returncode != 0
+    assert "install.sh" in result.stderr
+    assert computer.service == before
+    assert not [step for step in computer.steps if step.startswith(("git", "npm"))]
+
+
+def test_a_program_is_never_missing_after_a_half_swap(computer: Computer) -> None:
+    """# SAFETY: Das alte Programm hieß schon ``.venv.old``, das neue noch ``.venv.new``. Der
+    nächste Versuch hielt das für einen Tausch, der nie begann, und scheiterte dann am Netz."""
+    _installed(computer)
+    program, interface = computer.program / ".venv", computer.program / "ui/dist"
+    for place in (program, interface):
+        shutil.copytree(place, place.with_name(f"{place.name}.new"))
+    program.rename(program.with_name(".venv.old"))
+    (computer.program / ".committed").touch()
+    computer.fails("npm *")
+
+    assert computer.run("build.sh").returncode != 0
+
+    computer.switch_on()
+    assert computer.service == Service("new", "new", computer.data)
+    assert _left_over(computer) == []
 
 
 def test_a_second_try_never_swaps_the_program_below_the_old_service(computer: Computer) -> None:
@@ -425,7 +580,7 @@ def test_two_at_once_do_not_build_into_the_same_folder(computer: Computer, scrip
 
 
 # Diese dauern am längsten und stehen deshalb am Ende.
-@pytest.mark.parametrize("kind", ["power failure", "Ctrl+C", "failure"])
+@pytest.mark.parametrize("kind", ["power failure", "lucky power failure", "Ctrl+C", "failure"])
 @pytest.mark.parametrize(
     ("script", "begin"),
     [("install.sh", _from_before), ("update.sh", _installed)],
@@ -462,12 +617,18 @@ def test_no_disturbance_costs_the_machine_its_service_or_its_data(
         result = victim.run(script)
         step = victim.steps[number - 1]
         # Manches darf scheitern. Aber wem der Strom ausfällt, der endet auch.
-        if kind == "power failure":
+        if "power failure" in kind:
             assert result.returncode == -signal.SIGKILL, step
             victim.switch_on()
         elif kind == "Ctrl+C" and "abgeschlossen" not in result.stdout:  # Danach kommt es zu spät.
-            assert result.returncode == 128 + signal.SIGINT, step
+            # Solange install.sh nur nachsieht, hat es nichts aufzuräumen.
+            only_looks = script == "install.sh" and "diff --name-only HEAD" in step
+            assert result.returncode == (-signal.SIGINT if only_looks else 128 + signal.SIGINT), (
+                step
+            )
         victim.disturb(0, None)
+        if number % 2:
+            victim.loses_power()  # Ein Unglück kommt selten allein.
         service = victim.service
         if service is None or service.program != service.interface or not victim.has_window:
             return f"{step}: {service}, window {victim.has_window}\n{result.stderr}"
@@ -477,6 +638,8 @@ def test_no_disturbance_costs_the_machine_its_service_or_its_data(
         again = victim.run(script)
         if again.returncode != 0 or victim.zero_point != "2" or _left_over(victim):
             return f"{step}: Danach {victim.zero_point}, {_left_over(victim)}\n{again.stderr}"
+        if _checked_out(victim) != victim.service.program:
+            return f"{step}: {victim.git('status', '--short')}"
         shutil.rmtree(victim.folder)
         return None
 

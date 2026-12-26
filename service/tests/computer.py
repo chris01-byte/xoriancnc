@@ -4,6 +4,9 @@ Echt sind die Skripte, die Units, git und alles, was umbenannt und kopiert wird.
 systemd und alles, was root oder ein Netz bräuchte. Jeder Schritt steht danach in
 :attr:`Computer.steps`. An jedem kann der Strom ausfallen, jemand ``Strg+C`` drücken oder ein Befehl
 scheitern.
+
+Fällt der Strom aus, ist jede Datei leer, die seit dem letzten ``sync`` geschrieben wurde. So war es
+auf einem echten ext4. Nur git wartet von selbst, bis sein Bestand auf der Platte steht.
 """
 
 from __future__ import annotations
@@ -16,8 +19,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
-Disturbance = Literal["power failure", "Ctrl+C", "failure"]
-"""Wer ``Strg+C`` drückt, drückt es oft mehrmals. Es trifft deshalb auch jeden weiteren Schritt."""
+Disturbance = Literal["power failure", "lucky power failure", "Ctrl+C", "failure"]
+"""Wer ``Strg+C`` drückt, drückt es oft mehrmals. Es trifft deshalb auch jeden weiteren Schritt.
+Mit Glück steht bei einem Stromausfall schon alles auf der Platte."""
 
 _MOVED: Final = ("/etc/", "/var/lib/xoriancnc", "/home/", "/run/xoriancnc")
 """Diese Ordner liegen hier im Ordner des Tests."""
@@ -40,6 +44,23 @@ program="$computer/opt/xoriancnc"
 name="${0##*/}"
 PATH="${PATH#*:}"  # Ab hier die echten Befehle.
 
+# Alles außer dem Bestand von git, mit Weg. Benennt jemand eine Datei um, bleibt sie dieselbe.
+files() {
+  find "$computer"/{etc,opt,var} -name .git -prune -o -type f -printf '%i:%T@:%s %p\n'
+}
+settle() { files | cut -d ' ' -f 1 > "$computer/on-disk"; }
+lose_what_is_not_on_the_disk() {
+  files | while read -r file path; do
+    grep -qxF "$file" "$computer/on-disk" || : > "$path"
+  done
+}
+
+# Diese beiden ruft nur der Test auf. Sie sind keine Schritte.
+case "$name" in
+  settle) settle; exit ;;
+  lose) lose_what_is_not_on_the_disk; exit ;;
+esac
+
 # Was ein Befehl hinterlässt, der mittendrin aufhört.
 stop_halfway() {
   case "$step" in
@@ -59,14 +80,20 @@ step="$name $*"
 printf '%s\n' "${step//$'\n'/ }" >> "$computer/steps"
 mapfile -t steps < "$computer/steps"
 if [[ -e "$computer/disturbance" ]]; then
-  read -r number kind < "$computer/disturbance"
-  ((${#steps[@]} != number)) || stop_halfway "$@"
-  if [[ "$kind" == Ctrl+C ]] && ((${#steps[@]} >= number)); then
+  { read -r where; read -r kind; } < "$computer/disturbance"
+  is_here=false
+  # shellcheck disable=SC2053
+  if [[ "${#steps[@]}" == "$where" || "$step" == $where ]]; then
+    is_here=true
+    stop_halfway "$@"
+  fi
+  if [[ "$kind" == Ctrl+C ]] && ((${#steps[@]} >= where)); then
     kill -INT 0
-  elif ((${#steps[@]} == number)); then
+  elif [[ "$is_here" == true ]]; then
     case "$kind" in
-      "power failure")
+      *"power failure")
         [[ "$step" != *" merge "* ]] || touch "$program/.git/index.lock"
+        [[ "$kind" == lucky* ]] || lose_what_is_not_on_the_disk
         kill -KILL 0
         ;;
       failure) exit 1 ;;
@@ -177,6 +204,7 @@ case "$name" in
     printf 'Avail\n%8s\n' "$(cat "$computer/free-for-$place" 2>/dev/null || echo 9999)"
     ;;
   pgrep) [[ -e "$computer/git-runs" ]] ;;
+  sync) settle ;;
   cp|mv|rm|touch|git) exec "$name" "$@" ;;
 esac
 """
@@ -250,7 +278,7 @@ class Computer:
         for name, text in {"command": _COMMAND, "python": _PYTHON}.items():
             cls._write(folder / name, text.replace("@COMPUTER@", str(folder)))
             (folder / name).chmod(0o755)
-        for name in (*_REAL, *_PRETENDED):
+        for name in (*_REAL, *_PRETENDED, "settle", "lose"):
             (folder / "bin" / name).symlink_to("../command")
         computer.says("idle")
         return computer
@@ -316,12 +344,16 @@ class Computer:
         self.switch_on()
 
     def publish(self, version: str, *changed: Path) -> None:
-        """Veröffentliche eine Fassung: ``version`` und ``changed`` sind anders, eine kommt dazu."""
+        """Veröffentliche eine Fassung: ``version`` und ``changed`` sind anders, eine kommt dazu.
+
+        In ``changed`` steht am Ende eine Zeile mehr.
+        """
         self.git("clone", "--quiet", "origin.git", "elsewhere", place=".")
         for name in ("version", f"profiles/{version}.toml"):
             self._write(self.folder / "elsewhere" / name, version)
         for path in changed:
-            self._write(self.folder / "elsewhere" / path.relative_to(self.program), "# Neu")
+            with (self.folder / "elsewhere" / path.relative_to(self.program)).open("a") as file:
+                file.write("# Neu\n")
         self.git("add", ".", place="elsewhere")
         self.git("commit", "--quiet", f"--message={version}", place="elsewhere")
         self.git("push", "--quiet", "origin", "main", place="elsewhere")
@@ -368,6 +400,8 @@ class Computer:
 
     def run(self, script: str, *arguments: str) -> subprocess.CompletedProcess[str]:
         """Führe ein Skript aus ``deploy`` aus, so wie root es täte."""
+        # Seit dem letzten ist so viel Zeit vergangen, dass alles auf der Platte steht.
+        self._call("settle")
         (self.folder / "steps").write_text("", encoding="utf-8")
         environment = {"PATH": self._path, "HOME": str(self.folder), "LANG": "C.UTF-8"}
         return subprocess.run(
@@ -388,11 +422,16 @@ class Computer:
 
     def systemctl(self, *arguments: str) -> int:
         """Rufe systemctl auf, so wie ein Mensch am Terminal."""
-        return subprocess.run(
-            [str(self.folder / "bin/systemctl"), *arguments],
-            check=False,
-            env={"PATH": self._path},
-        ).returncode
+        return self._call("systemctl", *arguments)
+
+    def _call(self, name: str, *arguments: str) -> int:
+        command = [str(self.folder / "bin" / name), *arguments]
+        return subprocess.run(command, check=False, env={"PATH": self._path}).returncode
+
+    def loses_power(self) -> None:
+        """Lass den Strom ausfallen, ein paar Sekunden nach dem letzten Skript, und schalte ein."""
+        self._call("lose")
+        self.switch_on()
 
     def switch_on(self) -> None:
         """Starte den Rechner. Danach läuft, was eingerichtet ist."""
@@ -405,13 +444,13 @@ class Computer:
             if (self.folder / f"enabled-{unit}").exists():
                 self.systemctl("start", unit)
 
-    def disturb(self, step: int, kind: Disturbance | None) -> None:
-        """Störe das nächste Skript bei diesem Schritt."""
+    def disturb(self, step: int | str, kind: Disturbance | None) -> None:
+        """Störe das nächste Skript bei diesem Schritt, nach seiner Nummer oder einem Muster."""
         place = self.folder / "disturbance"
         if kind is None:
             place.unlink(missing_ok=True)
         else:
-            self._write(place, f"{step} {kind}")
+            self._write(place, f"{step}\n{kind}")
 
     def fails(self, pattern: str | None) -> None:
         """Lass jeden Befehl scheitern, auf den das Muster passt."""
