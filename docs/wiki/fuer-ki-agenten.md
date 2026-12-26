@@ -38,8 +38,10 @@ Menschen beim Bedienen helfen.
 | Programme hochladen, laden und prüfen, den Status lesen | ja | nein, das kommt mit einer [eigenen Rolle](#geplant-agenten-bereiten-aufträge-vor) |
 | einschalten, fahren, starten, Befunde oder ein Werkzeug bestätigen | ja | **nein, nie** |
 
-**Ob es der Simulator ist,** sagt der Status: `link.hostmot2` ist dann `"sim"`. Prüfe das vor dem ersten
-Kommando. Steht dort etwas anderes, hängt eine echte Karte daran, und du schickst nichts.
+**Ob es der Simulator ist,** sagt der Status: `link.hostmot2` ist dann `"sim"`. Prüfe das vor **jedem**
+Kommando, denn das Profil kann unter derselben Verbindung wechseln. Steht dort etwas anderes, hängt eine echte
+Karte daran, und du schickst nichts. Der Befehl `--profile profiles/sim.toml` beweist es nicht: Er zählt nur
+beim allerersten Start.
 
 ## Welche Quelle gilt
 
@@ -105,7 +107,8 @@ Frage zuerst, was du nicht wissen kannst:
 | Wie weit fahren die Achsen? | steht im Maschinenprofil, `travel_min_mm` und `travel_max_mm` |
 | Welche Drehzahlen schafft die Spindel? | steht im Maschinenprofil, `rpm_min` und `rpm_max` |
 
-Halte dich an die [Regeln für Programme](programme.md) und lass das Ergebnis am Simulator prüfen. Gib dem
+Halte dich an die [Regeln für Programme](programme.md) und lass das Ergebnis am Simulator prüfen. Der kennt
+nur seinen eigenen Verfahrweg, seine Werkzeuge und seinen Nullpunkt, nicht die der echten Maschine. Gib dem
 Menschen dazu eine kurze Liste: Rohteil, Nullpunkt, Werkzeuge, erwartete Dauer. Schreib auch, was du nicht
 weißt.
 

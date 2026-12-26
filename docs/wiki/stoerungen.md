@@ -61,7 +61,7 @@ Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Die häuf
 | Meldung | Abhilfe |
 |---|---|
 | „LinuxCNC ist auf diesem Rechner nicht installiert." | `sudo apt install linuxcnc-uspace` |
-| „Das Python-Modul von LinuxCNC fehlt." | Die Umgebung wurde ohne `--system-site-packages` angelegt. Ordner `.venv` löschen und neu [einrichten](inbetriebnahme.md#teil-1-im-simulator) |
+| „Das Python-Modul von LinuxCNC fehlt." | Zuerst `sudo apt install linuxcnc-uspace`. War es schon da, wurde die Umgebung ohne `--system-site-packages` angelegt: Service mit `Strg+C` beenden, Ordner `.venv` löschen und neu [einrichten](inbetriebnahme.md#teil-1-im-simulator) |
 | Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es dort beenden. XorianCNC tut das absichtlich nicht selbst |
 | „… hat sich beim Start beendet" | Meist ein Fehler im Profil oder in eigenen HAL-Zeilen. Datei und Zeile stehen in der Ausgabe |
 | „Die Freigabekette …" | Eigene HAL-Zeilen verändern die Schutzschaltung. Zeilen prüfen |
@@ -82,7 +82,8 @@ Ist **„Start“** grau, fehlt eine Voraussetzung:
 
 Erscheint eine davon, die Maschine nicht weiter benutzen. Protokoll speichern und Hilfe holen.
 
-- Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet
+- Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet. Nur in der Referenzfahrt kann es an einem
+  Referenzschalter liegen, dann steht der Grund gleich danach
 - LinuxCNC hat die Maschine nicht ausgeschaltet
 - Der Jog der Achse … endet nicht
 - Achse … verlässt den geprüften Bereich
@@ -97,5 +98,5 @@ Wer einen Fehler meldet, hilft mit drei Dingen am meisten:
 3. einem Satz, was man erwartet hat und was stattdessen geschah
 
 Gemeldet wird auf [GitHub unter „Issues“](https://github.com/chris01-byte/xoriancnc/issues). Die Seite ist
-öffentlich, im Protokoll stehen Namen von Programmen und Adressen aus dem eigenen Netz. Vorher durchsehen. Den
-Zugangsschlüssel enthält es nicht.
+öffentlich. Im Protokoll stehen Namen von Programmen, MDI-Zeilen, die Werkzeugtabelle, Pfade mit dem Namen des
+Benutzerkontos und Adressen aus dem eigenen Netz. Vorher durchsehen. Den Zugangsschlüssel enthält es nicht.

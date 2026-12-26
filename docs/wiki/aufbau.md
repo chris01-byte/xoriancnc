@@ -70,12 +70,12 @@ Was wann erlaubt ist, steht in einer Tabelle, die ein Test Zelle für Zelle mit 
 
 ## Der Weg eines Programms
 
-1. **Hochladen** speichert die Datei. Gefährliche Befehle lehnt der Service ab.
+1. **Hochladen** speichert die Datei. Befehle, die auf dem Rechner Dateien schreiben oder Programme starten,
+   lehnt der Service ab.
 2. **Laden** macht eine unveränderliche Laufkopie. Nur sie öffnet LinuxCNC.
 3. **Vorschau:** Ein eigener Prozess rechnet die Bahn mit demselben Interpreter, den auch LinuxCNC benutzt. Er
    hat höchstens 15 s und 600 MiB.
-4. **Startprüfung** vergleicht die Bahn mit Verfahrweg, Werkzeugtabelle und Nullpunkt und gibt eine Kennung
-   aus.
+4. **Startprüfung** vergleicht die Bahn mit Verfahrweg und Werkzeugtabelle und gibt eine Kennung aus.
 5. **Start** gilt nur mit dieser Kennung. Hat sich seitdem etwas geändert, ist sie wertlos.
 6. **Im Lauf** vergleicht der Maschinenprozess die wirkliche Lage mit dem geprüften Bereich.
 

@@ -88,8 +88,8 @@ Die Antwort trägt dieselbe `id`:
 - **Die `id` muss zufällig sein,** nicht gezählt. Sonst hält der Service den Stopp eines Geräts für den eines
   anderen.
 - **`seen_at` ist das letzte `sent_at` aus dem Status.** Damit lehnt der Service ab, was jemand vor einer
-  veralteten Anzeige entschieden hat: Kommandos ab 2 s, einen gehaltenen Jog und das Fortsetzen ab 0,5 s. Ohne
-  `seen_at` fehlt dieser Schutz.
+  veralteten Anzeige entschieden hat: Kommandos ab 2 s, einen gehaltenen Jog, das Fortsetzen und die
+  Bestätigung eines Werkzeugs ab 0,5 s. Ohne `seen_at` fehlt dieser Schutz.
 - **`accepted` heißt:** Es ist geschehen, oder die Bewegung hat begonnen. Ob sie gelingt, sagt der Status.
 - **Kommandos, die anhalten,** bestätigt der Service zweimal: `command.received` sofort und
   `command.response`, wenn alles steht. Nur bei `jog.stop` heißt die zweite Antwort: Die Achse bremst.
@@ -104,7 +104,8 @@ Für einzelne Kommandos von der Kommandozeile gibt es ein fertiges Werkzeug:
 
 ## Ein Programm hochladen, prüfen und starten
 
-1. `PUT /api/v1/programs/teil.ngc` mit dem Text als Body. `422` heißt: gesperrter Befehl, mit Zeile.
+1. `PUT /api/v1/programs/teil.ngc` mit dem Text als Body und der Kopfzeile `Content-Type: text/plain`. `422`
+   heißt: gesperrter Befehl, mit Zeile.
 2. `program.load` mit dem Namen.
 3. `program.check`. Die Antwort kann 25 s dauern und trägt in `data` die `check_id` und die Befunde.
 4. Befunde mit `severity: "block"` sperren den Start. Solche mit `"confirm"` muss **ein Mensch** beurteilen.

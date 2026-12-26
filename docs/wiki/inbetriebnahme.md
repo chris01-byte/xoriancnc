@@ -15,7 +15,7 @@ Danach steht, was bis zur echten Maschine noch fehlt.
 
 ## Was man braucht
 
-- Einen Rechner oder eine virtuelle Maschine mit **Ubuntu 26.04** (64 Bit). Andere Versionen haben kein
+- Einen Rechner oder eine virtuelle Maschine mit **Ubuntu 26.04** (64 Bit). Ältere Versionen haben kein
   passendes LinuxCNC im Archiv.
 - Internet für die Installation, danach nicht mehr.
 - Einen Bildschirm ab 1280 × 800, mit Maus oder Touchscreen.
@@ -97,6 +97,10 @@ aus.
 
 ![Die Oberfläche nach dem Start](bilder/nach-dem-start.png)
 
+> [!IMPORTANT]
+> `--profile` zählt nur beim allerersten Start. Danach gilt immer das Profil, das zuletzt unter **„Konfiguration“** aktiviert wurde. Vor dem Einschalten im
+> Zweifel unter **„Diagnose“** nachsehen: Neben „HostMot2 / Mesa“ muss **„Simulation“** stehen.
+
 Der Schlüssel gilt, bis der Rechner neu startet. Ist das Fenster zu, zeigt ein zweites Terminal die Adresse
 noch einmal:
 
@@ -108,7 +112,8 @@ Beendet wird XorianCNC mit `Strg+C` in dem Terminal, in dem es läuft.
 
 ## Teil 2: Das erste Programm
 
-Der Simulator verhält sich wie eine Maschine, nur ohne Motoren. Man kann nichts kaputt machen.
+Der Simulator verhält sich wie eine Maschine, nur ohne Motoren. Solange er läuft, kann man nichts kaputt
+machen.
 
 **Einschalten und referenzieren**
 
@@ -119,14 +124,15 @@ Der Simulator verhält sich wie eine Maschine, nur ohne Motoren. Man kann nichts
 
 **Von Hand fahren**
 
-3. Unter **„Schrittweite“** 1 mm wählen und eine Taste des Kreuzes drücken. Der Istwert links ändert sich um
-   genau 1 mm.
+3. Unter **„Schrittweite“** 1 mm wählen und X+, Y+ oder Z− drücken. Der Istwert links ändert sich um genau 1
+   mm. In die anderen Richtungen geht es nach der Referenzfahrt nicht weiter, dort endet der Verfahrweg.
 4. **„Dauernd“** wählen und eine Taste halten. Die Achse fährt, bis man loslässt.
 
 **Nullpunkt setzen**
 
 5. X und Y etwa in die Mitte fahren. Dann **„X auf 0 setzen“** drücken und bestätigen, ebenso für Y. Jetzt
-   zählt das Programm von hier aus. Z bleibt für dieses Beispiel, wo es ist.
+   zählt das Programm von hier aus. Z bleibt für dieses Beispiel, wo es ist. Wie man Z bei einem echten
+   Werkstück setzt, steht unter [Z einrichten](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt).
 
 **Programm laden und starten**
 
@@ -138,7 +144,7 @@ Der Simulator verhält sich wie eine Maschine, nur ohne Motoren. Man kann nichts
    gesperrt“**, steht der Grund dabei, meist ein Nullpunkt zu nah am Rand.
 10. **„Programm starten“** drücken. Zeile, Fortschritt und Bahn laufen mit, bis **„Fertig“** da steht.
 
-Oben rechts steht immer **„Stopp“**. Es hält jede Bewegung an. Am besten gleich ausprobieren, solange nichts
+Oben rechts steht **„Stopp“**. Es hält jede Bewegung an. Am besten gleich ausprobieren, solange nichts
 passieren kann.
 
 Mehr dazu unter [Bedienung](bedienung.md).
@@ -193,8 +199,10 @@ erreicht sind:
 | **„Kein Zugang“** | Der Teil hinter dem `#` fehlt. Adresse mit `--show-link` noch einmal holen |
 | **„Steuerung ausgefallen“** | Die Ursache steht dabei, siehe [Störungen](stoerungen.md#die-steuerung-startet-nicht) |
 | „LinuxCNC ist auf diesem Rechner nicht installiert." | Schritt 1 wiederholen |
-| „Das Python-Modul von LinuxCNC fehlt." | Den Ordner `.venv` löschen und Schritt 3 wiederholen |
+| „Das Python-Modul von LinuxCNC fehlt." | Schritt 1 wiederholen. Hilft das nicht, den Service beenden, den Ordner `.venv` löschen und Schritt 3 wiederholen |
 | Die Bahn ist nicht zu sehen, alles andere geht | Dem Browser fehlt WebGL. In einer virtuellen Maschine 3D-Beschleunigung einschalten |
 | Der Browser läuft auf einem anderen Rechner | [Über einen SSH-Tunnel](../../README.md#von-einem-anderen-rechner-aus) |
 
-Neuere Fassung holen: XorianCNC beenden, `git pull` eingeben und die Schritte 3 bis 5 wiederholen.
+**Neuere Fassung holen:** XorianCNC beenden, `git pull` eingeben und die Schritte 3 bis 5 wiederholen. Ist der
+Pull Request 13 inzwischen übernommen, vorher `git switch main` eingeben. Das gespeicherte Maschinenprofil
+ändert sich dabei nicht.

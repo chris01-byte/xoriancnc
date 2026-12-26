@@ -40,7 +40,8 @@ velocity_mm_min = 600.0
 | `[spindle]` | Drehzahlen, Ansteuerung, Messwerte vom Umrichter | ja |
 | `[program]` | Werte für den Probelauf, zurzeit ohne Wirkung | ja |
 | `[safety]` | Rückmeldung des Not-Aus | bei einer Mesa-Karte |
-| `[probe]` | Taster und Messtaster, zurzeit ohne Wirkung | nein |
+| `[probe]` | Taster und Messtaster. Das Antasten ist zurzeit gesperrt, aber an einer Karte hält ein ausgelöster Taster jede Fahrt an | nein |
+| `[diagnostics]` | Hinweis für die Anzeige, dass Signale nur simuliert sind | nein |
 
 **Jedes Feld mit Grenzen und Bedeutung** nennt die [Nachschlageseite](referenz/maschinenprofil.md).
 
@@ -51,25 +52,29 @@ startet absichtlich nicht, solange noch ein `TODO` darin steht.
 ## Ein Profil anlegen
 
 1. Ansicht **„Konfiguration“** öffnen und die Rückfrage bestätigen.
-2. **„Entwurf aus Profil erstellen“** kopiert ein vorhandenes Profil. Das aktive Profil selbst lässt sich
-   nicht ändern.
-3. Der **„Assistent“** führt in sechs Schritten durch die wichtigsten Werte. Im **„Expertenmodus“** bearbeitet
-   man den Text selbst.
+2. **„Entwurf aus Profil erstellen“** kopiert das aktive Profil. Es selbst lässt sich nicht ändern.
+3. Im **„Assistent“** Name, Art der Steuerung, Karte und Adresse eintragen. Alles andere, auch Achsen,
+   Schalter und Spindel, gehört in den **„Expertenmodus“**. Dort bearbeitet man den Text selbst.
 4. **„Entwurf speichern“** geht auch, wenn noch etwas fehlt.
-5. **„Prüfen“** nennt jeden Fehler mit Stelle, erwartetem und gefundenem Wert.
+5. **„Prüfen“** nennt die Fehler, meist mit Stelle, erwartetem und gefundenem Wert. Nach jeder Korrektur noch
+   einmal prüfen: Manche Fehler zeigen sich erst, wenn andere behoben sind.
 6. Maschine ausschalten, dann **„Validiertes Profil aktivieren“**. Die Steuerung startet neu. Scheitert das,
-   läuft das vorige Profil weiter.
+   startet das vorige Profil wieder.
 
-Danach einschalten, neu referenzieren und die Nullpunkte prüfen.
+**Werkzeuge und Nullpunkte gehören zum Profil.** Ein neues Profil hat noch keine Werkzeuge, und alle
+Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und beides neu anlegen.
+
+> [!IMPORTANT]
+> Ein aktiviertes Profil gilt auch nach jedem Neustart. Die Angabe `--profile` beim Start zählt nur beim allerersten Mal.
 
 ## Welche Angaben man braucht
 
 | Angabe | Woher |
 |---|---|
-| Verfahrwege | messen. Lieber einige Millimeter weniger als bis zum Anschlag |
+| Verfahrwege | vom Schaltpunkt des Referenzschalters aus messen. Er liegt 1 mm außerhalb des Verfahrwegs. Lieber einige Millimeter weniger als bis zum Anschlag |
 | Schritte je Millimeter | Schritte je Umdrehung × Mikroschritte ÷ Spindelsteigung. Danach mit der Messuhr prüfen |
 | Höchstgeschwindigkeit, Beschleunigung | Datenblatt des Antriebs, dann vorsichtig herantasten |
-| Richtung und Reihenfolge der Referenzfahrt | **Z zuerst und nach oben,** damit das Werkzeug frei ist |
+| Richtung und Reihenfolge der Referenzfahrt | **Z zuerst und nach oben,** damit das Werkzeug frei ist. Der Service prüft das nicht |
 | Eingänge und Ausgänge | Handbuch der Karte und eigener Schaltplan |
 | Drehzahlen der Spindel | Datenblatt |
 
