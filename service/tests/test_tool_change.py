@@ -169,7 +169,7 @@ def test_z_is_on_top_before_anyone_reaches_in(
     workplace.accept("mdi.execute", line="T2 M6")
     change = _wait_for_the_change(workplace)
 
-    (request,) = _requests(observer, begin)
+    request = _the_request(observer, begin)
     assert request.pins[Z] == pytest.approx(0.0, abs=_ON_TOP_MM)
     way = [sample for sample in observer.samples() if begin <= sample.time <= request.time]
     for pin, place in ((X, 40.0), (Y, 30.0)):
@@ -520,7 +520,7 @@ def _while_waiting(observer: Observer) -> Sample:
 
 def _rising(observer: Observer, begin: float) -> list[Sample]:
     """Jeder Augenblick, in dem Z am Ende der Kontur nach oben fährt."""
-    (request,) = _requests(observer, begin)
+    request = _the_request(observer, begin)
     way = [
         sample
         for sample in _since(observer, begin)
@@ -528,6 +528,13 @@ def _rising(observer: Observer, begin: float) -> list[Sample]:
     ]
     assert len(way) > 10
     return way
+
+
+def _the_request(observer: Observer, begin: float) -> Sample:
+    """Nenne den einzigen. Der Service sieht ihn manchmal, bevor der Beobachter ihn aufschreibt."""
+    Rig.wait(lambda: bool(_requests(observer, begin)), "vom Beobachter aufgezeichnet", 2.0)
+    (request,) = _requests(observer, begin)
+    return request
 
 
 def _requests(observer: Observer, begin: float) -> list[Sample]:
