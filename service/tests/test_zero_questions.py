@@ -609,6 +609,28 @@ CASES = {
         uses=_uses(1, 3),
     ),
     # Gedreht hängen X und Y aneinander. Ist eine davon unklar, ist es auch die andere.
+    # In G55 nimmt das Programm jede zurück. Welche in G54 gelten soll, weiß niemand.
+    "cut off, and this program takes it back for the other system": Case(
+        _with(shift_x=60.0),
+        "Ob für G54 eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile dazu in "
+        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, es "
+        "waren zu viele verschiedene nacheinander, oder die Notiz dazu fehlt, etwa nach einem "
+        "Update. Jetzt gilt X 60 mm. Dieses Programm nimmt sie in G55 zurück. Für G54 galt davor "
+        "eine um Z 4 mm. Der Nullpunkt liegt dadurch woanders: Z um -4 mm. Stimmt das nicht, in "
+        "MDI G92.1 eingeben, den Nullpunkt neu setzen und neu prüfen.",
+        seen={(1, Z): 4.0},
+        unclear=((1, X),),
+        uses=(_use(1), _use(2, never=ALL)),
+    ),
+    "cut off, nothing holds, and the other system needs none": Case(
+        _with(),
+        "Ob für G54 eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile dazu in "
+        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, es "
+        "waren zu viele verschiedene nacheinander, oder die Notiz dazu fehlt, etwa nach einem "
+        "Update. Jetzt gilt keine. Stimmt das nicht, den Nullpunkt neu setzen und neu prüfen.",
+        unclear=((1, X),),
+        uses=(_use(1), _use(2, never=ALL)),
+    ),
     "cut off in a rotated system": Case(
         _with(rotation=90.0),
         "Ob für G54 eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile dazu in "
