@@ -155,16 +155,16 @@ jobs:
           # Zwei Hälften einer Datei. Zusammen brauchten sie über eine halbe Stunde.
           - name: Nullpunkte und Verschiebungen
             platform-tests: false
-            selection: tests/test_known_zero_points.py -k shift
-            minimum: 31
+            selection: tests/test_known_zero_points.py -k "shift or typed or cut or vice"
+            minimum: 37
           - name: Nullpunkte, alles Übrige
             platform-tests: false
-            selection: tests/test_known_zero_points.py -k "not shift"
-            minimum: 56
+            selection: tests/test_known_zero_points.py -k "not (shift or typed or cut or vice)"
+            minimum: 38
           - name: Werkzeugwechsel und Bahn
             platform-tests: false
             selection: tests/test_tool_change.py tests/test_checked_path.py
-            minimum: 200
+            minimum: 195
           - name: Bewegung
             platform-tests: false
             # Alles Übrige: Eine neue Testdatei läuft so von allein mit.

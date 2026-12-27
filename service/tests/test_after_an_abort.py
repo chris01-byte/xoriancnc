@@ -203,18 +203,18 @@ def test_the_line_number_is_no_unit(workplace: Workplace) -> None:
 
 
 @pytest.mark.parametrize("read_ahead", ["G92 X0", "G92.1", "G52 X1", "G10 L20 P1 X0"])
-def test_a_stop_keeps_the_zero_point_of_the_operator(workplace: Workplace, read_ahead: str) -> None:
-    """# SAFETY: Er lag bei X 50. Nach dem Stopp vor einem nie erreichten G92 galt X 70."""
-    for line in ("G10 L2 P1 X5 Y5 Z0", "G53 G0 X50 Y50 Z-20", "G92 X0 Y0"):
+def test_after_a_stop_zero_is_where_the_program_had_it(
+    workplace: Workplace, read_ahead: str
+) -> None:
+    """# SAFETY: Sie lag bei X 50. Nach dem Stopp vor einem nie erreichten G92 galt X 70."""
+    for line in ("G53 G0 X50 Y50 Z-20", "G10 L2 P1 X55 Y50 Z0"):
         workplace.rig.move(line)
-    origin = _origin(workplace)
-    assert origin["position"]["x"] == pytest.approx(50.0, abs=0.001)
-    _run_into(workplace, f"G1 X20 F300\n{read_ahead}\nG1 X0\n{_REST}")
+    _run_into(workplace, f"G52 X-5\nG1 X20 F300\n{read_ahead}\nG1 X0\n{_REST}")
 
     _stop(workplace)
 
     after = _origin(workplace)
-    assert after["position"] == pytest.approx(origin["position"], abs=0.001)
+    assert after["position"] == pytest.approx({"x": 50.0, "y": 50.0, "z": 0.0}, abs=0.001)
     assert after["g92_active"] is True
 
 
@@ -237,15 +237,14 @@ def test_a_program_that_never_ran_leaves_nothing_behind(workplace: Workplace, pr
         assert _machine_position(workplace)["x"] == pytest.approx(2.0, abs=0.01)
 
 
-def test_a_stop_while_aligning_keeps_the_zero_point_of_the_operator(workplace: Workplace) -> None:
+def test_after_a_stop_while_aligning_zero_is_where_the_program_had_it(workplace: Workplace) -> None:
     """# SAFETY: Nach dem Not-Aus nennt LinuxCNC beim Abgleich 50 ms lang ein G92, das es nur
     vorausgelesen hatte. Kam genau da ein Stopp, galt es ab jetzt."""
     linuxcnc = importlib.import_module("linuxcnc")  # Unser Status käme dafür zu spät.
     rig, stat = workplace.rig, linuxcnc.stat()
     rig.move("G53 G0 X50 Y50 Z-20")
-    rig.move("G92 X0 Y0")
-    before = _origin(workplace)
-    _run_into(workplace, f"G1 X20 F300\nG92 X0 Z0\nG55\nG1 X0\n{_REST}")
+    rig.move("G10 L2 P1 X55 Y50 Z0")
+    _run_into(workplace, f"G52 X-5\nG1 X20 F300\nG92 X0 Z0\nG55\nG1 X0\n{_REST}")
     _set_estop_chain(closed=False)
     rig.until("estop")
     _set_estop_chain(closed=True)
@@ -262,7 +261,8 @@ def test_a_stop_while_aligning_keeps_the_zero_point_of_the_operator(workplace: W
     rig.accept("program.stop")
     rig.until("idle")
 
-    assert _origin(workplace)["position"] == pytest.approx(before["position"], abs=0.001)
+    after = _origin(workplace)["position"]
+    assert after == pytest.approx({"x": 50.0, "y": 50.0, "z": 0.0}, abs=0.001)
 
 
 def test_after_a_stop_nothing_moves(workplace: Workplace, observer: Observer) -> None:

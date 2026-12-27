@@ -154,7 +154,7 @@ def test_nothing_homes_while_the_switches_cannot_be_read(profile: MachineProfile
             "wcs.zero_axis",
             {"axis": "z"},
             "wcs.zero_axis",
-            {"axis": "z", "clears_shift": False},
+            {"axis": "z"},
         ),
         ("idle", "mdi.execute", {"line": "G0 X20"}, "mdi.execute", {"line": "G0 X20"}),
         (

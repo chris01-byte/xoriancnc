@@ -80,13 +80,14 @@ _HERE = Offsets(1, (10.0, 20.0, -5.0))
 
 
 def _differences(
-    directory: Path, text: str, *others: Offsets, limits: Limits | None = None
+    directory: Path, text: str, *others: Offsets, decisive: int = 1, limits: Limits | None = None
 ) -> tuple[int | None, ...]:
     job = PreviewJob(
         "part.ngc",
         f"{text}\nM2\n".encode(),
         start=StartState((1.0, 2.0, -3.0), _HERE),
         other_starts=tuple(OtherStart(offsets, b"5220\t1.0\n") for offsets in others),
+        decisive_starts=decisive,
     )
     (directory / PROGRAM_FILE).write_bytes(job.program)
     (directory / PARAMETER_FILE).write_bytes(job.parameters)
@@ -131,6 +132,14 @@ def test_if_the_first_makes_no_difference_nobody_asks_for_the_rest(tmp_path: Pat
     assert _differences(tmp_path, "G0 X5") == ()
 
 
+def test_all_that_decide_have_to_make_no_difference(tmp_path: Path) -> None:
+    """# SAFETY: Bei einer abgebrochenen Wahl rechnet jemand mit G54 oder mit G55. Von G54 aus fuhr
+    es denselben Weg, und nach G55 sah niemand mehr (B-177)."""
+    moved = replace(_HERE, origin=(70.0, 20.0, -5.0))
+    assert _differences(tmp_path, "G0 X5", _HERE, moved, moved, decisive=2) == (None, 1, 1)
+    assert _differences(tmp_path, "G0 X5", _HERE, _HERE, moved, decisive=2) == (None, None, None)
+
+
 def test_a_program_that_fails_from_there_goes_elsewhere(tmp_path: Path) -> None:
     """Es liest einen Nullpunkt, und danach richtet sich, ob es weiterläuft."""
     start = StartState((1.0, 2.0, -3.0), _HERE)
@@ -158,6 +167,8 @@ def test_all_comparisons_together_have_one_limit(tmp_path: Path) -> None:
 
 def test_the_order_survives_the_way_to_the_process() -> None:
     others = (OtherStart(_HERE, b"5221\t1.0\n"), OtherStart(Offsets(3), b""))
-    job = PreviewJob("part.ngc", b"M2\n", other_starts=others)
-    assert job_from_options(job.options()).other_starts == others
+    job = PreviewJob("part.ngc", b"M2\n", other_starts=others, decisive_starts=2)
+    there = job_from_options(job.options())
+    assert (there.other_starts, there.decisive_starts) == (others, 2)
     assert job.key != replace(job, other_starts=()).key
+    assert job.key != replace(job, decisive_starts=1).key

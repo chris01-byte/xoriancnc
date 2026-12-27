@@ -87,8 +87,6 @@ class Rig:
             params.setdefault("checked_range", None)
             params.setdefault("tool_confirmed", False)
             params.setdefault("height_confirmed", False)
-        elif name == "wcs.zero_axis":
-            params.setdefault("clears_shift", False)
         return self.runtime.request(name, params).result(10.0)
 
     def accept(self, name: str, /, **params: object) -> None:

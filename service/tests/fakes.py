@@ -471,7 +471,8 @@ class FakePreviews:
         return Preview(job.key, directory / DOCUMENT_FILE, directory / ROUTE_FILE, self.summary)
 
     def _compared(self, job: PreviewJob) -> Preview:
-        """Antworte wie der Vorschauprozess: Fährt es vom ersten Stand aus genauso, zählt keiner."""
+        """Antworte wie der Vorschauprozess: Fährt es von den entscheidenden Ständen aus genauso,
+        zählt keiner."""
         if self.cannot_compare is not None:
             raise self.cannot_compare
         here = self.way(ZeroPoints.read(job.parameters).with_offsets(job.start.offsets))
@@ -479,7 +480,8 @@ class FakePreviews:
             here == self.way(ZeroPoints.read(other.parameters).with_offsets(other.offsets))
             for other in job.other_starts
         ]
-        differences = tuple(None if same[0] or equal else 1 for equal in same)
+        is_same = all(same[: job.decisive_starts])
+        differences = tuple(None if is_same or equal else 1 for equal in same)
         summary = replace(self.summary, differences=differences)
         return Preview(job.key, Path(), Path(), summary)
 

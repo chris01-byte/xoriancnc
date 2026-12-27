@@ -81,7 +81,7 @@ class Workplace:
         Was der Prüfstand selbst stellt, geht an der Bedienung vorbei.
         """
         runtime = self.rig.runtime
-        let_him_know(runtime.zero_points, Known.all_of(runtime.basis().zero))
+        let_him_know(runtime.zero_points, Known(runtime.basis().zero))
 
     def type(self, line: str) -> None:
         """Gib als Bediener eine MDI-Zeile ein und warte, bis sie ausgeführt ist."""

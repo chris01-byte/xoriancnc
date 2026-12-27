@@ -177,7 +177,7 @@ def test_a_stopped_run_is_remembered_even_after_loading(workplace: Workplace) ->
     assert codes(workplace.check()) == []
 
 
-def test_a_shift_left_over_from_a_stop_is_asked_for(workplace: Workplace) -> None:
+def test_nothing_starts_with_a_shift_left_over_from_a_stop(workplace: Workplace) -> None:
     """# SAFETY: LinuxCNC nimmt G52 und G92 nie von selbst zurück. Gestoppt in der dritten Lage,
     fuhr das Programm beim nächsten Mal im Eilgang quer durchs Teil (B-124)."""
     workplace.rig.move("M61 Q9")
@@ -191,9 +191,9 @@ def test_a_shift_left_over_from_a_stop_is_asked_for(workplace: Workplace) -> Non
 
     check = workplace.check()
     (finding,) = check["findings"]
-    assert (finding["code"], finding["line"]) == ("shift_changed", 1)
-    assert "um Z -8 mm verschoben" in finding["message"] and "G92.1" in finding["message"]
-    assert workplace.start(check)["reason"] == "confirmation_required"
+    assert (finding["code"], finding["severity"], finding["line"]) == ("shift_active", "block", 1)
+    assert "um Z -8 mm (G52" in finding["message"] and "G92.1" in finding["message"]
+    assert workplace.start(check)["reason"] == "start_blocked"
 
     workplace.rig.move("G92.1")
     assert codes(workplace.check()) == []
@@ -258,7 +258,8 @@ def test_the_sample_program_of_the_wiki_does_what_it_says(
     text = wiki.partition("```gcode\n")[2].partition("```")[0]
     assert text.count("\n") > 5
     workplace.accept("tool.table.update", tools=[_tool(1, 1, 50.0)])
-    workplace.type("G10 L2 P1 X100 Y100 Z-110 R0")
+    workplace.rig.move("G10 L2 P1 X100 Y100 Z-110 R0")
+    workplace.forget()
     workplace.load(text)
     check = workplace.check()
 
@@ -540,7 +541,8 @@ def test_a_second_start_in_g55_asks_first(
     workplace: Workplace, observer: Observer, end: str
 ) -> None:
     """# SAFETY: Das Programmende stellt auf G54 zurück. Das zweite Teil entstand daneben (B-75)."""
-    workplace.type("G10 L2 P2 X50 Y0 Z0 R0")
+    workplace.rig.move("G10 L2 P2 X50 Y0 Z0 R0")
+    workplace.forget()
     workplace.accept("wcs.set_active", wcs="g55")
     first = "%\n" if end == "%" else ""
     assert workplace.run_to_the_end(f"{first}G1 X20 F3000\n{end}\n") == "finished"

@@ -13,7 +13,7 @@ import pytest
 from core.machine.offsets import Offsets
 from core.parameter_file import ParameterFile, ParametersLostError, StoredParametersError
 from core.typed_line import act_of
-from core.zero_points import SYSTEM, Act, Known, ZeroPoints, origin_number
+from core.zero_points import FIXED_PLACES, SYSTEM, Act, Known, ZeroPoints, origin_number
 from tests.fakes import let_him_know
 
 NAME = "xoriancnc.var"
@@ -83,18 +83,18 @@ def test_what_the_operator_knows_outlives_a_restart(memory: Path, stored: Path, 
     finished: list[str] = []
     file = ParameterFile(stored, memory, lambda: (None, finished[-1] if finished else None))
     file.open(link)
-    now, act = ZeroPoints.read(file.read()), act_of("G10 L20 P1 X0", ZeroPoints())
+    now, act = ZeroPoints.read(file.read()), act_of("G28.1", ZeroPoints())
     known = file.zero_points.begins(act, now, frozenset())
     assert known.points[ORIGIN_X] == 1.0
-    # Der Bediener nullt. Was dabei herauskommt, liest der Service von selbst.
+    # Der Bediener setzt eine feste Stelle. Was dabei herauskommt, liest der Service von selbst.
     file.zero_points.accepted("line")
-    _linuxcnc_saves(link, _parameters(p5221=2.0))
+    _linuxcnc_saves(link, _parameters(p5163=-4.0, p5221=1.0))
     note = stored.with_suffix(".known")
-    unclear = Known(ZeroPoints({ORIGIN_X: 1.0}), 1, frozenset({1}), unclear=frozenset({ORIGIN_X}))
+    unclear = Known(ZeroPoints({ORIGIN_X: 1.0}), doubted=frozenset(FIXED_PLACES[28]))
     assert _soon(lambda: file.zero_points.known == unclear)
     # Dass sie zu Ende lief, sagt erst der Status. In der Datei ändert sich dabei nichts mehr.
     finished.append("line")
-    expected = Known(ZeroPoints({ORIGIN_X: 2.0}), 1, frozenset({1}))
+    expected = Known(ZeroPoints({ORIGIN_X: 1.0, FIXED_PLACES[28][2]: -4.0}))
     assert _soon(lambda: file.zero_points.known == expected)
     assert _soon(lambda: note.exists() and Known.from_text(note.read_bytes()) == expected)
     # Ab hier ist es ein Programm. Auch nach einem Ausfall kennt er, was er davor kannte.

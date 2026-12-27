@@ -412,14 +412,12 @@ def test_the_systems_a_program_works_in_are_known() -> None:
 
 def _passes(system: int, line: int, *, is_chosen: bool) -> SystemUse:
     """In diesem System fährt es nur im Eilgang und nur in X."""
-    return SystemUse(system, line, is_chosen, axes=(0,), cuts=False, cuts_with=())
+    return SystemUse(system, line, is_chosen, axes=(0,), cuts=False)
 
 
-def _cuts_of(lines: str, shift: float = 0.0) -> dict[int, tuple[int, ...] | None]:
-    """Fahre das und nenne je System die Achsen, in denen es mit der Verschiebung vom Start fräst.
-    ``None``: Es fräst dort gar nicht. ``shift`` gilt beim Start in Z."""
-    systems = _systems_after(lines, shift)
-    return {use.system: use.cuts_with if use.cuts else None for use in systems}
+def _cuts_of(lines: str) -> dict[int, bool]:
+    """Fahre das und nenne je System, ob es dort fräst."""
+    return {use.system: use.cuts for use in _systems_after(lines)}
 
 
 def _systems_after(lines: str, shift: float = 0.0) -> tuple[SystemUse, ...]:
@@ -459,59 +457,70 @@ def _systems_after(lines: str, shift: float = 0.0) -> tuple[SystemUse, ...]:
     return recorder.finish().systems
 
 
-_ALL = (0, 1, 2)
-
-
 @pytest.mark.parametrize(
     ("lines", "cuts"),
     [
-        ("G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: _ALL}),
+        ("G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: True}),
         # Zuerst nach oben, im Eilgang oder nicht. Gefräst wird erst in G55.
-        ("G0 Z20; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: None, 2: _ALL}),
-        ("G1 Z20; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: None, 2: _ALL}),
+        ("G0 Z20; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: False, 2: True}),
+        ("G1 Z20; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: False, 2: True}),
+        # Wie tief es dabei steht, sagt die Maschine. Über Z in G54 sieht dann niemand etwas.
+        ("G0 Z99; G53 G0 Z-5; G1 X5; G55; G0 X10 Y30 Z5; G1 Z-2", {1: False, 2: True}),
         # Steht das Werkzeug ganz oben, geht es dabei nach unten.
-        ("G1 Z-20; G55; G0 X10 Y30; G0 Z-35; G1 Z-42; G0 Z-20", {1: None, 2: _ALL}),
+        ("G1 Z-20; G55; G0 X10 Y30; G0 Z-35; G1 Z-42; G0 Z-20", {1: False, 2: True}),
         # Auch langsam zieht es das Werkzeug dabei nur heraus.
-        ("G0 X10 Y30 Z50; G0 Z5; G1 Z20; G55; G0 X10 Y30 Z5; G1 Z-2", {1: None, 2: _ALL}),
-        ("G0 Z20; G1 X50 Y50; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: None, 2: _ALL}),
-        ("G0 Z20; G2 X9 Y0 I5; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: None, 2: _ALL}),
+        ("G0 X10 Y30 Z50; G0 Z5; G1 Z20; G55; G0 X10 Y30 Z5; G1 Z-2", {1: False, 2: True}),
+        ("G0 Z20; G1 X50 Y50; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: False, 2: True}),
+        ("G0 Z20; G2 X9 Y0 I5; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: False, 2: True}),
+        # In zwei Stufen an das Teil heran, und dann erst nach G55 (B-175).
+        ("G0 Z18; G1 Z12; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: False, 2: True}),
+        ("G1 Z18; G1 X5 Y5; G1 Z12; G1 X9; G55; G1 X10 Y30; G1 Z5; G1 Z-2", {1: False, 2: True}),
+        # Liegt die Null auf dem Tisch, kommt es nie bis zu ihr. Dann genügt, dass es tiefer geht.
+        ("G0 X10 Y30 Z30; G1 Z12; G0 Z30; G55; G0 X10 Y30 Z30; G1 Z8", {1: True, 2: True}),
+        ("G0 Z30; G55; G0 X10 Y30 Z30; G1 Z8", {1: False, 2: True}),
+        ("G0 Z30; G1 X50 Y50; G55; G0 X10 Y30 Z30; G1 Z8", {1: False, 2: True}),
+        # Genau auf der Null zählt auch, eine Handbreit darüber nicht.
+        ("G0 X10 Y30 Z5; G1 Z0; G0 Z5; G55; G0 X10 Y30 Z5; G1 Z0.1", {1: True, 2: False}),
+        # Seine eigene Verschiebung zählt dabei mit, nach oben und nach unten.
+        ("G52 Z20; G0 X10 Y30 Z5; G1 Z-2; G52 Z0; G55; G0 X10 Y30 Z5; G1 Z-2", {1: True, 2: True}),
+        ("G52 Z-9; G0 X10 Y30 Z9; G1 Z5; G52 Z0; G55; G0 X10 Y30 Z5; G1 Z-2", {1: False, 2: True}),
         # Am Ende parkt es in G54, gleich wie, und in welcher Höhe.
-        ("G55; G0 X10 Y30 Z5; G1 Z-2; G0 Z20; G54; G0 X0 Y0", {2: _ALL, 1: None}),
-        ("G55; G0 X10 Y30 Z5; G1 Z-2; G0 Z20; G54; G1 X0 Y0", {2: _ALL, 1: None}),
-        ("G55; G0 X10 Y30 Z5; G1 Z-2; G0 Z20; G54; G1 X0 Y0 Z15", {2: _ALL, 1: None}),
-        ("G55; G0 X10 Y30 Z5; G1 Z-2; G54; G0 Z20; G1 X0 Y0", {2: _ALL, 1: None}),
-        ("G55; G0 X10 Y30 Z5; G1 Z-2; G53 G0 Z90; G54; G1 X0 Y0", {2: _ALL, 1: None}),
-        ("G55; G0 X10 Y30 Z5; G1 Z-2; G91 G28 Z0; G90 G54; G1 X0 Y0", {2: _ALL, 1: None}),
-        ("G55; G0 X10 Y30 Z5; G1 Z-2; M6; G54; G1 X0 Y0", {2: _ALL, 1: None}),
+        ("G55; G0 X10 Y30 Z5; G1 Z-2; G0 Z20; G54; G0 X0 Y0", {2: True, 1: False}),
+        ("G55; G0 X10 Y30 Z5; G1 Z-2; G0 Z20; G54; G1 X0 Y0", {2: True, 1: False}),
+        ("G55; G0 X10 Y30 Z5; G1 Z-2; G0 Z20; G54; G1 X0 Y0 Z15", {2: True, 1: False}),
+        ("G55; G0 X10 Y30 Z5; G1 Z-2; G54; G0 Z20; G1 X0 Y0", {2: True, 1: False}),
+        ("G55; G0 X10 Y30 Z5; G1 Z-2; G53 G0 Z90; G54; G1 X0 Y0", {2: True, 1: False}),
+        ("G55; G0 X10 Y30 Z5; G1 Z-2; G91 G28 Z0; G90 G54; G1 X0 Y0", {2: True, 1: False}),
+        ("G55; G0 X10 Y30 Z5; G1 Z-2; M6; G54; G1 X0 Y0", {2: True, 1: False}),
         # Von der Seite ins Teil, ohne dass es davor im Vorschub nach unten geht.
         (
             "G0 X-9 Y0 Z-1; G1 X99; G0 Z20; G55; G0 X-9 Y0 Z-1; G2 X9 Y0 I9; G0 Z20",
-            {1: _ALL, 2: _ALL},
+            {1: True, 2: True},
         ),
         # Es kennt nur die eine Höhe. Dann fräst es wohl dort.
-        ("G0 X-9 Y0 Z-1; G1 X99; G53 G0 Z90", {1: _ALL}),
+        ("G0 X-9 Y0 Z-1; G1 X99; G53 G0 Z90", {1: True}),
         # Es fährt im Vorschub an, bevor es selbst eine Höhe wählt.
-        ("G1 X50 Y50; G55; G0 X10 Y30; G0 Z5; G1 Z-2", {1: None, 2: _ALL}),
-        ("G1 X50 Y50; G0 Z20; G55; G0 X10 Y30; G0 Z5; G1 Z-2", {1: None, 2: _ALL}),
+        ("G1 X50 Y50; G55; G0 X10 Y30; G0 Z5; G1 Z-2", {1: False, 2: True}),
+        ("G1 X50 Y50; G0 Z20; G55; G0 X10 Y30; G0 Z5; G1 Z-2", {1: False, 2: True}),
         # Es wählt nie eine, oder erst beim Wegfahren. Dann fräst es, wo Z von Hand steht.
-        ("G1 X10 Y10; G1 X20", {1: (0, 1)}),
-        ("G1 X10 Y10; G1 X20; G0 Z20", {1: (0, 1)}),
+        ("G1 X10 Y10; G1 X20", {1: True}),
+        ("G1 X10 Y10; G1 X20; G0 Z20", {1: True}),
         # Nach X und Y in Maschinenkoordinaten hat er von G54 nur die Höhe gesehen.
-        ("G53 G0 X10 Y30; G0 Z5; G1 Z-2", {1: (2,)}),
-        ("G0 X10 Y30 Z5; G91 G1 Z-7", {1: _ALL}),
+        ("G53 G0 X10 Y30; G0 Z5; G1 Z-2", {1: True}),
+        ("G0 X10 Y30 Z5; G91 G1 Z-7", {1: True}),
         # X und Y stammen aus G54, die Höhe aus G55. Was davon er gesehen hat, weiß niemand.
-        ("G0 X10 Y30; G55; G0 Z5; G1 Z-2", {1: None, 2: None}),
-        ("G0 X10 Y30 Z5; G1 Z-2; G1 X20 Y5; G55; G1 Z-3", {1: _ALL, 2: None}),
+        ("G0 X10 Y30; G55; G0 Z5; G1 Z-2", {1: False, 2: False}),
+        ("G0 X10 Y30 Z5; G1 Z-2; G1 X20 Y5; G55; G1 Z-3", {1: True, 2: False}),
         # In G55 war es schon einmal. Diesmal kommt die Höhe aber aus G54.
         (
             "G0 X10 Y30 Z5; G1 Z-2; G55; G0 X10 Y30 Z5; G54; G0 X10 Y30 Z5; G1 Z-2; G55; G1 X20 Y5",
-            {1: _ALL, 2: None},
+            {1: True, 2: False},
         ),
         # Eine Fahrt, die nirgends hinführt, zeigt auch nichts.
-        ("G0 Z20; G1 Z20; G55; G0 X10 Y30 Z5; G1 Z-2", {1: None, 2: _ALL}),
+        ("G0 Z20; G1 Z20; G55; G0 X10 Y30 Z5; G1 Z-2", {1: False, 2: True}),
     ],
 )
-def test_where_a_program_cuts_is_known(lines: str, cuts: dict[int, tuple[int, ...] | None]) -> None:
+def test_where_a_program_cuts_is_known(lines: str, cuts: dict[int, bool]) -> None:
     """# SAFETY: Nur dort hat er gesehen, wo die Null liegt. Ein Programm für G55 fuhr in G54 nur
     hoch. Danach galt G54 als bestätigt, und das nächste lief dort still 4 mm zu tief (B-167)."""
     assert _cuts_of(lines) == cuts
@@ -521,31 +530,25 @@ def test_where_a_program_cuts_is_known(lines: str, cuts: dict[int, tuple[int, ..
 def test_a_height_of_the_machine_is_not_one_of_the_program(up: str) -> None:
     """# SAFETY: Erst fährt es in G54 hoch, dann in eine Höhe, für die kein Nullpunkt zählt, und in
     der weiter. Vom Teil in G54 hat dabei niemand etwas gesehen (B-167)."""
-    assert _cuts_of(f"G0 Z20; {up}; G1 X50 Y50; G55; G0 X10 Y30 Z5; G1 Z-2") == {1: None, 2: _ALL}
-    assert _cuts_of(f"G55; G0 X10 Z5; G1 Z-2; {up}; G54; G1 X0 Y0") == {2: (0, 2), 1: None}
+    assert _cuts_of(f"G0 Z20; {up}; G1 X50 Y50; G55; G0 X10 Y30 Z5; G1 Z-2") == {1: False, 2: True}
+    assert _cuts_of(f"G55; G0 X10 Z5; G1 Z-2; {up}; G54; G1 X0 Y0") == {2: True, 1: False}
     # Auch wenn die Höhe der Maschine unter der liegt, auf der es in G54 schon stand.
-    assert _cuts_of(f"G0 Z120; {up}; G1 X50 Y50; G55; G0 X10 Y30 Z5; G1 Z-2") == {1: None, 2: _ALL}
+    assert _cuts_of(f"G0 Z120; {up}; G1 X50 Y50; G55; G0 X10 Y30 Z5; G1 Z-2") == {1: False, 2: True}
     # Und was darunter im Vorschub fuhr, ist dadurch noch nicht tief.
-    assert _cuts_of(f"G0 Z20; G1 X50 Y50; {up}; G55; G0 X10 Y30 Z5; G1 Z-2") == {1: None, 2: _ALL}
+    assert _cuts_of(f"G0 Z20; G1 X50 Y50; {up}; G55; G0 X10 Y30 Z5; G1 Z-2") == {1: False, 2: True}
+    # Kommt es sonst nirgends hin, fräst es wohl dort, wo Z von der Maschine steht.
+    assert _cuts_of(f"G0 X10 Y30; {up}; G0 X5 Y5; G1 X50 Y50") == {1: True}
 
 
-@pytest.mark.parametrize(
-    ("lines", "cuts_with"),
-    [
-        ("G0 X10 Y30 Z5; G1 Z-2; G92.1; G0 Z20", (0, 1, 2)),
-        # Es fährt mit ihr nur hoch und fräst dann ohne sie.
-        ("G0 Z20; G92.1; G0 X10 Y30; G0 Z5; G1 Z-2", ()),
-        # Seitlich steht es noch, wo es mit ihr hingefahren ist.
-        ("G0 Z20; G0 X10 Y30; G92.1; G0 Z5; G1 Z-2", (0, 1)),
-        ("G0 X10 Y30 Z5; G1 Z-2; G92.1; G0 X20 Y5 Z5; G1 Z-3", (0, 1, 2)),
-        # Auch wenn es dort nur die eine Höhe gibt.
-        ("G92.1; G0 X-9 Y0 Z-1; G1 X99", ()),
-    ],
-)
-def test_with_which_shift_a_program_cuts_is_known(lines: str, cuts_with: tuple[int, ...]) -> None:
-    """# SAFETY: „G52 Z-4“ galt nur beim Hochfahren, und gefräst hat es nach „G92.1“ ohne sie. Als
-    gesehen galt trotzdem Z -4 (B-167)."""
-    assert _cuts_of(lines, shift=-4.0) == {1: cuts_with}
+def test_only_the_axes_that_go_to_a_place_of_the_system_count() -> None:
+    """Nach X und Y in Maschinenkoordinaten hat er von G54 nur die Höhe gesehen."""
+    (use,) = _systems_after("G53 G0 X10 Y30; G0 Z5; G1 Z-2")
+    assert (use.axes, use.cuts) == ((2,), True)
+    vices = _systems_after("G0 X10; G55; G0 X10 Y30 Z5; G1 Z-2; G54; G0 Y5")
+    assert {use.system: (use.axes, use.cuts) for use in vices} == {
+        1: ((0, 1), False),
+        2: ((0, 1, 2), True),
+    }
 
 
 def test_the_shortcut_for_long_programs_sees_no_cut_too_many(
@@ -561,15 +564,18 @@ def test_the_shortcut_for_long_programs_sees_no_cut_too_many(
     )
     programs = ["; ".join(dice.choices(lines, k=dice.randint(4, 30))) for _ in range(400)]
     quickly = [_systems_after(program, shift=-4.0) for program in programs]
-    monkeypatch.setattr(Recorder, "_has_seen_all_of", lambda *_: False)
+
+    def never_rests(recorder: Recorder, name: str, value: object) -> None:
+        object.__setattr__(recorder, name, None if name == "_nothing_new_in" else value)
+
+    monkeypatch.setattr(Recorder, "__setattr__", never_rests)
     seen_whole = 0
     for program, found in zip(programs, quickly, strict=True):
         exactly = _systems_after(program, shift=-4.0)
-        assert [replace(use, cuts=True, cuts_with=()) for use in found] == [
-            replace(use, cuts=True, cuts_with=()) for use in exactly
+        assert [replace(use, cuts=True) for use in found] == [
+            replace(use, cuts=True) for use in exactly
         ], program
-        for quick, exact in zip(found, exactly, strict=True):
-            assert quick.cuts <= exact.cuts and {*quick.cuts_with} <= {*exact.cuts_with}, program
+        assert all(q.cuts <= e.cuts for q, e in zip(found, exactly, strict=True)), program
         seen_whole += found == exactly
     assert seen_whole > 390
 
@@ -578,140 +584,7 @@ def test_an_arc_cuts() -> None:
     recorder = make_recorder(text=ProgramText(b"G2 X10 Y0 I5"))
     arc_to(recorder, (10.0, 0.0, 0.0), (5.0, 0.0), -1)
     (use,) = recorder.finish().systems
-    assert (use.cuts, use.cuts_with) == (True, (0, 1))
-
-
-@pytest.mark.parametrize(
-    ("lines", "begins", "ends"),
-    [
-        # Es arbeitet mit der vom Start und ändert erst danach etwas daran.
-        ((b"G0 X5 Y5 Z5", b"G52 X0 Y0", b"G0 X9 Z9"), {1: ()}, {1: (0,)}),
-        ((b"G0 X5 Y5 Z5", b"G52 X0 Y0"), {1: ()}, {1: ()}),
-        ((b"G52 X0 Y0", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: (0, 1)}),
-        # X fährt es noch mit ihr, Y nur ohne sie. Auch wo es gar nicht hinfährt, gilt sie nicht.
-        ((b"G0 X5", b"G52 X0 Y0", b"G0 Y5"), {1: (1,)}, {1: (1,)}),
-        ((b"G0 X5", b"G52 X0 Y0", b"G53 G0 Z0"), {1: (1,)}, {1: (1,)}),
-        # Danach ein zweiter Schraubstock, und zuletzt wieder der erste.
-        (
-            (b"G0 X5 Y5", b"G52 X0", b"G55", b"G0 X9 Y9", b"G54", b"G0 X1"),
-            {1: (), 2: (0,)},
-            {1: (0,), 2: (0,)},
-        ),
-        # Auch wer dieselbe noch einmal nennt, verlässt sich nicht mehr auf die vom Start.
-        ((b"G52 X60 Y30", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: (0, 1)}),
-        ((b"G52 X0 Y0", b"G52 X60 Y30", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: (0, 1)}),
-        ((b"G92.1", b"G0 X5"), {1: (0, 1, 2)}, {1: (0, 1, 2)}),
-        # Was eine berechnete Zeile war, verrät nur, was sich ändert.
-        ((b"G#1 X0", b"G0 X5"), {1: (0, 1)}, {1: (0, 1)}),
-        # Wer nur das System wechselt, nimmt nichts zurück. LinuxCNC nennt trotzdem beides neu.
-        ((b"G55", b"G0 X5 Y5 Z5"), {2: ()}, {2: ()}),
-        ((b"G0 X5", b"G55", b"G0 X5 Y5", b"G54", b"G0 Y5"), {1: (), 2: ()}, {1: (), 2: ()}),
-        ((b"G55 G52 Y0", b"G0 X5 Y5"), {2: (1,)}, {2: (1,)}),
-    ],
-)
-def test_where_a_program_works_with_the_shift_from_the_start_is_known(
-    lines: tuple[bytes, ...],
-    begins: dict[int, tuple[int, ...]],
-    ends: dict[int, tuple[int, ...]],
-) -> None:
-    """# SAFETY: In G54 fuhr es mit einer fremden Verschiebung, in G55 schon ohne sie. Danach hieß
-    es, auch für G55 habe sie gegolten."""
-    uses = _drive_with_a_shift(lines)
-    assert {use.system: use.begins_without for use in uses} == begins
-    assert {use.system: use.ends_without for use in uses} == ends
-    named = {
-        axis
-        for line in lines
-        if line.startswith(b"G0")
-        for axis in (0, 1, 2)
-        if b"XYZ"[axis] in line
-    }
-    assert {axis for use in uses for axis in use.axes} == named
-    assert not any(use.alternates for use in uses)
-
-
-def _drive_with_a_shift(lines: tuple[bytes, ...]) -> tuple[SystemUse, ...]:
-    """Fahre von einem Start aus, bei dem X um 60 und Y um 30 mm verschoben ist."""
-    from_the_start = {"X": 60.0, "Y": 30.0}
-    start = StartState(offsets=Offsets(1, g92=(60.0, 30.0, 0.0)))
-    recorder = make_recorder(text=ProgramText(b"\n".join(lines)), start=start)
-    shift = dict(from_the_start)
-    for number, line in enumerate(lines, start=1):
-        begin_line(recorder, number)
-        words = line.decode().split()
-        if words[0] in {"G54", "G55"}:
-            choose_system(recorder, int(words.pop(0)[1:]) - 53)
-        if not words:
-            continue
-        if words[0] == "G0" or words[0] == "G53":
-            recorder.straight_traverse(*inches(float(number), 0.0, 0.0), *(0.0,) * 6)
-            continue
-        if words[0] == "G52":
-            shift |= {word[0]: float(word[1:]) for word in words[1:]}
-        elif words[0] in {"G92.3", "M72"}:
-            shift = dict(from_the_start)
-        else:
-            shift = dict.fromkeys(shift, 0.0)
-        recorder.set_g92_offset(*inches(shift["X"], shift["Y"], 0.0), *(0.0,) * 6)
-    return recorder.finish().systems
-
-
-@pytest.mark.parametrize("back", [b"G92.3", b"M72"])
-@pytest.mark.parametrize(
-    ("lines", "begins", "ends", "alternates"),
-    [
-        ((b"G92.2", b"back", b"G0 X5 Y5"), (), (), ()),
-        ((b"G92.2", b"G0 X5 Y5", b"back", b"G0 X9 Y9"), (0, 1), (), ()),
-        ((b"G0 X5 Y5", b"G92.2", b"G0 X9", b"back", b"G0 X1"), (), (), (0,)),
-        # Danach ändert es wieder selbst etwas. Zuletzt gilt nur in Y die vom Start.
-        ((b"G92.2", b"G0 X5 Y5", b"back", b"G52 X0", b"G0 X9 Y9"), (0, 1), (0,), ()),
-        # Nach der Rückkehr fährt es nur noch X. In Y kam es bei der eigenen zum Stehen.
-        ((b"G92.2", b"G0 X5 Y5", b"back", b"G0 X9"), (0, 1), (1,), ()),
-        # Zuerst und zuletzt fährt es ohne sie, und dazwischen doch mit ihr.
-        ((b"G92.2", b"G0 X5", b"back", b"G0 X9", b"G52 X0", b"G0 X1"), (0,), (0,), (0,)),
-        (
-            (b"G0 X5", b"G92.2", b"G0 X9", b"back", b"G0 X1", b"G52 X0", b"G0 X2"),
-            (),
-            (0,),
-            (0,),
-        ),
-    ],
-)
-def test_a_shift_that_a_program_brings_back_is_the_one_from_the_start(
-    lines: tuple[bytes, ...],
-    begins: tuple[int, ...],
-    ends: tuple[int, ...],
-    alternates: tuple[int, ...],
-    back: bytes,
-) -> None:
-    """# SAFETY: „G92.2“ setzt sie aus, „G92.3“ holt sie zurück, und „M72“ auch. Sie zählte dann als
-    eigene des Programms, und nach dem Bestätigen fragte niemand mehr nach ihr (B-160)."""
-    (use,) = _drive_with_a_shift(tuple(back if line == b"back" else line for line in lines))
-    found = tuple(
-        tuple(axis for axis in axes if axis < 2)  # Z ist nicht verschoben und fährt nicht.
-        for axes in (use.begins_without, use.ends_without, use.alternates)
-    )
-    assert found == (begins, ends, alternates)
-
-
-@pytest.mark.parametrize(
-    ("lines", "gone"),
-    [
-        ((b"G0 X5 Y5",), ()),
-        ((b"G0 X5 Y5 Z5", b"G92.1"), (0, 1)),
-        ((b"G0 X5 Y5 Z5", b"G92.1", b"G0 X9"), (0, 1)),
-        ((b"G0 X5 Y5", b"G52 X0", b"G53 G0 Z0"), (0,)),
-        ((b"G92.2", b"G0 X5", b"G92.3"), ()),
-        ((b"G0 X5", b"G55 G0 X9", b"G52 Y0"), (1,)),
-    ],
-)
-def test_what_is_gone_after_the_program_is_known(
-    lines: tuple[bytes, ...], gone: tuple[int, ...]
-) -> None:
-    """Auch wenn es danach nirgends mehr hinfährt. Das nächste Teil läge sonst ohne ein Wort
-    woanders (B-162)."""
-    for use in _drive_with_a_shift(lines):  # Z ist nicht verschoben.
-        assert tuple(axis for axis in use.leaves_without if axis < 2) == gone
+    assert (use.cuts, use.axes) == (True, (0, 1))
 
 
 @pytest.mark.parametrize("text", [b"G0 X5", b"G55\nG0 X5"])
@@ -1036,7 +909,7 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         low_start_line_after_a_stop=20,
         zero_from_start_line=21,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
-        systems=(SystemUse(38, 39, True, (1, 2), (0,), alternates=(2,), axes=(1,)),),
+        systems=(SystemUse(38, 39, True, axes=(1,), cuts=False),),
         differences=(None, 42),
         probing_line=22,
         tapping_line=23,

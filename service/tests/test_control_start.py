@@ -200,7 +200,8 @@ def test_a_restart_does_not_hide_another_coordinate_system(
     selbst ändert an der Wahl nichts, und danach fragt dann auch niemand."""
     with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
         rig.make_ready()
-        workplace.type("G10 L2 P2 X30")
+        rig.move("G10 L2 P2 X30")
+        workplace.forget()
         workplace.accept("wcs.set_active", wcs="g55")
 
     with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
@@ -236,10 +237,11 @@ def test_a_restart_does_not_hide_what_a_program_has_moved(
         rig.make_ready()
         workplace.type("G53 G0 Z0")
         workplace.load("G0 Z-20\nG0 X20\nM2\n")
-        check = workplace.check()
-        assert codes(check) == ["shift_changed", "origin_changed"]
-        messages = " ".join(finding["message"] for finding in check["findings"])
-        assert "Z -8 mm" in messages and "X um 10 mm" in messages
+        (finding,) = workplace.check()["findings"]
+        assert finding["code"] == "shift_active" and "um Z -8 mm (G52" in finding["message"]
+        workplace.type("G92.1")
+        (finding,) = workplace.check()["findings"]
+        assert finding["code"] == "origin_changed" and "X um 10 mm" in finding["message"]
 
 
 def test_nobody_on_the_network_gives_commands_to_linuxcnc(

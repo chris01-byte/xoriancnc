@@ -1024,31 +1024,19 @@ def test_a_zeroed_axis_is_proven() -> None:
 
 
 def test_zeroing_takes_back_what_shifts_this_axis() -> None:
-    """# SAFETY: „G10 L20“ rechnet G52 und G92 ein. Nimmt das nächste Programm sie zurück, läge der
-    Nullpunkt um genau so viel daneben (B-124)."""
+    """# SAFETY: „G10 L20“ rechnet G52 und G92 ein. Programme starten nur ohne, und dann läge der
+    Nullpunkt um genau so viel daneben (B-129), gleich ob ein Programm oder er selbst sie setzte."""
     bench = Bench().ready().homed()
     machine = bench.machine
     machine.axes[0].position = 42.0
     machine.interpreter.g92 = machine.g92_offset = (60.0, 7.0, 0.0, *(0.0,) * 6)
 
-    assert bench.request("wcs.zero_axis", axis="x", clears_shift=True)["status"] == "accepted"
+    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
     assert (machine.g5x_offset[0], tuple(machine.g92_offset[:3])) == (42.0, (0.0, 7.0, 0.0))
 
     # Ohne Verschiebung dieser Achse bleibt es bei einer Zeile.
-    assert bench.request("wcs.zero_axis", axis="z", clears_shift=True)["status"] == "accepted"
+    assert bench.request("wcs.zero_axis", axis="z")["status"] == "accepted"
     assert machine.g92_offset[1] == 7.0
-
-
-def test_zeroing_keeps_the_shift_of_the_operator() -> None:
-    """# SAFETY: Er hat das erste Teil in G54 mit „G92 X0“ genullt. Nimmt der Knopf sie zurück, wenn
-    er in G55 das zweite nullt, liegt das erste daneben."""
-    bench = Bench().ready().homed()
-    machine = bench.machine
-    machine.axes[0].position = 42.0
-    machine.interpreter.g92 = machine.g92_offset = (60.0, *(0.0,) * 8)
-
-    assert bench.request("wcs.zero_axis", axis="x", clears_shift=False)["status"] == "accepted"
-    assert (machine.g5x_offset[0], machine.g92_offset[0]) == (-18.0, 60.0)
 
 
 @pytest.mark.parametrize(
@@ -2314,7 +2302,7 @@ def test_a_refusal_says_whether_anything_has_begun() -> None:
 
     # Ein Stopp überholt, was noch wartet, und beendet, was schon läuft.
     bench.run_until("idle")
-    zeroing = bench.send("wcs.zero_axis", axis="x", clears_shift=False)
+    zeroing = bench.send("wcs.zero_axis", axis="x")
     bench.run_for(TICK_SECONDS)
     stop = bench.send("program.stop")
     dropped = bench.answer(zeroing)
@@ -2334,7 +2322,7 @@ def test_only_a_line_that_ran_to_its_end_is_named() -> None:
     assert _finished(bench) == first
 
     # Ein Knopf ist mit seiner Antwort fertig und keine Zeile.
-    assert bench.request("wcs.zero_axis", axis="x", clears_shift=False)["status"] == "accepted"
+    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
     stopped = bench.send("mdi.execute", line="G0 X300")
     assert bench.answer(stopped)["status"] == "accepted"
     _stop(bench)
