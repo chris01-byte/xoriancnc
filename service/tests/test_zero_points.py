@@ -753,6 +753,8 @@ def test_a_shift_he_types_says_nothing_about_the_system(operator: Operator) -> N
     assert (known.last_system, known.zeroed) == (2, before.zeroed)
     operator.types("G92 X0 Y0 Z0", shift_x=1.0, shift_y=1.0, shift_z=1.0)
     assert operator.knows().points.system == 2
+    # Auch danach ist G54 noch nicht ganz genullt: G92 zählt dabei nicht mit.
+    assert operator.zeroes(X, origin_x=20.0).points.system == 2
 
 
 # ---- Eine eigene Verschiebung --------------------------------------------------------------------
@@ -917,6 +919,28 @@ def test_what_a_program_has_changed_is_not_what_he_has_typed(operator: Operator)
     operator.types("G92.1", shift_y=0.0, shift_z=0.0)
     operator.types("G52 Y7", shift_y=7.0)
     assert operator.knows().typed_in(1) == ((0.0, 7.0, 0.0), (60.0, 0.0, 0.0))
+
+
+def test_every_shift_he_has_typed_since_counts_and_not_only_the_last(operator: Operator) -> None:
+    """# SAFETY: „G52 X60“ für das zweite Teil, und später „G52 X0 Y20“ für ein anderes. In X hat er
+    in G54 vielleicht noch das erste im Sinn, und ein Programm, das nur X fährt, lief still los."""
+    operator.types("G52 X60", shift_x=60.0)
+    operator.types("G54")
+    known = operator.types("G52 X0 Y20", shift_x=0.0, shift_y=20.0)
+    assert known.typed_in(1) == ((0.0, 20.0, 0.0), (60.0, 0.0, 0.0))
+    assert known.may_be_shifted_otherwise == {
+        origin_number(system, axis) for system in range(1, 10) for axis in (X, Y)
+    }
+
+
+def test_what_holds_elsewhere_he_has_not_typed_here(operator: Operator) -> None:
+    """Ein Programm ließ 60 mm in X stehen, und er bestätigt das in G54. Tippt er danach „G52 Y20“,
+    hat ihm für G55 noch niemand etwas von X gesagt. Der Dialog behauptete dort, er habe beides
+    eingegeben."""
+    operator.leaves(shift_x=60.0)
+    operator.starts(*SHIFTS)
+    known = operator.types("G52 Y20", shift_y=20.0)
+    assert (known.typed_in(1), known.typed_in(2)) == (((60.0, 20.0, 0.0),), ((0.0, 20.0, 0.0),))
 
 
 def test_there_is_room_for_a_few_shifts_only(operator: Operator) -> None:
@@ -1117,6 +1141,16 @@ def test_a_zero_point_set_with_a_shift_is_only_right_with_it(
     assert operator.may_mean(1) == {33.0}
 
 
+def test_zeroing_in_mdi_does_not_make_a_foreign_shift_his_own(operator: Operator) -> None:
+    """# SAFETY: Ein Programm hat 60 mm stehen lassen, und er nullt mit „G10 L20“. Die Null liegt
+    dann richtig, aber von den 60 mm weiß er nichts. Sonst nähme sie der Knopf später nicht mehr
+    zurück, und der Dialog sagte nicht, dass sie von einem Programm sind."""
+    operator.leaves(shift_x=60.0)
+    known = operator.types("G10 L20 P1 X0", origin_x=-20.0)
+    assert known.points[shift_number(X)] == 0.0
+    assert (known.shift_in(1), known.unclear) == ((60.0, 0.0, 0.0), NONE)
+
+
 def test_the_same_number_as_before_does_not_make_it_right(operator: Operator) -> None:
     """# SAFETY: Ein Programm hat „G52 X60“ stehen lassen, und das Werkzeug steht schon auf der
     angezeigten Null. „G10 L20 P1 X0“ ändert dann keine Zahl. Das nächste Programm beginnt mit
@@ -1290,6 +1324,16 @@ def test_turning_while_a_shift_is_unclear_leaves_both_axes_unclear(operator: Ope
     operator.begins_to_type("G52 X60")
     known = operator.types("G10 L2 P1 R30", rotation=30.0)
     assert known.unclear == {ORIGIN_X, ORIGIN_Y}
+
+
+def test_turning_one_system_leaves_the_shifted_zero_of_another_alone(operator: Operator) -> None:
+    """Verschoben kennt er nur die Null in G54. In G55 wandert beim Drehen nichts."""
+    operator.types("G52 X60", shift_x=60.0)
+    operator.starts(*SHIFTS)
+    operator.types("G92.1", shift_x=0.0)
+    operator.starts(*SHIFTS, use=IN_G55)
+    assert operator.types("G10 L2 P2 R15", g55_rotation=15.0).unclear == NONE
+    assert operator.types("G10 L2 P1 R15", rotation=15.0).unclear == {ORIGIN_X, ORIGIN_Y}
 
 
 def test_the_rotation_of_another_system_does_not_matter(operator: Operator) -> None:

@@ -428,6 +428,7 @@ def test_the_systems_a_program_works_in_are_known() -> None:
         ),
         # Auch wer dieselbe noch einmal nennt, verlässt sich nicht mehr auf die vom Start.
         ((b"G52 X60 Y30", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: (0, 1)}),
+        ((b"G52 X0 Y0", b"G52 X60 Y30", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: (0, 1)}),
         ((b"G92.1", b"G0 X5"), {1: (0, 1, 2)}, {1: (0, 1, 2)}),
         # Was eine berechnete Zeile war, verrät nur, was sich ändert.
         ((b"G#1 X0", b"G0 X5"), {1: (0, 1)}, {1: (0, 1)}),

@@ -780,8 +780,10 @@ def test_a_shift_that_comes_back() -> None:
     now = _with(suspended_x=60.0)
     (one,) = _found(now)
     assert (one.code, one.put_right) == ("shift_changed", ZeroPoints())
-    text = _text(one, now)
-    assert "G92.3" in text and "X 60 mm" in text
+    assert _text(one, now) == (
+        "Das Programm holt mit G92.3 eine Verschiebung zurück, die mit G92.2 ausgesetzt ist: X 60 "
+        "mm. Soll sie nicht gelten, in MDI G92.1 eingeben und neu prüfen."
+    )
 
 
 @pytest.mark.parametrize(
