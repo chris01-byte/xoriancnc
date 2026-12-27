@@ -492,7 +492,6 @@ export const de = {
     originChanged: 'zuletzt geändert {moment}',
     originUnchanged: 'unverändert seit dem Start der Steuerung',
     originRotated: 'um {angle}° gedreht',
-    originShifted: 'verschoben (G52, G92)',
     tools: 'Werkzeuge',
     tool: 'T{tool} ({length} mm lang)',
     missingTool: 'T{tool} (nicht in der Tabelle)',

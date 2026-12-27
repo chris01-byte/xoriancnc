@@ -25,6 +25,7 @@ from core.preview.job import (
     StartState,
     Summary,
 )
+from core.preview.program_text import may_shift
 from core.preview.service import Preview, PreviewOutdatedError, PreviewService
 from core.program_check import (
     Finding,
@@ -48,9 +49,18 @@ from core.state_machine import (
 )
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
-from core.zero_points import Confirmed, Known, SystemUse, ZeroPointMemory, ZeroPoints, numbers_of
+from core.zero_points import (
+    Confirmed,
+    Known,
+    LastingShift,
+    SystemUse,
+    ZeroPointMemory,
+    ZeroPoints,
+    numbers_of,
+)
 from core.zero_questions import (
     Leftover,
+    Scene,
     another_than_by_hand,
     explain,
     goes_without_shift,
@@ -81,7 +91,6 @@ class MachineBasis:
     program_path: str | None
     """Die Datei, die LinuxCNC offen hat."""
     start: StartState
-    origin: Origin
     overrides: Mapping[str, float]
     tools: Mapping[int, ToolData]
     """Die Werkzeuge, mit denen LinuxCNC rechnet, nach ihrer Nummer."""
@@ -266,11 +275,10 @@ class ProgramRunner:
             if isinstance(result, PreviewError)
             else result.systems
         )
-        about_zero_points = [
-            Finding(one.code, explain(one, zero, known, uses, is_guess=is_guess), line)
-            for one, line in asked
-        ]
         by_hand = another_than_by_hand(uses, known, is_guess=is_guess)
+        is_only_question = len(asked) == 1 and by_hand is None
+        scene = Scene(zero, known, uses, is_guess=is_guess, is_only_question=is_only_question)
+        about_zero_points = [Finding(one.code, explain(one, scene), line) for one, line in asked]
         if by_hand is not None:
             about_zero_points.append(Finding("wcs_changed", by_hand, _where_it_works(uses).line))
         if about_shift is not None:
@@ -293,7 +301,7 @@ class ProgramRunner:
                     run_interrupted=basis.run_interrupted,
                 ),
             ),
-            origin=self._origin(basis, uses),
+            origin=self._origin(zero, uses),
             axes=self._profile.axes,
             extents=result.extents if isinstance(result, Summary) else None,
             tools=tools_of(result, basis.tools),
@@ -311,7 +319,11 @@ class ProgramRunner:
             learned = known.confirming(zero, numbers, uses)
         else:  # Was es benutzt, sagt nur der Vergleich.
             until_then = learned = known.having_read(zero)
-        confirmed = Confirmed(learned, until_then)
+        if isinstance(result, PreviewError):
+            lasting = LastingShift() if may_shift(copy.content) else None
+        else:
+            lasting = result.lasting_shift
+        confirmed = Confirmed(learned.after_shift(lasting), until_then.after_shift(lasting))
         self._checks[check.check_id] = _Checked(check, job, route, confirmed)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
@@ -381,18 +393,19 @@ class ProgramRunner:
             raise CommandRejectedError("check_outdated") from None
         return preview.summary.differences
 
-    def _origin(self, basis: MachineBasis, uses: Sequence[SystemUse]) -> Origin:
-        """Nenne den Nullpunkt, in dem das Programm zuerst fräst, auch wenn es ihn selbst wählt."""
-        first = _where_it_works(uses).system if uses else basis.zero.system
-        if first == basis.zero.system:
-            return basis.origin
-        *position, rotation = (basis.zero[number] for number in numbers_of(first))
+    def _origin(self, zero: ZeroPoints, uses: Sequence[SystemUse]) -> Origin:
+        """Nenne den Nullpunkt, in dem das Programm zuerst fräst, auch wenn es ihn selbst wählt.
+
+        SAFETY: Without a shift that is in force. No program goes with it, and shown here it told
+        the very place where this one does not go (B-182).
+        """
+        first = _where_it_works(uses).system if uses else zero.system
+        *position, rotation = (zero[number] for number in numbers_of(first))
         wcs = COORDINATE_SYSTEMS[first - 1]
         return Origin(
             wcs=wcs,
             position=dict(zip(AXES, position, strict=True)),
             rotation_deg=rotation,
-            g92_active=basis.origin.g92_active,
             changed_at=self._machine.origin_changed_at(wcs),
         )
 

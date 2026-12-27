@@ -41,7 +41,6 @@ export interface ProgramOrigin {
   wcs: Wcs;
   position: Position;
   rotation_deg: number;
-  g92_active: boolean;
   /** `null`, wenn er sich seit dem Start der Steuerung nicht geändert hat. */
   changed_at: string | null;
 }
@@ -111,7 +110,6 @@ function isOrigin(value: unknown): value is ProgramOrigin {
     wcsValues.includes(value.wcs as Wcs) &&
     axes.every((axis) => isNumber(position[axis])) &&
     isNumber(value.rotation_deg) &&
-    typeof value.g92_active === 'boolean' &&
     (value.changed_at === null || typeof value.changed_at === 'string')
   );
 }

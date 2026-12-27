@@ -66,6 +66,12 @@ _COMPENSATION: Final = re.compile(rb"g(?:0*4[12](?!\d)|\D)")
 _INCHES: Final = re.compile(rb"g(?:0*20(?!\d)|\D)")
 _SETS_SYSTEM: Final = re.compile(rb"g(?:0*10(?!\d)|\D)")
 _SETS_ZERO: Final = re.compile(rb"g(?:0*(?:10|92)(?!\d)|\D)")
+_ZEROES_BY_SHIFT: Final = re.compile(rb"g(?:0*92(?!\d|\.0*[1-9])|\D)")
+# Für ein Programm ohne Vorschau. Auch ein Kommentar darf auffallen.
+_MAY_SHIFT: Final = re.compile(
+    rb"g[ \t]*(?:0*(?:52|92)(?!\d|\.0*[1-9])|[\[#])|m[ \t]*0*98(?!\d)|^[ \t]*o.*call",
+    re.IGNORECASE | re.MULTILINE,
+)
 # Auch Winkel und Radius. Das X in FIX und XOR ist keines.
 _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
 _HEIGHT: Final = re.compile(rb"(?<![a-z])z")
@@ -130,6 +136,12 @@ class Block:
         return 0.0
 
 
+def may_shift(program: bytes) -> bool:
+    """Melde, ob ein Programm vielleicht selbst nullt oder verschiebt (G52, G92). Steht es in einem
+    Unterprogramm oder ist es berechnet, sieht man es ihm nicht an."""
+    return _MAY_SHIFT.search(program) is not None
+
+
 class ProgramText:
     """Ein Programm, Zeile für Zeile so gezählt wie von LinuxCNC."""
 
@@ -157,6 +169,8 @@ class ProgramText:
         repeats = bool(zeroes) and any(_CONTROL.match(code) for code in self._codes)
         self.zeroes_until = len(self._codes) if repeats else max(zeroes, default=0)
         """Danach setzt kein Satz mehr einen Nullpunkt dorthin, wo die Achsen gerade stehen."""
+        self.zeroes_by_shift = any(_ZEROES_BY_SHIFT.search(self._codes[n - 1]) for n in zeroes)
+        """Einer tut es mit G92."""
         if self.compensates:
             self._watch_arcs()
 

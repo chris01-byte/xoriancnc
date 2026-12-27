@@ -38,7 +38,7 @@ from core.preview.timing import Move, Stopwatch
 from core.preview.zero_height import ZeroHeight
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
 from core.tool_data import ToolData
-from core.zero_points import SystemUse
+from core.zero_points import LastingShift, SystemUse
 
 _MM: Final = 25.4
 _NOWHERE_MM: Final = 1e-6
@@ -303,6 +303,16 @@ class Recorder:
         """In diesen fährt es überhaupt im Vorschub, gleich in welcher Höhe."""
         self._rested_in: int | None = None
         """In diesem System fuhr es zuletzt, ohne dass es etwas Neues zu merken gab."""
+        self._goes_with_shift = True
+        """Seit es die Verschiebung gesetzt hat, die gilt, fuhr es an eine Stelle, für die sie
+        zählt."""
+        self._own_axes: set[int] = set()
+        """Für diese zählt gerade kein Nullpunkt: Das Programm hat sie selbst genullt (G92), dort,
+        wo das Werkzeug beim Start stand, an einer Stelle der Maschine oder einer angetasteten."""
+        self._zeroed_axes: set[int] = set()
+        """Und diese überhaupt irgendwann,"""
+        self._own_zero: Vector | None = None
+        """zuletzt mit dieser Verschiebung."""
         self._zero_height = ZeroHeight()
         self._first_length_mm = self._tools[0].length_mm
         self._zeroed_otherwise: dict[int, OtherZero] = {}
@@ -355,6 +365,7 @@ class Recorder:
             low_start_line_after_a_stop=self._approach.low_start_line_after_a_stop,
             zero_from_start_line=self._zero_line,
             zeroed_otherwise=tuple(self._zeroed_otherwise.values()),
+            lasting_shift=self._lasting_shift(),
             systems=self._systems_used(),
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
@@ -435,13 +446,20 @@ class Recorder:
 
     def set_g5x_offset(self, index: int, x: float, y: float, z: float, *_: float) -> None:
         """Ein Nullpunktsystem gilt."""
-        self._system, self._wcs = index, (x * _MM, y * _MM, z * _MM)
+        origin = (x * _MM, y * _MM, z * _MM)
+        if index != self._system or math.dist(origin, self._wcs) > _SAME_PLACE_MM:
+            self._own_axes.clear()  # Dieselbe Verschiebung führt jetzt woandershin.
+        self._system, self._wcs = index, origin
         self._length_noted = False
         self._tell_position()
 
     def set_g92_offset(self, x: float, y: float, z: float, *_: float) -> None:
-        """Eine Verschiebung gilt, durch G52 oder G92."""
-        self._g92 = (x * _MM, y * _MM, z * _MM)
+        """Eine Verschiebung gilt, durch G52 oder G92. LinuxCNC nennt sie auch, wenn das Programm
+        nur ein anderes Nullpunktsystem wählt."""
+        shift = (x * _MM, y * _MM, z * _MM)
+        if self._begun:
+            self._note_shift(shift)
+        self._g92 = shift
         self._length_noted = False
         self._tell_position()
 
@@ -761,6 +779,9 @@ class Recorder:
         if self._probing_line is None:
             self._probing_line = self.line
         self._straight("feed", self._machine_position((x * _MM, y * _MM, z * _MM)))
+        # SAFETY: So it does not hang on a zero point either. „G92 Z0“ after it is one of its own.
+        measured = zip(self._placed_in, self._placed_axes, strict=True)
+        self._placed_in = [_BY_MACHINE if is_so else place for place, is_so in measured]
 
     @_remembering
     def rigid_tap(self, x: float, y: float, z: float) -> None:
@@ -1116,6 +1137,10 @@ class Recorder:
         placed, by_machine = self._placed_axes, self._text.axes_by_machine(self._sequence)
         if self._clears_for_change:
             placed, by_machine = (False, False, False), (False, False, True)
+        self._goes_with_shift = self._goes_with_shift or any(placed)
+        if self._own_axes:
+            x, y, z = (is_so and axis not in self._own_axes for axis, is_so in enumerate(placed))
+            placed = x, y, z
         for axis in range(3):
             if by_machine[axis]:
                 self._placed_in[axis] = _BY_MACHINE
@@ -1133,9 +1158,43 @@ class Recorder:
         axes = self._axes_in.setdefault(system, set())
         axes.update(axis for axis in range(3) if placed[axis])
         # Ein Programm hat Millionen von Sätzen. Mehr als das hier gibt es über keines zu wissen.
+        # Bei „G92 X0“ kommt es darauf an, woher X kam. Dann wird jeder Satz angesehen.
         is_all = len(axes) == 3 and self._placed_in == [system] * 3
+        is_all = is_all and not self._text.zeroes_by_shift
         if is_all and self._goes_deeper_in(system) and system in self._reaches_zero_in:
             self._nothing_new_in = system
+
+    def _note_shift(self, shift: Vector) -> None:
+        """Merke dir, ob mit dieser Verschiebung nach dem Programm vielleicht noch jemand rechnet.
+
+        SAFETY: „G92 X0 Y0 Z0“ where the tool stands at the start, or at a place of the machine, is
+        the zero point of this part, even if there was one already. The next program does not know
+        of it, and the operator may not know that (B-178). Copies of its own hang on a zero point of
+        his, there it is no question.
+        """
+        block, is_new = self._block or Block(()), math.dist(shift, self._g92) > _SAME_PLACE_MM
+        named = {axis for axis, letter in enumerate("xyz") if block.has(letter)}
+        zeroes = block.has("g", 92.0) or (is_new and block.has("g", None))
+        sets = zeroes or block.has("g", 52.0)  # Auch dieselbe noch einmal, und nicht ohne Grund.
+        if sets or is_new:
+            self._goes_with_shift, self._nothing_new_in = False, None
+        if sets:
+            self._own_axes -= named
+        elif is_new or block.has("g", 92.1, 92.2):
+            self._own_axes.clear()
+        zeroed = {axis for axis in named if self._placed_in[axis] in (None, _BY_MACHINE)}
+        if zeroes and zeroed:
+            self._own_zero = shift
+            self._own_axes |= zeroed
+            self._zeroed_axes |= zeroed
+
+    def _lasting_shift(self) -> LastingShift | None:
+        """Nenne die Verschiebung, mit der nach dem Programm vielleicht noch jemand rechnet."""
+        if not self._goes_with_shift and math.hypot(*self._g92) > _SAME_PLACE_MM:
+            return LastingShift(shift=self._g92)
+        if self._own_zero is not None:
+            return LastingShift(tuple(sorted(self._zeroed_axes)), self._own_zero)
+        return None
 
     def _note_cut(self, height: float) -> None:
         """Hier fräst es vielleicht. Merke dir, in welchem System das Werkzeug an seine Stelle kam.

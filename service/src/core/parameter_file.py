@@ -149,10 +149,12 @@ class ParameterFile:
         return b""
 
     def origin_changed_at(self, wcs: str) -> datetime | None:
-        """Sage, wann sich dieser Nullpunkt zuletzt änderte, ``None``, wenn vor dem Start."""
+        """Sage, wann sich dieser Nullpunkt zuletzt änderte, ``None``, wenn vor dem Start.
+
+        Eine Verschiebung zählt nicht. Mit ihr startet kein Programm.
+        """
         with self._watching:
-            moments = [self._changed_at[name] for name in (wcs, _G92) if name in self._changed_at]
-        return max(moments, default=None)
+            return self._changed_at.get(wcs)
 
     def open(self, link: Path) -> None:
         """Lege die Arbeitskopie an und verweise von ``link`` auf ihren Ordner."""

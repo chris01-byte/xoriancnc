@@ -131,11 +131,6 @@ def machine_document(
         },
         "commanded_position": _by_axis(commanded_position(stat)),
         "active_wcs": offsets.wcs,
-        "origin": {
-            "position": _by_axis(offsets.zero_point),
-            "rotation_deg": offsets.rotation_deg,
-            "g92_active": any(offsets.g92),
-        },
         "tool_offset": _by_axis(offsets.tool),
         "tool": {
             "number": tool_in_spindle(stat),

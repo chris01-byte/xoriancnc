@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from core.machine.offsets import Offsets
 from core.tool_data import ToolData, tool_documents, tools_from
-from core.zero_points import SystemUse
+from core.zero_points import LastingShift, SystemUse
 
 Vector = tuple[float, float, float]
 PreviewErrorReason = Literal[
@@ -337,6 +338,8 @@ class Summary:
     zero_from_start_line: int | None = None
     """Hier legt es seinen Nullpunkt dorthin, wo die Maschine beim Start steht."""
     zeroed_otherwise: tuple[OtherZero, ...] = ()
+    lasting_shift: LastingShift | None = None
+    """Es nullt selbst, oder es lässt am Ende eine Verschiebung stehen, mit der es nicht fuhr."""
     systems: tuple[SystemUse, ...] = ()
     """In diesen Nullpunktsystemen fährt es an Stellen, für die ein Nullpunkt zählt, der Reihe
     nach."""
@@ -395,8 +398,13 @@ class Summary:
                 OtherZero(**other)
                 for other in document["zeroed_otherwise"]  # type: ignore[attr-defined]
             ),
+            lasting_shift=(
+                LastingShift(**_with_tuples(document["lasting_shift"]))  # type: ignore[arg-type]
+                if document["lasting_shift"]
+                else None
+            ),
             systems=tuple(
-                SystemUse(**{n: tuple(v) if isinstance(v, list) else v for n, v in use.items()})
+                SystemUse(**_with_tuples(use))
                 for use in document["systems"]  # type: ignore[attr-defined]
             ),
             differences=tuple(document["differences"]),  # type: ignore[arg-type]
@@ -420,6 +428,11 @@ class Summary:
 
 def _unsupported(document: object) -> Unsupported | None:
     return Unsupported(**document) if document else None  # type: ignore[arg-type]
+
+
+def _with_tuples(document: Mapping[str, Any]) -> dict[str, Any]:
+    """JSON kennt nur Listen."""
+    return {name: tuple(v) if isinstance(v, list) else v for name, v in document.items()}
 
 
 def _used_tools(documents: object) -> tuple[UsedTool, ...]:

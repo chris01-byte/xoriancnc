@@ -278,7 +278,7 @@ function rangeText(from: number, to: number): string {
   return interpolate(de.start.range, { from: formatMillimetres(from), to: formatMillimetres(to) });
 }
 
-function originText({ wcs, position, rotation_deg, g92_active, changed_at }: ProgramOrigin) {
+function originText({ wcs, position, rotation_deg, changed_at }: ProgramOrigin) {
   const parts = [
     interpolate(de.start.originAt, {
       wcs: wcs.toUpperCase(),
@@ -293,7 +293,6 @@ function originText({ wcs, position, rotation_deg, g92_active, changed_at }: Pro
   if (rotation_deg !== 0) {
     parts.push(interpolate(de.start.originRotated, { angle: formatMillimetres(rotation_deg) }));
   }
-  if (g92_active) parts.push(de.start.originShifted);
   return parts.join(', ');
 }
 

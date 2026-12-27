@@ -10,7 +10,7 @@ expects of it. With other controls „G91 G10 L2 P1 Y-0.2“ moves the origin by
 it to -0.2 (B-173). So nothing is guessed. A zero point is known if he has set it with a button,
 where the tool stands, or if a program that he has confirmed has cut there and has run to its end.
 Whatever else is different is one question, and so is every line about zero points that somebody
-has typed, even if no number has changed.
+has typed, even if no number has changed. A program that zeroes itself with G92 counts like that.
 
 SAFETY: A shift is never part of what he knows. G52 and G92 move all the systems at once, and what
 somebody means by it, eleven reviews could not settle: Every rule had a gap. So no program starts
@@ -24,6 +24,7 @@ import threading
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from itertools import product
 from operator import mul
 from typing import Any, Final, Literal
 
@@ -44,11 +45,11 @@ _ZEROED: Final = 20_020
 # SAFETY: Up to 140,000 and at 230,000 and 250,000 other versions have used them for something else.
 # If these change their meaning, they get new numbers. Read wrongly, an older note would hide a
 # question from the operator.
-_TYPED: Final = (200_000, 210_000, 220_000)
+_SHIFTS_NAMED: Final = (200_000, 210_000, 220_000)
 """Dahinter folgt je Nullpunkt seine Nummer in LinuxCNC. So viele merkt sich der Service je System,
 und hier steht nur etwas, wenn es sie gibt."""
 _UNCLEAR: Final = 240_000
-_SHIFT_TYPED: Final = 260_000
+_MAYBE_SHIFTED: Final = 260_000
 _DOUBTED: Final = 270_000
 _MAYBE_IN: Final = 280_000
 """Dahinter folgt je Nullpunktsystem eine Nummer."""
@@ -227,14 +228,18 @@ class ZeroPoints:
         )
 
     def with_elsewhere(self, numbers: Iterable[int]) -> ZeroPoints:
-        """Schiebe diese Nullpunkte und festen Stellen dorthin, wo sicher keine liegt."""
+        """Schiebe diese Nullpunkte und festen Stellen dorthin, wo sicher keine liegt.
+
+        SAFETY: Each system by a distance of its own. „G92 X0“ in G54 and then G55: Such a program
+        depends only on how far the two are apart, and moved alike they would seem to be right.
+        """
         points = self
         for number in numbers:
             if number in _FIXED:
                 there = {number: points[number] + ELSEWHERE_MM}
                 points = ZeroPoints({**points.values, **there})
             else:
-                points = points.moved(number, ELSEWHERE_MM)
+                points = points.moved(number, ELSEWHERE_MM * _ORIGINS[number][0])
         return points
 
     def _along(self, number: int) -> Vector:
@@ -258,6 +263,15 @@ class SystemUse:
     """Diese Achsen, 0 für X, fährt es darin an Stellen, für die der Nullpunkt zählt."""
     cuts: bool = True
     """Es fräst hier auch. Sonst fährt es nur im Eilgang, gerade nach oben oder parkt."""
+
+
+@dataclass(frozen=True)
+class LastingShift:
+    """Eine Verschiebung aus einem Programm, mit der danach vielleicht noch jemand rechnet."""
+
+    axes: tuple[int, ...] = (0, 1, 2)
+    shift: Vector | None = None
+    """``None``: Niemand weiß, um wie viel."""
 
 
 @dataclass(frozen=True)
@@ -311,20 +325,21 @@ class Known:
     doubted: frozenset[int] = frozenset()
     """Seit er diese zuletzt gesehen hat, stand in einem Dialog oder in einer Zeile in MDI (G10)
     etwas anderes. Vielleicht rechnet er jetzt damit, vielleicht weiter mit der Stelle davor."""
-    shift_typed: frozenset[int] = frozenset()
+    maybe_shifted: frozenset[int] = frozenset()
     """Seit er diese zuletzt gesehen hat, hat jemand in MDI eine Verschiebung eingegeben oder
-    zurückgenommen. An welches System er dabei dachte und was er danach erwartet, weiß niemand."""
-    typed: Mapping[int, tuple[Vector, ...]] = field(default_factory=dict)
+    zurückgenommen, oder ein Programm hat selbst genullt. An welches System er dabei dachte und was
+    er danach erwartet, weiß niemand."""
+    shifts: Mapping[int, tuple[Vector, ...]] = field(default_factory=dict)
     """Und um diese ging es dabei, je System, die letzte zuerst. Ob er fragt, hängt nicht daran."""
     set_by_hand: frozenset[int] = field(default=frozenset(), compare=False)
     """Diese Nullpunkte hat er seit dem letzten Start gesetzt. Das steht nicht in der Datei."""
 
     def __post_init__(self) -> None:
-        still_open = {_ORIGINS[number][0] for number in self.shift_typed}
-        typed = {s: shifts for s, shifts in self.typed.items() if shifts and s in still_open}
+        still_open = {_ORIGINS[number][0] for number in self.maybe_shifted}
+        shifts = {s: some for s, some in self.shifts.items() if some and s in still_open}
         object.__setattr__(self, "points", self.points.without_shift)
         object.__setattr__(self, "doubted", self.doubted - self.unclear)
-        object.__setattr__(self, "typed", typed)
+        object.__setattr__(self, "shifts", shifts)
 
     @classmethod
     def forgotten(cls, now: ZeroPoints) -> Known:
@@ -334,7 +349,7 @@ class Known:
         one drilled 45 mm off without a question, after an update of the service (B-164).
         """
         everything = frozenset(_ORIGINS)
-        return replace(cls.at_first(now), unclear=everything, shift_typed=everything)
+        return replace(cls.at_first(now), unclear=everything, maybe_shifted=everything)
 
     @classmethod
     def at_first(cls, now: ZeroPoints) -> Known:
@@ -356,7 +371,7 @@ class Known:
     def beliefs(self) -> tuple[ZeroPoints, ...]:
         """Nenne, womit er rechnet. Ohne eine Frage startet ein Programm nur, wenn es von jedem
         dieser Stände aus denselben Weg fährt wie von hier."""
-        belief = self.trusted.with_elsewhere(self.shift_typed)
+        belief = self.trusted.with_elsewhere(self.maybe_shifted)
         return tuple(belief.with_system(system) for system in self.systems)
 
     @property
@@ -410,7 +425,7 @@ class Known:
             points=points,
             unclear=frozenset(unclear),
             doubted=frozenset(doubted),
-            shift_typed=self.shift_typed - act.places if is_told else self.shift_typed,
+            maybe_shifted=self.maybe_shifted - act.places if is_told else self.maybe_shifted,
             set_by_hand=set_by_hand,
         )
         # Alle drei Achsen gerade hier genullt: Dieses meint er, auch wenn er es nie wählte.
@@ -424,25 +439,41 @@ class Known:
         and his own G52 is gone with it (B-165). ``is_told``: Only who takes back the very shift
         that the start dialog has just named knows that there is none any more. Otherwise following
         its advice would bring the next question.
+
+        SAFETY: „G10 L20 P1 X-3“ sets G54, even if G55 is in force. Some always type P1 and mean the
+        system they work in, so that one counts as well (B-180).
         """
-        named = {each for number in act.origins for each in self._moving_with(number, now)}
-        named |= {
-            each
-            for system in _SYSTEMS
-            if rotation_number(system) in act.numbers
-            for each in numbers_of(system)[:2]
-        }
+        turns = {s for s in _SYSTEMS if rotation_number(s) in act.numbers}
+        spots = {_ORIGINS[number] for number in act.origins} | {*product(turns, (0, 1))}
+        spots |= {(act.system, axis) for _, axis in spots}
+        named = {n for spot in spots for n in self._moving_with(origin_number(*spot), now)}
         known = replace(self, doubted=self.doubted | named)
         is_undone = is_told and not now.is_shifted
         if not act.sets_shift and not (
             act.takes_shift_back and before.is_shifted and not is_undone
         ):
             return known
-        shifts = [now.shift, now.suspended_shift, before.shift, before.suspended_shift]
+        every = (now.shift, now.suspended_shift, before.shift, before.suspended_shift)
+        return known._after_shifts(range(3), every)
+
+    def after_shift(self, lasting: LastingShift | None) -> Known:
+        """Nenne, was er kennt, wenn ein Programm mit dieser Verschiebung begonnen hat.
+
+        SAFETY: The first program zeroes itself with „G92 X0 Y0 Z0“ at the part of today. For him
+        that is the zero point now. The next one, for the same part, started from the one of
+        yesterday without a word (B-178).
+        """
+        if lasting is None:
+            return self
+        return self._after_shifts(lasting.axes, () if lasting.shift is None else (lasting.shift,))
+
+    def _after_shifts(self, axes: Iterable[int], shifts: Iterable[Vector]) -> Known:
+        """Um diese ging es, und in diesen Achsen rechnet er vielleicht noch damit, überall."""
+        every = {origin_number(*spot) for spot in product(_SYSTEMS, axes)}
         return replace(
-            known,
-            shift_typed=frozenset(_ORIGINS),
-            typed={s: _latest((*shifts, *self.typed.get(s, ()))) for s in _SYSTEMS},
+            self,
+            maybe_shifted=self.maybe_shifted | every,
+            shifts={s: _latest((*shifts, *self.shifts.get(s, ()))) for s in _SYSTEMS},
         )
 
     def _moving_with(self, number: int, now: ZeroPoints) -> set[int]:
@@ -485,7 +516,7 @@ class Known:
             unclear=frozenset(unclear - seen),
             # Was ihm der Dialog sonst noch gesagt hat, hat er nur gelesen.
             doubted=(self.doubted | self._told(now, asked)) - seen,
-            shift_typed=self.shift_typed - looked_at if asked & {*SHIFTS} else self.shift_typed,
+            maybe_shifted=self.maybe_shifted - (looked_at if asked & {*SHIFTS} else set()),
             set_by_hand=frozenset(),
         )
         known = known.reckoning_with(now.system) if SYSTEM in asked else known
@@ -546,10 +577,10 @@ class Known:
             **{
                 place + number: shift[axis]
                 for number, (system, axis) in _ORIGINS.items()
-                for place, shift in zip(_TYPED, self.typed.get(system, ()), strict=False)
+                for place, shift in zip(_SHIFTS_NAMED, self.shifts.get(system, ()), strict=False)
             },
             **{_UNCLEAR + number: float(number in self.unclear) for number in _ORIGINS},
-            **{_SHIFT_TYPED + number: float(number in self.shift_typed) for number in _ORIGINS},
+            **{_MAYBE_SHIFTED + n: float(n in self.maybe_shifted) for n in _ORIGINS},
             **{_DOUBTED + number: float(number in self.doubted) for number in _FIXED},
             **{_DOUBTED + number: float(number in self.doubted) for number in _ORIGINS},
         }
@@ -572,11 +603,11 @@ class Known:
             maybe_in=frozenset(system for system in _SYSTEMS if found.get(_MAYBE_IN + system)),
             unclear=marked(_UNCLEAR),
             doubted=marked(_DOUBTED),
-            shift_typed=marked(_SHIFT_TYPED),
-            typed={
+            maybe_shifted=marked(_MAYBE_SHIFTED),
+            shifts={
                 system: tuple(
                     (found[place + x], found[place + y], found[place + z])
-                    for place in _TYPED
+                    for place in _SHIFTS_NAMED
                     if place + x in found
                 )
                 for system in _SYSTEMS
@@ -617,10 +648,13 @@ class _Doing:
             known = replace(known, points=known.points.taking(act.fixed, now))
         else:
             known = replace(known, doubted=known.doubted | act.fixed)
-        # SAFETY: „G10 L20“ calculates with the length that is in force. If it is the one of another
-        # tool, the next G43 plunges the tool. The button is refused then, a typed line is not.
-        off = {n for n in act.places if self.wrong_axes & {*_axes_with(n, now)}}
-        return replace(known, unclear=known.unclear | off)
+        # SAFETY: „G10 L20“ calculates with what is in force. The length may be the one of another
+        # tool, and the next G43 plunges the tool. Or there is a shift, and as soon as it is gone,
+        # and no program starts with one, the zero point is off by just as much (B-181). The button
+        # is refused for the first and takes back the second, a typed line does neither.
+        off = self.wrong_axes | {axis for axis in range(3) if abs(self.start.shift[axis]) > _SAME}
+        wrong = {number for number in act.places if off & {*_axes_with(number, now)}}
+        return replace(known, unclear=known.unclear | wrong)
 
 
 @dataclass(frozen=True)
@@ -799,7 +833,7 @@ def _latest(shifts: Iterable[Vector]) -> tuple[Vector, ...]:
         is_nothing = all(abs(value) <= _SAME for value in shift)
         if not is_nothing and not any(_is_close(shift, other) for other in found):
             found.append(shift)
-    return tuple(found[: len(_TYPED)])
+    return tuple(found[: len(_SHIFTS_NAMED)])
 
 
 def _axes_with(number: int, now: ZeroPoints) -> tuple[int, ...]:

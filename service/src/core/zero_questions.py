@@ -60,8 +60,8 @@ def _all_leftovers(now: ZeroPoints, known: Known) -> Iterator[Leftover]:
     other = next((system for system in known.systems if system != now.system), None)
     if other is not None:
         yield Leftover("wcs_changed", (SYSTEM,), now.with_system(other))
-    if known.shift_typed:
-        yield Leftover("shift_changed", SHIFTS, now.with_elsewhere(known.shift_typed))
+    if known.maybe_shifted:
+        yield Leftover("shift_changed", SHIFTS, now.with_elsewhere(known.maybe_shifted))
     changed = now.changed_from(known.points) | known.unclear | known.doubted
     for numbers in (*map(numbers_of, _SYSTEMS), *FIXED_PLACES.values()):
         if changed & {*numbers}:
@@ -86,30 +86,43 @@ def that_matter(
     return matters or [(one, min(lines)) for one in others]
 
 
-def explain(
-    one: Leftover, now: ZeroPoints, known: Known, uses: Sequence[SystemUse], *, is_guess: bool
-) -> str:
-    """Sage dem Bediener, was anders ist und was er tun kann.
+@dataclass(frozen=True)
+class Scene:
+    """Worum es in einem Startdialog geht. Davon hängt ab, was seine Sätze sagen."""
 
-    ``uses`` nennt die Systeme, in denen das Programm arbeitet. ``is_guess``: Es gibt keine
-    Vorschau, und niemand weiß es wirklich.
-    """
+    now: ZeroPoints
+    known: Known
+    uses: Sequence[SystemUse]
+    """In diesen Systemen arbeitet das Programm."""
+    is_guess: bool = False
+    """Es gibt keine Vorschau, und niemand weiß es wirklich."""
+    is_only_question: bool = True
+    """Nach Nullpunkten fragt er sonst nichts."""
+
+
+def explain(one: Leftover, scene: Scene) -> str:
+    """Sage dem Bediener, was anders ist und was er tun kann."""
+    now, known = scene.now, scene.known
     if one.numbers == (SYSTEM,):
         return _another_system(now.system, one.put_right.system, is_unsure=bool(known.maybe_in))
     if one.numbers == SHIFTS:
-        return _shift_typed(now, known, () if is_guess else uses)
+        return _maybe_shifted(scene)
     for fixed, places in FIXED_PLACES.items():
         if one.numbers == places:
             return _moved_place(fixed, now, known)
     system = next(system for system in _SYSTEMS if one.numbers == numbers_of(system))
-    return _moved_origin(system, now, known, uses)
+    return _moved_origin(system, scene)
 
 
 # ---- Verschiebungen ------------------------------------------------------------------------------
 
 
 def no_start_with_shift(now: ZeroPoints) -> str:
-    """Sage, warum ein Programm mit dieser Verschiebung nicht startet und wie es weitergeht."""
+    """Sage, warum ein Programm mit dieser Verschiebung nicht startet und wie es weitergeht.
+
+    SAFETY: „G10 L20“ has taken the shift into account. Whoever has zeroed the new part like that
+    and then follows the advice moves the zero point by just as much (B-181).
+    """
     if amounts := _places(now.shift):
         says = (
             f"Es gilt eine Verschiebung um {amounts} (G52 oder G92), aus MDI oder von einem "
@@ -121,54 +134,61 @@ def no_start_with_shift(now: ZeroPoints) -> str:
             "und G92.3 im Programm holt sie zurück."
         )
     return (
-        f"{says} Programme starten hier nur ohne: In MDI G92.1 eingeben und neu prüfen. Wer mit "
-        "G92 genullt hat, setzt den Nullpunkt danach mit den Knöpfen. Ein zweites Teil bekommt ein "
-        "eigenes Koordinatensystem, etwa G55."
+        f"{says} Programme starten hier nur ohne: In MDI G92.1 eingeben und neu prüfen. Wer in MDI "
+        "genullt hat, mit G92 oder seither mit G10 L20, nullt danach noch einmal, am besten mit "
+        "den Knöpfen. Ein zweites Teil bekommt ein eigenes Koordinatensystem, etwa G55."
     )
 
 
 def goes_without_shift(now: ZeroPoints) -> str:
-    """Weise darauf hin, dass eine Verschiebung gilt und dieses Programm trotzdem ohne sie fährt."""
+    """Weise darauf hin, dass eine Verschiebung gilt und dieses Programm trotzdem ohne sie fährt.
+
+    SAFETY: And that the others do so, too. Otherwise he zeroes the first part, starts another
+    program for the second, and it drills into the first (B-182).
+    """
     return (
         f"Es gilt eine Verschiebung um {_places(now.shift)} (G52 oder G92). Dieses Programm fährt "
-        "ohne sie."
+        "ohne sie, und kein anderes startet mit ihr."
     )
 
 
-def _shift_typed(now: ZeroPoints, known: Known, uses: Sequence[SystemUse]) -> str:
-    """Sage, dass eine eingegebene Verschiebung für dieses Programm nicht zählt.
+def _maybe_shifted(scene: Scene) -> str:
+    """Sage, dass eine Verschiebung, an die er vielleicht noch denkt, für Programme nicht zählt.
 
-    SAFETY: He may still think of it, for this part or for another. „G52 X60“ for the second part,
-    then G92.1 to tidy up, and the program drills into the first one again (B-165).
+    SAFETY: „G52 X60“ for the second part, then G92.1 to tidy up, and the program drills into the
+    first one again (B-165). Or the program before has zeroed itself with G92, at the part of today,
+    and this one goes to the zero point of yesterday (B-178).
     """
+    known = scene.known
     asked = [
         use
-        for use in uses
-        if known.shift_typed & {origin_number(use.system, axis) for axis in use.axes}
+        for use in (() if scene.is_guess else scene.uses)
+        if known.maybe_shifted & {origin_number(use.system, axis) for axis in use.axes}
     ]
     systems = [use.system for use in asked]
     shifts = dict.fromkeys(
         _places(shift)
-        for system in systems or known.typed  # Ohne Vorschau weiß niemand, worin es arbeitet.
-        for shift in known.typed.get(system, ())
+        for system in systems or known.shifts  # Ohne Vorschau weiß niemand, worin es arbeitet.
+        for shift in known.shifts.get(system, ())
     )
     if shifts:
         says = (
-            f"In MDI ist eine Verschiebung um {' und eine um '.join(shifts)} eingegeben oder "
-            "zurückgenommen worden (G52 oder G92)."
+            "In MDI oder von einem Programm ist eine Verschiebung um "
+            f"{' und eine um '.join(shifts)} gesetzt oder zurückgenommen worden (G52 oder G92)."
         )
     else:
         says = (
-            "In MDI ist vielleicht eine Verschiebung eingegeben worden (G52, G92 oder ein "
-            f"Unterprogramm mit M98), oder {_NO_NOTE}."
+            "Vielleicht hat jemand in MDI oder ein Programm eine Verschiebung gesetzt (G52, G92 "
+            f"oder ein Unterprogramm mit M98), oder {_NO_NOTE}."
         )
     names = " und ".join(map(_name, systems))
     origins = f"vom Nullpunkt {names}" if len(systems) == 1 else f"von den Nullpunkten {names}"
-    advice = f"Liegt das Teil dort nicht, {_set_anew('ihn', systems, uses, now)} und neu prüfen."
+    goes = f"Programme fahren hier immer ohne, dieses {origins} aus."
+    advice = f"Liegt das Teil dort nicht, {_set_anew('ihn', systems, scene)} und neu prüfen."
     if not asked:
-        origins, advice = "vom Nullpunkt", "Liegt das Teil dort nicht, ihn neu setzen."
-    texts = (says, f"Dieses Programm fährt ohne, {origins} aus.", only_passing_by(asked), advice)
-    return " ".join(filter(None, texts))
+        goes = "Programme fahren hier immer ohne."
+        advice = "Liegt das Teil nicht am Nullpunkt, ihn neu setzen."
+    return " ".join(filter(None, (says, goes, only_passing_by(asked), advice)))
 
 
 # ---- Koordinatensysteme --------------------------------------------------------------------------
@@ -232,17 +252,19 @@ def _another_system(now: int, expected: int, *, is_unsure: bool) -> str:
     return f"Zuletzt galt {_name(expected)}, jetzt gilt {_name(now)}. {why}"
 
 
-def _set_anew(what: str, systems: Iterable[int], uses: Sequence[SystemUse], now: ZeroPoints) -> str:
+def _set_anew(what: str, systems: Iterable[int], scene: Scene) -> str:
     """Rate, einen Nullpunkt in diesen Systemen neu zu setzen.
 
     SAFETY: The buttons set the one of the system in force, and that is G54 after every program.
-    Told to set the one for G55, he overwrote the one for G54. And where the program chooses none
+    Told to set the one for G55, he overwrote the one for G54. So the advice names the system. Only
+    if it is in force and this is the only question, it goes without saying: After the advice of
+    another question, G54 is in force instead of G55 (B-179). And where the program chooses none
     itself, the one it starts with has to be in force again afterwards.
     """
-    here = now.system
-    stays = any(use.system == here and not use.is_chosen for use in uses)
+    here = scene.now.system
+    stays = any(use.system == here and not use.is_chosen for use in scene.uses)
     one_by_one = sorted(systems, key=lambda system: stays and system == here)
-    if one_by_one == [here]:
+    if one_by_one == [here] and scene.is_only_question:
         return f"{what} neu setzen"
     names = " und ".join(map(_name, one_by_one))
     choose = f"{'nacheinander ' if len(one_by_one) > 1 else ''}{names} wählen"
@@ -265,8 +287,9 @@ def _moved_place(fixed: int, now: ZeroPoints, known: Known) -> str:
     )
 
 
-def _moved_origin(system: int, now: ZeroPoints, known: Known, uses: Sequence[SystemUse]) -> str:
+def _moved_origin(system: int, scene: Scene) -> str:
     """Sage, um wie viel ein Nullpunkt woanders liegt, als der Bediener ihn kennt."""
+    now, known = scene.now, scene.known
     name, numbers = _name(system), numbers_of(system)[:3]
     rotation = rotation_number(system)
     unclear = {axis for axis in range(3) if numbers[axis] in known.unclear}
@@ -291,24 +314,21 @@ def _moved_origin(system: int, now: ZeroPoints, known: Known, uses: Sequence[Sys
     if stays:
         texts.append(
             f"Der Nullpunkt {name} liegt in {_named(stays)}, wo er zuletzt genullt oder gefräst "
-            "wurde. In einem Startdialog oder in einer Zeile in MDI (G10) stand seither etwas "
-            "anderes."
+            "wurde. Seither stand in einem Startdialog etwas anderes, oder in MDI ist eine Zeile "
+            "mit G10 eingegeben worden."
         )
     if unclear:
         texts.append(
             f"Ob der Nullpunkt {name} in {_named(sorted(unclear))} stimmt, ist unklar: Beim "
-            "Nullen galt eine Drehung aus einem Programm oder die Länge eines anderen Werkzeugs, "
-            f"es lief nicht bis zum Ende, oder {_NO_NOTE}."
+            "Nullen galt eine Verschiebung (G52, G92), eine Drehung aus einem Programm oder die "
+            f"Länge eines anderen Werkzeugs, es lief nicht bis zum Ende, oder {_NO_NOTE}."
         )
+    what = "ihn"
     if by:
-        advice = (
-            f"Stimmt er nicht: In MDI dreht ihn G10 L2 P{system} "
-            f"R{round(known.points[rotation], 3):g} zurück. Danach "
-            f"{_set_anew('X und Y', [system], uses, now)} und neu prüfen."
-        )
-    else:
-        advice = f"Stimmt er nicht, {_set_anew('ihn', [system], uses, now)} und neu prüfen."
-    passes = only_passing_by([use for use in uses if use.system == system])
+        line = f"G10 L2 P{system} R{round(known.points[rotation], 3):g}"
+        what = f"in MDI {line} eingeben (das dreht ihn zurück), X und Y"
+    advice = f"Stimmt er nicht, {_set_anew(what, [system], scene)} und neu prüfen."
+    passes = only_passing_by([use for use in scene.uses if use.system == system])
     return " ".join(filter(None, (*texts, passes, advice)))
 
 

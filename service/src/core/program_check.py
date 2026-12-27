@@ -204,7 +204,6 @@ class Origin:
     wcs: str
     position: Mapping[str, float]
     rotation_deg: float
-    g92_active: bool
     changed_at: datetime | None
 
     def as_document(self) -> dict[str, object]:
@@ -213,7 +212,6 @@ class Origin:
             "wcs": self.wcs,
             "position": dict(self.position),
             "rotation_deg": self.rotation_deg,
-            "g92_active": self.g92_active,
             "changed_at": None if self.changed_at is None else timestamp(self.changed_at),
         }
 

@@ -58,7 +58,6 @@ from core.modbus import (
 from core.operation_log import FaultLog, record
 from core.parameter_file import ParameterFile
 from core.preview.job import StartState, Vector
-from core.program_check import Origin
 from core.program_runner import MachineBasis
 from core.run_copy import RunCopies
 from core.state_machine import AXES, Activity, AxisName, ControlState, MachineState, ProgramState
@@ -91,7 +90,6 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     **_PLACEHOLDER,
     "home_switches": {axis: False for axis in AXES},
     "commanded_position": _NOWHERE,
-    "origin": {"position": _NOWHERE, "rotation_deg": 0.0, "g92_active": False},
     "tool_offset": _NOWHERE,
     "offsets": Offsets().as_document(),
     "revision": 0,
@@ -559,9 +557,7 @@ class SimulatorRuntime:
         tools = self.tools
         machine = _INTERNAL_PLACEHOLDER if status is None else _machine(status)
         offsets = Offsets.from_document(cast(Mapping[str, object], machine["offsets"]))
-        origin = cast(Mapping[str, object], machine["origin"])
         aborted = cast(Mapping[str, object] | None, machine["aborted_change"])
-        # Diese Zeile liest die Parameterdatei, ``changed_at`` nennt danach ihren letzten Wechsel.
         parameters = self._parameters.read()
         return MachineBasis(
             state=self._state_of(status),
@@ -577,13 +573,6 @@ class SimulatorRuntime:
             ),
             parameters=parameters,
             zero=ZeroPoints.read(parameters).with_offsets(offsets),
-            origin=Origin(
-                wcs=offsets.wcs,
-                position=cast(Mapping[str, float], origin["position"]),
-                rotation_deg=cast(float, origin["rotation_deg"]),
-                g92_active=cast(bool, origin["g92_active"]),
-                changed_at=self._parameters.origin_changed_at(offsets.wcs),
-            ),
             overrides=cast(Mapping[str, float], machine["overrides"]),
             tools={tool.number: tool for tool in tools.tools},
             aborted_change=AbortedChange.from_document(aborted) if aborted is not None else None,
