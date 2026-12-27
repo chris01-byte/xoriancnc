@@ -7153,16 +7153,41 @@ FAULTS: tuple[Mutation, ...] = (
         "return _is_close(self.last, way)",
     ),
     Mutation(
-        "Nimmt das Programm sie in G55 zurück und in G54 nicht, heißt es zurückgenommen für immer",
+        "Nimmt das Programm nur einen Teil zurück, behauptet der Dialog alles",
         ZERO_QUESTIONS,
-        "for axis in (*use.alternates, *({*use.begins_without} - {*use.ends_without}))",
-        "for axis in use.alternates",
+        'return it if _is_close(shift, self._in_force) else f"{_places(shift)} davon"',
+        "return it",
     ),
     Mutation(
-        "Wechselt das Programm zwischen mit ihr und ohne sie, heißt es zurückgenommen für immer",
+        "Was nach dem Programm nicht mehr gilt, merkt die Vorschau nicht",
+        RECORDER,
+        "leaves_without=tuple(sorted(self._own_shift)),",
+        "leaves_without=(),",
+    ),
+    Mutation(
+        "Dass das Programm die Verschiebung am Ende zurücknimmt, sagt der Dialog nicht",
         ZERO_QUESTIONS,
-        "for axis in (*use.alternates, *({*use.begins_without} - {*use.ends_without}))",
-        "for axis in {*use.begins_without} - {*use.ends_without}",
+        '            if not _is_shift(self._gone):\n                return ""\n',
+        '            if True:\n                return ""\n',
+    ),
+    Mutation(
+        "Fährt das Programm danach nur noch in X, behauptet der Dialog, in Z gelte sie weiter",
+        ZERO_QUESTIONS,
+        'for shift, how in ((self._gone, ""), (for_a_while, "zeitweise "))',
+        'for shift, how in ((_minus(self._taken_back, for_a_while), ""), '
+        '(for_a_while, "zeitweise "))',
+    ),
+    Mutation(
+        "Kommt sie wieder, behauptet der Dialog, sie sei nach dem Programm weg",
+        ZERO_QUESTIONS,
+        'for shift, how in ((self._gone, ""), (for_a_while, "zeitweise "))',
+        'for shift, how in ((self._taken_back, ""),)',
+    ),
+    Mutation(
+        "Dass das Programm die Verschiebung zurücknimmt, sagt der Dialog nicht",
+        ZERO_QUESTIONS,
+        "        return f\"Dieses Programm nimmt {' und '.join(does)}.\"\n",
+        '        return ""\n',
     ),
     Mutation(
         "Eine verlorene Verschiebung nennt der Dialog nicht",
@@ -7303,12 +7328,6 @@ FAULTS: tuple[Mutation, ...] = (
         ZERO_QUESTIONS,
         "        return (*self._known.typed_in(use.system), self._known.shift_in(use.system))\n",
         "        return self._worth_a_line(use)\n",
-    ),
-    Mutation(
-        "Nimmt das Programm nur einen Teil zurück, behauptet der Dialog alles",
-        ZERO_QUESTIONS,
-        'what = it if _is_close(shift, in_force) else f"{_places(shift)} davon"',
-        "what = it",
     ),
     Mutation(
         "Dass das Programm die Verschiebung nur in einem System zurücknimmt, sagt der Dialog nicht",
@@ -7830,12 +7849,6 @@ FAULTS: tuple[Mutation, ...] = (
         ZERO_QUESTIONS,
         "        if self._is_said_for_all():\n            return\n",
         "",
-    ),
-    Mutation(
-        "Dass das Programm die Verschiebung zurücknimmt, sagt der Dialog nicht",
-        ZERO_QUESTIONS,
-        '        if not _is_shift(self._taken_back):\n            return ""\n',
-        '        if True:\n            return ""\n',
     ),
     Mutation(
         "Der Dialog sagt nicht, dass das Programm die Verschiebung nur zeitweise zurücknimmt",
