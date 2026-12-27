@@ -96,8 +96,7 @@ def test_a_cam_that_is_too_short_is_named_as_the_reason(rig: Rig, observer: Obse
     """Danach nimmt LinuxCNC keinen Abbruch mehr an. Da stand nur, dass die Maschine ausging."""
     rig.accept("axis.home", axis="x")
     rig.wait(lambda: _ways(observer)[X][0] < -1.0, "X sucht")
-    halcmd("sets", "test-home-x", "1")
-    halcmd("sets", "test-home-x", "0")
+    _brush_the_switch_of_x()
     rig.until("off", 20.0)
 
     # Zuletzt steht der Grund da, denn die Meldungszeile zeigt die jüngste Störung.
@@ -109,8 +108,7 @@ def test_a_cam_that_is_too_short_is_named_as_the_reason(rig: Rig, observer: Obse
 
 
 def _touch_a_cam_that_is_too_short(rig: Rig) -> None:
-    halcmd("sets", "test-home-x", "1")
-    halcmd("sets", "test-home-x", "0")
+    _brush_the_switch_of_x()
     rig.until("off", 20.0)
 
 
@@ -183,6 +181,20 @@ def test_an_axis_on_her_switch_homes_after_somebody_has_looked(
     assert rig.runtime.read_state().homed == {"x": False, "y": False, "z": True}
     assert _ways(observer)[Z][0] < -0.1
     assert _failures(rig) == []
+
+
+def _brush_the_switch_of_x() -> None:
+    """Löse ihn für 20 Takte aus wie ein zu kurzer Nocken. Die Takte zählt HAL selbst.
+
+    Zwei ``halcmd`` nacheinander lagen nur 3 ms auseinander. Stockte der Echtzeitteil auf einem
+    Rechner der CI so lange, sah LinuxCNC den Schalter nie, und X suchte weiter.
+    """
+    halcmd("loadrt", "edge", "names=short-cam")
+    halcmd("addf", "short-cam", "servo-thread")
+    halcmd("setp", "short-cam.in-edge", "FALSE")
+    halcmd("setp", "short-cam.out-width-ns", "20000000")
+    halcmd("net", "test-home-x", "short-cam.out")
+    halcmd("setp", "short-cam.in", "1")
 
 
 def _tripped(rig: Rig) -> set[str]:
