@@ -55,8 +55,10 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `slanting_move` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann |
 | `slanting_move_in_air` | dasselbe, aber nach den Schnitten davor über dem Werkstück |
 | `wcs_changed` | das Programm arbeitet in einem anderen Nullpunktsystem, als der Bediener erwartet |
-| `shift_changed` | wegen einer Verschiebung durch G52 oder G92 fährt es woandershin, als der Bediener den Nullpunkt zuletzt gesehen hat, oder seither hat jemand in MDI eine eingegeben, auch wenn sie nichts ändert oder nicht mehr gilt |
-| `origin_changed` | ein Nullpunkt, eine Drehung oder eine Stelle für G28 oder G30, die ein früheres Programm geändert und der Bediener nicht bestätigt hat, führt es woandershin |
+| `shift_active` | es gilt eine Verschiebung durch G52 oder G92, oder das Programm holt eine ausgesetzte zurück, und es führe damit woandershin als ohne sie |
+| `shift_ignored` | es gilt eine, und das Programm fährt trotzdem ohne sie |
+| `shift_changed` | seit der Bediener den Nullpunkt zuletzt gesehen hat, hat jemand in MDI eine Verschiebung eingegeben oder zurückgenommen |
+| `origin_changed` | ein Nullpunkt, eine Drehung oder eine Stelle für G28 oder G30 liegt anders, als der Bediener sie zuletzt gesehen hat, oder das ist unklar |
 | `probing` | das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert |
 | `tapping_cycle` | Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen |

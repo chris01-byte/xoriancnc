@@ -40,3 +40,4 @@ Jede Entscheidung steht mit Grund und verworfenen Wegen in einer eigenen Datei (
 | 0034 | [Status Feld für Feld, nachgelieferte Meldungen, Alter der Werte](../../adr/ADR-0034-status-meldungen-und-alter-der-werte.md) | 2026-12-24 | angenommen |
 | 0035 | [Fester Rahmen, ein „Stopp", Tastenreihen](../../adr/ADR-0035-fester-rahmen-ein-stopp-tastenreihen.md) | 2026-12-25 | angenommen |
 | 0036 | [Gestaltung nach dem Vorbild von CNC-Steuerungen](../../adr/ADR-0036-gestaltung-nach-cnc-steuerungen.md) | 2026-12-25 | angenommen |
+| 0037 | [Programme starten nur ohne Verschiebung](../../adr/ADR-0037-programme-starten-ohne-verschiebung.md) | 2026-12-27 | angenommen |

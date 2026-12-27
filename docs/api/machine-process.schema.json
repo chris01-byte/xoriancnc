@@ -138,15 +138,11 @@
     },
     "params.wcs.zero_axis": {
       "type": "object",
-      "description": "Z lehnt der Maschinenprozess ab, solange eine andere Länge gilt als die des Werkzeugs in der Spindel.",
+      "description": "Vorher nimmt der Maschinenprozess die Verschiebung dieser Achse zurück (G52, G92), denn Programme starten nur ohne (ADR-0037). Er lehnt ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt.",
       "properties": {
-        "axis": { "$ref": "common.schema.json#/$defs/axis" },
-        "clears_shift": {
-          "type": "boolean",
-          "description": "Nimm vorher die Verschiebung dieser Achse zurück (G52, G92). Der Service verlangt es, wenn ein Programm sie stehen ließ und der Bediener nichts davon weiß. Seine eigene bleibt, denn sie wirkt in allen Koordinatensystemen."
-        }
+        "axis": { "$ref": "common.schema.json#/$defs/axis" }
       },
-      "required": ["axis", "clears_shift"],
+      "required": ["axis"],
       "additionalProperties": false
     },
     "params.tool.table.update": {
