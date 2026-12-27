@@ -146,13 +146,10 @@ nennt den Befehl, der sie nach einem Stromausfall zurückholt. Kam das letzte Up
 verlangt es danach zuerst `update.sh`. Eigene Änderungen an den Diensten gehören nicht in diese
 Dateien, sondern in `sudo systemctl edit xoriand.service`. Dort überstehen sie jedes Update.
 
-Sagt `update.sh`, dass es den Zweig auf GitHub nicht mehr gibt, ist er meist in `main` übernommen,
-etwa nach dem [Pull Request 13](https://github.com/chris01-byte/xoriancnc/pull/13). Dann einmal
-eingeben und das Update wiederholen:
-
-```bash
-sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc switch -C main origin/main && sync"
-```
+Solange der [Pull Request 13](https://github.com/chris01-byte/xoriancnc/pull/13) offen ist, folgt die
+Installation dessen Zweig, und `update.sh` sagt das jedes Mal am Ende. Ist er übernommen, wechselt es
+von selbst zu `main`. Nur wenn es das nicht erkennt und es den Zweig auf GitHub nicht mehr gibt,
+bleibt es bei der alten Fassung und nennt den Befehl für den Wechsel.
 
 Ist die Steuerung ausgefallen, antwortet der Dienst nicht oder ist er noch von vor LP-8, wissen
 die Skripte nicht, ob die Maschine steht. Dann nennen sie den Ausweg: selbst nachsehen, auch nach
@@ -196,8 +193,10 @@ noch in einem eigenen Zweig. Dann gehört auch dieser Befehl dazu:
 sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc switch claude/hopeful-maxwell-tedi6s && sync"
 ```
 
-Fiel dabei der Strom aus, liegen vielleicht halb geschriebene Dateien im Weg, und git weigert sich,
-sie zu überschreiben („would be overwritten by checkout"). Dann `switch -f` statt `switch` eingeben.
+Fällt bei einem der Befehle der Strom aus, zuerst die drei Befehle aus dem
+[nächsten Abschnitt](#nach-einem-stromausfall-mitten-im-update) eingeben und dann hier von vorn
+beginnen. Nennt git dabei Dateien und sagt „would be overwritten", hilft der
+[Abschnitt danach](#halb-geschriebene-dateien-liegen-im-weg).
 
 Danach installieren. Der Befehl sieht zuerst nach, ob es wirklich die neue Fassung ist. Die alte
 fragt nicht, ob die Maschine ruht:
@@ -226,12 +225,26 @@ sudo systemctl restart xorian-kiosk.service
 ```
 
 Danach das Update wiederholen. Der zweite Befehl verwirft eigene Änderungen am Programm. Scheitert
-er mit einer Meldung von git, hilft der nächste Abschnitt. Scheitert der dritte, nach einer Minute
-noch einmal eingeben: systemd lässt sonst nicht beliebig viele Starts nacheinander zu.
+er mit einer Meldung von git, hilft [Git kann den Ordner nicht lesen](#git-kann-den-ordner-nicht-lesen).
+Scheitert der dritte, nach einer Minute noch einmal eingeben: systemd lässt sonst nicht beliebig
+viele Starts nacheinander zu.
 
-Hatte jemand den neuen Stand von Hand geholt, mit `git pull` statt mit `update.sh`, liegen danach
-vielleicht halb geschriebene Dateien im Weg, und das Update sagt jedes Mal: „Die neue Fassung ließ
-sich nicht holen." Dann den zweiten Befehl noch einmal eingeben, mit `'@{upstream}'` statt `HEAD`.
+### Halb geschriebene Dateien liegen im Weg
+
+Das gibt es nur, wenn jemand die neue Fassung von Hand geholt hat, mit `git pull` oder `git switch`
+statt mit `update.sh`, und dabei der Strom ausfiel. Auch nach den drei Befehlen von oben sagt git
+dann „would be overwritten" und nennt Dateien, und das Update sagt jedes Mal: „Die neue Fassung ließ
+sich nicht holen." Dieser Befehl nimmt genau die Fassung, die auf GitHub liegt. Er verwirft eigene
+Änderungen am Programm:
+
+```bash
+sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc switch -f -C claude/hopeful-maxwell-tedi6s origin/claude/hopeful-maxwell-tedi6s && sync"
+```
+
+Ist der [Pull Request 13](https://github.com/chris01-byte/xoriancnc/pull/13) schon übernommen, darin
+beide Male `main` statt `claude/hopeful-maxwell-tedi6s` eingeben. Danach das Update wiederholen. Bei
+einer Installation von vor LP-8 stattdessen installieren, wie [oben](#eine-installation-von-vor-lp-8)
+beschrieben.
 
 ### Git kann den Ordner nicht lesen
 
@@ -255,8 +268,8 @@ einmal:
 sudo sh -c 'cd /opt/xoriancnc-neu && git cat-file -e HEAD:deploy/build.sh && (mv /opt/xoriancnc/.git alt; mv -T .git /opt/xoriancnc/.git) && sync'
 ```
 
-Danach die drei Befehle aus dem vorigen Abschnitt eingeben und das Update wiederholen. Läuft die
-Maschine wieder, kann `/opt/xoriancnc-neu` weg.
+Danach die drei Befehle [von weiter oben](#nach-einem-stromausfall-mitten-im-update) eingeben und das
+Update wiederholen. Läuft die Maschine wieder, kann `/opt/xoriancnc-neu` weg.
 
 ## Wer bedienen darf
 

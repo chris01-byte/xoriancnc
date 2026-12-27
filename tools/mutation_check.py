@@ -1929,8 +1929,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch wenn alles angekommen ist, gilt der Vermerk über das Holen weiter",
         UPDATE_SCRIPT,
-        'rm -f "$half_pulled"\n"$script_directory/build.sh"\n',
-        '"$script_directory/build.sh"\n',
+        'rm -f "$half_pulled"\nif [[ "${move[0]}" == reset ]]; then\n',
+        'if [[ "${move[0]}" == reset ]]; then\n',
     ),
     Mutation(
         "Nach einem halben git pull scheitert jedes weitere Update",
@@ -6966,8 +6966,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass es den Zweig nicht mehr gibt, sagt das Update nicht",
         UPDATE_SCRIPT,
-        '  branch="$(in_repository symbolic-ref --quiet --short HEAD)" || die "$not_fetched"\n',
-        '  die "$not_fetched"\n',
+        'if [[ -z "$target" ]]; then\n',
+        'if [[ -z "$target" ]]; then\n  die "$not_fetched"\n',
     ),
     Mutation(
         "Dass die letzte MDI-Zeile zu Ende kam, erfährt die Notiz auf der Platte nicht",
@@ -7010,6 +7010,69 @@ FAULTS: tuple[Mutation, ...] = (
         ZERO_QUESTIONS,
         "if system in his and system not in unclear and not _is_close(",
         "if system in his and not _is_close(",
+    ),
+    Mutation(
+        "Dass der Zweig der Installation übernommen ist, bemerkt das Update nie",
+        UPDATE_SCRIPT,
+        'if [[ -n "$branch" && "$followed" != origin/main ]] && main_is_new_enough',
+        "if false && main_is_new_enough",
+    ),
+    Mutation(
+        "Heißen die Commits in main anders, erkennt das Update das Übernehmen nicht",
+        UPDATE_SCRIPT,
+        '"$1" origin/main \\\n'
+        '    || in_repository log --format=%T origin/main -- | grep -x "$tree" >/dev/null\n',
+        '"$1" origin/main\n',
+    ),
+    Mutation(
+        "Geht es auf dem übernommenen Zweig weiter, holt das Update das Unfertige",
+        UPDATE_SCRIPT,
+        '{ is_in_main "$before" || is_in_main "$target"; }',
+        'is_in_main "$target"',
+    ),
+    Mutation(
+        "Ist eine ältere Fassung des Zweigs eingerichtet, übersieht das Update das Übernehmen",
+        UPDATE_SCRIPT,
+        '{ is_in_main "$before" || is_in_main "$target"; }',
+        'is_in_main "$before"',
+    ),
+    Mutation(
+        "Das Update führt auf eine Fassung ohne Zugang und ohne „Stopp“",
+        UPDATE_SCRIPT,
+        "  in_repository cat-file -e origin/main:deploy/build.sh 2>/dev/null\n",
+        "  true\n",
+    ),
+    Mutation(
+        "Nach dem Wechsel zu main folgt die Installation weiter dem alten Zweig",
+        UPDATE_SCRIPT,
+        "  in_repository branch --quiet --set-upstream-to=origin/main || true\n",
+        "",
+    ),
+    Mutation(
+        "Fällt beim Wechsel zu main der Strom aus, geht kein Update mehr",
+        UPDATE_SCRIPT,
+        "sync  # Sonst sind nach",
+        '[[ "${move[0]}" == merge ]] '
+        "|| in_repository branch --quiet --set-upstream-to=origin/main\n"
+        "sync  # Sonst sind nach",
+    ),
+    Mutation(
+        "Ein leeres require-rest.sh hält beim Update jede Maschine für ruhend",
+        UPDATE_SCRIPT,
+        '  [[ -s "$script" ]] \\\n',
+        "  true \\\n",
+    ),
+    Mutation(
+        "Dass die Installation einem anderen Zweig folgt, sagt das Update nicht",
+        UPDATE_SCRIPT,
+        '[[ "$followed" == origin/main ]] \\\n  || printf \'Diese',
+        "true \\\n  || printf 'Diese",
+    ),
+    Mutation(
+        "Der genannte Befehl scheitert an eigenen Änderungen",
+        UPDATE_SCRIPT,
+        "switch -f -C main origin/main",
+        "switch -C main origin/main",
     ),
 )
 

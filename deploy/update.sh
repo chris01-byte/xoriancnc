@@ -93,37 +93,83 @@ trap 'bring_back; exit 130' HUP INT TERM
 # Hand mit „git pull“ geholt, sind auch Dateien von git leer, und daran scheitert jedes weitere Holen.
 pgrep -x git >/dev/null \
   || find "$repository_root/.git" -type f \( -name '*.lock' -o -empty \) -delete || true
-broken="Klagt git über $repository_root, steht in docs/service/kiosk-betrieb.md, was hilft, unter:
-Git kann den Ordner nicht lesen. Dieselbe Seite im Netz:
-https://github.com/chris01-byte/xoriancnc/blob/claude/hopeful-maxwell-tedi6s/docs/service/kiosk-betrieb.md
-Gibt es sie dort nicht mehr, main statt claude/hopeful-maxwell-tedi6s einsetzen."
+# see ABSCHNITT: sagt, wo in der Anleitung steht, was hilft, auch wenn sie hier selbst nicht ganz ankam.
+see() {
+  printf '%s\n' "Was hilft, steht in docs/service/kiosk-betrieb.md unter: $1. Dieselbe Seite im Netz:" \
+    https://github.com/chris01-byte/xoriancnc/blob/claude/hopeful-maxwell-tedi6s/docs/service/kiosk-betrieb.md \
+    'Gibt es sie dort nicht mehr, main statt claude/hopeful-maxwell-tedi6s einsetzen.'
+}
+broken="Klagt git über $repository_root: $(see 'Git kann den Ordner nicht lesen')"
 undo_half_a_pull \
   || die "Das letzte Update kam nur halb an und lässt sich nicht zurücknehmen. Ist die Platte voll?
 $broken"
+# SAFETY: Fiel der Strom aus, während jemand von Hand etwas holte, sind Skripte vielleicht leer. Ein leeres
+# require-rest.sh hielte jede Maschine für ruhend, und ein leeres build.sh baute nichts und klagte nicht.
+for script in "$script_directory"/*.sh; do
+  [[ -s "$script" ]] \
+    || die "$script ist leer, wie nach einem Stromausfall. $(see 'Nach einem Stromausfall mitten im Update')"
+done
+
 not_fetched="Der neue Stand ließ sich nicht holen, es bleibt bei der alten Fassung. Fehlt das Netz?
 $broken"
 # Ohne --prune gälte ein Zweig, den es nicht mehr gibt, für immer als unverändert.
 if ! in_repository fetch --quiet --prune || ! before="$(in_repository rev-parse HEAD)"; then
   die "$not_fetched"
 fi
-if ! target="$(in_repository rev-parse --verify --quiet '@{upstream}')"; then
-  branch="$(in_repository symbolic-ref --quiet --short HEAD)" || die "$not_fetched"
-  die "Den Zweig $branch, dem diese Installation folgt, gibt es auf GitHub nicht mehr. Es bleibt bei der
-alten Fassung. Meist ist er dann in main übernommen. Um von jetzt an main zu folgen, eingeben:
+branch="$(in_repository symbolic-ref --quiet --short HEAD || true)"
+followed="$(in_repository rev-parse --abbrev-ref '@{upstream}' 2>/dev/null || true)"
+target="$(in_repository rev-parse --verify --quiet '@{upstream}' || true)"
+move=(merge --ff-only)
 
-sudo sh -c \"git -c safe.directory='*' -c core.fsync=all -C $repository_root switch -C main origin/main && sync\"
-
-Danach das Update wiederholen."
+# SAFETY: Mit einer Fassung von vor LP-8 öffnete der Kiosk eine Seite ohne Zugang und ohne „Stopp“.
+main_is_new_enough() {
+  in_repository cat-file -e origin/main:deploy/build.sh 2>/dev/null
+}
+# Steckt dieser Stand schon in main? Nach dem Übernehmen heißen die Commits dort vielleicht anders, der
+# Inhalt ist derselbe. Mit „grep -q“ bräche git mittendrin ab, und das gälte als Nein.
+is_in_main() {
+  local tree
+  tree="$(in_repository rev-parse --verify --quiet "$1^{tree}")" || return 1
+  in_repository merge-base --is-ancestor "$1" origin/main \
+    || in_repository log --format=%T origin/main -- | grep -x "$tree" >/dev/null
+}
+# GitHub lässt einen übernommenen Zweig stehen. Ohne das hier bekäme die Maschine nie mehr etwas Neues,
+# und ginge es auf ihm weiter, auch das, was noch niemand übernommen hat.
+if [[ -n "$branch" && "$followed" != origin/main ]] && main_is_new_enough \
+  && { is_in_main "$before" || is_in_main "$target"; }; then
+  printf 'Der Zweig %s ist in main übernommen. Diese Installation folgt ab jetzt main.\n' "$branch"
+  followed=origin/main
+  target="$(in_repository rev-parse origin/main)"
+  move=(reset --quiet --keep)  # Wie merge, nur darf die Vorgeschichte eine andere sein.
 fi
+if [[ -z "$target" ]]; then
+  why="Den Zweig $branch, dem diese Installation folgt, gibt es auf GitHub nicht mehr."
+  [[ -n "$branch" ]] || why='Diese Installation folgt keinem Zweig.'
+  main_is_new_enough || die "$why Es bleibt bei der alten Fassung, in main steht nur eine noch ältere.
+Wo die neue liegt, ist hier nachzusehen: https://github.com/chris01-byte/xoriancnc/branches"
+  die "$why Es bleibt bei der alten Fassung.
+Um von jetzt an main zu folgen, eingeben:
+
+sudo sh -c \"git -c safe.directory='*' -c core.fsync=all -C $repository_root switch -f -C main origin/main && sync\"
+
+Das verwirft eigene Änderungen am Programm. Danach das Update wiederholen."
+fi
+
 in_repository update-index -q --refresh || true  # Sonst gilt als geändert, was nur jemand berührt hat.
 if in_repository read-tree --dry-run -m -u "$before" "$target"; then
   printf '%s %s\n' "$before" "$target" > "$half_pulled"
   sync
 fi
-in_repository merge --ff-only "$target" \
-  || die 'Die neue Fassung ließ sich nicht holen. Es bleibt bei der alten.'
+in_repository "${move[@]}" "$target" \
+  || die "Die neue Fassung ließ sich nicht holen, es bleibt bei der alten. Was im Weg liegt, nennt git oben.
+Sind es keine eigenen Änderungen: $(see 'Halb geschriebene Dateien liegen im Weg')"
 sync  # Sonst sind nach einem Stromausfall auch die Skripte leer, mit denen der Bildschirm startet.
 rm -f "$half_pulled"
+if [[ "${move[0]}" == reset ]]; then
+  # Erst jetzt. Nähme das nächste Update den Wechsel zurück, fände es sonst nicht mehr von dort nach main.
+  in_repository branch --quiet --set-upstream-to=origin/main || true
+  sync
+fi
 "$script_directory/build.sh"
 "$script_directory/build.sh" --check "$service_user" /var/lib/xoriancnc \
   || die 'Die neue Fassung kann mit diesem Profil nicht starten. Es bleibt bei der alten.'
@@ -148,3 +194,5 @@ git -C "$repository_root" diff --quiet "$setup_commit" HEAD -- \
 [[ "$ready" == true ]] \
   || die 'Die neue Fassung läuft, aber die Steuerung ist nicht bereit. Der Bildschirm nennt die Ursache.'
 printf 'Update abgeschlossen.\n'
+[[ "$followed" == origin/main ]] \
+  || printf 'Diese Installation folgt dem Zweig %s. Dort liegt auch, was noch nicht in main übernommen ist.\n' "$branch"

@@ -1115,7 +1115,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-5 Status, Meldungen, Messwerte | mittel | B-10, B-33, B-34, B-42, B-94 bis B-103 |
 | LP-6 Werkzeugwechsel | klein | B-15, B-16, B-104 bis B-106 |
 | LP-7 Bildschirm und Bedienung | mittel | B-17, B-43, B-44, B-51, Teile von B-65, B-107 bis B-117 |
-| LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-47, B-48, B-64, B-119 bis B-155 |
+| LP-8 IT-Sicherheit | mittel | B-19, B-35, B-37, B-47, B-48, B-64, B-119 bis B-156 |
 | LP-9 Profil 2 und Mesa-Generator | **groß** | B-08, B-21, B-26, B-46, B-52, B-54 |
 | LP-10 Nullpunkte, Werkzeuge, Profilstände | mittel | B-29, B-30, B-31, B-41, B-57, B-63, B-118 |
 | LP-11 Antasten und Werkzeuglänge | mittel | B-01 (Abheben), B-02, B-04, B-05, B-06, B-32, B-56 |
@@ -1902,12 +1902,13 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-152 | **S1** | Bricht ein „Stopp“ eine MDI-Zeile vor ihrem Ende ab (`G4 P1 G92.1`), gilt sie trotzdem als ausgeführt. Die Verschiebung, die sie zurücknehmen sollte, bleibt und zählt als bekannt | E | LP-8 | `test_known_zero_points.py`, `test_operations.py`, `test_zero_points.py` | behoben (Rückfrage) |
 | B-153 | S3 | Wer die Anzeige zum Messen mit `G92 X0` nullt und mit `G92.1` zurückgeht, wird trotzdem gefragt, und der Rat ist, den richtigen Nullpunkt neu zu setzen. Drei andere Sätze nennen das falsche Koordinatensystem oder raten zu etwas, das nichts ändert | E | LP-8 | `test_known_zero_points.py`, `test_zero_questions.py`, `test_operator_model.py` | behoben |
 | B-154 | **S1** | Selten: Der Bediener nullt in MDI, solange noch eine Verschiebung aus einem Programm gilt, bestätigt das im Startdialog und nimmt sie danach zurück. Die Null liegt um so viel tiefer, ohne Frage. Oder das Programm arbeitet in zwei Koordinatensystemen, und der Dialog nennt nur die Verschiebung für alle, nicht, was in einem davon noch woanders liegt. Bestätigt, fragt danach niemand mehr | E | LP-8 | `test_known_zero_points.py`, `test_zero_points.py`, `test_zero_questions.py`, `test_operator_model.py` | behoben (Rückfrage, vollständiger Satz) |
-| B-155 | S2 | Ist der Zweig, dem eine Installation folgt, übernommen und auf GitHub gelöscht, meldet `update.sh` jedes Mal Erfolg und holt nie wieder etwas. Fällt der Strom beim Wechseln des Zweigs oder nach `git pull` von Hand aus, führt die Anleitung nicht mehr heraus | O | LP-8 | `test_installation.py` | behoben |
+| B-155 | S2 | Ist der Zweig, dem eine Installation folgt, in `main` übernommen, meldet `update.sh` jedes Mal Erfolg und holt nie wieder etwas. Fällt der Strom beim Wechseln des Zweigs oder nach `git pull` von Hand aus, führt die Anleitung nicht mehr heraus | O | LP-8 | `test_installation.py` | behoben, `update.sh` wechselt von selbst zu `main` |
+| B-156 | S2 | Selten: Fällt beim Wechseln der Fassung von Hand der Strom aus, ist `require-rest.sh` leer und hält jede Maschine für ruhend. Das nächste Update startet den Dienst mitten in der Fahrt neu | O | LP-8 | `test_installation.py` | behoben (abgelehnt) |
 
-B-66 bis B-155 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-8 auf, B-67 bis
+B-66 bis B-156 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-8 auf, B-67 bis
 B-70, B-78 bis B-91 und ab B-93 durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
-B-144, B-150 und B-155 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
+B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
 Schutz der Seite aus LP-5, die Meldungen aus LP-6 und den Umbau von Nullen, Installation und Update aus LP-8.
 B-137, B-138, B-140, B-146, B-148, B-149 und B-151 bis B-154 sind Lücken in Rückfragen, die es auf `main` gar nicht
 gibt.
@@ -2091,7 +2092,8 @@ gibt.
 - **B-153, B-154:** Das Modell kennt jetzt auch gestoppte, abgelehnte und gescheiterte Kommandos, ein zweites Gerät und das
   Messen mit `G92`. Es liest jeden Satz des Dialogs, folgt seinem Rat und prüft, ob die Frage danach weg ist. Beide
   Fälle von B-154 hatte niemand sonst bemerkt.
-- **B-155:** Der Prüfer spielte die Anleitung unter echtem systemd Zeile für Zeile durch und nahm dabei den Strom weg.
+- **B-155, B-156:** Der Prüfer spielte die Anleitung unter echtem systemd Zeile für Zeile durch und nahm dabei den Strom
+  weg. Die erste Lösung nahm an, GitHub lösche einen übernommenen Zweig. In diesem Repository gibt es sie alle noch.
 
 ---
 

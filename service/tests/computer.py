@@ -65,10 +65,10 @@ esac
 stop_halfway() {
   case "$step" in
     "cp -a "*) mkdir -p "${!#}" ;;
-    *" merge "*)
+    *" merge "*|*" --keep "*)
       # Ist ihm etwas im Weg, fängt git gar nicht erst an.
-      git -C "$program" read-tree --dry-run -m -u HEAD '@{upstream}' 2>/dev/null || return 0
-      git -C "$program" diff --name-only HEAD '@{upstream}' | while read -r file; do
+      git -C "$program" read-tree --dry-run -m -u HEAD "${!#}" 2>/dev/null || return 0
+      git -C "$program" diff --name-only --no-renames HEAD "${!#}" | while read -r file; do
         mkdir -p "$(dirname "$program/$file")"
         : > "$program/$file"
       done
@@ -92,7 +92,7 @@ if [[ -e "$computer/disturbance" ]]; then
   elif [[ "$is_here" == true ]]; then
     case "$kind" in
       *"power failure")
-        [[ "$step" != *" merge "* ]] || printf DIRC > "$program/.git/index.lock"
+        [[ "$step" != *@(" merge "|" --keep ")* ]] || printf DIRC > "$program/.git/index.lock"
         [[ "$kind" == lucky* ]] || lose_what_is_not_on_the_disk
         kill -KILL 0
         ;;
@@ -337,28 +337,43 @@ class Computer:
     # ---- Vorgeschichte -----------------------------------------------------------------------
 
     def follows(self, branch: str) -> None:
-        """Lege diese Fassung auf einen eigenen Zweig. Auf ``main`` steht dann die von vor LP-8."""
+        """Lege diese Fassung auf einen eigenen Zweig. Auf ``main`` steht die davor, noch ohne
+        ``build.sh``."""
+
+        def commit(name: str, *parents: str) -> str:
+            tree = self.git("write-tree").strip()
+            return self.git("commit-tree", tree, *parents, "-m", name).strip()
+
+        self.git("rm", "--quiet", "--cached", "deploy/build.sh")
+        old = commit("old")
+        self.git("add", "deploy/build.sh")
+        new = commit("new", "-p", old)
         self.git("branch", "--quiet", "--move", branch)
-        self.git("push", "--quiet", "--set-upstream", "origin", branch)
-        self.git("clone", "--quiet", "origin.git", "elsewhere", place=".")
-        self.git("rm", "--quiet", "deploy/build.sh", place="elsewhere")
-        self.git("commit", "--quiet", "--message=old", place="elsewhere")
-        self.git("push", "--quiet", "origin", "main", place="elsewhere")
-        shutil.rmtree(self.folder / "elsewhere")
+        self.git("update-ref", "HEAD", new)
+        self.git("push", "--quiet", "--force", "origin", f"{old}:refs/heads/main", branch)
+        self.git("branch", "--quiet", f"--set-upstream-to=origin/{branch}")
         self._branch = branch
 
-    def is_merged(self) -> None:
-        """Übernimm den eigenen Zweig in ``main`` und lösche ihn, so wie GitHub es tut."""
-        self.git("clone", "--quiet", "origin.git", "elsewhere", place=".")
-        ours = f"origin/{self._branch}"
-        parents = ("-p", "origin/main", "-p", ours)
-        merged = self.git(
-            "commit-tree", f"{ours}^{{tree}}", *parents, "-m", "merged", place="elsewhere"
-        )
-        moves = (f"{merged.strip()}:refs/heads/main", f":refs/heads/{self._branch}")
-        self.git("push", "--quiet", "origin", *moves, place="elsewhere")
+    def is_merged(self, how: Literal["merge", "squash", "with more"]) -> str:
+        """Übernimm den eigenen Zweig in ``main``. Er bleibt stehen, das tut GitHub auch.
+
+        ``with more``: Auf ``main`` war schon etwas anderes dazugekommen. Zurück kommt der Name.
+        """
+        self.git("clone", "--quiet", "--branch", self._branch, "origin.git", "elsewhere", place=".")
+        if how == "with more":
+            self._write(self.folder / "elsewhere/more", "more")
+            self.git("add", ".", place="elsewhere")
+        parents = ["-p", "origin/main", *(["-p", "HEAD"] if how == "merge" else [])]
+        tree = self.git("write-tree", place="elsewhere").strip()
+        merged = self.git("commit-tree", tree, *parents, "-m", "merged", place="elsewhere").strip()
+        self.git("push", "--quiet", "origin", f"{merged}:refs/heads/main", place="elsewhere")
         shutil.rmtree(self.folder / "elsewhere")
-        self._branch = "main"
+        merged_branch, self._branch = self._branch, "main"
+        return merged_branch
+
+    def loses_branch(self, branch: str) -> None:
+        """Lösche ihn an der Gegenstelle."""
+        self.git("update-ref", "-d", f"refs/heads/{branch}", place="origin.git")
 
     def has_version(self, version: str) -> None:
         """Lege eine gebaute Fassung an ihren Platz."""
@@ -380,12 +395,19 @@ class Computer:
             (self.folder / f"enabled-{unit}").touch()
         self.switch_on()
 
-    def publish(self, version: str, *changed: Path, turns_into_a_file: str | None = None) -> None:
+    def publish(
+        self,
+        version: str,
+        *changed: Path,
+        turns_into_a_file: str | None = None,
+        branch: str | None = None,
+    ) -> None:
         """Veröffentliche eine Fassung: ``version`` und ``changed`` sind anders, eine kommt dazu.
 
         In ``changed`` steht am Ende eine Zeile mehr. ``turns_into_a_file`` war vorher ein Ordner.
         """
-        self.git("clone", "--quiet", "--branch", self._branch, "origin.git", "elsewhere", place=".")
+        branch = branch or self._branch
+        self.git("clone", "--quiet", "--branch", branch, "origin.git", "elsewhere", place=".")
         for name in ("version", f"profiles/{version}.toml"):
             self._write(self.folder / "elsewhere" / name, version)
         for path in changed:
@@ -396,7 +418,7 @@ class Computer:
             self._write(self.folder / "elsewhere" / turns_into_a_file, version)
         self.git("add", ".", place="elsewhere")
         self.git("commit", "--quiet", f"--message={version}", place="elsewhere")
-        self.git("push", "--quiet", "origin", self._branch, place="elsewhere")
+        self.git("push", "--quiet", "origin", branch, place="elsewhere")
         shutil.rmtree(self.folder / "elsewhere")
 
     def pull_halfway(self, *, committed: bool) -> None:

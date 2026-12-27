@@ -12,6 +12,7 @@ import subprocess
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -381,6 +382,7 @@ def test_nobody_installs_from_a_half_pull(computer: Computer, how: str) -> None:
 
 _UNREADABLE = "Git kann den Ordner nicht lesen"
 _ALL_EMPTY = "Nach einem Stromausfall mitten im Update"
+_IN_THE_WAY = "Halb geschriebene Dateien liegen im Weg"
 _FROM_BEFORE = "Eine Installation von vor LP-8"
 
 
@@ -453,44 +455,161 @@ def test_the_guide_goes_on_where_the_swap_broke_off(
     assert (computer.program / ".git/HEAD").exists()
 
 
-def test_an_update_says_if_its_branch_is_gone(computer: Computer, repository_root: Path) -> None:
-    """Nach dem Übernehmen löscht GitHub den Zweig. Ohne ein Wort davon meldete das Update jedes Mal
-    Erfolg, und die Maschine bekam nie mehr etwas Neues (B-155)."""
+def _on_a_branch(computer: Computer) -> Computer:
+    """Eingerichtet ist die Fassung eines eigenen Zweigs, und auf ihm liegt schon eine neuere."""
     computer.follows("its-own-branch")
-    before = _installed(computer).service
-    computer.is_merged()
+    return _installed(computer)
+
+
+def _merged(computer: Computer) -> Computer:
+    """Der Zweig ist inzwischen übernommen, und auf ``main`` ging es weiter."""
+    _on_a_branch(computer).is_merged("squash")
     computer.publish("newest")
+    return computer
+
+
+@pytest.mark.parametrize(
+    ("how", "installed", "since"),
+    [
+        (how, installed, since)
+        for how in ("merge", "squash")
+        for installed in ("the last one", "an older one")
+        for since in ("stays", "goes on", "is gone")
+        if how == "merge" or installed == "the last one" or since == "stays"
+    ],
+)
+def test_an_update_goes_over_to_main_once_its_branch_is_merged(
+    computer: Computer, how: Literal["merge", "squash"], installed: str, since: str
+) -> None:
+    """GitHub lässt den Zweig stehen. Das Update meldete deshalb jedes Mal Erfolg, und die Maschine
+    bekam nie mehr etwas Neues (B-155). Ginge es auf ihm weiter, bekäme sie, was noch niemand
+    übernommen hat."""
+    _on_a_branch(computer)
+    if installed == "the last one":
+        result = computer.run("update.sh")
+        assert result.returncode == 0, result.stderr
+        assert "folgt dem Zweig its-own-branch." in result.stdout
+    branch = computer.is_merged(how)
+    if since == "goes on":
+        computer.publish("unfinished", branch=branch)
+    elif since == "is gone":
+        computer.loses_branch(branch)
+    for version in ("newest", "even-newer"):
+        computer.publish(version)
+        result = computer.run("update.sh")
+        assert result.returncode == 0, result.stderr
+        # Nur beim ersten Mal ist etwas zu sagen. Danach ist es eine gewöhnliche Installation.
+        assert ("ist in main übernommen" in result.stdout) == (version == "newest")
+        assert "folgt dem Zweig" not in result.stdout
+        assert computer.service == Service(version, version, computer.data)
+        assert _checked_out(computer) == version
+
+
+def test_an_update_says_if_it_follows_a_branch(computer: Computer) -> None:
+    """Nicht jedes Übernehmen ist zu erkennen, und auf dem Zweig liegt vielleicht Unfertiges."""
+    _on_a_branch(computer)
+    computer.publish("unfinished", branch=computer.is_merged("with more"))
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("unfinished", "unfinished", computer.data)
+    assert "folgt dem Zweig its-own-branch. Dort liegt auch" in result.stdout
+
+
+@pytest.mark.parametrize("gone", ["its branch", "any branch"])
+def test_an_update_names_the_way_to_main_if_it_cannot_tell(computer: Computer, gone: str) -> None:
+    """Eigene Änderungen liegen dem Befehl vielleicht im Weg. Ohne ``-f`` scheiterte er daran, und
+    ``update.sh`` nannte ihn wieder."""
+    before = _on_a_branch(computer).service
+    branch = computer.is_merged("with more")
+    if gone == "its branch":
+        computer.loses_branch(branch)
+    else:
+        computer.git("checkout", "--quiet", "--detach")
+    computer.publish("newest")
+    (computer.program / "version").write_text("mine\n", encoding="utf-8")
     result = computer.run("update.sh")
     assert result.returncode != 0
-    assert "Den Zweig its-own-branch, dem diese Installation folgt" in result.stderr
-    assert (computer.service, _checked_out(computer)) == (before, "new")
+    said = "Den Zweig its-own-branch, dem" if gone == "its branch" else "folgt keinem Zweig."
+    assert said in result.stderr
+    assert (computer.service, computer.has_window) == (before, True)
 
     (command,) = re.findall(r"^sudo sh -c .+$", result.stderr, re.MULTILINE)
-    guide = (repository_root / "docs/service/kiosk-betrieb.md").read_text(encoding="utf-8")
-    assert command.replace(str(computer.program), "/opt/xoriancnc") in guide
     computer.types(command)
     result = computer.run("update.sh")
     assert result.returncode == 0, result.stderr
     assert computer.service == Service("newest", "newest", computer.data)
 
 
-def test_half_a_pull_by_hand_can_be_finished(computer: Computer, repository_root: Path) -> None:
-    """Git hat die neuen Dateien schon hingelegt und den Zweig noch nicht umgestellt. Dann hält es
-    sie für fremde und holt nichts mehr (B-155)."""
-    _installed(computer)
+def test_nobody_is_sent_to_a_main_from_before(computer: Computer) -> None:
+    """# SAFETY: Auf ``main`` steht noch die Fassung von vor LP-8. Mit ihr öffnete der Kiosk eine
+    Seite ohne Zugang und ohne „Stopp“, und beide Skripte lehnten danach ab (B-155)."""
+    before = _on_a_branch(computer).service
+    computer.loses_branch("its-own-branch")
+    result = computer.run("update.sh")
+    assert result.returncode != 0
+    assert "in main steht nur eine noch ältere" in result.stderr
+    assert "origin/main" not in result.stderr
+    assert (computer.service, _checked_out(computer)) == (before, "new")
+
+
+def test_an_update_never_trusts_an_empty_script(computer: Computer, repository_root: Path) -> None:
+    """# SAFETY: Jemand wechselt von Hand die Fassung, und der Strom fällt aus. Danach öffnet sich
+    das Fenster wie immer. Ein leeres ``require-rest.sh`` hält jede Maschine für ruhend, und das
+    nächste Update startete den Dienst mitten in der Fahrt neu (B-156)."""
+    before = _installed(computer).service
+    for script, activity in (("require-rest.sh", "program"), ("build.sh", "idle")):
+        (computer.program / "deploy" / script).write_bytes(b"")
+        computer.says(activity)
+        told = " ".join(computer.run("update.sh").stderr.split())
+        assert f"{script} ist leer" in told and f"unter: {_ALL_EMPTY}" in told
+        assert computer.service == before
+        assert not [step for step in computer.steps if step.startswith("systemctl stop")]
+        for command in _guide(repository_root, _ALL_EMPTY):
+            computer.types(command)
+    computer.says("idle")
+    assert computer.run("update.sh").returncode == 0
+    assert computer.service == Service("newer", "newer", computer.data)
+
+
+@pytest.mark.parametrize("since", ["LP-8", "before LP-8"])
+def test_half_a_pull_by_hand_can_be_finished(
+    computer: Computer, repository_root: Path, since: str
+) -> None:
+    """Git hat neue Dateien schon hingelegt und den Zweig noch nicht umgestellt. Dann hält es sie
+    für fremde und holt nichts mehr (B-155)."""
+    (exactly,) = _guide(repository_root, _IN_THE_WAY)
+    branch = exactly.split()[-4]
+    if branch != "main":  # Solange die Anleitung einen Zweig nennt.
+        computer.follows(branch)
+    computer.publish("newer", computer.program / "deploy/update.sh")
+    if since == "LP-8":
+        assert computer.run("install.sh").returncode == 0
+    else:
+        computer.git("switch", "--quiet", "--force", "main")
+        _from_before(computer)
     computer.git("fetch", "--quiet")
-    (computer.program / "profiles/newer.toml").write_bytes(b"")
+    for name in ("profiles/newer.toml", "deploy/build.sh", "deploy/update.sh"):
+        (computer.program / name).write_bytes(b"")
+    (computer.program / ".git/index.lock").write_bytes(b"")
+
     for command in _guide(repository_root, _ALL_EMPTY):
         computer.types(command)
-    assert "Die neue Fassung ließ sich nicht holen" in computer.run("update.sh").stderr
-    _, reset, _ = _guide(repository_root, _ALL_EMPTY)
-    assert "`'@{upstream}'` statt `HEAD`" in (
-        repository_root / "docs/service/kiosk-betrieb.md"
-    ).read_text(encoding="utf-8")
-    computer.types(reset.replace("HEAD", "'@{upstream}'"))
-    result = computer.run("update.sh")
-    assert result.returncode == 0, result.stderr
+    if since == "LP-8":
+        told = " ".join(computer.run("update.sh").stderr.split())
+        assert f"unter: {_IN_THE_WAY}" in told
+        computer.types(exactly)
+        result = computer.run("update.sh")
+        assert result.returncode == 0, result.stderr
+    else:
+        *fetching, install = _guide(repository_root, _FROM_BEFORE)
+        for command in fetching[:-1]:
+            computer.types(command)
+        with pytest.raises(subprocess.CalledProcessError):
+            computer.types(fetching[-1])
+        computer.types(exactly)
+        computer.types(install)
     assert computer.service == Service("newer", "newer", computer.data)
+    assert _checked_out(computer) == "newer"
 
 
 def test_git_of_an_older_version_is_not_swapped_in(
@@ -574,13 +693,14 @@ def test_an_old_installation_finds_the_new_version_on_its_branch(
     computer.types(pull)
     if switch:
         # Fiel beim Wechseln der Strom aus, liegt vielleicht schon eine neue Datei da (B-155).
-        (computer.program / "deploy/build.sh").write_bytes(b"")
-        with pytest.raises(subprocess.CalledProcessError):
-            computer.types(install)
-        assert computer.service == before
-        with pytest.raises(subprocess.CalledProcessError):
-            computer.types(switch[0])
-        computer.types(switch[0].replace(" switch ", " switch -f "))
+        for lies_there in (False, True):
+            if lies_there:
+                (computer.program / "deploy/build.sh").write_bytes(b"")
+            with pytest.raises(subprocess.CalledProcessError):
+                computer.types(install)
+            assert computer.service == before
+        (computer.program / "deploy/build.sh").unlink()
+        computer.types(switch[0])
     computer.types(install)
     assert computer.service == Service("new", "new", computer.data)
 
@@ -909,8 +1029,8 @@ def test_two_at_once_do_not_build_into_the_same_folder(computer: Computer, scrip
 @pytest.mark.parametrize("kind", ["power failure", "lucky power failure", "Ctrl+C", "failure"])
 @pytest.mark.parametrize(
     ("script", "begin"),
-    [("install.sh", _from_before), ("update.sh", _installed)],
-    ids=["installation over an old one", "update"],
+    [("install.sh", _from_before), ("update.sh", _installed), ("update.sh", _merged)],
+    ids=["installation over an old one", "update", "update that goes over to main"],
 )
 def test_no_disturbance_costs_the_machine_its_service_or_its_data(
     computer: Computer, script: str, begin: Callable[[Computer], Computer], kind: Disturbance
