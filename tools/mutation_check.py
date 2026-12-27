@@ -46,9 +46,9 @@ UNRELATED = (
 )
 # Starten Prozesse und warten auf sie. Sie laufen zuletzt, meist ist der Fehler dann schon bemerkt.
 WAITING = ("test_control.py", "test_runtime_supervisor.py", "test_preview_service.py")
-# Nur ein Netz. Der Service braucht in der CI etwa 80 s, die Skripte mehr, wenn vier Durchläufe sich
-# einen Rechner teilen.
-TEST_TIMEOUT_SECONDS = 600
+# Nur ein Netz. Der Service braucht in der CI etwa 80 s, die Installation bis zu zehn Minuten, wenn
+# vier Durchläufe sich einen Rechner teilen.
+TEST_TIMEOUT_SECONDS = 900
 
 COMMANDS = "core/commands.py"
 SIMULATOR = "core/simulator.py"
@@ -161,11 +161,11 @@ FIRST_TESTS = {
 }
 # Skripte und Units prüfen nur diese Tests. Die übrigen kämen auch mit dem ärgsten Fehler darin aus.
 SCRIPT_TESTS = {
-    REST_SCRIPT: ("test_deploy_scripts.py", "test_installation.py"),
     KIOSK_SCRIPT: ("test_deploy_scripts.py",),
     LAN_SETUP: ("test_network_access.py",),
 }
-ANY_SCRIPT_TESTS = ("test_installation.py", "test_deploy_scripts.py")
+# Die einen dauern Sekunden, die anderen Minuten.
+ANY_SCRIPT_TESTS = ("test_deploy_scripts.py", "test_installation.py")
 
 
 @dataclass(frozen=True)
