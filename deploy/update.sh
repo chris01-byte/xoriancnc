@@ -99,6 +99,7 @@ see() {
     https://github.com/chris01-byte/xoriancnc/blob/claude/hopeful-maxwell-tedi6s/docs/service/kiosk-betrieb.md \
     'Gibt es sie dort nicht mehr, main statt claude/hopeful-maxwell-tedi6s einsetzen.'
 }
+exactly='Genau die Fassung von GitHub nehmen'
 broken="Klagt git über $repository_root: $(see 'Git kann den Ordner nicht lesen')"
 undo_half_a_pull \
   || die "Das letzte Update kam nur halb an und lässt sich nicht zurücknehmen. Ist die Platte voll?
@@ -119,41 +120,66 @@ fi
 branch="$(in_repository symbolic-ref --quiet --short HEAD || true)"
 followed="$(in_repository rev-parse --abbrev-ref '@{upstream}' 2>/dev/null || true)"
 target="$(in_repository rev-parse --verify --quiet '@{upstream}' || true)"
-move=(merge --ff-only)
+goes_over_to_main=false
 
 # SAFETY: Mit einer Fassung von vor LP-8 öffnete der Kiosk eine Seite ohne Zugang und ohne „Stopp“.
 main_is_new_enough() {
   in_repository cat-file -e origin/main:deploy/build.sh 2>/dev/null
 }
-# Steckt dieser Stand schon in main? Nach dem Übernehmen heißen die Commits dort vielleicht anders, der
-# Inhalt ist derselbe. Mit „grep -q“ bräche git mittendrin ab, und das gälte als Nein.
+# is_in_main COMMITS…: Hatte main schon einmal genau den Inhalt eines dieser Stände? Nach dem Übernehmen
+# heißen die Commits dort vielleicht anders, der Inhalt ist derselbe.
 is_in_main() {
-  local tree
-  tree="$(in_repository rev-parse --verify --quiet "$1^{tree}")" || return 1
-  in_repository merge-base --is-ancestor "$1" origin/main \
-    || in_repository log --format=%T origin/main -- | grep -x "$tree" >/dev/null
+  local contents
+  contents="$(in_repository log --format=%T "$@" --)"
+  # Mit „grep -q“ bräche git mittendrin ab, und das gälte als Nein.
+  [[ -n "$contents" ]] && in_repository log --format=%T origin/main -- | grep -xF -- "$contents" >/dev/null
 }
+# Übernommen ist der Zweig auch, wenn erst ein neuerer Stand als der eingerichtete in main steckt. Was er
+# selbst aus main geholt hat, zählt nicht.
+is_merged() {
+  is_in_main -1 "$before" && return 0
+  [[ -n "$target" ]] && { is_in_main -1 "$target" || is_in_main "$before..$target" ^origin/main; }
+}
+# Was gibt es nur auf diesem Rechner? Ein Update darf nichts davon verwerfen.
+own=""
+if [[ -n "$target" ]] && ! is_in_main -1 "$before"; then
+  own="$(in_repository log -n 5 --format='  %h %s' "$before" ^"$target" ^origin/main --)"
+fi
 # GitHub lässt einen übernommenen Zweig stehen. Ohne das hier bekäme die Maschine nie mehr etwas Neues,
-# und ginge es auf ihm weiter, auch das, was noch niemand übernommen hat.
-if [[ -n "$branch" && "$followed" != origin/main ]] && main_is_new_enough \
-  && { is_in_main "$before" || is_in_main "$target"; }; then
-  printf 'Der Zweig %s ist in main übernommen. Diese Installation folgt ab jetzt main.\n' "$branch"
+# und ginge es auf ihm weiter, auch das, was noch niemand übernommen hat. Ein Zweig, der mit Absicht
+# hinter main bleibt, gälte hier auch als übernommen. So einen gibt es nicht.
+if [[ -n "$branch" && "$followed" != origin/main ]] && main_is_new_enough && is_merged; then
   followed=origin/main
   target="$(in_repository rev-parse origin/main)"
-  move=(reset --quiet --keep)  # Wie merge, nur darf die Vorgeschichte eine andere sein.
+  goes_over_to_main=true
 fi
 if [[ -z "$target" ]]; then
   why="Den Zweig $branch, dem diese Installation folgt, gibt es auf GitHub nicht mehr."
   [[ -n "$branch" ]] || why='Diese Installation folgt keinem Zweig.'
   main_is_new_enough || die "$why Es bleibt bei der alten Fassung, in main steht nur eine noch ältere.
-Wo die neue liegt, ist hier nachzusehen: https://github.com/chris01-byte/xoriancnc/branches"
+Wie der neue Zweig heißt, steht hier: https://github.com/chris01-byte/xoriancnc/branches
+$(see "$exactly")"
   die "$why Es bleibt bei der alten Fassung.
 Um von jetzt an main zu folgen, eingeben:
 
 sudo sh -c \"git -c safe.directory='*' -c core.fsync=all -C $repository_root switch -f -C main origin/main && sync\"
 
-Das verwirft eigene Änderungen am Programm. Danach das Update wiederholen."
+Das verwirft eigene Änderungen am Programm, und in main steht vielleicht eine etwas ältere Fassung als hier.
+Danach das Update wiederholen."
 fi
+move=(merge --ff-only)
+if in_repository merge-base --is-ancestor "$target" "$before"; then
+  own=""  # Es gibt nichts Neues, und dann bleibt alles, wie es ist.
+elif [[ "$goes_over_to_main" == true ]]; then
+  move=(reset --quiet --keep)  # Wie merge, nur darf die Vorgeschichte eine andere sein.
+fi
+[[ -z "$own" ]] || die "Diese Installation enthält etwas, das es auf GitHub nicht oder nicht mehr gibt:
+$own
+Entweder hat es jemand auf diesem Rechner festgehalten (git commit), oder der Zweig hat auf GitHub neu
+begonnen. Damit nichts verloren geht, bleibt es bei der alten Fassung. Wird es nicht mehr gebraucht:
+$(see "$exactly")"
+[[ "$goes_over_to_main" == false ]] \
+  || printf 'Der Zweig %s ist in main übernommen. Diese Installation wechselt jetzt zu main.\n' "$branch"
 
 in_repository update-index -q --refresh || true  # Sonst gilt als geändert, was nur jemand berührt hat.
 if in_repository read-tree --dry-run -m -u "$before" "$target"; then
@@ -161,11 +187,13 @@ if in_repository read-tree --dry-run -m -u "$before" "$target"; then
   sync
 fi
 in_repository "${move[@]}" "$target" \
-  || die "Die neue Fassung ließ sich nicht holen, es bleibt bei der alten. Was im Weg liegt, nennt git oben.
-Sind es keine eigenen Änderungen: $(see 'Halb geschriebene Dateien liegen im Weg')"
+  || die "Die neue Fassung ließ sich nicht holen, es bleibt bei der alten. Den Grund nennt git oben.
+Ist die Platte voll, zuerst Platz schaffen. Liegen eigene Dateien im Weg, sie woanders hin kopieren und
+hier löschen. Danach das Update wiederholen. Sind es keine eigenen, sondern Reste eines Stromausfalls:
+$(see "$exactly")"
 sync  # Sonst sind nach einem Stromausfall auch die Skripte leer, mit denen der Bildschirm startet.
 rm -f "$half_pulled"
-if [[ "${move[0]}" == reset ]]; then
+if [[ "$goes_over_to_main" == true ]]; then
   # Erst jetzt. Nähme das nächste Update den Wechsel zurück, fände es sonst nicht mehr von dort nach main.
   in_repository branch --quiet --set-upstream-to=origin/main || true
   sync

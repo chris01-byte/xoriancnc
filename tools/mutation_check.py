@@ -1929,8 +1929,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch wenn alles angekommen ist, gilt der Vermerk über das Holen weiter",
         UPDATE_SCRIPT,
-        'rm -f "$half_pulled"\nif [[ "${move[0]}" == reset ]]; then\n',
-        'if [[ "${move[0]}" == reset ]]; then\n',
+        'rm -f "$half_pulled"\nif [[ "$goes_over_to_main" == true ]]; then\n',
+        'if [[ "$goes_over_to_main" == true ]]; then\n',
     ),
     Mutation(
         "Nach einem halben git pull scheitert jedes weitere Update",
@@ -7020,21 +7020,22 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Heißen die Commits in main anders, erkennt das Update das Übernehmen nicht",
         UPDATE_SCRIPT,
-        '"$1" origin/main \\\n'
-        '    || in_repository log --format=%T origin/main -- | grep -x "$tree" >/dev/null\n',
-        '"$1" origin/main\n',
+        '  [[ -n "$contents" ]] && in_repository log --format=%T origin/main -- | grep -xF -- '
+        '"$contents" >/dev/null\n',
+        '  in_repository merge-base --is-ancestor "$before" origin/main\n',
     ),
     Mutation(
         "Geht es auf dem übernommenen Zweig weiter, holt das Update das Unfertige",
         UPDATE_SCRIPT,
-        '{ is_in_main "$before" || is_in_main "$target"; }',
-        'is_in_main "$target"',
+        '  is_in_main -1 "$before" && return 0\n',
+        "",
     ),
     Mutation(
         "Ist eine ältere Fassung des Zweigs eingerichtet, übersieht das Update das Übernehmen",
         UPDATE_SCRIPT,
-        '{ is_in_main "$before" || is_in_main "$target"; }',
-        'is_in_main "$before"',
+        '  [[ -n "$target" ]] && { is_in_main -1 "$target" || is_in_main "$before..$target" '
+        "^origin/main; }\n",
+        "  return 1\n",
     ),
     Mutation(
         "Das Update führt auf eine Fassung ohne Zugang und ohne „Stopp“",
@@ -7073,6 +7074,37 @@ FAULTS: tuple[Mutation, ...] = (
         UPDATE_SCRIPT,
         "switch -f -C main origin/main",
         "switch -C main origin/main",
+    ),
+    Mutation(
+        "Ist ein Stand dazwischen übernommen, übersieht das Update das Übernehmen",
+        UPDATE_SCRIPT,
+        ' || is_in_main "$before..$target" ^origin/main; }',
+        "; }",
+    ),
+    Mutation(
+        "Holt der Zweig etwas aus main, gilt er als übernommen, und die Fassung wird älter",
+        UPDATE_SCRIPT,
+        '"$before..$target" ^origin/main; }',
+        '"$before..$target"; }',
+    ),
+    Mutation(
+        "Beim Wechsel zu main geht verloren, was jemand hier festgehalten hat",
+        UPDATE_SCRIPT,
+        '  own="$(in_repository log -n 5 --format=\'  %h %s\' "$before" ^"$target" '
+        '^origin/main --)"\n',
+        "  true\n",
+    ),
+    Mutation(
+        "Hat jemand etwas festgehalten, geht auch ohne etwas Neues kein Update mehr",
+        UPDATE_SCRIPT,
+        '  own=""  # Es gibt nichts Neues, und dann bleibt alles, wie es ist.\n',
+        "  true\n",
+    ),
+    Mutation(
+        "Beginnt der Zweig neu, geht kein Update mehr, obwohl main alles hat",
+        UPDATE_SCRIPT,
+        'if [[ -n "$target" ]] && ! is_in_main -1 "$before"; then',
+        'if [[ -n "$target" ]]; then',
     ),
 )
 

@@ -354,7 +354,7 @@ class Computer:
         self.git("branch", "--quiet", f"--set-upstream-to=origin/{branch}")
         self._branch = branch
 
-    def is_merged(self, how: Literal["merge", "squash", "with more"]) -> str:
+    def is_merged(self, how: Literal["merge", "squash", "fast forward", "with more"]) -> str:
         """Übernimm den eigenen Zweig in ``main``. Er bleibt stehen, das tut GitHub auch.
 
         ``with more``: Auf ``main`` war schon etwas anderes dazugekommen. Zurück kommt der Name.
@@ -366,10 +366,31 @@ class Computer:
         parents = ["-p", "origin/main", *(["-p", "HEAD"] if how == "merge" else [])]
         tree = self.git("write-tree", place="elsewhere").strip()
         merged = self.git("commit-tree", tree, *parents, "-m", "merged", place="elsewhere").strip()
+        merged = "HEAD" if how == "fast forward" else merged
         self.git("push", "--quiet", "origin", f"{merged}:refs/heads/main", place="elsewhere")
         shutil.rmtree(self.folder / "elsewhere")
         merged_branch, self._branch = self._branch, "main"
         return merged_branch
+
+    def begins_anew(self, branch: str) -> None:
+        """Lass den Zweig an der Gegenstelle dort beginnen, wo ``main`` gerade steht."""
+        self.git("update-ref", f"refs/heads/{branch}", "refs/heads/main", place="origin.git")
+
+    def takes_over_main(self, branch: str) -> None:
+        """Übernimm ``main`` in den Zweig, wie der Knopf „Update branch“ auf GitHub."""
+        self.git("clone", "--quiet", "--branch", branch, "origin.git", "elsewhere", place=".")
+        ours = ("--strategy-option=ours", "--message=main taken over")
+        self.git("merge", "--quiet", *ours, "origin/main", place="elsewhere")
+        self.git("push", "--quiet", "origin", branch, place="elsewhere")
+        shutil.rmtree(self.folder / "elsewhere")
+
+    def has_commit_of_its_own(self) -> Path:
+        """Halte auf dem Rechner etwas fest, das es auf GitHub nicht gibt."""
+        mine = self.program / "profiles/mine.toml"
+        self._write(mine, "mine")
+        self.git("add", str(mine))
+        self.git("commit", "--quiet", "--message=my own mill")
+        return mine
 
     def loses_branch(self, branch: str) -> None:
         """Lösche ihn an der Gegenstelle."""

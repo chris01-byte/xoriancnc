@@ -137,7 +137,8 @@ danach den Rechner neu starten.
 Kam der neue Stand nur halb an, etwa weil die Platte voll war oder der Strom ausfiel, nimmt
 `update.sh` ihn zurück, spätestens beim nächsten Mal. Was jemand selbst im Ordner des Programms
 geändert oder angelegt hat, verwirft es nicht. Steht es dem neuen Stand im Weg, scheitert das
-Update und nennt die Datei. Eine Ausnahme gibt es: Fiel im letzten Update der Strom aus und hat
+Update und nennt die Datei. Dann die eigene Datei woanders hin kopieren, hier löschen und das Update
+wiederholen. Eine Ausnahme gibt es: Fiel im letzten Update der Strom aus und hat
 jemand danach dieselbe Datei geändert oder angelegt, die auch der neue Stand ändert oder
 mitbringt, stellt das nächste Update sie auf den Stand von davor zurück.
 
@@ -196,7 +197,7 @@ sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc switch
 Fällt bei einem der Befehle der Strom aus, zuerst die drei Befehle aus dem
 [nächsten Abschnitt](#nach-einem-stromausfall-mitten-im-update) eingeben und dann hier von vorn
 beginnen. Nennt git dabei Dateien und sagt „would be overwritten", hilft der
-[Abschnitt danach](#halb-geschriebene-dateien-liegen-im-weg).
+[Abschnitt danach](#genau-die-fassung-von-github-nehmen).
 
 Danach installieren. Der Befehl sieht zuerst nach, ob es wirklich die neue Fassung ist. Die alte
 fragt nicht, ob die Maschine ruht:
@@ -229,22 +230,30 @@ er mit einer Meldung von git, hilft [Git kann den Ordner nicht lesen](#git-kann-
 Scheitert der dritte, nach einer Minute noch einmal eingeben: systemd lässt sonst nicht beliebig
 viele Starts nacheinander zu.
 
-### Halb geschriebene Dateien liegen im Weg
+### Genau die Fassung von GitHub nehmen
 
-Das gibt es nur, wenn jemand die neue Fassung von Hand geholt hat, mit `git pull` oder `git switch`
-statt mit `update.sh`, und dabei der Strom ausfiel. Auch nach den drei Befehlen von oben sagt git
-dann „would be overwritten" und nennt Dateien, und das Update sagt jedes Mal: „Die neue Fassung ließ
-sich nicht holen." Dieser Befehl nimmt genau die Fassung, die auf GitHub liegt. Er verwirft eigene
-Änderungen am Programm:
+Dieser Befehl macht das Programm genau so, wie es auf GitHub liegt. Er verwirft dabei alles, was
+jemand auf diesem Rechner daran geändert hat. Nullpunkte, Werkzeuge, Profile und Programme liegen
+woanders und bleiben:
 
 ```bash
 sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc switch -f -C claude/hopeful-maxwell-tedi6s origin/claude/hopeful-maxwell-tedi6s && sync"
 ```
 
-Ist der [Pull Request 13](https://github.com/chris01-byte/xoriancnc/pull/13) schon übernommen, darin
-beide Male `main` statt `claude/hopeful-maxwell-tedi6s` eingeben. Danach das Update wiederholen. Bei
-einer Installation von vor LP-8 stattdessen installieren, wie [oben](#eine-installation-von-vor-lp-8)
-beschrieben.
+Steht auf der Seite des [Pull Requests 13](https://github.com/chris01-byte/xoriancnc/pull/13) oben
+„Merged", ist er übernommen. Dann in dem Befehl beide Male `main` statt
+`claude/hopeful-maxwell-tedi6s` eingeben. Nennt `update.sh` eine Seite mit dem Namen eines anderen
+Zweigs, beide Male diesen.
+
+Danach das Update wiederholen. Bei einer Installation von vor LP-8 stattdessen installieren, wie
+[oben](#eine-installation-von-vor-lp-8) beschrieben.
+
+Gebraucht wird der Befehl selten:
+
+- Jemand hat die neue Fassung von Hand geholt, mit `git pull` oder `git switch` statt mit
+  `update.sh`, und dabei fiel der Strom aus. Dann liegen halb geschriebene Dateien im Weg. Auch nach
+  den drei Befehlen von oben sagt git „would be overwritten" und nennt sie.
+- `update.sh` sagt, dass die Installation etwas enthält, das es auf GitHub nicht gibt.
 
 ### Git kann den Ordner nicht lesen
 

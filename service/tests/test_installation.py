@@ -382,7 +382,7 @@ def test_nobody_installs_from_a_half_pull(computer: Computer, how: str) -> None:
 
 _UNREADABLE = "Git kann den Ordner nicht lesen"
 _ALL_EMPTY = "Nach einem Stromausfall mitten im Update"
-_IN_THE_WAY = "Halb geschriebene Dateien liegen im Weg"
+_EXACTLY = "Genau die Fassung von GitHub nehmen"
 _FROM_BEFORE = "Eine Installation von vor LP-8"
 
 
@@ -474,8 +474,9 @@ def _merged(computer: Computer) -> Computer:
         (how, installed, since)
         for how in ("merge", "squash")
         for installed in ("the last one", "an older one")
-        for since in ("stays", "goes on", "is gone")
-        if how == "merge" or installed == "the last one" or since == "stays"
+        for since in ("stays", "goes on", "is gone", "begins anew")
+        # Sonst weiß niemand mehr, dass der Stand in main von diesem Zweig kam.
+        if (how, installed) != ("squash", "an older one") or since in {"stays", "goes on"}
     ],
 )
 def test_an_update_goes_over_to_main_once_its_branch_is_merged(
@@ -494,6 +495,9 @@ def test_an_update_goes_over_to_main_once_its_branch_is_merged(
         computer.publish("unfinished", branch=branch)
     elif since == "is gone":
         computer.loses_branch(branch)
+    elif since == "begins anew":
+        computer.begins_anew(branch)
+        computer.publish("unfinished", branch=branch)
     for version in ("newest", "even-newer"):
         computer.publish(version)
         result = computer.run("update.sh")
@@ -503,6 +507,74 @@ def test_an_update_goes_over_to_main_once_its_branch_is_merged(
         assert "folgt dem Zweig" not in result.stdout
         assert computer.service == Service(version, version, computer.data)
         assert _checked_out(computer) == version
+
+
+def test_a_branch_that_takes_over_main_is_not_merged_itself(computer: Computer) -> None:
+    """Auf GitHub genügt dafür der Knopf „Update branch“. ``main`` steckt dann im Zweig, nicht
+    umgekehrt, und die Maschine bekäme eine ältere Fassung als die eingerichtete."""
+    _on_a_branch(computer)
+    computer.is_merged("squash")
+    assert computer.run("update.sh").returncode == 0
+    computer.begins_anew("next")
+    computer.publish("work", branch="next")
+    computer.git("fetch", "--quiet")
+    computer.git("switch", "--quiet", "next")
+    computer.publish("hotfix")
+    computer.takes_over_main("next")
+    computer.publish("more-work", branch="next")
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("more-work", "more-work", computer.data)
+    assert "folgt dem Zweig next." in result.stdout
+
+
+@pytest.mark.parametrize("how", ["merge", "squash", "fast forward", "not at all", "no branch"])
+def test_an_update_never_loses_what_someone_committed(
+    computer: Computer, repository_root: Path, how: str
+) -> None:
+    """Beim Wechsel zu ``main`` war es weg, und es hieß „Update abgeschlossen“ (B-155)."""
+    branch = "main"
+    if how == "no branch":
+        _installed(computer)
+    else:
+        _on_a_branch(computer)
+        branch = "its-own-branch"
+    assert computer.run("update.sh").returncode == 0
+    mine = computer.has_commit_of_its_own()
+    if how in ("merge", "squash", "fast forward"):
+        computer.is_merged(how)
+    # Gibt es nichts Neues, stört es niemanden.
+    if how in ("fast forward", "not at all", "no branch"):
+        result = computer.run("update.sh")
+        assert result.returncode == 0, result.stderr
+        assert mine.exists()
+    computer.publish("newest", branch=branch if how == "not at all" else None)
+    before = computer.service
+
+    result = computer.run("update.sh")
+
+    assert result.returncode != 0
+    assert "my own mill" in result.stderr and f"unter: {_EXACTLY}" in result.stderr
+    assert "update.sh: Das" not in result.stderr
+    assert mine.exists()
+    assert (computer.service, computer.has_window) == (before, True)
+    (exactly,) = _guide(repository_root, _EXACTLY)
+    target = branch if how == "not at all" else "main"
+    computer.types(exactly.replace(exactly.split()[-4], target))
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("newest", "newest", computer.data)
+
+
+def test_an_update_says_if_its_branch_begins_anew(computer: Computer) -> None:
+    """Git sagte dazu nur „diverging“. Auf dem Rechner steht noch der Stand von davor."""
+    before = _on_a_branch(computer).service
+    branch = computer.is_merged("squash")
+    computer.begins_anew(branch)
+    computer.publish("unfinished", branch=branch)
+    told = " ".join(computer.run("update.sh").stderr.split())
+    assert "oder der Zweig hat auf GitHub neu begonnen." in told and f"unter: {_EXACTLY}" in told
+    assert (computer.service, _checked_out(computer)) == (before, "new")
 
 
 def test_an_update_says_if_it_follows_a_branch(computer: Computer) -> None:
@@ -577,7 +649,7 @@ def test_half_a_pull_by_hand_can_be_finished(
 ) -> None:
     """Git hat neue Dateien schon hingelegt und den Zweig noch nicht umgestellt. Dann hält es sie
     für fremde und holt nichts mehr (B-155)."""
-    (exactly,) = _guide(repository_root, _IN_THE_WAY)
+    (exactly,) = _guide(repository_root, _EXACTLY)
     branch = exactly.split()[-4]
     if branch != "main":  # Solange die Anleitung einen Zweig nennt.
         computer.follows(branch)
@@ -596,7 +668,7 @@ def test_half_a_pull_by_hand_can_be_finished(
         computer.types(command)
     if since == "LP-8":
         told = " ".join(computer.run("update.sh").stderr.split())
-        assert f"unter: {_IN_THE_WAY}" in told
+        assert f"unter: {_EXACTLY}" in told
         computer.types(exactly)
         result = computer.run("update.sh")
         assert result.returncode == 0, result.stderr
@@ -889,7 +961,7 @@ def test_a_note_that_never_reached_the_disk_is_no_note(computer: Computer, note:
     assert computer.service == Service("newer", "newer", computer.data)
 
 
-@pytest.mark.parametrize("again", [False, True], ids=["first update", "second update"])
+@pytest.mark.parametrize("which", ["first update", "second update", "the one to main"])
 @pytest.mark.parametrize(
     ("name", "goes_on"),
     [
@@ -901,11 +973,14 @@ def test_a_note_that_never_reached_the_disk_is_no_note(computer: Computer, note:
     ],
 )
 def test_an_update_never_throws_away_what_somebody_wrote(
-    computer: Computer, name: str, goes_on: bool, again: bool
+    computer: Computer, name: str, goes_on: bool, which: str
 ) -> None:
     """Steht es im Weg, scheitert das Update, und git sagt, woran."""
-    _installed(computer)
-    if again:
+    if which == "the one to main":
+        _on_a_branch(computer).is_merged("squash")
+    else:
+        _installed(computer)
+    if which == "second update":
         assert computer.run("update.sh").returncode == 0
     computer.publish("newest")
     mine = computer.program / name
@@ -917,10 +992,19 @@ def test_an_update_never_throws_away_what_somebody_wrote(
     assert goes_on or name in result.stderr
     assert mine.read_text("utf-8") == "mine\n"
     # Auch dann nicht, wenn die Platte gerade voll ist.
-    computer.fails("git * merge *")
     computer.publish("even-newer")
-    computer.run("update.sh")
-    assert mine.read_text("utf-8") == "mine\n"
+    for command in ("merge", "--keep"):
+        computer.fails(f"git * {command} *")
+        computer.run("update.sh")
+        assert mine.read_text("utf-8") == "mine\n"
+    if not goes_on:
+        # So sagt es die Meldung.
+        assert "woanders hin kopieren und hier löschen" in " ".join(result.stderr.split())
+        computer.fails(None)
+        mine.unlink()
+        result = computer.run("update.sh")
+        assert result.returncode == 0, result.stderr
+        assert computer.service == Service("even-newer", "even-newer", computer.data)
 
 
 def test_an_update_tries_the_new_version_with_the_data_in_use(computer: Computer) -> None:
