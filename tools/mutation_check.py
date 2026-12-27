@@ -1039,7 +1039,7 @@ FAULTS: tuple[Mutation, ...] = (
         ' for axis, letter in enumerate("xyz")]',
     ),
     Mutation(
-        "Drückt jemand „G55“, solange es schon gilt, vergisst der Service es über Nacht",
+        "Drückt jemand „auf 0 setzen“, wo schon null ist, gilt es über Nacht als unklar",
         PARAMETERS,
         "seen == self._seen and not self.zero_points.is_behind:",
         "seen == self._seen:",

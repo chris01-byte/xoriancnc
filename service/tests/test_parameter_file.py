@@ -123,6 +123,23 @@ def test_a_choice_that_changes_nothing_is_remembered(
     assert Known.from_text(stored.with_suffix(".known").read_bytes()) == expected
 
 
+def test_a_button_that_changes_nothing_is_remembered(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """Er drückt „X auf 0 setzen“, wo schon null ist. Weder Datei noch Status ändern sich dabei.
+    Bliebe es auf der Platte unklar, fragte am Morgen der erste Start."""
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    now = ZeroPoints.read(file.read())
+    file.zero_points.begins(Act(1, places=frozenset({ORIGIN_X})), now, frozenset())
+    assert _soon(lambda: not file.zero_points.is_behind)
+    file.zero_points.done()
+    expected = Known(ZeroPoints({ORIGIN_X: 1.0}), 1, frozenset({1}))
+    assert _soon(lambda: file.zero_points.known == expected)
+    file.close()
+    assert Known.from_text(stored.with_suffix(".known").read_bytes()) == expected
+
+
 @pytest.mark.parametrize("content", [b"", b"5221\t1.0\n", b"\xfc"])
 def test_a_damaged_note_of_what_he_knows_is_no_note(
     memory: Path, stored: Path, link: Path, content: bytes
