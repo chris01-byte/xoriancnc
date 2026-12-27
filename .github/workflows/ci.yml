@@ -181,8 +181,8 @@ jobs:
       # Der Echtzeitteil läuft als root und muss auf den gemeinsamen Speicher
       # des Benutzers zugreifen. Ohne dieses Recht startet LinuxCNC nicht.
       options: --cap-add=IPC_OWNER
-    # Die Achsen fahren so langsam wie in Wirklichkeit. Der längste Auftrag braucht 20 Minuten.
-    timeout-minutes: 30
+    # Die Achsen fahren so langsam wie in Wirklichkeit. Der längste Auftrag braucht 25 Minuten.
+    timeout-minutes: 40
     steps:
       - name: LinuxCNC aus dem Ubuntu-Archiv installieren
         run: |
