@@ -5,17 +5,17 @@ Nullpunktsystem, jeden Nullpunkt samt Drehung, eine Verschiebung mit G52 oder G9
 Stellen von G28 und G30. Nach einem „Stopp“ bleibt es so stehen, am Ende des Programms alles außer
 der Wahl des Systems. Das nächste Programm führe damit los, vielleicht quer durchs Teil (B-124).
 
-SAFETY: The values do not tell who has set them, so this module watches when they change. From the
-moment the operator acts, by a button or a typed line, it was he, and he knows. Whatever changes
-between the start of a program, or of LinuxCNC, and his next command is not his doing. It stays
-unknown until he confirms it in the start dialog or sets it himself.
+SAFETY: The numbers do not tell who has set them. So only what the operator names, with a button or
+a typed line, counts as known (``Act``). Whatever else is different stays unknown until he confirms
+it in the start dialog or sets it himself.
 
-SAFETY: He knows where zero is, not how LinuxCNC adds it up from an origin and a shift. A zero point
-that he has set with G92, or while G52 was still in force, is only right together with that shift.
-So the sum is remembered. If a program drops the shift, it starts somewhere he does not expect.
+SAFETY: He knows where zero is, not how LinuxCNC adds it up from an origin and a shift. One shift
+moves all the systems, but he thinks of the one he works in. So both are remembered apart, and the
+shift for each system. If a program drops it there, it starts somewhere he does not expect.
 
 SAFETY: With G52 he names an amount, and counts from the zero point he knows. If a program has moved
-that one, he does not end up where he wants to. With G92 he names the place itself.
+that one, he does not end up where he wants to. With G92 he names the place itself, and nothing says
+where zero is once that shift is gone.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import threading
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from operator import mul
 from typing import Final
 
 from core.machine.offsets import Offsets, Vector
@@ -41,8 +42,12 @@ _SUSPENDED: Final = 10_000
 _LAST_SYSTEM: Final = 20_010
 _ZEROED: Final = 20_020
 """Dahinter folgt je Nullpunktsystem eine Nummer."""
-_HERE: Final = 20_040
-_CARRIED: Final = 30_000
+_AMOUNT: Final = 30_000
+"""Dahinter folgt je Nullpunkt seine Nummer in LinuxCNC, ebenso beim nächsten."""
+_TIED: Final = 40_000
+_UNCLEAR: Final = 50_000
+_ELSEWHERE_MM: Final = 10_000.0
+"""So weit weg liegt keine Null an einer Maschine."""
 
 
 def shift_number(axis: int) -> int:
@@ -53,11 +58,6 @@ def shift_number(axis: int) -> int:
 def suspended_number(axis: int) -> int:
     """Nenne die Nummer für eine Verschiebung, die ausgesetzt ist (G92.2). G92.3 holt sie zurück."""
     return shift_number(axis) + _SUSPENDED
-
-
-def here_number(axis: int) -> int:
-    """Nenne die Nummer dafür, dass die Null in dieser Achse genau hier liegen soll (G92)."""
-    return _HERE + axis
 
 
 def origin_number(system: int, axis: int) -> int:
@@ -174,12 +174,35 @@ class ZeroPoints:
         """Übernimm diese Werte von dort."""
         return ZeroPoints({**self.values, **{number: other[number] for number in numbers}})
 
-    def with_zero(self, system: int, axes: Iterable[int], other: ZeroPoints) -> ZeroPoints:
-        """Lege die Null in diesem System dorthin, wo sie dort wirklich liegt."""
-        zero = other.zero_of(system)
+    def with_system(self, system: int) -> ZeroPoints:
+        """Wähle ein anderes Nullpunktsystem, 1 für G54."""
+        return ZeroPoints({**self.values, SYSTEM: float(system)})
+
+    def with_place(self, number: int, other: ZeroPoints) -> ZeroPoints:
+        """Übernimm einen Nullpunkt in seiner Achse von dort. So setzt ihn LinuxCNC auch: In einem
+        gedrehten System lässt „G10 L20 X0“ die gedrehte Y-Achse, wo sie war."""
+        system, _ = _ORIGINS[number]
+        steps = [other[each] - self[each] for each in numbers_of(system)[:3]]
+        return self.moved(number, sum(map(mul, steps, self._along(number))))
+
+    def moved(self, number: int, distance_mm: float) -> ZeroPoints:
+        """Schiebe einen Nullpunkt in seiner Achse, in einem gedrehten System in der gedrehten."""
+        numbers = numbers_of(_ORIGINS[number][0])[:3]
         return ZeroPoints(
-            {**self.values, **{origin_number(system, axis): zero[axis] for axis in axes}}
+            {
+                **self.values,
+                **{
+                    each: self[each] + distance_mm * part
+                    for each, part in zip(numbers, self._along(number), strict=True)
+                },
+            }
         )
+
+    def _along(self, number: int) -> Vector:
+        """Nenne die Richtung, in die eine Achse eines Nullpunktsystems in der Maschine zeigt."""
+        system, axis = _ORIGINS[number]
+        x, y, z = (float(other == axis) for other in range(3))
+        return Offsets(rotation_deg=self[rotation_number(system)], g92=(x, y, z)).zero_point
 
 
 @dataclass(frozen=True)
@@ -194,78 +217,162 @@ class FirstSystem:
 
 
 @dataclass(frozen=True)
+class Act:
+    """Was der Bediener mit einem Knopf oder einer getippten Zeile an Nullpunkten setzt."""
+
+    system: int
+    """In diesem Nullpunktsystem arbeitet er dabei, 1 ist G54."""
+    chooses_system: bool = False
+    numbers: frozenset[int] = frozenset()
+    """Was unter diesen Nummern steht, legt er selbst fest. Eine Verschiebung ist dabei ein Betrag:
+    Die Null, die er kennt, wandert mit."""
+    places: frozenset[int] = frozenset()
+    """Diese Nullpunkte legt er dorthin, wo das Werkzeug gerade steht."""
+    is_computed: bool = False
+    """Die Zeile rechnet mit Werten, die er dabei nicht sieht."""
+
+    @property
+    def origins(self) -> frozenset[int]:
+        """Nenne alle Nullpunkte, die er setzt, gleich auf welche Weise."""
+        return self.places | self.numbers & _ORIGINS.keys()
+
+
+@dataclass(frozen=True)
 class Known:
     """Was der Bediener kennt."""
 
     points: ZeroPoints
-    """Unter den Nummern der Nullpunkte steht hier, wo die Null wirklich liegt, unter denen der
-    Verschiebung, von welcher er weiß. Eingerechnet ist sie schon. Das System ist das, mit dem er
-    rechnet, wenn ein Programm selbst keines wählt."""
+    """So steht es in LinuxCNC, soweit er weiß. Das System ist das, mit dem er rechnet, wenn ein
+    Programm selbst keines wählt."""
     last_system: int = 0
     """Dieses hat er zuletzt gewählt oder darin einen Nullpunkt gesetzt. 0: Seither hat er ein
     Programm bestätigt, das in einem anderen arbeitet."""
     zeroed: frozenset[int] = frozenset()
     """In diesen hat er seit dem letzten Start Nullpunkte gesetzt."""
-    carried: Mapping[int, float] = field(default_factory=dict)
-    """So weit liegt eine Null, unter ihrer Nummer, nur wegen einer Verschiebung woanders, deren
-    Betrag er kennt. Nimmt er sie zurück, weiß er auch, wo die Null danach liegt."""
+    amounts: Mapping[int, float] = field(default_factory=dict)
+    """Um diesen Betrag hat er selbst verschoben, während er mit einem Nullpunkt arbeitete, nach
+    dessen Nummer. LinuxCNC kennt nur eine Verschiebung für alle."""
+    tied: Mapping[int, float] = field(default_factory=dict)
+    """Diese Verschiebung galt, als er einen Nullpunkt dorthin legte, wo er stand. Wo die Null ohne
+    sie liegt, hat er nie gesehen."""
+    unclear: frozenset[int] = frozenset()
+    """Wo diese liegen, weiß er nicht sicher: Als er sie setzte oder drehte, galt noch anderes."""
 
     def __post_init__(self) -> None:
-        moved = {number: value for number, value in self.carried.items() if abs(value) > _SAME}
-        object.__setattr__(self, "carried", moved)
+        for name in ("amounts", "tied"):
+            given: Mapping[int, float] = getattr(self, name)
+            some = {number: value for number, value in given.items() if not _is_nothing(value)}
+            object.__setattr__(self, name, some)
 
     @classmethod
     def all_of(cls, now: ZeroPoints) -> Known:
         """Alles, was gerade gilt, ist ihm recht."""
-        known = cls(now.taking(SHIFTS, ZeroPoints()))
-        return known.confirmed_shift(now, {system: range(3) for system in _SYSTEMS})
+        return cls(now, amounts={n: now[SHIFTS[axis]] for n, (_, axis) in _ORIGINS.items()})
+
+    def shift_in(self, system: int) -> Vector:
+        """Nenne die Verschiebung, mit der er in diesem System rechnet."""
+        numbers = (origin_number(system, axis) for axis in range(3))
+        x, y, z = (self.tied.get(n, self.amounts.get(n, 0.0)) for n in numbers)
+        return x, y, z
+
+    def shifted(self, points: ZeroPoints) -> ZeroPoints:
+        """Rechne in jeden Nullpunkt die Verschiebung ein, mit der er dort rechnet."""
+        values = dict(points.values)
+        for system in _SYSTEMS:
+            zero = replace(points.offsets(system), g92=self.shift_in(system)).zero_point
+            values |= {origin_number(system, axis): zero[axis] for axis in range(3)}
+        return ZeroPoints({**values, **dict.fromkeys(SHIFTS, 0.0)})
 
     @property
     def believed(self) -> ZeroPoints:
         """Nenne den Stand, bei dem alles dort läge, wo er es kennt."""
-        return self.points.taking((*SHIFTS, *SUSPENDED_SHIFTS), ZeroPoints())
+        return self.shifted(self.trusted).taking(SUSPENDED_SHIFTS, ZeroPoints())
 
-    def with_zero(self, system: int, axes: Iterable[int], now: ZeroPoints) -> Known:
-        """Er hat die Null in diesen Achsen dorthin gelegt, wo sie jetzt wirklich liegt."""
-        numbers = {origin_number(system, axis) for axis in axes}
-        carried = {number: self.carried[number] for number in self.carried.keys() - numbers}
-        points = self.points.with_zero(system, axes, now)
-        return replace(self, points=points, carried=carried)
+    @property
+    def trusted(self) -> ZeroPoints:
+        """Wie ``points``, nur liegt alles Unklare sicher woanders.
 
-    def confirmed_shift(self, now: ZeroPoints, axes: Mapping[int, Iterable[int]]) -> Known:
-        """Er hat nur die Verschiebung bestätigt. In diesen Achsen kannte er die Null ohne sie."""
-        points, carried = self.points.taking(SHIFTS, now), dict(self.carried)
-        for system, ours in axes.items():
-            points = points.with_zero(system, ours, now)
-        for number in _ORIGINS:
-            carried[number] = carried.get(number, 0.0) + points[number] - self.points[number]
-        return replace(self, points=points, carried=carried)
-
-    def with_shift(self, now: ZeroPoints, axes: frozenset[int]) -> Known:
-        """Er hat die Verschiebung in diesen Achsen auf einen Betrag gesetzt oder zurückgenommen.
-
-        SAFETY: He counts from the zero point he knows, not from the one that is there. In the other
-        systems a new shift moves things that he does not think of. Only that it is gone, he knows
-        for all of them.
+        SAFETY: Otherwise a zero point that is off by the shift of a program, but happens to have
+        the same number as before, would count as right.
         """
-        numbers = [SHIFTS[axis] for axis in axes]
-        points = self.points.taking(numbers, now)
-        values, carried = dict(points.values), dict(self.carried)
-        for system in _SYSTEMS:
-            ours = {
-                origin_number(system, other): other
-                for axis in axes
-                for other in points.offsets(system).axes_together(axis)
-            }
-            if system != now.system and (
-                any(points[number] for number in numbers) or not self.carried.keys() & ours.keys()
-            ):
+        points = self.points
+        for number in self.unclear:
+            points = points.moved(number, _ELSEWHERE_MM)
+        return points
+
+    def after(
+        self, act: Act, now: ZeroPoints, wrong_axes: frozenset[int], *, is_doubtful: bool
+    ) -> Known:
+        """Nenne, was er kennt, wenn er das gesetzt hat und jetzt ``now`` gilt.
+
+        SAFETY: In ``wrong_axes`` the offset of another tool is in force. A zero point set there is
+        off by the difference, and the next G43 plunges the tool. ``is_doubtful``: His line
+        calculates with numbers that are not the ones he knows. What comes out, he does not see.
+        """
+        systems = {_ORIGINS[number][0] for number in act.origins}
+        shifts = act.numbers & {*SHIFTS}
+        if not all(_is_nothing(now[number]) for number in shifts):
+            systems.add(act.system)
+        last = (
+            act.system if act.chooses_system or act.system in systems else max(systems, default=0)
+        )
+        known = replace(
+            self,
+            points=self.points.with_system(act.system) if act.chooses_system else self.points,
+            last_system=last or self.last_system,
+            zeroed=self.zeroed | systems,
+        )
+        if is_doubtful:
+            moved = {number for number in _ORIGINS if _moves(act, number, now)}
+            return replace(known, unclear=self.unclear | act.places | moved)
+        points, amounts = known.points.taking(act.numbers, now), dict(self.amounts)
+        # Nennt er die Zahl eines Nullpunkts selbst (G10 L2), kennt er ihn auch unverschoben.
+        tied = {number: value for number, value in self.tied.items() if number not in act.numbers}
+        unclear = {*(self.unclear | self._turned_away(points)) - act.numbers}
+        unclear |= _half_named(act, now)
+        for number, (system, axis) in _ORIGINS.items():
+            shift = SHIFTS[axis]
+            is_here = system == act.system
+            if shift not in shifts:
                 continue
-            by_shift = points.taking(_ORIGINS, ZeroPoints()).zero_of(system)
-            for number, axis in ours.items():
-                values[number] += by_shift[axis] - carried.get(number, 0.0)
-                carried[number] = by_shift[axis]
-        return replace(self, points=ZeroPoints(values), carried=carried)
+            if origin_number(act.system, axis) in act.places:
+                if is_here:
+                    amounts[number] = 0.0  # Mit G92 nennt er keinen Betrag.
+            elif is_here or _is_nothing(now[shift]):
+                # SAFETY: In the other systems a new shift moves things that he does not think of.
+                # Only that it is gone, he knows for all of them.
+                amounts[number] = now[shift]
+        for number in act.places:
+            shift = SHIFTS[_ORIGINS[number][1]]
+            if _is_nothing(now[shift]):
+                # Hier liegt die Null, und keine Verschiebung gilt. Weiß er noch von einer, die ein
+                # Programm zurückgenommen hat, ist sie damit erledigt.
+                points = points.taking([shift], now)
+            if not _is_reliable(number, now, points, wrong_axes):
+                unclear.add(number)
+                continue
+            unclear.discard(number)
+            points = points.with_place(number, now)
+            tied[number] = now[shift]
+            if _is_nothing(now[shift]):
+                amounts[number] = 0.0
+        return replace(known, points=points, amounts=amounts, tied=tied, unclear=frozenset(unclear))
+
+    def _turned_away(self, points: ZeroPoints) -> frozenset[int]:
+        """Nenne, was sich bewegt, wenn er Nullpunktsysteme so dreht wie dort.
+
+        SAFETY: LinuxCNC turns around the origin and takes the shift along. So a zero that he knows
+        shifted goes away from its place, by 15 mm for 60 mm and 15 degrees. That holds even if a
+        program has already taken the shift back. And what was unclear in one axis is so in both.
+        """
+        turned = points.changed_from(self.points)
+        return frozenset(
+            number
+            for number, (system, axis) in _ORIGINS.items()
+            if axis != 2
+            and rotation_number(system) in turned
+            and (any(self.shift_in(system)[:2]) or self.unclear & {*numbers_of(system)[:2]})
+        )
 
     def expects(self, system: int) -> bool:
         """Melde, ob es ihn nicht wundert, wenn ein Programm selbst dieses System wählt."""
@@ -278,30 +385,28 @@ class Known:
         asked: Iterable[int],
         systems: Iterable[int],
         first: FirstSystem | None,
+        *,
+        keeps_shift: bool,
     ) -> Known:
         """Nenne, was er kennt, wenn er ein Programm so startet.
 
         ``asked`` sind die Parameter, nach denen der Dialog gefragt hat. ``systems`` sind die
-        Nullpunktsysteme, in denen es arbeitet.
+        Nullpunktsysteme, in denen es arbeitet. ``keeps_shift``: Es fährt mit der Verschiebung, die
+        beim Start gilt, und nimmt sie nicht zuerst zurück.
 
         SAFETY: Nobody has shown him the rest. Stopped twice, a third program ran without a word
         with what the first had left behind.
         """
         asked, systems = {*asked}, {*systems}
-        known = replace(self, points=self.points.taking(asked - _ORIGINS.keys(), now))
-        with_shift = bool(asked & {*SHIFTS})
-        alone = now.taking(SHIFTS, ZeroPoints())
-        shown = {_ORIGINS[number][0] for number in asked & _ORIGINS.keys()}
-        if with_shift:
-            # SAFETY: He knows about the shift. An origin that is moved as well, in an axis that
-            # this program does not use, stays unknown.
-            shifted = {
-                system: [axis for axis in range(3) if self._is_known(system, axis, alone)]
-                for system in systems - shown
-            }
-            known = known.confirmed_shift(now, shifted)
-        for system in shown:
-            known = known.with_zero(system, range(3), now if with_shift else alone)
+        points, amounts, tied = self.points.taking(asked, now), dict(self.amounts), dict(self.tied)
+        if asked & {*SHIFTS}:
+            for number, (system, axis) in _ORIGINS.items():
+                if system in systems:
+                    amounts[number] = now[SHIFTS[axis]] if keeps_shift else 0.0
+                    if number in tied:
+                        tied[number] = amounts[number]
+        unclear = self.unclear - asked
+        known = replace(self, points=points, amounts=amounts, tied=tied, unclear=unclear)
         if first is None:
             return known
         if self.last_system in systems and self.zeroed <= {self.last_system}:
@@ -311,13 +416,6 @@ class Known:
         # reason to start the program for it today.
         return replace(known, last_system=0, zeroed=frozenset())
 
-    def _is_known(self, system: int, axis: int, now: ZeroPoints) -> bool:
-        """Melde, ob die Null dort liegt, wo der Bediener sie kennt."""
-        believed = self.believed
-        turned = axis != 2 and not _same(now, believed, rotation_number(system))
-        here, there = now.zero_of(system)[axis], believed.zero_of(system)[axis]
-        return not turned and abs(here - there) <= _SAME
-
     def as_text(self) -> bytes:
         """Schreibe es auf, so wie LinuxCNC seine Parameter."""
         values = {
@@ -325,7 +423,9 @@ class Known:
             _SHIFT_COUNTS: 1.0,
             _LAST_SYSTEM: float(self.last_system),
             **{_ZEROED + system: float(system in self.zeroed) for system in _SYSTEMS},
-            **{_CARRIED + number: self.carried.get(number, 0.0) for number in _ORIGINS},
+            **{_AMOUNT + number: self.amounts.get(number, 0.0) for number in _ORIGINS},
+            **{_TIED + number: self.tied.get(number, 0.0) for number in _ORIGINS},
+            **{_UNCLEAR + number: float(number in self.unclear) for number in _ORIGINS},
         }
         return b"".join(b"%d\t%.6f\n" % (number, values[number]) for number in sorted(values))
 
@@ -333,11 +433,16 @@ class Known:
     def from_text(cls, content: bytes) -> Known | None:
         """Lies es wieder. Fehlt das Ende, ist es nichts wert."""
         found = _parameters_in(content)
-        if _CARRIED + max(_ORIGINS) not in found or _LAST_SYSTEM not in found:
+        if _UNCLEAR + max(_ORIGINS) not in found or _LAST_SYSTEM not in found:
             return None
         zeroed = frozenset(system for system in _SYSTEMS if found.get(_ZEROED + system))
-        carried = {number: found.get(_CARRIED + number, 0.0) for number in _ORIGINS}
-        return cls(ZeroPoints.read(content), round(found[_LAST_SYSTEM]), zeroed, carried)
+        amounts, tied = (
+            {number: found.get(place + number, 0.0) for number in _ORIGINS}
+            for place in (_AMOUNT, _TIED)
+        )
+        unclear = frozenset(number for number in _ORIGINS if found.get(_UNCLEAR + number))
+        last = round(found[_LAST_SYSTEM])
+        return cls(ZeroPoints.read(content), last, zeroed, amounts, tied, unclear)
 
 
 class ZeroPointMemory:
@@ -347,17 +452,16 @@ class ZeroPointMemory:
         # Der Service liest die Parameterdatei nebenher und führt zugleich Kommandos aus.
         self._lock = threading.Lock()
         self._known: Known | None = None
-        self._seen: ZeroPoints | None = None
-        """So war es beim letzten Blick, solange der Bediener handelt."""
-        self._chosen: frozenset[int] = frozenset()
-        self._here: frozenset[int] = frozenset()
-        """In diesen Achsen legt seine letzte Zeile die Null genau dorthin, wo er steht."""
+        self._act: Act | None = None
+        """Das hat er zuletzt gesetzt."""
+        self._before: Known | None = None
+        """Das kannte er davor."""
         self._wrong_axes: frozenset[int] = frozenset()
-        self._is_computed = False
-        self._zeroed: set[tuple[int, int]] = set()
-        """Alles, was er seit dem letzten Start genullt hat, nach System und Achse."""
-        self._before_the_start: int | None = None
-        """Mit diesem Stand ging ein Start hinaus. Ein Status davon ist älter als das Programm."""
+        self._is_doubtful = False
+        self._is_done = False
+        self._is_behind = False
+        self._zeroed: set[int] = set()
+        """Alle Nullpunkte, die er seit dem letzten Start gesetzt hat."""
 
     @property
     def known(self) -> Known | None:
@@ -373,123 +477,121 @@ class ZeroPointMemory:
         """
         with self._lock:
             self._known = self._known or known
-            self._seen = self._before_the_start = None
+            self._end_the_act()
             self._zeroed.clear()
 
-    def program_begins(self, revision: int) -> None:
-        """Ab jetzt ändert ein Programm, was sich ändert. Es ist für diesen Stand geprüft."""
+    def look(self, now: ZeroPoints) -> Known:
+        """Nenne, was der Bediener kennt. ``now`` gilt gerade."""
         with self._lock:
-            self._seen, self._before_the_start = None, revision
-            self._zeroed.clear()
+            return self._look(now)
 
-    def program_refused(self) -> None:
-        """Es begann doch nicht."""
+    def begins(self, act: Act, now: ZeroPoints, wrong_axes: frozenset[int]) -> Known:
+        """Der Bediener setzt gleich etwas, noch gilt ``now``. Liefere, was er bis dahin kennt."""
         with self._lock:
-            self._before_the_start = None
+            known = self._look(now)
+            self._act, self._before, self._wrong_axes = act, known, wrong_axes
+            unknown = now.changed_from(known.points) - {SYSTEM} | known.unclear
+            self._is_doubtful = act.is_computed and bool(unknown)
+            self._is_done = self._is_behind = False
+            return known
 
-    def look(
-        self,
-        now: ZeroPoints,
-        revision: int,
-        *,
-        wrong_axes: frozenset[int],
-        is_computed: bool | None = None,
-    ) -> Known:
-        """Der Bediener handelt, oder er prüft ein Programm. Liefere, was er kennt.
-
-        Nur aufrufen, wenn laut demselben Status kein Programm läuft, und immer, bevor er einen
-        Nullpunkt ändert: Was bis hierher anders wurde, war er nicht.
-
-        SAFETY: In ``wrong_axes`` the offset of another tool is in force. A zero point set there now
-        is off by the difference, and the next G43 plunges the tool. Whoever looks has to say it: A
-        check by a second device would take the doubt away. If ``is_computed``, his line calculates
-        with values that are perhaps not the ones he knows, and he does not see what comes out.
-        ``None`` means a check. It changes nothing about the line that is perhaps still on its way.
-        """
+    def done(self, act: Act) -> None:
+        """LinuxCNC hat es ausgeführt. Das zählt auch, wenn sich dabei keine Zahl geändert hat."""
         with self._lock:
-            if self._known is None:
-                # SAFETY: The very first look. Whether a shift, a rotation or another system is
-                # anybody's intention, nobody can tell any more.
-                doubtful = (SYSTEM, *SHIFTS, *SUSPENDED_SHIFTS, *map(rotation_number, _SYSTEMS))
-                self._known = Known(now.taking(doubtful, ZeroPoints()))
-            if revision != self._before_the_start:
-                # SAFETY: Otherwise this status is older than the start. The program runs, and what
-                # it changes from now on would count as the doing of the operator.
-                self._seen = self._seen or now
-                self._follow(now)
-            self._wrong_axes = wrong_axes
-            if is_computed is not None:
-                self._here, self._is_computed = frozenset(), is_computed
-            return self._known
+            # Setzt inzwischen ein zweites Gerät etwas, bleibt dieses hier unbekannt.
+            if act is self._act:
+                self._is_done = self._is_behind = True
+                self._zeroed |= act.origins
 
     def follow(self, now: ZeroPoints) -> None:
-        """Nimm nebenher auf, was gilt. Solange der Bediener handelt, hat er es so gewollt."""
+        """Nimm nebenher auf, was nach seiner letzten Handlung gilt."""
         with self._lock:
             self._follow(now)
-
-    def _follow(self, now: ZeroPoints) -> None:
-        if self._seen is None or self._known is None:
-            return
-        changed = now.changed_from(self._seen) | self._chosen
-        self._seen, self._chosen = now, frozenset()
-        if self._is_computed or not changed:
-            return
-        known = self._known
-        shifted = frozenset(
-            axis
-            for axis, number in enumerate(SHIFTS)
-            if number in changed and not _same(now, known.points, number)
-        )
-        here = frozenset(axis for axis in self._here if SHIFTS[axis] in changed)
-        if shifted - here:
-            known = known.with_shift(now, shifted - here)
-        known = replace(known, points=known.points.taking(changed - _ORIGINS.keys(), now))
-        zeroed = [_ORIGINS[number] for number in sorted(changed & _ORIGINS.keys())]
-        # In all the other systems G92 moves things that nobody has looked at.
-        zeroed += [(now.system, axis) for axis in sorted(here)]
-        for system, axis in zeroed:
-            if self._is_reliable(system, axis, now, known.points):
-                known = known.with_zero(system, [axis], now)
-        self._zeroed.update(zeroed)
-        if {(now.system, axis) for axis in range(3)} <= self._zeroed:
-            # Alle drei Achsen gerade hier genullt: Dieses meint er, auch wenn er es nie wählte.
-            known = replace(known, points=known.points.taking([SYSTEM], now))
-        systems = {system for system, _ in zeroed}
-        if any(now[SHIFTS[axis]] for axis in shifted):
-            systems.add(now.system)
-        last = now.system if SYSTEM in changed or now.system in systems else max(systems, default=0)
-        self._known = replace(
-            known, last_system=last or known.last_system, zeroed=known.zeroed | systems
-        )
-
-    def _is_reliable(self, system: int, axis: int, now: ZeroPoints, points: ZeroPoints) -> bool:
-        """Melde, ob die Null dort liegt, wo der Bediener sie jetzt hinlegen wollte.
-
-        SAFETY: „G10 L20“ calculates with the shift and the rotation that are still there, „G10 L2“
-        does not. If a program has left them behind, nobody can tell which of both he meant.
-        """
-        together = now.offsets(system).axes_together(axis)
-        numbers = [SHIFTS[one] for one in together]
-        if axis != 2:
-            numbers.append(rotation_number(system))
-        return not together & self._wrong_axes and _same(now, points, *numbers)
-
-    def choose(self, *numbers: int) -> None:
-        """Der Bediener hat das ausdrücklich gesetzt, auch wenn es vorher schon so war."""
-        with self._lock:
-            self._here |= {axis for axis in range(3) if here_number(axis) in numbers}
-            self._chosen |= {*numbers} - {here_number(axis) for axis in range(3)}
 
     @property
     def is_behind(self) -> bool:
         """Melde, ob er etwas gesetzt hat, das der nächste Blick erst noch aufnehmen muss."""
         with self._lock:
-            return bool(self._chosen)
+            return self._is_behind
+
+    def program_begins(self) -> None:
+        """Ein Start geht hinaus. Ab jetzt ändert vielleicht ein Programm, was sich ändert.
+
+        SAFETY: Even if it fails. LinuxCNC reads ahead, and what stands far below is set by then.
+        """
+        with self._lock:
+            self._end_the_act()
 
     def confirm(self, known: Known) -> None:
         """Der Bediener hat ein Programm gestartet. Das kennt er jetzt, siehe ``confirming``."""
         with self._lock:
             self._known = known
+            self._end_the_act()
+            self._zeroed.clear()
+
+    def _look(self, now: ZeroPoints) -> Known:
+        if self._known is None:
+            # SAFETY: The very first look. Whether a shift, a rotation or another system is
+            # anybody's intention, nobody can tell any more.
+            doubtful = (SYSTEM, *SHIFTS, *SUSPENDED_SHIFTS, *map(rotation_number, _SYSTEMS))
+            self._known = Known(now.taking(doubtful, ZeroPoints()))
+        self._follow(now)
+        return self._known
+
+    def _follow(self, now: ZeroPoints) -> None:
+        """Rechne jedes Mal neu ab dem Stand davor: Die Zahlen kommen manchmal erst später an."""
+        act, before = self._act, self._before
+        if act is None or before is None or not self._is_done:
+            return
+        self._is_behind = False
+        known = before.after(act, now, self._wrong_axes, is_doubtful=self._is_doubtful)
+        if {origin_number(act.system, axis) for axis in range(3)} <= self._zeroed:
+            # Alle drei Achsen gerade hier genullt: Dieses meint er, auch wenn er es nie wählte.
+            known = replace(known, points=known.points.with_system(act.system))
+        self._known = known
+
+    def _end_the_act(self) -> None:
+        self._act = self._before = None
+        self._is_done = self._is_behind = False
+
+
+def _moves(act: Act, number: int, now: ZeroPoints) -> bool:
+    """Melde, ob diese Null von einer Zahl abhängt, die er dabei setzt."""
+    system, axis = _ORIGINS[number]
+    together = now.offsets(system).axes_together(axis)
+    turns = axis != 2 and rotation_number(system) in act.numbers
+    shifts = system == act.system and SHIFTS[axis] in act.numbers
+    return any(origin_number(system, one) in act.numbers for one in together) or turns or shifts
+
+
+def _half_named(act: Act, now: ZeroPoints) -> frozenset[int]:
+    """Nenne die Nullpunkte gedrehter Systeme, von denen er nur eine der beiden Zahlen nennt.
+
+    SAFETY: Both axes hang on both numbers there. „G10 L2 P1 X161“ moves the zero in Y as well, even
+    if he has just set it with the tool.
+    """
+    pairs = [numbers_of(system)[:2] for system in _SYSTEMS if now[rotation_number(system)]]
+    return frozenset(number for pair in pairs if len(act.numbers & {*pair}) == 1 for number in pair)
+
+
+def _is_reliable(
+    number: int, now: ZeroPoints, known: ZeroPoints, wrong_axes: frozenset[int]
+) -> bool:
+    """Melde, ob die Null dort liegt, wo der Bediener sie gerade hinlegen wollte.
+
+    SAFETY: „G10 L20“ calculates with the shift and the rotation that are in force. If a program has
+    left them behind, the zero point is off as soon as they are gone.
+    """
+    system, axis = _ORIGINS[number]
+    if wrong_axes & now.offsets(system).axes_together(axis):
+        return False
+    return _same(now, known, SHIFTS[axis]) and (
+        axis == 2 or _same(now, known, rotation_number(system))
+    )
+
+
+def _is_nothing(value: float) -> bool:
+    return abs(value) <= _SAME
 
 
 def _same(one: ZeroPoints, other: ZeroPoints, *numbers: int) -> bool:

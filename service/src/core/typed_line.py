@@ -1,10 +1,9 @@
-"""Was der Bediener mit einer MDI-Zeile ausdrücklich an Nullpunkten setzt.
+"""Was der Bediener mit einer MDI-Zeile an Nullpunkten setzt.
 
-SAFETY: The service sees a zero point being set by its number changing. But where „G92 Y0“ is in
-force, „G10 L20 P2 Y0“ may store the very number that is there already, and still mean another
-place. A program that takes the shift back then went beside the part, and nobody asked. With the
-button the service knows what was set. A typed line it has to read. And only there it finds out
-whether a shift comes from G92, which names a place, or from G52, which names an amount.
+SAFETY: The numbers in LinuxCNC do not tell. Where „G92 Y0“ is in force, „G10 L20 P2 Y0“ may store
+the very number that is there already, and still mean another place. And the same shift can come
+from G92, which names a place, or from G52, which names an amount. With a button the service knows
+what is meant. A typed line it has to read. What it does not understand stays unknown.
 """
 
 from __future__ import annotations
@@ -14,53 +13,45 @@ from core.state_machine import SKIPS_OPTIONAL_BLOCKS
 from core.zero_points import (
     FIXED_PLACES,
     SHIFTS,
-    SYSTEM,
+    SUSPENDED_SHIFTS,
+    Act,
     ZeroPoints,
-    here_number,
     origin_number,
     rotation_number,
     shift_number,
 )
 
 
-def zero_points_set_by(line: str, now: ZeroPoints) -> frozenset[int]:
-    """Nenne die Parameter, die eine Zeile setzt, auch auf den Wert, den sie schon haben.
-
-    ``now`` gilt vor ihr. Was erst LinuxCNC ausrechnet, fehlt.
-    """
+def act_of(line: str, now: ZeroPoints) -> Act:
+    """Nenne, was eine Zeile setzt. ``now`` gilt vor ihr."""
     block = ProgramText(line.encode("utf-8")).block(1)
     if block is None or (SKIPS_OPTIONAL_BLOCKS and line.lstrip().startswith("/")):
-        return frozenset()
-    system = now.system
-    found: set[int] = set()
+        return Act(now.system)
+    system, chooses_system = now.system, False
     for number, code in enumerate(SYSTEM_CODES, start=1):
         if block.has("g", code):
-            system = number  # Steht beides in einem Satz, wählt LinuxCNC zuerst.
-            found.add(SYSTEM)
+            # Steht noch etwas anderes im Satz, wählt LinuxCNC zuerst.
+            system, chooses_system = number, True
     axes = [axis for axis, letter in enumerate("xyz") if block.has(letter)]
-    if block.has("g", 10.0) and block.has("l", 2.0, 20.0):
-        place = block.number("p")
-        if place is not None:
+    numbers: set[int] = set()
+    places: set[int] = set()
+    if block.has("g", 10.0):
+        place = block.number("p")  # Rechnet LinuxCNC es erst aus, ist es None.
+        if place is not None and 0 <= place <= len(SYSTEM_CODES):
             target = round(place) or system
-            found.update(origin_number(target, axis) for axis in axes)
-            if block.has("r"):
-                found.add(rotation_number(target))
+            origins = {origin_number(target, axis) for axis in axes}
             if block.has("l", 20.0):
-                # Wo keine Verschiebung gilt, liegt die Null genau hier. Weiß er noch von einer, die
-                # ein Programm zurückgenommen hat, ist sie damit erledigt.
-                found.update(shift for shift in map(shift_number, axes) if now[shift] == 0)
+                places |= origins
+            elif block.has("l", 2.0):
+                numbers |= origins | ({rotation_number(target)} if block.has("r") else set())
     elif block.has("g", 52.0, 92.0):
-        found.update(map(shift_number, axes))
+        numbers.update(map(shift_number, axes), SUSPENDED_SHIFTS)
         if block.has("g", 92.0):
-            found.update(map(here_number, axes))
-    elif block.has("g", 92.1):
-        found.update(SHIFTS)
+            places.update(origin_number(system, axis) for axis in axes)
+    elif block.has("g", 92.1, 92.2):
+        # G92.3 fehlt mit Absicht: Was es zurückholt, hat vielleicht ein Programm ausgesetzt.
+        numbers.update(SHIFTS, SUSPENDED_SHIFTS)
     for fixed, code in ((28, 28.1), (30, 30.1)):
         if block.has("g", code):
-            found.update(FIXED_PLACES[fixed])
-    return frozenset(found)
-
-
-def calculates(line: str) -> bool:
-    """Melde, ob eine Zeile mit Parametern rechnet, deren Werte niemand dabei sieht."""
-    return "#" in line
+            numbers.update(FIXED_PLACES[fixed])
+    return Act(system, chooses_system, frozenset(numbers), frozenset(places), "#" in line)

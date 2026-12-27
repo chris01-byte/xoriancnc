@@ -156,22 +156,37 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   nach einem Stopp in der dritten um zwei Lagen zu tief, und `G0 Z5` endete im Werkstück (B-124).
 
   Der Service merkt sich deshalb, welche Nullpunkte der Bediener kennt (`core/zero_points.py`).
-  Er kennt die Stelle, an der die Null wirklich liegt, nicht, wie LinuxCNC sie aus Nullpunkt und
-  Verschiebung zusammensetzt. Was er mit einem Knopf oder einer MDI-Zeile setzt, kennt er sofort.
-  Was ein Programm verstellt, erst, wenn er es im Startdialog bestätigt.
+  Einer Zahl in LinuxCNC sieht niemand an, von wem sie stammt. Deshalb kündigt jedes Kommando
+  vorher an, was der Bediener damit setzt, der Knopf von sich aus, eine MDI-Zeile liest der Service
+  (`core/typed_line.py`). Nur das kennt er danach. Alles andere war ein Programm, und er kennt es
+  erst, wenn er es im Startdialog bestätigt. Was eine Zeile nicht verrät, etwa ein Unterprogramm aus
+  einer anderen Datei, gilt als unbekannt. Mit dem Absenden eines Starts endet seine letzte
+  Handlung, auch wenn LinuxCNC ihn ablehnt: Bis zum Fehler hat es alles schon gelesen und behalten.
 
-  Dem Wert selbst sieht niemand an, woher er kommt. Es zählt, wann er sich ändert: Vom Absenden
-  eines Starts bis zum nächsten Kommando des Bedieners war es das Programm. Das gilt auch, wenn
-  LinuxCNC den Start ablehnt, denn bis zum Fehler hat es alles schon gelesen und behalten.
-  Gemessen steht jede Änderung mindestens 0,3 s vor „bereit" in der Parameterdatei. Nullt der
-  Bediener selbst, zählt auch, was er dabei nennt: Solange eine Verschiebung gilt, kann dieselbe
-  Zahl eine andere Stelle meinen (`core/typed_line.py`).
+  Er weiß, wo die Null liegt, nicht, wie LinuxCNC sie aus Nullpunkt und Verschiebung zusammensetzt.
+  LinuxCNC kennt nur eine Verschiebung für alle Nullpunktsysteme, er denkt an das, in dem er gerade
+  arbeitet. Gemerkt sind deshalb je Nullpunkt seine Zahl und getrennt davon die Verschiebung:
 
-  Mit `G92 X0` nennt er die Stelle, mit `G52 X60` einen Betrag. Den zählt er von dem Nullpunkt aus,
-  den er kennt. Hatte ein Programm den verstellt, bohrte das nächste 45 mm daneben, ohne eine
-  Frage (B-146). Seine bekannte Null wandert deshalb mit `G52` mit und mit `G52 X0` oder `G92.1`
-  wieder zurück. Nach `G92` nicht: Um wie viel LinuxCNC dafür verschiebt, sieht er nicht. Was eine
-  Zeile mit Parametern ausrechnet (`#5221`), sieht er auch nicht, und es gilt nicht als bekannt.
+  | Er nennt | Danach kennt er |
+  |---|---|
+  | eine Stelle: Knopf, `G10 L20`, `G92` | die Null dort, wo er steht, zusammen mit der Verschiebung, die dabei gilt. Fällt sie weg, liegt die Null woanders, und die Prüfung fragt |
+  | eine Zahl: `G10 L2` | den Nullpunkt mit genau dieser Zahl |
+  | einen Betrag: `G52 X60` | seine Null um 60 mm verschoben, nur in diesem System. Dass eine Verschiebung weg ist (`G52 X0`, `G92.1`), weiß er für alle |
+
+  Den Betrag zählt er von dem Nullpunkt aus, den er kennt. Hatte ein Programm den verstellt, bohrte
+  das nächste 45 mm daneben, ohne eine Frage (B-146).
+
+  Galt beim Nullen etwas, das er nicht kennt, also eine Verschiebung oder Drehung aus einem Programm
+  oder der Versatz eines anderen Werkzeugs, dann ist der Nullpunkt danach *unklar*. Ebenso, wenn
+  seine Zeile mit so einem Wert rechnet (`#5221`). Das ist eigens vermerkt, denn an der Zahl ist es
+  nicht immer zu sehen: Steht das Werkzeug schon auf der angezeigten Null, ändert `G10 L20 P1 X0` gar
+  nichts (B-149). Beim Vergleich der Wege liegt ein unklarer Nullpunkt sicher woanders, und so fragt
+  die Prüfung, sobald ein Programm ihn benutzt.
+
+  Zweimal macht auch er selbst ihn unklar. Dreht er ein System, dessen Null verschoben ist, wandert
+  sie: LinuxCNC dreht um den Nullpunkt, nicht um die Null. Und in einem gedrehten System hängen X und
+  Y beide an jeder der zwei Zahlen. Nennt er mit `G10 L2 P1 X161` nur eine, wandert auch Y. Mit dem
+  Werkzeug genullt (`G10 L20`), setzt LinuxCNC dagegen nur die gedrehte Achse, die er nennt.
 - **Der Vergleich der Wege.** Gilt etwas anders, als der Bediener es kennt, liest der
   Vorschauprozess das Programm noch einmal, und zwar von dem Stand aus, den er kennt
   (`core/preview/comparison.py`). Führen beide Wege die Achsen überall an dieselbe Stelle, fragt
@@ -326,7 +341,10 @@ Werkzeugwechsel.
 - Liest ein Programm Werte von früher, braucht es zwei Durchgänge, mit Unterprogrammen drei. Die
   15 s gelten für alle zusammen.
 - Hat ein Programm Nullpunkte verstellt, dauert die nächste Prüfung länger: ein Durchgang für den
-  Stand, den der Bediener kennt, und einer für jede einzelne Änderung.
+  Stand, den der Bediener kennt, einer ohne Verschiebung und einer für jede einzelne Änderung.
+- Was der Bediener kennt, steht neben der Parameterdatei auf der Platte. Kommt etwas dazu, das der
+  Service sich merken muss, ist ein älterer Vermerk ungültig. Dann gilt wie beim allerersten Mal: Die
+  Nullpunkte sind bekannt, eine Verschiebung, eine Drehung oder ein anderes System nicht.
 - Ein Programm ohne `M2`, `M30` oder `%` am Ende ist gesperrt. LinuxCNC führe es ganz und bräche
   dann mit einem Fehler ab. Vorher war dann gar nichts geprüft.
 - Was gesperrt ist, bleibt es auch, wenn die Vorschau später im Programm scheitert. „Nicht
@@ -346,6 +364,11 @@ Werkzeugwechsel.
   Gegenprüfungen fanden jedes Mal weitere Wege daran vorbei (B-138): ein Nullpunkt, der nur
   zusammen mit seiner Verschiebung stimmt, relative Wege in einem gedrehten System, `G92` vor der
   Wahl des Systems, `M72`, ein berechnetes `P`. Der Vergleich der Wege braucht keine dieser Regeln.
+- **Aus geänderten Zahlen schließen, was der Bediener getan hat** (so zuerst umgesetzt): Was sich
+  zwischen zwei Blicken änderte, solange kein Programm lief, galt als sein Werk. Aber derselbe Betrag
+  im zweiten System, das Nullen an derselben Stelle und eine Verschiebung, die beim Nullen nur
+  mitgeändert wird, sind so nicht zu erkennen. Drei Gegenprüfungen fanden jedes Mal neue stille Fälle
+  (B-146, B-148, B-149).
 - **Prüfung im Browser:** Sicherheit liegt nie im Frontend.
 - **Den Zähler von `M98` vor jedem Start zurücksetzen:** Dafür müsste LinuxCNC jedes Mal erst
   ein leeres Programm fahren. Eine Schleife (`o… repeat`) leistet dasselbe ohne diesen Fehler.

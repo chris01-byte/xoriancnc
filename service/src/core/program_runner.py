@@ -47,8 +47,15 @@ from core.state_machine import (
 )
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
-from core.zero_points import FirstSystem, Known, ZeroPointMemory, ZeroPoints, numbers_of
-from core.zero_questions import Leftover, another_than_by_hand, leftovers
+from core.zero_points import (
+    SHIFTS,
+    FirstSystem,
+    Known,
+    ZeroPointMemory,
+    ZeroPoints,
+    numbers_of,
+)
+from core.zero_questions import Leftover, Use, another_than_by_hand, explain, leftovers
 
 # Mehrere Bediengeräte dürfen gleichzeitig prüfen. Gemerkt sind nur Prüfungen, die noch gelten.
 _REMEMBERED_CHECKS: Final = 20
@@ -222,10 +229,8 @@ class ProgramRunner:
             # SAFETY: What is checked has to be what LinuxCNC has open. If the answer to a load
             # got lost, it may have a newer version than this service knows of.
             raise CommandRejectedError("program_not_loaded")
-        # SAFETY: Now, as long as nothing runs. While the preview takes its time, another device may
-        # start the program, and what that changes would count as the doing of the operator.
         zero = basis.zero
-        known = self._machine.zero_points.look(zero, basis.revision, wrong_axes=basis.wrong_axes)
+        known = self._machine.zero_points.look(zero)
         job = self._job(copy.name, copy.content, basis)
         result: Summary | PreviewError
         route: Route | None = None
@@ -237,14 +242,17 @@ class ProgramRunner:
             result = error
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
-        asked = await self._what_matters(job, result, zero, known)
+        asked, keeps_shift = await self._what_matters(job, result, zero, known)
         if self._copy is not copy:
             raise CommandRejectedError("check_outdated", "Inzwischen ist ein Programm neu geladen.")
         if isinstance(result, Summary):
             first, systems = result.first_system, result.systems
         else:
             first, systems = FirstSystem(zero.system, 1, is_chosen=False), (zero.system,)
-        about_zero_points = [Finding(one.code, one.text, line) for one, line in asked]
+        use = Use(systems, keeps_shift)
+        about_zero_points = [
+            Finding(one.code, explain(one, zero, known, use), line) for one, line in asked
+        ]
         by_hand = another_than_by_hand(first, systems, known)
         if by_hand is not None and first is not None:
             about_zero_points.append(Finding("wcs_changed", by_hand, first.line))
@@ -277,7 +285,9 @@ class ProgramRunner:
             if older.check.revision != check.revision:
                 del self._checks[check_id]
         numbers = [number for one, _ in asked for number in one.numbers]
-        learned = known.confirming(zero, numbers, systems, first)
+        learned = known.confirming(
+            zero, numbers, systems, first, keeps_shift=keeps_shift is not False
+        )
         self._checks[check.check_id] = _Checked(check, job, route, learned)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
@@ -285,33 +295,37 @@ class ProgramRunner:
 
     async def _what_matters(
         self, job: PreviewJob, result: Summary | PreviewError, zero: ZeroPoints, known: Known
-    ) -> Sequence[tuple[Leftover, int | None]]:
+    ) -> tuple[Sequence[tuple[Leftover, int | None]], bool | None]:
         """Finde, was der Bediener anders kennt und das Programm woandershin führt.
 
-        Geliefert wird dazu die Zeile, ab der es das tut.
+        Geliefert wird dazu die Zeile, ab der es das tut, und ob das Programm mit der Verschiebung
+        fährt, die jetzt gilt. ``None``: Das ließ sich nicht herausfinden.
 
         SAFETY: Whatever cannot be compared counts. A question too many is better than one too few.
         """
         found = leftovers(zero, known)
-        if not found or isinstance(result, PreviewError):
-            return [(one, None) for one in found]
-        tool = job.start.offsets.tool
+        if not found:
+            return [], None
+        unclear = [(one, None) for one in found], None
+        if isinstance(result, PreviewError):
+            return unclear
+        tool, without_shift = job.start.offsets.tool, zero.taking(SHIFTS, ZeroPoints())
         others = tuple(
             OtherStart(state.offsets(tool=tool), state.written_into(job.parameters))
-            for state in (known.believed, *(one.put_right for one in found))
+            for state in (known.believed, without_shift, *(one.put_right for one in found))
         )
         try:
             preview = await self._previews.render(replace(job, other_starts=others), "comparison")
         except PreviewError:
-            return [(one, None) for one in found]
+            return unclear
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
-        altogether, *single = preview.summary.differences
+        altogether, shift, *single = preview.summary.differences
         if altogether is None:
-            return []
+            return [], None
         matters = [(one, line) for one, line in zip(found, single, strict=True) if line is not None]
         # Gleicht eines das andere aus, macht erst beides zusammen den Unterschied.
-        return matters or [(one, altogether) for one in found]
+        return matters or [(one, altogether) for one in found], shift is not None
 
     def _origin(self, basis: MachineBasis, first: FirstSystem | None) -> Origin:
         """Nenne den Nullpunkt, mit dem das Programm beginnt, auch wenn es ihn erst selbst wählt."""
@@ -360,12 +374,8 @@ class ProgramRunner:
         # SAFETY: Before it is sent. Even if the answer gets lost, the program may run, and what it
         # changes then is not the doing of the operator.
         zero_points = self._machine.zero_points
-        zero_points.program_begins(checked.check.revision)
-        try:
-            await self._send("program.start", order, sent_at)
-        except CommandRejectedError:
-            zero_points.program_refused()
-            raise
+        zero_points.program_begins()
+        await self._send("program.start", order, sent_at)
         self._checks.clear()
         zero_points.confirm(checked.learned)
         if self._shown_jobs - {checked.job.key}:

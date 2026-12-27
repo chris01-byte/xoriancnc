@@ -33,6 +33,7 @@ from core.program_store import ProgramStore, ProgramStoreError
 from core.run_copy import RunCopies
 from core.state_machine import (
     AXES,
+    COORDINATE_SYSTEMS,
     STOPPING_ACTIONS,
     UNAVAILABLE_FUNCTIONS,
     AxisName,
@@ -52,8 +53,8 @@ from core.tool_table import (
     ToolTableSnapshot,
     ToolTableStore,
 )
-from core.typed_line import calculates, zero_points_set_by
-from core.zero_points import SYSTEM, Known, ZeroPoints, origin_number, shift_number
+from core.typed_line import act_of
+from core.zero_points import Act, Known, ZeroPoints, origin_number, shift_number
 
 _LOGGER = logging.getLogger("xoriand.commands")
 
@@ -252,22 +253,23 @@ class MachineCommandService:
             _raise_if(self._limit_reason(axis, direction, velocity, distance))
             await self._send(action, params, arrived_at)
         elif action == "wcs.set_active":
-            self._operator_acts(action)
+            chosen = COORDINATE_SYSTEMS.index(str(params["wcs"])) + 1
+            act, *_ = self._operator_sets(action, lambda _: Act(chosen, chooses_system=True))
             await self._send(action, params, arrived_at)
-            self._control.zero_points.choose(SYSTEM)
+            self._control.zero_points.done(act)
         elif action == "wcs.zero_axis":
-            shift = shift_number(axis := AXES.index(_axis(params)))
-            now, known = self._operator_acts(action)
+            axis = AXES.index(_axis(params))
+            act, now, known = self._operator_sets(action, lambda now: _zeroing(axis, now))
             # SAFETY: A shift that he does not know about goes, or the zero point would be off once
             # it is taken back. His own one stays: It moves the part in every other system as well.
-            clears_shift = shift in now.changed_from(known.points)
+            clears_shift = shift_number(axis) in now.changed_from(known.points)
             await self._send(action, {**params, "clears_shift": clears_shift}, arrived_at)
-            self._control.zero_points.choose(origin_number(now.system, axis), shift)
+            self._control.zero_points.done(act)
         elif action == "mdi.execute":
             line = str(params["line"])
-            now, _ = self._operator_acts(action, is_computed=calculates(line))
+            act, *_ = self._operator_sets(action, lambda now: act_of(line, now))
             await self._send(action, params, arrived_at)
-            self._control.zero_points.choose(*zero_points_set_by(line, now))
+            self._control.zero_points.done(act)
         elif action == "program.load":
             await self.programs.load(_program_name(params), arrived_at)
         elif action == "program.start":
@@ -281,20 +283,22 @@ class MachineCommandService:
             await self._send(action, params, arrived_at)
         return None
 
-    def _operator_acts(self, action: str, *, is_computed: bool = False) -> tuple[ZeroPoints, Known]:
-        """Halte fest, welche Nullpunkte gelten, bevor der Bediener vielleicht einen ändert.
+    def _operator_sets(
+        self, action: str, describe: Callable[[ZeroPoints], Act]
+    ) -> tuple[Act, ZeroPoints, Known]:
+        """Halte fest, was der Bediener gleich an Nullpunkten setzt, bevor es geschieht.
 
-        Zurück kommt dazu, welche er davon kennt.
+        Zurück kommt es mit dem, was gerade gilt, und dem, was er davon kennt. Hat LinuxCNC es
+        ausgeführt, gehört ``ZeroPointMemory.done`` dahinter.
 
-        SAFETY: Whatever is different until now a program has left behind. Later nobody could tell.
-        So the state is looked at once more, in the very status that names the zero points.
+        SAFETY: Afterwards nobody could tell what a program had left behind. So the state is looked
+        at once more, in the very status that names the zero points.
         """
         basis = self._control.basis()
         _raise_if(check_command(action, basis.state))
-        known = self._control.zero_points.look(
-            basis.zero, basis.revision, wrong_axes=basis.wrong_axes, is_computed=is_computed
-        )
-        return basis.zero, known
+        act = describe(basis.zero)
+        known = self._control.zero_points.begins(act, basis.zero, basis.wrong_axes)
+        return act, basis.zero, known
 
     async def _send(
         self,
@@ -615,6 +619,11 @@ class MachineCommandService:
             return self._required_tool_table_store().snapshot()
         except ToolTableError as error:
             raise CommandRejectedError("internal_error", str(error)) from error
+
+
+def _zeroing(axis: int, now: ZeroPoints) -> Act:
+    """Er legt die Null in dieser Achse dorthin, wo das Werkzeug steht, im System, das gilt."""
+    return Act(now.system, places=frozenset({origin_number(now.system, axis)}))
 
 
 def _raise_if(reason: RejectionReason | None) -> None:

@@ -421,6 +421,8 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 | `test_program_start.py` | was die Startprüfung finden muss, veraltete Prüfungen, Laufkopie, gesperrter Code |
 | `test_checked_path.py` | gefahren gegen geprüft, Satz für Satz, auch mit Zufallsprogrammen, dazu das Netz im Lauf |
 | `test_after_an_abort.py` | nach Stopp, Not-Aus und Abschalten fährt die nächste Zeile dahin, wo die Anzeige es sagt |
+| `test_known_zero_points.py` | ob der Dialog fragt, wenn ein Programm oder eine MDI-Zeile Nullpunkte verstellt hat, und sonst nicht |
+| `test_operator_model.py` | dasselbe ohne LinuxCNC mit gewürfelten Abläufen, gegen ein Modell dessen, was der Bediener meint |
 | `test_preview_process.py`, `test_progress.py` | endlose und abgeschossene Vorschauen im Lauf, Fortschritt und Restzeit |
 | `test_stop_ladder.py` | Totmann und Stopp-Leiter, auch wenn LinuxCNC Kommandos überhört |
 | `test_heavy_machine.py` | dasselbe an einer Maschine, die Sekunden zum Bremsen braucht |

@@ -49,10 +49,10 @@ Manche Programme ändern Nullpunkte selbst, etwa um dasselbe Teil mehrmals neben
 fräsen, oder sie tragen eine neue Werkzeuglänge ein. **LinuxCNC nimmt das nicht von selbst zurück,** weder nach einem „Stopp“ noch am Ende des Programms.
 Hält man so ein Programm in der dritten Lage an, liegt danach alles um zwei Lagen zu tief.
 
-XorianCNC merkt sich, wo man selbst die Null hingelegt und welches Koordinatensystem man gewählt hat. Hat ein
-Programm daran etwas geändert und führe das nächste dadurch an eine andere Stelle, fragt der Startdialog. Er
-nennt auch die Zeile, ab der es woandershin ginge. Bestätigen gilt nur für das, was er genannt hat. Danach ist es
-bekannt.
+XorianCNC merkt sich, was man selbst mit einem Knopf oder einer MDI-Zeile an Nullpunkten setzt und welches
+Koordinatensystem man wählt. Hat ein Programm daran etwas geändert und führe das nächste dadurch an eine andere
+Stelle, fragt der Startdialog. Er nennt auch die Zeile, ab der es woandershin ginge. Bestätigen gilt nur für das,
+was er genannt hat. Danach ist es bekannt.
 
 Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G92)“**.
 
@@ -72,6 +72,9 @@ Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G
 > Wer selbst mit `G92 X0` nullt, verschiebt damit **jedes** Koordinatensystem, und viele Programme nehmen es mit
 > `G92.1` oder `G52 X0 Y0 Z0` gleich wieder zurück. Auch danach fragt der Dialog. Besser sind die Knöpfe oder
 > `G10 L20 P1 X0` (P1 steht für G54): Das bleibt stehen und gilt nur dort.
+>
+> Auch `G52 X60` wirkt in **jedem** Koordinatensystem. Der Dialog geht davon aus, dass man dabei nur an das denkt,
+> in dem man gerade arbeitet, und fragt vor einem Programm in einem anderen.
 
 ## Warum die Werkzeuglänge zählt
 

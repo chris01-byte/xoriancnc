@@ -12,7 +12,8 @@ import pytest
 
 from core.machine.offsets import Offsets
 from core.parameter_file import ParameterFile, ParametersLostError, StoredParametersError
-from core.zero_points import SYSTEM, Known, ZeroPoints, origin_number
+from core.typed_line import act_of
+from core.zero_points import SYSTEM, Act, Known, ZeroPoints, origin_number
 
 NAME = "xoriancnc.var"
 ORIGIN_X = origin_number(1, 0)
@@ -77,15 +78,17 @@ def test_what_the_operator_knows_outlives_a_restart(memory: Path, stored: Path, 
     am Morgen der erste Start."""
     file = ParameterFile(stored, memory)
     file.open(link)
-    known = file.zero_points.look(ZeroPoints.read(file.read()), 1, wrong_axes=frozenset())
+    now, act = ZeroPoints.read(file.read()), act_of("G10 L20 P1 X0", ZeroPoints())
+    known = file.zero_points.begins(act, now, frozenset())
     assert known.points[ORIGIN_X] == 1.0
-    # Der Bediener nullt, und der Service bemerkt es von selbst.
+    # Der Bediener nullt. Was dabei herauskommt, liest der Service von selbst.
+    file.zero_points.done(act)
     _linuxcnc_saves(link, _parameters(p5221=2.0))
     note = stored.with_suffix(".known")
     expected = Known(ZeroPoints({ORIGIN_X: 2.0}), 1, frozenset({1}))
     assert _soon(lambda: file.zero_points.known == expected)
     assert _soon(lambda: note.exists() and Known.from_text(note.read_bytes()) == expected)
-    file.zero_points.program_begins(2)
+    file.zero_points.program_begins()
     _linuxcnc_saves(link, _parameters(p5210=1.0, p5213=-8.0, p5221=2.0))
     assert _soon(lambda: b"-8.0" in stored.read_bytes())
     file.close()
@@ -93,9 +96,7 @@ def test_what_the_operator_knows_outlives_a_restart(memory: Path, stored: Path, 
     again = ParameterFile(stored, memory)
     again.open(link)
     assert again.zero_points.known == expected
-    assert (
-        again.zero_points.look(ZeroPoints.read(again.read()), 1, wrong_axes=frozenset()) == expected
-    )
+    assert again.zero_points.look(ZeroPoints.read(again.read())) == expected
     again.close()
 
 
@@ -108,8 +109,9 @@ def test_a_choice_that_changes_nothing_is_remembered(
     file = ParameterFile(stored, memory)
     file.open(link)
     now = ZeroPoints.read(file.read())
-    assert file.zero_points.look(now, 1, wrong_axes=frozenset()).points.system == 1
-    file.zero_points.choose(SYSTEM)
+    act = Act(2, chooses_system=True)
+    assert file.zero_points.begins(act, now, frozenset()).points.system == 1
+    file.zero_points.done(act)
     expected = Known(ZeroPoints({SYSTEM: 2.0}), 2)
     assert _soon(lambda: file.zero_points.known == expected)
     file.close()

@@ -13,8 +13,9 @@ from typing import Any
 
 import pytest
 
+from core.machine.offsets import Offsets
 from core.simulator import linuxcnc_available
-from core.zero_points import ZeroPoints, origin_number
+from core.zero_points import ZeroPoints, numbers_of, origin_number
 from tests.hal.observer import POSITIONS, Observer
 from tests.hal.rig import Rig
 from tests.hal.workplace import Workplace, codes
@@ -146,7 +147,7 @@ def test_a_zero_point_set_after_a_stop_is_right(
         workplace.type("G10 L20 P1 X0 Y0")
         # Er liegt jetzt um 60 mm daneben, und das fällt spätestens hier auf.
         workplace.load(TWO_PARTS)
-        assert "X um -10 mm" in _finding(workplace, "origin_changed")["message"]
+        assert "G54 in X stimmt, ist unklar" in _finding(workplace, "origin_changed")["message"]
         workplace.load(DRILL)
         assert codes(workplace.check()) == ["shift_changed", "origin_changed"]
         workplace.type("G92.1")
@@ -187,7 +188,8 @@ def test_zeroing_counts_even_if_the_number_stays_the_same(workplace: Workplace) 
     assert now[origin_number(2, 1)] == pytest.approx(before[origin_number(2, 1)], abs=1e-6)
     workplace.load("G21 G90 G55 G92.1\nG0 Y20\nM2\n")
     message = _finding(workplace, "shift_changed")["message"]
-    assert "G55 ist zusammen mit der Verschiebung um Y -7 mm gesetzt" in message
+    assert "Für G55 galt zuletzt eine Verschiebung um Y -7 mm" in message
+    assert "Dieses Programm nimmt sie zurück" in message
 
 
 def test_a_typed_g52_counts_from_the_zero_point_he_knows(workplace: Workplace) -> None:
@@ -208,6 +210,76 @@ def test_going_back_and_forth_with_g52_is_no_question(
     for line, x in (("G52 X60", 170.0), ("G52 X0", 110.0), ("G52 X60", 170.0), ("G92.1", 110.0)):
         workplace.type(line)
         assert _drills_at(workplace, observer) == pytest.approx((x, 130.0), abs=0.01)
+
+
+def test_a_shift_typed_in_both_vices_counts_in_both(workplace: Workplace) -> None:
+    """# SAFETY: „G52 X60“ in G55 und danach noch einmal in G54. Beim zweiten Mal ändert sich keine
+    Zahl. Ein Programm, das mit „G52 X0“ beginnt, bohrte bei X 110 statt 170, ohne Frage (B-148)."""
+    workplace.type("G55 G52 X60")
+    assert workplace.run_to_the_end(DRILL.replace("G90", "G90 G55")) == "finished"
+    workplace.type("G54 G52 X60")
+    assert workplace.run_to_the_end(DRILL.replace("G90", "G90 G54")) == "finished"
+    workplace.load(DRILL.replace("G90", "G90 G54\nG52 X0 Y0 Z0"))
+    assert "nimmt sie zurück" in _finding(workplace, "shift_changed")["message"]
+
+
+@pytest.mark.parametrize("zeroes", ["button", "typed line"])
+def test_zeroing_in_one_vice_does_not_take_back_the_shift_in_the_other(
+    workplace: Workplace, zeroes: str
+) -> None:
+    """# SAFETY: In G54 bohrt er mit „G52 X60“ das zweite Teil. Ein Programm in G55 nimmt das
+    zurück, und er nullt dort neu. Danach bohrte das für G54 wieder beim ersten Teil (B-148)."""
+    workplace.type("G52 X60")
+    assert workplace.run_to_the_end(DRILL.replace("G90", "G90 G54")) == "finished"
+    workplace.accept("wcs.set_active", wcs="g55")
+    text = DRILL.replace("G90", "G90 G55\nG52 X0 Y0 Z0")
+    assert workplace.run_to_the_end(text) == "finished"
+    workplace.accept("wcs.set_active", wcs="g55")
+    workplace.type("G53 G0 X205")
+    if zeroes == "button":
+        workplace.accept("wcs.zero_axis", axis="x")
+    else:
+        workplace.type("G10 L20 P2 X0")
+    workplace.accept("wcs.set_active", wcs="g54")
+    workplace.load(DRILL.replace("G90", "G90 G54"))
+    assert "woanders: X um -60 mm" in _finding(workplace, "shift_changed")["message"]
+
+
+def test_zeroing_where_the_display_already_shows_zero_is_a_question(workplace: Workplace) -> None:
+    """# SAFETY: Nach dem Stopp gilt „G52 X60“ weiter, und das Werkzeug steht auf der angezeigten
+    Null. „G10 L20“ ändert dann keine Zahl, und das nächste Programm nimmt die Verschiebung zurück
+    (B-149)."""
+    _stop_in(workplace, TWO_PARTS, 13)
+    before = workplace.rig.runtime.basis().zero
+    workplace.type("G0 X0")
+    workplace.type("G10 L20 P1 X0")
+    now = workplace.rig.runtime.basis().zero
+    assert now.changed_from(before) & {*numbers_of(1)} == frozenset()
+    workplace.load(TWO_PARTS)
+    assert "G54 in X stimmt, ist unklar" in _finding(workplace, "origin_changed")["message"]
+    # Fährt eines nur in Y und Z, kommt es darauf nicht an.
+    workplace.load("G21 G90\nG52 X0 Y0\nG0 Z5\nG0 Y30\nM2\n")
+    assert codes(workplace.check()) == []
+
+
+def test_in_a_rotated_system_linuxcnc_sets_only_the_axis_he_names(workplace: Workplace) -> None:
+    """# SAFETY: Beide Zahlen ändern sich, wenn er X nullt. Richtig ist danach nur die gedrehte
+    X-Achse, und was ein Programm in Y verstellt hat, bleibt eine Frage (B-149)."""
+    workplace.type("G10 L2 P1 R30")
+    assert workplace.run_to_the_end("G21 G90\nG10 L2 P1 Y110\nM2\n") == "finished"
+    workplace.type("G53 G0 X130 Y140")
+    workplace.type("G10 L20 P1 X0")
+    runtime = workplace.rig.runtime
+    real, known = runtime.basis().zero, runtime.zero_points.known
+    assert known is not None
+    off = [
+        there - here for there, here in zip(real.zero_of(1), known.points.zero_of(1), strict=True)
+    ]
+    # 10 mm in Y der Maschine sind 5 mm in X und 8,66 mm in Y des Teils.
+    turned = Offsets(rotation_deg=-30.0, g92=(off[0], off[1], off[2])).zero_point
+    assert turned == pytest.approx((0.0, 8.660, 0.0), abs=0.002)
+    workplace.load("G21 G90\nG0 Z5\nG0 Y30\nM2\n")
+    _finding(workplace, "origin_changed")
 
 
 def test_nobody_zeroes_with_an_offset_to_the_side(workplace: Workplace) -> None:

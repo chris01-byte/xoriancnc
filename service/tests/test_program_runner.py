@@ -703,6 +703,83 @@ def test_after_g92_nobody_knows_what_the_shift_was(zeros: Zeros, line: str) -> N
     assert zeros.asks() != []
 
 
+def test_the_same_amount_in_the_other_vice_counts_as_well(zeros: Zeros) -> None:
+    """# SAFETY: „G52 X60“ in G55 und danach noch einmal in G54. Ein Programm, das mit „G52 X0“
+    beginnt, bohrte in G54 60 mm daneben, ohne eine Frage. Eines, das sie stehen lässt, fragte
+    dagegen (B-148)."""
+    zeros.asks()
+    zeros.types("G55 G52 X60")
+    zeros.control.active_wcs, zeros.control.g92 = "g55", (60.0, 0.0, 0.0)
+    zeros.runs()
+    zeros.types("G54 G52 X60")
+    zeros.control.active_wcs = "g54"
+    assert zeros.asks() == []
+    zeros.loads(way_without_shift())
+    assert zeros.asks() == ["shift_changed"]
+
+
+@pytest.mark.parametrize("zeroes", ["button", "typed line"])
+def test_zeroing_in_the_other_vice_does_not_take_his_shift_back(zeros: Zeros, zeroes: str) -> None:
+    """# SAFETY: In G54 bohrt er mit „G52 X60“ das zweite Teil. Ein Programm in G55 nimmt das
+    zurück, und er nullt dort neu. Danach bohrte das Programm für G54 beim ersten Teil (B-148)."""
+    zeros.asks()
+    zeros.types("G52 X60")
+    zeros.control.g92 = (60.0, 0.0, 0.0)
+    zeros.runs()
+    zeros.shop.run("wcs.set_active", {"wcs": "g55"})
+    zeros.control.active_wcs = "g55"
+    zeros.loads(way_without_shift())
+    zeros.runs()
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    if zeroes == "button":
+        zeros.shop.run("wcs.zero_axis", {"axis": "x"})
+    else:
+        zeros.types("G10 L20 P2 X0")
+    zeros.control.origin["x"] = 3.0
+    zeros.loads()
+    assert zeros.asks() == []
+    zeros.shop.run("wcs.set_active", {"wcs": "g54"})
+    zeros.control.active_wcs = "g54"
+    assert "shift_changed" in zeros.asks()
+
+
+def test_a_shift_that_the_program_takes_back_is_confirmed_only_once(zeros: Zeros) -> None:
+    """Sein „G52 X60“ gilt, und das Programm beginnt mit „G52 X0“. Danach weiß er es."""
+    zeros.asks()
+    zeros.types("G52 X60")
+    zeros.control.g92 = (60.0, 0.0, 0.0)
+    zeros.runs()
+    zeros.loads(way_without_shift())
+    zeros.runs("shift_changed")
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    zeros.runs()
+
+
+def test_his_own_shift_is_no_question_beside_another(zeros: Zeros) -> None:
+    """„G52 X60“ gilt, und ein Programm hat G54 in Y verstellt. Der Dialog fragte nach beidem, und
+    nach dem Bestätigen noch einmal, sobald er die Verschiebung zurücknahm (B-148)."""
+    zeros.asks()
+    zeros.types("G52 X60")
+    zeros.control.g92 = (60.0, 0.0, 0.0)
+    zeros.runs()
+    zeros.control.origin["y"] += 7.0
+    zeros.runs("origin_changed")
+    zeros.types("G52 X0")
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    assert zeros.asks() == []
+
+
+def test_zeroing_where_the_display_already_shows_zero_is_a_question(zeros: Zeros) -> None:
+    """# SAFETY: Ein Programm ließ „G52 X60“ stehen, und das Werkzeug steht auf der angezeigten
+    Null. „G10 L20 P1 X0“ ändert dann keine Zahl, und das nächste Programm mit „G52 X0“ am Anfang
+    bohrte 60 mm daneben (B-149)."""
+    zeros.runs()
+    zeros.control.g92 = (60.0, 0.0, 0.0)
+    zeros.types("G10 L20 P1 X0")
+    zeros.loads(way_without_shift())
+    assert zeros.asks() == ["origin_changed"]
+
+
 def test_what_a_typed_line_calculates_is_a_question(zeros: Zeros) -> None:
     """# SAFETY: „G10 L2 P1 X[#5221+60]“ rechnet mit dem, was wirklich gilt. Hat ein Programm das
     verstellt, weiß er es nicht."""
@@ -803,7 +880,7 @@ def test_without_a_preview_everything_counts(zeros: Zeros) -> None:
     assert zeros.shop.start(*dict.fromkeys(asks))["status"] == "accepted"
     known = zeros.control.zero_points.known
     assert known is not None and known.points.system == 2
-    assert known.points[origin_number(2, 0)] == zeros.control.origin["x"] + 60.0
+    assert known.believed.zero_of(2)[0] == zeros.control.origin["x"] + 60.0
 
 
 def test_the_button_takes_back_only_a_shift_that_a_program_left_behind(zeros: Zeros) -> None:
@@ -852,8 +929,9 @@ def test_another_device_takes_no_doubt_away(zeros: Zeros) -> None:
     control = zeros.control
     control.tool_number, control.tools = 3, ToolsInUse((ToolData(3, 30.0, 6.0),))
     control.tool_length_mm = 50.0
-    zeros.types("o<null> call")
-    assert zeros.asks() == []
+    zeros.types("G10 L20 P1 Z0")
+    control.tool_length_mm = 30.0
+    zeros.asks()
     control.origin["z"] -= 5.0
     control.zero_points.follow(control.basis().zero)
     assert zeros.asks() == ["origin_changed"]
@@ -893,15 +971,22 @@ def test_zeroing_counts_even_if_the_number_stays_the_same(zeros: Zeros) -> None:
 
 
 @pytest.mark.parametrize(
-    ("line", "asks"), [("G10 L20 P1 X0", []), ("G10 L2 P1 X5", ["origin_changed"])]
+    ("shift", "line", "asks"),
+    [
+        ("G92 X0", "G10 L20 P1 X0", []),
+        ("G92 X0", "G10 L2 P1 X5", []),
+        ("G52 X50", "G10 L20 P1 X0", []),
+        ("G52 X50", "G10 L2 P1 X5", ["shift_changed"]),
+    ],
 )
 def test_zeroing_anew_after_a_program_took_back_his_shift(
-    zeros: Zeros, line: str, asks: list[str]
+    zeros: Zeros, shift: str, line: str, asks: list[str]
 ) -> None:
-    """Nach seinem „G92 X0“ läuft ein Programm mit „G92.1“. Nullt er danach mit „G10 L20“, liegt die
-    Null da, wo er steht. Bei „G10 L2“ nennt er eine Zahl und rechnet sie vielleicht noch dazu."""
+    """Nach seiner Verschiebung läuft ein Programm mit „G92.1“. Nullt er danach mit „G10 L20“, liegt
+    die Null da, wo er steht. Bei „G10 L2“ nennt er eine Zahl, und einen Betrag, den er mit G52
+    selbst genannt hat, rechnet er dazu."""
     zeros.asks()
-    zeros.types("G92 X0")
+    zeros.types(shift)
     zeros.control.g92 = (50.0, 0.0, 0.0)
     zeros.loads(lambda zero: "fährt nirgends hin")
     zeros.runs()
@@ -979,15 +1064,22 @@ def test_what_the_operator_does_right_after_a_run_is_known_at_once(zeros: Zeros,
     assert zeros.asks() == []
 
 
+def test_what_a_line_does_not_say_is_a_question(zeros: Zeros) -> None:
+    """# SAFETY: Ein Unterprogramm aus einer anderen Datei kann alles verstellen."""
+    zeros.asks()
+    zeros.types("o<null> call")
+    zeros.control.origin["x"] = 30.0
+    assert zeros.asks() == ["origin_changed"]
+
+
 def test_after_a_start_that_came_too_late_the_operator_goes_on(zeros: Zeros) -> None:
-    """Der Stand ist noch derselbe wie bei der Prüfung. Trotzdem war das Nullen danach seins, auch
-    in einer Zeile, der man es nicht ansieht."""
+    """Der Stand ist noch derselbe wie bei der Prüfung. Trotzdem war das Nullen danach seins."""
     checked = start_params(zeros.shop.check())
     revision = zeros.control.revision
     zeros.control.answers["program.start"] = Answer("not_executed", "Probe")
     assert zeros.shop.run("program.start", checked)["status"] == "rejected"
     zeros.control.revision = revision
-    zeros.types("o<null> call")
+    zeros.types("G10 L20 P1 X0")
     zeros.control.origin["x"] = 30.0
     assert zeros.asks() == []
 
@@ -1009,9 +1101,11 @@ def test_a_check_with_a_status_from_before_the_start_changes_nothing(zeros: Zero
 def test_what_changes_once_a_start_is_sent_was_not_the_operator(zeros: Zeros, starts: bool) -> None:
     """# SAFETY: Beim Lesen verstellt LinuxCNC schon alles, was weit hinten im Programm steht, auch
     wenn der Start daran scheitert. Und ein zweites Gerät prüft vielleicht noch mit altem Status."""
+    zeros.types("G10 L2 P1 X20")
+    zeros.control.origin["x"] = 20.0
     checked = start_params(zeros.shop.check())
     control, memory = zeros.control, zeros.control.zero_points
-    before, revision = control.basis().zero, control.revision
+    before = control.basis().zero
     if not starts:
         control.answers["program.start"] = Answer("not_executed", "Probe")
     request = control.request
@@ -1019,7 +1113,7 @@ def test_what_changes_once_a_start_is_sent_was_not_the_operator(zeros: Zeros, st
     def and_another_device_checks(*order: Any) -> Any:
         answer = request(*order)
         if order[0] == "program.start":
-            memory.look(before, revision, wrong_axes=frozenset())
+            memory.look(before)
             control.origin["x"] = 70.0
             memory.follow(control.basis().zero)
         return answer

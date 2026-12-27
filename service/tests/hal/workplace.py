@@ -80,13 +80,8 @@ class Workplace:
 
         Was der Prüfstand selbst stellt, geht an der Bedienung vorbei.
         """
-        now = self.rig.runtime.basis()
-        memory = self.rig.runtime.zero_points
-        memory.program_begins(now.revision)
-        memory.confirm(Known.all_of(now.zero))
-        memory.program_refused()
-        # Ab jetzt handelt wieder der Bediener.
-        memory.look(now.zero, now.revision, wrong_axes=now.wrong_axes)
+        runtime = self.rig.runtime
+        runtime.zero_points.confirm(Known.all_of(runtime.basis().zero))
 
     def type(self, line: str) -> None:
         """Gib als Bediener eine MDI-Zeile ein und warte, bis sie ausgeführt ist."""
