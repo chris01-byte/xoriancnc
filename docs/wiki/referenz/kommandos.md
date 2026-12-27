@@ -259,10 +259,9 @@ Die Antwort trägt in `data`:
 | `tools[].length_mm` | Zahl oder `null` | Länge aus der Werkzeugtabelle; null, wenn es dort fehlt. |
 | `origin` | Abschnitt | Der Nullpunkt, in dem das Programm zuerst fräst, auch wenn es davor in einem anderen hochfährt. Fräst es nirgends, der, in dem es zuerst fährt. |
 | `origin.wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | Koordinatensystem für das Werkstück. |
-| `origin.position` | Abschnitt | Lage in Maschinenkoordinaten, eine Verschiebung durch G52 oder G92 eingerechnet. |
+| `origin.position` | Abschnitt | Lage in Maschinenkoordinaten. Eine Verschiebung durch G52 oder G92 zählt nicht mit: Mit einer von vorher fährt kein Programm. |
 | `origin.position.x, y, z` | Zahl | Wert der Achse in mm. |
 | `origin.rotation_deg` | Zahl | Drehung des Nullpunktsystems um Z. |
-| `origin.g92_active` | `true`, `false` | true, wenn eine Verschiebung wirkt, durch G52 oder G92. |
 | `origin.changed_at` | Text oder `null` | Letzte Änderung dieses Nullpunkts; null, wenn sie vor dem Start der Steuerung lag. |
 | `tool_changes` | ganze Zahl ab 0 oder `null` | So oft wartet das Programm darauf, dass jemand das Werkzeug wechselt; null ohne Vorschau. Steckt es schon in der Spindel, wartet es nicht. |
 | `estimated_seconds` | Zahl ab 0 oder `null` | Geschätzte Laufzeit mit den jetzigen Overrides, ohne Werkzeugwechsel; null ohne Vorschau. |

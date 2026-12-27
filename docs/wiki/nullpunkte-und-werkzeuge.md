@@ -39,9 +39,9 @@ An einer Kante steht die Mitte der Spindel um den halben Durchmesser des Fräser
 einrechnen: Berührt ein 6-mm-Fräser die linke Kante von links, steht die Spindel bei X −3. Z nach oben fahren, mit
 der Schrittweite 1 mm dreimal nach rechts und erst dort **„X auf 0 setzen“**.
 
-Ohne Fahren geht es in MDI mit `G10 L20 P1 X-3` (P1 steht für G54). MDI ist das Feld **„MDI-Zeile“** in der Ansicht
-**„Programm“**. Was man dort eingibt, kostet vor dem nächsten Start [einmal eine Frage](#was-ein-programm-verstellen-kann),
-die Knöpfe nicht.
+Ohne Fahren geht es in MDI mit `G10 L20 P0 X-3`. P0 ist das Koordinatensystem, das gerade gewählt ist, P1 dagegen immer
+G54. MDI ist das Feld **„MDI-Zeile“** in der Ansicht **„Programm“**. Was man dort eingibt, kostet vor dem nächsten Start
+[einmal eine Frage](#was-ein-programm-verstellen-kann), die Knöpfe nicht.
 
 Antasten mit einem Messtaster ist zurzeit gesperrt und kommt mit Paket LP-11.
 
@@ -64,7 +64,8 @@ verstellt er den Nullpunkt des ersten Teils.
 Mit `G52` und `G92` lässt sich alles verschieben, was die Steuerung an Koordinaten kennt. In LinuxCNC ist das heikel:
 
 - Es wirkt in **jedem** Koordinatensystem zugleich.
-- Es gibt nur **eine** Verschiebung. Das letzte `G52` oder `G92` ersetzt das davor, und `G92.1` nimmt beides zurück.
+- Es gibt nur **eine** Verschiebung. Das letzte `G52` oder `G92` ersetzt in seinen Achsen das davor, und `G92.1` nimmt
+  beides ganz zurück.
 - Sie **bleibt** nach `M30` und sogar nach dem Ausschalten. An mancher anderen Steuerung endet sie mit dem Programm.
 
 Deshalb gilt hier: **Kein Programm startet mit einer Verschiebung von vorher.** Es fährt immer von dem Nullpunkt aus,
@@ -81,6 +82,11 @@ gesperrt. Dann in MDI `G92.1` eingeben und neu prüfen.
 
 Im Programm ist beides erlaubt. Setzt es selbst eine Verschiebung, fährt es mit ihr. Nimmt es die von vorher selbst
 zurück, bevor es fährt, startet es auch. Lässt es am Ende eine stehen, startet das nächste nicht.
+
+> [!IMPORTANT]
+> Beginnt ein Programm mit `G92 X0 Y0 Z0`, nimmt es als Nullpunkt, wo das Werkzeug gerade steht, aber **nur für sich
+> selbst**. Das nächste für dasselbe Teil fährt wieder von G54 aus. Wer erst schruppt und dann schlichtet, nullt deshalb
+> besser mit den Knöpfen.
 
 ## Was ein Programm verstellen kann
 
@@ -100,6 +106,7 @@ was er genannt hat.
 - **Was man in MDI an Nullpunkten eingibt, kostet einmal eine Frage:** jede Zeile mit `G10`, `G52` oder `G92` und jedes
   Unterprogramm mit `M98`, auch wenn sich dadurch nichts ändert. Dieselbe Zeile bedeutet an anderen Steuerungen oft
   etwas anderes. Nach `G52`, `G92` und `M98` fragt er in jedem Koordinatensystem einmal, denn sie wirken in allen.
+- Dasselbe gilt nach einem Programm, das mit `G92` selbst genullt hat. Wiederholt man es, fragt niemand.
 - Nach manchem Update beginnt die Steuerung von vorn und fragt in jedem Koordinatensystem einmal, ob der Nullpunkt
   stimmt.
 
@@ -114,7 +121,7 @@ was er genannt hat.
 
 > [!CAUTION]
 > Wer in MDI mit `G10 L20` nullt, solange noch eine Verschiebung oder Drehung gilt, liegt daneben, sobald sie weg
-> ist. Zuerst zurücknehmen, dann nullen.
+> ist. Zuerst zurücknehmen, dann nullen. Die Knöpfe nehmen die Verschiebung von selbst zurück, die Drehung nicht.
 >
 > Zwei Zeilen bedeuten hier etwas anderes als an mancher anderen Steuerung: `G10 L2 P1 Y-0.2` setzt den Nullpunkt
 > **auf** −0,2, auch nach `G91`, statt ihn um 0,2 mm zu verschieben. Und `P0` meint das Koordinatensystem, das gerade
