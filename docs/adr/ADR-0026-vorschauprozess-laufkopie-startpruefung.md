@@ -189,9 +189,26 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   Den Betrag zählt er von dem Nullpunkt aus, den er kennt. Hatte ein Programm den verstellt, bohrte
   das nächste 45 mm daneben, ohne eine Frage (B-146).
 
-  Eine Ausnahme: Kannte er den Nullpunkt, überdeckt ihn mit `G92 X0` nur zum Messen und nimmt das
-  selbst mit `G92.1` zurück, ist alles wie vorher. Galt davor schon eine eigene Verschiebung, nimmt
-  `G92.1` auch die zurück, und die Prüfung fragt (B-153).
+  Eine Ausnahme ist das Messen: Er stellt die Anzeige mit `G92 X0` auf null, fährt weg, liest ab
+  und tippt `G92.1`. Danach ist für ihn alles wie vorher, und eine Frage wäre nur lästig (B-153).
+  Das gilt nur, solange er dazwischen nichts anderes tut. Setzt er auch sonst etwas, wählt er ein
+  System, tippt er noch ein `G92`, lässt er ein Programm prüfen oder startet der Rechner neu, war
+  G92 vielleicht sein Nullpunkt, und die Prüfung fragt, sobald er weg ist. Woran er denkt, weiß
+  niemand. Deshalb nennt der Satz beides: wie weit die Null von der Stelle weg liegt, an der er sie
+  mit G92 gesetzt hat, und wie weit von der davor. Zu `G52` mit dem Betrag von G92 rät er nur, wenn
+  damit schon ein Programm gelaufen ist. Wer nur gemessen hat, verschöbe sonst um das, was er
+  gemessen hat (B-158).
+
+  `G92.1` nimmt auch ein `G52` zurück, das schon vor dem Messen galt. Ob er das merkt, weiß niemand.
+  Deshalb fragt die Prüfung dort in jedem Fall, auch wenn ein Programm inzwischen denselben Betrag
+  stehen lässt, bis er es bestätigt, neu nennt oder neu nullt. Ebenso, wenn ein Nullpunkt an der
+  Verschiebung hing, die er zurücknimmt. Dann nennt sie in diesem System jede Achse, nicht nur die
+  mit dem Nullpunkt.
+
+  In welchen Systemen ein Programm mit seiner Verschiebung arbeitet, sagt die Vorschau. LinuxCNC
+  nennt ihr die Verschiebung aber auch bei jedem Wechsel des Systems noch einmal, unverändert. Eine
+  eigene des Programms ist sie nur, wenn der Satz sie nennt oder ihr Wert ein anderer wird. Sonst
+  galt sie nach einer Bestätigung für G55 als zurückgenommen, und niemand fragte mehr (B-157).
 
   Galt beim Nullen etwas, das er nicht kennt, also eine Verschiebung oder Drehung aus einem Programm
   oder der Versatz eines anderen Werkzeugs, dann ist der Nullpunkt danach *unklar*. Ebenso, wenn

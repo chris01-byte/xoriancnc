@@ -76,6 +76,10 @@ Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G
 > `G92.1` oder `G52 X0 Y0 Z0` gleich wieder zurück. Auch danach fragt der Dialog. Besser sind die Knöpfe oder
 > `G10 L20 P1 X0` (P1 steht für G54): Das bleibt stehen und gilt nur dort.
 >
+> Zum **Messen** ist `G92 X0` praktisch: Anzeige auf null stellen, wegfahren, ablesen, gleich danach `G92.1`
+> eingeben. Dann ist alles wie vorher, und der Dialog fragt nicht. Galt schon ein eigenes `G52`, nimmt `G92.1` auch
+> das zurück. Das nennt der Dialog, samt der Zeile, mit der es wieder gilt.
+>
 > Auch `G52 X60` wirkt in **jedem** Koordinatensystem. Der Dialog geht davon aus, dass man dabei nur an das denkt,
 > in dem man gerade arbeitet, und fragt vor einem Programm in einem anderen.
 
