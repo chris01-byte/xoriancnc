@@ -86,7 +86,7 @@ zurück, bevor es fährt, startet es auch. Lässt es am Ende eine stehen, starte
 > [!IMPORTANT]
 > Beginnt ein Programm mit `G92 X0 Y0 Z0`, nimmt es als Nullpunkt, wo das Werkzeug gerade steht, aber **nur für sich
 > selbst**. Das nächste für dasselbe Teil fährt wieder von G54 aus. Wer erst schruppt und dann schlichtet, nullt deshalb
-> besser mit den Knöpfen.
+> besser mit den Knöpfen. Dasselbe gilt, wenn ein Programm antastet und dann mit `G92` nullt.
 
 ## Was ein Programm verstellen kann
 
@@ -106,7 +106,9 @@ was er genannt hat.
 - **Was man in MDI an Nullpunkten eingibt, kostet einmal eine Frage:** jede Zeile mit `G10`, `G52` oder `G92` und jedes
   Unterprogramm mit `M98`, auch wenn sich dadurch nichts ändert. Dieselbe Zeile bedeutet an anderen Steuerungen oft
   etwas anderes. Nach `G52`, `G92` und `M98` fragt er in jedem Koordinatensystem einmal, denn sie wirken in allen.
-- Dasselbe gilt nach einem Programm, das mit `G92` selbst genullt hat. Wiederholt man es, fragt niemand.
+- Dasselbe gilt nach jedem Programm, das mit `G92` selbst nullt, auch wenn es am Ende aufräumt. Wiederholt man es,
+  fragt niemand, außer es fährt davor schon in derselben Achse, etwa beim Antasten. Für mehrere gleiche Teile in einem
+  Programm ist `G52` deshalb besser.
 - Nach manchem Update beginnt die Steuerung von vorn und fragt in jedem Koordinatensystem einmal, ob der Nullpunkt
   stimmt.
 
