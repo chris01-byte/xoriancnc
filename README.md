@@ -206,6 +206,7 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 | Oberfläche im Browser | „Stopp" in jeder Ansicht, in jedem Zustand, neben jedem Dialog und auf acht Bildschirmgrößen, dazu Verhalten mit Fingern, Maus und Tasten | grün |
 | LinuxCNC, Umgebung und Modelle | alle Tests auf Ubuntu 26.04, Prüfstand sowie Taster- und Kartenmodell am echten LinuxCNC | grün |
 | LinuxCNC, Start und Ausfälle | der Service am echten LinuxCNC: Starts, Freigabekette, Ausfall jedes einzelnen Teils, kein offener Port im Netz | grün |
+| LinuxCNC, Nullpunkte | wonach die Startprüfung fragt, wenn ein Programm, ein Stopp oder ein zweites Gerät etwas verstellt hat | grün |
 | LinuxCNC, Programme | Startprüfung, Laufkopie, Fortschritt, Programmende, endlose und abgeschossene Vorschauen | grün |
 | LinuxCNC, Werkzeugwechsel und Bahn | Werkzeugwechsel, Vorschau gegen die wirkliche Bahn | grün |
 | LinuxCNC, Bewegung | Status und Startprüfung gegen die wirkliche Achslage, auch nach jedem Abbruch, Totmann, Stopp-Leiter, Referenzfahrt mit klemmenden und späten Schaltern, Meilensteine | grün |
