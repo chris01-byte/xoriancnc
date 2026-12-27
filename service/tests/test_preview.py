@@ -411,42 +411,42 @@ def test_the_systems_a_program_works_in_are_known() -> None:
 
 
 @pytest.mark.parametrize(
-    ("lines", "own", "changing"),
+    ("lines", "begins", "ends"),
     [
         # Es arbeitet mit der vom Start und ändert erst danach etwas daran.
         ((b"G0 X5 Y5 Z5", b"G52 X0 Y0", b"G0 X9 Z9"), {1: ()}, {1: (0,)}),
         ((b"G0 X5 Y5 Z5", b"G52 X0 Y0"), {1: ()}, {1: ()}),
-        ((b"G52 X0 Y0", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: ()}),
+        ((b"G52 X0 Y0", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: (0, 1)}),
         # X fährt es noch mit ihr, Y nur ohne sie. Auch wo es gar nicht hinfährt, gilt sie nicht.
-        ((b"G0 X5", b"G52 X0 Y0", b"G0 Y5"), {1: (1,)}, {1: ()}),
-        ((b"G0 X5", b"G52 X0 Y0", b"G53 G0 Z0"), {1: (1,)}, {1: ()}),
+        ((b"G0 X5", b"G52 X0 Y0", b"G0 Y5"), {1: (1,)}, {1: (1,)}),
+        ((b"G0 X5", b"G52 X0 Y0", b"G53 G0 Z0"), {1: (1,)}, {1: (1,)}),
         # Danach ein zweiter Schraubstock, und zuletzt wieder der erste.
         (
             (b"G0 X5 Y5", b"G52 X0", b"G55", b"G0 X9 Y9", b"G54", b"G0 X1"),
             {1: (), 2: (0,)},
-            {1: (0,), 2: ()},
+            {1: (0,), 2: (0,)},
         ),
         # Auch wer dieselbe noch einmal nennt, verlässt sich nicht mehr auf die vom Start.
-        ((b"G52 X60 Y30", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: ()}),
-        ((b"G92.1", b"G0 X5"), {1: (0, 1, 2)}, {1: ()}),
+        ((b"G52 X60 Y30", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: (0, 1)}),
+        ((b"G92.1", b"G0 X5"), {1: (0, 1, 2)}, {1: (0, 1, 2)}),
         # Was eine berechnete Zeile war, verrät nur, was sich ändert.
-        ((b"G#1 X0", b"G0 X5"), {1: (0, 1)}, {1: ()}),
+        ((b"G#1 X0", b"G0 X5"), {1: (0, 1)}, {1: (0, 1)}),
         # Wer nur das System wechselt, nimmt nichts zurück. LinuxCNC nennt trotzdem beides neu.
         ((b"G55", b"G0 X5 Y5 Z5"), {2: ()}, {2: ()}),
         ((b"G0 X5", b"G55", b"G0 X5 Y5", b"G54", b"G0 Y5"), {1: (), 2: ()}, {1: (), 2: ()}),
-        ((b"G55 G52 Y0", b"G0 X5 Y5"), {2: (1,)}, {2: ()}),
+        ((b"G55 G52 Y0", b"G0 X5 Y5"), {2: (1,)}, {2: (1,)}),
     ],
 )
 def test_where_a_program_works_with_the_shift_from_the_start_is_known(
     lines: tuple[bytes, ...],
-    own: dict[int, tuple[int, ...]],
-    changing: dict[int, tuple[int, ...]],
+    begins: dict[int, tuple[int, ...]],
+    ends: dict[int, tuple[int, ...]],
 ) -> None:
     """# SAFETY: In G54 fuhr es mit einer fremden Verschiebung, in G55 schon ohne sie. Danach hieß
     es, auch für G55 habe sie gegolten."""
     uses = _drive_with_a_shift(lines)
-    assert {use.system: use.own_shift for use in uses} == own
-    assert {use.system: use.changing_shift for use in uses} == changing
+    assert {use.system: use.begins_without for use in uses} == begins
+    assert {use.system: use.ends_without for use in uses} == ends
     named = {
         axis
         for line in lines
@@ -455,7 +455,7 @@ def test_where_a_program_works_with_the_shift_from_the_start_is_known(
         if b"XYZ"[axis] in line
     }
     assert {axis for use in uses for axis in use.axes} == named
-    assert not any(use.returning_shift for use in uses)
+    assert not any(use.alternates for use in uses)
 
 
 def _drive_with_a_shift(lines: tuple[bytes, ...]) -> tuple[SystemUse, ...]:
@@ -486,32 +486,40 @@ def _drive_with_a_shift(lines: tuple[bytes, ...]) -> tuple[SystemUse, ...]:
 
 @pytest.mark.parametrize("back", [b"G92.3", b"M72"])
 @pytest.mark.parametrize(
-    ("lines", "own", "changing", "returning"),
+    ("lines", "begins", "ends", "alternates"),
     [
         ((b"G92.2", b"back", b"G0 X5 Y5"), (), (), ()),
-        ((b"G92.2", b"G0 X5 Y5", b"back", b"G0 X9 Y9"), (0, 1), (), (0, 1)),
-        ((b"G0 X5 Y5", b"G92.2", b"G0 X9", b"back", b"G0 X1"), (), (0,), (0,)),
+        ((b"G92.2", b"G0 X5 Y5", b"back", b"G0 X9 Y9"), (0, 1), (), ()),
+        ((b"G0 X5 Y5", b"G92.2", b"G0 X9", b"back", b"G0 X1"), (), (), (0,)),
         # Danach ändert es wieder selbst etwas. Zuletzt gilt nur in Y die vom Start.
-        ((b"G92.2", b"G0 X5 Y5", b"back", b"G52 X0", b"G0 X9 Y9"), (0, 1), (), (1,)),
+        ((b"G92.2", b"G0 X5 Y5", b"back", b"G52 X0", b"G0 X9 Y9"), (0, 1), (0,), ()),
         # Nach der Rückkehr fährt es nur noch X. In Y kam es bei der eigenen zum Stehen.
-        ((b"G92.2", b"G0 X5 Y5", b"back", b"G0 X9"), (0, 1), (), (0,)),
+        ((b"G92.2", b"G0 X5 Y5", b"back", b"G0 X9"), (0, 1), (1,), ()),
+        # Zuerst und zuletzt fährt es ohne sie, und dazwischen doch mit ihr.
+        ((b"G92.2", b"G0 X5", b"back", b"G0 X9", b"G52 X0", b"G0 X1"), (0,), (0,), (0,)),
+        (
+            (b"G0 X5", b"G92.2", b"G0 X9", b"back", b"G0 X1", b"G52 X0", b"G0 X2"),
+            (),
+            (0,),
+            (0,),
+        ),
     ],
 )
 def test_a_shift_that_a_program_brings_back_is_the_one_from_the_start(
     lines: tuple[bytes, ...],
-    own: tuple[int, ...],
-    changing: tuple[int, ...],
-    returning: tuple[int, ...],
+    begins: tuple[int, ...],
+    ends: tuple[int, ...],
+    alternates: tuple[int, ...],
     back: bytes,
 ) -> None:
     """# SAFETY: „G92.2“ setzt sie aus, „G92.3“ holt sie zurück, und „M72“ auch. Sie zählte dann als
     eigene des Programms, und nach dem Bestätigen fragte niemand mehr nach ihr (B-160)."""
     (use,) = _drive_with_a_shift(tuple(back if line == b"back" else line for line in lines))
-    found = [
+    found = tuple(
         tuple(axis for axis in axes if axis < 2)  # Z ist nicht verschoben und fährt nicht.
-        for axes in (use.own_shift, use.changing_shift, use.returning_shift)
-    ]
-    assert found == [own, changing, returning]
+        for axes in (use.begins_without, use.ends_without, use.alternates)
+    )
+    assert found == (begins, ends, alternates)
 
 
 @pytest.mark.parametrize("text", [b"G0 X5", b"G55\nG0 X5"])
@@ -836,7 +844,7 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         low_start_line_after_a_stop=20,
         zero_from_start_line=21,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
-        systems=(SystemUse(38, 39, True, (1, 2), (0,), returning_shift=(2,), axes=(1,)),),
+        systems=(SystemUse(38, 39, True, (1, 2), (0,), alternates=(2,), axes=(1,)),),
         differences=(None, 42),
         probing_line=22,
         tapping_line=23,

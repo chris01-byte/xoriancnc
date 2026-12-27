@@ -517,8 +517,8 @@ def test_what_linuxcnc_repeats_is_no_shift_of_the_program(line: str) -> None:
     (*_, last) = _preview(f"{line}\nG56\nG0 X1 Y1\nM2\n", start, now.written_into(b"")).systems
     # In Z gilt keine. Dort ändert G92.3 nichts, und es bleibt bei der eigenen.
     own = {"G55 G52 X9": (0,), "G54 G92 X0": (0,), "G92.2\nG92.3": (2,)}
-    assert (last.system, last.own_shift) == (3, own.get(line, ()))
-    assert not last.changing_shift and not {0, 1} & {*last.returning_shift}
+    assert (last.system, last.begins_without) == (3, own.get(line, ()))
+    assert last.ends_without == last.begins_without and not last.alternates
 
 
 @pytest.mark.parametrize(

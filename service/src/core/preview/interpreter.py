@@ -327,7 +327,7 @@ class _Reading:
                 differences.append(way.first_difference(Way(there.points, there.paths)))
             except _InterpreterError as fault:
                 differences.append(fault.line or 1)  # Von dort aus führe es gar nicht.
-            if differences == [None] * self._job.decisive:
+            if differences == [None]:
                 return (None,) * len(self._job.other_starts)
         return tuple(differences)
 

@@ -560,9 +560,8 @@ class Zeros:
     def asks(self) -> list[object]:
         """Prüfe das Programm und nenne die Fragen."""
         system = self._chooses or COORDINATE_SYSTEMS.index(self.control.active_wcs) + 1
-        use = SystemUse(
-            system, 1, is_chosen=self._chooses != 0, own_shift=self._shifts_changed_by_the_program()
-        )
+        never = self._shifts_changed_by_the_program()
+        use = SystemUse(system, 1, self._chooses != 0, begins_without=never, ends_without=never)
         self.shop.previews.summary = replace(FITS, systems=(use,))
         return _codes(self.shop.check())
 
@@ -577,7 +576,10 @@ class Zeros:
     def runs(self, *confirmed: str) -> None:
         """Starte. Was danach anders wird, war das Programm."""
         assert self.asks() == list(confirmed)
-        assert self.shop.start(*confirmed)["status"] == "accepted"
+        self.starts(*confirmed)
+
+    def starts(self, *confirmed: str) -> None:
+        assert self.shop.start(*dict.fromkeys(confirmed))["status"] == "accepted"
         self.control.activity, self.control.program["state"] = "idle", "finished"
         self.control.revision += 1
 
@@ -735,7 +737,8 @@ def test_a_typed_shift_is_a_question_in_each_vice(zeros: Zeros) -> None:
 def test_each_vice_keeps_the_shift_he_has_confirmed_there(zeros: Zeros) -> None:
     """# SAFETY: Zwei Schraubstöcke, und für jeden hat er eine eigene Verschiebung. Der Rat für den
     einen löschte die für den anderen aus dem Gedächtnis (B-159). LinuxCNC hat immer nur eine, also
-    fragt der Dialog bei jedem Wechsel und nennt die richtige."""
+    fragt der Dialog bei jedem Wechsel und nennt die richtige. Danach fragt er nach der, die er
+    dafür eingibt, denn für welchen er sie meint, weiß niemand."""
     vices = {1: ("X60 Z0", (60.0, 0.0, 0.0)), 2: ("X-20 Z3", (-20.0, 0.0, 3.0))}
     zeros.asks()
     for system, (line, shift) in vices.items():
@@ -748,6 +751,7 @@ def test_each_vice_keeps_the_shift_he_has_confirmed_there(zeros: Zeros) -> None:
         assert zeros.asks() == ["shift_changed"]
         assert f"Soll sie wieder gelten, in MDI G21 G52 {line} eingeben" in zeros.says()
         zeros.shifts(f"G21 G52 {line}", *shift)
+        zeros.runs("shift_changed")
         assert zeros.asks() == []
 
 
@@ -776,10 +780,10 @@ def test_whoever_works_with_g92_is_asked_once_it_is_gone(zeros: Zeros) -> None:
     assert "galt zuletzt eine Verschiebung um X 17 mm" in zeros.says()
 
 
-@pytest.mark.parametrize("measures_in", ["g54", "g55"])
+@pytest.mark.parametrize("measures_in", [None, "g54", "g55"])
 @pytest.mark.parametrize("ends", [("G92.1",), ("G92.1", "G92.1")], ids=["once", "twice"])
 def test_what_g92_1_drops_as_well_is_a_question(
-    zeros: Zeros, measures_in: str, ends: tuple[str, ...]
+    zeros: Zeros, measures_in: str | None, ends: tuple[str, ...]
 ) -> None:
     """# SAFETY: Er arbeitet mit „G52 X60“ am zweiten Teil, misst mit „G92 Y0“ und nimmt es zurück.
     Damit ist auch sein G52 weg, und das Programm fuhr ins erste Teil (B-158). In einem anderen
@@ -787,16 +791,66 @@ def test_what_g92_1_drops_as_well_is_a_question(
     zeros.runs()
     zeros.shifts("G52 X60", 60.0, 0.0, 0.0)
     zeros.runs("shift_changed")
-    zeros.chooses(measures_in)
+    if measures_in:
+        zeros.chooses(measures_in)
     zeros.shifts("G92 Y0", 60.0, 17.0, 0.0)
-    zeros.chooses("g54")
+    if measures_in:
+        zeros.chooses("g54")
     for line in ends:
         zeros.shifts(line, 0.0, 0.0, 0.0)
     assert zeros.asks() == ["shift_changed"]
-    assert "Soll sie wieder gelten, in MDI G21 G52 X60 eingeben und neu prüfen." in zeros.says()
+    # Hat er dazwischen ein System gewählt, meinte er das „G92 Y0“ vielleicht für das andere.
+    how = "die um X 60 mm" if measures_in else "sie wieder"
+    assert f"Soll {how} gelten, in MDI G21 G52 X60 eingeben und neu prüfen." in zeros.says()
     # Und so ist es wieder richtig.
     zeros.shifts("G21 G52 X60", 60.0, 0.0, 0.0)
+    assert zeros.asks() == (["shift_changed"] if measures_in else [])
+
+
+@pytest.mark.parametrize("cancels", [False, True])
+def test_measuring_before_the_first_start_does_not_drop_his_shift(
+    zeros: Zeros, cancels: bool
+) -> None:
+    """# SAFETY: „G52 X60 Z4“ für das zweite Teil, dann misst er etwas, und erst danach startet er
+    zum ersten Mal, oder er hat den Dialog davor abgebrochen. „G92.1“ nahm auch das „G52“ mit, und
+    es bohrte am ersten Teil, 4 mm zu tief, ohne eine Frage (B-161)."""
+    zeros.runs()
+    zeros.shifts("G52 X60 Z4", 60.0, 0.0, 4.0)
+    if cancels:
+        assert zeros.asks() == ["shift_changed"]
+    zeros.shifts("G92 Y0", 60.0, 17.0, 4.0)
+    zeros.shifts("G92.1", 0.0, 0.0, 0.0)
+    assert zeros.asks() == ["shift_changed"]
+    assert "Soll sie gelten, in MDI G21 G52 X60 Z4 eingeben und neu prüfen." in zeros.says()
+
+
+def test_whoever_takes_a_shift_back_at_once_is_not_asked(zeros: Zeros) -> None:
+    """Dazu rät der Dialog, wenn er sie nicht will."""
+    zeros.runs()
+    zeros.shifts("G52 X60", 60.0, 0.0, 0.0)
+    assert "Soll das nicht gelten, in MDI G92.1 eingeben und neu prüfen." in zeros.says()
+    zeros.shifts("G92.1", 0.0, 0.0, 0.0)
     assert zeros.asks() == []
+
+
+def test_a_program_that_cleans_up_and_parks_does_not_hide_the_shift(zeros: Zeros) -> None:
+    """# SAFETY: Es fräst das zweite Teil mit „G52 X60“, räumt mit „G92.1“ auf und fährt noch zur
+    Seite. Das nächste bohrte am selben Teil 60 mm daneben, ohne eine Frage (B-162)."""
+    zeros.runs()
+    zeros.shifts("G52 X60", 60.0, 0.0, 0.0)
+
+    def parks(zero: ZeroPoints) -> object:
+        return zero.zero_of(1), way_without_shift()(zero)
+
+    zeros.shop.previews.way = parks
+    use = SystemUse(1, 1, is_chosen=False, ends_without=(0, 1, 2))
+    zeros.shop.previews.summary = replace(FITS, systems=(use,))
+    assert _codes(zeros.shop.check()) == ["shift_changed"]
+    zeros.starts("shift_changed")
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    zeros.loads()
+    assert zeros.asks() == ["shift_changed"]
+    assert "Soll sie wieder gelten, in MDI G21 G52 X60 eingeben und neu prüfen." in zeros.says()
 
 
 def test_the_advice_after_a_lost_answer_does_not_hide_what_else_is_gone(zeros: Zeros) -> None:
@@ -1057,29 +1111,52 @@ def test_without_a_comparison_everything_counts(zeros: Zeros) -> None:
     """# SAFETY: Ist das Programm zu groß, um es noch einmal zu lesen, weiß niemand, was zählt."""
     zeros.runs()
     zeros.control.origin["x"] = 5.0
+    place = FIXED_PLACES[28][2]
+    zeros.control.parameters += b"%d\t-4.0\n" % place
     zeros.loads(way_in(3), chooses=3)
     assert zeros.asks() == []
     zeros.shop.previews.cannot_compare = PreviewError("Zu groß.", reason="preview_limit")
-    assert zeros.asks() == ["origin_changed"]
+    zeros.runs("origin_changed", "origin_changed")
+    # SAFETY: Bestätigt hat er es für G56 und ohne G28. In G54 lag der Nullpunkt danach still
+    # daneben, und das nächste Programm fuhr still an die verstellte Stelle (B-163).
+    zeros.shop.previews.cannot_compare = None
+    for way in (way_in_the_system_that_holds, lambda zero: zero[place]):
+        zeros.loads(way)
+        assert zeros.asks() == ["origin_changed"]
     zeros.shop.previews.cannot_compare = PreviewOutdatedError()
     assert zeros.shop.run("program.check")["reason"] == "check_outdated"
 
 
-def test_without_a_preview_everything_counts(zeros: Zeros) -> None:
-    """# SAFETY: Ein früheres hat G59 verstellt. Ob dieses dort arbeitet, weiß niemand. Bestätigt
-    ist es dann, und danach fragt niemand mehr."""
+def test_without_a_preview_everything_counts_every_time(zeros: Zeros) -> None:
+    """# SAFETY: Ein früheres hat G59 verstellt. Ob dieses dort arbeitet, weiß niemand. Also merkt
+    sich auch niemand, dass er es bestätigt hat. Sonst galt nach einem Programm für G55 auch G54 als
+    bestätigt (B-163)."""
     zeros.runs()
     zeros.control.active_wcs, zeros.control.g92 = "g55", (60.0, 0.0, 0.0)
     moved = b"%d\t-4.0\n%d\t7.0\n" % (FIXED_PLACES[28][2], origin_number(6, 0))
     zeros.control.parameters += moved
     zeros.shop.previews.error = PreviewError("Endlos.", reason="preview_limit")
     asks = ["preview_failed", "wcs_changed", "shift_changed", "origin_changed", "origin_changed"]
-    assert _codes(zeros.shop.check()) == asks
-    assert zeros.shop.start(*dict.fromkeys(asks))["status"] == "accepted"
-    known = zeros.control.zero_points.known
-    assert known is not None and known.points.system == 2
-    (only,) = known.beliefs
-    assert only.zero_of(2)[0] == zeros.control.origin["x"] + 60.0
+    for _ in range(2):
+        assert _codes(zeros.shop.check()) == asks
+        zeros.starts(*asks)
+    zeros.shop.previews.error = None
+    for system in (1, 6):
+        zeros.loads(way_in(system), chooses=system)
+        assert zeros.asks()[0] == "shift_changed"
+    assert zeros.asks() == ["shift_changed", "origin_changed"]
+    # Hat sie inzwischen jemand zurückgenommen, vermisst er sie vielleicht.
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    assert zeros.asks() == ["shift_changed", "origin_changed"]
+
+
+def test_without_a_preview_nobody_says_where_the_program_works(zeros: Zeros) -> None:
+    zeros.runs()
+    zeros.types("G10 L20 P2 X0")
+    zeros.shop.previews.error = PreviewError("Endlos.", reason="preview_limit")
+    findings = zeros.shop.check()["data"]["findings"]  # type: ignore[index]
+    text = next(one["message"] for one in findings if one["code"] == "wcs_changed")
+    assert text.startswith("Wählt das Programm nicht selbst ein Koordinatensystem, arbeitet es in")
 
 
 def test_the_button_takes_back_only_a_shift_that_a_program_left_behind(zeros: Zeros) -> None:
@@ -1195,7 +1272,7 @@ def test_zeroing_anew_after_a_program_took_back_his_shift(
     assert zeros.asks() == asks
     zeros.loads(way_in(2), chooses=2)
     assert zeros.asks() == ["shift_changed", "wcs_changed"]
-    assert "Zuletzt eingegeben oder bestätigt war eine Verschiebung um X 50 mm" in zeros.says()
+    assert "Eingegeben oder bestätigt war eine Verschiebung um X 50 mm" in zeros.says()
 
 
 def test_two_vices_zeroed_by_hand_are_no_question(zeros: Zeros) -> None:

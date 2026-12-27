@@ -155,7 +155,7 @@ jobs:
           - name: Nullpunkte
             platform-tests: false
             selection: tests/test_known_zero_points.py
-            minimum: 56
+            minimum: 64
           - name: Werkzeugwechsel und Bahn
             platform-tests: false
             selection: tests/test_tool_change.py tests/test_checked_path.py

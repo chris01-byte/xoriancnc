@@ -1138,16 +1138,13 @@ class Recorder:
         """Trage nach, wo es mit der Verschiebung vom Start arbeitet. Für eine Achse, die es dort
         nicht fährt, zählt, was am Ende gilt."""
         driven = self._shift_phases[use.system]
-        phases = {axis: driven.get(axis) or [axis in self._own_shift] for axis in range(3)}
+        phases = [driven.get(axis) or [axis in self._own_shift] for axis in range(3)]
         return replace(
             use,
-            own_shift=tuple(axis for axis in range(3) if phases[axis][0]),
-            changing_shift=tuple(
-                axis for axis in range(3) if not phases[axis][0] and any(phases[axis])
-            ),
-            returning_shift=tuple(
-                axis for axis in range(3) if any(phases[axis]) and not phases[axis][-1]
-            ),
+            begins_without=tuple(axis for axis in range(3) if phases[axis][0]),
+            ends_without=tuple(axis for axis in range(3) if phases[axis][-1]),
+            # Die Phasen wechseln sich ab. Ab der dritten kehrt es zu etwas zurück.
+            alternates=tuple(axis for axis in range(3) if len(phases[axis]) > 2),
             axes=tuple(sorted(driven)),
         )
 

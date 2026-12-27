@@ -12,7 +12,6 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from itertools import chain, islice
 from typing import Final, Protocol, cast
 
 from config.profile import MachineProfile
@@ -238,7 +237,7 @@ class ProgramRunner:
             result = error
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
-        asked = await self._what_matters(job, result, zero, known)
+        asked, is_compared = await self._what_matters(job, result, zero, known)
         if self._copy is not copy:
             raise CommandRejectedError("check_outdated", "Inzwischen ist ein Programm neu geladen.")
         is_guess = isinstance(result, PreviewError)
@@ -252,7 +251,7 @@ class ProgramRunner:
             Finding(one.code, explain(one, zero, known, uses, is_guess=is_guess), line)
             for one, line in asked
         ]
-        by_hand = another_than_by_hand(uses, known)
+        by_hand = another_than_by_hand(uses, known, is_guess=is_guess)
         if by_hand is not None:
             about_zero_points.append(Finding("wcs_changed", by_hand, uses[0].line))
         check = ProgramCheck(
@@ -284,7 +283,10 @@ class ProgramRunner:
             if older.check.revision != check.revision:
                 del self._checks[check_id]
         numbers = [number for one, _ in asked for number in one.numbers]
-        learned = known.confirming(zero, numbers, uses)
+        # Was es benutzt, sagt nur der Vergleich.
+        learned = (
+            known.confirming(zero, numbers, uses) if is_compared else known.starting_blindly(zero)
+        )
         self._checks[check.check_id] = _Checked(check, job, route, learned)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
@@ -292,42 +294,35 @@ class ProgramRunner:
 
     async def _what_matters(
         self, job: PreviewJob, result: Summary | PreviewError, zero: ZeroPoints, known: Known
-    ) -> Sequence[tuple[Leftover, int | None]]:
+    ) -> tuple[Sequence[tuple[Leftover, int | None]], bool]:
         """Finde, was der Bediener anders kennt und das Programm woandershin führt, und die Zeile,
-        ab der es das tut.
+        ab der es das tut. Sage dazu, ob sich das wirklich vergleichen ließ.
 
         SAFETY: Whatever cannot be compared counts. A question too many is better than one too few.
         """
         found = leftovers(zero, known)
-        if not found:
-            return []
-        unclear = [(one, None) for one in found]
+        everything = [(one, None) for one in found]
         if isinstance(result, PreviewError):
-            return unclear
+            return everything, False
+        if not found:
+            return [], True
         tool = job.start.offsets.tool
-        each = (known.beliefs, *(one.put_right for one in found))
         others = tuple(
             OtherStart(state.offsets(tool=tool), state.written_into(job.parameters))
-            for state in chain.from_iterable(each)
+            for state in (known.belief, *(one.put_right for one in found))
         )
-        compared = replace(job, other_starts=others, decisive=len(known.beliefs))
         try:
-            preview = await self._previews.render(compared, "comparison")
+            preview = await self._previews.render(replace(job, other_starts=others), "comparison")
         except PreviewError:
-            return unclear
+            return everything, False
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
-        lines = iter(preview.summary.differences)
-        # Stehen für eine Frage zwei Stände, zählt der, der sich zuerst trennt.
-        altogether, *single = [
-            min((line for line in islice(lines, len(states)) if line is not None), default=None)
-            for states in each
-        ]
+        altogether, *single = preview.summary.differences
         if altogether is None:
-            return []
+            return [], True
         matters = [(one, line) for one, line in zip(found, single, strict=True) if line is not None]
         # Gleicht eines das andere aus, macht erst beides zusammen den Unterschied.
-        return matters or [(one, altogether) for one in found]
+        return matters or [(one, altogether) for one in found], True
 
     def _origin(self, basis: MachineBasis, uses: Sequence[SystemUse]) -> Origin:
         """Nenne den Nullpunkt, mit dem das Programm beginnt, auch wenn es ihn erst selbst wählt."""

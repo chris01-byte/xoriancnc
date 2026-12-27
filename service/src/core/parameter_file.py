@@ -272,11 +272,12 @@ class ParameterFile:
         return True
 
     def _recall_what_is_known(self) -> None:
-        # SAFETY: Unreadable, the first look would take everything for known. But that note is
-        # written as a whole or not at all, and without a disk nothing here goes on anyway.
         with suppress(OSError):
             self._saved_known = Known.from_text(self._known_store.read_bytes())
-        self.zero_points.recall(self._saved_known)
+        # SAFETY: Zero points without a readable note are nobody's. Only where there are none yet,
+        # there is nothing to forget.
+        is_first_time = not self._stored.exists() and not self._valid.exists()
+        self.zero_points.recall(self._saved_known, is_first_time=is_first_time)
 
     def _notice(self, content: bytes, finished: object) -> None:
         """Merke dir, welcher Nullpunkt sich seit dem letzten Mal geändert hat."""

@@ -16,7 +16,7 @@ import pytest
 
 from core.machine.offsets import Offsets
 from core.simulator import linuxcnc_available
-from core.zero_points import ZeroPoints, numbers_of, origin_number
+from core.zero_points import Known, ZeroPoints, numbers_of, origin_number
 from tests.hal.observer import POSITIONS, Observer
 from tests.hal.rig import Rig
 from tests.hal.workplace import Workplace, codes
@@ -235,7 +235,8 @@ def test_a_typed_shift_is_asked_for_in_each_vice(workplace: Workplace, observer:
 def test_each_vice_gets_its_own_shift_back(workplace: Workplace, observer: Observer) -> None:
     """# SAFETY: Für jeden Schraubstock hat er eine eigene. Die Zeile, zu der der Dialog für den
     einen riet, löschte die für den anderen aus dem Gedächtnis, und dort lief das nächste Programm
-    ohne eine Frage bei X 90 statt 170 (B-159)."""
+    ohne eine Frage bei X 90 statt 170 (B-159). Für welchen er sie eingibt, weiß niemand. Also fragt
+    der Dialog danach noch einmal."""
     vices = (("G54", "X60 Z0", 170.0), ("G55", "X-20 Z3", 190.0))
     for system, shift, x in vices:
         workplace.type(f"G52 {shift}")
@@ -246,7 +247,8 @@ def test_each_vice_gets_its_own_shift_back(workplace: Workplace, observer: Obser
         message = _finding(workplace, "shift_changed")["message"]
         assert f"Soll sie wieder gelten, in MDI G21 G52 {shift} eingeben und neu" in message
         workplace.type(f"G21 G52 {shift}")
-        assert _drills_at(workplace, observer) == (x, 130.0)
+        assert _drills_at(workplace, observer, "shift_changed") == (x, 130.0)
+        assert codes(workplace.check()) == []
 
 
 def test_a_refused_command_from_a_second_device_forgets_nothing(
@@ -294,7 +296,7 @@ def test_a_line_stopped_before_it_took_effect_is_a_question(
     workplace.rig.until("idle")
     workplace.load(DRILL)
     message = _finding(workplace, "shift_changed")["message"]
-    assert "Die letzte Zeile dazu in MDI lief nicht bis zum Ende" in message
+    assert "Eine Zeile dazu in MDI lief nicht bis zum Ende" in message
     assert "Jetzt gilt X 60 mm" in message
     workplace.type("G4 P1 G92.1")
     assert _drills_at(workplace, observer) == (110.0, 130.0)
@@ -320,6 +322,17 @@ def test_measuring_with_g92_and_taking_it_back_is_no_question(
     assert "G54 ist verstellt: X um 45 mm. Das war ein Programm." in message
 
 
+def _measures(workplace: Workplace, axis: str, times: int = 1, wcs: str | None = None) -> None:
+    """Stelle die Anzeige mit G92 auf 0, fahre weg und nimm es zurück, vielleicht in einem anderen
+    Nullpunktsystem."""
+    if wcs:
+        workplace.accept("wcs.set_active", wcs=wcs)
+    for line in ("G53 G0 X150 Y110", f"G92 {axis}0", f"G0 {axis}10", *["G92.1"] * times):
+        workplace.type(line)
+    if wcs:
+        workplace.accept("wcs.set_active", wcs="g54")
+
+
 def test_g92_1_after_measuring_also_drops_his_own_shift(
     workplace: Workplace, observer: Observer
 ) -> None:
@@ -330,19 +343,132 @@ def test_g92_1_after_measuring_also_drops_his_own_shift(
     workplace.type("G52 X60 Z4")
     workplace.load(second)
     assert _drills_at(workplace, observer, "shift_changed") == (170.0, 130.0)
-    for axis, wcs, times in (("Y", "g54", 1), ("X", "g54", 2), ("Y", "g55", 1)):
-        workplace.accept("wcs.set_active", wcs=wcs)
-        for line in ("G53 G0 X150 Y110", f"G92 {axis}0", f"G0 {axis}10"):
-            workplace.type(line)
-        workplace.accept("wcs.set_active", wcs="g54")
-        for _ in range(times):
-            workplace.type("G92.1")
+    for axis, times, wcs in (("Y", 1, None), ("X", 2, None), ("Y", 1, "g55")):
+        _measures(workplace, axis, times, wcs)
         message = _finding(workplace, "shift_changed")["message"]
         assert "Für G54 galt zuletzt eine Verschiebung um X 60 mm, Z 4 mm" in message
         assert "Soll sie wieder gelten, in MDI G21 G52 X60 Z4 eingeben und neu prüfen." in message
         workplace.type("G21 G52 X60 Z4")
-        assert codes(workplace.check()) == []
+        # In G55 zurückgenommen, will er in G54 vielleicht auch keine mehr.
+        asks = ["shift_changed"] if wcs else []
+        assert codes(workplace.check()) == asks
+        assert _drills_at(workplace, observer, *asks) == (170.0, 130.0)
+
+
+@pytest.mark.parametrize("before", ["nothing else", "a canceled dialog", "another system", "G92"])
+def test_measuring_before_the_first_start_does_not_drop_his_shift(
+    workplace: Workplace, observer: Observer, before: str
+) -> None:
+    """# SAFETY: „G52 X60 Z4“ für das zweite Teil, dann misst er noch etwas, und erst danach startet
+    er zum ersten Mal. „G92.1“ nahm auch das „G52“ mit, und es bohrte ohne eine Frage bei X 110
+    statt 170 und 4 mm zu tief (B-161)."""
+    if before == "G92":
+        for line in ("G53 G0 X160 Y100 Z-21", "G92 X0 Y0 Z0", "G53 G0 Z0"):
+            workplace.type(line)
+    else:
+        workplace.type("G52 X60 Z4")
+    if before == "a canceled dialog":
+        workplace.load(DRILL)
+        assert codes(workplace.check()) == ["shift_changed"]
+    _measures(workplace, "Y", wcs="g55" if before == "another system" else None)
+    workplace.load(DRILL)
+    message = _finding(workplace, "shift_changed")["message"]
+    assert "Eingegeben oder bestätigt war eine Verschiebung um X 60 mm, Z 4 mm" in message
+    assert "Soll sie gelten, in MDI G21 G52 X60 Z4 eingeben und neu prüfen." in message
+    workplace.type("G21 G52 X60 Z4")
+    assert _drills_at(workplace, observer, "shift_changed") == (170.0, 130.0)
     assert _drills_at(workplace, observer) == (170.0, 130.0)
+
+
+CLEANS_UP = DRILL.replace("G0 Z20\n", "G92.1\nG0 Z20\nG0 X0 Y0\n")
+"""Es räumt nach dem Bohren auf und fährt danach noch zur Seite."""
+
+
+def test_a_program_that_cleans_up_and_parks_does_not_hide_his_shift(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Gebohrt hat es am zweiten Teil, und was danach galt, zählte als gesehen. Dasselbe
+    Programm noch einmal bohrte bei X 110 statt 170 und 4 mm zu tief, ohne eine Frage (B-162)."""
+    workplace.type("G52 X60 Z4")
+    workplace.load(CLEANS_UP)
+    assert _drills_at(workplace, observer, "shift_changed") == (170.0, 130.0)
+    for text in (CLEANS_UP, DRILL):
+        workplace.load(text)
+        message = _finding(workplace, "shift_changed")["message"]
+        assert "Für G54 galt zuletzt eine Verschiebung um X 60 mm, Z 4 mm" in message
+        assert "Soll sie wieder gelten, in MDI G21 G52 X60 Z4 eingeben und neu prüfen." in message
+    workplace.type("G21 G52 X60 Z4")
+    assert _drills_at(workplace, observer) == (170.0, 130.0)
+    # Zur Seite fährt das andere ohne sie, also wirklich anderswohin. Danach fragt es jedes Mal.
+    workplace.load(CLEANS_UP)
+    message = _finding(workplace, "shift_changed")["message"]
+    assert "Dieses Programm nimmt sie zurück. Der Nullpunkt liegt dadurch zuletzt woan" in message
+    assert _drills_at(workplace, observer, "shift_changed") == (170.0, 130.0)
+
+
+def test_where_a_confirmed_program_does_not_go_he_has_seen_nothing(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: „G52 X60 Y30“, und ein Programm hat G54 in X um 45 mm verstellt. Das erste, das er
+    bestätigt, fährt nur Y und Z. Danach galt auch X als gesehen (B-162)."""
+    workplace.type("G52 X60 Y30")
+    moves = "G21 G90\nG10 L2 P1 X145\nG53 G0 Z0\nM2\n"
+    assert workplace.run_to_the_end(moves) == "finished"
+    workplace.load(DRILL.replace("X10 Y30", "Y30"))
+    assert _drills_at(workplace, observer, "shift_changed")[1] == 160.0
+    workplace.load(DRILL)
+    found = {one["code"]: one["message"] for one in workplace.check()["findings"]}
+    assert "G54 ist verstellt: X um 45 mm. Das war ein Programm." in found["origin_changed"]
+    assert "Jetzt gilt X 60 mm, Y 30 mm." in found["shift_changed"]
+    # Gesehen hat er sie nur in Y, und trotzdem nennt der Rat sie als ganze.
+    workplace.type("G92.1")
+    found = {one["code"]: one["message"] for one in workplace.check()["findings"]}
+    assert "in MDI G21 G52 X60 Y30 eingeben und neu prüfen." in found["shift_changed"]
+
+
+def _blind(text: str, system: str) -> str:
+    """Dasselbe in diesem System, nur mit einer Zeile, die für die Vorschau zu lang ist."""
+    return text.replace("G0 Z5\n", f"{system} G0 Z[5{'+0' * 119}]\n", 1)
+
+
+def test_without_a_preview_nothing_counts_as_seen(workplace: Workplace, observer: Observer) -> None:
+    """# SAFETY: Ein Programm hat G54 um 45 mm verstellt. Er bestätigt eines ohne Vorschau, und das
+    arbeitet in G55. Danach bohrte das nächste in G54 still daneben (B-163)."""
+    workplace.type("G52 X60 Z4")
+    workplace.load(DRILL)
+    assert _drills_at(workplace, observer, "shift_changed") == (170.0, 130.0)
+    moves = "G21 G90 G92.1\nG10 L2 P1 X145\nG53 G0 Z0\nM2\n"
+    assert workplace.run_to_the_end(moves) == "finished"
+    asked = ("preview_failed", "shift_changed", "origin_changed")
+    for _ in range(2):
+        workplace.load(_blind(DRILL, "G55"))
+        assert codes(workplace.check()) == [*asked]
+        assert _drills_at(workplace, observer, *asked) == (210.0, 130.0)
+    workplace.load(DRILL)
+    found = {one["code"]: one["message"] for one in workplace.check()["findings"]}
+    assert found.keys() == {"shift_changed", "origin_changed"}
+    assert "Ob der Nullpunkt G54 in X stimmt, ist unklar" in found["origin_changed"]
+    assert "Für G54 galt zuletzt eine Verschiebung um X 60 mm, Z 4 mm" in found["shift_changed"]
+
+
+def test_without_a_note_every_system_is_one_question(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Nach einem Update zählt die alte Notiz vielleicht nicht mehr. Danach galt auch als
+    bekannt, was ein Programm verstellt hatte (B-164)."""
+    moves = "G21 G90\nG10 L2 P1 X145\nG53 G0 Z0\nM2\n"
+    assert workplace.run_to_the_end(moves) == "finished"
+    runtime = workplace.rig.runtime
+    runtime.zero_points.confirm(Known.forgotten(runtime.basis().zero))
+    both = ("shift_changed", "origin_changed")
+    for system, x in (("G54", 155.0), ("G55", 210.0)):
+        workplace.load(DRILL.replace("G90", f"G90 {system}"))
+        found = {one["code"]: one["message"] for one in workplace.check()["findings"]}
+        assert [*found] == [*both]
+        assert f"Ob der Nullpunkt {system} in X, Y und Z stimmt" in found["origin_changed"]
+        assert all("etwa nach einem Update" in message for message in found.values())
+        assert _drills_at(workplace, observer, *both) == (x, 130.0)
+        assert codes(workplace.check()) == []
 
 
 def test_the_advice_after_a_stopped_line_does_not_hide_what_is_gone_with_it(
@@ -759,5 +885,4 @@ def test_what_the_service_knows_is_what_linuxcnc_uses(workplace: Workplace) -> N
     known = workplace.rig.runtime.zero_points.known
     assert known is not None
     # Zuletzt gesehen hat er G54 ohne Verschiebung, und seither hat er eine eingegeben.
-    seen, typed = known.beliefs
-    assert (seen.zero_of(1), typed.zero_of(1)) == ((100.0, 100.0, -25.0), basis.zero.zero_of(1))
+    assert (known.shift_in(1), known.typed_in(1)) == ((0.0, 0.0, 0.0), ((3.0, 0.0, -4.0),))

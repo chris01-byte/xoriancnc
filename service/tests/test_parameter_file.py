@@ -29,10 +29,13 @@ def memory(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def stored(tmp_path: Path) -> Path:
-    """Die Datei auf der Platte, mit den Nullpunkten vom letzten Mal."""
+    """Die Datei auf der Platte, mit den Nullpunkten vom letzten Mal und der Notiz, was der Bediener
+    davon kennt."""
     directory = tmp_path / "runtime"
     directory.mkdir()
     (directory / NAME).write_text(_parameters(p5221=1.0), encoding="utf-8")
+    known = Known(ZeroPoints({ORIGIN_X: 1.0}))
+    (directory / NAME).with_suffix(".known").write_bytes(known.as_text())
     return directory / NAME
 
 
@@ -110,14 +113,14 @@ def test_a_choice_that_changes_nothing_is_remembered(
 ) -> None:
     """Ein gestopptes Programm hat G55 stehen lassen, und der Bediener drückt „G55“. In der Datei
     ändert sich dabei nichts. Trotzdem darf ihn am Morgen niemand fragen, ob das stimmt."""
-    stored.write_text(_parameters(p5220=2.0), encoding="utf-8")
+    stored.write_text(_parameters(p5220=2.0, p5221=1.0), encoding="utf-8")
     file = ParameterFile(stored, memory)
     file.open(link)
     now = ZeroPoints.read(file.read())
     act = Act(2, chooses_system=True)
     assert file.zero_points.begins(act, now, frozenset()).points.system == 1
     file.zero_points.done()
-    expected = Known(ZeroPoints({SYSTEM: 2.0}), 2)
+    expected = Known(ZeroPoints({SYSTEM: 2.0, ORIGIN_X: 1.0}), 2)
     assert _soon(lambda: file.zero_points.known == expected)
     file.close()
     assert Known.from_text(stored.with_suffix(".known").read_bytes()) == expected
@@ -140,15 +143,50 @@ def test_a_button_that_changes_nothing_is_remembered(
     assert Known.from_text(stored.with_suffix(".known").read_bytes()) == expected
 
 
-@pytest.mark.parametrize("content", [b"", b"5221\t1.0\n", b"\xfc"])
-def test_a_damaged_note_of_what_he_knows_is_no_note(
-    memory: Path, stored: Path, link: Path, content: bytes
+@pytest.mark.parametrize("note", [None, b"", b"5221\t1.0\n", b"\xfc"])
+def test_without_a_readable_note_nobody_knows_these_zero_points(
+    memory: Path, stored: Path, link: Path, note: bytes | None
 ) -> None:
-    stored.with_suffix(".known").write_bytes(content)
+    """# SAFETY: Nach einem Update zählt die alte Notiz vielleicht nicht mehr. Danach galt auch als
+    bekannt, was ein Programm verstellt hatte (B-164)."""
+    stored.with_suffix(".known").unlink()
+    if note is not None:
+        stored.with_suffix(".known").write_bytes(note)
     file = ParameterFile(stored, memory)
     file.open(link)
-    assert file.zero_points.known is None
+    known = Known.forgotten(ZeroPoints({ORIGIN_X: 1.0}))
+    assert file.zero_points.known == known and ORIGIN_X in known.unclear
     file.close()
+    assert Known.from_text(stored.with_suffix(".known").read_bytes()) == known
+
+
+def test_where_linuxcnc_has_never_run_there_is_nothing_to_forget(
+    memory: Path, tmp_path: Path, link: Path
+) -> None:
+    file = ParameterFile(tmp_path / "new" / NAME, memory)
+    file.open(link)
+    _linuxcnc_saves(link, _parameters(p5221=5.0))
+    assert _soon(lambda: file.zero_points.known == Known(ZeroPoints({ORIGIN_X: 5.0})))
+    file.close()
+
+
+def test_after_a_crash_there_is_something_to_forget(
+    memory: Path, stored: Path, link: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Der Service kam nicht mehr dazu, die Nullpunkte auf die Platte zu bringen. Dann
+    liegen sie noch im Speicher."""
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    valid = file._valid.read_bytes()
+    file.close()
+    for path in (stored, stored.with_suffix(".known")):
+        path.unlink()
+    file._directory.mkdir()
+    file._valid.write_bytes(valid)
+    again = ParameterFile(stored, memory)
+    again.open(link)
+    assert again.zero_points.known == Known.forgotten(ZeroPoints({ORIGIN_X: 1.0}))
+    again.close()
 
 
 @pytest.mark.parametrize("linuxcnc_ends", ["before the restart", "after the restart"])
