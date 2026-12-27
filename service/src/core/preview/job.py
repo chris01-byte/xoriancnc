@@ -138,8 +138,11 @@ class PreviewJob:
     ini: bytes = b""
     max_deviation_mm: float = DEFAULT_MAX_DEVIATION_MM
     other_starts: tuple[OtherStart, ...] = ()
-    """Führe das Programm von diesen Ständen aus denselben Weg? Fährt es schon vom ersten aus
-    denselben, zählen die übrigen nicht mehr. Ein solcher Auftrag liefert nur diese Antwort."""
+    """Führe das Programm von diesen Ständen aus denselben Weg? Ein solcher Auftrag liefert nur
+    diese Antwort."""
+    decisive_starts: int = 1
+    """So viele davon entscheiden. Fährt es von ihnen allen aus denselben, zählen die übrigen nicht
+    mehr."""
 
     def options(self) -> bytes:
         """Liefere alles außer den drei Dateien als JSON."""
@@ -153,6 +156,7 @@ class PreviewJob:
                 {"offsets": other.offsets.as_document(), "parameters": other.parameters.decode()}
                 for other in self.other_starts
             ],
+            "decisive_starts": self.decisive_starts,
         }
         return json.dumps(options, sort_keys=True).encode("utf-8")
 
@@ -189,6 +193,7 @@ def job_from_options(raw: bytes) -> PreviewJob:
             OtherStart(Offsets.from_document(other["offsets"]), other["parameters"].encode())
             for other in options["other_starts"]
         ),
+        decisive_starts=options["decisive_starts"],
     )
 
 

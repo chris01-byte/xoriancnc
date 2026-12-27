@@ -327,7 +327,9 @@ class _Reading:
                 differences.append(way.first_difference(Way(there.points, there.paths)))
             except _InterpreterError as fault:
                 differences.append(fault.line or 1)  # Von dort aus führe es gar nicht.
-            if differences == [None]:
+            # SAFETY: After a choice that was interrupted he may count on either of two systems.
+            # From the first one everything looked fine, and nobody read on (B-177).
+            if differences == [None] * self._job.decisive_starts:
                 return (None,) * len(self._job.other_starts)
         return tuple(differences)
 

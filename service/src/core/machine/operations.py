@@ -525,7 +525,7 @@ class Operations:
             case "wcs.set_active":
                 return self._select_wcs(params["wcs"])
             case "wcs.zero_axis":
-                return self._zero_axis(params["axis"], params["clears_shift"])
+                return self._zero_axis(params["axis"])
             case "program.load":
                 return self._load(params["name"], params["path"])
             case "program.start":
@@ -728,14 +728,14 @@ class Operations:
         if self._driver.stat.g5x_index != COORDINATE_SYSTEMS.index(wcs) + 1:
             raise OperationError(f"LinuxCNC hat {wcs.upper()} nicht übernommen.")
 
-    def _zero_axis(self, axis: AxisName, clears_shift: bool) -> Steps:
+    def _zero_axis(self, axis: AxisName) -> Steps:
         stat, offsets, index = self._driver.stat, self._offsets, AXES.index(axis)
         spindle, aborted = readings.tools_in_use(stat).spindle, self._tool_change.aborted
         if wrong_axes(offsets.tool, spindle, aborted) & offsets.axes_together(index):
             raise OperationError(_wrong_offset(axis, offsets.tool, spindle, aborted))
-        if clears_shift and offsets.g92[index] != 0:
-            # SAFETY: G10 L20 calculates with the shift that a program has left behind (G52, G92).
-            # The next one takes it back by itself, and then the zero point is off by just as much.
+        if offsets.g92[index] != 0:
+            # SAFETY: G10 L20 calculates with a shift by G52 or G92. No program starts with one
+            # (ADR-0037), and once it is gone, the zero point would be off by just as much (B-129).
             yield from self._issue(f"G52 {axis.upper()}0")
             yield from self._driver.until_settled()
         yield from self._issue(f"G10 L20 P{stat.g5x_index} {axis.upper()}0")

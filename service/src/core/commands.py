@@ -56,7 +56,7 @@ from core.tool_table import (
     ToolTableStore,
 )
 from core.typed_line import act_of
-from core.zero_points import Act, ZeroPoints, origin_number, shift_number
+from core.zero_points import Act, ZeroPoints, origin_number
 
 _LOGGER = logging.getLogger("xoriand.commands")
 
@@ -294,13 +294,7 @@ class MachineCommandService:
             basis, memory = self._control.basis(), self._control.zero_points
             _raise_if(check_command(action, basis.state))
             act = describe(basis.zero)
-            known = memory.begins(act, basis.zero, basis.wrong_axes, basis.finished_command)
-            if action == "wcs.zero_axis":
-                # SAFETY: A shift that he does not know about goes, or the zero point would be off
-                # once it is taken back. His own one stays: It moves the part in every other system.
-                shift = shift_number(AXES.index(_axis(params)))
-                is_foreign = shift in basis.zero.changed_from(known.points)
-                params = {**params, "clears_shift": is_foreign}
+            memory.begins(act, basis.zero, basis.wrong_axes, basis.finished_command)
             try:
                 answer = await self._send(action, params, sent_at)
             except CommandRejectedError as error:

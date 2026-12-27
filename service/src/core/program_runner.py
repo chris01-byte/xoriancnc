@@ -49,7 +49,15 @@ from core.state_machine import (
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
 from core.zero_points import Confirmed, Known, SystemUse, ZeroPointMemory, ZeroPoints, numbers_of
-from core.zero_questions import Leftover, another_than_by_hand, explain, leftovers
+from core.zero_questions import (
+    Leftover,
+    another_than_by_hand,
+    explain,
+    goes_without_shift,
+    leftovers,
+    no_start_with_shift,
+    that_matter,
+)
 
 # Mehrere Bediengeräte dürfen gleichzeitig prüfen. Gemerkt sind nur Prüfungen, die noch gelten.
 _REMEMBERED_CHECKS: Final = 20
@@ -244,7 +252,11 @@ class ProgramRunner:
             result = error
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
-        asked, is_compared = await self._what_matters(job, result, zero, known)
+        about_shift = await self._about_shift(job, result, zero)
+        if about_shift is None or not about_shift.blocks:
+            asked, is_compared = await self._what_matters(job, result, zero, known)
+        else:  # Erst muss sie weg. Was sonst anders ist, fragt die nächste Prüfung.
+            asked, is_compared = [], False
         if self._copy is not copy:
             raise CommandRejectedError("check_outdated", "Inzwischen ist ein Programm neu geladen.")
         is_guess = isinstance(result, PreviewError)
@@ -261,6 +273,10 @@ class ProgramRunner:
         by_hand = another_than_by_hand(uses, known, is_guess=is_guess)
         if by_hand is not None:
             about_zero_points.append(Finding("wcs_changed", by_hand, _where_it_works(uses).line))
+        if about_shift is not None:
+            about_zero_points = [about_shift, *(() if about_shift.blocks else about_zero_points)]
+        if any(finding.code.startswith("shift_") for finding in about_zero_points):
+            self._machine.zero_points.tells_about_shifts(zero)
         check = ProgramCheck(
             program=copy.name,
             revision=basis.revision,
@@ -291,7 +307,7 @@ class ProgramRunner:
                 del self._checks[check_id]
         numbers = [number for one, _ in asked for number in one.numbers]
         if is_compared:
-            until_then = known.having_read(zero, numbers, uses)
+            until_then = known.having_read(zero, numbers)
             learned = known.confirming(zero, numbers, uses)
         else:  # Was es benutzt, sagt nur der Vergleich.
             until_then = learned = known.having_read(zero)
@@ -308,6 +324,7 @@ class ProgramRunner:
         ab der es das tut. Sage dazu, ob sich das wirklich vergleichen ließ.
 
         SAFETY: Whatever cannot be compared counts. A question too many is better than one too few.
+        If a shift is in force here, the program goes without it (``_about_shift``).
         """
         found = leftovers(zero, known)
         everything = [(one, None) for one in found]
@@ -315,23 +332,54 @@ class ProgramRunner:
             return everything, False
         if not found:
             return [], True
+        beliefs = known.beliefs
+        states = (*beliefs, *(one.put_right for one in found))
+        differences = await self._compare(job, states, decisive=len(beliefs))
+        if differences is None:
+            return everything, False
+        altogether, single = differences[: len(beliefs)], differences[len(beliefs) :]
+        return that_matter(found, altogether, single), True
+
+    async def _about_shift(
+        self, job: PreviewJob, result: Summary | PreviewError, zero: ZeroPoints
+    ) -> Finding | None:
+        """Sperre den Start, wenn das Programm wegen G52 oder G92 von vorher woandershin führe.
+
+        SAFETY: One shift moves all the systems, it outlives the end of a program and the power, and
+        what somebody means by it, no question could settle (ADR-0037). So nothing starts with it.
+        Without a preview nobody can tell whether the program takes it back.
+        """
+        if not zero.is_shifted:
+            return None
+        differences = None
+        if not isinstance(result, PreviewError):
+            differences = await self._compare(job, (zero.without_shift,), decisive=1)
+        line = None if differences is None else differences[0]
+        if differences is None or line is not None:
+            return Finding("shift_active", no_start_with_shift(zero), line)
+        return Finding("shift_ignored", goes_without_shift(zero)) if any(zero.shift) else None
+
+    async def _compare(
+        self, job: PreviewJob, states: Iterable[ZeroPoints], *, decisive: int
+    ) -> Sequence[int | None] | None:
+        """Nenne je Stand die Zeile, ab der das Programm von ihm aus einen anderen Weg fährt als von
+        hier. ``None``: Das ließ sich nicht vergleichen.
+
+        ``decisive``: Fährt es von den ersten so vielen aus denselben, zählen die übrigen nicht.
+        """
         tool = job.start.offsets.tool
         others = tuple(
             OtherStart(state.offsets(tool=tool), state.written_into(job.parameters))
-            for state in (known.belief, *(one.put_right for one in found))
+            for state in states
         )
+        comparison = replace(job, other_starts=others, decisive_starts=decisive)
         try:
-            preview = await self._previews.render(replace(job, other_starts=others), "comparison")
+            preview = await self._previews.render(comparison, "comparison")
         except PreviewError:
-            return everything, False
+            return None
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
-        altogether, *single = preview.summary.differences
-        if altogether is None:
-            return [], True
-        matters = [(one, line) for one, line in zip(found, single, strict=True) if line is not None]
-        # Gleicht eines das andere aus, macht erst beides zusammen den Unterschied.
-        return matters or [(one, altogether) for one in found], True
+        return preview.summary.differences
 
     def _origin(self, basis: MachineBasis, uses: Sequence[SystemUse]) -> Origin:
         """Nenne den Nullpunkt, in dem das Programm zuerst fräst, auch wenn es ihn selbst wählt."""

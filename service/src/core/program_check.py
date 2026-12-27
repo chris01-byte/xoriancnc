@@ -45,6 +45,8 @@ FindingCode = Literal[
     "slanting_move",
     "slanting_move_in_air",
     "wcs_changed",
+    "shift_active",
+    "shift_ignored",
     "shift_changed",
     "origin_changed",
     "probing",
@@ -81,7 +83,7 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
     }
 )
 _ONLY_TO_READ: Final[frozenset[FindingCode]] = frozenset(
-    {"slanting_move_in_air", "corners_rounded"}
+    {"slanting_move_in_air", "corners_rounded", "shift_ignored"}
 )
 _ORDER: Final[tuple[FindingSeverity, ...]] = ("block", "confirm", "note")
 # Damit steht nicht fest, wohin die Achsen wirklich fahren.
