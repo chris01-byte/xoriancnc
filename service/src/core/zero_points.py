@@ -263,6 +263,13 @@ class SystemUse:
     """Diese Achsen, 0 für X, fährt es darin an Stellen, für die der Nullpunkt zählt."""
     cuts: bool = True
     """Es fräst hier auch. Sonst fährt es nur im Eilgang, gerade nach oben oder parkt."""
+    not_cut: tuple[int, ...] = ()
+    """Mit diesen seiner Achsen aber nicht. An eine Stelle hier kamen sie nur beim Anfahren."""
+
+    @property
+    def cut_axes(self) -> tuple[int, ...]:
+        """Nenne die Achsen, mit denen es hier fräst."""
+        return tuple(axis for axis in self.axes if self.cuts and axis not in self.not_cut)
 
 
 @dataclass(frozen=True)
@@ -371,7 +378,7 @@ class Known:
     def beliefs(self) -> tuple[ZeroPoints, ...]:
         """Nenne, womit er rechnet. Ohne eine Frage startet ein Programm nur, wenn es von jedem
         dieser Stände aus denselben Weg fährt wie von hier."""
-        belief = self.trusted.with_elsewhere(self.maybe_shifted)
+        belief = self.points.with_elsewhere(self.unclear | self.doubted | self.maybe_shifted)
         return tuple(belief.with_system(system) for system in self.systems)
 
     @property
@@ -499,9 +506,7 @@ class Known:
         It drills in Z only, and the next one goes 45 mm beside the part in X (B-162, B-167).
         """
         asked = {*asked}
-        looked_at = {
-            origin_number(use.system, axis) for use in uses if use.cuts for axis in use.axes
-        }
+        looked_at = {origin_number(use.system, axis) for use in uses for axis in use.cut_axes}
         takes, unclear = asked & _FIXED, {*self.unclear}
         for number in asked & looked_at:
             behind = self._behind(number, now)

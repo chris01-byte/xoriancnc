@@ -66,7 +66,6 @@ _COMPENSATION: Final = re.compile(rb"g(?:0*4[12](?!\d)|\D)")
 _INCHES: Final = re.compile(rb"g(?:0*20(?!\d)|\D)")
 _SETS_SYSTEM: Final = re.compile(rb"g(?:0*10(?!\d)|\D)")
 _SETS_ZERO: Final = re.compile(rb"g(?:0*(?:10|92)(?!\d)|\D)")
-_ZEROES_BY_SHIFT: Final = re.compile(rb"g(?:0*92(?!\d|\.0*[1-9])|\D)")
 # Für ein Programm ohne Vorschau. Auch ein Kommentar darf auffallen.
 _MAY_SHIFT: Final = re.compile(
     rb"g[ \t]*(?:0*(?:52|92)(?!\d|\.0*[1-9])|[\[#])|m[ \t]*0*98(?!\d)|^[ \t]*o.*call",
@@ -77,6 +76,7 @@ _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
 _HEIGHT: Final = re.compile(rb"(?<![a-z])z")
 _ANY_AXIS: Final = re.compile(rb"(?<![a-z])[xyz]")
 _AXES: Final = tuple(re.compile(rb"(?<![a-z])%c(?!or)" % axis) for axis in b"xyz")
+_COMPUTED_AXES: Final = tuple(re.compile(rb"(?<![a-z])%c[-+]?[\[#]" % axis) for axis in b"xyz")
 _POLAR: Final = re.compile(rb"[@^]")
 _COMPUTED_HEIGHT: Final = re.compile(rb"(?<![a-z])z[-+]?[\[#]")
 # Hier liest LinuxCNC vor, wo die Achsen gerade stehen.
@@ -157,6 +157,8 @@ class ProgramText:
         )
         self._blocks: dict[int, Block] = {}
         self._reads_position = any(_READS_POSITION.search(line) for line in self._lines)
+        self.reads_places = self._reads_position or any(_MEASURED.search(c) for c in self._codes)
+        """Es liest, wo das Werkzeug steht oder etwas angetastet hat, und kann damit rechnen."""
         self.compensates = any(_COMPENSATION.search(line) for line in self._codes)
         """Es benutzt die Fräserradiuskorrektur."""
         self.may_mislead = self.compensates or any(_SETS_SYSTEM.search(c) for c in self._codes)
@@ -169,8 +171,6 @@ class ProgramText:
         repeats = bool(zeroes) and any(_CONTROL.match(code) for code in self._codes)
         self.zeroes_until = len(self._codes) if repeats else max(zeroes, default=0)
         """Danach setzt kein Satz mehr einen Nullpunkt dorthin, wo die Achsen gerade stehen."""
-        self.zeroes_by_shift = any(_ZEROES_BY_SHIFT.search(self._codes[n - 1]) for n in zeroes)
-        """Einer tut es mit G92."""
         if self.compensates:
             self._watch_arcs()
 
@@ -273,13 +273,17 @@ class ProgramText:
 
     def axes_by_machine(self, number: int) -> tuple[bool, bool, bool]:
         """Melde je Achse, ob ein Satz sie an eine Stelle fährt, für die kein Nullpunkt zählt: mit
-        G53 in Maschinenkoordinaten oder mit G28 und G30 an eine feste."""
+        G53 in Maschinenkoordinaten, mit G28 und G30 an eine feste, oder an eine, die er vielleicht
+        aus einer gemessenen berechnet."""
         if not 0 < number <= len(self._codes):
             return False, False, False
         code = self._codes[number - 1]
         goes_home = _FIXED_PLACE.search(code) is not None
         if not goes_home and _MACHINE_COORDINATES.search(code) is None:
-            return False, False, False
+            if not self.reads_places:
+                return False, False, False
+            x, y, z = (axis.search(code) is not None for axis in _COMPUTED_AXES)
+            return x, y, z
         # Mit G28 und G30 ohne jede Achse fahren alle.
         is_all = goes_home and _ANY_AXIS.search(code) is None
         x, y, z = (is_all or axis.search(code) is not None for axis in _AXES)

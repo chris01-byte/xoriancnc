@@ -57,7 +57,7 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `wcs_changed` | das Programm arbeitet in einem anderen Nullpunktsystem, als der Bediener erwartet |
 | `shift_active` | es gilt eine Verschiebung durch G52 oder G92, oder das Programm holt eine ausgesetzte zurück, und es führe damit woandershin als ohne sie |
 | `shift_ignored` | es gilt eine, und das Programm fährt trotzdem ohne sie |
-| `shift_changed` | seit der Bediener den Nullpunkt zuletzt gesehen hat, hat jemand in MDI eine Verschiebung eingegeben oder zurückgenommen |
+| `shift_changed` | seit der Bediener den Nullpunkt zuletzt gesehen hat, hat jemand in MDI eine Verschiebung eingegeben oder zurückgenommen, oder ein Programm hat selbst genullt oder am Ende eine stehen lassen |
 | `origin_changed` | ein Nullpunkt, eine Drehung oder eine Stelle für G28 oder G30 liegt anders, als der Bediener sie zuletzt gesehen hat, oder das ist unklar |
 | `probing` | das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert |

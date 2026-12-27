@@ -153,7 +153,7 @@ def test_a_program_that_takes_the_shift_back_itself_may_start(
     workplace: Workplace, observer: Observer, line: str
 ) -> None:
     """Dann bohrt es, wo es soll. Der Dialog sagt es nur dazu."""
-    assert workplace.run_to_the_end("G21 G90 G54\nG52 X60 Z4\nG0 X0\nM2\n") == "finished"
+    assert workplace.run_to_the_end("G21 G90 G54\nG52 X60 Z4\nG1 X0 F1200\nM2\n") == "finished"
     workplace.load(DRILL.replace("G0 Z5", f"{line}\nG0 Z5", 1))
     finding = _finding(workplace, "shift_ignored")
     assert (finding["severity"], finding["line"]) == ("note", None)
@@ -188,7 +188,7 @@ def test_who_zeroes_with_g92_is_led_to_the_buttons(
     _sets_zero_at(workplace, 150, 100, -20, "G92 X0 Y0 Z0")
     workplace.load(DRILL)
     message = _finding(workplace, "shift_active")["message"]
-    assert "In MDI G92.1 eingeben und neu prüfen. Wer in MDI genullt hat, mit G92 oder" in message
+    assert "In MDI G92.1 eingeben und neu prüfen. Wer mit G92 genullt hat, in MDI oder" in message
     workplace.type("G92.1")
     message = _finding(workplace, "shift_changed")["message"]
     assert "Liegt das Teil dort nicht, ihn neu setzen und neu prüfen." in message
@@ -246,6 +246,21 @@ def test_a_program_that_zeroes_itself_does_so_only_for_itself(
     assert set(codes(workplace.check())) <= {"shift_ignored"}
 
 
+def test_a_program_that_measures_its_own_zero_point_counts_too(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Es tastet in Schritten an, nullt dort mit G92 und räumt auf. Das nächste bohrte
+    ohne Frage beim Nullpunkt von gestern, 5 mm zu tief (B-183). Einen Taster gibt es hier nicht:
+    Mit G38.3 geht es dann dort weiter, wo die Suche endet."""
+    measures = "G0 X0 Y0 Z5\nG91 G38.3 Z-4 F900\nG90 G92 Z0\nG0 Z5"
+    text = DRILL.replace("G0 Z5", measures, 1).replace("M2", "G92.1\nM2")
+    assert workplace.run_to_the_end(text, "probing") == "finished"
+    workplace.load(DRILL)
+    finding = _finding(workplace, "shift_changed")
+    assert "eine Verschiebung" in finding["message"] and " um Z" not in finding["message"]
+    assert _drills_at(workplace, observer, "shift_changed") == (110.0, 130.0)
+
+
 def test_a_file_that_only_shifts_counts_like_a_typed_line(workplace: Workplace) -> None:
     """# SAFETY: Seine Datei für das zweite Teil enthält nur „G52 X60“. Danach nullt er mit den
     Knöpfen am ersten, oder das nächste Programm hat „G92.1“ im Kopf, und er rechnet weiter mit der
@@ -254,7 +269,9 @@ def test_a_file_that_only_shifts_counts_like_a_typed_line(workplace: Workplace) 
     _sets_zero_at(workplace, 105, 102, -24)
     workplace.load(DRILL)
     assert "um X 60 mm" in _finding(workplace, "shift_changed")["message"]
-    assert workplace.run_to_the_end("G21 G90\nG52 X60\nM2\n") == "finished"
+    # Ebenso am Ende eines Programms für das erste Teil, auch wenn es danach noch hochfährt (B-184).
+    text = DRILL.replace("G0 Z20", "G52 X60\nG0 Z20")
+    assert workplace.run_to_the_end(text, "shift_changed") == "finished"
     workplace.load(DRILL.replace("G90", "G90 G92.1"))
     assert codes(workplace.check()) == ["shift_changed", "shift_ignored"]
 
@@ -350,7 +367,7 @@ def test_what_is_zeroed_in_mdi_under_a_shift_is_unclear(workplace: Workplace) ->
     workplace.type("G10 L20 P1 X0 Y0")
     workplace.load(DRILL)
     message = _finding(workplace, "shift_active")["message"]
-    assert "Wer in MDI genullt hat, mit G92 oder seither mit G10 L20, nullt danach noch" in message
+    assert "in MDI oder mit einem Programm, oder seither mit G10 L20, nullt danach noch" in message
     workplace.type("G92.1")
     message = _finding(workplace, "origin_changed")["message"]
     assert "Ob der Nullpunkt G54 in X stimmt, ist unklar: Beim Nullen galt eine Vers" in message

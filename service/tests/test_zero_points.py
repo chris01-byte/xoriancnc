@@ -269,8 +269,10 @@ def test_two_unclear_zero_points_are_not_right_together() -> None:
     """# SAFETY: Ein Programm nullt mit G92 in G54 und fährt dann in G55. Wo das ist, hängt nur am
     Abstand der beiden, und den kennt auch niemand."""
     known = Known(_with(origin_x=5.0, g55_x=9.0), unclear=frozenset({ORIGIN_X, G55_X}))
-    (belief,) = known.beliefs
-    assert abs(belief[G55_X] - belief[ORIGIN_X] - 4.0) > 1000.0
+    # Auch wenn an einem davon zwei Vermerke hängen.
+    for each in (known, replace(known, maybe_shifted=frozenset({ORIGIN_X}))):
+        (belief,) = each.beliefs
+        assert abs(belief[G55_X] - belief[ORIGIN_X] - 4.0) > 1000.0
 
 
 def test_a_shift_is_never_part_of_it() -> None:

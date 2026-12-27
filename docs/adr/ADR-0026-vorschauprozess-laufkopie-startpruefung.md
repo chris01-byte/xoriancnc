@@ -182,14 +182,13 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
 
   **Ein Programm, das selbst nullt, zählt wie eine getippte Zeile.** Das Schruppen beginnt mit
   `G92 X0 Y0 Z0` am Teil von heute und räumt am Ende auf. Das Schlichten für dasselbe Teil tut es
-  nicht und bohrte ohne ein Wort beim Nullpunkt von gestern (B-178). Deshalb achtet die Vorschau
-  darauf, ob ein `G92` an einem Nullpunkt hängt. Steht die Achse dort seit dem Start oder an einer
-  Stelle der Maschine (`G53`, `G28`, Werkzeugwechsel), tut es das nicht, und jede genannte Achse
-  bekommt den Vermerk, auch wenn dort schon ein Nullpunkt lag. Dasselbe geschieht, wenn ein Programm am
-  Ende eine Verschiebung stehen lässt, mit der es selbst nicht mehr fährt, etwa eine Datei nur mit
-  `G52 X60`. Eigene Kopien mit `G52` oder von einer Stelle im Nullpunktsystem aus zählen nicht, und
-  sich selbst fragt so ein Programm nach nichts. Ohne Vorschau genügt, dass im Text `G52`, `G92` oder
-  ein Unterprogramm vorkommt.
+  nicht und bohrte ohne ein Wort beim Nullpunkt von gestern (B-178). Deshalb bekommt nach jedem `G92`
+  eines Programms jede Achse darin den Vermerk, gleich wo das Werkzeug dabei stand und ob es danach
+  aufräumt. Zuerst nahm die Prüfung davon aus, was an einem Nullpunkt hing. Dann blieb still, wer relativ
+  antastet und mit `G92 Z0` nullt (B-183). Dasselbe geschieht nach `G52 X[#5420]`, also „hier ist null“,
+  und wenn ein Programm am Ende eine Verschiebung stehen lässt, unter der es nicht mehr fräst, etwa mit
+  `G52 X60` und `G0 Z20` (B-184). Eigene Kopien mit `G52` zählen nicht. Mit `G92` gemacht, fragen sie bei
+  jedem Start. Ohne Vorschau genügt, dass im Text `G52`, `G92` oder ein Unterprogramm vorkommt.
 
   Gesehen hat er ihn, wenn er ihn mit dem Knopf „auf 0 setzen" dorthin legt, wo das Werkzeug steht.
   Nur dass eine Verschiebung eingegeben war, nimmt der Knopf nicht zurück: Wer `G52 X60` tippt und dann
@@ -213,7 +212,8 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
     nirgends, zählt jede Fahrt im Vorschub: Irgendwo fräst es wohl, vielleicht in der Höhe, auf die es
     jemand von Hand gestellt hat. Ebenso zählt für die Frage, ob es in einem anderen System arbeitet
     als zuletzt der Bediener, nur, wo es fräst. Wo es selbst genullt hat, zählt kein Nullpunkt, und er
-    hat dort auch keinen gesehen.
+    hat dort auch keinen gesehen. Ebenso wenig in einer Achse, die nur beim Anfahren dort stand, und
+    beim Antasten (B-183, B-185).
   - **Je Achse.** Bohrt es nur in Z, hat er nach X und Y nicht gesehen. Das nächste fuhr dort 45 mm
     daneben, ohne eine Frage (B-162).
   - **Nur, was sich vergleichen ließ.** Ohne Vorschau weiß niemand, worin ein Programm arbeitet. Der

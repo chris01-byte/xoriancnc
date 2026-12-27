@@ -232,8 +232,9 @@ def test_no_program_starts_with_a_shift() -> None:
     assert no_start_with_shift(_with(shift_x=60.0, shift_z=-4.25, origin_x=5.0)) == (
         "Es gilt eine Verschiebung um X 60 mm, Z -4,25 mm (G52 oder G92), aus MDI oder von einem "
         "früheren Programm. Programme starten hier nur ohne: In MDI G92.1 eingeben und neu prüfen. "
-        "Wer in MDI genullt hat, mit G92 oder seither mit G10 L20, nullt danach noch einmal, am "
-        "besten mit den Knöpfen. Ein zweites Teil bekommt ein eigenes Koordinatensystem, etwa G55."
+        "Wer mit G92 genullt hat, in MDI oder mit einem Programm, oder seither mit G10 L20, nullt "
+        "danach noch einmal, am besten mit den Knöpfen. Ein zweites Teil bekommt ein eigenes "
+        "Koordinatensystem, etwa G55."
     )
     assert no_start_with_shift(_with(suspended_x=7.0)).startswith(
         "Eine Verschiebung um X 7 mm ist mit G92.2 nur ausgesetzt, und G92.3 im Programm holt sie "

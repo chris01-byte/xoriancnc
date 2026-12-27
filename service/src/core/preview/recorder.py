@@ -297,20 +297,21 @@ class Recorder:
         """Je System die höchste Stelle, an die es dort selbst fährt."""
         self._deepest_in: dict[int, float] = {}
         """Je System die tiefste, an die es dort im Vorschub fährt."""
-        self._reaches_zero_in: set[int] = set()
-        """In diesen kommt es dabei bis auf seine Null hinunter."""
-        self._feeds_in: set[int] = set()
-        """In diesen fährt es überhaupt im Vorschub, gleich in welcher Höhe."""
+        self._feeds_in: dict[int, set[int]] = {}
+        """In diesen fährt es überhaupt im Vorschub, gleich in welcher Höhe, und mit welchen Achsen
+        steht es dabei dort an seiner Stelle?"""
+        self._reaches_zero_in: dict[int, set[int]] = {}
+        """Ebenso, wo es dabei bis auf seine Null hinunterkommt."""
         self._rested_in: int | None = None
         """In diesem System fuhr es zuletzt, ohne dass es etwas Neues zu merken gab."""
-        self._goes_with_shift = True
-        """Seit es die Verschiebung gesetzt hat, die gilt, fuhr es an eine Stelle, für die sie
-        zählt."""
+        self._cuts_with_shift = True
+        """Seit es die Verschiebung gesetzt hat, die gilt, fuhr es im Vorschub."""
         self._own_axes: set[int] = set()
-        """Für diese zählt gerade kein Nullpunkt: Das Programm hat sie selbst genullt (G92), dort,
-        wo das Werkzeug beim Start stand, an einer Stelle der Maschine oder einer angetasteten."""
+        """Für diese zählt gerade kein Nullpunkt: Das Programm hat sie selbst genullt."""
+        self._suspended_own_axes: set[int] = set()
+        """Und für diese wieder, wenn es mit G92.3 zurückholt, was G92.2 ausgesetzt hat."""
         self._zeroed_axes: set[int] = set()
-        """Und diese überhaupt irgendwann,"""
+        """Diese hat es überhaupt irgendwann selbst genullt,"""
         self._own_zero: Vector | None = None
         """zuletzt mit dieser Verschiebung."""
         self._zero_height = ZeroHeight()
@@ -448,7 +449,8 @@ class Recorder:
         """Ein Nullpunktsystem gilt."""
         origin = (x * _MM, y * _MM, z * _MM)
         if index != self._system or math.dist(origin, self._wcs) > _SAME_PLACE_MM:
-            self._own_axes.clear()  # Dieselbe Verschiebung führt jetzt woandershin.
+            # Dieselbe Verschiebung führt jetzt woandershin.
+            self._own_axes = self._suspended_own_axes = set()
         self._system, self._wcs = index, origin
         self._length_noted = False
         self._tell_position()
@@ -778,10 +780,10 @@ class Recorder:
         """Antastfahrt. Wo sie endet, weiß erst die Maschine, hier am Ende des Suchwegs."""
         if self._probing_line is None:
             self._probing_line = self.line
-        self._straight("feed", self._machine_position((x * _MM, y * _MM, z * _MM)))
-        # SAFETY: So it does not hang on a zero point either. „G92 Z0“ after it is one of its own.
-        measured = zip(self._placed_in, self._placed_axes, strict=True)
-        self._placed_in = [_BY_MACHINE if is_so else place for place, is_so in measured]
+        # SAFETY: This is no cut, even if the search goes below the zero point. And where it ends,
+        # no zero point has put the tool.
+        self._straight("feed", self._machine_position((x * _MM, y * _MM, z * _MM)), is_probe=True)
+        self._stands_on_its_own(axis for axis in range(3) if self._names_axis(axis))
 
     @_remembering
     def rigid_tap(self, x: float, y: float, z: float) -> None:
@@ -859,7 +861,12 @@ class Recorder:
     # ---- Aufzeichnen -------------------------------------------------------------------------
 
     def _straight(
-        self, motion: Literal["rapid", "feed"], end: Vector, pitch_mm: float = 0.0
+        self,
+        motion: Literal["rapid", "feed"],
+        end: Vector,
+        pitch_mm: float = 0.0,
+        *,
+        is_probe: bool = False,
     ) -> None:
         self._check_limits(1)
         if motion == "feed":
@@ -867,7 +874,8 @@ class Recorder:
         start = self._tip
         self._note_length()
         self._note_sideways_offset()
-        self._note_system(end, cuts=motion == "feed" and _may_cut(start, end))
+        cuts = motion == "feed" and not is_probe and _may_cut(start, end)
+        self._note_system(end, cuts=cuts)
         self._follow_approach(end, is_rapid=motion == "rapid")
         self._follow_height()
         if self._text.may_mislead:
@@ -1127,17 +1135,15 @@ class Recorder:
     def _note_system(self, end: Vector, *, cuts: bool) -> None:
         """Merke dir, in welchen Nullpunktsystemen das Programm fährt und fräst."""
         system = self._system
+        if cuts:
+            self._cuts_with_shift = True
         if system == self._nothing_new_in:
             self._rested_in = system
             return
-        if self._rested_in is not None:
-            # Inzwischen ging es dort weiter, und jede Achse kann ihre Stelle dort bekommen haben.
-            self._placed_in = [self._rested_in] * 3
-            self._rested_in = None
+        self._wake_up()
         placed, by_machine = self._placed_axes, self._text.axes_by_machine(self._sequence)
         if self._clears_for_change:
             placed, by_machine = (False, False, False), (False, False, True)
-        self._goes_with_shift = self._goes_with_shift or any(placed)
         if self._own_axes:
             x, y, z = (is_so and axis not in self._own_axes for axis, is_so in enumerate(placed))
             placed = x, y, z
@@ -1158,42 +1164,73 @@ class Recorder:
         axes = self._axes_in.setdefault(system, set())
         axes.update(axis for axis in range(3) if placed[axis])
         # Ein Programm hat Millionen von Sätzen. Mehr als das hier gibt es über keines zu wissen.
-        # Bei „G92 X0“ kommt es darauf an, woher X kam. Dann wird jeder Satz angesehen.
         is_all = len(axes) == 3 and self._placed_in == [system] * 3
-        is_all = is_all and not self._text.zeroes_by_shift
-        if is_all and self._goes_deeper_in(system) and system in self._reaches_zero_in:
-            self._nothing_new_in = system
+        if is_all and self._goes_deeper_in(system):
+            is_all = len(self._reaches_zero_in.get(system, ())) == 3
+            self._nothing_new_in = system if is_all else None
+
+    def _wake_up(self) -> None:
+        """Sieh wieder jeden Satz an. Inzwischen ging es weiter, und jede Achse kann ihre Stelle in
+        dem System bekommen haben, in dem es fuhr."""
+        self._nothing_new_in = None
+        if self._rested_in is not None:
+            self._placed_in = [self._rested_in] * 3
+            self._rested_in = None
+
+    def _stands_on_its_own(self, axes: Iterable[int]) -> None:
+        """Dass diese Achsen stehen, wo sie stehen, hängt an keinem Nullpunkt mehr."""
+        self._wake_up()
+        for axis in axes:
+            self._placed_in[axis] = _BY_MACHINE
+
+    def _names_axis(self, axis: int) -> bool:
+        """Melde, ob dieser Satz sie nennt. Ist das nicht zu sehen, vielleicht."""
+        return self._block is None or self._block.has("xyz"[axis])
 
     def _note_shift(self, shift: Vector) -> None:
         """Merke dir, ob mit dieser Verschiebung nach dem Programm vielleicht noch jemand rechnet.
 
-        SAFETY: „G92 X0 Y0 Z0“ where the tool stands at the start, or at a place of the machine, is
-        the zero point of this part, even if there was one already. The next program does not know
-        of it, and the operator may not know that (B-178). Copies of its own hang on a zero point of
-        his, there it is no question.
+        SAFETY: Whatever a program zeroes with G92 is the zero point of this part. The next program
+        does not know of it, and the operator may not know that. It does not matter where the tool
+        stands, whether there was a zero point already, and whether the program tidies up: A part
+        that was measured with a probe came out right, and the next program went 5 mm too deep
+        (B-178, B-183). „G52 X[#5420]“ does the same. Copies of its own with G52 do not count.
         """
         block, is_new = self._block or Block(()), math.dist(shift, self._g92) > _SAME_PLACE_MM
         named = {axis for axis, letter in enumerate("xyz") if block.has(letter)}
-        zeroes = block.has("g", 92.0) or (is_new and block.has("g", None))
-        sets = zeroes or block.has("g", 52.0)  # Auch dieselbe noch einmal, und nicht ohne Grund.
-        if sets or is_new:
-            self._goes_with_shift, self._nothing_new_in = False, None
-        if sets:
-            self._own_axes -= named
+        if block.has("g", 92.0) or (is_new and block.has("g", None)):
+            zeroed = named
+        elif block.has("g", 52.0):
+            may_be = named if self._text.reads_places else set()
+            zeroed = {axis for axis in may_be if block.number("xyz"[axis]) is None}
         elif is_new or block.has("g", 92.1, 92.2):
-            self._own_axes.clear()
-        zeroed = {axis for axis in named if self._placed_in[axis] in (None, _BY_MACHINE)}
-        if zeroes and zeroed:
+            zeroed, named = set(), {0, 1, 2}
+            if block.has("g", 92.3):
+                zeroed = self._suspended_own_axes
+            elif block.has("g", 92.2):
+                self._suspended_own_axes = self._own_axes
+        else:
+            return  # Es wählt nur ein anderes System, und LinuxCNC nennt sie noch einmal.
+        self._cuts_with_shift = False
+        self._own_axes = self._own_axes - named | zeroed
+        self._stands_on_its_own(zeroed)
+        if zeroed:
             self._own_zero = shift
-            self._own_axes |= zeroed
             self._zeroed_axes |= zeroed
 
     def _lasting_shift(self) -> LastingShift | None:
-        """Nenne die Verschiebung, mit der nach dem Programm vielleicht noch jemand rechnet."""
-        if not self._goes_with_shift and math.hypot(*self._g92) > _SAME_PLACE_MM:
-            return LastingShift(shift=self._g92)
+        """Nenne die Verschiebung, mit der nach dem Programm vielleicht noch jemand rechnet.
+
+        SAFETY: Also one at its end under which it does not cut any more. „G52 X60“ and „G0 Z20“
+        after the first part are meant for the second one (B-184).
+        """
+        # Wo der Taster etwas berührt, weiß erst die Maschine.
+        is_known = self._probing_line is None
+        if not self._cuts_with_shift and math.hypot(*self._g92) > _SAME_PLACE_MM:
+            return LastingShift(shift=self._g92 if is_known else None)
         if self._own_zero is not None:
-            return LastingShift(tuple(sorted(self._zeroed_axes)), self._own_zero)
+            axes = tuple(sorted(self._zeroed_axes))
+            return LastingShift(axes, self._own_zero if is_known else None)
         return None
 
     def _note_cut(self, height: float) -> None:
@@ -1207,12 +1244,13 @@ class Recorder:
         if len(systems) != 1:
             return
         (system,) = systems
-        self._feeds_in.add(system)
+        axes = [axis for axis in range(3) if self._placed_in[axis] == system]
+        self._feeds_in.setdefault(system, set()).update(axes)
         if self._placed_in[2] != system:
             return  # So hoch steht das Werkzeug seit dem Start, oder die Höhe ist von der Maschine.
         self._deepest_in[system] = min(height, self._deepest_in.get(system, height))
         if height - self._wcs[2] - self._g92[2] <= _SAME_PLACE_MM:
-            self._reaches_zero_in.add(system)
+            self._reaches_zero_in.setdefault(system, set()).update(axes)
 
     def _goes_deeper_in(self, system: int) -> bool:
         """Melde, ob es dort im Vorschub tiefer kommt, als es dort schon einmal stand.
@@ -1229,14 +1267,24 @@ class Recorder:
         SAFETY: For sure it cuts where it comes down to its own zero, which lies on top of most
         parts. „G0 Z18“ and then „G1 Z12“ is an approach in two steps, but it would count as a cut
         (B-175). Only where no system comes that far, deeper is enough, and where none goes deeper,
-        any feed: It will cut somewhere.
+        any feed: It will cut somewhere. Except in an axis that the program zeroes itself, there it
+        cuts from a zero of its own.
+
+        SAFETY: And it has cut only with the axes that stand at a place of this system meanwhile.
+        „G0 Z10“ in G54 is an approach, if it then zeroes Z itself. That made a height count as seen
+        that somebody had moved by 5 mm (B-185).
         """
         deeper = {system for system in self._systems if self._goes_deeper_in(system)}
-        cuts = deeper & self._reaches_zero_in or deeper or self._feeds_in
-        return tuple(
-            replace(use, axes=tuple(sorted(self._axes_in[use.system])), cuts=use.system in cuts)
-            for use in self._systems.values()
-        )
+        at_zero = {s: axes for s, axes in self._reaches_zero_in.items() if s in deeper}
+        others = {s: axes - self._zeroed_axes for s, axes in self._feeds_in.items()}
+        cut = at_zero or {s: axes for s, axes in others.items() if s in deeper or not deeper}
+        uses = []
+        for use in self._systems.values():
+            axes, with_these = self._axes_in[use.system], cut.get(use.system, set())
+            not_cut = tuple(sorted(axes - with_these)) if with_these else ()
+            axes_used = tuple(sorted(axes))
+            uses.append(replace(use, axes=axes_used, cuts=bool(with_these), not_cut=not_cut))
+        return tuple(uses)
 
     def _stretch(self, tip: Vector) -> None:
         """Merke dir, wie weit die Achsen kommen."""

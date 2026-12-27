@@ -160,7 +160,7 @@ jobs:
           - name: Nullpunkte, alles Übrige
             platform-tests: false
             selection: tests/test_known_zero_points.py -k "not (shift or typed or cut or vice)"
-            minimum: 42
+            minimum: 43
           - name: Werkzeugwechsel und Bahn
             platform-tests: false
             selection: tests/test_tool_change.py tests/test_checked_path.py

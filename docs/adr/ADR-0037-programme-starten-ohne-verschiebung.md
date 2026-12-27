@@ -38,10 +38,10 @@ kann, auch wenn sich keine Zahl geändert hat. Bei `G10` sind das das genannte u
 schreiben immer `P1`. Wer genau die Verschiebung zurücknimmt, die ihm der Startdialog gerade genannt hat, wird
 nicht noch einmal gefragt.
 
-**Ein Programm, das selbst nullt, zählt wie getippt.** Setzt es mit `G92` einen Nullpunkt, der an keinem anderen
-hängt, also dort, wo das Werkzeug beim Start steht oder wohin es mit `G53` fährt, dann rechnet der Bediener
-danach vielleicht damit. Das nächste fräste still beim Nullpunkt von gestern (B-178). Dasselbe gilt für eine
-Verschiebung, die es am Ende stehen lässt, ohne selbst mit ihr zu fahren. Eigene Kopien mit `G52` zählen nicht.
+**Ein Programm, das selbst nullt, zählt wie getippt.** Nach jedem `G92` mit einer Achse rechnet der Bediener
+vielleicht damit, auch wenn das Programm danach aufräumt. Das nächste fräste still beim Nullpunkt von gestern
+(B-178, B-183). Dasselbe gilt für eine Verschiebung, die es am Ende stehen lässt, ohne mit ihr noch zu fräsen.
+Eigene Kopien macht man mit `G52`, die zählen nicht.
 
 **Der Knopf „auf 0 setzen“ nimmt die Verschiebung seiner Achse immer zuerst zurück.** Danach liegt die Null
 dort, wo das Werkzeug steht, und bleibt dort.

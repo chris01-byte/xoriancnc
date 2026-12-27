@@ -6257,20 +6257,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch der Eilgang zählt als Fräsen",
         RECORDER,
-        'cuts=motion == "feed" and _may_cut(start, end)',
-        "cuts=_may_cut(start, end)",
+        'cuts = motion == "feed" and not is_probe and _may_cut(start, end)',
+        "cuts = not is_probe and _may_cut(start, end)",
     ),
     Mutation(
         "Auch gerade nach oben zählt als Fräsen",
         RECORDER,
-        'cuts=motion == "feed" and _may_cut(start, end)',
-        'cuts=motion == "feed"',
+        'cuts = motion == "feed" and not is_probe and _may_cut(start, end)',
+        'cuts = motion == "feed" and not is_probe',
     ),
     Mutation(
         "Ein gerader Schnitt zählt nicht als Fräsen",
         RECORDER,
-        'cuts=motion == "feed" and _may_cut(start, end)',
-        "cuts=False",
+        'cuts = motion == "feed" and not is_probe and _may_cut(start, end)',
+        "cuts = False",
     ),
     Mutation(
         "Wer nur zur Seite fräst, fräst scheinbar nicht",
@@ -6325,9 +6325,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wo ein bestätigtes Programm nur fährt, gilt auch ein verstellter Nullpunkt als gesehen",
         ZERO_POINTS,
-        "            origin_number(use.system, axis) for use in uses if "
-        "use.cuts for axis in use.axes\n",
-        "            origin_number(use.system, axis) for use in uses for axis in use.axes\n",
+        "for use in uses for axis in use.cut_axes",
+        "for use in uses for axis in use.axes",
     ),
     Mutation(
         "Fährt ein Programm für G55 in G54 nur hoch, zählt es als eines für G54",
@@ -6738,7 +6737,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einer eingegebenen Verschiebung findet der Vergleich nichts",
         ZERO_POINTS,
-        "self.trusted.with_elsewhere(self.maybe_shifted)",
+        "self.points.with_elsewhere(self.unclear | self.doubted | self.maybe_shifted)",
         "self.trusted",
     ),
     Mutation(
@@ -7449,20 +7448,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Kommt ein Programm nirgends bis auf seine Null, zählt jede Fahrt im Vorschub",
         RECORDER,
-        "deeper & self._reaches_zero_in or deeper or self._feeds_in",
-        "deeper & self._reaches_zero_in or self._feeds_in",
+        "{s: axes for s, axes in others.items() if s in deeper or not deeper}",
+        "others",
     ),
     Mutation(
         "Kommt ein Programm nirgends tiefer, fräst es scheinbar nirgends",
         RECORDER,
-        "deeper & self._reaches_zero_in or deeper or self._feeds_in",
-        "deeper & self._reaches_zero_in or deeper",
+        "if s in deeper or not deeper}",
+        "if s in deeper}",
     ),
     Mutation(
         "Wo es bis auf seine Null kommt, muss es nicht tiefer kommen",
         RECORDER,
-        "deeper & self._reaches_zero_in or deeper or self._feeds_in",
-        "self._reaches_zero_in or deeper or self._feeds_in",
+        "in self._reaches_zero_in.items() if s in deeper}",
+        "in self._reaches_zero_in.items()}",
     ),
     Mutation(
         "Fährt ein Programm auf der Höhe vom Start an, hat es dort scheinbar gefräst",
@@ -7552,14 +7551,16 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass ein Programm selbst nullt, merkt die Vorschau nicht",
         RECORDER,
-        'zeroes = block.has("g", 92.0) or (is_new and block.has("g", None))',
-        "zeroes = False",
+        'if block.has("g", 92.0) or (is_new and block.has("g", None)):\n        '
+        "    zeroed = named\n",
+        'if block.has("g", 92.0) or (is_new and block.has("g", None)):\n        '
+        "    zeroed = set()\n",
     ),
     Mutation(
         "Nullt ein Programm mit einem berechneten Befehl selbst, merkt es die Vorschau nicht",
         RECORDER,
-        'zeroes = block.has("g", 92.0) or (is_new and block.has("g", None))',
-        'zeroes = block.has("g", 92.0)',
+        'if block.has("g", 92.0) or (is_new and block.has("g", None)):',
+        'if block.has("g", 92.0):',
     ),
     Mutation(
         "Jeder berechnete Befehl gilt als Nullen",
@@ -7570,31 +7571,19 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nullt ein Programm selbst, wo schon ein Nullpunkt liegt, fragt danach niemand",
         RECORDER,
-        'zeroes = block.has("g", 92.0) or (is_new and block.has("g", None))',
-        'zeroes = is_new and block.has("g", 92.0, None)',
-    ),
-    Mutation(
-        "Auch eigene Kopien mit G92 hinterlassen eine Frage",
-        RECORDER,
-        "zeroed = {axis for axis in named if self._placed_in[axis] in (None, _BY_MACHINE)}",
-        "zeroed = named",
-    ),
-    Mutation(
-        "Nullt ein Programm an einer Stelle der Maschine selbst, fragt danach niemand",
-        RECORDER,
-        "zeroed = {axis for axis in named if self._placed_in[axis] in (None, _BY_MACHINE)}",
-        "zeroed = {axis for axis in named if self._placed_in[axis] is None}",
+        'if block.has("g", 92.0) or (is_new and block.has("g", None)):',
+        'if is_new and block.has("g", 92.0, None):',
     ),
     Mutation(
         "Was ein Programm am Ende verschiebt, ohne damit zu fahren, übersieht die Vorschau",
         RECORDER,
-        "if not self._goes_with_shift and math.hypot",
+        "if not self._cuts_with_shift and math.hypot",
         "if False and math.hypot",
     ),
     Mutation(
         "Jedes Programm mit zwei Teilen hinterlässt eine Frage",
         RECORDER,
-        "        self._goes_with_shift = self._goes_with_shift or any(placed)\n",
+        "        if cuts:\n            self._cuts_with_shift = True\n",
         "",
     ),
     Mutation(
@@ -7612,14 +7601,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "In G55 gilt für die Vorschau die eigene Null aus G54 weiter",
         RECORDER,
-        "            self._own_axes.clear()  # Dieselbe",
-        "            pass  # Dieselbe",
+        "            self._own_axes = self._suspended_own_axes = set()\n",
+        "            pass\n",
     ),
     Mutation(
         "Nach G52 gilt für die Vorschau die eigene Null weiter",
         RECORDER,
-        "            self._own_axes -= named\n",
-        "            pass\n",
+        "self._own_axes - named | zeroed",
+        "self._own_axes | zeroed",
     ),
     Mutation(
         "Nach G92.1 gilt für die Vorschau die eigene Null weiter",
@@ -7632,24 +7621,6 @@ FAULTS: tuple[Mutation, ...] = (
         RECORDER,
         'elif is_new or block.has("g", 92.1, 92.2):',
         "elif is_new:",
-    ),
-    Mutation(
-        "Woher eine Achse nach einem langen Schnitt kam, vergisst die Vorschau vor G92",
-        RECORDER,
-        "        is_all = is_all and not self._text.zeroes_by_shift\n",
-        "",
-    ),
-    Mutation(
-        "Nach einem langen Schnitt sieht die Vorschau nicht, dass es mit G52 weiterfährt",
-        RECORDER,
-        "self._goes_with_shift, self._nothing_new_in = False, None",
-        "self._goes_with_shift = False",
-    ),
-    Mutation(
-        "Jedes Programm mit G92.1 am Anfang hält die Vorschau auf",
-        PROGRAM_TEXT,
-        'rb"g(?:0*92(?!\\d|\\.0*[1-9])|\\D)"',
-        'rb"g(?:0*92(?!\\d)|\\D)"',
     ),
     Mutation(
         "Ohne Vorschau fällt G92 im Text nicht auf",
@@ -7724,16 +7695,71 @@ FAULTS: tuple[Mutation, ...] = (
         "return max(self._changed_at.values(), default=None)",
     ),
     Mutation(
-        "Tastet ein Programm an und nullt dort mit G92, fragt danach niemand",
-        RECORDER,
-        "self._placed_in = [_BY_MACHINE if is_so else place for place, is_so in measured]",
-        "self._placed_in = [place for place, _ in measured]",
-    ),
-    Mutation(
         "Setzt eine Datei dieselbe Verschiebung noch einmal, fragt danach niemand",
         RECORDER,
-        "        if sets or is_new:\n",
-        "        if is_new:\n",
+        "        self._cuts_with_shift = False\n        self._own_axes",
+        "        self._cuts_with_shift = self._cuts_with_shift and not is_new\n "
+        "       self._own_axes",
+    ),
+    Mutation(
+        "Antasten zählt als Fräsen",
+        RECORDER,
+        "and not is_probe and",
+        "and",
+    ),
+    Mutation(
+        "Wo der Taster etwas berührt hat, gilt als Stelle in G54",
+        RECORDER,
+        "self._stands_on_its_own(axis for axis in range(3) if self._names_axis(axis))",
+        "self._stands_on_its_own(())",
+    ),
+    Mutation(
+        "Nullt ein Programm mit G52 an der jetzigen Stelle, fragt danach niemand",
+        RECORDER,
+        "may_be = named if self._text.reads_places else set()",
+        "may_be = set()",
+    ),
+    Mutation(
+        "Jede berechnete Kopie mit G52 hinterlässt eine Frage",
+        RECORDER,
+        "may_be = named if self._text.reads_places else set()",
+        "may_be = named",
+    ),
+    Mutation(
+        "Holt G92.3 die eigene Null zurück, gilt G54 als gesehen",
+        RECORDER,
+        "zeroed = self._suspended_own_axes",
+        "zeroed = set()",
+    ),
+    Mutation(
+        "Nach dem Antasten nennt der Dialog eine erfundene Zahl",
+        RECORDER,
+        "is_known = self._probing_line is None",
+        "is_known = True",
+    ),
+    Mutation(
+        "Wo ein Programm nur anfährt, gilt der Nullpunkt als gesehen",
+        RECORDER,
+        "not_cut=not_cut",
+        "not_cut=()",
+    ),
+    Mutation(
+        "Eine Anfahrt vor der eigenen Null zählt als Fräsen",
+        RECORDER,
+        "{s: axes - self._zeroed_axes for",
+        "{s: axes for",
+    ),
+    Mutation(
+        "Wohin es nach einem Messwert fährt, zählt als Stelle in G54",
+        PROGRAM_TEXT,
+        "            if not self.reads_places:\n",
+        "            if True:\n",
+    ),
+    Mutation(
+        "Zwei Vermerke an einem Nullpunkt heben den am anderen auf",
+        ZERO_POINTS,
+        "self.points.with_elsewhere(self.unclear | self.doubted | self.maybe_shifted)",
+        "self.trusted.with_elsewhere(self.maybe_shifted)",
     ),
 )
 

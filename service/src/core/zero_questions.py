@@ -134,9 +134,10 @@ def no_start_with_shift(now: ZeroPoints) -> str:
             "und G92.3 im Programm holt sie zurück."
         )
     return (
-        f"{says} Programme starten hier nur ohne: In MDI G92.1 eingeben und neu prüfen. Wer in MDI "
-        "genullt hat, mit G92 oder seither mit G10 L20, nullt danach noch einmal, am besten mit "
-        "den Knöpfen. Ein zweites Teil bekommt ein eigenes Koordinatensystem, etwa G55."
+        f"{says} Programme starten hier nur ohne: In MDI G92.1 eingeben und neu prüfen. Wer mit "
+        "G92 genullt hat, in MDI oder mit einem Programm, oder seither mit G10 L20, nullt danach "
+        "noch einmal, am besten mit den Knöpfen. Ein zweites Teil bekommt ein eigenes "
+        "Koordinatensystem, etwa G55."
     )
 
 
