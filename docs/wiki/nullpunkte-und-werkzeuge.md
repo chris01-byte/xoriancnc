@@ -7,6 +7,8 @@ von vorn.
 
 - [Zwei Arten von Koordinaten](#zwei-arten-von-koordinaten)
 - [Nullpunkt setzen](#nullpunkt-setzen)
+- [Mehrere Teile und Messen](#mehrere-teile-und-messen)
+- [Programme starten nur ohne Verschiebung](#programme-starten-nur-ohne-verschiebung)
 - [Was ein Programm verstellen kann](#was-ein-programm-verstellen-kann)
 - [Warum die Werkzeuglänge zählt](#warum-die-werkzeuglänge-zählt)
 - [Werkzeuge anlegen](#werkzeuge-anlegen)
@@ -34,42 +36,76 @@ immer. Mehrere helfen, wenn mehrere Werkstücke gleichzeitig aufgespannt sind.
    [Z einrichten](#z-einrichten-schritt-für-schritt) lesen, dort zählt auch die Werkzeuglänge.
 
 An einer Kante steht die Mitte der Spindel um den halben Durchmesser des Fräsers daneben. Das muss man
-einrechnen: Berührt ein 6-mm-Fräser die linke Kante von links, steht die Spindel bei X −3. Dann nicht auf 0
-setzen, sondern in MDI `G10 L20 P1 X-3` eingeben (P1 steht für G54). MDI ist das Feld **„MDI-Zeile“** in der
-Ansicht **„Programm“**.
+einrechnen: Berührt ein 6-mm-Fräser die linke Kante von links, steht die Spindel bei X −3. Z nach oben fahren, mit
+der Schrittweite 1 mm dreimal nach rechts und erst dort **„X auf 0 setzen“**.
+
+Ohne Fahren geht es in MDI mit `G10 L20 P1 X-3` (P1 steht für G54). MDI ist das Feld **„MDI-Zeile“** in der Ansicht
+**„Programm“**. Was man dort eingibt, kostet vor dem nächsten Start [einmal eine Frage](#was-ein-programm-verstellen-kann),
+die Knöpfe nicht.
 
 Antasten mit einem Messtaster ist zurzeit gesperrt und kommt mit Paket LP-11.
 
 Nullpunkte überstehen Ausschalten und Neustart. Fällt dem Rechner in dem Augenblick der Strom aus, in dem man
 sie setzt, kann die letzte Änderung fehlen. Nach einem Stromausfall deshalb nachmessen.
 
+## Mehrere Teile und Messen
+
+**Ein zweites Teil auf dem Tisch** bekommt ein eigenes Koordinatensystem: G55 wählen und dort mit den Knöpfen nullen.
+Das Programm dafür nennt `G55` statt `G54`. So bleibt jedes Teil, wo es ist, und niemand fragt nach.
+
+**Zum Messen** ein Koordinatensystem wählen, das sonst niemand benutzt, etwa G59: dort **„X auf 0 setzen“**, wegfahren,
+ablesen. Danach wieder das eigene wählen.
+
+**Nach jedem Programm gilt wieder G54.** Wer in G55 weiterarbeitet, wählt es neu, bevor er etwas auf 0 setzt. Sonst
+verstellt er den Nullpunkt des ersten Teils.
+
+## Programme starten nur ohne Verschiebung
+
+Mit `G52` und `G92` lässt sich alles verschieben, was die Steuerung an Koordinaten kennt. In LinuxCNC ist das heikel:
+
+- Es wirkt in **jedem** Koordinatensystem zugleich.
+- Es gibt nur **eine** Verschiebung. Das letzte `G52` oder `G92` ersetzt das davor, und `G92.1` nimmt beides zurück.
+- Sie **bleibt** nach `M30` und sogar nach dem Ausschalten. An mancher anderen Steuerung endet sie mit dem Programm.
+
+Deshalb gilt hier: **Kein Programm startet mit einer Verschiebung von vorher.** Es fährt immer von dem Nullpunkt aus,
+der im Startdialog steht. Gilt noch eine, steht über den Istwerten **„verschoben (G52, G92)“**, und der Start ist
+gesperrt. Dann in MDI `G92.1` eingeben und neu prüfen.
+
+![Der Startdialog sperrt, weil noch eine Verschiebung gilt](bilder/startdialog-gesperrt.png)
+
+| Dafür nimmt mancher `G52` oder `G92` | So geht es hier |
+|---|---|
+| Nullen am Teil, `G92 X0 Y0 Z0` | die Knöpfe **„X auf 0 setzen“**, **„Y auf 0 setzen“** und **„Z auf 0 setzen“** |
+| ein zweites Teil, `G52 X60` | [ein eigenes Koordinatensystem](#mehrere-teile-und-messen) |
+| Messen, `G92 X0` | [ein Koordinatensystem, das sonst niemand benutzt](#mehrere-teile-und-messen) |
+
+Im Programm ist beides erlaubt. Setzt es selbst eine Verschiebung, fährt es mit ihr. Nimmt es die von vorher selbst
+zurück, bevor es fährt, startet es auch. Lässt es am Ende eine stehen, startet das nächste nicht.
+
 ## Was ein Programm verstellen kann
 
 Manche Programme ändern Nullpunkte selbst, etwa um dasselbe Teil mehrmals nebeneinander oder in Lagen zu
-fräsen, oder sie tragen eine neue Werkzeuglänge ein. **LinuxCNC nimmt das nicht von selbst zurück,** weder nach einem „Stopp“ noch am Ende des Programms.
-Hält man so ein Programm in der dritten Lage an, liegt danach alles um zwei Lagen zu tief.
+fräsen, oder sie tragen eine neue Werkzeuglänge ein. **LinuxCNC nimmt das nicht von selbst zurück,** weder nach einem
+„Stopp“ noch am Ende des Programms. Hält man so ein Programm in der dritten Lage an, liegt danach alles um zwei Lagen
+zu tief.
 
-XorianCNC merkt sich, was man selbst mit einem Knopf oder einer MDI-Zeile an Nullpunkten setzt und welches
-Koordinatensystem man wählt. Hat ein Programm daran etwas geändert und führe das nächste dadurch an eine andere
+XorianCNC merkt sich, wo man jeden Nullpunkt zuletzt **gesehen** hat: Man hat ihn mit dem Knopf gesetzt, oder ein
+bestätigtes Programm hat dort **gefräst** und ist **bis zu seinem Ende** gelaufen. Führe das nächste an eine andere
 Stelle, fragt der Startdialog. Er nennt auch die Zeile, ab der es woandershin ginge. Bestätigen gilt nur für das,
-was er genannt hat. Danach ist es bekannt.
+was er genannt hat.
 
-Es zählt nur, was LinuxCNC ganz ausgeführt hat. Wer eine MDI-Zeile mit „Stopp“ abbricht, wird vor dem nächsten
-Programm gefragt, ob gilt, was gelten soll. Am besten gibt er dieselbe Zeile noch einmal ein und lässt sie bis zum
-Ende laufen.
-
-Bekannt ist ein Nullpunkt, wenn man ihn gesehen hat: Man hat ihn selbst mit dem Werkzeug gesetzt, oder ein
-bestätigtes Programm hat dort **gefräst** und ist **bis zu seinem Ende** gelaufen. Nach einem „Stopp“ stellt der
-Dialog dieselbe Frage noch einmal. Fährt ein Programm in einem Koordinatensystem nur hoch oder parkt dort, zählt das
-nicht, und die Frage kommt beim nächsten Mal wieder. Bohrt es nur in Z, fragt der Dialog nach X und Y beim nächsten,
-das dort fährt. Und nach manchem Update beginnt die Steuerung von vorn und fragt in jedem Koordinatensystem einmal,
-ob der Nullpunkt stimmt.
-
-Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G92)“**.
+- Nach einem „Stopp“ stellt er dieselbe Frage noch einmal.
+- Fährt ein Programm in einem Koordinatensystem nur hoch oder parkt dort, zählt das nicht, und die Frage kommt beim
+  nächsten Mal wieder. Bohrt es nur in Z, fragt er nach X und Y beim nächsten, das dort fährt.
+- **Was man in MDI an Nullpunkten eingibt, kostet einmal eine Frage:** jede Zeile mit `G10`, `G52` oder `G92` und jedes
+  Unterprogramm mit `M98`, auch wenn sich dadurch nichts ändert. Dieselbe Zeile bedeutet an anderen Steuerungen oft
+  etwas anderes. Nach `G52`, `G92` und `M98` fragt er in jedem Koordinatensystem einmal, denn sie wirken in allen.
+- Nach manchem Update beginnt die Steuerung von vorn und fragt in jedem Koordinatensystem einmal, ob der Nullpunkt
+  stimmt.
 
 | Verstellt mit | So kommt man zurück |
 |---|---|
-| `G52`, `G92` (Verschiebung) | in MDI `G92.1`. **„X auf 0 setzen“** nimmt sie für diese Achse von selbst zurück, wenn ein Programm sie stehen ließ |
+| `G52`, `G92` (Verschiebung) | in MDI `G92.1`. **„X auf 0 setzen“** nimmt sie für diese Achse von selbst zurück |
 | `G10 L2`, `G10 L20` (Nullpunkt) | den Nullpunkt neu setzen |
 | `G10 L2 … R…` (Drehung) | in MDI `G10 L2 P1 R0` (P1 steht für G54, P2 für G55 und so weiter), **danach** X und Y neu setzen |
 | `G28.1`, `G30.1` (feste Stelle) | an die richtige Stelle fahren und denselben Befehl in MDI eingeben |
@@ -77,31 +113,12 @@ Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G
 | `G10 L1`, `G10 L10`, `G10 L11` (Maße eines Werkzeugs) | unter **„Werkzeuge“** die richtigen Werte speichern. Die Ansicht zeigt weiter die alten, auch wenn LinuxCNC schon mit anderen rechnet |
 
 > [!CAUTION]
-> Wer in MDI mit `G10 L20` nullt, solange noch so eine Verschiebung oder Drehung gilt, liegt daneben, sobald sie
-> weg ist. Zuerst zurücknehmen, dann nullen. Fehlt sie später, fragt der Startdialog.
+> Wer in MDI mit `G10 L20` nullt, solange noch eine Verschiebung oder Drehung gilt, liegt daneben, sobald sie weg
+> ist. Zuerst zurücknehmen, dann nullen.
 >
-> **Nach jedem `G52` und `G92` in MDI fragt der Startdialog einmal**, in jedem Koordinatensystem, in dem danach ein
-> Programm fräst. Das gilt ohne Ausnahme, auch wenn man es gleich wieder zurücknimmt oder die Zeile gar nichts
-> ändert. Denn die Steuerung kennt nur eine einzige Verschiebung, und sie wirkt **überall**. Für welches Teil sie
-> gedacht war, kann sie nicht wissen. Ein Unterprogramm, in MDI mit `M98` aufgerufen, zählt ebenso: Was darin steht,
-> sieht die Steuerung der Zeile nicht an.
->
-> Zweierlei ist hier anders als an mancher anderen Steuerung:
->
-> - **`G52` und `G92` sind dieselbe Verschiebung.** Das letzte ersetzt das davor, sie zählen nicht zusammen, und
->   `G92.1` nimmt beides zurück.
-> - **Sie bleibt nach `M30`** und sogar nach dem Ausschalten. Gilt nach einem Neustart noch eine, fragt der Dialog
->   deshalb noch einmal.
->
-> Viele Programme nehmen sie selbst mit `G92.1` oder `G52 X0 Y0 Z0` zurück. Dann sagt der Dialog das, und beim
-> nächsten Start noch einmal, dass jetzt keine mehr gilt. Geschieht es erst mitten im Programm, liegt der Teil danach
-> woanders. Auch das sagt er.
->
-> Besser sind die Knöpfe oder `G10 L20 P1 X0` (P1 steht für G54): Das bleibt stehen, gilt nur dort und braucht
-> keine Frage.
->
-> Zum **Messen** geht es auch ohne `G92`: ein Koordinatensystem wählen, das sonst niemand benutzt, etwa G59.3, dort
-> **„X auf 0 setzen“**, wegfahren, ablesen und danach wieder das eigene wählen. Dann fragt der Dialog nicht.
+> Zwei Zeilen bedeuten hier etwas anderes als an mancher anderen Steuerung: `G10 L2 P1 Y-0.2` setzt den Nullpunkt
+> **auf** −0,2, auch nach `G91`, statt ihn um 0,2 mm zu verschieben. Und `P0` meint das Koordinatensystem, das gerade
+> gilt, nicht alle.
 
 ## Warum die Werkzeuglänge zählt
 

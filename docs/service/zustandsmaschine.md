@@ -105,7 +105,7 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `jog.increment` | Ein Schritt. Ob er ganz gefahren wurde, wird geprüft | Er hat begonnen |
 | `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen, `M99` und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen, lehnt er mit `invalid_params` ab | LinuxCNC hat die Zeile angenommen |
 | `wcs.set_active` | Koordinatensystem wählen, keine Bewegung | Es gilt |
-| `wcs.zero_axis` | Die jetzige Lage der Achse wird im gewählten Koordinatensystem zu 0, keine Bewegung. Eine Verschiebung dieser Achse (`G52`, `G92`), die ein Programm stehen ließ, nimmt er vorher zurück. Mit `not_executed` lehnt er ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt, etwa nach einem abgebrochenen Wechsel | Der Nullpunkt gilt |
+| `wcs.zero_axis` | Die jetzige Lage der Achse wird im gewählten Koordinatensystem zu 0, keine Bewegung. Eine Verschiebung dieser Achse (`G52`, `G92`) nimmt er vorher zurück. Mit `not_executed` lehnt er ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt, etwa nach einem abgebrochenen Wechsel | Der Nullpunkt gilt |
 | `override.set` | Vorschub, Eilgang oder Spindeldrehzahl in Prozent ändern, auch mitten in der Fahrt | LinuxCNC hat den Wert |
 | `program.load` | Laufkopie anlegen und öffnen, keine Bewegung | LinuxCNC hat die Laufkopie |
 | `program.check` | Laufkopie vom jetzigen Stand aus prüfen, keine Bewegung | Das Ergebnis steht in `data`, auch wenn es den Start sperrt |

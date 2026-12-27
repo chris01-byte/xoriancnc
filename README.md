@@ -65,7 +65,7 @@ geführtem Einrichtungsassistenten.
 |-------------|--------|
 | `AGENTS.md` | Verbindliche Arbeitsregeln und Konventionen (zuerst lesen) |
 | `docs/wiki/` | Anleitungen und Nachschlagewerk, für Menschen und KI-Agenten |
-| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0036) |
+| `docs/adr/` | Architekturentscheidungen (ADR-0001 … ADR-0037) |
 | `docs/api/` | API-Vertrag (JSON-Schema) — die einzige Wahrheit zwischen Service und UI |
 | `docs/ui/`  | Bildschirm, Tasten und Gestaltung |
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |
