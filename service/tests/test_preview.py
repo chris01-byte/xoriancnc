@@ -436,6 +436,7 @@ def _systems_after(lines: str, shift: float = 0.0) -> tuple[SystemUse, ...]:
             begin_line(recorder, -1)
             at[2] = 100.0
             recorder.straight_traverse(*inches(at[0], at[1], at[2] - shift), *(0.0,) * 6)
+            begin_line(recorder, number)  # Danach geht derselbe Satz weiter.
         if words and words[0] in {"G92.1", "G52"}:
             shift = float(words[1][1:]) if len(words) > 1 else 0.0
             recorder.set_g92_offset(0.0, 0.0, shift / 25.4, *(0.0,) * 6)
@@ -470,6 +471,7 @@ def _systems_after(lines: str, shift: float = 0.0) -> tuple[SystemUse, ...]:
         ("G1 Z-20; G55; G0 X10 Y30; G0 Z-35; G1 Z-42; G0 Z-20", {1: False, 2: True}),
         # Auch langsam zieht es das Werkzeug dabei nur heraus.
         ("G0 X10 Y30 Z50; G0 Z5; G1 Z20; G55; G0 X10 Y30 Z5; G1 Z-2", {1: False, 2: True}),
+        ("G0 X10 Y30 Z50; G0 Z5; G1 Z20; G55; G0 X10 Y30 Z30; G1 Z8", {1: False, 2: True}),
         ("G0 Z20; G1 X50 Y50; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: False, 2: True}),
         ("G0 Z20; G2 X9 Y0 I5; G55; G0 X10 Y30; G0 Z5; G1 Z-2; G0 Z20", {1: False, 2: True}),
         # In zwei Stufen an das Teil heran, und dann erst nach G55 (B-175).
@@ -534,6 +536,9 @@ def test_a_height_of_the_machine_is_not_one_of_the_program(up: str) -> None:
     assert _cuts_of(f"G55; G0 X10 Z5; G1 Z-2; {up}; G54; G1 X0 Y0") == {2: True, 1: False}
     # Auch wenn die Höhe der Maschine unter der liegt, auf der es in G54 schon stand.
     assert _cuts_of(f"G0 Z120; {up}; G1 X50 Y50; G55; G0 X10 Y30 Z5; G1 Z-2") == {1: False, 2: True}
+    assert _cuts_of(f"G0 Z120; {up}; G1 X50 Y50; G55; G0 X10 Y30 Z30; G1 Z8") == {1: False, 2: True}
+    # Von ihr aus geht es in G54 zwar hinunter. Aber dort ist es die erste Höhe, noch kein Schnitt.
+    assert _cuts_of(f"{up}; G1 X50 Y50 Z20; G55; G0 X10 Y30 Z30; G1 Z8") == {1: False, 2: True}
     # Und was darunter im Vorschub fuhr, ist dadurch noch nicht tief.
     assert _cuts_of(f"G0 Z20; G1 X50 Y50; {up}; G55; G0 X10 Y30 Z5; G1 Z-2") == {1: False, 2: True}
     # Kommt es sonst nirgends hin, fräst es wohl dort, wo Z von der Maschine steht.

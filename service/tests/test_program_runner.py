@@ -925,6 +925,16 @@ def test_what_linuxcnc_may_not_have_done_is_a_question(zeros: Zeros, what: str) 
     assert zeros.asks() == ["shift_changed", "shift_ignored"]
 
 
+def test_a_line_that_came_to_its_end_is_known_to_the_next_command(zeros: Zeros) -> None:
+    """Er tippt „G55“ und drückt gleich „X auf 0 setzen“, bevor der Service wieder in den Status
+    gesehen hat. Sonst zählte G55 als abgebrochen, und der Dialog fragte nach G54."""
+    zeros.asks()
+    zeros.types("G55")
+    zeros.control.active_wcs = "g55"
+    zeros.zeroes("x")
+    assert zeros.asks() == []
+
+
 def test_a_choice_that_was_interrupted_may_mean_either_system(zeros: Zeros) -> None:
     """# SAFETY: Er stoppt „G4 P5 G55“, und G55 gilt noch nicht. Oder er stoppt „G55 G1 X60“ in der
     Fahrt, und es gilt schon. Ein Programm, das selbst keines wählt, bohrte dort ohne ein Wort
@@ -984,15 +994,15 @@ def test_what_he_has_read_before_he_stopped_he_may_count_on(zeros: Zeros) -> Non
 
 
 def test_a_start_that_was_refused_at_once_takes_nothing_away(zeros: Zeros) -> None:
-    """# SAFETY: Im zweiten Fenster drückt jemand „Start“, während „G10 L2 P1 X60“ noch läuft."""
+    """# SAFETY: Im zweiten Fenster drückt jemand „Start“, während „G10 L2 P1 X10“ noch läuft. Dort
+    liegt X schon. Dass jemand die Zeile eingegeben hat, weiß also nur das Gedächtnis."""
     checked = start_params(zeros.shop.check())
     control, revision = zeros.control, zeros.control.revision
     control.finishes = set()
-    zeros.types("G10 L2 P1 X60")
+    zeros.types(f"G10 L2 P1 X{control.origin['x']}")
     control.revision = revision
     control.answers["program.start"] = Answer("busy", begun=False)
     assert zeros.shop.run("program.start", checked)["reason"] == "busy"
-    control.origin["x"] = 60.0
     control.finish_the_last()
     assert zeros.asks() == ["origin_changed"]
 

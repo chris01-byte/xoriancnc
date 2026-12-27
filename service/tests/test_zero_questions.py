@@ -344,6 +344,20 @@ def test_what_the_dialog_says_about_a_typed_shift(
     assert _text(one, now, known, uses) == says
 
 
+@pytest.mark.parametrize(
+    ("known", "advice"),
+    [
+        (_typed((2, X)), "nicht, G55 wählen, ihn neu setzen, wieder G54 wählen und neu prüfen."),
+        (_typed(*ALL), "nicht, nacheinander G55 und G54 wählen, ihn neu setzen und neu prüfen."),
+    ],
+)
+def test_who_follows_the_advice_ends_where_the_program_begins(known: Known, advice: str) -> None:
+    """# SAFETY: Das Programm wählt zuerst keines und fährt in dem, das beim Start gilt. Bliebe er
+    danach in G55, liefe auch der Anfang dort."""
+    (one,) = _found(_with(), known)
+    assert _text(one, _with(), known, (INHERITED, *IN_G55)).endswith(advice)
+
+
 def test_without_a_preview_the_dialog_names_no_system() -> None:
     (one,) = _found(_with(), _typed(*ALL, shifts=[SECOND_PART]))
     text = _text(one, _with(), _typed(*ALL, shifts=[SECOND_PART]), is_guess=True)
@@ -369,6 +383,10 @@ def test_a_zero_point_moved_by_a_program() -> None:
     assert "G54 ist verstellt: X um 60 mm, Y um -0,5 mm. Das war" in _text(first, now, known)
     assert "G55 ist verstellt: Z um 3 mm. Das war" in _text(second, now, known)
     assert "Drehung" not in _text(first, now, known)
+    # Fährt ein Programm für G55 dort nur hoch, kommt die Frage wieder, und das steht auch da.
+    uses, again = (_passes(1), *IN_G55), "In G54 fährt dieses Programm vielleicht nur, ohne zu frä"
+    assert again in _text(first, now, known, uses)
+    assert "vielleicht" not in _text(second, now, known, uses)
 
 
 def test_a_zero_point_set_while_something_was_wrong_is_unclear() -> None:

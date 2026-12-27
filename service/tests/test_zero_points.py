@@ -301,6 +301,16 @@ def test_what_he_zeroes_with_a_button_he_knows(operator: Operator) -> None:
     assert operator.may_start()
 
 
+def test_a_number_that_comes_only_after_the_answer_is_still_his(operator: Operator) -> None:
+    """Der Status, in dem der Service nachsieht, ist manchmal noch von davor. Sonst gälte die Zahl,
+    die danach kommt, als Werk eines Programms."""
+    operator.memory.begins(Act(1, places=frozenset({ORIGIN_X})), operator.now, NONE)
+    operator.memory.done()
+    assert operator.knows().points[ORIGIN_X] == 10.0
+    operator.leaves(origin_x=20.0)
+    assert operator.knows().points[ORIGIN_X] == 20.0 and operator.may_start()
+
+
 def test_it_is_known_at_once(operator: Operator) -> None:
     """Schaltet er gleich danach den Rechner aus, muss es schon auf der Platte sein."""
     operator.memory.begins(Act(1, places=frozenset({ORIGIN_X})), operator.now, NONE)
@@ -834,6 +844,17 @@ def test_in_a_rotated_system_the_other_axis_is_unclear_then(operator: Operator) 
     known = operator.starts(*numbers_of(1), use=replace(INHERITED, axes=(X,)))
     assert (known.points[ORIGIN_X], known.points[rotation_number(1)]) == (55.0, 15.0)
     assert known.unclear == {ORIGIN_Y} and not operator.may_start()
+
+
+def test_the_other_axis_stays_clear_if_nothing_has_moved(operator: Operator) -> None:
+    """In einem gedrehten System kam „X auf 0 setzen“ nicht bis zum Ende, und verstellt hat sich
+    dabei nichts. Nach Y zu fragen, hätte keinen Grund."""
+    operator.leaves(rotation=15.0)
+    operator.starts(*numbers_of(1))
+    operator.memory.begins(Act(1, places=frozenset({ORIGIN_X})), operator.now, NONE)
+    assert operator.knows().unclear == {ORIGIN_X}
+    known = operator.starts(*numbers_of(1), use=replace(INHERITED, axes=(X,)))
+    assert known.unclear == NONE and operator.may_start()
 
 
 def test_a_program_that_he_stops_has_shown_nothing(operator: Operator) -> None:
