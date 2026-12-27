@@ -729,7 +729,9 @@ def test_whoever_wants_to_work_with_g92_is_asked_once_it_is_gone(
     zeros.control.g92 = (0.0, 0.0, 0.0)
     assert zeros.asks() == ["shift_changed"]
     message = zeros.shop.check()["data"]["findings"][0]["message"]  # type: ignore[index]
-    assert ("vor G92 lag" in message) is not starts
+    assert "In X liegt G54 damit wieder dort, wo er vor G92 lag." in message
+    # Hat er nur gemessen, verschöbe er sonst um das, was er gemessen hat.
+    assert ("in MDI G21 G52 X17 eingeben. Sonst" in message) is starts
 
 
 def test_what_g92_1_drops_as_well_is_a_question(zeros: Zeros) -> None:

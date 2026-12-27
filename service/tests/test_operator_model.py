@@ -119,13 +119,17 @@ def _value(text: str, now: ZeroPoints) -> float:
     return now[int(number)] + float(amount)
 
 
-def _gaps_since_g92(question: str, system: str) -> dict[int, float] | None:
+def _gaps_since_g92(question: str, system: str) -> dict[int, float]:
     """Lies, wie weit die Null laut Dialog von der Stelle weg liegt, an der sie vor G92 lag.
-    ``None``: Davon sagt er nichts, oder nur, dass das unklar ist."""
-    if f" liegt {system} damit wieder dort, wo er vor G92 lag." in question:
-        return {}
-    told = re.search(rf"wo er vor G92 lag, liegt {system} nicht mehr: (.*? mm)\.", question)
-    return None if told is None else _read_distances(told[1])
+    ``nan``: Er sagt, dass sich das nicht sagen lässt. Was fehlt, davon sagt er nichts."""
+    gaps = {}
+    if found := re.search(rf"In ([XYZ, und]*) liegt {system} damit wieder dort,", question):
+        gaps = {"XYZ".index(axis): 0.0 for axis in re.findall("[XYZ]", found[1])}
+    if found := re.search(rf"wo er vor G92 lag, liegt {system} nicht mehr: (.*? mm)\.", question):
+        gaps = _read_distances(found[1])
+    if found := re.search(rf"Wo {system} in ([XYZ, und]*) vor G92 lag, lässt sich", question):
+        gaps |= {"XYZ".index(axis): math.nan for axis in re.findall("[XYZ]", found[1])}
+    return gaps
 
 
 def _read_distances(text: str) -> dict[int, float]:
@@ -241,9 +245,10 @@ class Mind:
         self.before_measuring: Mind | None = None
         """So dachte er vor dem letzten G92, und seither hat er nichts anderes getan."""
         self.before_g92: dict[Spot, float] = {}
-        """Hier hat er mit G92 genullt und noch kein Programm damit gefahren. Vielleicht denkt er
-        noch an diese Stelle, an der die Null davor lag. ``nan``: Auch davor war sie unklar.
-        ``inf``: Zwei Stellen kamen in Frage."""
+        """Hier hat er mit G92 genullt. Vielleicht denkt er noch an diese Stelle, an der die Null
+        davor lag. ``nan``: Auch davor war sie unklar. ``inf``: Zwei Stellen kamen in Frage."""
+        self.tried: set[Spot] = set()
+        """Und hier ist er danach mit einem Programm gefahren oder hat es im Dialog bestätigt."""
         self.stood: dict[Spot, tuple[float, float]] = {}
         """Unter dieser Verschiebung hat er hier genullt, und dort liegt die Null ohne sie. Nennt
         der Dialog sie, denkt er wieder daran, auch wenn er glaubt, alles sei wie vorher."""
@@ -300,6 +305,9 @@ class Mind:
                 place = math.nan
             elif self._is_loose(spot):
                 place = math.inf
+            if spot in self.tried:
+                self.before_g92.pop(spot, None)
+                self.tried.discard(spot)
             self.before_g92.setdefault(spot, place)
         else:
             self.before_g92.pop(spot, None)
@@ -362,12 +370,9 @@ class Mind:
         wanders = any(self.shifts[spot] or self.cannot_know(spot) for spot in both)
         if degrees != self.turned[system] and wanders:
             self.doubts |= both
-        self._forgets_where_he_stood(system, degrees)
-        self.turned[system] = degrees
-
-    def _forgets_where_he_stood(self, system: int, degrees: float) -> None:
-        if abs(degrees - self.turned[system]) > 1e-3:
+        if degrees != self.turned[system]:
             self.stood = {spot: v for spot, v in self.stood.items() if spot[0] != system}
+        self.turned[system] = degrees
 
     def counted_on(self, spot: Spot) -> float:
         """Mit dieser Verschiebung rechnete er hier zuletzt."""
@@ -396,8 +401,7 @@ class Mind:
     ) -> None:
         """Das hat ihm der Dialog gezeigt, und er hat es bestätigt."""
         for use in uses:
-            for axis in use.axes:
-                self.before_g92.pop((use.system, axis), None)  # Damit arbeitet er jetzt.
+            self.tried |= {(use.system, axis) for axis in use.axes}  # Damit arbeitet er jetzt.
         by_numbers = {numbers_of(system): system for system in SYSTEMS}
         for one, question in asked:
             if one.numbers == (SYSTEM,):
@@ -405,8 +409,7 @@ class Mind:
             elif one.numbers == SHIFTS:
                 self.in_force = [now[number] for number in SHIFTS]
                 for use in uses:
-                    for axis in AXES:
-                        self.before_g92.pop((use.system, axis), None)
+                    self.tried |= {(use.system, axis) for axis in AXES}
                     told = _distances_in(question, f"G{53 + use.system}")
                     for axis, shift in enumerate(use.shift_from(self.in_force)):
                         spot = (use.system, axis)
@@ -424,7 +427,8 @@ class Mind:
         """Der Satz sagt, um wie viel er verstellt ist und was daran unklar ist."""
         *origin, turned = (now[number] for number in numbers_of(system))
         spots = [(system, axis) for axis in AXES]
-        self._forgets_where_he_stood(system, turned)
+        for spot in spots:
+            self.stood.pop(spot, None)
         self.turned[system], self.origins[system] = turned, origin
         in_force = [now[number] for number in SHIFTS]
         used = {use.system: use.shift_from(in_force) for use in uses}
@@ -434,17 +438,23 @@ class Mind:
                 # Jetzt kennt er sie so, wie dieses Programm sie benutzt. Fährt es dort nicht, hat
                 # er auch nicht nachgesehen.
                 self.shifts[spot] = used[system][axis]
-                self.ties.pop(spot, None)
-                if used[system][axis]:
-                    self.ties[spot] = used[system][axis]
+                self._hangs_on(spot, used[system][axis])
                 self.doubts.discard(spot)
 
     def _takes_the_shift_for(self, spot: Spot, shift: float) -> None:
         self.shifts[spot] = self.amounts[spot] = shift
         self.shift_doubts.discard(spot)
         self.revoked.discard(spot)
-        if self.ties.pop(spot, None) is not None and shift:
-            self.ties[spot] = shift
+        if spot in self.ties:
+            self._hangs_on(spot, shift)
+
+    def _hangs_on(self, spot: Spot, shift: float) -> None:
+        """Nur mit dieser Verschiebung liegt die Null dort. Ohne eine ist vergessen, wo sie vor G92
+        lag, denn dann weiß er wieder, wo der Nullpunkt selbst liegt."""
+        self.ties[spot] = shift
+        if not shift:
+            del self.ties[spot]
+            self.before_g92.pop(spot, None)
 
     def expects(self, program: Program, now: ZeroPoints) -> tuple[bool, bool]:
         """Melde, ob der Dialog fragen muss, und ob er es darf."""
@@ -802,11 +812,9 @@ class Day:
             is_named = f"Für {name} galt zuletzt" in text or f"Dasselbe gilt für {name}" in text
             if self.now[rotation_number(system)] or not is_named:
                 continue
-            then = {a: p for (s, a), p in self.mind.before_g92.items() if s == system}
+            away = _distances_in(text, name)
+            then = {a: p for (s, a), p in self.mind.before_g92.items() if s == system and a in away}
             told = _gaps_since_g92(text, name)
-            if not then or any(math.isnan(p) for p in then.values()):
-                assert told is None, f"{text}\n{story}"
-                continue
             if math.inf in then.values():
                 continue
             # Entweder zählt, was am Anfang gilt, oder was gilt, sobald es sie zurückgenommen hat.
@@ -816,9 +824,13 @@ class Day:
             for shift in (at_first, (later[0], later[1], later[2])):
                 place = replace(self.now.offsets(system), g92=shift).zero_point
                 gaps = {axis: place[axis] - p for axis, p in then.items()}
-                right.append({axis: gap for axis, gap in gaps.items() if abs(gap) > 1e-3})
-            is_right = any(told == pytest.approx(gaps, abs=2e-3) for gaps in right)
-            assert told is not None and is_right, f"{text}\n{right}\n{story}"
+                is_off = any(abs(gap) > 1e-3 for gap in gaps.values() if not math.isnan(gap))
+                # Liegt eine woanders, nennt er nur die, die woanders liegen.
+                right.append(
+                    {a: gap for a, gap in gaps.items() if not (is_off and abs(gap) <= 1e-3)}
+                )
+            is_right = any(told == pytest.approx(gaps, abs=2e-3, nan_ok=True) for gaps in right)
+            assert is_right, f"{text}\n{told} statt {right}\n{story}"
 
     def _advice_helps(self, program: Program, known: Known, story: str) -> None:
         """Wer dem Rat folgt, muss die Fragen los sein, spätestens nach dem zweiten Mal."""

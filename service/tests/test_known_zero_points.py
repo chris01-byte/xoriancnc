@@ -316,7 +316,8 @@ def test_a_zero_set_with_g92_is_asked_for_once_it_is_gone(
     workplace.type("G92.1")
     message = _finding(workplace, "shift_changed")["message"]
     assert "Für G54 galt zuletzt eine Verschiebung um X 50 mm, Z 5 mm" in message
-    assert "in MDI G21 G52 X50 Z5 eingeben. Sonst" in message
+    before = "In X und Z liegt G54 damit wieder dort, wo er vor G92 lag."
+    assert f"{before} Soll sie wieder gelten, in MDI G21 G52 X50 Z5 eingeben. Sonst" in message
     workplace.type("G21 G52 X50 Z5")
     assert _drills_at(workplace, observer) == (160.0, 130.0)
 

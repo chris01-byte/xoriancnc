@@ -46,7 +46,9 @@ _LAST_SYSTEM: Final = 20_010
 _ZEROED: Final = 20_020
 """Dahinter folgt je Nullpunktsystem eine Nummer."""
 _COVERED: Final = 25_000
-"""Dahinter folgt ein Nullpunkt mit seiner Nummer in LinuxCNC, aber nur, wenn er dazugehört."""
+"""Dahinter folgt ein Nullpunkt mit seiner Nummer in LinuxCNC, aber nur, wenn er dazugehört, ebenso
+beim nächsten."""
+_TRIED: Final = 26_000
 _AMOUNT: Final = 30_000
 """Dahinter folgt je Nullpunkt seine Nummer in LinuxCNC, ebenso beim nächsten."""
 _TIED: Final = 40_000
@@ -312,9 +314,11 @@ class Known:
     tied: Mapping[int, float] = field(default_factory=dict)
     """Diese Verschiebung galt, als er einen Nullpunkt dorthin legte, wo er stand."""
     covered: Mapping[int, float] = field(default_factory=dict)
-    """Diese davon hat er mit G92 dorthin gelegt und damit noch kein Programm gestartet. Vielleicht
-    hat er nur gemessen und denkt noch an die Stelle, an der die Null davor lag. Die steht hier,
-    ``ELSEWHERE_MM`` heißt: Das weiß niemand."""
+    """Diese davon hat er mit G92 dorthin gelegt. Hier steht, wo die Null davor lag, denn vielleicht
+    denkt er noch an diese Stelle. ``ELSEWHERE_MM`` heißt: Das weiß niemand."""
+    tried: frozenset[int] = frozenset()
+    """Und mit diesen davon hat er schon ein Programm gestartet oder sie im Dialog bestätigt. Sonst
+    hat er vielleicht nur gemessen."""
     unclear: frozenset[int] = frozenset()
     """Wo diese liegen, weiß er nicht sicher: Als er sie setzte oder drehte, galt noch anderes, oder
     LinuxCNC kam damit vielleicht nicht bis zum Ende."""
@@ -338,6 +342,7 @@ class Known:
             object.__setattr__(self, name, some)
         covered = {number: place for number, place in self.covered.items() if number in self.tied}
         object.__setattr__(self, "covered", covered)
+        object.__setattr__(self, "tried", self.tried & covered.keys())
         shifted = self.tied.keys() | self.amounts.keys()
         object.__setattr__(self, "revoked", self.revoked & shifted)
 
@@ -358,7 +363,7 @@ class Known:
 
     def has_tried(self, system: int) -> bool:
         """Melde, ob er mit der Verschiebung, die er in diesem System kennt, auch arbeiten will."""
-        return not self.covered.keys() & {*numbers_of(system)}
+        return not (self.covered.keys() - self.tried) & {*numbers_of(system)}
 
     def shifted(self, points: ZeroPoints) -> ZeroPoints:
         """Rechne in jeden Nullpunkt die Verschiebung ein, mit der er dort rechnet. Ist sie unklar,
@@ -454,7 +459,7 @@ class Known:
         points, amounts = known.points.taking(act.numbers, now), dict(self.amounts)
         # Nennt er die Zahl eines Nullpunkts selbst (G10 L2), kennt er ihn auch unverschoben.
         tied = {number: value for number, value in self.tied.items() if number not in act.numbers}
-        covered = dict(self.covered)
+        covered, tried = dict(self.covered), {*self.tried}
         unclear_shift, revoked = {*self.unclear_shift}, {*self.revoked}
         unclear = {*(self.unclear | self._turned_away(points)) - act.numbers}
         unclear |= _half_named(act, now)
@@ -495,7 +500,8 @@ class Known:
                 amounts[number] = 0.0
             if shift not in act.numbers:
                 covered.pop(number, None)
-            elif number not in covered:
+            elif number not in covered or number in tried:
+                tried.discard(number)
                 is_straight = _is_straight(number, self.points) and _is_straight(number, now)
                 place = self.believed.place_of(number) if is_straight else ELSEWHERE_MM
                 covered[number] = place
@@ -505,6 +511,7 @@ class Known:
             amounts=amounts,
             tied=tied,
             covered=covered,
+            tried=frozenset(tried),
             unclear=frozenset(unclear),
             unclear_shift=frozenset(unclear_shift),
             revoked=frozenset(revoked),
@@ -579,12 +586,12 @@ class Known:
         looked_at = {origin_number(use.system, axis) for use in uses for axis in use.axes}
         settled = self.unclear & asked & looked_at
         unclear_shift, revoked = {*self.unclear_shift}, {*self.revoked}
-        covered = {n: place for n, place in self.covered.items() if n not in looked_at}
+        tried = self.tried | looked_at
         shift = [now[number] for number in SHIFTS]
         if asked & {*SHIFTS}:
             for number, (system, axis) in _ORIGINS.items():
                 if system in use_of:
-                    covered.pop(number, None)  # Der Dialog hat ihm alle Achsen genannt.
+                    tried |= {number}  # Der Dialog hat ihm alle Achsen genannt.
                     # Hat das Programm sie schon zurückgenommen, rechnet er mit keiner.
                     amounts[number] = use_of[system].shift_from(shift)[axis]
                     unclear_shift.discard(number)
@@ -601,7 +608,7 @@ class Known:
             points=points,
             amounts=amounts,
             tied=tied,
-            covered=covered,
+            tried=tried,
             unclear=self.unclear - settled,
             unclear_shift=frozenset(unclear_shift),
             revoked=frozenset(revoked),
@@ -628,6 +635,7 @@ class Known:
         for place, shifts in ((_AMOUNT, self.amounts), (_TIED, self.tied)):
             values |= {place + number: shifts.get(number, 0.0) for number in _ORIGINS}
         values |= {_COVERED + number: place for number, place in self.covered.items()}
+        values |= {_TRIED + number: 1.0 for number in self.tried}
         for place, some in (
             (_UNCLEAR, self.unclear),
             (_UNCLEAR_SHIFT, self.unclear_shift),
@@ -649,7 +657,7 @@ class Known:
         )
         some = (
             frozenset(number for number in _ORIGINS if found.get(place + number))
-            for place in (_UNCLEAR, _UNCLEAR_SHIFT, _REVOKED)
+            for place in (_TRIED, _UNCLEAR, _UNCLEAR_SHIFT, _REVOKED)
         )
         covered = {n: found[_COVERED + n] for n in _ORIGINS if _COVERED + n in found}
         last = round(found[_LAST_SYSTEM])

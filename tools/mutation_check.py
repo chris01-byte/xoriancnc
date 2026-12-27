@@ -718,8 +718,7 @@ FAULTS: tuple[Mutation, ...] = (
         "Eine Verschiebung bestätigt man auch für Systeme, in denen das Programm nicht arbeitet",
         ZERO_POINTS,
         "                if system in use_of:\n"
-        "                    covered.pop(number, None)  # Der Dialog hat ihm alle Achsen "
-        "genannt.\n"
+        "                    tried |= {number}  # Der Dialog hat ihm alle Achsen genannt.\n"
         "                    # Hat das Programm sie schon zurückgenommen, rechnet er mit "
         "keiner.\n"
         "                    amounts[number] = use_of[system].shift_from(shift)[axis]\n",
@@ -7015,12 +7014,6 @@ FAULTS: tuple[Mutation, ...] = (
         "Jetzt gilt {holds}.",
     ),
     Mutation(
-        "Eine unklare Verschiebung nennt der Dialog zweimal",
-        ZERO_QUESTIONS,
-        "if system in his and system not in unclear and not _is_close(",
-        "if system in his and not _is_close(",
-    ),
-    Mutation(
         "Dass der Zweig der Installation übernommen ist, bemerkt das Update nie",
         UPDATE_SCRIPT,
         'if [[ -n "$branch" && "$followed" != origin/main ]] && main_is_new_enough',
@@ -7226,19 +7219,19 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wo die Null vor G92 lag, sagt der Dialog nicht",
         ZERO_QUESTIONS,
-        '    if not then:\n        return ""\n    zero = ',
-        '    if True:\n        return ""\n    zero = ',
+        '    if not gaps:\n        return ""\n',
+        '    if True:\n        return ""\n',
     ),
     Mutation(
         "Neben einer Verschiebung für alle fehlt, wo die Null vor G92 lag",
         ZERO_QUESTIONS,
-        '        f"{_since_g92(system, used[system], now, known)}"\n',
+        '        f"{_since_g92(system, sure[system], used[system], now, known)}"\n',
         "",
     ),
     Mutation(
         "Der Dialog nennt die Stelle vor dem zweiten G92 statt vor dem ersten",
         ZERO_POINTS,
-        "            elif number not in covered:\n",
+        "            elif number not in covered or number in tried:\n",
         "            else:\n",
     ),
     Mutation(
@@ -7256,20 +7249,44 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit G92 schon gefräst, erfährt er nicht, wie die Verschiebung wieder gilt",
         ZERO_POINTS,
-        "covered = {n: place for n, place in self.covered.items() if n not in looked_at}",
-        "covered = dict(self.covered)",
+        "        tried = self.tried | looked_at\n",
+        "        tried = self.tried\n",
     ),
     Mutation(
         "Auch in einer Achse, die das Programm nicht fährt, gilt G92 als erprobt",
         ZERO_POINTS,
-        "covered = {n: place for n, place in self.covered.items() if n not in looked_at}",
-        "covered = {n: p for n, p in self.covered.items() if _ORIGINS[n][0] not in use_of}",
+        "        tried = self.tried | looked_at\n",
+        "        tried = frozenset(n for n, (s, _) in _ORIGINS.items() if s in use_of)\n",
     ),
     Mutation(
-        "Bestätigt er die Verschiebung, nennt der Dialog trotzdem noch die Stelle vor G92",
+        "Mit G92 schon gefräst, erfährt er nicht mehr, wo die Null davor lag",
         ZERO_POINTS,
-        "                    covered.pop(number, None)  # Der Dialog hat ihm alle Achsen "
-        "genannt.\n",
+        "            tried=tried,\n",
+        "            covered={n: p for n, p in self.covered.items() if n not in looked_at},\n"
+        "            tried=tried,\n",
+    ),
+    Mutation(
+        "Nach einem neuen G92 nennt der Dialog noch die Stelle vor dem, mit dem er gefräst hat",
+        ZERO_POINTS,
+        "            elif number not in covered or number in tried:\n",
+        "            elif number not in covered:\n",
+    ),
+    Mutation(
+        "Ein neues G92 gilt als erprobt, weil er mit dem davor gefräst hat",
+        ZERO_POINTS,
+        "                tried.discard(number)\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem Neustart weiß niemand mehr, dass er mit G92 schon gefräst hat",
+        ZERO_POINTS,
+        "        values |= {_TRIED + number: 1.0 for number in self.tried}\n",
+        "",
+    ),
+    Mutation(
+        "Bestätigt er eine Verschiebung, gilt G92 nur in den gefahrenen Achsen als erprobt",
+        ZERO_POINTS,
+        "                    tried |= {number}  # Der Dialog hat ihm alle Achsen genannt.\n",
         "",
     ),
     Mutation(
@@ -7281,7 +7298,59 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "War die Stelle vor G92 unklar, nennt der Dialog zehn Meter",
         ZERO_QUESTIONS,
-        "    if any(abs(gap) > _TOO_FAR_MM for gap in way):\n",
+        "    unknown = [axis for axis, gap in gaps.items() if abs(gap) > _TOO_FAR_MM]\n",
+        "    unknown = list[int]()\n",
+    ),
+    Mutation(
+        "Kennt er eine Achse nicht, verschweigt der Dialog, dass die anderen stimmen",
+        ZERO_QUESTIONS,
+        "    elif len(unknown) < len(gaps):\n",
+        "    elif not unknown:\n",
+    ),
+    Mutation(
+        "Kennt er eine Achse nicht, erwähnt der Dialog sie gar nicht",
+        ZERO_QUESTIONS,
+        "    if unknown:\n",
+        "    if unknown and not text:\n",
+    ),
+    Mutation(
+        "Wo G92 noch gilt, soll die Null nicht mehr dort liegen, wo sie davor lag",
+        ZERO_QUESTIONS,
+        "if number in known.covered and abs(zero[axis] - expected[axis]) > _SAME",
+        "if number in known.covered",
+    ),
+    Mutation(
+        "Ist eine Achse unklar, verschweigt der Dialog, was in den anderen woanders liegt",
+        ZERO_QUESTIONS,
+        "        if _is_shift(shift) and not _is_close(sure[system], used[system])\n",
+        "        if _is_shift(shift)\n"
+        "        and system not in unclear\n"
+        "        and not _is_close(sure[system], used[system])\n",
+    ),
+    Mutation(
+        "Der Dialog nennt eine Verschiebung um nichts",
+        ZERO_QUESTIONS,
+        "        if _is_shift(shift) and not _is_close(sure[system], used[system])\n",
+        "        if not _is_close(sure[system], used[system])\n",
+    ),
+    Mutation(
+        "In einer unklaren Achse nennt der Dialog einen Betrag",
+        ZERO_QUESTIONS,
+        "    amounts = {system: _where_clear(system, his[system], _NO_SHIFT, now, known) for "
+        "system in sure}\n",
+        "    amounts = {system: his[system] for system in sure}\n",
+    ),
+    Mutation(
+        "In einer unklaren Achse nennt der Dialog eine Entfernung",
+        ZERO_QUESTIONS,
+        "    sure = {s: _where_clear(s, his[s], shift, now, known) for s, shift in used.items() "
+        "if s in his}\n",
+        "    sure = {s: his[s] for s in used if s in his}\n",
+    ),
+    Mutation(
+        "Gedreht gilt Y als sicher, obwohl X unklar ist",
+        ZERO_QUESTIONS,
+        "    if now[rotation_number(system)]:  # Gedreht hängen X und Y aneinander.\n",
         "    if False:\n",
     ),
     Mutation(

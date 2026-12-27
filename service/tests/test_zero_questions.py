@@ -359,28 +359,80 @@ def test_a_shift_from_g92_can_be_typed_again() -> None:
         ),
         # Ein Programm hat ihn verstellt, bevor er gemessen hat.
         ({X: 5.0, Z: 2.5}, {}, "Auch dort, wo er vor G92 lag, liegt G54 nicht mehr: Z um -2,5 mm."),
-        ({X: ELSEWHERE_MM, Z: 0.0}, {}, "Wo G54 vor G92 lag, lässt sich nicht sagen."),
+        # Was er in einer Achse nicht wissen kann, verdeckt nichts in den anderen.
+        (
+            {X: ELSEWHERE_MM, Z: 0.0},
+            {},
+            "In Z liegt G54 damit wieder dort, wo er vor G92 lag. Wo G54 in X vor G92 lag, lässt "
+            "sich nicht sagen.",
+        ),
+        (
+            {X: ELSEWHERE_MM, Z: 2.5},
+            {},
+            "Auch dort, wo er vor G92 lag, liegt G54 nicht mehr: Z um -2,5 mm. Wo G54 in X vor G92 "
+            "lag, lässt sich nicht sagen.",
+        ),
+        ({X: ELSEWHERE_MM}, {}, "Wo G54 in X vor G92 lag, lässt sich nicht sagen."),
         # Gedreht wird um den Nullpunkt, und der bleibt dabei, wo er ist.
         ({X: 5.0}, {"rotation": 30.0}, "In X liegt G54 damit wieder dort, wo er vor G92 lag."),
         ({}, {}, None),
     ],
 )
+@pytest.mark.parametrize("has_tried", [False, True], ids=["measured", "milled"])
 def test_the_question_says_where_zero_was_before_g92(
-    covered: dict[int, float], changes: dict[str, float], says: str | None
+    covered: dict[int, float], changes: dict[str, float], says: str | None, has_tried: bool
 ) -> None:
     """# SAFETY: Hat er mit G92 nur gemessen, denkt er an die Stelle von davor. Wie weit es zu der
     von G92 ist, sagt ihm nichts. Er bestätigte, und 60 oder 45 mm blieben unerwähnt (B-158)."""
     then = {origin_number(1, axis): place for axis, place in covered.items()}
     now = _with(origin_x=5.0, **changes)
     tied = {origin_number(1, X): 20.0, origin_number(1, Z): -3.0}
-    known = Known(now, tied=tied, covered=then)
+    tried = frozenset(then if has_tried else ())
+    known = Known(now, tied=tied, covered=then, tried=tried)
     (one,) = _found(now, known)
     text = _text(one, now, known)
     assert ("G92 lag" in text) is (says is not None)
     assert says is None or f"Z um 3 mm. {says} S" in text
     # Wer so weit verschiebt, wie er gemessen hat, liegt erst recht daneben.
-    assert ("G21 G52" in text) is (says is None)
-    assert ("Stimmt das nicht, in MDI G92.1 eingeben, den Nullpunkt neu" in text) is bool(covered)
+    has_only_measured = bool(covered) and not has_tried
+    assert ("G21 G52" in text) is not has_only_measured
+    anew = "Stimmt das nicht, in MDI G92.1 eingeben, den Nullpunkt neu"
+    assert (anew in text) is has_only_measured
+
+
+def test_an_axis_that_still_is_where_g92_has_put_it_is_not_named() -> None:
+    """Er hat nur X zurückgenommen. In Z gilt G92 weiter, und dort liegt nichts woanders."""
+    z = origin_number(1, Z)
+    tied, then = {origin_number(1, X): 20.0, z: -3.0}, {origin_number(1, X): 0.0, z: 8.0}
+    now = _with(shift_z=-3.0)
+    known = Known(now, tied=tied, covered=then)
+    (one,) = _found(now, known)
+    assert "In X liegt G54 damit wieder dort, wo er vor G92 lag. S" in _text(one, now, known)
+
+
+@pytest.mark.parametrize("rotation", [0.0, 90.0])
+def test_beside_an_unclear_axis_it_says_what_has_moved_in_the_others(rotation: float) -> None:
+    """# SAFETY: „G52 Y30“ ist gestoppt worden, Z hat er danach mit G92 genullt, und ein Programm
+    hat es zurückgenommen. Es hieß nur, für G54 sei eine Verschiebung unklar. Bestätigt, fragte
+    danach niemand mehr nach Z."""
+    z = origin_number(1, Z)
+    now = _with(shift_x=7.0, rotation=rotation)
+    known = Known(
+        now,
+        amounts={origin_number(1, X): 12.0},
+        tied={z: 0.87},
+        covered={z: 6.0},
+        unclear_shift=frozenset({origin_number(1, Y)}),
+    )
+    (one,) = _found(now, known)
+    text = _text(one, now, known)
+    # Gedreht hängen X und Y aneinander. Ist eine davon unklar, ist es auch die andere.
+    amounts, way = ("Z 0,87 mm", "") if rotation else ("X 12 mm, Z 0,87 mm", "X um -5 mm, ")
+    assert (
+        f"Jetzt gilt X 7 mm. Für G54 galt zuletzt eine Verschiebung um {amounts}. Der Nullpunkt "
+        f"liegt dadurch woanders: {way}Z um -0,87 mm. Auch dort, wo er vor G92 lag, liegt G54 "
+        "nicht mehr: Z um -6 mm. Stimmt das nicht, in MDI G92.1 oder das richtige G52"
+    ) in text
 
 
 def test_beside_a_shift_for_all_it_says_where_zero_was_before_g92() -> None:

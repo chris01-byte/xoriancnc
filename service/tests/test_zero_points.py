@@ -912,26 +912,49 @@ def test_where_zero_was_before_g92_is_remembered(operator: Operator) -> None:
     [
         (lambda operator: operator.zeroes(X, origin_x=4.0), {Z}),
         (lambda operator: operator.types("G10 L2 P1 Z9", origin_z=9.0), {X}),
-        # Damit hat er jetzt gearbeitet, und es war, wie er es wollte.
-        (lambda operator: operator.starts(use=replace(INHERITED, axes=(X, Y))), {Z}),
-        (lambda operator: operator.starts(use=IN_G55), {X, Z}),
-        # Fragt der Dialog nach der Verschiebung, nennt er alle Achsen.
-        (lambda operator: operator.starts(*SHIFTS, use=replace(INHERITED, axes=(X,))), set()),
+        # Nimmt das Programm sie zurück und er bestätigt es, denkt er nicht mehr daran.
+        (lambda operator: operator.starts(*SHIFTS, use=TAKES_IT_BACK), set()),
         # In einem System, dessen Drehung er nicht kennt, weiß er auch die neue Stelle nicht.
         # Ebenso mit der Länge eines anderen Werkzeugs.
         (_types_g92_in_a_turned_system, {Z}),
         (lambda operator: operator.types("G10 L20 P1 Z0", frozenset({Z}), origin_z=2.0), {X}),
     ],
-    ids=[
-        *("zeroes X", "names Z", "works in X and Y", "works in G55", "is told", "turned"),
-        "zeroes Z with a wrong length",
-    ],
+    ids=["zeroes X", "names Z", "confirms", "turned", "zeroes Z with a wrong length"],
 )
 def test_what_he_has_seen_since_replaces_the_place_before_g92(
     operator: Operator, does: Callable[[Operator], Known], left: set[int]
 ) -> None:
     operator.types("G92 X0 Z0", shift_x=20.0, shift_z=-9.0)
     assert does(operator).covered.keys() == {origin_number(1, axis) for axis in left}
+
+
+@pytest.mark.parametrize(
+    ("asked", "use", "tried"),
+    [
+        ((), INHERITED, {X, Z}),
+        ((), replace(INHERITED, axes=(X, Y)), {X}),
+        ((), IN_G55, set()),
+        # Fragt der Dialog nach der Verschiebung, nennt er alle Achsen.
+        (SHIFTS, replace(INHERITED, axes=(X, Y)), {X, Z}),
+        (SHIFTS, IN_G55, set()),
+    ],
+)
+def test_a_program_does_not_take_the_place_before_g92_from_his_mind(
+    operator: Operator, asked: tuple[int, ...], use: SystemUse, tried: set[int]
+) -> None:
+    """# SAFETY: Ein Programm verstellt die Null, er nullt mit G92 und fräst damit. Fällt G92 später
+    weg, denkt er, sie liege wieder am alten Platz. Der Dialog nannte nur die 0,9 mm bis zu G92
+    und nicht die 6 mm bis dorthin (B-158)."""
+    operator.types("G92 X0 Z0", shift_x=20.0, shift_z=-9.0)
+    known = operator.starts(*asked, use=use)
+    assert known.covered == {ORIGIN_X: 10.0, origin_number(1, Z): 0.0}
+    assert known.tried == {origin_number(1, axis) for axis in tried}
+    # Zu „G52“ mit diesem Betrag rät der Dialog nur, wenn er in allen Achsen damit gefräst hat.
+    assert known.has_tried(1) is (tried == {X, Z})
+    # Das nächste G92 beginnt von vorn. Davor lag die Null dort, wo er damit gefräst hat.
+    known = operator.types("G92 X0", shift_x=33.0)
+    assert known.covered[ORIGIN_X] == (30.0 if X in tried else 10.0)
+    assert ORIGIN_X not in known.tried
 
 
 def test_nobody_says_where_zero_was_in_a_turned_or_unclear_system(operator: Operator) -> None:
@@ -1138,7 +1161,11 @@ def test_what_he_confirms_above_g92_he_does_not_know_beneath(operator: Operator)
     operator.begins_to_type("G10 L2 P1 X20")
     operator.leaves(origin_x=20.0)
     known = operator.starts(ORIGIN_X)
-    assert (known.unclear, known.covered, known.tied) == (NONE, {}, {ORIGIN_X: 40.0})
+    assert (known.unclear, known.covered, known.tied) == (
+        NONE,
+        {ORIGIN_X: 10.0},
+        {ORIGIN_X: 40.0},
+    )
     operator.types("G92.1", shift_x=0.0)
     assert operator.zero_of(1)[X] == 60.0
 

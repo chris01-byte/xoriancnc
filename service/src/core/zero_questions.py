@@ -138,15 +138,18 @@ def _another_shift(
     unclear = [system for system in _SYSTEMS if known.unclear_shift & {*numbers_of(system)}]
     if his or _is_shift(in_force):  # Sonst ginge es nur noch darum, gleich in welchem.
         unclear = [system for system in used if system in unclear]
+    # Ist nur eine Achse unklar, sagt der Satz trotzdem, was in den anderen woanders liegt.
+    sure = {s: _where_clear(s, his[s], shift, now, known) for s, shift in used.items() if s in his}
+    amounts = {system: _where_clear(system, his[system], _NO_SHIFT, now, known) for system in sure}
     missing = [
         system
-        for system, shift in used.items()
-        if system in his and system not in unclear and not _is_close(his[system], shift)
+        for system, shift in amounts.items()
+        if _is_shift(shift) and not _is_close(sure[system], used[system])
     ]
     moved = "".join(
-        f" Für {_name(system)} galt zuletzt eine Verschiebung um {_places(his[system])}. Der "
-        f"Nullpunkt liegt dadurch woanders: {_way(his[system], used[system], system, now)}."
-        f"{_since_g92(system, used[system], now, known)}"
+        f" Für {_name(system)} galt zuletzt eine Verschiebung um {_places(amounts[system])}. Der "
+        f"Nullpunkt liegt dadurch woanders: {_way(sure[system], used[system], system, now)}."
+        f"{_since_g92(system, sure[system], used[system], now, known)}"
         for system in missing
     )
     without = [s for s, shift in used.items() if _is_shift(shift) and s not in {*his, *unclear}]
@@ -186,7 +189,7 @@ def _another_shift(
         how = "Ein Programm oder jemand in MDI hat sie zurückgenommen."
     off = {system: _way(his[system], instead[system], system, now) for system in (first, *others)}
     also = "".join(f" Dasselbe gilt für {_name(system)}: {off[system]}." for system in others)
-    also += "".join(_since_g92(system, instead[system], now, known) for system in off)
+    also += "".join(_since_g92(s, his[s], instead[s], now, known) for s in off)
     advice = "Stimmt das nicht, in MDI G92.1 eingeben, den Nullpunkt neu setzen und neu prüfen."
     # SAFETY: Whoever has only measured with G92 X0, would shift by the distance he has measured.
     wants_it = all(known.has_tried(use.system) for use in uses)
@@ -207,29 +210,48 @@ def _driven_in(system: int, uses: Sequence[SystemUse]) -> Sequence[int]:
     return next((use.axes for use in uses if use.system == system), range(3))
 
 
-def _since_g92(system: int, shift: Vector, now: ZeroPoints, known: Known) -> str:
-    """Nenne, wo die Null gegenüber der Stelle liegt, an der sie vor seinem G92 lag.
+def _where_clear(
+    system: int, his: Vector, otherwise: Vector, now: ZeroPoints, known: Known
+) -> Vector:
+    """Nenne seine Verschiebung, nur in unklaren Achsen die andere."""
+    is_clear = [number not in known.unclear_shift for number in numbers_of(system)[:3]]
+    if now[rotation_number(system)]:  # Gedreht hängen X und Y aneinander.
+        is_clear[:2] = [all(is_clear[:2])] * 2
+    x, y, z = (
+        mine if clear else other
+        for mine, other, clear in zip(his, otherwise, is_clear, strict=True)
+    )
+    return x, y, z
 
-    SAFETY: Perhaps he has only measured and thinks of that place. The distance to the one from G92
-    tells him nothing then, not even that a program has moved the zero point in the meantime.
+
+def _since_g92(system: int, his: Vector, shift: Vector, now: ZeroPoints, known: Known) -> str:
+    """Nenne, wo die Null gegenüber der Stelle liegt, an der sie vor seinem G92 lag, in jeder Achse,
+    in der sie nicht mehr dort liegt, wo er sie mit G92 hingelegt hat.
+
+    SAFETY: Perhaps he thinks of that place, because he has only measured, or because G92 is gone.
+    The distance to the one from G92 tells him nothing then, not even that a program has moved the
+    zero point in the meantime.
     """
-    then = {
-        number: known.covered[number] for number in numbers_of(system) if number in known.covered
-    }
-    if not then:
-        return ""
-    zero = _zero_with(shift, system, now)
-    way = [
-        zero[axis] - then[number] if number in then else 0.0
+    zero, expected = _zero_with(shift, system, now), _zero_with(his, system, now)
+    gaps = {
+        axis: zero[axis] - known.covered[number]
         for axis, number in enumerate(numbers_of(system)[:3])
-    ]
-    if any(abs(gap) > _TOO_FAR_MM for gap in way):
-        return f" Wo {_name(system)} vor G92 lag, lässt sich nicht sagen."
-    if _is_shift((way[0], way[1], way[2])):
-        off = _places_off(way)
-        return f" Auch dort, wo er vor G92 lag, liegt {_name(system)} nicht mehr: {off}."
-    axes = [axis for axis, number in enumerate(numbers_of(system)[:3]) if number in then]
-    return f" In {_named(axes)} liegt {_name(system)} damit wieder dort, wo er vor G92 lag."
+        if number in known.covered and abs(zero[axis] - expected[axis]) > _SAME
+    }
+    if not gaps:
+        return ""
+    name = _name(system)
+    unknown = [axis for axis, gap in gaps.items() if abs(gap) > _TOO_FAR_MM]
+    off = _places_off([0.0 if axis in unknown else gaps.get(axis, 0.0) for axis in range(3)])
+    text = ""
+    if off:
+        text = f" Auch dort, wo er vor G92 lag, liegt {name} nicht mehr: {off}."
+    elif len(unknown) < len(gaps):
+        axes = [axis for axis in gaps if axis not in unknown]
+        text = f" In {_named(axes)} liegt {name} damit wieder dort, wo er vor G92 lag."
+    if unknown:
+        text += f" Wo {name} in {_named(unknown)} vor G92 lag, lässt sich nicht sagen."
+    return text
 
 
 def _helps_to_shift_again(his: Mapping[int, Vector], uses: Sequence[SystemUse]) -> bool:
