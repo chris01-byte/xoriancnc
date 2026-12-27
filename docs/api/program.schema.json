@@ -140,17 +140,16 @@
             "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
             "position": {
               "$ref": "common.schema.json#/$defs/position",
-              "description": "Lage in Maschinenkoordinaten, eine Verschiebung durch G52 oder G92 eingerechnet."
+              "description": "Lage in Maschinenkoordinaten. Eine Verschiebung durch G52 oder G92 zählt nicht mit: Mit einer von vorher fährt kein Programm."
             },
             "rotation_deg": { "type": "number", "description": "Drehung des Nullpunktsystems um Z." },
-            "g92_active": { "type": "boolean", "description": "true, wenn eine Verschiebung wirkt, durch G52 oder G92." },
             "changed_at": {
               "type": ["string", "null"],
               "format": "date-time",
               "description": "Letzte Änderung dieses Nullpunkts; null, wenn sie vor dem Start der Steuerung lag."
             }
           },
-          "required": ["wcs", "position", "rotation_deg", "g92_active", "changed_at"],
+          "required": ["wcs", "position", "rotation_deg", "changed_at"],
           "additionalProperties": false
         },
         "tool_changes": {

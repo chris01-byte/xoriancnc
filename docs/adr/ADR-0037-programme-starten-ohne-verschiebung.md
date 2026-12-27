@@ -7,8 +7,8 @@
 ## Kontext
 
 `G52` und `G92` verschieben in LinuxCNC alles, in jedem Nullpunktsystem zugleich. Es gibt nur eine solche
-Verschiebung: Das letzte ersetzt das davor, und `G92.1` nimmt beides zurück. Sie bleibt nach `M30` und sogar
-nach dem Ausschalten. Die [Anleitung von LinuxCNC](https://linuxcnc.org/docs/2.9/html/gcode/coordinates.html)
+Verschiebung: Das letzte ersetzt in seinen Achsen das davor, und `G92.1` nimmt beides zurück. Sie bleibt nach
+`M30` und sogar nach dem Ausschalten. Die [Anleitung von LinuxCNC](https://linuxcnc.org/docs/2.9/html/gcode/coordinates.html)
 warnt selbst davor: Nimmt ein Programm sie an seinem Ende nicht zurück, fährt das nächste mit ihr. An anderen
 Steuerungen ist das anders. Bei der [TNC 410 von HEIDENHAIN](https://www.manualsdir.com/manuals/798526/heidenhain-tnc-410.html?page=195)
 endet eine Nullpunktverschiebung je nach Maschinenparameter mit dem Programm.
@@ -34,8 +34,14 @@ stehen, sperrt sie den nächsten Start.
 
 **Getipptes zählt nie als bekannt.** Setzt eine Zeile in MDI eine Verschiebung, nimmt sie eine zurück oder
 setzt sie einen Nullpunkt (`G10`), fragt der nächste Start danach, in jedem Nullpunktsystem, um das es gehen
-kann, auch wenn sich keine Zahl geändert hat. Wer genau die zurücknimmt, die ihm der Startdialog gerade
-genannt hat, wird nicht noch einmal gefragt.
+kann, auch wenn sich keine Zahl geändert hat. Bei `G10` sind das das genannte und das, das gerade gilt: Manche
+schreiben immer `P1`. Wer genau die Verschiebung zurücknimmt, die ihm der Startdialog gerade genannt hat, wird
+nicht noch einmal gefragt.
+
+**Ein Programm, das selbst nullt, zählt wie getippt.** Setzt es mit `G92` einen Nullpunkt, der an keinem anderen
+hängt, also dort, wo das Werkzeug beim Start steht oder wohin es mit `G53` fährt, dann rechnet der Bediener
+danach vielleicht damit. Das nächste fräste still beim Nullpunkt von gestern (B-178). Dasselbe gilt für eine
+Verschiebung, die es am Ende stehen lässt, ohne selbst mit ihr zu fahren. Eigene Kopien mit `G52` zählen nicht.
 
 **Der Knopf „auf 0 setzen“ nimmt die Verschiebung seiner Achse immer zuerst zurück.** Danach liegt die Null
 dort, wo das Werkzeug steht, und bleibt dort.
@@ -54,7 +60,8 @@ dort, wo das Werkzeug steht, und bleibt dort.
   Sätze des Dialogs.
 - Unbemerkt bleibt, was niemand sehen kann: Wer mit den Knöpfen im falschen System nullt, etwa weil nach dem
   Programmende wieder `G54` gilt, bekommt nur dann eine Frage, wenn das Programm in einem anderen fräst
-  (B-176, LP-10).
+  (B-176, LP-10). Und nullt ein Programm selbst mit `G10 L20` und schreibt am Ende die alte Zahl zurück,
+  sieht das für den Service aus, als wäre nichts gewesen.
 
 ## Verworfen
 

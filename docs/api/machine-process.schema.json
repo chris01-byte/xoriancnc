@@ -360,17 +360,6 @@
           "description": "Solllage der Achsen in Maschinenkoordinaten. Von hier beginnt ein Programm; position.machine nennt die gemessene Lage."
         },
         "active_wcs": { "$ref": "common.schema.json#/$defs/wcs" },
-        "origin": {
-          "type": "object",
-          "description": "Geltender Nullpunkt in Maschinenkoordinaten, eine Verschiebung durch G92 eingerechnet.",
-          "properties": {
-            "position": { "$ref": "common.schema.json#/$defs/position" },
-            "rotation_deg": { "type": "number" },
-            "g92_active": { "type": "boolean" }
-          },
-          "required": ["position", "rotation_deg", "g92_active"],
-          "additionalProperties": false
-        },
         "tool_offset": {
           "$ref": "common.schema.json#/$defs/position",
           "description": "Wirksame Werkzeugkorrektur aller Achsen in mm."
@@ -451,7 +440,7 @@
         "feed_rate_set": { "type": "number", "minimum": 0 }
       },
       "required": [
-        "machine_state", "mode", "homed", "home_switches", "position", "commanded_position", "active_wcs", "origin",
+        "machine_state", "mode", "homed", "home_switches", "position", "commanded_position", "active_wcs",
         "tool_offset", "offsets", "revision", "finished_command",
         "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "run_interrupted", "active_gcodes",
         "active_mcodes", "feed_rate_set"
