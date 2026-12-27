@@ -126,7 +126,7 @@ describe('StartDialog', () => {
     expect(table[0]).toEqual(['Achse', 'Programm fährt', 'Erlaubt']);
     expect(table.at(-1)).toEqual(['Z', '-30,25 bis 0 mm', '-120 bis 0 mm']);
     expect(screen.getByText(/^G54 bei X 12,5, Y 20, Z -60/)).toHaveTextContent(
-      `zuletzt geändert ${formatMoment(changed_at)}, um 7,5° gedreht, mit G92 verschoben`,
+      `zuletzt geändert ${formatMoment(changed_at)}, um 7,5° gedreht, verschoben (G52, G92)`,
     );
     expect(screen.getByText('T5 (50 mm lang), T9 (nicht in der Tabelle)')).toBeInTheDocument();
     expect(screen.getByText('etwa 13 min')).toBeInTheDocument();
