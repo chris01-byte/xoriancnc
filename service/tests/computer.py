@@ -336,6 +336,16 @@ class Computer:
 
     # ---- Vorgeschichte -----------------------------------------------------------------------
 
+    def is_cloned_with(self, option: str) -> None:
+        """Lege den Bestand von git neu an, so wie ``git clone`` mit dieser Angabe."""
+        address = f"file://{self.folder}/origin.git"  # Aus einem Ordner klont git sonst alles.
+        only = ("--no-checkout", "--branch", self._branch, option)
+        self.git("clone", "--quiet", *only, address, "elsewhere", place=".")
+        shutil.rmtree(self.program / ".git")
+        (self.folder / "elsewhere/.git").rename(self.program / ".git")
+        (self.folder / "elsewhere").rmdir()
+        self.git("reset", "--quiet")
+
     def follows(self, branch: str) -> None:
         """Lege diese Fassung auf einen eigenen Zweig. Auf ``main`` steht die davor, noch ohne
         ``build.sh``."""
@@ -381,6 +391,13 @@ class Computer:
         self.git("clone", "--quiet", "--branch", branch, "origin.git", "elsewhere", place=".")
         ours = ("--strategy-option=ours", "--message=main taken over")
         self.git("merge", "--quiet", *ours, "origin/main", place="elsewhere")
+        self.git("push", "--quiet", "origin", branch, place="elsewhere")
+        shutil.rmtree(self.folder / "elsewhere")
+
+    def takes_back(self, branch: str) -> None:
+        """Nimm auf dem Zweig das Letzte zurück. Danach steht dort wieder, was davor stand."""
+        self.git("clone", "--quiet", "--branch", branch, "origin.git", "elsewhere", place=".")
+        self.git("revert", "--no-edit", "HEAD", place="elsewhere")
         self.git("push", "--quiet", "origin", branch, place="elsewhere")
         shutil.rmtree(self.folder / "elsewhere")
 

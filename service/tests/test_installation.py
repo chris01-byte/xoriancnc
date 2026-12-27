@@ -509,9 +509,8 @@ def test_an_update_goes_over_to_main_once_its_branch_is_merged(
         assert _checked_out(computer) == version
 
 
-def test_a_branch_that_takes_over_main_is_not_merged_itself(computer: Computer) -> None:
-    """Auf GitHub genügt dafür der Knopf „Update branch“. ``main`` steckt dann im Zweig, nicht
-    umgekehrt, und die Maschine bekäme eine ältere Fassung als die eingerichtete."""
+def _follows_the_next_one(computer: Computer) -> None:
+    """Der Zweig ist übernommen, und jemand richtet den nächsten ein, der bei ``main`` beginnt."""
     _on_a_branch(computer)
     computer.is_merged("squash")
     assert computer.run("update.sh").returncode == 0
@@ -519,13 +518,57 @@ def test_a_branch_that_takes_over_main_is_not_merged_itself(computer: Computer) 
     computer.publish("work", branch="next")
     computer.git("fetch", "--quiet")
     computer.git("switch", "--quiet", "next")
-    computer.publish("hotfix")
-    computer.takes_over_main("next")
+
+
+@pytest.mark.parametrize("does", ["takes over main", "takes its work back"])
+def test_a_branch_that_contains_main_is_not_merged_itself(computer: Computer, does: str) -> None:
+    """Auf GitHub genügt dafür der Knopf „Update branch“. ``main`` steckt dann im Zweig, nicht
+    umgekehrt, und die Maschine bekäme eine ältere Fassung als die eingerichtete. Ebenso, wenn er
+    nur zurücknimmt, was er getan hat, und dann wieder so aussieht wie ``main``."""
+    _follows_the_next_one(computer)
+    if does == "takes over main":
+        computer.publish("hotfix")
+        computer.takes_over_main("next")
+    else:
+        computer.takes_back("next")
     computer.publish("more-work", branch="next")
     result = computer.run("update.sh")
     assert result.returncode == 0, result.stderr
     assert computer.service == Service("more-work", "more-work", computer.data)
     assert "folgt dem Zweig next." in result.stdout
+
+
+@pytest.mark.parametrize("option", ["--single-branch", "--depth=1"])
+def test_a_clone_of_only_one_branch_is_updated_as_well(computer: Computer, option: str) -> None:
+    """``origin/main`` gibt es darin nicht. Jedes Update endete mit „bad revision“, ohne einen
+    Ausweg zu nennen, und davor hätte es nie bemerkt, dass der Zweig übernommen ist."""
+    computer.follows("its-own-branch")
+    computer.is_cloned_with(option)
+    _installed(computer)
+    for version in ("newer", "newest", "even-newer"):
+        if version == "newest":
+            computer.is_merged("squash")
+        if version != "newer":
+            computer.publish(version)
+        result = computer.run("update.sh")
+        assert result.returncode == 0, result.stderr
+        assert ("ist in main übernommen" in result.stdout) == (version == "newest")
+        assert computer.service == Service(version, version, computer.data)
+        assert _checked_out(computer) == version
+    # Einmal eintragen genügt.
+    assert computer.git("config", "--get-all", "remote.origin.fetch").count("\n") == 2
+
+
+def test_an_update_that_cannot_see_main_says_what_helps(computer: Computer) -> None:
+    """Etwa, weil die Platte voll ist und git sich nicht merken kann, dass es main holen soll."""
+    computer.follows("its-own-branch")
+    computer.is_cloned_with("--single-branch")
+    before = _installed(computer).service
+    computer.fails("git * config --add *")
+    result = computer.run("update.sh")
+    assert result.returncode != 0
+    assert "Der neue Stand ließ sich nicht holen" in result.stderr
+    assert (computer.service, _checked_out(computer)) == (before, "new")
 
 
 @pytest.mark.parametrize("how", ["merge", "squash", "fast forward", "not at all", "no branch"])
@@ -558,9 +601,7 @@ def test_an_update_never_loses_what_someone_committed(
     assert "update.sh: Das" not in result.stderr
     assert mine.exists()
     assert (computer.service, computer.has_window) == (before, True)
-    (exactly,) = _guide(repository_root, _EXACTLY)
-    target = branch if how == "not at all" else "main"
-    computer.types(exactly.replace(exactly.split()[-4], target))
+    computer.types(_exactly(repository_root, branch if how == "not at all" else "main"))
     result = computer.run("update.sh")
     assert result.returncode == 0, result.stderr
     assert computer.service == Service("newest", "newest", computer.data)
@@ -612,6 +653,31 @@ def test_an_update_names_the_way_to_main_if_it_cannot_tell(computer: Computer, g
     assert computer.service == Service("newest", "newest", computer.data)
 
 
+def _exactly(repository_root: Path, branch: str) -> str:
+    """Setze in den Befehl der Anleitung diesen Zweig ein."""
+    (command,) = _guide(repository_root, _EXACTLY)
+    return command.replace(_branch_in(command), branch)
+
+
+def _branch_in(command: str) -> str:
+    """Nenne den Zweig in dem Befehl. Sein Name steht darin nur einmal."""
+    (branch,) = re.findall(r"zweig=(\S+);", command)
+    assert command.count(branch) == 1
+    return str(branch)
+
+
+def test_the_guide_takes_no_version_from_before(computer: Computer, repository_root: Path) -> None:
+    """# SAFETY: Mit ``main`` eingegeben, solange dort noch die Fassung von vor LP-8 steht, öffnete
+    das nächste Fenster eine Seite ohne Zugang und ohne „Stopp“."""
+    _on_a_branch(computer)
+    with pytest.raises(subprocess.CalledProcessError):
+        computer.types(_exactly(repository_root, "main"))
+    assert _checked_out(computer) == "new"
+    computer.git("fetch", "--quiet")
+    computer.types(_exactly(repository_root, "its-own-branch"))
+    assert _checked_out(computer) == "newer"
+
+
 def test_nobody_is_sent_to_a_main_from_before(computer: Computer) -> None:
     """# SAFETY: Auf ``main`` steht noch die Fassung von vor LP-8. Mit ihr öffnete der Kiosk eine
     Seite ohne Zugang und ohne „Stopp“, und beide Skripte lehnten danach ab (B-155)."""
@@ -650,7 +716,7 @@ def test_half_a_pull_by_hand_can_be_finished(
     """Git hat neue Dateien schon hingelegt und den Zweig noch nicht umgestellt. Dann hält es sie
     für fremde und holt nichts mehr (B-155)."""
     (exactly,) = _guide(repository_root, _EXACTLY)
-    branch = exactly.split()[-4]
+    branch = _branch_in(exactly)
     if branch != "main":  # Solange die Anleitung einen Zweig nennt.
         computer.follows(branch)
     computer.publish("newer", computer.program / "deploy/update.sh")

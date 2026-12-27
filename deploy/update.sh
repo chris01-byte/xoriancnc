@@ -111,10 +111,17 @@ for script in "$script_directory"/*.sh; do
     || die "$script ist leer, wie nach einem Stromausfall. $(see 'Nach einem Stromausfall mitten im Update')"
 done
 
+# Wer nur einen Zweig geklont hat (--single-branch, --depth), bekäme main nie zu sehen.
+all_branches='+refs/heads/*:refs/remotes/origin/*'
+if ! in_repository config --get-all remote.origin.fetch | grep -xF -- "$all_branches" >/dev/null; then
+  in_repository config --add remote.origin.fetch "$all_branches" || true
+  sync
+fi
 not_fetched="Der neue Stand ließ sich nicht holen, es bleibt bei der alten Fassung. Fehlt das Netz?
 $broken"
 # Ohne --prune gälte ein Zweig, den es nicht mehr gibt, für immer als unverändert.
-if ! in_repository fetch --quiet --prune || ! before="$(in_repository rev-parse HEAD)"; then
+if ! in_repository fetch --quiet --prune || ! before="$(in_repository rev-parse HEAD)" \
+  || ! in_repository rev-parse --verify --quiet origin/main >/dev/null; then
   die "$not_fetched"
 fi
 branch="$(in_repository symbolic-ref --quiet --short HEAD || true)"
@@ -126,23 +133,29 @@ goes_over_to_main=false
 main_is_new_enough() {
   in_repository cat-file -e origin/main:deploy/build.sh 2>/dev/null
 }
-# is_in_main COMMITS…: Hatte main schon einmal genau den Inhalt eines dieser Stände? Nach dem Übernehmen
-# heißen die Commits dort vielleicht anders, der Inhalt ist derselbe.
-is_in_main() {
-  local contents
+# main_had SEIT COMMITS…: Hatte main genau den Inhalt eines dieser Stände, und zwar erst, seit es sich vom
+# Stand SEIT getrennt hat? Ist SEIT leer, zählt alles. Nach dem Übernehmen heißen die Commits dort
+# vielleicht anders, der Inhalt ist derselbe.
+main_had() {
+  local since="$1" contents
+  shift
   contents="$(in_repository log --format=%T "$@" --)"
   # Mit „grep -q“ bräche git mittendrin ab, und das gälte als Nein.
-  [[ -n "$contents" ]] && in_repository log --format=%T origin/main -- | grep -xF -- "$contents" >/dev/null
+  [[ -n "$contents" ]] \
+    && in_repository log --format=%T origin/main ${since:+"^$since"} -- | grep -xF -- "$contents" >/dev/null
 }
 # Übernommen ist der Zweig auch, wenn erst ein neuerer Stand als der eingerichtete in main steckt. Was er
-# selbst aus main geholt hat, zählt nicht.
+# selbst aus main geholt hat, zählt nicht. Und nimmt er nur zurück, was er getan hat, sieht er wieder so
+# aus wie main, bevor er begann.
 is_merged() {
-  is_in_main -1 "$before" && return 0
-  [[ -n "$target" ]] && { is_in_main -1 "$target" || is_in_main "$before..$target" ^origin/main; }
+  main_had "" -1 "$before" && return 0
+  [[ -n "$target" ]] || return 1
+  in_repository merge-base --is-ancestor "$target" origin/main \
+    || main_had "$before" -1 "$target" || main_had "$before" "$before..$target" ^origin/main
 }
 # Was gibt es nur auf diesem Rechner? Ein Update darf nichts davon verwerfen.
 own=""
-if [[ -n "$target" ]] && ! is_in_main -1 "$before"; then
+if [[ -n "$target" ]] && ! main_had "" -1 "$before"; then
   own="$(in_repository log -n 5 --format='  %h %s' "$before" ^"$target" ^origin/main --)"
 fi
 # GitHub lässt einen übernommenen Zweig stehen. Ohne das hier bekäme die Maschine nie mehr etwas Neues,
@@ -157,7 +170,7 @@ if [[ -z "$target" ]]; then
   why="Den Zweig $branch, dem diese Installation folgt, gibt es auf GitHub nicht mehr."
   [[ -n "$branch" ]] || why='Diese Installation folgt keinem Zweig.'
   main_is_new_enough || die "$why Es bleibt bei der alten Fassung, in main steht nur eine noch ältere.
-Wie der neue Zweig heißt, steht hier: https://github.com/chris01-byte/xoriancnc/branches
+Der neue ist wohl der, der hier zuletzt geändert wurde: https://github.com/chris01-byte/xoriancnc/branches
 $(see "$exactly")"
   die "$why Es bleibt bei der alten Fassung.
 Um von jetzt an main zu folgen, eingeben:

@@ -7022,21 +7022,19 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Heißen die Commits in main anders, erkennt das Update das Übernehmen nicht",
         UPDATE_SCRIPT,
-        '  [[ -n "$contents" ]] && in_repository log --format=%T origin/main -- | grep -xF -- '
-        '"$contents" >/dev/null\n',
-        '  in_repository merge-base --is-ancestor "$before" origin/main\n',
+        '  contents="$(in_repository log --format=%T "$@" --)"\n',
+        '  in_repository merge-base --is-ancestor "${@: -1}" origin/main; return\n',
     ),
     Mutation(
         "Geht es auf dem übernommenen Zweig weiter, holt das Update das Unfertige",
         UPDATE_SCRIPT,
-        '  is_in_main -1 "$before" && return 0\n',
+        '  main_had "" -1 "$before" && return 0\n',
         "",
     ),
     Mutation(
         "Ist eine ältere Fassung des Zweigs eingerichtet, übersieht das Update das Übernehmen",
         UPDATE_SCRIPT,
-        '  [[ -n "$target" ]] && { is_in_main -1 "$target" || is_in_main "$before..$target" '
-        "^origin/main; }\n",
+        '  [[ -n "$target" ]] || return 1\n',
         "  return 1\n",
     ),
     Mutation(
@@ -7410,14 +7408,44 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ist ein Stand dazwischen übernommen, übersieht das Update das Übernehmen",
         UPDATE_SCRIPT,
-        ' || is_in_main "$before..$target" ^origin/main; }',
-        "; }",
+        ' || main_had "$before" "$before..$target" ^origin/main\n',
+        "\n",
     ),
     Mutation(
         "Holt der Zweig etwas aus main, gilt er als übernommen, und die Fassung wird älter",
         UPDATE_SCRIPT,
-        '"$before..$target" ^origin/main; }',
-        '"$before..$target"; }',
+        '"$before..$target" ^origin/main\n',
+        '"$before..$target"\n',
+    ),
+    Mutation(
+        "Nimmt der Zweig zurück, was er getan hat, gilt er als übernommen",
+        UPDATE_SCRIPT,
+        ' ${since:+"^$since"} -- |',
+        " -- |",
+    ),
+    Mutation(
+        "Hat jemand etwas festgehalten, sieht das Update den übernommenen Zweig nicht",
+        UPDATE_SCRIPT,
+        '  in_repository merge-base --is-ancestor "$target" origin/main \\\n    || main_had',
+        "  main_had",
+    ),
+    Mutation(
+        "Wer nur einen Zweig geklont hat, bekommt kein Update mehr",
+        UPDATE_SCRIPT,
+        '  in_repository config --add remote.origin.fetch "$all_branches" || true\n',
+        "",
+    ),
+    Mutation(
+        "Fehlt main, endet das Update mit einer Meldung von git statt mit einem Ausweg",
+        UPDATE_SCRIPT,
+        " \\\n  || ! in_repository rev-parse --verify --quiet origin/main >/dev/null; then\n",
+        "; then\n",
+    ),
+    Mutation(
+        "Wer nur einen Zweig geklont hat, dem fügt jedes Update dieselbe Zeile noch einmal an",
+        UPDATE_SCRIPT,
+        'grep -xF -- "$all_branches" >/dev/null; then',
+        "grep -xF -- nothing >/dev/null; then",
     ),
     Mutation(
         "Beim Wechsel zu main geht verloren, was jemand hier festgehalten hat",
@@ -7435,7 +7463,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Beginnt der Zweig neu, geht kein Update mehr, obwohl main alles hat",
         UPDATE_SCRIPT,
-        'if [[ -n "$target" ]] && ! is_in_main -1 "$before"; then',
+        'if [[ -n "$target" ]] && ! main_had "" -1 "$before"; then',
         'if [[ -n "$target" ]]; then',
     ),
 )

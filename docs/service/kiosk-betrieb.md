@@ -15,8 +15,8 @@ realen Betrieb verbindlich.
 - Ubuntu 26.04 mit GDM und LinuxCNC
 - Python 3.11+ mit dem Paket `python3-venv`, Node.js 22+ mit npm, Git, curl und openssl
 - Chromium (`chromium` oder `chromium-browser`), `xset` und `unclutter`
-- ein Clone dieses Repositorys unter `/opt/xoriancnc`. In den Ordnern von Benutzern
-  (`/home`, `/root`) sieht der Dienst ihn nicht
+- ein Clone dieses Repositorys unter `/opt/xoriancnc`, angelegt mit `git clone` ohne `--depth` und
+  `--single-branch`. In den Ordnern von Benutzern (`/home`, `/root`) sieht der Dienst ihn nicht
 
 Node.js und npm werden nur beim Bauen der Oberfläche benötigt. Im normalen
 Maschinenbetrieb hält ausschließlich `xoriand` den lokalen Port 8400; Chromium
@@ -149,8 +149,10 @@ Dateien, sondern in `sudo systemctl edit xoriand.service`. Dort überstehen sie 
 
 Solange der [Pull Request 13](https://github.com/chris01-byte/xoriancnc/pull/13) offen ist, folgt die
 Installation dessen Zweig, und `update.sh` sagt das jedes Mal am Ende. Ist er übernommen, wechselt es
-von selbst zu `main`. Nur wenn es das nicht erkennt und es den Zweig auf GitHub nicht mehr gibt,
-bleibt es bei der alten Fassung und nennt den Befehl für den Wechsel.
+von selbst zu `main`. Erkennt es das nicht und gibt es den Zweig auf GitHub nicht mehr, bleibt es bei
+der alten Fassung und nennt den Befehl für den Wechsel. Steht auf der Seite des Pull Requests oben
+„Merged", und `update.sh` sagt trotzdem noch, dass die Installation dem Zweig folgt, hilft
+[Genau die Fassung von GitHub nehmen](#genau-die-fassung-von-github-nehmen) mit `main`.
 
 Ist die Steuerung ausgefallen, antwortet der Dienst nicht oder ist er noch von vor LP-8, wissen
 die Skripte nicht, ob die Maschine steht. Dann nennen sie den Ausweg: selbst nachsehen, auch nach
@@ -237,13 +239,16 @@ jemand auf diesem Rechner daran geändert hat. Nullpunkte, Werkzeuge, Profile un
 woanders und bleiben:
 
 ```bash
-sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc switch -f -C claude/hopeful-maxwell-tedi6s origin/claude/hopeful-maxwell-tedi6s && sync"
+sudo sh -c 'zweig=claude/hopeful-maxwell-tedi6s; cd /opt/xoriancnc && git -c safe.directory="*" cat-file -e origin/$zweig:deploy/build.sh && git -c safe.directory="*" -c core.fsync=all switch -f -C $zweig origin/$zweig && sync'
 ```
 
 Steht auf der Seite des [Pull Requests 13](https://github.com/chris01-byte/xoriancnc/pull/13) oben
-„Merged", ist er übernommen. Dann in dem Befehl beide Male `main` statt
-`claude/hopeful-maxwell-tedi6s` eingeben. Nennt `update.sh` eine Seite mit dem Namen eines anderen
-Zweigs, beide Male diesen.
+„Merged", ist er übernommen. Dann in dem Befehl `main` statt `claude/hopeful-maxwell-tedi6s`
+eingeben. Nennt `update.sh` die Seite mit allen Zweigen, dort den nehmen, der zuletzt geändert wurde.
+
+Der Befehl sieht zuerst nach, ob dieser Zweig LP-8 schon enthält. Sagt git „does not exist" oder
+„invalid object name", enthält er es nicht, oder der Name ist falsch geschrieben. Dann ist nichts
+geändert.
 
 Danach das Update wiederholen. Bei einer Installation von vor LP-8 stattdessen installieren, wie
 [oben](#eine-installation-von-vor-lp-8) beschrieben.
