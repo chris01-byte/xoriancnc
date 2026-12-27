@@ -205,7 +205,7 @@ def test_the_last_question_comes_right_before_the_end_of_the_service(
         ("install.sh", _from_before, "cp -a *"),
         ("install.sh", _from_before, "mv *xoriand.service.new *"),
         ("install.sh", _from_before, "no .git"),
-        ("install.sh", _from_before, "no linuxcnc"),
+        ("install.sh", _from_before, "python3 -c import ensurepip"),
     ],
 )
 def test_after_a_failure_the_machine_has_its_service(
@@ -224,8 +224,6 @@ def test_after_a_failure_the_machine_has_its_service(
         computer.does_not_fit()
     elif pattern == "no .git":
         (computer.program / ".git").rename(computer.folder / "git")
-    elif pattern == "no linuxcnc":
-        (computer.folder / "bin/linuxcnc").unlink()
     else:
         computer.fails(pattern)
 

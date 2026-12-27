@@ -609,7 +609,7 @@ def test_a_circle_right_after_zeroing_runs_to_the_end(workplace: Workplace) -> N
     rig = workplace.rig
     rig.move("G53 G0 X150.76817815453578 Y112.61268345859254 Z-24.690586310017537")
     for axis in "xyz":
-        rig.accept("wcs.zero_axis", axis=axis)
+        workplace.accept("wcs.zero_axis", axis=axis)
 
     text = "F1500\nG2 X0 Y0 Z-1 I6 J0\nG0 Z0\nM2\n"
     ended = workplace.run_to_the_end(text, "tool_length_unused")

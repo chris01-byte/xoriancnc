@@ -92,7 +92,7 @@ if [[ -e "$computer/disturbance" ]]; then
   elif [[ "$is_here" == true ]]; then
     case "$kind" in
       *"power failure")
-        [[ "$step" != *" merge "* ]] || touch "$program/.git/index.lock"
+        [[ "$step" != *" merge "* ]] || printf DIRC > "$program/.git/index.lock"
         [[ "$kind" == lucky* ]] || lose_what_is_not_on_the_disk
         kill -KILL 0
         ;;

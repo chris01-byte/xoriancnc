@@ -258,7 +258,7 @@ def test_the_sample_program_of_the_wiki_does_what_it_says(
     text = wiki.partition("```gcode\n")[2].partition("```")[0]
     assert text.count("\n") > 5
     workplace.accept("tool.table.update", tools=[_tool(1, 1, 50.0)])
-    workplace.rig.move("G10 L2 P1 X100 Y100 Z-110 R0")
+    workplace.type("G10 L2 P1 X100 Y100 Z-110 R0")
     workplace.load(text)
     check = workplace.check()
 
@@ -540,7 +540,7 @@ def test_a_second_start_in_g55_asks_first(
     workplace: Workplace, observer: Observer, end: str
 ) -> None:
     """# SAFETY: Das Programmende stellt auf G54 zurück. Das zweite Teil entstand daneben (B-75)."""
-    workplace.rig.move("G10 L2 P2 X50 Y0 Z0 R0")
+    workplace.type("G10 L2 P2 X50 Y0 Z0 R0")
     workplace.accept("wcs.set_active", wcs="g55")
     first = "%\n" if end == "%" else ""
     assert workplace.run_to_the_end(f"{first}G1 X20 F3000\n{end}\n") == "finished"
