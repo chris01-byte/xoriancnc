@@ -20,7 +20,7 @@ from core.program_store import ProgramStore, ProgramStoreError
 from core.state_machine import COORDINATE_SYSTEMS
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
-from core.zero_points import FIXED_PLACES, FirstSystem, ZeroPoints, origin_number, shift_number
+from core.zero_points import FIXED_PLACES, SystemUse, ZeroPoints, origin_number, shift_number
 from tests.fakes import (
     FakeMachineControl,
     FakePreviews,
@@ -560,12 +560,19 @@ class Zeros:
     def asks(self) -> list[object]:
         """Prüfe das Programm und nenne die Fragen."""
         system = self._chooses or COORDINATE_SYSTEMS.index(self.control.active_wcs) + 1
-        self.shop.previews.summary = replace(
-            FITS,
-            first_system=FirstSystem(system, 1, is_chosen=self._chooses != 0),
-            systems=(system,),
+        use = SystemUse(
+            system, 1, is_chosen=self._chooses != 0, own_shift=self._shifts_changed_by_the_program()
         )
+        self.shop.previews.summary = replace(FITS, systems=(use,))
         return _codes(self.shop.check())
+
+    def _shifts_changed_by_the_program(self) -> tuple[int, ...]:
+        """Fährt es ohne die Verschiebung denselben Weg, hat es sie selbst zurückgenommen."""
+        now, way = self.control.basis().zero, self.shop.previews.way
+        without = {axis: now.taking([shift_number(axis)], ZeroPoints()) for axis in range(3)}
+        return tuple(
+            axis for axis in range(3) if without[axis] != now and way(without[axis]) == way(now)
+        )
 
     def runs(self, *confirmed: str) -> None:
         """Starte. Was danach anders wird, war das Programm."""
@@ -576,6 +583,11 @@ class Zeros:
 
     def types(self, line: str) -> None:
         assert self.shop.run("mdi.execute", {"line": line})["status"] == "accepted"
+
+    def looks(self) -> None:
+        """Der Service sieht alle Zehntelsekunden in Status und Parameterdatei."""
+        basis = self.control.basis()
+        self.control.zero_points.follow(basis.zero, basis.finished_line)
 
 
 @pytest.fixture
@@ -690,17 +702,121 @@ def test_going_back_and_forth_with_g52_is_no_question(zeros: Zeros, back: str) -
         zeros.runs()
 
 
-@pytest.mark.parametrize("line", ["G92.1", "G52 X60"])
-def test_after_g92_nobody_knows_what_the_shift_was(zeros: Zeros, line: str) -> None:
-    """# SAFETY: Bei „G92 X0“ nennt er die Stelle. Um wie viel LinuxCNC dafür verschiebt, sieht er
-    nicht, und auch nicht, wo die Null liegt, wenn das wegfällt."""
+def test_zeroing_with_g92_and_back_is_no_question(zeros: Zeros) -> None:
+    """Zum Messen „G92 X0“ und danach „G92.1“: Alles ist wie vorher. Der Dialog riet trotzdem, den
+    richtigen Nullpunkt neu zu setzen (B-153)."""
     zeros.runs()
     zeros.types("G92 X0")
     zeros.control.g92 = (17.0, 0.0, 0.0)
     zeros.runs()
-    zeros.types(line)
-    zeros.control.g92 = (0.0 if line == "G92.1" else 60.0, 0.0, 0.0)
-    assert zeros.asks() != []
+    zeros.types("G92.1")
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    assert zeros.asks() == []
+
+
+def test_after_g92_nobody_knows_where_another_shift_leads(zeros: Zeros) -> None:
+    """# SAFETY: Bei „G92 X0“ nennt er die Stelle. Um wie viel LinuxCNC dafür verschiebt, sieht er
+    nicht, und „G52 X60“ zählt nicht von dieser Stelle aus."""
+    zeros.runs()
+    zeros.types("G92 X0")
+    zeros.control.g92 = (17.0, 0.0, 0.0)
+    zeros.runs()
+    zeros.types("G52 X60")
+    zeros.control.g92 = (60.0, 0.0, 0.0)
+    assert zeros.asks() == ["shift_changed"]
+
+
+def test_what_a_second_device_may_not_do_takes_nothing_from_the_first(zeros: Zeros) -> None:
+    """# SAFETY: Ein Gerät tippt „G52 X60“, und bevor es gilt, drückt jemand am zweiten „G54“.
+    LinuxCNC ist beschäftigt und lehnt ab. Danach fragte niemand mehr, wenn ein Programm die
+    Verschiebung zurücknahm (B-151)."""
+    zeros.asks()
+    control = zeros.control
+    control.finishes_lines = False
+    zeros.types("G52 X60")
+    control.answers["wcs.set_active"] = Answer("busy", begun=False)
+    assert zeros.shop.run("wcs.set_active", {"wcs": "g54"})["reason"] == "busy"
+    # Erst jetzt kommt sie an und läuft zu Ende.
+    control.g92 = (60.0, 0.0, 0.0)
+    control.finish_the_line()
+    assert zeros.asks() == []
+    zeros.loads(way_without_shift())
+    assert zeros.asks() == ["shift_changed"]
+
+
+def test_two_devices_never_set_something_at_the_same_moment(zeros: Zeros) -> None:
+    """# SAFETY: An den Zahlen in LinuxCNC wäre nicht zu sehen, wer davon was gesetzt hat."""
+    checked = start_params(zeros.shop.check())
+    control, service = zeros.control, zeros.shop.service
+    control.silent = {"wcs.zero_axis"}
+
+    async def both() -> list[dict[str, object]]:
+        first = asyncio.create_task(execute(service, "wcs.zero_axis", {"axis": "x"}, client="a"))
+        await asyncio.sleep(0)
+        others = [
+            await execute(service, "mdi.execute", {"line": "G52 X60"}, client="b"),
+            await execute(service, "program.start", checked, client="b"),
+        ]
+        control.open[0].set_result(Answer())
+        return [await first, *others]
+
+    answers = asyncio.run(both())
+    assert [answer.get("reason") for answer in answers] == [None, "busy", "busy"]
+    assert control.names[-1] == "wcs.zero_axis"
+    control.silent = set()
+    assert zeros.shop.run("mdi.execute", {"line": "G52 X60"})["status"] == "accepted"
+
+
+@pytest.mark.parametrize("what", ["stopped", "no answer"])
+def test_what_linuxcnc_may_not_have_done_is_a_question(zeros: Zeros, what: str) -> None:
+    """# SAFETY: „G52 X60“ aus einem Programm gilt noch. Er tippt „G4 P1 G92.1“ und stoppt in der
+    Pause, oder die Antwort geht verloren. Die Verschiebung gilt weiter und zählte als bekannt: Das
+    nächste Programm bohrte 60 mm daneben (B-152)."""
+    zeros.runs()
+    zeros.control.g92 = (60.0, 0.0, 0.0)
+    if what == "stopped":
+        zeros.control.finishes_lines = False
+        zeros.types("G4 P1 G92.1")
+    else:
+        zeros.control.answers["mdi.execute"] = ControlUnavailableError("Probe")
+        zeros.shop.run("mdi.execute", {"line": "G92.1"})
+    assert zeros.asks() == ["shift_changed"]
+    finding = zeros.shop.check()["data"]["findings"][0]  # type: ignore[index]
+    assert "Ob für G54 eine Verschiebung gelten soll" in finding["message"]
+    assert "Jetzt gilt X 60 mm." in finding["message"]
+    # Gibt er die Zeile noch einmal ein, ist alles gut.
+    zeros.control.answers.clear()
+    zeros.control.finishes_lines = True
+    zeros.types("G92.1")
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    assert zeros.asks() == []
+
+
+def test_a_typing_error_is_no_reason_to_ask(zeros: Zeros) -> None:
+    """Die Meldung sagt ihm, dass nichts geschehen ist. Danach darf ihn niemand fragen."""
+    zeros.asks()
+    zeros.control.answers["mdi.execute"] = Answer("not_executed", "Probe")
+    assert zeros.shop.run("mdi.execute", {"line": "G52 X60 Y"})["status"] == "rejected"
+    assert zeros.asks() == []
+    # Hat LinuxCNC davor doch etwas geändert, fragt der Dialog.
+    zeros.control.g92 = (60.0, 0.0, 0.0)
+    assert zeros.asks() == ["shift_changed"]
+
+
+def test_a_start_that_was_refused_at_once_takes_nothing_away(zeros: Zeros) -> None:
+    """# SAFETY: Ein zweites Gerät drückt „Start“, während „G52 X60“ noch läuft."""
+    checked = start_params(zeros.shop.check())
+    control, revision = zeros.control, zeros.control.revision
+    control.finishes_lines = False
+    zeros.types("G52 X60")
+    control.revision = revision
+    control.answers["program.start"] = Answer("busy", begun=False)
+    assert zeros.shop.run("program.start", checked)["reason"] == "busy"
+    control.g92 = (60.0, 0.0, 0.0)
+    control.finish_the_line()
+    assert zeros.asks() == []
+    zeros.loads(way_without_shift())
+    assert zeros.asks() == ["shift_changed"]
 
 
 def test_the_same_amount_in_the_other_vice_counts_as_well(zeros: Zeros) -> None:
@@ -933,7 +1049,7 @@ def test_another_device_takes_no_doubt_away(zeros: Zeros) -> None:
     control.tool_length_mm = 30.0
     zeros.asks()
     control.origin["z"] -= 5.0
-    control.zero_points.follow(control.basis().zero)
+    zeros.looks()
     assert zeros.asks() == ["origin_changed"]
 
 
@@ -953,7 +1069,7 @@ def test_another_device_does_not_interrupt_a_typed_line(
         zeros.control.g92 = (17.0, 0.0, 0.0)
     else:
         zeros.control.origin["x"] += 60.0
-    zeros.control.zero_points.follow(zeros.control.basis().zero)
+    zeros.looks()
     assert zeros.asks() == asks
 
 
@@ -1057,10 +1173,9 @@ def test_what_the_operator_does_right_after_a_run_is_known_at_once(zeros: Zeros,
     else:
         zeros.shop.run("wcs.zero_axis", {"axis": "x"})
     zeros.control.origin["x"] = 30.0
-    now = zeros.control.basis().zero
-    zeros.control.zero_points.follow(now)
+    zeros.looks()
     known = zeros.control.zero_points.known
-    assert known is not None and known.points == now
+    assert known is not None and known.points == zeros.control.basis().zero
     assert zeros.asks() == []
 
 
@@ -1092,7 +1207,7 @@ def test_a_check_with_a_status_from_before_the_start_changes_nothing(zeros: Zero
     zeros.asks()
     zeros.types("G4 P0")
     zeros.control.origin["x"] = 70.0
-    zeros.control.zero_points.follow(zeros.control.basis().zero)
+    zeros.looks()
     zeros.control.revision += 1
     assert zeros.asks() == ["origin_changed"]
 
@@ -1104,7 +1219,7 @@ def test_what_changes_once_a_start_is_sent_was_not_the_operator(zeros: Zeros, st
     zeros.types("G10 L2 P1 X20")
     zeros.control.origin["x"] = 20.0
     checked = start_params(zeros.shop.check())
-    control, memory = zeros.control, zeros.control.zero_points
+    control = zeros.control
     before = control.basis().zero
     if not starts:
         control.answers["program.start"] = Answer("not_executed", "Probe")
@@ -1113,9 +1228,9 @@ def test_what_changes_once_a_start_is_sent_was_not_the_operator(zeros: Zeros, st
     def and_another_device_checks(*order: Any) -> Any:
         answer = request(*order)
         if order[0] == "program.start":
-            memory.look(before)
+            zeros.control.zero_points.look(before, control.finished_line)
             control.origin["x"] = 70.0
-            memory.follow(control.basis().zero)
+            zeros.looks()
         return answer
 
     control.request = and_another_device_checks  # type: ignore[method-assign]

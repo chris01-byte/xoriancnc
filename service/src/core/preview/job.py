@@ -13,7 +13,7 @@ from typing import Final, Literal
 
 from core.machine.offsets import Offsets
 from core.tool_data import ToolData, tool_documents, tools_from
-from core.zero_points import FirstSystem
+from core.zero_points import SystemUse
 
 Vector = tuple[float, float, float]
 PreviewErrorReason = Literal[
@@ -332,10 +332,9 @@ class Summary:
     zero_from_start_line: int | None = None
     """Hier legt es seinen Nullpunkt dorthin, wo die Maschine beim Start steht."""
     zeroed_otherwise: tuple[OtherZero, ...] = ()
-    first_system: FirstSystem | None = None
-    """``None``: Es fährt nirgends hin, wofür ein Nullpunkt zählt."""
-    systems: tuple[int, ...] = ()
-    """In diesen Nullpunktsystemen fährt es an Stellen, für die ein Nullpunkt zählt."""
+    systems: tuple[SystemUse, ...] = ()
+    """In diesen Nullpunktsystemen fährt es an Stellen, für die ein Nullpunkt zählt, der Reihe
+    nach."""
     differences: tuple[int | None, ...] = ()
     """Je anderem Stand aus ``PreviewJob.other_starts`` die Zeile, ab der es woandershin führe.
     ``None``: Es führe überall denselben Weg."""
@@ -391,12 +390,10 @@ class Summary:
                 OtherZero(**other)
                 for other in document["zeroed_otherwise"]  # type: ignore[attr-defined]
             ),
-            first_system=(
-                FirstSystem(**document["first_system"])  # type: ignore[arg-type]
-                if document["first_system"] is not None
-                else None
+            systems=tuple(
+                SystemUse(**{n: tuple(v) if isinstance(v, list) else v for n, v in use.items()})
+                for use in document["systems"]  # type: ignore[attr-defined]
             ),
-            systems=tuple(document["systems"]),  # type: ignore[arg-type]
             differences=tuple(document["differences"]),  # type: ignore[arg-type]
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]

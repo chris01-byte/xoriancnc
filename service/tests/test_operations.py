@@ -2293,6 +2293,73 @@ def test_a_command_that_comes_too_late_is_not_carried_out() -> None:
     assert bench.commands == []
 
 
+def test_a_refusal_says_whether_anything_has_begun() -> None:
+    """# SAFETY: Daran merkt der Service, ob noch gilt, was der Bediener vorher gesetzt hat."""
+    bench = Bench().ready()
+    never = [
+        bench.request("mdi.execute", line="G52 X60"),
+        bench.request("machine.enable", age=0.6),
+    ]
+    bench.enabled().homed()
+    never.append(bench.request("mdi.execute", line="M99"))
+    moving, second = (
+        bench.send("mdi.execute", line="G0 X300"),
+        bench.send("mdi.execute", line="G54"),
+    )
+    never.append(bench.answer(second))
+    reasons = [answer["reason"] for answer in never]
+    assert reasons == ["estop_active", "not_executed", "invalid_params", "busy"]
+    assert not any(answer["begun"] for answer in never)
+    assert bench.answer(moving)["begun"]
+
+    # Ein Stopp überholt, was noch wartet, und beendet, was schon läuft.
+    bench.run_until("idle")
+    zeroing = bench.send("wcs.zero_axis", axis="x", clears_shift=False)
+    bench.run_for(TICK_SECONDS)
+    stop = bench.send("program.stop")
+    dropped = bench.answer(zeroing)
+    assert (dropped["reason"], dropped["begun"]) == ("not_executed", True)
+    assert bench.answer(stop)["begun"]
+
+
+def test_only_a_line_that_ran_to_its_end_is_named() -> None:
+    """# SAFETY: Angenommen ist „G4 P1 G92.1“ sofort. Drückt jemand in der Pause „Stopp“, gilt die
+    Verschiebung weiter (B-152)."""
+    bench = Bench().ready().homed()
+
+    def finished() -> object:
+        machine = bench.status["machine"]
+        assert isinstance(machine, dict)
+        return machine["finished_line"]
+
+    assert finished() is None
+    first = bench.send("mdi.execute", line="G0 X20")
+    assert bench.answer(first)["status"] == "accepted"
+    assert (bench.activity, finished()) == ("moving", None)
+    bench.run_until("idle")
+    assert finished() == first
+
+    # Ein Knopf ist mit seiner Antwort fertig und keine Zeile.
+    assert bench.request("wcs.zero_axis", axis="x", clears_shift=False)["status"] == "accepted"
+    stopped = bench.send("mdi.execute", line="G0 X300")
+    assert bench.answer(stopped)["status"] == "accepted"
+    _stop(bench)
+    bench.run_until("idle")
+    assert finished() == first
+    # Auch nicht, wenn die Maschine dabei ausgeht, von selbst oder durch jemanden.
+    for goes_off in (
+        lambda: bench.request("machine.disable"),
+        lambda: bench.machine.lose_power(LinuxCncDouble.STATE_OFF),
+    ):
+        cut_off = bench.send("mdi.execute", line="G0 X300")
+        assert bench.answer(cut_off)["status"] == "accepted"
+        goes_off()
+        bench.run_until("off")
+        bench.run_for(1.0)
+        assert finished() == first
+        bench.enabled().homed()
+
+
 def test_answers_every_command_while_shutting_down() -> None:
     """Der Service wartet auf jede Antwort, auch beim Abschalten."""
     bench = _in_program()
@@ -2318,7 +2385,8 @@ def test_no_flood_of_commands_delays_the_heartbeat() -> None:
     stop = bench.send("program.stop")
     bench.run_for(TICK_SECONDS)
     assert "abort" in bench.commands
-    assert "überholt" in str(bench.answer(waiting)["message"])
+    overtaken = bench.answer(waiting)
+    assert "überholt" in str(overtaken["message"]) and not overtaken["begun"]
     assert bench.answer(stop)["status"] == "accepted"
     assert bench.chain.released
 

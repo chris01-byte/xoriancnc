@@ -84,6 +84,10 @@ class FakeMachineControl:
         self.tool_length_mm = self.tool_side_mm = 0.0
         """Der Versatz in Z und in X, mit dem LinuxCNC gerade rechnet."""
         self.parameters_version = 0
+        self.finished_line: str | None = None
+        self.finishes_lines = True
+        """MDI-Zeilen laufen sofort bis zu ihrem Ende. Sonst erst mit ``finish_the_line``."""
+        self._last_line: str | None = None
         self.zero_points = ZeroPointMemory()
         self.g92 = (0.0, 0.0, 0.0)
         # In jedem Nullpunktsystem liegt die Null an derselben Stelle.
@@ -151,9 +155,9 @@ class FakeMachineControl:
             raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
         self.requests.append((name, dict(params)))
         future: Future[Answer] = Future()
-        prepared = self.answers.get(name)
+        prepared, identifier = self.answers.get(name), f"{name} {len(self.requests)}"
         if name == "program.start" and params["revision"] != self.revision:
-            prepared = Answer("check_outdated")
+            prepared = Answer("check_outdated", begun=False)
         if name not in KEEPS_THE_CHECK_VALID:
             self.revision += 1
         if name in self.silent:
@@ -163,8 +167,16 @@ class FakeMachineControl:
         else:
             if prepared is None or prepared.reason is None:
                 self._take_effect(name, params)
-            future.set_result(prepared or Answer())
+                if name == "mdi.execute":
+                    self._last_line = identifier
+                    if self.finishes_lines:
+                        self.finish_the_line()
+            future.set_result(replace(prepared or Answer(), id=identifier))
         return future
+
+    def finish_the_line(self) -> None:
+        """Die letzte MDI-Zeile ist bis zu ihrem Ende gelaufen."""
+        self.finished_line = self._last_line
 
     def read_state(self) -> MachineState:
         if self.unreadable:
@@ -210,6 +222,7 @@ class FakeMachineControl:
             "aborted_change": self.aborted_change.as_document() if self.aborted_change else None,
             "run_interrupted": self.run_interrupted,
             "revision": self.revision,
+            "finished_line": self.finished_line,
         }
         _VALIDATOR.validate_machine_process(
             {
@@ -256,6 +269,7 @@ class FakeMachineControl:
             run_interrupted=self.run_interrupted,
             parameters=self.parameters,
             zero=self._zero(),
+            finished_line=self.finished_line,
             ini=b"",
         )
 

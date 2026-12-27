@@ -310,13 +310,14 @@ def test_the_zero_points_that_count_are_known_after_the_end(
 ) -> None:
     """# SAFETY: LinuxCNC schreibt beim Beenden noch einmal seine eigenen. Auf die Platte kommen die
     aus der letzten Meldung."""
-    before = runtime._parameters._offsets()
-    assert before is not None and before.wcs == "g55"
+    control.last["machine"]["finished_line"] = "c7"  # type: ignore[index]
+    offsets, finished = before = runtime._parameters._in_force()
+    assert offsets is not None and (offsets.wcs, finished) == ("g55", "c7")
 
     control.state = "failed"
 
     assert runtime.machine is None
-    assert runtime._parameters._offsets() == before
+    assert runtime._parameters._in_force() == before
 
 
 def test_a_program_begins_where_the_axes_were_sent(

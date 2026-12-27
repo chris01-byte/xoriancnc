@@ -54,6 +54,9 @@ Koordinatensystem man wählt. Hat ein Programm daran etwas geändert und führe 
 Stelle, fragt der Startdialog. Er nennt auch die Zeile, ab der es woandershin ginge. Bestätigen gilt nur für das,
 was er genannt hat. Danach ist es bekannt.
 
+Es zählt nur, was LinuxCNC ganz ausgeführt hat. Wer eine MDI-Zeile mit „Stopp“ abbricht, wird vor dem nächsten
+Programm gefragt. Dieselbe Zeile noch einmal bis zum Ende genügt.
+
 Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G92)“**.
 
 | Verstellt mit | So kommt man zurück |

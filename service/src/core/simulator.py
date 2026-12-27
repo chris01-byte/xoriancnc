@@ -95,6 +95,7 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     "tool_offset": _NOWHERE,
     "offsets": Offsets().as_document(),
     "revision": 0,
+    "finished_line": None,
     "aborted_change": None,
     "run_interrupted": False,
 }
@@ -125,7 +126,8 @@ class SimulatorRuntime:
         self._profile = profile
         self._runtime_directory = runtime_directory or default_runtime_directory(profile)
         self._parameters = ParameterFile(
-            self._runtime_directory / PARAMETER_FILE_NAME, offsets=self._valid_offsets
+            self._runtime_directory / PARAMETER_FILE_NAME,
+            in_force=self._in_force,
         )
         self._executable = executable
         self._halcmd_executable = halcmd_executable
@@ -371,12 +373,15 @@ class SimulatorRuntime:
         # machine, whatever the real one is doing (B-09).
         return self._control.status if self._control is not None else None
 
-    def _valid_offsets(self) -> Offsets | None:
-        """Nenne die Versätze, die gelten, auch nach dem Ende der Steuerung noch die letzten."""
+    def _in_force(self) -> tuple[Offsets | None, object]:
+        """Nenne die Versätze, die gelten, auch nach dem Ende der Steuerung noch die letzten, und
+        die letzte MDI-Zeile, die LinuxCNC bis zu ihrem Ende ausgeführt hat."""
         status = self._control.last_status if self._control is not None else None
         if status is None:
-            return None
-        return Offsets.from_document(cast(Mapping[str, object], _machine(status)["offsets"]))
+            return None, None
+        machine = _machine(status)
+        offsets = Offsets.from_document(cast(Mapping[str, object], machine["offsets"]))
+        return offsets, machine["finished_line"]
 
     def _activity_without_control(self) -> Activity:
         return "failed" if self.control_state == "failed" else "starting"
@@ -583,6 +588,7 @@ class SimulatorRuntime:
             tools={tool.number: tool for tool in tools.tools},
             aborted_change=AbortedChange.from_document(aborted) if aborted is not None else None,
             run_interrupted=cast(bool, machine["run_interrupted"]),
+            finished_line=machine["finished_line"],
             ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",
         )
 

@@ -76,15 +76,20 @@ def test_linuxcnc_works_in_memory_and_every_change_reaches_the_disk(
 def test_what_the_operator_knows_outlives_a_restart(memory: Path, stored: Path, link: Path) -> None:
     """# SAFETY: Abends lässt ein gestopptes Programm alles um 8 mm verschoben stehen. Danach fragt
     am Morgen der erste Start."""
-    file = ParameterFile(stored, memory)
+    finished: list[str] = []
+    file = ParameterFile(stored, memory, lambda: (None, finished[-1] if finished else None))
     file.open(link)
     now, act = ZeroPoints.read(file.read()), act_of("G10 L20 P1 X0", ZeroPoints())
     known = file.zero_points.begins(act, now, frozenset())
     assert known.points[ORIGIN_X] == 1.0
     # Der Bediener nullt. Was dabei herauskommt, liest der Service von selbst.
-    file.zero_points.done(act)
+    file.zero_points.accepted("line")
     _linuxcnc_saves(link, _parameters(p5221=2.0))
     note = stored.with_suffix(".known")
+    unclear = Known(ZeroPoints({ORIGIN_X: 1.0}), 1, frozenset({1}), unclear=frozenset({ORIGIN_X}))
+    assert _soon(lambda: file.zero_points.known == unclear)
+    # Dass sie zu Ende lief, sagt erst der Status. In der Datei ändert sich dabei nichts mehr.
+    finished.append("line")
     expected = Known(ZeroPoints({ORIGIN_X: 2.0}), 1, frozenset({1}))
     assert _soon(lambda: file.zero_points.known == expected)
     assert _soon(lambda: note.exists() and Known.from_text(note.read_bytes()) == expected)
@@ -111,7 +116,7 @@ def test_a_choice_that_changes_nothing_is_remembered(
     now = ZeroPoints.read(file.read())
     act = Act(2, chooses_system=True)
     assert file.zero_points.begins(act, now, frozenset()).points.system == 1
-    file.zero_points.done(act)
+    file.zero_points.done()
     expected = Known(ZeroPoints({SYSTEM: 2.0}), 2)
     assert _soon(lambda: file.zero_points.known == expected)
     file.close()
@@ -221,7 +226,7 @@ def test_a_new_zero_point_survives_a_crash_even_if_the_disk_hangs(
     valid = [Offsets(1, (1.0, 0.0, 0.0))]
     disk = threading.Event()
     monkeypatch.setattr("core.parameter_file.os.fsync", lambda _descriptor: disk.wait(20.0))
-    crashed = ParameterFile(stored, memory, lambda: valid[0])
+    crashed = ParameterFile(stored, memory, lambda: (valid[0], None))
     _opened_while_the_disk_works(crashed, link, disk)
     _linuxcnc_saves(link, _parameters(p5220=1.0, p5221=1.0, p5241=3.0))
     time.sleep(0.4)  # Jetzt hängt die Sicherung.
@@ -275,7 +280,7 @@ def test_what_linuxcnc_only_read_ahead_never_reaches_the_disk(
 ) -> None:
     """# SAFETY: Not-Aus im Programm und danach den Rechner ausschalten: Ein nie erreichtes G92
     verschob den Nullpunkt für immer (B-90)."""
-    file = ParameterFile(stored, memory, lambda: _VALID)
+    file = ParameterFile(stored, memory, lambda: (_VALID, None))
     file.open(link)
     _linuxcnc_saves(link, _parameters(**_READ_AHEAD))
     if ends == "saved":
@@ -295,7 +300,7 @@ def test_what_linuxcnc_only_read_ahead_never_reaches_the_disk(
 def test_the_preview_calculates_with_the_zero_points_that_count(
     memory: Path, stored: Path, link: Path
 ) -> None:
-    file = ParameterFile(stored, memory, lambda: _VALID)
+    file = ParameterFile(stored, memory, lambda: (_VALID, None))
     file.open(link)
     before = file.read()
     version = file.version
@@ -309,7 +314,7 @@ def test_the_preview_calculates_with_the_zero_points_that_count(
 
 def test_a_suspended_g92_stays_where_it_was(memory: Path, stored: Path, link: Path) -> None:
     """Nach G92.2 merkt sich LinuxCNC die Werte für G92.3."""
-    file = ParameterFile(stored, memory, lambda: Offsets(1, (1.0, 0.0, 0.0)))
+    file = ParameterFile(stored, memory, lambda: (Offsets(1, (1.0, 0.0, 0.0)), None))
     file.open(link)
     suspended = _parameters(p5210=0.0, p5211=7.0, p5221=1.0, p5220=1.0)
     _linuxcnc_saves(link, suspended)
@@ -322,7 +327,7 @@ def test_without_a_place_in_memory_the_last_word_is_still_right(
     memory: Path, stored: Path, link: Path
 ) -> None:
     """Dann schreibt LinuxCNC selbst auf die Platte. Berichtigen lässt es sich erst am Ende."""
-    file = ParameterFile(stored, memory / "missing", lambda: _VALID)
+    file = ParameterFile(stored, memory / "missing", lambda: (_VALID, None))
     file.open(link)
     _linuxcnc_saves(link, _parameters(**_READ_AHEAD))
     file.close()

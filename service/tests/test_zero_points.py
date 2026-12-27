@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from core.machine.offsets import Offsets
@@ -12,8 +14,8 @@ from core.zero_points import (
     SHIFTS,
     SYSTEM,
     Act,
-    FirstSystem,
     Known,
+    SystemUse,
     ZeroPointMemory,
     ZeroPoints,
     fixed_place_number,
@@ -28,7 +30,9 @@ X, Y, Z = range(3)
 NONE: frozenset[int] = frozenset()
 ORIGIN_X = origin_number(1, X)
 G55_X = origin_number(2, X)
-INHERITED = FirstSystem(1, 1, is_chosen=False)
+ORIGIN_Y = origin_number(1, Y)
+INHERITED = SystemUse(1, 1, is_chosen=False)
+TAKES_IT_BACK = SystemUse(1, 1, is_chosen=False, own_shift=(X, Y, Z))
 
 
 _NAMES = {
@@ -57,6 +61,7 @@ class Operator:
     """Der Bediener und sein Service."""
 
     def __init__(self) -> None:
+        self.finished: str | None = None
         self.memory = ZeroPointMemory()
         self.now = _with()
         self.memory.look(self.now)
@@ -64,39 +69,41 @@ class Operator:
     def leaves(self, **changes: float) -> None:
         """Ein Programm lässt das hier stehen. Alles andere bleibt."""
         self.now = _changed(self.now, changes)
-        self.memory.follow(self.now)
+        self.memory.follow(self.now, self.finished)
 
     def types(self, line: str, wrong_axes: frozenset[int] = NONE, **changes: float) -> Known:
-        """Gib eine Zeile ein. ``changes`` hat LinuxCNC danach geändert."""
-        return self.sets(act_of(line, self.now), wrong_axes, **changes)
+        """Gib eine Zeile ein, und sie läuft zu Ende. ``changes`` hat LinuxCNC danach geändert."""
+        self.begins_to_type(line, wrong_axes)
+        self.leaves(**changes)
+        self.finished = line
+        return self.knows()
+
+    def begins_to_type(self, line: str, wrong_axes: frozenset[int] = NONE) -> None:
+        """Gib eine Zeile ein. LinuxCNC hat sie angenommen, mehr weiß noch niemand."""
+        self.memory.begins(act_of(line, self.now), self.now, wrong_axes, self.finished)
+        self.memory.accepted(line)
 
     def zeroes(self, axis: int, **changes: float) -> Known:
         """Drücke „auf 0 setzen“."""
         system = self.now.system
-        return self.sets(Act(system, places=frozenset({origin_number(system, axis)})), **changes)
-
-    def sets(self, act: Act, wrong_axes: frozenset[int] = NONE, **changes: float) -> Known:
-        self.memory.begins(act, self.now, wrong_axes)
-        self.now = _changed(self.now, changes)
-        self.memory.done(act)
+        act = Act(system, places=frozenset({origin_number(system, axis)}))
+        self.memory.begins(act, self.now, NONE, self.finished)
+        self.leaves(**changes)
+        self.memory.done()
         return self.knows()
 
     def knows(self) -> Known:
-        return self.memory.look(self.now)
+        return self.memory.look(self.now, self.finished)
 
     def zero_of(self, system: int) -> tuple[float, ...]:
         """Dort liegt die Null, soweit er weiß."""
         return self.knows().believed.zero_of(system)
 
-    def starts(
-        self, *asked: int, first: FirstSystem | None = INHERITED, keeps_shift: bool = True
-    ) -> Known:
+    def starts(self, *asked: int, use: SystemUse | None = INHERITED) -> Known:
         """Prüfe, bestätige alles, was gefragt ist, und starte."""
-        known, systems = self.knows(), [first.system] if first is not None else []
+        known = self.knows()
         self.memory.program_begins()
-        self.memory.confirm(
-            known.confirming(self.now, asked, systems, first, keeps_shift=keeps_shift)
-        )
+        self.memory.confirm(known.confirming(self.now, asked, (use,) if use else ()))
         return self.knows()
 
 
@@ -148,9 +155,11 @@ def test_half_a_note_is_no_note(content: bytes) -> None:
 def test_the_note_survives_as_a_whole() -> None:
     points = _with(system=2.0, shift_z=-8.25, suspended_x=3.0, rotation=60.0, g28_z=-4.0)
     last = origin_number(9, Z)
-    known = Known(points, 3, frozenset({1, 3, 9}), {last: -0.2}, {G55_X: 60.0}, frozenset({5243}))
+    here, height = frozenset({G55_X}), frozenset({5243})
+    known = Known(points, 3, frozenset({1, 3, 9}), {last: -0.2}, {G55_X: 60.0}, here, height)
     assert Known.from_text(known.as_text()) == known
-    everything = Known(points, 3, frozenset({1}), {last: 1.0}, {last: 2.0}, frozenset({last}))
+    end = frozenset({last})
+    everything = Known(points, 3, frozenset({1}), {last: 1.0}, {last: 2.0}, end, end, end)
     assert Known.from_text(everything.as_text()) == everything
     # Fehlt nur die letzte Zeile, ist es keiner mehr.
     assert Known.from_text(known.as_text().rsplit(b"\n", 2)[0]) is None
@@ -199,51 +208,198 @@ def test_what_the_operator_sets_he_knows(operator: Operator) -> None:
 
 def test_it_is_known_at_once(operator: Operator) -> None:
     """Schaltet er gleich danach den Rechner aus, muss es schon auf der Platte sein."""
-    memory, act = operator.memory, act_of("G10 L2 P1 X20", operator.now)
-    memory.begins(act, operator.now, NONE)
-    memory.follow(_with(origin_x=20.0))
-    before = memory.known
-    assert before is not None and before.points[ORIGIN_X] == 10.0
-    memory.done(act)
+    memory = operator.memory
+    memory.follow(operator.now)
+    assert not memory.is_behind
+    operator.begins_to_type("G10 L2 P1 X20")
     assert memory.is_behind
     # Die Datei von LinuxCNC kommt manchmal erst nach der Antwort.
     for now in (_with(origin_x=10.0), _with(origin_x=20.0)):
-        memory.follow(now)
+        memory.follow(now, "G10 L2 P1 X20")
         assert not memory.is_behind
     known = memory.known
-    assert known is not None and known.points[ORIGIN_X] == 20.0
+    assert known is not None and (known.points[ORIGIN_X], known.unclear) == (20.0, NONE)
 
 
 def test_a_number_that_comes_late_spoils_nothing(operator: Operator) -> None:
     """# SAFETY: Ein Programm hat sein „G52 X60“ zurückgenommen. Er tippt „G52 X30“ in G55, und in
     der Datei steht noch 0. Das hieße, seine Verschiebung wäre überall weg, auch die für G54."""
     operator.types("G52 X60", shift_x=60.0)
-    operator.starts(first=IN_G55)
+    operator.starts(use=IN_G55)
     operator.leaves(shift_x=0.0, system=2.0)
-    act = act_of("G52 X30", operator.now)
-    operator.memory.begins(act, operator.now, NONE)
-    operator.memory.done(act)
-    operator.leaves()
+    operator.types("G52 X30")
     operator.leaves(shift_x=30.0)
     assert (operator.zero_of(1)[X], operator.zero_of(2)[X]) == (70.0, 30.0)
 
 
-def test_what_linuxcnc_refuses_changes_nothing(operator: Operator) -> None:
-    """# SAFETY: Vorher hat ein Programm G54 verstellt. Seine Zeile dazu scheitert."""
-    operator.leaves(origin_x=70.0)
-    operator.memory.begins(act_of("G10 L2 P1 X20", operator.now), operator.now, NONE)
-    assert operator.knows().points[ORIGIN_X] == 10.0
+# ---- Was LinuxCNC nicht oder nicht ganz ausführt -------------------------------------------------
 
 
-def test_two_devices_do_not_vouch_for_each_other(operator: Operator) -> None:
-    """# SAFETY: Beide setzen im selben Augenblick etwas. Wird das zweite abgelehnt, gilt es nicht,
-    nur weil das erste gelang."""
-    operator.leaves(origin_x=70.0)
-    first, second = (act_of(line, operator.now) for line in ("G55", "G10 L2 P1 X20"))
-    operator.memory.begins(first, operator.now, NONE)
-    operator.memory.begins(second, operator.now, NONE)
-    operator.memory.done(first)
-    assert operator.knows().points[ORIGIN_X] == 10.0
+@pytest.mark.parametrize("line", ["G54", "G52 X0", "G10 L2 P1 X20"])
+def test_a_command_refused_on_a_second_device_takes_nothing_away(
+    operator: Operator, line: str
+) -> None:
+    """# SAFETY: Ein Gerät tippt „G52 X60“. Gleich danach drückt jemand am zweiten etwas, und
+    LinuxCNC ist noch beschäftigt. Danach wusste der Service nichts mehr von der Verschiebung, und
+    ein Programm, das sie zurücknimmt, bohrte 60 mm daneben (B-151)."""
+    operator.begins_to_type("G52 X60")
+    operator.memory.begins(act_of(line, operator.now), operator.now, NONE)
+    operator.memory.refused()
+    operator.leaves(shift_x=60.0)
+    operator.finished = "G52 X60"
+    assert operator.zero_of(1)[X] == 70.0
+    assert operator.knows() == Known(
+        _with(origin_x=10.0, shift_x=60.0), 1, frozenset({1}), {ORIGIN_X: 60.0}
+    )
+
+
+def test_a_refused_command_never_happened(operator: Operator) -> None:
+    """Es ändert auch dann nichts, wenn davor lange nichts war."""
+    before = operator.starts()
+    operator.memory.begins(act_of("G55 G52 X60", operator.now), operator.now, NONE)
+    # Solange die Antwort aussteht, ist es schon unklar, auch für die Notiz auf der Platte.
+    assert operator.memory.known != before
+    assert operator.knows().unclear_shift == {G55_X}
+    operator.memory.refused()
+    assert operator.memory.known == operator.knows() == before
+    operator.leaves(shift_x=60.0)
+    assert operator.zero_of(1)[X] == 10.0
+
+
+def test_a_line_that_somebody_stops_may_not_have_come_that_far(operator: Operator) -> None:
+    """# SAFETY: Ein Programm hat „G52 X60“ stehen lassen. Er tippt „G4 P1 G92.1“ und drückt in der
+    Pause „Stopp“. Die Verschiebung gilt weiter und zählte trotzdem als bekannt (B-152)."""
+    operator.leaves(shift_x=60.0)
+    operator.begins_to_type("G4 P1 G92.1")
+    known = operator.knows()
+    assert known.unclear_shift == {ORIGIN_X, ORIGIN_Y, origin_number(1, Z)}
+    assert (known.points, known.unclear) == (_with(origin_x=10.0), NONE)
+    assert abs(operator.zero_of(1)[X] - 10.0) > 1000.0
+    # Eine ältere Zeile, die zu Ende lief, sagt nichts über diese.
+    operator.finished = "G92.1"
+    assert ORIGIN_X in operator.knows().unclear_shift
+    operator.leaves(shift_x=0.0)
+    operator.finished = "G4 P1 G92.1"
+    assert operator.knows() == Known(_with(origin_x=10.0), 1, NONE)
+
+
+def test_a_stopped_line_leaves_doubt_wherever_he_counts_on_the_shift(operator: Operator) -> None:
+    """# SAFETY: Mit „G92.1“ denkt er auch an G55, wo sie ebenso galt. An G56 nicht."""
+    operator.types("G52 X60", shift_x=60.0)
+    operator.types("G55 G52 X60", system=2.0)
+    operator.begins_to_type("G4 P1 G92.1")
+    unclear = operator.knows().unclear_shift
+    assert {ORIGIN_X, G55_X} <= unclear
+    assert origin_number(3, X) not in unclear
+    # Gewählt hat er, auch wenn die Zeile nicht zu Ende lief: „G54 G0 X0“.
+    operator.finished = "G4 P1 G92.1"
+    operator.begins_to_type("G54 G0 X0")
+    assert (operator.knows().points.system, operator.knows().unclear_shift) == (1, NONE)
+
+
+@pytest.mark.parametrize(
+    ("line", "again", "changes"),
+    [
+        ("G4 P1 G92.1", "G92.1", {"shift_x": 0.0}),
+        ("G52 X30 G4 P1", "G52 X30 Y0 Z0", {"shift_x": 30.0}),
+        ("G92 X0", "G92 X0", {"shift_x": 20.0}),
+        ("G92 X0", "G92.1", {"shift_x": 0.0}),
+        ("G10 L2 P1 X20", "G10 L2 P1 X20", {"origin_x": 20.0}),
+        ("G10 L20 P1 X0", "G10 L20 P1 X0", {"origin_x": -20.0}),
+    ],
+)
+def test_to_type_it_again_is_enough(
+    operator: Operator, line: str, again: str, changes: dict[str, float]
+) -> None:
+    """Das tut jeder zuerst, wenn er eine Zeile aus Versehen gestoppt hat."""
+    if "shift_x" not in changes or changes["shift_x"]:
+        before = operator.starts()
+    else:
+        before = operator.types("G52 X60", shift_x=60.0)
+    assert not before.unclear | before.unclear_shift
+    operator.begins_to_type(line)
+    assert operator.knows().unclear | operator.knows().unclear_shift
+    known = operator.types(again, **changes)
+    assert not known.unclear | known.unclear_shift
+    assert operator.zero_of(1) == operator.now.zero_of(1)
+
+
+def test_one_line_does_not_settle_the_doubt_about_another(operator: Operator) -> None:
+    """# SAFETY: „G52 X60“ lief nicht zu Ende. Dass er danach Y verschiebt, in G55 arbeitet oder die
+    Zahl des Nullpunkts nennt, sagt nichts über X in G54. Genullt mit dem Werkzeug ist es gut."""
+    operator.begins_to_type("G52 X60")
+    lines: dict[str, dict[str, float]] = {
+        "G52 Y5": {"shift_y": 5.0},
+        "G10 L2 P1 X20": {"origin_x": 20.0},
+        "G55 G52 X60": {"system": 2.0, "shift_x": 60.0},
+        "G54": {"system": 1.0},
+    }
+    for line, changes in lines.items():
+        assert operator.types(line, **changes).unclear_shift == {ORIGIN_X}
+    operator.leaves(shift_x=0.0)
+    assert operator.zeroes(X, origin_x=20.0).unclear_shift == NONE
+
+
+def test_without_an_answer_nobody_knows(operator: Operator) -> None:
+    """# SAFETY: „G10 L20 P1 X0“ ist abgeschickt, und die Verbindung bricht ab."""
+    act = Act(1, places=frozenset({ORIGIN_X}))
+    operator.memory.begins(act, operator.now, NONE)
+    assert operator.knows().unclear == {ORIGIN_X}
+    operator.leaves(origin_x=20.0)
+    assert operator.knows().unclear == {ORIGIN_X}
+    # Setzt er es noch einmal, ist es gut.
+    assert operator.zeroes(X, origin_x=30.0) == Known(_with(origin_x=30.0), 1, frozenset({1}))
+
+
+def test_a_line_that_fails_is_no_reason_to_doubt_unless_it_did_something(
+    operator: Operator,
+) -> None:
+    """Wer sich vertippt, bekommt eine Meldung. Danach ist alles wie vorher, und jede Frage wäre
+    eine zu viel. Außer LinuxCNC hat davor schon etwas geändert."""
+    before = operator.knows()
+    act = act_of("G10 L2 P1 X20 Z-3 F", operator.now)
+    operator.memory.begins(act, operator.now, NONE)
+    operator.memory.failed()
+    assert operator.knows() == before
+    operator.leaves(origin_x=20.0)
+    assert (operator.knows().unclear, operator.knows().points) == ({ORIGIN_X}, before.points)
+
+
+def test_a_button_that_fails_halfway_leaves_doubt(operator: Operator) -> None:
+    """# SAFETY: Er nimmt zuerst eine fremde Verschiebung zurück und setzt dann erst die Null.
+    Dazwischen ging die Maschine aus."""
+    operator.types("G10 L2 P1 R90", rotation=90.0)
+    operator.leaves(shift_x=60.0)
+    for changes in ({"shift_x": 0.0}, {"origin_y": 5.0}):
+        act = Act(1, places=frozenset({ORIGIN_X}))
+        operator.memory.begins(act, operator.now, NONE)
+        operator.leaves(**changes)
+        operator.memory.failed()
+        assert operator.knows().unclear == {ORIGIN_X}
+        operator.zeroes(X)
+
+
+def test_a_refused_start_takes_nothing_away(operator: Operator) -> None:
+    """# SAFETY: Auch ein Start vom zweiten Gerät kommt manchmal, während die Zeile noch läuft."""
+    operator.begins_to_type("G52 X60")
+    operator.memory.program_begins()
+    operator.memory.refused()
+    operator.leaves(shift_x=60.0)
+    operator.finished = "G52 X60"
+    assert operator.zero_of(1)[X] == 70.0
+
+
+def test_an_answer_from_before_a_restart_changes_nothing(operator: Operator) -> None:
+    """# SAFETY: LinuxCNC ist ausgefallen und beginnt neu, während jemand noch auf die Antwort
+    wartet. Ob es noch dazu kam, weiß dann niemand."""
+    act = act_of("G10 L2 P1 X20", operator.now)
+    for answer in (operator.memory.done, operator.memory.failed, operator.memory.refused):
+        operator.memory.begins(act, operator.now, NONE)
+        operator.memory.recall(None)
+        answer()
+        operator.leaves(origin_x=20.0)
+        assert operator.knows().unclear == {ORIGIN_X}
+        operator.types("G10 L2 P1 X20")
 
 
 def test_the_first_look_ever_trusts_the_zero_points_only() -> None:
@@ -316,7 +472,7 @@ def test_a_program_that_takes_the_shift_back_teaches_nothing_about_it(operator: 
     ersten Teil. Bestätigt er das, kennt er danach die Null ohne die Verschiebung."""
     operator.types("G52 X60", shift_x=60.0)
     assert operator.zero_of(1)[X] == 70.0
-    operator.starts(*SHIFTS, keeps_shift=False)
+    operator.starts(*SHIFTS, use=TAKES_IT_BACK)
     assert operator.zero_of(1)[X] == 10.0
     operator.leaves(shift_x=0.0)
     # Er selbst weiß davon weiter: Der Knopf nimmt sie nicht als fremde zurück.
@@ -326,10 +482,27 @@ def test_a_program_that_takes_the_shift_back_teaches_nothing_about_it(operator: 
 def test_a_confirmed_place_no_longer_depends_on_its_shift(operator: Operator) -> None:
     """Mit „G92 X0“ genullt, und das Programm nimmt es zurück: Einmal bestätigt, ist es gut."""
     operator.types("G92 X0", shift_x=60.0)
-    operator.starts(*SHIFTS, keeps_shift=False)
+    operator.starts(*SHIFTS, use=TAKES_IT_BACK)
     assert operator.zero_of(1)[X] == 10.0
     operator.leaves(shift_x=0.0)
     assert operator.types("G52 X5", shift_x=5.0).believed.zero_of(1)[X] == 15.0
+
+
+def test_a_program_for_two_vices_may_shift_only_the_first(operator: Operator) -> None:
+    """Es arbeitet mit der bestätigten Verschiebung in G54, nimmt sie dann zurück und arbeitet in
+    G55. Danach hieß es, auch für G55 habe sie gegolten."""
+    operator.leaves(shift_x=60.0, shift_z=-8.0)
+    known, second = operator.knows(), SystemUse(2, 9, is_chosen=True, own_shift=(X,))
+    operator.begins_to_type("G52 X60 Z-8")
+    known = operator.knows()
+    assert known.unclear_shift == {ORIGIN_X, origin_number(1, Z)}
+    learned = known.confirming(operator.now, SHIFTS, (INHERITED, second))
+    assert learned.unclear_shift == NONE
+    assert known.confirming(operator.now, SHIFTS, (second,)).unclear_shift == known.unclear_shift
+    assert learned.believed.zero_of(1) == (70.0, 0.0, -8.0)
+    # In Z hat es dort niemand geändert.
+    assert learned.believed.zero_of(2) == (0.0, 0.0, -8.0)
+    assert second.shift_from((1.0, 2.0, 3.0)) == (0.0, 2.0, 3.0)
 
 
 def test_nobody_mistakes_a_program_that_has_just_begun_for_the_operator(
@@ -369,10 +542,10 @@ def test_only_a_confirmed_system_becomes_the_one_to_expect(operator: Operator) -
     dort, wo es niemand erwartet."""
     # Beim zweiten Mal gilt G55 schon beim Start. Auch das hat niemand bestätigt.
     for _ in range(2):
-        assert operator.starts(first=FirstSystem(2, 1, is_chosen=True)).points.system == 1
+        assert operator.starts(use=SystemUse(2, 1, is_chosen=True)).points.system == 1
         operator.leaves(system=2.0)
         assert operator.knows().points.system == 1
-    assert operator.starts(SYSTEM, first=FirstSystem(2, 1, is_chosen=False)).points.system == 2
+    assert operator.starts(SYSTEM, use=SystemUse(2, 1, is_chosen=False)).points.system == 2
 
 
 def test_only_axes_zeroed_since_the_last_start_choose_a_system(operator: Operator) -> None:
@@ -381,27 +554,27 @@ def test_only_axes_zeroed_since_the_last_start_choose_a_system(operator: Operato
     operator.zeroes(X, origin_x=20.0)
     operator.zeroes(Y, origin_y=5.0)
     operator.types("G55", system=2.0)
-    operator.starts(first=FirstSystem(2, 1, is_chosen=False))
+    operator.starts(use=SystemUse(2, 1, is_chosen=False))
     operator.leaves(system=1.0)
     assert operator.zeroes(Z, origin_z=1.0).points.system == 2
     operator.zeroes(X, origin_x=21.0)
     assert operator.zeroes(Y, origin_y=6.0).points.system == 1
 
 
-IN_G54, IN_G55 = (FirstSystem(system, 1, is_chosen=True) for system in (1, 2))
+IN_G54, IN_G55 = (SystemUse(system, 1, is_chosen=True) for system in (1, 2))
 
 
 def test_the_system_used_by_hand_counts_until_another_is_confirmed(operator: Operator) -> None:
     """Wer in G55 nullt und dann ein Programm für G54 startet, wird einmal gefragt."""
     known = operator.types("G10 L20 P2 X0", g55_x=5.0)
     assert (known.last_system, known.expects(2), known.expects(1)) == (2, True, False)
-    for first in (IN_G55, None):
-        assert operator.starts(first=first).last_system == 2
-    operator.starts(first=IN_G54)
+    for use in (IN_G55, None):
+        assert operator.starts(use=use).last_system == 2
+    operator.starts(use=IN_G54)
     # Danach wechseln sich beide ab, und niemand fragt mehr.
-    for first in (IN_G55, IN_G54):
-        assert operator.knows().expects(first.system)
-        operator.starts(first=first)
+    for use in (IN_G55, IN_G54):
+        assert operator.knows().expects(use.system)
+        operator.starts(use=use)
     # Zuletzt gewählt schlägt zuletzt gesetzt.
     operator.types("G10 L2 P1 X11", origin_x=11.0)
     known = operator.types("G56", system=3.0)
@@ -410,15 +583,15 @@ def test_the_system_used_by_hand_counts_until_another_is_confirmed(operator: Ope
 
 @pytest.mark.parametrize("order", [(IN_G54, IN_G55), (IN_G55, IN_G54)])
 def test_two_vices_count_as_prepared_only_until_the_next_start(
-    operator: Operator, order: tuple[FirstSystem, FirstSystem]
+    operator: Operator, order: tuple[SystemUse, SystemUse]
 ) -> None:
     """# SAFETY: Er nullt beide und lässt beide Programme laufen. Am nächsten Tag nullt er nur in
     G55 und startet aus Versehen das für G54."""
     operator.types("G10 L20 P1 X0", origin_x=20.0)
     operator.types("G10 L20 P2 X0", g55_x=5.0)
-    for first in order:
-        assert operator.knows().expects(first.system)
-        operator.starts(first=first)
+    for use in order:
+        assert operator.knows().expects(use.system)
+        operator.starts(use=use)
     known = operator.types("G10 L20 P2 X0", g55_x=6.0)
     assert (known.zeroed, known.expects(2), known.expects(1)) == ({2}, True, False)
 
@@ -457,7 +630,7 @@ def test_zeroing_in_one_vice_does_not_take_back_the_shift_in_the_other(operator:
     und dort nullt er neu. Zurück an G54 bohrte dasselbe Programm wie vorher das erste Teil an
     (B-148)."""
     operator.types("G52 X60", shift_x=60.0)
-    operator.starts(first=IN_G55)
+    operator.starts(use=IN_G55)
     operator.leaves(shift_x=0.0, system=2.0)
     operator.zeroes(X, g55_x=5.0)
     assert (operator.zero_of(1)[X], operator.zero_of(2)[X]) == (70.0, 5.0)
@@ -480,7 +653,7 @@ def test_a_shift_he_has_taken_back_is_gone_in_every_system(operator: Operator) -
     wieder, wie es war."""
     operator.types("G52 X60", shift_x=60.0)
     operator.types("G55", system=2.0)
-    operator.starts(*SHIFTS, first=IN_G55)
+    operator.starts(*SHIFTS, use=IN_G55)
     assert [operator.zero_of(system)[X] for system in (1, 2, 3)] == [70.0, 60.0, 0.0]
     # Eine andere Verschiebung in G55 ändert auch die in G54. Daran denkt er nicht.
     operator.types("G52 X30", shift_x=30.0)
@@ -505,6 +678,97 @@ def test_a_zero_point_set_with_a_shift_is_only_right_with_it(operator: Operator,
     operator.zeroes(X, origin_x=33.0)
     assert operator.zero_of(1)[X] == 33.0
     assert operator.types("G52 X5", shift_x=5.0).believed.zero_of(1)[X] == 38.0
+
+
+@pytest.mark.parametrize("line", ["G52 X0", "G92.1", "G92.2"])
+def test_zeroing_with_g92_for_a_while_changes_nothing(operator: Operator, line: str) -> None:
+    """Zum Messen tippt er „G92 X0“, auch zweimal, und nimmt es wieder zurück. Danach ist alles wie
+    vorher. Der Dialog fragte trotzdem und riet ihm, den richtigen Nullpunkt neu zu setzen."""
+    operator.types("G92 X0", shift_x=20.0)
+    assert operator.zero_of(1)[X] == 30.0
+    operator.types("G92 X0", shift_x=25.0)
+    assert operator.types(line, shift_x=0.0).believed.zero_of(1)[X] == 10.0
+    # Nimmt ein Programm sie zurück, weiß er davon nichts.
+    operator.types("G92 X0", shift_x=20.0)
+    operator.starts()
+    operator.leaves(shift_x=0.0)
+    assert operator.zero_of(1)[X] == 30.0
+
+
+def _shifts_himself(operator: Operator) -> None:
+    operator.types("G52 X60", shift_x=60.0)
+
+
+def _is_moved_by_a_program(operator: Operator) -> None:
+    operator.leaves(origin_x=55.0)
+
+
+def _zeroes_with_a_shift(operator: Operator) -> None:
+    operator.types("G52 X60", shift_x=60.0)
+    operator.zeroes(X, origin_x=-20.0)
+
+
+def _zeroes_with_something_left_behind(operator: Operator) -> None:
+    operator.leaves(shift_x=60.0)
+    operator.types("G10 L20 P1 X0", origin_x=-20.0)
+    operator.types("G92.1", shift_x=0.0)
+
+
+def _is_stopped_while_shifting(operator: Operator) -> None:
+    operator.begins_to_type("G52 X60")
+    operator.starts(use=IN_G55)
+
+
+def _turns_and_a_program_moves_the_other_axis(operator: Operator) -> None:
+    operator.types("G10 L2 P1 R90", rotation=90.0)
+    operator.leaves(origin_y=5.0)
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        _shifts_himself,
+        _is_moved_by_a_program,
+        _zeroes_with_a_shift,
+        _zeroes_with_something_left_behind,
+        _is_stopped_while_shifting,
+        _turns_and_a_program_moves_the_other_axis,
+    ],
+)
+def test_what_g92_has_covered_is_known_only_if_it_was_before(
+    operator: Operator, before: Callable[[Operator], None]
+) -> None:
+    """# SAFETY: Mit „G92.1“ ist auch seine eigene Verschiebung von davor weg. Und wo ein Programm
+    die Null hingelegt hat, sieht er erst, wenn G92 nicht mehr gilt."""
+    before(operator)
+    operator.types("G92 X0", shift_x=20.0)
+    here = operator.now.zero_of(1)
+    assert operator.zero_of(1) == pytest.approx(here)
+    operator.types("G92.1", shift_x=0.0)
+    assert operator.zero_of(1) == pytest.approx(here) != operator.now.zero_of(1)
+
+
+@pytest.mark.parametrize(
+    ("line", "changes"),
+    [
+        ("G52 X5", {"shift_x": 5.0}),
+        ("G10 L20 P1 X0", {"origin_x": 4.0}),
+        ("G10 L20 P1 X0", {}),
+    ],
+    ids=["another shift", "zeroed under it", "zeroed at the same place"],
+)
+def test_whoever_works_with_g92_does_not_return_to_the_zero_beneath(
+    operator: Operator, line: str, changes: dict[str, float]
+) -> None:
+    """# SAFETY: „G52 X5“ zählt vom Nullpunkt darunter aus, nicht von der Stelle, die er mit G92
+    gewählt hat. Und nullt er unter G92 neu, hat er die Null ohne die Verschiebung nie gesehen."""
+    operator.types("G92 X0", shift_x=20.0)
+    known = operator.types(line, **changes)
+    where = operator.zero_of(1)[X]
+    assert where == (30.0 if line == "G52 X5" else operator.now.zero_of(1)[X])
+    if line != "G52 X5":
+        assert operator.types("G92.1", shift_x=0.0).believed.zero_of(1)[X] == where
+        assert known.beneath == NONE
 
 
 def test_nobody_knows_what_a_program_will_bring_back(operator: Operator) -> None:
@@ -583,8 +847,49 @@ def test_the_same_number_as_before_does_not_make_it_right(operator: Operator) ->
     # Für den Vergleich liegt so ein Nullpunkt sicher woanders.
     assert abs(operator.zero_of(1)[X] - 10.0) > 1000.0
     # Erst wenn er ihn bestätigt, ist es gut, nicht nach irgendeinem Start.
-    assert operator.starts(first=IN_G55).unclear == {ORIGIN_X}
+    assert operator.starts(use=IN_G55).unclear == {ORIGIN_X}
     assert operator.starts(*numbers_of(1)).unclear == NONE
+
+
+def test_a_doubt_ends_only_where_the_program_goes(operator: Operator) -> None:
+    """# SAFETY: Y und Z sind unklar, und er bestätigt ein Programm, das nur in Z fährt. Nach Y hat
+    er dabei nicht gesehen, und das nächste fährt dort."""
+    operator.leaves(shift_y=30.0, shift_z=-3.0)
+    operator.types("G10 L20 P1 Y0 Z0", origin_y=5.0, origin_z=5.0)
+    only_z = SystemUse(1, 1, is_chosen=False, axes=(Z,))
+    assert operator.starts(*numbers_of(1), use=only_z).unclear == {ORIGIN_Y}
+
+
+def test_what_he_confirms_with_a_shift_he_knows_only_with_it(operator: Operator) -> None:
+    """# SAFETY: Er nullt Z, während noch „G52 Z-6“ aus einem Programm gilt, bestätigt das und nimmt
+    die Verschiebung danach zurück. Damit liegt die Null 6 mm höher, als er sie gesetzt hat
+    (B-154)."""
+    height = origin_number(1, Z)
+    operator.leaves(shift_z=-6.0)
+    operator.types("G10 L20 P1 Z0", origin_z=20.0)
+    known = operator.starts(*SHIFTS, *numbers_of(1))
+    assert (known.unclear, known.tied) == (NONE, {height: -6.0})
+    assert operator.types("G52 Z0", shift_z=0.0).believed.zero_of(1)[Z] == 14.0
+
+
+def test_what_he_confirms_above_g92_he_does_not_know_beneath(operator: Operator) -> None:
+    """# SAFETY: Er nullt X kurz mit G92, und eine Zeile für den Nullpunkt darunter wird gestoppt.
+    Bestätigt er danach, hat ihm niemand gezeigt, ob sie noch gewirkt hat. Nimmt er G92 zurück,
+    liegt die Null 10 mm neben der, die er von vorher kennt."""
+    operator.types("G92 X0", shift_x=40.0)
+    operator.begins_to_type("G10 L2 P1 X20")
+    operator.leaves(origin_x=20.0)
+    known = operator.starts(ORIGIN_X)
+    assert (known.unclear, known.beneath, known.tied) == (NONE, NONE, {ORIGIN_X: 40.0})
+    assert operator.types("G92.1", shift_x=0.0).believed.zero_of(1)[X] == 60.0
+
+
+def test_what_he_confirms_without_the_shift_he_knows_without_it(operator: Operator) -> None:
+    """Dasselbe, nur nimmt schon das bestätigte Programm sie zurück."""
+    operator.leaves(shift_z=-6.0)
+    operator.types("G10 L20 P1 Z0", origin_z=20.0)
+    known = operator.starts(*numbers_of(1), use=TAKES_IT_BACK)
+    assert (known.tied, known.believed.zero_of(1)[Z]) == ({}, 20.0)
 
 
 def test_a_height_set_with_a_shift_left_behind_is_unclear(operator: Operator) -> None:
@@ -631,6 +936,13 @@ def test_what_is_unclear_in_one_axis_is_so_in_both_once_turned(operator: Operato
     assert operator.types("G10 L2 P1 R30", rotation=30.0).unclear == both
 
 
+def test_turning_while_a_shift_is_unclear_leaves_both_axes_unclear(operator: Operator) -> None:
+    """# SAFETY: Gilt sie doch, wandert die Null beim Drehen."""
+    operator.begins_to_type("G52 X60")
+    known = operator.types("G10 L2 P1 R30", rotation=30.0)
+    assert known.unclear == {ORIGIN_X, ORIGIN_Y}
+
+
 def test_the_rotation_of_another_system_does_not_matter(operator: Operator) -> None:
     operator.leaves(g55_rotation=60.0)
     operator.types("G10 L20 P1 X0", origin_x=20.0)
@@ -656,7 +968,6 @@ def test_a_height_set_with_the_length_of_another_tool_is_unclear(operator: Opera
     [
         ("G10 L2 P1 X[#5221+60]", {"origin_x": 115.0}, {ORIGIN_X}),
         ("G10 L20 P2 X[#5221]", {"g55_x": 3.0}, {G55_X}),
-        ("G52 X[#5221+60]", {"shift_x": 115.0}, {ORIGIN_X}),
         ("G10 L2 P1 R[#5221]", {"rotation": 55.0}, {ORIGIN_X, origin_number(1, Y)}),
     ],
 )
@@ -667,6 +978,16 @@ def test_what_a_line_calculates_from_something_unknown_is_unclear(
     operator.leaves(origin_x=55.0)
     known = operator.types(line, **changes)
     assert (known.points, known.unclear) == (_with(origin_x=10.0), unclear)
+
+
+def test_a_shift_calculated_from_something_unknown_is_unclear(operator: Operator) -> None:
+    """# SAFETY: Dasselbe mit „G52 X[#5221+60]“. Nennt er danach einen Betrag, ist es gut."""
+    operator.leaves(origin_x=55.0)
+    known = operator.types("G52 X[#5221+60]", shift_x=115.0)
+    assert (known.points, known.unclear_shift) == (_with(origin_x=10.0), {ORIGIN_X})
+    # Auch wer mit so einem Betrag weiterrechnet, kennt das Ergebnis nicht.
+    assert operator.types("G10 L2 P2 X[#5211]", g55_x=115.0).unclear == {G55_X}
+    assert operator.types("G52 X30", shift_x=30.0).unclear_shift == NONE
 
 
 def test_in_a_rotated_system_a_number_moves_both_axes(operator: Operator) -> None:
@@ -741,5 +1062,6 @@ def test_after_a_restart_all_three_axes_count_anew(operator: Operator) -> None:
     operator.leaves(system=2.0)
     operator.zeroes(X, g55_x=1.0)
     operator.zeroes(Y)
+    operator.memory.program_begins()  # Der Start scheitert.
     operator.memory.recall(None)
     assert operator.zeroes(Z, g55_z=1.0).points.system == 1

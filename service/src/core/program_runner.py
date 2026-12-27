@@ -47,31 +47,24 @@ from core.state_machine import (
 )
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
-from core.zero_points import (
-    SHIFTS,
-    FirstSystem,
-    Known,
-    ZeroPointMemory,
-    ZeroPoints,
-    numbers_of,
-)
-from core.zero_questions import Leftover, Use, another_than_by_hand, explain, leftovers
+from core.zero_points import Known, SystemUse, ZeroPointMemory, ZeroPoints, numbers_of
+from core.zero_questions import Leftover, another_than_by_hand, explain, leftovers
 
 # Mehrere Bediengeräte dürfen gleichzeitig prüfen. Gemerkt sind nur Prüfungen, die noch gelten.
 _REMEMBERED_CHECKS: Final = 20
 # Solange sich noch etwas tut, ist offen, welche Vorschau danach gilt.
 _CHANGING: Final[frozenset[Activity]] = frozenset({"moving", "homing", "jogging"})
 
-Send = Callable[[str, Mapping[str, object], float | None], Awaitable[None]]
+Send = Callable[[str, Mapping[str, object], float | None], Awaitable[object]]
 
 
 @dataclass(frozen=True)
 class MachineBasis:
     """Der Stand der Maschine, auf den sich Vorschau und Startprüfung stützen.
 
-    SAFETY: Position, zero point, tool, ``aborted_change`` and ``revision`` come from one and the
-    same status. Files are read afterwards. If a command changes something in between,
-    ``revision`` is outdated, and the machine process refuses the start.
+    SAFETY: Position, zero point, tool, ``finished_line``, ``aborted_change`` and ``revision`` come
+    from one and the same status. Files are read afterwards. If a command changes something in
+    between, ``revision`` is outdated, and the machine process refuses the start.
     """
 
     state: MachineState
@@ -89,6 +82,8 @@ class MachineBasis:
     parameters: bytes
     zero: ZeroPoints
     """Alle Nullpunkte, die jetzt gelten."""
+    finished_line: object
+    """Kennung der letzten MDI-Zeile, die bis zu ihrem Ende gelaufen ist."""
     ini: bytes
 
     @property
@@ -230,7 +225,7 @@ class ProgramRunner:
             # got lost, it may have a newer version than this service knows of.
             raise CommandRejectedError("program_not_loaded")
         zero = basis.zero
-        known = self._machine.zero_points.look(zero)
+        known = self._machine.zero_points.look(zero, basis.finished_line)
         job = self._job(copy.name, copy.content, basis)
         result: Summary | PreviewError
         route: Route | None = None
@@ -242,20 +237,23 @@ class ProgramRunner:
             result = error
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
-        asked, keeps_shift = await self._what_matters(job, result, zero, known)
+        asked = await self._what_matters(job, result, zero, known)
         if self._copy is not copy:
             raise CommandRejectedError("check_outdated", "Inzwischen ist ein Programm neu geladen.")
-        if isinstance(result, Summary):
-            first, systems = result.first_system, result.systems
-        else:
-            first, systems = FirstSystem(zero.system, 1, is_chosen=False), (zero.system,)
-        use = Use(systems, keeps_shift)
+        is_guess = isinstance(result, PreviewError)
+        # Ohne Vorschau spricht am meisten dafür, dass es dort arbeitet, wo die Maschine ist.
+        uses = (
+            (SystemUse(zero.system, 1, is_chosen=False),)
+            if isinstance(result, PreviewError)
+            else result.systems
+        )
         about_zero_points = [
-            Finding(one.code, explain(one, zero, known, use), line) for one, line in asked
+            Finding(one.code, explain(one, zero, known, uses, is_guess=is_guess), line)
+            for one, line in asked
         ]
-        by_hand = another_than_by_hand(first, systems, known)
-        if by_hand is not None and first is not None:
-            about_zero_points.append(Finding("wcs_changed", by_hand, first.line))
+        by_hand = another_than_by_hand(uses, known)
+        if by_hand is not None:
+            about_zero_points.append(Finding("wcs_changed", by_hand, uses[0].line))
         check = ProgramCheck(
             program=copy.name,
             revision=basis.revision,
@@ -272,7 +270,7 @@ class ProgramRunner:
                     run_interrupted=basis.run_interrupted,
                 ),
             ),
-            origin=self._origin(basis, first),
+            origin=self._origin(basis, uses),
             axes=self._profile.axes,
             extents=result.extents if isinstance(result, Summary) else None,
             tools=tools_of(result, basis.tools),
@@ -285,9 +283,7 @@ class ProgramRunner:
             if older.check.revision != check.revision:
                 del self._checks[check_id]
         numbers = [number for one, _ in asked for number in one.numbers]
-        learned = known.confirming(
-            zero, numbers, systems, first, keeps_shift=keeps_shift is not False
-        )
+        learned = known.confirming(zero, numbers, uses)
         self._checks[check.check_id] = _Checked(check, job, route, learned)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
@@ -295,24 +291,22 @@ class ProgramRunner:
 
     async def _what_matters(
         self, job: PreviewJob, result: Summary | PreviewError, zero: ZeroPoints, known: Known
-    ) -> tuple[Sequence[tuple[Leftover, int | None]], bool | None]:
-        """Finde, was der Bediener anders kennt und das Programm woandershin führt.
-
-        Geliefert wird dazu die Zeile, ab der es das tut, und ob das Programm mit der Verschiebung
-        fährt, die jetzt gilt. ``None``: Das ließ sich nicht herausfinden.
+    ) -> Sequence[tuple[Leftover, int | None]]:
+        """Finde, was der Bediener anders kennt und das Programm woandershin führt, und die Zeile,
+        ab der es das tut.
 
         SAFETY: Whatever cannot be compared counts. A question too many is better than one too few.
         """
         found = leftovers(zero, known)
         if not found:
-            return [], None
-        unclear = [(one, None) for one in found], None
+            return []
+        unclear = [(one, None) for one in found]
         if isinstance(result, PreviewError):
             return unclear
-        tool, without_shift = job.start.offsets.tool, zero.taking(SHIFTS, ZeroPoints())
+        tool = job.start.offsets.tool
         others = tuple(
             OtherStart(state.offsets(tool=tool), state.written_into(job.parameters))
-            for state in (known.believed, without_shift, *(one.put_right for one in found))
+            for state in (known.believed, *(one.put_right for one in found))
         )
         try:
             preview = await self._previews.render(replace(job, other_starts=others), "comparison")
@@ -320,19 +314,20 @@ class ProgramRunner:
             return unclear
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
-        altogether, shift, *single = preview.summary.differences
+        altogether, *single = preview.summary.differences
         if altogether is None:
-            return [], None
+            return []
         matters = [(one, line) for one, line in zip(found, single, strict=True) if line is not None]
         # Gleicht eines das andere aus, macht erst beides zusammen den Unterschied.
-        return matters or [(one, altogether) for one in found], shift is not None
+        return matters or [(one, altogether) for one in found]
 
-    def _origin(self, basis: MachineBasis, first: FirstSystem | None) -> Origin:
+    def _origin(self, basis: MachineBasis, uses: Sequence[SystemUse]) -> Origin:
         """Nenne den Nullpunkt, mit dem das Programm beginnt, auch wenn es ihn erst selbst wählt."""
-        if first is None or first.system == basis.zero.system:
+        first = uses[0].system if uses else basis.zero.system
+        if first == basis.zero.system:
             return basis.origin
-        *position, rotation = (basis.zero[number] for number in numbers_of(first.system))
-        wcs = COORDINATE_SYSTEMS[first.system - 1]
+        *position, rotation = (basis.zero[number] for number in numbers_of(first))
+        wcs = COORDINATE_SYSTEMS[first - 1]
         return Origin(
             wcs=wcs,
             position=dict(zip(AXES, position, strict=True)),
@@ -375,7 +370,12 @@ class ProgramRunner:
         # changes then is not the doing of the operator.
         zero_points = self._machine.zero_points
         zero_points.program_begins()
-        await self._send("program.start", order, sent_at)
+        try:
+            await self._send("program.start", order, sent_at)
+        except CommandRejectedError as error:
+            if not error.begun:
+                zero_points.refused()
+            raise
         self._checks.clear()
         zero_points.confirm(checked.learned)
         if self._shown_jobs - {checked.job.key}:

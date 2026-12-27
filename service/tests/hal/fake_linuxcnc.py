@@ -136,9 +136,14 @@ def _serve(directory: Path, connection: socket.socket) -> None:
             command["name"], activity
         )
         _send(connection, **status(activity))
-        answer = {"status": "accepted", "reason": None, "message": None}
+        answer = {"status": "accepted", "reason": None, "message": None, "begun": True}
         if command["name"] == "program.start":
-            answer = {"status": "rejected", "reason": "not_homed", "message": "Probe"}
+            answer = {
+                "status": "rejected",
+                "reason": "not_homed",
+                "message": "Probe",
+                "begun": False,
+            }
         _send(connection, type="response", id=command["id"], **answer)
 
 
@@ -171,6 +176,7 @@ def status(activity: str) -> dict[str, object]:
                 "tool": nowhere,
             },
             "revision": 0,
+            "finished_line": None,
             "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
             "spindle": {"direction": "stopped", "rpm_set": 0.0, "switched_at": None},

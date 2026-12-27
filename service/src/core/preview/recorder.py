@@ -11,7 +11,7 @@ import time
 from array import array
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import wraps
 from typing import Any, Final, Literal, Protocol
 
@@ -38,7 +38,7 @@ from core.preview.timing import Move, Stopwatch
 from core.preview.zero_height import ZeroHeight
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
 from core.tool_data import ToolData
-from core.zero_points import FirstSystem
+from core.zero_points import SystemUse
 
 _MM: Final = 25.4
 _NOWHERE_MM: Final = 1e-6
@@ -280,8 +280,15 @@ class Recorder:
         self._system = self._first_system_in_force = start.offsets.system
         """Von hier aus zählt jetzt, was das Programm an Stellen nennt."""
         self._chooses_system = False
-        self._systems: dict[int, FirstSystem] = {}
+        self._systems: dict[int, SystemUse] = {}
         """Hier arbeitet es, der Reihe nach."""
+        self._own_shift: set[int] = set()
+        """In diesen Achsen hat es die Verschiebung (G52, G92) schon selbst bestimmt."""
+        self._nothing_new_in: int | None = None
+        """In diesem System fuhr es schon jede Achse, seit es zuletzt etwas daran geändert hat."""
+        self._with_shift: dict[int, tuple[set[int], set[int]]] = {}
+        """Diese Achsen fährt es in einem System an Stellen, solange die vom Start noch gilt, und
+        diese mit seiner eigenen."""
         self._zero_height = ZeroHeight()
         self._first_length_mm = self._tools[0].length_mm
         self._zeroed_otherwise: dict[int, OtherZero] = {}
@@ -334,8 +341,7 @@ class Recorder:
             low_start_line_after_a_stop=self._approach.low_start_line_after_a_stop,
             zero_from_start_line=self._zero_line,
             zeroed_otherwise=tuple(self._zeroed_otherwise.values()),
-            first_system=next(iter(self._systems.values()), None),
-            systems=tuple(self._systems),
+            systems=tuple(map(self._with_its_shift, self._systems.values())),
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
             tapping_cycle_line=self._tapping_cycle_line,
@@ -422,6 +428,15 @@ class Recorder:
     def set_g92_offset(self, x: float, y: float, z: float, *_: float) -> None:
         """Eine Verschiebung gilt, durch G52 oder G92."""
         self._g92 = (x * _MM, y * _MM, z * _MM)
+        if self._begun:
+            self._nothing_new_in = None
+            block = self._text.block(self._sequence)
+            names_axes = block is not None and block.has("g", 52.0, 92.0)
+            self._own_shift |= {
+                axis
+                for axis, letter in enumerate("xyz")
+                if block is None or not names_axes or block.has(letter)
+            }
         self._length_noted = False
         self._tell_position()
 
@@ -1084,12 +1099,32 @@ class Recorder:
             self._sideways_offset = SidewaysOffset(self.line, x, y)
 
     def _note_system(self) -> None:
-        """Merke dir, in welchen Nullpunktsystemen das Programm arbeitet."""
+        """Merke dir, in welchen Nullpunktsystemen das Programm arbeitet, und mit welcher
+        Verschiebung."""
         system = self._system
-        if system in self._systems or self._clears_for_change or not any(self._placed_axes):
+        if system == self._nothing_new_in:
             return
-        is_chosen = self._chooses_system or system != self._first_system_in_force
-        self._systems[system] = FirstSystem(system, self.line, is_chosen)
+        placed = self._placed_axes
+        if self._clears_for_change or not any(placed):
+            return
+        if system not in self._systems:
+            is_chosen = self._chooses_system or system != self._first_system_in_force
+            self._systems[system] = SystemUse(system, self.line, is_chosen)
+        with_first, with_own = self._with_shift.setdefault(system, (set(), set()))
+        for axis, is_placed in enumerate(placed):
+            if is_placed:
+                (with_own if axis in self._own_shift else with_first).add(axis)
+        if len(with_first - self._own_shift) + len(with_own) == 3:
+            self._nothing_new_in = system
+
+    def _with_its_shift(self, use: SystemUse) -> SystemUse:
+        with_first, with_own = self._with_shift[use.system]
+        return replace(
+            use,
+            own_shift=tuple(sorted(self._own_shift - with_first)),
+            changing_shift=tuple(sorted(with_first & with_own)),
+            axes=tuple(sorted(with_first | with_own)),
+        )
 
     def _stretch(self, tip: Vector) -> None:
         """Merke dir, wie weit die Achsen kommen."""

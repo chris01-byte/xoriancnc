@@ -39,7 +39,11 @@ def plain_reason(error: OSError, place: str = "Die Festplatte") -> str:
 class CommandRejectedError(Exception):
     """Ein Kommando ist abgelehnt. Trägt Grund und, falls bekannt, eine genauere Meldung."""
 
-    def __init__(self, reason: RejectionReason, message: str | None = None) -> None:
+    def __init__(
+        self, reason: RejectionReason, message: str | None = None, *, begun: bool = False
+    ) -> None:
         super().__init__(reason)
         self.reason: RejectionReason = reason
         self.message = message
+        self.begun = begun
+        """Der Maschinenprozess war schon dabei. Vielleicht hat es doch etwas bewirkt."""

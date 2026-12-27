@@ -86,11 +86,12 @@ class ParameterFile:
         self,
         stored: Path,
         memory: Path = _MEMORY,
-        offsets: Callable[[], Offsets | None] = lambda: None,
+        in_force: Callable[[], tuple[Offsets | None, object]] = lambda: (None, None),
     ) -> None:
-        """``offsets`` nennt, was gilt, auch noch nach dem Ende von LinuxCNC."""
+        """``in_force`` nennt, was gilt, auch noch nach dem Ende von LinuxCNC, und aus demselben
+        Status die letzte MDI-Zeile, die bis zu ihrem Ende gelaufen ist."""
         self._stored = stored
-        self._offsets = offsets
+        self._in_force = in_force
         owner = hashlib.sha256(os.fsencode(stored)).hexdigest()[:16]
         self._directory = memory / f"xoriancnc-{os.getuid()}-{owner}"
         self._run_directory = self._directory
@@ -141,8 +142,9 @@ class ParameterFile:
                 content = path.read_bytes()
             except FileNotFoundError:
                 continue
-            content = self._corrected(content)
-            self._notice(content)
+            offsets, finished = self._in_force()
+            content = _corrected(content, offsets)
+            self._notice(content, finished)
             return content
         return b""
 
@@ -236,12 +238,12 @@ class ParameterFile:
     def _follow(self) -> bool:
         """Halte fest, was jetzt gilt, falls sich etwas geändert hat. Melde, ob das ging."""
         try:
-            stamp = self.path.stat()
-            seen = (self._offsets(), stamp.st_ino, stamp.st_mtime_ns, stamp.st_size)
+            stamp, (offsets, finished) = self.path.stat(), self._in_force()
+            seen = (offsets, finished, stamp.st_ino, stamp.st_mtime_ns, stamp.st_size)
             if seen == self._seen and not self.zero_points.is_behind:
                 return True
-            content = self._corrected(self.path.read_bytes())
-            self._notice(content)
+            content = _corrected(self.path.read_bytes(), offsets)
+            self._notice(content, finished)
             if content != self._content:
                 if self._has_copy:
                     _replace(self._valid, content)
@@ -269,29 +271,6 @@ class ParameterFile:
             return False
         return True
 
-    def _corrected(self, content: bytes) -> bytes:
-        """Setze das aktive Nullpunktsystem und G92 ein, die laut Maschinenprozess gelten."""
-        offsets = self._offsets()
-        if offsets is None:
-            return content
-        origin, shift = _ORIGINS[offsets.wcs], _ORIGINS[_G92]
-        wanted: dict[int, float] = {
-            _ACTIVE_SYSTEM: offsets.system,
-            **dict(zip(origin, offsets.origin, strict=False)),
-            origin[-1]: offsets.rotation_deg,
-            shift[0]: float(any(offsets.g92)),
-        }
-        if any(offsets.g92):
-            wanted |= zip(shift[1:], offsets.g92, strict=False)
-
-        def correct(line: re.Match[bytes]) -> bytes:
-            value = wanted.get(int(line[1]))
-            if value is None or abs(float(line[2]) - value) < _ROUNDING:
-                return line[0]
-            return b"%s\t%.6f" % (line[1], value)
-
-        return _PARAMETER.sub(correct, content)
-
     def _recall_what_is_known(self) -> None:
         # SAFETY: Unreadable, the first look would take everything for known. But that note is
         # written as a whole or not at all, and without a disk nothing here goes on anyway.
@@ -299,12 +278,12 @@ class ParameterFile:
             self._saved_known = Known.from_text(self._known_store.read_bytes())
         self.zero_points.recall(self._saved_known)
 
-    def _notice(self, content: bytes) -> None:
+    def _notice(self, content: bytes, finished: object) -> None:
         """Merke dir, welcher Nullpunkt sich seit dem letzten Mal geändert hat."""
         parameters = _parameters_in(content)
         if _LAST_ALWAYS_WRITTEN not in parameters:
             raise ParametersLostError
-        self.zero_points.follow(ZeroPoints.read(content))
+        self.zero_points.follow(ZeroPoints.read(content), finished)
         # Welches System gilt, sagt schon der Status.
         parameters.pop(_ACTIVE_SYSTEM, None)
         with self._watching:
@@ -316,6 +295,29 @@ class ParameterFile:
             for name, numbers in _ORIGINS.items():
                 if any(before.get(number) != parameters.get(number) for number in numbers):
                     self._changed_at[name] = now
+
+
+def _corrected(content: bytes, offsets: Offsets | None) -> bytes:
+    """Setze das aktive Nullpunktsystem und G92 ein, die laut Maschinenprozess gelten."""
+    if offsets is None:
+        return content
+    origin, shift = _ORIGINS[offsets.wcs], _ORIGINS[_G92]
+    wanted: dict[int, float] = {
+        _ACTIVE_SYSTEM: offsets.system,
+        **dict(zip(origin, offsets.origin, strict=False)),
+        origin[-1]: offsets.rotation_deg,
+        shift[0]: float(any(offsets.g92)),
+    }
+    if any(offsets.g92):
+        wanted |= zip(shift[1:], offsets.g92, strict=False)
+
+    def correct(line: re.Match[bytes]) -> bytes:
+        value = wanted.get(int(line[1]))
+        if value is None or abs(float(line[2]) - value) < _ROUNDING:
+            return line[0]
+        return b"%s\t%.6f" % (line[1], value)
+
+    return _PARAMETER.sub(correct, content)
 
 
 def _parameters_in(content: bytes) -> dict[int, bytes]:

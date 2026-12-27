@@ -299,13 +299,23 @@
         "message": {
           "type": ["string", "null"],
           "description": "Genauerer Grund einer Ablehnung in einem deutschen Satz, sonst null."
+        },
+        "begun": {
+          "type": "boolean",
+          "description": "false: Der Maschinenprozess hat damit gar nicht erst begonnen, an der Maschine ist alles wie vorher. Sonst kann auch ein abgelehntes Kommando schon etwas bewirkt haben. Bei accepted immer true."
         }
       },
-      "required": ["v", "type", "id", "status", "reason", "message"],
+      "required": ["v", "type", "id", "status", "reason", "message", "begun"],
       "additionalProperties": false,
       "if": { "properties": { "status": { "const": "rejected" } } },
       "then": { "properties": { "reason": { "type": "string" } } },
-      "else": { "properties": { "reason": { "type": "null" }, "message": { "type": "null" } } }
+      "else": {
+        "properties": {
+          "reason": { "type": "null" },
+          "message": { "type": "null" },
+          "begun": { "const": true }
+        }
+      }
     },
     "status": {
       "type": "object",
@@ -377,6 +387,10 @@
           "$ref": "#/$defs/revision",
           "description": "Zählt jedes Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann. Eine Startprüfung gilt nur für den Stand, bei dem sie begann."
         },
+        "finished_line": {
+          "description": "Kennung des letzten mdi.execute, dessen Zeile bis zu ihrem Ende gelaufen ist, null, solange es keines gibt. accepted sagt das nicht, danach kann ein Stopp sie noch abbrechen. Was sie gesetzt hat, zeigt derselbe status.",
+          "anyOf": [{ "$ref": "common.schema.json#/$defs/message_id" }, { "type": "null" }]
+        },
         "tool": {
           "type": "object",
           "properties": {
@@ -442,7 +456,7 @@
       },
       "required": [
         "machine_state", "mode", "homed", "home_switches", "position", "commanded_position", "active_wcs", "origin",
-        "tool_offset", "offsets", "revision",
+        "tool_offset", "offsets", "revision", "finished_line",
         "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "run_interrupted", "active_gcodes",
         "active_mcodes", "feed_rate_set"
       ],

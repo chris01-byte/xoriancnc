@@ -6,6 +6,7 @@ Stelle fuhr.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -210,6 +211,91 @@ def test_going_back_and_forth_with_g52_is_no_question(
     for line, x in (("G52 X60", 170.0), ("G52 X0", 110.0), ("G52 X60", 170.0), ("G92.1", 110.0)):
         workplace.type(line)
         assert _drills_at(workplace, observer) == pytest.approx((x, 130.0), abs=0.01)
+
+
+def test_a_refused_command_from_a_second_device_forgets_nothing(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Am einen Gerät tippt er „G52 X60“, und am anderen drückt gleich danach jemand
+    „G54“. Das lehnte LinuxCNC ab, und die Verschiebung war vergessen. Das nächste Programm nahm sie
+    zurück und bohrte 60 mm daneben, ohne eine Frage (B-151)."""
+
+    async def at_once(pause: float) -> list[dict[str, Any]]:
+        async def second() -> dict[str, Any]:
+            await asyncio.sleep(pause)
+            return await workplace.execute("wcs.set_active", wcs="g54")
+
+        first = workplace.execute("mdi.execute", line="G52 X60")
+        return list(await asyncio.gather(first, second()))
+
+    refused = 0
+    for pause in (0.0, 0.02, 0.04, 0.06, 0.12):
+        workplace.type("G92.1")
+        workplace.forget()
+        first, second = workplace.run(at_once(pause))
+        workplace.rig.until("idle")
+        assert first["status"] == "accepted"
+        refused += second.get("reason") == "busy"
+        workplace.load(DRILL.replace("G0 Z5", "G52 X0\nG0 Z5"))
+        message = _finding(workplace, "shift_changed")["message"]
+        assert "Dieses Programm nimmt sie zurück" in message
+    assert refused
+    workplace.load(DRILL)
+    assert _drills_at(workplace, observer) == (170.0, 130.0)
+
+
+def test_a_line_stopped_before_it_took_effect_is_a_question(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Ein Programm hat „G52 X60“ stehen lassen. Er nimmt es zurück und drückt in der
+    Pause der Zeile „Stopp“. Die Verschiebung gilt weiter und zählte als bekannt. Das nächste
+    Programm bohrte 60 mm daneben (B-152)."""
+    assert workplace.run_to_the_end("G21 G90 G54\nG52 X60\nM2\n") == "finished"
+    workplace.accept("mdi.execute", line="G4 P1 G92.1")
+    time.sleep(0.3)
+    workplace.accept("program.stop")
+    workplace.rig.until("idle")
+    workplace.load(DRILL)
+    message = _finding(workplace, "shift_changed")["message"]
+    assert "Die letzte Zeile dazu in MDI lief nicht bis zum Ende" in message
+    assert "Jetzt gilt X 60 mm" in message
+    workplace.type("G4 P1 G92.1")
+    assert _drills_at(workplace, observer) == (110.0, 130.0)
+
+
+def test_measuring_with_g92_and_taking_it_back_is_no_question(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """Die Frage kam trotzdem und riet, den richtigen Nullpunkt neu zu setzen (B-153)."""
+
+    def measures() -> None:
+        for line in ("G53 G0 X150", "G92 X0", "G0 X25", "G92.1"):
+            workplace.type(line)
+
+    measures()
+    workplace.load(DRILL)
+    assert _drills_at(workplace, observer) == (110.0, 130.0)
+    # SAFETY: Hatte ein Programm den Nullpunkt darunter verstellt, ist nichts wie vorher.
+    assert workplace.run_to_the_end("G21 G90 G54\nG10 L2 P1 X145\nM2\n") == "finished"
+    measures()
+    workplace.load(DRILL)
+    assert "X um -5 mm" in _finding(workplace, "shift_changed")["message"]
+
+
+def test_a_height_confirmed_with_a_shift_is_known_only_with_it(workplace: Workplace) -> None:
+    """# SAFETY: Er nullt Z in MDI, solange noch „G52 Z6“ aus einem Programm gilt, und bestätigt
+    das. Nimmt er die Verschiebung danach zurück, liegt die Null 6 mm tiefer, als er sie gesetzt
+    hat. Niemand fragte (B-154)."""
+    assert workplace.run_to_the_end("G21 G90 G54\nG52 Z6\nM2\n") == "finished"
+    workplace.type("G53 G0 Z-30")
+    workplace.type("G10 L20 P1 Z0")
+    workplace.type("G53 G0 Z0")
+    assert workplace.run_to_the_end(DRILL, "shift_changed", "origin_changed") == "finished"
+    workplace.type("G52 Z0")
+    workplace.load(DRILL)
+    message = _finding(workplace, "shift_changed")["message"]
+    assert "Für G54 galt zuletzt eine Verschiebung um Z 6 mm" in message
+    assert "Z um -6 mm" in message
 
 
 def test_a_shift_typed_in_both_vices_counts_in_both(workplace: Workplace) -> None:

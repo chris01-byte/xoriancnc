@@ -163,6 +163,19 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   einer anderen Datei, gilt als unbekannt. Mit dem Absenden eines Starts endet seine letzte
   Handlung, auch wenn LinuxCNC ihn ablehnt: Bis zum Fehler hat es alles schon gelesen und behalten.
 
+  Angekündigt ist noch nicht ausgeführt. Der Maschinenprozess sagt, was daraus wurde:
+
+  | Was daraus wurde | Danach zählt |
+  |---|---|
+  | gar nicht begonnen (`begun: false`), etwa weil die Maschine beschäftigt ist | weiter, was davor war. Es kann noch unterwegs sein: Ein Gerät tippt `G52 X60`, und an einem zweiten drückt gleich danach jemand einen Knopf (B-151) |
+  | bis zu seinem Ende ausgeführt. Für eine MDI-Zeile sagt das nicht ihre Antwort, sondern erst `finished_line` im Status | was er damit gesetzt hat |
+  | gescheitert, mit einer Meldung | weiter, was davor war. Hat sich trotzdem etwas davon geändert, ist genau das unklar |
+  | gestoppt oder ohne Antwort: `G4 P1 G92.1`, und in der Pause drückt jemand „Stopp" (B-152) | alles unklar, was er damit setzen wollte. Dieselbe Zeile noch einmal bis zum Ende genügt |
+
+  Ob eine Zeile zu Ende kam und welche Nullpunkte gelten, liest der Service aus demselben Status.
+  Zwei Geräte können im selben Augenblick etwas setzen. An den Zahlen wäre nicht zu sehen, wer davon
+  was gesetzt hat. Bis das erste seine Antwort hat, lehnt der Service das zweite ab.
+
   Er weiß, wo die Null liegt, nicht, wie LinuxCNC sie aus Nullpunkt und Verschiebung zusammensetzt.
   LinuxCNC kennt nur eine Verschiebung für alle Nullpunktsysteme, er denkt an das, in dem er gerade
   arbeitet. Gemerkt sind deshalb je Nullpunkt seine Zahl und getrennt davon die Verschiebung:
@@ -176,12 +189,17 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   Den Betrag zählt er von dem Nullpunkt aus, den er kennt. Hatte ein Programm den verstellt, bohrte
   das nächste 45 mm daneben, ohne eine Frage (B-146).
 
+  Eine Ausnahme: Kannte er den Nullpunkt, überdeckt ihn mit `G92 X0` nur zum Messen und nimmt das
+  selbst mit `G92.1` zurück, ist alles wie vorher. Galt davor schon eine eigene Verschiebung, nimmt
+  `G92.1` auch die zurück, und die Prüfung fragt (B-153).
+
   Galt beim Nullen etwas, das er nicht kennt, also eine Verschiebung oder Drehung aus einem Programm
   oder der Versatz eines anderen Werkzeugs, dann ist der Nullpunkt danach *unklar*. Ebenso, wenn
   seine Zeile mit so einem Wert rechnet (`#5221`). Das ist eigens vermerkt, denn an der Zahl ist es
   nicht immer zu sehen: Steht das Werkzeug schon auf der angezeigten Null, ändert `G10 L20 P1 X0` gar
   nichts (B-149). Beim Vergleich der Wege liegt ein unklarer Nullpunkt sicher woanders, und so fragt
-  die Prüfung, sobald ein Programm ihn benutzt.
+  die Prüfung, sobald ein Programm ihn benutzt. Bestätigt er, kennt er ihn nur in den Achsen, die
+  dieses Programm fährt, und nur mit der Verschiebung, mit der es dort fährt.
 
   Zweimal macht auch er selbst ihn unklar. Dreht er ein System, dessen Null verschoben ist, wandert
   sie: LinuxCNC dreht um den Nullpunkt, nicht um die Null. Und in einem gedrehten System hängen X und

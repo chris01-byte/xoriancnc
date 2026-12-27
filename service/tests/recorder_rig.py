@@ -77,6 +77,8 @@ def make_recorder(**options: Any) -> Recorder:
     }
     recorder = view.recorder = Recorder(**arguments)
     begin_line(recorder, 0)
+    # Was beim Start gilt, bekommt der Interpreter noch vor der ersten Zeile des Programms.
+    recorder.set_g92_offset(*(value / MM for value in arguments["start"].offsets.g92), *(0.0,) * 6)
     recorder.straight_traverse(*(0.0,) * 9)
     begin_line(recorder, 1)
     recorder.set_feed_rate(3000.0 / MM)

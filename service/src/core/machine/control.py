@@ -24,7 +24,7 @@ from collections import deque
 from collections.abc import Mapping
 from concurrent.futures import Future
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import IO, Literal, cast
 
@@ -98,6 +98,10 @@ class Answer:
     reason: RejectionReason | None = None
     """Warum er es abgelehnt hat. ``None`` heißt angenommen."""
     message: str | None = None
+    begun: bool = True
+    """Ohne das hat er nichts davon begonnen. Sonst kann es etwas bewirkt haben, auch abgelehnt."""
+    id: str | None = field(default=None, compare=False)
+    """Unter dieser Kennung nennt der Status eine MDI-Zeile, sobald sie zu Ende gelaufen ist."""
 
 
 class ControlUnavailableError(SimulatorRuntimeError):
@@ -419,7 +423,8 @@ class Control:
             answer = self._waiting.pop(str(response["id"]), None)
         if answer is not None and answer.set_running_or_notify_cancel():
             reason = cast(RejectionReason | None, response["reason"])
-            answer.set_result(Answer(reason, cast(str | None, response["message"])))
+            text, begun = cast(str | None, response["message"]), cast(bool, response["begun"])
+            answer.set_result(Answer(reason, text, begun, str(response["id"])))
 
     def _refuse_waiting(self) -> None:
         """Lass niemanden auf eine Antwort warten, die nicht mehr kommt. Neue Fragen gibt es dann

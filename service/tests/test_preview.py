@@ -45,7 +45,7 @@ from core.preview.worker import write_document, write_route
 from core.route import Route
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES, SKIPS_OPTIONAL_BLOCKS
 from core.zero_points import (
-    FirstSystem,
+    SystemUse,
 )
 from tests.preview_double import MM, FakeGcode, doubles
 from tests.recorder_rig import View, arc_to, begin_line, inches, make_recorder, state_of
@@ -398,8 +398,65 @@ def test_the_systems_a_program_works_in_are_known() -> None:
         if line in {1, 2, 5, 7, 9, 10}:
             recorder.straight_traverse(*inches(float(line), 0.0, 0.0), *(0.0,) * 6)
     summary = recorder.finish()
-    assert summary.systems == (2, 1)
-    assert summary.first_system == FirstSystem(2, 5, is_chosen=True)
+    first, second = SystemUse(2, 5, is_chosen=True), SystemUse(1, 9, is_chosen=True)
+    assert summary.systems == (replace(first, axes=(0,)), replace(second, axes=(0,)))
+
+
+@pytest.mark.parametrize(
+    ("lines", "own", "changing"),
+    [
+        # Es arbeitet mit der vom Start und ändert erst danach etwas daran.
+        ((b"G0 X5 Y5 Z5", b"G52 X0 Y0", b"G0 X9 Z9"), {1: ()}, {1: (0,)}),
+        ((b"G0 X5 Y5 Z5", b"G52 X0 Y0"), {1: ()}, {1: ()}),
+        ((b"G52 X0 Y0", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: ()}),
+        # X fährt es noch mit ihr, Y nur ohne sie. Auch wo es gar nicht hinfährt, gilt sie nicht.
+        ((b"G0 X5", b"G52 X0 Y0", b"G0 Y5"), {1: (1,)}, {1: ()}),
+        ((b"G0 X5", b"G52 X0 Y0", b"G53 G0 Z0"), {1: (1,)}, {1: ()}),
+        # Danach ein zweiter Schraubstock, und zuletzt wieder der erste.
+        (
+            (b"G0 X5 Y5", b"G52 X0", b"G55", b"G0 X9 Y9", b"G54", b"G0 X1"),
+            {1: (), 2: (0,)},
+            {1: (0,), 2: ()},
+        ),
+        # Auch wer dieselbe noch einmal nennt, verlässt sich nicht mehr auf die vom Start.
+        ((b"G52 X60 Y30", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: ()}),
+        ((b"G92.1", b"G0 X5"), {1: (0, 1, 2)}, {1: ()}),
+        ((b"G#1 X0", b"G0 X5"), {1: (0, 1, 2)}, {1: ()}),
+    ],
+)
+def test_where_a_program_works_with_the_shift_from_the_start_is_known(
+    lines: tuple[bytes, ...],
+    own: dict[int, tuple[int, ...]],
+    changing: dict[int, tuple[int, ...]],
+) -> None:
+    """# SAFETY: In G54 fuhr es mit einer fremden Verschiebung, in G55 schon ohne sie. Danach hieß
+    es, auch für G55 habe sie gegolten."""
+    start = StartState(offsets=Offsets(1, g92=(60.0, 30.0, 0.0)))
+    recorder = make_recorder(text=ProgramText(b"\n".join(lines)), start=start)
+    shift = {"X": 60.0, "Y": 30.0}
+    for number, line in enumerate(lines, start=1):
+        begin_line(recorder, number)
+        words = line.decode().split()
+        if words[0] in {"G92.1", "G#1"}:
+            recorder.set_g92_offset(*(0.0,) * 9)
+        elif words[0] == "G52":
+            shift |= {word[0]: float(word[1:]) for word in words[1:]}
+            recorder.set_g92_offset(*inches(shift["X"], shift["Y"], 0.0), *(0.0,) * 6)
+        elif words[0] in {"G54", "G55"}:
+            recorder.set_g5x_offset(int(words[0][1:]) - 53, *(0.0,) * 9)
+        else:
+            recorder.straight_traverse(*inches(float(number), 0.0, 0.0), *(0.0,) * 6)
+    uses = recorder.finish().systems
+    assert {use.system: use.own_shift for use in uses} == own
+    assert {use.system: use.changing_shift for use in uses} == changing
+    named = {
+        axis
+        for line in lines
+        if line.startswith(b"G0")
+        for axis in (0, 1, 2)
+        if b"XYZ"[axis] in line
+    }
+    assert {axis for use in uses for axis in use.axes} == named
 
 
 @pytest.mark.parametrize("text", [b"G0 X5", b"G55\nG0 X5"])
@@ -410,7 +467,7 @@ def test_a_program_works_where_the_machine_is_unless_it_chooses(text: bytes) -> 
         begin_line(recorder, line)
     recorder.straight_traverse(*inches(5.0, 0.0, 0.0), *(0.0,) * 6)
     # Auch wer G55 noch einmal wählt, hat selbst gewählt.
-    assert recorder.finish().first_system == FirstSystem(2, last, is_chosen=last == 2)
+    assert recorder.finish().systems == (SystemUse(2, last, is_chosen=last == 2, axes=(0,)),)
 
 
 def test_a_computed_choice_is_a_choice() -> None:
@@ -420,7 +477,7 @@ def test_a_computed_choice_is_a_choice() -> None:
     recorder.set_g5x_offset(2, *(0.0,) * 9)
     begin_line(recorder, 2)
     recorder.straight_traverse(*inches(5.0, 0.0, 0.0), *(0.0,) * 6)
-    assert recorder.finish().first_system == FirstSystem(2, 2, is_chosen=True)
+    assert recorder.finish().systems == (SystemUse(2, 2, is_chosen=True, axes=(0,)),)
 
 
 _DRILLS = 810
@@ -724,8 +781,7 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         low_start_line_after_a_stop=20,
         zero_from_start_line=21,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
-        first_system=FirstSystem(38, 39, is_chosen=True),
-        systems=(40, 41),
+        systems=(SystemUse(38, 39, True, own_shift=(1, 2), changing_shift=(0,), axes=(1,)),),
         differences=(None, 42),
         probing_line=22,
         tapping_line=23,

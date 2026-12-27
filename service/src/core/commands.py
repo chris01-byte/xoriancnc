@@ -14,9 +14,11 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from concurrent.futures import Future
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Protocol, cast
 
 from config.profile import MachineProfile
@@ -54,7 +56,7 @@ from core.tool_table import (
     ToolTableStore,
 )
 from core.typed_line import act_of
-from core.zero_points import Act, Known, ZeroPoints, origin_number, shift_number
+from core.zero_points import Act, ZeroPoints, origin_number, shift_number
 
 _LOGGER = logging.getLogger("xoriand.commands")
 
@@ -157,6 +159,7 @@ class MachineCommandService:
         self._profile = profile
         self._tool_table_store = tool_table_store
         self._replacing_tool_table = asyncio.Lock()
+        self._setting = asyncio.Lock()
         self.programs = ProgramRunner(
             control, profile, program_store, control.run_copies, previews, self._send
         )
@@ -254,27 +257,19 @@ class MachineCommandService:
             await self._send(action, params, arrived_at)
         elif action == "wcs.set_active":
             chosen = COORDINATE_SYSTEMS.index(str(params["wcs"])) + 1
-            act, *_ = self._operator_sets(action, lambda _: Act(chosen, chooses_system=True))
-            await self._send(action, params, arrived_at)
-            self._control.zero_points.done(act)
+            await self._operator_sets(action, params, arrived_at, partial(_choosing, chosen))
         elif action == "wcs.zero_axis":
             axis = AXES.index(_axis(params))
-            act, now, known = self._operator_sets(action, lambda now: _zeroing(axis, now))
-            # SAFETY: A shift that he does not know about goes, or the zero point would be off once
-            # it is taken back. His own one stays: It moves the part in every other system as well.
-            clears_shift = shift_number(axis) in now.changed_from(known.points)
-            await self._send(action, {**params, "clears_shift": clears_shift}, arrived_at)
-            self._control.zero_points.done(act)
+            await self._operator_sets(action, params, arrived_at, partial(_zeroing, axis))
         elif action == "mdi.execute":
             line = str(params["line"])
-            act, *_ = self._operator_sets(action, lambda now: act_of(line, now))
-            await self._send(action, params, arrived_at)
-            self._control.zero_points.done(act)
+            await self._operator_sets(action, params, arrived_at, partial(act_of, line))
         elif action == "program.load":
             await self.programs.load(_program_name(params), arrived_at)
         elif action == "program.start":
             # Die Laufart ist geprüft. Bis LP-12 gibt es nur den normalen Lauf.
-            await self.programs.start(params, arrived_at)
+            async with self._alone():
+                await self.programs.start(params, arrived_at)
         elif action == "tool.table.update":
             return await self._replace_tool_table(params.get("tools"), arrived_at)
         elif action == "tool_change.confirm":
@@ -283,29 +278,60 @@ class MachineCommandService:
             await self._send(action, params, arrived_at)
         return None
 
-    def _operator_sets(
-        self, action: str, describe: Callable[[ZeroPoints], Act]
-    ) -> tuple[Act, ZeroPoints, Known]:
-        """Halte fest, was der Bediener gleich an Nullpunkten setzt, bevor es geschieht.
+    async def _operator_sets(
+        self,
+        action: str,
+        params: Mapping[str, object],
+        sent_at: float | None,
+        describe: Callable[[ZeroPoints], Act],
+    ) -> None:
+        """Führe etwas aus, womit der Bediener Nullpunkte setzt, und halte fest, was er setzt.
 
-        Zurück kommt es mit dem, was gerade gilt, und dem, was er davon kennt. Hat LinuxCNC es
-        ausgeführt, gehört ``ZeroPointMemory.done`` dahinter.
-
-        SAFETY: Afterwards nobody could tell what a program had left behind. So the state is looked
-        at once more, in the very status that names the zero points.
+        SAFETY: Before it happens. Afterwards nobody could tell what a program had left behind. So
+        the state is looked at once more, in the very status that names the zero points.
         """
-        basis = self._control.basis()
-        _raise_if(check_command(action, basis.state))
-        act = describe(basis.zero)
-        known = self._control.zero_points.begins(act, basis.zero, basis.wrong_axes)
-        return act, basis.zero, known
+        async with self._alone():
+            basis, memory = self._control.basis(), self._control.zero_points
+            _raise_if(check_command(action, basis.state))
+            act = describe(basis.zero)
+            known = memory.begins(act, basis.zero, basis.wrong_axes, basis.finished_line)
+            if action == "wcs.zero_axis":
+                # SAFETY: A shift that he does not know about goes, or the zero point would be off
+                # once it is taken back. His own one stays: It moves the part in every other system.
+                shift = shift_number(AXES.index(_axis(params)))
+                is_foreign = shift in basis.zero.changed_from(known.points)
+                params = {**params, "clears_shift": is_foreign}
+            try:
+                answer = await self._send(action, params, sent_at)
+            except CommandRejectedError as error:
+                if error.begun:
+                    memory.failed()
+                else:
+                    memory.refused()
+                raise
+            if action == "mdi.execute":
+                memory.accepted(answer.id)
+            else:
+                memory.done()
+
+    @asynccontextmanager
+    async def _alone(self) -> AsyncIterator[None]:
+        """Lehne ein zweites Kommando dieser Art ab, bis das erste beantwortet ist.
+
+        SAFETY: Two devices can send at the same moment. Which of the two has set what, the numbers
+        in LinuxCNC would not tell. The machine process refuses the second one anyway.
+        """
+        if self._setting.locked():
+            raise CommandRejectedError("busy")
+        async with self._setting:
+            yield
 
     async def _send(
         self,
         name: str,
         params: Mapping[str, object] | None = None,
         sent_at: float | None = None,
-    ) -> None:
+    ) -> Answer:
         """Gib ein Kommando weiter und kehre zurück, sobald der Maschinenprozess geantwortet hat."""
         answer = asyncio.wrap_future(self._control.request(name, params or {}, sent_at))
         try:
@@ -313,7 +339,8 @@ class MachineCommandService:
         except TimeoutError as error:
             raise ControlUnavailableError("Der Maschinenprozess hat nicht geantwortet.") from error
         if result.reason is not None:
-            raise CommandRejectedError(result.reason, result.message)
+            raise CommandRejectedError(result.reason, result.message, begun=result.begun)
+        return result
 
     async def _home(self, params: Mapping[str, object], sent_at: float | None) -> None:
         """Beginne eine Referenzfahrt, sofern jede Achse dorthin fährt, wo sie jemand erwartet."""
@@ -619,6 +646,11 @@ class MachineCommandService:
             return self._required_tool_table_store().snapshot()
         except ToolTableError as error:
             raise CommandRejectedError("internal_error", str(error)) from error
+
+
+def _choosing(system: int, _: ZeroPoints) -> Act:
+    """Er wählt ein Nullpunktsystem, 1 ist G54."""
+    return Act(system, chooses_system=True)
 
 
 def _zeroing(axis: int, now: ZeroPoints) -> Act:

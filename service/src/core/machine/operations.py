@@ -148,6 +148,8 @@ class _Operation:
     waiting: list[object] = field(default_factory=list)
     """Kommandos, die noch auf ihre Antwort warten."""
     needs_power: bool = False
+    line: object = None
+    """Kennung des Kommandos, falls es eine MDI-Zeile ist. Beantwortet ist sie vor ihrem Ende."""
 
     @property
     def cannot_be_undone(self) -> bool:
@@ -195,6 +197,8 @@ class Operations:
         self._alignment_failed = False
         self._to_restore: Offsets | None = None
         """Diese Versätze gelten, bis der nächste Abgleich gelungen ist."""
+        self._finished_line: object = None
+        """Kennung der letzten MDI-Zeile, die niemand vor ihrem Ende abgebrochen hat."""
         self._typed_modes: str | None = None
         """Modale G-Codes des Bedieners, die ein Abbruch verstellt haben kann."""
         self._spindle_should_turn = False
@@ -350,7 +354,7 @@ class Operations:
             outdated = message["params"]["revision"] != self._revision
             reason = "check_outdated" if outdated else None
         if reason is not None:
-            self._respond(command_id, reason, text)
+            self._respond(command_id, reason, text, begun=False)
             return
         if name not in KEEPS_THE_CHECK_VALID:
             self._revision += 1
@@ -363,7 +367,7 @@ class Operations:
 
     def refuse(self, message: Mapping[str, Any], why: str) -> None:
         """Lehne ein Kommando ab, ohne es zu prüfen."""
-        self._respond(message["id"], "not_executed", why)
+        self._respond(message["id"], "not_executed", why, begun=False)
 
     def new_tools(self) -> dict[str, object] | None:
         """Liefere die Werkzeugtabelle von LinuxCNC genau einmal nach jeder Änderung."""
@@ -400,6 +404,7 @@ class Operations:
                 axis: self._switches.home_switch_tripped(joint) for joint, axis in enumerate(AXES)
             },
             "revision": self._revision,
+            "finished_line": self._finished_line,
             "program": {
                 "state": program.state if program is not None else "none",
                 "name": program.name if program is not None else None,
@@ -493,6 +498,8 @@ class Operations:
                 self._steps_for(name, params), keeps_running=name in _BELONGS_TO_A_RUN
             )
             self._begin(name, steps, command_id, needs_power=name not in _WORKS_WITHOUT_POWER)
+            if self._operation is not None and name == "mdi.execute":
+                self._operation.line = command_id
             return
         self._respond(command_id, reason)
 
@@ -992,6 +999,8 @@ class Operations:
 
     def _close(self, operation: _Operation, error: OperationError | None) -> None:
         self._operation, self._interrupted = self._interrupted, None
+        if error is None and operation.line is not None:
+            self._finished_line = operation.line
         if self._driver.settled:
             # Solange LinuxCNC noch liest, steht dort für Augenblicke gar nichts.
             self._notice_tools()
@@ -1033,8 +1042,14 @@ class Operations:
                 self._respond(command_id, None)
 
     def _respond(
-        self, command_id: object, reason: RejectionReason | None, message: str | None = None
+        self,
+        command_id: object,
+        reason: RejectionReason | None,
+        message: str | None = None,
+        *,
+        begun: bool = True,
     ) -> None:
+        """``begun``: Es kann schon etwas bewirkt haben, auch wenn es abgelehnt ist."""
         self._send(
             {
                 "type": "response",
@@ -1042,6 +1057,7 @@ class Operations:
                 "status": "accepted" if reason is None else "rejected",
                 "reason": reason,
                 "message": message,
+                "begun": begun,
             }
         )
 

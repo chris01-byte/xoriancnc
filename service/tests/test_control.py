@@ -106,7 +106,9 @@ def test_connects_commands_and_ends_in_order(stage: Stage) -> None:
     refused = control.request("program.start", {}).result(2.0)
     control.stop()
 
-    assert refused == Answer("not_homed", "Probe")
+    assert refused == Answer("not_homed", "Probe", begun=False)
+    # Unter dieser Kennung nennt der Status später eine MDI-Zeile, die zu Ende ist.
+    assert refused.id
     assert stage.calls[1:] == [
         "command machine.enable",
         "command program.start",
