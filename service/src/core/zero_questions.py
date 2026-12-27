@@ -689,22 +689,25 @@ def _brought_back(now: ZeroPoints) -> str:
 def _moved_origin(system: int, now: ZeroPoints, known: Known, uses: Sequence[SystemUse]) -> str:
     """Sage, um wie viel ein Nullpunkt woanders liegt, als der Bediener ihn kennt."""
     name, numbers = _name(system), numbers_of(system)[:3]
-    unclear = [axis for axis in range(3) if numbers[axis] in known.unclear]
-    expected = [now[n] if n in known.unclear else known.points[n] for n in numbers]
+    rotation = rotation_number(system)
+    unclear = {axis for axis in range(3) if numbers[axis] in known.unclear}
+    if unclear & {0, 1} and (now[rotation] or known.points[rotation]):
+        unclear |= {0, 1}  # Gedreht hängen X und Y aneinander.
+    expected = [now[n] if axis in unclear else known.points[n] for axis, n in enumerate(numbers)]
     differences = _differences(_values(now, numbers), expected)
-    turned = now[rotation_number(system)] - known.points[rotation_number(system)]
+    turned = now[rotation] - known.points[rotation]
     by = "" if _is_nothing(turned) else f"gedreht um {decimal_text(round(turned, 3))}°"
     texts = []
     if differences or by:
         moved = ", ".join(filter(None, (differences, by)))
         texts.append(f"Der Nullpunkt {name} ist verstellt: {moved}. Das war ein Programm.")
     has_moved = {axis for axis in range(3) if not _is_nothing(now[numbers[axis]] - expected[axis])}
-    if now[rotation_number(system)] and has_moved & {0, 1}:
-        has_moved |= {0, 1}  # Gedreht hängen X und Y aneinander.
+    if now[rotation] and has_moved & {0, 1}:
+        has_moved |= {0, 1}
     is_back = [
         axis
         for axis, number in enumerate(numbers)
-        if number in known.only_read and axis not in has_moved
+        if number in known.only_read and axis not in has_moved | unclear
     ]
     if is_back and not by:
         texts.append(
@@ -713,9 +716,9 @@ def _moved_origin(system: int, now: ZeroPoints, known: Known, uses: Sequence[Sys
         )
     if unclear:
         texts.append(
-            f"Ob der Nullpunkt {name} in {_named(unclear)} stimmt, ist unklar: Beim Setzen "
-            "oder Drehen galt noch eine Verschiebung, eine Drehung oder die Länge eines anderen "
-            "Werkzeugs, ein Programm hatte ihn schon verstellt, die Zeile in MDI hat mit # "
+            f"Ob der Nullpunkt {name} in {_named(sorted(unclear))} stimmt, ist unklar: Beim "
+            "Setzen oder Drehen galt noch eine Verschiebung, eine Drehung oder die Länge eines "
+            "anderen Werkzeugs, ein Programm hatte ihn schon verstellt, die Zeile in MDI hat mit # "
             f"gerechnet oder lief nicht bis zum Ende, oder {_NO_NOTE}."
         )
     if by:

@@ -7068,8 +7068,38 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Gedreht und nur in X verstellt, liegt Y laut Dialog wieder, wo es war",
         ZERO_QUESTIONS,
-        "        has_moved |= {0, 1}  # Gedreht hängen X und Y aneinander.\n",
+        "        has_moved |= {0, 1}\n",
         "        pass\n",
+    ),
+    Mutation(
+        "Gedreht und nur in Y unklar, hat laut Dialog ein Programm X verstellt",
+        ZERO_QUESTIONS,
+        "        unclear |= {0, 1}  # Gedreht hängen X und Y aneinander.\n",
+        "        pass\n",
+    ),
+    Mutation(
+        "Hat ein Programm die Drehung zurückgenommen, zählt für den Dialog jede Achse für sich",
+        ZERO_QUESTIONS,
+        "(now[rotation] or known.points[rotation])",
+        "now[rotation]",
+    ),
+    Mutation(
+        "Hat erst ein Programm gedreht, zählt für den Dialog jede Achse für sich",
+        ZERO_QUESTIONS,
+        "(now[rotation] or known.points[rotation])",
+        "known.points[rotation]",
+    ),
+    Mutation(
+        "Auch ohne Drehung sind X und Y laut Dialog zusammen unklar",
+        ZERO_QUESTIONS,
+        "if unclear & {0, 1} and (now[rotation] or known.points[rotation]):",
+        "if unclear & {0, 1}:",
+    ),
+    Mutation(
+        "Von einer unklaren Achse sagt der Dialog, sie liege wieder, wo sie lag",
+        ZERO_QUESTIONS,
+        "axis not in has_moved | unclear",
+        "axis not in has_moved",
     ),
     Mutation(
         "Ohne Vorschau gilt jedes System als bestätigt",

@@ -39,6 +39,7 @@ def _with(**changes: float) -> ZeroPoints:
         "suspended_x": suspended_number(X),
         "origin_x": origin_number(1, X),
         "origin_y": origin_number(1, Y),
+        "origin_z": origin_number(1, Z),
         "rotation": rotation_number(1),
         "g55_rotation": rotation_number(2),
         "g55_x": origin_number(2, X),
@@ -1230,6 +1231,31 @@ def test_a_zero_point_set_while_something_was_wrong_is_unclear() -> None:
     # Dazu nennt er, was ein Programm in Y verstellt hat.
     now = _with(origin_x=9.0, origin_y=2.0)
     assert "G54 ist verstellt: Y um 2 mm. Das war ein Programm. Ob" in _text(one, now, known)
+
+
+def test_in_a_rotated_system_x_and_y_are_unclear_together() -> None:
+    """Y ist unklar, und X hat er gerade selbst auf 0 gesetzt. Gedreht hängt auch die Zahl für X an
+    Y. Der Dialog sagte deshalb, ein Programm habe X um 4 mm verstellt."""
+    x, y, z = numbers_of(1)[:3]
+    moved = _with(origin_x=-4.019, origin_y=15.0, origin_z=2.0)
+    turned = moved.taking([rotation_number(1)], _with(rotation=15.0))
+    # Auch wenn es nur eben gedreht war oder es jetzt erst ist.
+    for before, now in ((15.0, turned), (0.0, turned), (15.0, moved)):
+        known = Known(_with(rotation=before), unclear=frozenset({y}))
+        (one,) = _found(now, known)
+        text = _text(one, now, known)
+        assert "Ob der Nullpunkt G54 in X und Y stimmt, ist unklar" in text
+        assert "X um" not in text and "Y um" not in text and "ist verstellt: Z um 2 mm" in text
+    # Dass X wieder liegt, wo es lag, kann dann auch niemand sagen.
+    known = Known(_with(rotation=15.0), unclear=frozenset({y}), only_read=frozenset({x, z}))
+    now = _with(rotation=15.0)
+    (one,) = _found(now, known)
+    assert "liegt in Z wieder, wo er zuletzt" in _text(one, now, known)
+    # Ohne Drehung zählt jede Achse für sich.
+    now, known = _with(origin_x=9.0), Known(_with(), unclear=frozenset({y}))
+    (one,) = _found(now, known)
+    text = _text(one, now, known)
+    assert "ist verstellt: X um 9 mm. Das war" in text and "Nullpunkt G54 in Y stimmt" in text
 
 
 def test_a_rotation_must_be_taken_back_before_setting_the_zero_point_again() -> None:
