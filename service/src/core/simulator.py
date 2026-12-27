@@ -95,7 +95,7 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     "tool_offset": _NOWHERE,
     "offsets": Offsets().as_document(),
     "revision": 0,
-    "finished_line": None,
+    "finished_command": None,
     "aborted_change": None,
     "run_interrupted": False,
 }
@@ -381,7 +381,7 @@ class SimulatorRuntime:
             return None, None
         machine = _machine(status)
         offsets = Offsets.from_document(cast(Mapping[str, object], machine["offsets"]))
-        return offsets, machine["finished_line"]
+        return offsets, machine["finished_command"]
 
     def _activity_without_control(self) -> Activity:
         return "failed" if self.control_state == "failed" else "starting"
@@ -588,7 +588,7 @@ class SimulatorRuntime:
             tools={tool.number: tool for tool in tools.tools},
             aborted_change=AbortedChange.from_document(aborted) if aborted is not None else None,
             run_interrupted=cast(bool, machine["run_interrupted"]),
-            finished_line=machine["finished_line"],
+            finished_command=machine["finished_command"],
             ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",
         )
 

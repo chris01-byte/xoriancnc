@@ -45,12 +45,26 @@ from core.state_machine import (
 from core.status_fields import spindle_field
 from core.tool_data import AbortedChange, ToolsInUse, tools_from
 from core.tool_table import ToolTableStore
-from core.zero_points import SHIFTS, ZeroPointMemory, ZeroPoints, numbers_of, rotation_number
+from core.zero_points import (
+    SHIFTS,
+    Confirmed,
+    Known,
+    ZeroPointMemory,
+    ZeroPoints,
+    numbers_of,
+    rotation_number,
+)
 
 _VALIDATOR = ApiSchemaValidator()
 _SIM_PROFILE = Path(__file__).resolve().parents[2] / "profiles" / "sim.toml"
 # Diesen Ordner kann niemand anlegen, auch root nicht. Tests mit Programmen nennen einen eigenen.
 _NO_PROGRAMS = Path("/dev/null/programs")
+
+
+def let_him_know(memory: ZeroPointMemory, known: Known) -> None:
+    """Tu so, als kenne der Bediener das."""
+    memory.program_begins(Confirmed(known, known))
+    memory.accepted(None)
 
 
 class FakeMachineControl:
@@ -84,10 +98,10 @@ class FakeMachineControl:
         self.tool_length_mm = self.tool_side_mm = 0.0
         """Der Versatz in Z und in X, mit dem LinuxCNC gerade rechnet."""
         self.parameters_version = 0
-        self.finished_line: str | None = None
-        self.finishes_lines = True
-        """MDI-Zeilen laufen sofort bis zu ihrem Ende. Sonst erst mit ``finish_the_line``."""
-        self._last_line: str | None = None
+        self.finished_command: str | None = None
+        self.finishes = {"mdi.execute", "program.start"}
+        """Das läuft sofort bis zu seinem Ende. Sonst erst mit ``finish_the_last``."""
+        self._last: str | None = None
         self.zero_points = ZeroPointMemory()
         self.g92 = (0.0, 0.0, 0.0)
         # In jedem Nullpunktsystem liegt die Null an derselben Stelle.
@@ -167,16 +181,16 @@ class FakeMachineControl:
         else:
             if prepared is None or prepared.reason is None:
                 self._take_effect(name, params)
-                if name == "mdi.execute":
-                    self._last_line = identifier
-                    if self.finishes_lines:
-                        self.finish_the_line()
+                if name in {"mdi.execute", "program.start"}:
+                    self._last = identifier
+                    if name in self.finishes:
+                        self.finish_the_last()
             future.set_result(replace(prepared or Answer(), id=identifier))
         return future
 
-    def finish_the_line(self) -> None:
-        """Die letzte MDI-Zeile ist bis zu ihrem Ende gelaufen."""
-        self.finished_line = self._last_line
+    def finish_the_last(self) -> None:
+        """Die letzte MDI-Zeile oder das letzte Programm ist bis zu seinem Ende gelaufen."""
+        self.finished_command = self._last
 
     def read_state(self) -> MachineState:
         if self.unreadable:
@@ -222,7 +236,7 @@ class FakeMachineControl:
             "aborted_change": self.aborted_change.as_document() if self.aborted_change else None,
             "run_interrupted": self.run_interrupted,
             "revision": self.revision,
-            "finished_line": self.finished_line,
+            "finished_command": self.finished_command,
         }
         _VALIDATOR.validate_machine_process(
             {
@@ -269,7 +283,7 @@ class FakeMachineControl:
             run_interrupted=self.run_interrupted,
             parameters=self.parameters,
             zero=self._zero(),
-            finished_line=self.finished_line,
+            finished_command=self.finished_command,
             ini=b"",
         )
 

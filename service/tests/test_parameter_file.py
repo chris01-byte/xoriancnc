@@ -14,6 +14,7 @@ from core.machine.offsets import Offsets
 from core.parameter_file import ParameterFile, ParametersLostError, StoredParametersError
 from core.typed_line import act_of
 from core.zero_points import SYSTEM, Act, Known, ZeroPoints, origin_number
+from tests.fakes import let_him_know
 
 NAME = "xoriancnc.var"
 ORIGIN_X = origin_number(1, 0)
@@ -96,7 +97,8 @@ def test_what_the_operator_knows_outlives_a_restart(memory: Path, stored: Path, 
     expected = Known(ZeroPoints({ORIGIN_X: 2.0}), 1, frozenset({1}))
     assert _soon(lambda: file.zero_points.known == expected)
     assert _soon(lambda: note.exists() and Known.from_text(note.read_bytes()) == expected)
-    file.zero_points.program_begins()
+    # Ab hier ist es ein Programm. Auch nach einem Ausfall kennt er, was er davor kannte.
+    let_him_know(file.zero_points, expected)
     _linuxcnc_saves(link, _parameters(p5210=1.0, p5213=-8.0, p5221=2.0))
     assert _soon(lambda: b"-8.0" in stored.read_bytes())
     file.close()

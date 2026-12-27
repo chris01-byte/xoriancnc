@@ -197,7 +197,10 @@ class Operations:
         self._alignment_failed = False
         self._to_restore: Offsets | None = None
         """Diese Versätze gelten, bis der nächste Abgleich gelungen ist."""
-        self._finished_line: object = None
+        self._finished_command: object = None
+        """Kennung der MDI-Zeile oder des Programms, das zuletzt bis zu seinem Ende lief."""
+        self._start_command: object = None
+        """Und die, mit der zuletzt ein Programm begann."""
         """Kennung der letzten MDI-Zeile, die niemand vor ihrem Ende abgebrochen hat."""
         self._typed_modes: str | None = None
         """Modale G-Codes des Bedieners, die ein Abbruch verstellt haben kann."""
@@ -404,7 +407,7 @@ class Operations:
                 axis: self._switches.home_switch_tripped(joint) for joint, axis in enumerate(AXES)
             },
             "revision": self._revision,
-            "finished_line": self._finished_line,
+            "finished_command": self._finished_command,
             "program": {
                 "state": program.state if program is not None else "none",
                 "name": program.name if program is not None else None,
@@ -494,6 +497,8 @@ class Operations:
                 return  # Die Antwort folgt, sobald LinuxCNC die Bestätigung genommen hat.
             reason = "wrong_program_state"
         else:
+            if name == "program.start":
+                self._start_command = command_id
             steps = self._conduct(
                 self._steps_for(name, params), keeps_running=name in _BELONGS_TO_A_RUN
             )
@@ -1000,7 +1005,7 @@ class Operations:
     def _close(self, operation: _Operation, error: OperationError | None) -> None:
         self._operation, self._interrupted = self._interrupted, None
         if error is None and operation.line is not None:
-            self._finished_line = operation.line
+            self._finished_command = operation.line
         if self._driver.settled:
             # Solange LinuxCNC noch liest, steht dort für Augenblicke gar nichts.
             self._notice_tools()
@@ -1021,6 +1026,10 @@ class Operations:
         # only warms up the spindle or lifts the cutter by a millimetre. It is still in the part.
         if run.outcome != "finished" or run.height_confirmed:
             self._run_interrupted = run.outcome != "finished"
+        if run.outcome == "finished":
+            # SAFETY: Nothing else tells that the operator has seen the whole of it. Stopped before
+            # it came to the second vice, it has shown nothing there.
+            self._finished_command = self._start_command
         program.state, program.line = run.outcome, run.line
         program.travelled_mm = run.travelled_mm
         severity, text = _OUTCOMES[run.outcome]

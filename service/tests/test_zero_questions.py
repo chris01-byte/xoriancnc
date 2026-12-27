@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
@@ -65,6 +65,11 @@ def _use(
 def _uses(*systems: int) -> tuple[SystemUse, ...]:
     """In diesen Systemen arbeitet ein Programm immer mit der Verschiebung vom Start."""
     return tuple(map(_use, systems))
+
+
+def _passes(system: int) -> SystemUse:
+    """In diesem System fährt es nur hoch oder parkt."""
+    return replace(_use(system), cuts=False, cuts_with=())
 
 
 IN_G54, IN_G55 = _uses(1), _uses(2)
@@ -168,13 +173,32 @@ def test_a_zero_point_set_in_another_system_than_the_one_that_holds() -> None:
 
 
 def test_without_a_preview_nobody_knows_which_system_a_program_chooses() -> None:
-    known = Known(_with(), 2, frozenset({2}))
+    known = Known(_with(), 2)
     text = _by_hand([SystemUse(1, 1, is_chosen=False)], known, is_guess=True)
     assert text == (
         "Wählt das Programm nicht selbst ein Koordinatensystem, arbeitet es in G54. Von Hand "
         "gewählt oder gesetzt ist zuletzt G55. Liegt der Nullpunkt für dieses Teil dort, fährt es "
         "an die falsche Stelle."
     )
+
+
+@pytest.mark.parametrize("uses", [(_passes(1), *IN_G55), (*IN_G55, _passes(1))])
+def test_where_a_program_only_passes_by_it_does_not_work(uses: tuple[SystemUse, ...]) -> None:
+    """# SAFETY: Er arbeitet in G55, und M2 hat auf G54 zurückgestellt. Am neuen Teil drückt er X, Y
+    und Z auf 0. Weil das Programm in G54 noch hochfährt oder dort parkt, fragte niemand, und es
+    bohrte beim alten Nullpunkt (B-167). Setzt er danach nur G55 neu, liegt G54 noch hier."""
+    text = _by_hand(uses, Known(ZeroPoints(), 1, frozenset({1})))
+    assert text == (
+        "Das Programm arbeitet in G55, von Hand gewählt oder gesetzt ist zuletzt G54. Liegt der "
+        "Nullpunkt für dieses Teil dort, fährt es an die falsche Stelle. Ist G54 nur aus Versehen "
+        "neu gesetzt, stimmt auch G54 nicht mehr."
+    )
+    # Hat er G54 nur gewählt, ist dort nichts verstellt.
+    text = _by_hand(uses, Known(ZeroPoints(), 1))
+    assert text is not None and "aus Versehen" not in text
+    # Fräst es nirgends, zählt, wo es überhaupt fährt.
+    assert _by_hand((_passes(1),), Known(ZeroPoints(), 1)) is None
+    assert _by_hand((_passes(1),), Known(ZeroPoints(), 2)) is not None
 
 
 # ---- Verschiebung --------------------------------------------------------------------------------
@@ -193,9 +217,13 @@ class Case:
     """Mit diesen Verschiebungen hat er ein System und eine Achse zuletzt gesehen."""
     typed: Spots = field(default_factory=dict)
     """Und das hat er seither eingegeben. Was hier fehlt, blieb dabei, wie er es gesehen hat."""
+    earlier: Spots = field(default_factory=dict)
+    """Und davor schon das."""
     in_force: ZeroPoints | None = None
     """Von dieser Verschiebung weiß er, dass sie gilt, ``None``: von der, die wirklich gilt."""
     unclear: tuple[tuple[int, int], ...] = ()
+    g92_in: int = 0
+    """In diesem System hat er mit G92 genullt."""
     uses: tuple[SystemUse, ...] = IN_G54
     is_guess: bool = False
 
@@ -207,12 +235,17 @@ class Case:
         return Known(
             self.now if self.in_force is None else self.in_force,
             shifts=by_number(self.seen),
-            typed={system: (self._typed_in(system),) for system in range(1, 10)},
+            typed_since=frozenset(origin_number(*spot) for spot in self.typed),
+            typed={
+                system: (self._typed_in(system, self.typed), self._typed_in(system, self.earlier))
+                for system in range(1, 10)
+            },
+            g92_in=self.g92_in,
             unclear_shift=frozenset(origin_number(*spot) for spot in self.unclear),
         )
 
-    def _typed_in(self, system: int) -> tuple[float, float, float]:
-        both = {**self.seen, **self.typed}
+    def _typed_in(self, system: int, typed: Spots) -> tuple[float, float, float]:
+        both = {**self.seen, **typed}
         x, y, z = (both.get((system, axis), 0.0) for axis in ALL)
         return x, y, z
 
@@ -224,8 +257,9 @@ BY_A_PROGRAM = "hat ein Programm stehen lassen, nach einem „Stopp“ oder an s
 CASES = {
     "left behind": Case(
         _with(shift_x=60.0, shift_z=-8.5),
-        "Alles ist um X 60 mm, Z -8,5 mm verschoben (G52 oder G92). Das "
-        f"{BY_A_PROGRAM} Soll das nicht gelten, in MDI G92.1 eingeben und neu prüfen.",
+        "Alles ist um X 60 mm, Z -8,5 mm verschoben (G52 oder G92). Das hat ein Programm stehen "
+        "lassen, nach einem „Stopp“ oder an seinem Ende. Dieses Programm nimmt das nicht zurück. "
+        "Soll das nicht gelten, in MDI G92.1 eingeben und neu prüfen.",
         in_force=_with(),
     ),
     "left behind, taken back halfway": Case(
@@ -239,8 +273,9 @@ CASES = {
     ),
     "typed": Case(
         _with(shift_x=60.0),
-        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Soll das nicht"
-        " gelten, in MDI G92.1 eingeben und neu prüfen.",
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Soll das nicht gelten, in MDI G92.1 eingeben und neu "
+        "prüfen.",
         typed={(1, X): 60.0, (2, X): 60.0},
         uses=_uses(1, 2),
     ),
@@ -252,13 +287,201 @@ CASES = {
         typed={(1, X): 60.0, (1, Z): 4.0},
         uses=(_use(1, never=ALL),),
     ),
+    # Er hat genullt, solange sie galt, und gibt sie für das zweite Teil noch einmal ein (B-166).
+    "typed, and it held already when he zeroed": Case(
+        _with(shift_x=60.0, shift_z=4.0),
+        "Alles ist um X 60 mm, Z 4 mm verschoben (G52 oder G92), in jedem Koordinatensystem. "
+        "Dieses Programm nimmt das nicht zurück. Für G54 galt die um X 60 mm, Z 4 mm schon, als "
+        "dort zuletzt genullt oder gefräst wurde. Der Nullpunkt liegt dort also, wo er war, und "
+        "nicht noch einmal so viel weiter. Stimmt das nicht, den Nullpunkt neu setzen und neu "
+        "prüfen.",
+        seen={(1, X): 60.0, (1, Z): 4.0},
+        typed={(1, X): 60.0, (1, Z): 4.0},
+    ),
+    "typed for one system, and in the other it held already": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Der Nullpunkt G55 liegt dadurch woanders: X um 60 mm. "
+        "Für G54 galt die um X 60 mm schon, als dort zuletzt genullt oder gefräst wurde. Der "
+        "Nullpunkt liegt dort also, wo er war, und nicht noch einmal so viel weiter. Stimmt das "
+        "nicht, G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
+        seen={(1, X): 60.0},
+        typed={(1, X): 60.0, (2, X): 60.0},
+        uses=_uses(1, 2),
+    ),
+    # Nur Y galt schon beim Nullen. X nimmt das Programm zurück, bevor es fräst.
+    "typed, and only one axis of it held already": Case(
+        _with(shift_x=52.0, shift_y=-5.0),
+        "Alles ist um X 52 mm, Y -5 mm verschoben (G52 oder G92), in jedem Koordinatensystem. "
+        "Dieses Programm nimmt X 52 mm davon zurück. Stimmt das nicht, in MDI G92.1 eingeben, den"
+        " Nullpunkt neu setzen und neu prüfen.",
+        seen={(1, Y): -5.0},
+        typed={(1, X): 52.0},
+        uses=(replace(_use(1, never=(X,)), axes=(X, Z)),),
+    ),
+    # In G54 ist nur Y offen, und dort fährt es das nicht.
+    "typed, and it held already where the program does not go": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Der Nullpunkt G55 liegt dadurch woanders: X um 60 mm. "
+        "Stimmt das nicht, G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
+        seen={(1, X): 60.0},
+        typed={(1, Y): 0.0, (2, X): 60.0},
+        uses=(replace(_use(1), axes=(X, Z)), *IN_G55),
+    ),
+    # Mit „G92 X0“, und er stand schon auf der angezeigten Null.
+    "typed, and nothing holds": Case(
+        _with(),
+        "Seit in G54 zuletzt genullt oder gefräst wurde, ist in MDI eine Verschiebung eingegeben "
+        "(G52 oder G92) oder ein Unterprogramm aufgerufen worden (M98), oder die Notiz dazu "
+        "fehlt, etwa nach einem Update. Jetzt gilt keine. Stimmt das nicht, den Nullpunkt neu "
+        "setzen und neu prüfen.",
+        typed={(1, X): 0.0},
+    ),
+    "typed, and nothing holds in two systems": Case(
+        _with(),
+        "Seit in G54 und G55 zuletzt genullt oder gefräst wurde, ist in MDI eine Verschiebung "
+        "eingegeben (G52 oder G92) oder ein Unterprogramm aufgerufen worden (M98), oder die Notiz"
+        " dazu fehlt, etwa nach einem Update. Jetzt gilt keine. Stimmt das nicht, nacheinander "
+        "G54 und G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
+        typed={(1, X): 0.0, (2, X): 0.0},
+        uses=_uses(1, 2),
+    ),
+    # Nach einem Programm gilt G54, und er hat das Teil für G55 mit G92 genullt (B-168).
+    "zeroed with G92 in another system": Case(
+        _with(shift_x=60.0, shift_y=10.0, g55_x=100.0, g55_z=-3.0),
+        "Alles ist um X 60 mm, Y 10 mm verschoben (G52 oder G92), in jedem Koordinatensystem. "
+        "Dieses Programm nimmt das nicht zurück. Mit G92 genullt ist G54. In G55 liegt die Null "
+        "woanders: X um 100 mm, Z um -3 mm. Soll das nicht gelten, in MDI G92.1 eingeben und neu "
+        "prüfen. Stimmt beides nicht, in MDI G92.1 eingeben, G55 wählen, den Nullpunkt neu setzen"
+        " und neu prüfen.",
+        typed={(2, X): 60.0, (2, Y): 10.0},
+        g92_in=1,
+        uses=IN_G55,
+    ),
+    # „G92 X0“ und „G92 Y0“ an zwei Kanten. Den Schritt dahin zu nennen wäre zu viel. Hat er ihn für
+    # etwas anderes gemeint, sagt der Rat, wie er dorthin kommt.
+    "typed line by line, and all of it holds": Case(
+        _with(shift_x=12.0, shift_y=5.0),
+        "Alles ist um X 12 mm, Y 5 mm verschoben (G52 oder G92), in jedem Koordinatensystem. "
+        "Dieses Programm nimmt das nicht zurück. Soll das nicht gelten, in MDI G92.1 eingeben und"
+        " neu prüfen. Stimmt beides nicht, in MDI G92.1 eingeben, den Nullpunkt neu setzen und "
+        "neu prüfen.",
+        typed={(1, X): 12.0, (1, Y): 5.0},
+        earlier={(1, X): 12.0},
+        g92_in=1,
+    ),
+    # Danach hat er noch Y gemessen, und jetzt gilt keine mehr. Welche er will, weiß nur er.
+    "measured after zeroing with G92": Case(
+        _with(),
+        "Eingegeben oder bestätigt war eine Verschiebung um X 50 mm, Y 17 mm, Z 5 mm oder um X 50"
+        " mm, Z 5 mm (G52 oder G92). Ein Programm oder jemand in MDI hat sie zurückgenommen. G52 "
+        "und G92 ersetzen einander, und G92.1 nimmt beides zurück. Soll die um X 50 mm, Y 17 mm, "
+        "Z 5 mm gelten, in MDI G21 G52 X50 Y17 Z5 eingeben und neu prüfen. Soll die um X 50 mm, Z"
+        " 5 mm gelten, in MDI G21 G52 X50 Z5 eingeben und neu prüfen.",
+        typed={(1, X): 50.0, (1, Y): 17.0, (1, Z): 5.0},
+        earlier={(1, X): 50.0, (1, Z): 5.0},
+    ),
+    "zeroed with G92 in one of two systems": Case(
+        _with(shift_x=60.0, g55_x=100.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Mit G92 genullt ist G54. In G55 liegt die Null "
+        "woanders: X um 100 mm. Soll das nicht gelten, in MDI G92.1 eingeben und neu prüfen. "
+        "Stimmt beides nicht, in MDI G92.1 eingeben, nacheinander G54 und G55 wählen, den "
+        "Nullpunkt neu setzen und neu prüfen.",
+        typed={(1, X): 60.0, (2, X): 60.0},
+        g92_in=1,
+        uses=_uses(1, 2),
+    ),
+    "zeroed with G92, and the other system lies in the same place": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Soll das nicht gelten, in MDI G92.1 eingeben und neu "
+        "prüfen.",
+        typed={(2, X): 60.0},
+        g92_in=1,
+        uses=IN_G55,
+    ),
+    "zeroed with G92, and then a program has moved it": Case(
+        _with(shift_x=60.0, g55_x=100.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92). Das hat ein Programm stehen lassen, nach"
+        " einem „Stopp“ oder an seinem Ende. Dieses Programm nimmt das nicht zurück. Eingegeben "
+        "oder bestätigt war auch eine Verschiebung um X 25 mm (G52 oder G92). Ein Programm oder "
+        "jemand in MDI hat sie geändert oder zurückgenommen. G52 und G92 ersetzen einander, und "
+        "G92.1 nimmt beides zurück. Soll sie gelten, in MDI G21 G52 X25 eingeben und neu prüfen. "
+        "Soll keine gelten, in MDI G92.1 eingeben und neu prüfen.",
+        typed={(2, X): 25.0},
+        in_force=_with(shift_x=25.0),
+        g92_in=1,
+        uses=IN_G55,
+    ),
+    "zeroed with G92, and in another system it only passes by": Case(
+        _with(shift_x=60.0, g55_x=100.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. In G55 fräst dieses Programm nicht, es fährt dort nur. "
+        "Bis dort jemand nullt oder fräst, kommt die Frage wieder. Soll das nicht gelten, in MDI "
+        "G92.1 eingeben und neu prüfen.",
+        typed={(1, X): 60.0, (2, X): 60.0},
+        g92_in=1,
+        uses=(*IN_G54, _passes(2)),
+    ),
+    # In G55 hat er seither gefräst und gesehen, wo die Null liegt.
+    "zeroed with G92, and seen since in the other system": Case(
+        _with(shift_x=60.0, g55_x=100.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Der Nullpunkt G54 liegt dadurch woanders: X um 60 mm. "
+        "Stimmt das nicht, den Nullpunkt neu setzen und neu prüfen.",
+        seen={(2, X): 60.0},
+        typed={(1, X): 60.0},
+        g92_in=1,
+        uses=_uses(1, 2),
+    ),
+    "zeroed with G92 in another system, and this program takes it back": Case(
+        _with(shift_x=60.0, g55_x=100.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das zurück. Stimmt das nicht, in MDI G92.1 eingeben, G55 wählen, den "
+        "Nullpunkt neu setzen und neu prüfen.",
+        typed={(2, X): 60.0},
+        g92_in=1,
+        uses=(_use(2, never=ALL),),
+    ),
+    # Es fräst in G55 und fährt in G54 nur hoch (B-167).
+    "typed, and it only passes by in one system": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. In G54 fräst dieses Programm nicht, es fährt dort nur. "
+        "Bis dort jemand nullt oder fräst, kommt die Frage wieder. Soll das nicht gelten, in MDI "
+        "G92.1 eingeben und neu prüfen.",
+        typed={(1, X): 60.0, (2, X): 60.0},
+        uses=(_passes(1), *IN_G55),
+    ),
+    "typed, seen where it cuts, and it only passes by elsewhere": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Der Nullpunkt G54 liegt dadurch woanders: X um 60 mm. "
+        "In G54 fräst dieses Programm nicht, es fährt dort nur. Bis dort jemand nullt oder fräst,"
+        " kommt die Frage wieder. Stimmt das nicht, den Nullpunkt neu setzen und neu prüfen.",
+        seen={(2, X): 60.0},
+        typed={(1, X): 60.0},
+        uses=(_passes(1), *IN_G55),
+    ),
+    "seen where it only passes by": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Der Nullpunkt G55 liegt dadurch woanders: X um 60 mm. "
+        "Stimmt das nicht, G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
+        seen={(1, X): 60.0},
+        typed={(2, X): 60.0},
+        uses=(_passes(1), *IN_G55),
+    ),
     "typed, partly from a program": Case(
         _with(shift_x=60.0, shift_z=4.0),
         "Alles ist um X 60 mm, Z 4 mm verschoben (G52 oder G92). Z 4 mm davon hat ein Programm "
-        "stehen lassen, nach einem „Stopp“ oder an seinem Ende. Eingegeben oder bestätigt war "
-        "auch eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm oder jemand in MDI hat "
-        "sie geändert oder zurückgenommen. Soll sie gelten, in MDI G21 G52 X60 Z0 eingeben und "
-        "neu prüfen. Soll keine gelten, in MDI G92.1 eingeben und neu prüfen.",
+        "stehen lassen, nach einem „Stopp“ oder an seinem Ende. Dieses Programm nimmt das nicht "
+        "zurück. Eingegeben oder bestätigt war auch eine Verschiebung um X 60 mm (G52 oder G92). "
+        "Ein Programm oder jemand in MDI hat sie geändert oder zurückgenommen. G52 und G92 "
+        "ersetzen einander, und G92.1 nimmt beides zurück. Soll sie gelten, in MDI G21 G52 X60 Z0"
+        " eingeben und neu prüfen. Soll keine gelten, in MDI G92.1 eingeben und neu prüfen.",
         typed={(1, X): 60.0},
         in_force=_with(shift_x=60.0),
     ),
@@ -363,10 +586,10 @@ CASES = {
     ),
     "seen, another one typed": Case(
         _with(shift_x=30.0),
-        "Für G54 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Jetzt gilt X 30 mm. Der "
-        "Nullpunkt liegt dadurch woanders: X um -30 mm. Soll sie wieder gelten, in MDI G21 G52 X60 "
-        "eingeben und neu prüfen. Stimmt der Nullpunkt ohne sie nicht, in MDI G92.1 eingeben, ihn "
-        "neu setzen und neu prüfen.",
+        "Für G54 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Jetzt gilt X 30 mm. "
+        "Dieses Programm nimmt sie nicht zurück. Der Nullpunkt liegt dadurch woanders: X um -30 "
+        "mm. Soll sie wieder gelten, in MDI G21 G52 X60 eingeben und neu prüfen. Stimmt der "
+        "Nullpunkt ohne sie nicht, in MDI G92.1 eingeben, ihn neu setzen und neu prüfen.",
         seen={(1, X): 60.0},
         typed={(1, X): 30.0},
     ),
@@ -374,9 +597,11 @@ CASES = {
     "seen, another one from a program": Case(
         _with(shift_x=60.0, shift_z=-0.5),
         "Für G54 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Jetzt gilt X 60 mm, Z "
-        f"-0,5 mm. Z -0,5 mm davon {BY_A_PROGRAM} Der Nullpunkt liegt dadurch woanders: Z um -0,5 "
-        "mm. Soll sie wieder gelten, in MDI G21 G52 X60 Z0 eingeben und neu prüfen. Stimmt der "
-        "Nullpunkt ohne sie nicht, in MDI G92.1 eingeben, ihn neu setzen und neu prüfen.",
+        "-0,5 mm. Z -0,5 mm davon hat ein Programm stehen lassen, nach einem „Stopp“ oder an "
+        "seinem Ende. Dieses Programm nimmt sie nicht zurück. Der Nullpunkt liegt dadurch "
+        "woanders: Z um -0,5 mm. Soll sie wieder gelten, in MDI G21 G52 X60 Z0 eingeben und neu "
+        "prüfen. Stimmt der Nullpunkt ohne sie nicht, in MDI G92.1 eingeben, ihn neu setzen und "
+        "neu prüfen.",
         seen={(1, X): 60.0},
         in_force=_with(shift_x=60.0),
     ),
@@ -403,41 +628,64 @@ CASES = {
     # Nur für eines der beiden ist das neu, und das nennt der Satz beim Namen (B-154).
     "seen in one system, not in the other": Case(
         _with(shift_x=60.0),
-        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Der "
-        "Nullpunkt G55 liegt dadurch woanders: X um 60 mm. Stimmt das nicht, G55 wählen, den "
-        "Nullpunkt neu setzen und neu prüfen.",
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Der Nullpunkt G55 liegt dadurch woanders: X um 60 mm. "
+        "Stimmt das nicht, G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
         seen={(1, X): 60.0},
         uses=_uses(1, 2),
     ),
     "typed, gone": Case(
         _with(),
         "Eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm "
-        "oder jemand in MDI hat sie zurückgenommen. Soll sie gelten, in MDI G21 G52 X60 eingeben "
-        "und neu prüfen.",
+        "oder jemand in MDI hat sie zurückgenommen. G52 und G92 ersetzen einander, und G92.1 "
+        "nimmt beides zurück. Soll sie gelten, in MDI G21 G52 X60 eingeben und neu prüfen.",
         typed={(1, X): 60.0},
         in_force=_with(shift_x=60.0),
     ),
     # Die Zeile lässt stehen, was er in Z schon kennt, und nimmt zurück, was fremd ist.
+    # Es führe nur mit ihr hoch und nähme sie dann zurück. Mit „G52 X60“ fräste es nirgends sonst.
+    "typed, gone, and this program would only go up with it": Case(
+        _with(),
+        "Eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm "
+        "oder jemand in MDI hat sie zurückgenommen. G52 und G92 ersetzen einander, und G92.1 "
+        "nimmt beides zurück. Stimmt das nicht, den Nullpunkt neu setzen und neu prüfen.",
+        typed={(1, X): 60.0},
+        uses=(replace(_use(1, later=ALL), cuts_with=()),),
+    ),
+    # In G55 hülfe sie, in G54 nicht.
+    "typed, gone, and this program would cut with it in one system only": Case(
+        _with(),
+        "Eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm "
+        "oder jemand in MDI hat sie zurückgenommen. G52 und G92 ersetzen einander, und G92.1 "
+        "nimmt beides zurück. Soll sie gelten, in MDI G21 G52 X60 eingeben und neu prüfen. Stimmt"
+        " beides nicht, nacheinander G54 und G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
+        typed={(1, X): 60.0, (2, X): 60.0},
+        uses=(replace(_use(1, later=ALL), cuts_with=()), *IN_G55),
+    ),
     "typed, gone, and more in the other axes": Case(
         _with(shift_y=-0.5, shift_z=4.0),
         "Alles ist um Y -0,5 mm, Z 4 mm verschoben (G52 oder G92). Y -0,5 mm davon hat ein "
-        "Programm stehen lassen, nach einem „Stopp“ oder an seinem Ende. Eingegeben oder "
-        "bestätigt war auch eine Verschiebung um X 60 mm, Z 4 mm (G52 oder G92). Ein Programm "
-        "oder jemand in MDI hat sie geändert oder zurückgenommen. Für G54 galt davor eine um Z 4 "
-        "mm. Der Nullpunkt liegt dadurch woanders: Y um -0,5 mm. Soll die um X 60 mm, Z 4 mm "
-        "gelten, in MDI G21 G52 X60 Y0 Z4 eingeben und neu prüfen. Soll die um Z 4 mm gelten, in "
-        "MDI G21 G52 Y0 Z4 eingeben und neu prüfen. Stimmt keine davon, in MDI G92.1 eingeben, "
-        "den Nullpunkt neu setzen und neu prüfen.",
+        "Programm stehen lassen, nach einem „Stopp“ oder an seinem Ende. Dieses Programm nimmt "
+        "das nicht zurück. Eingegeben oder bestätigt war auch eine Verschiebung um X 60 mm, Z 4 "
+        "mm (G52 oder G92). Ein Programm oder jemand in MDI hat sie geändert oder zurückgenommen."
+        " G52 und G92 ersetzen einander, und G92.1 nimmt beides zurück. Für G54 galt davor eine "
+        "um Z 4 mm. Der Nullpunkt liegt dadurch woanders: Y um -0,5 mm. Soll die um X 60 mm, Z 4 "
+        "mm gelten, in MDI G21 G52 X60 Y0 Z4 eingeben und neu prüfen. Soll die um Z 4 mm gelten, "
+        "in MDI G21 G52 Y0 Z4 eingeben und neu prüfen. Stimmt keine davon, in MDI G92.1 eingeben,"
+        " den Nullpunkt neu setzen und neu prüfen.",
         seen={(1, Z): 4.0},
         typed={(1, X): 60.0},
         in_force=_with(shift_x=60.0, shift_z=4.0),
     ),
     "typed, gone, and one that he has seen still holds": Case(
         _with(shift_z=4.0),
-        "Alles ist um Z 4 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Eingegeben "
-        "oder bestätigt war auch eine Verschiebung um X 60 mm, Z 4 mm (G52 oder G92). Ein "
-        "Programm oder jemand in MDI hat sie geändert oder zurückgenommen. Soll sie gelten, in "
-        "MDI G21 G52 X60 Z4 eingeben und neu prüfen.",
+        "Alles ist um Z 4 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Eingegeben oder bestätigt war auch eine Verschiebung um"
+        " X 60 mm, Z 4 mm (G52 oder G92). Ein Programm oder jemand in MDI hat sie geändert oder "
+        "zurückgenommen. G52 und G92 ersetzen einander, und G92.1 nimmt beides zurück. Für G54 "
+        "galt die um Z 4 mm schon, als dort zuletzt genullt oder gefräst wurde. Der Nullpunkt "
+        "liegt dort also, wo er war, und nicht noch einmal so viel weiter. Soll die um X 60 mm, Z"
+        " 4 mm gelten, in MDI G21 G52 X60 Z4 eingeben und neu prüfen.",
         seen={(1, Z): 4.0},
         typed={(1, X): 60.0},
         in_force=_with(shift_x=60.0, shift_z=4.0),
@@ -446,8 +694,8 @@ CASES = {
     "typed, gone, and this program takes it back as well": Case(
         _with(),
         "Eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm "
-        "oder jemand in MDI hat sie zurückgenommen. Stimmt das nicht, den Nullpunkt neu setzen "
-        "und neu prüfen.",
+        "oder jemand in MDI hat sie zurückgenommen. G52 und G92 ersetzen einander, und G92.1 "
+        "nimmt beides zurück. Stimmt das nicht, den Nullpunkt neu setzen und neu prüfen.",
         typed={(1, X): 60.0},
         in_force=_with(shift_x=60.0),
         uses=(_use(1, never=ALL),),
@@ -456,10 +704,11 @@ CASES = {
     "seen, another one typed, gone": Case(
         _with(),
         "Eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm "
-        "oder jemand in MDI hat sie zurückgenommen. Für G54 galt davor eine um X 30 mm. Der "
-        "Nullpunkt liegt dadurch woanders: X um -30 mm. Soll die um X 60 mm gelten, in MDI G21 "
-        "G52 X60 eingeben und neu prüfen. Soll die um X 30 mm gelten, in MDI G21 G52 X30 eingeben"
-        " und neu prüfen. Stimmt keine davon, den Nullpunkt neu setzen und neu prüfen.",
+        "oder jemand in MDI hat sie zurückgenommen. G52 und G92 ersetzen einander, und G92.1 "
+        "nimmt beides zurück. Für G54 galt davor eine um X 30 mm. Der Nullpunkt liegt dadurch "
+        "woanders: X um -30 mm. Soll die um X 60 mm gelten, in MDI G21 G52 X60 eingeben und neu "
+        "prüfen. Soll die um X 30 mm gelten, in MDI G21 G52 X30 eingeben und neu prüfen. Stimmt "
+        "keine davon, den Nullpunkt neu setzen und neu prüfen.",
         seen={(1, X): 30.0},
         typed={(1, X): 60.0},
         in_force=_with(shift_x=60.0),
@@ -467,8 +716,10 @@ CASES = {
     "taken back by hand, and the same left behind again": Case(
         _with(shift_x=60.0),
         "Alles ist um X 60 mm verschoben (G52 oder G92). Das hat ein Programm stehen lassen, nach"
-        " einem „Stopp“ oder an seinem Ende. Soll das nicht gelten, in MDI G92.1 eingeben und neu"
-        " prüfen.",
+        " einem „Stopp“ oder an seinem Ende. Dieses Programm nimmt das nicht zurück. Für G54 galt"
+        " die um X 60 mm schon, als dort zuletzt genullt oder gefräst wurde. Der Nullpunkt liegt "
+        "dort also, wo er war, und nicht noch einmal so viel weiter. Soll das nicht gelten, in "
+        "MDI G92.1 eingeben und neu prüfen.",
         seen={(1, X): 60.0},
         typed={(1, X): 0.0},
         in_force=_with(),
@@ -547,33 +798,39 @@ CASES = {
     "typed in two systems, both gone": Case(
         _with(),
         "Eingegeben oder bestätigt war eine Verschiebung (G52 oder G92), für G54 um X 60 mm, Z 4 "
-        "mm, für G55 um X -20 mm. Ein Programm oder jemand in MDI hat sie zurückgenommen. Stimmt "
-        "das nicht, nacheinander G54 und G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
+        "mm, für G55 um X -20 mm. Ein Programm oder jemand in MDI hat sie zurückgenommen. G52 und"
+        " G92 ersetzen einander, und G92.1 nimmt beides zurück. Stimmt das nicht, nacheinander "
+        "G54 und G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
         typed={(1, X): 60.0, (1, Z): 4.0, (2, X): -20.0},
         uses=_uses(1, 2, 3),
     ),
     "typed for one system, gone, and seen in the other": Case(
         _with(shift_x=60.0),
-        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Der "
-        "Nullpunkt G55 liegt dadurch woanders: X um 60 mm. Stimmt das nicht, G55 wählen, den "
-        "Nullpunkt neu setzen und neu prüfen.",
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Der Nullpunkt G55 liegt dadurch woanders: X um 60 mm. "
+        "Stimmt das nicht, G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
         seen={(1, X): 60.0},
         typed={(2, X): -20.0},
         uses=_uses(1, 2),
     ),
     "typed none, but the one he has seen holds": Case(
         _with(shift_x=60.0),
-        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Soll das "
-        "nicht gelten, in MDI G92.1 eingeben und neu prüfen.",
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Für G54 galt die um X 60 mm schon, als dort zuletzt "
+        "genullt oder gefräst wurde. Der Nullpunkt liegt dort also, wo er war, und nicht noch "
+        "einmal so viel weiter. Soll das nicht gelten, in MDI G92.1 eingeben und neu prüfen.",
         seen={(1, X): 60.0},
         typed={(1, X): 0.0},
     ),
     "seen, another one typed, and then again the first": Case(
         _with(shift_x=60.0),
-        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Eingegeben "
-        "oder bestätigt war auch eine Verschiebung um X 30 mm (G52 oder G92). Ein Programm oder "
-        "jemand in MDI hat sie geändert oder zurückgenommen. Soll sie gelten, in MDI G21 G52 X30 "
-        "eingeben und neu prüfen.",
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das nicht zurück. Eingegeben oder bestätigt war auch eine Verschiebung um"
+        " X 30 mm (G52 oder G92). Ein Programm oder jemand in MDI hat sie geändert oder "
+        "zurückgenommen. G52 und G92 ersetzen einander, und G92.1 nimmt beides zurück. Für G54 "
+        "galt die um X 60 mm schon, als dort zuletzt genullt oder gefräst wurde. Der Nullpunkt "
+        "liegt dort also, wo er war, und nicht noch einmal so viel weiter. Soll die um X 30 mm "
+        "gelten, in MDI G21 G52 X30 eingeben und neu prüfen.",
         seen={(1, X): 60.0},
         typed={(1, X): 30.0},
     ),
@@ -581,10 +838,9 @@ CASES = {
         _with(shift_x=60.0),
         "Ob für G54 und G55 eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile "
         "dazu in MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # "
-        "gerechnet, es waren zu viele verschiedene nacheinander, oder die Notiz dazu fehlt, etwa "
-        "nach einem Update. Jetzt gilt X 60 mm. Dieses Programm nimmt sie zurück. Stimmt das "
-        "nicht, in MDI G92.1 eingeben, nacheinander G54 und G55 wählen, den Nullpunkt neu setzen "
-        "und neu prüfen.",
+        "gerechnet, oder die Notiz dazu fehlt, etwa nach einem Update. Jetzt gilt X 60 mm. Dieses"
+        " Programm nimmt sie zurück. Stimmt das nicht, in MDI G92.1 eingeben, nacheinander G54 "
+        "und G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
         unclear=((1, X), (2, X)),
         uses=(_use(1, never=(X,)), _use(2, never=(X,))),
     ),
@@ -592,11 +848,10 @@ CASES = {
     "cut off, and another axis has moved": Case(
         _with(),
         "Ob für G54 eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile dazu in "
-        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, es "
-        "waren zu viele verschiedene nacheinander, oder die Notiz dazu fehlt, etwa nach einem "
-        "Update. Jetzt gilt keine. Für G54 galt davor eine um Z 4 mm. Der Nullpunkt liegt dadurch"
-        " woanders: Z um -4 mm. Stimmt das nicht, in MDI G92.1 oder das richtige G52 eingeben und"
-        " neu prüfen.",
+        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, oder "
+        "die Notiz dazu fehlt, etwa nach einem Update. Jetzt gilt keine. Für G54 galt davor eine "
+        "um Z 4 mm. Der Nullpunkt liegt dadurch woanders: Z um -4 mm. Stimmt das nicht, in MDI "
+        "G92.1 oder das richtige G52 eingeben und neu prüfen.",
         seen={(1, X): 9.0, (1, Z): 4.0},
         unclear=((1, X),),
     ),
@@ -605,10 +860,9 @@ CASES = {
     "typed, and the next line cut off": Case(
         _with(),
         "Ob für G54 eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile dazu in "
-        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, es "
-        "waren zu viele verschiedene nacheinander, oder die Notiz dazu fehlt, etwa nach einem "
-        "Update. Jetzt gilt keine. Stimmt das nicht, in MDI G92.1 oder das richtige G52 eingeben "
-        "und neu prüfen.",
+        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, oder "
+        "die Notiz dazu fehlt, etwa nach einem Update. Jetzt gilt keine. Stimmt das nicht, in MDI"
+        " G92.1 oder das richtige G52 eingeben und neu prüfen.",
         typed={(1, X): 60.0},
         in_force=_with(shift_x=60.0),
         unclear=((1, X),),
@@ -617,11 +871,11 @@ CASES = {
     "cut off for one system, and the other has moved as well": Case(
         _with(shift_x=60.0),
         "Ob für G54 eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile dazu in "
-        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, es "
-        "waren zu viele verschiedene nacheinander, oder die Notiz dazu fehlt, etwa nach einem "
-        "Update. Jetzt gilt X 60 mm. Der Nullpunkt G54 liegt dadurch woanders: X um 60 mm. Der "
-        "Nullpunkt G56 liegt dadurch woanders: X um 60 mm. Stimmt das nicht, in MDI G92.1 oder "
-        "das richtige G52 eingeben und neu prüfen.",
+        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, oder "
+        "die Notiz dazu fehlt, etwa nach einem Update. Jetzt gilt X 60 mm. Dieses Programm nimmt "
+        "sie nicht zurück. Der Nullpunkt G54 liegt dadurch woanders: X um 60 mm. Der Nullpunkt "
+        "G56 liegt dadurch woanders: X um 60 mm. Stimmt das nicht, in MDI G92.1 oder das richtige"
+        " G52 eingeben und neu prüfen.",
         typed={(1, X): 60.0, (3, X): 60.0},
         unclear=((1, Y),),
         uses=_uses(1, 3),
@@ -631,11 +885,11 @@ CASES = {
     "cut off, and this program takes it back for the other system": Case(
         _with(shift_x=60.0),
         "Ob für G54 eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile dazu in "
-        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, es "
-        "waren zu viele verschiedene nacheinander, oder die Notiz dazu fehlt, etwa nach einem "
-        "Update. Jetzt gilt X 60 mm. Dieses Programm nimmt sie in G55 zurück. Für G54 galt davor "
-        "eine um Z 4 mm. Der Nullpunkt liegt dadurch woanders: Z um -4 mm. Stimmt das nicht, in "
-        "MDI G92.1 eingeben, den Nullpunkt neu setzen und neu prüfen.",
+        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, oder "
+        "die Notiz dazu fehlt, etwa nach einem Update. Jetzt gilt X 60 mm. Dieses Programm nimmt "
+        "sie in G55 zurück. Für G54 galt davor eine um Z 4 mm. Der Nullpunkt liegt dadurch "
+        "woanders: Z um -4 mm. Stimmt das nicht, in MDI G92.1 eingeben, den Nullpunkt neu setzen "
+        "und neu prüfen.",
         seen={(1, Z): 4.0},
         unclear=((1, X),),
         uses=(_use(1), _use(2, never=ALL)),
@@ -643,20 +897,19 @@ CASES = {
     "cut off, nothing holds, and the other system needs none": Case(
         _with(),
         "Ob für G54 eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile dazu in "
-        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, es "
-        "waren zu viele verschiedene nacheinander, oder die Notiz dazu fehlt, etwa nach einem "
-        "Update. Jetzt gilt keine. Stimmt das nicht, den Nullpunkt neu setzen und neu prüfen.",
+        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, oder "
+        "die Notiz dazu fehlt, etwa nach einem Update. Jetzt gilt keine. Stimmt das nicht, den "
+        "Nullpunkt neu setzen und neu prüfen.",
         unclear=((1, X),),
         uses=(_use(1), _use(2, never=ALL)),
     ),
     "cut off in a rotated system": Case(
         _with(rotation=90.0),
         "Ob für G54 eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile dazu in "
-        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, es "
-        "waren zu viele verschiedene nacheinander, oder die Notiz dazu fehlt, etwa nach einem "
-        "Update. Jetzt gilt keine. Für G54 galt davor eine um Z 4 mm. Der Nullpunkt liegt dadurch"
-        " woanders: Z um -4 mm. Stimmt das nicht, in MDI G92.1 oder das richtige G52 eingeben und"
-        " neu prüfen.",
+        "MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, oder "
+        "die Notiz dazu fehlt, etwa nach einem Update. Jetzt gilt keine. Für G54 galt davor eine "
+        "um Z 4 mm. Der Nullpunkt liegt dadurch woanders: Z um -4 mm. Stimmt das nicht, in MDI "
+        "G92.1 oder das richtige G52 eingeben und neu prüfen.",
         seen={(1, X): 9.0, (1, Z): 4.0},
         unclear=((1, Y),),
     ),
@@ -672,8 +925,8 @@ CASES = {
     "no preview, seen in another system, gone": Case(
         _with(),
         "Eingegeben oder bestätigt war eine Verschiebung (G52 oder G92), für G55 um X 60 mm. Ein "
-        "Programm oder jemand in MDI hat sie zurückgenommen. Soll sie gelten, in MDI G21 G52 X60 "
-        "eingeben und neu prüfen.",
+        "Programm oder jemand in MDI hat sie zurückgenommen. G52 und G92 ersetzen einander, und "
+        "G92.1 nimmt beides zurück. Soll sie gelten, in MDI G21 G52 X60 eingeben und neu prüfen.",
         seen={(2, X): 60.0},
         is_guess=True,
     ),
@@ -682,8 +935,9 @@ CASES = {
         "Alles ist um X 30 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Ob dieses "
         "Programm das zurücknimmt, ist ohne Vorschau nicht zu sehen. Eingegeben oder bestätigt "
         "war auch eine Verschiebung (G52 oder G92), für G54 um X 60 mm. Ein Programm oder jemand "
-        "in MDI hat sie geändert oder zurückgenommen. Soll sie gelten, in MDI G21 G52 X60 "
-        "eingeben und neu prüfen. Soll keine gelten, in MDI G92.1 eingeben und neu prüfen.",
+        "in MDI hat sie geändert oder zurückgenommen. G52 und G92 ersetzen einander, und G92.1 "
+        "nimmt beides zurück. Soll sie gelten, in MDI G21 G52 X60 eingeben und neu prüfen. Soll "
+        "keine gelten, in MDI G92.1 eingeben und neu prüfen.",
         seen={(1, X): 60.0},
         typed={(1, X): 30.0},
         is_guess=True,
@@ -692,8 +946,8 @@ CASES = {
     "no preview, typed for every system": Case(
         _with(),
         "Eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm "
-        "oder jemand in MDI hat sie zurückgenommen. Soll sie gelten, in MDI G21 G52 X60 eingeben "
-        "und neu prüfen.",
+        "oder jemand in MDI hat sie zurückgenommen. G52 und G92 ersetzen einander, und G92.1 "
+        "nimmt beides zurück. Soll sie gelten, in MDI G21 G52 X60 eingeben und neu prüfen.",
         seen={(1, X): 60.0},
         typed={(system, X): 60.0 for system in range(2, 10)},
         is_guess=True,
@@ -701,9 +955,10 @@ CASES = {
     "no preview, one for each system": Case(
         _with(),
         "Eingegeben oder bestätigt war eine Verschiebung (G52 oder G92), für G54 um X 60 mm, für "
-        "G55 um X -20 mm. Ein Programm oder jemand in MDI hat sie zurückgenommen. Soll die um X "
-        "60 mm gelten, in MDI G21 G52 X60 eingeben und neu prüfen. Soll die um X -20 mm gelten, "
-        "in MDI G21 G52 X-20 eingeben und neu prüfen.",
+        "G55 um X -20 mm. Ein Programm oder jemand in MDI hat sie zurückgenommen. G52 und G92 "
+        "ersetzen einander, und G92.1 nimmt beides zurück. Soll die um X 60 mm gelten, in MDI G21"
+        " G52 X60 eingeben und neu prüfen. Soll die um X -20 mm gelten, in MDI G21 G52 X-20 "
+        "eingeben und neu prüfen.",
         seen={(1, X): 60.0, (2, X): -20.0},
         is_guess=True,
     ),
@@ -713,20 +968,39 @@ CASES = {
         "Programm das zurücknimmt, ist ohne Vorschau nicht zu sehen. Eingegeben oder bestätigt "
         "war auch eine Verschiebung (G52 oder G92), für G54 um X 10 mm, für G55 um X 20 mm, für "
         "G56 um X 30 mm, für G57 um X 40 mm. Ein Programm oder jemand in MDI hat sie geändert "
-        "oder zurückgenommen. Soll eine davon gelten, sie in MDI mit G52 eingeben und neu prüfen."
-        " Soll keine gelten, in MDI G92.1 eingeben und neu prüfen.",
+        "oder zurückgenommen. G52 und G92 ersetzen einander, und G92.1 nimmt beides zurück. Soll "
+        "eine davon gelten, sie in MDI mit G52 eingeben und neu prüfen. Soll keine gelten, in MDI"
+        " G92.1 eingeben und neu prüfen.",
         seen={(system, X): 10.0 * system for system in range(1, 5)},
+        is_guess=True,
+    ),
+    "no preview, typed, and nothing holds": Case(
+        _with(),
+        "Seit dem letzten Mal ist in MDI eine Verschiebung eingegeben (G52 oder G92) oder ein "
+        "Unterprogramm aufgerufen worden (M98), oder die Notiz dazu fehlt, etwa nach einem "
+        "Update. Jetzt gilt keine.",
+        typed={(1, X): 0.0},
+        is_guess=True,
+    ),
+    "no preview, zeroed with G92": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Ob dieses "
+        "Programm das zurücknimmt, ist ohne Vorschau nicht zu sehen. Mit G92 genullt ist G54. In "
+        "den anderen Koordinatensystemen liegt die Null woanders. Soll das nicht gelten, in MDI "
+        "G92.1 eingeben und neu prüfen.",
+        typed={(1, X): 60.0, (2, X): 60.0},
+        g92_in=1,
         is_guess=True,
     ),
     "no preview, cut off": Case(
         _with(shift_x=60.0),
         "Ob eine Verschiebung gelten soll (G52 oder G92), ist unklar: Eine Zeile dazu in MDI lief"
-        " nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, es waren zu "
-        "viele verschiedene nacheinander, oder die Notiz dazu fehlt, etwa nach einem Update. "
-        "Jetzt gilt X 60 mm. Ob dieses Programm sie zurücknimmt, ist ohne Vorschau nicht zu "
-        "sehen. Eingegeben oder bestätigt war auch eine Verschiebung (G52 oder G92), für G54 um X"
-        " 20 mm. Ein Programm oder jemand in MDI hat sie geändert oder zurückgenommen. Stimmt das"
-        " nicht, in MDI G92.1 oder das richtige G52 eingeben und neu prüfen.",
+        " nicht bis zum Ende, ihre Antwort ging verloren, sie hat mit # gerechnet, oder die Notiz"
+        " dazu fehlt, etwa nach einem Update. Jetzt gilt X 60 mm. Ob dieses Programm sie "
+        "zurücknimmt, ist ohne Vorschau nicht zu sehen. Eingegeben oder bestätigt war auch eine "
+        "Verschiebung (G52 oder G92), für G54 um X 20 mm. Ein Programm oder jemand in MDI hat sie"
+        " geändert oder zurückgenommen. G52 und G92 ersetzen einander, und G92.1 nimmt beides "
+        "zurück. Stimmt das nicht, in MDI G92.1 oder das richtige G52 eingeben und neu prüfen.",
         seen={(1, X): 20.0},
         unclear=((2, X),),
         is_guess=True,
@@ -735,8 +1009,8 @@ CASES = {
     "only in a system the program does not use": Case(
         _with(),
         "Eingegeben oder bestätigt war eine Verschiebung (G52 oder G92), für G55 um X 60 mm. Ein "
-        "Programm oder jemand in MDI hat sie zurückgenommen. Soll sie gelten, in MDI G21 G52 X60 "
-        "eingeben und neu prüfen.",
+        "Programm oder jemand in MDI hat sie zurückgenommen. G52 und G92 ersetzen einander, und "
+        "G92.1 nimmt beides zurück. Soll sie gelten, in MDI G21 G52 X60 eingeben und neu prüfen.",
         seen={(2, X): 60.0},
     ),
 }
@@ -774,6 +1048,20 @@ def test_a_shift_is_compared_with_the_one_he_has_seen_unless_he_has_typed_anothe
 def test_nothing_in_force_may_be_a_question_as_well(known: dict[str, Any]) -> None:
     (one,) = _found(_with(), Case(_with(), "", **known).known)
     assert one.numbers == SHIFTS
+
+
+def test_a_moved_origin_where_the_program_only_passes_by() -> None:
+    """Zur Seite oder nach oben fährt es dort auch, also muss er es wissen. Gesehen hat er danach
+    nichts, und deshalb kommt die Frage wieder."""
+    now, known = _with(origin_x=45.0), Known(_with())
+    (one,) = _found(now, known)
+    uses = (_passes(1), *IN_G55)
+    assert _text(one, now, known, uses) == (
+        "Der Nullpunkt G54 ist verstellt: X um 45 mm. Das war ein Programm. In G54 fräst dieses "
+        "Programm nicht, es fährt dort nur. Bis dort jemand nullt oder fräst, kommt die Frage "
+        "wieder. Stimmt er nicht, ihn neu setzen und neu prüfen."
+    )
+    assert "fräst dieses Programm nicht" not in _text(one, now, known, _uses(1, 2))
 
 
 def test_a_shift_that_comes_back() -> None:
@@ -951,6 +1239,42 @@ def test_a_rotation_must_be_taken_back_before_setting_the_zero_point_again() -> 
     assert "G10 L2 P1 R0 zurück. Danach X und Y neu setzen" in _text(one, now)
     (alone,) = _found(now, _with(origin_x=5.0))
     assert "ist verstellt: gedreht um 60°." in _text(alone, now, _with(origin_x=5.0))
+
+
+def test_what_he_has_read_and_not_seen_is_asked_about_again() -> None:
+    """# SAFETY: Er hat bestätigt, dass G54 um 45 mm verstellt ist, und gestoppt. Beim nächsten Mal
+    kommt derselbe Satz. Räumt ein Programm es inzwischen auf, sagt ihm der Dialog auch das. Sonst
+    rechnete er mit einer Stelle, die es nicht mehr gibt (B-169)."""
+    x, y, z = numbers_of(1)[:3]
+    before = _with(origin_x=5.0)
+    known = Known(before, only_read=frozenset({x, z}))
+    moved = _with(origin_x=50.0)
+    (one,) = _found(moved, known)
+    assert (one.code, one.numbers, one.put_right) == (
+        "origin_changed",
+        numbers_of(1),
+        before.with_elsewhere([x, z]),
+    )
+    assert _text(one, moved, known) == (
+        "Der Nullpunkt G54 ist verstellt: X um 45 mm. Das war ein Programm. Der Nullpunkt G54 liegt"
+        " in Z wieder, wo er zuletzt genullt oder gefräst wurde. Im letzten Startdialog lag er noch"
+        " woanders. Stimmt er nicht, ihn neu setzen und neu prüfen."
+    )
+    (one,) = _found(before, known)
+    assert _text(one, before, known).startswith(
+        "Der Nullpunkt G54 liegt in X und Z wieder, wo er zuletzt genullt oder gefräst wurde. Im "
+        "letzten Startdialog lag er noch woanders. Stimmt er nicht, ihn"
+    )
+    # Gedreht hängen X und Y an beiden Zahlen. Ist eine anders, liegt keine Achse, wo sie lag.
+    known = Known(_with(rotation=30.0), only_read=frozenset({x, y}))
+    now = _with(rotation=30.0, origin_x=45.0)
+    (one,) = _found(now, known)
+    assert "wieder, wo" not in _text(one, now, known)
+    # Und ist es noch gedreht, sagt das schon der erste Satz.
+    known = Known(_with(), only_read=frozenset({x, y}))
+    (one,) = _found(_with(rotation=30.0), known)
+    text = _text(one, _with(rotation=30.0), known)
+    assert "ist verstellt: gedreht um 30°." in text and "wieder, wo" not in text
 
 
 def test_a_fixed_place_moved_by_a_program() -> None:

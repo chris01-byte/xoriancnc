@@ -2326,18 +2326,12 @@ def test_only_a_line_that_ran_to_its_end_is_named() -> None:
     """# SAFETY: Angenommen ist „G4 P1 G92.1“ sofort. Drückt jemand in der Pause „Stopp“, gilt die
     Verschiebung weiter (B-152)."""
     bench = Bench().ready().homed()
-
-    def finished() -> object:
-        machine = bench.status["machine"]
-        assert isinstance(machine, dict)
-        return machine["finished_line"]
-
-    assert finished() is None
+    assert _finished(bench) is None
     first = bench.send("mdi.execute", line="G0 X20")
     assert bench.answer(first)["status"] == "accepted"
-    assert (bench.activity, finished()) == ("moving", None)
+    assert (bench.activity, _finished(bench)) == ("moving", None)
     bench.run_until("idle")
-    assert finished() == first
+    assert _finished(bench) == first
 
     # Ein Knopf ist mit seiner Antwort fertig und keine Zeile.
     assert bench.request("wcs.zero_axis", axis="x", clears_shift=False)["status"] == "accepted"
@@ -2345,7 +2339,7 @@ def test_only_a_line_that_ran_to_its_end_is_named() -> None:
     assert bench.answer(stopped)["status"] == "accepted"
     _stop(bench)
     bench.run_until("idle")
-    assert finished() == first
+    assert _finished(bench) == first
     # Auch nicht, wenn die Maschine dabei ausgeht, von selbst oder durch jemanden.
     for goes_off in (
         lambda: bench.request("machine.disable"),
@@ -2356,8 +2350,43 @@ def test_only_a_line_that_ran_to_its_end_is_named() -> None:
         goes_off()
         bench.run_until("off")
         bench.run_for(1.0)
-        assert finished() == first
+        assert _finished(bench) == first
         bench.enabled().homed()
+
+
+def test_only_a_program_that_ran_to_its_end_is_named() -> None:
+    """# SAFETY: Er bestätigt, was der Dialog zu G54 und G55 sagt, und stoppt, bevor es in G55
+    fräst. Dort hat er nichts gesehen (B-169)."""
+    bench = Bench().ready().homed().loaded([Move(1, 20.0), Move(2, 0.0)])
+    whole = bench.send("program.start")
+    assert bench.answer(whole)["status"] == "accepted"
+    assert (bench.activity, _finished(bench)) == ("program", None)
+    bench.run_until("idle")
+    assert _finished(bench) == whole
+
+    for goes_off in (
+        lambda: _stop(bench),
+        lambda: bench.request("machine.disable"),
+        lambda: bench.machine.lose_power(LinuxCncDouble.STATE_OFF),
+    ):
+        bench.loaded([Move(1, 300.0)])
+        assert bench.request("program.start")["status"] == "accepted"
+        bench.run_for(0.2)
+        goes_off()
+        bench.run_for(3.0)
+        assert bench.program["state"] in {"aborted", "failed"}
+        assert _finished(bench) == whole
+        bench.enabled().homed()
+    # Einer, der gar nicht erst beginnt, ist auch keiner.
+    refused = bench.send("program.start", revision=bench.revision - 1)
+    assert bench.answer(refused)["reason"] == "check_outdated"
+    assert _finished(bench) == whole
+
+
+def _finished(bench: Bench) -> object:
+    machine = bench.status["machine"]
+    assert isinstance(machine, dict)
+    return machine["finished_command"]
 
 
 def test_answers_every_command_while_shutting_down() -> None:

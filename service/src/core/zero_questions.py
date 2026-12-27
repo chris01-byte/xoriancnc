@@ -25,6 +25,7 @@ from core.zero_points import (
     SystemUse,
     ZeroPoints,
     numbers_of,
+    origin_number,
     rotation_number,
 )
 
@@ -37,6 +38,11 @@ _SAME: Final = 0.001
 _FEW: Final = 3
 _SOMEBODY: Final = "Ein Programm oder jemand in MDI"
 _NO_NOTE: Final = "die Notiz dazu fehlt, etwa nach einem Update"
+_ONLY_ONE_COUNTS: Final = "G52 und G92 ersetzen einander, und G92.1 nimmt beides zurück."
+_SOMETHING_TYPED: Final = (
+    "in MDI eine Verschiebung eingegeben (G52 oder G92) oder ein Unterprogramm aufgerufen worden "
+    f"(M98), oder {_NO_NOTE}. Jetzt gilt keine."
+)
 _ADVICE_IF_UNCLEAR: Final = (
     "Stimmt das nicht, in MDI G92.1 oder das richtige G52 eingeben und neu prüfen."
 )
@@ -67,7 +73,7 @@ def _all_leftovers(now: ZeroPoints, known: Known) -> Iterator[Leftover]:
         yield Leftover("shift_changed", SHIFTS, known.shifted(now))
     if not _is_close(_values(now, SUSPENDED_SHIFTS), _NO_SHIFT):
         yield Leftover("shift_changed", SUSPENDED_SHIFTS, now.taking(SUSPENDED_SHIFTS, _NOTHING))
-    changed = now.changed_from(mine) | known.unclear
+    changed = now.changed_from(mine) | known.unclear | known.only_read
     for numbers in (*map(numbers_of, _SYSTEMS), *FIXED_PLACES.values()):
         if changed & {*numbers}:
             yield Leftover("origin_changed", numbers, now.taking(numbers, known.trusted))
@@ -105,9 +111,13 @@ def explain(
 def another_than_by_hand(uses: Sequence[SystemUse], known: Known, *, is_guess: bool) -> str | None:
     """Frage, wenn ein Programm in einem anderen System arbeitet als zuletzt der Bediener.
 
-    ``uses`` sind alle, in denen es arbeitet. Ist seines dabei, meint er wohl dieses Programm.
+    ``uses`` sind alle, in denen es fährt. Fräst es auch in seinem, meint er wohl dieses Programm.
     ``is_guess``: Es gibt keine Vorschau, und niemand weiß, ob es selbst eines wählt.
+
+    SAFETY: After every program G54 is in force. At the part for G55 he zeroes X, Y and Z there. The
+    program goes up in G54 before it chooses G55, and that hid the question (B-167).
     """
+    uses = [use for use in uses if use.cuts] or uses
     if not uses or known.last_system in {use.system for use in uses}:
         return None
     first = uses[0]
@@ -122,7 +132,24 @@ def another_than_by_hand(uses: Sequence[SystemUse], known: Known, *, is_guess: b
             f"Wählt das Programm nicht selbst ein Koordinatensystem, arbeitet es in {there}. Von "
             f"Hand gewählt oder gesetzt ist zuletzt {last}."
         )
-    return f"{says} Liegt der Nullpunkt für dieses Teil dort, fährt es an die falsche Stelle."
+    says += " Liegt der Nullpunkt für dieses Teil dort, fährt es an die falsche Stelle."
+    if known.last_system in known.zeroed:
+        # Setzt er danach nur den richtigen neu, liegt der andere immer noch hier.
+        says += f" Ist {last} nur aus Versehen neu gesetzt, stimmt auch {last} nicht mehr."
+    return says
+
+
+def only_passing_by(uses: Sequence[SystemUse]) -> str:
+    """Nenne die Systeme, in denen ein Programm nicht fräst. Was er bestätigt, zählt dort nur für
+    diesen Start: Von einem Teil hat er nichts gesehen."""
+    systems = [use.system for use in uses if not use.cuts]
+    if not systems:
+        return ""
+    names = " und ".join(map(_name, systems))
+    return (
+        f"In {names} fräst dieses Programm nicht, es fährt dort nur. Bis dort jemand nullt oder "
+        "fräst, kommt die Frage wieder."
+    )
 
 
 def _another_system(now: int, expected: int) -> str:
@@ -189,18 +216,81 @@ class _ShiftQuestion:
         ]
         self._lost = {use.system: _typed_and_gone(use.system, now, known) for use in uses}
         """Diese hat er seither eingegeben, und sie gelten nicht mehr."""
+        stays = [
+            zero
+            for use, zero in zip(uses, self._zeros, strict=True)
+            if known.typed_since & {origin_number(use.system, axis) for axis in use.axes}
+            and not (zero.is_off or use.system in self._unclear)
+        ]
+        """Hier liegt die Null, wo er sie kennt, und trotzdem hat seither jemand eine eingegeben."""
+        is_any = _is_shift(self._in_force)
+        self._held_before = [
+            zero.system for zero in stays if is_any and _is_close(zero.known, self._in_force)
+        ]
+        """Genau diese galt hier schon, als er die Null zuletzt sah."""
+        self._holds_none = [
+            zero.system for zero in stays if not (is_any or self._lost[zero.system])
+        ]
+        """Hier gilt keine, und welche eingegeben war, steht in keinem anderen Satz."""
 
     @property
     def says_something(self) -> bool:
         """Melde, ob es für diese Systeme etwas zu sagen gibt."""
-        return bool(self._off or self._unclear) or _is_shift(self._in_force) or self._has_lost_one
+        is_moved = bool(self._off or self._unclear) or _is_shift(self._in_force)
+        return is_moved or self._has_lost_one or bool(self._holds_none)
 
     @property
     def _has_lost_one(self) -> bool:
         return any(self._lost.values())
 
     def __str__(self) -> str:
-        return " ".join(filter(None, (*self._what_holds(), self._advice())))
+        other_facts = (
+            self._what_has_not_moved(),
+            self._where_g92_has_shown_zero(),
+            only_passing_by([use for use in self._uses if self._is_in_question(use)]),
+        )
+        return " ".join(filter(None, (*self._what_holds(), *other_facts, self._advice())))
+
+    def _is_in_question(self, use: SystemUse) -> bool:
+        numbers = {origin_number(use.system, axis) for axis in use.axes}
+        is_off = any(zero.system == use.system for zero in self._off)
+        return is_off or bool(numbers & (self._known.typed_since | self._known.unclear_shift))
+
+    def _what_has_not_moved(self) -> str:
+        """Sage, wo die Null geblieben ist, obwohl jemand eine Verschiebung eingegeben hat.
+
+        SAFETY: „G52 X60“ for the second part, just as always. But the same shift was in force when
+        he zeroed the first one. „Everything is shifted by 60“ is what he expects to read (B-166).
+        """
+        if self._held_before:
+            names = " und ".join(map(_name, self._held_before))
+            return (
+                f"Für {names} galt die um {_places(self._in_force)} schon, als dort zuletzt "
+                "genullt oder gefräst wurde. Der Nullpunkt liegt dort also, wo er war, und nicht "
+                "noch einmal so viel weiter."
+            )
+        if self._holds_none:
+            names = " und ".join(map(_name, self._holds_none))
+            return f"Seit in {names} zuletzt genullt oder gefräst wurde, ist {_SOMETHING_TYPED}"
+        return ""
+
+    def _where_g92_has_shown_zero(self) -> str:
+        """Sage, wenn er in einem anderen System mit G92 genullt hat, als das Programm benutzt.
+
+        SAFETY: He works in G55, and after every program G54 is in force. That everything is shifted
+        now is just what he expects. But in G55 zero lies 100 mm beside the place where he stood
+        (B-168).
+        """
+        here = self._known.g92_in
+        if not here or not _is_close(self._in_force, _shift_of(self._known.points)):
+            return ""
+        texts = []
+        for use in self._uses:
+            way = _minus(self._now.zero_of(use.system), self._now.zero_of(here))
+            matters = {*use.axes} - use.never_cuts_with
+            if use.cuts and _is_shift(_only(way, matters)) and self._is_in_question(use):
+                texts.append(f"In {_name(use.system)} liegt die Null woanders: {_places_off(way)}.")
+        return " ".join((f"Mit G92 genullt ist {_name(here)}.", *texts)) if texts else ""
 
     def _what_holds(self) -> Iterator[str]:
         """Sage, welche Verschiebung gilt, woher sie kommt und wo die Null dadurch liegt."""
@@ -243,7 +333,8 @@ class _ShiftQuestion:
             is_the_same = all(_is_close(zero.known, self._in_force) for zero in self._off)
             return self._what_the_program_does("sie") if is_the_same else ""
         by_a_program = _left_by_a_program(self._now, self._known)
-        return f"Jetzt gilt {_places(self._in_force)}. {by_a_program}".rstrip()
+        how = filter(None, (by_a_program, self._what_the_program_does("sie")))
+        return " ".join((f"Jetzt gilt {_places(self._in_force)}.", *how))
 
     def _what_he_has_typed(self) -> str:
         """Nenne, was er eingegeben hat und was nicht mehr gilt, je System, wenn es verschieden
@@ -269,14 +360,19 @@ class _ShiftQuestion:
         )
 
     def _what_the_program_does(self, it: str) -> str:
-        """Sage, ob dieses Programm sie zurücknimmt, und wo, wenn es nicht überall ist."""
+        """Sage, ob dieses Programm sie zurücknimmt, und wo, wenn es nicht überall ist.
+
+        SAFETY: If it does not, that has to be said too. With other controls G52 ends with M30, and
+        he would start the next program without a thought.
+        """
 
         def amounts(shift: Vector) -> str:
             return it if _is_close(shift, self._in_force) else f"{_places(shift)} davon"
 
         if not _is_shift(self._taken_back):
             if not _is_shift(self._gone):
-                return ""
+                holds = _is_shift(self._in_force)
+                return f"Dieses Programm nimmt {it} nicht zurück." if holds else ""
             # Es fährt immer mit ihr. Wer gleich danach das nächste Teil fräst, muss es wissen.
             return f"Dieses Programm nimmt {amounts(self._gone)} am Ende zurück."
         there = [
@@ -294,16 +390,18 @@ class _ShiftQuestion:
 
     def _advice(self) -> str:
         """Rate zu etwas, nach dem das Programm dort fährt, wo er es will."""
-        takes_it_back_itself = any({*use.axes} & use.never_with for use in self._uses)
+        takes_it_back_itself = any({*use.axes} & use.never_cuts_with for use in self._uses)
         if self._unclear and not takes_it_back_itself:
             return _ADVICE_IF_UNCLEAR
         lost = {_places(shift) for shifts in self._lost.values() for shift in shifts}
         seen = {_places(zero.known) for zero in self._off if _is_shift(zero.known)}
-        only_one = len(lost | seen) == 1
+        only_one = len(lost | seen) == 1 and not self._held_before
         it = ("sie wieder" if seen else "sie") if only_one else ""
         shifts = [] if self._unclear else self._shifts_that_help()
         texts = _shifts_to_type(shifts, self._in_force, it)
-        if shifts and not seen and self._is_all_one_may_want([self._in_force, *shifts]):
+        # Hat er in einem anderen System mit G92 genullt, führt keine zu der Stelle, die er meint.
+        is_all = self._is_all_one_may_want([self._in_force, *shifts])
+        if shifts and not seen and is_all and not self._where_g92_has_shown_zero():
             return " ".join(texts)
         # Entweder hilft keine überall, oder er kennt die Null nur verschoben. Will er das nicht
         # mehr, muss er sie neu setzen.
@@ -335,9 +433,11 @@ class _ShiftQuestion:
     def _is_needed(self) -> bool:
         """Melde, ob ein System gerade mit der stimmt, die gilt. Dann genügt es, die anderen mit ihr
         neu zu nullen, außer das Programm nimmt sie dort selbst zurück."""
-        off = {zero.system for zero in self._off}
+        others = self._systems_in_question
         is_right = any(_is_shift(zero.known) for zero in self._zeros if not zero.is_off)
-        return is_right and not any(use.never_with for use in self._uses if use.system in off)
+        return is_right and not any(
+            use.never_cuts_with for use in self._uses if use.system in others
+        )
 
     def _wanted(self, use: SystemUse) -> tuple[Vector, ...]:
         """Nenne jede Verschiebung, mit der er dieses System vielleicht haben will."""
@@ -375,15 +475,15 @@ class _ShiftQuestion:
 
     def _go_alike(self, one: Vector, other: Vector) -> bool:
         """Melde, ob es für dieses Programm gleich ist, welche von beiden gilt."""
-        matters = {axis for use in self._uses for axis in {*use.axes} - use.never_with}
+        matters = {axis for use in self._uses for axis in {*use.axes} - use.never_cuts_with}
         return all(_is_nothing(one[axis] - other[axis]) for axis in matters)
 
 
 def _fits(use: SystemUse, shift: Vector, wanted: Vector) -> bool:
-    """Melde, ob das Programm mit der einen in diesem System dort arbeitet, wo er es mit der anderen
-    will. Wo es am Ende noch hinfährt, nachdem es sie zurückgenommen hat, zählt nicht."""
+    """Melde, ob das Programm mit der einen in diesem System dort fräst, wo er es mit der anderen
+    will. Wo es noch hinfährt, bevor oder nachdem es sie zurückgenommen hat, zählt nicht."""
     return all(
-        _is_nothing((0.0 if axis in use.never_with else shift[axis]) - wanted[axis])
+        _is_nothing((0.0 if axis in use.never_cuts_with else shift[axis]) - wanted[axis])
         for axis in use.axes
     )
 
@@ -413,6 +513,12 @@ def _shift_somewhere(now: ZeroPoints, known: Known) -> str:
         systems_of = dict.fromkeys(others, ())
     if others:
         texts.append(_what_was_typed(systems_of, now, is_another=bool(texts)))
+    if not texts:
+        texts.append(f"Seit dem letzten Mal ist {_SOMETHING_TYPED}")
+    if known.g92_in and _is_close(in_force, _shift_of(known.points)):
+        here = _name(known.g92_in)
+        elsewhere = "In den anderen Koordinatensystemen liegt die Null woanders."
+        texts.append(f"Mit G92 genullt ist {here}. {elsewhere}")
     if known.unclear_shift:
         return " ".join((*texts, _ADVICE_IF_UNCLEAR))
     if len(others) <= _FEW:
@@ -435,7 +541,8 @@ def _what_was_typed(
     which = f"eine Verschiebung (G52 oder G92), {each}"
     if not any(systems_of.values()):
         which = f"eine Verschiebung um {' oder um '.join(systems_of)} (G52 oder G92)"
-    return f"Eingegeben oder bestätigt war{also} {which}. {_SOMEBODY} hat sie {how}."
+    says = f"Eingegeben oder bestätigt war{also} {which}. {_SOMEBODY} hat sie {how}."
+    return f"{says} {_ONLY_ONE_COUNTS}"
 
 
 def _few(systems: Sequence[int]) -> str:
@@ -483,7 +590,7 @@ def _typed_and_gone(system: int, now: ZeroPoints, known: Known) -> tuple[Vector,
     """Nenne die Verschiebungen, mit denen er hier vielleicht rechnet und die nicht mehr gelten.
 
     Hat er sie selbst durch eine andere ersetzt und liegt die Null dadurch woanders, sagt das schon
-    der Rest des Satzes.
+    der Rest des Satzes. So stört auch nicht jeder Schritt, wenn er mit G92 Kante für Kante nullt.
     """
     in_force, mine = _shift_of(now), _shift_of(known.points)
     is_as_seen = _is_close(known.shift_in(system), in_force)
@@ -521,8 +628,7 @@ def _unclear_shift(now: ZeroPoints, systems: Iterable[int]) -> str:
     return (
         f"Ob {f'für {names} ' if names else ''}eine Verschiebung gelten soll (G52 oder G92), ist "
         "unklar: Eine Zeile dazu in MDI lief nicht bis zum Ende, ihre Antwort ging verloren, sie "
-        "hat mit # gerechnet, es waren zu viele verschiedene nacheinander, oder "
-        f"{_NO_NOTE}. Jetzt gilt {_places(_shift_of(now)) or 'keine'}."
+        f"hat mit # gerechnet, oder {_NO_NOTE}. Jetzt gilt {_places(_shift_of(now)) or 'keine'}."
     )
 
 
@@ -592,6 +698,19 @@ def _moved_origin(system: int, now: ZeroPoints, known: Known, uses: Sequence[Sys
     if differences or by:
         moved = ", ".join(filter(None, (differences, by)))
         texts.append(f"Der Nullpunkt {name} ist verstellt: {moved}. Das war ein Programm.")
+    has_moved = {axis for axis in range(3) if not _is_nothing(now[numbers[axis]] - expected[axis])}
+    if now[rotation_number(system)] and has_moved & {0, 1}:
+        has_moved |= {0, 1}  # Gedreht hängen X und Y aneinander.
+    is_back = [
+        axis
+        for axis, number in enumerate(numbers)
+        if number in known.only_read and axis not in has_moved
+    ]
+    if is_back and not by:
+        texts.append(
+            f"Der Nullpunkt {name} liegt in {_named(is_back)} wieder, wo er zuletzt genullt oder "
+            "gefräst wurde. Im letzten Startdialog lag er noch woanders."
+        )
     if unclear:
         texts.append(
             f"Ob der Nullpunkt {name} in {_named(unclear)} stimmt, ist unklar: Beim Setzen "
@@ -606,7 +725,8 @@ def _moved_origin(system: int, now: ZeroPoints, known: Known, uses: Sequence[Sys
         )
     else:
         advice = f"Stimmt er nicht, {_set_anew('ihn', [system], uses, now)} und neu prüfen."
-    return " ".join((*texts, advice))
+    passes = only_passing_by([use for use in uses if use.system == system])
+    return " ".join(filter(None, (*texts, passes, advice)))
 
 
 def _named(axes: Sequence[int]) -> str:

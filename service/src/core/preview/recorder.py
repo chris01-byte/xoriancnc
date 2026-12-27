@@ -10,7 +10,7 @@ import math
 import time
 from array import array
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import wraps
 from typing import Any, Final, Literal, Protocol
@@ -137,6 +137,20 @@ class _HeldLength:
     number: int
     excess_mm: float
     """Um so viel steht die Spitze tiefer, als LinuxCNC rechnet."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Placed:
+    """So kam eine Achse an ihre Stelle."""
+
+    system: int
+    """In diesem Nullpunktsystem, 1 ist G54. 0: Dafür zählt keiner."""
+    is_own: bool = False
+    """Das Programm hatte die Verschiebung dort schon selbst bestimmt."""
+
+
+_BY_MACHINE: Final = _Placed(0)
+_ANY_AXIS: Final = -1
 
 
 @dataclass(slots=True)
@@ -290,6 +304,19 @@ class Recorder:
         """In diesem System fuhr es schon jede Achse, seit es zuletzt etwas daran geändert hat."""
         self._shift_phases: dict[int, dict[int, list[bool]]] = {}
         """Je System und Achse: Fuhr es dort mit seiner eigenen? Jeder Wechsel ist ein Eintrag."""
+        self._placed_in: list[_Placed | None] = [None, None, None]
+        """In welchem System jede Achse an ihre jetzige Stelle kam. ``None``: Dort steht sie seit
+        dem Start."""
+        self._top_in: dict[int, float] = {}
+        """Je System die höchste Stelle, an die es dort selbst fährt."""
+        self._deepest_in: dict[int, dict[int, float]] = {}
+        """Je System und Achse die tiefste, an die es dort im Vorschub fährt, solange in dieser
+        Achse die Verschiebung vom Start gilt. Unter ``_ANY_AXIS`` gleich mit welcher."""
+        self._perhaps_cuts: dict[int, set[int]] = {}
+        """In diesen Systemen fährt es überhaupt im Vorschub, und dabei gilt in diesen Achsen die
+        vom Start. Das zählt nur, wenn es nirgends tiefer kommt."""
+        self._rested_in: int | None = None
+        """In diesem System fuhr es zuletzt, ohne dass es etwas Neues zu merken gab."""
         self._zero_height = ZeroHeight()
         self._first_length_mm = self._tools[0].length_mm
         self._zeroed_otherwise: dict[int, OtherZero] = {}
@@ -857,7 +884,7 @@ class Recorder:
         start = self._tip
         self._note_length()
         self._note_sideways_offset()
-        self._note_system()
+        self._note_system(end, cuts=motion == "feed" and _may_cut(start, end))
         self._follow_approach(end, is_rapid=motion == "rapid")
         self._follow_height()
         if self._text.may_mislead:
@@ -888,7 +915,7 @@ class Recorder:
         self._begin_feed()
         self._note_length()
         self._note_sideways_offset()
-        self._note_system()
+        self._note_system(points[-1], cuts=True)
         if length < _NOWHERE_MM:
             self._tip = points[-1]
             return
@@ -1114,14 +1141,31 @@ class Recorder:
         if max(abs(x - tool.x_mm), abs(y - tool.y_mm)) > _SAME_LENGTH_MM:
             self._sideways_offset = SidewaysOffset(self.line, x, y)
 
-    def _note_system(self) -> None:
-        """Merke dir, in welchen Nullpunktsystemen das Programm arbeitet, und mit welcher
+    def _note_system(self, end: Vector, *, cuts: bool) -> None:
+        """Merke dir, in welchen Nullpunktsystemen das Programm fährt und fräst, und mit welcher
         Verschiebung."""
         system = self._system
         if system == self._nothing_new_in:
+            self._rested_in = system
             return
-        placed = self._placed_axes
-        if self._clears_for_change or not any(placed):
+        if self._rested_in is not None:
+            # SAFETY: Meanwhile it has gone on there, and any axis may have got its place there. Or
+            # by the machine, but nobody has looked. What it has cut there is known already.
+            self._placed_in = [_Placed(self._rested_in, is_own=True)] * 3
+            self._rested_in = None
+        placed, by_machine = self._placed_axes, self._text.axes_by_machine(self._sequence)
+        if self._clears_for_change:
+            placed, by_machine = (False, False, False), (False, False, True)
+        for axis in range(3):
+            if by_machine[axis]:
+                self._placed_in[axis] = _BY_MACHINE
+            elif placed[axis]:
+                self._placed_in[axis] = _Placed(system, is_own=axis in self._own_shift)
+        if placed[2]:
+            self._top_in[system] = max(end[2], self._top_in.get(system, end[2]))
+        if cuts:
+            self._note_cut(end[2])
+        if not any(placed):
             return
         if system not in self._systems:
             is_chosen = self._chooses_system or system != self._first_system_in_force
@@ -1131,13 +1175,63 @@ class Recorder:
             is_own = axis in self._own_shift
             if is_placed and phases.get(axis, [not is_own])[-1] != is_own:
                 phases.setdefault(axis, []).append(is_own)
-        if all(phases.get(axis, [])[-1:] == [axis in self._own_shift] for axis in range(3)):
+        if self._has_seen_all_of(system, phases):
             self._nothing_new_in = system
+
+    def _note_cut(self, height: float) -> None:
+        """Hier fräst es vielleicht. Merke dir, in welchem System das Werkzeug an seine Stelle kam.
+
+        SAFETY: Only if that is one and the same in all axes, and never at a height of the machine.
+        A program for G55 that goes back to the corner of G54 at its end, high above the part, has
+        cut nothing there (B-167).
+        """
+        height_from = self._placed_in[2]
+        where = [place for place in self._placed_in if place not in (None, _BY_MACHINE)]
+        if height_from == _BY_MACHINE or len({place.system for place in where if place}) != 1:
+            return
+        for axis, place in enumerate(self._placed_in):
+            if place is None or place == _BY_MACHINE:
+                continue
+            perhaps = self._perhaps_cuts.setdefault(place.system, set())
+            perhaps |= set() if place.is_own else {axis}
+            if height_from is None:
+                continue  # So hoch steht das Werkzeug seit dem Start.
+            deepest = self._deepest_in.setdefault(place.system, {})
+            for each in (_ANY_AXIS,) if place.is_own else (_ANY_AXIS, axis):
+                deepest[each] = min(height, deepest.get(each, height))
+
+    def _cuts_in(self, system: int) -> set[int] | None:
+        """Nenne die Achsen, in denen es dort mit der Verschiebung vom Start fräst. ``None``: Es
+        fräst dort gar nicht.
+
+        SAFETY: A feed alone is no cut. „G1 Z20“ brings the tool down to a height above the part,
+        and many a program parks that way. Where it cuts, it goes deeper than it has been there.
+        """
+        below = self._top_in.get(system, -math.inf) - _SAME_PLACE_MM
+        found = {
+            each for each, height in self._deepest_in.get(system, {}).items() if height < below
+        }
+        return found - {_ANY_AXIS} if found else None
+
+    def _has_seen_all_of(self, system: int, phases: Mapping[int, Sequence[bool]]) -> bool:
+        """Melde, ob es in diesem System nichts Neues mehr zu merken gibt, solange es an der
+        Verschiebung nichts ändert. Ein Programm hat Millionen von Sätzen."""
+        cuts = self._cuts_in(system)
+        for axis in range(3):
+            is_own = axis in self._own_shift
+            if phases.get(axis, [])[-1:] != [is_own] or cuts is None:
+                return False
+            if self._placed_in[axis] != _Placed(system, is_own) or not (is_own or axis in cuts):
+                return False
+        return True
 
     def _with_its_shift(self, use: SystemUse) -> SystemUse:
         """Trage nach, wo es mit der Verschiebung vom Start arbeitet. Für eine Achse, die es dort
         nicht fährt, zählt, was am Ende gilt."""
         driven = self._shift_phases[use.system]
+        cuts = self._cuts_in(use.system)
+        if all(self._cuts_in(system) is None for system in self._systems):
+            cuts = self._perhaps_cuts.get(use.system)
         phases = [driven.get(axis) or [axis in self._own_shift] for axis in range(3)]
         return replace(
             use,
@@ -1147,6 +1241,8 @@ class Recorder:
             alternates=tuple(axis for axis in range(3) if len(phases[axis]) > 2),
             axes=tuple(sorted(driven)),
             leaves_without=tuple(sorted(self._own_shift)),
+            cuts=cuts is not None,
+            cuts_with=tuple(sorted(cuts or ())),
         )
 
     def _stretch(self, tip: Vector) -> None:
@@ -1275,6 +1371,11 @@ def _first(lines: Mapping[int, float]) -> SlantingMove | None:
     for line, sideways in lines.items():
         return SlantingMove(line, sideways, len(lines) - 1)
     return None
+
+
+def _may_cut(start: Vector, end: Vector) -> bool:
+    """Melde, ob ein Weg im Vorschub fräsen kann. Gerade nach oben zieht es das Werkzeug heraus."""
+    return end[2] < start[2] - _SAME_PLACE_MM or math.dist(start[:2], end[:2]) > _SAME_PLACE_MM
 
 
 def _unit(start: Vector, end: Vector) -> Vector:

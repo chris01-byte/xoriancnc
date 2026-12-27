@@ -257,6 +257,24 @@ class ProgramText:
         is_polar = _POLAR.search(code) is not None
         return x or is_polar, y or is_polar, z
 
+    def axes_by_machine(self, number: int) -> tuple[bool, bool, bool]:
+        """Melde je Achse, ob ein Satz sie an eine Stelle fährt, für die kein Nullpunkt zählt: mit
+        G53 in Maschinenkoordinaten oder mit G28 und G30 an eine feste."""
+        if not 0 < number <= len(self._codes):
+            return False, False, False
+        code = self._codes[number - 1]
+        goes_home = _FIXED_PLACE.search(code) is not None
+        if not goes_home and _MACHINE_COORDINATES.search(code) is None:
+            return False, False, False
+        # Mit G28 und G30 ohne jede Achse fahren alle.
+        is_all = goes_home and _ANY_AXIS.search(code) is None
+        x, y, z = (is_all or axis.search(code) is not None for axis in _AXES)
+        return x, y, z
+
+    def calls_another(self, number: int) -> bool:
+        """Melde, ob ein Satz ein Unterprogramm aufruft. Was darin steht, sieht man ihm nicht an."""
+        return 0 < number <= len(self._codes) and _CALL.search(self._codes[number - 1]) is not None
+
     def goes_on_as_before(self, number: int) -> bool:
         """Melde, ob ein Satz Achsen nennt, aber nicht, wie sie fahren. Das steht dann davor."""
         if not 0 < number <= len(self._codes):

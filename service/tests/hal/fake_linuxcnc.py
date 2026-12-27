@@ -176,7 +176,7 @@ def status(activity: str) -> dict[str, object]:
                 "tool": nowhere,
             },
             "revision": 0,
-            "finished_line": None,
+            "finished_command": None,
             "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
             "spindle": {"direction": "stopped", "rpm_set": 0.0, "switched_at": None},

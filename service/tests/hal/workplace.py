@@ -12,7 +12,7 @@ from core.commands import MachineCommandService
 from core.preview.service import PreviewService
 from core.program_store import ProgramStore
 from core.zero_points import Known
-from tests.fakes import validate_snapshot
+from tests.fakes import let_him_know, validate_snapshot
 from tests.hal.rig import Rig
 
 _VALIDATOR = ApiSchemaValidator()
@@ -81,7 +81,7 @@ class Workplace:
         Was der Prüfstand selbst stellt, geht an der Bedienung vorbei.
         """
         runtime = self.rig.runtime
-        runtime.zero_points.confirm(Known.all_of(runtime.basis().zero))
+        let_him_know(runtime.zero_points, Known.all_of(runtime.basis().zero))
 
     def type(self, line: str) -> None:
         """Gib als Bediener eine MDI-Zeile ein und warte, bis sie ausgeführt ist."""

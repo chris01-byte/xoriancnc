@@ -294,7 +294,7 @@ class MachineCommandService:
             basis, memory = self._control.basis(), self._control.zero_points
             _raise_if(check_command(action, basis.state))
             act = describe(basis.zero)
-            known = memory.begins(act, basis.zero, basis.wrong_axes, basis.finished_line)
+            known = memory.begins(act, basis.zero, basis.wrong_axes, basis.finished_command)
             if action == "wcs.zero_axis":
                 # SAFETY: A shift that he does not know about goes, or the zero point would be off
                 # once it is taken back. His own one stays: It moves the part in every other system.

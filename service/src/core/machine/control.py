@@ -101,7 +101,8 @@ class Answer:
     begun: bool = True
     """Ohne das hat er nichts davon begonnen. Sonst kann es etwas bewirkt haben, auch abgelehnt."""
     id: str | None = field(default=None, compare=False)
-    """Unter dieser Kennung nennt der Status eine MDI-Zeile, sobald sie zu Ende gelaufen ist."""
+    """Unter dieser Kennung nennt der Status eine MDI-Zeile oder ein Programm, sobald es zu Ende
+    gelaufen ist."""
 
 
 class ControlUnavailableError(SimulatorRuntimeError):

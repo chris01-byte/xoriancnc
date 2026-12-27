@@ -16,6 +16,7 @@ from typing import Final, Protocol, cast
 
 from config.profile import MachineProfile
 from core.errors import CommandRejectedError
+from core.machine.control import Answer
 from core.preview.job import (
     Dynamics,
     OtherStart,
@@ -47,7 +48,7 @@ from core.state_machine import (
 )
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
-from core.zero_points import Known, SystemUse, ZeroPointMemory, ZeroPoints, numbers_of
+from core.zero_points import Confirmed, Known, SystemUse, ZeroPointMemory, ZeroPoints, numbers_of
 from core.zero_questions import Leftover, another_than_by_hand, explain, leftovers
 
 # Mehrere Bediengeräte dürfen gleichzeitig prüfen. Gemerkt sind nur Prüfungen, die noch gelten.
@@ -55,15 +56,15 @@ _REMEMBERED_CHECKS: Final = 20
 # Solange sich noch etwas tut, ist offen, welche Vorschau danach gilt.
 _CHANGING: Final[frozenset[Activity]] = frozenset({"moving", "homing", "jogging"})
 
-Send = Callable[[str, Mapping[str, object], float | None], Awaitable[object]]
+Send = Callable[[str, Mapping[str, object], float | None], Awaitable[Answer]]
 
 
 @dataclass(frozen=True)
 class MachineBasis:
     """Der Stand der Maschine, auf den sich Vorschau und Startprüfung stützen.
 
-    SAFETY: Position, zero point, tool, ``finished_line``, ``aborted_change`` and ``revision`` come
-    from one and the same status. Files are read afterwards. If a command changes something in
+    SAFETY: Position, zero point, tool, ``finished_command``, ``aborted_change`` and ``revision``
+    come from one and the same status. Files are read afterwards. If a command changes something in
     between, ``revision`` is outdated, and the machine process refuses the start.
     """
 
@@ -82,8 +83,8 @@ class MachineBasis:
     parameters: bytes
     zero: ZeroPoints
     """Alle Nullpunkte, die jetzt gelten."""
-    finished_line: object
-    """Kennung der letzten MDI-Zeile, die bis zu ihrem Ende gelaufen ist."""
+    finished_command: object
+    """Kennung der MDI-Zeile oder des Programms, das zuletzt bis zu seinem Ende gelaufen ist."""
     ini: bytes
 
     @property
@@ -125,8 +126,8 @@ class _Checked:
     check: ProgramCheck
     job: PreviewJob
     route: Route | None
-    learned: Known
-    """Das kennt der Bediener, wenn er so startet."""
+    confirmed: Confirmed
+    """Das bestätigt der Bediener, wenn er so startet."""
 
 
 @dataclass
@@ -147,6 +148,12 @@ def without_own_delay(sent_at: float | None, began_at: float) -> float | None:
     ließ so kein Speichern der Werkzeugtabelle und kein Laden mehr zu.
     """
     return None if sent_at is None else sent_at + time.monotonic() - began_at
+
+
+def _where_it_works(uses: Sequence[SystemUse]) -> SystemUse:
+    """Nenne das erste Nullpunktsystem, in dem ein Programm fräst. Tut es das nirgends, das erste
+    überhaupt."""
+    return next((use for use in uses if use.cuts), uses[0])
 
 
 class ProgramRunner:
@@ -225,7 +232,7 @@ class ProgramRunner:
             # got lost, it may have a newer version than this service knows of.
             raise CommandRejectedError("program_not_loaded")
         zero = basis.zero
-        known = self._machine.zero_points.look(zero, basis.finished_line)
+        known = self._machine.zero_points.look(zero, basis.finished_command)
         job = self._job(copy.name, copy.content, basis)
         result: Summary | PreviewError
         route: Route | None = None
@@ -253,7 +260,7 @@ class ProgramRunner:
         ]
         by_hand = another_than_by_hand(uses, known, is_guess=is_guess)
         if by_hand is not None:
-            about_zero_points.append(Finding("wcs_changed", by_hand, uses[0].line))
+            about_zero_points.append(Finding("wcs_changed", by_hand, _where_it_works(uses).line))
         check = ProgramCheck(
             program=copy.name,
             revision=basis.revision,
@@ -283,11 +290,13 @@ class ProgramRunner:
             if older.check.revision != check.revision:
                 del self._checks[check_id]
         numbers = [number for one, _ in asked for number in one.numbers]
-        # Was es benutzt, sagt nur der Vergleich.
-        learned = (
-            known.confirming(zero, numbers, uses) if is_compared else known.starting_blindly(zero)
-        )
-        self._checks[check.check_id] = _Checked(check, job, route, learned)
+        if is_compared:
+            until_then = known.having_read(zero, numbers, uses)
+            learned = known.confirming(zero, numbers, uses)
+        else:  # Was es benutzt, sagt nur der Vergleich.
+            until_then = learned = known.having_read(zero)
+        confirmed = Confirmed(learned, until_then)
+        self._checks[check.check_id] = _Checked(check, job, route, confirmed)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
@@ -325,8 +334,8 @@ class ProgramRunner:
         return matters or [(one, altogether) for one in found], True
 
     def _origin(self, basis: MachineBasis, uses: Sequence[SystemUse]) -> Origin:
-        """Nenne den Nullpunkt, mit dem das Programm beginnt, auch wenn es ihn erst selbst wählt."""
-        first = uses[0].system if uses else basis.zero.system
+        """Nenne den Nullpunkt, in dem das Programm zuerst fräst, auch wenn es ihn selbst wählt."""
+        first = _where_it_works(uses).system if uses else basis.zero.system
         if first == basis.zero.system:
             return basis.origin
         *position, rotation = (basis.zero[number] for number in numbers_of(first))
@@ -372,15 +381,15 @@ class ProgramRunner:
         # SAFETY: Before it is sent. Even if the answer gets lost, the program may run, and what it
         # changes then is not the doing of the operator.
         zero_points = self._machine.zero_points
-        zero_points.program_begins()
+        zero_points.program_begins(checked.confirmed)
         try:
-            await self._send("program.start", order, sent_at)
+            answer = await self._send("program.start", order, sent_at)
         except CommandRejectedError as error:
             if not error.begun:
                 zero_points.refused()
             raise
         self._checks.clear()
-        zero_points.confirm(checked.learned)
+        zero_points.accepted(answer.id)
         if self._shown_jobs - {checked.job.key}:
             # Mindestens ein Bediengerät zeigt eine Bahn von woanders.
             self._new_preview()
