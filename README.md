@@ -200,7 +200,7 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 | Auftrag | Prüft | Soll-Ergebnis |
 |---|---|---|
 | Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket, Wiki stimmt mit Vertrag und Oberfläche überein | grün |
-| Eingebaute Fehler, Teil 1 bis 8 | ob die Tests absichtlich eingebaute Fehler bemerken, jeder Teil ein Achtel der Liste | grün |
+| Eingebaute Fehler, Teil 1 bis 12 | ob die Tests absichtlich eingebaute Fehler bemerken, jeder Teil ein Zwölftel der Liste | grün |
 | Oberfläche und Shell-Skripte | Typen, Stil, Tests, Produktions-Build | grün |
 | Oberfläche, eingebaute Fehler, Teil 1 bis 4 | dasselbe wie beim Service für die Tests der Oberfläche | grün |
 | Oberfläche im Browser | „Stopp" in jeder Ansicht, in jedem Zustand, neben jedem Dialog und auf acht Bildschirmgrößen, dazu Verhalten mit Fingern, Maus und Tasten | grün |
