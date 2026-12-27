@@ -465,7 +465,8 @@ class FakePreviews:
             here == self.way(ZeroPoints.read(other.parameters).with_offsets(other.offsets))
             for other in job.other_starts
         ]
-        differences = tuple(None if same[0] or equal else 1 for equal in same)
+        does_not_matter = all(same[: job.decisive])
+        differences = tuple(None if does_not_matter or equal else 1 for equal in same)
         summary = replace(self.summary, differences=differences)
         return Preview(job.key, Path(), Path(), summary)
 

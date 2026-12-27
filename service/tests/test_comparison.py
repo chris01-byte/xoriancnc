@@ -80,11 +80,15 @@ _HERE = Offsets(1, (10.0, 20.0, -5.0))
 
 
 def _differences(
-    directory: Path, text: str, *others: Offsets, limits: Limits | None = None
+    directory: Path, text: str, *others: Offsets, decisive: int = 1, limits: Limits | None = None
 ) -> tuple[int | None, ...]:
-    starts = tuple(OtherStart(offsets, b"5220\t1.0\n") for offsets in others)
-    start = StartState((1.0, 2.0, -3.0), _HERE)
-    job = PreviewJob("part.ngc", f"{text}\nM2\n".encode(), start=start, other_starts=starts)
+    job = PreviewJob(
+        "part.ngc",
+        f"{text}\nM2\n".encode(),
+        start=StartState((1.0, 2.0, -3.0), _HERE),
+        other_starts=tuple(OtherStart(offsets, b"5220\t1.0\n") for offsets in others),
+        decisive=decisive,
+    )
     (directory / PROGRAM_FILE).write_bytes(job.program)
     (directory / PARAMETER_FILE).write_bytes(job.parameters)
     return interpret(job, directory, limits=limits, **doubles())[1].differences
@@ -128,6 +132,18 @@ def test_if_the_first_makes_no_difference_nobody_asks_for_the_rest(tmp_path: Pat
     assert _differences(tmp_path, "G0 X5") == ()
 
 
+def test_nothing_is_skipped_unless_every_decisive_start_leads_the_same_way(tmp_path: Path) -> None:
+    """# SAFETY: Mit der Verschiebung, die er zuletzt gesehen hat, führe es denselben Weg, mit der
+    getippten nicht. Schon nach der ersten hörte der Vergleich auf, und niemand fragte (B-159)."""
+    moved = replace(_HERE, origin=(70.0, 20.0, -5.0))
+    for others, differences in (
+        ((_HERE, moved, moved), (None, 1, 1)),
+        ((moved, _HERE, moved), (1, None, 1)),
+        ((_HERE, _HERE, moved), (None, None, None)),
+    ):
+        assert _differences(tmp_path, "G0 X5", *others, decisive=2) == differences
+
+
 def test_a_program_that_fails_from_there_goes_elsewhere(tmp_path: Path) -> None:
     """Es liest einen Nullpunkt, und danach richtet sich, ob es weiterläuft."""
     start = StartState((1.0, 2.0, -3.0), _HERE)
@@ -155,6 +171,7 @@ def test_all_comparisons_together_have_one_limit(tmp_path: Path) -> None:
 
 def test_the_order_survives_the_way_to_the_process() -> None:
     others = (OtherStart(_HERE, b"5221\t1.0\n"), OtherStart(Offsets(3), b""))
-    job = PreviewJob("part.ngc", b"M2\n", other_starts=others)
-    assert job_from_options(job.options()).other_starts == others
-    assert job.key != replace(job, other_starts=()).key
+    job = PreviewJob("part.ngc", b"M2\n", other_starts=others, decisive=2)
+    there = job_from_options(job.options())
+    assert (there.other_starts, there.decisive) == (others, 2)
+    assert len({job.key, replace(job, other_starts=()).key, replace(job, decisive=1).key}) == 3

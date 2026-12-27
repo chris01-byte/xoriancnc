@@ -510,12 +510,15 @@ def test_the_systems_of_a_program_are_the_ones_it_works_in() -> None:
     "line", ["G20", "M70\nG55\nM72", "G55 G52 X9", "G54 G92 X0", "G92.2\nG92.3"]
 )
 def test_what_linuxcnc_repeats_is_no_shift_of_the_program(line: str) -> None:
-    """Auch in Zoll, wo die letzten Stellen abweichen, und wenn M72 das System zurückholt."""
+    """Auch in Zoll, wo die letzten Stellen abweichen, wenn M72 das System zurückholt und wenn G92.3
+    die Verschiebung zurückholt, die G92.2 ausgesetzt hat."""
     now = ZeroPoints(_KNOWN | {shift_number(0): 60.0, shift_number(1): 30.1})
     start = StartState((100.0, 100.0, 0.0), now.offsets())
     (*_, last) = _preview(f"{line}\nG56\nG0 X1 Y1\nM2\n", start, now.written_into(b"")).systems
-    own = {"G55 G52 X9": (0,), "G54 G92 X0": (0,), "G92.2\nG92.3": (0, 1, 2)}
+    # In Z gilt keine. Dort ändert G92.3 nichts, und es bleibt bei der eigenen.
+    own = {"G55 G52 X9": (0,), "G54 G92 X0": (0,), "G92.2\nG92.3": (2,)}
     assert (last.system, last.own_shift) == (3, own.get(line, ()))
+    assert not last.changing_shift and not {0, 1} & {*last.returning_shift}
 
 
 @pytest.mark.parametrize(

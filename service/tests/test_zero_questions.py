@@ -5,12 +5,13 @@ Ob es für ein Programm darauf ankommt, vergleicht die Vorschau, siehe ``test_co
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
 
 import pytest
 
 from core.zero_points import (
-    ELSEWHERE_MM,
     SHIFTS,
     SYSTEM,
     Known,
@@ -53,8 +54,8 @@ def _uses(*systems: int, own_shift: tuple[int, ...] = ()) -> tuple[SystemUse, ..
 
 
 IN_G54, IN_G55 = _uses(1), _uses(2)
+INHERITED = SystemUse(1, 1, is_chosen=False)
 TAKES_IT_BACK = _uses(1, own_shift=(X, Y, Z))
-HALFWAY = (SystemUse(1, 1, is_chosen=True, changing_shift=(X,)),)
 
 
 def _found(now: ZeroPoints, known: ZeroPoints | Known | None = None) -> tuple[Leftover, ...]:
@@ -98,7 +99,11 @@ def test_what_is_as_the_operator_knows_it_is_no_question() -> None:
 def test_another_system_than_the_last_one(known: int, now: int, words: str) -> None:
     """# SAFETY: Nach M2 gilt G54. Derselbe Start führte dann an einen anderen Ort (B-75)."""
     (one,) = _found(_with(system=now), _with(system=known))
-    assert (one.code, one.numbers, one.put_right.system) == ("wcs_changed", (SYSTEM,), known)
+    assert (one.code, one.numbers, one.put_right) == (
+        "wcs_changed",
+        (SYSTEM,),
+        (_with(system=known),),
+    )
     assert _text(one, _with(system=now), _with(system=known)).startswith(words)
 
 
@@ -148,337 +153,490 @@ def test_a_zero_point_set_in_another_system_than_the_one_that_holds() -> None:
 # ---- Verschiebung --------------------------------------------------------------------------------
 
 
-def test_a_shift_left_over_from_a_program() -> None:
-    """# SAFETY: Ein „Stopp“ in der dritten Lage lässt „G52 Z-8“ stehen. Der nächste Start fuhr
-    damit im Eilgang quer durchs Teil, und niemand fragte."""
-    now, known = _with(origin_x=5.0, shift_x=60.0, shift_z=-8.5), _with(origin_x=5.0)
-    (one,) = _found(now, known)
-    assert (one.code, one.numbers, one.put_right) == ("shift_changed", SHIFTS, known)
-    text = _text(one, now, known)
-    assert "um X 60 mm, Z -8,5 mm verschoben" in text
-    assert "Das hat ein Programm stehen lassen" in text
-    # Wer genullt hat, solange sie galt, liegt danach um genau so viel daneben (B-129).
-    assert "G92.1" in text and "danach auch ihn noch einmal setzen" in text
-    # Fragt der Dialog danach, obwohl dieses Programm sie zurücknimmt, stimmt der Satz weiter.
-    assert _text(one, now, known, TAKES_IT_BACK) == text
+Spots = Mapping[tuple[int, int], float]
 
 
-def test_a_shift_of_the_operator_moves_every_other_system_as_well() -> None:
-    """# SAFETY: Er hat das Teil in G54 mit „G92 X0“ genullt. In G55 liegt dadurch alles daneben,
-    aber es war kein Programm."""
-    now = _with(origin_x=5.0, shift_x=60.0)
-    known = Known(now, tied={origin_number(1, X): 60.0})
-    (one,) = _found(now, known)
-    assert one.put_right == _with(origin_x=65.0)
-    text = _text(one, now, known, IN_G55)
-    assert "Koordinatensystemen, deren Nullpunkt ohne sie gesetzt ist" in text
-    assert "Programm" not in text
-    # Ein Programm für beide führt in G55 daneben.
-    assert _text(one, now, known, _uses(1, 2)) == text
+@dataclass(frozen=True)
+class Case:
+    """Was gilt, was der Bediener kennt und was das Programm tut."""
+
+    now: ZeroPoints
+    says: str
+    seen: Spots = field(default_factory=dict)
+    """Mit diesen Verschiebungen hat er ein System und eine Achse zuletzt gesehen."""
+    typed: Spots = field(default_factory=dict)
+    in_force: ZeroPoints | None = None
+    """Von dieser Verschiebung weiß er, dass sie gilt, ``None``: von der, die wirklich gilt."""
+    unclear: tuple[tuple[int, int], ...] = ()
+    uses: tuple[SystemUse, ...] = IN_G54
+    is_guess: bool = False
+
+    @property
+    def known(self) -> Known:
+        def by_number(spots: Spots) -> dict[int, float]:
+            return {origin_number(system, axis): shift for (system, axis), shift in spots.items()}
+
+        return Known(
+            self.now if self.in_force is None else self.in_force,
+            shifts=by_number(self.seen),
+            typed=by_number(self.typed),
+            unclear_shift=frozenset(origin_number(*spot) for spot in self.unclear),
+        )
+
+
+def _use(system: int, own: tuple[int, ...] = (), changing: tuple[int, ...] = ()) -> SystemUse:
+    return SystemUse(system, 1, is_chosen=True, own_shift=own, changing_shift=changing)
+
+
+ALL = (X, Y, Z)
+ANEW = "in MDI G92.1 eingeben, den Nullpunkt neu setzen und neu prüfen."
+ANEW_IN_G55 = "in MDI G92.1 eingeben, G55 wählen, den Nullpunkt neu setzen und neu prüfen."
+BY_A_PROGRAM = "hat ein Programm stehen lassen, nach einem „Stopp“ oder an seinem Ende."
+LAST_LINE = (
+    "ist unklar: Die letzte Zeile dazu in MDI lief nicht bis zum Ende, ihre Antwort ging verloren, "
+    "oder sie hat mit # gerechnet."
+)
+CASES = {
+    "left behind": Case(
+        _with(shift_x=60.0, shift_z=-8.5),
+        "Alles ist um X 60 mm, Z -8,5 mm verschoben (G52 oder G92). Das "
+        f"{BY_A_PROGRAM} Soll das nicht gelten, in MDI G92.1 eingeben und neu prüfen.",
+        in_force=_with(),
+    ),
+    "left behind, taken back halfway": Case(
+        _with(shift_x=60.0),
+        f"Alles ist um X 60 mm verschoben (G52 oder G92). Das {BY_A_PROGRAM} Dieses Programm nimmt "
+        "das zurück. Der Nullpunkt G54 liegt dadurch zuerst woanders: X um 60 mm. Stimmt das nicht,"
+        f" {ANEW}",
+        in_force=_with(),
+        uses=(_use(1, changing=ALL),),
+    ),
+    "typed": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Soll das nicht"
+        " gelten, in MDI G92.1 eingeben und neu prüfen.",
+        typed={(1, X): 60.0, (2, X): 60.0},
+        uses=_uses(1, 2),
+    ),
+    # Es fährt ins erste Teil, und er wollte ins zweite (B-160).
+    "typed, taken back by the program": Case(
+        _with(shift_x=60.0, shift_z=4.0),
+        "Alles ist um X 60 mm, Z 4 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses"
+        f" Programm nimmt das zurück. Stimmt das nicht, {ANEW}",
+        typed={(1, X): 60.0, (1, Z): 4.0},
+        uses=(_use(1, own=ALL),),
+    ),
+    "typed, partly from a program": Case(
+        _with(shift_x=60.0, shift_z=4.0),
+        f"Alles ist um X 60 mm, Z 4 mm verschoben (G52 oder G92). Z 4 mm davon {BY_A_PROGRAM} Soll "
+        "das nicht gelten, in MDI G92.1 eingeben und neu prüfen.",
+        typed={(1, X): 60.0},
+        in_force=_with(shift_x=60.0),
+    ),
+    "seen, gone": Case(
+        _with(),
+        "Für G54 galt zuletzt eine Verschiebung um X 60 mm, Z 4 mm (G52 oder G92). Ein Programm "
+        "oder jemand in MDI hat sie zurückgenommen. Der Nullpunkt liegt dadurch woanders: X um "
+        "-60 mm, Z um -4 mm. Soll sie wieder gelten, in MDI G21 G52 X60 Z4 eingeben und neu prüfen."
+        " Stimmt der Nullpunkt ohne sie nicht, ihn neu setzen und neu prüfen.",
+        seen={(1, X): 60.0, (1, Z): 4.0},
+        typed={(1, X): 0.0},
+    ),
+    "seen in two systems, gone": Case(
+        _with(g55_rotation=90.0),
+        "Für G54 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm oder jemand"
+        " in MDI hat sie zurückgenommen. Der Nullpunkt liegt dadurch woanders: X um -60 mm. Für G55"
+        # Gedreht zeigt X nach Y: Der Satz nennt, wohin sich die Null an der Maschine verschiebt.
+        " galt zuletzt eine um X 5 mm. Der Nullpunkt liegt dadurch woanders: Y um -5 mm. Stimmt das"
+        " nicht, nacheinander G54 und G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
+        seen={(1, X): 60.0, (2, X): 5.0},
+        uses=_uses(1, 2, 3),
+    ),
+    "seen, taken back by the program": Case(
+        _with(shift_x=60.0),
+        "Für G54 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Dieses Programm nimmt "
+        "sie zurück. Der Nullpunkt liegt dadurch woanders: X um -60 mm. Stimmt das nicht, "
+        f"{ANEW}",
+        seen={(1, X): 60.0},
+        uses=(_use(1, own=ALL),),
+    ),
+    # Zuerst fährt es richtig, und erst das zweite Teil liegt woanders.
+    "seen, taken back halfway": Case(
+        _with(shift_x=60.0),
+        "Für G54 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Dieses Programm nimmt "
+        "sie zurück. Der Nullpunkt liegt dadurch woanders: X um -60 mm. Stimmt das nicht, "
+        f"{ANEW}",
+        seen={(1, X): 60.0},
+        uses=(_use(1, changing=ALL),),
+    ),
+    # Z nimmt es erst zurück, wenn es schon einmal damit gefahren ist (B-160).
+    "seen, taken back one after the other": Case(
+        _with(shift_x=60.0, shift_z=4.0),
+        "Für G54 galt zuletzt eine Verschiebung um X 60 mm, Z 4 mm (G52 oder G92). Dieses Programm "
+        "nimmt sie zurück. Der Nullpunkt liegt dadurch woanders: X um -60 mm, Z um -4 mm. Stimmt "
+        f"das nicht, {ANEW}",
+        seen={(1, X): 60.0, (1, Z): 4.0},
+        uses=(_use(1, own=(X, Y), changing=(Z,)),),
+    ),
+    "seen, partly taken back": Case(
+        _with(shift_x=60.0, shift_z=4.0),
+        "Für G54 galt zuletzt eine Verschiebung um X 60 mm, Z 4 mm (G52 oder G92). Dieses Programm "
+        "nimmt X 60 mm davon zurück. Der Nullpunkt liegt dadurch woanders: X um -60 mm. Stimmt das "
+        f"nicht, {ANEW}",
+        seen={(1, X): 60.0, (1, Z): 4.0},
+        uses=(_use(1, own=(X,)),),
+    ),
+    # „G92.2“, bis die Vorrichtung geschafft ist, und dann „G92.3“ (B-160).
+    "seen, taken back only for a while": Case(
+        _with(shift_x=60.0),
+        "Für G54 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Dieses Programm nimmt "
+        "sie zeitweise zurück. Der Nullpunkt liegt dadurch zuerst woanders: X um -60 mm. Stimmt das"
+        f" nicht, {ANEW}",
+        seen={(1, X): 60.0},
+        uses=(replace(_use(1, own=ALL), returning_shift=ALL),),
+    ),
+    "typed, brought back after a while": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das zeitweise zurück. Der Nullpunkt G54 liegt dadurch woanders: X um 60 "
+        f"mm. Stimmt das nicht, {ANEW}",
+        typed={(1, X): 60.0},
+        uses=(replace(_use(1, own=ALL), returning_shift=ALL),),
+    ),
+    # Zuerst und zuletzt gilt sie. Dass es dazwischen ohne sie fährt, muss trotzdem da stehen.
+    "typed, taken back only for a while": Case(
+        _with(shift_x=60.0, shift_z=4.0),
+        "Alles ist um X 60 mm, Z 4 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses"
+        f" Programm nimmt das zeitweise zurück. Stimmt das nicht, {ANEW}",
+        typed={(1, X): 60.0, (1, Z): 4.0},
+        uses=(replace(_use(1, changing=ALL), returning_shift=ALL),),
+    ),
+    "typed, one axis taken back for good and one for a while": Case(
+        _with(shift_x=60.0, shift_z=4.0),
+        "Alles ist um X 60 mm, Z 4 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses"
+        " Programm nimmt X 60 mm davon zurück und Z 4 mm davon zeitweise zurück. Der Nullpunkt G54 "
+        f"liegt dadurch woanders: Z um 4 mm. Stimmt das nicht, {ANEW}",
+        typed={(1, X): 60.0, (1, Z): 4.0},
+        uses=(replace(_use(1, own=(X,), changing=(Z,)), returning_shift=(Z,)),),
+    ),
+    "seen, taken back for the second system": Case(
+        _with(shift_x=60.0),
+        "Für G55 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Dieses Programm nimmt "
+        "sie zurück. Der Nullpunkt liegt dadurch woanders: X um -60 mm. Stimmt das nicht, "
+        f"{ANEW_IN_G55}",
+        seen={(1, X): 60.0, (2, X): 60.0},
+        uses=(_use(1), _use(2, own=(X,))),
+    ),
+    "seen, another one typed": Case(
+        _with(shift_x=30.0),
+        "Für G54 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Jetzt gilt X 30 mm. Der "
+        "Nullpunkt liegt dadurch woanders: X um -30 mm. Soll sie wieder gelten, in MDI G21 G52 X60 "
+        "eingeben und neu prüfen. Stimmt der Nullpunkt ohne sie nicht, in MDI G92.1 eingeben, ihn "
+        "neu setzen und neu prüfen.",
+        seen={(1, X): 60.0},
+        typed={(1, X): 30.0},
+    ),
+    # Die Zeile stellt auch zurück, was er nicht kennt.
+    "seen, another one from a program": Case(
+        _with(shift_x=60.0, shift_z=-0.5),
+        "Für G54 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Jetzt gilt X 60 mm, Z "
+        f"-0,5 mm. Z -0,5 mm davon {BY_A_PROGRAM} Der Nullpunkt liegt dadurch woanders: Z um -0,5 "
+        "mm. Soll sie wieder gelten, in MDI G21 G52 X60 Z0 eingeben und neu prüfen. Stimmt der "
+        "Nullpunkt ohne sie nicht, in MDI G92.1 eingeben, ihn neu setzen und neu prüfen.",
+        seen={(1, X): 60.0},
+        in_force=_with(shift_x=60.0),
+    ),
+    "seen, another one typed, taken back by the program": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
+        "Programm nimmt das zurück. Für G54 galt davor eine um X 30 mm. Der Nullpunkt liegt dadurch"
+        f" woanders: X um -30 mm. Stimmt das nicht, {ANEW}",
+        seen={(1, X): 30.0},
+        typed={(1, X): 60.0},
+        uses=(_use(1, own=ALL),),
+    ),
+    "seen, first another one and then none": Case(
+        _with(shift_x=50.0),
+        f"Alles ist um X 50 mm verschoben (G52 oder G92). Das {BY_A_PROGRAM} Dieses Programm nimmt "
+        "das zurück. Für G54 galt davor eine um X 30 mm. Der Nullpunkt liegt dadurch woanders: "
+        f"zuerst X um 20 mm, dann X um -30 mm. Stimmt das nicht, {ANEW}",
+        seen={(1, X): 30.0},
+        in_force=_with(shift_x=30.0),
+        uses=(_use(1, changing=ALL),),
+    ),
+    # Nur für eines der beiden ist das neu, und das nennt der Satz beim Namen (B-154).
+    "seen in one system, not in the other": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Der Nullpunkt "
+        f"G55 liegt dadurch woanders: X um 60 mm. Stimmt das nicht, {ANEW_IN_G55}",
+        seen={(1, X): 60.0},
+        uses=_uses(1, 2),
+    ),
+    "typed, gone": Case(
+        _with(),
+        "Zuletzt eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 oder G92). Ein "
+        "Programm hat sie seither geändert oder zurückgenommen. Soll sie gelten, in MDI G21 G52 X60"
+        " eingeben und neu prüfen.",
+        typed={(1, X): 60.0},
+        in_force=_with(shift_x=60.0),
+    ),
+    # Die Zeile lässt stehen, was er in Z schon kennt, und nimmt zurück, was fremd ist.
+    "typed, gone, and more in the other axes": Case(
+        _with(shift_y=-0.5, shift_z=4.0),
+        "Alles ist um Y -0,5 mm, Z 4 mm verschoben (G52 oder G92). Y -0,5 mm davon "
+        f"{BY_A_PROGRAM} Zuletzt eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 "
+        "oder G92). Ein Programm hat sie seither geändert oder zurückgenommen. Für G54 galt davor "
+        "eine um Z 4 mm. Der Nullpunkt liegt dadurch woanders: Y um -0,5 mm. Stimmt das nicht, "
+        f"{ANEW}",
+        seen={(1, Z): 4.0},
+        typed={(1, X): 60.0},
+        in_force=_with(shift_x=60.0, shift_z=4.0),
+    ),
+    "typed, gone, and one that he has seen still holds": Case(
+        _with(shift_z=4.0),
+        "Alles ist um Z 4 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Zuletzt "
+        "eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm "
+        "hat sie seither geändert oder zurückgenommen. Soll sie gelten, in MDI G21 G52 X60 Z4 "
+        "eingeben und neu prüfen.",
+        seen={(1, Z): 4.0},
+        typed={(1, X): 60.0},
+        in_force=_with(shift_x=60.0, shift_z=4.0),
+    ),
+    # Das Programm nähme sie wieder zurück.
+    "typed, gone, and this program takes it back as well": Case(
+        _with(),
+        "Zuletzt eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 oder G92). Ein "
+        "Programm hat sie seither geändert oder zurückgenommen. Stimmt das nicht, den Nullpunkt neu"
+        " setzen und neu prüfen.",
+        typed={(1, X): 60.0},
+        in_force=_with(shift_x=60.0),
+        uses=(_use(1, own=ALL),),
+    ),
+    # Zuletzt eingegeben ist nicht, was er zuletzt gesehen hat (B-160).
+    "seen, another one typed, gone": Case(
+        _with(),
+        "Zuletzt eingegeben oder bestätigt war eine Verschiebung um X 60 mm (G52 oder G92). Ein "
+        "Programm hat sie seither geändert oder zurückgenommen. Für G54 galt davor eine um X 30 mm."
+        " Der Nullpunkt liegt dadurch woanders: X um -30 mm. Stimmt das nicht, den Nullpunkt neu "
+        "setzen und neu prüfen.",
+        seen={(1, X): 30.0},
+        typed={(1, X): 60.0},
+        in_force=_with(shift_x=60.0),
+    ),
+    "taken back by hand, and the same left behind again": Case(
+        _with(shift_x=60.0),
+        f"Alles ist um X 60 mm verschoben (G52 oder G92). Das {BY_A_PROGRAM} Stimmt das nicht, "
+        f"{ANEW}",
+        seen={(1, X): 60.0},
+        typed={(1, X): 0.0},
+        in_force=_with(),
+    ),
+    "cut off": Case(
+        _with(shift_x=60.0),
+        f"Ob für G54 und G55 eine Verschiebung gelten soll (G52 oder G92), {LAST_LINE} Jetzt gilt X"
+        " 60 mm. Dieses Programm nimmt sie zurück. Stimmt das nicht, in MDI G92.1 oder das richtige"
+        " G52 eingeben und neu prüfen.",
+        unclear=((1, X), (2, X)),
+        uses=_uses(1, 2, own_shift=(X,)),
+    ),
+    # Ist nur eine Achse unklar, sagt der Satz trotzdem, was in den anderen woanders liegt.
+    "cut off, and another axis has moved": Case(
+        _with(),
+        f"Ob für G54 eine Verschiebung gelten soll (G52 oder G92), {LAST_LINE} Jetzt gilt keine. "
+        "Für G54 galt davor eine um Z 4 mm. Der Nullpunkt liegt dadurch woanders: Z um -4 mm. "
+        "Stimmt das nicht, in MDI G92.1 oder das richtige G52 eingeben und neu prüfen.",
+        seen={(1, X): 9.0, (1, Z): 4.0},
+        unclear=((1, X),),
+    ),
+    # Seine letzte Zeile dazu ist abgebrochen, vielleicht erst nachdem sie gewirkt hat. Dann war es
+    # kein Programm.
+    "typed, and the next line cut off": Case(
+        _with(),
+        f"Ob für G54 eine Verschiebung gelten soll (G52 oder G92), {LAST_LINE} Jetzt gilt keine. "
+        "Stimmt das nicht, in MDI G92.1 oder das richtige G52 eingeben und neu prüfen.",
+        typed={(1, X): 60.0},
+        in_force=_with(shift_x=60.0),
+        unclear=((1, X),),
+    ),
+    # Unklar ist es nur für G54, in Y. In X gilt die Verschiebung für beide.
+    "cut off for one system, and the other has moved as well": Case(
+        _with(shift_x=60.0),
+        f"Ob für G54 eine Verschiebung gelten soll (G52 oder G92), {LAST_LINE} Jetzt gilt X 60 mm. "
+        "Der Nullpunkt G54 liegt dadurch woanders: X um 60 mm. Der Nullpunkt G56 liegt dadurch "
+        "woanders: X um 60 mm. Stimmt das nicht, in MDI G92.1 oder das richtige G52 eingeben und "
+        "neu prüfen.",
+        typed={(1, X): 60.0, (3, X): 60.0},
+        unclear=((1, Y),),
+        uses=_uses(1, 3),
+    ),
+    # Gedreht hängen X und Y aneinander. Ist eine davon unklar, ist es auch die andere.
+    "cut off in a rotated system": Case(
+        _with(rotation=90.0),
+        f"Ob für G54 eine Verschiebung gelten soll (G52 oder G92), {LAST_LINE} Jetzt gilt keine. "
+        "Für G54 galt davor eine um Z 4 mm. Der Nullpunkt liegt dadurch woanders: Z um -4 mm. "
+        "Stimmt das nicht, in MDI G92.1 oder das richtige G52 eingeben und neu prüfen.",
+        seen={(1, X): 9.0, (1, Z): 4.0},
+        unclear=((1, Y),),
+    ),
+    # Ohne Vorschau ist offen, wo das Programm arbeitet. Dann nennt er alle, um die es geht.
+    "no preview": Case(
+        _with(shift_x=60.0),
+        "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Ob dieses "
+        "Programm das zurücknimmt, ist ohne Vorschau nicht zu sehen. Der Nullpunkt G54 liegt "
+        f"dadurch woanders: X um 60 mm. Stimmt das nicht, {ANEW}",
+        seen={(2, X): 60.0},
+        is_guess=True,
+    ),
+    "no preview, seen in another system, gone": Case(
+        _with(),
+        "Für G55 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm oder jemand"
+        " in MDI hat sie zurückgenommen. Der Nullpunkt liegt dadurch woanders: X um -60 mm. Stimmt "
+        "das nicht, G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
+        seen={(2, X): 60.0},
+        is_guess=True,
+    ),
+    "no preview, another one than seen": Case(
+        _with(shift_x=30.0),
+        "Alles ist um X 30 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Ob dieses "
+        "Programm das zurücknimmt, ist ohne Vorschau nicht zu sehen. Für G54 galt davor eine um X "
+        "60 mm. Der Nullpunkt liegt dadurch woanders: X um -30 mm. Soll sie wieder gelten, in MDI "
+        "G21 G52 X60 eingeben und neu prüfen. Stimmt der Nullpunkt ohne sie nicht, in MDI G92.1 "
+        "eingeben, ihn neu setzen und neu prüfen.",
+        seen={(1, X): 60.0},
+        typed={(1, X): 30.0},
+        is_guess=True,
+    ),
+    # Hier macht erst etwas anderes zusammen mit ihr den Unterschied.
+    "only in a system the program does not use": Case(
+        _with(),
+        "Für G55 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). Ein Programm oder jemand"
+        " in MDI hat sie zurückgenommen. Der Nullpunkt liegt dadurch woanders: X um -60 mm. Stimmt "
+        "das nicht, G55 wählen, den Nullpunkt neu setzen und neu prüfen.",
+        seen={(2, X): 60.0},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", CASES.values(), ids=CASES)
+def test_what_the_dialog_says_about_a_shift(case: Case) -> None:
+    """# SAFETY: Wer das bestätigt, kennt danach in jedem dieser Systeme, wo die Null liegt, und
+    niemand fragt noch einmal. Was hier fehlt, erfährt er nie."""
+    one = next(one for one in _found(case.now, case.known) if one.numbers == SHIFTS)
+    assert one.code == "shift_changed"
+    text = _text(one, case.now, case.known, case.uses, is_guess=case.is_guess)
+    assert text == case.says
+
+
+def test_a_shift_is_compared_with_the_one_he_has_seen_and_the_one_he_has_typed() -> None:
+    """# SAFETY: An welche von beiden er denkt, weiß niemand (B-159)."""
+    known = Case(_with(), "", seen={(1, X): 60.0}, typed={(1, X): 5.0, (2, X): 5.0}).known
+    now = _with(origin_x=1.0, shift_x=30.0)
+    one = next(one for one in _found(now, known) if one.numbers == SHIFTS)
+    assert one.put_right == (_with(origin_x=61.0), _with(origin_x=6.0, g55_x=5.0))
+    # Ohne eine getippte ist es nur eine, und was unklar ist, liegt sicher woanders.
+    known = Case(_with(), "", seen={(1, X): 60.0}, unclear=((2, X),)).known
+    ((only,),) = (one.put_right for one in _found(_with(), known))
+    assert only.zero_of(1) == (60.0, 0.0, 0.0)
+    assert abs(only.zero_of(2)[X]) > 1000.0
+
+
+@pytest.mark.parametrize(
+    "known", [{"seen": {(1, X): 9.0}}, {"typed": {(1, X): 9.0}}, {"unclear": ((1, X),)}]
+)
+def test_nothing_in_force_may_be_a_question_as_well(known: dict[str, Any]) -> None:
+    (one,) = _found(_with(), Case(_with(), "", **known).known)
+    assert one.numbers == SHIFTS
 
 
 def test_a_shift_that_comes_back() -> None:
     now = _with(suspended_x=60.0)
     (one,) = _found(now)
-    assert (one.code, one.put_right) == ("shift_changed", ZeroPoints())
+    assert (one.code, one.put_right) == ("shift_changed", (ZeroPoints(),))
     text = _text(one, now)
     assert "G92.3" in text and "X 60 mm" in text
 
 
-OWN = Known(_with(origin_x=5.0, shift_x=60.0), amounts={origin_number(1, X): 60.0})
-"""Er hat in G54 „G52 X60“ eingegeben."""
-
-
-AGAIN = "Soll sie wieder gelten, in MDI G21 G52 X60 eingeben. Sonst dort G92.1 eingeben. Danach"
-ANEW = "Stimmt das nicht, in MDI G92.1 eingeben, den Nullpunkt neu setzen und neu prüfen."
-
-
 @pytest.mark.parametrize(
-    ("now", "uses", "is_guess", "how", "advice"),
+    ("seen", "changing", "helps"),
     [
-        ({"shift_x": 60.0}, TAKES_IT_BACK, False, "Dieses Programm nimmt sie zurück.", ANEW),
-        ({"shift_x": 60.0}, HALFWAY, False, "Dieses Programm nimmt sie zurück.", ANEW),
-        ({}, IN_G54, False, "Ein Programm oder jemand in MDI hat sie zurückgenommen.", AGAIN),
-        # Noch einmal eingeben hülfe nicht: Das Programm nimmt sie auch selbst zurück.
-        ({}, TAKES_IT_BACK, False, "Ein Programm oder jemand in MDI hat sie zurückgenommen.", ANEW),
-        # Vorher hat ein anderes sie verändert.
-        ({"shift_x": 1.0}, TAKES_IT_BACK, False, "Dieses Programm nimmt sie zurück.", ANEW),
-        ({"shift_x": 60.0}, IN_G54, True, "ist ohne Vorschau nicht zu sehen.", ANEW),
-        ({}, IN_G54, True, "Ein Programm oder jemand in MDI hat sie zurückgenommen.", AGAIN),
+        ({(1, X): 60.0, (2, X): 60.0}, (), True),
+        ({(1, X): 60.0, (2, X): 5.0}, (), False),
+        ({(1, X): 60.0}, (), False),
+        # Das Programm nimmt sie auch selbst zurück. In Y ändert es nur seine eigene.
+        ({(1, X): 60.0, (2, X): 60.0}, (X,), False),
+        ({(1, X): 60.0, (2, X): 60.0}, (Y,), True),
     ],
+    ids=["the same in both", "another one", "none in the other", "taken back", "another axis"],
 )
-def test_a_shift_he_counts_on_and_the_program_does_not_have(
-    now: dict[str, float], uses: tuple[SystemUse, ...], is_guess: bool, how: str, advice: str
-) -> None:
-    """# SAFETY: Nimmt das Programm mit „G92.1“ die Verschiebung zurück, mit der jemand arbeitet,
-    fährt es 60 mm neben das Teil."""
-    points = _with(origin_x=5.0, **now)
-    (one,) = _found(points, OWN)
-    assert (one.code, one.numbers, one.put_right) == ("shift_changed", SHIFTS, _with(origin_x=65.0))
-    text = _text(one, points, OWN, uses, is_guess=is_guess)
-    assert text.startswith("Für G54 galt zuletzt eine Verschiebung um X 60 mm (G52 oder G92). ")
-    assert how in text and "woanders: X um -60 mm. " in text
-    assert advice in text
-    assert ("Dann läge der" in text) is ("Vorschau" in how)
-
-
-def test_whoever_has_taken_the_shift_back_is_named() -> None:
-    """In X gilt inzwischen die Verschiebung aus einem anderen System, und dieses Programm nimmt sie
-    zurück. Es fährt in G54 aber nur Z, und dort war sie schon davor weg."""
-    both = {origin_number(1, X): 25.0, origin_number(1, Z): 9.0}
-    now, known = _with(shift_x=25.0), Known(_with(), amounts=both)
-    (one,) = _found(now, known)
-    for axes, how in (((Z,), "Ein Programm oder jemand in MDI hat"), ((X, Z), "Dieses Programm")):
-        own = tuple(axis for axis in (X, Y) if axis not in axes)
-        uses = [SystemUse(1, 1, is_chosen=True, own_shift=(*own, X), axes=axes)]
-        assert f"(G52 oder G92). {how}" in _text(one, now, known, uses)
-
-
-def test_his_own_shift_may_only_matter_together_with_something_else() -> None:
-    """Er meint G55, wo er mit keiner rechnet, und es gilt G54. Dass dieses Programm sie
-    zurücknimmt, stimmte dann nicht."""
-    now = _with(origin_x=5.0, shift_x=60.0)
-    known = Known(_with(origin_x=5.0, shift_x=60.0, system=2.0), amounts=OWN.amounts)
-    _, one = _found(now, known)
-    text = _text(one, now, known)
-    assert text.startswith("Alles ist um X 60 mm verschoben (G52 oder G92), auch in Koordinaten")
-
-
-def test_another_shift_than_the_one_he_counts_on() -> None:
-    """Er hat „G52 X60“ in G54 eingegeben und danach „G52 X30“ in G55 (B-148)."""
-    now, known = _with(origin_x=5.0, shift_x=30.0, shift_z=-0.5), OWN
-    (one,) = _found(now, known)
-    text = _text(one, now, known)
-    assert "um X 60 mm (G52 oder G92). Jetzt gilt X 30 mm, Z -0,5 mm." in text
-    # Die Zeile stellt auch zurück, was er nicht kennt.
-    assert "woanders: X um -30 mm, Z um -0,5 mm. Soll" in text and "G21 G52 X60 Z0 ein" in text
-
-
-@pytest.mark.parametrize(
-    ("amounts", "helps"),
-    [
-        ({origin_number(1, X): 60.0, origin_number(2, X): 60.0}, True),
-        ({origin_number(1, X): 60.0, origin_number(2, X): 5.0}, False),
-        ({origin_number(1, X): 60.0}, False),
-    ],
-    ids=["the same in both", "another one", "none in the other"],
-)
-def test_one_shift_for_two_systems_helps_only_if_he_counts_on_it_in_both(
-    amounts: dict[int, float], helps: bool
+def test_to_type_it_again_helps_only_if_it_is_right_everywhere(
+    seen: Spots, changing: tuple[int, ...], helps: bool
 ) -> None:
     """LinuxCNC kennt nur eine für alle Systeme. Der Rat für G54 verschöbe sonst das Teil in G55."""
-    now, known = _with(), Known(_with(), amounts=amounts)
-    (one,) = _found(now, known)
-    assert ("G21 G52 X60 ein" in _text(one, now, known, _uses(1, 2))) is helps
-    # In G55 arbeitet das Programm nicht. Dort fragt es erst das nächste Mal.
-    assert "G21 G52 X60 ein" in _text(one, now, known)
+    known = Case(_with(), "", seen=seen).known
+    (one,) = _found(_with(), known)
+    both = (_use(1, changing=changing), _use(2, changing=changing))
+    assert ("G21 G52 X60 ein" in _text(one, _with(), known, both)) is helps
 
 
 @pytest.mark.parametrize(
-    ("now", "holds"),
-    [({"shift_x": 60.0}, "Jetzt gilt X 60 mm, auch in G56."), ({}, "Jetzt gilt keine.")],
-)
-def test_a_line_about_the_shift_that_was_cut_off(now: dict[str, float], holds: str) -> None:
-    """# SAFETY: Das zählt immer, auch wenn genau das gilt, was er davor kannte."""
-    points, unclear = _with(**now), frozenset({origin_number(1, X), origin_number(2, X)})
-    for amounts in ({}, {origin_number(1, X): 60.0}):
-        known = Known(points, amounts=amounts, unclear_shift=unclear)
-        (one,) = _found(points, known)
-        assert (one.code, one.numbers) == ("shift_changed", SHIFTS)
-        for system in (1, 2):
-            assert abs(one.put_right.zero_of(system)[X]) > 1000.0
-        text = _text(one, points, known, _uses(1, 2, 3))
-        assert text.startswith("Ob für G54 und G55 eine Verschiebung gelten soll (G52 oder G92),")
-        assert holds in text
-        # In G56 arbeitet er ohne sie, und das weiß er. Gälte sonst gar nichts, bliebe nur das.
-        text = _text(one, points, known, _uses(3))
-        assert ("unklar" in text) is (not now and not amounts)
-        assert "  " not in text
-
-
-def test_beside_a_shift_for_all_it_names_what_moves_in_one_system() -> None:
-    """# SAFETY: In G54 ist X mit „G92 X0“ genullt, danach „G52 X0 Z30“ getippt. Für ein Programm in
-    G54 und G56 hieß es nur, alles sei um Z 30 mm verschoben. Bestätigt, fragte danach niemand mehr
-    nach X (B-154)."""
-    tied, x_in_g55 = {origin_number(1, X): -10.0}, {origin_number(2, X): 5.0}
-    moved = (
-        "Für G54 galt zuletzt eine Verschiebung um X -10 mm, Z 30 mm. Der Nullpunkt liegt dadurch "
-        "woanders: X um 10 mm. "
-    )
-    now, amounts = _with(shift_z=30.0), {origin_number(1, Z): 30.0}
-    for known, before in (
-        (Known(now, amounts=amounts, tied=tied), "deren Nullpunkt ohne sie gesetzt ist. "),
-        (Known(_with(), amounts=amounts, tied=tied), "oder an seinem Ende. "),
-        (
-            Known(now, amounts=amounts, tied=tied, unclear_shift=frozenset(x_in_g55)),
-            "Jetzt gilt Z 30 mm, auch in G56. ",
-        ),
-    ):
-        (one,) = _found(now, known)
-        assert f"{before}{moved}S" in _text(one, now, known, _uses(1, 2, 3))
-    # Was unklar ist, nennt er nur einmal.
-    known = Known(now, amounts=x_in_g55, unclear_shift=frozenset(x_in_g55))
-    (one,) = _found(now, known)
-    assert "galt zuletzt" not in _text(one, now, known, _uses(1, 2))
-
-
-def test_to_type_it_again_does_not_help_if_the_program_takes_it_back_halfway() -> None:
-    known, now = Known(_with(), amounts={origin_number(1, X): 60.0}), _with()
-    (one,) = _found(now, known)
-    for axis, helps in ((X, False), (Y, True)):
-        uses = [SystemUse(1, 1, is_chosen=True, changing_shift=(axis,))]
-        assert ("G21 G52 X60 ein" in _text(one, now, known, uses)) is helps
-
-
-def test_a_shift_from_g92_can_be_typed_again() -> None:
-    """LinuxCNC rechnet mit mehr Stellen, als ein Satz nennt. Minus null gibt es auch nicht."""
-    tied = {origin_number(1, X): 17.33333, origin_number(1, Y): -120.0}
-    known, now = Known(_with(), tied=tied), _with(shift_z=-2.0)
-    (one,) = _found(now, known)
-    text = _text(one, now, known)
-    assert "G21 G52 X17.333 Y-120 Z0 ein" in text
-    # Ohne sie liegt die Null nicht dort, wo er sie gesetzt hat.
-    assert "Sonst dort G92.1 eingeben und den Nullpunkt neu setzen. Danach neu prüfen." in text
-    amounts = {origin_number(system, X): 5.0 for system in (1, 2)}
-    for system, uses in ((1, _uses(1, 2)), (2, _uses(1, 2)), (2, IN_G54)):
-        both = Known(_with(), amounts=amounts, tied={origin_number(system, X): 5.0})
-        text = _text(_found(_with(), both)[0], _with(), both, uses)
-        assert ("neu setzen" in text) is (system in {use.system for use in uses})
-
-
-@pytest.mark.parametrize(
-    ("covered", "changes", "says"),
+    ("active", "uses", "seen", "advice"),
     [
-        # Er hat nur gemessen, und alles ist wie vorher.
-        ({X: 5.0, Z: 0.0}, {}, "In X und Z liegt G54 damit wieder dort, wo er vor G92 lag."),
-        # Davor galt sein „G52 X60“. „G92.1“ hat es mit zurückgenommen.
+        (1, IN_G54, {(1, X): 60.0}, "nicht, den Nullpunkt neu setzen und"),
+        (2, IN_G54, {(1, X): 60.0}, "nicht, G54 wählen, den Nullpunkt neu setzen und"),
+        (1, IN_G55, {(2, X): 60.0}, "nicht, G55 wählen, den Nullpunkt neu setzen und"),
+        # Es beginnt in dem, das gilt. Danach muss wieder dieses gelten.
         (
-            {X: 65.0, Z: 0.0},
-            {},
-            "Auch dort, wo er vor G92 lag, liegt G54 nicht mehr: X um -60 mm.",
-        ),
-        # Ein Programm hat ihn verstellt, bevor er gemessen hat.
-        ({X: 5.0, Z: 2.5}, {}, "Auch dort, wo er vor G92 lag, liegt G54 nicht mehr: Z um -2,5 mm."),
-        # Was er in einer Achse nicht wissen kann, verdeckt nichts in den anderen.
-        (
-            {X: ELSEWHERE_MM, Z: 0.0},
-            {},
-            "In Z liegt G54 damit wieder dort, wo er vor G92 lag. Wo G54 in X vor G92 lag, lässt "
-            "sich nicht sagen.",
+            1,
+            (INHERITED, *IN_G55),
+            {(2, X): 60.0},
+            "nicht, G55 wählen, den Nullpunkt neu setzen, wieder G54 wählen und",
         ),
         (
-            {X: ELSEWHERE_MM, Z: 2.5},
-            {},
-            "Auch dort, wo er vor G92 lag, liegt G54 nicht mehr: Z um -2,5 mm. Wo G54 in X vor G92 "
-            "lag, lässt sich nicht sagen.",
+            1,
+            (INHERITED, *IN_G55),
+            {(1, X): 60.0, (2, X): 5.0},
+            "nicht, nacheinander G55 und G54 wählen, den Nullpunkt neu setzen und",
         ),
-        ({X: ELSEWHERE_MM}, {}, "Wo G54 in X vor G92 lag, lässt sich nicht sagen."),
-        # Gedreht wird um den Nullpunkt, und der bleibt dabei, wo er ist.
-        ({X: 5.0}, {"rotation": 30.0}, "In X liegt G54 damit wieder dort, wo er vor G92 lag."),
-        ({}, {}, None),
+        (
+            2,
+            _uses(1, 2),
+            {(1, X): 60.0, (2, X): 5.0},
+            "nicht, nacheinander G54 und G55 wählen, den Nullpunkt neu setzen und",
+        ),
     ],
 )
-@pytest.mark.parametrize("has_tried", [False, True], ids=["measured", "milled"])
-def test_the_question_says_where_zero_was_before_g92(
-    covered: dict[int, float], changes: dict[str, float], says: str | None, has_tried: bool
+def test_the_advice_names_the_system_to_choose_first(
+    active: int, uses: tuple[SystemUse, ...], seen: Spots, advice: str
 ) -> None:
-    """# SAFETY: Hat er mit G92 nur gemessen, denkt er an die Stelle von davor. Wie weit es zu der
-    von G92 ist, sagt ihm nichts. Er bestätigte, und 60 oder 45 mm blieben unerwähnt (B-158)."""
-    then = {origin_number(1, axis): place for axis, place in covered.items()}
-    now = _with(origin_x=5.0, **changes)
-    tied = {origin_number(1, X): 20.0, origin_number(1, Z): -3.0}
-    tried = frozenset(then if has_tried else ())
-    known = Known(now, tied=tied, covered=then, tried=tried)
+    """# SAFETY: Nach jedem Programm gilt G54, und die Knöpfe setzen nur den Nullpunkt, der gerade
+    gilt. Wer dem Rat zu G55 folgte, überschrieb den für G54, und der für G55 blieb falsch."""
+    now = _with(system=active)
+    known = Case(now, "", seen=seen, uses=uses).known
     (one,) = _found(now, known)
-    text = _text(one, now, known)
-    assert ("G92 lag" in text) is (says is not None)
-    assert says is None or f"Z um 3 mm. {says} S" in text
-    # Wer so weit verschiebt, wie er gemessen hat, liegt erst recht daneben.
-    has_only_measured = bool(covered) and not has_tried
-    assert ("G21 G52" in text) is not has_only_measured
-    anew = "Stimmt das nicht, in MDI G92.1 eingeben, den Nullpunkt neu"
-    assert (anew in text) is has_only_measured
+    # Mit der alten Verschiebung stimmte es auch wieder, wenn sie in allen gleich ist.
+    assert advice in _text(one, now, known, uses).replace("ihn neu", "den Nullpunkt neu")
 
 
-def test_an_axis_that_still_is_where_g92_has_put_it_is_not_named() -> None:
-    """Er hat nur X zurückgenommen. In Z gilt G92 weiter, und dort liegt nichts woanders."""
-    z = origin_number(1, Z)
-    tied, then = {origin_number(1, X): 20.0, z: -3.0}, {origin_number(1, X): 0.0, z: 8.0}
-    now = _with(shift_z=-3.0)
-    known = Known(now, tied=tied, covered=then)
-    (one,) = _found(now, known)
-    assert "In X liegt G54 damit wieder dort, wo er vor G92 lag. S" in _text(one, now, known)
-
-
-@pytest.mark.parametrize("rotation", [0.0, 90.0])
-def test_beside_an_unclear_axis_it_says_what_has_moved_in_the_others(rotation: float) -> None:
-    """# SAFETY: „G52 Y30“ ist gestoppt worden, Z hat er danach mit G92 genullt, und ein Programm
-    hat es zurückgenommen. Es hieß nur, für G54 sei eine Verschiebung unklar. Bestätigt, fragte
-    danach niemand mehr nach Z."""
-    z = origin_number(1, Z)
-    now = _with(shift_x=7.0, rotation=rotation)
-    known = Known(
-        now,
-        amounts={origin_number(1, X): 12.0},
-        tied={z: 0.87},
-        covered={z: 6.0},
-        unclear_shift=frozenset({origin_number(1, Y)}),
-    )
-    (one,) = _found(now, known)
-    text = _text(one, now, known)
-    # Gedreht hängen X und Y aneinander. Ist eine davon unklar, ist es auch die andere.
-    amounts, way = ("Z 0,87 mm", "") if rotation else ("X 12 mm, Z 0,87 mm", "X um -5 mm, ")
-    assert (
-        f"Jetzt gilt X 7 mm. Für G54 galt zuletzt eine Verschiebung um {amounts}. Der Nullpunkt "
-        f"liegt dadurch woanders: {way}Z um -0,87 mm. Auch dort, wo er vor G92 lag, liegt G54 "
-        "nicht mehr: Z um -6 mm. Stimmt das nicht, in MDI G92.1 oder das richtige G52"
-    ) in text
-
-
-def test_beside_a_shift_for_all_it_says_where_zero_was_before_g92() -> None:
-    """Dasselbe, wenn noch eine andere gilt, und wenn sein Nullpunkt in G55 liegt."""
-    now, origin = _with(shift_z=30.0), origin_number(2, X)
-    known = Known(now, tied={origin: 20.0}, covered={origin: 7.0})
-    (one,) = _found(now, known)
-    text = _text(one, now, known, _uses(1, 2))
-    assert "X um -20 mm, Z um 30 mm. Auch dort, wo er vor G92 lag, liegt G55 nicht" in text
-    assert "nicht mehr: X um -7 mm. Soll" in text
-    now = _with()
-    known = Known(now, amounts={origin_number(1, X): 5.0}, tied={origin: 20.0}, covered={origin: 0})
-    text = _text(_found(now, known)[0], now, known, _uses(1, 2))
-    assert "Dasselbe gilt für G55: X um -20 mm. In X liegt G55 damit wieder dort" in text
-
-
-def test_a_shift_that_he_has_typed_himself_was_no_program() -> None:
-    """Sein „G52 Z-2“ gilt. Was sonst noch im Gedächtnis steht, hat jemand zurückgenommen."""
-    now, known = _with(shift_z=-2.0), Known(_with(shift_x=5.0, shift_z=-2.0))
-    (one,) = _found(now, known)
-    assert "auch in Koordinatensystemen" in _text(one, now, known, IN_G55)
-    known = Known(_with(shift_z=-3.0))
-    assert "Das hat ein Programm" in _text(_found(now, known)[0], now, known, IN_G55)
-
-
-def test_a_shift_in_a_rotated_system_and_in_two_systems() -> None:
-    """Der Satz nennt, wohin sich die Null in der Maschine verschiebt, und jedes System."""
-    amounts = {origin_number(1, X): 60.0, origin_number(2, X): 5.0}
-    known = Known(_with(g55_rotation=90.0), amounts=amounts)
-    now = _with(g55_rotation=90.0)
-    (one,) = _found(now, known)
-    text = _text(one, now, known, _uses(1, 2, 3))
-    assert "Für G54 galt" in text and "X um -60 mm. Dasselbe gilt für G55: Y um -5 mm." in text
-    # Ohne Vorschau ist offen, wo das Programm arbeitet. Dann nennt er die, um die es geht.
-    assert "Für G54 galt" in _text(one, now, known, _uses(3), is_guess=True)
-
-
-def test_a_program_may_take_the_shift_back_between_two_vices() -> None:
-    """# SAFETY: In G54 arbeitet es mit der fremden Verschiebung, in G55 schon ohne sie."""
-    now, second = _with(shift_x=60.0), SystemUse(2, 9, is_chosen=True, own_shift=(X,))
+def test_the_same_goes_for_a_zero_point_that_a_program_has_moved() -> None:
+    now = _with(g55_x=5.0, g55_rotation=30.0)
     (one,) = _found(now)
-    assert "Alles ist um X 60 mm verschoben" in _text(one, now, None, (*IN_G54, second))
-    # Rechnet er in G54 mit ihr, ist beides, wie er es kennt. In G55 mit einer eigenen, fehlt sie.
-    known = Known(_with(), amounts={origin_number(2, X): 60.0, origin_number(1, X): 60.0})
-    text = _text(one, now, known, (*IN_G54, second))
-    assert text.startswith("Für G55 galt") and "Dieses Programm nimmt sie zurück." in text
+    assert "R0 zurück. Danach G55 wählen, X und Y neu setzen und neu prüfen." in _text(
+        one, now, None, IN_G55
+    )
+    now = _with(g55_x=5.0)
+    (one,) = _found(now)
+    text = _text(one, now, None, (INHERITED, *IN_G55))
+    assert text.endswith(
+        "Stimmt er nicht, G55 wählen, ihn neu setzen, wieder G54 wählen und neu prüfen."
+    )
+
+
+def test_the_line_he_is_told_to_type() -> None:
+    """LinuxCNC rechnet mit mehr Stellen, als ein Satz nennt. Minus null gibt es auch nicht."""
+    known = Case(_with(), "", seen={(1, X): 17.33333, (1, Y): -120.0, (1, Z): -0.0004}).known
+    now = _with(shift_z=-2.0)
+    (one,) = _found(now, known)
+    assert "G21 G52 X17.333 Y-120 Z0 ein" in _text(one, now, known)
 
 
 def test_a_trace_of_a_shift_is_none() -> None:
@@ -496,8 +654,8 @@ def test_a_zero_point_moved_by_a_program() -> None:
     assert (first.code, first.numbers) == ("origin_changed", numbers_of(1))
     assert (second.code, second.numbers) == ("origin_changed", numbers_of(2))
     # Richtiggestellt ist jeweils nur der eine.
-    assert first.put_right == _with(origin_x=10.0, g55_z=3.0)
-    assert second.put_right == _with(origin_x=70.0, origin_y=-0.5)
+    assert first.put_right == (_with(origin_x=10.0, g55_z=3.0),)
+    assert second.put_right == (_with(origin_x=70.0, origin_y=-0.5),)
     assert "G54 ist verstellt: X um 60 mm, Y um -0,5 mm. Das war" in _text(first, now, known)
     assert "G55 ist verstellt: Z um 3 mm. Das war" in _text(second, now, known)
     assert "Drehung" not in _text(first, now, known)
@@ -506,9 +664,10 @@ def test_a_zero_point_moved_by_a_program() -> None:
 def test_the_shift_of_the_operator_is_no_part_of_that() -> None:
     """Sein eigenes „G52 X60“ gilt, und ein Programm hat nur Y verstellt (B-148)."""
     now = _with(origin_x=5.0, origin_y=7.0, shift_x=60.0)
-    _, origin = _found(now, OWN)
-    assert origin.put_right == _with(origin_x=5.0, shift_x=60.0)
-    assert "ist verstellt: Y um 7 mm. Das war" in _text(origin, now, OWN)
+    own = Known(_with(origin_x=5.0, shift_x=60.0), shifts={origin_number(1, X): 60.0})
+    _, origin = _found(now, own)
+    assert origin.put_right == (_with(origin_x=5.0, shift_x=60.0),)
+    assert "ist verstellt: Y um 7 mm. Das war" in _text(origin, now, own)
 
 
 def test_a_zero_point_set_while_something_was_wrong_is_unclear() -> None:
@@ -517,37 +676,19 @@ def test_a_zero_point_set_while_something_was_wrong_is_unclear() -> None:
     now, known = _with(origin_x=5.0), Known(_with(origin_x=5.0), unclear=frozenset({5221, 5223}))
     (one,) = _found(now, known)
     assert (one.code, one.numbers) == ("origin_changed", numbers_of(1))
-    assert abs(one.put_right[origin_number(1, X)] - 5.0) > 1000.0
-    assert one.put_right[origin_number(1, Y)] == 0.0
+    (put_right,) = one.put_right
+    assert abs(put_right[origin_number(1, X)] - 5.0) > 1000.0
+    assert put_right[origin_number(1, Y)] == 0.0
     text = _text(one, now, known)
     assert text.startswith("Ob der Nullpunkt G54 in X und Z stimmt, ist unklar")
     everything = Known(_with(), unclear=frozenset(numbers_of(1)[:3]))
     (all_three,) = _found(now, everything)
     assert "Ob der Nullpunkt G54 in X, Y und Z stimmt" in _text(all_three, now, everything)
-    assert "Länge eines anderen Werkzeugs" in text and "verstellt" not in text
-    assert "Stimmt er nicht, neu setzen und neu prüfen." in text
+    assert "Länge eines anderen Werkzeugs" in text and "ist verstellt" not in text
+    assert "Stimmt er nicht, ihn neu setzen und neu prüfen." in text
     # Dazu nennt er, was ein Programm in Y verstellt hat.
     now = _with(origin_x=9.0, origin_y=2.0)
     assert "G54 ist verstellt: Y um 2 mm. Das war ein Programm. Ob" in _text(one, now, known)
-
-
-def test_a_shift_must_be_taken_back_before_setting_an_unclear_zero_point_again() -> None:
-    """In MDI genullt, solange sie gilt, wäre er danach genauso unklar, und dieselbe Frage käme."""
-    now, known = _with(shift_x=60.0), Known(_with(), unclear=frozenset({5221}))
-    _, origin = _found(now, known)
-    text = _text(origin, now, known)
-    assert "Zuerst in MDI G92.1 eingeben, denn es gilt eine Verschiebung um X 60 mm" in text
-    # Seine eigene darf bleiben, und eine in Y stört beim Nullen von X nicht.
-    now = _with(shift_y=60.0)
-    assert "G92.1" not in _text(_found(now, known)[1], now, known)
-    now = _with(shift_x=60.0)
-    known = Known(now, unclear=frozenset({5221}))
-    assert "G92.1" not in _text(_found(now, known)[1], now, known)
-    # Auch keine, die ein Programm schon zurückgenommen hat.
-    assert "G92.1" not in _text(_found(_with(), known)[0], _with(), known)
-    # Ist nichts unklar, hat ihn ein Programm verstellt. Damit hat sie nichts zu tun.
-    now = _with(shift_x=60.0, origin_x=1.0)
-    assert "G92.1" not in _text(_found(now)[1], now)
 
 
 def test_a_rotation_must_be_taken_back_before_setting_the_zero_point_again() -> None:
@@ -564,8 +705,8 @@ def test_a_fixed_place_moved_by_a_program() -> None:
     first, second = _found(now)
     assert (first.code, first.put_right, second.put_right) == (
         "origin_changed",
-        _with(g30_x=1.0),
-        _with(g28_z=-60.0),
+        (_with(g30_x=1.0),),
+        (_with(g28_z=-60.0),),
     )
     texts = [_text(one, now) for one in (first, second)]
     assert "an die G28 fährt, ist verstellt: Z um -60 mm" in texts[0] and "G28.1" in texts[0]

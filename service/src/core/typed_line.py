@@ -1,8 +1,7 @@
 """Was der Bediener mit einer MDI-Zeile an Nullpunkten setzt.
 
 SAFETY: The numbers in LinuxCNC do not tell. Where „G92 Y0“ is in force, „G10 L20 P2 Y0“ may store
-the very number that is there already, and still mean another place. And the same shift can come
-from G92, which names a place, or from G52, which names an amount. With a button the service knows
+the very number that is there already, and still mean another place. With a button the service knows
 what is meant. A typed line it has to read. What it does not understand stays unknown.
 """
 
@@ -48,8 +47,7 @@ def act_of(line: str, now: ZeroPoints) -> Act:
         numbers.update(map(shift_number, axes), SUSPENDED_SHIFTS)
         if block.has("g", 92.0):
             places.update(origin_number(system, axis) for axis in axes)
-    elif block.has("g", 92.1, 92.2):
-        # G92.3 fehlt mit Absicht: Was es zurückholt, hat vielleicht ein Programm ausgesetzt.
+    elif block.has("g", 92.1, 92.2, 92.3):
         numbers.update(SHIFTS, SUSPENDED_SHIFTS)
     for fixed, code in ((28, 28.1), (30, 30.1)):
         if block.has("g", code):

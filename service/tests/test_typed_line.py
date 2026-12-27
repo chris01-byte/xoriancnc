@@ -48,8 +48,7 @@ def _places(*numbers: int) -> dict[str, object]:
         ),
         ("G92.1", _numbers(*SHIFTS, *SUSPENDED_SHIFTS)),
         ("G92.2", _numbers(*SHIFTS, *SUSPENDED_SHIFTS)),
-        # Was G92.3 zurückholt, hat vielleicht ein Programm ausgesetzt.
-        ("G92.3", {}),
+        ("G92.3", _numbers(*SHIFTS, *SUSPENDED_SHIFTS)),
         ("G28.1", _numbers(*FIXED_PLACES[28])),
         ("G30.1", _numbers(*FIXED_PLACES[30])),
         # Die überliest LinuxCNC.

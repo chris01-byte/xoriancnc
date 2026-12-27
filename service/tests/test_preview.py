@@ -444,22 +444,7 @@ def test_where_a_program_works_with_the_shift_from_the_start_is_known(
 ) -> None:
     """# SAFETY: In G54 fuhr es mit einer fremden Verschiebung, in G55 schon ohne sie. Danach hieß
     es, auch für G55 habe sie gegolten."""
-    start = StartState(offsets=Offsets(1, g92=(60.0, 30.0, 0.0)))
-    recorder = make_recorder(text=ProgramText(b"\n".join(lines)), start=start)
-    shift = {"X": 60.0, "Y": 30.0}
-    for number, line in enumerate(lines, start=1):
-        begin_line(recorder, number)
-        words = line.decode().split()
-        if words[0] in {"G54", "G55"}:
-            choose_system(recorder, int(words.pop(0)[1:]) - 53)
-        if words[:1] == ["G52"]:
-            shift |= {word[0]: float(word[1:]) for word in words[1:]}
-            recorder.set_g92_offset(*inches(shift["X"], shift["Y"], 0.0), *(0.0,) * 6)
-        elif words and words[0] in {"G92.1", "G#1"}:
-            recorder.set_g92_offset(*(0.0,) * 9)
-        elif words:
-            recorder.straight_traverse(*inches(float(number), 0.0, 0.0), *(0.0,) * 6)
-    uses = recorder.finish().systems
+    uses = _drive_with_a_shift(lines)
     assert {use.system: use.own_shift for use in uses} == own
     assert {use.system: use.changing_shift for use in uses} == changing
     named = {
@@ -470,6 +455,63 @@ def test_where_a_program_works_with_the_shift_from_the_start_is_known(
         if b"XYZ"[axis] in line
     }
     assert {axis for use in uses for axis in use.axes} == named
+    assert not any(use.returning_shift for use in uses)
+
+
+def _drive_with_a_shift(lines: tuple[bytes, ...]) -> tuple[SystemUse, ...]:
+    """Fahre von einem Start aus, bei dem X um 60 und Y um 30 mm verschoben ist."""
+    from_the_start = {"X": 60.0, "Y": 30.0}
+    start = StartState(offsets=Offsets(1, g92=(60.0, 30.0, 0.0)))
+    recorder = make_recorder(text=ProgramText(b"\n".join(lines)), start=start)
+    shift = dict(from_the_start)
+    for number, line in enumerate(lines, start=1):
+        begin_line(recorder, number)
+        words = line.decode().split()
+        if words[0] in {"G54", "G55"}:
+            choose_system(recorder, int(words.pop(0)[1:]) - 53)
+        if not words:
+            continue
+        if words[0] == "G0" or words[0] == "G53":
+            recorder.straight_traverse(*inches(float(number), 0.0, 0.0), *(0.0,) * 6)
+            continue
+        if words[0] == "G52":
+            shift |= {word[0]: float(word[1:]) for word in words[1:]}
+        elif words[0] in {"G92.3", "M72"}:
+            shift = dict(from_the_start)
+        else:
+            shift = dict.fromkeys(shift, 0.0)
+        recorder.set_g92_offset(*inches(shift["X"], shift["Y"], 0.0), *(0.0,) * 6)
+    return recorder.finish().systems
+
+
+@pytest.mark.parametrize("back", [b"G92.3", b"M72"])
+@pytest.mark.parametrize(
+    ("lines", "own", "changing", "returning"),
+    [
+        ((b"G92.2", b"back", b"G0 X5 Y5"), (), (), ()),
+        ((b"G92.2", b"G0 X5 Y5", b"back", b"G0 X9 Y9"), (0, 1), (), (0, 1)),
+        ((b"G0 X5 Y5", b"G92.2", b"G0 X9", b"back", b"G0 X1"), (), (0,), (0,)),
+        # Danach ändert es wieder selbst etwas. Zuletzt gilt nur in Y die vom Start.
+        ((b"G92.2", b"G0 X5 Y5", b"back", b"G52 X0", b"G0 X9 Y9"), (0, 1), (), (1,)),
+        # Nach der Rückkehr fährt es nur noch X. In Y kam es bei der eigenen zum Stehen.
+        ((b"G92.2", b"G0 X5 Y5", b"back", b"G0 X9"), (0, 1), (), (0,)),
+    ],
+)
+def test_a_shift_that_a_program_brings_back_is_the_one_from_the_start(
+    lines: tuple[bytes, ...],
+    own: tuple[int, ...],
+    changing: tuple[int, ...],
+    returning: tuple[int, ...],
+    back: bytes,
+) -> None:
+    """# SAFETY: „G92.2“ setzt sie aus, „G92.3“ holt sie zurück, und „M72“ auch. Sie zählte dann als
+    eigene des Programms, und nach dem Bestätigen fragte niemand mehr nach ihr (B-160)."""
+    (use,) = _drive_with_a_shift(tuple(back if line == b"back" else line for line in lines))
+    found = [
+        tuple(axis for axis in axes if axis < 2)  # Z ist nicht verschoben und fährt nicht.
+        for axes in (use.own_shift, use.changing_shift, use.returning_shift)
+    ]
+    assert found == [own, changing, returning]
 
 
 @pytest.mark.parametrize("text", [b"G0 X5", b"G55\nG0 X5"])
@@ -794,7 +836,7 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         low_start_line_after_a_stop=20,
         zero_from_start_line=21,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
-        systems=(SystemUse(38, 39, True, own_shift=(1, 2), changing_shift=(0,), axes=(1,)),),
+        systems=(SystemUse(38, 39, True, (1, 2), (0,), returning_shift=(2,), axes=(1,)),),
         differences=(None, 42),
         probing_line=22,
         tapping_line=23,

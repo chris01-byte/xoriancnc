@@ -12,6 +12,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from itertools import chain, islice
 from typing import Final, Protocol, cast
 
 from config.profile import MachineProfile
@@ -225,7 +226,7 @@ class ProgramRunner:
             # got lost, it may have a newer version than this service knows of.
             raise CommandRejectedError("program_not_loaded")
         zero = basis.zero
-        known = self._machine.zero_points.wants_to_start(zero, basis.finished_line)
+        known = self._machine.zero_points.look(zero, basis.finished_line)
         job = self._job(copy.name, copy.content, basis)
         result: Summary | PreviewError
         route: Route | None = None
@@ -304,17 +305,24 @@ class ProgramRunner:
         if isinstance(result, PreviewError):
             return unclear
         tool = job.start.offsets.tool
+        each = (known.beliefs, *(one.put_right for one in found))
         others = tuple(
             OtherStart(state.offsets(tool=tool), state.written_into(job.parameters))
-            for state in (known.believed, *(one.put_right for one in found))
+            for state in chain.from_iterable(each)
         )
+        compared = replace(job, other_starts=others, decisive=len(known.beliefs))
         try:
-            preview = await self._previews.render(replace(job, other_starts=others), "comparison")
+            preview = await self._previews.render(compared, "comparison")
         except PreviewError:
             return unclear
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
-        altogether, *single = preview.summary.differences
+        lines = iter(preview.summary.differences)
+        # Stehen für eine Frage zwei Stände, zählt der, der sich zuerst trennt.
+        altogether, *single = [
+            min((line for line in islice(lines, len(states)) if line is not None), default=None)
+            for states in each
+        ]
         if altogether is None:
             return []
         matters = [(one, line) for one, line in zip(found, single, strict=True) if line is not None]

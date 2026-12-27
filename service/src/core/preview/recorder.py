@@ -284,11 +284,12 @@ class Recorder:
         """Hier arbeitet es, der Reihe nach."""
         self._own_shift: set[int] = set()
         """In diesen Achsen hat es die Verschiebung (G52, G92) schon selbst bestimmt."""
+        self._first_shift: Vector = (0.0, 0.0, 0.0)
+        """Und diese galt beim Start."""
         self._nothing_new_in: int | None = None
         """In diesem System fuhr es schon jede Achse, seit es zuletzt etwas daran geändert hat."""
-        self._with_shift: dict[int, tuple[set[int], set[int]]] = {}
-        """Diese Achsen fährt es in einem System an Stellen, solange die vom Start noch gilt, und
-        diese mit seiner eigenen."""
+        self._shift_phases: dict[int, dict[int, list[bool]]] = {}
+        """Je System und Achse: Fuhr es dort mit seiner eigenen? Jeder Wechsel ist ein Eintrag."""
         self._zero_height = ZeroHeight()
         self._first_length_mm = self._tools[0].length_mm
         self._zeroed_otherwise: dict[int, OtherZero] = {}
@@ -433,19 +434,24 @@ class Recorder:
         confirmed 60 mm, the memory kept none, and once that shift was gone, nobody asked.
         """
         before, self._g92 = self._g92, (x * _MM, y * _MM, z * _MM)
-        if self._begun:
+        if not self._begun:
+            self._first_shift = self._g92
+        else:
+            named, first = self._axes_shifted_here(), self._first_shift
             changed = {a for a in range(3) if abs(self._g92[a] - before[a]) > _SAME_PLACE_MM}
-            own = changed | self._axes_shifted_here()
-            if own - self._own_shift:
+            # Holt G92.3 oder M72 zurück, was beim Start galt, ist es wieder die vom Start.
+            back = {a for a in changed - named if abs(self._g92[a] - first[a]) <= _SAME_PLACE_MM}
+            own = (self._own_shift | changed | named) - back
+            if own != self._own_shift:
                 self._nothing_new_in = None
-                self._own_shift |= own
+                self._own_shift = own
         self._length_noted = False
         self._tell_position()
 
     def _axes_shifted_here(self) -> set[int]:
         """Nenne die Achsen, deren Verschiebung dieser Satz nennt, auch wenn sie dieselbe bleibt."""
         block = self._text.block(self._sequence)
-        if block is None or not block.has("g", 52.0, 92.0, 92.1, 92.2, 92.3):
+        if block is None or not block.has("g", 52.0, 92.0, 92.1, 92.2):
             return set()
         names_axes = block.has("g", 52.0, 92.0)
         return {axis for axis, name in enumerate("xyz") if not names_axes or block.has(name)}
@@ -1120,20 +1126,29 @@ class Recorder:
         if system not in self._systems:
             is_chosen = self._chooses_system or system != self._first_system_in_force
             self._systems[system] = SystemUse(system, self.line, is_chosen)
-        with_first, with_own = self._with_shift.setdefault(system, (set(), set()))
+        phases = self._shift_phases.setdefault(system, {})
         for axis, is_placed in enumerate(placed):
-            if is_placed:
-                (with_own if axis in self._own_shift else with_first).add(axis)
-        if len(with_first - self._own_shift) + len(with_own) == 3:
+            is_own = axis in self._own_shift
+            if is_placed and phases.get(axis, [not is_own])[-1] != is_own:
+                phases.setdefault(axis, []).append(is_own)
+        if all(phases.get(axis, [])[-1:] == [axis in self._own_shift] for axis in range(3)):
             self._nothing_new_in = system
 
     def _with_its_shift(self, use: SystemUse) -> SystemUse:
-        with_first, with_own = self._with_shift[use.system]
+        """Trage nach, wo es mit der Verschiebung vom Start arbeitet. Für eine Achse, die es dort
+        nicht fährt, zählt, was am Ende gilt."""
+        driven = self._shift_phases[use.system]
+        phases = {axis: driven.get(axis) or [axis in self._own_shift] for axis in range(3)}
         return replace(
             use,
-            own_shift=tuple(sorted(self._own_shift - with_first)),
-            changing_shift=tuple(sorted(with_first & with_own)),
-            axes=tuple(sorted(with_first | with_own)),
+            own_shift=tuple(axis for axis in range(3) if phases[axis][0]),
+            changing_shift=tuple(
+                axis for axis in range(3) if not phases[axis][0] and any(phases[axis])
+            ),
+            returning_shift=tuple(
+                axis for axis in range(3) if any(phases[axis]) and not phases[axis][-1]
+            ),
+            axes=tuple(sorted(driven)),
         )
 
     def _stretch(self, tip: Vector) -> None:
