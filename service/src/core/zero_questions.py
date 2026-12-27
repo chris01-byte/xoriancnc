@@ -180,16 +180,10 @@ class _ShiftQuestion:
         self._in_force = _shift_of(now)
         self._zeros = [_zero_for(use, now, known) for use in uses]
         self._off = [zero for zero in self._zeros if zero.is_off]
-        taken = {axis for use in uses for axis in use.ever_without}
-        comes_back = {
-            axis
-            for use in uses
-            for axis in (*use.alternates, *({*use.begins_without} - {*use.ends_without}))
-        }
-        self._taken_back = _only(self._in_force, taken)
-        """So viel davon nimmt das Programm selbst zurück."""
-        self._for_good = _only(self._in_force, taken - comes_back)
-        """Und so viel, ohne es wieder zurückzuholen."""
+        self._taken_back = _only(self._in_force, {a for use in uses for a in use.ever_without})
+        """So viel davon fehlt irgendwann, wenn das Programm fährt."""
+        self._gone = _only(self._in_force, {a for use in uses for a in use.leaves_without})
+        """Und so viel gilt danach nicht mehr."""
         self._unclear = [
             use.system for use in uses if known.unclear_shift & {*numbers_of(use.system)}
         ]
@@ -276,18 +270,26 @@ class _ShiftQuestion:
 
     def _what_the_program_does(self, it: str) -> str:
         """Sage, ob dieses Programm sie zurücknimmt, und wo, wenn es nicht überall ist."""
+
+        def amounts(shift: Vector) -> str:
+            return it if _is_close(shift, self._in_force) else f"{_places(shift)} davon"
+
         if not _is_shift(self._taken_back):
-            return ""
-        in_force = self._in_force
-        there = [u.system for u in self._uses if _is_shift(_only(in_force, u.ever_without))]
+            if not _is_shift(self._gone):
+                return ""
+            # Es fährt immer mit ihr. Wer gleich danach das nächste Teil fräst, muss es wissen.
+            return f"Dieses Programm nimmt {amounts(self._gone)} am Ende zurück."
+        there = [
+            use.system for use in self._uses if _is_shift(_only(self._in_force, use.ever_without))
+        ]
         is_everywhere = len(there) == len(self._uses)
         where = "" if is_everywhere else f"in {' und '.join(map(_name, there))} "
-        does = []
-        for_a_while = _minus(self._taken_back, self._for_good)
-        for shift, how in ((self._for_good, ""), (for_a_while, "zeitweise ")):
-            if _is_shift(shift):
-                what = it if _is_close(shift, in_force) else f"{_places(shift)} davon"
-                does.append(f"{what} {where}{how}zurück")
+        for_a_while = _only(self._taken_back, {a for a in range(3) if _is_nothing(self._gone[a])})
+        does = [
+            f"{amounts(shift)} {where}{how}zurück"
+            for shift, how in ((self._gone, ""), (for_a_while, "zeitweise "))
+            if _is_shift(shift)
+        ]
         return f"Dieses Programm nimmt {' und '.join(does)}."
 
     def _advice(self) -> str:

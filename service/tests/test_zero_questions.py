@@ -59,7 +59,7 @@ def _use(
     """So arbeitet ein Programm in diesem System: in den Achsen ``never`` nie mit der Verschiebung
     vom Start, in ``later`` nur zuerst mit ihr, in ``again`` nur zuerst ohne sie."""
     begins, ends = tuple(sorted((*never, *again))), tuple(sorted((*never, *later)))
-    return SystemUse(system, 1, True, begins, ends, alternates)
+    return SystemUse(system, 1, True, begins, ends, alternates, leaves_without=ends)
 
 
 def _uses(*systems: int) -> tuple[SystemUse, ...]:
@@ -477,8 +477,8 @@ CASES = {
     "typed, only for a while with it": Case(
         _with(shift_x=60.0),
         "Alles ist um X 60 mm verschoben (G52 oder G92), in jedem Koordinatensystem. Dieses "
-        "Programm nimmt das zeitweise zurück. Der Nullpunkt G54 liegt dadurch zeitweise woanders:"
-        " X um 60 mm. Soll das nicht gelten, in MDI G92.1 eingeben und neu prüfen.",
+        "Programm nimmt das zurück. Der Nullpunkt G54 liegt dadurch zeitweise woanders: X um 60 "
+        "mm. Soll das nicht gelten, in MDI G92.1 eingeben und neu prüfen.",
         typed={(1, X): 60.0},
         uses=(_use(1, never=ALL, alternates=ALL),),
     ),
@@ -525,6 +525,24 @@ CASES = {
         "setzen und neu prüfen.",
         typed={(1, X): 60.0, (3, X): 60.0},
         uses=(_use(3), _use(1, never=ALL)),
+    ),
+    "typed, taken back at the end": Case(
+        _with(shift_x=60.0, shift_z=4.0),
+        "Alles ist um X 60 mm, Z 4 mm verschoben (G52 oder G92), in jedem Koordinatensystem. "
+        "Dieses Programm nimmt das am Ende zurück. Soll das nicht gelten, in MDI G92.1 eingeben "
+        "und neu prüfen.",
+        typed={(1, X): 60.0, (1, Z): 4.0},
+        uses=(SystemUse(1, 1, True, leaves_without=ALL),),
+    ),
+    # Danach fährt es nur noch in X. Aber auch in Z gilt sie nicht mehr.
+    "typed, taken back before the last move": Case(
+        _with(shift_x=60.0, shift_z=4.0),
+        "Alles ist um X 60 mm, Z 4 mm verschoben (G52 oder G92), in jedem Koordinatensystem. "
+        "Dieses Programm nimmt das zurück. Der Nullpunkt G54 liegt dadurch woanders: zuerst X um "
+        "60 mm, Z um 4 mm, dann Z um 4 mm. Soll das nicht gelten, in MDI G92.1 eingeben und neu "
+        "prüfen.",
+        typed={(1, X): 60.0, (1, Z): 4.0},
+        uses=(SystemUse(1, 1, True, ends_without=(X,), leaves_without=ALL),),
     ),
     "typed in two systems, both gone": Case(
         _with(),

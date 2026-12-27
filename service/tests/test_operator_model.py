@@ -206,7 +206,8 @@ class Program:
                 ends += [axis] if states[-1] else []
                 alternates += [axis] if changes > 1 else []
             without = (tuple(begins), tuple(ends), tuple(alternates))
-            uses.append(SystemUse(system, 1, choices[system], *without, self.axes))
+            leaves = tuple(sorted(own))
+            uses.append(SystemUse(system, 1, choices[system], *without, self.axes, leaves))
         return tuple(uses)
 
     def shifts_in(self, system: int, axis: int, now: ZeroPoints) -> list[float]:
@@ -654,7 +655,10 @@ class Mind:
         told = _amounts_in(holds)
         for axis in AXES if holds else ():
             assert _is_near(told.get(axis, 0.0), in_force[axis]), text
-        taken_back, for_a_while = self._reads_what_it_takes_back(text, name)
+        taken_back, for_a_while, gone = self._reads_what_it_takes_back(text, name)
+        shifted = {axis for axis in AXES if not _is_close(in_force[axis], 0.0)}
+        if text.startswith(("Alles", "Ob")):
+            assert gone & shifted == {*program.uses(now)[0].leaves_without} & shifted, text
         about = re.match(r"Ob für (.*?) eine Verschiebung gelten soll", text)
         unclear = {axis for axis in AXES if (system, axis) in self.shift_is_unclear()}
         unclear |= {0, 1} if turned and unclear & {0, 1} else set()
@@ -686,26 +690,30 @@ class Mind:
                 # Kennt er sie schon verschoben, hat sich nichts geändert.
                 there = 0.0 if axis in taken_back else in_force[axis]
                 expected = {there} if _is_close(seen, 0.0) else {0.0}
+                # Hier fährt es immer ohne sie, und erst später gilt sie wieder.
+                expected |= {0.0} if axis in for_a_while else set()
                 assert all(any(_is_near(gap, one) for one in expected) for gap in gaps), text
             else:
                 assert not any(gaps), text
         self._reads_what_he_has_typed(text, system, program)
 
     @staticmethod
-    def _reads_what_it_takes_back(text: str, name: str) -> tuple[set[int], set[int]]:
+    def _reads_what_it_takes_back(text: str, name: str) -> tuple[set[int], set[int], set[int]]:
         """Nenne die Achsen, in denen das Programm sie laut Text in diesem System zurücknimmt, ganz
-        und nur zeitweise."""
+        und nur zeitweise, und die, in denen sie danach nicht mehr gilt."""
         does = re.search(r"Dieses Programm nimmt (.*?)\. (?=[A-Z])", text)
         parts = re.findall(
-            rf"(?:das|sie|{_AMOUNTS} davon) (?:in ((?:G5\d(?: und )?)+) )?(zeitweise )?zurück",
+            rf"(?:das|sie|{_AMOUNTS} davon) (?:in ((?:G5\d(?: und )?)+) )?"
+            "(zeitweise |am Ende )?zurück",
             does[1] if does else "",
         )
-        taken_back, for_a_while = set[int](), set[int]()
+        taken_back, for_a_while, gone = set[int](), set[int](), set[int]()
         for amounts, systems, how in parts:
             axes = {*_amounts_in(re.search(_AMOUNTS, amounts))} if amounts else {*AXES}
-            if not systems or name in systems:
+            gone |= set() if how == "zeitweise " else axes
+            if how != "am Ende " and (not systems or name in systems):
                 (for_a_while if how else taken_back).update(axes)
-        return taken_back, for_a_while
+        return taken_back, for_a_while, gone
 
     @staticmethod
     def _reads_where_zero_is(
@@ -1120,7 +1128,10 @@ class Day:
         is_in_mind = (
             program.parts[0][0] != 0 or (SYSTEM,) in numbers or known.points.system == now.system
         )
-        if is_in_mind and not any(change for _, change in program.parts):
+        # Macht nichts für sich einen Unterschied, nur alles zusammen, fragt der Dialog auch nach
+        # einer ausgesetzten, die dieses Programm gar nicht zurückholt.
+        is_too_much = SUSPENDED_SHIFTS in numbers
+        if is_in_mind and not is_too_much and not any(change for _, change in program.parts):
             again = [
                 explain(one, now, learned, uses, is_guess=False)
                 for one in _check(program, now, learned)

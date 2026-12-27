@@ -522,6 +522,26 @@ def test_a_shift_that_a_program_brings_back_is_the_one_from_the_start(
     assert found == (begins, ends, alternates)
 
 
+@pytest.mark.parametrize(
+    ("lines", "gone"),
+    [
+        ((b"G0 X5 Y5",), ()),
+        ((b"G0 X5 Y5 Z5", b"G92.1"), (0, 1)),
+        ((b"G0 X5 Y5 Z5", b"G92.1", b"G0 X9"), (0, 1)),
+        ((b"G0 X5 Y5", b"G52 X0", b"G53 G0 Z0"), (0,)),
+        ((b"G92.2", b"G0 X5", b"G92.3"), ()),
+        ((b"G0 X5", b"G55 G0 X9", b"G52 Y0"), (1,)),
+    ],
+)
+def test_what_is_gone_after_the_program_is_known(
+    lines: tuple[bytes, ...], gone: tuple[int, ...]
+) -> None:
+    """Auch wenn es danach nirgends mehr hinfährt. Das nächste Teil läge sonst ohne ein Wort
+    woanders (B-162)."""
+    for use in _drive_with_a_shift(lines):  # Z ist nicht verschoben.
+        assert tuple(axis for axis in use.leaves_without if axis < 2) == gone
+
+
 @pytest.mark.parametrize("text", [b"G0 X5", b"G55\nG0 X5"])
 def test_a_program_works_where_the_machine_is_unless_it_chooses(text: bytes) -> None:
     recorder = make_recorder(text=ProgramText(text), start=StartState(offsets=Offsets(2)))

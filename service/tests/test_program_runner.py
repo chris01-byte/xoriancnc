@@ -561,7 +561,7 @@ class Zeros:
         """Prüfe das Programm und nenne die Fragen."""
         system = self._chooses or COORDINATE_SYSTEMS.index(self.control.active_wcs) + 1
         never = self._shifts_changed_by_the_program()
-        use = SystemUse(system, 1, self._chooses != 0, begins_without=never, ends_without=never)
+        use = SystemUse(system, 1, self._chooses != 0, never, never, leaves_without=never)
         self.shop.previews.summary = replace(FITS, systems=(use,))
         return _codes(self.shop.check())
 
@@ -843,7 +843,8 @@ def test_a_program_that_cleans_up_and_parks_does_not_hide_the_shift(zeros: Zeros
         return zero.zero_of(1), way_without_shift()(zero)
 
     zeros.shop.previews.way = parks
-    use = SystemUse(1, 1, is_chosen=False, ends_without=(0, 1, 2))
+    everywhere = (0, 1, 2)
+    use = SystemUse(1, 1, False, ends_without=everywhere, leaves_without=everywhere)
     zeros.shop.previews.summary = replace(FITS, systems=(use,))
     assert _codes(zeros.shop.check()) == ["shift_changed"]
     zeros.starts("shift_changed")

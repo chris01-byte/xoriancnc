@@ -218,8 +218,10 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
 
   Der Satz im Dialog sagt für jedes System, in dem das Programm arbeitet, wo die Null liegt, zu Beginn
   und am Ende, und nennt auch eine Verschiebung, mit der er vielleicht rechnet und die es nicht mehr
-  gibt. Er rät zu etwas, nach dem das Programm dort fährt, wo er es will. Beides liest ein Test aus
-  dem Satz heraus und vergleicht es mit dem, was LinuxCNC tut (`tests/test_operator_model.py`).
+  gibt. Er sagt auch, was nach dem Programm davon noch gilt, denn vielleicht fräst jemand gleich
+  danach das nächste Teil. Er rät zu etwas, nach dem das Programm dort fährt, wo er es will. All das
+  liest ein Test aus dem Satz heraus und vergleicht es mit dem, was LinuxCNC tut
+  (`tests/test_operator_model.py`).
 
   Was er bestätigt, wird er nicht noch einmal gefragt, solange das nächste Programm es genauso macht.
   Dafür zählt, was er dabei wirklich gesehen hat:

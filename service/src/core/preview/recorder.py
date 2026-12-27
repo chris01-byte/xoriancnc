@@ -1146,6 +1146,7 @@ class Recorder:
             # Die Phasen wechseln sich ab. Ab der dritten kehrt es zu etwas zurück.
             alternates=tuple(axis for axis in range(3) if len(phases[axis]) > 2),
             axes=tuple(sorted(driven)),
+            leaves_without=tuple(sorted(self._own_shift)),
         )
 
     def _stretch(self, tip: Vector) -> None:

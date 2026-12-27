@@ -237,6 +237,9 @@ class SystemUse:
     """In diesen wechselt es mehr als einmal zwischen mit ihr und ohne sie (G92.2, G92.3)."""
     axes: tuple[int, ...] = (0, 1, 2)
     """Diese Achsen fährt es darin an Stellen, für die der Nullpunkt zählt."""
+    leaves_without: tuple[int, ...] = ()
+    """In diesen gilt die vom Start nicht mehr, wenn das Programm zu Ende ist, gleich in welchem
+    System und ob es danach noch fährt."""
 
     @property
     def ever_without(self) -> frozenset[int]:

@@ -390,6 +390,9 @@ def test_a_program_that_cleans_up_and_parks_does_not_hide_his_shift(
     """# SAFETY: Gebohrt hat es am zweiten Teil, und was danach galt, zählte als gesehen. Dasselbe
     Programm noch einmal bohrte bei X 110 statt 170 und 4 mm zu tief, ohne eine Frage (B-162)."""
     workplace.type("G52 X60 Z4")
+    workplace.load(DRILL.replace("M2", "G92.1\nM2"))
+    message = _finding(workplace, "shift_changed")["message"]
+    assert "Dieses Programm nimmt das am Ende zurück." in message
     workplace.load(CLEANS_UP)
     assert _drills_at(workplace, observer, "shift_changed") == (170.0, 130.0)
     for text in (CLEANS_UP, DRILL):
