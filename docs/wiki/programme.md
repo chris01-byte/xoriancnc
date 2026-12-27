@@ -173,14 +173,18 @@ Am häufigsten kommen diese:
 | Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | Es beginnt mit `G92` oder `G10 L20`. Bestätigen nur, wenn die Spitze jetzt genau an dieser Stelle steht |
 | Zuletzt galt ein anderes Koordinatensystem | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht. Das richtige wählen und neu prüfen |
 | Das Programm arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55 | Das Programm wählt sein Koordinatensystem selbst, und der Nullpunkt ist vielleicht im falschen gesetzt |
-| Alles ist verschoben (G52 oder G92) | Ein früheres Programm hat das stehen lassen. In MDI `G92.1` eingeben und neu prüfen |
-| Für G54 galt zuletzt eine andere Verschiebung | Jemand hat mit `G52` verschoben, mit `G92` genullt oder genullt, solange noch etwas verschoben war. Dieses Programm, ein früheres oder jemand in MDI hat die Verschiebung zurückgenommen oder geändert. Nennt der Satz eine Zeile mit `G52`, gilt sie damit wieder. Sonst in MDI `G92.1` eingeben, den Nullpunkt mit den Knöpfen neu setzen, neu prüfen. Steht dort, dass er wieder liegt, wo er vor G92 lag, und war G92 nur zum Messen, stimmt alles |
+| Alles ist verschoben (G52 oder G92) | Ein früheres Programm hat das stehen lassen: in MDI `G92.1` eingeben und neu prüfen. Oder jemand hat die Verschiebung in MDI eingegeben. Sie wirkt in jedem Koordinatensystem, deshalb fragt der Dialog in jedem einmal. Stimmt sie für dieses Teil, bestätigen |
+| Für G54 galt zuletzt eine andere Verschiebung | Mit ihr ist der Nullpunkt gesetzt oder schon einmal gefräst worden. Dieses Programm, ein früheres oder jemand in MDI hat sie zurückgenommen oder geändert. Nennt der Satz eine Zeile mit `G52`, gilt sie damit wieder. Sonst den Nullpunkt mit den Knöpfen neu setzen und neu prüfen |
+| Zuletzt eingegeben oder bestätigt war eine andere Verschiebung | Ein Programm hat sie seither zurückgenommen, oft gleich an seinem Anfang. Soll sie gelten, die genannte Zeile in MDI eingeben und neu prüfen. Sonst bestätigen |
 | Ein Nullpunkt ist verstellt | Ein früheres Programm hat ihn geändert. Neu setzen und neu prüfen. [Mehr dazu](nullpunkte-und-werkzeuge.md#was-ein-programm-verstellen-kann) |
-| Ob ein Nullpunkt stimmt, ist unklar | Als er gesetzt wurde, galt noch etwas, das ein Programm verstellt hatte, oder die Länge eines anderen Werkzeugs. Oder die Zeile in MDI hat mit `#` gerechnet. Den Nullpunkt mit den Knöpfen neu setzen und neu prüfen |
+| Ob ein Nullpunkt stimmt, ist unklar | Als er gesetzt wurde, galt noch eine Drehung aus einem Programm oder die Länge eines anderen Werkzeugs. Oder die Zeile in MDI hat mit `#` gerechnet oder lief nicht zu Ende. Den Nullpunkt mit den Knöpfen neu setzen und neu prüfen |
 | LinuxCNC rechnet bei einem Werkzeug anders als die Werkzeugtabelle | Eine Zeile mit `G10 L1` hat Länge oder Durchmesser geändert, in einem Programm oder in MDI. Nachmessen und unter **„Werkzeuge“** die richtigen Werte speichern. Ist Z seither mit diesem Werkzeug gesetzt, auch Z neu setzen. Dann neu prüfen |
 | Das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl zu nennen | Vor `M3` oder `M4` fehlt das `S`. Es gälte die letzte Drehzahl, vielleicht die eines viel kleineren Fräsers. Im Programm ergänzen und neu laden |
 | Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung** |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. Das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt). Gefragt wird nur, wenn das Programm mit `G43` arbeitet oder in der Tabelle eine Länge steht |
+
+Rät der Dialog, einen Nullpunkt neu zu setzen, nennt er auch das Koordinatensystem, das man dafür zuerst wählt.
+Denn nach jedem Programm gilt `G54`, und die Knöpfe setzen nur den Nullpunkt, der gerade gilt.
 
 Nach der Prüfung darf sich nichts ändern. Bewegt jemand eine Achse oder setzt einen Nullpunkt, ist sie
 ungültig, und der Dialog verlangt eine neue.

@@ -70,18 +70,19 @@ Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G
 
 > [!CAUTION]
 > Wer in MDI mit `G10 L20` nullt, solange noch so eine Verschiebung oder Drehung gilt, liegt daneben, sobald sie
-> weg ist. Zuerst zurücknehmen, dann nullen. Der nächste Startdialog fragt danach.
+> weg ist. Zuerst zurücknehmen, dann nullen. Fehlt sie später, fragt der Startdialog.
 >
-> Wer selbst mit `G92 X0` nullt, verschiebt damit **jedes** Koordinatensystem, und viele Programme nehmen es mit
-> `G92.1` oder `G52 X0 Y0 Z0` gleich wieder zurück. Auch danach fragt der Dialog. Besser sind die Knöpfe oder
-> `G10 L20 P1 X0` (P1 steht für G54): Das bleibt stehen und gilt nur dort.
+> **Nach jedem `G52` und `G92` in MDI fragt der Startdialog einmal**, in jedem Koordinatensystem, in dem danach ein
+> Programm arbeitet. Denn die Steuerung kennt nur eine einzige Verschiebung, und sie wirkt **überall**. Für welches
+> Teil sie gedacht war, kann sie nicht wissen. Viele Programme nehmen sie auch mit `G92.1` oder `G52 X0 Y0 Z0`
+> gleich wieder zurück. Dann sagt der Dialog das.
+>
+> Besser sind die Knöpfe oder `G10 L20 P1 X0` (P1 steht für G54): Das bleibt stehen, gilt nur dort und braucht
+> keine Frage.
 >
 > Zum **Messen** ist `G92 X0` praktisch: Anzeige auf null stellen, wegfahren, ablesen, gleich danach `G92.1`
 > eingeben. Dann ist alles wie vorher, und der Dialog fragt nicht. Galt schon ein eigenes `G52`, nimmt `G92.1` auch
 > das zurück. Das nennt der Dialog, samt der Zeile, mit der es wieder gilt.
->
-> Auch `G52 X60` wirkt in **jedem** Koordinatensystem. Der Dialog geht davon aus, dass man dabei nur an das denkt,
-> in dem man gerade arbeitet, und fragt vor einem Programm in einem anderen.
 
 ## Warum die Werkzeuglänge zählt
 
