@@ -58,9 +58,12 @@ Es zählt nur, was LinuxCNC ganz ausgeführt hat. Wer eine MDI-Zeile mit „Stop
 Programm gefragt, ob gilt, was gelten soll. Am besten gibt er dieselbe Zeile noch einmal ein und lässt sie bis zum
 Ende laufen.
 
-Bekannt ist auch nur, was man gesehen hat. Bohrt ein bestätigtes Programm nur in Z, fragt der Dialog nach X und Y
-beim nächsten, das dort fährt. Und nach manchem Update beginnt die Steuerung von vorn und fragt in jedem
-Koordinatensystem einmal, ob der Nullpunkt stimmt.
+Bekannt ist ein Nullpunkt, wenn man ihn gesehen hat: Man hat ihn selbst mit dem Werkzeug gesetzt, oder ein
+bestätigtes Programm hat dort **gefräst** und ist **bis zu seinem Ende** gelaufen. Nach einem „Stopp“ stellt der
+Dialog dieselbe Frage noch einmal. Fährt ein Programm in einem Koordinatensystem nur hoch oder parkt dort, zählt das
+nicht, und die Frage kommt beim nächsten Mal wieder. Bohrt es nur in Z, fragt der Dialog nach X und Y beim nächsten,
+das dort fährt. Und nach manchem Update beginnt die Steuerung von vorn und fragt in jedem Koordinatensystem einmal,
+ob der Nullpunkt stimmt.
 
 Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G92)“**.
 
@@ -78,19 +81,27 @@ Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G
 > weg ist. Zuerst zurücknehmen, dann nullen. Fehlt sie später, fragt der Startdialog.
 >
 > **Nach jedem `G52` und `G92` in MDI fragt der Startdialog einmal**, in jedem Koordinatensystem, in dem danach ein
-> Programm arbeitet, und auch dann, wenn man es später wieder zurücknimmt. Denn die Steuerung kennt nur eine einzige
-> Verschiebung, und sie wirkt **überall**. Für welches Teil sie gedacht war, kann sie nicht wissen. Nur wer sie gleich
-> danach zurücknimmt, ohne dazwischen etwas zu nullen, ein Koordinatensystem zu wählen oder ein Programm zu starten,
-> wird nicht gefragt. Viele Programme nehmen sie auch selbst mit `G92.1` oder `G52 X0 Y0 Z0` zurück. Dann sagt der
-> Dialog das. Geschieht es erst mitten im Programm und fährt es danach noch, fragt er bei jedem Start, denn dieser
-> Teil der Bahn liegt woanders.
+> Programm fräst. Das gilt ohne Ausnahme, auch wenn man es gleich wieder zurücknimmt oder die Zeile gar nichts
+> ändert. Denn die Steuerung kennt nur eine einzige Verschiebung, und sie wirkt **überall**. Für welches Teil sie
+> gedacht war, kann sie nicht wissen. Ein Unterprogramm, in MDI mit `M98` aufgerufen, zählt ebenso: Was darin steht,
+> sieht die Steuerung der Zeile nicht an.
+>
+> Zweierlei ist hier anders als an mancher anderen Steuerung:
+>
+> - **`G52` und `G92` sind dieselbe Verschiebung.** Das letzte ersetzt das davor, sie zählen nicht zusammen, und
+>   `G92.1` nimmt beides zurück.
+> - **Sie bleibt nach `M30`** und sogar nach dem Ausschalten. Gilt nach einem Neustart noch eine, fragt der Dialog
+>   deshalb noch einmal.
+>
+> Viele Programme nehmen sie selbst mit `G92.1` oder `G52 X0 Y0 Z0` zurück. Dann sagt der Dialog das, und beim
+> nächsten Start noch einmal, dass jetzt keine mehr gilt. Geschieht es erst mitten im Programm, liegt der Teil danach
+> woanders. Auch das sagt er.
 >
 > Besser sind die Knöpfe oder `G10 L20 P1 X0` (P1 steht für G54): Das bleibt stehen, gilt nur dort und braucht
 > keine Frage.
 >
-> Zum **Messen** ist `G92 X0` praktisch: Anzeige auf null stellen, wegfahren, ablesen, gleich danach `G92.1`
-> eingeben. Dann ist alles wie vorher, und der Dialog fragt nicht. Galt schon ein eigenes `G52`, nimmt `G92.1` auch
-> das zurück. Dann fragt er und nennt die Zeile, mit der es wieder gilt.
+> Zum **Messen** geht es auch ohne `G92`: ein Koordinatensystem wählen, das sonst niemand benutzt, etwa G59.3, dort
+> **„X auf 0 setzen“**, wegfahren, ablesen und danach wieder das eigene wählen. Dann fragt der Dialog nicht.
 
 ## Warum die Werkzeuglänge zählt
 
