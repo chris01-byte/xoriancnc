@@ -279,7 +279,79 @@ def test_measuring_with_g92_and_taking_it_back_is_no_question(
     assert workplace.run_to_the_end("G21 G90 G54\nG10 L2 P1 X145\nM2\n") == "finished"
     measures()
     workplace.load(DRILL)
-    assert "X um -5 mm" in _finding(workplace, "shift_changed")["message"]
+    message = _finding(workplace, "origin_changed")["message"]
+    assert "G54 ist verstellt: X um 45 mm. Das war ein Programm." in message
+
+
+def test_g92_1_after_measuring_also_drops_his_own_shift(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Er arbeitet mit „G52 X60 Z4“ am zweiten Teil, misst und nimmt das Messen zurück.
+    Das nächste Programm bohrte bei X 110 statt 170 und 4 mm zu tief, ohne eine Frage. Maß er in X,
+    riet der Dialog zu seinem Messwert (B-158)."""
+    second = DRILL.replace("G90", "G90 G54")
+    for axis in "YX":
+        workplace.type("G52 X60 Z4")
+        workplace.load(second)
+        assert _drills_at(workplace, observer) == (170.0, 130.0)
+        for line in ("G53 G0 X150 Y110", f"G92 {axis}0", f"G0 {axis}10", "G92.1"):
+            workplace.type(line)
+        workplace.load(second)
+        message = _finding(workplace, "shift_changed")["message"]
+        assert "Für G54 galt zuletzt eine Verschiebung um X 60 mm, Z 4 mm" in message
+        assert "in MDI G21 G52 X60 Z4 eingeben. Sonst dort G92.1 eingeben. Danach" in message
+    workplace.type("G21 G52 X60 Z4")
+    assert _drills_at(workplace, observer) == (170.0, 130.0)
+
+
+def test_a_zero_set_with_g92_is_asked_for_once_it_is_gone(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Er nullt am neuen Teil mit G92, fräst richtig und räumt danach mit „G92.1“ auf. Das
+    nächste Programm bohrte beim alten Teil und 5 mm zu tief, ohne eine Frage (B-158)."""
+    for line in ("G53 G0 X150 Z-20", "G92 X0 Z0", "G53 G0 Z0"):
+        workplace.type(line)
+    workplace.load(DRILL)
+    assert _drills_at(workplace, observer) == (160.0, 130.0)
+    workplace.type("G92.1")
+    message = _finding(workplace, "shift_changed")["message"]
+    assert "Für G54 galt zuletzt eine Verschiebung um X 50 mm, Z 5 mm" in message
+    assert "in MDI G21 G52 X50 Z5 eingeben. Sonst" in message
+    workplace.type("G21 G52 X50 Z5")
+    assert _drills_at(workplace, observer) == (160.0, 130.0)
+
+
+def test_whoever_has_only_measured_reads_that_all_is_as_before(workplace: Workplace) -> None:
+    """Er hat „G92.1“ vergessen, der Startdialog ist schon offen, und er holt es nach. Ob G92 zum
+    Messen war, weiß niemand. Deshalb steht beides da (B-158)."""
+    workplace.type("G53 G0 X150")
+    workplace.type("G92 X0")
+    workplace.load(DRILL)
+    assert codes(workplace.check()) == []
+    workplace.type("G92.1")
+    message = _finding(workplace, "shift_changed")["message"]
+    assert "Für G54 galt zuletzt eine Verschiebung um X 50 mm" in message
+    assert "In X liegt G54 damit wieder dort, wo er vor G92 lag. Stimmt das nicht" in message
+
+
+def test_a_shift_confirmed_in_another_system_stays_known_there(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: „G52 X60 Z4“ für das zweite Teil, und das Programm arbeitet in G55. Er bestätigt,
+    und es bohrt richtig. Nimmt danach ein anderes die Verschiebung zurück, bohrte das nächste 60 mm
+    daneben und 4 mm zu tief, ohne eine Frage (B-157)."""
+    second = DRILL.replace("G90", "G90 G55")
+    workplace.type("G52 X60 Z4")
+    workplace.load(second)
+    both = ("shift_changed", "wcs_changed")
+    assert codes(workplace.check()) == [*both]
+    assert _drills_at(workplace, observer, *both) == (270.0, 130.0)
+    assert _drills_at(workplace, observer) == (270.0, 130.0)  # Einmal fragen genügt.
+    others = "G21 G90 G92.1\nG54\nG0 Z5\nG0 X20 Y20\nM2\n"
+    assert workplace.run_to_the_end(others, "shift_changed") == "finished"
+    workplace.load(second)
+    message = _finding(workplace, "shift_changed")["message"]
+    assert "Für G55 galt zuletzt eine Verschiebung um X 60 mm, Z 4 mm" in message
 
 
 def test_a_height_confirmed_with_a_shift_is_known_only_with_it(workplace: Workplace) -> None:

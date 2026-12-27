@@ -225,7 +225,7 @@ class ProgramRunner:
             # got lost, it may have a newer version than this service knows of.
             raise CommandRejectedError("program_not_loaded")
         zero = basis.zero
-        known = self._machine.zero_points.look(zero, basis.finished_line)
+        known = self._machine.zero_points.wants_to_start(zero, basis.finished_line)
         job = self._job(copy.name, copy.content, basis)
         result: Summary | PreviewError
         route: Route | None = None

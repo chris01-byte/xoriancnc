@@ -11,6 +11,7 @@ import math
 import tempfile
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 
@@ -46,6 +47,7 @@ from tests.arc_bench import LOST, ArcBench
 from tests.hal.observer import POSITIONS, Observer
 from tests.hal.rig import Rig
 from tests.hal.workplace import Workplace, codes
+from tests.test_operator_model import random_programs
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -491,6 +493,29 @@ def test_the_check_asks_exactly_when_linuxcnc_goes_elsewhere(text: str, matters:
     _, *differences = _preview(f"{text}\nM2\n", start, known.written_into(b""), others).differences
     found = [name for name, line in zip(_LEFT, differences, strict=True) if line is not None]
     assert found == [name for name in _LEFT if name in matters.split()]
+
+
+def test_the_systems_of_a_program_are_the_ones_it_works_in() -> None:
+    """# SAFETY: Mit jedem Wechsel des Systems nennt LinuxCNC auch die Verschiebung noch einmal. Die
+    Vorschau hielt das für eine eigene des Programms, und nach der Bestätigung fragte niemand mehr
+    nach der des Bedieners. In G55 bohrte es 60 mm daneben und 4 mm zu tief (B-157)."""
+    for program, now in random_programs(seed=2, number=60):
+        text = "\n".join((*program.lines, "M2", ""))
+        start = StartState((100.0, 100.0, 0.0), now.offsets())
+        seen = _preview(text, start, now.written_into(b"")).systems
+        assert tuple(replace(use, line=1) for use in seen) == program.uses(now), text
+
+
+@pytest.mark.parametrize(
+    "line", ["G20", "M70\nG55\nM72", "G55 G52 X9", "G54 G92 X0", "G92.2\nG92.3"]
+)
+def test_what_linuxcnc_repeats_is_no_shift_of_the_program(line: str) -> None:
+    """Auch in Zoll, wo die letzten Stellen abweichen, und wenn M72 das System zurückholt."""
+    now = ZeroPoints(_KNOWN | {shift_number(0): 60.0, shift_number(1): 30.1})
+    start = StartState((100.0, 100.0, 0.0), now.offsets())
+    (*_, last) = _preview(f"{line}\nG56\nG0 X1 Y1\nM2\n", start, now.written_into(b"")).systems
+    own = {"G55 G52 X9": (0,), "G54 G92 X0": (0,), "G92.2\nG92.3": (0, 1, 2)}
+    assert (last.system, last.own_shift) == (3, own.get(line, ()))
 
 
 @pytest.mark.parametrize(

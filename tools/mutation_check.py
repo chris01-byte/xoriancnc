@@ -347,13 +347,15 @@ FAULTS: tuple[Mutation, ...] = (
         "Was ein Programm verstellt, gilt als Werk des Bedieners",
         ZERO_POINTS,
         "            self._doing, self._set_aside = None, self._doing\n",
-        "",
+        "            pass\n",
     ),
     Mutation(
         "Nach einem gescheiterten Start ist vergessen, was seither genullt ist",
         ZERO_POINTS,
-        "            self._zeroed = self._zeroed_by_now()\n",
-        "            self._zeroed = frozenset()\n",
+        "            self._doing, self._set_aside = None, self._doing\n",
+        "            self._doing, self._set_aside = None, self._doing\n"
+        "            self._known = self._known and replace(self._known, "
+        "set_by_hand=frozenset())\n",
     ),
     Mutation(
         "Vor dem Start merkt niemand, dass ab jetzt das Programm handelt",
@@ -400,21 +402,23 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Neustart der Steuerung zählt der ältere Stand von der Platte",
         ZERO_POINTS,
-        "self._known = self._known or known",
-        "self._known = known or self._known",
+        "            known = self._known or known\n",
+        "            known = known or self._known\n",
     ),
     Mutation(
         "Nach einem Neustart zählt noch, was er davor gesetzt hat",
         ZERO_POINTS,
-        "            self._known = self._known or known\n            self._begin_anew()\n",
-        "            self._known = self._known or known\n",
+        "            self._known = known and replace(known, set_by_hand=frozenset(), "
+        "before_g92=None)\n"
+        "            self._doing = self._set_aside = self._followed = None\n",
+        "            self._known = known and replace(known, set_by_hand=frozenset(), "
+        "before_g92=None)\n",
     ),
     Mutation(
         "Auch was vor einem Neustart genullt ist, wählt das System",
         ZERO_POINTS,
-        "            self._known = self._known or known\n            self._begin_anew()\n",
-        "            self._known = self._known or known\n"
-        "            self._doing = self._set_aside = self._followed = None\n",
+        "replace(known, set_by_hand=frozenset(), before_g92=None)",
+        "replace(known, before_g92=None)",
     ),
     Mutation(
         "Was der Bediener kennt, kommt nicht auf die Platte",
@@ -714,7 +718,10 @@ FAULTS: tuple[Mutation, ...] = (
         "Eine Verschiebung bestätigt man auch für Systeme, in denen das Programm nicht arbeitet",
         ZERO_POINTS,
         "                if system in use_of:\n"
-        "                    # Hat das Programm sie schon zurückgenommen, rechnet er mit keiner.\n"
+        "                    covered.pop(number, None)  # Der Dialog hat ihm alle Achsen "
+        "genannt.\n"
+        "                    # Hat das Programm sie schon zurückgenommen, rechnet er mit "
+        "keiner.\n"
         "                    amounts[number] = use_of[system].shift_from(shift)[axis]\n",
         "                if uses:\n"
         "                    use = use_of.get(system, uses[0])\n"
@@ -873,7 +880,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine halbe Notiz über die Nullpunkte gilt als ganze",
         ZERO_POINTS,
-        "if _BENEATH + max(_ORIGINS) not in found or _LAST_SYSTEM not in found:",
+        "if _REVOKED + max(_ORIGINS) not in found or _LAST_SYSTEM not in found:",
         "if _LAST_SYSTEM not in found:",
     ),
     Mutation(
@@ -1005,8 +1012,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch die eigene Verschiebung schiebt der Dialog einem Programm zu",
         ZERO_QUESTIONS,
-        "    if _is_close(in_force, _shift_of(known.points)):\n",
-        "    if False:\n",
+        "        abs(now) <= _SAME or abs(now - mine) <= _SAME\n",
+        "        False\n",
     ),
     Mutation(
         "Auch zu Ende gelaufen, gilt eine getippte Zeile für immer als unklar",
@@ -1102,14 +1109,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein neues G52 gilt auch in Systemen, an die er nicht denkt",
         ZERO_POINTS,
-        "            if not is_here and (with_g92 or not is_gone):\n",
+        "            if system != act.system and (with_g92 or not _is_nothing(now[shift])):\n",
         "            if False:\n",
     ),
     Mutation(
         "Mit G92.1 denkt er scheinbar nur an ein System",
         ZERO_POINTS,
-        "            if not is_here and (with_g92 or not is_gone):\n",
-        "            if not is_here:\n",
+        "            if system != act.system and (with_g92 or not _is_nothing(now[shift])):\n",
+        "            if system != act.system:\n",
     ),
     Mutation(
         "„G52 Y20“ macht auch eine Verschiebung in X bekannt",
@@ -1150,15 +1157,17 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach „G92 X0“ in G55 ist seine Verschiebung für G54 vergessen",
         ZERO_POINTS,
-        "            if not is_here and (with_g92 or not is_gone):\n",
-        "            if not is_here and not with_g92 and not is_gone:\n",
+        "            if system != act.system and (with_g92 or not _is_nothing(now[shift])):\n",
+        "            if system != act.system and not with_g92 and not _is_nothing(now[shift]):\n",
     ),
     Mutation(
         "Prüft ein zweites Gerät, ist vergessen, was am ersten gerade getippt ist",
         ZERO_POINTS,
+        "                self._doing = replace(self._doing, wants_to_start=True)\n"
         "            return self._look(now, finished)\n",
+        "                self._doing = replace(self._doing, wants_to_start=True)\n"
         "            known = self._look(now, finished)\n"
-        "            self._begin_anew()\n"
+        "            self._doing = None\n"
         "            return known\n",
     ),
     Mutation(
@@ -1173,8 +1182,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Zahl von eben, die noch in der Datei steht, bleibt hängen",
         ZERO_POINTS,
-        "        known = before.after(",
-        "        known = (self._known or before).after(",
+        "            self._known = self._doing.known(now)\n        return self._known\n",
+        "            self._known = replace(self._doing, before=self._known).known(now)\n"
+        "        return self._known\n",
     ),
     Mutation(
         "Ändert sich keine Zahl, erfährt das Gedächtnis nichts von der Handlung",
@@ -1241,7 +1251,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein unklarer Nullpunkt mit derselben Zahl wie vorher gilt als richtig",
         ZERO_POINTS,
-        "            points = points.moved(number, _ELSEWHERE_MM)\n",
+        "            points = points.moved(number, ELSEWHERE_MM)\n",
         "            pass\n",
     ),
     Mutation(
@@ -1319,21 +1329,23 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Schon eine genullte Achse wählt das System",
         ZERO_POINTS,
-        "{origin_number(act.system, axis) for axis in range(3)} <= self.zeroed_by_now",
-        "self.zeroed_by_now",
+        "is_all = bool(act.origins) and here <= set_by_hand",
+        "is_all = bool(act.origins)",
     ),
     Mutation(
         "In G54 alles neu genullt, fragt der Dialog trotzdem nach G55",
         ZERO_POINTS,
-        "{origin_number(act.system, axis) for axis in range(3)} <= self.zeroed_by_now",
-        "False",
+        "is_all = bool(act.origins) and here <= set_by_hand",
+        "is_all = False",
     ),
     Mutation(
         "Auch was vor dem letzten Programm genullt ist, wählt das System",
         ZERO_POINTS,
-        "            self._known = known\n            self._begin_anew()\n",
-        "            self._known = known\n"
-        "            self._doing = self._set_aside = self._followed = None\n",
+        "            set_by_hand=frozenset(),\n"
+        "            before_g92=None,\n"
+        "        )\n"
+        "        if not use_of:\n",
+        "            before_g92=None,\n        )\n        if not use_of:\n",
     ),
     Mutation(
         "Eine übersprungene Zeile in MDI zählt",
@@ -6756,7 +6768,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Bricht ein Stopp die Zeile ab, gilt weiter, was davor war",
         ZERO_POINTS,
-        "return before.working_in(act, now).doubting(act, now)",
+        "return replace(before.working_in(act, now).doubting(act, now), before_g92=None)",
         "return before.working_in(act, now)",
     ),
     Mutation(
@@ -6768,38 +6780,40 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach G92 und G92.1 fragt der Dialog, obwohl alles wie vorher ist",
         ZERO_POINTS,
-        "            if not with_g92 and is_gone and number in beneath:\n",
-        "            if False:\n",
+        "            return before._losing_the_shift(now)\n",
+        "            pass\n",
     ),
     Mutation(
         "Unter seinem G52 genullt und es dann zurückgenommen, fragt niemand",
         ZERO_POINTS,
-        "            if not with_g92 and is_gone and number in beneath:\n",
-        "            if not with_g92 and is_gone:\n",
+        "            if system in torn:\n"
+        "                revoked.add(number)\n"
+        "                continue\n",
+        "            if system in torn:\n                tied.pop(number, None)\n",
     ),
     Mutation(
         "Galt vor G92 schon seine eigene Verschiebung, fragt nach G92.1 niemand",
         ZERO_POINTS,
-        "return is_plain and is_where_he_knows_it and is_clear",
-        "return is_where_he_knows_it and is_clear",
+        "            return before._losing_the_shift(now)\n",
+        "            return replace(before._losing_the_shift(now), amounts={}, tied={})\n",
     ),
     Mutation(
         "Hatte ein Programm den Nullpunkt vor G92 verstellt, fragt nach G92.1 niemand",
         ZERO_POINTS,
-        "return is_plain and is_where_he_knows_it and is_clear",
-        "return is_plain and is_clear",
+        "            return before._losing_the_shift(now)\n",
+        "            return replace(before._losing_the_shift(now), points=now)\n",
     ),
     Mutation(
         "War der Nullpunkt vor G92 unklar, kennt er ihn nach G92.1 scheinbar",
         ZERO_POINTS,
-        "return is_plain and is_where_he_knows_it and is_clear",
-        "return is_plain and is_where_he_knows_it",
+        "            return before._losing_the_shift(now)\n",
+        "            return replace(before._losing_the_shift(now), unclear=self.unclear)\n",
     ),
     Mutation(
         "Nullt er nach G92 noch einmal, kennt er scheinbar noch den Nullpunkt darunter",
         ZERO_POINTS,
-        "            beneath.discard(number)\n",
-        "",
+        "replace(self, before_g92=None) if act.is_g92 else before if takes_back else None",
+        "replace(self, before_g92=None) if act.is_g92 else before",
     ),
     Mutation(
         "Bestätigt er einen Nullpunkt mit einer Verschiebung, kennt er ihn auch ohne sie",
@@ -6810,20 +6824,21 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Was er mit G92.1 zurücknimmt, kennt er auch nach dem Bestätigen darunter",
         ZERO_POINTS,
-        "beneath=self.beneath - settled,",
-        "beneath=self.beneath,",
+        "            before_g92=None,\n        )\n        if not use_of:\n",
+        "        )\n        if not use_of:\n",
     ),
     Mutation(
         "Auch wo das bestätigte Programm gar nicht fährt, ist danach nichts mehr unklar",
         ZERO_POINTS,
-        "settled, unclear_shift = self.unclear & asked & looked_at, {*self.unclear_shift}",
-        "settled, unclear_shift = self.unclear & asked, {*self.unclear_shift}",
+        "settled = self.unclear & asked & looked_at\n",
+        "settled = self.unclear & asked\n",
     ),
     Mutation(
         "Auch bestätigt bleibt eine unklare Verschiebung unklar",
         ZERO_POINTS,
-        "            unclear_shift=frozenset(unclear_shift),\n        )\n        if not use_of:\n",
-        "            unclear_shift=self.unclear_shift,\n        )\n        if not use_of:\n",
+        "                    unclear_shift.discard(number)\n"
+        "                    revoked.discard(number)\n",
+        "                    revoked.discard(number)\n",
     ),
     Mutation(
         "Bestätigt er eine andere Verschiebung, rechnet er weiter mit der beim Nullen",
@@ -6846,14 +6861,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einer abgebrochenen Verschiebung fragt niemand",
         ZERO_POINTS,
-        "return shifted.with_elsewhere(self.unclear_shift)",
-        "return shifted",
+        "shifted.with_elsewhere(self.unclear_shift | self.revoked)",
+        "shifted.with_elsewhere(self.revoked)",
     ),
     Mutation(
         "Dieselbe Zeile noch einmal bis zum Ende nimmt den Zweifel nicht weg",
         ZERO_POINTS,
-        "            unclear_shift.discard(number)\n            amounts[number] = ",
-        "            amounts[number] = ",
+        "            unclear_shift.discard(number)\n            if system in torn:\n",
+        "            if system in torn:\n",
     ),
     Mutation(
         "Nach einem Neustart gilt eine unklare Verschiebung als klar",
@@ -6862,27 +6877,21 @@ FAULTS: tuple[Mutation, ...] = (
         "(_UNCLEAR_SHIFT, frozenset()),",
     ),
     Mutation(
-        "Nach einem Neustart fragt der Dialog, obwohl G92.1 alles wie vorher macht",
-        ZERO_POINTS,
-        "(_BENEATH, self.beneath),",
-        "(_BENEATH, frozenset()),",
-    ),
-    Mutation(
         "Ist „G92 X0“ gescheitert und gilt trotzdem, fragt niemand",
         ZERO_POINTS,
-        "            if {SHIFTS[_ORIGINS[number][1]], *_carrying(number, now)} & {*changed}\n",
+        "            if {_shift_for(number), *_carrying(number, now)} & {*changed}\n",
         "            if False\n",
     ),
     Mutation(
         "Der Dialog rät zu G52, auch wenn das nichts nützt",
         ZERO_QUESTIONS,
-        "    if missing and _helps_to_shift_again(his, uses):\n",
-        "    if missing:\n",
+        "    if missing and wants_it and _helps_to_shift_again(his, uses):\n",
+        "    if missing and wants_it:\n",
     ),
     Mutation(
         "Dass dieselbe Zeile G52 noch einmal genügt, sagt der Dialog nicht",
         ZERO_QUESTIONS,
-        "    if missing and _helps_to_shift_again(his, uses):\n",
+        "    if missing and wants_it and _helps_to_shift_again(his, uses):\n",
         "    if False:\n",
     ),
     Mutation(
@@ -6930,8 +6939,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "„G52 X0“ im Programm nimmt scheinbar auch Y zurück",
         RECORDER,
-        "                if block is None or not names_axes or block.has(letter)\n",
-        "                if True\n",
+        "if not names_axes or block.has(name)}",
+        "if True}",
     ),
     Mutation(
         "Nimmt ein Programm die Verschiebung erst mittendrin zurück, merkt es die Vorschau nicht",
@@ -6948,14 +6957,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Fuhr es in einem System schon einmal, übersieht die Vorschau dort jede neue Verschiebung",
         RECORDER,
-        "            self._nothing_new_in = None\n            block = ",
-        "            block = ",
+        "                self._nothing_new_in = None\n                self._own_shift |= own\n",
+        "                self._own_shift |= own\n",
     ),
     Mutation(
         "Die Verschiebung vom Start gilt als die des Programms",
         RECORDER,
-        "        if self._begun:\n            self._nothing_new_in = None\n",
-        "        if True:\n            self._nothing_new_in = None\n",
+        "        if self._begun:\n            changed = ",
+        "        if True:\n            changed = ",
     ),
     Mutation(
         "Einen Zweig, den es auf GitHub nicht mehr gibt, hält das Update für unverändert",
@@ -6978,8 +6987,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass die letzte MDI-Zeile zu Ende kam, erfährt die Startprüfung nicht",
         PROGRAM_RUNNER,
-        "zero_points.look(zero, basis.finished_line)",
-        "zero_points.look(zero)",
+        "zero_points.wants_to_start(zero, basis.finished_line)",
+        "zero_points.wants_to_start(zero)",
     ),
     Mutation(
         "Dass die letzte MDI-Zeile zu Ende kam, erfährt das nächste Kommando nicht",
@@ -7074,6 +7083,260 @@ FAULTS: tuple[Mutation, ...] = (
         UPDATE_SCRIPT,
         "switch -f -C main origin/main",
         "switch -C main origin/main",
+    ),
+    Mutation(
+        "Ein Wechsel nach G55 gilt als eigene Verschiebung des Programms",
+        RECORDER,
+        "            own = changed | self._axes_shifted_here()\n",
+        "            own = {0, 1, 2}\n",
+    ),
+    Mutation(
+        "Nennt das Programm dieselbe Verschiebung noch einmal, gilt sie nicht als seine",
+        RECORDER,
+        "            own = changed | self._axes_shifted_here()\n",
+        "            own = changed\n",
+    ),
+    Mutation(
+        "Eine berechnete Verschiebung des Programms entgeht der Vorschau",
+        RECORDER,
+        "            own = changed | self._axes_shifted_here()\n",
+        "            own = self._axes_shifted_here()\n",
+    ),
+    Mutation(
+        "Nur mit G52 nimmt ein Programm eine Verschiebung zurück",
+        RECORDER,
+        'block.has("g", 52.0, 92.0, 92.1, 92.2, 92.3)',
+        'block.has("g", 52.0, 92.0)',
+    ),
+    Mutation(
+        "Auch nach zwei G92 gilt G92.1 als Ende einer Messung",
+        ZERO_POINTS,
+        "replace(self, before_g92=None) if act.is_g92 else",
+        "before or self if act.is_g92 else",
+    ),
+    Mutation(
+        "Wer nach G92 ein Programm prüfen lässt, hat scheinbar nur gemessen",
+        ZERO_POINTS,
+        "        return replace(known, before_g92=None) if self.wants_to_start else known\n",
+        "        return known\n",
+    ),
+    Mutation(
+        "Wählt er in der Zeile mit G92 ein System, gilt sie als Messen",
+        ZERO_POINTS,
+        "is_all = not (self.chooses_system or self.is_computed)",
+        "is_all = True",
+    ),
+    Mutation(
+        "Wählt er in der Zeile mit G92.1 ein System, ist die Wahl vergessen",
+        ZERO_POINTS,
+        "before = None if act.chooses_system else self.before_g92",
+        "before = self.before_g92",
+    ),
+    Mutation(
+        "Dass er sein G52 beim Messen selbst zurückgenommen hat, gilt als bekannt",
+        ZERO_POINTS,
+        "revoked=self.revoked | revoked)",
+        "revoked=self.revoked)",
+    ),
+    Mutation(
+        "Nach dem Messen gilt in LinuxCNC scheinbar noch sein G52 von davor",
+        ZERO_POINTS,
+        "return replace(self, points=points, revoked=self.revoked | revoked)",
+        "return replace(self, revoked=self.revoked | revoked)",
+    ),
+    Mutation(
+        "Nach G92.1 nennt der Dialog nur die Achse, in der er genullt hat",
+        ZERO_POINTS,
+        "torn = self._torn_by(act) if takes_back else frozenset()",
+        "torn = frozenset[int]()",
+    ),
+    Mutation(
+        "Nimmt er nur eine Achse zurück, bleibt auch eine andere in Zweifel",
+        ZERO_POINTS,
+        "            if _shift_for(number) in act.numbers\n            and not",
+        "            if not",
+    ),
+    Mutation(
+        "Auch noch einmal getippt, nimmt G92.1 seine Verschiebung nicht aus dem Gedächtnis",
+        ZERO_POINTS,
+        "            if _shift_for(number) in act.numbers\n"
+        "            and not _is_nothing(self.points[_shift_for(number)])\n",
+        "            if _shift_for(number) in act.numbers\n",
+    ),
+    Mutation(
+        "Was er selbst zurückgenommen hat, gilt als sicher weg",
+        ZERO_POINTS,
+        "shifted.with_elsewhere(self.unclear_shift | self.revoked)",
+        "shifted.with_elsewhere(self.unclear_shift)",
+    ),
+    Mutation(
+        "Nach einem Neustart ist vergessen, dass er sein G52 zurückgenommen hat",
+        ZERO_POINTS,
+        "(_REVOKED, self.revoked),",
+        "(_REVOKED, frozenset()),",
+    ),
+    Mutation(
+        "Dasselbe G52 noch einmal getippt, fragt der Dialog weiter",
+        ZERO_POINTS,
+        "                if not with_g92 and _is_nothing(self.shift_in(system)[axis] - "
+        "now[shift]):\n",
+        "                if False:\n",
+    ),
+    Mutation(
+        "Irgendein G52 getippt, gilt das im anderen System wieder als bekannt",
+        ZERO_POINTS,
+        "                if not with_g92 and _is_nothing(self.shift_in(system)[axis] - "
+        "now[shift]):\n",
+        "                if not with_g92:\n",
+    ),
+    Mutation(
+        "Mit G92 dieselbe Verschiebung erwischt, gilt sie im anderen System als bekannt",
+        ZERO_POINTS,
+        "                if not with_g92 and _is_nothing(self.shift_in(system)[axis] - "
+        "now[shift]):\n",
+        "                if _is_nothing(self.shift_in(system)[axis] - now[shift]):\n",
+    ),
+    Mutation(
+        "Auch bestätigt bleibt in Zweifel, was er zurückgenommen hat",
+        ZERO_POINTS,
+        "                    unclear_shift.discard(number)\n"
+        "                    revoked.discard(number)\n",
+        "                    unclear_shift.discard(number)\n",
+    ),
+    Mutation(
+        "Auch mit G52 neu genannt bleibt in Zweifel, was er zurückgenommen hat",
+        ZERO_POINTS,
+        "            revoked.discard(number)\n            amounts[number] = 0.0 if with_g92",
+        "            amounts[number] = 0.0 if with_g92",
+    ),
+    Mutation(
+        "Auch neu genullt bleibt in Zweifel, was er zurückgenommen hat",
+        ZERO_POINTS,
+        "            revoked.discard(number)\n"
+        "            points = points.with_place(number, now)\n",
+        "            points = points.with_place(number, now)\n",
+    ),
+    Mutation(
+        "Fährt er zwischen G92 und G92.1 mit einer Zeile weg, gilt das nicht als Messen",
+        ZERO_POINTS,
+        "        if act.sets_nothing:\n"
+        "            return before  # Meist eine Zeile, die nur fährt.\n",
+        "",
+    ),
+    Mutation(
+        "Wo die Null vor G92 lag, sagt der Dialog nicht",
+        ZERO_QUESTIONS,
+        '    if not then:\n        return ""\n    zero = ',
+        '    if True:\n        return ""\n    zero = ',
+    ),
+    Mutation(
+        "Neben einer Verschiebung für alle fehlt, wo die Null vor G92 lag",
+        ZERO_QUESTIONS,
+        '        f"{_since_g92(system, used[system], now, known)}"\n',
+        "",
+    ),
+    Mutation(
+        "Der Dialog nennt die Stelle vor dem zweiten G92 statt vor dem ersten",
+        ZERO_POINTS,
+        "            elif number not in covered:\n",
+        "            else:\n",
+    ),
+    Mutation(
+        "Mit dem Knopf genullt, nennt der Dialog noch die Stelle vor G92",
+        ZERO_POINTS,
+        "            if shift not in act.numbers:\n                covered.pop(number, None)\n",
+        "            if shift not in act.numbers:\n                pass\n",
+    ),
+    Mutation(
+        "Trotz falscher Länge genullt, nennt der Dialog noch die Stelle vor G92",
+        ZERO_POINTS,
+        "                unclear.add(number)\n                covered.pop(number, None)\n",
+        "                unclear.add(number)\n",
+    ),
+    Mutation(
+        "Mit G92 schon gefräst, erfährt er nicht, wie die Verschiebung wieder gilt",
+        ZERO_POINTS,
+        "covered = {n: place for n, place in self.covered.items() if n not in looked_at}",
+        "covered = dict(self.covered)",
+    ),
+    Mutation(
+        "Auch in einer Achse, die das Programm nicht fährt, gilt G92 als erprobt",
+        ZERO_POINTS,
+        "covered = {n: place for n, place in self.covered.items() if n not in looked_at}",
+        "covered = {n: p for n, p in self.covered.items() if _ORIGINS[n][0] not in use_of}",
+    ),
+    Mutation(
+        "Bestätigt er die Verschiebung, nennt der Dialog trotzdem noch die Stelle vor G92",
+        ZERO_POINTS,
+        "                    covered.pop(number, None)  # Der Dialog hat ihm alle Achsen "
+        "genannt.\n",
+        "",
+    ),
+    Mutation(
+        "In einem gedrehten System nennt der Dialog eine falsche Stelle vor G92",
+        ZERO_POINTS,
+        "self.believed.place_of(number) if is_straight else ELSEWHERE_MM",
+        "self.believed.place_of(number)",
+    ),
+    Mutation(
+        "War die Stelle vor G92 unklar, nennt der Dialog zehn Meter",
+        ZERO_QUESTIONS,
+        "    if any(abs(gap) > _TOO_FAR_MM for gap in way):\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Nach einem Neustart weiß niemand mehr, wo die Null vor G92 lag",
+        ZERO_POINTS,
+        "        values |= {_COVERED + number: place for number, place in self.covered.items()}\n",
+        "",
+    ),
+    Mutation(
+        "Lag die Null vor G92 bei 0, ist das nach einem Neustart vergessen",
+        ZERO_POINTS,
+        "for n in _ORIGINS if _COVERED + n in found}",
+        "for n in _ORIGINS if found.get(_COVERED + n)}",
+    ),
+    Mutation(
+        "Wer nur gemessen hat, soll um den gemessenen Betrag verschieben",
+        ZERO_QUESTIONS,
+        "    if missing and wants_it and _helps_to_shift_again(his, uses):\n",
+        "    if missing and _helps_to_shift_again(his, uses):\n",
+    ),
+    Mutation(
+        "Der Dialog rät, einen richtigen Nullpunkt neu zu setzen",
+        ZERO_QUESTIONS,
+        ' if known.is_tied(off) else ""',
+        "",
+    ),
+    Mutation(
+        "Der Dialog verschweigt, dass der Nullpunkt ohne die Verschiebung falsch ist",
+        ZERO_QUESTIONS,
+        'anew = " und den Nullpunkt neu setzen" if known.is_tied(off) else ""',
+        'anew = ""',
+    ),
+    Mutation(
+        "Nur für das erste System sagt der Dialog, dass der Nullpunkt neu zu setzen ist",
+        ZERO_QUESTIONS,
+        "if known.is_tied(off) else",
+        "if known.is_tied([first]) else",
+    ),
+    Mutation(
+        "Der Dialog schiebt dem Programm zu, was längst jemand zurückgenommen hat",
+        ZERO_QUESTIONS,
+        "for axis in _driven_in(first, uses)\n",
+        "for axis in range(3)\n",
+    ),
+    Mutation(
+        "Ist eine andere Achse fraglich, schiebt der Dialog sein G52 einem Programm zu",
+        ZERO_QUESTIONS,
+        "        abs(now) <= _SAME or abs(now - mine) <= _SAME\n",
+        "        abs(now - mine) <= _SAME\n",
+    ),
+    Mutation(
+        "Drei Achsen zählt der Dialog mit „und“ und „und“ auf",
+        ZERO_QUESTIONS,
+        "f\"{', '.join(some)} und {last}\" if some else last",
+        '" und ".join((*some, last))',
     ),
     Mutation(
         "Ist ein Stand dazwischen übernommen, übersieht das Update das Übernehmen",

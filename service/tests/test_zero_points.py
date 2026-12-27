@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 
 from core.machine.offsets import Offsets
 from core.typed_line import act_of
 from core.zero_points import (
+    ELSEWHERE_MM,
     FIXED_PLACES,
     NUMBERS,
     SHIFTS,
@@ -32,6 +34,7 @@ ORIGIN_X = origin_number(1, X)
 G55_X = origin_number(2, X)
 ORIGIN_Y = origin_number(1, Y)
 INHERITED = SystemUse(1, 1, is_chosen=False)
+IN_G55 = SystemUse(2, 1, is_chosen=True)
 TAKES_IT_BACK = SystemUse(1, 1, is_chosen=False, own_shift=(X, Y, Z))
 
 
@@ -96,8 +99,8 @@ class Operator:
         return self.memory.look(self.now, self.finished)
 
     def zero_of(self, system: int) -> tuple[float, ...]:
-        """Dort liegt die Null, soweit er weiß."""
-        return self.knows().believed.zero_of(system)
+        """Dort liegt die Null, soweit er weiß, auch wenn er sie vielleicht nicht mehr meint."""
+        return replace(self.knows(), revoked=NONE).believed.zero_of(system)
 
     def starts(self, *asked: int, use: SystemUse | None = INHERITED) -> Known:
         """Prüfe, bestätige alles, was gefragt ist, und starte."""
@@ -155,11 +158,17 @@ def test_half_a_note_is_no_note(content: bytes) -> None:
 def test_the_note_survives_as_a_whole() -> None:
     points = _with(system=2.0, shift_z=-8.25, suspended_x=3.0, rotation=60.0, g28_z=-4.0)
     last = origin_number(9, Z)
-    here, height = frozenset({G55_X}), frozenset({5243})
-    known = Known(points, 3, frozenset({1, 3, 9}), {last: -0.2}, {G55_X: 60.0}, here, height)
+    here, height = {G55_X: 0.0}, frozenset({5243})
+    known = Known(
+        points, 3, frozenset({1, 3, 9}), {last: -0.2}, {G55_X: 60.0}, here, height, revoked=height
+    )
+    assert known.revoked == NONE  # Ohne Verschiebung gibt es nichts zurückzunehmen.
     assert Known.from_text(known.as_text()) == known
+    assert known.covered == here  # Auch bei 0 lag davor eine Null.
     end = frozenset({last})
-    everything = Known(points, 3, frozenset({1}), {last: 1.0}, {last: 2.0}, end, end, end)
+    everything = Known(
+        points, 3, frozenset({1}), {last: 1.0}, {last: 2.0}, {last: -7.5}, end, end, end
+    )
     assert Known.from_text(everything.as_text()) == everything
     # Fehlt nur die letzte Zeile, ist es keiner mehr.
     assert Known.from_text(known.as_text().rsplit(b"\n", 2)[0]) is None
@@ -681,18 +690,261 @@ def test_a_zero_point_set_with_a_shift_is_only_right_with_it(operator: Operator,
 
 
 @pytest.mark.parametrize("line", ["G52 X0", "G92.1", "G92.2"])
-def test_zeroing_with_g92_for_a_while_changes_nothing(operator: Operator, line: str) -> None:
-    """Zum Messen tippt er „G92 X0“, auch zweimal, und nimmt es wieder zurück. Danach ist alles wie
+def test_measuring_with_g92_changes_nothing(operator: Operator, line: str) -> None:
+    """Zum Messen tippt er „G92 X0“, fährt weg, liest ab und nimmt es zurück. Danach ist alles wie
     vorher. Der Dialog fragte trotzdem und riet ihm, den richtigen Nullpunkt neu zu setzen."""
+    before = operator.knows()
     operator.types("G92 X0", shift_x=20.0)
     assert operator.zero_of(1)[X] == 30.0
-    operator.types("G92 X0", shift_x=25.0)
-    assert operator.types(line, shift_x=0.0).believed.zero_of(1)[X] == 10.0
-    # Nimmt ein Programm sie zurück, weiß er davon nichts.
+    operator.types("G0 X80")
+    operator.begins_to_type("G0 X0")  # Hier stoppt er. Mit Nullpunkten hat das nichts zu tun.
+    assert operator.types(line, shift_x=0.0) == before
+
+
+def test_measuring_every_axis_does_not_mean_that_he_works_here(operator: Operator) -> None:
+    """# SAFETY: Er hat G55 gewählt, und seit dem Programmende gilt G54. Wer alle drei Achsen nullt,
+    meint dieses. Wer nur misst, denkt weiter an G55, und das nächste Programm fährt in G54."""
+    operator.types("G55", system=2.0)
+    operator.leaves(system=1.0)
+    operator.types("G92 X0 Y0 Z0", shift_x=20.0, shift_y=1.0, shift_z=1.0)
+    assert operator.knows().points.system == 1
+    operator.types("G92.1", shift_x=0.0, shift_y=0.0, shift_z=0.0)
+    assert operator.zeroes(Z).points.system == 2
+
+
+def test_what_he_worked_with_is_gone_after_measuring_as_well(operator: Operator) -> None:
+    """# SAFETY: „G92.1“ nimmt auch sein „G52 X60 Z4“ zurück. Er denkt, alles sei wie vor dem
+    Messen, und bohrte 60 mm daneben und 4 mm zu tief, ohne eine Frage (B-158)."""
+    operator.types("G52 X60 Z4", shift_x=60.0, shift_z=4.0)
+    before = operator.knows()
+    operator.types("G92 Y0", shift_y=17.0)
+    known = operator.types("G92.1", shift_x=0.0, shift_y=0.0, shift_z=0.0)
+    in_doubt = frozenset({ORIGIN_X, origin_number(1, Z)})
+    assert known == replace(before, points=operator.now, revoked=in_doubt)
+    assert (known.shift_in(1), known.has_tried(1)) == ((60.0, 0.0, 4.0), True)
+    # Noch einmal getippt, meint er es so.
+    assert operator.types("G92.1").shift_in(1) == (0.0, 0.0, 0.0)
+
+
+def test_g52_takes_back_what_he_has_measured_and_leaves_the_rest(operator: Operator) -> None:
+    operator.types("G52 X60", shift_x=60.0)
+    before = operator.knows()
+    operator.types("G92 Y0", shift_y=17.0)
+    assert operator.types("G52 Y0", shift_y=0.0) == before
+
+
+def test_only_the_last_g92_counts_as_measuring(operator: Operator) -> None:
+    """# SAFETY: Mit dem ersten hat er vielleicht genullt und erst mit dem zweiten gemessen. Nach
+    „G92.1“ ist beides weg, und niemand fragte."""
+    operator.types("G92 X0 Z0", shift_x=20.0, shift_z=-3.0)
+    before = operator.knows()
+    operator.types("G92 Y0", shift_y=5.0)
+    known = operator.types("G92.1", shift_x=0.0, shift_y=0.0, shift_z=0.0)
+    in_doubt = frozenset({ORIGIN_X, origin_number(1, Z)})
+    assert known == replace(before, points=operator.now, revoked=in_doubt)
+    assert (known.shift_in(1), known.has_tried(1)) == ((20.0, 0.0, -3.0), False)
+    # Auch gleich noch einmal getippt, gilt das nicht als Messen.
+    assert operator.types("G92.1").shift_in(1) == (20.0, 0.0, -3.0)
+
+
+def test_measuring_ends_axis_by_axis(operator: Operator) -> None:
+    """Zwei Achsen auf einmal genullt und nacheinander zurückgenommen."""
+    before = operator.knows()
+    operator.types("G92 X0 Y0", shift_x=20.0, shift_y=5.0)
+    assert operator.types("G52 X0", shift_x=0.0).shift_in(1) == (20.0, 5.0, 0.0)
+    assert operator.types("G52 Y0", shift_y=0.0) == before
+
+
+def _types_g92_in_a_turned_system(operator: Operator) -> Known:
+    operator.leaves(rotation=30.0)
+    return operator.types("G92 X0", shift_x=25.0)
+
+
+def _checks(operator: Operator) -> None:
+    operator.memory.wants_to_start(operator.now, operator.finished)
+
+
+def _switches_off(operator: Operator) -> None:
+    yesterday = operator.memory.known
+    assert yesterday is not None
+    operator.memory = ZeroPointMemory()
+    operator.memory.recall(Known.from_text(yesterday.as_text()))
+
+
+def _restarts_the_control(operator: Operator) -> None:
+    operator.memory.recall(None)
+
+
+def _is_stopped(operator: Operator) -> None:
+    operator.begins_to_type("G4 P1 G52 Y0")
+
+
+@pytest.mark.parametrize(
+    "does",
+    [
+        _checks,
+        _switches_off,
+        _restarts_the_control,
+        _is_stopped,
+        lambda operator: operator.starts(),
+        lambda operator: operator.zeroes(Z, origin_z=5.0),
+        lambda operator: operator.types("G55", system=2.0),
+        lambda operator: operator.types("G52 Z3", shift_z=3.0),
+        lambda operator: operator.types("G10 L2 P2 X5", g55_x=5.0),
+    ],
+    ids=[
+        *("checks a program", "switches off", "restarts the control", "a line is stopped"),
+        *("starts a program", "zeroes another axis", "chooses G55", "shifts another axis"),
+        "sets another zero point",
+    ],
+)
+def test_whoever_does_anything_else_works_with_the_zero_from_g92(
+    operator: Operator, does: Callable[[Operator], object]
+) -> None:
+    """# SAFETY: Er nullt am neuen Teil mit G92, fräst richtig und räumt am nächsten Tag mit
+    „G92.1“ auf. Das nächste Programm fuhr 50 mm daneben und 5 mm zu tief, ohne eine Frage. Auch der
+    Startdialog rät manchmal zu „G92.1“ und dazu, danach neu zu nullen. Vergisst er das Zweite, muss
+    ihn jemand fragen (B-158)."""
     operator.types("G92 X0", shift_x=20.0)
+    does(operator)
+    operator.types("G92.1", shift_x=0.0, shift_z=0.0)
+    assert operator.zero_of(1)[X] == 30.0
+
+
+def test_whoever_chooses_a_system_with_g92_or_with_g92_1_does_not_just_measure(
+    operator: Operator,
+) -> None:
+    operator.types("G55 G92 X0", system=2.0, shift_x=20.0)
+    assert operator.types("G92.1", shift_x=0.0).shift_in(2)[X] == 20.0
+    operator.zeroes(X)
+    operator.types("G92 X0", shift_x=20.0)
+    known = operator.types("G54 G92.1", system=1.0, shift_x=0.0)
+    assert (known.shift_in(2)[X], known.points.system) == (20.0, 1)
+
+
+def test_nothing_that_hangs_on_a_shift_is_forgotten(operator: Operator) -> None:
+    """# SAFETY: Er arbeitet mit „G52 X60 Z4“ und nullt Y mit G92. Nach „G92.1“ sagte der Dialog nur
+    etwas von Y. Bestätigt, waren auch 60 mm in X vergessen (B-158)."""
+    operator.types("G52 X60 Z4", shift_x=60.0, shift_z=4.0)
+    operator.types("G92 Y0", shift_y=17.0)
     operator.starts()
-    operator.leaves(shift_x=0.0)
-    assert operator.zero_of(1)[X] == 30.0
+    known = operator.types("G92.1", shift_x=0.0, shift_y=0.0, shift_z=0.0)
+    assert (known.shift_in(1), known.has_tried(1)) == ((60.0, 17.0, 4.0), True)
+    # Noch einmal getippt, meint er X und Z. Nur die Null in Y muss er noch setzen.
+    assert operator.types("G92.1").shift_in(1) == (0.0, 17.0, 0.0)
+    assert operator.zeroes(Y, origin_y=8.0).shift_in(1) == (0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("zeroes", [False, True], ids=["measured", "zeroed"])
+def test_a_shift_he_has_dropped_himself_stays_in_doubt(operator: Operator, zeroes: bool) -> None:
+    """# SAFETY: Er nimmt „G52 X60“ zurück und weiß es vielleicht. Dann lässt ein Programm für
+    Kopien dieselben 60 mm stehen. Das nächste fuhr ins zweite Teil, ohne eine Frage (B-158)."""
+    in_doubt = {ORIGIN_X, ORIGIN_Y} if zeroes else {ORIGIN_X}
+
+    def drops_it() -> Known:
+        operator.types("G52 X60", shift_x=60.0)
+        operator.types("G92 Y0", shift_y=17.0)
+        if zeroes:
+            operator.starts()
+        return operator.types("G92.1", shift_x=0.0, shift_y=0.0)
+
+    assert drops_it().revoked == in_doubt
+    operator.starts(use=IN_G55)
+    operator.leaves(shift_x=60.0)
+    assert abs(operator.knows().believed.zero_of(1)[X] - operator.now.zero_of(1)[X]) > 1000.0
+    # Auch nach einem Neustart, und nach einem Programm, das nichts davon gefragt hat.
+    _switches_off(operator)
+    assert operator.starts(use=IN_G55).revoked == in_doubt
+    assert operator.starts(use=INHERITED).revoked == in_doubt
+    assert operator.starts(*SHIFTS, use=IN_G55).revoked == in_doubt
+    # Bestätigt, neu genannt oder neu genullt, ist es wieder klar.
+    assert operator.starts(*SHIFTS).revoked == NONE
+    operator.types("G92.1", shift_x=0.0)
+    operator.zeroes(Y)
+    drops_it()
+    assert operator.types("G52 X60", shift_x=60.0).revoked == in_doubt - {ORIGIN_X}
+    operator.types("G92.1", shift_x=0.0)
+    assert operator.zeroes(Y).revoked == NONE
+    # Dieselbe noch einmal getippt, gilt sie auch wieder für das System, um das es ging.
+    drops_it()
+    operator.types("G55", system=2.0)
+    assert ORIGIN_X in operator.types("G52 X30", shift_x=30.0).revoked
+    assert ORIGIN_X in operator.types("G92 X0", shift_x=60.0).revoked
+    assert ORIGIN_X not in operator.types("G52 X60").revoked
+    # Auch wer unter einer anderen neu nullt, weiß wieder, wo die Null liegt.
+    operator.types("G54", system=1.0)
+    drops_it()
+    operator.types("G55", system=2.0)
+    operator.types("G52 X30", shift_x=30.0)
+    assert ORIGIN_X in operator.types("G54", system=1.0).revoked
+    assert ORIGIN_X not in operator.zeroes(X, origin_x=4.0).revoked
+
+
+def test_only_the_system_whose_zero_hangs_on_it_is_concerned(operator: Operator) -> None:
+    """Dass eine Verschiebung weg ist, weiß er sonst für alle Systeme."""
+    operator.types("G52 X60 Y7", shift_x=60.0, shift_y=7.0)
+    operator.zeroes(Y, origin_y=3.0)
+    operator.types("G55", system=2.0)
+    operator.types("G52 X60 Y7")
+    # Y hängt daran, X nicht. Mit einer Achse sagt er, dass er nur sie meint.
+    known = operator.types("G52 X0", shift_x=0.0)
+    assert (known.shift_in(1), known.shift_in(2)) == ((0.0, 7.0, 0.0), (0.0, 7.0, 0.0))
+    known = operator.types("G92.1", shift_y=0.0)
+    assert (known.shift_in(1), known.shift_in(2)) == ((0.0, 7.0, 0.0), (0.0, 0.0, 0.0))
+
+
+def test_where_zero_was_before_g92_is_remembered(operator: Operator) -> None:
+    """# SAFETY: Vielleicht hat er nur gemessen und denkt noch an die Stelle von davor. Ein Programm
+    hatte sie um 45 mm verstellt, und der Dialog sagte nur, wie weit es zu der von G92 ist."""
+    operator.types("G52 Z4", shift_z=4.0)
+    operator.leaves(origin_x=55.0)
+    known = operator.types("G92 X0 Z0", shift_x=20.0, shift_z=-9.0)
+    assert known.covered == {ORIGIN_X: 10.0, origin_number(1, Z): 4.0}
+    # Es zählt die Stelle vor dem ersten.
+    assert operator.types("G92 X0", shift_x=25.0).covered[ORIGIN_X] == 10.0
+    _checks(operator)
+    known = operator.types("G92.1", shift_x=0.0, shift_z=0.0)
+    assert known.covered == {ORIGIN_X: 10.0, origin_number(1, Z): 4.0}
+
+
+@pytest.mark.parametrize(
+    ("does", "left"),
+    [
+        (lambda operator: operator.zeroes(X, origin_x=4.0), {Z}),
+        (lambda operator: operator.types("G10 L2 P1 Z9", origin_z=9.0), {X}),
+        # Damit hat er jetzt gearbeitet, und es war, wie er es wollte.
+        (lambda operator: operator.starts(use=replace(INHERITED, axes=(X, Y))), {Z}),
+        (lambda operator: operator.starts(use=IN_G55), {X, Z}),
+        # Fragt der Dialog nach der Verschiebung, nennt er alle Achsen.
+        (lambda operator: operator.starts(*SHIFTS, use=replace(INHERITED, axes=(X,))), set()),
+        # In einem System, dessen Drehung er nicht kennt, weiß er auch die neue Stelle nicht.
+        # Ebenso mit der Länge eines anderen Werkzeugs.
+        (_types_g92_in_a_turned_system, {Z}),
+        (lambda operator: operator.types("G10 L20 P1 Z0", frozenset({Z}), origin_z=2.0), {X}),
+    ],
+    ids=[
+        *("zeroes X", "names Z", "works in X and Y", "works in G55", "is told", "turned"),
+        "zeroes Z with a wrong length",
+    ],
+)
+def test_what_he_has_seen_since_replaces_the_place_before_g92(
+    operator: Operator, does: Callable[[Operator], Known], left: set[int]
+) -> None:
+    operator.types("G92 X0 Z0", shift_x=20.0, shift_z=-9.0)
+    assert does(operator).covered.keys() == {origin_number(1, axis) for axis in left}
+
+
+def test_nobody_says_where_zero_was_in_a_turned_or_unclear_system(operator: Operator) -> None:
+    operator.types("G10 L2 P1 R90", rotation=90.0)
+    height = origin_number(1, Z)
+    assert operator.types("G92 X0 Z0", shift_x=20.0, shift_z=2.0).covered == {
+        ORIGIN_X: ELSEWHERE_MM,
+        height: 0.0,
+    }
+    operator.types("G10 L2 P1 R0", rotation=0.0)
+    operator.leaves(shift_y=30.0)
+    operator.types("G10 L20 P1 Y0", origin_y=5.0)
+    assert operator.types("G92 Y0", shift_y=1.0).covered[ORIGIN_Y] >= ELSEWHERE_MM
 
 
 def _shifts_himself(operator: Operator) -> None:
@@ -735,17 +987,22 @@ def _turns_and_a_program_moves_the_other_axis(operator: Operator) -> None:
         _turns_and_a_program_moves_the_other_axis,
     ],
 )
-def test_what_g92_has_covered_is_known_only_if_it_was_before(
-    operator: Operator, before: Callable[[Operator], None]
+@pytest.mark.parametrize("checks", [False, True], ids=["at once", "after a check"])
+def test_measuring_does_not_hide_what_was_wrong_before(
+    operator: Operator, before: Callable[[Operator], None], checks: bool
 ) -> None:
     """# SAFETY: Mit „G92.1“ ist auch seine eigene Verschiebung von davor weg. Und wo ein Programm
     die Null hingelegt hat, sieht er erst, wenn G92 nicht mehr gilt."""
     before(operator)
+    expected = operator.zero_of(1)
     operator.types("G92 X0", shift_x=20.0)
     here = operator.now.zero_of(1)
     assert operator.zero_of(1) == pytest.approx(here)
+    if checks:
+        _checks(operator)
+        expected = here
     operator.types("G92.1", shift_x=0.0)
-    assert operator.zero_of(1) == pytest.approx(here) != operator.now.zero_of(1)
+    assert operator.zero_of(1) == pytest.approx(expected) != operator.now.zero_of(1)
 
 
 @pytest.mark.parametrize(
@@ -763,12 +1020,12 @@ def test_whoever_works_with_g92_does_not_return_to_the_zero_beneath(
     """# SAFETY: „G52 X5“ zählt vom Nullpunkt darunter aus, nicht von der Stelle, die er mit G92
     gewählt hat. Und nullt er unter G92 neu, hat er die Null ohne die Verschiebung nie gesehen."""
     operator.types("G92 X0", shift_x=20.0)
-    known = operator.types(line, **changes)
+    operator.types(line, **changes)
     where = operator.zero_of(1)[X]
     assert where == (30.0 if line == "G52 X5" else operator.now.zero_of(1)[X])
     if line != "G52 X5":
-        assert operator.types("G92.1", shift_x=0.0).believed.zero_of(1)[X] == where
-        assert known.beneath == NONE
+        known = operator.types("G92.1", shift_x=0.0)
+        assert (operator.zero_of(1)[X], known.covered) == (where, {})
 
 
 def test_nobody_knows_what_a_program_will_bring_back(operator: Operator) -> None:
@@ -869,7 +1126,8 @@ def test_what_he_confirms_with_a_shift_he_knows_only_with_it(operator: Operator)
     operator.types("G10 L20 P1 Z0", origin_z=20.0)
     known = operator.starts(*SHIFTS, *numbers_of(1))
     assert (known.unclear, known.tied) == (NONE, {height: -6.0})
-    assert operator.types("G52 Z0", shift_z=0.0).believed.zero_of(1)[Z] == 14.0
+    operator.types("G52 Z0", shift_z=0.0)
+    assert operator.zero_of(1)[Z] == 14.0
 
 
 def test_what_he_confirms_above_g92_he_does_not_know_beneath(operator: Operator) -> None:
@@ -880,8 +1138,9 @@ def test_what_he_confirms_above_g92_he_does_not_know_beneath(operator: Operator)
     operator.begins_to_type("G10 L2 P1 X20")
     operator.leaves(origin_x=20.0)
     known = operator.starts(ORIGIN_X)
-    assert (known.unclear, known.beneath, known.tied) == (NONE, NONE, {ORIGIN_X: 40.0})
-    assert operator.types("G92.1", shift_x=0.0).believed.zero_of(1)[X] == 60.0
+    assert (known.unclear, known.covered, known.tied) == (NONE, {}, {ORIGIN_X: 40.0})
+    operator.types("G92.1", shift_x=0.0)
+    assert operator.zero_of(1)[X] == 60.0
 
 
 def test_what_he_confirms_without_the_shift_he_knows_without_it(operator: Operator) -> None:

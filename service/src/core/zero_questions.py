@@ -16,6 +16,7 @@ from core.machine.offsets import Vector
 from core.state_machine import AXES, COORDINATE_SYSTEMS
 from core.texts import decimal_text
 from core.zero_points import (
+    ELSEWHERE_MM,
     FIXED_PLACES,
     SHIFTS,
     SUSPENDED_SHIFTS,
@@ -33,6 +34,8 @@ _SYSTEMS: Final = range(1, len(COORDINATE_SYSTEMS) + 1)
 _NOTHING: Final = ZeroPoints()
 _NO_SHIFT: Final[Vector] = (0.0, 0.0, 0.0)
 _SAME: Final = 0.001
+_TOO_FAR_MM: Final = ELSEWHERE_MM / 2
+"""So weit weg liegt nur, wovon niemand weiß, wo es liegt."""
 
 
 @dataclass(frozen=True)
@@ -143,6 +146,7 @@ def _another_shift(
     moved = "".join(
         f" Für {_name(system)} galt zuletzt eine Verschiebung um {_places(his[system])}. Der "
         f"Nullpunkt liegt dadurch woanders: {_way(his[system], used[system], system, now)}."
+        f"{_since_g92(system, used[system], now, known)}"
         for system in missing
     )
     without = [s for s, shift in used.items() if _is_shift(shift) and s not in {*his, *unclear}]
@@ -172,7 +176,9 @@ def _another_shift(
             return _shifted_altogether(in_force, known)
         how = "Ob dieses Programm sie zurücknimmt, ist ohne Vorschau nicht zu sehen."
         where = "Dann läge der Nullpunkt woanders"
-    elif _is_shift(in_force) and not _is_shift(instead[first]):
+    elif not _is_shift(instead[first]) and any(
+        abs(in_force[axis]) > _SAME and his[first][axis] for axis in _driven_in(first, uses)
+    ):
         how = "Dieses Programm nimmt sie zurück."
     elif _is_shift(instead[first]):
         how = f"Jetzt gilt {_places(instead[first])}."
@@ -180,16 +186,50 @@ def _another_shift(
         how = "Ein Programm oder jemand in MDI hat sie zurückgenommen."
     off = {system: _way(his[system], instead[system], system, now) for system in (first, *others)}
     also = "".join(f" Dasselbe gilt für {_name(system)}: {off[system]}." for system in others)
+    also += "".join(_since_g92(system, instead[system], now, known) for system in off)
     advice = "Stimmt das nicht, in MDI G92.1 eingeben, den Nullpunkt neu setzen und neu prüfen."
-    if missing and _helps_to_shift_again(his, uses):
+    # SAFETY: Whoever has only measured with G92 X0, would shift by the distance he has measured.
+    wants_it = all(known.has_tried(use.system) for use in uses)
+    if missing and wants_it and _helps_to_shift_again(his, uses):
+        anew = " und den Nullpunkt neu setzen" if known.is_tied(off) else ""
         advice = (
             f"Soll sie wieder gelten, in MDI {_line_for(his[first], in_force)} eingeben. Sonst "
-            "dort G92.1 eingeben und den Nullpunkt neu setzen. Danach neu prüfen."
+            f"dort G92.1 eingeben{anew}. Danach neu prüfen."
         )
     return (
         f"Für {_name(first)} galt zuletzt eine Verschiebung um {_places(his[first])} (G52 oder "
         f"G92). {how} {where}: {off[first]}.{also} {advice}"
     )
+
+
+def _driven_in(system: int, uses: Sequence[SystemUse]) -> Sequence[int]:
+    """Nenne die Achsen, die das Programm in diesem System fährt, ohne Vorschau alle."""
+    return next((use.axes for use in uses if use.system == system), range(3))
+
+
+def _since_g92(system: int, shift: Vector, now: ZeroPoints, known: Known) -> str:
+    """Nenne, wo die Null gegenüber der Stelle liegt, an der sie vor seinem G92 lag.
+
+    SAFETY: Perhaps he has only measured and thinks of that place. The distance to the one from G92
+    tells him nothing then, not even that a program has moved the zero point in the meantime.
+    """
+    then = {
+        number: known.covered[number] for number in numbers_of(system) if number in known.covered
+    }
+    if not then:
+        return ""
+    zero = _zero_with(shift, system, now)
+    way = [
+        zero[axis] - then[number] if number in then else 0.0
+        for axis, number in enumerate(numbers_of(system)[:3])
+    ]
+    if any(abs(gap) > _TOO_FAR_MM for gap in way):
+        return f" Wo {_name(system)} vor G92 lag, lässt sich nicht sagen."
+    if _is_shift((way[0], way[1], way[2])):
+        off = _places_off(way)
+        return f" Auch dort, wo er vor G92 lag, liegt {_name(system)} nicht mehr: {off}."
+    axes = [axis for axis, number in enumerate(numbers_of(system)[:3]) if number in then]
+    return f" In {_named(axes)} liegt {_name(system)} damit wieder dort, wo er vor G92 lag."
 
 
 def _helps_to_shift_again(his: Mapping[int, Vector], uses: Sequence[SystemUse]) -> bool:
@@ -224,7 +264,11 @@ def _shifted_altogether(in_force: Vector, known: Known, moved: str = "") -> str:
     """Es gilt eine Verschiebung, mit der er hier nicht rechnet. ``moved``: Was sich in Systemen
     verschiebt, in denen er mit einer anderen rechnet."""
     where = f"Alles ist um {_places(in_force)} verschoben (G52 oder G92)"
-    if _is_close(in_force, _shift_of(known.points)):
+    his = _shift_of(known.points)
+    if all(
+        abs(now) <= _SAME or abs(now - mine) <= _SAME
+        for now, mine in zip(in_force, his, strict=True)
+    ):
         return (
             f"{where}, auch in Koordinatensystemen, deren Nullpunkt ohne sie gesetzt ist.{moved} "
             "Soll die Verschiebung nicht gelten, in MDI G92.1 eingeben. Danach jeden Nullpunkt neu "
@@ -285,7 +329,8 @@ def _is_foreign_shift(axis: int, now: ZeroPoints, known: Known) -> bool:
 
 
 def _named(axes: Sequence[int]) -> str:
-    return " und ".join(AXES[axis].upper() for axis in axes)
+    *some, last = (AXES[axis].upper() for axis in axes)
+    return f"{', '.join(some)} und {last}" if some else last
 
 
 def _shift_of(points: ZeroPoints) -> Vector:
@@ -316,10 +361,14 @@ def _is_close(one: Sequence[float], other: Sequence[float]) -> bool:
 
 
 def _differences(now: Sequence[float], known: Sequence[float]) -> str:
+    return _places_off([here - there for here, there in zip(now, known, strict=True)])
+
+
+def _places_off(way: Sequence[float]) -> str:
     return ", ".join(
-        f"{axis.upper()} um {decimal_text(round(here - there, 3))} mm"
-        for axis, here, there in zip(AXES, now, known, strict=True)
-        if abs(here - there) > _SAME
+        f"{axis.upper()} um {decimal_text(round(distance, 3))} mm"
+        for axis, distance in zip(AXES, way, strict=True)
+        if abs(distance) > _SAME
     )
 
 

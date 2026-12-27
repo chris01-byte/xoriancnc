@@ -10,6 +10,7 @@ from collections.abc import Iterable, Sequence
 import pytest
 
 from core.zero_points import (
+    ELSEWHERE_MM,
     SHIFTS,
     SYSTEM,
     Known,
@@ -188,7 +189,7 @@ OWN = Known(_with(origin_x=5.0, shift_x=60.0), amounts={origin_number(1, X): 60.
 """Er hat in G54 „G52 X60“ eingegeben."""
 
 
-AGAIN = "Soll sie wieder gelten, in MDI G21 G52 X60 eingeben. Sonst dort G92.1 eingeben und den"
+AGAIN = "Soll sie wieder gelten, in MDI G21 G52 X60 eingeben. Sonst dort G92.1 eingeben. Danach"
 ANEW = "Stimmt das nicht, in MDI G92.1 eingeben, den Nullpunkt neu setzen und neu prüfen."
 
 
@@ -219,6 +220,18 @@ def test_a_shift_he_counts_on_and_the_program_does_not_have(
     assert how in text and "woanders: X um -60 mm. " in text
     assert advice in text
     assert ("Dann läge der" in text) is ("Vorschau" in how)
+
+
+def test_whoever_has_taken_the_shift_back_is_named() -> None:
+    """In X gilt inzwischen die Verschiebung aus einem anderen System, und dieses Programm nimmt sie
+    zurück. Es fährt in G54 aber nur Z, und dort war sie schon davor weg."""
+    both = {origin_number(1, X): 25.0, origin_number(1, Z): 9.0}
+    now, known = _with(shift_x=25.0), Known(_with(), amounts=both)
+    (one,) = _found(now, known)
+    for axes, how in (((Z,), "Ein Programm oder jemand in MDI hat"), ((X, Z), "Dieses Programm")):
+        own = tuple(axis for axis in (X, Y) if axis not in axes)
+        uses = [SystemUse(1, 1, is_chosen=True, own_shift=(*own, X), axes=axes)]
+        assert f"(G52 oder G92). {how}" in _text(one, now, known, uses)
 
 
 def test_his_own_shift_may_only_matter_together_with_something_else() -> None:
@@ -319,10 +332,78 @@ def test_to_type_it_again_does_not_help_if_the_program_takes_it_back_halfway() -
 
 def test_a_shift_from_g92_can_be_typed_again() -> None:
     """LinuxCNC rechnet mit mehr Stellen, als ein Satz nennt. Minus null gibt es auch nicht."""
-    known = Known(_with(), tied={origin_number(1, X): 17.33333, origin_number(1, Y): -120.0})
-    now = _with(shift_z=-2.0)
+    tied = {origin_number(1, X): 17.33333, origin_number(1, Y): -120.0}
+    known, now = Known(_with(), tied=tied), _with(shift_z=-2.0)
     (one,) = _found(now, known)
-    assert "G21 G52 X17.333 Y-120 Z0 ein" in _text(one, now, known)
+    text = _text(one, now, known)
+    assert "G21 G52 X17.333 Y-120 Z0 ein" in text
+    # Ohne sie liegt die Null nicht dort, wo er sie gesetzt hat.
+    assert "Sonst dort G92.1 eingeben und den Nullpunkt neu setzen. Danach neu prüfen." in text
+    amounts = {origin_number(system, X): 5.0 for system in (1, 2)}
+    for system, uses in ((1, _uses(1, 2)), (2, _uses(1, 2)), (2, IN_G54)):
+        both = Known(_with(), amounts=amounts, tied={origin_number(system, X): 5.0})
+        text = _text(_found(_with(), both)[0], _with(), both, uses)
+        assert ("neu setzen" in text) is (system in {use.system for use in uses})
+
+
+@pytest.mark.parametrize(
+    ("covered", "changes", "says"),
+    [
+        # Er hat nur gemessen, und alles ist wie vorher.
+        ({X: 5.0, Z: 0.0}, {}, "In X und Z liegt G54 damit wieder dort, wo er vor G92 lag."),
+        # Davor galt sein „G52 X60“. „G92.1“ hat es mit zurückgenommen.
+        (
+            {X: 65.0, Z: 0.0},
+            {},
+            "Auch dort, wo er vor G92 lag, liegt G54 nicht mehr: X um -60 mm.",
+        ),
+        # Ein Programm hat ihn verstellt, bevor er gemessen hat.
+        ({X: 5.0, Z: 2.5}, {}, "Auch dort, wo er vor G92 lag, liegt G54 nicht mehr: Z um -2,5 mm."),
+        ({X: ELSEWHERE_MM, Z: 0.0}, {}, "Wo G54 vor G92 lag, lässt sich nicht sagen."),
+        # Gedreht wird um den Nullpunkt, und der bleibt dabei, wo er ist.
+        ({X: 5.0}, {"rotation": 30.0}, "In X liegt G54 damit wieder dort, wo er vor G92 lag."),
+        ({}, {}, None),
+    ],
+)
+def test_the_question_says_where_zero_was_before_g92(
+    covered: dict[int, float], changes: dict[str, float], says: str | None
+) -> None:
+    """# SAFETY: Hat er mit G92 nur gemessen, denkt er an die Stelle von davor. Wie weit es zu der
+    von G92 ist, sagt ihm nichts. Er bestätigte, und 60 oder 45 mm blieben unerwähnt (B-158)."""
+    then = {origin_number(1, axis): place for axis, place in covered.items()}
+    now = _with(origin_x=5.0, **changes)
+    tied = {origin_number(1, X): 20.0, origin_number(1, Z): -3.0}
+    known = Known(now, tied=tied, covered=then)
+    (one,) = _found(now, known)
+    text = _text(one, now, known)
+    assert ("G92 lag" in text) is (says is not None)
+    assert says is None or f"Z um 3 mm. {says} S" in text
+    # Wer so weit verschiebt, wie er gemessen hat, liegt erst recht daneben.
+    assert ("G21 G52" in text) is (says is None)
+    assert ("Stimmt das nicht, in MDI G92.1 eingeben, den Nullpunkt neu" in text) is bool(covered)
+
+
+def test_beside_a_shift_for_all_it_says_where_zero_was_before_g92() -> None:
+    """Dasselbe, wenn noch eine andere gilt, und wenn sein Nullpunkt in G55 liegt."""
+    now, origin = _with(shift_z=30.0), origin_number(2, X)
+    known = Known(now, tied={origin: 20.0}, covered={origin: 7.0})
+    (one,) = _found(now, known)
+    text = _text(one, now, known, _uses(1, 2))
+    assert "X um -20 mm, Z um 30 mm. Auch dort, wo er vor G92 lag, liegt G55 nicht" in text
+    assert "nicht mehr: X um -7 mm. Soll" in text
+    now = _with()
+    known = Known(now, amounts={origin_number(1, X): 5.0}, tied={origin: 20.0}, covered={origin: 0})
+    text = _text(_found(now, known)[0], now, known, _uses(1, 2))
+    assert "Dasselbe gilt für G55: X um -20 mm. In X liegt G55 damit wieder dort" in text
+
+
+def test_a_shift_that_he_has_typed_himself_was_no_program() -> None:
+    """Sein „G52 Z-2“ gilt. Was sonst noch im Gedächtnis steht, hat jemand zurückgenommen."""
+    now, known = _with(shift_z=-2.0), Known(_with(shift_x=5.0, shift_z=-2.0))
+    (one,) = _found(now, known)
+    assert "auch in Koordinatensystemen" in _text(one, now, known, IN_G55)
+    known = Known(_with(shift_z=-3.0))
+    assert "Das hat ein Programm" in _text(_found(now, known)[0], now, known, IN_G55)
 
 
 def test_a_shift_in_a_rotated_system_and_in_two_systems() -> None:
@@ -388,6 +469,9 @@ def test_a_zero_point_set_while_something_was_wrong_is_unclear() -> None:
     assert one.put_right[origin_number(1, Y)] == 0.0
     text = _text(one, now, known)
     assert text.startswith("Ob der Nullpunkt G54 in X und Z stimmt, ist unklar")
+    everything = Known(_with(), unclear=frozenset(numbers_of(1)[:3]))
+    (all_three,) = _found(now, everything)
+    assert "Ob der Nullpunkt G54 in X, Y und Z stimmt" in _text(all_three, now, everything)
     assert "Länge eines anderen Werkzeugs" in text and "verstellt" not in text
     assert "Stimmt er nicht, neu setzen und neu prüfen." in text
     # Dazu nennt er, was ein Programm in Y verstellt hat.

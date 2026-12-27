@@ -426,19 +426,29 @@ class Recorder:
         self._tell_position()
 
     def set_g92_offset(self, x: float, y: float, z: float, *_: float) -> None:
-        """Eine Verschiebung gilt, durch G52 oder G92."""
-        self._g92 = (x * _MM, y * _MM, z * _MM)
+        """Eine Verschiebung gilt, durch G52 oder G92.
+
+        SAFETY: LinuxCNC names it again, unchanged, whenever another system is chosen (G55). Taken
+        for one of its own, the program would seem to work without the shift of the operator. He
+        confirmed 60 mm, the memory kept none, and once that shift was gone, nobody asked.
+        """
+        before, self._g92 = self._g92, (x * _MM, y * _MM, z * _MM)
         if self._begun:
-            self._nothing_new_in = None
-            block = self._text.block(self._sequence)
-            names_axes = block is not None and block.has("g", 52.0, 92.0)
-            self._own_shift |= {
-                axis
-                for axis, letter in enumerate("xyz")
-                if block is None or not names_axes or block.has(letter)
-            }
+            changed = {a for a in range(3) if abs(self._g92[a] - before[a]) > _SAME_PLACE_MM}
+            own = changed | self._axes_shifted_here()
+            if own - self._own_shift:
+                self._nothing_new_in = None
+                self._own_shift |= own
         self._length_noted = False
         self._tell_position()
+
+    def _axes_shifted_here(self) -> set[int]:
+        """Nenne die Achsen, deren Verschiebung dieser Satz nennt, auch wenn sie dieselbe bleibt."""
+        block = self._text.block(self._sequence)
+        if block is None or not block.has("g", 52.0, 92.0, 92.1, 92.2, 92.3):
+            return set()
+        names_axes = block.has("g", 52.0, 92.0)
+        return {axis for axis, name in enumerate("xyz") if not names_axes or block.has(name)}
 
     def set_xy_rotation(self, degrees: float) -> None:
         """Das Nullpunktsystem ist um Z gedreht."""

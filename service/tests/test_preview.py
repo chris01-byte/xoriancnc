@@ -48,7 +48,15 @@ from core.zero_points import (
     SystemUse,
 )
 from tests.preview_double import MM, FakeGcode, doubles
-from tests.recorder_rig import View, arc_to, begin_line, inches, make_recorder, state_of
+from tests.recorder_rig import (
+    View,
+    arc_to,
+    begin_line,
+    choose_system,
+    inches,
+    make_recorder,
+    state_of,
+)
 
 TOOLS = (ToolData(5, 50.0, 6.0), ToolData(7, 70.0, 8.0), ToolData(9, 0.0, 3.0))
 START = StartState(position_mm=(5.0, 6.0, -2.0))
@@ -372,7 +380,7 @@ def test_a_zero_point_belongs_to_its_own_system() -> None:
     recorder = make_recorder(text=text, start=start)
     for line in (2, 3):
         begin_line(recorder, line)
-        recorder.set_g5x_offset(2, *(0.0,) * 9)
+        choose_system(recorder, 2)
     recorder.straight_traverse(*inches(0.0, 0.0, 5.0), *(0.0,) * 6)
     assert [tool.line for tool in recorder.finish().uncompensated] == [3]
 
@@ -394,7 +402,7 @@ def test_the_systems_a_program_works_in_are_known() -> None:
     for line in range(1, 11):
         begin_line(recorder, line)
         if line in systems:
-            recorder.set_g5x_offset(systems[line], *(0.0,) * 9)
+            choose_system(recorder, systems[line])
         if line in {1, 2, 5, 7, 9, 10}:
             recorder.straight_traverse(*inches(float(line), 0.0, 0.0), *(0.0,) * 6)
     summary = recorder.finish()
@@ -421,7 +429,12 @@ def test_the_systems_a_program_works_in_are_known() -> None:
         # Auch wer dieselbe noch einmal nennt, verlässt sich nicht mehr auf die vom Start.
         ((b"G52 X60 Y30", b"G0 X5 Y5 Z5"), {1: (0, 1)}, {1: ()}),
         ((b"G92.1", b"G0 X5"), {1: (0, 1, 2)}, {1: ()}),
-        ((b"G#1 X0", b"G0 X5"), {1: (0, 1, 2)}, {1: ()}),
+        # Was eine berechnete Zeile war, verrät nur, was sich ändert.
+        ((b"G#1 X0", b"G0 X5"), {1: (0, 1)}, {1: ()}),
+        # Wer nur das System wechselt, nimmt nichts zurück. LinuxCNC nennt trotzdem beides neu.
+        ((b"G55", b"G0 X5 Y5 Z5"), {2: ()}, {2: ()}),
+        ((b"G0 X5", b"G55", b"G0 X5 Y5", b"G54", b"G0 Y5"), {1: (), 2: ()}, {1: (), 2: ()}),
+        ((b"G55 G52 Y0", b"G0 X5 Y5"), {2: (1,)}, {2: ()}),
     ],
 )
 def test_where_a_program_works_with_the_shift_from_the_start_is_known(
@@ -437,14 +450,14 @@ def test_where_a_program_works_with_the_shift_from_the_start_is_known(
     for number, line in enumerate(lines, start=1):
         begin_line(recorder, number)
         words = line.decode().split()
-        if words[0] in {"G92.1", "G#1"}:
-            recorder.set_g92_offset(*(0.0,) * 9)
-        elif words[0] == "G52":
+        if words[0] in {"G54", "G55"}:
+            choose_system(recorder, int(words.pop(0)[1:]) - 53)
+        if words[:1] == ["G52"]:
             shift |= {word[0]: float(word[1:]) for word in words[1:]}
             recorder.set_g92_offset(*inches(shift["X"], shift["Y"], 0.0), *(0.0,) * 6)
-        elif words[0] in {"G54", "G55"}:
-            recorder.set_g5x_offset(int(words[0][1:]) - 53, *(0.0,) * 9)
-        else:
+        elif words and words[0] in {"G92.1", "G#1"}:
+            recorder.set_g92_offset(*(0.0,) * 9)
+        elif words:
             recorder.straight_traverse(*inches(float(number), 0.0, 0.0), *(0.0,) * 6)
     uses = recorder.finish().systems
     assert {use.system: use.own_shift for use in uses} == own
@@ -474,7 +487,7 @@ def test_a_computed_choice_is_a_choice() -> None:
     """„G#1“ nennt kein System, aber hinterher gilt ein anderes als beim Start."""
     recorder = make_recorder(text=ProgramText(b"G#1\nG0 X5"))
     begin_line(recorder, 1)
-    recorder.set_g5x_offset(2, *(0.0,) * 9)
+    choose_system(recorder, 2)
     begin_line(recorder, 2)
     recorder.straight_traverse(*inches(5.0, 0.0, 0.0), *(0.0,) * 6)
     assert recorder.finish().systems == (SystemUse(2, 2, is_chosen=True, axes=(0,)),)
@@ -516,10 +529,10 @@ def test_choosing_a_system_keeps_a_zero_point_set_with_g92() -> None:
     text = ProgramText(b"G92 Z0\nG55\nT7 M6\nG0 Z5")
     start = StartState(tool=5, spindle=TOOLS[0])
     recorder = make_recorder(text=text, start=start, tools={1: TOOLS[1]})
-    for line, z in ((1, 0.0), (2, 0.0)):
-        begin_line(recorder, line)
-        recorder.set_g92_offset(*inches(0.0, 0.0, z), *(0.0,) * 6)
-    recorder.set_g5x_offset(2, *(0.0,) * 9)
+    begin_line(recorder, 1)
+    recorder.set_g92_offset(*(0.0,) * 9)
+    begin_line(recorder, 2)
+    choose_system(recorder, 2)
     begin_line(recorder, 3)
     recorder.change_tool(1)
     begin_line(recorder, 4)
@@ -551,7 +564,7 @@ def test_zeroing_twice_says_nothing_about_another_system(zeroes: bytes, asks_in_
     for line, height in ((n, float(n)) for n in range(1, last + 1)):
         begin_line(recorder, line)
         if line == last - 1:
-            recorder.set_g5x_offset(2, *(0.0,) * 9)
+            choose_system(recorder, 2)
         elif line in {3, last}:
             recorder.straight_traverse(*inches(0.0, 0.0, height), *(0.0,) * 6)
     lines = [tool.line for tool in recorder.finish().uncompensated]

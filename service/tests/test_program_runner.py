@@ -702,15 +702,53 @@ def test_going_back_and_forth_with_g52_is_no_question(zeros: Zeros, back: str) -
         zeros.runs()
 
 
-def test_zeroing_with_g92_and_back_is_no_question(zeros: Zeros) -> None:
+def test_measuring_with_g92_is_no_question(zeros: Zeros) -> None:
     """Zum Messen „G92 X0“ und danach „G92.1“: Alles ist wie vorher. Der Dialog riet trotzdem, den
     richtigen Nullpunkt neu zu setzen (B-153)."""
     zeros.runs()
     zeros.types("G92 X0")
     zeros.control.g92 = (17.0, 0.0, 0.0)
-    zeros.runs()
     zeros.types("G92.1")
     zeros.control.g92 = (0.0, 0.0, 0.0)
+    assert zeros.asks() == []
+
+
+@pytest.mark.parametrize("starts", [False, True], ids=["checks", "starts"])
+def test_whoever_wants_to_work_with_g92_is_asked_once_it_is_gone(
+    zeros: Zeros, starts: bool
+) -> None:
+    """# SAFETY: Er hat mit G92 genullt und lässt ein Programm prüfen oder fährt es sogar. Danach
+    tippt er „G92.1“. Das nächste fuhr zum alten Nullpunkt, ohne eine Frage (B-158)."""
+    zeros.runs()
+    zeros.types("G92 X0")
+    zeros.control.g92 = (17.0, 0.0, 0.0)
+    assert zeros.asks() == []
+    if starts:
+        zeros.runs()
+    zeros.types("G92.1")
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    assert zeros.asks() == ["shift_changed"]
+    message = zeros.shop.check()["data"]["findings"][0]["message"]  # type: ignore[index]
+    assert ("vor G92 lag" in message) is not starts
+
+
+def test_what_g92_1_drops_as_well_is_a_question(zeros: Zeros) -> None:
+    """# SAFETY: Er arbeitet mit „G52 X60“ am zweiten Teil, misst mit „G92 Y0“ und nimmt es zurück.
+    Damit ist auch sein G52 weg, und das Programm fuhr ins erste Teil (B-158)."""
+    zeros.runs()
+    zeros.types("G52 X60")
+    zeros.control.g92 = (60.0, 0.0, 0.0)
+    zeros.runs()
+    zeros.types("G92 Y0")
+    zeros.control.g92 = (60.0, 17.0, 0.0)
+    zeros.types("G92.1")
+    zeros.control.g92 = (0.0, 0.0, 0.0)
+    assert zeros.asks() == ["shift_changed"]
+    message = zeros.shop.check()["data"]["findings"][0]["message"]  # type: ignore[index]
+    assert "in MDI G21 G52 X60 eingeben. Sonst dort G92.1 eingeben. Danach" in message
+    # Und so ist es wieder richtig.
+    zeros.types("G21 G52 X60")
+    zeros.control.g92 = (60.0, 0.0, 0.0)
     assert zeros.asks() == []
 
 

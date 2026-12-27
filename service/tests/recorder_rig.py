@@ -11,6 +11,8 @@ from core.preview.program_text import MARK, ProgramText
 from core.preview.recorder import Limits, Recorder
 from tests.preview_double import MM
 
+_HERE = (0.0, 0.0, 0.0)
+
 
 class View:
     """Ein Interpreter, der genau dort steht, wo die Aufzeichnung ihn vermutet."""
@@ -83,6 +85,14 @@ def make_recorder(**options: Any) -> Recorder:
     begin_line(recorder, 1)
     recorder.set_feed_rate(3000.0 / MM)
     return recorder
+
+
+def choose_system(recorder: Recorder, system: int, origin: Sequence[float] = _HERE) -> None:
+    """Wechsle das Nullpunktsystem. Dabei nennt LinuxCNC auch die Verschiebung noch einmal, obwohl
+    sich an ihr nichts ändert. So ist es am echten gemessen."""
+    recorder.set_g5x_offset(system, *inches(*origin), *(0.0,) * 6)
+    recorder.set_g92_offset(*inches(*recorder._g92), *(0.0,) * 6)
+    recorder.set_xy_rotation(0.0)
 
 
 def begin_line(recorder: Recorder, number: int, **codes: Any) -> None:
