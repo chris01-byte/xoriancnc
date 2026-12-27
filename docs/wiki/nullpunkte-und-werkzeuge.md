@@ -55,7 +55,12 @@ Stelle, fragt der Startdialog. Er nennt auch die Zeile, ab der es woandershin gi
 was er genannt hat. Danach ist es bekannt.
 
 Es zählt nur, was LinuxCNC ganz ausgeführt hat. Wer eine MDI-Zeile mit „Stopp“ abbricht, wird vor dem nächsten
-Programm gefragt. Dieselbe Zeile noch einmal bis zum Ende genügt.
+Programm gefragt, ob gilt, was gelten soll. Am besten gibt er dieselbe Zeile noch einmal ein und lässt sie bis zum
+Ende laufen.
+
+Bekannt ist auch nur, was man gesehen hat. Bohrt ein bestätigtes Programm nur in Z, fragt der Dialog nach X und Y
+beim nächsten, das dort fährt. Und nach manchem Update beginnt die Steuerung von vorn und fragt in jedem
+Koordinatensystem einmal, ob der Nullpunkt stimmt.
 
 Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G92)“**.
 
@@ -73,16 +78,19 @@ Gilt gerade eine Verschiebung, steht über den Istwerten **„verschoben (G52, G
 > weg ist. Zuerst zurücknehmen, dann nullen. Fehlt sie später, fragt der Startdialog.
 >
 > **Nach jedem `G52` und `G92` in MDI fragt der Startdialog einmal**, in jedem Koordinatensystem, in dem danach ein
-> Programm arbeitet. Denn die Steuerung kennt nur eine einzige Verschiebung, und sie wirkt **überall**. Für welches
-> Teil sie gedacht war, kann sie nicht wissen. Viele Programme nehmen sie auch mit `G92.1` oder `G52 X0 Y0 Z0`
-> gleich wieder zurück. Dann sagt der Dialog das.
+> Programm arbeitet, und auch dann, wenn man es später wieder zurücknimmt. Denn die Steuerung kennt nur eine einzige
+> Verschiebung, und sie wirkt **überall**. Für welches Teil sie gedacht war, kann sie nicht wissen. Nur wer sie gleich
+> danach zurücknimmt, ohne dazwischen etwas zu nullen, ein Koordinatensystem zu wählen oder ein Programm zu starten,
+> wird nicht gefragt. Viele Programme nehmen sie auch selbst mit `G92.1` oder `G52 X0 Y0 Z0` zurück. Dann sagt der
+> Dialog das. Geschieht es erst mitten im Programm und fährt es danach noch, fragt er bei jedem Start, denn dieser
+> Teil der Bahn liegt woanders.
 >
 > Besser sind die Knöpfe oder `G10 L20 P1 X0` (P1 steht für G54): Das bleibt stehen, gilt nur dort und braucht
 > keine Frage.
 >
 > Zum **Messen** ist `G92 X0` praktisch: Anzeige auf null stellen, wegfahren, ablesen, gleich danach `G92.1`
 > eingeben. Dann ist alles wie vorher, und der Dialog fragt nicht. Galt schon ein eigenes `G52`, nimmt `G92.1` auch
-> das zurück. Das nennt der Dialog, samt der Zeile, mit der es wieder gilt.
+> das zurück. Dann fragt er und nennt die Zeile, mit der es wieder gilt.
 
 ## Warum die Werkzeuglänge zählt
 
