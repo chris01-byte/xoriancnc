@@ -89,13 +89,20 @@ bring_back() {
 trap bring_back EXIT
 trap 'bring_back; exit 130' HUP INT TERM
 
-# Nach einem Stromausfall findet git seine eigenen Sperren noch vor und gibt dann auf.
-pgrep -x git >/dev/null || find "$repository_root/.git" -name '*.lock' -delete
+# Nach einem Stromausfall findet git seine eigenen Sperren noch vor und gibt dann auf. Hat jemand von
+# Hand mit „git pull“ geholt, sind auch Dateien von git leer, und daran scheitert jedes weitere Holen.
+pgrep -x git >/dev/null \
+  || find "$repository_root/.git" -type f \( -name '*.lock' -o -empty \) -delete || true
+broken="Klagt git über $repository_root, steht in docs/service/kiosk-betrieb.md, was hilft, unter:
+Git kann den Ordner nicht lesen. Zu finden auch auf https://github.com/chris01-byte/xoriancnc"
 undo_half_a_pull \
-  || die 'Das letzte Update kam nur halb an und lässt sich nicht zurücknehmen. Ist die Platte voll?'
-in_repository fetch --quiet
-before="$(in_repository rev-parse HEAD)"
-target="$(in_repository rev-parse '@{upstream}')"
+  || die "Das letzte Update kam nur halb an und lässt sich nicht zurücknehmen. Ist die Platte voll?
+$broken"
+if ! in_repository fetch --quiet || ! before="$(in_repository rev-parse HEAD)" \
+  || ! target="$(in_repository rev-parse '@{upstream}')"; then
+  die "Der neue Stand ließ sich nicht holen, es bleibt bei der alten Fassung. Fehlt das Netz?
+$broken"
+fi
 in_repository update-index -q --refresh || true  # Sonst gilt als geändert, was nur jemand berührt hat.
 if in_repository read-tree --dry-run -m -u "$before" "$target"; then
   printf '%s %s\n' "$before" "$target" > "$half_pulled"

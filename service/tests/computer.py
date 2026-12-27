@@ -260,6 +260,7 @@ class Computer:
         self.program = folder / "opt/xoriancnc"
         self.data = folder / "var/lib/xoriancnc"
         self.old_home = folder / "home/xorian"
+        self._branch = "main"
         self._path = f"{folder}/bin:{os.environ['PATH']}"
 
     @classmethod
@@ -302,6 +303,7 @@ class Computer:
             if path.is_file() and not path.is_symlink() and not in_git:
                 _replace(path, str(self.folder), str(folder))
         copied = Computer(folder)
+        copied._branch = self._branch
         # In den Skripten steht der Ordner, und für git wären sie deshalb geändert.
         scripts = copied.git("ls-files", "deploy").split()
         copied.git("update-index", "--assume-unchanged", *scripts)
@@ -334,6 +336,17 @@ class Computer:
 
     # ---- Vorgeschichte -----------------------------------------------------------------------
 
+    def follows(self, branch: str) -> None:
+        """Lege diese Fassung auf einen eigenen Zweig. Auf ``main`` steht dann die von vor LP-8."""
+        self.git("branch", "--quiet", "--move", branch)
+        self.git("push", "--quiet", "--set-upstream", "origin", branch)
+        self.git("clone", "--quiet", "origin.git", "elsewhere", place=".")
+        self.git("rm", "--quiet", "deploy/build.sh", place="elsewhere")
+        self.git("commit", "--quiet", "--message=old", place="elsewhere")
+        self.git("push", "--quiet", "origin", "main", place="elsewhere")
+        shutil.rmtree(self.folder / "elsewhere")
+        self._branch = branch
+
     def has_version(self, version: str) -> None:
         """Lege eine gebaute Fassung an ihren Platz."""
         self._write(self.program / ".venv/version", version)
@@ -359,7 +372,7 @@ class Computer:
 
         In ``changed`` steht am Ende eine Zeile mehr. ``turns_into_a_file`` war vorher ein Ordner.
         """
-        self.git("clone", "--quiet", "origin.git", "elsewhere", place=".")
+        self.git("clone", "--quiet", "--branch", self._branch, "origin.git", "elsewhere", place=".")
         for name in ("version", f"profiles/{version}.toml"):
             self._write(self.folder / "elsewhere" / name, version)
         for path in changed:
@@ -370,7 +383,7 @@ class Computer:
             self._write(self.folder / "elsewhere" / turns_into_a_file, version)
         self.git("add", ".", place="elsewhere")
         self.git("commit", "--quiet", f"--message={version}", place="elsewhere")
-        self.git("push", "--quiet", "origin", "main", place="elsewhere")
+        self.git("push", "--quiet", "origin", self._branch, place="elsewhere")
         shutil.rmtree(self.folder / "elsewhere")
 
     def pull_halfway(self, *, committed: bool) -> None:

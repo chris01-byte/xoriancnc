@@ -175,15 +175,24 @@ Niemals den Rechner während einer Bearbeitung ausschalten.
 ### Eine Installation von vor LP-8
 
 `update.sh` nimmt sie nicht an. Sie gehört noch nicht root, deshalb lehnt Git dort ein
-gewöhnliches `git pull` als root ab („dubious ownership"). Einmal so holen und dann gleich
-installieren:
+gewöhnliches `git pull` als root ab („dubious ownership"). Einmal so holen:
 
 ```bash
-sudo sh -c "git -c safe.directory='*' -C /opt/xoriancnc pull --ff-only && sync"
+sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc pull --ff-only && sync"
 ```
 
+Solange der [Pull Request 13](https://github.com/chris01-byte/xoriancnc/pull/13) offen ist, liegt LP-8
+noch in einem eigenen Zweig. Dann gehört auch dieser Befehl dazu:
+
 ```bash
-sudo /opt/xoriancnc/deploy/install.sh
+sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc switch claude/hopeful-maxwell-tedi6s && sync"
+```
+
+Danach installieren. Der Befehl sieht zuerst nach, ob es wirklich die neue Fassung ist. Die alte
+fragt nicht, ob die Maschine ruht:
+
+```bash
+sudo sh -c "ls /opt/xoriancnc/deploy/build.sh && /opt/xoriancnc/deploy/install.sh"
 ```
 
 ### Nach einem Stromausfall mitten im Update
@@ -194,34 +203,41 @@ tut nichts. Dann mit `Strg+Alt+F3` zu einem Textbildschirm wechseln, mit dem eig
 anmelden und eingeben:
 
 ```bash
-sudo find /opt/xoriancnc/.git -name '*.lock' -delete
+sudo find /opt/xoriancnc/.git -type f '(' -name '*.lock' -o -empty ')' -delete
 ```
 
 ```bash
-sudo sh -c "git -c safe.directory='*' -C /opt/xoriancnc reset --hard && sync"
+sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc reset --hard HEAD && sync"
 ```
 
 ```bash
 sudo systemctl restart xorian-kiosk.service
 ```
 
-Danach das Update wiederholen. Der zweite Befehl verwirft eigene Änderungen am Programm.
+Danach das Update wiederholen. Der zweite Befehl verwirft eigene Änderungen am Programm. Scheitert
+er mit einer Meldung von git, hilft der nächste Abschnitt. Scheitert der dritte, nach einer Minute
+noch einmal eingeben: systemd lässt sonst nicht beliebig viele Starts nacheinander zu.
 
 ### Git kann den Ordner nicht lesen
 
-Meldet `install.sh` das oder sagt git „not a git repository", ist der Bestand von git selbst
-beschädigt, der Ordner `.git`. **Den Ordner `/opt/xoriancnc` dann weder umbenennen noch löschen:**
-Darin liegt das Programm, mit dem die Maschine läuft. Ersetzt wird nur `.git`. Zuerst einen neuen
-holen. Scheitert das, etwa ohne Netz, ist noch nichts geändert:
+Meldet `install.sh` oder `update.sh` das, sagt git „not a git repository" oder scheitert einer der
+Befehle oben mit einer Meldung von git, dann ist der Bestand von git selbst beschädigt, der Ordner
+`.git`. **Den Ordner `/opt/xoriancnc` dann weder umbenennen noch löschen:** Darin liegt das
+Programm, mit dem die Maschine läuft. Ersetzt wird nur `.git`. Zuerst einen neuen holen. Scheitert
+das, etwa ohne Netz, ist noch nichts geändert:
 
 ```bash
-sudo git clone --no-checkout https://github.com/chris01-byte/xoriancnc.git /opt/xoriancnc-neu
+sudo git clone --no-checkout --branch claude/hopeful-maxwell-tedi6s https://github.com/chris01-byte/xoriancnc.git /opt/xoriancnc-neu
 ```
 
-Dann tauschen:
+`--branch` mit dem Namen dahinter gehört dazu, solange der
+[Pull Request 13](https://github.com/chris01-byte/xoriancnc/pull/13) offen ist, danach nicht mehr.
+
+Dann tauschen. Der Befehl sieht zuerst nach, ob der neue zu dieser Fassung passt, und tauscht nur
+einmal:
 
 ```bash
-sudo sh -c 'cd /opt/xoriancnc-neu && mv /opt/xoriancnc/.git alt && mv .git /opt/xoriancnc/.git && sync'
+sudo sh -c 'cd /opt/xoriancnc-neu && git cat-file -e HEAD:deploy/build.sh && (mv /opt/xoriancnc/.git alt; mv -T .git /opt/xoriancnc/.git) && sync'
 ```
 
 Danach die drei Befehle aus dem vorigen Abschnitt eingeben und das Update wiederholen. Läuft die

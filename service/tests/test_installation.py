@@ -8,6 +8,7 @@ import re
 import shutil
 import signal
 import stat
+import subprocess
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -50,6 +51,13 @@ def _guide(repository_root: Path, heading: str) -> list[str]:
     guide = (repository_root / "docs/service/kiosk-betrieb.md").read_text(encoding="utf-8")
     section = guide.split(f"\n### {heading}\n")[1].split("\n#")[0]
     return re.findall(r"```bash\n(.+?)\n```", section, re.DOTALL)
+
+
+def _on_its_branch(computer: Computer, repository_root: Path) -> None:
+    """Lege die neue Fassung auf den Zweig, den die Anleitung nennt, solange sie einen nennt."""
+    named = re.search(r" --branch (\S+) ", " ".join(_guide(repository_root, _UNREADABLE)))
+    if named is not None:
+        computer.follows(named[1])
 
 
 def _left_over(computer: Computer) -> list[str]:
@@ -196,6 +204,8 @@ def test_the_last_question_comes_right_before_the_end_of_the_service(
         ("install.sh", _from_before, "python3 *configure-gdm-autologin.py*"),
         ("install.sh", _from_before, "cp -a *"),
         ("install.sh", _from_before, "mv *xoriand.service.new *"),
+        ("install.sh", _from_before, "no .git"),
+        ("install.sh", _from_before, "no linuxcnc"),
     ],
 )
 def test_after_a_failure_the_machine_has_its_service(
@@ -212,6 +222,10 @@ def test_after_a_failure_the_machine_has_its_service(
         computer.systemctl("stop", "xorian-kiosk.service", "xoriand.service")
     if pattern == "check":
         computer.does_not_fit()
+    elif pattern == "no .git":
+        (computer.program / ".git").rename(computer.folder / "git")
+    elif pattern == "no linuxcnc":
+        (computer.folder / "bin/linuxcnc").unlink()
     else:
         computer.fails(pattern)
 
@@ -369,6 +383,7 @@ def test_nobody_installs_from_a_half_pull(computer: Computer, how: str) -> None:
 
 _UNREADABLE = "Git kann den Ordner nicht lesen"
 _ALL_EMPTY = "Nach einem Stromausfall mitten im Update"
+_FROM_BEFORE = "Eine Installation von vor LP-8"
 
 
 @pytest.mark.parametrize("since", ["LP-8", "before LP-8"])
@@ -399,26 +414,95 @@ def test_the_guide_helps_when_all_scripts_are_empty(
     )
 
 
+@pytest.mark.parametrize("script", ["install.sh", "update.sh"])
 def test_the_guide_replaces_git_and_leaves_the_program_alone(
-    computer: Computer, repository_root: Path
+    computer: Computer, repository_root: Path, script: str
 ) -> None:
     """# SAFETY: Der Rat hieß „umbenennen und neu klonen“. Darin lag das Programm, mit dem die
-    Maschine lief. Ohne Netz blieb sie danach ohne Dienst und ohne Fenster."""
+    Maschine lief. Ohne Netz blieb sie danach ohne Dienst und ohne Fenster. Danach holte er die
+    Fassung von ``main``, solange die neue noch auf ihrem Zweig lag (B-150)."""
+    _on_its_branch(computer, repository_root)
     before = _installed(computer).service
     (computer.program / ".git/HEAD").write_bytes(b"")
-    told = computer.run("install.sh").stderr
-    assert "docs/service/kiosk-betrieb.md" in told and f"unter: {_UNREADABLE}\n" in told
+    told = " ".join(computer.run(script).stderr.split())
+    assert "docs/service/kiosk-betrieb.md" in told and f"unter: {_UNREADABLE}" in told
 
-    for command in _guide(repository_root, _UNREADABLE):
+    clone, swap = _guide(repository_root, _UNREADABLE)
+    for command in (clone, swap):
         computer.types(command)
         # Auch wer hier aufhört oder neu einschaltet, hat seine Maschine noch.
         computer.switch_on()
         assert (computer.service, computer.has_window) == (before, True)
+    # Zweimal eingegeben, war der Bestand von git danach ganz weg.
+    with pytest.raises(subprocess.CalledProcessError):
+        computer.types(swap)
     for command in _guide(repository_root, _ALL_EMPTY):
         computer.types(command)
     result = computer.run("update.sh")
     assert result.returncode == 0, result.stderr
     assert computer.service == Service("newer", "newer", computer.data)
+
+
+def test_the_guide_goes_on_where_the_swap_broke_off(
+    computer: Computer, repository_root: Path
+) -> None:
+    _on_its_branch(computer, repository_root)
+    _installed(computer)
+    clone, swap = _guide(repository_root, _UNREADABLE)
+    computer.types(clone)
+    (computer.program / ".git").rename(computer.program.with_name("xoriancnc-neu") / "alt")
+    computer.types(swap)
+    assert (computer.program / ".git/HEAD").exists()
+
+
+def test_git_of_an_older_version_is_not_swapped_in(
+    computer: Computer, repository_root: Path
+) -> None:
+    """# SAFETY: ``reset --hard`` holte danach die alten Skripte. Der Kiosk öffnete eine Seite ohne
+    Zugang und ohne „Stopp“ (B-150)."""
+    computer.follows("its-own-branch")
+    _installed(computer)
+    clone, swap = _guide(repository_root, _UNREADABLE)
+    computer.types(re.sub(r" --branch \S+", "", clone))
+    head = computer.git("rev-parse", "HEAD")
+    with pytest.raises(subprocess.CalledProcessError):
+        computer.types(swap)
+    assert computer.git("rev-parse", "HEAD") == head
+
+
+@pytest.mark.parametrize("by", ["update.sh", "the guide"])
+def test_what_a_power_failure_leaves_of_a_pull_by_hand_is_repaired(
+    computer: Computer, repository_root: Path, by: str
+) -> None:
+    """Von sich aus wartet git nicht auf die Platte. Danach waren auch seine eigenen Dateien leer,
+    und jedes weitere Update scheiterte mit „bad object“ (B-150)."""
+    _installed(computer)
+    computer.git("pull", "--quiet", "--ff-only")
+    for name in ("refs/remotes/origin/main", "ORIG_HEAD", "index.lock"):
+        (computer.program / ".git" / name).write_bytes(b"")
+    computer.publish("newest")
+    if by == "the guide":
+        for command in _guide(repository_root, _ALL_EMPTY):
+            computer.types(command)
+        computer.git("fetch")
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("newest", "newest", computer.data)
+
+
+def test_the_guide_deletes_nothing_if_git_has_lost_its_branch(
+    computer: Computer, repository_root: Path
+) -> None:
+    """# SAFETY: ``git reset --hard`` löschte dann das ganze Programm und meldete Erfolg (B-150)."""
+    _installed(computer)
+    (computer.program / ".git/refs/heads/main").write_bytes(b"")
+    empty, reset, _ = _guide(repository_root, _ALL_EMPTY)
+    computer.types(empty)
+    with pytest.raises(subprocess.CalledProcessError):
+        computer.types(reset)
+    assert (computer.program / "deploy/update.sh").stat().st_size > 0
+    # Dann hilft der nächste Abschnitt.
+    assert f"unter: {_UNREADABLE}" in " ".join(computer.run("update.sh").stderr.split())
 
 
 def test_an_old_installation_pulled_by_hand_is_on_the_disk(
@@ -429,11 +513,34 @@ def test_an_old_installation_pulled_by_hand_is_on_the_disk(
     _from_before(computer)
     (computer.folder / "belongs-to-somebody").touch()
     computer.publish("newer", *(computer.program / "deploy").glob("*.sh"))
-    pull, install = _guide(repository_root, "Eine Installation von vor LP-8")
+    pull, *_, install = _guide(repository_root, _FROM_BEFORE)
+    assert "-c core.fsync=all" in pull
     computer.types(pull)
     computer.loses_power()
     assert _checked_out(computer) == "newer"
-    assert install.endswith("deploy/install.sh") and computer.run("install.sh").returncode == 0
+    computer.types(install)
+    assert computer.service == Service("newer", "newer", computer.data)
+
+
+def test_an_old_installation_finds_the_new_version_on_its_branch(
+    computer: Computer, repository_root: Path
+) -> None:
+    """# SAFETY: Folgt sie ``main``, meldete ``git pull`` nur „Already up to date“. Danach lief das
+    alte install.sh. Es fragt nicht, ob die Maschine ruht (B-150)."""
+    pull, *switch, install = _guide(repository_root, _FROM_BEFORE)
+    if switch:  # Nur, solange die Anleitung einen Zweig nennt.
+        computer.follows(switch[0].split()[-3])
+        computer.git("fetch", "--quiet")
+        computer.git("switch", "--quiet", "--force", "main")
+    before = _from_before(computer).service
+    computer.types(pull)
+    if switch:
+        with pytest.raises(subprocess.CalledProcessError):
+            computer.types(install)
+        assert computer.service == before
+        computer.types(switch[0])
+    computer.types(install)
+    assert computer.service == Service("new", "new", computer.data)
 
 
 def test_a_note_that_nobody_can_read_does_not_stay(computer: Computer) -> None:

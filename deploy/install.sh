@@ -123,8 +123,14 @@ bring_back() {
   fi
 }
 
-if [[ "$dry_run" == false && "$(id -u)" -ne 0 ]]; then
-  die 'Bitte als root ausführen (zum Beispiel: sudo deploy/install.sh).'
+if [[ "$dry_run" == false ]]; then
+  [[ "$(id -u)" -eq 0 ]] || die 'Bitte als root ausführen (zum Beispiel: sudo deploy/install.sh).'
+  command -v flock >/dev/null 2>&1 || die 'Voraussetzung fehlt: flock'
+  exec 9<"$repository_root"
+  flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'
+  # Vor jeder weiteren Prüfung: Vielleicht hat jemand beide Dienste dafür angehalten.
+  trap bring_back EXIT
+  trap 'bring_back; exit 130' HUP INT TERM
 fi
 
 printf 'XorianCNC-Installation aus %s%s\n' "$repository_root" \
@@ -154,9 +160,11 @@ else
 fi
 
 if [[ "$dry_run" == false ]]; then
+  unreadable="Den Ordner nicht umbenennen und nicht löschen, darin liegt das Programm, mit dem die
+Maschine läuft. Was hilft, steht in docs/service/kiosk-betrieb.md unter:
+Git kann den Ordner nicht lesen. Zu finden auch auf https://github.com/chris01-byte/xoriancnc"
   # Git selbst zu fragen scheitert, solange der Ordner noch jemand anderem gehört als root.
-  [[ -e "$repository_root/.git" ]] \
-    || die 'install.sh muss innerhalb eines Git-Repositorys ausgeführt werden.'
+  [[ -e "$repository_root/.git" ]] || die "In $repository_root fehlt .git. $unreadable"
   # Der Dienst sieht die Ordner der Benutzer nicht (ProtectHome).
   for path in "$repository_root" "$(realpath "$profile_path")"; do
     case "$path" in
@@ -165,10 +173,6 @@ if [[ "$dry_run" == false ]]; then
   done
   python3 -c 'import ensurepip' 2>/dev/null || die 'Voraussetzung fehlt: das Paket python3-venv'
   [[ -f /etc/gdm3/custom.conf ]] || die 'GDM-Konfiguration /etc/gdm3/custom.conf fehlt.'
-  exec 9<"$repository_root"
-  flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'
-  trap bring_back EXIT
-  trap 'bring_back; exit 130' HUP INT TERM
   # Von einem Stick kopiert, fehlt den Skripten vielleicht das Recht dazu. Der Kiosk startete dann nie.
   chmod a+x "$script_directory"/*.sh
   # SAFETY: Fiel beim Holen der Strom aus, sind Dateien leer. Aus einer leeren Vorlage würde eine Unit,
@@ -176,9 +180,7 @@ if [[ "$dry_run" == false ]]; then
   # Wem der Ordner gehört, ordnet erst build.sh.
   incomplete="$(git -c safe.directory='*' -c core.fileMode=false -C "$repository_root" \
     diff --name-only HEAD -- deploy)" \
-    || die "Git kann $repository_root nicht lesen. Den Ordner nicht umbenennen und nicht löschen, darin
-liegt das Programm, mit dem die Maschine läuft. Was hilft, steht in docs/service/kiosk-betrieb.md
-unter: Git kann den Ordner nicht lesen"
+    || die "Git kann $repository_root nicht lesen. $unreadable"
   # „git restore“ scheitert, solange nach einem Stromausfall noch die Sperre von git daliegt.
   [[ -z "$incomplete" ]] \
     || die "Diese Dateien sind geändert oder nach einem Stromausfall unvollständig:
