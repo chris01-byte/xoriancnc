@@ -106,9 +106,12 @@ class Rig:
         Der Maschinenprozess schickt je Takt zuerst den Status. Dass schon alles da ist, was dazu
         gehört, steht erst mit dem nächsten fest.
         """
+        self._await_the_next_status()
+        return self.runtime.drain_events()
+
+    def _await_the_next_status(self) -> None:
         seen = self.runtime.measured_at
         self.wait(lambda: self.runtime.measured_at != seen, "der nächste Status", 2.0)
-        return self.runtime.drain_events()
 
     def make_ready(self) -> None:
         """Einschalten und referenzieren."""
@@ -122,10 +125,12 @@ class Rig:
 
         Der Taster rastet ein. Geht er im Test wieder heraus, bevor der Echtzeitteil einmal
         nachgesehen hat, war er für LinuxCNC nie gedrückt. Auf einem Rechner der CI, der gerade
-        stockte, fuhr die Referenzfahrt deshalb weiter.
+        stockte, fuhr die Referenzfahrt deshalb weiter. Was er abbricht, ist auch erst einen Takt
+        nach dem ersten „estop“ zu Ende. Bis dahin lehnt der Maschinenprozess das Einschalten ab.
         """
         halcmd("sets", "estop-chain", "0")
         self.until("estop")
+        self._await_the_next_status()
         self.wait(
             lambda: halcmd("getp", "motion.motion-enabled") == "FALSE", "Achsen ohne Strom", 10.0
         )
