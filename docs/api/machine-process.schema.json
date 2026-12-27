@@ -387,8 +387,8 @@
           "$ref": "#/$defs/revision",
           "description": "Zählt jedes Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann. Eine Startprüfung gilt nur für den Stand, bei dem sie begann."
         },
-        "finished_line": {
-          "description": "Kennung des letzten mdi.execute, dessen Zeile bis zu ihrem Ende gelaufen ist, null, solange es keines gibt. accepted sagt das nicht, danach kann ein Stopp sie noch abbrechen. Was sie gesetzt hat, zeigt derselbe status.",
+        "finished_command": {
+          "description": "Kennung des letzten mdi.execute oder program.start, dessen Zeile oder Programm bis zu seinem Ende gelaufen ist, null, solange es keines gibt. accepted sagt das nicht, danach kann ein Stopp es noch abbrechen. Was es gesetzt hat, zeigt derselbe status.",
           "anyOf": [{ "$ref": "common.schema.json#/$defs/message_id" }, { "type": "null" }]
         },
         "tool": {
@@ -456,7 +456,7 @@
       },
       "required": [
         "machine_state", "mode", "homed", "home_switches", "position", "commanded_position", "active_wcs", "origin",
-        "tool_offset", "offsets", "revision", "finished_line",
+        "tool_offset", "offsets", "revision", "finished_command",
         "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "run_interrupted", "active_gcodes",
         "active_mcodes", "feed_rate_set"
       ],
