@@ -165,7 +165,6 @@ def status(activity: str) -> dict[str, object]:
             "homed": {"x": False, "y": False, "z": False},
             "position": {"machine": nowhere, "work": nowhere, "dtg": nowhere, "shifted": False},
             "active_wcs": "g54",
-            "origin": {"position": nowhere, "rotation_deg": 0.0, "g92_active": False},
             "commanded_position": nowhere,
             "tool_offset": nowhere,
             "offsets": {

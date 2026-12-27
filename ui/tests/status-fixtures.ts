@@ -240,7 +240,6 @@ export const programCheck: ProgramCheck = {
     wcs: 'g54',
     position: { x: 12.5, y: 20, z: -60 },
     rotation_deg: 0,
-    g92_active: false,
     changed_at: null,
   },
   tool_changes: 0,

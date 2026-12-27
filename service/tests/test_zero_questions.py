@@ -23,6 +23,7 @@ from core.zero_points import (
 )
 from core.zero_questions import (
     Leftover,
+    Scene,
     another_than_by_hand,
     explain,
     goes_without_shift,
@@ -83,9 +84,10 @@ def _text(
     uses: Sequence[SystemUse] = IN_G54,
     *,
     is_guess: bool = False,
+    is_only_question: bool = True,
 ) -> str:
     known = known if isinstance(known, Known) else Known(known or _with())
-    return explain(one, now, known, uses, is_guess=is_guess)
+    return explain(one, Scene(now, known, uses, is_guess, is_only_question))
 
 
 def test_what_is_as_the_operator_knows_it_is_no_question() -> None:
@@ -230,15 +232,16 @@ def test_no_program_starts_with_a_shift() -> None:
     assert no_start_with_shift(_with(shift_x=60.0, shift_z=-4.25, origin_x=5.0)) == (
         "Es gilt eine Verschiebung um X 60 mm, Z -4,25 mm (G52 oder G92), aus MDI oder von einem "
         "früheren Programm. Programme starten hier nur ohne: In MDI G92.1 eingeben und neu prüfen. "
-        "Wer mit G92 genullt hat, setzt den Nullpunkt danach mit den Knöpfen. Ein zweites Teil "
-        "bekommt ein eigenes Koordinatensystem, etwa G55."
+        "Wer in MDI genullt hat, mit G92 oder seither mit G10 L20, nullt danach noch einmal, am "
+        "besten mit den Knöpfen. Ein zweites Teil bekommt ein eigenes Koordinatensystem, etwa G55."
     )
     assert no_start_with_shift(_with(suspended_x=7.0)).startswith(
         "Eine Verschiebung um X 7 mm ist mit G92.2 nur ausgesetzt, und G92.3 im Programm holt sie "
         "zurück. Programme starten hier nur ohne: In MDI G92.1 eingeben"
     )
     assert goes_without_shift(_with(shift_y=1.5)) == (
-        "Es gilt eine Verschiebung um Y 1,5 mm (G52 oder G92). Dieses Programm fährt ohne sie."
+        "Es gilt eine Verschiebung um Y 1,5 mm (G52 oder G92). Dieses Programm fährt ohne sie, und "
+        "kein anderes startet mit ihr."
     )
 
 
@@ -256,7 +259,7 @@ def _typed(*spots: tuple[int, int], shifts: Sequence[Vector] = ()) -> Known:
     Verschiebungen eingegeben hat."""
     numbers = frozenset(origin_number(*spot) for spot in spots)
     typed = {system: tuple(shifts) for system, _ in spots}
-    return Known(_with(), shift_typed=numbers, typed=typed)
+    return Known(_with(), maybe_shifted=numbers, shifts=typed)
 
 
 def test_what_somebody_has_typed_lies_elsewhere_for_sure() -> None:
@@ -281,56 +284,57 @@ SECOND_PART: Vector = (60.0, 0.0, 4.0)
             _typed(*ALL, shifts=[SECOND_PART]),
             _uses(1),
             _with(),
-            "In MDI ist eine Verschiebung um X 60 mm, Z 4 mm eingegeben oder zurückgenommen worden "
-            "(G52 oder G92). Dieses Programm fährt ohne, vom Nullpunkt G54 aus. Liegt das Teil "
-            "dort nicht, ihn neu setzen und neu prüfen.",
+            "In MDI oder von einem Programm ist eine Verschiebung um X 60 mm, Z 4 mm gesetzt oder "
+            "zurückgenommen worden (G52 oder G92). Programme fahren hier immer ohne, dieses vom "
+            "Nullpunkt G54 aus. Liegt das Teil dort nicht, ihn neu setzen und neu prüfen.",
         ),
         # „G92 Z0“ auf dem Teil, dann „G52 Z-1“: Dass beides nicht gilt, muss dastehen (B-174).
         (
             _typed(*ALL, shifts=[(0.0, 0.0, -1.0), (0.0, 0.0, 5.0)]),
             _uses(2),
             _with(),
-            "In MDI ist eine Verschiebung um Z -1 mm und eine um Z 5 mm eingegeben oder "
-            "zurückgenommen worden (G52 oder G92). Dieses Programm fährt ohne, vom Nullpunkt G55 "
-            "aus. Liegt das Teil dort nicht, G55 wählen, ihn neu setzen und neu prüfen.",
+            "In MDI oder von einem Programm ist eine Verschiebung um Z -1 mm und eine um Z 5 mm "
+            "gesetzt oder zurückgenommen worden (G52 oder G92). Programme fahren hier immer ohne, "
+            "dieses vom Nullpunkt G55 aus. Liegt das Teil dort nicht, G55 wählen, ihn neu setzen "
+            "und neu prüfen.",
         ),
         (
             _typed(*ALL, shifts=[SECOND_PART]),
             (_passes(1), *_uses(2)),
             _with(),
-            "In MDI ist eine Verschiebung um X 60 mm, Z 4 mm eingegeben oder zurückgenommen worden "
-            "(G52 oder G92). Dieses Programm fährt ohne, von den Nullpunkten G54 und G55 aus. In "
-            "G54 fährt dieses Programm vielleicht nur, ohne zu fräsen. Deshalb kann die Frage "
-            "wiederkommen. Liegt das Teil dort nicht, nacheinander G54 und G55 wählen, ihn neu "
-            "setzen und neu prüfen.",
+            "In MDI oder von einem Programm ist eine Verschiebung um X 60 mm, Z 4 mm gesetzt oder "
+            "zurückgenommen worden (G52 oder G92). Programme fahren hier immer ohne, dieses von "
+            "den Nullpunkten G54 und G55 aus. In G54 fährt dieses Programm vielleicht nur, ohne zu "
+            "fräsen. Deshalb kann die Frage wiederkommen. Liegt das Teil dort nicht, nacheinander "
+            "G54 und G55 wählen, ihn neu setzen und neu prüfen.",
         ),
         # In G54 hat er seither gefräst.
         (
             _typed((2, X), shifts=[SECOND_PART]),
             _uses(1, 2),
             _with(system=2.0),
-            "In MDI ist eine Verschiebung um X 60 mm, Z 4 mm eingegeben oder zurückgenommen worden "
-            "(G52 oder G92). Dieses Programm fährt ohne, vom Nullpunkt G55 aus. Liegt das Teil "
-            "dort nicht, ihn neu setzen und neu prüfen.",
+            "In MDI oder von einem Programm ist eine Verschiebung um X 60 mm, Z 4 mm gesetzt oder "
+            "zurückgenommen worden (G52 oder G92). Programme fahren hier immer ohne, dieses vom "
+            "Nullpunkt G55 aus. Liegt das Teil dort nicht, ihn neu setzen und neu prüfen.",
         ),
         # In G54 bohrt es nur in Z, und dort steht nichts mehr offen.
         (
             _typed((1, X), (2, X), shifts=[SECOND_PART]),
             (replace(IN_G54[0], axes=(Z,)), *_uses(2)),
             _with(system=2.0),
-            "In MDI ist eine Verschiebung um X 60 mm, Z 4 mm eingegeben oder zurückgenommen worden "
-            "(G52 oder G92). Dieses Programm fährt ohne, vom Nullpunkt G55 aus. Liegt das Teil "
-            "dort nicht, ihn neu setzen und neu prüfen.",
+            "In MDI oder von einem Programm ist eine Verschiebung um X 60 mm, Z 4 mm gesetzt oder "
+            "zurückgenommen worden (G52 oder G92). Programme fahren hier immer ohne, dieses vom "
+            "Nullpunkt G55 aus. Liegt das Teil dort nicht, ihn neu setzen und neu prüfen.",
         ),
         # Was ein Unterprogramm tat, weiß niemand, und ohne Notiz erst recht nicht.
         (
             _typed(*ALL),
             _uses(1),
             _with(),
-            "In MDI ist vielleicht eine Verschiebung eingegeben worden (G52, G92 oder ein "
-            "Unterprogramm mit M98), oder die Notiz dazu fehlt, etwa nach einem Update. Dieses "
-            "Programm fährt ohne, vom Nullpunkt G54 aus. Liegt das Teil dort nicht, ihn neu setzen "
-            "und neu prüfen.",
+            "Vielleicht hat jemand in MDI oder ein Programm eine Verschiebung gesetzt (G52, G92 "
+            "oder ein Unterprogramm mit M98), oder die Notiz dazu fehlt, etwa nach einem Update. "
+            "Programme fahren hier immer ohne, dieses vom Nullpunkt G54 aus. Liegt das Teil dort "
+            "nicht, ihn neu setzen und neu prüfen.",
         ),
     ],
     ids=["gone", "replaced", "passes by", "seen since", "another axis", "nobody knows"],
@@ -358,13 +362,37 @@ def test_who_follows_the_advice_ends_where_the_program_begins(known: Known, advi
     assert _text(one, _with(), known, (INHERITED, *IN_G55)).endswith(advice)
 
 
+def test_among_several_questions_every_advice_names_its_system() -> None:
+    """# SAFETY: G55 gilt, und beide Nullpunkte sind fraglich. „G54 wählen, ihn neu setzen“, und
+    danach „ihn neu setzen“ für G55: Da galt G54, und die Null von Teil 1 lag am zweiten (B-179)."""
+    now, known = _with(system=2.0), Known(_with(system=2.0), unclear=frozenset({5221, 5241}))
+    first, second = _found(now, known)
+    scene = Scene(now, known, _uses(1, 2), is_only_question=False)
+    assert explain(first, scene).endswith(
+        "Stimmt er nicht, G54 wählen, ihn neu setzen und neu prüfen."
+    )
+    assert explain(second, scene).endswith(
+        "Stimmt er nicht, G55 wählen, ihn neu setzen und neu prüfen."
+    )
+    # Auch eine Zeile in MDI gibt er erst ein, wenn das System gilt, um das es geht.
+    turned = _with(rotation=15.0, system=2.0)
+    (one, *_) = _found(turned, _with())[1:]
+    assert explain(one, replace(scene, now=turned, known=Known(_with()))).endswith(
+        "nicht, G54 wählen, in MDI G10 L2 P1 R0 eingeben (das dreht ihn zurück), X und Y neu "
+        "setzen und neu prüfen."
+    )
+    # Ist es die einzige Frage, gilt G55 noch, wenn er sie liest.
+    scene = Scene(now, replace(known, unclear=frozenset({5241})), IN_G55)
+    assert explain(second, scene).endswith("Stimmt er nicht, ihn neu setzen und neu prüfen.")
+
+
 def test_without_a_preview_the_dialog_names_no_system() -> None:
     (one,) = _found(_with(), _typed(*ALL, shifts=[SECOND_PART]))
     text = _text(one, _with(), _typed(*ALL, shifts=[SECOND_PART]), is_guess=True)
     assert text == (
-        "In MDI ist eine Verschiebung um X 60 mm, Z 4 mm eingegeben oder zurückgenommen worden "
-        "(G52 oder G92). Dieses Programm fährt ohne, vom Nullpunkt aus. Liegt das Teil dort nicht, "
-        "ihn neu setzen."
+        "In MDI oder von einem Programm ist eine Verschiebung um X 60 mm, Z 4 mm gesetzt oder "
+        "zurückgenommen worden (G52 oder G92). Programme fahren hier immer ohne. Liegt das Teil "
+        "nicht am Nullpunkt, ihn neu setzen."
     )
 
 
@@ -398,9 +426,10 @@ def test_a_zero_point_set_while_something_was_wrong_is_unclear() -> None:
     assert abs(one.put_right[origin_number(1, X)] - 5.0) > 1000.0
     assert one.put_right[origin_number(1, Y)] == 0.0
     assert _text(one, now, known) == (
-        "Ob der Nullpunkt G54 in X und Z stimmt, ist unklar: Beim Nullen galt eine Drehung aus "
-        "einem Programm oder die Länge eines anderen Werkzeugs, es lief nicht bis zum Ende, oder "
-        "die Notiz dazu fehlt, etwa nach einem Update. Stimmt er nicht, ihn neu setzen und neu "
+        "Ob der Nullpunkt G54 in X und Z stimmt, ist unklar: Beim Nullen galt eine Verschiebung "
+        "(G52, G92), eine Drehung aus einem Programm oder die Länge eines anderen Werkzeugs, es "
+        "lief nicht bis zum Ende, oder die Notiz dazu fehlt, etwa nach einem Update. Stimmt er "
+        "nicht, ihn neu setzen und neu "
         "prüfen."
     )
     everything = Known(_with(), unclear=frozenset(numbers_of(1)[:3]))
@@ -440,13 +469,16 @@ def test_a_rotation_must_be_taken_back_before_setting_the_zero_point_again() -> 
     now = _with(origin_x=5.0, rotation=60.0)
     (one,) = _found(now)
     assert "X um 5 mm, gedreht um 60°." in _text(one, now)
-    assert "In MDI dreht ihn G10 L2 P1 R0 zurück. Danach X und Y neu setzen" in _text(one, now)
+    assert _text(one, now).endswith(
+        "Stimmt er nicht, in MDI G10 L2 P1 R0 eingeben (das dreht ihn zurück), X und Y neu setzen "
+        "und neu prüfen."
+    )
     (alone,) = _found(now, _with(origin_x=5.0))
     assert "ist verstellt: gedreht um 60°." in _text(alone, now, _with(origin_x=5.0))
     # Kannte er ihn gedreht, gehört er dorthin. Mit R0 käme die Frage gleich noch einmal.
     known = _with(origin_x=5.0, rotation=12.5)
     assert "gedreht um 47,5°." in _text(alone, now, known)
-    assert "In MDI dreht ihn G10 L2 P1 R12.5 zurück." in _text(alone, now, known)
+    assert "in MDI G10 L2 P1 R12.5 eingeben (das dreht ihn zurück)" in _text(alone, now, known)
 
 
 def test_what_he_has_read_or_typed_and_not_seen_is_asked_about() -> None:
@@ -465,15 +497,15 @@ def test_what_he_has_read_or_typed_and_not_seen_is_asked_about() -> None:
     )
     assert _text(one, moved, known) == (
         "Der Nullpunkt G54 ist verstellt: X um 45 mm. Das war ein Programm oder eine Zeile in MDI "
-        "(G10). Der Nullpunkt G54 liegt in Z, wo er zuletzt genullt oder gefräst wurde. In einem "
-        "Startdialog oder in einer Zeile in MDI (G10) stand seither etwas anderes. Stimmt er "
-        "nicht, ihn neu setzen und neu prüfen."
+        "(G10). Der Nullpunkt G54 liegt in Z, wo er zuletzt genullt oder gefräst wurde. Seither "
+        "stand in einem Startdialog etwas anderes, oder in MDI ist eine Zeile mit G10 eingegeben "
+        "worden. Stimmt er nicht, ihn neu setzen und neu prüfen."
     )
     (one,) = _found(before, known)
     assert _text(one, before, known) == (
-        "Der Nullpunkt G54 liegt in X und Z, wo er zuletzt genullt oder gefräst wurde. In einem "
-        "Startdialog oder in einer Zeile in MDI (G10) stand seither etwas anderes. Stimmt er "
-        "nicht, ihn neu setzen und neu prüfen."
+        "Der Nullpunkt G54 liegt in X und Z, wo er zuletzt genullt oder gefräst wurde. Seither "
+        "stand in einem Startdialog etwas anderes, oder in MDI ist eine Zeile mit G10 eingegeben "
+        "worden. Stimmt er nicht, ihn neu setzen und neu prüfen."
     )
     # Gedreht hängen X und Y an beiden Zahlen. Ist eine anders, liegt keine Achse, wo sie lag.
     known = Known(_with(rotation=30.0), doubted=frozenset({x, y}))

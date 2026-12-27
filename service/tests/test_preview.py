@@ -10,6 +10,7 @@ from array import array
 from dataclasses import fields, replace
 from datetime import UTC, datetime
 from itertools import pairwise
+from operator import sub
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -40,12 +41,13 @@ from core.preview.job import (
     WrongLength,
     job_from_options,
 )
-from core.preview.program_text import MARK, Block, ProgramText
+from core.preview.program_text import MARK, Block, ProgramText, may_shift
 from core.preview.recorder import Limits, Recorder
 from core.preview.worker import write_document, write_route
 from core.route import Route
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES, SKIPS_OPTIONAL_BLOCKS
 from core.zero_points import (
+    LastingShift,
     SystemUse,
 )
 from tests.preview_double import MM, FakeGcode, doubles
@@ -421,8 +423,13 @@ def _cuts_of(lines: str) -> dict[int, bool]:
 
 
 def _systems_after(lines: str, shift: float = 0.0) -> tuple[SystemUse, ...]:
-    program = [line.strip() for line in lines.split(";")]
-    start = StartState((0.0, 0.0, 0.0), Offsets(1, g92=(0.0, 0.0, shift)))
+    return _summary_after(lines, (0.0, 0.0, shift)).systems
+
+
+def _summary_after(lines: str, starts_with: Vector = (0.0, 0.0, 0.0)) -> Summary:
+    """Fahre das wie LinuxCNC. Alle Nullpunkte liegen bei 0, und dort steht auch das Werkzeug."""
+    program, shift = [line.strip() for line in lines.split(";")], [*starts_with]
+    start = StartState((0.0, 0.0, 0.0), Offsets(1, g92=starts_with))
     recorder = make_recorder(text=ProgramText("\n".join(program).encode()), start=start)
     at, in_steps = [0.0, 0.0, 0.0], False
     for number, line in enumerate(program, start=1):
@@ -435,27 +442,33 @@ def _systems_after(lines: str, shift: float = 0.0) -> tuple[SystemUse, ...]:
         if words and words[0] == "M6":
             begin_line(recorder, -1)
             at[2] = 100.0
-            recorder.straight_traverse(*inches(at[0], at[1], at[2] - shift), *(0.0,) * 6)
+            recorder.straight_traverse(*inches(*map(sub, at, shift)), *(0.0,) * 6)
             begin_line(recorder, number)  # Danach geht derselbe Satz weiter.
-        if words and words[0] in {"G92.1", "G52"}:
-            shift = float(words[1][1:]) if len(words) > 1 else 0.0
-            recorder.set_g92_offset(0.0, 0.0, shift / 25.4, *(0.0,) * 6)
+        if words and words[0] in {"G92.1", "G92.2", "G52", "G92", "G[90+2]"}:
+            shift = [0.0] * 3 if words[0] in {"G92.1", "G92.2"} else shift
+            for axis, value in (("XYZ".index(w[0]), float(w[1:])) for w in words[1:]):
+                shift[axis] = value if words[0] == "G52" else at[axis] - value
+            recorder.set_g92_offset(*inches(*shift), *(0.0,) * 6)
             words = words[:1]
         by_machine = bool(words) and words[0] in {"G53", "G28"}
         is_feed = "G1" in words
+        if words and words[0] == "G38.2":
+            at[2] = float(words[1][1:]) + shift[2]
+            recorder.straight_probe(*inches(*map(sub, at, shift)), *(0.0,) * 6)
+            words = []
         if words and words[0] == "G2":
             at[0], at[1] = float(words[1][1:]), float(words[2][1:])
-            arc_to(recorder, (at[0], at[1], at[2] - shift), (at[0], at[1] + 5.0), -1)
+            arc_to(recorder, (at[0], at[1], at[2] - shift[2]), (at[0], at[1] + 5.0), -1)
             words = []
         if words == ["G28"]:
             at = [100.0, 100.0, 100.0]
         for axis, value in ((" XYZ".index(w[0]) - 1, float(w[1:])) for w in words if w[0] in "XYZ"):
-            offset = 0.0 if by_machine or axis != 2 else shift
+            offset = 0.0 if by_machine or in_steps else shift[axis]
             at[axis] = 100.0 if words[0] == "G28" else at[axis] * in_steps + value + offset
         if words and words[0] in {"G0", "G1", "G53", "G28"}:
             move = recorder.straight_feed if is_feed else recorder.straight_traverse
-            move(*inches(at[0], at[1], at[2] - shift), *(0.0,) * 6)
-    return recorder.finish().systems
+            move(*inches(*map(sub, at, shift)), *(0.0,) * 6)
+    return recorder.finish()
 
 
 @pytest.mark.parametrize(
@@ -545,6 +558,116 @@ def test_a_height_of_the_machine_is_not_one_of_the_program(up: str) -> None:
     assert _cuts_of(f"G0 X10 Y30; {up}; G0 X5 Y5; G1 X50 Y50") == {1: True}
 
 
+ALL_AXES = (0, 1, 2)
+CUT = "G0 X10 Y30 Z5; G1 Z-2; G0 Z5"
+
+
+@pytest.mark.parametrize(
+    ("lines", "axes", "shift"),
+    [
+        # Als Null gilt, wo das Werkzeug beim Start steht, auch wenn es danach selbst aufräumt.
+        (f"G92 X-50 Y-10 Z-5; {CUT}", ALL_AXES, (50.0, 10.0, 5.0)),
+        (f"G92 X-50 Y-10 Z-5; {CUT}; G92.1", ALL_AXES, (50.0, 10.0, 5.0)),
+        (f"G92 Z-5; {CUT}", (2,), (0.0, 0.0, 5.0)),
+        ("G91 G0 X50; G90; G92 X0; G0 X5", (0,), (50.0, 0.0, 0.0)),
+        # Oder eine Stelle der Maschine, auch nach einem langen Schnitt, etwa für das nächste Teil.
+        ("G53 G0 X50 Y10; G92 X0 Y0; G0 X5", (0, 1), (50.0, 10.0, 0.0)),
+        (f"{CUT}; G53 G0 X50 Y10; G92 X0 Y0; G0 X5", (0, 1), (50.0, 10.0, 0.0)),
+        ("G28; G92 X0 Y0 Z0; G0 X5", ALL_AXES, (100.0, 100.0, 100.0)),
+        ("G0 Z5; M6; G92 Z0; G0 X5", (2,), (0.0, 0.0, 100.0)),
+        # Angetastet ist die Stelle auch keine im Nullpunktsystem.
+        ("G0 X10 Y30 Z5; G38.2 Z-7; G92 Z0; G0 Z5", (2,), (0.0, 0.0, -7.0)),
+        # Auch wenn dort schon ein Nullpunkt liegt. Einen anderen gibt es ja auch noch.
+        (f"G92 X0 Y0 Z0; {CUT}", ALL_AXES, (0.0, 0.0, 0.0)),
+        ("G92 Y0; G0 X5", (1,), (0.0, 0.0, 0.0)),
+        # Was berechnet ist, steht nicht da.
+        ("G[90+2] X-50; G0 X5", (0,), (50.0, 0.0, 0.0)),
+        # Damit fährt es selbst nicht. Sie ist also für das nächste.
+        ("G52 X60", ALL_AXES, (60.0, 0.0, 0.0)),
+        ("G52 X60; G53 G0 Z0", ALL_AXES, (60.0, 0.0, 0.0)),
+        (f"{CUT}; G0 X1; G52 Y30", ALL_AXES, (0.0, 30.0, 0.0)),
+        (f"G92 Z-5; {CUT}; G52 X60", ALL_AXES, (60.0, 0.0, 5.0)),
+    ],
+)
+def test_a_program_that_zeroes_itself_is_known(
+    lines: str, axes: tuple[int, ...], shift: Vector
+) -> None:
+    """# SAFETY: Für den Bediener ist das vielleicht der Nullpunkt, der von da an gilt. Das nächste
+    Programm weiß davon nichts und fuhr 50 mm daneben (B-178)."""
+    lasting = _summary_after(lines).lasting_shift
+    assert lasting is not None and lasting.axes == axes
+    assert lasting.shift == pytest.approx(shift)
+
+
+@pytest.mark.parametrize("lines", ["G52 X60", f"G52 X60; {CUT}; G52 X60"])
+def test_a_file_that_sets_the_same_shift_once_more_means_it(lines: str) -> None:
+    """# SAFETY: „G52 X60“ gilt noch von vorher, und seine Datei für das zweite Teil setzt es noch
+    einmal. Dabei ändert sich nichts, und trotzdem rechnet er danach damit."""
+    lasting = _summary_after(lines, (60.0, 0.0, 0.0)).lasting_shift
+    assert lasting is not None and lasting.axes == ALL_AXES
+    assert lasting.shift == pytest.approx((60.0, 0.0, 0.0))
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        # Diese Stelle hängt an seinem Nullpunkt. Rückt er ihn, rückt sie mit.
+        "G38.2 Z-7; G0 Z5; G92 Z0; G0 X5",
+        "G0 X50; G92 X0; G0 X5",
+        f"{CUT}; G92 X0 Y0; G0 X5",
+        # Eigene Kopien, auch wenn die letzte Verschiebung stehen bleibt.
+        f"G52 X60; {CUT}; G52 X120; {CUT}",
+        f"{CUT}; {CUT}; G52 X60; {CUT}; G0 X1; G52 X0",
+        # Beim Wechsel des Systems nennt LinuxCNC sie noch einmal.
+        "G52 X60; G0 X10; G55; G53 G0 Z90",
+        "G52 X60; G52 X0",
+        "G52 X60; G92.2",
+        "G53 G0 Z90",
+        CUT,
+    ],
+)
+@pytest.mark.parametrize("starts_with", [(0.0, 0.0, 0.0), (60.0, 0.0, 0.0)])
+def test_copies_of_its_own_are_no_zero_point_for_the_next(lines: str, starts_with: Vector) -> None:
+    """Sonst käme nach jedem Programm mit zwei Teilen eine Frage. Was schon beim Start galt, hat es
+    nicht gesetzt."""
+    assert _summary_after(lines, starts_with).lasting_shift is None
+
+
+@pytest.mark.parametrize(
+    ("text", "may"),
+    [
+        ("G21 G90\nG92 X0 Y0\nM2", True),
+        ("g 092 x0", True),
+        ("G17G92.0Z0", True),
+        ("N10 G52 X60", True),
+        ("G[90+2] X0", True),
+        ("G#1 X0", True),
+        ("M98 P100", True),
+        ("o<two> call [1]", True),
+        ("(nullt mit G92)", True),
+        # Zum Warmlaufen, und so beginnen viele.
+        ("G21 G90 G92.1\nM3 S5000\nG4 P600", False),
+        ("G92.2\nG920 X1\nM980\nG1 X52 Y92 F1200", False),
+    ],
+)
+def test_without_a_preview_the_text_tells_whether_it_may_shift(text: str, may: bool) -> None:
+    assert may_shift(text.encode()) is may
+
+
+def test_only_a_program_that_zeroes_itself_has_to_be_seen_whole() -> None:
+    """Viele beginnen mit „G92.1“. Ohne die Abkürzung dauerte ihre Vorschau um die Hälfte länger."""
+    for text, zeroes in (("G92 X0", True), ("G[90+2] X0", True), ("G92.1", False), ("G10", False)):
+        assert ProgramText(text.encode()).zeroes_by_shift is zeroes, text
+
+
+def test_a_computed_choice_of_a_system_is_no_zeroing() -> None:
+    """LinuxCNC nennt dabei die Verschiebung noch einmal. Sie ist dieselbe wie davor."""
+    recorder = make_recorder(text=ProgramText(b"G#1 X5"))
+    choose_system(recorder, 2)
+    recorder.straight_traverse(*inches(5.0, 0.0, 0.0), *(0.0,) * 6)
+    assert recorder.finish().lasting_shift is None
+
+
 def test_only_the_axes_that_go_to_a_place_of_the_system_count() -> None:
     """Nach X und Y in Maschinenkoordinaten hat er von G54 nur die Höhe gesehen."""
     (use,) = _systems_after("G53 G0 X10 Y30; G0 Z5; G1 Z-2")
@@ -556,6 +679,34 @@ def test_only_the_axes_that_go_to_a_place_of_the_system_count() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("lines", "uses"),
+    [
+        # Mit eigener Null ist gleichgültig, wo G54 liegt. Gesehen hat er davon auch nichts.
+        (f"G92 X-50 Y-10 Z-5; {CUT}", {}),
+        # Z nullt es selbst, X und Y nicht.
+        (f"G92 Z-5; {CUT}", {1: ((0, 1), True)}),
+        # Danach nimmt es das zurück, in einer Achse oder ganz.
+        (f"G92 X-50 Y-10 Z-5; {CUT}; G92.1; G0 X0 Y0", {1: ((0, 1), False)}),
+        (f"G92 X-50 Y-10 Z-5; {CUT}; G52 Y0; {CUT}", {1: ((1,), True)}),
+        (f"G92 X0 Y0 Z0; {CUT}; G92.1; {CUT}", {1: ((0, 1, 2), True)}),
+        (f"G92 X0 Y0 Z0; {CUT}", {}),
+        (f"G92 X-50 Y-10 Z-5; {CUT}; G54 X5; G92.3; {CUT}", {}),
+        (f"G92 X0 Y0 Z0; {CUT}; G52 X0; {CUT}", {1: ((0,), True)}),
+        # In G55 führt dieselbe Verschiebung woandershin.
+        (f"G92 X-50 Y-10 Z-5; {CUT}; G55; {CUT}", {2: ((0, 1, 2), True)}),
+        # Und so hängt sie an G54.
+        (f"G0 X10 Y30; G92 X0 Y0; {CUT}", {1: ((0, 1, 2), True)}),
+    ],
+)
+def test_where_a_program_has_zeroed_itself_no_zero_point_counts(
+    lines: str, uses: dict[int, tuple[tuple[int, ...], bool]]
+) -> None:
+    """# SAFETY: Sonst gälte G54 als gesehen, und gefräst hat es am Teil von heute (B-178)."""
+    found = _summary_after(lines).systems
+    assert {use.system: (use.axes, use.cuts) for use in found} == uses
+
+
 def test_the_shortcut_for_long_programs_sees_no_cut_too_many(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -565,18 +716,21 @@ def test_the_shortcut_for_long_programs_sees_no_cut_too_many(
     dice = random.Random(8)
     lines = (
         *("G54", "G55", "G92.1", "G52 Z-4", "G52 Z3", "G53 G0 Z90", "G91 G28 Z0", "G90", "M6"),
+        *("G52 X60", "G52 X0"),
         *("G0 X10 Y30", "G0 Z5", "G1 Z-2", "G1 X20 Y5", "G1 Z20", "G0 X10 Y30 Z5", "G1 X5 Z-3"),
     )
     programs = ["; ".join(dice.choices(lines, k=dice.randint(4, 30))) for _ in range(400)]
-    quickly = [_systems_after(program, shift=-4.0) for program in programs]
+    quickly = [_summary_after(program, (0.0, 0.0, -4.0)) for program in programs]
 
     def never_rests(recorder: Recorder, name: str, value: object) -> None:
         object.__setattr__(recorder, name, None if name == "_nothing_new_in" else value)
 
     monkeypatch.setattr(Recorder, "__setattr__", never_rests)
     seen_whole = 0
-    for program, found in zip(programs, quickly, strict=True):
-        exactly = _systems_after(program, shift=-4.0)
+    for program, summary in zip(programs, quickly, strict=True):
+        found, whole = summary.systems, _summary_after(program, (0.0, 0.0, -4.0))
+        exactly = whole.systems
+        assert summary.lasting_shift == whole.lasting_shift, program
         assert [replace(use, cuts=True) for use in found] == [
             replace(use, cuts=True) for use in exactly
         ], program
@@ -914,6 +1068,7 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         low_start_line_after_a_stop=20,
         zero_from_start_line=21,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
+        lasting_shift=LastingShift((0, 2), (43.0, 44.0, 45.0)),
         systems=(SystemUse(38, 39, True, axes=(1,), cuts=False),),
         differences=(None, 42),
         probing_line=22,

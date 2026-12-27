@@ -20,7 +20,7 @@ from core.program_store import ProgramStore, ProgramStoreError
 from core.state_machine import COORDINATE_SYSTEMS
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
-from core.zero_points import FIXED_PLACES, SystemUse, ZeroPoints, origin_number
+from core.zero_points import FIXED_PLACES, LastingShift, SystemUse, ZeroPoints, origin_number
 from tests.fakes import (
     FakeMachineControl,
     FakePreviews,
@@ -551,6 +551,8 @@ class Zeros:
 
     def __init__(self, shop: Shop) -> None:
         self.shop, self.control = shop, shop.control
+        self.lasting_shift: LastingShift | None = None
+        """So nullt oder verschiebt das geladene Programm selbst."""
         shop.load()
 
     def loads(self, way: Way = way_in_the_system_that_holds, chooses: int = 0) -> None:
@@ -561,7 +563,7 @@ class Zeros:
         """Prüfe das Programm und nenne die Fragen."""
         system = self._chooses or COORDINATE_SYSTEMS.index(self.control.active_wcs) + 1
         use = SystemUse(system, 1, is_chosen=self._chooses != 0)
-        self.shop.previews.summary = replace(FITS, systems=(use,))
+        self.shop.previews.summary = replace(FITS, systems=(use,), lasting_shift=self.lasting_shift)
         return _codes(self.shop.check())
 
     def runs(self, *confirmed: str) -> None:
@@ -711,12 +713,90 @@ def test_a_program_that_takes_it_back_itself_may_start(zeros: Zeros) -> None:
     zeros.loads(way_without_shift())
     assert zeros.asks() == ["shift_ignored"]
     assert zeros.says() == (
-        "Es gilt eine Verschiebung um Z -8 mm (G52 oder G92). Dieses Programm fährt ohne sie."
+        "Es gilt eine Verschiebung um Z -8 mm (G52 oder G92). Dieses Programm fährt ohne sie, und "
+        "kein anderes startet mit ihr."
     )
     zeros.starts()
     # Stoppt er es, bevor es so weit kam, gilt sie noch.
     zeros.loads()
     assert zeros.asks() == ["shift_active"]
+
+
+def test_the_dialog_shows_where_programs_start_from(zeros: Zeros) -> None:
+    """# SAFETY: Mit „G52 X60“ zeigte er X 70, und das Programm fuhr von X 10 aus (B-182)."""
+    zeros.runs()
+    zeros.control.g92 = (60.0, 0.0, -8.0)
+    for way in (way_without_shift(), way_in_the_system_that_holds):
+        zeros.loads(way)
+        zeros.asks()
+        data = zeros.shop.check()["data"]
+        assert isinstance(data, dict)
+        assert data["origin"]["position"] == zeros.control.origin
+
+
+@pytest.mark.parametrize("ends", ["finished", "stopped"])
+def test_the_zero_point_of_one_program_is_a_question_for_the_next(zeros: Zeros, ends: str) -> None:
+    """# SAFETY: Das Schruppen nullt mit G92 selbst am Teil von heute und räumt danach auf. Das
+    Schlichten fuhr ohne ein Wort vom Nullpunkt von gestern aus (B-178)."""
+    zeros.runs()
+    zeros.control.finishes = {"program.start"} if ends == "finished" else set()
+    zeros.lasting_shift = LastingShift((0, 1, 2), (50.0, 10.0, 5.0))
+    zeros.loads(lambda _zero: "wo das Werkzeug steht")
+    for _ in range(2):  # Sich selbst fragt es nach nichts.
+        zeros.runs()
+    zeros.lasting_shift = None
+    zeros.loads()
+    assert zeros.asks() == ["shift_changed"]
+    assert "eine Verschiebung um X 50 mm, Y 10 mm, Z 5 mm gesetzt" in zeros.says()
+    zeros.control.finishes = {"program.start"}
+    zeros.starts("shift_changed")
+    assert zeros.asks() == []
+
+
+@pytest.mark.parametrize(("text", "asks"), [("G92 X0 Y0", ["shift_changed"]), ("G4 P600", [])])
+def test_without_a_preview_a_program_may_have_zeroed_itself(
+    zeros: Zeros, text: str, asks: list[str]
+) -> None:
+    """# SAFETY: Dann sagt nur sein Text, ob es das vielleicht tut. Eines zum Warmlaufen tut es
+    nicht, und danach fragt auch niemand."""
+    zeros.runs()
+    zeros.shop.store.put("own.ngc", f"G21 G90\n{text}\nM2\n")
+    zeros.shop.load("own.ngc")
+    zeros.shop.previews.error = PreviewError("Endlos.", reason="preview_limit")
+    assert _codes(zeros.shop.check()) == ["preview_failed"]
+    zeros.starts("preview_failed")
+    zeros.shop.previews.error = None
+    zeros.shop.load()
+    assert zeros.asks() == asks
+
+
+def test_who_is_asked_more_than_once_reads_the_name_of_each_system(zeros: Zeros) -> None:
+    """# SAFETY: G55 gilt. „G54 wählen, ihn neu setzen“, und zu G55 nur „ihn neu setzen“: Da gilt
+    schon G54, und dessen Null liegt danach am zweiten Schraubstock (B-179)."""
+    zeros.runs()
+    zeros.control.active_wcs = "g55"
+    zeros.chooses("g55")
+    zeros.types("G10 L2 P2 X0")
+    zeros.loads(way_in(2), chooses=2)
+    assert zeros.asks() == ["origin_changed"]
+    assert "Stimmt er nicht, ihn neu setzen und" in zeros.says()
+    zeros.types("G92.3")
+    assert zeros.asks() == ["shift_changed", "origin_changed"]
+    assert zeros.says().count("G55 wählen, ihn neu setzen und") == 2
+
+
+def test_the_question_about_another_system_counts_as_well(zeros: Zeros) -> None:
+    """# SAFETY: Wer danach G54 wählt, setzt sonst mit „ihn neu setzen“ den falschen."""
+    zeros.runs()
+    zeros.types("G10 L2 P2 X0")
+    zeros.runs("origin_changed", "wcs_changed")
+    zeros.zeroes("x", "y", "z")
+    zeros.loads(way_in(2), chooses=2)
+    assert zeros.asks() == ["origin_changed", "wcs_changed"]
+    # Auch wenn nach einem Stopp G55 schon gilt.
+    zeros.control.active_wcs = "g55"
+    assert zeros.asks() == ["origin_changed", "wcs_changed"]
+    assert "Stimmt er nicht, G55 wählen, ihn neu setzen und" in zeros.says()
 
 
 def test_a_suspended_shift_that_a_program_brings_back_stops_the_start(zeros: Zeros) -> None:
@@ -770,8 +850,8 @@ def test_every_typed_shift_is_one_question_in_each_vice(zeros: Zeros, back: str)
     for system in (1, 2):
         zeros.loads(way_in(system), chooses=system)
         assert zeros.asks() == ["shift_changed"]
-        assert "In MDI ist eine Verschiebung um X 60 mm eingegeben oder zurück" in zeros.says()
-        assert f"Dieses Programm fährt ohne, vom Nullpunkt G5{3 + system} aus." in zeros.says()
+        assert "Programm ist eine Verschiebung um X 60 mm gesetzt oder zurückgen" in zeros.says()
+        assert f"immer ohne, dieses vom Nullpunkt G5{3 + system} aus." in zeros.says()
         zeros.runs("shift_changed")
         zeros.runs()
 
@@ -803,7 +883,7 @@ def test_a_button_does_not_hide_a_typed_shift(zeros: Zeros) -> None:
     assert zeros.asks() == ["shift_active"]
     zeros.shifts("G92.1")
     assert zeros.asks() == ["shift_changed"]
-    assert "eine Verschiebung um X 60 mm, Z 4 mm eingegeben" in zeros.says()
+    assert "eine Verschiebung um X 60 mm, Z 4 mm gesetzt" in zeros.says()
     # Jetzt hat er es gelesen. Nullt er noch einmal, wie der Dialog es rät, ist es gut.
     zeros.zeroes("x", "y", "z")
     assert zeros.asks() == []
@@ -824,7 +904,7 @@ def test_every_typed_zero_point_is_one_question(zeros: Zeros, line: str, x: floa
     if x is not None:
         zeros.control.origin["x"] = x
     assert zeros.asks() == ["origin_changed"]
-    assert "Zeile in MDI (G10)" in zeros.says()
+    assert "in MDI (G10)" in zeros.says() or "eine Zeile mit G10" in zeros.says()
     zeros.runs("origin_changed")
     zeros.runs()
     # Mit dem Knopf gesetzt, ist es keine.
@@ -839,7 +919,7 @@ def test_what_a_line_does_not_say_is_a_question(zeros: Zeros) -> None:
     zeros.types("o<null> call")
     zeros.control.origin["x"] = 30.0
     assert zeros.asks() == ["shift_changed", "origin_changed"]
-    assert "vielleicht eine Verschiebung eingegeben worden (G52, G92 oder ein Unter" in zeros.says()
+    assert "Vielleicht hat jemand in MDI oder ein Programm eine Verschiebung ges" in zeros.says()
 
 
 @pytest.mark.parametrize("what", ["wrong length", "aborted change", "to the side"])
@@ -881,7 +961,7 @@ def test_what_a_second_window_may_not_do_takes_nothing_from_the_first(zeros: Zer
     control.finish_the_last()
     zeros.loads(way_without_shift())
     assert zeros.asks() == ["shift_changed", "shift_ignored"]
-    assert "um X 60 mm eingegeben oder zurückgenommen" in zeros.says()
+    assert "um X 60 mm gesetzt oder zurückgenommen" in zeros.says()
 
 
 def test_two_devices_never_set_something_at_the_same_moment(zeros: Zeros) -> None:
@@ -1126,7 +1206,6 @@ def test_the_dialog_names_the_zero_point_that_the_program_chooses(zeros: Zeros) 
         "wcs": "g55",
         "position": {"x": 7.0, "y": 0.0, "z": -9.5},
         "rotation_deg": 30.0,
-        "g92_active": False,
         "changed_at": "2026-12-26T12:00:00.000Z",
     }
     zeros.loads()

@@ -35,23 +35,18 @@ def test_a_shift_is_named_whatever_its_axis_and_sign() -> None:
         assert position["shifted"] is any(shift)
 
 
-def test_the_origin_is_where_the_work_position_is_zero() -> None:
-    """Der Startdialog zeigt ihn, also muss er zu den angezeigten Positionen passen."""
+def test_the_zero_point_is_where_the_work_position_is_zero() -> None:
+    """Damit rechnet die Startprüfung, also muss er zu den angezeigten Positionen passen."""
     shifts = {
         "g5x_offset": (3.0, 4.0, -7.0),
         "g92_offset": (1.0, 2.0, 0.5),
         "rotation_xy": 90.0,
     }
-    origin = _document(**shifts)["origin"]
-    position = origin["position"]
-    assert isinstance(position, dict)
-    x, y, z = position.values()
+    place = Offsets.of(_stat(**shifts)).zero_point
 
-    there = _document(actual_position=(x, y, z), **shifts)
+    there = _document(actual_position=place, **shifts)
 
     assert there["position"]["work"] == pytest.approx({"x": 0.0, "y": 0.0, "z": 0.0})
-    assert (origin["rotation_deg"], origin["g92_active"]) == (90.0, True)
-    assert _document()["origin"]["g92_active"] is False
 
 
 def test_the_whole_tool_offset_reaches_the_service() -> None:

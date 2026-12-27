@@ -528,7 +528,7 @@ def test_rounded_corners_are_only_a_note(profile: MachineProfile) -> None:
         (Extent(-900.0, 10.0, 4), INSIDE[1], INSIDE[2]), rounding_line=2, unset_parameter=UNSET
     )
     findings = _find(profile, preview)
-    origin = Origin("g54", dict.fromkeys("xyz", 0.0), 0.0, False, None)
+    origin = Origin("g54", dict.fromkeys("xyz", 0.0), 0.0, None)
 
     assert [(finding.code, finding.as_document()["severity"]) for finding in findings] == [
         ("travel_exceeded", "block"),
@@ -567,7 +567,7 @@ def test_only_a_certain_range_is_guarded(
     profile: MachineProfile, preview: Summary, known: bool
 ) -> None:
     """Sonst bräche der Maschinenprozess ein Programm ab, das der Bediener bestätigt hat."""
-    origin = Origin("g54", dict.fromkeys("xyz", 0.0), 0.0, False, None)
+    origin = Origin("g54", dict.fromkeys("xyz", 0.0), 0.0, None)
     check = ProgramCheck(
         "part.ngc", 1, _find(profile, preview), origin, profile.axes, preview.extents
     )
@@ -722,7 +722,7 @@ def test_blocking_findings_come_first(
 
 
 def _check(profile: MachineProfile, *findings: Finding) -> ProgramCheck:
-    origin = Origin("g54", {"x": 1.0, "y": 2.0, "z": -3.0}, 0.0, False, None)
+    origin = Origin("g54", {"x": 1.0, "y": 2.0, "z": -3.0}, 0.0, None)
     return ProgramCheck("part.ngc", 7, findings, origin, profile.axes)
 
 

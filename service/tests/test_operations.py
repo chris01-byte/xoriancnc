@@ -12,7 +12,7 @@ from typing import cast
 
 import pytest
 
-from core.machine.offsets import modes_of
+from core.machine.offsets import Offsets, modes_of
 from core.machine.process import EXIT_CONTROL_FAILED, TICK_SECONDS
 from core.state_machine import PROGRAM_START_CODES
 from core.tool_data import ToolData, ToolsInUse, tool_documents
@@ -1350,13 +1350,11 @@ def test_after_an_abort_the_display_shows_what_the_next_move_uses(how: str) -> N
     machine.g92_offset = interpreter.g92 = (-3.0, *(0.0,) * 8)
     machine.rotation_xy = interpreter.rotation = 90.0
     bench.run_for(3 * TICK_SECONDS)
-    fields = ("active_wcs", "origin", "position", "tool_offset", "tool", "offsets")
+    fields = ("active_wcs", "position", "tool_offset", "tool", "offsets")
     before = {name: bench.status["machine"][name] for name in fields}  # type: ignore[index]
-    assert before["origin"] == {
-        "position": pytest.approx({"x": 100.0, "y": 47.0, "z": -10.0}),
-        "rotation_deg": 90.0,
-        "g92_active": True,
-    }
+    offsets = Offsets.from_document(before["offsets"])
+    assert offsets.zero_point == pytest.approx((100.0, 47.0, -10.0))
+    assert offsets.rotation_deg == 90.0 and any(offsets.g92)
     assert before["position"]["work"] == pytest.approx({"x": -47.0, "y": 40.0, "z": 5.0})
     bench.loaded([Stop(1), Move(2, 80.0)])
     assert bench.request("program.start")["status"] == "accepted"

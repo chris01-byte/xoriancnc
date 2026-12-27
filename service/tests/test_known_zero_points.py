@@ -31,6 +31,8 @@ DRILL = "G21 G90\nG0 Z5\nG0 X10 Y30\nG1 Z-2 F1200\nG0 Z20\nM2\n"
 """Ein gewöhnliches Programm. Es bohrt bei X10 Y30."""
 _PART = "G0 Z5\nG0 X10 Y10\nG1 Z-1 F1200\nG1 X40\nG0 Z5\n"
 TWO_PARTS = f"G21 G90\nG52 X0 Y0\n{_PART}G52 X60\n{_PART}G52 X0\nG0 Z20\nM2\n"
+ZEROES_ITSELF = DRILL.replace("G0 Z5", "G92 X0 Y0 Z0\nG0 Z5", 1)
+"""Dieses nimmt als Nullpunkt, wo das Werkzeug beim Start steht."""
 
 
 @pytest.fixture(scope="module")
@@ -151,13 +153,13 @@ def test_a_program_that_takes_the_shift_back_itself_may_start(
     workplace: Workplace, observer: Observer, line: str
 ) -> None:
     """Dann bohrt es, wo es soll. Der Dialog sagt es nur dazu."""
-    assert workplace.run_to_the_end("G21 G90 G54\nG52 X60 Z4\nM2\n") == "finished"
+    assert workplace.run_to_the_end("G21 G90 G54\nG52 X60 Z4\nG0 X0\nM2\n") == "finished"
     workplace.load(DRILL.replace("G0 Z5", f"{line}\nG0 Z5", 1))
     finding = _finding(workplace, "shift_ignored")
     assert (finding["severity"], finding["line"]) == ("note", None)
     assert finding["message"] == (
         "Es gilt eine Verschiebung um X 60 mm, Z 4 mm (G52 oder G92). Dieses Programm fährt ohne "
-        "sie."
+        "sie, und kein anderes startet mit ihr."
     )
     assert _drills_at(workplace, observer) == (110.0, 130.0)
     workplace.load(DRILL)
@@ -186,7 +188,7 @@ def test_who_zeroes_with_g92_is_led_to_the_buttons(
     _sets_zero_at(workplace, 150, 100, -20, "G92 X0 Y0 Z0")
     workplace.load(DRILL)
     message = _finding(workplace, "shift_active")["message"]
-    assert "In MDI G92.1 eingeben und neu prüfen. Wer mit G92 genullt hat, setzt den" in message
+    assert "In MDI G92.1 eingeben und neu prüfen. Wer in MDI genullt hat, mit G92 oder" in message
     workplace.type("G92.1")
     message = _finding(workplace, "shift_changed")["message"]
     assert "Liegt das Teil dort nicht, ihn neu setzen und neu prüfen." in message
@@ -205,10 +207,56 @@ def test_the_button_takes_a_shift_back_and_sets_zero_right_here(
         workplace.accept("wcs.zero_axis", axis=axis)
     basis = workplace.rig.runtime.basis()
     assert workplace.rig.machine["position"]["work"]["x"] == pytest.approx(0.0, abs=1e-3)  # type: ignore[index]
-    assert basis.origin.position["x"] == pytest.approx(150.0, abs=1e-3)
+    assert basis.zero[5221] == pytest.approx(150.0, abs=1e-3)
     assert not basis.zero.is_shifted
     workplace.load(DRILL)
     assert _drills_at(workplace, observer) == (160.0, 150.0)
+
+
+# ---- Programme, die selbst nullen ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("who_tidies_up", ["the program", "the next one", "the operator"])
+def test_a_program_that_zeroes_itself_does_so_only_for_itself(
+    workplace: Workplace, observer: Observer, who_tidies_up: str
+) -> None:
+    """# SAFETY: Das Schruppen nullt selbst am Teil von heute. Das Schlichten tut es nicht und fuhr
+    ohne eine Frage vom Nullpunkt von gestern aus, 50 mm daneben und 5 mm zu tief (B-178)."""
+    text = ZEROES_ITSELF
+    if who_tidies_up == "the program":
+        text = text.replace("M2", "G92.1\nM2")
+    for _ in range(2):  # Sich selbst fragt es nach nichts.
+        workplace.type("G53 G0 X150 Y110")
+        workplace.type("G53 G0 Z-20")
+        workplace.load(text)
+        assert _drills_at(workplace, observer, "zero_from_position") == (160.0, 140.0)
+    workplace.type("G53 G0 Z0")
+    workplace.load(DRILL)
+    if who_tidies_up == "the next one":
+        workplace.load(DRILL.replace("G90", "G90 G92.1"))
+    elif who_tidies_up == "the operator":
+        _finding(workplace, "shift_active")
+        workplace.type("G92.1")
+    check = workplace.check()
+    is_by_the_next = who_tidies_up == "the next one"
+    assert codes(check) == ["shift_changed", *(["shift_ignored"] if is_by_the_next else [])]
+    assert "eine Verschiebung um X 50 mm, Y 10 mm, Z 5 mm" in check["findings"][0]["message"]
+    assert check["origin"]["position"] == {"x": 100.0, "y": 100.0, "z": -25.0}
+    assert _drills_at(workplace, observer, "shift_changed") == (110.0, 130.0)
+    assert set(codes(workplace.check())) <= {"shift_ignored"}
+
+
+def test_a_file_that_only_shifts_counts_like_a_typed_line(workplace: Workplace) -> None:
+    """# SAFETY: Seine Datei für das zweite Teil enthält nur „G52 X60“. Danach nullt er mit den
+    Knöpfen am ersten, oder das nächste Programm hat „G92.1“ im Kopf, und er rechnet weiter mit der
+    Verschiebung (B-178)."""
+    assert workplace.run_to_the_end("G21 G90\nG52 X60\nM2\n") == "finished"
+    _sets_zero_at(workplace, 105, 102, -24)
+    workplace.load(DRILL)
+    assert "um X 60 mm" in _finding(workplace, "shift_changed")["message"]
+    assert workplace.run_to_the_end("G21 G90\nG52 X60\nM2\n") == "finished"
+    workplace.load(DRILL.replace("G90", "G90 G92.1"))
+    assert codes(workplace.check()) == ["shift_changed", "shift_ignored"]
 
 
 # ---- Was jemand in MDI eingibt -------------------------------------------------------------------
@@ -224,8 +272,8 @@ def test_every_typed_shift_is_one_question_in_each_system(
     for system, x in (("G54", 110.0), ("G55", 210.0)):
         workplace.load(DRILL.replace("G90", f"G90 {system}"))
         message = _finding(workplace, "shift_changed")["message"]
-        assert "In MDI ist eine Verschiebung um X 60 mm, Z 4 mm eingegeben oder zurück" in message
-        assert f"Dieses Programm fährt ohne, vom Nullpunkt {system} aus." in message
+        assert "Programm ist eine Verschiebung um X 60 mm, Z 4 mm gesetzt oder zurück" in message
+        assert f"Programme fahren hier immer ohne, dieses vom Nullpunkt {system} aus." in message
         assert _drills_at(workplace, observer, "shift_changed") == (x, 130.0)
         assert _drills_at(workplace, observer) == (x, 130.0)
 
@@ -237,7 +285,7 @@ def test_a_button_does_not_hide_a_typed_shift(workplace: Workplace, observer: Ob
     _sets_zero_at(workplace, 105, 102, -24)
     workplace.load(DRILL)
     message = _finding(workplace, "shift_changed")["message"]
-    assert "eine Verschiebung um X 60 mm, Z 4 mm eingegeben oder zurückgenommen" in message
+    assert "eine Verschiebung um X 60 mm, Z 4 mm gesetzt oder zurückgenommen" in message
     assert _drills_at(workplace, observer, "shift_changed") == (115.0, 132.0)
     assert codes(workplace.check()) == []
 
@@ -252,7 +300,7 @@ def test_tidying_up_after_a_program_is_a_question(workplace: Workplace, line: st
     workplace.type(line)
     workplace.load(DRILL)
     message = _finding(workplace, "shift_changed")["message"]
-    assert "eine Verschiebung um X 50 mm, Y 10 mm eingegeben oder zurückgenommen" in message
+    assert "eine Verschiebung um X 50 mm, Y 10 mm gesetzt oder zurückgenommen" in message
 
 
 @pytest.mark.parametrize(
@@ -281,6 +329,34 @@ def test_every_typed_number_is_one_question(
     assert ("origin_changed" in codes(workplace.check())) is ("P0" in line)
 
 
+def test_who_always_types_p1_is_asked_in_the_system_he_works_in(workplace: Workplace) -> None:
+    """# SAFETY: G55 ist gewählt. Er tippt an den Kanten wie immer „P1“, also G54, und nullt Z mit
+    dem Knopf. Das Programm für G55 bohrte ohne eine Frage am alten X und Y von G55 (B-180)."""
+    workplace.accept("wcs.set_active", wcs="g55")
+    workplace.type("G53 G0 X230 Y140")
+    workplace.type("G53 G0 Z-20")
+    workplace.type("G10 L20 P1 X-3 Y-3")
+    workplace.accept("wcs.zero_axis", axis="z")
+    for system in ("G55", "G54"):
+        workplace.load(DRILL.replace("G90", f"G90 {system}"))
+        assert "origin_changed" in codes(workplace.check())
+
+
+def test_what_is_zeroed_in_mdi_under_a_shift_is_unclear(workplace: Workplace) -> None:
+    """# SAFETY: „G52 X60“ gilt noch aus einem Programm, das er gestoppt hat. Er nullt das neue Teil
+    in MDI, und „G92.1“ schiebt die Null um 60 mm. Im Dialog stand nur „X um -10 mm“ (B-181)."""
+    _stop_in(workplace, TWO_PARTS, 13)
+    workplace.type("G53 G0 X150 Y110")
+    workplace.type("G10 L20 P1 X0 Y0")
+    workplace.load(DRILL)
+    message = _finding(workplace, "shift_active")["message"]
+    assert "Wer in MDI genullt hat, mit G92 oder seither mit G10 L20, nullt danach noch" in message
+    workplace.type("G92.1")
+    message = _finding(workplace, "origin_changed")["message"]
+    assert "Ob der Nullpunkt G54 in X stimmt, ist unklar: Beim Nullen galt eine Vers" in message
+    assert "G54 ist verstellt: Y um 10 mm." in message
+
+
 def test_a_subroutine_called_in_mdi_counts_like_a_shift(
     workplace: Workplace, observer: Observer
 ) -> None:
@@ -289,10 +365,7 @@ def test_a_subroutine_called_in_mdi_counts_like_a_shift(
     workplace.load(DRILL + "O100\nG52 X60 Z4\nG52 X0 Z0\nM99\n")
     workplace.type("M98 P100")
     message = _finding(workplace, "shift_changed")["message"]
-    assert (
-        "In MDI ist vielleicht eine Verschiebung eingegeben worden (G52, G92 oder ein Unt"
-        in message
-    )
+    assert "Vielleicht hat jemand in MDI oder ein Programm eine Verschiebung gesetzt" in message
     assert _drills_at(workplace, observer, "shift_changed") == (110.0, 130.0)
     assert codes(workplace.check()) == []
 
@@ -307,7 +380,7 @@ def test_a_line_stopped_before_it_took_effect_is_a_question(
     workplace.load(DRILL)
     assert "um X 60 mm (G52 oder G92)" in _finding(workplace, "shift_active")["message"]
     workplace.type("G4 P1 G92.1")
-    assert "um X 60 mm eingegeben" in _finding(workplace, "shift_changed")["message"]
+    assert "um X 60 mm gesetzt" in _finding(workplace, "shift_changed")["message"]
     assert _drills_at(workplace, observer, "shift_changed") == (110.0, 130.0)
 
 
@@ -568,9 +641,7 @@ def test_the_way_back_from_a_rotation_works_as_the_dialog_says(
     workplace.accept("wcs.zero_axis", axis="x")
     workplace.load(DRILL)
     message = _finding(workplace, "origin_changed")["message"]
-    assert (
-        "gedreht um 30°" in message and "In MDI dreht ihn G10 L2 P1 R0 zurück. Danach X" in message
-    )
+    assert "gedreht um 30°" in message and "in MDI G10 L2 P1 R0 eingeben (das dreht ihn" in message
     workplace.type("G10 L2 P1 R0")
     assert codes(workplace.check()) == ["origin_changed"]
     for axis in "xy":
@@ -704,7 +775,9 @@ def test_a_zero_point_typed_for_another_system_than_the_chosen_one(workplace: Wo
     workplace.type("G53 G0 X230 Y140")
     workplace.type("G10 L20 P1 X0 Y0")
     workplace.load(DRILL)
-    message = _finding(workplace, "wcs_changed")["message"]
+    check = workplace.check()
+    assert codes(check) == ["origin_changed", "wcs_changed"]
+    message = check["findings"][1]["message"]
     assert "arbeitet in G55, von Hand gewählt oder gesetzt ist zuletzt G54" in message
 
 
@@ -774,6 +847,7 @@ def test_what_the_service_knows_is_what_linuxcnc_uses(workplace: Workplace) -> N
     assert [basis.zero[number] for number in (5261, 5262, 5263, 5270)] == [7.0, 8.0, -9.0, 15.0]
     assert basis.zero.shift == (3.0, 0.0, -4.0)
     known = workplace.rig.runtime.zero_points.known
-    assert known is not None and known.typed[1] == ((3.0, 0.0, -4.0),)
-    # Getippt ist beides, also weiß niemand, womit er rechnet.
-    assert known.doubted == {5261, 5262, 5263} and {5221, 5261} <= known.shift_typed
+    assert known is not None and known.shifts[1] == ((3.0, 0.0, -4.0),)
+    # Getippt ist beides, also weiß niemand, womit er rechnet, auch nicht in G54, das gerade gilt.
+    assert known.doubted == {5221, 5222, 5223, 5261, 5262, 5263}
+    assert {5221, 5261} <= known.maybe_shifted

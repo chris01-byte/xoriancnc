@@ -497,16 +497,19 @@ def test_the_time_of_a_new_zero_point_is_known(memory: Path, stored: Path, link:
     file.close()
 
 
-def test_g92_moves_every_zero_point(memory: Path, stored: Path, link: Path) -> None:
+def test_a_shift_moves_the_preview_and_no_zero_point(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """Der Startdialog zeigt den Nullpunkt ohne sie, also auch nicht, wann sie kam."""
     stored.write_text(_parameters(), encoding="utf-8")
     file = ParameterFile(stored, memory)
     file.open(link)
+    version = file.version
 
     _linuxcnc_saves(link, _parameters(p5210=1.0, p5211=5.0))
     file.read()
 
-    assert file.origin_changed_at("g54") is not None
-    assert file.origin_changed_at("g59.3") is not None
+    assert (file.version, file.origin_changed_at("g54")) == (version + 1, None)
     file.close()
 
 

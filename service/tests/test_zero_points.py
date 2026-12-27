@@ -17,6 +17,7 @@ from core.zero_points import (
     Act,
     Confirmed,
     Known,
+    LastingShift,
     SystemUse,
     ZeroPointMemory,
     ZeroPoints,
@@ -122,20 +123,29 @@ class Operator:
             )
         )
 
-    def starts(self, *asked: int, use: SystemUse | tuple[SystemUse, ...] = INHERITED) -> Known:
+    def starts(
+        self,
+        *asked: int,
+        use: SystemUse | tuple[SystemUse, ...] = INHERITED,
+        lasting: LastingShift | None = None,
+    ) -> Known:
         """Prüfe, bestätige alles, was gefragt ist, und starte. Das Programm läuft zu Ende."""
-        self.sends_a_start(*asked, use=use)
+        self.sends_a_start(*asked, use=use, lasting=lasting)
         self.finished = f"run {self.runs}"
         return self.knows()
 
     def sends_a_start(
-        self, *asked: int, use: SystemUse | tuple[SystemUse, ...] = INHERITED
+        self,
+        *asked: int,
+        use: SystemUse | tuple[SystemUse, ...] = INHERITED,
+        lasting: LastingShift | None = None,
     ) -> Known:
         """Starte. Das Programm läuft los, und mehr weiß noch niemand. So bleibt es, wenn er es
         danach stoppt."""
         known, uses = self.knows(), use if isinstance(use, tuple) else (use,)
         started = Confirmed(
-            known.confirming(self.now, asked, uses), known.having_read(self.now, asked)
+            known.confirming(self.now, asked, uses).after_shift(lasting),
+            known.having_read(self.now, asked).after_shift(lasting),
         )
         self.memory.program_begins(started)
         self.runs += 1
@@ -245,14 +255,22 @@ def test_the_note_survives_as_a_whole() -> None:
         maybe_in=frozenset({4, 9}),
         unclear=frozenset({ORIGIN_X}),
         doubted=frozenset({5243, G28_Z}),
-        shift_typed=frozenset({G55_X, last}),
-        typed={2: ((3.0, 0.0, 7.5),), 9: ((3.0, 0.0, 7.5), (4.0, 0.0, 0.0), (5.0, 0.0, 0.0))},
+        maybe_shifted=frozenset({G55_X, last}),
+        shifts={2: ((3.0, 0.0, 7.5),), 9: ((3.0, 0.0, 7.5), (4.0, 0.0, 0.0), (5.0, 0.0, 0.0))},
     )
     assert Known.from_text(known.as_text()) == known
     ends = Known(_with(), unclear=frozenset({last}), doubted=frozenset({ORIGIN_X}))
     assert Known.from_text(ends.as_text()) == ends
     # Fehlt nur die letzte Zeile, ist es keiner mehr.
     assert Known.from_text(known.as_text().rsplit(b"\n", 2)[0]) is None
+
+
+def test_two_unclear_zero_points_are_not_right_together() -> None:
+    """# SAFETY: Ein Programm nullt mit G92 in G54 und fährt dann in G55. Wo das ist, hängt nur am
+    Abstand der beiden, und den kennt auch niemand."""
+    known = Known(_with(origin_x=5.0, g55_x=9.0), unclear=frozenset({ORIGIN_X, G55_X}))
+    (belief,) = known.beliefs
+    assert abs(belief[G55_X] - belief[ORIGIN_X] - 4.0) > 1000.0
 
 
 def test_a_shift_is_never_part_of_it() -> None:
@@ -262,7 +280,7 @@ def test_a_shift_is_never_part_of_it() -> None:
     assert Known(points).beliefs == (_with(origin_x=5.0),)
     # Und worum es bei einer eingegebenen ging, steht dort nur, solange er danach gefragt wird.
     shifts = {1: ((60.0, 0.0, 0.0),), 2: ((60.0, 0.0, 0.0),)}
-    assert Known(points, shift_typed=frozenset({G55_X}), typed=shifts).typed == {2: shifts[2]}
+    assert Known(points, maybe_shifted=frozenset({G55_X}), shifts=shifts).shifts == {2: shifts[2]}
 
 
 def test_the_first_look_ever_trusts_the_zero_points_only() -> None:
@@ -284,11 +302,11 @@ def test_without_a_note_nobody_knows_what_a_program_has_moved() -> None:
     memory.recall(None)
     now = _with(origin_x=55.0, shift_x=60.0, g28_z=-1.0)
     known = memory.look(now)
-    assert known.unclear == known.shift_typed == EVERYWHERE and known.typed == {}
+    assert known.unclear == known.maybe_shifted == EVERYWHERE and known.shifts == {}
     assert known.points == _with(origin_x=55.0, g28_z=-1.0)
     # Bestätigt er ein Programm, kennt er wieder, was es fräst.
     learned = known.confirming(now, (*SHIFTS, *numbers_of(1)), (INHERITED,))
-    assert learned.unclear == learned.shift_typed == EVERYWHERE - {*numbers_of(1)}
+    assert learned.unclear == learned.maybe_shifted == EVERYWHERE - {*numbers_of(1)}
 
 
 # ---- Die Knöpfe ----------------------------------------------------------------------------------
@@ -338,7 +356,7 @@ def test_a_button_does_not_end_what_somebody_has_typed(operator: Operator) -> No
     operator.types("G52 X60", shift_x=60.0)
     known = operator.zeroes(X, shift_x=0.0, origin_x=70.0)
     assert known.points[ORIGIN_X] == 70.0
-    assert known.shift_typed == EVERYWHERE and known.typed[1] == ((60.0, 0.0, 0.0),)
+    assert known.maybe_shifted == EVERYWHERE and known.shifts[1] == ((60.0, 0.0, 0.0),)
 
 
 def test_who_zeroes_after_the_dialog_has_told_him_knows(operator: Operator) -> None:
@@ -349,12 +367,12 @@ def test_who_zeroes_after_the_dialog_has_told_him_knows(operator: Operator) -> N
     operator.types("G92.1", shift_x=0.0)
     known = operator.zeroes(X, Z, origin_x=70.0)
     # Y hat er vergessen, und in G55 hat er nichts gesetzt.
-    assert known.shift_typed == EVERYWHERE - {ORIGIN_X, ORIGIN_Z}
+    assert known.maybe_shifted == EVERYWHERE - {ORIGIN_X, ORIGIN_Z}
     # Gibt er danach noch eine ein, ist wieder alles offen, und einmal gestartet ist es vorbei.
     for does in (lambda: operator.types("G52 X5"), lambda: operator.starts()):
         operator.memory.tells_about_shifts(operator.now)
         does()
-        assert ORIGIN_X in operator.zeroes(X).shift_typed
+        assert ORIGIN_X in operator.zeroes(X).maybe_shifted
 
 
 @pytest.mark.parametrize("answer", ["failed", "none"])
@@ -420,7 +438,7 @@ def test_every_typed_shift_is_a_question_in_every_system(
     gilt. Als sie nur für das zählte, bohrte ein Programm in G54 60 mm daneben (B-159)."""
     assert operator.may_start()
     known = operator.types(line, **changes)
-    assert known.shift_typed == EVERYWHERE
+    assert known.maybe_shifted == EVERYWHERE
     # Nimmt er sie gleich wieder zurück, bleibt es so: Er räumt mit „G92.1“ vielleicht „ein altes
     # G92“ auf und weiß nicht, dass auch sein G52 weg ist (B-165).
     operator.types("G92.1", shift_x=0.0)
@@ -447,7 +465,7 @@ def test_who_takes_one_back_may_expect_something_else_as_well(
     er „ein altes G52“ auf, und gebohrt wird am alten Nullpunkt, 50 mm daneben (B-172)."""
     operator.leaves(shift_y=30.0)
     known = operator.types(line, **changes)
-    assert known.shift_typed == EVERYWHERE and known.typed[1] == ((0.0, 30.0, 0.0),)
+    assert known.maybe_shifted == EVERYWHERE and known.shifts[1] == ((0.0, 30.0, 0.0),)
     assert not operator.may_start()
 
 
@@ -459,7 +477,7 @@ def test_who_takes_back_the_one_the_dialog_has_just_named_is_not_asked(
     operator.leaves(shift_y=30.0)
     operator.memory.tells_about_shifts(operator.now)
     operator.types("G0 X5")
-    assert operator.types(line, shift_y=0.0).shift_typed == NONE and operator.may_start()
+    assert operator.types(line, shift_y=0.0).maybe_shifted == NONE and operator.may_start()
 
 
 def test_only_that_very_one_counts_as_named(operator: Operator) -> None:
@@ -467,19 +485,19 @@ def test_only_that_very_one_counts_as_named(operator: Operator) -> None:
     operator.leaves(shift_y=30.0)
     operator.memory.tells_about_shifts(operator.now)
     # Nicht alles ist weg.
-    assert operator.types("G52 X0").shift_typed == EVERYWHERE
+    assert operator.types("G52 X0").maybe_shifted == EVERYWHERE
     # Ein Programm hat inzwischen eine andere stehen lassen.
     operator.starts(*SHIFTS)
     operator.memory.tells_about_shifts(operator.now)
     operator.leaves(shift_y=0.0, shift_z=-4.0)
-    assert operator.types("G92.1", shift_z=0.0).typed[2][0] == (0.0, 0.0, -4.0)
-    assert ORIGIN_X in operator.knows().shift_typed
+    assert operator.types("G92.1", shift_z=0.0).shifts[2][0] == (0.0, 0.0, -4.0)
+    assert ORIGIN_X in operator.knows().maybe_shifted
     # Oder er hat seither gestartet, und Stunden später gilt zufällig wieder dieselbe.
     operator.leaves(shift_y=30.0)
     operator.memory.tells_about_shifts(operator.now)
     operator.starts(*SHIFTS)
     operator.starts(*SHIFTS)
-    assert operator.types("G92.1", shift_y=0.0).shift_typed == EVERYWHERE
+    assert operator.types("G92.1", shift_y=0.0).maybe_shifted == EVERYWHERE
 
 
 def test_who_has_typed_one_is_asked_even_after_the_dialog_named_it(operator: Operator) -> None:
@@ -488,31 +506,31 @@ def test_who_has_typed_one_is_asked_even_after_the_dialog_named_it(operator: Ope
     operator.types("G92 X0", shift_x=45.0)
     operator.memory.tells_about_shifts(operator.now)
     known = operator.types("G92.1", shift_x=0.0)
-    assert known.shift_typed == EVERYWHERE and known.typed[1] == ((45.0, 0.0, 0.0),)
+    assert known.maybe_shifted == EVERYWHERE and known.shifts[1] == ((45.0, 0.0, 0.0),)
 
 
 def test_who_cleans_up_where_there_is_nothing_is_not_asked(operator: Operator) -> None:
     """Er tippt es nur zur Sicherheit. Danach ist alles, wie er es kennt."""
     for line in ("G92.1", "G52 X0 Y0 Z0", "G92.2", "G0 X5", "G55", "G54"):
-        assert operator.types(line, system=2.0 if line == "G55" else 1.0).shift_typed == NONE
+        assert operator.types(line, system=2.0 if line == "G55" else 1.0).maybe_shifted == NONE
     assert operator.may_start()
     # Ausgesetzt gibt es eine.
     operator.leaves(suspended_x=5.0)
-    assert operator.types("G92.1", suspended_x=0.0).typed[1] == ((5.0, 0.0, 0.0),)
+    assert operator.types("G92.1", suspended_x=0.0).shifts[1] == ((5.0, 0.0, 0.0),)
 
 
 def test_the_dialog_can_name_the_last_ones(operator: Operator) -> None:
     """Dass „G52 Z-1“ das „G92 Z0“ davor ersetzt hat, muss es auch sagen (B-174)."""
     operator.types("G92 Z0", shift_z=5.0)
     operator.types("G52 Z-1", shift_z=-1.0)
-    assert operator.knows().typed[2] == ((0.0, 0.0, -1.0), (0.0, 0.0, 5.0))
+    assert operator.knows().shifts[2] == ((0.0, 0.0, -1.0), (0.0, 0.0, 5.0))
     # Mehr als drei merkt sich niemand. Gefragt wird trotzdem.
     for x in (1.0, 2.0, 1.0, 3.0):
         operator.types(f"G52 X{x}", shift_x=x, shift_z=0.0)
-    assert [shift[X] for shift in operator.knows().typed[1]] == [3.0, 1.0, 2.0]
+    assert [shift[X] for shift in operator.knows().shifts[1]] == [3.0, 1.0, 2.0]
     # In G54 ist es nach einem Programm erledigt, in G55 nicht.
     operator.starts(*SHIFTS)
-    assert set(operator.knows().typed) == {*range(2, 10)}
+    assert set(operator.knows().shifts) == {*range(2, 10)}
 
 
 @pytest.mark.parametrize(
@@ -524,7 +542,13 @@ def test_the_dialog_can_name_the_last_ones(operator: Operator) -> None:
         ("G10 L2 P0 X60", {"origin_x": 60.0}, {5201 + 20 * system for system in range(1, 10)}),
         # Und „L20 P1“ das erste von 48 weiteren.
         ("G10 L20 P1 X0", {"origin_x": 7.0}, {ORIGIN_X}),
-        ("G10 L2 P2 X1 Z2", {"g55_x": 1.0, "g55_z": 2.0}, {G55_X, origin_number(2, Z)}),
+        # Manche schreiben immer dieselbe Nummer und meinen das System, das gilt, hier G54 (B-180).
+        (
+            "G10 L20 P2 X1 Z2",
+            {"g55_x": 1.0, "g55_z": 2.0},
+            {ORIGIN_X, ORIGIN_Z, G55_X, origin_number(2, Z)},
+        ),
+        ("G10 L2 P2 R15", {}, {ORIGIN_X, ORIGIN_Y, G55_X, origin_number(2, Y)}),
         # Auch wenn sich keine Zahl ändert.
         ("G91 G10 L2 P1 X10", {}, {ORIGIN_X}),
         ("G10 L2 P1 R0", {}, {ORIGIN_X, ORIGIN_Y}),
@@ -536,7 +560,7 @@ def test_every_typed_zero_point_is_a_question(
 ) -> None:
     """# SAFETY: Gesehen hat er davon nichts. Getippt zählte es trotzdem als bekannt (B-173)."""
     known = operator.types(line, **changes)
-    assert (known.doubted, known.shift_typed, known.points[ORIGIN_X]) == (doubted, NONE, 10.0)
+    assert (known.doubted, known.maybe_shifted, known.points[ORIGIN_X]) == (doubted, NONE, 10.0)
     use = IN_G55 if ORIGIN_X not in doubted else INHERITED
     assert not operator.may_start(use)
     operator.starts(*numbers_of(use.system), use=use)
@@ -581,6 +605,28 @@ def test_a_height_typed_with_the_length_of_another_tool_is_unclear(
     assert known.unclear == unclear and not operator.may_start()
 
 
+@pytest.mark.parametrize(
+    ("line", "shift", "unclear"),
+    [
+        ("G10 L20 P1 X0 Y0", {"shift_x": 60.0}, {ORIGIN_X}),
+        ("G10 L20 P1 X0 Y0", {"shift_y": -0.5, "shift_z": 3.0}, {ORIGIN_Y}),
+        ("G10 L20 P2 X0", {"shift_x": 60.0}, {G55_X}),
+        # Ausgesetzt rechnet LinuxCNC sie nicht ein. Und wer die Zahl nennt, nennt sie ohne.
+        ("G10 L20 P1 X0", {"suspended_x": 60.0}, NONE),
+        ("G10 L2 P1 X150", {"shift_x": 60.0}, NONE),
+    ],
+)
+def test_what_he_zeroes_in_mdi_under_a_shift_is_unclear(
+    operator: Operator, line: str, shift: dict[str, float], unclear: set[int]
+) -> None:
+    """# SAFETY: „G52 X60“ gilt noch aus einem Programm. LinuxCNC rechnet es ein, und mit „G92.1“
+    liegt die neue Null 60 mm daneben (B-181)."""
+    operator.leaves(**shift)
+    assert operator.types(line, origin_x=90.0).unclear == unclear
+    operator.leaves(**dict.fromkeys(shift, 0.0))
+    assert operator.knows().unclear == unclear and not operator.may_start()
+
+
 def test_in_a_rotated_system_both_axes_need_the_right_offset(operator: Operator) -> None:
     """# SAFETY: „G43.1 Y5“ gilt noch aus einem Programm. In einem gedrehten System liegt damit auch
     X daneben, sobald der Versatz weg ist."""
@@ -604,7 +650,7 @@ def test_even_a_stopped_line_is_a_question(operator: Operator) -> None:
     er nicht (B-152)."""
     operator.leaves(shift_x=60.0)
     operator.begins_to_type("G4 P1 G92.1")
-    assert operator.knows().shift_typed == EVERYWHERE
+    assert operator.knows().maybe_shifted == EVERYWHERE
     # Ebenso ein Nullpunkt, auch ohne Antwort.
     for finish in (lambda: None, operator.memory.failed):
         another = Operator()
@@ -620,7 +666,7 @@ def test_a_line_that_fails_is_a_question_only_if_it_did_something(operator: Oper
     operator.memory.failed()
     assert operator.knows() == before
     operator.leaves(shift_x=60.0)
-    assert operator.knows().shift_typed == EVERYWHERE
+    assert operator.knows().maybe_shifted == EVERYWHERE
 
 
 def test_a_choice_that_did_not_come_to_its_end_is_a_question(operator: Operator) -> None:
@@ -634,7 +680,7 @@ def test_a_choice_that_did_not_come_to_its_end_is_a_question(operator: Operator)
         known = operator.knows()
         assert (known.systems, known.last_system) == ((1, 2), 2)
         assert not operator.may_start()
-    assert known.doubted == known.unclear == known.shift_typed == NONE
+    assert known.doubted == known.unclear == known.maybe_shifted == NONE
     # Auch der zweite Versuch entscheidet es nicht, und ein Neustart erst recht nicht.
     operator.begins_to_type("G55")
     assert not operator.may_start()
@@ -684,8 +730,8 @@ def test_a_command_refused_at_a_second_window_takes_nothing_away(operator: Opera
     operator.leaves(shift_x=60.0)
     operator.finished = "G52 X60"
     known = operator.knows()
-    assert (known.shift_typed, known.unclear) == (EVERYWHERE, NONE)
-    assert known.typed[1] == ((60.0, 0.0, 0.0),)
+    assert (known.maybe_shifted, known.unclear) == (EVERYWHERE, NONE)
+    assert known.shifts[1] == ((60.0, 0.0, 0.0),)
 
 
 def test_a_refused_command_never_happened(operator: Operator) -> None:
@@ -768,7 +814,7 @@ def test_after_a_restart_nobody_remembers_what_the_dialog_said(operator: Operato
     operator.types("G52 X60", shift_x=60.0)
     operator.memory.tells_about_shifts(operator.now)
     operator.memory.recall(None)
-    assert ORIGIN_X in operator.zeroes(X, shift_x=0.0).shift_typed
+    assert ORIGIN_X in operator.zeroes(X, shift_x=0.0).maybe_shifted
 
 
 # ---- Das Programm --------------------------------------------------------------------------------
@@ -801,7 +847,7 @@ def test_only_what_was_asked_is_confirmed(operator: Operator) -> None:
     operator.starts(*numbers_of(1))
     assert not operator.may_start()  # Nach der eingegebenen Verschiebung war es nicht gefragt.
     known = operator.starts(*SHIFTS)
-    assert known.shift_typed == EVERYWHERE - {ORIGIN_X, ORIGIN_Y, ORIGIN_Z}
+    assert known.maybe_shifted == EVERYWHERE - {ORIGIN_X, ORIGIN_Y, ORIGIN_Z}
     assert operator.may_start() and known.points[G28_Z] == 0.0
     known = operator.starts(*FIXED_PLACES[28])
     assert known.points[G28_Z] == -4.0 and G28_Z not in known.doubted
@@ -824,7 +870,7 @@ def test_where_a_program_does_not_cut_he_has_seen_nothing(operator: Operator) ->
     operator.types("G52 X1")
     known = operator.starts(*SHIFTS, *numbers_of(1), use=(PASSES_BY, IN_G55))
     assert (known.points[ORIGIN_X], known.doubted) == (10.0, {ORIGIN_X})
-    assert known.shift_typed == EVERYWHERE - {*numbers_of(2)}
+    assert known.maybe_shifted == EVERYWHERE - {*numbers_of(2)}
 
 
 def test_where_the_program_does_not_go_he_has_not_looked(operator: Operator) -> None:
@@ -834,7 +880,7 @@ def test_where_the_program_does_not_go_he_has_not_looked(operator: Operator) -> 
     operator.types("G52 X1")
     known = operator.starts(*SHIFTS, *numbers_of(1), use=replace(INHERITED, axes=(Z,)))
     assert (known.points[ORIGIN_X], known.points[ORIGIN_Z]) == (10.0, -4.0)
-    assert ORIGIN_X in known.shift_typed and ORIGIN_Z not in known.shift_typed
+    assert ORIGIN_X in known.maybe_shifted and ORIGIN_Z not in known.maybe_shifted
 
 
 def test_in_a_rotated_system_the_other_axis_is_unclear_then(operator: Operator) -> None:
@@ -864,13 +910,38 @@ def test_a_program_that_he_stops_has_shown_nothing(operator: Operator) -> None:
     operator.types("G52 X1")
     known = operator.sends_a_start(*SHIFTS, *numbers_of(1))
     assert (known.points[ORIGIN_X], known.doubted) == (10.0, {ORIGIN_X})
-    assert known.shift_typed == EVERYWHERE and not operator.may_start()
+    assert known.maybe_shifted == EVERYWHERE and not operator.may_start()
     # Räumt danach ein Programm es auf, rechnet er vielleicht mit dem, was im Dialog stand.
     operator.leaves(origin_x=10.0)
     assert not operator.may_start()
     # Beim zweiten Mal läuft es zu Ende.
     operator.starts(*SHIFTS, *numbers_of(1))
     assert operator.may_start()
+
+
+@pytest.mark.parametrize("ends", ["finished", "stopped"])
+def test_the_zero_point_of_a_program_is_nobody_elses(operator: Operator, ends: str) -> None:
+    """# SAFETY: Ein Programm nullt selbst mit G92, am Teil von heute. Das nächste tut es nicht und
+    fuhr ohne ein Wort vom Nullpunkt von gestern aus (B-178)."""
+    start = operator.starts if ends == "finished" else operator.sends_a_start
+    # Er bestätigt dabei auch noch, was davor in MDI geschah. Das ist damit nicht erledigt.
+    operator.types("G52 X60")
+    known = start(*SHIFTS, lasting=LastingShift((X, Z), (50.0, 0.0, 5.0)))
+    assert {ORIGIN_X, ORIGIN_Z, G55_X} <= known.maybe_shifted and not operator.may_start()
+    assert (ORIGIN_Y in known.maybe_shifted) is (ends == "stopped")
+    assert known.shifts[1] == ((50.0, 0.0, 5.0), (60.0, 0.0, 0.0))[: len(known.shifts[1])]
+    # Ein Knopf hilft erst, wenn der Dialog davor etwas dazu gesagt hat.
+    assert ORIGIN_X in operator.zeroes(X).maybe_shifted
+    # Ist es bestätigt und gefräst, fragt er in G54 nicht mehr, in G55 schon.
+    operator.starts(*SHIFTS)
+    assert operator.may_start() and not operator.may_start(IN_G55)
+
+
+def test_nobody_knows_what_a_program_without_a_preview_shifts(operator: Operator) -> None:
+    known = operator.knows()
+    assert known.after_shift(None) is known
+    after = known.after_shift(LastingShift())
+    assert (after.maybe_shifted, after.shifts) == (EVERYWHERE, {})
 
 
 def test_what_nobody_has_asked_him_he_has_not_read(operator: Operator) -> None:

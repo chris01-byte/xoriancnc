@@ -156,11 +156,11 @@ jobs:
           - name: Nullpunkte und Verschiebungen
             platform-tests: false
             selection: tests/test_known_zero_points.py -k "shift or typed or cut or vice"
-            minimum: 37
+            minimum: 39
           - name: Nullpunkte, alles Übrige
             platform-tests: false
             selection: tests/test_known_zero_points.py -k "not (shift or typed or cut or vice)"
-            minimum: 38
+            minimum: 42
           - name: Werkzeugwechsel und Bahn
             platform-tests: false
             selection: tests/test_tool_change.py tests/test_checked_path.py

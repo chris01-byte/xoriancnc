@@ -29,7 +29,6 @@ from core.preview.job import (
     Summary,
 )
 from core.preview.service import Preview, PreviewOutdatedError, Purpose
-from core.program_check import Origin
 from core.program_runner import MachineBasis
 from core.program_store import ProgramStore
 from core.run_copy import RunCopies
@@ -229,7 +228,6 @@ class FakeMachineControl:
             "home_switches": {axis: limits["home"] for axis, limits in self.limits.items()},
             "tool": {name: value for name, value in tool.items() if name != "doubtful_numbers"},
             "commanded_position": dict(self.positions),
-            "origin": {"position": self.origin, "rotation_deg": 0.0, "g92_active": False},
             "tool_offset": {"x": self.tool_side_mm, "y": 0.0, "z": self.tool_length_mm},
             "offsets": self.offsets.as_document(),
             "tool_change": self.tool_change,
@@ -276,7 +274,6 @@ class FakeMachineControl:
                 self.tool_number,
                 next((tool for tool in self.tools.tools if tool.number == self.tool_number), None),
             ),
-            origin=Origin(self.active_wcs, dict(self.origin), 0.0, False, None),
             overrides=dict(self.overrides),
             tools={tool.number: tool for tool in self.tools.tools},
             aborted_change=self.aborted_change,

@@ -299,7 +299,7 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
     assert (basis.state.activity, basis.revision) == ("idle", 7)
     assert basis.aborted_change == AbortedChange(wanted=(3,), in_spindle=1)
     assert basis.run_interrupted
-    assert (basis.start.offsets.wcs, basis.origin.wcs) == ("g55", "g55")
+    assert basis.start.offsets.wcs == "g55"
     assert basis.start.position_mm[0] == 42.0
     assert basis.overrides["feed"] == 100.0
     assert list(basis.tools) == [1]

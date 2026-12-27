@@ -1,9 +1,10 @@
 """Das Gedächtnis der Nullpunkte gegen ein Modell dessen, was der Bediener glauben kann (ADR-0037).
 
-Einzelne Abläufe stehen in ``test_zero_points.py``. Elf Gegenprüfungen fanden aber jedes Mal
+Einzelne Abläufe stehen in ``test_zero_points.py``. Zwölf Gegenprüfungen fanden aber jedes Mal
 weitere, an die niemand gedacht hatte. Deshalb würfelt dieser Test: Jemand nullt mit Knöpfen, tippt
-Zeilen, wählt Systeme, startet neu und fährt Programme, die etwas verstellt stehen lassen. Manches
-davon lehnt LinuxCNC ab, manches scheitert, stoppt jemand, oder die Antwort bleibt aus.
+Zeilen, wählt Systeme, startet neu und fährt Programme, die selbst nullen oder etwas verstellt
+stehen lassen. Manches davon lehnt LinuxCNC ab, manches scheitert, stoppt jemand, oder die Antwort
+bleibt aus.
 
 SAFETY: The one who works here is many people at once (:class:`Idea`). They type the same lines and
 think something else of them, as it is with other controls. If a program starts without a question,
@@ -27,7 +28,7 @@ import pytest
 
 from core.machine.offsets import Offsets, Vector
 from core.preview.job import StartState
-from core.preview.program_text import ProgramText
+from core.preview.program_text import ProgramText, may_shift
 from core.typed_line import act_of
 from core.zero_points import (
     SHIFTS,
@@ -36,6 +37,7 @@ from core.zero_points import (
     Act,
     Confirmed,
     Known,
+    LastingShift,
     SystemUse,
     ZeroPointMemory,
     ZeroPoints,
@@ -45,6 +47,7 @@ from core.zero_points import (
 )
 from core.zero_questions import (
     Leftover,
+    Scene,
     explain,
     leftovers,
     no_start_with_shift,
@@ -72,6 +75,12 @@ LEFT_BY_PROGRAMS = (
 )
 CHANGES = ("G52 X0 Y0 Z0", "G52 X0 Y0 Z0", "G92.1", "G52 X0", "G52 Z0", "G92.2", "G92.3")
 """So nimmt ein Programm eine Verschiebung zurück oder holt sie wieder."""
+OWN_ZEROS = ("G92 X0 Y0 Z0", "G92 X0 Y0 Z0", "G92 X0 Y0", "G92 Z0")
+"""So nullt eines selbst, dort, wo das Werkzeug beim Start steht."""
+AFTERWARDS = ("G52 X60", "G52 Y30 Z-3", "G92.1", "G52 X0 Y0 Z0")
+"""Das tut eines noch nach seiner letzten Fahrt."""
+ONLY_SHIFTS = (*AFTERWARDS, "G92 X0 Y0 Z0", "G92 Z0")
+"""Und das eine Datei, in der sonst nichts steht."""
 
 Spot = tuple[int, int]
 """Ein Nullpunktsystem und darin eine Achse, in einem gedrehten die gedrehte."""
@@ -171,15 +180,55 @@ class Program:
 
     parts: tuple[Part, ...]
     axes: tuple[int, ...]
+    end: str = ""
+    """Das tut es noch, wenn es nicht mehr fährt."""
+    tool: Vector = NO_SHIFT
+    """Hier steht das Werkzeug beim Start."""
 
     def stages(self, now: ZeroPoints) -> list[ZeroPoints]:
         """Nenne für jeden Abschnitt, was in ihm gilt."""
         stages = []
         for part in self.parts:
             now = now.with_system(part.system or now.system)
-            now = _carry_out(part.change, now, NO_SHIFT) if part.change else now
+            now = _carry_out(part.change, now, self.tool) if part.change else now
             stages.append(now)
         return stages
+
+    def after(self, now: ZeroPoints) -> ZeroPoints:
+        """Nenne, was gilt, wenn es zu seinem Ende gelaufen ist. Danach wählt M2 nur noch G54."""
+        now = (self.stages(now) or [now])[-1]
+        return _carry_out(self.end, now, self.tool) if self.end else now
+
+    @property
+    def zeroes_itself(self) -> str:
+        """Nenne die Zeile, mit der es zuerst selbst nullt."""
+        first = self.parts[0].change if self.parts else self.end
+        return first if first.startswith("G92 ") else ""
+
+    def own_axes(self, now: ZeroPoints) -> list[set[int]]:
+        """Nenne für jeden Abschnitt die Achsen, die an seiner eigenen Null hängen und an keinem
+        Nullpunkt."""
+        own, each, before = set[int](), [], now
+        for part, stage in zip(self.parts, self.stages(now), strict=True):
+            own, named = own if stage.system == before.system else set(), _named_in(part.change)
+            for code in part.change.split()[:1]:
+                # „G92.3“ holt nur zurück, was „G92.2“ ausgesetzt hat.
+                goes_on = code == "G92.3" and not _has_moved(stage.shift, before.shift)
+                kept = own if goes_on else set[int]()
+                own = {"G52": own - named, "G92": own | named}.get(code, kept)
+            each.append(own)
+            before = stage
+        return each
+
+    def lasting_shift(self, now: ZeroPoints) -> LastingShift | None:
+        """Nenne die Verschiebung, mit der danach vielleicht noch jemand rechnet."""
+        end = self.after(now).shift
+        if self.end and _has_moved(end, NO_SHIFT):
+            return LastingShift(shift=end)  # Damit fährt es nicht mehr selbst.
+        if not self.zeroes_itself:
+            return None
+        own = self.stages(now)[0].shift if self.parts else end
+        return LastingShift(tuple(sorted(_named_in(self.zeroes_itself))), own)
 
     def way(self, now: ZeroPoints) -> list[float]:
         """So fährt es: Zwei Stände, die hier gleich sind, führen an dieselben Stellen."""
@@ -198,20 +247,28 @@ class Program:
         """Nenne die Systeme, in denen es arbeitet. Dass die Vorschau dasselbe sagt, prüft
         ``test_the_preview_sees_the_same_systems``."""
         choices, depths, has_chosen = dict[int, bool](), dict[int, int](), False
-        # Ohne Z kommt es nirgends tiefer. Dann zählt jede Fahrt im Vorschub.
-        depth_of = {"cuts": 2 if 2 in self.axes else 1, "approaches": 1, "passes": 0}
-        for part, stage in zip(self.parts, self.stages(now), strict=True):
+        axes: dict[int, set[int]] = {}
+        stages = zip(self.parts, self.stages(now), self.own_axes(now), strict=True)
+        for part, stage, own in stages:
             has_chosen = has_chosen or part.system != 0
+            counts = {*self.axes} - own
+            if not counts:
+                continue  # Hier hängt nichts an einem Nullpunkt.
             choices.setdefault(stage.system, has_chosen)
-            depths[stage.system] = max(depth_of[part.kind], depths.get(stage.system, 0))
-        deepest = max(depths.values())
+            axes.setdefault(stage.system, set()).update(counts)
+            # Ohne Z kommt es nirgends tiefer. Dann zählt jede Fahrt im Vorschub.
+            depth = {"cuts": 2 if 2 in counts else 1, "approaches": 1, "passes": 0}[part.kind]
+            depths[stage.system] = max(depth, depths.get(stage.system, 0))
+        deepest = max(depths.values(), default=0)
         return tuple(
-            SystemUse(system, 1, is_chosen, self.axes, cuts=depths[system] == deepest > 0)
+            SystemUse(
+                system, 1, is_chosen, (*sorted(axes[system]),), cuts=depths[system] == deepest > 0
+            )
             for system, is_chosen in choices.items()
         )
 
     def spots(self, now: ZeroPoints) -> set[Spot]:
-        return {(stage.system, axis) for stage in self.stages(now) for axis in self.axes}
+        return {(use.system, axis) for use in self.uses(now) for axis in use.axes}
 
     @property
     def lines(self) -> list[str]:
@@ -236,7 +293,7 @@ class Program:
                 ]
             else:
                 lines += [f"G0 {to(number, 99 - number)}"]
-        return lines
+        return [*lines, *([self.end] if self.end else [])]
 
 
 def random_programs(seed: int, number: int) -> list[tuple[Program, ZeroPoints]]:
@@ -252,7 +309,10 @@ def random_programs(seed: int, number: int) -> list[tuple[Program, ZeroPoints]]:
     return found
 
 
-def _some_program(dice: random.Random, max_parts: int) -> Program:
+def _some_program(dice: random.Random, max_parts: int, tool: Vector = NO_SHIFT) -> Program:
+    if dice.random() < 0.07:
+        return Program((), (0, 1, 2), dice.choice(ONLY_SHIFTS), tool)
+
     def some_part(*systems: int) -> Part:
         change = dice.choice(CHANGES) if dice.random() < 0.3 else ""
         kinds: tuple[Kind, ...] = ("cuts", "approaches", "passes")
@@ -260,7 +320,21 @@ def _some_program(dice: random.Random, max_parts: int) -> Program:
 
     parts = [some_part(0, *SYSTEMS)]
     parts += [some_part(*SYSTEMS) for _ in range(dice.randrange(max_parts))]
-    return Program(tuple(parts), dice.choice([(0, 1, 2), (0, 1, 2), (0, 1), (2,), (0, 2)]))
+    axes, end = dice.choice([(0, 1, 2), (0, 1, 2), (0, 1), (2,), (0, 2)]), ""
+    if dice.random() < 0.15:
+        parts[0] = parts[0]._replace(change=dice.choice(OWN_ZEROS))
+        end = dice.choice(["", "G92.1"])
+    elif dice.random() < 0.05:
+        end = dice.choice(AFTERWARDS)
+    return Program(tuple(parts), axes, end, tool)
+
+
+def _named_in(line: str) -> set[int]:
+    return {"XYZ".index(axis) for axis in re.findall(r"([XYZ])-?\d", line)}
+
+
+def _has_moved(one: Vector, other: Vector) -> bool:
+    return not all(map(_is_close, one, other))
 
 
 # ---- Was jemand glauben kann ---------------------------------------------------------------------
@@ -279,6 +353,8 @@ Quirk = Literal[
     "G10 counts in steps",
     "P0 is for every system",
     "P1 is another register",
+    "P1 is the one in force",
+    "what a program zeroes stays",
 ]
 """Was an anderen Steuerungen so ist oder was sich jemand so vorstellt."""
 
@@ -318,6 +394,14 @@ class Idea:
     def _meant(self, here: int, mine: int) -> tuple[int, ...]:
         systems = {"the system in force": (here,), "the one he works in": (mine,)}
         return systems.get(self.means, SYSTEMS)
+
+    def sees_it_zero_itself(
+        self, axes: Iterable[int], here: int, mine: int, tool: Mapping[Spot, float]
+    ) -> None:
+        """Ein Programm hat mit G92 genullt, wo das Werkzeug stand."""
+        if self.quirk == "what a program zeroes stays":
+            for spot in product(self._meant(here, mine), axes):
+                self.sees(spot, tool[spot])
 
     def types(self, line: str, here: int, mine: int, tool: Mapping[Spot, float]) -> None:
         """Er denkt, diese Zeile sei jetzt ausgeführt. Es gilt ``here``, und er arbeitet in
@@ -360,6 +444,8 @@ class Idea:
         self, words: Sequence[str], named: Mapping[int, str], here: int, tool: Mapping[Spot, float]
     ) -> None:
         place = int(words[1][1:])
+        if place == 1 and self.quirk == "P1 is the one in force":
+            place = here
         is_for_all = self.quirk == "P0 is for every system" and words[:2] == ["L2", "P0"]
         systems = SYSTEMS if is_for_all else (place or here,)
         for spot in product(systems, named):
@@ -539,12 +625,18 @@ class Day:
             line = f"G10 L2 P{place} {words}"
         fate = self._types(line, mode)
         if fate in {"done", "open"} or (fate == "failed" and self.now.changed_from(before)):
-            # „L2 P0“ ist an anderen Steuerungen der Versatz für alle Systeme.
-            systems = SYSTEMS if "L2 P0" in line else (system,)
+            # „L2 P0“ ist an anderen Steuerungen der Versatz für alle Systeme, und manche schreiben
+            # immer „P1“ und meinen das, das gilt.
+            systems = SYSTEMS if "L2 P0" in line else {system, before.system}
             named = {"turn": [0, 1], "computes": axes[:1]}.get(kind, axes)
             for spot in product(systems, named):
                 for each in self.seen.hanging_on(spot, self.now):
                     self.seen.since[each].add("typed")
+            for axis in axes if kind == "L20" else ():
+                # Genullt unter einer Verschiebung, liegt die Null daneben, sobald sie weg ist.
+                together = {0, 1} if axis != 2 and self.now[rotation_number(system)] else {axis}
+                if any(before.shift[each] for each in together):
+                    self.seen.since[system, axis].add("unclear")
 
     def shifts(self) -> None:
         """Gib eine Verschiebung ein oder nimm sie zurück, für ein zweites Teil oder zum Messen."""
@@ -705,7 +797,7 @@ class Day:
     def starts(self) -> bool:
         """Prüfe ein Programm und starte es. Zurück kommt, ob es lief."""
         dice, now = self.dice, self.now
-        program = _some_program(dice, max_parts=dice.choice([1, 1, 3]))
+        program = self._some_program(dice.choice([1, 1, 3]))
         story = "\n".join([*self.log, f"startet {program}"])
         known, uses = self.memory.look(now, self.finished), program.uses(now)
         try:
@@ -716,7 +808,8 @@ class Day:
             if is_blocked:
                 self._follows_the_block(no_start_with_shift(now), program)
                 return False
-            questions = [(one, explain(one, now, known, uses, is_guess=False)) for one in asked]
+            scene = Scene(now, known, uses, is_only_question=len(asked) == 1)
+            questions = [(one, explain(one, scene)) for one in asked]
             self._reads(program, questions)
             self._nobody_is_surprised(program, asked)
             _the_advice_helps(program, now, known, questions, dice)
@@ -728,11 +821,51 @@ class Day:
             self.log.append(f"bricht ab: {[text for _, text in questions]}")
             return False
         numbers = frozenset(number for one in asked for number in one.numbers)
-        started = Confirmed(known.confirming(now, numbers, uses), known.having_read(now, numbers))
+        lasting = program.lasting_shift(now)
+        started = Confirmed(
+            known.confirming(now, numbers, uses).after_shift(lasting),
+            known.having_read(now, numbers).after_shift(lasting),
+        )
         stops = dice.random() < 0.25
         self._learns(program, asked, uses, stops=stops)
+        self._hears_of(program, lasting, stops=stops)
         self._runs(program, started, f"bestätigt {[text for _, text in questions]}", stops=stops)
         return True
+
+    def _some_program(self, max_parts: int) -> Program:
+        """Würfle eines aus. Hat es selbst genullt, nimmt es das zurück, bevor es in einem anderen
+        System fährt. Sonst führe es dort an Stellen, die niemand meint."""
+        while True:
+            program = _some_program(self.dice, max_parts, self.tool)
+            first, *others = program.parts or [Part(0, "", "passes")]
+            is_own = first.change.startswith("G92 ")
+            for part in others if is_own else ():
+                is_own = is_own and part.change not in {"G92.1", "G92.2", "G52 X0 Y0 Z0"}
+                if part.change == "G92.3" or (is_own and part.system not in {0, first.system}):
+                    break
+            else:
+                return program
+
+    def _hears_of(self, program: Program, lasting: LastingShift | None, *, stops: bool) -> None:
+        """Das Programm nullt selbst oder verschiebt für das nächste. Was er davon hält, ist seine
+        Sache. Stoppt er es, war es vielleicht noch nicht so weit."""
+        seen, now = self.seen, self.now
+        tool = {spot: seen.along(self.tool, spot) for spot in SPOTS}
+        mine = self.dice.choice(sorted(seen.systems))
+        if program.zeroes_itself and (not stops or self.dice.random() < 0.5):
+            here = (program.stages(now) or [now])[0].system
+            for idea in self.ideas:
+                idea.sees_it_zero_itself(_named_in(program.zeroes_itself), here, mine, tool)
+        if program.end and not stops:
+            here = program.after(now).system
+            for idea in self.ideas:
+                idea.types(program.end, here, mine, tool)
+        if lasting is None:
+            return
+        for spot in product(SYSTEMS, lasting.axes):
+            seen.since[spot].add("shift")
+        for system in SYSTEMS if _has_moved(lasting.shift or NO_SHIFT, NO_SHIFT) else ():
+            seen.shifts[system] = [*filter(None, [lasting.shift]), *seen.shifts[system]]
 
     def _is_told(self) -> None:
         self.seen.told = self.now
@@ -753,9 +886,11 @@ class Day:
         reasons, seen = set[Spot](), self.seen
         for spot, place, angle in self._meets(program):
             system, axis = spot
-            is_there = _is_close(seen.along(seen.origins[system], spot), place)
-            is_turned = axis != 2 and not _is_close(seen.turned[system], angle)
-            if seen.since[spot] or is_turned or not is_there:
+            if axis != 2 and not _is_close(seen.turned[system], angle):
+                reasons.add(spot)
+            if place is None:
+                continue
+            if seen.since[spot] or not _is_close(seen.along(seen.origins[system], spot), place):
                 reasons.add(spot)
             for idea in () if asked else self.ideas:
                 assert _is_close(idea.place(spot), place), (
@@ -765,17 +900,19 @@ class Day:
         assert asked or not reasons, f"Niemand fragt: {reasons}"
         assert reasons or not asked, f"Die Frage hat keinen Grund: {asked}"
 
-    def _meets(self, program: Program) -> Iterable[tuple[Spot, float, float]]:
+    def _meets(self, program: Program) -> Iterable[tuple[Spot, float | None, float]]:
         """Nenne jeden Nullpunkt, mit dem er rechnet, und wo entlang dieser Achse das Programm
         stattdessen seine Null hat, und die Drehung dort. Wählt es selbst kein System, rechnet er
-        vielleicht mit einem anderen als dem, das gilt."""
+        vielleicht mit einem anderen als dem, das gilt. ``None``: Es hat dort selbst genullt."""
         now = self.now.without_shift
         for system in self.seen.systems:
-            both = zip(program.stages(now.with_system(system)), program.stages(now), strict=True)
-            for (mine, real), axis in product(both, program.axes):
-                spot = (mine.system, axis)
-                place = self.seen.along(real.zero_of(real.system), spot)
-                yield spot, place, now[rotation_number(real.system)]
+            all_mine, all_real = program.stages(now.with_system(system)), program.stages(now)
+            for mine, real, own in zip(all_mine, all_real, program.own_axes(now), strict=True):
+                for axis in program.axes:
+                    spot = (mine.system, axis)
+                    place = self.seen.along(real.zero_of(real.system), spot)
+                    turned = now[rotation_number(real.system)]
+                    yield spot, None if axis in own else place, turned
 
     def _reads(self, program: Program, questions: Sequence[Question]) -> None:
         """Was der Dialog sagt, muss stimmen, und zu jedem Grund muss er etwas sagen."""
@@ -785,7 +922,7 @@ class Day:
             assert not re.search(r"  |: \.|um \(|gilt \.|um  ", text), text
             if one.code == "shift_changed":
                 named = {spot for spot in spots if "shift" in seen.since[spot]}
-                origins = re.search(r"fährt ohne, .*? (G5.*?) aus\.", text)
+                origins = re.search(r"immer ohne, dieses .*? (G5.*?) aus\.", text)
                 assert origins, text
                 systems = {*re.findall(r"G5\d", origins[1])}
                 assert systems == {_name(system) for system, _ in named}, text
@@ -887,21 +1024,23 @@ class Day:
 
     def starts_blindly(self) -> None:
         """Ohne Vorschau weiß der Service nicht, wo das Programm arbeitet."""
-        now, program = self.now, _some_program(self.dice, max_parts=3)
+        now, program = self.now, self._some_program(3)
         if now.is_shifted:
             return  # Dann startet nichts.
         known = self.memory.look(now, self.finished)
-        guess = (SystemUse(now.system, 1, is_chosen=False),)
+        scene = Scene(now, known, (SystemUse(now.system, 1, is_chosen=False),), is_guess=True)
         for one in leftovers(now, known):
-            text = explain(one, now, known, guess, is_guess=True)
+            text = explain(one, scene)
             assert one.numbers != SHIFTS or not re.search(r"G5\d(?!\d)", text.replace("G52", "")), (
                 text
             )
         for spot in SPOTS:
             if self.seen.is_moved(spot, now):
                 self.seen.since[spot].add("read")
-        read = known.having_read(now)
+        lasting = LastingShift() if may_shift("\n".join(program.lines).encode()) else None
+        read = known.having_read(now).after_shift(lasting)
         stops = self.dice.random() < 0.25
+        self._hears_of(program, lasting, stops=stops)
         for idea in self.ideas:
             if idea.quirk == "M30 ends it" and not stops:
                 idea.extra = dict.fromkeys(SPOTS, 0.0)
@@ -912,11 +1051,10 @@ class Day:
         run = f"{program}, {len(self.log)}"
         if not stops or self.dice.random() < 0.8:  # Sonst geht die Antwort verloren.
             self.memory.accepted(run)
-        stages = program.stages(self.now)
         if stops:
-            self.now = self.dice.choice([self.now, *stages])
+            self.now = self.dice.choice([self.now, *program.stages(self.now)])
         else:
-            self.now, self.finished = stages[-1].with_system(1), run
+            self.now, self.finished = program.after(self.now).with_system(1), run
         self.seen.zeroed.clear()
         self.seen.told = None
         self.log.append(f"fährt {program}, {how}{', und stoppt' if stops else ''}")
@@ -967,37 +1105,39 @@ def _the_advice_helps(
     questions: Sequence[Question],
     dice: random.Random,
 ) -> None:
-    """Wer dem Rat wörtlich folgt, hat die Null danach dort, wo er sie haben will, und liest
-    dieselbe Frage nicht noch einmal."""
+    """Wer allen Ratschlägen wörtlich und der Reihe nach folgt, hat jede Null danach dort, wo er sie
+    haben will, und liest dieselbe Frage nicht noch einmal."""
     asked = [(one, text) for one, text in questions if one.code != "wcs_changed"]
     if not asked:
         return
     wish = {s: (150.0 + dice.randint(-9, 9), 90.0, -20.0 - s) for s in SYSTEMS}
     start, did = now.system, []
     for _, text in asked:
-        for line in re.findall(r"G10 L2 P\d R[-.\d]+", text):
-            before, now = now, _carry_out(line, now, NO_SHIFT)
-            known = known.typing(act_of(line, before), before, now, is_told=False)
-            did.append(line)
-        for choose, back in re.findall(
-            r"(?:((?:G5\d(?: und )?)+) wählen, )?(?:ihn|X und Y) neu setzen"
-            r"(?:, wieder (G5\d) wählen)?",
-            text,
-        ):
-            # „ihn“ ist der Nullpunkt, um den es in diesem Satz geht.
-            for name in re.findall(r"G5\d", choose) or re.findall(r"Nullpunkt (G5\d)", text)[:1]:
-                now = now.with_system(int(name[1:]) - 53)
+        # „ihn“ ist der Nullpunkt, um den es in diesem Satz geht.
+        parts, about = list[str](), re.findall(r"Nullpunkt (G5\d)", text)[:1]
+        steps = r"((?:G5\d(?: und )?)+) wählen|(G10 L2 P\d R[-.\d]+) eingeben|neu setzen"
+        for choose, line in re.findall(steps, text):
+            if choose:
+                parts = re.findall(r"G5\d", choose)
+                now = now.with_system(int(parts[0][1:]) - 53)
+            elif line:
+                before, now = now, _carry_out(line, now, NO_SHIFT)
+                known = known.typing(act_of(line, before), before, now, is_told=False)
+                did.append(line)
+            for name in parts or about if not choose and not line else ():
+                # Wählt er davor nichts, gilt noch das, was gilt. Dort setzt der Knopf.
+                place = wish[int(name[1:]) - 53]
+                now = now.with_system(int(name[1:]) - 53) if parts else now
                 for axis in AXES:
                     act = Act(now.system, places=frozenset({origin_number(now.system, axis)}))
                     lines = [f"G52 {'XYZ'[axis]}0", f"G10 L20 P{now.system} {'XYZ'[axis]}0"]
-                    for line in lines:
-                        now = _carry_out(line, now, wish[now.system])
+                    for each in lines:
+                        now = _carry_out(each, now, place)
                     known = known.zeroing(act, now, is_told=True)
-                did.append(f"nullt in {name}")
-            now = now.with_system(int(back[1:]) - 53) if back else now
+                did.append(f"nullt {name} in {_name(now.system)}")
     is_blocked, again = _check(program, now, known)
-    left = [explain(one, now, known, program.uses(now), is_guess=False) for one in again]
-    if program.parts[0].system == 0:
+    left = [explain(one, Scene(now, known, program.uses(now))) for one in again]
+    if any(not use.is_chosen for use in program.uses(now)):
         assert now.system == start, f"{did}: Am Ende gilt ein anderes System."
     kept = [text for one, text in zip(again, left, strict=True) if one.code != "wcs_changed"]
     assert not is_blocked and not kept, f"{did} hilft nicht, danach: {kept}, davor: {questions}"
@@ -1031,8 +1171,13 @@ def test_the_preview_sees_the_same_systems() -> None:
                 recorder.set_g92_offset(*inches(*now.shift), *(0.0,) * 6)
             elif now.system != before.system:
                 choose_system(recorder, now.system)
-        seen = recorder.finish().systems
-        assert tuple(replace(use, line=1) for use in seen) == program.uses(start), text
+        summary = recorder.finish()
+        assert tuple(replace(use, line=1) for use in summary.systems) == program.uses(start), text
+        found, expected = summary.lasting_shift, program.lasting_shift(start)
+        assert (found is None) is (expected is None), text
+        if found is not None and expected is not None:
+            assert found.axes == expected.axes and found.shift and expected.shift, text
+            assert not _has_moved(found.shift, expected.shift), text
 
 
 @pytest.mark.parametrize("seed", range(4))

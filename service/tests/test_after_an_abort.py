@@ -13,10 +13,10 @@ import subprocess
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 
+from core.machine.offsets import Offsets
 from core.simulator import linuxcnc_available
 from tests.hal.observer import POSITIONS, Observer
 from tests.hal.rig import ESTOP_CHAIN, MACHINE_PROCESS, Rig
@@ -122,7 +122,7 @@ def test_after_switching_off_the_display_still_shows_what_was_selected(
     workplace.run_to_the_end("G0 X10 Y10 Z-20\nG1 X20 F3000\nM2\n")
     workplace.accept("wcs.set_active", wcs="g55")
     workplace.rig.move("G43.1 Z5")
-    names = ("active_wcs", "origin", "tool_offset")
+    names = ("active_wcs", "offsets", "tool_offset")
     shown = {name: workplace.rig.runtime.machine[name] for name in names}
     work = workplace.rig.runtime.machine["position"]["work"]
     _run_into(workplace, "T1 M6\nG0 X20\nM2\n", "tool_change")
@@ -213,9 +213,9 @@ def test_after_a_stop_zero_is_where_the_program_had_it(
 
     _stop(workplace)
 
-    after = _origin(workplace)
-    assert after["position"] == pytest.approx({"x": 50.0, "y": 50.0, "z": 0.0}, abs=0.001)
-    assert after["g92_active"] is True
+    after = _offsets(workplace)
+    assert after.zero_point == pytest.approx((50.0, 50.0, 0.0), abs=0.001)
+    assert any(after.g92)
 
 
 @pytest.mark.parametrize(
@@ -261,8 +261,7 @@ def test_after_a_stop_while_aligning_zero_is_where_the_program_had_it(workplace:
     rig.accept("program.stop")
     rig.until("idle")
 
-    after = _origin(workplace)["position"]
-    assert after == pytest.approx({"x": 50.0, "y": 50.0, "z": 0.0}, abs=0.001)
+    assert _offsets(workplace).zero_point == pytest.approx((50.0, 50.0, 0.0), abs=0.001)
 
 
 def test_after_a_stop_nothing_moves(workplace: Workplace, observer: Observer) -> None:
@@ -287,10 +286,8 @@ def _machine_position(workplace: Workplace) -> dict[str, float]:
     return workplace.rig.machine["position"]["machine"]  # type: ignore[index]
 
 
-def _origin(workplace: Workplace) -> dict[str, Any]:
-    machine = workplace.rig.runtime.machine
-    assert machine is not None
-    return machine["origin"]  # type: ignore[return-value]
+def _offsets(workplace: Workplace) -> Offsets:
+    return workplace.rig.runtime.basis().start.offsets
 
 
 def _run_into(workplace: Workplace, text: str, activity: str = "program") -> None:

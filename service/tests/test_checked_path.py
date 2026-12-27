@@ -496,13 +496,21 @@ def test_the_check_asks_exactly_when_linuxcnc_goes_elsewhere(text: str, matters:
 
 
 def test_the_systems_of_a_program_are_the_ones_it_works_in() -> None:
-    """# SAFETY: Was es darin gefräst hat, gilt danach als gesehen. Die Testhilfen kannten eine
-    Meldung von LinuxCNC nicht, und das Modell des Bedieners rechnete mit ihnen (B-157)."""
-    for program, now in random_programs(seed=2, number=60):
+    """# SAFETY: Was es darin gefräst hat, gilt danach als gesehen, außer es hat selbst genullt. Die
+    Testhilfen kannten eine Meldung von LinuxCNC nicht, und das Modell des Bedieners rechnete mit
+    ihnen (B-157, B-178)."""
+    place, have_zeroed = (100.0, 100.0, 0.0), 0
+    for program, now in random_programs(seed=2, number=120):
         text = "\n".join((*program.lines, "M2", ""))
-        start = StartState((100.0, 100.0, 0.0), now.offsets())
-        seen = _preview(text, start, now.written_into(b"")).systems
-        assert tuple(replace(use, line=1) for use in seen) == program.uses(now), text
+        seen = _preview(text, StartState(place, now.offsets()), now.written_into(b""))
+        assert tuple(replace(use, line=1) for use in seen.systems) == program.uses(now), text
+        found, expected = seen.lasting_shift, replace(program, tool=place).lasting_shift(now)
+        assert (found is None) is (expected is None), text
+        if found is not None and expected is not None:
+            assert found.axes == expected.axes, text
+            assert found.shift == pytest.approx(expected.shift, abs=1e-3), text
+            have_zeroed += 1
+    assert have_zeroed > 10
 
 
 @pytest.mark.parametrize(
