@@ -176,47 +176,53 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   Zwei Geräte können im selben Augenblick etwas setzen. An den Zahlen wäre nicht zu sehen, wer davon
   was gesetzt hat. Bis das erste seine Antwort hat, lehnt der Service das zweite ab.
 
-  Er weiß, wo die Null liegt, nicht, wie LinuxCNC sie aus Nullpunkt und Verschiebung zusammensetzt.
-  LinuxCNC kennt nur eine Verschiebung für alle Nullpunktsysteme, er denkt an das, in dem er gerade
-  arbeitet. Gemerkt sind deshalb je Nullpunkt seine Zahl und getrennt davon die Verschiebung:
+  LinuxCNC kennt nur eine Verschiebung für alle Nullpunktsysteme. Der Bediener denkt an eines davon,
+  und das muss nicht das sein, das gerade gilt: Nach jedem Programm stellt `M2` auf `G54`. Mit `G92`
+  nullt er, oder er misst nur. `G92.1` nimmt auch ein `G52` zurück, das er vergessen hat. Was er beim
+  Tippen meint, steht nicht in der Zeile. Acht Gegenprüfungen fanden in jeder Regel, die es erraten
+  wollte, eine Lücke, durch die ein Programm ohne eine Frage danebenfuhr (zuletzt B-159, B-160).
 
-  | Er nennt | Danach kennt er |
+  Deshalb rät der Service nicht mehr. Zu jedem Nullpunkt merkt er sich die Zahl und zwei
+  Verschiebungen:
+
+  | Verschiebung | Sie wird gemerkt |
   |---|---|
-  | eine Stelle: Knopf, `G10 L20`, `G92` | die Null dort, wo er steht, zusammen mit der Verschiebung, die dabei gilt. Fällt sie weg, liegt die Null woanders, und die Prüfung fragt |
-  | eine Zahl: `G10 L2` | den Nullpunkt mit genau dieser Zahl |
-  | einen Betrag: `G52 X60` | seine Null um 60 mm verschoben, nur in diesem System. Dass eine Verschiebung weg ist (`G52 X0`, `G92.1`), weiß er für alle |
+  | mit der er ihn zuletzt *gesehen* hat | wenn er ihn dorthin legt, wo das Werkzeug steht (Knopf, `G10 L20`), und wenn der Startdialog sie ihm für dieses System zeigt und er bestätigt |
+  | die er seither *eingegeben* hat | mit jedem `G52`, `G92`, `G92.1`, `G92.2` und `G92.3` in MDI, für **alle** Systeme zugleich |
 
-  Den Betrag zählt er von dem Nullpunkt aus, den er kennt. Hatte ein Programm den verstellt, bohrte
-  das nächste 45 mm daneben, ohne eine Frage (B-146).
+  **Ein Programm startet nur dann ohne eine Frage, wenn es mit beiden denselben Weg fährt.** Jede
+  eingegebene Verschiebung kostet damit eine Frage in jedem System, in dem danach ein Programm
+  arbeitet, und dann keine mehr. Wer misst, wegfährt und alles zurücknimmt, hat wieder dieselben zwei
+  wie vorher und wird nicht gefragt (B-153). Fehlt danach aber ein `G52`, mit dem er gearbeitet hat,
+  kommt die Frage (B-158).
 
-  Eine Ausnahme ist das Messen: Er stellt die Anzeige mit `G92 X0` auf null, fährt weg, liest ab
-  und tippt `G92.1`. Danach ist für ihn alles wie vorher, und eine Frage wäre nur lästig (B-153).
-  Das gilt nur, solange er dazwischen nichts anderes tut. Setzt er auch sonst etwas, wählt er ein
-  System, tippt er noch ein `G92`, lässt er ein Programm prüfen oder startet der Rechner neu, war
-  G92 vielleicht sein Nullpunkt, und die Prüfung fragt, sobald er weg ist. Woran er denkt, weiß
-  niemand. Deshalb nennt der Satz beides: wie weit die Null von der Stelle weg liegt, an der er sie
-  mit G92 gesetzt hat, und wie weit von der davor. Zu `G52` mit dem Betrag von G92 rät er nur, wenn
-  damit schon ein Programm gelaufen ist. Wer nur gemessen hat, verschöbe sonst um das, was er
-  gemessen hat (B-158).
+  - Den Betrag zählt er von dem Nullpunkt aus, den er kennt. Hatte ein Programm den verstellt, bohrte
+    das nächste 45 mm daneben, ohne eine Frage (B-146).
+  - Unter einer Verschiebung genullt, liegt die Null dort, wo er steht, auch wenn ein Programm sie
+    stehen ließ. Fällt sie weg, liegt die Null woanders, und die Prüfung fragt (B-129, B-154).
+  - Mit `G10 L2` nennt er die Zahl des Nullpunkts. Ob er die bisherige Verschiebung dazurechnet, weiß
+    niemand. Es gelten also keine und die bisherige.
+  - Steht er auf der angezeigten Null und tippt `G92 X0`, ändert sich nichts. Hat ein Programm den
+    Nullpunkt dorthin verstellt, ist er danach *unklar*, siehe unten.
 
-  `G92.1` nimmt auch ein `G52` zurück, das schon vor dem Messen galt. Ob er das merkt, weiß niemand.
-  Deshalb fragt die Prüfung dort in jedem Fall, auch wenn ein Programm inzwischen denselben Betrag
-  stehen lässt, bis er es bestätigt, neu nennt oder neu nullt. Ebenso, wenn ein Nullpunkt an der
-  Verschiebung hing, die er zurücknimmt. Dann nennt sie in diesem System jede Achse, nicht nur die
-  mit dem Nullpunkt.
+  Was er bestätigt, wird er nicht noch einmal gefragt. Der Satz im Dialog sagt deshalb für jedes
+  System, in dem das Programm arbeitet, wo die Null liegt, zu Beginn und am Ende, und nennt auch eine
+  Verschiebung, mit der er rechnet und die es nicht mehr gibt. Danach rät er zu etwas, nach dem die
+  Frage nicht wiederkommt. Beides liest ein Test aus dem Satz heraus und vergleicht es mit dem, was
+  LinuxCNC tut (`tests/test_operator_model.py`).
 
-  In welchen Systemen ein Programm mit seiner Verschiebung arbeitet, sagt die Vorschau. LinuxCNC
-  nennt ihr die Verschiebung aber auch bei jedem Wechsel des Systems noch einmal, unverändert. Eine
-  eigene des Programms ist sie nur, wenn der Satz sie nennt oder ihr Wert ein anderer wird. Sonst
-  galt sie nach einer Bestätigung für G55 als zurückgenommen, und niemand fragte mehr (B-157).
+  In welchen Systemen ein Programm mit der Verschiebung vom Start arbeitet, sagt die Vorschau.
+  LinuxCNC nennt ihr die Verschiebung aber auch bei jedem Wechsel des Systems noch einmal,
+  unverändert. Eine eigene des Programms ist sie nur, wenn der Satz sie nennt oder ihr Wert ein
+  anderer wird. Sonst galt sie nach einer Bestätigung für G55 als zurückgenommen, und niemand fragte
+  mehr (B-157). Holt das Programm mit `G92.3` oder `M72` zurück, was beim Start galt, ist es wieder
+  die vom Start (B-160).
 
-  Galt beim Nullen etwas, das er nicht kennt, also eine Verschiebung oder Drehung aus einem Programm
-  oder der Versatz eines anderen Werkzeugs, dann ist der Nullpunkt danach *unklar*. Ebenso, wenn
-  seine Zeile mit so einem Wert rechnet (`#5221`). Das ist eigens vermerkt, denn an der Zahl ist es
-  nicht immer zu sehen: Steht das Werkzeug schon auf der angezeigten Null, ändert `G10 L20 P1 X0` gar
-  nichts (B-149). Beim Vergleich der Wege liegt ein unklarer Nullpunkt sicher woanders, und so fragt
-  die Prüfung, sobald ein Programm ihn benutzt. Bestätigt er, kennt er ihn nur in den Achsen, die
-  dieses Programm fährt, und nur mit der Verschiebung, mit der es dort fährt.
+  Galt beim Nullen die Drehung aus einem Programm oder der Versatz eines anderen Werkzeugs, ist der
+  Nullpunkt danach *unklar*. Ebenso, wenn seine Zeile mit einem Wert rechnet, den er nicht kennt
+  (`#5221`). Das ist eigens vermerkt, denn an der Zahl ist es nicht immer zu sehen (B-149). Beim
+  Vergleich der Wege liegt ein unklarer Nullpunkt sicher woanders, und so fragt die Prüfung, sobald
+  ein Programm ihn benutzt. Bestätigt er, kennt er ihn nur in den Achsen, die dieses Programm fährt.
 
   Zweimal macht auch er selbst ihn unklar. Dreht er ein System, dessen Null verschoben ist, wandert
   sie: LinuxCNC dreht um den Nullpunkt, nicht um die Null. Und in einem gedrehten System hängen X und
@@ -224,12 +230,14 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   Werkzeug genullt (`G10 L20`), setzt LinuxCNC dagegen nur die gedrehte Achse, die er nennt.
 - **Der Vergleich der Wege.** Gilt etwas anders, als der Bediener es kennt, liest der
   Vorschauprozess das Programm noch einmal, und zwar von dem Stand aus, den er kennt
-  (`core/preview/comparison.py`). Führen beide Wege die Achsen überall an dieselbe Stelle, fragt
-  die Prüfung nichts. Sonst liest er es noch einmal für jede einzelne Änderung, als wäre nur sie
-  zurückgenommen. Gefragt wird nach jeder, die den Weg ändert, mit der ersten Zeile, in der er
-  sich trennt. Was ein Programm selbst setzt oder zurücknimmt, zählt dadurch von selbst nicht, und
-  es gilt auch nicht als bestätigt. Reicht die Zeit nicht (8 s Rechenzeit) oder gibt es gar keine
-  Vorschau, fragt die Prüfung nach allem. Das geschieht nur einmal, denn danach ist es bestätigt.
+  (`core/preview/comparison.py`): mit der gesehenen und, wenn es eine gibt, mit der eingegebenen
+  Verschiebung. Führen alle Wege die Achsen überall an dieselbe Stelle, fragt die Prüfung nichts.
+  Sonst liest er es noch einmal für jede einzelne Änderung, als wäre nur sie zurückgenommen. Gefragt
+  wird nach jeder, die den Weg ändert, mit der ersten Zeile, in der er sich trennt. Was ein Programm
+  selbst setzt oder zurücknimmt, zählt dadurch von selbst nicht, und es gilt auch nicht als
+  bestätigt. Reicht die Zeit nicht (8 s Rechenzeit) oder gibt es gar keine Vorschau, fragt die
+  Prüfung nach allem. Nullpunkte und feste Stellen sind danach bestätigt. Rechnet der Bediener mit
+  einer Verschiebung, fragt sie ohne Vorschau jedes Mal: Vielleicht nimmt dieses Programm sie zurück.
 - **Nullpunktsystem.** Wählt ein Programm selbst keines, fährt es in dem, das gerade gilt. Der
   Vergleich geht von dem aus, das der Bediener zuletzt gewählt oder so bestätigt hat. Außerdem
   fragt die Prüfung, wenn ein Programm in einem anderen arbeitet, als er zuletzt von Hand gewählt
@@ -242,7 +250,7 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   setzen" nimmt deshalb zuerst die Verschiebung dieser Achse zurück, wenn der Bediener sie nicht
   kennt. Seine eigene bleibt, denn sie wirkt in allen Nullpunktsystemen: Nähme sie der Knopf
   beim Nullen des zweiten Teils zurück, läge das erste daneben (B-139). Wer in MDI nullt, solange
-  etwas gilt, das er nicht kennt, wird beim nächsten Start danach gefragt.
+  eine gilt, wird gefragt, sobald sie nicht mehr gilt.
 - **Nullen mit dem Versatz eines anderen Werkzeugs.** Nach `T3 M6` gilt noch die Länge von T1.
   Setzt jemand dann Z auf 0, fährt T3 mit `G43 H3` um den Unterschied zu tief, im Versuch 20 mm
   (B-135). Ebenso, wenn er beim Wechsel T3 einsetzt und dann „Stopp" drückt, weil Z noch nicht
@@ -375,8 +383,11 @@ Werkzeugwechsel.
   gibt es keine Vorschau statt einer falschen.
 - Liest ein Programm Werte von früher, braucht es zwei Durchgänge, mit Unterprogrammen drei. Die
   15 s gelten für alle zusammen.
-- Hat ein Programm Nullpunkte verstellt, dauert die nächste Prüfung länger: ein Durchgang für den
-  Stand, den der Bediener kennt, einer ohne Verschiebung und einer für jede einzelne Änderung.
+- Hat ein Programm Nullpunkte verstellt oder der Bediener eine Verschiebung eingegeben, dauert die
+  nächste Prüfung länger: ein bis zwei Durchgänge für das, was er kennt, und danach ein bis zwei für
+  jede einzelne Änderung.
+- Nach jedem `G52` und `G92` in MDI fragt der Startdialog einmal, auch wenn alles stimmt. Die Knöpfe
+  und `G10 L20` brauchen keine Frage. Das Wiki rät deshalb zu ihnen.
 - Was der Bediener kennt, steht neben der Parameterdatei auf der Platte. Kommt etwas dazu, das der
   Service sich merken muss, ist ein älterer Vermerk ungültig. Dann gilt wie beim allerersten Mal: Die
   Nullpunkte sind bekannt, eine Verschiebung, eine Drehung oder ein anderes System nicht.
@@ -404,6 +415,10 @@ Werkzeugwechsel.
   im zweiten System, das Nullen an derselben Stelle und eine Verschiebung, die beim Nullen nur
   mitgeändert wird, sind so nicht zu erkennen. Drei Gegenprüfungen fanden jedes Mal neue stille Fälle
   (B-146, B-148, B-149).
+- **Aus der getippten Zeile schließen, für welches Nullpunktsystem der Bediener verschiebt, ob er mit
+  `G92` misst oder nullt und was er mit `G92.1` meint** (so danach umgesetzt): Das sparte Fragen, kostete
+  aber immer mehr Regeln, und jede hatte eine Lücke. Nach `G55`, einem Lauf und `M2` zählte ein `G52` für
+  G54, gemeint war G55. Wer erst nullte und dann maß, verlor sein `G52` ohne ein Wort (B-151 bis B-160).
 - **Prüfung im Browser:** Sicherheit liegt nie im Frontend.
 - **Den Zähler von `M98` vor jedem Start zurücksetzen:** Dafür müsste LinuxCNC jedes Mal erst
   ein leeres Programm fahren. Eine Schleife (`o… repeat`) leistet dasselbe ohne diesen Fehler.
