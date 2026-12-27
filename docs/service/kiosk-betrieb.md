@@ -146,6 +146,14 @@ nennt den Befehl, der sie nach einem Stromausfall zurückholt. Kam das letzte Up
 verlangt es danach zuerst `update.sh`. Eigene Änderungen an den Diensten gehören nicht in diese
 Dateien, sondern in `sudo systemctl edit xoriand.service`. Dort überstehen sie jedes Update.
 
+Sagt `update.sh`, dass es den Zweig auf GitHub nicht mehr gibt, ist er meist in `main` übernommen,
+etwa nach dem [Pull Request 13](https://github.com/chris01-byte/xoriancnc/pull/13). Dann einmal
+eingeben und das Update wiederholen:
+
+```bash
+sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc switch -C main origin/main && sync"
+```
+
 Ist die Steuerung ausgefallen, antwortet der Dienst nicht oder ist er noch von vor LP-8, wissen
 die Skripte nicht, ob die Maschine steht. Dann nennen sie den Ausweg: selbst nachsehen, auch nach
 der Spindel, beide Dienste anhalten und noch einmal beginnen:
@@ -188,11 +196,14 @@ noch in einem eigenen Zweig. Dann gehört auch dieser Befehl dazu:
 sudo sh -c "git -c safe.directory='*' -c core.fsync=all -C /opt/xoriancnc switch claude/hopeful-maxwell-tedi6s && sync"
 ```
 
+Fiel dabei der Strom aus, liegen vielleicht halb geschriebene Dateien im Weg, und git weigert sich,
+sie zu überschreiben („would be overwritten by checkout"). Dann `switch -f` statt `switch` eingeben.
+
 Danach installieren. Der Befehl sieht zuerst nach, ob es wirklich die neue Fassung ist. Die alte
 fragt nicht, ob die Maschine ruht:
 
 ```bash
-sudo sh -c "ls /opt/xoriancnc/deploy/build.sh && /opt/xoriancnc/deploy/install.sh"
+sudo sh -c "git -c safe.directory='*' -C /opt/xoriancnc cat-file -e HEAD:deploy/build.sh && /opt/xoriancnc/deploy/install.sh"
 ```
 
 ### Nach einem Stromausfall mitten im Update
@@ -217,6 +228,10 @@ sudo systemctl restart xorian-kiosk.service
 Danach das Update wiederholen. Der zweite Befehl verwirft eigene Änderungen am Programm. Scheitert
 er mit einer Meldung von git, hilft der nächste Abschnitt. Scheitert der dritte, nach einer Minute
 noch einmal eingeben: systemd lässt sonst nicht beliebig viele Starts nacheinander zu.
+
+Hatte jemand den neuen Stand von Hand geholt, mit `git pull` statt mit `update.sh`, liegen danach
+vielleicht halb geschriebene Dateien im Weg, und das Update sagt jedes Mal: „Die neue Fassung ließ
+sich nicht holen." Dann den zweiten Befehl noch einmal eingeben, mit `'@{upstream}'` statt `HEAD`.
 
 ### Git kann den Ordner nicht lesen
 

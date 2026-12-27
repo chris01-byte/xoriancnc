@@ -453,6 +453,46 @@ def test_the_guide_goes_on_where_the_swap_broke_off(
     assert (computer.program / ".git/HEAD").exists()
 
 
+def test_an_update_says_if_its_branch_is_gone(computer: Computer, repository_root: Path) -> None:
+    """Nach dem Übernehmen löscht GitHub den Zweig. Ohne ein Wort davon meldete das Update jedes Mal
+    Erfolg, und die Maschine bekam nie mehr etwas Neues (B-155)."""
+    computer.follows("its-own-branch")
+    before = _installed(computer).service
+    computer.is_merged()
+    computer.publish("newest")
+    result = computer.run("update.sh")
+    assert result.returncode != 0
+    assert "Den Zweig its-own-branch, dem diese Installation folgt" in result.stderr
+    assert (computer.service, _checked_out(computer)) == (before, "new")
+
+    (command,) = re.findall(r"^sudo sh -c .+$", result.stderr, re.MULTILINE)
+    guide = (repository_root / "docs/service/kiosk-betrieb.md").read_text(encoding="utf-8")
+    assert command.replace(str(computer.program), "/opt/xoriancnc") in guide
+    computer.types(command)
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("newest", "newest", computer.data)
+
+
+def test_half_a_pull_by_hand_can_be_finished(computer: Computer, repository_root: Path) -> None:
+    """Git hat die neuen Dateien schon hingelegt und den Zweig noch nicht umgestellt. Dann hält es
+    sie für fremde und holt nichts mehr (B-155)."""
+    _installed(computer)
+    computer.git("fetch", "--quiet")
+    (computer.program / "profiles/newer.toml").write_bytes(b"")
+    for command in _guide(repository_root, _ALL_EMPTY):
+        computer.types(command)
+    assert "Die neue Fassung ließ sich nicht holen" in computer.run("update.sh").stderr
+    _, reset, _ = _guide(repository_root, _ALL_EMPTY)
+    assert "`'@{upstream}'` statt `HEAD`" in (
+        repository_root / "docs/service/kiosk-betrieb.md"
+    ).read_text(encoding="utf-8")
+    computer.types(reset.replace("HEAD", "'@{upstream}'"))
+    result = computer.run("update.sh")
+    assert result.returncode == 0, result.stderr
+    assert computer.service == Service("newer", "newer", computer.data)
+
+
 def test_git_of_an_older_version_is_not_swapped_in(
     computer: Computer, repository_root: Path
 ) -> None:
@@ -533,10 +573,14 @@ def test_an_old_installation_finds_the_new_version_on_its_branch(
     before = _from_before(computer).service
     computer.types(pull)
     if switch:
+        # Fiel beim Wechseln der Strom aus, liegt vielleicht schon eine neue Datei da (B-155).
+        (computer.program / "deploy/build.sh").write_bytes(b"")
         with pytest.raises(subprocess.CalledProcessError):
             computer.types(install)
         assert computer.service == before
-        computer.types(switch[0])
+        with pytest.raises(subprocess.CalledProcessError):
+            computer.types(switch[0])
+        computer.types(switch[0].replace(" switch ", " switch -f "))
     computer.types(install)
     assert computer.service == Service("new", "new", computer.data)
 

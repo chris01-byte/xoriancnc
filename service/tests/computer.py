@@ -347,6 +347,19 @@ class Computer:
         shutil.rmtree(self.folder / "elsewhere")
         self._branch = branch
 
+    def is_merged(self) -> None:
+        """Übernimm den eigenen Zweig in ``main`` und lösche ihn, so wie GitHub es tut."""
+        self.git("clone", "--quiet", "origin.git", "elsewhere", place=".")
+        ours = f"origin/{self._branch}"
+        parents = ("-p", "origin/main", "-p", ours)
+        merged = self.git(
+            "commit-tree", f"{ours}^{{tree}}", *parents, "-m", "merged", place="elsewhere"
+        )
+        moves = (f"{merged.strip()}:refs/heads/main", f":refs/heads/{self._branch}")
+        self.git("push", "--quiet", "origin", *moves, place="elsewhere")
+        shutil.rmtree(self.folder / "elsewhere")
+        self._branch = "main"
+
     def has_version(self, version: str) -> None:
         """Lege eine gebaute Fassung an ihren Platz."""
         self._write(self.program / ".venv/version", version)

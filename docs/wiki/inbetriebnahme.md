@@ -208,4 +208,5 @@ erreicht sind:
 
 **Neuere Fassung holen:** XorianCNC beenden, `git pull` eingeben und die Schritte 3 bis 5 wiederholen. Ist der
 Pull Request 13 inzwischen übernommen, vorher `git switch main` eingeben. Das gespeicherte Maschinenprofil
-ändert sich dabei nicht.
+ändert sich dabei nicht. Für die eingerichtete Maschine gilt das nicht, dort holt
+[`update.sh`](../service/kiosk-betrieb.md#update-und-geordnetes-herunterfahren) die neue Fassung.

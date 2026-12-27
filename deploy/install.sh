@@ -162,7 +162,9 @@ fi
 if [[ "$dry_run" == false ]]; then
   unreadable="Den Ordner nicht umbenennen und nicht löschen, darin liegt das Programm, mit dem die
 Maschine läuft. Was hilft, steht in docs/service/kiosk-betrieb.md unter:
-Git kann den Ordner nicht lesen. Zu finden auch auf https://github.com/chris01-byte/xoriancnc"
+Git kann den Ordner nicht lesen. Dieselbe Seite im Netz:
+https://github.com/chris01-byte/xoriancnc/blob/claude/hopeful-maxwell-tedi6s/docs/service/kiosk-betrieb.md
+Gibt es sie dort nicht mehr, main statt claude/hopeful-maxwell-tedi6s einsetzen."
   # Git selbst zu fragen scheitert, solange der Ordner noch jemand anderem gehört als root.
   [[ -e "$repository_root/.git" ]] || die "In $repository_root fehlt .git. $unreadable"
   # Der Dienst sieht die Ordner der Benutzer nicht (ProtectHome).

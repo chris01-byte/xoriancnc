@@ -94,14 +94,26 @@ trap 'bring_back; exit 130' HUP INT TERM
 pgrep -x git >/dev/null \
   || find "$repository_root/.git" -type f \( -name '*.lock' -o -empty \) -delete || true
 broken="Klagt git über $repository_root, steht in docs/service/kiosk-betrieb.md, was hilft, unter:
-Git kann den Ordner nicht lesen. Zu finden auch auf https://github.com/chris01-byte/xoriancnc"
+Git kann den Ordner nicht lesen. Dieselbe Seite im Netz:
+https://github.com/chris01-byte/xoriancnc/blob/claude/hopeful-maxwell-tedi6s/docs/service/kiosk-betrieb.md
+Gibt es sie dort nicht mehr, main statt claude/hopeful-maxwell-tedi6s einsetzen."
 undo_half_a_pull \
   || die "Das letzte Update kam nur halb an und lässt sich nicht zurücknehmen. Ist die Platte voll?
 $broken"
-if ! in_repository fetch --quiet || ! before="$(in_repository rev-parse HEAD)" \
-  || ! target="$(in_repository rev-parse '@{upstream}')"; then
-  die "Der neue Stand ließ sich nicht holen, es bleibt bei der alten Fassung. Fehlt das Netz?
+not_fetched="Der neue Stand ließ sich nicht holen, es bleibt bei der alten Fassung. Fehlt das Netz?
 $broken"
+# Ohne --prune gälte ein Zweig, den es nicht mehr gibt, für immer als unverändert.
+if ! in_repository fetch --quiet --prune || ! before="$(in_repository rev-parse HEAD)"; then
+  die "$not_fetched"
+fi
+if ! target="$(in_repository rev-parse --verify --quiet '@{upstream}')"; then
+  branch="$(in_repository symbolic-ref --quiet --short HEAD)" || die "$not_fetched"
+  die "Den Zweig $branch, dem diese Installation folgt, gibt es auf GitHub nicht mehr. Es bleibt bei der
+alten Fassung. Meist ist er dann in main übernommen. Um von jetzt an main zu folgen, eingeben:
+
+sudo sh -c \"git -c safe.directory='*' -c core.fsync=all -C $repository_root switch -C main origin/main && sync\"
+
+Danach das Update wiederholen."
 fi
 in_repository update-index -q --refresh || true  # Sonst gilt als geändert, was nur jemand berührt hat.
 if in_repository read-tree --dry-run -m -u "$before" "$target"; then
