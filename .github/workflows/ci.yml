@@ -143,7 +143,7 @@ jobs:
           - name: Start und Ausfälle
             platform-tests: false
             selection: tests/test_control_start.py tests/test_release_chain.py
-            minimum: 47
+            minimum: 48
           - name: Programme
             platform-tests: false
             selection: >-

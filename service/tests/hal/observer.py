@@ -121,7 +121,9 @@ class Observer:
             if stop is not None:
                 return stop
             time.sleep(0.02)
-        moved = abs(self.samples()[-1].x - _at(self.samples(), event).x)
+        samples = self.samples()
+        assert samples[-1].time >= event, "Seither kam kein Messwert. Ist die Sperre des HAL zu?"
+        moved = abs(samples[-1].x - _at(samples, event).x)
         raise AssertionError(f"Die Achse fährt nach {seconds:g} s noch, bisher {moved:.0f} mm.")
 
     @property
@@ -136,6 +138,8 @@ def _at(samples: Sequence[Sample], moment: float) -> Sample:
 def _find_stop(samples: Sequence[Sample], event: float, *, ended: bool) -> Stop | None:
     start = _at(samples, event)
     after = [sample for sample in samples if sample.time >= event]
+    if not after:
+        return None  # Auf einem ausgelasteten Rechner kommt der nächste Messwert erst später.
     last_move = start
     for previous, sample in pairwise(after):
         if abs(sample.x - previous.x) > _MOVED_MM:

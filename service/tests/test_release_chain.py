@@ -22,6 +22,7 @@ import pytest
 from core.errors import SimulatorStartupError
 from core.machine.control import Answer
 from core.simulator import linuxcnc_available
+from tests.hal.halt import halt
 from tests.hal.observer import (
     AXES_ON,
     BRAKE,
@@ -76,8 +77,7 @@ def test_the_machine_stops_when_a_part_of_the_control_fails(
     rig, observer = moving
     pid = rig.pid(process)
 
-    event = time.monotonic()
-    os.kill(pid, number)
+    event = halt(pid, number)
     try:
         stop = observer.stop_after(event)
     finally:
@@ -90,6 +90,30 @@ def test_the_machine_stops_when_a_part_of_the_control_fails(
         # Endet der Maschinenprozess, entlädt LinuxCNC den Echtzeitteil, bevor die Kette dran ist.
         assert stop.last.pins[SPINDLE_OUTPUT] == 0.0
         assert stop.last.pins[AXES_ON] == 0.0
+
+
+def test_the_axis_stops_even_if_nobody_gets_at_the_hal_any_more(
+    moving: tuple[Rig, Observer],
+) -> None:
+    """# SAFETY: Erstarrt der Maschinenprozess, während er einen Pin liest, bleibt die Sperre des
+    ganzen HAL zu. Die Freigabekette rechnet im Echtzeitteil und braucht sie nicht. Der Beobachter
+    sieht dann nichts mehr, hier misst LinuxCNC selbst."""
+    import linuxcnc
+
+    rig, observer = moving
+    pid, stat = rig.pid(MACHINE_PROCESS), linuxcnc.stat()
+    event = halt(pid, signal.SIGSTOP, with_lock=True)
+    try:
+        time.sleep(max(0.0, event + MAXIMUM_SECONDS - time.monotonic()))
+        stat.poll()
+        x = stat.joint_actual_position[0]
+        assert not stat.enabled
+        time.sleep(0.3)
+        stat.poll()
+        assert stat.joint_actual_position[0] == pytest.approx(x, abs=0.001)
+        assert observer.samples()[-1].time < event + 0.1, "Die Sperre war gar nicht zu."
+    finally:
+        os.kill(pid, signal.SIGCONT)
 
 
 def test_the_axis_brakes_before_the_release_falls(moving: tuple[Rig, Observer]) -> None:
@@ -117,7 +141,7 @@ def test_after_a_short_freeze_the_machine_stays_off_until_enabled(
     rig, observer = moving
     pid = rig.pid(MACHINE_PROCESS)
 
-    os.kill(pid, signal.SIGSTOP)
+    halt(pid, signal.SIGSTOP)
     time.sleep(0.4)
     os.kill(pid, signal.SIGCONT)
     rig.until("off")
@@ -276,7 +300,7 @@ def test_without_heartbeat_linuxcnc_refuses_to_switch_on(rig: Rig, tmp_path: Pat
     rig.accept("machine.disable")
     pid = rig.pid(MACHINE_PROCESS)
     with Observer(tmp_path / "samples.jsonl") as observer:
-        os.kill(pid, signal.SIGSTOP)
+        halt(pid, signal.SIGSTOP)
         try:
             observer.wait_for(lambda sample: not sample.pins[RELEASE], "Freigabe weg")
             command = linuxcnc.command()
