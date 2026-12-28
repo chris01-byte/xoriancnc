@@ -302,8 +302,6 @@ class Recorder:
         steht es dabei dort an seiner Stelle?"""
         self._reaches_zero_in: dict[int, set[int]] = {}
         """Ebenso, wo es dabei bis auf seine Null hinunterkommt."""
-        self._rested_in: int | None = None
-        """In diesem System fuhr es zuletzt, ohne dass es etwas Neues zu merken gab."""
         self._cuts_with_shift = True
         """Seit es die Verschiebung gesetzt hat, die gilt, fuhr es im Vorschub."""
         self._own_axes: set[int] = set()
@@ -1138,9 +1136,8 @@ class Recorder:
         if cuts:
             self._cuts_with_shift = True
         if system == self._nothing_new_in:
-            self._rested_in = system
             return
-        self._wake_up()
+        self._nothing_new_in = None  # Kommt es dorthin zurück, zählt jeder Satz wieder.
         placed, by_machine = self._placed_axes, self._text.axes_by_machine(self._sequence)
         if self._clears_for_change:
             placed, by_machine = (False, False, False), (False, False, True)
@@ -1169,17 +1166,9 @@ class Recorder:
             is_all = len(self._reaches_zero_in.get(system, ())) == 3
             self._nothing_new_in = system if is_all else None
 
-    def _wake_up(self) -> None:
-        """Sieh wieder jeden Satz an. Inzwischen ging es weiter, und jede Achse kann ihre Stelle in
-        dem System bekommen haben, in dem es fuhr."""
-        self._nothing_new_in = None
-        if self._rested_in is not None:
-            self._placed_in = [self._rested_in] * 3
-            self._rested_in = None
-
     def _stands_on_its_own(self, axes: Iterable[int]) -> None:
         """Dass diese Achsen stehen, wo sie stehen, hängt an keinem Nullpunkt mehr."""
-        self._wake_up()
+        self._nothing_new_in = None
         for axis in axes:
             self._placed_in[axis] = _BY_MACHINE
 

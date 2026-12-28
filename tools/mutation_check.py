@@ -6301,8 +6301,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Zurück in einem bekannten System, zählt die Höhe noch aus dem anderen",
         RECORDER,
-        "            self._rested_in = system\n            return\n",
-        "            return\n",
+        "        self._nothing_new_in = None  # Kommt es dorthin zurück, zählt "
+        "jeder Satz wieder.\n",
+        "",
     ),
     Mutation(
         "Mit G28 fährt ein Programm scheinbar an eine Stelle im Nullpunktsystem",
