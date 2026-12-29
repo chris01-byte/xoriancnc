@@ -360,15 +360,19 @@ class Summary:
     tapping_cycle_line: int | None = None
     """Gewinde mit ``G74`` oder ``G84``. Spindel und Achse wissen nichts voneinander."""
     spindle_off_from_start_line: int | None = None
-    """Hier schneidet es, bevor es die Spindel zum ersten Mal selbst schaltet."""
+    """Hier fährt es im Vorschub, bevor es die Spindel zum ersten Mal selbst schaltet. Geradewegs
+    nach oben und ganz oben zählt nicht."""
     spindle_off_line: int | None = None
-    """Hier schneidet es, und ausgeschaltet hat es sie selbst, mit ``M5`` oder ``M6``."""
+    """Ebenso, und ausgeschaltet hat es sie selbst, mit ``M5`` oder ``M6``."""
     spindle_speed_line: int | None = None
     """Hier schaltet es sie ein, und sie dreht mit einer Drehzahl, die es nicht genannt hat."""
     spindle_speed_feed_line: int | None = None
     """Ebenso, und so fährt es im Vorschub. Er wartet ohne Ende, wenn beim Start keine gilt."""
     standing_spindle_line: int | None = None
     """Hier fährt es im Vorschub, und sie soll mit ``S0`` laufen."""
+    carried_speed: SpindleSpeed | None = None
+    """Hier schaltet es sie nach einem Werkzeugwechsel ein, ohne eine neue Drehzahl zu nennen. Sie
+    läuft so schnell wie mit dem Werkzeug davor."""
     slowest_speed: SpindleSpeed | None = None
     """Die kleinste Drehzahl, die es selbst verlangt,"""
     fastest_speed: SpindleSpeed | None = None
@@ -444,6 +448,7 @@ class Summary:
             spindle_speed_line=document["spindle_speed_line"],  # type: ignore[arg-type]
             spindle_speed_feed_line=document["spindle_speed_feed_line"],  # type: ignore[arg-type]
             standing_spindle_line=document["standing_spindle_line"],  # type: ignore[arg-type]
+            carried_speed=_spindle_speed(document["carried_speed"]),
             slowest_speed=_spindle_speed(document["slowest_speed"]),
             fastest_speed=_spindle_speed(document["fastest_speed"]),
             orient_line=document["orient_line"],  # type: ignore[arg-type]

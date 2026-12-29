@@ -10,7 +10,7 @@ import math
 import time
 from array import array
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import wraps
 from typing import Any, Final, Literal, Protocol
@@ -337,7 +337,6 @@ class Recorder:
     def finish(self, missing_tools: Iterable[UsedTool] = ()) -> Summary:
         """Schließe die Aufzeichnung ab und fasse zusammen. Die Dauer steht danach in den Pfaden."""
         self._end_line(self._state)
-        self._spindle.finish()
         for line, wanted in self._circles_wanted.items():
             if self._circles_seen[line] < wanted:
                 # SAFETY: With cutter compensation LinuxCNC takes the start of an arc from the move
@@ -382,6 +381,7 @@ class Recorder:
             spindle_speed_line=self._spindle.unnamed_speed_line,
             spindle_speed_feed_line=self._spindle.unnamed_feed_line,
             standing_spindle_line=self._spindle.standing_line,
+            carried_speed=self._spindle.carried_speed,
             slowest_speed=self._spindle.slowest,
             fastest_speed=self._spindle.fastest,
             orient_line=self._orient_line,
@@ -897,7 +897,7 @@ class Recorder:
         self._note_sideways_offset()
         cuts = motion == "feed" and not is_probe and _may_cut(start, end)
         self._note_system(end, cuts=cuts)
-        self._follow_approach(end, is_rapid=motion == "rapid", is_probe=is_probe)
+        self._follow_approach([end], is_rapid=motion == "rapid", is_probe=is_probe)
         self._follow_height()
         if self._text.may_mislead:
             self._notice_slant(end)
@@ -932,7 +932,7 @@ class Recorder:
             self._tip = points[-1]
             return
         start = self._tip
-        self._follow_approach(points[-1], is_rapid=False, is_arc=True)
+        self._follow_approach(points, is_rapid=False, is_arc=True)
         if self._text.may_mislead:
             self._notice_slant(points[-1])
             self._note_height(points, cuts=True)
@@ -964,27 +964,33 @@ class Recorder:
             self._plunged_from_mm = max(self._plunged_from_mm, self._descended_from_mm)
 
     def _follow_approach(
-        self, end: Vector, *, is_rapid: bool, is_arc: bool = False, is_probe: bool = False
+        self,
+        points: Sequence[Vector],
+        *,
+        is_rapid: bool,
+        is_arc: bool = False,
+        is_probe: bool = False,
     ) -> None:
         if self._clears_for_change:
             self._approach.lift_for_change()
-            self._spindle.lift_for_change()
             return
-        start = self._tip
+        start, end = self._tip, points[-1]
         begins_mm, ends_mm = self._height(start), self._height(end)
         # Ein voller Kreis endet, wo er beginnt.
         is_sideways = is_arc or math.dist(end[:2], start[:2]) > _SAME_PLACE_MM
-        if is_probe:
-            self._spindle.probe()
-        else:
-            self._spindle.move(begins_mm, ends_mm, is_sideways=is_sideways, is_rapid=is_rapid)
+        if not (is_rapid or is_probe):
+            goes_on = is_sideways or ends_mm < begins_mm - _SAME_PLACE_MM
+            # Ganz oben, wo Werkzeuge gewechselt werden, ist nichts. Ein Bogen taucht vielleicht
+            # zwischen seinen Enden ein.
+            stays_on_top = self._is_on_top(start) and all(map(self._is_on_top, points))
+            self._spindle.feed(may_cut=goes_on and not stays_on_top)
         self._approach.follow(
             self.line,
             begins_mm,
             ends_mm,
             is_sideways=is_sideways,
             is_rapid=is_rapid,
-            ends_on_top=end[2] + self._tool_offset[2] > -_ON_TOP_MM,
+            ends_on_top=self._is_on_top(end),
             is_own_height=self._is_own_height,
         )
 
@@ -1019,6 +1025,10 @@ class Recorder:
         if source is None or self._text.may_compute_height_from_position(self._sequence):
             return False
         return source == "machine" or not self._zero_height.zero(self._system).start
+
+    def _is_on_top(self, point: Vector) -> bool:
+        """Melde, ob die Achse Z dort ganz oben steht."""
+        return point[2] + self._tool_offset[2] > -_ON_TOP_MM
 
     def _height(self, point: Vector) -> float:
         """Nenne die Höhe der wirklichen Spitze. ``G49`` und ein anderes ``H`` ändern sie nicht."""

@@ -520,9 +520,22 @@ def test_what_the_spindle_cannot_do_never_starts(
 
 def test_a_speed_from_elsewhere_must_be_confirmed(profile: MachineProfile) -> None:
     """# SAFETY: Der große Fräser liefe so schnell wie der kleine aus dem Programm davor."""
-    (finding,) = _find(profile, Summary(INSIDE, spindle_speed_line=3), rpm_word=12000.0)
-    assert (finding.code, finding.line, finding.severity) == ("spindle_speed_unset", 3, "confirm")
-    assert "Zurzeit sind das 12000 U/min." in finding.message
+    for preview, words in (
+        (Summary(INSIDE, spindle_speed_line=3), "Zurzeit sind das 12000 U/min."),
+        # Oder wie der kleine vor dem Werkzeugwechsel (B-237).
+        (Summary(INSIDE, carried_speed=SpindleSpeed(18000.0, 3)), "Werkzeug davor, 18000 U/min."),
+    ):
+        (finding,) = _find(profile, preview, rpm_word=12000.0)
+        assert (finding.code, finding.line) == ("spindle_speed_unset", 3)
+        assert finding.severity == "confirm"
+        assert words in finding.message
+        # An einem Relais ändert das S nichts. Was am Drehknopf steht, gilt immer (B-238).
+        relay = replace(SPINDLE, output="on_off")
+        assert not _find(profile, preview, rpm_word=24000.0, spindle=relay)
+    # Ganz ohne bliebe auch sie stehen.
+    preview = Summary(INSIDE, spindle_speed_line=3, spindle_speed_feed_line=4)
+    (finding,) = _find(profile, preview, spindle=relay)
+    assert (finding.code, finding.line, finding.severity) == ("spindle_unable", 4, "block")
 
 
 def test_a_cut_without_the_spindle_must_be_confirmed(profile: MachineProfile) -> None:
