@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  mesaBoards,
   type ControllerDetection,
+  type MesaBoard,
   type ProfileApi,
   type ProfileDescriptor,
   type ProfileValidation,
@@ -48,13 +50,14 @@ export function ConfigurationView({
   const [step, setStep] = useState(0);
   const [machineName, setMachineName] = useState('');
   const [controller, setController] = useState<ControllerType>('sim');
-  const [mesaBoard, setMesaBoard] = useState<'7i95' | '7i76e'>('7i95');
+  const [mesaBoard, setMesaBoard] = useState<MesaBoard>(mesaBoards[0]);
   const [mesaIp, setMesaIp] = useState('192.168.1.121');
   const [axesChecked, setAxesChecked] = useState(false);
   const [limitsChecked, setLimitsChecked] = useState(false);
   const [spindleChecked, setSpindleChecked] = useState(false);
   const [estopReady, setEstopReady] = useState(false);
   const [validation, setValidation] = useState<ProfileValidation | null>(null);
+  const [confirmed, setConfirmed] = useState<readonly string[]>([]);
   const [detection, setDetection] = useState<ControllerDetection | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -265,12 +268,17 @@ export function ConfigurationView({
 
   const activate = async () => {
     const result = await validate();
-    if (result === null || !result.valid) {
+    // SAFETY: Only what has been confirmed on this screen. If the profile has changed meanwhile, its
+    // new warnings are listed now, and somebody has to read them first.
+    if (result === null || !canActivate(result, confirmed)) {
       return;
     }
     setNotice(null);
     try {
-      const answer = await api.activate(toProfileName(profileName));
+      const answer = await api.activate(
+        toProfileName(profileName),
+        result.warnings.map(({ id }) => id),
+      );
       if (answer.status === 'rejected') {
         setNotice(
           interpolate(de.configuration.activationRejected, { message: answer.message ?? '' }),
@@ -355,6 +363,7 @@ export function ConfigurationView({
       {mode === 'wizard' ? (
         <Wizard
           axesChecked={axesChecked}
+          confirmed={confirmed}
           controller={controller}
           detection={detection}
           directionAllowed={testStepsAllowed}
@@ -364,6 +373,7 @@ export function ConfigurationView({
           mesaBoard={mesaBoard}
           mesaIp={mesaIp}
           onAxesChecked={setAxesChecked}
+          onConfirmed={setConfirmed}
           onController={setController}
           onDetect={() => void detect()}
           onDirectionTest={() => setDirectionConfirmationOpen(true)}
@@ -387,8 +397,10 @@ export function ConfigurationView({
         />
       ) : (
         <ExpertEditor
+          confirmed={confirmed}
           diff={diff}
           onActivate={() => void activate()}
+          onConfirmed={setConfirmed}
           onName={setProfileName}
           onSave={() => void saveDraft()}
           onToml={setToml}
@@ -414,22 +426,24 @@ export function ConfigurationView({
 
 interface WizardProps {
   axesChecked: boolean;
+  confirmed: readonly string[];
   controller: ControllerType;
   detection: ControllerDetection | null;
   directionAllowed: boolean;
   estopReady: boolean;
   limitsChecked: boolean;
   machineName: string;
-  mesaBoard: '7i95' | '7i76e';
+  mesaBoard: MesaBoard;
   mesaIp: string;
   onAxesChecked(value: boolean): void;
+  onConfirmed(value: readonly string[]): void;
   onController(value: ControllerType): void;
   onDetect(): void;
   onDirectionTest(): void;
   onEstopReady(value: boolean): void;
   onLimitsChecked(value: boolean): void;
   onMachineName(value: string): void;
-  onMesaBoard(value: '7i95' | '7i76e'): void;
+  onMesaBoard(value: MesaBoard): void;
   onMesaIp(value: string): void;
   onNext(): void;
   onPrevious(): void;
@@ -523,10 +537,7 @@ function ControllerStep(props: WizardProps) {
           <Choice
             label={de.configuration.mesaBoard}
             onChoose={props.onMesaBoard}
-            options={[
-              ['7i95', '7i95'],
-              ['7i76e', '7i76E'],
-            ]}
+            options={mesaBoards.map((board) => [board, de.configuration.boards[board]])}
             showsLabel
             value={props.mesaBoard}
           />
@@ -541,11 +552,11 @@ function ControllerStep(props: WizardProps) {
       ) : null}
       <TouchButton onClick={props.onDetect}>{de.configuration.detect}</TouchButton>
       {props.detection !== null ? (
-        <p className="note">
+        <p
+          className="note"
+          data-tone={props.detection.controller.matches === false ? 'danger' : undefined}
+        >
           {props.detection.controller.message}
-          {props.detection.controller.target_check
-            ? ` — ${de.configuration.detectionTargetCheck}`
-            : ''}
         </p>
       ) : null}
     </div>
@@ -632,9 +643,13 @@ function SpindleStep(props: WizardProps) {
 function SummaryStep(props: WizardProps) {
   return (
     <div className="wizard__step">
-      <ValidationResult validation={props.validation} />
+      <ValidationResult
+        confirmed={props.confirmed}
+        onConfirmed={props.onConfirmed}
+        validation={props.validation}
+      />
       <TouchButton
-        disabled={props.validation?.valid !== true}
+        disabled={!canActivate(props.validation, props.confirmed)}
         onClick={props.onActivate}
         tone="primary"
       >
@@ -645,8 +660,10 @@ function SummaryStep(props: WizardProps) {
 }
 
 interface ExpertEditorProps {
+  confirmed: readonly string[];
   diff: string[];
   onActivate(): void;
+  onConfirmed(value: readonly string[]): void;
   onName(value: string): void;
   onSave(): void;
   onToml(value: string): void;
@@ -679,14 +696,18 @@ function ExpertEditor(props: ExpertEditorProps) {
           {de.configuration.validate}
         </TouchButton>
         <TouchButton
-          disabled={props.validation?.valid !== true}
+          disabled={!canActivate(props.validation, props.confirmed)}
           onClick={props.onActivate}
           tone="primary"
         >
           {de.configuration.apply}
         </TouchButton>
       </div>
-      <ValidationResult validation={props.validation} />
+      <ValidationResult
+        confirmed={props.confirmed}
+        onConfirmed={props.onConfirmed}
+        validation={props.validation}
+      />
       <section aria-labelledby="configuration-diff-title">
         <h3 id="configuration-diff-title">{de.configuration.diff}</h3>
         {props.diff.length === 0 ? (
@@ -699,15 +720,57 @@ function ExpertEditor(props: ExpertEditorProps) {
   );
 }
 
-function ValidationResult({ validation }: { validation: ProfileValidation | null }) {
+/** Ob ein geprüftes Profil gilt und jede seiner Warnungen bestätigt ist. */
+function canActivate(
+  validation: ProfileValidation | null,
+  confirmed: readonly string[],
+): validation is ProfileValidation {
+  return (
+    validation !== null &&
+    validation.valid &&
+    validation.warnings.every(({ id }) => confirmed.includes(id))
+  );
+}
+
+function ValidationResult({
+  confirmed,
+  onConfirmed,
+  validation,
+}: {
+  confirmed: readonly string[];
+  onConfirmed(value: readonly string[]): void;
+  validation: ProfileValidation | null;
+}) {
   if (validation === null) {
     return null;
   }
   if (validation.valid) {
-    return (
+    return validation.warnings.length === 0 ? (
       <p className="note" data-tone="running">
         {de.configuration.valid}
       </p>
+    ) : (
+      // SAFETY: One by one. „Alle bestätigen“ would mean that nobody has read any of them.
+      <fieldset className="note" data-tone="caution">
+        <legend>{de.configuration.warnings}</legend>
+        <p>{de.configuration.warningsHint}</p>
+        {validation.warnings.map(({ id, message }) => (
+          <label className="check" key={id}>
+            <input
+              checked={confirmed.includes(id)}
+              onChange={() =>
+                onConfirmed(
+                  confirmed.includes(id)
+                    ? confirmed.filter((other) => other !== id)
+                    : [...confirmed, id],
+                )
+              }
+              type="checkbox"
+            />
+            <span>{message}</span>
+          </label>
+        ))}
+      </fieldset>
     );
   }
   return (
@@ -738,13 +801,15 @@ function LimitState({ axis, status }: { axis: Axis; status: StatusData | null })
       <Signal
         key={name}
         label={`${de.axis[axis]} ${de.diagnostics.switches[name]}`}
-        state={isActive === undefined ? 'unknown' : isActive ? 'notable' : 'normal'}
+        state={isActive == null ? 'unknown' : isActive ? 'notable' : 'normal'}
       >
         {isActive === undefined
           ? de.common.unknown
-          : isActive
-            ? de.diagnostics.triggered
-            : de.diagnostics.free}
+          : isActive === null
+            ? de.diagnostics.notConnected
+            : isActive
+              ? de.diagnostics.triggered
+              : de.diagnostics.free}
       </Signal>
     );
   });
@@ -865,8 +930,9 @@ function readTomlString(source: string, section: string, key: string): string | 
   return match?.[1] ?? null;
 }
 
-function readMesaBoard(source: string): '7i95' | '7i76e' {
-  return readTomlString(source, 'controller', 'board') === '7i76e' ? '7i76e' : '7i95';
+function readMesaBoard(source: string): MesaBoard {
+  const board = readTomlString(source, 'controller', 'board');
+  return mesaBoards.find((known) => known === board) ?? mesaBoards[0];
 }
 
 function toProfileName(value: string): string {

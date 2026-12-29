@@ -15,7 +15,7 @@ import { LogPanel } from '../components/log-panel';
 import { Pane } from '../components/pane';
 import { Signal, type SignalState } from '../components/signal';
 import { UnreadableNotice } from '../components/unreadable-notice';
-import { de } from '../i18n/de';
+import { de, interpolate } from '../i18n/de';
 import { readyStatus } from '../state/action-availability';
 import type { ConnectionState, Message } from '../state/machine-store';
 
@@ -138,6 +138,8 @@ function Known<Value>({
 function IoSignals({ io }: { io: StatusFields['io'] }) {
   const { free, triggered } = de.diagnostics;
   const switches = ['min', 'max', 'home'] as const;
+  // Im Simulator gibt es keine Karte, an der ein Antrieb etwas melden könnte.
+  const hasCard = io.spindle_at_speed !== null;
   return (
     <>
       <table className="switches">
@@ -158,10 +160,10 @@ function IoSignals({ io }: { io: StatusFields['io'] }) {
               {switches.map((name) => {
                 const isActive = io.limits[axis][name];
                 // Auf dem Referenzschalter zu stehen ist nichts Besonderes, auf dem Endschalter schon.
-                const state = !isActive ? 'normal' : name === 'home' ? 'notable' : 'fault';
+                const active = name === 'home' ? 'notable' : 'fault';
                 return (
-                  <td data-state={state} key={name}>
-                    {isActive ? triggered : free}
+                  <td data-state={stateOf(isActive, active)} key={name}>
+                    {isActive === null ? de.diagnostics.noSwitch : isActive ? triggered : free}
                   </td>
                 );
               })}
@@ -183,6 +185,25 @@ function IoSignals({ io }: { io: StatusFields['io'] }) {
         >
           {io.spindle_enable ? de.common.on : de.common.off}
         </Signal>
+        {hasCard ? (
+          <>
+            {axes.map((axis) => (
+              <Signal
+                key={axis}
+                label={interpolate(de.diagnostics.drive, { axis: de.axis[axis] })}
+                state={stateOf(io.drive_faults[axis], 'fault')}
+              >
+                {faultText(io.drive_faults[axis])}
+              </Signal>
+            ))}
+            <Signal label={de.diagnostics.spindleDrive} state={stateOf(io.spindle_fault, 'fault')}>
+              {faultText(io.spindle_fault)}
+            </Signal>
+            <Signal label={de.diagnostics.atSpeed} state={stateOf(io.spindle_at_speed, 'notable')}>
+              {io.spindle_at_speed ? de.diagnostics.yes : de.diagnostics.no}
+            </Signal>
+          </>
+        ) : null}
       </dl>
       {io.warnings.map((warning) => (
         <p className="note" data-tone="caution" key={warning}>
@@ -191,6 +212,17 @@ function IoSignals({ io }: { io: StatusFields['io'] }) {
       ))}
     </>
   );
+}
+
+/** SAFETY: What is not connected must never look like „frei“ or „in Ordnung“. */
+function stateOf(isActive: boolean | null, active: SignalState): SignalState {
+  if (isActive === null) return 'unknown';
+  return isActive ? active : 'normal';
+}
+
+function faultText(isFaulty: boolean | null): string {
+  if (isFaulty === null) return de.diagnostics.notConnected;
+  return isFaulty ? de.diagnostics.faulty : de.diagnostics.fine;
 }
 
 const releaseParts = ['granted', 'heartbeat', 'estop_chain', 'card', 'drives'] as const;
@@ -225,22 +257,22 @@ function SpindleSignals({ spindle }: { spindle: StatusData['spindle'] }) {
   const isOld = spindle?.stale === true;
   const measured = (value: number | null | undefined, unit: string) =>
     value == null ? de.common.unknown : `${value.toLocaleString('de-DE')} ${unit}`;
-  const stateOf = (value: unknown): SignalState =>
+  const measuredState = (value: unknown): SignalState =>
     value == null ? 'unknown' : isOld ? 'notable' : 'normal';
   const code = spindle?.drive_fault.code ?? null;
   const text = spindle?.drive_fault.text ?? null;
   return (
     <>
       <dl className="signals">
-        <Signal label={de.diagnostics.current} state={stateOf(spindle?.current_a)}>
+        <Signal label={de.diagnostics.current} state={measuredState(spindle?.current_a)}>
           {measured(spindle?.current_a, 'A')}
         </Signal>
-        <Signal label={de.diagnostics.temperature} state={stateOf(spindle?.temp_c)}>
+        <Signal label={de.diagnostics.temperature} state={measuredState(spindle?.temp_c)}>
           {measured(spindle?.temp_c, '°C')}
         </Signal>
         <Signal
           label={de.diagnostics.driveFault}
-          state={code !== null && code !== 0 ? 'fault' : stateOf(code)}
+          state={code !== null && code !== 0 ? 'fault' : measuredState(code)}
         >
           {code === null || text === null
             ? de.common.unknown

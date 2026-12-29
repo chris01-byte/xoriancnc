@@ -64,11 +64,15 @@ export const baseStatus: StatusFields = {
   active_mcodes: [],
   feed_rate_set: 500,
   io: {
+    // Wie im Simulator: Dort gibt es keine Karte, an der etwas angeschlossen sein könnte.
     limits: {
-      x: { min: false, max: false, home: false },
-      y: { min: false, max: false, home: false },
-      z: { min: false, max: false, home: false },
+      x: { min: null, max: null, home: false },
+      y: { min: null, max: null, home: false },
+      z: { min: null, max: null, home: false },
     },
+    drive_faults: { x: null, y: null, z: null },
+    spindle_fault: null,
+    spindle_at_speed: null,
     probe: false,
     probe_configured: true,
     toolsetter_configured: true,
@@ -88,19 +92,19 @@ export const baseStatus: StatusFields = {
       travel_min_mm: 0,
       travel_max_mm: 400,
       max_velocity_mm_min: 6000,
-      homing: { sequence: 1, direction: 'minus' },
+      homing: { method: 'switch', sequence: 1, direction: 'minus' },
     },
     y: {
       travel_min_mm: 0,
       travel_max_mm: 300,
       max_velocity_mm_min: 6000,
-      homing: { sequence: 1, direction: 'minus' },
+      homing: { method: 'switch', sequence: 1, direction: 'minus' },
     },
     z: {
       travel_min_mm: -120,
       travel_max_mm: 0,
       max_velocity_mm_min: 3000,
-      homing: { sequence: 0, direction: 'plus' },
+      homing: { method: 'switch', sequence: 0, direction: 'plus' },
     },
   },
   link: {
@@ -116,6 +120,24 @@ export const baseStatus: StatusFields = {
   profile_activation: null,
   unavailable_functions: [],
   access: { role: 'operator', network: { state: 'closed', address: null, cause: null } },
+};
+
+/** Dieselbe Maschine mit einer Mesa-Karte, an der alles angeschlossen ist. */
+export const cardStatus: StatusFields = {
+  ...baseStatus,
+  io: {
+    ...baseStatus.io,
+    limits: {
+      x: { min: false, max: false, home: false },
+      y: { min: false, max: false, home: false },
+      z: { min: false, max: false, home: false },
+    },
+    drive_faults: { x: false, y: false, z: false },
+    spindle_fault: false,
+    spindle_at_speed: false,
+  },
+  link: { ...baseStatus.link, hostmot2: 'connected' },
+  release: { ...baseStatus.release, card: true, drives: true },
 };
 
 /** Ein Status, in dem sich ein Feld gerade nicht lesen lässt. */

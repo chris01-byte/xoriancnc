@@ -1,6 +1,7 @@
 import { axes, type StatusData } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
 import { unreadableFields, visibleStatus } from './action-availability';
+import { axesOnLimit } from './limits';
 import type { MachineStoreState } from './machine-store';
 
 /** Was das Zustandsfeld zeigen kann. Die Reihenfolge und die Farben nennt ADR-0035. */
@@ -114,6 +115,12 @@ function kindOf(state: MachineStoreState, status: StatusData | null): MachineKin
   return axes.every((axis) => homed[axis]) ? 'idle' : 'not_homed';
 }
 
+/** Nenne die Achsen auf einem Endschalter. Vorher lässt sich die Maschine nicht einschalten. */
+function onLimitText(status: StatusData | null): string | null {
+  const names = axesOnLimit(status?.io).map(({ axis }) => de.axis[axis]);
+  return names.length === 0 ? null : interpolate(de.onLimit, { axes: names.join(', ') });
+}
+
 function detailOf(kind: MachineKind, status: StatusData | null): string | null {
   switch (kind) {
     case 'failed':
@@ -128,6 +135,7 @@ function detailOf(kind: MachineKind, status: StatusData | null): string | null {
     case 'not_homed': {
       // SAFETY: Without power she runs down for seconds. If nobody measures it, say so.
       if (status?.spindle?.at_rest === null) return de.spindleState.off.unmeasured;
+      if (kind === 'off') return onLimitText(status);
       if (kind !== 'not_homed') return null;
       const missing = axes.filter((axis) => status?.homed?.[axis] !== true);
       const names = missing.map((axis) => de.axis[axis]).join(', ');

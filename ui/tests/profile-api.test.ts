@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createProfileApi } from '../src/api/profile-api';
+import { createProfileApi, mesaBoards } from '../src/api/profile-api';
 
 function jsonResponse(document: unknown, status = 200): Response {
   return new Response(JSON.stringify(document), {
@@ -48,9 +48,41 @@ describe('ProfileApi', () => {
     );
     const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
 
-    await expect(api.activate('draft-sim')).resolves.toMatchObject({
+    await expect(api.activate('draft-sim', ['a:x', 'b:y'])).resolves.toMatchObject({
       status: 'rejected',
       reason: 'wrong_mode',
     });
+    const [url, init] = fetchFn.mock.calls[0] ?? [];
+    expect(url).toBe('http://service.test/api/v1/profiles/draft-sim/activate');
+    expect(init).toMatchObject({ method: 'POST', body: '{"v":1,"confirmed":["a:x","b:y"]}' });
+  });
+
+  it('SAFETY: hält ein Profil nicht für geprüft, wenn unklar ist, wovor es warnt', async () => {
+    const warnings = [{ id: 'a:x', path: 'x', message: 'Folge' }];
+    const result = { v: 1, name: 'neu', valid: true, errors: [], warnings };
+    const fetchFn = vi.fn<typeof fetch>();
+    const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
+    fetchFn.mockResolvedValueOnce(jsonResponse(result));
+    await expect(api.validate('neu')).resolves.toMatchObject({ warnings });
+    for (const broken of [undefined, null, ['Folge'], [{ path: 'x', message: 'Folge' }]]) {
+      fetchFn.mockResolvedValueOnce(jsonResponse({ ...result, warnings: broken }));
+      await expect(api.validate('neu')).rejects.toThrow();
+    }
+  });
+
+  it('versteht jede Karte, die der Service erkennt', async () => {
+    const fetchFn = vi.fn<typeof fetch>();
+    const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
+    const detect = (board: unknown, matches: unknown = true) => {
+      const controller = { type: 'mesa', board, card: '7I96S', matches, message: 'Da.' };
+      const document = { v: 1, action: 'controller.detect', name: 'neu', controller };
+      fetchFn.mockResolvedValueOnce(jsonResponse(document));
+      return api.detect('neu');
+    };
+    for (const board of [...mesaBoards, null]) {
+      await expect(detect(board)).resolves.toMatchObject({ controller: { board } });
+    }
+    await expect(detect('7i80')).rejects.toThrow();
+    await expect(detect('7i95', 'ja')).rejects.toThrow();
   });
 });

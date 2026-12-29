@@ -49,6 +49,8 @@ export const de = {
     not_homed: { title: 'Nicht referenziert', detail: 'Referenzfahrt fehlt: {axes}' },
     idle: { title: 'Bereit', detail: 'Achsen stehen' },
   },
+  /** Zweite Zeile, solange deshalb niemand einschalten kann. */
+  onLimit: 'Endschalter ausgelöst: {axes}',
   /** Zweite Zeile für den, der nur zusieht. */
   machineFromAfar: {
     estop: 'Entriegeln nur an der Maschine',
@@ -237,6 +239,7 @@ export const de = {
     disable: 'Maschine ausschalten',
     home: 'Referenzfahrt',
     homeFirst: 'Erst alle referenzieren',
+    leaveLimit: 'Vom Endschalter wegfahren',
     jogging: 'Joggen',
     step: 'Schrittweite',
     millimetres: '{value} mm',
@@ -284,9 +287,25 @@ export const de = {
     onSwitchHint:
       'Klemmt der Schalter oder ist er falsch angeschlossen, fährt die Achse bis an ihren Anschlag. Bitte an der Maschine nachsehen.',
     onSwitchChecked: '{axis} steht wirklich auf dem Schalter',
+    /** Ohne Referenzschalter fährt nichts. */
+    byHand: '{axis} bleibt stehen und gilt dort als referenziert',
+    withoutSwitch: 'Achse ohne Referenzschalter',
+    withoutSwitchHint:
+      'Sie gilt als referenziert, wo sie gerade steht. Steht sie nicht an ihrer Marke, stimmen Verfahrweg und Nullpunkte nicht. Zum Verstellen die Maschine ausschalten, die Achse von Hand an die Marke drehen und wieder einschalten.',
+    atMarkChecked: '{axis} steht genau an ihrer Marke',
     warning:
       'Die Achsen fahren gleich von selbst, vielleicht über den ganzen Verfahrweg. Es darf nichts im Weg sein, auch keine Hand.',
     start: 'Referenzfahrt starten',
+  },
+  leaveLimit: {
+    title: 'Vom Endschalter wegfahren',
+    one: '{axis} steht auf einem Endschalter.',
+    either:
+      'Beide Endschalter von {axis} hängen an einem Eingang. Bitte an der Maschine nachsehen, an welchem Ende die Achse steht, und die Richtung weg davon wählen.',
+    warning:
+      'Die Maschine schaltet sich dabei ein, und die Achse fährt langsam ein kurzes Stück. Es darf nichts im Weg sein, auch keine Hand. Ist ein Schalter ausgelöst, obwohl niemand darauf steht, Schalter und Kabel prüfen.',
+    free: 'Kein Endschalter ist mehr ausgelöst. Danach ist eine Referenzfahrt nötig.',
+    unknown: 'Die Endschalter sind gerade nicht zu lesen.',
   },
   probe: {
     edge: 'Kante antasten',
@@ -381,9 +400,9 @@ export const de = {
     controllerSim: 'Simulator',
     controllerMesa: 'Mesa',
     mesaBoard: 'Mesa-Karte',
+    boards: { '7i76e': '7i76E / 7i76EU', '7i95': '7i95 / 7i95T', '7i96s': '7i96S' },
     mesaIp: 'IP-Adresse',
     detect: 'Steuerung erkennen',
-    detectionTargetCheck: 'Am Zielsystem prüfen',
     steps: [
       'Grunddaten',
       'Mesa-Verbindung',
@@ -412,6 +431,9 @@ export const de = {
     validation: 'Validierung',
     valid: 'Profil ist vollständig und gültig.',
     invalid: 'Profil ist noch nicht gültig.',
+    warnings: 'Warnungen zu diesem Profil',
+    warningsHint:
+      'Das Profil gilt, hat aber Folgen, die man kennen muss. Bitte jeden Punkt lesen und einzeln bestätigen.',
     save: 'Speichern',
     validate: 'Prüfen',
     diff: 'Änderungen gegenüber aktivem Profil',
@@ -574,8 +596,18 @@ export const de = {
     io: 'Endschalter und Signale',
     axis: 'Achse',
     switches: { min: 'Minimum', max: 'Maximum', home: 'Referenz' },
+    drive: 'Antrieb {axis}',
     free: 'frei',
     triggered: 'ausgelöst',
+    /** In der Tabelle ist nur für ein kurzes Wort Platz. */
+    noSwitch: 'keiner',
+    notConnected: 'nicht angeschlossen',
+    fine: 'in Ordnung',
+    faulty: 'gestört',
+    spindleDrive: 'Spindelantrieb',
+    atSpeed: 'Drehzahl erreicht',
+    yes: 'ja',
+    no: 'nein',
     probe: 'Taster',
     estop: 'Not-Aus',
     spindleEnable: 'Spindelfreigabe',

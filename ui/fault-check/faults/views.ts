@@ -58,8 +58,28 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Referenzfahrt sagt dem Service nicht, wo jemand nachgesehen hat',
-        'onSwitch.length === 0 ? { axis: target }',
-        'onSwitch.length < 9 ? { axis: target }',
+        'onSwitch.length === 0 ? {}',
+        'onSwitch.length < 9 ? {}',
+      ],
+      [
+        'Referenzfahrt sagt dem Service nicht, welche Achse an ihrer Marke steht',
+        'atMark.length === 0 ? {}',
+        'atMark.length < 9 ? {}',
+      ],
+      [
+        'Vom Endschalter weg: fährt immer nach plus',
+        "send('axis.leave_limit', { axis, direction })",
+        "send('axis.leave_limit', { axis, direction: 'plus' })",
+      ],
+      [
+        'Vom Endschalter weg: die Taste ist immer da',
+        'axesOnLimit(status?.io).length === 0 ? null',
+        'axesOnLimit(status?.io).length === 9 ? null',
+      ],
+      [
+        'Vom Endschalter weg: die Taste geht auch mitten in einer Fahrt',
+        'disabled={!availability.leaveLimit}',
+        'disabled={false}',
       ],
       [
         'Niemand sagt, warum ohne Referenz nichts fährt',
@@ -517,8 +537,24 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein ausgelöster Endschalter fällt nicht auf',
-        "!isActive ? 'normal' : name === 'home' ? 'notable' : 'fault'",
-        "isActive ? 'normal' : 'normal'",
+        "const active = name === 'home' ? 'notable' : 'fault';",
+        "const active = 'normal';",
+      ],
+      [
+        'Ein fehlender Schalter sieht aus wie ein freier',
+        'isActive === null ? de.diagnostics.noSwitch : isActive',
+        'isActive',
+      ],
+      ['Ein fehlendes Signal ist grau wie ein ruhiges', "return 'unknown';", "return 'normal';"],
+      [
+        'Ein Antrieb ohne Störungsmeldung heißt „in Ordnung“',
+        'if (isFaulty === null) return de.diagnostics.notConnected;',
+        '',
+      ],
+      [
+        'Eine Störung des Antriebs heißt „in Ordnung“',
+        'return isFaulty ? de.diagnostics.faulty : de.diagnostics.fine;',
+        'return de.diagnostics.fine;',
       ],
       [
         'Was sich nicht lesen lässt, fehlt ohne ein Wort',
@@ -623,6 +659,36 @@ export const viewFaults: readonly FaultyFile[] = [
         'Richtungstest fährt ohne das Häkchen zum Not-Aus',
         '<TouchButton disabled={!props.estopReady} onClick={props.onDirectionTest} tone="danger">',
         '<TouchButton onClick={props.onDirectionTest} tone="danger">',
+      ],
+      [
+        'Profil: eine bestätigte Warnung genügt für alle',
+        'validation.warnings.every(({ id }) => confirmed.includes(id))',
+        '(validation.warnings.length === 0 || confirmed.length > 0)',
+      ],
+      [
+        'Profil: eine Bestätigung lässt sich nicht zurücknehmen',
+        'confirmed.filter((other) => other !== id)',
+        '[...confirmed]',
+      ],
+      [
+        'Profil: eine neue Warnung wird ungelesen mitbestätigt',
+        'result === null || !canActivate(result, confirmed)',
+        'result === null || !result.valid',
+      ],
+      [
+        'Profil: sagt dem Service nicht, was bestätigt ist',
+        'result.warnings.map(({ id }) => id)',
+        '[]',
+      ],
+      [
+        'Profil: eine fremde Karte fällt nicht auf',
+        "props.detection.controller.matches === false ? 'danger' : undefined",
+        'undefined',
+      ],
+      [
+        'Assistent: ein fehlender Schalter heißt „frei“',
+        'isActive === null\n            ? de.diagnostics.notConnected\n            : isActive',
+        'isActive',
       ],
     ],
   },

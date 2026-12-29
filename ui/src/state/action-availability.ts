@@ -66,6 +66,7 @@ const rules = {
   'program.stop': { during: always },
   'jog.stop': { during: always },
   'axis.home': { during: idle },
+  'axis.leave_limit': { during: ['off', 'estop'] },
   'jog.start': { during: ['idle', 'jogging'], needsReference: true },
   'jog.increment': { during: idle, needsReference: true },
   'wcs.set_active': { during: idle, needsReference: true },
@@ -106,6 +107,7 @@ export interface SetupActionAvailability {
   enable: boolean;
   disable: boolean;
   home: boolean;
+  leaveLimit: boolean;
   jog: boolean;
   step: boolean;
   jogStop: boolean;
@@ -134,6 +136,7 @@ export function getSetupActionAvailability(state: MachineStoreState): SetupActio
     // SAFETY: Immer, auch ohne Verbindung. Dann sagt die Oberfläche, dass nichts ankam.
     disable: true,
     home: isAllowed(status, 'axis.home'),
+    leaveLimit: isAllowed(status, 'axis.leave_limit'),
     jog: isAllowed(status, 'jog.start'),
     step: isAllowed(status, 'jog.increment'),
     jogStop: true,

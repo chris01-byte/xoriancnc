@@ -99,6 +99,11 @@ describe('Zustandsfeld', () => {
     expect(describeMachine(storeState({ status }), true).detail).toBe(
       de.spindleState.off.unmeasured,
     );
+    // Solange eine Achse auf ihrem Endschalter steht, ginge die Maschine nicht an.
+    const y = { min: null, max: true, home: false };
+    const io = { ...baseStatus.io, limits: { ...baseStatus.io.limits, y } };
+    expect(see({ activity: 'off', io }).detail).toBe('Endschalter ausgelöst: Y');
+    expect(see({ activity: 'off', io, spindle }).detail).toBe(de.spindleState.off.unmeasured);
     const paused = { ...withoutField('spindle'), activity: 'program_paused' as const };
     expect(de.machineFromAfar.program_paused).toBe('Weiter nur an der Maschine');
     expect(describeMachine(storeState({ status: paused }), true).kind).toBe('program_paused');

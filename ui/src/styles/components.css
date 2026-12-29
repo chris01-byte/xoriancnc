@@ -449,7 +449,8 @@
   color: var(--color-state-text);
 }
 
-.signal[data-state='unknown'] dd {
+.signal[data-state='unknown'] dd,
+.switches td[data-state='unknown'] {
   color: var(--color-text-muted);
   font-weight: 500;
 }

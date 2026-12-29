@@ -56,9 +56,12 @@ export interface AxisSetup {
   travel_max_mm: number;
   max_velocity_mm_min: number;
   homing: {
+    /** `manual`: Sie hat keinen Referenzschalter und gilt als referenziert, wo sie gerade steht. */
+    method: 'switch' | 'manual';
     /** Die kleinste Nummer fährt zuerst, gleiche fahren zusammen. */
     sequence: number;
-    direction: 'plus' | 'minus';
+    /** `null` bei `manual`, denn dabei bewegt sich nichts. */
+    direction: 'plus' | 'minus' | null;
   };
 }
 
@@ -96,10 +99,11 @@ export interface ProfileActivationStatus {
   message: string | null;
 }
 
+/** `true` heißt ausgelöst, `null`: laut Profil nicht angeschlossen. */
 export interface AxisLimitState {
-  min: boolean;
-  max: boolean;
-  home: boolean;
+  min: boolean | null;
+  max: boolean | null;
+  home: boolean | null;
 }
 
 /** Lesbare, vom Service aus dem aktiven Profil gelieferte Antastwerte. */
@@ -198,6 +202,11 @@ export interface StatusFields {
   /** Kuratierte, vom Service gelieferte Beobachtungssignale (keine Befehle). */
   io: {
     limits: Record<Axis, AxisLimitState>;
+    /** Störungsmeldung je Antrieb. `null` heißt: laut Profil nicht angeschlossen. */
+    drive_faults: Record<Axis, boolean | null>;
+    spindle_fault: boolean | null;
+    /** Gemeldet oder gerechnet. `null` im Simulator. */
+    spindle_at_speed: boolean | null;
     /** Reines Live-Signal des im aktiven Profil konfigurierten Tasters. */
     probe: boolean;
     /** Service-seitige Profilinformation; niemals eine UI-Freigabe. */
@@ -272,6 +281,7 @@ export type CommandAction =
   | 'machine.disable'
   | 'control.restart'
   | 'axis.home'
+  | 'axis.leave_limit'
   | 'jog.start'
   | 'jog.renew'
   | 'jog.stop'
@@ -713,6 +723,12 @@ function isIo(value: unknown): value is StatusFields['io'] {
   return (
     isRecord(value) &&
     isLimitStates(value.limits) &&
+    isRecord(value.drive_faults) &&
+    isBooleanOrNull(value.drive_faults.x) &&
+    isBooleanOrNull(value.drive_faults.y) &&
+    isBooleanOrNull(value.drive_faults.z) &&
+    isBooleanOrNull(value.spindle_fault) &&
+    isBooleanOrNull(value.spindle_at_speed) &&
     typeof value.probe === 'boolean' &&
     typeof value.probe_configured === 'boolean' &&
     typeof value.toolsetter_configured === 'boolean' &&
@@ -739,6 +755,10 @@ function isProbeParameters(value: unknown): value is ProbeParameters {
   );
 }
 
+function isBooleanOrNull(value: unknown): value is boolean | null {
+  return value === null || typeof value === 'boolean';
+}
+
 function isLimitStates(value: unknown): value is Record<Axis, AxisLimitState> {
   return (
     isRecord(value) &&
@@ -751,9 +771,9 @@ function isLimitStates(value: unknown): value is Record<Axis, AxisLimitState> {
 function isAxisLimitState(value: unknown): value is AxisLimitState {
   return (
     isRecord(value) &&
-    typeof value.min === 'boolean' &&
-    typeof value.max === 'boolean' &&
-    typeof value.home === 'boolean'
+    isBooleanOrNull(value.min) &&
+    isBooleanOrNull(value.max) &&
+    isBooleanOrNull(value.home)
   );
 }
 
@@ -766,7 +786,9 @@ function isAxisSetup(value: unknown): value is AxisSetup {
     value.max_velocity_mm_min > 0 &&
     isRecord(value.homing) &&
     isCount(value.homing.sequence) &&
-    isOneOf(value.homing.direction, ['plus', 'minus'])
+    (value.homing.method === 'manual'
+      ? value.homing.direction === null
+      : value.homing.method === 'switch' && isOneOf(value.homing.direction, ['plus', 'minus']))
   );
 }
 
@@ -795,8 +817,8 @@ function isRelease(value: unknown): value is ReleaseChain {
     isRecord(value) &&
     typeof value.granted === 'boolean' &&
     typeof value.heartbeat === 'boolean' &&
-    (value.card === null || typeof value.card === 'boolean') &&
-    (value.drives === null || typeof value.drives === 'boolean') &&
+    isBooleanOrNull(value.card) &&
+    isBooleanOrNull(value.drives) &&
     typeof value.estop_chain === 'boolean'
   );
 }

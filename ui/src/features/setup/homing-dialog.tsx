@@ -5,6 +5,7 @@ import { Choice } from '../../components/choice';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { de, interpolate } from '../../i18n/de';
 import {
+  axesByHand,
   axesOnSwitch,
   homingAxes,
   homingSteps,
@@ -18,8 +19,11 @@ interface HomingDialogProps {
   /** `undefined`, wenn nicht zu lesen ist, welche Schalter ausgelöst sind. */
   io: StatusFields['io'] | undefined;
   onCancel: () => void;
-  /** `onSwitch` nennt die Achsen, bei denen jemand nachgesehen hat. */
-  onConfirm: (target: HomingTarget, onSwitch: readonly Axis[]) => void;
+  /**
+   * `onSwitch` nennt die Achsen, bei denen jemand nachgesehen hat, `atMark` die ohne Schalter, die
+   * jemand an ihre Marke gestellt hat.
+   */
+  onConfirm: (target: HomingTarget, onSwitch: readonly Axis[], atMark: readonly Axis[]) => void;
   /** `undefined`, wenn nicht zu lesen ist, was das Profil festlegt. */
   setup: StatusFields['axes'] | undefined;
 }
@@ -33,6 +37,7 @@ interface HomingDialogProps {
 export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: HomingDialogProps) {
   const [target, setTarget] = useState<HomingTarget>('all');
   const [checked, setChecked] = useState<readonly Axis[]>([]);
+  const [placed, setPlaced] = useState<readonly Axis[]>([]);
   /** Hier war der Schalter ausgelöst, seit der Dialog offen ist. */
   const [seen, setSeen] = useState<readonly Axis[]>([]);
   /**
@@ -48,6 +53,7 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
       setSeen([]);
       setChecked([]);
     }
+    if (placed.length > 0) setPlaced([]);
   } else if (io === undefined) {
     if (checked.length > 0) setChecked([]);
   } else {
@@ -58,6 +64,7 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
     if (lost.length > 0) setUnsteady([...unsteady, ...lost]);
   }
   const onSwitch = io === undefined ? [] : axesOnSwitch(io, target);
+  const byHand = setup === undefined ? [] : axesByHand(setup, target);
   const loose = homingAxes(target).filter((axis) => unsteady.includes(axis));
   let problem: string | null = null;
   if (!canHome) problem = de.homing.notNow;
@@ -69,12 +76,16 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
   }
   return (
     <ConfirmDialog
-      canConfirm={problem === null && onSwitch.every((axis) => checked.includes(axis))}
+      canConfirm={
+        problem === null &&
+        onSwitch.every((axis) => checked.includes(axis)) &&
+        byHand.every((axis) => placed.includes(axis))
+      }
       confirmLabel={de.homing.start}
       // Löst inzwischen ein Schalter aus, ist ohnehin erst ein Haken zu setzen.
       content={target}
       onCancel={onCancel}
-      onConfirm={() => onConfirm(target, onSwitch)}
+      onConfirm={() => onConfirm(target, onSwitch, byHand)}
       title={de.homing.title}
     >
       <Choice
@@ -103,27 +114,61 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
         <fieldset className="note" data-tone="danger">
           <legend>{de.homing.onSwitch}</legend>
           <p>{de.homing.onSwitchHint}</p>
-          {onSwitch.map((axis) => (
-            <label className="check" key={axis}>
-              <input
-                checked={checked.includes(axis)}
-                onChange={() =>
-                  setChecked((before) =>
-                    before.includes(axis)
-                      ? before.filter((other) => other !== axis)
-                      : [...before, axis],
-                  )
-                }
-                type="checkbox"
-              />
-              <span>{interpolate(de.homing.onSwitchChecked, { axis: de.axis[axis] })}</span>
-            </label>
-          ))}
+          <AxisChecks
+            axes={onSwitch}
+            checked={checked}
+            onChange={setChecked}
+            text={de.homing.onSwitchChecked}
+          />
         </fieldset>
       )}
-      <p className="note" data-tone="caution">
-        {de.homing.warning}
-      </p>
+      {byHand.length === 0 || problem !== null ? null : (
+        // SAFETY: LinuxCNC takes her for referenced wherever she stands. Her travel and every zero
+        // point would be off by the distance to her mark.
+        <fieldset className="note" data-tone="danger">
+          <legend>{de.homing.withoutSwitch}</legend>
+          <p>{de.homing.withoutSwitchHint}</p>
+          <AxisChecks
+            axes={byHand}
+            checked={placed}
+            onChange={setPlaced}
+            text={de.homing.atMarkChecked}
+          />
+        </fieldset>
+      )}
+      {byHand.length === homingAxes(target).length ? null : (
+        <p className="note" data-tone="caution">
+          {de.homing.warning}
+        </p>
+      )}
     </ConfirmDialog>
   );
+}
+
+/** Ein Haken je Achse. */
+function AxisChecks({
+  axes,
+  checked,
+  onChange,
+  text,
+}: {
+  axes: readonly Axis[];
+  checked: readonly Axis[];
+  onChange: (update: (before: readonly Axis[]) => readonly Axis[]) => void;
+  text: string;
+}) {
+  return axes.map((axis) => (
+    <label className="check" key={axis}>
+      <input
+        checked={checked.includes(axis)}
+        onChange={() =>
+          onChange((before) =>
+            before.includes(axis) ? before.filter((other) => other !== axis) : [...before, axis],
+          )
+        }
+        type="checkbox"
+      />
+      <span>{interpolate(text, { axis: de.axis[axis] })}</span>
+    </label>
+  ));
 }

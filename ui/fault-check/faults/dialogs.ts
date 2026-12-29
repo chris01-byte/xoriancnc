@@ -250,8 +250,8 @@ export const dialogFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Referenzfahrt: fährt immer alle Achsen',
-        'onConfirm(target, onSwitch)}',
-        "onConfirm('all', onSwitch)}",
+        'onConfirm(target, onSwitch, byHand)}',
+        "onConfirm('all', onSwitch, byHand)}",
       ],
       ['Referenzfahrt: andere Achse gewählt, sofort zu bestätigen', '      content={target}\n', ''],
       ['Referenzfahrt: niemand warnt', '        {de.homing.warning}\n', ''],
@@ -301,6 +301,21 @@ export const dialogFaults: readonly FaultyFile[] = [
         '      setChecked([]);\n',
       ],
       [
+        'Referenz von Hand: gilt, ohne dass jemand die Marke bestätigt',
+        'byHand.every((axis) => placed.includes(axis))',
+        'true',
+      ],
+      [
+        'Referenz von Hand: die Marke gilt weiter, obwohl inzwischen jemand anderes fuhr',
+        '    if (placed.length > 0) setPlaced([]);\n',
+        '',
+      ],
+      [
+        'Referenz von Hand: warnt vor einer Fahrt, die es nicht gibt',
+        'byHand.length === homingAxes(target).length ? null',
+        'byHand.length === 9 ? null',
+      ],
+      [
         'Referenzfahrt: lässt sich bestätigen, obwohl gerade keine möglich ist',
         '  if (!canHome) problem = de.homing.notNow;\n  else if (setup',
         '  if (setup',
@@ -334,8 +349,55 @@ export const dialogFaults: readonly FaultyFile[] = [
       ],
       [
         'Referenzfahrt: nennt auch Schalter von Achsen, die nicht fahren',
-        'homingAxes(target).filter((axis) => io.limits[axis].home)',
-        'axes.filter((axis) => io.limits[axis].home)',
+        'homingAxes(target).filter((axis) => io.limits[axis].home === true)',
+        'axes.filter((axis) => io.limits[axis].home === true)',
+      ],
+      [
+        'Referenz von Hand: fragt auch nach Achsen, um die es nicht geht',
+        "homingAxes(target).filter((axis) => setup[axis].homing.method === 'manual')",
+        "axes.filter((axis) => setup[axis].homing.method === 'manual')",
+      ],
+    ],
+  },
+  {
+    file: 'state/limits.ts',
+    tests: ['setup-view', 'frame'],
+    faults: [
+      [
+        'Vom Endschalter weg: bietet die Richtung auf ihn zu an',
+        "min ? ['plus'] : ['minus']",
+        "min ? ['minus'] : ['plus']",
+      ],
+      [
+        'Vom Endschalter weg: rät die Richtung, wenn beide an einem Eingang hängen',
+        "min && max ? ['minus', 'plus'] : ",
+        '',
+      ],
+      [
+        'Vom Endschalter weg: hält eine fehlende Leitung für ausgelöst',
+        'if (min !== true && max !== true) return [];',
+        'if (min === false && max === false) return [];',
+      ],
+    ],
+  },
+  {
+    file: 'features/setup/leave-limit-dialog.tsx',
+    tests: ['setup-view'],
+    faults: [
+      [
+        'Vom Endschalter weg: lässt sich mitten in einer Fahrt noch einmal starten',
+        '                    disabled={!canLeave}\n',
+        '',
+      ],
+      [
+        'Vom Endschalter weg: sagt „frei“, obwohl niemand die Schalter lesen kann',
+        'io === undefined ? (',
+        'io === null ? (',
+      ],
+      [
+        'Vom Endschalter weg: sagt nicht, dass beide an einem Eingang hängen',
+        'ways.length > 1 ? de.leaveLimit.either : de.leaveLimit.one',
+        'de.leaveLimit.one',
       ],
     ],
   },

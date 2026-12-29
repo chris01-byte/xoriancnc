@@ -11,6 +11,7 @@ import { HomingDialog } from '../features/setup/homing-dialog';
 import type { HomingTarget } from '../features/setup/homing-steps';
 import { jogSpeeds, jogSteps, jogVelocity, stepText } from '../features/setup/jog-choices';
 import { JogPad } from '../features/setup/jog-pad';
+import { LeaveLimitDialog } from '../features/setup/leave-limit-dialog';
 import { ProbeChoice } from '../features/setup/probe-choice';
 import {
   useContinuousJog,
@@ -22,6 +23,7 @@ import { useKeyJog } from '../features/setup/use-key-jog';
 import { de, interpolate } from '../i18n/de';
 import { formatWhole } from '../i18n/format';
 import { isFunctionUnavailable, type SetupActionAvailability } from '../state/action-availability';
+import { axesOnLimit } from '../state/limits';
 import type { Message } from '../state/machine-store';
 
 interface SetupViewProps {
@@ -41,6 +43,7 @@ export function SetupView({
   status,
 }: SetupViewProps) {
   const [isHoming, setHoming] = useState(false);
+  const [isLeavingLimit, setLeavingLimit] = useState(false);
   const [axisToZero, setAxisToZero] = useState<Axis | null>(null);
   const [probing, setProbing] = useState<'locked' | 'open' | null>(null);
   const jog = useContinuousJog(sendCommand);
@@ -79,12 +82,13 @@ export function SetupView({
   });
   const activeWcs = status?.active_wcs;
   const needsHoming = availability.home && !availability.step && status?.homed !== undefined;
-  const home = (target: HomingTarget, onSwitch: readonly Axis[]) => {
+  const home = (target: HomingTarget, onSwitch: readonly Axis[], atMark: readonly Axis[]) => {
     setHoming(false);
-    send(
-      'axis.home',
-      onSwitch.length === 0 ? { axis: target } : { axis: target, on_switch: onSwitch },
-    );
+    send('axis.home', {
+      axis: target,
+      ...(onSwitch.length === 0 ? {} : { on_switch: onSwitch }),
+      ...(atMark.length === 0 ? {} : { at_mark: atMark }),
+    });
   };
 
   return (
@@ -173,6 +177,16 @@ export function SetupView({
         <Softkey disabled={!availability.home} onPress={() => setHoming(true)} slot={6}>
           {de.setup.home}
         </Softkey>
+        {/* Nur wenn eine Achse dort steht. An ihrem Platz ist sonst nichts, sie verschiebt also keine. */}
+        {axesOnLimit(status?.io).length === 0 ? null : (
+          <Softkey
+            disabled={!availability.leaveLimit}
+            onPress={() => setLeavingLimit(true)}
+            slot={7}
+          >
+            {de.setup.leaveLimit}
+          </Softkey>
+        )}
         <Softkey
           disabled={!availability.enable}
           onPress={() => send('machine.enable', {})}
@@ -190,6 +204,14 @@ export function SetupView({
           onCancel={() => setHoming(false)}
           onConfirm={home}
           setup={status?.axes}
+        />
+      ) : null}
+      {isLeavingLimit ? (
+        <LeaveLimitDialog
+          canLeave={availability.leaveLimit}
+          io={status?.io}
+          onClose={() => setLeavingLimit(false)}
+          onLeave={(axis, direction) => send('axis.leave_limit', { axis, direction })}
         />
       ) : null}
       {axisToZero === null ? null : (

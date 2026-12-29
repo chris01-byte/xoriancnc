@@ -200,6 +200,11 @@ export const frameFaults: readonly FaultyFile[] = [
         'axes.some((axis) => homed[axis])',
       ],
       [
+        'Niemand sagt, dass die Maschine wegen eines Endschalters nicht angeht',
+        "      if (kind === 'off') return onLimitText(status);\n",
+        '',
+      ],
+      [
         'Zustandsfeld: unlesbare Referenz gilt als referenziert',
         "if (homed === undefined) return 'unknown_reference';",
         "if (homed === undefined) return 'idle';",

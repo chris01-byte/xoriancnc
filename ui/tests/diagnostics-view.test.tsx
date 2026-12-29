@@ -6,7 +6,7 @@ import type { StatusData, StatusFields } from '../src/api/protocol';
 import { de } from '../src/i18n/de';
 import { MachineStore } from '../src/state/machine-store';
 import { DiagnosticsView } from '../src/views/diagnostics-view';
-import { baseStatus, fullStatus, parsed, statusDelta } from './fixtures';
+import { baseStatus, cardStatus, fullStatus, parsed, statusDelta } from './fixtures';
 
 afterEach(cleanup);
 
@@ -20,7 +20,7 @@ function renderView(status: StatusData | null) {
   );
 }
 
-const { free, triggered } = de.diagnostics;
+const { fine, free, noSwitch, notConnected, triggered } = de.diagnostics;
 /** Der Wert neben einer Bezeichnung und wie auffällig er ist. */
 function signal(label: string): [string | null, string | undefined] {
   const row = screen.getByText(label, { selector: 'dt' }).parentElement!;
@@ -69,14 +69,17 @@ describe('Signale', () => {
   });
 
   it('heißen „ausgelöst“ und „frei“, und nur das Auffällige hat Farbe', () => {
-    renderView(baseStatus);
+    renderView(cardStatus);
     for (const axis of ['X', 'Y', 'Z']) {
       expect(limitSwitches(axis)).toEqual([
         [free, 'normal'],
         [free, 'normal'],
         [free, 'normal'],
       ]);
+      expect(signal(`Antrieb ${axis}`)).toEqual([fine, 'normal']);
     }
+    expect(signal(de.diagnostics.spindleDrive)).toEqual([fine, 'normal']);
+    expect(signal(de.diagnostics.atSpeed)).toEqual(['nein', 'normal']);
     expect(signal(de.diagnostics.probe)).toEqual([free, 'normal']);
     expect(signal(de.diagnostics.estop)).toEqual([free, 'normal']);
     expect(signal(de.diagnostics.spindleEnable)).toEqual(['aus', 'normal']);
@@ -105,6 +108,42 @@ describe('Signale', () => {
     expect(signal(de.diagnostics.probe)).toEqual([triggered, 'notable']);
     expect(signal(de.diagnostics.spindleEnable)).toEqual(['ein', 'notable']);
     expect(screen.getByText('Keine Endschalter an Y konfiguriert')).toBeInTheDocument();
+  });
+
+  it('SAFETY: was nicht angeschlossen ist, heißt nie „frei“ oder „in Ordnung“', () => {
+    // „Kein Schalter“ sah aus wie „nicht ausgelöst“, und X fuhr 174 mm zu weit.
+    const [missing, unwired] = [
+      [noSwitch, 'unknown'],
+      [notConnected, 'unknown'],
+    ];
+    renderView(baseStatus);
+    expect(limitSwitches('X')).toEqual([missing, missing, [free, 'normal']]);
+    // Ohne Karte kann dort nichts etwas melden.
+    expect(screen.queryByText('Antrieb X')).not.toBeInTheDocument();
+    expect(screen.queryByText(de.diagnostics.spindleDrive)).not.toBeInTheDocument();
+    cleanup();
+
+    const { io } = cardStatus;
+    const y = { min: null, max: false, home: null };
+    renderView({
+      ...cardStatus,
+      io: {
+        ...io,
+        limits: { ...io.limits, y },
+        drive_faults: { x: true, y: null, z: false },
+        spindle_fault: null,
+        spindle_at_speed: true,
+      },
+    });
+    expect(signal('Antrieb X')).toEqual(['gestört', 'fault']);
+    expect(signal('Antrieb Y')).toEqual(unwired);
+    expect(limitSwitches('Y')).toEqual([missing, [free, 'normal'], missing]);
+    expect(signal('Spindelantrieb')).toEqual(unwired);
+    expect(signal('Drehzahl erreicht')).toEqual(['ja', 'notable']);
+    cleanup();
+
+    renderView({ ...cardStatus, io: { ...io, spindle_fault: true } });
+    expect(signal('Spindelantrieb')).toEqual(['gestört', 'fault']);
   });
 
   it('SAFETY: Not-Aus ist ausgelöst, wenn die Rückmeldung fehlt, nicht wenn sie kommt', () => {

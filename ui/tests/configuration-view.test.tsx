@@ -1,12 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type {
-  ControllerDetection,
-  ProfileActivation,
-  ProfileApi,
-  ProfileDescriptor,
-  ProfileValidation,
+import {
+  mesaBoards,
+  type ControllerDetection,
+  type ProfileActivation,
+  type ProfileApi,
+  type ProfileDescriptor,
+  type ProfileValidation,
+  type ProfileWarning,
 } from '../src/api/profile-api';
 import type { ProfileActivationStatus } from '../src/api/protocol';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
@@ -203,6 +205,104 @@ describe('ConfigurationView', () => {
     expect(await screen.findByText(/nur bei ausgeschalteter Maschine/)).toBeInTheDocument();
   });
 
+  it('SAFETY: aktiviert erst, wenn jede Warnung einzeln bestätigt ist', async () => {
+    // Ein doppelt vergebener Eingang sieht aus wie Absicht. Wer ihn bestätigt, hat ihn gelesen.
+    const api = fakeApi();
+    const [first, second] = [warning('normally_open'), warning('no_limit_switch')];
+    api.validate.mockImplementation(async (name) => ({
+      ...valid(name),
+      warnings: [first, second],
+    }));
+    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await screen.findByText('sim');
+    fireEvent.click(button(de.configuration.expert));
+    fireEvent.click(button(de.configuration.validate));
+
+    const check = async ({ message }: ProfileWarning) =>
+      fireEvent.click(await screen.findByRole('checkbox', { name: message }));
+    await check(first);
+    expect(button(de.configuration.apply)).toBeDisabled();
+    await check(second);
+    expect(button(de.configuration.apply)).toBeEnabled();
+    await check(first);
+    expect(button(de.configuration.apply)).toBeDisabled();
+    await check(first);
+
+    fireEvent.click(button(de.configuration.apply));
+    await waitFor(() => expect(api.activate).toHaveBeenCalled());
+    expect(api.activate.mock.calls[0]?.[1]).toEqual([first.id, second.id]);
+  });
+
+  it('SAFETY: aktiviert nicht, wenn inzwischen eine andere Warnung dazugekommen ist', async () => {
+    const api = fakeApi();
+    const [seen, fresh] = [warning('normally_open'), warning('no_drive_fault')];
+    const answers = [[seen], [seen, fresh]];
+    api.validate.mockImplementation(async (name) => ({
+      ...valid(name),
+      warnings: answers.shift() ?? [],
+    }));
+    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await screen.findByText('sim');
+    fireEvent.click(button(de.configuration.expert));
+    fireEvent.click(button(de.configuration.validate));
+    fireEvent.click(await screen.findByRole('checkbox', { name: seen.message }));
+
+    fireEvent.click(button(de.configuration.apply));
+
+    expect(await screen.findByRole('checkbox', { name: fresh.message })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: seen.message })).toBeChecked();
+    expect(button(de.configuration.apply)).toBeDisabled();
+    expect(api.activate).not.toHaveBeenCalled();
+  });
+
+  it('SAFETY: nennt im Assistenten einen fehlenden Schalter nicht „frei“', async () => {
+    const api = fakeApi();
+    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await screen.findByText('sim');
+    fireEvent.click(button(de.configuration.next));
+    await screen.findByText('2/6');
+    fireEvent.click(button(de.configuration.next));
+    await screen.findByText('3/6');
+    fireEvent.click(screen.getByLabelText(de.configuration.axesChecked));
+    fireEvent.click(button(de.configuration.next));
+    await screen.findByText('4/6');
+    const shown = (label: string) =>
+      screen.getByText(label, { selector: 'dt' }).parentElement?.querySelector('dd')?.textContent;
+    expect(shown('X Minimum')).toBe('nicht angeschlossen');
+    expect(shown('X Referenz')).toBe('frei');
+  });
+
+  it('trägt jede Karte so ein, wie der Service sie kennt, und sagt, welche sich meldet', async () => {
+    const api = fakeApi();
+    api.detect.mockImplementation(async (name) => ({
+      name,
+      controller: {
+        type: 'mesa',
+        board: '7i96s',
+        card: '7I95T',
+        matches: false,
+        message: 'Unter 192.168.1.121 meldet sich eine 7I95T, im Profil steht 7i96S.',
+      },
+    }));
+    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await screen.findByText('sim');
+    fireEvent.click(button(de.configuration.next));
+    await screen.findByText('2/6');
+    fireEvent.click(button(de.configuration.controllerMesa));
+    for (const board of mesaBoards) {
+      fireEvent.click(button(de.configuration.boards[board]));
+      fireEvent.click(button(de.configuration.saveDraft));
+      await waitFor(() =>
+        expect(api.save.mock.lastCall?.[1]).toContain(
+          `type = "mesa"\nboard = "${board}"`.slice(14),
+        ),
+      );
+    }
+    fireEvent.click(button(de.configuration.detect));
+    const answer = await screen.findByText(/meldet sich eine 7I95T/);
+    expect(answer).toHaveAttribute('data-tone', 'danger');
+  });
+
   it('bietet einen gespeicherten Entwurf zum Wiedereinstieg an', async () => {
     const api = fakeApi([
       { name: 'sim', active: true, draft: false },
@@ -216,6 +316,12 @@ describe('ConfigurationView', () => {
     await waitFor(() => expect(api.read).toHaveBeenCalledWith('draft-xyz'));
   });
 });
+
+const button = (name: string) => screen.getByRole('button', { name });
+
+function warning(code: string): ProfileWarning {
+  return { id: `${code}:axes.x`, path: 'axes.x', message: `Folge von ${code}` };
+}
 
 async function activateDraft(api: ReturnType<typeof fakeApi>): Promise<void> {
   fireEvent.click(screen.getByRole('button', { name: de.configuration.next }));
@@ -266,7 +372,7 @@ function fakeApi(initial: ProfileDescriptor[] = [{ name: 'sim', active: true, dr
 }
 
 function valid(name: string): ProfileValidation {
-  return { name, valid: true, errors: [] };
+  return { name, valid: true, errors: [], warnings: [] };
 }
 
 function activated(name: string): ProfileActivation {
@@ -279,10 +385,9 @@ function detected(name: string): ControllerDetection {
     controller: {
       type: 'sim',
       board: null,
-      reachable: true,
-      firmware: 'sim',
-      target_check: false,
-      message: 'Simulator erkannt.',
+      card: null,
+      matches: null,
+      message: 'Der Simulator braucht keine Karte.',
     },
   };
 }

@@ -11,7 +11,12 @@ export function homingAxes(target: HomingTarget): readonly Axis[] {
 
 /** Welche davon laut Status schon auf ihrem Referenzschalter stehen. */
 export function axesOnSwitch(io: StatusFields['io'], target: HomingTarget): readonly Axis[] {
-  return homingAxes(target).filter((axis) => io.limits[axis].home);
+  return homingAxes(target).filter((axis) => io.limits[axis].home === true);
+}
+
+/** Welche davon keinen Referenzschalter haben. Sie gelten als referenziert, wo sie gerade stehen. */
+export function axesByHand(setup: StatusFields['axes'], target: HomingTarget): readonly Axis[] {
+  return homingAxes(target).filter((axis) => setup[axis].homing.method === 'manual');
 }
 
 /**
@@ -34,6 +39,9 @@ export function homingSteps(
       const together = moving.filter((axis) => setup[axis].homing.sequence === sequence);
       const parts = together.map((axis) => {
         const { direction } = setup[axis].homing;
+        if (direction === null) {
+          return interpolate(de.homing.byHand, { axis: de.axis[axis] });
+        }
         const texts = onSwitch.includes(axis) ? de.homing.awayFirst : de.homing.straight;
         // Bei Z weiß jeder, was oben ist. Bei X und Y zählt die Richtung der Achse.
         const where = texts[axis === 'z' ? 'vertical' : 'flat'][direction];

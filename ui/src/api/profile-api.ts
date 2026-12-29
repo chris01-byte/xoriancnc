@@ -1,6 +1,10 @@
 import { de } from '../i18n/de';
 import { serviceHttpBaseUrl } from './program-api';
 
+/** Werte aus common.schema.json#/$defs/mesa_board. */
+export const mesaBoards = ['7i76e', '7i95', '7i96s'] as const;
+export type MesaBoard = (typeof mesaBoards)[number];
+
 /** HTTP-Client für den Vertrag `profile-management.schema.json`. */
 export interface ProfileDescriptor {
   name: string;
@@ -15,10 +19,19 @@ export interface ProfileValidationError {
   message: string;
 }
 
+/** Erlaubt, aber mit Folgen, die der Bediener kennen muss. Jede ist einzeln zu bestätigen. */
+export interface ProfileWarning {
+  /** Ändert sich die Angabe, ist es eine andere. */
+  id: string;
+  path: string;
+  message: string;
+}
+
 export interface ProfileValidation {
   name: string;
   valid: boolean;
   errors: ProfileValidationError[];
+  warnings: ProfileWarning[];
 }
 
 /** Antwort auf den Auftrag. Verlauf und Ergebnis stehen im Status, `profile_activation`. */
@@ -33,10 +46,10 @@ export interface ControllerDetection {
   name: string;
   controller: {
     type: 'sim' | 'mesa';
-    board: '7i95' | '7i76e' | null;
-    reachable: boolean;
-    firmware: string | null;
-    target_check: boolean;
+    board: MesaBoard | null;
+    /** So meldet sich die Karte, `null`, wenn keine antwortet oder niemand sie gefragt hat. */
+    card: string | null;
+    matches: boolean | null;
     message: string;
   };
 }
@@ -46,7 +59,12 @@ export interface ProfileApi {
   read(name: string, signal?: AbortSignal): Promise<string>;
   save(name: string, content: string, signal?: AbortSignal): Promise<ProfileDescriptor>;
   validate(name: string, signal?: AbortSignal): Promise<ProfileValidation>;
-  activate(name: string, signal?: AbortSignal): Promise<ProfileActivation>;
+  /** `confirmed` nennt die Warnungen, die der Bediener bestätigt hat. */
+  activate(
+    name: string,
+    confirmed: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<ProfileActivation>;
   detect(name: string, signal?: AbortSignal): Promise<ControllerDetection>;
 }
 
@@ -133,11 +151,19 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
       }
       return document;
     },
-    async activate(name, signal) {
+    async activate(name, confirmed, signal) {
       const response = await requestAllowingActivationRejection(
         fetchFn,
         `${profileUrl(profilesUrl, name)}/activate`,
-        withAccess({ method: 'POST', signal }, accessToken),
+        withAccess(
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ v: 1, confirmed }),
+            signal,
+          },
+          accessToken,
+        ),
       );
       const document = await jsonDocument(response);
       if (!isActivation(document)) {
@@ -269,7 +295,18 @@ function isValidation(value: unknown): value is ProfileValidation {
     typeof value.name === 'string' &&
     typeof value.valid === 'boolean' &&
     Array.isArray(value.errors) &&
-    value.errors.every(isValidationError)
+    value.errors.every(isValidationError) &&
+    Array.isArray(value.warnings) &&
+    value.warnings.every(isWarning)
+  );
+}
+
+function isWarning(value: unknown): value is ProfileWarning {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.path === 'string' &&
+    typeof value.message === 'string'
   );
 }
 
@@ -306,10 +343,9 @@ function isDetection(value: unknown): value is ControllerDetection {
   const controller = value.controller;
   return (
     (controller.type === 'sim' || controller.type === 'mesa') &&
-    (controller.board === '7i95' || controller.board === '7i76e' || controller.board === null) &&
-    typeof controller.reachable === 'boolean' &&
-    (typeof controller.firmware === 'string' || controller.firmware === null) &&
-    typeof controller.target_check === 'boolean' &&
+    (controller.board === null || mesaBoards.some((board) => board === controller.board)) &&
+    (controller.card === null || typeof controller.card === 'string') &&
+    (controller.matches === null || typeof controller.matches === 'boolean') &&
     typeof controller.message === 'string'
   );
 }

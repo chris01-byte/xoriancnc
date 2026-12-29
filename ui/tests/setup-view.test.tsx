@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Axis, StatusData } from '../src/api/protocol';
+import type { Axis, StatusData, StatusFields } from '../src/api/protocol';
 import { homingSteps } from '../src/features/setup/homing-steps';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { useJogChoice } from '../src/features/setup/use-jog-choice';
@@ -9,14 +9,16 @@ import { de } from '../src/i18n/de';
 import type { SetupActionAvailability } from '../src/state/action-availability';
 import { pressGuard } from '../src/state/press-guard';
 import { SetupView } from '../src/views/setup-view';
-import { baseStatus, rejectedResponse, withoutField } from './fixtures';
+import { baseStatus, cardStatus, rejectedResponse, withoutField } from './fixtures';
 import { expectTextFocused } from './focus';
+import { pointer } from './pointer';
 
 const available: SetupActionAvailability = {
   connected: true,
   enable: true,
   disable: true,
   home: true,
+  leaveLimit: false,
   jog: true,
   step: true,
   jogStop: true,
@@ -600,7 +602,7 @@ describe('Referenzfahrt', () => {
   it('ordnet nach der Nummer im Profil, gleiche Nummern fahren zusammen', () => {
     const axis = (sequence: number, direction: 'plus' | 'minus') => ({
       ...baseStatus.axes.x,
-      homing: { sequence, direction },
+      homing: { method: 'switch' as const, sequence, direction },
     });
     const setup = { x: axis(2, 'plus'), y: axis(10, 'minus'), z: axis(2, 'minus') };
     expect(homingSteps(setup, 'all', [])).toEqual(['X nach plus, Z nach unten', 'Y nach minus']);
@@ -608,6 +610,131 @@ describe('Referenzfahrt', () => {
       'X zuerst nach minus, dann nach plus, Z zuerst nach oben, dann nach unten',
       'Y zuerst nach plus, dann nach minus',
     ]);
+  });
+});
+
+describe('Achse ohne Referenzschalter', () => {
+  const byHand = (...names: Axis[]): StatusData => {
+    const setup = structuredClone(baseStatus.axes);
+    for (const axis of names) {
+      setup[axis].homing = { method: 'manual', sequence: 2, direction: null };
+    }
+    return { ...baseStatus, axes: setup };
+  };
+  const open = () => fireEvent.click(button(de.setup.home));
+  const start = () => button(de.homing.start);
+
+  it('SAFETY: gilt erst, wenn jemand sagt, dass sie an ihrer Marke steht', () => {
+    // LinuxCNC hält sie für referenziert, wo immer sie steht.
+    render(view(available, byHand('y')));
+    open();
+    expect(screen.getAllByRole('listitem').map((step) => step.textContent)).toEqual([
+      'Z nach oben',
+      'X nach minus',
+      'Y bleibt stehen und gilt dort als referenziert',
+    ]);
+    expect(start()).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Y steht genau an ihrer Marke' }));
+    fireEvent.click(start());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', {
+      axis: 'all',
+      at_mark: ['y'],
+    });
+  });
+
+  it('SAFETY: muss neu bestätigt werden, wenn inzwischen jemand anderes etwas tat', () => {
+    const rendered = render(view(available, byHand('y')));
+    open();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(start()).toBeEnabled();
+    rendered.rerender(view({ ...available, home: false }, byHand('y')));
+    rendered.rerender(view(available, byHand('y')));
+    expect(start()).toBeDisabled();
+  });
+
+  it('warnt nur, wenn überhaupt etwas fährt, und fragt nur nach Achsen, um die es geht', () => {
+    render(view(available, byHand('x', 'y', 'z')));
+    open();
+    expect(screen.queryByText(de.homing.warning)).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'X' }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(start());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', {
+      axis: 'x',
+      at_mark: ['x'],
+    });
+  });
+});
+
+describe('Vom Endschalter wegfahren', () => {
+  const off = { ...available, home: false, jog: false, leaveLimit: true, step: false };
+  const tripped = (limits: Partial<StatusFields['io']['limits']>): StatusData => ({
+    ...cardStatus,
+    activity: 'off',
+    io: { ...cardStatus.io, limits: { ...cardStatus.io.limits, ...limits } },
+  });
+  const at = (min: boolean, max: boolean) => ({ min, max, home: false });
+  const open = () => fireEvent.click(button(de.setup.leaveLimit));
+  /** Halte einen Knopf so lange, bis er wirkt. */
+  const hold = (name: string) => {
+    pointer('pointerDown', { button: 0 }, button(new RegExp(`^${name}`)));
+    act(() => vi.advanceTimersByTime(1200));
+    pointer('pointerUp', { button: 0 }, button(new RegExp(`^${name}`)));
+  };
+  const ways = () =>
+    [...screen.getByRole('dialog').querySelectorAll('.hold-button__label')].map(
+      (label) => label.textContent,
+    );
+
+  beforeEach(() => vi.useFakeTimers());
+
+  it('gibt es nur, solange eine Achse auf einem steht', () => {
+    const rendered = render(view(off, tripped({})));
+    expect(screen.queryByText(de.setup.leaveLimit)).not.toBeInTheDocument();
+    rendered.rerender(view(off, tripped({ y: at(false, true) })));
+    expect(button(de.setup.leaveLimit)).toBeEnabled();
+    rendered.rerender(view({ ...off, leaveLimit: false }, tripped({ y: at(false, true) })));
+    expect(button(de.setup.leaveLimit)).toBeDisabled();
+  });
+
+  it('SAFETY: fährt nur weg vom Schalter, und erst nach einer Sekunde Halten', () => {
+    render(view(off, tripped({ x: at(true, false), z: at(false, true) })));
+    open();
+    expect(ways()).toEqual(['X nach plus', 'Z nach unten']);
+    fireEvent.click(button(/^X nach plus/));
+    expect(sendCommand).not.toHaveBeenCalled();
+    hold('X nach plus');
+    expect(sendCommand).toHaveBeenLastCalledWith('axis.leave_limit', {
+      axis: 'x',
+      direction: 'plus',
+    });
+    hold('Z nach unten');
+    expect(sendCommand).toHaveBeenLastCalledWith('axis.leave_limit', {
+      axis: 'z',
+      direction: 'minus',
+    });
+  });
+
+  it('SAFETY: fragt nach der Richtung, wenn beide Schalter an einem Eingang hängen', () => {
+    render(view(off, tripped({ y: at(true, true) })));
+    open();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Beide Endschalter von Y');
+    expect(ways()).toEqual(['Y nach minus', 'Y nach plus']);
+  });
+
+  it('bleibt offen, sperrt unterwegs und sagt, wenn alles frei ist', () => {
+    const rendered = render(view(off, tripped({ x: at(true, false) })));
+    open();
+    rendered.rerender(view({ ...off, leaveLimit: false }, tripped({ x: at(true, false) })));
+    expect(button(/^X nach plus/)).toBeDisabled();
+    rendered.rerender(view(off, tripped({})));
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.leaveLimit.free);
+    const unreadable: StatusData = tripped({});
+    delete unreadable.io;
+    rendered.rerender(view(off, unreadable));
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.leaveLimit.unknown);
+    fireEvent.click(button(de.dialog.close));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
 
