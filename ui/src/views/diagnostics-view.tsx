@@ -38,7 +38,7 @@ export function DiagnosticsView({ connection, logApi, messages, status }: Diagno
       <div className="diagnostics-view__panes">
         <Pane title={de.diagnostics.io}>
           <Known missing={missing} value={machine?.io}>
-            {(io) => <IoSignals io={io} />}
+            {(io) => <IoSignals hasCard={machine?.link?.hostmot2 !== 'sim'} io={io} />}
           </Known>
         </Pane>
         <Pane title={de.diagnostics.release}>
@@ -135,11 +135,15 @@ function Known<Value>({
   return value === undefined ? <p className="hint">{missing}</p> : children(value);
 }
 
-function IoSignals({ io }: { io: StatusFields['io'] }) {
+interface IoSignalsProps {
+  /** Im Simulator gibt es keine Karte, an der ein Antrieb etwas melden könnte. */
+  hasCard: boolean;
+  io: StatusFields['io'];
+}
+
+function IoSignals({ hasCard, io }: IoSignalsProps) {
   const { free, triggered } = de.diagnostics;
   const switches = ['min', 'max', 'home'] as const;
-  // Im Simulator gibt es keine Karte, an der ein Antrieb etwas melden könnte.
-  const hasCard = io.spindle_at_speed !== null;
   return (
     <>
       <table className="switches">
@@ -172,8 +176,8 @@ function IoSignals({ io }: { io: StatusFields['io'] }) {
         </tbody>
       </table>
       <dl className="signals">
-        <Signal label={de.diagnostics.probe} state={io.probe ? 'notable' : 'normal'}>
-          {io.probe ? triggered : free}
+        <Signal label={de.diagnostics.probe} state={stateOf(io.probe, 'notable')}>
+          {io.probe === null ? de.diagnostics.notConnected : io.probe ? triggered : free}
         </Signal>
         {/* Die Rückmeldung kommt an, solange Not-Aus nicht gedrückt ist. */}
         <Signal label={de.diagnostics.estop} state={io.estop_feedback ? 'normal' : 'fault'}>
@@ -200,7 +204,11 @@ function IoSignals({ io }: { io: StatusFields['io'] }) {
               {faultText(io.spindle_fault)}
             </Signal>
             <Signal label={de.diagnostics.atSpeed} state={stateOf(io.spindle_at_speed, 'notable')}>
-              {io.spindle_at_speed ? de.diagnostics.yes : de.diagnostics.no}
+              {io.spindle_at_speed === null
+                ? de.diagnostics.notConnected
+                : io.spindle_at_speed
+                  ? de.diagnostics.yes
+                  : de.diagnostics.no}
             </Signal>
           </>
         ) : null}

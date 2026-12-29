@@ -291,7 +291,7 @@ export const de = {
     byHand: '{axis} bleibt stehen und gilt dort als referenziert',
     withoutSwitch: 'Achse ohne Referenzschalter',
     withoutSwitchHint:
-      'Sie gilt als referenziert, wo sie gerade steht. Steht sie nicht an ihrer Marke, stimmen Verfahrweg und Nullpunkte nicht. Zum Verstellen die Maschine ausschalten, die Achse von Hand an die Marke drehen und wieder einschalten.',
+      'Sie gilt als referenziert, wo sie gerade steht. Steht sie nicht an ihrer Marke, stimmen Verfahrweg und Nullpunkte nicht. Zum Verstellen den Not-Aus drücken, denn sonst halten die Motoren fest. Die Achse von Hand an die Marke drehen, entriegeln und wieder einschalten.',
     atMarkChecked: '{axis} steht genau an ihrer Marke',
     warning:
       'Die Achsen fahren gleich von selbst, vielleicht über den ganzen Verfahrweg. Es darf nichts im Weg sein, auch keine Hand.',
@@ -300,6 +300,11 @@ export const de = {
   leaveLimit: {
     title: 'Vom Endschalter wegfahren',
     one: '{axis} steht auf einem Endschalter.',
+    /** SAFETY: Hängen mehrere Schalter an einem Eingang, weiß nur der Bediener, welche Achse es ist. */
+    several:
+      'Endschalter ausgelöst: {axes}. Hängen sie an einem Eingang, steht vielleicht nur eine Achse darauf. Bitte zuerst an der Maschine nachsehen, welche es ist, und nur diese wegfahren.',
+    oneOfSeveral: 'Steht {axis} auf dem Endschalter:',
+    eitherOfSeveral: 'Steht {axis} auf dem Endschalter, die Richtung weg davon wählen:',
     either:
       'Beide Endschalter von {axis} hängen an einem Eingang. Bitte an der Maschine nachsehen, an welchem Ende die Achse steht, und die Richtung weg davon wählen.',
     warning:

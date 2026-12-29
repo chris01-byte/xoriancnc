@@ -208,7 +208,7 @@ export interface StatusFields {
     /** Gemeldet oder gerechnet. `null` im Simulator. */
     spindle_at_speed: boolean | null;
     /** Reines Live-Signal des im aktiven Profil konfigurierten Tasters. */
-    probe: boolean;
+    probe: boolean | null;
     /** Service-seitige Profilinformation; niemals eine UI-Freigabe. */
     probe_configured: boolean;
     toolsetter_configured: boolean;
@@ -729,7 +729,7 @@ function isIo(value: unknown): value is StatusFields['io'] {
     isBooleanOrNull(value.drive_faults.z) &&
     isBooleanOrNull(value.spindle_fault) &&
     isBooleanOrNull(value.spindle_at_speed) &&
-    typeof value.probe === 'boolean' &&
+    isBooleanOrNull(value.probe) &&
     typeof value.probe_configured === 'boolean' &&
     typeof value.toolsetter_configured === 'boolean' &&
     (value.probe_parameters === null || isProbeParameters(value.probe_parameters)) &&

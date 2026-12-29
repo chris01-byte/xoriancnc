@@ -201,8 +201,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Niemand sagt, dass die Maschine wegen eines Endschalters nicht angeht',
-        "      if (kind === 'off') return onLimitText(status);\n",
-        '',
+        "const onLimit = kind === 'off' ? onLimitText(status) : null;",
+        'const onLimit = null as string | null;',
       ],
       [
         'Zustandsfeld: unlesbare Referenz gilt als referenziert',
@@ -320,8 +320,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Nach dem Not-Aus sagt niemand, dass die Spindel ungemessen ist',
-        '      if (status?.spindle?.at_rest === null) return de.spindleState.off.unmeasured;\n',
-        '',
+        'status?.spindle?.at_rest === null ? de.spindleState.off.unmeasured : null;',
+        'null as string | null;',
       ],
       [
         'Beim Joggen sagt niemand, dass die Spindel dreht',

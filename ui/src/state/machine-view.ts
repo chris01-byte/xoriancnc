@@ -134,9 +134,10 @@ function detailOf(kind: MachineKind, status: StatusData | null): string | null {
     case 'estop':
     case 'not_homed': {
       // SAFETY: Without power she runs down for seconds. If nobody measures it, say so.
-      if (status?.spindle?.at_rest === null) return de.spindleState.off.unmeasured;
-      if (kind === 'off') return onLimitText(status);
-      if (kind !== 'not_homed') return null;
+      const unmeasured = status?.spindle?.at_rest === null ? de.spindleState.off.unmeasured : null;
+      const onLimit = kind === 'off' ? onLimitText(status) : null;
+      if (onLimit !== null) return unmeasured === null ? onLimit : `${onLimit}. ${unmeasured}`;
+      if (kind !== 'not_homed' || unmeasured !== null) return unmeasured;
       const missing = axes.filter((axis) => status?.homed?.[axis] !== true);
       const names = missing.map((axis) => de.axis[axis]).join(', ');
       return interpolate(de.machine.not_homed.detail, { axes: names });

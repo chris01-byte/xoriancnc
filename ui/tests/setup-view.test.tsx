@@ -722,6 +722,20 @@ describe('Vom Endschalter wegfahren', () => {
     expect(ways()).toEqual(['Y nach minus', 'Y nach plus']);
   });
 
+  it('SAFETY: sagt bei mehreren Achsen, dass vielleicht nur eine darauf steht', () => {
+    // Alle oberen Schalter in Reihe, nur X stand darauf, und der Dialog bot Z an.
+    const rendered = render(view(off, tripped({ x: at(false, true), z: at(true, true) })));
+    open();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('steht vielleicht nur eine Achse darauf');
+    expect(dialog).toHaveTextContent('Steht X auf dem Endschalter:');
+    expect(dialog).toHaveTextContent('Steht Z auf dem Endschalter, die Richtung weg davon wählen:');
+    expect(dialog).not.toHaveTextContent('steht auf einem Endschalter');
+    rendered.rerender(view(off, tripped({ x: at(false, true) })));
+    expect(dialog).toHaveTextContent('X steht auf einem Endschalter.');
+    expect(dialog).not.toHaveTextContent('vielleicht');
+  });
+
   it('bleibt offen, sperrt unterwegs und sagt, wenn alles frei ist', () => {
     const rendered = render(view(off, tripped({ x: at(true, false) })));
     open();

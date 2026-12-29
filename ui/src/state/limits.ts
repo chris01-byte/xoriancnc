@@ -11,7 +11,7 @@ export interface AxisOnLimit {
   ways: readonly ('minus' | 'plus')[];
 }
 
-/** Nennt die Achsen, die laut Status auf einem Endschalter stehen. */
+/** Nennt die Achsen, die laut Status einen ausgelösten Endschalter haben. */
 export function axesOnLimit(io: StatusFields['io'] | undefined): readonly AxisOnLimit[] {
   return axes.flatMap((axis): readonly AxisOnLimit[] => {
     const { max, min } = io?.limits[axis] ?? {};

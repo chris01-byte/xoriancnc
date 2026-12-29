@@ -144,6 +144,12 @@ describe('Signale', () => {
 
     renderView({ ...cardStatus, io: { ...io, spindle_fault: true } });
     expect(signal('Spindelantrieb')).toEqual(['gestört', 'fault']);
+    cleanup();
+
+    renderView({ ...cardStatus, io: { ...io, probe: null, spindle_at_speed: null } });
+    expect(signal(de.diagnostics.probe)).toEqual(unwired);
+    expect(signal('Drehzahl erreicht')).toEqual(unwired);
+    expect(signal('Antrieb X')).toEqual([fine, 'normal']);
   });
 
   it('SAFETY: Not-Aus ist ausgelöst, wenn die Rückmeldung fehlt, nicht wenn sie kommt', () => {

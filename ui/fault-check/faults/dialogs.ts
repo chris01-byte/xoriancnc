@@ -396,8 +396,13 @@ export const dialogFaults: readonly FaultyFile[] = [
       ],
       [
         'Vom Endschalter weg: sagt nicht, dass beide an einem Eingang hängen',
-        'ways.length > 1 ? de.leaveLimit.either : de.leaveLimit.one',
-        'de.leaveLimit.one',
+        'if (ways > 1) return isUncertain ? eitherOfSeveral : either;',
+        '',
+      ],
+      [
+        'Vom Endschalter weg: nennt eine Achse, die vielleicht gar nicht darauf steht',
+        'const isUncertain = stuck.length > 1;',
+        'const isUncertain = false;',
       ],
     ],
   },

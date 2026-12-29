@@ -23,6 +23,14 @@ interface LeaveLimitDialogProps {
  */
 export function LeaveLimitDialog({ canLeave, io, onClose, onLeave }: LeaveLimitDialogProps) {
   const stuck = axesOnLimit(io);
+  // SAFETY: The switches of several axes may hang on one input. Then they all report, and only one
+  // of the axes really stands there. Whoever moves another one gets a move nobody wanted.
+  const isUncertain = stuck.length > 1;
+  const question = (ways: number) => {
+    const { either, eitherOfSeveral, one, oneOfSeveral } = de.leaveLimit;
+    if (ways > 1) return isUncertain ? eitherOfSeveral : either;
+    return isUncertain ? oneOfSeveral : one;
+  };
   return (
     <Dialog onCancel={onClose} title={de.leaveLimit.title}>
       {io === undefined ? (
@@ -35,13 +43,19 @@ export function LeaveLimitDialog({ canLeave, io, onClose, onLeave }: LeaveLimitD
         </p>
       ) : (
         <>
+          <p className="note" data-tone="caution">
+            {de.leaveLimit.warning}
+          </p>
+          {isUncertain ? (
+            <p className="note" data-tone="danger">
+              {interpolate(de.leaveLimit.several, {
+                axes: stuck.map(({ axis }) => de.axis[axis]).join(', '),
+              })}
+            </p>
+          ) : null}
           {stuck.map(({ axis, ways }) => (
             <section className="leave-limit" key={axis}>
-              <p>
-                {interpolate(ways.length > 1 ? de.leaveLimit.either : de.leaveLimit.one, {
-                  axis: de.axis[axis],
-                })}
-              </p>
+              <p>{interpolate(question(ways.length), { axis: de.axis[axis] })}</p>
               <div className="leave-limit__ways">
                 {ways.map((direction) => (
                   <HoldButton
@@ -59,9 +73,6 @@ export function LeaveLimitDialog({ canLeave, io, onClose, onLeave }: LeaveLimitD
               </div>
             </section>
           ))}
-          <p className="note" data-tone="caution">
-            {de.leaveLimit.warning}
-          </p>
         </>
       )}
       <div className="dialog__actions">
