@@ -2012,8 +2012,11 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-207 | **S1** | Nach „Stopp“ in einem langen Programm lief die Spindel weiter. Stand sie gerade, etwa bei `M0`, lief sie dadurch an. LinuxCNC nennt nach jedem Abbruch noch einmal die Drehzahl, mit der Richtung eines `M3`, das es schon gelesen hat | K | LP-9 | `test_spindle_model.py`, `test_mesa_machine.py`, `test_operations.py` | behoben (Strom nur, wenn LinuxCNC sie auch eingeschaltet hat, danach `M5`) |
 | B-208 | **S1** | `M4` an einer Spindel mit Takt und Richtung, ohne eigenen Ausgang dafür: Sie stand, die Anzeige sagte „links, 12000“, und der Vorschub wartete ohne Ende. Bei `G84` steckt der Bohrer im Loch | K | LP-9 | `test_mesa_logic.py`, `test_spindle_model.py` | behoben |
 | B-209 | S2 | Meldet der Umrichter seine Drehzahl, stand nach einem „Stopp“ die nächste Zeile mit `G1` ohne Ende still. Im Stand meldet er nichts, und LinuxCNC merkt sich das Warten | K | LP-9 | `test_mesa_logic.py`, `test_mesa_machine.py` | behoben (die Meldung zählt nur, solange die Spindel Strom hat) |
+| B-210 | **S1** | „Alle Achsen“ ein zweites Mal, X, Y und Z ohne Referenzschalter: Nur X bekam ihre neue Stelle, die anderen behielten still die alte. Sobald alle Achsen referenziert sind, wechselt LinuxCNC von selbst die Betriebsart und lehnt den Rest ab | K | LP-9 | `test_operations.py`, `test_mesa_machine.py` | behoben (die alte Referenz verfällt, bevor die neue beginnt) |
+| B-211 | **S1** | „Stopp“ gleich nach „Vom Endschalter wegfahren“, bevor die Achse losfuhr: Die Maschine blieb an, und LinuxCNC achtete nicht auf den ausgelösten Endschalter | K (in 29 von 100 Versuchen) | LP-9 | `test_operations.py`, `test_mesa_machine.py` | behoben (die Maschine geht dann aus) |
+| B-212 | S2 | End- und Referenzschalter an einem Eingang, Not-Aus, während X beim Referenzieren darauf steht: Der Dialog bot das Wegfahren an, der Service lehnte es jedes Mal ab | K | LP-9 | `test_mesa_logic.py`, `test_mesa_machine.py` | behoben |
 
-B-66 bis B-209 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
+B-66 bis B-212 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
 B-70, B-78 bis B-91, B-93 bis B-185 und ab B-190 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme, B-177 durch das Modell des Bedieners. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
 B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den

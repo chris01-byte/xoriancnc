@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import partial
@@ -594,6 +594,10 @@ class Operations:
         # SAFETY: Brake first, even for switching off: An axis that loses its power at speed loses
         # steps. But never wait for an axis that does not stop.
         yield from driver.wait_while_braking(self._at_rest, _ABORT_MARGIN_SECONDS)
+        # SAFETY: An axis was about to leave her limit switch. LinuxCNC watches it again only at the
+        # end of that jog, and if she had not set off yet, there is none. Until then the machine
+        # must not stay on (B-211). It may still be going on right now.
+        switch_off = switch_off or readings.looks_past_limits(driver.stat)
         if not self._at_rest() and not switch_off:
             self._report_failure("Der Abbruch wirkt nicht, die Maschine wird ausgeschaltet.")
             switch_off = True
@@ -693,19 +697,9 @@ class Operations:
                 )
         if obstacle is not None:
             raise OperationError(obstacle)
-        if any(driver.now.homed):
-            # SAFETY: Every switching on starts without a reference (E8). VOLATILE_HOME alone is
-            # not enough: If the realtime part switched off by itself, LinuxCNC keeps it.
-            for joint, homed in enumerate(driver.now.homed):
-                # Einzeln, denn nach mancher gescheiterten Referenzfahrt hält LinuxCNC ein Gelenk
-                # weiter für unterwegs und verweigert es für alle. Dann ginge die Maschine nie an.
-                if homed:
-                    driver.send("unhome", joint)
-            yield from driver.wait_for(
-                lambda: not any(driver.now.homed),
-                0.5,
-                "LinuxCNC verwirft die alte Referenz nicht.",
-            )
+        # SAFETY: Every switching on starts without a reference (E8). VOLATILE_HOME alone is not
+        # enough: If the realtime part switched off by itself, LinuxCNC keeps it.
+        yield from self._forget_references(range(len(driver.now.homed)))
         if not chain.released:
             # SAFETY: Only a chain that has tripped is armed again. The HAL watchdog restarts on a
             # rising edge, and while disarmed it does not watch the heartbeat at all.
@@ -730,6 +724,21 @@ class Operations:
         if in_estop:
             raise OperationError(_ESTOP_ACTIVE, "estop_active")
         raise OperationError("LinuxCNC hat die Maschine nicht eingeschaltet.")
+
+    def _forget_references(self, joints: Iterable[int]) -> Steps:
+        """Lass LinuxCNC die Referenz dieser Gelenke verwerfen."""
+        driver = self._driver
+        referenced = [joint for joint in joints if driver.now.homed[joint]]
+        for joint in referenced:
+            # Einzeln, denn nach mancher gescheiterten Referenzfahrt hält LinuxCNC ein Gelenk
+            # weiter für unterwegs und verweigert es für alle. Dann ginge die Maschine nie an.
+            driver.send("unhome", joint)
+        if referenced:
+            yield from driver.wait_for(
+                lambda: not any(driver.now.homed[joint] for joint in referenced),
+                0.5,
+                "LinuxCNC verwirft die alte Referenz nicht.",
+            )
 
     def _require_closed_estop_chain(self) -> Steps:
         """Lehne das Einschalten ab, solange die Not-Aus-Kette offen ist.
@@ -855,6 +864,10 @@ class Operations:
             yield from driver.wait_for(
                 lambda: not driver.now.teleop, 1.0, "LinuxCNC wechselt nicht in den Gelenkbetrieb."
             )
+        # SAFETY: An old reference must never pass for the new one. As soon as all axes have one,
+        # LinuxCNC goes back to moving in axes and refuses the rest: With the old ones still in
+        # force only X got her new place, and the others looked referenced as well (B-210).
+        yield from self._forget_references(joints)
         if searching:
             # Bei allen Achsen gilt die Reihenfolge aus dem Profil (HOME_SEQUENCE).
             driver.send("home", -1 if target == "all" else searching[0])

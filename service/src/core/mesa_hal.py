@@ -205,7 +205,9 @@ class MesaHal:
                     self._input(signal, name, target)
                     continue
                 # SAFETY: The axis has to reach this switch to find her reference. So it does not
-                # count as a limit while this very axis is homing. Every other one goes on counting.
+                # count as a limit while this very axis is homing. Every other one goes on counting,
+                # and so does this one without power: LinuxCNC still calls an axis homing that lost
+                # hers on the switch, and nobody could drive her off it (B-212).
                 self._gates[f"xorian-{name}"] = AND | 2
                 self._before.append(f"addf xorian-{name} servo-thread")
                 self._input(signal, name, f"xorian-{name}.in-00")
@@ -215,9 +217,10 @@ class MesaHal:
     def _not_homing(self, joint: int, axis_name: str, target: str) -> None:
         gate = f"xorian-{axis_name}-not-homing"
         if gate not in self._gates:
-            self._gates[gate] = NAND | 1
+            self._gates[gate] = NAND | 2
             self._before.insert(0, f"addf {gate} servo-thread")
             self._wires.append(f"net {axis_name}-homing joint.{joint}.homing => {gate}.in-00")
+            self._wires.append(f"net xorian-axes-enabled => {gate}.in-01")
             self._wires.append(f"net {gate}-ok {gate}.nand")
         self._wires.append(f"net {gate}-ok => {target}")
 

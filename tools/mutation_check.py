@@ -3888,8 +3888,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Alte Referenz gilt nach dem Einschalten weiter",
         OPERATIONS,
-        "        if any(driver.now.homed):\n",
-        "        if False:\n",
+        "        yield from self._forget_references(range(len(driver.now.homed)))\n",
+        "",
     ),
     Mutation(
         "Referenz gilt auch ohne Strom",
@@ -8416,6 +8416,24 @@ FAULTS: tuple[Mutation, ...] = (
         OPERATIONS,
         "        if not self._aligned:\n            # SAFETY: The spindle stands since",
         "        if True:\n            # SAFETY: The spindle stands since",
+    ),
+    Mutation(
+        "Beim zweiten Mal behalten Achsen ohne Referenzschalter still ihre alte Stelle",
+        OPERATIONS,
+        "        yield from self._forget_references(joints)\n",
+        "",
+    ),
+    Mutation(
+        "Stopp vor dem Wegfahren lässt die Maschine an und den Endschalter unbeachtet",
+        OPERATIONS,
+        "        switch_off = switch_off or readings.looks_past_limits(driver.stat)\n",
+        "",
+    ),
+    Mutation(
+        "Auch ohne Strom bleibt ein gemeinsamer End- und Referenzschalter ausgeblendet",
+        MESA_HAL,
+        'f"net xorian-axes-enabled => {gate}.in-01"',
+        'f"setp {gate}.in-01 1"',
     ),
     Mutation(
         "Der Schrittkanal der Spindel läuft schneller hoch, als das Profil sagt",

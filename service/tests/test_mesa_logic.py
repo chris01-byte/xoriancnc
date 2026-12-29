@@ -355,6 +355,11 @@ def test_a_shared_limit_switch_is_looked_past_only_while_she_homes(tmp_path: Pat
     mill.hal["joint.0.homing"] = 1
     mill.run(0.002)
     assert (mill.hal[limit], mill.hal["joint.0.home-sw-in"]) == (0, 1)
+    # Geht sie dabei aus, hält LinuxCNC an „homing“ fest, und der Schalter wäre unsichtbar (B-212).
+    mill.hal["motion.motion-enabled"] = 0
+    mill.run(0.002)
+    assert mill.hal[limit] == 1
+    mill.hal["motion.motion-enabled"] = 1
     mill.hal["joint.0.homing"] = 0
     mill.hal["joint.1.homing"] = 1
     mill.run(0.002)

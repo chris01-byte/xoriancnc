@@ -1242,6 +1242,21 @@ def test_a_way_off_cut_short_leaves_no_limit_switch_unwatched(interrupted_by: st
     bench.run_until("off")
 
 
+def test_a_stop_on_the_way_off_never_leaves_a_limit_switch_unwatched() -> None:
+    """# SAFETY: Zwischen Einschalten und Losfahren ist die Maschine an, und LinuxCNC sieht noch
+    über den Schalter hinweg. Kam „Stopp“ genau dann, blieb es dabei (B-211)."""
+    for ticks in range(40):
+        bench = _on_a_limit(-4.5)
+        bench.send("axis.leave_limit", axis="x", direction="plus")
+        bench.run_for(ticks * TICK_SECONDS)
+        assert bench.request("program.stop")["status"] == "accepted"
+        bench.run_for(1.0)
+
+        is_on = bench.machine.task_state == ON
+        assert not (is_on and any(any(pair) for pair in bench.machine.overridden)), ticks
+        assert (bench.activity == "idle") is is_on
+
+
 def _homes(bench: Bench) -> list[object]:
     return [call[1] for call in bench.machine.calls if call[0] == "home"]
 
@@ -1267,6 +1282,34 @@ def test_a_machine_without_any_home_switch_never_searches_one() -> None:
     # Einzeln geht es auch, und die anderen behalten ihre Referenz.
     bench.request("axis.home", axis="y")
     assert (_homes(bench)[3:], bench.machine.homed[:3]) == ([1], (1, 1, 1))
+    assert bench.machine.references == [0, 1, 2, 1]
+
+
+@pytest.mark.parametrize("by_hand", ["", "x", "xy", "xyz"])
+def test_a_second_reference_replaces_the_first_one_of_every_axis(by_hand: str) -> None:
+    """# SAFETY: Sind alle wieder referenziert, wechselt LinuxCNC von selbst in den Achsbetrieb und
+    lehnt den Rest ab. Nur X bekam ihre neue Stelle, die anderen behielten still die alte (B-210).
+    """
+    bench = Bench(by_hand=by_hand).ready().homed()
+    bench.machine.references.clear()
+
+    assert bench.request("axis.home", axis="all")["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert sorted(bench.machine.references) == [0, 1, 2]
+    assert bench.machine.homed[:3] == (1, 1, 1)
+    assert bench.events("linuxcnc_message") == bench.events("sequence_failed") == []
+
+
+def test_a_stop_during_the_second_reference_leaves_no_old_one() -> None:
+    """# SAFETY: Wer neu referenziert, traut der alten Stelle nicht mehr."""
+    bench = Bench(by_hand="xy").ready().homed()
+    bench.request("axis.home", axis="all")
+    bench.run_for(0.1)
+    assert bench.request("program.stop")["status"] == "accepted"
+    bench.run_for(1.0)
+
+    assert bench.machine.homed[:3] == (0, 0, 0)
 
 
 @pytest.mark.parametrize("ended_by", ["program.stop", "machine.disable", "fault"])

@@ -61,7 +61,7 @@ immer eine Warnung, denn es kann auch ein Tippfehler sein. Alles andere doppelt 
 
 **Endschalter gelten auch in der Referenzfahrt** (`HOME_IGNORE_LIMITS = NO`, B-08). Ist der Endschalter
 zugleich der Referenzschalter, blendet der Echtzeitteil nur ihn aus, und nur solange genau diese Achse
-referenziert.
+unter Strom referenziert.
 
 **Die Bremszeit der Freigabekette kommt aus dem Profil.** Bisher blieben jeder Maschine 0,15 s, eine schwere
 fuhr dann noch (B-94). Jetzt ist es die Zeit, in der die langsamste Achse aus voller Fahrt steht, höchstens
@@ -106,7 +106,7 @@ Geschwindigkeit, bei der es weniger wäre. Wie viel Platz dort ist, weiß nur de
 **Freifahren vom Endschalter.** Solange einer ausgelöst ist, lässt sich die Maschine nicht einschalten. Ein eigenes
 Kommando fährt die Achse langsam 5 mm von ihm weg. Lösen mehrere zugleich aus, hängen sie vielleicht an einem Eingang.
 Dann weiß nur der Bediener, welche Achse wohin muss, und es ist 1 mm. Danach zählen wieder alle. Misslingt es, geht die
-Maschine wieder aus.
+Maschine wieder aus, auch bei einem „Stopp“, bevor die Achse losfährt.
 
 **Fällt die Karte aus, endet die Steuerung.** Die Achsen stehen dann schon. Aber der Treiber spricht nie wieder mit der
 Karte, und ihre Eingänge zeigen für immer, was sie zuletzt meldeten. Also ist es ein Ausfall wie jeder andere: Die
@@ -116,7 +116,9 @@ Ausgänge wieder an, bevor er die Geschwindigkeit auf null setzt. An der nachgeb
 Antrieb mit verdrahteter Freigabe merkt davon nichts.
 
 **Eine Achse ohne Referenzschalter referenziert nur der Maschinenprozess,** nach allen anderen. In LinuxCNC hat sie keine
-Nummer in der Referenzfahrt, denn dort käme sie auch nach einem Stopp noch an die Reihe.
+Nummer in der Referenzfahrt, denn dort käme sie auch nach einem Stopp noch an die Reihe. Vorher verfällt die alte
+Referenz jeder Achse, die an der Reihe ist. Sonst gälte sie als die neue: Sobald alle eine haben, wechselt LinuxCNC die
+Betriebsart und lehnt weitere ab.
 
 **Die Freigabekette beweist sich, sobald es geht.** Beim Einschalten des Rechners ist der Not-Aus meist noch gedrückt,
 und die Antriebe melden ohne Strom eine Störung. Dann prüft die Steuerung beim Start nur, dass die Kette nicht freigibt,

@@ -250,6 +250,8 @@ class LinuxCncDouble:
         """Über diese Endschalter sieht LinuxCNC hinweg, bis der nächste Jog zu Ende ist."""
         self._overriding = False
         self.homing_seconds = 0.3
+        self.references: list[int] = []
+        """Jede Achse, sooft sie eine neue Referenz bekam."""
         self.homes_where_it_stands: set[int] = set()
         """Diese Gelenke haben keinen Referenzschalter und keine Nummer in der Referenzfahrt."""
         self.stuck_in_homing: set[int] = set()
@@ -454,11 +456,10 @@ class LinuxCncDouble:
             axis.leaving_since = None
             if until is not None and now >= until:
                 del self._homing_until[index]
-                axis.homing, axis.homed, axis.travel, axis.position = False, True, None, 0.0
+                axis.homing, axis.travel, axis.position = False, None, 0.0
                 axis.measuring = False
                 axis.motor_offset += self.mismeasured_mm
-                if all(joint.homed for joint in self.axes):
-                    self.motion_mode = self.TRAJ_MODE_TELEOP
+                self.give_reference(index)
             self._travel(axis, elapsed)
         if now >= self._named_at:
             self.tool_in_spindle, self._named_at = self.tools_taken[-1], float("inf")
@@ -469,6 +470,13 @@ class LinuxCncDouble:
             self._mdi_moving, self._interp = False, self.INTERP_IDLE
         if self.task_state == self.STATE_ON:
             self._run_blocks(now)
+
+    def give_reference(self, index: int) -> None:
+        """Eine Achse ist referenziert. Mit der letzten wechselt LinuxCNC in den Achsbetrieb."""
+        self.axes[index].homed = True
+        self.references.append(index)
+        if all(axis.homed for axis in self.axes):
+            self.motion_mode = self.TRAJ_MODE_TELEOP
 
     def _watch_the_limits(self) -> None:
         """Schalte aus, sobald ein Endschalter auslöst, über den LinuxCNC nicht hinwegsieht."""
@@ -711,12 +719,15 @@ class CommandDouble:
 
     def _do_home(self, joint: int) -> None:
         machine = self.machine
+        if machine.motion_mode != machine.TRAJ_MODE_FREE:
+            machine.report("must be in joint mode to home")
+            return
         in_turn = [index for index in range(3) if index not in machine.homes_where_it_stands]
         joints = in_turn if joint == -1 else [joint]
         for order, index in enumerate(joints, start=1):
             axis = machine.axes[index]
             if index in machine.homes_where_it_stands:
-                axis.homed = True
+                machine.give_reference(index)
                 continue
             axis.homed, axis.homing = False, True
             axis.travel = Travel(-1000.0, 10.0)

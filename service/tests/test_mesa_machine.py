@@ -171,6 +171,28 @@ def test_a_limit_switch_can_be_the_reference_switch(tmp_path: Path) -> None:
         mill.wait(lambda: mill.activity == "off", "ausgeschaltet", 5.0)
 
 
+def test_a_shared_switch_shows_again_after_an_estop(tmp_path: Path) -> None:
+    """X steht beim Referenzieren auf ihrem End- und Referenzschalter, und jemand drückt den
+    Not-Aus. Der Dialog bot das Wegfahren an, und der Service lehnte es jedes Mal ab (B-212)."""
+    with MesaRig(tmp_path, axes__x__switches__home=closed(1)) as mill:
+        mill.wait(lambda: mill.release["drives"] is True, "Antriebe ohne Störung", 2.0)
+        mill.accept("machine.enable")
+        mill.accept("axis.home", axis="x")
+        mill.wait(lambda: halcmd("getp", "joint.0.home-sw-in") == "TRUE", "auf dem Schalter", 10.0)
+        mill.tear_wire(ESTOP)
+        mill.until("estop", 5.0)
+        mill.tear_wire(ESTOP, torn=False)
+        time.sleep(0.3)
+        limits = mill.io["limits"]
+        assert isinstance(limits, dict)
+        assert limits["x"]["min"] is True
+
+        mill.leave_limit("x", "plus")
+        mill.until("idle", 10.0)
+
+        assert halcmd("getp", "joint.0.neg-lim-sw-in") == "FALSE"
+
+
 def test_the_other_limits_count_while_an_axis_shares_hers(tmp_path: Path) -> None:
     """# SAFETY: Ausgeblendet ist nur der eine Schalter, und nur bei dieser Achse."""
     with MesaRig(tmp_path, axes__x__switches__home=closed(1)) as mill:
@@ -197,6 +219,33 @@ def test_a_reference_by_hand_moves_nothing(tmp_path: Path) -> None:
         assert position["machine"]["y"] == pytest.approx(12.5, abs=0.01)
         mill.move("G53 G1 Y14.5 F600")
         assert mill.place(1) == pytest.approx(before + 2.0, abs=0.01)
+
+
+@pytest.mark.parametrize("by_hand", ["xy", "xyz"])
+def test_a_second_reference_by_hand_counts_for_every_axis(tmp_path: Path, by_hand: str) -> None:
+    """# SAFETY: LinuxCNC lehnte alle nach der ersten ab, und sie behielten still ihre alte Stelle.
+    Die Anzeige sagte 0 / 2 / -2 statt 0 / 0 / 0 (B-210)."""
+    changes: dict[str, object] = {"probe": None}
+    for name in by_hand:
+        changes[f"axes__{name}__homing"] = {"method": "manual", "at_mm": 0}
+        changes[f"axes__{name}__switches__home"] = None
+    with MesaRig(tmp_path, **changes) as mill:
+        mill.make_ready()
+        mill.move("G53 G1 X1 Y2 Z-2 F600")
+        mill.events()
+
+        mill.accept("axis.home", axis="all")
+        mill.wait(
+            lambda: mill.activity == "homing", "Referenzfahrt", 2.0
+        ) if by_hand == "xy" else None
+        mill.until("idle", 20.0)
+
+        position = mill.machine["position"]
+        assert isinstance(position, dict)
+        places = [position["machine"][name] for name in by_hand]
+        assert places == pytest.approx([0.0] * len(by_hand), abs=0.01)
+        assert mill.runtime.read_state().all_homed
+        assert mill.events() == []
 
 
 # ---- Spindel -------------------------------------------------------------------------------------
@@ -498,6 +547,21 @@ def test_a_way_off_cut_short_leaves_no_limit_switch_unwatched(tmp_path: Path) ->
         assert not stat.joint[0]["override_limits"]
         mill.tear_wire(2)
         mill.wait(lambda: mill.activity == "off", "ausgeschaltet", 5.0)
+
+
+def test_a_stop_before_she_sets_off_switches_the_machine_off(mill: MesaRig) -> None:
+    """# SAFETY: LinuxCNC achtet auf den Schalter erst am Ende der Fahrt wieder. Kam „Stopp“ davor,
+    blieb die Maschine in 29 von 100 Versuchen an und übersah ihn (B-211)."""
+    mill.accept("machine.disable")
+    mill.tear_wire(1)
+    mill.wait(lambda: halcmd("getp", "joint.0.neg-lim-sw-in") == "TRUE", "ausgelöst", 2.0)
+    for delay in range(90, 190, 4):
+        going = mill.runtime.request("axis.leave_limit", {"axis": "x", "direction": "plus"})
+        time.sleep(delay / 1000.0)
+        mill.accept("program.stop")
+        going.result(10.0)
+        time.sleep(0.2)
+        assert halcmd("getp", "motion.motion-enabled") == "FALSE", f"nach {delay} ms"
 
 
 def test_with_both_ends_on_one_input_she_goes_one_millimetre(tmp_path: Path) -> None:
