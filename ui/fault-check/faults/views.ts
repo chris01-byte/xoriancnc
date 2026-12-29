@@ -653,7 +653,7 @@ export const viewFaults: readonly FaultyFile[] = [
   },
   {
     file: 'state/profile-text.ts',
-    tests: ['configuration-view'],
+    tests: ['profile-text', 'configuration-view'],
     faults: [
       [
         'Assistent: liest nur Angaben in doppelten Anführungszeichen',
@@ -669,6 +669,41 @@ export const viewFaults: readonly FaultyFile[] = [
         'Assistent: schreibt eine Angabe ein zweites Mal dazu',
         'lines.splice(at, isThere ? 1 : 0, line);',
         'lines.splice(at, 0, line);',
+      ],
+      [
+        'Assistent: hält ein ungewohnt geschriebenes Profil für lesbar',
+        '  if (!isWrittenAsUsual(text)) return null;\n',
+        '',
+      ],
+      [
+        'Assistent: liest in einem mehrzeiligen Text einen Abschnitt',
+        `  if (/"""|'''/.test(text)) return false;\n`,
+        '',
+      ],
+      [
+        'Assistent: übersieht einen Abschnitt in Anführungszeichen',
+        `      if (/["']/.test(title)) return false;\n`,
+        '',
+      ],
+      [
+        'Assistent: übersieht eine Angabe in Anführungszeichen',
+        '      if (!/^[\\w-]+$/.test(key)) return false;\n',
+        '',
+      ],
+      [
+        'Assistent: ohne eine Angabe heißt es „Simulator“',
+        'controllerTypes.find((known) => known === type) ?? null',
+        "controllerTypes.find((known) => known === type) ?? 'sim'",
+      ],
+      [
+        'Assistent: rät die erste Karte der Liste',
+        'mesaBoards.find((known) => known === board) ?? null',
+        'mesaBoards.find((known) => known === board) ?? mesaBoards[0]',
+      ],
+      [
+        'Assistent: „Simulator“ lässt Karte und Adresse stehen',
+        "controller === 'mesa' ? [] : ['board', 'ip']",
+        '[]',
       ],
     ],
   },
@@ -688,8 +723,48 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein altes Prüfergebnis steht neben einem neuen Text',
-        '    // SAFETY: A result belongs to the text that was checked.\n    setValidation(null);\n',
+        '    setToml(change);\n    forgetResult();\n',
+        '    setToml(change);\n',
+      ],
+      [
+        'Profil: ein altes Prüfergebnis steht unter einem neuen Namen',
+        '    setProfileName(name);\n    forgetResult();\n',
+        '    setProfileName(name);\n',
+      ],
+      [
+        'Profil: „gültig“ gilt auch für das, was jemand während der Prüfung tippt',
+        '      if (edits.current !== checked) {\n',
+        '      if (false) {\n',
+      ],
+      [
+        'Profil: bestätigte Warnungen gelten beim nächsten Profil weiter',
+        '      setConfirmed([]);\n',
         '',
+      ],
+      [
+        'Profil: Prüfen überschreibt ein früheres Profil',
+        'if (known !== undefined && !known.draft) {',
+        'if (false) {',
+      ],
+      [
+        'Profil: ein geändertes früheres Profil gilt als unverändert',
+        'const isUnchanged = (await api.read(name)) === toml;',
+        'const isUnchanged = true;',
+      ],
+      [
+        'Profil: zurück zu einem früheren führt kein Knopf',
+        '{profile.draft || profile.active ? null : (',
+        '{profile.name !== null ? null : (',
+      ],
+      [
+        'Profil: ein Entwurf heißt wie ein anderes Profil',
+        '? nextDraftName(initial.name, descriptors)',
+        '? `draft-${initial.name}`',
+      ],
+      [
+        'Assistent: verlangt keine Karte',
+        'fields.mesaBoard !== null && isIpv4(fields.mesaIp)',
+        'isIpv4(fields.mesaIp)',
       ],
       [
         'Profil: eine bestätigte Warnung genügt für alle',

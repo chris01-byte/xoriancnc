@@ -72,15 +72,27 @@ export function ConfigurationView({
   const profileIsActive = selectedProfile?.active ?? false;
   const testStepsAllowed = profileIsActive;
   const diff = useMemo(() => profileDiff(activeToml, toml), [activeToml, toml]);
-  const { controller, machineName, mesaBoard, mesaIp } = useMemo(() => readFields(toml), [toml]);
+  const fields = useMemo(() => readFields(toml), [toml]);
 
+  // SAFETY: A result belongs to the text that was checked, and to its name. Checking takes a moment,
+  // and somebody may go on typing.
+  const edits = useRef(0);
+  const forgetResult = useCallback(() => {
+    edits.current += 1;
+    setValidation(null);
+  }, []);
   const editText = (change: string | ((text: string) => string)) => {
     setToml(change);
-    // SAFETY: A result belongs to the text that was checked.
-    setValidation(null);
+    forgetResult();
   };
-  const editField = <Name extends keyof ProfileFields>(name: Name, value: ProfileFields[Name]) =>
-    editText((text) => writeField(text, name, value));
+  const editName = (name: string) => {
+    setProfileName(name);
+    forgetResult();
+  };
+  const editField = <Name extends keyof ProfileFields>(
+    name: Name,
+    value: NonNullable<ProfileFields[Name]>,
+  ) => editText((text) => writeField(text, name, value));
 
   const loadProfiles = useCallback(
     async (preferredName?: string) => {
@@ -96,17 +108,13 @@ export function ConfigurationView({
         if (active !== null) {
           activeText = await api.read(active.name);
           setActiveToml(activeText);
-          if (initial === null) {
-            setToml(activeText);
-            setProfileName(`draft-${toProfileName(active.name)}`);
-          }
         }
         if (initial !== null) {
           const text = initial.active ? activeText : await api.read(initial.name);
           setToml(text);
           setProfileName(
             initial.active && preferredName !== initial.name
-              ? `draft-${toProfileName(initial.name)}`
+              ? nextDraftName(initial.name, descriptors)
               : initial.name,
           );
         }
@@ -164,6 +172,14 @@ export function ConfigurationView({
       setProfileName(name);
     }
     try {
+      const known = profiles.find((profile) => profile.name === name);
+      if (known !== undefined && !known.draft) {
+        // SAFETY: Nobody changes what is in force or ever was. As it is, it may be checked and
+        // activated again. Read anew, for another window may have changed it.
+        const isUnchanged = (await api.read(name)) === toml;
+        setError(isUnchanged ? null : interpolate(de.configuration.isProtected, { name }));
+        return isUnchanged ? name : null;
+      }
       const descriptor = await api.save(name, toml);
       setProfiles((current) => replaceDescriptor(current, descriptor));
       setValidation(null);
@@ -173,15 +189,21 @@ export function ConfigurationView({
       setError(messageFrom(cause));
       return null;
     }
-  }, [api, profileName, toml]);
+  }, [api, profileName, profiles, toml]);
 
   const validate = useCallback(async () => {
+    const checked = edits.current;
+    setNotice(null);
     const name = await saveDraft();
     if (name === null) {
       return null;
     }
     try {
       const result = await api.validate(name);
+      if (edits.current !== checked) {
+        setNotice(de.configuration.changedMeanwhile);
+        return null;
+      }
       setValidation(result);
       setError(null);
       return result;
@@ -195,10 +217,7 @@ export function ConfigurationView({
     if (
       !stepIsValid(step, {
         profileName,
-        machineName,
-        controller,
-        mesaBoard,
-        mesaIp,
+        fields,
         axesChecked,
         limitsChecked,
         spindleChecked,
@@ -220,29 +239,15 @@ export function ConfigurationView({
     setStep((current) => Math.min(current + 1, wizardSteps.length - 1));
   };
 
-  const resume = async (descriptor: ProfileDescriptor) => {
+  const open = async (from: ProfileDescriptor, name: string, atStep: number) => {
     try {
-      const text = await api.read(descriptor.name);
-      setToml(text);
-      setProfileName(descriptor.name);
-      setValidation(null);
+      editText(await api.read(from.name));
+      setProfileName(name);
+      // SAFETY: Whoever confirmed a warning meant the other profile.
+      setConfirmed([]);
       setNotice(null);
       setError(null);
-      setStep(0);
-    } catch (cause) {
-      setError(messageFrom(cause));
-    }
-  };
-
-  const createDraft = async (descriptor: ProfileDescriptor) => {
-    try {
-      const text = await api.read(descriptor.name);
-      setToml(text);
-      setProfileName(nextDraftName(descriptor.name, profiles));
-      setValidation(null);
-      setNotice(null);
-      setError(null);
-      setStep(0);
+      setStep(atStep);
     } catch (cause) {
       setError(messageFrom(cause));
     }
@@ -337,19 +342,29 @@ export function ConfigurationView({
         <div className="profiles">
           {profiles.map((profile) => (
             <div key={profile.name}>
-              <strong>{profile.name}</strong>
-              {profile.active ? <span>{de.configuration.active}</span> : null}
-              {profile.draft ? <span>{de.configuration.draft}</span> : null}
+              <div className="profiles__name">
+                <strong>{profile.name}</strong>
+                {profile.active ? <span>{de.configuration.active}</span> : null}
+                {profile.draft ? <span>{de.configuration.draft}</span> : null}
+              </div>
               {profile.draft ? (
-                <TouchButton onClick={() => void resume(profile)}>
+                <TouchButton onClick={() => void open(profile, profile.name, 0)}>
                   {de.configuration.resume}
                 </TouchButton>
-              ) : null}
-              {profile.active ? (
-                <TouchButton onClick={() => void createDraft(profile)}>
+              ) : (
+                <TouchButton
+                  onClick={() => void open(profile, nextDraftName(profile.name, profiles), 0)}
+                >
                   {de.configuration.newDraft}
                 </TouchButton>
-              ) : null}
+              )}
+              {profile.draft || profile.active ? null : (
+                <TouchButton
+                  onClick={() => void open(profile, profile.name, wizardSteps.length - 1)}
+                >
+                  {de.configuration.reuse}
+                </TouchButton>
+              )}
             </div>
           ))}
         </div>
@@ -359,14 +374,11 @@ export function ConfigurationView({
         <Wizard
           axesChecked={axesChecked}
           confirmed={confirmed}
-          controller={controller}
           detection={detection}
           directionAllowed={testStepsAllowed}
           estopReady={estopReady}
+          fields={fields}
           limitsChecked={limitsChecked}
-          machineName={machineName}
-          mesaBoard={mesaBoard}
-          mesaIp={mesaIp}
           onAxesChecked={setAxesChecked}
           onConfirmed={setConfirmed}
           onController={(value) => editField('controller', value)}
@@ -384,7 +396,7 @@ export function ConfigurationView({
           onValidate={() => void validate()}
           onActivate={() => void activate()}
           profileName={profileName}
-          setProfileName={setProfileName}
+          setProfileName={editName}
           spindleChecked={spindleChecked}
           status={status}
           step={step}
@@ -396,7 +408,7 @@ export function ConfigurationView({
           diff={diff}
           onActivate={() => void activate()}
           onConfirmed={setConfirmed}
-          onName={setProfileName}
+          onName={editName}
           onSave={() => void saveDraft()}
           onToml={editText}
           onValidate={() => void validate()}
@@ -422,14 +434,12 @@ export function ConfigurationView({
 interface WizardProps {
   axesChecked: boolean;
   confirmed: readonly string[];
-  controller: ControllerType;
   detection: ControllerDetection | null;
   directionAllowed: boolean;
   estopReady: boolean;
+  /** `null`, wenn der Assistent sie nicht lesen kann. */
+  fields: ProfileFields | null;
   limitsChecked: boolean;
-  machineName: string;
-  mesaBoard: MesaBoard;
-  mesaIp: string;
   onAxesChecked(value: boolean): void;
   onConfirmed(value: readonly string[]): void;
   onController(value: ControllerType): void;
@@ -495,7 +505,7 @@ function Wizard(props: WizardProps) {
   );
 }
 
-function GroundData({ machineName, onMachineName, profileName, setProfileName }: WizardProps) {
+function GroundData({ fields, onMachineName, profileName, setProfileName }: WizardProps) {
   return (
     <div className="fields">
       <label className="field">
@@ -505,42 +515,62 @@ function GroundData({ machineName, onMachineName, profileName, setProfileName }:
           value={profileName}
         />
       </label>
-      <label className="field">
-        <span>{de.configuration.machineName}</span>
-        <input onChange={(event) => onMachineName(event.currentTarget.value)} value={machineName} />
-      </label>
+      {fields === null ? (
+        <Unreadable />
+      ) : (
+        <label className="field">
+          <span>{de.configuration.machineName}</span>
+          <input
+            onChange={(event) => onMachineName(event.currentTarget.value)}
+            value={fields.machineName}
+          />
+        </label>
+      )}
     </div>
   );
 }
 
+function Unreadable() {
+  return (
+    <p className="note" data-tone="caution">
+      {de.configuration.unreadable}
+    </p>
+  );
+}
+
 function ControllerStep(props: WizardProps) {
+  const { fields } = props;
   return (
     <div className="fields">
-      <Choice
-        className="field--wide"
-        label={de.configuration.controller}
-        onChoose={props.onController}
-        options={[
-          ['sim', de.configuration.controllerSim],
-          ['mesa', de.configuration.controllerMesa],
-        ]}
-        showsLabel
-        value={props.controller}
-      />
-      {props.controller === 'mesa' ? (
+      {fields === null ? (
+        <Unreadable />
+      ) : (
+        <Choice
+          className="field--wide"
+          label={de.configuration.controller}
+          onChoose={props.onController}
+          options={[
+            ['sim', de.configuration.controllerSim],
+            ['mesa', de.configuration.controllerMesa],
+          ]}
+          showsLabel
+          value={fields.controller ?? undefined}
+        />
+      )}
+      {fields?.controller === 'mesa' ? (
         <>
           <Choice
             label={de.configuration.mesaBoard}
             onChoose={props.onMesaBoard}
             options={mesaBoards.map((board) => [board, de.configuration.boards[board]])}
             showsLabel
-            value={props.mesaBoard}
+            value={fields.mesaBoard ?? undefined}
           />
           <label className="field">
             <span>{de.configuration.mesaIp}</span>
             <input
               onChange={(event) => props.onMesaIp(event.currentTarget.value)}
-              value={props.mesaIp}
+              value={fields.mesaIp}
             />
           </label>
         </>
@@ -826,24 +856,27 @@ function stepIsValid(
   step: number,
   values: {
     profileName: string;
-    machineName: string;
-    controller: ControllerType;
-    mesaBoard: string;
-    mesaIp: string;
+    fields: ProfileFields | null;
     axesChecked: boolean;
     limitsChecked: boolean;
     spindleChecked: boolean;
     testStepsAllowed: boolean;
   },
 ): boolean {
+  // Was der Assistent nicht lesen kann, beurteilt am Ende der Service.
+  const { fields } = values;
   if (step === 0) {
     return (
       toProfileName(values.profileName) === values.profileName &&
-      values.machineName.trim().length > 0
+      (fields === null || fields.machineName.trim().length > 0)
     );
   }
   if (step === 1) {
-    return values.controller === 'sim' || (values.mesaBoard !== '' && isIpv4(values.mesaIp));
+    return (
+      fields === null ||
+      fields.controller === 'sim' ||
+      (fields.controller === 'mesa' && fields.mesaBoard !== null && isIpv4(fields.mesaIp))
+    );
   }
   if (step === 2) {
     return values.axesChecked;
@@ -868,7 +901,7 @@ function toProfileName(value: string): string {
 }
 
 function nextDraftName(sourceName: string, descriptors: ProfileDescriptor[]): string {
-  const base = toProfileName(`draft-${sourceName}`);
+  const base = toProfileName(`draft-${sourceName.replace(/^draft-(.+?)(?:-\d+)?$/, '$1')}`);
   if (!descriptors.some((descriptor) => descriptor.name === base)) {
     return base;
   }

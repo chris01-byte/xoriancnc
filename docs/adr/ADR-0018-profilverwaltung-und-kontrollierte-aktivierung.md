@@ -20,7 +20,9 @@ Profilverzeichnis. Die aktive Startkonfiguration wird dort beim Dienststart
 registriert; Entwurfsstatus und aktiver Name werden atomar als Service-Metadaten
 gespeichert. `GET` und `PUT` übertragen unverändertes TOML als `text/plain`.
 Eine PUT-Anfrage darf syntaktisch oder fachlich unvollständige Entwürfe
-speichern. `POST /validate` liefert dagegen immer eine strukturierte Liste aus
+speichern. Ein Profil, das gilt oder schon einmal galt, ändert sie nie (seit
+2026-12-29, B-218): Wer nach einem Versuch zurück will, findet es unverändert vor.
+`POST /validate` liefert dagegen immer eine strukturierte Liste aus
 Profilpfad, Erwartung, Fund und Meldung.
 
 Nur `POST /activate` verlangt ein vollständig gültiges Profil. Vor dem

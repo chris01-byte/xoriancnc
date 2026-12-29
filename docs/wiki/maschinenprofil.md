@@ -95,16 +95,21 @@ Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nich
 ## Ein Profil anlegen
 
 1. Ansicht **„Konfiguration“** öffnen und die Rückfrage bestätigen.
-2. **„Entwurf aus Profil erstellen“** kopiert das aktive Profil. Es selbst lässt sich nicht ändern.
+2. **„Entwurf aus Profil erstellen“** kopiert ein Profil. Eines, das gilt oder schon einmal galt, lässt sich selbst nicht
+   ändern.
 3. **Für eine Mesa-Karte** im **„Expertenmodus“** den ganzen Text durch den Inhalt von
    [`vorlage-mesa.toml`](../../profiles/vorlage-mesa.toml) ersetzen und jede Zeile mit `TODO` ausfüllen. Der
-   **„Assistent“** kennt bisher nur Name, Art der Steuerung, Karte und Adresse.
+   **„Assistent“** kennt bisher nur Name, Art der Steuerung, Karte und Adresse. Sind sie anders geschrieben als in der
+   Vorlage, sagt er das, statt zu raten.
 4. **„Entwurf speichern“** geht auch, wenn noch etwas fehlt.
 5. **„Prüfen“** nennt die Fehler, jeden mit Stelle, erwartetem und gefundenem Wert. Nach jeder Korrektur noch
    einmal prüfen: Manche zeigen sich erst, wenn andere behoben sind.
 6. Ist kein Fehler mehr da, nennt es die **Warnungen**. Jede lesen und einzeln abhaken.
 7. Maschine ausschalten, dann **„Validiertes Profil aktivieren“**. Die Steuerung startet neu. Scheitert das,
    startet das vorige Profil wieder.
+
+**Zurück zu einem früheren Profil:** in der Liste bei ihm **„Wieder verwenden“** drücken, dann **„Prüfen“** und
+**„Validiertes Profil aktivieren“**. Es ist noch genau so, wie es zuletzt lief.
 
 **Werkzeuge und Nullpunkte gehören zum Profil.** Ein neues Profil hat noch keine Werkzeuge, und alle
 Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und beides neu anlegen.

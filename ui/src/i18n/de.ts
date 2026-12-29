@@ -396,6 +396,13 @@ export const de = {
     noProfiles: 'Keine gespeicherten Profile verfügbar.',
     resume: 'Entwurf fortsetzen',
     newDraft: 'Entwurf aus Profil erstellen',
+    reuse: 'Wieder verwenden',
+    isProtected:
+      '„{name}“ gilt oder galt schon einmal und lässt sich nicht ändern. Bitte einen Entwurf daraus erstellen oder einen anderen Namen nehmen.',
+    changedMeanwhile:
+      'Während der Prüfung hat jemand das Profil geändert. Bitte noch einmal prüfen.',
+    unreadable:
+      'Der Assistent kann diese Angaben nicht lesen, sie sind anders geschrieben als üblich. Im Expertenmodus stehen sie im Wortlaut.',
     active: 'aktiv',
     draft: 'Entwurf',
     loading: 'Profile werden geladen …',

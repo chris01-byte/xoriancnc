@@ -177,6 +177,48 @@ def test_active_profile_cannot_be_overwritten_as_a_draft(
     assert manager.validate("sim").valid is True
 
 
+def test_a_profile_that_was_active_stays_as_it_was(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: Wer nach einem Versuch zurück wollte und den Namen des richtigen Profils eintippte,
+    überschrieb es beim Prüfen mit dem Versuch (B-218)."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    right = manager.read("sim")
+    trial = f"{right}\n# Versuch\n"
+    manager.put("versuch", trial)
+    assert manager.activate("versuch").status == "accepted"
+    activator.on_ready()
+    assert manager.descriptor("versuch").active
+
+    with pytest.raises(ProfileStoreError, match="„sim“ galt schon einmal") as error:
+        manager.put("sim", trial)
+    assert error.value.reason == "invalid_params"
+    assert manager.read("sim") == right
+    assert manager.activate("sim").status == "accepted"
+    activator.on_ready()
+    listed = {profile.name: (profile.draft, profile.active) for profile in manager.list()}
+    assert listed == {"sim": (False, True), "versuch": (False, False)}
+
+
+def test_a_new_draft_is_one_even_after_a_power_failure(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stünde nur der Text da, gälte er als altes Profil und ließe sich nie mehr ändern."""
+    store = ProfileStore(tmp_path)
+    store.initialize(repository_root / "profiles" / "sim.toml")
+    written: list[str] = []
+    replace = os.replace
+
+    def note(source: str, target: Path) -> None:
+        written.append(Path(target).name)
+        replace(source, target)
+
+    monkeypatch.setattr("core.profile_manager.os.replace", note)
+    store.put("neu", "a = 1\n")
+    store.put("neu", "a = 2\n")
+    assert written == [".profiles.json", "neu.toml", "neu.toml"]
+    assert (store.read("neu"), store.descriptor("neu").draft) == ("a = 2\n", True)
+
+
 @pytest.mark.parametrize("damage", ['{"active": "si', "", "[]", '{"active": 3, "drafts": []}'])
 def test_who_activates_a_profile_repairs_a_broken_state(
     repository_root: Path, tmp_path: Path, damage: str

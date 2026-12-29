@@ -2,28 +2,31 @@ import { mesaBoards, type MesaBoard } from '../api/profile-api';
 
 export type ControllerType = 'sim' | 'mesa';
 
-/** Was der Assistent aus dem Text eines Profils zeigt. */
+/** Was der Assistent aus dem Text eines Profils zeigt. Was dort fehlt, ist leer oder `null`. */
 export interface ProfileFields {
   machineName: string;
-  controller: ControllerType;
-  mesaBoard: MesaBoard;
+  controller: ControllerType | null;
+  mesaBoard: MesaBoard | null;
   mesaIp: string;
 }
 
-const usualIp = '192.168.1.121';
+const controllerTypes = ['sim', 'mesa'] as const;
 
 /**
- * Liest die Felder des Assistenten aus dem Text.
+ * Liest die Felder des Assistenten aus dem Text, `null`, wenn er anders geschrieben ist als üblich.
  *
  * SAFETY: The text is the profile, the fields only show it. The other way round a profile for a card
- * became one for the simulator without a word, because the assistant still had its old choice.
+ * became one for the simulator without a word, because the assistant still had its old choice. And
+ * nothing is guessed: Next to `controller = { type = "mesa" }` it said „Simulator“.
  */
-export function readFields(text: string): ProfileFields {
+export function readFields(text: string): ProfileFields | null {
+  if (!isWrittenAsUsual(text)) return null;
+  const type = readString(text, 'controller', 'type');
   const board = readString(text, 'controller', 'board');
   return {
     machineName: readString(text, 'machine', 'name') ?? '',
-    controller: readString(text, 'controller', 'type') === 'mesa' ? 'mesa' : 'sim',
-    mesaBoard: mesaBoards.find((known) => known === board) ?? mesaBoards[0],
+    controller: controllerTypes.find((known) => known === type) ?? null,
+    mesaBoard: mesaBoards.find((known) => known === board) ?? null,
     mesaIp: readString(text, 'controller', 'ip') ?? '',
   };
 }
@@ -32,7 +35,7 @@ export function readFields(text: string): ProfileFields {
 export function writeField<Name extends keyof ProfileFields>(
   text: string,
   name: Name,
-  value: ProfileFields[Name],
+  value: NonNullable<ProfileFields[Name]>,
 ): string {
   switch (name) {
     case 'machineName':
@@ -46,14 +49,34 @@ export function writeField<Name extends keyof ProfileFields>(
   }
 }
 
+/** SAFETY: Card and address are for a human to name. A 7i95 came back from „Simulator“ as a 7i76E. */
 function withController(text: string, controller: string): string {
   const chosen = setString(text, 'controller', 'type', controller);
-  if (controller !== 'mesa') {
-    return ['board', 'ip'].reduce((rest, key) => removeKey(rest, 'controller', key), chosen);
+  const unused = controller === 'mesa' ? [] : ['board', 'ip'];
+  return unused.reduce((rest, key) => removeKey(rest, 'controller', key), chosen);
+}
+
+/**
+ * Ob Steuerung und Maschine so dastehen, wie der Assistent sie liest: je ein Abschnitt in eckigen
+ * Klammern, darunter eine Angabe je Zeile. TOML erlaubt mehr, und der Service liest alles davon.
+ */
+function isWrittenAsUsual(text: string): boolean {
+  // Darin könnte auch etwas stehen, was nur wie ein Abschnitt aussieht.
+  if (/"""|'''/.test(text)) return false;
+  let section = '';
+  for (const line of text.split('\n')) {
+    const title = /^\s*\[+\s*([^\]]*?)\s*\]/.exec(line)?.[1];
+    const key = /^\s*([^#=]+?)\s*=/.exec(line)?.[1];
+    if (title !== undefined) {
+      if (/["']/.test(title)) return false;
+      section = title;
+    } else if (key !== undefined && section === '') {
+      if (/^["']?(?:controller|machine)["']?\s*(?:\.|$)/.test(key)) return false;
+    } else if (key !== undefined && (section === 'controller' || section === 'machine')) {
+      if (!/^[\w-]+$/.test(key)) return false;
+    }
   }
-  const { mesaBoard, mesaIp } = readFields(text);
-  const withBoard = setString(chosen, 'controller', 'board', mesaBoard);
-  return setString(withBoard, 'controller', 'ip', mesaIp === '' ? usualIp : mesaIp);
+  return true;
 }
 
 /** Findet eine Angabe. Ohne sie steht `at` dort, wo sie hingehört, ohne Abschnitt am Ende. */

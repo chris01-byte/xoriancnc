@@ -234,7 +234,11 @@ class ProfileStore:
             ) from error
 
     def put(self, name: str, text: str) -> ProfileDescriptor:
-        """Speichere auch unvollständiges TOML atomar als Entwurf."""
+        """Speichere auch unvollständiges TOML atomar als Entwurf.
+
+        SAFETY: Never over a profile that is in force or ever was. It is what somebody comes back to
+        after a trial, and no other copy of it exists.
+        """
         _validate_profile_name(name)
         if (
             not isinstance(text, str)
@@ -244,15 +248,20 @@ class ProfileStore:
             raise ProfileStoreError("Der Profiltext ist ungültig.", reason="invalid_params")
         state = self._state()
         if name == state["active"]:
-            # SAFETY: The file backing the running profile must remain rollback-safe.
             raise ProfileStoreError(
                 "Das aktive Profil ist schreibgeschützt; bitte als Entwurf speichern.",
                 reason="invalid_params",
             )
+        if name not in state["drafts"]:
+            if name in self._names():
+                raise ProfileStoreError(
+                    f"„{name}“ galt schon einmal und ist schreibgeschützt; bitte unter einem "
+                    "anderen Namen speichern.",
+                    reason="invalid_params",
+                )
+            # Zuerst der Vermerk: Fehlt danach der Text, gibt es das Profil einfach nicht.
+            self._write_state(active=state["active"], drafts={*state["drafts"], name})
         self._write_text(name, text)
-        drafts = set(state["drafts"])
-        drafts.add(name)
-        self._write_state(active=state["active"], drafts=drafts)
         return self.descriptor(name)
 
     def mark_active(self, name: str) -> ProfileDescriptor:

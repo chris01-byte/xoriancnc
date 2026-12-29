@@ -40,8 +40,9 @@ anderes heraus als beschrieben, nicht weitermachen: Dann stimmt entweder die Ver
     ohne Motor findet keine ihren Schalter: LinuxCNC misst ihn zweimal nach, von Hand trifft das niemand. Deshalb für
     diesen Schritt einen zweiten Entwurf anlegen, etwa `spindelprobe`. Darin steht bei jeder Achse unter `homing` nur
     `method = "manual"` und `at_mm = 0.0`, und die Zeile `home` unter `switches` fehlt.
-11. **Danach wieder das richtige Profil aktivieren** und unter „Konfiguration“ nachsehen, dass es aktiv ist. Mit dem
-    zweiten Entwurf darf kein Motor Strom bekommen: Er glaubt jeder Achse, wo sie steht.
+11. **Danach wieder das richtige Profil aktivieren:** unter „Konfiguration“ in der Liste bei ihm **„Wieder verwenden“**,
+    dann **„Prüfen“** und **„Validiertes Profil aktivieren“**. Nachsehen, dass es aktiv ist. Mit dem zweiten Entwurf
+    darf kein Motor Strom bekommen: Er glaubt jeder Achse, wo sie steht.
 
 ## Vor dem Einschalten mit Motoren
 
