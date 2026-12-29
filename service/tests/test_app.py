@@ -534,18 +534,34 @@ def test_a_file_that_got_worse_does_not_cost_the_screen(home: Path) -> None:
     store, first = _wait_for_somebody(home, _risky(home))
     first.write_text("[machine]\n", encoding="utf-8")
     obstacle = str(app._active_profile(store, first).obstacle)
-    assert "Es ist noch kein Profil aktiviert" in obstacle and "mine.toml gilt nicht" in obstacle
+    assert "mine.toml gilt nicht" in obstacle
+    # Sonst bestätigt jemand unter „Konfiguration“ die Werte, die er gerade ändern wollte.
+    assert "stehen noch die Werte von davor" in obstacle
     assert store.descriptor("mine").draft
 
 
-def test_another_file_takes_the_place_of_an_untouched_draft(home: Path) -> None:
-    """Der Entwurf davor bleibt trotzdem einer. Es kostet nichts, und vielleicht braucht ihn wer."""
-    store, _ = _wait_for_somebody(home, _risky(home))
+def test_a_draft_corrected_by_hand_counts_as_well(home: Path) -> None:
+    """# SAFETY: Wer ihn in der Ablage berichtigte, bekam ihn beim nächsten Start still wieder durch
+    die alte Datei ersetzt (B-228)."""
+    store, first = _wait_for_somebody(home, _risky(home))
+    corrected = _risky(home, axes__x__drive__steps_per_mm=400)
+    (home / "profiles" / "mine.toml").write_text(corrected, encoding="utf-8")
+    obstacle = str(app._active_profile(store, first).obstacle)
+    assert f"{first} zählt nicht mehr" in obstacle
+    assert store.read("mine") == corrected
+
+
+def test_another_file_counts_only_as_long_as_there_is_no_draft(home: Path) -> None:
+    """Wer noch einmal installiert und dabei sein Profil nicht nennt, bekäme sonst den Simulator."""
+    store, first = _wait_for_somebody(home, _risky(home))
     other = home / "other.toml"
     other.write_text(mesa_profiles.as_toml(mesa_profiles.document()), encoding="utf-8")
-    assert app._active_profile(store, other).obstacle is None
-    listed = {profile.name: (profile.draft, profile.active) for profile in store.list()}
-    assert listed == {"other": (False, True), "mine": (True, False)}
+    obstacle = str(app._active_profile(store, other).obstacle)
+    assert f"{other} zählt nicht, denn es gibt schon andere Entwürfe" in obstacle
+    assert [profile.name for profile in store.list()] == ["mine"]
+    # Die eigene zählt danach weiter.
+    first.write_text(mesa_profiles.as_toml(mesa_profiles.document()), encoding="utf-8")
+    assert app._active_profile(store, first).obstacle is None
 
 
 @pytest.mark.parametrize(

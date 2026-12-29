@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -172,6 +173,9 @@ class ProfileStore:
     def __init__(self, root: Path | None = None) -> None:
         self._root = (root or DEFAULT_PROFILE_DIRECTORY).expanduser().resolve()
         self._state_path = self._root / ".profiles.json"
+        self.writing = threading.RLock()
+        """Hält, wer hier schreibt oder daraus gerade ein Profil aktiviert. Wiedereintretend, falls
+        ein Aktivator schon während des Aufrufs fertig meldet."""
 
     @property
     def root(self) -> Path:
@@ -188,6 +192,10 @@ class ProfileStore:
         warnings. Otherwise it is a draft until somebody has read them. Whoever corrects the file
         instead gets the corrected one, as long as nobody has changed the draft.
         """
+        with self.writing:
+            return self._register(initial_profile_path)
+
+    def _register(self, initial_profile_path: Path) -> str:
         state, known = self._read_state(), self._names()
         if isinstance(state["active"], str):
             return state["active"]
@@ -196,17 +204,8 @@ class ProfileStore:
         instead = self.what_counts_instead_of(source)
         if instead is not None:
             raise ProfileStoreError(instead, reason="confirmation_required")
-        drafts = set(state["drafts"])
-        try:
-            warnings = load_profile(source).warnings
-        except ProfileValidationError as error:
-            if not drafts:
-                raise
-            raise ProfileStoreError(
-                f"{_NOBODY_CHOSE} {error}", reason="confirmation_required"
-            ) from error
-        text = _text_of(source)
-        is_the_same = known == [name] and self._holds(name, text)
+        warnings, text = load_profile(source).warnings, _text_of(source)
+        is_the_same = known == [name] and self.read(name) == text
         if known and state["from_file"] is None and not is_the_same:
             raise ProfileStoreError(
                 f"Welches Profil gilt, steht nicht mehr in {self._state_path}.",
@@ -214,12 +213,12 @@ class ProfileStore:
             )
         self._write_text(name, text)
         if warnings:
-            self._write_state(active=None, drafts=drafts | {name}, from_file=name)
+            self._write_state(active=None, drafts={name}, from_file=name)
             raise ProfileStoreError(
                 f"Das Profil „{name}“ ist erst ein Entwurf. {_unread(warnings)}",
                 reason="confirmation_required",
             )
-        self._write_state(active=name, drafts=drafts - {name})
+        self._write_state(active=name, drafts=set())
         return name
 
     def what_counts_instead_of(self, first: Path) -> str | None:
@@ -230,12 +229,12 @@ class ProfileStore:
         """
         state, known = self._read_state(), self._names()
         name = profile_name_of(first)
-        is_open = state["active"] is None and state["from_file"] is None
-        if not is_open or set(known).isdisjoint(state["drafts"]):
+        counts = state["active"] is not None or state["from_file"] == name
+        if counts or set(known).isdisjoint(state["drafts"]):
             return None
         if name not in known:
             return f"{_NOBODY_CHOSE} {first} zählt nicht, denn es gibt schon andere Entwürfe."
-        if self._holds(name, _text_of(first)):
+        if self.read(name) == _text_of(first):
             return _NOBODY_CHOSE
         return (
             f"{_NOBODY_CHOSE} {first} zählt nicht mehr, nur noch der Entwurf „{name}“, und der "
@@ -267,13 +266,6 @@ class ProfileStore:
         """Lies unverändertes TOML aus der gesicherten Ablage."""
         return _text_of(self._require_existing(name))
 
-    def _holds(self, name: str, text: str) -> bool:
-        """Sage, ob dort genau dieser Text steht. Was niemand lesen kann, ist etwas anderes."""
-        try:
-            return self.read(name) == text
-        except ProfileStoreError:
-            return False
-
     def put(self, name: str, text: str) -> ProfileDescriptor:
         """Speichere auch unvollständiges TOML atomar als Entwurf.
 
@@ -287,22 +279,19 @@ class ProfileStore:
             or len(text.encode("utf-8")) > MAX_PROFILE_BYTES
         ):
             raise ProfileStoreError("Der Profiltext ist ungültig.", reason="invalid_params")
-        state, is_known = self._state(), name in self._names()
+        state = self._state()
         if name == state["active"]:
             raise ProfileStoreError(
                 "Das aktive Profil ist schreibgeschützt; bitte als Entwurf speichern.",
                 reason="invalid_params",
             )
-        is_draft = name in state["drafts"]
-        if is_known and not is_draft:
-            raise ProfileStoreError(
-                f"„{name}“ galt schon einmal und ist schreibgeschützt; bitte unter einem "
-                "anderen Namen speichern.",
-                reason="invalid_params",
-            )
-        if is_known and self._holds(name, text):
-            return self.descriptor(name)
-        if not is_draft or state["from_file"] is not None:
+        if name not in state["drafts"]:
+            if name in self._names():
+                raise ProfileStoreError(
+                    f"„{name}“ galt schon einmal und ist schreibgeschützt; bitte unter einem "
+                    "anderen Namen speichern.",
+                    reason="invalid_params",
+                )
             # Zuerst der Vermerk: Fehlt danach der Text, gibt es das Profil einfach nicht.
             self._write_state(active=state["active"], drafts={*state["drafts"], name})
         self._write_text(name, text)
@@ -412,12 +401,15 @@ class ProfileStore:
             or not all(_is_profile_name(name) for name in drafts)
         ):
             raise self._unknown_state("Sie ist beschädigt.")
-        # Der Entwurf aus der Datei vom ersten Start, solange ihn noch niemand geändert hat.
-        from_file = raw.get("from_file") if raw.get("from_file") in drafts else None
+        # Der Entwurf aus der Datei vom ersten Start, solange ihn noch niemand geändert hat, auch
+        # nicht von Hand in der Ablage.
+        origin = raw.get("from_file")
+        name = origin.get("name") if isinstance(origin, dict) else None
+        is_untouched = name in drafts and origin.get("sha256") == self._digest(name)
         return {
             "active": active,
             "drafts": list(dict.fromkeys(drafts)),
-            "from_file": from_file,
+            "from_file": name if is_untouched else None,
         }
 
     def _unknown_state(self, reason: str) -> ProfileStoreError:
@@ -430,8 +422,15 @@ class ProfileStore:
     def _write_state(
         self, *, active: str | None, drafts: set[str], from_file: str | None = None
     ) -> None:
-        document = {"active": active, "drafts": sorted(drafts), "from_file": from_file}
+        origin = from_file and {"name": from_file, "sha256": self._digest(from_file)}
+        document = {"active": active, "drafts": sorted(drafts), "from_file": origin}
         self._atomic_write(self._state_path, json.dumps(document, ensure_ascii=False) + "\n")
+
+    def _digest(self, name: str) -> str | None:
+        try:
+            return hashlib.sha256(self._path_for(name).read_bytes()).hexdigest()
+        except OSError:
+            return None
 
     def _write_text(self, name: str, text: str) -> None:
         self._atomic_write(self._path_for(name), text)
@@ -473,8 +472,7 @@ class ProfileManager:
         self._store = store
         self._activator = activator
         self._ask_for_name = ask_for_name
-        # Wiedereintretend, falls ein Aktivator schon während des Aufrufs fertig meldet.
-        self._writing = threading.RLock()
+        self._writing = store.writing
 
     def list(self) -> list[ProfileDescriptor]:
         """Liefere alle Profile einschließlich Entwurfs- und Aktivstatus."""

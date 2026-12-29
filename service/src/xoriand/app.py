@@ -15,6 +15,7 @@ from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -92,7 +93,8 @@ async def _run_with_log(
     lan_access_config_path: Path,
 ) -> None:
     profile_store = ProfileStore()
-    profile = _active_profile(profile_store, profile_path)
+    find_profile = partial(_active_profile, profile_store, profile_path)
+    profile = find_profile()
     selected_ui_directory = _resolve_ui_directory(ui_directory)
     access_directory = default_access_directory()
     access_key = load_or_create_key(access_directory)
@@ -104,6 +106,7 @@ async def _run_with_log(
         runtime_directory=runtime_directory,
         program_store=program_store,
         preview_service=preview_service,
+        find_profile=find_profile,
     )
     profile_manager = ProfileManager(profile_store, supervisor)
     server = StatusWebSocketServer(
@@ -246,13 +249,19 @@ def _active_profile(store: ProfileStore, first: Path) -> MachineProfile:
         if name != _UNKNOWN_PROFILE:
             obstacle = f"Das aktive Profil „{name}“ lässt sich nicht laden. {obstacle}"
     except ProfileValidationError as error:
-        if name == _UNKNOWN_PROFILE:
+        if name == _UNKNOWN_PROFILE and not store.list():
             raise  # Beim ersten Start genannt und unfertig: Das merkt, wer ihn eingibt.
         failure = error
         obstacle = (
             f"Das Maschinenprofil „{name}“ gilt nicht. Unter „Konfiguration“ eine Kopie "
             f"berichtigen und aktivieren.\n{error}"
         )
+        if name == _UNKNOWN_PROFILE:
+            obstacle = (
+                "Es ist noch kein Profil aktiviert. Die Datei berichtigen und die Steuerung neu "
+                "starten. Im Entwurf unter „Konfiguration“ stehen noch die Werte von davor.\n"
+                f"{error}"
+            )
     try:
         placeholder = load_profile(_default_profile_path())
     except ProfileValidationError:
@@ -380,7 +389,10 @@ class RuntimeSupervisor:
         runtime_directory: Path | None,
         program_store: ProgramStore,
         preview_service: PreviewService,
+        find_profile: Callable[[], MachineProfile] | None = None,
     ) -> None:
+        """``find_profile`` sieht nach, welches Profil jetzt gilt, falls das erste nicht ging."""
+        self._find_profile = find_profile
         self._configured_runtime_directory = runtime_directory
         self._program_store = program_store
         self._preview_service = preview_service
@@ -449,9 +461,7 @@ class RuntimeSupervisor:
         reason = check_restart(state)
         if reason is not None:
             return rejected_response(command_id, reason, _RESTART_REJECTIONS[reason])
-        previous = self._session
-        self._session = self._new_session(previous.profile)
-        self._begin(self._renew(previous, self._session))
+        self._begin(self._renew(self._session))
         return accepted_response(command_id)
 
     def _begin(self, transition: Coroutine[object, object, object]) -> None:
@@ -497,9 +507,18 @@ class RuntimeSupervisor:
         await self._take_down(previous)
         return await self._bring_up(session)
 
-    async def _renew(self, previous: _RuntimeSession, session: _RuntimeSession) -> None:
-        """Starte dasselbe Profil neu."""
-        ready = await self._replace(previous, session)
+    async def _renew(self, previous: _RuntimeSession) -> None:
+        """Starte dasselbe Profil neu. Ging es noch nie, sieh nach, ob inzwischen jemand die Ursache
+        behoben hat.
+
+        SAFETY: The message asks for exactly that. Somebody corrected the file, restarted, and the
+        old steps per millimetre were still waiting to be confirmed (B-228).
+        """
+        profile = previous.profile
+        if profile.obstacle is not None and self._find_profile is not None:
+            profile = await asyncio.to_thread(self._find_profile)
+        self._session = self._new_session(profile)
+        ready = await self._replace(previous, self._session)
         activation = self._activation
         if ready and activation is not None and activation["state"] == "failed":
             # Jetzt läuft das vorherige Profil wieder. „Keine Steuerung aktiv" wäre falsch.

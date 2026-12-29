@@ -14,7 +14,7 @@ from aiohttp import ClientSession
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
-from config.profile import load_profile
+from config.profile import MachineProfile, load_profile
 from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
 from core.operation_log import LOGGER_NAME
@@ -59,6 +59,42 @@ def test_every_profile_has_its_own_folder(repository_root: Path, tmp_path: Path)
 
     assert folders(tmp_path / "runs") == {tmp_path / "runs" / "router"}
     assert folders(None) == {default_runtime_directory(router)}
+
+
+def test_a_restart_takes_what_has_been_corrected_meanwhile(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: „Erst die Ursache beheben, dann neu starten“ sagt der Bildschirm. Danach galten
+    aber noch die alten Schritte je Millimeter (B-228)."""
+    mill = load_profile(repository_root / "profiles" / "sim.toml")
+    found = [replace(mill, obstacle="Es ist noch kein Profil aktiviert.")]
+    supervisor = RuntimeSupervisor(
+        found[0],
+        runtime_directory=tmp_path / "runtime",
+        program_store=ProgramStore(tmp_path / "programs"),
+        preview_service=PreviewService(),
+        find_profile=lambda: found[-1],
+    )
+
+    async def restart() -> MachineProfile:
+        command = {"id": "r", "action": "control.restart", "params": {}}
+        assert (await supervisor.execute(command, "test", 0.0))["status"] == "accepted"
+        while supervisor._in_transition:
+            await asyncio.sleep(0.01)
+        return supervisor._session.profile
+
+    async def scenario() -> None:
+        supervisor.start()
+        while supervisor._in_transition:
+            await asyncio.sleep(0.01)
+        assert (await restart()).obstacle == "Es ist noch kein Profil aktiviert."
+        found.append(replace(mill, runtime_name="corrected", obstacle="Und noch eine Warnung."))
+        assert (await restart()).obstacle == "Und noch eine Warnung."
+        assert supervisor.snapshot()["link"]["linuxcnc_failure"]["cause"] == (  # type: ignore[index]
+            "Und noch eine Warnung."
+        )
+
+    asyncio.run(scenario())
 
 
 class Plant:
