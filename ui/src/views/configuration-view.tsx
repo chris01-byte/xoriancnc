@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import {
   mesaBoards,
@@ -34,6 +34,24 @@ interface ConfigurationViewProps {
 
 type ConfigurationMode = 'wizard' | 'expert';
 
+/** Was der Bediener an der Maschine geprüft und zum Profil bestätigt hat. */
+interface Checks {
+  axes: boolean;
+  estop: boolean;
+  limits: boolean;
+  spindle: boolean;
+  /** Die `id` jeder Warnung, die er gelesen hat. */
+  warnings: readonly string[];
+}
+
+const nothingChecked: Checks = {
+  axes: false,
+  estop: false,
+  limits: false,
+  spindle: false,
+  warnings: [],
+};
+
 const wizardSteps = de.configuration.steps;
 const switches = ['min', 'max', 'home'] as const;
 
@@ -52,13 +70,11 @@ export function ConfigurationView({
   const [profileName, setProfileName] = useState('draft-maschine');
   const [toml, setToml] = useState('');
   const [activeToml, setActiveToml] = useState('');
+  /** Der gespeicherte Entwurf, der im Editor steht. */
+  const [ownDraft, setOwnDraft] = useState<string | null>(null);
   const [step, setStep] = useState(0);
-  const [axesChecked, setAxesChecked] = useState(false);
-  const [limitsChecked, setLimitsChecked] = useState(false);
-  const [spindleChecked, setSpindleChecked] = useState(false);
-  const [estopReady, setEstopReady] = useState(false);
+  const [checks, setChecks] = useState(nothingChecked);
   const [validation, setValidation] = useState<ProfileValidation | null>(null);
-  const [confirmed, setConfirmed] = useState<readonly string[]>([]);
   const [detection, setDetection] = useState<ControllerDetection | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,59 +90,67 @@ export function ConfigurationView({
   const diff = useMemo(() => profileDiff(activeToml, toml), [activeToml, toml]);
   const fields = useMemo(() => readFields(toml), [toml]);
 
-  // SAFETY: A result belongs to the text that was checked, and to its name. Checking takes a moment,
-  // and somebody may go on typing.
+  // SAFETY: An answer belongs to the text it was asked for, and to its name. Each one takes a moment,
+  // and somebody may go on typing or open another profile. Whoever asks compares this number.
   const edits = useRef(0);
-  const forgetResult = useCallback(() => {
+  const forgetAnswers = useCallback(() => {
     edits.current += 1;
     setValidation(null);
+    setDetection(null);
   }, []);
   const editText = (change: string | ((text: string) => string)) => {
     setToml(change);
-    forgetResult();
+    forgetAnswers();
   };
   const editName = (name: string) => {
     setProfileName(name);
-    forgetResult();
+    forgetAnswers();
   };
   const editField = <Name extends keyof ProfileFields>(
     name: Name,
     value: NonNullable<ProfileFields[Name]>,
   ) => editText((text) => writeField(text, name, value));
 
-  const loadProfiles = useCallback(
-    async (preferredName?: string) => {
-      setLoading(true);
-      try {
-        const descriptors = await api.list();
-        setProfiles(descriptors);
-        const active = descriptors.find((profile) => profile.active) ?? null;
-        const resumable = descriptors.find((profile) => profile.draft) ?? null;
-        const initial =
-          descriptors.find((profile) => profile.name === preferredName) ?? resumable ?? active;
-        let activeText = '';
-        if (active !== null) {
-          activeText = await api.read(active.name);
-          setActiveToml(activeText);
-        }
-        if (initial !== null) {
-          const text = initial.active ? activeText : await api.read(initial.name);
-          setToml(text);
-          setProfileName(
-            initial.active && preferredName !== initial.name
-              ? nextDraftName(initial.name, descriptors)
-              : initial.name,
-          );
-        }
-        setError(null);
-      } catch (cause) {
-        setError(messageFrom(cause));
-      } finally {
-        setLoading(false);
-      }
+  /**
+   * Legt ein Profil in den Editor, unter diesem Namen.
+   *
+   * SAFETY: Whoever confirmed a warning or checked the emergency stop did so for the other profile.
+   */
+  const show = useCallback(
+    (from: ProfileDescriptor, text: string, name: string) => {
+      setToml(text);
+      setProfileName(name);
+      setOwnDraft(from.draft ? from.name : null);
+      setChecks(nothingChecked);
+      forgetAnswers();
+      setLoading(false);
     },
-    [api],
+    [forgetAnswers],
   );
+
+  const loadProfiles = useCallback(async () => {
+    const asked = edits.current;
+    try {
+      const descriptors = await api.list();
+      setProfiles(descriptors);
+      const active = descriptors.find((profile) => profile.active);
+      const first = descriptors.find((profile) => profile.draft) ?? active;
+      const activeText = active === undefined ? '' : await api.read(active.name);
+      setActiveToml(activeText);
+      if (first !== undefined) {
+        const text = first.active ? activeText : await api.read(first.name);
+        // SAFETY: Somebody may have opened another one meanwhile and checked it already.
+        if (edits.current === asked) {
+          show(first, text, first.active ? nextDraftName(first.name, descriptors) : first.name);
+        }
+      }
+      setError(null);
+    } catch (cause) {
+      setError(messageFrom(cause));
+    } finally {
+      setLoading(false);
+    }
+  }, [api, show]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadProfiles(), 0);
@@ -180,8 +204,14 @@ export function ConfigurationView({
         setError(isUnchanged ? null : interpolate(de.configuration.isProtected, { name }));
         return isUnchanged ? name : null;
       }
+      if (known !== undefined && name !== ownDraft) {
+        // Sonst wäre er weg, und niemand hätte gefragt.
+        setError(interpolate(de.configuration.isTaken, { name }));
+        return null;
+      }
       const descriptor = await api.save(name, toml);
       setProfiles((current) => replaceDescriptor(current, descriptor));
+      setOwnDraft(name);
       setValidation(null);
       setError(null);
       return name;
@@ -189,7 +219,7 @@ export function ConfigurationView({
       setError(messageFrom(cause));
       return null;
     }
-  }, [api, profileName, profiles, toml]);
+  }, [api, ownDraft, profileName, profiles, toml]);
 
   const validate = useCallback(async () => {
     const checked = edits.current;
@@ -214,17 +244,9 @@ export function ConfigurationView({
   }, [api, saveDraft]);
 
   const next = async () => {
-    if (
-      !stepIsValid(step, {
-        profileName,
-        fields,
-        axesChecked,
-        limitsChecked,
-        spindleChecked,
-        testStepsAllowed,
-      })
-    ) {
-      setError(de.configuration.invalid);
+    const missing = whatIsMissing(step, { profileName, fields, checks, testStepsAllowed });
+    if (missing !== null) {
+      setError(missing);
       return;
     }
     const name = await saveDraft();
@@ -240,11 +262,14 @@ export function ConfigurationView({
   };
 
   const open = async (from: ProfileDescriptor, name: string, atStep: number) => {
+    forgetAnswers();
+    const asked = edits.current;
     try {
-      editText(await api.read(from.name));
-      setProfileName(name);
-      // SAFETY: Whoever confirmed a warning meant the other profile.
-      setConfirmed([]);
+      const text = await api.read(from.name);
+      if (edits.current !== asked) {
+        return;
+      }
+      show(from, text, name);
       setNotice(null);
       setError(null);
       setStep(atStep);
@@ -254,12 +279,17 @@ export function ConfigurationView({
   };
 
   const detect = async () => {
+    const asked = edits.current;
     const name = await saveDraft();
     if (name === null) {
       return;
     }
     try {
-      setDetection(await api.detect(name));
+      const answer = await api.detect(name);
+      // SAFETY: Otherwise „Das passt.“ stands next to another card or another address.
+      if (edits.current === asked) {
+        setDetection(answer);
+      }
       setError(null);
     } catch (cause) {
       setError(messageFrom(cause));
@@ -270,7 +300,7 @@ export function ConfigurationView({
     const result = await validate();
     // SAFETY: Only what has been confirmed on this screen. If the profile has changed meanwhile, its
     // new warnings are listed now, and somebody has to read them first.
-    if (result === null || !canActivate(result, confirmed)) {
+    if (result === null || !canActivate(result, checks.warnings)) {
       return;
     }
     setNotice(null);
@@ -306,6 +336,8 @@ export function ConfigurationView({
     }
   };
 
+  const check = (change: Partial<Checks>) => setChecks((current) => ({ ...current, ...change }));
+
   return (
     <section aria-label={de.configuration.title} className="configuration-view">
       <Softkeys>
@@ -338,7 +370,9 @@ export function ConfigurationView({
       ) : null}
 
       <Pane title={de.configuration.profiles}>
-        {profiles.length === 0 ? <p className="hint">{de.configuration.noProfiles}</p> : null}
+        {profiles.length === 0 && !loading ? (
+          <p className="hint">{de.configuration.noProfiles}</p>
+        ) : null}
         <div className="profiles">
           {profiles.map((profile) => (
             <div key={profile.name}>
@@ -370,44 +404,36 @@ export function ConfigurationView({
         </div>
       </Pane>
 
-      {mode === 'wizard' ? (
+      {loading ? null : mode === 'wizard' ? (
         <Wizard
-          axesChecked={axesChecked}
-          confirmed={confirmed}
+          checks={checks}
           detection={detection}
           directionAllowed={testStepsAllowed}
-          estopReady={estopReady}
           fields={fields}
-          limitsChecked={limitsChecked}
-          onAxesChecked={setAxesChecked}
-          onConfirmed={setConfirmed}
+          onCheck={check}
           onController={(value) => editField('controller', value)}
           onDetect={() => void detect()}
           onDirectionTest={() => setDirectionConfirmationOpen(true)}
-          onEstopReady={setEstopReady}
-          onLimitsChecked={setLimitsChecked}
           onMachineName={(value) => editField('machineName', value)}
           onMesaBoard={(value) => editField('mesaBoard', value)}
           onMesaIp={(value) => editField('mesaIp', value)}
           onNext={() => void next()}
           onPrevious={() => setStep((current) => Math.max(current - 1, 0))}
           onSave={() => void saveDraft()}
-          onSpindleChecked={setSpindleChecked}
           onValidate={() => void validate()}
           onActivate={() => void activate()}
           profileName={profileName}
           setProfileName={editName}
-          spindleChecked={spindleChecked}
           status={status}
           step={step}
           validation={validation}
         />
       ) : (
         <ExpertEditor
-          confirmed={confirmed}
+          checks={checks}
           diff={diff}
           onActivate={() => void activate()}
-          onConfirmed={setConfirmed}
+          onCheck={check}
           onName={editName}
           onSave={() => void saveDraft()}
           onToml={editText}
@@ -432,33 +458,25 @@ export function ConfigurationView({
 }
 
 interface WizardProps {
-  axesChecked: boolean;
-  confirmed: readonly string[];
+  checks: Checks;
   detection: ControllerDetection | null;
   directionAllowed: boolean;
-  estopReady: boolean;
   /** `null`, wenn der Assistent sie nicht lesen kann. */
   fields: ProfileFields | null;
-  limitsChecked: boolean;
-  onAxesChecked(value: boolean): void;
-  onConfirmed(value: readonly string[]): void;
+  onCheck(change: Partial<Checks>): void;
   onController(value: ControllerType): void;
   onDetect(): void;
   onDirectionTest(): void;
-  onEstopReady(value: boolean): void;
-  onLimitsChecked(value: boolean): void;
   onMachineName(value: string): void;
   onMesaBoard(value: MesaBoard): void;
   onMesaIp(value: string): void;
   onNext(): void;
   onPrevious(): void;
   onSave(): void;
-  onSpindleChecked(value: boolean): void;
   onValidate(): void;
   onActivate(): void;
   profileName: string;
   setProfileName(value: string): void;
-  spindleChecked: boolean;
   status: StatusData | null;
   step: number;
   validation: ProfileValidation | null;
@@ -468,7 +486,12 @@ function Wizard(props: WizardProps) {
   const currentStep = wizardSteps[props.step] ?? wizardSteps[0];
   return (
     <Pane
-      aside={<span>{`${props.step + 1}/${wizardSteps.length}`}</span>}
+      aside={
+        <>
+          <strong className="wizard__profile">{toProfileName(props.profileName)}</strong>
+          <span>{`${props.step + 1}/${wizardSteps.length}`}</span>
+        </>
+      }
       className="wizard"
       title={de.configuration.wizard}
     >
@@ -588,29 +611,33 @@ function ControllerStep(props: WizardProps) {
   );
 }
 
+function Check(props: { children: ReactNode; isSet: boolean; onChange(isSet: boolean): void }) {
+  return (
+    <label className="check">
+      <input
+        checked={props.isSet}
+        onChange={(event) => props.onChange(event.currentTarget.checked)}
+        type="checkbox"
+      />
+      <span>{props.children}</span>
+    </label>
+  );
+}
+
 function AxesStep(props: WizardProps) {
+  const { checks, onCheck } = props;
   return (
     <div className="wizard__step">
-      <label className="check">
-        <input
-          checked={props.axesChecked}
-          onChange={(event) => props.onAxesChecked(event.currentTarget.checked)}
-          type="checkbox"
-        />
+      <Check isSet={checks.axes} onChange={(axes) => onCheck({ axes })}>
         {de.configuration.axesChecked}
-      </label>
+      </Check>
       {props.directionAllowed ? (
         <>
-          <label className="check">
-            <input
-              checked={props.estopReady}
-              onChange={(event) => props.onEstopReady(event.currentTarget.checked)}
-              type="checkbox"
-            />
+          <Check isSet={checks.estop} onChange={(estop) => onCheck({ estop })}>
             {de.configuration.estopReady}
-          </label>
+          </Check>
           <p>{de.configuration.directionTestText}</p>
-          <TouchButton disabled={!props.estopReady} onClick={props.onDirectionTest} tone="danger">
+          <TouchButton disabled={!checks.estop} onClick={props.onDirectionTest} tone="danger">
             {de.configuration.directionTest}
           </TouchButton>
         </>
@@ -622,23 +649,21 @@ function AxesStep(props: WizardProps) {
 }
 
 function LimitsStep(props: WizardProps) {
+  // SAFETY: The machine that runs says nothing about the switches of another profile.
   return (
     <div className="wizard__step">
-      <p>{de.configuration.liveLimits}</p>
-      <dl className="signals">
-        {axes.map((axis) => (
-          <LimitState axis={axis} key={axis} status={props.status} />
-        ))}
-      </dl>
       {props.directionAllowed ? (
-        <label className="check">
-          <input
-            checked={props.limitsChecked}
-            onChange={(event) => props.onLimitsChecked(event.currentTarget.checked)}
-            type="checkbox"
-          />
-          {de.configuration.limitsChecked}
-        </label>
+        <>
+          <p>{de.configuration.liveLimits}</p>
+          <dl className="signals">
+            {axes.map((axis) => (
+              <LimitState axis={axis} key={axis} status={props.status} />
+            ))}
+          </dl>
+          <Check isSet={props.checks.limits} onChange={(limits) => props.onCheck({ limits })}>
+            {de.configuration.limitsChecked}
+          </Check>
+        </>
       ) : (
         <p>{de.configuration.onlyAfterActivation}</p>
       )}
@@ -650,14 +675,9 @@ function SpindleStep(props: WizardProps) {
   return (
     <div className="wizard__step">
       {props.directionAllowed ? (
-        <label className="check">
-          <input
-            checked={props.spindleChecked}
-            onChange={(event) => props.onSpindleChecked(event.currentTarget.checked)}
-            type="checkbox"
-          />
+        <Check isSet={props.checks.spindle} onChange={(spindle) => props.onCheck({ spindle })}>
           {de.configuration.spindleChecked}
-        </label>
+        </Check>
       ) : (
         <p>{de.configuration.onlyAfterActivation}</p>
       )}
@@ -669,26 +689,35 @@ function SummaryStep(props: WizardProps) {
   return (
     <div className="wizard__step">
       <ValidationResult
-        confirmed={props.confirmed}
-        onConfirmed={props.onConfirmed}
+        checks={props.checks}
+        onCheck={props.onCheck}
         validation={props.validation}
       />
-      <TouchButton
-        disabled={!canActivate(props.validation, props.confirmed)}
-        onClick={props.onActivate}
-        tone="primary"
-      >
-        {de.configuration.apply}
-      </TouchButton>
+      <ActivateButton {...props} />
     </div>
   );
 }
 
+/** Nennt das Profil. Wer in der Liste danebengetippt hat, sieht es hier noch rechtzeitig. */
+function ActivateButton(
+  props: Pick<WizardProps, 'checks' | 'onActivate' | 'profileName' | 'validation'>,
+) {
+  return (
+    <TouchButton
+      disabled={!canActivate(props.validation, props.checks.warnings)}
+      onClick={props.onActivate}
+      tone="primary"
+    >
+      {interpolate(de.configuration.apply, { name: toProfileName(props.profileName) })}
+    </TouchButton>
+  );
+}
+
 interface ExpertEditorProps {
-  confirmed: readonly string[];
+  checks: Checks;
   diff: string[];
   onActivate(): void;
-  onConfirmed(value: readonly string[]): void;
+  onCheck(change: Partial<Checks>): void;
   onName(value: string): void;
   onSave(): void;
   onToml(value: string): void;
@@ -720,17 +749,11 @@ function ExpertEditor(props: ExpertEditorProps) {
         <TouchButton onClick={props.onValidate} tone="primary">
           {de.configuration.validate}
         </TouchButton>
-        <TouchButton
-          disabled={!canActivate(props.validation, props.confirmed)}
-          onClick={props.onActivate}
-          tone="primary"
-        >
-          {de.configuration.apply}
-        </TouchButton>
+        <ActivateButton {...props} />
       </div>
       <ValidationResult
-        confirmed={props.confirmed}
-        onConfirmed={props.onConfirmed}
+        checks={props.checks}
+        onCheck={props.onCheck}
         validation={props.validation}
       />
       <section aria-labelledby="configuration-diff-title">
@@ -758,14 +781,10 @@ function canActivate(
 }
 
 function ValidationResult({
-  confirmed,
-  onConfirmed,
+  checks,
+  onCheck,
   validation,
-}: {
-  confirmed: readonly string[];
-  onConfirmed(value: readonly string[]): void;
-  validation: ProfileValidation | null;
-}) {
+}: Pick<WizardProps, 'checks' | 'onCheck' | 'validation'>) {
   if (validation === null) {
     return null;
   }
@@ -780,20 +799,16 @@ function ValidationResult({
         <legend>{de.configuration.warnings}</legend>
         <p>{de.configuration.warningsHint}</p>
         {validation.warnings.map(({ id, message }) => (
-          <label className="check" key={id}>
-            <input
-              checked={confirmed.includes(id)}
-              onChange={() =>
-                onConfirmed(
-                  confirmed.includes(id)
-                    ? confirmed.filter((other) => other !== id)
-                    : [...confirmed, id],
-                )
-              }
-              type="checkbox"
-            />
-            <span>{message}</span>
-          </label>
+          <Check
+            isSet={checks.warnings.includes(id)}
+            key={id}
+            onChange={(isRead) => {
+              const others = checks.warnings.filter((other) => other !== id);
+              onCheck({ warnings: isRead ? [...others, id] : others });
+            }}
+          >
+            {message}
+          </Check>
         ))}
       </fieldset>
     );
@@ -852,53 +867,57 @@ function replaceDescriptor(
       );
 }
 
-function stepIsValid(
+/** Was in diesem Schritt noch fehlt, `null`, wenn es weitergehen kann. */
+function whatIsMissing(
   step: number,
   values: {
     profileName: string;
     fields: ProfileFields | null;
-    axesChecked: boolean;
-    limitsChecked: boolean;
-    spindleChecked: boolean;
+    checks: Checks;
     testStepsAllowed: boolean;
   },
-): boolean {
-  // Was der Assistent nicht lesen kann, beurteilt am Ende der Service.
-  const { fields } = values;
-  if (step === 0) {
-    return (
-      toProfileName(values.profileName) === values.profileName &&
-      (fields === null || fields.machineName.trim().length > 0)
-    );
+): string | null {
+  const { checks, fields } = values;
+  const mustCheck = (isDone: boolean, isPossible = values.testStepsAllowed) =>
+    isDone || !isPossible ? null : de.configuration.missing.check;
+  switch (step) {
+    case 0:
+      return values.profileName.trim() === '' || fields?.machineName.trim() === ''
+        ? de.configuration.missing.names
+        : null;
+    case 1:
+      return fields === null || namesItsController(fields)
+        ? null // Was der Assistent nicht lesen kann, beurteilt am Ende der Service.
+        : de.configuration.missing.controller;
+    case 2:
+      return mustCheck(checks.axes, true);
+    case 3:
+      return mustCheck(checks.limits);
+    case 4:
+      return mustCheck(checks.spindle);
+    default:
+      return null;
   }
-  if (step === 1) {
-    return (
-      fields === null ||
-      fields.controller === 'sim' ||
-      (fields.controller === 'mesa' && fields.mesaBoard !== null && isIpv4(fields.mesaIp))
-    );
-  }
-  if (step === 2) {
-    return values.axesChecked;
-  }
-  if (step === 3) {
-    return !values.testStepsAllowed || values.limitsChecked;
-  }
-  if (step === 4) {
-    return !values.testStepsAllowed || values.spindleChecked;
-  }
-  return true;
 }
 
-function toProfileName(value: string): string {
-  const normalized = value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  const prefixed = /^[a-z]/.test(normalized) ? normalized : `draft-${normalized}`;
-  return (prefixed || 'draft-maschine').slice(0, 64);
+function namesItsController({ controller, mesaBoard, mesaIp }: ProfileFields): boolean {
+  return controller === 'mesa' ? mesaBoard !== null && isIpv4(mesaIp) : controller === 'sim';
 }
+
+/** Macht aus „Meine Fräse 2“ den Namen meine-fraese-2. Was der Service annimmt, bleibt, wie es ist. */
+function toProfileName(value: string): string {
+  if (/^[a-z][a-z0-9-]{0,63}$/.test(value)) return value;
+  const name = value
+    .normalize()
+    .toLowerCase()
+    .replace(/[äöüß]/g, (letter) => spelledOut[letter] ?? '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  if (name === '') return 'draft-maschine';
+  return (/^[a-z]/.test(name) ? name : `draft-${name}`).slice(0, 64);
+}
+
+const spelledOut: Readonly<Record<string, string>> = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss' };
 
 function nextDraftName(sourceName: string, descriptors: ProfileDescriptor[]): string {
   const base = toProfileName(`draft-${sourceName.replace(/^draft-(.+?)(?:-\d+)?$/, '$1')}`);

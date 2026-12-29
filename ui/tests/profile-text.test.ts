@@ -41,6 +41,7 @@ describe('Felder des Assistenten', () => {
     ['Name in Anführungszeichen', card.replace('name =', '"name" =')],
     ['dreifache Anführungszeichen', card.replace('"mesa"', '"""mesa"""')],
     ['Abschnitt in einem Text', `text = '''\n[controller]\ntype = "sim"\n'''\n${card}`],
+    ['Zeichen, die nur TOML so schreibt', card.replace('Fräse', 'Fr\\U000000e4se')],
   ])('SAFETY: sagt, was es nicht lesen kann: %s', (_name, text) => {
     expect(readFields(text)).toBeNull();
   });
@@ -71,5 +72,28 @@ describe('Felder des Assistenten', () => {
     const chosen = writeField(writeField(back, 'mesaBoard', '7i96s'), 'mesaIp', '10.10.10.10');
     expect(readFields(chosen)).toMatchObject({ mesaBoard: '7i96s', mesaIp: '10.10.10.10' });
     expect(readFields(writeField(chosen, 'machineName', 'Neu'))?.machineName).toBe('Neu');
+  });
+
+  it('lassen beim Ändern den Kommentar in der Zeile stehen', () => {
+    // Dort steht zum Beispiel, welche Karte im Schrank steckt.
+    const noted = card
+      .replace('"7i95"', '"7i95"  # Seriennummer 12')
+      .replace('"Fräse"', "'Fräse #2'\t# die alte")
+      .replace('"192.168.1.50"', '');
+    const written = (
+      [
+        ['mesaBoard', '7i96s'],
+        ['machineName', 'Fräse "3" $&'],
+        ['mesaIp', '10.0.0.5'],
+      ] as const
+    ).reduce((text, [name, value]) => writeField(text, name, value), noted);
+    expect(written).toBe(`[machine]
+name = "Fräse \\"3\\" $&"\t# die alte
+
+[controller]
+type = "mesa"
+board = "7i96s"  # Seriennummer 12
+ip = "10.0.0.5"
+`);
   });
 });

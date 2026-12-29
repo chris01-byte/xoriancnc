@@ -652,13 +652,24 @@ export const viewFaults: readonly FaultyFile[] = [
     ],
   },
   {
+    file: 'api/profile-api.ts',
+    tests: ['profile-api'],
+    faults: [
+      [
+        'Profil: „gerade beschäftigt“ heißt beim Aktivieren „ungültige Antwort“',
+        '        throw errorFrom(document, response.status);\n',
+        '        throw invalidResponse(response.status);\n',
+      ],
+    ],
+  },
+  {
     file: 'state/profile-text.ts',
     tests: ['profile-text', 'configuration-view'],
     faults: [
       [
         'Assistent: liest nur Angaben in doppelten Anführungszeichen',
-        'return plain ?? null;',
-        'return null;',
+        '? (plain ?? null) :',
+        '? null :',
       ],
       [
         'Assistent: übersieht einen Abschnitt mit Leerzeichen in der Klammer',
@@ -705,6 +716,16 @@ export const viewFaults: readonly FaultyFile[] = [
         "controller === 'mesa' ? [] : ['board', 'ip']",
         "controller === 'mesa' ? [] : ['ip']",
       ],
+      [
+        'Assistent: löscht den Kommentar in der Zeile, die er ändert',
+        'const line = before + JSON.stringify(value) + behind;',
+        'const line = before + JSON.stringify(value);',
+      ],
+      [
+        'Assistent: hält einen Namen, den er nicht lesen kann, für leer',
+        '    // TOML kennt ein paar Zeichenfolgen mehr als JSON.\n    return null;\n',
+        "    return { machineName: '', controller: null, mesaBoard: null, mesaIp: '' };\n",
+      ],
     ],
   },
   {
@@ -713,7 +734,7 @@ export const viewFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Richtungstest fährt ohne das Häkchen zum Not-Aus',
-        '<TouchButton disabled={!props.estopReady} onClick={props.onDirectionTest} tone="danger">',
+        '<TouchButton disabled={!checks.estop} onClick={props.onDirectionTest} tone="danger">',
         '<TouchButton onClick={props.onDirectionTest} tone="danger">',
       ],
       [
@@ -723,12 +744,12 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein altes Prüfergebnis steht neben einem neuen Text',
-        '    setToml(change);\n    forgetResult();\n',
+        '    setToml(change);\n    forgetAnswers();\n',
         '    setToml(change);\n',
       ],
       [
         'Profil: ein altes Prüfergebnis steht unter einem neuen Namen',
-        '    setProfileName(name);\n    forgetResult();\n',
+        '    setProfileName(name);\n    forgetAnswers();\n',
         '    setProfileName(name);\n',
       ],
       [
@@ -738,8 +759,73 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: bestätigte Warnungen gelten beim nächsten Profil weiter',
-        '      setConfirmed([]);\n',
+        'setChecks(nothingChecked);',
+        'setChecks((current) => ({ ...nothingChecked, warnings: current.warnings }));',
+      ],
+      [
+        'Profil: „Not-Aus ist geprüft“ gilt beim nächsten Profil weiter',
+        'setChecks(nothingChecked);',
+        'setChecks((current) => ({ ...current, warnings: [] }));',
+      ],
+      [
+        'Profil: der erste Text der Liste verdrängt ein schon geprüftes Profil',
+        '        if (edits.current === asked) {\n          show(',
+        '        if (first !== undefined) {\n          show(',
+      ],
+      [
+        'Profil: geöffnet wird, was zuletzt ankommt',
+        '      if (edits.current !== asked) {\n        return;\n      }\n',
         '',
+      ],
+      [
+        'Profil: lässt sich ausfüllen, bevor es geladen ist',
+        "{loading ? null : mode === 'wizard' ? (",
+        "{mode === 'wizard' ? (",
+      ],
+      [
+        'Profil: überschreibt einen anderen Entwurf mit dem Namen',
+        'if (known !== undefined && name !== ownDraft) {',
+        'if (false) {',
+      ],
+      [
+        'Profil: ein neuer Entwurf lässt sich nur einmal speichern',
+        '      setOwnDraft(name);\n',
+        '',
+      ],
+      [
+        'Profil: die Taste sagt nicht, welches aktiv wird',
+        'interpolate(de.configuration.apply, { name: toProfileName(props.profileName) })',
+        "interpolate(de.configuration.apply, { name: '' })",
+      ],
+      [
+        'Profil: „Fräse“ heißt gespeichert fr-se',
+        "    .replace(/[äöüß]/g, (letter) => spelledOut[letter] ?? '')\n",
+        '',
+      ],
+      [
+        'Profil: ein gespeicherter Entwurf bekommt still einen anderen Namen',
+        '  if (/^[a-z][a-z0-9-]{0,63}$/.test(value)) return value;\n',
+        '',
+      ],
+      [
+        'Assistent: „Das passt.“ steht neben einer anderen Adresse',
+        '    setDetection(null);\n',
+        '',
+      ],
+      [
+        'Assistent: „Das passt.“ kommt zu spät und gilt für eine andere Karte',
+        '      if (edits.current === asked) {\n        setDetection(answer);\n      }\n',
+        '      setDetection(answer);\n',
+      ],
+      [
+        'Assistent: zeigt zu einem Entwurf die Endschalter der laufenden Maschine',
+        '{props.directionAllowed ? (\n        <>\n          <p>{de.configuration.liveLimits}</p>',
+        '{props.status !== null ? (\n        <>\n          <p>{de.configuration.liveLimits}</p>',
+      ],
+      [
+        'Assistent: geht ohne geprüfte Achsen weiter',
+        'return mustCheck(checks.axes, true);',
+        'return mustCheck(checks.axes);',
       ],
       [
         'Profil: Prüfen überschreibt ein früheres Profil',
@@ -758,14 +844,10 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein Entwurf heißt wie ein anderes Profil',
-        '? nextDraftName(initial.name, descriptors)',
-        '? `draft-${initial.name}`',
+        '? nextDraftName(first.name, descriptors)',
+        '? `draft-${first.name}`',
       ],
-      [
-        'Assistent: verlangt keine Karte',
-        'fields.mesaBoard !== null && isIpv4(fields.mesaIp)',
-        'isIpv4(fields.mesaIp)',
-      ],
+      ['Assistent: verlangt keine Karte', 'mesaBoard !== null && isIpv4(mesaIp)', 'isIpv4(mesaIp)'],
       [
         'Profil: eine bestätigte Warnung genügt für alle',
         'validation.warnings.every(({ id }) => confirmed.includes(id))',
@@ -773,12 +855,12 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: eine Bestätigung lässt sich nicht zurücknehmen',
-        'confirmed.filter((other) => other !== id)',
-        '[...confirmed]',
+        'warnings: isRead ? [...others, id] : others',
+        'warnings: [...others, id]',
       ],
       [
         'Profil: eine neue Warnung wird ungelesen mitbestätigt',
-        'result === null || !canActivate(result, confirmed)',
+        'result === null || !canActivate(result, checks.warnings)',
         'result === null || !result.valid',
       ],
       [

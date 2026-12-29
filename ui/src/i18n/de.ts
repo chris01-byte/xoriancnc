@@ -397,6 +397,8 @@ export const de = {
     resume: 'Entwurf fortsetzen',
     newDraft: 'Entwurf aus Profil erstellen',
     reuse: 'Wieder verwenden',
+    isTaken:
+      'Unter „{name}“ liegt schon ein anderer Entwurf. Bitte einen anderen Namen nehmen, oder ihn zuerst öffnen.',
     isProtected:
       '„{name}“ gilt oder galt schon einmal und lässt sich nicht ändern. Bitte einen Entwurf daraus erstellen oder einen anderen Namen nehmen.',
     changedMeanwhile:
@@ -441,16 +443,23 @@ export const de = {
     next: 'Weiter',
     saveDraft: 'Entwurf speichern',
     validation: 'Validierung',
-    valid: 'Profil ist vollständig und gültig.',
+    valid: 'Profil ist vollständig und gültig. Aktivieren geht nur bei ausgeschalteter Maschine.',
     invalid: 'Profil ist noch nicht gültig.',
     warnings: 'Warnungen zu diesem Profil',
     warningsHint:
-      'Das Profil gilt, hat aber Folgen, die man kennen muss. Bitte jeden Punkt lesen und einzeln bestätigen.',
+      'Das Profil ist gültig, hat aber Folgen, die man kennen muss. Bitte jeden Punkt lesen und einzeln bestätigen. Aktivieren geht nur bei ausgeschalteter Maschine.',
     save: 'Speichern',
     validate: 'Prüfen',
     diff: 'Änderungen gegenüber aktivem Profil',
     noDiff: 'Keine Abweichung zum aktiven Profil.',
-    apply: 'Validiertes Profil aktivieren',
+    /** Was vor „Weiter“ noch fehlt. */
+    missing: {
+      names: 'Bitte Profilname und Maschinenname eingeben.',
+      controller:
+        'Bitte die Steuerung wählen, zu einer Mesa-Karte auch die Karte und ihre Adresse.',
+      check: 'Bitte zuerst prüfen und den Haken setzen.',
+    },
+    apply: 'Profil „{name}“ aktivieren',
     activationRejected: 'Aktivierung abgelehnt: {message}',
     activation: {
       starting: 'Profil „{name}“ wird aktiviert, die Steuerung startet neu …',

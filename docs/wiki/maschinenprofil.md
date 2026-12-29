@@ -94,7 +94,8 @@ Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nich
 
 ## Ein Profil anlegen
 
-1. Ansicht **„Konfiguration“** öffnen und die Rückfrage bestätigen.
+1. Maschine ausschalten, denn nur dann lässt sich ein Profil aktivieren. Dann die Ansicht **„Konfiguration“** öffnen und
+   die Rückfrage bestätigen.
 2. **„Entwurf aus Profil erstellen“** kopiert ein Profil. Eines, das gilt oder schon einmal galt, lässt sich selbst nicht
    ändern.
 3. **Für eine Mesa-Karte** im **„Expertenmodus“** den ganzen Text durch den Inhalt von
@@ -105,17 +106,20 @@ Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nich
 5. **„Prüfen“** nennt die Fehler, jeden mit Stelle, erwartetem und gefundenem Wert. Nach jeder Korrektur noch
    einmal prüfen: Manche zeigen sich erst, wenn andere behoben sind.
 6. Ist kein Fehler mehr da, nennt es die **Warnungen**. Jede lesen und einzeln abhaken.
-7. Maschine ausschalten, dann **„Validiertes Profil aktivieren“**. Die Steuerung startet neu. Scheitert das,
-   startet das vorige Profil wieder.
+7. **„Profil „…“ aktivieren“** drücken. Auf der Taste steht, welches aktiv wird. Die Steuerung startet neu. Scheitert
+   das, startet das vorige Profil wieder.
 
-**Zurück zu einem früheren Profil:** in der Liste bei ihm **„Wieder verwenden“** drücken, dann **„Prüfen“** und
-**„Validiertes Profil aktivieren“**. Es ist noch genau so, wie es zuletzt lief.
+**Zurück zu einem früheren Profil:** Maschine ausschalten, dann unter **„Konfiguration“** in der Liste bei ihm
+**„Wieder verwenden“** drücken, danach **„Prüfen“** und **„Profil „…“ aktivieren“**. Es ist noch genau so, wie es zuletzt
+lief.
 
 **Werkzeuge und Nullpunkte gehören zum Profil.** Ein neues Profil hat noch keine Werkzeuge, und alle
 Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und beides neu anlegen.
 
 > [!IMPORTANT]
-> Ein aktiviertes Profil gilt auch nach jedem Neustart. Die Angabe `--profile` beim Start zählt nur beim allerersten Mal.
+> Ein aktiviertes Profil gilt auch nach jedem Neustart. Die Angabe `--profile` beim Start zählt nur beim allerersten Mal,
+> und auch dann nur, wenn das Profil keine Warnungen hat. Sonst liegt es als Entwurf unter **„Konfiguration“**, und die
+> Steuerung bleibt aus, bis jemand die Warnungen bestätigt und es aktiviert.
 > Fehlt die Datei des aktiven Profils, startet nie ein anderes an seiner Stelle. Die Steuerung bleibt dann aus, und die
 > Seite sagt, was fehlt.
 

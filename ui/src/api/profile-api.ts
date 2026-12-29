@@ -167,7 +167,7 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
       );
       const document = await jsonDocument(response);
       if (!isActivation(document)) {
-        throw invalidResponse(response.status);
+        throw errorFrom(document, response.status);
       }
       return document;
     },
@@ -243,15 +243,13 @@ async function responseFromFetch(
 }
 
 async function responseError(response: Response): Promise<ProfileApiError> {
-  try {
-    const document: unknown = await response.json();
-    if (isError(document)) {
-      return new ProfileApiError(document.message, document.reason, response.status);
-    }
-  } catch {
-    // Der Fehlerkörper ist nicht vertragskonform lesbar.
-  }
-  return invalidResponse(response.status);
+  return errorFrom(await jsonDocument(response), response.status);
+}
+
+function errorFrom(document: unknown, status: number): ProfileApiError {
+  return isError(document)
+    ? new ProfileApiError(document.message, document.reason, status)
+    : invalidResponse(status);
 }
 
 function invalidResponse(status: number): ProfileApiError {

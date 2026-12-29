@@ -21,14 +21,19 @@ const controllerTypes = ['sim', 'mesa'] as const;
  */
 export function readFields(text: string): ProfileFields | null {
   if (!isWrittenAsUsual(text)) return null;
-  const type = readString(text, 'controller', 'type');
-  const board = readString(text, 'controller', 'board');
-  return {
-    machineName: readString(text, 'machine', 'name') ?? '',
-    controller: controllerTypes.find((known) => known === type) ?? null,
-    mesaBoard: mesaBoards.find((known) => known === board) ?? null,
-    mesaIp: readString(text, 'controller', 'ip') ?? '',
-  };
+  try {
+    const type = readString(text, 'controller', 'type');
+    const board = readString(text, 'controller', 'board');
+    return {
+      machineName: readString(text, 'machine', 'name') ?? '',
+      controller: controllerTypes.find((known) => known === type) ?? null,
+      mesaBoard: mesaBoards.find((known) => known === board) ?? null,
+      mesaIp: readString(text, 'controller', 'ip') ?? '',
+    };
+  } catch {
+    // TOML kennt ein paar Zeichenfolgen mehr als JSON.
+    return null;
+  }
 }
 
 /** Trägt eine Angabe des Assistenten in den Text ein. Alles andere bleibt, wie es dasteht. */
@@ -93,10 +98,15 @@ function find(lines: readonly string[], section: string, key: string) {
   return { hasSection: true, isThere: false, at: start + 1 };
 }
 
+/** Was vor dem Wert steht und was dahinter, zum Beispiel ein Kommentar. */
+const aroundValue = /^([^=]*=\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^#]*?)(\s*(?:#[^]*)?)$/;
+
 function setString(text: string, section: string, key: string, value: string): string {
   const lines = text.split('\n');
   const { at, hasSection, isThere } = find(lines, section, key);
-  const line = `${key} = ${JSON.stringify(value)}`;
+  const [, before = `${key} = `, behind = ''] =
+    (isThere ? lines[at] : undefined)?.match(aroundValue) ?? [];
+  const line = before + JSON.stringify(value) + behind;
   if (!hasSection) return `${text.trimEnd()}\n\n[${section}]\n${line}\n`;
   lines.splice(at, isThere ? 1 : 0, line);
   return lines.join('\n');
@@ -114,11 +124,5 @@ function readString(text: string, section: string, key: string): string | null {
   const { at, isThere } = find(lines, section, key);
   const [, quoted, plain] =
     (isThere ? lines[at] : undefined)?.match(/=\s*(?:("(?:[^"\\]|\\.)*")|'([^']*)')/) ?? [];
-  if (quoted === undefined) return plain ?? null;
-  try {
-    return String(JSON.parse(quoted));
-  } catch {
-    // TOML kennt ein paar Zeichenfolgen mehr als JSON. Dann steht der Text eben so da.
-    return quoted.slice(1, -1);
-  }
+  return quoted === undefined ? (plain ?? null) : String(JSON.parse(quoted));
 }

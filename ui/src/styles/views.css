@@ -426,6 +426,17 @@
   padding-bottom: 14px;
 }
 
+.wizard__profile {
+  overflow: hidden;
+  margin-right: auto;
+  text-overflow: ellipsis;
+}
+
+/* Darauf steht der Name des Profils, bis zu 64 Zeichen. */
+:is(.wizard, .expert) .touch-button {
+  overflow-wrap: anywhere;
+}
+
 :is(.wizard, .expert) > :not(.pane__title) {
   margin-right: 14px;
   margin-left: 14px;

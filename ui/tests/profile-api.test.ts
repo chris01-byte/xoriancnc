@@ -57,6 +57,17 @@ describe('ProfileApi', () => {
     expect(init).toMatchObject({ method: 'POST', body: '{"v":1,"confirmed":["a:x","b:y"]}' });
   });
 
+  it('nennt den Grund, wenn der Service beim Aktivieren gerade beschäftigt ist', async () => {
+    // Das ist keine Ablehnung in seiner üblichen Form und hieß „ungültige Antwort“.
+    const message = 'Gerade wird ein Profil gespeichert.';
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ v: 1, reason: 'busy', message }, 409));
+    const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
+
+    await expect(api.activate('draft-sim', [])).rejects.toMatchObject({ message, reason: 'busy' });
+  });
+
   it('SAFETY: hält ein Profil nicht für geprüft, wenn unklar ist, wovor es warnt', async () => {
     const warnings = [{ id: 'a:x', path: 'x', message: 'Folge' }];
     const result = { v: 1, name: 'neu', valid: true, errors: [], warnings };

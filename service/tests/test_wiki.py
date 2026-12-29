@@ -92,10 +92,11 @@ def test_the_wiki_names_every_button_as_the_interface_does() -> None:
         for text in texts
         if re.search(r"[^\W\d_]", re.sub(r"\{\w+\}", "", text))  # Sonst passte „{kind}“ auf alles.
     ]
+    line = r"(?:[^„“\n]|„[^“\n]*“)+"  # Auch darin kann etwas in Anführungszeichen stehen.
     unknown = {
         f"{_name(page)}: {label}"
         for page in WIKI.glob("*.md")
-        for label in re.findall(r"\*\*„([^“\n]+(?:\n[^“\n]+)?)“\*\*", page.read_text("utf-8"))
+        for label in re.findall(rf"\*\*„({line}(?:\n{line})?)“\*\*", page.read_text("utf-8"))
         if not any(text.fullmatch(re.sub(r"\s+", " ", label)) for text in known)
     }
     assert unknown == set()
