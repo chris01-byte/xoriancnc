@@ -25,6 +25,7 @@ from core.preview.job import (
     Summary,
     UsedTool,
 )
+from core.preview.program_text import SpindleUse
 from core.state_machine import AXES, AxisName
 from core.texts import decimal_text
 from core.tool_data import AbortedChange, ToolData, naming_lines
@@ -243,6 +244,8 @@ class Situation:
     """Die Spindel kann laut Profil links herum laufen,"""
     counts_turns: bool = True
     """und LinuxCNC zählt ihre Umdrehungen."""
+    asks_of_the_spindle: SpindleUse = field(default_factory=SpindleUse)
+    """Was ein Programm ohne Vorschau von ihr verlangt. Sonst sagt es die Vorschau."""
 
 
 @dataclass(frozen=True)
@@ -329,6 +332,7 @@ def find_problems(
     elif isinstance(preview, PreviewError):
         findings.append(_without_preview(preview))
         findings.extend(_unsupported(preview))
+        findings.extend(_beyond_the_spindle(situation.asks_of_the_spindle, situation))
         findings.extend(_missing(preview.missing_tools))
     else:
         findings.extend(_unsupported(preview))
@@ -423,7 +427,7 @@ def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:
         yield Finding("unsupported_code", _UNSUPPORTED[found.kind], found.line)
 
 
-def _beyond_the_spindle(preview: Summary, situation: Situation) -> Iterator[Finding]:
+def _beyond_the_spindle(preview: Summary | SpindleUse, situation: Situation) -> Iterator[Finding]:
     """Finde, was die Spindel laut Profil nicht kann.
 
     SAFETY: LinuxCNC takes both and says nothing. The spindle stands still, and the feed waits for

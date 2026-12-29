@@ -71,6 +71,10 @@ _MAY_SHIFT: Final = re.compile(
     rb"g[ \t]*(?:0*(?:52|92)(?!\d|\.0*[1-9])|[\[#])|m[ \t]*0*98(?!\d)|^[ \t]*o.*call",
     re.IGNORECASE | re.MULTILINE,
 )
+# Dasselbe für Codes, die nicht jede Spindel kann. Ob es wirklich einer ist, sagt erst der Satz.
+_MAY_NEED_THE_SPINDLE: Final = re.compile(
+    rb"^.*[mg][ \t]*0*(?:4|33|74|76|84|95)(?!\d).*$", re.IGNORECASE | re.MULTILINE
+)
 # Auch Winkel und Radius. Das X in FIX und XOR ist keines.
 _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
 _HEIGHT: Final = re.compile(rb"(?<![a-z])z")
@@ -140,6 +144,40 @@ def may_shift(program: bytes) -> bool:
     """Melde, ob ein Programm vielleicht selbst nullt oder verschiebt (G52, G92). Steht es in einem
     Unterprogramm oder ist es berechnet, sieht man es ihm nicht an."""
     return _MAY_SHIFT.search(program) is not None
+
+
+@dataclass(frozen=True)
+class SpindleUse:
+    """Was ein Programm von der Spindel verlangt, je die erste Zeile."""
+
+    reverse_line: int | None = None
+    """``M4``"""
+    tapping_cycle_line: int | None = None
+    """``G74`` und ``G84`` kehren sie am Ende des Gewindes um."""
+    synchronized_line: int | None = None
+    """Eine Achse folgt ihrer Drehung: ``G33``, ``G33.1``, ``G76``, ``G95``."""
+
+
+def spindle_use(program: bytes) -> SpindleUse:
+    """Lies aus dem Text, was ein Programm von der Spindel verlangt.
+
+    Für ein Programm ohne Vorschau: Ob eine Zeile je an die Reihe kommt, weiß dann niemand.
+    """
+    text, found = for_linuxcnc(program), dict[str, int]()
+    number, counted_until = 1, 0
+    for match in _MAY_NEED_THE_SPINDLE.finditer(text):
+        number += text.count(b"\n", counted_until, match.start())
+        counted_until = match.start()
+        block = ProgramText(match.group()).block(1)
+        if block is None:
+            continue
+        if block.has("m", 4.0):
+            found.setdefault("reverse_line", number)
+        if block.has("g", 74.0, 84.0):
+            found.setdefault("tapping_cycle_line", number)
+        if block.has("g", 33.0, 33.1, 76.0, 95.0):
+            found.setdefault("synchronized_line", number)
+    return SpindleUse(**found)
 
 
 class ProgramText:

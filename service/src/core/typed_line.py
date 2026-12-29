@@ -8,23 +8,26 @@ meant. A typed line only says what it touches, and the next start asks about tha
 from __future__ import annotations
 
 from config.profile import SpindleProfile
-from core.preview.program_text import SYSTEM_CODES, Block, ProgramText
+from core.preview.program_text import SYSTEM_CODES, Block, ProgramText, spindle_use
 from core.program_check import SPINDLE_COUNTS_NO_TURNS, SPINDLE_NEVER_REVERSES
 from core.zero_points import FIXED_PLACES, Act, ZeroPoints, origin_number, rotation_number
 
 
-def beyond_the_spindle(line: str, spindle: SpindleProfile) -> str | None:
+def beyond_the_spindle(line: str, spindle: SpindleProfile, loaded: bytes = b"") -> str | None:
     """Nenne, was die Spindel laut Profil an dieser Zeile nicht kann.
+
+    ``loaded`` ist das geladene Programm, denn eine Zeile kann eines seiner Unterprogramme rufen.
 
     SAFETY: LinuxCNC would accept it, show a running spindle and wait for it without an end.
     """
-    block = ProgramText(line.encode("utf-8")).block(1)
-    if block is None:
-        return None
-    if not spindle.can_reverse and (block.has("m", 4.0) or block.has("g", 74.0, 84.0)):
-        return SPINDLE_NEVER_REVERSES
-    if not spindle.counts_turns and block.has("g", 33.0, 33.1, 76.0, 95.0):
-        return SPINDLE_COUNTS_NO_TURNS
+    typed = line.encode("utf-8")
+    for text in (typed, loaded if ProgramText(typed).calls_another(1) else b""):
+        use = spindle_use(text)
+        turns_back = use.reverse_line is not None or use.tapping_cycle_line is not None
+        if turns_back and not spindle.can_reverse:
+            return SPINDLE_NEVER_REVERSES
+        if use.synchronized_line is not None and not spindle.counts_turns:
+            return SPINDLE_COUNTS_NO_TURNS
     return None
 
 

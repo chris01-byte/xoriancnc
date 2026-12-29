@@ -502,6 +502,16 @@ def test_without_a_preview_a_confirmed_start_is_possible(shop: Shop) -> None:
     )
 
 
+def test_without_a_preview_the_text_tells_what_the_spindle_cannot_do(tmp_path: Path) -> None:
+    """# SAFETY: Sonst ließe sich der Start bestätigen, und der Vorschub wartete ohne Ende."""
+    shop = Shop(tmp_path, mesa_profiles.load(tmp_path))
+    shop.store.put("part.ngc", "G21 G90\nO100 while [1]\nG95 F0.1\nO100 endwhile\nM2\n")
+    shop.load()
+    shop.previews.error = PreviewError("Das Programm ist endlos.", reason="preview_limit")
+
+    assert _codes(shop.check()) == ["spindle_unable", "preview_failed"]
+
+
 def test_dangerous_code_never_starts(shop: Shop) -> None:
     """# SAFETY: Auch wenn der Vorschaudienst es durchließe und jemand die Datei in den Ordner
     kopiert hat, statt sie hochzuladen."""

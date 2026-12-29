@@ -25,6 +25,7 @@ from core.preview.job import (
     UsedTool,
     WrongLength,
 )
+from core.preview.program_text import SpindleUse
 from core.program_check import (
     Finding,
     FindingCode,
@@ -504,6 +505,11 @@ def test_what_the_spindle_cannot_do_never_starts(
     assert (first.code, first.line, first.severity) == ("spindle_unable", 3, "block")
     assert words in first.message
     assert "spindle_unable" not in {finding.code for finding in _find(profile, preview)}
+    # Ohne Vorschau sagt es der Text.
+    lines = {name: 3 for name in vars(SpindleUse()) if getattr(preview, name) == 3}
+    unseen = PreviewError("Das Programm ist endlos.", reason="preview_limit")
+    found = _find(profile, unseen, asks_of_the_spindle=SpindleUse(**lines), **{missing: False})
+    assert [(f.code, f.line) for f in found if f.blocks] == [("spindle_unable", 3)]
 
 
 def test_a_speed_from_elsewhere_must_be_confirmed(profile: MachineProfile) -> None:

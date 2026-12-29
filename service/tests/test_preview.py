@@ -42,7 +42,7 @@ from core.preview.job import (
     WrongLength,
     job_from_options,
 )
-from core.preview.program_text import MARK, Block, ProgramText, may_shift
+from core.preview.program_text import MARK, Block, ProgramText, SpindleUse, may_shift, spindle_use
 from core.preview.recorder import Limits, Recorder
 from core.preview.worker import write_document, write_route
 from core.route import Route
@@ -1282,6 +1282,23 @@ def test_the_marks_stand_where_linuxcnc_reports_them() -> None:
     with pytest.raises(PreviewError, match="zu lang") as error:
         ProgramText(f"\nM{'0' * 248}6".encode()).with_marks()
     assert error.value.line == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("G0 X1\n(M4 Schraube)\nm 04 s900\nG95\n", SpindleUse(3, None, 4)),
+        ("; G33\n\nG84 Z-9 R2\nG 033.1 Z1 K1\nG76 P1", SpindleUse(None, 3, 4)),
+        ("G74 Z-9\r\nM3 S1 m4", SpindleUse(2, 1, None)),
+        ("M40 M3\nG0 X4\nG43 H4\nT4 M6\nG1 X#4 M5\nG91.1", SpindleUse()),
+        ("#<m4> = 1\n(G95, siehe M4)\nG1 X[#<m4> + 4]", SpindleUse()),
+    ],
+)
+def test_the_text_tells_what_a_program_wants_of_the_spindle(
+    text: str, expected: SpindleUse
+) -> None:
+    """In Kommentaren ist M4 meist eine Schraube."""
+    assert spindle_use(text.encode()) == expected
 
 
 def test_a_percent_sign_below_blank_lines_does_not_shift_the_numbers(tmp_path: Path) -> None:

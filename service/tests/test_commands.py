@@ -13,6 +13,7 @@ from api.schemas import ApiSchemaValidator, SchemaValidationError
 from config.profile import MachineProfile, load_profile
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
+from core.run_copy import RunCopy
 from core.state_machine import COMMAND_RULES, STOPPING_ACTIONS, Activity
 from tests import mesa_profiles
 from tests.fakes import (
@@ -688,6 +689,10 @@ def test_what_the_control_cannot_read_takes_nothing_else_along(
         ("G95 F0.1", "turns"),
         ("M3 S900", None),
         ("G0 X9 (M4)", None),
+        # Eine Zeile kann ein Unterprogramm des geladenen Programms rufen.
+        ("M98 P100", "reverse"),
+        ("O<gewinde> CALL", "reverse"),
+        ("M98 P200", "reverse"),
     ],
 )
 def test_a_typed_line_the_spindle_cannot_carry_out_is_refused(
@@ -701,6 +706,8 @@ def test_a_typed_line_the_spindle_cannot_carry_out_is_refused(
     ):
         control = FakeMachineControl()
         service = command_service(control, machine)
+        loaded = b"O100\n(M3)\nm 04 S900\nM99\n"
+        service.programs._copy = RunCopy("a.ngc", tmp_path, loaded, tmp_path)
         response = asyncio.run(execute(service, "mdi.execute", {"line": line}))
         if refused_without in missing:
             assert (response["status"], response["reason"]) == ("rejected", "not_available")

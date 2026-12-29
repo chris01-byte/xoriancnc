@@ -25,7 +25,7 @@ from core.preview.job import (
     StartState,
     Summary,
 )
-from core.preview.program_text import may_shift
+from core.preview.program_text import SpindleUse, may_shift, spindle_use
 from core.preview.service import Preview, PreviewOutdatedError, PreviewService
 from core.program_check import (
     Finding,
@@ -301,6 +301,9 @@ class ProgramRunner:
                     run_interrupted=basis.run_interrupted,
                     can_reverse=self._profile.spindle.can_reverse,
                     counts_turns=self._profile.spindle.counts_turns,
+                    asks_of_the_spindle=spindle_use(copy.content)
+                    if isinstance(result, PreviewError)
+                    else SpindleUse(),
                 ),
             ),
             origin=self._origin(zero, uses),

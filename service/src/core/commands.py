@@ -265,7 +265,10 @@ class MachineCommandService:
             await self._operator_sets(action, params, arrived_at, partial(_zeroing, axis))
         elif action == "mdi.execute":
             line = str(params["line"])
-            obstacle = beyond_the_spindle(line, self._profile.spindle)
+            loaded = self.programs.copy
+            obstacle = beyond_the_spindle(
+                line, self._profile.spindle, b"" if loaded is None else loaded.content
+            )
             if obstacle is not None:
                 raise CommandRejectedError("not_available", obstacle)
             await self._operator_sets(action, params, arrived_at, partial(act_of, line))
