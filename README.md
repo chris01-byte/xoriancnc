@@ -202,9 +202,10 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 | Service ohne LinuxCNC | Stil, Tests, vollständiger API-Vertrag im installierten Paket, Wiki stimmt mit Vertrag und Oberfläche überein | grün |
 | Eingebaute Fehler, Teil 1 bis 12 | ob die Tests absichtlich eingebaute Fehler bemerken, jeder Teil ein Zwölftel der Liste | grün |
 | Oberfläche und Shell-Skripte | Typen, Stil, Tests, Produktions-Build | grün |
-| Oberfläche, eingebaute Fehler, Teil 1 bis 4 | dasselbe wie beim Service für die Tests der Oberfläche | grün |
+| Oberfläche, eingebaute Fehler, Teil 1 bis 6 | dasselbe wie beim Service für die Tests der Oberfläche | grün |
 | Oberfläche im Browser | „Stopp" in jeder Ansicht, in jedem Zustand, neben jedem Dialog und auf acht Bildschirmgrößen, dazu Verhalten mit Fingern, Maus und Tasten | grün |
-| LinuxCNC, Umgebung und Modelle | alle Tests auf Ubuntu 26.04, Prüfstand sowie Taster- und Kartenmodell am echten LinuxCNC | grün |
+| LinuxCNC, Umgebung, Modelle und Mesa-Karten | alle Tests auf Ubuntu 26.04, Prüfstand und Tastermodell, dazu eine Fräse mit nachgebildeter Karte: Störungen, Referenzfahrt, Endschalter, Spindel | grün |
+| LinuxCNC, echter Kartentreiber | die erzeugte Verdrahtung am unveränderten Treiber der Mesa-Karten, nachgebildet ist nur die Karte am anderen Ende des Netzwerkkabels | grün |
 | LinuxCNC, Start und Ausfälle | der Service am echten LinuxCNC: Starts, Freigabekette, Ausfall jedes einzelnen Teils, kein offener Port im Netz | grün |
 | LinuxCNC, Nullpunkte, zwei Aufträge | wonach die Startprüfung fragt, wenn ein Programm, ein Stopp oder ein zweites Gerät etwas verstellt hat | grün |
 | LinuxCNC, Programme | Startprüfung, Laufkopie, Fortschritt, Programmende, endlose und abgeschossene Vorschauen | grün |
