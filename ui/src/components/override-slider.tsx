@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEven
 interface OverrideSliderProps {
   disabled: boolean;
   label: string;
+  minimum?: number;
   maximum: number;
   onChange: (value: number) => void;
   /** `null`, solange er nicht zu lesen ist. */
@@ -34,7 +35,14 @@ const farKeys = new Set(['Home', 'End', 'PageUp', 'PageDown']);
  * SAFETY: The slider of the browser jumps to the place that is touched. A swipe over the page or a
  * finger that missed „Stopp“ set feed or spindle to 190 %. On a tablet it lies right below „Stopp“.
  */
-export function OverrideSlider({ disabled, label, maximum, onChange, value }: OverrideSliderProps) {
+export function OverrideSlider({
+  disabled,
+  label,
+  minimum = 0,
+  maximum,
+  onChange,
+  value,
+}: OverrideSliderProps) {
   const drag = useRef<Drag | null>(null);
   /** Wohin der Griff gerade gezogen ist. Was wirklich gilt, steht als Zahl daneben. */
   const [wanted, setWanted] = useState<number | null>(null);
@@ -90,8 +98,8 @@ export function OverrideSlider({ disabled, label, maximum, onChange, value }: Ov
       current.isFollowing = true;
       current.x += Math.sign(clientX - current.x) * slipPx;
     }
-    const moved = ((clientX - current.x) / current.width) * maximum;
-    const next = Math.min(maximum, Math.max(0, Math.round(current.from + moved)));
+    const moved = ((clientX - current.x) / current.width) * (maximum - minimum);
+    const next = Math.min(maximum, Math.max(minimum, Math.round(current.from + moved)));
     if (next === current.sent) return;
     current.sent = next;
     setWanted(next);
@@ -103,7 +111,11 @@ export function OverrideSlider({ disabled, label, maximum, onChange, value }: Ov
     <div
       className="slider"
       data-disabled={disabled || undefined}
-      style={{ '--part': (shown ?? 0) / maximum } as React.CSSProperties}
+      style={
+        {
+          '--part': Math.max(0, (shown ?? minimum) - minimum) / (maximum - minimum),
+        } as React.CSSProperties
+      }
     >
       {/* Nimmt nur Tasten an und sagt einer Bedienhilfe, was hier ist. */}
       <input
@@ -113,14 +125,14 @@ export function OverrideSlider({ disabled, label, maximum, onChange, value }: Ov
         data-unknown={value === null || undefined}
         disabled={isLocked}
         max={maximum}
-        min={0}
+        min={minimum}
         onChange={(event) => onChange(Number(event.currentTarget.value))}
         onKeyDown={(event: KeyboardEvent) => {
           if (farKeys.has(event.key)) event.preventDefault();
         }}
         step={1}
         type="range"
-        value={shown ?? 0}
+        value={shown ?? minimum}
       />
       {value === null ? null : (
         <span

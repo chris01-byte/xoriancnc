@@ -391,6 +391,16 @@ describe('Werkzeug, Vorschub, Spindel', () => {
     expect(most(de.technology.spindle)).toBe('200');
   });
 
+  it('SAFETY: halten die Spindel nicht an', () => {
+    // Bei 0 stünde sie mitten im Schnitt, und der Vorschub liefe weiter.
+    render(panel());
+    const least = (name: string) =>
+      screen.getByRole('slider', { name: `Override ${name}` }).getAttribute('min');
+    expect(least(de.technology.spindle)).toBe('50');
+    expect(least(de.technology.feed)).toBe('0');
+    expect(least(de.technology.rapid)).toBe('0');
+  });
+
   it('SAFETY: lassen sich nicht bedienen, solange niemand weiß, wo die Regler stehen', () => {
     // Sie standen auf 0. Ein Tastendruck stellte den Vorschub von 100 auf 1 %.
     render(panel({ status: null }));

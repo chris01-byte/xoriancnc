@@ -51,6 +51,21 @@ describe('SAFETY: Regler', () => {
     expect(onChange).toHaveBeenCalledTimes(3);
   });
 
+  it('kennt auch eine untere Grenze', () => {
+    // 200 px für 50 bis 200 %, ein Pixel ist also ein Dreiviertelprozent.
+    render(slider({ minimum: 50 }));
+    expect(part()).toBe(`${50 / 150}`);
+    expect(screen.getByRole('slider')).toHaveAttribute('min', '50');
+    press();
+    pull(550);
+    expect(onChange).toHaveBeenLastCalledWith(130);
+    pull(200);
+    expect(onChange).toHaveBeenLastCalledWith(50);
+    cleanup();
+    render(slider({ minimum: 50, value: 20 }));
+    expect(part()).toBe('0');
+  });
+
   it('rührt sich nicht, wenn ihn jemand nur antippt oder dabei verrutscht', () => {
     render(slider());
     press();

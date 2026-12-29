@@ -143,6 +143,8 @@ function Override({ isDisabled, onSet, readOnly, target, value }: OverrideProps)
         <OverrideSlider
           disabled={isDisabled}
           label={label}
+          // SAFETY: At 0 % the spindle would stand in the middle of a cut, and the feed would go on.
+          minimum={target === 'spindle' ? 50 : 0}
           maximum={target === 'rapid' ? 100 : 200}
           onChange={onSet}
           value={value}
