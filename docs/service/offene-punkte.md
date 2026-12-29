@@ -9,14 +9,13 @@ Diese Liste inventarisiert absichtlich offene TODO- und SAFETY-Stellen. Sie
 ist kein Ersatz für die vollständige
 [Hardware-Inbetriebnahme](hardware-inbetriebnahme.md).
 
-## Profilvorlage `uhpc-mill.toml`
+## Profilvorlage `vorlage-mesa.toml`
 
-- Alle Achswege, Dynamik, HOME_SEQUENCE, Richtung, Step/Dir- oder
-  Servo-Parameter und Endschalter-Pegel tragen noch TODO-Markierungen.
-- Mesa-IP, E-Stop-Rückmeldung, analoge Spindelfreigabe und der Probelauf-
-  Z-Abstand sind am Zielsystem zu messen und zu dokumentieren.
+- Alle Werte, die von der Maschine abhängen, tragen eine TODO-Markierung. Bis die letzte weg ist,
+  startet die Vorlage nicht. Wie man sie ausfüllt, steht im
+  [Wiki](../wiki/maschinenprofil.md#ein-profil-anlegen).
 - RS485-Gerätepfad, Umrichterregister, Skalierung sowie Fehlertexte sind mit
-  dem S3a-Handbuch und bei stehender Maschine zu verifizieren.
+  dem Handbuch des Umrichters und bei stehender Maschine zu verifizieren.
 
 ## Sicherheitsmarkierungen im Code
 

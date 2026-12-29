@@ -102,7 +102,8 @@ HAL-Zeilen.
 | `service/src/core/state_machine.py` | was wann erlaubt ist |
 | `service/src/core/machine/` | Maschinenprozess, Freigabekette, Stopp-Leiter |
 | `service/src/core/preview/` | Vorschau |
-| `service/src/core/configuration.py` | macht aus dem Profil die Dateien für LinuxCNC |
+| `service/src/config/` | was ein Maschinenprofil enthalten darf, welche Karten es gibt |
+| `service/src/core/configuration.py`, `mesa_hal.py` | macht aus dem Profil die Dateien für LinuxCNC |
 | `service/src/api/` | WebSocket, HTTP, Zugang |
 | `ui/src/state/` | Verbindung und Zustand der Oberfläche |
 | `ui/src/views/` | die sechs Ansichten |

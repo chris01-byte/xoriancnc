@@ -4,24 +4,53 @@
 > durchgeführt. XorianCNC kann hier keine Hardware- oder Sicherheitsfreigabe
 > erteilen; automatisiert geprüft ist ausschließlich der Simulator.
 >
-> **Derzeit nicht durchführen.** Diese Softwareversion darf keine Motoren
-> bewegen ([Prüfbericht](../../audit/2026-12-23/pruefbericht.md)). Eine
-> durchführbare Fassung entsteht mit LP-13 des
-> [Lösungskonzepts](../loesungskonzept/loesungskonzept.md).
+> **Nur der erste Abschnitt geht schon,** und zwar mit stromlosen Motoren (Freigabestufe F2). Diese
+> Softwareversion darf noch keine Motoren bewegen
+> ([Prüfbericht](../../audit/2026-12-23/pruefbericht.md)). Eine durchführbare Fassung für alles danach
+> entsteht mit LP-13 des [Lösungskonzepts](../loesungskonzept/loesungskonzept.md).
 
-## Vor dem Einschalten
+## Karte und Verdrahtung, Motoren stromlos (F2)
 
-1. Profil, Kartenmodell, IP-Adresse, Pinbelegung, Skalierungen, Verfahrwege
-   und Beschleunigungen gegen die reale Maschine prüfen. Alle `# TODO` im
-   UHPC-Template müssen durch überprüfte Maschinenwerte ersetzt sein.
+**Die Leistung aller Motoren und der Spindel ist abgeklemmt,** nicht nur der Not-Aus gedrückt. Karte, Schalter und die
+Steuerspannung der Antriebe haben Strom. Geprüft war all das bisher nur mit einer nachgebildeten Karte. Kommt etwas
+anderes heraus als beschrieben, nicht weitermachen: Dann stimmt entweder die Verdrahtung oder die Software nicht.
+
+1. Das Profil nach der [Anleitung im Wiki](../wiki/maschinenprofil.md#ein-profil-anlegen) ausfüllen. Pulszeiten und
+   Klemmen gegen Datenblatt und Schaltplan prüfen, jede Warnung lesen.
+2. Im Assistenten **„Steuerung erkennen“** drücken. Es muss genau diese Karte nennen.
+3. Profil aktivieren. Unter **„Diagnose“** muss „Mesa-Karte: in Ordnung“ stehen. Bleiben die Antriebe ohne Strom,
+   steht „Antriebe: gestört“ da, das ist dann richtig.
+4. **Not-Aus** drücken und entriegeln. In der Diagnose muss er wechseln, und die Zustandsanzeige muss „Not-Aus“ zeigen.
+5. **Jeden Schalter einzeln von Hand auslösen.** In der Diagnose muss genau dieser sich ändern, bei der richtigen Achse
+   und am richtigen Ende. Ebenso jede Störungsmeldung, soweit der Antrieb eine erzeugen lässt.
+6. **Drahtprobe:** An jedem Eingang mit einem Öffner einen Draht abziehen, einen nach dem anderen: Not-Aus-Rückmeldung,
+   Endschalter, Referenzschalter, Störungsmeldungen. Jeder muss aussehen wie ausgelöst. Was dabei „frei“ oder „in
+   Ordnung“ bleibt, schützt nicht.
+7. Maschine einschalten. Einen Endschalter auslösen: Sie muss ausgehen und die Achse nennen. Den Schalter festhalten und
+   einschalten: Es muss abgelehnt werden. **„Vom Endschalter wegfahren“** muss genau eine Richtung anbieten, weg vom
+   Schalter. Hängen beide an einem Eingang, sind es beide Richtungen.
+8. Bei eingeschalteter Maschine das **Netzwerkkabel der Karte** abziehen. Alle Ausgänge müssen abfallen, auch die
+   Freigabe der Spindel, und die Oberfläche muss „Die Mesa-Karte hat sich abgeschaltet“ melden. Nach dem Einstecken geht
+   es erst nach **„Steuerung neu starten“** weiter. **Nur 7i76E:** Dasselbe noch einmal, aber statt des Kabels die 24 V
+   an den Klemmen abschalten. Die Karte läuft dann weiter, ihre Eingänge aber sind blind.
+9. Bei eingeschalteter Maschine die Störungsmeldung **eines** Antriebs auslösen. Die Maschine muss ausgehen und ihn
+   nennen, und einschalten darf erst wieder gehen, wenn sie weg ist.
+10. Ohne Motor mit dem Messgerät: `M3 S…` in MDI muss den Ausgang für die Spindel schalten und die Spannung am
+    Analogausgang stellen, „Stopp“ und Not-Aus müssen beides zurücknehmen. Dafür braucht es eine Referenzfahrt. Dazu die
+    Referenzschalter in der Reihenfolge, die die Rückfrage nennt, von Hand auslösen und wieder loslassen.
+
+## Vor dem Einschalten mit Motoren
+
+1. Profil, Kartenmodell, IP-Adresse, Klemmen, Skalierungen, Verfahrwege
+   und Beschleunigungen gegen die reale Maschine prüfen.
 2. Diagnose öffnen; sie ist eine Anzeige, kein Freigabeschalter.
 3. Not-Aus zuerst prüfen: Der Hardware-Not-Aus muss Energie sicher abschalten
    und die E-Stop-Rückmeldung muss in der Diagnose erwartungsgemäß wechseln.
 
 ## Endschalter und erste Bewegung
 
-1. Jeden Endschalter einzeln und **ohne Bewegung** betätigen. In der Diagnose
-   den richtigen Achsenkanal (Minimum, Maximum, Referenz) beobachten.
+1. Alle Schritte aus dem ersten Abschnitt, die Motoren jetzt angeschlossen, noch einmal **ohne
+   Bewegung**.
 2. Erst danach jede Achse mit niedrigstem sicheren Vorschub kurz verfahren;
    Hand am Hardware-Not-Aus. Bei unerwarteter Richtung sofort stoppen.
 3. Richtung für X, Y und Z einzeln bestätigen. Die konfigurierte Begrenzung
@@ -29,15 +58,17 @@
 4. **Vor jeder ersten Referenzfahrt** in der Diagnose nachsehen: Jeder Referenzschalter
    muss „frei" melden, solange die Achse nicht darauf steht, und „ausgelöst", wenn jemand
    ihn drückt. Meldet er es umgekehrt, ist er falsch angeschlossen oder als falsche Art
-   (Öffner, Schließer) eingetragen. Die Achse führe dann andersherum los, denn LinuxCNC achtet
-   dabei auf keine Grenze. Die Oberfläche fragt in diesem Fall nach: Nie bestätigen, ohne an der
-   Maschine nachzusehen. Ohne eingetragenen Referenzschalter fährt eine Achse an der Karte gar nicht.
-5. **Hängen mehrere Schalter einer Achse am selben Eingang**, etwa beide Endschalter in Reihe, weiß
-   niemand, an welchem Ende sie steht. Vom falschen Ende fährt sie 25 mm weit in ihren Anschlag. Solche
-   Achsen vor jeder Referenzfahrt von Hand in die Mitte stellen, besser jeden Schalter einzeln anschließen.
-6. **Jeder Referenzschalter muss ausgelöst bleiben, bis die Achse an ihrem Anschlag steht.** Maschine
+   (Öffner, Schließer) eingetragen. Die Achse führe dann andersherum los. Die Oberfläche fragt in
+   diesem Fall nach: Nie bestätigen, ohne an der Maschine nachzusehen. Eine Achse, die laut Profil von
+   Hand referenziert, bewegt sich nicht. Sie muss vorher genau an ihrer Marke stehen.
+5. **Endschalter halten auch während der Referenzfahrt an.** Vor der ersten also jede Achse langsam auf
+   beide Endschalter fahren lassen und dort wieder wegfahren. Hängen beide an einem Eingang, weiß die
+   Steuerung nicht, an welchem Ende die Achse steht: **„Vom Endschalter wegfahren“** fragt dann nach der
+   Richtung und fährt nur 1 mm. Besser jeden Schalter einzeln anschließen.
+6. **Jeder Referenzschalter muss ausgelöst bleiben, bis die Achse an ihrem Endschalter steht.** Maschine
    ausschalten, die Achse von Hand ganz ans Ende schieben und in der Diagnose nachsehen. Ist er dort wieder
-   „frei", ist sein Nocken zu kurz: Eine Achse dahinter sucht ihn im Anschlag, und niemand warnt davor.
+   „frei", ist sein Nocken zu kurz: Eine Achse dahinter sucht ihn in der falschen Richtung, bis der Endschalter
+   sie aufhält. Fehlt der, endet sie im Anschlag.
 7. **Nach der Referenzfahrt** in der Diagnose nachsehen: Jeder Referenzschalter muss wieder „frei"
    melden. Bleibt er ausgelöst, fragt die Oberfläche bei jeder Referenzfahrt nach, und niemand sieht mehr
    nach, bevor er bestätigt.
@@ -54,9 +85,10 @@
 ## Freigabekette
 
 Bisher nur im Simulator geprüft. An der Maschine zuerst ohne Werkzeug, mit wenig
-Vorschub und der Hand am Not-Aus. Erwartet wird jedes Mal: Achse und Spindel gehen
-in weniger als einer halben Sekunde aus, die Oberfläche nennt die Ursache, und ohne
-neues Einschalten bewegt sich nichts.
+Vorschub und der Hand am Not-Aus. Erwartet wird jedes Mal: Die Achse bremst nach 0,15 s,
+Achse und Spindel verlieren kurz danach ihre Freigabe, die Oberfläche nennt die Ursache,
+und ohne neues Einschalten bewegt sich nichts. Wie lange sie zum Bremsen hat, folgt aus
+dem Profil: eine leichte Maschine 0,15 s, eine schwere bis zu einer Sekunde.
 
 1. Während einer langsamen Fahrt mit drehender Spindel `sudo pkill -KILL milltask`.
 2. Ebenso `sudo pkill -STOP xorian-machine`, danach `sudo pkill -CONT xorian-machine`.

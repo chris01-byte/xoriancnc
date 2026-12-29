@@ -94,6 +94,6 @@ Nachschlagewerk mit Wegweiser: `docs/wiki/fuer-ki-agenten.md`.
     ├── docs/{adr, api, service, ui, wiki, glossar.md}
     ├── service/{src/{core, api, config}, tests}
     ├── ui/src/{views, components, state, viz, i18n}
-    ├── profiles/          # sim.toml, uhpc-mill.toml, …
+    ├── profiles/          # sim.toml, vorlage-mesa.toml, …
     ├── deploy/            # Kiosk, systemd
     └── tools/             # Dev-Skripte

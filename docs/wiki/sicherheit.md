@@ -31,7 +31,10 @@ kann.
 | **„Stopp“ geht immer,** solange die Steuerung läuft. Es hält die Achsen an und schaltet die Spindel aus | Man muss nicht erst den richtigen Zustand haben |
 | **Stopp-Leiter:** Wirkt das Anhalten nicht, folgt von allein die nächste, härtere Stufe | Ein hängendes LinuxCNC lässt die Achsen nicht weiterfahren |
 | **Totmann:** Ein gehaltener Jog endet, wenn die Oberfläche ihn 0,5 s lang nicht erneuert | Eine Achse fährt nicht weiter, wenn Browser oder Netz hängen |
-| **Freigabekette im Echtzeitteil:** Fehlt das Lebenszeichen 0,15 s, bremst sie, nach 0,3 s schaltet sie ab | Auch ein Absturz der Steuerung hält die Achsen an und schaltet die Spindel aus. Eine Referenzfahrt endet dabei ohne Bremsen, mit dem Abschalten |
+| **Freigabekette im Echtzeitteil:** Fehlt das Lebenszeichen 0,15 s, bremst sie. Sobald jede Achse stehen kann, schaltet sie ab, im Simulator nach 0,48 s. Meldet die Karte oder ein Antrieb eine Störung, schaltet sie sofort ab | Auch ein Absturz der Steuerung hält die Achsen an und schaltet die Spindel aus. Eine Referenzfahrt endet dabei ohne Bremsen, mit dem Abschalten |
+| **Endschalter** halten jede Fahrt an, auch die Referenzfahrt. Weg vom Schalter geht es danach nur langsam und nur in die andere Richtung | Eine Achse fährt nicht in ihren Anschlag |
+| **Drahtbruch:** An Öffnern sieht ein abgerissener Draht aus wie ein ausgelöster Schalter. Wo das Profil etwas anderes vorsieht, muss man es bestätigen | Ein Schutz, der nicht mehr wirkt, bleibt nicht unbemerkt |
+| **Drehzahl:** Der Vorschub wartet, bis die Spindel sie erreicht hat, gemeldet oder gerechnet | Der Fräser fährt nicht mit stehender Spindel ins Teil |
 | **Referenz verfällt beim Ausschalten** | Eine von Hand verschobene Achse fährt nicht an die falsche Stelle |
 | **Startprüfung:** Ohne sie startet kein Programm | Wege außerhalb des Verfahrwegs und fehlende Werkzeuge sperren den Start. Nach einem vergessenen `G43`, einem unbekannten Werkzeug und einem Start aus der Tiefe fragt sie, soweit das Programm es erkennen lässt. Entscheiden muss ein Mensch |
 | **Laufkopie:** Gefahren wird die Fassung, die geprüft wurde | Eine Änderung an der Datei wirkt nicht mitten im Lauf |
@@ -92,7 +95,7 @@ Warum es so gebaut ist, steht in
 | Grenze | Wann sie fällt |
 |---|---|
 | Nichts ist an einer Maschine geprüft | mit den Freigabestufen F2 bis F4, siehe [Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine) |
-| Die Ansteuerung der Mesa-Karte ist noch nicht fertig | LP-9 |
+| Die Ansteuerung der Mesa-Karte lief bisher nur mit einer nachgebildeten Karte | mit der Freigabestufe F2 |
 | Probelauf, Antasten und Längenmessung sind gesperrt, weil sie gefährlich falsch arbeiteten | LP-11, LP-12 |
 | Service und LinuxCNC laufen unter demselben Benutzerkonto. Wer es übernimmt, bekommt den ganzen Rechner | LP-15 |
 | Übernimmt man eine Werkzeuglänge im falschen Koordinatensystem, stimmt sie nicht | LP-10, bis dahin [so vorgehen](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |

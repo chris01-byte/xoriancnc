@@ -72,7 +72,7 @@ Alles, was echte Hardware braucht — bewusst, denn die UHPC-Fräse ist
 noch im Bau. Konkret, in sinnvoller Reihenfolge:
 
 1. Maschine fertig bauen, Mesa-Karte und Not-Aus-Kette verdrahten.
-2. `profiles/uhpc-mill.toml` ausfüllen (die Vorlage verweigert das
+2. `profiles/uhpc-mill.toml` (seit Dezember 2026 `vorlage-mesa.toml`) ausfüllen (die Vorlage verweigert das
    Laden, bis jeder TODO-Platzhalter durch echte Werte ersetzt ist).
 3. Die Inbetriebnahme-Checkliste von oben nach unten: Not-Aus zuerst,
    Endschalter von Hand betätigen und in der Diagnose leuchten sehen,

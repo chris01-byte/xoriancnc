@@ -16,8 +16,9 @@ Nein. Bisher ist alles nur im Simulator geprüft. Was fehlt, steht unter
 
 ### Welche Maschinen gehen?
 
-Geplant sind Fräsen mit drei Achsen und einer Mesa-Karte 7i95 oder 7i76E. Drehmaschinen, vierte Achsen und
-andere Karten gibt es nicht.
+Vorgesehen sind Fräsen mit drei Achsen und einer Mesa-Karte 7i76E, 7i95 oder 7i96S, siehe
+[Maschinenprofil](maschinenprofil.md#welche-karten-gehen). Drehmaschinen, vierte Achsen, zwei Motoren an einer Achse
+und andere Karten gibt es nicht.
 
 ### Was kostet es?
 

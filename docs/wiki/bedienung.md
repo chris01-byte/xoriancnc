@@ -108,6 +108,23 @@ Steht dort **„Referenzschalter schon ausgelöst“**, fährt die Achse zuerst 
 Maschine nachsehen: Steht sie wirklich auf dem Schalter? Wenn nicht, klemmt er oder ist falsch angeschlossen.
 Dann nicht starten.
 
+Steht dort **„Achse ohne Referenzschalter“**, bewegt sich diese Achse nicht. Sie gilt als referenziert, wo sie gerade
+steht. Bestätigen darf man das nur, wenn sie genau an ihrer Marke steht. Zum Verstellen die Maschine ausschalten, die
+Achse von Hand an die Marke drehen und wieder einschalten.
+
+### Eine Achse steht auf ihrem Endschalter
+
+Dann geht die Maschine aus, und einschalten lässt sie sich nicht mehr. Im Zustandsfeld steht, welche Achse es ist, und
+in der Ansicht **„Einrichten“** erscheint die Taste **„Vom Endschalter wegfahren“**. Sie öffnet einen Dialog mit der
+Richtung, die vom Schalter weg führt. Diese Taste eine Sekunde halten: Die Maschine schaltet sich ein,
+und die Achse fährt langsam 5 mm. Danach ist eine Referenzfahrt nötig.
+
+Hängen beide Endschalter der Achse an einem Eingang, stehen zwei Richtungen da. Dann an der Maschine nachsehen, an
+welchem Ende sie steht. Jeder Druck fährt 1 mm, bis der Schalter frei ist.
+
+Steht die Achse gar nicht auf einem Schalter, ist wahrscheinlich ein Draht ab. Dann nicht fahren, sondern Schalter und
+Kabel prüfen.
+
 ## Von Hand fahren
 
 Das heißt hier Joggen. Auf jeder Taste des Kreuzes steht, was ein Druck bewirkt:

@@ -167,7 +167,7 @@ selbst, also wer die Maschine später benutzen will. Dafür gibt es eine Liste z
 | Stufe | Was dann geht | Was davor fertig sein muss |
 |---|---|---|
 | **F1** Simulator | alles üben | erreicht, wenn der Betreiber die Abnahme gemacht hat |
-| **F2** Elektrik, Motoren stromlos | Karte, Schalter und Not-Aus prüfen | Umbau der Kartenansteuerung (LP-9), Entscheidungen zur Verdrahtung |
+| **F2** Elektrik, Motoren stromlos | Karte, Schalter und Not-Aus prüfen | die Software ist so weit. Jetzt braucht es die echte Karte und den [ersten Abschnitt der Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md#karte-und-verdrahtung-motoren-stromlos-f2) |
 | **F3** Achsen ohne Werkzeug | langsam fahren, referenzieren, messen | Antasten, Probelauf, Einrichtassistent (LP-10 bis LP-13), Z gegen Absinken gesichert |
 | **F4** Zerspanen | arbeiten | Installation und Kiosk (LP-14, LP-15), Abnahme von F1 bis F3 |
 
@@ -180,14 +180,15 @@ Die Pakete (LP) erklärt [Stand und Geschichte](geschichte.md).
 - **Schalter als Öffner.** Dann fällt ein abgerissener Draht auf.
 - **Ein eigener Referenzschalter je Achse,** getrennt vom Endschalter.
 - **Z gegen Absinken sichern,** wenn die Achse schwer ist und keine Bremse hat.
-- **Alle Maße der Maschine notieren:** Verfahrwege, Schritte je Millimeter, Geschwindigkeiten, Klemmen. Welche
-  Angaben ein Profil braucht, steht unter [Maschinenprofil](maschinenprofil.md).
+- **Alle Maße der Maschine notieren:** Verfahrwege, Schritte je Millimeter, Geschwindigkeiten, Klemmen, Pulszeiten der
+  Antriebe. Welche Angaben ein Profil braucht, steht unter
+  [Maschinenprofil](maschinenprofil.md#welche-angaben-man-braucht).
 
 Die Warum-Fragen dazu beantworten die
 [Entscheidungen des Betreibers](../loesungskonzept/loesungskonzept.md#2-entscheidungen-des-betreibers).
 
-**Wenn es so weit ist,** führen zwei Anleitungen weiter. Beide sind Entwürfe, bis die Stufen F2 und F4
-erreicht sind:
+**Wenn es so weit ist,** führen zwei Anleitungen weiter. Beide sind Entwürfe, bis die Stufen F3 und F4
+erreicht sind, nur der erste Abschnitt der Hardware-Inbetriebnahme gilt schon jetzt:
 
 - [Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md): jede Prüfung an der Maschine, in
   Reihenfolge

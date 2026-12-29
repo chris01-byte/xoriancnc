@@ -52,6 +52,7 @@ BUILDING_BLOCKS = {
 # Was eine Aktion braucht, damit das Beispiel zum Vertrag passt.
 EXAMPLES: Mapping[str, Mapping[str, object]] = {
     "axis.home": {"axis": "all"},
+    "axis.leave_limit": {"axis": "x", "direction": "plus"},
     "jog.start": {"axis": "x", "direction": "plus", "velocity_mm_min": 300},
     "jog.renew": {"axis": "x"},
     "jog.stop": {"axis": "x"},
@@ -280,7 +281,7 @@ def _profile(contract: Contract) -> str:
         "[Maschinenprofil](../maschinenprofil.md). Diese Seite nennt jedes Feld.",
         "",
         "Für `[axes.y]` und `[axes.z]` gilt dasselbe wie für `[axes.x]`, bei Z kommt eine Regel",
-        f"dazu: {document['$defs']['axes_config']['properties']['z']['description']}",
+        f"dazu: {document['$defs']['axes']['properties']['z']['description']}",
         "",
     ]
     lines += _profile_section(contract, document, file, "", 2)

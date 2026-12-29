@@ -19,10 +19,10 @@ betriebsreif. Der Umbau folgt den Paketen des Lösungskonzepts. Fertig sind
 LP-0 (Sperren), LP-1 (Tests und automatische Prüfung), LP-2 (Start, Überwachung
 und Freigabekette), LP-3 (Zustand, Kommandos, Totmann), LP-4 (Vorschau,
 Laufkopie, Startprüfung), LP-5 (Status, Meldungen, Alter der Werte), LP-6
-(Werkzeugwechsel), LP-7 (Bildschirm und Bedienung) und LP-8 (IT-Sicherheit).
-Alles davon läuft mit LinuxCNC 2.9.4 im Simulator, nichts davon ist an einer
-Maschine geprüft. Als Nächstes kommen LP-9 (Mesa-Generator und Profil 2) und
-LP-10 (Nullpunkte und Werkzeuge).
+(Werkzeugwechsel), LP-7 (Bildschirm und Bedienung), LP-8 (IT-Sicherheit) und LP-9
+(Mesa-Karten und neues Maschinenprofil). Alles davon läuft mit LinuxCNC 2.9.4 im
+Simulator oder mit einer nachgebildeten Karte, nichts davon ist an einer Maschine
+geprüft. Als Nächstes kommt LP-10 (Nullpunkte und Werkzeuge).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
@@ -71,7 +71,7 @@ geführtem Einrichtungsassistenten.
 | `docs/glossar.md` | Verbindliche Fachbegriffe (UI deutsch / API englisch) |
 | `service/`  | Machine-Service (Python) — einziger Ort mit LinuxCNC-Bezug |
 | `ui/`       | Web-Frontend (TypeScript) — kennt nur die API |
-| `profiles/` | TOML-Maschinenprofile (`sim.toml`, maschinenspezifisch) |
+| `profiles/` | TOML-Maschinenprofile: `sim.toml` für den Simulator, `vorlage-mesa.toml` für eine Karte |
 | `deploy/`   | Kiosk-Setup, systemd |
 | `tools/`    | Entwicklungsskripte |
 
@@ -220,8 +220,8 @@ geänderten Abhängigkeit nach bekannten Schwachstellen in den fremden Bausteine
 rot, sind sie zu aktualisieren. GitHub schaltet ihn ab, wenn im Repository 60 Tage lang
 nichts geschieht. Dann unter „Actions" wieder einschalten.
 
-Die Integrationstests in „Umgebung und Modelle" benutzen LinuxCNC ohne den
-Service. Scheitern sie, liegt es an der Umgebung, nicht am Service.
+Die Tests in `test_hal_models.py` benutzen LinuxCNC ohne den Service. Scheitern sie,
+liegt es an der Umgebung, nicht am Service.
 
 Dieselben Prüfungen auf dem eigenen Rechner:
 

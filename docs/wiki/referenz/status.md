@@ -148,11 +148,15 @@ Was an den Ein- und Ausgängen anliegt, nur zum Ansehen. false bedeutet nicht ak
 
 | Feld | Werte | Bedeutung |
 |---|---|---|
-| `io.limits` | Abschnitt | End- und Referenzschalter je Achse, true = ausgelöst. |
+| `io.limits` | Abschnitt | End- und Referenzschalter je Achse. true = ausgelöst, null = laut Profil nicht angeschlossen. |
 | `io.limits.x, y, z` | Abschnitt |  |
-| `io.limits.x, y, z.min` | `true`, `false` | Endschalter am unteren Ende. |
-| `io.limits.x, y, z.max` | `true`, `false` | Endschalter am oberen Ende. |
-| `io.limits.x, y, z.home` | `true`, `false` | Referenzschalter. |
+| `io.limits.x, y, z.min` | `true`, `false` oder `null` | Endschalter am unteren Ende. |
+| `io.limits.x, y, z.max` | `true`, `false` oder `null` | Endschalter am oberen Ende. |
+| `io.limits.x, y, z.home` | `true`, `false` oder `null` | Referenzschalter. |
+| `io.drive_faults` | Abschnitt | Störungsmeldung des Antriebs je Achse. null = laut Profil nicht angeschlossen, im Simulator immer. |
+| `io.drive_faults.x, y, z` | `true`, `false` oder `null` |  |
+| `io.spindle_fault` | `true`, `false` oder `null` | Störungsmeldung der Spindel, null wie bei drive_faults. |
+| `io.spindle_at_speed` | `true`, `false` oder `null` | Die Drehzahl gilt als erreicht, gemeldet oder gerechnet. null im Simulator. |
 | `io.probe` | `true`, `false` | Live-Zustand des konfigurierten Tastersignals; reine Beobachtung. |
 | `io.probe_configured` | `true`, `false` | Ob das aktive Profil einen vollständigen Tasterblock enthält; keine Bewegungsfreigabe. |
 | `io.toolsetter_configured` | `true`, `false` | Ob der aktive Tasterblock einen festen Messtaster enthält; keine Bewegungsfreigabe. |
@@ -164,7 +168,7 @@ Was an den Ein- und Ausgängen anliegt, nur zum Ansehen. false bedeutet nicht ak
 | `io.probe_parameters.retract_distance_mm` | Zahl über 0 | Wert aus dem Profil, Abschnitt [probe]. |
 | `io.estop_feedback` | `true`, `false` | Die Rückmeldung der Not-Aus-Kette kommt an, Not-Aus ist also nicht gedrückt. |
 | `io.spindle_enable` | `true`, `false` | true, solange die Spindel freigegeben ist. |
-| `io.warnings` | Liste aus: Text | Was am aktiven Profil fehlt oder auffällt, auf Deutsch. |
+| `io.warnings` | Liste aus: Text | Die Warnungen zum aktiven Profil, auf Deutsch. Der Bediener hat sie beim Aktivieren bestätigt. |
 
 ## `link`
 
@@ -189,8 +193,8 @@ Freigabekette im Echtzeitteil (ADR-0024). Reine Anzeige, niemals eine Freigabe f
 |---|---|---|
 | `release.granted` | `true`, `false` | true, solange die Kette Achsen und Spindel freigibt. Nach dem Auslösen false, bis jemand die Maschine neu einschaltet. |
 | `release.heartbeat` | `true`, `false` | true, solange das Lebenszeichen des Maschinenprozesses im Echtzeitteil ankommt. |
-| `release.card` | `true`, `false` oder `null` | true, solange die Mesa-Karte weder ihren Watchdog noch Paketverluste meldet. Bis LP-9 immer null. |
-| `release.drives` | `true`, `false` oder `null` | true, solange kein Antrieb eine Störung meldet. Bis LP-9 immer null. |
+| `release.card` | `true`, `false` oder `null` | true, solange die Mesa-Karte weder ihren Watchdog noch Paketverluste meldet. Im Simulator null. |
+| `release.drives` | `true`, `false` oder `null` | true, solange weder ein Antrieb noch die Spindel eine Störung meldet. null, wenn das Profil keine Störungsmeldung nennt. |
 | `release.estop_chain` | `true`, `false` | true, wenn die Not-Aus-Kette geschlossen ist, so wie LinuxCNC sie sieht. |
 
 ## `profile_activation`
@@ -244,8 +248,9 @@ Was das aktive Profil über jede Achse festlegt. Es ändert sich nur mit dem Pro
 | `axes.x, y, z.travel_max_mm` | Zahl | In Maschinenkoordinaten. |
 | `axes.x, y, z.max_velocity_mm_min` | Zahl über 0 | Höchste Geschwindigkeit der Achse in mm/min. |
 | `axes.x, y, z.homing` | Abschnitt | Wie diese Achse ihre Referenz sucht. |
-| `axes.x, y, z.homing.sequence` | ganze Zahl ab 0 | Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen. Lücken gibt es nicht. |
-| `axes.x, y, z.homing.direction` | `"plus"`, `"minus"` | In diese Richtung sucht die Achse ihren Schalter. Ist er schon ausgelöst (io.limits.*.home), fährt sie zuerst in die andere, bis er frei wird. |
+| `axes.x, y, z.homing.method` | `"switch"`, `"manual"` | switch = sie sucht ihren Referenzschalter. manual = der Bediener stellt sie an ihre Marke, sie bewegt sich nicht. |
+| `axes.x, y, z.homing.sequence` | ganze Zahl ab 0 | Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen. Lücken gibt es nicht. Achsen von Hand kommen zuletzt. |
+| `axes.x, y, z.homing.direction` | `"plus"`, `"minus"`, `null` | In diese Richtung sucht die Achse ihren Schalter. Ist er schon ausgelöst (io.limits.*.home), fährt sie zuerst in die andere, bis er frei wird. null bei manual. |
 
 ## `access`
 

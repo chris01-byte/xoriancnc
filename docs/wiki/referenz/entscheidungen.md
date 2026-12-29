@@ -37,6 +37,7 @@ Jede Entscheidung steht mit Grund und verworfenen Wegen in einer eigenen Datei (
 | 0026 | [Vorschau im eigenen Prozess, Laufkopie und Startprüfung](../../adr/ADR-0026-vorschauprozess-laufkopie-startpruefung.md) | 2026-12-24 | angenommen |
 | 0027 | [Werkzeugwechsel mit Z ganz oben und bestätigter Nummer](../../adr/ADR-0027-werkzeugwechsel-z-oben-und-bestaetigung.md) | 2026-12-25 | angenommen |
 | 0028 | [Rechte über Schlüssel, im Netz nur Beobachten](../../adr/ADR-0028-rechte-ueber-schluessel-im-netz-nur-beobachten.md) | 2026-12-26 | angenommen |
+| 0029 | [Profil 2 nennt Klemmen, Kontakte und Zeiten](../../adr/ADR-0029-profil-2-klemmen-statt-pins.md) | 2026-12-29 | angenommen |
 | 0034 | [Status Feld für Feld, nachgelieferte Meldungen, Alter der Werte](../../adr/ADR-0034-status-meldungen-und-alter-der-werte.md) | 2026-12-24 | angenommen |
 | 0035 | [Fester Rahmen, ein „Stopp", Tastenreihen](../../adr/ADR-0035-fester-rahmen-ein-stopp-tastenreihen.md) | 2026-12-25 | angenommen |
 | 0036 | [Gestaltung nach dem Vorbild von CNC-Steuerungen](../../adr/ADR-0036-gestaltung-nach-cnc-steuerungen.md) | 2026-12-25 | angenommen |

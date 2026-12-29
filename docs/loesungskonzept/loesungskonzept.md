@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Grundlage | Prüfbericht vom 23.12.2026 mit 65 Befunden (`audit/2026-12-23/pruefbericht.md`), Commit `0ffe556` |
-| Stand | Geschrieben am 23.12.2026 als Plan, seitdem fortgeschrieben. LP-0 bis LP-8 sind umgesetzt, siehe [Stand der Umsetzung](#71-reihenfolge) |
+| Stand | Geschrieben am 23.12.2026 als Plan, seitdem fortgeschrieben. LP-0 bis LP-9 sind umgesetzt, siehe [Stand der Umsetzung](#71-reihenfolge) |
 | Was gilt | Für fertige Pakete die [Entscheidungen](../wiki/referenz/entscheidungen.md) (ADR), der Vertrag und die Anleitungen, auch wo sie von diesem Text abweichen. Für offene Pakete dieser Text |
 | Erprobt | 15 Prototypen am echten LinuxCNC 2.9.4 im Simulator, die Mesa-Karte als Attrappe. **Nichts wurde an Hardware geprüft.** |
 | Prototypen | liegen in `docs/loesungskonzept/prototypen/`. Sie sind keine Vorlage zum Einbauen, sondern der Nachweis, dass der Entwurf trägt |
@@ -34,8 +34,8 @@ Ursachen, statt 65 Einzelstellen zu flicken. Vier Ideen tragen es:
    nicht mehr aufhalten.
 2. **Eine Freigabekette im Echtzeitteil.** Der Maschinenprozess sendet
    fortlaufend ein Lebenszeichen. Bleibt es aus, bremst der Echtzeitteil und
-   schaltet Achsen und Spindel nach rund 0,3 s selbst ab, auch wenn LinuxCNC
-   abgestürzt ist.
+   schaltet Achsen und Spindel danach selbst ab, auch wenn LinuxCNC abgestürzt
+   ist. Wie lange er bremst, folgt seit LP-9 aus dem Profil: 0,3 bis 1,2 s.
 3. **Bewiesener Zustand.** „Bereit“ meldet die Software nur, wenn LinuxCNC es
    belegt. „Angenommen“ heißt, dass das Kommando wirklich wirkt.
 4. **Gefährliches wird durch Bauart unmöglich.** Im Probelauf hält der
@@ -97,12 +97,12 @@ ab, ändert sich nur, was in der letzten Spalte steht.
 
 | Nr. | Frage | Empfehlung | Warum | Wenn anders | Entschieden |
 |---|---|---|---|---|---|
-| E1 | Welche Mesa-Karte? | **7i76E** statt 7i95 | Die 7i95 hat keinen Analogausgang für die Spindeldrehzahl und nur sechs Ausgänge, der geplante pneumatische Werkzeugwechsler braucht mehr (Abschnitt 5 K) | 7i95 geht auch, die Spindel dann über Takt/Richtung | offen |
-| E2 | Wie bekommt der S3a-Umrichter seine Solldrehzahl? | Analog 0 bis 10 V und Freigabeklemme | einfach, mit E1 ohne Zusatzplatine möglich; im Handbuch des S3a prüfen | LP-9 erzeugt stattdessen Takt/Richtung | offen |
-| E3 | Alle Schalter und Störungsmeldungen als Öffner? | ja | nur dann fällt ein abgerissener Draht auf | Not-Aus-Rückmeldung ist nur als Öffner möglich, bei den anderen warnt die Software | offen |
-| E4 | Eigener Referenzschalter je Achse, getrennt vom Endschalter? | ja | der Endschalter bleibt in der Referenzfahrt wirksam | gemeinsamer Schalter nur mit eigener Freigabe im Profil | offen |
-| E5 | Störungsausgang der CL57Y-Antriebe anschließen? | ja, je Achse ein Eingang | eine Achse mit Fehler hält alle an | Schrittverlust bliebe unbemerkt | offen |
-| E6 | Woher kommt „Drehzahl erreicht“? | Klemme am S3a | der Vorschub wartet auf die Spindel | feste Hochlaufzeit im Profil | offen |
+| E1 | Welche Mesa-Karte? | **7i76E** statt 7i95 | Die 7i95 hat keinen Analogausgang für die Spindeldrehzahl und nur sechs Ausgänge, der geplante pneumatische Werkzeugwechsler braucht mehr (Abschnitt 5 K) | 7i95 geht auch, die Spindel dann über Takt/Richtung | **Einstellung im Profil,** 29.12.2026 |
+| E2 | Wie bekommt der S3a-Umrichter seine Solldrehzahl? | Analog 0 bis 10 V und Freigabeklemme | einfach, mit E1 ohne Zusatzplatine möglich; im Handbuch des S3a prüfen | LP-9 erzeugt stattdessen Takt/Richtung | **Einstellung im Profil,** 29.12.2026 |
+| E3 | Alle Schalter und Störungsmeldungen als Öffner? | ja | nur dann fällt ein abgerissener Draht auf | Not-Aus-Rückmeldung ist nur als Öffner möglich, bei den anderen warnt die Software | **Einstellung im Profil,** 29.12.2026 |
+| E4 | Eigener Referenzschalter je Achse, getrennt vom Endschalter? | ja | der Endschalter bleibt in der Referenzfahrt wirksam | gemeinsamer Schalter nur mit eigener Freigabe im Profil | **Einstellung im Profil,** 29.12.2026 |
+| E5 | Störungsausgang der CL57Y-Antriebe anschließen? | ja, je Achse ein Eingang | eine Achse mit Fehler hält alle an | Schrittverlust bliebe unbemerkt | **Einstellung im Profil,** 29.12.2026 |
+| E6 | Woher kommt „Drehzahl erreicht“? | Klemme am S3a | der Vorschub wartet auf die Spindel | feste Hochlaufzeit im Profil | **Einstellung im Profil,** 29.12.2026 |
 | E7 | Z gegen Absinken sichern, bevor sie zum ersten Mal fährt? | ja, Gewichtsausgleich vor F3 | 20 kg ohne Bremse. Software kann das Absinken nur melden, nicht verhindern | Z vor jedem Ausschalten auf eine Stütze fahren, als Pflichtschritt | offen |
 | E8 | Nach jedem Ausschalten neu referenzieren? | ja | Takt/Richtung hat keine Rückmeldung, stromlose Achsen lassen sich verschieben | nur für Achsen, die nachweislich stehen bleiben | **ja,** 23.12.2026 |
 | E9 | Probelauf mit festgehaltener Z-Achse statt mit Anhebung? | ja | 10 mm Anhebung reichen für ein 20 mm tiefes Programm nicht (Abschnitt 5 J) | Funktion ganz streichen | offen |
@@ -111,7 +111,12 @@ ab, ändert sich nur, was in der letzten Spalte steht.
 | E12 | GitHub Pro? | **nicht mehr nötig** | Das Repository ist seit dem 25.12.2026 öffentlich, damit ist der Schutz von `main` kostenlos. Einschalten muss ihn der Betreiber: *Settings → Rules → Rulesets* | Regel von Hand: nie zusammenführen, solange ein Test rot ist | erledigt, nur noch einzuschalten |
 | E13 | Dürfen KI-Agenten vorbereiten, aber nie starten? | ja | nimmt Arbeit ab, ohne dass jemand anders als der Bediener die Maschine bewegt | Programme weiter von Hand hochladen | offen |
 
-E1 bis E6 braucht erst LP-9, E7 vor Etappe 3, E9 vor LP-12, E13 vor LP-16.
+E7 braucht es vor Etappe 3, E9 vor LP-12, E13 vor LP-16.
+
+**E1 bis E6 sind seit dem 29.12.2026 keine Entscheidungen für diese eine Maschine mehr.** Die Software soll frei
+verfügbar sein und zu verschiedenen Maschinen passen. Karte, Kontaktart, Schalter, Störungsmeldungen und Ansteuerung
+der Spindel sind deshalb Einstellungen im Profil (ADR-0029). Die Spalte „Empfehlung“ sagt weiter, was sich bewährt, und
+wer davon abweicht, bekommt eine Warnung, die er bestätigen muss.
 
 **Am 25.12.2026 außerdem entschieden:**
 
@@ -632,7 +637,11 @@ weist die Startprüfung hin.
 ### K. Mesa-Karte, Antriebe, Schalter, Referenzfahrt
 
 **Behebt** B-08, B-20, B-21, B-26, B-46, B-52, B-54 · **Paket** LP-9 · **Nachweis**
-P10, P13
+P10, P13, umgesetzt am 29.12.2026
+
+Der Entwurf rechnete mit der Fräse des Betreibers. Umgesetzt ist er für jede Fräse mit einer von drei Karten, dazu kam
+die 7i96S: Karte, Kontakte, Schalter, Störmeldungen und Spindel sind Angaben im Profil. Was gilt, steht in
+[ADR-0029](../adr/ADR-0029-profil-2-klemmen-statt-pins.md) und im [Wiki](../wiki/maschinenprofil.md).
 
 **Welche Karte?** Angaben aus dem Treiber und den Handbuchseiten von
 LinuxCNC 2.9.4, vor dem Kauf mit dem Kartenhandbuch abgleichen:
@@ -956,7 +965,8 @@ deshalb ersetzt, nicht mitgeschleppt. Die Nachrichtenversion steigt auf 2.
 | Kommando | Änderung | Paket |
 |---|---|---|
 | `control.restart` | neu, startet LinuxCNC nach einem Ausfall | LP-2 |
-| `machine.park_and_disable` | neu, fährt Z auf die Parkposition und schaltet dann ab | LP-9 |
+| `machine.park_and_disable` | neu, fährt Z auf die Parkposition und schaltet dann ab | LP-13, hängt an E7 |
+| `axis.leave_limit` | neu, fährt eine Achse langsam von ihrem Endschalter weg | LP-9 |
 | `program.check` | neu, liefert Prüfergebnis und `check_id` | LP-4 |
 | `program.start` | verlangt `check_id` und `mode` (`normal` oder `z_locked`) statt `dry_run` | LP-4, LP-12 |
 | `tool_change.confirm` | neu, mit Werkzeugnummer, ersetzt `event.ack` bei `M6` | LP-6 |
@@ -1151,11 +1161,12 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-6 | umgesetzt am 25.12.2026 | P05 ist ein Integrationstest und besteht, ebenso Meilenstein 5. Bestätigt wird durch Halten mit einem einzelnen Finger, geprüft im Browser am LinuxCNC-Simulator auf acht Bildschirmgrößen, mit Maus, Fingern, Handballen, hängender Seite und langsamer Leitung. Zwei unabhängige Gegenprüfungen fanden drei gefährliche Fehler: Nach einem abgebrochenen Wechsel fuhr das nächste Programm mit dem falschen Werkzeug (B-104), Z fuhr nach `G40` schräg in die fertige Kontur (B-105), und ein Druck auf „Programm stoppen“ ging verloren, wenn der Dialog gerade verschwand (B-106). Die Nachprüfung fand in den Korrekturen wieder drei gefährliche: Das „Stopp“, das danach noch wirkte, war unsichtbar und brach Programme ab, unter einem offenen Dialog wirkte es nicht, und wer einfach weiter hielt, bestätigte auch den nächsten Wechsel. Beim eigenen Nachmessen fiel noch auf, dass ein Finger beim Loslassen drückte, was inzwischen darunterlag. Der letzte Durchgang fand noch einen: Stand `G49` im selben Satz wie `G40`, hielt die neue Prüfung das Werkzeug für herausgefahren und sagte nichts. Seitdem schweigt sie nie, sie unterscheidet nur noch zwischen Frage und Hinweis. In 1622 ausgewürfelten Programmen blieb von 1947 schrägen Fahrten im Material, deren Satz weder X noch Y nennt, keine ungenannt, 35 kamen nur als Hinweis. Ein unabhängiger Prüfer fand danach nichts Gefährliches mehr. Alles ist behoben oder unten einem Paket zugeordnet |
 | LP-7 | umgesetzt am 25.12.2026 | Der Bildschirm ist neu aufgeteilt und gestaltet (ADR-0035, ADR-0036). „Stopp“ ist auf acht Bildschirmgrößen in jeder Ansicht, jedem Zustand und neben jedem Dialog ganz zu sehen und zu treffen, gemessen im echten Browser. Die Fallen a und c aus dem Prüfbericht lösen nichts mehr aus, 1 MiB G-Code steht in unter einer Sekunde da. Neu sind Tests im Browser, auch am echten LinuxCNC, und eine Liste absichtlicher Fehler für die Oberfläche. Zwei unabhängige Gegenprüfungen fanden 32 Mängel, die gefährlichsten: Ein Wischen über den Regler stellte den Vorschub auf 190 % (B-109). Eine Achse auf ihrem Referenzschalter fuhr andersherum los als angekündigt (B-107). „Spindel aus“ stand da, während sie noch auslief. Zum „Fortsetzen“ genügte ein Antippen. Neun gefährliche Fehler, die ein Prüfer selbst einbaute, bemerkte kein Test. Zwei frische Nachprüfer fanden danach noch 33 Mängel, elf davon gefährlich. Der größte steckt in jedem LinuxCNC: Es nimmt auf Port 5005 aus dem Netz Kommandos an, ohne PIN und am Service vorbei (B-111). F7 neben F6 ließ den Browser eine Frage stellen, und kein Druck auf „Stopp“ kam mehr an (B-112). Löste ein Referenzschalter erst unterwegs aus, fuhr seine Achse 800 mm verkehrt herum. Im Streifen unter „Stopp“ traf ein Finger „Zeile ausführen“. Ein dritter Nachprüfer fand in den Korrekturen daran noch neun Mängel, vier davon gefährlich: Die Aufsicht über die Referenzfahrt sah in zweien ihrer Abschnitte nicht hin, Strg+Umschalt+C legte weiter etwas über „Stopp“, und die Rückfrage vergaß einen wackelnden Schalter, sobald kurz etwas anderes lief. Dazu zwei alte: LinuxCNC glaubt einem losen Referenzschalter, und die Achse steht ganz woanders als angezeigt (B-116). Und nach einem Not-Aus mitten in der Referenzfahrt ließ sich die Maschine nicht wieder einschalten (B-117). Alles ist behoben oder unten einem Paket zugeordnet |
 | LP-8 | umgesetzt am 26.12.2026 | Bedienen geht nur noch mit dem Zugangsschlüssel des Rechners, aus dem Netz lässt sich nur noch zusehen (E10, ADR-0028). Die Angriffe aus dem Prüfbericht scheitern alle, nachgestellt mit denselben Skripten. Zwei unabhängige Code-Prüfungen fanden 34 Mängel, die gefährlichsten: Ein alter Link im selben Fenster, eine volle Platte, ein ungültiges Profil oder ein gestörtes Netz nahmen der Maschine den Bildschirm und damit „Stopp“. Ein Gerät im Netz zeigte vor der Anmeldung ein „Stopp“, das nichts bewirkte. Ein Update fragte nur einmal, ob die Maschine ruht, baute dann minutenlang und startete den Service neu, auch wenn inzwischen eine Achse fuhr. B-47 und B-48 kamen deshalb aus LP-15 dazu. Ein dritter Prüfer spielte das neue Wiki am Simulator nach und fand Anleitungen, nach denen das Werkzeug ins Werkstück gefahren wäre, dazu fünf Fehler der Steuerung (B-119 bis B-123), vier davon auch auf `main`. Zwei frische Prüfer sahen danach die Korrekturen durch und fanden noch 28 Mängel, acht davon gefährlich, zum Beispiel: Nach einem Neustart fuhr das Programm vom Vortag um die ganze Werkzeuglänge zu tief, ohne Rückfrage. Nach einer gescheiterten Installation sprangen Nullpunkte und Werkzeuge auf einen alten Stand zurück. Einen hängenden Service beendete niemand, eine Achse fuhr 45 s weiter. 21 Fehler, die sie selbst einbauten, bemerkte kein Test. Seitdem laufen Installation und Update im Test wirklich, auf einem nachgebauten Rechner, dem an jeder Stelle der Strom ausfällt. Ein letzter Blick zweier weiterer Prüfer fand noch 16 Mängel, elf davon gefährlich, zum Beispiel: Nach einem „Stopp“ blieb eine Verschiebung stehen, und der nächste Start fuhr zu tief (B-124). Ein `G92` am Anfang des Programms schaltete die Prüfung der Werkzeuglängen ab. Ein Stromausfall kurz nach dem Holen einer neuen Fassung, ein neuer Name für den Rechner oder eine eingefrorene Seite nahmen der Maschine den Bildschirm (B-126, B-127). Danach sahen dieselben beiden noch einmal nach und fanden elf weitere Lücken, neun davon gefährlich, die meisten in den Korrekturen davor: Ein Programm kann nicht nur eine Verschiebung stehen lassen, sondern auch Nullpunkt, Drehung und feste Stellen (B-128 bis B-130), und nahm das Update einen halben Stand zurück, stand auch das noch nicht auf der Platte. Seitdem merkt sich der Service, was der Bediener selbst gesetzt oder bestätigt hat, und fragt nach allem anderen. Beim nächsten Nachsehen fanden sie noch 15 Mängel, neun davon gefährlich: Fünf übersah die Startprüfung, weil sie jeden Nullpunkt einzeln verfolgte. „Z auf 0 setzen“ rechnete mit der Länge eines anderen Werkzeugs (B-135 bis B-141). Seitdem liest sie das Programm zweimal, vom wirklichen Stand aus und von dem, den der Bediener kennt, und fragt, sobald sich die Wege trennen. Eine Zufallsreihe am echten LinuxCNC, in der ein Bediener nullt, Systeme wählt, tippt, stoppt und startet, fand in rund 3000 Prüfungen noch einen stillen Fall: Solange eine Verschiebung gilt, kann dieselbe Zahl eine andere Stelle meinen. Auch der ist behoben, danach fand sie keinen mehr. Beim vierten Nachsehen fanden die beiden noch 13 Mängel, vier davon gefährlich, aber selten: Nach einem abgebrochenen Werkzeugwechsel ließ sich Z mit der Länge des alten Werkzeugs nullen, getipptes `G52` machte einen verstellten Nullpunkt bekannt, und zwei Auswege nach einem Stromausfall oder Kopieren nahmen der Maschine den Bildschirm (B-143 bis B-147). Beim fünften Nachsehen waren es noch zehn, vier davon gefährlich, alle in den Korrekturen davor: `G52` in zwei Schraubstöcken, Nullen im einen, während im anderen noch eine Verschiebung galt, und ein Ausweg der Anleitung, der die alte Fassung holte. Seitdem ist das Gedächtnis der Nullpunkte neu gefasst: Jedes Kommando kündigt vorher an, was der Bediener damit setzt. Ein Modell dessen, was er meint, prüft es mit Hunderttausenden zufälliger Folgen und fand weitere stille Lücken, bevor es jemand anders tat (B-148 bis B-150). Beim sechsten Nachsehen waren es noch acht, zwei davon gefährlich: Im Gedächtnis zählte ein Kommando schon beim Absenden, auch wenn LinuxCNC es ablehnte oder ein „Stopp“ es abbrach. Seitdem zählt es erst, wenn es ausgeführt ist. Das Modell folgt jetzt auch jedem Rat des Dialogs, und es fand dabei selbst noch zwei seltene stille Fälle (B-151 bis B-155). Beim siebten Nachsehen waren es noch neun, vier davon gefährlich, zwei hatte erst die Korrektur davor mitgebracht: Die Vorschau hielt jeden Wechsel des Koordinatensystems für eine eigene Verschiebung des Programms, und das Zurücknehmen von `G92` galt zu oft als Ende einer Messung. Ein leeres Skript nach einem Stromausfall hielt jede Maschine für ruhend (B-156 bis B-158). Beim achten Nachsehen waren es noch 14, drei davon gefährlich, alle drei im Gedächtnis der Nullpunkte: Wieder fand der Prüfer Wege an einer Regel vorbei, die erraten wollte, was der Bediener mit einem getippten `G52` oder `G92` meint. Seitdem rät der Service nicht mehr. Nach jeder getippten Verschiebung fragt der Dialog einmal, und das Modell liest jeden seiner Sätze nach (B-159, B-160). Beim neunten Nachsehen waren es noch fünf, zwei davon gefährlich, beide im Gedächtnis: `G92.1` nach dem Messen nahm auch ein `G52` mit, das der Bediener noch in keinem Dialog bestätigt hatte. Und räumte ein Programm am Ende auf, galt das Aufgeräumte als gesehen. Seitdem zählt nur, womit ein bestätigtes Programm wirklich fuhr, je Koordinatensystem und je Achse, und alles Eingegebene bleibt bis dahin vermerkt. Das Modell hatte beides übersehen, weil es dieselbe Regel benutzte wie der Service. Jetzt denken darin zwölf Bediener verschieden (B-161 bis B-164). Beim zehnten Nachsehen waren es noch sieben, drei davon gefährlich, alle in der Regel selbst: Was in einem Zug getippt war, galt als eins. Fuhr ein Programm in einem Koordinatensystem nur hoch oder parkte dort, galt es als gesehen. Und wer dieselbe Zeile noch einmal tippte, erfuhr nicht, dass sie nichts mehr verschiebt. Seitdem macht die Regel keine Ausnahme mehr: Jede getippte Verschiebung ist einmal eine Frage, und gesehen hat der Bediener nur, was gefräst wurde. Im Modell denken jetzt 24 Bediener verschieden (B-165 bis B-168). Beim Umbau fiel noch ein vierter gefährlicher Fall auf: Auch was der Bediener nach einem Blick auf die Maschine gestoppt hatte, galt als gesehen (B-169). Beim elften Nachsehen waren es noch sieben, vier davon gefährlich, und wieder steckten alle vier in der Regel selbst: Eine nur in einer Achse zurückgenommene Verschiebung blieb in der anderen stehen, ein Knopf schloss die Frage nach einer getippten, wer nach einem Programm aufräumte, wurde nicht gefragt, und eine Zeile mit `G10 L2` bedeutet an anderen Steuerungen etwas anderes. Dazu fragte der Dialog an einem Tag mit `G52` vor fast jedem Start. Seitdem gilt eine einfachere Regel: Mit einer Verschiebung von vorher startet kein Programm mehr, und was jemand in MDI an Nullpunkten eingibt, fragt immer einmal (B-170 bis B-175, ADR-0037). Das Modell ist dafür neu geschrieben und fand selbst noch eine Lücke bei der Wahl des Koordinatensystems (B-177). Beim zwölften Nachsehen hielt die neue Regel. Zwei gefährliche Lücken lagen daneben: Ein Programm kann auch selbst nullen, und ein Rat des Dialogs setzte den falschen Nullpunkt, wenn zwei fraglich waren (B-178 bis B-182). Das dreizehnte Nachsehen galt nur noch diesen Korrekturen und fand zwei Fälle, die sie nicht erfassten: Antasten mit `G92` und eine Verschiebung ganz am Ende (B-183 bis B-185). Alles ist behoben oder unten einem Paket zugeordnet. **Ein unabhängiger Angriffstest fehlt:** Den Agenten, der ihn machen sollte, hielt eine Schutzregel seines Anbieters an |
+| LP-9 | umgesetzt am 29.12.2026 | Allgemein statt für eine bestimmte Fräse, so hat es der Betreiber entschieden: Karte, Kontakte, Schalter und Spindel sind Angaben im Profil. P13 ist ein Integrationstest und besteht mit allen drei Karten, dazu Referenzfahrt, Spindel, Wegfahren vom Endschalter und Warnungen, die einzeln zu bestätigen sind. Der Kartentreiber ist dabei nachgebildet: Seine Pins, Zeiten und Fehler stehen im Quelltext von LinuxCNC, **mit einer echten Karte hat noch niemand gesprochen** |
 
 Hinweise aus LP-1 für die nächsten Pakete:
 
 - LinuxCNC startet in einem Container nur mit dem Recht `IPC_OWNER`. Der Auftrag
-  „Umgebung und Modelle" zeigt, ob die Umgebung taugt, und muss immer grün sein.
+  „Umgebung, Modelle und Mesa-Karten" zeigt, ob die Umgebung taugt, und muss immer grün sein.
 - Mit behobenem Start (B-23, B-24) bestehen Meilenstein 9 und 2 seit LP-2. Seit LP-3
   bestehen auch 4 und 5.
 - `service/tests/hal/bench.py` führt kurze Skripte ohne den Service am echten
@@ -1461,12 +1472,33 @@ Hinweise aus LP-8 für die nächsten Pakete:
   gehen mit den neuen Einschränkungen von systemd, ausprobiert ohne Karte. IPv6 gab es in der Prüfumgebung
   nicht.
 
+Hinweise aus LP-9 für die nächsten Pakete:
+
+- **Wer eine Karte ergänzt,** schreibt je eine Zeile in `config/cards.py`, `core/mesa_cards.py` und
+  `tests/hal/card_model.py`. `test_mesa_hal.py` und `test_mesa_machine.py` laufen dann von allein auch mit ihr. Vorher im
+  Quelltext des Treibers nachsehen, ob ihre Eingänge stehen bleiben können, ohne dass die Karte es meldet, wie bei der
+  7i76E.
+- **Eine Zeit aus der Freigabekette ist nie eine feste Zahl.** Sie kommt aus dem Profil. Tests nehmen sie von
+  `release_timing`, der Prüfstand löst die Kette mit `Rig.trip_the_chain` aus.
+- LP-10: Welche Warnungen zum Profil jemand bestätigt hat, wird beim Aktivieren geprüft, aber nicht gespeichert. Kommt nach
+  einem Update eine neue dazu, steht sie unter „Diagnose“, gefragt wird niemand. Das gehört zu den Profilständen.
+- LP-13: Der Assistent kennt nur Name, Karte und Adresse. Klemmen, Kontakte und Zeiten trägt man bisher in den Text ein,
+  und die Vorlage dafür liegt nur im Repository. Jeder Fehler nennt schon Stelle, Erwartung und Fund.
+- LP-13: „Parken und ausschalten“ fehlt noch. Es hängt an E7.
+- LP-13: Schaltet ein Referenzschalter, ohne dass etwas fährt, merkt das weiter nur die offene Rückfrage auf einem
+  einzelnen Gerät (Hinweis aus LP-7). Die Probe jedes Schalters im Assistenten ist der richtige Ort dafür.
+- LP-15: Die Karte braucht einen eigenen Netzwerkanschluss mit fester Adresse. Einrichten muss ihn noch jemand von Hand.
+- **Portalfräsen mit zwei Motoren an einer Achse** sind häufig und gehen noch nicht. Bisher ist im Code jedes Gelenk genau
+  eine Achse. Das ist ein eigenes Paket, bevor Fremde ihre Maschine damit bauen.
+- **Ein Drehgeber an der Spindel** fehlt im Profil. Bis dahin sperrt die Startprüfung an einer Karte `G33`, `G33.1`, `G76`
+  und `G95`.
+
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
 keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
 0,0001 mm Luft. Der Socket überträgt ganze Pakete
 (`SOCK_SEQPACKET`) statt Zeilen. Es gibt einen zweiten Ablehnungsgrund
-`control_starting`. Ohne Antwort gilt die Steuerung nach 0,5 s als ausgefallen und wird
-beendet. Bei jedem Start prüft ein Selbsttest die Freigabekette. Der Maschinenprozess
+`control_starting`. Ohne Antwort gilt die Steuerung 0,2 s nach dem
+Abschalten der Freigabekette als ausgefallen und wird beendet. Bei jedem Start prüft ein Selbsttest die Freigabekette. Der Maschinenprozess
 überwacht zusätzlich, ob LinuxCNC den Not-Aus bemerkt und der Echtzeitteil rechnet. Die
 Nachrichtenversion bleibt 1, bis das erste Mal eine Oberfläche getrennt vom Service
 ausgeliefert wird. Den Jog erneuert ein eigenes Kommando `jog.renew`, damit eine
@@ -1604,15 +1636,16 @@ auslösen und 1 MiB G-Code in unter 1 s erscheint.
 **LP-9 Profil 2 und Mesa-Generator** (braucht E1 bis E6)
 
 1. ADR-0029, Schema für Profil 2, Umstellung alter Profile.
-2. Datentabelle je Karte, zuerst nur für die gewählte.
-3. Generator mit allen Schutzketten, Antriebszeiten, Spindel, Referenzfahrt, dazu
-   „Parken und ausschalten“.
+2. Datentabelle je Karte, für 7i76E, 7i95 und 7i96S.
+3. Generator mit allen Schutzketten, Antriebszeiten, Spindel, Referenzfahrt.
+   „Parken und ausschalten“ kommt erst mit LP-13: Es hängt daran, wie Z gegen Absinken
+   gesichert wird (E7), und ein langes Werkzeug träfe zuerst auf.
 4. Profilprüfung mit Rechnung in der Meldung, Warnungen mit Bestätigung.
 5. Kartenerkennung per UDP.
 6. Alte Vorlage und altes Testprofil ersetzen.
 
 *Dateien:* `docs/api/profile.schema.json`, `config/profile.py`, Mesa-Generator,
-`core/profile_manager.py`, `profiles/uhpc-mill.toml`. *Vorlage:* `karten.py`,
+`core/profile_manager.py`, `profiles/vorlage-mesa.toml`. *Vorlage:* `karten.py`,
 `karte.py`, `p_mesa.py`. *Fertig, wenn* P13 als Integrationstest besteht und
 `d_profil.py` nur noch sinnvolle Profile durchlässt. **Danach F2 bewerten.**
 
@@ -1708,6 +1741,13 @@ bewegt, für ihn abgelehnt wird.
 | **F3** Achsen ohne Werkzeug | LP-10 bis LP-13, Z gegen Absinken gesichert (E7) | Protokoll des Assistenten | Seite 4 bis 8, dazu Not-Aus und Ausfälle in langsamer Fahrt mit gemessenem Auslauf |
 | **F4** Zerspanen | LP-14, LP-15, keine offenen S1 und S2 | erneute Prüfung nach dem Prüfkonzept | Abnahme von F1 bis F3, dann Luftlauf, dann weiches Material |
 
+**F1** nimmt der Betreiber ab, siehe [Abnahme F1](abnahme-f1.md).
+
+**F2 nach LP-9: noch nicht.** Der Umfang ist da, und P13 besteht mit einer nachgebildeten Karte. Es fehlt der Durchgang
+an einer echten, für jeden Kartentyp einzeln. Die Seiten 1 bis 3 des Assistenten kommen erst mit LP-13, bis dahin führt
+die [Checkliste zur Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md) durch dieselben Schritte. Die
+Motoren bleiben dabei stromlos.
+
 Eine Freigabe ersetzt keine Sicherheitsabnahme. Ob die Maschine sicher ist,
 entscheidet eine qualifizierte Person an der Hardware.
 
@@ -1764,7 +1804,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-05 | S1 | Längenmessung fährt nicht zum Messtaster | I | LP-11 | P07 | erprobt |
 | B-06 | S1 | Z-Antasten legt den Nullpunkt um den Kugelradius zu tief | I | LP-11 | P07 | erprobt |
 | B-07 | S1 | Zweites Referenzkommando lässt eine Achse weglaufen | D | LP-3 | P04 | behoben |
-| B-08 | S1 | Referenzfahrt überfährt den Endschalter | K | LP-9 | P10 | erprobt |
+| B-08 | S1 | Referenzfahrt überfährt den Endschalter | K | LP-9 | P10, `test_mesa_machine.py` | behoben |
 | B-09 | S1 | Ausfall von LinuxCNC bleibt unbemerkt, Stopp wirkt nicht | A, C | LP-2 | P01, P02 | behoben |
 | B-10 | S1 | Anzeige friert unbemerkt ein | F | LP-5 | – | behoben |
 | B-11 | S1 | Totmann versagt, wenn der Service ausgelastet ist | B | LP-3, LP-4 | P03, P11 | behoben |
@@ -1777,12 +1817,12 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-18 | S1 | Kennzeichnung „PROBELAUF“ verschwindet sofort | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
 | B-19 | S1 | Jede offene Webseite kann die Maschine fahren | M | LP-8 | `machine-access.spec.ts`, `test_access.py` | behoben |
 | B-20 | S1 | Nach Not-Aus gilt die abgesunkene Z-Achse als referenziert | D, K | LP-3 | P10 | behoben |
-| B-21 | S1 | Mesa-Generat ohne Schutz- und Zeitwerte | C, K | LP-9 | P13 | erprobt |
+| B-21 | S1 | Mesa-Generat ohne Schutz- und Zeitwerte | C, K | LP-9 | P13, `test_mesa_machine.py` | behoben |
 | B-22 | S1 | Spindel kann nach einem Probelauf durch „Achse nullen“ anlaufen | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
 | B-23 | S2 | Maschine lässt sich nicht einschalten (`EMCIO` fehlt) | A | LP-2 | P01 | behoben |
 | B-24 | S2 | Start bricht nach 15 Sekunden ab | A | LP-2 | P01 | behoben |
 | B-25 | S2 | Nach jedem Programmlauf ist die Bedienung gesperrt | D | LP-3 | P04 | behoben |
-| B-26 | S2 | Mesa-HAL nicht ladbar, Pinmodell passt nicht zu den Karten | K | LP-9 | P13 | erprobt |
+| B-26 | S2 | Mesa-HAL nicht ladbar, Pinmodell passt nicht zu den Karten | K | LP-9 | P13, `test_mesa_hal.py` | behoben |
 | B-27 | S2 | Kommandos werden angenommen und wirken nicht | D | LP-3 | P04 | behoben |
 | B-28 | S2 | Not-Aus im Programm wird als „Programm abgeschlossen“ gemeldet | D | LP-3 | P04 | behoben |
 | B-29 | S2 | Zuletzt gesetzter Nullpunkt fehlt in Vorschau und nach Absturz | E, H | LP-3, LP-10 | P09 | behoben, Rückfrage mit LP-10 |
@@ -1802,15 +1842,15 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-5, LP-7 | `setup-view.test.tsx`, `frame-behaviour.spec.ts` | behoben |
 | B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-4 (vorgezogen) | `program-source.test.tsx` | behoben |
 | B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10, `setup-view.test.tsx` | teilweise (Jog-Geschwindigkeit wählbar, der Rest mit LP-13) |
-| B-46 | S2 | Drahtbruch an Not-Aus- und Endschaltern bleibt unbemerkt | K | LP-9 | P13 | erprobt |
+| B-46 | S2 | Drahtbruch an Not-Aus- und Endschaltern bleibt unbemerkt | K | LP-9 | P13, `test_mesa_machine.py` | behoben |
 | B-47 | S2 | Update kann eine laufende Bewegung abbrechen | O | LP-8 (vorgezogen) | `test_deploy_scripts.py`, Wegwerf-Installation | behoben |
 | B-48 | S3 | `update.sh` scheitert immer an Git | O | LP-8 (vorgezogen) | Wegwerf-Installation | behoben |
 | B-49 | S3 | Installation nach Anleitung gelingt nicht | O | LP-8, LP-15 | P14, Wegwerf-Installation | teilweise (Dienst und Update gehen auf Ubuntu 26.04, der Kiosk mit LP-15) |
 | B-50 | S3 | Der Dienst schreibt kein Protokoll | A | LP-2 | – | behoben |
 | B-51 | S3 | Not-Aus und veraltete Werte fallen nicht auf | L | LP-7 | `frame.test.tsx`, `diagnostics-view.test.tsx` | behoben |
-| B-52 | S3 | Profilprüfung lässt Unsinn durch | K | LP-9 | P13 | teilweise |
+| B-52 | S3 | Profilprüfung lässt Unsinn durch | K | LP-9 | `test_profile.py` | behoben |
 | B-53 | S3 | Assistent führt nicht zu einem lauffähigen Mesa-Profil | N | LP-13 | – | Entwurf |
-| B-54 | S3 | Kartenerkennung meldet immer „nicht erreichbar“ | K | LP-9 | – | Entwurf |
+| B-54 | S3 | Kartenerkennung meldet immer „nicht erreichbar“ | K | LP-9 | `test_card_detection.py` | behoben |
 | B-55 | S3 | Aktivierung blockiert lange und meldet Falsches | A | LP-2 | – | behoben |
 | B-56 | S3 | Alte Antastergebnisse bleiben unbegrenzt gültig | I | LP-11 | – | Entwurf |
 | B-57 | S3 | Sehr kleine Zahlen machen G-Code ungültig | H | LP-10 | – | Entwurf |
@@ -1942,14 +1982,19 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-183 | **S1** | Ein Programm tastet relativ an (`G91 G38.2 Z-20`), nullt mit `G92 Z0` und räumt auf. Das nächste bohrt ohne Frage beim Nullpunkt von gestern, 5 mm zu tief. Und weil die Antastfahrt als Fräsen zählte, galt ein verstelltes G54 als gesehen | E | LP-8 | `test_preview.py`, `test_operator_model.py`, `test_known_zero_points.py` | behoben (jedes `G92` eines Programms zählt, Antasten ist kein Fräsen) |
 | B-184 | **S1** | Ein Programm endet mit `G52 X60` und `G0 Z20`, für das zweite Teil. Nach `G92.1`, wie geraten, bohrt das nächste ohne Frage noch einmal im ersten | E | LP-8 | `test_preview.py`, `test_operator_model.py`, `test_known_zero_points.py` | behoben (es zählt, ob es unter der Verschiebung noch fräst) |
 | B-185 | S2 | Ein Programm fährt in G54 nur an und nullt dann selbst. Danach galt auch die Höhe von G54 als gesehen | E | LP-8 | `test_preview.py`, `test_operator_model.py` | behoben (gesehen ist je Achse nur, womit es fräst) |
+| B-186 | **S1** | Fallen an den Klemmen der 7i76E die 24 V aus, bleiben alle Eingänge stehen, wie sie waren: Not-Aus frei, Endschalter frei. Die Karte arbeitet weiter und meldet nichts, die Achsen fahren | K | LP-9 | `test_mesa_machine.py`, `test_mesa_hal.py` | behoben (die Freigabekette achtet auf die Leitung zu den Klemmen) |
+| B-187 | S2 | Antwortet die Karte nicht mehr, behalten ihre Pins den letzten Wert, und der Treiber spricht nie wieder mit ihr. Die Diagnose zeigte die alten Schalterstellungen als gültig | K | LP-9 | `test_simulator_configuration.py`, `test_mesa_machine.py` | behoben (die Eingänge fehlen dann, und die Meldung verlangt den Neustart der Steuerung) |
+| B-188 | S2 | `M4` an einer Spindel, die nur rechts herum kann, und Gewinde oder `G95` ohne Drehgeber nimmt LinuxCNC an. Es zeigt eine laufende Spindel und wartet ohne Ende, oder der Fräser steht still im Material | K | LP-9 | `test_program_check.py`, `test_commands.py`, `test_mesa_hal.py` | behoben (die Startprüfung sperrt, MDI lehnt ab) |
+| B-189 | S2 | Beim Start haben die Antriebe meist noch keinen Strom, denn der Not-Aus ist gedrückt. Dann gibt die Freigabekette nicht frei, und der Selbsttest kann nicht zeigen, dass sie wieder abschaltet | C, K | LP-9 | `test_operations.py`, `test_mesa_machine.py` | behoben (der Beweis folgt vor dem ersten Einschalten) |
 
-B-66 bis B-185 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-8 auf, B-67 bis
-B-70, B-78 bis B-91 und ab B-93 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
+B-66 bis B-189 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
+B-70, B-78 bis B-91 und B-93 bis B-185 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme, B-177 durch das Modell des Bedieners. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
 B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
 Schutz der Seite aus LP-5, die Meldungen aus LP-6 und den Umbau von Nullen, Installation und Update aus LP-8.
 B-137, B-138, B-140, B-146, B-148, B-149, B-151 bis B-154 und B-157 bis B-185 sind Lücken in Rückfragen, die es
-auf `main` gar nicht gibt.
+auf `main` gar nicht gibt. B-186 bis B-189 fielen bei LP-9 im Quelltext des Kartentreibers und am nachgebildeten Aufbau
+auf. Auf `main` lief gar keine Karte (B-26).
 
 - **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
   die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs.

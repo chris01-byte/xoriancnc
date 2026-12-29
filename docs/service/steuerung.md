@@ -19,6 +19,10 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Nicht lesbar: … | Diese Angaben fehlen, alle anderen stimmen. Der Grund steht im Protokoll | Stopp und Ausschalten gehen. Fehlt die Tätigkeit, ist unbekannt, ob sich etwas bewegt |
 | Referenzschalter schon ausgelöst | Die Achse führe zuerst von ihm weg, andersherum als sonst | An der Maschine nachsehen. Steht sie nicht darauf, klemmt er oder ist falsch angeschlossen: **nicht starten** |
 | Ein Referenzschalter war eben noch ausgelöst … | Er ging aus, ohne dass etwas fuhr. Wahrscheinlich ist sein Kabel lose | Schalter und Kabel ansehen, dann den Dialog neu öffnen |
+| Achse ohne Referenzschalter | Laut Profil referenziert sie von Hand und gilt dort als referenziert, wo sie steht | Nur bestätigen, wenn sie genau an ihrer Marke steht |
+| Endschalter ausgelöst: … | Eine Achse steht auf ihrem Endschalter. So lange lässt sich die Maschine nicht einschalten | Unter „Einrichten“ **„Vom Endschalter wegfahren“**. Steht sie nicht darauf, Schalter und Kabel prüfen: Ein abgerissener Draht sieht genauso aus |
+| Der Antrieb … meldet eine Störung. Hat er Strom? | Karte und Steuerung arbeiten, der Antrieb nicht | Not-Aus entriegelt? Sonst nachsehen, was der Antrieb anzeigt |
+| Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. … | Keine Achse ist mehr freigegeben. Was die Karte zuletzt an Schaltern meldete, zeigt die Oberfläche nicht mehr | Ihren Strom, den an den Klemmen und das Netzwerkkabel prüfen, dann **„Steuerung neu starten“** |
 | Die Referenzfahrt ist abgebrochen. … | Ein Referenzschalter löste zu früh aus, klemmt oder war nicht zu finden. Der erste Satz nennt Achse und Grund | An der Maschine nachsehen, dann neu beginnen |
 
 Die Nullpunkte gehören dazu: Fällt der Strom des Rechners in dem Augenblick aus, in dem
@@ -43,8 +47,10 @@ Gemessen im Simulator, X-Achse mit 1500 mm/min, wahre Achslage aus dem HAL:
 | Service eingefroren, nur als Dienst installiert | erst systemd, dann der Maschinenprozess, geregelt | 7,7 bis 10,2 s | bis 255 mm |
 
 Die [Freigabekette](../adr/ADR-0024-freigabekette-im-hal.md) bremst 0,15 s nach
-dem letzten Lebenszeichen und nimmt nach 0,3 s die Freigabe weg. Sie ersetzt
-keinen Not-Aus und ist **noch an keiner Maschine geprüft**.
+dem letzten Lebenszeichen und nimmt danach die Freigabe weg, sobald jede Achse stehen
+kann. Wie lange das dauert, rechnet der Generator aus dem Profil aus (ADR-0029), höchstens
+1,15 s, im Simulator 0,48 s. Meldet die Karte oder ein Antrieb eine Störung, nimmt sie die
+Freigabe sofort weg. Sie ersetzt keinen Not-Aus und ist **noch an keiner Maschine geprüft**.
 
 **Friert der Service ein, wirkt „Stopp" so lange nicht.** Die Seite zeigt nach 2 s „Keine Verbindung
 zur Maschine". Soll sie stehen, hilft nur der **Not-Aus**. systemd wartet 10 s auf ein Lebenszeichen des
@@ -221,7 +227,7 @@ Ursachen:
 | LinuxCNC ist auf diesem Rechner nicht installiert | Paket `linuxcnc-uspace` fehlt |
 | Das Python-Modul von LinuxCNC fehlt | `.venv` ohne `--system-site-packages` angelegt |
 | Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es läuft ohne XorianCNC. Der Service beendet es absichtlich nicht |
-| … hat sich beim Start beendet (Exit-Code …) | meist ein Fehler in der HAL-Datei. Datei und Zeile stehen in der Ausgabe |
+| … hat sich beim Start beendet (Exit-Code …) | meist ein Fehler in der HAL-Datei. Datei und Zeile stehen in der Ausgabe. Nennt sie einen Pin mit `7i76.0.0`, fehlen an den Klemmen der 7i76E die 24 V |
 | Die eigenen HAL-Zeilen … | `/etc/xoriancnc/custom.hal` ist nicht lesbar, oder andere als root können sie ändern. [So muss sie liegen](kiosk-betrieb.md#eigene-hal-zeilen) |
 | Die Freigabekette … | Der Selbsttest ist gescheitert. Eigene HAL-Zeilen verdrahten `motion.enable`, `motion.feed-inhibit` oder `motion.jog-stop` anders |
 
@@ -263,8 +269,8 @@ nennt er höchstens alle zehn Sekunden, sonst füllte jemand, der rät, das ganz
 
 | Datei in `service/src/core/machine/` | Aufgabe |
 |---|---|
-| `release_chain.py` | Freigabekette als HAL-Baustein beider Generatoren |
-| `process.py`, `__main__.py` | Takt, Lebenszeichen, Selbsttest und Einstieg des Maschinenprozesses |
+| `release_chain.py`, `release_proof.py` | Freigabekette als HAL-Baustein, und der Beweis, dass sie abschaltet |
+| `process.py`, `__main__.py` | Takt, Lebenszeichen und Einstieg des Maschinenprozesses |
 | `operations.py` | Kommandos prüfen, ausführen, verfolgen, Stopp-Leiter, Programmende |
 | `jogs.py`, `tool_change.py` | gehaltene Jogs mit Totmann, Werkzeugbestätigung |
 | `activity.py`, `readings.py` | Zustandsmodell und Übersetzung der Statuswerte von LinuxCNC |
@@ -282,15 +288,20 @@ für Service und Maschinenprozess.
 |---|---|
 | `program_runner.py` | Laden, prüfen, starten und verfolgen, führt die folgenden zusammen |
 | `run_copy.py`, `unsafe_code.py` | Laufkopie, gesperrter G-Code |
+| `configuration.py`, `mesa_hal.py`, `mesa_cards.py` | macht aus dem Profil INI und HAL, die HAL für eine Mesa-Karte, wie der Treiber ihre Klemmen nennt |
+| `card_detection.py` | fragt eine Karte nach ihrem Namen |
 | `custom_hal.py` | eigene HAL-Zeilen, nur wenn root allein sie ändern kann |
 | `program_check.py`, `route.py` | Befunde der Startprüfung, Ort und Restzeit im Lauf |
 | `zero_points.py`, `zero_questions.py` | Welche Nullpunkte der Bediener kennt, was davon jetzt anders ist, und wie der Startdialog danach fragt |
-| `typed_line.py` | Was eine MDI-Zeile an Nullpunkten setzt |
+| `typed_line.py` | Was eine MDI-Zeile an Nullpunkten setzt, und ob die Spindel sie ausführen kann |
 | `preview/service.py`, `preview/worker.py` | Auftrag, Grenzen und Zwischenspeicher, der Vorschauprozess selbst |
 | `preview/interpreter.py`, `preview/recorder.py`, `preview/timing.py` | Aufruf des Interpreters von LinuxCNC, Bahn, Ausdehnung und Dauer |
 | `preview/program_text.py` | Abschrift mit Marken: was der Interpreter nicht verrät und nur im Text steht |
 | `preview/comparison.py` | Führt das Programm die Achsen von dem Stand aus, den der Bediener kennt, denselben Weg? |
 | `preview/zero_height.py` | Woher die Null in Z kommt: von der Stelle beim Start oder von jemandem davor |
+
+Was ein Profil enthalten darf, steht in `service/src/config/`: `cards.py` (Klemmen je Karte),
+`profile.py` (laden und umsetzen), `profile_check.py` (Fehler und Warnungen).
 
 | Datei in `service/src/api/` | Aufgabe |
 |---|---|
@@ -323,10 +334,18 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   Echtzeitteil ab, bleibt die Referenz stehen. Vor dem Einschalten wird sie deshalb
   ausdrücklich verworfen.
 - **Von einem schon ausgelösten Referenzschalter fährt eine Achse zuerst weg**, bis zum doppelten
-  Verfahrweg und ohne auf Grenzen zu achten (B-107). In welchem Abschnitt der Referenzfahrt sie ist, sagt
+  Verfahrweg. Anhalten kann sie nur ein Endschalter (B-107), und auch der nur mit `HOME_IGNORE_LIMITS = NO`. In welchem Abschnitt der Referenzfahrt sie ist, sagt
   `joint.N.home-state`. Jeder beginnt mit 0,1 s Wartezeit: 6 (sucht gleich, auch wenn der Schalter schon
   ausgelöst ist), 7 (sucht), 4 (fährt gleich weg), 5 (fährt weg), dann 8 bis 12 (misst ihn langsam nach).
   Bei 8 springt die Koordinate.
+- **`override_limits` gilt für alle Endschalter, die gerade ausgelöst sind,** und endet erst mit dem nächsten
+  Jog. Beginnt der nie, bleibt es dabei, auch über das Ausschalten hinweg. Noch einmal gesendet, während keiner
+  ausgelöst ist, hebt es sich auf.
+- **Nach einem Fehler spricht der Treiber `hm2_eth` nie wieder mit der Karte**, bis LinuxCNC neu startet. Seine Pins
+  bleiben stehen, wie sie waren, ein ausgelöster Schalter sieht dann vielleicht frei aus.
+- **An der 7i76E können allein die Eingänge stehen bleiben**, wenn an ihren Klemmen die 24 V fehlen. Der Treiber meldet
+  das nur in `sserial.port-0.port_state`: 3 heißt „läuft“, 10 „aufgegeben“. Fehlen sie schon beim Start, legt er die Pins
+  der Klemmen gar nicht erst an, und die HAL-Datei lässt sich nicht laden.
 - **LinuxCNC öffnet den TCP-Port 5005 auf allen Netzwerkkarten** und nimmt dort Kommandos an, ohne
   Anmeldung (B-111). Geöffnet wird er durch `TCP=5005` in der Datei für die Verbindungen. In der
   erzeugten fehlt das.
@@ -370,7 +389,7 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   tot ist und ein neuer schon läuft. Jeder Lauf hat deshalb seinen eigenen Ordner.
 - **Stirbt `milltask`, während es den Status schreibt, bleibt dessen Sperre gesetzt.** Wer ihn
   danach liest, wartet. So hing der Maschinenprozess in 6 von 68 Versuchen. Der Service meldet dann
-  nach 0,5 s „Die Steuerung antwortet nicht", die Kette hat die Achsen da schon angehalten.
+  0,2 s nach dem Abschalten der Kette „Die Steuerung antwortet nicht".
 - **Nach „Aus" fällt der Status auf einen früheren Nullpunkt zurück**, manchmal auf den des
   vorigen Programms. Anzeigen und sichern darf man nur `machine.offsets`.
 - **Diese Werte überleben auch das Programmende:** der Zähler von `M98 … L` (B-87), Punkte eines

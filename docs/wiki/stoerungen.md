@@ -66,7 +66,7 @@ Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Die häuf
 | „LinuxCNC ist auf diesem Rechner nicht installiert." | `sudo apt install linuxcnc-uspace` |
 | „Das Python-Modul von LinuxCNC fehlt." | Zuerst `sudo apt install linuxcnc-uspace`. War es schon da, wurde die Umgebung ohne `--system-site-packages` angelegt: Service mit `Strg+C` beenden, Ordner `.venv` löschen und neu [einrichten](inbetriebnahme.md#teil-1-im-simulator) |
 | Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es dort beenden. XorianCNC tut das absichtlich nicht selbst |
-| „… hat sich beim Start beendet" | Meist ein Fehler im Profil oder in eigenen HAL-Zeilen. Datei und Zeile stehen in der Ausgabe |
+| „… hat sich beim Start beendet" | Mit einer Mesa-Karte: Hat sie Strom, stimmt die Adresse, steckt das Netzwerkkabel? Nennt die Ausgabe einen Pin mit `7i76.0.0`, fehlen an ihren Klemmen die 24 V. Sonst meist ein Fehler in eigenen HAL-Zeilen, Datei und Zeile stehen dabei |
 | „Die Freigabekette …" | Eigene HAL-Zeilen verändern die Schutzschaltung. Zeilen prüfen |
 | „Welches Profil gilt, steht nicht mehr in …“ | Unter **„Konfiguration“** das richtige Profil aktivieren |
 | „Das aktive Profil … lässt sich nicht laden.“ | Die Datei fehlt oder ist nicht lesbar. Ein anderes Profil aktivieren oder die Datei aus einer Sicherung zurückholen |
@@ -92,6 +92,18 @@ So ist es oft, nachdem jemand eine Sicherung als root zurückgespielt hat. Am in
 ```bash
 sudo chown -R xorian:xorian /var/lib/xoriancnc
 ```
+
+## Die Maschine geht nicht an
+
+| Meldung | Abhilfe |
+|---|---|
+| „Der Not-Aus steht noch an.“ | Entriegeln und den Schaltschrank wieder einschalten. Sonst ist die Rückmeldung unterbrochen, ein abgerissener Draht genügt |
+| „Endschalter ausgelöst: …“ | [Vom Endschalter wegfahren](bedienung.md#eine-achse-steht-auf-ihrem-endschalter) |
+| „Der Antrieb … meldet eine Störung. Hat er Strom?“ | Nachsehen, was der Antrieb anzeigt. Meist fehlt ihm der Strom |
+| „Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht.“ | Ihren Strom, bei der 7i76E auch die 24 V an den Klemmen, und das Netzwerkkabel prüfen, dann **„Steuerung neu starten“** |
+
+Unter **„Diagnose“** steht, welcher Schalter ausgelöst und welcher Antrieb gestört ist. Steht dort **„keiner“** oder
+**„nicht angeschlossen“**, gibt es dieses Signal laut Profil nicht.
 
 ## Ein Programm startet nicht
 

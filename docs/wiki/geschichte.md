@@ -10,8 +10,9 @@
 
 ## Wo das Projekt steht
 
-**Stand 26. Dezember 2026:** Alles läuft mit LinuxCNC 2.9.4 im Simulator. An einer Maschine ist nichts
-geprüft. Die Freigabestufe F1 (Simulator) kann der Betreiber abnehmen, die Stufen F2 bis F4 folgen, siehe
+**Stand 29. Dezember 2026:** Alles läuft mit LinuxCNC 2.9.4 im Simulator, die Ansteuerung der Mesa-Karten mit einer
+nachgebildeten Karte. An einer Maschine ist nichts geprüft. Die Freigabestufe F1 (Simulator) kann der Betreiber
+abnehmen. F2 (Elektrik, Motoren stromlos) braucht jetzt eine echte Karte, F3 und F4 folgen, siehe
 [Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine).
 
 ## Wie es dazu kam
@@ -23,6 +24,7 @@ geprüft. Die Freigabestufe F1 (Simulator) kann der Betreiber abnehmen, die Stuf
 | 23.12.2026 | Das [Lösungskonzept](../loesungskonzept/loesungskonzept.md) ordnet die Abhilfe in Pakete |
 | seit 23.12.2026 | Umbau, Paket für Paket. Dabei fallen weitere Fehler auf, auch in LinuxCNC selbst |
 | 25.12.2026 | Das Repository wird öffentlich, die Oberfläche bekommt ihr heutiges Aussehen |
+| 29.12.2026 | Die Software soll zu keiner bestimmten Maschine gehören: Karte, Schalter und Spindel sind Einstellungen im Profil |
 
 **Warum so viele Mängel?** Die ersten Tests liefen gegen Attrappen, nicht gegen echtes LinuxCNC. Was dort grün
 war, fuhr in Wirklichkeit anders. Seitdem beweist jede wichtige Zusage ein Test am echten LinuxCNC.
@@ -40,7 +42,7 @@ war, fuhr in Wirklichkeit anders. Seitdem beweist jede wichtige Zusage ein Test 
 | LP-6 | Werkzeugwechsel | fertig |
 | LP-7 | Bildschirm und Bedienung | fertig |
 | LP-8 | IT-Sicherheit | fertig |
-| LP-9 | Mesa-Karte, neues Profil | wartet auf Entscheidungen zur Verdrahtung |
+| LP-9 | Mesa-Karten, neues Maschinenprofil | fertig |
 | LP-10 | Nullpunkte, Werkzeuge, Profilstände | offen |
 | LP-11 | Antasten und Werkzeuglänge | offen |
 | LP-12 | Probelauf | offen |

@@ -14,16 +14,16 @@ sagt es genauer, oft mit der Meldung von LinuxCNC.
 | `estop_active` | Not-Aus ist aktiv. | erst den Not-Aus entriegeln, dann einschalten |
 | `not_enabled` | Die Maschine ist nicht eingeschaltet. | erst einschalten |
 | `not_homed` | Nicht alle Achsen sind referenziert. | nach jedem Einschalten ist zuerst eine Referenzfahrt nötig |
-| `wrong_mode` | Das Kommando ist im aktuellen Modus nicht zulässig. | control.restart geht nur nach einem Ausfall, eine Profilaktivierung nur bei ausgeschalteter Maschine |
+| `wrong_mode` | Das Kommando ist im aktuellen Modus nicht zulässig. | control.restart geht nur nach einem Ausfall, eine Profilaktivierung und axis.leave_limit nur bei ausgeschalteter Maschine |
 | `busy` | Die Maschine ist beschäftigt. | die Maschine tut gerade etwas anderes, oder auf dieser Verbindung sind zu viele Kommandos offen |
-| `limit_violation` | Die angeforderte Bewegung überschreitet eine Maschinenbegrenzung. | Geschwindigkeit oder Ziel liegen außerhalb der Grenzen aus dem Profil |
+| `limit_violation` | Die angeforderte Bewegung überschreitet eine Maschinenbegrenzung. | Geschwindigkeit oder Ziel liegen außerhalb der Grenzen aus dem Profil, oder die Achse führe weiter auf ihren Endschalter |
 | `program_not_loaded` | Es ist kein Programm geladen. | erst ein Programm laden |
 | `wrong_program_state` | Das Programm ist nicht im erforderlichen Zustand. | es läuft, pausiert oder wartet gerade nichts, wozu das Kommando passt |
 | `jog_ended` | Der Jog ist schon beendet. Zum Weiterfahren neu drücken. | der Jog ist schon beendet, zum Weiterfahren neu drücken |
 | `not_executed` | LinuxCNC hat das Kommando nicht ausgeführt. | LinuxCNC hat das Kommando nicht ausgeführt, Stopp hat es beendet, oder die Anzeige davor war zu alt, message nennt den Grund |
 | `check_outdated` | Seit der Startprüfung hat sich etwas geändert. Bitte neu prüfen. | seit der Startprüfung hat sich etwas geändert, neu prüfen |
 | `start_blocked` | Die Startprüfung hat den Start gesperrt. | ein Befund der Startprüfung sperrt den Start |
-| `confirmation_required` | Ein Befund der Startprüfung ist noch nicht bestätigt. | ein Befund der Startprüfung ist nicht bestätigt, oder vor einer Referenzfahrt passt on_switch nicht zu den ausgelösten Referenzschaltern, message nennt ihn |
+| `confirmation_required` | Ein Befund der Startprüfung ist noch nicht bestätigt. | ein Befund der Startprüfung ist nicht bestätigt, oder vor einer Referenzfahrt passt on_switch nicht zu den ausgelösten Referenzschaltern, at_mark nennt eine Achse ohne Referenzschalter nicht, oder eine Warnung zum Profil ist nicht bestätigt, message nennt es |
 | `forbidden` | Diese Verbindung darf nicht bedienen. | diese Verbindung darf nur zusehen, ist nicht angemeldet, oder die Anfrage kommt von einer fremden Seite |
 | `invalid_params` | Die Kommando-Parameter sind ungültig. | ein Parameter fehlt oder hat einen unzulässigen Wert |
 | `not_found` | Das Kommando ist nicht verfügbar. | das Kommando, das Programm, das Profil oder diese Anforderung gibt es nicht |
@@ -44,6 +44,7 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `tool_missing` | ein Werkzeug steht nicht in der Tabelle |
 | `unsafe_code` | das Programm schreibt Dateien oder führt Befehle des Rechners aus |
 | `unsupported_code` | ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau |
+| `spindle_unable` | laut Profil kann die Spindel das nicht, nämlich links herum laufen oder eine Achse in ihrem Takt führen |
 | `tool_length_zero` | LinuxCNC rechnet mit der Werkzeuglänge 0, und es kommt auf sie an |
 | `tool_length_mismatch` | ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat, oder die Längenkorrektur verschiebt es zur Seite |
 | `tool_length_unused` | das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt |

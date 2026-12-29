@@ -6,18 +6,23 @@ Ein Maschinenprofil beschreibt eine Maschine: Verfahrwege, Geschwindigkeiten, Sp
 XorianCNC baut daraus die Einstellungen für LinuxCNC. Von Hand schreibt sie niemand mehr.
 
 > [!WARNING]
-> Mit LP-9 kommt eine neue Fassung („Profil 2“) mit Klemmenbezeichnungen statt GPIO-Nummern. Profile für echte Karten sollten bis dahin nur
-> Entwürfe bleiben.
+> Mit einer echten Mesa-Karte lief noch nichts davon. Geprüft ist es an einer nachgebildeten Karte am echten
+> LinuxCNC. Bis zur [Freigabestufe F2](inbetriebnahme.md#der-weg-zur-echten-maschine) keine Motoren anschließen.
 
 - [Aufbau](#aufbau)
+- [Welche Karten gehen](#welche-karten-gehen)
 - [Ein Profil anlegen](#ein-profil-anlegen)
 - [Welche Angaben man braucht](#welche-angaben-man-braucht)
-- [Regeln, die der Service prüft](#regeln-die-der-service-prüft)
+- [Öffner oder Schließer](#öffner-oder-schließer)
+- [Fehler und Warnungen](#fehler-und-warnungen)
+- [Was es noch nicht gibt](#was-es-noch-nicht-gibt)
+- [Alte Profile](#alte-profile)
 - [Was nicht ins Profil gehört](#was-nicht-ins-profil-gehört)
 
 ## Aufbau
 
-Ein Profil ist eine Textdatei im Format TOML. Dieser Ausschnitt beschreibt eine Achse:
+Ein Profil ist eine Textdatei im Format TOML. Es nennt jeden Anschluss so, wie er auf der Karte steht. Dieser
+Ausschnitt beschreibt eine Achse:
 
 ```toml
 [axes.x]
@@ -27,38 +32,76 @@ max_velocity_mm_min = 3000.0
 max_accel_mm_s2 = 300.0
 
 [axes.x.homing]
-sequence = 1
+method = "switch"          # sie sucht ihren Referenzschalter
+sequence = 1               # nach Z, denn Z hat die 0
 direction = "minus"
 velocity_mm_min = 600.0
+
+[axes.x.drive]
+type = "step_dir"
+channel = 0                # Schrittkanal der Karte
+steps_per_mm = 800.0
+reverse = false
+pulse_ns = 2500            # diese vier stehen im Datenblatt des Antriebs
+pause_ns = 2500
+dir_setup_ns = 5000
+dir_hold_ns = 5000
+fault = { input = 4, contact = "normally_closed" }
+
+[axes.x.switches]
+min = { input = 1, contact = "normally_closed" }
+max = { input = 2, contact = "normally_closed" }
+home = { input = 3, contact = "normally_closed" }
 ```
 
 | Abschnitt | Inhalt | Pflicht |
 |---|---|---|
-| `[machine]` | Name, Art, Einheit | ja |
-| `[controller]` | Simulator oder Mesa-Karte mit Adresse | ja |
-| `[axes.x]`, `[axes.y]`, `[axes.z]` | Verfahrweg, Geschwindigkeit, Beschleunigung, Referenzfahrt, Antrieb, Schalter | ja |
+| `profile_version` | `2` | ja |
+| `[machine]` | Name | ja |
+| `[controller]` | Simulator oder Mesa-Karte mit Kartentyp und Adresse | ja |
+| `[axes.x]`, `[axes.y]`, `[axes.z]` | Verfahrweg, Geschwindigkeit, Beschleunigung, Referenz | ja |
+| `[axes.x.drive]`, `[axes.x.switches]` | Antrieb und Schalter jeder Achse | bei einer Mesa-Karte |
 | `[spindle]` | Drehzahlen, Ansteuerung, Messwerte vom Umrichter | ja |
-| `[program]` | Werte für den Probelauf, zurzeit ohne Wirkung | ja |
-| `[safety]` | Rückmeldung des Not-Aus | bei einer Mesa-Karte |
+| `[coolant]` | Ausgänge für Kühlmittel und Nebel | nein |
+| `[safety.estop_feedback]` | Rückmeldung der Not-Aus-Kette | bei einer Mesa-Karte |
 | `[probe]` | Taster und Messtaster. Das Antasten ist zurzeit gesperrt, aber an einer Karte hält ein ausgelöster Taster jede Fahrt an | nein |
-| `[diagnostics]` | Hinweis für die Anzeige, dass Signale nur simuliert sind | nein |
 
 **Jedes Feld mit Grenzen und Bedeutung** nennt die [Nachschlageseite](referenz/maschinenprofil.md).
 
-Zwei Vorlagen liegen bei: [`sim.toml`](../../profiles/sim.toml) für den Simulator und
-[`uhpc-mill.toml`](../../profiles/uhpc-mill.toml) als Muster für eine Maschine mit Mesa-Karte. Das Muster
+Zwei Profile liegen bei: [`sim.toml`](../../profiles/sim.toml) für den Simulator und
+[`vorlage-mesa.toml`](../../profiles/vorlage-mesa.toml) als Vorlage für eine Maschine mit Mesa-Karte. Die Vorlage
 startet absichtlich nicht, solange noch ein `TODO` darin steht.
+
+## Welche Karten gehen
+
+| Karte | `board` | Eingänge | Ausgänge | Schrittkanäle | Drehzahl als |
+|---|---|---|---|---|---|
+| 7i76E, 7i76EU | `7i76e` | 32, Nummer 0 bis 31 | 16, dazu `spinena` und `spindir` | 5 | Analogsignal, Takt, nur ein/aus |
+| 7i95, 7i95T | `7i95` | 24, Nummer 0 bis 23 | 6 | 6 | Takt, nur ein/aus |
+| 7i96S | `7i96s` | 11, Nummer 0 bis 10 | 6 | 5 | Analogsignal, Takt, nur ein/aus |
+
+Drei Achsen mit allen Schaltern brauchen 15 bis 17 Eingänge. An der 7i96S müssen sich deshalb mehrere Schalter einen
+Eingang teilen. Das geht, siehe [Fehler und Warnungen](#fehler-und-warnungen).
+
+**Anschluss:** Die Karte braucht am Rechner einen eigenen Netzwerkanschluss, ohne Router oder Switch dazwischen. Er
+bekommt eine feste Adresse im selben Netz, zur Karte `192.168.1.121` etwa `192.168.1.1`. Die 7i76E braucht außerdem 24 V
+an ihren Klemmen, bevor die Steuerung startet.
+
+**Antwortet die Karte?** Im Assistenten fragt **„Steuerung erkennen“** die Karte nach ihrem Namen und sagt, ob sie zum
+Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nicht.
 
 ## Ein Profil anlegen
 
 1. Ansicht **„Konfiguration“** öffnen und die Rückfrage bestätigen.
 2. **„Entwurf aus Profil erstellen“** kopiert das aktive Profil. Es selbst lässt sich nicht ändern.
-3. Im **„Assistent“** Name, Art der Steuerung, Karte und Adresse eintragen. Alles andere, auch Achsen,
-   Schalter und Spindel, gehört in den **„Expertenmodus“**. Dort bearbeitet man den Text selbst.
+3. **Für eine Mesa-Karte** im **„Expertenmodus“** den ganzen Text durch den Inhalt von
+   [`vorlage-mesa.toml`](../../profiles/vorlage-mesa.toml) ersetzen und jede Zeile mit `TODO` ausfüllen. Der
+   **„Assistent“** kennt bisher nur Name, Art der Steuerung, Karte und Adresse.
 4. **„Entwurf speichern“** geht auch, wenn noch etwas fehlt.
-5. **„Prüfen“** nennt die Fehler, meist mit Stelle, erwartetem und gefundenem Wert. Nach jeder Korrektur noch
-   einmal prüfen: Manche Fehler zeigen sich erst, wenn andere behoben sind.
-6. Maschine ausschalten, dann **„Validiertes Profil aktivieren“**. Die Steuerung startet neu. Scheitert das,
+5. **„Prüfen“** nennt die Fehler, jeden mit Stelle, erwartetem und gefundenem Wert. Nach jeder Korrektur noch
+   einmal prüfen: Manche zeigen sich erst, wenn andere behoben sind.
+6. Ist kein Fehler mehr da, nennt es die **Warnungen**. Jede lesen und einzeln abhaken.
+7. Maschine ausschalten, dann **„Validiertes Profil aktivieren“**. Die Steuerung startet neu. Scheitert das,
    startet das vorige Profil wieder.
 
 **Werkzeuge und Nullpunkte gehören zum Profil.** Ein neues Profil hat noch keine Werkzeuge, und alle
@@ -73,23 +116,67 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 
 | Angabe | Woher |
 |---|---|
-| Verfahrwege | vom Schaltpunkt des Referenzschalters aus messen. Er liegt 1 mm außerhalb des Verfahrwegs. Lieber einige Millimeter weniger als bis zum Anschlag |
+| Verfahrwege | vom Schaltpunkt des Referenzschalters aus messen. Er liegt `backoff_mm` außerhalb des Verfahrwegs, ohne Angabe 1 mm. Lieber einige Millimeter weniger als bis zum Anschlag |
 | Schritte je Millimeter | Schritte je Umdrehung × Mikroschritte ÷ Spindelsteigung. Danach mit der Messuhr prüfen |
-| Höchstgeschwindigkeit, Beschleunigung | Datenblatt des Antriebs, dann vorsichtig herantasten |
-| Richtung und Reihenfolge der Referenzfahrt | **Z zuerst und nach oben,** damit das Werkzeug frei ist. Der Service prüft das nicht |
+| Pulszeiten (`pulse_ns`, `pause_ns`, `dir_setup_ns`, `dir_hold_ns`) | Datenblatt des Antriebs, in Nanosekunden. 2,5 µs sind 2500. Zu kurz verliert er Schritte, zu lang schafft er die Geschwindigkeit nicht. Das zweite rechnet die Prüfung nach |
+| Höchstgeschwindigkeit, Beschleunigung | Datenblatt des Antriebs, dann vorsichtig herantasten. Aus beiden folgt auch, wie lange die Achsen bei einem Ausfall noch bremsen dürfen |
+| Richtung und Reihenfolge der Referenzfahrt | **Z zuerst und nach oben,** damit das Werkzeug frei ist. Alles andere muss man bestätigen |
 | Eingänge und Ausgänge | Handbuch der Karte und eigener Schaltplan |
-| Drehzahlen der Spindel | Datenblatt |
+| Drehzahlen der Spindel, Hochlaufzeit `spinup_s` | Datenblatt, die Zeit gemessen. Ohne Signal „Drehzahl erreicht“ rechnet die Steuerung mit ihr aus, wann der Vorschub beginnen darf |
 
-## Regeln, die der Service prüft
+## Öffner oder Schließer
 
-- **Die Null der Z-Achse liegt oben:** `travel_max_mm = 0`, `travel_min_mm` ist negativ. Vor jedem
-  Werkzeugwechsel fährt Z dorthin.
-- **Die Reihenfolge der Referenzfahrt hat keine Lücke** und beginnt bei 0 oder 1. Sonst ließe LinuxCNC Achsen
-  aus.
-- **Eine Mesa-Karte braucht** Kartentyp, Adresse, Antriebe für alle Achsen, Spindel und die Rückmeldung des
-  Not-Aus.
-- **Fehlende Endschalter** sperren nichts, aber die Oberfläche warnt davor.
-- **Fehlende Referenzschalter** sperren an einer Karte die Referenzfahrt und damit jedes Fahren.
+Jeder Eingang braucht die Art seines Kontakts:
+
+- `normally_closed` ist ein **Öffner.** Im Ruhezustand fließt Strom. Reißt der Draht, sieht das aus wie ein
+  ausgelöster Schalter, und die Maschine hält an.
+- `normally_open` ist ein **Schließer.** Reißt sein Draht, merkt es niemand, und der Schutz ist weg.
+
+Für alles, was schützt, gehören Öffner an die Maschine. Bei der Rückmeldung des Not-Aus ist ein Schließer ein
+Fehler, bei Endschaltern und Störungsmeldungen eine Warnung.
+
+## Fehler und Warnungen
+
+**Ein Fehler sperrt die Aktivierung.** Einige Beispiele:
+
+- Die Klemme gibt es an dieser Karte nicht, oder sie ist doppelt vergeben.
+- Der Antrieb schafft mit seinen Pulszeiten die Geschwindigkeit nicht. Die Meldung rechnet es vor.
+- Die Null der Z-Achse liegt nicht oben (`travel_max_mm = 0`). Vor jedem Werkzeugwechsel fährt Z dorthin.
+- Die Reihenfolge der Referenzfahrt hat eine Lücke. LinuxCNC ließe sonst Achsen aus.
+
+**Eine Warnung ist erlaubt, hat aber Folgen.** Jede ist einzeln zu bestätigen. Danach steht sie dauerhaft unter
+**„Diagnose“**. Ändert jemand die Angabe, kommt die Frage neu.
+
+| Warnung | Was daran hängt |
+|---|---|
+| kein Endschalter an einem Ende | Dort endet die Fahrt erst am Anschlag |
+| Endschalter, Referenzschalter oder Störungsmeldung als Schließer | Ein abgerissener Draht fällt nicht auf |
+| ein Antrieb meldet keine Störung | Fällt er aus, fahren die anderen weiter |
+| mehrere Schalter an einem Eingang | Die Steuerung weiß nicht, welcher ausgelöst hat. Ist ein Referenzschalter dabei, schützt dort während seiner Referenzfahrt kein Endschalter |
+| Referenz von Hand | Steht die Achse nicht genau an ihrer Marke, stimmen Verfahrweg und Nullpunkte nicht |
+| Z referenziert nicht zuerst oder nicht nach oben | Ein Werkzeug über dem Teil trifft es, wenn X und Y fahren |
+| Freigabe für den Antrieb der Z-Achse | Bei „Maschine aus“ wird ihr Motor stromlos, und sie sinkt vielleicht ab |
+| die Spindel meldet weder Drehzahl noch Störung | Der Vorschub beginnt nach der gerechneten Zeit, auch wenn sie steht |
+| „Drehzahl erreicht“ als Öffner | Reißt der Draht, gilt sie als erreicht |
+| eine Achse bremst langsamer als eine Sekunde | Fällt die Steuerung aus, bleibt sie ohne Rampe stehen und verliert vielleicht Schritte |
+
+**An einem Eingang** dürfen sich nur Schalter treffen, die dasselbe bedeuten: mehrere Endschalter in Reihe, mehrere
+Störungsmeldungen, oder ein Referenzschalter zusammen mit dem Endschalter, zu dem die Achse ihn sucht.
+
+## Was es noch nicht gibt
+
+- **Zwei Motoren an einer Achse,** wie bei vielen Portalfräsen, und eine vierte Achse.
+- **Servos mit Drehgeber an der Karte.** Servos, die Takt und Richtung verstehen, gehen.
+- **Einen Drehgeber an der Spindel.** Programme mit `G33`, `G33.1`, `G76` oder `G95` starten an einer Karte deshalb
+  nicht. Ohne Ausgang für die Drehrichtung startet auch nichts mit `M4`, `G74` oder `G84`.
+- **Andere Karten.** Jede weitere ist eine Zeile in einer Tabelle, dazu ein Durchlauf der Tests, siehe
+  [ADR-0029](../adr/ADR-0029-profil-2-klemmen-statt-pins.md).
+
+## Alte Profile
+
+Bis zum 29. Dezember 2026 gab es eine andere Fassung, ohne `profile_version`. Ein altes Profil für den **Simulator**
+läuft weiter, der Service setzt es beim Laden um. Eines für eine **Karte** lehnt er ab. Gelaufen ist damit nie etwas, und
+was fehlt, steht nur in den Datenblättern. Also mit der Vorlage neu anfangen.
 
 ## Was nicht ins Profil gehört
 

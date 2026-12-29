@@ -43,6 +43,7 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 | `probe.abort` | immer | nein | nein |
 | `machine.enable` | immer | nein | nein |
 | `axis.home` | `idle` | nein | nein |
+| `axis.leave_limit` | `off`, `estop` | nein | nein |
 | `jog.start` | `idle`, `jogging` | ja | nein |
 | `jog.renew` | `jogging` | nein | nein |
 | `jog.increment` | `idle` | ja | nein |
@@ -78,7 +79,8 @@ gesperrten Funktionen lehnt er mit `not_available` ab.
 | `off` | `not_enabled` |
 
 Bei jeder anderen Tätigkeit ist der Grund `busy`, bei `program.pause`, `program.resume`
-und `tool_change.confirm` `wrong_program_state` und bei `jog.renew` `jog_ended`.
+und `tool_change.confirm` `wrong_program_state`, bei `jog.renew` `jog_ended` und bei
+`axis.leave_limit` `wrong_mode`.
 
 Die Reihenfolge ist fest: `not_available`, dann die Tätigkeit, dann `not_homed`, dann
 `program_not_loaded`. Danach prüft der Service Parameter, Profilgrenzen und beim Start die
@@ -95,15 +97,16 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 
 | Aktion | Wirkung | Angenommen heißt |
 |---|---|---|
-| `machine.enable` | Not-Aus zurücksetzen, alte Referenz verwerfen, Freigabekette schärfen, einschalten | Die Maschine ist ein |
+| `machine.enable` | Not-Aus zurücksetzen, alte Referenz verwerfen, Freigabekette schärfen, einschalten. Meldet ein Antrieb oder die Karte eine Störung, lehnt er mit `not_executed` ab. Konnte sich die Freigabekette beim Start der Steuerung noch nicht beweisen, holt er das vorher nach (ADR-0029) | Die Maschine ist ein |
 | `machine.disable` | Alles abbrechen, bremsen, ausschalten, auch wenn eine Achse nicht zum Stehen kommt | Die Maschine ist aus |
 | `program.stop`, `probe.abort` | Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025) | Alle Achsen stehen, nichts steht mehr aus |
 | `jog.stop` | Stopp-Leiter ab Stufe 1 | Die Achse bremst, das wird überwacht |
-| `axis.home` | Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Ohne Referenzschalter im Profil einer Karte `not_available`. Klemmt einer, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025) | Sie hat begonnen |
+| `axis.home` | Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Achsen ohne Referenzschalter setzt er dort, wo sie stehen, wenn `at_mark` sie nennt, sonst `confirmation_required`. Klemmt ein Schalter, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025) | Sie hat begonnen |
+| `axis.leave_limit` | Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn beide Endschalter an einem Eingang hängen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029) | Sie fährt |
 | `jog.start` | Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft | Die Achse fährt |
 | `jog.renew` | Frist verlängern, startet nie eine Bewegung | Der Jog läuft noch |
 | `jog.increment` | Ein Schritt. Ob er ganz gefahren wurde, wird geprüft | Er hat begonnen |
-| `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen, `M99` und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen, lehnt er mit `invalid_params` ab | LinuxCNC hat die Zeile angenommen |
+| `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen, `M99` und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen, lehnt er mit `invalid_params` ab, was die Spindel laut Profil nicht kann (ADR-0029), mit `not_available` | LinuxCNC hat die Zeile angenommen |
 | `wcs.set_active` | Koordinatensystem wählen, keine Bewegung | Es gilt |
 | `wcs.zero_axis` | Die jetzige Lage der Achse wird im gewählten Koordinatensystem zu 0, keine Bewegung. Eine Verschiebung dieser Achse (`G52`, `G92`) nimmt er vorher zurück. Mit `not_executed` lehnt er ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt, etwa nach einem abgebrochenen Wechsel | Der Nullpunkt gilt |
 | `override.set` | Vorschub, Eilgang oder Spindeldrehzahl in Prozent ändern, auch mitten in der Fahrt | LinuxCNC hat den Wert |
@@ -136,7 +139,7 @@ jedem Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann:
 
 | Verfällt mit | Verfällt nicht mit |
 |---|---|
-| `machine.enable`, `machine.disable`, `axis.home`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `tool_change.confirm` |
+| `machine.enable`, `machine.disable`, `axis.home`, `axis.leave_limit`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `tool_change.confirm` |
 
 Gezählt wird im Maschinenprozess, dem einzigen, durch den jedes Kommando geht. Er
 vergleicht den Zähler im selben Takt, in dem das Programm startet. Hat ein Programm mit
