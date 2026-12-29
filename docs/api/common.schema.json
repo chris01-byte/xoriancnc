@@ -11,6 +11,7 @@
       "description": "Sicherer Dateiname eines gespeicherten Programms ohne Pfadbestandteile."
     },
     "axis": { "enum": ["x", "y", "z"], "description": "Achse." },
+    "mesa_board": { "enum": ["7i76e", "7i95", "7i96s"], "description": "7i76e = 7i76E und 7i76EU; 7i95 = 7i95 und 7i95T; 7i96s = 7i96S (ADR-0029)." },
     "home_target": { "enum": ["x", "y", "z", "all"], "description": "Eine Achse oder all für alle, in der Reihenfolge aus dem Profil." },
     "position": {
       "type": "object",
@@ -65,7 +66,7 @@
     },
     "rejection_reason": {
       "type": "string",
-      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort. estop_active = erst den Not-Aus entriegeln, dann einschalten; not_enabled = erst einschalten; not_homed = nach jedem Einschalten ist zuerst eine Referenzfahrt nötig; wrong_mode = control.restart geht nur nach einem Ausfall, eine Profilaktivierung nur bei ausgeschalteter Maschine; busy = die Maschine tut gerade etwas anderes, oder auf dieser Verbindung sind zu viele Kommandos offen; limit_violation = Geschwindigkeit oder Ziel liegen außerhalb der Grenzen aus dem Profil; program_not_loaded = erst ein Programm laden; wrong_program_state = es läuft, pausiert oder wartet gerade nichts, wozu das Kommando passt; jog_ended = der Jog ist schon beendet, zum Weiterfahren neu drücken; not_executed = LinuxCNC hat das Kommando nicht ausgeführt, Stopp hat es beendet, oder die Anzeige davor war zu alt, message nennt den Grund; check_outdated = seit der Startprüfung hat sich etwas geändert, neu prüfen; start_blocked = ein Befund der Startprüfung sperrt den Start; confirmation_required = ein Befund der Startprüfung ist nicht bestätigt, oder vor einer Referenzfahrt passt on_switch nicht zu den ausgelösten Referenzschaltern, message nennt ihn; forbidden = diese Verbindung darf nur zusehen, ist nicht angemeldet, oder die Anfrage kommt von einer fremden Seite; invalid_params = ein Parameter fehlt oder hat einen unzulässigen Wert; not_found = das Kommando, das Programm, das Profil oder diese Anforderung gibt es nicht; wrong_tool = LinuxCNC wartet auf ein anderes Werkzeug, message nennt es; not_available = die Funktion ist gesperrt, oder das Profil sieht sie nicht vor; control_starting = die Steuerung startet noch; control_failed = die Steuerung ist ausgefallen, link.linuxcnc_failure nennt die Ursache; profile_invalid = das Profil ist nicht vollständig und gültig; internal_error = unerwarteter Fehler im Service, Einzelheiten stehen im Protokoll.",
+      "description": "Maschinenlesbarer Ablehnungsgrund einer Kommandoantwort. estop_active = erst den Not-Aus entriegeln, dann einschalten; not_enabled = erst einschalten; not_homed = nach jedem Einschalten ist zuerst eine Referenzfahrt nötig; wrong_mode = control.restart geht nur nach einem Ausfall, eine Profilaktivierung und axis.leave_limit nur bei ausgeschalteter Maschine; busy = die Maschine tut gerade etwas anderes, oder auf dieser Verbindung sind zu viele Kommandos offen; limit_violation = Geschwindigkeit oder Ziel liegen außerhalb der Grenzen aus dem Profil, oder die Achse führe weiter auf ihren Endschalter; program_not_loaded = erst ein Programm laden; wrong_program_state = es läuft, pausiert oder wartet gerade nichts, wozu das Kommando passt; jog_ended = der Jog ist schon beendet, zum Weiterfahren neu drücken; not_executed = LinuxCNC hat das Kommando nicht ausgeführt, Stopp hat es beendet, oder die Anzeige davor war zu alt, message nennt den Grund; check_outdated = seit der Startprüfung hat sich etwas geändert, neu prüfen; start_blocked = ein Befund der Startprüfung sperrt den Start; confirmation_required = ein Befund der Startprüfung ist nicht bestätigt, oder vor einer Referenzfahrt passt on_switch nicht zu den ausgelösten Referenzschaltern, at_mark nennt eine Achse ohne Referenzschalter nicht, oder eine Warnung zum Profil ist nicht bestätigt, message nennt es; forbidden = diese Verbindung darf nur zusehen, ist nicht angemeldet, oder die Anfrage kommt von einer fremden Seite; invalid_params = ein Parameter fehlt oder hat einen unzulässigen Wert; not_found = das Kommando, das Programm, das Profil oder diese Anforderung gibt es nicht; wrong_tool = LinuxCNC wartet auf ein anderes Werkzeug, message nennt es; not_available = die Funktion ist gesperrt, oder das Profil sieht sie nicht vor; control_starting = die Steuerung startet noch; control_failed = die Steuerung ist ausgefallen, link.linuxcnc_failure nennt die Ursache; profile_invalid = das Profil ist nicht vollständig und gültig; internal_error = unerwarteter Fehler im Service, Einzelheiten stehen im Protokoll.",
       "enum": [
         "estop_active",
         "not_enabled",
@@ -109,11 +110,11 @@
         },
         "card": {
           "type": ["boolean", "null"],
-          "description": "true, solange die Mesa-Karte weder ihren Watchdog noch Paketverluste meldet. Bis LP-9 immer null."
+          "description": "true, solange die Mesa-Karte weder ihren Watchdog noch Paketverluste meldet. Im Simulator null."
         },
         "drives": {
           "type": ["boolean", "null"],
-          "description": "true, solange kein Antrieb eine Störung meldet. Bis LP-9 immer null."
+          "description": "true, solange weder ein Antrieb noch die Spindel eine Störung meldet. null, wenn das Profil keine Störungsmeldung nennt."
         },
         "estop_chain": {
           "type": "boolean",

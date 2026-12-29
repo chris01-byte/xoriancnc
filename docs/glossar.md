@@ -34,6 +34,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Ereignis                 | `event`             | Nachricht des Service, dass etwas geschehen ist. Was gerade gilt, steht nur im Status. |
 | Erkennung                | `detect`            | Lesende Bestimmung von Steuerungstyp, Erreichbarkeit und Firmware. |
 | Fehler                   | `error`             | Zustand/Meldung, die den Betrieb stoppt oder verhindert. |
+| Klemme                   | `terminal`          | Anschluss an der Mesa-Karte, mit der Nummer, die dort im Handbuch steht (ADR-0029). |
 | Netzfreigabe             | `network_access`, `lan_access` | Andere Geräte dürfen zusehen. Eingerichtet wird sie auf dem Rechner in `/etc/xoriancnc/lan-access.toml`, nicht im Profil (ADR-0028). |
 | Freigabekette            | `release`           | Schaltung im Echtzeitteil, die Achsen und Spindel nur bei laufendem Lebenszeichen freigibt (ADR-0024). |
 | Geprüfter Bereich        | `checked_range`     | Fahrbereich aus der Startprüfung. Verlässt eine Achse ihn im Lauf, hält das Programm an (ADR-0025). |
@@ -69,6 +70,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Nicht lesbar             | `invalid`           | Feld des Status, das gerade fehlt, weil es sich nicht lesen lässt. Alle anderen gelten weiter (ADR-0034). |
 | Not-Aus                  | `estop`             | Hardware-Notabschaltung; UI spiegelt nur den Zustand. |
 | Offene Bestätigung       | `pending`           | Worauf die Maschine wartet, bis jemand bestätigt, etwa ein Werkzeugwechsel. Steht im Status. |
+| Öffner                   | `normally_closed`   | Kontakt, der im Ruhezustand leitet. Ein abgerissener Draht wirkt wie ausgelöst und fällt auf. |
 | Original                 | `source`            | Gespeichertes Programm, aus dem eine Laufkopie entstand. Es darf sich danach ändern. |
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
 | Programm                 | `program`           | G-Code-Datei. |
@@ -76,15 +78,19 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Rahmen                   | `frame`             | Was in jeder Ansicht an derselben Stelle steht: Kopfzeile, Istwerte, Tastenreihen (ADR-0035). |
 | Protokoll                | `log`               | Aufzeichnung von Kommandos, Zustandswechseln, Meldungen und Störungen, eine Datei je Monat. |
 | Beobachten               | `observer`          | Rolle im Netz: Status, Meldungen und das geladene Programm sehen, sonst nichts, auch nicht anhalten (ADR-0028). |
+| Referenz von Hand        | `manual`            | Jemand stellt die Achse an ihre Marke und sagt es der Steuerung, statt dass sie einen Schalter sucht. |
 | Referenzfahrt            | `homing`            | Achsen auf definierte Maschinenposition fahren. |
 | Restweg                  | `dtg`               | Distance to go — verbleibender Weg des aktuellen Satzes. |
 | Satz / Zeile             | `line`              | Einzelne G-Code-Zeile. |
+| Schließer                | `normally_open`     | Kontakt, der erst beim Auslösen leitet. Ein abgerissener Draht bleibt unbemerkt. |
 | Schrittweite             | `step`              | So weit fährt ein Druck beim Joggen: 0,01, 0,1 oder 1 mm. |
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Solllage                 | `commanded_position` | Wohin LinuxCNC die Achsen zuletzt geschickt hat. Die gemessene Lage weicht davon ab. |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
 | Spindel steht            | `at_rest`, `spindle_at_rest` | Der Umrichter misst unter 5 U/min, und zwar nach dem letzten Ein- oder Ausschalten. Dass sie ausgeschaltet ist, genügt nicht (ADR-0027). |
 | Auslauf                  | `at_rest: false`    | Die Spindel ist ausgeschaltet und dreht noch. |
+| Störungsmeldung          | `fault`             | Signal eines Antriebs oder des Umrichters, dass er nicht mehr kann. Es hält alle Achsen an. |
+| Warnung zum Profil       | `profile_warning`   | Erlaubte Angabe mit Folgen, die der Bediener vor dem Aktivieren einzeln bestätigt. |
 | Zweifelhaftes Werkzeug   | `doubtful_numbers`  | Steckt nach einem abgebrochenen Wechsel vielleicht schon, obwohl LinuxCNC noch mit dem vorigen rechnet. |
 | Referenzschalter         | `home` / `on_switch` | Schalter, an dem eine Achse ihre Maschinenposition findet. `on_switch` nennt Achsen, die nach Augenschein darauf stehen. |
 | Steuerung                | `control`           | LinuxCNC samt Maschinenprozess. Sie startet, ist bereit oder ausgefallen, unabhängig vom Service. |

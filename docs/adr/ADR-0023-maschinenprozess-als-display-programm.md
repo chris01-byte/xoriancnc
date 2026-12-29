@@ -4,7 +4,8 @@
 
 **Datum:** 2026-12-23
 
-**Verhältnis:** ergänzt ADR-0001, löst ADR-0009 ab, ändert ADR-0017 und ADR-0018
+**Verhältnis:** ergänzt ADR-0001, löst ADR-0009 ab, ändert ADR-0017 und ADR-0018, geändert durch
+ADR-0029 (wie lange die Steuerung schweigen darf)
 
 ## Kontext
 
@@ -42,10 +43,11 @@ LinuxCNC.
 - **Kommandos verfallen.** Jedes trägt seine Sendezeit. Kommt es mehr als 0,5 s zu
   spät an, etwa nach einem Hänger, wird es abgelehnt statt ausgeführt. Nur was
   anhält, verfällt nie.
-- **Schweigen.** Hört der Service 0,5 s nichts, gilt die Steuerung als ausgefallen,
-  und er beendet sie. So lange schweigt nur ein Maschinenprozess ohne Takt, die
-  Freigabekette hat dann schon ausgelöst. Zurück kehrt er nicht: Niemand wüsste, was
-  inzwischen lief, etwa ein Jog ohne Totmann.
+- **Schweigen.** Hört der Service nichts mehr, gilt die Steuerung als ausgefallen, und er
+  beendet sie: 0,2 s, nachdem die Freigabekette abgeschaltet hat (ADR-0029), im Simulator nach
+  0,7 s. Früher nähme er bremsenden Achsen den Echtzeitteil weg. Zurück kehrt ein
+  Maschinenprozess ohne Takt nicht: Niemand wüsste, was inzwischen lief, etwa ein Jog ohne
+  Totmann.
 - **LinuxCNC muss mitarbeiten.** Zwei Fälle bemerkt sonst niemand, weil alle Prozesse
   noch leben. In beiden endet die Steuerung.
   - LinuxCNC meldet 0,5 s nach dem Öffnen der Not-Aus-Kette noch „ein". Dann hängt

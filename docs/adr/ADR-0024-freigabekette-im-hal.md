@@ -4,7 +4,8 @@
 
 **Datum:** 2026-12-23
 
-**Verhältnis:** ergänzt ADR-0015
+**Verhältnis:** ergänzt ADR-0015, geändert durch ADR-0029 (wann die Freigabe endet, Karte und
+Antriebe als weitere Glieder, wann der Selbsttest läuft)
 
 ## Kontext
 
@@ -22,7 +23,7 @@ LinuxCNC-Bausteinen und läuft im Takt der Achsregelung.
 | Lebenszeichen fehlt seit | Baustein | Wirkung |
 |---|---|---|
 | 0,15 s | `oneshot` | `motion.feed-inhibit` und `motion.jog-stop`: Programme und Jogs bremsen geregelt |
-| 0,30 s | `watchdog` und Tor `logic` | `motion.enable` aus: Achsen und Spindelausgang werden abgeschaltet |
+| 0,30 s, seit ADR-0029 je nach Maschine bis 1,15 s | `watchdog` und Tor `logic` | `motion.enable` aus: Achsen und Spindelausgang werden abgeschaltet |
 
 - **Ein Tor hinter dem Watchdog.** Solange der Baustein `watchdog` nicht scharf ist,
   überwacht er nichts und behält seinen Ausgang. Das Handbuch sagt etwas anderes.
@@ -51,8 +52,8 @@ Der Status zeigt die Kette im Feld `release`. Es ist reine Anzeige.
 
 ## Konsequenzen
 
-- Ein Start dauert durch den Selbsttest etwa eine halbe Sekunde länger.
-- Setzt das Lebenszeichen kurz aus (0,15 bis 0,3 s), bremst die Maschine. Ein
+- Ein Start dauert durch den Selbsttest eine halbe bis anderthalb Sekunden länger.
+- Setzt das Lebenszeichen kurz aus (ab 0,15 s, bis die Freigabe endet), bremst die Maschine. Ein
   Programm fährt danach von selbst weiter, ein Jog endet. Gemessen wurden zwischen
   zwei Lebenszeichen höchstens 87 ms unter Volllast und 91 ms nach einem Not-Aus.
 - **LinuxCNC darf nie auf die Platte warten.** Es schreibt seine Parameterdatei bei jeder
@@ -61,13 +62,14 @@ Der Status zeigt die Kette im Feld `release`. Es ist reine Anzeige.
   deshalb im Speicher (`/dev/shm`), der Service sichert jede Änderung binnen 0,3 s auf die
   Platte (`core/parameter_file.py`), mit den Nullpunkten, die gelten (ADR-0025).
 - Beim Abschalten endet die Schrittausgabe ohne Rampe. Deshalb bremst die erste
-  Stufe vorher, 0,15 s lang. Bei 300 mm/s² reicht das auf einer Geraden bis 2700 mm/min,
-  auf Bögen und an einer schweren Maschine nicht (ADR-0025). Dann enden die Achsen aus dem
-  Rest ihrer Geschwindigkeit. Nach einem Auslösen immer neu referenzieren.
-- **Die Referenzfahrt hat keine erste Stufe**, LinuxCNC bietet dafür keinen Eingang.
-  Sie endet nach 0,3 s aus voller Fahrt. Wer sie danach wiederholt, bekommt die
-  richtige Lage trotzdem.
-- Störungen der Karte und der Antriebe kommen mit LP-9 in dieselbe Kette. Bis dahin
+  Stufe vorher. Anfangs hatte dafür jede Maschine 0,15 s, seit ADR-0029 so lange, wie ihre
+  langsamste Achse aus voller Fahrt braucht, höchstens eine Sekunde. Auf Bögen reicht auch
+  das nicht immer (ADR-0025). Dann enden die Achsen aus dem Rest ihrer Geschwindigkeit. Nach
+  einem Auslösen immer neu referenzieren.
+- **Die Referenzfahrt hat keine erste Stufe**, LinuxCNC bietet dafür keinen Eingang. Sie
+  läuft weiter, bis die Freigabe endet, und steht dann ohne Rampe. Die Endschalter halten
+  sie auch in dieser Zeit an. Wer sie danach wiederholt, bekommt die richtige Lage trotzdem.
+- Störungen der Karte und der Antriebe gehören seit ADR-0029 zur selben Kette. Im Simulator
   meldet `release` dafür `null`.
 - Die Kette **ersetzt keinen Not-Aus**. Der trennt die Motorleistung in Hardware.
 

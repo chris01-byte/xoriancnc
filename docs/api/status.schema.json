@@ -214,7 +214,10 @@
           "type": "object",
           "description": "Was an den Ein- und Ausgängen anliegt, nur zum Ansehen. false bedeutet nicht aktiv; fehlende physische Eingänge werden über warnings kenntlich gemacht. Nur eine Referenzfahrt richtet sich danach, und zwar nach limits.*.home.",
           "properties": {
-            "limits": { "$ref": "#/$defs/limit_states", "description": "End- und Referenzschalter je Achse, true = ausgelöst." },
+            "limits": { "$ref": "#/$defs/limit_states", "description": "End- und Referenzschalter je Achse. true = ausgelöst, null = laut Profil nicht angeschlossen." },
+            "drive_faults": { "$ref": "#/$defs/axis_faults", "description": "Störungsmeldung des Antriebs je Achse. null = laut Profil nicht angeschlossen, im Simulator immer." },
+            "spindle_fault": { "type": ["boolean", "null"], "description": "Störungsmeldung der Spindel, null wie bei drive_faults." },
+            "spindle_at_speed": { "type": ["boolean", "null"], "description": "Die Drehzahl gilt als erreicht, gemeldet oder gerechnet. null im Simulator." },
             "probe": { "type": "boolean", "description": "Live-Zustand des konfigurierten Tastersignals; reine Beobachtung." },
             "probe_configured": { "type": "boolean", "description": "Ob das aktive Profil einen vollständigen Tasterblock enthält; keine Bewegungsfreigabe." },
             "toolsetter_configured": { "type": "boolean", "description": "Ob der aktive Tasterblock einen festen Messtaster enthält; keine Bewegungsfreigabe." },
@@ -230,9 +233,9 @@
               "description": "Die Rückmeldung der Not-Aus-Kette kommt an, Not-Aus ist also nicht gedrückt."
             },
             "spindle_enable": { "type": "boolean", "description": "true, solange die Spindel freigegeben ist." },
-            "warnings": { "type": "array", "items": { "type": "string" }, "description": "Was am aktiven Profil fehlt oder auffällt, auf Deutsch." }
+            "warnings": { "type": "array", "items": { "type": "string" }, "description": "Die Warnungen zum aktiven Profil, auf Deutsch. Der Bediener hat sie beim Aktivieren bestätigt." }
           },
-          "required": ["limits", "probe", "probe_configured", "toolsetter_configured", "probe_parameters", "estop_feedback", "spindle_enable", "warnings"],
+          "required": ["limits", "drive_faults", "spindle_fault", "spindle_at_speed", "probe", "probe_configured", "toolsetter_configured", "probe_parameters", "estop_feedback", "spindle_enable", "warnings"],
           "additionalProperties": false
         },
         "link": {
@@ -322,10 +325,11 @@
           "type": "object",
           "description": "Wie diese Achse ihre Referenz sucht.",
           "properties": {
-            "sequence": { "type": "integer", "minimum": 0, "description": "Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen. Lücken gibt es nicht." },
-            "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht die Achse ihren Schalter. Ist er schon ausgelöst (io.limits.*.home), fährt sie zuerst in die andere, bis er frei wird." }
+            "method": { "enum": ["switch", "manual"], "description": "switch = sie sucht ihren Referenzschalter. manual = der Bediener stellt sie an ihre Marke, sie bewegt sich nicht." },
+            "sequence": { "type": "integer", "minimum": 0, "description": "Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen. Lücken gibt es nicht. Achsen von Hand kommen zuletzt." },
+            "direction": { "enum": ["plus", "minus", null], "description": "In diese Richtung sucht die Achse ihren Schalter. Ist er schon ausgelöst (io.limits.*.home), fährt sie zuerst in die andere, bis er frei wird. null bei manual." }
           },
-          "required": ["sequence", "direction"],
+          "required": ["method", "sequence", "direction"],
           "additionalProperties": false
         }
       },
@@ -391,11 +395,21 @@
     "axis_limit_states": {
       "type": "object",
       "properties": {
-        "min": { "type": "boolean", "description": "Endschalter am unteren Ende." },
-        "max": { "type": "boolean", "description": "Endschalter am oberen Ende." },
-        "home": { "type": "boolean", "description": "Referenzschalter." }
+        "min": { "type": ["boolean", "null"], "description": "Endschalter am unteren Ende." },
+        "max": { "type": ["boolean", "null"], "description": "Endschalter am oberen Ende." },
+        "home": { "type": ["boolean", "null"], "description": "Referenzschalter." }
       },
       "required": ["min", "max", "home"],
+      "additionalProperties": false
+    },
+    "axis_faults": {
+      "type": "object",
+      "properties": {
+        "x": { "type": ["boolean", "null"] },
+        "y": { "type": ["boolean", "null"] },
+        "z": { "type": ["boolean", "null"] }
+      },
+      "required": ["x", "y", "z"],
       "additionalProperties": false
     },
     "limit_states": {

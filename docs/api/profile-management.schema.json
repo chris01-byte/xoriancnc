@@ -48,15 +48,37 @@
       "required": ["path", "expected", "found", "message"],
       "additionalProperties": false
     },
+    "profile_warning": {
+      "type": "object",
+      "description": "Erlaubt, aber mit Folgen, die der Bediener kennen muss. Jede bestätigt er einzeln, bevor das Profil gilt (ADR-0029).",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "Kennung dieser Warnung an dieser Stelle. Sie ändert sich, wenn sich die Angabe ändert." },
+        "path": { "type": "string", "minLength": 1, "description": "Stelle im Profil, etwa axes.x.switches.min." },
+        "message": { "type": "string", "minLength": 1, "description": "Was es bedeutet, auf Deutsch." }
+      },
+      "required": ["id", "path", "message"],
+      "additionalProperties": false
+    },
     "profile_validation": {
       "type": "object",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "name": { "$ref": "#/$defs/profile_name" },
         "valid": { "type": "boolean" },
-        "errors": { "type": "array", "items": { "$ref": "#/$defs/validation_error" } }
+        "errors": { "type": "array", "items": { "$ref": "#/$defs/validation_error" } },
+        "warnings": { "type": "array", "items": { "$ref": "#/$defs/profile_warning" }, "description": "Leer, solange es Fehler gibt." }
       },
-      "required": ["v", "name", "valid", "errors"],
+      "required": ["v", "name", "valid", "errors", "warnings"],
+      "additionalProperties": false
+    },
+    "profile_activation_request": {
+      "type": "object",
+      "description": "Auftrag zur Aktivierung. confirmed nennt die Kennungen aller Warnungen, die der Bediener bestätigt hat. Fehlt eine, wird er mit confirmation_required abgelehnt.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "confirmed": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 100, "uniqueItems": true }
+      },
+      "required": ["v", "confirmed"],
       "additionalProperties": false
     },
     "profile_activation": {
@@ -81,6 +103,7 @@
     },
     "controller_detection": {
       "type": "object",
+      "description": "Wer meldet sich unter der Adresse aus dem Profil? Der Service fragt die Karte nach ihrem Namen und schreibt nichts. Solange die Steuerung mit einer Karte läuft, fragt er nicht, denn das störte ihren Treiber.",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "action": { "const": "controller.detect" },
@@ -89,13 +112,12 @@
           "type": "object",
           "properties": {
             "type": { "enum": ["sim", "mesa"] },
-            "board": { "anyOf": [{ "enum": ["7i95", "7i76e"] }, { "type": "null" }] },
-            "reachable": { "type": "boolean" },
-            "firmware": { "type": ["string", "null"] },
-            "target_check": { "type": "boolean" },
+            "board": { "anyOf": [{ "$ref": "common.schema.json#/$defs/mesa_board" }, { "type": "null" }], "description": "Karte laut Profil." },
+            "card": { "type": ["string", "null"], "description": "So nennt sich die Karte selbst, etwa 7I76EU. null, wenn niemand geantwortet hat." },
+            "matches": { "type": ["boolean", "null"], "description": "true, wenn das die Karte aus dem Profil ist. null, wenn sich das nicht sagen lässt." },
             "message": { "type": "string", "minLength": 1 }
           },
-          "required": ["type", "board", "reachable", "firmware", "target_check", "message"],
+          "required": ["type", "board", "card", "matches", "message"],
           "additionalProperties": false
         }
       },

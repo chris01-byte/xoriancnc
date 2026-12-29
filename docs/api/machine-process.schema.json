@@ -37,6 +37,7 @@
             "machine.enable",
             "machine.disable",
             "axis.home",
+            "axis.leave_limit",
             "jog.start",
             "jog.renew",
             "jog.stop",
@@ -89,6 +90,10 @@
         {
           "if": { "properties": { "name": { "const": "axis.home" } } },
           "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.axis.home" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "axis.leave_limit" } } },
+          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.axis.leave_limit" } } }
         },
         {
           "if": { "properties": { "name": { "const": "jog.start" } } },
@@ -327,13 +332,19 @@
         "activity": { "$ref": "common.schema.json#/$defs/activity" },
         "machine": { "$ref": "#/$defs/machine" },
         "release": { "$ref": "common.schema.json#/$defs/release" },
+        "inputs": {
+          "type": "object",
+          "description": "Eingänge der Karte, benannt nach ihrer Aufgabe: x-min, x-home, x-fault, spindle-fault, at-speed, probe. true = ausgelöst, gemeldet oder erreicht. Im Simulator leer.",
+          "propertyNames": { "pattern": "^([xyz]-(min|max|home|fault)|spindle-fault|at-speed|probe)$" },
+          "additionalProperties": { "type": "boolean" }
+        },
         "longest_gap_ms": {
           "type": "number",
           "minimum": 0,
           "description": "Längster Abstand zweier Lebenszeichen seit der Bereitschaft. Ab 150 ms bremst die Freigabekette, ab 300 ms schaltet sie ab."
         }
       },
-      "required": ["v", "type", "measured_at", "activity", "machine", "release", "longest_gap_ms"],
+      "required": ["v", "type", "measured_at", "activity", "machine", "release", "inputs", "longest_gap_ms"],
       "additionalProperties": false
     },
     "machine": {

@@ -24,6 +24,7 @@
             "machine.disable",
             "control.restart",
             "axis.home",
+            "axis.leave_limit",
             "jog.start",
             "jog.renew",
             "jog.stop",
@@ -80,6 +81,10 @@
         {
           "if": { "properties": { "action": { "const": "axis.home" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.axis.home" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "axis.leave_limit" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.axis.leave_limit" } } }
         },
         {
           "if": { "properties": { "action": { "const": "jog.start" } }, "required": ["action"] },
@@ -237,9 +242,28 @@
           "items": { "$ref": "common.schema.json#/$defs/axis" },
           "uniqueItems": true,
           "description": "Achsen, die nach Augenschein des Bedieners wirklich auf ihrem ausgelösten Referenzschalter stehen (io.limits.*.home). Nennt es andere als die ausgelösten, folgt confirmation_required: Eine Achse fährt von einem ausgelösten Schalter zuerst weg, entgegen der Richtung im Profil, und ein Schalter, der trotz Achse nicht auslöst, ist defekt. Achsen, die nicht fahren, zählen nicht."
+        },
+        "at_mark": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/axis" },
+          "uniqueItems": true,
+          "description": "Achsen mit Referenz von Hand (axes.*.homing.method), die der Bediener an ihre Marke gestellt hat. Fehlt eine davon, folgt confirmation_required."
         }
       },
       "required": ["axis"],
+      "additionalProperties": false
+    },
+    "params.axis.leave_limit": {
+      "type": "object",
+      "description": "Fährt eine Achse langsam von ihrem ausgelösten Endschalter weg (io.limits.*). Geht nur bei ausgeschalteter Maschine, danach ist sie ein und nicht referenziert.",
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "direction": {
+          "enum": ["plus", "minus"],
+          "description": "Weg vom Schalter. Ist nur einer der beiden Endschalter ausgelöst, lehnt der Service die falsche Richtung ab, und die Achse fährt 5 mm. Hängen beide an einem Eingang, weiß nur der Bediener die Richtung, und sie fährt 1 mm."
+        }
+      },
+      "required": ["axis", "direction"],
       "additionalProperties": false
     },
     "params.jog.start": {

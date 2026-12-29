@@ -1,19 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "profile.schema.json",
-  "title": "XorianCNC machine profile (v1, draft)",
-  "description": "Wird nach dem TOML-Parsen auf die entstandene Struktur angewendet (ADR-0003). Ein Profil ist die vollständige, überprüfbare Quelle für Bewegungsgrenzen und Mesa-Verdrahtung; der Generator erfindet keine Maschinenwerte.",
+  "title": "XorianCNC Maschinenprofil, Version 2",
+  "description": "Wird nach dem TOML-Parsen auf die entstandene Struktur angewendet (ADR-0003, ADR-0029). Ein Profil nennt Klemmen so, wie sie auf der Karte stehen, die Art jedes Kontakts und die Zeiten aus den Datenblättern. Was fehlt, erfindet der Generator nicht. Was das Schema nicht ausdrücken kann, prüft der Service, etwa ob es eine Klemme an dieser Karte gibt.",
   "type": "object",
   "properties": {
+    "profile_version": { "const": 2, "description": "Fassung dieses Formats." },
     "machine": {
       "type": "object",
-      "description": "Name und Art der Maschine.",
+      "description": "Name der Maschine.",
       "properties": {
-        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Frei wählbar, nur druckbare Zeichen, auch kein geschütztes Leerzeichen." },
-        "type": { "const": "mill", "description": "Bisher gibt es nur Fräsmaschinen." },
-        "units": { "const": "mm", "description": "Das Profil rechnet in Millimetern. Ein Programm darf trotzdem in Zoll geschrieben sein (G20)." }
+        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Frei wählbar, nur druckbare Zeichen, auch kein geschütztes Leerzeichen." }
       },
-      "required": ["name", "type", "units"],
+      "required": ["name"],
       "additionalProperties": false
     },
     "controller": {
@@ -21,103 +20,221 @@
       "description": "Was die Achsen und die Spindel ansteuert.",
       "properties": {
         "type": { "enum": ["sim", "mesa"], "description": "sim = LinuxCNC-Simulator ohne Hardware; mesa = Mesa-Karte am Netzwerkkabel." },
-        "board": { "enum": ["7i95", "7i76e"], "description": "Kartentyp. Nur bei mesa, dort Pflicht." },
+        "board": { "$ref": "common.schema.json#/$defs/mesa_board", "description": "Kartentyp. Nur bei mesa, dort Pflicht." },
         "ip": { "type": "string", "format": "ipv4", "description": "Feste Adresse der Karte. Nur bei mesa, dort Pflicht." }
       },
       "required": ["type"],
       "additionalProperties": false,
-      "if": { "properties": { "type": { "const": "mesa" } } },
-      "then": { "required": ["type", "board", "ip"] },
-      "else": { "not": { "anyOf": [{ "required": ["board"] }, { "required": ["ip"] }] } }
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "mesa" } }, "required": ["type"] },
+          "then": { "required": ["board", "ip"] }
+        }
+      ]
     },
-    "network": {
-      "type": "object",
-      "deprecated": true,
-      "description": "Ohne Wirkung seit ADR-0028: Ob andere Geräte zusehen dürfen, legt der Rechner fest, nicht das Profil. Ältere Profile dürfen den Abschnitt noch enthalten, mit Profil 2 entfällt er.",
-      "properties": {
-        "bind_address": { "type": "string", "format": "ipv4", "description": "Ohne Wirkung." }
-      },
-      "required": ["bind_address"],
-      "additionalProperties": false
-    },
-    "axes": { "$ref": "#/$defs/axes_config" },
-    "spindle": { "$ref": "#/$defs/spindle_config" },
-    "program": {
-      "type": "object",
-      "description": "Explizite Sicherheitswerte für den Probelauf; der Service erfindet keinen Z-Abstand.",
-      "properties": {
-        "dry_run_z_lift_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Abstand in mm, den Z im Probelauf halten soll. Ohne Wirkung, solange der Probelauf gesperrt ist (bis LP-12)." }
-      },
-      "required": ["dry_run_z_lift_mm"],
-      "additionalProperties": false
-    },
-    "probe": { "$ref": "#/$defs/probe_config" },
     "safety": {
       "type": "object",
       "description": "Eingänge, die mit der Sicherheit zu tun haben. Den Not-Aus selbst schaltet immer die Hardware. Bei mesa Pflicht.",
-      "properties": { "estop_feedback": { "$ref": "#/$defs/input_signal", "description": "Rückmeldung der Not-Aus-Kette: Hier liegt ein Signal an, solange sie geschlossen ist." } },
+      "properties": {
+        "estop_feedback": { "$ref": "#/$defs/input_signal", "description": "Rückmeldung der Not-Aus-Kette: Hier fließt Strom, solange sie geschlossen ist. Nur als Öffner erlaubt, sonst bliebe ein abgerissener Draht unbemerkt." }
+      },
       "required": ["estop_feedback"],
       "additionalProperties": false
     },
-    "diagnostics": {
-      "type": "object",
-      "description": "Hinweise für die Anzeige.",
-      "properties": { "simulated_io": { "type": "boolean", "description": "Kennzeichnet reine Simulationssignale; es wird keine Hardware abgeleitet." } },
-      "required": ["simulated_io"],
-      "additionalProperties": false
-    }
+    "axes": { "$ref": "#/$defs/axes" },
+    "spindle": { "$ref": "#/$defs/spindle" },
+    "coolant": { "$ref": "#/$defs/coolant" },
+    "probe": { "$ref": "#/$defs/probe" }
   },
-  "required": ["machine", "controller", "axes", "spindle", "program"],
+  "required": ["profile_version", "machine", "controller", "axes", "spindle"],
   "additionalProperties": false,
   "allOf": [
     {
-      "if": { "properties": { "controller": { "properties": { "type": { "const": "mesa" } }, "required": ["type"] } } },
+      "if": {
+        "properties": { "controller": { "properties": { "type": { "const": "mesa" } }, "required": ["type"] } },
+        "required": ["controller"]
+      },
       "then": {
-        "properties": { "axes": { "$ref": "#/$defs/mesa_axes_config" }, "spindle": { "$ref": "#/$defs/mesa_spindle_config" } },
-        "required": ["safety"]
+        "required": ["safety"],
+        "properties": {
+          "axes": {
+            "properties": {
+              "x": { "required": ["drive", "switches"] },
+              "y": { "required": ["drive", "switches"] },
+              "z": { "required": ["drive", "switches"] }
+            }
+          },
+          "spindle": { "required": ["output", "enable", "spinup_s"] }
+        }
       }
     }
   ],
   "$defs": {
-    "axis_config": {
+    "input_signal": {
+      "type": "object",
+      "description": "Ein Eingang der Karte und was daran hängt.",
+      "properties": {
+        "input": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des Eingangs, wie sie im Handbuch der Karte an der Klemme steht, ab 0." },
+        "contact": { "enum": ["normally_closed", "normally_open"], "description": "normally_closed = Öffner: Es fließt Strom, solange nichts ausgelöst ist. Ein abgerissener Draht wirkt dann wie ausgelöst. normally_open = Schließer: Ein abgerissener Draht bleibt unbemerkt, davor warnt die Prüfung." }
+      },
+      "required": ["input", "contact"],
+      "additionalProperties": false
+    },
+    "output_terminal": {
+      "description": "Nummer des Ausgangs, wie sie im Handbuch der Karte an der Klemme steht, ab 0. An der 7i76E gibt es dazu die beiden Klemmen für die Spindel, spinena und spindir.",
+      "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 31 }, { "enum": ["spinena", "spindir"] }]
+    },
+    "output_signal": {
+      "type": "object",
+      "description": "Ein Ausgang der Karte. Er schaltet ein, solange etwas laufen soll. Ohne Strom oder ohne LinuxCNC ist er aus.",
+      "properties": { "output": { "$ref": "#/$defs/output_terminal" } },
+      "required": ["output"],
+      "additionalProperties": false
+    },
+    "drive_enable": {
+      "type": "object",
+      "description": "Ausgang, der den Antrieb freigibt. Mehrere Antriebe dürfen am selben hängen. Fehlt er, behält der Motor Strom, solange der Antrieb welchen hat, und hält seine Achse fest.",
+      "properties": {
+        "output": { "$ref": "#/$defs/output_terminal" },
+        "inverted": { "type": "boolean", "description": "true, wenn der Antrieb gerade ohne Strom am Freigabeeingang läuft, wie bei vielen Schrittmotortreibern." }
+      },
+      "required": ["output", "inverted"],
+      "additionalProperties": false
+    },
+    "step_dir_drive": {
+      "type": "object",
+      "description": "Antrieb mit Takt- und Richtungssignal, ein Schrittmotor oder ein Servo mit eigener Regelung.",
+      "properties": {
+        "type": { "const": "step_dir", "description": "Bisher die einzige Art." },
+        "channel": { "type": "integer", "minimum": 0, "maximum": 5, "description": "Nummer des Schrittkanals auf der Karte, ab 0." },
+        "steps_per_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Schritte je mm. Bei 1600 Schritten je Umdrehung und 5 mm Steigung sind es 320." },
+        "reverse": { "type": "boolean", "description": "true kehrt die Fahrtrichtung um." },
+        "pulse_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500." },
+        "pause_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt er danach mindestens aus." },
+        "dir_setup_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange steht das Richtungssignal vor einem Schritt schon fest." },
+        "dir_hold_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt es nach einem Schritt noch stehen. Nennt das Datenblatt nichts, den Wert davor nehmen." },
+        "enable": { "$ref": "#/$defs/drive_enable" },
+        "fault": { "$ref": "#/$defs/input_signal", "description": "Störungsmeldung des Antriebs. Kommt sie, halten alle Achsen an." }
+      },
+      "required": ["type", "channel", "steps_per_mm", "reverse", "pulse_ns", "pause_ns", "dir_setup_ns", "dir_hold_ns"],
+      "additionalProperties": false
+    },
+    "switches": {
+      "type": "object",
+      "description": "Schalter dieser Achse. Vor jedem, der fehlt, warnt die Prüfung. Mehrere Endschalter dürfen in Reihe an einem Eingang hängen, und der Referenzschalter darf der Endschalter sein, zu dem die Achse in der Referenzfahrt fährt.",
+      "properties": {
+        "min": { "$ref": "#/$defs/input_signal", "description": "Endschalter am unteren Ende." },
+        "max": { "$ref": "#/$defs/input_signal", "description": "Endschalter am oberen Ende." },
+        "home": { "$ref": "#/$defs/input_signal", "description": "Referenzschalter. Pflicht, wenn die Achse an einem Schalter referenziert." }
+      },
+      "additionalProperties": false
+    },
+    "homing": {
+      "type": "object",
+      "description": "Wie die Achse ihre Maschinenposition findet.",
+      "properties": {
+        "method": { "enum": ["switch", "manual"], "description": "switch = sie sucht ihren Referenzschalter. manual = jemand stellt sie an ihre Marke und sagt es der Steuerung. Davor warnt die Prüfung, denn von der Marke hängt ab, ob der Verfahrweg stimmt." },
+        "sequence": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Nur bei switch. Die kleinste Nummer fährt zuerst, gleiche fahren zusammen. Die Nummern beginnen bei 0 oder 1 und haben keine Lücke, sonst ließe LinuxCNC Achsen aus." },
+        "direction": { "enum": ["plus", "minus"], "description": "Nur bei switch. In diese Richtung sucht die Achse ihren Schalter." },
+        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Nur bei switch. Geschwindigkeit beim Suchen in mm/min. Nachgemessen wird mit einem Viertel davon." },
+        "backoff_mm": { "type": "number", "exclusiveMinimum": 0, "maximum": 20, "description": "Nur bei switch. So weit fährt die Achse danach vom Schaltpunkt weg, dort beginnt ihr Verfahrweg. Mehr als der Schalter braucht, um wieder frei zu werden. Ohne Angabe 1 mm." },
+        "at_mm": { "type": "number", "description": "Nur bei manual. Diese Maschinenposition hat die Achse an ihrer Marke, in mm." }
+      },
+      "required": ["method"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "method": { "const": "switch" } }, "required": ["method"] },
+          "then": {
+            "required": ["sequence", "direction", "velocity_mm_min"],
+            "properties": { "at_mm": { "not": {} } }
+          }
+        },
+        {
+          "if": { "properties": { "method": { "const": "manual" } }, "required": ["method"] },
+          "then": {
+            "required": ["at_mm"],
+            "properties": {
+              "sequence": { "not": {} },
+              "direction": { "not": {} },
+              "velocity_mm_min": { "not": {} },
+              "backoff_mm": { "not": {} }
+            }
+          }
+        }
+      ]
+    },
+    "axis": {
       "type": "object",
       "properties": {
         "travel_min_mm": { "type": "number", "description": "Untere Grenze des Verfahrwegs in Maschinenkoordinaten, in mm." },
         "travel_max_mm": { "type": "number", "description": "Obere Grenze des Verfahrwegs in Maschinenkoordinaten, in mm." },
         "max_velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Höchste Geschwindigkeit der Achse in mm/min, auch im Eilgang." },
-        "max_accel_mm_s2": { "type": "number", "exclusiveMinimum": 0, "description": "Beschleunigung beim Anfahren und Bremsen in mm/s². Einzelne Zeilen und Eilgänge bremst LinuxCNC nur mit der halben, der Bremsweg ist dann länger als berechnet." },
-        "homing": {
-          "type": "object",
-          "description": "Referenzfahrt dieser Achse.",
-          "properties": { "sequence": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Die kleinste Nummer fährt zuerst, gleiche fahren zusammen. Die Nummern beginnen bei 0 oder 1 und haben keine Lücke, sonst ließe LinuxCNC Achsen aus." }, "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht die Achse ihren Referenzschalter." }, "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Geschwindigkeit beim Suchen in mm/min. Nachgemessen wird mit einem Viertel davon." } },
-          "required": ["sequence", "direction", "velocity_mm_min"],
-          "additionalProperties": false
-        },
-        "drive": { "oneOf": [{ "$ref": "#/$defs/step_dir_drive" }, { "$ref": "#/$defs/servo_drive" }] },
-        "limits": { "$ref": "#/$defs/limit_inputs" }
+        "max_accel_mm_s2": { "type": "number", "minimum": 20, "description": "Beschleunigung beim Anfahren und Bremsen in mm/s², mindestens 20. Darunter bremste die Achse länger, als die Steuerung auf ihren Stillstand wartet. Einzelne Zeilen und Eilgänge bremst LinuxCNC nur mit der halben, der Bremsweg ist dann länger als berechnet." },
+        "homing": { "$ref": "#/$defs/homing" },
+        "drive": { "$ref": "#/$defs/step_dir_drive", "description": "Bei mesa Pflicht." },
+        "switches": { "$ref": "#/$defs/switches", "description": "Bei mesa Pflicht." }
       },
       "required": ["travel_min_mm", "travel_max_mm", "max_velocity_mm_min", "max_accel_mm_s2", "homing"],
       "additionalProperties": false
     },
-    "axes_config": {
+    "axes": {
       "type": "object",
-      "description": "Genau die drei Achsen X, Y und Z.",
+      "description": "Genau die drei Achsen X, Y und Z, jede mit einem Motor.",
       "properties": {
-        "x": { "$ref": "#/$defs/axis_config" },
-        "y": { "$ref": "#/$defs/axis_config" },
-        "z": {
-          "$ref": "#/$defs/axis_config",
-          "description": "travel_max_mm muss 0 sein: Die Null der Z-Achse liegt oben. Vor jedem Werkzeugwechsel und bei G53 G0 Z0 fährt Z dorthin (ADR-0027)."
-        }
+        "x": { "$ref": "#/$defs/axis" },
+        "y": { "$ref": "#/$defs/axis" },
+        "z": { "$ref": "#/$defs/axis", "description": "travel_max_mm muss 0 sein: Die Null der Z-Achse liegt oben. Vor jedem Werkzeugwechsel und bei G53 G0 Z0 fährt Z dorthin (ADR-0027)." }
       },
       "required": ["x", "y", "z"],
       "additionalProperties": false
     },
-    "input_signal": {
+    "spindle_step_dir": {
       "type": "object",
-      "description": "Ein Eingang der Karte.",
-      "properties": { "gpio": { "type": "integer", "minimum": 0, "maximum": 255, "description": "GPIO-Nummer der Karte." }, "invert": { "type": "boolean", "description": "true benutzt das umgekehrte Signal, etwa bei einem Öffner." } },
-      "required": ["gpio", "invert"],
+      "description": "Drehzahl als Takt, für Spindeln mit Servoantrieb.",
+      "properties": {
+        "channel": { "type": "integer", "minimum": 0, "maximum": 5, "description": "Nummer des Schrittkanals auf der Karte, ab 0." },
+        "steps_per_rev": { "type": "number", "exclusiveMinimum": 0, "description": "Schritte je Umdrehung der Spindel." },
+        "pulse_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500." },
+        "pause_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt er danach mindestens aus." },
+        "dir_setup_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange steht das Richtungssignal vor einem Schritt schon fest." },
+        "dir_hold_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt es nach einem Schritt noch stehen. Nennt das Datenblatt nichts, den Wert davor nehmen." }
+      },
+      "required": ["channel", "steps_per_rev", "pulse_ns", "pause_ns", "dir_setup_ns", "dir_hold_ns"],
+      "additionalProperties": false
+    },
+    "spindle": {
+      "type": "object",
+      "description": "Drehzahlbereich und Ansteuerung der Spindel. Im Simulator zählt nur der Drehzahlbereich.",
+      "properties": {
+        "rpm_min": { "type": "number", "minimum": 0, "description": "Kleinste Drehzahl in U/min." },
+        "rpm_max": { "type": "number", "exclusiveMinimum": 0, "description": "Größte Drehzahl in U/min. Bei analog entspricht sie dem vollen Sollwert." },
+        "output": { "enum": ["analog", "step_dir", "on_off"], "description": "Bei mesa Pflicht. analog = Spannung am Analogausgang der Karte, etwa 0 bis 10 V für einen Umrichter; step_dir = Takt an einem Schrittkanal; on_off = nur ein und aus, die Drehzahl stellt man an der Spindel ein." },
+        "enable": { "$ref": "#/$defs/output_signal", "description": "Bei mesa Pflicht. Schaltet die Spindel ein und folgt der Freigabekette." },
+        "reverse": { "$ref": "#/$defs/output_signal", "description": "Schaltet zusätzlich ein, wenn sie links herum laufen soll. Fehlt er, lehnt die Steuerung M4 ab." },
+        "spinup_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 120, "description": "Bei mesa Pflicht. So lange braucht die Spindel höchstens vom Stillstand bis zur größten Drehzahl. Ohne at_speed wartet der Vorschub nach dieser Rechnung." },
+        "at_speed": { "$ref": "#/$defs/input_signal", "description": "Meldung des Umrichters, dass die Drehzahl erreicht ist. Bis dahin wartet der Vorschub." },
+        "fault": { "$ref": "#/$defs/input_signal", "description": "Störungsmeldung des Umrichters. Kommt sie, halten alle Achsen an." },
+        "step_dir": { "$ref": "#/$defs/spindle_step_dir", "description": "Pflicht bei output = step_dir, sonst nicht erlaubt." },
+        "modbus": { "$ref": "#/$defs/modbus_config" }
+      },
+      "required": ["rpm_min", "rpm_max"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "output": { "const": "step_dir" } }, "required": ["output"] },
+          "then": { "required": ["step_dir"] },
+          "else": { "properties": { "step_dir": { "not": {} } } }
+        }
+      ]
+    },
+    "coolant": {
+      "type": "object",
+      "description": "Kühlung. Was fehlt, schaltet beim Befehl nichts.",
+      "properties": {
+        "flood": { "$ref": "#/$defs/output_signal", "description": "Kühlmittel, M8." },
+        "mist": { "$ref": "#/$defs/output_signal", "description": "Nebel oder Sperrluft, M7." }
+      },
       "additionalProperties": false
     },
     "machine_position": {
@@ -144,94 +261,8 @@
     "probe_simulation": {
       "type": "object",
       "description": "Deterministischer Kontaktpunkt des Simulator-Tasters; ein weiter entfernter Punkt erzeugt den No-contact-Pfad.",
-      "properties": {
-        "trigger_position_machine_mm": { "$ref": "#/$defs/machine_position" }
-      },
+      "properties": { "trigger_position_machine_mm": { "$ref": "#/$defs/machine_position" } },
       "required": ["trigger_position_machine_mm"],
-      "additionalProperties": false
-    },
-    "probe_config": {
-      "type": "object",
-      "description": "Antastparameter. Jeder Bewegungswert ist explizit, damit der Generator keine Sicherheitswerte erfindet.",
-      "properties": {
-        "tip_diameter_mm": { "type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "Durchmesser der Tastkugel in mm." },
-        "input": { "$ref": "#/$defs/input_signal", "description": "Eingang, an dem der Taster hängt." },
-        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Geschwindigkeit der ersten Suche in mm/min." },
-        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Geschwindigkeit des zweiten, genauen Antastens in mm/min." },
-        "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Weiter als so viel mm sucht der Taster nicht." },
-        "retract_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "So weit hebt er nach jeder Berührung ab, in mm." },
-        "toolsetter": { "$ref": "#/$defs/probe_toolsetter" },
-        "simulation": { "$ref": "#/$defs/probe_simulation" }
-      },
-      "required": ["tip_diameter_mm", "input", "fast_feed_mm_min", "fine_feed_mm_min", "max_search_distance_mm", "retract_distance_mm"],
-      "additionalProperties": false
-    },
-    "limit_inputs": {
-      "type": "object",
-      "description": "Schalter dieser Achse. Was fehlt, gilt als nicht angeschlossen, und der Service warnt davor.",
-      "properties": { "min": { "$ref": "#/$defs/input_signal", "description": "Endschalter am unteren Ende." }, "max": { "$ref": "#/$defs/input_signal", "description": "Endschalter am oberen Ende." }, "home": { "$ref": "#/$defs/input_signal", "description": "Referenzschalter. Ohne ihn gibt es für diese Achse keine Referenzfahrt." } },
-      "additionalProperties": false
-    },
-    "step_dir_drive": {
-      "type": "object",
-      "description": "Antrieb mit Schritt- und Richtungssignal, etwa ein Schrittmotor.",
-      "properties": {
-        "type": { "const": "step_dir", "description": "Antrieb mit Takt und Richtung, etwa ein Schrittmotor." }, "channel": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des Schrittgenerators auf der Karte, ab 0." }, "position_scale": { "type": "number", "exclusiveMinimum": 0, "description": "Schritte je mm." },
-        "step_gpio": { "type": "integer", "minimum": 0, "maximum": 255, "description": "GPIO-Nummer des Schrittsignals." }, "dir_gpio": { "type": "integer", "minimum": 0, "maximum": 255, "description": "GPIO-Nummer des Richtungssignals." }, "invert_step": { "type": "boolean", "description": "true kehrt den Pegel des Schrittsignals um." }, "invert_dir": { "type": "boolean", "description": "true kehrt die Fahrtrichtung um." }
-      },
-      "required": ["type", "channel", "position_scale", "step_gpio", "dir_gpio", "invert_step", "invert_dir"],
-      "additionalProperties": false
-    },
-    "servo_drive": {
-      "type": "object",
-      "description": "Servoantrieb mit Drehgeber. LinuxCNC regelt die Lage und gibt den Sollwert als PWM aus.",
-      "properties": {
-        "type": { "const": "servo", "description": "Servo mit Drehgeber, die Lage regelt LinuxCNC." }, "encoder_channel": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des Drehgebereingangs, ab 0." }, "pwm_channel": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des PWM-Ausgangs für den Sollwert, ab 0." }, "position_scale": { "type": "number", "exclusiveMinimum": 0, "description": "Zählschritte des Drehgebers je mm." }, "enable_gpio": { "type": "integer", "minimum": 0, "maximum": 255, "description": "GPIO-Nummer der Reglerfreigabe." }, "invert_enable": { "type": "boolean", "description": "true kehrt den Pegel der Freigabe um." },
-        "pid": {
-          "type": "object",
-          "description": "Werte des Lagereglers in LinuxCNC (Baustein pid).",
-          "properties": { "p": { "type": "number", "minimum": 0, "description": "Proportionalanteil (Pgain)." }, "i": { "type": "number", "minimum": 0, "description": "Integralanteil (Igain)." }, "d": { "type": "number", "minimum": 0, "description": "Differenzialanteil (Dgain)." }, "ff0": { "type": "number", "minimum": 0, "description": "Vorsteuerung mit der Solllage (FF0), bei einem Lageregler meist 0." }, "deadband": { "type": "number", "minimum": 0, "description": "Abweichung in mm, unter der der Regler nichts tut." }, "max_output": { "type": "number", "exclusiveMinimum": 0, "description": "Größter Betrag des Stellwerts (maxoutput)." } },
-          "required": ["p", "i", "d", "ff0", "deadband", "max_output"],
-          "additionalProperties": false
-        }
-      },
-      "required": ["type", "encoder_channel", "pwm_channel", "position_scale", "enable_gpio", "invert_enable", "pid"],
-      "additionalProperties": false
-    },
-    "mesa_axis_config": {
-      "allOf": [
-        { "$ref": "#/$defs/axis_config" },
-        { "type": "object", "required": ["drive"] }
-      ]
-    },
-    "mesa_axes_config": {
-      "type": "object",
-      "properties": { "x": { "$ref": "#/$defs/mesa_axis_config" }, "y": { "$ref": "#/$defs/mesa_axis_config" }, "z": { "$ref": "#/$defs/mesa_axis_config" } },
-      "required": ["x", "y", "z"],
-      "additionalProperties": false
-    },
-    "spindle_config": {
-      "type": "object",
-      "description": "Drehzahlbereich und Ansteuerung der Spindel.",
-      "properties": { "control": { "enum": ["sim", "analog"], "description": "sim = nachgebildet; analog = Sollwert über einen PWM-Ausgang der Karte." }, "rpm_min": { "type": "number", "minimum": 0, "description": "Kleinste Drehzahl in U/min." }, "rpm_max": { "type": "number", "exclusiveMinimum": 0, "description": "Größte Drehzahl in U/min. Bei analog entspricht sie dem vollen Sollwert." }, "analog": { "$ref": "#/$defs/analog_spindle" }, "modbus": { "$ref": "#/$defs/modbus_config" } },
-      "required": ["control", "rpm_min", "rpm_max"],
-      "additionalProperties": false
-    },
-    "mesa_spindle_config": {
-      "type": "object",
-      "properties": {
-        "control": { "const": "analog" }, "rpm_min": { "type": "number", "minimum": 0 }, "rpm_max": { "type": "number", "exclusiveMinimum": 0 },
-        "analog": { "$ref": "#/$defs/analog_spindle" },
-        "modbus": { "$ref": "#/$defs/modbus_config" }
-      },
-      "required": ["control", "rpm_min", "rpm_max", "analog"],
-      "additionalProperties": false
-    },
-    "analog_spindle": {
-      "type": "object",
-      "description": "Sollwert und Freigabe der Spindel an der Karte. Die Freigabe folgt der Freigabekette. Bei mesa Pflicht.",
-      "properties": { "pwm_channel": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nummer des PWM-Ausgangs für die Drehzahl, ab 0." }, "enable_gpio": { "type": "integer", "minimum": 0, "maximum": 255, "description": "GPIO-Nummer der Spindelfreigabe." }, "invert_enable": { "type": "boolean", "description": "true kehrt den Pegel der Freigabe um." } },
-      "required": ["pwm_channel", "enable_gpio", "invert_enable"],
       "additionalProperties": false
     },
     "modbus_register": {
@@ -252,10 +283,22 @@
       "type": "object",
       "description": "Wo der Umrichter seine Messwerte ablegt.",
       "properties": {
-        "rpm_actual": { "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "rpm" } } }], "description": "Gemessene Drehzahl." },
-        "current_a": { "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "A" } } }], "description": "Motorstrom." },
-        "temp_c": { "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "C" } } }], "description": "Temperatur des Umrichters." },
-        "drive_fault": { "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "code" } } }], "description": "Fehlernummer, 0 = kein Fehler." }
+        "rpm_actual": {
+          "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "rpm" } } }],
+          "description": "Gemessene Drehzahl."
+        },
+        "current_a": {
+          "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "A" } } }],
+          "description": "Motorstrom."
+        },
+        "temp_c": {
+          "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "C" } } }],
+          "description": "Temperatur des Umrichters."
+        },
+        "drive_fault": {
+          "allOf": [{ "$ref": "#/$defs/modbus_register" }, { "properties": { "unit": { "const": "code" } } }],
+          "description": "Fehlernummer, 0 = kein Fehler."
+        }
       },
       "required": ["rpm_actual", "current_a", "temp_c", "drive_fault"],
       "additionalProperties": false
@@ -285,6 +328,22 @@
       "additionalProperties": false,
       "if": { "properties": { "transport": { "const": "rtu" } }, "required": ["transport"] },
       "then": { "required": ["device", "baudrate", "parity", "slave_id"] }
+    },
+    "probe": {
+      "type": "object",
+      "description": "Antastparameter. Jeder Bewegungswert ist explizit, damit der Generator keine Sicherheitswerte erfindet.",
+      "properties": {
+        "tip_diameter_mm": { "type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "Durchmesser der Tastkugel in mm." },
+        "input": { "$ref": "#/$defs/input_signal", "description": "Eingang, an dem der Taster hängt." },
+        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Geschwindigkeit der ersten Suche in mm/min." },
+        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Geschwindigkeit des zweiten, genauen Antastens in mm/min." },
+        "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Weiter als so viel mm sucht der Taster nicht." },
+        "retract_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "So weit hebt er nach jeder Berührung ab, in mm." },
+        "toolsetter": { "$ref": "#/$defs/probe_toolsetter" },
+        "simulation": { "$ref": "#/$defs/probe_simulation" }
+      },
+      "required": ["tip_diameter_mm", "input", "fast_feed_mm_min", "fine_feed_mm_min", "max_search_distance_mm", "retract_distance_mm"],
+      "additionalProperties": false
     }
   }
 }

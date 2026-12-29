@@ -50,9 +50,9 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /profiles` | `200 application/json`, `profile_list` | Profile mit Entwurfs- und Aktivstatus |
 | `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils |
 | `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern; unvollständige Entwürfe sind erlaubt, das aktive Profil ist schreibgeschützt |
-| `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Schema- und Semantikprüfung mit strukturierten Fehlern |
-| `POST /profiles/{name}/activate` | `202`, `profile_activation` | Wechsel auf ein vollständiges Profil beginnen; bei Sicherheitsablehnung `409`. Verlauf und Ergebnis stehen im Statusfeld `profile_activation` |
-| `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect` für Simulator oder Mesa-Beobachtung |
+| `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Prüfung mit strukturierten Fehlern und Warnungen |
+| `POST /profiles/{name}/activate` | `202`, `profile_activation` | Anfrage: `profile_activation_request`. Wechsel auf ein vollständiges Profil beginnen; bei Sicherheitsablehnung `409`. Verlauf und Ergebnis stehen im Statusfeld `profile_activation` |
+| `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect`: Welche Karte meldet sich? |
 | `GET /log?month=…&limit=…` | `200 application/json`, `log` | Neueste Einträge des Protokolls; ohne `month` der laufende Monat, `limit` höchstens 1000, Standard 200 |
 | `GET /log/{month}` | `200 application/x-ndjson` | Protokolldatei eines Monats zum Speichern, ein Eintrag je Zeile |
 
@@ -154,8 +154,14 @@ zuerst von ihm weg, gegen die Richtung aus `axes`. `axis.home` lehnt der Service
 `confirmation_required` ab, bis `on_switch` jede dieser Achsen nennt. Das heißt: Jemand hat
 nachgesehen, und sie steht wirklich dort. Nennt es eine, deren Schalter gar nicht ausgelöst ist, fährt
 auch nichts: Dann widersprechen sich Mensch und Schalter, und er ist wohl defekt. Sind die Schalter
-nicht lesbar (`internal_error`) oder hat eine Achse laut Profil keinen (`not_available`), fährt
-ebenfalls nichts.
+nicht lesbar (`internal_error`), fährt ebenfalls nichts.
+
+SAFETY: Eine Achse ohne Referenzschalter (`homing.method` ist `manual`) bekommt ihre Referenz dort, wo sie
+steht, und bewegt sich dabei nicht. `axis.home` lehnt mit `confirmation_required` ab, bis `at_mark` sie nennt. Das
+heißt: Jemand hat sie an ihre Marke gestellt.
+
+Ist ein Endschalter ausgelöst, lässt sich die Maschine nicht einschalten. `axis.leave_limit` fährt die Achse dann
+langsam ein kurzes Stück von ihm weg. Hängen beide Endschalter an einem Eingang, kann nur der Bediener wissen, wohin.
 
 SAFETY: Danach wacht der Maschinenprozess über jeden Abschnitt der Fahrt (ADR-0025). Löst ein Schalter
 erst später aus oder geht er aus, bevor seine bestätigte Achse an der Reihe ist, endet die
@@ -219,6 +225,7 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `tool_missing` | `block` | Ein Werkzeug steht nicht in der Werkzeugtabelle, auch das schon eingesetzte |
 | `unsafe_code` | `block` | Das Programm schreibt Dateien oder führt Befehle des Rechners aus |
 | `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, Drehzyklen (`G70` bis `G72`), die in LinuxCNC unfertigen Bohrzyklen `G87` und `G88`, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur |
+| `spindle_unable` | `block` | Das kann die Spindel laut Profil nicht: `M4`, `G74` und `G84` ohne Ausgang für die Drehrichtung, `G33`, `G33.1`, `G76` und `G95` an jeder Karte, denn einen Drehgeber an der Spindel kennt das Profil noch nicht |
 | `tool_length_zero` | `confirm` | Ein Werkzeug hat die Länge 0, und es kommt auf sie an: Das Programm benutzt `G43`, oder es arbeitet nicht nur mit diesem einen. Das zählt auch, wenn beim Start ein anderes steckt oder laut Steuerung keines |
 | `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen: Nach dem Wechsel fehlt ein `G43`, oder das `H` ist falsch. Setzt das Programm seinen Nullpunkt selbst, zählt jede andere Länge als die, mit der es das tat. Auch eine Korrektur, die X oder Y verschiebt (`G43.1 X…`), gehört hierher, außer das Werkzeug selbst hat diesen Versatz |
 | `tool_length_unused` | `confirm` | Das Programm fährt ohne Längenkorrektur auf eine Höhe über dem Werkstück, auch im Eilgang, obwohl das Werkzeug laut Tabelle eine Länge hat. Oder laut Steuerung steckt gar keines, und in der Tabelle gibt es Längen. Das stimmt nur, wenn Z mit genau diesem Werkzeug und ohne Korrektur gesetzt ist |
@@ -310,20 +317,20 @@ eingesetzten Werkzeugs in `tool`. Danach laufen Spindel und Achsen sofort an.
 
 `program.stop` bleibt während des Wartens der sichere Abbruchweg.
 
-## Meilenstein 6: Mesa und Diagnose
+## Profil 2, Mesa-Karten und Diagnose
 
-`profile.schema.json` unterscheidet explizit `[controller] type = "sim"`
-und `"mesa"`. Mesa-Profile erlauben ausschließlich die geschlossenen Karten
-`7i95` und `7i76e`, benötigen IP-Adresse, einen vollständigen Achsantrieb
-(`step_dir` oder `servo`), die expliziten Bewegungswerte sowie die E-Stop-
-Rückmeldung. Endschalter sind absichtlich pro Achse optional, damit ein
-unvollständiger Bestandsumbau geladen und sichtbar geprüft werden kann; der
-Service liefert dafür zwingend eine Warnung, statt Werte oder Verdrahtung zu
-erfinden. Eigene HAL-Zeilen stehen nicht im Profil, sondern in `/etc/xoriancnc/custom.hal`. Sie folgen auf das
-generierte HAL (ADR-0028).
+Ein Profil nennt für jeden Schalter die Nummer des Eingangs an der Karte und die Art des Kontakts, für jeden
+Antrieb die Zeiten aus dem Datenblatt (ADR-0029). `[controller] type` ist `sim` oder `mesa`, `board` eine Karte aus
+`common.schema.json#/$defs/mesa_board`. Bei `mesa` sind Adresse, Rückmeldung der Not-Aus-Kette, Antriebe, Schalter und
+Ansteuerung der Spindel Pflicht. Was das Schema nicht ausdrücken kann, prüft der Service: ob es die Klemme gibt, ob
+sie doppelt belegt ist und ob der Antrieb die Schrittfrequenz schafft. Eigene HAL-Zeilen stehen nicht im Profil,
+sondern in `/etc/xoriancnc/custom.hal`. Sie folgen auf das generierte HAL (ADR-0028).
+
+Ein Profil ohne `profile_version` stammt aus der ersten Fassung. Eines für den Simulator setzt der Service beim Laden
+um, eines für eine Karte lehnt er ab.
 
 Der Status ergänzt die reinen Beobachtungs-Teilbäume `io` (Endschalter,
-E-Stop-Rückmeldung, Spindelfreigabe und Warnungen) und `link` (Service,
+E-Stop-Rückmeldung, Spindelfreigabe und die bestätigten Warnungen zum Profil) und `link` (Service,
 LinuxCNC, HostMot2). Im Simulator ist `link.hostmot2 = "sim"`. Diese Werte
 sind Anzeige- und Diagnoseinformation, keine Bewegungsfreigabe. Nur eine
 Referenzfahrt richtet sich nach `io.limits.*.home`, siehe „Achsen“.
@@ -364,7 +371,11 @@ startet nur bei `idle`, `off` oder `estop` neu.
 Maschinenprofile werden unter `/api/v1/profiles` als TOML verwaltet.
 `PUT` speichert auch unvollständige Entwürfe; allein `POST /validate` prüft
 gegen das vollständige Profilschema und liefert jeden Fehler mit `path`,
-`expected`, `found` und `message`. `POST /activate` geht nur bei ausgeschalteter
+`expected`, `found` und `message`. Ist keiner da, nennt es die Warnungen: Erlaubtes mit Folgen,
+die der Bediener kennen muss, etwa ein Endschalter als Schließer. Jede hat eine `id`.
+
+`POST /activate` erwartet `profile_activation_request` mit den `id` aller Warnungen, die er bestätigt
+hat. Fehlt eine, lehnt der Service mit `confirmation_required` ab. Es geht nur bei ausgeschalteter
 Maschine (sonst `wrong_mode`) und nicht, während die Steuerung schon startet
 (`busy`). Er antwortet sofort mit `202`, und der Wechsel läuft
 im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
@@ -380,9 +391,9 @@ Der Service antwortet währenddessen auf jede Anfrage, WebSocket-Verbindungen
 bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy` ab
 (`409`).
 
-`POST /detect` ist die Aktion `controller.detect`: `sim` wird ohne Hardware
-bestätigt; Mesa-Ergebnisse bleiben Beobachtung und sind am Zielsystem zu
-prüfen.
+`POST /detect` ist die Aktion `controller.detect`. Sie fragt die Karte unter der Adresse aus dem Profil
+nach ihrem Namen und vergleicht ihn mit `board`. Sie schreibt nichts. Läuft die Steuerung gerade mit einer
+Karte, fragt der Service nicht, denn das störte ihren Treiber. Dann ist `card` `null`.
 
 ## Meilenstein 10: Antasten und Werkzeuglängenvermessung
 
@@ -488,7 +499,7 @@ Maschinenprozess (ADR-0023). `link.linuxcnc` nennt ihren Zustand:
 |---|---|
 | `starting` | wird gestartet, höchstens 20 s je Versuch |
 | `connected` | der Maschinenprozess meldet sich laufend |
-| `failed` | nicht gestartet, beendet oder seit 0,5 s ohne Antwort. `linuxcnc_failure` nennt die Ursache, die letzten Zeilen von LinuxCNC und mit `during`, ob sie vorher lief |
+| `failed` | nicht gestartet, beendet oder so lange ohne Antwort, dass die Freigabekette abgeschaltet haben muss (im Simulator 0,7 s). `linuxcnc_failure` nennt die Ursache, die letzten Zeilen von LinuxCNC und mit `during`, ob sie vorher lief |
 
 **Solange der Wert nicht `connected` ist, sind alle Maschinenwerte im Status
 Platzhalter.** Die UI zeigt sie nicht an. Ausgenommen ist, was der Umrichter
@@ -504,11 +515,12 @@ folgt `busy` (startet gerade) oder `wrong_mode` (läuft). Danach ist die Maschin
 im Not-Aus, nicht referenziert, und ein geladenes Programm ist vergessen.
 
 Ein Ausfall ist endgültig. Der Service beendet die Steuerung, auch wenn sie sich noch
-einmal meldet. Stockt sie nur kurz (0,3 bis 0,5 s), löst die Freigabekette aus, der
+einmal meldet. Stockt sie nur kurz (im Simulator 0,5 bis 0,7 s), löst die Freigabekette aus, der
 Wert bleibt `connected`, und eine Meldung verlangt, neu einzuschalten.
 
 `release` zeigt die Freigabekette im Echtzeitteil (ADR-0024). Das Feld ist reine
-Anzeige.
+Anzeige. Ist `release.card` `false`, spricht LinuxCNC bis zum nächsten Neustart der Steuerung nicht mehr mit
+der Karte. `io` fehlt dann im Status und steht in `invalid`, denn was die Eingänge zuletzt meldeten, ist alt.
 
 ## Protokoll
 
