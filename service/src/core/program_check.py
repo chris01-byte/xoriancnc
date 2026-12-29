@@ -34,6 +34,7 @@ FindingCode = Literal[
     "tool_missing",
     "unsafe_code",
     "unsupported_code",
+    "spindle_unable",
     "tool_length_zero",
     "tool_length_mismatch",
     "tool_length_unused",
@@ -151,6 +152,14 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
         "Fehler ab."
     ),
 }
+SPINDLE_NEVER_REVERSES: Final = (
+    "Hier soll die Spindel links herum laufen (M4). Das Profil nennt dafür keinen Ausgang "
+    "(spindle.reverse), sie bliebe stehen."
+)
+SPINDLE_COUNTS_NO_TURNS: Final = (
+    "Hier fährt die Achse im Takt der Spindel (G33, G33.1, G76 oder G95). Dafür müsste LinuxCNC "
+    "ihre Umdrehungen zählen, und einen Drehgeber kennt das Profil nicht. Die Achse bliebe stehen."
+)
 # Ergebnisse von G38 und M66. In der Vorschau steht dort das Ende des Suchwegs oder ein alter Wert.
 _MEASURED: Final = re.compile(r"#(?:50(?:6\d|70)|5399)")
 _NO_LENGTH: Final = (
@@ -230,6 +239,10 @@ class Situation:
     aborted: AbortedChange | None = None
     run_interrupted: bool = False
     """Der letzte Lauf endete, bevor sein Programm zu Ende war, und Z war seither nicht oben."""
+    can_reverse: bool = True
+    """Die Spindel kann laut Profil links herum laufen,"""
+    counts_turns: bool = True
+    """und LinuxCNC zählt ihre Umdrehungen."""
 
 
 @dataclass(frozen=True)
@@ -319,6 +332,7 @@ def find_problems(
         findings.extend(_missing(preview.missing_tools))
     else:
         findings.extend(_unsupported(preview))
+        findings.extend(_beyond_the_spindle(preview, situation))
         findings.extend(_travel(preview.extents, axes))
         findings.extend(_missing(_missing_tools(preview, tools)))
         findings.extend(_lengths(preview, tools, situation.in_spindle))
@@ -407,6 +421,26 @@ def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:
     found = preview.unsupported
     if found is not None:
         yield Finding("unsupported_code", _UNSUPPORTED[found.kind], found.line)
+
+
+def _beyond_the_spindle(preview: Summary, situation: Situation) -> Iterator[Finding]:
+    """Finde, was die Spindel laut Profil nicht kann.
+
+    SAFETY: LinuxCNC takes both and says nothing. The spindle stands still, and the feed waits for
+    it without an end, perhaps in the middle of the workpiece.
+    """
+    if not situation.can_reverse:
+        if preview.reverse_line is not None:
+            yield Finding("spindle_unable", SPINDLE_NEVER_REVERSES, preview.reverse_line)
+        if preview.tapping_cycle_line is not None:
+            yield Finding(
+                "spindle_unable",
+                "Gewindebohren (G74, G84) kehrt die Spindel um. Das Profil nennt dafür keinen "
+                "Ausgang (spindle.reverse).",
+                preview.tapping_cycle_line,
+            )
+    if not situation.counts_turns and preview.synchronized_line is not None:
+        yield Finding("spindle_unable", SPINDLE_COUNTS_NO_TURNS, preview.synchronized_line)
 
 
 def _pushed_sideways(offset: SidewaysOffset) -> Finding:

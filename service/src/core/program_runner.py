@@ -299,6 +299,8 @@ class ProgramRunner:
                     in_spindle=basis.start.tool,
                     aborted=basis.aborted_change,
                     run_interrupted=basis.run_interrupted,
+                    can_reverse=self._profile.spindle.can_reverse,
+                    counts_turns=self._profile.spindle.counts_turns,
                 ),
             ),
             origin=self._origin(zero, uses),

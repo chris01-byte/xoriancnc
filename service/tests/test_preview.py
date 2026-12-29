@@ -925,6 +925,51 @@ def test_a_program_that_names_no_speed_takes_the_one_of_the_last(
     assert _interpret(tmp_path, f"{text}\nM2\n")[1].spindle_speed_line == line
 
 
+@pytest.mark.parametrize(("text", "line"), [("G0 X9\nS900 M4\nM4", 2), ("S900 M3\nM5", None)])
+def test_a_spindle_that_shall_turn_left_is_noticed(
+    tmp_path: Path, text: str, line: int | None
+) -> None:
+    """# SAFETY: Kann sie das nicht, steht sie, und der Vorschub wartet ohne Ende auf sie."""
+    assert _interpret(tmp_path, f"{text}\nM2\n")[1].reverse_line == line
+
+
+@pytest.mark.parametrize(
+    ("text", "after", "line"),
+    [
+        ("G95 F0.1\nG1 X9\nG94", [{"feed_mode": 950}, {"feed_mode": 950}], 2),
+        ("G95 G1 X9 F0.1", [], 1),
+        ("G[95] G1 X9 F0.1\nG94", [{"feed_mode": 950}], 1),
+        ("G33 Z-9 K1", [], 1),
+        ("G[30+3] Z-9 K1\nG0 Z9", [{"motion_mode": 330}], 1),
+        ("G76 Z-9 P1\nG0 Z9", [{"motion_mode": 760}], 1),
+        # Zurück auf mm je Minute, bevor etwas fährt.
+        ("G95 F0.1\nG94 G1 X9 F99\nG0 X1", [{"feed_mode": 950}, {}], None),
+        ("G1 X9 F99\nG93 G1 X1 F2\nG94", [{}, {"feed_mode": 930}], None),
+    ],
+)
+def test_a_feed_in_step_with_the_spindle_is_noticed(
+    text: str, after: list[dict[str, int]], line: int | None
+) -> None:
+    """# SAFETY: Ohne Drehgeber sieht LinuxCNC die Spindel stehen, und die Achse mit ihr."""
+    recorder = make_recorder(text=ProgramText(text.encode()))
+    lines = text.split("\n")
+    for number, codes in enumerate(lines, start=1):
+        begin_line(recorder, number, **(after[number - 2] if number > 1 else {}))
+        if "X" in codes or "Z" in codes:
+            move = recorder.straight_traverse if "G0 " in codes else recorder.straight_feed
+            move(*inches(float(number), 0.0, 0.0), *(0.0,) * 6)
+    assert recorder.finish().synchronized_line == line
+
+
+def test_a_rigid_tap_follows_the_spindle_as_well() -> None:
+    recorder = make_recorder(text=ProgramText(b"G33.1 Z-9 K1\nG0 Z9"))
+    begin_line(recorder, 1)
+    recorder.rigid_tap(*inches(0.0, 0.0, -9.0))
+    begin_line(recorder, 2, motion_mode=331)
+    summary = recorder.finish()
+    assert (summary.tapping_line, summary.synchronized_line) == (1, 1)
+
+
 @pytest.mark.parametrize(
     ("offset", "own", "text", "found"),
     [
@@ -1139,6 +1184,8 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         slanting_move_in_air=replace(slanting, line=25),
         rounding_line=26,
         spindle_speed_line=44,
+        reverse_line=48,
+        synchronized_line=49,
         sideways_offset=SidewaysOffset(45, 46.0, 47.0),
         unsupported=Unsupported("no_end", 27),
         tool_table_line=28,

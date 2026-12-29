@@ -487,6 +487,25 @@ def test_tapping_must_be_confirmed(profile: MachineProfile) -> None:
     assert "Ausgleichsfutter" in finding.message
 
 
+@pytest.mark.parametrize(
+    ("preview", "missing", "words"),
+    [
+        (Summary(INSIDE, reverse_line=3), "can_reverse", "links herum laufen (M4)"),
+        (Summary(INSIDE, tapping_cycle_line=3), "can_reverse", "kehrt die Spindel um"),
+        (Summary(INSIDE, synchronized_line=3), "counts_turns", "im Takt der Spindel"),
+    ],
+)
+def test_what_the_spindle_cannot_do_never_starts(
+    profile: MachineProfile, preview: Summary, missing: str, words: str
+) -> None:
+    """# SAFETY: LinuxCNC wartet dann ohne Ende auf sie, vielleicht mitten im Werkstück."""
+    first = _find(profile, preview, **{missing: False})[0]
+
+    assert (first.code, first.line, first.severity) == ("spindle_unable", 3, "block")
+    assert words in first.message
+    assert "spindle_unable" not in {finding.code for finding in _find(profile, preview)}
+
+
 def test_a_speed_from_elsewhere_must_be_confirmed(profile: MachineProfile) -> None:
     """# SAFETY: Der große Fräser liefe so schnell wie der kleine aus dem Programm davor."""
     (finding,) = _find(profile, Summary(INSIDE, spindle_speed_line=3))

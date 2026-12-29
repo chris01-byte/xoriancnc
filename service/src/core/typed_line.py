@@ -1,4 +1,4 @@
-"""Was eine MDI-Zeile an Nullpunkten setzt.
+"""Was eine MDI-Zeile an Nullpunkten setzt, und ob die Spindel sie ausführen kann.
 
 SAFETY: The numbers in LinuxCNC do not tell. „G10 L2 P1 X145“ may store the very number that is
 there already, and still somebody expects another place. With a button the service knows what is
@@ -7,8 +7,25 @@ meant. A typed line only says what it touches, and the next start asks about tha
 
 from __future__ import annotations
 
+from config.profile import SpindleProfile
 from core.preview.program_text import SYSTEM_CODES, Block, ProgramText
+from core.program_check import SPINDLE_COUNTS_NO_TURNS, SPINDLE_NEVER_REVERSES
 from core.zero_points import FIXED_PLACES, Act, ZeroPoints, origin_number, rotation_number
+
+
+def beyond_the_spindle(line: str, spindle: SpindleProfile) -> str | None:
+    """Nenne, was die Spindel laut Profil an dieser Zeile nicht kann.
+
+    SAFETY: LinuxCNC would accept it, show a running spindle and wait for it without an end.
+    """
+    block = ProgramText(line.encode("utf-8")).block(1)
+    if block is None:
+        return None
+    if not spindle.can_reverse and (block.has("m", 4.0) or block.has("g", 74.0, 84.0)):
+        return SPINDLE_NEVER_REVERSES
+    if not spindle.counts_turns and block.has("g", 33.0, 33.1, 76.0, 95.0):
+        return SPINDLE_COUNTS_NO_TURNS
+    return None
 
 
 def act_of(line: str, now: ZeroPoints) -> Act:

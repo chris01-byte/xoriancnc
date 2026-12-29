@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from config.profile import MachineProfile
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
 from core.preview.job import Extent, PreviewError, Summary, UsedTool
@@ -21,6 +22,7 @@ from core.state_machine import COORDINATE_SYSTEMS
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
 from core.zero_points import FIXED_PLACES, LastingShift, SystemUse, ZeroPoints, origin_number
+from tests import mesa_profiles
 from tests.fakes import (
     FakeMachineControl,
     FakePreviews,
@@ -42,12 +44,12 @@ PROBES = Summary(FITS.extents, probing_line=2)
 class Shop:
     """Der Kommandodienst mit nachgebildeter Maschine, Ablage und Vorschau."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, profile: MachineProfile | None = None) -> None:
         self.control = FakeMachineControl()
         self.previews = FakePreviews()
         self.store: ProgramStore = stored_programs(directory, "part.ngc", "other.ngc")
         self.service: MachineCommandService = command_service(
-            self.control, programs=self.store, previews=self.previews
+            self.control, profile, programs=self.store, previews=self.previews
         )
 
     def run(self, action: str, params: dict[str, object] | None = None) -> dict[str, object]:
@@ -1384,6 +1386,17 @@ def test_after_an_interrupted_run_the_check_is_stricter(shop: Shop) -> None:
 
     shop.control.run_interrupted = True
     assert _codes(shop.check()) == ["low_start"]
+
+
+def test_the_check_knows_what_the_spindle_of_this_machine_can_do(tmp_path: Path) -> None:
+    """# SAFETY: Mit einem Ausgang nur für „ein“ bliebe sie bei M4 stehen."""
+    summary = replace(FakePreviews().summary, reverse_line=2, synchronized_line=3)
+    for reverse, expected in (({"output": 1}, 1), (None, 2)):
+        profile = mesa_profiles.load(tmp_path, spindle__reverse=reverse)
+        shop = Shop(tmp_path / str(expected), profile)
+        shop.previews.summary = summary
+        shop.load()
+        assert _codes(shop.check()) == ["spindle_unable"] * expected
 
 
 def test_only_where_the_spindle_leads_the_path_is_unknown(shop: Shop) -> None:

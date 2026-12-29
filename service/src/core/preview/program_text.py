@@ -37,11 +37,11 @@ _NAMES: Final = re.compile(rb"(?<=<)[^>]*")
 # darf auffallen. Fielen alle auf, brauchte ein großes Programm die doppelte Zeit. Nicht harmlos ist
 # auch, was die Lage der Spitze ohne eine Bewegung ändert, etwa G52 oder M2: Vorher wird noch
 # verglichen. G28 und G30 fahren an eine Stelle, die ein anderes Programm verstellt haben kann, und
-# M3 nimmt ohne ein S dessen Drehzahl.
+# M3 nimmt ohne ein S dessen Drehzahl. Bei G95 bestimmt die Spindel den Vorschub.
 _WATCHED: Final = re.compile(
     rb"t"
     rb"|(?<![a-z])s[-+.\d#\[]"
-    rb"|g(?!0*(?:[0-4]|1[7-9]|53|8[0-3569]|9[013-9])(?!\d))"
+    rb"|g(?!0*(?:[0-4]|1[7-9]|53|8[0-3569]|9[01346-9])(?!\d))"
     rb"|m(?!0*(?:[0157-9]|48|49|5[0-3]|60|6[2-578])(?![\d.]))"
 )
 # Zerlegte Sätze bleiben im Speicher, bis es so viele sind.

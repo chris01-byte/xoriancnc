@@ -63,6 +63,7 @@ _UNFINISHED_MODES: Final = frozenset({870, 880})
 _TAPPING_MODES: Final = frozenset({740, 840})
 _THREADS: Final = (33.0, 33.1, 76.0)
 """Hier bestimmt die Spindel, wie schnell die Achse fährt."""
+_THREAD_MODES: Final = frozenset({330, 331, 760})
 _SPLINES: Final = (5.0, 5.1, 5.2, 5.3)
 _FEED_PER_REVOLUTION: Final = 950
 _COUNTS_IN_STEPS: Final = 910
@@ -320,6 +321,8 @@ class Recorder:
         self._tapping_cycle_line: int | None = None
         self._names_speed = False
         self._spindle_speed_line: int | None = None
+        self._reverse_line: int | None = None
+        self._synchronized_line: int | None = None
         self._sideways_offset: SidewaysOffset | None = None
         self._tool_table_line: int | None = None
         self.unsupported: Unsupported | None = None
@@ -370,6 +373,8 @@ class Recorder:
             tapping_line=self._tapping_line,
             tapping_cycle_line=self._tapping_cycle_line,
             spindle_speed_line=self._spindle_speed_line,
+            reverse_line=self._reverse_line,
+            synchronized_line=self._synchronized_line,
             slanting_move=_first(self._slanting),
             slanting_move_in_air=_first(self._slanting_in_air),
             rounding_line=self._rounding_line,
@@ -592,6 +597,8 @@ class Recorder:
             self._refuse("unfinished_cycle")
         if block.has("g", *_TAPPING_CYCLES) and self._tapping_cycle_line is None:
             self._tapping_cycle_line = self.line
+        if block.has("m", 4.0) and self._reverse_line is None:
+            self._reverse_line = self.line
         if block.has("s"):
             self._names_speed = True
         elif block.has("m", 3.0, 4.0) and not self._names_speed:
@@ -1034,10 +1041,18 @@ class Recorder:
 
     @property
     def _cuts_a_thread(self) -> bool:
+        return self._state.motion_mode in _THREAD_MODES or self._names(*_THREADS)
+
+    def _names(self, *codes: float) -> bool:
+        """Melde, ob einer dieser G-Codes in der laufenden Zeile steht."""
         block = self._block
-        return self._state.motion_mode in {10 * code for code in _THREADS} or (
-            block is not None and block.has("g", *_THREADS)
-        )
+        return block is not None and block.has("g", *codes)
+
+    def _notice_synchronized(self) -> None:
+        """Bemerke eine Fahrt, die nur vorankommt, solange LinuxCNC die Spindel drehen sieht."""
+        feeds = any(item is not None and item[1] is not None for item in self._untimed)
+        if feeds and self._synchronized_line is None:
+            self._synchronized_line = self.line
 
     def _path(self, motion: Literal["rapid", "feed"]) -> Path:
         """Setze den letzten Pfad fort oder beginne einen neuen am jetzigen Ort."""
@@ -1381,6 +1396,8 @@ class Recorder:
             if self._cuts_corners and self._rounding_line is None:
                 self._rounding_line = self._cuts_corners_since
         by_the_turn = state.feed_mode == _FEED_PER_REVOLUTION
+        if by_the_turn or state.motion_mode in _THREAD_MODES or self._names(*_THREADS, 95.0):
+            self._notice_synchronized()
         for item in self._untimed:
             if item is None:
                 self._stopwatch.stand()

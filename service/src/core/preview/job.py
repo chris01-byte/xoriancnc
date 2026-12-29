@@ -353,6 +353,10 @@ class Summary:
     """Gewinde mit ``G74`` oder ``G84``. Spindel und Achse wissen nichts voneinander."""
     spindle_speed_line: int | None = None
     """Hier läuft die Spindel an, ohne dass das Programm vorher eine Drehzahl nennt."""
+    reverse_line: int | None = None
+    """Hier soll sie links herum laufen (``M4``)."""
+    synchronized_line: int | None = None
+    """Hier fährt eine Achse im Takt der Spindel, mit ``G33``, ``G33.1``, ``G76`` oder ``G95``."""
     slanting_move: SlantingMove | None = None
     """Der erste, bei dem das Werkzeug noch am Teil stehen kann."""
     slanting_move_in_air: SlantingMove | None = None
@@ -412,6 +416,8 @@ class Summary:
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
             tapping_cycle_line=document["tapping_cycle_line"],  # type: ignore[arg-type]
             spindle_speed_line=document["spindle_speed_line"],  # type: ignore[arg-type]
+            reverse_line=document["reverse_line"],  # type: ignore[arg-type]
+            synchronized_line=document["synchronized_line"],  # type: ignore[arg-type]
             slanting_move=_slanting_move(document["slanting_move"]),
             slanting_move_in_air=_slanting_move(document["slanting_move_in_air"]),
             rounding_line=document["rounding_line"],  # type: ignore[arg-type]
