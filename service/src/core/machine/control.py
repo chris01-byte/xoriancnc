@@ -32,7 +32,7 @@ from core.configuration import MACHINE_PROCESS_LAUNCHER
 from core.errors import SimulatorRuntimeError, SimulatorStartupError, plain_reason
 from core.linuxcnc_messages import says_nothing, why_no_start
 from core.machine.channel import SOCKET_TYPE, MessageChannel
-from core.machine.supervision import processes_of, running_instances
+from core.machine.supervision import hal_is_open, processes_of, running_instances
 from core.operation_log import journal_only, record
 from core.state_machine import ControlState, RejectionReason
 from core.tool_data import ToolsInUse
@@ -553,6 +553,13 @@ class Control:
         Das Startskript beendet jedes laufende LinuxCNC. Ein fremdes fährt vielleicht gerade.
         Ein eigenes ohne Service schaltet sich in etwa zwei Sekunden selbst ab.
         """
+        if hal_is_open():
+            # SAFETY: Both would share the realtime part and the card. And cleaning up after the
+            # start that fails would end the other one, whatever it is moving.
+            raise _ControlEndedError(
+                "In einem Terminal dieses Rechners ist noch „halrun“ offen. Dort „exit“ eingeben, "
+                "dann neu starten."
+            )
         deadline = time.monotonic() + _PREVIOUS_INSTANCE_SECONDS
         while instances := running_instances():
             self._check_stop()

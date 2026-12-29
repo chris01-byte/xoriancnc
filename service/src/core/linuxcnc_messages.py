@@ -13,6 +13,7 @@ import logging
 import re
 from collections.abc import Collection, Sequence
 
+from core.custom_hal import CUSTOM_HAL_FILE
 from core.state_machine import AXES
 
 _LOGGER = logging.getLogger("xoriand.messages")
@@ -226,6 +227,8 @@ def with_original(text: str) -> str:
     return f"LinuxCNC meldet: {text}" if german is None else f"{german} (LinuxCNC: {text})"
 
 
+# Die eigenen Zeilen der Maschine liest LinuxCNC aus einer Kopie mit demselben Namen.
+_OWN_LINE = re.compile(rf"(?:^|/){re.escape(CUSTOM_HAL_FILE.name)}:(\d+): (?!Warning)(.+)")
 # So klingt der Treiber hm2_eth, aufgezeichnet mit einer nachgebildeten Karte.
 _NO_ANSWER = re.compile(r"hm2_eth: ERROR: Could not retrieve hardware address \(MAC\) of ([\d.]+)")
 _NO_NETWORK = re.compile(r"hm2_eth: ERROR: can't connect")
@@ -252,6 +255,10 @@ def why_no_start(output: Sequence[str]) -> str | None:
         match = next(filter(None, map(pattern.search, output)), None)
         return None if match is None else match[match.lastindex or 0]
 
+    # Zuerst: Auch darin stehen Pins der Karte, und mit ihr ist alles in Ordnung.
+    own = next(filter(None, map(_OWN_LINE.search, output)), None)
+    if own is not None:
+        return f"Zeile {own[1]} in {CUSTOM_HAL_FILE} stimmt nicht: {own[2].rstrip('.')}."
     if address := found(_NO_ANSWER):
         return (
             f"Unter {address} antwortet keine Karte. Hat sie Strom, steckt das Netzwerkkabel, und "

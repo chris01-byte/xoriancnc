@@ -2412,6 +2412,17 @@ def test_an_error_without_a_word_is_still_an_error() -> None:
     assert bench.events("linuxcnc_message") == ["Abbruch ohne Angabe eines Grundes."]
 
 
+@pytest.mark.parametrize("what", ["atspeed", "index"])
+def test_what_linuxcnc_still_remembers_of_an_abort_is_no_fault(what: str) -> None:
+    """Es meldet bei der nächsten Fahrt, worauf eine frühere gewartet hat (B-219)."""
+    bench = _in_program(PART)
+    bench.machine.report(f"Was waiting for {what} on motion id 3, but reached id 6")
+    bench.run_until("idle")
+
+    assert bench.program["state"] == "finished"
+    assert bench.events("linuxcnc_message") == []
+
+
 def test_a_note_from_the_program_is_no_fault() -> None:
     """``(MSG,…)`` machte früher aus jedem Lauf einen gestörten (B-18)."""
     bench = _in_program(PART)

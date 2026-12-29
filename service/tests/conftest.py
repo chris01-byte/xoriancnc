@@ -20,3 +20,4 @@ def no_other_linuxcnc(monkeypatch: pytest.MonkeyPatch) -> None:
     Die Aufsicht startet sonst zu Recht nicht. Tests am echten LinuxCNC benutzen das nicht.
     """
     monkeypatch.setattr("core.machine.control.running_instances", dict)
+    monkeypatch.setattr("core.machine.control.hal_is_open", bool)

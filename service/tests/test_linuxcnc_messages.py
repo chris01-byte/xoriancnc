@@ -142,6 +142,16 @@ def test_linuxcnc_still_uses_these_words() -> None:
         (["HAL: ERROR: function 'hm2_7i95.0.read' not found"], None),
         (["hm2_eth: discovered 7I95"], None),
         (["./xoriancnc.hal:12: Pin 'nonsense' does not exist"], None),
+        # Ein Fehler in den eigenen Zeilen hat mit Spannung und Firmware nichts zu tun.
+        (
+            ["./custom.hal:3: Pin 'hm2_7i76e.0.7i76.0.0.output-16' does not exist"],
+            "Zeile 3 in /etc",
+        ),
+        (
+            ["./custom.hal:7: parameter or pin 'hm2_7i95.0.stepgen.00.x' not found"],
+            "Zeile 7 in /etc",
+        ),
+        (["./custom.hal:1: Warning: File contains DOS-style line endings."], None),
         ([], None),
     ],
 )

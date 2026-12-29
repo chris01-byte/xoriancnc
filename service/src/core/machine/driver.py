@@ -24,9 +24,16 @@ _MESSAGES_UNTIL_SECONDS = 0.01
 # not reach half of this does not brake.
 _WEAKEST_BRAKING = 0.1
 
-# LinuxCNC meldet das bei jedem Einschalten mit einer Achse am Ende ihres Verfahrwegs. Externe
-# Versätze benutzt XorianCNC nicht.
-_FALSE_ALARM = "Note: Motion enabled after reaching a coordinate soft limit"
+_FALSE_ALARMS = (
+    # Bei jedem Einschalten mit einer Achse am Ende ihres Verfahrwegs. Externe Versätze benutzt
+    # XorianCNC nicht.
+    "Note: Motion enabled after reaching a coordinate soft limit",
+    # Bei der ersten Fahrt nach einem Ausschalten, während eine auf die Spindel gewartet hat. Die
+    # gibt es nicht mehr, und ob die neue warten muss, sieht LinuxCNC danach wie immer nach.
+    "Was waiting for atspeed on motion id",
+    "Was waiting for index on motion id",
+)
+"""Damit meldet LinuxCNC nichts, was jemanden angeht."""
 
 Steps = Generator[None, None, None]
 """Die Schritte eines Vorgangs, je Takt einer."""
@@ -145,7 +152,7 @@ class Driver:
             if is_error and not text:
                 # Ein Programm kann sich ohne ein Wort selbst abbrechen: „(ABORT,)“.
                 text = "Abbruch ohne Angabe eines Grundes."
-            if text and not text.startswith(_FALSE_ALARM):
+            if text and not text.startswith(_FALSE_ALARMS):
                 self._messages.append((is_error, text))
 
     def _next_message(self) -> tuple[int, str] | None:

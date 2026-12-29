@@ -307,7 +307,7 @@ def test_a_broken_configuration_shows_the_reason(repository_root: Path, tmp_path
     """Die Fehlermeldung von LinuxCNC erreicht den Bediener (B-50)."""
     rig = Rig(repository_root, tmp_path, custom_hal=["net nonsense no-such-pin.out"])
 
-    with pytest.raises(SimulatorStartupError, match="no-such-pin"):
+    with pytest.raises(SimulatorStartupError, match=r"Zeile 1 in /etc/xoriancnc/custom\.hal"):
         rig.runtime.start()
 
     failure = rig.runtime.control_failure

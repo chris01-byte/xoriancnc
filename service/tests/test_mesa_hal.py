@@ -448,11 +448,18 @@ def test_coolant_reaches_its_outputs(tmp_path: Path) -> None:
     assert not any("coolant" in line for line in dry.lines)
 
 
-def test_own_lines_come_last(tmp_path: Path) -> None:
+def test_own_lines_come_last_in_a_file_of_their_own(tmp_path: Path) -> None:
+    """LinuxCNC nennt zu einem Fehler Datei und Zeile. So sind es die der eigenen Datei."""
     profile = load(tmp_path)
-    own = ["# verified addition"]
+    own = ["# verified addition", "net brake motion.motion-enabled"]
     first = generate_machine_configuration(profile, tmp_path / "a", custom_hal=own)
     second = generate_machine_configuration(profile, tmp_path / "b", custom_hal=own)
-    assert first.hal_path.read_bytes() == second.hal_path.read_bytes()
-    assert first.ini_path.read_bytes() == second.ini_path.read_bytes()
-    assert first.hal_path.read_text(encoding="utf-8").endswith("# verified addition\n")
+    without = generate_machine_configuration(profile, tmp_path / "c")
+    for name in ("xoriancnc.hal", "xoriancnc.ini", "custom.hal"):
+        assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
+    assert first.hal_path.read_bytes() == without.hal_path.read_bytes()
+    assert (tmp_path / "a" / "custom.hal").read_text(encoding="utf-8") == "\n".join(own) + "\n"
+    files = re.findall(r"^HALFILE = (.*)$", second.ini_path.read_text(encoding="utf-8"), re.M)
+    assert files == ["xoriancnc.hal", "custom.hal"]
+    assert not (tmp_path / "c" / "custom.hal").exists()
+    assert "custom.hal" not in without.ini_path.read_text(encoding="utf-8")

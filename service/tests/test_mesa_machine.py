@@ -415,6 +415,23 @@ def test_a_line_without_the_spindle_waits_for_no_report(mill: MesaRig) -> None:
     assert mill.place(0) == pytest.approx(40.0, abs=0.1)
 
 
+def test_an_estop_while_the_feed_waits_leaves_nothing_behind(mill: MesaRig) -> None:
+    """LinuxCNC merkt sich das Warten auch über das Ausschalten hinweg und meldet es bei der
+    nächsten Fahrt wie einen Fehler. Die brach dann nach 0,3 mm ab (B-219)."""
+    mill.move("G53 G0 X10")
+    mill.start_program(_CUT)
+    mill.wait(lambda: mill.output("7i76.0.0.spinena"), "Spindel ein", 5.0)
+    time.sleep(0.5)
+    mill.current(ESTOP, False)
+    mill.until("estop", 5.0)
+    mill.current(ESTOP, True)
+    mill.make_ready()
+
+    mill.move("G53 G1 X40 F1200")
+
+    assert mill.place(0) == pytest.approx(40.0, abs=0.1)
+
+
 # ---- Weg vom Endschalter -------------------------------------------------------------------------
 
 

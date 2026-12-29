@@ -99,9 +99,10 @@ def test_only_a_machine_with_a_card_gets_the_own_lines(
     """Im Simulator gibt es die Pins der Karte nicht, LinuxCNC bräche dort ab."""
     monkeypatch.setattr(simulator, "read_custom_hal", lambda: _LINES)
 
-    def generated(profile: MachineProfile) -> str:
-        runtime = SimulatorRuntime(profile, tmp_path / "run")
-        return runtime.generate().hal_path.read_text(encoding="utf-8")
+    def own_lines(profile: MachineProfile) -> list[str]:
+        directory = SimulatorRuntime(profile, tmp_path / "run").generate().runtime_directory
+        file = directory / "custom.hal"
+        return file.read_text(encoding="utf-8").splitlines() if file.exists() else []
 
-    assert generated(mesa_profiles.load(tmp_path)).endswith("\n".join(_LINES) + "\n")
-    assert _LINES[1] not in generated(load_profile(repository_root / "profiles/sim.toml"))
+    assert own_lines(mesa_profiles.load(tmp_path)) == list(_LINES)
+    assert own_lines(load_profile(repository_root / "profiles/sim.toml")) == []

@@ -29,7 +29,7 @@ from core.machine import control as control_module
 from core.machine import process
 from core.machine.control import Answer, Control, ControlUnavailableError
 from core.machine.run_directory import create_run_directory
-from core.machine.supervision import processes_of, running_instances
+from core.machine.supervision import hal_is_open, processes_of, running_instances
 from core.operation_log import LOGGER_NAME
 from tests.hal import fake_linuxcnc
 
@@ -594,6 +594,33 @@ def test_never_starts_beside_a_foreign_linuxcnc(
     finally:
         process.kill()
         process.wait()
+
+
+def test_never_starts_beside_an_open_halrun(
+    stage: Stage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Beide teilen sich Echtzeitteil und Karte. Beim Aufräumen nach dem gescheiterten
+    Start verlöre das fremde seine Achsen mitten in der Fahrt."""
+    halrun = tmp_path / "halrun"
+    halrun.write_text("#!/bin/sh\nwhile :; do sleep 0.05; done\n", encoding="utf-8")
+    halrun.chmod(0o755)
+    monkeypatch.setattr("core.machine.control.hal_is_open", hal_is_open)
+    # So räumt der Service selbst auf.
+    tidying = subprocess.Popen([str(halrun), "-U"])
+    assert not _until(hal_is_open, 0.3)
+    process = subprocess.Popen([str(halrun)])
+    try:
+        assert _until(hal_is_open)
+        control = stage.control()
+        control.start()
+        with pytest.raises(SimulatorStartupError, match="noch „halrun“ offen"):
+            control.wait_until_connected()
+        assert stage.calls == []
+    finally:
+        for one in (tidying, process):
+            one.kill()
+            one.wait()
+    assert not hal_is_open()
 
 
 def test_only_the_service_user_can_reach_the_socket(

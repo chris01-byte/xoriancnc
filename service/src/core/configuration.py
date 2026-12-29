@@ -12,6 +12,7 @@ from typing import Final
 
 from config.profile import AxisProfile, MachineProfile, ManualHoming, SwitchHoming
 from config.profile_check import LONGEST_BRAKING_SECONDS
+from core.custom_hal import CUSTOM_HAL_FILE
 from core.machine import release_chain
 from core.machine.release_chain import NAND, Timing
 from core.mesa_hal import MesaHal, number_text
@@ -88,12 +89,17 @@ def generate_machine_configuration(
         notes += [f"INPUT = {name} {signal}" for name, signal in card.watched.items()]
     else:
         hal = _simulator_hal(profile, timing)
-    hal_text = "\n".join([*hal, *_custom_lines(custom_hal)]) + "\n"
+    # SAFETY: They come last and unchanged, so nothing here can undo them. In a file of their own
+    # LinuxCNC names the right line if there is a mistake in them (ADR-0028).
+    files = {generated.hal_path: hal}
+    if custom_hal:
+        files[directory / CUSTOM_HAL_FILE.name] = list(custom_hal)
     table = tool_table.as_linuxcnc_file() if tool_table is not None else _render_tool_table()
     generated.ini_path.write_bytes(
-        _render_ini(profile, [*timing.ini_lines(), *notes]).encode("utf-8")
+        _render_ini(profile, [path.name for path in files], [*timing.ini_lines(), *notes]).encode()
     )
-    generated.hal_path.write_bytes(hal_text.encode("utf-8"))
+    for path, lines in files.items():
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     generated.tool_table_path.write_bytes(table.encode("utf-8"))
     (directory / BUFFER_FILE_NAME).write_text(_render_buffers(), encoding="ascii")
     return generated
@@ -140,7 +146,7 @@ def _render_buffers() -> str:
     return "\n".join(lines) + "\n"
 
 
-def _render_ini(profile: MachineProfile, notes: Sequence[str]) -> str:
+def _render_ini(profile: MachineProfile, hal_files: Sequence[str], notes: Sequence[str]) -> str:
     axes = list(profile.axes.values())
     maximum_velocity = max(axis.max_velocity_mm_min / 60.0 for axis in axes)
     maximum_acceleration = min(axis.max_accel_mm_s2 for axis in axes)
@@ -188,7 +194,7 @@ def _render_ini(profile: MachineProfile, notes: Sequence[str]) -> str:
         "",
         "[HAL]",
         *([] if profile.has_card else ["HALFILE = LIB:basic_sim.tcl -no_use_hal_manualtoolchange"]),
-        "HALFILE = xoriancnc.hal",
+        *(f"HALFILE = {name}" for name in hal_files),
         "",
         "[TRAJ]",
         "COORDINATES = XYZ",
@@ -272,11 +278,6 @@ def _simulator_hal(profile: MachineProfile, timing: Timing) -> list[str]:
         "unlinkp iocontrol.0.tool-changed",
         *_tool_change_wiring_lines(),
     ]
-
-
-def _custom_lines(custom_hal: Sequence[str]) -> list[str]:
-    """Stelle die eigenen Zeilen der Maschine hinter alles, was hier entsteht (ADR-0028)."""
-    return ["", "# The machine's own lines follow unchanged.", *custom_hal] if custom_hal else []
 
 
 def _tool_change_wiring_lines() -> list[str]:

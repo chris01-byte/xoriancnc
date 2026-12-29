@@ -357,7 +357,7 @@ sudo install -m 0644 -o root -g root custom.hal /etc/xoriancnc/custom.hal
 ```
 
 Kann jemand anders sie ändern oder ist sie nur ein Verweis auf eine andere Datei, startet
-die Steuerung nicht und sagt warum.
+die Steuerung nicht und sagt warum. Steht darin ein Fehler, nennt die Meldung seine Zeile.
 
 SAFETY: Diese Zeilen können die Freigabekette umgehen. Jede Änderung wie eine Änderung an
 der Verdrahtung behandeln und nach

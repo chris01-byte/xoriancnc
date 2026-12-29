@@ -74,6 +74,11 @@ def running_instances() -> dict[int, str]:
     return instances
 
 
+def hal_is_open() -> bool:
+    """Melde, ob jemand mit ``halrun`` arbeitet. ``halrun -U`` räumt nur auf."""
+    return any(_name(pid) == "halrun" and "-U" not in _arguments(pid) for pid in _process_ids())
+
+
 def processes_of(ini: str, group: int) -> list[int]:
     """Nenne alle lebenden Prozesse eines Laufs, die auf Signale hören.
 
