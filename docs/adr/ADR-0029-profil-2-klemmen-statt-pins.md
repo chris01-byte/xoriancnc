@@ -71,12 +71,21 @@ eine Achse im Takt der Spindel führt (`G33`, `G33.1`, `G76`, `G95`), denn einen
 diesem Profil nicht. LinuxCNC nähme beides an und wartete dann ohne Ende auf eine Spindel, die steht.
 
 **Freifahren vom Endschalter.** Solange einer ausgelöst ist, lässt sich die Maschine nicht einschalten. Ein eigenes
-Kommando fährt die Achse langsam 5 mm von ihm weg. Hängen beide Endschalter an einem Eingang, weiß nur der Bediener,
-wohin, und es ist 1 mm. Danach zählen wieder alle.
+Kommando fährt die Achse langsam 5 mm von ihm weg. Lösen mehrere zugleich aus, hängen sie vielleicht an einem Eingang.
+Dann weiß nur der Bediener, welche Achse wohin muss, und es ist 1 mm. Danach zählen wieder alle. Misslingt es, geht die
+Maschine wieder aus.
+
+**Fällt die Karte aus, endet die Steuerung.** Die Achsen stehen dann schon. Aber der Treiber spricht nie wieder mit der
+Karte, und ihre Eingänge zeigen für immer, was sie zuletzt meldeten. Also ist es ein Ausfall wie jeder andere: Die
+Oberfläche nennt die Ursache, zeigt keine alten Werte mehr und bietet **„Steuerung neu starten“** an.
+
+**Eine Achse ohne Referenzschalter referenziert nur der Maschinenprozess,** nach allen anderen. In LinuxCNC hat sie keine
+Nummer in der Referenzfahrt, denn dort käme sie auch nach einem Stopp noch an die Reihe.
 
 **Die Freigabekette beweist sich, sobald es geht.** Beim Einschalten des Rechners ist der Not-Aus meist noch gedrückt,
 und die Antriebe melden ohne Strom eine Störung. Dann prüft die Steuerung beim Start nur, dass die Kette nicht freigibt,
-und holt den Rest vor dem ersten Einschalten nach.
+und holt den Rest vor dem ersten Einschalten nach. Fällt währenddessen ein Antrieb aus, zählt der Beweis nicht: Dann
+nahm vielleicht er die Freigabe weg und nicht das fehlende Lebenszeichen.
 
 **Alte Profile.** Eines für den Simulator liest der Service weiter und setzt es beim Laden um. Eines für eine
 Karte lehnt er ab und nennt den Grund: Gelaufen ist noch keines, und was fehlt, steht nur in den Datenblättern.

@@ -97,12 +97,12 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 
 | Aktion | Wirkung | Angenommen heißt |
 |---|---|---|
-| `machine.enable` | Not-Aus zurücksetzen, alte Referenz verwerfen, Freigabekette schärfen, einschalten. Meldet ein Antrieb oder die Karte eine Störung, lehnt er mit `not_executed` ab. Konnte sich die Freigabekette beim Start der Steuerung noch nicht beweisen, holt er das vorher nach (ADR-0029) | Die Maschine ist ein |
+| `machine.enable` | Not-Aus zurücksetzen, alte Referenz verwerfen, Freigabekette schärfen, einschalten. Meldet ein Antrieb eine Störung, lehnt er mit `not_executed` ab. Konnte sich die Freigabekette beim Start der Steuerung noch nicht beweisen, holt er das vorher nach (ADR-0029) | Die Maschine ist ein |
 | `machine.disable` | Alles abbrechen, bremsen, ausschalten, auch wenn eine Achse nicht zum Stehen kommt | Die Maschine ist aus |
 | `program.stop`, `probe.abort` | Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025) | Alle Achsen stehen, nichts steht mehr aus |
 | `jog.stop` | Stopp-Leiter ab Stufe 1 | Die Achse bremst, das wird überwacht |
 | `axis.home` | Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Achsen ohne Referenzschalter setzt er dort, wo sie stehen, wenn `at_mark` sie nennt, sonst `confirmation_required`. Klemmt ein Schalter, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025) | Sie hat begonnen |
-| `axis.leave_limit` | Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn beide Endschalter an einem Eingang hängen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029) | Sie fährt |
+| `axis.leave_limit` | Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn mehr als ein Endschalter ausgelöst ist, denn sie können an einem Eingang hängen. Gelingt es nicht ganz, geht sie wieder aus. Braucht das Einschalten länger als 1 s, fährt sie gar nicht: Dann ist der Knopf längst losgelassen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029) | Sie fährt |
 | `jog.start` | Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft | Die Achse fährt |
 | `jog.renew` | Frist verlängern, startet nie eine Bewegung | Der Jog läuft noch |
 | `jog.increment` | Ein Schritt. Ob er ganz gefahren wurde, wird geprüft | Er hat begonnen |

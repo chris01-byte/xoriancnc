@@ -28,16 +28,20 @@ anderes heraus als beschrieben, nicht weitermachen: Dann stimmt entweder die Ver
    Ordnung“ bleibt, schützt nicht.
 7. Maschine einschalten. Einen Endschalter auslösen: Sie muss ausgehen und die Achse nennen. Den Schalter festhalten und
    einschalten: Es muss abgelehnt werden. **„Vom Endschalter wegfahren“** muss genau eine Richtung anbieten, weg vom
-   Schalter. Hängen beide an einem Eingang, sind es beide Richtungen.
+   Schalter. Hängen mehrere Schalter an einem Eingang, stehen alle da, zu denen er gehört.
 8. Bei eingeschalteter Maschine das **Netzwerkkabel der Karte** abziehen. Alle Ausgänge müssen abfallen, auch die
-   Freigabe der Spindel, und die Oberfläche muss „Die Mesa-Karte hat sich abgeschaltet“ melden. Nach dem Einstecken geht
-   es erst nach **„Steuerung neu starten“** weiter. **Nur 7i76E:** Dasselbe noch einmal, aber statt des Kabels die 24 V
+   Freigabe der Spindel. Die Oberfläche muss melden, dass die Steuerung ausgefallen ist und die Mesa-Karte nicht
+   antwortet. Nach dem Einstecken geht es mit **„Steuerung neu starten“** weiter. **Nur 7i76E:** Dasselbe noch einmal, aber statt des Kabels die 24 V
    an den Klemmen abschalten. Die Karte läuft dann weiter, ihre Eingänge aber sind blind.
 9. Bei eingeschalteter Maschine die Störungsmeldung **eines** Antriebs auslösen. Die Maschine muss ausgehen und ihn
    nennen, und einschalten darf erst wieder gehen, wenn sie weg ist.
 10. Ohne Motor mit dem Messgerät: `M3 S…` in MDI muss den Ausgang für die Spindel schalten und die Spannung am
-    Analogausgang stellen, „Stopp“ und Not-Aus müssen beides zurücknehmen. Dafür braucht es eine Referenzfahrt. Dazu die
-    Referenzschalter in der Reihenfolge, die die Rückfrage nennt, von Hand auslösen und wieder loslassen.
+    Analogausgang stellen, „Stopp“ und Not-Aus müssen beides zurücknehmen. MDI geht nur mit referenzierten Achsen, und
+    ohne Motor findet keine ihren Schalter: LinuxCNC misst ihn zweimal nach, von Hand trifft das niemand. Deshalb für
+    diesen Schritt einen zweiten Entwurf anlegen, etwa `spindelprobe`. Darin steht bei jeder Achse unter `homing` nur
+    `method = "manual"` und `at_mm = 0.0`, und die Zeile `home` unter `switches` fehlt.
+11. **Danach wieder das richtige Profil aktivieren** und unter „Konfiguration“ nachsehen, dass es aktiv ist. Mit dem
+    zweiten Entwurf darf kein Motor Strom bekommen: Er glaubt jeder Achse, wo sie steht.
 
 ## Vor dem Einschalten mit Motoren
 

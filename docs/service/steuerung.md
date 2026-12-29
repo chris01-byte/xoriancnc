@@ -22,7 +22,7 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Achse ohne Referenzschalter | Laut Profil referenziert sie von Hand und gilt dort als referenziert, wo sie steht | Nur bestätigen, wenn sie genau an ihrer Marke steht |
 | Endschalter ausgelöst: … | Eine Achse steht auf ihrem Endschalter. So lange lässt sich die Maschine nicht einschalten | Unter „Einrichten“ **„Vom Endschalter wegfahren“**. Steht sie nicht darauf, Schalter und Kabel prüfen: Ein abgerissener Draht sieht genauso aus |
 | Der Antrieb … meldet eine Störung. Hat er Strom? | Karte und Steuerung arbeiten, der Antrieb nicht | Not-Aus entriegelt? Sonst nachsehen, was der Antrieb anzeigt |
-| Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. … | Keine Achse ist mehr freigegeben. Was die Karte zuletzt an Schaltern meldete, zeigt die Oberfläche nicht mehr | Ihren Strom, den an den Klemmen und das Netzwerkkabel prüfen, dann **„Steuerung neu starten“** |
+| Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. … | Alle Achsen stehen, und die Steuerung hat sich beendet: Was die Karte zuletzt an Schaltern meldete, gilt nicht mehr | Ihren Strom, den an den Klemmen und das Netzwerkkabel prüfen, dann **„Steuerung neu starten“** |
 | Die Referenzfahrt ist abgebrochen. … | Ein Referenzschalter löste zu früh aus, klemmt oder war nicht zu finden. Der erste Satz nennt Achse und Grund | An der Maschine nachsehen, dann neu beginnen |
 
 Die Nullpunkte gehören dazu: Fällt der Strom des Rechners in dem Augenblick aus, in dem
@@ -341,6 +341,14 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **`override_limits` gilt für alle Endschalter, die gerade ausgelöst sind,** und endet erst mit dem nächsten
   Jog. Beginnt der nie, bleibt es dabei, auch über das Ausschalten hinweg. Noch einmal gesendet, während keiner
   ausgelöst ist, hebt es sich auf.
+- **LinuxCNC nimmt `override_limits` nur im Handbetrieb an** und verwirft es sonst, ohne etwas zu sagen. Und nur ein Jog
+  im Gelenkbetrieb beendet es. Nach einem Ausschalten mitten in Jog, MDI oder Programm ist LinuxCNC noch in der alten
+  Betriebsart. Vorher also `MODE_MANUAL` senden und den Gelenkbetrieb abwarten (B-190).
+- **Nach einem Abbruch der Referenzfahrt beginnt LinuxCNC die nächste Nummer in `HOME_SEQUENCE`.** Achsen, die einen
+  Schalter suchen, bricht derselbe Abbruch gleich mit ab. Eine ohne Suche ist da schon referenziert. Sie hat deshalb gar
+  keine Nummer, und der Maschinenprozess setzt sie selbst (B-191).
+- **Zwei Gelenke gleichzeitig einzeln referenzieren geht nicht.** Das zweite Kommando nimmt dem ersten die Aufsicht, und
+  es fährt an seinem Schalter vorbei. Zusammen fahren sie nur über `HOME_SEQUENCE`.
 - **Nach einem Fehler spricht der Treiber `hm2_eth` nie wieder mit der Karte**, bis LinuxCNC neu startet. Seine Pins
   bleiben stehen, wie sie waren, ein ausgelöster Schalter sieht dann vielleicht frei aus.
 - **An der 7i76E können allein die Eingänge stehen bleiben**, wenn an ihren Klemmen die 24 V fehlen. Der Treiber meldet

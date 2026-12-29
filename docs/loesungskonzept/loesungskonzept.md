@@ -1835,7 +1835,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-36 | S2 | Laufendes Programm lässt sich löschen | E | LP-4 | `test_program_start.py` | behoben |
 | B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | `test_program_store.py`, `test_custom_hal.py`, `test_deploy_scripts.py` | behoben, der Weg über `rtapi_app` mit LP-15 |
 | B-38 | S2 | Vorschau eines Endlosprogramms füllt den Speicher | B | LP-4 | P11 | behoben |
-| B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-14 | – | Entwurf |
+| B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-9, LP-14 | `configuration-view.test.tsx` | teilweise (der Text bleibt jetzt Zeichen für Zeichen stehen, B-194, der Editor selbst mit LP-14) |
 | B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | `program-view.test.tsx` | teilweise (Hochladen fehlt) |
 | B-41 | S2 | Werkzeuglänge kann als 0 übernommen werden | H | LP-10 | – | Entwurf |
 | B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | behoben |
@@ -1983,18 +1983,24 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-184 | **S1** | Ein Programm endet mit `G52 X60` und `G0 Z20`, für das zweite Teil. Nach `G92.1`, wie geraten, bohrt das nächste ohne Frage noch einmal im ersten | E | LP-8 | `test_preview.py`, `test_operator_model.py`, `test_known_zero_points.py` | behoben (es zählt, ob es unter der Verschiebung noch fräst) |
 | B-185 | S2 | Ein Programm fährt in G54 nur an und nullt dann selbst. Danach galt auch die Höhe von G54 als gesehen | E | LP-8 | `test_preview.py`, `test_operator_model.py` | behoben (gesehen ist je Achse nur, womit es fräst) |
 | B-186 | **S1** | Fallen an den Klemmen der 7i76E die 24 V aus, bleiben alle Eingänge stehen, wie sie waren: Not-Aus frei, Endschalter frei. Die Karte arbeitet weiter und meldet nichts, die Achsen fahren | K | LP-9 | `test_mesa_machine.py`, `test_mesa_hal.py` | behoben (die Freigabekette achtet auf die Leitung zu den Klemmen) |
-| B-187 | S2 | Antwortet die Karte nicht mehr, behalten ihre Pins den letzten Wert, und der Treiber spricht nie wieder mit ihr. Die Diagnose zeigte die alten Schalterstellungen als gültig | K | LP-9 | `test_simulator_configuration.py`, `test_mesa_machine.py` | behoben (die Eingänge fehlen dann, und die Meldung verlangt den Neustart der Steuerung) |
+| B-187 | S2 | Antwortet die Karte nicht mehr, behalten ihre Pins den letzten Wert, und der Treiber spricht nie wieder mit ihr. Die Diagnose zeigte „Not-Aus-Kette: geschlossen“ und „Antriebe: in Ordnung“, und „Steuerung neu starten“ gab es nicht | K | LP-9 | `test_operations.py`, `test_mesa_machine.py` | behoben (fällt die Karte aus, ist die Steuerung ausgefallen) |
 | B-188 | S2 | `M4` an einer Spindel, die nur rechts herum kann, und Gewinde oder `G95` ohne Drehgeber nimmt LinuxCNC an. Es zeigt eine laufende Spindel und wartet ohne Ende, oder der Fräser steht still im Material | K | LP-9 | `test_program_check.py`, `test_commands.py`, `test_mesa_hal.py` | behoben (die Startprüfung sperrt, MDI lehnt ab) |
 | B-189 | S2 | Beim Start haben die Antriebe meist noch keinen Strom, denn der Not-Aus ist gedrückt. Dann gibt die Freigabekette nicht frei, und der Selbsttest kann nicht zeigen, dass sie wieder abschaltet | C, K | LP-9 | `test_operations.py`, `test_mesa_machine.py` | behoben (der Beweis folgt vor dem ersten Einschalten) |
+| B-190 | **S1** | „Vom Endschalter wegfahren“ ging nur vor der ersten Referenzfahrt aller Achsen. Danach stand die Achse, die Maschine war an, und LinuxCNC achtete nicht auf den ausgelösten Schalter | K | LP-9 | `test_operations.py`, `test_mesa_machine.py` | behoben (vorher in den Gelenkbetrieb, und nach jedem Fehlschlag wieder aus) |
+| B-191 | **S1** | „Alle Achsen“, X und Y ohne Referenzschalter, „Stopp“ während Z sucht: Danach galten X und Y als referenziert, wo sie standen. Wer anhielt, weil X nicht an ihrer Marke stand, bekam genau diese Referenz | K | LP-9 | `test_operations.py`, `test_mesa_machine.py` | behoben (nur der Maschinenprozess setzt sie, nach allen anderen) |
+| B-192 | **S1** | Die oberen Endschalter von X, Y und Z in Reihe, und nur X steht darauf: Der Dialog sagte „Z steht auf einem Endschalter“ und fuhr Z 5 mm nach unten | K | LP-9 | `test_operations.py`, `test_mesa_machine.py`, `setup-view.test.tsx` | behoben (der Dialog sagt, dass er es nicht weiß, und es ist nur 1 mm) |
+| B-193 | **S1** | Liefen die Antriebe nach dem Not-Aus noch hoch, fuhr die Achse erst 3,4 s nach dem Loslassen des Knopfs los | K | LP-9 | `test_operations.py` | behoben (nach 1 s fährt sie nicht mehr, der Knopf ist noch einmal zu halten) |
+| B-194 | **S1** | Im Expertenmodus schrieb jedes Speichern die Angaben des Assistenten in den Text. Aus einem Profil für eine Karte wurde so still eines für den Simulator, samt „gültig“ | K, N | LP-9 (aus LP-14 vorgezogen) | `configuration-view.test.tsx` | behoben (der Text ist das Profil, der Assistent liest ihn nur) |
+| B-195 | S2 | Fällt ein Antrieb aus, während sich die Freigabekette beweist, galt der Beweis. Mit einem überbrückten Watchdog ging die Maschine danach an | C | LP-9 | `test_operations.py` | behoben (nur ein ungestörter Beweis zählt) |
 
-B-66 bis B-189 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
-B-70, B-78 bis B-91 und B-93 bis B-185 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
+B-66 bis B-195 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
+B-70, B-78 bis B-91, B-93 bis B-185 und ab B-190 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme, B-177 durch das Modell des Bedieners. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
 B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
 Schutz der Seite aus LP-5, die Meldungen aus LP-6 und den Umbau von Nullen, Installation und Update aus LP-8.
 B-137, B-138, B-140, B-146, B-148, B-149, B-151 bis B-154 und B-157 bis B-185 sind Lücken in Rückfragen, die es
 auf `main` gar nicht gibt. B-186 bis B-189 fielen bei LP-9 im Quelltext des Kartentreibers und am nachgebildeten Aufbau
-auf. Auf `main` lief gar keine Karte (B-26).
+auf, B-190 bis B-193 und B-195 kamen erst mit LP-9. Auf `main` lief gar keine Karte (B-26).
 
 - **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt
   die Richtung aber nur aus der Geschwindigkeit. Betroffen waren alle schrittweisen Jogs.

@@ -156,8 +156,8 @@ Was an den Ein- und Ausgängen anliegt, nur zum Ansehen. false bedeutet nicht ak
 | `io.drive_faults` | Abschnitt | Störungsmeldung des Antriebs je Achse. null = laut Profil nicht angeschlossen, im Simulator immer. |
 | `io.drive_faults.x, y, z` | `true`, `false` oder `null` |  |
 | `io.spindle_fault` | `true`, `false` oder `null` | Störungsmeldung der Spindel, null wie bei drive_faults. |
-| `io.spindle_at_speed` | `true`, `false` oder `null` | Die Drehzahl gilt als erreicht, gemeldet oder gerechnet. null im Simulator. |
-| `io.probe` | `true`, `false` | Live-Zustand des konfigurierten Tastersignals; reine Beobachtung. |
+| `io.spindle_at_speed` | `true`, `false` oder `null` | Der Antrieb der Spindel meldet, dass sie ihre Drehzahl erreicht hat. null, wenn laut Profil nichts das meldet: Dann wartet der Vorschub die Hochlaufzeit ab. |
+| `io.probe` | `true`, `false` oder `null` | Der Taster ist ausgelöst; reine Beobachtung. null, wenn laut Profil keiner angeschlossen ist. |
 | `io.probe_configured` | `true`, `false` | Ob das aktive Profil einen vollständigen Tasterblock enthält; keine Bewegungsfreigabe. |
 | `io.toolsetter_configured` | `true`, `false` | Ob der aktive Tasterblock einen festen Messtaster enthält; keine Bewegungsfreigabe. |
 | `io.probe_parameters` | Abschnitt oder `null` | Vom Service gelieferte, ausschließlich anzeigbare Profilwerte für geführte Antastdialoge. |

@@ -100,6 +100,7 @@ sudo chown -R xorian:xorian /var/lib/xoriancnc
 | „Der Not-Aus steht noch an.“ | Entriegeln und den Schaltschrank wieder einschalten. Sonst ist die Rückmeldung unterbrochen, ein abgerissener Draht genügt |
 | „Endschalter ausgelöst: …“ | [Vom Endschalter wegfahren](bedienung.md#eine-achse-steht-auf-ihrem-endschalter) |
 | „Der Antrieb … meldet eine Störung. Hat er Strom?“ | Nachsehen, was der Antrieb anzeigt. Meist fehlt ihm der Strom |
+| „Das Einschalten hat zu lange gedauert, die Achse ist nicht gefahren.“ | Die Antriebe brauchten noch, etwa nach dem Not-Aus. Den Knopf noch einmal halten |
 | „Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht.“ | Ihren Strom, bei der 7i76E auch die 24 V an den Klemmen, und das Netzwerkkabel prüfen, dann **„Steuerung neu starten“** |
 
 Unter **„Diagnose“** steht, welcher Schalter ausgelöst und welcher Antrieb gestört ist. Steht dort **„keiner“** oder
