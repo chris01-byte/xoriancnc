@@ -67,6 +67,12 @@ ACCESS_KEY = "api/access_key.py"
 NETWORK_ACCESS = "api/network_access.py"
 CUSTOM_HAL = "core/custom_hal.py"
 PROFILE = "config/profile.py"
+CARD_DETECTION = "core/card_detection.py"
+PINS = "core/machine/pins.py"
+RELEASE_PROOF = "core/machine/release_proof.py"
+MESA_CARDS = "core/mesa_cards.py"
+MESA_HAL = "core/mesa_hal.py"
+PROFILE_CHECK = "config/profile_check.py"
 PROGRAM_STORE = "core/program_store.py"
 PROCESS = "core/machine/process.py"
 OPERATIONS = "core/machine/operations.py"
@@ -143,6 +149,10 @@ FIRST_TESTS = {
     PROGRAM_STORE: ("test_program_store.py",),
     APP: ("test_app.py", "test_runtime_supervisor.py"),
     PROFILE: ("test_profile.py",),
+    PROFILE_CHECK: ("test_profile.py",),
+    MESA_HAL: ("test_mesa_hal.py",),
+    MESA_CARDS: ("test_mesa_hal.py",),
+    RELEASE_PROOF: ("test_machine_process.py",),
     STATUS_READER: ("test_status_stream.py",),
     STATUS_FIELDS: ("test_commands.py", "test_tool_table.py"),
     MESSAGE_STORE: ("test_command_stream.py",),
@@ -2350,8 +2360,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Simulator bekommt die Zeilen der Karte",
         SIMULATOR,
-        'is_real = self._profile.controller_type == "mesa"',
-        "is_real = True",
+        "read_custom_hal() if self._profile.has_card else ()",
+        "read_custom_hal()",
     ),
     Mutation(
         "Ein Profil bringt eigene Befehle mit",
@@ -2361,7 +2371,7 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Der Name der Maschine beginnt eine eigene Zeile",
-        PROFILE,
+        PROFILE_CHECK,
         "    if not profile.machine_name.isprintable():\n",
         "    if False:\n",
     ),
@@ -2604,13 +2614,13 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Vor einem Werkzeugwechsel fährt Z in den Tisch",
-        PROFILE,
+        PROFILE_CHECK,
         "    if z.travel_max_mm != 0.0:\n",
         "    if z.travel_max_mm < 0.0:\n",
     ),
     Mutation(
         "Vor einem Werkzeugwechsel soll Z über seine Grenze",
-        PROFILE,
+        PROFILE_CHECK,
         "    if z.travel_max_mm != 0.0:\n",
         "    if z.travel_max_mm > 0.0:\n",
     ),
@@ -2754,9 +2764,9 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Eine Lücke in der Reihenfolge der Referenzfahrt fällt nicht auf",
-        PROFILE,
-        "if numbers[0] > 1 or numbers != list(range(numbers[0], numbers[0] + len(numbers))):",
-        "if numbers[0] > 1:",
+        PROFILE_CHECK,
+        "(numbers[0] > 1 or numbers != [*range(numbers[0], numbers[0] + len(numbers))])",
+        "numbers[0] > 1",
     ),
     Mutation(
         "Eine Achse verlässt einen ausgelösten Referenzschalter ohne Rückfrage",
@@ -2777,15 +2787,15 @@ FAULTS: tuple[Mutation, ...] = (
         "if False:",
     ),
     Mutation(
-        "Eine Achse ohne Referenzschalter sucht ihn bis zum Anschlag",
+        "Eine Achse ohne Referenzschalter gilt überall als referenziert",
         COMMANDS,
-        'if lacks_switch(self._profile, axis, "home"):',
-        "if False:",
+        "                if axis not in at_mark:\n",
+        "                if False:\n",
     ),
     Mutation(
         "Der Maschinenprozess erfährt nicht, welche Achsen auf ihrem Schalter stehen",
         COMMANDS,
-        'self._send("axis.home", params, sent_at)',
+        'self._send("axis.home", wanted, sent_at)',
         'self._send("axis.home", {"axis": params["axis"]}, sent_at)',
     ),
     Mutation(
@@ -2948,51 +2958,45 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Der Referenzschalter der Karte hängt am Eingang für den Endschalter",
-        CONFIGURATION,
-        '"home": "home-sw-in"',
-        '"home": "neg-lim-sw-in"',
+        MESA_HAL,
+        'f"joint.{joint}.home-sw-in"',
+        'f"joint.{joint}.neg-lim-sw-in"',
     ),
     Mutation(
         "Eine Referenzfahrt, die im Service hing, beginnt trotzdem",
         COMMANDS,
-        'self._send("axis.home", params, sent_at)',
-        'self._send("axis.home", params)',
+        'self._send("axis.home", wanted, sent_at)',
+        'self._send("axis.home", wanted)',
     ),
     Mutation(
-        "Die Anzeige sagt nicht, dass die Karte die Spindel freigibt",
+        "Die Anzeige sagt nicht, dass die Spindel freigegeben ist",
         SIMULATOR,
-        'gpio_pin(prefix, analog.enable_gpio, "out")',
-        'gpio_pin(prefix, analog.enable_gpio, "in")',
+        'spindle_on = release["granted"] is True and',
+        'spindle_on = release["granted"] is None and',
     ),
     Mutation(
         "Der Status verschweigt die ausgelösten Referenzschalter",
         SIMULATOR,
-        '"home": tripped[axis]',
-        '"home": False',
+        '"home": homes.get(name) if',
+        '"home": False if',
     ),
     Mutation(
         "Ein Öffner an der Karte gilt verkehrt herum",
-        SIMULATOR,
-        "self._read_hal_bit(input_pin(prefix, signal_value))",
-        'self._read_hal_bit(gpio_pin(prefix, signal_value.gpio, "in"))',
+        MESA_CARDS,
+        "needs_current = when_active != signal.is_normally_closed",
+        "needs_current = when_active",
     ),
     Mutation(
         "Alle Endschalter der Karte stehen unter X",
         SIMULATOR,
-        "                    limits[axis_name][name] = ",
-        '                    limits["x"][name] = ',
+        'inputs.get(f"{name}-min")',
+        'inputs.get("x-min")',
     ),
     Mutation(
         "Beide Endschalter einer Achse stehen unter minus",
         SIMULATOR,
-        "                    limits[axis_name][name] = ",
-        '                    limits[axis_name]["min"] = ',
-    ),
-    Mutation(
-        "Die Schalter der Karte sind bis zu eine Minute alt",
-        SIMULATOR,
-        "            pause = 0.1\n",
-        "            pause = 60.0\n",
+        'inputs.get(f"{name}-max")',
+        'inputs.get(f"{name}-min")',
     ),
     Mutation(
         "Der Referenzschalter einer Achse, die nicht fährt, sperrt die Referenzfahrt",
@@ -3011,9 +3015,9 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Eine Referenzfahrt, die bei 2 beginnt, fällt nicht auf",
-        PROFILE,
-        "if numbers[0] > 1 or numbers != list(range(numbers[0], numbers[0] + len(numbers))):",
-        "if numbers != list(range(numbers[0], numbers[0] + len(numbers))):",
+        PROFILE_CHECK,
+        "numbers[0] > 1 or numbers != [",
+        "numbers != [",
     ),
     Mutation(
         "Vor einem Werkzeugwechsel zeigt der Status die falsche Zeile",
@@ -3247,26 +3251,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Status nennt für die Referenzfahrt immer dieselbe Richtung",
         COMMANDS,
-        '"direction": axis.homing.direction}',
-        '"direction": "plus"}',
+        '"direction": axis.homing.direction,',
+        '"direction": "plus",',
     ),
     Mutation(
         "Der Status nennt für die Referenzfahrt keine Reihenfolge",
         COMMANDS,
-        '"homing": {"sequence": axis.homing.sequence,',
-        '"homing": {"sequence": 0,',
+        '"sequence": axis.homing.sequence,',
+        '"sequence": 0,',
     ),
     Mutation(
-        "Ein unlesbarer Eingang gilt als nicht betätigt",
+        "Nach einem Ausfall der Karte sehen ihre Schalter frei aus",
         SIMULATOR,
-        "            raise SimulatorRuntimeError(self._mesa_io)\n",
-        "            return _empty_io()\n",
-    ),
-    Mutation(
-        "Ein hängendes halcmd hält den Service ständig auf",
-        SIMULATOR,
-        "str(error), 1.0\n",
-        "str(error), 0.1\n",
+        '            if release["card"] is False:\n',
+        "            if False:\n",
     ),
     Mutation(
         "Eine andere Werkzeugtabelle mit derselben Nummer fällt nicht auf",
@@ -3408,12 +3406,6 @@ FAULTS: tuple[Mutation, ...] = (
         "            if self._stopped:\n                pass",
     ),
     Mutation(
-        "halcmd wird mitten in der Arbeit getötet",
-        SIMULATOR,
-        "            process.terminate()\n",
-        "            process.kill()\n",
-    ),
-    Mutation(
         "Werkzeugwechsel: beliebige Ereignis-ID quittiert",
         COMMANDS,
         "if pending is None or pending.event_id != event_id:",
@@ -3422,20 +3414,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Referenzfahrt in Gegenrichtung",
         CONFIGURATION,
-        'return -velocity if axis.homing.direction == "minus" else velocity',
-        'return velocity if axis.homing.direction == "minus" else -velocity',
+        'velocity = -velocity if homing.direction == "minus" else velocity',
+        'velocity = velocity if homing.direction == "minus" else -velocity',
     ),
     Mutation(
         "Endschalter min/max vertauscht verdrahtet",
-        CONFIGURATION,
-        '{"min": "neg-lim-sw-in", "max": "pos-lim-sw-in"',
-        '{"min": "pos-lim-sw-in", "max": "neg-lim-sw-in"',
+        MESA_HAL,
+        '{"min": "neg-lim-sw-in", "max": "pos-lim-sw-in"}',
+        '{"min": "pos-lim-sw-in", "max": "neg-lim-sw-in"}',
     ),
     Mutation(
         "Eingangspolarität umgekehrt (auch Not-Aus)",
-        CONFIGURATION,
-        'suffix = "in-not" if signal_value.invert else "in"',
-        'suffix = "in" if signal_value.invert else "in-not"',
+        MESA_CARDS,
+        'return name if needs_current else f"{name}-not"',
+        'return f"{name}-not" if needs_current else name',
     ),
     Mutation(
         "Verbindungsende wird dem Kern nicht gemeldet",
@@ -3445,15 +3437,15 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Verfahrweg min >= max wird akzeptiert",
-        PROFILE,
-        "        if axis.travel_min_mm >= axis.travel_max_mm:\n",
-        "        if False:\n",
+        PROFILE_CHECK,
+        "    if low >= high:\n",
+        "    if False:\n",
     ),
     Mutation(
-        "doppelte Pinbelegung wird akzeptiert",
-        PROFILE,
-        ("    existing = assignments.setdefault(gpio, path)\n    if existing != path:\n"),
-        ("    existing = assignments.setdefault(gpio, path)\n    if False:\n"),
+        "Ein doppelt belegter Eingang wird akzeptiert",
+        PROFILE_CHECK,
+        "        elif len(uses) > 1 and not _may_share(profile, uses):\n",
+        "        elif False:\n",
     ),
     Mutation(
         "Lebenszeichen kommt vor dem Takt statt danach",
@@ -3481,9 +3473,9 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Selbsttest: Abschalten ohne Lebenszeichen wird nicht geprüft",
-        PROCESS,
-        '            "schaltet nicht ab ohne Lebenszeichen",\n        )\n',
-        ('            "schaltet nicht ab ohne Lebenszeichen",\n        ) if False else None\n'),
+        RELEASE_PROOF,
+        "                lambda: not chain.released,\n                self._timing",
+        "                lambda: True,\n                self._timing",
     ),
     Mutation(
         "Verspäteter Takt wird sofort nachgeholt",
@@ -3507,14 +3499,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Freigabekette bremst zu spät",
         RELEASE_CHAIN,
-        "BRAKE_AFTER_SECONDS = 0.15\n",
-        "BRAKE_AFTER_SECONDS = 1.5\n",
+        "BRAKE_AFTER_SECONDS: Final = 0.15\n",
+        "BRAKE_AFTER_SECONDS: Final = 1.5\n",
     ),
     Mutation(
         "Freigabekette schaltet zu spät ab",
         RELEASE_CHAIN,
-        "RELEASE_ENDS_AFTER_SECONDS = 0.3\n",
-        "RELEASE_ENDS_AFTER_SECONDS = 3.0\n",
+        "return cls(BRAKE_AFTER_SECONDS + braking)",
+        "return cls(BRAKE_AFTER_SECONDS + braking + 3.0)",
     ),
     Mutation(
         "Spindelausgang hängt nicht an der Freigabekette",
@@ -3525,14 +3517,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Schweigende Steuerung gilt weiter als bereit",
         CONTROL,
-        "            if not answered and asked_at - self._last_message_at > SILENT",
-        "            if False and asked_at - self._last_message_at > SILENT",
+        "if not answered and asked_at - self._last_message_at >",
+        "if False and asked_at - self._last_message_at >",
     ),
     Mutation(
         "Ein stockender Service hält die Steuerung für ausgefallen",
         CONTROL,
-        "            if not answered and asked_at - self._last_message_at > SILENT",
-        "            if time.monotonic() - self._last_message_at > SILENT",
+        "if not answered and asked_at - self._last_message_at >",
+        "if time.monotonic() - self._last_message_at >",
     ),
     Mutation(
         "Endet die Aufsicht an einem Fehler, gilt die Steuerung weiter als bereit",
@@ -3920,8 +3912,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Referenzfahrt gilt nach der ersten Achse als beendet",
         OPERATIONS,
-        "if not driver.now.homing and all(driver.now.homed[joint] for joint in joints):",
-        "if not driver.now.homing:",
+        "return not driver.now.homing and all(driver.now.homed[joint] for joint in joints)",
+        "return not driver.now.homing",
     ),
     Mutation(
         "Schritt fährt in die Gegenrichtung",
@@ -4228,14 +4220,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Referenz überdauert das Ausschalten (INI)",
         CONFIGURATION,
-        '                "VOLATILE_HOME = 1",\n',
-        '                "VOLATILE_HOME = 0",\n',
+        '        "VOLATILE_HOME = 1",\n',
+        '        "VOLATILE_HOME = 0",\n',
     ),
     Mutation(
         "Der Simulator bestätigt Werkzeugwechsel selbst",
         CONFIGURATION,
-        '            "unlinkp iocontrol.0.tool-changed",\n            *_tool',
-        "            *_tool",
+        '        "unlinkp iocontrol.0.tool-changed",\n        *_tool',
+        "        *_tool",
     ),
     # ---- Gefunden bei der Gegenprüfung von LP-3
     Mutation(
@@ -7762,16 +7754,445 @@ FAULTS: tuple[Mutation, ...] = (
         "self.points.with_elsewhere(self.unclear | self.doubted | self.maybe_shifted)",
         "self.trusted.with_elsewhere(self.maybe_shifted)",
     ),
-)
-
-CORRECTIONS: tuple[Mutation, ...] = (
+    # ---- Profil 2 und Mesa-Karten (LP-9) ----
     Mutation(
-        "hm2-Pinname in_not",
+        "Ein altes Profil für eine Karte gilt als vollständig",
+        PROFILE,
+        'if isinstance(controller, dict) and controller.get("type") == "mesa":',
+        "if False:",
+    ),
+    Mutation(
+        "Beim Umsetzen eines alten Profils wird aus dem Öffner des Tasters ein Schließer",
+        PROFILE,
+        '"normally_closed" if signal.get("invert") else "normally_open"',
+        '"normally_open"',
+    ),
+    Mutation(
+        "Achsen mit Referenz von Hand kommen vor allen anderen",
+        PROFILE,
+        "default=-1) + 1",
+        "default=-1) - 9",
+    ),
+    Mutation(
+        "Die Bremszeit einer Achse vergisst, dass LinuxCNC in Bögen schwächer bremst",
+        PROFILE,
+        "2.0 * ",
+        "1.0 * ",
+    ),
+    Mutation(
+        "Eine Mesa-Karte kommt mit einem Schließer am Not-Aus aus",
+        PROFILE_CHECK,
+        "    if estop is not None and not estop.is_normally_closed:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Eine Achse soll an einem Schalter referenzieren, den es nicht gibt",
+        PROFILE_CHECK,
+        'if isinstance(axis.homing, SwitchHoming) and "home" not in axis.switches:',
+        "if False:",
+    ),
+    Mutation(
+        "Zu schnelle Schritte fallen nicht auf",
+        PROFILE_CHECK,
+        "    if frequency > possible:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Die Reserve des Schrittgenerators fehlt in der Rechnung",
+        PROFILE_CHECK,
+        "possible = times.highest_frequency_hz / STEP_RATE_RESERVE",
+        "possible = times.highest_frequency_hz",
+    ),
+    Mutation(
+        "Eine Klemme, die es nicht gibt, fällt nicht auf",
+        PROFILE_CHECK,
+        "        if number >= card.inputs:\n",
+        "        if number > 31:\n",
+    ),
+    Mutation(
+        "Öffner und Schließer an einem Eingang fallen nicht auf",
+        PROFILE_CHECK,
+        "        if len({use.signal.contact for use in uses}) > 1:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Not-Aus und Endschalter dürfen sich einen Eingang teilen",
+        PROFILE_CHECK,
+        '    if kinds <= {"limit"} or kinds <= _FAULTS:\n',
+        '    if kinds <= {"limit", "estop"} or kinds <= _FAULTS:\n',
+    ),
+    Mutation(
+        "Referenzschalter und Endschalter am falschen Ende dürfen sich einen Eingang teilen",
+        PROFILE_CHECK,
+        "return is_her_own and isinstance(homing, SwitchHoming) and homing.direction in ends",
+        "return is_her_own and isinstance(homing, SwitchHoming)",
+    ),
+    Mutation(
+        "Der Referenzschalter teilt sich den Eingang mit dem Endschalter einer anderen Achse",
+        PROFILE_CHECK,
+        "return is_her_own and isinstance(homing",
+        "return isinstance(homing",
+    ),
+    Mutation(
+        "Eine Ausgangsklemme, die es nicht gibt, fällt nicht auf",
+        PROFILE_CHECK,
+        "        if not card.has_output(terminal):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Zwei Verbraucher an einem Ausgang fallen nicht auf",
+        PROFILE_CHECK,
+        "        if other != path and (inverted is None or inverted != other_inverted):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein doppelt vergebener Schrittkanal fällt nicht auf",
+        PROFILE_CHECK,
+        "        elif (other := known.setdefault(channel, path)) != path:\n",
+        "        elif (other := path) != path:\n",
+    ),
+    Mutation(
+        "Niemand warnt vor einem fehlenden Endschalter",
+        PROFILE_CHECK,
+        "            if side not in axis.switches:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Niemand warnt vor einem Schließer",
+        PROFILE_CHECK,
+        "            if not use.signal.is_normally_closed:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Niemand warnt, wenn ein Antrieb keine Störung meldet",
+        PROFILE_CHECK,
+        "        if axis.drive is not None and axis.drive.fault is None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Niemand warnt vor geteilten Eingängen",
+        PROFILE_CHECK,
+        "        if len(watched) < 2:\n",
+        "        if len(watched) < 9:\n",
+    ),
+    Mutation(
+        "Niemand warnt, wenn Z nicht zuerst nach oben referenziert",
+        PROFILE_CHECK,
+        'if len(homing) > 1 and z is not None and not (is_first and z.direction == "plus"):',
+        "if False:",
+    ),
+    Mutation(
+        "Niemand warnt, dass Z ohne Strom absinken kann",
+        PROFILE_CHECK,
+        "    if drive is not None and drive.enable is not None:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Eine Warnung bleibt dieselbe, obwohl sich die Angabe geändert hat",
+        PROFILE,
+        "for part in (self.code, self.path, self.values) if part",
+        "for part in (self.code, self.path) if part",
+    ),
+    Mutation(
+        "Ein Endschalter zählt auch während der Referenzfahrt nicht",
         CONFIGURATION,
-        'suffix = "in-not" if',
-        'suffix = "in_not" if',
+        '"HOME_IGNORE_LIMITS = NO"',
+        '"HOME_IGNORE_LIMITS = YES"',
+    ),
+    Mutation(
+        "Eine Karte, die nicht mehr arbeitet, hält die Achsen nicht an",
+        MESA_HAL,
+        '"watchdog": f"{prefix}.watchdog.has_bit"',
+        '"watchdog": f"{prefix}.packet-error"',
+    ),
+    Mutation(
+        "Verlorene Pakete halten die Achsen nicht an",
+        MESA_HAL,
+        'f"{prefix}.packet-error-exceeded"',
+        'f"{prefix}.packet-error"',
+    ),
+    Mutation(
+        "Bleiben die Eingänge der 7i76E stehen, fällt es nicht auf",
+        MESA_CARDS,
+        '        link_state="sserial.port-0.port_state",\n',
+        "",
+    ),
+    Mutation(
+        "Die Störung eines Antriebs hält nur seine Achse an",
+        MESA_HAL,
+        'self.conditions["drives"] = "xorian-drives-ok"',
+        "pass",
+    ),
+    Mutation(
+        "LinuxCNC erfährt nicht, welcher Antrieb gestört ist",
+        MESA_HAL,
+        'targets[axis.drive.fault.input].append(f"joint.{joint}.amp-fault-in")',
+        "targets[axis.drive.fault.input] += []",
+    ),
+    Mutation(
+        "Die Freigabe der Spindel hängt nicht an der Freigabekette",
+        MESA_HAL,
+        "net xorian-spindle-enable => ",
+        "net xorian-spindle-command => ",
+    ),
+    Mutation(
+        "Der Vorschub wartet nicht auf die gerechnete Drehzahl",
+        MESA_HAL,
+        '"net xorian-in-at-speed xorian-speed.out => spindle.0.at-speed"',
+        '"net xorian-in-at-speed xorian-speed.out"',
+    ),
+    Mutation(
+        "Bei M4 gilt eine stehende Spindel als hochgelaufen",
+        MESA_HAL,
+        "        if not self._profile.spindle.can_reverse:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "M4 schaltet eine Spindel ein, die nur rechts herum kann",
+        MESA_HAL,
+        '"spindle.0.on" if self._profile.spindle.can_reverse else "spindle.0.forward"',
+        '"spindle.0.on"',
+    ),
+    Mutation(
+        "Die Pulszeiten des Antriebs erreichen die Karte nicht",
+        MESA_HAL,
+        '            "steplen": times.pulse_ns,\n',
+        "",
+    ),
+    Mutation(
+        "Der Endschalter bleibt nach der Referenzfahrt ausgeblendet",
+        MESA_HAL,
+        'f"net {axis_name}-homing joint.{joint}.homing => {gate}.in-00"',
+        'f"net {axis_name}-homing joint.{joint}.homed => {gate}.in-00"',
+    ),
+    Mutation(
+        "Ein gemeinsamer Schalter schaltet die Maschine beim Referenzieren aus",
+        MESA_HAL,
+        "                if home is None or signal.input != home.input:\n",
+        "                if True:\n",
+    ),
+    Mutation(
+        "Die Karte überwacht den Rechner nicht",
+        MESA_HAL,
+        "_CARD_WATCHDOG_NS: Final = 5_000_000",
+        "_CARD_WATCHDOG_NS: Final = 5_000_000_000",
+    ),
+    Mutation(
+        "Die Freigabe eines Antriebs wirkt umgekehrt",
+        MESA_HAL,
+        "            if enable.inverted:\n",
+        "            if not enable.inverted:\n",
+    ),
+    Mutation(
+        "Karte und Antriebe gehören nicht zur Freigabekette",
+        RELEASE_CHAIN,
+        "enumerate(conditions, start=2)",
+        "enumerate((), start=2)",
+    ),
+    Mutation(
+        "Eine schwere Achse verliert ihre Freigabe in voller Fahrt",
+        RELEASE_CHAIN,
+        "min(max(_SHORTEST_BRAKING_SECONDS, *stopping_seconds), longest)",
+        "_SHORTEST_BRAKING_SECONDS",
+    ),
+    Mutation(
+        "Eine sehr schwere Achse fährt ohne Aufsicht sekundenlang weiter",
+        RELEASE_CHAIN,
+        "min(max(_SHORTEST_BRAKING_SECONDS, *stopping_seconds), longest)",
+        "max(_SHORTEST_BRAKING_SECONDS, *stopping_seconds)",
+    ),
+    Mutation(
+        "LinuxCNC wird beendet, während die Achsen noch bremsen",
+        RELEASE_CHAIN,
+        "return self.release_ends_after + 0.2",
+        "return self.release_ends_after - 0.2",
+    ),
+    Mutation(
+        "Der Maschinenprozess erfährt nichts von der Karte",
+        PINS,
+        'bool(self._component[f"{name}-ok"]) if name in self._conditions else None',
+        "None",
+    ),
+    Mutation(
+        "Die Kette beweist sich nie, wenn die Antriebe beim Start stromlos sind",
+        OPERATIONS,
+        "        if obstacle is None and not self._is_chain_proven:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Während des Beweises kommen Lebenszeichen von woanders",
+        PROCESS,
+        "            if self._operations.withholds_heartbeat:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Selbsttest: Bei einer Störung wird nicht geprüft, ob die Kette zurückhält",
+        RELEASE_PROOF,
+        "                if chain.released:\n",
+        "                if False:\n",
+    ),
+    Mutation(
+        "Selbsttest: Eine Kette, die sich selbst wieder einschaltet, besteht",
+        RELEASE_PROOF,
+        "            if chain.released:\n                raise UnprovenChainError(",
+        "            if False:\n                raise UnprovenChainError(",
+    ),
+    Mutation(
+        "Selbsttest: Eine durchgefallene Kette bleibt scharf",
+        RELEASE_PROOF,
+        """            if chain.released:
+                raise UnprovenChainError("Die Freigabekette schaltet sich selbst wieder ein.")
+        finally:
+            chain.arm(False)
+""",
+        """            if chain.released:
+                raise UnprovenChainError("Die Freigabekette schaltet sich selbst wieder ein.")
+        finally:
+            pass
+""",
+    ),
+    Mutation(
+        "Eine Kette, die sich nicht bewies, gilt als bewiesen",
+        OPERATIONS,
+        "raise OperationError(self.obstacle_to_release() or str(error)) from error",
+        "print(error)",
+    ),
+    Mutation(
+        "Die Maschine geht an, obwohl eine Achse auf dem Endschalter steht",
+        OPERATIONS,
+        '        if tripped:\n            raise OperationError(\n                f"Endschalter',
+        '        if False:\n            raise OperationError(\n                f"Endschalter',
+    ),
+    Mutation(
+        "Vom Endschalter weg: fährt auch weiter auf ihn zu",
+        OPERATIONS,
+        '        if knows_the_way and at_min != (direction == "plus"):\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Vom Endschalter weg: fährt 5 mm, obwohl die Richtung unklar ist",
+        OPERATIONS,
+        "_LEAVES_A_LIMIT_BY_MM if knows_the_way else _FEELS_FOR_THE_WAY_BY_MM",
+        "_LEAVES_A_LIMIT_BY_MM",
+    ),
+    Mutation(
+        "Vom Endschalter weg: fährt schnell",
+        OPERATIONS,
+        "_LEAVES_A_LIMIT_WITH_MM_PER_SECOND = 2.0",
+        "_LEAVES_A_LIMIT_WITH_MM_PER_SECOND = 50.0",
+    ),
+    Mutation(
+        "Ein übergangener Endschalter bleibt nach einem Abbruch übergangen",
+        OPERATIONS,
+        "        if readings.looks_past_limits(driver.stat):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Endschalter, der ausgelöst blieb, gilt als frei",
+        OPERATIONS,
+        "        if axis in still_on:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Niemand sagt, dass noch eine zweite Achse auf ihrem Endschalter steht",
+        OPERATIONS,
+        "        if still_on:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Auch bei eingeschalteter Maschine fährt eine Achse vom Endschalter weg",
+        STATE_MACHINE,
+        '"axis.leave_limit": CommandRule(frozenset({"off", "estop"}))',
+        '"axis.leave_limit": CommandRule(frozenset({"off", "estop", "idle"}))',
+    ),
+    Mutation(
+        "Ein fehlender Endschalter sieht aus wie ein freier",
+        SIMULATOR,
+        'inputs.get(f"{name}-min")',
+        'inputs.get(f"{name}-min", False)',
+    ),
+    Mutation(
+        "Der Status sagt nicht, welche Achse keinen Referenzschalter hat",
+        COMMANDS,
+        '"method": "manual"',
+        '"method": "switch"',
+    ),
+    Mutation(
+        "Eine Spindel, die nicht links herum kann, bekommt M4",
+        PROGRAM_CHECK,
+        "    if not situation.can_reverse:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Eine Achse fährt im Takt einer Spindel, die niemand zählt",
+        PROGRAM_CHECK,
+        "    if not situation.counts_turns and preview.synchronized_line is not None:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Die Startprüfung weiß nicht, was die Spindel kann",
+        PROGRAM_RUNNER,
+        "can_reverse=self._profile.spindle.can_reverse",
+        "can_reverse=True",
+    ),
+    Mutation(
+        "Eine getippte Zeile mit M4 erreicht eine Spindel, die nur rechts herum kann",
+        TYPED_LINE,
+        "    if not spindle.can_reverse and",
+        "    if False and",
+    ),
+    Mutation(
+        "Eine getippte Zeile mit G95 erreicht eine Karte ohne Drehgeber",
+        TYPED_LINE,
+        "    if not spindle.counts_turns and",
+        "    if False and",
+    ),
+    Mutation(
+        "M4 fällt in der Vorschau nicht auf",
+        RECORDER,
+        'if block.has("m", 4.0) and self._reverse_line is None:',
+        "if False:",
+    ),
+    Mutation(
+        "G95 fällt in der Vorschau nicht auf",
+        RECORDER,
+        "if by_the_turn or state.motion_mode in _THREAD_MODES or",
+        "if state.motion_mode in _THREAD_MODES or",
+    ),
+    Mutation(
+        "Die Frage nach der Karte schreibt in ihren Speicher",
+        CARD_DETECTION,
+        "(0x5D88)",
+        "(0xDD88)",
+    ),
+    Mutation(
+        "Der Service fragt die Karte, während LinuxCNC mit ihr spricht",
+        PROFILE_MANAGER,
+        "        if self._activator.uses_a_card:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine fremde Karte passt zum Profil",
+        PROFILE_MANAGER,
+        "        if found in card.own_names:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Ein Profil startet mit Warnungen, die niemand gelesen hat",
+        PROFILE_MANAGER,
+        "[warning for warning in profile.warnings if warning.id not in confirmed]",
+        "[]",
+    ),
+    Mutation(
+        "Welche Warnungen bestätigt sind, kommt nicht an",
+        STATUS_STREAM,
+        'return cast(list[str], document["confirmed"])',
+        "return []",
     ),
 )
+
+# Zurzeit ist kein Test bekannt, der ein falsches Verhalten festschreibt.
+CORRECTIONS: tuple[Mutation, ...] = ()
 
 
 class UnusableMutationError(RuntimeError):
