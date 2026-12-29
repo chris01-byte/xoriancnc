@@ -7648,13 +7648,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne Vorschau fällt G92 im Text nicht auf",
         PROGRAM_TEXT,
-        'rb"g[ \\t]*(?:0*(?:52|92)',
-        'rb"g[ \\t]*(?:0*(?:52)',
+        'rb"g[ \\t+]*(?:0*(?:52|92)',
+        'rb"g[ \\t+]*(?:0*(?:52)',
     ),
     Mutation(
         "Ohne Vorschau fällt ein Unterprogramm im Text nicht auf",
         PROGRAM_TEXT,
-        '|m[ \\t]*0*98(?!\\d)|^[ \\t]*o.*call"',
+        '|m[ \\t+]*0*98(?!\\d)|^[ \\t]*o.*call"',
         '"',
     ),
     Mutation(
@@ -8431,8 +8431,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Stopp glaubt der Interpreter noch an sein M3",
         OPERATIONS,
-        '            yield from self._enter("M5")\n',
+        '            yield from self._enter("M5 S0")\n',
         "            pass\n",
+    ),
+    Mutation(
+        "Nach „Stopp“ gilt noch die Drehzahl eines anderen Fräsers",
+        OPERATIONS,
+        '            yield from self._enter("M5 S0")\n',
+        '            yield from self._enter("M5")\n',
     ),
     Mutation(
         "Vor jedem Programm geht eine von Hand eingeschaltete Spindel aus",
@@ -8521,7 +8527,25 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "M3 ohne Drehzahl lässt sich in MDI eingeben",
         TYPED_LINE,
-        "        if speed == 0.0:\n",
+        "        if wants_it and speed == 0.0:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "„S0“ allein lässt sich bei laufender Spindel eingeben",
+        TYPED_LINE,
+        'wants_it = block.has("m", 3.0, 4.0) or (block.has("s") and not block.has("m", 5.0))',
+        'wants_it = block.has("m", 3.0, 4.0)',
+    ),
+    Mutation(
+        "„M5 S0“ lässt sich nicht eingeben",
+        TYPED_LINE,
+        '(block.has("s") and not block.has("m", 5.0))',
+        'block.has("s")',
+    ),
+    Mutation(
+        "M19 lässt sich in MDI eingeben",
+        TYPED_LINE,
+        "        if use.orient_line is not None:\n",
         "        if False:\n",
     ),
     Mutation(
@@ -8551,8 +8575,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne jede Drehzahl wird nur gefragt",
         PROGRAM_CHECK,
-        "        if situation.rpm_word == 0.0:\n",
-        "        if False:\n",
+        "    if situation.rpm_word != 0.0:\n",
+        "    if True:\n",
+    ),
+    Mutation(
+        "Fehlt die Drehzahl nur bis zum ersten Vorschub, startet es nicht",
+        PROGRAM_CHECK,
+        "    elif preview.spindle_speed_feed_line is not None:\n",
+        "    elif preview.spindle_speed_line is not None:\n",
+    ),
+    Mutation(
+        "Ein Programm mit M19 startet",
+        PROGRAM_CHECK,
+        "    if preview.orient_line is not None:\n",
+        "    if False:\n",
     ),
     Mutation(
         "Eine zu kleine Drehzahl fällt nicht auf",
@@ -8655,38 +8691,42 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer das Werkzeug hebt, wird trotzdem nach der Spindel gefragt",
         SPINDLE_WATCH,
-        "            self._is_clear_from_mm = ends_mm\n",
-        "            pass\n",
+        "if height_mm < free_mm), None)",
+        "if height_mm < math.inf), None)",
     ),
     Mutation(
         "Auch unter der freien Höhe fragt niemand nach der Spindel",
         SPINDLE_WATCH,
-        "min(begins_mm, ends_mm) >= self._is_clear_from_mm",
-        "max(begins_mm, ends_mm) >= self._is_clear_from_mm",
+        "self._note_rest(line, min(begins_mm, ends_mm), self._has_switched)",
+        "self._note_rest(line, max(begins_mm, ends_mm), self._has_switched)",
     ),
     Mutation(
-        "Wer im Eilgang schräg nach oben fährt, wird danach nach der Spindel gefragt",
+        "Ein Eilgang in Schnitttiefe beweist, dass dort nichts ist",
         SPINDLE_WATCH,
-        "        if glides or (ends_mm > begins_mm and not is_sideways):\n",
-        "        if ends_mm > begins_mm and not is_sideways:\n",
+        "        if is_rapid:\n            return\n",
+        "        if is_rapid:\n"
+        "            self._came_from_mm = ends_mm if is_sideways else self._came_from_mm\n"
+        "            return\n",
     ),
     Mutation(
-        "Auch mit Vorschub schräg nach oben gilt als frei",
+        "Wie hoch das Teil reicht, sagt nur das letzte Eintauchen",
         SPINDLE_WATCH,
-        "        if glides or (ends_mm > begins_mm and not is_sideways):\n",
-        "        if glides or ends_mm > begins_mm:\n",
+        "        if is_sideways or (is_on and falls):\n"
+        "            self._reaches_mm = max(self._reaches_mm, self._came_from_mm)\n",
+        "        if is_sideways or (is_on and falls):\n"
+        "            self._reaches_mm = self._came_from_mm\n",
     ),
     Mutation(
         "Ein Eilgang zur Seite gilt als Schnitt",
         SPINDLE_WATCH,
-        "        elif is_on or is_rapid or is_clear:\n",
-        "        elif is_on or is_clear:\n",
+        "        if is_rapid:\n            return\n",
+        "",
     ),
     Mutation(
         "Wer langsam auf seine Höhe fährt, wird nach der Spindel gefragt",
         SPINDLE_WATCH,
-        "            if not glides:\n",
-        "            if True:\n",
+        "            if not (plunges or glides):\n",
+        "            if not plunges:\n",
     ),
     Mutation(
         "Eintauchen und dann im Eilgang weiter nach unten gilt als Anfahrt",
@@ -8697,27 +8737,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Bohrer, der mit stehender Spindel eintaucht, fällt nicht auf",
         SPINDLE_WATCH,
-        "            if not glides:\n                self._cut_at_rest(*self._came_down)\n",
+        "            if not (plunges or glides):\n                self._count_plunges()\n",
         "",
     ),
     Mutation(
         "Endet das Programm nach dem Eintauchen, fragt niemand",
         SPINDLE_WATCH,
-        "        if self._came_down is not None:\n"
-        "            self._cut_at_rest(*self._came_down)\n\n",
-        "        pass\n\n",
+        "        self._count_plunges()\n        free_mm",
+        "        free_mm",
     ),
     Mutation(
         "Eintauchen vor dem ersten M3 gilt als Schnitt danach",
         SPINDLE_WATCH,
-        "self._came_down or (line, self._has_switched)",
-        "self._came_down or (line, True)",
+        "(line, ends_mm, begins_mm, self._has_switched)",
+        "(line, ends_mm, begins_mm, True)",
     ),
     Mutation(
         "Ob das Programm die Spindel selbst ausgeschaltet hat, zählt nicht",
         SPINDLE_WATCH,
-        "        if has_switched:\n",
-        "        if False:\n",
+        "min(begins_mm, ends_mm), self._has_switched)",
+        "min(begins_mm, ends_mm), False)",
     ),
     Mutation(
         "Mit S0 nach oben fahren sperrt nicht",
@@ -8734,8 +8773,38 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Vor einem Werkzeugwechsel steht Z nicht frei",
         SPINDLE_WATCH,
-        "        self._stands_clear = True\n",
+        "        self._stands_on_top = True\n",
         "        pass\n",
+    ),
+    Mutation(
+        "Nach dem Bohren mit stehender Spindel kommt der Wechsel, und niemand fragt",
+        SPINDLE_WATCH,
+        "        self._count_plunges()\n        self._stands_on_top = True\n",
+        "        self._stands_on_top = True\n",
+    ),
+    Mutation(
+        "Wo die Spindel erst nach der langsamen Anfahrt anläuft, gilt die als Schnitt",
+        SPINDLE_WATCH,
+        "            if not (plunges or glides):\n",
+        "            if not glides:\n",
+    ),
+    Mutation(
+        "Wer zum Antasten langsam herunterkommt, wird nach der Spindel gefragt",
+        SPINDLE_WATCH,
+        'schneidet nicht."""\n        self._plunges.clear()\n',
+        'schneidet nicht."""\n',
+    ),
+    Mutation(
+        "Beginnt es mit einem Schnitt, gilt schon ein Millimeter darüber als frei",
+        SPINDLE_WATCH,
+        "        self._came_from_mm = math.inf\n",
+        "        self._came_from_mm = -math.inf\n",
+    ),
+    Mutation(
+        "Ein S vor dem ersten Vorschub kommt zu spät",
+        SPINDLE_WATCH,
+        "            if any(not is_rapid for *_, is_rapid in self._moves):\n",
+        "            if True:\n",
     ),
     Mutation(
         "Fahrten sieht sich niemand auf eine stehende Spindel hin an",
@@ -8747,8 +8816,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch beim Antasten soll die Spindel laufen",
         RECORDER,
-        "        if not is_probe:\n            self._spindle.move(",
-        "        if True:\n            self._spindle.move(",
+        "        if is_probe:\n            self._spindle.probe()\n",
+        "        if False:\n            self._spindle.probe()\n",
     ),
     Mutation(
         "Was ein Satz von der Spindel verlangt, sieht die Vorschau nicht",
@@ -8855,8 +8924,38 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Kommentar mitten in M53 versteckt es",
         PROGRAM_TEXT,
-        "(?:5(?:[ \\t]|\\([^)\\n]*\\))*3|",
-        "(?:5[ \\t]*3|",
+        "lambda _: gap, word)",
+        'lambda _: b"", word)',
+    ),
+    Mutation(
+        "Ein Pluszeichen versteckt M53",
+        PROGRAM_TEXT,
+        'rb"(?:[ \\t0+-]|',
+        'rb"(?:[ \\t0]|',
+    ),
+    Mutation(
+        "Eine Funktion versteckt M53",
+        PROGRAM_TEXT,
+        'rb"m~(?:53|[\\[#a-z])"',
+        'rb"m~(?:53|[\\[#])"',
+    ),
+    Mutation(
+        "Ein Pluszeichen versteckt jeden anderen Befehl",
+        PROGRAM_TEXT,
+        '    return _PLUS.sub(rb"\\1", line) if b"+" in line else line\n',
+        "    return line\n",
+    ),
+    Mutation(
+        "M19 fällt im Text nicht auf",
+        PROGRAM_TEXT,
+        '        if block.has("m", 19.0):\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "M19 bemerkt die Vorschau nicht",
+        RECORDER,
+        '        if block.has("m", 19.0) and self._orient_line is None:\n',
+        "        if False:\n",
     ),
     Mutation(
         "G96 in einem Programm ohne Vorschau fällt nicht auf",
@@ -9014,8 +9113,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Das eigene Aufräumen gilt als offenes halrun",
         SUPERVISION,
-        ' and "-U" not in _arguments(pid)',
-        "",
+        'any(arguments and "-U" not in arguments for arguments in running)',
+        "any(arguments for arguments in running)",
+    ),
+    Mutation(
+        "Ein beendetes halrun sperrt die Steuerung",
+        SUPERVISION,
+        'any(arguments and "-U" not in arguments for arguments in running)',
+        'any("-U" not in arguments for arguments in running)',
     ),
     Mutation(
         "Worauf eine frühere Fahrt gewartet hat, bricht die nächste ab",
