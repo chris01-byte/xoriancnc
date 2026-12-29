@@ -1,10 +1,12 @@
 """HAL-Anschlüsse des Maschinenprozesses.
 
-Freigabekette (ADR-0024), Werkzeugwechsel (ADR-0027) und Referenzschalter (ADR-0035).
+Freigabekette (ADR-0024), Werkzeugwechsel (ADR-0027), Referenzschalter (ADR-0035) und die Eingänge
+einer Karte (ADR-0029).
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from types import ModuleType
 
 from core.machine.homing_watch import HomingSample
@@ -17,9 +19,22 @@ _ESTOP_CHAIN_PIN = "iocontrol.0.emc-enable-in"
 class Pins:
     """Gibt das Lebenszeichen, bedient den Werkzeugwechsel und liest, was der Status nicht nennt."""
 
-    def __init__(self, hal: ModuleType) -> None:
+    def __init__(
+        self,
+        hal: ModuleType,
+        conditions: Mapping[str, str] | None = None,
+        inputs: Mapping[str, str] | None = None,
+    ) -> None:
         self._hal = hal
+        self._conditions = dict(conditions or {})
+        self._inputs = dict(inputs or {})
         self._component = hal.component(_COMPONENT)
+        # SAFETY: Pins of its own instead of asking for those of the card by their names. That needs
+        # the lock of the whole HAL, and it stays closed if this process dies with it in its hand.
+        watched = {
+            **{f"{name}-ok": signal for name, signal in self._conditions.items()},
+            **{f"in-{name}": signal for name, signal in self._inputs.items()},
+        }
         pins = {
             "heartbeat": (hal.HAL_BIT, hal.HAL_OUT),
             "arm": (hal.HAL_BIT, hal.HAL_OUT),
@@ -29,13 +44,14 @@ class Pins:
             "tool-number": (hal.HAL_S32, hal.HAL_IN),
             "tool-confirm": (hal.HAL_BIT, hal.HAL_OUT),
             "tool-changed": (hal.HAL_BIT, hal.HAL_IN),
+            **dict.fromkeys(watched, (hal.HAL_BIT, hal.HAL_IN)),
         }
         for name, (kind, direction) in pins.items():
             self._component.newpin(name, kind, direction)
         self._component.ready()
         for name in pins:
             # Die Signale legt der Generator an, siehe release_chain und configuration.
-            hal.connect(f"{_COMPONENT}.{name}", f"{_COMPONENT}-{name}")
+            hal.connect(f"{_COMPONENT}.{name}", watched.get(name, f"{_COMPONENT}-{name}"))
 
     def beat(self) -> None:
         """Gib ein Lebenszeichen: Der Echtzeitteil achtet auf den Wechsel, nicht auf den Wert."""
@@ -54,6 +70,15 @@ class Pins:
     def heartbeat_echo(self) -> bool:
         """Lies das Lebenszeichen, wie der Echtzeitteil es zuletzt weitergegeben hat."""
         return bool(self._component["heartbeat-echo"])
+
+    def condition(self, name: str) -> bool | None:
+        """Melde, ob ``card`` oder ``drives`` die Freigabe zulässt. ``None``: Niemand prüft es."""
+        return bool(self._component[f"{name}-ok"]) if name in self._conditions else None
+
+    @property
+    def inputs(self) -> dict[str, bool]:
+        """Nenne die Eingänge der Karte: ausgelöst, gemeldet oder erreicht."""
+        return {name: bool(self._component[f"in-{name}"]) for name in self._inputs}
 
     @property
     def requested_tool(self) -> int | None:

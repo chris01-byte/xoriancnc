@@ -36,11 +36,18 @@ def main(arguments: Sequence[str] | None = None) -> int:
     from core.machine.homing_watch import HomingRoom
     from core.machine.pins import Pins
     from core.machine.process import MachineProcess
+    from core.machine.release_chain import Timing
     from core.machine.supervision import ProcessWatch
     from core.state_machine import AXES
 
-    pins = Pins(hal)
     configuration = linuxcnc.ini(options.ini)
+
+    def noted(key: str) -> dict[str, str]:
+        """Lies die Zeilen „Name Signal“, die der Generator für diesen Prozess schreibt."""
+        lines = [text.split() for text in configuration.findall("XORIAN", key)]
+        return {name: signal for name, signal in lines}
+
+    pins = Pins(hal, noted("CONDITION"), noted("INPUT"))
 
     def of_joint(joint: int) -> Callable[[str], float]:
         return lambda name: float(configuration.find(f"JOINT_{joint}", name))
@@ -57,7 +64,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         options.ini,
         # Daraus folgt, wie lange eine Achse bremst, bevor die nächste Stufe der Leiter kommt.
         [of_joint(joint)("MAX_ACCELERATION") for joint in range(len(AXES))],
-        {axis: HomingRoom.from_ini(of_joint(joint)) for joint, axis in enumerate(AXES)},
+        # Eine Achse mit Referenz von Hand fährt dabei nicht.
+        {
+            axis: HomingRoom.from_ini(of_joint(joint))
+            for joint, axis in enumerate(AXES)
+            if of_joint(joint)("HOME_SEARCH_VEL")
+        },
+        Timing.from_ini(lambda name: float(configuration.find("XORIAN", name))),
     )
     # Das Modul hal macht aus SIGTERM sonst ein KeyboardInterrupt mitten im Takt.
     for number in (signal.SIGTERM, signal.SIGINT):

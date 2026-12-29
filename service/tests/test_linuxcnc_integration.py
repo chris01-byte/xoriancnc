@@ -479,7 +479,9 @@ async def _run_profile_activation_restart(repository_root: Path, tmp_path: Path)
             state = await _wait_for_state(
                 websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
             )
-            response = await session.post(f"http://{base}/api/v1/profiles/sim/activate")
+            response = await session.post(
+                f"http://{base}/api/v1/profiles/sim/activate", json={"v": 1, "confirmed": []}
+            )
             assert response.status == 202
             document = await response.json()
             ApiSchemaValidator().validate_profile_activation(document)

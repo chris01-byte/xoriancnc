@@ -36,6 +36,7 @@ LONGEST_LINE = 254
 LEAVES_AFTER_SECONDS = 0.1
 MEASURES_FOR_SECONDS = 0.1
 LEAVING_MM_PER_SECOND = 10.0
+NO_LIMIT_OVERRIDDEN = ((False, False),) * 3
 
 
 class LinuxCncError(Exception):
@@ -133,6 +134,17 @@ class Joint:
     """Es hat ihn gefunden und misst ihn noch einmal langsam."""
     motor_offset: float = 0.0
     """Um so viel verschiebt LinuxCNC seine Koordinate gegen den Motor."""
+    lower_limit: float = -math.inf
+    """Hier und darunter ist der untere Endschalter ausgelöst."""
+    upper_limit: float = math.inf
+    shares_limits: bool = False
+    """Beide Endschalter hängen an einem Eingang."""
+
+    @property
+    def tripped(self) -> tuple[bool, bool]:
+        """Der untere und der obere Endschalter, wie LinuxCNC sie sieht."""
+        lower, upper = self.position <= self.lower_limit, self.position >= self.upper_limit
+        return (lower or upper,) * 2 if self.shares_limits else (lower, upper)
 
     def brake(self, *, share: float = 1.0) -> None:
         """Beginne mit diesem Anteil der Beschleunigung zu bremsen, wenn es das nicht schon tut."""
@@ -234,6 +246,9 @@ class LinuxCncDouble:
         """Meldungen, für die kein Platz ist. Solange hängt milltask."""
         self.unreadable = 0
         self.limits = [(0.0, 400.0), (0.0, 300.0), (-120.0, 0.0)]
+        self.overridden: tuple[tuple[bool, bool], ...] = NO_LIMIT_OVERRIDDEN
+        """Über diese Endschalter sieht LinuxCNC hinweg, bis der nächste Jog zu Ende ist."""
+        self._overriding = False
         self.homing_seconds = 0.3
         self.stuck_in_homing: set[int] = set()
         """Diese Gelenke hält LinuxCNC nach manchen Fehlern weiter für unterwegs."""
@@ -303,7 +318,16 @@ class LinuxCncDouble:
 
     @property
     def joint(self) -> tuple[dict[str, float], ...]:
-        joints = [{"velocity": axis.velocity, "homing": int(axis.homing)} for axis in self.axes]
+        joints = [
+            {
+                "velocity": axis.velocity,
+                "homing": int(axis.homing),
+                "min_hard_limit": int(axis.tripped[0]),
+                "max_hard_limit": int(axis.tripped[1]),
+                "override_limits": int(any(any(pair) for pair in self.overridden)),
+            }
+            for axis in self.axes
+        ]
         return (*joints, *({"velocity": 0.0, "homing": 0} for _ in range(13)))
 
     @property
@@ -400,6 +424,8 @@ class LinuxCncDouble:
         if self.task_state == self.STATE_ON and not self.released():
             # Hier schaltet der Echtzeitteil ab. LinuxCNC verwirft dabei keine Referenz.
             self.lose_power(self.STATE_ESTOP_RESET, by_linuxcnc=False)
+        if self.task_state == self.STATE_ON:
+            self._watch_the_limits()
         jogging = self.motion_mode == self.TRAJ_MODE_TELEOP and not self._mdi_moving
         if jogging and self.braking():
             for axis in self.axes:
@@ -430,6 +456,18 @@ class LinuxCncDouble:
             self._mdi_moving, self._interp = False, self.INTERP_IDLE
         if self.task_state == self.STATE_ON:
             self._run_blocks(now)
+
+    def _watch_the_limits(self) -> None:
+        """Schalte aus, sobald ein Endschalter auslöst, über den LinuxCNC nicht hinwegsieht."""
+        if self._overriding and all(axis.travel is None for axis in self.axes):
+            # Der Jog, für den die Ausnahme galt, ist zu Ende.
+            self.overridden, self._overriding = NO_LIMIT_OVERRIDDEN, False
+        for index, (axis, overridden) in enumerate(zip(self.axes, self.overridden, strict=True)):
+            counts = [now and not past for now, past in zip(axis.tripped, overridden, strict=True)]
+            if any(counts) and not axis.homing:
+                self.report(f"joint {index} on limit switch error")
+                self.lose_power(self.STATE_ESTOP_RESET)
+                return
 
     def _leave_the_switch(self, index: int, axis: Joint, now: float, elapsed: float) -> None:
         """Steht ein Gelenk auf seinem Schalter, wartet LinuxCNC 0,1 s und fährt dann weg."""
@@ -683,12 +721,23 @@ class CommandDouble:
             axis.brake()
             return
         speed = values[0]
+        # Sind beide übergangen, weiß LinuxCNC nicht, welche Richtung die falsche ist.
+        if axis.tripped[speed > 0] and machine.overridden[index] != (True, True):
+            end = "max" if speed > 0 else "min"
+            machine.report(f"Can't jog joint {index} further past {end} hard limit.")
+            return
+        machine._overriding = any(any(pair) for pair in machine.overridden)
         if kind == machine.JOG_CONTINUOUS:
             axis.travel = Travel(highest if speed > 0 else lowest, abs(speed))
             return
         target = axis.position + (values[1] if speed > 0 else -values[1])
-        if lowest <= target <= highest:
+        if not axis.homed or lowest <= target <= highest:
             axis.travel = Travel(target, abs(speed))
+
+    def _do_override_limits(self) -> None:
+        """Sieh bis zum Ende des nächsten Jogs über alles hinweg, was gerade ausgelöst ist."""
+        self.machine.overridden = tuple(axis.tripped for axis in self.machine.axes)
+        self.machine._overriding = False
 
     def _do_abort(self) -> None:
         self.machine.abort_everything()

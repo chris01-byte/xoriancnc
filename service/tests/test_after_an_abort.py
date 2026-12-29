@@ -7,8 +7,6 @@ einer anderen Werkzeuglänge weiter, als der Status nannte.
 from __future__ import annotations
 
 import importlib
-import os
-import signal
 import subprocess
 import time
 from collections.abc import Callable, Iterator
@@ -19,7 +17,7 @@ import pytest
 from core.machine.offsets import Offsets
 from core.simulator import linuxcnc_available
 from tests.hal.observer import POSITIONS, Observer
-from tests.hal.rig import ESTOP_CHAIN, MACHINE_PROCESS, Rig
+from tests.hal.rig import ESTOP_CHAIN, Rig
 from tests.hal.workplace import Workplace, codes
 
 pytestmark = [
@@ -62,12 +60,7 @@ def _estop(workplace: Workplace) -> None:
 
 
 def _release_chain(workplace: Workplace) -> None:
-    """Halte den Maschinenprozess an, bis die Freigabekette auslöst."""
-    pid = workplace.rig.pid(MACHINE_PROCESS)
-    os.kill(pid, signal.SIGSTOP)
-    time.sleep(0.42)
-    os.kill(pid, signal.SIGCONT)
-    workplace.rig.wait(lambda: workplace.rig.activity in {"off", "estop"}, "aus")
+    workplace.rig.trip_the_chain()
     workplace.rig.make_ready()
 
 

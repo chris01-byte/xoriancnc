@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from api.schemas import ApiSchemaValidator
 from core.machine.homing_watch import HomingRoom, HomingSample
 from core.machine.process import TICK_SECONDS, MachineProcess
+from core.machine.release_chain import Timing
 from core.state_machine import AXES
 from tests.linuxcnc_double import ACCELERATIONS, INI, Block, LinuxCncDouble
 
@@ -78,6 +79,12 @@ class Chain:
         self.frozen = False
         self.estop_chain_closed = True
         self.heartbeat_echo = False
+        self.conditions: dict[str, bool] = {}
+        """Was Karte und Antriebe melden, im Simulator nichts."""
+        self.inputs: dict[str, bool] = {}
+
+    def condition(self, name: str) -> bool | None:
+        return self.conditions.get(name)
 
     def beat(self) -> None:
         self._update()
@@ -122,6 +129,8 @@ class Chain:
         self._update()
         if self.fault == "rearms":
             return self.armed and self._watchdog_ok and self._age() < 0.3
+        if not all(self.conditions.values()) and self.fault != "ignores":
+            return False
         return self.fault != "dead" and self.armed and self._watchdog_ok
 
 
@@ -255,6 +264,7 @@ class Bench:
             INI,
             ACCELERATIONS,
             HOMING_ROOMS,
+            Timing(0.3),
             clock=self.clock,
             sleep=self.clock.sleep,
         )

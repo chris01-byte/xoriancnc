@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from config.profile import load_profile
-from core.configuration import generate_simulator_configuration
+from core.configuration import generate_machine_configuration
 from core.machine.offsets import Offsets
 from core.preview.job import (
     Dynamics,
@@ -118,7 +118,7 @@ def _ini() -> bytes:
     """Dieselben Einstellungen wie auf der Maschine. Eine fehlende fiel hier einmal nicht auf."""
     profile = load_profile(Path(__file__).parents[2] / "profiles" / "sim.toml")
     with tempfile.TemporaryDirectory() as directory:
-        return generate_simulator_configuration(profile, Path(directory)).ini_path.read_bytes()
+        return generate_machine_configuration(profile, Path(directory)).ini_path.read_bytes()
 
 
 # Die Zahlen sind am HAL gemessen.

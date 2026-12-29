@@ -20,7 +20,8 @@ from typing import Protocol
 from core.machine.driver import Braking, ControlFailedError, Driver, seconds_text
 from core.machine.homing_watch import HomingRoom
 from core.machine.operations import HomeSwitches, Operations, ReleaseChain
-from core.machine.release_chain import BRAKE_AFTER_SECONDS, RELEASE_ENDS_AFTER_SECONDS
+from core.machine.release_chain import BRAKE_AFTER_SECONDS, Timing
+from core.machine.release_proof import UnprovenChainError
 from core.machine.tool_change import ToolChanger
 from core.state_machine import STOPPING_ACTIONS, AxisName
 
@@ -50,9 +51,9 @@ _BEATS_WITHOUT_ECHO = 15
 _READY_TIMEOUT_SECONDS = 15.0
 _TROUBLE_LIMIT_SECONDS = 1.0
 
-# Nach einem Ausfall so lange bleiben, bis die Freigabekette sicher abgeschaltet hat. Erst danach
-# darf LinuxCNC den Echtzeitteil entladen.
-_LINGER_SECONDS = 2 * RELEASE_ENDS_AFTER_SECONDS
+# So viel länger nach einem Ausfall bleiben, als die Freigabekette zum Abschalten braucht. Erst
+# danach darf LinuxCNC den Echtzeitteil entladen.
+_LINGER_SECONDS = 0.3
 
 # SAFETY: So long it may take to stop and switch off, counted from the moment when the machine stops
 # becoming slower: A heavy one needs 4 s for braking alone. After that the process ends in any case,
@@ -99,6 +100,7 @@ class MachineProcess:
         ini: str,
         accelerations: Sequence[float],
         homing_rooms: Mapping[AxisName, HomingRoom],
+        timing: Timing,
         *,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -107,6 +109,7 @@ class MachineProcess:
         self._stat = linuxcnc.stat()
         self._command = linuxcnc.command()
         self._chain = chain
+        self._timing = timing
         self._watch = watch
         self._channel = channel
         self._ini = ini
@@ -115,7 +118,7 @@ class MachineProcess:
         self._driver = Driver(linuxcnc, self._stat, self._command, accelerations, clock)
         self._outbox: deque[Mapping[str, object]] = deque()
         self._operations = Operations(
-            self._driver, chain, tools, switches, homing_rooms, self._outbox.append
+            self._driver, chain, tools, switches, homing_rooms, timing, self._outbox.append
         )
         self._inbox: deque[dict[str, object]] = deque()
         self._stop_requested = False
@@ -200,7 +203,10 @@ class MachineProcess:
             self._trouble_since = None
             # SAFETY: Only here and only last. A tick that failed, hangs or never happens gives no
             # heartbeat, and the realtime part stops the machine without any program (ADR-0024).
-            self._beat()
+            if self._operations.withholds_heartbeat:
+                self._last_beat = None  # Diese Lücke ist Absicht.
+            else:
+                self._beat()
 
     def _work(self) -> None:
         began_at = self._clock()
@@ -258,44 +264,17 @@ class MachineProcess:
         return None
 
     def _prove_release_chain(self) -> None:
-        """Beweise vor dem ersten Einschalten, dass die Kette freigibt und wieder abschaltet.
+        """Beweise vor dem ersten Einschalten, dass die Kette wirkt.
 
-        LinuxCNC steht dabei im Not-Aus, es bewegt sich nichts. Geprüft wird an den Pins von
-        LinuxCNC selbst, damit auch eigene HAL-Zeilen die Kette nicht unbemerkt überbrücken.
+        SAFETY: If the card or a drive reports a fault right now, that cannot be shown completely.
+        Then ``machine.enable`` proves it before it switches on for the first time.
         """
-        chain = self._chain
-        chain.arm(False)
-        self._expect(lambda: chain.heartbeat_seen, 0.5, "empfängt kein Lebenszeichen", beating=True)
-        self._expect(lambda: not chain.released, 0.1, "gibt frei, ohne scharf zu sein")
-        chain.arm(True)
-        self._expect(
-            lambda: chain.released and not chain.braking, 0.5, "gibt nicht frei", beating=True
-        )
-        # SAFETY: From here on without a heartbeat. Both stages have to act on their own.
-        self._expect(
-            lambda: chain.braking, BRAKE_AFTER_SECONDS + 0.15, "bremst nicht ohne Lebenszeichen"
-        )
-        self._expect(
-            lambda: not chain.released,
-            RELEASE_ENDS_AFTER_SECONDS + 0.15,
-            "schaltet nicht ab ohne Lebenszeichen",
-        )
-        for _ in range(3):
-            chain.beat()
-            self._sleep(TICK_SECONDS)
-        self._expect(lambda: not chain.released, 0.0, "schaltet sich selbst wieder ein")
-        chain.arm(False)
-
-    def _expect(
-        self, condition: Callable[[], bool], seconds: float, fault: str, *, beating: bool = False
-    ) -> None:
-        deadline = self._clock() + seconds
-        while not condition():
-            if self._clock() > deadline:
-                raise ControlFailedError(f"Die Freigabekette {fault}.")
-            if beating:
-                self._chain.beat()
-            self._sleep(TICK_SECONDS)
+        operations = self._operations
+        try:
+            for _ in operations.prove_release_chain():
+                self._sleep(TICK_SECONDS)
+        except UnprovenChainError as error:
+            raise ControlFailedError(str(error)) from error
 
     # ---- Takt ----------------------------------------------------------------------------------
 
@@ -360,16 +339,17 @@ class MachineProcess:
 
     def _observe_release(self) -> None:
         """Melde, wenn die Kette ausgelöst hat, obwohl die Steuerung wieder läuft."""
-        released = self._chain.released
-        if self._was_released and not released:
-            gap = seconds_text(self._clock() - (self._last_beat or self._clock()))
-            self._outbox.append(
-                _event(
-                    "release_lost",
-                    "Die Freigabekette hat Achsen und Spindel abgeschaltet: Das Lebenszeichen "
-                    f"blieb {gap} aus. Zum Weiterarbeiten neu einschalten und referenzieren.",
-                )
+        released = self._chain.released and not self._operations.withholds_heartbeat
+        if self._was_released and not released and not self._operations.withholds_heartbeat:
+            cause = self._operations.obstacle_to_release()
+            if cause is None:
+                gap = seconds_text(self._clock() - (self._last_beat or self._clock()))
+                cause = f"Das Lebenszeichen blieb {gap} aus."
+            text = (
+                f"Die Freigabekette hat Achsen und Spindel abgeschaltet: {cause} Zum "
+                "Weiterarbeiten neu einschalten und referenzieren."
             )
+            self._outbox.append(_event("release_lost", text))
         self._was_released = released
 
     def _beat(self) -> None:
@@ -416,10 +396,11 @@ class MachineProcess:
             "release": {
                 "granted": self._chain.released,
                 "heartbeat": self._chain.heartbeat_seen,
-                "card": None,
-                "drives": None,
+                "card": self._chain.condition("card"),
+                "drives": self._chain.condition("drives"),
                 "estop_chain": self._chain.estop_chain_closed,
             },
+            "inputs": self._chain.inputs,
             "longest_gap_ms": round(self._longest_gap * 1000.0, 1),
         }
 
@@ -427,7 +408,7 @@ class MachineProcess:
 
     def _fail(self, cause: str) -> None:
         """Gib kein Lebenszeichen mehr und ende, sobald die Freigabekette abgeschaltet hat."""
-        self._ends_at = self._clock() + _LINGER_SECONDS
+        self._ends_at = self._clock() + self._timing.release_ends_after + _LINGER_SECONDS
         self._operations.abandon()
         self._send_outbox()
         self._announce_failure(cause)

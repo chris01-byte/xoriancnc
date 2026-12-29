@@ -134,6 +134,8 @@ def _allowed(cell: str) -> frozenset[str]:
 def _otherwise(action: str) -> str:
     if action in {"program.pause", "program.resume", "tool_change.confirm"}:
         return "wrong_program_state"
+    if action == "axis.leave_limit":
+        return "wrong_mode"
     return "jog_ended" if action == "jog.renew" else "busy"
 
 

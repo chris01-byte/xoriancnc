@@ -21,6 +21,7 @@ from core.profile_manager import ProfileManager, ProfileStore
 from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
+from tests import mesa_profiles
 from tests.fakes import process_event, validate_snapshot
 from tests.hal import fake_linuxcnc
 from tests.loop_turns import counted_turns
@@ -273,7 +274,7 @@ def test_activation_runs_in_the_background_and_marks_the_profile(run) -> None:  
 
 
 def test_an_activation_says_what_root_has_to_repair(  # type: ignore[no-untyped-def]
-    run, repository_root: Path, monkeypatch: pytest.MonkeyPatch
+    run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Sonst sucht der Bediener den Fehler im Profil, wo keiner ist."""
 
@@ -281,7 +282,7 @@ def test_an_activation_says_what_root_has_to_repair(  # type: ignore[no-untyped-
         raise SimulatorRuntimeError("/etc/xoriancnc/custom.hal muss root gehören.")
 
     monkeypatch.setattr("core.simulator.read_custom_hal", broken)
-    mesa = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
+    mesa = mesa_profiles.load(tmp_path)
 
     async def scenario(plant: Plant) -> None:
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")

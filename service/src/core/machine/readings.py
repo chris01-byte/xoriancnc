@@ -12,7 +12,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 from core.machine.activity import Observation
-from core.state_machine import AXES, MachineMode, MachinePowerState
+from core.state_machine import AXES, AxisName, MachineMode, MachinePowerState
 from core.tool_data import ToolData, ToolsInUse
 
 if TYPE_CHECKING:
@@ -226,3 +226,19 @@ def _coordinates(values: Sequence[float]) -> tuple[float, float, float]:
 
 def _by_axis(values: Sequence[float]) -> dict[str, float]:
     return dict(zip(AXES, values, strict=True))
+
+
+def limits_of(stat: Any, joint: int) -> tuple[bool, bool]:
+    """Melde, ob der untere und der obere Endschalter dieses Gelenks ausgelöst ist."""
+    now = stat.joint[joint]
+    return bool(now["min_hard_limit"]), bool(now["max_hard_limit"])
+
+
+def axes_on_a_limit(stat: Any) -> tuple[AxisName, ...]:
+    """Nenne die Achsen, von denen ein Endschalter ausgelöst ist."""
+    return tuple(axis for joint, axis in enumerate(AXES) if any(limits_of(stat, joint)))
+
+
+def looks_past_limits(stat: Any) -> bool:
+    """Melde, ob LinuxCNC gerade über ausgelöste Endschalter hinwegsieht."""
+    return bool(stat.joint[0]["override_limits"])

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, cast
@@ -33,6 +33,8 @@ from core.machine.homing_watch import (
 from core.machine.jogs import HeldJogs
 from core.machine.note_limit import NoteLimit
 from core.machine.offsets import Offsets, Vector, interpreter_uses_another_system, modes_of
+from core.machine.release_chain import Timing
+from core.machine.release_proof import ReleaseProof, UnprovenChainError
 from core.machine.tool_change import ToolChange, ToolChanger
 from core.state_machine import (
     AXES,
@@ -79,6 +81,11 @@ _RANGE_MARGIN_MM = 0.1
 _TIDY_AGAIN_SECONDS = 5.0
 _REMEMBERED_ERRORS = 10
 _ESTOP_ACTIVE = "Der Not-Aus steht noch an."
+_LEAVES_A_LIMIT_WITH_MM_PER_SECOND = 2.0
+_LEAVES_A_LIMIT_BY_MM = 5.0
+_FEELS_FOR_THE_WAY_BY_MM = 1.0
+_DRIVES_RECOVER_WITHIN_SECONDS = 3.0
+"""So lange brauchen Antriebe höchstens, bis sie nach dem Einschalten ihre Störung zurücknehmen."""
 
 # So viele Byte nimmt LinuxCNC für eine MDI-Zeile an.
 _LONGEST_LINE = 254
@@ -89,7 +96,14 @@ _ALREADY_COVERED_BY: Mapping[str, frozenset[str]] = {
     "machine.disable": frozenset({"program.stop", "machine.disable"}),
 }
 _WORKS_WITHOUT_POWER = frozenset(
-    {"machine.enable", "machine.disable", "program.stop", "program.load", "tool.table.update"}
+    {
+        "axis.leave_limit",
+        "machine.enable",
+        "machine.disable",
+        "program.stop",
+        "program.load",
+        "tool.table.update",
+    }
 )
 # Hier hat LinuxCNC vielleicht schon getan, was ein Stopp unterbricht.
 _SETS_THE_ZERO_POINT = frozenset({"wcs.zero_axis", "wcs.set_active"})
@@ -118,6 +132,11 @@ class ReleaseChain(Protocol):
 
     @property
     def estop_chain_closed(self) -> bool: ...
+
+    def condition(self, name: str) -> bool | None: ...
+
+    @property
+    def inputs(self) -> Mapping[str, bool]: ...
 
 
 class HomeSwitches(Protocol):
@@ -167,10 +186,15 @@ class Operations:
         tools: ToolChanger,
         switches: HomeSwitches,
         homing_rooms: Mapping[AxisName, HomingRoom],
+        timing: Timing,
         send: Callable[[Mapping[str, object]], None],
     ) -> None:
         self._driver = driver
         self._chain = chain
+        self._proof = ReleaseProof(chain, timing, driver.clock)
+        self._is_chain_proven = False
+        self.withholds_heartbeat = False
+        """Gerade beweist jemand, dass die Freigabekette ohne Lebenszeichen abschaltet."""
         self._switches = switches
         self._homing_rooms = homing_rooms
         self._send = send
@@ -516,6 +540,8 @@ class Operations:
                 return self._stop(switch_off=True)
             case "program.stop":
                 return self._stop(outcome=params.get("outcome", "aborted"))
+            case "axis.leave_limit":
+                return self._leave_limit(params["axis"], params["direction"])
             case "axis.home":
                 return self._home(params["axis"], params.get("on_switch", ()))
             case "jog.increment":
@@ -611,14 +637,65 @@ class Operations:
 
     # ---- Einschalten und Referenz ------------------------------------------------------------
 
-    def _enable(self) -> Steps:
-        """Schalte ein. Das ist der einzige Weg, die Freigabekette neu zu schärfen."""
+    def prove_release_chain(self) -> Iterator[None]:
+        """Beweise bei ausgeschalteter Maschine, dass die Kette wirkt, soweit es gerade geht."""
+        self.withholds_heartbeat = True
+        try:
+            if self.obstacle_to_release() is None:
+                yield from self._proof.complete()
+                self._is_chain_proven = True
+            else:
+                yield from self._proof.holds_back()
+        finally:
+            self.withholds_heartbeat = False
+
+    def obstacle_to_release(self) -> str | None:
+        """Nenne, was an der Karte oder den Antrieben die Freigabe verhindert."""
+        if self._chain.condition("card") is False:
+            # Der Treiber spricht nach einem Fehler nicht wieder mit ihr, bis LinuxCNC neu startet.
+            return (
+                "Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. Ihren Strom, den an "
+                "den Klemmen und das Netzwerkkabel prüfen, dann die Steuerung neu starten."
+            )
+        if self._chain.condition("drives") is False:
+            faults = [name for name, active in self._chain.inputs.items() if active]
+            axes = [name[0].upper() for name in faults if name[1:] == "-fault"]
+            names = [f"der Antrieb {axis}" for axis in axes]
+            names += ["der Antrieb der Spindel"] if "spindle-fault" in faults else []
+            who = " oder ".join(names) if len(names) > 1 else "".join(names)
+            verb = "meldet eine Störung. Hat er Strom?"
+            return f"{who[:1].upper()}{who[1:]} {verb}" if who else "Ein Antrieb war gestört."
+        return None
+
+    def _enable(self, *, past_limits: bool = False) -> Steps:
+        """Schalte ein. Das ist der einzige Weg, die Freigabekette neu zu schärfen.
+
+        Mit ``past_limits`` achtet LinuxCNC bis zum Ende des nächsten Jogs nicht auf die
+        Endschalter, die schon ausgelöst sind.
+        """
         driver, chain, linuxcnc = self._driver, self._chain, self._driver.linuxcnc
         driver.send("state", linuxcnc.STATE_ESTOP_RESET)
         yield from driver.wait_for(
             lambda: driver.now.power != "estop", 1.0, _ESTOP_ACTIVE, "estop_active"
         )
         yield from self._require_closed_estop_chain()
+        if not past_limits:
+            yield from self._require_free_limits()
+        # Nach einem Not-Aus bekommen die Antriebe gerade erst wieder Strom.
+        yield from driver.wait_at_most(
+            lambda: self.obstacle_to_release() is None, _DRIVES_RECOVER_WITHIN_SECONDS
+        )
+        obstacle = self.obstacle_to_release()
+        if obstacle is None and not self._is_chain_proven:
+            # SAFETY: At the start of LinuxCNC the drives had no power, so nobody has ever seen this
+            # chain switch off. Now it can be shown, and before that nothing moves.
+            try:
+                yield from self.prove_release_chain()
+            except UnprovenChainError as error:
+                raise OperationError(self.obstacle_to_release() or str(error)) from error
+            obstacle = self.obstacle_to_release()
+        if obstacle is not None:
+            raise OperationError(obstacle)
         if any(driver.now.homed):
             # SAFETY: Every switching on starts without a reference (E8). VOLATILE_HOME alone is
             # not enough: If the realtime part switched off by itself, LinuxCNC keeps it.
@@ -644,6 +721,9 @@ class Operations:
                 lambda: chain.released, 0.5, "Die Freigabekette gibt die Maschine nicht frei."
             )
         yield from self._require_closed_estop_chain()
+        if past_limits:
+            driver.send("override_limits")
+            yield
         driver.send("state", linuxcnc.STATE_ON)
         yield from driver.wait_at_most(lambda: driver.powered, 1.0)
         if driver.powered:
@@ -667,6 +747,63 @@ class Operations:
         yield from self._driver.wait_at_most(lambda: self._driver.now.power == "estop", 0.5)
         raise OperationError(_ESTOP_ACTIVE, "estop_active")
 
+    def _require_free_limits(self) -> Steps:
+        """Lehne das Einschalten ab, solange ein Endschalter ausgelöst ist.
+
+        SAFETY: LinuxCNC may still look past a switch because an earlier way off it was interrupted
+        before the axis set off. Asked again while no switch is tripped, it watches all of them.
+        """
+        driver = self._driver
+        tripped = _names(readings.axes_on_a_limit(driver.stat))
+        if tripped:
+            raise OperationError(
+                f"Endschalter ausgelöst: Achse {tripped}. Bitte zuerst von dort wegfahren."
+            )
+        if readings.looks_past_limits(driver.stat):
+            driver.send("override_limits")
+            yield from driver.wait_for(
+                lambda: not readings.looks_past_limits(driver.stat),
+                1.0,
+                "LinuxCNC achtet nicht auf alle Endschalter.",
+            )
+
+    def _leave_limit(self, axis: AxisName, direction: str) -> Steps:
+        """Fahre eine Achse von ihrem Endschalter weg und lass die Maschine danach eingeschaltet.
+
+        SAFETY: Slowly, a few millimetres and only away from the switch. If both ends hang on one
+        input, only the operator knows the way, and she goes 1 mm at a time. LinuxCNC looks past the
+        tripped switches only for this one jog.
+        """
+        driver, name = self._driver, axis.upper()
+        joint = AXES.index(axis)
+        at_min, at_max = readings.limits_of(driver.stat, joint)
+        if not (at_min or at_max):
+            raise OperationError(f"Achse {name} steht auf keinem Endschalter.", "not_available")
+        knows_the_way = at_min != at_max
+        if knows_the_way and at_min != (direction == "plus"):
+            raise OperationError(
+                f"In dieser Richtung führe Achse {name} weiter auf ihren Endschalter.",
+                "limit_violation",
+            )
+        yield from self._enable(past_limits=True)
+        velocity = _signed(direction, _LEAVES_A_LIMIT_WITH_MM_PER_SECOND)
+        distance = _LEAVES_A_LIMIT_BY_MM if knows_the_way else _FEELS_FOR_THE_WAY_BY_MM
+        driver.send("jog", driver.linuxcnc.JOG_INCREMENT, True, joint, velocity, distance)
+        self._accept_early()
+        yield from driver.until_settled(tolerant=True)
+        still_on = readings.axes_on_a_limit(driver.stat)
+        if axis in still_on:
+            raise OperationError(
+                f"Der Endschalter der Achse {name} ist nach {distance:g} mm noch ausgelöst. Bitte "
+                "nachsehen und noch einmal von ihm wegfahren."
+            )
+        if still_on:
+            raise OperationError(
+                f"Achse {name} ist frei. Noch ausgelöst ist ein Endschalter von Achse "
+                f"{_names(still_on)}. Bitte auch von dort wegfahren."
+            )
+        driver.raise_on_error()
+
     def _home(self, target: str, on_switch: Collection[AxisName]) -> Steps:
         driver = self._driver
         joints = range(len(AXES)) if target == "all" else (AXES.index(cast(AxisName, target)),)
@@ -677,8 +814,13 @@ class Operations:
             )
         # Bei allen Achsen gilt die Reihenfolge aus dem Profil (HOME_SEQUENCE).
         driver.send("home", -1 if target == "all" else joints[0])
+
+        def is_done() -> bool:
+            return not driver.now.homing and all(driver.now.homed[joint] for joint in joints)
+
+        # Eine Achse mit Referenz von Hand bewegt sich nicht. Sie ist sofort fertig.
         yield from driver.wait_for(
-            lambda: driver.now.homing, 1.0, "Die Referenzfahrt beginnt nicht."
+            lambda: driver.now.homing or is_done(), 1.0, "Die Referenzfahrt beginnt nicht."
         )
         self._accept_early()
         paused_since: float | None = None
@@ -686,9 +828,10 @@ class Operations:
         while True:
             driver.raise_on_error()
             for joint, axis in enumerate(AXES):
-                watch.check(axis, self._switches.homing(joint), driver.clock())
+                if axis in self._homing_rooms:
+                    watch.check(axis, self._switches.homing(joint), driver.clock())
             # SAFETY: Only after a last look. The end may come between two ticks.
-            if not driver.now.homing and all(driver.now.homed[joint] for joint in joints):
+            if is_done():
                 return
             if driver.now.homing:
                 paused_since = None
@@ -1178,6 +1321,12 @@ def _exact(value: float) -> str:
 
 def _mm(value: float) -> str:
     return f"{value:.2f}".replace(".", ",")
+
+
+def _names(axes: Sequence[AxisName]) -> str:
+    """Nenne die Achsen für einen Satz, etwa „X und Y“."""
+    names = [axis.upper() for axis in axes]
+    return " und ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
 def _signed(direction: str, value: float) -> float:

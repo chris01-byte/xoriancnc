@@ -7,8 +7,6 @@ die Maschine ja weiter benutzbar sein.
 
 from __future__ import annotations
 
-import os
-import signal
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -20,7 +18,7 @@ import pytest
 
 from core.simulator import linuxcnc_available
 from tests.hal.observer import Observer
-from tests.hal.rig import ESTOP_CHAIN, MACHINE_PROCESS, Rig
+from tests.hal.rig import ESTOP_CHAIN, Rig
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -321,11 +319,7 @@ def _press_estop(rig: Rig) -> None:
 
 
 def _trip_the_chain(rig: Rig) -> None:
-    pid = rig.pid(MACHINE_PROCESS)
-    os.kill(pid, signal.SIGSTOP)
-    time.sleep(0.4)
-    os.kill(pid, signal.SIGCONT)
-    rig.until("off")
+    rig.trip_the_chain()
 
 
 def test_the_programmed_feed_is_in_millimetres_whatever_the_unit(rig: Rig) -> None:

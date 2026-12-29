@@ -135,6 +135,8 @@ COMMAND_RULES: dict[str, CommandRule] = {
     "probe.abort": CommandRule(_EVERY),
     "machine.enable": CommandRule(_EVERY),
     "axis.home": CommandRule(_IDLE),
+    # Solange ein Endschalter ausgelöst ist, lässt sich die Maschine nicht einschalten.
+    "axis.leave_limit": CommandRule(frozenset({"off", "estop"})),
     "jog.start": CommandRule(frozenset({"idle", "jogging"}), requires_homed=True),
     "jog.renew": CommandRule(frozenset({"jogging"})),
     "jog.increment": CommandRule(_IDLE, requires_homed=True),
@@ -229,4 +231,6 @@ def _refusal(action: str, activity: Activity) -> RejectionReason:
         return _WITHOUT_MACHINE[activity]
     if action in _BELONGS_TO_A_RUN:
         return "wrong_program_state"
+    if action == "axis.leave_limit":
+        return "wrong_mode"
     return "jog_ended" if action == "jog.renew" else "busy"

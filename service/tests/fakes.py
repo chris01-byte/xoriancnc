@@ -244,6 +244,7 @@ class FakeMachineControl:
                 "activity": self.activity,
                 "machine": machine,
                 "release": status["release"],
+                "inputs": {},
                 "longest_gap_ms": 0.0,
             }
         )
@@ -355,6 +356,9 @@ class FakeMachineControl:
             "feed_rate_set": self.feed_rate_set,
             "io": {
                 "limits": copy.deepcopy(self.limits),
+                "drive_faults": {"x": None, "y": None, "z": None},
+                "spindle_fault": None,
+                "spindle_at_speed": None,
                 "probe": False,
                 "probe_configured": True,
                 "toolsetter_configured": True,

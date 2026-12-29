@@ -21,8 +21,8 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Protocol, cast
 
-from config.profile import MachineProfile
-from core.configuration import LIMIT_MARGIN_MM, lacks_switch
+from config.profile import MachineProfile, SwitchHoming
+from core.configuration import LIMIT_MARGIN_MM
 from core.errors import CommandRejectedError
 from core.events import new_event, timestamp
 from core.linuxcnc_messages import in_german
@@ -55,7 +55,7 @@ from core.tool_table import (
     ToolTableSnapshot,
     ToolTableStore,
 )
-from core.typed_line import act_of
+from core.typed_line import act_of, beyond_the_spindle
 from core.zero_points import Act, ZeroPoints, origin_number
 
 _LOGGER = logging.getLogger("xoriand.commands")
@@ -244,6 +244,8 @@ class MachineCommandService:
     ) -> Mapping[str, object] | None:
         if action == "axis.home":
             await self._home(params, arrived_at)
+        elif action == "axis.leave_limit":
+            await self._send(action, params, arrived_at)
         elif action == "jog.start":
             axis, direction, velocity = _jog_start_parameters(params)
             _raise_if(self._limit_reason(axis, direction, velocity))
@@ -263,6 +265,9 @@ class MachineCommandService:
             await self._operator_sets(action, params, arrived_at, partial(_zeroing, axis))
         elif action == "mdi.execute":
             line = str(params["line"])
+            obstacle = beyond_the_spindle(line, self._profile.spindle)
+            if obstacle is not None:
+                raise CommandRejectedError("not_available", obstacle)
             await self._operator_sets(action, params, arrived_at, partial(act_of, line))
         elif action == "program.load":
             await self.programs.load(_program_name(params), arrived_at)
@@ -340,19 +345,23 @@ class MachineCommandService:
         """Beginne eine Referenzfahrt, sofern jede Achse dorthin fährt, wo sie jemand erwartet."""
         moving = _home_target(params)
         confirmed = cast(Sequence[str], params.get("on_switch", ()))
+        at_mark = cast(Sequence[str], params.get("at_mark", ()))
         io = cast(Mapping[str, object] | None, self._control.snapshot().get("io"))
         if io is None:
             text = "Ob ein Referenzschalter schon ausgelöst ist, lässt sich gerade nicht lesen."
             raise CommandRejectedError("internal_error", text)
-        switches = cast(Mapping[AxisName, Mapping[str, bool]], io["limits"])
+        switches = cast(Mapping[AxisName, Mapping[str, bool | None]], io["limits"])
         for axis in moving:
-            if lacks_switch(self._profile, axis, "home"):
-                # SAFETY: Without a switch the axis goes on searching for it, past every limit.
-                text = (
-                    f"Achse {axis.upper()} hat laut Profil keinen Referenzschalter. Ohne ihn führe "
-                    "sie bis an ihren Anschlag."
-                )
-                raise CommandRejectedError("not_available", text)
+            if not isinstance(self._profile.axes[axis].homing, SwitchHoming):
+                if axis not in at_mark:
+                    # SAFETY: LinuxCNC takes her for referenced wherever she stands. Every limit and
+                    # every zero point would be off by the distance to her mark.
+                    text = (
+                        f"Achse {axis.upper()} referenziert von Hand. Steht sie an ihrer Marke? "
+                        "Erst dann stimmen Verfahrweg und Nullpunkte."
+                    )
+                    raise CommandRejectedError("confirmation_required", text)
+                continue
             is_tripped = switches[axis]["home"]
             if is_tripped and axis not in confirmed:
                 # SAFETY: LinuxCNC first drives away from a switch that is already tripped, against
@@ -371,7 +380,8 @@ class MachineCommandService:
                     "nicht ausgelöst. Bitte Schalter und Kabel prüfen."
                 )
                 raise CommandRejectedError("confirmation_required", text)
-        await self._send("axis.home", params, sent_at)
+        wanted = {name: value for name, value in params.items() if name != "at_mark"}
+        await self._send("axis.home", wanted, sent_at)
 
     async def _replace_tool_table(
         self, tools: object, sent_at: float | None
@@ -770,7 +780,13 @@ def _axes_document(profile: MachineProfile) -> dict[str, object]:
             "travel_min_mm": axis.travel_min_mm,
             "travel_max_mm": axis.travel_max_mm,
             "max_velocity_mm_min": axis.max_velocity_mm_min,
-            "homing": {"sequence": axis.homing.sequence, "direction": axis.homing.direction},
+            "homing": {
+                "method": "switch",
+                "sequence": axis.homing.sequence,
+                "direction": axis.homing.direction,
+            }
+            if isinstance(axis.homing, SwitchHoming)
+            else {"method": "manual", "sequence": profile.manual_sequence, "direction": None},
         }
         for name, axis in profile.axes.items()
     }

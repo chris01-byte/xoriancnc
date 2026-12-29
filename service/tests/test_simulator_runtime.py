@@ -18,6 +18,7 @@ from core.machine.control import Answer, Control, ControlUnavailableError
 from core.simulator import SimulatorRuntime
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
+from tests import mesa_profiles
 from tests.machine_bench import Bench
 
 
@@ -106,6 +107,9 @@ def test_the_service_never_talks_to_linuxcnc_itself() -> None:
         )
     }
     assert users == {"core/machine/__main__.py", "core/simulator.py"}
+    # Ein halcmd, das jemand abbricht, hinterlässt vielleicht die Sperre des ganzen HAL. Was an den
+    # Pins liegt, sagt deshalb nur der Maschinenprozess.
+    assert not [path for path in source.rglob("*.py") if "halcmd" in path.read_text("utf-8")]
     simulator = (source / "core" / "simulator.py").read_text(encoding="utf-8")
     # Der Laufzeitadapter fragt nur, ob es das Modul und das Programm überhaupt gibt.
     assert simulator.count('("linuxcnc")') == simulator.count('find_spec("linuxcnc")') + 1
@@ -211,27 +215,6 @@ def test_the_machine_stops_before_the_telemetry_ends(
     runtime.stop()
 
     assert control.order == ["machine", "telemetry"]
-
-
-def test_a_slow_halcmd_is_asked_to_end_and_never_killed(
-    repository_root: Path, tmp_path: Path
-) -> None:
-    """# SAFETY: SIGKILL träfe es vielleicht mit der Sperre des ganzen HAL in der Hand."""
-    halcmd, released = tmp_path / "halcmd", tmp_path / "released"
-    halcmd.write_text(
-        f"#!/bin/sh\ntrap 'touch {released}; exit 0' TERM\nsleep 2 & wait $!\n", encoding="utf-8"
-    )
-    halcmd.chmod(0o755)
-    profile = load_profile(repository_root / "profiles" / "sim.toml")
-    runtime = SimulatorRuntime(profile, halcmd_executable=str(halcmd))
-
-    with pytest.raises(SimulatorRuntimeError, match="antwortet nicht"):
-        runtime._read_hal_bit("motion.enable")
-
-    deadline = time.monotonic() + 5.0
-    while not released.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert released.exists()
 
 
 def test_ending_during_the_start_neither_hangs_nor_starts(
@@ -397,95 +380,80 @@ def test_the_values_are_as_old_as_the_last_status(
     assert begin <= runtime.measured_at <= time.monotonic()
 
 
-def test_every_switch_of_the_card_is_shown_where_it_is(
-    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """# SAFETY: Ein Öffner, der verkehrt herum gelesen wird, sieht frei aus, wenn er auslöst."""
-    profile = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
-    runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
-    control = ReadyControl()
-    runtime._control = control  # type: ignore[assignment]
-    now = 1000.0
-    monkeypatch.setattr("core.simulator.time.monotonic", lambda: now)
-    active: set[str] = set()
-    asked: set[str] = set()
-
-    def read(pin: str) -> bool:
-        asked.add(pin)
-        # Der Generator schreibt noch in-not, der Treiber nennt ihn in_not (B-26, LP-9).
-        return pin.replace("in-not", "in_not") in active
-
-    monkeypatch.setattr(runtime, "_read_hal_bit", read)
-
-    def tripped() -> set[str]:
-        limits = runtime.snapshot()["io"]["limits"]  # type: ignore[index]
-        return {f"{axis}.{name}" for axis in limits for name in limits[axis] if limits[axis][name]}
-
-    # So steht es im Profil. Y und der Not-Aus sind Öffner.
-    pins = {
-        "x.min": "010.in",
-        "x.max": "011.in",
-        "y.min": "013.in_not",
-        "y.max": "014.in_not",
-        "z.min": "016.in",
-        "z.max": "017.in",
+@pytest.fixture
+def mesa(tmp_path: Path, control: ReadyControl) -> SimulatorRuntime:
+    """Fräse mit 7i76E. X fehlt der obere Endschalter, Y der untere und der Referenzschalter."""
+    changes: dict[str, object] = {
+        "axes__x__switches__max": None,
+        "axes__y__homing": {"method": "manual", "at_mm": 0},
+        "axes__y__switches__home": None,
+        "axes__y__switches__min": None,
+        "axes__z__drive__fault": None,
     }
-    assert tripped() == set()
-    for switch, pin in pins.items():
-        active = {f"hm2_7i95.0.gpio.{pin}"}
-        now += 0.05
-        assert switch not in tripped()  # So lange gilt, was zuletzt zu lesen war.
-        now += 0.06
-        assert tripped() == {switch}
-    # Den Referenzschalter sieht der Maschinenprozess, und zwar so, wie LinuxCNC ihn sieht.
-    assert not {pin for pin in asked if pin.split(".")[3] in {"012", "015", "018"}}
-    active = set()
-    now += 0.2
-    control.last["machine"]["home_switches"]["z"] = True  # type: ignore[index]
-    assert tripped() == {"z.home"}
-
-    def outputs() -> tuple[object, object]:
-        io = runtime.snapshot()["io"]
-        return io["estop_feedback"], io["spindle_enable"]  # type: ignore[index]
-
-    assert outputs() == (False, False)
-    active = {"hm2_7i95.0.gpio.020.in_not", "hm2_7i95.0.gpio.021.out"}
-    now += 0.2
-    assert outputs() == (True, True)
-
-
-def test_an_input_that_cannot_be_read_is_not_shown_as_inactive(
-    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """# SAFETY: Endschalter „nicht betätigt" wäre gelogen, wenn niemand ihn lesen konnte."""
-    profile = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
+    profile = mesa_profiles.load(tmp_path, **changes)
     runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
-    runtime._control = ReadyControl()  # type: ignore[assignment]
-    now = 1000.0
-    monkeypatch.setattr("core.simulator.time.monotonic", lambda: now)
-    calls = []
+    runtime._control = control  # type: ignore[assignment]
+    control.last["release"] |= {"card": True, "drives": True}  # type: ignore[operator]
+    names = ("x-min", "y-max", "z-min", "z-max", "x-fault", "y-fault", "spindle-fault")
+    control.last["inputs"] = dict.fromkeys(names, False)  # type: ignore[index]
+    return runtime
 
-    def read(pin: str) -> bool:
-        calls.append(pin)
-        if broken:
-            raise SimulatorRuntimeError("halcmd getp antwortet nicht.")
-        return True
 
-    monkeypatch.setattr(runtime, "_read_hal_bit", read)
+def test_every_input_of_the_card_is_shown_where_it_is(
+    mesa: SimulatorRuntime, control: ReadyControl
+) -> None:
+    """# SAFETY: Steht ein Schalter an der falschen Achse, sucht der Bediener am falschen Ende.
+    Was nicht angeschlossen ist, sieht nicht aus wie ein freier Schalter."""
 
-    broken = True
-    status = runtime.snapshot()
+    def shown() -> dict[str, object]:
+        io = mesa.snapshot()["io"]
+        assert isinstance(io, dict)
+        places = {
+            f"{axis}-{end}": state for axis in "xyz" for end, state in io["limits"][axis].items()
+        }
+        faults = {f"{axis}-fault": state for axis, state in io["drive_faults"].items()}
+        return {**places, **faults, "spindle-fault": io["spindle_fault"]}
+
+    machine = control.last["machine"]
+    assert isinstance(machine, dict)
+    idle = shown()
+    assert {name for name, state in idle.items() if state is None} == {
+        "x-max",
+        "y-min",
+        "y-home",
+        "z-fault",
+    }
+    assert not any(idle.values())
+    inputs = control.last["inputs"]
+    assert isinstance(inputs, dict)
+    for name in list(inputs):
+        inputs[name] = True
+        assert {place for place, state in shown().items() if state} == {name}
+        inputs[name] = False
+    # Den Referenzschalter zeigt der Service so, wie LinuxCNC ihn sieht.
+    machine["home_switches"]["z"] = True
+    assert {place for place, state in shown().items() if state} == {"z-home"}
+
+
+def test_the_status_repeats_the_warnings_somebody_confirmed(mesa: SimulatorRuntime) -> None:
+    """Wer Wochen später davorsteht, soll sie noch lesen können."""
+    io = mesa.snapshot()["io"]
+    assert isinstance(io, dict)
+    assert io["warnings"] == [warning.message for warning in mesa._profile.warnings]
+    assert any("Achse X" in text and "Endschalter" in text for text in io["warnings"])
+
+
+def test_a_card_that_no_longer_answers_shows_no_inputs(
+    mesa: SimulatorRuntime, control: ReadyControl
+) -> None:
+    """# SAFETY: Endschalter „nicht betätigt“ wäre gelogen. Der Treiber lässt seine Pins stehen, wie
+    sie zuletzt waren."""
+    release = control.last["release"]
+    assert isinstance(release, dict)
+    release["card"] = False
+
+    status = mesa.snapshot()
+
     assert "io" not in status
     assert status["link"]["hostmot2"] == "error"  # type: ignore[index]
     assert {"position", "activity", "spindle", "release"} <= set(status)
-
-    # Ein hängendes halcmd hält den Service jedes Mal auf. Er versucht es deshalb seltener.
-    now += 0.5
-    assert "io" not in runtime.snapshot()
-    assert len(calls) == 1
-
-    broken = False
-    now += 0.6
-    status = runtime.snapshot()
-    assert status["io"]["estop_feedback"] is True  # type: ignore[index]
-    assert status["link"]["hostmot2"] == "connected"  # type: ignore[index]

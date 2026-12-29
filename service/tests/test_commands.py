@@ -13,7 +13,8 @@ from api.schemas import ApiSchemaValidator, SchemaValidationError
 from config.profile import MachineProfile, load_profile
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
-from core.state_machine import COMMAND_RULES, STOPPING_ACTIONS
+from core.state_machine import COMMAND_RULES, STOPPING_ACTIONS, Activity
+from tests import mesa_profiles
 from tests.fakes import (
     FakeMachineControl,
     command_service,
@@ -89,26 +90,57 @@ def test_an_axis_whose_switch_denies_what_somebody_sees_stays_where_she_is(
     assert control.requests == []
 
 
-@pytest.mark.parametrize(("target", "refused_for"), [("all", "Y"), ("y", "Y"), ("x", None)])
-def test_an_axis_without_a_home_switch_never_searches_for_it(
-    repository_root: Path, target: str, refused_for: str | None
+@pytest.mark.parametrize(
+    ("params", "accepted"),
+    [
+        ({"axis": "all"}, False),
+        ({"axis": "y"}, False),
+        ({"axis": "all", "at_mark": ["x"]}, False),
+        ({"axis": "x"}, True),
+        ({"axis": "y", "at_mark": ["y"]}, True),
+        ({"axis": "all", "at_mark": ["y"]}, True),
+    ],
+)
+def test_an_axis_without_a_home_switch_counts_only_where_somebody_put_her(
+    tmp_path: Path, params: dict[str, object], accepted: bool
 ) -> None:
-    """# SAFETY: „Kein Schalter“ sah aus wie „nicht ausgelöst“. X fuhr 174 mm zu weit."""
-    profile = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
-    limits = profile.axes["y"].limits
-    assert limits is not None
-    del limits["home"]
+    """# SAFETY: LinuxCNC hält sie für referenziert, wo immer sie steht. Verfahrweg und Nullpunkte
+    lägen um die Strecke bis zu ihrer Marke daneben."""
+    profile = _y_is_referenced_by_hand(tmp_path)
     control = FakeMachineControl("idle")
 
-    response = asyncio.run(
-        execute(command_service(control, profile), "axis.home", {"axis": target})
-    )
+    response = asyncio.run(execute(command_service(control, profile), "axis.home", params))
 
-    if refused_for is None:
+    if accepted:
         assert response["status"] == "accepted"
+        # Der Maschinenprozess kennt keine Marke. Er setzt sie sofort.
+        assert control.requests == [("axis.home", {"axis": params["axis"]})]
     else:
-        assert (response["status"], response["reason"]) == ("rejected", "not_available")
-        assert f"Achse {refused_for} hat laut Profil keinen" in str(response["message"])
+        assert (response["status"], response["reason"]) == ("rejected", "confirmation_required")
+        assert "Achse Y referenziert von Hand. Steht sie an ihrer Marke?" in str(
+            response["message"]
+        )
+        assert control.requests == []
+
+
+@pytest.mark.parametrize(
+    ("activity", "reason"),
+    [("off", None), ("estop", None), ("idle", "wrong_mode"), ("program", "wrong_mode")],
+)
+def test_an_axis_leaves_her_limit_switch_only_while_the_machine_is_off(
+    profile: MachineProfile, activity: Activity, reason: str | None
+) -> None:
+    """Wo sie steht und wohin sie darf, prüft der Maschinenprozess (``test_operations.py``)."""
+    params = {"axis": "x", "direction": "plus"}
+    control = FakeMachineControl(activity)
+
+    response = asyncio.run(execute(command_service(control, profile), "axis.leave_limit", params))
+
+    if reason is None:
+        assert response["status"] == "accepted"
+        assert control.requests == [("axis.leave_limit", params)]
+    else:
+        assert (response["status"], response["reason"]) == ("rejected", reason)
         assert control.requests == []
 
 
@@ -195,6 +227,7 @@ def test_a_permitted_command_reaches_the_machine_process(
 
 EXAMPLES: dict[str, dict[str, object]] = {
     "axis.home": {"axis": "x"},
+    "axis.leave_limit": {"axis": "x", "direction": "plus"},
     "jog.start": JOG,
     "jog.renew": {"axis": "x"},
     "jog.stop": {"axis": "x"},
@@ -210,7 +243,9 @@ EXAMPLES: dict[str, dict[str, object]] = {
     "tool.table.update": {"tools": []},
 }
 NEEDS_THE_MACHINE = sorted(
-    set(COMMAND_RULES) - STOPPING_ACTIONS - {"machine.enable", "program.load", "tool.table.update"}
+    set(COMMAND_RULES)
+    - STOPPING_ACTIONS
+    - {"machine.enable", "axis.leave_limit", "program.load", "tool.table.update"}
 )
 
 
@@ -239,6 +274,7 @@ def test_a_refusal_of_the_machine_process_reaches_the_operator(
         "jog.renew": "jogging",
         "program.pause": "program",
         "program.resume": "program_paused",
+        "axis.leave_limit": "off",
     }.get(action, "idle")
     control = FakeMachineControl()
     service = command_service(control, profile, stored_programs(tmp_path, "part.ngc"))
@@ -641,6 +677,57 @@ def test_what_the_control_cannot_read_takes_nothing_else_along(
     assert set(complete) - set(service.snapshot()) == {missing, *lost}
 
 
+@pytest.mark.parametrize(
+    ("line", "refused_without"),
+    [
+        ("M4 S900", "reverse"),
+        ("G84 X9 Y9 Z-9 R2 F99", "reverse"),
+        ("G74 X9 Y9 Z-9 R2 F99", "reverse"),
+        ("G33.1 Z-9 K1", "turns"),
+        ("G33 Z-9 K1", "turns"),
+        ("G95 F0.1", "turns"),
+        ("M3 S900", None),
+        ("G0 X9 (M4)", None),
+    ],
+)
+def test_a_typed_line_the_spindle_cannot_carry_out_is_refused(
+    profile: MachineProfile, tmp_path: Path, line: str, refused_without: str | None
+) -> None:
+    """# SAFETY: LinuxCNC nähme sie an, zeigte „Spindel läuft“ und wartete ohne Ende auf sie."""
+    for machine, missing in (
+        (profile, ()),
+        (mesa_profiles.load(tmp_path), ("turns",)),
+        (mesa_profiles.load(tmp_path, spindle__reverse=None), ("turns", "reverse")),
+    ):
+        control = FakeMachineControl()
+        service = command_service(control, machine)
+        response = asyncio.run(execute(service, "mdi.execute", {"line": line}))
+        if refused_without in missing:
+            assert (response["status"], response["reason"]) == ("rejected", "not_available")
+            assert "Das Profil nennt dafür keinen" in str(response["message"]) or (
+                "einen Drehgeber kennt das Profil nicht" in str(response["message"])
+            )
+            assert control.requests == []
+        else:
+            assert response["status"] == "accepted"
+
+
+def _y_is_referenced_by_hand(directory: Path) -> MachineProfile:
+    changes: dict[str, object] = {
+        "axes__y__homing": {"method": "manual", "at_mm": 0},
+        "axes__y__switches__home": None,
+    }
+    return mesa_profiles.load(directory, **changes)
+
+
+def test_the_status_says_which_axis_is_referenced_by_hand(tmp_path: Path) -> None:
+    """Die Oberfläche fragt dann vorher nach der Marke. Gesetzt wird sie nach allen Fahrten."""
+    service = command_service(FakeMachineControl(), _y_is_referenced_by_hand(tmp_path))
+    axes = service.snapshot()["axes"]
+    assert isinstance(axes, dict)
+    assert axes["y"]["homing"] == {"method": "manual", "sequence": 2, "direction": None}
+
+
 def test_the_status_tells_what_the_profile_fixes_for_each_axis(profile: MachineProfile) -> None:
     """Daraus folgen Jog-Geschwindigkeit und Rückfrage vor der Referenzfahrt in der Oberfläche."""
     changed = replace(
@@ -662,19 +749,19 @@ def test_the_status_tells_what_the_profile_fixes_for_each_axis(profile: MachineP
             "travel_min_mm": 0.0,
             "travel_max_mm": 400.0,
             "max_velocity_mm_min": 3000.0,
-            "homing": {"sequence": 1, "direction": "minus"},
+            "homing": {"method": "switch", "sequence": 1, "direction": "minus"},
         },
         "y": {
             "travel_min_mm": 0.0,
             "travel_max_mm": 250.0,
             "max_velocity_mm_min": 1200.0,
-            "homing": {"sequence": 2, "direction": "plus"},
+            "homing": {"method": "switch", "sequence": 2, "direction": "plus"},
         },
         "z": {
             "travel_min_mm": -120.0,
             "travel_max_mm": 0.0,
             "max_velocity_mm_min": 1500.0,
-            "homing": {"sequence": 0, "direction": "plus"},
+            "homing": {"method": "switch", "sequence": 0, "direction": "plus"},
         },
     }
 

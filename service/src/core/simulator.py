@@ -9,8 +9,6 @@ from __future__ import annotations
 import importlib.util
 import logging
 import shutil
-import subprocess
-import threading
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
@@ -18,17 +16,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-from config.profile import MachineProfile, ProbeProfile
+from config.profile import MachineProfile, ProbeProfile, SwitchHoming
 from core.configuration import (
     PARAMETER_DIRECTORY,
     PARAMETER_FILE_NAME,
-    GeneratedSimulatorConfiguration,
+    GeneratedConfiguration,
     default_runtime_directory,
     generate_machine_configuration,
-    gpio_pin,
-    input_pin,
-    mesa_prefix,
-    mesa_warnings,
+    release_timing,
 )
 from core.custom_hal import read_custom_hal
 from core.errors import (
@@ -114,7 +109,6 @@ class SimulatorRuntime:
         executable: str = "linuxcnc",
         startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
         tool_table_store: ToolTableStore | None = None,
-        halcmd_executable: str = "halcmd",
         telemetry_source: ModbusRegisterSource | None = None,
         custom_hal: Sequence[str] = (),
     ) -> None:
@@ -128,7 +122,6 @@ class SimulatorRuntime:
             in_force=self._in_force,
         )
         self._executable = executable
-        self._halcmd_executable = halcmd_executable
         self._custom_hal = custom_hal
         self._obstacle = profile.obstacle
         self._tool_table_snapshot = ToolTableSnapshot(0, ())
@@ -140,14 +133,11 @@ class SimulatorRuntime:
                 # an empty table would look as if there had never been a length.
                 self._obstacle = self._obstacle or str(error)
         self._startup_timeout_seconds = startup_timeout_seconds
-        self._generated: GeneratedSimulatorConfiguration | None = None
+        self._generated: GeneratedConfiguration | None = None
         self._control: Control | None = None
         self._start_failure: ControlFailure | None = None
         self._stopped = False
         self._faults = FaultLog(_LOGGER)
-        self._mesa_io: dict[str, object] | str = {}
-        """Die zuletzt gelesenen Ein- und Ausgänge oder warum sie sich nicht lesen ließen."""
-        self._mesa_io_until = 0.0
         modbus_profile = profile.spindle.modbus
         if modbus_profile is None:
             self._telemetry_poller: SpindleTelemetryPoller | None = None
@@ -164,21 +154,20 @@ class SimulatorRuntime:
     # ---- Lebenslauf --------------------------------------------------------------------------
 
     @property
-    def generated_configuration(self) -> GeneratedSimulatorConfiguration | None:
+    def generated_configuration(self) -> GeneratedConfiguration | None:
         """Gib die zuletzt generierte Konfiguration zurück."""
         return self._generated
 
-    def generate(self) -> GeneratedSimulatorConfiguration:
+    def generate(self) -> GeneratedConfiguration:
         """Lege einen neuen Laufordner an, ohne LinuxCNC zu starten."""
         if self._obstacle is not None:
             raise SimulatorRuntimeError(self._obstacle)
         # Die eigenen Zeilen des Rechners nennen Pins der Karte. Im Simulator gibt es sie nicht.
-        is_real = self._profile.controller_type == "mesa"
         self._generated = generate_machine_configuration(
             self._profile,
             create_run_directory(self._runtime_directory),
             self._tool_table_snapshot,
-            [*(read_custom_hal() if is_real else ()), *self._custom_hal],
+            [*(read_custom_hal() if self._profile.has_card else ()), *self._custom_hal],
         )
         return self._generated
 
@@ -209,6 +198,7 @@ class SimulatorRuntime:
                 generated.ini_path,
                 executable=self._executable,
                 startup_timeout_seconds=self._startup_timeout_seconds,
+                silent_after_seconds=release_timing(self._profile).silent_after,
             )
             # ``stop`` kann aus einem anderen Thread kommen. Es setzt erst den Merker und sieht
             # dann nach der Steuerung, hier ist es umgekehrt. Eine Seite bemerkt die andere immer.
@@ -340,13 +330,13 @@ class SimulatorRuntime:
         else:
             machine = _machine(status)
             activity = cast(Activity, status["activity"])
-            release = dict(cast(Mapping[str, object], status["release"]))
+            release = dict(_release(status))
         snapshot = {name: machine[name] for name in _PLACEHOLDER if name in machine}
         snapshot |= {"activity": activity, "release": release}
         add_field(
             snapshot,
             "io",
-            lambda: self._read_io(None if status is None else machine),
+            lambda: self._read_io(status),
             self._faults,
         )
         add_field(
@@ -361,7 +351,7 @@ class SimulatorRuntime:
         add_field(
             snapshot,
             "link",
-            lambda: self._links(activity, connected=status is not None, io_read="io" in snapshot),
+            lambda: self._links(activity, status),
             self._faults,
         )
         return snapshot
@@ -384,8 +374,10 @@ class SimulatorRuntime:
     def _activity_without_control(self) -> Activity:
         return "failed" if self.control_state == "failed" else "starting"
 
-    def _links(self, activity: Activity, *, connected: bool, io_read: bool) -> dict[str, object]:
+    def _links(self, activity: Activity, status: Mapping[str, object] | None) -> dict[str, object]:
         """Beschreibe, wer gerade mit wem verbunden ist."""
+        connected = status is not None
+        card_answers = status is not None and _release(status)["card"]
         if self._profile.obstacle is not None:
             hostmot2 = "not_configured"
         elif self._profile.controller_type == "sim":
@@ -393,7 +385,7 @@ class SimulatorRuntime:
         elif not connected:
             hostmot2 = "disconnected"
         else:
-            hostmot2 = "connected" if io_read else "error"
+            hostmot2 = "connected" if card_answers else "error"
         failure = None
         if not connected and activity == "failed":
             failure = self.control_failure or ControlFailure(
@@ -425,96 +417,43 @@ class SimulatorRuntime:
 
     # ---- Ein- und Ausgänge -------------------------------------------------------------------
 
-    def _read_io(self, machine: Mapping[str, object] | None) -> dict[str, object]:
-        """Liefere die beobachteten Ein- und Ausgänge, ohne Steuerung nur Platzhalter."""
-        if machine is None:
-            return _empty_io(**_probe_configuration(self._profile.probe))
-        if self._profile.controller_type == "sim":
+    def _read_io(self, status: Mapping[str, object] | None) -> dict[str, object]:
+        """Liefere die beobachteten Ein- und Ausgänge, ohne Steuerung nur, was angeschlossen ist."""
+        inputs: Mapping[str, bool] = {}
+        homes, estop_closed, spindle_on = dict[str, bool](), False, False
+        if status is not None:
+            machine = _machine(status)
+            release = _release(status)
+            if release["card"] is False:
+                # SAFETY: The driver no longer speaks with the card, and its pins stay as they were.
+                # A limit switch that trips from now on would be shown as free.
+                raise SimulatorRuntimeError("Die Mesa-Karte meldet ihre Eingänge nicht mehr.")
             spindle = cast(Mapping[str, object], machine["spindle"])
-            io = _empty_io(
-                **_probe_configuration(self._profile.probe),
-                estop_feedback=machine["machine_state"] != "estop",
-                spindle_enable=spindle["direction"] != "stopped",
-            )
-        else:
-            io = self._card_io()
-        # SAFETY: The home switches as LinuxCNC sees them, not as somebody else reads the card. By
-        # them it decides which way an axis sets off.
-        tripped = cast(Mapping[str, bool], machine["home_switches"])
-        limits = cast(Mapping[str, Mapping[str, bool]], io["limits"])
-        return io | {"limits": {axis: {**limits[axis], "home": tripped[axis]} for axis in AXES}}
-
-    def _card_io(self) -> dict[str, object]:
-        """Liefere, was zuletzt an der Karte zu lesen war, höchstens 0,1 s alt."""
-        if time.monotonic() >= self._mesa_io_until:
-            pause = 0.1
-            try:
-                self._mesa_io = self._read_mesa_io()
-            except Exception as error:
-                # Ein hängendes halcmd hält den Service auf, jedes Mal eine Viertelsekunde.
-                self._mesa_io, pause = str(error), 1.0
-            self._mesa_io_until = time.monotonic() + pause
-        if isinstance(self._mesa_io, str):
-            # SAFETY: „Not active“ would be a lie about an end switch nobody could read.
-            raise SimulatorRuntimeError(self._mesa_io)
-        return self._mesa_io
-
-    def _read_mesa_io(self) -> dict[str, object]:
-        prefix = mesa_prefix(self._profile)
-        values = _empty_io(
-            warnings=list(mesa_warnings(self._profile)),
+            inputs = cast(Mapping[str, bool], status["inputs"])
+            # SAFETY: The home switches as LinuxCNC sees them, not as somebody else reads the card.
+            # By them it decides which way an axis sets off.
+            homes = cast(dict[str, bool], machine["home_switches"])
+            estop_closed = release["estop_chain"] is True
+            spindle_on = release["granted"] is True and spindle["direction"] != "stopped"
+        limits = {
+            name: {
+                "min": inputs.get(f"{name}-min"),
+                "max": inputs.get(f"{name}-max"),
+                "home": homes.get(name) if isinstance(axis.homing, SwitchHoming) else None,
+            }
+            for name, axis in self._profile.axes.items()
+        }
+        return {
+            "limits": limits,
+            "drive_faults": {name: inputs.get(f"{name}-fault") for name in limits},
+            "spindle_fault": inputs.get("spindle-fault"),
+            "spindle_at_speed": inputs.get("at-speed"),
+            "probe": inputs.get("probe", False),
             **_probe_configuration(self._profile.probe),
-        )
-        limits = cast(dict[str, dict[str, bool]], values["limits"])
-        for axis_name, axis in self._profile.axes.items():
-            for name, signal_value in (axis.limits or {}).items():
-                if name != "home":  # Den liest der Maschinenprozess.
-                    limits[axis_name][name] = self._read_hal_bit(input_pin(prefix, signal_value))
-        estop = self._profile.estop_feedback
-        if estop is not None:
-            values["estop_feedback"] = self._read_hal_bit(input_pin(prefix, estop))
-        probe = self._profile.probe
-        if probe is not None:
-            values["probe"] = self._read_hal_bit(input_pin(prefix, probe.input))
-        analog = self._profile.spindle.analog
-        if analog is not None:
-            values["spindle_enable"] = self._read_hal_bit(
-                gpio_pin(prefix, analog.enable_gpio, "out")
-            )
-        return values
-
-    def _read_hal_bit(self, pin: str) -> bool:
-        """Lese ein HAL-Bit ohne einen Wert zu schreiben oder eine Aktion auszulösen."""
-        value = self._halcmd("getp", pin, timeout_seconds=0.25).strip().lower()
-        if value in {"1", "true"}:
-            return True
-        if value in {"0", "false"}:
-            return False
-        raise SimulatorRuntimeError(f"Unexpected HAL boolean for {pin}: {value!r}.")
-
-    def _halcmd(self, *arguments: str, timeout_seconds: float) -> str:
-        """Führe ``halcmd`` aus und liefere seine Ausgabe."""
-        try:
-            process = subprocess.Popen(
-                [self._halcmd_executable, *arguments],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-        except OSError as error:
-            raise SimulatorUnavailableError(f"halcmd lässt sich nicht starten: {error}") from error
-        try:
-            output, errors = process.communicate(timeout=timeout_seconds)
-        except subprocess.TimeoutExpired:
-            # SAFETY: Never SIGKILL. It could hit halcmd while it holds the lock of the whole HAL,
-            # and then every program that uses HAL hangs. SIGTERM waits for the lock.
-            process.terminate()
-            threading.Thread(target=process.communicate, daemon=True).start()
-            raise SimulatorRuntimeError(f"halcmd {arguments[0]} antwortet nicht.") from None
-        if process.returncode != 0:
-            raise SimulatorRuntimeError(errors.strip() or f"halcmd {arguments[0]} ist gescheitert.")
-        return output
+            "estop_feedback": estop_closed,
+            "spindle_enable": spindle_on,
+            "warnings": [warning.message for warning in self._profile.warnings],
+        }
 
     # ---- Vorschau und Startprüfung -------------------------------------------------------------
 
@@ -591,30 +530,8 @@ def _machine(status: Mapping[str, object]) -> Mapping[str, object]:
     return cast(Mapping[str, object], status["machine"])
 
 
-def _empty_io(
-    *,
-    probe_configured: bool = False,
-    toolsetter_configured: bool = False,
-    probe_parameters: dict[str, float] | None = None,
-    estop_feedback: bool = False,
-    spindle_enable: bool = False,
-    warnings: list[str] | None = None,
-) -> dict[str, object]:
-    """Erzeuge den vollständigen, kuratierten I/O-Teilbaum ohne Ableitungen."""
-    return {
-        "limits": {
-            "x": {"min": False, "max": False, "home": False},
-            "y": {"min": False, "max": False, "home": False},
-            "z": {"min": False, "max": False, "home": False},
-        },
-        "probe": False,
-        "probe_configured": probe_configured,
-        "toolsetter_configured": toolsetter_configured,
-        "probe_parameters": probe_parameters,
-        "estop_feedback": estop_feedback,
-        "spindle_enable": spindle_enable,
-        "warnings": warnings or [],
-    }
+def _release(status: Mapping[str, object]) -> Mapping[str, bool | None]:
+    return cast(Mapping[str, bool | None], status["release"])
 
 
 def _probe_configuration(probe: ProbeProfile | None) -> dict[str, object]:

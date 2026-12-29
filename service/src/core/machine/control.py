@@ -39,6 +39,8 @@ from core.tool_data import ToolsInUse
 STARTUP_TIMEOUT_SECONDS = 20.0
 # Der Maschinenprozess meldet sich alle 40 ms, unter Volllast mit Lücken bis 87 ms.
 SILENT_AFTER_SECONDS = 0.5
+"""Schweigt der Maschinenprozess so lange, ist er ausgefallen. Bei einer schweren Maschine später,
+siehe ``release_chain.Timing``."""
 
 _OUTPUT_FILE = "linuxcnc.log"
 _OUTPUT_LINES = 20
@@ -122,8 +124,10 @@ class Control:
         *,
         executable: str = "linuxcnc",
         startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
+        silent_after_seconds: float = SILENT_AFTER_SECONDS,
     ) -> None:
         self._ini_path = ini_path
+        self._silent_after_seconds = max(silent_after_seconds, SILENT_AFTER_SECONDS)
         self._run_directory = ini_path.parent
         self._executable = executable
         self._startup_timeout_seconds = startup_timeout_seconds
@@ -362,7 +366,7 @@ class Control:
                 # ist also vor dem Maschinenprozess gestorben, und niemand räumt auf.
                 self._orphaned = True
                 raise _ControlEndedError("Das Startskript von LinuxCNC hat sich beendet.")
-            if not answered and asked_at - self._last_message_at > SILENT_AFTER_SECONDS:
+            if not answered and asked_at - self._last_message_at > self._silent_after_seconds:
                 # Nur ein Maschinenprozess ohne Takt schweigt so lange. Die Freigabekette hat dann
                 # schon ausgelöst. Zurück kommt er nicht: Niemand wüsste, was inzwischen lief.
                 self._silent = True
