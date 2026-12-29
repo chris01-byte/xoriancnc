@@ -42,7 +42,7 @@ import {
   MachineWebSocketClient,
   serviceWebSocketUrl,
 } from './state/websocket-client';
-import { ConfigurationView } from './views/configuration-view';
+import { ConfigurationView, type ProfileDraft } from './views/configuration-view';
 import { DiagnosticsView } from './views/diagnostics-view';
 import { ExecuteView } from './views/execute-view';
 import { ProgramView, type ProgramDraft } from './views/program-view';
@@ -69,6 +69,7 @@ export function App() {
 
   const [activeView, setActiveView] = useState<ViewId>('setup');
   const [programDraft, setProgramDraft] = useState<ProgramDraft | null>(null);
+  const [profileDraft, setProfileDraft] = useState<ProfileDraft | null>(null);
   const [configuration, setConfiguration] = useState<'locked' | 'asking' | 'open'>('locked');
   const [showsMessages, setShowsMessages] = useState(false);
   const [typedSecret, setTypedSecret] = useState('');
@@ -257,6 +258,8 @@ export function App() {
               <ConfigurationView
                 activation={visible?.profile_activation ?? null}
                 api={profileApi}
+                draft={profileDraft}
+                onDraft={setProfileDraft}
                 sendCommand={sendCommand}
                 status={machine}
               />

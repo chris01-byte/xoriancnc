@@ -18,7 +18,7 @@ import {
   withProgram,
   withoutField,
 } from './fixtures';
-import { openView, ServiceStub } from './service';
+import { openView, pass, ServiceStub } from './service';
 
 afterEach(cleanup);
 
@@ -517,6 +517,25 @@ describe('Tastenreihen', () => {
     fireEvent.keyDown(document.body, { key: 'F6' });
     expect(screen.getByRole('dialog', { name: de.configuration.accessTitle })).toBeInTheDocument();
     expect(region(names.diagnostics) ?? document.querySelector('.diagnostics-view')).not.toBeNull();
+  });
+
+  it('heben auf, was jemand in ein Profil geschrieben hat', async () => {
+    const list = { v: 1, profiles: [{ name: 'sim', draft: false, active: true }] };
+    const answer = (url: string) =>
+      Promise.resolve(new Response(url.endsWith('/profiles') ? JSON.stringify(list) : ''));
+    vi.stubGlobal('fetch', vi.fn(answer));
+    service.open();
+    fireEvent.keyDown(document.body, { key: 'F6' });
+    await pass(1000);
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.accessConfirm }));
+    await pass(1000);
+    const name = () => screen.getByLabelText(de.configuration.profileName);
+    fireEvent.change(name(), { target: { value: 'meine-fraese' } });
+
+    fireEvent.keyDown(document.body, { key: 'F1' });
+    fireEvent.keyDown(document.body, { key: 'F6' });
+    await pass(1000);
+    expect(name()).toHaveValue('meine-fraese');
   });
 
   it.each([{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }])(

@@ -397,8 +397,15 @@ export const de = {
     resume: 'Entwurf fortsetzen',
     newDraft: 'Entwurf aus Profil erstellen',
     reuse: 'Wieder verwenden',
+    functionTests: 'Funktionstests',
+    reload: 'Noch einmal laden',
+    discardTitle: 'Änderungen aufgeben?',
+    discardText: 'In „{name}“ ist etwas geändert und noch nicht gespeichert. Das geht verloren.',
+    discard: 'Aufgeben und öffnen',
     isTaken:
       'Unter „{name}“ liegt schon ein anderer Entwurf. Bitte einen anderen Namen nehmen, oder ihn zuerst öffnen.',
+    isOutdated:
+      '„{name}“ wurde inzwischen an anderer Stelle geändert. Bitte in der Liste neu öffnen oder unter einem anderen Namen speichern.',
     isProtected:
       '„{name}“ gilt oder galt schon einmal und lässt sich nicht ändern. Bitte einen Entwurf daraus erstellen oder einen anderen Namen nehmen.',
     changedMeanwhile:
@@ -448,7 +455,6 @@ export const de = {
     warnings: 'Warnungen zu diesem Profil',
     warningsHint:
       'Das Profil ist gültig, hat aber Folgen, die man kennen muss. Bitte jeden Punkt lesen und einzeln bestätigen. Aktivieren geht nur bei ausgeschalteter Maschine.',
-    save: 'Speichern',
     validate: 'Prüfen',
     diff: 'Änderungen gegenüber aktivem Profil',
     noDiff: 'Keine Abweichung zum aktiven Profil.',

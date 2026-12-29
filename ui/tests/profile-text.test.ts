@@ -96,4 +96,10 @@ board = "7i96s"  # Seriennummer 12
 ip = "10.0.0.5"
 `);
   });
+
+  it('nehmen ein „TODO“ mit, denn hier hat gerade jemand gewählt', () => {
+    // Sonst sperrte die Prüfung das Profil aus der Vorlage weiter, ohne dass noch etwas fehlte.
+    const template = card.replace('"7i95"', '"7i95" # TODO 7i76e, 7i95 oder 7i96s\r');
+    expect(writeField(template, 'mesaBoard', '7i76e')).toContain('board = "7i76e"\r\nip');
+  });
 });

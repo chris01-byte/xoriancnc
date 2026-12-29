@@ -98,7 +98,7 @@ function find(lines: readonly string[], section: string, key: string) {
   return { hasSection: true, isThere: false, at: start + 1 };
 }
 
-/** Was vor dem Wert steht und was dahinter, zum Beispiel ein Kommentar. */
+/** Was vor dem Wert steht und was dahinter, meist ein Kommentar. */
 const aroundValue = /^([^=]*=\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^#]*?)(\s*(?:#[^]*)?)$/;
 
 function setString(text: string, section: string, key: string, value: string): string {
@@ -106,7 +106,8 @@ function setString(text: string, section: string, key: string, value: string): s
   const { at, hasSection, isThere } = find(lines, section, key);
   const [, before = `${key} = `, behind = ''] =
     (isThere ? lines[at] : undefined)?.match(aroundValue) ?? [];
-  const line = before + JSON.stringify(value) + behind;
+  // Hier hat gerade jemand gewählt. Ein „TODO“ dahinter ist damit erledigt.
+  const line = before + JSON.stringify(value) + behind.replace(/\s*#.*TODO.*/, '');
   if (!hasSection) return `${text.trimEnd()}\n\n[${section}]\n${line}\n`;
   lines.splice(at, isThere ? 1 : 0, line);
   return lines.join('\n');

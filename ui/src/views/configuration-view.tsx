@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react';
 
 import {
   mesaBoards,
@@ -26,6 +35,9 @@ import {
 
 interface ConfigurationViewProps {
   api: ProfileApi;
+  /** Liegt außerhalb der Ansicht, sonst ginge es verloren, sobald jemand sie wechselt. */
+  draft: ProfileDraft | null;
+  onDraft: Dispatch<SetStateAction<ProfileDraft | null>>;
   sendCommand: CommandSender;
   status: StatusData | null;
   /** Stand der letzten Aktivierung. Er gilt auch, während die Steuerung neu startet. */
@@ -33,6 +45,35 @@ interface ConfigurationViewProps {
 }
 
 type ConfigurationMode = 'wizard' | 'expert';
+
+/** Das Profil im Editor. */
+export interface ProfileDraft {
+  mode: ConfigurationMode;
+  name: string;
+  /** Wie viele schon geöffnet waren. Eine späte Antwort gehört vielleicht zu einem davor. */
+  opened: number;
+  step: number;
+  /** Was davon beim Service liegt, und unter welchem Namen, wenn es ein Entwurf ist. */
+  stored: { name: string | null; text: string };
+  text: string;
+}
+
+const nothingOpen: ProfileDraft = {
+  mode: 'wizard',
+  name: 'draft-maschine',
+  opened: 0,
+  step: 0,
+  stored: { name: null, text: '' },
+  text: '',
+};
+
+/** Was geöffnet werden soll: dieses Profil, unter diesem Namen und bei diesem Schritt. */
+interface Opening {
+  from: ProfileDescriptor;
+  mode?: ConfigurationMode;
+  name: string;
+  step: number;
+}
 
 /** Was der Bediener an der Maschine geprüft und zum Profil bestätigt hat. */
 interface Checks {
@@ -53,6 +94,7 @@ const nothingChecked: Checks = {
 };
 
 const wizardSteps = de.configuration.steps;
+const axesStep = 2;
 const switches = ['min', 'max', 'home'] as const;
 
 /**
@@ -61,49 +103,58 @@ const switches = ['min', 'max', 'home'] as const;
  */
 export function ConfigurationView({
   api,
+  draft,
+  onDraft,
   sendCommand,
   status,
   activation = null,
 }: ConfigurationViewProps) {
-  const [mode, setMode] = useState<ConfigurationMode>('wizard');
-  const [profiles, setProfiles] = useState<ProfileDescriptor[]>([]);
-  const [profileName, setProfileName] = useState('draft-maschine');
-  const [toml, setToml] = useState('');
-  const [activeToml, setActiveToml] = useState('');
-  /** Der gespeicherte Entwurf, der im Editor steht. */
-  const [ownDraft, setOwnDraft] = useState<string | null>(null);
-  const [step, setStep] = useState(0);
+  const { mode, name: profileName, opened, step, stored, text: toml } = draft ?? nothingOpen;
+  /** `null`, solange niemand weiß, welche es gibt. */
+  const [profiles, setProfiles] = useState<ProfileDescriptor[] | null>(null);
+  const [activeToml, setActiveToml] = useState<string | null>(null);
   const [checks, setChecks] = useState(nothingChecked);
   const [validation, setValidation] = useState<ProfileValidation | null>(null);
   const [detection, setDetection] = useState<ControllerDetection | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isActivating, setIsActivating] = useState(false);
   const [directionConfirmationOpen, setDirectionConfirmationOpen] = useState(false);
+  /** Was geöffnet wird, sobald der Bediener das Geschriebene aufgibt. */
+  const [waiting, setWaiting] = useState<Opening | null>(null);
 
-  const selectedProfile = useMemo(
-    () => profiles.find((profile) => profile.name === profileName) ?? null,
-    [profileName, profiles],
-  );
-  const profileIsActive = selectedProfile?.active ?? false;
-  const testStepsAllowed = profileIsActive;
-  const diff = useMemo(() => profileDiff(activeToml, toml), [activeToml, toml]);
+  const isActive = profiles?.find(({ name }) => name === profileName)?.active ?? false;
+  // SAFETY: The machine runs with the text that was activated, not with what somebody has typed since.
+  const testStepsAllowed = isActive && toml === activeToml;
+  const diff = useMemo(() => profileDiff(activeToml ?? '', toml), [activeToml, toml]);
   const fields = useMemo(() => readFields(toml), [toml]);
 
+  const edit = useCallback(
+    (change: (current: ProfileDraft) => Partial<ProfileDraft>) =>
+      onDraft((current) => ({
+        ...(current ?? nothingOpen),
+        ...change(current ?? nothingOpen),
+      })),
+    [onDraft],
+  );
+
   // SAFETY: An answer belongs to the text it was asked for, and to its name. Each one takes a moment,
-  // and somebody may go on typing or open another profile. Whoever asks compares this number.
+  // and somebody may go on typing or open another profile. Whoever asks compares this number. The
+  // same is true of what somebody has checked at the machine. A warning names what it is about.
   const edits = useRef(0);
   const forgetAnswers = useCallback(() => {
     edits.current += 1;
     setValidation(null);
     setDetection(null);
+    setChecks(({ warnings }) => ({ ...nothingChecked, warnings }));
   }, []);
   const editText = (change: string | ((text: string) => string)) => {
-    setToml(change);
+    edit(({ text }) => ({ text: typeof change === 'string' ? change : change(text) }));
     forgetAnswers();
   };
   const editName = (name: string) => {
-    setProfileName(name);
+    edit(() => ({ name }));
     forgetAnswers();
   };
   const editField = <Name extends keyof ProfileFields>(
@@ -112,24 +163,32 @@ export function ConfigurationView({
   ) => editText((text) => writeField(text, name, value));
 
   /**
-   * Legt ein Profil in den Editor, unter diesem Namen.
+   * Legt ein Profil in den Editor.
    *
    * SAFETY: Whoever confirmed a warning or checked the emergency stop did so for the other profile.
    */
+  const hasOpened = useRef(opened > 0);
   const show = useCallback(
-    (from: ProfileDescriptor, text: string, name: string) => {
-      setToml(text);
-      setProfileName(name);
-      setOwnDraft(from.draft ? from.name : null);
-      setChecks(nothingChecked);
+    ({ from, mode: wanted, name, step: atStep }: Opening, text: string) => {
+      hasOpened.current = true;
+      edit((current) => ({
+        mode: wanted ?? current.mode,
+        name,
+        opened: current.opened + 1,
+        step: atStep,
+        stored: { name: from.draft ? from.name : null, text },
+        text,
+      }));
       forgetAnswers();
-      setLoading(false);
+      setChecks(nothingChecked);
+      setIsLoading(false);
     },
-    [forgetAnswers],
+    [edit, forgetAnswers],
   );
 
   const loadProfiles = useCallback(async () => {
     const asked = edits.current;
+    setIsLoading(true);
     try {
       const descriptors = await api.list();
       setProfiles(descriptors);
@@ -137,18 +196,19 @@ export function ConfigurationView({
       const first = descriptors.find((profile) => profile.draft) ?? active;
       const activeText = active === undefined ? '' : await api.read(active.name);
       setActiveToml(activeText);
-      if (first !== undefined) {
+      if (first !== undefined && !hasOpened.current) {
         const text = first.active ? activeText : await api.read(first.name);
         // SAFETY: Somebody may have opened another one meanwhile and checked it already.
         if (edits.current === asked) {
-          show(first, text, first.active ? nextDraftName(first.name, descriptors) : first.name);
+          const name = first.active ? nextDraftName(first.name, descriptors) : first.name;
+          show({ from: first, name, step: 0 }, text);
         }
       }
       setError(null);
     } catch (cause) {
       setError(messageFrom(cause));
     } finally {
-      setLoading(false);
+      setIsLoading(false);
     }
   }, [api, show]);
 
@@ -165,6 +225,7 @@ export function ConfigurationView({
       if (active !== undefined) {
         setActiveToml(await api.read(active.name));
       }
+      setError(null);
     } catch (cause) {
       setError(messageFrom(cause));
     }
@@ -193,25 +254,32 @@ export function ConfigurationView({
   const saveDraft = useCallback(async () => {
     const name = toProfileName(profileName);
     if (name !== profileName) {
-      setProfileName(name);
+      edit(() => ({ name }));
     }
     try {
-      const known = profiles.find((profile) => profile.name === name);
-      if (known !== undefined && !known.draft) {
-        // SAFETY: Nobody changes what is in force or ever was. As it is, it may be checked and
-        // activated again. Read anew, for another window may have changed it.
-        const isUnchanged = (await api.read(name)) === toml;
-        setError(isUnchanged ? null : interpolate(de.configuration.isProtected, { name }));
-        return isUnchanged ? name : null;
-      }
-      if (known !== undefined && name !== ownDraft) {
+      const known = profiles?.find((profile) => profile.name === name);
+      if (known?.draft === true && name !== stored.name) {
         // Sonst wäre er weg, und niemand hätte gefragt.
         setError(interpolate(de.configuration.isTaken, { name }));
         return null;
       }
+      const present = known === undefined ? null : await api.read(name);
+      if (known?.draft === false) {
+        // SAFETY: Nobody changes what is in force or ever was. As it is, it may be checked and
+        // activated again.
+        setError(present === toml ? null : interpolate(de.configuration.isProtected, { name }));
+        return present === toml ? name : null;
+      }
+      if (present !== null && present !== stored.text && present !== toml) {
+        // SAFETY: Somebody has corrected it, at the terminal or in another window. What stands here
+        // would bring the old values back.
+        setError(interpolate(de.configuration.isOutdated, { name }));
+        return null;
+      }
       const descriptor = await api.save(name, toml);
-      setProfiles((current) => replaceDescriptor(current, descriptor));
-      setOwnDraft(name);
+      setProfiles((current) => replaceDescriptor(current ?? [], descriptor));
+      // SAFETY: Somebody may have opened another one meanwhile. This name does not belong to it.
+      edit((current) => (current.opened === opened ? { stored: { name, text: toml } } : {}));
       setValidation(null);
       setError(null);
       return name;
@@ -219,7 +287,7 @@ export function ConfigurationView({
       setError(messageFrom(cause));
       return null;
     }
-  }, [api, ownDraft, profileName, profiles, toml]);
+  }, [api, edit, opened, profileName, profiles, stored, toml]);
 
   const validate = useCallback(async () => {
     const checked = edits.current;
@@ -258,25 +326,29 @@ export function ConfigurationView({
       return;
     }
     setError(null);
-    setStep((current) => Math.min(current + 1, wizardSteps.length - 1));
+    // SAFETY: Not „one further“. Pressed twice, that skipped a step together with its check.
+    edit((current) => (current.opened === opened ? { step: step + 1 } : {}));
   };
 
-  const open = async (from: ProfileDescriptor, name: string, atStep: number) => {
+  const open = async (opening: Opening) => {
+    setWaiting(null);
     forgetAnswers();
     const asked = edits.current;
     try {
-      const text = await api.read(from.name);
+      const text = await api.read(opening.from.name);
       if (edits.current !== asked) {
         return;
       }
-      show(from, text, name);
+      show(opening, text);
       setNotice(null);
       setError(null);
-      setStep(atStep);
     } catch (cause) {
       setError(messageFrom(cause));
     }
   };
+  /** Fragt vorher, wenn dabei etwas verloren geht. */
+  const askToOpen = (opening: Opening) =>
+    toml === stored.text ? void open(opening) : setWaiting(opening);
 
   const detect = async () => {
     const asked = edits.current;
@@ -297,14 +369,15 @@ export function ConfigurationView({
   };
 
   const activate = async () => {
-    const result = await validate();
-    // SAFETY: Only what has been confirmed on this screen. If the profile has changed meanwhile, its
-    // new warnings are listed now, and somebody has to read them first.
-    if (result === null || !canActivate(result, checks.warnings)) {
-      return;
-    }
-    setNotice(null);
+    setIsActivating(true);
     try {
+      const result = await validate();
+      // SAFETY: Only what has been confirmed on this screen. If the profile has changed meanwhile, its
+      // new warnings are listed now, and somebody has to read them first.
+      if (result === null || !canActivate(result, checks.warnings)) {
+        return;
+      }
+      setNotice(null);
       const answer = await api.activate(
         toProfileName(profileName),
         result.warnings.map(({ id }) => id),
@@ -316,6 +389,8 @@ export function ConfigurationView({
       }
     } catch (cause) {
       setError(messageFrom(cause));
+    } finally {
+      setIsActivating(false);
     }
   };
 
@@ -337,19 +412,28 @@ export function ConfigurationView({
   };
 
   const check = (change: Partial<Checks>) => setChecks((current) => ({ ...current, ...change }));
+  const isBusy = isActivating || activation?.state === 'starting';
 
   return (
     <section aria-label={de.configuration.title} className="configuration-view">
       <Softkeys>
-        <Softkey aria-pressed={mode === 'wizard'} onPress={() => setMode('wizard')} slot={2}>
+        <Softkey
+          aria-pressed={mode === 'wizard'}
+          onPress={() => edit(() => ({ mode: 'wizard' }))}
+          slot={2}
+        >
           {de.configuration.wizard}
         </Softkey>
-        <Softkey aria-pressed={mode === 'expert'} onPress={() => setMode('expert')} slot={3}>
+        <Softkey
+          aria-pressed={mode === 'expert'}
+          onPress={() => edit(() => ({ mode: 'expert' }))}
+          slot={3}
+        >
           {de.configuration.expert}
         </Softkey>
       </Softkeys>
 
-      {loading ? <p className="hint">{de.configuration.loading}</p> : null}
+      {isLoading ? <p className="hint">{de.configuration.loading}</p> : null}
       {error !== null ? (
         <p className="note" data-tone="danger" role="alert">
           {interpolate(de.configuration.error, { message: error })}
@@ -370,46 +454,35 @@ export function ConfigurationView({
       ) : null}
 
       <Pane title={de.configuration.profiles}>
-        {profiles.length === 0 && !loading ? (
-          <p className="hint">{de.configuration.noProfiles}</p>
+        {profiles === null && !isLoading ? (
+          <TouchButton onClick={() => void loadProfiles()}>{de.configuration.reload}</TouchButton>
         ) : null}
+        {profiles?.length === 0 ? <p className="hint">{de.configuration.noProfiles}</p> : null}
         <div className="profiles">
-          {profiles.map((profile) => (
+          {profiles?.map((profile) => (
             <div key={profile.name}>
               <div className="profiles__name">
                 <strong>{profile.name}</strong>
                 {profile.active ? <span>{de.configuration.active}</span> : null}
                 {profile.draft ? <span>{de.configuration.draft}</span> : null}
               </div>
-              {profile.draft ? (
-                <TouchButton onClick={() => void open(profile, profile.name, 0)}>
-                  {de.configuration.resume}
+              {waysToOpen(profile, profiles).map(([label, opening]) => (
+                <TouchButton key={label} onClick={() => askToOpen(opening)}>
+                  {label}
                 </TouchButton>
-              ) : (
-                <TouchButton
-                  onClick={() => void open(profile, nextDraftName(profile.name, profiles), 0)}
-                >
-                  {de.configuration.newDraft}
-                </TouchButton>
-              )}
-              {profile.draft || profile.active ? null : (
-                <TouchButton
-                  onClick={() => void open(profile, profile.name, wizardSteps.length - 1)}
-                >
-                  {de.configuration.reuse}
-                </TouchButton>
-              )}
+              ))}
             </div>
           ))}
         </div>
       </Pane>
 
-      {loading ? null : mode === 'wizard' ? (
+      {isLoading || profiles === null ? null : mode === 'wizard' ? (
         <Wizard
           checks={checks}
           detection={detection}
           directionAllowed={testStepsAllowed}
           fields={fields}
+          isBusy={isBusy}
           onCheck={check}
           onController={(value) => editField('controller', value)}
           onDetect={() => void detect()}
@@ -418,7 +491,7 @@ export function ConfigurationView({
           onMesaBoard={(value) => editField('mesaBoard', value)}
           onMesaIp={(value) => editField('mesaIp', value)}
           onNext={() => void next()}
-          onPrevious={() => setStep((current) => Math.max(current - 1, 0))}
+          onPrevious={() => edit(() => ({ step: Math.max(step - 1, 0) }))}
           onSave={() => void saveDraft()}
           onValidate={() => void validate()}
           onActivate={() => void activate()}
@@ -432,6 +505,7 @@ export function ConfigurationView({
         <ExpertEditor
           checks={checks}
           diff={diff}
+          isBusy={isBusy}
           onActivate={() => void activate()}
           onCheck={check}
           onName={editName}
@@ -453,8 +527,33 @@ export function ConfigurationView({
           title={de.configuration.directionConfirmTitle}
         />
       ) : null}
+      {waiting !== null ? (
+        <ConfirmDialog
+          confirmLabel={de.configuration.discard}
+          onCancel={() => setWaiting(null)}
+          onConfirm={() => void open(waiting)}
+          text={interpolate(de.configuration.discardText, { name: toProfileName(profileName) })}
+          title={de.configuration.discardTitle}
+        />
+      ) : null}
     </section>
   );
+}
+
+/** Was sich mit einem Profil der Liste anfangen lässt. */
+function waysToOpen(
+  from: ProfileDescriptor,
+  profiles: ProfileDescriptor[],
+): readonly (readonly [label: string, Opening])[] {
+  const { name } = from;
+  if (from.draft) return [[de.configuration.resume, { from, name, step: 0 }]];
+  const last = wizardSteps.length - 1;
+  return [
+    [de.configuration.newDraft, { from, name: nextDraftName(name, profiles), step: 0 }],
+    from.active
+      ? [de.configuration.functionTests, { from, mode: 'wizard', name, step: axesStep }]
+      : [de.configuration.reuse, { from, name, step: last }],
+  ];
 }
 
 interface WizardProps {
@@ -463,6 +562,8 @@ interface WizardProps {
   directionAllowed: boolean;
   /** `null`, wenn der Assistent sie nicht lesen kann. */
   fields: ProfileFields | null;
+  /** Ein Wechsel läuft schon. */
+  isBusy: boolean;
   onCheck(change: Partial<Checks>): void;
   onController(value: ControllerType): void;
   onDetect(): void;
@@ -700,11 +801,11 @@ function SummaryStep(props: WizardProps) {
 
 /** Nennt das Profil. Wer in der Liste danebengetippt hat, sieht es hier noch rechtzeitig. */
 function ActivateButton(
-  props: Pick<WizardProps, 'checks' | 'onActivate' | 'profileName' | 'validation'>,
+  props: Pick<WizardProps, 'checks' | 'isBusy' | 'onActivate' | 'profileName' | 'validation'>,
 ) {
   return (
     <TouchButton
-      disabled={!canActivate(props.validation, props.checks.warnings)}
+      disabled={props.isBusy || !canActivate(props.validation, props.checks.warnings)}
       onClick={props.onActivate}
       tone="primary"
     >
@@ -716,6 +817,7 @@ function ActivateButton(
 interface ExpertEditorProps {
   checks: Checks;
   diff: string[];
+  isBusy: boolean;
   onActivate(): void;
   onCheck(change: Partial<Checks>): void;
   onName(value: string): void;
@@ -745,7 +847,7 @@ function ExpertEditor(props: ExpertEditorProps) {
         value={props.toml}
       />
       <div className="actions">
-        <TouchButton onClick={props.onSave}>{de.configuration.save}</TouchButton>
+        <TouchButton onClick={props.onSave}>{de.configuration.saveDraft}</TouchButton>
         <TouchButton onClick={props.onValidate} tone="primary">
           {de.configuration.validate}
         </TouchButton>

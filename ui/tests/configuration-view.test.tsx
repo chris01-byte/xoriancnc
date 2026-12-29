@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState, type ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -13,7 +14,7 @@ import {
 import type { ProfileActivationStatus } from '../src/api/protocol';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de, interpolate } from '../src/i18n/de';
-import { ConfigurationView } from '../src/views/configuration-view';
+import { ConfigurationView, type ProfileDraft } from '../src/views/configuration-view';
 import { baseStatus } from './fixtures';
 
 const profileToml = `[machine]
@@ -31,7 +32,7 @@ describe('ConfigurationView', () => {
   it('macht aus jeder Eingabe einen Namen, den der Service annimmt', async () => {
     // Zu „Meine Fräse 2“ hieß es nur, das Profil sei nicht gültig.
     const api = fakeApi();
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('sim');
     const typed = async (value: string, stored: string) => {
       fireEvent.change(await screen.findByLabelText(de.configuration.profileName), {
@@ -51,7 +52,7 @@ describe('ConfigurationView', () => {
 
   it('sagt vor jedem Schritt, was noch fehlt', async () => {
     const api = fakeApi();
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('sim');
     const refused = async (missing: string, step: string) => {
       fireEvent.click(button(de.configuration.next));
@@ -83,7 +84,7 @@ describe('ConfigurationView', () => {
 
   it('zeigt den Diff im Expertenmodus vor der Aktivierung', async () => {
     const api = fakeApi();
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
 
     await screen.findByText('sim');
     fireEvent.click(screen.getByRole('button', { name: de.configuration.expert }));
@@ -101,15 +102,8 @@ describe('ConfigurationView', () => {
 
   it('SAFETY: lässt im Expertenmodus jedes Zeichen stehen', async () => {
     // Aus einem Profil für eine Karte wurde still eines für den Simulator, samt „gültig“.
-    const saved: string[] = [];
-    const api = {
-      ...fakeApi(),
-      save: (name: string, text: string) => {
-        saved.push(text);
-        return Promise.resolve({ name, draft: true, active: false });
-      },
-    };
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    const api = fakeApi();
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('sim');
     fireEvent.click(button(de.configuration.expert));
     const text = `# Meine Fräse
@@ -125,7 +119,7 @@ ip = "10.0.0.5"
     fireEvent.change(editor, { target: { value: text } });
     fireEvent.click(button(de.configuration.validate));
     await screen.findByText(de.configuration.valid);
-    expect(saved).toEqual([text]);
+    expect(api.save.mock.calls).toEqual([['draft-sim', text]]);
     // SAFETY: Das Ergebnis galt dem Text von eben, nicht dem nächsten.
     fireEvent.change(editor, { target: { value: `${text}# neu` } });
     expect(screen.queryByText(de.configuration.valid)).not.toBeInTheDocument();
@@ -139,19 +133,15 @@ ip = "10.0.0.5"
     await screen.findByText('2/6');
     expect(button(de.configuration.boards['7i95'])).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByLabelText(de.configuration.mesaIp)).toHaveValue('10.0.0.5');
-    expect(saved.at(-1)).toBe(`${text.replace(/name = .*"/, 'name = "Neu"')}# neu`);
+    const saved = api.save.mock.lastCall?.[1];
+    expect(saved).toBe(`${text.replace(/name = .*"/, 'name = "Neu"')}# neu`);
   });
 
   it('fordert vor dem Richtungstest eine zusätzliche Bestätigung an', async () => {
     const api = fakeApi();
     const sendCommand = vi.fn<CommandSender>().mockImplementation(acceptedCommand);
     const view = (activation: ProfileActivationStatus | null) => (
-      <ConfigurationView
-        activation={activation}
-        api={api}
-        sendCommand={sendCommand}
-        status={baseStatus}
-      />
+      <Page activation={activation} api={api} sendCommand={sendCommand} status={baseStatus} />
     );
     const { rerender } = render(view(null));
 
@@ -191,12 +181,7 @@ ip = "10.0.0.5"
   it('zeigt jeden Stand der Aktivierung und lädt danach die Profilliste neu', async () => {
     const api = fakeApi();
     const view = (activation: ProfileActivationStatus | null) => (
-      <ConfigurationView
-        activation={activation}
-        api={api}
-        sendCommand={acceptedCommand}
-        status={null}
-      />
+      <Page activation={activation} api={api} sendCommand={acceptedCommand} status={null} />
     );
     const { rerender } = render(view(null));
     await screen.findByText('sim');
@@ -220,12 +205,7 @@ ip = "10.0.0.5"
   it('lässt ungespeicherten Text stehen, wenn ein anderes Gerät ein Profil aktiviert', async () => {
     const api = fakeApi();
     const view = (activation: ProfileActivationStatus | null) => (
-      <ConfigurationView
-        activation={activation}
-        api={api}
-        sendCommand={acceptedCommand}
-        status={null}
-      />
+      <Page activation={activation} api={api} sendCommand={acceptedCommand} status={null} />
     );
     const { rerender } = render(view(null));
     await screen.findByText('sim');
@@ -244,12 +224,7 @@ ip = "10.0.0.5"
   it('lädt die Liste auch neu, wenn die Verbindung während der Aktivierung abriss', async () => {
     const api = fakeApi();
     const view = (activation: ProfileActivationStatus | null) => (
-      <ConfigurationView
-        activation={activation}
-        api={api}
-        sendCommand={acceptedCommand}
-        status={null}
-      />
+      <Page activation={activation} api={api} sendCommand={acceptedCommand} status={null} />
     );
     const { rerender } = render(view(null));
     await screen.findByText('sim');
@@ -277,7 +252,7 @@ ip = "10.0.0.5"
       reason: 'wrong_mode',
       message: 'Aktivierung ist nur bei ausgeschalteter Maschine zulässig.',
     });
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('sim');
 
     await activateDraft(api);
@@ -293,7 +268,7 @@ ip = "10.0.0.5"
       ...valid(name),
       warnings: [first, second],
     }));
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('sim');
     fireEvent.click(button(de.configuration.expert));
     fireEvent.click(button(de.configuration.validate));
@@ -321,7 +296,7 @@ ip = "10.0.0.5"
       ...valid(name),
       warnings: answers.shift() ?? [],
     }));
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('sim');
     fireEvent.click(button(de.configuration.expert));
     fireEvent.click(button(de.configuration.validate));
@@ -339,7 +314,7 @@ ip = "10.0.0.5"
     // Neben einem Entwurf, der X Minimum nennt, stand „nicht angeschlossen“ von der Maschine, die
     // gerade lief.
     const api = fakeApi();
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('sim');
     const shown = (label: string) =>
       screen.queryByText(label, { selector: 'dt' })?.parentElement?.querySelector('dd')
@@ -383,7 +358,7 @@ ip = "10.0.0.5"
         message: 'Unter 192.168.1.121 meldet sich eine 7I95T, im Profil steht 7i96S.',
       },
     }));
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('sim');
     fireEvent.click(button(de.configuration.next));
     await screen.findByText('2/6');
@@ -407,7 +382,7 @@ ip = "10.0.0.5"
     const text = 'controller = { type = "mesa" }\n[machine]\nname = "Fräse"\n';
     const api = fakeApi([{ name: 'fraese', active: true, draft: false }]);
     api.read.mockResolvedValue(text);
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText(de.configuration.unreadable);
     expect(screen.queryByLabelText(de.configuration.machineName)).not.toBeInTheDocument();
     expect(screen.getByLabelText(de.configuration.profileName)).toBeEnabled();
@@ -424,7 +399,7 @@ ip = "10.0.0.5"
 
   it('SAFETY: verlangt Karte und Adresse, statt welche einzutragen', async () => {
     const api = fakeApi();
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('sim');
     fireEvent.click(button(de.configuration.next));
     await screen.findByText('2/6');
@@ -456,7 +431,7 @@ ip = "10.0.0.5"
     api.validate.mockImplementation(
       () => new Promise<ProfileValidation>((resolve) => (answer = resolve)),
     );
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('sim');
     fireEvent.click(button(de.configuration.expert));
     const editor = screen.getByRole('textbox', { name: de.configuration.expert });
@@ -490,7 +465,7 @@ ip = "10.0.0.5"
       { name: 'neu', active: false, draft: true },
     ]);
     const texts = answersOnDemand(api);
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await listed('neu');
     // Bis der erste Text da ist, gibt es nichts zu ändern und nichts zu prüfen.
     expect(screen.queryByLabelText(de.configuration.profileName)).not.toBeInTheDocument();
@@ -515,7 +490,7 @@ ip = "10.0.0.5"
       { name: 'alt', active: false, draft: true },
       { name: 'neu', active: false, draft: true },
     ]);
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('1/6');
     fireEvent.click(button(de.configuration.expert));
     const texts = answersOnDemand(api);
@@ -533,7 +508,7 @@ ip = "10.0.0.5"
       { name: 'alt', active: false, draft: true },
       { name: 'neu', active: false, draft: true },
     ]);
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     const name = await screen.findByLabelText(de.configuration.profileName);
     expect(name).toHaveValue('alt');
     fireEvent.click(button(de.configuration.saveDraft));
@@ -573,7 +548,7 @@ ip = "10.0.0.5"
           ),
         ),
     );
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('1/6');
     fireEvent.click(button(de.configuration.next));
     await screen.findByText('2/6');
@@ -605,7 +580,7 @@ ip = "10.0.0.5"
       { name: 'sim', active: true, draft: false },
       { name: 'alt', active: false, draft: true },
     ]);
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     const forward = async (to: string) => {
       fireEvent.click(button(de.configuration.next));
       await screen.findByText(to);
@@ -642,6 +617,224 @@ ip = "10.0.0.5"
     expect(box(de.configuration.spindleChecked)).not.toBeChecked();
   });
 
+  it('SAFETY: lässt Haken und Endschalter nur für genau den Text gelten, der läuft', async () => {
+    // Skalierung geändert, umbenannt, aktiviert: „Not-Aus ist geprüft“ stand schon da (B-229).
+    const api = fakeApi();
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await screen.findByText('1/6');
+    fireEvent.click(button(de.configuration.functionTests));
+    await screen.findByText('3/6');
+    expect(screen.getByText('sim', { selector: '.wizard__profile' })).toBeInTheDocument();
+    const axes = () => screen.getByLabelText(de.configuration.axesChecked);
+    fireEvent.click(axes());
+    fireEvent.click(screen.getByLabelText(de.configuration.estopReady));
+    expect(button(de.configuration.directionTest)).toBeEnabled();
+
+    fireEvent.click(button(de.configuration.expert));
+    const editor = () => screen.getByRole('textbox', { name: de.configuration.expert });
+    fireEvent.change(editor(), { target: { value: `${profileToml}steps_per_mm = 80\n` } });
+    fireEvent.click(button(de.configuration.wizard));
+    expect(axes()).not.toBeChecked();
+    expect(screen.queryByLabelText(de.configuration.estopReady)).not.toBeInTheDocument();
+    expect(screen.getByText(de.configuration.onlyAfterActivation)).toBeInTheDocument();
+
+    // Wieder derselbe Text: Es ist das Profil, das läuft, aber geprüft ist noch nichts.
+    fireEvent.click(button(de.configuration.expert));
+    fireEvent.change(editor(), { target: { value: profileToml } });
+    fireEvent.click(button(de.configuration.wizard));
+    expect(screen.getByLabelText(de.configuration.estopReady)).not.toBeChecked();
+  });
+
+  it('SAFETY: ordnet eine späte Antwort beim Speichern nicht dem nächsten Entwurf zu', async () => {
+    // Danach ließ sich der vorige ohne Frage überschreiben, und der neue galt als fremd.
+    const api = fakeApi([
+      { name: 'alt', active: false, draft: true },
+      { name: 'neu', active: false, draft: true },
+    ]);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    const name = await screen.findByLabelText(de.configuration.profileName);
+    let answer: (descriptor: ProfileDescriptor) => void = () => undefined;
+    api.save.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    fireEvent.click(button(de.configuration.saveDraft));
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    const [, second] = screen.getAllByRole('button', { name: de.configuration.resume });
+    fireEvent.click(second as HTMLElement);
+    await waitFor(() => expect(name).toHaveValue('neu'));
+    await act(async () => answer({ name: 'alt', active: false, draft: true }));
+
+    fireEvent.click(button(de.configuration.saveDraft));
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
+    expect(api.save.mock.lastCall?.[0]).toBe('neu');
+    fireEvent.change(name, { target: { value: 'alt' } });
+    fireEvent.click(button(de.configuration.saveDraft));
+    expect(await screen.findByRole('alert')).toHaveTextContent('„alt“');
+    expect(api.save).toHaveBeenCalledTimes(2);
+  });
+
+  it('SAFETY: holt keinen alten Text zurück, wenn der Entwurf inzwischen anders lautet', async () => {
+    // Datei am Terminal berichtigt, Service neu gestartet: Hier stand noch der alte Text. Prüfen und
+    // Aktivieren brachten die falschen Schritte je Millimeter zurück (B-228).
+    const api = fakeApi([{ name: 'fraese', active: false, draft: true }]);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await screen.findByText('1/6');
+    fireEvent.click(button(de.configuration.expert));
+    const editor = () => screen.getByRole('textbox', { name: de.configuration.expert });
+    const corrected = `${profileToml}# berichtigt\n`;
+    await api.save('fraese', corrected);
+    fireEvent.click(button(de.configuration.validate));
+    expect(await screen.findByRole('alert')).toHaveTextContent('an anderer Stelle geändert');
+    expect(await api.read('fraese')).toBe(corrected);
+    expect(api.validate).not.toHaveBeenCalled();
+
+    fireEvent.click(button(de.configuration.resume));
+    await waitFor(() => expect(editor()).toHaveValue(corrected));
+    fireEvent.click(button(de.configuration.validate));
+    expect(await screen.findByText(de.configuration.valid)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('hält das eigene Speichern nicht für das eines anderen', async () => {
+    // Beim zweiten Druck ist der Text schon da, die Antwort auf den ersten aber noch unterwegs.
+    const api = fakeApi([{ name: 'fraese', active: false, draft: true }]);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    fireEvent.change(await screen.findByLabelText(de.configuration.machineName), {
+      target: { value: 'Neu' },
+    });
+    const keep = api.save.getMockImplementation();
+    api.save.mockImplementationOnce(async (name, text) => {
+      await keep?.(name, text);
+      return new Promise(() => undefined);
+    });
+    fireEvent.click(button(de.configuration.saveDraft));
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    fireEvent.click(button(de.configuration.next));
+    expect(await screen.findByText('2/6')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('hebt auf, was im Editor steht, wenn jemand die Ansicht wechselt', async () => {
+    // Einschalten geht nur unter „Einrichten“. Danach war alles Geschriebene weg.
+    const api = fakeApi();
+    const view = (isShown: boolean) => (
+      <Page api={api} isShown={isShown} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(true));
+    await screen.findByText('1/6');
+    fireEvent.click(button(de.configuration.functionTests));
+    await screen.findByText('3/6');
+    fireEvent.click(screen.getByLabelText(de.configuration.estopReady));
+    rerender(view(false));
+    rerender(view(true));
+    await screen.findByText('3/6');
+    // SAFETY: Inzwischen kann an der Maschine alles anders sein.
+    expect(screen.getByLabelText(de.configuration.estopReady)).not.toBeChecked();
+
+    fireEvent.click(button(de.configuration.expert));
+    fireEvent.change(screen.getByRole('textbox', { name: de.configuration.expert }), {
+      target: { value: '# eine Stunde Arbeit' },
+    });
+    fireEvent.change(screen.getByLabelText(de.configuration.profileName), {
+      target: { value: 'fraese' },
+    });
+    rerender(view(false));
+    rerender(view(true));
+    expect(await screen.findByRole('textbox', { name: de.configuration.expert })).toHaveValue(
+      '# eine Stunde Arbeit',
+    );
+    expect(screen.getByLabelText(de.configuration.profileName)).toHaveValue('fraese');
+  });
+
+  it('fragt, bevor Ungespeichertes verloren geht', async () => {
+    const api = fakeApi([
+      { name: 'sim', active: true, draft: false },
+      { name: 'alt', active: false, draft: true },
+    ]);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    const name = await screen.findByLabelText(de.configuration.profileName);
+    const type = (value: string) =>
+      fireEvent.change(screen.getByLabelText(de.configuration.machineName), { target: { value } });
+    type('Neu');
+    fireEvent.click(button(de.configuration.newDraft));
+    const dialog = await screen.findByRole('dialog', { name: de.configuration.discardTitle });
+    expect(dialog).toHaveTextContent('In „alt“ ist etwas geändert');
+    fireEvent.click(button(de.common.cancel));
+    expect(name).toHaveValue('alt');
+    expect(screen.getByLabelText(de.configuration.machineName)).toHaveValue('Neu');
+
+    fireEvent.click(button(de.configuration.newDraft));
+    fireEvent.click(await screen.findByRole('button', { name: de.configuration.discard }));
+    await waitFor(() => expect(name).toHaveValue('draft-sim'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Gespeichert geht nichts verloren, also fragt auch niemand.
+    type('Noch neuer');
+    fireEvent.click(button(de.configuration.saveDraft));
+    await waitFor(() => expect(api.save).toHaveBeenCalled());
+    const [first] = screen.getAllByRole('button', { name: de.configuration.resume });
+    fireEvent.click(first as HTMLElement);
+    await waitFor(() => expect(name).toHaveValue('alt'));
+  });
+
+  it('SAFETY: überspringt keinen Schritt, wenn jemand zweimal „Weiter“ drückt', async () => {
+    const api = fakeApi();
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await screen.findByText('1/6');
+    fireEvent.click(button(de.configuration.next));
+    await screen.findByText('2/6');
+    // Der Service braucht einen Augenblick zum Speichern. Dann kam „Achsen & Antriebe“ nie dran.
+    const answers: (() => void)[] = [];
+    api.save.mockImplementation(
+      (name) =>
+        new Promise((resolve) => {
+          answers.push(() => resolve({ name, active: false, draft: true }));
+        }),
+    );
+    fireEvent.click(button(de.configuration.next));
+    fireEvent.click(button(de.configuration.next));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    for (const answer of answers) await act(async () => answer());
+    expect(screen.getByText('3/6')).toBeInTheDocument();
+  });
+
+  it('SAFETY: bietet ohne Liste keinen Editor an', async () => {
+    // Niemand weiß dann, welche Namen vergeben sind. Ein Entwurf war so mit zwei Zeilen überschrieben.
+    const api = fakeApi();
+    api.list.mockRejectedValueOnce(new Error('Keine Verbindung.'));
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keine Verbindung.');
+    expect(screen.queryByLabelText(de.configuration.profileName)).not.toBeInTheDocument();
+    expect(screen.queryByText(de.configuration.noProfiles)).not.toBeInTheDocument();
+    fireEvent.click(button(de.configuration.reload));
+    expect(await screen.findByLabelText(de.configuration.profileName)).toHaveValue('draft-sim');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('aktiviert nicht zweimal', async () => {
+    const api = fakeApi();
+    const view = (activation: ProfileActivationStatus | null) => (
+      <Page activation={activation} api={api} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(null));
+    await screen.findByText('1/6');
+    fireEvent.click(button(de.configuration.expert));
+    fireEvent.click(button(de.configuration.validate));
+    await screen.findByText(de.configuration.valid);
+    let answer: (activation: ProfileActivation) => void = () => undefined;
+    api.activate.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    // Vorher wird noch gespeichert und geprüft. Auch währenddessen zählt ein zweiter Druck nicht.
+    const pressed = apply();
+    fireEvent.click(pressed);
+    expect(pressed).toBeDisabled();
+    fireEvent.click(pressed);
+    await waitFor(() => expect(api.activate).toHaveBeenCalledTimes(1));
+    expect(apply()).toBeDisabled();
+    rerender(view({ name: 'draft-sim', state: 'starting', message: null }));
+    await act(async () => answer(activated('draft-sim')));
+    expect(apply()).toBeDisabled();
+    rerender(view({ name: 'draft-sim', state: 'rolled_back', message: 'Pin fehlt.' }));
+    expect(apply()).toBeEnabled();
+  });
+
   it('SAFETY: fragt bei einem anderen Profil nach jeder Warnung neu', async () => {
     const api = fakeApi([
       { name: 'sim', active: true, draft: false },
@@ -649,7 +842,7 @@ ip = "10.0.0.5"
     ]);
     const open = warning('normally_open');
     api.validate.mockImplementation(async (name) => ({ ...valid(name), warnings: [open] }));
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await listed('draft-xyz');
     fireEvent.click(button(de.configuration.expert));
     fireEvent.click(button(de.configuration.validate));
@@ -673,7 +866,7 @@ ip = "10.0.0.5"
     ]);
     const right = `${profileToml}# die richtige\n`;
     api.read.mockImplementation(async (name) => (name === 'fraese' ? right : profileToml));
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('fraese');
     const name = () => screen.getByLabelText(de.configuration.profileName);
 
@@ -701,7 +894,7 @@ ip = "10.0.0.5"
       { name: 'sim', active: true, draft: false },
       { name: 'fraese', active: false, draft: false },
     ]);
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('fraese');
     fireEvent.click(button(de.configuration.reuse));
     await screen.findByText('6/6');
@@ -719,19 +912,14 @@ ip = "10.0.0.5"
       { name: 'draft-sim', active: true, draft: false },
       { name: 'draft-sim-2', active: false, draft: false },
     ]);
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     expect(await screen.findByLabelText(de.configuration.profileName)).toHaveValue('draft-sim-3');
   });
 
   it('geht nach dem Aktivieren weiter, ohne noch einmal zu speichern', async () => {
     const api = fakeApi();
     const view = (activation: ProfileActivationStatus | null) => (
-      <ConfigurationView
-        activation={activation}
-        api={api}
-        sendCommand={acceptedCommand}
-        status={baseStatus}
-      />
+      <Page activation={activation} api={api} sendCommand={acceptedCommand} status={baseStatus} />
     );
     const { rerender } = render(view(null));
     await screen.findByText('sim');
@@ -753,7 +941,7 @@ ip = "10.0.0.5"
       { name: 'sim', active: true, draft: false },
       { name: 'draft-xyz', active: false, draft: true },
     ]);
-    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
 
     await listed('draft-xyz');
     fireEvent.click(screen.getByRole('button', { name: de.configuration.resume }));
@@ -761,6 +949,15 @@ ip = "10.0.0.5"
     await waitFor(() => expect(api.read).toHaveBeenCalledWith('draft-xyz'));
   });
 });
+
+/** Die Seite hebt auf, was im Editor steht, auch während jemand eine andere Ansicht ansieht. */
+function Page({
+  isShown = true,
+  ...props
+}: Omit<ComponentProps<typeof ConfigurationView>, 'draft' | 'onDraft'> & { isShown?: boolean }) {
+  const [draft, setDraft] = useState<ProfileDraft | null>(null);
+  return isShown ? <ConfigurationView {...props} draft={draft} onDraft={setDraft} /> : null;
+}
 
 const button = (name: string) => screen.getByRole('button', { name });
 
@@ -825,9 +1022,15 @@ function fakeApi(initial: ProfileDescriptor[] = [{ name: 'sim', active: true, dr
 /** Der Service gibt jeden Text erst her, wenn der Test es sagt. */
 function answersOnDemand(api: ReturnType<typeof fakeApi>) {
   const waiting = new Map<string, (text: string) => void>();
-  api.read.mockImplementation((name) => new Promise((resolve) => waiting.set(name, resolve)));
+  const given = new Map<string, string>();
+  api.read.mockImplementation((name) => {
+    const text = given.get(name);
+    if (text !== undefined) return Promise.resolve(text);
+    return new Promise((resolve) => waiting.set(name, resolve));
+  });
   return {
     give: async (name: string, text: string) => {
+      given.set(name, text);
       await waitFor(() => expect(waiting.has(name)).toBe(true));
       await act(async () => waiting.get(name)?.(text));
     },
