@@ -1,53 +1,137 @@
-"""Tests für TOML-Profilvalidierung."""
+"""Tests für Laden und Prüfen der Maschinenprofile (ADR-0029)."""
 
 from __future__ import annotations
 
 import copy
-import json
 import re
 import tomllib
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from config.profile import ProfileValidationError, load_profile
+from config.cards import CARDS
+from config.profile import ManualHoming, ProfileValidationError, SwitchHoming, load_profile
 from core.configuration import generate_machine_configuration
+from tests.mesa_profiles import BOARDS, as_toml, changed, closed, document, load, opened
+
+
+def _sim(repository_root: Path) -> dict[str, Any]:
+    return tomllib.loads((repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8"))
+
+
+def _refused(directory: Path, wanted: Mapping[str, Any]) -> ProfileValidationError:
+    path = directory / "refused.toml"
+    path.write_text(as_toml(wanted), encoding="utf-8")
+    with pytest.raises(ProfileValidationError) as raised:
+        load_profile(path)
+    return raised.value
+
+
+# ---- Laden ---------------------------------------------------------------------------------------
 
 
 def test_loads_the_simulator_profile(repository_root: Path) -> None:
     """Das mitgelieferte Simulatorprofil erfüllt den API-Vertrag."""
     profile = load_profile(repository_root / "profiles" / "sim.toml")
 
-    assert profile.machine_name == "Simulator"
-    assert profile.connection_driver == "sim"
-    assert profile.axes["z"].homing.sequence == 0
+    assert (profile.machine_name, profile.controller_type) == ("Simulator", "sim")
+    assert profile.axes["z"].homing == SwitchHoming(0, "plus", 400.0, 1.0)
     assert profile.spindle.rpm_max == 24000.0
-    assert profile.probe is not None
-    assert profile.probe.tip_diameter_mm == 4.0
-    assert profile.probe.toolsetter is not None
+    assert profile.probe is not None and profile.probe.toolsetter is not None
+    assert (profile.probe.tip_diameter_mm, profile.has_card, profile.warnings) == (4.0, False, ())
 
 
-def test_reports_path_expected_and_found_for_invalid_enum(
-    repository_root: Path,
-    tmp_path: Path,
+@pytest.mark.parametrize("board", BOARDS)
+def test_loads_a_complete_profile_for_every_card(tmp_path: Path, board: str) -> None:
+    profile = load(tmp_path, board)
+
+    assert profile.has_card and profile.card is CARDS[board]
+    assert profile.estop_feedback is not None and profile.estop_feedback.is_normally_closed
+    drive = profile.axes["y"].drive
+    assert drive is not None and (drive.channel, drive.steps_per_mm) == (1, 800.0)
+    assert drive.times.highest_frequency_hz == 200_000.0
+    # Warnungen gibt es nur, wo sich an der kleinen Karte Schalter einen Eingang teilen.
+    assert {warning.code for warning in profile.warnings} <= {"shared_input"}
+    assert bool(profile.warnings) is (board == "7i96s")
+
+
+def test_a_simulator_profile_of_the_first_version_still_loads(
+    repository_root: Path, tmp_path: Path
 ) -> None:
-    """Schemafehler enthalten den Profilpfad sowie Erwartung und Fundstelle."""
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    invalid_profile = tmp_path / "invalid-type.toml"
-    invalid_profile.write_text(source.replace('type = "mill"', 'type = "lathe"'), encoding="utf-8")
+    """Es liegt auf jeder Installation. Nach dem Update startet die Steuerung sonst nicht mehr."""
+    old = repository_root / "service" / "tests" / "fixtures" / "sim-erste-fassung.toml"
+    today = load_profile(repository_root / "profiles" / "sim.toml")
 
+    loaded = load_profile(old)
+
+    same = {"source_path": today.source_path, "runtime_name": today.runtime_name}
+    assert replace(loaded, **same) == today
+    # Ältere enthalten noch leere Abschnitte und den für das Netz, der seit ADR-0028 nichts bewirkt.
+    text = old.read_text(encoding="utf-8")
+    for section in ("[custom_hal]", "[custom_hal]\nlines = []", '[network]\nbind_address = "::"'):
+        path = tmp_path / "older.toml"
+        path.write_text(f"{text}\n{section}\n", encoding="utf-8")
+        assert load_profile(path).axes == today.axes
+    # Ein Taster, der umgekehrt meldete, war ein Öffner.
+    path.write_text(text.replace("invert = false", "invert = true"), encoding="utf-8")
+    probe = load_profile(path).probe
+    assert probe is not None and probe.input.is_normally_closed
+    path.write_text(text.replace("[axes.x]", "[axes.x]\nspeed = 3"), encoding="utf-8")
+    with pytest.raises(ProfileValidationError, match=r"axes\.x\.speed"):
+        load_profile(path)
+
+
+def test_a_card_profile_of_the_first_version_is_refused(tmp_path: Path) -> None:
+    """Es nannte Pins, die es an den Klemmen nicht gibt. Raten wäre hier gefährlich."""
+    wanted = document()
+    del wanted["profile_version"]
+    (issue,) = _refused(tmp_path, wanted).issues
+    assert issue.path == "profile_version"
+    assert "vorlage-mesa.toml" in issue.message
+
+
+def test_the_template_names_every_open_value(repository_root: Path) -> None:
+    """# SAFETY: Eine Vorlage läuft nie aus Versehen, auch nicht mit plausiblen Werten."""
+    template = repository_root / "profiles" / "vorlage-mesa.toml"
     with pytest.raises(ProfileValidationError) as raised:
-        load_profile(invalid_profile)
+        load_profile(template)
 
-    message = str(raised.value)
-    assert '$["machine"]["type"]' in message
-    assert "Expected" in message
-    assert "found" in message
+    (issue,) = raised.value.issues
+    assert issue.found == "TODO"
+    lines = template.read_text(encoding="utf-8").splitlines()
+    marked = [str(number) for number, line in enumerate(lines, start=1) if "TODO" in line]
+    assert issue.path == f"Zeile {', '.join(marked)}"
+    assert len(marked) > 20
+    # Sonst stimmt sie: Fallen die Marken weg, bleibt kein Fehler übrig.
+    path = template.parent.parent / "service" / "tests" / "fixtures" / "ausgefuellt.toml"
+    text = template.read_text(encoding="utf-8").replace("TODO", "")
+    assert not path.exists()
+    try:
+        path.write_text(text, encoding="utf-8")
+        assert load_profile(path).has_card
+    finally:
+        path.unlink()
 
 
-def _all_texts(node: object, path: tuple[object, ...] = ()) -> Iterator[tuple[object, ...]]:
+def test_a_file_that_is_no_profile_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "broken.toml"
+    with pytest.raises(ProfileValidationError, match="Es gibt sie nicht"):
+        load_profile(path)
+    path.write_bytes(b"\xff\xfe")
+    with pytest.raises(ProfileValidationError, match="lässt sich nicht lesen"):
+        load_profile(path)
+    path.write_text("[machine\n", encoding="utf-8")
+    with pytest.raises(ProfileValidationError, match="kein gültiges TOML"):
+        load_profile(path)
+
+
+# ---- Nichts im Profil wird zu einem Befehl -------------------------------------------------------
+
+
+def _all_texts(node: object, path: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
     """Nenne den Ort jedes Textes in einem Profil."""
     if isinstance(node, str):
         yield path
@@ -56,43 +140,29 @@ def _all_texts(node: object, path: tuple[object, ...] = ()) -> Iterator[tuple[ob
             yield from _all_texts(value, (*path, key))
 
 
-def _as_toml(node: Mapping[str, object], prefix: str = "") -> str:
-    values = "".join(
-        f"{json.dumps(key)} = {json.dumps(value)}\n"
-        for key, value in node.items()
-        if not isinstance(value, dict)
-    )
-    tables = (
-        f"[{prefix}{json.dumps(key)}]\n" + _as_toml(value, f"{prefix}{json.dumps(key)}.")
-        for key, value in node.items()
-        if isinstance(value, dict)
-    )
-    return values + "".join(tables)
-
-
-@pytest.mark.parametrize("source", ["profiles/sim.toml", "service/tests/fixtures/mesa-7i95.toml"])
+@pytest.mark.parametrize("board", ["sim", *BOARDS])
 def test_no_text_in_a_profile_becomes_a_line_of_its_own(
-    repository_root: Path, tmp_path: Path, source: str
+    repository_root: Path, tmp_path: Path, board: str
 ) -> None:
     """# SAFETY: LinuxCNC führt Zeilen aus INI und HAL aus, manche mit Systemrechten (B-37).
 
     Jeder Text des Profils bekommt einen Zeilenumbruch und einen Befehl dahinter. Entweder lehnt der
     Service das Profil ab, oder der Befehl steht in keiner erzeugten Datei am Anfang einer Zeile.
     """
-    document = tomllib.loads((repository_root / source).read_text(encoding="utf-8"))
-    places = list(_all_texts(document))
+    source = _sim(repository_root) if board == "sim" else document(board)
+    places = list(_all_texts(source))
     assert ("machine", "name") in places and len(places) >= 8
     accepted = set()
     for number, place in enumerate(places):
         for line_break in ("\n", "\r", "\r\n", "\x0b", "\x0c", "\x85", "\u2028", "\\\n"):
-            changed = copy.deepcopy(document)
+            wanted = copy.deepcopy(source)
             *parents, last = place
-            node: Any = changed
+            node: Any = wanted
             for parent in parents:
                 node = node[parent]
             node[last] += f"{line_break}loadusr -w touch owned{line_break}"
             path = tmp_path / f"evil-{number}.toml"
-            path.write_text(_as_toml(changed), encoding="utf-8")
+            path.write_text(as_toml(wanted), encoding="utf-8")
             try:
                 profile = load_profile(path)
             except ProfileValidationError:
@@ -120,237 +190,382 @@ def test_a_profile_brings_no_commands(repository_root: Path, tmp_path: Path) -> 
             load_profile(path)
 
 
-def test_an_older_profile_without_own_lines_stays_valid(
-    repository_root: Path, tmp_path: Path
+# ---- Fehler --------------------------------------------------------------------------------------
+
+_GENERAL = [
+    ({"axes.x.travel_min_mm": 400}, "axes.x.travel_min_mm", "unter 400"),
+    ({"axes.x.travel_max_mm": -1}, "axes.x.travel_min_mm", "unter -1"),
+    ({"axes.y.homing.velocity_mm_min": 9000}, "axes.y.homing.velocity_mm_min", "also 3000"),
+    ({"axes.z.homing.backoff_mm": 15, "axes.z.travel_min_mm": -10}, "axes.z.homing.backoff_mm", ""),
+    ({"spindle.rpm_min": 30000}, "spindle.rpm_min", "also 24000"),
+    ({"axes.x.max_accel_mm_s2": 19.9}, "axes.x.max_accel_mm_s2", "mindestens 20"),
+    ({"axes.x.travel_max_mm": float("inf")}, "axes.x.travel_max_mm", "endliche"),
+    ({"axes.x.max_velocity_mm_min": float("nan")}, "axes.x.max_velocity_mm_min", "endliche"),
+    ({"machine.name": "Eins\u00a0Zwei"}, "machine.name", "druckbare"),
+    ({"machine.name": ""}, "machine.name", "mindestens 1"),
+    ({"axes.x.homing.sequence": None}, "axes.x.homing.sequence", "eine Angabe"),
+    ({"axes.x.homing.at_mm": 3}, "axes.x.homing.at_mm", "hier nichts"),
+    ({"axes.x.homing.method": "guess"}, "axes.x.homing.method", "„switch“, „manual“"),
+    ({"axes.x.homing.farbe": "rot"}, "axes.x.homing.farbe", "sequence"),
+    ({"axes.x.homing": {"method": "manual", "at_mm": 401}}, "axes.x.homing.at_mm", "0 und 400"),
+    ({"axes.x.homing": {"method": "manual"}}, "axes.x.homing.at_mm", "eine Angabe"),
+    ({"controller.type": "plc"}, "controller.type", "„sim“, „mesa“"),
+    ({"profile_version": 3}, "profile_version", "2"),
+]
+
+
+@pytest.mark.parametrize("kind", ["sim", "mesa"])
+@pytest.mark.parametrize(("change", "path", "expected"), _GENERAL)
+def test_names_place_and_expectation_of_a_mistake(
+    repository_root: Path,
+    tmp_path: Path,
+    kind: str,
+    change: dict[str, object],
+    path: str,
+    expected: str,
 ) -> None:
-    """Die Vorlage enthielt den Abschnitt leer. Daran darf nach einem Update nichts scheitern."""
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    path = tmp_path / "older.toml"
-    for section in ("[custom_hal]", "[custom_hal]\nlines = []"):
-        path.write_text(f"{source}\n{section}\n", encoding="utf-8")
-        assert load_profile(path).runtime_name == "older"
-
-
-def test_an_older_profile_cannot_open_the_network(repository_root: Path, tmp_path: Path) -> None:
-    """Der Abschnitt aus älteren Profilen stört nicht, bewirkt aber nichts mehr (ADR-0028)."""
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    path = tmp_path / "older.toml"
-    path.write_text(source + '\n[network]\nbind_address = "0.0.0.0"\n', encoding="utf-8")
-
-    assert "0.0.0.0" not in str(load_profile(path))
-
-
-def test_reports_missing_required_profile_value(repository_root: Path, tmp_path: Path) -> None:
-    """Auch fehlende erforderliche Werte brechen mit einer klaren Meldung ab."""
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    invalid_profile = tmp_path / "missing-rpm.toml"
-    invalid_profile.write_text(source.replace("rpm_max = 24000.0\n", ""), encoding="utf-8")
-
+    # Ohne Taster, denn dessen Stellen lägen bei manchem Fehler zusätzlich außerhalb.
+    source = changed(_sim(repository_root), {"probe": None}) if kind == "sim" else document()
+    if "axes.x.homing" in change and kind == "mesa":
+        change = {**change, "axes.x.switches.home": None}
+    text = as_toml(changed(source, change)).replace("Infinity", "inf").replace("NaN", "nan")
+    file = tmp_path / "wrong.toml"
+    file.write_text(text, encoding="utf-8")
     with pytest.raises(ProfileValidationError) as raised:
-        load_profile(invalid_profile)
+        load_profile(file)
 
-    message = str(raised.value)
-    assert '$["spindle"]' in message
-    assert "Expected" in message
-    assert "rpm_max" in message
-
-
-@pytest.mark.parametrize("travel_max_mm", ["0.0", "-10.0"])
-def test_rejects_an_empty_or_reversed_travel(
-    repository_root: Path, tmp_path: Path, travel_max_mm: str
-) -> None:
-    """# SAFETY: Ohne sinnvollen Verfahrweg gäbe es keine wirksamen Softwaregrenzen."""
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    assert "travel_max_mm = 400.0" in source
-    invalid_profile = tmp_path / "travel.toml"
-    invalid_profile.write_text(
-        source.replace("travel_max_mm = 400.0", f"travel_max_mm = {travel_max_mm}"),
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ProfileValidationError, match="travel_min_mm < travel_max_mm"):
-        load_profile(invalid_profile)
+    (issue,) = raised.value.issues
+    assert issue.path == path
+    assert expected in issue.expected
+    # Jede Meldung erklärt auch, worum es geht.
+    assert len(issue.message) > 15
 
 
-@pytest.mark.parametrize(
-    ("low", "high", "instead"),
-    [("0.0", "120.0", "-120"), ("-100.0", "20.0", "-120"), ("-120.0", "-20.0", "-100")],
-)
-def test_machine_zero_has_to_be_the_top_of_z(
-    repository_root: Path, tmp_path: Path, low: str, high: str, instead: str
-) -> None:
+def test_reports_every_mistake_at_once(tmp_path: Path) -> None:
+    """Wer zehn Angaben ausfüllt, möchte nicht zehnmal prüfen lassen."""
+    wrong = {"axes.x.travel_max_mm": -5, "spindle.enable": {"output": 40}, "coolant": {}}
+    wrong |= {"axes.y.drive.channel": 0}
+    paths = {issue.path for issue in _refused(tmp_path, changed(document(), wrong)).issues}
+    assert paths == {"spindle.enable.output"}  # Das Schema zuerst, danach passt erst der Rest.
+    wrong["spindle.enable"] = {"output": 20}
+    paths = {issue.path for issue in _refused(tmp_path, changed(document(), wrong)).issues}
+    assert paths == {"axes.x.travel_min_mm", "spindle.enable.output", "axes.y.drive.channel"}
+
+
+def test_machine_zero_has_to_be_the_top_of_z(tmp_path: Path) -> None:
     """# SAFETY: Vor jedem Werkzeugwechsel fährt Z auf null. Mit 0 bis 120 führe es in den Tisch,
-    und mit -120 bis -20 lehnte LinuxCNC den Wechsel mitten im Programm ab."""
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    travel = "travel_min_mm = -120.0\ntravel_max_mm = 0.0\n"
-    assert source.count(travel) == 1
-    upside_down = source.replace(travel, f"travel_min_mm = {low}\ntravel_max_mm = {high}\n")
-    # Die Messstellen des Simulators lägen sonst außerhalb und verdeckten, worum es hier geht.
-    profile = tmp_path / "sim.toml"
-    profile.write_text(upside_down.replace("z = -80.0", f"z = {low}"), encoding="utf-8")
-
-    with pytest.raises(ProfileValidationError) as invalid:
-        load_profile(profile)
-
-    (_, problem) = str(invalid.value).splitlines()
-    assert problem.startswith('- $["axes"]["z"]["travel_max_mm"]: Expected 0')
-    assert f"travel_min_mm = {instead} instead of" in problem
+    auch wenn oben der Referenzschalter liegt."""
+    wanted = changed(document(), {"axes.z.travel_min_mm": 0, "axes.z.travel_max_mm": 120})
+    (issue,) = _refused(tmp_path, wanted).issues
+    assert (issue.path, issue.expected, issue.found) == ("axes.z.travel_max_mm", "0", "120")
+    assert "Statt travel_min_mm = 0 also -120" in issue.message
 
 
-def _with_homing_order(repository_root: Path, directory: Path, numbers: tuple[int, ...]) -> Path:
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    before, *blocks = source.split("sequence = ")
-    assert len(blocks) == len(numbers)
-    changed = [f"{number}{block[1:]}" for number, block in zip(numbers, blocks, strict=True)]
-    profile = directory / "sim.toml"
-    profile.write_text("sequence = ".join([before, *changed]), encoding="utf-8")
-    return profile
-
-
-@pytest.mark.parametrize("numbers", [(0, 1, 3), (0, 0, 2), (2, 2, 2), (2, 3, 2)])
+@pytest.mark.parametrize("numbers", [(2, 2, 0), (1, 3, 0), (3, 3, 2), (2, 2, 2)])
 def test_a_gap_in_the_homing_order_is_refused(
-    repository_root: Path, tmp_path: Path, numbers: tuple[int, ...]
+    tmp_path: Path, numbers: tuple[int, int, int]
 ) -> None:
     """LinuxCNC hört an der Lücke auf. Angekündigt war Y, gefahren ist sie nie."""
-    with pytest.raises(ProfileValidationError, match="without a gap"):
-        load_profile(_with_homing_order(repository_root, tmp_path, numbers))
+    change = {f"axes.{a}.homing.sequence": n for a, n in zip("xyz", numbers, strict=True)}
+    (issue,) = _refused(tmp_path, changed(document(), change)).issues
+    assert "ohne Lücke" in issue.expected
 
 
-@pytest.mark.parametrize("numbers", [(0, 0, 0), (1, 1, 1), (1, 2, 3), (2, 0, 1), (1, 1, 0)])
+@pytest.mark.parametrize("numbers", [(1, 1, 0), (1, 2, 0), (2, 1, 0), (2, 3, 1), (0, 0, 0)])
 def test_every_homing_order_without_a_gap_is_fine(
-    repository_root: Path, tmp_path: Path, numbers: tuple[int, ...]
+    tmp_path: Path, numbers: tuple[int, int, int]
 ) -> None:
-    profile = load_profile(_with_homing_order(repository_root, tmp_path, numbers))
-
-    assert tuple(axis.homing.sequence for axis in profile.axes.values()) == numbers
-
-
-def test_rejects_non_finite_profile_numbers(repository_root: Path, tmp_path: Path) -> None:
-    """TOML nan darf keine ungültige INI-Konfiguration erzeugen."""
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    invalid_profile = tmp_path / "non-finite.toml"
-    invalid_profile.write_text(
-        source.replace("max_velocity_mm_min = 3000.0", "max_velocity_mm_min = nan", 1),
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ProfileValidationError) as raised:
-        load_profile(invalid_profile)
-
-    message = str(raised.value)
-    assert '$["axes"]["x"]["max_velocity_mm_min"]' in message
-    assert "finite number" in message
+    change = {f"axes.{a}.homing.sequence": n for a, n in zip("xyz", numbers, strict=True)}
+    path = tmp_path / "order.toml"
+    path.write_text(as_toml(changed(document(), change)), encoding="utf-8")
+    axes = load_profile(path).axes.values()
+    assert tuple(a.homing.sequence for a in axes if isinstance(a.homing, SwitchHoming)) == numbers
 
 
 @pytest.mark.parametrize(
-    ("replacement", "expected_path"),
+    ("change", "path"),
     [
-        ("fine_feed_mm_min = 240.0", '$["probe"]["fine_feed_mm_min"]'),
-        ("retract_distance_mm = 50.0", '$["probe"]["retract_distance_mm"]'),
+        ({"probe.fine_feed_mm_min": 200}, "probe.fine_feed_mm_min"),
+        ({"probe.retract_distance_mm": 50}, "probe.retract_distance_mm"),
+        ({"probe.fast_feed_mm_min": None}, "probe.fast_feed_mm_min"),
+        (
+            {"probe.toolsetter.position_machine_mm.x": 401},
+            "probe.toolsetter.position_machine_mm.x",
+        ),
+        (
+            {"probe.simulation.trigger_position_machine_mm.z": 1},
+            "probe.simulation.trigger_position_machine_mm.z",
+        ),
     ],
 )
-def test_rejects_unsafe_probe_motion_relationships(
-    repository_root: Path,
-    tmp_path: Path,
-    replacement: str,
-    expected_path: str,
+def test_refuses_probe_values_that_cannot_work(
+    repository_root: Path, tmp_path: Path, change: dict[str, object], path: str
 ) -> None:
-    """# SAFETY: Profilierte Fein- und Abhebewegung darf keine Suchgrenze überfahren."""
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    invalid_profile = tmp_path / "unsafe-probe.toml"
-    key = (
-        "fine_feed_mm_min = 30.0" if replacement.startswith("fine") else "retract_distance_mm = 2.0"
+    """# SAFETY: Fein- und Abhebeweg überfahren keine Suchgrenze, der Messtaster ist erreichbar."""
+    (issue,) = _refused(tmp_path, changed(_sim(repository_root), change)).issues
+    assert issue.path == path
+
+
+# ---- Fehler an der Karte -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("missing", ["controller.ip", "controller.board", "safety", "axes.x.drive"])
+def test_a_card_needs_a_complete_profile(tmp_path: Path, missing: str) -> None:
+    (issue,) = _refused(tmp_path, changed(document(), {missing: None})).issues
+    assert (issue.path, issue.found) == (missing, "nichts")
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [f"axes.z.drive.{name}" for name in ("pulse_ns", "pause_ns", "dir_setup_ns", "dir_hold_ns")]
+    + ["axes.z.drive.reverse", "axes.y.switches", "spindle.spinup_s", "spindle.enable"],
+)
+def test_what_only_the_data_sheet_knows_is_never_invented(tmp_path: Path, missing: str) -> None:
+    """# SAFETY: Mit den Vorgaben des Treibers verlöre ein Antrieb Schritte (B-21)."""
+    (issue,) = _refused(tmp_path, changed(document(), {missing: None})).issues
+    assert (issue.path, issue.found) == (missing, "nichts")
+
+
+def test_the_estop_feedback_has_to_be_normally_closed(tmp_path: Path) -> None:
+    """# SAFETY: Mit einem Schließer sähe ein abgerissener Draht aus wie ein freier Not-Aus."""
+    wanted = changed(document(), {"safety.estop_feedback": opened(0)})
+    (issue,) = _refused(tmp_path, wanted).issues
+    assert issue.path == "safety.estop_feedback.contact"
+
+
+@pytest.mark.parametrize(
+    ("change", "wanted", "possible"),
+    [
+        # 3000 mm/min mit 800 Schritten je mm sind 40 kHz.
+        ({"axes.x.drive.pulse_ns": 10000, "axes.x.drive.pause_ns": 10001}, "40,0", "40,0"),
+        ({"axes.x.drive.pulse_ns": 160000, "axes.x.drive.pause_ns": 160000}, "40,0", "2,5"),
+        ({"axes.x.drive.steps_per_mm": 3300}, "165,0", "160,0"),
+    ],
+)
+def test_a_drive_that_cannot_keep_up_is_refused_with_the_sum(
+    tmp_path: Path, change: dict[str, object], wanted: str, possible: str
+) -> None:
+    """# SAFETY: Er verlöre Schritte, und niemand merkte es."""
+    (issue,) = _refused(tmp_path, changed(document(), change)).issues
+    assert issue.path == "axes.x.drive"
+    assert (issue.found, issue.expected) == (f"{wanted} kHz", f"höchstens {possible} kHz")
+    assert "3000 mm/min" in issue.message
+
+
+def test_a_drive_just_fast_enough_is_fine(tmp_path: Path) -> None:
+    """200 kHz mit einem Viertel Reserve sind 160 kHz, das sind 3000 mm/min mit 3200 Schritten."""
+    drive = load(tmp_path, axes__x__drive__steps_per_mm=3200).axes["x"].drive
+    assert drive is not None and drive.steps_per_mm == 3200.0
+
+
+def test_a_spindle_that_cannot_keep_up_is_refused(tmp_path: Path) -> None:
+    wanted = changed(document("7i95"), {"spindle.step_dir.steps_per_rev": 500})
+    (issue,) = _refused(tmp_path, wanted).issues
+    assert issue.path == "spindle.step_dir"
+    assert "24000 U/min" in issue.message
+
+
+@pytest.mark.parametrize("board", BOARDS)
+def test_a_terminal_has_to_exist_on_this_card(tmp_path: Path, board: str) -> None:
+    card = CARDS[board]
+    for change, path in (
+        ({"probe": _probe(card.inputs)}, "probe.input.input"),
+        ({"coolant.mist": {"output": card.outputs}}, "coolant.mist.output"),
+        ({"axes.z.drive.channel": card.step_channels}, "axes.z.drive.channel"),
+    ):
+        if card.inputs == 32 and "probe" in change:
+            continue  # So hohe Nummern lehnt schon das Schema ab.
+        if card.step_channels == 6 and "axes.z.drive.channel" in change:
+            continue
+        (issue,) = _refused(tmp_path, changed(document(board), change)).issues
+        assert issue.path == path
+        assert card.label in issue.message
+    if board != "7i76e":
+        wanted = changed(document(board), {"spindle.enable": {"output": "spinena"}})
+        assert [i.path for i in _refused(tmp_path, wanted).issues] == ["spindle.enable.output"]
+
+
+def _probe(number: int) -> dict[str, object]:
+    return {
+        "tip_diameter_mm": 4,
+        "input": opened(number),
+        "fast_feed_mm_min": 120,
+        "fine_feed_mm_min": 30,
+        "max_search_distance_mm": 50,
+        "retract_distance_mm": 2,
+    }
+
+
+def test_an_analog_spindle_needs_an_analog_output(tmp_path: Path) -> None:
+    wanted = changed(document("7i95"), {"spindle.output": "analog", "spindle.step_dir": None})
+    (issue,) = _refused(tmp_path, wanted).issues
+    assert (issue.path, issue.found) == ("spindle.output", "„analog“")
+
+
+def test_clock_values_belong_to_a_spindle_with_clock_only(tmp_path: Path) -> None:
+    clock = document("7i95")["spindle"]["step_dir"]
+    for wanted in (
+        changed(document(), {"spindle.step_dir": clock}),
+        changed(document("7i95"), {"spindle.step_dir": None}),
+    ):
+        (issue,) = _refused(tmp_path, wanted).issues
+        assert issue.path == "spindle.step_dir"
+
+
+def test_an_axis_that_searches_a_switch_needs_one(tmp_path: Path) -> None:
+    """# SAFETY: Sonst sucht sie weiter bis an ihren Anschlag."""
+    (issue,) = _refused(tmp_path, changed(document(), {"axes.y.switches.home": None})).issues
+    assert issue.path == "axes.y.switches.home"
+    manual = {"axes.y.homing": {"method": "manual", "at_mm": 0}}
+    (issue,) = _refused(tmp_path, changed(document(), manual)).issues
+    assert (issue.path, issue.expected) == ("axes.y.switches.home", "nichts")
+
+
+# ---- Wer teilt sich einen Ein- oder Ausgang? -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"axes.x.switches.max": closed(1)},
+        # Alle Endschalter der Maschine in einer Reihe.
+        {f"axes.{a}.switches.{side}": closed(1) for a in "xyz" for side in ("min", "max")},
+        # Der Endschalter ist auch der Referenzschalter: X sucht nach minus.
+        {"axes.x.switches.home": closed(1)},
+        {"axes.x.switches.home": closed(1), "axes.x.switches.max": closed(1)},
+        {f"axes.{a}.drive.fault": closed(4) for a in "xyz"},
+        {"axes.x.drive.fault": closed(14)},
+    ],
+)
+def test_switches_that_mean_the_same_may_share_an_input(
+    tmp_path: Path, change: dict[str, object]
+) -> None:
+    path = tmp_path / "shared.toml"
+    path.write_text(as_toml(changed(document(), change)), encoding="utf-8")
+    codes = [warning.code for warning in load_profile(path).warnings]
+    assert codes == ["shared_input"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        # SAFETY: X sucht nach minus, am Eingang hängt aber der Endschalter bei plus.
+        {"axes.x.switches.home": closed(2)},
+        # Beim Referenzieren von X schützte dieser Schalter auch Y nicht.
+        {"axes.x.switches.home": closed(1), "axes.y.switches.min": closed(1)},
+        {"axes.x.switches.home": closed(5)},
+        {"axes.x.switches.home": closed(7)},
+        {"axes.x.switches.min": closed(0)},
+        {"axes.x.drive.fault": closed(1)},
+        {"axes.x.switches.min": opened(13)},
+        {"axes.x.drive.fault": closed(0)},
+    ],
+)
+def test_anything_else_twice_on_an_input_is_a_mistake(
+    tmp_path: Path, change: dict[str, object]
+) -> None:
+    (issue,) = _refused(tmp_path, changed(document(), change)).issues
+    assert issue.expected == "ein freier Eingang"
+
+
+def test_one_input_has_one_kind_of_contact(tmp_path: Path) -> None:
+    wanted = changed(document(), {"axes.x.switches.max": opened(1)})
+    (issue,) = _refused(tmp_path, wanted).issues
+    assert (issue.path, issue.found) == ("axes.x.switches.max.contact", "beide")
+
+
+def test_only_drives_may_share_an_output(tmp_path: Path) -> None:
+    together = {f"axes.{a}.drive.enable": {"output": 5, "inverted": True} for a in "xy"}
+    path = tmp_path / "enable.toml"
+    path.write_text(as_toml(changed(document(), together)), encoding="utf-8")
+    assert load_profile(path).warnings == ()
+    for change in (
+        {"coolant.mist": {"output": 2}},
+        {"axes.x.drive.enable": {"output": 2, "inverted": False}},
+        {**together, "axes.y.drive.enable": {"output": 5, "inverted": False}},
+        {"spindle.reverse": {"output": "spinena"}},
+    ):
+        (issue,) = _refused(tmp_path, changed(document(), change)).issues
+        assert issue.expected == "ein freier Ausgang", change
+
+
+# ---- Warnungen -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "code", "path", "text"),
+    [
+        ({"axes.x.switches.min": None}, "no_limit_switch", "axes.x.switches.min", "unteren"),
+        ({"axes.z.switches.max": None}, "no_limit_switch", "axes.z.switches.max", "oberen"),
+        ({"axes.y.switches.max": opened(6)}, "normally_open", "axes.y.switches.max.contact", ""),
+        ({"axes.y.switches.home": opened(7)}, "normally_open", "axes.y.switches.home.contact", ""),
+        ({"axes.y.drive.fault": opened(8)}, "normally_open", "axes.y.drive.fault.contact", ""),
+        ({"spindle.fault": opened(14)}, "normally_open", "spindle.fault.contact", "Spindel"),
+        ({"axes.y.drive.fault": None}, "no_drive_fault", "axes.y.drive.fault", "Antrieb Y"),
+        (
+            {"axes.x.homing": {"method": "manual", "at_mm": 0}, "axes.x.switches.home": None},
+            "manual_reference",
+            "axes.x.homing.method",
+            "Achse X",
+        ),
+        ({"axes.z.homing.sequence": 1}, "z_not_first", "axes.z.homing.sequence", "nach oben"),
+        ({"axes.z.homing.direction": "minus"}, "z_not_first", "axes.z.homing.sequence", ""),
+        (
+            {"axes.z.drive.enable": {"output": 4, "inverted": False}},
+            "z_loses_power",
+            "axes.z.drive.enable",
+            "stromlos",
+        ),
+        (
+            {"spindle.at_speed": None, "spindle.fault": None},
+            "spindle_unwatched",
+            "spindle.at_speed",
+            "höchstens 2 s",
+        ),
+        (
+            {"spindle.at_speed": closed(13)},
+            "at_speed_normally_closed",
+            "spindle.at_speed.contact",
+            "",
+        ),
+        (
+            {"axes.x.max_velocity_mm_min": 6000, "axes.x.max_accel_mm_s2": 50},
+            "slow_braking",
+            "axes.x.max_accel_mm_s2",
+            "4.0 s und 200 mm",
+        ),
+    ],
+)
+def test_warns_of_what_is_allowed_but_has_consequences(
+    tmp_path: Path, change: dict[str, object], code: str, path: str, text: str
+) -> None:
+    file = tmp_path / "warn.toml"
+    file.write_text(as_toml(changed(document(), change)), encoding="utf-8")
+    (warning,) = load_profile(file).warnings
+    assert (warning.code, warning.path) == (code, path)
+    assert text in warning.message
+
+
+def test_a_changed_value_is_another_warning(tmp_path: Path) -> None:
+    """# SAFETY: Wer einen Schließer an Eingang 6 bestätigt hat, hat nicht den an 20 gesehen."""
+    ids = {
+        load(tmp_path, axes__y__switches__max=opened(number)).warnings[0].id for number in (6, 20)
+    }
+    assert len(ids) == 2
+
+
+def test_a_shared_home_switch_says_what_it_costs(tmp_path: Path) -> None:
+    (warning,) = load(tmp_path, axes__x__switches__home=closed(1)).warnings
+    assert "Während Achse X referenziert, schützt dort kein Endschalter" in warning.message
+
+
+def test_a_manual_reference_needs_no_switch(tmp_path: Path) -> None:
+    profile = load(
+        tmp_path,
+        axes__y__homing={"method": "manual", "at_mm": 12.5},
+        axes__y__switches__home=None,
+        axes__x__homing__sequence=1,
     )
-    invalid_profile.write_text(source.replace(key, replacement), encoding="utf-8")
-
-    with pytest.raises(ProfileValidationError) as raised:
-        load_profile(invalid_profile)
-
-    assert expected_path in str(raised.value)
-
-
-def test_probe_requires_all_movement_values_without_defaults(
-    repository_root: Path, tmp_path: Path
-) -> None:
-    """Ein unvollständiger Probe-Block wird vor jedem G38-Zyklus verworfen."""
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    invalid_profile = tmp_path / "missing-probe-feed.toml"
-    invalid_profile.write_text(source.replace("fine_feed_mm_min = 30.0\n", ""), encoding="utf-8")
-
-    with pytest.raises(ProfileValidationError) as raised:
-        load_profile(invalid_profile)
-
-    assert '$["probe"]' in str(raised.value)
-    assert "fine_feed_mm_min" in str(raised.value)
-
-
-def test_rejects_toolsetter_position_outside_profile_travel(
-    repository_root: Path, tmp_path: Path
-) -> None:
-    """# SAFETY: Ein fester Messtaster darf nie außerhalb der profilierten Achsgrenzen liegen."""
-    source = (repository_root / "profiles" / "sim.toml").read_text(encoding="utf-8")
-    invalid_profile = tmp_path / "outside-toolsetter.toml"
-    invalid_profile.write_text(
-        source.replace("x = 350.0, y = 250.0", "x = 450.0, y = 250.0"), encoding="utf-8"
-    )
-
-    with pytest.raises(ProfileValidationError) as raised:
-        load_profile(invalid_profile)
-
-    assert '$["probe"]["toolsetter"]["position_machine_mm"]["x"]' in str(raised.value)
-
-
-def test_loads_closed_mesa_profile(repository_root: Path) -> None:
-    """Mesa braucht Karte, IP, vollständige Antriebe und die E-Stop-Rückmeldung."""
-    profile = load_profile(repository_root / "service/tests/fixtures/mesa-7i95.toml")
-
-    assert profile.controller_type == "mesa"
-    assert profile.controller_board == "7i95"
-    assert profile.axes["x"].drive is not None
-    assert profile.estop_feedback is not None
-
-
-def test_rejects_unknown_mesa_board(repository_root: Path, tmp_path: Path) -> None:
-    source = (repository_root / "service/tests/fixtures/mesa-7i95.toml").read_text(encoding="utf-8")
-    invalid_profile = tmp_path / "unknown-board.toml"
-    invalid_profile.write_text(source.replace('board = "7i95"', 'board = "7i77"'), encoding="utf-8")
-
-    with pytest.raises(ProfileValidationError) as raised:
-        load_profile(invalid_profile)
-
-    assert '$["controller"]["board"]' in str(raised.value)
-    assert "7i95" in str(raised.value)
-
-
-def test_rejects_mesa_axis_without_required_travel_limit(
-    repository_root: Path,
-    tmp_path: Path,
-) -> None:
-    source = (repository_root / "service/tests/fixtures/mesa-7i95.toml").read_text(encoding="utf-8")
-    invalid_profile = tmp_path / "missing-travel-limit.toml"
-    invalid_profile.write_text(source.replace("travel_max_mm = 400.0\n", "", 1), encoding="utf-8")
-
-    with pytest.raises(ProfileValidationError) as raised:
-        load_profile(invalid_profile)
-
-    message = str(raised.value)
-    assert '$["axes"]["x"]' in message
-    assert "travel_max_mm" in message
-
-
-def test_rejects_duplicate_mesa_pin_with_both_paths(repository_root: Path, tmp_path: Path) -> None:
-    source = (repository_root / "service/tests/fixtures/mesa-7i95.toml").read_text(encoding="utf-8")
-    invalid_profile = tmp_path / "duplicate-pin.toml"
-    invalid_profile.write_text(source.replace("dir_gpio = 3", "dir_gpio = 0"), encoding="utf-8")
-
-    with pytest.raises(ProfileValidationError) as raised:
-        load_profile(invalid_profile)
-
-    message = str(raised.value)
-    assert '$["axes"]["y"]["drive"]["dir_gpio"]' in message
-    assert '$["axes"]["x"]["drive"]["step_gpio"]' in message
-
-
-def test_rejects_unfinished_uhpc_template(repository_root: Path) -> None:
-    with pytest.raises(ProfileValidationError, match="TODO placeholder"):
-        load_profile(repository_root / "profiles/uhpc-mill.toml")
+    assert profile.axes["y"].homing == ManualHoming(12.5)
+    # SAFETY: Sie gilt erst als referenziert, wenn alle Fahrten zu Ende sind.
+    assert profile.manual_sequence == 2

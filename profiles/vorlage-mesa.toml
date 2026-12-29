@@ -1,0 +1,136 @@
+# Vorlage für eine Fräse mit Mesa-Karte. So startet sie absichtlich nicht.
+#
+# Jede Zeile mit TODO braucht einen Wert von dieser Maschine: gemessen, abgelesen oder aus dem
+# Datenblatt. Danach das TODO löschen. Die Werte hier sind Beispiele, keine Empfehlungen.
+# Jede Angabe erklärt docs/wiki/referenz/maschinenprofil.md, die Reihenfolge an der Maschine
+# docs/service/hardware-inbetriebnahme.md.
+#
+# Kontakte: normally_closed ist ein Öffner. Reißt sein Draht ab, wirkt es wie ausgelöst, und die
+# Maschine hält an. Bei einem Schließer (normally_open) merkt es niemand.
+
+profile_version = 2
+
+[machine]
+name = "Meine Fräse" # TODO
+
+[controller]
+type = "mesa"
+board = "7i76e"      # TODO 7i76e (auch 7i76EU), 7i95 (auch 7i95T) oder 7i96s
+ip = "192.168.1.121" # TODO wie an der Karte eingestellt
+
+[safety.estop_feedback]
+# Rückmeldung der Not-Aus-Kette. Sie schaltet nichts ab, das macht die Hardware.
+input = 0 # TODO
+contact = "normally_closed"
+
+# ---- X -------------------------------------------------------------------------------------------
+
+[axes.x]
+travel_min_mm = 0.0
+travel_max_mm = 400.0        # TODO gemessener Verfahrweg
+max_velocity_mm_min = 1000.0 # TODO klein anfangen
+max_accel_mm_s2 = 100.0      # TODO klein anfangen
+
+[axes.x.homing]
+method = "switch"
+sequence = 1
+direction = "minus"      # TODO Seite, an der der Referenzschalter sitzt
+velocity_mm_min = 200.0  # TODO
+backoff_mm = 1.0         # TODO mehr als der Schalter braucht, um wieder frei zu werden
+
+[axes.x.drive]
+type = "step_dir"
+channel = 0
+steps_per_mm = 320.0 # TODO Schritte je Umdrehung geteilt durch die Steigung
+reverse = false      # TODO nach der ersten Bewegung prüfen
+pulse_ns = 5000      # TODO Datenblatt des Antriebs
+pause_ns = 5000      # TODO Datenblatt
+dir_setup_ns = 10000 # TODO Datenblatt
+dir_hold_ns = 10000  # TODO Datenblatt
+fault = { input = 4, contact = "normally_closed" } # TODO
+
+[axes.x.switches]
+min = { input = 1, contact = "normally_closed" }  # TODO
+max = { input = 2, contact = "normally_closed" }  # TODO
+home = { input = 3, contact = "normally_closed" } # TODO
+
+# ---- Y -------------------------------------------------------------------------------------------
+
+[axes.y]
+travel_min_mm = 0.0
+travel_max_mm = 300.0        # TODO
+max_velocity_mm_min = 1000.0 # TODO
+max_accel_mm_s2 = 100.0      # TODO
+
+[axes.y.homing]
+method = "switch"
+sequence = 1
+direction = "minus"     # TODO
+velocity_mm_min = 200.0 # TODO
+backoff_mm = 1.0        # TODO
+
+[axes.y.drive]
+type = "step_dir"
+channel = 1
+steps_per_mm = 320.0 # TODO
+reverse = false      # TODO
+pulse_ns = 5000      # TODO
+pause_ns = 5000      # TODO
+dir_setup_ns = 10000 # TODO
+dir_hold_ns = 10000  # TODO
+fault = { input = 8, contact = "normally_closed" } # TODO
+
+[axes.y.switches]
+min = { input = 5, contact = "normally_closed" }  # TODO
+max = { input = 6, contact = "normally_closed" }  # TODO
+home = { input = 7, contact = "normally_closed" } # TODO
+
+# ---- Z -------------------------------------------------------------------------------------------
+# Null ist ganz oben, nach unten zählt es negativ.
+
+[axes.z]
+travel_min_mm = -120.0      # TODO
+travel_max_mm = 0.0
+max_velocity_mm_min = 600.0 # TODO
+max_accel_mm_s2 = 100.0     # TODO
+
+[axes.z.homing]
+method = "switch"
+sequence = 0 # Z fährt zuerst, damit das Werkzeug aus dem Teil ist.
+direction = "plus"
+velocity_mm_min = 200.0 # TODO
+backoff_mm = 1.0        # TODO
+
+[axes.z.drive]
+type = "step_dir"
+channel = 2
+steps_per_mm = 320.0 # TODO
+reverse = false      # TODO
+pulse_ns = 5000      # TODO
+pause_ns = 5000      # TODO
+dir_setup_ns = 10000 # TODO
+dir_hold_ns = 10000  # TODO
+fault = { input = 12, contact = "normally_closed" } # TODO
+# enable = { output = 4, inverted = false }
+# Nur, wenn der Motor bei „Maschine aus“ stromlos werden soll. Sinkt Z dann ab, besser weglassen.
+
+[axes.z.switches]
+min = { input = 9, contact = "normally_closed" }   # TODO
+max = { input = 10, contact = "normally_closed" }  # TODO
+home = { input = 11, contact = "normally_closed" } # TODO
+
+# ---- Spindel und Kühlung -------------------------------------------------------------------------
+
+[spindle]
+rpm_min = 0.0     # TODO
+rpm_max = 24000.0 # TODO entspricht dem vollen Analogsignal
+output = "analog" # TODO analog, step_dir oder on_off. Die 7i95 hat keinen Analogausgang.
+enable = { output = "spinena" }  # TODO an 7i95 und 7i96S eine Nummer
+reverse = { output = "spindir" } # TODO weglassen, wenn die Spindel nur rechts herum darf
+spinup_s = 5.0                   # TODO gemessen bis zur größten Drehzahl
+at_speed = { input = 13, contact = "normally_open" } # TODO weglassen, wenn es das Signal nicht gibt
+fault = { input = 14, contact = "normally_closed" }  # TODO
+
+[coolant]
+flood = { output = 0 } # TODO oder den Abschnitt weglassen
+mist = { output = 1 }  # TODO

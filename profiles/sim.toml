@@ -1,18 +1,14 @@
 # XorianCNC-Maschinenprofil: LinuxCNC-Simulator
 # Standardziel für Entwicklung und Tests (AGENTS.md §5).
-# Validiert gegen docs/api/profile.schema.json (nach TOML-Parsen).
+# Das Format beschreibt docs/wiki/referenz/maschinenprofil.md.
+
+profile_version = 2
 
 [machine]
 name = "Simulator"
-type = "mill"
-units = "mm"
 
 [controller]
 type = "sim"
-
-[diagnostics]
-# Diese Signale stammen aus der Simulation. Sie sind keine Hardwaremessung.
-simulated_io = true
 
 [probe]
 # Vollständige, bewusst langsame Werte für Antasttests im Simulator.
@@ -23,9 +19,9 @@ max_search_distance_mm = 50.0
 retract_distance_mm = 2.0
 
 [probe.input]
-# Logische Zuordnung für io.probe; im Simulator virtuell.
-gpio = 0
-invert = false
+# Im Simulator ohne Bedeutung.
+input = 0
+contact = "normally_open"
 
 [probe.simulation]
 # Virtuelle Flächen-/Bohrungsmitte für wiederholbare Simulatorprüfungen.
@@ -45,6 +41,7 @@ max_velocity_mm_min = 3000.0
 max_accel_mm_s2 = 300.0
 
 [axes.x.homing]
+method = "switch"
 sequence = 1
 direction = "minus"
 velocity_mm_min = 600.0
@@ -56,6 +53,7 @@ max_velocity_mm_min = 3000.0
 max_accel_mm_s2 = 300.0
 
 [axes.y.homing]
+method = "switch"
 sequence = 1
 direction = "minus"
 velocity_mm_min = 600.0
@@ -68,18 +66,14 @@ max_accel_mm_s2 = 200.0
 
 [axes.z.homing]
 # Z referenziert zuerst (Werkzeug freifahren), daher kleinste Sequenznummer.
+method = "switch"
 sequence = 0
 direction = "plus"
 velocity_mm_min = 400.0
 
 [spindle]
-control = "sim"
 rpm_min = 0.0
 rpm_max = 24000.0
-
-[program]
-# Pflichtwert für den klar gekennzeichneten Probelauf.
-dry_run_z_lift_mm = 10.0
 
 [spindle.modbus]
 # Simulierte, rein lesende Telemetrie für Entwicklung und Tests.

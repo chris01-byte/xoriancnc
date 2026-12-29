@@ -1,94 +1,140 @@
-"""Laden und Validieren der TOML-Maschinenprofile."""
-# ruff: noqa: E501
+"""Laden der Maschinenprofile (ADR-0003, ADR-0029).
+
+Was ein Profil bedeutet, steht hier. Ob es zusammenpasst, prüft ``config.profile_check``.
+"""
 
 from __future__ import annotations
 
-import math
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Final, Literal
 
-from api.schemas import ApiSchemaValidator, SchemaValidationError
+from api.schemas import ApiSchemaValidator
+from config.cards import CARDS, Card
+from config.issues import ProfileIssue, schema_issues
+
+PROFILE_VERSION: Final = 2
+DEFAULT_BACKOFF_MM: Final = 1.0
+
+Contact = Literal["normally_closed", "normally_open"]
 
 
 class ProfileValidationError(ValueError):
-    """Das Maschinenprofil verletzt Schema- oder Konsistenzregeln."""
+    """Mit diesem Profil startet keine Steuerung. ``issues`` nennt jeden Grund einzeln."""
+
+    def __init__(self, path: Path, issues: Sequence[ProfileIssue]) -> None:
+        self.issues = tuple(issues)
+        lines = "\n".join(f"- {issue}" for issue in self.issues)
+        super().__init__(f"Das Profil {path} gilt nicht:\n{lines}")
 
 
 @dataclass(frozen=True)
-class HomingProfile:
-    """Referenzfahrt-Parameter einer Achse."""
+class ProfileWarning:
+    """Erlaubt, aber mit Folgen, die der Bediener kennen muss."""
 
-    sequence: int
-    direction: str
-    velocity_mm_min: float
+    code: str
+    path: str
+    message: str
+    values: str = ""
+    """Worauf sie sich bezieht. Ändert es sich, ist es eine andere Warnung."""
+
+    @property
+    def id(self) -> str:
+        """Nenne die Kennung, mit der er sie bestätigt."""
+        return ":".join(part for part in (self.code, self.path, self.values) if part)
 
 
 @dataclass(frozen=True)
 class InputSignal:
-    """Explizit zugeordneter Mesa-Eingang mit dokumentierter Polarität."""
+    """Ein Eingang der Karte und was für ein Kontakt daran hängt."""
 
-    gpio: int
-    invert: bool
+    input: int
+    contact: Contact
+
+    @property
+    def is_normally_closed(self) -> bool:
+        """Melde, ob im Ruhezustand Strom fließt. Dann fällt ein abgerissener Draht auf."""
+        return self.contact == "normally_closed"
+
+
+Terminal = int | str
+"""Ein Ausgang: seine Nummer oder der Name, den er auf der Karte trägt."""
+
+
+@dataclass(frozen=True)
+class DriveEnable:
+    """Ausgang, der einen Antrieb freigibt."""
+
+    output: Terminal
+    inverted: bool
+
+
+@dataclass(frozen=True)
+class PulseTimes:
+    """Was der Antrieb laut Datenblatt mindestens braucht, in Nanosekunden."""
+
+    pulse_ns: int
+    pause_ns: int
+    dir_setup_ns: int
+    dir_hold_ns: int
+
+    @property
+    def highest_frequency_hz(self) -> float:
+        """Nenne, wie viele Schritte je Sekunde damit höchstens gehen."""
+        return 1e9 / (self.pulse_ns + self.pause_ns)
 
 
 @dataclass(frozen=True)
 class StepDirDrive:
-    """HostMot2-Stepgen und die zugehörigen externen Step/Dir-Pins."""
+    """Antrieb mit Takt und Richtung an einem Schrittkanal der Karte."""
 
     channel: int
-    position_scale: float
-    step_gpio: int
-    dir_gpio: int
-    invert_step: bool
-    invert_dir: bool
+    steps_per_mm: float
+    reverse: bool
+    times: PulseTimes
+    enable: DriveEnable | None = None
+    fault: InputSignal | None = None
 
 
 @dataclass(frozen=True)
-class PidSettings:
-    """Explizite PID-Werte für einen Servoachsenantrieb."""
+class SwitchHoming:
+    """Die Achse sucht ihren Referenzschalter."""
 
-    p: float
-    i: float
-    d: float
-    ff0: float
-    deadband: float
-    max_output: float
+    sequence: int
+    direction: Literal["plus", "minus"]
+    velocity_mm_min: float
+    backoff_mm: float
 
 
 @dataclass(frozen=True)
-class ServoDrive:
-    """Encoder-/PWM-Servoachse samt erforderlicher PID-Parameter."""
+class ManualHoming:
+    """Jemand stellt die Achse an ihre Marke."""
 
-    encoder_channel: int
-    pwm_channel: int
-    position_scale: float
-    enable_gpio: int
-    invert_enable: bool
-    pid: PidSettings
+    at_mm: float
 
 
 @dataclass(frozen=True)
 class AxisProfile:
-    """Verfahrweg, Dynamik, Referenzfahrt und optionale Mesa-Verdrahtung."""
+    """Verfahrweg, Dynamik, Referenz und, an einer Karte, Antrieb und Schalter einer Achse."""
 
     travel_min_mm: float
     travel_max_mm: float
     max_velocity_mm_min: float
     max_accel_mm_s2: float
-    homing: HomingProfile
-    drive: StepDirDrive | ServoDrive | None = None
-    limits: dict[str, InputSignal] | None = None
+    homing: SwitchHoming | ManualHoming
+    drive: StepDirDrive | None = None
+    switches: Mapping[str, InputSignal] = field(default_factory=dict)
+    """``min``, ``max`` und ``home``, soweit angeschlossen."""
 
+    @property
+    def stopping_seconds(self) -> float:
+        """Nenne, wie lange sie aus voller Fahrt höchstens braucht, bis sie steht.
 
-@dataclass(frozen=True)
-class AnalogSpindle:
-    """PWM- und Freigabezuordnung für den analogen Spindelsollwert."""
-
-    pwm_channel: int
-    enable_gpio: int
-    invert_enable: bool
+        SAFETY: LinuxCNC brakes rapids and single lines with only half of the acceleration.
+        """
+        return 2.0 * (self.max_velocity_mm_min / 60.0) / self.max_accel_mm_s2
 
 
 @dataclass(frozen=True)
@@ -120,21 +166,49 @@ class ModbusProfile:
 
 
 @dataclass(frozen=True)
-class SpindleProfile:
-    """Konfiguration der Spindel."""
+class SpindleStepDir:
+    """Drehzahl als Takt an einem Schrittkanal."""
 
-    control: str
-    rpm_min: float
-    rpm_max: float
-    analog: AnalogSpindle | None = None
-    modbus: ModbusProfile | None = None
+    channel: int
+    steps_per_rev: float
+    times: PulseTimes
 
 
 @dataclass(frozen=True)
-class ProgramProfile:
-    """Expliziter Sicherheitsabstand für einen Probelauf."""
+class SpindleProfile:
+    """Drehzahlbereich und, an einer Karte, die Ansteuerung der Spindel."""
 
-    dry_run_z_lift_mm: float
+    rpm_min: float
+    rpm_max: float
+    output: Literal["analog", "step_dir", "on_off"] | None = None
+    enable: Terminal | None = None
+    reverse: Terminal | None = None
+    spinup_s: float | None = None
+    at_speed: InputSignal | None = None
+    fault: InputSignal | None = None
+    step_dir: SpindleStepDir | None = None
+    modbus: ModbusProfile | None = None
+
+    @property
+    def can_reverse(self) -> bool:
+        """Melde, ob sie links herum laufen kann, im Simulator immer.
+
+        Mit Takt und Richtung gibt der Schrittkanal die Drehrichtung vor.
+        """
+        return self.output is None or self.reverse is not None or self.step_dir is not None
+
+    @property
+    def counts_turns(self) -> bool:
+        """Melde, ob LinuxCNC ihre Umdrehungen zählt. Einen Drehgeber kennt das Profil nicht."""
+        return self.output is None
+
+
+@dataclass(frozen=True)
+class CoolantProfile:
+    """Ausgänge für M8 und M7."""
+
+    flood: Terminal | None = None
+    mist: Terminal | None = None
 
 
 @dataclass(frozen=True)
@@ -161,566 +235,286 @@ class ProbeProfile:
 
 @dataclass(frozen=True)
 class MachineProfile:
-    """Typisiertes, gegen den API-Vertrag validiertes Maschinenprofil."""
+    """Ein geprüftes Maschinenprofil."""
 
     source_path: Path
     runtime_name: str
     machine_name: str
-    controller_type: str
+    controller_type: Literal["sim", "mesa"]
     controller_board: str | None
     controller_ip: str | None
-    axes: dict[str, AxisProfile]
+    axes: Mapping[str, AxisProfile]
     spindle: SpindleProfile
-    program: ProgramProfile
-    probe: ProbeProfile | None
-    estop_feedback: InputSignal | None
-    simulated_io: bool
+    coolant: CoolantProfile = field(default_factory=CoolantProfile)
+    probe: ProbeProfile | None = None
+    estop_feedback: InputSignal | None = None
+    warnings: tuple[ProfileWarning, ...] = ()
     obstacle: str | None = None
     """Warum die Steuerung mit diesem Profil nicht startet. Dann stehen hier nur Platzhalter."""
 
     @property
-    def connection_driver(self) -> str:
-        """Kompatibler Name für ältere Service-Aufrufer (ADR-0015: controller)."""
-        return self.controller_type
+    def has_card(self) -> bool:
+        """Melde, ob das Profil eine echte Karte beschreibt und nicht den Simulator."""
+        return self.controller_type == "mesa"
+
+    @property
+    def manual_sequence(self) -> int:
+        """Nenne die Nummer der Achsen mit Referenz von Hand. Sie kommen nach allen anderen."""
+        homing = (axis.homing for axis in self.axes.values())
+        return max((h.sequence for h in homing if isinstance(h, SwitchHoming)), default=-1) + 1
+
+    @property
+    def card(self) -> Card:
+        """Beschreibe die Karte. Im Simulator gibt es keine."""
+        assert self.controller_board is not None
+        return CARDS[self.controller_board]
 
 
 def load_profile(path: Path, schema_validator: ApiSchemaValidator | None = None) -> MachineProfile:
-    """Lade ein TOML-Profil und validiere es gegen den API-Vertrag."""
+    """Lade ein TOML-Profil und prüfe es vollständig."""
+    from config.profile_check import check_profile
+
     resolved_path = path.expanduser().resolve()
+    document = _upgraded(resolved_path, _read(resolved_path))
+    errors, schema = (schema_validator or ApiSchemaValidator()).profile_errors(document)
+    if errors:
+        raise ProfileValidationError(resolved_path, [*schema_issues(errors, schema)])
+    profile = _to_machine_profile(document, resolved_path)
+    issues, warnings = check_profile(profile)
+    if issues:
+        raise ProfileValidationError(resolved_path, issues)
+    return replace(profile, warnings=tuple(warnings))
+
+
+def _read(path: Path) -> dict[str, Any]:
+    def refuse(message: str) -> ProfileValidationError:
+        issue = ProfileIssue("Datei", "ein lesbares Profil", "etwas anderes", message)
+        return ProfileValidationError(path, [issue])
+
     try:
-        raw_document = resolved_path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError as error:
-        message = f"Profile file not found: {resolved_path}"
-        raise ProfileValidationError(message) from error
+        raise refuse("Es gibt sie nicht.") from error
     except (OSError, UnicodeDecodeError) as error:
-        raise ProfileValidationError(f"Profile {resolved_path} is unreadable: {error}") from error
-
-    if "TODO" in raw_document:
-        message = (
-            f"Profile {resolved_path} is not ready: unresolved TODO placeholder found. "
-            "Replace every TODO with a reviewed machine value before loading this profile."
+        raise refuse(f"Sie lässt sich nicht lesen: {error}") from error
+    open_lines = [str(n) for n, line in enumerate(text.splitlines(), start=1) if "TODO" in line]
+    if open_lines:
+        # SAFETY: A template must never run by accident, not even with plausible values in it.
+        issue = ProfileIssue(
+            f"Zeile {', '.join(open_lines)}",
+            "ein geprüfter Wert der Maschine",
+            "TODO",
+            "Jedes TODO muss weg, auch das in einem Kommentar.",
         )
-        raise ProfileValidationError(message)
-
+        raise ProfileValidationError(path, [issue])
     try:
-        document: dict[str, Any] = tomllib.loads(raw_document)
+        document: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
-        message = f"Profile {resolved_path} contains invalid TOML: {error}"
-        raise ProfileValidationError(message) from error
-
+        raise refuse(f"Sie ist kein gültiges TOML: {error}") from error
     # Leer stand der Abschnitt in der alten Vorlage. Dann fehlt nichts.
     if document.pop("custom_hal", {}) not in ({}, {"lines": []}):
         # SAFETY: Its lines ran as commands, some of them with the rights of the system (B-37).
         # Leaving them out without a word would be dangerous, too.
-        message = (
-            f'Profile {resolved_path} is invalid:\n- $["custom_hal"]: Expected no such section, '
-            "because own HAL lines belong into /etc/xoriancnc/custom.hal, which only root can "
-            "change (ADR-0028); found one."
+        issue = ProfileIssue(
+            "custom_hal",
+            "kein solcher Abschnitt",
+            "einer",
+            "Eigene HAL-Zeilen gehören in die Datei /etc/xoriancnc/custom.hal, die nur root ändern "
+            "kann (ADR-0028).",
         )
-        raise ProfileValidationError(message)
+        raise ProfileValidationError(path, [issue])
+    return document
 
-    validator = schema_validator or ApiSchemaValidator()
-    try:
-        validator.validate_profile(document)
-    except SchemaValidationError as error:
-        message = f"Profile {resolved_path} is invalid:\n{error}"
-        raise ProfileValidationError(message) from error
 
-    profile = _to_machine_profile(document, resolved_path)
-    _validate_semantics(profile)
-    return profile
+def _upgraded(path: Path, document: dict[str, Any]) -> dict[str, Any]:
+    """Setze ein Profil der ersten Fassung um, soweit das ohne Raten geht."""
+    if "profile_version" in document:
+        return document
+    controller = document.get("controller")
+    if isinstance(controller, dict) and controller.get("type") == "mesa":
+        issue = ProfileIssue(
+            "profile_version",
+            f"{PROFILE_VERSION}",
+            "nichts",
+            "Dieses Profil stammt aus der ersten Fassung. Sie nannte Pins, die es an den Klemmen "
+            "der Karte nicht gibt, und damit lief keine Maschine. Bitte mit der Vorlage "
+            "profiles/vorlage-mesa.toml neu beginnen.",
+        )
+        raise ProfileValidationError(path, [issue])
+    # Mehr hat sich für den Simulator nicht geändert. Was hier unbekannt ist, meldet das Schema.
+    changed = {
+        key: value
+        for key, value in document.items()
+        if key not in {"network", "program", "diagnostics", "safety"}
+    }
+    for section, names in (("machine", ("type", "units")), ("spindle", ("control", "analog"))):
+        if isinstance(changed.get(section), dict):
+            changed[section] = _without(changed[section], *names)
+    axes = changed.get("axes")
+    if isinstance(axes, dict):
+        changed["axes"] = {name: _upgraded_axis(axis) for name, axis in axes.items()}
+    probe = changed.get("probe")
+    if isinstance(probe, dict) and isinstance(probe.get("input"), dict):
+        signal = probe["input"]
+        contact = "normally_closed" if signal.get("invert") else "normally_open"
+        changed["probe"] = {**probe, "input": {"input": signal.get("gpio"), "contact": contact}}
+    return {"profile_version": PROFILE_VERSION, **changed}
+
+
+def _upgraded_axis(axis: object) -> object:
+    if not isinstance(axis, dict):
+        return axis
+    changed = _without(axis, "drive", "limits")
+    if isinstance(changed.get("homing"), dict):
+        changed["homing"] = {"method": "switch", **changed["homing"]}
+    return changed
+
+
+def _without(section: dict[str, Any], *names: str) -> dict[str, Any]:
+    return {key: value for key, value in section.items() if key not in names}
 
 
 def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineProfile:
-    machine = _as_mapping(document["machine"])
-    controller = _as_mapping(document["controller"])
-    raw_axes = _as_mapping(document["axes"])
-    axes = {
-        axis_name: _to_axis_profile(_as_mapping(raw_axes[axis_name]))
-        for axis_name in ("x", "y", "z")
-    }
-    spindle_data = _as_mapping(document["spindle"])
-    program_data = _as_mapping(document["program"])
-    safety = _as_mapping(document["safety"]) if "safety" in document else None
-    diagnostics = _as_mapping(document["diagnostics"]) if "diagnostics" in document else None
-    probe = _to_probe_profile(_as_mapping(document["probe"])) if "probe" in document else None
-
-    analog = (
-        _to_analog_spindle(_as_mapping(spindle_data["analog"]))
-        if "analog" in spindle_data
-        else None
-    )
-    modbus = (
-        _to_modbus_profile(_as_mapping(spindle_data["modbus"]))
-        if "modbus" in spindle_data
-        else None
-    )
+    controller = document["controller"]
+    is_mesa = controller["type"] == "mesa"
+    coolant = document.get("coolant", {})
     return MachineProfile(
         source_path=source_path,
         runtime_name=source_path.stem,
-        machine_name=_as_string(machine["name"]),
-        controller_type=_as_string(controller["type"]),
-        controller_board=_as_string(controller["board"]) if "board" in controller else None,
-        controller_ip=_as_string(controller["ip"]) if "ip" in controller else None,
-        axes=axes,
-        spindle=SpindleProfile(
-            control=_as_string(spindle_data["control"]),
-            rpm_min=_as_number(spindle_data["rpm_min"]),
-            rpm_max=_as_number(spindle_data["rpm_max"]),
-            analog=analog,
-            modbus=modbus,
+        machine_name=document["machine"]["name"],
+        controller_type=controller["type"],
+        controller_board=controller["board"] if is_mesa else None,
+        controller_ip=controller["ip"] if is_mesa else None,
+        axes={name: _to_axis(document["axes"][name]) for name in ("x", "y", "z")},
+        spindle=_to_spindle(document["spindle"]),
+        coolant=CoolantProfile(
+            flood=_to_terminal(coolant.get("flood")), mist=_to_terminal(coolant.get("mist"))
         ),
-        program=ProgramProfile(dry_run_z_lift_mm=_as_number(program_data["dry_run_z_lift_mm"])),
-        probe=probe,
-        estop_feedback=_to_input_signal(_as_mapping(safety["estop_feedback"])) if safety else None,
-        simulated_io=_as_boolean(diagnostics["simulated_io"]) if diagnostics else False,
+        probe=_to_probe_profile(document["probe"]) if "probe" in document else None,
+        estop_feedback=_to_input(document.get("safety", {}).get("estop_feedback")),
     )
 
 
-def _to_axis_profile(raw_axis: dict[str, object]) -> AxisProfile:
-    homing = _as_mapping(raw_axis["homing"])
-    raw_limits = _as_mapping(raw_axis["limits"]) if "limits" in raw_axis else None
-    limits = (
-        {name: _to_input_signal(_as_mapping(value)) for name, value in raw_limits.items()}
-        if raw_limits is not None
-        else None
-    )
+def _to_axis(raw: Mapping[str, Any]) -> AxisProfile:
     return AxisProfile(
-        travel_min_mm=_as_number(raw_axis["travel_min_mm"]),
-        travel_max_mm=_as_number(raw_axis["travel_max_mm"]),
-        max_velocity_mm_min=_as_number(raw_axis["max_velocity_mm_min"]),
-        max_accel_mm_s2=_as_number(raw_axis["max_accel_mm_s2"]),
-        homing=HomingProfile(
-            sequence=_as_integer(homing["sequence"]),
-            direction=_as_string(homing["direction"]),
-            velocity_mm_min=_as_number(homing["velocity_mm_min"]),
-        ),
-        drive=_to_drive(_as_mapping(raw_axis["drive"])) if "drive" in raw_axis else None,
-        limits=limits,
+        travel_min_mm=float(raw["travel_min_mm"]),
+        travel_max_mm=float(raw["travel_max_mm"]),
+        max_velocity_mm_min=float(raw["max_velocity_mm_min"]),
+        max_accel_mm_s2=float(raw["max_accel_mm_s2"]),
+        homing=_to_homing(raw["homing"]),
+        drive=_to_drive(raw["drive"]) if "drive" in raw else None,
+        switches={
+            name: signal
+            for name, value in raw.get("switches", {}).items()
+            if (signal := _to_input(value)) is not None
+        },
     )
 
 
-def _to_drive(raw_drive: dict[str, object]) -> StepDirDrive | ServoDrive:
-    drive_type = _as_string(raw_drive["type"])
-    if drive_type == "step_dir":
-        return StepDirDrive(
-            channel=_as_integer(raw_drive["channel"]),
-            position_scale=_as_number(raw_drive["position_scale"]),
-            step_gpio=_as_integer(raw_drive["step_gpio"]),
-            dir_gpio=_as_integer(raw_drive["dir_gpio"]),
-            invert_step=_as_boolean(raw_drive["invert_step"]),
-            invert_dir=_as_boolean(raw_drive["invert_dir"]),
-        )
-    pid = _as_mapping(raw_drive["pid"])
-    return ServoDrive(
-        encoder_channel=_as_integer(raw_drive["encoder_channel"]),
-        pwm_channel=_as_integer(raw_drive["pwm_channel"]),
-        position_scale=_as_number(raw_drive["position_scale"]),
-        enable_gpio=_as_integer(raw_drive["enable_gpio"]),
-        invert_enable=_as_boolean(raw_drive["invert_enable"]),
-        pid=PidSettings(
-            p=_as_number(pid["p"]),
-            i=_as_number(pid["i"]),
-            d=_as_number(pid["d"]),
-            ff0=_as_number(pid["ff0"]),
-            deadband=_as_number(pid["deadband"]),
-            max_output=_as_number(pid["max_output"]),
-        ),
+def _to_homing(raw: Mapping[str, Any]) -> SwitchHoming | ManualHoming:
+    if raw["method"] == "manual":
+        return ManualHoming(at_mm=float(raw["at_mm"]))
+    return SwitchHoming(
+        sequence=raw["sequence"],
+        direction=raw["direction"],
+        velocity_mm_min=float(raw["velocity_mm_min"]),
+        backoff_mm=float(raw.get("backoff_mm", DEFAULT_BACKOFF_MM)),
     )
 
 
-def _to_input_signal(raw_signal: dict[str, object]) -> InputSignal:
-    return InputSignal(
-        gpio=_as_integer(raw_signal["gpio"]), invert=_as_boolean(raw_signal["invert"])
+def _to_drive(raw: Mapping[str, Any]) -> StepDirDrive:
+    enable = raw.get("enable")
+    return StepDirDrive(
+        channel=raw["channel"],
+        steps_per_mm=float(raw["steps_per_mm"]),
+        reverse=raw["reverse"],
+        times=_to_times(raw),
+        enable=DriveEnable(enable["output"], enable["inverted"]) if enable else None,
+        fault=_to_input(raw.get("fault")),
     )
 
 
-def _to_probe_profile(raw_probe: dict[str, object]) -> ProbeProfile:
-    """Überführe den bereits schema-validen Antastblock in feste Werte."""
-    toolsetter = (
-        _to_probe_toolsetter(_as_mapping(raw_probe["toolsetter"]))
-        if "toolsetter" in raw_probe
-        else None
+def _to_times(raw: Mapping[str, Any]) -> PulseTimes:
+    return PulseTimes(
+        pulse_ns=raw["pulse_ns"],
+        pause_ns=raw["pause_ns"],
+        dir_setup_ns=raw["dir_setup_ns"],
+        dir_hold_ns=raw["dir_hold_ns"],
     )
-    simulation = _as_mapping(raw_probe["simulation"]) if "simulation" in raw_probe else None
-    trigger = (
-        _to_machine_position(_as_mapping(simulation["trigger_position_machine_mm"]))
-        if simulation is not None
-        else None
+
+
+def _to_spindle(raw: Mapping[str, Any]) -> SpindleProfile:
+    clock = raw.get("step_dir")
+    return SpindleProfile(
+        rpm_min=float(raw["rpm_min"]),
+        rpm_max=float(raw["rpm_max"]),
+        output=raw.get("output"),
+        enable=_to_terminal(raw.get("enable")),
+        reverse=_to_terminal(raw.get("reverse")),
+        spinup_s=float(raw["spinup_s"]) if "spinup_s" in raw else None,
+        at_speed=_to_input(raw.get("at_speed")),
+        fault=_to_input(raw.get("fault")),
+        step_dir=SpindleStepDir(clock["channel"], float(clock["steps_per_rev"]), _to_times(clock))
+        if clock
+        else None,
+        modbus=_to_modbus_profile(raw["modbus"]) if "modbus" in raw else None,
     )
+
+
+def _to_terminal(raw: Mapping[str, Any] | None) -> Terminal | None:
+    return raw["output"] if raw else None
+
+
+def _to_input(raw: Mapping[str, Any] | None) -> InputSignal | None:
+    return InputSignal(raw["input"], raw["contact"]) if raw else None
+
+
+def _to_probe_profile(raw: Mapping[str, Any]) -> ProbeProfile:
+    toolsetter, simulation = raw.get("toolsetter"), raw.get("simulation")
+    signal = raw["input"]
     return ProbeProfile(
-        tip_diameter_mm=_as_number(raw_probe["tip_diameter_mm"]),
-        input=_to_input_signal(_as_mapping(raw_probe["input"])),
-        fast_feed_mm_min=_as_number(raw_probe["fast_feed_mm_min"]),
-        fine_feed_mm_min=_as_number(raw_probe["fine_feed_mm_min"]),
-        max_search_distance_mm=_as_number(raw_probe["max_search_distance_mm"]),
-        retract_distance_mm=_as_number(raw_probe["retract_distance_mm"]),
-        toolsetter=toolsetter,
-        simulation_trigger_position_mm=trigger,
+        tip_diameter_mm=float(raw["tip_diameter_mm"]),
+        input=InputSignal(signal["input"], signal["contact"]),
+        fast_feed_mm_min=float(raw["fast_feed_mm_min"]),
+        fine_feed_mm_min=float(raw["fine_feed_mm_min"]),
+        max_search_distance_mm=float(raw["max_search_distance_mm"]),
+        retract_distance_mm=float(raw["retract_distance_mm"]),
+        toolsetter=ProbeToolsetterProfile(
+            position_machine_mm=_to_position(toolsetter["position_machine_mm"]),
+            reference_height_mm=float(toolsetter["reference_height_mm"]),
+        )
+        if toolsetter
+        else None,
+        simulation_trigger_position_mm=_to_position(simulation["trigger_position_machine_mm"])
+        if simulation
+        else None,
     )
 
 
-def _to_probe_toolsetter(raw_toolsetter: dict[str, object]) -> ProbeToolsetterProfile:
-    return ProbeToolsetterProfile(
-        position_machine_mm=_to_machine_position(
-            _as_mapping(raw_toolsetter["position_machine_mm"])
-        ),
-        reference_height_mm=_as_number(raw_toolsetter["reference_height_mm"]),
-    )
+def _to_position(raw: Mapping[str, Any]) -> tuple[float, float, float]:
+    return float(raw["x"]), float(raw["y"]), float(raw["z"])
 
 
-def _to_machine_position(raw_position: dict[str, object]) -> tuple[float, float, float]:
-    return (
-        _as_number(raw_position["x"]),
-        _as_number(raw_position["y"]),
-        _as_number(raw_position["z"]),
-    )
-
-
-def _to_analog_spindle(raw_analog: dict[str, object]) -> AnalogSpindle:
-    return AnalogSpindle(
-        pwm_channel=_as_integer(raw_analog["pwm_channel"]),
-        enable_gpio=_as_integer(raw_analog["enable_gpio"]),
-        invert_enable=_as_boolean(raw_analog["invert_enable"]),
-    )
-
-
-def _to_modbus_profile(raw_modbus: dict[str, object]) -> ModbusProfile:
-    raw_registers = _as_mapping(raw_modbus["registers"])
-    raw_fault_texts = _as_mapping(raw_modbus["fault_texts"])
+def _to_modbus_profile(raw: Mapping[str, Any]) -> ModbusProfile:
     return ModbusProfile(
-        transport=_as_string(raw_modbus["transport"]),
-        device=_as_string(raw_modbus["device"]) if "device" in raw_modbus else None,
-        baudrate=_as_integer(raw_modbus["baudrate"]) if "baudrate" in raw_modbus else None,
-        parity=_as_string(raw_modbus["parity"]) if "parity" in raw_modbus else None,
-        slave_id=_as_integer(raw_modbus["slave_id"]) if "slave_id" in raw_modbus else None,
-        timeout_ms=_as_integer(raw_modbus["timeout_ms"]),
-        poll_interval_ms=_as_integer(raw_modbus["poll_interval_ms"]),
-        failure_threshold=_as_integer(raw_modbus["failure_threshold"]),
+        transport=raw["transport"],
+        device=raw.get("device"),
+        baudrate=raw.get("baudrate"),
+        parity=raw.get("parity"),
+        slave_id=raw.get("slave_id"),
+        timeout_ms=raw["timeout_ms"],
+        poll_interval_ms=raw["poll_interval_ms"],
+        failure_threshold=raw["failure_threshold"],
         registers={
-            name: _to_modbus_register(_as_mapping(value)) for name, value in raw_registers.items()
+            name: ModbusRegister(
+                address=register["address"],
+                data_type=register["data_type"],
+                scale=float(register["scale"]),
+                unit=register["unit"],
+                byte_order=register["byte_order"],
+                word_order=register["word_order"],
+            )
+            for name, register in raw["registers"].items()
         },
-        fault_texts={int(key): _as_string(value) for key, value in raw_fault_texts.items()},
+        fault_texts={int(number): text for number, text in raw["fault_texts"].items()},
     )
-
-
-def _to_modbus_register(raw_register: dict[str, object]) -> ModbusRegister:
-    return ModbusRegister(
-        address=_as_integer(raw_register["address"]),
-        data_type=_as_string(raw_register["data_type"]),
-        scale=_as_number(raw_register["scale"]),
-        unit=_as_string(raw_register["unit"]),
-        byte_order=_as_string(raw_register["byte_order"]),
-        word_order=_as_string(raw_register["word_order"]),
-    )
-
-
-def _validate_semantics(profile: MachineProfile) -> None:
-    errors: list[str] = []
-    for axis_name, axis in profile.axes.items():
-        _append_non_finite_errors(
-            errors,
-            {
-                f'$["axes"]["{axis_name}"]["travel_min_mm"]': axis.travel_min_mm,
-                f'$["axes"]["{axis_name}"]["travel_max_mm"]': axis.travel_max_mm,
-                f'$["axes"]["{axis_name}"]["max_velocity_mm_min"]': axis.max_velocity_mm_min,
-                f'$["axes"]["{axis_name}"]["max_accel_mm_s2"]': axis.max_accel_mm_s2,
-                f'$["axes"]["{axis_name}"]["homing"]["velocity_mm_min"]': axis.homing.velocity_mm_min,
-            },
-        )
-        if axis.travel_min_mm >= axis.travel_max_mm:
-            errors.append(
-                f'$["axes"]["{axis_name}"]: Expected travel_min_mm < travel_max_mm; found {axis.travel_min_mm} >= {axis.travel_max_mm}.'
-            )
-        if axis.homing.velocity_mm_min > axis.max_velocity_mm_min:
-            errors.append(
-                f'$["axes"]["{axis_name}"]["homing"]["velocity_mm_min"]: Expected a value no greater than max_velocity_mm_min; found {axis.homing.velocity_mm_min} > {axis.max_velocity_mm_min}.'
-            )
-
-    numbers = sorted({axis.homing.sequence for axis in profile.axes.values()})
-    if numbers[0] > 1 or numbers != list(range(numbers[0], numbers[0] + len(numbers))):
-        # SAFETY: LinuxCNC stops homing at a gap and tells nobody. The axes behind it stay where they
-        # are, although the operator was told that they would move.
-        errors.append(
-            f'$["axes"]["*"]["homing"]["sequence"]: Expected numbers from 0 or 1 without a gap, equal ones move together; found {", ".join(map(str, numbers))}.'
-        )
-
-    z = profile.axes["z"]
-    if z.travel_max_mm != 0.0:
-        # SAFETY: Before every tool change, and at G53 G0 Z0, Z moves to zero, not to its upper
-        # limit. With 0..120 that would be into the table.
-        errors.append(
-            f'$["axes"]["z"]["travel_max_mm"]: Expected 0, because Z moves to machine zero before every tool change and that has to be the top; found {z.travel_max_mm}. Use travel_min_mm = {z.travel_min_mm - z.travel_max_mm:g} instead of {z.travel_min_mm:g}, and shift every other Z in machine coordinates as well.'
-        )
-
-    _append_non_finite_errors(
-        errors,
-        {
-            '$["spindle"]["rpm_min"]': profile.spindle.rpm_min,
-            '$["spindle"]["rpm_max"]': profile.spindle.rpm_max,
-        },
-    )
-    if profile.spindle.rpm_min > profile.spindle.rpm_max:
-        errors.append(
-            f'$["spindle"]: Expected rpm_min <= rpm_max; found {profile.spindle.rpm_min} > {profile.spindle.rpm_max}.'
-        )
-    _validate_modbus_semantics(profile.spindle.modbus, errors)
-    _append_non_finite_errors(
-        errors, {'$["program"]["dry_run_z_lift_mm"]': profile.program.dry_run_z_lift_mm}
-    )
-    _validate_probe_semantics(profile, errors)
-    if not profile.machine_name.isprintable():
-        # SAFETY: A line break would begin a line of its own in the INI, and LinuxCNC runs some.
-        errors.append('$["machine"]["name"]: Expected only printable characters; found others.')
-    if not profile.runtime_name:
-        errors.append("$: Expected a profile filename with a non-empty stem; found an empty stem.")
-    if profile.controller_type == "mesa":
-        _validate_mesa_semantics(profile, errors)
-
-    if errors:
-        formatted_errors = "\n".join(f"- {error}" for error in errors)
-        raise ProfileValidationError(
-            f"Profile {profile.source_path} is invalid:\n{formatted_errors}"
-        )
-
-
-def _validate_mesa_semantics(profile: MachineProfile, errors: list[str]) -> None:
-    gpio_assignments: dict[int, str] = {}
-    channel_assignments: dict[tuple[str, int], str] = {}
-    for axis_name, axis in profile.axes.items():
-        path = f'$["axes"]["{axis_name}"]'
-        if axis.drive is None:
-            errors.append(f'{path}["drive"]: Mesa axes require a drive.')
-            continue
-        if isinstance(axis.drive, StepDirDrive):
-            _register_channel(
-                channel_assignments,
-                "stepgen",
-                axis.drive.channel,
-                f'{path}["drive"]["channel"]',
-                errors,
-            )
-            _register_gpio(
-                gpio_assignments, axis.drive.step_gpio, f'{path}["drive"]["step_gpio"]', errors
-            )
-            _register_gpio(
-                gpio_assignments, axis.drive.dir_gpio, f'{path}["drive"]["dir_gpio"]', errors
-            )
-            _append_non_finite_errors(
-                errors, {f'{path}["drive"]["position_scale"]': axis.drive.position_scale}
-            )
-        else:
-            _register_channel(
-                channel_assignments,
-                "encoder",
-                axis.drive.encoder_channel,
-                f'{path}["drive"]["encoder_channel"]',
-                errors,
-            )
-            _register_channel(
-                channel_assignments,
-                "pwmgen",
-                axis.drive.pwm_channel,
-                f'{path}["drive"]["pwm_channel"]',
-                errors,
-            )
-            _register_gpio(
-                gpio_assignments, axis.drive.enable_gpio, f'{path}["drive"]["enable_gpio"]', errors
-            )
-            _append_non_finite_errors(
-                errors,
-                {
-                    f'{path}["drive"]["position_scale"]': axis.drive.position_scale,
-                    f'{path}["drive"]["pid"]["p"]': axis.drive.pid.p,
-                    f'{path}["drive"]["pid"]["i"]': axis.drive.pid.i,
-                    f'{path}["drive"]["pid"]["d"]': axis.drive.pid.d,
-                    f'{path}["drive"]["pid"]["ff0"]': axis.drive.pid.ff0,
-                    f'{path}["drive"]["pid"]["deadband"]': axis.drive.pid.deadband,
-                    f'{path}["drive"]["pid"]["max_output"]': axis.drive.pid.max_output,
-                },
-            )
-        for limit_name, signal in (axis.limits or {}).items():
-            _register_gpio(
-                gpio_assignments, signal.gpio, f'{path}["limits"]["{limit_name}"]["gpio"]', errors
-            )
-
-    if profile.estop_feedback is not None:
-        _register_gpio(
-            gpio_assignments,
-            profile.estop_feedback.gpio,
-            '$["safety"]["estop_feedback"]["gpio"]',
-            errors,
-        )
-    if profile.spindle.analog is not None:
-        analog = profile.spindle.analog
-        _register_channel(
-            channel_assignments,
-            "pwmgen",
-            analog.pwm_channel,
-            '$["spindle"]["analog"]["pwm_channel"]',
-            errors,
-        )
-        _register_gpio(
-            gpio_assignments, analog.enable_gpio, '$["spindle"]["analog"]["enable_gpio"]', errors
-        )
-    if profile.probe is not None:
-        _register_gpio(
-            gpio_assignments, profile.probe.input.gpio, '$["probe"]["input"]["gpio"]', errors
-        )
-
-
-def _validate_probe_semantics(profile: MachineProfile, errors: list[str]) -> None:
-    """Prüfe explizite Antastwerte, ohne sichere Bewegungswerte zu erfinden."""
-    probe = profile.probe
-    if probe is None:
-        return
-    _append_non_finite_errors(
-        errors,
-        {
-            '$["probe"]["tip_diameter_mm"]': probe.tip_diameter_mm,
-            '$["probe"]["fast_feed_mm_min"]': probe.fast_feed_mm_min,
-            '$["probe"]["fine_feed_mm_min"]': probe.fine_feed_mm_min,
-            '$["probe"]["max_search_distance_mm"]': probe.max_search_distance_mm,
-            '$["probe"]["retract_distance_mm"]': probe.retract_distance_mm,
-        },
-    )
-    if probe.fine_feed_mm_min > probe.fast_feed_mm_min:
-        errors.append(
-            '$["probe"]["fine_feed_mm_min"]: Expected a value no greater than fast_feed_mm_min; '
-            f"found {probe.fine_feed_mm_min} > {probe.fast_feed_mm_min}."
-        )
-    if probe.retract_distance_mm >= probe.max_search_distance_mm:
-        errors.append(
-            '$["probe"]["retract_distance_mm"]: Expected a value smaller than max_search_distance_mm; '
-            f"found {probe.retract_distance_mm} >= {probe.max_search_distance_mm}."
-        )
-    if probe.toolsetter is not None:
-        _append_non_finite_errors(
-            errors,
-            {
-                '$["probe"]["toolsetter"]["reference_height_mm"]': probe.toolsetter.reference_height_mm,
-                '$["probe"]["toolsetter"]["position_machine_mm"]["x"]': probe.toolsetter.position_machine_mm[
-                    0
-                ],
-                '$["probe"]["toolsetter"]["position_machine_mm"]["y"]': probe.toolsetter.position_machine_mm[
-                    1
-                ],
-                '$["probe"]["toolsetter"]["position_machine_mm"]["z"]': probe.toolsetter.position_machine_mm[
-                    2
-                ],
-            },
-        )
-        _append_position_limit_errors(
-            profile,
-            probe.toolsetter.position_machine_mm,
-            '$["probe"]["toolsetter"]["position_machine_mm"]',
-            errors,
-        )
-    if probe.simulation_trigger_position_mm is not None:
-        _append_non_finite_errors(
-            errors,
-            {
-                '$["probe"]["simulation"]["trigger_position_machine_mm"]["x"]': probe.simulation_trigger_position_mm[
-                    0
-                ],
-                '$["probe"]["simulation"]["trigger_position_machine_mm"]["y"]': probe.simulation_trigger_position_mm[
-                    1
-                ],
-                '$["probe"]["simulation"]["trigger_position_machine_mm"]["z"]': probe.simulation_trigger_position_mm[
-                    2
-                ],
-            },
-        )
-        _append_position_limit_errors(
-            profile,
-            probe.simulation_trigger_position_mm,
-            '$["probe"]["simulation"]["trigger_position_machine_mm"]',
-            errors,
-        )
-
-
-def _append_position_limit_errors(
-    profile: MachineProfile,
-    position: tuple[float, float, float],
-    path: str,
-    errors: list[str],
-) -> None:
-    """Prüfe einen profilierten Maschinenpunkt gegen die bekannten Achsgrenzen."""
-    for axis_name, value in zip(("x", "y", "z"), position, strict=True):
-        axis = profile.axes[axis_name]
-        if not math.isfinite(value) or axis.travel_min_mm <= value <= axis.travel_max_mm:
-            continue
-        errors.append(
-            f'{path}["{axis_name}"]: Expected a value within '
-            f"{axis.travel_min_mm}..{axis.travel_max_mm}; found {value}."
-        )
-
-
-def _validate_modbus_semantics(modbus: ModbusProfile | None, errors: list[str]) -> None:
-    if modbus is None:
-        return
-    values: dict[str, float] = {}
-    for name, register in modbus.registers.items():
-        values[f'$["spindle"]["modbus"]["registers"]["{name}"]["scale"]'] = register.scale
-    _append_non_finite_errors(errors, values)
-    if (
-        modbus.transport == "rtu"
-        and modbus.device is not None
-        and not modbus.device.startswith("/dev/serial/by-id/")
-    ):
-        errors.append(
-            '$["spindle"]["modbus"]["device"]: Expected a stable /dev/serial/by-id/ path.'
-        )
-
-
-def _register_gpio(assignments: dict[int, str], gpio: int, path: str, errors: list[str]) -> None:
-    existing = assignments.setdefault(gpio, path)
-    if existing != path:
-        errors.append(
-            f"{path}: GPIO {gpio} is already assigned at {existing}; duplicate pin mappings are unsafe."
-        )
-
-
-def _register_channel(
-    assignments: dict[tuple[str, int], str], kind: str, channel: int, path: str, errors: list[str]
-) -> None:
-    key = (kind, channel)
-    existing = assignments.setdefault(key, path)
-    if existing != path:
-        errors.append(f"{path}: {kind} channel {channel} is already assigned at {existing}.")
-
-
-def _append_non_finite_errors(errors: list[str], values: dict[str, float]) -> None:
-    for path, value in values.items():
-        if not math.isfinite(value):
-            errors.append(f"{path}: Expected a finite number; found {value!r}.")
-
-
-def _as_mapping(value: object) -> dict[str, object]:
-    if isinstance(value, dict):
-        return {str(key): item for key, item in value.items()}
-    raise TypeError(f"Expected an object after schema validation, found {type(value).__name__}.")
-
-
-def _as_string(value: object) -> str:
-    if isinstance(value, str):
-        return value
-    raise TypeError(f"Expected a string after schema validation, found {type(value).__name__}.")
-
-
-def _as_number(value: object) -> float:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    raise TypeError(f"Expected a number after schema validation, found {type(value).__name__}.")
-
-
-def _as_integer(value: object) -> int:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    raise TypeError(f"Expected an integer after schema validation, found {type(value).__name__}.")
-
-
-def _as_boolean(value: object) -> bool:
-    if isinstance(value, bool):
-        return value
-    raise TypeError(f"Expected a boolean after schema validation, found {type(value).__name__}.")

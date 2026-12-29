@@ -1,0 +1,574 @@
+"""Passt das Profil in sich zusammen und zur Karte? (ADR-0029)
+
+Fehler verhindern die Aktivierung, Warnungen bestätigt der Bediener einzeln.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, fields, is_dataclass
+from typing import Final, Literal
+
+from config.issues import ProfileIssue
+from config.profile import (
+    AxisProfile,
+    InputSignal,
+    MachineProfile,
+    ManualHoming,
+    ProbeProfile,
+    ProfileWarning,
+    PulseTimes,
+    SwitchHoming,
+    Terminal,
+)
+
+LONGEST_BRAKING_SECONDS: Final = 1.0
+"""Länger lässt die Freigabekette den Achsen ohne Aufsicht nicht zum Bremsen (ADR-0024)."""
+
+# SAFETY: The step generator needs a reserve to catch up after a late cycle. Without it the axis
+# falls behind at full speed, and LinuxCNC stops the program with a following error.
+STEP_RATE_RESERVE: Final = 1.25
+
+Kind = Literal["estop", "limit", "home", "drive_fault", "spindle_fault", "at_speed", "probe"]
+_FAULTS: Final = frozenset({"drive_fault", "spindle_fault"})
+_ENDS: Final[Mapping[str, str]] = {"min": "minus", "max": "plus"}
+
+
+@dataclass(frozen=True)
+class _Use:
+    """Wofür ein Eingang da ist."""
+
+    path: str
+    kind: Kind
+    label: str
+    signal: InputSignal
+    axis: str = ""
+    side: str = ""
+
+
+def check_profile(profile: MachineProfile) -> tuple[list[ProfileIssue], list[ProfileWarning]]:
+    """Nenne alle Fehler und, wenn es keine gibt, alle Warnungen."""
+    issues = [*_not_finite(profile), *_general_issues(profile)]
+    if profile.has_card:
+        issues += _card_issues(profile)
+    if issues:
+        return issues, []
+    of_the_card = _card_warnings(profile) if profile.has_card else ()
+    return [], [*_general_warnings(profile), *of_the_card]
+
+
+# ---- Fehler, die es auch im Simulator gibt -------------------------------------------------------
+
+
+def _general_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
+    if not profile.machine_name.isprintable():
+        # SAFETY: A line break would begin a line of its own in the INI, and LinuxCNC runs some.
+        yield ProfileIssue(
+            "machine.name",
+            "nur druckbare Zeichen",
+            "andere",
+            "Ein Zeilenumbruch begänne eine eigene Zeile in der Konfiguration von LinuxCNC.",
+        )
+    if not profile.runtime_name:
+        yield ProfileIssue("Datei", "ein Name vor .toml", "keiner", "So heißt das Profil.")
+    for name, axis in profile.axes.items():
+        yield from _axis_issues(f"axes.{name}", axis)
+    z = profile.axes["z"]
+    if z.travel_max_mm != 0.0:
+        # SAFETY: Before every tool change, and at G53 G0 Z0, Z moves to zero, not to its upper
+        # limit. With 0..120 that would be into the table.
+        yield ProfileIssue(
+            "axes.z.travel_max_mm",
+            "0",
+            _number(z.travel_max_mm),
+            "Vor jedem Werkzeugwechsel fährt Z auf die Maschinennull, und die muss oben liegen. "
+            f"Statt travel_min_mm = {_number(z.travel_min_mm)} also "
+            f"{_number(z.travel_min_mm - z.travel_max_mm)} eintragen und jede andere Höhe in "
+            "Maschinenkoordinaten ebenso verschieben.",
+        )
+    numbers = sorted({homing.sequence for homing in _homing_on_switches(profile).values()})
+    if numbers and (numbers[0] > 1 or numbers != [*range(numbers[0], numbers[0] + len(numbers))]):
+        # SAFETY: LinuxCNC stops homing at a gap and tells nobody. The axes behind it stay where
+        # they are, although the operator was told that they would move.
+        yield ProfileIssue(
+            "axes.*.homing.sequence",
+            "Nummern ab 0 oder 1 ohne Lücke",
+            ", ".join(map(str, numbers)),
+            "An einer Lücke hört LinuxCNC auf und sagt nichts. Gleiche Nummern fahren zusammen.",
+        )
+    spindle = profile.spindle
+    if spindle.rpm_min > spindle.rpm_max:
+        yield ProfileIssue(
+            "spindle.rpm_min",
+            f"höchstens rpm_max, also {_number(spindle.rpm_max)}",
+            _number(spindle.rpm_min),
+            "Sonst gäbe es keine erlaubte Drehzahl.",
+        )
+    device = spindle.modbus.device if spindle.modbus else None
+    if device is not None and not device.startswith("/dev/serial/by-id/"):
+        yield ProfileIssue(
+            "spindle.modbus.device",
+            "ein Pfad unter /dev/serial/by-id/",
+            f"„{device}“",
+            "Nur dort bleibt der Name nach dem Umstecken gleich.",
+        )
+    if profile.probe is not None:
+        yield from _probe_issues(profile, profile.probe)
+
+
+def _axis_issues(path: str, axis: AxisProfile) -> Iterator[ProfileIssue]:
+    low, high = axis.travel_min_mm, axis.travel_max_mm
+    if low >= high:
+        yield ProfileIssue(
+            f"{path}.travel_min_mm",
+            f"weniger als travel_max_mm, also unter {_number(high)}",
+            _number(low),
+            "Sonst hätte die Achse keinen Verfahrweg.",
+        )
+        return
+    homing = axis.homing
+    if isinstance(homing, ManualHoming):
+        if not low <= homing.at_mm <= high:
+            yield ProfileIssue(
+                f"{path}.homing.at_mm",
+                f"eine Stelle zwischen {_number(low)} und {_number(high)}",
+                _number(homing.at_mm),
+                "Die Marke liegt im Verfahrweg, sonst stünde die Achse danach außerhalb.",
+            )
+        return
+    if homing.velocity_mm_min > axis.max_velocity_mm_min:
+        yield ProfileIssue(
+            f"{path}.homing.velocity_mm_min",
+            f"höchstens max_velocity_mm_min, also {_number(axis.max_velocity_mm_min)}",
+            _number(homing.velocity_mm_min),
+            "Schneller fährt die Achse nie.",
+        )
+    if homing.backoff_mm >= high - low:
+        yield ProfileIssue(
+            f"{path}.homing.backoff_mm",
+            f"weniger als der Verfahrweg, also unter {_number(high - low)}",
+            _number(homing.backoff_mm),
+            "So weit fährt die Achse nach dem Referenzieren von ihrem Schalter weg.",
+        )
+
+
+def _probe_issues(profile: MachineProfile, probe: ProbeProfile) -> Iterator[ProfileIssue]:
+    if probe.fine_feed_mm_min > probe.fast_feed_mm_min:
+        yield ProfileIssue(
+            "probe.fine_feed_mm_min",
+            f"höchstens fast_feed_mm_min, also {_number(probe.fast_feed_mm_min)}",
+            _number(probe.fine_feed_mm_min),
+            "Das zweite Antasten ist das genaue.",
+        )
+    if probe.retract_distance_mm >= probe.max_search_distance_mm:
+        yield ProfileIssue(
+            "probe.retract_distance_mm",
+            f"weniger als max_search_distance_mm, also unter "
+            f"{_number(probe.max_search_distance_mm)}",
+            _number(probe.retract_distance_mm),
+            "Sonst fände das zweite Antasten nichts.",
+        )
+    places = {"probe.simulation.trigger_position_machine_mm": probe.simulation_trigger_position_mm}
+    if probe.toolsetter is not None:
+        places["probe.toolsetter.position_machine_mm"] = probe.toolsetter.position_machine_mm
+    for path, place in places.items():
+        for (name, axis), value in zip(profile.axes.items(), place or (), strict=False):
+            if not axis.travel_min_mm <= value <= axis.travel_max_mm:
+                yield ProfileIssue(
+                    f"{path}.{name}",
+                    f"eine Stelle zwischen {_number(axis.travel_min_mm)} und "
+                    f"{_number(axis.travel_max_mm)}",
+                    _number(value),
+                    "Dorthin muss die Achse fahren können.",
+                )
+
+
+# ---- Fehler an der Karte -------------------------------------------------------------------------
+
+
+def _card_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
+    card, estop, spindle = profile.card, profile.estop_feedback, profile.spindle
+    if estop is not None and not estop.is_normally_closed:
+        # SAFETY: With a normally open contact a torn wire looks like a released button.
+        yield ProfileIssue(
+            "safety.estop_feedback.contact",
+            "„normally_closed“",
+            f"„{estop.contact}“",
+            "Mit einem Schließer bliebe ein abgerissener Draht unbemerkt, und die Steuerung hielte "
+            "einen gedrückten Not-Aus für frei.",
+        )
+    for name, axis in profile.axes.items():
+        path = f"axes.{name}"
+        if isinstance(axis.homing, SwitchHoming) and "home" not in axis.switches:
+            # SAFETY: Without a switch the axis goes on searching for it, into her end stop.
+            yield ProfileIssue(
+                f"{path}.switches.home",
+                "ein Eingang",
+                "nichts",
+                "Die Achse soll an einem Schalter referenzieren. Hängt der Referenzschalter am "
+                "Endschalter, denselben Eingang noch einmal nennen. Gibt es keinen, homing.method "
+                "auf manual stellen.",
+            )
+        if isinstance(axis.homing, ManualHoming) and "home" in axis.switches:
+            yield ProfileIssue(
+                f"{path}.switches.home",
+                "nichts",
+                "ein Eingang",
+                "Bei einer Referenz von Hand sucht niemand diesen Schalter.",
+            )
+        if axis.drive is not None:
+            highest = axis.max_velocity_mm_min / 60.0 * axis.drive.steps_per_mm
+            yield from _too_fast(
+                f"{path}.drive",
+                axis.drive.times,
+                highest,
+                f"{_number(axis.max_velocity_mm_min)} mm/min bei "
+                f"{_number(axis.drive.steps_per_mm)} Schritten je mm",
+                axis.max_velocity_mm_min,
+                "mm/min",
+            )
+    if spindle.output == "analog" and not card.has_analog_output:
+        yield ProfileIssue(
+            "spindle.output",
+            "„step_dir“ oder „on_off“",
+            "„analog“",
+            f"Die {card.label} hat keinen Analogausgang.",
+        )
+    if spindle.step_dir is not None:
+        highest = spindle.rpm_max / 60.0 * spindle.step_dir.steps_per_rev
+        yield from _too_fast(
+            "spindle.step_dir",
+            spindle.step_dir.times,
+            highest,
+            f"{_number(spindle.rpm_max)} U/min bei "
+            f"{_number(spindle.step_dir.steps_per_rev)} Schritten je Umdrehung",
+            spindle.rpm_max,
+            "U/min",
+        )
+    yield from _input_issues(profile)
+    yield from _output_issues(profile)
+    yield from _channel_issues(profile)
+
+
+def _too_fast(
+    path: str, times: PulseTimes, frequency: float, wanted: str, speed: float, unit: str
+) -> Iterator[ProfileIssue]:
+    """Rechne nach, ob der Antrieb so viele Schritte je Sekunde überhaupt erkennt."""
+    possible = times.highest_frequency_hz / STEP_RATE_RESERVE
+    if frequency > possible:
+        yield ProfileIssue(
+            path,
+            f"höchstens {_kilohertz(possible)}",
+            _kilohertz(frequency),
+            f"{wanted} verlangen {_kilohertz(frequency)}. Mit {times.pulse_ns} ns Puls und "
+            f"{times.pause_ns} ns Pause erkennt der Antrieb {_kilohertz(possible)}, das sind "
+            f"{speed * possible / frequency:.0f} {unit}. Eingerechnet ist ein Viertel Reserve. "
+            "Der Antrieb verlöre sonst Schritte.",
+        )
+
+
+def _input_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
+    card = profile.card
+    for number, uses in _uses_by_input(profile).items():
+        if number >= card.inputs:
+            for use in uses:
+                yield ProfileIssue(
+                    f"{use.path}.input",
+                    f"0 bis {card.inputs - 1}",
+                    str(number),
+                    f"Mehr Eingänge hat die {card.label} nicht.",
+                )
+            continue
+        names = _listed(uses)
+        if len({use.signal.contact for use in uses}) > 1:
+            yield ProfileIssue(
+                f"{uses[1].path}.contact",
+                "dieselbe Kontaktart an einem Eingang",
+                "beide",
+                f"{names} hängen an Eingang {number}, einer als Öffner und einer als Schließer.",
+            )
+        elif len(uses) > 1 and not _may_share(profile, uses):
+            yield ProfileIssue(
+                f"{uses[1].path}.input",
+                "ein freier Eingang",
+                str(number),
+                f"{names} können sich keinen Eingang teilen. Erlaubt sind mehrere Endschalter, "
+                "mehrere Störungsmeldungen und der Referenzschalter zusammen mit dem Endschalter, "
+                "zu dem die Achse beim Referenzieren fährt.",
+            )
+
+
+def _may_share(profile: MachineProfile, uses: Sequence[_Use]) -> bool:
+    """Dürfen sie das? Nur, wenn ihr Signal für alle dasselbe bedeutet."""
+    kinds = {use.kind for use in uses}
+    if kinds <= {"limit"} or kinds <= _FAULTS:
+        return True
+    homes = [use for use in uses if use.kind == "home"]
+    if kinds != {"limit", "home"} or len(homes) != 1:
+        return False
+    # SAFETY: While this axis homes, the realtime part looks past the limit switches on this line.
+    # So no other axis may depend on it, and the axis has to run towards one that is on it.
+    axis = homes[0].axis
+    homing = profile.axes[axis].homing
+    ends = {_ENDS[use.side] for use in uses if use.kind == "limit" and use.axis == axis}
+    is_her_own = all(use.axis == axis for use in uses)
+    return is_her_own and isinstance(homing, SwitchHoming) and homing.direction in ends
+
+
+def _output_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
+    card = profile.card
+    known: dict[Terminal, tuple[str, bool | None]] = {}
+    for path, terminal, inverted in _outputs(profile):
+        if not card.has_output(terminal):
+            names = ", ".join(card.spindle_terminals)
+            yield ProfileIssue(
+                f"{path}.output",
+                f"0 bis {card.outputs - 1}" + (f" oder {names}" if names else ""),
+                f"„{terminal}“" if isinstance(terminal, str) else str(terminal),
+                f"Diese Ausgangsklemme hat die {card.label} nicht.",
+            )
+            continue
+        other, other_inverted = known.setdefault(terminal, (path, inverted))
+        # ``None``: kein Antrieb. Nur Freigaben von Antrieben dürfen sich einen Ausgang teilen.
+        if other != path and (inverted is None or inverted != other_inverted):
+            yield ProfileIssue(
+                f"{path}.output",
+                "ein freier Ausgang",
+                str(terminal),
+                f"Er schaltet schon {other}. Teilen dürfen ihn sich nur Antriebe, die alle gleich "
+                "freigegeben werden.",
+            )
+
+
+def _outputs(profile: MachineProfile) -> Iterator[tuple[str, Terminal, bool | None]]:
+    for name, axis in profile.axes.items():
+        if axis.drive is not None and axis.drive.enable is not None:
+            enable = axis.drive.enable
+            yield f"axes.{name}.drive.enable", enable.output, enable.inverted
+    others = {
+        "spindle.enable": profile.spindle.enable,
+        "spindle.reverse": profile.spindle.reverse,
+        "coolant.flood": profile.coolant.flood,
+        "coolant.mist": profile.coolant.mist,
+    }
+    for path, terminal in others.items():
+        if terminal is not None:
+            yield path, terminal, None
+
+
+def _channel_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
+    channels = {
+        f"axes.{name}.drive": axis.drive.channel
+        for name, axis in profile.axes.items()
+        if axis.drive is not None
+    }
+    if profile.spindle.step_dir is not None:
+        channels["spindle.step_dir"] = profile.spindle.step_dir.channel
+    known: dict[int, str] = {}
+    for path, channel in channels.items():
+        if channel >= profile.card.step_channels:
+            yield ProfileIssue(
+                f"{path}.channel",
+                f"0 bis {profile.card.step_channels - 1}",
+                str(channel),
+                f"Mehr Schrittkanäle hat die {profile.card.label} nicht.",
+            )
+        elif (other := known.setdefault(channel, path)) != path:
+            yield ProfileIssue(
+                f"{path}.channel", "ein freier Schrittkanal", str(channel), f"Ihn benutzt {other}."
+            )
+
+
+# ---- Warnungen -----------------------------------------------------------------------------------
+
+
+def _general_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
+    for name, axis in profile.axes.items():
+        if axis.stopping_seconds > LONGEST_BRAKING_SECONDS:
+            speed, seconds = axis.max_velocity_mm_min / 60.0, axis.stopping_seconds
+            yield ProfileWarning(
+                "slow_braking",
+                f"axes.{name}.max_accel_mm_s2",
+                f"Achse {name.upper()} braucht aus voller Fahrt bis zu {seconds:.1f} s und "
+                f"{speed * seconds / 2:.0f} mm, bis sie steht. Fällt die Steuerung aus, endet ihre "
+                f"Freigabe nach {LONGEST_BRAKING_SECONDS:g} s, und sie bleibt ohne Rampe stehen.",
+                f"{speed:g}/{axis.max_accel_mm_s2:g}",
+            )
+    homing = _homing_on_switches(profile)
+    z = homing.get("z")
+    is_first = z is not None and all(
+        z.sequence < other.sequence for name, other in homing.items() if name != "z"
+    )
+    if len(homing) > 1 and z is not None and not (is_first and z.direction == "plus"):
+        yield ProfileWarning(
+            "z_not_first",
+            "axes.z.homing.sequence",
+            "Z fährt beim Referenzieren nicht zuerst nach oben. Steckt ein Werkzeug über oder in "
+            "einem Teil, trifft es beim Fahren von X und Y.",
+            f"{z.direction}/" + "/".join(str(other.sequence) for other in homing.values()),
+        )
+
+
+def _card_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
+    for name, axis in profile.axes.items():
+        label, path = name.upper(), f"axes.{name}"
+        for side, where in (("min", "unteren"), ("max", "oberen")):
+            if side not in axis.switches:
+                yield ProfileWarning(
+                    "no_limit_switch",
+                    f"{path}.switches.{side}",
+                    f"Achse {label} hat am {where} Ende keinen Endschalter. Verliert sie Schritte "
+                    "oder stimmt ihre Referenz nicht, fährt sie dort bis an den Anschlag.",
+                )
+        if isinstance(axis.homing, ManualHoming):
+            yield ProfileWarning(
+                "manual_reference",
+                f"{path}.homing.method",
+                f"Achse {label} referenziert von Hand. Steht sie dabei nicht genau an ihrer Marke, "
+                "liegen Nullpunkte und Verfahrweg um so viel daneben.",
+                f"{axis.homing.at_mm:g}",
+            )
+        if axis.drive is not None and axis.drive.fault is None:
+            yield ProfileWarning(
+                "no_drive_fault",
+                f"{path}.drive.fault",
+                f"Meldet der Antrieb {label} eine Störung, erfährt es die Steuerung nicht. Die "
+                "anderen Achsen fahren weiter. Das verdirbt das Teil oder bricht das Werkzeug.",
+            )
+    drive = profile.axes["z"].drive
+    if drive is not None and drive.enable is not None:
+        yield ProfileWarning(
+            "z_loses_power",
+            "axes.z.drive.enable",
+            "Bei „Maschine aus“ und nach jedem Ausfall wird der Motor der Z-Achse stromlos. Sinkt "
+            "sie dann ab, trifft das Werkzeug, was darunter liegt. Ohne diese Angabe hält der "
+            "Motor sie fest, solange der Antrieb Strom hat.",
+            str(drive.enable.output),
+        )
+    yield from _spindle_warnings(profile)
+    yield from _contact_warnings(profile)
+
+
+def _spindle_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
+    spindle = profile.spindle
+    if spindle.at_speed is None and spindle.fault is None:
+        yield ProfileWarning(
+            "spindle_unwatched",
+            "spindle.at_speed",
+            "Ob die Spindel wirklich dreht, erfährt die Steuerung nicht. Der Vorschub beginnt "
+            f"nach der gerechneten Hochlaufzeit, höchstens {spindle.spinup_s:g} s, auch wenn sie "
+            "steht.",
+            f"{spindle.spinup_s:g}",
+        )
+    if spindle.at_speed is not None and spindle.at_speed.is_normally_closed:
+        yield ProfileWarning(
+            "at_speed_normally_closed",
+            "spindle.at_speed.contact",
+            "„Drehzahl erreicht“ hängt an einem Öffner. Reißt der Draht, gilt sie als erreicht, "
+            "und der Vorschub beginnt mit stehender Spindel.",
+            str(spindle.at_speed.input),
+        )
+
+
+def _contact_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
+    for number, uses in _uses_by_input(profile).items():
+        watched = [use for use in uses if use.kind in {"limit", "home", *_FAULTS}]
+        for use in watched:
+            if not use.signal.is_normally_closed:
+                yield ProfileWarning(
+                    "normally_open",
+                    f"{use.path}.contact",
+                    f"{use.label} hängt an einem Schließer. Reißt der Draht, merkt es niemand, und "
+                    "er schützt nicht mehr.",
+                    str(number),
+                )
+        if len(watched) < 2:
+            continue
+        homes = [use for use in watched if use.kind == "home"]
+        if homes:
+            text = (
+                f"{_listed(watched)} hängen an Eingang {number}. Während Achse "
+                f"{homes[0].axis.upper()} referenziert, schützt dort kein Endschalter."
+            )
+        else:
+            text = (
+                f"{_listed(watched)} hängen an Eingang {number}. Kommt das Signal, weiß die "
+                "Steuerung nicht, von wem."
+            )
+        paths = "+".join(use.path for use in watched)
+        yield ProfileWarning("shared_input", watched[0].path, text, f"{number}/{paths}")
+
+
+# ---- Gemeinsames ---------------------------------------------------------------------------------
+
+
+def _homing_on_switches(profile: MachineProfile) -> dict[str, SwitchHoming]:
+    return {
+        name: axis.homing
+        for name, axis in profile.axes.items()
+        if isinstance(axis.homing, SwitchHoming)
+    }
+
+
+def _uses_by_input(profile: MachineProfile) -> dict[int, list[_Use]]:
+    """Ordne jedem belegten Eingang zu, was an ihm hängt."""
+    uses: list[_Use] = []
+
+    def add(path: str, kind: Kind, label: str, signal: InputSignal | None, *place: str) -> None:
+        if signal is not None:
+            uses.append(_Use(path, kind, label, signal, *place))
+
+    add("safety.estop_feedback", "estop", "Not-Aus", profile.estop_feedback)
+    labels = {"min": "Endschalter {} minus", "max": "Endschalter {} plus"}
+    for name, axis in profile.axes.items():
+        upper = name.upper()
+        for side, signal in axis.switches.items():
+            kind: Kind = "home" if side == "home" else "limit"
+            label = labels.get(side, "Referenzschalter {}").format(upper)
+            add(f"axes.{name}.switches.{side}", kind, label, signal, name, side)
+        if axis.drive is not None:
+            path = f"axes.{name}.drive.fault"
+            add(path, "drive_fault", f"Störungsmeldung {upper}", axis.drive.fault, name)
+    spindle = profile.spindle
+    add("spindle.at_speed", "at_speed", "„Drehzahl erreicht“", spindle.at_speed)
+    add("spindle.fault", "spindle_fault", "Störungsmeldung der Spindel", spindle.fault)
+    if profile.probe is not None:
+        add("probe.input", "probe", "Messtaster", profile.probe.input)
+    by_input: dict[int, list[_Use]] = defaultdict(list)
+    for use in uses:
+        by_input[use.signal.input].append(use)
+    return dict(sorted(by_input.items()))
+
+
+def _listed(uses: Sequence[_Use]) -> str:
+    *others, last = [use.label for use in uses]
+    return f"{', '.join(others)} und {last}" if others else last
+
+
+def _not_finite(profile: MachineProfile) -> Iterator[ProfileIssue]:
+    """TOML kennt ``inf`` und ``nan``, und das Schema lässt sie durch."""
+
+    def visit(node: object, path: str) -> Iterator[ProfileIssue]:
+        if isinstance(node, float) and not math.isfinite(node):
+            yield ProfileIssue(path, "eine endliche Zahl", str(node), "Damit rechnet niemand.")
+        elif isinstance(node, Mapping):
+            for name, value in node.items():
+                yield from visit(value, f"{path}.{name}".strip("."))
+        elif isinstance(node, tuple):
+            for value in node:
+                yield from visit(value, path)
+        elif is_dataclass(node):
+            for each in fields(node):
+                yield from visit(getattr(node, each.name), f"{path}.{each.name}".strip("."))
+
+    yield from visit(profile, "")
+
+
+def _number(value: float) -> str:
+    return f"{value:.10g}"
+
+
+def _kilohertz(frequency: float) -> str:
+    return f"{frequency / 1000.0:.1f} kHz".replace(".", ",")
