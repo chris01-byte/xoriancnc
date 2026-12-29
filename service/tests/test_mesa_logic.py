@@ -251,7 +251,8 @@ def test_a_clock_alone_can_turn_her_back(tmp_path: Path, board: str) -> None:
 
 
 def test_a_drive_at_rest_has_nothing_to_report(tmp_path: Path) -> None:
-    """Sonst wartete die nächste Zeile mit G1 nach einem „Stopp“ ohne Ende (B-209)."""
+    """# SAFETY: Sonst wartete die nächste Zeile mit G1 nach einem „Stopp“ ohne Ende (B-209), oder
+    sie führe erst los, wenn niemand mehr damit rechnet (B-240)."""
     mill = Mill(tmp_path)
     mill.spindle("M3", 12000)
     mill.run(1.5)
@@ -260,7 +261,8 @@ def test_a_drive_at_rest_has_nothing_to_report(tmp_path: Path) -> None:
     assert mill.waits() == 0.0
     mill.spindle("M5")
     mill.hal[_AT_SPEED] = 0
-    assert mill.waits() == pytest.approx(1.0, abs=0.02)
+    mill.run(CYCLE_SECONDS)
+    assert mill.waits() == 0.0
 
 
 @pytest.mark.parametrize("board", BOARDS)
@@ -283,7 +285,6 @@ def test_without_a_spindle_nobody_waits(tmp_path: Path) -> None:
     mill.run(1.5)
     mill.spindle("M5")
     assert not mill.is_on
-    mill.run(1.1)
     assert mill.waits() == 0.0
 
 

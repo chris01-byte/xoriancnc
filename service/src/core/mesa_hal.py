@@ -378,13 +378,15 @@ class MesaHal:
 
         SAFETY: LinuxCNC takes a missing signal for „reached“. It only asks until it has been told
         so once, and a drive still reports the old speed for a moment after it got a new one. So the
-        run-up is always calculated, and a report counts in addition (B-200), but only while the
-        spindle has power. A drive at rest reports nothing, and LinuxCNC would wait for it before
-        the next cut of a program that has just switched the spindle off (B-209).
+        run-up is always calculated, and a report counts in addition (B-200).
 
         SAFETY: What the spindle does once it is switched off nobody knows. So there are two
         calculations: In one it coasts, and turning back takes longer. In the other it begins at
         zero again, as drives and step generators do. The feed waits for the slower one (B-196).
+
+        SAFETY: A spindle that is switched off holds back nothing. LinuxCNC asks after every S, also
+        after the one that ends each run. The next typed feed set off seconds later, when nobody
+        expected it any more (B-240), or never, for a drive at rest reports nothing (B-209).
         """
         self._comment("The feed waits until the spindle can have its speed.")
         self._loads += [
@@ -393,18 +395,14 @@ class MesaHal:
             "loadrt near names=xorian-coasting-there,xorian-restarting-there",
         ]
         inputs = ["xorian-coasting-there.out", "xorian-restarting-there.out", "xorian-no-wait.nand"]
-        is_off = ["xorian-restarting.load", "xorian-no-wait.in-01"]
-        reported = []
         if report is not None:
-            inputs.append("xorian-reported.or")
-            is_off.append("xorian-reported.in-01")
-            reported.append("xorian-reported")
-            self._gates["xorian-reported"] = OR | 2
-            self._input(report, "at-speed", "xorian-reported.in-00")
+            self._input(report, "at-speed", f"xorian-speed.in-{len(inputs):02d}")
         self._gates |= {
             "xorian-spindle-off": NAND | 1,
             "xorian-no-wait": NAND | 2,
-            "xorian-speed": AND | len(inputs),
+            "xorian-speed": AND | (len(inputs) + (report is not None)),
+            "xorian-not-on": NAND | 1,
+            "xorian-may-feed": OR | 2,
         }
         self._last += [
             f"addf {name} servo-thread"
@@ -416,14 +414,16 @@ class MesaHal:
                 "xorian-coasting-there",
                 "xorian-restarting-there",
                 "xorian-no-wait",
-                *reported,
                 "xorian-speed",
+                "xorian-not-on",
+                "xorian-may-feed",
             )
         ]
         self._wires += [
             "net xorian-spindle-signed spindle.0.speed-out => xorian-spindle-driven.in1",
             "net xorian-spindle-enable => xorian-spindle-driven.sel xorian-spindle-off.in-00",
-            f"net xorian-spindle-is-off xorian-spindle-off.nand => {' '.join(is_off)}",
+            "net xorian-spindle-is-off xorian-spindle-off.nand => xorian-restarting.load "
+            "xorian-no-wait.in-01",
             "net xorian-spindle-target xorian-spindle-driven.out => xorian-coasting.in "
             "xorian-restarting.in xorian-coasting-there.in1 xorian-restarting-there.in1",
             f"setp xorian-coasting.maxv {number_text(slope)}",
@@ -433,12 +433,14 @@ class MesaHal:
             "setp xorian-coasting-there.difference 1",
             "setp xorian-restarting-there.difference 1",
             "# It shall turn, but has no enable, as after S0: Then nothing is reached.",
-            "net xorian-spindle-on => xorian-no-wait.in-00",
+            "net xorian-spindle-on => xorian-no-wait.in-00 xorian-not-on.in-00",
             *(
                 f"net {pin.replace('.', '-')} {pin} => xorian-speed.in-{number:02d}"
                 for number, pin in enumerate(inputs)
             ),
-            "net xorian-speed-reached xorian-speed.and => spindle.0.at-speed",
+            "net xorian-speed-reached xorian-speed.and => xorian-may-feed.in-00",
+            "net xorian-spindle-not-on xorian-not-on.nand => xorian-may-feed.in-01",
+            "net xorian-feed-allowed xorian-may-feed.or => spindle.0.at-speed",
         ]
 
     def _coolant(self) -> None:

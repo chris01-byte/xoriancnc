@@ -71,6 +71,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             if of_joint(joint)("HOME_SEARCH_VEL")
         },
         Timing.from_ini(lambda name: float(configuration.find("XORIAN", name))),
+        float(configuration.find("XORIAN", "RESTING_SPEED")),
     )
     # Das Modul hal macht aus SIGTERM sonst ein KeyboardInterrupt mitten im Takt.
     for number in (signal.SIGTERM, signal.SIGINT):

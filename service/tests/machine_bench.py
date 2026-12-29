@@ -244,8 +244,9 @@ class Switches:
 class Bench:
     """Prüfstand. ``ready``, ``enabled`` und ``homed`` führen Schritt für Schritt hin."""
 
-    def __init__(self, by_hand: Collection[str] = ()) -> None:
-        """Die Achsen in ``by_hand`` haben keinen Referenzschalter."""
+    def __init__(self, by_hand: Collection[str] = (), *, resting_speed: float = 0.0) -> None:
+        """Die Achsen in ``by_hand`` haben keinen Referenzschalter. ``resting_speed`` ist nur hinter
+        einem Relais nicht 0."""
         self.clock = Clock()
         self.chain = Chain(self.clock)
         self.machine = LinuxCncDouble(self.clock)
@@ -267,6 +268,7 @@ class Bench:
             ACCELERATIONS,
             {axis: room for axis, room in HOMING_ROOMS.items() if axis not in by_hand},
             Timing(0.3),
+            resting_speed,
             clock=self.clock,
             sleep=self.clock.sleep,
         )

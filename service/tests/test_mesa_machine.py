@@ -324,6 +324,12 @@ def test_a_relay_always_takes_the_whole_time(tmp_path: Path) -> None:
         mill.wait(lambda: mill.output("ssr.00.out-00"), "Spindel ein", 5.0)
         assert 0.8 < _waits(mill, 10.0) < 1.6
         mill.until("idle", 10.0)
+        mill.wait(lambda: not mill.output("ssr.00.out-00"), "Spindel aus", 5.0)
+
+        # Das S ändert hier nichts. Also genügt auch nach einem Lauf ein M3 (B-238).
+        mill.wait(lambda: mill.runtime.basis().rpm_word == 24000.0, "die einzige Drehzahl", 5.0)
+        mill.accept("mdi.execute", line="M3")
+        mill.wait(lambda: mill.output("ssr.00.out-00"), "Spindel ein", 5.0)
 
 
 def test_a_spindle_driven_by_steps_ramps_up(tmp_path: Path) -> None:
@@ -405,7 +411,7 @@ def test_after_a_program_no_speed_applies(tmp_path: Path, ended_by: str) -> None
     Programm davor oder aus einer Zeile, die LinuxCNC schon gelesen hatte (B-225)."""
     with MesaRig(tmp_path, spindle__at_speed=None, spindle__spinup_s=4) as mill:
         mill.make_ready()
-        mill.start_program("G21 G90\nM3 S18000\nG0 X12\nM5\nM2\n")
+        mill.start_program("G21 G90\nM3 S18000\nM70\nG0 X12\nM5\nM2\n")
         mill.until("idle", 10.0)
         if ended_by == "stop":
             mill.start_program("G21 G90\nG0 X14\nG0 X10\nM3 S6000\nG1 X30 F900\nM5\nM2\n")
@@ -421,6 +427,15 @@ def test_after_a_program_no_speed_applies(tmp_path: Path, ended_by: str) -> None
         mill.until("idle", 10.0)
         mill.wait(lambda: mill.runtime.basis().rpm_word == 0.0, "keine Drehzahl", 5.0)
 
+        # Was M70 sich im ersten Programm gemerkt hat, überlebt es nicht (B-236).
+        assert "Cannot restore" in str(mill.request("mdi.execute", line="M72").message)
+        mill.until("idle", 5.0)
+        # Der Vorschub wartet nicht auf eine Spindel, die aus ist (B-240).
+        x = mill.place(0)
+        mill.accept("mdi.execute", line=f"G53 G1 X{x + 5:.3f} F1200")
+        assert _waits(mill, x) < 1.0
+        mill.until("idle", 5.0)
+
         # Der Service lehnt es jetzt ab. Käme es doch durch, stünde die Spindel.
         mill.accept("mdi.execute", line="M3")
         time.sleep(0.5)
@@ -432,7 +447,7 @@ def test_after_a_program_no_speed_applies(tmp_path: Path, ended_by: str) -> None
         # Ebenso, wenn sie jemand von Hand eingeschaltet hat und anhält.
         mill.accept("program.stop")
         mill.wait(lambda: not mill.output("7i76.0.0.spinena"), "Spindel aus", 5.0)
-        time.sleep(0.5)
+        mill.wait(lambda: mill.runtime.basis().rpm_word == 0.0, "keine Drehzahl", 5.0)
         mill.accept("mdi.execute", line="S8000")
         time.sleep(0.5)
         assert not mill.output("7i76.0.0.spinena")

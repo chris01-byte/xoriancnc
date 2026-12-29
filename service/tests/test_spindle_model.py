@@ -147,13 +147,18 @@ class _Shop:
         if not self.linuxcnc.next_feed_waits:
             return
         self.linuxcnc.next_feed_waits = False
+        if not self.linuxcnc.is_on:
+            # Es fragt nach jedem ``S``, auch nach dem, mit dem jeder Lauf endet. Der nächste
+            # getippte Vorschub fuhr dann erst los, wenn niemand mehr damit rechnete (B-240).
+            assert self._mill.hal["spindle.0.at-speed"], self.done
+            return
         for _ in range(round((3 * _SPINUP_SECONDS + 1.0) / CYCLE_SECONDS)):
             if self._mill.hal["spindle.0.at-speed"]:
                 break
             self.cycle()
         else:
             pytest.fail(f"Der Vorschub wartet ohne Ende: {self.done}")
-        wanted = self.linuxcnc.output if self.linuxcnc.is_on else 0.0
+        wanted = self.linuxcnc.output
         assert self._spindle.lacks(wanted) == 0.0, (self.done, wanted, vars(self._spindle))
 
     def take_the_release(self) -> None:

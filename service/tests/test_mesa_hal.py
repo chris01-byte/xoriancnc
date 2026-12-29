@@ -14,7 +14,7 @@ from config.profile import MachineProfile
 from core.configuration import generate_machine_configuration
 from core.mesa_cards import CARD_PINS
 from tests.hal.card_model import CARDS, DRIVER_DEFAULTS, pin_table
-from tests.mesa_profiles import BOARDS, closed, load, opened
+from tests.mesa_profiles import BOARDS, closed, driven_by, load, opened
 
 
 class Wiring:
@@ -244,7 +244,7 @@ def test_a_torn_wire_at_a_normally_closed_contact_counts_as_actuated(
         ("joint.0.neg-lim-sw-in", 1),
         ("joint.0.home-sw-in", 3),
         ("joint.0.amp-fault-in", 4),
-        ("xorian-reported.in-00", 13),
+        ("xorian-speed.in-03", 13),
         ("spindle.0.amp-fault-in", 14),
     ):
         assert wiring.source_of(pin) == f"hm2_7i76e.0.7i76.0.0.input-{number:02d}{suffix}"
@@ -418,6 +418,19 @@ def test_a_spindle_without_a_reverse_output_never_turns_for_m4(tmp_path: Path) -
     assert direction == ["xorian-spindle-back.and", "hm2_7i76e.0.7i76.0.0.spindir"]
 
 
+@pytest.mark.parametrize(
+    ("board", "output", "speed"),
+    [("7i76e", "analog", 0), ("7i95", "step_dir", 0), ("7i95", "on_off", 24000)],
+)
+def test_only_behind_a_relay_a_speed_outlives_the_program(
+    tmp_path: Path, board: str, output: str, speed: int
+) -> None:
+    """# SAFETY: Sonst liefe der große Fräser nach einem ``M3`` so schnell wie der kleine
+    davor (B-225). Ein Relais kennt nur eine, dort sperrte es nur gute Programme (B-238)."""
+    ini = _wiring(tmp_path, board, **driven_by(output)).generated.ini_path.read_text("utf-8")
+    assert f"\nRESTING_SPEED = {speed}\n" in ini
+
+
 @pytest.mark.parametrize("board", BOARDS)
 def test_what_nobody_reports_is_not_shown(tmp_path: Path, board: str) -> None:
     """Gerechnet ist nicht gemeldet. Wie der Vorschub wartet, prüft ``test_mesa_logic.py``."""
@@ -425,7 +438,7 @@ def test_what_nobody_reports_is_not_shown(tmp_path: Path, board: str) -> None:
         wiring = _wiring(tmp_path, board, **changes)
         ini = wiring.generated.ini_path.read_text("utf-8")
         assert ("INPUT = at-speed" in ini) is reported
-        assert wiring.pins[wiring.signal_at("spindle.0.at-speed")][0] == "xorian-speed.and"
+        assert wiring.pins[wiring.signal_at("spindle.0.at-speed")][0] == "xorian-may-feed.or"
 
 
 def test_drives_may_share_an_inverted_enable(tmp_path: Path) -> None:

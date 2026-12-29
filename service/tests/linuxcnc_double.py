@@ -277,6 +277,9 @@ class LinuxCncDouble:
         gelesen. Eingeschaltet ist sie damit nicht."""
         self.speed_word = 0.0
         """Das letzte ``S``, das der Interpreter gelesen hat."""
+        self.kept_speed: float | None = None
+        """Mit dieser Drehzahl lief die Spindel, als ein Programm mit ``M70`` alles merken ließ.
+        ``M72`` stellt es wieder her, auch lange nach seinem Ende."""
         self._only_names_the_speed = False
         self.flood = self.mist = 0
         self.block_delete = True
@@ -794,6 +797,8 @@ class CommandDouble:
             machine.spindle_speed = machine.speed_read_ahead = 0.0
             if match[1] is not None:
                 machine.speed_word = float(match[1])
+        elif line == "M71":
+            machine.kept_speed = None
         elif line.startswith("G10 L20"):
             origin = machine.interpreter.origins[machine.interpreter.system]
             for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line):

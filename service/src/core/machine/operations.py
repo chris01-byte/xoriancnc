@@ -186,9 +186,12 @@ class Operations:
         switches: HomeSwitches,
         homing_rooms: Mapping[AxisName, HomingRoom],
         timing: Timing,
+        resting_speed: float,
         send: Callable[[Mapping[str, object]], None],
     ) -> None:
         self._driver = driver
+        self._resting_speed = resting_speed
+        """Diese Drehzahl gilt nach jedem Lauf."""
         self._chain = chain
         self._proof = ReleaseProof(chain, timing, driver.clock, self.obstacle_to_release)
         self._is_chain_proven = False
@@ -582,7 +585,11 @@ class Operations:
         # SAFETY: Only now the net has done its work. After an error LinuxCNC goes on moving up to
         # the faulty line, and without the net nobody would watch that.
         self._checked_range = None
-        if self._run is not None or driver.now.mode != "manual":
+        stat = driver.stat
+        speaks_of_the_spindle = (
+            driver.spindle_or_coolant_on or readings.speed_word(stat) != self._resting_speed
+        )
+        if self._run is not None or driver.now.mode != "manual" or speaks_of_the_spindle:
             if self._run is None and self._aligned:
                 self._typed_modes = modes_of(driver.stat)
             self._aligned = False
@@ -992,7 +999,10 @@ class Operations:
             # from the program before, or from a line behind the next tool change. With S0 nobody
             # starts it without naming one (B-225). Not before every program: One that has been
             # switched on by hand goes on turning.
-            yield from self._enter("M5 S0")
+            yield from self._enter(f"M5 S{self._resting_speed:.15g}")
+            # SAFETY: What M70 has kept outlives its program, the turning spindle included. Then
+            # „M72“ in MDI switched it on (B-236).
+            yield from self._enter("M71")
         for line in wanted.lines_to_restore(modes):
             yield from self._enter(line)
         yield from driver.until_settled()

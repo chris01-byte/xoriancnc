@@ -106,6 +106,7 @@ class MachineProcess:
         accelerations: Sequence[float],
         homing_rooms: Mapping[AxisName, HomingRoom],
         timing: Timing,
+        resting_speed: float,
         *,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -123,7 +124,14 @@ class MachineProcess:
         self._driver = Driver(linuxcnc, self._stat, self._command, accelerations, clock)
         self._outbox: deque[Mapping[str, object]] = deque()
         self._operations = Operations(
-            self._driver, chain, tools, switches, homing_rooms, timing, self._outbox.append
+            self._driver,
+            chain,
+            tools,
+            switches,
+            homing_rooms,
+            timing,
+            resting_speed,
+            self._outbox.append,
         )
         self._inbox: deque[dict[str, object]] = deque()
         self._stop_requested = False

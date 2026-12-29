@@ -2271,6 +2271,46 @@ def test_a_stop_leaves_no_spindle_command_behind(stopped_in: str) -> None:
     assert spindle["rpm_word"] == 0.0
 
 
+def test_what_a_program_kept_does_not_outlive_it() -> None:
+    """# SAFETY: ``M70`` merkt sich auch die laufende Spindel. Danach startete ``M72`` in MDI sie
+    mit der Drehzahl eines früheren Programms, auch nach „Stopp“ und Not-Aus (B-236)."""
+    bench = _in_program([Spindle(1), Move(2, 300.0)])
+    bench.run_for(0.3)
+    bench.machine.kept_speed = 18000.0
+    assert bench.request("program.stop")["status"] == "accepted"
+    bench.run_until("idle")
+    assert bench.machine.kept_speed is None
+
+
+@pytest.mark.parametrize("turns", [True, False])
+def test_a_stop_at_rest_forgets_the_speed_as_well(turns: bool) -> None:
+    """# SAFETY: Danach genügte ``M3``, und die Spindel lief wieder an (B-239)."""
+    bench = Bench().ready().homed()
+    bench.machine.speed_word = 9000.0
+    bench.machine.spindle_speed = 9000.0 if turns else 0.0
+    bench.run_for(0.1)
+    assert bench.request("program.stop")["status"] == "accepted"
+    bench.run_until("idle")
+    assert (bench.machine.spindle_speed, bench.machine.speed_word) == (0.0, 0.0)
+    # Gilt schon keine mehr, ist auch nichts zu tun.
+    bench.machine.calls.clear()
+    assert bench.request("program.stop")["status"] == "accepted"
+    bench.run_for(1.0)
+    assert "mdi" not in bench.commands
+
+
+def test_behind_a_relay_the_only_speed_always_counts() -> None:
+    """Dort ändert das ``S`` nichts. Ohne eines war jedes ``M3`` gesperrt, nach jedem Lauf neu
+    (B-238)."""
+    bench = Bench(resting_speed=24000.0).ready().homed()
+    assert bench.machine.speed_word == 24000.0
+    bench.loaded([Spindle(1), Move(2, 10.0), End(3)])
+    bench.machine.speed_word = 9000.0
+    assert bench.request("program.start", checked_range=None)["status"] == "accepted"
+    bench.run_until("idle")
+    assert (bench.machine.spindle_speed, bench.machine.speed_word) == (0.0, 24000.0)
+
+
 def test_a_program_leaves_a_spindle_alone_that_was_switched_on_by_hand() -> None:
     bench = Bench().ready().homed().loaded([Move(1, 20.0), End(2)])
     bench.machine.spindle_speed = bench.machine.speed_word = 12000.0

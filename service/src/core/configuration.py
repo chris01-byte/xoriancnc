@@ -220,6 +220,8 @@ def _render_ini(profile: MachineProfile, hal_files: Sequence[str], notes: Sequen
         "[XORIAN]",
         "# For the machine process: how the release chain works, and which inputs there are.",
         *notes,
+        "# This speed counts after every run. Nobody shall start the spindle with an old one.",
+        f"RESTING_SPEED = {number_text(_resting_speed(profile))}",
     ]
     for index, (axis_name, axis) in enumerate(profile.axes.items()):
         velocity = axis.max_velocity_mm_min / 60.0
@@ -323,6 +325,16 @@ def _slowest_speed(profile: MachineProfile) -> float:
     """
     spindle = profile.spindle
     return spindle.rpm_max if spindle.output == "on_off" else spindle.rpm_min
+
+
+def _resting_speed(profile: MachineProfile) -> float:
+    """Nenne die Drehzahl, die nach jedem Lauf gilt.
+
+    SAFETY: None. Otherwise a single „M3“ would start the spindle as fast as for the cutter before
+    (B-225). Behind a relay S changes nothing, and asking for it would only lock good programs.
+    """
+    spindle = profile.spindle
+    return spindle.rpm_max if spindle.output == "on_off" else 0.0
 
 
 def _homing_lines(axis: AxisProfile) -> list[str]:

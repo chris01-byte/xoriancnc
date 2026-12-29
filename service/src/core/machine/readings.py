@@ -92,6 +92,11 @@ def spindle_shall_turn(stat: Any) -> bool:
     return _spindle_direction(spindle) != "stopped" and spindle["override"] != 0
 
 
+def speed_word(stat: Any) -> float:
+    """Nenne das letzte ``S``. So schnell liefe die Spindel nach einem ``M3`` ohne ``S``."""
+    return float(stat.settings[2])
+
+
 def spindle_or_coolant_on(stat: Any) -> bool:
     """Melde, ob Spindel oder Kühlmittel eingeschaltet sind."""
     return bool(stat.spindle[0]["direction"] or stat.flood or stat.mist)
@@ -146,7 +151,7 @@ def machine_document(
         "spindle": {
             "direction": direction,
             "rpm_set": 0.0 if direction == "stopped" else abs(float(spindle["speed"])),
-            "rpm_word": float(stat.settings[2]),
+            "rpm_word": speed_word(stat),
             "switched_at": spindle_switched_at,
         },
         # Ganz vorn steht kein Code, sondern die Zeilennummer.
