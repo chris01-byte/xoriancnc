@@ -139,7 +139,7 @@ jobs:
           - name: Umgebung, Modelle und Mesa-Karten
             platform-tests: true
             selection: tests/test_hal_models.py tests/test_mesa_machine.py
-            minimum: 30
+            minimum: 37
           - name: Start und Ausfälle
             platform-tests: false
             selection: tests/test_control_start.py tests/test_release_chain.py

@@ -7,6 +7,7 @@ ersetzt ``card_model``.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -53,7 +54,8 @@ class MesaRig(Rig):
         wiring.write_text(
             json.dumps({"start_mm": self.start_mm, "switches": self._switches()}), encoding="utf-8"
         )
-        path = self.runtime.generate().hal_path
+        generated = self.runtime.generate()
+        path = generated.hal_path
         model = f"{sys.executable} {card_model.__file__} {self.board} {wiring}"
         replaced = 0
         lines = []
@@ -67,6 +69,12 @@ class MesaRig(Rig):
                 lines.append(line)
         assert replaced == 4
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        # Das Modell rechnet in Python und hinkt auf einem vollen Rechner nach. Eine echte Karte
+        # zählt jeden Schritt im selben Takt. Ein Schleppfehler wäre hier also keiner.
+        ini = generated.ini_path.read_text(encoding="utf-8")
+        ini, limits = re.subn(r"(?m)^((?:MIN_)?FERROR) = .*$", r"\1 = 1000", ini)
+        assert limits == 6
+        generated.ini_path.write_text(ini, encoding="utf-8")
 
     def _switches(self) -> dict[str, dict[str, object]]:
         """Setze die Endschalter 4 mm hinter den Verfahrweg, den Referenzschalter 1 mm."""

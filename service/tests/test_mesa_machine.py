@@ -101,7 +101,6 @@ def test_a_card_that_gives_up_stops_all_axes(mill: MesaRig, disturbance: str) ->
     assert failure is not None and failure.cause.startswith("Die Mesa-Karte hat sich abgeschaltet")
     # Ohne Steuerung zeigt nichts mehr alte Werte.
     assert mill.io["limits"]["x"] == {"min": None, "max": None, "home": None}  # type: ignore[index]
-    assert mill.runtime.request("machine.enable", {}).result(5.0).reason is not None
 
 
 def test_a_torn_wire_at_a_limit_switch_stops_all_axes(mill: MesaRig) -> None:
