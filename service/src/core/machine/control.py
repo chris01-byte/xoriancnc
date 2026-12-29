@@ -30,6 +30,7 @@ from typing import IO, Literal, cast
 
 from core.configuration import MACHINE_PROCESS_LAUNCHER
 from core.errors import SimulatorRuntimeError, SimulatorStartupError, plain_reason
+from core.linuxcnc_messages import says_nothing, why_no_start
 from core.machine.channel import SOCKET_TYPE, MessageChannel
 from core.machine.supervision import processes_of, running_instances
 from core.operation_log import journal_only, record
@@ -44,6 +45,8 @@ siehe ``release_chain.Timing``."""
 
 _OUTPUT_FILE = "linuxcnc.log"
 _OUTPUT_LINES = 20
+_START_LINES = 500
+"""So viele merkt sich ein Start, um danach zu sagen, woran es lag."""
 _OUTPUT_LINE_LENGTH = 300
 _CONFIGURATION_ERROR = re.compile(r"\.(?:hal|tcl|ini):\d+: ")
 _POLL_SECONDS = 0.05
@@ -159,6 +162,7 @@ class Control:
         self._output_file: IO[bytes] | None = None
         self._output_rest = b""
         self._output: deque[str] = deque(maxlen=_OUTPUT_LINES)
+        self._start_output: list[str] = []
 
     # ---- Sicht des Service -------------------------------------------------------------------
 
@@ -447,7 +451,9 @@ class Control:
         """
         self._read_last_output()
         during: Literal["start", "operation"] = "operation" if self._was_connected else "start"
-        failure = ControlFailure(cause, tuple(self._output), during)
+        if cause and during == "start" and (reason := why_no_start(self._start_output)):
+            cause = f"{reason} {cause}"
+        failure = ControlFailure(cause, self._told(), during)
         if cause:
             record("control", "error", failure.summary, output=list(failure.output))
         with self._changed:
@@ -483,7 +489,7 @@ class Control:
             )
         with self._changed:
             if self._failure is not None:
-                self._failure = replace(self._failure, output=tuple(self._output))
+                self._failure = replace(self._failure, output=self._told())
         if self._output_file is not None:
             self._output_file.close()
         if self._machine_process is not None:
@@ -598,9 +604,22 @@ class Control:
         *lines, self._output_rest = (self._output_rest + data).split(b"\n")
         for line in lines:
             text = line.decode("utf-8", errors="replace").strip()[:_OUTPUT_LINE_LENGTH]
-            if text:
-                self._output.append(text)
-                journal_only(f"LinuxCNC: {text}")
+            if not text:
+                continue
+            journal_only(f"LinuxCNC: {text}")
+            if says_nothing(text):
+                continue
+            self._output.append(text)
+            if not self._was_connected and len(self._start_output) < _START_LINES:
+                self._start_output.append(text)
+
+    def _told(self) -> tuple[str, ...]:
+        """Nenne die letzten Zeilen und davor die, an der LinuxCNC gescheitert ist."""
+        lines = tuple(self._output)
+        failed_at = next(filter(_CONFIGURATION_ERROR.search, self._start_output), None)
+        if failed_at is None or failed_at in lines:
+            return lines
+        return (failed_at, *lines[-(_OUTPUT_LINES - 1) :])
 
     def _require_process(self) -> subprocess.Popen[bytes]:
         if self._process is None:

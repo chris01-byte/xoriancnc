@@ -33,6 +33,9 @@ from core.machine.supervision import processes_of, running_instances
 from core.operation_log import LOGGER_NAME
 from tests.hal import fake_linuxcnc
 
+_FAILED_STARTS = Path(__file__).parent / "fixtures" / "mesa_failed_starts.json"
+"""Aufgezeichnet mit dem echten Treiber und einer nachgebildeten Karte."""
+
 
 class Stage:
     """Ein nachgebildetes LinuxCNC und alles, was die Aufsicht darüber protokolliert."""
@@ -191,6 +194,61 @@ def test_a_failed_start_names_cause_and_output(stage: Stage) -> None:
     assert control.failure.summary.endswith("xoriancnc.hal:12: Pin 'nonsense' does not exist")
     assert ("error", control.failure.summary) in stage.reports
     assert [event["message"] for event in control.drain_events()] == [control.failure.summary]
+
+
+def _will_say(stage: Stage, lines: list[str]) -> None:
+    """Das gibt das nachgebildete LinuxCNC aus, bevor es am Start scheitert."""
+    text = "\n".join(lines) + "\n"
+    (stage.directory / fake_linuxcnc.OUTPUT_FILE).write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("recorded", "cause", "line"),
+    [
+        ("terminals without power", "Haben sie ihre eigenen 24 V?", "sserial.port-0.port_state"),
+        ("no answer", "Unter 10.9.9.9 antwortet keine Karte.", "retrieve hardware address (MAC)"),
+        ("another card", "Es antwortet eine 7I95.", "discovered 7I95"),
+    ],
+)
+def test_a_card_that_does_not_start_says_why(
+    stage: Stage, recorded: str, cause: str, line: str
+) -> None:
+    """Der Treiber zählt danach jeden Pin der Karte auf. Zu sehen war nur noch das (B-202)."""
+    output = json.loads(_FAILED_STARTS.read_text(encoding="utf-8"))[recorded]
+    control = stage.control("broken")
+    _will_say(stage, output)
+    control.start()
+
+    with pytest.raises(SimulatorStartupError):
+        control.wait_until_connected()
+
+    assert control.failure is not None
+    assert cause in control.failure.cause
+    assert control.failure.cause.endswith("LinuxCNC hat sich beim Start beendet (Exit-Code 1).")
+    shown = control.failure.output
+    assert len(shown) <= 20
+    assert any(line in text for text in shown)
+    assert any(".hal:" in text for text in shown)
+    assert not any("IO Pin" in text for text in shown)
+    # Im Lauf selbst steht weiter alles.
+    log = "\n".join(path.read_text("utf-8") for path in stage.runtime.rglob("linuxcnc.log"))
+    assert ("IO Pin 000" in log) == (recorded != "no answer")
+
+
+def test_the_line_that_broke_the_start_is_never_pushed_out(stage: Stage) -> None:
+    control = stage.control("broken")
+    broken = "xoriancnc.hal:12: Pin 'nonsense' does not exist"
+    output = [broken, *(f"und noch etwas, Teil {number}" for number in range(40))]
+    _will_say(stage, output)
+    control.start()
+
+    with pytest.raises(SimulatorStartupError):
+        control.wait_until_connected()
+
+    assert control.failure is not None
+    assert (len(control.failure.output), control.failure.output[0]) == (20, broken)
+    assert control.failure.output[-1] == "und noch etwas, Teil 39"
+    assert control.failure.summary.endswith(broken)
 
 
 def test_on_a_full_disk_the_cause_is_the_disk(

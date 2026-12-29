@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from core.linuxcnc_messages import KNOWN_MESSAGES, in_german, with_original
+from core.linuxcnc_messages import KNOWN_MESSAGES, in_german, why_no_start, with_original
 
 
 @pytest.mark.parametrize(
@@ -129,3 +129,22 @@ def test_linuxcnc_still_uses_these_words() -> None:
 
     assert files
     assert missing == []
+
+
+@pytest.mark.parametrize(
+    ("output", "reason"),
+    [
+        (["./xoriancnc.hal:46: Pin 'hm2_7i76e.0.7i76.0.0.input-00' does not exist"], "24 V"),
+        (["x.hal:9: Pin 'hm2_7i95.0.inmux.00.input-03' does not exist"], "Die Firmware der"),
+        (["x.hal:9: parameter or pin 'hm2_7i95.0.stepgen.05.steplen' not found"], "Die Firmware"),
+        (["hm2_eth: ERROR: can't connect: Network is unreachable"], "keine Verbindung in das Netz"),
+        # Ohne den Namen der Karte bleibt es beim Wortlaut von LinuxCNC.
+        (["HAL: ERROR: function 'hm2_7i95.0.read' not found"], None),
+        (["hm2_eth: discovered 7I95"], None),
+        (["./xoriancnc.hal:12: Pin 'nonsense' does not exist"], None),
+        ([], None),
+    ],
+)
+def test_what_is_behind_a_failed_start(output: list[str], reason: str | None) -> None:
+    said = why_no_start(["Starting LinuxCNC...", *output, "Shutting down"])
+    assert (said is None) if reason is None else (said is not None and reason in said)

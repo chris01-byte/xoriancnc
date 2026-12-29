@@ -3,13 +3,15 @@
 LinuxCNC spricht Englisch und nennt Gelenknummern statt Achsen. Übersetzt ist nur, was hier steht.
 Der Wortlaut bleibt immer dabei: Nach ihm lässt sich suchen, und in einer neuen Fassung kann er
 anders heißen. Nichts im Service wertet diese Texte aus.
+
+Dazu kommt, was hinter der Ausgabe eines gescheiterten Starts steckt (:func:`why_no_start`).
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 
 from core.state_machine import AXES
 
@@ -222,3 +224,49 @@ def with_original(text: str) -> str:
     """Nenne eine Meldung auf Deutsch und dahinter im Wortlaut, für Texte aus einem Stück."""
     german = in_german(text)
     return f"LinuxCNC meldet: {text}" if german is None else f"{german} (LinuxCNC: {text})"
+
+
+# So klingt der Treiber hm2_eth, aufgezeichnet mit einer nachgebildeten Karte.
+_NO_ANSWER = re.compile(r"hm2_eth: ERROR: Could not retrieve hardware address \(MAC\) of ([\d.]+)")
+_NO_NETWORK = re.compile(r"hm2_eth: ERROR: can't connect")
+_DISCOVERED = re.compile(r"hm2_eth: discovered (\S+)")
+_UNKNOWN_CARD = re.compile(r"function 'hm2_[^']+\.read' not found")
+_UNKNOWN_PIN = re.compile(r"[Pp]in 'hm2_\w+\.0\.(\w+)[^']*' (?:does not exist|not found)")
+_BEHIND_THE_SERIAL_LINE = {"sserial", "7i76"}
+_NOISE = re.compile(
+    # Der Treiber zählt jeden einzelnen Pin der Karte auf, das Startskript nennt nur Dateien.
+    r"IO Pin \d+ \(|^LinuxCNC terminated with an error|^and$|linuxcnc_(?:debug|print)\.txt$"
+    r"|^as well as in the output of the shell|^libnml/cms/"
+)
+
+
+def says_nothing(line: str) -> bool:
+    """Melde, ob diese Zeile der Ausgabe beim Start nur den Platz für die wichtigen nimmt."""
+    return _NOISE.search(line) is not None
+
+
+def why_no_start(output: Sequence[str]) -> str | None:
+    """Sage, was hinter einem gescheiterten Start steckt, ``None``, wenn es hier niemand weiß."""
+
+    def found(pattern: re.Pattern[str]) -> str | None:
+        match = next(filter(None, map(pattern.search, output)), None)
+        return None if match is None else match[match.lastindex or 0]
+
+    if address := found(_NO_ANSWER):
+        return (
+            f"Unter {address} antwortet keine Karte. Hat sie Strom, steckt das Netzwerkkabel, und "
+            "passen die Adressen im Profil und am Netzwerkanschluss dieses Rechners zusammen?"
+        )
+    if found(_NO_NETWORK):
+        return "Dieser Rechner hat keine Verbindung in das Netz der Karte."
+    if found(_UNKNOWN_CARD) and (name := found(_DISCOVERED)):
+        return f"Es antwortet eine {name}. Das Profil nennt eine andere Karte."
+    part = found(_UNKNOWN_PIN)
+    if part in _BEHIND_THE_SERIAL_LINE:
+        return (
+            "Die Karte antwortet, ihre Klemmen aber nicht. Haben sie ihre eigenen 24 V? Wenn ja, "
+            "passt vielleicht die Firmware der Karte nicht."
+        )
+    if part is not None:
+        return "Die Firmware der Karte kennt Klemmen nicht, die das Profil braucht."
+    return None
