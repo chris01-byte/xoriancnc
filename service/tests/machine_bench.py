@@ -6,7 +6,7 @@ Echtzeitteil wirkt, prüft ``test_release_chain.py``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 
 from api.schemas import ApiSchemaValidator
 from core.machine.homing_watch import HomingRoom, HomingSample
@@ -244,10 +244,12 @@ class Switches:
 class Bench:
     """Prüfstand. ``ready``, ``enabled`` und ``homed`` führen Schritt für Schritt hin."""
 
-    def __init__(self) -> None:
+    def __init__(self, by_hand: Collection[str] = ()) -> None:
+        """Die Achsen in ``by_hand`` haben keinen Referenzschalter."""
         self.clock = Clock()
         self.chain = Chain(self.clock)
         self.machine = LinuxCncDouble(self.clock)
+        self.machine.homes_where_it_stands = {AXES.index(axis) for axis in AXES if axis in by_hand}
         self.machine.pass_time = self.clock.pass_time
         self.machine.released = lambda: self.chain.released
         self.machine.braking = lambda: self.chain.braking
@@ -263,7 +265,7 @@ class Bench:
             self.channel,
             INI,
             ACCELERATIONS,
-            HOMING_ROOMS,
+            {axis: room for axis, room in HOMING_ROOMS.items() if axis not in by_hand},
             Timing(0.3),
             clock=self.clock,
             sleep=self.clock.sleep,

@@ -239,6 +239,17 @@ def axes_on_a_limit(stat: Any) -> tuple[AxisName, ...]:
     return tuple(axis for joint, axis in enumerate(AXES) if any(limits_of(stat, joint)))
 
 
+def tripped_limits(stat: Any) -> int:
+    """Zähle die ausgelösten Endschalter aller Achsen. Hängen mehrere an einem Eingang, sind es
+    mehrere, auch wenn nur eine Achse darauf steht."""
+    return sum(sum(limits_of(stat, joint)) for joint in range(len(AXES)))
+
+
+def moves_joints(linuxcnc: ModuleType, stat: Any) -> bool:
+    """Melde, ob LinuxCNC im Gelenkbetrieb ist, und nicht in Achsen oder auf einer Bahn."""
+    return bool(stat.motion_mode == linuxcnc.TRAJ_MODE_FREE)
+
+
 def looks_past_limits(stat: Any) -> bool:
     """Melde, ob LinuxCNC gerade über ausgelöste Endschalter hinwegsieht."""
     return bool(stat.joint[0]["override_limits"])

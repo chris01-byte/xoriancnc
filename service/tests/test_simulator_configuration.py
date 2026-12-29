@@ -14,7 +14,6 @@ from core.configuration import (
     generate_machine_configuration,
     release_timing,
 )
-from core.errors import SimulatorRuntimeError
 from core.simulator import SimulatorRuntime
 from tests import mesa_profiles
 
@@ -325,13 +324,10 @@ def test_a_card_shows_every_wired_input(tmp_path: Path, board: str) -> None:
     assert limits["y"] == {"min": False, "max": None, "home": False}
     assert io["drive_faults"] == {"x": None, "y": True, "z": None}
     assert (io["spindle_at_speed"], io["estop_feedback"]) == (False, False)
+    assert io["probe"] is None  # Dieses Profil hat keinen Taster.
     assert io["warnings"] == [warning.message for warning in profile.warnings] != []
     assert link["hostmot2"] == "connected"
-    # SAFETY: Hat sie sich abgeschaltet, ist alt, was ihre Eingänge noch zeigen.
-    status["release"]["card"] = False
-    assert runtime._links("off", status)["hostmot2"] == "error"
-    with pytest.raises(SimulatorRuntimeError):
-        runtime._read_io(status)
+    assert runtime._links("failed", None)["hostmot2"] == "disconnected"
 
 
 @pytest.mark.parametrize(

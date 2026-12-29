@@ -37,6 +37,8 @@ class MesaRig(Rig):
         self.start_mm = [6.0, 5.0, -5.0]
         self.missing_switches: set[str] = set()
         """Diese Schalter lösen nie aus, etwa ``x-home``. Durch ihren Draht fließt weiter Strom."""
+        self.moved_switches: dict[str, float] = {}
+        """Diese Schalter sitzen woanders, etwa ``{"x-max": 50.0}``."""
 
     def __enter__(self) -> MesaRig:
         self._replace_driver()
@@ -79,6 +81,7 @@ class MesaRig(Rig):
                 if f"{name}-{side}" in self.missing_switches:
                     continue
                 position, direction = places[side]
+                position = self.moved_switches.get(f"{name}-{side}", position)
                 # Teilen sich zwei einen Eingang, zählt im Modell der Referenzschalter.
                 switches[str(signal.input)] = {
                     "axis": index,

@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 
-from core.machine.driver import OperationError
+from core.machine.driver import OperationError, UnsafeStateError
 from core.state_machine import AxisName
 
 # Die Abschnitte aus home_state_t in homing.c von LinuxCNC 2.9.4. Vor jeder Bewegung wartet es
@@ -40,8 +40,11 @@ _BOUNCES_FOR_SECONDS = 0.05
 """So lange prellt ein Schalter höchstens nach."""
 
 
-class WrongReferenceError(OperationError):
-    """Eine Achse hat an der falschen Stelle referenziert. Ein Abbruch ändert daran nichts mehr."""
+class WrongReferenceError(UnsafeStateError):
+    """Eine Achse hat an der falschen Stelle referenziert. Ein Abbruch ändert daran nichts mehr.
+
+    SAFETY: Whoever switches on again starts without any reference (E8).
+    """
 
 
 @dataclass(frozen=True)

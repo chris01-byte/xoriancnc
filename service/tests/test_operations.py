@@ -5,7 +5,8 @@ LinuxCNC ist hier nachgebildet. Dieselben Wege am echten LinuxCNC prüft ``test_
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import replace
 from itertools import product
 from typing import cast
@@ -14,6 +15,7 @@ import pytest
 
 from core.machine.offsets import Offsets, modes_of
 from core.machine.process import EXIT_CONTROL_FAILED, EXIT_NOT_READY, TICK_SECONDS
+from core.machine.release_proof import ReleaseProof, UnprovenChainError
 from core.state_machine import PROGRAM_START_CODES
 from core.tool_data import ToolData, ToolsInUse, tool_documents
 from tests.linuxcnc_double import (
@@ -110,6 +112,77 @@ def test_a_chain_that_fails_its_late_proof_never_lets_anything_move(fault: str, 
     assert ("state", ON) not in bench.machine.calls
 
 
+def test_a_fault_during_the_proof_proves_nothing() -> None:
+    """# SAFETY: Der gestörte Antrieb nahm die Freigabe weg, nicht das fehlende Lebenszeichen. Mit
+    überbrücktem Watchdog galt die Kette danach als bewiesen."""
+    bench = _started_without_power()
+    bench.chain.conditions["drives"] = True
+    bench.chain.fault = "stays_on"
+    bench.clock.after(0.45, lambda: bench.chain.conditions.update(drives=False))
+
+    disturbed = bench.request("machine.enable")
+    assert "meldet eine Störung. Hat er Strom?" in str(disturbed["message"])
+
+    bench.chain.conditions["drives"] = True
+    answer = bench.request("machine.enable")
+    assert answer["message"] == "Die Freigabekette schaltet nicht ab ohne Lebenszeichen."
+    assert ("state", ON) not in bench.machine.calls
+
+
+def test_a_disturbed_proof_never_lets_the_machine_go_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """# SAFETY: Der Antrieb fiel nur kurz aus. Bewiesen ist trotzdem nichts."""
+    bench = _started_without_power()
+    bench.chain.conditions["drives"] = True
+
+    def disturbed(_proof: ReleaseProof) -> Generator[None, None, bool]:
+        yield
+        return False
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ReleaseProof, "complete", disturbed)
+        answer = bench.request("machine.enable")
+
+    assert "Beim Prüfen der Freigabekette fiel ein Antrieb kurz aus" in str(answer["message"])
+    assert ("state", ON) not in bench.machine.calls
+    bench.enabled()
+
+
+@pytest.mark.parametrize("at", [0.05, 0.15, 0.3])
+def test_a_fault_during_the_first_proof_only_puts_it_off(at: float) -> None:
+    """Wer beim Start den Not-Aus drückt, soll danach nicht den Service neu starten müssen."""
+    bench = Bench()
+    bench.chain.conditions = {"card": True, "drives": True}
+    bench.chain.inputs = {"x-fault": True}
+    bench.clock.after(at, lambda: bench.chain.conditions.update(drives=False))
+    bench.ready()
+
+    bench.chain.conditions["drives"] = True
+    begun = bench.clock.now
+    assert bench.request("machine.enable")["status"] == "accepted"
+    assert bench.clock.now - begun > 0.4
+
+
+def test_a_fault_between_two_looks_is_no_failure_of_the_chain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Erst liest der Prozess die Antriebe, dann die Kette. Dazwischen kann einer ausfallen."""
+    bench = Bench()
+    bench.chain.conditions = {"card": True, "drives": True}
+
+    def fails(_proof: ReleaseProof) -> Generator[None, None, None]:
+        bench.chain.beat()
+        yield
+        bench.chain.conditions["drives"] = False
+        raise UnprovenChainError("Die Freigabekette gibt nicht frei.")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ReleaseProof, "_steps", fails)
+        bench.ready()
+
+    bench.chain.conditions["drives"] = True
+    bench.enabled()
+
+
 def test_a_chain_that_ignores_a_fault_keeps_the_control_from_starting() -> None:
     """# SAFETY: Gibt sie trotz stromloser Antriebe frei, hielte sie auch später nichts an."""
     bench = Bench()
@@ -120,16 +193,44 @@ def test_a_chain_that_ignores_a_fault_keeps_the_control_from_starting() -> None:
     assert bench.failure() == "Die Freigabekette gibt trotz einer Störung frei."
 
 
-def test_a_card_that_gave_up_needs_a_restart() -> None:
-    """Der Treiber spricht nach einem Fehler nicht wieder mit ihr."""
-    bench = Bench().ready()
+@pytest.mark.parametrize("estop_chain_closed", [True, False])
+def test_a_card_that_gave_up_is_a_failure_of_the_control(estop_chain_closed: bool) -> None:
+    """# SAFETY: Ihre Pins bleiben stehen, wie sie waren. Da stand „Not-Aus-Kette: geschlossen“ und
+    „Antriebe: in Ordnung“, obwohl beides längst nicht mehr stimmte."""
+    bench = Bench()
+    bench.chain.conditions = {"card": True, "drives": True}
+    bench.ready().homed()
+    bench.chain.conditions["card"] = False
+    bench.chain.estop_chain_closed = estop_chain_closed
+    shown = len(bench.sent("status"))
+    beats = bench.chain.beats
+
+    assert bench.run_until_exit() == EXIT_CONTROL_FAILED
+
+    assert bench.failure() == (
+        "Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. Ihren Strom, den an den "
+        "Klemmen und das Netzwerkkabel prüfen."
+    )
+    assert (len(bench.sent("status")), bench.chain.beats) == (shown, beats)
+
+
+def test_the_start_waits_for_the_card() -> None:
+    """Die 7i76E meldet ihre Klemmen erst nach einigen Takten."""
+    bench = Bench()
+    bench.chain.conditions = {"card": False, "drives": True}
+    bench.clock.after(2.0, lambda: bench.chain.conditions.update(card=True))
+
+    bench.run_for(5.0)
+
+    assert (len(bench.sent("ready")), bench.events("control_failed")) == (1, [])
+
+
+def test_without_an_answer_of_the_card_the_control_never_becomes_ready() -> None:
+    bench = Bench()
     bench.chain.conditions = {"card": False, "drives": True}
 
-    answer = bench.request("machine.enable")
-
-    assert answer["status"] == "rejected"
-    assert "dann die Steuerung neu starten" in str(answer["message"])
-    assert ("state", ON) not in bench.machine.calls
+    assert bench.process.run(1) == EXIT_NOT_READY
+    assert "Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht." in bench.failure()
 
 
 def test_switching_on_twice_touches_nothing_not_even_a_running_program() -> None:
@@ -891,6 +992,7 @@ def test_an_axis_leaves_her_limit_switch_slowly(
     # spricht. Sonst bliebe das nach einem gescheiterten Versuch so stehen.
     assert [call for call in bench.machine.calls if call[0] != "set_optional_stop"] == [
         ("state", RESET),
+        ("mode", LinuxCncDouble.MODE_MANUAL),
         ("override_limits",),
         ("state", ON),
         ("jog", LinuxCncDouble.JOG_INCREMENT, True, 0, speed, 5.0),
@@ -930,8 +1032,8 @@ def test_with_both_ends_on_one_input_she_only_feels_for_the_way() -> None:
 
     assert bench.x == pytest.approx(-5.5)
     assert bench.events("sequence_failed") == [
-        "Der Endschalter der Achse X ist nach 1 mm noch ausgelöst. Bitte nachsehen und noch einmal "
-        "von ihm wegfahren."
+        "Achse X ist 1 mm gefahren, und es ist noch ein Endschalter ausgelöst. Bitte an der "
+        "Maschine nachsehen, welche Achse darauf steht."
     ]
     assert bench.request("axis.leave_limit", axis="x", direction="plus")["status"] == "accepted"
     bench.run_until("off")
@@ -957,7 +1059,129 @@ def test_the_axes_leave_their_limit_switches_one_by_one() -> None:
 
     assert bench.request("axis.leave_limit", axis="y", direction="plus")["status"] == "accepted"
     bench.run_until("idle")
-    assert (bench.x, y.position) == pytest.approx((0.5, -2.0))
+    # Solange beide auslösten, hätte es derselbe Eingang sein können.
+    assert (bench.x, y.position) == pytest.approx((-3.5, -2.0))
+
+
+@pytest.mark.parametrize("before", ["jog", "mdi", "program"])
+def test_an_axis_leaves_her_limit_switch_after_any_kind_of_motion(before: str) -> None:
+    """# SAFETY: Nach der ersten vollen Referenzfahrt ging es nie. LinuxCNC blieb im Achsbetrieb,
+    verwarf den Jog, und die Maschine war an, ohne auf den Schalter zu achten (B-190)."""
+    bench = Bench().ready().homed()
+    machine = bench.machine
+    machine.axes[0].position, machine.axes[0].lower_limit = -4.5, -4.0
+    bench.run_until("off")
+    bench.run_for(0.2)
+    # Fällt der Strom aus, bleibt LinuxCNC in der Betriebsart, in der es war.
+    if before != "jog":
+        machine.task_mode = machine.MODE_MDI if before == "mdi" else machine.MODE_AUTO
+        machine.motion_mode = machine.TRAJ_MODE_COORD
+    told = len(bench.events("sequence_failed"))
+
+    assert bench.request("axis.leave_limit", axis="x", direction="plus")["status"] == "accepted"
+    bench.run_until("idle")
+
+    assert bench.x == pytest.approx(0.5)
+    assert bench.events("sequence_failed")[told:] == []
+    assert not any(any(pair) for pair in machine.overridden)
+
+
+@pytest.mark.parametrize("dropped", ["jog", "mode", "override_limits"])
+def test_a_way_off_that_never_begins_leaves_the_machine_off(dropped: str) -> None:
+    """# SAFETY: Sonst wäre sie an, und LinuxCNC achtete auf den ausgelösten Schalter nicht."""
+    bench = _on_a_limit(-4.5)
+    if dropped == "mode":
+        bench.machine.motion_mode = bench.machine.TRAJ_MODE_TELEOP
+    bench.machine.ignored = {dropped}
+
+    bench.request("axis.leave_limit", axis="x", direction="plus")
+    bench.run_until("off")
+    bench.run_for(0.5)
+
+    assert (bench.activity, bench.x) == ("off", -4.5)
+    # Ohne die Ausnahme ginge sie an und gleich wieder aus. Dann bleibt sie besser ganz aus.
+    assert (("state", ON) in bench.machine.calls) == (dropped == "jog")
+    bench.machine.ignored = set()
+    bench.machine.axes[0].position = 10.0
+    bench.enabled()
+    assert not any(any(pair) for pair in bench.machine.overridden)
+
+
+def test_a_switch_that_stays_tripped_is_named() -> None:
+    """Klemmt er oder ist sein Draht ab, hilft Fahren nicht."""
+    bench = _on_a_limit(-4.5)
+    bench.machine.axes[0].lower_limit = 10.0
+
+    assert bench.request("axis.leave_limit", axis="x", direction="plus")["status"] == "accepted"
+    bench.run_until("off")
+    bench.run_for(0.2)
+
+    assert bench.events("sequence_failed") == [
+        "Der Endschalter der Achse X ist nach 5 mm noch ausgelöst. Bitte nachsehen und noch einmal "
+        "von ihm wegfahren."
+    ]
+
+
+def test_nothing_sets_off_long_after_the_button_was_released() -> None:
+    """# SAFETY: Die Antriebe liefen noch hoch, und X fuhr 3,4 s nach dem Loslassen los."""
+    bench = _on_a_limit(-4.5)
+    bench.chain.conditions = {"card": True, "drives": False}
+    bench.chain.inputs = {"x-fault": True}
+    bench.clock.after(1.5, lambda: bench.chain.conditions.update(drives=True))
+
+    late = bench.request("axis.leave_limit", axis="x", direction="plus")
+
+    assert (late["status"], late["message"]) == (
+        "rejected",
+        "Das Einschalten hat zu lange gedauert, die Achse ist nicht gefahren. Bitte den Knopf noch "
+        "einmal halten.",
+    )
+    bench.run_for(0.5)
+    assert (bench.activity, bench.x) == ("off", -4.5)
+    assert bench.request("axis.leave_limit", axis="x", direction="plus")["status"] == "accepted"
+    bench.run_until("idle")
+    assert bench.x == pytest.approx(0.5)
+
+
+def test_switches_of_several_axes_may_hang_on_one_input() -> None:
+    """# SAFETY: Alle oberen in Reihe, und nur X steht darauf. Z fuhr 5 mm nach unten."""
+    bench = _on_a_limit(404.5)
+    z = bench.machine.axes[2]
+    z.position, z.upper_limit = -5.0, -6.0  # Ihr Schalter meldet, was der von X meldet.
+
+    assert bench.request("axis.leave_limit", axis="z", direction="minus")["status"] == "accepted"
+    bench.run_until("off")
+    bench.run_for(0.2)
+
+    assert z.position == pytest.approx(-6.0)
+
+
+@pytest.mark.parametrize(
+    ("happens", "why"),
+    [
+        (lambda b: setattr(b.chain, "estop_chain_closed", False), "Der Not-Aus steht noch an."),
+        (
+            lambda b: (
+                b.chain.conditions.update(drives=False),
+                b.chain.inputs.update({"y-fault": True}),
+            ),
+            "Der Antrieb Y meldet eine Störung. Hat er Strom?",
+        ),
+    ],
+)
+def test_a_way_off_cut_short_says_how_far_and_why(
+    happens: Callable[[Bench], object], why: str
+) -> None:
+    """Da stand immer, der Schalter sei nach 5 mm noch ausgelöst."""
+    bench = _on_a_limit(-4.5)
+    bench.chain.conditions = {"card": True, "drives": True}
+    assert bench.request("axis.leave_limit", axis="x", direction="plus")["status"] == "accepted"
+    bench.run_for(0.5)
+    happens(bench)
+    bench.run_for(1.0)
+
+    (message,) = bench.events("sequence_failed")
+    assert re.fullmatch(rf"Achse X fuhr nur [01],\d\d mm weit\. {re.escape(why)}", str(message))
 
 
 def test_nothing_is_switched_on_while_an_axis_stands_on_her_limit_switch() -> None:
@@ -991,6 +1215,49 @@ def test_a_way_off_cut_short_leaves_no_limit_switch_unwatched(interrupted_by: st
     assert not any(any(pair) for pair in bench.machine.overridden)
     bench.machine.axes[0].position = -4.5
     bench.run_until("off")
+
+
+def _homes(bench: Bench) -> list[object]:
+    return [call[1] for call in bench.machine.calls if call[0] == "home"]
+
+
+def test_axes_without_a_switch_are_referenced_after_all_the_others() -> None:
+    bench = Bench(by_hand="xy").ready().enabled()
+
+    assert bench.request("axis.home", axis="all")["status"] == "accepted"
+    assert _homes(bench) == [-1]
+    bench.run_until("idle")
+
+    assert _homes(bench) == [-1, 0, 1]
+    assert bench.machine.homed[:3] == (1, 1, 1)
+    assert bench.machine.motion_mode == bench.machine.TRAJ_MODE_TELEOP
+
+
+def test_a_machine_without_any_home_switch_never_searches_one() -> None:
+    bench = Bench(by_hand="xyz").ready().enabled()
+
+    assert bench.request("axis.home", axis="all")["status"] == "accepted"
+    assert (_homes(bench), bench.machine.homed[:3]) == ([0, 1, 2], (1, 1, 1))
+    assert bench.x == 0.0
+    # Einzeln geht es auch, und die anderen behalten ihre Referenz.
+    bench.request("axis.home", axis="y")
+    assert (_homes(bench)[3:], bench.machine.homed[:3]) == ([1], (1, 1, 1))
+
+
+@pytest.mark.parametrize("ended_by", ["program.stop", "machine.disable", "fault"])
+def test_after_a_stop_no_axis_counts_as_referenced_by_hand(ended_by: str) -> None:
+    """# SAFETY: Wer anhält, weil X nicht an ihrer Marke steht, bekam genau diese Referenz (B-191).
+    LinuxCNC beginnt nach einem Abbruch die nächste Nummer der Referenzfahrt."""
+    bench = Bench(by_hand="xy").ready().enabled()
+    bench.request("axis.home", axis="all")
+    bench.run_for(0.1)
+    if ended_by == "fault":
+        bench.machine.report("j2 hit limit in home state 7")
+    else:
+        assert bench.request(ended_by)["status"] == "accepted"
+    bench.run_for(2.0)
+
+    assert (_homes(bench), bench.machine.homed[:3]) == ([-1], (0, 0, 0))
 
 
 def test_a_limit_switch_nobody_can_watch_again_keeps_the_machine_off() -> None:

@@ -345,8 +345,9 @@ def test_a_manual_reference_moves_nothing(tmp_path: Path) -> None:
     joint = wiring.ini(1)
     assert [joint[name] for name in ("HOME_SEARCH_VEL", "HOME_LATCH_VEL")] == ["0", "0"]
     assert [joint[name] for name in ("HOME", "HOME_OFFSET")] == ["12.5", "12.5"]
-    # Sie kommt nach allen, die fahren, sonst bliebe eine Lücke oder sie ginge vor.
-    assert [wiring.ini(index)["HOME_SEQUENCE"] for index in range(3)] == ["1", "2", "0"]
+    # SAFETY: Ohne Nummer referenziert sie nur der Maschinenprozess, nach allen anderen. Mit einer
+    # käme sie auch nach einem Stopp an die Reihe (B-191).
+    assert [wiring.ini(index).get("HOME_SEQUENCE") for index in range(3)] == ["1", None, "0"]
 
 
 def test_the_travel_begins_behind_the_reference_switch(tmp_path: Path) -> None:
@@ -418,6 +419,8 @@ def test_without_a_signal_the_feed_waits_for_the_calculated_speed(tmp_path: Path
     assert wiring.settings["xorian-spindle-ramp.maxv"] == "12000"
     assert wiring.pins[wiring.signal_at("spindle.0.at-speed")][0] == "xorian-speed.out"
     assert wiring.pins["xorian-spindle-estimate"] == ["xorian-spindle-ramp.out", "xorian-speed.in2"]
+    # Gemeldet hat das niemand, also steht es auch nicht in der Diagnose.
+    assert "INPUT = at-speed" not in wiring.generated.ini_path.read_text("utf-8")
 
 
 def test_drives_may_share_an_inverted_enable(tmp_path: Path) -> None:

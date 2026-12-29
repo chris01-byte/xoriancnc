@@ -54,6 +54,10 @@ class OperationError(Exception):
         self.original = original
 
 
+class UnsafeStateError(OperationError):
+    """Ein Vorgang ist gescheitert, und die Maschine darf danach nicht eingeschaltet bleiben."""
+
+
 def seconds_text(seconds: float, digits: int = 2) -> str:
     """Schreibe eine Dauer mit Dezimalkomma."""
     return f"{seconds:.{digits}f} s".replace(".", ",")

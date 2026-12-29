@@ -366,7 +366,6 @@ class MesaHal:
             "net xorian-spindle-estimate xorian-spindle-ramp.out => xorian-speed.in2",
             "net xorian-in-at-speed xorian-speed.out => spindle.0.at-speed",
         ]
-        self.watched["at-speed"] = "xorian-in-at-speed"
 
     def _coolant(self) -> None:
         coolant = self._profile.coolant

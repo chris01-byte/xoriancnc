@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Literal, Protocol, cast
 
 from core.linuxcnc_messages import says_nothing_new
@@ -22,14 +23,10 @@ from core.machine.driver import (
     Driver,
     OperationError,
     Steps,
+    UnsafeStateError,
     seconds_text,
 )
-from core.machine.homing_watch import (
-    HomingRoom,
-    HomingSample,
-    HomingWatch,
-    WrongReferenceError,
-)
+from core.machine.homing_watch import HomingRoom, HomingSample, HomingWatch
 from core.machine.jogs import HeldJogs
 from core.machine.note_limit import NoteLimit
 from core.machine.offsets import Offsets, Vector, interpreter_uses_another_system, modes_of
@@ -84,6 +81,8 @@ _ESTOP_ACTIVE = "Der Not-Aus steht noch an."
 _LEAVES_A_LIMIT_WITH_MM_PER_SECOND = 2.0
 _LEAVES_A_LIMIT_BY_MM = 5.0
 _FEELS_FOR_THE_WAY_BY_MM = 1.0
+_STILL_MEANT_SECONDS = 1.0
+"""So lange nach dem Loslassen des Knopfes rechnet jemand noch damit, dass die Achse losfährt."""
 _DRIVES_RECOVER_WITHIN_SECONDS = 3.0
 """So lange brauchen Antriebe höchstens, bis sie nach dem Einschalten ihre Störung zurücknehmen."""
 
@@ -191,7 +190,7 @@ class Operations:
     ) -> None:
         self._driver = driver
         self._chain = chain
-        self._proof = ReleaseProof(chain, timing, driver.clock)
+        self._proof = ReleaseProof(chain, timing, driver.clock, self.obstacle_to_release)
         self._is_chain_proven = False
         self.withholds_heartbeat = False
         """Gerade beweist jemand, dass die Freigabekette ohne Lebenszeichen abschaltet."""
@@ -642,21 +641,14 @@ class Operations:
         self.withholds_heartbeat = True
         try:
             if self.obstacle_to_release() is None:
-                yield from self._proof.complete()
-                self._is_chain_proven = True
+                self._is_chain_proven = yield from self._proof.complete()
             else:
                 yield from self._proof.holds_back()
         finally:
             self.withholds_heartbeat = False
 
     def obstacle_to_release(self) -> str | None:
-        """Nenne, was an der Karte oder den Antrieben die Freigabe verhindert."""
-        if self._chain.condition("card") is False:
-            # Der Treiber spricht nach einem Fehler nicht wieder mit ihr, bis LinuxCNC neu startet.
-            return (
-                "Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. Ihren Strom, den an "
-                "den Klemmen und das Netzwerkkabel prüfen, dann die Steuerung neu starten."
-            )
+        """Nenne, was an den Antrieben die Freigabe verhindert. Ohne Karte endet die Steuerung."""
         if self._chain.condition("drives") is False:
             faults = [name for name, active in self._chain.inputs.items() if active]
             axes = [name[0].upper() for name in faults if name[1:] == "-fault"]
@@ -692,8 +684,13 @@ class Operations:
             try:
                 yield from self.prove_release_chain()
             except UnprovenChainError as error:
-                raise OperationError(self.obstacle_to_release() or str(error)) from error
+                raise OperationError(str(error)) from error
             obstacle = self.obstacle_to_release()
+            if obstacle is None and not self._is_chain_proven:
+                obstacle = (
+                    "Beim Prüfen der Freigabekette fiel ein Antrieb kurz aus. Bitte noch einmal "
+                    "einschalten."
+                )
         if obstacle is not None:
             raise OperationError(obstacle)
         if any(driver.now.homed):
@@ -722,8 +719,7 @@ class Operations:
             )
         yield from self._require_closed_estop_chain()
         if past_limits:
-            driver.send("override_limits")
-            yield
+            yield from self._look_past_limits()
         driver.send("state", linuxcnc.STATE_ON)
         yield from driver.wait_at_most(lambda: driver.powered, 1.0)
         if driver.powered:
@@ -767,58 +763,120 @@ class Operations:
                 "LinuxCNC achtet nicht auf alle Endschalter.",
             )
 
+    def _look_past_limits(self) -> Steps:
+        """Lass LinuxCNC beim nächsten Jog über die ausgelösten Endschalter hinwegsehen.
+
+        SAFETY: It takes the command in manual mode only, and it watches the switches again only at
+        the end of a joint jog. After a jog or a program it is still moving in axes or on a path.
+        Then the axis would not move at all, with the machine on and a tripped switch ignored.
+        """
+        driver = self._driver
+        driver.send("mode", driver.linuxcnc.MODE_MANUAL)
+        yield from driver.wait_for(
+            lambda: (
+                driver.now.mode == "manual" and readings.moves_joints(driver.linuxcnc, driver.stat)
+            ),
+            1.0,
+            "LinuxCNC wechselt nicht in den Gelenkbetrieb.",
+        )
+        driver.send("override_limits")
+        yield from driver.wait_for(
+            lambda: readings.looks_past_limits(driver.stat),
+            0.5,
+            "LinuxCNC gibt den Weg vom Endschalter nicht frei.",
+        )
+
     def _leave_limit(self, axis: AxisName, direction: str) -> Steps:
         """Fahre eine Achse von ihrem Endschalter weg und lass die Maschine danach eingeschaltet.
 
-        SAFETY: Slowly, a few millimetres and only away from the switch. If both ends hang on one
-        input, only the operator knows the way, and she goes 1 mm at a time. LinuxCNC looks past the
-        tripped switches only for this one jog.
+        SAFETY: Slowly, a few millimetres and only away from the switch. If more than one switch
+        reports, they may hang on one input. Then only the operator knows which axis stands where,
+        and it is 1 mm at a time. LinuxCNC looks past the tripped switches only for this one jog,
+        and if anything about it fails, the machine goes off again.
         """
-        driver, name = self._driver, axis.upper()
+        driver, name, begun = self._driver, axis.upper(), self._driver.clock()
         joint = AXES.index(axis)
         at_min, at_max = readings.limits_of(driver.stat, joint)
         if not (at_min or at_max):
             raise OperationError(f"Achse {name} steht auf keinem Endschalter.", "not_available")
-        knows_the_way = at_min != at_max
-        if knows_the_way and at_min != (direction == "plus"):
+        if at_min != at_max and at_min != (direction == "plus"):
             raise OperationError(
                 f"In dieser Richtung führe Achse {name} weiter auf ihren Endschalter.",
                 "limit_violation",
             )
+        is_the_only_one = readings.tripped_limits(driver.stat) == 1
         yield from self._enable(past_limits=True)
+        if driver.clock() - begun > _STILL_MEANT_SECONDS:
+            # SAFETY: The drives were still starting, or the chain had to prove itself. The button
+            # is long released, and nobody expects an axis to set off any more.
+            raise UnsafeStateError(
+                "Das Einschalten hat zu lange gedauert, die Achse ist nicht gefahren. Bitte den "
+                "Knopf noch einmal halten."
+            )
+        begins_at = driver.stat.joint_actual_position[joint]
         velocity = _signed(direction, _LEAVES_A_LIMIT_WITH_MM_PER_SECOND)
-        distance = _LEAVES_A_LIMIT_BY_MM if knows_the_way else _FEELS_FOR_THE_WAY_BY_MM
+        distance = _LEAVES_A_LIMIT_BY_MM if is_the_only_one else _FEELS_FOR_THE_WAY_BY_MM
         driver.send("jog", driver.linuxcnc.JOG_INCREMENT, True, joint, velocity, distance)
         self._accept_early()
         yield from driver.until_settled(tolerant=True)
+        way = abs(driver.stat.joint_actual_position[joint] - begins_at)
         still_on = readings.axes_on_a_limit(driver.stat)
-        if axis in still_on:
-            raise OperationError(
-                f"Der Endschalter der Achse {name} ist nach {distance:g} mm noch ausgelöst. Bitte "
-                "nachsehen und noch einmal von ihm wegfahren."
-            )
-        if still_on:
-            raise OperationError(
+        if way < distance - _ON_TOP_MM:
+            in_estop = _ESTOP_ACTIVE if not self._chain.estop_chain_closed else None
+            why = self.obstacle_to_release() or in_estop
+            why = why or (f"Endschalter ausgelöst: Achse {_names(still_on)}." if still_on else "")
+            raise UnsafeStateError(f"Achse {name} fuhr nur {_mm(way)} mm weit. {why}".rstrip())
+        if still_on and axis not in still_on:
+            raise UnsafeStateError(
                 f"Achse {name} ist frei. Noch ausgelöst ist ein Endschalter von Achse "
                 f"{_names(still_on)}. Bitte auch von dort wegfahren."
             )
+        if still_on and not is_the_only_one:
+            raise UnsafeStateError(
+                f"Achse {name} ist {distance:g} mm gefahren, und es ist noch ein Endschalter "
+                "ausgelöst. Bitte an der Maschine nachsehen, welche Achse darauf steht."
+            )
+        if still_on:
+            raise UnsafeStateError(
+                f"Der Endschalter der Achse {name} ist nach {distance:g} mm noch ausgelöst. Bitte "
+                "nachsehen und noch einmal von ihm wegfahren."
+            )
+        if readings.looks_past_limits(driver.stat):
+            raise UnsafeStateError("LinuxCNC achtet nicht wieder auf alle Endschalter.")
         driver.raise_on_error()
 
     def _home(self, target: str, on_switch: Collection[AxisName]) -> Steps:
+        """Lass Achsen ihren Referenzschalter suchen. Eine ohne Schalter gilt dort, wo sie steht."""
         driver = self._driver
         joints = range(len(AXES)) if target == "all" else (AXES.index(cast(AxisName, target)),)
+        searching = [joint for joint in joints if AXES[joint] in self._homing_rooms]
         if driver.now.teleop:
             driver.send("teleop_enable", 0)
             yield from driver.wait_for(
                 lambda: not driver.now.teleop, 1.0, "LinuxCNC wechselt nicht in den Gelenkbetrieb."
             )
-        # Bei allen Achsen gilt die Reihenfolge aus dem Profil (HOME_SEQUENCE).
-        driver.send("home", -1 if target == "all" else joints[0])
+        if searching:
+            # Bei allen Achsen gilt die Reihenfolge aus dem Profil (HOME_SEQUENCE).
+            driver.send("home", -1 if target == "all" else searching[0])
+            yield from self._watch_homing(searching, on_switch)
+        for joint in joints:
+            if joint in searching:
+                continue
+            # SAFETY: LinuxCNC takes her for referenced at once, wherever she stands. So nothing
+            # does that but this line, after all the others. With a number in HOME_SEQUENCE her turn
+            # would come even after a stop, for LinuxCNC goes on to the next number (B-190).
+            driver.send("home", joint)
+            yield from driver.wait_for(
+                partial(self._is_homed, [joint]), 1.0, f"Achse {AXES[joint].upper()} blieb offen."
+            )
 
-        def is_done() -> bool:
-            return not driver.now.homing and all(driver.now.homed[joint] for joint in joints)
+    def _is_homed(self, joints: Collection[int]) -> bool:
+        now = self._driver.now
+        return not now.homing and all(now.homed[joint] for joint in joints)
 
-        # Eine Achse mit Referenz von Hand bewegt sich nicht. Sie ist sofort fertig.
+    def _watch_homing(self, joints: Collection[int], on_switch: Collection[AxisName]) -> Steps:
+        """Beaufsichtige die Fahrt, bis diese Gelenke ihren Schalter gefunden haben."""
+        driver, is_done = self._driver, partial(self._is_homed, joints)
         yield from driver.wait_for(
             lambda: driver.now.homing or is_done(), 1.0, "Die Referenzfahrt beginnt nicht."
         )
@@ -1073,9 +1131,7 @@ class Operations:
                 # SAFETY: Whatever failed, nothing may go on moving. This covers every operation.
                 if self._run is not None:
                     self._run.interrupt("failed")
-                # SAFETY: An abort does not take a wrong reference away. Whoever switches on again
-                # starts without any (E8).
-                yield from self._halt(switch_off=isinstance(fault, WrongReferenceError))
+                yield from self._halt(switch_off=isinstance(fault, UnsafeStateError))
             if fault is not None or not keeps_running:
                 yield from self._settle()
         except OperationError:

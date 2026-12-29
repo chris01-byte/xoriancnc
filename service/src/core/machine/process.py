@@ -45,6 +45,11 @@ _CALL_POSTPONED_SECONDS = 1.0
 
 # LinuxCNC fragt die Not-Aus-Kette alle 10 ms ab und reagiert gewöhnlich nach 60 ms.
 _ESTOP_LIMIT_SECONDS = 0.5
+
+_CARD_FAILED = (
+    "Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. Ihren Strom, den an den Klemmen "
+    "und das Netzwerkkabel prüfen."
+)
 # So viele Lebenszeichen darf der Echtzeitteil schuldig bleiben, zusammen 0,3 s.
 _BEATS_WITHOUT_ECHO = 15
 
@@ -220,6 +225,7 @@ class MachineProcess:
         self._measured_at = self._clock()
         self._stat.poll()
         self._check_realtime()
+        self._check_card()
         self._check_estop()
         # Kommandos gelten erst jetzt, geprüft gegen den Status dieses Taktes.
         self._operations.observe()
@@ -258,6 +264,8 @@ class MachineProcess:
             return f"Der Status ist nicht lesbar ({error})."
         if self._stat.ini_filename != self._ini:
             return "Der Status gehört nicht zu dieser INI."
+        if self._chain.condition("card") is False:
+            return _CARD_FAILED
         # Vor dem ersten Durchlauf des Interpreters steht hier 0 (B-23).
         if self._stat.g5x_index < 1:
             return "Der Interpreter ist nicht initialisiert."
@@ -274,6 +282,7 @@ class MachineProcess:
             for _ in operations.prove_release_chain():
                 self._sleep(TICK_SECONDS)
         except UnprovenChainError as error:
+            self._check_card()
             raise ControlFailedError(str(error)) from error
 
     # ---- Takt ----------------------------------------------------------------------------------
@@ -320,6 +329,16 @@ class MachineProcess:
             # SAFETY: A standing servo thread keeps its outputs and would simply go on later. Only
             # ending LinuxCNC takes the outputs away.
             raise ControlFailedError("Der Echtzeitteil von LinuxCNC steht.")
+
+    def _check_card(self) -> None:
+        """Beende die Steuerung, sobald die Karte ausgefallen ist.
+
+        SAFETY: The axes stand already, the card is part of the release chain. But her driver never
+        speaks with her again until LinuxCNC starts anew, and her pins keep what they said last: a
+        released E-stop, free limit switches, drives in order. Nobody may see that or rely on it.
+        """
+        if self._chain.condition("card") is False:
+            raise ControlFailedError(_CARD_FAILED)
 
     def _check_estop(self) -> None:
         """Verlange, dass LinuxCNC eine offene Not-Aus-Kette bemerkt."""

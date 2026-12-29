@@ -48,11 +48,8 @@ def test_every_card_starts_homes_and_drives(tmp_path: Path, board: str) -> None:
 # ---- Was alle Achsen anhält ----------------------------------------------------------------------
 
 
-def _stands_after(mill: MesaRig, disturb: Callable[[], object]) -> list[str]:
-    """Störe die Maschine mitten im Schnitt. Zurück kommen die Meldungen.
-
-    # SAFETY: Alle drei Achsen stehen danach, gleich an welcher es liegt.
-    """
+def _stop_in_the_cut(mill: MesaRig, disturb: Callable[[], object]) -> None:
+    """# SAFETY: Alle drei Achsen stehen gleich nach der Störung, an welcher es auch liegt."""
     mill.move("G53 G0 X10 Y10 Z-1")
     mill.start_program(LONG_WAY)
     mill.wait(lambda: mill.place(0) > 14.0, "Achse fährt")
@@ -63,6 +60,11 @@ def _stands_after(mill: MesaRig, disturb: Callable[[], object]) -> list[str]:
     time.sleep(0.4)
     assert [mill.place(joint) for joint in range(3)] == pytest.approx(places, abs=0.001)
     assert places[0] < 25.0, "Das Programm lief erst zu Ende."
+
+
+def _stands_after(mill: MesaRig, disturb: Callable[[], object]) -> list[str]:
+    """Störe die Maschine mitten im Schnitt. Zurück kommen die Meldungen."""
+    _stop_in_the_cut(mill, disturb)
     mill.wait(lambda: mill.activity in {"off", "estop"}, "ausgeschaltet", 5.0)
     return [str(event["message"]) for event in mill.events() if "message" in event]
 
@@ -90,15 +92,16 @@ def test_a_faulty_spindle_stops_all_axes(mill: MesaRig) -> None:
 
 @pytest.mark.parametrize("disturbance", ["bite-watchdog", "lose-packets", "cut-terminals"])
 def test_a_card_that_gives_up_stops_all_axes(mill: MesaRig, disturbance: str) -> None:
-    """# SAFETY: Danach geht es erst nach einem Neustart weiter, denn der Treiber spricht nicht
-    mehr mit ihr. Was ihre Eingänge zeigen, ist von da an alt."""
-    messages = _stands_after(mill, lambda: mill.disturb(disturbance))
-    assert any("Die Mesa-Karte hat sich abgeschaltet" in text for text in messages), messages
-    assert mill.release["card"] is False
-    link = mill.machine["link"]
-    assert isinstance(link, dict) and link["hostmot2"] == "error"
-    answer = mill.request("machine.enable")
-    assert answer.message is not None and "Steuerung neu starten" in answer.message
+    """# SAFETY: Danach geht es erst nach einem Neustart der Steuerung weiter, denn der Treiber
+    spricht nicht mehr mit ihr. Was ihre Eingänge zeigen, ist von da an alt."""
+    _stop_in_the_cut(mill, lambda: mill.disturb(disturbance))
+
+    mill.wait(lambda: mill.runtime.control_state == "failed", "Ausfall gemeldet", 5.0)
+    failure = mill.runtime.control_failure
+    assert failure is not None and failure.cause.startswith("Die Mesa-Karte hat sich abgeschaltet")
+    # Ohne Steuerung zeigt nichts mehr alte Werte.
+    assert mill.io["limits"]["x"] == {"min": None, "max": None, "home": None}  # type: ignore[index]
+    assert mill.runtime.request("machine.enable", {}).result(5.0).reason is not None
 
 
 def test_a_torn_wire_at_a_limit_switch_stops_all_axes(mill: MesaRig) -> None:
@@ -288,6 +291,82 @@ def test_an_axis_leaves_her_limit_switch(tmp_path: Path) -> None:
         mill.wait(lambda: mill.activity == "off", "ausgeschaltet", 5.0)
 
 
+@pytest.mark.parametrize("motion", ["jog", "mdi", "program"])
+def test_an_axis_leaves_her_limit_switch_in_the_middle_of_the_work(
+    tmp_path: Path, motion: str
+) -> None:
+    """# SAFETY: Nach der Referenzfahrt aller Achsen ging es nie: Die Achse stand, die Maschine war
+    an, und LinuxCNC achtete nicht auf den ausgelösten Schalter (B-190)."""
+    mill = MesaRig(tmp_path)
+    mill.moved_switches = {"x-max": 50.0}
+    with mill:
+        mill.make_ready()
+        mill.move("G53 G1 X48 F2500")
+        if motion == "jog":
+            mill.start_jog("x", "plus", 600.0)
+        elif motion == "mdi":
+            mill.accept("mdi.execute", line="G53 G1 X60 F600")
+        else:
+            mill.start_program("G21 G90\nG53 G1 X60 F600\nM2\n")
+        mill.wait(lambda: mill.activity == "off", "ausgeschaltet", 8.0)
+        stands_at = mill.place(0)
+        mill.events()
+
+        mill.accept("axis.leave_limit", axis="x", direction="minus")
+        mill.until("idle", 10.0)
+
+        assert mill.place(0) == pytest.approx(stands_at - 5.0, abs=0.05)
+        assert [event["message"] for event in mill.events() if event["severity"] == "error"] == []
+        mill.tear_wire(2)
+        mill.wait(lambda: mill.activity == "off", "ausgeschaltet", 5.0)
+
+
+def test_limit_switches_of_several_axes_on_one_input(tmp_path: Path) -> None:
+    """# SAFETY: Die oberen von X, Y und Z hängen in Reihe, und nur X steht darauf. Der Service weiß
+    nicht, wer es ist. Wer Z wählt, fährt sie deshalb nur 1 mm weit, nicht 5."""
+    in_series = {f"axes__{axis}__switches__max": closed(2) for axis in "xyz"}
+    mill = MesaRig(tmp_path, **in_series)
+    mill.start_mm = [404.5, 5.0, -5.0]
+    with mill:
+        # Im Modell sitzt an diesem Eingang der Schalter von Z. Also trennt ihn hier der Draht.
+        mill.tear_wire(2)
+        mill.wait(lambda: mill.release["drives"] is True, "Antriebe ohne Störung", 2.0)
+        mill.wait(lambda: halcmd("getp", "joint.2.pos-lim-sw-in") == "TRUE", "ausgelöst", 2.0)
+        before = mill.place(2)
+
+        mill.accept("axis.leave_limit", axis="z", direction="minus")
+        texts: list[str] = []
+
+        def says_so() -> bool:
+            texts.extend(str(event.get("message")) for event in mill.events())
+            return any("welche Achse darauf steht" in text for text in texts)
+
+        mill.wait(says_so, "die Meldung", 5.0)
+        assert mill.place(2) == pytest.approx(before - 1.0, abs=0.05)
+        mill.wait(lambda: mill.activity == "off", "ausgeschaltet", 2.0)
+
+
+@pytest.mark.parametrize("delay", [0.15, 0.4, 0.9])
+def test_after_a_stop_no_axis_counts_as_referenced_by_hand(tmp_path: Path, delay: float) -> None:
+    """# SAFETY: LinuxCNC beginnt nach einem Abbruch die nächste Nummer der Referenzfahrt. Wer
+    anhielt, weil X nicht an ihrer Marke stand, bekam genau diese Referenz (B-191)."""
+    changes: dict[str, object] = {}
+    for axis in "xy":
+        changes[f"axes__{axis}__homing"] = {"method": "manual", "at_mm": 0.0}
+        changes[f"axes__{axis}__switches__home"] = None
+    with MesaRig(tmp_path, **changes) as mill:
+        mill.accept("machine.enable")
+        mill.accept("axis.home", axis="all")
+        time.sleep(delay)
+        mill.accept("program.stop")
+        time.sleep(0.8)
+        assert mill.runtime.read_state().homed == {"x": False, "y": False, "z": False}
+        # Danach geht es ganz normal.
+        mill.accept("axis.home", axis="all")
+        mill.until("idle", 30.0)
+        assert mill.runtime.read_state().all_homed
+
+
 def test_a_way_off_cut_short_leaves_no_limit_switch_unwatched(tmp_path: Path) -> None:
     """# SAFETY: LinuxCNC achtet erst nach dem nächsten Jog wieder auf ihn. Beginnt der nie, sorgt
     die Steuerung beim nächsten Einschalten dafür."""
@@ -326,7 +405,7 @@ def test_with_both_ends_on_one_input_she_goes_one_millimetre(tmp_path: Path) -> 
 
         def says_so() -> bool:
             texts.extend(str(event.get("message")) for event in mill.events())
-            return any("nach 1 mm noch ausgelöst" in text for text in texts)
+            return any("welche Achse darauf steht" in text for text in texts)
 
         mill.wait(says_so, "die Meldung", 10.0)
         assert mill.place(0) == pytest.approx(begun - 1.0, abs=0.05)

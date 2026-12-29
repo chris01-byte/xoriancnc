@@ -250,6 +250,8 @@ class LinuxCncDouble:
         """Über diese Endschalter sieht LinuxCNC hinweg, bis der nächste Jog zu Ende ist."""
         self._overriding = False
         self.homing_seconds = 0.3
+        self.homes_where_it_stands: set[int] = set()
+        """Diese Gelenke haben keinen Referenzschalter und keine Nummer in der Referenzfahrt."""
         self.stuck_in_homing: set[int] = set()
         """Diese Gelenke hält LinuxCNC nach manchen Fehlern weiter für unterwegs."""
         self.mismeasured_mm = 0.0
@@ -329,6 +331,10 @@ class LinuxCncDouble:
             for axis in self.axes
         ]
         return (*joints, *({"velocity": 0.0, "homing": 0} for _ in range(13)))
+
+    @property
+    def joint_actual_position(self) -> tuple[float, ...]:
+        return (*(axis.position for axis in self.axes), *(0.0 for _ in range(13)))
 
     @property
     def current_vel(self) -> float:
@@ -697,9 +703,13 @@ class CommandDouble:
 
     def _do_home(self, joint: int) -> None:
         machine = self.machine
-        joints = range(3) if joint == -1 else (joint,)
+        in_turn = [index for index in range(3) if index not in machine.homes_where_it_stands]
+        joints = in_turn if joint == -1 else [joint]
         for order, index in enumerate(joints, start=1):
             axis = machine.axes[index]
+            if index in machine.homes_where_it_stands:
+                axis.homed = True
+                continue
             axis.homed, axis.homing = False, True
             axis.travel = Travel(-1000.0, 10.0)
             machine._homing_until[index] = machine._clock() + order * machine.homing_seconds
@@ -714,9 +724,12 @@ class CommandDouble:
         for index in joints:
             machine.axes[index].homed = False
 
-    def _do_jog(self, kind: int, _joint_mode: bool, index: int, *values: float) -> None:
+    def _do_jog(self, kind: int, joint_mode: bool, index: int, *values: float) -> None:
         machine = self.machine
         axis, (lowest, highest) = machine.axes[index], machine.limits[index]
+        if joint_mode != (machine.motion_mode == machine.TRAJ_MODE_FREE):
+            machine.report("Mode is TELEOP, cannot jog joint" if joint_mode else "Not in TELEOP")
+            return
         if kind == machine.JOG_STOP:
             axis.brake()
             return
@@ -735,7 +748,12 @@ class CommandDouble:
             axis.travel = Travel(target, abs(speed))
 
     def _do_override_limits(self) -> None:
-        """Sieh bis zum Ende des nächsten Jogs über alles hinweg, was gerade ausgelöst ist."""
+        """Sieh bis zum Ende des nächsten Jogs über alles hinweg, was gerade ausgelöst ist.
+
+        In einer anderen Betriebsart verwirft es milltask, ohne etwas zu sagen.
+        """
+        if self.machine.task_mode != self.machine.MODE_MANUAL:
+            return
         self.machine.overridden = tuple(axis.tripped for axis in self.machine.axes)
         self.machine._overriding = False
 

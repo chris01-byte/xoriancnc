@@ -239,7 +239,7 @@ def _render_ini(profile: MachineProfile, notes: Sequence[str]) -> str:
             "# What the card reports is up to a few cycles old. A fast axis is that much ahead.",
             f"FERROR = {number_text(max(1.0, 0.004 * velocity))}",
             "MIN_FERROR = 0.25",
-            *_homing_lines(axis, profile.manual_sequence),
+            *_homing_lines(axis),
         ]
 
     return "\n".join(lines) + "\n"
@@ -314,18 +314,22 @@ def _home_values(axis: AxisProfile) -> tuple[float, float]:
     return axis.travel_max_mm + homing.backoff_mm, axis.travel_max_mm
 
 
-def _homing_lines(axis: AxisProfile, manual_sequence: int) -> list[str]:
+def _homing_lines(axis: AxisProfile) -> list[str]:
     """Beschreibe die Referenzfahrt eines Gelenks.
 
     SAFETY: ``HOME_IGNORE_LIMITS`` stays off. If a reference switch never trips, the limit switch
     behind it stops the axis (B-08). Where both are one, the realtime part looks past it only while
     this axis is homing, see ``core.mesa_hal``.
+
+    SAFETY: An axis without a switch has no ``HOME_SEQUENCE``. After a stop LinuxCNC goes on to the
+    next number, and she would count as referenced although nobody wanted that any more. The machine
+    process references her itself, after all the others.
     """
     homing = axis.homing
     home_offset, home_position = _home_values(axis)
-    velocity, sequence = 0.0, manual_sequence
+    velocity, sequence = 0.0, []
     if isinstance(homing, SwitchHoming):
-        velocity, sequence = homing.velocity_mm_min / 60.0, homing.sequence
+        velocity, sequence = homing.velocity_mm_min / 60.0, [f"HOME_SEQUENCE = {homing.sequence}"]
         velocity = -velocity if homing.direction == "minus" else velocity
     return [
         f"HOME = {number_text(home_position)}",
@@ -337,7 +341,7 @@ def _homing_lines(axis: AxisProfile, manual_sequence: int) -> list[str]:
         f"HOME_LATCH_VEL = {number_text(velocity / 4.0)}",
         "HOME_USE_INDEX = NO",
         "HOME_IGNORE_LIMITS = NO",
-        f"HOME_SEQUENCE = {sequence}",
+        *sequence,
         "# Without power an axis can be moved or sink. Step and direction have no feedback,",
         "# so the reference is void after every switching off (E8, ADR-0025).",
         "VOLATILE_HOME = 1",

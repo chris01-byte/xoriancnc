@@ -217,8 +217,8 @@
             "limits": { "$ref": "#/$defs/limit_states", "description": "End- und Referenzschalter je Achse. true = ausgelöst, null = laut Profil nicht angeschlossen." },
             "drive_faults": { "$ref": "#/$defs/axis_faults", "description": "Störungsmeldung des Antriebs je Achse. null = laut Profil nicht angeschlossen, im Simulator immer." },
             "spindle_fault": { "type": ["boolean", "null"], "description": "Störungsmeldung der Spindel, null wie bei drive_faults." },
-            "spindle_at_speed": { "type": ["boolean", "null"], "description": "Die Drehzahl gilt als erreicht, gemeldet oder gerechnet. null im Simulator." },
-            "probe": { "type": "boolean", "description": "Live-Zustand des konfigurierten Tastersignals; reine Beobachtung." },
+            "spindle_at_speed": { "type": ["boolean", "null"], "description": "Der Antrieb der Spindel meldet, dass sie ihre Drehzahl erreicht hat. null, wenn laut Profil nichts das meldet: Dann wartet der Vorschub die Hochlaufzeit ab." },
+            "probe": { "type": ["boolean", "null"], "description": "Der Taster ist ausgelöst; reine Beobachtung. null, wenn laut Profil keiner angeschlossen ist." },
             "probe_configured": { "type": "boolean", "description": "Ob das aktive Profil einen vollständigen Tasterblock enthält; keine Bewegungsfreigabe." },
             "toolsetter_configured": { "type": "boolean", "description": "Ob der aktive Tasterblock einen festen Messtaster enthält; keine Bewegungsfreigabe." },
             "probe_parameters": {

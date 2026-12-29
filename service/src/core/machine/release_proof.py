@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from typing import Protocol
 
 from core.machine.release_chain import BRAKE_AFTER_SECONDS, Timing
@@ -37,13 +37,43 @@ class ReleaseProof:
     give one, or the second half would prove nothing.
     """
 
-    def __init__(self, chain: _Chain, timing: Timing, clock: Callable[[], float]) -> None:
+    def __init__(
+        self,
+        chain: _Chain,
+        timing: Timing,
+        clock: Callable[[], float],
+        obstacle: Callable[[], str | None],
+    ) -> None:
         self._chain = chain
         self._timing = timing
         self._clock = clock
+        self._obstacle = obstacle
+        """Nennt, was gerade an den Antrieben die Freigabe verhindert."""
 
-    def complete(self) -> Iterator[None]:
-        """Beweise, dass sie freigibt, ohne Lebenszeichen bremst, abschaltet und aus bleibt."""
+    def complete(self) -> Generator[None, None, bool]:
+        """Beweise, dass sie freigibt, ohne Lebenszeichen bremst, abschaltet und aus bleibt.
+
+        ``False`` heißt: Eine Störung kam dazwischen, bewiesen ist nichts.
+
+        SAFETY: A drive that reports a fault takes the release away as well. Then nobody can tell
+        whether the missing heartbeat would have done it, so the whole proof counts for nothing.
+        """
+        steps = self._steps()
+        while True:
+            if self._obstacle() is not None:
+                steps.close()
+                return False
+            try:
+                next(steps)
+            except StopIteration:
+                return True
+            except UnprovenChainError:
+                if self._obstacle() is not None:
+                    return False
+                raise
+            yield
+
+    def _steps(self) -> Generator[None, None, None]:
         chain = self._chain
         try:
             yield from self._begin()

@@ -519,8 +519,8 @@ einmal meldet. Stockt sie nur kurz (im Simulator 0,5 bis 0,7 s), löst die Freig
 Wert bleibt `connected`, und eine Meldung verlangt, neu einzuschalten.
 
 `release` zeigt die Freigabekette im Echtzeitteil (ADR-0024). Das Feld ist reine
-Anzeige. Ist `release.card` `false`, spricht LinuxCNC bis zum nächsten Neustart der Steuerung nicht mehr mit
-der Karte. `io` fehlt dann im Status und steht in `invalid`, denn was die Eingänge zuletzt meldeten, ist alt.
+Anzeige. Fällt die Mesa-Karte aus, endet die Steuerung mit dieser Ursache in `link.linuxcnc_failure`: LinuxCNC
+spricht bis zu seinem nächsten Start nicht mehr mit ihr, und was ihre Eingänge zuletzt meldeten, ist alt.
 
 ## Protokoll
 

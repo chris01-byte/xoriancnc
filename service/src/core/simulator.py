@@ -377,15 +377,13 @@ class SimulatorRuntime:
     def _links(self, activity: Activity, status: Mapping[str, object] | None) -> dict[str, object]:
         """Beschreibe, wer gerade mit wem verbunden ist."""
         connected = status is not None
-        card_answers = status is not None and _release(status)["card"]
         if self._profile.obstacle is not None:
             hostmot2 = "not_configured"
         elif self._profile.controller_type == "sim":
             hostmot2 = "sim"
-        elif not connected:
-            hostmot2 = "disconnected"
         else:
-            hostmot2 = "connected" if card_answers else "error"
+            # Fällt die Karte aus, endet die Steuerung.
+            hostmot2 = "connected" if connected else "disconnected"
         failure = None
         if not connected and activity == "failed":
             failure = self.control_failure or ControlFailure(
@@ -424,10 +422,6 @@ class SimulatorRuntime:
         if status is not None:
             machine = _machine(status)
             release = _release(status)
-            if release["card"] is False:
-                # SAFETY: The driver no longer speaks with the card, and its pins stay as they were.
-                # A limit switch that trips from now on would be shown as free.
-                raise SimulatorRuntimeError("Die Mesa-Karte meldet ihre Eingänge nicht mehr.")
             spindle = cast(Mapping[str, object], machine["spindle"])
             inputs = cast(Mapping[str, bool], status["inputs"])
             # SAFETY: The home switches as LinuxCNC sees them, not as somebody else reads the card.
@@ -448,12 +442,17 @@ class SimulatorRuntime:
             "drive_faults": {name: inputs.get(f"{name}-fault") for name in limits},
             "spindle_fault": inputs.get("spindle-fault"),
             "spindle_at_speed": inputs.get("at-speed"),
-            "probe": inputs.get("probe", False),
+            "probe": self._read_probe(inputs),
             **_probe_configuration(self._profile.probe),
             "estop_feedback": estop_closed,
             "spindle_enable": spindle_on,
             "warnings": [warning.message for warning in self._profile.warnings],
         }
+
+    def _read_probe(self, inputs: Mapping[str, bool]) -> bool | None:
+        """Sage, ob der Taster ausgelöst ist. Der Simulator hat nur einen gedachten."""
+        is_imagined = self._profile.probe is not None and not self._profile.has_card
+        return inputs.get("probe", False if is_imagined else None)
 
     # ---- Vorschau und Startprüfung -------------------------------------------------------------
 

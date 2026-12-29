@@ -441,19 +441,3 @@ def test_the_status_repeats_the_warnings_somebody_confirmed(mesa: SimulatorRunti
     assert isinstance(io, dict)
     assert io["warnings"] == [warning.message for warning in mesa._profile.warnings]
     assert any("Achse X" in text and "Endschalter" in text for text in io["warnings"])
-
-
-def test_a_card_that_no_longer_answers_shows_no_inputs(
-    mesa: SimulatorRuntime, control: ReadyControl
-) -> None:
-    """# SAFETY: Endschalter „nicht betätigt“ wäre gelogen. Der Treiber lässt seine Pins stehen, wie
-    sie zuletzt waren."""
-    release = control.last["release"]
-    assert isinstance(release, dict)
-    release["card"] = False
-
-    status = mesa.snapshot()
-
-    assert "io" not in status
-    assert status["link"]["hostmot2"] == "error"  # type: ignore[index]
-    assert {"position", "activity", "spindle", "release"} <= set(status)
