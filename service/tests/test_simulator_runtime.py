@@ -266,6 +266,7 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
     machine["revision"] = 7  # type: ignore[index]
     machine["aborted_change"] = {"wanted": [3], "in_spindle": 1}  # type: ignore[index]
     machine["run_interrupted"] = True  # type: ignore[index]
+    machine["spindle"] |= {"direction": "reverse", "rpm_word": 900.0}  # type: ignore[index]
     reads: list[None] = []
 
     class Counted(type(control)):  # type: ignore[misc]
@@ -282,6 +283,7 @@ def test_the_basis_of_a_start_check_comes_from_one_status(
     assert (basis.state.activity, basis.revision) == ("idle", 7)
     assert basis.aborted_change == AbortedChange(wanted=(3,), in_spindle=1)
     assert basis.run_interrupted
+    assert (basis.spindle_is_on, basis.rpm_word) == (True, 900.0)
     assert basis.start.offsets.wcs == "g55"
     assert basis.start.position_mm[0] == 42.0
     assert basis.overrides["feed"] == 100.0
@@ -313,6 +315,7 @@ def test_a_program_begins_where_the_axes_were_sent(
     machine["commanded_position"] = {"x": 0.0, "y": 0.0, "z": 0.0}  # type: ignore[index]
 
     assert runtime.basis().start.position_mm == (0.0, 0.0, 0.0)
+    assert not runtime.basis().spindle_is_on
 
 
 def test_the_basis_reads_files_only_after_the_status(

@@ -497,6 +497,7 @@ class SimulatorRuntime:
         offsets = Offsets.from_document(cast(Mapping[str, object], machine["offsets"]))
         aborted = cast(Mapping[str, object] | None, machine["aborted_change"])
         parameters = self._parameters.read()
+        spindle = cast(Mapping[str, object], machine["spindle"])
         return MachineBasis(
             state=self._state_of(status),
             revision=cast(int, machine["revision"]),
@@ -512,7 +513,8 @@ class SimulatorRuntime:
             parameters=parameters,
             zero=ZeroPoints.read(parameters).with_offsets(offsets),
             overrides=cast(Mapping[str, float], machine["overrides"]),
-            rpm_word=cast(float, cast(Mapping[str, object], machine["spindle"])["rpm_word"]),
+            rpm_word=cast(float, spindle["rpm_word"]),
+            spindle_is_on=spindle["direction"] != "stopped",
             tools={tool.number: tool for tool in tools.tools},
             aborted_change=AbortedChange.from_document(aborted) if aborted is not None else None,
             run_interrupted=cast(bool, machine["run_interrupted"]),

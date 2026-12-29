@@ -452,6 +452,38 @@ def test_a_program_without_a_speed_takes_the_last_one(workplace: Workplace) -> N
     assert speeds == {0.0, 12000.0}
 
 
+_TWO_TOOLS = "T5 M6\nG43 S900 M3\nG0 Z-70\nG1 X9 F3000\nT7 M6\nG43\nG0 Z-70\nG1 X5\nM3\nG1 X9\n"
+_COMPENSATED = (
+    "T5 M6\nG43 S900 M3\nG0 Z-70\nG1 X20 Y20 F3000\nG41 X30 Y9\nX60\nY40\nM5\nG0 Z-60\nG40\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (_TWO_TOOLS, [("spindle_off", 8)]),
+        ("G1 X9 F3000\nS900 M3\nG1 Z-9\nG1 X5\nG1 Z-1\nM5\nG1 X9 Y9\n", [("spindle_off", 1)]),
+        ("M3\nS900\nG1 X9 F3000\nS0\n", []),
+        ("S900 M3\nG1 X9 F3000\nS0\nG1 X5\n", [("spindle_unable", 4)]),
+        ("S900 M3\nG[90+6] S200\nG1 X9 F3000\nG97\n", [("spindle_unable", 2)]),
+        # Mit Radiuskorrektur kommt die letzte Fahrt erst, wenn LinuxCNC das M5 schon gelesen hat.
+        (_COMPENSATED, []),
+        # In Zeile 960 steht kein G96.
+        ("S900 M3 F3000\n" + "G1 X9\nG1 X5\n" * 500, []),
+    ],
+    ids=["second tool", "beginning", "S after M3", "S0", "G96", "held back", "long"],
+)
+def test_a_cut_needs_a_spindle_that_turns(
+    workplace: Workplace, text: str, expected: list[tuple[str, int]]
+) -> None:
+    """# SAFETY: Von selbst sagt LinuxCNC nichts dazu. Es schiebt einen stehenden Fräser durch das
+    Teil (B-213)."""
+    workplace.load(f"{text}M2\n")
+    findings = workplace.check()["findings"]
+    about_the_spindle = [one for one in findings if one["code"].startswith("spindle")]
+    assert [(finding["code"], finding["line"]) for finding in about_the_spindle] == expected
+
+
 def test_a_value_from_an_earlier_line_has_to_be_confirmed(
     workplace: Workplace, observer: Observer
 ) -> None:

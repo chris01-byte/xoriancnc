@@ -1422,6 +1422,20 @@ def test_the_check_knows_which_speeds_this_spindle_has(tmp_path: Path) -> None:
     assert _codes(shop.check()) == ["spindle_speed_unset", "spindle_speed_limited"]
 
 
+def test_the_check_knows_whether_the_spindle_turns_already(shop: Shop) -> None:
+    """# SAFETY: Schaltet sie danach jemand aus, braucht es ein Kommando, und nach jedem ist die
+    Prüfung veraltet (B-213)."""
+    shop.previews.summary = replace(shop.previews.summary, spindle_off_from_start_line=3)
+    shop.load()
+    assert _codes(shop.check()) == ["spindle_off"]
+    shop.control.spindle_direction = "forward"
+    checked = shop.check()
+    assert _codes(checked) == []
+    shop.run("mdi.execute", {"line": "M5"})
+    shop.control.activity = "idle"
+    assert shop.run("program.start", start_params(checked))["reason"] == "check_outdated"
+
+
 def test_a_program_that_takes_the_brake_away_never_starts(shop: Shop) -> None:
     """# SAFETY: Das sagt sein Text, auch wo die Vorschau nichts davon merkt (B-198)."""
     shop.store.put("part.ngc", "G21 G90\nG1 X9 F99\nM53 P0\nM2\n")

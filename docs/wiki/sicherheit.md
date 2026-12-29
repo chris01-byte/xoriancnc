@@ -34,7 +34,7 @@ kann.
 | **Freigabekette im Echtzeitteil:** Fehlt das Lebenszeichen 0,15 s, bremst sie. Sobald jede Achse stehen kann, schaltet sie ab, im Simulator nach 0,48 s. Meldet die Karte oder ein Antrieb eine Störung, schaltet sie sofort ab | Auch ein Absturz der Steuerung hält die Achsen an und schaltet die Spindel aus. Eine Referenzfahrt endet dabei ohne Bremsen, mit dem Abschalten |
 | **Endschalter** halten jede Fahrt an, auch die Referenzfahrt. Weg vom Schalter geht es danach nur langsam und nur in die andere Richtung | Eine Achse fährt nicht in ihren Anschlag |
 | **Drahtbruch:** An Öffnern sieht ein abgerissener Draht aus wie ein ausgelöster Schalter. Wo das Profil etwas anderes vorsieht, muss man es bestätigen | Ein Schutz, der nicht mehr wirkt, bleibt nicht unbemerkt |
-| **Drehzahl:** Der Vorschub wartet, bis die Spindel sie erreicht hat, gemeldet oder gerechnet | Der Fräser fährt nicht mit stehender Spindel ins Teil |
+| **Drehzahl:** Der Vorschub wartet, bis die Spindel sie erreicht hat, gemeldet oder gerechnet. Fehlt im Programm das `M3`, fragt der Startdialog | Der Fräser fährt nicht mit stehender Spindel ins Teil |
 | **Referenz verfällt beim Ausschalten** | Eine von Hand verschobene Achse fährt nicht an die falsche Stelle |
 | **Startprüfung:** Ohne sie startet kein Programm | Wege außerhalb des Verfahrwegs und fehlende Werkzeuge sperren den Start. Nach einem vergessenen `G43`, einem unbekannten Werkzeug und einem Start aus der Tiefe fragt sie, soweit das Programm es erkennen lässt. Entscheiden muss ein Mensch |
 | **Laufkopie:** Gefahren wird die Fassung, die geprüft wurde | Eine Änderung an der Datei wirkt nicht mitten im Lauf |

@@ -25,7 +25,6 @@ from core.preview.job import (
     Seconds,
     SidewaysOffset,
     SlantingMove,
-    SpindleSpeed,
     StartState,
     Summary,
     Unsupported,
@@ -35,6 +34,7 @@ from core.preview.job import (
     WrongLength,
 )
 from core.preview.program_text import MARK, SYSTEM_CODES, Block, HeightSource, ProgramText
+from core.preview.spindle_watch import SpindleWatch
 from core.preview.timing import Move, Stopwatch
 from core.preview.zero_height import ZeroHeight
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
@@ -62,8 +62,8 @@ _TAPPING_CYCLES: Final = (74.0, 84.0)
 _CANNED_CYCLES: Final = frozenset({730, 810, 820, 830, 840, 850, 860, 870, 880, 890})
 _UNFINISHED_MODES: Final = frozenset({870, 880})
 _TAPPING_MODES: Final = frozenset({740, 840})
-_TURNING: Final = frozenset({3, 4})
-"""M3 oder M4 gilt."""
+_SURFACE_SPEED: Final = 960
+"""So nennt LinuxCNC G96."""
 _THREADS: Final = (33.0, 33.1, 76.0)
 """Hier bestimmt die Spindel, wie schnell die Achse fährt."""
 _THREAD_MODES: Final = frozenset({330, 331, 760})
@@ -322,11 +322,8 @@ class Recorder:
         self._probing_line: int | None = None
         self._tapping_line: int | None = None
         self._tapping_cycle_line: int | None = None
-        self._names_speed = False
-        self._spindle_speed_line: int | None = None
-        self._standing_spindle_line: int | None = None
-        self._slowest_speed: SpindleSpeed | None = None
-        self._fastest_speed: SpindleSpeed | None = None
+        self._spindle = SpindleWatch()
+        self._surface_speed_line: int | None = None
         self._reverse_line: int | None = None
         self._synchronized_line: int | None = None
         self._sideways_offset: SidewaysOffset | None = None
@@ -339,6 +336,7 @@ class Recorder:
     def finish(self, missing_tools: Iterable[UsedTool] = ()) -> Summary:
         """Schließe die Aufzeichnung ab und fasse zusammen. Die Dauer steht danach in den Pfaden."""
         self._end_line(self._state)
+        self._spindle.finish()
         for line, wanted in self._circles_wanted.items():
             if self._circles_seen[line] < wanted:
                 # SAFETY: With cutter compensation LinuxCNC takes the start of an arc from the move
@@ -378,12 +376,15 @@ class Recorder:
             probing_line=self._probing_line,
             tapping_line=self._tapping_line,
             tapping_cycle_line=self._tapping_cycle_line,
-            spindle_speed_line=self._spindle_speed_line,
-            standing_spindle_line=self._standing_spindle_line,
-            slowest_speed=self._slowest_speed,
-            fastest_speed=self._fastest_speed,
+            spindle_off_from_start_line=self._spindle.off_from_start_line,
+            spindle_off_line=self._spindle.off_line,
+            spindle_speed_line=self._spindle.unnamed_speed_line,
+            standing_spindle_line=self._spindle.standing_line,
+            slowest_speed=self._spindle.slowest,
+            fastest_speed=self._spindle.fastest,
             reverse_line=self._reverse_line,
             synchronized_line=self._synchronized_line,
+            surface_speed_line=self._surface_speed_line,
             slanting_move=_first(self._slanting),
             slanting_move_in_air=_first(self._slanting_in_air),
             rounding_line=self._rounding_line,
@@ -448,9 +449,10 @@ class Recorder:
             self._tell()
             return
         self._end_line(state)
+        if self._text.compensates and not self._view.is_compensating:
+            self._spindle.catch_up()
         if self._sequence > 0:
             self._notice_cycle(state)
-            self._notice_speed(state)
         self._state = state
         self._sequence = int(state.sequence_number)
         self.line = max(1, self._sequence)
@@ -609,12 +611,8 @@ class Recorder:
             self._tapping_cycle_line = self.line
         if block.has("m", 4.0) and self._reverse_line is None:
             self._reverse_line = self.line
-        if block.has("s"):
-            self._names_speed = True
-        elif block.has("m", 3.0, 4.0) and not self._names_speed:
-            # SAFETY: LinuxCNC keeps the last speed beyond the end of a program. The big cutter
-            # would turn as fast as the small one before, and after a restart not at all.
-            self._spindle_speed_line = self._spindle_speed_line or self.line
+        state, is_ahead = self._state, self._text.compensates and self._view.is_compensating
+        self._spindle.read(self.line, block, state.spindle, state.speed, is_ahead=is_ahead)
         if block.has("g", *_SPLINES):
             # SAFETY: LinuxCNC leaves straight ones out and begins the next rapid at their start,
             # 9.5 mm beside the checked path. Points of a G5.2 without G5.3 go into the next
@@ -632,27 +630,13 @@ class Recorder:
 
         SAFETY: „G[80+7]“ got past the lock, and nobody asked about „G[80+4]“.
         """
+        # An erster Stelle steht die Nummer der Zeile, und auch 960 ist eine.
+        if _SURFACE_SPEED in state.gcodes[1:] and self._surface_speed_line is None:
+            self._surface_speed_line = self.line
         if state.motion_mode in _UNFINISHED_MODES:
             self._refuse("unfinished_cycle")
         elif state.motion_mode in _TAPPING_MODES and self._tapping_cycle_line is None:
             self._tapping_cycle_line = self.line
-
-    def _notice_speed(self, state: Any) -> None:
-        """Merke dir, wie schnell die Spindel nach diesem Satz läuft.
-
-        SAFETY: LinuxCNC gives the spindle the next speed it can have and says nothing. With S0 it
-        shows a running spindle that stands.
-        """
-        if not self._names_speed or state.spindle not in _TURNING:
-            return
-        now = SpindleSpeed(abs(state.speed), self.line)
-        if now.rpm == 0.0:
-            self._standing_spindle_line = self._standing_spindle_line or now.line
-            return
-        if self._slowest_speed is None or now.rpm < self._slowest_speed.rpm:
-            self._slowest_speed = now
-        if self._fastest_speed is None or now.rpm > self._fastest_speed.rpm:
-            self._fastest_speed = now
 
     def _notice_zero(self, block: Block) -> None:
         """Bemerke, wenn der Nullpunkt davon abhängt, wo die Maschine beim Start steht.
@@ -908,7 +892,7 @@ class Recorder:
         self._note_sideways_offset()
         cuts = motion == "feed" and not is_probe and _may_cut(start, end)
         self._note_system(end, cuts=cuts)
-        self._follow_approach(end, is_rapid=motion == "rapid")
+        self._follow_approach(end, is_rapid=motion == "rapid", is_probe=is_probe)
         self._follow_height()
         if self._text.may_mislead:
             self._notice_slant(end)
@@ -974,17 +958,23 @@ class Recorder:
         if cuts and (is_sideways or descends):
             self._plunged_from_mm = max(self._plunged_from_mm, self._descended_from_mm)
 
-    def _follow_approach(self, end: Vector, *, is_rapid: bool, is_arc: bool = False) -> None:
+    def _follow_approach(
+        self, end: Vector, *, is_rapid: bool, is_arc: bool = False, is_probe: bool = False
+    ) -> None:
         if self._clears_for_change:
             self._approach.lift_for_change()
+            self._spindle.lift_for_change()
             return
         start = self._tip
+        begins_mm, ends_mm = self._height(start), self._height(end)
         # Ein voller Kreis endet, wo er beginnt.
         is_sideways = is_arc or math.dist(end[:2], start[:2]) > _SAME_PLACE_MM
+        if not is_probe:
+            self._spindle.move(begins_mm, ends_mm, is_sideways=is_sideways, is_rapid=is_rapid)
         self._approach.follow(
             self.line,
-            self._height(start),
-            self._height(end),
+            begins_mm,
+            ends_mm,
             is_sideways=is_sideways,
             is_rapid=is_rapid,
             ends_on_top=end[2] + self._tool_offset[2] > -_ON_TOP_MM,
@@ -1401,6 +1391,7 @@ class Recorder:
         if not self._untimed:
             return
         self._notice_lost_move()
+        self._spindle.end_line(self.line, state.spindle, state.speed)
         self._time_moves(state)
 
     def _notice_lost_move(self) -> None:

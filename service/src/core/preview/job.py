@@ -359,10 +359,14 @@ class Summary:
     """Gewinde mit ``G33.1``, bei dem die Achse der Spindel folgt."""
     tapping_cycle_line: int | None = None
     """Gewinde mit ``G74`` oder ``G84``. Spindel und Achse wissen nichts voneinander."""
+    spindle_off_from_start_line: int | None = None
+    """Hier schneidet es, bevor es die Spindel zum ersten Mal selbst schaltet."""
+    spindle_off_line: int | None = None
+    """Hier schneidet es, und ausgeschaltet hat es sie selbst, mit ``M5`` oder ``M6``."""
     spindle_speed_line: int | None = None
-    """Hier läuft die Spindel an, ohne dass das Programm vorher eine Drehzahl nennt."""
+    """Hier schaltet es sie ein, und sie dreht mit einer Drehzahl, die es nicht genannt hat."""
     standing_spindle_line: int | None = None
-    """Hier soll sie laufen, aber das Programm nennt ``S0``."""
+    """Hier fährt es im Vorschub, und sie soll mit ``S0`` laufen."""
     slowest_speed: SpindleSpeed | None = None
     """Die kleinste Drehzahl, die es selbst verlangt,"""
     fastest_speed: SpindleSpeed | None = None
@@ -371,6 +375,8 @@ class Summary:
     """Hier soll sie links herum laufen (``M4``)."""
     synchronized_line: int | None = None
     """Hier fährt eine Achse im Takt der Spindel, mit ``G33``, ``G33.1``, ``G76`` oder ``G95``."""
+    surface_speed_line: int | None = None
+    """Ab hier rechnet LinuxCNC die Drehzahl aus dem Abstand zu X0 (``G96``)."""
     slanting_move: SlantingMove | None = None
     """Der erste, bei dem das Werkzeug noch am Teil stehen kann."""
     slanting_move_in_air: SlantingMove | None = None
@@ -429,12 +435,15 @@ class Summary:
             probing_line=document["probing_line"],  # type: ignore[arg-type]
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
             tapping_cycle_line=document["tapping_cycle_line"],  # type: ignore[arg-type]
+            spindle_off_from_start_line=document["spindle_off_from_start_line"],  # type: ignore[arg-type]
+            spindle_off_line=document["spindle_off_line"],  # type: ignore[arg-type]
             spindle_speed_line=document["spindle_speed_line"],  # type: ignore[arg-type]
             standing_spindle_line=document["standing_spindle_line"],  # type: ignore[arg-type]
             slowest_speed=_spindle_speed(document["slowest_speed"]),
             fastest_speed=_spindle_speed(document["fastest_speed"]),
             reverse_line=document["reverse_line"],  # type: ignore[arg-type]
             synchronized_line=document["synchronized_line"],  # type: ignore[arg-type]
+            surface_speed_line=document["surface_speed_line"],  # type: ignore[arg-type]
             slanting_move=_slanting_move(document["slanting_move"]),
             slanting_move_in_air=_slanting_move(document["slanting_move_in_air"]),
             rounding_line=document["rounding_line"],  # type: ignore[arg-type]

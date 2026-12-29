@@ -280,6 +280,7 @@ class FakeMachineControl:
             ),
             overrides=dict(self.overrides),
             rpm_word=self.rpm_word,
+            spindle_is_on=self.spindle_direction != "stopped",
             tools={tool.number: tool for tool in self.tools.tools},
             aborted_change=self.aborted_change,
             run_interrupted=self.run_interrupted,

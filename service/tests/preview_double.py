@@ -16,6 +16,7 @@ import re
 import signal
 import sys
 import time
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,7 +34,15 @@ MISSING_TOOL = "Requested tool {} not found in the tool table"
 NOT_A_NUMBER = "Calculation resulted in 'not a number'"
 
 
-_NO_STATE = ("motion_mode", "path_mode", "feed_mode", "distance_mode", "speed", "spindle")
+_NO_STATE = dict.fromkeys(
+    ("motion_mode", "path_mode", "feed_mode", "distance_mode", "speed", "spindle"), 0
+)
+
+
+def _state(number: int, state: Mapping[str, float]) -> SimpleNamespace:
+    """Was LinuxCNC zu Beginn einer Zeile über sich sagt. Bei den G-Codes steht an erster Stelle
+    keiner, sondern die Nummer der Zeile."""
+    return SimpleNamespace(sequence_number=number, gcodes=(number, 970), **state)
 
 
 class FakeGcode:
@@ -66,9 +75,7 @@ class FakeGcode:
         code, line = self._read(path, canon, start_codes)
         if code > self.MIN_ERROR and self._caller is not None:
             # Beim Aufräumen kehrt LinuxCNC zum Aufruf zurück und nennt dessen Zeile.
-            canon.next_line(
-                SimpleNamespace(sequence_number=self._caller, **dict.fromkeys(_NO_STATE, 0))
-            )
+            canon.next_line(_state(self._caller, _NO_STATE))
         return code, line
 
     def _read(self, path: str, canon: Any, start_codes: list[str]) -> tuple[int, int]:
@@ -81,7 +88,7 @@ class FakeGcode:
         self._origin = dict.fromkeys("XYZ", 0.0)
         """Der Nullpunkt vom Start. Ein Programm kann ihn hier nicht ändern."""
         self._selected = 0
-        canon.next_line(SimpleNamespace(sequence_number=0, **dict.fromkeys(_NO_STATE, 0)))
+        canon.next_line(_state(0, _NO_STATE))
         canon.set_g5x_offset(1, *(0.0,) * 9)
         canon.set_g92_offset(*(0.0,) * 9)
         canon.set_xy_rotation(0.0)
@@ -107,7 +114,7 @@ class FakeGcode:
         while number < len(lines):
             number += 1
             self._number, line = number, lines[number - 1]
-            canon.next_line(SimpleNamespace(sequence_number=number, **state))
+            canon.next_line(_state(number, state))
             if time.monotonic() > begin + 0.05 and canon.check_abort():
                 raise KeyboardInterrupt("Load aborted")
             announced = _ANNOUNCED.search(line)
@@ -203,9 +210,9 @@ class FakeGcode:
         if words.get("M") == "6":
             # TOOL_CHANGE_QUILL_UP: Zuerst fährt Z auf Maschinennull. Dafür nennt LinuxCNC die Zeile
             # -1 und danach wieder die richtige.
-            canon.next_line(SimpleNamespace(sequence_number=-1, **self._state))
+            canon.next_line(_state(-1, self._state))
             self._go(canon.straight_traverse, self._place | {"Z": -self._offset["Z"]})
-            canon.next_line(SimpleNamespace(sequence_number=self._number, **self._state))
+            canon.next_line(_state(self._number, self._state))
             canon.change_tool(self._selected)
         if code == "43":
             # Ohne H zählt das Werkzeug in der Spindel, und das liegt auf Platz 0.

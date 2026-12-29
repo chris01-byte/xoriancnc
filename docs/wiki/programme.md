@@ -45,7 +45,7 @@ hinein.
 
 > [!NOTE]
 > [`profiles/beispiele/nut.ngc`](../../profiles/beispiele/nut.ngc) ist nur zum Ausprobieren im Simulator da und **keine Vorlage**.
-> Es schaltet keine Spindel ein, hebt die Längenkorrektur auf und fährt im Eilgang unter die Null.
+> Es hebt die Längenkorrektur auf und fährt im Eilgang unter die Null.
 
 ## Programme aus CAM
 
@@ -135,7 +135,8 @@ zeigt. Zum Beispiel:
 | `G88` | `G85` oder `G89`. In LinuxCNC ist es nicht fertig |
 | `G87` (Senken von unten) | einzelne Wege. Auch das ist nicht fertig |
 | `M100` bis `M199` | gibt es hier nicht |
-| `M3` oder `M4` mit `S0`, oder ohne `S`, wenn seit dem Start noch keines galt | eine Drehzahl nennen. Die Spindel bliebe sonst stehen |
+| ein Schnitt mit `S0`, oder ohne `S`, wenn seit dem Einschalten der Steuerung noch keines galt | eine Drehzahl nennen. Die Spindel bliebe sonst stehen |
+| `G96` | `G97` und `S` in U/min. `G96` rechnet die Drehzahl aus dem Abstand zu X0, das ist für Drehmaschinen |
 | `M53 P0` | weglassen. Es nähme den Achsen die geregelte Bremse, falls die Steuerung ausfällt |
 | kein `M2` oder `M30` am Ende | anhängen |
 
@@ -184,7 +185,9 @@ Am häufigsten kommen diese:
 | Ob ein Nullpunkt stimmt, ist unklar | Beim Nullen galt eine Verschiebung, eine Drehung aus einem Programm oder die Länge eines anderen Werkzeugs, oder es kam nicht bis zum Ende. Nach manchem Update fragt der Dialog das in jedem Koordinatensystem einmal. Den Nullpunkt mit den Knöpfen neu setzen und neu prüfen. Wer sicher ist, dass er stimmt, bestätigt |
 | In G54 fährt dieses Programm vielleicht nur, ohne zu fräsen | Es fährt dort hoch, an oder zur Seite. Vom Teil sieht man dabei nichts. Deshalb kommt die Frage wieder, bis in G54 jemand nullt oder ein Programm fräst |
 | LinuxCNC rechnet bei einem Werkzeug anders als die Werkzeugtabelle | Eine Zeile mit `G10 L1` hat Länge oder Durchmesser geändert, in einem Programm oder in MDI. Nachmessen und unter **„Werkzeuge“** die richtigen Werte speichern. Ist Z seither mit diesem Werkzeug gesetzt, auch Z neu setzen. Dann neu prüfen |
-| Das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl zu nennen | Vor `M3` oder `M4` fehlt das `S`. Es gälte die letzte Drehzahl, vielleicht die eines viel kleineren Fräsers. Im Programm ergänzen und neu laden |
+| Hier schneidet das Programm mit stehender Spindel | Es fehlt ein `M3`. Am häufigsten nach einem Werkzeugwechsel, denn `M6` schaltet die Spindel aus. Im Programm ergänzen und neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster |
+| Hier schneidet das Programm, bevor es die Spindel einschaltet | Dasselbe am Anfang. Wer eine Spindel mit eigenem Schalter hat, schaltet sie ein und bestätigt |
+| Das Programm schaltet die Spindel ein, ohne eine Drehzahl zu nennen | Zu `M3` oder `M4` fehlt das `S`. Es gälte die letzte Drehzahl, vielleicht die eines viel kleineren Fräsers. Im Programm ergänzen und neu laden |
 | Schneller oder langsamer läuft diese Spindel laut Profil nicht | LinuxCNC nimmt die nächste erlaubte Drehzahl. Ein kleiner Fräser dreht dann vielleicht zu langsam und bricht, ein Gewindebohrer viel zu schnell. Passt sie, bestätigen |
 | Diese Spindel lässt sich nur ein- und ausschalten | Am Drehknopf der Spindel die Drehzahl einstellen, die das Programm verlangt, dann bestätigen |
 | Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung**. Nach verstellten Nullpunkten fragt der Dialog dann bei jedem Start, und mit einer Verschiebung startet es gar nicht |

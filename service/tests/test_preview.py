@@ -53,6 +53,7 @@ from core.preview.program_text import (
     spindle_use,
 )
 from core.preview.recorder import Limits, Recorder
+from core.preview.spindle_watch import SpindleWatch
 from core.preview.worker import write_document, write_route
 from core.route import Route
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES, SKIPS_OPTIONAL_BLOCKS
@@ -918,12 +919,17 @@ def test_zeroing_twice_says_nothing_about_another_system(zeroes: bytes, asks_in_
 @pytest.mark.parametrize(
     ("text", "line"),
     [
-        ("G0 X9\nM3", 2),
-        ("M4\nS1000", 1),
-        ("M3 S1000", None),
-        ("S1000\nM3", None),
-        ("S1000 M3\nM5\nM3", None),
-        ("M5\nM8", None),
+        ("G0 X9\nM3\nG1 X10", 2),
+        # Auch ohne Schnitt: Der große Fräser vertrüge die Drehzahl des kleinen nicht.
+        ("M4\nG4 P9\nM5", 1),
+        ("M3 G0 X9\nS1000", 1),
+        # Dazwischen geschieht nichts. Das sperrte jeden Start nach einem Neustart (B-213).
+        ("M4\nS1000\nG1 X9", None),
+        ("M3 S1000\nG1 X9", None),
+        ("S1000\nM3\nG1 X9", None),
+        ("S1000 M3\nM5\nM3\nG1 X9", None),
+        ("M5\nM8\nG0 X9", None),
+        ("M3", None),
     ],
 )
 def test_a_program_that_names_no_speed_takes_the_one_of_the_last(
@@ -931,19 +937,22 @@ def test_a_program_that_names_no_speed_takes_the_one_of_the_last(
 ) -> None:
     """# SAFETY: LinuxCNC behält sie über das Ende hinaus. Der große Fräser liefe so schnell wie der
     kleine davor, und nach einem Neustart gar nicht."""
-    assert _interpret(tmp_path, f"{text}\nM2\n")[1].spindle_speed_line == line
+    assert _interpret(tmp_path, f"F99 {text}\nM2\n")[1].spindle_speed_line == line
 
 
 @pytest.mark.parametrize(
     ("text", "slowest", "fastest", "standing"),
     [
-        ("S900 M3\nG0 X9\nS1200\nS600\nS900", (600, 4), (1200, 3), None),
-        ("S900\nM4\nM5", (900, 2), (900, 2), None),
-        # Was gilt, solange sie steht, zählt nicht. Auch zum Wechseln hält sie an.
-        ("S1 M5\nS900 M3\nM5 S2\nS700 M3\nT5 M6\nS3", (700, 4), (900, 2), None),
-        ("S0 M3\nG0 X9", None, None, 1),
-        ("S900 M3\nS0\nS0", (900, 1), (900, 1), 2),
-        ("S0\nM5\nS900 M3", (900, 3), (900, 3), None),
+        ("S900 M3\nG0 X9\nS1200\nG0 X8\nS600\nG1 X7\nS900", (600, 5), (1200, 3), None),
+        ("S900\nM4\nG4 P1\nM5", (900, 2), (900, 2), None),
+        # Was gilt, solange sie steht oder nichts geschieht, zählt nicht.
+        ("S1 M5\nG0 X1\nS5 M3\nS900\nG0 X9\nM5 S2\nG0 X8\nT5 M6\nS3", (900, 4), (900, 4), None),
+        ("S0 M3\nG1 X9", None, None, 2),
+        ("S0 M3\nG0 X9\nG1 Z9", None, None, 3),
+        ("S900 M3\nG1 X9\nS0\nG1 X8\nG1 X7", (900, 1), (900, 1), 4),
+        ("S0\nM5\nS900 M3\nG1 X9", (900, 3), (900, 3), None),
+        # Mit S0 anhalten, warten, weiter: Dabei schneidet nichts (B-213).
+        ("S900 M3\nG1 X9\nS0\nM0\nS900\nG1 X8\nS0", (900, 1), (900, 1), None),
         # Eine von früher gilt für dieses Programm nicht als seine.
         ("M3\nG0 X9", None, None, None),
         ("G0 X9", None, None, None),
@@ -957,10 +966,82 @@ def test_the_speeds_a_program_wants_are_noticed(
     standing: int | None,
 ) -> None:
     """# SAFETY: Was die Spindel nicht kann, ändert LinuxCNC still, und mit S0 steht sie."""
-    summary = _interpret(tmp_path, f"{text}\nM2\n")[1]
+    summary = _interpret(tmp_path, f"F99 {text}\nM2\n")[1]
     assert summary.slowest_speed == (None if slowest is None else SpindleSpeed(*slowest))
     assert summary.fastest_speed == (None if fastest is None else SpindleSpeed(*fastest))
     assert summary.standing_spindle_line == standing
+
+
+def test_a_move_held_back_belongs_to_the_spindle_of_its_line() -> None:
+    """Mit Fräserradiuskorrektur kommt eine Fahrt erst, wenn LinuxCNC die nächsten gelesen hat, auch
+    ein M5. Das Beispiel von Gmoccapy hätte sonst ohne Grund gefragt."""
+    text, watch = ProgramText(b"S900 M3\nG1 X9\nS0\nG1 X8\nM5\nG40"), SpindleWatch()
+
+    def reads(line: int, code: int, rpm: float, *, is_ahead: bool) -> None:
+        block = text.block(line)
+        assert block is not None
+        watch.read(line, block, code, rpm, is_ahead=is_ahead)
+
+    def cuts(line: int, code: int, rpm: float) -> None:
+        watch.move(-1.0, -1.0, is_sideways=True, is_rapid=False)
+        watch.end_line(line, code, rpm)
+
+    reads(1, 5, 0.0, is_ahead=False)
+    reads(3, 3, 900.0, is_ahead=True)
+    cuts(2, 3, 0.0)
+    assert (watch.standing_line, watch.slowest) == (None, SpindleSpeed(900.0, 1))
+    reads(5, 3, 0.0, is_ahead=True)
+    cuts(4, 5, 0.0)
+    assert (watch.standing_line, watch.off_line) == (4, None)
+    watch.catch_up()
+    cuts(4, 5, 0.0)
+    assert watch.off_line == 4
+
+
+@pytest.mark.parametrize(
+    ("text", "from_start", "later"),
+    [
+        ("G0 Z5\nG0 X9\nG1 Z-1\nG1 X8", 3, None),
+        ("G1 X9\nM3 S900\nG1 X8", 1, None),
+        ("M3 S900\nG0 Z5\nG1 Z-1\nG0 Z5\nT5 M6\nG0 Z5\nG0 X9\nG1 Z-1\nG1 X8", None, 8),
+        ("M3 S900\nG1 Z-1\nT5 M6\nM3\nG0 Z5\nG1 Z-1", None, None),
+        ("M3 S900\nG1 X9\nM5\nG1 X8", None, 4),
+        # Auch wenn sie beim Start schon lief: M6 und M5 schalten sie aus.
+        ("T5 M6\nG0 X9\nG1 Z-1\nG1 X8", None, 3),
+        ("T5 M6\nG1 X9", None, None),  # Vor dem Wechsel fuhr Z ganz nach oben.
+        ("M5\nG1 X9", None, 2),
+        # Im selben Satz schaltet LinuxCNC zuerst.
+        ("M3 S900\nG1 X9\nM5 G1 X8", None, 3),
+        ("G1 X9 M3 S900\nG1 X8", None, None),
+        # Gehoben, dann ausgeschaltet und im Vorschub geparkt: Dort oben ist nichts.
+        ("M3 S900\nG1 Z-1\nG1 X9\nG1 Z15\nM5\nG1 X0 Y0\nG1 Z20\nG1 X5", None, None),
+        ("M3 S900\nG1 Z-1\nG1 Z15\nM5\nG1 X0 Z14", None, 5),
+        # Im Eilgang schräg hinauf, dann im Vorschub weiter: Auch dort ist nichts.
+        ("M3 S900\nG1 Z-9\nG1 X9\nG0 X0 Z15\nM5\nG1 X5", None, None),
+        ("M3 S900\nG1 Z-9\nG1 X9\nG0 X0 Z15\nM5\nG1 X5\nG1 Z14 X6", None, 7),
+        # Mit Vorschub schräg hinauf, das kann noch im Teil sein.
+        ("M3 S900\nG1 Z-9\nG1 X9 Z5\nM5\nG1 X5", None, 5),
+        # Zur Seite in der Höhe, in der sie eben noch schnitt.
+        ("M3 S900\nG1 Z15\nG1 X9\nG1 Z5\nG1 X8\nM5\nG1 X7", None, 7),
+        ("G1 Z9\nG0 X9\nM3 S900\nG1 Z-1", None, None),
+        ("G0 X9\nG0 Z-9\nG0 X8", None, None),
+        ("G0 Z15\nG0 X9 Z5\nG0 Z1\nG0 Z15", None, None),
+        # Langsam auf die Höhe hinab, in der es im Eilgang zur Seite geht, war kein Schnitt.
+        ("G1 Z-9\nG0 X9\nM3 S900\nG1 Z-20\nG0 Z-9\nM5\nG1 X0", None, None),
+        ("G1 Z-9\nM3 S900\nG1 X9", 1, None),
+        ("G1 Z-9\nG1 Z-20\nG0 Z5\nG0 X9", 1, None),
+        ("G1 Z-9", 1, None),
+        ("G1 Z-9\nG0 X9 Z-20", 1, None),
+    ],
+)
+def test_a_cut_without_the_spindle_is_noticed(
+    tmp_path: Path, text: str, from_start: int | None, later: int | None
+) -> None:
+    """# SAFETY: M6 schaltet sie aus. Wer danach das M3 vergisst, schiebt einen stehenden Fräser
+    durch das Teil, und LinuxCNC sagt nichts (B-213)."""
+    summary = _interpret(tmp_path, f"F99 {text}\nM2\n")[1]
+    assert summary.spindle_off_from_start_line == from_start
+    assert summary.spindle_off_line == later
 
 
 @pytest.mark.parametrize(
@@ -970,6 +1051,10 @@ def test_the_speeds_a_program_wants_are_noticed(
         ("m053p0.", 1),
         ("G1 X9 M 5 3 P 0", 1),
         ("M53 P#1", 1),  # Den Wert rechnet erst LinuxCNC aus.
+        ("M[50+3] P0", 1),
+        ("G0 X9\nm #7 p[0]", 2),
+        ("M5(hier)3 (und) P0", 1),
+        ("M [#1] Q0\n#1=53 G0 X9", None),
         ("M53\nM53 P1", None),
         ("(M53 P0)\nG0 X9 ; M53 P0", None),
         ("M530 P0\nM5\nM3 P0", None),
@@ -988,6 +1073,25 @@ def test_a_spindle_that_shall_turn_left_is_noticed(
 ) -> None:
     """# SAFETY: Kann sie das nicht, steht sie, und der Vorschub wartet ohne Ende auf sie."""
     assert _interpret(tmp_path, f"{text}\nM2\n")[1].reverse_line == line
+
+
+def test_a_speed_by_the_distance_is_noticed() -> None:
+    """# SAFETY: „G96 S200“ galt als 200 U/min. Bei X1 wären es 20000 (B-214)."""
+    recorder = make_recorder(text=ProgramText(b"G97 S900 M3\nG[90+6] S200\nG1 X9\nG0 Z9"))
+    begin_line(recorder, 1)
+    begin_line(recorder, 2)
+    begin_line(recorder, 3, spindle_mode=960)
+    begin_line(recorder, 4, spindle_mode=960)
+    assert recorder.finish().surface_speed_line == 2
+
+
+def test_the_number_of_a_line_is_no_code(tmp_path: Path) -> None:
+    """LinuxCNC stellt sie den G-Codes voran. In Zeile 960 galt sie als G96, und der Startdialog
+    sperrte jedes längere Programm."""
+    lines = "".join(f"G1 X{number % 7 + 1}\n" for number in range(1000))
+    _, summary = _interpret(tmp_path, f"F99 S900 M3\n{lines}M2\n")
+    assert summary.surface_speed_line is None
+    assert summary == replace(summary, synchronized_line=None, tapping_cycle_line=None)
 
 
 @pytest.mark.parametrize(
@@ -1240,12 +1344,15 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         slanting_move=slanting,
         slanting_move_in_air=replace(slanting, line=25),
         rounding_line=26,
+        spindle_off_from_start_line=55,
+        spindle_off_line=56,
         spindle_speed_line=44,
         standing_spindle_line=50,
         slowest_speed=SpindleSpeed(51.0, 52),
         fastest_speed=SpindleSpeed(53.0, 54),
         reverse_line=48,
         synchronized_line=49,
+        surface_speed_line=57,
         sideways_offset=SidewaysOffset(45, 46.0, 47.0),
         unsupported=Unsupported("no_end", 27),
         tool_table_line=28,
@@ -1350,6 +1457,7 @@ def test_the_marks_stand_where_linuxcnc_reports_them() -> None:
         ("G0 X1\n(M4 Schraube)\nm 04 s900\nG95\n", SpindleUse(3, None, 4)),
         ("; G33\n\nG84 Z-9 R2\nG 033.1 Z1 K1\nG76 P1", SpindleUse(None, 3, 4)),
         ("G74 Z-9\r\nM3 S1 m4", SpindleUse(2, 1, None)),
+        ("G97 S1 M3\n(G96)\ng 096 d9 s2\nG96", SpindleUse(surface_speed_line=3)),
         ("M40 M3\nG0 X4\nG43 H4\nT4 M6\nG1 X#4 M5\nG91.1", SpindleUse()),
         ("#<m4> = 1\n(G95, siehe M4)\nG1 X[#<m4> + 4]", SpindleUse()),
     ],

@@ -169,7 +169,10 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Die Stelle, an die G28 fährt, ist verstellt | Ein früheres Programm enthielt `G28.1`. An die richtige Stelle fahren und in MDI `G28.1` eingeben |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
-| Hier soll die Spindel mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Vor `M3` ein `S` ergänzen. Nach jedem Start der Steuerung gilt zuerst keine |
+| Hier schneidet das Programm mit stehender Spindel | Es fehlt ein `M3`, meist nach einem Werkzeugwechsel: `M6` schaltet sie aus. Ergänzen, neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster |
+| Hier schneidet das Programm, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel einen eigenen Schalter, sie einschalten und bestätigen. Läuft sie beim Prüfen schon, fragt niemand |
+| Hier schneidet das Programm, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung gilt zuerst keine |
+| G96 rechnet die Drehzahl aus dem Abstand zu X0 | Der Start ist gesperrt. Das ist für Drehmaschinen. `G97` und `S` in U/min schreiben |
 | Langsamer oder schneller als … läuft diese Spindel laut Profil nicht | LinuxCNC nimmt still die nächste erlaubte Drehzahl. Bestätigen nur, wenn sie zum Werkzeug passt |
 | Diese Spindel lässt sich nur ein- und ausschalten | Die verlangte Drehzahl an der Spindel selbst einstellen, dann bestätigen |
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
@@ -234,8 +237,10 @@ Ursachen:
 | Unter … antwortet keine Karte | Karte ohne Strom, Netzwerkkabel ab, falsche Adresse im Profil oder am Netzwerkanschluss dieses Rechners |
 | Die Karte antwortet, ihre Klemmen aber nicht | An den Klemmen der 7i76E fehlen die 24 V. Sonst passt die Firmware nicht |
 | Es antwortet eine …. Das Profil nennt eine andere Karte | `board` im Profil stimmt nicht |
-| … hat sich beim Start beendet (Exit-Code …) | ohne einen der Sätze davor meist ein Fehler in der HAL-Datei. Datei und Zeile stehen in der Ausgabe |
-| Die eigenen HAL-Zeilen … | `/etc/xoriancnc/custom.hal` ist nicht lesbar, oder andere als root können sie ändern. [So muss sie liegen](kiosk-betrieb.md#eigene-hal-zeilen) |
+| In einem Terminal dieses Rechners ist noch „halrun“ offen | Dort `exit` eingeben. Beide benutzen denselben Echtzeitteil und dieselbe Karte |
+| Zeile … in /etc/xoriancnc/custom.hal stimmt nicht | Tippfehler in den [eigenen HAL-Zeilen](kiosk-betrieb.md#eigene-hal-zeilen), oder ein Pin, den es an dieser Karte nicht gibt |
+| … hat sich beim Start beendet (Exit-Code …) | ohne einen der Sätze davor meist ein Fehler in der erzeugten HAL-Datei. Datei und Zeile stehen in der Ausgabe |
+| /etc/xoriancnc/custom.hal … | Die Datei ist nicht lesbar, oder andere als root können sie ändern. [So muss sie liegen](kiosk-betrieb.md#eigene-hal-zeilen) |
 | Die Freigabekette … | Der Selbsttest ist gescheitert. Eigene HAL-Zeilen verdrahten `motion.enable`, `motion.feed-inhibit`, `motion.feed-hold` oder `motion.jog-stop` anders |
 
 Alles zu einem Start liegt in seinem Laufordner

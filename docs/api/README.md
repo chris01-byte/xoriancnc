@@ -49,7 +49,7 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /loaded-program/preview` | `200 application/json`, `preview.schema.json` | Vorschau der Laufkopie. Im Lauf ist es die vom Start |
 | `GET /profiles` | `200 application/json`, `profile_list` | Profile mit Entwurfs- und Aktivstatus |
 | `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils |
-| `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern; unvollständige Entwürfe sind erlaubt, das aktive Profil ist schreibgeschützt |
+| `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern, auch unvollständig. Nur unter einem neuen Namen oder dem eines Entwurfs: Ein Profil, das gilt oder schon einmal galt, ist schreibgeschützt (`400`, `invalid_params`) |
 | `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Prüfung mit strukturierten Fehlern und Warnungen |
 | `POST /profiles/{name}/activate` | `202`, `profile_activation` | Anfrage: `profile_activation_request`. Wechsel auf ein vollständiges Profil beginnen; bei Sicherheitsablehnung `409`. Verlauf und Ergebnis stehen im Statusfeld `profile_activation` |
 | `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect`: Welche Karte meldet sich? |
@@ -242,7 +242,8 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
 | `tapping_cycle` | `confirm` | Gewinde mit `G74` oder `G84`: Spindel und Achse sind nicht gekoppelt |
-| `spindle_speed_unset` | `confirm` | Das Programm schaltet die Spindel ein, ohne vorher ein `S` zu nennen. LinuxCNC nimmt dann die letzte Drehzahl, auch die eines anderen Programms |
+| `spindle_off` | `confirm` | Das Programm schneidet, während die Spindel steht: vor dem ersten `M3` oder `M4`, nach `M5` oder nach einem Werkzeugwechsel, denn `M6` schaltet sie aus. Läuft sie beim Start schon, zählt das bis dahin. Nicht gefragt wird, wer nur nach oben fährt oder nicht tiefer als dort, wohin er das Werkzeug zuletzt gehoben hat |
+| `spindle_speed_unset` | `confirm` | Die Spindel läuft, ohne dass das Programm ein `S` genannt hat. LinuxCNC nimmt dann die letzte Drehzahl, auch die eines anderen Programms |
 | `spindle_speed_limited` | `confirm` | Das Programm verlangt eine Drehzahl außerhalb von `rpm_min` bis `rpm_max`. LinuxCNC nimmt die nächste erlaubte und sagt nichts. Lässt sich die Spindel nur ein- und ausschalten, stellt jemand sie von Hand ein |
 | `unset_parameter` | `confirm` | Das Programm liest einen Wert, den es nicht selbst gesetzt hat, etwa `#100`. Geprüft ist es für 0 |
 | `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft |

@@ -37,12 +37,13 @@ _NAMES: Final = re.compile(rb"(?<=<)[^>]*")
 # darf auffallen. Fielen alle auf, brauchte ein großes Programm die doppelte Zeit. Nicht harmlos ist
 # auch, was die Lage der Spitze ohne eine Bewegung ändert, etwa G52 oder M2: Vorher wird noch
 # verglichen. G28 und G30 fahren an eine Stelle, die ein anderes Programm verstellt haben kann, und
-# M3 nimmt ohne ein S dessen Drehzahl. Bei G95 bestimmt die Spindel den Vorschub.
+# M3 nimmt ohne ein S dessen Drehzahl. Nach M5 steht die Spindel, und bei G95 bestimmt sie den
+# Vorschub.
 _WATCHED: Final = re.compile(
     rb"t"
     rb"|(?<![a-z])s[-+.\d#\[]"
     rb"|g(?!0*(?:[0-4]|1[7-9]|53|8[0-3569]|9[01346-9])(?!\d))"
-    rb"|m(?!0*(?:[0157-9]|48|49|5[0-2]|60|6[2-578])(?![\d.]))"
+    rb"|m(?!0*(?:[017-9]|48|49|5[0-2]|60|6[2-578])(?![\d.]))"
 )
 # Zerlegte Sätze bleiben im Speicher, bis es so viele sind.
 _REMEMBERED_BLOCKS: Final = 10_000
@@ -73,10 +74,13 @@ _MAY_SHIFT: Final = re.compile(
 )
 # Dasselbe für Codes, die nicht jede Spindel kann. Ob es wirklich einer ist, sagt erst der Satz.
 _MAY_NEED_THE_SPINDLE: Final = re.compile(
-    rb"^.*[mg][ \t]*0*(?:4|33|74|76|84|95)(?!\d).*$", re.IGNORECASE | re.MULTILINE
+    rb"^.*[mg][ \t]*0*(?:4|33|74|76|84|95|96)(?!\d).*$", re.IGNORECASE | re.MULTILINE
 )
+# Zwischen Buchstabe und Ziffern dürfen Leerzeichen und Kommentare stehen, und LinuxCNC rechnet auch
+# die Nummer aus.
 _MAY_RELEASE_THE_BRAKE: Final = re.compile(
-    rb"^.*m[ \t0]*5[ \t]*3(?![ \t]*\d).*$", re.IGNORECASE | re.MULTILINE
+    rb"^.*m(?:[ \t0]|\([^)\n]*\))*(?:5(?:[ \t]|\([^)\n]*\))*3|[\[#]).*$",
+    re.IGNORECASE | re.MULTILINE,
 )
 # Auch Winkel und Radius. Das X in FIX und XOR ist keines.
 _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
@@ -158,8 +162,8 @@ def line_that_releases_the_brake(program: bytes) -> int | None:
     text = for_linuxcnc(program)
     for match in _MAY_RELEASE_THE_BRAKE.finditer(text):
         block = ProgramText(match.group()).block(1)
-        # Ohne P schaltet M53 ihn ein. Rechnet LinuxCNC den Wert erst aus, ist er None.
-        if block is not None and block.has("m", 53.0) and block.has("p", 0.0, None):
+        # Ohne P schaltet M53 ihn ein. Rechnet LinuxCNC etwas davon erst aus, ist es None.
+        if block is not None and block.has("m", 53.0, None) and block.has("p", 0.0, None):
             return text.count(b"\n", 0, match.start()) + 1
     return None
 
@@ -174,6 +178,8 @@ class SpindleUse:
     """``G74`` und ``G84`` kehren sie am Ende des Gewindes um."""
     synchronized_line: int | None = None
     """Eine Achse folgt ihrer Drehung: ``G33``, ``G33.1``, ``G76``, ``G95``."""
+    surface_speed_line: int | None = None
+    """``G96``: Ihre Drehzahl folgt dem Abstand zu X0."""
 
 
 def spindle_use(program: bytes) -> SpindleUse:
@@ -195,6 +201,8 @@ def spindle_use(program: bytes) -> SpindleUse:
             found.setdefault("tapping_cycle_line", number)
         if block.has("g", 33.0, 33.1, 76.0, 95.0):
             found.setdefault("synchronized_line", number)
+        if block.has("g", 96.0):
+            found.setdefault("surface_speed_line", number)
     return SpindleUse(**found)
 
 

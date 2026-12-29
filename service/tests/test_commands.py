@@ -749,6 +749,30 @@ def test_nobody_switches_the_spindle_on_without_a_speed(
         assert response["status"] == "accepted"
 
 
+@pytest.mark.parametrize("line", ["M[53] P0", "M#1", "g[33] z-9 k1", "G0 X9 M[2+1]"])
+def test_a_typed_code_is_a_number(profile: MachineProfile, line: str) -> None:
+    """# SAFETY: Was er bedeutet, rechnet erst LinuxCNC aus. „M[53] P0“ nahm den Achsen die Bremse,
+    und keine der Regeln für getippte Zeilen griff (B-215)."""
+    control = FakeMachineControl()
+    service = command_service(control, profile)
+    response = asyncio.run(execute(service, "mdi.execute", {"line": line}))
+    assert (response["status"], response["reason"]) == ("rejected", "not_available")
+    assert "Bitte jeden G- und M-Befehl als Zahl eingeben" in str(response["message"])
+    assert control.requests == []
+    # Eine Stelle darf jeder ausrechnen lassen.
+    allowed = execute(service, "mdi.execute", {"line": "G0 X[3*9]"})
+    assert asyncio.run(allowed)["status"] == "accepted"
+
+
+def test_a_speed_by_the_distance_is_not_typed(profile: MachineProfile) -> None:
+    """# SAFETY: Danach gälte jedes S anders, auch im nächsten Programm (B-214)."""
+    control = FakeMachineControl()
+    service = command_service(control, profile)
+    response = asyncio.run(execute(service, "mdi.execute", {"line": "G96 D9000 S200"}))
+    assert (response["status"], response["reason"]) == ("rejected", "not_available")
+    assert "Bitte G97 nehmen" in str(response["message"])
+
+
 @pytest.mark.parametrize("line", ["M53 P0", "G1 X9 m53p0 F99", "M98 P100"])
 def test_no_typed_line_takes_the_brake_away(
     profile: MachineProfile, tmp_path: Path, line: str

@@ -131,7 +131,8 @@ sonst erst ab dort, und jede Zeile, die es nennt, wäre eine andere.
 | `probing`: Das Programm tastet an, die Bahn danach ist unbekannt | bestätigen |
 | `tapping`: Gewinde mit `G33.1`, die Achse fährt tiefer als programmiert | bestätigen |
 | `tapping_cycle`: Gewinde mit `G74` oder `G84`, Spindel und Achse sind nicht gekoppelt | bestätigen |
-| `spindle_speed_unset`: Die Spindel läuft an, ohne dass das Programm vorher ein `S` nennt | bestätigen |
+| `spindle_off`: Das Programm schneidet, während die Spindel steht, etwa nach `M6` ohne neues `M3` | bestätigen |
+| `spindle_speed_unset`: Die Spindel läuft, ohne dass das Programm ein `S` genannt hat | bestätigen |
 | `spindle_speed_limited`: Das Programm verlangt eine Drehzahl, die es an dieser Spindel nicht gibt (ADR-0029) | bestätigen |
 | `unset_parameter`: Das Programm liest einen Wert, den es nicht selbst gesetzt hat | bestätigen |
 | `preview_failed`: Keine Vorschau, nichts davon ist geprüft | bestätigen |

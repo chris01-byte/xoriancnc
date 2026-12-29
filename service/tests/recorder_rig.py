@@ -104,8 +104,10 @@ def begin_line(recorder: Recorder, number: int, **codes: Any) -> None:
 def state_of(number: int, **codes: Any) -> SimpleNamespace:
     """Was LinuxCNC zu Beginn einer Zeile über sich sagt."""
     state = {"motion_mode": 10, "path_mode": 640, "feed_mode": 940, "speed": 0.0}
-    state |= {"distance_mode": 900, "spindle": 5}
-    return SimpleNamespace(sequence_number=number, **state | codes)
+    state |= {"distance_mode": 900, "spindle": 5, "spindle_mode": 970} | codes
+    # An erster Stelle steht bei LinuxCNC keiner, sondern die Nummer der Zeile.
+    gcodes = (number, state["motion_mode"], state.pop("spindle_mode"))
+    return SimpleNamespace(sequence_number=number, gcodes=gcodes, **state)
 
 
 def inches(*values: float) -> tuple[float, ...]:

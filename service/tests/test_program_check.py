@@ -525,11 +525,36 @@ def test_a_speed_from_elsewhere_must_be_confirmed(profile: MachineProfile) -> No
     assert "Zurzeit sind das 12000 U/min." in finding.message
 
 
+def test_a_cut_without_the_spindle_must_be_confirmed(profile: MachineProfile) -> None:
+    """# SAFETY: LinuxCNC schiebt einen stehenden Fräser durch das Teil und sagt nichts (B-213)."""
+    preview = Summary(INSIDE, spindle_off_from_start_line=3, spindle_off_line=8)
+    findings = _find(profile, preview)
+    assert [(f.code, f.line, f.severity) for f in findings] == [
+        ("spindle_off", 3, "confirm"),
+        ("spindle_off", 8, "confirm"),
+    ]
+    assert "bevor es die Spindel einschaltet" in findings[0].message
+    assert "M5 oder Werkzeugwechsel" in findings[1].message
+    # Läuft sie beim Start schon, gilt das nur, bis das Programm sie selbst ausschaltet.
+    (finding,) = _find(profile, preview, spindle_is_on=True)
+    assert finding.line == 8
+
+
+def test_a_speed_by_the_distance_never_starts(profile: MachineProfile) -> None:
+    """# SAFETY: „S200“ galt als 200 U/min. Bei X1 waren es 20000 (B-214)."""
+    unseen = PreviewError("Das Programm ist endlos.", reason="preview_limit")
+    use = SpindleUse(surface_speed_line=3)
+    for preview in (Summary(INSIDE, surface_speed_line=3), unseen):
+        first = _find(profile, preview, asks_of_the_spindle=use)[0]
+        assert (first.code, first.line, first.severity) == ("spindle_unable", 3, "block")
+        assert "G96" in first.message
+
+
 def test_a_spindle_that_would_stand_never_starts(profile: MachineProfile) -> None:
     """# SAFETY: Der Vorschub begänne ohne sie, oder er wartete ohne Ende (B-197)."""
     for preview, words in (
         (Summary(INSIDE, spindle_speed_line=3), "zurzeit gilt keine"),
-        (Summary(INSIDE, standing_spindle_line=3), "mit S0"),
+        (Summary(INSIDE, standing_spindle_line=3), "mit S0 laufen"),
     ):
         (finding,) = _find(profile, preview)
         assert (finding.code, finding.line, finding.severity) == ("spindle_unable", 3, "block")

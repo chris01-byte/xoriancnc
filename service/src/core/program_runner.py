@@ -99,6 +99,7 @@ class MachineBasis:
     overrides: Mapping[str, float]
     rpm_word: float
     """Die zuletzt genannte Drehzahl. Ohne ein S läuft die Spindel mit ihr an."""
+    spindle_is_on: bool
     tools: Mapping[int, ToolData]
     """Die Werkzeuge, mit denen LinuxCNC rechnet, nach ihrer Nummer."""
     aborted_change: AbortedChange | None
@@ -308,6 +309,7 @@ class ProgramRunner:
                     run_interrupted=basis.run_interrupted,
                     spindle=self._profile.spindle,
                     rpm_word=basis.rpm_word,
+                    spindle_is_on=basis.spindle_is_on,
                     brake_line=line_that_releases_the_brake(copy.content),
                     asks_of_the_spindle=spindle_use(copy.content)
                     if isinstance(result, PreviewError)

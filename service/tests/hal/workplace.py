@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar
@@ -17,10 +18,16 @@ from tests.hal.rig import Rig
 
 _VALIDATOR = ApiSchemaValidator()
 _T = TypeVar("_T")
+_TURNS_THE_SPINDLE_ON = re.compile(r"M0*[34](?!\d)")
 
 
 class Workplace:
-    """Lädt, prüft, startet und verfolgt Programme. Jede Antwort muss zum Vertrag passen."""
+    """Lädt, prüft, startet und verfolgt Programme. Jede Antwort muss zum Vertrag passen.
+
+    Die Spindel hat hier einen eigenen Schalter. Schaltet ein Programm sie nie ein, tut es der
+    Bediener, und die Frage danach beantwortet er selbst (``spindle_off``). Sonst fragte es bei fast
+    jedem Test hier.
+    """
 
     def __init__(self, rig: Rig) -> None:
         self.rig = rig
@@ -31,6 +38,9 @@ class Workplace:
         )
         self._loop = asyncio.new_event_loop()
         self._commands = 0
+        self._switches_by_hand = False
+        self._answered: set[str] = set()
+        """Bei diesen Prüfungen hat er die Frage nach der Spindel schon beantwortet."""
 
     def __enter__(self) -> Workplace:
         return self
@@ -92,12 +102,16 @@ class Workplace:
         """Speichere und lade ein Programm."""
         self.store.put(name, text)
         self.accept("program.load", name=name)
+        self._switches_by_hand = _TURNS_THE_SPINDLE_ON.search(text) is None
 
     def check(self) -> dict[str, Any]:
         """Prüfe das geladene Programm und liefere das Ergebnis."""
         check = self.accept("program.check")["data"]
         _VALIDATOR.validate_program_check(check)
         assert isinstance(check, dict)
+        if self._switches_by_hand and "spindle_off" in codes(check):
+            check["findings"] = [one for one in check["findings"] if one["code"] != "spindle_off"]
+            self._answered.add(check["check_id"])
         return check
 
     def start(self, check: dict[str, Any], *confirmed: str) -> dict[str, Any]:
@@ -105,11 +119,12 @@ class Workplace:
 
         Wie die Oberfläche nennt es jede Frage nur einmal, auch wenn sie mehrere Werkzeuge trifft.
         """
+        answered = check["check_id"] in self._answered
         return self.request(
             "program.start",
             check_id=check["check_id"],
             mode="normal",
-            confirmed=sorted(set(confirmed)),
+            confirmed=sorted({*confirmed, *({"spindle_off"} if answered else ())}),
         )
 
     def run_to_the_end(self, text: str, *confirmed: str, seconds: float = 30.0) -> str:

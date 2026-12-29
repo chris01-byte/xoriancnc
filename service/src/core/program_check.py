@@ -55,6 +55,7 @@ FindingCode = Literal[
     "probing",
     "tapping",
     "tapping_cycle",
+    "spindle_off",
     "spindle_speed_unset",
     "spindle_speed_limited",
     "unset_parameter",
@@ -81,6 +82,7 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "probing",
         "tapping",
         "tapping_cycle",
+        "spindle_off",
         "spindle_speed_unset",
         "spindle_speed_limited",
         "unset_parameter",
@@ -160,7 +162,13 @@ BRAKE_STAYS_ON: Final = (
     "M53 P0 ist gesperrt. Fällt die Steuerung aus, bremst der Echtzeitteil die Achsen über den "
     "Eingang, den diese Zeile abschaltet."
 )
-SPINDLE_WOULD_STAND: Final = "Hier soll die Spindel mit S0 laufen. Sie bliebe stehen."
+SPINDLE_WOULD_STAND: Final = (
+    "Hier schneidet das Programm, und die Spindel soll mit S0 laufen. Sie bliebe stehen."
+)
+SPINDLE_FOLLOWS_X: Final = (
+    "G96 rechnet die Drehzahl aus dem Abstand zu X0, wie es Drehmaschinen brauchen. Beim Fräsen "
+    "wäre sie einmal viel zu klein und einmal viel zu groß. Bitte G97 nehmen und S in U/min nennen."
+)
 SPINDLE_NEVER_REVERSES: Final = (
     "Hier soll die Spindel links herum laufen (M4). Das Profil nennt dafür keinen Ausgang "
     "(spindle.reverse), sie bliebe stehen."
@@ -251,6 +259,8 @@ class Situation:
     spindle: SpindleProfile = field(default_factory=lambda: SpindleProfile(0.0, math.inf))
     rpm_word: float = 0.0
     """Diese Drehzahl gilt, solange das Programm keine nennt."""
+    spindle_is_on: bool = False
+    """Jemand hat sie in MDI eingeschaltet. Bis das Programm sie selbst schaltet, läuft sie."""
     asks_of_the_spindle: SpindleUse = field(default_factory=SpindleUse)
     """Was ein Programm ohne Vorschau von ihr verlangt. Sonst sagt es die Vorschau."""
     brake_line: int | None = None
@@ -447,6 +457,8 @@ def _beyond_the_spindle(preview: Summary | SpindleUse, situation: Situation) -> 
             )
     if not situation.spindle.counts_turns and preview.synchronized_line is not None:
         yield Finding("spindle_unable", SPINDLE_COUNTS_NO_TURNS, preview.synchronized_line)
+    if preview.surface_speed_line is not None:
+        yield Finding("spindle_unable", SPINDLE_FOLLOWS_X, preview.surface_speed_line)
 
 
 def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
@@ -457,8 +469,23 @@ def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
     """
     if preview.standing_spindle_line is not None:
         yield Finding("spindle_unable", SPINDLE_WOULD_STAND, preview.standing_spindle_line)
+    if preview.spindle_off_from_start_line is not None and not situation.spindle_is_on:
+        yield Finding(
+            "spindle_off",
+            "Hier schneidet das Programm, bevor es die Spindel einschaltet, und zurzeit steht sie. "
+            "Ein Fräser bräche ab. Schaltet jemand sie von Hand ein oder braucht das Werkzeug "
+            "keine, bestätigen.",
+            preview.spindle_off_from_start_line,
+        )
+    if preview.spindle_off_line is not None:
+        yield Finding(
+            "spindle_off",
+            "Hier schneidet das Programm mit stehender Spindel. Seit dem letzten M5 oder "
+            "Werkzeugwechsel hat es sie nicht wieder eingeschaltet. Ein Fräser bräche ab.",
+            preview.spindle_off_line,
+        )
     if preview.spindle_speed_line is not None:
-        begins = "Das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl (S) zu nennen"
+        begins = "Das Programm schaltet die Spindel ein, ohne eine Drehzahl (S) zu nennen"
         if situation.rpm_word == 0.0:
             yield Finding(
                 "spindle_unable",
