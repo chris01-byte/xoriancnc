@@ -101,12 +101,13 @@ def test_sees_the_release_as_linuxcnc_sees_it(hal: HalDouble) -> None:
         "motion.enable": True,
         "iocontrol.0.emc-enable-in": False,
         "motion.feed-inhibit": True,
+        "motion.feed-hold": True,
         "motion.jog-stop": False,
     }
     assert (pins.released, pins.estop_chain_closed, pins.braking) == (True, False, False)
     hal.values["motion.jog-stop"] = True
     assert pins.braking
-    hal.values["motion.feed-inhibit"] = False
+    hal.values["motion.feed-hold"] = False
     assert not pins.braking
 
 

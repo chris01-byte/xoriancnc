@@ -195,6 +195,17 @@ class Driver:
         finally:
             self.waited_seconds += self.clock() - began_at
 
+    def jog(self, kind: int, *arguments: object) -> None:
+        """Beginne einen Jog.
+
+        SAFETY: LinuxCNC heeds ``jog-stop``, the first stage of the release chain, only while the
+        override of the spindle is enabled. After „M51 P0“ in MDI it is not. Without a heartbeat the
+        axis would then lose her release at full speed (B-198).
+        """
+        if not self.stat.spindle[0]["override_enabled"]:
+            self.adjust("set_spindle_override", 1, 0)
+        self.send("jog", kind, *arguments)
+
     def run_program(self, how: int, *arguments: int) -> None:
         """Lass das Programm laufen, anhalten oder einen einzelnen Satz fahren."""
         stepping = how == self.linuxcnc.AUTO_STEP

@@ -193,6 +193,7 @@ def test_every_configuration_contains_the_same_release_chain(
     """# SAFETY: Ohne Lebenszeichen bremst der Echtzeitteil und nimmt dann die Freigabe weg."""
     hal = _generate(repository_root, tmp_path, controller).hal_path.read_text(encoding="utf-8")
     lines = hal.splitlines()
+    command = "spindle.0.on" if controller == "sim" else "xorian-spindle-turns.or"
 
     for line in (
         "setp xorian-pulse.width 0.15",
@@ -200,12 +201,13 @@ def test_every_configuration_contains_the_same_release_chain(
         "setp watchdog.timeout-0 0.483",
         "net xorian-heartbeat => watchdog.input-0 xorian-pulse.in xorian-echo.in-00",
         "net xorian-heartbeat-echo xorian-echo.and",
-        # feed-inhibit hält nur Programme an, einen Jog hält erst jog-stop an.
-        "net xorian-brake xorian-pulse.out-not => motion.feed-inhibit motion.jog-stop",
+        # Die ersten beiden halten nur Programme an, einen Jog hält erst jog-stop an.
+        "net xorian-brake xorian-pulse.out-not "
+        "=> motion.feed-inhibit motion.feed-hold motion.jog-stop",
         "net xorian-arm => watchdog.enable-in xorian-gate.in-00",
         "net xorian-watchdog-ok watchdog.ok-out => xorian-gate.in-01",
         "net xorian-release xorian-gate.and => motion.enable xorian-spindle.in-00",
-        "net xorian-spindle-command spindle.0.on => xorian-spindle.in-02",
+        f"net xorian-spindle-command {command} => xorian-spindle.in-02",
         "net xorian-spindle-enable xorian-spindle.and",
     ):
         assert lines.count(line) == 1, line

@@ -273,6 +273,7 @@ class LinuxCncDouble:
         self.flood = self.mist = 0
         self.block_delete = True
         self.feedrate_value = self.rapidrate_value = self.spindle_value = 1.0
+        self.spindle_override_enabled = True
         self.interpreter = Interpreter()
         self.g5x_offset: Sequence[float] = [0.0] * 9
         self.tool_offset: Sequence[float] = (0.0,) * 9
@@ -409,6 +410,7 @@ class LinuxCncDouble:
                 "speed": self.spindle_speed,
                 "direction": turning,
                 "override": self.spindle_value,
+                "override_enabled": self.spindle_override_enabled,
             },
         )
 
@@ -893,3 +895,6 @@ class CommandDouble:
 
     def _do_spindleoverride(self, factor: float, _spindle: int) -> None:
         self.machine.spindle_value = factor
+
+    def _do_set_spindle_override(self, active: int, _spindle: int) -> None:
+        self.machine.spindle_override_enabled = bool(active)

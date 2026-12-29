@@ -931,6 +931,31 @@ def test_a_jog_command_that_fails_is_stopped_at_once() -> None:
     assert bench.request("jog.renew", owner="a", axis="x")["reason"] == "jog_ended"
 
 
+@pytest.mark.parametrize("motion", ["held", "by_a_step", "off_a_limit"])
+def test_the_release_chain_can_brake_every_jog(motion: str) -> None:
+    """# SAFETY: Nach „M51 P0“ beachtet LinuxCNC ``jog-stop`` nicht. Ohne Lebenszeichen verlöre die
+    Achse ihre Freigabe dann in voller Fahrt (B-198)."""
+    bench = _on_a_limit(-4.5) if motion == "off_a_limit" else Bench().ready().homed()
+    before = len(bench.machine.calls)
+    bench.machine.spindle_override_enabled = False
+
+    if motion == "held":
+        bench.request("jog.start", **JOG)
+    elif motion == "by_a_step":
+        bench.request("jog.increment", **STEP)
+    else:
+        bench.request("axis.leave_limit", axis="x", direction="plus")
+
+    names = [name for name, *_ in bench.machine.calls[before:]]
+    assert names[names.index("jog") - 1] == "set_spindle_override"
+    assert bench.machine.spindle_override_enabled
+
+
+def test_a_jog_needs_no_second_command_while_the_override_is_on() -> None:
+    bench = _in_jog()
+    assert not any(name == "set_spindle_override" for name, *_ in bench.machine.calls)
+
+
 def test_a_refused_jog_stop_is_followed_by_an_abort() -> None:
     """# SAFETY: Das Loslassen gilt trotzdem. Weiter geht es mit der nächsten Stufe (B-12)."""
     bench = _in_jog()

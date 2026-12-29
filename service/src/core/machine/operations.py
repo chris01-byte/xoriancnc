@@ -816,7 +816,7 @@ class Operations:
         begins_at = driver.stat.joint_actual_position[joint]
         velocity = _signed(direction, _LEAVES_A_LIMIT_WITH_MM_PER_SECOND)
         distance = _LEAVES_A_LIMIT_BY_MM if is_the_only_one else _FEELS_FOR_THE_WAY_BY_MM
-        driver.send("jog", driver.linuxcnc.JOG_INCREMENT, True, joint, velocity, distance)
+        driver.jog(driver.linuxcnc.JOG_INCREMENT, True, joint, velocity, distance)
         self._accept_early()
         yield from driver.until_settled(tolerant=True)
         way = abs(driver.stat.joint_actual_position[joint] - begins_at)
@@ -864,7 +864,7 @@ class Operations:
                 continue
             # SAFETY: LinuxCNC takes her for referenced at once, wherever she stands. So nothing
             # does that but this line, after all the others. With a number in HOME_SEQUENCE her turn
-            # would come even after a stop, for LinuxCNC goes on to the next number (B-190).
+            # would come even after a stop, for LinuxCNC goes on to the next number (B-191).
             driver.send("home", joint)
             yield from driver.wait_for(
                 partial(self._is_homed, [joint]), 1.0, f"Achse {AXES[joint].upper()} blieb offen."
@@ -909,7 +909,7 @@ class Operations:
         # SAFETY: LinuxCNC takes the direction from the sign of the velocity alone. A negative
         # distance on top would turn the step around (B-66).
         velocity = _signed(direction, velocity_mm_min / 60.0)
-        driver.send("jog", driver.linuxcnc.JOG_INCREMENT, False, index, velocity, distance_mm)
+        driver.jog(driver.linuxcnc.JOG_INCREMENT, False, index, velocity, distance_mm)
         self._accept_early()
         yield from driver.until_settled()
         if abs(driver.stat.position[index] - target) > _TOLERANCE_MM:

@@ -60,9 +60,7 @@ class HeldJogs:
         jog = self._jogs[axis] = _Jog(owner, sent_at + JOG_LEASE_SECONDS, moves_by)
         linuxcnc = self._driver.linuxcnc
         try:
-            self._driver.send(
-                "jog", linuxcnc.JOG_CONTINUOUS, False, AXES.index(axis), velocity_mm_s
-            )
+            self._driver.jog(linuxcnc.JOG_CONTINUOUS, False, AXES.index(axis), velocity_mm_s)
         except linuxcnc.error:
             # SAFETY: LinuxCNC may have got the command nevertheless (B-12).
             self._end(axis, jog)

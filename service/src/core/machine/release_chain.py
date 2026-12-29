@@ -12,13 +12,16 @@ BRAKE_AFTER_SECONDS: Final = 0.15
 _SHORTEST_BRAKING_SECONDS: Final = 0.15
 
 # Diese HAL-Pins prüft der Selbsttest bei jedem Start auf ihre wirkliche Wirkung.
-# ``feed-inhibit`` hält nur Programme an, Jogs hält ``jog-stop`` an. Die Referenzfahrt kennt keine
-# Vorstufe, sie endet ohne Rampe.
-BRAKE_PINS = ("motion.feed-inhibit", "motion.jog-stop")
+# ``feed-inhibit`` und ``feed-hold`` halten nur Programme an, Jogs hält ``jog-stop`` an. Die
+# Referenzfahrt kennt keine Vorstufe, sie endet ohne Rampe.
+# SAFETY: Two pins for programs. LinuxCNC heeds the first one and ``jog-stop`` only while the
+# override of the spindle is enabled, so M49 or „M51 P0“ switches them off (B-198). The second one
+# depends on M53 instead, and „M53 P0“ is locked. For the jog see ``Driver.jog``.
+BRAKE_PINS = ("motion.feed-inhibit", "motion.feed-hold", "motion.jog-stop")
 RELEASE_PIN = "motion.enable"
 
 # Siehe ``man logic``: die Art der Verknüpfung, dazu zählt die Zahl der Eingänge.
-AND, NAND, NOR = 0x100, 0x800, 0x1000
+AND, OR, NAND, NOR = 0x100, 0x200, 0x800, 0x1000
 
 
 @dataclass(frozen=True)

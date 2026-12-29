@@ -448,6 +448,7 @@ def test_the_chain_does_not_trip_under_full_load(moving: tuple[Rig, Observer]) -
         (["unlinkp motion.enable", "setp motion.enable 1"], "gibt frei, ohne scharf zu sein"),
         (["unlinkp motion.enable"], "gibt nicht frei"),
         (["unlinkp motion.feed-inhibit"], "bremst nicht ohne Lebenszeichen"),
+        (["unlinkp motion.feed-hold"], "bremst nicht ohne Lebenszeichen"),
         (["unlinkp motion.jog-stop"], "bremst nicht ohne Lebenszeichen"),
         (["setp watchdog.timeout-0 5"], "schaltet nicht ab ohne Lebenszeichen"),
     ],
@@ -465,6 +466,36 @@ def test_a_profile_cannot_bypass_the_chain_unnoticed(
     assert failure is not None
     assert failure.cause == f"Die Freigabekette {cause}."
     assert leftovers() == []
+
+
+_WITHOUT_OVERRIDES = "G21 G90\n{}\nG1 X390 F1500\nM2\n"
+
+
+@pytest.mark.parametrize("before", ["M49", "M51 P0"])
+def test_no_program_switches_the_brake_off(rig: Rig, tmp_path: Path, before: str) -> None:
+    """# SAFETY: Danach beachtet LinuxCNC ``feed-inhibit`` nicht mehr. Die Achse verlöre ihre
+    Freigabe in voller Fahrt, und eine schwere verlöre dabei Schritte (B-198)."""
+    with Observer(tmp_path / "samples.jsonl") as observer:
+        rig.start_program(_WITHOUT_OVERRIDES.format(before))
+        observer.wait_for(lambda sample: sample.x > 30.0, "Achse fährt")
+        event = time.monotonic()
+        os.kill(rig.pid("milltask"), signal.SIGKILL)
+        _, _, speed = _switch_off(observer, event)
+    assert speed < 5.0, f"{speed:.1f} mm/s beim Abschalten, gefahren wurde mit 25 mm/s"
+
+
+def test_a_typed_line_does_not_switch_the_brake_off_for_jogs(rig: Rig, tmp_path: Path) -> None:
+    """# SAFETY: Für ``jog-stop`` gilt dasselbe, und nach einer MDI-Zeile bleibt es so."""
+    rig.move("M51 P0")
+    pid = rig.pid(MACHINE_PROCESS)
+    with Observer(tmp_path / "samples.jsonl") as observer:
+        rig.hold_jog(0.8)
+        event = halt(pid, signal.SIGSTOP)
+        try:
+            _, _, speed = _switch_off(observer, event)
+        finally:
+            os.kill(pid, signal.SIGCONT)
+    assert speed < 5.0, f"{speed:.1f} mm/s beim Abschalten, gefahren wurde mit 25 mm/s"
 
 
 def test_a_jog_stops_when_milltask_dies(rig: Rig, tmp_path: Path) -> None:
