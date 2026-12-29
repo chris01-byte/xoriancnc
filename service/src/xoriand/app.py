@@ -295,8 +295,8 @@ def _generate_only(profile_path: Path, runtime_directory: Path | None = None) ->
     ).generate()
     print(f"INI: {generated.ini_path}")
     print(f"HAL: {generated.hal_path}")
-    for warning in generated.warnings:
-        print(f"WARNING: {warning}")
+    for warning in profile.warnings:
+        print(f"Warnung: {warning.message}")
 
 
 def _allow_open_files(count: int) -> None:
@@ -421,6 +421,12 @@ class RuntimeSupervisor:
         if activation is None or activation["state"] != "starting":
             return None
         return str(activation["name"])
+
+    @property
+    def uses_a_card(self) -> bool:
+        """Melde, ob die Steuerung gerade mit einer Karte spricht."""
+        is_running = self._in_transition or self._control_state != "failed"
+        return is_running and self._session.profile.has_card
 
     def _restart(self, command_id: str) -> dict[str, object]:
         """Beantworte ``control.restart``: neue Steuerung, gleiches Profil."""

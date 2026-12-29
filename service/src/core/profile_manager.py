@@ -5,29 +5,32 @@ from __future__ import annotations
 import json
 import os
 import re
-import socket
 import stat
 import tempfile
 import threading
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Final, Literal, Protocol
+from typing import Final, Literal, Protocol, TypeGuard
 
-from config.profile import MachineProfile, ProfileValidationError, load_profile
+from config.cards import CARDS
+from config.issues import ProfileIssue
+from config.profile import (
+    MachineProfile,
+    ProfileValidationError,
+    ProfileWarning,
+    load_profile,
+)
+from core.card_detection import ask_for_name
 from core.durable import sync_directory
 from core.errors import plain_reason
 
 DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
 MAX_PROFILE_BYTES: Final[int] = 1024 * 1024
 _PROFILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
-_ISSUE_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"^- (?P<path>\$[^:]*): Expected (?P<expected>.*?); found (?P<found>.*?)(?:\. |\.$)",
-    re.MULTILINE,
-)
-
 ProfileReason = Literal["invalid_params", "not_found", "profile_invalid", "busy", "internal_error"]
 
 
@@ -53,30 +56,12 @@ class ProfileDescriptor:
 
 
 @dataclass(frozen=True)
-class ProfileValidationIssue:
-    """Maschinenlesbarer Fehler eines vollständigen Profilchecks."""
-
-    path: str
-    expected: str
-    found: str
-    message: str
-
-    def as_document(self) -> dict[str, str]:
-        """Liefere die API-Darstellung des Fehlers."""
-        return {
-            "path": self.path,
-            "expected": self.expected,
-            "found": self.found,
-            "message": self.message,
-        }
-
-
-@dataclass(frozen=True)
 class ProfileValidationResult:
-    """Vollständiges Ergebnis der Schema- und Semantikprüfung."""
+    """Ergebnis der vollständigen Prüfung: Fehler, oder wenn keiner da ist, die Warnungen."""
 
     name: str
-    errors: tuple[ProfileValidationIssue, ...]
+    errors: tuple[ProfileIssue, ...] = ()
+    warnings: tuple[ProfileWarning, ...] = ()
 
     @property
     def valid(self) -> bool:
@@ -89,7 +74,19 @@ class ProfileValidationResult:
             "v": 1,
             "name": self.name,
             "valid": self.valid,
-            "errors": [issue.as_document() for issue in self.errors],
+            "errors": [
+                {
+                    "path": issue.path,
+                    "expected": issue.expected,
+                    "found": issue.found,
+                    "message": issue.message,
+                }
+                for issue in self.errors
+            ],
+            "warnings": [
+                {"id": warning.id, "path": warning.path, "message": warning.message}
+                for warning in self.warnings
+            ],
         }
 
 
@@ -119,6 +116,10 @@ class ProfileActivator(Protocol):
     def activating(self) -> str | None:
         """Nenne das Profil, auf das die Steuerung gerade wechselt."""
 
+    @property
+    def uses_a_card(self) -> bool:
+        """Melde, ob die Steuerung gerade mit einer Karte spricht."""
+
     def activate_profile(
         self, name: str, profile: MachineProfile, on_ready: Callable[[], object]
     ) -> ProfileActivationResult:
@@ -130,14 +131,13 @@ class ProfileActivator(Protocol):
 
 @dataclass(frozen=True)
 class ControllerDetection:
-    """Reine, niemals schreibende Karten-Erkennung."""
+    """Wer sich unter der Adresse aus dem Profil meldet."""
 
     type: Literal["sim", "mesa"]
-    board: Literal["7i95", "7i76e"] | None
-    reachable: bool
-    firmware: str | None
-    target_check: bool
     message: str
+    board: str | None = None
+    card: str | None = None
+    matches: bool | None = None
 
     def as_document(self, name: str) -> dict[str, object]:
         """Liefere die Antwort der Aktion ``controller.detect``."""
@@ -148,15 +148,14 @@ class ControllerDetection:
             "controller": {
                 "type": self.type,
                 "board": self.board,
-                "reachable": self.reachable,
-                "firmware": self.firmware,
-                "target_check": self.target_check,
+                "card": self.card,
+                "matches": self.matches,
                 "message": self.message,
             },
         }
 
 
-ControllerDetector = Callable[[str, str | None, str | None], ControllerDetection]
+AsksForName = Callable[[str], str | None]
 
 
 class ProfileStore:
@@ -406,11 +405,11 @@ class ProfileManager:
         store: ProfileStore,
         activator: ProfileActivator,
         *,
-        detector: ControllerDetector | None = None,
+        ask_for_name: AsksForName = ask_for_name,
     ) -> None:
         self._store = store
         self._activator = activator
-        self._detector = detector or _detect_controller
+        self._ask_for_name = ask_for_name
         # Wiedereintretend, falls ein Aktivator schon während des Aufrufs fertig meldet.
         self._writing = threading.RLock()
 
@@ -439,13 +438,13 @@ class ProfileManager:
         """Prüfe ein gespeichertes Profil vollständig, ohne es zu aktivieren."""
         path = self._store.path_for(name)
         try:
-            load_profile(path)
+            profile = load_profile(path)
         except ProfileValidationError as error:
-            return ProfileValidationResult(name=name, errors=_issues_from_error(str(error)))
-        return ProfileValidationResult(name=name, errors=())
+            return ProfileValidationResult(name, errors=error.issues)
+        return ProfileValidationResult(name, warnings=profile.warnings)
 
-    def activate(self, name: str) -> ProfileActivationResult:
-        """Beginne den Wechsel auf ein vollständiges Profil.
+    def activate(self, name: str, confirmed: Collection[str] = ()) -> ProfileActivationResult:
+        """Beginne den Wechsel auf ein vollständiges Profil, dessen Warnungen bestätigt sind.
 
         Als aktiv gilt es erst, wenn die Steuerung damit wirklich läuft.
         """
@@ -454,11 +453,11 @@ class ProfileManager:
         if not self._writing.acquire(blocking=False):
             raise ProfileStoreError("Gerade wird ein Profil gespeichert.", reason="busy")
         try:
-            return self._activate(name)
+            return self._activate(name, confirmed)
         finally:
             self._writing.release()
 
-    def _activate(self, name: str) -> ProfileActivationResult:
+    def _activate(self, name: str, confirmed: Collection[str]) -> ProfileActivationResult:
         path = self._store.path_for(name)
         try:
             profile = load_profile(path)
@@ -468,6 +467,18 @@ class ProfileManager:
                 status="rejected",
                 reason="profile_invalid",
                 message="Das Maschinenprofil ist noch nicht vollständig validiert.",
+            )
+        # SAFETY: Checked here and not only on the screen. Whoever has read the warnings of an
+        # earlier draft has not seen the ones of this file.
+        unseen = [warning for warning in profile.warnings if warning.id not in confirmed]
+        if unseen:
+            count = "eine Warnung" if len(unseen) == 1 else f"{len(unseen)} Warnungen"
+            return ProfileActivationResult(
+                name=name,
+                status="rejected",
+                reason="confirmation_required",
+                message=f"Zu diesem Profil gibt es noch {count} zu bestätigen. Die erste: "
+                f"{unseen[0].message}",
             )
         return self._activator.activate_profile(name, profile, lambda: self._mark_active(name))
 
@@ -489,94 +500,40 @@ class ProfileManager:
         controller = document.get("controller") if isinstance(document, Mapping) else None
         if not isinstance(controller, Mapping):
             raise ProfileStoreError("Der Entwurf enthält keine Steuerung.", reason="invalid_params")
-        controller_type = controller.get("type")
-        board = controller.get("board")
-        ip = controller.get("ip")
-        if controller_type not in {"sim", "mesa"}:
+        kind, board, address = (controller.get(key) for key in ("type", "board", "ip"))
+        if kind == "sim":
+            return ControllerDetection("sim", "Der Simulator braucht keine Karte.")
+        if kind != "mesa":
             raise ProfileStoreError("Der Steuerungstyp ist ungültig.", reason="invalid_params")
-        if board is not None and board not in {"7i95", "7i76e"}:
-            raise ProfileStoreError("Die Mesa-Karte ist ungültig.", reason="invalid_params")
-        return self._detector(
-            controller_type,
-            board if isinstance(board, str) else None,
-            ip if isinstance(ip, str) else None,
-        )
-
-
-def _detect_controller(
-    controller_type: str, board: str | None, ip_address: str | None
-) -> ControllerDetection:
-    """Erkenne den Simulator deterministisch und frage Mesa nur lesend über TCP an."""
-    if controller_type == "sim":
-        return ControllerDetection(
-            type="sim",
-            board=None,
-            reachable=True,
-            firmware="sim",
-            target_check=False,
-            message="Simulator-Steuerung erkannt.",
-        )
-    if board not in {"7i95", "7i76e"} or ip_address is None:
-        return ControllerDetection(
-            type="mesa",
-            board=board if board in {"7i95", "7i76e"} else None,
-            reachable=False,
-            firmware=None,
-            target_check=True,
-            message="Mesa-Profil benötigt Karte und IPv4-Adresse für die Erkennung.",
-        )
-    reachable = _mesa_tcp_reachable(ip_address)
-    return ControllerDetection(
-        type="mesa",
-        board=board,
-        reachable=reachable,
-        firmware=None,
-        target_check=True,
-        message=(
-            "Mesa-Steuerung erreichbar; Firmware am Zielsystem gegen die reale Karte prüfen."
-            if reachable
-            else (
-                "Mesa-Steuerung nicht erreichbar; IP, Verkabelung und Firmware "
-                "am Zielsystem prüfen."
+        if board not in CARDS or not _is_ipv4(address):
+            return ControllerDetection("mesa", "Dafür braucht das Profil Kartentyp und Adresse.")
+        if self._activator.uses_a_card:
+            # SAFETY: A second program that talks to the card takes answers away from the driver.
+            # LinuxCNC would count them as lost and switch the machine off.
+            text = (
+                "Die Steuerung spricht gerade selbst mit ihrer Karte. Solange fragt der Service "
+                "nicht nach."
             )
-        ),
-    )
+            return ControllerDetection("mesa", text, board)
+        card, found = CARDS[board], self._ask_for_name(address)
+        if found is None:
+            text = (
+                f"Unter {address} antwortet keine Karte. Strom, Netzwerkkabel und Adresse prüfen."
+            )
+            return ControllerDetection("mesa", text, board)
+        if found in card.own_names:
+            return ControllerDetection(
+                "mesa", f"Unter {address} meldet sich eine {found}. Das passt.", board, found, True
+            )
+        text = f"Unter {address} meldet sich eine {found}, im Profil steht {card.label}."
+        return ControllerDetection("mesa", text, board, found, False)
 
 
-def _mesa_tcp_reachable(ip_address: str) -> bool:
-    """Teste nur eine Netzwerkverbindung, ohne eine Mesa-Karte zu schreiben."""
+def _is_ipv4(address: object) -> TypeGuard[str]:
     try:
-        with socket.create_connection((ip_address, 27181), timeout=0.25):
-            return True
-    except OSError:
+        return isinstance(address, str) and bool(IPv4Address(address))
+    except ValueError:
         return False
-
-
-def _issues_from_error(message: str) -> tuple[ProfileValidationIssue, ...]:
-    issues = tuple(
-        ProfileValidationIssue(
-            path=match.group("path"),
-            expected=match.group("expected"),
-            found=match.group("found"),
-            message=match.group(0)[2:],
-        )
-        for match in _ISSUE_PATTERN.finditer(message)
-    )
-    if issues:
-        return issues
-    found = "unvollständiger oder ungültiger Entwurf"
-    if "TODO" in message:
-        found = "unaufgelöster TODO-Platzhalter"
-    elif "invalid TOML" in message:
-        found = "ungültiges TOML"
-    return (
-        ProfileValidationIssue(
-            path="$",
-            expected="vollständiges Maschinenprofil",
-            found=found,
-            message=message,
-        ),
-    )
 
 
 def _profile_name_from_path(path: Path) -> str:

@@ -22,6 +22,7 @@ from core.profile_manager import (
     ProfileStoreError,
 )
 from core.state_machine import Activity
+from tests import mesa_profiles
 from tests.fakes import FakeMachineControl, FakeService
 from tests.visitors import ACCESS_KEY, operator_http, websocket_url
 from xoriand.app import _activation_blocker
@@ -39,9 +40,10 @@ def test_draft_persists_and_validation_returns_structured_profile_path(
     assert descriptor.draft is True
     assert descriptor.active is False
     assert validation.valid is False
-    assert validation.errors[0].path.startswith("$")
-    assert validation.errors[0].expected
-    assert validation.errors[0].found
+    # Ohne Fassung gilt es als altes Simulatorprofil. Was fehlt, steht einzeln da.
+    paths = {issue.path for issue in validation.errors}
+    assert paths == {"controller", "axes", "spindle"}
+    assert all(issue.expected and issue.found and issue.message for issue in validation.errors)
     assert any(profile.name == "draft-machine" and profile.draft for profile in manager.list())
 
 
@@ -207,10 +209,81 @@ def test_a_profile_with_own_hal_lines_is_never_activated(
 
     (issue,) = manager.validate("evil").errors
     # Diese beiden Texte zeigt die Oberfläche. Darin muss stehen, wohin die Zeilen gehören.
-    assert "/etc/xoriancnc/custom.hal" in issue.expected
-    assert (issue.path, issue.found) == ('$["custom_hal"]', "one")
+    assert "/etc/xoriancnc/custom.hal" in issue.message
+    assert (issue.path, issue.found) == ("custom_hal", "einer")
     activator.activate_profile = pytest.fail  # type: ignore[method-assign, assignment]
     assert manager.activate("evil").reason == "profile_invalid"
+
+
+def test_every_warning_has_to_be_confirmed(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: Ein doppelt vergebener Eingang sieht aus wie Absicht. Erst wer jede Warnung
+    bestätigt hat, bekommt eine Maschine, die damit fährt."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    wanted = mesa_profiles.changed(
+        mesa_profiles.document(),
+        {"axes.x.switches.min": mesa_profiles.opened(1), "axes.y.switches.max": None},
+    )
+    manager.put("fraese", mesa_profiles.as_toml(wanted))
+    result = manager.validate("fraese")
+    assert result.valid
+    ids = [warning.id for warning in result.warnings]
+    assert len(ids) == 2
+
+    for confirmed in ((), ids[:1], ids[1:], ["alle"]):
+        answer = manager.activate("fraese", confirmed)
+        assert (answer.status, answer.reason) == ("rejected", "confirmation_required")
+    assert "noch eine Warnung zu bestätigen" in str(manager.activate("fraese", ids[:1]).message)
+    assert activator.activated is None
+
+    assert manager.activate("fraese", ids).status == "accepted"
+    assert activator.activated == "fraese"
+    # SAFETY: Wer den Entwurf danach ändert, bestätigt die neue Angabe noch einmal.
+    wanted["axes"]["x"]["switches"]["min"]["input"] = 20
+    manager.put("fraese", mesa_profiles.as_toml(wanted))
+    assert manager.activate("fraese", ids).reason == "confirmation_required"
+
+
+@pytest.mark.parametrize(
+    ("answer", "matches", "text"),
+    [
+        ("7I76E-16", True, "Das passt."),
+        ("7I76EU", True, "Das passt."),
+        ("7I95T", False, "im Profil steht 7i76E"),
+        (None, None, "antwortet keine Karte"),
+    ],
+)
+def test_says_which_card_answers(
+    repository_root: Path, tmp_path: Path, answer: str | None, matches: bool | None, text: str
+) -> None:
+    activator = _Activator()
+    asked: list[str] = []
+
+    def ask(address: str) -> str | None:
+        asked.append(address)
+        return answer
+
+    manager = _manager(repository_root, tmp_path, activator, ask)
+    manager.put("fraese", mesa_profiles.as_toml(mesa_profiles.document()))
+
+    found = manager.detect("fraese")
+
+    assert (found.board, found.card, found.matches) == ("7i76e", answer, matches)
+    assert text in found.message
+    assert asked == ["10.9.9.9"]
+    ApiSchemaValidator().validate_controller_detection(found.as_document("fraese"))
+    # SAFETY: Eine zweite Stimme am Netz nähme dem Treiber seine Antworten weg.
+    activator.uses_a_card = True
+    assert manager.detect("fraese").card is None
+    assert asked == ["10.9.9.9"]
+
+
+@pytest.mark.parametrize("address", ["", "10.9.9", "karte.local", "10.9.9.9; reboot", 5])
+def test_asks_only_a_real_address(repository_root: Path, tmp_path: Path, address: object) -> None:
+    manager = _manager(repository_root, tmp_path, _Activator(), pytest.fail)
+    wanted = mesa_profiles.changed(mesa_profiles.document(), {"controller.ip": address})
+    manager.put("fraese", mesa_profiles.as_toml(wanted))
+    assert "Kartentyp und Adresse" in manager.detect("fraese").message
 
 
 async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None:
@@ -253,7 +326,8 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             assert validation.status == 200
             ApiSchemaValidator().validate_profile_validation(validation_document)
             assert validation_document["valid"] is False
-            assert validation_document["errors"][0]["path"].startswith("$")
+            assert "axes" in {error["path"] for error in validation_document["errors"]}
+            assert validation_document["warnings"] == []
 
             detected = await session.post(f"{base_url}/sim/detect")
             detected_document = await detected.json()
@@ -262,10 +336,9 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             assert detected_document["controller"] == {
                 "type": "sim",
                 "board": None,
-                "reachable": True,
-                "firmware": "sim",
-                "target_check": False,
-                "message": "Simulator-Steuerung erkannt.",
+                "card": None,
+                "matches": None,
+                "message": "Der Simulator braucht keine Karte.",
             }
 
             await session.put(
@@ -289,14 +362,19 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
                 reason="wrong_mode",
                 message="Aktivierung ist nur bei ausgeschalteter Maschine zulässig.",
             )
-            rejected = await session.post(f"{base_url}/new-sim/activate")
+            for body in ("", "[]", '{"v": 1}', '{"v": 1, "confirmed": "alle"}'):
+                unclear = await session.post(f"{base_url}/new-sim/activate", data=body)
+                assert unclear.status == 400, body
+                ApiSchemaValidator().validate_profile_error(await unclear.json())
+            order: dict[str, object] = {"v": 1, "confirmed": []}
+            rejected = await session.post(f"{base_url}/new-sim/activate", json=order)
             rejected_document = await rejected.json()
             assert rejected.status == 409
             ApiSchemaValidator().validate_profile_activation(rejected_document)
             assert rejected_document["reason"] == "wrong_mode"
 
             activator.result = ProfileActivationResult(name="new-sim", status="accepted")
-            accepted = await session.post(f"{base_url}/new-sim/activate")
+            accepted = await session.post(f"{base_url}/new-sim/activate", json=order)
             accepted_document = await accepted.json()
             assert accepted.status == 202
             ApiSchemaValidator().validate_profile_activation(accepted_document)
@@ -304,14 +382,34 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             assert manager.descriptor("sim").active is True
             activator.on_ready()
             assert manager.descriptor("new-sim").active is True
+
+            # SAFETY: Was der Bediener bestätigt hat, muss auch über das Netz ankommen.
+            wanted = mesa_profiles.changed(mesa_profiles.document(), {"axes.y.switches.max": None})
+            await session.put(f"{base_url}/fraese", data=mesa_profiles.as_toml(wanted))
+            checked = await (await session.post(f"{base_url}/fraese/validate")).json()
+            ApiSchemaValidator().validate_profile_validation(checked)
+            ids = [warning["id"] for warning in checked["warnings"]]
+            assert ids != []
+            unconfirmed = await session.post(f"{base_url}/fraese/activate", json=order)
+            assert unconfirmed.status == 409
+            assert (await unconfirmed.json())["reason"] == "confirmation_required"
+            activator.result = ProfileActivationResult(name="fraese", status="accepted")
+            order["confirmed"] = ids
+            confirmed = await session.post(f"{base_url}/fraese/activate", json=order)
+            assert confirmed.status == 202, await confirmed.text()
     finally:
         await server.close()
 
 
-def _manager(repository_root: Path, tmp_path: Path, activator: _Activator) -> ProfileManager:
+def _manager(
+    repository_root: Path,
+    tmp_path: Path,
+    activator: _Activator,
+    ask_for_name: Callable[[str], str | None] = lambda _address: None,
+) -> ProfileManager:
     store = ProfileStore(tmp_path / "profiles")
     store.initialize(repository_root / "profiles" / "sim.toml")
-    return ProfileManager(store, activator)
+    return ProfileManager(store, activator, ask_for_name=ask_for_name)
 
 
 class _Activator:
@@ -319,10 +417,12 @@ class _Activator:
         self.result = ProfileActivationResult(name="sim", status="accepted")
         self.on_ready: Callable[[], object] = lambda: None
         self.activating: str | None = None
+        self.uses_a_card = False
+        self.activated: str | None = None
 
     def activate_profile(
         self, name: str, profile: MachineProfile, on_ready: Callable[[], object]
     ) -> ProfileActivationResult:
-        assert name == profile.runtime_name or name == "new-sim"
+        self.activated = name
         self.on_ready = on_ready
         return self.result

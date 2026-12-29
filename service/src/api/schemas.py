@@ -27,9 +27,13 @@ class ApiSchemaValidator:
         self._registry = _schema_registry(_CONTRACTS_DIRECTORY)
         self._validators: dict[str, Draft202012Validator] = {}
 
-    def validate_profile(self, document: object) -> None:
-        """Validiere ein nach TOML geparstes Maschinenprofil."""
-        self._validate(document, "profile.schema.json")
+    def profile_errors(self, document: object) -> tuple[list[ValidationError], dict[str, Any]]:
+        """Nenne alle Fehler eines nach TOML geparsten Maschinenprofils und sein Schema dazu."""
+        name = "profile.schema.json"
+        validator = self._validator(name, name)
+        schema = validator.schema
+        assert isinstance(schema, dict)
+        return sorted(validator.iter_errors(document), key=_error_sort_key), schema
 
     def validate_status(self, document: object) -> None:
         """Validiere eine Service-zu-UI-Statusnachricht."""
@@ -106,6 +110,12 @@ class ApiSchemaValidator:
         """Validiere strukturierte Fehler eines vollständigen Profilchecks."""
         self._validate_definition(document, "profile-management.schema.json", "profile_validation")
 
+    def validate_profile_activation_request(self, document: object) -> None:
+        """Validiere den Auftrag zur Aktivierung mit den bestätigten Warnungen."""
+        self._validate_definition(
+            document, "profile-management.schema.json", "profile_activation_request"
+        )
+
     def validate_profile_activation(self, document: object) -> None:
         """Validiere die kontrollierte Aktivierungsantwort."""
         self._validate_definition(document, "profile-management.schema.json", "profile_activation")
@@ -161,6 +171,15 @@ class ApiSchemaValidator:
         validator_key: str,
         schema: str | dict[str, object],
     ) -> None:
+        validator = self._validator(validator_key, schema)
+        errors = sorted(validator.iter_errors(document), key=_error_sort_key)
+        if errors:
+            formatted_errors = "\n".join(f"- {_format_error(error)}" for error in errors)
+            raise SchemaValidationError(f"{validator_key} validation failed:\n{formatted_errors}")
+
+    def _validator(
+        self, validator_key: str, schema: str | dict[str, object]
+    ) -> Draft202012Validator:
         validator = self._validators.get(validator_key)
         if validator is None:
             schema_document = (
@@ -172,10 +191,7 @@ class ApiSchemaValidator:
                 format_checker=Draft202012Validator.FORMAT_CHECKER,
             )
             self._validators[validator_key] = validator
-        errors = sorted(validator.iter_errors(document), key=_error_sort_key)
-        if errors:
-            formatted_errors = "\n".join(f"- {_format_error(error)}" for error in errors)
-            raise SchemaValidationError(f"{validator_key} validation failed:\n{formatted_errors}")
+        return validator
 
 
 def _read_schema(schema_path: Path) -> dict[str, Any]:

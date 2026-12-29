@@ -21,6 +21,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from api.access_key import AccessKeyError, load_or_create_key
 from api.status_stream import StatusWebSocketServer
 from core.profile_manager import ProfileStore
+from tests import mesa_profiles
 from tests.visitors import load_setup, log_in
 from xoriand import app
 from xoriand.app import RuntimeSupervisor, _allow_open_files, main, run_service
@@ -485,7 +486,7 @@ def test_a_first_profile_that_does_not_count_is_not_remembered(
     repository_root: Path, home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Danach startete der Service sonst mit keinem Profil mehr."""
-    unfinished = str(repository_root / "profiles" / "uhpc-mill.toml")
+    unfinished = str(repository_root / "profiles" / "vorlage-mesa.toml")
     (home / "ui").mkdir()
     (home / "ui" / "index.html").write_text("<main></main>", encoding="utf-8")
 
@@ -536,14 +537,20 @@ def test_an_update_can_ask_whether_the_stored_profile_still_fits(
 
     stored.write_text("machine = 1\n", encoding="utf-8")
     assert main(["--check"]) == 2
-    assert "sim.toml is invalid" in capsys.readouterr().err
+    assert "sim.toml gilt nicht" in capsys.readouterr().err
 
 
-def test_other_accounts_see_nothing_of_the_service(repository_root: Path, home: Path) -> None:
+def test_other_accounts_see_nothing_of_the_service(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Auch LinuxCNC erbt das. Sein gemeinsamer Speicher nimmt sonst von anderen Kommandos an."""
     run = home / "run"
-    profile = str(repository_root / "profiles" / "sim.toml")
+    profile = mesa_profiles.load(home, axes__x__switches__min=mesa_profiles.opened(1))
 
-    assert main(["--profile", profile, "--generate-only", "--runtime-directory", str(run)]) == 0
+    arguments = ["--profile", str(profile.source_path), "--generate-only"]
+    assert main([*arguments, "--runtime-directory", str(run)]) == 0
+    # Wer nur die Dateien ansieht, liest dabei auch, was an diesem Profil heikel ist.
+    (warning,) = profile.warnings
+    assert f"Warnung: {warning.message}\n" in capsys.readouterr().out
     modes = {stat.S_IMODE(path.lstat().st_mode) for path in (run, *run.rglob("*"))}
     assert modes and not [mode for mode in modes if mode & 0o077 and mode != 0o777]
