@@ -34,6 +34,7 @@ Die Adresse, die er nennt, braucht wie sonst den Teil ab `#key=` aus `--show-lin
 |---|---|---|
 | Service ohne LinuxCNC | `cd service && ../.venv/bin/python -m pytest -m "not linuxcnc"` | 2 min |
 | Service am echten LinuxCNC | `cd service && ../.venv/bin/python -m pytest -m linuxcnc` | 45 min |
+| Verdrahtung am echten Kartentreiber | als root `service/tests/hal/run_with_card.sh su BENUTZER -c 'cd service && ../.venv/bin/python -m pytest -m linuxcnc tests/test_mesa_driver.py'` | 1 min |
 | Stil Python | `cd service && ../.venv/bin/python -m ruff check . ../tools` | Sekunden |
 | Oberfläche | `cd ui && npm test && npm run typecheck && npm run lint && npm run format:check` | 1 min |
 | Oberfläche im Browser | `cd ui && npm run build && cd browser-tests && npm ci && npm test` | 3 min |

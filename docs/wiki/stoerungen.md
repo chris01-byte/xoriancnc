@@ -66,7 +66,10 @@ Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Die häuf
 | „LinuxCNC ist auf diesem Rechner nicht installiert." | `sudo apt install linuxcnc-uspace` |
 | „Das Python-Modul von LinuxCNC fehlt." | Zuerst `sudo apt install linuxcnc-uspace`. War es schon da, wurde die Umgebung ohne `--system-site-packages` angelegt: Service mit `Strg+C` beenden, Ordner `.venv` löschen und neu [einrichten](inbetriebnahme.md#teil-1-im-simulator) |
 | Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es dort beenden. XorianCNC tut das absichtlich nicht selbst |
-| „… hat sich beim Start beendet" | Mit einer Mesa-Karte: Hat sie Strom, stimmt die Adresse, steckt das Netzwerkkabel? Nennt die Ausgabe einen Pin mit `7i76.0.0`, fehlen an ihren Klemmen die 24 V. Sonst meist ein Fehler in eigenen HAL-Zeilen, Datei und Zeile stehen dabei |
+| „Unter … antwortet keine Karte." | Hat die Mesa-Karte Strom, steckt das Netzwerkkabel, stimmt die Adresse im Profil, und ist der [Netzwerkanschluss](../service/hardware-inbetriebnahme.md) des Rechners dafür eingerichtet? |
+| „Die Karte antwortet, ihre Klemmen aber nicht." | Die Klemmen der 7i76E brauchen eigene 24 V. Sind die da, passt vielleicht die Firmware der Karte nicht |
+| „Es antwortet eine …. Das Profil nennt eine andere Karte." | Im Profil unter `[controller]` die richtige Karte eintragen und jede Klemme neu prüfen, denn die Nummern bedeuten dort etwas anderes |
+| „… hat sich beim Start beendet", ohne weiteren Grund | Meist ein Fehler in eigenen HAL-Zeilen. Datei und Zeile stehen in der Ausgabe |
 | „Die Freigabekette …" | Eigene HAL-Zeilen verändern die Schutzschaltung. Zeilen prüfen |
 | „Welches Profil gilt, steht nicht mehr in …“ | Unter **„Konfiguration“** das richtige Profil aktivieren |
 | „Das aktive Profil … lässt sich nicht laden.“ | Die Datei fehlt oder ist nicht lesbar. Ein anderes Profil aktivieren oder die Datei aus einer Sicherung zurückholen |

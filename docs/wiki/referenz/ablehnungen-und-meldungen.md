@@ -44,7 +44,7 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `tool_missing` | ein Werkzeug steht nicht in der Tabelle |
 | `unsafe_code` | das Programm schreibt Dateien oder führt Befehle des Rechners aus |
 | `unsupported_code` | ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau |
-| `spindle_unable` | laut Profil kann die Spindel das nicht, nämlich links herum laufen oder eine Achse in ihrem Takt führen |
+| `spindle_unable` | so läuft die Spindel nicht: Laut Profil kann sie nicht links herum laufen oder keine Achse in ihrem Takt führen, oder das Programm schaltet sie mit der Drehzahl 0 ein |
 | `tool_length_zero` | LinuxCNC rechnet mit der Werkzeuglänge 0, und es kommt auf sie an |
 | `tool_length_mismatch` | ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat, oder die Längenkorrektur verschiebt es zur Seite |
 | `tool_length_unused` | das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt |
@@ -64,6 +64,7 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `tapping` | Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert |
 | `tapping_cycle` | Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen |
 | `spindle_speed_unset` | das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl zu nennen |
+| `spindle_speed_limited` | das Programm verlangt eine Drehzahl, die es laut Profil an dieser Spindel nicht gibt |
 | `unset_parameter` | das Programm liest einen Wert, den es nicht selbst gesetzt hat |
 | `preview_failed` | ohne Vorschau ist nichts davon geprüft |
 | `corners_rounded` | das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht |

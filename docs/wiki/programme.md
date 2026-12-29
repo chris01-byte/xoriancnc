@@ -135,6 +135,8 @@ zeigt. Zum Beispiel:
 | `G88` | `G85` oder `G89`. In LinuxCNC ist es nicht fertig |
 | `G87` (Senken von unten) | einzelne Wege. Auch das ist nicht fertig |
 | `M100` bis `M199` | gibt es hier nicht |
+| `M3` oder `M4` mit `S0`, oder ohne `S`, wenn seit dem Start noch keines galt | eine Drehzahl nennen. Die Spindel bliebe sonst stehen |
+| `M53 P0` | weglassen. Es nähme den Achsen die geregelte Bremse, falls die Steuerung ausfällt |
 | kein `M2` oder `M30` am Ende | anhängen |
 
 Der Dialog nennt Zeile und Grund. Die ganze Liste steht unter
@@ -183,6 +185,8 @@ Am häufigsten kommen diese:
 | In G54 fährt dieses Programm vielleicht nur, ohne zu fräsen | Es fährt dort hoch, an oder zur Seite. Vom Teil sieht man dabei nichts. Deshalb kommt die Frage wieder, bis in G54 jemand nullt oder ein Programm fräst |
 | LinuxCNC rechnet bei einem Werkzeug anders als die Werkzeugtabelle | Eine Zeile mit `G10 L1` hat Länge oder Durchmesser geändert, in einem Programm oder in MDI. Nachmessen und unter **„Werkzeuge“** die richtigen Werte speichern. Ist Z seither mit diesem Werkzeug gesetzt, auch Z neu setzen. Dann neu prüfen |
 | Das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl zu nennen | Vor `M3` oder `M4` fehlt das `S`. Es gälte die letzte Drehzahl, vielleicht die eines viel kleineren Fräsers. Im Programm ergänzen und neu laden |
+| Schneller oder langsamer läuft diese Spindel laut Profil nicht | LinuxCNC nimmt die nächste erlaubte Drehzahl. Ein kleiner Fräser dreht dann vielleicht zu langsam und bricht, ein Gewindebohrer viel zu schnell. Passt sie, bestätigen |
+| Diese Spindel lässt sich nur ein- und ausschalten | Am Drehknopf der Spindel die Drehzahl einstellen, die das Programm verlangt, dann bestätigen |
 | Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung**. Nach verstellten Nullpunkten fragt der Dialog dann bei jedem Start, und mit einer Verschiebung startet es gar nicht |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. Das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt). Gefragt wird nur, wenn das Programm mit `G43` arbeitet oder in der Tabelle eine Länge steht |
 

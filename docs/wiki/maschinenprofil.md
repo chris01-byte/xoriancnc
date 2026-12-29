@@ -6,8 +6,8 @@ Ein Maschinenprofil beschreibt eine Maschine: Verfahrwege, Geschwindigkeiten, Sp
 XorianCNC baut daraus die Einstellungen für LinuxCNC. Von Hand schreibt sie niemand mehr.
 
 > [!WARNING]
-> Mit einer echten Mesa-Karte lief noch nichts davon. Geprüft ist es an einer nachgebildeten Karte am echten
-> LinuxCNC. Bis zur [Freigabestufe F2](inbetriebnahme.md#der-weg-zur-echten-maschine) keine Motoren anschließen.
+> Mit einer echten Mesa-Karte lief noch nichts davon. Geprüft ist es mit dem echten LinuxCNC und seinem echten
+> Kartentreiber, die Karte dahinter ist nachgebildet. Bis zur [Freigabestufe F2](inbetriebnahme.md#der-weg-zur-echten-maschine) keine Motoren anschließen.
 
 - [Aufbau](#aufbau)
 - [Welche Karten gehen](#welche-karten-gehen)
@@ -120,11 +120,31 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 |---|---|
 | Verfahrwege | vom Schaltpunkt des Referenzschalters aus messen. Er liegt `backoff_mm` außerhalb des Verfahrwegs, ohne Angabe 1 mm. Lieber einige Millimeter weniger als bis zum Anschlag |
 | Schritte je Millimeter | Schritte je Umdrehung × Mikroschritte ÷ Spindelsteigung. Danach mit der Messuhr prüfen |
-| Pulszeiten (`pulse_ns`, `pause_ns`, `dir_setup_ns`, `dir_hold_ns`) | Datenblatt des Antriebs, in Nanosekunden. 2,5 µs sind 2500. Zu kurz verliert er Schritte, zu lang schafft er die Geschwindigkeit nicht. Das zweite rechnet die Prüfung nach |
+| Pulszeiten (`pulse_ns`, `pause_ns`, `dir_setup_ns`, `dir_hold_ns`) | Datenblatt des Antriebs, in Nanosekunden. 2,5 µs sind 2500. Unter 100 lehnt die Prüfung ab, das wäre meist eine Angabe in µs. Zu kurz verliert er Schritte, zu lang schafft er die Geschwindigkeit nicht. Das zweite rechnet die Prüfung nach |
 | Höchstgeschwindigkeit, Beschleunigung | Datenblatt des Antriebs, dann vorsichtig herantasten. Aus beiden folgt auch, wie lange die Achsen bei einem Ausfall noch bremsen dürfen |
 | Richtung und Reihenfolge der Referenzfahrt | **Z zuerst und nach oben,** damit das Werkzeug frei ist. Alles andere muss man bestätigen |
+| Geschwindigkeit der Referenzfahrt (`homing.velocity_mm_min`) | langsam anfangen, etwa 300. Hinter dem Schalter bremst die Achse erst. Sind das mehr als 1 mm, warnt die Prüfung und nennt den Weg und eine Geschwindigkeit, bei der es weniger ist |
 | Eingänge und Ausgänge | Handbuch der Karte und eigener Schaltplan |
-| Drehzahlen der Spindel, Hochlaufzeit `spinup_s` | Datenblatt, die Zeit gemessen. Ohne Signal „Drehzahl erreicht“ rechnet die Steuerung mit ihr aus, wann der Vorschub beginnen darf |
+| Drehzahlen der Spindel, Hochlaufzeit `spinup_s` | Datenblatt, die Zeit vom Stillstand bis zur größten Drehzahl gemessen. Lieber etwas zu lang: So lange wartet der Vorschub |
+
+## Die Spindel
+
+| `output` | Wofür | Was dazugehört |
+|---|---|---|
+| `analog` | Umrichter mit Sollwert 0 bis 10 V | `rpm_max` ist die Drehzahl bei vollem Sollwert. An der 7i76E schaltet die Klemme `spinena` immer mit ein, ohne sie gibt die Karte keine Spannung aus. Sie bleibt also für die Spindel frei |
+| `step_dir` | Servospindel mit Takt und Richtung | ein eigener Schrittkanal |
+| `on_off` | Relais, etwa für eine Oberfräse mit Drehknopf | `rpm_max` ist die Drehzahl, die am Knopf steht. Das `S` im Programm ändert daran nichts. Verlangt es eine andere, fragt der Startdialog nach |
+
+**Der Vorschub wartet, bis die Spindel ihre Drehzahl haben kann.** Das rechnet die Karte aus `spinup_s`: vom Stillstand
+bis zur größten Drehzahl die ganze Zeit, zu einer kleineren entsprechend kürzer, beim Umkehren doppelt so lang. Meldet
+der Umrichter „Drehzahl erreicht“ (`at_speed`), wartet er auch darauf.
+
+**Die Störungsmeldung (`fault`) anschließen, wenn der Umrichter eine hat.** Nur an ihr merkt die Steuerung, dass die
+Spindel mitten im Schnitt stehen geblieben ist. Nach „Drehzahl erreicht“ fragt LinuxCNC nur vor dem Schnitt.
+
+**Die Drehrichtung (`reverse`)** schaltet zusätzlich zur Freigabe ein. Der Umrichter muss also auf „Ein“ und „Richtung“
+gestellt sein. Hat er statt dessen zwei Klemmen „vorwärts“ und „rückwärts“, bekäme er bei `M4` beide zugleich. Lässt er
+sich nicht umstellen, `reverse` weglassen, dann startet nichts mit `M4`.
 
 ## Öffner oder Schließer
 
@@ -159,6 +179,8 @@ Fehler, bei Endschaltern und Störungsmeldungen eine Warnung.
 | Z referenziert nicht zuerst oder nicht nach oben | Ein Werkzeug über dem Teil trifft es, wenn X und Y fahren |
 | Freigabe für den Antrieb der Z-Achse | Bei „Maschine aus“ wird ihr Motor stromlos, und sie sinkt vielleicht ab |
 | die Spindel meldet weder Drehzahl noch Störung | Der Vorschub beginnt nach der gerechneten Zeit, auch wenn sie steht |
+| die Spindel meldet keine Störung | Bleibt sie im Schnitt stehen, fahren die Achsen weiter, und das Werkzeug bricht |
+| eine Achse fährt hinter ihrem Referenzschalter noch mehr als 1 mm weiter | Ist dort weniger Platz, trifft sie den Endschalter oder den Anschlag |
 | „Drehzahl erreicht“ als Öffner | Reißt der Draht, gilt sie als erreicht |
 | eine Achse bremst langsamer als eine Sekunde | Fällt die Steuerung aus, bleibt sie ohne Rampe stehen und verliert vielleicht Schritte |
 

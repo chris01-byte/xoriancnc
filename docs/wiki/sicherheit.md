@@ -95,7 +95,7 @@ Warum es so gebaut ist, steht in
 | Grenze | Wann sie fällt |
 |---|---|
 | Nichts ist an einer Maschine geprüft | mit den Freigabestufen F2 bis F4, siehe [Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine) |
-| Die Ansteuerung der Mesa-Karte lief bisher nur mit einer nachgebildeten Karte | mit der Freigabestufe F2 |
+| Die Ansteuerung der Mesa-Karte lief bisher nur mit dem echten Treiber und einer nachgebildeten Karte | mit der Freigabestufe F2 |
 | Probelauf, Antasten und Längenmessung sind gesperrt, weil sie gefährlich falsch arbeiteten | LP-11, LP-12 |
 | Service und LinuxCNC laufen unter demselben Benutzerkonto. Wer es übernimmt, bekommt den ganzen Rechner | LP-15 |
 | Übernimmt man eine Werkzeuglänge im falschen Koordinatensystem, stimmt sie nicht | LP-10, bis dahin [so vorgehen](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |

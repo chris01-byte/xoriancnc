@@ -135,6 +135,7 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Achse … fährt bis … mm | Nullpunkt, Werkzeuglänge oder Programm stimmen nicht. Der Start ist gesperrt |
 | Werkzeug T… steht nicht in der Werkzeugtabelle | Werkzeug eintragen, neu prüfen |
 | Diese Zeile ist gesperrt | Das Programm schreibt Dateien oder führt Befehle des Rechners aus. Zeile entfernen |
+| M53 P0 ist gesperrt | Zeile entfernen. Sie schaltet einen Eingang ab, über den der Echtzeitteil die Achsen bei einem Ausfall geregelt bremst |
 | M61, M99, M100 bis M199, M6 ohne T, G10 L0, ein berechneter Befehl | Damit fährt die Maschine etwas anderes als die Vorschau, oder sie bricht mitten im Programm ab. Zeile ändern |
 | Eine Bewegung im selben Satz wie M6 oder M66 führt LinuxCNC nicht aus | Den Satz teilen: erst der Wechsel, in der nächsten Zeile die Bewegung |
 | M98 mit L zählt LinuxCNC nach einem Stopp falsch weiter | `o100 repeat [5]`, Aufruf ohne L, `o100 endrepeat` |
@@ -168,6 +169,9 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Die Stelle, an die G28 fährt, ist verstellt | Ein früheres Programm enthielt `G28.1`. An die richtige Stelle fahren und in MDI `G28.1` eingeben |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
+| Hier soll die Spindel mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Vor `M3` ein `S` ergänzen. Nach jedem Start der Steuerung gilt zuerst keine |
+| Langsamer oder schneller als … läuft diese Spindel laut Profil nicht | LinuxCNC nimmt still die nächste erlaubte Drehzahl. Bestätigen nur, wenn sie zum Werkzeug passt |
+| Diese Spindel lässt sich nur ein- und ausschalten | Die verlangte Drehzahl an der Spindel selbst einstellen, dann bestätigen |
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
 | Gewindebohren mit G74 oder G84 | Spindel und Achse sind nicht gekoppelt, und der Regler für den Vorschub wirkt nicht. Nur mit einem Ausgleichsfutter bestätigen |
 | Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder sehr groß, oder der Rechner ist überlastet. Der Grund steht dahinter. Welche Nullpunkte es benutzt, weiß dann niemand. Deshalb fragt der Dialog bei jedem Start nach allen, die verstellt oder verschoben sind |
@@ -227,9 +231,12 @@ Ursachen:
 | LinuxCNC ist auf diesem Rechner nicht installiert | Paket `linuxcnc-uspace` fehlt |
 | Das Python-Modul von LinuxCNC fehlt | `.venv` ohne `--system-site-packages` angelegt |
 | Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es läuft ohne XorianCNC. Der Service beendet es absichtlich nicht |
-| … hat sich beim Start beendet (Exit-Code …) | meist ein Fehler in der HAL-Datei. Datei und Zeile stehen in der Ausgabe. Nennt sie einen Pin mit `7i76.0.0`, fehlen an den Klemmen der 7i76E die 24 V |
+| Unter … antwortet keine Karte | Karte ohne Strom, Netzwerkkabel ab, falsche Adresse im Profil oder am Netzwerkanschluss dieses Rechners |
+| Die Karte antwortet, ihre Klemmen aber nicht | An den Klemmen der 7i76E fehlen die 24 V. Sonst passt die Firmware nicht |
+| Es antwortet eine …. Das Profil nennt eine andere Karte | `board` im Profil stimmt nicht |
+| … hat sich beim Start beendet (Exit-Code …) | ohne einen der Sätze davor meist ein Fehler in der HAL-Datei. Datei und Zeile stehen in der Ausgabe |
 | Die eigenen HAL-Zeilen … | `/etc/xoriancnc/custom.hal` ist nicht lesbar, oder andere als root können sie ändern. [So muss sie liegen](kiosk-betrieb.md#eigene-hal-zeilen) |
-| Die Freigabekette … | Der Selbsttest ist gescheitert. Eigene HAL-Zeilen verdrahten `motion.enable`, `motion.feed-inhibit` oder `motion.jog-stop` anders |
+| Die Freigabekette … | Der Selbsttest ist gescheitert. Eigene HAL-Zeilen verdrahten `motion.enable`, `motion.feed-inhibit`, `motion.feed-hold` oder `motion.jog-stop` anders |
 
 Alles zu einem Start liegt in seinem Laufordner
 `~/.xoriancnc/runtime/<Profil>/run/<Zeitpunkt in UTC>/`: INI, HAL,
@@ -293,7 +300,7 @@ für Service und Maschinenprozess.
 | `custom_hal.py` | eigene HAL-Zeilen, nur wenn root allein sie ändern kann |
 | `program_check.py`, `route.py` | Befunde der Startprüfung, Ort und Restzeit im Lauf |
 | `zero_points.py`, `zero_questions.py` | Welche Nullpunkte der Bediener kennt, was davon jetzt anders ist, und wie der Startdialog danach fragt |
-| `typed_line.py` | Was eine MDI-Zeile an Nullpunkten setzt, und ob die Spindel sie ausführen kann |
+| `typed_line.py` | Was eine MDI-Zeile an Nullpunkten setzt, und warum es sie hier vielleicht nicht gibt |
 | `preview/service.py`, `preview/worker.py` | Auftrag, Grenzen und Zwischenspeicher, der Vorschauprozess selbst |
 | `preview/interpreter.py`, `preview/recorder.py`, `preview/timing.py` | Aufruf des Interpreters von LinuxCNC, Bahn, Ausdehnung und Dauer |
 | `preview/program_text.py` | Abschrift mit Marken: was der Interpreter nicht verrät und nur im Text steht |
@@ -349,6 +356,13 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   keine Nummer, und der Maschinenprozess setzt sie selbst (B-191).
 - **Zwei Gelenke gleichzeitig einzeln referenzieren geht nicht.** Das zweite Kommando nimmt dem ersten die Aufsicht, und
   es fährt an seinem Schalter vorbei. Zusammen fahren sie nur über `HOME_SEQUENCE`.
+- **`motion.feed-inhibit` und `motion.jog-stop` wirken nur, solange der Regler für die Drehzahl eingeschaltet ist.**
+  LinuxCNC verknüpft sie bitweise mit dem Schalter von `M51` (`motion/control.c`), wohl ein Versehen. Nach `M49` oder
+  `M51 P0` bremst also keiner von beiden. `motion.feed-hold` hängt dagegen an `M53` (B-198).
+- **Nach einer neuen Drehzahl fragt LinuxCNC `spindle.0.at-speed` nur, bis es einmal wahr ist,** und zwar vor dem nächsten
+  Weg mit Vorschub. Was der Umrichter vorher oder mitten im Schnitt meldet, zählt nicht (B-200).
+- **`spindle.0.on` ist auch bei `S0` wahr.** Ob sich die Spindel drehen soll, sagen `forward` und `reverse`. Eine Drehzahl
+  außerhalb der Grenzen ersetzt LinuxCNC durch die nächste erlaubte, ohne etwas zu sagen (B-197).
 - **Nach einem Fehler spricht der Treiber `hm2_eth` nie wieder mit der Karte**, bis LinuxCNC neu startet. Seine Pins
   bleiben stehen, wie sie waren, ein ausgelöster Schalter sieht dann vielleicht frei aus.
 - **An der 7i76E können allein die Eingänge stehen bleiben**, wenn an ihren Klemmen die 24 V fehlen. Der Treiber meldet
@@ -461,6 +475,9 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 | `test_stop_ladder.py` | Totmann und Stopp-Leiter, auch wenn LinuxCNC Kommandos überhört |
 | `test_heavy_machine.py` | dasselbe an einer Maschine, die Sekunden zum Bremsen braucht |
 | `test_release_chain.py`, `test_control_start.py` | Ausfälle, Freigabekette, Starts |
+| `test_mesa_machine.py` | eine Fräse mit Mesa-Karte: Störungen, Referenzfahrt, Wegfahren vom Endschalter, Spindel. Statt des Kartentreibers rechnet ein Modell in Python |
+| `test_mesa_driver.py` | dieselbe Verdrahtung am unveränderten Kartentreiber. Nachgebildet ist nur die Karte am anderen Ende des Netzwerkkabels, gestartet mit `tests/hal/run_with_card.sh` als root |
+| `test_mesa_hal.py`, `test_mesa_logic.py` | ohne LinuxCNC: was in der Verdrahtung steht und was sie tut, Takt für Takt gerechnet |
 | `test_operations.py`, `test_machine_process.py`, `test_activity.py`, `test_program_runner.py` | dasselbe ohne LinuxCNC. Die Nachbildung verhält sich wie an 2.9.4 gemessen, die Statusfolgen sind dort aufgezeichnet |
 
 Nach einem Wechsel der LinuxCNC-Version die Statusfolgen mit

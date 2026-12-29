@@ -78,10 +78,10 @@ Pflicht: nein. Bei mesa Pflicht.
 | `channel` | ganze Zahl von 0 bis 5 | ja | Nummer des Schrittkanals auf der Karte, ab 0. |
 | `steps_per_mm` | Zahl über 0 | ja | Schritte je mm. Bei 1600 Schritten je Umdrehung und 5 mm Steigung sind es 320. |
 | `reverse` | `true`, `false` | ja | true kehrt die Fahrtrichtung um. |
-| `pulse_ns` | ganze Zahl von 1 bis 160000 | ja | So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500. |
-| `pause_ns` | ganze Zahl von 1 bis 160000 | ja | So lange bleibt er danach mindestens aus. |
-| `dir_setup_ns` | ganze Zahl von 1 bis 160000 | ja | So lange steht das Richtungssignal vor einem Schritt schon fest. |
-| `dir_hold_ns` | ganze Zahl von 1 bis 160000 | ja | So lange bleibt es nach einem Schritt noch stehen. Nennt das Datenblatt nichts, den Wert davor nehmen. |
+| `pulse_ns` | ganze Zahl von 100 bis 160000 | ja | So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500. Unter 100 ns erkennt ihn kein Antrieb. |
+| `pause_ns` | ganze Zahl von 100 bis 160000 | ja | So lange bleibt er danach mindestens aus. |
+| `dir_setup_ns` | ganze Zahl von 100 bis 160000 | ja | So lange steht das Richtungssignal vor einem Schritt schon fest. |
+| `dir_hold_ns` | ganze Zahl von 100 bis 160000 | ja | So lange bleibt es nach einem Schritt noch stehen. Nennt das Datenblatt nichts, den Wert davor nehmen. |
 | `fault` | [Eingang](#eingang) | nein | Störungsmeldung des Antriebs. Kommt sie, halten alle Achsen an. |
 
 #### `[axes.x.drive.enable]`
@@ -110,10 +110,10 @@ Pflicht: ja. Drehzahlbereich und Ansteuerung der Spindel. Im Simulator zählt nu
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
 | `rpm_min` | Zahl ab 0 | ja | Kleinste Drehzahl in U/min. |
-| `rpm_max` | Zahl über 0 | ja | Größte Drehzahl in U/min. Bei analog entspricht sie dem vollen Sollwert. |
+| `rpm_max` | Zahl über 0 | ja | Größte Drehzahl in U/min. Bei analog entspricht sie dem vollen Sollwert, bei on_off ist es die einzige: Mit ihr läuft die Spindel, gleich welches S im Programm steht. |
 | `output` | `"analog"`, `"step_dir"`, `"on_off"` | nein | Bei mesa Pflicht. analog = Spannung am Analogausgang der Karte, etwa 0 bis 10 V für einen Umrichter; step_dir = Takt an einem Schrittkanal; on_off = nur ein und aus, die Drehzahl stellt man an der Spindel ein. |
-| `spinup_s` | Zahl über 0, höchstens 120 | nein | Bei mesa Pflicht. So lange braucht die Spindel höchstens vom Stillstand bis zur größten Drehzahl. Ohne at_speed wartet der Vorschub nach dieser Rechnung. |
-| `at_speed` | [Eingang](#eingang) | nein | Meldung des Umrichters, dass die Drehzahl erreicht ist. Bis dahin wartet der Vorschub. |
+| `spinup_s` | Zahl über 0, höchstens 120 | nein | Bei mesa Pflicht. So lange braucht die Spindel höchstens vom Stillstand bis zur größten Drehzahl. So lange wartet auch der Vorschub, bei kleineren Drehzahlen entsprechend kürzer, beim Umkehren doppelt so lang. |
+| `at_speed` | [Eingang](#eingang) | nein | Meldung des Umrichters, dass die Drehzahl erreicht ist. Der Vorschub wartet dann auch auf sie. |
 | `fault` | [Eingang](#eingang) | nein | Störungsmeldung des Umrichters. Kommt sie, halten alle Achsen an. |
 
 ### `[spindle.enable]`
@@ -140,10 +140,10 @@ Pflicht: nein. Pflicht bei output = step_dir, sonst nicht erlaubt.
 |---|---|---|---|
 | `channel` | ganze Zahl von 0 bis 5 | ja | Nummer des Schrittkanals auf der Karte, ab 0. |
 | `steps_per_rev` | Zahl über 0 | ja | Schritte je Umdrehung der Spindel. |
-| `pulse_ns` | ganze Zahl von 1 bis 160000 | ja | So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500. |
-| `pause_ns` | ganze Zahl von 1 bis 160000 | ja | So lange bleibt er danach mindestens aus. |
-| `dir_setup_ns` | ganze Zahl von 1 bis 160000 | ja | So lange steht das Richtungssignal vor einem Schritt schon fest. |
-| `dir_hold_ns` | ganze Zahl von 1 bis 160000 | ja | So lange bleibt es nach einem Schritt noch stehen. Nennt das Datenblatt nichts, den Wert davor nehmen. |
+| `pulse_ns` | ganze Zahl von 100 bis 160000 | ja | So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500. Unter 100 ns erkennt ihn kein Antrieb. |
+| `pause_ns` | ganze Zahl von 100 bis 160000 | ja | So lange bleibt er danach mindestens aus. |
+| `dir_setup_ns` | ganze Zahl von 100 bis 160000 | ja | So lange steht das Richtungssignal vor einem Schritt schon fest. |
+| `dir_hold_ns` | ganze Zahl von 100 bis 160000 | ja | So lange bleibt es nach einem Schritt noch stehen. Nennt das Datenblatt nichts, den Wert davor nehmen. |
 
 ### `[spindle.modbus]`
 
