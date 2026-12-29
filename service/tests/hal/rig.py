@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import signal
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -11,9 +13,11 @@ from pathlib import Path
 import pytest
 
 from config.profile import MachineProfile, load_profile
+from core.configuration import release_timing
 from core.machine.control import Answer
 from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
+from tests.hal.halt import halt
 
 # 40 lange Wege mit 1500 mm/min: Die X-Achse fährt noch, wenn der Ausfall kommt.
 LONG_PROGRAM = (
@@ -192,6 +196,17 @@ class Rig:
         """Lade und starte ein Programm."""
         self.load_program(text)
         self.accept("program.start")
+
+    def trip_the_chain(self) -> None:
+        """Lass den Maschinenprozess stocken, bis die Freigabekette abschaltet, und dann weiter.
+
+        Erst löst sie aus, 0,2 s später gälte sein Schweigen als Ausfall.
+        """
+        pid = self.pid(MACHINE_PROCESS)
+        halt(pid, signal.SIGSTOP)
+        time.sleep(release_timing(self.profile).release_ends_after + 0.08)
+        os.kill(pid, signal.SIGCONT)
+        self.until("off")
 
     def pid(self, name: str) -> int:
         """Finde einen Prozess dieses Laufs an seinem Namen und seiner INI."""

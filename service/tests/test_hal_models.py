@@ -19,6 +19,7 @@ from tests.hal.bench import run_hal, run_linuxcnc
 from tests.hal.card_model import (
     CARDS,
     DRIVER_DEFAULTS,
+    SerialLink,
     StepGenerator,
     Switch,
     input_level,
@@ -57,9 +58,10 @@ def test_probe_touches_exactly_at_the_surface(
 
 def test_card_tables_match_the_terminals_of_the_boards() -> None:
     """Klemmenzahlen aus dem Handbuch: Die 7i95 hat keinen Analogausgang für die Spindel."""
-    terminals = {name: (card.inputs, card.outputs) for name, card in CARDS.items()}
+    terminals = {name: (card.inputs, len(card.outputs)) for name, card in CARDS.items()}
 
-    assert terminals == {"7i95": (24, 6), "7i76e": (32, 16)}
+    # An der 7i76E kommen zu den 16 Ausgängen die beiden Klemmen der Spindel.
+    assert terminals == {"7i95": (24, 6), "7i76e": (32, 18), "7i96s": (11, 6)}
     assert "7i76.0.0.spinout" in pin_table(CARDS["7i76e"])
     assert not any("spin" in name for name in pin_table(CARDS["7i95"]))
 
@@ -78,6 +80,27 @@ def test_only_a_normally_closed_switch_reveals_a_broken_wire() -> None:
     assert level(normally_open, 400.0, broken=True) == level(normally_open, 399.0)
     assert level(None, 0.0) is True
     assert level(None, 0.0, broken=True) is False
+
+
+def test_the_driver_gives_up_the_terminals_after_some_cycles() -> None:
+    """So rechnet sserial.c: Danach bleiben alle Eingänge stehen, bis LinuxCNC neu startet."""
+    link = SerialLink()
+    assert [(link.advance(is_cut=False), link.state) for _ in range(4)] == [
+        (False, 2),
+        (True, 3),
+        (True, 3),
+        (True, 3),
+    ]
+    # Ein einzelner Aussetzer heilt.
+    assert link.advance(is_cut=True) is False
+    for _ in range(50):
+        assert link.advance(is_cut=False) is True
+    cycles = 0
+    while link.state == SerialLink.RUNNING:
+        assert link.advance(is_cut=True) is False
+        cycles += 1
+    assert cycles == 23
+    assert (link.advance(is_cut=False), link.state) == (False, SerialLink.GIVEN_UP)
 
 
 def test_pulse_times_and_maxvel_limit_the_axis() -> None:

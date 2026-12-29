@@ -555,9 +555,9 @@ def test_rejects_unknown_modbus_data_type_and_nonpositive_interval(
     invalid_interval = tmp_path / "invalid-modbus-interval.toml"
     invalid_interval.write_text(source.replace("poll_interval_ms = 100", "poll_interval_ms = 0"))
 
-    with pytest.raises(ProfileValidationError, match=r'\["data_type"\]'):
+    with pytest.raises(ProfileValidationError, match=r"\.data_type: "):
         load_profile(unknown_type)
-    with pytest.raises(ProfileValidationError, match=r'\["poll_interval_ms"\]'):
+    with pytest.raises(ProfileValidationError, match=r"\.poll_interval_ms: "):
         load_profile(invalid_interval)
 
 

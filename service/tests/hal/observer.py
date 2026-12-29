@@ -126,6 +126,22 @@ class Observer:
         moved = abs(samples[-1].x - _at(samples, event).x)
         raise AssertionError(f"Die Achse fährt nach {seconds:g} s noch, bisher {moved:.0f} mm.")
 
+    def end_of_release(self, event: float, seconds: float = 2.0) -> Sample | None:
+        """Warte, bis die Freigabe fällt, ``None``, wenn LinuxCNC den Echtzeitteil vorher entlädt.
+
+        Meist steht die Achse schon. Die Kette lässt der langsamsten Zeit. Es gilt der zweite
+        Augenblick ohne Freigabe: Im ersten sind Pins, die ihr folgen, vielleicht schon gelesen.
+        """
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            without = [s for s in self.samples() if s.time >= event and not s.pins[RELEASE]]
+            if len(without) > 1:
+                return without[1]
+            if self._ended:
+                return None
+            time.sleep(0.02)
+        raise AssertionError(f"Nach {seconds:g} s ist die Freigabe noch da.")
+
     @property
     def _ended(self) -> bool:
         return self._process is not None and self._process.poll() is not None

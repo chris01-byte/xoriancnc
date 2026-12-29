@@ -17,6 +17,8 @@ Die zweite Komponente ``card-model`` ist die Außenwelt der Karte:
 * ``input-NN``: Strom am Eingang, falls dort kein Schalter verdrahtet ist
 * ``broken-NN``: Drahtbruch, der Eingang ist dauerhaft stromlos
 * ``bite-watchdog`` und ``lose-packets``: Störungen der Karte und des Netzwerks
+* ``cut-terminals``: An den Klemmen der 7i76E fehlen die 24 V. Ihre Eingänge bleiben stehen, wie sie
+  waren, und nach 23 Takten gibt der Treiber die Leitung zu ihnen auf (sserial.c)
 * ``axis-N``: wirkliche Lage der Achse in mm
 """
 
@@ -53,31 +55,59 @@ class Card:
 
     component: str
     inputs: int
-    outputs: int
     step_channels: int
     input_pin: str
-    output_pin: str
-    analog_spindle: bool
+    outputs: Mapping[str, str]
+    """Je Ausgang sein Pin und der, der ihn umkehrt."""
+    analog: Mapping[str, tuple[str, str]]
+    """Pins und Parameter des Analogausgangs: ``Name: (Typ, Richtung)``."""
+    link_state: str | None = None
+    """Zustand der seriellen Leitung zu den Klemmen."""
 
 
 CARDS: Mapping[str, Card] = {
     "7i95": Card(
         component="hm2_7i95.0",
         inputs=24,
-        outputs=6,
         step_channels=6,
         input_pin="inmux.00.input-{:02d}",
-        output_pin="ssr.00.out-{:02d}",
-        analog_spindle=False,
+        outputs={f"ssr.00.out-{n:02d}": f"ssr.00.invert-{n:02d}" for n in range(6)},
+        analog={},
     ),
     "7i76e": Card(
         component="hm2_7i76e.0",
         inputs=32,
-        outputs=16,
         step_channels=5,
         input_pin="7i76.0.0.input-{:02d}",
-        output_pin="7i76.0.0.output-{:02d}",
-        analog_spindle=True,
+        outputs={
+            f"7i76.0.0.{name}": f"7i76.0.0.{name}-invert"
+            for name in (*(f"output-{n:02d}" for n in range(16)), "spinena", "spindir")
+        },
+        analog={
+            "7i76.0.0.spinout": ("float", "in"),
+            "7i76.0.0.spinout-maxlim": ("float", "parameter"),
+            "7i76.0.0.spinout-minlim": ("float", "parameter"),
+            "7i76.0.0.spinout-scalemax": ("float", "parameter"),
+        },
+        link_state="sserial.port-0.port_state",
+    ),
+    # Belegung aus der Tabelle in pncconf: vier Halbleiterrelais, zwei schnelle Ausgänge.
+    "7i96s": Card(
+        component="hm2_7i96s.0",
+        inputs=11,
+        step_channels=5,
+        input_pin="inm.00.input-{:02d}",
+        outputs={
+            f"{kind}.00.out-{n:02d}": f"{kind}.00.invert-{n:02d}"
+            for n, kind in enumerate(("ssr", "ssr", "ssr", "ssr", "outm", "outm"))
+        },
+        analog={
+            "pwmgen.00.value": ("float", "in"),
+            "pwmgen.00.enable": ("bit", "in"),
+            "pwmgen.00.offset-mode": ("bit", "in"),
+            "pwmgen.00.scale": ("float", "parameter"),
+            "pwmgen.00.output-type": ("s32", "parameter"),
+        },
     ),
 }
 
@@ -162,8 +192,10 @@ def pin_table(card: Card) -> dict[str, tuple[str, str]]:
     for number in range(card.inputs):
         name = card.input_pin.format(number)
         pins[name] = pins[f"{name}-not"] = ("bit", "out")
-    for number in range(card.outputs):
-        pins[card.output_pin.format(number)] = ("bit", "in")
+    for output, inverted in card.outputs.items():
+        pins[output] = pins[inverted] = ("bit", "in")
+    if card.link_state is not None:
+        pins[card.link_state] = ("u32", "out")
     for channel in range(card.step_channels):
         prefix = f"stepgen.{channel:02d}"
         pins |= {f"{prefix}.{name}": ("float", "in") for name in ("position-cmd", "velocity-cmd")}
@@ -177,14 +209,7 @@ def pin_table(card: Card) -> dict[str, tuple[str, str]]:
             f"{prefix}.{name}": ("u32", "parameter")
             for name in ("steplen", "stepspace", "dirsetup", "dirhold", "step_type")
         }
-    if card.analog_spindle:
-        pins["7i76.0.0.spinout"] = ("float", "in")
-        pins["7i76.0.0.spinena"] = pins["7i76.0.0.spindir"] = ("bit", "in")
-        pins |= {
-            f"7i76.0.0.spinout-{name}": ("float", "parameter")
-            for name in ("maxlim", "minlim", "scalemax")
-        }
-    return pins
+    return pins | dict(card.analog)
 
 
 class StepGenerator:
@@ -225,6 +250,27 @@ class StepGenerator:
         return self.velocity * elapsed
 
 
+class SerialLink:
+    """Die Leitung zu den Klemmen der 7i76E, so weit wie der Zustandsautomat des Treibers."""
+
+    IDLE, STARTING, RUNNING, GIVEN_UP = 0, 2, 3, 10
+
+    def __init__(self) -> None:
+        self.state = self.IDLE
+        self._faults = 0
+
+    def advance(self, *, is_cut: bool) -> bool:
+        """Rechne einen Takt weiter und melde, ob die Eingänge in ihm frisch sind."""
+        if self.state in {self.IDLE, self.STARTING}:
+            self.state += 2 if self.state == self.IDLE else 1
+        elif self.state == self.RUNNING:
+            # Je gescheiterter Übertragung zehn dazu und in jedem Takt eins weg, bis 200.
+            self._faults = max(0, self._faults + (10 if is_cut else 0) - 1)
+            if self._faults > 200:
+                self.state = self.GIVEN_UP
+        return self.state == self.RUNNING and not is_cut
+
+
 def read_wiring(path: Path) -> tuple[list[float], dict[int, Switch]]:
     """Lies Anfangslage der Achsen (``start_mm``) und Schalter (``switches``)."""
     document = json.loads(path.read_text(encoding="utf-8"))
@@ -250,7 +296,7 @@ def main() -> None:
     for number in range(card.inputs):
         world.newpin(f"input-{number:02d}", hal.HAL_BIT, hal.HAL_IN)
         world.newpin(f"broken-{number:02d}", hal.HAL_BIT, hal.HAL_IN)
-    for name in ("bite-watchdog", "lose-packets"):
+    for name in ("bite-watchdog", "lose-packets", "cut-terminals"):
         world.newpin(name, hal.HAL_BIT, hal.HAL_IN)
     for axis in range(AXES):
         world.newpin(f"axis-{axis}", hal.HAL_FLOAT, hal.HAL_OUT)
@@ -265,6 +311,7 @@ def main() -> None:
             board.newpin(name, types[kind], directions[direction])
     board.ready()
 
+    link = SerialLink() if card.link_state is not None else None
     generators = [StepGenerator() for _ in range(card.step_channels)]
     previous = time.monotonic()
     while True:
@@ -287,6 +334,11 @@ def main() -> None:
             if channel < AXES:
                 axis_position[channel] += moved
                 world[f"axis-{channel}"] = axis_position[channel]
+        if link is not None:
+            is_fresh = link.advance(is_cut=world["cut-terminals"])
+            board[card.link_state] = link.state
+            if not is_fresh:
+                continue
         for number in range(card.inputs):
             level = input_level(
                 switches.get(number),

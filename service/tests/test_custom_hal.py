@@ -8,11 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from config.profile import load_profile
+from config.profile import MachineProfile, load_profile
 from core import simulator
 from core.custom_hal import CUSTOM_HAL_FILE, read_custom_hal
 from core.errors import SimulatorRuntimeError
 from core.simulator import SimulatorRuntime
+from tests import mesa_profiles
 
 _LINES = ("# Bremse der Z-Achse", "net brake joint.2.amp-enable-out => hm2_7i95.0.gpio.023.out")
 
@@ -98,9 +99,9 @@ def test_only_a_machine_with_a_card_gets_the_own_lines(
     """Im Simulator gibt es die Pins der Karte nicht, LinuxCNC bräche dort ab."""
     monkeypatch.setattr(simulator, "read_custom_hal", lambda: _LINES)
 
-    def generated(profile: str) -> str:
-        runtime = SimulatorRuntime(load_profile(repository_root / profile), tmp_path / "run")
+    def generated(profile: MachineProfile) -> str:
+        runtime = SimulatorRuntime(profile, tmp_path / "run")
         return runtime.generate().hal_path.read_text(encoding="utf-8")
 
-    assert generated("service/tests/fixtures/mesa-7i95.toml").endswith("\n".join(_LINES) + "\n")
-    assert _LINES[1] not in generated("profiles/sim.toml")
+    assert generated(mesa_profiles.load(tmp_path)).endswith("\n".join(_LINES) + "\n")
+    assert _LINES[1] not in generated(load_profile(repository_root / "profiles/sim.toml"))

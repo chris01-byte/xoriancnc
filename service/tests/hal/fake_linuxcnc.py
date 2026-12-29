@@ -196,6 +196,7 @@ def status(activity: str) -> dict[str, object]:
             "feed_rate_set": 0.0,
         },
         "release": {**release, "estop_chain": True},
+        "inputs": {},
         "longest_gap_ms": 21.0,
     }
 

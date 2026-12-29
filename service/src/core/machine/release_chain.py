@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Final
 
-# SAFETY: Zuerst geregelt bremsen, dann abschalten. Beide Zeiten sind mit P02 am echten
-# LinuxCNC erprobt. Zwischen zwei Lebenszeichen lagen unter Volllast höchstens 87 ms.
-BRAKE_AFTER_SECONDS = 0.15
-RELEASE_ENDS_AFTER_SECONDS = 0.3
+# SAFETY: Zuerst geregelt bremsen, dann abschalten. Zwischen zwei Lebenszeichen lagen unter Volllast
+# höchstens 87 ms.
+BRAKE_AFTER_SECONDS: Final = 0.15
+_SHORTEST_BRAKING_SECONDS: Final = 0.15
 
 # Diese HAL-Pins prüft der Selbsttest bei jedem Start auf ihre wirkliche Wirkung.
 # ``feed-inhibit`` hält nur Programme an, Jogs hält ``jog-stop`` an. Die Referenzfahrt kennt keine
@@ -15,9 +17,60 @@ RELEASE_ENDS_AFTER_SECONDS = 0.3
 BRAKE_PINS = ("motion.feed-inhibit", "motion.jog-stop")
 RELEASE_PIN = "motion.enable"
 
-# Und-Glieder mit zwei, drei und einem Eingang, siehe ``man logic``. LinuxCNC lädt ``logic`` nur
-# einmal, deshalb lädt sie der Generator zusammen mit seinen eigenen.
-GATES: Mapping[str, int] = {"xorian-gate": 0x102, "xorian-spindle": 0x103, "xorian-echo": 0x101}
+# Siehe ``man logic``: die Art der Verknüpfung, dazu zählt die Zahl der Eingänge.
+AND, NAND, NOR = 0x100, 0x800, 0x1000
+
+
+@dataclass(frozen=True)
+class Timing:
+    """Wann die Kette ohne Lebenszeichen was tut, in Sekunden."""
+
+    release_ends_after: float
+    """Dann verlieren Achsen und Spindel ihre Freigabe. Bis dahin bremsen sie geregelt."""
+
+    @classmethod
+    def for_braking(cls, stopping_seconds: Iterable[float], longest: float) -> Timing:
+        """Lass jeder Achse Zeit, bis sie steht, aber nicht länger als ``longest``.
+
+        SAFETY: Without this time a heavy axis loses her release in full motion and with it her
+        steps (B-94). With more of it she would travel further without anybody watching.
+        """
+        braking = min(max(_SHORTEST_BRAKING_SECONDS, *stopping_seconds), longest)
+        return cls(BRAKE_AFTER_SECONDS + braking)
+
+    @classmethod
+    def from_ini(cls, value: Callable[[str], float]) -> Timing:
+        """Lies es aus dem Abschnitt ``XORIAN`` der INI."""
+        return cls(value("RELEASE_ENDS_AFTER"))
+
+    def ini_lines(self) -> list[str]:
+        """Schreibe es dorthin."""
+        return [f"RELEASE_ENDS_AFTER = {self.release_ends_after:.3f}"]
+
+    @property
+    def silent_after(self) -> float:
+        """Schweigt der Maschinenprozess so lange, ist er ausgefallen.
+
+        SAFETY: Not before the chain has switched off. Ending LinuxCNC earlier would take the
+        realtime part away from axes that are still braking.
+        """
+        return self.release_ends_after + 0.2
+
+
+def gates(conditions: Sequence[str] = ()) -> dict[str, int]:
+    """Nenne die logischen Glieder der Kette. LinuxCNC lädt ``logic`` nur einmal, deshalb lädt sie
+    der Generator zusammen mit seinen eigenen."""
+    return {
+        "xorian-gate": AND | (2 + len(conditions)),
+        "xorian-spindle": AND | 3,
+        "xorian-echo": AND | 1,
+    }
+
+
+def logic_line(names: Mapping[str, int]) -> str:
+    """Lade alle logischen Glieder auf einmal."""
+    kinds = ",".join(f"{personality:#x}" for personality in names.values())
+    return f"loadrt logic names={','.join(names)} personality={kinds}"
 
 
 def load_lines() -> list[str]:
@@ -41,16 +94,23 @@ def function_lines() -> list[str]:
     ]
 
 
-def wiring_lines(axes_enabled: str) -> list[str]:
+def wiring_lines(
+    axes_enabled: str,
+    timing: Timing,
+    *,
+    conditions: Sequence[str] = (),
+    spindle_command: str = "spindle.0.on",
+) -> list[str]:
     """Verdrahte die Kette. ``axes_enabled`` ist das Signal hinter ``motion.motion-enabled``.
 
-    Der Maschinenprozess verbindet seine Pins später mit ``xorian-heartbeat``,
-    ``xorian-arm``, ``xorian-heartbeat-ok`` und ``xorian-heartbeat-echo``.
+    ``conditions`` sind Signale, die für die Freigabe wahr sein müssen, etwa die der Karte. Der
+    Maschinenprozess verbindet seine Pins später mit ``xorian-heartbeat``, ``xorian-arm``,
+    ``xorian-heartbeat-ok`` und ``xorian-heartbeat-echo``.
     """
     return [
         f"setp xorian-pulse.width {BRAKE_AFTER_SECONDS}",
         "setp xorian-pulse.falling true",
-        f"setp watchdog.timeout-0 {RELEASE_ENDS_AFTER_SECONDS}",
+        f"setp watchdog.timeout-0 {timing.release_ends_after:.3f}",
         "newsig xorian-heartbeat bit",
         "newsig xorian-arm bit",
         "net xorian-heartbeat => watchdog.input-0 xorian-pulse.in xorian-echo.in-00",
@@ -59,11 +119,15 @@ def wiring_lines(axes_enabled: str) -> list[str]:
         "# While disarmed the watchdog keeps its output and watches nothing, hence the gate.",
         "net xorian-arm => watchdog.enable-in xorian-gate.in-00",
         "net xorian-watchdog-ok watchdog.ok-out => xorian-gate.in-01",
+        *(
+            f"net {signal} => xorian-gate.in-{number:02d}"
+            for number, signal in enumerate(conditions, start=2)
+        ),
         "net xorian-heartbeat-ok xorian-pulse.out",
         f"net xorian-brake xorian-pulse.out-not => {' '.join(BRAKE_PINS)}",
         f"net xorian-release xorian-gate.and => {RELEASE_PIN} xorian-spindle.in-00",
         "# A dead milltask leaves the spindle command set, so the output needs the chain, too.",
         f"net {axes_enabled} => xorian-spindle.in-01",
-        "net xorian-spindle-command spindle.0.on => xorian-spindle.in-02",
+        f"net xorian-spindle-command {spindle_command} => xorian-spindle.in-02",
         "net xorian-spindle-enable xorian-spindle.and",
     ]

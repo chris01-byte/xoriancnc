@@ -19,8 +19,11 @@ from pathlib import Path
 
 import pytest
 
+from config.profile import load_profile
+from core.configuration import release_timing
 from core.errors import SimulatorStartupError
 from core.machine.control import Answer
+from core.machine.release_chain import BRAKE_AFTER_SECONDS
 from core.simulator import linuxcnc_available
 from tests.hal.halt import halt
 from tests.hal.observer import (
@@ -39,6 +42,7 @@ pytestmark = [
     pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed"),
 ]
 
+TIMING = release_timing(load_profile(Path(__file__).resolve().parents[2] / "profiles" / "sim.toml"))
 MAXIMUM_SECONDS = 0.6
 MAXIMUM_DISTANCE_MM = 10.0
 
@@ -80,16 +84,20 @@ def test_the_machine_stops_when_a_part_of_the_control_fails(
     event = halt(pid, number)
     try:
         stop = observer.stop_after(event)
+        released = observer.end_of_release(event)
     finally:
         if number == signal.SIGSTOP:
             os.kill(pid, signal.SIGCONT)
 
     assert stop.seconds < MAXIMUM_SECONDS, stop
     assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
-    if not stop.unloaded:
+    if released is None:
         # Endet der Maschinenprozess, entlädt LinuxCNC den Echtzeitteil, bevor die Kette dran ist.
-        assert stop.last.pins[SPINDLE_OUTPUT] == 0.0
-        assert stop.last.pins[AXES_ON] == 0.0
+        assert process == MACHINE_PROCESS
+    else:
+        assert released.time - event < MAXIMUM_SECONDS
+        assert released.pins[SPINDLE_OUTPUT] == 0.0
+        assert released.pins[AXES_ON] == 0.0
 
 
 def test_the_axis_stops_even_if_nobody_gets_at_the_hal_any_more(
@@ -125,7 +133,8 @@ def test_the_axis_brakes_before_the_release_falls(moving: tuple[Rig, Observer]) 
     observer.stop_after(event)
 
     braking, switched_off, speed = _switch_off(observer, event)
-    assert 0.05 < switched_off.time - braking.time < 0.25
+    lasts = TIMING.release_ends_after - BRAKE_AFTER_SECONDS
+    assert switched_off.time - braking.time == pytest.approx(lasts, abs=0.1)
     assert speed < 5.0, f"{speed:.1f} mm/s beim Abschalten, gefahren wurde mit 25 mm/s"
     # milltask ist tot und nimmt den Spindelbefehl nie zurück. Nur die Kette schaltet sie aus.
     assert switched_off.pins[SPINDLE_COMMAND] == 1.0
@@ -136,15 +145,11 @@ def test_after_a_short_freeze_the_machine_stays_off_until_enabled(
 ) -> None:
     """# SAFETY: Läuft alles weiter, bleibt die Freigabe weg, bis jemand neu einschaltet.
 
-    Die Kette löst nach 0,3 s aus, als Ausfall gilt Schweigen erst nach 0,5 s.
+    Erst löst die Kette aus, 0,2 s später gilt das Schweigen als Ausfall.
     """
     rig, observer = moving
-    pid = rig.pid(MACHINE_PROCESS)
 
-    halt(pid, signal.SIGSTOP)
-    time.sleep(0.4)
-    os.kill(pid, signal.SIGCONT)
-    rig.until("off")
+    rig.trip_the_chain()
     time.sleep(1.0)
 
     assert rig.runtime.control_state == "connected"
@@ -574,6 +579,7 @@ def test_the_chain_is_the_last_step_of_every_stop(
 
 def _switch_off(observer: Observer, event: float) -> tuple[Sample, Sample, float]:
     """Nenne den Beginn des Bremsens, das Abschalten und die Geschwindigkeit dabei in mm/s."""
+    assert observer.end_of_release(event) is not None
     samples = [sample for sample in observer.samples() if sample.time >= event]
     braking = next(sample for sample in samples if sample.pins[BRAKE])
     switched_off = next(sample for sample in samples if not sample.pins[RELEASE])
