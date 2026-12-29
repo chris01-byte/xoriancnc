@@ -7,7 +7,7 @@
  * src/hal/drivers/mesa-hostmot2. An einer echten Karte ist nichts davon geprüft.
  *
  * Aufruf: card_server WELTDATEI. Was um die Karte herum geschieht, steht in dieser gemeinsam benutzten Datei:
- * Schalter, Störungen und wo die Achsen wirklich stehen. Der Test schreibt und liest sie über driver_rig.py.
+ * Schalter, Störungen und wo die Achsen wirklich stehen. Der Test schreibt und liest sie über World in mesa_rig.py.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -31,7 +31,7 @@ typedef struct {
     double position_mm;
 } Switch;
 
-/* Genau so liest und schreibt sie auch driver_rig.py. */
+/* Genau so steht sie auch als World in mesa_rig.py. */
 typedef struct {
     /* Vom Test. */
     uint32_t board;           /* 0 = 7i76E, 1 = 7i95, 2 = 7i96S */
