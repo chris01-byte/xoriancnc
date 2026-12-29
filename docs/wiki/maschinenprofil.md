@@ -102,12 +102,17 @@ Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nich
    [`vorlage-mesa.toml`](../../profiles/vorlage-mesa.toml) ersetzen und jede Zeile mit `TODO` ausfüllen. Der
    **„Assistent“** kennt bisher nur Name, Art der Steuerung, Karte und Adresse. Sind sie anders geschrieben als in der
    Vorlage, sagt er das, statt zu raten.
-4. **„Entwurf speichern“** geht auch, wenn noch etwas fehlt.
+4. **„Entwurf speichern“** geht auch, wenn noch etwas fehlt. Bis dahin steht der Text nur auf der Seite: Einen Wechsel
+   der Ansicht übersteht er, ein neues Laden der Seite nicht.
 5. **„Prüfen“** nennt die Fehler, jeden mit Stelle, erwartetem und gefundenem Wert. Nach jeder Korrektur noch
    einmal prüfen: Manche zeigen sich erst, wenn andere behoben sind.
 6. Ist kein Fehler mehr da, nennt es die **Warnungen**. Jede lesen und einzeln abhaken.
 7. **„Profil „…“ aktivieren“** drücken. Auf der Taste steht, welches aktiv wird. Die Steuerung startet neu. Scheitert
    das, startet das vorige Profil wieder.
+
+**Danach an der Maschine prüfen:** **„Funktionstests“** beim aktiven Profil bietet den Richtungstest der X-Achse an und
+zeigt dahinter, welcher Endschalter gerade ausgelöst ist. Beides gibt es nur, solange im Editor genau das steht, womit
+die Maschine läuft. Wer den Text ändert, muss auch die Haken neu setzen.
 
 **Zurück zu einem früheren Profil:** Maschine ausschalten, dann unter **„Konfiguration“** in der Liste bei ihm
 **„Wieder verwenden“** drücken, danach **„Prüfen“** und **„Profil „…“ aktivieren“**. Es ist noch genau so, wie es zuletzt
@@ -119,7 +124,9 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 > [!IMPORTANT]
 > Ein aktiviertes Profil gilt auch nach jedem Neustart. Die Angabe `--profile` beim Start zählt nur beim allerersten Mal,
 > und auch dann nur, wenn das Profil keine Warnungen hat. Sonst liegt es als Entwurf unter **„Konfiguration“**, und die
-> Steuerung bleibt aus, bis jemand die Warnungen bestätigt und es aktiviert.
+> Steuerung bleibt aus, bis jemand die Warnungen bestätigt und es aktiviert. Solange noch niemand einen Entwurf geändert
+> hat, darf man stattdessen die Datei berichtigen und XorianCNC neu starten. Danach zählt sie nicht mehr, und die Meldung
+> sagt es.
 > Fehlt die Datei des aktiven Profils, startet nie ein anderes an seiner Stelle. Die Steuerung bleibt dann aus, und die
 > Seite sagt, was fehlt.
 

@@ -2032,16 +2032,23 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-225 | **S1** | Nach „Stopp“ oder Not-Aus genügte `M3` in MDI, und die Spindel lief mit einer fremden Drehzahl: aus dem Programm davor oder aus einer Zeile, die LinuxCNC schon gelesen hatte, 18000 statt 6000 U/min | K | LP-9 | `test_operations.py`, `test_mesa_machine.py` | behoben (danach gilt keine Drehzahl mehr, zu jedem `M3` gehört ein `S`) |
 | B-226 | S3 | `S0` in MDI bei laufender Spindel: Der nächste Vorschub wartete ohne Ende. Umgekehrt war nach jedem Neustart ein Programm gesperrt, das sein `S` erst nach einem Eilgang nennt | K | LP-9 | `test_commands.py`, `test_preview.py`, `test_program_check.py` | behoben |
 | B-227 | S3 | `M+53 P0` ging an den Regeln vorbei, in MDI und im Programm. `M19` kannte keine Regel: Die Spindel stand, und das Programm fuhr weiter. Ein beendetes `halrun`, das niemand abholt, sperrte die Steuerung | K | LP-9 | `test_preview.py`, `test_commands.py`, `test_control.py` | behoben |
+| B-228 | S2 | Wer nach den Warnungen des ersten Starts die Datei berichtigte, bestätigte danach trotzdem den alten Entwurf, mit falschen Schritten je Millimeter und alten Verfahrwegen. „--check“ sagte „passt“. Auch eine noch offene Seite holte den alten Text zurück | K | LP-9 | `test_app.py`, `configuration-view.test.tsx` | behoben (bis jemand den Entwurf ändert, zählt die Datei. Danach sagt jede Meldung, dass sie anders lautet) |
+| B-229 | S2 | Im Assistenten hingen „Not-Aus ist geprüft“, der Richtungstest und die Endschalter der Maschine am Namen des Profils statt an seinem Text. Neben geänderten Schritten je Millimeter galten sie weiter | K | LP-9 | `configuration-view.test.tsx` | behoben |
+| B-230 | S3 | Zu `Meine_Fraese.toml` sagte „--check“ „passt“. Danach blieb die Steuerung aus, und die Liste der Profile war leer | K | LP-9 | `test_app.py` | behoben (die Meldung nennt einen Namen, der geht) |
+| B-231 | S2 | Mit `--runtime-directory` nahm ein neues Profil nach dem nächsten Start Nullpunkte und Werkzeuge des vorigen | K | LP-9 | `test_runtime_supervisor.py` | behoben (jedes Profil hat dort seinen Ordner) |
+| B-232 | S2 | Kam die Antwort auf „Entwurf speichern“ spät, galt der Name danach für einen anderen Entwurf, der inzwischen offen war. Der vorige ließ sich so ohne Frage überschreiben, ebenso jeder, solange die Liste der Profile fehlte | K | LP-9 | `configuration-view.test.tsx` | behoben |
+| B-233 | S3 | Ein Wechsel der Ansicht oder ein Druck auf ein anderes Profil verwarf alles, was noch nicht gespeichert war. Zum Richtungstest des aktiven Profils führte kein Weg | K | LP-9 | `configuration-view.test.tsx`, `frame.test.tsx` | behoben (der Text bleibt, und vor dem Verwerfen fragt die Seite) |
+| B-234 | S3 | Zweimal „Weiter“ übersprang „Achsen & Antriebe“ samt der Prüfung. Zweimal „aktivieren“ meldete „fehlgeschlagen“ neben „ist aktiv“. Ein `TODO` hinter einem Wert, den gerade jemand gewählt hatte, sperrte das Profil weiter | K | LP-9 | `configuration-view.test.tsx`, `profile-text.test.ts` | behoben |
 
-B-66 bis B-227 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
+B-66 bis B-234 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
 B-70, B-78 bis B-91, B-93 bis B-185 und ab B-190 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme, B-177 durch das Modell des Bedieners. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
 B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
 Schutz der Seite aus LP-5, die Meldungen aus LP-6 und den Umbau von Nullen, Installation und Update aus LP-8.
 B-137, B-138, B-140, B-146, B-148, B-149, B-151 bis B-154 und B-157 bis B-185 sind Lücken in Rückfragen, die es
 auf `main` gar nicht gibt. B-186 bis B-189 fielen bei LP-9 im Quelltext des Kartentreibers und am nachgebildeten Aufbau
-auf, B-190 bis B-193, B-195 bis B-197, B-199 bis B-204, B-206 bis B-212, B-214 bis B-216, B-220 und B-224 kamen erst mit LP-9, B-198
-steckt seit LP-2 in der Freigabekette, B-219 seit LP-3 im Maschinenprozess, B-222 seit LP-8 in der Profilablage. Auf
+auf, B-190 bis B-193, B-195 bis B-197, B-199 bis B-204, B-206 bis B-212, B-214 bis B-216, B-220, B-224, B-228 und B-232 kamen erst mit LP-9, B-198
+steckt seit LP-2 in der Freigabekette, B-219 seit LP-3 im Maschinenprozess, B-222 und B-230 seit LP-8 in der Profilablage. Auf
 `main` lief gar keine Karte (B-26).
 
 - **B-66:** Der Service machte für „minus" Geschwindigkeit *und* Weg negativ, LinuxCNC nimmt

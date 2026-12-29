@@ -32,6 +32,13 @@ Beim allerersten Start gilt das genannte Profil sofort, aber nur ohne Warnungen 
 jemand sie unter „Konfiguration" gelesen und bestätigt hat. Sonst liefe eine Maschine ohne
 Endschalter los, und niemand hätte es gesagt bekommen.
 
+Solange niemand diesen Entwurf ändert, nimmt jeder Start die Datei neu (B-228). Wer nach den
+Warnungen die Datei berichtigt, bestätigte sonst die alten Werte. Die Metadaten halten dazu unter
+`from_file` fest, welcher Entwurf noch unverändert aus der Datei stammt. Die erste Änderung löscht
+das, noch bevor der neue Text geschrieben ist. Danach zählt nur der Entwurf, und die Meldung und
+`--check` sagen, dass die Datei anders lautet. Ein Entwurf, der sich an anderer Stelle geändert hat,
+wird aus einer noch offenen Seite nicht überschrieben.
+
 Nur `POST /activate` verlangt ein vollständig gültiges Profil. Vor dem
 Neustart prüft der Service den realen Maschinenzustand: eingeschaltete
 Maschine wird mit `wrong_mode`, ein laufender, pausierter oder anderweitig

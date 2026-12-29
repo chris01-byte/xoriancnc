@@ -78,9 +78,20 @@ angeben:
 sudo env XORIAN_PROFILE=/opt/xoriancnc/profiles/meine-maschine.toml deploy/install.sh
 ```
 
+Aus dem Dateinamen wird der Name des Profils: nur Kleinbuchstaben ohne Umlaute, Ziffern und
+Bindestriche, vorn ein Buchstabe. Passt er nicht, nennt der Installer einen, der geht.
+
 Hat es Warnungen, etwa weil ein Endschalter fehlt, nennt der Installer sie, und die Steuerung
 startet damit noch nicht. Erst unter „Konfiguration" jede lesen, bestätigen und das Profil
-aktivieren.
+aktivieren. Statt sie zu bestätigen, kann man auch die Datei berichtigen und danach den Dienst neu
+starten:
+
+```bash
+sudo systemctl restart xoriand.service
+```
+
+Das geht, solange noch niemand den Entwurf unter „Konfiguration" geändert hat. Danach zählt nur noch
+der Entwurf, und die Meldung sagt es.
 
 ## Dienststatus und Logs
 

@@ -219,6 +219,21 @@ def test_a_new_draft_is_one_even_after_a_power_failure(
     assert (store.read("neu"), store.descriptor("neu").draft) == ("a = 2\n", True)
 
 
+def test_a_draft_that_cannot_be_read_can_still_be_replaced(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """So liegt sie da, nachdem jemand sie von Hand mit einem alten Editor geändert hat."""
+    store = ProfileStore(tmp_path)
+    store.initialize(repository_root / "profiles" / "sim.toml")
+    store.put("neu", "a = 1\n")
+    (tmp_path / "neu.toml").write_bytes('name = "Fräse"\n'.encode("latin-1"))
+    with pytest.raises(ProfileStoreError, match="lässt sich nicht lesen") as error:
+        store.read("neu")
+    assert error.value.reason == "internal_error"
+    store.put("neu", "a = 2\n")
+    assert store.read("neu") == "a = 2\n"
+
+
 @pytest.mark.parametrize("damage", ['{"active": "si', "", "[]", '{"active": 3, "drafts": []}'])
 def test_who_activates_a_profile_repairs_a_broken_state(
     repository_root: Path, tmp_path: Path, damage: str

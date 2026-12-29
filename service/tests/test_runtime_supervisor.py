@@ -6,6 +6,7 @@ import asyncio
 import threading
 import time
 from collections.abc import Callable, Coroutine
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from aiohttp import ClientSession
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import load_profile
+from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
 from core.operation_log import LOGGER_NAME
 from core.preview.service import PreviewService
@@ -38,6 +40,27 @@ _TOOL = {
 }
 
 
+def test_every_profile_has_its_own_folder(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: Darin liegen Nullpunkte und Werkzeuge. Mit „--runtime-directory“ nahm ein neues
+    Profil nach dem nächsten Start die des vorigen (B-231)."""
+    mill = load_profile(repository_root / "profiles" / "sim.toml")
+    router = replace(mill, runtime_name="router")
+
+    def folders(directory: Path | None) -> set[Path]:
+        return {
+            RuntimeSupervisor(
+                started_with,
+                runtime_directory=directory,
+                program_store=ProgramStore(tmp_path / "programs"),
+                preview_service=PreviewService(),
+            )._runtime_directory_for(router)
+            for started_with in (mill, router)
+        }
+
+    assert folders(tmp_path / "runs") == {tmp_path / "runs" / "router"}
+    assert folders(None) == {default_runtime_directory(router)}
+
+
 class Plant:
     """Service samt HTTP-Server über einem nachgebildeten LinuxCNC."""
 
@@ -49,7 +72,7 @@ class Plant:
         self.store.initialize(repository_root / "profiles" / "sim.toml")
         self.supervisor = RuntimeSupervisor(
             load_profile(repository_root / "profiles" / "sim.toml"),
-            runtime_directory=directory / "runtime" / "sim",
+            runtime_directory=directory / "runtime",
             program_store=ProgramStore(directory / "programs"),
             preview_service=PreviewService(),
         )

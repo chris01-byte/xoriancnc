@@ -29,6 +29,8 @@ from core.errors import plain_reason
 
 DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
 MAX_PROFILE_BYTES: Final[int] = 1024 * 1024
+_SPELLED_OUT: Final[Mapping[str, str]] = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
+_NOBODY_CHOSE: Final = "Es ist noch kein Profil aktiviert."
 _PROFILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 ProfileReason = Literal[
     "invalid_params",
@@ -183,40 +185,62 @@ class ProfileStore:
 
         SAFETY: Only on the very first start. If somebody has already worked with other profiles,
         the given one may have the wrong limits, and nobody would hear about it. And only without
-        warnings. Otherwise it is a draft until somebody has read them.
+        warnings. Otherwise it is a draft until somebody has read them. Whoever corrects the file
+        instead gets the corrected one, as long as nobody has changed the draft.
         """
         state, known = self._read_state(), self._names()
-        active = state["active"]
-        if isinstance(active, str):
-            return active
-        if not set(known).isdisjoint(state["drafts"]):
-            raise ProfileStoreError(
-                "Es ist noch kein Profil aktiviert.", reason="confirmation_required"
-            )
+        if isinstance(state["active"], str):
+            return state["active"]
         source = initial_profile_path.expanduser().resolve()
-        name = _profile_name_from_path(source)
-        warnings = load_profile(source).warnings
+        name = profile_name_of(source)
+        instead = self.what_counts_instead_of(source)
+        if instead is not None:
+            raise ProfileStoreError(instead, reason="confirmation_required")
+        drafts = set(state["drafts"])
         try:
-            text = source.read_text(encoding="utf-8")
-        except OSError as error:
+            warnings = load_profile(source).warnings
+        except ProfileValidationError as error:
+            if not drafts:
+                raise
             raise ProfileStoreError(
-                "Das Startprofil konnte nicht in die Profilablage übernommen werden.",
-                reason="internal_error",
+                f"{_NOBODY_CHOSE} {error}", reason="confirmation_required"
             ) from error
-        if known and (known != [name] or self.read(name) != text):
+        text = _text_of(source)
+        is_the_same = known == [name] and self._holds(name, text)
+        if known and state["from_file"] is None and not is_the_same:
             raise ProfileStoreError(
                 f"Welches Profil gilt, steht nicht mehr in {self._state_path}.",
                 reason="internal_error",
             )
         self._write_text(name, text)
         if warnings:
-            self._write_state(active=None, drafts={name})
+            self._write_state(active=None, drafts=drafts | {name}, from_file=name)
             raise ProfileStoreError(
                 f"Das Profil „{name}“ ist erst ein Entwurf. {_unread(warnings)}",
                 reason="confirmation_required",
             )
-        self._write_state(active=name, drafts=set())
+        self._write_state(active=name, drafts=drafts - {name})
         return name
+
+    def what_counts_instead_of(self, first: Path) -> str | None:
+        """Sage, was statt der Datei vom ersten Start zählt, ``None``, wenn sie noch zählt.
+
+        SAFETY: It may name other limits or other steps per millimetre than the draft that somebody
+        is about to confirm (B-228).
+        """
+        state, known = self._read_state(), self._names()
+        name = profile_name_of(first)
+        is_open = state["active"] is None and state["from_file"] is None
+        if not is_open or set(known).isdisjoint(state["drafts"]):
+            return None
+        if name not in known:
+            return f"{_NOBODY_CHOSE} {first} zählt nicht, denn es gibt schon andere Entwürfe."
+        if self._holds(name, _text_of(first)):
+            return _NOBODY_CHOSE
+        return (
+            f"{_NOBODY_CHOSE} {first} zählt nicht mehr, nur noch der Entwurf „{name}“, und der "
+            "lautet anders."
+        )
 
     def list(self) -> list[ProfileDescriptor]:
         """Liefere reguläre TOML-Profile mit gespeicherten Statusmarkierungen."""
@@ -241,13 +265,14 @@ class ProfileStore:
 
     def read(self, name: str) -> str:
         """Lies unverändertes TOML aus der gesicherten Ablage."""
-        path = self._require_existing(name)
+        return _text_of(self._require_existing(name))
+
+    def _holds(self, name: str, text: str) -> bool:
+        """Sage, ob dort genau dieser Text steht. Was niemand lesen kann, ist etwas anderes."""
         try:
-            return path.read_text(encoding="utf-8")
-        except OSError as error:
-            raise ProfileStoreError(
-                "Das Maschinenprofil konnte nicht gelesen werden.", reason="internal_error"
-            ) from error
+            return self.read(name) == text
+        except ProfileStoreError:
+            return False
 
     def put(self, name: str, text: str) -> ProfileDescriptor:
         """Speichere auch unvollständiges TOML atomar als Entwurf.
@@ -262,19 +287,22 @@ class ProfileStore:
             or len(text.encode("utf-8")) > MAX_PROFILE_BYTES
         ):
             raise ProfileStoreError("Der Profiltext ist ungültig.", reason="invalid_params")
-        state = self._state()
+        state, is_known = self._state(), name in self._names()
         if name == state["active"]:
             raise ProfileStoreError(
                 "Das aktive Profil ist schreibgeschützt; bitte als Entwurf speichern.",
                 reason="invalid_params",
             )
-        if name not in state["drafts"]:
-            if name in self._names():
-                raise ProfileStoreError(
-                    f"„{name}“ galt schon einmal und ist schreibgeschützt; bitte unter einem "
-                    "anderen Namen speichern.",
-                    reason="invalid_params",
-                )
+        is_draft = name in state["drafts"]
+        if is_known and not is_draft:
+            raise ProfileStoreError(
+                f"„{name}“ galt schon einmal und ist schreibgeschützt; bitte unter einem "
+                "anderen Namen speichern.",
+                reason="invalid_params",
+            )
+        if is_known and self._holds(name, text):
+            return self.descriptor(name)
+        if not is_draft or state["from_file"] is not None:
             # Zuerst der Vermerk: Fehlt danach der Text, gibt es das Profil einfach nicht.
             self._write_state(active=state["active"], drafts={*state["drafts"], name})
         self._write_text(name, text)
@@ -365,14 +393,14 @@ class ProfileStore:
         try:
             return self._read_state()
         except ProfileStoreError:
-            return {"active": None, "drafts": []}
+            return {"active": None, "drafts": [], "from_file": None}
 
     def _read_state(self) -> dict[str, object]:
         self._ensure_root()
         try:
             raw = json.loads(self._state_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return {"active": None, "drafts": []}
+            return {"active": None, "drafts": [], "from_file": None}
         except (OSError, ValueError) as error:
             reason = plain_reason(error) if isinstance(error, OSError) else "Sie ist beschädigt."
             raise self._unknown_state(reason) from error
@@ -384,7 +412,13 @@ class ProfileStore:
             or not all(_is_profile_name(name) for name in drafts)
         ):
             raise self._unknown_state("Sie ist beschädigt.")
-        return {"active": active, "drafts": list(dict.fromkeys(drafts))}
+        # Der Entwurf aus der Datei vom ersten Start, solange ihn noch niemand geändert hat.
+        from_file = raw.get("from_file") if raw.get("from_file") in drafts else None
+        return {
+            "active": active,
+            "drafts": list(dict.fromkeys(drafts)),
+            "from_file": from_file,
+        }
 
     def _unknown_state(self, reason: str) -> ProfileStoreError:
         return ProfileStoreError(
@@ -393,8 +427,10 @@ class ProfileStore:
             reason="internal_error",
         )
 
-    def _write_state(self, *, active: str | None, drafts: set[str]) -> None:
-        document = {"active": active, "drafts": sorted(drafts)}
+    def _write_state(
+        self, *, active: str | None, drafts: set[str], from_file: str | None = None
+    ) -> None:
+        document = {"active": active, "drafts": sorted(drafts), "from_file": from_file}
         self._atomic_write(self._state_path, json.dumps(document, ensure_ascii=False) + "\n")
 
     def _write_text(self, name: str, text: str) -> None:
@@ -561,10 +597,30 @@ def _unread(warnings: Sequence[ProfileWarning]) -> str:
     return f"Zu diesem Profil gibt es noch {count} zu bestätigen. Die erste: {warnings[0].message}"
 
 
-def _profile_name_from_path(path: Path) -> str:
+def profile_name_of(path: Path) -> str:
+    """Nenne den Namen, unter dem diese Datei zum Profil wird, oder sage, wie sie heißen müsste."""
     name = path.stem.lower()
-    _validate_profile_name(name)
-    return name
+    if _is_profile_name(name):
+        return name
+    spelled = "".join(_SPELLED_OUT.get(letter, letter) for letter in name)
+    better = re.sub(r"[^a-z0-9]+", "-", spelled).strip("-")
+    if not better[:1].isalpha():
+        better = f"profil-{better}".strip("-")
+    raise ProfileStoreError(
+        f"„{path.name}“ geht nicht als Name für ein Profil: nur Kleinbuchstaben ohne Umlaute, "
+        f"Ziffern und Bindestriche, vorn ein Buchstabe. Bitte umbenennen, etwa in "
+        f"„{better[:64]}.toml“.",
+        reason="invalid_params",
+    )
+
+
+def _text_of(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ProfileStoreError(
+            f"{path} lässt sich nicht lesen.", reason="internal_error"
+        ) from error
 
 
 def _is_profile_name(name: object) -> bool:

@@ -396,7 +396,8 @@ bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy`
 
 Beim allerersten Start gilt das Profil aus `--profile` ohne diesen Weg, aber nur, wenn es keine
 Warnungen hat. Sonst legt der Service es als Entwurf ab, und die Steuerung bleibt aus, bis es jemand
-aktiviert (ADR-0018).
+aktiviert. Bis zur ersten Änderung an einem Entwurf nimmt jeder Start die Datei neu, danach zählt sie
+nicht mehr (ADR-0018). Ein `PUT` mit demselben Text ist keine Änderung.
 
 `POST /detect` ist die Aktion `controller.detect`. Sie fragt die Karte unter der Adresse aus dem Profil
 nach ihrem Namen und vergleicht ihn mit `board`. Sie schreibt nichts. Läuft die Steuerung gerade mit einer

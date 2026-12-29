@@ -40,6 +40,7 @@ from core.profile_manager import (
     ProfileManager,
     ProfileStore,
     ProfileStoreError,
+    profile_name_of,
 )
 from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime
@@ -164,7 +165,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--runtime-directory",
         type=Path,
-        help="Directory for generated runtime files (default: ~/.xoriancnc/runtime/<profile>).",
+        help="Directory for the runtime files, with one folder for each profile (default: "
+        "~/.xoriancnc/runtime). With --generate-only the files go there directly.",
     )
     parser.add_argument(
         "--ui-directory",
@@ -276,12 +278,19 @@ def _check(first_profile: Path) -> None:
     """Sage, ob diese Fassung mit dem gespeicherten Profil starten kann, etwa vor einem Update."""
     store = ProfileStore()
     active = store.remembered_name()
+    if active is None:
+        profile_name_of(first_profile)  # Lieber jetzt ablehnen, als später ohne Profil dastehen.
     profile = load_profile(first_profile if active is None else store.path_for(active))
     tools = ToolTableStore(default_runtime_directory(profile))
     with tempfile.TemporaryDirectory() as directory:
         SimulatorRuntime(profile, Path(directory), tool_table_store=tools).generate()
     print(f"Das Profil „{profile.runtime_name}“ passt zu dieser Fassung.")
-    if active is None and profile.warnings:
+    if active is not None:
+        return
+    instead = store.what_counts_instead_of(first_profile)
+    if instead is not None:
+        print(instead)
+    elif profile.warnings:
         print("Die Steuerung startet erst, wenn unter „Konfiguration“ jede Warnung bestätigt ist.")
         _print_warnings(profile)
 
@@ -372,7 +381,6 @@ class RuntimeSupervisor:
         program_store: ProgramStore,
         preview_service: PreviewService,
     ) -> None:
-        self._initial_profile = profile
         self._configured_runtime_directory = runtime_directory
         self._program_store = program_store
         self._preview_service = preview_service
@@ -637,10 +645,9 @@ class RuntimeSupervisor:
         configured = self._configured_runtime_directory
         if configured is None:
             return default_runtime_directory(profile)
-        initial_name = self._initial_profile.runtime_name
-        if profile.runtime_name == initial_name:
-            return configured
-        return configured.parent / profile.runtime_name
+        # SAFETY: One folder for each. After a restart the new profile used the one of the profile
+        # before, with its zero points and its tools (B-231).
+        return configured / profile.runtime_name
 
 
 async def _in_own_thread(work: Callable[[], None]) -> None:

@@ -450,10 +450,9 @@ def test_a_first_profile_waits_until_somebody_has_read_its_warnings(
     first, (warning,) = risky.source_path, risky.warnings
     store = ProfileStore(home / "profiles")
 
-    profile = app._active_profile(store, first)
-    assert "noch eine Warnung zu bestätigen" in str(profile.obstacle)
-    assert warning.message in str(profile.obstacle)
-    assert "Es ist noch kein Profil aktiviert" in str(app._active_profile(store, first).obstacle)
+    for _ in range(2):
+        obstacle = str(app._active_profile(store, first).obstacle)
+        assert "noch eine Warnung zu bestätigen" in obstacle and warning.message in obstacle
     (draft,) = store.list()
     assert (draft.name, draft.draft, draft.active) == (first.stem, True, False)
     assert store.remembered_name() is None
@@ -471,6 +470,103 @@ def test_a_first_profile_waits_until_somebody_has_read_its_warnings(
     assert app._active_profile(store, first).obstacle is None
     assert main(["--check", "--profile", str(first)]) == 0
     assert warning.message not in capsys.readouterr().out
+
+
+def _wait_for_somebody(home: Path, text: str) -> tuple[ProfileStore, Path]:
+    """Der erste Start mit diesem Profil. Es hat eine Warnung und wird nur ein Entwurf."""
+    first = home / "mine.toml"
+    first.write_text(text, encoding="utf-8")
+    store = ProfileStore(home / "profiles")
+    assert "noch eine Warnung" in str(app._active_profile(store, first).obstacle)
+    return store, first
+
+
+def _risky(home: Path, **changes: object) -> str:
+    path = mesa_profiles.load(home, axes__y__switches__max=None, **changes).source_path
+    return path.read_text(encoding="utf-8")
+
+
+def test_a_corrected_file_counts_until_somebody_works_with_the_draft(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """# SAFETY: Wer nach den Warnungen die Datei berichtigte, bestätigte danach die alten Schritte
+    je Millimeter. „--check“ sagte dazu „passt“, und niemand nannte den Unterschied (B-228)."""
+    corrected = _risky(home, axes__x__drive__steps_per_mm=400)
+    store, first = _wait_for_somebody(home, _risky(home))
+    first.write_text(corrected, encoding="utf-8")
+    assert main(["--check", "--profile", str(first)]) == 0
+    assert "Entwurf" not in capsys.readouterr().out
+    assert "noch eine Warnung" in str(app._active_profile(store, first).obstacle)
+    assert store.read("mine") == corrected
+    # Auch wer es im Assistenten nur durchblättert, hat nichts geändert.
+    store.put("mine", corrected)
+    first.write_text(_risky(home, axes__x__travel_max_mm=250), encoding="utf-8")
+    app._active_profile(store, first)
+    assert store.read("mine") == first.read_text(encoding="utf-8")
+
+    # Von jetzt an zählt der Entwurf, und das steht überall, wo jemand etwas anderes glauben kann.
+    store.put("mine", corrected)
+    obstacle = str(app._active_profile(store, first).obstacle)
+    assert "Es ist noch kein Profil aktiviert" in obstacle
+    assert f"{first} zählt nicht mehr" in obstacle
+    assert main(["--check", "--profile", str(first)]) == 0
+    assert f"{first} zählt nicht mehr" in capsys.readouterr().out
+    assert store.read("mine") == corrected
+    another = home / "other.toml"
+    another.write_text(corrected, encoding="utf-8")
+    assert f"{another} zählt nicht" in str(app._active_profile(store, another).obstacle)
+    first.write_text(corrected, encoding="utf-8")
+    assert "zählt nicht" not in str(app._active_profile(store, first).obstacle)
+    store.mark_active("mine")
+    assert app._active_profile(store, first).obstacle is None
+
+
+def test_a_file_without_warnings_starts_once_it_is_corrected(home: Path) -> None:
+    store, first = _wait_for_somebody(home, _risky(home))
+    first.write_text(mesa_profiles.as_toml(mesa_profiles.document()), encoding="utf-8")
+    profile = app._active_profile(store, first)
+    assert (profile.obstacle, profile.warnings, store.remembered_name()) == (None, (), "mine")
+    assert not store.descriptor("mine").draft
+
+
+def test_a_file_that_got_worse_does_not_cost_the_screen(home: Path) -> None:
+    """# SAFETY: Nur beim allerersten Start sitzt jemand davor, der den Grund im Terminal liest."""
+    store, first = _wait_for_somebody(home, _risky(home))
+    first.write_text("[machine]\n", encoding="utf-8")
+    obstacle = str(app._active_profile(store, first).obstacle)
+    assert "Es ist noch kein Profil aktiviert" in obstacle and "mine.toml gilt nicht" in obstacle
+    assert store.descriptor("mine").draft
+
+
+def test_another_file_takes_the_place_of_an_untouched_draft(home: Path) -> None:
+    """Der Entwurf davor bleibt trotzdem einer. Es kostet nichts, und vielleicht braucht ihn wer."""
+    store, _ = _wait_for_somebody(home, _risky(home))
+    other = home / "other.toml"
+    other.write_text(mesa_profiles.as_toml(mesa_profiles.document()), encoding="utf-8")
+    assert app._active_profile(store, other).obstacle is None
+    listed = {profile.name: (profile.draft, profile.active) for profile in store.list()}
+    assert listed == {"other": (False, True), "mine": (True, False)}
+
+
+@pytest.mark.parametrize(
+    ("file", "better"),
+    [
+        ("Meine_Fraese", "meine-fraese"),
+        ("7i95", "profil-7i95"),
+        ("Fräse Süd", "fraese-sued"),
+        ("__", "profil"),
+    ],
+)
+def test_a_file_whose_name_does_not_fit_is_named_before_anything_happens(
+    home: Path, capsys: pytest.CaptureFixture[str], file: str, better: str
+) -> None:
+    """„--check“ sagte „passt“. Danach blieb die Steuerung aus, und die Liste war leer (B-230)."""
+    path = home / f"{file}.toml"
+    path.write_text(_risky(home), encoding="utf-8")
+    assert main(["--check", "--profile", str(path)]) == 2
+    passed, said = capsys.readouterr()
+    assert passed == "" and f"„{file}.toml“" in said and f"„{better}.toml“" in said
+    assert better in str(app._active_profile(ProfileStore(home / "profiles"), path).obstacle)
 
 
 def test_the_finished_service_lets_others_watch(
