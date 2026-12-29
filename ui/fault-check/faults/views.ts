@@ -9,7 +9,7 @@ export const viewFaults: readonly FaultyFile[] = [
       [
         'Referenzfahrt beginnt ohne Rückfrage',
         'onPress={() => setHoming(true)}',
-        "onPress={() => home('all', [])}",
+        "onPress={() => home('all', [], [])}",
       ],
       [
         'Nullpunkt setzen geht ohne Rückfrage',
